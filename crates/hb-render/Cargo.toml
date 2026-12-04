@@ -1,0 +1,9 @@
+[package]
+name = "hb-render"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+hb-ir = { path = "../hb-ir" }
+rayon.workspace = true
+flate2.workspace = true

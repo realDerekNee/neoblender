@@ -1,0 +1,1455 @@
+use crate::ast::{Arg, BinOp, Expr, Stmt};
+use crate::parser::parse;
+use hb_ir::*;
+use hb_kernel::*;
+use std::collections::{BTreeMap, HashMap};
+use std::path::Path;
+
+#[derive(Debug, Clone)]
+pub struct MeshPart {
+    pub mesh: TriMesh,
+    pub material_id: String,
+    pub parent: Option<String>,
+    pub rig_attach: Option<RigAttachment>,
+    pub collection: String,
+    pub tags: Vec<String>,
+    /// Keep world-origin coordinates without re-centering pivot (for rig-bound parts or explicit pivots).
+    pub keep_origin: bool,
+}
+
+impl MeshPart {
+    fn from_mesh(mesh: TriMesh) -> Self {
+        Self {
+            mesh,
+            material_id: "studio_clay".to_string(),
+            parent: None,
+            rig_attach: None,
+            collection: "Scene".to_string(),
+            tags: Vec::new(),
+            keep_origin: false,
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+pub enum Value {
+    Number(f64),
+    String(String),
+    Bool(bool),
+    Color([f32; 3]),
+    Tuple(Vec<Value>),
+    List(Vec<Value>),
+    Range(f64, f64),
+    Mesh(MeshPart),
+    ObjectRef(String),
+    Unit,
+}
+
+impl Value {
+    fn as_f64(&self, ctx: &str) -> Result<f64, String> {
+        match self {
+            Value::Number(n) => Ok(*n),
+            _ => Err(format!("{}: expected number, got {:?}", ctx, self.kind_name())),
+        }
+    }
+
+    fn as_str(&self, ctx: &str) -> Result<String, String> {
+        match self {
+            Value::String(s) | Value::ObjectRef(s) => Ok(s.clone()),
+            _ => Err(format!("{}: expected string/identifier, got {}", ctx, self.kind_name())),
+        }
+    }
+
+    fn as_bool(&self, ctx: &str) -> Result<bool, String> {
+        match self {
+            Value::Bool(b) => Ok(*b),
+            Value::Number(n) => Ok(*n != 0.0),
+            _ => Err(format!("{}: expected bool, got {}", ctx, self.kind_name())),
+        }
+    }
+
+    fn as_vec3(&self, ctx: &str) -> Result<[f64; 3], String> {
+        match self {
+            Value::Tuple(v) | Value::List(v) if v.len() == 3 => {
+                Ok([v[0].as_f64(ctx)?, v[1].as_f64(ctx)?, v[2].as_f64(ctx)?])
+            }
+            Value::Tuple(v) | Value::List(v) if v.len() == 2 => {
+                Ok([v[0].as_f64(ctx)?, v[1].as_f64(ctx)?, 0.0])
+            }
+            Value::Number(n) => Ok([*n, *n, *n]),
+            _ => Err(format!("{}: expected (x,y,z) vector, got {}", ctx, self.kind_name())),
+        }
+    }
+
+    fn as_vec2(&self, ctx: &str) -> Result<[f64; 2], String> {
+        match self {
+            Value::Tuple(v) | Value::List(v) if v.len() >= 2 => {
+                Ok([v[0].as_f64(ctx)?, v[1].as_f64(ctx)?])
+            }
+            Value::Number(n) => Ok([*n, *n]),
+            _ => Err(format!("{}: expected (x,y) pair, got {}", ctx, self.kind_name())),
+        }
+    }
+
+    fn as_color(&self, ctx: &str) -> Result<[f32; 3], String> {
+        match self {
+            Value::Color(c) => Ok(*c),
+            Value::Tuple(v) | Value::List(v) if v.len() == 3 => Ok([
+                v[0].as_f64(ctx)? as f32,
+                v[1].as_f64(ctx)? as f32,
+                v[2].as_f64(ctx)? as f32,
+            ]),
+            Value::String(s) if s.starts_with('#') && s.len() == 7 => {
+                let r = u8::from_str_radix(&s[1..3], 16).unwrap_or(255) as f32 / 255.0;
+                let g = u8::from_str_radix(&s[3..5], 16).unwrap_or(255) as f32 / 255.0;
+                let b = u8::from_str_radix(&s[5..7], 16).unwrap_or(255) as f32 / 255.0;
+                let to_lin = |c: f32| if c <= 0.04045 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) };
+                Ok([to_lin(r), to_lin(g), to_lin(b)])
+            }
+            _ => Err(format!("{}: expected #rrggbb or (r,g,b) color, got {}", ctx, self.kind_name())),
+        }
+    }
+
+    fn as_range(&self, ctx: &str) -> Result<(f64, f64), String> {
+        match self {
+            Value::Range(a, b) => Ok((*a, *b)),
+            Value::Tuple(v) | Value::List(v) if v.len() == 2 => {
+                Ok((v[0].as_f64(ctx)?, v[1].as_f64(ctx)?))
+            }
+            Value::Number(n) => Ok((*n, *n)),
+            _ => Err(format!("{}: expected frame range start..end, got {}", ctx, self.kind_name())),
+        }
+    }
+
+    fn kind_name(&self) -> &'static str {
+        match self {
+            Value::Number(_) => "number",
+            Value::String(_) => "string",
+            Value::Bool(_) => "bool",
+            Value::Color(_) => "color",
+            Value::Tuple(_) => "tuple",
+            Value::List(_) => "list",
+            Value::Range(_, _) => "range",
+            Value::Mesh(_) => "mesh",
+            Value::ObjectRef(_) => "object_ref",
+            Value::Unit => "unit",
+        }
+    }
+}
+
+struct EvalArgs {
+    pos: Vec<Value>,
+    kw: HashMap<String, Value>,
+}
+
+impl EvalArgs {
+    fn get(&self, idx: usize, name: &str) -> Option<&Value> {
+        self.kw.get(name).or_else(|| self.pos.get(idx))
+    }
+
+    fn f64_or(&self, idx: usize, name: &str, default: f64) -> Result<f64, String> {
+        match self.get(idx, name) {
+            Some(v) => v.as_f64(name),
+            None => Ok(default),
+        }
+    }
+
+    fn str_or(&self, idx: usize, name: &str, default: &str) -> Result<String, String> {
+        match self.get(idx, name) {
+            Some(v) => v.as_str(name),
+            None => Ok(default.to_string()),
+        }
+    }
+
+    fn bool_or(&self, idx: usize, name: &str, default: bool) -> Result<bool, String> {
+        match self.get(idx, name) {
+            Some(v) => v.as_bool(name),
+            None => Ok(default),
+        }
+    }
+}
+
+/// Persistent transactional session supporting multi-turn incremental DSL editing, snapshots, and delta observation.
+#[derive(Debug, Clone)]
+pub struct SceneSession {
+    pub scene: Scene,
+    vars: HashMap<String, Value>,
+    snapshots: BTreeMap<String, (Scene, HashMap<String, Value>)>,
+    last_summary: SceneSummary,
+    mat_counter: u32,
+    inst_counter: u32,
+    light_counter: u32,
+}
+
+impl Default for SceneSession {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl SceneSession {
+    pub fn new() -> Self {
+        let scene = Scene::new();
+        let last_summary = SceneSummary::from_scene(&scene);
+        Self {
+            scene,
+            vars: HashMap::new(),
+            snapshots: BTreeMap::new(),
+            last_summary,
+            mat_counter: 0,
+            inst_counter: 0,
+            light_counter: 0,
+        }
+    }
+
+    pub fn reset(&mut self) {
+        self.scene = Scene::new();
+        self.vars.clear();
+        self.last_summary = SceneSummary::from_scene(&self.scene);
+        self.mat_counter = 0;
+        self.inst_counter = 0;
+        self.light_counter = 0;
+    }
+
+    pub fn snapshot(&mut self, name: &str) {
+        self.snapshots
+            .insert(name.to_string(), (self.scene.clone(), self.vars.clone()));
+    }
+
+    pub fn rollback(&mut self, name: &str) -> Result<(), String> {
+        let (sc, vs) = self
+            .snapshots
+            .get(name)
+            .cloned()
+            .ok_or_else(|| format!("snapshot '{}' not found (available: {:?})", name, self.list_snapshots()))?;
+        self.scene = sc;
+        self.vars = vs;
+        Ok(())
+    }
+
+    pub fn list_snapshots(&self) -> Vec<String> {
+        self.snapshots.keys().cloned().collect()
+    }
+
+    /// Evaluate a HyperBlend DSL script (either resetting first or applying incrementally onto the live scene).
+    pub fn eval_script(&mut self, src: &str, reset_scene: bool) -> Result<(SceneSummary, SceneDiff), String> {
+        let prev = SceneSummary::from_scene(&self.scene);
+        if reset_scene {
+            self.reset();
+        }
+        let stmts = parse(src)?;
+        for stmt in stmts {
+            self.exec_stmt(&stmt)?;
+        }
+        let curr = SceneSummary::from_scene(&self.scene);
+        let diff = SceneDiff::compute(&prev, &curr);
+        self.last_summary = curr.clone();
+        Ok((curr, diff))
+    }
+
+    /// Delta-first observation since the previous turn.
+    pub fn observe_delta(&mut self) -> (SceneSummary, SceneDiff) {
+        let curr = SceneSummary::from_scene(&self.scene);
+        let diff = SceneDiff::compute(&self.last_summary, &curr);
+        self.last_summary = curr.clone();
+        (curr, diff)
+    }
+
+    fn exec_stmt(&mut self, stmt: &Stmt) -> Result<(), String> {
+        match stmt {
+            Stmt::Assign { name, expr, line } => {
+                let val = self.eval_expr(expr).map_err(|e| format!("L{}: {}", line, e))?;
+                match val {
+                    Value::Mesh(part) => {
+                        let hidden_helper = name.starts_with('_');
+                        if !hidden_helper {
+                            self.register_mesh_object(name, &part);
+                            self.vars.insert(name.clone(), Value::ObjectRef(name.clone()));
+                        } else {
+                            self.vars.insert(name.clone(), Value::Mesh(part));
+                        }
+                    }
+                    other => {
+                        self.vars.insert(name.clone(), other);
+                    }
+                }
+                Ok(())
+            }
+            Stmt::Expr { expr, line } => {
+                self.eval_expr(expr).map_err(|e| format!("L{}: {}", line, e))?;
+                Ok(())
+            }
+            Stmt::RigBlock { id, origin, body, line } => {
+                let args = self.eval_args(origin).map_err(|e| format!("L{}: {}", line, e))?;
+                let pos = args.kw.get("pos").map(|v| v.as_vec3("pos")).transpose()?.unwrap_or([0.0; 3]);
+                let rot = args.kw.get("rot").map(|v| v.as_vec3("rot")).transpose()?.unwrap_or([0.0; 3]);
+                let mut bones: Vec<Bone> = Vec::new();
+                let mut bone_tails: HashMap<String, [f64; 3]> = HashMap::new();
+
+                for bs in body {
+                    if let Stmt::Expr { expr: Expr::Call { name, args: bargs, line: bl }, .. } = bs {
+                        if name == "bone" {
+                            let ea = self.eval_args(bargs).map_err(|e| format!("L{}: {}", bl, e))?;
+                            let bname = ea.str_or(0, "name", "bone")?;
+                            let parent = ea.kw.get("parent").map(|v| v.as_str("parent")).transpose()?;
+                            let head = if let Some(hv) = ea.kw.get("head") {
+                                hv.as_vec3("head")?
+                            } else if let Some(ref p) = parent {
+                                *bone_tails.get(p).ok_or_else(|| format!("L{}: parent bone '{}' not found", bl, p))?
+                            } else {
+                                [0.0, 0.0, 0.0]
+                            };
+                            let tail = if let Some(tv) = ea.kw.get("tail") {
+                                tv.as_vec3("tail")?
+                            } else if let Some(lv) = ea.kw.get("len") {
+                                let l = lv.as_f64("len")?;
+                                [head[0], head[1], head[2] + l]
+                            } else {
+                                [head[0], head[1], head[2] + 0.5]
+                            };
+                            let roll_deg = ea.f64_or(99, "roll", 0.0)?;
+                            bone_tails.insert(bname.clone(), tail);
+                            bones.push(Bone { name: bname, parent, head, tail, roll_deg });
+                        } else {
+                            return Err(format!("L{}: expected bone(...) inside rig block, got '{}'", bl, name));
+                        }
+                    }
+                }
+
+                self.scene.rigs.insert(
+                    id.clone(),
+                    Rig {
+                        id: id.clone(),
+                        origin: Transform { translation: pos, rotation_deg: rot, scale: [1.0; 3] },
+                        bones,
+                    },
+                );
+                self.vars.insert(id.clone(), Value::ObjectRef(id.clone()));
+                Ok(())
+            }
+        }
+    }
+
+    fn register_mesh_object(&mut self, name: &str, part: &MeshPart) {
+        let mut mesh = part.mesh.clone();
+        let translation = if part.keep_origin || part.rig_attach.is_some() {
+            [0.0, 0.0, 0.0]
+        } else {
+            // Pivot at bottom-center so turntable/scale animations behave naturally!
+            let bb = mesh.aabb();
+            if bb.is_valid() {
+                let pivot = Vec3::new(bb.center().x, bb.center().y, bb.min.z);
+                mesh.transform(&Mat4::from_translation(-pivot));
+                pivot.to_array()
+            } else {
+                [0.0, 0.0, 0.0]
+            }
+        };
+
+        // Compute automatic skin weights if skinned to a rig without a single bone_name
+        if let Some(ref attach) = part.rig_attach {
+            if attach.bone_name.is_none() {
+                if let Some(rig) = self.scene.rigs.get(&attach.rig_id) {
+                    compute_auto_skin_weights(&mut mesh, rig);
+                }
+            }
+        }
+
+        let mesh_id = format!("mesh_{}", name);
+        self.scene.meshes.insert(mesh_id.clone(), mesh);
+        if !self.scene.materials.contains_key(&part.material_id) {
+            self.scene
+                .materials
+                .insert(part.material_id.clone(), Material::preset(&part.material_id));
+        }
+
+        self.scene.objects.insert(
+            name.to_string(),
+            SceneObject {
+                id: name.to_string(),
+                mesh_id,
+                material_id: part.material_id.clone(),
+                transform: Transform {
+                    translation,
+                    rotation_deg: [0.0, 0.0, 0.0],
+                    scale: [1.0, 1.0, 1.0],
+                },
+                parent: part.parent.clone(),
+                rig_attach: part.rig_attach.clone(),
+                visible: true,
+                collection: part.collection.clone(),
+                tags: part.tags.clone(),
+            },
+        );
+    }
+
+    fn resolve_mesh_part(&self, val: Value, ctx: &str) -> Result<MeshPart, String> {
+        match val {
+            Value::Mesh(p) => Ok(p),
+            Value::ObjectRef(id) | Value::String(id) => {
+                let obj = self
+                    .scene
+                    .objects
+                    .get(&id)
+                    .ok_or_else(|| format!("{}: object '{}' not found", ctx, id))?;
+                let mesh = self
+                    .scene
+                    .meshes
+                    .get(&obj.mesh_id)
+                    .ok_or_else(|| format!("{}: mesh for '{}' missing", ctx, id))?;
+                let mut world_mesh = mesh.transformed(&obj.transform.to_mat4());
+                world_mesh.compute_normals(mesh.smooth_angle_deg);
+                Ok(MeshPart {
+                    mesh: world_mesh,
+                    material_id: obj.material_id.clone(),
+                    parent: obj.parent.clone(),
+                    rig_attach: obj.rig_attach.clone(),
+                    collection: obj.collection.clone(),
+                    tags: obj.tags.clone(),
+                    keep_origin: false,
+                })
+            }
+            other => Err(format!("{}: expected mesh or object reference, got {}", ctx, other.kind_name())),
+        }
+    }
+
+    fn resolve_aabb(&self, val: &Value, ctx: &str) -> Result<Aabb, String> {
+        match val {
+            Value::Mesh(p) => Ok(p.mesh.aabb()),
+            Value::ObjectRef(id) | Value::String(id) => {
+                if id == "all" {
+                    let mut bb = Aabb::EMPTY;
+                    for obj in self.scene.objects.values() {
+                        if obj.visible {
+                            if let Some(m) = self.scene.meshes.get(&obj.mesh_id) {
+                                bb = bb.merge(&m.aabb().transform(&obj.transform.to_mat4()));
+                            }
+                        }
+                    }
+                    return Ok(bb);
+                }
+                let obj = self
+                    .scene
+                    .objects
+                    .get(id)
+                    .ok_or_else(|| format!("{}: target object '{}' not found", ctx, id))?;
+                let mesh = self.scene.meshes.get(&obj.mesh_id).unwrap();
+                Ok(mesh.aabb().transform(&obj.transform.to_mat4()))
+            }
+            _ => Err(format!("{}: expected object name or mesh for target", ctx)),
+        }
+    }
+
+    fn eval_args(&mut self, args: &[Arg]) -> Result<EvalArgs, String> {
+        let mut pos = Vec::new();
+        let mut kw = HashMap::new();
+        for a in args {
+            let v = self.eval_expr(&a.value)?;
+            if let Some(ref k) = a.name {
+                kw.insert(k.clone(), v);
+            } else {
+                pos.push(v);
+            }
+        }
+        Ok(EvalArgs { pos, kw })
+    }
+
+    fn eval_expr(&mut self, expr: &Expr) -> Result<Value, String> {
+        match expr {
+            Expr::Number(n) => Ok(Value::Number(*n)),
+            Expr::String(s) => Ok(Value::String(s.clone())),
+            Expr::Bool(b) => Ok(Value::Bool(*b)),
+            Expr::Color(c) => Ok(Value::Color(*c)),
+            Expr::Ident(s) => {
+                if let Some(v) = self.vars.get(s) {
+                    Ok(v.clone())
+                } else if self.scene.objects.contains_key(s) || self.scene.rigs.contains_key(s) {
+                    Ok(Value::ObjectRef(s.clone()))
+                } else {
+                    // Allow bare semantic keywords like `top`, `all`, `x`, `z`, `center`, `sharp`
+                    Ok(Value::String(s.clone()))
+                }
+            }
+            Expr::Tuple(items) => {
+                let mut vals = Vec::with_capacity(items.len());
+                for it in items {
+                    vals.push(self.eval_expr(it)?);
+                }
+                Ok(Value::Tuple(vals))
+            }
+            Expr::List(items) => {
+                let mut vals = Vec::with_capacity(items.len());
+                for it in items {
+                    vals.push(self.eval_expr(it)?);
+                }
+                Ok(Value::List(vals))
+            }
+            Expr::Range(a, b) => {
+                let va = self.eval_expr(a)?.as_f64("range start")?;
+                let vb = self.eval_expr(b)?.as_f64("range end")?;
+                Ok(Value::Range(va, vb))
+            }
+            Expr::Neg(inner) => {
+                let v = self.eval_expr(inner)?;
+                match v {
+                    Value::Number(n) => Ok(Value::Number(-n)),
+                    Value::Tuple(xs) => {
+                        let negs: Result<Vec<Value>, String> = xs
+                            .into_iter()
+                            .map(|x| Ok(Value::Number(-x.as_f64("neg")?)))
+                            .collect();
+                        Ok(Value::Tuple(negs?))
+                    }
+                    _ => Err("unary '-' requires number or vector".into()),
+                }
+            }
+            Expr::BinOp(l, op, r) => {
+                let a = self.eval_expr(l)?.as_f64("lhs")?;
+                let b = self.eval_expr(r)?.as_f64("rhs")?;
+                Ok(Value::Number(match op {
+                    BinOp::Add => a + b,
+                    BinOp::Sub => a - b,
+                    BinOp::Mul => a * b,
+                    BinOp::Div => if b.abs() > 1e-12 { a / b } else { 0.0 },
+                }))
+            }
+            Expr::Call { name, args, .. } => self.eval_call(name, args),
+            Expr::Pipe { lhs, op_name, args, .. } => {
+                let lhs_val = self.eval_expr(lhs)?;
+                self.eval_pipe(lhs_val, op_name, args)
+            }
+        }
+    }
+
+    fn eval_call(&mut self, name: &str, raw_args: &[Arg]) -> Result<Value, String> {
+        let a = self.eval_args(raw_args)?;
+        match name {
+            // === Scene configuration ===
+            "units" => {
+                let u = a.str_or(0, "unit", "m")?;
+                self.scene.units = Units::from_str_loose(&u)
+                    .ok_or_else(|| format!("unknown unit '{}' (use m, cm, mm, in, ft)", u))?;
+                Ok(Value::Unit)
+            }
+            "timeline" => {
+                let fps = a.f64_or(0, "fps", 30.0)?;
+                let start = a.f64_or(99, "start", 0.0)? as u32;
+                let end = if let Some(v) = a.kw.get("end") {
+                    v.as_f64("end")? as u32
+                } else if let Some(v) = a.get(1, "frames") {
+                    v.as_f64("frames")? as u32
+                } else {
+                    120
+                };
+                self.scene.timeline = Timeline { fps, start_frame: start, end_frame: end };
+                Ok(Value::Unit)
+            }
+            "env" => {
+                let preset_s = a.str_or(0, "preset", "studio_softbox")?;
+                let preset = match preset_s.to_ascii_lowercase().as_str() {
+                    "studio" | "studio_softbox" | "softbox" => EnvPreset::StudioSoftbox,
+                    "overcast" => EnvPreset::Overcast,
+                    "sunset" | "golden" => EnvPreset::Sunset,
+                    "night" | "night_neon" | "neon" => EnvPreset::NightNeon,
+                    "dark" | "dark_studio" => EnvPreset::DarkStudio,
+                    "solid" => EnvPreset::Solid,
+                    _ => EnvPreset::StudioSoftbox,
+                };
+                let strength = a.f64_or(1, "strength", 1.0)? as f32;
+                let bg_color = a
+                    .kw
+                    .get("bg")
+                    .or_else(|| a.kw.get("color"))
+                    .map(|v| v.as_color("bg"))
+                    .transpose()?
+                    .unwrap_or(self.scene.environment.bg_color);
+                let hdri_path = a.kw.get("hdri").map(|v| v.as_str("hdri")).transpose()?;
+                self.scene.environment = Environment { preset, strength, bg_color, hdri_path };
+                Ok(Value::Unit)
+            }
+            "load_blend" => {
+                let p = a.str_or(0, "path", "")?;
+                if !p.is_empty() {
+                    self.scene.external_blends.push(p);
+                }
+                Ok(Value::Unit)
+            }
+
+            // === Primitives ===
+            "box" => {
+                let w = a.f64_or(0, "w", 1.0)?;
+                let d = a.f64_or(1, "d", w)?;
+                let h = a.f64_or(2, "h", d)?;
+                Ok(Value::Mesh(MeshPart::from_mesh(make_box(w, d, h))))
+            }
+            "cube" => {
+                let s = a.f64_or(0, "size", 1.0)?;
+                Ok(Value::Mesh(MeshPart::from_mesh(make_box(s, s, s))))
+            }
+            "cyl" | "cylinder" => {
+                let r = a.f64_or(0, "r", 0.5)?;
+                let h = a.f64_or(1, "h", 1.0)?;
+                let segs = a.f64_or(2, "segs", 32.0)? as u32;
+                Ok(Value::Mesh(MeshPart::from_mesh(make_cylinder(r, h, segs))))
+            }
+            "cone" | "frustum" => {
+                let r1 = a.f64_or(0, "r1", 0.5)?;
+                let r2 = a.f64_or(1, "r2", 0.0)?;
+                let h = a.f64_or(2, "h", 1.0)?;
+                let segs = a.f64_or(3, "segs", 32.0)? as u32;
+                Ok(Value::Mesh(MeshPart::from_mesh(make_cone(r1, r2, h, segs))))
+            }
+            "prism" => {
+                let sides = a.f64_or(0, "sides", 6.0)? as u32;
+                let r = a.f64_or(1, "r", 0.5)?;
+                let h = a.f64_or(2, "h", 1.0)?;
+                Ok(Value::Mesh(MeshPart::from_mesh(make_prism(sides, r, h))))
+            }
+            "sphere" => {
+                let r = a.f64_or(0, "r", 0.5)?;
+                let segs = a.f64_or(1, "segs", 32.0)? as u32;
+                let rings = a.f64_or(2, "rings", (segs / 2).max(12) as f64)? as u32;
+                Ok(Value::Mesh(MeshPart::from_mesh(make_sphere(r, segs, rings))))
+            }
+            "torus" => {
+                let major = a.f64_or(0, "major", 0.5)?;
+                let minor = a.f64_or(1, "minor", 0.15)?;
+                let segs = a.f64_or(2, "segs", 32.0)? as u32;
+                let msegs = a.f64_or(3, "minor_segs", 16.0)? as u32;
+                Ok(Value::Mesh(MeshPart::from_mesh(make_torus(major, minor, segs, msegs))))
+            }
+            "capsule" => {
+                let r = a.f64_or(0, "r", 0.2)?;
+                let h = a.f64_or(1, "h", 1.0)?;
+                let segs = a.f64_or(2, "segs", 24.0)? as u32;
+                Ok(Value::Mesh(MeshPart::from_mesh(make_capsule(r, h, segs))))
+            }
+            "plane" | "floor" => {
+                let w = a.f64_or(0, "w", 10.0)?;
+                let d = a.f64_or(1, "d", w)?;
+                let t = a.f64_or(2, "thickness", 0.02)?;
+                let mut part = MeshPart::from_mesh(make_plane(w, d, t));
+                part.tags.push("floor".into());
+                part.keep_origin = true;
+                Ok(Value::Mesh(part))
+            }
+            "extrude" => {
+                let pts_val = a.get(0, "pts").ok_or("extrude requires pts=[(x,y), ...]")?;
+                let h = a.f64_or(1, "h", 1.0)?;
+                let pts = parse_vec2_list(pts_val, "extrude.pts")?;
+                Ok(Value::Mesh(MeshPart::from_mesh(extrude_polygon(&pts, h))))
+            }
+            "revolve" | "lathe" => {
+                let prof_val = a.get(0, "profile").ok_or("revolve requires profile=[(r,z), ...]")?;
+                let segs = a.f64_or(1, "segs", 36.0)? as u32;
+                let pts = parse_vec2_list(prof_val, "revolve.profile")?;
+                Ok(Value::Mesh(MeshPart::from_mesh(revolve_profile(&pts, segs))))
+            }
+            "tube" | "sweep" => {
+                let path_val = a.get(0, "path").ok_or("tube requires path=[(x,y,z), ...]")?;
+                let r = a.f64_or(1, "r", 0.1)?;
+                let segs = a.f64_or(2, "segs", 16.0)? as u32;
+                let closed = a.bool_or(3, "closed", false)?;
+                let path = parse_vec3_list(path_val, "tube.path")?;
+                Ok(Value::Mesh(MeshPart::from_mesh(sweep_tube(&path, r, segs, closed))))
+            }
+            "loft" => {
+                let rings_val = a.get(0, "rings").ok_or("loft requires rings=[[(x,y,z),...], ...]")?;
+                let closed = a.bool_or(1, "closed", false)?;
+                let rings = match rings_val {
+                    Value::List(items) => items
+                        .iter()
+                        .map(|r| parse_vec3_list(r, "loft.ring"))
+                        .collect::<Result<Vec<_>, _>>()?,
+                    _ => return Err("loft.rings must be a list of point lists".into()),
+                };
+                Ok(Value::Mesh(MeshPart::from_mesh(loft_rings(&rings, closed))))
+            }
+            "load" => {
+                let path = a.str_or(0, "path", "")?;
+                let mesh = hb_export::import_mesh(Path::new(&path))?;
+                Ok(Value::Mesh(MeshPart::from_mesh(mesh)))
+            }
+
+            // === O(V) Instancing ===
+            "inst" | "instance" => {
+                let proto_val = a.get(0, "proto").ok_or("inst requires a prototype mesh or object")?.clone();
+                let proto = self.resolve_mesh_part(proto_val, "inst")?;
+                let at_val = a.get(1, "at").ok_or("inst requires at=[(x,y,z), ...]")?;
+                let positions = parse_vec3_list(at_val, "inst.at")?;
+                let rots = a
+                    .kw
+                    .get("rot")
+                    .map(|v| parse_vec3_list(v, "inst.rot"))
+                    .transpose()?;
+                let scales = a
+                    .kw
+                    .get("scale")
+                    .map(|v| parse_vec3_list(v, "inst.scale"))
+                    .transpose()?;
+                let prefix = a.str_or(99, "prefix", "inst")?;
+                let mat_override = a.kw.get("mat").map(|v| v.as_str("mat")).transpose()?;
+
+                self.inst_counter += 1;
+                let shared_mesh_id = format!("inst_mesh_{}_{}", prefix, self.inst_counter);
+                let mut mesh = proto.mesh.clone();
+                let bb = mesh.aabb();
+                if bb.is_valid() {
+                    let piv = Vec3::new(bb.center().x, bb.center().y, bb.min.z);
+                    mesh.transform(&Mat4::from_translation(-piv));
+                }
+                self.scene.meshes.insert(shared_mesh_id.clone(), mesh);
+
+                let mat_id = mat_override.unwrap_or(proto.material_id);
+                if !self.scene.materials.contains_key(&mat_id) {
+                    self.scene.materials.insert(mat_id.clone(), Material::preset(&mat_id));
+                }
+
+                for (idx, pos) in positions.iter().enumerate() {
+                    let obj_id = format!("{}_{}_{}", prefix, self.inst_counter, idx);
+                    let rot = rots.as_ref().and_then(|r| r.get(idx).copied()).unwrap_or([0.0; 3]);
+                    let scale = scales.as_ref().and_then(|s| s.get(idx).copied()).unwrap_or([1.0; 3]);
+                    self.scene.objects.insert(
+                        obj_id.clone(),
+                        SceneObject {
+                            id: obj_id,
+                            mesh_id: shared_mesh_id.clone(),
+                            material_id: mat_id.clone(),
+                            transform: Transform { translation: *pos, rotation_deg: rot, scale },
+                            parent: proto.parent.clone(),
+                            rig_attach: None,
+                            visible: true,
+                            collection: proto.collection.clone(),
+                            tags: proto.tags.clone(),
+                        },
+                    );
+                }
+                Ok(Value::Unit)
+            }
+
+            // === Lights ===
+            "light_sun" => {
+                self.light_counter += 1;
+                let id = a.str_or(0, "id", &format!("sun_{}", self.light_counter))?;
+                let dir = a.kw.get("dir").map(|v| v.as_vec3("dir")).transpose()?.unwrap_or([-0.6, -0.5, -1.0]);
+                let energy = a.f64_or(99, "energy", 3.5)? as f32;
+                let angle_deg = a.f64_or(99, "angle", 1.5)?;
+                let color = a.kw.get("color").map(|v| v.as_color("color")).transpose()?.unwrap_or([1.0, 0.96, 0.90]);
+                self.scene.lights.push(Light {
+                    id,
+                    kind: LightKind::Sun { direction: dir, angle_deg },
+                    color,
+                    energy,
+                });
+                Ok(Value::Unit)
+            }
+            "light_area" => {
+                self.light_counter += 1;
+                let id = a.str_or(0, "id", &format!("area_{}", self.light_counter))?;
+                let position = a.kw.get("pos").map(|v| v.as_vec3("pos")).transpose()?.unwrap_or([3.0, -3.0, 4.0]);
+                let target = a.kw.get("target").map(|v| v.as_vec3("target")).transpose()?.unwrap_or([0.0, 0.0, 0.5]);
+                let size = a.kw.get("size").map(|v| v.as_vec2("size")).transpose()?.unwrap_or([2.0, 2.0]);
+                let energy = a.f64_or(99, "energy", 180.0)? as f32;
+                let color = a.kw.get("color").map(|v| v.as_color("color")).transpose()?.unwrap_or([1.0, 0.97, 0.92]);
+                self.scene.lights.push(Light {
+                    id,
+                    kind: LightKind::Area { position, target, size },
+                    color,
+                    energy,
+                });
+                Ok(Value::Unit)
+            }
+            "light_point" => {
+                self.light_counter += 1;
+                let id = a.str_or(0, "id", &format!("point_{}", self.light_counter))?;
+                let position = a.kw.get("pos").map(|v| v.as_vec3("pos")).transpose()?.unwrap_or([2.0, -2.0, 3.0]);
+                let radius = a.f64_or(99, "radius", 0.15)?;
+                let energy = a.f64_or(99, "energy", 100.0)? as f32;
+                let color = a.kw.get("color").map(|v| v.as_color("color")).transpose()?.unwrap_or([1.0, 1.0, 1.0]);
+                self.scene.lights.push(Light {
+                    id,
+                    kind: LightKind::Point { position, radius },
+                    color,
+                    energy,
+                });
+                Ok(Value::Unit)
+            }
+            "light_spot" => {
+                self.light_counter += 1;
+                let id = a.str_or(0, "id", &format!("spot_{}", self.light_counter))?;
+                let position = a.kw.get("pos").map(|v| v.as_vec3("pos")).transpose()?.unwrap_or([3.0, -3.0, 4.0]);
+                let target = a.kw.get("target").map(|v| v.as_vec3("target")).transpose()?.unwrap_or([0.0, 0.0, 0.5]);
+                let spot_deg = a.f64_or(99, "spot", 45.0)?;
+                let blend = a.f64_or(99, "blend", 0.2)?;
+                let energy = a.f64_or(99, "energy", 240.0)? as f32;
+                let color = a.kw.get("color").map(|v| v.as_color("color")).transpose()?.unwrap_or([1.0, 0.98, 0.95]);
+                self.scene.lights.push(Light {
+                    id,
+                    kind: LightKind::Spot { position, target, spot_deg, blend },
+                    color,
+                    energy,
+                });
+                Ok(Value::Unit)
+            }
+
+            // === Cameras (with Smart Auto-Framing!) ===
+            "cam" | "camera" => {
+                let id = a.str_or(0, "id", "main")?;
+                let position = a.kw.get("pos").map(|v| v.as_vec3("pos")).transpose()?.unwrap_or([4.0, -4.0, 3.0]);
+                let target = if let Some(tv) = a.kw.get("target") {
+                    tv.as_vec3("target")?
+                } else if let Some(lv) = a.kw.get("look_at") {
+                    self.resolve_aabb(lv, "cam.look_at")?.center().to_array()
+                } else {
+                    [0.0, 0.0, 0.5]
+                };
+                let lens_mm = a.f64_or(99, "lens", 50.0)?;
+                let dof_fstop = a.kw.get("dof_fstop").map(|v| v.as_f64("dof_fstop")).transpose()?;
+                let dof_focus_dist = a.kw.get("dof_focus").map(|v| v.as_f64("dof_focus")).transpose()?;
+                let auto_frame = if let Some(fv) = a.kw.get("frame") {
+                    let target_ids = match fv {
+                        Value::String(s) | Value::ObjectRef(s) if s == "all" => Vec::new(),
+                        Value::String(s) | Value::ObjectRef(s) => vec![s.clone()],
+                        Value::List(xs) => xs.iter().map(|x| x.as_str("frame")).collect::<Result<Vec<_>, _>>()?,
+                        _ => Vec::new(),
+                    };
+                    let ang = a.kw.get("angle").map(|v| v.as_vec2("angle")).transpose()?.unwrap_or([38.0, 24.0]);
+                    let fill = a.f64_or(99, "fill", 0.72)?;
+                    Some(AutoFrameSpec {
+                        target_ids,
+                        azimuth_deg: ang[0],
+                        elevation_deg: ang[1],
+                        fill,
+                    })
+                } else {
+                    None
+                };
+
+                // Replace existing camera with same id or push new (front = active)
+                let cam = Camera {
+                    id: id.clone(),
+                    position,
+                    target,
+                    up: [0.0, 0.0, 1.0],
+                    lens_mm,
+                    sensor_width_mm: 36.0,
+                    dof_fstop,
+                    dof_focus_dist,
+                    auto_frame,
+                };
+                if let Some(pos_idx) = self.scene.cameras.iter().position(|c| c.id == id) {
+                    self.scene.cameras[pos_idx] = cam;
+                } else {
+                    self.scene.cameras.insert(0, cam);
+                }
+                Ok(Value::ObjectRef(id))
+            }
+
+            // === Animation Verbs ===
+            "anim" => {
+                let target_id = a.str_or(0, "target", "")?;
+                let (f0, f1) = a.get(1, "frames").ok_or("anim requires frame range start..end")?.as_range("anim")?;
+                let ease = Easing::from_name(&a.str_or(99, "ease", "cubic_in_out")?);
+                self.extend_timeline(f1 as u32);
+
+                let base_tr = self.scene.objects.get(&target_id).map(|o| o.transform).unwrap_or_default();
+                if let Some(mv) = a.kw.get("move") {
+                    let d = mv.as_vec3("move")?;
+                    let p0 = base_tr.translation;
+                    let p1 = [p0[0] + d[0], p0[1] + d[1], p0[2] + d[2]];
+                    self.push_track(&target_id, AnimChannel::Translation, f0, p0, f1, p1, ease);
+                }
+                if let Some(to_p) = a.kw.get("to_pos") {
+                    let p0 = a.kw.get("from_pos").map(|v| v.as_vec3("from_pos")).transpose()?.unwrap_or(base_tr.translation);
+                    let p1 = to_p.as_vec3("to_pos")?;
+                    self.push_track(&target_id, AnimChannel::Translation, f0, p0, f1, p1, ease);
+                }
+                if let Some(rv) = a.kw.get("rot") {
+                    let d = rv.as_vec3("rot")?;
+                    let r0 = a.kw.get("from_rot").map(|v| v.as_vec3("from_rot")).transpose()?.unwrap_or(base_tr.rotation_deg);
+                    let r1 = [r0[0] + d[0], r0[1] + d[1], r0[2] + d[2]];
+                    self.push_track(&target_id, AnimChannel::RotationDeg, f0, r0, f1, r1, ease);
+                }
+                if let Some(sv) = a.kw.get("scale") {
+                    let s1 = sv.as_vec3("scale")?;
+                    let s0 = a.kw.get("from_scale").map(|v| v.as_vec3("from_scale")).transpose()?.unwrap_or(base_tr.scale);
+                    self.push_track(&target_id, AnimChannel::Scale, f0, s0, f1, s1, ease);
+                }
+                Ok(Value::Unit)
+            }
+            "turntable" => {
+                let target_id = a.str_or(0, "target", "")?;
+                let (f0, f1) = a.get(1, "frames").ok_or("turntable requires start..end")?.as_range("turntable")?;
+                let deg = a.f64_or(2, "deg", 360.0)?;
+                let axis = a.str_or(99, "axis", "z")?;
+                let ease = Easing::from_name(&a.str_or(99, "ease", "linear")?);
+                self.extend_timeline(f1 as u32);
+                let base = self.scene.objects.get(&target_id).map(|o| o.transform.rotation_deg).unwrap_or([0.0; 3]);
+                let mut end = base;
+                match axis.to_ascii_lowercase().as_str() {
+                    "x" => end[0] += deg,
+                    "y" => end[1] += deg,
+                    _ => end[2] += deg,
+                }
+                self.push_track(&target_id, AnimChannel::RotationDeg, f0, base, f1, end, ease);
+                Ok(Value::Unit)
+            }
+            "orbit_cam" => {
+                let cam_id = a.str_or(0, "cam", "main")?;
+                let (f0, f1) = a.get(1, "frames").or_else(|| a.get(2, "frames")).ok_or("orbit_cam requires start..end")?.as_range("orbit_cam")?;
+                let target = if let Some(tv) = a.kw.get("target") {
+                    match tv {
+                        Value::ObjectRef(_) | Value::String(_) => self.resolve_aabb(tv, "orbit_cam.target")?.center().to_array(),
+                        _ => tv.as_vec3("target")?,
+                    }
+                } else {
+                    [0.0, 0.0, 0.5]
+                };
+                let deg = a.f64_or(99, "deg", 360.0)?;
+                let elev_deg = a.f64_or(99, "elev", 25.0)?;
+                let radius = a.f64_or(99, "radius", 3.5)?;
+                let start_angle = a.f64_or(99, "start_angle", -45.0)?;
+                let ease = Easing::from_name(&a.str_or(99, "ease", "linear")?);
+                self.extend_timeline(f1 as u32);
+
+                let steps = 24usize;
+                let mut pos_kfs = Vec::with_capacity(steps + 1);
+                let el = elev_deg.to_radians();
+                for s in 0..=steps {
+                    let u = s as f64 / steps as f64;
+                    let eu = ease.eval(u);
+                    let az = (start_angle + deg * eu).to_radians();
+                    let fr = f0 + (f1 - f0) * u;
+                    let p = [
+                        target[0] + radius * el.cos() * az.cos(),
+                        target[1] + radius * el.cos() * az.sin(),
+                        target[2] + radius * el.sin(),
+                    ];
+                    pos_kfs.push(Keyframe { frame: fr, value: p, easing: Easing::Linear });
+                }
+                self.scene.animations.push(AnimTrack {
+                    target_id: cam_id.clone(),
+                    channel: AnimChannel::CameraPos,
+                    keyframes: pos_kfs,
+                });
+                self.scene.animations.push(AnimTrack {
+                    target_id: cam_id,
+                    channel: AnimChannel::CameraTarget,
+                    keyframes: vec![
+                        Keyframe { frame: f0, value: target, easing: Easing::Linear },
+                        Keyframe { frame: f1, value: target, easing: Easing::Linear },
+                    ],
+                });
+                Ok(Value::Unit)
+            }
+            "dolly_cam" => {
+                let cam_id = a.str_or(0, "cam", "main")?;
+                let (f0, f1) = a.get(1, "frames").ok_or("dolly_cam requires start..end")?.as_range("dolly_cam")?;
+                let from = a.kw.get("from").ok_or("dolly_cam requires from=(x,y,z)")?.as_vec3("from")?;
+                let to = a.kw.get("to").ok_or("dolly_cam requires to=(x,y,z)")?.as_vec3("to")?;
+                let target = a.kw.get("target").map(|v| v.as_vec3("target")).transpose()?.unwrap_or([0.0, 0.0, 0.5]);
+                let ease = Easing::from_name(&a.str_or(99, "ease", "cubic_in_out")?);
+                self.extend_timeline(f1 as u32);
+                self.push_track(&cam_id, AnimChannel::CameraPos, f0, from, f1, to, ease);
+                self.push_track(&cam_id, AnimChannel::CameraTarget, f0, target, f1, target, Easing::Linear);
+                Ok(Value::Unit)
+            }
+            "follow_path" => {
+                let target_id = a.str_or(0, "target", "")?;
+                let (f0, f1) = a.get(1, "frames").ok_or("follow_path requires start..end")?.as_range("follow_path")?;
+                let pts = parse_vec3_list(a.kw.get("points").ok_or("follow_path requires points=[...]")?, "points")?;
+                let ease = Easing::from_name(&a.str_or(99, "ease", "cubic_in_out")?);
+                self.extend_timeline(f1 as u32);
+                if pts.len() >= 2 {
+                    let mut kfs = Vec::with_capacity(pts.len());
+                    let m = pts.len() - 1;
+                    for (i, &p) in pts.iter().enumerate() {
+                        let fr = f0 + (f1 - f0) * (i as f64 / m as f64);
+                        kfs.push(Keyframe { frame: fr, value: p, easing: ease });
+                    }
+                    self.scene.animations.push(AnimTrack {
+                        target_id,
+                        channel: AnimChannel::Translation,
+                        keyframes: kfs,
+                    });
+                }
+                Ok(Value::Unit)
+            }
+            "oscillate" => {
+                let target_id = a.str_or(0, "target", "")?;
+                let (f0, f1) = a.get(1, "frames").ok_or("oscillate requires start..end")?.as_range("oscillate")?;
+                let axis = a.str_or(99, "axis", "z")?;
+                let amp = a.f64_or(99, "amp", 0.2)?;
+                let freq = a.f64_or(99, "freq", 1.0)?;
+                self.extend_timeline(f1 as u32);
+                let base = self.scene.objects.get(&target_id).map(|o| o.transform.translation).unwrap_or([0.0; 3]);
+                let steps = ((freq * 16.0).ceil() as usize).clamp(8, 64);
+                let mut kfs = Vec::with_capacity(steps + 1);
+                for s in 0..=steps {
+                    let u = s as f64 / steps as f64;
+                    let off = (u * freq * 2.0 * std::f64::consts::PI).sin() * amp;
+                    let mut p = base;
+                    match axis.to_ascii_lowercase().as_str() {
+                        "x" => p[0] += off,
+                        "y" => p[1] += off,
+                        _ => p[2] += off,
+                    }
+                    kfs.push(Keyframe { frame: f0 + (f1 - f0) * u, value: p, easing: Easing::Linear });
+                }
+                self.scene.animations.push(AnimTrack {
+                    target_id,
+                    channel: AnimChannel::Translation,
+                    keyframes: kfs,
+                });
+                Ok(Value::Unit)
+            }
+            "pose" => {
+                let rig_id = a.str_or(0, "rig", "")?;
+                let bone = a.str_or(1, "bone", "")?;
+                let (f0, f1) = a.get(2, "frames").map(|v| v.as_range("pose")).transpose()?.unwrap_or((0.0, 0.0));
+                let from = a.kw.get("from").map(|v| v.as_vec3("from")).transpose()?.unwrap_or([0.0; 3]);
+                let to = a.kw.get("to").or_else(|| a.kw.get("rot")).ok_or("pose requires to=(rx,ry,rz) or rot=(...)")?.as_vec3("to")?;
+                let ease = Easing::from_name(&a.str_or(99, "ease", "cubic_in_out")?);
+                self.extend_timeline(f1 as u32);
+                self.push_track(&rig_id, AnimChannel::BoneRotDeg { bone }, f0, from, f1, to, ease);
+                Ok(Value::Unit)
+            }
+            "ik" => {
+                let rig_id = a.str_or(0, "rig", "")?;
+                let tip_bone = a.str_or(99, "tip", "")?;
+                let (f0, f1) = a
+                    .get(1, "frames")
+                    .or_else(|| a.kw.get("frame"))
+                    .map(|v| v.as_range("ik"))
+                    .transpose()?
+                    .unwrap_or((0.0, 0.0));
+                let to = a
+                    .kw
+                    .get("to")
+                    .or_else(|| a.kw.get("target"))
+                    .ok_or("ik requires to=(x,y,z) or target=(x,y,z)")?
+                    .as_vec3("ik.to")?;
+                let from = a.kw.get("from").map(|v| v.as_vec3("from")).transpose()?.unwrap_or(to);
+                let ease = Easing::from_name(&a.str_or(99, "ease", "cubic_in_out")?);
+                self.extend_timeline(f1 as u32);
+                self.push_track(&rig_id, AnimChannel::IkTarget { tip_bone }, f0, from, f1, to, ease);
+                Ok(Value::Unit)
+            }
+
+            // === Hierarchy / Utility ===
+            "parent" => {
+                let child = a.str_or(0, "child", "")?;
+                let par = a.str_or(1, "parent", "")?;
+                if let Some(o) = self.scene.objects.get_mut(&child) {
+                    o.parent = Some(par);
+                }
+                Ok(Value::Unit)
+            }
+            "hide" => {
+                let id = a.str_or(0, "id", "")?;
+                if let Some(o) = self.scene.objects.get_mut(&id) {
+                    o.visible = false;
+                }
+                Ok(Value::Unit)
+            }
+            "delete" => {
+                let id = a.str_or(0, "id", "")?;
+                self.scene.objects.remove(&id);
+                Ok(Value::Unit)
+            }
+            unknown => {
+                const KNOWN: &[&str] = &[
+                    "units", "timeline", "env", "load_blend", "box", "cube", "cyl", "cone", "prism",
+                    "sphere", "torus", "capsule", "plane", "extrude", "revolve", "tube", "loft", "load",
+                    "inst", "light_sun", "light_area", "light_point", "light_spot", "cam", "anim",
+                    "turntable", "orbit_cam", "dolly_cam", "follow_path", "oscillate", "pose", "ik",
+                    "parent", "hide", "delete",
+                ];
+                Err(unknown_with_hint("function", unknown, KNOWN))
+            }
+        }
+    }
+
+    fn eval_pipe(&mut self, lhs: Value, op: &str, raw_args: &[Arg]) -> Result<Value, String> {
+        let mut part = self.resolve_mesh_part(lhs, op)?;
+        let a = self.eval_args(raw_args)?;
+
+        match op {
+            "bevel" => {
+                let amt = a.f64_or(0, "amount", 0.05)?;
+                let sel = Selector::from_name(&a.str_or(1, "sel", "all")?);
+                let segs = a.f64_or(2, "segs", 2.0)? as u32;
+                part.mesh = bevel_mesh(&part.mesh, amt, &sel, segs);
+            }
+            "shell" | "solidify" => {
+                let thick = a.f64_or(0, "thickness", 0.05)?;
+                let open_s = a.get(1, "open").map(|v| v.as_str("open")).transpose()?;
+                let open_sel = open_s.as_deref().map(Selector::from_name);
+                part.mesh = shell_mesh(&part.mesh, thick, open_sel.as_ref());
+            }
+            "subsurf" | "smooth" => {
+                let levels = a.f64_or(0, "levels", 2.0)? as u32;
+                part.mesh = subsurf_mesh(&part.mesh, levels);
+            }
+            "decimate" => {
+                let ratio = a.f64_or(0, "ratio", 0.5)?;
+                part.mesh = decimate_mesh(&part.mesh, ratio);
+            }
+            "cut" | "sub" | "diff" => {
+                let tool = self.resolve_mesh_part(
+                    a.get(0, "tool").ok_or("cut requires a tool mesh")?.clone(),
+                    "cut",
+                )?;
+                if let Some(at_val) = a.kw.get("at") {
+                    for p in parse_vec3_list(at_val, "cut.at")? {
+                        let moved = tool.mesh.transformed(&Mat4::from_translation(Vec3::from_array(p)));
+                        part.mesh = csg_boolean(&part.mesh, &moved, CsgOp::Difference);
+                    }
+                } else {
+                    part.mesh = csg_boolean(&part.mesh, &tool.mesh, CsgOp::Difference);
+                }
+            }
+            "union" | "add" => {
+                let tool = self.resolve_mesh_part(
+                    a.get(0, "tool").ok_or("union requires a tool mesh")?.clone(),
+                    "union",
+                )?;
+                if let Some(at_val) = a.kw.get("at") {
+                    for p in parse_vec3_list(at_val, "union.at")? {
+                        let moved = tool.mesh.transformed(&Mat4::from_translation(Vec3::from_array(p)));
+                        part.mesh = csg_boolean(&part.mesh, &moved, CsgOp::Union);
+                    }
+                } else {
+                    part.mesh = csg_boolean(&part.mesh, &tool.mesh, CsgOp::Union);
+                }
+            }
+            "intersect" => {
+                let tool = self.resolve_mesh_part(
+                    a.get(0, "tool").ok_or("intersect requires a tool mesh")?.clone(),
+                    "intersect",
+                )?;
+                part.mesh = csg_boolean(&part.mesh, &tool.mesh, CsgOp::Intersect);
+            }
+            "merge" => {
+                let tool = self.resolve_mesh_part(
+                    a.get(0, "tool").ok_or("merge requires a mesh")?.clone(),
+                    "merge",
+                )?;
+                part.mesh.merge(&tool.mesh);
+            }
+            "move" | "translate" => {
+                let v = if a.pos.len() == 3 {
+                    [a.f64_or(0, "x", 0.0)?, a.f64_or(1, "y", 0.0)?, a.f64_or(2, "z", 0.0)?]
+                } else if let Some(tv) = a.get(0, "offset").or_else(|| a.kw.get("pos")) {
+                    tv.as_vec3("move")?
+                } else {
+                    [a.f64_or(99, "x", 0.0)?, a.f64_or(99, "y", 0.0)?, a.f64_or(99, "z", 0.0)?]
+                };
+                part.mesh.transform(&Mat4::from_translation(Vec3::from_array(v)));
+            }
+            "rot" | "rotate" => {
+                let v = if a.pos.len() == 3 {
+                    [a.f64_or(0, "rx", 0.0)?, a.f64_or(1, "ry", 0.0)?, a.f64_or(2, "rz", 0.0)?]
+                } else if let Some(tv) = a.get(0, "deg") {
+                    tv.as_vec3("rot")?
+                } else {
+                    [a.f64_or(99, "x", 0.0)?, a.f64_or(99, "y", 0.0)?, a.f64_or(99, "z", 0.0)?]
+                };
+                let q = Quat::from_euler_xyz_deg(v);
+                part.mesh.transform(&q.to_mat4());
+            }
+            "scale" => {
+                let s = if a.pos.len() == 3 {
+                    [a.f64_or(0, "sx", 1.0)?, a.f64_or(1, "sy", 1.0)?, a.f64_or(2, "sz", 1.0)?]
+                } else if let Some(sv) = a.get(0, "s") {
+                    sv.as_vec3("scale")?
+                } else {
+                    [1.0, 1.0, 1.0]
+                };
+                part.mesh.transform(&Mat4::from_scale(Vec3::from_array(s)));
+            }
+            "fit" => {
+                let target = a.f64_or(0, "size", 1.0)?;
+                let by_h = a.str_or(1, "by", "max")?.eq_ignore_ascii_case("height");
+                fit_size(&mut part.mesh, target, by_h);
+            }
+            "mirror" => {
+                let axis = parse_axis(&a.str_or(0, "axis", "x")?);
+                let merge_orig = a.bool_or(1, "merge", true)?;
+                part.mesh = mirror_mesh(&part.mesh, axis, merge_orig);
+            }
+            "array_linear" | "array" => {
+                let count = a.f64_or(0, "count", 3.0)? as u32;
+                let offset = a.get(1, "offset").map(|v| v.as_vec3("offset")).transpose()?.unwrap_or([1.0, 0.0, 0.0]);
+                part.mesh = array_linear(&part.mesh, count, offset);
+            }
+            "array_radial" | "radial" => {
+                let count = a.f64_or(0, "count", 6.0)? as u32;
+                let axis = parse_axis(&a.str_or(1, "axis", "z")?);
+                let angle = a.f64_or(2, "angle", 360.0)?;
+                part.mesh = array_radial(&part.mesh, count, axis, angle);
+            }
+            "ground" => {
+                snap_to_ground(&mut part.mesh);
+            }
+            "on" | "stack" => {
+                let target_v = a.get(0, "target").ok_or("on() requires a target object")?;
+                let target_bb = self.resolve_aabb(target_v, "on")?;
+                let gap = a.f64_or(1, "gap", 0.0)?;
+                let center = a.bool_or(2, "center", true)?;
+                place_on(&mut part.mesh, &target_bb, gap, center);
+            }
+            "align" => {
+                let target_v = a.get(0, "target").ok_or("align() requires a target object")?;
+                let target_bb = self.resolve_aabb(target_v, "align")?;
+                if let Some(v) = a.kw.get("x") {
+                    align_axis(&mut part.mesh, &target_bb, 0, AlignMode::from_name(&v.as_str("x")?));
+                }
+                if let Some(v) = a.kw.get("y") {
+                    align_axis(&mut part.mesh, &target_bb, 1, AlignMode::from_name(&v.as_str("y")?));
+                }
+                if let Some(v) = a.kw.get("z") {
+                    align_axis(&mut part.mesh, &target_bb, 2, AlignMode::from_name(&v.as_str("z")?));
+                }
+            }
+            "beside" => {
+                let target_v = a.get(0, "target").ok_or("beside() requires a target object")?;
+                let target_bb = self.resolve_aabb(target_v, "beside")?;
+                let dir_s = a.str_or(1, "dir", "+x")?;
+                let gap = a.f64_or(2, "gap", 0.0)?;
+                let sign = if dir_s.starts_with('-') { -1.0 } else { 1.0 };
+                let axis = parse_axis(dir_s.trim_start_matches(['+', '-']));
+                place_beside(&mut part.mesh, &target_bb, axis, sign, gap);
+            }
+            "mat" | "material" => {
+                let preset_name = a.str_or(0, "name", "studio_clay")?;
+                let mut mat = self
+                    .scene
+                    .materials
+                    .get(&preset_name)
+                    .cloned()
+                    .unwrap_or_else(|| Material::preset(&preset_name));
+
+                let mut customized = false;
+                if let Some(v) = a.kw.get("color") {
+                    mat.base_color = v.as_color("color")?;
+                    customized = true;
+                }
+                if let Some(v) = a.kw.get("metallic") {
+                    mat.metallic = v.as_f64("metallic")? as f32;
+                    customized = true;
+                }
+                if let Some(v) = a.kw.get("roughness") {
+                    mat.roughness = v.as_f64("roughness")? as f32;
+                    customized = true;
+                }
+                if let Some(v) = a.kw.get("ior") {
+                    mat.ior = v.as_f64("ior")? as f32;
+                    customized = true;
+                }
+                if let Some(v) = a.kw.get("transmission") {
+                    mat.transmission = v.as_f64("transmission")? as f32;
+                    customized = true;
+                }
+                if let Some(v) = a.kw.get("clearcoat") {
+                    mat.clearcoat = v.as_f64("clearcoat")? as f32;
+                    customized = true;
+                }
+                if let Some(v) = a.kw.get("emission") {
+                    mat.emission = v.as_color("emission")?;
+                    if mat.emission_strength == 0.0 {
+                        mat.emission_strength = 4.0;
+                    }
+                    customized = true;
+                }
+                if let Some(v) = a.kw.get("emission_strength") {
+                    mat.emission_strength = v.as_f64("emission_strength")? as f32;
+                    customized = true;
+                }
+                if let Some(v) = a.kw.get("alpha") {
+                    mat.alpha = v.as_f64("alpha")? as f32;
+                    customized = true;
+                }
+                if let Some(tv) = a.kw.get("tex") {
+                    let tname = tv.as_str("tex")?;
+                    let sc = a.f64_or(99, "scale", 4.0)? as f32;
+                    let c2 = a
+                        .kw
+                        .get("color2")
+                        .map(|v| v.as_color("color2"))
+                        .transpose()?
+                        .unwrap_or([mat.base_color[0] * 0.45, mat.base_color[1] * 0.45, mat.base_color[2] * 0.45]);
+                    mat.procedural = match tname.to_ascii_lowercase().as_str() {
+                        "noise" => ProceduralTex::Noise { scale: sc, detail: 4.0, color2: c2 },
+                        "checker" => ProceduralTex::Checker { scale: sc, color2: c2 },
+                        "wood" | "wood_grain" => ProceduralTex::WoodGrain { scale: sc, ring_scale: 12.0, color2: c2 },
+                        "marble" => ProceduralTex::Marble { scale: sc, color2: c2 },
+                        "brushed" | "brushed_metal" => ProceduralTex::BrushedMetal { scale: sc * 8.0, strength: 0.15 },
+                        _ => ProceduralTex::None,
+                    };
+                    customized = true;
+                } else if let Some(sc_v) = a.kw.get("scale") {
+                    let sc = sc_v.as_f64("scale")? as f32;
+                    match &mut mat.procedural {
+                        ProceduralTex::Noise { scale, .. }
+                        | ProceduralTex::Checker { scale, .. }
+                        | ProceduralTex::WoodGrain { scale, .. }
+                        | ProceduralTex::Marble { scale, .. }
+                        | ProceduralTex::BrushedMetal { scale, .. } => {
+                            *scale = sc;
+                            customized = true;
+                        }
+                        ProceduralTex::None => {}
+                    }
+                }
+
+                let final_name = if customized {
+                    self.mat_counter += 1;
+                    let n = format!("{}_{}", preset_name, self.mat_counter);
+                    mat.name = n.clone();
+                    n
+                } else {
+                    preset_name
+                };
+                self.scene.materials.insert(final_name.clone(), mat);
+                part.material_id = final_name;
+            }
+            "attach" => {
+                let spec = a.str_or(0, "bone", "")?;
+                let (rig_id, bone_name) = if let Some((r, b)) = spec.split_once('.') {
+                    (r.to_string(), Some(b.to_string()))
+                } else {
+                    (spec, None)
+                };
+                part.rig_attach = Some(RigAttachment { rig_id, bone_name });
+                part.keep_origin = true;
+            }
+            "skin" => {
+                let rig_id = a.str_or(0, "rig", "")?;
+                part.rig_attach = Some(RigAttachment { rig_id, bone_name: None });
+                part.keep_origin = true;
+            }
+            "parent" => {
+                let pid = a.str_or(0, "target", "")?;
+                part.parent = Some(pid);
+            }
+            "collection" => {
+                part.collection = a.str_or(0, "name", "Scene")?;
+            }
+            "tag" => {
+                part.tags.push(a.str_or(0, "name", "")?);
+            }
+            unknown => {
+                const KNOWN: &[&str] = &[
+                    "bevel", "shell", "subsurf", "decimate", "cut", "union", "intersect", "merge",
+                    "move", "rot", "scale", "fit", "mirror", "array_linear", "array_radial",
+                    "ground", "on", "align", "beside", "mat", "attach", "skin", "parent",
+                    "collection", "tag",
+                ];
+                return Err(unknown_with_hint("pipe operator", unknown, KNOWN));
+            }
+        }
+
+        Ok(Value::Mesh(part))
+    }
+
+    fn extend_timeline(&mut self, end_frame: u32) {
+        if end_frame > self.scene.timeline.end_frame {
+            self.scene.timeline.end_frame = end_frame;
+        }
+    }
+
+    fn push_track(
+        &mut self,
+        target_id: &str,
+        channel: AnimChannel,
+        f0: f64,
+        v0: [f64; 3],
+        f1: f64,
+        v1: [f64; 3],
+        easing: Easing,
+    ) {
+        if let Some(existing) = self
+            .scene
+            .animations
+            .iter_mut()
+            .find(|t| t.target_id == target_id && t.channel == channel)
+        {
+            if existing.keyframes.last().map(|k| (k.frame - f0).abs() < 1e-6).unwrap_or(false) {
+                if let Some(last) = existing.keyframes.last_mut() {
+                    last.easing = easing;
+                }
+            } else {
+                existing.keyframes.push(Keyframe { frame: f0, value: v0, easing });
+            }
+            if (f1 - f0).abs() > 1e-6 {
+                existing.keyframes.push(Keyframe { frame: f1, value: v1, easing: Easing::Linear });
+            }
+            existing
+                .keyframes
+                .sort_by(|a, b| a.frame.partial_cmp(&b.frame).unwrap_or(std::cmp::Ordering::Equal));
+        } else {
+            let mut kfs = vec![Keyframe { frame: f0, value: v0, easing }];
+            if (f1 - f0).abs() > 1e-6 {
+                kfs.push(Keyframe { frame: f1, value: v1, easing: Easing::Linear });
+            }
+            self.scene.animations.push(AnimTrack {
+                target_id: target_id.to_string(),
+                channel,
+                keyframes: kfs,
+            });
+        }
+    }
+}
+
+fn parse_axis(s: &str) -> usize {
+    match s.to_ascii_lowercase().as_str() {
+        "x" => 0,
+        "y" => 1,
+        _ => 2,
+    }
+}
+
+fn parse_vec2_list(val: &Value, ctx: &str) -> Result<Vec<[f64; 2]>, String> {
+    match val {
+        Value::List(items) => items.iter().map(|it| it.as_vec2(ctx)).collect(),
+        _ => Err(format!("{}: expected list of (x,y) points", ctx)),
+    }
+}
+
+fn parse_vec3_list(val: &Value, ctx: &str) -> Result<Vec<[f64; 3]>, String> {
+    match val {
+        Value::List(items) => items.iter().map(|it| it.as_vec3(ctx)).collect(),
+        Value::Tuple(_) => Ok(vec![val.as_vec3(ctx)?]),
+        _ => Err(format!("{}: expected list of (x,y,z) points", ctx)),
+    }
+}
+
+fn levenshtein(a: &str, b: &str) -> usize {
+    let a: Vec<char> = a.chars().collect();
+    let b: Vec<char> = b.chars().collect();
+    let mut prev: Vec<usize> = (0..=b.len()).collect();
+    let mut curr = vec![0; b.len() + 1];
+    for (i, &ca) in a.iter().enumerate() {
+        curr[0] = i + 1;
+        for (j, &cb) in b.iter().enumerate() {
+            let cost = if ca == cb { 0 } else { 1 };
+            curr[j + 1] = (prev[j + 1] + 1).min(curr[j] + 1).min(prev[j] + cost);
+        }
+        std::mem::swap(&mut prev, &mut curr);
+    }
+    prev[b.len()]
+}
+
+fn unknown_with_hint(kind: &str, name: &str, known: &[&str]) -> String {
+    let best = known
+        .iter()
+        .map(|&k| (levenshtein(name, k), k))
+        .min_by_key(|x| x.0);
+    if let Some((d, sug)) = best {
+        if d <= 3 {
+            return format!("unknown {} '{}' (did you mean '{}'?)", kind, name, sug);
+        }
+    }
+    format!("unknown {} '{}'", kind, name)
+}

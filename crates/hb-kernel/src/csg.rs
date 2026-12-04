@@ -1,0 +1,766 @@
+use crate::bvh::{point_triangle_dist_sq, MeshBvh};
+use hb_ir::{Aabb, TriMesh, Vec3};
+use rayon::prelude::*;
+use std::collections::{BTreeMap, BTreeSet, HashSet};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CsgOp {
+    Union,
+    Difference,
+    Intersect,
+}
+
+#[derive(Debug, Clone, Copy)]
+struct Plane {
+    normal: Vec3,
+    w: f64, // normal.dot(p) == w
+}
+
+impl Plane {
+    fn from_points(a: Vec3, b: Vec3, c: Vec3) -> Option<Self> {
+        let cr = (b - a).cross(c - a);
+        let len = cr.length();
+        if len < 1e-13 {
+            None
+        } else {
+            let n = cr / len;
+            Some(Self { normal: n, w: n.dot(a) })
+        }
+    }
+
+    #[inline]
+    fn signed_dist(&self, p: Vec3) -> f64 {
+        self.normal.dot(p) - self.w
+    }
+
+    /// True if two planes represent the same geometric plane (same or opposite orientation).
+    #[inline]
+    fn is_same_plane(&self, other: &Self) -> bool {
+        let d = self.normal.dot(other.normal);
+        if d > 1.0 - 1e-7 {
+            (self.w - other.w).abs() < 1e-5
+        } else if d < -1.0 + 1e-7 {
+            (self.w + other.w).abs() < 1e-5
+        } else {
+            false
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+struct Poly {
+    verts: Vec<Vec3>,
+    plane: Plane,
+}
+
+impl Poly {
+    fn from_tri(a: Vec3, b: Vec3, c: Vec3) -> Option<Self> {
+        let plane = Plane::from_points(a, b, c)?;
+        Some(Self { verts: vec![a, b, c], plane })
+    }
+
+    fn centroid(&self) -> Vec3 {
+        let sum = self.verts.iter().copied().fold(Vec3::ZERO, |acc, v| acc + v);
+        sum / (self.verts.len().max(1) as f64)
+    }
+
+    fn area(&self) -> f64 {
+        if self.verts.len() < 3 {
+            return 0.0;
+        }
+        let mut a = 0.0;
+        let v0 = self.verts[0];
+        for k in 1..(self.verts.len() - 1) {
+            a += 0.5 * (self.verts[k] - v0).cross(self.verts[k + 1] - v0).length();
+        }
+        a
+    }
+
+    fn flip(&mut self) {
+        self.verts.reverse();
+        self.plane.normal = -self.plane.normal;
+        self.plane.w = -self.plane.w;
+    }
+
+    fn aabb(&self) -> Aabb {
+        let mut bb = Aabb::EMPTY;
+        for &v in &self.verts {
+            bb.expand_point(v);
+        }
+        bb
+    }
+}
+
+const PLANE_EPS: f64 = 1e-6;
+
+#[inline]
+fn snap(p: Vec3) -> Vec3 {
+    const G: f64 = 1e7;
+    Vec3::new((p.x * G).round() / G, (p.y * G).round() / G, (p.z * G).round() / G)
+}
+
+/// Split `poly` by `plane` into `(coplanar_front, coplanar_back, front, back)`.
+fn split_poly(
+    poly: Poly,
+    plane: &Plane,
+    coplanar_front: &mut Vec<Poly>,
+    coplanar_back: &mut Vec<Poly>,
+    front: &mut Vec<Poly>,
+    back: &mut Vec<Poly>,
+) {
+    const COPLANAR: u8 = 0;
+    const FRONT: u8 = 1;
+    const BACK: u8 = 2;
+    const SPANNING: u8 = 3;
+
+    if plane.is_same_plane(&poly.plane) {
+        if plane.normal.dot(poly.plane.normal) > 0.0 {
+            coplanar_front.push(poly);
+        } else {
+            coplanar_back.push(poly);
+        }
+        return;
+    }
+
+    let mut poly_type = 0u8;
+    let mut types = Vec::with_capacity(poly.verts.len());
+    for &v in &poly.verts {
+        let t = plane.signed_dist(v);
+        let vt = if t < -PLANE_EPS {
+            BACK
+        } else if t > PLANE_EPS {
+            FRONT
+        } else {
+            COPLANAR
+        };
+        poly_type |= vt;
+        types.push(vt);
+    }
+
+    match poly_type {
+        COPLANAR => {
+            if plane.normal.dot(poly.plane.normal) > 0.0 {
+                coplanar_front.push(poly);
+            } else {
+                coplanar_back.push(poly);
+            }
+        }
+        FRONT => front.push(poly),
+        BACK => back.push(poly),
+        SPANNING => {
+            let mut f = Vec::with_capacity(poly.verts.len() + 1);
+            let mut b = Vec::with_capacity(poly.verts.len() + 1);
+            let n = poly.verts.len();
+            for i in 0..n {
+                let j = (i + 1) % n;
+                let ti = types[i];
+                let tj = types[j];
+                let vi = poly.verts[i];
+                let vj = poly.verts[j];
+                if ti != BACK {
+                    f.push(vi);
+                }
+                if ti != FRONT {
+                    b.push(vi);
+                }
+                if (ti | tj) == SPANNING {
+                    let denom = plane.normal.dot(vj - vi);
+                    if denom.abs() > 1e-14 {
+                        let t = ((plane.w - plane.normal.dot(vi)) / denom).clamp(0.0, 1.0);
+                        let v = snap(vi.lerp(vj, t));
+                        f.push(v);
+                        b.push(v);
+                    }
+                }
+            }
+            let dedup = |pts: Vec<Vec3>| -> Vec<Vec3> {
+                let mut out: Vec<Vec3> = Vec::with_capacity(pts.len());
+                for p in pts {
+                    if out.last().map(|q| (*q - p).length() > 1e-7).unwrap_or(true) {
+                        out.push(p);
+                    }
+                }
+                if out.len() >= 2 && (*out.first().unwrap() - *out.last().unwrap()).length() <= 1e-7 {
+                    out.pop();
+                }
+                out
+            };
+            let f = dedup(f);
+            let b = dedup(b);
+            if f.len() >= 3 {
+                let pf = Poly { verts: f, plane: poly.plane };
+                if pf.area() > 1e-11 {
+                    front.push(pf);
+                }
+            }
+            if b.len() >= 3 {
+                let pb = Poly { verts: b, plane: poly.plane };
+                if pb.area() > 1e-11 {
+                    back.push(pb);
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
+struct BspNode {
+    plane: Plane,
+    bounds: Aabb,
+    front: Option<Box<BspNode>>,
+    back: Option<Box<BspNode>>,
+}
+
+impl BspNode {
+    fn build(polys: Vec<Poly>, depth: usize) -> Option<Box<Self>> {
+        if polys.is_empty() {
+            return None;
+        }
+        let mut bounds = Aabb::EMPTY;
+        for p in &polys {
+            bounds = bounds.merge(&p.aabb());
+        }
+
+        // Deduplicate candidate splitting planes so coplanar faces never split redundantly
+        let mut unique_planes: Vec<Plane> = Vec::new();
+        for p in &polys {
+            if unique_planes.iter().all(|q| !q.is_same_plane(&p.plane)) {
+                unique_planes.push(p.plane);
+                if unique_planes.len() >= 16 {
+                    break;
+                }
+            }
+        }
+
+        let mut best_plane = unique_planes[0];
+        if unique_planes.len() > 1 && polys.len() > 4 && depth < 32 {
+            let mut best_score = usize::MAX;
+            for &cand in &unique_planes {
+                let mut nf = 0usize;
+                let mut nb = 0usize;
+                let mut ns = 0usize;
+                for p in &polys {
+                    if cand.is_same_plane(&p.plane) {
+                        continue;
+                    }
+                    let mut has_f = false;
+                    let mut has_b = false;
+                    for &v in &p.verts {
+                        let d = cand.signed_dist(v);
+                        if d > PLANE_EPS { has_f = true; }
+                        else if d < -PLANE_EPS { has_b = true; }
+                    }
+                    if has_f && has_b { ns += 1; }
+                    else if has_f { nf += 1; }
+                    else if has_b { nb += 1; }
+                }
+                let score = nf.abs_diff(nb) + ns * 3;
+                if score < best_score {
+                    best_score = score;
+                    best_plane = cand;
+                }
+            }
+        }
+
+        if depth >= 48 {
+            return Some(Box::new(Self {
+                plane: best_plane,
+                bounds,
+                front: None,
+                back: None,
+            }));
+        }
+
+        let mut cf = Vec::new();
+        let mut cb = Vec::new();
+        let mut f = Vec::new();
+        let mut b = Vec::new();
+        for p in polys {
+            split_poly(p, &best_plane, &mut cf, &mut cb, &mut f, &mut b);
+        }
+
+        let front = Self::build(f, depth + 1);
+        let back = Self::build(b, depth + 1);
+        Some(Box::new(Self {
+            plane: best_plane,
+            bounds,
+            front,
+            back,
+        }))
+    }
+
+    fn split_all(&self, polys: Vec<Poly>) -> Vec<Poly> {
+        if polys.is_empty() {
+            return polys;
+        }
+        let mut out = Vec::new();
+        let mut to_front = Vec::new();
+        let mut to_back = Vec::new();
+        let mut coplanar = Vec::new();
+
+        for p in polys {
+            if !p.aabb().intersects(&self.bounds) {
+                out.push(p);
+                continue;
+            }
+            let mut cf = Vec::new();
+            let mut cb = Vec::new();
+            split_poly(p, &self.plane, &mut cf, &mut cb, &mut to_front, &mut to_back);
+            coplanar.extend(cf);
+            coplanar.extend(cb);
+        }
+
+        if let Some(ref f_node) = self.front {
+            out.extend(f_node.split_all(to_front));
+            coplanar = f_node.split_all(coplanar);
+        } else {
+            out.extend(to_front);
+        }
+        if let Some(ref b_node) = self.back {
+            out.extend(b_node.split_all(to_back));
+            coplanar = b_node.split_all(coplanar);
+        } else {
+            out.extend(to_back);
+        }
+        out.extend(coplanar);
+        out
+    }
+}
+
+/// True spatial radius vertex welding using 3x3x3 cell neighborhood search (zero grid-boundary misses!).
+fn weld_spatial(mesh: &mut TriMesh, eps: f64) {
+    let eps2 = eps * eps;
+    let inv = 1.0 / eps.max(1e-9);
+    let mut cells: BTreeMap<(i64, i64, i64), Vec<u32>> = BTreeMap::new();
+    let mut new_pos: Vec<[f64; 3]> = Vec::with_capacity(mesh.positions.len());
+    let mut remap: Vec<u32> = vec![0; mesh.positions.len()];
+
+    for (i, &p) in mesh.positions.iter().enumerate() {
+        let cx = (p[0] * inv).floor() as i64;
+        let cy = (p[1] * inv).floor() as i64;
+        let cz = (p[2] * inv).floor() as i64;
+        let mut found = None;
+        'search: for dx in -1..=1 {
+            for dy in -1..=1 {
+                for dz in -1..=1 {
+                    if let Some(list) = cells.get(&(cx + dx, cy + dy, cz + dz)) {
+                        for &vid in list {
+                            let q = new_pos[vid as usize];
+                            let d2 = (p[0] - q[0]).powi(2) + (p[1] - q[1]).powi(2) + (p[2] - q[2]).powi(2);
+                            if d2 <= eps2 {
+                                found = Some(vid);
+                                break 'search;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        let id = if let Some(vid) = found {
+            vid
+        } else {
+            let vid = new_pos.len() as u32;
+            new_pos.push(p);
+            cells.entry((cx, cy, cz)).or_default().push(vid);
+            vid
+        };
+        remap[i] = id;
+    }
+
+    let mut new_idx = Vec::with_capacity(mesh.indices.len());
+    for &[a, b, c] in &mesh.indices {
+        let ra = remap[a as usize];
+        let rb = remap[b as usize];
+        let rc = remap[c as usize];
+        if ra != rb && rb != rc && rc != ra {
+            let pa = Vec3::from_array(new_pos[ra as usize]);
+            let pb = Vec3::from_array(new_pos[rb as usize]);
+            let pc = Vec3::from_array(new_pos[rc as usize]);
+            if (pb - pa).cross(pc - pa).length() > 1e-12 {
+                new_idx.push([ra, rb, rc]);
+            }
+        }
+    }
+    mesh.positions = new_pos;
+    mesh.indices = new_idx;
+}
+
+/// Remove duplicate triangles and cancel back-to-back opposite-winding sliver pairs.
+fn clean_manifold_triangles(mesh: &mut TriMesh) {
+    let mut seen: BTreeMap<(u32, u32, u32), Vec<[u32; 3]>> = BTreeMap::new();
+    for &[a, b, c] in &mesh.indices {
+        if a == b || b == c || c == a {
+            continue;
+        }
+        let mut key = [a, b, c];
+        key.sort_unstable();
+        seen.entry((key[0], key[1], key[2])).or_default().push([a, b, c]);
+    }
+    let mut clean = Vec::with_capacity(mesh.indices.len());
+    for (_, list) in seen {
+        if list.len() == 1 {
+            clean.push(list[0]);
+        } else {
+            let ref_tri = list[0];
+            let is_same = |t: [u32; 3]| -> bool {
+                t == ref_tri
+                    || t == [ref_tri[1], ref_tri[2], ref_tri[0]]
+                    || t == [ref_tri[2], ref_tri[0], ref_tri[1]]
+            };
+            let mut pos = 0i32;
+            let mut neg = 0i32;
+            let mut neg_sample = None;
+            for t in list {
+                if is_same(t) {
+                    pos += 1;
+                } else {
+                    neg += 1;
+                    neg_sample = Some(t);
+                }
+            }
+            if pos > neg {
+                clean.push(ref_tri);
+            } else if neg > pos {
+                if let Some(t) = neg_sample {
+                    clean.push(t);
+                }
+            }
+        }
+    }
+    mesh.indices = clean;
+}
+
+/// Prune isolated stray fin triangles (triangles with 2 free boundary edges and 1 non-manifold edge)
+/// that can occasionally arise from grazing seam slivers, restoring strict 2-manifold watertightness.
+fn prune_non_manifold_fins(mesh: &mut TriMesh) {
+    for _ in 0..8 {
+        let mut edge_cnt: BTreeMap<(u32, u32), usize> = BTreeMap::new();
+        for &[a, b, c] in &mesh.indices {
+            for (u, v) in [(a, b), (b, c), (c, a)] {
+                let e = if u < v { (u, v) } else { (v, u) };
+                *edge_cnt.entry(e).or_insert(0) += 1;
+            }
+        }
+        let mut removed = false;
+        let mut kept = Vec::with_capacity(mesh.indices.len());
+        for &[a, b, c] in &mesh.indices {
+            let mut n_bnd = 0usize;
+            let mut n_nm = 0usize;
+            for (u, v) in [(a, b), (b, c), (c, a)] {
+                let e = if u < v { (u, v) } else { (v, u) };
+                let cnt = edge_cnt[&e];
+                if cnt == 1 { n_bnd += 1; }
+                else if cnt > 2 { n_nm += 1; }
+            }
+            if n_bnd >= 2 && n_nm >= 1 {
+                removed = true;
+            } else {
+                kept.push([a, b, c]);
+            }
+        }
+        mesh.indices = kept;
+        if !removed {
+            break;
+        }
+    }
+}
+
+/// Robust multi-vertex T-junction repair pass: splits any boundary edge containing 1 or more
+/// boundary vertices along its interior so localized CSG seams close completely watertight.
+fn repair_t_junctions(mesh: &mut TriMesh) {
+    for _pass in 0..16 {
+        let mut edge_tris: BTreeMap<(u32, u32), Vec<usize>> = BTreeMap::new();
+        for (ti, &[a, b, c]) in mesh.indices.iter().enumerate() {
+            for (u, v) in [(a, b), (b, c), (c, a)] {
+                let e = if u < v { (u, v) } else { (v, u) };
+                edge_tris.entry(e).or_default().push(ti);
+            }
+        }
+
+        let mut boundary_edges = Vec::new();
+        let mut boundary_verts = BTreeSet::new();
+        for (&(u, v), tris) in &edge_tris {
+            if tris.len() == 1 {
+                boundary_edges.push((u, v, tris[0]));
+                boundary_verts.insert(u);
+                boundary_verts.insert(v);
+            }
+        }
+        if boundary_edges.is_empty() {
+            break;
+        }
+
+        let b_verts: Vec<u32> = boundary_verts.into_iter().collect();
+        let mut tri_splits: BTreeMap<usize, (usize, Vec<u32>)> = BTreeMap::new();
+
+        for (u, v, ti) in boundary_edges {
+            if tri_splits.contains_key(&ti) {
+                continue;
+            }
+            let [a, b, c] = mesh.indices[ti];
+            let (slot, eu, ev) = if (a == u && b == v) || (a == v && b == u) {
+                (0usize, a, b)
+            } else if (b == u && c == v) || (b == v && c == u) {
+                (1usize, b, c)
+            } else if (c == u && a == v) || (c == v && a == u) {
+                (2usize, c, a)
+            } else {
+                continue;
+            };
+
+            let pu = Vec3::from_array(mesh.positions[eu as usize]);
+            let pv = Vec3::from_array(mesh.positions[ev as usize]);
+            let uv = pv - pu;
+            let len2 = uv.length_sq();
+            if len2 < 1e-12 {
+                continue;
+            }
+
+            let mut hits: Vec<(f64, u32)> = Vec::new();
+            for &w in &b_verts {
+                if w == eu || w == ev {
+                    continue;
+                }
+                let pw = Vec3::from_array(mesh.positions[w as usize]);
+                let t = (pw - pu).dot(uv) / len2;
+                if t > 1e-5 && t < 1.0 - 1e-5 {
+                    let proj = pu + uv * t;
+                    if (pw - proj).length() < 2e-4 {
+                        hits.push((t, w));
+                    }
+                }
+            }
+            if !hits.is_empty() {
+                hits.sort_by(|x, y| x.0.partial_cmp(&y.0).unwrap_or(std::cmp::Ordering::Equal));
+                tri_splits.insert(ti, (slot, hits.into_iter().map(|(_, w)| w).collect()));
+            }
+        }
+
+        if tri_splits.is_empty() {
+            break;
+        }
+
+        let mut new_indices = Vec::with_capacity(mesh.indices.len() + tri_splits.len() * 2);
+        for (ti, &[a, b, c]) in mesh.indices.iter().enumerate() {
+            if let Some((slot, mids)) = tri_splits.get(&ti) {
+                let (e0, e1, opp) = match *slot {
+                    0 => (a, b, c),
+                    1 => (b, c, a),
+                    _ => (c, a, b),
+                };
+                let mut prev = e0;
+                for &m in mids {
+                    new_indices.push([prev, m, opp]);
+                    prev = m;
+                }
+                new_indices.push([prev, e1, opp]);
+            } else {
+                new_indices.push([a, b, c]);
+            }
+        }
+        mesh.indices = new_indices;
+    }
+}
+
+/// Check if point `c` on polygon with normal `n` actually lies on a coplanar triangle of `other`.
+/// Returns `Some(0)` if coplanar same-normal, `Some(2)` if coplanar opposite-normal, `None` otherwise.
+fn detect_true_coplanar(c: Vec3, n: Vec3, other: &TriMesh, other_bvh: &MeshBvh) -> Option<i8> {
+    let qbox = Aabb {
+        min: c - Vec3::splat(1e-4),
+        max: c + Vec3::splat(1e-4),
+    };
+    for ti in other_bvh.query_aabb(&qbox) {
+        let [i0, i1, i2] = other.indices[ti];
+        let a = Vec3::from_array(other.positions[i0 as usize]);
+        let b = Vec3::from_array(other.positions[i1 as usize]);
+        let cc = Vec3::from_array(other.positions[i2 as usize]);
+        let on = (b - a).cross(cc - a).normalized();
+        let dot = n.dot(on);
+        if dot.abs() > 0.999 && point_triangle_dist_sq(c, a, b, cc) < 1e-10 {
+            return Some(if dot > 0.0 { 0 } else { 2 });
+        }
+    }
+    None
+}
+
+/// BVH-localized Hybrid BSP + Generalized Winding Number Watertight CSG Boolean.
+pub fn csg_boolean(a: &TriMesh, b: &TriMesh, op: CsgOp) -> TriMesh {
+    if a.indices.is_empty() {
+        return match op {
+            CsgOp::Union => b.clone(),
+            CsgOp::Difference | CsgOp::Intersect => TriMesh::default(),
+        };
+    }
+    if b.indices.is_empty() {
+        return match op {
+            CsgOp::Union | CsgOp::Difference => a.clone(),
+            CsgOp::Intersect => TriMesh::default(),
+        };
+    }
+
+    let aabb_a = a.aabb();
+    let aabb_b = b.aabb();
+    if !aabb_a.intersects(&aabb_b) {
+        return match op {
+            CsgOp::Union => {
+                let mut m = a.clone();
+                m.merge(b);
+                m
+            }
+            CsgOp::Difference => a.clone(),
+            CsgOp::Intersect => TriMesh::default(),
+        };
+    }
+
+    let bvh_a = MeshBvh::build(a);
+    let bvh_b = MeshBvh::build(b);
+
+    let inflate = |bb: Aabb| Aabb {
+        min: bb.min - Vec3::splat(1e-4),
+        max: bb.max + Vec3::splat(1e-4),
+    };
+    let ov_a_set: HashSet<usize> = bvh_a.query_aabb(&inflate(aabb_b)).into_iter().collect();
+    let ov_b_set: HashSet<usize> = bvh_b.query_aabb(&inflate(aabb_a)).into_iter().collect();
+
+    let to_poly = |mesh: &TriMesh, ti: usize| -> Option<Poly> {
+        let [i0, i1, i2] = mesh.indices[ti];
+        Poly::from_tri(
+            Vec3::from_array(mesh.positions[i0 as usize]),
+            Vec3::from_array(mesh.positions[i1 as usize]),
+            Vec3::from_array(mesh.positions[i2 as usize]),
+        )
+    };
+
+    let mut overlap_a = Vec::new();
+    let mut untouched_a = Vec::new();
+    for ti in 0..a.indices.len() {
+        if let Some(p) = to_poly(a, ti) {
+            if ov_a_set.contains(&ti) {
+                overlap_a.push(p);
+            } else {
+                untouched_a.push(p);
+            }
+        }
+    }
+
+    let mut overlap_b = Vec::new();
+    let mut untouched_b = Vec::new();
+    for ti in 0..b.indices.len() {
+        if let Some(p) = to_poly(b, ti) {
+            if ov_b_set.contains(&ti) {
+                overlap_b.push(p);
+            } else {
+                untouched_b.push(p);
+            }
+        }
+    }
+
+    let bsp_b = BspNode::build(overlap_b.clone(), 0);
+    let bsp_a = BspNode::build(overlap_a.clone(), 0);
+
+    let mut split_a = if let Some(ref tree_b) = bsp_b {
+        tree_b.split_all(overlap_a)
+    } else {
+        overlap_a
+    };
+    split_a.extend(untouched_a);
+
+    let mut split_b = if let Some(ref tree_a) = bsp_a {
+        tree_a.split_all(overlap_b)
+    } else {
+        overlap_b
+    };
+    split_b.extend(untouched_b);
+
+    // Globally exact classification via True Coplanar Detection + Generalized Winding Number
+    let classify = |poly: &Poly, other: &TriMesh, other_bvh: &MeshBvh, other_aabb: &Aabb| -> i8 {
+        let c = poly.centroid();
+        if c.x < other_aabb.min.x - 1e-5
+            || c.x > other_aabb.max.x + 1e-5
+            || c.y < other_aabb.min.y - 1e-5
+            || c.y > other_aabb.max.y + 1e-5
+            || c.z < other_aabb.min.z - 1e-5
+            || c.z > other_aabb.max.z + 1e-5
+        {
+            return -1; // strictly outside
+        }
+        if let Some(coplanar_cls) = detect_true_coplanar(c, poly.plane.normal, other, other_bvh) {
+            return coplanar_cls;
+        }
+        let mut wn = MeshBvh::winding_number(other, c);
+        if (wn - 0.5).abs() < 0.08 && poly.verts.len() >= 3 {
+            // Multi-point interior sample for grazing seam slivers
+            let mut votes = 0i32;
+            for &v in &poly.verts {
+                let p = c.lerp(v, 0.25);
+                if MeshBvh::winding_number(other, p) > 0.5 { votes += 1; } else { votes -= 1; }
+            }
+            wn = if votes >= 0 { 1.0 } else { 0.0 };
+        }
+        if wn > 0.5 { 1 } else { -1 }
+    };
+
+    let kept_a: Vec<Poly> = split_a
+        .into_par_iter()
+        .filter(|p| {
+            let cls = classify(p, b, &bvh_b, &aabb_b);
+            match op {
+                CsgOp::Union => cls == -1 || cls == 0,
+                CsgOp::Difference => cls == -1 || cls == 2,
+                CsgOp::Intersect => cls == 1 || cls == 0,
+            }
+        })
+        .collect();
+
+    let kept_b: Vec<Poly> = split_b
+        .into_par_iter()
+        .filter_map(|mut p| {
+            let cls = classify(&p, a, &bvh_a, &aabb_a);
+            match op {
+                CsgOp::Union => if cls == -1 { Some(p) } else { None },
+                CsgOp::Difference => {
+                    if cls == 1 {
+                        p.flip();
+                        Some(p)
+                    } else {
+                        None
+                    }
+                }
+                CsgOp::Intersect => if cls == 1 { Some(p) } else { None },
+            }
+        })
+        .collect();
+
+    let mut positions = Vec::with_capacity((kept_a.len() + kept_b.len()) * 3);
+    let mut indices = Vec::with_capacity((kept_a.len() + kept_b.len()) * 2);
+
+    for poly in kept_a.into_iter().chain(kept_b.into_iter()) {
+        if poly.verts.len() < 3 {
+            continue;
+        }
+        let base = positions.len() as u32;
+        for &v in &poly.verts {
+            positions.push(snap(v).to_array());
+        }
+        for k in 1..(poly.verts.len() - 1) {
+            let va = poly.verts[0];
+            let vb = poly.verts[k];
+            let vc = poly.verts[k + 1];
+            if (vb - va).cross(vc - va).length() > 1e-12 {
+                indices.push([base, base + k as u32, base + k as u32 + 1]);
+            }
+        }
+    }
+
+    let mut out = TriMesh::new(positions, indices);
+    weld_spatial(&mut out, 1e-5);
+    clean_manifold_triangles(&mut out);
+    repair_t_junctions(&mut out);
+    weld_spatial(&mut out, 1e-5);
+    clean_manifold_triangles(&mut out);
+    prune_non_manifold_fins(&mut out);
+    out.ensure_outward_winding();
+    out.compute_normals(35.0);
+    out.compute_box_uvs();
+    out
+}

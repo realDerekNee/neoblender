@@ -1,0 +1,12 @@
+# HyperBlend (hb) — Agent-Native 3D Modeling, Animation & PBR Rendering Engine
+> Pure-Rust fast kernel + built-in studio rasterizer & PBR path tracer + persistent Headless Blender 5.3 native .blend bridge.
+
+## MCP Tools (5 fused tools, ~950 schema tokens)
+- `hb_eval`: Execute HyperBlend DSL (modeling + materials + lighting + animation + rigs), run zero-noise spatial/topology/temporal lint, render preview/filmstrip, and export .glb/.blend/.usda/.3mf/.stl/.obj/.svg in 1 turn.
+- `hb_observe`: Delta-first scene summary or single-part topology/contact/framing inspection.
+- `hb_render`: Render studio 4-view quad, 3x3 animation filmstrip with motion trails, built-in multi-threaded PBR path tracer + A-Trous denoiser, Blender Cycles/EEVEE GPU still, or MP4 animation video.
+- `hb_blend`: Bidirectional native .blend bridge (inspect existing .blend -> compact semantic summary, compile current scene -> native .blend, or run guarded bpy escape hatch).
+- `hb_tx`: Instant O(1) transactional state management (`snapshot`, `rollback`, `list`, `reset`).
+
+## Full Guide
+See SKILL.md and docs/ARCHITECTURE.md.

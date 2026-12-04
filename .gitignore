@@ -1,0 +1,7 @@
+/target/
+/target_*/
+/.venv-bpy/
+/bench/outputs/
+__pycache__/
+*.pyc
+.DS_Store

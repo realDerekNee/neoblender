@@ -1,0 +1,398 @@
+use hb_ir::{
+    Aabb, AnimChannel, EvaluatedFrame, Mat4, Quat, Rig, Scene, TriMesh, Vec3,
+};
+use std::collections::{BTreeMap, HashMap};
+
+/// Evaluate the entire scene (object hierarchy, FK/IK rigs, animations, camera) at any fractional frame.
+pub fn evaluate_frame(scene: &Scene, frame: f64) -> EvaluatedFrame {
+    // 1. Gather per-object animated TRS overrides
+    let mut trs_override: HashMap<&str, ([f64; 3], [f64; 3], [f64; 3])> = HashMap::new();
+    for (id, obj) in &scene.objects {
+        trs_override.insert(
+            id.as_str(),
+            (
+                obj.transform.translation,
+                obj.transform.rotation_deg,
+                obj.transform.scale,
+            ),
+        );
+    }
+
+    let mut cam = scene.active_camera();
+    let mut bone_rot_overrides: HashMap<(String, String), [f64; 3]> = HashMap::new();
+    let mut ik_targets: HashMap<(String, String), [f64; 3]> = HashMap::new();
+
+    for track in &scene.animations {
+        let Some(val) = track.sample(frame) else { continue };
+        match &track.channel {
+            AnimChannel::Translation => {
+                if let Some(entry) = trs_override.get_mut(track.target_id.as_str()) {
+                    entry.0 = val;
+                }
+            }
+            AnimChannel::RotationDeg => {
+                if let Some(entry) = trs_override.get_mut(track.target_id.as_str()) {
+                    entry.1 = val;
+                }
+            }
+            AnimChannel::Scale => {
+                if let Some(entry) = trs_override.get_mut(track.target_id.as_str()) {
+                    entry.2 = val;
+                }
+            }
+            AnimChannel::CameraPos => {
+                if track.target_id == cam.id || track.target_id == "main" {
+                    cam.position = val;
+                }
+            }
+            AnimChannel::CameraTarget => {
+                if track.target_id == cam.id || track.target_id == "main" {
+                    cam.target = val;
+                }
+            }
+            AnimChannel::BoneRotDeg { bone } => {
+                bone_rot_overrides.insert((track.target_id.clone(), bone.clone()), val);
+            }
+            AnimChannel::IkTarget { tip_bone } => {
+                ik_targets.insert((track.target_id.clone(), tip_bone.clone()), val);
+            }
+        }
+    }
+
+    // 2. Evaluate all Rigs (FK + Analytical 2-Bone / FABRIK Multi-Bone IK)
+    let mut bone_world: BTreeMap<(String, String), (Mat4, [f64; 3], [f64; 3])> = BTreeMap::new();
+    for (rig_id, rig) in &scene.rigs {
+        let solved = solve_rig(rig, &bone_rot_overrides, &ik_targets);
+        for (bname, data) in solved {
+            bone_world.insert((rig_id.clone(), bname), data);
+        }
+    }
+
+    // 3. Evaluate hierarchical object world matrices (resolve parents recursively with cycle guard)
+    let mut object_world: BTreeMap<String, Mat4> = BTreeMap::new();
+    let obj_ids: Vec<String> = scene.objects.keys().cloned().collect();
+    for id in &obj_ids {
+        resolve_object_world(id, scene, &trs_override, &bone_world, &mut object_world, 0);
+    }
+
+    // 4. Compute per-object world AABBs and global scene AABB
+    let mut object_aabb = BTreeMap::new();
+    let mut scene_aabb = Aabb::EMPTY;
+    for (id, obj) in &scene.objects {
+        if !obj.visible {
+            continue;
+        }
+        if let (Some(mesh), Some(wmat)) = (scene.meshes.get(&obj.mesh_id), object_world.get(id)) {
+            let aabb = mesh.aabb().transform(wmat);
+            if aabb.is_valid() {
+                scene_aabb = scene_aabb.merge(&aabb);
+                object_aabb.insert(id.clone(), aabb);
+            }
+        }
+    }
+
+    // 5. Resolve camera auto-framing if specified and not overridden by animated CameraPos
+    let has_anim_cam = scene.animations.iter().any(|t| {
+        matches!(t.channel, AnimChannel::CameraPos) && (t.target_id == cam.id || t.target_id == "main")
+    });
+    if !has_anim_cam {
+        if let Some(af) = &cam.auto_frame {
+            let mut target_box = Aabb::EMPTY;
+            if af.target_ids.is_empty() {
+                for (id, bb) in &object_aabb {
+                    let is_floor = scene
+                        .objects
+                        .get(id)
+                        .map(|o| {
+                            o.tags.iter().any(|t| t == "floor" || t == "backdrop")
+                                || id.contains("floor")
+                                || id.contains("ground")
+                        })
+                        .unwrap_or(false);
+                    if !is_floor {
+                        target_box = target_box.merge(bb);
+                    }
+                }
+                if !target_box.is_valid() {
+                    target_box = scene_aabb;
+                }
+            } else {
+                for tid in &af.target_ids {
+                    if let Some(bb) = object_aabb.get(tid) {
+                        target_box = target_box.merge(bb);
+                    }
+                }
+            }
+            if target_box.is_valid() {
+                let center = target_box.center();
+                let radius = (target_box.diagonal() * 0.5).max(0.1);
+                let fov_y = cam.fov_y_rad(16.0 / 9.0);
+                let fill = af.fill.clamp(0.2, 0.95);
+                let dist = (radius / ((fov_y * 0.5).sin() * fill)).max(radius * 1.6);
+                let az = af.azimuth_deg.to_radians();
+                let el = af.elevation_deg.to_radians();
+                let dir = Vec3::new(el.cos() * az.sin(), -el.cos() * az.cos(), el.sin());
+                cam.target = center.to_array();
+                cam.position = (center + dir * dist).to_array();
+            }
+        }
+    }
+
+    EvaluatedFrame {
+        frame,
+        object_world,
+        object_aabb,
+        bone_world,
+        camera_pos: cam.position,
+        camera_target: cam.target,
+        scene_aabb,
+    }
+}
+
+fn resolve_object_world(
+    id: &str,
+    scene: &Scene,
+    trs: &HashMap<&str, ([f64; 3], [f64; 3], [f64; 3])>,
+    bone_world: &BTreeMap<(String, String), (Mat4, [f64; 3], [f64; 3])>,
+    out: &mut BTreeMap<String, Mat4>,
+    depth: usize,
+) -> Mat4 {
+    if let Some(&m) = out.get(id) {
+        return m;
+    }
+    if depth > 32 {
+        return Mat4::IDENTITY;
+    }
+    let Some(obj) = scene.objects.get(id) else {
+        return Mat4::IDENTITY;
+    };
+    let (t, r, s) = trs
+        .get(id)
+        .copied()
+        .unwrap_or((obj.transform.translation, obj.transform.rotation_deg, obj.transform.scale));
+    let local = Mat4::from_trs(Vec3::from_array(t), Quat::from_euler_xyz_deg(r), Vec3::from_array(s));
+
+    let world = if let Some(attach) = &obj.rig_attach {
+        if let Some(bname) = &attach.bone_name {
+            if let Some(&(bone_delta, _, _)) = bone_world.get(&(attach.rig_id.clone(), bname.clone())) {
+                bone_delta.mul(&local)
+            } else {
+                local
+            }
+        } else {
+            local
+        }
+    } else if let Some(pid) = &obj.parent {
+        let pm = resolve_object_world(pid, scene, trs, bone_world, out, depth + 1);
+        pm.mul(&local)
+    } else {
+        local
+    };
+
+    out.insert(id.to_string(), world);
+    world
+}
+
+/// Solve Forward Kinematics + Analytical 2-Bone / FABRIK Multi-Bone Inverse Kinematics for a Rig.
+/// Returns map of `bone_name -> (world_delta_matrix, posed_head_world, posed_tail_world)`.
+fn solve_rig(
+    rig: &Rig,
+    bone_rots: &HashMap<(String, String), [f64; 3]>,
+    ik_targets: &HashMap<(String, String), [f64; 3]>,
+) -> BTreeMap<String, (Mat4, [f64; 3], [f64; 3])> {
+    let rig_mat = rig.origin.to_mat4();
+    let n = rig.bones.len();
+    let mut name_to_idx: HashMap<&str, usize> = HashMap::new();
+    for (i, b) in rig.bones.iter().enumerate() {
+        name_to_idx.insert(b.name.as_str(), i);
+    }
+
+    let mut rest_head = vec![Vec3::ZERO; n];
+    let mut rest_tail = vec![Vec3::ZERO; n];
+    let mut rest_dir = vec![Vec3::Z; n];
+    let mut bone_len = vec![0.0; n];
+
+    for (i, b) in rig.bones.iter().enumerate() {
+        rest_head[i] = rig_mat.transform_point(Vec3::from_array(b.head));
+        rest_tail[i] = rig_mat.transform_point(Vec3::from_array(b.tail));
+        let d = rest_tail[i] - rest_head[i];
+        bone_len[i] = d.length().max(1e-6);
+        rest_dir[i] = d / bone_len[i];
+    }
+
+    // Pass 1: Forward Kinematics (parent -> child)
+    let mut posed_head = rest_head.clone();
+    let mut posed_tail = rest_tail.clone();
+    let mut posed_rot = vec![Quat::IDENTITY; n];
+
+    for (i, b) in rig.bones.iter().enumerate() {
+        let local_rot = bone_rots
+            .get(&(rig.id.clone(), b.name.clone()))
+            .map(|&deg| Quat::from_euler_xyz_deg(deg))
+            .unwrap_or(Quat::IDENTITY);
+
+        if let Some(pname) = &b.parent {
+            if let Some(&pi) = name_to_idx.get(pname.as_str()) {
+                let p_rot = posed_rot[pi];
+                let rel_head = rest_head[i] - rest_head[pi];
+                posed_head[i] = posed_head[pi] + p_rot.rotate_vec3(rel_head);
+                let w_rot = p_rot.mul(local_rot).normalized();
+                posed_rot[i] = w_rot;
+                let dir = w_rot.rotate_vec3(rest_dir[i]);
+                posed_tail[i] = posed_head[i] + dir * bone_len[i];
+                continue;
+            }
+        }
+        posed_rot[i] = local_rot;
+        posed_tail[i] = posed_head[i] + local_rot.rotate_vec3(rest_dir[i]) * bone_len[i];
+    }
+
+    // Pass 2: Inverse Kinematics (FABRIK + exact 2-bone convergence) for each active IK target!
+    for ((rid, tip_name), &target_arr) in ik_targets {
+        if rid != &rig.id {
+            continue;
+        }
+        let Some(&tip_idx) = name_to_idx.get(tip_name.as_str()) else { continue };
+        // Build chain from root ancestor down to tip_idx
+        let mut chain = vec![tip_idx];
+        let mut curr = tip_idx;
+        while let Some(pname) = &rig.bones[curr].parent {
+            if let Some(&pi) = name_to_idx.get(pname.as_str()) {
+                chain.push(pi);
+                curr = pi;
+            } else {
+                break;
+            }
+        }
+        chain.reverse(); // [root, ..., tip]
+        if chain.is_empty() {
+            continue;
+        }
+
+        let target = Vec3::from_array(target_arr);
+        let root_pos = posed_head[chain[0]];
+        let m = chain.len();
+        let lengths: Vec<f64> = chain.iter().map(|&bi| bone_len[bi]).collect();
+        let total_len: f64 = lengths.iter().sum();
+
+        // Joint positions: joints[0] = root head, ..., joints[m] = tip tail
+        let mut joints: Vec<Vec3> = Vec::with_capacity(m + 1);
+        for &bi in &chain {
+            joints.push(posed_head[bi]);
+        }
+        joints.push(posed_tail[*chain.last().unwrap()]);
+
+        let dist_to_target = (target - root_pos).length();
+        if dist_to_target >= total_len - 1e-6 {
+            // Fully stretched toward target
+            let dir = (target - root_pos).normalized();
+            joints[0] = root_pos;
+            for k in 0..m {
+                joints[k + 1] = joints[k] + dir * lengths[k];
+            }
+        } else {
+            // Nudge middle joint slightly along pole direction if collinear so FABRIK bends cleanly
+            if m >= 2 {
+                let d0 = (joints[m] - joints[0]).normalized();
+                let mid_offset = (joints[1] - joints[0]).cross(d0).length();
+                if mid_offset < 1e-4 {
+                    let pole = if d0.y.abs() < 0.9 { Vec3::new(0.0, -1.0, 0.3).normalized() } else { Vec3::X };
+                    let bend = (pole - d0 * pole.dot(d0)).normalized();
+                    joints[1] += bend * (lengths[0] * 0.1);
+                }
+            }
+
+            // FABRIK iterations (16 iterations -> sub-0.1mm accuracy)
+            for _ in 0..16 {
+                // Backward reaching (from tip to root)
+                joints[m] = target;
+                for k in (0..m).rev() {
+                    let dir = (joints[k] - joints[k + 1]).normalized();
+                    joints[k] = joints[k + 1] + dir * lengths[k];
+                }
+                // Forward reaching (pin root back to root_pos)
+                joints[0] = root_pos;
+                for k in 0..m {
+                    let dir = (joints[k + 1] - joints[k]).normalized();
+                    joints[k + 1] = joints[k] + dir * lengths[k];
+                }
+                if (joints[m] - target).length() < 1e-5 {
+                    break;
+                }
+            }
+        }
+
+        // Write solved positions and minimal rotations back to chain bones
+        for (k, &bi) in chain.iter().enumerate() {
+            posed_head[bi] = joints[k];
+            posed_tail[bi] = joints[k + 1];
+            let new_dir = (joints[k + 1] - joints[k]).normalized();
+            posed_rot[bi] = Quat::from_to(rest_dir[bi], new_dir);
+        }
+    }
+
+    // Build delta world matrix for every bone: transforms a rest-space point attached to bone i into posed world space!
+    // P_posed = posed_head[i] + posed_rot[i] * (P_rest - rest_head[i])
+    let mut out = BTreeMap::new();
+    for (i, b) in rig.bones.iter().enumerate() {
+        let delta = Mat4::from_translation(posed_head[i])
+            .mul(&posed_rot[i].to_mat4())
+            .mul(&Mat4::from_translation(-rest_head[i]));
+        out.insert(
+            b.name.clone(),
+            (delta, posed_head[i].to_array(), posed_tail[i].to_array()),
+        );
+    }
+    out
+}
+
+/// Automatically compute normalized inverse-distance skinning weights (up to 4 bones/vertex) for a mesh bound to a Rig.
+pub fn compute_auto_skin_weights(mesh: &mut TriMesh, rig: &Rig) {
+    if rig.bones.is_empty() || mesh.positions.is_empty() {
+        return;
+    }
+    let rig_mat = rig.origin.to_mat4();
+    let segs: Vec<(Vec3, Vec3)> = rig
+        .bones
+        .iter()
+        .map(|b| {
+            (
+                rig_mat.transform_point(Vec3::from_array(b.head)),
+                rig_mat.transform_point(Vec3::from_array(b.tail)),
+            )
+        })
+        .collect();
+
+    mesh.skin_joints.clear();
+    mesh.skin_weights.clear();
+    mesh.skin_joints.reserve(mesh.positions.len());
+    mesh.skin_weights.reserve(mesh.positions.len());
+
+    for &p_arr in &mesh.positions {
+        let p = Vec3::from_array(p_arr);
+        let mut weights: Vec<(u16, f64)> = segs
+            .iter()
+            .enumerate()
+            .map(|(bi, &(a, b))| {
+                let ab = b - a;
+                let t = ((p - a).dot(ab) / ab.length_sq().max(1e-9)).clamp(0.0, 1.0);
+                let closest = a + ab * t;
+                let d = (p - closest).length();
+                // Smooth heat-like inverse fourth-power falloff
+                let w = 1.0 / (d * d * d * d + 1e-5);
+                (bi as u16, w)
+            })
+            .collect();
+        weights.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
+        weights.truncate(4);
+        let sum: f64 = weights.iter().map(|(_, w)| *w).sum::<f64>().max(1e-12);
+        let mut j_arr = [0u16; 4];
+        let mut w_arr = [0.0f32; 4];
+        for (slot, (bi, w)) in weights.into_iter().enumerate() {
+            j_arr[slot] = bi;
+            w_arr[slot] = (w / sum) as f32;
+        }
+        mesh.skin_joints.push(j_arr);
+        mesh.skin_weights.push(w_arr);
+    }
+}

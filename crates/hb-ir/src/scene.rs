@@ -1,0 +1,506 @@
+use crate::anim::{AnimTrack, Rig, Timeline};
+use crate::math::{Mat4, Quat, Vec3};
+use crate::mesh::TriMesh;
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Units {
+    Meters,
+    Centimeters,
+    Millimeters,
+    Inches,
+    Feet,
+}
+
+impl Default for Units {
+    fn default() -> Self {
+        Self::Meters
+    }
+}
+
+impl Units {
+    pub fn to_meters_scale(self) -> f64 {
+        match self {
+            Self::Meters => 1.0,
+            Self::Centimeters => 0.01,
+            Self::Millimeters => 0.001,
+            Self::Inches => 0.0254,
+            Self::Feet => 0.3048,
+        }
+    }
+
+    pub fn from_str_loose(s: &str) -> Option<Self> {
+        match s.to_ascii_lowercase().as_str() {
+            "m" | "meter" | "meters" | "metre" | "metres" => Some(Self::Meters),
+            "cm" | "centimeter" | "centimeters" => Some(Self::Centimeters),
+            "mm" | "millimeter" | "millimeters" => Some(Self::Millimeters),
+            "in" | "inch" | "inches" => Some(Self::Inches),
+            "ft" | "foot" | "feet" => Some(Self::Feet),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum ProceduralTex {
+    None,
+    Noise { scale: f32, detail: f32, color2: [f32; 3] },
+    Checker { scale: f32, color2: [f32; 3] },
+    WoodGrain { scale: f32, ring_scale: f32, color2: [f32; 3] },
+    Marble { scale: f32, color2: [f32; 3] },
+    BrushedMetal { scale: f32, strength: f32 },
+}
+
+impl Default for ProceduralTex {
+    fn default() -> Self {
+        Self::None
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Material {
+    pub name: String,
+    pub base_color: [f32; 3],
+    pub metallic: f32,
+    pub roughness: f32,
+    pub ior: f32,
+    pub transmission: f32,
+    pub clearcoat: f32,
+    pub clearcoat_roughness: f32,
+    pub emission: [f32; 3],
+    pub emission_strength: f32,
+    pub alpha: f32,
+    #[serde(default)]
+    pub procedural: ProceduralTex,
+}
+
+impl Default for Material {
+    fn default() -> Self {
+        Self::preset("studio_clay")
+    }
+}
+
+impl Material {
+    pub fn preset(name: &str) -> Self {
+        let base = Self {
+            name: name.to_string(),
+            base_color: [0.72, 0.74, 0.78],
+            metallic: 0.0,
+            roughness: 0.45,
+            ior: 1.45,
+            transmission: 0.0,
+            clearcoat: 0.0,
+            clearcoat_roughness: 0.1,
+            emission: [0.0, 0.0, 0.0],
+            emission_strength: 0.0,
+            alpha: 1.0,
+            procedural: ProceduralTex::None,
+        };
+        match name.to_ascii_lowercase().as_str() {
+            "studio_clay" | "clay" | "default" => base,
+            "brushed_aluminum" | "aluminum" => Self {
+                base_color: [0.84, 0.86, 0.89],
+                metallic: 0.96,
+                roughness: 0.24,
+                procedural: ProceduralTex::BrushedMetal { scale: 40.0, strength: 0.12 },
+                ..base
+            },
+            "brushed_steel" | "steel" => Self {
+                base_color: [0.64, 0.67, 0.72],
+                metallic: 0.94,
+                roughness: 0.28,
+                procedural: ProceduralTex::BrushedMetal { scale: 35.0, strength: 0.15 },
+                ..base
+            },
+            "titanium" => Self {
+                base_color: [0.54, 0.52, 0.50],
+                metallic: 0.92,
+                roughness: 0.30,
+                ..base
+            },
+            "chrome" | "mirror" => Self {
+                base_color: [0.95, 0.96, 0.98],
+                metallic: 1.0,
+                roughness: 0.04,
+                ..base
+            },
+            "gold" => Self {
+                base_color: [0.94, 0.74, 0.30],
+                metallic: 1.0,
+                roughness: 0.16,
+                ..base
+            },
+            "copper" | "bronze" => Self {
+                base_color: [0.85, 0.46, 0.32],
+                metallic: 0.96,
+                roughness: 0.22,
+                ..base
+            },
+            "matte_black" | "anodized_black" => Self {
+                base_color: [0.07, 0.075, 0.085],
+                metallic: 0.75,
+                roughness: 0.38,
+                ..base
+            },
+            "matte_white" | "plaster" => Self {
+                base_color: [0.91, 0.90, 0.88],
+                metallic: 0.0,
+                roughness: 0.68,
+                ..base
+            },
+            "matte_plastic" | "plastic" => Self {
+                base_color: [0.22, 0.48, 0.85],
+                metallic: 0.0,
+                roughness: 0.42,
+                ..base
+            },
+            "glossy_ceramic" | "ceramic" | "porcelain" => Self {
+                base_color: [0.94, 0.93, 0.90],
+                metallic: 0.0,
+                roughness: 0.10,
+                clearcoat: 0.85,
+                clearcoat_roughness: 0.05,
+                ..base
+            },
+            "car_paint" | "lacquer" => Self {
+                base_color: [0.78, 0.10, 0.12],
+                metallic: 0.35,
+                roughness: 0.20,
+                clearcoat: 1.0,
+                clearcoat_roughness: 0.03,
+                ..base
+            },
+            "rubber" | "tire" => Self {
+                base_color: [0.06, 0.06, 0.065],
+                metallic: 0.0,
+                roughness: 0.82,
+                ..base
+            },
+            "oak_wood" | "oak" | "wood" => Self {
+                base_color: [0.64, 0.44, 0.25],
+                metallic: 0.0,
+                roughness: 0.48,
+                procedural: ProceduralTex::WoodGrain {
+                    scale: 5.0,
+                    ring_scale: 12.0,
+                    color2: [0.42, 0.26, 0.13],
+                },
+                ..base
+            },
+            "walnut" | "dark_wood" => Self {
+                base_color: [0.34, 0.21, 0.13],
+                metallic: 0.0,
+                roughness: 0.40,
+                procedural: ProceduralTex::WoodGrain {
+                    scale: 6.0,
+                    ring_scale: 14.0,
+                    color2: [0.18, 0.10, 0.06],
+                },
+                ..base
+            },
+            "marble" => Self {
+                base_color: [0.92, 0.91, 0.89],
+                metallic: 0.0,
+                roughness: 0.15,
+                clearcoat: 0.4,
+                procedural: ProceduralTex::Marble {
+                    scale: 4.0,
+                    color2: [0.58, 0.59, 0.62],
+                },
+                ..base
+            },
+            "concrete" | "stone" => Self {
+                base_color: [0.52, 0.53, 0.54],
+                metallic: 0.0,
+                roughness: 0.85,
+                procedural: ProceduralTex::Noise {
+                    scale: 8.0,
+                    detail: 4.0,
+                    color2: [0.38, 0.39, 0.40],
+                },
+                ..base
+            },
+            "checker" | "grid_floor" => Self {
+                base_color: [0.78, 0.79, 0.81],
+                metallic: 0.0,
+                roughness: 0.55,
+                procedural: ProceduralTex::Checker {
+                    scale: 2.0,
+                    color2: [0.32, 0.34, 0.38],
+                },
+                ..base
+            },
+            "clear_glass" | "glass" => Self {
+                base_color: [0.95, 0.98, 1.0],
+                metallic: 0.0,
+                roughness: 0.03,
+                ior: 1.52,
+                transmission: 0.96,
+                alpha: 0.25,
+                ..base
+            },
+            "frosted_glass" => Self {
+                base_color: [0.92, 0.96, 0.99],
+                metallic: 0.0,
+                roughness: 0.28,
+                ior: 1.50,
+                transmission: 0.85,
+                alpha: 0.45,
+                ..base
+            },
+            "emissive_cyan" | "neon_cyan" => Self {
+                base_color: [0.15, 0.92, 1.0],
+                roughness: 0.2,
+                emission: [0.15, 0.92, 1.0],
+                emission_strength: 6.0,
+                ..base
+            },
+            "emissive_warm" | "warm_led" => Self {
+                base_color: [1.0, 0.78, 0.45],
+                roughness: 0.2,
+                emission: [1.0, 0.78, 0.45],
+                emission_strength: 5.0,
+                ..base
+            },
+            "emissive_magenta" | "neon_pink" => Self {
+                base_color: [1.0, 0.20, 0.65],
+                roughness: 0.2,
+                emission: [1.0, 0.20, 0.65],
+                emission_strength: 6.0,
+                ..base
+            },
+            "fabric" | "velvet" => Self {
+                base_color: [0.24, 0.30, 0.42],
+                metallic: 0.0,
+                roughness: 0.92,
+                ..base
+            },
+            _ => base,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct Transform {
+    pub translation: [f64; 3],
+    pub rotation_deg: [f64; 3],
+    pub scale: [f64; 3],
+}
+
+impl Default for Transform {
+    fn default() -> Self {
+        Self::IDENTITY
+    }
+}
+
+impl Transform {
+    pub const IDENTITY: Self = Self {
+        translation: [0.0, 0.0, 0.0],
+        rotation_deg: [0.0, 0.0, 0.0],
+        scale: [1.0, 1.0, 1.0],
+    };
+
+    pub fn to_mat4(&self) -> Mat4 {
+        Mat4::from_trs(
+            Vec3::from_array(self.translation),
+            Quat::from_euler_xyz_deg(self.rotation_deg),
+            Vec3::from_array(self.scale),
+        )
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct RigAttachment {
+    pub rig_id: String,
+    /// Some(bone_name) => rigid bind to bone; None => smooth distance-based skinning to rig.
+    pub bone_name: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SceneObject {
+    pub id: String,
+    pub mesh_id: String,
+    pub material_id: String,
+    pub transform: Transform,
+    #[serde(default)]
+    pub parent: Option<String>,
+    #[serde(default)]
+    pub rig_attach: Option<RigAttachment>,
+    #[serde(default = "default_true")]
+    pub visible: bool,
+    #[serde(default = "default_collection")]
+    pub collection: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tags: Vec<String>,
+}
+
+fn default_true() -> bool {
+    true
+}
+fn default_collection() -> String {
+    "Scene".to_string()
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum LightKind {
+    Sun { direction: [f64; 3], angle_deg: f64 },
+    Area { position: [f64; 3], target: [f64; 3], size: [f64; 2] },
+    Point { position: [f64; 3], radius: f64 },
+    Spot { position: [f64; 3], target: [f64; 3], spot_deg: f64, blend: f64 },
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Light {
+    pub id: String,
+    pub kind: LightKind,
+    pub color: [f32; 3],
+    pub energy: f32,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum EnvPreset {
+    StudioSoftbox,
+    Overcast,
+    Sunset,
+    NightNeon,
+    DarkStudio,
+    Solid,
+}
+
+impl Default for EnvPreset {
+    fn default() -> Self {
+        Self::StudioSoftbox
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Environment {
+    pub preset: EnvPreset,
+    pub strength: f32,
+    pub bg_color: [f32; 3],
+    pub hdri_path: Option<String>,
+}
+
+impl Default for Environment {
+    fn default() -> Self {
+        Self {
+            preset: EnvPreset::StudioSoftbox,
+            strength: 1.0,
+            bg_color: [0.09, 0.10, 0.12],
+            hdri_path: None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct AutoFrameSpec {
+    pub target_ids: Vec<String>, // empty means all visible objects
+    pub azimuth_deg: f64,
+    pub elevation_deg: f64,
+    pub fill: f64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Camera {
+    pub id: String,
+    pub position: [f64; 3],
+    pub target: [f64; 3],
+    pub up: [f64; 3],
+    pub lens_mm: f64,
+    pub sensor_width_mm: f64,
+    pub dof_fstop: Option<f64>,
+    pub dof_focus_dist: Option<f64>,
+    pub auto_frame: Option<AutoFrameSpec>,
+}
+
+impl Default for Camera {
+    fn default() -> Self {
+        Self {
+            id: "main".to_string(),
+            position: [4.0, -4.0, 3.0],
+            target: [0.0, 0.0, 0.5],
+            up: [0.0, 0.0, 1.0],
+            lens_mm: 50.0,
+            sensor_width_mm: 36.0,
+            dof_fstop: None,
+            dof_focus_dist: None,
+            auto_frame: None,
+        }
+    }
+}
+
+impl Camera {
+    pub fn fov_y_rad(&self, aspect: f64) -> f64 {
+        let fov_x = 2.0 * (self.sensor_width_mm / (2.0 * self.lens_mm)).atan();
+        2.0 * ((fov_x * 0.5).tan() / aspect).atan()
+    }
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct Scene {
+    pub units: Units,
+    pub meshes: BTreeMap<String, TriMesh>,
+    pub materials: BTreeMap<String, Material>,
+    pub objects: BTreeMap<String, SceneObject>,
+    pub lights: Vec<Light>,
+    pub cameras: Vec<Camera>,
+    pub environment: Environment,
+    pub timeline: Timeline,
+    pub rigs: BTreeMap<String, Rig>,
+    pub animations: Vec<AnimTrack>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub external_blends: Vec<String>,
+}
+
+impl Scene {
+    pub fn new() -> Self {
+        let mut s = Self::default();
+        s.materials
+            .insert("studio_clay".to_string(), Material::preset("studio_clay"));
+        s
+    }
+
+    pub fn ensure_default_lighting(&mut self) {
+        if self.lights.is_empty() {
+            self.lights.push(Light {
+                id: "key_area".into(),
+                kind: LightKind::Area {
+                    position: [4.5, -3.5, 5.5],
+                    target: [0.0, 0.0, 0.5],
+                    size: [2.5, 2.5],
+                },
+                color: [1.0, 0.97, 0.92],
+                energy: 180.0,
+            });
+            self.lights.push(Light {
+                id: "fill_area".into(),
+                kind: LightKind::Area {
+                    position: [-4.5, -2.5, 3.0],
+                    target: [0.0, 0.0, 0.5],
+                    size: [3.0, 3.0],
+                },
+                color: [0.80, 0.88, 1.0],
+                energy: 70.0,
+            });
+            self.lights.push(Light {
+                id: "rim_area".into(),
+                kind: LightKind::Area {
+                    position: [-1.5, 4.5, 4.0],
+                    target: [0.0, 0.0, 0.5],
+                    size: [2.0, 2.0],
+                },
+                color: [0.95, 0.97, 1.0],
+                energy: 110.0,
+            });
+        }
+    }
+
+    pub fn active_camera(&self) -> Camera {
+        self.cameras.first().cloned().unwrap_or_default()
+    }
+}

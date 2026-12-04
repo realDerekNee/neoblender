@@ -1,0 +1,566 @@
+pub mod bvh;
+pub mod denoiser;
+pub mod image;
+pub mod pathtracer;
+pub mod procedural;
+pub mod studio;
+pub mod svg;
+pub mod video;
+
+pub use bvh::{Bvh, BvhNode, PackedTri, RayHit};
+pub use denoiser::{denoise_atrous, DenoiseBuffers};
+pub use image::{aces_tonemap, hdr_to_rgba8, linear_to_srgb, linear_to_srgb_u8, ImageBuffer};
+pub use pathtracer::{render_pathtrace, PathTraceOptions};
+pub use procedural::{eval_environment, eval_material_albedo, eval_material_roughness};
+pub use studio::{render_filmstrip, render_studio, StudioOptions, StudioView};
+pub use svg::render_blueprint_svg;
+pub use video::{render_video_mp4, VideoMode};
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use hb_ir::{
+        Aabb, Camera, EnvPreset, EvaluatedFrame, Light, LightKind, Material, ProceduralTex, Scene,
+        SceneObject, Transform, TriMesh, Vec3,
+    };
+    use std::collections::BTreeMap;
+    use std::time::Instant;
+
+    fn make_box_mesh(sx: f64, sy: f64, sz: f64) -> TriMesh {
+        let hx = sx * 0.5;
+        let hy = sy * 0.5;
+        let hz = sz * 0.5;
+        // 24 vertices with crisp per-face normals
+        let mut pos = Vec::with_capacity(24);
+        let mut idx = Vec::with_capacity(12);
+        let faces: [[[f64; 3]; 4]; 6] = [
+            // +Z top
+            [[-hx, -hy, hz], [hx, -hy, hz], [hx, hy, hz], [-hx, hy, hz]],
+            // -Z bottom
+            [[-hx, hy, -hz], [hx, hy, -hz], [hx, -hy, -hz], [-hx, -hy, -hz]],
+            // +X right
+            [[hx, -hy, -hz], [hx, hy, -hz], [hx, hy, hz], [hx, -hy, hz]],
+            // -X left
+            [[-hx, hy, -hz], [-hx, -hy, -hz], [-hx, -hy, hz], [-hx, hy, hz]],
+            // +Y back
+            [[hx, hy, -hz], [-hx, hy, -hz], [-hx, hy, hz], [hx, hy, hz]],
+            // -Y front
+            [[-hx, -hy, -hz], [hx, -hy, -hz], [hx, -hy, hz], [-hx, -hy, hz]],
+        ];
+        for f in &faces {
+            let base = pos.len() as u32;
+            pos.extend_from_slice(f);
+            idx.push([base, base + 1, base + 2]);
+            idx.push([base, base + 2, base + 3]);
+        }
+        TriMesh::new(pos, idx)
+    }
+
+    fn make_uv_sphere(radius: f64, rings: usize, segs: usize) -> TriMesh {
+        let mut pos = Vec::new();
+        let mut idx = Vec::new();
+        for r in 0..=rings {
+            let v = r as f64 / rings as f64;
+            let theta = v * std::f64::consts::PI;
+            let st = theta.sin();
+            let ct = theta.cos();
+            for s in 0..=segs {
+                let u = s as f64 / segs as f64;
+                let phi = u * std::f64::consts::TAU;
+                pos.push([radius * st * phi.cos(), radius * st * phi.sin(), radius * ct]);
+            }
+        }
+        let stride = (segs + 1) as u32;
+        for r in 0..rings as u32 {
+            for s in 0..segs as u32 {
+                let i0 = r * stride + s;
+                let i1 = i0 + 1;
+                let i2 = i0 + stride;
+                let i3 = i2 + 1;
+                if r > 0 {
+                    idx.push([i0, i2, i1]);
+                }
+                if r + 1 < rings as u32 {
+                    idx.push([i1, i2, i3]);
+                }
+            }
+        }
+        let mut m = TriMesh::new(pos, idx);
+        m.ensure_outward_winding();
+        m
+    }
+
+    fn evaluate_static(scene: &Scene, frame_num: f64, offsets: &BTreeMap<String, Vec3>) -> EvaluatedFrame {
+        let mut object_world = BTreeMap::new();
+        let mut object_aabb = BTreeMap::new();
+        let mut scene_aabb = Aabb::EMPTY;
+
+        for (id, obj) in &scene.objects {
+            if !obj.visible {
+                continue;
+            }
+            let mut tr = obj.transform;
+            if let Some(off) = offsets.get(id) {
+                tr.translation[0] += off.x;
+                tr.translation[1] += off.y;
+                tr.translation[2] += off.z;
+            }
+            let mat = tr.to_mat4();
+            object_world.insert(id.clone(), mat);
+            if let Some(mesh) = scene.meshes.get(&obj.mesh_id) {
+                let ab = mesh.aabb().transform(&mat);
+                scene_aabb = scene_aabb.merge(&ab);
+                object_aabb.insert(id.clone(), ab);
+            }
+        }
+
+        let cam = scene.active_camera();
+        EvaluatedFrame {
+            frame: frame_num,
+            object_world,
+            object_aabb,
+            bone_world: BTreeMap::new(),
+            camera_pos: cam.position,
+            camera_target: cam.target,
+            scene_aabb,
+        }
+    }
+
+    fn build_rich_test_scene() -> Scene {
+        let mut scene = Scene::new();
+        scene.environment.preset = EnvPreset::StudioSoftbox;
+        scene.environment.strength = 1.0;
+
+        // Materials: checker floor, brushed gold metal, clear glass, emissive cyan, marble
+        scene.materials.insert("floor_mat".into(), Material::preset("checker"));
+        scene.materials.insert("gold_mat".into(), Material::preset("gold"));
+        scene.materials.insert("glass_mat".into(), Material::preset("clear_glass"));
+        scene.materials.insert("neon_mat".into(), Material::preset("emissive_cyan"));
+        scene.materials.insert("wood_mat".into(), Material::preset("oak_wood"));
+        scene.materials.insert("marble_mat".into(), Material::preset("marble"));
+        scene.materials.insert("alum_mat".into(), Material::preset("brushed_aluminum"));
+
+        scene.meshes.insert("floor".into(), make_box_mesh(8.0, 8.0, 0.08));
+        scene.meshes.insert("sphere".into(), make_uv_sphere(0.55, 16, 24));
+        scene.meshes.insert("cube".into(), make_box_mesh(0.85, 0.85, 0.85));
+        scene.meshes.insert("pillar".into(), make_box_mesh(0.28, 0.28, 1.4));
+
+        scene.objects.insert(
+            "ground".into(),
+            SceneObject {
+                id: "ground".into(),
+                mesh_id: "floor".into(),
+                material_id: "floor_mat".into(),
+                transform: Transform {
+                    translation: [0.0, 0.0, -0.04],
+                    ..Transform::IDENTITY
+                },
+                parent: None,
+                rig_attach: None,
+                visible: true,
+                collection: "Scene".into(),
+                tags: vec![],
+            },
+        );
+        scene.objects.insert(
+            "gold_sphere".into(),
+            SceneObject {
+                id: "gold_sphere".into(),
+                mesh_id: "sphere".into(),
+                material_id: "gold_mat".into(),
+                transform: Transform {
+                    translation: [-0.95, 0.15, 0.55],
+                    ..Transform::IDENTITY
+                },
+                parent: None,
+                rig_attach: None,
+                visible: true,
+                collection: "Scene".into(),
+                tags: vec![],
+            },
+        );
+        scene.objects.insert(
+            "glass_sphere".into(),
+            SceneObject {
+                id: "glass_sphere".into(),
+                mesh_id: "sphere".into(),
+                material_id: "glass_mat".into(),
+                transform: Transform {
+                    translation: [0.25, -0.35, 0.55],
+                    ..Transform::IDENTITY
+                },
+                parent: None,
+                rig_attach: None,
+                visible: true,
+                collection: "Scene".into(),
+                tags: vec![],
+            },
+        );
+        scene.objects.insert(
+            "wood_cube".into(),
+            SceneObject {
+                id: "wood_cube".into(),
+                mesh_id: "cube".into(),
+                material_id: "wood_mat".into(),
+                transform: Transform {
+                    translation: [1.25, 0.55, 0.425],
+                    rotation_deg: [0.0, 0.0, 28.0],
+                    scale: [1.0, 1.0, 1.0],
+                },
+                parent: None,
+                rig_attach: None,
+                visible: true,
+                collection: "Scene".into(),
+                tags: vec![],
+            },
+        );
+        scene.objects.insert(
+            "neon_pillar".into(),
+            SceneObject {
+                id: "neon_pillar".into(),
+                mesh_id: "pillar".into(),
+                material_id: "neon_mat".into(),
+                transform: Transform {
+                    translation: [0.25, 1.15, 0.70],
+                    ..Transform::IDENTITY
+                },
+                parent: None,
+                rig_attach: None,
+                visible: true,
+                collection: "Scene".into(),
+                tags: vec![],
+            },
+        );
+
+        scene.lights.push(Light {
+            id: "key".into(),
+            kind: LightKind::Area {
+                position: [3.8, -3.2, 4.5],
+                target: [0.0, 0.0, 0.5],
+                size: [2.2, 2.2],
+            },
+            color: [1.0, 0.96, 0.90],
+            energy: 160.0,
+        });
+        scene.lights.push(Light {
+            id: "fill".into(),
+            kind: LightKind::Point {
+                position: [-3.5, -2.0, 2.8],
+                radius: 0.4,
+            },
+            color: [0.80, 0.88, 1.0],
+            energy: 65.0,
+        });
+        scene.lights.push(Light {
+            id: "sun".into(),
+            kind: LightKind::Sun {
+                direction: [-0.4, 0.5, -1.0],
+                angle_deg: 2.0,
+            },
+            color: [1.0, 0.98, 0.94],
+            energy: 0.7,
+        });
+
+        scene.cameras.push(Camera {
+            id: "main".into(),
+            position: [3.2, -3.6, 2.2],
+            target: [0.1, 0.1, 0.55],
+            up: [0.0, 0.0, 1.0],
+            lens_mm: 45.0,
+            sensor_width_mm: 36.0,
+            dof_fstop: None,
+            dof_focus_dist: None,
+            auto_frame: None,
+        });
+
+        scene
+    }
+
+    #[test]
+    fn test_png_encoding_and_drawing() {
+        let mut img = ImageBuffer::new(128, 64, [20, 24, 32, 255]);
+        img.draw_rect(4, 4, 120, 56, [80, 120, 200, 180], false);
+        img.draw_line(10, 10, 118, 54, [255, 180, 40, 255]);
+        img.draw_text_5x7(12, 16, "HYPERBLEND 123!", [245, 248, 255, 255], 1);
+
+        let png = img.encode_png();
+        // Valid PNG 8-byte signature
+        assert!(png.len() > 64);
+        assert_eq!(&png[0..8], &[137, 80, 78, 71, 13, 10, 26, 10]);
+
+        // Walk chunks and verify IHDR, IDAT, IEND exist with valid lengths
+        let mut pos = 8usize;
+        let mut saw_ihdr = false;
+        let mut saw_idat = false;
+        let mut saw_iend = false;
+        while pos + 12 <= png.len() {
+            let len = u32::from_be_bytes(png[pos..pos + 4].try_into().unwrap()) as usize;
+            let ctype = &png[pos + 4..pos + 8];
+            match ctype {
+                b"IHDR" => {
+                    assert_eq!(len, 13);
+                    let w = u32::from_be_bytes(png[pos + 8..pos + 12].try_into().unwrap());
+                    let h = u32::from_be_bytes(png[pos + 12..pos + 16].try_into().unwrap());
+                    assert_eq!((w, h), (128, 64));
+                    saw_ihdr = true;
+                }
+                b"IDAT" => {
+                    assert!(len > 0);
+                    saw_idat = true;
+                }
+                b"IEND" => {
+                    assert_eq!(len, 0);
+                    saw_iend = true;
+                }
+                _ => {}
+            }
+            pos += 12 + len;
+        }
+        assert_eq!(pos, png.len(), "PNG chunk framing mismatch");
+        assert!(saw_ihdr && saw_idat && saw_iend);
+    }
+
+    #[test]
+    fn test_procedural_and_environments() {
+        let p = Vec3::new(0.42, -0.73, 0.19);
+        let uv = [0.25, 0.75];
+        for preset in [
+            "studio_clay",
+            "concrete",
+            "checker",
+            "oak_wood",
+            "marble",
+            "brushed_aluminum",
+        ] {
+            let m = Material::preset(preset);
+            let c = eval_material_albedo(&m, p, uv);
+            for ch in c {
+                assert!(ch.is_finite() && ch >= 0.0 && ch <= 1.0);
+            }
+        }
+        // Explicitly test Noise variant with high detail
+        let noise_mat = Material {
+            procedural: ProceduralTex::Noise {
+                scale: 4.0,
+                detail: 5.0,
+                color2: [0.1, 0.2, 0.3],
+            },
+            ..Material::default()
+        };
+        let nc = eval_material_albedo(&noise_mat, p, uv);
+        assert!(nc.iter().all(|v| v.is_finite()));
+
+        for ep in [
+            EnvPreset::StudioSoftbox,
+            EnvPreset::Overcast,
+            EnvPreset::Sunset,
+            EnvPreset::NightNeon,
+            EnvPreset::DarkStudio,
+            EnvPreset::Solid,
+        ] {
+            let env = hb_ir::Environment {
+                preset: ep,
+                strength: 1.0,
+                bg_color: [0.2, 0.3, 0.4],
+                hdri_path: None,
+            };
+            let up_c = eval_environment(&env, Vec3::new(0.1, -0.2, 0.95));
+            let dn_c = eval_environment(&env, Vec3::new(0.1, -0.2, -0.8));
+            assert!(up_c.iter().all(|v| v.is_finite() && *v >= 0.0));
+            assert!(dn_c.iter().all(|v| v.is_finite() && *v >= 0.0));
+        }
+    }
+
+    #[test]
+    fn test_studio_quad_speed_and_output() {
+        let scene = build_rich_test_scene();
+        let frame = evaluate_static(&scene, 0.0, &BTreeMap::new());
+        let opts = StudioOptions {
+            width: 512,
+            height: 512,
+            view: StudioView::Quad,
+            wireframe: false,
+            show_axes: true,
+            show_labels: true,
+            ssao: true,
+        };
+
+        // Warmup rayon thread pool
+        let _ = render_studio(&scene, &frame, &opts);
+
+        let t0 = Instant::now();
+        let img = render_studio(&scene, &frame, &opts);
+        let elapsed_ms = t0.elapsed().as_secs_f64() * 1000.0;
+        eprintln!("Studio 512x512 Quad render time: {:.2} ms", elapsed_ms);
+
+        assert_eq!((img.width, img.height), (512, 512));
+        assert_eq!(img.rgba.len(), 512 * 512 * 4);
+
+        // Verify visible lighting variation across the quad render
+        let mut min_lum = 255u32;
+        let mut max_lum = 0u32;
+        for px in img.rgba.chunks_exact(4) {
+            let lum = (px[0] as u32 + px[1] as u32 + px[2] as u32) / 3;
+            min_lum = min_lum.min(lum);
+            max_lum = max_lum.max(lum);
+        }
+        assert!(max_lum > min_lum + 80, "Studio quad lacks contrast: min={} max={}", min_lum, max_lum);
+
+        // Also test wireframe mode
+        let mut wire_opts = opts.clone();
+        wire_opts.view = StudioView::Iso;
+        wire_opts.wireframe = true;
+        let wire_img = render_studio(&scene, &frame, &wire_opts);
+        assert_eq!(wire_img.rgba.len(), 512 * 512 * 4);
+    }
+
+    #[test]
+    fn test_filmstrip_3x3_with_motion_trails() {
+        let scene = build_rich_test_scene();
+        let mut frames = Vec::new();
+        for i in 0..9 {
+            let t = i as f64 / 8.0;
+            let mut offsets = BTreeMap::new();
+            let angle = t * std::f64::consts::PI;
+            offsets.insert(
+                "gold_sphere".into(),
+                Vec3::new(t * 1.4, (angle).sin() * 0.6, (angle).sin().abs() * 0.8),
+            );
+            offsets.insert(
+                "wood_cube".into(),
+                Vec3::new(-t * 0.9, -t * 0.5, 0.0),
+            );
+            frames.push(evaluate_static(&scene, (i * 5) as f64, &offsets));
+        }
+
+        let t0 = Instant::now();
+        let strip = render_filmstrip(&scene, &frames, 3, 3, 192, 144, true);
+        let elapsed_ms = t0.elapsed().as_secs_f64() * 1000.0;
+        eprintln!("Filmstrip 3x3 (576x432) with motion trails: {:.2} ms", elapsed_ms);
+
+        assert_eq!((strip.width, strip.height), (576, 432));
+        let png = strip.encode_png();
+        assert_eq!(&png[0..8], &[137, 80, 78, 71, 13, 10, 26, 10]);
+
+        // Compare first cell vs last cell: animation should produce distinct pixels
+        let mut diff_count = 0usize;
+        for y in 20..120 {
+            for x in 20..170 {
+                let p0 = strip.get_pixel(x, y);
+                let p8 = strip.get_pixel(x + 2 * 192, y + 2 * 144);
+                let d = (p0[0] as i32 - p8[0] as i32).abs()
+                    + (p0[1] as i32 - p8[1] as i32).abs()
+                    + (p0[2] as i32 - p8[2] as i32).abs();
+                if d > 25 {
+                    diff_count += 1;
+                }
+            }
+        }
+        assert!(diff_count > 500, "Filmstrip cells barely changed across animation: diff={}", diff_count);
+    }
+
+    #[test]
+    fn test_pathtracer_and_denoiser() {
+        let scene = build_rich_test_scene();
+        let frame = evaluate_static(&scene, 0.0, &BTreeMap::new());
+        let opts = PathTraceOptions {
+            width: 256,
+            height: 256,
+            samples: 24,
+            max_bounces: 6,
+            denoise: true,
+            seed: 1337,
+        };
+
+        let t0 = Instant::now();
+        let img = render_pathtrace(&scene, &frame, &opts);
+        let elapsed_ms = t0.elapsed().as_secs_f64() * 1000.0;
+        eprintln!("PathTracer 256x256 @ 24 spp + 4-pass A-Trous denoiser: {:.2} ms", elapsed_ms);
+
+        assert_eq!((img.width, img.height), (256, 256));
+        let mut non_black = 0usize;
+        let mut bright_pixels = 0usize;
+        let mut min_lum = 255u32;
+        let mut max_lum = 0u32;
+        for px in img.rgba.chunks_exact(4) {
+            assert_eq!(px[3], 255);
+            let lum = (px[0] as u32 + px[1] as u32 + px[2] as u32) / 3;
+            if lum > 5 {
+                non_black += 1;
+            }
+            if lum > 150 {
+                bright_pixels += 1;
+            }
+            min_lum = min_lum.min(lum);
+            max_lum = max_lum.max(lum);
+        }
+        assert!(non_black > 256 * 256 / 2, "Too many black pixels: {}", non_black);
+        assert!(bright_pixels > 100, "Missing bright lit/emissive highlights: {}", bright_pixels);
+        assert!(max_lum > min_lum + 120, "Low lighting contrast: min={} max={}", min_lum, max_lum);
+
+        // Also test thin-lens DoF path
+        let mut dof_scene = scene.clone();
+        dof_scene.cameras[0].dof_fstop = Some(2.0);
+        dof_scene.cameras[0].dof_focus_dist = Some(4.8);
+        let dof_opts = PathTraceOptions {
+            width: 128,
+            height: 128,
+            samples: 8,
+            max_bounces: 4,
+            denoise: true,
+            seed: 7,
+        };
+        let dof_img = render_pathtrace(&dof_scene, &frame, &dof_opts);
+        assert_eq!(dof_img.rgba.len(), 128 * 128 * 4);
+    }
+
+    #[test]
+    fn test_blueprint_svg() {
+        let scene = build_rich_test_scene();
+        let frame = evaluate_static(&scene, 0.0, &BTreeMap::new());
+
+        let t0 = Instant::now();
+        let svg = render_blueprint_svg(&scene, &frame, 1200, 900);
+        let elapsed_ms = t0.elapsed().as_secs_f64() * 1000.0;
+        eprintln!("Blueprint SVG 1200x900 render time: {:.2} ms (len={} bytes)", elapsed_ms, svg.len());
+
+        assert!(svg.starts_with("<svg "));
+        assert!(svg.trim_end().ends_with("</svg>"));
+        assert!(svg.contains("FRONT"));
+        assert!(svg.contains("RIGHT"));
+        assert!(svg.contains("TOP"));
+        assert!(svg.contains("ISOMETRIC"));
+        assert!(svg.contains("<line "));
+        assert!(svg.contains("<path "));
+        assert!(svg.contains("HYPERBLEND TECHNICAL BLUEPRINT"));
+        assert!(svg.contains("OVERALL"));
+    }
+
+    #[test]
+    fn test_video_mp4_and_gif() {
+        let scene = build_rich_test_scene();
+        let mut frames = Vec::new();
+        for i in 0..6 {
+            let t = i as f64 / 5.0;
+            let mut offsets = BTreeMap::new();
+            offsets.insert("gold_sphere".into(), Vec3::new(t * 0.8, 0.0, t * 0.4));
+            frames.push(evaluate_static(&scene, i as f64, &offsets));
+        }
+
+        let tmp_mp4 = std::env::temp_dir().join("hb_render_test_out.mp4");
+        let tmp_gif = std::env::temp_dir().join("hb_render_test_out.gif");
+
+        render_video_mp4(&scene, &frames, 160, 120, VideoMode::Studio, &tmp_mp4)
+            .expect("MP4 rendering should succeed with ffmpeg");
+        let mp4_meta = std::fs::metadata(&tmp_mp4).expect("MP4 file should exist");
+        assert!(mp4_meta.len() > 500, "MP4 too small: {}", mp4_meta.len());
+
+        render_video_mp4(&scene, &frames, 160, 120, VideoMode::Studio, &tmp_gif)
+            .expect("GIF rendering should succeed with ffmpeg");
+        let gif_bytes = std::fs::read(&tmp_gif).expect("GIF file should exist");
+        assert!(gif_bytes.starts_with(b"GIF89a"), "Invalid GIF header");
+
+        let _ = std::fs::remove_file(&tmp_mp4);
+        let _ = std::fs::remove_file(&tmp_gif);
+    }
+}

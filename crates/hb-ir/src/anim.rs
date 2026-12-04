@@ -1,0 +1,228 @@
+use crate::math::{Aabb, Mat4};
+use crate::scene::Transform;
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct Timeline {
+    pub fps: f64,
+    pub start_frame: u32,
+    pub end_frame: u32,
+}
+
+impl Default for Timeline {
+    fn default() -> Self {
+        Self {
+            fps: 30.0,
+            start_frame: 0,
+            end_frame: 0,
+        }
+    }
+}
+
+impl Timeline {
+    pub fn frame_count(&self) -> u32 {
+        if self.end_frame >= self.start_frame {
+            self.end_frame - self.start_frame + 1
+        } else {
+            1
+        }
+    }
+
+    pub fn duration_sec(&self) -> f64 {
+        (self.end_frame.saturating_sub(self.start_frame)) as f64 / self.fps.max(1.0)
+    }
+
+    pub fn is_animated(&self) -> bool {
+        self.end_frame > self.start_frame
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum Easing {
+    Linear,
+    EaseIn,
+    EaseOut,
+    EaseInOut,
+    CubicInOut,
+    Spring { stiffness: f64, damping: f64 },
+    Bounce,
+    Step,
+    Bezier { x1: f64, y1: f64, x2: f64, y2: f64 },
+}
+
+impl Default for Easing {
+    fn default() -> Self {
+        Self::CubicInOut
+    }
+}
+
+impl Easing {
+    pub fn from_name(name: &str) -> Self {
+        match name.to_ascii_lowercase().as_str() {
+            "linear" => Self::Linear,
+            "ease_in" | "in" => Self::EaseIn,
+            "ease_out" | "out" => Self::EaseOut,
+            "ease_in_out" | "in_out" | "smooth" => Self::EaseInOut,
+            "cubic_in_out" | "cubic" => Self::CubicInOut,
+            "spring" => Self::Spring { stiffness: 12.0, damping: 0.7 },
+            "bounce" => Self::Bounce,
+            "step" | "constant" => Self::Step,
+            _ => Self::CubicInOut,
+        }
+    }
+
+    pub fn eval(&self, raw_t: f64) -> f64 {
+        let t = raw_t.clamp(0.0, 1.0);
+        match *self {
+            Self::Linear => t,
+            Self::EaseIn => t * t,
+            Self::EaseOut => 1.0 - (1.0 - t) * (1.0 - t),
+            Self::EaseInOut => t * t * (3.0 - 2.0 * t),
+            Self::CubicInOut => {
+                if t < 0.5 {
+                    4.0 * t * t * t
+                } else {
+                    1.0 - (-2.0 * t + 2.0).powi(3) * 0.5
+                }
+            }
+            Self::Spring { stiffness, damping } => {
+                if t >= 1.0 {
+                    1.0
+                } else {
+                    let w = stiffness.max(1.0);
+                    let d = damping.clamp(0.1, 2.0);
+                    1.0 - (-d * w * t).exp() * (w * (1.0 - d * d * 0.25).max(0.05).sqrt() * t).cos()
+                }
+            }
+            Self::Bounce => {
+                let n1 = 7.5625;
+                let d1 = 2.75;
+                if t < 1.0 / d1 {
+                    n1 * t * t
+                } else if t < 2.0 / d1 {
+                    let u = t - 1.5 / d1;
+                    n1 * u * u + 0.75
+                } else if t < 2.5 / d1 {
+                    let u = t - 2.25 / d1;
+                    n1 * u * u + 0.9375
+                } else {
+                    let u = t - 2.625 / d1;
+                    n1 * u * u + 0.984375
+                }
+            }
+            Self::Step => {
+                if t < 1.0 {
+                    0.0
+                } else {
+                    1.0
+                }
+            }
+            Self::Bezier { x1, y1, x2, y2 } => {
+                // Solve cubic bezier x(u) = t using Newton-Raphson, then evaluate y(u)
+                let mut u = t;
+                for _ in 0..6 {
+                    let inv = 1.0 - u;
+                    let x = 3.0 * inv * inv * u * x1 + 3.0 * inv * u * u * x2 + u * u * u;
+                    let dx = 3.0 * inv * inv * x1
+                        + 6.0 * inv * u * (x2 - x1)
+                        + 3.0 * u * u * (1.0 - x2);
+                    if dx.abs() < 1e-8 {
+                        break;
+                    }
+                    u = (u - (x - t) / dx).clamp(0.0, 1.0);
+                }
+                let inv = 1.0 - u;
+                3.0 * inv * inv * u * y1 + 3.0 * inv * u * u * y2 + u * u * u
+            }
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Keyframe {
+    pub frame: f64,
+    pub value: [f64; 3],
+    #[serde(default)]
+    pub easing: Easing,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum AnimChannel {
+    Translation,
+    RotationDeg,
+    Scale,
+    CameraPos,
+    CameraTarget,
+    BoneRotDeg { bone: String },
+    IkTarget { tip_bone: String },
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct AnimTrack {
+    pub target_id: String,
+    pub channel: AnimChannel,
+    pub keyframes: Vec<Keyframe>,
+}
+
+impl AnimTrack {
+    pub fn sample(&self, frame: f64) -> Option<[f64; 3]> {
+        if self.keyframes.is_empty() {
+            return None;
+        }
+        if frame <= self.keyframes[0].frame {
+            return Some(self.keyframes[0].value);
+        }
+        let last = self.keyframes.last().unwrap();
+        if frame >= last.frame {
+            return Some(last.value);
+        }
+        for w in self.keyframes.windows(2) {
+            let k0 = &w[0];
+            let k1 = &w[1];
+            if frame >= k0.frame && frame <= k1.frame {
+                let span = (k1.frame - k0.frame).max(1e-9);
+                let raw_t = (frame - k0.frame) / span;
+                let t = k0.easing.eval(raw_t);
+                return Some([
+                    k0.value[0] + (k1.value[0] - k0.value[0]) * t,
+                    k0.value[1] + (k1.value[1] - k0.value[1]) * t,
+                    k0.value[2] + (k1.value[2] - k0.value[2]) * t,
+                ]);
+            }
+        }
+        Some(last.value)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Bone {
+    pub name: String,
+    pub parent: Option<String>,
+    pub head: [f64; 3],
+    pub tail: [f64; 3],
+    #[serde(default)]
+    pub roll_deg: f64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Rig {
+    pub id: String,
+    #[serde(default)]
+    pub origin: Transform,
+    pub bones: Vec<Bone>,
+}
+
+/// Snapshot of evaluated world-space state at a given animation frame.
+#[derive(Debug, Clone, Default)]
+pub struct EvaluatedFrame {
+    pub frame: f64,
+    pub object_world: BTreeMap<String, Mat4>,
+    pub object_aabb: BTreeMap<String, Aabb>,
+    pub bone_world: BTreeMap<(String, String), (Mat4, [f64; 3], [f64; 3])>, // (world_delta_mat, head_world, tail_world)
+    pub camera_pos: [f64; 3],
+    pub camera_target: [f64; 3],
+    pub scene_aabb: Aabb,
+}

@@ -1,0 +1,52 @@
+---
+name: hyperblend
+description: Ultra-fast, token-efficient headless 3D modeling, animation, and PBR rendering engine for AI agents with native .blend compatibility.
+---
+
+# HyperBlend Agent Skill (`hb`)
+
+Use HyperBlend instead of writing verbose raw `bpy` scripts. HyperBlend compiles compact declarative DSL into watertight meshes, articulated FK/IK animations, 3ms studio previews, built-in PBR path-traced renders, `.glb`/`.usda`/`.3mf`/`.stl`/`.obj`, AND 100% native `.blend` scenes.
+
+## Token-Saving Workflow
+1. **One-Shot Build + Verify + Export**: Call `hb_eval` once with your full DSL script, `lint: true`, `render: "quad"` (or `"filmstrip"` for animation), and `out: ["model.glb", "scene.blend"]`.
+2. **Never Guess Coordinates**: Use relational placement `| ground()`, `| on(base)`, `| align(base, x=center, y=center)`, `| beside(base, dir="+x", gap=0.1)`, and `cam("hero", frame="all", angle=(38, 25), fill=0.72)`.
+3. **Never Guess Vertex Indices**: Use semantic selectors in `bevel`/`shell`: `"all"`, `"sharp"`, `"top"`, `"bottom"`, `"sides"`, `"vertical"`, `"horizontal"`, `"top_rim"`, `"bottom_rim"`, `"outer_rim"`.
+4. **Iterate Incrementally**: Keep `reset: false` in `hb_eval` to modify only changed parts; use `hb_tx` (`snapshot` / `rollback`) to backtrack cleanly without regenerating scripts.
+5. **Fast Preview First, Path-Trace/Cycles Last**: Validate geometry with `quad` (~3ms) and motion with `filmstrip` (~25ms), then render final stills/MP4 with built-in `pathtrace` or GPU `cycles`.
+
+## Compact DSL Cheatsheet
+
+### Primitives
+`box(w, d, h)` · `cube(s)` · `cyl(r, h, segs=32)` · `cone(r1, r2, h, segs=32)` · `prism(sides, r, h)` · `sphere(r, segs=32)` · `torus(major, minor)` · `capsule(r, h)` · `plane(w, d)` · `extrude(pts=[(x,y),...], h=1)` · `revolve(profile=[(r,z),...], segs=36)` · `tube(path=[(x,y,z),...], r=0.1)` · `loft(rings=[[...],...])` · `load("asset.glb"|"a.obj"|"a.stl")`
+
+### Pipe Operators (`|`)
+- Modeling: `bevel(amt, sel="all", segs=2)` · `shell(thick, open="top")` · `subsurf(levels=2)` · `decimate(ratio=0.5)`
+- Booleans: `cut(tool, at=[...])` · `union(tool, at=[...])` · `intersect(tool)` · `merge(other)`
+- Arrays: `mirror(axis="x", merge=true)` · `array_linear(count, offset=(x,y,z))` · `array_radial(count, axis="z", angle=360)`
+- Placement: `move(x,y,z)` · `rot(rx,ry,rz)` · `scale(s)` · `fit(size, by="height")` · `ground()` · `on(target, gap=0)` · `align(target, x="center", y="center")` · `beside(target, dir="+x", gap=0)`
+- Material: `mat(preset, color=#rrggbb, metallic=0..1, roughness=0..1, ior=1.5, transmission=0..1, clearcoat=0..1, emission=#rrggbb, emission_strength=5, tex="noise"|"checker"|"wood"|"marble"|"brushed", scale=4)`
+- Presets: `studio_clay`, `brushed_aluminum`, `brushed_steel`, `titanium`, `chrome`, `gold`, `copper`, `matte_black`, `matte_white`, `matte_plastic`, `glossy_ceramic`, `car_paint`, `rubber`, `oak_wood`, `walnut`, `marble`, `concrete`, `checker`, `clear_glass`, `frosted_glass`, `emissive_cyan`, `emissive_warm`, `emissive_magenta`, `fabric`
+- Instancing: `inst(proto, at=[(x,y,z),...], rot=[...], scale=[...], mat="gold", prefix="bolt")` (prefix helper prototypes with `_proto = ...` to keep them hidden!)
+
+### Lighting, Environment & Camera
+- `env("studio_softbox"|"overcast"|"sunset"|"night_neon"|"dark_studio"|"solid", strength=1.2)`
+- `light_area("key", pos=(3,-3,4), target=(0,0,0.5), size=(2,2), energy=200, color=#fff7ec)`
+- `light_sun("sun", dir=(-0.6,-0.5,-1), energy=3.5)` · `light_point(...)` · `light_spot(...)`
+- `cam("hero", frame="all", angle=(38, 25), fill=0.72, lens=50, dof_fstop=2.8)`
+
+### Animation & Articulated Rigs (FK + IK)
+- `timeline(fps=30, frames=90)`
+- `anim(obj, 0..60, move=(0,0,1), rot=(0,0,180), scale=(1.2,1.2,1.2), ease="cubic_in_out")`
+- Easing: `linear`, `ease_in`, `ease_out`, `ease_in_out`, `cubic_in_out`, `spring`, `bounce`, `step`
+- Verbs: `turntable(obj, 0..90, deg=360)` · `orbit_cam("hero", target=obj, 0..90, deg=180, elev=25, radius=3.0)` · `dolly_cam("hero", from=(...), to=(...), target=(...), 0..90)` · `follow_path(obj, points=[...], 0..90)` · `oscillate(obj, axis="z", amp=0.15, freq=2, 0..90)`
+- Rigs & IK:
+```hb
+rig("arm") {
+  bone("base", head=(0,0,0), tail=(0,0,0.4))
+  bone("upper", parent="base", tail=(0,0,1.2))
+  bone("forearm", parent="upper", tail=(0,0.7,1.2))
+}
+upper_mesh = capsule(0.08, 0.8) | move(0,0,0.8) | attach("arm.upper") | mat("car_paint")
+ik("arm", tip="forearm", 0..60, from=(0,0.7,1.2), to=(0.5,0.6,0.9), ease="cubic_in_out")
+```
+- Existing `.blend` projects: `load_blend("scene.blend")` or call `hb_blend` (`action: "inspect"`) first!

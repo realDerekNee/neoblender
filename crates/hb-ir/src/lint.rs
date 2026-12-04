@@ -1,0 +1,113 @@
+use crate::mesh::TopologyStats;
+use serde::{Deserialize, Serialize};
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "status", rename_all = "SCREAMING_SNAKE_CASE")]
+pub enum ContactRelation {
+    Intersecting { depth_m: f64 },
+    Contact,
+    NearGap { gap_m: f64 },
+    Disjoint,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ContactPair {
+    pub a: String,
+    pub b: String,
+    pub relation: ContactRelation,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PartLint {
+    pub id: String,
+    pub stats: TopologyStats,
+    pub aabb_min: [f64; 3],
+    pub aabb_max: [f64; 3],
+    pub floating_gap_m: Option<f64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CameraFramingReport {
+    pub camera_id: String,
+    pub coverage_x: f64,
+    pub coverage_y: f64,
+    pub clipped_objects: Vec<String>,
+    pub behind_camera: Vec<String>,
+    pub hint: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TemporalIssue {
+    pub frame: f64,
+    pub kind: String,
+    pub detail: String,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct LintReport {
+    pub parts: Vec<PartLint>,
+    pub contacts: Vec<ContactPair>,
+    pub framing: Option<CameraFramingReport>,
+    pub temporal_issues: Vec<TemporalIssue>,
+    pub warnings: Vec<String>,
+}
+
+impl LintReport {
+    pub fn is_clean(&self) -> bool {
+        let non_wt = self.parts.iter().any(|p| !p.stats.watertight || p.stats.non_manifold_edges > 0);
+        let inter = self.contacts.iter().any(|c| matches!(c.relation, ContactRelation::Intersecting { .. }));
+        let clipped = self
+            .framing
+            .as_ref()
+            .map(|f| !f.clipped_objects.is_empty() || !f.behind_camera.is_empty())
+            .unwrap_or(false);
+        !non_wt && !inter && !clipped && self.temporal_issues.is_empty() && self.warnings.is_empty()
+    }
+
+    /// Zero-noise compact representation: empty string when completely clean!
+    pub fn to_compact_text(&self) -> String {
+        if self.is_clean() {
+            return String::new();
+        }
+        let mut lines = Vec::new();
+        for p in &self.parts {
+            if !p.stats.watertight || p.stats.non_manifold_edges > 0 {
+                lines.push(format!(
+                    "TOPO[{}]: wt={} nm={} bnd={} degen={}",
+                    p.id, p.stats.watertight, p.stats.non_manifold_edges, p.stats.boundary_edges, p.stats.degenerate_tris
+                ));
+            }
+        }
+        for c in &self.contacts {
+            match c.relation {
+                ContactRelation::Intersecting { depth_m } => {
+                    lines.push(format!("INTERSECT[{} <-> {}]: depth={:.4}m", c.a, c.b, depth_m));
+                }
+                ContactRelation::NearGap { gap_m } => {
+                    lines.push(format!("NEAR_GAP[{} <-> {}]: gap={:.4}m", c.a, c.b, gap_m));
+                }
+                _ => {}
+            }
+        }
+        if let Some(f) = &self.framing {
+            if !f.clipped_objects.is_empty() || !f.behind_camera.is_empty() {
+                lines.push(format!(
+                    "FRAME[{}]: cov=({:.0}%x{:.0}%) clipped={:?} behind={:?}{}",
+                    f.camera_id,
+                    f.coverage_x * 100.0,
+                    f.coverage_y * 100.0,
+                    f.clipped_objects,
+                    f.behind_camera,
+                    f.hint.as_deref().map(|h| format!(" | hint: {}", h)).unwrap_or_default()
+                ));
+            }
+        }
+        for t in &self.temporal_issues {
+            lines.push(format!("ANIM@f{:.1}[{}]: {}", t.frame, t.kind, t.detail));
+        }
+        for w in &self.warnings {
+            lines.push(format!("WARN: {}", w));
+        }
+        lines.join("\n")
+    }
+}

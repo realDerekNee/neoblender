@@ -1,0 +1,331 @@
+mod http;
+mod mcp;
+
+use hb_blender::{BlenderBridge, BlenderEngine};
+use hb_dsl::SceneSession;
+use hb_export::export_by_extension;
+use hb_kernel::{analyze_scene_lint, evaluate_frame};
+use hb_render::{
+    render_blueprint_svg, render_filmstrip, render_pathtrace, render_studio, render_video_mp4,
+    PathTraceOptions, StudioOptions, StudioView, VideoMode,
+};
+use std::io::Read;
+use std::path::Path;
+use std::time::Instant;
+
+const SKILL_DOC: &str = include_str!("../../../SKILL.md");
+
+fn main() {
+    if let Err(e) = run() {
+        eprintln!("error: {}", e);
+        std::process::exit(1);
+    }
+}
+
+fn run() -> Result<(), String> {
+    let args: Vec<String> = std::env::args().collect();
+    if args.len() < 2 {
+        print_usage();
+        return Ok(());
+    }
+
+    match args[1].as_str() {
+        "eval" => cmd_eval(&args[2..]),
+        "inspect" => cmd_inspect(&args[2..]),
+        "mcp" => mcp::run_mcp_stdio(),
+        "serve" => {
+            let mut port = 8765u16;
+            let mut i = 2;
+            while i < args.len() {
+                if args[i] == "--port" && i + 1 < args.len() {
+                    port = args[i + 1].parse().unwrap_or(8765);
+                    i += 2;
+                } else {
+                    i += 1;
+                }
+            }
+            http::run_http_server(port)
+        }
+        "blender" => cmd_blender(&args[2..]),
+        "skill" => {
+            print!("{}", SKILL_DOC);
+            Ok(())
+        }
+        "--version" | "-V" | "version" => {
+            println!("hyperblend (hb) {}", env!("CARGO_PKG_VERSION"));
+            Ok(())
+        }
+        "--help" | "-h" | "help" => {
+            print_usage();
+            Ok(())
+        }
+        other => Err(format!("unknown subcommand '{}' (run `hb --help`)", other)),
+    }
+}
+
+fn cmd_eval(args: &[String]) -> Result<(), String> {
+    let t_total = Instant::now();
+    let mut script_path: Option<String> = None;
+    let mut outs: Vec<String> = Vec::new();
+    let mut studio_out: Option<String> = None;
+    let mut studio_view = StudioView::Quad;
+    let mut filmstrip_out: Option<String> = None;
+    let mut pathtrace_out: Option<String> = None;
+    let mut blend_out: Option<String> = None;
+    let mut cycles_out: Option<String> = None;
+    let mut eevee_out: Option<String> = None;
+    let mut svg_out: Option<String> = None;
+    let mut mp4_out: Option<String> = None;
+    let mut mp4_pathtrace = false;
+    let mut width = 800u32;
+    let mut height = 600u32;
+    let mut samples = 32u32;
+    let mut frame: Option<f64> = None;
+    let mut no_denoise = false;
+    let mut do_lint = false;
+    let mut json_out = false;
+
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--out" | "-o" if i + 1 < args.len() => { outs.push(args[i + 1].clone()); i += 2; }
+            "--render" | "--studio" if i + 1 < args.len() => { studio_out = Some(args[i + 1].clone()); i += 2; }
+            "--view" if i + 1 < args.len() => {
+                studio_view = match args[i + 1].to_ascii_lowercase().as_str() {
+                    "iso" => StudioView::Iso,
+                    "cam" | "camera" => StudioView::Camera,
+                    "front" => StudioView::Front,
+                    "right" => StudioView::Right,
+                    "left" => StudioView::Left,
+                    "back" => StudioView::Back,
+                    "top" => StudioView::Top,
+                    _ => StudioView::Quad,
+                };
+                i += 2;
+            }
+            "--filmstrip" if i + 1 < args.len() => { filmstrip_out = Some(args[i + 1].clone()); i += 2; }
+            "--pathtrace" | "--pt" if i + 1 < args.len() => { pathtrace_out = Some(args[i + 1].clone()); i += 2; }
+            "--blend" if i + 1 < args.len() => { blend_out = Some(args[i + 1].clone()); i += 2; }
+            "--cycles" if i + 1 < args.len() => { cycles_out = Some(args[i + 1].clone()); i += 2; }
+            "--eevee" if i + 1 < args.len() => { eevee_out = Some(args[i + 1].clone()); i += 2; }
+            "--draw" | "--svg" if i + 1 < args.len() => { svg_out = Some(args[i + 1].clone()); i += 2; }
+            "--mp4" if i + 1 < args.len() => { mp4_out = Some(args[i + 1].clone()); i += 2; }
+            "--mp4-pathtrace" => { mp4_pathtrace = true; i += 1; }
+            "--width" | "-W" if i + 1 < args.len() => { width = args[i + 1].parse().unwrap_or(800); i += 2; }
+            "--height" | "-H" if i + 1 < args.len() => { height = args[i + 1].parse().unwrap_or(600); i += 2; }
+            "--samples" | "-s" if i + 1 < args.len() => { samples = args[i + 1].parse().unwrap_or(32); i += 2; }
+            "--frame" | "-f" if i + 1 < args.len() => { frame = args[i + 1].parse().ok(); i += 2; }
+            "--no-denoise" => { no_denoise = true; i += 1; }
+            "--lint" => { do_lint = true; i += 1; }
+            "--json" => { json_out = true; i += 1; }
+            p if script_path.is_none() => { script_path = Some(p.to_string()); i += 1; }
+            other => return Err(format!("unknown eval option '{}'", other)),
+        }
+    }
+
+    let src = match script_path.as_deref() {
+        None | Some("-") => {
+            let mut s = String::new();
+            std::io::stdin().read_to_string(&mut s).map_err(|e| format!("read stdin: {}", e))?;
+            s
+        }
+        Some(p) => std::fs::read_to_string(p).map_err(|e| format!("read {}: {}", p, e))?,
+    };
+
+    let t_eval = Instant::now();
+    let mut session = SceneSession::new();
+    let (summary, _) = session.eval_script(&src, true)?;
+    let eval_ms = t_eval.elapsed().as_secs_f64() * 1000.0;
+    let eval_frame_num = frame.unwrap_or(session.scene.timeline.start_frame as f64);
+
+    if do_lint {
+        let lint = analyze_scene_lint(&session.scene, true);
+        let ltxt = lint.to_compact_text();
+        if !ltxt.is_empty() {
+            println!("LINT:\n{}", ltxt);
+        } else if !json_out {
+            println!("LINT: CLEAN");
+        }
+    }
+
+    for out_str in &outs {
+        let p = Path::new(out_str);
+        if p.extension().and_then(|e| e.to_str()) == Some("blend") {
+            let b = BlenderBridge::discover(None)?;
+            b.ensure_running()?;
+            let st = b.compile_to_blend(&session.scene, p)?;
+            if !json_out {
+                println!("EXPORT {}: native .blend ({} objs, {:.1}ms)", out_str, st.objects, st.compile_ms);
+            }
+        } else {
+            let info = export_by_extension(&session.scene, p)?;
+            if !json_out {
+                println!("EXPORT {}: {}", out_str, info);
+            }
+        }
+    }
+
+    if let Some(ref p) = studio_out {
+        let t = Instant::now();
+        let ev = evaluate_frame(&session.scene, eval_frame_num);
+        let img = render_studio(
+            &session.scene,
+            &ev,
+            &StudioOptions { width, height, view: studio_view, ..StudioOptions::default() },
+        );
+        img.save_png(Path::new(p))?;
+        if !json_out {
+            println!("STUDIO {}: {}x{} in {:.2}ms", p, width, height, t.elapsed().as_secs_f64() * 1000.0);
+        }
+    }
+
+    if let Some(ref p) = filmstrip_out {
+        let t = Instant::now();
+        let frames = mcp::sample_timeline_frames(&session.scene, Some(9));
+        let img = render_filmstrip(&session.scene, &frames, 3, 3, (width / 3).max(200), (height / 3).max(150), true);
+        img.save_png(Path::new(p))?;
+        if !json_out {
+            println!("FILMSTRIP {}: 3x3 ({}x{}) in {:.2}ms", p, img.width, img.height, t.elapsed().as_secs_f64() * 1000.0);
+        }
+    }
+
+    if let Some(ref p) = pathtrace_out {
+        let t = Instant::now();
+        let ev = evaluate_frame(&session.scene, eval_frame_num);
+        let img = render_pathtrace(
+            &session.scene,
+            &ev,
+            &PathTraceOptions { width, height, samples, max_bounces: 10, denoise: !no_denoise, seed: 42 },
+        );
+        img.save_png(Path::new(p))?;
+        if !json_out {
+            println!("PATHTRACE {}: {}x{} {}spp denoise={} in {:.1}ms", p, width, height, samples, !no_denoise, t.elapsed().as_secs_f64() * 1000.0);
+        }
+    }
+
+    if let Some(ref p) = svg_out {
+        let t = Instant::now();
+        let ev = evaluate_frame(&session.scene, eval_frame_num);
+        let svg = render_blueprint_svg(&session.scene, &ev, 1200, 900);
+        std::fs::write(p, svg).map_err(|e| format!("write svg: {}", e))?;
+        if !json_out {
+            println!("SVG {}: {:.2}ms", p, t.elapsed().as_secs_f64() * 1000.0);
+        }
+    }
+
+    if let Some(ref p) = mp4_out {
+        let t = Instant::now();
+        let frames = mcp::sample_timeline_frames(&session.scene, None);
+        let mode = if mp4_pathtrace {
+            VideoMode::PathTrace { samples: samples.min(24), denoise: !no_denoise }
+        } else {
+            VideoMode::Studio
+        };
+        render_video_mp4(&session.scene, &frames, width, height, mode, Path::new(p))?;
+        if !json_out {
+            println!("VIDEO {}: {} frames ({}x{}) in {:.1}ms", p, frames.len(), width, height, t.elapsed().as_secs_f64() * 1000.0);
+        }
+    }
+
+    if blend_out.is_some() || cycles_out.is_some() || eevee_out.is_some() {
+        let b = BlenderBridge::discover(None)?;
+        b.ensure_running()?;
+        if let Some(ref p) = blend_out {
+            let st = b.compile_to_blend(&session.scene, Path::new(p))?;
+            if !json_out {
+                println!("BLEND {}: {} objs, {} mats, {} rigs, {} actions in {:.1}ms", p, st.objects, st.materials, st.rigs, st.actions, st.compile_ms);
+            }
+        }
+        if let Some(ref p) = cycles_out {
+            let st = b.render_still(Some(&session.scene), Path::new(p), BlenderEngine::Cycles, width, height, samples, eval_frame_num as u32)?;
+            if !json_out {
+                println!("CYCLES {}: {}x{} {}spp device={} in {:.1}ms", p, width, height, samples, st.device, st.render_ms);
+            }
+        }
+        if let Some(ref p) = eevee_out {
+            let st = b.render_still(Some(&session.scene), Path::new(p), BlenderEngine::Eevee, width, height, samples, eval_frame_num as u32)?;
+            if !json_out {
+                println!("EEVEE {}: {}x{} in {:.1}ms", p, width, height, st.render_ms);
+            }
+        }
+    }
+
+    if json_out {
+        println!(
+            "{}",
+            serde_json::json!({
+                "ok": true,
+                "eval_ms": eval_ms,
+                "total_ms": t_total.elapsed().as_secs_f64() * 1000.0,
+                "summary": summary,
+            })
+        );
+    } else {
+        print!("{}", summary.to_compact_text());
+        println!("DONE: eval={:.2}ms total={:.2}ms", eval_ms, t_total.elapsed().as_secs_f64() * 1000.0);
+    }
+    Ok(())
+}
+
+fn cmd_inspect(args: &[String]) -> Result<(), String> {
+    let blend_path = args.first().ok_or("usage: hb inspect <file.blend> [--export-glb out.glb]")?;
+    let mut export_glb = None;
+    let mut i = 1;
+    while i < args.len() {
+        if args[i] == "--export-glb" && i + 1 < args.len() {
+            export_glb = Some(Path::new(args[i + 1].as_str()));
+            i += 2;
+        } else {
+            i += 1;
+        }
+    }
+    let b = BlenderBridge::discover(None)?;
+    b.ensure_running()?;
+    let info = b.inspect_blend(Path::new(blend_path), export_glb)?;
+    println!("{}", serde_json::to_string_pretty(&info).unwrap_or_default());
+    Ok(())
+}
+
+fn cmd_blender(args: &[String]) -> Result<(), String> {
+    let sub = args.first().map(|s| s.as_str()).unwrap_or("ping");
+    let b = BlenderBridge::discover(None)?;
+    match sub {
+        "ping" => {
+            b.ensure_running()?;
+            let info = b.ping()?;
+            println!("{}", serde_json::to_string_pretty(&info).unwrap_or_default());
+        }
+        "shutdown" => {
+            b.shutdown()?;
+            println!("Blender bridge daemon stopped.");
+        }
+        other => return Err(format!("unknown blender command '{}' (use ping|shutdown)", other)),
+    }
+    Ok(())
+}
+
+fn print_usage() {
+    println!(
+        "HyperBlend (hb) {} — Agent-Native Headless 3D Modeling, Animation & PBR Engine
+
+USAGE:
+  hb eval <script.hb | -> [options]
+    --out <file>           Export .glb / .obj / .stl / .3mf / .usda / .blend (repeatable)
+    --render <out.png>     Ultra-fast CPU studio preview (--view quad|iso|cam|front|right|top)
+    --filmstrip <out.png>  3x3 animation contact sheet with 3D motion trails
+    --pathtrace <out.png>  Built-in multi-threaded PBR path tracer + A-Trous denoiser
+    --draw <out.svg>       Dimensioned 4-view technical SVG blueprint
+    --mp4 <out.mp4>        Render animation video (--mp4-pathtrace for path-traced video)
+    --blend <out.blend>    Compile to 100% native .blend via persistent Blender 5.3 daemon
+    --cycles <out.png>     Render via persistent Blender 5.3 Cycles (Metal GPU / OIDN)
+    --eevee <out.png>      Render via persistent Blender 5.3 EEVEE
+    --width N --height N --samples N --frame F --lint --json
+
+  hb inspect <file.blend> [--export-glb proxy.glb]
+  hb mcp                   Start ultra-compact 5-tool MCP server on stdio
+  hb serve [--port 8765]   Start lightweight HTTP worker daemon
+  hb blender ping|shutdown Manage persistent headless Blender 5.3 worker
+  hb skill                 Print agent DSL cheatsheet (SKILL.md)",
+        env!("CARGO_PKG_VERSION")
+    );
+}

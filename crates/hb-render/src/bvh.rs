@@ -1,0 +1,1066 @@
+use hb_ir::{Aabb, Camera, EvaluatedFrame, Mat4, Material, Scene, Vec3};
+use std::collections::HashMap;
+
+#[derive(Debug, Clone, Copy)]
+pub struct PackedTri {
+    pub v0: [f32; 3],
+    pub e1: [f32; 3],
+    pub e2: [f32; 3],
+    pub n0: [f32; 3],
+    pub n1: [f32; 3],
+    pub n2: [f32; 3],
+    pub geo_n: [f32; 3],
+    pub uv0: [f32; 2],
+    pub uv1: [f32; 2],
+    pub uv2: [f32; 2],
+    pub mat_idx: u32,
+    pub obj_idx: u32,
+}
+
+impl PackedTri {
+    #[inline]
+    pub fn aabb(&self) -> ([f32; 3], [f32; 3]) {
+        let v1 = [
+            self.v0[0] + self.e1[0],
+            self.v0[1] + self.e1[1],
+            self.v0[2] + self.e1[2],
+        ];
+        let v2 = [
+            self.v0[0] + self.e2[0],
+            self.v0[1] + self.e2[1],
+            self.v0[2] + self.e2[2],
+        ];
+        let bmin = [
+            self.v0[0].min(v1[0]).min(v2[0]),
+            self.v0[1].min(v1[1]).min(v2[1]),
+            self.v0[2].min(v1[2]).min(v2[2]),
+        ];
+        let bmax = [
+            self.v0[0].max(v1[0]).max(v2[0]),
+            self.v0[1].max(v1[1]).max(v2[1]),
+            self.v0[2].max(v1[2]).max(v2[2]),
+        ];
+        (bmin, bmax)
+    }
+
+    #[inline]
+    pub fn centroid(&self) -> [f32; 3] {
+        [
+            self.v0[0] + (self.e1[0] + self.e2[0]) * (1.0 / 3.0),
+            self.v0[1] + (self.e1[1] + self.e2[1]) * (1.0 / 3.0),
+            self.v0[2] + (self.e1[2] + self.e2[2]) * (1.0 / 3.0),
+        ]
+    }
+
+    #[inline]
+    pub fn interpolate_normal(&self, u: f32, v: f32) -> [f32; 3] {
+        let w = 1.0 - u - v;
+        let nx = w * self.n0[0] + u * self.n1[0] + v * self.n2[0];
+        let ny = w * self.n0[1] + u * self.n1[1] + v * self.n2[1];
+        let nz = w * self.n0[2] + u * self.n1[2] + v * self.n2[2];
+        let len = (nx * nx + ny * ny + nz * nz).sqrt();
+        if len > 1e-7 {
+            [nx / len, ny / len, nz / len]
+        } else {
+            self.geo_n
+        }
+    }
+
+    #[inline]
+    pub fn interpolate_uv(&self, u: f32, v: f32) -> [f64; 2] {
+        let w = 1.0 - u - v;
+        [
+            (w * self.uv0[0] + u * self.uv1[0] + v * self.uv2[0]) as f64,
+            (w * self.uv0[1] + u * self.uv1[1] + v * self.uv2[1]) as f64,
+        ]
+    }
+}
+
+/// Cache-friendly 32-byte BVH node.
+#[repr(C)]
+#[derive(Debug, Clone, Copy)]
+pub struct BvhNode {
+    pub aabb_min: [f32; 3],
+    pub left_or_first: u32,
+    pub aabb_max: [f32; 3],
+    pub tri_count: u32,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct RayHit {
+    pub t: f32,
+    pub u: f32,
+    pub v: f32,
+    pub tri_idx: u32,
+}
+
+/// Flat-array Binned SAH Bounding Volume Hierarchy.
+#[derive(Debug, Clone)]
+pub struct Bvh {
+    pub nodes: Vec<BvhNode>,
+    pub tris: Vec<PackedTri>,
+}
+
+#[derive(Clone, Copy)]
+struct BuildPrim {
+    tri_idx: u32,
+    bmin: [f32; 3],
+    bmax: [f32; 3],
+    centroid: [f32; 3],
+}
+
+#[derive(Clone, Copy)]
+struct Bin {
+    bmin: [f32; 3],
+    bmax: [f32; 3],
+    count: u32,
+}
+
+impl Bin {
+    const EMPTY: Self = Self {
+        bmin: [f32::INFINITY; 3],
+        bmax: [f32::NEG_INFINITY; 3],
+        count: 0,
+    };
+
+    #[inline]
+    fn grow(&mut self, bmin: [f32; 3], bmax: [f32; 3]) {
+        self.bmin = min3(self.bmin, bmin);
+        self.bmax = max3(self.bmax, bmax);
+        self.count += 1;
+    }
+
+    #[inline]
+    fn grow_bin(&mut self, other: &Bin) {
+        if other.count > 0 {
+            self.bmin = min3(self.bmin, other.bmin);
+            self.bmax = max3(self.bmax, other.bmax);
+            self.count += other.count;
+        }
+    }
+}
+
+#[inline]
+fn min3(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
+    [a[0].min(b[0]), a[1].min(b[1]), a[2].min(b[2])]
+}
+
+#[inline]
+fn max3(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
+    [a[0].max(b[0]), a[1].max(b[1]), a[2].max(b[2])]
+}
+
+#[inline]
+fn half_area(bmin: [f32; 3], bmax: [f32; 3]) -> f32 {
+    let dx = (bmax[0] - bmin[0]).max(0.0);
+    let dy = (bmax[1] - bmin[1]).max(0.0);
+    let dz = (bmax[2] - bmin[2]).max(0.0);
+    dx * dy + dy * dz + dz * dx
+}
+
+const SAH_BINS: usize = 12;
+
+impl Bvh {
+    pub fn empty() -> Self {
+        Self {
+            nodes: Vec::new(),
+            tris: Vec::new(),
+        }
+    }
+
+    pub fn build(raw_tris: Vec<PackedTri>) -> Self {
+        if raw_tris.is_empty() {
+            return Self::empty();
+        }
+        let n = raw_tris.len();
+        let mut prims: Vec<BuildPrim> = raw_tris
+            .iter()
+            .enumerate()
+            .map(|(i, t)| {
+                let (bmin, bmax) = t.aabb();
+                BuildPrim {
+                    tri_idx: i as u32,
+                    bmin,
+                    bmax,
+                    centroid: t.centroid(),
+                }
+            })
+            .collect();
+
+        let mut nodes = Vec::with_capacity(n * 2);
+        nodes.push(BvhNode {
+            aabb_min: [0.0; 3],
+            left_or_first: 0,
+            aabb_max: [0.0; 3],
+            tri_count: n as u32,
+        });
+
+        Self::subdivide(0, 0, n, &mut prims, &mut nodes);
+
+        // Reorder triangles into contiguous leaf order for cache locality
+        let mut ordered = Vec::with_capacity(n);
+        for p in &prims {
+            ordered.push(raw_tris[p.tri_idx as usize]);
+        }
+
+        Self {
+            nodes,
+            tris: ordered,
+        }
+    }
+
+    fn subdivide(
+        node_idx: usize,
+        start: usize,
+        count: usize,
+        prims: &mut [BuildPrim],
+        nodes: &mut Vec<BvhNode>,
+    ) {
+        let mut bmin = [f32::INFINITY; 3];
+        let mut bmax = [f32::NEG_INFINITY; 3];
+        let mut cmin = [f32::INFINITY; 3];
+        let mut cmax = [f32::NEG_INFINITY; 3];
+
+        for p in &prims[start..start + count] {
+            bmin = min3(bmin, p.bmin);
+            bmax = max3(bmax, p.bmax);
+            cmin = min3(cmin, p.centroid);
+            cmax = max3(cmax, p.centroid);
+        }
+
+        nodes[node_idx].aabb_min = bmin;
+        nodes[node_idx].aabb_max = bmax;
+
+        if count <= 2 {
+            nodes[node_idx].left_or_first = start as u32;
+            nodes[node_idx].tri_count = count as u32;
+            return;
+        }
+
+        let parent_area = half_area(bmin, bmax).max(1e-12);
+        let leaf_cost = count as f32;
+        let mut best_cost = f32::INFINITY;
+        let mut best_axis = 0usize;
+        let mut best_split_pos = 0.0f32;
+
+        for axis in 0..3 {
+            let extent = cmax[axis] - cmin[axis];
+            if extent < 1e-6 {
+                continue;
+            }
+            let mut bins = [Bin::EMPTY; SAH_BINS];
+            let scale = (SAH_BINS as f32) / extent;
+            for p in &prims[start..start + count] {
+                let b = (((p.centroid[axis] - cmin[axis]) * scale) as usize).min(SAH_BINS - 1);
+                bins[b].grow(p.bmin, p.bmax);
+            }
+
+            let mut left_area = [0.0f32; SAH_BINS - 1];
+            let mut left_cnt = [0u32; SAH_BINS - 1];
+            let mut acc_l = Bin::EMPTY;
+            for i in 0..(SAH_BINS - 1) {
+                acc_l.grow_bin(&bins[i]);
+                left_cnt[i] = acc_l.count;
+                left_area[i] = if acc_l.count > 0 {
+                    half_area(acc_l.bmin, acc_l.bmax)
+                } else {
+                    0.0
+                };
+            }
+
+            let mut acc_r = Bin::EMPTY;
+            for i in (0..(SAH_BINS - 1)).rev() {
+                acc_r.grow_bin(&bins[i + 1]);
+                let rc = acc_r.count;
+                let lc = left_cnt[i];
+                if lc > 0 && rc > 0 {
+                    let ra = half_area(acc_r.bmin, acc_r.bmax);
+                    let cost = 0.5 + (left_area[i] * lc as f32 + ra * rc as f32) / parent_area;
+                    if cost < best_cost {
+                        best_cost = cost;
+                        best_axis = axis;
+                        best_split_pos = cmin[axis] + extent * ((i + 1) as f32 / SAH_BINS as f32);
+                    }
+                }
+            }
+        }
+
+        if best_cost >= leaf_cost && count <= 4 {
+            nodes[node_idx].left_or_first = start as u32;
+            nodes[node_idx].tri_count = count as u32;
+            return;
+        }
+
+        let mid = if best_cost.is_finite() {
+            let slice = &mut prims[start..start + count];
+            let mut i = 0usize;
+            let mut j = count;
+            while i < j {
+                if slice[i].centroid[best_axis] < best_split_pos {
+                    i += 1;
+                } else {
+                    j -= 1;
+                    slice.swap(i, j);
+                }
+            }
+            if i == 0 || i == count {
+                start + count / 2
+            } else {
+                start + i
+            }
+        } else {
+            // Degenerate coincident centroids: split in half
+            start + count / 2
+        };
+
+        let left_count = mid - start;
+        let right_count = count - left_count;
+
+        let left_idx = nodes.len();
+        let dummy = BvhNode {
+            aabb_min: [0.0; 3],
+            left_or_first: 0,
+            aabb_max: [0.0; 3],
+            tri_count: 0,
+        };
+        nodes.push(dummy);
+        nodes.push(dummy);
+
+        nodes[node_idx].left_or_first = left_idx as u32;
+        nodes[node_idx].tri_count = 0;
+
+        Self::subdivide(left_idx, start, left_count, prims, nodes);
+        Self::subdivide(left_idx + 1, mid, right_count, prims, nodes);
+    }
+
+    /// Build BVH, material palette, and object ID table from a `Scene` and `EvaluatedFrame`.
+    pub fn from_scene(scene: &Scene, frame: &EvaluatedFrame) -> (Self, Vec<Material>, Vec<String>) {
+        let (tris, materials, obj_ids) = flatten_scene_tris(scene, frame);
+        (Self::build(tris), materials, obj_ids)
+    }
+
+    /// Closest-hit ray intersection using front-to-back ordered stack traversal.
+    #[inline]
+    pub fn intersect(
+        &self,
+        origin: [f32; 3],
+        dir: [f32; 3],
+        t_min: f32,
+        mut t_max: f32,
+    ) -> Option<RayHit> {
+        if self.nodes.is_empty() {
+            return None;
+        }
+        let inv_dir = [
+            if dir[0].abs() > 1e-12 {
+                1.0 / dir[0]
+            } else {
+                1e12f32.copysign(dir[0])
+            },
+            if dir[1].abs() > 1e-12 {
+                1.0 / dir[1]
+            } else {
+                1e12f32.copysign(dir[1])
+            },
+            if dir[2].abs() > 1e-12 {
+                1.0 / dir[2]
+            } else {
+                1e12f32.copysign(dir[2])
+            },
+        ];
+
+        if intersect_aabb_dist(&self.nodes[0], origin, inv_dir, t_min, t_max).is_none() {
+            return None;
+        }
+
+        let mut stack = [0u32; 64];
+        let mut sp = 0usize;
+        let mut curr = 0u32;
+        let mut best: Option<RayHit> = None;
+
+        loop {
+            let node = &self.nodes[curr as usize];
+            if node.tri_count > 0 {
+                let first = node.left_or_first as usize;
+                let end = first + node.tri_count as usize;
+                for idx in first..end {
+                    let tri = &self.tris[idx];
+                    if let Some((t, u, v)) = intersect_tri(tri, origin, dir, t_min, t_max) {
+                        t_max = t;
+                        best = Some(RayHit {
+                            t,
+                            u,
+                            v,
+                            tri_idx: idx as u32,
+                        });
+                    }
+                }
+                if sp == 0 {
+                    break;
+                }
+                sp -= 1;
+                curr = stack[sp];
+            } else {
+                let left = node.left_or_first;
+                let right = left + 1;
+                let dl = intersect_aabb_dist(&self.nodes[left as usize], origin, inv_dir, t_min, t_max);
+                let dr = intersect_aabb_dist(&self.nodes[right as usize], origin, inv_dir, t_min, t_max);
+
+                match (dl, dr) {
+                    (Some(tl), Some(tr)) => {
+                        if tl <= tr {
+                            if sp < stack.len() {
+                                stack[sp] = right;
+                                sp += 1;
+                            }
+                            curr = left;
+                        } else {
+                            if sp < stack.len() {
+                                stack[sp] = left;
+                                sp += 1;
+                            }
+                            curr = right;
+                        }
+                    }
+                    (Some(_), None) => curr = left,
+                    (None, Some(_)) => curr = right,
+                    (None, None) => {
+                        if sp == 0 {
+                            break;
+                        }
+                        sp -= 1;
+                        curr = stack[sp];
+                    }
+                }
+            }
+        }
+
+        best
+    }
+
+    /// Fast any-hit occlusion query.
+    #[inline]
+    pub fn occluded(&self, origin: [f32; 3], dir: [f32; 3], t_min: f32, t_max: f32) -> bool {
+        if self.nodes.is_empty() {
+            return false;
+        }
+        let inv_dir = [
+            if dir[0].abs() > 1e-12 {
+                1.0 / dir[0]
+            } else {
+                1e12f32.copysign(dir[0])
+            },
+            if dir[1].abs() > 1e-12 {
+                1.0 / dir[1]
+            } else {
+                1e12f32.copysign(dir[1])
+            },
+            if dir[2].abs() > 1e-12 {
+                1.0 / dir[2]
+            } else {
+                1e12f32.copysign(dir[2])
+            },
+        ];
+
+        if intersect_aabb_dist(&self.nodes[0], origin, inv_dir, t_min, t_max).is_none() {
+            return false;
+        }
+
+        let mut stack = [0u32; 64];
+        let mut sp = 0usize;
+        let mut curr = 0u32;
+
+        loop {
+            let node = &self.nodes[curr as usize];
+            if node.tri_count > 0 {
+                let first = node.left_or_first as usize;
+                let end = first + node.tri_count as usize;
+                for idx in first..end {
+                    if intersect_tri(&self.tris[idx], origin, dir, t_min, t_max).is_some() {
+                        return true;
+                    }
+                }
+                if sp == 0 {
+                    return false;
+                }
+                sp -= 1;
+                curr = stack[sp];
+            } else {
+                let left = node.left_or_first;
+                let right = left + 1;
+                let hl =
+                    intersect_aabb_dist(&self.nodes[left as usize], origin, inv_dir, t_min, t_max)
+                        .is_some();
+                let hr =
+                    intersect_aabb_dist(&self.nodes[right as usize], origin, inv_dir, t_min, t_max)
+                        .is_some();
+                match (hl, hr) {
+                    (true, true) => {
+                        if sp < stack.len() {
+                            stack[sp] = right;
+                            sp += 1;
+                        }
+                        curr = left;
+                    }
+                    (true, false) => curr = left,
+                    (false, true) => curr = right,
+                    (false, false) => {
+                        if sp == 0 {
+                            return false;
+                        }
+                        sp -= 1;
+                        curr = stack[sp];
+                    }
+                }
+            }
+        }
+    }
+
+    /// Shadow transmittance query: immediately returns `[0,0,0]` on any opaque hit,
+    /// and transmits tinted light through glass / low-alpha materials for soft colored shadows.
+    #[inline]
+    pub fn transmittance(
+        &self,
+        origin: [f32; 3],
+        dir: [f32; 3],
+        t_min: f32,
+        t_max: f32,
+        materials: &[Material],
+    ) -> [f32; 3] {
+        if self.nodes.is_empty() {
+            return [1.0, 1.0, 1.0];
+        }
+        let inv_dir = [
+            if dir[0].abs() > 1e-12 {
+                1.0 / dir[0]
+            } else {
+                1e12f32.copysign(dir[0])
+            },
+            if dir[1].abs() > 1e-12 {
+                1.0 / dir[1]
+            } else {
+                1e12f32.copysign(dir[1])
+            },
+            if dir[2].abs() > 1e-12 {
+                1.0 / dir[2]
+            } else {
+                1e12f32.copysign(dir[2])
+            },
+        ];
+
+        if intersect_aabb_dist(&self.nodes[0], origin, inv_dir, t_min, t_max).is_none() {
+            return [1.0, 1.0, 1.0];
+        }
+
+        let mut stack = [0u32; 64];
+        let mut sp = 0usize;
+        let mut curr = 0u32;
+        let mut trans = [1.0f32; 3];
+
+        loop {
+            let node = &self.nodes[curr as usize];
+            if node.tri_count > 0 {
+                let first = node.left_or_first as usize;
+                let end = first + node.tri_count as usize;
+                for idx in first..end {
+                    let tri = &self.tris[idx];
+                    if intersect_tri(tri, origin, dir, t_min, t_max).is_some() {
+                        let mat = &materials[tri.mat_idx as usize];
+                        let pass = mat.transmission.max(1.0 - mat.alpha).clamp(0.0, 1.0);
+                        if pass < 0.02 {
+                            return [0.0, 0.0, 0.0];
+                        }
+                        // Each surface crossing (enter + exit) applies sqrt tint
+                        let tint = [
+                            mat.base_color[0].clamp(0.05, 1.0).sqrt() * pass.sqrt(),
+                            mat.base_color[1].clamp(0.05, 1.0).sqrt() * pass.sqrt(),
+                            mat.base_color[2].clamp(0.05, 1.0).sqrt() * pass.sqrt(),
+                        ];
+                        trans[0] *= tint[0];
+                        trans[1] *= tint[1];
+                        trans[2] *= tint[2];
+                        if trans[0].max(trans[1]).max(trans[2]) < 0.01 {
+                            return [0.0, 0.0, 0.0];
+                        }
+                    }
+                }
+                if sp == 0 {
+                    return trans;
+                }
+                sp -= 1;
+                curr = stack[sp];
+            } else {
+                let left = node.left_or_first;
+                let right = left + 1;
+                let hl =
+                    intersect_aabb_dist(&self.nodes[left as usize], origin, inv_dir, t_min, t_max)
+                        .is_some();
+                let hr =
+                    intersect_aabb_dist(&self.nodes[right as usize], origin, inv_dir, t_min, t_max)
+                        .is_some();
+                match (hl, hr) {
+                    (true, true) => {
+                        if sp < stack.len() {
+                            stack[sp] = right;
+                            sp += 1;
+                        }
+                        curr = left;
+                    }
+                    (true, false) => curr = left,
+                    (false, true) => curr = right,
+                    (false, false) => {
+                        if sp == 0 {
+                            return trans;
+                        }
+                        sp -= 1;
+                        curr = stack[sp];
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[inline]
+fn intersect_aabb_dist(
+    node: &BvhNode,
+    origin: [f32; 3],
+    inv_dir: [f32; 3],
+    t_min: f32,
+    t_max: f32,
+) -> Option<f32> {
+    let tx1 = (node.aabb_min[0] - origin[0]) * inv_dir[0];
+    let tx2 = (node.aabb_max[0] - origin[0]) * inv_dir[0];
+    let mut t0 = tx1.min(tx2).max(t_min);
+    let mut t1 = tx1.max(tx2).min(t_max);
+
+    let ty1 = (node.aabb_min[1] - origin[1]) * inv_dir[1];
+    let ty2 = (node.aabb_max[1] - origin[1]) * inv_dir[1];
+    t0 = t0.max(ty1.min(ty2));
+    t1 = t1.min(ty1.max(ty2));
+
+    let tz1 = (node.aabb_min[2] - origin[2]) * inv_dir[2];
+    let tz2 = (node.aabb_max[2] - origin[2]) * inv_dir[2];
+    t0 = t0.max(tz1.min(tz2));
+    t1 = t1.min(tz1.max(tz2));
+
+    if t1 >= t0 {
+        Some(t0)
+    } else {
+        None
+    }
+}
+
+#[inline]
+fn intersect_tri(
+    tri: &PackedTri,
+    origin: [f32; 3],
+    dir: [f32; 3],
+    t_min: f32,
+    t_max: f32,
+) -> Option<(f32, f32, f32)> {
+    let pvec = [
+        dir[1] * tri.e2[2] - dir[2] * tri.e2[1],
+        dir[2] * tri.e2[0] - dir[0] * tri.e2[2],
+        dir[0] * tri.e2[1] - dir[1] * tri.e2[0],
+    ];
+    let det = tri.e1[0] * pvec[0] + tri.e1[1] * pvec[1] + tri.e1[2] * pvec[2];
+    if det.abs() < 1e-10 {
+        return None;
+    }
+    let inv_det = 1.0 / det;
+    let tvec = [
+        origin[0] - tri.v0[0],
+        origin[1] - tri.v0[1],
+        origin[2] - tri.v0[2],
+    ];
+    let u = (tvec[0] * pvec[0] + tvec[1] * pvec[1] + tvec[2] * pvec[2]) * inv_det;
+    if !(0.0..=1.0).contains(&u) {
+        return None;
+    }
+    let qvec = [
+        tvec[1] * tri.e1[2] - tvec[2] * tri.e1[1],
+        tvec[2] * tri.e1[0] - tvec[0] * tri.e1[2],
+        tvec[0] * tri.e1[1] - tvec[1] * tri.e1[0],
+    ];
+    let v = (dir[0] * qvec[0] + dir[1] * qvec[1] + dir[2] * qvec[2]) * inv_det;
+    if v < 0.0 || u + v > 1.0 {
+        return None;
+    }
+    let t = (tri.e2[0] * qvec[0] + tri.e2[1] * qvec[1] + tri.e2[2] * qvec[2]) * inv_det;
+    if t >= t_min && t <= t_max {
+        Some((t, u, v))
+    } else {
+        None
+    }
+}
+
+/// Flatten all visible meshes in `scene` transformed by `frame.object_world` (plus optional LBS skinning).
+pub fn flatten_scene_tris(
+    scene: &Scene,
+    frame: &EvaluatedFrame,
+) -> (Vec<PackedTri>, Vec<Material>, Vec<String>) {
+    let mut materials = Vec::with_capacity(scene.materials.len() + 1);
+    let mut mat_map: HashMap<&str, u32> = HashMap::with_capacity(scene.materials.len() + 1);
+    materials.push(Material::default());
+    for (name, mat) in &scene.materials {
+        let idx = materials.len() as u32;
+        materials.push(mat.clone());
+        mat_map.insert(name.as_str(), idx);
+    }
+
+    let mut total_tris = 0usize;
+    for obj in scene.objects.values() {
+        if obj.visible {
+            if let Some(mesh) = scene.meshes.get(&obj.mesh_id) {
+                total_tris += mesh.indices.len();
+            }
+        }
+    }
+
+    let mut tris = Vec::with_capacity(total_tris);
+    let mut obj_ids = Vec::with_capacity(scene.objects.len());
+
+    for (id, obj) in &scene.objects {
+        if !obj.visible {
+            continue;
+        }
+        let Some(mesh) = scene.meshes.get(&obj.mesh_id) else {
+            continue;
+        };
+        let obj_idx = obj_ids.len() as u32;
+        obj_ids.push(id.clone());
+
+        let mat_idx = mat_map.get(obj.material_id.as_str()).copied().unwrap_or(0);
+        let world = frame
+            .object_world
+            .get(id)
+            .copied()
+            .unwrap_or_else(|| obj.transform.to_mat4());
+        let normal_mat = world
+            .inverse()
+            .map(|inv| inv.transpose())
+            .unwrap_or(world);
+
+        let det3 = {
+            let c0 = Vec3::new(world.cols[0][0], world.cols[0][1], world.cols[0][2]);
+            let c1 = Vec3::new(world.cols[1][0], world.cols[1][1], world.cols[1][2]);
+            let c2 = Vec3::new(world.cols[2][0], world.cols[2][1], world.cols[2][2]);
+            c0.dot(c1.cross(c2))
+        };
+        let flip_winding = det3 < 0.0;
+
+        // Pre-resolve bone delta matrices if this object uses smooth skinning
+        let skin_deltas: Option<Vec<(Mat4, Mat4)>> = obj.rig_attach.as_ref().and_then(|att| {
+            if att.bone_name.is_some()
+                || mesh.skin_joints.len() != mesh.positions.len()
+                || mesh.skin_weights.len() != mesh.positions.len()
+                || frame.bone_world.is_empty()
+            {
+                return None;
+            }
+            let rig = scene.rigs.get(&att.rig_id)?;
+            let mats = rig
+                .bones
+                .iter()
+                .map(|b| {
+                    let dm = frame
+                        .bone_world
+                        .get(&(att.rig_id.clone(), b.name.clone()))
+                        .map(|(m, _, _)| *m)
+                        .unwrap_or(Mat4::IDENTITY);
+                    let nm = dm.inverse().map(|inv| inv.transpose()).unwrap_or(dm);
+                    (dm, nm)
+                })
+                .collect();
+            Some(mats)
+        });
+
+        let n_verts = mesh.positions.len();
+        let has_normals = mesh.normals.len() == n_verts;
+        let has_uvs = mesh.uvs.len() == n_verts;
+
+        let mut world_pos = Vec::with_capacity(n_verts);
+        let mut world_nrm = Vec::with_capacity(n_verts);
+
+        for i in 0..n_verts {
+            let mut wp = world.transform_point(Vec3::from_array(mesh.positions[i]));
+            let mut wn = if has_normals {
+                normal_mat
+                    .transform_vector(Vec3::from_array(mesh.normals[i]))
+                    .normalized()
+            } else {
+                Vec3::ZERO
+            };
+
+            if let Some(ref deltas) = skin_deltas {
+                let joints = mesh.skin_joints[i];
+                let weights = mesh.skin_weights[i];
+                let mut sp = Vec3::ZERO;
+                let mut sn = Vec3::ZERO;
+                let mut w_sum = 0.0f64;
+                for k in 0..4 {
+                    let w = weights[k] as f64;
+                    if w > 1e-6 {
+                        if let Some((dm, nm)) = deltas.get(joints[k] as usize) {
+                            sp += dm.transform_point(wp) * w;
+                            if has_normals {
+                                sn += nm.transform_vector(wn) * w;
+                            }
+                            w_sum += w;
+                        }
+                    }
+                }
+                if w_sum > 1e-6 {
+                    wp = sp / w_sum;
+                    if has_normals {
+                        wn = sn.normalized();
+                    }
+                }
+            }
+
+            world_pos.push([wp.x as f32, wp.y as f32, wp.z as f32]);
+            world_nrm.push([wn.x as f32, wn.y as f32, wn.z as f32]);
+        }
+
+        // Precompute geometric face normals + crease-aware vertex adjacency for crisp auto-smooth shading
+        let smooth_angle = if mesh.smooth_angle_deg > 1.0 { mesh.smooth_angle_deg } else { 35.0 };
+        let cos_crease = (smooth_angle.to_radians().cos()) as f32;
+
+        let n_tris = mesh.indices.len();
+        let mut tri_geo: Vec<[f32; 3]> = Vec::with_capacity(n_tris);
+        let mut tri_area_n: Vec<[f32; 3]> = Vec::with_capacity(n_tris);
+        let mut vert_tris: Vec<Vec<usize>> = vec![Vec::new(); n_verts];
+
+        for (ti, &[ia, ib_raw, ic_raw]) in mesh.indices.iter().enumerate() {
+            let (ib, ic) = if flip_winding { (ic_raw, ib_raw) } else { (ib_raw, ic_raw) };
+            let (a, b, c) = (ia as usize, ib as usize, ic as usize);
+            if a >= n_verts || b >= n_verts || c >= n_verts {
+                tri_geo.push([0.0, 0.0, 1.0]);
+                tri_area_n.push([0.0, 0.0, 0.0]);
+                continue;
+            }
+            let p0 = world_pos[a];
+            let p1 = world_pos[b];
+            let p2 = world_pos[c];
+            let e1 = [p1[0] - p0[0], p1[1] - p0[1], p1[2] - p0[2]];
+            let e2 = [p2[0] - p0[0], p2[1] - p0[1], p2[2] - p0[2]];
+            let cx = e1[1] * e2[2] - e1[2] * e2[1];
+            let cy = e1[2] * e2[0] - e1[0] * e2[2];
+            let cz = e1[0] * e2[1] - e1[1] * e2[0];
+            let clen = (cx * cx + cy * cy + cz * cz).sqrt();
+            if clen < 1e-12 {
+                tri_geo.push([0.0, 0.0, 0.0]);
+                tri_area_n.push([0.0, 0.0, 0.0]);
+                continue;
+            }
+            tri_geo.push([cx / clen, cy / clen, cz / clen]);
+            tri_area_n.push([cx, cy, cz]);
+            vert_tris[a].push(ti);
+            vert_tris[b].push(ti);
+            vert_tris[c].push(ti);
+        }
+
+        let compute_corner_n = |vi: usize, gn: [f32; 3]| -> [f32; 3] {
+            let mut sx = 0.0f32;
+            let mut sy = 0.0f32;
+            let mut sz = 0.0f32;
+            for &nt in &vert_tris[vi] {
+                let ng = tri_geo[nt];
+                let d = ng[0] * gn[0] + ng[1] * gn[1] + ng[2] * gn[2];
+                if d >= cos_crease {
+                    let an = tri_area_n[nt];
+                    sx += an[0];
+                    sy += an[1];
+                    sz += an[2];
+                }
+            }
+            let len = (sx * sx + sy * sy + sz * sz).sqrt();
+            if len > 1e-12 {
+                [sx / len, sy / len, sz / len]
+            } else {
+                gn
+            }
+        };
+
+        let _ = &world_nrm; // crease-aware normals supersede unsplit vertex normals
+
+        for (ti, &[ia, ib_raw, ic_raw]) in mesh.indices.iter().enumerate() {
+            let (ib, ic) = if flip_winding {
+                (ic_raw, ib_raw)
+            } else {
+                (ib_raw, ic_raw)
+            };
+            let (a, b, c) = (ia as usize, ib as usize, ic as usize);
+            if a >= n_verts || b >= n_verts || c >= n_verts {
+                continue;
+            }
+            let geo_n = tri_geo[ti];
+            if geo_n[0] == 0.0 && geo_n[1] == 0.0 && geo_n[2] == 0.0 {
+                continue;
+            }
+            let p0 = world_pos[a];
+            let p1 = world_pos[b];
+            let p2 = world_pos[c];
+            let e1 = [p1[0] - p0[0], p1[1] - p0[1], p1[2] - p0[2]];
+            let e2 = [p2[0] - p0[0], p2[1] - p0[1], p2[2] - p0[2]];
+
+            let uv0 = if has_uvs {
+                [mesh.uvs[a][0] as f32, mesh.uvs[a][1] as f32]
+            } else {
+                [0.0, 0.0]
+            };
+            let uv1 = if has_uvs {
+                [mesh.uvs[b][0] as f32, mesh.uvs[b][1] as f32]
+            } else {
+                [0.0, 0.0]
+            };
+            let uv2 = if has_uvs {
+                [mesh.uvs[c][0] as f32, mesh.uvs[c][1] as f32]
+            } else {
+                [0.0, 0.0]
+            };
+
+            tris.push(PackedTri {
+                v0: p0,
+                e1,
+                e2,
+                n0: compute_corner_n(a, geo_n),
+                n1: compute_corner_n(b, geo_n),
+                n2: compute_corner_n(c, geo_n),
+                geo_n,
+                uv0,
+                uv1,
+                uv2,
+                mat_idx,
+                obj_idx,
+            });
+        }
+    }
+
+    (tris, materials, obj_ids)
+}
+
+/// Resolve hero scene AABB (preferring non-floor/backdrop objects so studio views zoom cleanly onto hero geometry).
+pub(crate) fn resolve_scene_aabb(scene: &Scene, frame: &EvaluatedFrame) -> Aabb {
+    let mut hero = Aabb::EMPTY;
+    let mut all = Aabb::EMPTY;
+    for (id, obj) in &scene.objects {
+        if !obj.visible {
+            continue;
+        }
+        let bb = if let Some(aabb) = frame.object_aabb.get(id) {
+            *aabb
+        } else if let Some(mesh) = scene.meshes.get(&obj.mesh_id) {
+            let m = frame
+                .object_world
+                .get(id)
+                .copied()
+                .unwrap_or_else(|| obj.transform.to_mat4());
+            mesh.aabb().transform(&m)
+        } else {
+            Aabb::EMPTY
+        };
+        if !bb.is_valid() {
+            continue;
+        }
+        all = all.merge(&bb);
+        let is_floor = obj.tags.iter().any(|t| t == "floor" || t == "backdrop")
+            || id.contains("floor")
+            || id.contains("ground");
+        if !is_floor {
+            hero = hero.merge(&bb);
+        }
+    }
+    if hero.is_valid() {
+        hero
+    } else if all.is_valid() {
+        all
+    } else if frame.scene_aabb.is_valid() {
+        frame.scene_aabb
+    } else {
+        Aabb {
+            min: Vec3::new(-1.0, -1.0, 0.0),
+            max: Vec3::new(1.0, 1.0, 1.0),
+        }
+    }
+}
+
+/// Resolve active camera eye, target, up, and Camera struct for a given scene and evaluated frame.
+pub(crate) fn resolve_camera(
+    scene: &Scene,
+    frame: &EvaluatedFrame,
+    aspect: f64,
+    override_aabb: Option<Aabb>,
+) -> (Vec3, Vec3, Vec3, Camera) {
+    let cam = scene.active_camera();
+    let up = {
+        let u = Vec3::from_array(cam.up);
+        if u.length_sq() > 1e-8 {
+            u.normalized()
+        } else {
+            Vec3::Z
+        }
+    };
+
+    let f_pos = Vec3::from_array(frame.camera_pos);
+    let f_tgt = Vec3::from_array(frame.camera_target);
+    if (f_pos - f_tgt).length_sq() > 1e-10 {
+        return (f_pos, f_tgt, up, cam);
+    }
+
+    if let Some(spec) = &cam.auto_frame {
+        let mut target_box = Aabb::EMPTY;
+        if let Some(ab) = override_aabb {
+            target_box = ab;
+        } else if spec.target_ids.is_empty() {
+            target_box = resolve_scene_aabb(scene, frame);
+        } else {
+            for tid in &spec.target_ids {
+                if let Some(ab) = frame.object_aabb.get(tid) {
+                    if ab.is_valid() {
+                        target_box = target_box.merge(ab);
+                    }
+                } else if let Some(obj) = scene.objects.get(tid) {
+                    if let Some(mesh) = scene.meshes.get(&obj.mesh_id) {
+                        let m = frame
+                            .object_world
+                            .get(tid)
+                            .copied()
+                            .unwrap_or_else(|| obj.transform.to_mat4());
+                        target_box = target_box.merge(&mesh.aabb().transform(&m));
+                    }
+                }
+            }
+            if !target_box.is_valid() {
+                target_box = resolve_scene_aabb(scene, frame);
+            }
+        }
+        let center = target_box.center();
+        let radius = (target_box.diagonal() * 0.5).max(0.25);
+        let fov_y = cam.fov_y_rad(aspect).clamp(0.15, 2.5);
+        let fov_x = 2.0 * ((fov_y * 0.5).tan() * aspect).atan();
+        let min_half = (fov_y.min(fov_x) * 0.5).max(0.08);
+        let fill = spec.fill.clamp(0.25, 0.92);
+        let dist = radius / (min_half.sin() * fill);
+
+        let az = spec.azimuth_deg.to_radians();
+        let el = spec.elevation_deg.to_radians();
+        // Azimuth 0 = front (-Y), +90 = right (+X)
+        let dir = Vec3::new(az.sin() * el.cos(), -az.cos() * el.cos(), el.sin()).normalized();
+        return (center + dir * dist, center, up, cam);
+    }
+
+    let c_pos = Vec3::from_array(cam.position);
+    let c_tgt = Vec3::from_array(cam.target);
+    if (c_pos - c_tgt).length_sq() > 1e-10 {
+        return (c_pos, c_tgt, up, cam);
+    }
+
+    // Ultimate fallback: auto-fit iso
+    let aabb = override_aabb.unwrap_or_else(|| resolve_scene_aabb(scene, frame));
+    let center = aabb.center();
+    let radius = (aabb.diagonal() * 0.5).max(0.5);
+    let dir = Vec3::new(1.0, -1.15, 0.72).normalized();
+    (center + dir * (radius * 2.8), center, Vec3::Z, cam)
+}
