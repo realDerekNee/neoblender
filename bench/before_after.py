@@ -62,24 +62,29 @@ def main():
     ap.add_argument("--ref", required=True)
     ap.add_argument("--ref-spp", type=int, default=1024)
     ap.add_argument("--spp", type=int, default=24)
+    ap.add_argument("--before-spp", type=int, default=None, help="default: --spp")
+    ap.add_argument("--after-spp", type=int, default=None, help="default: --spp")
+    ap.add_argument("--before-note", default="", help="extra text on the before tile, e.g. timing")
+    ap.add_argument("--after-note", default="")
     ap.add_argument("--out", required=True)
     ap.add_argument("--scenes", default=",".join(SCENES))
     a = ap.parse_args()
 
+    bspp, aspp = a.before_spp or a.spp, a.after_spp or a.spp
     out = Path(a.out)
     out.mkdir(parents=True, exist_ok=True)
     rep = {}
     tw, th = 480, 360
     for s in a.scenes.split(","):
-        pb = Path(a.before) / f"{s}_hb_{a.spp}spp.png"
-        pa = Path(a.after) / f"{s}_hb_{a.spp}spp.png"
+        pb = Path(a.before) / f"{s}_hb_{bspp}spp.png"
+        pa = Path(a.after) / f"{s}_hb_{aspp}spp.png"
         pr = Path(a.ref) / f"{s}_cycles_{a.ref_spp}spp.png"
         ref = load(pr)
         mb, ma = score(load(pb), ref), score(load(pa), ref)
         rep[s] = {a.before_tag: mb, a.after_tag: ma}
         tiles = [
-            tile(pb, f"{a.before_tag} HyperBlend {a.spp}spp", f"PSNR {mb['psnr_db']} dB · SSIM {mb['ssim']}", tw, th),
-            tile(pa, f"{a.after_tag} HyperBlend {a.spp}spp", f"PSNR {ma['psnr_db']} dB · SSIM {ma['ssim']}", tw, th),
+            tile(pb, f"{a.before_tag} HyperBlend {bspp}spp", f"{a.before_note.replace('{scene}', s[:2])}PSNR {mb['psnr_db']} dB · SSIM {mb['ssim']}", tw, th),
+            tile(pa, f"{a.after_tag} HyperBlend {aspp}spp", f"{a.after_note.replace('{scene}', s[:2])}PSNR {ma['psnr_db']} dB · SSIM {ma['ssim']}", tw, th),
             tile(pr, f"Cycles {a.ref_spp}spp 参考图", "同一 .blend 导出 · 指标基准", tw, th),
         ]
         sheet = Image.new("RGB", (tw * 3 + 12, th + 64), (8, 8, 10))
