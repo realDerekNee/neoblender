@@ -1,0 +1,5 @@
+gear = cyl(0.5, 0.12, segs=96)
+  | union(box(0.14, 0.10, 0.12) | move(0.54, 0, 0) | array_radial(12))
+  | cut(cyl(0.12, 0.4, segs=48))
+  | ground()
+  | mat("brushed_steel")

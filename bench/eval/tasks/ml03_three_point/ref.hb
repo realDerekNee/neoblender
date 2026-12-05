@@ -1,0 +1,6 @@
+pedestal = cyl(0.12, 1.2, segs=32) | ground() | mat("marble")
+head = sphere(0.25, segs=48) | on(pedestal) | mat("studio_clay")
+light_area("key", pos=(2, -2, 2.5), target=(0, 0, 1.4), energy=400)
+light_area("fill", pos=(-2.5, -1.5, 1.8), target=(0, 0, 1.4), energy=150)
+light_area("rim", pos=(0, 2.5, 2.8), target=(0, 0, 1.4), energy=250)
+cam("hero", pos=(0, -4, 1.5), target=(0, 0, 1.4), lens=50)

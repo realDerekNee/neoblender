@@ -1,0 +1,8 @@
+{
+  "hb_bin": "target/release/hb",
+  "hbprobe_bin": "bench/eval/hbprobe/target/release/hbprobe",
+  "bpy_python": "/Users/stanmac2/flowith/.staging/hyperblend-src/.venv-bpy/bin/python",
+  "timeouts": {"hb": 60, "bpy": 180},
+  "iou_threshold": 0.85,
+  "tokenizer": "o200k_base"
+}

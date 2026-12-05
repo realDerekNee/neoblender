@@ -1,0 +1,596 @@
+{
+ "plan": {
+  "models": [
+   "anthropic:claude-opus-5-5",
+   "anthropic:claude-fable-5-2",
+   "openai:gpt-6.2-astra",
+   "google:gemini-4-carbon"
+  ],
+  "tasks": 24,
+  "tracks": [
+   "hb",
+   "bpy"
+  ],
+  "samples": 3,
+  "repair": true,
+  "max_tokens": 16000
+ },
+ "token_stats": {
+  "hb": {
+   "system": 1845,
+   "user_mean": 146.2,
+   "ref_code_mean": 144.4,
+   "ref_code_median": 130.0,
+   "ref_code_total": 3465
+  },
+  "bpy": {
+   "system": 435,
+   "user_mean": 149.2,
+   "ref_code_mean": 369.5,
+   "ref_code_median": 371.0,
+   "ref_code_total": 8867
+  }
+ },
+ "scenarios": {
+  "low": {
+   "code_mult": 1.0,
+   "reasoning": 1000,
+   "repair_rate": 0.1
+  },
+  "mid": {
+   "code_mult": 1.5,
+   "reasoning": 4000,
+   "repair_rate": 0.25
+  },
+  "high": {
+   "code_mult": 2.5,
+   "reasoning": 12000,
+   "repair_rate": 0.5
+  }
+ },
+ "rows": [
+  {
+   "model": "anthropic:claude-opus-5-5",
+   "provider": "anthropic",
+   "track": "hb",
+   "priced": true,
+   "attempts": 72,
+   "price": {
+    "provider": "anthropic",
+    "input_per_mtok": 4.0,
+    "output_per_mtok": 20.0,
+    "cached_input_per_mtok": 0.2,
+    "tier": "frontier"
+   },
+   "low": {
+    "input_tokens": 235810,
+    "output_tokens": 102670,
+    "calls": 79.2,
+    "cost_usd": 3.0
+   },
+   "mid": {
+    "input_tokens": 278028,
+    "output_tokens": 396091,
+    "calls": 90.0,
+    "cost_usd": 9.03
+   },
+   "high": {
+    "input_tokens": 354670,
+    "output_tokens": 1361919,
+    "calls": 108.0,
+    "cost_usd": 28.66
+   },
+   "hard_cap": {
+    "input_tokens": 1608472,
+    "output_tokens": 2304000,
+    "calls": 144.0,
+    "cost_usd": 52.51
+   }
+  },
+  {
+   "model": "anthropic:claude-opus-5-5",
+   "provider": "anthropic",
+   "track": "bpy",
+   "priced": true,
+   "attempts": 72,
+   "price": {
+    "provider": "anthropic",
+    "input_per_mtok": 4.0,
+    "output_per_mtok": 20.0,
+    "cached_input_per_mtok": 0.2,
+    "tier": "frontier"
+   },
+   "low": {
+    "input_tokens": 76580,
+    "output_tokens": 128519,
+    "calls": 79.2,
+    "cost_usd": 2.88
+   },
+   "mid": {
+    "input_tokens": 103226,
+    "output_tokens": 440151,
+    "calls": 90.0,
+    "cost_usd": 9.22
+   },
+   "high": {
+    "input_tokens": 163707,
+    "output_tokens": 1450039,
+    "calls": 108.0,
+    "cost_usd": 29.66
+   },
+   "hard_cap": {
+    "input_tokens": 1314690,
+    "output_tokens": 2304000,
+    "calls": 144.0,
+    "cost_usd": 51.34
+   }
+  },
+  {
+   "model": "anthropic:claude-fable-5-2",
+   "provider": "anthropic",
+   "track": "hb",
+   "priced": true,
+   "attempts": 72,
+   "price": {
+    "provider": "anthropic",
+    "input_per_mtok": 8.0,
+    "output_per_mtok": 40.0,
+    "cached_input_per_mtok": 0.2,
+    "tier": "frontier"
+   },
+   "low": {
+    "input_tokens": 235810,
+    "output_tokens": 102670,
+    "calls": 79.2,
+    "cost_usd": 5.99
+   },
+   "mid": {
+    "input_tokens": 278028,
+    "output_tokens": 396091,
+    "calls": 90.0,
+    "cost_usd": 18.07
+   },
+   "high": {
+    "input_tokens": 354670,
+    "output_tokens": 1361919,
+    "calls": 108.0,
+    "cost_usd": 57.31
+   },
+   "hard_cap": {
+    "input_tokens": 1608472,
+    "output_tokens": 2304000,
+    "calls": 144.0,
+    "cost_usd": 105.03
+   }
+  },
+  {
+   "model": "anthropic:claude-fable-5-2",
+   "provider": "anthropic",
+   "track": "bpy",
+   "priced": true,
+   "attempts": 72,
+   "price": {
+    "provider": "anthropic",
+    "input_per_mtok": 8.0,
+    "output_per_mtok": 40.0,
+    "cached_input_per_mtok": 0.2,
+    "tier": "frontier"
+   },
+   "low": {
+    "input_tokens": 76580,
+    "output_tokens": 128519,
+    "calls": 79.2,
+    "cost_usd": 5.75
+   },
+   "mid": {
+    "input_tokens": 103226,
+    "output_tokens": 440151,
+    "calls": 90.0,
+    "cost_usd": 18.43
+   },
+   "high": {
+    "input_tokens": 163707,
+    "output_tokens": 1450039,
+    "calls": 108.0,
+    "cost_usd": 59.31
+   },
+   "hard_cap": {
+    "input_tokens": 1314690,
+    "output_tokens": 2304000,
+    "calls": 144.0,
+    "cost_usd": 102.68
+   }
+  },
+  {
+   "model": "openai:gpt-6.2-astra",
+   "provider": "openai",
+   "track": "hb",
+   "priced": true,
+   "attempts": 72,
+   "price": {
+    "provider": "openai",
+    "input_per_mtok": 8.0,
+    "output_per_mtok": 40.0,
+    "cached_input_per_mtok": 0.4,
+    "tier": "frontier"
+   },
+   "low": {
+    "input_tokens": 162628,
+    "output_tokens": 95386,
+    "calls": 79.2,
+    "cost_usd": 5.12
+   },
+   "mid": {
+    "input_tokens": 191743,
+    "output_tokens": 384891,
+    "calls": 90.0,
+    "cost_usd": 16.93
+   },
+   "high": {
+    "input_tokens": 244600,
+    "output_tokens": 1341461,
+    "calls": 108.0,
+    "cost_usd": 55.62
+   },
+   "hard_cap": {
+    "input_tokens": 1466808,
+    "output_tokens": 2304000,
+    "calls": 144.0,
+    "cost_usd": 103.89
+   }
+  },
+  {
+   "model": "openai:gpt-6.2-astra",
+   "provider": "openai",
+   "track": "bpy",
+   "priced": true,
+   "attempts": 72,
+   "price": {
+    "provider": "openai",
+    "input_per_mtok": 8.0,
+    "output_per_mtok": 40.0,
+    "cached_input_per_mtok": 0.4,
+    "tier": "frontier"
+   },
+   "low": {
+    "input_tokens": 52814,
+    "output_tokens": 113213,
+    "calls": 79.2,
+    "cost_usd": 4.95
+   },
+   "mid": {
+    "input_tokens": 71190,
+    "output_tokens": 415277,
+    "calls": 90.0,
+    "cost_usd": 17.18
+   },
+   "high": {
+    "input_tokens": 112901,
+    "output_tokens": 1402234,
+    "calls": 108.0,
+    "cost_usd": 56.99
+   },
+   "hard_cap": {
+    "input_tokens": 1264200,
+    "output_tokens": 2304000,
+    "calls": 144.0,
+    "cost_usd": 102.27
+   }
+  },
+  {
+   "model": "google:gemini-4-carbon",
+   "provider": "google",
+   "track": "hb",
+   "priced": true,
+   "attempts": 72,
+   "price": {
+    "provider": "google",
+    "input_per_mtok": 4.0,
+    "output_per_mtok": 20.0,
+    "tier": "frontier"
+   },
+   "low": {
+    "input_tokens": 178891,
+    "output_tokens": 97005,
+    "calls": 79.2,
+    "cost_usd": 2.66
+   },
+   "mid": {
+    "input_tokens": 210917,
+    "output_tokens": 387380,
+    "calls": 90.0,
+    "cost_usd": 8.59
+   },
+   "high": {
+    "input_tokens": 269060,
+    "output_tokens": 1346007,
+    "calls": 108.0,
+    "cost_usd": 28.0
+   },
+   "hard_cap": {
+    "input_tokens": 1498289,
+    "output_tokens": 2304000,
+    "calls": 144.0,
+    "cost_usd": 52.07
+   }
+  },
+  {
+   "model": "google:gemini-4-carbon",
+   "provider": "google",
+   "track": "bpy",
+   "priced": true,
+   "attempts": 72,
+   "price": {
+    "provider": "google",
+    "input_per_mtok": 4.0,
+    "output_per_mtok": 20.0,
+    "tier": "frontier"
+   },
+   "low": {
+    "input_tokens": 58096,
+    "output_tokens": 116614,
+    "calls": 79.2,
+    "cost_usd": 2.56
+   },
+   "mid": {
+    "input_tokens": 78309,
+    "output_tokens": 420805,
+    "calls": 90.0,
+    "cost_usd": 8.73
+   },
+   "high": {
+    "input_tokens": 124191,
+    "output_tokens": 1412857,
+    "calls": 108.0,
+    "cost_usd": 28.75
+   },
+   "hard_cap": {
+    "input_tokens": 1275420,
+    "output_tokens": 2304000,
+    "calls": 144.0,
+    "cost_usd": 51.18
+   }
+  }
+ ],
+ "totals": {
+  "low": 32.910000000000004,
+  "mid": 106.18,
+  "high": 344.3,
+  "hard_cap": 620.97
+ },
+ "prices_verified": false,
+ "alt_rows": [
+  {
+   "model": "anthropic:claude-sonnet-5-5",
+   "provider": "anthropic",
+   "track": "hb",
+   "priced": true,
+   "attempts": 72,
+   "price": {
+    "provider": "anthropic",
+    "input_per_mtok": 2.0,
+    "output_per_mtok": 10.0,
+    "cached_input_per_mtok": 0.1,
+    "tier": "mid"
+   },
+   "low": {
+    "input_tokens": 235810,
+    "output_tokens": 102670,
+    "calls": 79.2,
+    "cost_usd": 1.5
+   },
+   "mid": {
+    "input_tokens": 278028,
+    "output_tokens": 396091,
+    "calls": 90.0,
+    "cost_usd": 4.52
+   },
+   "high": {
+    "input_tokens": 354670,
+    "output_tokens": 1361919,
+    "calls": 108.0,
+    "cost_usd": 14.33
+   },
+   "hard_cap": {
+    "input_tokens": 1608472,
+    "output_tokens": 2304000,
+    "calls": 144.0,
+    "cost_usd": 26.26
+   }
+  },
+  {
+   "model": "anthropic:claude-sonnet-5-5",
+   "provider": "anthropic",
+   "track": "bpy",
+   "priced": true,
+   "attempts": 72,
+   "price": {
+    "provider": "anthropic",
+    "input_per_mtok": 2.0,
+    "output_per_mtok": 10.0,
+    "cached_input_per_mtok": 0.1,
+    "tier": "mid"
+   },
+   "low": {
+    "input_tokens": 76580,
+    "output_tokens": 128519,
+    "calls": 79.2,
+    "cost_usd": 1.44
+   },
+   "mid": {
+    "input_tokens": 103226,
+    "output_tokens": 440151,
+    "calls": 90.0,
+    "cost_usd": 4.61
+   },
+   "high": {
+    "input_tokens": 163707,
+    "output_tokens": 1450039,
+    "calls": 108.0,
+    "cost_usd": 14.83
+   },
+   "hard_cap": {
+    "input_tokens": 1314690,
+    "output_tokens": 2304000,
+    "calls": 144.0,
+    "cost_usd": 25.67
+   }
+  },
+  {
+   "model": "openai:gpt-6.2-sol",
+   "provider": "openai",
+   "track": "hb",
+   "priced": true,
+   "attempts": 72,
+   "price": {
+    "provider": "openai",
+    "input_per_mtok": 2.0,
+    "output_per_mtok": 10.0,
+    "cached_input_per_mtok": 0.1,
+    "tier": "mid"
+   },
+   "low": {
+    "input_tokens": 162628,
+    "output_tokens": 95386,
+    "calls": 79.2,
+    "cost_usd": 1.28
+   },
+   "mid": {
+    "input_tokens": 191743,
+    "output_tokens": 384891,
+    "calls": 90.0,
+    "cost_usd": 4.23
+   },
+   "high": {
+    "input_tokens": 244600,
+    "output_tokens": 1341461,
+    "calls": 108.0,
+    "cost_usd": 13.9
+   },
+   "hard_cap": {
+    "input_tokens": 1466808,
+    "output_tokens": 2304000,
+    "calls": 144.0,
+    "cost_usd": 25.97
+   }
+  },
+  {
+   "model": "openai:gpt-6.2-sol",
+   "provider": "openai",
+   "track": "bpy",
+   "priced": true,
+   "attempts": 72,
+   "price": {
+    "provider": "openai",
+    "input_per_mtok": 2.0,
+    "output_per_mtok": 10.0,
+    "cached_input_per_mtok": 0.1,
+    "tier": "mid"
+   },
+   "low": {
+    "input_tokens": 52814,
+    "output_tokens": 113213,
+    "calls": 79.2,
+    "cost_usd": 1.24
+   },
+   "mid": {
+    "input_tokens": 71190,
+    "output_tokens": 415277,
+    "calls": 90.0,
+    "cost_usd": 4.3
+   },
+   "high": {
+    "input_tokens": 112901,
+    "output_tokens": 1402234,
+    "calls": 108.0,
+    "cost_usd": 14.25
+   },
+   "hard_cap": {
+    "input_tokens": 1264200,
+    "output_tokens": 2304000,
+    "calls": 144.0,
+    "cost_usd": 25.57
+   }
+  },
+  {
+   "model": "google:gemini-4-neon",
+   "provider": "google",
+   "track": "hb",
+   "priced": true,
+   "attempts": 72,
+   "price": {
+    "provider": "google",
+    "input_per_mtok": 3.0,
+    "output_per_mtok": 15.0,
+    "tier": "mid"
+   },
+   "low": {
+    "input_tokens": 178891,
+    "output_tokens": 97005,
+    "calls": 79.2,
+    "cost_usd": 1.99
+   },
+   "mid": {
+    "input_tokens": 210917,
+    "output_tokens": 387380,
+    "calls": 90.0,
+    "cost_usd": 6.44
+   },
+   "high": {
+    "input_tokens": 269060,
+    "output_tokens": 1346007,
+    "calls": 108.0,
+    "cost_usd": 21.0
+   },
+   "hard_cap": {
+    "input_tokens": 1498289,
+    "output_tokens": 2304000,
+    "calls": 144.0,
+    "cost_usd": 39.05
+   }
+  },
+  {
+   "model": "google:gemini-4-neon",
+   "provider": "google",
+   "track": "bpy",
+   "priced": true,
+   "attempts": 72,
+   "price": {
+    "provider": "google",
+    "input_per_mtok": 3.0,
+    "output_per_mtok": 15.0,
+    "tier": "mid"
+   },
+   "low": {
+    "input_tokens": 58096,
+    "output_tokens": 116614,
+    "calls": 79.2,
+    "cost_usd": 1.92
+   },
+   "mid": {
+    "input_tokens": 78309,
+    "output_tokens": 420805,
+    "calls": 90.0,
+    "cost_usd": 6.55
+   },
+   "high": {
+    "input_tokens": 124191,
+    "output_tokens": 1412857,
+    "calls": 108.0,
+    "cost_usd": 21.57
+   },
+   "hard_cap": {
+    "input_tokens": 1275420,
+    "output_tokens": 2304000,
+    "calls": 144.0,
+    "cost_usd": 38.39
+   }
+  }
+ ],
+ "alt_totals": {
+  "low": 9.370000000000001,
+  "mid": 30.65,
+  "high": 99.88,
+  "hard_cap": 180.91
+ }
+}

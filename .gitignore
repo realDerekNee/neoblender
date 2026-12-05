@@ -9,3 +9,6 @@ __pycache__/
 /npm/node_modules/
 /npm/*.tgz
 /npm/SKILL.md
+/bench/eval/.cache/
+/bench/eval/hbprobe/target/
+/bench/eval/results/*/work/

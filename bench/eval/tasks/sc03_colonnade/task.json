@@ -1,0 +1,11 @@
+{
+  "id": "sc03_colonnade",
+  "category": "scene_assembly",
+  "features": ["instancing", "placement"],
+  "prompt": "Model a small pavilion. Base slab: 6.0 m (X) × 4.0 m (Y) × 0.2 m thick, resting on the ground and centered at the origin. Twelve cylindrical columns (radius 0.15 m, height 2.5 m, at least 24 segments) standing on the slab in a 4 × 3 grid at x = −2.25, −0.75, 0.75, 2.25 and y = −1.5, 0, 1.5. A flat roof slab 6.4 m × 4.4 m × 0.2 m resting on top of the columns, centered over the base. Concrete base, white columns, walnut roof.",
+  "probes": {
+    "solid": [[2.25, 1.5, 1.5], [-0.75, 0.0, 1.5], [0.0, 0.0, 0.1], [0.0, 0.0, 2.8], [3.1, 2.1, 2.8], [-2.25, -1.5, 0.4]],
+    "empty": [[1.5, 0.75, 1.5], [0.0, 0.0, 1.5], [3.1, 2.1, 0.1], [0.0, 0.0, 3.0], [0.0, 1.5, 1.5]]
+  },
+  "checks": []
+}

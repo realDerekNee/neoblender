@@ -1,0 +1,17 @@
+{
+  "id": "an04_orbit_camera",
+  "category": "animation",
+  "features": ["camera-animation", "orbit"],
+  "prompt": "A 0.5 m cube rests on the ground at the origin. Animate the camera at 24 fps, frames 0 to 96: it travels one full 360° circle around the Z axis at constant angular speed, at a horizontal distance of 4 m from the Z axis and a constant height of 1.5 m, always looking at (0, 0, 0.25). It starts at (4, 0, 1.5) at frame 0, moves counter-clockwise seen from above (toward +Y first) and returns to the start at frame 96. Use a 35 mm lens.",
+  "probes": {
+    "solid": [[0.0, 0.0, 0.25]],
+    "empty": [[0.0, 0.0, 0.55], [0.3, 0.0, 0.25]]
+  },
+  "checks": [
+    {"type": "camera", "name": "frame 0 at (4,0,1.5)", "frame": 0, "position": [4, 0, 1.5], "pos_tol": 0.1, "look_at": [0, 0, 0.25], "angle_tol_deg": 3, "lens": [34.9, 35.1]},
+    {"type": "camera", "name": "frame 12 at 45 deg", "frame": 12, "position": [2.8284, 2.8284, 1.5], "pos_tol": 0.1, "look_at": [0, 0, 0.25], "angle_tol_deg": 3},
+    {"type": "camera", "name": "frame 24 at (0,4,1.5)", "frame": 24, "position": [0, 4, 1.5], "pos_tol": 0.1, "look_at": [0, 0, 0.25], "angle_tol_deg": 3},
+    {"type": "camera", "name": "frame 48 at (-4,0,1.5)", "frame": 48, "position": [-4, 0, 1.5], "pos_tol": 0.1, "look_at": [0, 0, 0.25], "angle_tol_deg": 3},
+    {"type": "camera", "name": "frame 72 at (0,-4,1.5)", "frame": 72, "position": [0, -4, 1.5], "pos_tol": 0.1, "look_at": [0, 0, 0.25], "angle_tol_deg": 3}
+  ]
+}

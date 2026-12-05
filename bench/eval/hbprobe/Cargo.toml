@@ -1,0 +1,21 @@
+[package]
+name = "hbprobe"
+version = "0.1.0"
+edition = "2021"
+description = "Eval-harness probe: evaluates a .hb script with HyperBlend's own crates and dumps scene facts (meshes, per-frame world transforms, bones, camera, lights, materials) as JSON."
+
+# Stand-alone: not a member of the root workspace, so the product build is untouched.
+[workspace]
+
+[[bin]]
+name = "hbprobe"
+path = "src/main.rs"
+
+[dependencies]
+hb-ir = { path = "../../../crates/hb-ir" }
+hb-kernel = { path = "../../../crates/hb-kernel" }
+hb-dsl = { path = "../../../crates/hb-dsl" }
+serde_json = "1"
+
+[profile.release]
+opt-level = 3

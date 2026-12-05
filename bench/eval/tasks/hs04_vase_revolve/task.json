@@ -1,0 +1,11 @@
+{
+  "id": "hs04_vase_revolve",
+  "category": "hard_surface",
+  "features": ["revolve"],
+  "prompt": "Model a solid vase by revolving (lathing) a profile around the Z axis, with straight segments between the profile points and 64 segments around. The profile points, as (radius, height) in meters, are: (0, 0), (0.30, 0), (0.36, 0.25), (0.28, 0.60), (0.16, 0.85), (0.20, 1.00), (0, 1.00). The base sits on the ground at the origin. Keep it solid (do not hollow it).",
+  "probes": {
+    "solid": [[0.0, 0.0, 0.5], [0.33, 0.0, 0.3], [0.13, 0.0, 0.85], [0.0, 0.0, 0.98], [0.27, 0.0, 0.05]],
+    "empty": [[0.37, 0.0, 0.3], [0.19, 0.0, 0.85], [0.0, 0.0, 1.02], [0.34, 0.0, 0.05]]
+  },
+  "checks": []
+}

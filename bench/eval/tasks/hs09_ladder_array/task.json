@@ -1,0 +1,12 @@
+{
+  "id": "hs09_ladder_array",
+  "category": "hard_surface",
+  "features": ["linear-array", "mirror"],
+  "voxel_res": 192,
+  "prompt": "Model a ladder standing upright. Two side rails: each a 0.08 × 0.08 × 2.0 m box standing on the ground, centered at x = −0.3 and x = +0.3 (y = 0). Seven round rungs: each a cylinder of radius 0.03 m running along X from x = −0.3 to x = +0.3, centered on y = 0, at heights z = 0.25, 0.50, 0.75, 1.00, 1.25, 1.50 and 1.75. Oak wood.",
+  "probes": {
+    "solid": [[0.3, 0.0, 1.0], [-0.3, 0.0, 1.9], [0.0, 0.0, 0.25], [0.0, 0.0, 1.75], [0.15, 0.0, 1.0]],
+    "empty": [[0.0, 0.0, 0.375], [0.0, 0.0, 1.875], [0.3, 0.0, 2.05], [0.0, 0.1, 1.0], [0.0, 0.0, 2.0]]
+  },
+  "checks": []
+}

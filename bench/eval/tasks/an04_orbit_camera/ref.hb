@@ -1,0 +1,5 @@
+timeline(fps=24, frames=96)
+block = cube(0.5) | ground() | mat("studio_clay")
+cam("hero", pos=(4, 0, 1.5), target=(0, 0, 0.25), lens=35)
+# orbit radius/elev are measured from the target: horizontal 4 m, height +1.25 m above (0,0,0.25)
+orbit_cam("hero", target=(0, 0, 0.25), 0..96, deg=360, elev=17.354, radius=4.190763, start_angle=0)

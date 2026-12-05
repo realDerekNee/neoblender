@@ -1,0 +1,12 @@
+{
+  "id": "sc02_shelf_align",
+  "category": "scene_assembly",
+  "features": ["on", "align"],
+  "prompt": "Model a wall shelf with three items on it. Shelf board: 1.2 m (X) × 0.3 m (Y) × 0.04 m, centered on x = y = 0, with its bottom face at z = 1.0 m (floating, no supports). On top of the board, each resting on it: (1) a 0.2 m cube, flush with the board's left end (−X) and front edge (−Y), red; (2) a cylinder of radius 0.08 m and height 0.25 m standing at the center of the board, white ceramic; (3) a box 0.15 m (X) × 0.15 m (Y) × 0.3 m (Z), flush with the board's right end (+X) and back edge (+Y), dark blue.",
+  "voxel_res": 256,
+  "probes": {
+    "solid": [[-0.5, -0.05, 1.14], [0.0, 0.0, 1.165], [0.525, 0.075, 1.19], [0.0, 0.1, 1.02], [-0.59, -0.14, 1.05], [0.0, 0.0, 1.28], [0.525, 0.075, 1.33]],
+    "empty": [[-0.5, 0.1, 1.14], [0.525, -0.075, 1.19], [-0.3, -0.05, 1.14], [0.3, 0.0, 1.1], [0.0, 0.0, 1.32], [0.0, 0.0, 0.97]]
+  },
+  "checks": []
+}

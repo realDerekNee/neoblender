@@ -1,0 +1,3 @@
+{{TASK_PROMPT}}
+
+{{TRACK_LINE}}

@@ -1,0 +1,18 @@
+{
+  "id": "an05_ik_reach",
+  "category": "animation",
+  "features": ["rig", "ik", "bone-attachment"],
+  "prompt": "Build a simple robot arm with an armature and animate it with inverse kinematics at 30 fps, frames 0 to 40. Bones (head → tail, in meters): base (0, 0, 0) → (0, 0, 0.4); upper (0, 0, 0.4) → (0, 0, 1.2), child of base; forearm (0, 0, 1.2) → (0, 0.7, 1.2), child of upper (it points horizontally along +Y). Meshes, each rigidly attached to (moving with) its bone: a cylinder of radius 0.15 m spanning the base bone; a 0.12 × 0.12 × 0.8 m box along the upper bone (centered at (0, 0, 0.8)); a 0.1 × 0.7 × 0.1 m box along the forearm (centered at (0, 0.35, 1.2)). Animate an IK target so the tip of the forearm is at its rest position (0, 0.7, 1.2) at frame 0 and reaches (0.5, 0.5, 0.6) at frame 40.",
+  "anim_frames": [0],
+  "probes": {
+    "solid": [[0.0, 0.0, 0.2], [0.0, 0.0, 0.8], [0.0, 0.35, 1.2]],
+    "empty": [[0.0, 0.35, 0.8], [0.0, 0.0, 1.35]]
+  },
+  "checks": [
+    {"type": "rig", "name": "3-bone armature", "min_bones": 3},
+    {"type": "bone_tip", "name": "tip at rest on frame 0", "frame": 0, "position": [0, 0.7, 1.2], "tol": 0.03},
+    {"type": "bone_tip", "name": "tip reaches target on frame 40", "frame": 40, "position": [0.5, 0.5, 0.6], "tol": 0.05},
+    {"type": "object_touches", "name": "forearm mesh follows to target", "rest_point": [0.0, 0.65, 1.2], "frame": 40, "position": [0.5, 0.5, 0.6], "tol": 0.06},
+    {"type": "animated", "name": "keyframes through frame 40", "end_frame_min": 40}
+  ]
+}
