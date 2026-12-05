@@ -1,4 +1,4 @@
-use crate::pathtracer::{AnimRenderStats, AnimSequenceRenderer};
+use crate::pathtracer::{AnimRenderStats, AnimSequenceRenderer, PendingAnimFrame};
 use crate::studio::{render_studio, StudioOptions, StudioView};
 use neoblender_ir::{EvaluatedFrame, Scene};
 use rayon::prelude::*;
@@ -210,20 +210,33 @@ pub fn render_video_mp4_with_options(
             );
             let shutter = vopts.shutter.clamp(0.0, 1.0) as f64;
             let m_steps = vopts.motion_steps.clamp(1, 16) as usize;
-            // Keep the incremental renderer/temporal history ordered, but overlap encoding with tracing.
-            // A bounded queue limits peak memory to three RGBA frames and backpressures a slow encoder.
+            // Ordered history is held by the writer. Trace and NN complete before the owned frame
+            // crosses threads; CPU reprojection, view conversion and ffmpeg can overlap the next GPU trace.
+            // The bounded queue also limits retained HDR/AOV frame memory.
+            let pipeline = neoblender_ir::envvar::var("ANIM_PIPELINE").map_or(true, |s| s != "0");
+            let mut post = pipeline.then(|| renderer.take_postprocess());
             let res = std::thread::scope(|scope| {
-                let (tx, rx) = std::sync::mpsc::sync_channel::<Vec<u8>>(3);
-                let writer = scope.spawn(|| -> Result<f64, String> {
+                let (tx, rx) = std::sync::mpsc::sync_channel::<PendingAnimFrame>(2);
+                let stdin = &mut stdin;
+                let writer = scope.spawn(move || -> Result<(f64, f64, f64), String> {
                     let mut write_ms = 0.0;
-                    for (i, rgba) in rx.into_iter().enumerate() {
+                    for (i, pending) in rx.into_iter().enumerate() {
+                        let img = match &mut post {
+                            Some(post) => post.finish(pending),
+                            None => match pending {
+                                PendingAnimFrame::Ready(img) => img,
+                                #[cfg(target_os = "macos")]
+                                PendingAnimFrame::Gpu(..) => unreachable!("synchronous renderer returns RGBA"),
+                            },
+                        };
                         let t = std::time::Instant::now();
                         stdin
-                            .write_all(&rgba)
+                            .write_all(&img.rgba)
                             .map_err(|e| format!("Failed writing frame {i} to ffmpeg stdin: {e}"))?;
                         write_ms += t.elapsed().as_secs_f64() * 1e3;
                     }
-                    Ok(write_ms)
+                    let (temporal_ms, tone_ms) = post.as_ref().map_or((0.0, 0.0), |p| (p.temporal_ms, p.tone_ms));
+                    Ok((write_ms, temporal_ms, tone_ms))
                 });
                 for (i, fr) in frames.iter().enumerate() {
                     let next_fr = frames.get(i + 1);
@@ -240,8 +253,12 @@ pub fn render_video_mp4_with_options(
                     } else {
                         (None, Vec::new())
                     };
-                    let img = renderer.render_frame(scene, fr, cam_end_owned.as_ref(), &subframes, i);
-                    if tx.send(img.rgba).is_err() {
+                    let pending = if pipeline {
+                        renderer.trace_frame(scene, fr, cam_end_owned.as_ref(), &subframes, i)
+                    } else {
+                        PendingAnimFrame::Ready(renderer.render_frame(scene, fr, cam_end_owned.as_ref(), &subframes, i))
+                    };
+                    if tx.send(pending).is_err() {
                         break;
                     }
                 }
@@ -249,8 +266,12 @@ pub fn render_video_mp4_with_options(
                 writer.join().map_err(|_| "video writer thread panicked".to_string())?
             });
             anim_stats = renderer.stats;
-            if let Ok(write_ms) = &res {
+            if let Ok((write_ms, temporal_ms, tone_ms)) = &res {
                 anim_stats.write_ms = *write_ms;
+                if pipeline {
+                    anim_stats.temporal_ms = *temporal_ms;
+                    anim_stats.tone_ms = *tone_ms;
+                }
             }
             if neoblender_ir::envvar::var_os("DEBUG").is_some() {
                 let total_possible = anim_stats.frames_rendered * anim_stats.total_tris.max(1);

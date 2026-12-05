@@ -2475,6 +2475,76 @@ fn resolve_gpu_camera(scene: &Scene, frame: &EvaluatedFrame, aspect: f64) -> (cr
     (cf, aperture, focus)
 }
 
+/// A completed GPU frame owns all of its CPU-side data, so these values can be handed off
+/// after command completion without sharing any mutable Metal buffers.
+pub(crate) enum PendingAnimFrame {
+    Ready(ImageBuffer),
+    #[cfg(target_os = "macos")]
+    Gpu(crate::metal_pt::AnimFrameGpu, crate::temporal::CameraFrame),
+}
+
+/// Serial, ordered history and display conversion, independent of the incremental tracer.
+/// Moving this to a worker lets frame N+1 trace while frame N is temporally filtered and encoded.
+pub(crate) struct AnimPostprocess {
+    #[cfg(target_os = "macos")]
+    temporal: Option<crate::temporal::TemporalFilter>,
+    #[cfg(target_os = "macos")]
+    width: u32,
+    #[cfg(target_os = "macos")]
+    height: u32,
+    pub(crate) temporal_ms: f64,
+    pub(crate) tone_ms: f64,
+}
+
+impl AnimPostprocess {
+    fn new(_width: u32, _height: u32, _temporal_stability: bool) -> Self {
+        Self {
+            #[cfg(target_os = "macos")]
+            temporal: _temporal_stability.then(|| crate::temporal::TemporalFilter::new(_width as usize, _height as usize)),
+            #[cfg(target_os = "macos")]
+            width: _width,
+            #[cfg(target_os = "macos")]
+            height: _height,
+            temporal_ms: 0.0,
+            tone_ms: 0.0,
+        }
+    }
+
+    pub(crate) fn finish(&mut self, pending: PendingAnimFrame) -> ImageBuffer {
+        match pending {
+            PendingAnimFrame::Ready(img) => img,
+            #[cfg(target_os = "macos")]
+            PendingAnimFrame::Gpu(frame_out, cam_main) => {
+                let final_hdr: &[[f32; 3]] = if let Some(ref mut tf) = self.temporal {
+                    let ttf = Instant::now();
+                    let filtered = tf.filter_frame(
+                        &cam_main,
+                        &frame_out.hdr_color,
+                        frame_out.albedo,
+                        frame_out.normal,
+                        frame_out.depth,
+                    );
+                    self.temporal_ms += ttf.elapsed().as_secs_f64() * 1e3;
+                    filtered
+                } else {
+                    &frame_out.hdr_color
+                };
+                let tone_start = Instant::now();
+                let wu = self.width as usize;
+                let mut img = ImageBuffer::new(self.width, self.height, [0, 0, 0, 255]);
+                img.rgba.par_chunks_mut(wu * 4).enumerate().for_each(|(y, row)| {
+                    for x in 0..wu {
+                        let p = display_rgba8(final_hdr[y * wu + x], ViewTransform::AgX, 0.0);
+                        row[x * 4..x * 4 + 4].copy_from_slice(&p);
+                    }
+                });
+                self.tone_ms += tone_start.elapsed().as_secs_f64() * 1e3;
+                img
+            }
+        }
+    }
+}
+
 /// Persistent incremental path-trace renderer for animation sequences:
 /// builds local-space normals, materials, environment maps, and Metal refittable BVHs ONCE,
 /// incrementally updates only moved objects per frame, supports camera + object shutter motion blur,
@@ -2484,15 +2554,12 @@ pub struct AnimSequenceRenderer {
     inc: crate::bvh::IncrementalSceneTris,
     #[cfg(target_os = "macos")]
     gpu: Option<crate::metal_pt::GpuAnimSession>,
-    temporal: Option<crate::temporal::TemporalFilter>,
+    temporal_enabled: bool,
+    postprocess: Option<AnimPostprocess>,
     width: u32,
     height: u32,
     samples: u32,
     denoise: bool,
-    #[cfg(target_os = "macos")]
-    view: ViewTransform,
-    #[cfg(target_os = "macos")]
-    exposure: f32,
     pub stats: AnimRenderStats,
 }
 
@@ -2564,19 +2631,12 @@ impl AnimSequenceRenderer {
             inc,
             #[cfg(target_os = "macos")]
             gpu,
-            temporal: if temporal_stability {
-                Some(crate::temporal::TemporalFilter::new(w as usize, h as usize))
-            } else {
-                None
-            },
+            temporal_enabled: temporal_stability,
+            postprocess: Some(AnimPostprocess::new(w, h, temporal_stability)),
             width: w,
             height: h,
             samples: samples.max(1),
             denoise,
-            #[cfg(target_os = "macos")]
-            view: ViewTransform::AgX,
-            #[cfg(target_os = "macos")]
-            exposure: 0.0,
             stats: AnimRenderStats {
                 total_tris,
                 used_gpu,
@@ -2595,16 +2655,34 @@ impl AnimSequenceRenderer {
         shutter_subframes: &[EvaluatedFrame],
         frame_index: usize,
     ) -> ImageBuffer {
+        let pending = self.trace_frame(scene, frame, next_frame_for_cam_blur, shutter_subframes, frame_index);
+        let postprocess = self.postprocess.as_mut().expect("postprocess not detached");
+        let img = postprocess.finish(pending);
+        self.stats.temporal_ms = postprocess.temporal_ms;
+        self.stats.tone_ms = postprocess.tone_ms;
+        img
+    }
+
+    pub(crate) fn take_postprocess(&mut self) -> AnimPostprocess {
+        self.postprocess.take().expect("postprocess already detached")
+    }
+
+    pub(crate) fn trace_frame(
+        &mut self,
+        scene: &Scene,
+        frame: &EvaluatedFrame,
+        next_frame_for_cam_blur: Option<&EvaluatedFrame>,
+        shutter_subframes: &[EvaluatedFrame],
+        frame_index: usize,
+    ) -> PendingAnimFrame {
         let w = self.width;
         let h = self.height;
-        #[cfg(target_os = "macos")]
-        let wu = w as usize;
         #[cfg(target_os = "macos")]
         let aspect = w as f64 / h as f64;
         #[cfg(not(target_os = "macos"))]
         let _ = (next_frame_for_cam_blur, shutter_subframes);
         // Correlated low-discrepancy 4-frame seed cycle eliminates white-noise boiling across frames.
-        let seed = if self.temporal.is_some() {
+        let seed = if self.temporal_enabled {
             42u32.wrapping_add((frame_index as u32 & 3) * 17)
         } else {
             42u32.wrapping_add(frame_index as u32 * 1009)
@@ -2624,7 +2702,7 @@ impl AnimSequenceRenderer {
                 focus: foc,
             };
 
-            let need_aovs = self.temporal.is_some();
+            let need_aovs = self.temporal_enabled;
             let mut result_gpu = None;
 
             if shutter_subframes.len() >= 2 && self.samples >= 2 {
@@ -2716,32 +2794,7 @@ impl AnimSequenceRenderer {
             self.stats.refits = gpu.profile.refits;
             if let Some(frame_out) = result_gpu {
                 self.stats.frames_rendered += 1;
-                let final_hdr: &[[f32; 3]] = if let Some(ref mut tf) = self.temporal {
-                    let ttf = Instant::now();
-                    let filtered = tf.filter_frame(
-                        &cam_main,
-                        &frame_out.hdr_color,
-                        frame_out.albedo,
-                        frame_out.normal,
-                        frame_out.depth,
-                    );
-                    self.stats.temporal_ms += ttf.elapsed().as_secs_f64() * 1e3;
-                    filtered
-                } else {
-                    &frame_out.hdr_color
-                };
-                let tone_start = Instant::now();
-                let mut img = ImageBuffer::new(w, h, [0, 0, 0, 255]);
-                let view = self.view;
-                let exposure = self.exposure;
-                img.rgba.par_chunks_mut(wu * 4).enumerate().for_each(|(y, row)| {
-                    for x in 0..wu {
-                        let p = display_rgba8(final_hdr[y * wu + x], view, exposure);
-                        row[x * 4..x * 4 + 4].copy_from_slice(&p);
-                    }
-                });
-                self.stats.tone_ms += tone_start.elapsed().as_secs_f64() * 1e3;
-                return img;
+                return PendingAnimFrame::Gpu(frame_out, cam_main);
             }
         }
 
@@ -2756,6 +2809,6 @@ impl AnimSequenceRenderer {
             seed: seed as u64,
             ..PathTraceOptions::default()
         };
-        render_pathtrace(scene, frame, &opts)
+        PendingAnimFrame::Ready(render_pathtrace(scene, frame, &opts))
     }
 }
