@@ -5,3 +5,6 @@
 __pycache__/
 *.pyc
 .DS_Store
+/npm/pkg/
+/npm/node_modules/
+/npm/*.tgz

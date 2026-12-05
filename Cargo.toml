@@ -8,6 +8,18 @@ members = [
     "crates/hb-dsl",
     "crates/hb-blender",
     "crates/hb-cli",
+    "crates/hb-wasm",
+]
+# `cargo build` at the root builds exactly what it did before hb-wasm existed; the wasm crate is built
+# with `npm/scripts/build-wasm.sh` (or `cargo build -p hb-wasm --target wasm32-unknown-unknown`).
+default-members = [
+    "crates/hb-ir",
+    "crates/hb-kernel",
+    "crates/hb-render",
+    "crates/hb-export",
+    "crates/hb-dsl",
+    "crates/hb-blender",
+    "crates/hb-cli",
 ]
 
 [workspace.package]
@@ -27,3 +39,12 @@ lto = "thin"
 codegen-units = 1
 strip = true
 panic = "abort"
+
+# Size-tuned profile for the WebAssembly build only (`--profile wasm-release`); native builds keep
+# `release` above. opt-level / LTO do not change float results, so outputs stay byte-identical.
+[profile.wasm-release]
+inherits = "release"
+opt-level = "z"
+lto = "fat"
+# wasm-bindgen reads the `target_features` custom section; wasm-opt strips everything afterwards.
+strip = false

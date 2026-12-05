@@ -1,5 +1,7 @@
 mod http;
 mod mcp;
+#[cfg(feature = "portable-math")]
+mod portable_math;
 
 use hb_blender::{BlenderBridge, BlenderEngine};
 use hb_dsl::SceneSession;

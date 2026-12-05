@@ -1,0 +1,19 @@
+//! wasm32 stand-in for `oidn.rs`: there is no `dlopen` on `wasm32-unknown-unknown`, so OIDN is never
+//! available and callers take their existing A-Trous fallback. Same public signatures as `oidn.rs`.
+
+/// Which OIDN device is in use (always `None` on wasm32).
+pub fn device_kind() -> Option<&'static str> {
+    None
+}
+
+/// Always `None` on wasm32 (callers fall back to A-Trous).
+pub fn denoise(
+    _w: usize,
+    _h: usize,
+    _color: &[[f32; 3]],
+    _albedo: Option<&[[f32; 3]]>,
+    _normal: Option<&[[f32; 3]]>,
+    _spp: u32,
+) -> Option<Vec<[f32; 3]>> {
+    None
+}

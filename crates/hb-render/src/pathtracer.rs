@@ -27,7 +27,7 @@ use hb_ir::{EvaluatedFrame, LightKind, Material, ProceduralTex, Scene, Vec3};
 use rayon::prelude::*;
 use std::f32::consts::{FRAC_1_PI, PI, TAU};
 use std::sync::OnceLock;
-use std::time::Instant;
+use crate::clock::Instant;
 
 #[derive(Debug, Clone)]
 pub struct PathTraceOptions {
