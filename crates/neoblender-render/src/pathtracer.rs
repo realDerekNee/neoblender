@@ -1532,6 +1532,112 @@ struct PathOut {
     normal: [f32; 3],
 }
 
+/// Diagnostic path partition by the first non-transparent camera-visible
+/// dielectric interaction. The reflection component includes the non-transmitting
+/// surface lobes of mixed dielectric materials. Alpha passthrough does not set a
+/// branch; a subsequent opaque hit or miss remains in Other.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[repr(usize)]
+enum GlassBranch {
+    #[default]
+    Other = 0,
+    Reflection = 1,
+    Transmission = 2,
+}
+
+impl GlassBranch {
+    fn at_hit(self, camera_ray: bool, glass: bool, transmitted: bool) -> Self {
+        if camera_ray && glass {
+            if transmitted { Self::Transmission } else { Self::Reflection }
+        } else {
+            self
+        }
+    }
+}
+
+#[derive(Default)]
+struct GlassSplitSample {
+    color: [[f32; 3]; 3],
+    branch: GlassBranch,
+}
+
+/// Keep the ordinary estimator unchanged. The const-specialized non-diagnostic
+/// path does not accumulate any per-component data.
+#[inline]
+fn add_path_contribution<const SPLIT: bool>(
+    out: &mut PathOut,
+    branch: GlassBranch,
+    split: &mut GlassSplitSample,
+    c: [f32; 3],
+    bounce: i32,
+) {
+    add_clamped(&mut out.l, c, bounce);
+    if SPLIT {
+        add_clamped(&mut split.color[branch as usize], c, bounce);
+    }
+}
+
+#[derive(Clone, Copy, Default)]
+struct GlassSplitPixel {
+    color: [[f32; 3]; 3],
+    lum2: [f32; 3],
+    albedo: [[f32; 3]; 3],
+    normal: [[f32; 3]; 3],
+    guide_n: [f32; 3],
+}
+
+impl GlassSplitPixel {
+    fn add(&mut self, path: &PathOut, split: &GlassSplitSample) {
+        for k in 0..3 {
+            self.color[k] = add(self.color[k], split.color[k]);
+            let l = dot(split.color[k], [0.2126, 0.7152, 0.0722]);
+            self.lum2[k] += l * l;
+        }
+        // These guides are conditional on the continuation branch, not
+        // on independently sampled first-interface direct lighting.
+        let k = split.branch as usize;
+        self.albedo[k] = add(self.albedo[k], path.albedo);
+        self.normal[k] = add(self.normal[k], path.normal);
+        self.guide_n[k] += 1.0;
+    }
+
+    fn finish(&mut self, spp: u32) {
+        let inv = 1.0 / spp as f32;
+        for k in 0..3 {
+            self.color[k] = scale(self.color[k], inv);
+            self.lum2[k] *= inv;
+            let g = 1.0 / self.guide_n[k].max(1.0);
+            self.albedo[k] = scale(self.albedo[k], g);
+            self.normal[k] = scale(self.normal[k], g);
+        }
+    }
+}
+
+#[test]
+fn glass_split_routes_first_interface_and_preserves_clamped_sum() {
+    use GlassBranch::*;
+    assert_eq!(Other.at_hit(true, true, false), Reflection);
+    assert_eq!(Other.at_hit(true, true, true), Transmission);
+    assert_eq!(Other.at_hit(true, false, true), Other);
+    assert_eq!(Transmission.at_hit(false, true, false), Transmission);
+    assert_eq!(Reflection.at_hit(false, true, true), Reflection);
+    let mut out = PathOut { l: [0.0; 3], albedo: [0.0; 3], normal: [0.0; 3] };
+    let mut split = GlassSplitSample::default();
+    add_path_contribution::<true>(&mut out, Other, &mut split, [1.0, 2.0, 3.0], 0);
+    add_path_contribution::<true>(&mut out, Reflection, &mut split, [20.0, 30.0, 40.0], 2);
+    add_path_contribution::<true>(&mut out, Transmission, &mut split, [0.5, 1.0, 0.0], 1);
+    let sum = add(add(split.color[0], split.color[1]), split.color[2]);
+    for k in 0..3 {
+        assert!((sum[k] - out.l[k]).abs() < 1e-6);
+    }
+    let mut px = GlassSplitPixel::default();
+    split.branch = Transmission;
+    px.add(&out, &split);
+    px.finish(1);
+    assert_eq!(px.color, split.color);
+    assert_eq!(px.guide_n, [0.0, 0.0, 1.0]);
+}
+
 /// Evaluate equiangular sampling PDF on `[0, t_geo]` for a light centered at `lp`.
 #[inline]
 fn vol_eq_pdf(o: [f32; 3], d: [f32; 3], t_geo: f32, lp: [f32; 3], t: f32) -> f32 {
@@ -1852,7 +1958,13 @@ mod guide_tests {
     }
 }
 
-fn trace_path(ctx: &Ctx, mut o: [f32; 3], mut d: [f32; 3], s: &mut Sampler) -> PathOut {
+fn trace_path<const SPLIT: bool>(
+    ctx: &Ctx,
+    mut o: [f32; 3],
+    mut d: [f32; 3],
+    s: &mut Sampler,
+    split: &mut GlassSplitSample,
+) -> PathOut {
     let mut out = PathOut {
         l: [0.0; 3],
         albedo: [0.0; 3],
@@ -1903,7 +2015,7 @@ fn trace_path(ctx: &Ctx, mut o: [f32; 3], mut d: [f32; 3], s: &mut Sampler) -> P
                                 ];
                                 c_lt = mul(c_lt, tr);
                             }
-                            add_clamped(&mut out.l, c_lt, bounce as i32 - 1);
+                            add_path_contribution::<SPLIT>(&mut out, split.branch, split, c_lt, bounce as i32 - 1);
                         }
                     }
                 }
@@ -1941,7 +2053,7 @@ fn trace_path(ctx: &Ctx, mut o: [f32; 3], mut d: [f32; 3], s: &mut Sampler) -> P
                                     let ph = hg_phase(dot(d, ls.dir), ctx.fog_anisotropy);
                                     // Single-scattering only (`volume_bounces == 0`): no continuation ray can hit lights.
                                     let c = scale(mul(mul(mul(tp, vol_w), tr_med), ls.le), ph * vis / ls.pdf);
-                                    add_clamped(&mut out.l, c, bounce as i32);
+                                    add_path_contribution::<SPLIT>(&mut out, split.branch, split, c, bounce as i32);
                                 }
                             }
                         }
@@ -1971,7 +2083,7 @@ fn trace_path(ctx: &Ctx, mut o: [f32; 3], mut d: [f32; 3], s: &mut Sampler) -> P
             } else {
                 1.0
             };
-            add_clamped(&mut out.l, scale(mul(tp, le), w), bounce as i32 - 1);
+            add_path_contribution::<SPLIT>(&mut out, split.branch, split, scale(mul(tp, le), w), bounce as i32 - 1);
             if aov_open {
                 out.albedo = mul(aov_tp, [le[0].min(1.0), le[1].min(1.0), le[2].min(1.0)]);
             }
@@ -2053,7 +2165,9 @@ fn trace_path(ctx: &Ctx, mut o: [f32; 3], mut d: [f32; 3], s: &mut Sampler) -> P
             } else {
                 1.0
             };
-            add_clamped(&mut out.l, scale(mul(tp, cl.emission), w), bounce as i32 - 1);
+            add_path_contribution::<SPLIT>(
+                &mut out, split.branch, split, scale(mul(tp, cl.emission), w), bounce as i32 - 1,
+            );
         }
 
         // Denoising features: follow near-delta specular chains. `guide_alpha` is
@@ -2149,7 +2263,12 @@ fn trace_path(ctx: &Ctx, mut o: [f32; 3], mut d: [f32; 3], s: &mut Sampler) -> P
                         if vis > 0.0 {
                             let w = if ls.mis { power_heuristic(ls.pdf, bpdf) } else { 1.0 };
                             let c = scale(mul(mul(mul(tp, tr_med), f), ls.le), vis * w / ls.pdf);
-                            add_clamped(&mut out.l, c, bounce as i32);
+                            let branch = if SPLIT {
+                                split.branch.at_hit(camera_ray, mi.m.transmission > WEIGHT_CUTOFF, dot(ng, ls.dir) < 0.0)
+                            } else {
+                                GlassBranch::Other
+                            };
+                            add_path_contribution::<SPLIT>(&mut out, branch, split, c, bounce as i32);
                         }
                     }
                 }
@@ -2160,6 +2279,9 @@ fn trace_path(ctx: &Ctx, mut o: [f32; 3], mut d: [f32; 3], s: &mut Sampler) -> P
         let Some((wo, f, pdf, label)) = sample_closure(&cl, wi, u_bsdf) else {
             break;
         };
+        if SPLIT {
+            split.branch = split.branch.at_hit(camera_ray, mi.m.transmission > WEIGHT_CUTOFF, label == Label::Transmit);
+        }
         tp = mul(tp, scale(f, 1.0 / pdf));
         if maxc(tp) <= 0.0 || !tp[0].is_finite() {
             break;
@@ -2399,11 +2521,44 @@ fn render_cpu(
     aperture: f32,
     focus: f32,
 ) -> (Vec<[f32; 3]>, Vec<[f32; 3]>, Vec<[f32; 3]>) {
+    if let Some(path) = neoblender_ir::envvar::var_os("GLASS_SPLIT") {
+        render_cpu_impl::<true>(
+            ctx, w, h, spp, seed, eye_f, fwd_f, right_f, up_f, half_w, half_h, aperture, focus, Some(path),
+        )
+    } else {
+        render_cpu_impl::<false>(
+            ctx, w, h, spp, seed, eye_f, fwd_f, right_f, up_f, half_w, half_h, aperture, focus, None,
+        )
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn render_cpu_impl<const SPLIT: bool>(
+    ctx: &Ctx,
+    w: u32,
+    h: u32,
+    spp: u32,
+    seed: u32,
+    eye_f: [f32; 3],
+    fwd_f: [f32; 3],
+    right_f: [f32; 3],
+    up_f: [f32; 3],
+    half_w: f32,
+    half_h: f32,
+    aperture: f32,
+    focus: f32,
+    split_path: Option<std::ffi::OsString>,
+) -> (Vec<[f32; 3]>, Vec<[f32; 3]>, Vec<[f32; 3]>) {
     let wu = w as usize;
     let npx = wu * h as usize;
     let mut color = vec![[0.0f32; 3]; npx];
     let mut albedo = vec![[0.0f32; 3]; npx];
     let mut normal = vec![[0.0f32; 3]; npx];
+    // The optional diagnostic allocates three component estimators. Rows are
+    // exclusive to rayon workers; the normal CPU renderer allocates none.
+    let split_rows = SPLIT.then(|| {
+        (0..h).map(|_| std::sync::Mutex::new(vec![GlassSplitPixel::default(); wu])).collect::<Vec<_>>()
+    });
     let inv_spp = 1.0 / spp as f32;
     let wants_ideal_guide =
         |m: &MatInfo| m.m.roughness <= GUIDE_ROUGHNESS && (m.m.transmission > 0.5 || m.m.metallic > 0.5);
@@ -2414,10 +2569,12 @@ fn render_cpu(
         .zip(normal.par_chunks_mut(wu))
         .enumerate()
         .for_each(|(py, ((rc, ra), rn))| {
+            let mut split_row = split_rows.as_ref().map(|rows| rows[py].lock().unwrap());
             for px in 0..wu {
                 let mut sc = [0.0f32; 3];
                 let mut sa = [0.0f32; 3];
                 let mut sn = [0.0f32; 3];
+                let mut stats = GlassSplitPixel::default();
                 for si in 0..spp {
                     let mut s = Sampler::new(px as u32, py as u32, seed, si);
                     let uc = s.next4();
@@ -2436,10 +2593,14 @@ fn render_cpu(
                     } else {
                         (eye_f, dir)
                     };
-                    let r = trace_path(ctx, o, d, &mut s);
+                    let mut path_split = GlassSplitSample::default();
+                    let r = trace_path::<SPLIT>(ctx, o, d, &mut s, &mut path_split);
                     sc = add(sc, r.l);
                     sa = add(sa, r.albedo);
                     sn = add(sn, r.normal);
+                    if SPLIT {
+                        stats.add(&r, &path_split);
+                    }
                 }
                 // Recompute only pixels whose center ray sees smooth glass or mirror.
                 // Camera samples and ideal-path choices are coherent between pixels,
@@ -2485,8 +2646,38 @@ fn render_cpu(
                 rc[px] = scale(sc, inv_spp);
                 ra[px] = scale(sa, inv_spp);
                 rn[px] = scale(sn, inv_spp);
+                if let Some(row) = split_row.as_mut() {
+                    stats.finish(spp);
+                    row[px] = stats;
+                }
             }
         });
+    if let (Some(rows), Some(prefix)) = (split_rows, split_path) {
+        // Pixel-major, then branch-major (Other, Reflection, Transmission):
+        // color RGB, E[luminance^2], conditional guide albedo RGB,
+        // conditional guide normal RGB, guide sample count. f32 little-endian.
+        let mut bytes = Vec::with_capacity(20 + npx * 3 * 11 * 4);
+        bytes.extend_from_slice(b"NBG1");
+        for v in [w, h, spp, 3] {
+            bytes.extend_from_slice(&v.to_le_bytes());
+        }
+        for row in rows {
+            for px in row.into_inner().unwrap() {
+                for k in 0..3 {
+                    for v in px.color[k].into_iter().chain([px.lum2[k]])
+                        .chain(px.albedo[k]).chain(px.normal[k]).chain([px.guide_n[k]])
+                    {
+                        bytes.extend_from_slice(&v.to_le_bytes());
+                    }
+                }
+            }
+        }
+        let mut path = std::path::PathBuf::from(prefix);
+        path.as_mut_os_string().push(".glass.aov");
+        if let Err(e) = std::fs::write(&path, bytes) {
+            eprintln!("nb: NB_GLASS_SPLIT: {e}");
+        }
+    }
     (color, albedo, normal)
 }
 
