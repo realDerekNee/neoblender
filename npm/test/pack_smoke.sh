@@ -51,6 +51,7 @@ node -e "require('hyperblend').evaluate('a = box(1,1,1)', { glb: true }).then((r
 
 if [ -n "$hb" ]; then
   "$hb" eval scene.hb --out native.glb >/dev/null
-  cmp a.glb native.glb && echo "glb byte-identical to $hb"
+  cmp -s a.glb native.glb || { echo "FAIL: .glb differs from $hb (needs a --features portable-math build)"; exit 1; }
+  echo "glb byte-identical to $hb"
 fi
 echo "pack smoke test passed"
