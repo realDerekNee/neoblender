@@ -75,6 +75,56 @@ mod tests {
         assert!(stsub.watertight && stsub.non_manifold_edges == 0, "loop subsurf: {:?}", stsub);
     }
 
+    /// Regression (hs03): `shell(0.03, open="top")` on a 64-segment cylinder made the wall 0.045 m thick at
+    /// the bottom rim, because the inner vertex was pushed along a triangle-count-weighted normal. The wall must
+    /// be the requested thickness everywhere (Blender Solidify, even thickness).
+    #[test]
+    fn shell_has_even_thickness() {
+        let t = 0.03;
+        for segs in [16u32, 64, 256] {
+            let (r, h) = (0.4, 0.8);
+            let cup = shell_mesh(&make_cylinder(r, h, segs), t, Some(&Selector::Top));
+            let st = cup.topology_stats();
+            assert!(st.watertight && st.non_manifold_edges == 0, "cup segs={segs}: {st:?}");
+            // Every inner vertex is exactly t inside the nearest side facet (or the floor) of the outer prism.
+            let n = segs as f64;
+            let apothem = r * (std::f64::consts::PI / n).cos();
+            let used: std::collections::BTreeSet<u32> = cup.indices.iter().flatten().copied().collect();
+            let mut inner = 0;
+            for p in used.iter().map(|&i| cup.positions[i as usize]) {
+                let side = (0..segs)
+                    .map(|k| {
+                        let a = 2.0 * std::f64::consts::PI * (k as f64 + 0.5) / n;
+                        apothem - (p[0] * a.cos() + p[1] * a.sin())
+                    })
+                    .fold(f64::MAX, f64::min);
+                let floor = p[2] + h / 2.0;
+                if side > 1e-9 && floor > 1e-9 {
+                    inner += 1;
+                    if side < 0.5 * r {
+                        assert!((side - t).abs() < 1e-9, "segs={segs}: side wall {side} at {p:?}");
+                    }
+                    assert!((floor - t).abs() < 1e-9 || (p[2] - h / 2.0).abs() < 1e-9, "segs={segs}: floor {floor} at {p:?}");
+                }
+            }
+            assert_eq!(inner, 2 * segs as usize + 1, "segs={segs}");
+            let area = |a: f64| n * a * a * (std::f64::consts::PI / n).tan();
+            let expected = area(apothem) * h - area(apothem - t) * (h - t);
+            assert!((st.volume - expected).abs() < 1e-9, "segs={segs}: vol {} vs {expected}", st.volume);
+        }
+        // Boxes: open top and closed.
+        let (w, d, h, t) = (1.0, 0.6, 0.5, 0.05);
+        let open = shell_mesh(&make_box(w, d, h), t, Some(&Selector::Top)).topology_stats();
+        assert!((open.volume - (w * d * h - (w - 2.0 * t) * (d - 2.0 * t) * (h - t))).abs() < 1e-9, "{open:?}");
+        let closed = shell_mesh(&make_box(w, d, h), t, None).topology_stats();
+        assert!((closed.volume - (w * d * h - (w - 2.0 * t) * (d - 2.0 * t) * (h - 2.0 * t))).abs() < 1e-9, "{closed:?}");
+        // A reflex (L-shaped) extrusion keeps every face t away from its offset.
+        let l = extrude_polygon(&[[0.0, 0.0], [0.6, 0.0], [0.6, 0.1], [0.1, 0.1], [0.1, 0.5], [0.0, 0.5]], 0.3);
+        let lst = shell_mesh(&l, 0.02, None).topology_stats();
+        let inner_area = 0.56 * 0.06 + 0.06 * 0.4; // (0.02..0.58 x 0.02..0.08) + (0.02..0.08 x 0.08..0.48)
+        assert!((lst.volume - (0.1 * 0.3 - inner_area * 0.26)).abs() < 1e-9, "L shell: {lst:?}");
+    }
+
     /// Regression (found by bench/eval): holes cut with >= 56-segment cylinders lost cap triangles because
     /// the BSP stopped splitting at depth 48. 128 segments then left 1 open edge and 256 left sliver seams
     /// (`nm`/`bnd` in the hundreds), because the T-junction repair spliced vertices up to 2e-4 off an edge,

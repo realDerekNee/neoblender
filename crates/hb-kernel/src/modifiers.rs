@@ -580,8 +580,107 @@ fn bevel_fallback_simple(mesh: &TriMesh, amount: f64, selected: &BTreeSet<(u32, 
     out
 }
 
-/// Hollow / solidify a mesh by removing faces matching `open_selector` and offsetting an inner shell by `thickness`.
-/// Always produces a watertight solid!
+/// Eigen-decomposition of a symmetric 3x3 matrix (cyclic Jacobi). Returns eigenvalues and the matching
+/// unit eigenvectors as columns `vecs[k]`.
+fn sym3_eigen(mut a: [[f64; 3]; 3]) -> ([f64; 3], [Vec3; 3]) {
+    let mut v = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
+    for _sweep in 0..32 {
+        let off = a[0][1].abs() + a[0][2].abs() + a[1][2].abs();
+        let scale = a[0][0].abs() + a[1][1].abs() + a[2][2].abs();
+        if off <= 1e-15 * scale.max(1e-300) {
+            break;
+        }
+        for (p, q) in [(0usize, 1usize), (0, 2), (1, 2)] {
+            if a[p][q].abs() < 1e-300 {
+                continue;
+            }
+            let theta = (a[q][q] - a[p][p]) / (2.0 * a[p][q]);
+            let sgn = if theta >= 0.0 { 1.0 } else { -1.0 };
+            let t = sgn / (theta.abs() + (theta * theta + 1.0).sqrt());
+            let c = 1.0 / (t * t + 1.0).sqrt();
+            let s = t * c;
+            for k in 0..3 {
+                let akp = a[k][p];
+                let akq = a[k][q];
+                a[k][p] = c * akp - s * akq;
+                a[k][q] = s * akp + c * akq;
+            }
+            for k in 0..3 {
+                let apk = a[p][k];
+                let aqk = a[q][k];
+                a[p][k] = c * apk - s * aqk;
+                a[q][k] = s * apk + c * aqk;
+            }
+            for row in v.iter_mut() {
+                let vp = row[p];
+                let vq = row[q];
+                row[p] = c * vp - s * vq;
+                row[q] = s * vp + c * vq;
+            }
+        }
+    }
+    let col = |k: usize| Vec3::new(v[0][k], v[1][k], v[2][k]);
+    ([a[0][0], a[1][1], a[2][2]], [col(0), col(1), col(2)])
+}
+
+/// Outward offset `d` for a shell vertex: `d . n = t` for every distinct face plane `n` around the vertex
+/// (exact for up to three planes, least squares beyond), so the inner surface lies at distance `t` from each
+/// adjacent face — Blender Solidify's even thickness. `planes` are `(unit normal, corner angle)`; directions
+/// the planes do not constrain (e.g. along a crease) fall back to the angle-weighted pseudo-normal offset.
+fn even_thickness_offset(planes: &[(Vec3, f64)], t: f64) -> Vec3 {
+    let mut n_sum = Vec3::ZERO;
+    let mut w_sum = 0.0;
+    for &(n, w) in planes {
+        n_sum += n * w;
+        w_sum += w;
+    }
+    let n_len = n_sum.length();
+    if planes.is_empty() || w_sum <= 0.0 || n_len < 1e-9 * w_sum {
+        return planes.first().map(|&(n, _)| n * t).unwrap_or(Vec3::ZERO);
+    }
+    let nv = n_sum / n_len;
+    if planes.len() == 1 {
+        return nv * t;
+    }
+    // Pseudo-normal offset scaled so its mean projection onto the faces is t.
+    let mean_cos: f64 = planes.iter().map(|&(n, w)| nv.dot(n) * w).sum::<f64>() / w_sum;
+    let d0 = nv * (t / mean_cos.max(0.2));
+
+    let mut a = [[0.0; 3]; 3];
+    let mut r = Vec3::ZERO; // b - A d0
+    for &(n, w) in planes {
+        let na = n.to_array();
+        for i in 0..3 {
+            for j in 0..3 {
+                a[i][j] += w * na[i] * na[j];
+            }
+        }
+        r += n * (w * (t - n.dot(d0)));
+    }
+    let (vals, vecs) = sym3_eigen(a);
+    let vmax = vals.iter().cloned().fold(0.0, f64::max);
+    let mut d = d0;
+    for k in 0..3 {
+        if vals[k] > 1e-2 * vmax {
+            d += vecs[k] * (vecs[k].dot(r) / vals[k]);
+        }
+    }
+    // Guard against spikes at very sharp corners.
+    let max_len = 3.0 * t;
+    let len = d.length();
+    if len > max_len {
+        d = d * (max_len / len);
+    }
+    if d.dot(nv) <= 0.0 {
+        d0
+    } else {
+        d
+    }
+}
+
+/// Hollow / solidify a mesh by removing faces matching `open_selector` and offsetting an inner shell by
+/// `thickness`. The inner surface keeps distance `thickness` from every outer face (even thickness: each inner
+/// vertex sits where the offset planes of its adjacent faces meet). Always produces a watertight solid!
 pub fn shell_mesh(mesh: &TriMesh, thickness: f64, open_selector: Option<&Selector>) -> TriMesh {
     let t = thickness.abs().max(1e-5);
     let (remap, canon_pos) = canonical_vertices(mesh);
@@ -602,52 +701,39 @@ pub fn shell_mesh(mesh: &TriMesh, thickness: f64, open_selector: Option<&Selecto
     }
 
     let n_canon = canon_pos.len();
-    // Compute area-weighted outward normals at canonical vertices using kept faces
-    let mut v_norm = vec![Vec3::ZERO; n_canon];
+    // Distinct face planes around each vertex (coplanar triangles merged), weighted by corner angle so the
+    // result does not depend on how faces are triangulated.
+    let mut planes: Vec<Vec<(Vec3, f64)>> = vec![Vec::new(); n_canon];
     let mut directed_edges: BTreeMap<(u32, u32), usize> = BTreeMap::new();
     for &[a, b, c] in &kept_tris {
-        let pa = canon_pos[a as usize];
-        let pb = canon_pos[b as usize];
-        let pc = canon_pos[c as usize];
-        let fn_v = (pb - pa).cross(pc - pa);
+        let p = [canon_pos[a as usize], canon_pos[b as usize], canon_pos[c as usize]];
+        let fn_v = (p[1] - p[0]).cross(p[2] - p[0]);
         let len = fn_v.length();
-        let unit_n = if len > 1e-12 { fn_v / len } else { Vec3::ZERO };
-        // Angle-weighted normal avoids skew on sharp box corners
-        v_norm[a as usize] += unit_n;
-        v_norm[b as usize] += unit_n;
-        v_norm[c as usize] += unit_n;
+        if len > 1e-14 {
+            let n = fn_v / len;
+            for (k, &vi) in [a, b, c].iter().enumerate() {
+                let e1 = (p[(k + 1) % 3] - p[k]).normalized();
+                let e2 = (p[(k + 2) % 3] - p[k]).normalized();
+                let angle = e1.dot(e2).clamp(-1.0, 1.0).acos();
+                let list = &mut planes[vi as usize];
+                if let Some(entry) = list.iter_mut().find(|(q, _)| q.dot(n) > 1.0 - 1e-6) {
+                    entry.1 += angle;
+                } else {
+                    list.push((n, angle));
+                }
+            }
+        }
         for (u, v) in [(a, b), (b, c), (c, a)] {
             *directed_edges.entry((u, v)).or_insert(0) += 1;
         }
     }
 
-    // Offset inner shell cleanly (compensating for miter factor on corners so wall thickness is uniform!)
     let mut positions: Vec<[f64; 3]> = Vec::with_capacity(n_canon * 2);
     for &p in &canon_pos {
         positions.push(p.to_array());
     }
-    // Collect unique face normals per vertex for uniform miter offset
-    let mut incident_normals: Vec<Vec<Vec3>> = vec![Vec::new(); n_canon];
-    for &[a, b, c] in &kept_tris {
-        let n = (canon_pos[b as usize] - canon_pos[a as usize])
-            .cross(canon_pos[c as usize] - canon_pos[a as usize])
-            .normalized();
-        for idx in [a as usize, b as usize, c as usize] {
-            if incident_normals[idx].iter().all(|q| q.dot(n) < 0.995) {
-                incident_normals[idx].push(n);
-            }
-        }
-    }
-
     for i in 0..n_canon {
-        let avg_n = v_norm[i].normalized();
-        // Miter scale: ensure projection onto each incident face normal equals thickness `t`
-        let mut min_dot = 1.0_f64;
-        for &fn_i in &incident_normals[i] {
-            min_dot = min_dot.min(avg_n.dot(fn_i).abs());
-        }
-        let scale = (1.0 / min_dot.max(0.35)).min(2.2);
-        let inner_p = canon_pos[i] - avg_n * (t * scale);
+        let inner_p = canon_pos[i] - even_thickness_offset(&planes[i], t);
         positions.push(inner_p.to_array());
     }
 
