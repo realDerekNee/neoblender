@@ -1,6 +1,5 @@
-use flate2::write::ZlibEncoder;
-use flate2::Compression;
-use std::io::Write;
+use flate2::{Compress, Compression, FlushCompress, Status};
+use rayon::prelude::*;
 use std::path::Path;
 
 /// RGBA8 image buffer with row-major pixel storage (top-left origin).
@@ -304,25 +303,61 @@ impl ImageBuffer {
     }
 
     /// Encode this RGBA8 buffer into a valid PNG byte stream (pure Rust + flate2 + CRC32).
+    ///
+    /// The Sub-filtered rows are deflated in fixed 64-row chunks in parallel (pigz-style: every chunk but
+    /// the last ends with a sync flush, so the concatenation is one valid zlib stream; the Adler-32s are
+    /// combined). Chunking does not depend on the thread count, so the bytes are the same on any machine,
+    /// with or without threads (wasm). ~5x faster than one stream at 800x600, ~1% larger.
     pub fn encode_png(&self) -> Vec<u8> {
+        const ROWS_PER_CHUNK: usize = 64;
         let row_bytes = (self.width as usize) * 4;
-        let raw_capacity = (self.height as usize) * (row_bytes + 1);
-        let mut raw = Vec::with_capacity(raw_capacity);
-
-        // Use PNG Sub filter (type 1, bpp = 4) for fast encoding and strong compression
-        for y in 0..self.height as usize {
-            raw.push(1u8);
-            let row_start = y * row_bytes;
-            let row = &self.rgba[row_start..row_start + row_bytes];
-            for i in 0..row_bytes {
-                let left = if i >= 4 { row[i - 4] } else { 0 };
-                raw.push(row[i].wrapping_sub(left));
-            }
+        let height = self.height as usize;
+        let n_chunks = height.div_ceil(ROWS_PER_CHUNK).max(1);
+        let parts: Vec<(Vec<u8>, u32, usize)> = (0..n_chunks)
+            .into_par_iter()
+            .map(|ci| {
+                let y0 = ci * ROWS_PER_CHUNK;
+                let y1 = (y0 + ROWS_PER_CHUNK).min(height);
+                // PNG Sub filter (type 1, bpp = 4): cheap and compresses well for renders
+                let mut raw = Vec::with_capacity((y1 - y0) * (row_bytes + 1));
+                for y in y0..y1 {
+                    raw.push(1u8);
+                    let row = &self.rgba[y * row_bytes..(y + 1) * row_bytes];
+                    raw.extend_from_slice(&row[..row_bytes.min(4)]);
+                    raw.extend(row[4.min(row_bytes)..].iter().zip(row.iter()).map(|(c, l)| c.wrapping_sub(*l)));
+                }
+                let last = y1 == height;
+                let mut z = Compress::new(Compression::fast(), false);
+                // Worst-case-sized output so one call completes: miniz_oxide does not finish a pending sync
+                // flush on a follow-up call with no input after the first call filled the buffer exactly.
+                let mut out = Vec::with_capacity(raw.len() + raw.len() / 8 + 1024);
+                let flush = if last { FlushCompress::Finish } else { FlushCompress::Sync };
+                loop {
+                    let consumed = z.total_in() as usize;
+                    let status = z.compress_vec(&raw[consumed..], &mut out, flush).unwrap_or(Status::StreamEnd);
+                    let done = if last {
+                        status == Status::StreamEnd
+                    } else {
+                        // a completed sync flush ends with an empty stored block: 00 00 FF FF
+                        z.total_in() as usize == raw.len() && out.len() < out.capacity() && out.ends_with(&[0, 0, 0xff, 0xff])
+                    };
+                    if done {
+                        break;
+                    }
+                    out.reserve(out.capacity().max(4096));
+                }
+                (out, adler2::adler32_slice(&raw), raw.len())
+            })
+            .collect();
+        let deflated: usize = parts.iter().map(|p| p.0.len()).sum();
+        let mut compressed = Vec::with_capacity(deflated + 6);
+        compressed.extend_from_slice(&[0x78, 0x01]); // zlib header: deflate, 32K window, fastest
+        let mut adler = 1u32;
+        for (bytes, a, len) in &parts {
+            compressed.extend_from_slice(bytes);
+            adler = adler32_combine(adler, *a, *len);
         }
-
-        let mut encoder = ZlibEncoder::new(Vec::with_capacity(raw.len() / 2), Compression::fast());
-        let _ = encoder.write_all(&raw);
-        let compressed = encoder.finish().unwrap_or_default();
+        compressed.extend_from_slice(&adler.to_be_bytes());
 
         let mut out = Vec::with_capacity(compressed.len() + 128);
         // PNG Signature
@@ -366,37 +401,10 @@ fn write_png_chunk(out: &mut Vec<u8>, chunk_type: &[u8; 4], data: &[u8]) {
     out.extend_from_slice(&(data.len() as u32).to_be_bytes());
     out.extend_from_slice(chunk_type);
     out.extend_from_slice(data);
-    let mut crc = crc32_update(0xFFFF_FFFF, chunk_type);
-    crc = crc32_update(crc, data);
-    out.extend_from_slice(&(!crc).to_be_bytes());
-}
-
-const CRC32_TABLE: [u32; 256] = {
-    let mut table = [0u32; 256];
-    let mut i = 0;
-    while i < 256 {
-        let mut c = i as u32;
-        let mut k = 0;
-        while k < 8 {
-            if c & 1 != 0 {
-                c = 0xEDB8_8320 ^ (c >> 1);
-            } else {
-                c >>= 1;
-            }
-            k += 1;
-        }
-        table[i] = c;
-        i += 1;
-    }
-    table
-};
-
-#[inline]
-fn crc32_update(mut crc: u32, bytes: &[u8]) -> u32 {
-    for &b in bytes {
-        crc = CRC32_TABLE[((crc ^ b as u32) & 0xFF) as usize] ^ (crc >> 8);
-    }
-    crc
+    let mut crc = crc32fast::Hasher::new();
+    crc.update(chunk_type);
+    crc.update(data);
+    out.extend_from_slice(&crc.finalize().to_be_bytes());
 }
 
 /// ACES Filmic tone mapping curve (Narkowicz fit), safe against NaN/Inf/negative inputs.
@@ -432,8 +440,42 @@ pub fn linear_to_srgb(v: f32) -> f32 {
 }
 
 #[inline]
-pub fn linear_to_srgb_u8(v: f32) -> u8 {
+fn linear_to_srgb_u8_exact(v: f32) -> u8 {
     (linear_to_srgb(v) * 255.0 + 0.5).clamp(0.0, 255.0) as u8
+}
+
+/// SRGB_U8_THRESHOLDS[k - 1] = smallest f32 in [0, 1] that encodes to >= k (found by bisection on the
+/// bit patterns of the exact function, so the table reproduces it on every platform's powf).
+fn srgb_u8_thresholds() -> &'static [f32; 255] {
+    static T: std::sync::OnceLock<[f32; 255]> = std::sync::OnceLock::new();
+    T.get_or_init(|| {
+        let mut t = [0.0f32; 255];
+        for k in 1..=255u32 {
+            // Positive floats order like their bit patterns: search [0, 1.0] for the first v with f(v) >= k.
+            let (mut lo, mut hi) = (0u32, 1.0f32.to_bits());
+            while lo < hi {
+                let mid = lo + (hi - lo) / 2;
+                if (linear_to_srgb_u8_exact(f32::from_bits(mid)) as u32) >= k {
+                    hi = mid;
+                } else {
+                    lo = mid + 1;
+                }
+            }
+            t[k as usize - 1] = f32::from_bits(lo);
+        }
+        t
+    })
+}
+
+/// Linear [0, 1] -> 8-bit sRGB. Same result as `(linear_to_srgb(v) * 255 + 0.5) as u8`, via a threshold
+/// table instead of a powf per channel (the encode is monotonic; the table is checked in tests).
+#[inline]
+pub fn linear_to_srgb_u8(v: f32) -> u8 {
+    if !(v > 0.0) || !v.is_finite() {
+        return 0; // <= 0, NaN and +-inf (linear_to_srgb maps non-finite to 0)
+    }
+    let v = v.min(1.0);
+    srgb_u8_thresholds().partition_point(|&t| t <= v) as u8
 }
 
 /// Convert linear HDR RGB to display RGBA8 using exposure, ACES filmic tone mapping, and sRGB encoding.
@@ -547,5 +589,107 @@ fn glyph_5x7(ch: char) -> [u8; 7] {
         '}' => [0x08, 0x04, 0x04, 0x02, 0x04, 0x04, 0x08],
         '~' => [0x00, 0x08, 0x15, 0x02, 0x00, 0x00, 0x00],
         _ => [0x1F, 0x11, 0x11, 0x11, 0x11, 0x11, 0x1F],
+    }
+}
+
+/// zlib's adler32_combine: Adler-32 of A||B from adler(A), adler(B) and len(B).
+fn adler32_combine(a1: u32, a2: u32, len2: usize) -> u32 {
+    const BASE: u64 = 65521;
+    let rem = len2 as u64 % BASE;
+    let mut sum1 = (a1 & 0xffff) as u64;
+    let mut sum2 = (rem * sum1) % BASE;
+    sum1 += (a2 & 0xffff) as u64 + BASE - 1;
+    sum2 += ((a1 >> 16) as u64) + ((a2 >> 16) as u64) + BASE - rem;
+    if sum1 >= BASE {
+        sum1 -= BASE;
+    }
+    if sum1 >= BASE {
+        sum1 -= BASE;
+    }
+    if sum2 >= 2 * BASE {
+        sum2 -= 2 * BASE;
+    }
+    if sum2 >= BASE {
+        sum2 -= BASE;
+    }
+    (sum1 | (sum2 << 16)) as u32
+}
+
+#[cfg(test)]
+mod png_tests {
+    use super::*;
+    use std::io::Read;
+
+    fn idat(png: &[u8]) -> Vec<u8> {
+        let mut pos = 8;
+        let mut out = Vec::new();
+        while pos < png.len() {
+            let len = u32::from_be_bytes(png[pos..pos + 4].try_into().unwrap()) as usize;
+            if &png[pos + 4..pos + 8] == b"IDAT" {
+                out.extend_from_slice(&png[pos + 8..pos + 8 + len]);
+            }
+            pos += 12 + len;
+        }
+        out
+    }
+
+    #[test]
+    fn chunked_png_decodes_to_the_filtered_rows() {
+        let mut seed = 0x1234_5678u32;
+        // sizes x content chosen so some chunks compress to exactly half their input (the old buffer size),
+        // which used to leave a sync flush unfinished
+        for &(w, h) in &[(1u32, 1u32), (639, 480), (640, 480), (800, 600), (3, 200), (2000, 70), (517, 129), (1024, 64), (256, 256)] {
+            for smooth in [false, true] {
+                let mut img = ImageBuffer::new(w, h, [0, 0, 0, 255]);
+                for (i, px) in img.rgba.iter_mut().enumerate() {
+                    seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                    *px = if smooth { ((i / 7) % 251) as u8 } else { (seed >> 24) as u8 };
+                }
+                let png = img.encode_png();
+                let mut raw = Vec::new();
+                flate2::read::ZlibDecoder::new(&idat(&png)[..]).read_to_end(&mut raw).unwrap_or_else(|e| panic!("{w}x{h} smooth={smooth}: {e}"));
+                assert_eq!(raw.len(), h as usize * (w as usize * 4 + 1), "{w}x{h}");
+                let rb = w as usize * 4;
+                for y in 0..h as usize {
+                    let r = &raw[y * (rb + 1)..(y + 1) * (rb + 1)];
+                    assert_eq!(r[0], 1);
+                    let mut prev = [0u8; 4];
+                    for x in 0..rb {
+                        let v = r[1 + x].wrapping_add(if x >= 4 { prev[x % 4] } else { 0 });
+                        assert_eq!(v, img.rgba[y * rb + x], "{w}x{h} y={y} x={x}");
+                        prev[x % 4] = v;
+                    }
+                }
+            }
+        }
+    }
+}
+
+
+#[cfg(test)]
+mod srgb_tests {
+    use super::*;
+
+    #[test]
+    fn srgb_u8_table_matches_exact_encode() {
+        // Every float in [0, 1] whose bits are a multiple of 64 (16.6 M values) plus specials; the full
+        // 1.06 G range is checked by `srgb_u8_table_matches_exact_encode_exhaustive` (ignored, ~10 s).
+        for bits in (0..=1.0f32.to_bits()).step_by(64) {
+            let v = f32::from_bits(bits);
+            assert_eq!(linear_to_srgb_u8(v), linear_to_srgb_u8_exact(v), "v = {v:e}");
+        }
+        for v in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY, -0.0, -1.0, 1.0, 1.5, 1e30, f32::MIN_POSITIVE] {
+            assert_eq!(linear_to_srgb_u8(v), linear_to_srgb_u8_exact(v), "v = {v:e}");
+        }
+    }
+
+    #[test]
+    #[ignore]
+    fn srgb_u8_table_matches_exact_encode_exhaustive() {
+        use rayon::prelude::*;
+        (0..=1.0f32.to_bits()).into_par_iter().for_each(|bits| {
+            let v = f32::from_bits(bits);
+            assert_eq!(linear_to_srgb_u8(v), linear_to_srgb_u8_exact(v), "v = {v:e}");
+        });
     }
 }

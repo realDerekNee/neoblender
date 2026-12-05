@@ -28,27 +28,33 @@ fn hash3(ix: i32, iy: i32, iz: i32) -> u32 {
     h ^ (h >> 16)
 }
 
+/// The 16 Perlin gradient directions (12 cube edges + 4 repeats), as coefficients of (dx, dy, dz).
+const GRAD3: [[f32; 3]; 16] = [
+    [1.0, 1.0, 0.0],
+    [-1.0, 1.0, 0.0],
+    [1.0, -1.0, 0.0],
+    [-1.0, -1.0, 0.0],
+    [1.0, 0.0, 1.0],
+    [-1.0, 0.0, 1.0],
+    [1.0, 0.0, -1.0],
+    [-1.0, 0.0, -1.0],
+    [0.0, 1.0, 1.0],
+    [0.0, -1.0, 1.0],
+    [0.0, 1.0, -1.0],
+    [0.0, -1.0, -1.0],
+    [1.0, 1.0, 0.0],
+    [0.0, -1.0, 1.0],
+    [-1.0, 1.0, 0.0],
+    [0.0, -1.0, -1.0],
+];
+
 #[inline]
 fn grad3(ix: i32, iy: i32, iz: i32, dx: f32, dy: f32, dz: f32) -> f32 {
-    // 12-edge Perlin gradient lookup
-    match hash3(ix, iy, iz) & 15 {
-        0 => dx + dy,
-        1 => -dx + dy,
-        2 => dx - dy,
-        3 => -dx - dy,
-        4 => dx + dz,
-        5 => -dx + dz,
-        6 => dx - dz,
-        7 => -dx - dz,
-        8 => dy + dz,
-        9 => -dy + dz,
-        10 => dy - dz,
-        11 => -dy - dz,
-        12 => dy + dx,
-        13 => -dy + dz,
-        14 => dy - dx,
-        _ => -dy - dz,
-    }
+    // 12-edge Perlin gradient lookup. Branch-free (the hash is random, so a 16-way match mispredicts);
+    // x*(+-1) is exact and adding a 0 term leaves a non-zero sum unchanged, so this equals the
+    // `dx + dy`-style sums it replaced (up to the sign of an exact zero).
+    let g = &GRAD3[(hash3(ix, iy, iz) & 15) as usize];
+    g[0] * dx + g[1] * dy + g[2] * dz
 }
 
 #[inline]

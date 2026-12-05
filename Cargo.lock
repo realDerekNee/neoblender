@@ -167,6 +167,8 @@ dependencies = [
 name = "hb-render"
 version = "0.1.0"
 dependencies = [
+ "adler2",
+ "crc32fast",
  "flate2",
  "hb-ir",
  "objc2",
