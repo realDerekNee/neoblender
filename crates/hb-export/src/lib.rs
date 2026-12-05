@@ -307,6 +307,44 @@ mod tests {
     }
 
     #[test]
+    fn test_glb_static_pose_is_the_timeline_start_pose() {
+        // Rest at the origin, but the first keyframe puts the box at x = -1: a viewer that does not play the
+        // animation must show it at x = -1 (glTF is Y-up: z -> y, y -> -z). Unanimated objects keep their rest.
+        let mut scene = Scene::new();
+        scene.timeline = Timeline { fps: 30.0, start_frame: 0, end_frame: 60 };
+        scene.meshes.insert("cube".into(), make_unit_cube());
+        for id in ["slider", "still"] {
+            scene.objects.insert(
+                id.into(),
+                SceneObject {
+                    id: id.into(),
+                    mesh_id: "cube".into(),
+                    material_id: "studio_clay".into(),
+                    transform: Transform { translation: [0.0, 2.0, 0.0], ..Transform::IDENTITY },
+                    parent: None,
+                    rig_attach: None,
+                    visible: true,
+                    collection: "Scene".into(),
+                    tags: vec![],
+                },
+            );
+        }
+        scene.animations.push(AnimTrack {
+            target_id: "slider".into(),
+            channel: AnimChannel::Translation,
+            keyframes: vec![
+                Keyframe { frame: 0.0, value: [-1.0, 0.0, 0.5], easing: Easing::Linear },
+                Keyframe { frame: 40.0, value: [1.0, 0.0, 0.5], easing: Easing::Linear },
+            ],
+        });
+        let (gltf, _) = parse_glb_json_and_bin(&export_glb_bytes(&scene).expect("export glb"));
+        let node = |name: &str| gltf["nodes"].as_array().unwrap().iter().find(|n| n["name"] == name).unwrap().clone();
+        let tr = |name: &str| -> Vec<f64> { node(name)["translation"].as_array().unwrap().iter().map(|v| v.as_f64().unwrap()).collect() };
+        assert_vec3_close([tr("slider")[0], tr("slider")[1], tr("slider")[2]], [-1.0, 0.5, 0.0], 1e-9);
+        assert_vec3_close([tr("still")[0], tr("still")[1], tr("still")[2]], [0.0, 0.0, -2.0], 1e-9);
+    }
+
+    #[test]
     fn test_glb_unit_scaling_millimeters() {
         let mut scene = Scene::new();
         scene.units = Units::Millimeters;

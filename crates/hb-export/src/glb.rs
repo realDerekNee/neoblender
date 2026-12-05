@@ -63,6 +63,25 @@ fn scale_z_to_y(s: [f64; 3]) -> [f64; 3] {
     [s[0], s[2], s[1]]
 }
 
+/// An object's pose at the timeline start: its rest transform with its own translation / rotation / scale tracks
+/// sampled there (track values replace the rest values, as in `evaluate_frame`). Used as the static node TRS,
+/// so viewers that do not play the animation show the same frame-start pose as hb's previews, `.blend` export
+/// and Blender's glTF exporter, not the pre-animation rest transform.
+fn start_pose(scene: &Scene, obj_id: &str, rest: &Transform) -> Transform {
+    let f = scene.timeline.start_frame as f64;
+    let mut t = *rest;
+    for track in scene.animations.iter().filter(|tr| tr.target_id == obj_id) {
+        let Some(v) = track.sample(f) else { continue };
+        match track.channel {
+            AnimChannel::Translation => t.translation = v,
+            AnimChannel::RotationDeg => t.rotation_deg = v,
+            AnimChannel::Scale => t.scale = v,
+            _ => {}
+        }
+    }
+    t
+}
+
 /// Converts a HyperBlend Transform (Z-up, scene units) into glTF TRS (Y-up, meters).
 fn trs_to_gltf(t: &Transform, unit_scale: f64) -> ([f64; 3], [f64; 4], [f64; 3]) {
     let tg = z_to_y(t.translation);
@@ -1009,7 +1028,7 @@ pub fn export_glb_bytes(scene: &Scene) -> Result<Vec<u8>, String> {
 
         match &attach_mode {
             AttachMode::Standard => {
-                let (t, r, s) = trs_to_gltf(&obj.transform, unit_scale);
+                let (t, r, s) = trs_to_gltf(&start_pose(scene, obj_id, &obj.transform), unit_scale);
                 write_trs_to_node(&mut nodes_json[node_idx], t, r, s);
 
                 // Wire parent if valid and acyclic
