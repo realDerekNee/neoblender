@@ -29,6 +29,12 @@ on first GPU use). The typical agent call `--lint --out x.glb --render quad.png`
 (was 17-33 ms at the start of round 3; `bench/stage_ab.py`, `bench/results/round3/stage_ab_final_M6.json`). The `bpy` scripts are simplified (no procedural
 shader graphs), so the token ratios are a lower bound for full parity, not a measured end-to-end saving.
 
+**Agent eval** (`bench/eval/`: 24 modeling / scene / lighting / animation tasks, 3 samples each, scored by IoU
+against reference geometry plus probes and checks; models driven through the local Claude Code CLI). Pass@1 when
+the model writes hb vs when it writes `bpy`: Fable 5.2 100% vs 90.3%, Opus 5.5 100% vs 94.4%, Sonnet 5.5 100% vs
+91.7%, Haiku 5.5 98.6% vs 91.7%, with 2.2–4.4× fewer code tokens and 1.6–2.7× lower latency; the hb prompt is
+~2,850 tokens longer because it carries SKILL.md (`bench/eval/results/sub_v3/summary.md`, `bench/eval/README.md`).
+
 **Built-in path tracer** (640×480, total CLI time of a fresh `hb eval` process, medians; `bench/stage_ab.py`,
 `bench/quality_compare.py`). The Metal GPU tracer (default on Apple GPUs with ray tracing, `--device cpu|gpu|auto`,
 env `HB_DEVICE`) is a port of the CPU tracer with the same sampler, so both give the same image (74–75 dB apart in
