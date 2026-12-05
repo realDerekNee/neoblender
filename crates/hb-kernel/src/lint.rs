@@ -2,7 +2,7 @@ use crate::bvh::MeshBvh;
 use crate::kinematics::evaluate_frame;
 use hb_ir::{
     Aabb, CameraFramingReport, ContactPair, ContactRelation, EvaluatedFrame, LintReport, Mat4,
-    PartLint, Scene, TemporalIssue, Vec3,
+    PartLint, Scene, TemporalIssue, TriMesh, Vec3,
 };
 
 /// Run deterministic topology, assembly contact graph, camera framing, and temporal animation lint.
@@ -138,8 +138,9 @@ fn meshes_actually_intersect(scene: &Scene, frame: &EvaluatedFrame, ida: &str, i
     if pairs.is_empty() {
         return false;
     }
+    let tri = |m: &TriMesh, t: usize| m.indices[t].map(|i| Vec3::from_array(m.positions[i as usize]));
     // Check if any vertex of overlapping triangles lies strictly inside the other mesh (by > 2mm)
-    for (ta, tb) in pairs.into_iter().take(64) {
+    for &(ta, tb) in pairs.iter().take(64) {
         let [i0, i1, i2] = tma.indices[ta];
         let c = (Vec3::from_array(tma.positions[i0 as usize])
             + Vec3::from_array(tma.positions[i1 as usize])
@@ -157,7 +158,33 @@ fn meshes_actually_intersect(scene: &Scene, frame: &EvaluatedFrame, ida: &str, i
             return true;
         }
     }
-    false
+    // A thin part piercing a slab (a table leg through the top) has no triangle centroid inside the other
+    // mesh: look for an edge that passes through the interior of an overlapping triangle instead.
+    pairs.iter().take(4096).any(|&(ta, tb)| {
+        edge_pierces(tri(&tma, ta), tri(&tmb, tb), 0.002) || edge_pierces(tri(&tmb, tb), tri(&tma, ta), 0.002)
+    })
+}
+
+/// Does an edge of triangle `t` cross the plane of triangle `u` by more than `eps` on both sides, at a point
+/// inside `u` and more than `eps` from its edges? (Touching faces and edge contacts do not count.)
+fn edge_pierces(t: [Vec3; 3], u: [Vec3; 3], eps: f64) -> bool {
+    let n = (u[1] - u[0]).cross(u[2] - u[0]);
+    let len = n.length();
+    if len < 1e-12 {
+        return false;
+    }
+    let n = n / len;
+    [(t[0], t[1]), (t[1], t[2]), (t[2], t[0])].into_iter().any(|(p, q)| {
+        let (dp, dq) = (n.dot(p - u[0]), n.dot(q - u[0]));
+        if !((dp > eps && dq < -eps) || (dp < -eps && dq > eps)) {
+            return false;
+        }
+        let x = p + (q - p) * (dp / (dp - dq));
+        (0..3).all(|k| {
+            let (a, b) = (u[k], u[(k + 1) % 3]);
+            (b - a).cross(x - a).dot(n) > eps * (b - a).length()
+        })
+    })
 }
 
 pub fn analyze_camera_framing(scene: &Scene, frame: &EvaluatedFrame) -> CameraFramingReport {

@@ -59,6 +59,30 @@ mod tests {
     }
 
     #[test]
+    fn bare_mesh_statements_become_objects_or_explain() {
+        let mut s = SceneSession::new();
+        let (sum, _) = s.eval_script("cube(0.5) | ground()\ncube(0.2) | move(1,0,0)\nbox(1,1,1)", true).unwrap();
+        assert_eq!(sum.object_count, 3);
+        for id in ["cube", "cube_2", "box"] {
+            assert!(s.scene.objects.contains_key(id), "missing {id}");
+        }
+        let err = s.eval_script("plate = box(1,1,0.1)\nplate | cut(cyl(0.1, 1))", true).unwrap_err();
+        assert!(err.starts_with("L2:") && err.contains("plate = plate | ..."), "{err}");
+    }
+
+    #[test]
+    fn lint_flags_a_thin_part_piercing_a_slab() {
+        // No triangle centroid of either part lies inside the other one.
+        let mut s = SceneSession::new();
+        s.eval_script("top = box(1.2, 0.8, 0.05) | move(0, 0, 0.725)\nleg = box(0.06, 0.06, 0.7) | move(0.5, 0.3, 0.7)", true).unwrap();
+        let text = s.lint(false).to_compact_text();
+        assert!(text.contains("INTERSECT[leg <-> top]"), "{text}");
+        // Resting on / touching is not an intersection.
+        s.eval_script("top = box(1.2, 0.8, 0.05) | move(0, 0, 0.725)\nleg = box(0.06, 0.06, 0.7) | move(0.5, 0.3, 0.35)", true).unwrap();
+        assert!(!s.lint(false).to_compact_text().contains("INTERSECT"));
+    }
+
+    #[test]
     fn camera_targets_accept_objects_and_meshes() {
         let mut s = SceneSession::new();
         s.eval_script(

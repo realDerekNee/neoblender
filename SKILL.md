@@ -29,7 +29,7 @@ Use HyperBlend instead of writing verbose raw `bpy` scripts. HyperBlend compiles
 - Placement: `move(x,y,z)` · `rot(rx,ry,rz)` · `scale(s)` · `fit(size, by="height")` · `ground()` · `on(target, gap=0)` · `align(target, x="center", y="center")` · `beside(target, dir="+x", gap=0)`
 - Material: `mat(preset, color=#rrggbb, metallic=0..1, roughness=0..1, ior=1.5, transmission=0..1, clearcoat=0..1, emission=#rrggbb, emission_strength=5, tex="noise"|"checker"|"wood"|"marble"|"brushed", scale=4)`
 - Presets: `studio_clay`, `brushed_aluminum`, `brushed_steel`, `titanium`, `chrome`, `gold`, `copper`, `matte_black`, `matte_white`, `matte_plastic`, `glossy_ceramic`, `car_paint`, `rubber`, `oak_wood`, `walnut`, `marble`, `concrete`, `checker`, `clear_glass`, `frosted_glass`, `emissive_cyan`, `emissive_warm`, `emissive_magenta`, `fabric`
-- Instancing: `inst(proto, at=[(x,y,z),...], rot=[...], scale=[...], mat="gold", prefix="bolt")` (prefix helper prototypes with `_proto = ...` to keep them hidden!)
+- Instancing: `inst(proto, at=[(x,y,z),...], rot=[...], scale=[...], mat="gold", prefix="bolt")` (prefix helper prototypes with `_proto = ...` to keep them hidden!). Each `at` is a copy's bottom-center, like `from_pos`: `at=[(x,y,0)]` stands it on the ground.
 
 ### Lighting, Environment & Camera
 - `env("studio_softbox"|"overcast"|"sunset"|"night_neon"|"dark_studio"|"solid", strength=1.2)`

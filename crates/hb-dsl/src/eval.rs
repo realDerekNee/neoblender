@@ -356,7 +356,35 @@ impl SceneSession {
                 Ok(())
             }
             Stmt::Expr { expr, line } => {
-                self.eval_expr(expr).map_err(|e| format!("L{}: {}", line, e))?;
+                let val = self.eval_expr(expr).map_err(|e| format!("L{}: {}", line, e))?;
+                if let Value::Mesh(part) = val {
+                    // A bare mesh statement used to be evaluated and dropped (an empty scene for
+                    // `cube(0.5) | ground()`). Built from a primitive, it becomes an object named after it;
+                    // started from a variable (`plate | cut(h)`), the intent is ambiguous: say how to assign.
+                    let mut root = expr;
+                    while let Expr::Pipe { lhs, .. } = root {
+                        root = lhs;
+                    }
+                    match root {
+                        Expr::Call { name: prim, .. } => {
+                            let base = prim.trim_start_matches('_').to_string();
+                            let mut id = base.clone();
+                            let mut k = 2;
+                            while self.scene.objects.contains_key(&id) || self.vars.contains_key(&id) {
+                                id = format!("{base}_{k}");
+                                k += 1;
+                            }
+                            self.register_mesh_object(&id, &part);
+                            self.vars.insert(id.clone(), Value::ObjectRef(id));
+                        }
+                        Expr::Ident(var) => {
+                            return Err(format!(
+                                "L{line}: the result of this `{var} | ...` line is not stored; assign it: `{var} = {var} | ...` (or `new_name = {var} | ...`)"
+                            ));
+                        }
+                        _ => {}
+                    }
+                }
                 Ok(())
             }
             Stmt::RigBlock { id, origin, body, line } => {
