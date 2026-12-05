@@ -657,6 +657,33 @@ mod tests {
     }
 
     #[test]
+    fn csg_dense_sphere_cube_double_cut_closes_paired_seam() {
+        let sphere = make_sphere(0.6, 48, 32);
+        let box_mesh = make_box(0.9, 0.9, 0.9);
+        let cylinder = make_cylinder(0.32, 1.4, 48);
+        let cross = cylinder.transformed(&Mat4::from_trs(
+            Vec3::ZERO,
+            Quat::from_euler_xyz_deg([90.0, 0.0, 0.0]),
+            Vec3::ONE,
+        ));
+        let part = csg_boolean(
+            &csg_boolean(
+                &csg_boolean(&sphere, &box_mesh, CsgOp::Intersect),
+                &cylinder,
+                CsgOp::Difference,
+            ),
+            &cross,
+            CsgOp::Difference,
+        );
+        let stats = part.topology_stats();
+        assert!(
+            stats.watertight && stats.non_manifold_edges == 0 && stats.degenerate_tris == 0,
+            "{stats:?}"
+        );
+        assert!((0.2668..0.2670).contains(&stats.volume), "Volume change: {stats:?}");
+    }
+
+    #[test]
     fn csg_sphere_cube_intersect_and_double_cut_watertight() {
         let s = make_sphere(0.6, 32, 20);
         let b = make_box(0.9, 0.9, 0.9);

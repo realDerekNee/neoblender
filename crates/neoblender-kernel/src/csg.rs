@@ -552,9 +552,144 @@ fn prune_non_manifold_fins(mesh: &mut TriMesh) {
         }
         mesh.indices = kept;
         if !removed {
+            // Only open seams need the additional paired-vertex pass. Closed
+            // CSG results retain precisely their existing fast path.
+            if edge_cnt.contains(&1) {
+                repair_paired_boundary_vertices(mesh);
+            }
             break;
         }
     }
+}
+
+/// Two independently welded seam vertices can be up to twice the weld radius
+/// apart, even when all their unmatched incident edges describe the *same*
+/// junction. Join only an unambiguous two-vertex pair whose complete directed
+/// boundary-neighbour lists are opposites. This is not a global wider weld:
+/// nearby unrelated edges, real holes, and narrow geometric details are left
+/// alone. Accept the remap only if it closes the expected edges without a new
+/// non-manifold edge, inverted face or degenerate triangle.
+fn repair_paired_boundary_vertices(mesh: &mut TriMesh) {
+    let mut adjacent: std::collections::BTreeMap<u32, Vec<(u32, bool)>> = Default::default();
+    let mut boundary = 0usize;
+    let mut non_manifold = 0usize;
+    let edges = sorted_edges(&mesh.indices, |ti, slot| (ti * 3 + slot) as u32);
+    for_each_run(&edges, |run| {
+        if let [(_, tag)] = *run {
+            let tri = mesh.indices[(tag / 3) as usize];
+            let slot = (tag % 3) as usize;
+            let (a, b) = (tri[slot], tri[(slot + 1) % 3]);
+            adjacent.entry(a).or_default().push((b, true));
+            adjacent.entry(b).or_default().push((a, false));
+            boundary += 1;
+        } else if run.len() > 2 {
+            non_manifold += 1;
+        }
+    });
+    let mut groups: std::collections::BTreeMap<Vec<u32>, Vec<u32>> = Default::default();
+    for (&v, edges) in &mut adjacent {
+        edges.sort_unstable();
+        if edges.len() >= 2 {
+            groups
+                .entry(edges.iter().map(|&(n, _)| n).collect())
+                .or_default()
+                .push(v);
+        }
+    }
+    let mut remap: Vec<u32> = (0..mesh.positions.len() as u32).collect();
+    let mut expected_closed = 0;
+    for (neighbours, pair) in groups {
+        let [a, b] = pair.as_slice() else { continue };
+        let (a, b) = (*a, *b);
+        if (Vec3::from_array(mesh.positions[a as usize]) - Vec3::from_array(mesh.positions[b as usize])).length()
+            > 2.0 * T_JUNCTION_TOL
+        {
+            continue;
+        }
+        if !adjacent[&a]
+            .iter()
+            .zip(&adjacent[&b])
+            .all(|(x, y)| x.0 == y.0 && x.1 != y.1)
+        {
+            continue;
+        }
+        remap[b as usize] = a;
+        expected_closed += 2 * neighbours.len();
+    }
+    if expected_closed == 0 || expected_closed > boundary {
+        return;
+    }
+    let mut indices = mesh.indices.clone();
+    for tri in &mut indices {
+        let old = *tri;
+        *tri = old.map(|v| remap[v as usize]);
+        if old == *tri {
+            continue;
+        }
+        let normal = |t: [u32; 3]| {
+            let [a, b, c] = t.map(|v| Vec3::from_array(mesh.positions[v as usize]));
+            (b - a).cross(c - a)
+        };
+        let n = normal(*tri);
+        if n.length() < 1e-12 || n.dot(normal(old)) <= 0.0 {
+            return;
+        }
+    }
+    let (mut new_boundary, mut new_non_manifold) = (0, 0);
+    for_each_run(&sorted_edges(&indices, |_, _| 0), |run| {
+        new_boundary += usize::from(run.len() == 1);
+        new_non_manifold += usize::from(run.len() > 2);
+    });
+    if new_boundary != boundary - expected_closed || new_non_manifold > non_manifold {
+        return;
+    }
+    // Edge-manifold alone can still hide a pinched vertex. Require the link
+    // of each merged vertex to be one closed cycle (not disconnected fans).
+    let merged: std::collections::BTreeSet<u32> = remap
+        .iter()
+        .enumerate()
+        .filter_map(|(i, &v)| (i as u32 != v).then_some(v))
+        .collect();
+    for v in merged {
+        let mut link: std::collections::BTreeMap<u32, Vec<u32>> = Default::default();
+        for tri in &indices {
+            if let Some(i) = tri.iter().position(|&x| x == v) {
+                let a = tri[(i + 1) % 3];
+                let b = tri[(i + 2) % 3];
+                link.entry(a).or_default().push(b);
+                link.entry(b).or_default().push(a);
+            }
+        }
+        if link.len() < 3 || link.values().any(|ns| ns.len() != 2 || ns[0] == ns[1]) {
+            return;
+        }
+        let mut seen = std::collections::BTreeSet::new();
+        let mut stack = vec![*link.keys().next().unwrap()];
+        while let Some(u) = stack.pop() {
+            if seen.insert(u) {
+                stack.extend(&link[&u]);
+            }
+        }
+        if seen.len() != link.len() {
+            return;
+        }
+    }
+    // Compact vertices no longer referenced after the proven seam merge.
+    // CSG computes fresh normals/UVs after this step.
+    let mut compact = vec![u32::MAX; mesh.positions.len()];
+    let mut positions = Vec::with_capacity(mesh.positions.len());
+    for tri in &mut indices {
+        for v in tri {
+            let id = &mut compact[*v as usize];
+            if *id == u32::MAX {
+                *id = positions.len() as u32;
+                positions.push(mesh.positions[*v as usize]);
+            }
+            *v = *id;
+        }
+    }
+    mesh.positions = positions;
+    mesh.indices = indices;
 }
 
 /// Largest distance at which a boundary vertex can count as lying on a boundary edge (a T-junction). It
@@ -929,4 +1064,34 @@ pub fn csg_boolean(a: &TriMesh, b: &TriMesh, op: CsgOp) -> TriMesh {
     out.compute_normals(35.0);
     out.compute_box_uvs();
     out
+}
+
+#[cfg(test)]
+mod paired_seam_tests {
+    use super::*;
+
+    #[test]
+    fn paired_seam_repairs_only_opposing_neighbour_fans() {
+        // A tetrahedron whose origin is split into two representations in
+        // different incident fans; only two unmatched edge pairs prove the seam.
+        let base = vec![[0., 0., 0.], [1., 0., 0.], [0., 1., 0.], [0., 0., 1.], [1.4e-5, 0., 0.]];
+        let faces = vec![[4, 2, 1], [0, 1, 3], [0, 3, 2], [1, 2, 3]];
+        let mut seam = TriMesh::new(base.clone(), faces.clone());
+        assert_eq!(seam.topology_stats().boundary_edges, 4);
+        repair_paired_boundary_vertices(&mut seam);
+        assert!(seam.topology_stats().watertight);
+        assert_eq!(seam.positions.len(), 4);
+        let mut gap = base.clone();
+        gap[4] = [1e-4, 0., 0.];
+        let mut gap = TriMesh::new(gap, faces.clone());
+        repair_paired_boundary_vertices(&mut gap);
+        assert_eq!(gap.indices, faces);
+        assert_eq!(gap.positions.len(), 5);
+        // Equally close vertices without a complete opposed boundary-neighbor
+        // match must not get welded (two separate, open triangles).
+        let mut open = TriMesh::new(base, vec![[0, 1, 2], [4, 2, 3]]);
+        let old = open.indices.clone();
+        repair_paired_boundary_vertices(&mut open);
+        assert_eq!(open.indices, old);
+    }
 }

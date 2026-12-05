@@ -563,7 +563,10 @@ original ROI (RGB8 identical; mean difference <0.000001%). For alpha contact,
 CPU mean was 0.184777 vs Metal 0.188921 (-2.19%, 25.16 dB); reversed Metal
 mean matched within 0.000001%. These are empirical backend differences, not
 an excuse to fit an epsilon, treat either device as uniquely physically
-correct, or redefine the requested Metal reference. Keep the fixed Metal
+correct, or redefine the requested Metal reference. The real 0.1 mm gap
+controls are consistent on CPU and Metal (signed ROI mean difference
+-0.000125% for pure glass, +0.000331% for alpha), demonstrating that the
+large discrepancy is specific to exactly coincident surfaces. Keep the fixed Metal
 and NVIDIA targets explicitly labeled, and test real gap controls separately.
 
 R12 also tested staged history: collect four independent current-frame
