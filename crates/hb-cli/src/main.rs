@@ -6,7 +6,7 @@ mod portable_math;
 use hb_blender::{BlenderBridge, BlenderEngine};
 use hb_dsl::SceneSession;
 use hb_export::export_by_extension;
-use hb_kernel::{analyze_scene_lint, evaluate_frame};
+use hb_kernel::evaluate_frame;
 use hb_render::{
     prepare_scene_for_blender, render_blueprint_svg, render_filmstrip, render_pathtrace_with_stats, render_studio,
     render_video_mp4, PathTraceOptions, StudioOptions, StudioView, VideoMode, ViewTransform,
@@ -163,7 +163,7 @@ fn cmd_eval(args: &[String]) -> Result<(), String> {
     let eval_frame_num = frame.unwrap_or(session.scene.timeline.start_frame as f64);
 
     if do_lint {
-        let lint = analyze_scene_lint(&session.scene, true);
+        let lint = session.lint(true);
         let ltxt = lint.to_compact_text();
         if !ltxt.is_empty() {
             println!("LINT:\n{}", ltxt);

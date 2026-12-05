@@ -13,7 +13,7 @@ use wasm_bindgen::prelude::*;
 pub mod core {
     use hb_dsl::SceneSession;
     use hb_ir::{EvaluatedFrame, Scene, SceneSummary};
-    use hb_kernel::{analyze_scene_lint, evaluate_frame};
+    use hb_kernel::evaluate_frame;
     use hb_render::{render_blueprint_svg, render_filmstrip, render_studio, StudioOptions, StudioView};
     use serde_json::json;
 
@@ -106,7 +106,7 @@ pub mod core {
 
         /// `{"clean", "text", "cli_text", "report"}`; `cli_text` is the CLI's `--lint` line(s).
         pub fn lint_json(&self) -> String {
-            let lint = analyze_scene_lint(&self.session.scene, true);
+            let lint = self.session.lint(true);
             let text = lint.to_compact_text();
             let cli_text = if text.is_empty() { "LINT: CLEAN".to_string() } else { format!("LINT:\n{}", text) };
             json!({ "clean": text.is_empty(), "text": text, "cli_text": cli_text, "report": lint }).to_string()

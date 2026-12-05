@@ -34,6 +34,38 @@ mod tests {
     }
 
     #[test]
+    fn lint_warns_about_visible_boolean_tools_only() {
+        let helpers = |src: &str| -> Vec<String> {
+            let mut s = SceneSession::new();
+            s.eval_script(src, true).unwrap();
+            s.lint(false).warnings.into_iter().filter(|w| w.starts_with("HELPER[")).collect()
+        };
+        let named = helpers("p = box(1,1,0.1) | ground()\nh = cyl(0.1, 0.3)\np = p | cut(h)\nt = box(0.1,0.1,0.1)\np = p | merge(t)");
+        assert_eq!(named.len(), 2, "{named:?}");
+        assert!(named[0].starts_with("HELPER[h]: cut()") && named[1].starts_with("HELPER[t]: merge()"), "{named:?}");
+        assert!(helpers("p = box(1,1,0.1) | cut(cyl(0.1, 0.3), at=[(0.2,0,0)])").is_empty());
+        assert!(helpers("p = box(1,1,0.1)\n_h = cyl(0.1, 0.3)\np = p | cut(_h)").is_empty());
+        assert!(helpers("p = box(1,1,0.1)\nh = cyl(0.1, 0.3)\np = p | cut(h)\nhide(h)").is_empty());
+        assert!(helpers("p = box(1,1,0.1)\nh = cyl(0.1, 0.3)\np = p | cut(h)\ndelete(h)").is_empty());
+    }
+
+    #[test]
+    fn camera_targets_accept_objects_and_meshes() {
+        let mut s = SceneSession::new();
+        s.eval_script(
+            "c = cube(0.5) | ground()\n_p = sphere(0.01) | move(0,0,1)\ncam(\"a\", pos=(4,0,1), target=c)\n\
+             orbit_cam(\"a\", target=_p, 0..24)\nlight_area(\"k\", pos=(2,2,3), target=c)",
+            true,
+        )
+        .unwrap();
+        let near = |a: [f64; 3], b: [f64; 3]| a.iter().zip(b).all(|(x, y)| (x - y).abs() < 1e-3);
+        assert!(near(s.scene.cameras.iter().find(|c| c.id == "a").unwrap().target, [0.0, 0.0, 0.25]));
+        let t = s.scene.animations.iter().find(|t| t.channel == hb_ir::AnimChannel::CameraTarget).unwrap();
+        assert!(near(t.keyframes[0].value, [0.0, 0.0, 1.0]));
+        assert!(matches!(s.scene.lights[0].kind, hb_ir::LightKind::Area { target, .. } if near(target, [0.0, 0.0, 0.25])));
+    }
+
+    #[test]
     fn transactional_snapshot_rollback_and_delta_observe() {
         let mut s = SceneSession::new();
         let (sum1, _) = s.eval_script(r#"a = box(1,1,1) | ground() | mat("gold")"#, true).unwrap();

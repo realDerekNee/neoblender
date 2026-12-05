@@ -2,7 +2,7 @@ use base64::Engine;
 use hb_blender::{BlenderBridge, BlenderEngine};
 use hb_dsl::SceneSession;
 use hb_export::export_by_extension;
-use hb_kernel::{analyze_scene_lint, evaluate_frame};
+use hb_kernel::evaluate_frame;
 use hb_render::{
     prepare_scene_for_blender, render_blueprint_svg, render_filmstrip, render_pathtrace, render_studio, render_video_mp4,
     PathTraceOptions, StudioOptions, StudioView, VideoMode,
@@ -237,7 +237,7 @@ fn dispatch_tool(
             };
 
             if do_lint {
-                let lint = analyze_scene_lint(&session.scene, true);
+                let lint = session.lint(true);
                 let ltxt = lint.to_compact_text();
                 if !ltxt.is_empty() {
                     text.push_str("\nLINT:\n");
@@ -300,7 +300,7 @@ fn dispatch_tool(
             let text = match mode {
                 "full" => hb_ir::SceneSummary::from_scene(&session.scene).to_compact_text(),
                 "lint" => {
-                    let lint = analyze_scene_lint(&session.scene, true);
+                    let lint = session.lint(true);
                     let t = lint.to_compact_text();
                     if t.is_empty() { "LINT: CLEAN (0 issues)".into() } else { t }
                 }

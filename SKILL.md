@@ -24,6 +24,7 @@ Use HyperBlend instead of writing verbose raw `bpy` scripts. HyperBlend compiles
 ### Pipe Operators (`|`)
 - Modeling: `bevel(amt, sel="all", segs=2)` · `shell(thick, open="top")` · `subsurf(levels=2)` · `decimate(ratio=0.5)`
 - Booleans: `cut(tool, at=[...])` · `union(tool, at=[...])` · `intersect(tool)` · `merge(other)` (keep cutter `segs` ≤ 96)
+  - Every `name = <mesh>` is a visible scene object, cutters and merged parts too. Pass helpers inline (`plate | cut(cyl(0.05, 0.3), at=[(0.4,0.2,0)])`) or name them `_hole` (hidden); `hide(obj)` hides one later.
 - Arrays: `mirror(axis="x", merge=true)` · `array_linear(count, offset=(x,y,z))` · `array_radial(count, axis="z", angle=360)`
 - Placement: `move(x,y,z)` · `rot(rx,ry,rz)` · `scale(s)` · `fit(size, by="height")` · `ground()` · `on(target, gap=0)` · `align(target, x="center", y="center")` · `beside(target, dir="+x", gap=0)`
 - Material: `mat(preset, color=#rrggbb, metallic=0..1, roughness=0..1, ior=1.5, transmission=0..1, clearcoat=0..1, emission=#rrggbb, emission_strength=5, tex="noise"|"checker"|"wood"|"marble"|"brushed", scale=4)`
@@ -34,7 +35,7 @@ Use HyperBlend instead of writing verbose raw `bpy` scripts. HyperBlend compiles
 - `env("studio_softbox"|"overcast"|"sunset"|"night_neon"|"dark_studio"|"solid", strength=1.2)`
 - `light_area("key", pos=(3,-3,4), target=(0,0,0.5), size=(2,2), energy=200, color=#fff7ec)`
 - `light_sun("sun", dir=(-0.6,-0.5,-1), energy=3.5)` · `light_point(...)` · `light_spot(...)`
-- `cam("hero", frame="all", angle=(38, 25), fill=0.72, lens=50, dof_fstop=2.8)` · exact placement: `cam("hero", pos=(4,-4,2), target=(0,0,0.5), lens=35)`
+- `cam("hero", frame="all", angle=(38, 25), fill=0.72, lens=50, dof_fstop=2.8)` · exact placement: `cam("hero", pos=(4,-4,2), target=(0,0,0.5), lens=35)` (`target=` also takes an object: its box center)
 
 ### Animation & Articulated Rigs (FK + IK)
 - `timeline(fps=30, frames=90)`

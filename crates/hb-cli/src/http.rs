@@ -1,6 +1,6 @@
 use crate::mcp::{render_preview_png, sample_timeline_frames};
 use hb_dsl::SceneSession;
-use hb_kernel::{analyze_scene_lint, evaluate_frame};
+use hb_kernel::evaluate_frame;
 use hb_render::{render_pathtrace, PathTraceOptions};
 use serde_json::{json, Value};
 use std::io::{BufRead, BufReader, Read, Write};
@@ -62,7 +62,7 @@ pub fn run_http_server(port: u16) -> Result<(), String> {
                 let mut guard = session.lock().unwrap();
                 match guard.eval_script(code, reset) {
                     Ok((sum, diff)) => {
-                        let lint = analyze_scene_lint(&guard.scene, true);
+                        let lint = guard.lint(true);
                         let resp = json!({"ok": true, "summary": sum, "diff": diff, "lint_clean": lint.is_clean(), "lint_text": lint.to_compact_text()});
                         ("200 OK", "application/json", resp.to_string().into_bytes())
                     }

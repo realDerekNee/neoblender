@@ -179,6 +179,9 @@ pub struct SceneSession {
     mat_counter: u32,
     inst_counter: u32,
     light_counter: u32,
+    /// Scene objects passed by name as the tool of `cut` / `union` / `intersect` / `merge` (op per object, first
+    /// use). Lint warns when one of them is still visible: a named cutter stays in the scene and fills its hole.
+    bool_tools: BTreeMap<String, &'static str>,
 }
 
 impl Default for SceneSession {
@@ -199,6 +202,7 @@ impl SceneSession {
             mat_counter: 0,
             inst_counter: 0,
             light_counter: 0,
+            bool_tools: BTreeMap::new(),
         }
     }
 
@@ -209,6 +213,26 @@ impl SceneSession {
         self.mat_counter = 0;
         self.inst_counter = 0;
         self.light_counter = 0;
+        self.bool_tools.clear();
+    }
+
+    /// Scene lint (`hb_kernel::analyze_scene_lint`) plus session-level warnings: visible objects that were used
+    /// as boolean / merge tools.
+    pub fn lint(&self, check_temporal: bool) -> LintReport {
+        let mut report = analyze_scene_lint(&self.scene, check_temporal);
+        for (id, op) in &self.bool_tools {
+            if self.scene.objects.get(id).is_some_and(|o| o.visible) {
+                let effect = match *op {
+                    "cut" => "fills the hole it cut",
+                    "intersect" => "covers the result",
+                    _ => "doubles the joined geometry",
+                };
+                report.warnings.push(format!(
+                    "HELPER[{id}]: {op}() tool is still a visible object ({effect}); rename to _{id} (hidden helper) or hide({id})"
+                ));
+            }
+        }
+        report
     }
 
     pub fn snapshot(&mut self, name: &str) {
@@ -410,6 +434,14 @@ impl SceneSession {
                 })
             }
             other => Err(format!("{}: expected mesh or object reference, got {}", ctx, other.kind_name())),
+        }
+    }
+
+    /// A look-at point: `(x,y,z)`, or an object / mesh value (its bounding-box center).
+    fn target_point(&self, val: &Value, ctx: &str) -> Result<[f64; 3], String> {
+        match val {
+            Value::Mesh(_) | Value::ObjectRef(_) | Value::String(_) => Ok(self.resolve_aabb(val, ctx)?.center().to_array()),
+            _ => val.as_vec3("target"),
         }
     }
 
@@ -747,7 +779,7 @@ impl SceneSession {
                 self.light_counter += 1;
                 let id = a.str_or(0, "id", &format!("area_{}", self.light_counter))?;
                 let position = a.kw.get("pos").map(|v| v.as_vec3("pos")).transpose()?.unwrap_or([3.0, -3.0, 4.0]);
-                let target = a.kw.get("target").map(|v| v.as_vec3("target")).transpose()?.unwrap_or([0.0, 0.0, 0.5]);
+                let target = a.kw.get("target").map(|v| self.target_point(v, "light_area.target")).transpose()?.unwrap_or([0.0, 0.0, 0.5]);
                 let size = a.kw.get("size").map(|v| v.as_vec2("size")).transpose()?.unwrap_or([2.0, 2.0]);
                 let energy = a.f64_or(99, "energy", 180.0)? as f32;
                 let color = a.kw.get("color").map(|v| v.as_color("color")).transpose()?.unwrap_or([1.0, 0.97, 0.92]);
@@ -778,7 +810,7 @@ impl SceneSession {
                 self.light_counter += 1;
                 let id = a.str_or(0, "id", &format!("spot_{}", self.light_counter))?;
                 let position = a.kw.get("pos").map(|v| v.as_vec3("pos")).transpose()?.unwrap_or([3.0, -3.0, 4.0]);
-                let target = a.kw.get("target").map(|v| v.as_vec3("target")).transpose()?.unwrap_or([0.0, 0.0, 0.5]);
+                let target = a.kw.get("target").map(|v| self.target_point(v, "light_spot.target")).transpose()?.unwrap_or([0.0, 0.0, 0.5]);
                 let spot_deg = a.f64_or(99, "spot", 45.0)?;
                 let blend = a.f64_or(99, "blend", 0.2)?;
                 let energy = a.f64_or(99, "energy", 240.0)? as f32;
@@ -797,7 +829,7 @@ impl SceneSession {
                 let id = a.str_or(0, "id", "main")?;
                 let position = a.kw.get("pos").map(|v| v.as_vec3("pos")).transpose()?.unwrap_or([4.0, -4.0, 3.0]);
                 let target = if let Some(tv) = a.kw.get("target") {
-                    tv.as_vec3("target")?
+                    self.target_point(tv, "cam.target")?
                 } else if let Some(lv) = a.kw.get("look_at") {
                     self.resolve_aabb(lv, "cam.look_at")?.center().to_array()
                 } else {
@@ -898,10 +930,7 @@ impl SceneSession {
                 let cam_id = a.str_or(0, "cam", "main")?;
                 let (f0, f1) = a.get(1, "frames").or_else(|| a.get(2, "frames")).ok_or("orbit_cam requires start..end")?.as_range("orbit_cam")?;
                 let target = if let Some(tv) = a.kw.get("target") {
-                    match tv {
-                        Value::ObjectRef(_) | Value::String(_) => self.resolve_aabb(tv, "orbit_cam.target")?.center().to_array(),
-                        _ => tv.as_vec3("target")?,
-                    }
+                    self.target_point(tv, "orbit_cam.target")?
                 } else {
                     [0.0, 0.0, 0.5]
                 };
@@ -947,7 +976,7 @@ impl SceneSession {
                 let (f0, f1) = a.get(1, "frames").ok_or("dolly_cam requires start..end")?.as_range("dolly_cam")?;
                 let from = a.kw.get("from").ok_or("dolly_cam requires from=(x,y,z)")?.as_vec3("from")?;
                 let to = a.kw.get("to").ok_or("dolly_cam requires to=(x,y,z)")?.as_vec3("to")?;
-                let target = a.kw.get("target").map(|v| v.as_vec3("target")).transpose()?.unwrap_or([0.0, 0.0, 0.5]);
+                let target = a.kw.get("target").map(|v| self.target_point(v, "dolly_cam.target")).transpose()?.unwrap_or([0.0, 0.0, 0.5]);
                 let ease = Easing::from_name(&a.str_or(99, "ease", "cubic_in_out")?);
                 self.extend_timeline(f1 as u32);
                 self.push_track(&cam_id, AnimChannel::CameraPos, f0, from, f1, to, ease);
@@ -1093,6 +1122,18 @@ impl SceneSession {
     fn eval_pipe(&mut self, lhs: Value, op: &str, raw_args: &[Arg]) -> Result<Value, String> {
         let mut part = self.resolve_mesh_part(lhs, op)?;
         let a = self.eval_args(raw_args)?;
+        if let Some(Value::ObjectRef(id)) = a.get(0, "tool") {
+            let op_name = match op {
+                "cut" | "sub" | "diff" => Some("cut"),
+                "union" | "add" => Some("union"),
+                "intersect" => Some("intersect"),
+                "merge" => Some("merge"),
+                _ => None,
+            };
+            if let Some(op_name) = op_name {
+                self.bool_tools.entry(id.clone()).or_insert(op_name);
+            }
+        }
 
         match op {
             "bevel" => {
