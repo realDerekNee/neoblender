@@ -21,7 +21,7 @@ use crate::denoiser::{denoise_atrous, DenoiseBuffers};
 use crate::envmap::{build_alias_table, AliasEntry, EnvMap};
 use crate::image::ImageBuffer;
 use crate::microfacet::{
-    energy_multiplier, f0_from_ior, fresnel_dielectric, fresnel_dielectric_fss, ggx_d, ggx_lambda,
+    energy_multiplier, f0_from_ior, fresnel_dielectric, fresnel_dielectric_fss, ggx_alpha, ggx_d_at, ggx_lambda,
     glass_energy_multiplier, sample_vndf, tables,
 };
 use crate::sampler::Sampler;
@@ -1270,8 +1270,9 @@ fn eval_lobe(l: &Lobe, wi: [f32; 3], wo: [f32; 3], geo_trans: bool) -> ([f32; 3]
                     [fr; 3]
                 }
             };
-            let a2 = (l.alpha * l.alpha).max(1e-12);
-            let d = ggx_d(dot(n, h), a2);
+            let alpha = ggx_alpha(l.alpha);
+            let a2 = alpha * alpha;
+            let d = ggx_d_at(n, h, a2);
             let li = ggx_lambda(cni, a2);
             let lo = ggx_lambda(cno, a2);
             let common = d / cni * 0.25;
@@ -1312,8 +1313,9 @@ fn eval_lobe(l: &Lobe, wi: [f32; 3], wo: [f32; 3], geo_trans: bool) -> ([f32; 3]
             let refl = [fr; 3];
             let tr = scale(l.tint_t, 1.0 - fr);
             let pr = avg(refl) / (avg(refl) + avg(tr)).max(1e-12);
-            let a2 = (l.alpha * l.alpha).max(1e-12);
-            let d = ggx_d(dot(n, h), a2);
+            let alpha = ggx_alpha(l.alpha);
+            let a2 = alpha * alpha;
+            let d = ggx_d_at(n, h, a2);
             let li = ggx_lambda(cni, a2);
             let lo = ggx_lambda(cno, a2);
             let common = d / cni
@@ -1375,7 +1377,7 @@ fn sample_closure(c: &Closure, wi: [f32; 3], u: [f32; 4]) -> Option<([f32; 3], [
             if wil[2] <= 0.0 {
                 return None;
             }
-            let hl = sample_vndf(wil, l.alpha.max(1e-4), u[1], u[2]);
+            let hl = sample_vndf(wil, ggx_alpha(l.alpha), u[1], u[2]);
             let h = to_world(hl, t, b, l.n);
             let chi = dot(wi, h);
             if chi <= 0.0 {

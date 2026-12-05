@@ -12,10 +12,36 @@ use rayon::prelude::*;
 use std::f32::consts::PI;
 use std::sync::OnceLock;
 
+/// The finite-width approximation to a delta GGX lobe must use the same
+/// minimum alpha for sampling, BSDF evaluation and the sampling PDF.
+pub const MIN_GGX_ALPHA: f32 = 1e-4;
+
+#[inline]
+pub fn ggx_alpha(alpha: f32) -> f32 {
+    alpha.max(MIN_GGX_ALPHA)
+}
+
 #[inline]
 pub fn ggx_d(cos_nh: f32, a2: f32) -> f32 {
-    let c2 = cos_nh * cos_nh;
-    let d = c2 * (a2 - 1.0) + 1.0;
+    let c2 = (cos_nh * cos_nh).min(1.0);
+    // The algebraically equivalent c²*(a²-1)+1 loses a² altogether
+    // when alpha is tiny; at normal incidence D then blows up.
+    let d = (1.0 - c2) + c2 * a2;
+    a2 / (PI * d * d).max(1e-30)
+}
+
+/// Near a delta lobe, dot(N,H) rounds to 1 before the small angle
+/// is actually zero. Recover sin²(theta) from the cross product.
+#[inline]
+pub fn ggx_d_at(n: [f32; 3], h: [f32; 3], a2: f32) -> f32 {
+    let c = n[0] * h[0] + n[1] * h[1] + n[2] * h[2];
+    if a2 >= 1e-4 {
+        return ggx_d(c, a2);
+    }
+    let x = n[1] * h[2] - n[2] * h[1];
+    let y = n[2] * h[0] - n[0] * h[2];
+    let z = n[0] * h[1] - n[1] * h[0];
+    let d = x * x + y * y + z * z + (c * c).min(1.0) * a2;
     a2 / (PI * d * d).max(1e-30)
 }
 
@@ -103,7 +129,7 @@ fn radical_inverse2(mut i: u32) -> f32 {
 fn build_tables() -> Tables {
     let idx_to_alpha = |ri: usize| {
         let r = ri as f32 / (RES - 1) as f32;
-        (r * r).max(1e-4)
+        ggx_alpha(r * r)
     };
     let idx_to_mu = |yi: usize| {
         let y = yi as f32 / (RES - 1) as f32;
@@ -441,6 +467,40 @@ pub fn glass_energy_multiplier(alpha: f32, mu: f32, eta: f32, tint_t: [f32; 3]) 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ggx_smooth_peak_and_sub_float_angle_remain_finite() {
+        for raw_alpha in [0.0, 1e-6, 1e-4, 4e-4, 0.01, 0.5] {
+            let alpha = ggx_alpha(raw_alpha);
+            let a2 = alpha * alpha;
+            let exact = 1.0 / (PI * a2);
+            let peak = ggx_d(1.0, a2);
+            assert!((peak / exact - 1.0).abs() < 1e-6, "{alpha}: {peak} vs {exact}");
+            let n = [0.0, 0.0, 1.0];
+            assert!((ggx_d_at(n, n, a2) / exact - 1.0).abs() < 1e-6);
+        }
+        // sin(theta) = alpha; dot(N,H)=1 at f32 precision for alpha=1e-4.
+        let a = MIN_GGX_ALPHA;
+        let a2 = a * a;
+        let h = [a, 0.0, (1.0 - a2).sqrt()];
+        let d = ggx_d_at([0.0, 0.0, 1.0], h, a2);
+        let exact = 1.0 / (PI * a2 * (2.0 - a2).powi(2));
+        assert!((d / exact - 1.0).abs() < 1e-5, "{d} vs {exact}");
+    }
+
+    #[test]
+    fn dielectric_fresnel_obeys_reciprocity_and_total_internal_reflection() {
+        let eta = 1.52;
+        let (f, ct) = fresnel_dielectric(0.8, eta);
+        let (fr, recovered_ci) = fresnel_dielectric(ct, 1.0 / eta);
+        assert!((recovered_ci - 0.8).abs() < 1e-6);
+        assert!((f - fr).abs() < 1e-6);
+        let inv = 1.0 / eta;
+        let critical_cos = (1.0 - inv * inv).sqrt();
+        assert_eq!(fresnel_dielectric(critical_cos - 1e-3, inv), (1.0, 0.0));
+        let (f, ct) = fresnel_dielectric(critical_cos + 1e-3, inv);
+        assert!(f < 1.0 && ct > 0.0);
+    }
 
     #[test]
     fn tables_behave() {

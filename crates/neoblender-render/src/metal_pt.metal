@@ -479,9 +479,21 @@ inline void graph_from_fac(device const MatG &m, float f, thread float3 &albedo,
 // microfacet (microfacet.rs)
 // ------------------------------------------------------------------------------------------------
 
-inline float ggx_d(float cos_nh, float a2) {
-    float c2 = cos_nh * cos_nh;
-    float d = c2 * (a2 - 1.0f) + 1.0f;
+constant float MIN_GGX_ALPHA = 1e-4f;
+inline float ggx_alpha(float alpha) { return max(alpha, MIN_GGX_ALPHA); }
+inline float ggx_d_at(float3 n, float3 h, float a2) {
+    float c = dot(n, h);
+    float c2 = min(c * c, 1.0f);
+    // Near the delta limit cos(theta) rounds to 1. Cross-product
+    // sin² retains the angle and avoids c²*(a²-1)+1 cancellation.
+    float s2;
+    if (a2 < 1e-4f) {
+        float3 s = cross(n, h);
+        s2 = dot(s, s);
+    } else {
+        s2 = 1.0f - c2;
+    }
+    float d = s2 + c2 * a2;
     return a2 / max(PI_F * d * d, 1e-30f);
 }
 inline float ggx_lambda(float c, float a2) {
@@ -732,8 +744,9 @@ inline float4 eval_lobe(thread const Lobe &l, float3 wi, float3 wo, bool geo_tra
         } else {
             f = float3(fresnel_dielectric(chi, l.eta).x);
         }
-        float a2 = max(l.alpha * l.alpha, 1e-12f);
-        float d = ggx_d(dot(n, h), a2);
+        float alpha = ggx_alpha(l.alpha);
+        float a2 = alpha * alpha;
+        float d = ggx_d_at(n, h, a2);
         float li = ggx_lambda(cni, a2), lo = ggx_lambda(cno, a2);
         float common = d / cni * 0.25f;
         float pdf = common / (1.0f + li);
@@ -757,8 +770,9 @@ inline float4 eval_lobe(thread const Lobe &l, float3 wi, float3 wo, bool geo_tra
     float3 refl = float3(fr);
     float3 tr = l.tint * (1.0f - fr);
     float pr = avg3(refl) / max(avg3(refl) + avg3(tr), 1e-12f);
-    float a2 = max(l.alpha * l.alpha, 1e-12f);
-    float d = ggx_d(dot(n, h), a2);
+    float alpha = ggx_alpha(l.alpha);
+    float a2 = alpha * alpha;
+    float d = ggx_d_at(n, h, a2);
     float li = ggx_lambda(cni, a2), lo = ggx_lambda(cno, a2);
     float common = d / cni * (is_trans ? (eta / hl) * (eta / hl) * fabs(chi * cho) : 0.25f);
     float lobe_pdf = is_trans ? 1.0f - pr : pr;
@@ -797,7 +811,7 @@ inline bool sample_closure(thread const Closure &c, float3 wi, float4 u, thread 
     } else {
         float3 wil = to_local(wi, t, b, l.n);
         if (wil.z <= 0.0f) return false;
-        float3 hl = sample_vndf(wil, max(l.alpha, 1e-4f), u.y, u.z);
+        float3 hl = sample_vndf(wil, ggx_alpha(l.alpha), u.y, u.z);
         float3 h = to_world(hl, t, b, l.n);
         float chi = dot(wi, h);
         if (chi <= 0.0f) return false;
