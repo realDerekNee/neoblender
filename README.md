@@ -10,19 +10,23 @@ HyperBlend fuses the speed and token efficiency of a **1.8 MB pure-Rust modeling
 
 Reproduce with `.venv-bpy/bin/python bench/fair_bench.py` (timings, 7 reps, medians),
 `bench/quality_compare.py` (render quality vs Cycles) and `bench/run_bench.py` (feature timings).
-Raw results: `bench/results/round0/` (v0.1.0) and `bench/results/round1/`.
+Raw results: `bench/results/round0/` (v0.1.0) through `bench/results/round3/`.
 
-**Modeling + export** (`hb eval x.hb --out x.glb --lint`, fresh process) vs the equivalent `bpy` script:
+**Modeling + export** (`hb eval x.hb --out x.glb --lint`, fresh process) vs the equivalent `bpy` script
+(round 3, `bench/results/round3/fair_bench_M6.json`):
 
 | Showcase | Tokens, o200k (`hb` w/o comments vs `bpy`) | `hb` build + `.glb` | `bpy` cold process | `bpy` warm (already imported) | vs warm `bpy` |
 | :--- | :---: | :---: | :---: | :---: | :---: |
-| 01 Precision Flange | 480 vs 1,088 (2.27×) | 19.1 ms | 512 ms | 130 ms | 6.8× |
-| 02 Studio Product Turntable | 750 vs 1,196 (1.59×) | 3.7 ms | 409 ms | 27.7 ms | 7.6× |
-| 03 Robot Arm IK | 776 vs 1,896 (2.44×) | 3.4 ms | 414 ms | 30.7 ms | 9.0× |
-| 04 Architectural Pavilion | 557 vs 1,182 (2.12×) | 2.7 ms | 408 ms | 25.5 ms | 9.3× |
+| 01 Precision Flange | 480 vs 1,088 (2.27×) | 8.1 ms | 526 ms | 136 ms | 16.9× |
+| 02 Studio Product Turntable | 750 vs 1,196 (1.59×) | 3.8 ms | 425 ms | 29.8 ms | 7.8× |
+| 03 Robot Arm IK | 776 vs 1,896 (2.44×) | 3.5 ms | 420 ms | 33.7 ms | 9.6× |
+| 04 Architectural Pavilion | 557 vs 1,182 (2.12×) | 2.8 ms | 415 ms | 28.3 ms | 10.0× |
 
 `import bpy` alone costs ~360 ms, so the cold-process column is mostly Blender start-up; the warm column
-is what a persistent Blender worker pays per request. The `bpy` scripts are simplified (no procedural
+is what a persistent Blender worker pays per request. Round 3 made 01's CSG ~3.5x faster (identical meshes) and
+removed ~0.7 ms of process start-up that round 2's Metal backend had added to every call (Metal is now loaded
+on first GPU use). The typical agent call `--lint --out x.glb --render quad.png` takes 12-17 ms
+(was 17-33 ms at the start of round 3; `bench/stage_ab.py`). The `bpy` scripts are simplified (no procedural
 shader graphs), so the token ratios are a lower bound for full parity, not a measured end-to-end saving.
 
 **Built-in path tracer** (640×480, OIDN denoise, total CLI time of a fresh `hb eval` process, 7-run medians;

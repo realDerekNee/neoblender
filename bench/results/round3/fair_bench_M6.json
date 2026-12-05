@@ -1,0 +1,60 @@
+{
+  "machine": "Apple M6",
+  "reps": 7,
+  "tasks": {
+    "01_precision_flange": {
+      "tokens_o200k": {
+        "hb_file": 506,
+        "hb_no_comments": 480,
+        "bpy": 1088
+      },
+      "hb_eval_glb_ms": 8.07,
+      "bpy_cold_ms": 526.29,
+      "bpy_warm_ms": 136.38,
+      "token_ratio_bpy_over_hb_no_comments": 2.27,
+      "speedup_vs_bpy_cold": 65.2,
+      "speedup_vs_bpy_warm": 16.9
+    },
+    "02_studio_product_turntable": {
+      "tokens_o200k": {
+        "hb_file": 774,
+        "hb_no_comments": 750,
+        "bpy": 1196
+      },
+      "hb_eval_glb_ms": 3.83,
+      "bpy_cold_ms": 425.26,
+      "bpy_warm_ms": 29.75,
+      "token_ratio_bpy_over_hb_no_comments": 1.59,
+      "speedup_vs_bpy_cold": 111.0,
+      "speedup_vs_bpy_warm": 7.8
+    },
+    "03_robot_arm_ik": {
+      "tokens_o200k": {
+        "hb_file": 804,
+        "hb_no_comments": 776,
+        "bpy": 1896
+      },
+      "hb_eval_glb_ms": 3.51,
+      "bpy_cold_ms": 419.74,
+      "bpy_warm_ms": 33.73,
+      "token_ratio_bpy_over_hb_no_comments": 2.44,
+      "speedup_vs_bpy_cold": 119.6,
+      "speedup_vs_bpy_warm": 9.6
+    },
+    "04_architectural_pavilion": {
+      "tokens_o200k": {
+        "hb_file": 575,
+        "hb_no_comments": 557,
+        "bpy": 1182
+      },
+      "hb_eval_glb_ms": 2.84,
+      "bpy_cold_ms": 414.56,
+      "bpy_warm_ms": 28.32,
+      "token_ratio_bpy_over_hb_no_comments": 2.12,
+      "speedup_vs_bpy_cold": 146.0,
+      "speedup_vs_bpy_warm": 10.0
+    }
+  },
+  "bpy_import_ms": 368.9,
+  "hb_spawn_ms": 1.94
+}
