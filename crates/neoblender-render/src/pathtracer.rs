@@ -1471,6 +1471,7 @@ pub(crate) struct Ctx<'a> {
     /// Built only when running on CPU (skipped completely on Metal GPU renders).
     cpu_bvh: OnceLock<Bvh>,
     bvh4: OnceLock<Bvh4>,
+    contacts: OnceLock<crate::contact_pair::ContactPairs>,
     pub(crate) mats: Vec<MatInfo>,
     pub(crate) obj_inv: Vec<[[f32; 4]; 3]>,
     pub(crate) env: std::sync::Arc<EnvMap>,
@@ -1527,6 +1528,43 @@ fn cached_env_map(env: &neoblender_ir::Environment) -> std::sync::Arc<EnvMap> {
 }
 
 impl Ctx<'_> {
+    fn contact_pairs(&self) -> &crate::contact_pair::ContactPairs {
+        let _ = self.bvh4();
+        self.contacts.get_or_init(|| {
+            crate::contact_pair::build(self.cpu_tris(), |i| {
+                let m = &self.mats[i as usize].m;
+                m.transmission > WEIGHT_CUTOFF && m.thickness != Some(0.)
+            })
+        })
+    }
+
+    /// Exact substrate/dielectric ordering, with zero-distance partner hits
+    /// generated only at validated overlapping points.
+    fn beauty_hit(&self, o: [f32; 3], d: [f32; 3], skip: u32, source: Option<u32>) -> Option<Hit> {
+        let pairs = self.contact_pairs();
+        let tris = self.cpu_tris();
+        if let Some(source) = source {
+            if let Some((tri, u, v)) = crate::contact_pair::partner_at(tris, pairs, source, o) {
+                if dot(tris[source as usize].geo_n, d) > 0. {
+                    return Some(Hit { t: 0., u, v, tri });
+                }
+            }
+        }
+        let h = intersect(self.bvh4(), o, d, f32::INFINITY, skip)?;
+        if pairs.flags[h.tri as usize] > 1.5
+            && self.mats[tris[h.tri as usize].mat_idx as usize].m.transmission <= WEIGHT_CUTOFF
+        {
+            let t = &tris[h.tri as usize];
+            let p = add(t.v0, add(scale(t.e1, h.u), scale(t.e2, h.v)));
+            if let Some((tri, u, v)) = crate::contact_pair::partner_at(tris, pairs, h.tri, p) {
+                if dot(d, tris[tri as usize].geo_n) > 0. {
+                    return Some(Hit { t: h.t, u, v, tri });
+                }
+            }
+        }
+        Some(h)
+    }
+
     #[inline]
     fn bvh4(&self) -> &Bvh4 {
         self.bvh4.get_or_init(|| {
@@ -2059,6 +2097,7 @@ mod guide_tests {
                 tris: Vec::new(),
                 cpu_bvh: OnceLock::from(bvh),
                 bvh4: OnceLock::new(),
+                contacts: OnceLock::new(),
                 mats,
                 obj_inv: Vec::new(),
                 env,
@@ -2159,6 +2198,7 @@ mod guide_tests {
                 tris: Vec::new(),
                 cpu_bvh: OnceLock::from(bvh),
                 bvh4: OnceLock::new(),
+                contacts: OnceLock::new(),
                 mats,
                 obj_inv: Vec::new(),
                 env,
@@ -2217,6 +2257,7 @@ fn trace_path<const SPLIT: bool>(
     let mut mis_origin = o;
     let mut min_ray_pdf = f32::MAX;
     let mut skip = u32::MAX;
+    let mut contact_source = None;
     let mut terminate_next = false;
     let mut aov_open = true;
     let mut aov_tp = [1.0f32; 3];
@@ -2224,7 +2265,7 @@ fn trace_path<const SPLIT: bool>(
     let mut raster_depth = None;
 
     loop {
-        let hit = intersect(ctx.bvh4(), o, d, f32::INFINITY, skip);
+        let hit = ctx.beauty_hit(o, d, skip, contact_source.take());
         let t_geo = hit.as_ref().map(|h| h.t).unwrap_or(f32::INFINITY);
 
         // Homogeneous world volume matching Cycles `ShaderNodeVolumeScatter`:
@@ -2344,7 +2385,12 @@ fn trace_path<const SPLIT: bool>(
 
         let tri = &ctx.cpu_tris()[h.tri as usize];
         let mi = &ctx.mats[tri.mat_idx as usize];
-        let p = add(o, scale(d, h.t));
+        let contact_flag = ctx.contact_pairs().flags[h.tri as usize];
+        let p = if contact_flag > 1.5 {
+            add(tri.v0, add(scale(tri.e1, h.u), scale(tri.e2, h.v)))
+        } else {
+            add(o, scale(d, h.t))
+        };
         path_len += h.t;
         let wi = neg(d);
         let backfacing = dot(tri.geo_n, wi) < 0.0;
@@ -2360,7 +2406,16 @@ fn trace_path<const SPLIT: bool>(
                 if n_transp >= MAX_TRANSPARENT {
                     break;
                 }
-                o = p;
+                if contact_flag > 1.5 {
+                    if dot(tri.geo_n, d) > 0. {
+                        contact_source = Some(h.tri);
+                        o = p;
+                    } else {
+                        o = offset_origin(p, ng, d);
+                    }
+                } else {
+                    o = p;
+                }
                 skip = h.tri;
                 continue;
             }
@@ -2652,7 +2707,21 @@ fn trace_path<const SPLIT: bool>(
         mis_pdf = pdf;
         min_ray_pdf = min_ray_pdf.min(pdf);
         camera_ray = false;
-        o = offset_origin(p, ng, wo);
+        if contact_flag > 1.5
+            && dot(tri.geo_n, wo) > 0.
+            && crate::contact_pair::partner_at(ctx.cpu_tris(), ctx.contact_pairs(), h.tri, p).is_some()
+        {
+            o = p;
+            contact_source = Some(h.tri);
+        } else if contact_flag > 0.5
+            && contact_flag < 1.5
+            && mi.m.transmission > WEIGHT_CUTOFF
+            && h.u.min(h.v).min(1. - h.u - h.v) > 2e-7
+        {
+            o = add(tri.v0, add(scale(tri.e1, h.u), scale(tri.e2, h.v)));
+        } else {
+            o = offset_origin(p, ng, wo);
+        }
         mis_origin = o;
         d = wo;
         skip = h.tri;
@@ -2775,6 +2844,7 @@ pub fn render_pathtrace_with_stats(
         tris,
         cpu_bvh,
         bvh4: OnceLock::new(),
+        contacts: OnceLock::new(),
         mats,
         obj_inv,
         env,
@@ -2815,6 +2885,7 @@ pub fn render_pathtrace_with_stats(
 
     #[cfg_attr(not(target_os = "macos"), allow(unused_variables))]
     let denoise = opts.denoise && w >= 4 && h >= 4 && !denoise_disabled_by_env();
+    let adaptive = crate::adaptive::Adaptive::for_still(spp, denoise);
     #[cfg_attr(not(target_os = "macos"), allow(unused_mut))]
     let mut gpu_out = None;
     #[cfg_attr(not(target_os = "macos"), allow(unused_mut))]
@@ -2832,7 +2903,7 @@ pub fn render_pathtrace_with_stats(
             focus,
         };
         let nn = denoise && pick_denoiser(true, spp, (w * h) as usize, transmissive) == Denoiser::MetalNn;
-        match crate::metal_pt::render(&ctx, &cam, w, h, spp, seed, nn) {
+        match crate::metal_pt::render(&ctx, &cam, w, h, spp, seed, nn, adaptive) {
             Ok(g) => {
                 pre_denoised = g.denoised.map(|v| (v, g.denoise_ms));
                 gpu_out = Some((g.color, g.albedo, g.normal));
@@ -2863,7 +2934,7 @@ pub fn render_pathtrace_with_stats(
                 let _ = ctx.cpu_bvh.set(bvh);
             }
             render_cpu(
-                &ctx, w, h, spp, seed, eye_f, fwd_f, right_f, up_f, half_w, half_h, aperture, focus,
+                &ctx, w, h, spp, seed, eye_f, fwd_f, right_f, up_f, half_w, half_h, aperture, focus, adaptive,
             )
         }
     };
@@ -2884,6 +2955,187 @@ pub fn render_pathtrace_with_stats(
     )
 }
 
+fn wants_ideal_guide(m: &MatInfo) -> bool {
+    m.m.roughness <= GUIDE_ROUGHNESS && (m.m.transmission > 0.5 || m.m.metallic > 0.5)
+}
+
+/// Pinhole / thin-lens camera of the CPU still renderer.
+struct CpuCam {
+    w: u32,
+    h: u32,
+    eye: [f32; 3],
+    fwd: [f32; 3],
+    right: [f32; 3],
+    up: [f32; 3],
+    half_w: f32,
+    half_h: f32,
+    aperture: f32,
+    focus: f32,
+}
+
+impl CpuCam {
+    /// Camera direction through the film point (fx, fy) in pixels.
+    #[inline]
+    fn dir(&self, fx: f32, fy: f32) -> [f32; 3] {
+        let sx = (2.0 * fx / self.w as f32 - 1.0) * self.half_w;
+        let sy = (1.0 - 2.0 * fy / self.h as f32) * self.half_h;
+        normalize(add(add(self.fwd, scale(self.right, sx)), scale(self.up, sy)))
+    }
+
+    /// Ray through the film point for lens sample (u, v).
+    #[inline]
+    fn lens(&self, dir: [f32; 3], u: f32, v: f32) -> ([f32; 3], [f32; 3]) {
+        if self.aperture > 0.0 {
+            let (dx, dy) = sample_disk(u, v);
+            let lens = add(
+                scale(self.right, dx * self.aperture),
+                scale(self.up, dy * self.aperture),
+            );
+            let ft = self.focus / dot(dir, self.fwd).max(1e-6);
+            let pf = add(self.eye, scale(dir, ft));
+            let ro = add(self.eye, lens);
+            (ro, normalize(sub(pf, ro)))
+        } else {
+            (self.eye, dir)
+        }
+    }
+
+    /// Camera sample `si` of pixel (px, py): the pixel's sampler (past the four camera dimensions) and the ray.
+    #[inline]
+    fn ray(&self, px: usize, py: usize, seed: u32, si: u32) -> (Sampler, [f32; 3], [f32; 3]) {
+        let mut s = Sampler::new(px as u32, py as u32, seed, si);
+        let uc = s.next4();
+        let fx = px as f32 + 0.5 + filter_offset(uc[0]);
+        let fy = py as f32 + 0.5 + filter_offset(uc[1]);
+        let (o, d) = self.lens(self.dir(fx, fy), uc[2], uc[3]);
+        (s, o, d)
+    }
+}
+
+/// Recompute the guide AOVs of pixels whose center ray sees smooth glass or mirror. Camera samples and ideal-path
+/// choices are coherent between pixels, while the original path trace and direct (non-specular) guides remain
+/// unchanged. Returns the albedo and normal sums scaled to `n` samples (`spp` picks the guide sample count).
+fn cpu_ideal_guide(ctx: &Ctx, cam: &CpuCam, px: usize, py: usize, spp: u32, n: f32) -> Option<([f32; 3], [f32; 3])> {
+    let dir = cam.dir(px as f32 + 0.5, py as f32 + 0.5);
+    let center = intersect(ctx.bvh4(), cam.eye, dir, f32::INFINITY, u32::MAX)?;
+    let mi = &ctx.mats[ctx.cpu_tris()[center.tri as usize].mat_idx as usize];
+    if !wants_ideal_guide(mi) {
+        return None;
+    }
+    let guide_spp = spp.clamp(16, 32);
+    let mut sa = [0.0f32; 3];
+    let mut sn = [0.0f32; 3];
+    for si in 0..guide_spp {
+        let uc = Sampler::new(0, 0, 0x41f236a9, si).next4();
+        let fx = px as f32 + 0.5 + filter_offset(uc[0]);
+        let fy = py as f32 + 0.5 + filter_offset(uc[1]);
+        let (o, d) = cam.lens(cam.dir(fx, fy), uc[2], uc[3]);
+        let first = intersect(ctx.bvh4(), o, d, f32::INFINITY, u32::MAX);
+        let sampler = Sampler::new(0, 0, 0x2dc842a9, si);
+        let (a, nn) = specular_guide(ctx, o, d, first, sampler, 0.0);
+        sa = add(sa, a);
+        sn = add(sn, nn);
+    }
+    Some((scale(sa, n / guide_spp as f32), scale(sn, n / guide_spp as f32)))
+}
+
+/// CPU still render with adaptive sampling (crate::adaptive): every active pixel takes the samples up to the next
+/// convergence check, then the shared criterion and neighbourhood rule decide which pixels continue. Each pixel's
+/// samples are the same Sobol indices as without adaptive sampling; it just stops earlier.
+fn render_cpu_adaptive(
+    ctx: &Ctx,
+    cam: &CpuCam,
+    spp: u32,
+    seed: u32,
+    has_ideal_guide: bool,
+    a: crate::adaptive::Adaptive,
+) -> (Vec<[f32; 3]>, Vec<[f32; 3]>, Vec<[f32; 3]>) {
+    #[derive(Clone, Copy, Default)]
+    struct Px {
+        c: [f32; 3],
+        half: [f32; 3],
+        a: [f32; 3],
+        n: [f32; 3],
+        count: u32,
+    }
+    let wu = cam.w as usize;
+    let hu = cam.h as usize;
+    let mut px = vec![Px::default(); wu * hu];
+    let mut active = vec![true; wu * hu];
+    let mut done = 0u32;
+    while done < spp {
+        let stop = a.next_stop(done, spp);
+        px.par_chunks_mut(wu)
+            .zip(active.par_chunks(wu))
+            .enumerate()
+            .for_each(|(py, (row, act))| {
+                for (x, p) in row.iter_mut().enumerate() {
+                    if !act[x] {
+                        continue;
+                    }
+                    for si in done..stop {
+                        let (mut s, o, d) = cam.ray(x, py, seed, si);
+                        let r = trace_path::<false>(ctx, o, d, &mut s, &mut GlassSplitSample::default());
+                        p.c = add(p.c, r.l);
+                        if crate::adaptive::is_class_a(si) {
+                            p.half = add(p.half, r.l);
+                        }
+                        p.a = add(p.a, r.albedo);
+                        p.n = add(p.n, r.normal);
+                    }
+                    p.count = stop;
+                }
+            });
+        done = stop;
+        if done < spp && a.is_check(done) {
+            let own: Vec<bool> = px
+                .par_iter()
+                .zip(active.par_iter())
+                .map(|(p, &act)| !act || a.converged(p.c, p.half, p.count as f32))
+                .collect();
+            let conv = crate::adaptive::dilate(wu, hu, &own);
+            for (act, conv) in active.iter_mut().zip(conv) {
+                *act &= !conv;
+            }
+            let n_active = active.iter().filter(|&&x| x).count();
+            if neoblender_ir::envvar::var_os("DEBUG").is_some() {
+                eprintln!(
+                    "hb: adaptive after {done:4} spp: {:5.1}% of pixels still active",
+                    100.0 * n_active as f64 / active.len().max(1) as f64
+                );
+            }
+            if n_active == 0 {
+                break;
+            }
+        }
+    }
+    let mut color = vec![[0.0f32; 3]; wu * hu];
+    let mut albedo = vec![[0.0f32; 3]; wu * hu];
+    let mut normal = vec![[0.0f32; 3]; wu * hu];
+    color
+        .par_chunks_mut(wu)
+        .zip(albedo.par_chunks_mut(wu))
+        .zip(normal.par_chunks_mut(wu))
+        .enumerate()
+        .for_each(|(py, ((rc, ra), rn))| {
+            for x in 0..wu {
+                let p = &px[py * wu + x];
+                let n = p.count.max(1) as f32;
+                let (mut sa, mut sn) = (p.a, p.n);
+                if has_ideal_guide {
+                    if let Some((ga, gn)) = cpu_ideal_guide(ctx, cam, x, py, spp, n) {
+                        sa = ga;
+                        sn = gn;
+                    }
+                }
+                rc[x] = scale(p.c, 1.0 / n);
+                ra[x] = scale(sa, 1.0 / n);
+                rn[x] = scale(sn, 1.0 / n);
+            }
+        });
+    (color, albedo, normal)
+}
+
 #[allow(clippy::too_many_arguments)]
 fn render_cpu(
     ctx: &Ctx,
@@ -2899,8 +3151,25 @@ fn render_cpu(
     half_h: f32,
     aperture: f32,
     focus: f32,
+    adaptive: Option<crate::adaptive::Adaptive>,
 ) -> (Vec<[f32; 3]>, Vec<[f32; 3]>, Vec<[f32; 3]>) {
-    if let Some(path) = neoblender_ir::envvar::var_os("GLASS_SPLIT") {
+    let split = neoblender_ir::envvar::var_os("GLASS_SPLIT");
+    if let Some(a) = adaptive.filter(|_| split.is_none()) {
+        let cam = CpuCam {
+            w,
+            h,
+            eye: eye_f,
+            fwd: fwd_f,
+            right: right_f,
+            up: up_f,
+            half_w,
+            half_h,
+            aperture,
+            focus,
+        };
+        return render_cpu_adaptive(ctx, &cam, spp, seed, ctx.mats.iter().any(wants_ideal_guide), a);
+    }
+    if let Some(path) = split {
         render_cpu_impl::<true>(
             ctx,
             w,
@@ -3552,6 +3821,7 @@ impl AnimSequenceRenderer {
                 tris: inc.tris.clone(),
                 cpu_bvh: OnceLock::new(),
                 bvh4: OnceLock::new(),
+                contacts: OnceLock::new(),
                 mats,
                 obj_inv: inc.obj_inv.clone(),
                 env,

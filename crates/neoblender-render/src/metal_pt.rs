@@ -29,6 +29,112 @@ const PRECOMPILED_LIB: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/metal_p
 /// command buffer stays far below the GPU watchdog (~100 ms on the slowest showcase scene).
 const PATHS_PER_DISPATCH: usize = 8_000_000;
 
+fn paired_flags(tris: &[crate::bvh::PackedTri], mats: &[MatG]) -> Vec<(f32, [f32; 3])> {
+    let pairs = crate::contact_pair::build_metal(tris, |i| mats[i as usize].p1[2] > 1e-5);
+    let flags = pairs.flags;
+    if neoblender_ir::envvar::var_os("CONTACT_STATS").is_some() {
+        eprintln!(
+            "nb: contact candidates near={} paired={} of {}",
+            flags.iter().filter(|&&v| v == 1.).count(),
+            flags.iter().filter(|&&v| v == 2.).count(),
+            flags.len()
+        );
+    }
+    flags
+        .into_iter()
+        .zip(pairs.partners)
+        .enumerate()
+        .map(|(source, (flag, partners))| {
+            let mut data = [0.; 3];
+            if flag == 2. && !partners.is_empty() && partners.len() <= 3 && partners.iter().all(|&i| i < 16_777_215) {
+                for (i, idx) in partners.into_iter().enumerate() {
+                    data[i] = (idx + 1) as f32;
+                }
+                (3., data)
+            } else if flag == 2. {
+                (flag, crate::contact_pair::partner_bounds(tris, source, &partners))
+            } else {
+                (flag, data)
+            }
+        })
+        .collect()
+}
+
+/// Resident metadata is valid until the changed triangle bounds can reach a
+/// dielectric interface, or the numerical displacement bound changes. This
+/// conservative check uses the *union* of the old and new bounds, so a pair
+/// which moves away is invalidated as well. No scene-specific object names.
+struct ContactCache {
+    glass_bounds: Vec<([f32; 3], [f32; 3])>,
+    scale: f32,
+}
+impl ContactCache {
+    fn new(tris: &[crate::bvh::PackedTri], mats: &[MatG]) -> Self {
+        Self {
+            glass_bounds: tris
+                .iter()
+                .filter(|t| mats[t.mat_idx as usize].p1[2] > 1e-5)
+                .map(|t| t.aabb())
+                .collect(),
+            scale: Self::scale(tris),
+        }
+    }
+    fn scale(tris: &[crate::bvh::PackedTri]) -> f32 {
+        tris.iter()
+            .map(|t| t.aabb())
+            .flat_map(|(a, b)| a.into_iter().chain(b))
+            .map(f32::abs)
+            .fold(1., f32::max)
+    }
+    fn invalidated(
+        &self,
+        tris: &[crate::bvh::PackedTri],
+        old: &[TriV],
+        mats: &[MatG],
+        dirty: &[std::ops::Range<usize>],
+    ) -> bool {
+        if self.glass_bounds.is_empty() {
+            return false;
+        }
+        if Self::scale(tris) != self.scale {
+            return true;
+        }
+        let margin = self.scale * (512. * f32::EPSILON) + 1. / 65536.;
+        for r in dirty {
+            let mut lo = [f32::INFINITY; 3];
+            let mut hi = [f32::NEG_INFINITY; 3];
+            for i in r.clone() {
+                let t = &tris[i];
+                if mats[t.mat_idx as usize].p1[2] > 1e-5 {
+                    return true;
+                }
+                let (a, b) = t.aabb();
+                let v = old[i];
+                for k in 0..3 {
+                    lo[k] = lo[k]
+                        .min(a[k])
+                        .min(v.v0[k])
+                        .min(v.v0[k] + v.e1[k])
+                        .min(v.v0[k] + v.e2[k]);
+                    hi[k] = hi[k]
+                        .max(b[k])
+                        .max(v.v0[k])
+                        .max(v.v0[k] + v.e1[k])
+                        .max(v.v0[k] + v.e2[k]);
+                }
+            }
+            if self
+                .glass_bounds
+                .iter()
+                .any(|(a, b)| (0..3).all(|k| a[k] <= hi[k] + margin && b[k] >= lo[k] - margin))
+            {
+                return true;
+            }
+        }
+        false
+    }
+}
+
 /// Camera parameters resolved by the caller (same values the CPU loop uses).
 pub(crate) struct Camera {
     pub eye: [f32; 3],
@@ -391,6 +497,108 @@ impl Drop for AnimAcc {
     }
 }
 
+struct AdaptiveGpu {
+    half_sum: Buffer,
+    active: Buffer,
+    own: Buffer,
+    count: Buffer,
+    check: Pso,
+    dilate: Pso,
+}
+impl AdaptiveGpu {
+    fn new(g: &Gpu, npx: usize) -> Result<Self, String> {
+        let private = |bytes| {
+            g.dev
+                .newBufferWithLength_options(bytes, MTLResourceOptions::StorageModePrivate)
+                .ok_or("adaptive buffer")
+        };
+        Ok(Self {
+            half_sum: private(npx * 16)?,
+            own: private(npx * 4)?,
+            active: buf_with(&g.dev, &vec![1u32; npx]).ok_or("adaptive mask")?,
+            count: buf_with(&g.dev, &[0u32]).ok_or("adaptive count")?,
+            check: g.make_plain_pso("adaptive_check")?,
+            dilate: g.make_plain_pso("adaptive_dilate")?,
+        })
+    }
+    fn check(
+        &self,
+        g: &Gpu,
+        p: &Params,
+        c: &Buffer,
+        a: &Buffer,
+    ) -> Result<(Retained<ProtocolObject<dyn MTLCommandBuffer>>, bool), String> {
+        let npx = p.width as usize * p.height as usize;
+        unsafe {
+            (self.count.contents().as_ptr() as *mut u32).write(0);
+        }
+        let cb = g.queue.commandBuffer().ok_or("adaptive command buffer")?;
+        let enc = cb.computeCommandEncoder().ok_or("adaptive encoder")?;
+        let bind = |enc: &ProtocolObject<dyn MTLComputeCommandEncoder>| unsafe {
+            enc.setBytes_length_atIndex(
+                NonNull::new(p as *const Params as *mut c_void).unwrap(),
+                std::mem::size_of::<Params>(),
+                0,
+            );
+        };
+        enc.setComputePipelineState(&self.check);
+        bind(&enc);
+        unsafe {
+            for (i, b) in [c, &self.half_sum, a, &self.active, &self.own].into_iter().enumerate() {
+                enc.setBuffer_offset_atIndex(Some(b), 0, i + 1);
+            }
+        }
+        enc.dispatchThreads_threadsPerThreadgroup(
+            MTLSize {
+                width: npx,
+                height: 1,
+                depth: 1,
+            },
+            MTLSize {
+                width: 64,
+                height: 1,
+                depth: 1,
+            },
+        );
+        enc.endEncoding();
+        let enc = cb.computeCommandEncoder().ok_or("adaptive dilate encoder")?;
+        enc.setComputePipelineState(&self.dilate);
+        bind(&enc);
+        unsafe {
+            for (i, b) in [&self.own, &self.active, &self.count].into_iter().enumerate() {
+                enc.setBuffer_offset_atIndex(Some(b), 0, i + 1);
+            }
+        }
+        enc.dispatchThreadgroups_threadsPerThreadgroup(
+            MTLSize {
+                width: (p.width as usize).div_ceil(8),
+                height: (p.height as usize).div_ceil(8),
+                depth: 1,
+            },
+            MTLSize {
+                width: 8,
+                height: 8,
+                depth: 1,
+            },
+        );
+        enc.endEncoding();
+        cb.commit();
+        cb.waitUntilCompleted();
+        if cb.status() == MTLCommandBufferStatus::Error {
+            return Err("Metal adaptive convergence kernel failed".into());
+        }
+        let n = unsafe { (self.count.contents().as_ptr() as *const u32).read() };
+        if neoblender_ir::envvar::var_os("DEBUG").is_some() {
+            eprintln!(
+                "hb: adaptive after {:4} spp: {:5.1}% of pixels still active",
+                p.sample_start + p.sample_count,
+                100. * n as f64 / npx.max(1) as f64
+            );
+        }
+        Ok((cb, n > 0))
+    }
+}
+
 struct WfPool {
     cap_paths: usize,
     rays: Buffer,
@@ -479,7 +687,7 @@ struct Gpu {
     queue: Retained<ProtocolObject<dyn MTLCommandQueue>>,
     lib: Retained<ProtocolObject<dyn MTLLibrary>>,
     /// Specialized megakernel pipelines indexed by the alpha, volume and transmission feature bits.
-    psos: [OnceLock<Result<Pso, String>>; 32],
+    psos: [OnceLock<Result<Pso, String>>; 64],
     /// Wavefront unspecialized helper pipelines.
     wf_common: OnceLock<Result<WfCommonPsos, String>>,
     /// Auxiliary coherent ideal-specular guide pass, with/without alpha transparency.
@@ -515,7 +723,7 @@ impl Gpu {
         has_volume: bool,
         has_transmission: bool,
     ) -> Result<Pso, String> {
-        self.make_spec_pso_features(name, has_transparent, has_volume, has_transmission, false, false)
+        self.make_spec_pso_features(name, has_transparent, has_volume, has_transmission, false, false, false)
     }
     fn make_spec_pso_features(
         &self,
@@ -525,6 +733,7 @@ impl Gpu {
         has_transmission: bool,
         textured: bool,
         raster: bool,
+        adaptive: bool,
     ) -> Result<Pso, String> {
         let fc = MTLFunctionConstantValues::new();
         let ht = has_transparent;
@@ -556,6 +765,11 @@ impl Gpu {
                 MTLDataType::Bool,
                 4,
             );
+            fc.setConstantValue_type_atIndex(
+                NonNull::new(&adaptive as *const bool as *mut c_void).unwrap(),
+                MTLDataType::Bool,
+                5,
+            );
         }
         let func = self
             .lib
@@ -583,12 +797,14 @@ impl Gpu {
         has_transmission: bool,
         textured: bool,
         raster: bool,
+        adaptive: bool,
     ) -> Result<&ProtocolObject<dyn MTLComputePipelineState>, String> {
         let idx = (has_transparent as usize)
             | ((has_volume as usize) << 1)
             | ((has_transmission as usize) << 2)
             | ((textured as usize) << 3)
-            | ((raster as usize) << 4);
+            | ((raster as usize) << 4)
+            | ((adaptive as usize) << 5);
         self.psos[idx]
             .get_or_init(|| {
                 self.make_spec_pso_features(
@@ -598,6 +814,7 @@ impl Gpu {
                     has_transmission,
                     textured,
                     raster,
+                    adaptive,
                 )
             })
             .as_deref()
@@ -641,6 +858,7 @@ impl Gpu {
                         has_transmission,
                         false,
                         raster,
+                        false,
                     )?,
                     shadow: self.make_spec_pso("wf_shadow", has_transparent, has_volume, has_transmission)?,
                 })
@@ -1103,6 +1321,7 @@ pub(crate) fn render(
     spp: u32,
     seed: u32,
     nn: bool,
+    adaptive: Option<crate::adaptive::Adaptive>,
 ) -> Result<GpuImage, String> {
     let dbg = neoblender_ir::envvar::var_os("DEBUG").is_some();
     let lap = |what: &str, t: std::time::Instant| {
@@ -1182,10 +1401,12 @@ pub(crate) fn render(
     let cache_hit = sc_guard.as_ref().map_or(false, |sc| sc.key == scene_key);
     let mut as_build_cb = None;
     if !cache_hit {
+        let flags = paired_flags(tris, &mats);
         let tri_g: Vec<TriG> = tris
             .iter()
-            .map(|t| TriG {
-                gn: v4(t.geo_n, 0.0),
+            .zip(&flags)
+            .map(|(t, flag)| TriG {
+                gn: v4(t.geo_n, flag.0),
                 n0: h4(t.n0),
                 n1: h4(t.n1),
                 n2: h4(t.n2),
@@ -1195,10 +1416,11 @@ pub(crate) fn render(
             .collect();
         let tri_v: Vec<TriV> = tris
             .iter()
-            .map(|t| TriV {
-                v0: v4(t.v0, 0.0),
-                e1: v4(t.e1, 0.0),
-                e2: v4(t.e2, 0.0),
+            .zip(&flags)
+            .map(|(t, flag)| TriV {
+                v0: v4(t.v0, flag.1[0]),
+                e1: v4(t.e1, flag.1[1]),
+                e2: v4(t.e2, flag.1[2]),
             })
             .collect();
         let mut verts: [Vec<f32>; 2] = [Vec::new(), Vec::new()];
@@ -1363,20 +1585,13 @@ pub(crate) fn render(
     };
 
     let has_volume = ctx.fog_density > 0.0 && ctx.fog_color.iter().copied().fold(0.0f32, f32::max) > 1e-6;
-    let adaptive_threshold = match neoblender_ir::envvar::var("ADAPTIVE").ok().as_deref() {
-        Some("0") | Some("off") | Some("false") => 0.0f32,
-        Some(v) => v.parse::<f32>().unwrap_or(0.015),
-        None => {
-            if spp >= 12 && nn && !has_volume && !has_transmission && !has_transparent {
-                0.015
-            } else {
-                0.0
-            }
-        }
-    };
-    let adaptive_min_spp = if spp > 16 { 8u32 } else { 4u32.min(spp) };
+    let adaptive_threshold = adaptive.map_or(0., |a| a.threshold);
     params.adaptive_threshold = adaptive_threshold;
-    params.adaptive_min_spp = adaptive_min_spp;
+    params.adaptive_min_spp = adaptive.map_or(0, |a| a.first_check());
+    let adaptive_gpu = adaptive.map(|_| AdaptiveGpu::new(g, npx)).transpose()?;
+    if adaptive_gpu.is_some() {
+        params.guide_mode |= 0x800;
+    }
     let textured =
         ctx.mats.iter().any(|m| m.maps.is_some()) || ctx.camera_background_map.is_some() || ctx.raster_fog.is_some();
     let texture_data = if textured {
@@ -1402,7 +1617,7 @@ pub(crate) fn render(
         let wfs = g.wf_spec(has_transparent, has_volume, has_transmission, raster)?;
         const WF_MAX_PATHS: usize = 1_310_720;
         let max_b = ((WF_MAX_PATHS / npx.max(1)) as u32).clamp(1, spp);
-        batch = if adaptive_threshold > 0.0 { max_b.min(4) } else { max_b };
+        batch = max_b;
         let need_paths = npx * (batch as usize);
         let need_shadows = if has_volume { need_paths * 2 } else { need_paths };
         let mut wf_guard = g.wf_pool.lock().map_err(|_| "wf pool lock")?;
@@ -1452,7 +1667,7 @@ pub(crate) fn render(
         let mut s0 = 0u32;
         while s0 < spp {
             params.sample_start = s0;
-            params.sample_count = batch.min(spp - s0);
+            params.sample_count = batch.min(adaptive.map_or(spp, |a| a.next_stop(s0, spp)) - s0);
             s0 += params.sample_count;
             let new_pass = || -> Result<_, String> {
                 let cb = g.queue.commandBuffer().ok_or("command buffer")?;
@@ -1513,6 +1728,7 @@ pub(crate) fn render(
                 enc.setBuffer_offset_atIndex(Some(&wf.ctrl), 0, 7);
                 enc.setBuffer_offset_atIndex(Some(&acc_c), 0, 8);
                 enc.setBuffer_offset_atIndex(Some(&acc_a), 0, 9);
+                enc.setBuffer_offset_atIndex(Some(adaptive_gpu.as_ref().map_or(&acc_a, |a| &a.active)), 0, 10);
             }
             let gx = (w as usize).div_ceil(8);
             let gy = (h as usize).div_ceil(8);
@@ -1572,6 +1788,9 @@ pub(crate) fn render(
                     enc.setBuffer_offset_atIndex(Some(&wf.hits), 0, 5);
                     enc.setBuffer_offset_atIndex(Some(q_in), 0, 6);
                     enc.setBuffer_offset_atIndex(Some(&wf.ctrl), 0, 7);
+                    enc.setBuffer_offset_atIndex(Some(&b_tris), 0, 8);
+                    enc.setBuffer_offset_atIndex(Some(&b_mats), 0, 9);
+                    enc.setBuffer_offset_atIndex(Some(&b_triv), 0, 10);
                     enc.dispatchThreadgroupsWithIndirectBuffer_indirectBufferOffset_threadsPerThreadgroup(
                         &wf.ctrl, 16, wf_tg,
                     );
@@ -1664,6 +1883,7 @@ pub(crate) fn render(
                 enc.setBuffer_offset_atIndex(Some(&acc_c), 0, 2);
                 enc.setBuffer_offset_atIndex(Some(&acc_a), 0, 3);
                 enc.setBuffer_offset_atIndex(Some(&acc_n), 0, 4);
+                enc.setBuffer_offset_atIndex(Some(adaptive_gpu.as_ref().map_or(&acc_c, |a| &a.half_sum)), 0, 5);
             }
             enc.dispatchThreads_threadsPerThreadgroup(
                 MTLSize {
@@ -1683,21 +1903,31 @@ pub(crate) fn render(
             if profile_passes {
                 pass_labels.push(0usize);
             }
+            if let Some(a) = adaptive.filter(|a| s0 < spp && a.is_check(s0)) {
+                debug_assert!(a.threshold > 0.);
+                let (cb, any) = adaptive_gpu.as_ref().unwrap().check(g, &params, &acc_c, &acc_a)?;
+                cbs.push(cb);
+                if profile_passes {
+                    pass_labels.push(0usize);
+                }
+                if !any {
+                    break;
+                }
+            }
         }
         _wf_guard_hold = Some(wf_guard);
     } else {
-        let pso = g.pso(has_transparent, has_volume, has_transmission, textured, raster)?;
+        let pso = g.pso(
+            has_transparent,
+            has_volume,
+            has_transmission,
+            textured,
+            raster,
+            adaptive.is_some(),
+        )?;
         // --- dispatch: a few samples per command buffer keeps each one far below the GPU watchdog ----
         let max_b = ((PATHS_PER_DISPATCH / npx.max(1)) as u32).clamp(1, spp);
-        batch = if adaptive_threshold > 0.0 {
-            if spp <= 16 {
-                max_b.min(4)
-            } else {
-                max_b.min(8)
-            }
-        } else {
-            max_b
-        };
+        batch = max_b;
         let tew = pso.threadExecutionWidth().max(1);
         if dbg {
             eprintln!(
@@ -1717,7 +1947,7 @@ pub(crate) fn render(
         let mut s0 = 0u32;
         while s0 < spp {
             params.sample_start = s0;
-            params.sample_count = batch.min(spp - s0);
+            params.sample_count = batch.min(adaptive.map_or(spp, |a| a.next_stop(s0, spp)) - s0);
             s0 += params.sample_count;
             let cb = g.queue.commandBuffer().ok_or("command buffer")?;
             let enc = cb.computeCommandEncoder().ok_or("compute encoder")?;
@@ -1754,6 +1984,10 @@ pub(crate) fn render(
                 for (b, i) in bufs {
                     enc.setBuffer_offset_atIndex(Some(b), 0, i);
                 }
+                if let Some(a) = &adaptive_gpu {
+                    enc.setBuffer_offset_atIndex(Some(&a.half_sum), 0, 28);
+                    enc.setBuffer_offset_atIndex(Some(&a.active), 0, 29);
+                }
                 if let Some(t) = &texture_data {
                     for (i, b) in [&t.pixels, &t.desc, &t.mats, &t.uv, &t.scene].iter().enumerate() {
                         enc.setBuffer_offset_atIndex(Some(b), 0, 23 + i);
@@ -1781,6 +2015,13 @@ pub(crate) fn render(
             enc.endEncoding();
             cb.commit();
             cbs.push(cb);
+            if adaptive.is_some_and(|a| s0 < spp && a.is_check(s0)) {
+                let (cb, any) = adaptive_gpu.as_ref().unwrap().check(g, &params, &acc_c, &acc_a)?;
+                cbs.push(cb);
+                if !any {
+                    break;
+                }
+            }
         }
     }
     let has_guides = !textured && needs_ideal_guides(&mats) && guide_mode() != 1;
@@ -2199,6 +2440,7 @@ pub(crate) struct GpuAnimSession {
     last_trace: Option<Retained<ProtocolObject<dyn MTLCommandBuffer>>>,
     history: Option<AnimHistory>,
     moving_transmission: bool,
+    contact_cache: ContactCache,
     texture_data: Option<TextureBuffers>,
 }
 
@@ -2287,10 +2529,12 @@ impl GpuAnimSession {
         let b_env = buf_with(dev, &env_px).ok_or("buffer")?;
         let b_env_alias = buf_with(dev, &env.alias).ok_or("buffer")?;
 
+        let flags = paired_flags(tris, &mats);
         let tri_g: Vec<TriG> = tris
             .iter()
-            .map(|t| TriG {
-                gn: v4(t.geo_n, 0.0),
+            .zip(&flags)
+            .map(|(t, flag)| TriG {
+                gn: v4(t.geo_n, flag.0),
                 n0: h4(t.n0),
                 n1: h4(t.n1),
                 n2: h4(t.n2),
@@ -2300,10 +2544,11 @@ impl GpuAnimSession {
             .collect();
         let tri_v: Vec<TriV> = tris
             .iter()
-            .map(|t| TriV {
-                v0: v4(t.v0, 0.0),
-                e1: v4(t.e1, 0.0),
-                e2: v4(t.e2, 0.0),
+            .zip(&flags)
+            .map(|(t, flag)| TriV {
+                v0: v4(t.v0, flag.1[0]),
+                e1: v4(t.e1, flag.1[1]),
+                e2: v4(t.e2, flag.1[2]),
             })
             .collect();
 
@@ -2438,6 +2683,7 @@ impl GpuAnimSession {
             last_trace: None,
             history: None,
             moving_transmission: false,
+            contact_cache: ContactCache::new(tris, &mats),
             texture_data: if ctx.mats.iter().any(|m| m.maps.is_some())
                 || ctx.camera_background_map.is_some()
                 || ctx.raster_fog.is_some()
@@ -2490,14 +2736,38 @@ impl GpuAnimSession {
         }
         let tri_g_ptr = self.b_tris.contents().as_ptr() as *mut TriG;
         let tri_v_ptr = self.b_triv.contents().as_ptr() as *mut TriV;
+        let flags = if self.has_transmission {
+            let max_mat = tris.iter().map(|t| t.mat_idx as usize).max().unwrap_or(0);
+            let mats =
+                unsafe { std::slice::from_raw_parts(self.b_mats.contents().as_ptr() as *const MatG, max_mat + 1) };
+            let old = unsafe { std::slice::from_raw_parts(tri_v_ptr, tris.len()) };
+            if self.contact_cache.invalidated(tris, old, mats, dirty_ranges) {
+                self.contact_cache = ContactCache::new(tris, mats);
+                Some(paired_flags(tris, mats))
+            } else {
+                if neoblender_ir::envvar::var_os("CONTACT_STATS").is_some() {
+                    eprintln!("nb: contact metadata reused (dirty bounds disjoint)");
+                }
+                None
+            }
+        } else {
+            None
+        };
         let mut group_dirty = [false, false];
 
         unsafe {
             for r in dirty_ranges {
                 for ti in r.clone() {
                     let t = &tris[ti];
+                    let (flag, meta) = if self.has_transmission {
+                        let g = *tri_g_ptr.add(ti);
+                        let v = *tri_v_ptr.add(ti);
+                        (g.gn[3], [v.v0[3], v.e1[3], v.e2[3]])
+                    } else {
+                        (0., [0.; 3])
+                    };
                     *tri_g_ptr.add(ti) = TriG {
-                        gn: v4(t.geo_n, 0.0),
+                        gn: v4(t.geo_n, flag),
                         n0: h4(t.n0),
                         n1: h4(t.n1),
                         n2: h4(t.n2),
@@ -2505,9 +2775,9 @@ impl GpuAnimSession {
                         obj: t.obj_idx,
                     };
                     *tri_v_ptr.add(ti) = TriV {
-                        v0: v4(t.v0, 0.0),
-                        e1: v4(t.e1, 0.0),
-                        e2: v4(t.e2, 0.0),
+                        v0: v4(t.v0, meta[0]),
+                        e1: v4(t.e1, meta[1]),
+                        e2: v4(t.e2, meta[2]),
                     };
                     let (grp, local_idx) = self.tri_to_slot[ti];
                     let g_idx = grp as usize;
@@ -2519,6 +2789,14 @@ impl GpuAnimSession {
                         *vptr.add(base + 1) = [t.v0[0] + t.e1[0], t.v0[1] + t.e1[1], t.v0[2] + t.e1[2]];
                         *vptr.add(base + 2) = [t.v0[0] + t.e2[0], t.v0[1] + t.e2[1], t.v0[2] + t.e2[2]];
                     }
+                }
+            }
+            if let Some(flags) = flags {
+                for (i, flag) in flags.into_iter().enumerate() {
+                    (*tri_g_ptr.add(i)).gn[3] = flag.0;
+                    (*tri_v_ptr.add(i)).v0[3] = flag.1[0];
+                    (*tri_v_ptr.add(i)).e1[3] = flag.1[1];
+                    (*tri_v_ptr.add(i)).e2[3] = flag.1[2];
                 }
             }
             // Update object inverses
@@ -2875,6 +3153,7 @@ impl GpuAnimSession {
                     enc.setBuffer_offset_atIndex(Some(&wf.ctrl), 0, 7);
                     enc.setBuffer_offset_atIndex(Some(&acc_c), 0, 8);
                     enc.setBuffer_offset_atIndex(Some(&acc_a), 0, 9);
+                    enc.setBuffer_offset_atIndex(Some(&acc_a), 0, 10);
                 }
                 let gx = (w as usize).div_ceil(8);
                 let gy = (h as usize).div_ceil(8);
@@ -2929,6 +3208,9 @@ impl GpuAnimSession {
                         enc.setBuffer_offset_atIndex(Some(&wf.hits), 0, 5);
                         enc.setBuffer_offset_atIndex(Some(q_in), 0, 6);
                         enc.setBuffer_offset_atIndex(Some(&wf.ctrl), 0, 7);
+                        enc.setBuffer_offset_atIndex(Some(&self.b_tris), 0, 8);
+                        enc.setBuffer_offset_atIndex(Some(&self.b_mats), 0, 9);
+                        enc.setBuffer_offset_atIndex(Some(&self.b_triv), 0, 10);
                         enc.dispatchThreadgroupsWithIndirectBuffer_indirectBufferOffset_threadsPerThreadgroup(
                             &wf.ctrl, 16, wf_tg,
                         );
@@ -3012,6 +3294,7 @@ impl GpuAnimSession {
                     enc.setBuffer_offset_atIndex(Some(&acc_c), 0, 2);
                     enc.setBuffer_offset_atIndex(Some(&acc_a), 0, 3);
                     enc.setBuffer_offset_atIndex(Some(&acc_n), 0, 4);
+                    enc.setBuffer_offset_atIndex(Some(&acc_c), 0, 5);
                 }
                 enc.dispatchThreads_threadsPerThreadgroup(
                     MTLSize {
@@ -3037,6 +3320,7 @@ impl GpuAnimSession {
                 self.has_transmission,
                 self.texture_data.is_some(),
                 raster,
+                false,
             )?;
             let mut done = 0;
             while done < sample_count {

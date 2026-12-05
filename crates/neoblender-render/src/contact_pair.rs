@@ -1,0 +1,312 @@
+//! Resolve opposing dielectric/opaque contacts in the positive-gap limit.
+//! Broad-phase flags do not modify model geometry. Exact partners are
+//! candidates; the actual hit position must lie in both triangles.
+use crate::bvh::PackedTri;
+
+pub(crate) struct ContactPairs {
+    /// 0: separated; 1: possible nearby interface; 2: coincident candidate.
+    pub(crate) flags: Vec<f32>,
+    pub(crate) partners: Vec<Vec<u32>>,
+}
+
+fn vertices(t: &PackedTri) -> [[f32; 3]; 3] {
+    [
+        t.v0,
+        std::array::from_fn(|k| t.v0[k] + t.e1[k]),
+        std::array::from_fn(|k| t.v0[k] + t.e2[k]),
+    ]
+}
+
+fn dot(a: [f32; 3], b: [f32; 3]) -> f32 {
+    (0..3).map(|k| a[k] * b[k]).sum()
+}
+
+fn separated(v: &[[f32; 3]; 3], w: &[[f32; 3]; 3], n: [f32; 3], margin: f32) -> bool {
+    let norm = dot(n, n).sqrt();
+    if norm <= 1e-10 {
+        return false;
+    }
+    let limits = |a: &[[f32; 3]; 3]| {
+        let q = a.map(|p| dot(std::array::from_fn(|k| p[k] - v[0][k]), n));
+        (q[0].min(q[1]).min(q[2]), q[0].max(q[1]).max(q[2]))
+    };
+    let (al, ah) = limits(v);
+    let (bl, bh) = limits(w);
+    al - bh > margin * norm || bl - ah > margin * norm
+}
+
+pub(crate) fn build(tris: &[PackedTri], transmissive: impl Fn(u32) -> bool) -> ContactPairs {
+    build_impl(tris, transmissive, false)
+}
+
+/// Metal preserves its ordinary glass source-exclusion policy in scenes
+/// with no exact contacts. Don't run the expensive near-interface SAT just
+/// to overwrite its flags in those scenes (notably moving glass).
+#[cfg(target_os = "macos")]
+pub(crate) fn build_metal(tris: &[PackedTri], transmissive: impl Fn(u32) -> bool) -> ContactPairs {
+    build_impl(tris, transmissive, true)
+}
+
+fn build_impl(tris: &[PackedTri], transmissive: impl Fn(u32) -> bool, legacy_if_no_pair: bool) -> ContactPairs {
+    let mut ret = ContactPairs {
+        flags: vec![0.; tris.len()],
+        partners: vec![Vec::new(); tris.len()],
+    };
+    let glass: Vec<_> = tris.iter().map(|t| transmissive(t.mat_idx)).collect();
+    if !glass.iter().any(|&x| x) {
+        return ret;
+    }
+    let bounds: Vec<_> = tris.iter().map(|t| t.aabb()).collect();
+    // Sort by extent start. The interval query avoids work on triangles
+    // to the right of the query, then tests the other two axes.
+    let mut order: Vec<usize> = (0..tris.len()).collect();
+    order.sort_unstable_by(|&a, &b| bounds[a].0[0].total_cmp(&bounds[b].0[0]));
+    let max_coord = bounds
+        .iter()
+        .flat_map(|(a, b)| a.iter().chain(b))
+        .map(|x| x.abs())
+        .fold(1.0f32, f32::max);
+    // This bounds the existing robust *ray origin displacement*, not a
+    // physical gap or an acceptance tolerance.
+    let margin = max_coord * (512. * f32::EPSILON) + 1. / 65536.;
+    // Stage one: exact-pair candidates only. Reject transmissive and
+    // same-object targets before loading vertices or checking planes.
+    for (i, t) in tris.iter().enumerate() {
+        if !glass[i] {
+            continue;
+        }
+        let (lo, hi) = bounds[i];
+        let v = vertices(t);
+        for &j in &order {
+            let (a, b) = bounds[j];
+            if a[0] > hi[0] + margin {
+                break;
+            }
+            let u = &tris[j];
+            if glass[j]
+                || t.obj_idx == u.obj_idx
+                || dot(t.geo_n, u.geo_n) >= -0.9999
+                || (0..3).any(|k| b[k] < lo[k] - margin || a[k] > hi[k] + margin)
+            {
+                continue;
+            }
+            let scale = lo
+                .iter()
+                .chain(hi.iter())
+                .chain(a.iter())
+                .chain(b.iter())
+                .map(|x| x.abs())
+                .fold(0.0f32, f32::max);
+            let eps = 4. * f32::EPSILON * scale;
+            if dot(std::array::from_fn(|k| t.v0[k] - u.v0[k]), t.geo_n).abs() <= eps
+                && vertices(u)
+                    .iter()
+                    .all(|p| dot(std::array::from_fn(|k| p[k] - t.v0[k]), t.geo_n).abs() <= eps)
+                && v.iter()
+                    .all(|p| dot(std::array::from_fn(|k| p[k] - u.v0[k]), u.geo_n).abs() <= eps)
+            {
+                ret.flags[i] = 2.;
+                ret.flags[j] = 2.;
+                ret.partners[i].push(j as u32);
+                ret.partners[j].push(i as u32);
+            }
+        }
+    }
+    if legacy_if_no_pair && !ret.flags.contains(&2.) {
+        for (f, g) in ret.flags.iter_mut().zip(glass) {
+            *f = if g { 1. } else { 0. };
+        }
+        return ret;
+    }
+    // Stage two: classify only unpaired dielectric triangles. Once a
+    // possible near interface is found there is no need to test more.
+    for (i, t) in tris.iter().enumerate() {
+        if !glass[i] || ret.flags[i] != 0. {
+            continue;
+        }
+        let (lo, hi) = bounds[i];
+        let v = vertices(t);
+        for &j in &order {
+            let (a, b) = bounds[j];
+            if a[0] > hi[0] + margin {
+                break;
+            }
+            if i == j || (0..3).any(|k| b[k] < lo[k] - margin || a[k] > hi[k] + margin) {
+                continue;
+            }
+            let u = &tris[j];
+            let ndot = dot(t.geo_n, u.geo_n);
+            let scale = lo
+                .iter()
+                .chain(hi.iter())
+                .chain(a.iter())
+                .chain(b.iter())
+                .map(|x| x.abs())
+                .fold(0.0f32, f32::max);
+            let w = vertices(u);
+            // Connected same-mesh faces are the ordinary surface, not a
+            // separate dielectric interface. Keep opposing double sheets.
+            if t.obj_idx == u.obj_idx
+                && ndot > -0.9999
+                && w.iter().any(|p| {
+                    v.iter()
+                        .any(|q| (0..3).all(|k| (p[k] - q[k]).abs() <= 4. * f32::EPSILON * scale))
+                })
+            {
+                continue;
+            }
+            if separated(&v, &w, t.geo_n, margin) || separated(&v, &w, u.geo_n, margin) {
+                continue;
+            }
+            let mut away = false;
+            for x in [t.e1, t.e2, std::array::from_fn(|k| t.e2[k] - t.e1[k])] {
+                for y in [u.e1, u.e2, std::array::from_fn(|k| u.e2[k] - u.e1[k])] {
+                    let n = [
+                        x[1] * y[2] - x[2] * y[1],
+                        x[2] * y[0] - x[0] * y[2],
+                        x[0] * y[1] - x[1] * y[0],
+                    ];
+                    if separated(&v, &w, n, margin) {
+                        away = true;
+                        break;
+                    }
+                }
+                if away {
+                    break;
+                }
+            }
+            if !away {
+                ret.flags[i] = 1.;
+                break;
+            }
+        }
+    }
+    ret
+}
+
+/// Conservative union of partner projections in source barycentric space.
+/// Two 12-bit endpoints per axis, stored as an exactly representable integer
+/// in a float component. Fall back to the full source for a degenerate basis.
+#[cfg(target_os = "macos")]
+pub(crate) fn partner_bounds(tris: &[PackedTri], source: usize, partners: &[u32]) -> [f32; 3] {
+    let t = &tris[source];
+    let a = t.e1.map(f64::from);
+    let b = t.e2.map(f64::from);
+    let dot = |x: [f64; 3], y: [f64; 3]| x.iter().zip(y).map(|(a, b)| a * b).sum::<f64>();
+    let aa = dot(a, a);
+    let ab = dot(a, b);
+    let bb = dot(b, b);
+    let det = aa * bb - ab * ab;
+    let pack = |lo: f64, hi: f64| -> f32 {
+        let l = ((lo - 0.0005).clamp(0., 1.) * 4095.).floor() as u32;
+        let h = ((hi + 0.0005).clamp(0., 1.) * 4095.).ceil() as u32;
+        ((h << 12) | l) as f32
+    };
+    if det <= aa * bb * 1e-5 || partners.is_empty() {
+        return [pack(0., 1.), pack(0., 1.), 0.];
+    }
+    let (mut ul, mut uh, mut vl, mut vh) = (f64::INFINITY, f64::NEG_INFINITY, f64::INFINITY, f64::NEG_INFINITY);
+    for &i in partners {
+        for p in vertices(&tris[i as usize]) {
+            let q = std::array::from_fn(|k| f64::from(p[k]) - f64::from(t.v0[k]));
+            let aq = dot(a, q);
+            let bq = dot(b, q);
+            let u = (bb * aq - ab * bq) / det;
+            let v = (aa * bq - ab * aq) / det;
+            ul = ul.min(u);
+            uh = uh.max(u);
+            vl = vl.min(v);
+            vh = vh.max(v);
+        }
+    }
+    [pack(ul, uh), pack(vl, vh), 0.]
+}
+
+/// Point projection on the actual coincident partner. Use f64 to avoid a
+/// traversal tie or f32 zero-distance intersection defining event order.
+pub(crate) fn partner_at(
+    tris: &[PackedTri],
+    pairs: &ContactPairs,
+    source: u32,
+    p: [f32; 3],
+) -> Option<(u32, f32, f32)> {
+    for &idx in pairs.partners.get(source as usize)? {
+        let t = &tris[idx as usize];
+        let a = t.e1.map(f64::from);
+        let b = t.e2.map(f64::from);
+        let q = std::array::from_fn::<_, 3, _>(|k| f64::from(p[k]) - f64::from(t.v0[k]));
+        let dot64 = |x: [f64; 3], y: [f64; 3]| x.iter().zip(y).map(|(a, b)| a * b).sum::<f64>();
+        let aa = dot64(a, a);
+        let ab = dot64(a, b);
+        let bb = dot64(b, b);
+        let aq = dot64(a, q);
+        let bq = dot64(b, q);
+        let det = aa * bb - ab * ab;
+        if det <= 1e-30 {
+            continue;
+        }
+        let u = (bb * aq - ab * bq) / det;
+        let v = (aa * bq - ab * aq) / det;
+        if u >= -1e-7 && v >= -1e-7 && u + v <= 1. + 1e-7 {
+            return Some((idx, u.max(0.) as f32, v.max(0.) as f32));
+        }
+    }
+    None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn tri(z: f32, flipped: bool, material: u32, object: u32) -> PackedTri {
+        let (e1, e2, normal) = if flipped {
+            ([0., 1., 0.], [1., 0., 0.], [0., 0., -1.])
+        } else {
+            ([1., 0., 0.], [0., 1., 0.], [0., 0., 1.])
+        };
+        PackedTri {
+            v0: [0., 0., z],
+            e1,
+            e2,
+            n0: normal,
+            n1: normal,
+            n2: normal,
+            geo_n: normal,
+            uv0: [0.; 2],
+            uv1: [0.; 2],
+            uv2: [0.; 2],
+            extra_uv: [[0.; 2]; 3],
+            mat_idx: material,
+            obj_idx: object,
+        }
+    }
+    #[test]
+    fn exact_partner_not_a_real_gap() {
+        let a = tri(0.2, true, 1, 1);
+        let b = tri(0.2, false, 0, 0);
+        let tris = [a, b];
+        let p = build(&tris, |m| m == 1);
+        assert_eq!(p.flags, [2., 2.]);
+        assert_eq!(partner_at(&tris, &p, 0, [0.2, 0.3, 0.2]), Some((1, 0.2, 0.3)));
+        assert!(partner_at(&tris, &p, 0, [0.8, 0.8, 0.2]).is_none());
+        let tris = [tri(0.200001, true, 1, 1), b];
+        let p = build(&tris, |m| m == 1);
+        assert_eq!(p.flags, [1., 0.]);
+        assert!(p.partners.iter().all(Vec::is_empty));
+    }
+    #[test]
+    fn tilted_interface_is_not_coincident() {
+        let a = tri(0.2, true, 1, 1);
+        let mut b = tri(0.2, false, 0, 0);
+        b.e1[2] = 0.00001;
+        // The loose normal-dot test alone would accept this pair.
+        b.geo_n = [-0.00001, 0., 1.];
+        let p = build(&[a, b], |m| m == 1);
+        assert!(p.flags.iter().all(|&v| v < 1.5));
+        assert!(p.partners.iter().all(Vec::is_empty));
+    }
+    #[test]
+    fn distant_surface_uses_regular_origin() {
+        let tris = [tri(0.3, true, 1, 1), tri(0.2, false, 0, 0)];
+        assert_eq!(build(&tris, |m| m == 1).flags, [0., 0.]);
+    }
+}

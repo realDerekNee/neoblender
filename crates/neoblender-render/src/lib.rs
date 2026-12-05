@@ -6,9 +6,11 @@
 //! per-frame animation rendering with motion blur and temporal reprojection stability filtering,
 //! hidden-line SVG blueprints, and FFmpeg MP4/GIF export.
 
+mod adaptive;
 pub mod bvh;
 mod bvh4;
 mod clock;
+mod contact_pair;
 pub mod cycles_tex;
 pub mod envmap;
 pub mod microfacet;
@@ -551,6 +553,54 @@ mod tests {
                 sc.trace_ms, sg.trace_ms
             );
             assert!(psnr > 40.0, "GPU image diverges from CPU: {psnr:.1} dB");
+        }
+    }
+
+    /// Exercise both adaptive Metal kernels beyond the first convergence
+    /// checkpoint, and make sure that real Metal (not CPU fallback) agrees
+    /// with the shared CPU rule.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn gpu_matches_cpu_adaptive() {
+        if crate::gpu_device_name().is_none() {
+            return;
+        }
+        for transmissive in [false, true] {
+            let mut scene = build_rich_test_scene();
+            if !transmissive {
+                for m in scene.materials.values_mut() {
+                    m.transmission = 0.;
+                    m.alpha = 1.;
+                }
+            }
+            let frame = evaluate_static(&scene, 0.0, &BTreeMap::new());
+            let mut opts = PathTraceOptions {
+                width: 96,
+                height: 72,
+                samples: 128,
+                denoise: false,
+                seed: 9,
+                device: crate::RenderDevice::Cpu,
+                ..PathTraceOptions::default()
+            };
+            crate::adaptive::TEST_THRESHOLD.with(|c| c.set(Some(0.01)));
+            let (cpu, sc) = render_pathtrace_with_stats(&scene, &frame, &opts);
+            opts.device = crate::RenderDevice::Gpu;
+            let (gpu, sg) = render_pathtrace_with_stats(&scene, &frame, &opts);
+            crate::adaptive::TEST_THRESHOLD.with(|c| c.set(None));
+            assert_eq!((sc.device, sg.device), ("cpu", "metal"));
+            let mse = cpu
+                .rgba
+                .iter()
+                .zip(&gpu.rgba)
+                .map(|(a, b)| (*a as f64 - *b as f64).powi(2))
+                .sum::<f64>()
+                / cpu.rgba.len() as f64;
+            let psnr = 10. * (255.0_f64.powi(2) / mse.max(1e-12)).log10();
+            assert!(
+                psnr > 35.,
+                "adaptive GPU/CPU parity: {psnr:.2} dB, transmission={transmissive}"
+            );
         }
     }
 

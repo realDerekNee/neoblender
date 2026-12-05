@@ -590,3 +590,137 @@ improve warm Metal time; do not infer radiance convergence from stable guides.
 A shared NVIDIA/Metal adaptive-sampling implementation is still pending the
 separate NVIDIA on-card validation and integration. This round does not change
 CUDA, the existing adaptive criterion, scene/material IR, AgX, or sampler.
+
+## Round 13: coincident dielectric–opaque interface acceptance
+
+This supersedes the earlier use of exactly coincident Cycles Metal output as
+the ground truth. The intended boundary condition is the **positive air-gap
+limit** of two otherwise unchanged surfaces. Keep the original model at exact
+contact for the engine under test; do not change exported geometry, materials,
+lighting, or camera to obtain a pass.
+
+1. Render diagnostic variants with 10 µm (0.01 mm) and 1 µm (0.001 mm)
+   separation, using independent Cycles CPU and Metal. Use the same frame,
+   raw linear HDR, resolution, ≥2048 spp, no denoise/adaptive sampling.
+2. Confirm the CPU/Metal and gap-to-gap values converge within sampling noise
+   in both linear ROI means and display images before adopting a reference.
+   If not converged, report this and increase convergence or investigate
+   numerics; do not choose a convenient device or gap.
+3. Compare the unchanged exactly-contact scene on each backend to this
+   reference. Signed linear ROI bias must be within ±1%; CPU and GPU must
+   also agree. Turntable base display PSNR target ≥35 dB. Report raw linear
+   means, ROI definition, display transform and component-wise/visual results.
+   Retain the independent 0.1 mm gap control; no regression accepted.
+4. An implementation must respect scattering through the dielectric exit
+   followed by the substrate event, with appropriate incident/outgoing
+   medium state, Fresnel/TIR, source primitive exclusion, and connection /
+   shadow visibility. A numeric proxy gap can diagnose origins and ordering,
+   not establish a physical fix. Exact contact must be independent of
+   primitive traversal order. Do not port failed offset/medium experiments
+   as defaults.
+
+The revised acceptance rule applies to CPU, Metal and the independent
+CUDA/OptiX backend. It does not authorize any CUDA source change in this round.
+
+### Ordered contact-event implementation (CPU / Metal)
+
+The shared host code `contact_pair.rs` finds opposing planes of *distinct*
+objects (dielectric and opaque), using an AABB broad phase and an error
+bound on the floating-point plane representation. A near but noncoincident
+surface is **not** a paired event. Exact pair candidates still require a
+point inside the partner triangle; a broad-phase AABB overlap is not proof
+of contact. Do not translate vertices, alter `on()`, or blend material
+parameters. Material IR, AgX, light sampling and geometry export are unchanged.
+
+- If the closest-hit tie selects the substrate while crossing out of a
+  dielectric, first select the validated dielectric face and evaluate its
+  usual glass BSDF in the incident/outgoing geometric half-spaces.
+- After scattering out of that face, visit the partner at zero distance on
+  the same ray, with its own material, geometric/shading normal, and normal
+  bounce/visibility rules. Reflection and TIR into the original half-space
+  must **not** visit the partner. Apply the same ordering for a null alpha
+  event. Exclude the source primitive; nonpaired near continuations retain
+  the ordinary source exclusion. Neither the shadow-ray BSDF nor emission
+  is replaced by an artificial opacity.
+- If the substrate scatters back toward the coincident dielectric, the
+  dielectric is the next entry event instead of skipping the air-gap limit.
+- Metal stores candidate flags and compact partner indices in unused
+  triangle padding (or a conservative barycentric extent for many partners).
+  Only a validated coincident candidate uses the point probe; strict
+  interior hits can be resolved by direct barycentric projection. Ordinary
+  opaque hits retain hardware nearest intersection. The resident metadata
+  cache is invalidated if modified geometry can reach a dielectric, moves
+  a dielectric, or changes the origin error scale.
+
+Scope: dielectric–opaque opposite faces, not a general nested dielectric
+priority/volume solver. Guide AOVs are not yet a complete contact-aware
+specular-chain estimator. No CUDA files changed. The independently rendered
+10/1 µm CPU/Metal references and contact controls are in this machine's
+round13 report. Port the ordering/half-space semantics, not the Metal
+padding ABI or any empirical offset: validate against the same microgap
+reference on the target device before enabling. The exact-contact result
+must be independent of the BVH tie. Report convergence and low-spp separately.
+
+### Adaptive sampling
+
+The user-requested Metal port takes the shared `adaptive.rs` convergence
+rule tested by the NVIDIA workstream (9300918) as the source of truth.
+For still images the CPU and Metal now agree on the user parameters:
+noise threshold 0.01 by default for denoised stills (internal criterion
+threshold = user value × 5); the automatic minimum is
+`max(4, ceil(16 / threshold^0.3))`, and checks occur on aligned 16-sample
+boundaries. The first check at the default threshold is after 80 spp.
+Exact raw/fixed-spp reference renders remain fixed by default.
+`NB_ADAPTIVE=off` disables, `NB_ADAPTIVE=auto` selects the automatic
+threshold, numeric values set the user threshold, and
+`NB_ADAPTIVE_MIN` overrides the minimum. Low sample counts below the first
+check are fixed sample count (including 12/32 spp).
+
+Both backends accumulate total RGB and the half-sum of Sobol sample
+indices for which `popcount(index & 0xaaaaaaaa) & 1` is nonzero.
+The per-pixel error is `Σ|sum - 2*half| / n / (1e-4 + sqrt(Σsum/n))`.
+A pixel can stop only if it and its available 8 neighbours converge.
+A stopped pixel stays stopped; normalize all sums by that pixel's actual
+sample count. Metal wavefront raygen checks the active mask before
+generating rays, then compacts the live path queue; the megakernel
+specializes away the half-sum buffers when disabled. Metal uses two GPU
+kernels for the convergence and neighbourhood passes at the shared
+checkpoints. The current implementation does **not** claim the dedicated
+compacted pixel-list dispatch of the separate CUDA backend. Existing
+explicit animation-variance experimentation remains opt-in; do not infer
+radiance convergence from stable guide AOVs or use the still criterion
+as a temporal reuse acceptance test.
+
+R13 measured on MacBook M4 Max with Cycles 5.2.3 RC, 2048 spp raw:
+across the physical/alpha plates and turntable, the 10 µm/1 µm reference
+means on CPU and Metal differ by at most 0.0063% (fixed ROIs).
+Against the new reference at 2048 spp, physical contact bias went
+from -59.02% to -0.164%; alpha went from -49.83% to -1.039%
+(8192-spp Metal vs 8192-spp microgap: -0.990%, 44.52 dB).
+Turntable base improved from 23.08 to 34.92 dB (8192 spp: 37.65 dB;
+residual linear bias -3.79%). The CPU prototype implementing the same
+event order agrees with Metal to within 0.006% of ROI means at 2048 spp.
+The 0.1 mm controls have byte-identical fixed-spp Metal AOVs to R12;
+the alpha gap still has its prior -1.006% mean difference. Do not
+interpret these fixed probes as full nested-media parity.
+
+The two-stage host scan avoids near-SAT classification in Metal when
+there is no exact pair. The final scan's raw and guide AOVs are byte-identical
+to the pre-scan candidate across 11 contact/gap/low-spp checks. Static q01
+and static/moving caustics match the R12 display outputs exactly. The
+moving-caustics CPU contact/update stage dropped from 2082 to 1049 ms
+across 61 frames; traversal cost on the actual paired scene remains a
+shortfall. Turntable base at 12/32 spp is 31.49/33.04 dB relative to the
+2048-spp microgap, below Cycles' 32.59/34.18 dB. The experimental
+paired-specular auxiliary guide (31.43/33.38 dB) and alternate denoise
+modes did not satisfy both thresholds, so they are not the default.
+
+At fixed 256-spp maximum and user noise threshold 0.01 the Metal and
+CPU adaptive active masks track closely (240-spp checkpoint: turntable
+82.0/82.1%, q01 73.6/73.7%, caustics 70.9/70.9%, flange 80.8/80.8%).
+Against independent 1024-spp fixed renders, Metal raw full-image PSNR
+loss vs 256 fixed is at most 0.046 dB across these four fixtures.
+CPU/Metal adaptive display parity is 51.6–69.6 dB. The Metal checkpoint
+dispatch overhead can exceed the saved work in a small or cold render;
+this is a rule-parity port, not a universal speed claim. Fixed 12/32 spp
+and resident animation do not turn on this still sampling rule.

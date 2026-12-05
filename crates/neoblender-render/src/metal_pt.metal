@@ -30,6 +30,7 @@ constant bool FC_HAS_VOLUME [[function_constant(1)]];
 constant bool FC_HAS_TRANSMISSION [[function_constant(2)]];
 constant bool FC_HAS_TEXTURE [[function_constant(3)]];
 constant bool FC_HAS_RASTER [[function_constant(4)]];
+constant bool FC_ADAPTIVE [[function_constant(5)]];
 
 struct Params {
     uint width, height, sample_start, sample_count;
@@ -1201,6 +1202,86 @@ constant uint EXACT_SURFACE_BIT = 0x80000000u;
 constant uint SOURCE_ALPHA_BIT = 0x40000000u;
 constant uint SURFACE_TRI_MASK = 0x3fffffffu;
 
+// A paired event consists of two different objects' opposing, coincident
+// geometric faces, one transmissive and one substrate. The error bound
+// recognizes floating-point representations of the *same* plane; it is
+// not an origin displacement or a gap-closing threshold for transport.
+inline bool paired_faces(thread const Ctx &c, uint source, uint target, float3 p) {
+    if (source == target) return false;
+    TriG a = c.tris[source], b = c.tris[target];
+    if (a.obj == b.obj || dot(a.gn.xyz,b.gn.xyz) > -0.9999f) return false;
+    bool at = c.mats[a.mat].p1.z > WEIGHT_CUTOFF;
+    bool bt = c.mats[b.mat].p1.z > WEIGHT_CUTOFF;
+    if (at == bt) return false;
+    float3 av = c.triv[source].v0.xyz, bv = c.triv[target].v0.xyz;
+    float err = 4.0f * FLT_EPSILON * max(maxc(abs(p)),max(maxc(abs(av)),maxc(abs(bv))));
+    return abs(dot(av-bv, a.gn.xyz)) <= err && abs(dot(av-bv,b.gn.xyz)) <= err;
+}
+inline bool is_paired_hit(thread const Ctx &c, uint skip, uint hit, float t, float3 p) {
+    if (skip == 0xffffffffu || (skip & EXACT_SURFACE_BIT) == 0u) return false;
+    uint source=skip & SURFACE_TRI_MASK;
+    if(c.tris[source].gn.w<1.5f || c.tris[hit].gn.w<1.5f) return false;
+    float err = 4.0f * FLT_EPSILON * maxc(abs(p));
+    return t <= err && paired_faces(c,source,hit,p);
+}
+// Detect the simultaneous boundary with a short geometric point probe,
+// independent of the outgoing ray's incidence angle. Return its barycentric
+// location, but shade at t=0 on the original ray. The partner is visited only
+// when the ray leaves the source half-space. On reflection into the source,
+// it must not be visited (in particular TIR cannot hit the substrate).
+__attribute__((noinline)) HitG paired_boundary(thread const Accels &A, thread const Ctx &c, float3 p, uint source) {
+    HitG out; out.hit = false;
+    TriG st = c.tris[source];
+    if (st.gn.w<1.5f) return out;
+    TriV sv = c.triv[source];
+    if (st.gn.w>2.5f) {
+        uint ids[3]={uint(sv.v0.w),uint(sv.e1.w),uint(sv.e2.w)};
+        bool uncertain=false;
+        for (uint k=0u;k<3u;++k) {
+            if(ids[k]==0u) continue;
+            uint t=ids[k]-1u;
+            TriV tv=c.triv[t];
+            float3 a=tv.e1.xyz,b=tv.e2.xyz,q=p-tv.v0.xyz;
+            float aa=dot(a,a),bb=dot(b,b),ab=dot(a,b),aq=dot(a,q),bq=dot(b,q);
+            float det=aa*bb-ab*ab;
+            if(det<=aa*bb*1e-5f) {uncertain=true;continue;}
+            float u=(bb*aq-ab*bq)/det,v=(aa*bq-ab*aq)/det;
+            // Strict interior only; let the robust AS adjudicate edges.
+            float tol=1e-4f;
+            if(u>tol && v>tol && u+v<1.f-tol) {
+                out.hit=true;out.t=0.f;out.tri=t;out.u=u;out.v=v;return out;
+            }
+            if(u>=-tol && v>=-tol && u+v<=1.f+tol) uncertain=true;
+        }
+        if(!uncertain) return out;
+    }
+    float3 n = st.gn.xyz;
+    float err = 4.0f * FLT_EPSILON * max(maxc(abs(p)),maxc(abs(sv.v0.xyz)));
+    if (err <= 0.0f) return out;
+    intersection_params ip; ip.assume_geometry_type(geometry_type::triangle);
+    ip.force_opacity(forced_opacity::non_opaque);
+    ray probe(p-n*err,n,0.0f,2.0f*err);
+    for (uint pass=0u;pass<2u;++pass) {
+        if (pass==0u && c.P->n_opaque==0u) continue;
+        if (pass==1u && (!FC_HAS_TRANSPARENT || c.P->has_transparent==0u)) continue;
+        intersection_query<triangle_data> q;
+        if (pass==0u) q.reset(probe,A.opaque,ip); else q.reset(probe,A.transp,ip);
+        while(q.next()) {
+            if(q.get_candidate_intersection_type()!=intersection_type::triangle) continue;
+            uint t=c.prim_to_tri[(pass==0u?0u:c.P->n_opaque)+q.get_candidate_primitive_id()];
+            if (paired_faces(c,source,t,p)) q.commit_triangle_intersection();
+        }
+        if (q.get_committed_intersection_type()==intersection_type::triangle) {
+            out.hit=true; out.t=0.0f;
+            out.tri=c.prim_to_tri[(pass==0u?0u:c.P->n_opaque)+q.get_committed_primitive_id()];
+            float2 uv=q.get_committed_triangle_barycentric_coord();
+            out.u=uv.x;out.v=uv.y;
+            return out;
+        }
+    }
+    return out;
+}
+
 // Keep the uncommon exact-contact traversal out of the ordinary closest-hit
 // function's live register set. Only a transmissive source sets the marker.
 __attribute__((noinline)) HitG exact_surface_hit(thread const Accels &A, thread const Ctx &c, float3 o, float3 d, uint skip_tri) {
@@ -1210,11 +1291,15 @@ __attribute__((noinline)) HitG exact_surface_hit(thread const Accels &A, thread 
 
     uint skip = skip_tri & SURFACE_TRI_MASK;
     bool source_alpha = FC_HAS_TRANSPARENT && (skip_tri & SOURCE_ALPHA_BIT) != 0u;
+    HitG partner;partner.hit=false;
+    if(c.tris[skip].gn.w>1.5f) partner=paired_boundary(A,c,o,skip);
+    if (partner.hit && dot(d,c.tris[skip].gn.xyz)>0.0f) return partner;
+    uint reject = partner.hit ? partner.tri : skip;
     intersector<triangle_data> it;
     it.assume_geometry_type(geometry_type::triangle);
     it.force_opacity(forced_opacity::opaque);
     if (c.P->n_opaque > 0u) {
-        if (source_alpha) {
+        if (source_alpha && !partner.hit) {
             auto h = it.intersect(ray(o, d, 0.0f, tmax),A.opaque);
             if (h.type == intersection_type::triangle) {
                 out.hit = true; out.t = h.distance; tmax = h.distance;
@@ -1229,7 +1314,8 @@ __attribute__((noinline)) HitG exact_surface_hit(thread const Accels &A, thread 
             q.reset(ray(o, d, 0.0f, tmax),A.opaque, ip);
             while (q.next()) {
                 if (q.get_candidate_intersection_type() == intersection_type::triangle &&
-                   c.prim_to_tri[q.get_candidate_primitive_id()] != skip) q.commit_triangle_intersection();
+                   c.prim_to_tri[q.get_candidate_primitive_id()] != skip &&
+                   c.prim_to_tri[q.get_candidate_primitive_id()] != reject) q.commit_triangle_intersection();
             }
             if (q.get_committed_intersection_type() == intersection_type::triangle) {
                 out.hit = true; out.t = q.get_committed_distance(); tmax = out.t;
@@ -1239,7 +1325,7 @@ __attribute__((noinline)) HitG exact_surface_hit(thread const Accels &A, thread 
         }
     }
     if (FC_HAS_TRANSPARENT && c.P->has_transparent != 0u) {
-        if (!source_alpha) {
+        if (!source_alpha && !partner.hit) {
             auto h = it.intersect(ray(o, d, 0.0f, tmax),A.transp);
             if (h.type == intersection_type::triangle && h.distance < tmax) {
                 out.hit = true; out.t = h.distance;
@@ -1254,7 +1340,8 @@ __attribute__((noinline)) HitG exact_surface_hit(thread const Accels &A, thread 
             q.reset(ray(o, d, 0.0f, tmax),A.transp, ip);
             while (q.next()) {
                 if (q.get_candidate_intersection_type() == intersection_type::triangle &&
-                   c.prim_to_tri[c.P->n_opaque + q.get_candidate_primitive_id()] != skip) q.commit_triangle_intersection();
+                   c.prim_to_tri[c.P->n_opaque + q.get_candidate_primitive_id()] != skip &&
+                   c.prim_to_tri[c.P->n_opaque + q.get_candidate_primitive_id()] != reject) q.commit_triangle_intersection();
             }
             if (q.get_committed_intersection_type() == intersection_type::triangle &&
                q.get_committed_distance() < tmax) {
@@ -1333,6 +1420,36 @@ inline HitG closest_hit(thread const Accels &A, thread const Ctx &c, float3 o, f
         }
     }
     return out;
+}
+
+// Reject the large noncontact area of a substrate triangle before a point
+// probe. The host bounds are rounded outwards in barycentric space.
+inline bool possible_pair_uv(TriV tv,float2 uv) {
+    uint a=uint(tv.v0.w),b=uint(tv.e1.w);
+    float2 lo=float2(a&4095u,b&4095u)/4095.f;
+    float2 hi=float2(a>>12,b>>12)/4095.f;
+    return all(uv>=lo) && all(uv<=hi);
+}
+
+// At a coincident exit, traversal tie order must not choose the opaque
+// substrate ahead of the dielectric. Only the beauty ray path uses this
+// ordering helper (guide kernels have separate buffer layouts).
+inline HitG beauty_hit(thread const Accels &A, thread const Ctx &c, float3 o, float3 d, uint skip) {
+    HitG h=closest_hit(A,c,o,d,skip);
+    if (FC_HAS_TRANSMISSION && h.hit && c.tris[h.tri].gn.w>1.5f && c.mats[c.tris[h.tri].mat].p1.z<=WEIGHT_CUTOFF && dot(d,c.tris[h.tri].gn.xyz)<0.f) {
+        // The ray arriving from inside the dielectric must scatter at its
+        // exit first; after it already did so, retain the substrate hit.
+        if (!(skip!=0xffffffffu && (skip&EXACT_SURFACE_BIT) && is_paired_hit(c,skip,h.tri,h.t,o))) {
+            TriV tv=c.triv[h.tri];
+            if (c.tris[h.tri].gn.w==2.f && !possible_pair_uv(tv,float2(h.u,h.v))) return h;
+            float3 p=tv.v0.xyz+h.u*tv.e1.xyz+h.v*tv.e2.xyz;
+            HitG partner=paired_boundary(A,c,p,h.tri);
+            if (partner.hit && dot(d,c.tris[partner.tri].gn.xyz)>0.0f) {
+                partner.t=h.t;return partner;
+            }
+        }
+    }
+    return h;
 }
 
 // Only alpha transparency lets light through (glass blocks shadow rays, like Cycles).
@@ -1673,7 +1790,8 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
     constant Params &P = *c.P;
     float3 o = st.o, d = st.d;
     {
-        HitG h = closest_hit(accel, c, o, d, st.skip_tri);
+        uint incoming_skip = st.skip_tri;
+        HitG h = beauty_hit(accel, c, o, d, incoming_skip);
         st.skip_tri = 0xffffffffu;
         float t_geo = h.hit ? h.t : INFINITY;
 
@@ -1747,6 +1865,7 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
         TriG tri = c.tris[h.tri];
         device const MatG &m = c.mats[tri.mat];
         float3 p = o + d * h.t;
+        bool paired = FC_HAS_TRANSMISSION && is_paired_hit(c,incoming_skip,h.tri,h.t,p);
         if (st.camera_ray) st.prim_depth = min(h.t, 65000.0f);
         st.path_len += h.t;
         float3 wi = -d;
@@ -1766,8 +1885,11 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
                     st.n_transp += 1;
                     if (st.n_transp >= MAX_TRANSPARENT) return false;
                     st.mis_distance += h.t;
-                    st.o = p;
-                    st.skip_tri = h.tri;
+                    if (FC_HAS_TRANSMISSION && tri.gn.w>1.5f) {
+                        TriV tv=c.triv[h.tri];
+                        st.o=tv.v0.xyz+h.u*tv.e1.xyz+h.v*tv.e2.xyz;
+                        st.skip_tri=h.tri|EXACT_SURFACE_BIT|SOURCE_ALPHA_BIT;
+                    } else {st.o = p;st.skip_tri = h.tri;}
                     return true;
                 }
             }
@@ -1882,7 +2004,7 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
         st.camera_ray = false;
         // At edges keep the existing numerical offset to avoid hitting a
         // neighboring triangle of the same surface due to rounding.
-        if (FC_HAS_TRANSMISSION && m.p1.z > WEIGHT_CUTOFF && h.tri < SURFACE_TRI_MASK &&
+        if (FC_HAS_TRANSMISSION && ((m.p1.z > WEIGHT_CUTOFF && tri.gn.w>0.5f) || paired) && h.tri < SURFACE_TRI_MASK &&
             min(1.0f - h.u - h.v, min(h.u, h.v)) > 2e-7f) {
             TriV tv = c.triv[h.tri];
             st.o = tv.v0.xyz + h.u * tv.e1.xyz + h.v * tv.e2.xyz;
@@ -2172,6 +2294,8 @@ kernel void render(primitive_acceleration_structure accel [[buffer(0)]],
                    device const TexMatG *texmats [[buffer(25),function_constant(FC_HAS_TEXTURE)]],
                    device const TexTriG *uvs [[buffer(26),function_constant(FC_HAS_TEXTURE)]],
                    device const TexSceneG *texscene [[buffer(27),function_constant(FC_HAS_TEXTURE)]],
+                   device float4 *acc_h [[buffer(28),function_constant(FC_ADAPTIVE)]],
+                   device const uint *active [[buffer(29),function_constant(FC_ADAPTIVE)]],
                    uint2 gid [[thread_position_in_grid]]) {
     if (gid.x >= P.width || gid.y >= P.height) return;
     Ctx c;
@@ -2192,7 +2316,9 @@ kernel void render(primitive_acceleration_structure accel [[buffer(0)]],
     float n_done = 0.0f;
     uint idx = py * P.width + px;
     bool skip_pixel = false;
-    if (P.adaptive_threshold > 0.0f && P.sample_start >= P.adaptive_min_spp) {
+    float3 class_a = float3(0.f);
+    if (FC_ADAPTIVE) {skip_pixel = active[idx]==0u;}
+    else if (P.adaptive_threshold > 0.0f && P.sample_start >= P.adaptive_min_spp) {
         float4 ac = acc_c[idx];
         float n = max(acc_a[idx].w, 1.0f);
         float mean = (0.2126f * ac.x + 0.7152f * ac.y + 0.0722f * ac.z) / n;
@@ -2240,11 +2366,16 @@ kernel void render(primitive_acceleration_structure accel [[buffer(0)]],
                 st.L=mix(st.L,c.texscene->fog_color.xyz,a);
             }
             sc += st.L; sa += st.albedo; sn += st.normal;
+            if (FC_ADAPTIVE && (popcount(si & 0xaaaaaaaau)&1u)) class_a+=st.L;
             float lum = 0.2126f * st.L.x + 0.7152f * st.L.y + 0.0722f * st.L.z;
             sum_lum2 += lum * lum;
             sum_depth += st.prim_depth;
             n_done += 1.0f;
         }
+    }
+    if (FC_ADAPTIVE) {
+        if(P.sample_start==0u) acc_h[idx]=float4(class_a,0.f);
+        else if(n_done>0.f) acc_h[idx]+=float4(class_a,0.f);
     }
     if (P.sample_start == 0u && !(P.guide_mode & 0x100u)) {
         acc_c[idx] = float4(sc, sum_lum2);
@@ -2302,6 +2433,7 @@ kernel void wf_raygen(constant Params &P [[buffer(0)]],
                       device atomic_uint *ctrl [[buffer(7)]],
                       device const float4 *acc_c [[buffer(8)]],
                       device const float4 *acc_a [[buffer(9)]],
+                      device const uint *active [[buffer(10)]],
                       uint3 gid [[thread_position_in_grid]]) {
     bool in_bounds = (gid.x < P.width && gid.y < P.height && gid.z < P.sample_count);
     bool valid = in_bounds;
@@ -2314,7 +2446,9 @@ kernel void wf_raygen(constant Params &P [[buffer(0)]],
         if ((P.guide_mode & 0x100u) && P.sample_start + gid.z < uint(acc_a[pixel_idx].w)) {
             valid=false;outs[pid].L=float4(0);
         }
-        if (valid && P.adaptive_threshold > 0.0f && P.sample_start >= P.adaptive_min_spp) {
+        if (valid && (P.guide_mode & 0x800u)) {
+            if(active[pixel_idx]==0u){valid=false;outs[pid].L=float4(0.f);}
+        } else if (valid && P.adaptive_threshold > 0.0f && P.sample_start >= P.adaptive_min_spp) {
             float4 ac = acc_c[pixel_idx];
             float n = max(acc_a[pixel_idx].w, 1.0f);
             float mean = (0.2126f * ac.x + 0.7152f * ac.y + 0.0722f * ac.z) / n;
@@ -2397,6 +2531,9 @@ kernel void wf_intersect(primitive_acceleration_structure accel [[buffer(0)]],
                          device float4 *hits [[buffer(5)]],
                          device const uint *q_in [[buffer(6)]],
                          device const uint *ctrl [[buffer(7)]],
+                         device const TriG *tris [[buffer(8)]],
+                         device const MatG *mats [[buffer(9)]],
+                         device const TriV *triv [[buffer(10)]],
                          uint tid [[thread_position_in_grid]]) {
     if (tid >= ctrl[2]) return;
     uint pid = q_in[tid];
@@ -2404,10 +2541,11 @@ kernel void wf_intersect(primitive_acceleration_structure accel [[buffer(0)]],
     Ctx c;
     c.P = &P;
     c.prim_to_tri = prim_to_tri;
+    c.tris = tris; c.mats = mats; c.triv = triv;
     Accels A;
     A.opaque = accel;
     A.transp = taccel;
-    HitG h = closest_hit(A, c, r.o_skip.xyz, r.d_len.xyz, as_type<uint>(r.o_skip.w));
+    HitG h = beauty_hit(A, c, r.o_skip.xyz, r.d_len.xyz, as_type<uint>(r.o_skip.w));
     hits[pid] = h.hit ? float4(h.t, h.u, h.v, as_type<float>(h.tri))
                       : float4(INFINITY, 0.0f, 0.0f, as_type<float>(0xffffffffu));
 }
@@ -2566,6 +2704,7 @@ kernel void wf_shade(constant Params &P [[buffer(0)]],
             TriG tri = tris[htri];
             device const MatG &m = mats[tri.mat];
             float3 p = o + d * wh.x;
+            bool paired = FC_HAS_TRANSMISSION && is_paired_hit(c,as_type<uint>(wr.o_skip.w),htri,wh.x,p);
             if (camera_ray) outs[pid].nrm.w = half(min(wh.x, 65000.0f));
             float3 wi = -d;
             float3 gn = tri.gn.xyz;
@@ -2584,8 +2723,11 @@ kernel void wf_shade(constant Params &P [[buffer(0)]],
                         n_transp += 1u;
                         if (n_transp >= MAX_TRANSPARENT) break;
                         mis_distance += wh.x;
-                        o = p;
-                        next_skip = htri;
+                        if (FC_HAS_TRANSMISSION && tri.gn.w>1.5f) {
+                            TriV tv=c.triv[htri];
+                            o=tv.v0.xyz+wh.y*tv.e1.xyz+wh.z*tv.e2.xyz;
+                            next_skip=htri|EXACT_SURFACE_BIT|SOURCE_ALPHA_BIT;
+                        } else {o=p;next_skip=htri;}
                         alive = true;
                         break;
                     }
@@ -2698,7 +2840,7 @@ kernel void wf_shade(constant Params &P [[buffer(0)]],
             min_ray_pdf = min(min_ray_pdf, pdf);
             camera_ray = false;
             // Use the same exact interior-face/self-exclusion rule as path_step.
-            if (FC_HAS_TRANSMISSION && m.p1.z > WEIGHT_CUTOFF && htri < SURFACE_TRI_MASK &&
+            if (FC_HAS_TRANSMISSION && ((m.p1.z > WEIGHT_CUTOFF && tri.gn.w>0.5f) || paired) && htri < SURFACE_TRI_MASK &&
                 min(1.0f - wh.y - wh.z, min(wh.y, wh.z)) > 2e-7f) {
                 TriV tv = c.triv[htri];
                 o = tv.v0.xyz + wh.y * tv.e1.xyz + wh.z * tv.e2.xyz;
@@ -2827,6 +2969,7 @@ kernel void wf_resolve(constant Params &P [[buffer(0)]],
                        device float4 *acc_c [[buffer(2)]],
                        device float4 *acc_a [[buffer(3)]],
                        device float4 *acc_n [[buffer(4)]],
+                       device float4 *acc_h [[buffer(5)]],
                        uint2 gid [[thread_position_in_grid]]) {
     if (gid.x >= P.width || gid.y >= P.height) return;
     uint npx = P.width * P.height;
@@ -2835,11 +2978,13 @@ kernel void wf_resolve(constant Params &P [[buffer(0)]],
     float sum_lum2 = 0.0f;
     float sum_depth = 0.0f;
     float n_done = 0.0f;
+    float3 class_a=float3(0.f);
     for (uint k = 0u; k < P.sample_count; k++) {
         WfOut o = outs[k * npx + idx];
         if (o.L.w > 0.5f) {
             float3 c = o.L.xyz;
             sc += c;
+            if ((P.guide_mode&0x800u) && (popcount((P.sample_start+k)&0xaaaaaaaau)&1u)) class_a+=c;
             sa += float3(o.alb.xyz);
             sn += float3(o.nrm.xyz);
             sum_depth += float(o.nrm.w);
@@ -2847,6 +2992,10 @@ kernel void wf_resolve(constant Params &P [[buffer(0)]],
             sum_lum2 += lum * lum;
             n_done += 1.0f;
         }
+    }
+    if(P.guide_mode&0x800u){
+        if(P.sample_start==0u) acc_h[idx]=float4(class_a,0.f);
+        else if(n_done>0.f) acc_h[idx]+=float4(class_a,0.f);
     }
     if (P.sample_start == 0u && !(P.guide_mode & 0x100u)) {
         acc_c[idx] = float4(sc, sum_lum2);
@@ -2857,4 +3006,31 @@ kernel void wf_resolve(constant Params &P [[buffer(0)]],
         acc_a[idx] += float4(sa, n_done);
         acc_n[idx] += float4(sn, sum_depth);
     }
+}
+
+// Cycles shared adaptive criterion: half-buffer error and 3x3 neighbour check.
+// Host dispatches only at Adaptive::next_stop; stopped pixels never resume.
+kernel void adaptive_check(constant Params &P [[buffer(0)]], device const float4 *sum [[buffer(1)]],
+    device const float4 *half_sum [[buffer(2)]], device const float4 *aov [[buffer(3)]],
+    device const uint *active [[buffer(4)]],device uint *own [[buffer(5)]],uint i [[thread_position_in_grid]]) {
+    if(i>=P.width*P.height)return;
+    if(!active[i]){own[i]=1u;return;}
+    float n=max(aov[i].w,1.f);
+    float3 c=sum[i].xyz,d=abs(c-2.f*half_sum[i].xyz);
+    float err=(d.x+d.y+d.z)/n/(1e-4f+sqrt(max((c.x+c.y+c.z)/n,0.f)));
+    own[i]=err<P.adaptive_threshold?1u:0u;
+}
+kernel void adaptive_dilate(constant Params &P [[buffer(0)]],device const uint *own [[buffer(1)]],
+    device uint *active [[buffer(2)]],device atomic_uint *count [[buffer(3)]],uint2 gid [[thread_position_in_grid]]) {
+    bool valid=gid.x<P.width && gid.y<P.height;bool stay=false;
+    if(valid){
+        uint i=gid.y*P.width+gid.x;
+        bool conv=true;
+        for(int y=max(0,int(gid.y)-1);y<=min(int(P.height)-1,int(gid.y)+1);++y)
+            for(int x=max(0,int(gid.x)-1);x<=min(int(P.width)-1,int(gid.x)+1);++x)
+                conv=conv && own[uint(y)*P.width+uint(x)]!=0u;
+        stay=active[i]!=0u && !conv;active[i]=stay?1u:0u;
+    }
+    uint cnt=simd_sum(stay?1u:0u);
+    if(simd_is_first()&&cnt)atomic_fetch_add_explicit(count,cnt,memory_order_relaxed);
 }
