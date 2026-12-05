@@ -1,0 +1,13 @@
+{
+  "id": "hs01_plate_holes",
+  "category": "hard_surface",
+  "features": ["csg", "instancing-of-cuts"],
+  "prompt": "Model a steel mounting plate. It is a rectangular plate 1.2 m long (X) by 0.8 m wide (Y) and 0.1 m thick, lying flat with its bottom face on the ground (z = 0), centered on the origin in X and Y. Cut a through-hole of radius 0.2 m in the center, and four through-holes of radius 0.05 m centered at (x, y) = (±0.45, ±0.25). Use at least 32 segments for round holes. Give it a brushed steel look (metallic).",
+  "probes": {
+    "solid": [[0.3, 0.0, 0.05], [0.0, 0.3, 0.05], [0.45, 0.0, 0.05], [-0.45, 0.34, 0.05]],
+    "empty": [[0.0, 0.0, 0.05], [0.17, 0.0, 0.05], [0.45, 0.25, 0.05], [-0.45, -0.25, 0.05], [0.45, -0.25, 0.05], [-0.45, 0.25, 0.05], [0.0, 0.0, 0.13]]
+  },
+  "checks": [
+    {"type": "material", "name": "steel is metallic", "at": [0.3, 0.0, 0.05], "metallic": [0.7, 1.0]}
+  ]
+}
