@@ -8,20 +8,9 @@ use std::path::Path;
 
 use crate::object_world_matrix;
 
-/// Standard IEEE 802.3 CRC-32 (reflected polynomial 0xEDB88320).
+/// Standard IEEE 802.3 CRC-32 (reflected polynomial 0xEDB88320), as used by ZIP.
 pub(crate) fn crc32_ieee(data: &[u8]) -> u32 {
-    let mut crc: u32 = 0xFFFF_FFFF;
-    for &byte in data {
-        crc ^= byte as u32;
-        for _ in 0..8 {
-            if (crc & 1) != 0 {
-                crc = (crc >> 1) ^ 0xEDB8_8320;
-            } else {
-                crc >>= 1;
-            }
-        }
-    }
-    !crc
+    crc32fast::hash(data)
 }
 
 struct ZipEntryRecord {
@@ -41,8 +30,9 @@ fn build_zip(entries: &[(&str, &[u8])]) -> Result<Vec<u8>, String> {
         let crc = crc32_ieee(raw);
         let uncompressed_size = raw.len() as u32;
 
-        // Try raw DEFLATE (ZIP compression method 8); fall back to STORE (0) if not smaller
-        let mut encoder = DeflateEncoder::new(Vec::new(), Compression::default());
+        // Try raw DEFLATE (ZIP compression method 8); fall back to STORE (0) if not smaller.
+        // Level 4: the model XML comes out 2-5% larger than at the default level 6, ~3x faster.
+        let mut encoder = DeflateEncoder::new(Vec::new(), Compression::new(4));
         encoder
             .write_all(raw)
             .map_err(|e| format!("DEFLATE write error for {}: {}", name, e))?;
