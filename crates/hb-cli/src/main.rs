@@ -84,6 +84,7 @@ fn cmd_eval(args: &[String]) -> Result<(), String> {
     let mut no_denoise = false;
     let mut look = ViewTransform::AgX;
     let mut exposure = 0.0f32;
+    let mut device = hb_render::RenderDevice::Auto;
     let mut do_lint = false;
     let mut json_out = false;
 
@@ -123,6 +124,10 @@ fn cmd_eval(args: &[String]) -> Result<(), String> {
                 i += 2;
             }
             "--exposure" if i + 1 < args.len() => { exposure = args[i + 1].parse().unwrap_or(0.0); i += 2; }
+            "--device" if i + 1 < args.len() => {
+                device = hb_render::RenderDevice::parse(&args[i + 1]).ok_or_else(|| format!("--device expects auto|cpu|gpu, got `{}`", args[i + 1]))?;
+                i += 2;
+            }
             "--lint" => { do_lint = true; i += 1; }
             "--json" => { json_out = true; i += 1; }
             p if script_path.is_none() => { script_path = Some(p.to_string()); i += 1; }
@@ -204,13 +209,13 @@ fn cmd_eval(args: &[String]) -> Result<(), String> {
         let (img, st) = render_pathtrace_with_stats(
             &session.scene,
             &ev,
-            &PathTraceOptions { width, height, samples, denoise: !no_denoise, view: look, exposure, ..PathTraceOptions::default() },
+            &PathTraceOptions { width, height, samples, denoise: !no_denoise, view: look, exposure, device, ..PathTraceOptions::default() },
         );
         img.save_png(Path::new(p))?;
         if !json_out {
             println!(
-                "PATHTRACE {}: {}x{} {}spp in {:.1}ms (trace {:.1}ms, denoise {:.1}ms via {})",
-                p, width, height, samples, t.elapsed().as_secs_f64() * 1000.0, st.trace_ms, st.denoise_ms, st.denoiser
+                "PATHTRACE {}: {}x{} {}spp in {:.1}ms (trace {:.1}ms on {}, denoise {:.1}ms via {})",
+                p, width, height, samples, t.elapsed().as_secs_f64() * 1000.0, st.trace_ms, st.device, st.denoise_ms, st.denoiser
             );
         }
     }
@@ -327,7 +332,8 @@ USAGE:
     --out <file>           Export .glb / .obj / .stl / .3mf / .usda / .blend (repeatable)
     --render <out.png>     Ultra-fast CPU studio preview (--view quad|iso|cam|front|right|top)
     --filmstrip <out.png>  3x3 animation contact sheet with 3D motion trails
-    --pathtrace <out.png>  Built-in multi-threaded PBR path tracer + A-Trous denoiser
+    --pathtrace <out.png>  Built-in Cycles-matched path tracer (Metal GPU or CPU) + OIDN denoiser
+      --device auto|cpu|gpu  Path-tracer device (default auto: GPU when available; env HB_DEVICE)
     --draw <out.svg>       Dimensioned 4-view technical SVG blueprint
     --mp4 <out.mp4>        Render animation video (--mp4-pathtrace for path-traced video)
     --blend <out.blend>    Compile to 100% native .blend via persistent Blender 5.3 daemon

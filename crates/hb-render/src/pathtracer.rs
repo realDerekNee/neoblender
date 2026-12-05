@@ -40,6 +40,35 @@ pub struct PathTraceOptions {
     pub seed: u64,
     pub view: ViewTransform,
     pub exposure: f32,
+    /// Where to trace: `Auto` uses the Metal GPU when available (override with `HB_DEVICE=cpu|gpu`).
+    pub device: RenderDevice,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum RenderDevice {
+    #[default]
+    Auto,
+    Cpu,
+    Gpu,
+}
+
+impl RenderDevice {
+    pub fn parse(s: &str) -> Option<Self> {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "auto" => Some(Self::Auto),
+            "cpu" => Some(Self::Cpu),
+            "gpu" | "metal" => Some(Self::Gpu),
+            _ => None,
+        }
+    }
+
+    /// `Auto` resolved through `HB_DEVICE`; still `Auto` if unset.
+    fn resolve(self) -> Self {
+        if self != Self::Auto {
+            return self;
+        }
+        std::env::var("HB_DEVICE").ok().and_then(|v| Self::parse(&v)).unwrap_or(Self::Auto)
+    }
 }
 
 impl Default for PathTraceOptions {
@@ -53,6 +82,7 @@ impl Default for PathTraceOptions {
             seed: 42,
             view: ViewTransform::AgX,
             exposure: 0.0,
+            device: RenderDevice::Auto,
         }
     }
 }
@@ -62,6 +92,8 @@ pub struct PathTraceStats {
     pub trace_ms: f64,
     pub denoise_ms: f64,
     pub denoiser: &'static str,
+    /// "metal" or "cpu"
+    pub device: &'static str,
 }
 
 // Cycles defaults (Blender 5.x)
@@ -222,7 +254,7 @@ fn ensure_valid_specular_reflection(ng: [f32; 3], i: [f32; 3], n: [f32; 3]) -> [
 const FILTER_WIDTH: f32 = 1.5;
 const FILTER_TABLE: usize = 1024;
 
-fn filter_table() -> &'static [f32] {
+pub(crate) fn filter_table() -> &'static [f32] {
     static T: OnceLock<Vec<f32>> = OnceLock::new();
     T.get_or_init(|| {
         let n = 4096usize;
@@ -302,7 +334,7 @@ fn offset_origin(p: [f32; 3], ng: [f32; 3], toward: [f32; 3]) -> [f32; 3] {
 // Lights
 // ---------------------------------------------------------------------------------------------
 
-enum LightShape {
+pub(crate) enum LightShape {
     /// Rectangle: centre, unit axes, sizes, emitting normal (towards target).
     Rect { c: [f32; 3], u: [f32; 3], v: [f32; 3], lu: f32, lv: f32, n: [f32; 3] },
     /// Point / spot: position, radius, optional spot (axis, cos_half, smooth).
@@ -311,29 +343,29 @@ enum LightShape {
     Sun { d: [f32; 3], cos_half: f32, frame: ([f32; 3], [f32; 3]) },
 }
 
-struct AnalyticLight {
-    shape: LightShape,
+pub(crate) struct AnalyticLight {
+    pub(crate) shape: LightShape,
     /// Radiance (rect / sphere) or irradiance (sun)
-    le: [f32; 3],
+    pub(crate) le: [f32; 3],
 }
 
-struct MeshLight {
-    tri: u32,
-    area: f32,
-    le: [f32; 3],
+pub(crate) struct MeshLight {
+    pub(crate) tri: u32,
+    pub(crate) area: f32,
+    pub(crate) le: [f32; 3],
 }
 
-struct LightSet {
-    analytic: Vec<AnalyticLight>,
-    mesh: Vec<MeshLight>,
-    mesh_cdf: Vec<f32>,
+pub(crate) struct LightSet {
+    pub(crate) analytic: Vec<AnalyticLight>,
+    pub(crate) mesh: Vec<MeshLight>,
+    pub(crate) mesh_cdf: Vec<f32>,
     /// tri index -> mesh light index
-    tri_to_mesh: Vec<u32>,
+    pub(crate) tri_to_mesh: Vec<u32>,
     /// selection CDF over [analytic..., env, mesh-group]
-    sel_cdf: Vec<f32>,
-    sel_pdf: Vec<f32>,
-    env_entry: Option<usize>,
-    mesh_entry: Option<usize>,
+    pub(crate) sel_cdf: Vec<f32>,
+    pub(crate) sel_pdf: Vec<f32>,
+    pub(crate) env_entry: Option<usize>,
+    pub(crate) mesh_entry: Option<usize>,
 }
 
 /// Cycles `area_light_rect_sample` (Urena et al. 2013 spherical rectangle). Returns (point, pdf = 1/solid angle).
@@ -700,13 +732,13 @@ fn sample_light(ls: &LightSet, env: &EnvMap, bvh: &Bvh, p: [f32; 3], u: [f32; 4]
 // Materials / Principled closure
 // ---------------------------------------------------------------------------------------------
 
-struct MatInfo {
-    m: Material,
-    emission: [f32; 3],
+pub(crate) struct MatInfo {
+    pub(crate) m: Material,
+    pub(crate) emission: [f32; 3],
     /// alpha-transparent fraction (1 - alpha)
-    transparency: f32,
-    bump: Option<(f32, f32)>,
-    has_proc: bool,
+    pub(crate) transparency: f32,
+    pub(crate) bump: Option<(f32, f32)>,
+    pub(crate) has_proc: bool,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -1063,16 +1095,24 @@ fn sample_closure(c: &Closure, wi: [f32; 3], u: [f32; 4]) -> Option<([f32; 3], [
 // Render
 // ---------------------------------------------------------------------------------------------
 
-struct Ctx<'a> {
-    bvh: Bvh,
-    bvh4: Bvh4,
-    mats: Vec<MatInfo>,
-    obj_inv: Vec<[[f32; 4]; 3]>,
-    env: EnvMap,
-    lights: LightSet,
-    max_bounce: u32,
-    pixel_spread: f32,
+pub(crate) struct Ctx<'a> {
+    pub(crate) bvh: Bvh,
+    /// Built on first CPU use (the GPU path never needs it).
+    bvh4: OnceLock<Bvh4>,
+    pub(crate) mats: Vec<MatInfo>,
+    pub(crate) obj_inv: Vec<[[f32; 4]; 3]>,
+    pub(crate) env: EnvMap,
+    pub(crate) lights: LightSet,
+    pub(crate) max_bounce: u32,
+    pub(crate) pixel_spread: f32,
     _p: std::marker::PhantomData<&'a ()>,
+}
+
+impl Ctx<'_> {
+    #[inline]
+    fn bvh4(&self) -> &Bvh4 {
+        self.bvh4.get_or_init(|| Bvh4::from_bvh(&self.bvh))
+    }
 }
 
 #[inline]
@@ -1151,7 +1191,7 @@ fn trace_path(ctx: &Ctx, mut o: [f32; 3], mut d: [f32; 3], s: &mut Sampler) -> P
     let mut path_len = 0.0f32;
 
     loop {
-        let hit = intersect(&ctx.bvh4, o, d, f32::INFINITY, skip);
+        let hit = intersect(ctx.bvh4(), o, d, f32::INFINITY, skip);
         let t_geo = hit.as_ref().map(|h| h.t).unwrap_or(f32::INFINITY);
 
         // Area lights are invisible to camera rays but visible to every other ray type.
@@ -1319,7 +1359,7 @@ fn trace_path(ctx: &Ctx, mut o: [f32; 3], mut d: [f32; 3], s: &mut Sampler) -> P
                 if !is_zero(f) {
                     let so = offset_origin(p, ng, ls.dir);
                     let tmax = if ls.dist.is_finite() { ls.dist * (1.0 - 1e-4) } else { f32::INFINITY };
-                    let vis = shadow(&ctx.bvh4, &ctx.bvh.tris, &ctx.mats, so, ls.dir, tmax, h.tri, ls.skip_tri);
+                    let vis = shadow(ctx.bvh4(), &ctx.bvh.tris, &ctx.mats, so, ls.dir, tmax, h.tri, ls.skip_tri);
                     if vis > 0.0 {
                         let w = if ls.mis { power_heuristic(ls.pdf, bpdf) } else { 1.0 };
                         let c = scale(mul(mul(tp, f), ls.le), vis * w / ls.pdf);
@@ -1382,7 +1422,16 @@ pub fn render_pathtrace_with_stats(scene: &Scene, frame: &EvaluatedFrame, opts: 
     let spp = opts.samples.max(1);
     let aspect = w as f64 / h as f64;
 
+    let dbg = std::env::var_os("HB_DEBUG").is_some();
+    let lap = |what: &str, t: Instant| {
+        if dbg {
+            eprintln!("hb: {what:<14} {:7.2} ms", t.elapsed().as_secs_f64() * 1e3);
+        }
+    };
+    let tp = Instant::now();
     let (bvh, materials, obj_ids) = Bvh::from_scene(scene, frame);
+    lap("bvh", tp);
+    let tp = Instant::now();
     let mats: Vec<MatInfo> = materials
         .into_iter()
         .map(|m| {
@@ -1395,8 +1444,11 @@ pub fn render_pathtrace_with_stats(scene: &Scene, frame: &EvaluatedFrame, opts: 
         .collect();
     let obj_inv = object_inverses(scene, frame, &obj_ids);
     let env = EnvMap::from_environment(&scene.environment);
+    lap("mats+env", tp);
+    let tp = Instant::now();
     let lights = build_lights(scene, &bvh, &mats, &env);
     let _ = tables();
+    lap("lights+tables", tp);
 
     let (eye, target, up, cam) = resolve_camera(scene, frame, aspect, None);
     let forward = (target - eye).normalized();
@@ -1423,9 +1475,8 @@ pub fn render_pathtrace_with_stats(scene: &Scene, frame: &EvaluatedFrame, opts: 
         _ => (0.0, 1.0),
     };
 
-    let bvh4 = Bvh4::from_bvh(&bvh);
     let ctx = Ctx {
-        bvh4,
+        bvh4: OnceLock::new(),
         bvh,
         mats,
         obj_inv,
@@ -1436,14 +1487,66 @@ pub fn render_pathtrace_with_stats(scene: &Scene, frame: &EvaluatedFrame, opts: 
         _p: std::marker::PhantomData,
     };
 
+    let seed = (opts.seed as u32) ^ ((opts.seed >> 32) as u32);
+
+    let device = opts.device.resolve();
+    let mut gpu_out = None;
+    #[cfg(target_os = "macos")]
+    if device != RenderDevice::Cpu {
+        let cam = crate::metal_pt::Camera {
+            eye: eye_f,
+            fwd: fwd_f,
+            right: right_f,
+            up: up_f,
+            half_w,
+            half_h,
+            aperture,
+            focus,
+        };
+        match crate::metal_pt::render(&ctx, &cam, w, h, spp, seed) {
+            Ok(g) => gpu_out = Some((g.color, g.albedo, g.normal)),
+            Err(e) => {
+                if device == RenderDevice::Gpu || std::env::var_os("HB_DEBUG").is_some() {
+                    eprintln!("hb: GPU path tracer unavailable ({e}); using CPU");
+                }
+            }
+        }
+    }
+    #[cfg(not(target_os = "macos"))]
+    if device == RenderDevice::Gpu {
+        eprintln!("hb: GPU path tracer needs macOS + Metal; using CPU");
+    }
+    let used_device = if gpu_out.is_some() { "metal" } else { "cpu" };
+    let (color, albedo, normal) = match gpu_out {
+        Some(g) => g,
+        None => render_cpu(&ctx, w, h, spp, seed, eye_f, fwd_f, right_f, up_f, half_w, half_h, aperture, focus),
+    };
+    let trace_ms = t0.elapsed().as_secs_f64() * 1000.0;
+    finish_render(opts, w, h, spp, color, albedo, normal, trace_ms, used_device)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn render_cpu(
+    ctx: &Ctx,
+    w: u32,
+    h: u32,
+    spp: u32,
+    seed: u32,
+    eye_f: [f32; 3],
+    fwd_f: [f32; 3],
+    right_f: [f32; 3],
+    up_f: [f32; 3],
+    half_w: f32,
+    half_h: f32,
+    aperture: f32,
+    focus: f32,
+) -> (Vec<[f32; 3]>, Vec<[f32; 3]>, Vec<[f32; 3]>) {
     let wu = w as usize;
     let npx = wu * h as usize;
     let mut color = vec![[0.0f32; 3]; npx];
     let mut albedo = vec![[0.0f32; 3]; npx];
     let mut normal = vec![[0.0f32; 3]; npx];
-    let seed = (opts.seed as u32) ^ ((opts.seed >> 32) as u32);
     let inv_spp = 1.0 / spp as f32;
-
     color
         .par_chunks_mut(wu)
         .zip(albedo.par_chunks_mut(wu))
@@ -1472,7 +1575,7 @@ pub fn render_pathtrace_with_stats(scene: &Scene, frame: &EvaluatedFrame, opts: 
                     } else {
                         (eye_f, dir)
                     };
-                    let r = trace_path(&ctx, o, d, &mut s);
+                    let r = trace_path(ctx, o, d, &mut s);
                     sc = add(sc, r.l);
                     sa = add(sa, r.albedo);
                     sn = add(sn, r.normal);
@@ -1482,7 +1585,34 @@ pub fn render_pathtrace_with_stats(scene: &Scene, frame: &EvaluatedFrame, opts: 
                 rn[px] = scale(sn, inv_spp);
             }
         });
-    let trace_ms = t0.elapsed().as_secs_f64() * 1000.0;
+    (color, albedo, normal)
+}
+
+/// Name of the Metal GPU the path tracer would use, if any.
+pub fn gpu_device_name() -> Option<String> {
+    #[cfg(target_os = "macos")]
+    {
+        crate::metal_pt::device_name()
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        None
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn finish_render(
+    opts: &PathTraceOptions,
+    w: u32,
+    h: u32,
+    spp: u32,
+    color: Vec<[f32; 3]>,
+    albedo: Vec<[f32; 3]>,
+    normal: Vec<[f32; 3]>,
+    trace_ms: f64,
+    device: &'static str,
+) -> (ImageBuffer, PathTraceStats) {
+    let wu = w as usize;
 
     let t1 = Instant::now();
     let mut denoiser = "none";
@@ -1509,5 +1639,5 @@ pub fn render_pathtrace_with_stats(scene: &Scene, frame: &EvaluatedFrame, opts: 
             row[x * 4..x * 4 + 4].copy_from_slice(&p);
         }
     });
-    (img, PathTraceStats { trace_ms, denoise_ms, denoiser })
+    (img, PathTraceStats { trace_ms, denoise_ms, denoiser, device })
 }

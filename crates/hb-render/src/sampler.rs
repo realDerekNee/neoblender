@@ -45,7 +45,7 @@ const fn build_directions() -> [[u32; 32]; 4] {
 /// Sobol is linear over GF(2): sobol(i) = XOR of the direction numbers of i's set bits. Splitting the
 /// index into bytes gives 4 table lookups per dimension instead of a 32-step bit loop (the Owen-scrambled
 /// index is a full 32-bit value, so the loop always ran 32 data-dependent iterations). 16 KB, fits L1.
-const SOBOL_BYTES: [[[u32; 256]; 4]; 4] = build_byte_tables();
+pub(crate) const SOBOL_BYTES: [[[u32; 256]; 4]; 4] = build_byte_tables();
 
 const fn build_byte_tables() -> [[[u32; 256]; 4]; 4] {
     let mut t = [[[0u32; 256]; 4]; 4];

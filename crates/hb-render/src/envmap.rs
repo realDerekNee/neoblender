@@ -20,10 +20,10 @@ pub struct EnvMap {
     pub strength: f32,
     /// Solid colour (no texture) when the preset is `Solid`.
     pub solid: Option<[f32; 3]>,
-    marginal_cdf: Vec<f32>,    // len h+1
-    conditional_cdf: Vec<f32>, // h * (w+1)
+    pub(crate) marginal_cdf: Vec<f32>,    // len h+1
+    pub(crate) conditional_cdf: Vec<f32>, // h * (w+1)
     row_weight: Vec<f32>,      // integral per row (unnormalised)
-    total: f32,
+    pub(crate) total: f32,
 }
 
 pub const DEFAULT_ENV_W: usize = 1024;

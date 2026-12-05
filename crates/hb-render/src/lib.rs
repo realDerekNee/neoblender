@@ -9,6 +9,8 @@ pub mod oidn;
 pub mod blender_prep;
 pub mod denoiser;
 pub mod image;
+#[cfg(target_os = "macos")]
+mod metal_pt;
 pub mod pathtracer;
 pub mod procedural;
 pub mod studio;
@@ -18,7 +20,7 @@ pub mod video;
 pub use bvh::{Bvh, BvhNode, PackedTri, RayHit};
 pub use denoiser::{denoise_atrous, DenoiseBuffers};
 pub use image::{aces_tonemap, hdr_to_rgba8, linear_to_srgb, linear_to_srgb_u8, ImageBuffer};
-pub use pathtracer::{render_pathtrace, render_pathtrace_with_stats, PathTraceOptions, PathTraceStats};
+pub use pathtracer::{gpu_device_name, render_pathtrace, render_pathtrace_with_stats, PathTraceOptions, PathTraceStats, RenderDevice};
 pub use tonemap::ViewTransform;
 pub use blender_prep::{baked_world_hdr, prepare_scene_for_blender};
 pub use procedural::{eval_environment, eval_material_albedo, eval_material_roughness};
@@ -467,6 +469,35 @@ mod tests {
             }
         }
         assert!(diff_count > 500, "Filmstrip cells barely changed across animation: diff={}", diff_count);
+    }
+
+    /// The Metal kernel is a port of the CPU tracer with the same sampler, so the two must give the same
+    /// image up to float rounding (glass, alpha, emission, procedural bump, DoF all exercised).
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn gpu_matches_cpu() {
+        if crate::gpu_device_name().is_none() {
+            eprintln!("no Metal ray-tracing device; skipping");
+            return;
+        }
+        let mut scene = build_rich_test_scene();
+        let frame = evaluate_static(&scene, 0.0, &BTreeMap::new());
+        for dof in [false, true] {
+            if dof {
+                scene.cameras[0].dof_fstop = Some(2.0);
+                scene.cameras[0].dof_focus_dist = Some(4.8);
+            }
+            let mut opts = PathTraceOptions { width: 160, height: 120, samples: 64, denoise: false, seed: 9, ..PathTraceOptions::default() };
+            opts.device = crate::RenderDevice::Cpu;
+            let (cpu, sc) = render_pathtrace_with_stats(&scene, &frame, &opts);
+            opts.device = crate::RenderDevice::Gpu;
+            let (gpu, sg) = render_pathtrace_with_stats(&scene, &frame, &opts);
+            assert_eq!((sc.device, sg.device), ("cpu", "metal"));
+            let mse: f64 = cpu.rgba.iter().zip(&gpu.rgba).map(|(a, b)| (*a as f64 - *b as f64).powi(2)).sum::<f64>() / cpu.rgba.len() as f64;
+            let psnr = 10.0 * (255.0f64 * 255.0 / mse.max(1e-12)).log10();
+            eprintln!("GPU vs CPU (dof={dof}): PSNR {psnr:.1} dB, trace cpu {:.1} ms / gpu {:.1} ms", sc.trace_ms, sg.trace_ms);
+            assert!(psnr > 40.0, "GPU image diverges from CPU: {psnr:.1} dB");
+        }
     }
 
     #[test]

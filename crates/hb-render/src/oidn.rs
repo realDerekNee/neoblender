@@ -55,6 +55,7 @@ struct Device {
     api: &'static Api,
     dev: Handle,
     kind: &'static str,
+    plan: Option<Plan>,
 }
 unsafe impl Send for Device {}
 
@@ -150,7 +151,7 @@ fn device() -> Option<&'static Mutex<Device>> {
             if err != 0 {
                 continue;
             }
-            return Some(Mutex::new(Device { api, dev, kind }));
+            return Some(Mutex::new(Device { api, dev, kind, plan: None }));
         }
         None
     })
@@ -166,6 +167,124 @@ fn as_bytes(v: &[[f32; 3]]) -> (*const c_void, usize) {
     (v.as_ptr() as *const c_void, std::mem::size_of_val(v))
 }
 
+/// Buffers + committed filters for one image configuration. Committing an OIDN filter is the expensive
+/// part (network setup; on GPU devices kernel compilation), so a persistent process (MCP / HTTP server,
+/// MP4 frames) reuses the plan while the size and settings stay the same and only re-uploads pixels.
+struct Plan {
+    key: (usize, usize, i32, bool, bool, bool),
+    color: Handle,
+    albedo: Option<Handle>,
+    normal: Option<Handle>,
+    output: Handle,
+    /// prefilters (Accurate mode) first, main filter last
+    filters: Vec<Handle>,
+}
+unsafe impl Send for Plan {}
+
+impl Plan {
+    unsafe fn release(self, api: &Api) {
+        for f in self.filters {
+            (api.oidnReleaseFilter)(f);
+        }
+        for b in [Some(self.color), self.albedo, self.normal, Some(self.output)].into_iter().flatten() {
+            (api.oidnReleaseBuffer)(b);
+        }
+    }
+
+    unsafe fn build(api: &Api, dev: Handle, key: (usize, usize, i32, bool, bool, bool)) -> Option<Plan> {
+        let (w, h, quality, accurate, has_alb, has_nrm) = key;
+        let bytes = w * h * 12;
+        let c = |s: &str| CString::new(s).unwrap();
+        let (c_color, c_albedo, c_normal, c_output) = (c("color"), c("albedo"), c("normal"), c("output"));
+        let (c_hdr, c_clean, c_rt, c_quality) = (c("hdr"), c("cleanAux"), c("RT"), c("quality"));
+        let new_buf = || {
+            let b = (api.oidnNewBuffer)(dev, bytes);
+            (!b.is_null()).then_some(b)
+        };
+        let mut plan = Plan { key, color: new_buf()?, albedo: None, normal: None, output: std::ptr::null_mut(), filters: Vec::new() };
+        let ok = (|| {
+            plan.output = new_buf()?;
+            if has_alb {
+                plan.albedo = Some(new_buf()?);
+                if has_nrm {
+                    plan.normal = Some(new_buf()?);
+                }
+            }
+            let set_quality = |f: Handle| {
+                if quality != 0 {
+                    (api.oidnSetFilterInt)(f, c_quality.as_ptr(), quality);
+                }
+            };
+            if accurate {
+                for (name, buf) in [(&c_albedo, plan.albedo), (&c_normal, plan.normal)] {
+                    let Some(buf) = buf else { continue };
+                    let f = (api.oidnNewFilter)(dev, c_rt.as_ptr());
+                    if f.is_null() {
+                        return None;
+                    }
+                    plan.filters.push(f);
+                    (api.oidnSetFilterImage)(f, name.as_ptr(), buf, OIDN_FORMAT_FLOAT3, w, h, 0, 0, 0);
+                    (api.oidnSetFilterImage)(f, c_output.as_ptr(), buf, OIDN_FORMAT_FLOAT3, w, h, 0, 0, 0);
+                    set_quality(f);
+                    (api.oidnCommitFilter)(f);
+                }
+            }
+            let f = (api.oidnNewFilter)(dev, c_rt.as_ptr());
+            if f.is_null() {
+                return None;
+            }
+            plan.filters.push(f);
+            (api.oidnSetFilterImage)(f, c_color.as_ptr(), plan.color, OIDN_FORMAT_FLOAT3, w, h, 0, 0, 0);
+            if let Some(b) = plan.albedo {
+                (api.oidnSetFilterImage)(f, c_albedo.as_ptr(), b, OIDN_FORMAT_FLOAT3, w, h, 0, 0, 0);
+            }
+            if let Some(b) = plan.normal {
+                (api.oidnSetFilterImage)(f, c_normal.as_ptr(), b, OIDN_FORMAT_FLOAT3, w, h, 0, 0, 0);
+            }
+            (api.oidnSetFilterImage)(f, c_output.as_ptr(), plan.output, OIDN_FORMAT_FLOAT3, w, h, 0, 0, 0);
+            (api.oidnSetFilterBool)(f, c_hdr.as_ptr(), true);
+            (api.oidnSetFilterBool)(f, c_clean.as_ptr(), accurate && has_alb);
+            set_quality(f);
+            (api.oidnCommitFilter)(f);
+            Some(())
+        })();
+        if ok.is_none() || device_error(api, dev) {
+            plan.release(api);
+            return None;
+        }
+        Some(plan)
+    }
+}
+
+unsafe fn device_error(api: &Api, dev: Handle) -> bool {
+    let mut msg: *const c_char = std::ptr::null();
+    if (api.oidnGetDeviceError)(dev, &mut msg) != 0 {
+        if !msg.is_null() && std::env::var("HB_OIDN_DEBUG").is_ok() {
+            eprintln!("OIDN error: {}", CStr::from_ptr(msg).to_string_lossy());
+        }
+        return true;
+    }
+    false
+}
+
+fn quality_for(spp: u32) -> i32 {
+    match std::env::var("HB_OIDN_QUALITY").unwrap_or_default().to_ascii_lowercase().as_str() {
+        "fast" => 4,
+        "balanced" => 5,
+        "high" => 6,
+        // Default: the "fast" network for preview budgets (measured on the four showcase scenes at
+        // 24 spp: within +-0.2 dB PSNR of "high" against the Cycles reference, at half the cost),
+        // OIDN's default "high" for final-quality sample counts.
+        _ => {
+            if spp <= 64 {
+                4
+            } else {
+                0
+            }
+        }
+    }
+}
+
 /// Denoise `color` (linear HDR) with optional albedo/normal guides. Returns `None` if OIDN is missing
 /// or reports an error, so callers can fall back.
 pub fn denoise(w: usize, h: usize, color: &[[f32; 3]], albedo: Option<&[[f32; 3]]>, normal: Option<&[[f32; 3]]>, spp: u32) -> Option<Vec<[f32; 3]>> {
@@ -176,133 +295,51 @@ pub fn denoise(w: usize, h: usize, color: &[[f32; 3]], albedo: Option<&[[f32; 3]
     let dbg = std::env::var("HB_OIDN_DEBUG").is_ok();
     let t0 = std::time::Instant::now();
     let dev_lock = device()?;
-    if dbg {
-        eprintln!("oidn: device ready in {:.1}ms", t0.elapsed().as_secs_f64() * 1000.0);
-    }
-    let d = dev_lock.lock().ok()?;
+    let mut d = dev_lock.lock().ok()?;
     let api = d.api;
     let dev = d.dev;
-    let bytes = n * 12;
-    let c_color = CString::new("color").unwrap();
-    let c_albedo = CString::new("albedo").unwrap();
-    let c_normal = CString::new("normal").unwrap();
-    let c_output = CString::new("output").unwrap();
-    let c_hdr = CString::new("hdr").unwrap();
-    let c_clean = CString::new("cleanAux").unwrap();
-    let c_rt = CString::new("RT").unwrap();
+    let albedo = albedo.filter(|a| a.len() == n);
+    let normal = if albedo.is_some() { normal.filter(|a| a.len() == n) } else { None };
+    let accurate = std::env::var("HB_OIDN_PREFILTER").map(|m| m.eq_ignore_ascii_case("accurate")).unwrap_or(false);
+    let key = (w, h, quality_for(spp), accurate, albedo.is_some(), normal.is_some());
 
     unsafe {
-        let mut bufs: Vec<Handle> = Vec::new();
-        let mut filters: Vec<Handle> = Vec::new();
-        let new_buf = |data: Option<&[[f32; 3]]>, bufs: &mut Vec<Handle>| -> Handle {
-            let b = (api.oidnNewBuffer)(dev, bytes);
-            if !b.is_null() {
-                if let Some(d) = data {
-                    let (p, len) = as_bytes(d);
-                    (api.oidnWriteBuffer)(b, 0, len, p);
-                }
-                bufs.push(b);
+        if d.plan.as_ref().map(|p| p.key) != Some(key) {
+            if let Some(old) = d.plan.take() {
+                old.release(api);
             }
-            b
-        };
-        let b_color = new_buf(Some(color), &mut bufs);
-        let b_out = new_buf(None, &mut bufs);
-        let b_alb = albedo.filter(|a| a.len() == n).map(|a| new_buf(Some(a), &mut bufs));
-        let b_nrm = if b_alb.is_some() { normal.filter(|a| a.len() == n).map(|a| new_buf(Some(a), &mut bufs)) } else { None };
-
-        let mode = std::env::var("HB_OIDN_PREFILTER").unwrap_or_default().to_ascii_lowercase();
-        let accurate = mode == "accurate";
-        let quality: i32 = match std::env::var("HB_OIDN_QUALITY").unwrap_or_default().to_ascii_lowercase().as_str() {
-            "fast" => 4,
-            "balanced" => 5,
-            "high" => 6,
-            // Default: the "fast" network for preview budgets (measured on the four showcase scenes at
-            // 24 spp: within +-0.2 dB PSNR of "high" against the Cycles reference, at half the cost),
-            // OIDN's default "high" for final-quality sample counts.
-            _ => {
-                if spp <= 64 {
-                    4
-                } else {
-                    0
-                }
-            }
-        };
-        let c_quality = CString::new("quality").unwrap();
-        // Prefilter the auxiliary images ("Accurate" mode)
-        let prefilter = |name: &CString, buf: Handle, filters: &mut Vec<Handle>| {
-            let t = std::time::Instant::now();
-            let f = (api.oidnNewFilter)(dev, c_rt.as_ptr());
-            if f.is_null() {
-                return;
-            }
-            (api.oidnSetFilterImage)(f, name.as_ptr(), buf, OIDN_FORMAT_FLOAT3, w, h, 0, 0, 0);
-            (api.oidnSetFilterImage)(f, c_output.as_ptr(), buf, OIDN_FORMAT_FLOAT3, w, h, 0, 0, 0);
-            if quality != 0 {
-                (api.oidnSetFilterInt)(f, c_quality.as_ptr(), quality);
-            }
-            (api.oidnCommitFilter)(f);
-            let tc = t.elapsed().as_secs_f64() * 1000.0;
-            (api.oidnExecuteFilter)(f);
+            d.plan = Some(Plan::build(api, dev, key)?);
             if dbg {
-                eprintln!("oidn: prefilter {:?} commit {:.1}ms total {:.1}ms", name, tc, t.elapsed().as_secs_f64() * 1000.0);
-            }
-            filters.push(f);
-        };
-        if accurate {
-            if let Some(b) = b_alb {
-                prefilter(&c_albedo, b, &mut filters);
-            }
-            if let Some(b) = b_nrm {
-                prefilter(&c_normal, b, &mut filters);
+                eprintln!("oidn: device + filter commit {:.1}ms", t0.elapsed().as_secs_f64() * 1000.0);
             }
         }
-
-        let f = (api.oidnNewFilter)(dev, c_rt.as_ptr());
-        let mut ok = !f.is_null() && !b_color.is_null() && !b_out.is_null();
-        if ok {
-            filters.push(f);
-            (api.oidnSetFilterImage)(f, c_color.as_ptr(), b_color, OIDN_FORMAT_FLOAT3, w, h, 0, 0, 0);
-            if let Some(b) = b_alb {
-                (api.oidnSetFilterImage)(f, c_albedo.as_ptr(), b, OIDN_FORMAT_FLOAT3, w, h, 0, 0, 0);
-            }
-            if let Some(b) = b_nrm {
-                (api.oidnSetFilterImage)(f, c_normal.as_ptr(), b, OIDN_FORMAT_FLOAT3, w, h, 0, 0, 0);
-            }
-            (api.oidnSetFilterImage)(f, c_output.as_ptr(), b_out, OIDN_FORMAT_FLOAT3, w, h, 0, 0, 0);
-            (api.oidnSetFilterBool)(f, c_hdr.as_ptr(), true);
-            (api.oidnSetFilterBool)(f, c_clean.as_ptr(), accurate && b_alb.is_some());
-            if quality != 0 {
-                (api.oidnSetFilterInt)(f, c_quality.as_ptr(), quality);
-            }
-            let t = std::time::Instant::now();
-            (api.oidnCommitFilter)(f);
-            let tc = t.elapsed().as_secs_f64() * 1000.0;
-            (api.oidnExecuteFilter)(f);
-            if dbg {
-                eprintln!("oidn: main commit {:.1}ms total {:.1}ms", tc, t.elapsed().as_secs_f64() * 1000.0);
-            }
+        let plan = d.plan.as_ref()?;
+        let t = std::time::Instant::now();
+        let write = |b: Handle, v: &[[f32; 3]]| {
+            let (p, len) = as_bytes(v);
+            (api.oidnWriteBuffer)(b, 0, len, p);
+        };
+        write(plan.color, color);
+        if let (Some(b), Some(a)) = (plan.albedo, albedo) {
+            write(b, a);
         }
-        let mut msg: *const c_char = std::ptr::null();
-        if (api.oidnGetDeviceError)(dev, &mut msg) != 0 {
-            if !msg.is_null() && std::env::var("HB_OIDN_DEBUG").is_ok() {
-                eprintln!("OIDN error: {}", CStr::from_ptr(msg).to_string_lossy());
-            }
-            ok = false;
+        if let (Some(b), Some(nm)) = (plan.normal, normal) {
+            write(b, nm);
+        }
+        for &f in &plan.filters {
+            (api.oidnExecuteFilter)(f);
         }
         let mut out = vec![[0.0f32; 3]; n];
-        if ok {
-            (api.oidnReadBuffer)(b_out, 0, bytes, out.as_mut_ptr() as *mut c_void);
+        (api.oidnReadBuffer)(plan.output, 0, n * 12, out.as_mut_ptr() as *mut c_void);
+        if dbg {
+            eprintln!("oidn: execute {:.1}ms", t.elapsed().as_secs_f64() * 1000.0);
         }
-        for f in filters {
-            (api.oidnReleaseFilter)(f);
+        if device_error(api, dev) {
+            if let Some(p) = d.plan.take() {
+                p.release(api);
+            }
+            return None;
         }
-        for b in bufs {
-            (api.oidnReleaseBuffer)(b);
-        }
-        if ok {
-            Some(out)
-        } else {
-            None
-        }
+        Some(out)
     }
 }

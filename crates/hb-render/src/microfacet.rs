@@ -82,9 +82,9 @@ const RES: usize = 16;
 const N_SAMPLES: u32 = 256;
 
 pub struct Tables {
-    e: Vec<f32>,       // RES x RES       [rough][y]
-    e_avg: Vec<f32>,   // RES             [rough]
-    s_ior: Vec<f32>,   // RES x RES x RES [rough][y][z]
+    pub(crate) e: Vec<f32>,       // RES x RES       [rough][y]
+    pub(crate) e_avg: Vec<f32>,   // RES             [rough]
+    pub(crate) s_ior: Vec<f32>,   // RES x RES x RES [rough][y][z]
 }
 
 fn radical_inverse2(mut i: u32) -> f32 {

@@ -8,3 +8,8 @@ hb-ir = { path = "../hb-ir" }
 rayon.workspace = true
 flate2.workspace = true
 serde_json.workspace = true
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.6"
+objc2-foundation = "0.3"
+objc2-metal = "0.3"
