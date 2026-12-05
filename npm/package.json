@@ -1,0 +1,41 @@
+{
+  "name": "hyperblend",
+  "version": "0.1.0",
+  "description": "HyperBlend headless 3D modeling / lint / glTF export / studio previews for AI agents, compiled to WebAssembly. Zero install, no native dependencies.",
+  "private": true,
+  "type": "module",
+  "main": "./index.js",
+  "types": "./index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./index.d.ts",
+      "default": "./index.js"
+    },
+    "./hb_wasm_bg.wasm": "./pkg/hb_wasm_bg.wasm",
+    "./package.json": "./package.json"
+  },
+  "bin": {
+    "hyperblend": "bin/hyperblend.js"
+  },
+  "files": [
+    "index.js",
+    "index.d.ts",
+    "bin/hyperblend.js",
+    "pkg/hb_wasm.js",
+    "pkg/hb_wasm.d.ts",
+    "pkg/hb_wasm_bg.wasm",
+    "pkg/hb_wasm_bg.wasm.d.ts",
+    "SKILL.md",
+    "README.md"
+  ],
+  "engines": {
+    "node": ">=18"
+  },
+  "sideEffects": false,
+  "keywords": ["3d", "cad", "gltf", "glb", "wasm", "webassembly", "modeling", "agents", "blender"],
+  "scripts": {
+    "build": "scripts/build-wasm.sh",
+    "test": "node test/identity.mjs",
+    "bench": "node test/bench.mjs"
+  }
+}

@@ -8,3 +8,4 @@ __pycache__/
 /npm/pkg/
 /npm/node_modules/
 /npm/*.tgz
+/npm/SKILL.md

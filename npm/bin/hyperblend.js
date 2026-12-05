@@ -1,0 +1,195 @@
+#!/usr/bin/env node
+// `hyperblend` CLI: the `hb eval` subset that runs in WebAssembly, with the same flags and output lines.
+import { readFileSync, writeFileSync, mkdirSync } from 'node:fs';
+import { dirname, extname } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { init, Scene, version, features, HyperBlendError } from '../index.js';
+
+const NATIVE_ONLY = {
+  '--blend': 'native .blend output needs the Blender bridge',
+  '--cycles': 'Cycles rendering needs the Blender bridge',
+  '--eevee': 'EEVEE rendering needs the Blender bridge',
+  '--mp4': 'video export needs ffmpeg',
+  '--mp4-pathtrace': 'video export needs ffmpeg',
+};
+
+function usage() {
+  return `HyperBlend (hyperblend) ${version()} — WebAssembly build of hb (no install, no native deps)
+
+USAGE:
+  hyperblend eval <script.hb | -> [options]
+    --out <file.glb>       Export binary glTF (repeatable; .obj/.stl/.3mf/.usda/.blend need native hb)
+    --render <out.png>     CPU studio preview (--view quad|iso|cam|front|right|left|back|top)
+    --filmstrip <out.png>  3x3 animation contact sheet with 3D motion trails
+    --draw <out.svg>       Dimensioned 4-view technical SVG blueprint${
+      features().includes('pathtrace')
+        ? `
+    --pathtrace <out.png>  CPU path tracer (single-threaded here; A-Trous denoiser, analytic AgX)
+    --samples N --no-denoise --look agx|standard --exposure EV`
+        : ''
+    }
+    --width N --height N --frame F --lint --json
+
+  hyperblend skill         Print the agent DSL cheatsheet (SKILL.md)
+  hyperblend --version
+
+Not in the WebAssembly build (use the native hb): --blend, --cycles, --eevee, --mp4, OIDN denoising,
+mesh import via load(), hb mcp / serve / inspect / blender.`;
+}
+
+function writeOut(path, data) {
+  const dir = dirname(path);
+  if (dir && dir !== '.') mkdirSync(dir, { recursive: true });
+  writeFileSync(path, data);
+}
+
+function readStdin() {
+  try {
+    return readFileSync(0, 'utf8');
+  } catch (e) {
+    throw new HyperBlendError(`read stdin: ${e.message}`, 'eval');
+  }
+}
+
+function cmdEval(args) {
+  const t0 = performance.now();
+  let scriptPath = null;
+  const outs = [];
+  let studioOut = null, view = 'quad', filmstripOut = null, svgOut = null, ptOut = null;
+  let width = 800, height = 600, samples = 32, frame;
+  let noDenoise = false, look = 'agx', exposure = 0, doLint = false, json = false;
+
+  const num = (v, d) => {
+    const n = Number.parseInt(v, 10);
+    return Number.isFinite(n) && n >= 0 ? n : d;
+  };
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i];
+    const hasVal = i + 1 < args.length;
+    if (NATIVE_ONLY[a]) {
+      throw new HyperBlendError(`${a} is not available in the WebAssembly build (${NATIVE_ONLY[a]}); use the native hb`, 'eval');
+    }
+    if ((a === '--out' || a === '-o') && hasVal) outs.push(args[++i]);
+    else if ((a === '--render' || a === '--studio') && hasVal) studioOut = args[++i];
+    else if (a === '--view' && hasVal) view = args[++i];
+    else if (a === '--filmstrip' && hasVal) filmstripOut = args[++i];
+    else if ((a === '--draw' || a === '--svg') && hasVal) svgOut = args[++i];
+    else if ((a === '--pathtrace' || a === '--pt') && hasVal) ptOut = args[++i];
+    else if ((a === '--width' || a === '-W') && hasVal) width = num(args[++i], 800);
+    else if ((a === '--height' || a === '-H') && hasVal) height = num(args[++i], 600);
+    else if ((a === '--samples' || a === '-s') && hasVal) samples = num(args[++i], 32);
+    else if ((a === '--frame' || a === '-f') && hasVal) {
+      const f = Number.parseFloat(args[++i]);
+      frame = Number.isFinite(f) ? f : undefined;
+    } else if (a === '--no-denoise') noDenoise = true;
+    else if ((a === '--look' || a === '--view-transform') && hasVal) {
+      look = args[++i];
+      if (!['agx', 'standard', 'srgb', 'none'].includes(look.toLowerCase())) {
+        throw new HyperBlendError(`unknown view transform '${look}' (agx|standard)`, 'eval');
+      }
+    } else if (a === '--exposure' && hasVal) exposure = Number.parseFloat(args[++i]) || 0;
+    else if (a === '--lint') doLint = true;
+    else if (a === '--json') json = true;
+    else if (scriptPath === null) scriptPath = a;
+    else throw new HyperBlendError(`unknown eval option '${a}'`, 'eval');
+  }
+  for (const o of outs) {
+    if (extname(o).toLowerCase() !== '.glb') {
+      throw new HyperBlendError(
+        `--out ${o}: only .glb export is available in the WebAssembly build (.obj/.stl/.3mf/.usda/.blend need the native hb)`,
+        'eval',
+      );
+    }
+  }
+  if (ptOut && !features().includes('pathtrace')) {
+    throw new HyperBlendError('--pathtrace: this build was compiled without the path tracer', 'eval');
+  }
+
+  let src;
+  if (scriptPath === null || scriptPath === '-') src = readStdin();
+  else {
+    try {
+      src = readFileSync(scriptPath, 'utf8');
+    } catch (e) {
+      throw new HyperBlendError(`read ${scriptPath}: ${e.message}`, 'eval');
+    }
+  }
+
+  const scene = new Scene();
+  const tEval = performance.now();
+  const r = scene.eval(src);
+  const evalMs = performance.now() - tEval;
+
+  if (doLint) {
+    const l = scene.lint();
+    if (!l.clean) console.log(l.cliText);
+    else if (!json) console.log(l.cliText);
+  }
+  for (const o of outs) {
+    const bytes = scene.glb();
+    writeOut(o, bytes);
+    if (!json) console.log(`EXPORT ${o}: Exported GLB (${bytes.length} bytes) to ${o}`);
+  }
+  if (studioOut) {
+    const t = performance.now();
+    writeOut(studioOut, scene.renderStudio({ width, height, view, frame }));
+    if (!json) console.log(`STUDIO ${studioOut}: ${width}x${height} in ${(performance.now() - t).toFixed(2)}ms`);
+  }
+  if (filmstripOut) {
+    const t = performance.now();
+    const png = scene.renderFilmstrip({ width, height });
+    writeOut(filmstripOut, png);
+    const cw = Math.max(Math.floor(width / 3), 200), ch = Math.max(Math.floor(height / 3), 150);
+    if (!json) {
+      console.log(`FILMSTRIP ${filmstripOut}: 3x3 (${cw * 3}x${ch * 3}) in ${(performance.now() - t).toFixed(2)}ms`);
+    }
+  }
+  if (ptOut) {
+    const { png, stats } = scene.renderPathtrace({ width, height, samples, frame, denoise: !noDenoise, look, exposure });
+    writeOut(ptOut, png);
+    if (!json) {
+      console.log(`PATHTRACE ${ptOut}: ${width}x${height} ${samples}spp in ${stats.total_ms.toFixed(1)}ms (single-threaded, denoise via ${stats.denoiser})`);
+    }
+  }
+  if (svgOut) {
+    const t = performance.now();
+    writeOut(svgOut, scene.blueprintSvg({ frame }));
+    if (!json) console.log(`SVG ${svgOut}: ${(performance.now() - t).toFixed(2)}ms`);
+  }
+
+  if (json) {
+    console.log(JSON.stringify({ ok: true, eval_ms: evalMs, total_ms: performance.now() - t0, summary: r.summary }));
+  } else {
+    process.stdout.write(r.text);
+    console.log(`DONE: eval=${evalMs.toFixed(2)}ms total=${(performance.now() - t0).toFixed(2)}ms`);
+  }
+  scene.free();
+}
+
+async function main() {
+  await init();
+  const args = process.argv.slice(2);
+  const cmd = args[0];
+  if (!cmd || cmd === '--help' || cmd === '-h' || cmd === 'help') {
+    console.log(usage());
+    return;
+  }
+  if (cmd === '--version' || cmd === '-V' || cmd === 'version') {
+    console.log(`hyperblend (hb) ${version()} wasm`);
+    return;
+  }
+  if (cmd === 'skill') {
+    process.stdout.write(readFileSync(fileURLToPath(new URL('../SKILL.md', import.meta.url)), 'utf8'));
+    return;
+  }
+  if (cmd === 'eval') return cmdEval(args.slice(1));
+  if (['mcp', 'serve', 'inspect', 'blender'].includes(cmd)) {
+    throw new HyperBlendError(`'${cmd}' is not available in the WebAssembly build; use the native hb`, 'eval');
+  }
+  throw new HyperBlendError(`unknown subcommand '${cmd}' (run \`hyperblend --help\`)`, 'eval');
+}
+
+main().catch((e) => {
+  console.error(`error: ${e instanceof Error ? e.message : String(e)}`);
+  process.exit(1);
+});

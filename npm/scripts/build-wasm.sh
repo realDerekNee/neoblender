@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Build crates/hb-wasm for wasm32 and generate npm/pkg/ (JS glue + .wasm).
-#   npm/scripts/build-wasm.sh            # size-tuned profile (opt-level z, fat LTO) + wasm-opt -Oz
+#   npm/scripts/build-wasm.sh            # profile wasm-release (opt-level s, fat LTO) + wasm-opt -Oz
+#   PROFILE=wasm-min npm/scripts/build-wasm.sh   # smallest (opt-level z), ~1.5x slower rendering
 #   PROFILE=release npm/scripts/build-wasm.sh   # workspace release profile instead
 #   FEATURES=--no-default-features ...   # drop the path tracer
 # Needs: rustup target wasm32-unknown-unknown, wasm-bindgen-cli matching the crate's wasm-bindgen
@@ -28,6 +29,8 @@ if [ "${NO_WASM_OPT:-0}" != "1" ] && command -v wasm-opt >/dev/null 2>&1; then
     -o "$wasm.opt" "$wasm"
   mv "$wasm.opt" "$wasm"
 fi
+
+cp "$root/SKILL.md" "$here/SKILL.md"
 
 size=$(wc -c < "$wasm" | tr -d ' ')
 gz=$(gzip -9 -c "$wasm" | wc -c | tr -d ' ')
