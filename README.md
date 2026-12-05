@@ -2,7 +2,7 @@
 
 **Next-generation headless 3D modeling, animation, and PBR rendering engine built for AI agents — with 100% native `.blend` compatibility.**
 
-HyperBlend fuses the speed and token efficiency of a **1.8 MB pure-Rust modeling/animation/PBR path-tracing kernel** with the full production ecosystem of **Blender 5.3** via a zero-cold-start persistent headless daemon.
+HyperBlend fuses the speed and token efficiency of a **2.8 MB pure-Rust modeling/animation/PBR path-tracing kernel** with the full production ecosystem of **Blender 5.3** via a zero-cold-start persistent headless daemon.
 
 ---
 
@@ -25,39 +25,36 @@ Raw results: `bench/results/round0/` (v0.1.0) through `bench/results/round3/`.
 `import bpy` alone costs ~360 ms, so the cold-process column is mostly Blender start-up; the warm column
 is what a persistent Blender worker pays per request. Round 3 made 01's CSG ~3.5x faster (identical meshes) and
 removed ~0.7 ms of process start-up that round 2's Metal backend had added to every call (Metal is now loaded
-on first GPU use). The typical agent call `--lint --out x.glb --render quad.png` takes 12-17 ms
-(was 17-33 ms at the start of round 3; `bench/stage_ab.py`). The `bpy` scripts are simplified (no procedural
+on first GPU use). The typical agent call `--lint --out x.glb --render quad.png` takes 11-16 ms
+(was 17-33 ms at the start of round 3; `bench/stage_ab.py`, `bench/results/round3/stage_ab_final_M6.json`). The `bpy` scripts are simplified (no procedural
 shader graphs), so the token ratios are a lower bound for full parity, not a measured end-to-end saving.
 
-**Built-in path tracer** (640×480, OIDN denoise, total CLI time of a fresh `hb eval` process, 7-run medians;
-reproduce with `bench/gpu_bench.py`). The Metal GPU tracer (default on Apple GPUs with ray tracing,
-`--device cpu|gpu|auto`, env `HB_DEVICE`) is a port of the CPU tracer with the same sampler, so both give the same
-image (74–75 dB apart in `gpu_matches_cpu`). Quality is PSNR / SSIM against a Cycles 1024 spp render of the same
-exported `.blend`:
+**Built-in path tracer** (640×480, total CLI time of a fresh `hb eval` process, medians; `bench/stage_ab.py`,
+`bench/quality_compare.py`). The Metal GPU tracer (default on Apple GPUs with ray tracing, `--device cpu|gpu|auto`,
+env `HB_DEVICE`) is a port of the CPU tracer with the same sampler, so both give the same image (74–75 dB apart in
+`gpu_matches_cpu`). GPU renders up to 64 spp (and 2160×2160) are denoised on the GPU by a Metal port of OIDN 2.5's
+fast RT network (same weights; 2.8 ms instead of ~83 ms for OIDN on the CPU, PSNR within 0.02 dB of OIDN); larger
+renders use OIDN, A-Trous when Blender's OIDN library is not installed (`HB_DENOISER=metal-nn|oidn|atrous`).
+Quality is PSNR / SSIM against a Cycles 1024 spp render of the same exported `.blend`
+(`bench/results/round3/quality_M6.json`, `stage_ab_final_M6.json`):
 
-| Showcase | GPU 8 spp | GPU 24 spp | CPU 24 spp | 24 spp PSNR / SSIM | Cycles 32 spp (Metal GPU, warm daemon) | Cycles 32 spp PSNR |
-| :--- | :---: | :---: | :---: | :---: | :---: | :---: |
-| 01 Precision Flange | 141 ms | 168 ms | 430 ms | 42.8 dB / 0.991 | 1,625 ms | 50.1 dB |
-| 02 Studio Product Turntable | 181 ms | 292 ms | 1,026 ms | 37.5 dB / 0.970 | 1,939 ms | 41.6 dB |
-| 03 Robot Arm IK | 139 ms | 169 ms | 450 ms | 41.7 dB / 0.992 | 1,625 ms | 50.9 dB |
-| 04 Architectural Pavilion | 152 ms | 206 ms | 520 ms | 42.6 dB / 0.988 | 2,036 ms | 48.6 dB |
+| Showcase | GPU 12 spp (default) | GPU 32 spp | 12 spp PSNR / SSIM | Cycles 32 spp (Metal GPU, warm daemon) | Cycles 32 spp PSNR |
+| :--- | :---: | :---: | :---: | :---: | :---: |
+| 01 Precision Flange | 67 ms | 102 ms | 42.7 dB / 0.990 | 1,885 ms | 50.1 dB |
+| 02 Studio Product Turntable | 130 ms | 267 ms | 36.6 dB / 0.963 | 2,073 ms | 41.6 dB |
+| 03 Robot Arm IK | 68 ms | 105 ms | 41.4 dB / 0.991 | 1,774 ms | 50.9 dB |
+| 04 Architectural Pavilion | 87 ms | 153 ms | 41.9 dB / 0.986 | 2,311 ms | 48.6 dB |
 
 **Default sample count**: the built-in path tracer renders **12 spp** unless `-s` / `samples` is given (CLI,
-MCP `hb_render`, `hb serve`, npm); Cycles / EEVEE keep 32. Against the previous 32 spp default this is
-144–208 ms instead of 181–344 ms per one-shot CLI render and 56–117 ms instead of 143–308 ms back to back in
-a persistent server (GPU denoiser, see below), for 0.04–1.3 dB lower PSNR
-(`bench/results/round3/spp_default_*_M6.json`).
+MCP `hb_render`, `hb serve`, npm); Cycles / EEVEE keep 32. At the start of round 3 (32 spp default, OIDN on the
+CPU) a one-shot render took 177 / 342 / 179 / 228 ms for 42.8 / 37.9 / 41.9 / 42.8 dB, so the new default is
+2.6x faster for 0.04–1.3 dB less (`bench/results/round3/before_after_M6.json`, sheets from `bench/before_after.py`).
+One-shot renders are byte-identical run to run.
 
-In a one-shot CLI run the CPU denoiser (OIDN, ~83 ms at 640×480) is now the largest part: the GPU trace
-itself is 35–200 ms including scene upload, and Metal start-up (~17 ms) overlaps script evaluation.
-Long-running processes (`hb mcp`, `hb serve`, `--mp4-pathtrace`) keep the GPU state warm and move OIDN to the GPU
-for preview sample counts (≤ 16 spp) once its kernels are built in the background. Then a 640×480 render
-takes 35–57 ms at 4 spp and 45–89 ms at 8 spp back to back, or 55–116 ms / 78–146 ms with renders ~1 s
-apart (clocks drop in between); the trace kernel alone is 8.5–28 ms at 4 spp
-(`bench/results/round2/persistent_round2_M6.json`). Measured caveat: an OIDN-Metal pass slows the next GPU
-trace by up to 1.5× on this machine, which is why larger sample counts keep OIDN on the CPU. With the
-denoiser device switching mid-session, the first render at a new size can differ from later ones by
-denoiser rounding; one-shot CLI renders are byte-identical run to run.
+Long-running processes (`hb mcp`, `hb serve`, `--mp4-pathtrace`) keep the GPU state warm. Back to back, a 640×480
+render then takes 29 / 91 / 29 / 48 ms at 12 spp and 16 / 36 / 15 / 21 ms at 4 spp (was 53 / 115 / 63 / 72 ms and
+38 / 58 / 35 / 45 ms with OIDN-Metal at the start of round 3); the first render in a process takes 40–115 ms
+(`bench/persistent_bench.py`, `bench/results/round3/persistent_*_M6.json`).
 
 v0.1.0's path tracer scored 18.1 / 19.0 / 22.2 / 22.2 dB against the same references (wrong camera framing
 on export, non-Cycles shading and lights), with 24 spp times of 227 / 745 / 226 / 345 ms. Side-by-side sheets:
@@ -72,7 +69,7 @@ unchanged: same meshes and the same scene / render / world / node / object setti
 
 > *Other measurements (round 1):* studio 4-view quad 11–27 ms, 3×3 filmstrip 15–26 ms, warm `.blend`
 > compile 28–34 ms (414 ms with daemon boot), 61-frame MP4 309 ms, MCP 5-turn session 8.8 ms (5 tools,
-> ~989 schema tokens), binary 1.9 MB with the Metal backend (1.8 MB before). Every generated `.blend` is reopened in
+> ~989 schema tokens), binary 1.9 MB with the Metal backend (1.8 MB before; 2.8 MB since round 3, 0.64 MB of it denoiser weights). Every generated `.blend` is reopened in
 > Blender 5.3 and its object / material / armature counts checked. Output is deterministic: the same script
 > gives byte-identical meshes, SVGs and renders on the same machine and device.
 
@@ -92,7 +89,7 @@ Blender, ffmpeg, OIDN and file import stay native-only. Outputs are byte-identic
 
 - **`crates/hb-ir`**: Shared double-precision Scene, Mesh, PBR/Procedural Material, Lighting, Camera, Rig/Bone, and Animation IR with structural hashing and delta-first diffing.
 - **`crates/hb-kernel`**: Watertight modeling primitives (`box`, `cyl`, `cone`, `prism`, `sphere`, `torus`, `capsule`, `extrude`, `revolve`, `loft`, `tube`), semantic edge/face selectors, polyhedral multi-segment bevels, hollow shell/solidify, Loop subsurf, BVH-localized Hybrid BSP + Generalized Winding Number CSG booleans, relational spatial placement (`on`, `align`, `beside`, `ground`), deterministic topology/contact/framing/temporal animation lint, and FK + FABRIK IK kinematics.
-- **`crates/hb-render`**: Dual-mode pure-Rust headless renderer — (1) multi-threaded CPU Studio Rasterizer (creased auto-smooth shading, SSAO-lite, 4-view quad sheets, 3×3 animation filmstrips with 3D motion trajectory trails), (2) path tracer that follows Blender 5.3 Cycles' formulas, running on the Metal GPU (hardware ray tracing) or multi-threaded on the CPU (Principled BSDF layering with multiscatter GGX, real dielectric Fresnel, Cycles bounce/clamp/filter-glossy rules, spherical-rectangle area lights, importance-sampled world, Blackman-Harris filter, AgX view transform; 4-wide BVH, Owen-scrambled Sobol, deterministic output) denoised with Intel OIDN 2.5 loaded from Blender's own library (A-Trous fallback when Blender is not installed), plus hidden-line dimensioned SVG blueprints and FFmpeg H.264 MP4 / GIF export.
+- **`crates/hb-render`**: Dual-mode pure-Rust headless renderer — (1) multi-threaded CPU Studio Rasterizer (creased auto-smooth shading, SSAO-lite, 4-view quad sheets, 3×3 animation filmstrips with 3D motion trajectory trails), (2) path tracer that follows Blender 5.3 Cycles' formulas, running on the Metal GPU (hardware ray tracing) or multi-threaded on the CPU (Principled BSDF layering with multiscatter GGX, real dielectric Fresnel, Cycles bounce/clamp/filter-glossy rules, spherical-rectangle area lights, importance-sampled world, Blackman-Harris filter, AgX view transform; 4-wide BVH, Owen-scrambled Sobol, deterministic output) denoised on the GPU by a Metal port of OIDN 2.5's fast RT UNet (vendored Apache-2.0 weights) or with Intel OIDN 2.5 loaded from Blender's own library (A-Trous fallback when Blender is not installed), plus hidden-line dimensioned SVG blueprints and FFmpeg H.264 MP4 / GIF export.
 - **`crates/hb-export`**: Pure-Rust glTF 2.0 `.glb` (PBR + KHR extensions + `O(V)` instancing + animations + skeletal skinning) exporter & importer, `.obj`/`.mtl`, binary/ASCII `.stl`, `.3mf` with units, and OpenUSD `.usda` with `timeSamples`.
 - **`crates/hb-dsl`**: Ultra-compact declarative pipe + scene + timeline + rig/IK language (`HyperBlend DSL`) with transactional O(1) snapshots/rollback and nearest-match error scent diagnostics.
 - **`crates/hb-blender` + `blender_bridge/`**: Persistent headless Blender 5.3 Unix-socket JSON-RPC daemon compiling IR directly into artist-editable native `.blend` files (real Principled + procedural Shader Node graphs, shared mesh instances, Armatures, IK constraints, Blender 5.3 Layered Action F-Curves, Cycles Metal/CUDA GPU & EEVEE raytracing) and inspecting legacy `.blend` files into compact semantic summaries.
@@ -103,7 +100,7 @@ Blender, ffmpeg, OIDN and file import stay native-only. Outputs are byte-identic
 ## Quickstart
 
 ```bash
-# Build release binary (~1.8 MB)
+# Build release binary (~2.8 MB)
 cargo build --release
 
 # One-shot modeling + lint + .glb + 4-view quad + 3x3 filmstrip + PBR path trace + native .blend
