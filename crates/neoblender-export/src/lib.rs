@@ -1258,6 +1258,56 @@ endsolid tetra
     }
 
     #[test]
+    fn gltf_camera_and_punctual_light_nodes() {
+        let mut scene = Scene::default();
+        scene.cameras.push(Camera {
+            position: [0.0, -5.0, 2.0],
+            target: [0.0, 0.0, 2.0],
+            ..Camera::default()
+        });
+        scene.lights.push(Light {
+            id: "sun".into(),
+            kind: LightKind::Sun {
+                direction: [0.0, 1.0, 0.0],
+                angle_deg: 0.53,
+            },
+            color: [1.0, 0.9, 0.8],
+            energy: 2.0,
+        });
+        scene.timeline = Timeline {
+            fps: 30.0,
+            start_frame: 0,
+            end_frame: 1,
+        };
+        scene.animations.push(AnimTrack {
+            target_id: scene.cameras[0].id.clone(),
+            channel: AnimChannel::CameraPos,
+            keyframes: vec![
+                Keyframe {
+                    frame: 0.0,
+                    value: [0.0, -5.0, 2.0],
+                    easing: Easing::Linear,
+                },
+                Keyframe {
+                    frame: 1.0,
+                    value: [1.0, -5.0, 2.0],
+                    easing: Easing::Linear,
+                },
+            ],
+        });
+        let (gltf, _) = parse_glb_json_and_bin(&export_glb_bytes(&scene).unwrap());
+        assert_eq!(gltf["cameras"][0]["type"], "perspective");
+        assert_eq!(gltf["nodes"][0]["camera"], 0);
+        assert_eq!(gltf["nodes"][0]["translation"], serde_json::json!([0.0, 2.0, 5.0]));
+        assert_eq!(
+            gltf["extensions"]["KHR_lights_punctual"]["lights"][0]["type"],
+            "directional"
+        );
+        assert_eq!(gltf["nodes"][1]["extensions"]["KHR_lights_punctual"]["light"], 0);
+        assert_eq!(gltf["animations"][0]["channels"].as_array().unwrap().len(), 2);
+    }
+
+    #[test]
     fn test_glb_animation_exact_yup_values_and_quaternions() {
         let mut scene = Scene::new();
         scene.units = Units::Centimeters; // 0.01 scale

@@ -12,6 +12,7 @@ mod http;
 mod mcp;
 #[cfg(feature = "portable-math")]
 mod portable_math;
+mod three;
 
 use neoblender_bridge::{BlenderBridge, BlenderEngine};
 use neoblender_dsl::SceneSession;
@@ -45,13 +46,21 @@ fn run() -> Result<(), String> {
     match args[1].as_str() {
         "eval" => cmd_eval_scene(&args[2..], None),
         "bpy" => bpy::run(&args[2..]),
+        "three" => three::run(&args[2..]),
         "render" => {
             let path = args
                 .get(2)
                 .ok_or("usage: neoblender render scene.json [eval options]")?;
-            let scene =
+            let value: serde_json::Value =
                 serde_json::from_slice(&std::fs::read(path).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
-            cmd_eval_scene(&args[3..], Some(scene))
+            if three::is_capture(&value) {
+                three::render_capture(value, &args[3..])
+            } else {
+                cmd_eval_scene(
+                    &args[3..],
+                    Some(serde_json::from_value(value).map_err(|e| e.to_string())?),
+                )
+            }
         }
         "inspect" => cmd_inspect(&args[2..]),
         "mcp" => {
@@ -565,7 +574,9 @@ USAGE:
     --width N --height N --samples N --frame F --lint --json
 
   neoblender bpy <script.py> [--native-only|--blender-only] [--ir scene.json] [eval options]
-  neoblender render <scene.json> [eval options]
+  neoblender render <scene.json|capture.json> [eval options]
+  neoblender three import <url|directory|index.html> --out capture.json [--fps 60 --frames N]
+  neoblender three export <scene.json|capture.json|file.blend> --out viewer/
   neoblender inspect <file.blend> [--export-glb proxy.glb]
   neoblender mcp                   Start ultra-compact 5-tool MCP server on stdio
   neoblender serve [--port 8765]   Start lightweight HTTP worker daemon

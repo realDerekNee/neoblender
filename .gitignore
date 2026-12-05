@@ -12,3 +12,5 @@ __pycache__/
 /bench/eval/.cache/
 /bench/eval/hbprobe/target/
 /bench/eval/results/*/work/
+
+/interop/three/node_modules/

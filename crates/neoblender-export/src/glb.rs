@@ -1,4 +1,6 @@
-use neoblender_ir::{AnimChannel, AnimTrack, Easing, Mat4, Material, Quat, Rig, Scene, Transform, TriMesh, Vec3};
+use neoblender_ir::{
+    AnimChannel, AnimTrack, Easing, LightKind, Mat4, Material, Quat, Rig, Scene, Transform, TriMesh, Vec3,
+};
 use serde_json::{json, Map, Value};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::Path;
@@ -34,6 +36,21 @@ fn sanitize_f64(v: f64) -> f64 {
     } else {
         0.0
     }
+}
+
+// Camera/light local -Z points forward in glTF. Build the basis directly
+// in glTF world coordinates, rather than conjugating a Z-up object's axes.
+fn view_pose(position: [f64; 3], target: [f64; 3], up: [f64; 3]) -> [f64; 4] {
+    let p = Vec3::from_array(z_to_y(position));
+    let t = Vec3::from_array(z_to_y(target));
+    let z = (p - t).normalized();
+    let mut x = Vec3::from_array(z_to_y(up)).cross(z).normalized();
+    if x.dot(x) < 1e-8 {
+        x = Vec3::new(1.0, 0.0, 0.0).cross(z).normalized();
+    }
+    let y = z.cross(x).normalized();
+    let q = Quat::from_basis(x, y, z);
+    [q.x, q.y, q.z, q.w]
 }
 
 /// NeoBlender Z-up -> glTF Y-up: (x, y, z) -> (x, z, -y) (det = +1).
@@ -1278,6 +1295,116 @@ pub fn export_glb_bytes(scene: &Scene) -> Result<Vec<u8>, String> {
         }));
     }
 
+    // Camera nodes and sampled camera animation. NeoBlender uses a
+    // horizontal sensor; 4:3 is the standard default viewport aspect.
+    let mut cameras_json = Vec::new();
+    for camera in &scene.cameras {
+        let idx = nodes_json.len();
+        let sample = |f: f64| {
+            let mut p = camera.position;
+            let mut t = camera.target;
+            for track in scene.animations.iter().filter(|tr| tr.target_id == camera.id) {
+                if let Some(v) = track.sample(f) {
+                    match track.channel {
+                        AnimChannel::CameraPos => p = v,
+                        AnimChannel::CameraTarget => t = v,
+                        _ => {}
+                    }
+                }
+            }
+            (z_to_y(p).map(|v| v * unit_scale), view_pose(p, t, camera.up))
+        };
+        let (p, q) = sample(scene.timeline.start_frame as f64);
+        let mut node = Map::new();
+        node.insert("name".into(), json!(camera.id));
+        node.insert("camera".into(), json!(cameras_json.len()));
+        write_trs_to_node(&mut node, p, q, [1.0; 3]);
+        cameras_json.push(json!({"name":camera.id,"type":"perspective","perspective":{"yfov":camera.fov_y_rad(4.0/3.0),"znear":0.01,"zfar":1000.0}}));
+        nodes_json.push(node);
+        root_nodes.push(idx);
+        if scene.timeline.is_animated()
+            && scene.animations.iter().any(|tr| {
+                tr.target_id == camera.id && matches!(tr.channel, AnimChannel::CameraPos | AnimChannel::CameraTarget)
+            })
+        {
+            let mut times = Vec::new();
+            let mut translations = Vec::new();
+            let mut rotations = Vec::new();
+            for f in scene.timeline.start_frame..=scene.timeline.end_frame {
+                let (p, mut q) = sample(f as f64);
+                if let Some(prev) = rotations.last() {
+                    let prev: &[f32; 4] = prev;
+                    if (0..4).map(|i| prev[i] as f64 * q[i]).sum::<f64>() < 0.0 {
+                        q = q.map(|v| -v);
+                    }
+                }
+                times.push((f - scene.timeline.start_frame) as f32 / scene.timeline.fps.max(1.0) as f32);
+                translations.push(p.map(|v| v as f32));
+                rotations.push(q.map(|v| v as f32));
+            }
+            let time = bin.push_f32_scalar(&times, true);
+            let pos = bin.push_f32_vec3(&translations, None, false);
+            let rot = bin.push_f32_vec4(&rotations, None);
+            for (path, output) in [("translation", pos), ("rotation", rot)] {
+                let sampler = anim_samplers.len();
+                anim_samplers.push(json!({"input":time,"output":output,"interpolation":"LINEAR"}));
+                anim_channels.push(json!({"sampler":sampler,"target":{"node":idx,"path":path}}));
+            }
+        }
+    }
+    // KHR_lights_punctual cannot carry finite area emitters or angular sun
+    // radii. Approximate area lights by a point source with the same power.
+    let mut lights_json = Vec::new();
+    for light in &scene.lights {
+        let (position, target, kind, intensity, spot) = match light.kind {
+            LightKind::Sun { direction, .. } => ([0.0; 3], direction, "directional", light.energy as f64, None),
+            LightKind::Point { position, .. } | LightKind::Area { position, .. } => (
+                position,
+                [0.0; 3],
+                "point",
+                light.energy as f64 / (4.0 * std::f64::consts::PI),
+                None,
+            ),
+            LightKind::Spot {
+                position,
+                target,
+                spot_deg,
+                blend,
+            } => {
+                let outer = (spot_deg.to_radians() * 0.5).clamp(0.001, std::f64::consts::FRAC_PI_2);
+                (
+                    position,
+                    target,
+                    "spot",
+                    light.energy as f64 / std::f64::consts::PI,
+                    Some(json!({"innerConeAngle":outer*(1.0-blend.clamp(0.001,1.0)), "outerConeAngle":outer})),
+                )
+            }
+        };
+        let mut spec = json!({"name":light.id,"type":kind,"color":light.color,"intensity":intensity.max(0.0)});
+        if let Some(spot) = spot {
+            spec["spot"] = spot;
+        }
+        let mut node = Map::new();
+        node.insert("name".into(), json!(light.id));
+        node.insert(
+            "extensions".into(),
+            json!({"KHR_lights_punctual":{"light":lights_json.len()}}),
+        );
+        let q = if kind == "point" {
+            [0.0, 0.0, 0.0, 1.0]
+        } else {
+            view_pose(position, target, [0.0, 0.0, 1.0])
+        };
+        write_trs_to_node(&mut node, z_to_y(position).map(|v| v * unit_scale), q, [1.0; 3]);
+        root_nodes.push(nodes_json.len());
+        nodes_json.push(node);
+        lights_json.push(spec);
+    }
+    if !lights_json.is_empty() {
+        extensions_used.insert("KHR_lights_punctual".into());
+    }
+
     // 7. Assemble root glTF JSON
     bin.align4();
     let mut gltf = Map::new();
@@ -1300,6 +1427,15 @@ pub fn export_glb_bytes(scene: &Scene) -> Result<Vec<u8>, String> {
             "nodes": root_nodes
         }]),
     );
+    if !cameras_json.is_empty() {
+        gltf.insert("cameras".into(), Value::Array(cameras_json));
+    }
+    if !lights_json.is_empty() {
+        gltf.insert(
+            "extensions".into(),
+            json!({"KHR_lights_punctual":{"lights":lights_json}}),
+        );
+    }
     if !nodes_json.is_empty() {
         let nodes_val: Vec<Value> = nodes_json.into_iter().map(Value::Object).collect();
         gltf.insert("nodes".to_string(), Value::Array(nodes_val));

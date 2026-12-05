@@ -1,0 +1,435 @@
+//! Browser-captured three.js scenes share the ordinary NeoBlender Scene IR.
+//! Deforming or topology-changing animation is represented by pooled snapshots,
+//! while rigid animation can be lowered to the ordinary sampled timeline.
+use neoblender_ir::{
+    AnimChannel, AnimTrack, Camera, Easing, Environment, Keyframe, Light, Material, Scene, SceneObject, Timeline,
+    TriMesh,
+};
+use neoblender_render::{render_pathtrace_with_stats, PathTraceOptions, ViewTransform};
+use serde::Deserialize;
+use std::{
+    collections::BTreeMap,
+    io::Write,
+    path::{Path, PathBuf},
+    process::{Command, Stdio},
+    time::Instant,
+};
+
+#[derive(Deserialize)]
+struct Capture {
+    fps: f64,
+    width: u32,
+    height: u32,
+    meshes: BTreeMap<String, TriMesh>,
+    materials: BTreeMap<String, Material>,
+    frames: Vec<Frame>,
+}
+#[derive(Deserialize)]
+struct Frame {
+    objects: BTreeMap<String, SceneObject>,
+    lights: Vec<Light>,
+    cameras: Vec<Camera>,
+    environment: Environment,
+    render: Render,
+}
+#[derive(Deserialize, PartialEq)]
+struct Render {
+    look: String,
+    exposure: f32,
+}
+const FORMAT: &str = "neoblender-three-capture-v1";
+pub fn is_capture(value: &serde_json::Value) -> bool {
+    value.get("format").and_then(|v| v.as_str()) == Some(FORMAT)
+}
+fn home() -> PathBuf {
+    std::env::var_os("NEOBLENDER_THREE_HOME")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| Path::new(env!("CARGO_MANIFEST_DIR")).join("../../interop/three"))
+}
+fn node(script: &str, args: &[String]) -> Result<(), String> {
+    let script = home().join(script);
+    let status = Command::new("node")
+        .arg(&script)
+        .args(args)
+        .status()
+        .map_err(|e| format!("Launch Node ({script:?}): {e}"))?;
+    if status.success() {
+        Ok(())
+    } else {
+        Err(format!(
+            "three.js helper failed: {status} (run npm ci in {})",
+            home().display()
+        ))
+    }
+}
+fn opt<'a>(args: &'a [String], flags: &[&str]) -> Option<&'a str> {
+    args.windows(2)
+        .find(|p| flags.contains(&p[0].as_str()))
+        .map(|p| p[1].as_str())
+}
+fn frame_index(args: &[String], count: usize) -> Result<usize, String> {
+    let i: usize = opt(args, &["--frame", "-f"])
+        .unwrap_or("0")
+        .parse()
+        .map_err(|_| "capture frame must be an integer")?;
+    if i >= count {
+        Err(format!("frame {i} outside capture (0..{})", count.saturating_sub(1)))
+    } else {
+        Ok(i)
+    }
+}
+impl Capture {
+    fn decode(value: serde_json::Value) -> Result<Self, String> {
+        let mut b: Self = serde_json::from_value(value).map_err(|e| format!("three capture IR: {e}"))?;
+        if b.frames.is_empty() || !b.fps.is_finite() || b.fps <= 0.0 || b.width == 0 || b.height == 0 {
+            return Err("invalid capture duration or dimensions".into());
+        }
+        for (id, m) in &mut b.meshes {
+            if m.positions.is_empty()
+                || m.indices.is_empty()
+                || m.indices.iter().flatten().any(|i| *i as usize >= m.positions.len())
+            {
+                return Err(format!("invalid mesh {id}"));
+            }
+            if m.normals.len() != m.positions.len() {
+                m.compute_normals(m.smooth_angle_deg);
+            }
+            if m.uvs.len() != m.positions.len() {
+                m.compute_box_uvs();
+            }
+        }
+        Ok(b)
+    }
+    fn scene(&self, i: usize) -> Result<Scene, String> {
+        let f = &self.frames[i];
+        let mut s = Scene {
+            objects: f.objects.clone(),
+            lights: f.lights.clone(),
+            cameras: f.cameras.clone(),
+            environment: f.environment.clone(),
+            timeline: Timeline {
+                fps: self.fps,
+                start_frame: i as u32,
+                end_frame: i as u32,
+            },
+            ..Scene::default()
+        };
+        for o in s.objects.values() {
+            if !s.meshes.contains_key(&o.mesh_id) {
+                s.meshes.insert(
+                    o.mesh_id.clone(),
+                    self.meshes
+                        .get(&o.mesh_id)
+                        .ok_or_else(|| format!("unknown mesh {}", o.mesh_id))?
+                        .clone(),
+                );
+            }
+            if !s.materials.contains_key(&o.material_id) {
+                s.materials.insert(
+                    o.material_id.clone(),
+                    self.materials
+                        .get(&o.material_id)
+                        .ok_or_else(|| format!("unknown material {}", o.material_id))?
+                        .clone(),
+                );
+            }
+        }
+        Ok(s)
+    }
+    fn rigid(&self) -> Result<Option<Scene>, String> {
+        let mut s = self.scene(0)?;
+        let first = &self.frames[0];
+        for f in &self.frames {
+            if f.objects.len() != first.objects.len()
+                || f.lights != first.lights
+                || f.environment != first.environment
+                || f.render != first.render
+                || f.cameras.len() != first.cameras.len()
+                || f.cameras
+                    .iter()
+                    .zip(&first.cameras)
+                    .any(|(a, b)| a.up != b.up || a.lens_mm != b.lens_mm || a.sensor_width_mm != b.sensor_width_mm)
+                || f.objects.iter().any(|(id, o)| {
+                    first.objects.get(id).is_none_or(|p| {
+                        o.mesh_id != p.mesh_id || o.material_id != p.material_id || o.visible != p.visible
+                    })
+                })
+            {
+                return Ok(None);
+            }
+        }
+        s.timeline.end_frame = self.frames.len() as u32 - 1;
+        let mut tracks = Vec::new();
+        let mut add = |target: &str, channel: AnimChannel, vals: Vec<[f64; 3]>, easing: Easing| {
+            if vals.windows(2).any(|p| p[0] != p[1]) {
+                tracks.push(AnimTrack {
+                    target_id: target.into(),
+                    channel,
+                    keyframes: vals
+                        .into_iter()
+                        .enumerate()
+                        .map(|(i, value)| Keyframe {
+                            frame: i as f64,
+                            value,
+                            easing,
+                        })
+                        .collect(),
+                });
+            }
+        };
+        for id in first.objects.keys() {
+            add(
+                id,
+                AnimChannel::Translation,
+                self.frames
+                    .iter()
+                    .map(|f| f.objects[id].transform.translation)
+                    .collect(),
+                Easing::Linear,
+            );
+            add(
+                id,
+                AnimChannel::RotationDeg,
+                self.frames
+                    .iter()
+                    .map(|f| f.objects[id].transform.rotation_deg)
+                    .collect(),
+                Easing::Slerp,
+            );
+            add(
+                id,
+                AnimChannel::Scale,
+                self.frames.iter().map(|f| f.objects[id].transform.scale).collect(),
+                Easing::Linear,
+            );
+        }
+        for (i, c) in first.cameras.iter().enumerate() {
+            add(
+                &c.id,
+                AnimChannel::CameraPos,
+                self.frames.iter().map(|f| f.cameras[i].position).collect(),
+                Easing::Linear,
+            );
+            add(
+                &c.id,
+                AnimChannel::CameraTarget,
+                self.frames.iter().map(|f| f.cameras[i].target).collect(),
+                Easing::Linear,
+            );
+        }
+        s.animations = tracks;
+        Ok(Some(s))
+    }
+    fn movie(&self, args: &[String], path: &str) -> Result<(), String> {
+        let w = opt(args, &["--width", "-W"])
+            .and_then(|s| s.parse().ok())
+            .unwrap_or(self.width);
+        let h = opt(args, &["--height", "-H"])
+            .and_then(|s| s.parse().ok())
+            .unwrap_or(self.height);
+        let samples = opt(args, &["--samples", "-s"])
+            .and_then(|s| s.parse().ok())
+            .unwrap_or(neoblender_render::PREVIEW_SPP);
+        if w % 2 != 0 || h % 2 != 0 || w == 0 || h == 0 {
+            return Err("MP4 requires positive even width and height".into());
+        }
+        let mut ff = Command::new("ffmpeg")
+            .args([
+                "-hide_banner",
+                "-loglevel",
+                "error",
+                "-y",
+                "-f",
+                "rawvideo",
+                "-pixel_format",
+                "rgba",
+                "-video_size",
+                &format!("{w}x{h}"),
+                "-framerate",
+                &self.fps.to_string(),
+                "-i",
+                "-",
+                "-an",
+                "-c:v",
+                "libx264",
+                "-preset",
+                "fast",
+                "-pix_fmt",
+                "yuv420p",
+                path,
+            ])
+            .stdin(Stdio::piped())
+            .spawn()
+            .map_err(|e| format!("ffmpeg: {e}"))?;
+        let t = Instant::now();
+        let result = (|| {
+            let mut pipe = ff.stdin.take().ok_or("ffmpeg stdin")?;
+            for (i, f) in self.frames.iter().enumerate() {
+                let scene = self.scene(i)?;
+                let ev = neoblender_kernel::evaluate_frame(&scene, i as f64);
+                let opts = PathTraceOptions {
+                    width: w,
+                    height: h,
+                    samples,
+                    view: ViewTransform::from_str_loose(
+                        opt(args, &["--look", "--view-transform"]).unwrap_or(&f.render.look),
+                    )
+                    .unwrap_or_default(),
+                    exposure: opt(args, &["--exposure"])
+                        .and_then(|s| s.parse().ok())
+                        .unwrap_or(f.render.exposure),
+                    denoise: !args.iter().any(|x| x == "--no-denoise"),
+                    device: opt(args, &["--device"])
+                        .and_then(neoblender_render::RenderDevice::parse)
+                        .unwrap_or_default(),
+                    ..PathTraceOptions::default()
+                };
+                let (im, _) = render_pathtrace_with_stats(&scene, &ev, &opts);
+                pipe.write_all(&im.rgba).map_err(|e| format!("ffmpeg frame {i}: {e}"))?;
+            }
+            Ok::<(), String>(())
+        })();
+        if result.is_err() {
+            let _ = ff.kill();
+        }
+        let status = ff.wait().map_err(|e| e.to_string())?;
+        result?;
+        if !status.success() {
+            return Err(format!("ffmpeg: {status}"));
+        }
+        println!(
+            "THREE MP4 {path}: {} frames in {:.2}ms ({:.2} fps)",
+            self.frames.len(),
+            t.elapsed().as_secs_f64() * 1000.0,
+            self.frames.len() as f64 / t.elapsed().as_secs_f64()
+        );
+        Ok(())
+    }
+}
+pub fn render_capture(value: serde_json::Value, args: &[String]) -> Result<(), String> {
+    let raw = value.clone();
+    let b = Capture::decode(value)?;
+    let i = frame_index(args, b.frames.len())?;
+    let f = &b.frames[i];
+    let mut rest = vec![
+        "--width".into(),
+        b.width.to_string(),
+        "--height".into(),
+        b.height.to_string(),
+        "--look".into(),
+        f.render.look.clone(),
+        "--exposure".into(),
+        f.render.exposure.to_string(),
+    ];
+    // Snapshot MP4 is lossless in the scene domain: every captured sample is
+    // rendered independently, including changing topology and materials.
+    if let Some(mp4) = opt(args, &["--mp4"]) {
+        b.movie(args, mp4)?;
+    }
+    let mut j = 0;
+    while j < args.len() {
+        match args[j].as_str() {
+            "--mp4" => j += 2,
+            "--mp4-pathtrace" => j += 1,
+            "--to" => {
+                let target = args.get(j + 1).ok_or("missing --to target")?;
+                if !["blend", "glb"].contains(&target.as_str()) {
+                    return Err("--to must be blend or glb".into());
+                }
+                if opt(args, &["--out", "-o"]).is_none() {
+                    rest.extend(["--out".into(), format!("capture.{target}")]);
+                }
+                j += 2;
+            }
+            _ => {
+                rest.push(args[j].clone());
+                j += 1;
+            }
+        }
+    }
+    let rigid = b.rigid()?;
+    // For a baked dynamic capture, glTF cannot represent arbitrary frame-wise
+    // topology/visibility. A GLB is explicitly a frame export; the full bundle
+    // is retained for MP4 or Blender.
+    let out = opt(&rest, &["--out", "-o"]).map(str::to_owned);
+    if let Some(p) = out.filter(|p| p.ends_with(".blend")) {
+        write_blend(&raw, Path::new(&p), b.width, b.height)?;
+        rest = strip_out(rest, &p);
+    }
+    if let Some(p) = opt(&rest, &["--blend"]).map(str::to_owned) {
+        write_blend(&raw, Path::new(&p), b.width, b.height)?;
+        rest = strip_pair(rest, "--blend", &p);
+    }
+    if rigid.is_none() && opt(&rest, &["--out", "-o"]).is_some_and(|p| p.ends_with(".glb")) {
+        eprintln!("three: dynamic topology/material or camera intrinsics; GLB exports selected frame only (capture contains all frames)");
+    }
+    let scene = if let Some(r) = rigid {
+        // Use full timeline for GLB; exact snapshots for stills and Cycles.
+        if opt(&rest, &["--out", "-o"]).is_some_and(|p| p.ends_with(".glb")) {
+            r
+        } else {
+            b.scene(i)?
+        }
+    } else {
+        b.scene(i)?
+    };
+    super::cmd_eval_scene(&rest, Some(scene))
+}
+fn strip_out(args: Vec<String>, p: &str) -> Vec<String> {
+    strip_pair(strip_pair(args, "--out", p), "-o", p)
+}
+fn strip_pair(args: Vec<String>, flag: &str, p: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut it = args.into_iter().peekable();
+    while let Some(a) = it.next() {
+        if a == flag && it.peek().is_some_and(|v| v == p) {
+            it.next();
+        } else {
+            out.push(a);
+        }
+    }
+    out
+}
+fn write_blend(raw: &serde_json::Value, path: &Path, w: u32, h: u32) -> Result<(), String> {
+    let bridge = neoblender_bridge::BlenderBridge::discover(None)?;
+    bridge.ensure_running()?;
+    let py = include_str!("../../../interop/three/bake_blend.py");
+    let literal = serde_json::to_string(&raw.to_string()).map_err(|e| e.to_string())?;
+    let code = format!("import json\nNB_CAPTURE = json.loads({literal})\nNB_SIZE = ({w}, {h})\n{py}");
+    bridge.exec_bpy(&code, Some(path))?;
+    println!("THREE BLEND {}: fully sampled timeline", path.display());
+    Ok(())
+}
+pub fn run(args: &[String]) -> Result<(), String> {
+    let source = args
+        .get(1)
+        .ok_or("usage: neoblender three import|export <source> [--out path]")?;
+    match args.first().map(String::as_str) {
+        Some("import") => node("capture.mjs", &args[1..]),
+        Some("export") => {
+            let out = Path::new(opt(args, &["--out", "-o"]).unwrap_or("three-viewer"));
+            std::fs::create_dir_all(out).map_err(|e| e.to_string())?;
+            let glb = out.join("raw.glb");
+            if source.ends_with(".blend") {
+                let b = neoblender_bridge::BlenderBridge::discover(None)?;
+                b.ensure_running()?;
+                b.inspect_blend(Path::new(source), Some(&glb))?;
+            } else {
+                let v: serde_json::Value = serde_json::from_slice(&std::fs::read(source).map_err(|e| e.to_string())?)
+                    .map_err(|e| e.to_string())?;
+                let scene = if is_capture(&v) {
+                    let b = Capture::decode(v)?;
+                    let i = frame_index(args, b.frames.len())?;
+                    b.rigid()?.unwrap_or(b.scene(i)?)
+                } else {
+                    serde_json::from_value(v).map_err(|e| e.to_string())?
+                };
+                neoblender_export::export_glb(&scene, &glb)?;
+                neoblender_render::envmap::EnvMap::from_environment(&scene.environment)
+                    .write_hdr(&out.join("environment.hdr"))?;
+            }
+            node("pack.mjs", &[out.to_string_lossy().into_owned()])
+        }
+        _ => Err("usage: neoblender three import|export <source> [--out path]".into()),
+    }
+}
