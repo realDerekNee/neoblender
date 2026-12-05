@@ -1,0 +1,73 @@
+{
+  "binary_mb": 1.69,
+  "tasks": {
+    "01_precision_flange": {
+      "hb_tokens": 412,
+      "bpy_tokens": 927,
+      "token_reduction_x": 2.25,
+      "hb_build_glb_ms": 20.36,
+      "bpy_build_glb_ms": 545.09,
+      "speedup_x": 26.8,
+      "studio_quad_ms": 27.23,
+      "filmstrip_ms": null,
+      "pathtrace_640x480_24spp_ms": 242.99,
+      "blend_compile_ms": 508.74,
+      "blend_verified_objects": 7,
+      "blend_verified_materials": 5,
+      "blend_verified_armatures": 0
+    },
+    "02_studio_product_turntable": {
+      "hb_tokens": 595,
+      "bpy_tokens": 986,
+      "token_reduction_x": 1.66,
+      "hb_build_glb_ms": 3.98,
+      "bpy_build_glb_ms": 430.0,
+      "speedup_x": 108.0,
+      "studio_quad_ms": 14.74,
+      "filmstrip_ms": 26.47,
+      "pathtrace_640x480_24spp_ms": 754.63,
+      "blend_compile_ms": 34.43,
+      "blend_verified_objects": 8,
+      "blend_verified_materials": 8,
+      "blend_verified_armatures": 0
+    },
+    "03_robot_arm_ik": {
+      "hb_tokens": 645,
+      "bpy_tokens": 1641,
+      "token_reduction_x": 2.54,
+      "hb_build_glb_ms": 3.54,
+      "bpy_build_glb_ms": 413.74,
+      "speedup_x": 116.8,
+      "studio_quad_ms": 10.66,
+      "filmstrip_ms": 15.12,
+      "pathtrace_640x480_24spp_ms": 225.03,
+      "blend_compile_ms": 28.35,
+      "blend_verified_objects": 9,
+      "blend_verified_materials": 9,
+      "blend_verified_armatures": 1
+    },
+    "04_architectural_pavilion": {
+      "hb_tokens": 434,
+      "bpy_tokens": 1048,
+      "token_reduction_x": 2.41,
+      "hb_build_glb_ms": 2.96,
+      "bpy_build_glb_ms": 409.74,
+      "speedup_x": 138.6,
+      "studio_quad_ms": 13.89,
+      "filmstrip_ms": 22.45,
+      "pathtrace_640x480_24spp_ms": 342.18,
+      "blend_compile_ms": 27.25,
+      "blend_verified_objects": 13,
+      "blend_verified_materials": 6,
+      "blend_verified_armatures": 0
+    }
+  },
+  "mcp": {
+    "tools": 5,
+    "schema_approx_tokens": 989,
+    "five_turn_ms": 9.05,
+    "inline_png": true
+  },
+  "cycles_still_ms": 2494.56,
+  "mp4_61frames_ms": 321.38
+}
