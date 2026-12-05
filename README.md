@@ -30,14 +30,14 @@ Cycles 1024 spp render of the same exported `.blend`:
 
 | Showcase | 8 spp | 24 spp | 24 spp PSNR / SSIM | Cycles 32 spp (Metal GPU, warm daemon) | Cycles 32 spp PSNR |
 | :--- | :---: | :---: | :---: | :---: | :---: |
-| 01 Precision Flange | 204 ms | 445 ms | 42.9 dB / 0.991 | 1,625 ms | 50.1 dB |
-| 02 Studio Product Turntable | 417 ms | 1,024 ms | 37.7 dB / 0.970 | 1,939 ms | 41.6 dB |
-| 03 Robot Arm IK | 216 ms | 463 ms | 41.7 dB / 0.992 | 1,625 ms | 50.9 dB |
-| 04 Architectural Pavilion | 241 ms | 530 ms | 42.6 dB / 0.988 | 2,036 ms | 48.6 dB |
+| 01 Precision Flange | 225 ms | 445 ms | 42.9 dB / 0.991 | 1,625 ms | 50.1 dB |
+| 02 Studio Product Turntable | 416 ms | 1,024 ms | 37.7 dB / 0.970 | 1,939 ms | 41.6 dB |
+| 03 Robot Arm IK | 221 ms | 463 ms | 41.7 dB / 0.992 | 1,625 ms | 50.9 dB |
+| 04 Architectural Pavilion | 244 ms | 530 ms | 42.6 dB / 0.988 | 2,036 ms | 48.6 dB |
 
 v0.1.0's path tracer scored 18.1 / 19.0 / 22.2 / 22.2 dB against the same references (wrong camera framing
 on export, non-Cycles shading and lights), so its 24 spp times (227 / 745 / 226 / 345 ms) bought a different
-image. Side-by-side sheets: `bench/quality_compare.py` / `bench/before_after.py`.
+image; at 8 spp the new tracer takes the same time or less (225 / 416 / 221 / 244 ms) at 36–43 dB. Side-by-side sheets: `bench/quality_compare.py` / `bench/before_after.py`.
 
 > *Other measurements (round 1):* studio 4-view quad 11–27 ms, 3×3 filmstrip 15–26 ms, warm `.blend`
 > compile 28–34 ms (414 ms with daemon boot), 61-frame MP4 309 ms, MCP 5-turn session 8.8 ms (5 tools,
