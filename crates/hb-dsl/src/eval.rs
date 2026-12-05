@@ -1032,11 +1032,25 @@ impl SceneSession {
                 let from = a.kw.get("from").map(|v| v.as_vec3("from")).transpose()?.unwrap_or(to);
                 let ease = Easing::from_name(&a.str_or(99, "ease", "cubic_in_out")?);
                 // Bones the solver may rotate, counted from the tip (Blender's chain_count); 0 = whole chain.
-                let chain = a.f64_or(99, "chain", 0.0)?;
-                if !(chain >= 0.0 && chain.fract() == 0.0 && chain <= 255.0) {
-                    return Err(format!("ik: chain must be a whole number of bones >= 0 (0 = whole chain), got {chain}"));
-                }
-                let chain = chain as u32;
+                // Like Blender's one IK constraint per bone, it belongs to the tip's whole IK track: `chain=` on
+                // any ik() call for this tip sets it, calls without it keep the current value.
+                let existing = self.scene.animations.iter_mut().find_map(|t| match &mut t.channel {
+                    AnimChannel::IkTarget { tip_bone: tb, chain } if t.target_id == rig_id && *tb == tip_bone => Some(chain),
+                    _ => None,
+                });
+                let chain = match a.kw.get("chain") {
+                    Some(v) => {
+                        let c = v.as_f64("chain")?;
+                        if !(c >= 0.0 && c.fract() == 0.0 && c <= 255.0) {
+                            return Err(format!("ik: chain must be a whole number of bones >= 0 (0 = whole chain), got {c}"));
+                        }
+                        if let Some(prev) = existing {
+                            *prev = c as u32;
+                        }
+                        c as u32
+                    }
+                    None => existing.map(|c| *c).unwrap_or(0),
+                };
                 self.extend_timeline(f1 as u32);
                 self.push_track(&rig_id, AnimChannel::IkTarget { tip_bone, chain }, f0, from, f1, to, ease);
                 Ok(Value::Unit)

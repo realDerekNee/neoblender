@@ -56,5 +56,5 @@ rig("arm") {
 upper_mesh = capsule(0.08, 0.8) | move(0,0,0.8) | attach("arm.upper") | mat("car_paint")
 ik("arm", tip="forearm", 0..60, from=(0,0.7,1.2), to=(0.5,0.6,0.9), ease="cubic_in_out", chain=2)
 ```
-- `ik(..., chain=N)`: the solver rotates only the last `N` bones ending at `tip` (Blender's `chain_count`); bones above keep their pose, so `chain=2` above keeps `base` upright. Default `chain=0` = every bone up to the root (the base tilts too). `.blend` export gets an IK constraint with the same chain; `.glb` export does not carry IK animation.
+- `ik(..., chain=N)`: the solver rotates only the last `N` bones ending at `tip` (Blender's `chain_count`); bones above keep their pose, so `chain=2` above keeps `base` upright. Default `chain=0` = every bone up to the root (the base tilts too). It applies to every `ik()` on that tip. `.blend` export gets an IK constraint with the same chain; `.glb` export does not carry IK animation.
 - Existing `.blend` projects: `load_blend("scene.blend")` or call `hb_blend` (`action: "inspect"`) first!

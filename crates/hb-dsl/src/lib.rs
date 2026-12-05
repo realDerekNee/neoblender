@@ -57,6 +57,35 @@ mod tests {
         assert!(err.contains("bevel"), "expected suggestion for 'bevel', got: {}", err);
     }
 
+    /// `ik(..., chain=N)` (an05): the base bone stays upright with chain=2; `chain` belongs to the tip's whole IK
+    /// track, so a later ik() without it keeps the value; bad values are errors.
+    #[test]
+    fn ik_chain_argument() {
+        let rig = r#"timeline(fps=30, frames=60)
+rig("arm") {
+  bone("base", head=(0, 0, 0), tail=(0, 0, 0.4))
+  bone("upper", parent="base", tail=(0, 0, 1.2))
+  bone("forearm", parent="upper", tail=(0, 0.7, 1.2))
+}
+"#;
+        let base_tilt = |src: &str, frame: f64| {
+            let mut s = SceneSession::new();
+            s.eval_script(&format!("{rig}{src}"), true).unwrap();
+            let ev = evaluate_frame(&s.scene, frame);
+            let (_, h, t) = ev.bone_world[&("arm".into(), "base".into())];
+            let d = hb_ir::Vec3::from_array(t) - hb_ir::Vec3::from_array(h);
+            (d.x * d.x + d.y * d.y).sqrt()
+        };
+        let reach = r#"ik("arm", tip="forearm", 0..40, from=(0, 0.7, 1.2), to=(0.5, 0.5, 0.6), ease="linear""#;
+        assert!(base_tilt(&format!("{reach})"), 40.0) > 0.01, "default chain=0 moves the base");
+        assert!(base_tilt(&format!("{reach}, chain=2)"), 40.0) < 1e-12);
+        let two_legs = format!("{reach}, chain=2)\nik(\"arm\", tip=\"forearm\", 40..60, from=(0.5, 0.5, 0.6), to=(-0.4, 0.5, 0.8))");
+        assert!(base_tilt(&two_legs, 50.0) < 1e-12, "second ik() keeps chain=2");
+        let mut s = SceneSession::new();
+        let err = s.eval_script(&format!("{rig}{reach}, chain=-1)"), true).unwrap_err();
+        assert!(err.contains("chain"), "{err}");
+    }
+
     #[test]
     fn robot_arm_ik_evaluates_along_timeline() {
         let src = std::fs::read_to_string(
