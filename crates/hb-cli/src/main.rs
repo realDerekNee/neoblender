@@ -34,7 +34,10 @@ fn run() -> Result<(), String> {
     match args[1].as_str() {
         "eval" => cmd_eval(&args[2..]),
         "inspect" => cmd_inspect(&args[2..]),
-        "mcp" => mcp::run_mcp_stdio(),
+        "mcp" => {
+            hb_render::prepare_persistent();
+            mcp::run_mcp_stdio()
+        }
         "serve" => {
             let mut port = 8765u16;
             let mut i = 2;
@@ -46,6 +49,7 @@ fn run() -> Result<(), String> {
                     i += 1;
                 }
             }
+            hb_render::prepare_persistent();
             http::run_http_server(port)
         }
         "blender" => cmd_blender(&args[2..]),
@@ -135,6 +139,12 @@ fn cmd_eval(args: &[String]) -> Result<(), String> {
             p if script_path.is_none() => { script_path = Some(p.to_string()); i += 1; }
             other => return Err(format!("unknown eval option '{}'", other)),
         }
+    }
+    // Overlap Metal start-up (~17 ms) with script evaluation.
+    if mp4_out.is_some() && mp4_pathtrace {
+        hb_render::prepare_persistent();
+    } else if pathtrace_out.is_some() && device != hb_render::RenderDevice::Cpu {
+        hb_render::prewarm_gpu();
     }
 
     let src = match script_path.as_deref() {

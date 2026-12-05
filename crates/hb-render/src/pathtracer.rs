@@ -1101,11 +1101,36 @@ pub(crate) struct Ctx<'a> {
     bvh4: OnceLock<Bvh4>,
     pub(crate) mats: Vec<MatInfo>,
     pub(crate) obj_inv: Vec<[[f32; 4]; 3]>,
-    pub(crate) env: EnvMap,
+    pub(crate) env: std::sync::Arc<EnvMap>,
     pub(crate) lights: LightSet,
     pub(crate) max_bounce: u32,
     pub(crate) pixel_spread: f32,
     _p: std::marker::PhantomData<&'a ()>,
+}
+
+/// World map for `env`, reused while the environment stays the same (baking the analytic sky + its
+/// sampling CDFs is 2-10 ms, and agents re-render the same world many times).
+fn cached_env_map(env: &hb_ir::Environment) -> std::sync::Arc<EnvMap> {
+    use std::sync::{Arc, Mutex};
+    static CACHE: Mutex<Option<(String, Arc<EnvMap>)>> = Mutex::new(None);
+    let mtime = env
+        .hdri_path
+        .as_ref()
+        .and_then(|p| std::fs::metadata(p).ok())
+        .and_then(|m| m.modified().ok());
+    let key = format!("{env:?}|{mtime:?}");
+    if let Ok(c) = CACHE.lock() {
+        if let Some((k, m)) = c.as_ref() {
+            if *k == key {
+                return m.clone();
+            }
+        }
+    }
+    let m = Arc::new(EnvMap::from_environment(env));
+    if let Ok(mut c) = CACHE.lock() {
+        *c = Some((key, m.clone()));
+    }
+    m
 }
 
 impl Ctx<'_> {
@@ -1443,7 +1468,7 @@ pub fn render_pathtrace_with_stats(scene: &Scene, frame: &EvaluatedFrame, opts: 
         })
         .collect();
     let obj_inv = object_inverses(scene, frame, &obj_ids);
-    let env = EnvMap::from_environment(&scene.environment);
+    let env = cached_env_map(&scene.environment);
     lap("mats+env", tp);
     let tp = Instant::now();
     let lights = build_lights(scene, &bvh, &mats, &env);
@@ -1589,6 +1614,24 @@ fn render_cpu(
     (color, albedo, normal)
 }
 
+/// Start initialising the Metal path tracer (device, shader, tables) on a background thread, so the first
+/// render does not pay for it. No-op when `HB_DEVICE=cpu` or without Metal.
+pub fn prewarm_gpu() {
+    #[cfg(target_os = "macos")]
+    if RenderDevice::Auto.resolve() != RenderDevice::Cpu {
+        std::thread::spawn(|| {
+            let _ = crate::metal_pt::device_name();
+        });
+    }
+}
+
+/// Setup for long-running processes (MCP / HTTP servers, many-frame renders): prewarm the GPU tracer and
+/// let OIDN move to the GPU per image size once its kernels are built in the background.
+pub fn prepare_persistent() {
+    prewarm_gpu();
+    crate::oidn::enable_gpu_assist();
+}
+
 /// Name of the Metal GPU the path tracer would use, if any.
 pub fn gpu_device_name() -> Option<String> {
     #[cfg(target_os = "macos")]
@@ -1618,8 +1661,8 @@ fn finish_render(
     let t1 = Instant::now();
     let mut denoiser = "none";
     let final_hdr = if opts.denoise && w >= 4 && h >= 4 {
-        if let Some(out) = crate::oidn::denoise(wu, h as usize, &color, Some(&albedo), Some(&normal), spp) {
-            denoiser = "oidn";
+        if let Some((out, on)) = crate::oidn::denoise_on(wu, h as usize, &color, Some(&albedo), Some(&normal), spp) {
+            denoiser = if on == "metal" { "oidn-metal" } else { "oidn" };
             out
         } else {
             denoiser = "atrous";

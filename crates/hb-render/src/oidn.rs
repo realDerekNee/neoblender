@@ -14,6 +14,7 @@
 
 use std::ffi::{c_char, c_void, CStr, CString};
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, OnceLock};
 
 extern "C" {
@@ -55,7 +56,8 @@ struct Device {
     api: &'static Api,
     dev: Handle,
     kind: &'static str,
-    plan: Option<Plan>,
+    /// Most recently used last; a few sizes are kept so alternating sizes do not recommit filters.
+    plans: Vec<Plan>,
 }
 unsafe impl Send for Device {}
 
@@ -129,6 +131,19 @@ fn api() -> Option<&'static Api> {
     API.get_or_init(load_api).as_ref()
 }
 
+fn new_device(api: &'static Api, ty: i32, kind: &'static str) -> Option<Mutex<Device>> {
+    let dev = unsafe { (api.oidnNewDevice)(ty) };
+    if dev.is_null() {
+        return None;
+    }
+    unsafe { (api.oidnCommitDevice)(dev) };
+    let mut msg: *const c_char = std::ptr::null();
+    if unsafe { (api.oidnGetDeviceError)(dev, &mut msg) } != 0 {
+        return None;
+    }
+    Some(Mutex::new(Device { api, dev, kind, plans: Vec::new() }))
+}
+
 fn device() -> Option<&'static Mutex<Device>> {
     static DEV: OnceLock<Option<Mutex<Device>>> = OnceLock::new();
     DEV.get_or_init(|| {
@@ -140,20 +155,7 @@ fn device() -> Option<&'static Mutex<Device>> {
             "default" => vec![(OIDN_DEVICE_TYPE_DEFAULT, "default")],
             _ => vec![(OIDN_DEVICE_TYPE_CPU, "cpu"), (OIDN_DEVICE_TYPE_DEFAULT, "default")],
         };
-        for (ty, kind) in order {
-            let dev = unsafe { (api.oidnNewDevice)(ty) };
-            if dev.is_null() {
-                continue;
-            }
-            unsafe { (api.oidnCommitDevice)(dev) };
-            let mut msg: *const c_char = std::ptr::null();
-            let err = unsafe { (api.oidnGetDeviceError)(dev, &mut msg) };
-            if err != 0 {
-                continue;
-            }
-            return Some(Mutex::new(Device { api, dev, kind, plan: None }));
-        }
-        None
+        order.into_iter().find_map(|(ty, kind)| new_device(api, ty, kind))
     })
     .as_ref()
 }
@@ -161,6 +163,60 @@ fn device() -> Option<&'static Mutex<Device>> {
 /// Which OIDN device is in use (`None` when OIDN is unavailable).
 pub fn device_kind() -> Option<&'static str> {
     device().map(|d| d.lock().map(|g| g.kind).unwrap_or("?"))
+}
+
+// ---------------------------------------------------------------------------------------------
+// GPU assist for long-running processes
+// ---------------------------------------------------------------------------------------------
+//
+// OIDN's Metal device denoises 640x480 in ~23 ms (CPU: ~75 ms, bound by the matrix unit, not by
+// cores), but compiling its kernels for an image size costs 0.15-2.4 s per size and process. A one-shot
+// CLI run can never win that back, so it stays on the CPU. A persistent process (MCP / HTTP server)
+// enables the assist: a new size is denoised on the CPU while a background thread builds and warms the
+// Metal plan; once that is ready, renders at that size use the GPU.
+
+static GPU_ASSIST: AtomicBool = AtomicBool::new(false);
+
+/// Let denoising move to OIDN's Metal device per image size once its plan has been built in the
+/// background (never blocks a render). For long-running processes; no effect when `HB_OIDN_DEVICE` is set.
+pub fn enable_gpu_assist() {
+    if std::env::var_os("HB_OIDN_DEVICE").is_none() {
+        GPU_ASSIST.store(true, Ordering::Relaxed);
+    }
+}
+
+fn gpu_device() -> Option<&'static Mutex<Device>> {
+    static DEV: OnceLock<Option<Mutex<Device>>> = OnceLock::new();
+    DEV.get_or_init(|| new_device(api()?, OIDN_DEVICE_TYPE_METAL, "metal")).as_ref()
+}
+
+type Key = (usize, usize, i32, bool, bool, bool);
+static BUILDING: Mutex<Vec<Key>> = Mutex::new(Vec::new());
+
+/// Build + warm a Metal plan for `key` on a background thread (at most one per key).
+fn spawn_gpu_build(key: Key) {
+    {
+        let Ok(mut b) = BUILDING.lock() else { return };
+        if b.contains(&key) {
+            return;
+        }
+        b.push(key);
+    }
+    std::thread::spawn(move || {
+        if let Some(gd) = gpu_device() {
+            if let Ok(mut d) = gd.lock() {
+                let n = key.0 * key.1;
+                let zero = vec![[0.0f32; 3]; n];
+                let aux = key.4.then_some(&zero[..]);
+                let nrm = key.5.then_some(&zero[..]);
+                // The first execute compiles the kernels; do it here, not in a render.
+                let _ = unsafe { run(&mut d, key, &zero, aux, nrm) };
+            }
+        }
+        if let Ok(mut b) = BUILDING.lock() {
+            b.retain(|k| *k != key);
+        }
+    });
 }
 
 fn as_bytes(v: &[[f32; 3]]) -> (*const c_void, usize) {
@@ -171,7 +227,7 @@ fn as_bytes(v: &[[f32; 3]]) -> (*const c_void, usize) {
 /// part (network setup; on GPU devices kernel compilation), so a persistent process (MCP / HTTP server,
 /// MP4 frames) reuses the plan while the size and settings stay the same and only re-uploads pixels.
 struct Plan {
-    key: (usize, usize, i32, bool, bool, bool),
+    key: Key,
     color: Handle,
     albedo: Option<Handle>,
     normal: Option<Handle>,
@@ -191,7 +247,7 @@ impl Plan {
         }
     }
 
-    unsafe fn build(api: &Api, dev: Handle, key: (usize, usize, i32, bool, bool, bool)) -> Option<Plan> {
+    unsafe fn build(api: &Api, dev: Handle, key: Key) -> Option<Plan> {
         let (w, h, quality, accurate, has_alb, has_nrm) = key;
         let bytes = w * h * 12;
         let c = |s: &str| CString::new(s).unwrap();
@@ -285,61 +341,98 @@ fn quality_for(spp: u32) -> i32 {
     }
 }
 
+const MAX_PLANS: usize = 3;
+
+/// Run `key` on device `d`, building (and caching) its plan if needed.
+unsafe fn run(d: &mut Device, key: Key, color: &[[f32; 3]], albedo: Option<&[[f32; 3]]>, normal: Option<&[[f32; 3]]>) -> Option<Vec<[f32; 3]>> {
+    let api = d.api;
+    let dev = d.dev;
+    let dbg = std::env::var("HB_OIDN_DEBUG").is_ok();
+    let t0 = std::time::Instant::now();
+    if let Some(i) = d.plans.iter().position(|p| p.key == key) {
+        let p = d.plans.remove(i);
+        d.plans.push(p);
+    } else {
+        if d.plans.len() >= MAX_PLANS {
+            d.plans.remove(0).release(api);
+        }
+        d.plans.push(Plan::build(api, dev, key)?);
+        if dbg {
+            eprintln!("oidn[{}]: filter commit {:.1}ms", d.kind, t0.elapsed().as_secs_f64() * 1000.0);
+        }
+    }
+    let plan = d.plans.last()?;
+    let t = std::time::Instant::now();
+    let write = |b: Handle, v: &[[f32; 3]]| {
+        let (p, len) = as_bytes(v);
+        (api.oidnWriteBuffer)(b, 0, len, p);
+    };
+    write(plan.color, color);
+    if let (Some(b), Some(a)) = (plan.albedo, albedo) {
+        write(b, a);
+    }
+    if let (Some(b), Some(nm)) = (plan.normal, normal) {
+        write(b, nm);
+    }
+    for &f in &plan.filters {
+        (api.oidnExecuteFilter)(f);
+    }
+    let n = key.0 * key.1;
+    let mut out = vec![[0.0f32; 3]; n];
+    (api.oidnReadBuffer)(plan.output, 0, n * 12, out.as_mut_ptr() as *mut c_void);
+    if dbg {
+        eprintln!("oidn[{}]: execute {:.1}ms", d.kind, t.elapsed().as_secs_f64() * 1000.0);
+    }
+    if device_error(api, dev) {
+        if let Some(p) = d.plans.pop() {
+            p.release(api);
+        }
+        return None;
+    }
+    Some(out)
+}
+
 /// Denoise `color` (linear HDR) with optional albedo/normal guides. Returns `None` if OIDN is missing
 /// or reports an error, so callers can fall back.
 pub fn denoise(w: usize, h: usize, color: &[[f32; 3]], albedo: Option<&[[f32; 3]]>, normal: Option<&[[f32; 3]]>, spp: u32) -> Option<Vec<[f32; 3]>> {
+    denoise_on(w, h, color, albedo, normal, spp).map(|(v, _)| v)
+}
+
+/// [`denoise`], also returning the OIDN device that ran it ("cpu" / "metal").
+pub fn denoise_on(
+    w: usize,
+    h: usize,
+    color: &[[f32; 3]],
+    albedo: Option<&[[f32; 3]]>,
+    normal: Option<&[[f32; 3]]>,
+    spp: u32,
+) -> Option<(Vec<[f32; 3]>, &'static str)> {
     let n = w * h;
     if color.len() != n || n == 0 {
         return None;
     }
-    let dbg = std::env::var("HB_OIDN_DEBUG").is_ok();
-    let t0 = std::time::Instant::now();
-    let dev_lock = device()?;
-    let mut d = dev_lock.lock().ok()?;
-    let api = d.api;
-    let dev = d.dev;
     let albedo = albedo.filter(|a| a.len() == n);
     let normal = if albedo.is_some() { normal.filter(|a| a.len() == n) } else { None };
     let accurate = std::env::var("HB_OIDN_PREFILTER").map(|m| m.eq_ignore_ascii_case("accurate")).unwrap_or(false);
-    let key = (w, h, quality_for(spp), accurate, albedo.is_some(), normal.is_some());
+    let key: Key = (w, h, quality_for(spp), accurate, albedo.is_some(), normal.is_some());
+    let primary = device()?;
 
-    unsafe {
-        if d.plan.as_ref().map(|p| p.key) != Some(key) {
-            if let Some(old) = d.plan.take() {
-                old.release(api);
+    if GPU_ASSIST.load(Ordering::Relaxed) && primary.lock().map(|d| d.kind == "cpu").unwrap_or(false) {
+        if let Some(gd) = gpu_device() {
+            // Busy = a background build is running: do not wait for it.
+            if let Ok(mut g) = gd.try_lock() {
+                if g.plans.iter().any(|p| p.key == key) {
+                    if let Some(out) = unsafe { run(&mut g, key, color, albedo, normal) } {
+                        return Some((out, "metal"));
+                    }
+                } else {
+                    drop(g);
+                    spawn_gpu_build(key);
+                }
             }
-            d.plan = Some(Plan::build(api, dev, key)?);
-            if dbg {
-                eprintln!("oidn: device + filter commit {:.1}ms", t0.elapsed().as_secs_f64() * 1000.0);
-            }
         }
-        let plan = d.plan.as_ref()?;
-        let t = std::time::Instant::now();
-        let write = |b: Handle, v: &[[f32; 3]]| {
-            let (p, len) = as_bytes(v);
-            (api.oidnWriteBuffer)(b, 0, len, p);
-        };
-        write(plan.color, color);
-        if let (Some(b), Some(a)) = (plan.albedo, albedo) {
-            write(b, a);
-        }
-        if let (Some(b), Some(nm)) = (plan.normal, normal) {
-            write(b, nm);
-        }
-        for &f in &plan.filters {
-            (api.oidnExecuteFilter)(f);
-        }
-        let mut out = vec![[0.0f32; 3]; n];
-        (api.oidnReadBuffer)(plan.output, 0, n * 12, out.as_mut_ptr() as *mut c_void);
-        if dbg {
-            eprintln!("oidn: execute {:.1}ms", t.elapsed().as_secs_f64() * 1000.0);
-        }
-        if device_error(api, dev) {
-            if let Some(p) = d.plan.take() {
-                p.release(api);
-            }
-            return None;
-        }
-        Some(out)
     }
+    let mut d = primary.lock().ok()?;
+    let kind = d.kind;
+    unsafe { run(&mut d, key, color, albedo, normal) }.map(|v| (v, kind))
 }

@@ -17,3 +17,18 @@ pub fn denoise(
 ) -> Option<Vec<[f32; 3]>> {
     None
 }
+
+/// Always `None` on wasm32.
+pub fn denoise_on(
+    _w: usize,
+    _h: usize,
+    _color: &[[f32; 3]],
+    _albedo: Option<&[[f32; 3]]>,
+    _normal: Option<&[[f32; 3]]>,
+    _spp: u32,
+) -> Option<(Vec<[f32; 3]>, &'static str)> {
+    None
+}
+
+/// No-op on wasm32.
+pub fn enable_gpu_assist() {}
