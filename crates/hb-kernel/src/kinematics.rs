@@ -20,7 +20,7 @@ pub fn evaluate_frame(scene: &Scene, frame: f64) -> EvaluatedFrame {
 
     let mut cam = scene.active_camera();
     let mut bone_rot_overrides: HashMap<(String, String), [f64; 3]> = HashMap::new();
-    let mut ik_targets: HashMap<(String, String), [f64; 3]> = HashMap::new();
+    let mut ik_targets: BTreeMap<(String, String), ([f64; 3], u32)> = BTreeMap::new();
 
     for track in &scene.animations {
         let Some(val) = track.sample(frame) else { continue };
@@ -53,8 +53,8 @@ pub fn evaluate_frame(scene: &Scene, frame: f64) -> EvaluatedFrame {
             AnimChannel::BoneRotDeg { bone } => {
                 bone_rot_overrides.insert((track.target_id.clone(), bone.clone()), val);
             }
-            AnimChannel::IkTarget { tip_bone } => {
-                ik_targets.insert((track.target_id.clone(), tip_bone.clone()), val);
+            AnimChannel::IkTarget { tip_bone, chain } => {
+                ik_targets.insert((track.target_id.clone(), tip_bone.clone()), (val, *chain));
             }
         }
     }
@@ -198,7 +198,7 @@ fn resolve_object_world(
 fn solve_rig(
     rig: &Rig,
     bone_rots: &HashMap<(String, String), [f64; 3]>,
-    ik_targets: &HashMap<(String, String), [f64; 3]>,
+    ik_targets: &BTreeMap<(String, String), ([f64; 3], u32)>,
 ) -> BTreeMap<String, (Mat4, [f64; 3], [f64; 3])> {
     let rig_mat = rig.origin.to_mat4();
     let n = rig.bones.len();
@@ -248,15 +248,17 @@ fn solve_rig(
     }
 
     // Pass 2: Inverse Kinematics (FABRIK + exact 2-bone convergence) for each active IK target!
-    for ((rid, tip_name), &target_arr) in ik_targets {
+    for ((rid, tip_name), &(target_arr, chain_len)) in ik_targets {
         if rid != &rig.id {
             continue;
         }
         let Some(&tip_idx) = name_to_idx.get(tip_name.as_str()) else { continue };
-        // Build chain from root ancestor down to tip_idx
+        // Build the chain from the tip up: `chain_len` bones (Blender's chain_count), 0 = up to the root.
+        // Bones above the chain keep their FK pose; the chain's top joint stays pinned to its posed head.
         let mut chain = vec![tip_idx];
         let mut curr = tip_idx;
-        while let Some(pname) = &rig.bones[curr].parent {
+        while chain_len == 0 || chain.len() < chain_len as usize {
+            let Some(pname) = &rig.bones[curr].parent else { break };
             if let Some(&pi) = name_to_idx.get(pname.as_str()) {
                 chain.push(pi);
                 curr = pi;

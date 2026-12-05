@@ -157,7 +157,17 @@ pub enum AnimChannel {
     CameraPos,
     CameraTarget,
     BoneRotDeg { bone: String },
-    IkTarget { tip_bone: String },
+    /// IK target for the chain ending at `tip_bone`. `chain` = number of bones the solver may rotate, counted
+    /// from the tip up (Blender's `chain_count`); 0 = the whole chain up to the root.
+    IkTarget {
+        tip_bone: String,
+        #[serde(default, skip_serializing_if = "is_zero")]
+        chain: u32,
+    },
+}
+
+fn is_zero(v: &u32) -> bool {
+    *v == 0
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

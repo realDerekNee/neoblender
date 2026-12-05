@@ -1108,15 +1108,6 @@ def _apply_easing_to_fcurves(
         fc.update()
 
 
-def _bone_chain_depth(pose_bone: bpy.types.PoseBone) -> int:
-    depth = 1
-    curr = pose_bone.parent
-    while curr is not None:
-        depth += 1
-        curr = curr.parent
-    return depth
-
-
 def _ensure_camera_target_empty(
     scene: bpy.types.Scene,
     cam_obj: bpy.types.Object,
@@ -1262,8 +1253,8 @@ def _build_animations(
                 con = pb.constraints.new(type="IK")
                 con.name = f"IK_{tip_bone}"
                 con.target = ik_empty
-                depth = _bone_chain_depth(pb)
-                con.chain_count = 2 if depth >= 2 else 1
+                # Same chain length as HyperBlend's solver: ik(..., chain=N), 0 (default) = whole chain.
+                con.chain_count = max(0, int(channel.get("chain", 0)))
                 ik_empties[ik_key] = ik_empty
 
             for kf in keyframes:

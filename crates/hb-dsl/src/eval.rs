@@ -1031,8 +1031,14 @@ impl SceneSession {
                     .as_vec3("ik.to")?;
                 let from = a.kw.get("from").map(|v| v.as_vec3("from")).transpose()?.unwrap_or(to);
                 let ease = Easing::from_name(&a.str_or(99, "ease", "cubic_in_out")?);
+                // Bones the solver may rotate, counted from the tip (Blender's chain_count); 0 = whole chain.
+                let chain = a.f64_or(99, "chain", 0.0)?;
+                if !(chain >= 0.0 && chain.fract() == 0.0 && chain <= 255.0) {
+                    return Err(format!("ik: chain must be a whole number of bones >= 0 (0 = whole chain), got {chain}"));
+                }
+                let chain = chain as u32;
                 self.extend_timeline(f1 as u32);
-                self.push_track(&rig_id, AnimChannel::IkTarget { tip_bone }, f0, from, f1, to, ease);
+                self.push_track(&rig_id, AnimChannel::IkTarget { tip_bone, chain }, f0, from, f1, to, ease);
                 Ok(Value::Unit)
             }
 

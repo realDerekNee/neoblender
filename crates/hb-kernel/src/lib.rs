@@ -205,6 +205,79 @@ mod tests {
         assert!((stu.volume - 1.5).abs() < 0.02, "expected union vol 1.5, got {}", stu.volume);
     }
 
+    /// Regression (an05): `ik()` rotated every bone up to the root, so the base of a 3-bone arm tilted ~8 deg
+    /// and its mesh dipped below the ground. `chain` limits the solver to the last N bones (Blender's
+    /// chain_count); 0 keeps the whole chain.
+    #[test]
+    fn ik_chain_length_pins_bones_above_the_chain() {
+        let mut scene = Scene::new();
+        scene.timeline = Timeline { fps: 30.0, start_frame: 0, end_frame: 40 };
+        let bone = |name: &str, parent: Option<&str>, head: [f64; 3], tail: [f64; 3]| Bone {
+            name: name.into(),
+            parent: parent.map(Into::into),
+            head,
+            tail,
+            roll_deg: 0.0,
+        };
+        scene.rigs.insert(
+            "arm".into(),
+            Rig {
+                id: "arm".into(),
+                origin: Transform::IDENTITY,
+                bones: vec![
+                    bone("base", None, [0.0, 0.0, 0.0], [0.0, 0.0, 0.4]),
+                    bone("upper", Some("base"), [0.0, 0.0, 0.4], [0.0, 0.0, 1.2]),
+                    bone("forearm", Some("upper"), [0.0, 0.0, 1.2], [0.0, 0.7, 1.2]),
+                ],
+            },
+        );
+        let target = [0.5, 0.5, 0.6];
+        let solve = |chain: u32| {
+            let mut sc = scene.clone();
+            sc.animations.push(AnimTrack {
+                target_id: "arm".into(),
+                channel: AnimChannel::IkTarget { tip_bone: "forearm".into(), chain },
+                keyframes: vec![
+                    Keyframe { frame: 0.0, value: [0.0, 0.7, 1.2], easing: Easing::Linear },
+                    Keyframe { frame: 40.0, value: target, easing: Easing::Linear },
+                ],
+            });
+            evaluate_frame(&sc, 40.0).bone_world
+        };
+        let tilt_deg = |bw: &std::collections::BTreeMap<(String, String), (Mat4, [f64; 3], [f64; 3])>| {
+            let (_, h, t) = bw[&("arm".into(), "base".into())];
+            let d = (Vec3::from_array(t) - Vec3::from_array(h)).normalized();
+            d.z.clamp(-1.0, 1.0).acos().to_degrees()
+        };
+        let tip_err = |bw: &std::collections::BTreeMap<(String, String), (Mat4, [f64; 3], [f64; 3])>| {
+            (Vec3::from_array(bw[&("arm".into(), "forearm".into())].2) - Vec3::from_array(target)).length()
+        };
+
+        let whole = solve(0);
+        assert!(tilt_deg(&whole) > 1.0, "whole chain moves the base: {}", tilt_deg(&whole));
+        assert!(tip_err(&whole) < 1e-3);
+
+        let two = solve(2);
+        assert!(tilt_deg(&two) < 1e-9, "chain=2 keeps the base upright: {}", tilt_deg(&two));
+        let (_, base_head, base_tail) = two[&("arm".into(), "base".into())];
+        assert_eq!(base_head, [0.0, 0.0, 0.0]);
+        assert!((Vec3::from_array(base_tail) - Vec3::new(0.0, 0.0, 0.4)).length() < 1e-12);
+        assert_eq!(two[&("arm".into(), "upper".into())].1, base_tail, "chain starts at the base's tail");
+        assert!(tip_err(&two) < 1e-3, "chain=2 still reaches the target: {}", tip_err(&two));
+
+        // chain=1 only aims the forearm; chain >= depth is the whole chain.
+        let one = solve(1);
+        assert!(tilt_deg(&one) < 1e-9);
+        assert_eq!(one[&("arm".into(), "upper".into())].2, [0.0, 0.0, 1.2]);
+        let (_, fh, ft) = one[&("arm".into(), "forearm".into())];
+        let aim = (Vec3::from_array(ft) - Vec3::from_array(fh)).normalized();
+        let want = (Vec3::from_array(target) - Vec3::from_array(fh)).normalized();
+        assert!(aim.dot(want) > 1.0 - 1e-9);
+        let three = solve(3);
+        assert_eq!(three, whole);
+        println!("an05 base tilt: chain=0 {:.2} deg, chain=2 {:.2} deg", tilt_deg(&whole), tilt_deg(&two));
+    }
+
     #[test]
     fn ik_solver_reaches_target_accurately() {
         let mut scene = Scene::new();
@@ -222,7 +295,7 @@ mod tests {
         );
         scene.animations.push(AnimTrack {
             target_id: "arm".into(),
-            channel: AnimChannel::IkTarget { tip_bone: "forearm".into() },
+            channel: AnimChannel::IkTarget { tip_bone: "forearm".into(), chain: 0 },
             keyframes: vec![
                 Keyframe { frame: 0.0, value: [0.0, 0.0, 2.0], easing: Easing::Linear },
                 Keyframe { frame: 30.0, value: [1.0, 0.5, 1.0], easing: Easing::Linear },
