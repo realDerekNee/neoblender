@@ -313,3 +313,70 @@ from 0.392 m to 0.000000489 m (Blender float precision). A renderer using the
 native evaluated frame should use the same world delta directly; it must not
 re-solve IK independently. No shader, sampling, material or AgX changes are
 required for this export fix.
+
+## Round 10 — transparent continuation and shadow-state contract
+
+These two corrections apply to CPU, Metal megakernel, and Metal wavefront;
+the CUDA/OptiX implementation should likewise apply them. No scene geometry,
+material defaults, sampler dimension schedule, exposure, or tone curve change.
+
+* Alpha/null intersections do not create a new BSDF sample. Keep the previous
+  non-null scattering origin and PDF until a real scattering event. Evaluate
+  the light-hit MIS density for a rectangular light from that original
+  point; for a mesh emitter use the distance from that same point squared.
+  In Metal wavefront the existing ray `d_len.w` lane holds the cumulative
+  distance across null events rather than unused total path length. Reconstruct
+  the previous origin as `current_origin - direction * null_distance`.
+  The CPU path retains the explicit origin. When a real scatter occurs,
+  reset distance to zero or replace the origin. Environment direction PDFs
+  are unchanged.
+* A shadow ray inherits the parent's transparent bounce count. Its remaining
+  alpha-intersection budget is `max(transparent_max - parent_null_count, 0)`.
+  A zero budget still permits a shadow ray that has **no** transparent or
+  opaque intersection; it does not permit one extra alpha layer. In Metal
+  wavefront the shadow payload packs the existing bounce-for-clamp in low
+  eight bits and the parent's null count in the upper bits, maintaining the
+  original payload size. The CPU regression test checks two 0.75 layers,
+  including zero remaining crossings and unobstructed visibility.
+
+Primary Cycles references:
+[`shade_surface.h`](https://github.com/blender/blender/blob/main/intern/cycles/kernel/integrator/shade_surface.h)
+(preserves ray origin/PDF on transparent continuation);
+[`intersect_shadow.h`](https://github.com/blender/blender/blob/main/intern/cycles/kernel/integrator/intersect_shadow.h)
+(inherited shadow budget).
+
+Original, touching turntable 640x480 at 2048 spp without denoising:
+R9 lower-vase ROI display PSNR 30.55 dB / scene-linear signed mean +5.82%;
+shadow budget alone 30.63 dB / +5.61%; both corrections 30.78 dB / +5.25%.
+These are real integrator fixes, **not** a complete coincident-boundary
+solution. Keep the original model and `on()` layout. Changing geometry,
+tint, exposure or a broad ray epsilon is not a valid parity fix.
+
+Further original-model contact trials (glass back-face exit recovery,
+preserving the alpha ray's origin/tmin, barycentric position reconstruction,
+and exact source-primitive exclusion with conditional offset) did not meet
+the 35 dB / +/-1% target. In particular the latter can count a neighboring
+triangle at the same distance or reorder distinct object interfaces; flat
+world-space triangles with split opaque/alpha AS are not equivalent to
+Cycles' object-aware traversal. Cycles tests reversing object order or
+baking the vessel world transformation into its local vertices (same
+geometry) remained within 0.06% of the original linear ROI mean. Do not ship
+the rejected tie/offset candidates. Next work needs object-aware interface
+events and per-path hit/shadow comparison, including contact and genuine
+sub-millimeter gaps, not force a glass or opaque winner at all ties.
+
+### Animation and reconstruction gates
+
+R10 tested larger wavefront batches, fused intersect/shade/shadow, primary
+material hybrid dispatch, expanded temporal eligibility and overlapping two
+GPU slots. None established >=2x R8 for both moving showcases with equal
+quality; larger wavefront working sets were slower on the tested M4 Max.
+Keep history and alternate guide modes opt-in, and retain the dirty
+transmissive-geometry invalidation from R9. The motion of an indirect
+occluder or caustic source is not certified by a valid primary hit alone.
+A future temporal method must independently validate direct visibility and
+indirect radiance, reject disocclusion, and preserve fresh sampling where
+glossy/transport history is invalid. Do not merely reduce the global spp.
+A weighted rough/specular guide trial and the existing integrated AOV mode
+improved some 12-spp pixels but did not solve the low-spp glass clarity gap;
+do not make them default on this evidence.

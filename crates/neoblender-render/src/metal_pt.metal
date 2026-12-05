@@ -1259,7 +1259,7 @@ inline HitG closest_hit(thread const Accels &A, thread const Ctx &c, float3 o, f
 // Only alpha transparency lets light through (glass blocks shadow rays, like Cycles).
 // Opaque blockers use `so` (offset from surface); transparent surfaces trace from `p - d*1e-6` skipping
 // `skip_tri` so coplanar glass resting on opaque geometry still attenuates shadows cleanly.
-inline float shadow_tr(thread const Accels &A, thread const Ctx &c, float3 p, float3 so, float3 d, float tmax, uint skip_tri) {
+inline float shadow_tr(thread const Accels &A, thread const Ctx &c, float3 p, float3 so, float3 d, float tmax, uint skip_tri, uint max_crossings) {
     if (c.P->n_opaque > 0u) {
         ray r(so, d, 0.0f, tmax);
         intersector<triangle_data> it;
@@ -1286,7 +1286,7 @@ inline float shadow_tr(thread const Accels &A, thread const Ctx &c, float3 p, fl
             float pass = texture_alpha(c,tri,uv.x,uv.y);
             trans *= pass;
             crossings += 1;
-            if (pass <= 0.0f || crossings > MAX_TRANSPARENT || trans < 1e-4f) {
+            if (pass <= 0.0f || crossings > max_crossings || trans < 1e-4f) {
                 q.abort();
                 return 0.0f;
             }
@@ -1489,7 +1489,8 @@ inline bool wants_ideal_guide(device const MatG &m) {
 // Per-lane path state; path_step advances one segment (exactly the CPU tracer's loop body).
 struct PathState {
     float3 o, d, tp, L, albedo, normal, aov_tp;
-    float mis_pdf, min_ray_pdf, path_len, prim_depth, raster_depth;
+    // Distance from the last real scatter survives null/alpha intersections.
+    float mis_pdf, min_ray_pdf, path_len, mis_distance, prim_depth, raster_depth;
     uint bounce, n_diff, n_gloss, n_trans, n_transp, n_vol, guard, skip_tri;
     bool camera_ray, terminate_next, aov_open;
 };
@@ -1497,7 +1498,7 @@ struct PathState {
 inline void path_init(thread PathState &st, float3 o, float3 d) {
     st.o = o; st.d = d;
     st.tp = float3(1); st.L = float3(0); st.albedo = float3(0); st.normal = float3(0); st.aov_tp = float3(1);
-    st.mis_pdf = 0.0f; st.min_ray_pdf = FLT_MAX; st.path_len = 0.0f; st.prim_depth = 65000.0f; st.raster_depth=-1.f;
+    st.mis_pdf = 0.0f; st.min_ray_pdf = FLT_MAX; st.path_len = 0.0f; st.mis_distance = 0.0f; st.prim_depth = 65000.0f; st.raster_depth=-1.f;
     st.bounce = 0; st.n_diff = 0; st.n_gloss = 0; st.n_trans = 0; st.n_transp = 0; st.n_vol = 0; st.guard = 0;
     st.skip_tri = 0xffffffffu;
     st.camera_ray = true; st.terminate_next = false; st.aov_open = true;
@@ -1607,7 +1608,7 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
                 float t;
                 if (rect_intersect(o, d, l.a.xyz, l.b.xyz, l.c.xyz, l.a.w, l.b.w, l.d.xyz, t) && t < t_geo) {
                     float3 dummy;
-                    float pdf_sa = rect_sample(o, l.a.xyz, l.b.xyz, l.a.w, l.c.xyz, l.b.w, false, 0.0f, 0.0f, dummy);
+                    float pdf_sa = rect_sample(o - d * st.mis_distance, l.a.xyz, l.b.xyz, l.a.w, l.c.xyz, l.b.w, false, 0.0f, 0.0f, dummy);
                     float lp = pdf_sa * c.sel_pdf[li];
                     float w = st.mis_pdf > 0.0f ? power_heuristic(st.mis_pdf, lp) : 1.0f;
                     float3 clt = st.tp * l.le.xyz * w;
@@ -1633,7 +1634,7 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
                             float3 tr_med = exp(-sigma_t * ls.dist);
                             if (maxc(tr_med) > 1e-6f) {
                                 float tmax = ls.dist * (1.0f - 1e-4f);
-                                float vis = shadow_tr(accel, c, pv, pv, ls.dir, tmax, 0xffffffffu);
+                                float vis = shadow_tr(accel, c, pv, pv, ls.dir, tmax, 0xffffffffu, MAX_TRANSPARENT-st.n_transp);
                                 if (vis > 0.0f) {
                                     float ph = hg_phase(dot(d, ls.dir), P.fog_anisotropy);
                                     add_clamped(st.L, st.tp * vol_w * tr_med * ls.le * (ph * vis / ls.pdf), int(st.bounce));
@@ -1685,6 +1686,7 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
                 if (ua < transparency) {
                     st.n_transp += 1;
                     if (st.n_transp >= MAX_TRANSPARENT) return false;
+                    st.mis_distance += h.t;
                     st.o = p;
                     st.skip_tri = h.tri;
                     return true;
@@ -1731,7 +1733,8 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
                     MeshL ml = c.meshl[mli];
                     float pm = ml.pm;
                     float cos_l = max(fabs(dot(gn, d)), 1e-6f);
-                    float lp = c.sel_pdf[P.mesh_entry] * pm / ml.area * h.t * h.t / cos_l;
+                    float dist = h.t + st.mis_distance;
+                    float lp = c.sel_pdf[P.mesh_entry] * pm / ml.area * dist * dist / cos_l;
                     w = power_heuristic(st.mis_pdf, lp);
                 }
             }
@@ -1774,7 +1777,7 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
                     float tmax = isfinite(ls.dist) ? ls.dist * (1.0f - 1e-4f) : INFINITY;
                     float3 tr_med = has_vol ? (isfinite(ls.dist) ? exp(-sigma_t * ls.dist) : float3(0.0f)) : float3(1.0f);
                     if (maxc(tr_med) > 1e-6f) {
-                        float vis = shadow_tr(accel, c, p, so, ls.dir, tmax, h.tri);
+                        float vis = shadow_tr(accel, c, p, so, ls.dir, tmax, h.tri, MAX_TRANSPARENT-st.n_transp);
                         if (vis > 0.0f) {
                             float w = ls.mis && !direct_only ? power_heuristic(ls.pdf, fe.w) : 1.0f;
                             add_clamped(st.L, st.tp * tr_med * fe.xyz * ls.le * (vis * w / ls.pdf), int(st.bounce));
@@ -1795,6 +1798,7 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
         else if (label == L_GLOSSY) { st.n_gloss += 1; if (st.n_gloss > MAX_GLOSSY) st.terminate_next = true; }
         else { st.n_trans += 1; if (st.n_trans > MAX_TRANSMISSION) st.terminate_next = true; }
         st.mis_pdf = pdf;
+        st.mis_distance = 0.0f;
         st.min_ray_pdf = min(st.min_ray_pdf, pdf);
         st.camera_ray = false;
         st.o = offset_ray(p, dot(ng, wo) >= 0.0f ? ng : -ng);
@@ -2171,7 +2175,7 @@ kernel void render(primitive_acceleration_structure accel [[buffer(0)]],
 
 struct WfRay {
     float4 o_skip; // xyz = origin, w = as_type<float>(skip_tri)
-    float4 d_len;  // xyz = dir,    w = path_len
+    float4 d_len;  // xyz = dir,    w = distance since previous nontransparent scatter
 };
 
 struct WfState {
@@ -2189,7 +2193,7 @@ struct WfOut {
 struct WfShadow {
     float4 so_tmax;  // xyz = shadow origin, w = tmax
     float4 d_pid;    // xyz = shadow dir,    w = as_type<float>(pid)
-    float4 c_bclamp; // xyz = contrib,       w = as_type<float>(bounce_for_clamp)
+    float4 c_bclamp; // xyz = contrib,       w = as_type<float>(bounce | transparent_bounces << 8)
 };
 
 constant uint WF_TG = 64u;
@@ -2384,7 +2388,7 @@ kernel void wf_shade(constant Params &P [[buffer(0)]],
 
         float3 o = wr.o_skip.xyz;
         float3 d = wr.d_len.xyz;
-        float path_len = wr.d_len.w;
+        float mis_distance = wr.d_len.w;
         float3 tp = ws.tp_mis.xyz;
         float mis_pdf = ws.tp_mis.w;
         float3 aov_tp = ws.aov_minpdf.xyz;
@@ -2416,7 +2420,7 @@ kernel void wf_shade(constant Params &P [[buffer(0)]],
                     float t;
                     if (rect_intersect(o, d, l.a.xyz, l.b.xyz, l.c.xyz, l.a.w, l.b.w, l.d.xyz, t) && t < t_geo) {
                         float3 dummy;
-                        float pdf_sa = rect_sample(o, l.a.xyz, l.b.xyz, l.a.w, l.c.xyz, l.b.w, false, 0.0f, 0.0f, dummy);
+                        float pdf_sa = rect_sample(o - d * mis_distance, l.a.xyz, l.b.xyz, l.a.w, l.c.xyz, l.b.w, false, 0.0f, 0.0f, dummy);
                         float lp = pdf_sa * sel_pdf[li];
                         float w = mis_pdf > 0.0f ? power_heuristic(mis_pdf, lp) : 1.0f;
                         float3 clt = tp * l.le.xyz * w;
@@ -2444,7 +2448,7 @@ kernel void wf_shade(constant Params &P [[buffer(0)]],
                                     float ph = hg_phase(dot(d, ls.dir), P.fog_anisotropy);
                                     sh_vol.so_tmax = float4(pv, ls.dist * (1.0f - 1e-4f));
                                     sh_vol.d_pid = float4(ls.dir, as_type<float>(pid));
-                                    sh_vol.c_bclamp = float4(tp * vol_w * tr_med * ls.le * (ph / ls.pdf), as_type<float>(int(bounce)));
+                                    sh_vol.c_bclamp = float4(tp * vol_w * tr_med * ls.le * (ph / ls.pdf), as_type<float>((bounce & 0xffu) | (n_transp << 8)));
                                     sh_vol_p = float4(pv, as_type<float>(0xffffffffu));
                                     emit_vol_shadow = true;
                                 }
@@ -2475,7 +2479,6 @@ kernel void wf_shade(constant Params &P [[buffer(0)]],
             device const MatG &m = mats[tri.mat];
             float3 p = o + d * wh.x;
             if (camera_ray) outs[pid].nrm.w = half(min(wh.x, 65000.0f));
-            path_len += wh.x;
             float3 wi = -d;
             float3 gn = tri.gn.xyz;
             bool backfacing = dot(gn, wi) < 0.0f;
@@ -2492,6 +2495,7 @@ kernel void wf_shade(constant Params &P [[buffer(0)]],
                     if (ua < transparency) {
                         n_transp += 1u;
                         if (n_transp >= MAX_TRANSPARENT) break;
+                        mis_distance += wh.x;
                         o = p;
                         next_skip = htri;
                         alive = true;
@@ -2536,7 +2540,8 @@ kernel void wf_shade(constant Params &P [[buffer(0)]],
                         MeshL ml = meshl[mli];
                         float pm = ml.pm;
                         float cos_l = max(fabs(dot(gn, d)), 1e-6f);
-                        float lp = sel_pdf[P.mesh_entry] * pm / ml.area * wh.x * wh.x / cos_l;
+                        float dist = wh.x + mis_distance;
+                        float lp = sel_pdf[P.mesh_entry] * pm / ml.area * dist * dist / cos_l;
                         w = power_heuristic(mis_pdf, lp);
                     }
                 }
@@ -2582,7 +2587,7 @@ kernel void wf_shade(constant Params &P [[buffer(0)]],
                             float w = ls.mis && !direct_only ? power_heuristic(ls.pdf, fe.w) : 1.0f;
                             sh.so_tmax = float4(so, tmax);
                             sh.d_pid = float4(ls.dir, as_type<float>(pid));
-                            sh.c_bclamp = float4(tp * tr_med * fe.xyz * ls.le * (w / ls.pdf), as_type<float>(int(bounce)));
+                            sh.c_bclamp = float4(tp * tr_med * fe.xyz * ls.le * (w / ls.pdf), as_type<float>((bounce & 0xffu) | (n_transp << 8)));
                             sh_p = float4(p, as_type<float>(htri));
                             emit_shadow = true;
                         }
@@ -2601,6 +2606,7 @@ kernel void wf_shade(constant Params &P [[buffer(0)]],
             else if (label == L_GLOSSY) { n_gloss += 1u; if (n_gloss > MAX_GLOSSY) terminate_next = true; }
             else { n_trans += 1u; if (n_trans > MAX_TRANSMISSION) terminate_next = true; }
             mis_pdf = pdf;
+            mis_distance = 0.0f;
             min_ray_pdf = min(min_ray_pdf, pdf);
             camera_ray = false;
             o = offset_ray(p, dot(ng, wo) >= 0.0f ? ng : -ng);
@@ -2613,7 +2619,7 @@ kernel void wf_shade(constant Params &P [[buffer(0)]],
         }
         if (alive) {
             rays[pid].o_skip = float4(o, as_type<float>(next_skip));
-            rays[pid].d_len = float4(d, path_len);
+            rays[pid].d_len = float4(d, mis_distance);
             states[pid].tp_mis = float4(tp, mis_pdf);
             states[pid].aov_minpdf = float4(aov_tp, min_ray_pdf);
             uint nz = (s.group & 0x3ffu) | ((guard & 0xffu) << 10) | ((bounce & 0xffu) << 18) | ((n_vol & 0x3fu) << 26);
@@ -2695,12 +2701,15 @@ kernel void wf_shadow(primitive_acceleration_structure accel [[buffer(0)]],
     A.transp = taccel;
     float3 sp = FC_HAS_TRANSPARENT ? shadows_p[tid].xyz : float3(0.0f);
     uint skip_tri = FC_HAS_TRANSPARENT ? as_type<uint>(shadows_p[tid].w) : 0xffffffffu;
-    float vis = shadow_tr(A, c, sp, sh.so_tmax.xyz, sh.d_pid.xyz, sh.so_tmax.w, skip_tri);
+    // A shadow ray inherits the transparent bounce count of its parent path.
+    uint counts = as_type<uint>(sh.c_bclamp.w);
+    float vis = shadow_tr(A, c, sp, sh.so_tmax.xyz, sh.d_pid.xyz, sh.so_tmax.w, skip_tri,
+                          MAX_TRANSPARENT - min(counts >> 8, MAX_TRANSPARENT));
     if (vis > 0.0f) {
         uint pid = as_type<uint>(sh.d_pid.w);
         float3 cc = sh.c_bclamp.xyz * vis;
         if (isfinite(cc.x) && isfinite(cc.y) && isfinite(cc.z)) {
-            int bclamp = as_type<int>(sh.c_bclamp.w);
+            int bclamp = int(counts & 0xffu);
             if (bclamp > 0) {
                 float s = fabs(cc.x) + fabs(cc.y) + fabs(cc.z);
                 if (s > CLAMP_INDIRECT) cc *= CLAMP_INDIRECT / s;

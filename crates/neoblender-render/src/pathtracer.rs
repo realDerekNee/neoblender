@@ -432,11 +432,21 @@ fn shadow(
     t_max: f32,
     skip: u32,
     skip2: u32,
+    transparent_bounces: u32,
 ) -> f32 {
-    bvh.transmittance(o, d, inv_dir(d), t_max, skip, skip2, MAX_TRANSPARENT, |i, uv| {
-        let t = &tris[i as usize];
-        mats[t.mat_idx as usize].alpha_pass(t, uv)
-    })
+    bvh.transmittance(
+        o,
+        d,
+        inv_dir(d),
+        t_max,
+        skip,
+        skip2,
+        MAX_TRANSPARENT.saturating_sub(transparent_bounces),
+        |i, uv| {
+            let t = &tris[i as usize];
+            mats[t.mat_idx as usize].alpha_pass(t, uv)
+        },
+    )
 }
 
 #[inline]
@@ -1944,6 +1954,143 @@ fn specular_guide(
 mod guide_tests {
     use super::*;
 
+    #[test]
+    fn shadow_inherits_transparent_bounce_budget() {
+        let make_tri = |z| PackedTri {
+            v0: [-1., -1., z],
+            e1: [2., 0., 0.],
+            e2: [1., 2., 0.],
+            n0: [0., 0., 1.],
+            n1: [0., 0., 1.],
+            n2: [0., 0., 1.],
+            geo_n: [0., 0., 1.],
+            uv0: [0.; 2],
+            uv1: [0.; 2],
+            uv2: [0.; 2],
+            extra_uv: [[0.; 2]; 3],
+            mat_idx: 0,
+            obj_idx: 0,
+        };
+        let bvh = Bvh::build(vec![make_tri(1.), make_tri(2.)]);
+        let bvh4 = Bvh4::from_bvh(&bvh);
+        let mats = [MatInfo {
+            m: Material::preset("glass"),
+            transparency: 0.75,
+            emission: [0.; 3],
+            bump: None,
+            maps: None,
+            has_proc: false,
+        }];
+        let visibility = |prior, distance| {
+            shadow(
+                &bvh4,
+                &bvh.tris,
+                &mats,
+                [0.; 3],
+                [0., 0., 1.],
+                distance,
+                u32::MAX,
+                u32::MAX,
+                prior,
+            )
+        };
+        assert_eq!(visibility(0, 3.), 0.75 * 0.75);
+        assert_eq!(visibility(MAX_TRANSPARENT - 2, 3.), 0.75 * 0.75);
+        assert_eq!(visibility(MAX_TRANSPARENT - 1, 3.), 0.);
+        assert_eq!(visibility(MAX_TRANSPARENT, 0.5), 1.);
+        assert_eq!(visibility(MAX_TRANSPARENT, 1.5), 0.);
+    }
+
+    // A completely null sheet does not change a BSDF-to-light path density.
+    // Place it between the receiving surface and the emitter, not the camera.
+    #[test]
+    fn null_sheet_preserves_area_light_mis() {
+        let tri = |z, mat_idx| PackedTri {
+            v0: [-100., -100., z],
+            e1: [200., 0., 0.],
+            e2: [100., 200., 0.],
+            n0: [0., 0., 1.],
+            n1: [0., 0., 1.],
+            n2: [0., 0., 1.],
+            geo_n: [0., 0., 1.],
+            uv0: [0.; 2],
+            uv1: [0.; 2],
+            uv2: [0.; 2],
+            extra_uv: [[0.; 2]; 3],
+            mat_idx,
+            obj_idx: 0,
+        };
+        let render = |with_sheet| {
+            let mut scene = neoblender_ir::Scene::new();
+            scene.environment.preset = neoblender_ir::EnvPreset::Solid;
+            scene.environment.strength = 0.;
+            scene.lights.push(neoblender_ir::Light {
+                id: "area".into(),
+                kind: neoblender_ir::LightKind::Area {
+                    position: [0., 0., 2.],
+                    target: [0., 0., 0.],
+                    size: [2., 2.],
+                },
+                color: [1.; 3],
+                energy: 2.,
+            });
+            let mut recv = Material::preset("studio_clay");
+            recv.base_color = [0.7; 3];
+            recv.roughness = 0.8;
+            let mut null = Material::preset("glass");
+            null.alpha = 0.;
+            let mat = |m, transparency| MatInfo {
+                m,
+                transparency,
+                emission: [0.; 3],
+                bump: None,
+                maps: None,
+                has_proc: false,
+            };
+            let mats = vec![mat(recv, 0.), mat(null, 1.)];
+            let mut tris = vec![tri(0., 0)];
+            if with_sheet {
+                tris.push(tri(1.5, 1));
+            }
+            let bvh = Bvh::build(tris);
+            let env = cached_env_map(&scene.environment);
+            let lights = build_lights(&scene, &bvh.tris, 2., &mats, &env);
+            let ctx = Ctx {
+                tris: Vec::new(),
+                cpu_bvh: OnceLock::from(bvh),
+                bvh4: OnceLock::new(),
+                mats,
+                obj_inv: Vec::new(),
+                env,
+                lights,
+                max_bounce: 4,
+                pixel_spread: 0.001,
+                camera_background: None,
+                camera_background_map: None,
+                camera_basis: None,
+                raster_fog: None,
+                raster_ambient: [0.; 3],
+                raster_emission_visible: false,
+                raster_direct_rough: false,
+                fog_density: 0.,
+                fog_color: [0.; 3],
+                fog_anisotropy: 0.,
+                _p: std::marker::PhantomData,
+            };
+            let mut sum = 0.0f64;
+            for si in 0..8192 {
+                let mut sample = Sampler::new(0, 0, 0x2dc842a9, si);
+                let mut split = GlassSplitSample::default();
+                sum += trace_path::<false>(&ctx, [0., 0., 0.5], [0., 0., -1.], &mut sample, &mut split).l[0] as f64;
+            }
+            sum / 8192.
+        };
+        let clear = render(false);
+        let with_sheet = render(true);
+        assert!(clear > 0.);
+        assert!((with_sheet / clear - 1.).abs() < 0.002, "{clear} vs {with_sheet}");
+    }
+
     // Oblique rays distinguish the true refracted and reflected target from
     // straight-through background. The red rough-metal target must terminate
     // the guide at roughness 0.12; the old alpha threshold passed through it.
@@ -2064,7 +2211,10 @@ fn trace_path<const SPLIT: bool>(
     let mut bounce: u32 = 0;
     let (mut n_diff, mut n_gloss, mut n_trans, mut n_transp) = (0u32, 0u32, 0u32, 0u32);
     let mut camera_ray = true;
-    let mut mis_pdf = 0.0f32; // previous BSDF pdf (0 => camera / no MIS)
+    // Previous BSDF pdf (0 => camera / no MIS). Null/alpha events keep the
+    // original scattering point for light MIS.
+    let mut mis_pdf = 0.0f32;
+    let mut mis_origin = o;
     let mut min_ray_pdf = f32::MAX;
     let mut skip = u32::MAX;
     let mut terminate_next = false;
@@ -2090,7 +2240,7 @@ fn trace_path<const SPLIT: bool>(
                 if let LightShape::Rect { c, u, v, lu, lv, n } = &l.shape {
                     if let Some(t) = rect_intersect(o, d, *c, *u, *v, *lu, *lv, *n) {
                         if t < t_geo {
-                            let (_, pdf_sa) = rect_sample(o, *c, *u, *lu, *v, *lv, None);
+                            let (_, pdf_sa) = rect_sample(mis_origin, *c, *u, *lu, *v, *lv, None);
                             let lp = pdf_sa * ctx.lights.sel_pdf[li];
                             let w = if mis_pdf > 0.0 {
                                 power_heuristic(mis_pdf, lp)
@@ -2139,6 +2289,7 @@ fn trace_path<const SPLIT: bool>(
                                     tmax,
                                     u32::MAX,
                                     ls.skip_tri,
+                                    n_transp,
                                 );
                                 if vis > 0.0 {
                                     let ph = hg_phase(dot(d, ls.dir), ctx.fog_anisotropy);
@@ -2263,6 +2414,7 @@ fn trace_path<const SPLIT: bool>(
                 d = wo;
                 camera_ray = false;
                 mis_pdf = 0.;
+                mis_origin = p;
                 bounce += 1;
                 o = offset_origin(p, ng, wo);
             } else {
@@ -2324,7 +2476,8 @@ fn trace_path<const SPLIT: bool>(
                     let ml = &ctx.lights.mesh[mli as usize];
                     let pm = ml.pm;
                     let cos_l = dot(tri.geo_n, d).abs().max(1e-6);
-                    let lp = ctx.lights.sel_pdf[me] * pm / ml.area * h.t * h.t / cos_l;
+                    let delta = sub(p, mis_origin);
+                    let lp = ctx.lights.sel_pdf[me] * pm / ml.area * dot(delta, delta) / cos_l;
                     power_heuristic(mis_pdf, lp)
                 } else {
                     1.0
@@ -2431,6 +2584,7 @@ fn trace_path<const SPLIT: bool>(
                             tmax,
                             h.tri,
                             ls.skip_tri,
+                            n_transp,
                         );
                         if vis > 0.0 {
                             let w = if ls.mis && !direct_only {
@@ -2499,6 +2653,7 @@ fn trace_path<const SPLIT: bool>(
         min_ray_pdf = min_ray_pdf.min(pdf);
         camera_ray = false;
         o = offset_origin(p, ng, wo);
+        mis_origin = o;
         d = wo;
         skip = h.tri;
     }
