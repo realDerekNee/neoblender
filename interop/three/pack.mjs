@@ -1,7 +1,9 @@
 #!/usr/bin/env node
 import {NodeIO} from '@gltf-transform/core';
-import {ALL_EXTENSIONS} from '@gltf-transform/extensions';
-import {meshopt} from '@gltf-transform/functions';
+import {ALL_EXTENSIONS,KHRTextureBasisu} from '@gltf-transform/extensions';
+import {meshopt,getTextureColorSpace} from '@gltf-transform/functions';
+import {encodeToKTX2} from 'ktx2-encoder';
+import sharp from 'sharp';
 import {MeshoptEncoder,MeshoptDecoder} from 'meshoptimizer';
 import {promises as fs} from 'node:fs';
 import path from 'node:path';
@@ -12,13 +14,65 @@ const original=path.join(out,'raw.glb'), packed=path.join(out,'scene.glb');
 await Promise.all([MeshoptEncoder.ready,MeshoptDecoder.ready]);
 const io=new NodeIO().registerExtensions(ALL_EXTENSIONS).registerDependencies({'meshopt.encoder':MeshoptEncoder,'meshopt.decoder':MeshoptDecoder});
 const doc=await io.read(original);
+// Reattach preserved image thumbnails to the reverse viewer. The native
+// material palette is still used by the native path tracer, not double-applied.
+const source=process.argv[3], frameIndex=Number(process.argv[4]||0), txRestored=new Map();
+if(source){
+ const capture=JSON.parse(await fs.readFile(source,'utf8'));
+ if(capture.format==='neoblender-three-capture-v1'){
+  const frame=capture.frames[frameIndex]||capture.frames[0], root=path.dirname(path.resolve(source));
+  for(const node of doc.getRoot().listNodes()){
+   const ref=frame.textureRefs?.[node.getName()];
+   if(!ref||typeof ref==='string'||!node.getMesh())continue;
+   const asset=capture.textures.find(t=>t.key===ref.key);if(!asset)continue;
+   let texture=txRestored.get(ref.key);
+   if(!texture){
+    const file=await fs.realpath(path.resolve(root,asset.file));
+    if(!file.startsWith(root+path.sep))throw Error('Texture outside capture directory');
+    texture=doc.createTexture(asset.name).setMimeType('image/png').setImage(await fs.readFile(file));txRestored.set(ref.key,texture);
+   }
+   // The geometry is split by palette bin; clone the receiving material and
+   // UVs to avoid mutating shared accessors assigned to other objects.
+   const mesh=node.getMesh().clone();node.setMesh(mesh);
+   for(const original of [...mesh.listPrimitives()]){
+    const primitive=original.clone();mesh.removePrimitive(original);mesh.addPrimitive(primitive);
+    const old=primitive.getMaterial();if(!old)continue;
+    const material=old.clone();primitive.setMaterial(material);
+    if(ref.basic){material.setEmissiveFactor(ref.emission).setEmissiveTexture(texture);}
+    else{material.setBaseColorFactor([...ref.baseColor,material.getBaseColorFactor()[3]]).setBaseColorTexture(texture);}
+    const info=ref.basic?material.getEmissiveTextureInfo():material.getBaseColorTextureInfo();
+    const wrap=v=>v===1000?10497:v===1002?33648:33071;
+    info.setWrapS(wrap(ref.wrapS)).setWrapT(wrap(ref.wrapT));
+    const base=primitive.getAttribute('TEXCOORD_0');
+    if(base){const uv=base.clone(), a=[];for(let i=0;i<uv.getCount();i++){
+     base.getElement(i,a);const [u,v]=a,m=ref.matrix;
+     const x=m[0]*u+m[3]*v+m[6],y=m[1]*u+m[4]*v+m[7];uv.setElement(i,[x,ref.flipY?1-y:y]);
+    }primitive.setAttribute('TEXCOORD_0',uv);}
+   }
+  }
+ }
+}
+// Use UASTC for both color and data maps to avoid reducing normal-map quality.
+const ktxResults=[];
+for(const tx of doc.getRoot().listTextures()){
+ if(tx.getMimeType()==='image/ktx2')continue;
+ try{
+  const sourceBytes=tx.getImage();if(!sourceBytes)continue;
+  const imageDecoder=async buffer=>{const {data,info}=await sharp(buffer).ensureAlpha().raw().toBuffer({resolveWithObject:true});return {data:new Uint8Array(data),width:info.width,height:info.height};};
+  const bytes=await encodeToKTX2(sourceBytes,{isUASTC:true,isPerceptual:getTextureColorSpace(tx)==='srgb',generateMipmap:true,imageDecoder});
+  if(bytes.length<12||bytes[0]!==0xab||bytes[1]!==0x4b)throw Error('Invalid KTX2 payload');
+  tx.setImage(bytes).setMimeType('image/ktx2');
+  doc.createExtension(KHRTextureBasisu).setRequired(true);
+  ktxResults.push({name:tx.getName(),source:sourceBytes.length,ktx2:bytes.length});
+ }catch(e){ktxResults.push({name:tx.getName(),error:e.message});}
+}
 await doc.transform(meshopt({encoder:MeshoptEncoder,level:'high'}));
 await io.write(packed,doc);
 const hasEnv=await fs.stat(path.join(out,'environment.hdr')).then(()=>true,()=>false);
 const report={original_bytes:(await fs.stat(original)).size,packed_bytes:(await fs.stat(packed)).size,meshopt:true,
-  textures:doc.getRoot().listTextures().length,ktx2:'not encoded (optional external Basis/KTX tool needed for image textures)',
+  textures:doc.getRoot().listTextures().length,ktx2:ktxResults,restored_capture_textures:txRestored.size,
   environment:hasEnv?'baked native environment HDR':'Blender world not included by glTF exporter',
-  limitations:['Area lights mapped to point approximation in native GLB.','Dynamic topology and material snapshots export as selected frame when not rigid.','Native GLB does not store high-resolution image textures; source thumbnails are retained in capture assets.']};
+  limitations:['Area lights mapped to point approximation in native GLB.','Dynamic topology and material snapshots export as selected frame when not rigid.','Native GLB palette approximation; reverse viewer can reattach source texture thumbnails as KTX2.']};
 await fs.writeFile(path.join(out,'conversion.json'),JSON.stringify(report,null,2));
 const third=path.join(here,'node_modules/three');
 await fs.mkdir(path.join(out,'three'),{recursive:true});
@@ -31,12 +85,14 @@ await fs.writeFile(path.join(out,'index.html'),`<!doctype html><html><meta chars
 <script type="module">
 import * as THREE from 'three';
 import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
+import {KTX2Loader} from 'three/addons/loaders/KTX2Loader.js';
 import {HDRLoader} from 'three/addons/loaders/HDRLoader.js';
 import {OrbitControls} from 'three/addons/controls/OrbitControls.js';
 import {MeshoptDecoder} from 'three/addons/libs/meshopt_decoder.module.js';
 const r=new THREE.WebGLRenderer({antialias:true});r.setSize(innerWidth,innerHeight);r.setPixelRatio(Math.min(devicePixelRatio,2));r.toneMapping=THREE.AgXToneMapping;document.body.append(r.domElement);
 const s=new THREE.Scene();s.background=new THREE.Color(0x242932);
-const loader=new GLTFLoader().setMeshoptDecoder(MeshoptDecoder);const g=await loader.loadAsync('./scene.glb');s.add(g.scene);
+const ktx=new KTX2Loader().setTranscoderPath('./three/addons/libs/basis/').detectSupport(r);
+const loader=new GLTFLoader().setMeshoptDecoder(MeshoptDecoder).setKTX2Loader(ktx);const g=await loader.loadAsync('./scene.glb');s.add(g.scene);
 if(${hasEnv}){const tex=await new HDRLoader().loadAsync('./environment.hdr');tex.mapping=THREE.EquirectangularReflectionMapping;s.environment=tex;}
 else{s.add(new THREE.HemisphereLight(0xffffff,0x555b66,1.5));}
 const box=new THREE.Box3().setFromObject(g.scene), center=box.getCenter(new THREE.Vector3()), d=Math.max(.01,box.getSize(new THREE.Vector3()).length());

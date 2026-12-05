@@ -2500,7 +2500,8 @@ impl AnimPostprocess {
     fn new(_width: u32, _height: u32, _temporal_stability: bool) -> Self {
         Self {
             #[cfg(target_os = "macos")]
-            temporal: _temporal_stability.then(|| crate::temporal::TemporalFilter::new(_width as usize, _height as usize)),
+            temporal: _temporal_stability
+                .then(|| crate::temporal::TemporalFilter::new(_width as usize, _height as usize)),
             #[cfg(target_os = "macos")]
             width: _width,
             #[cfg(target_os = "macos")]

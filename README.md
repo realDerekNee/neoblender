@@ -149,3 +149,9 @@ mkdir -p out
 ## License
 
 License selection is pending maintainer decision (see release notes / repository metadata once finalized). Vendored OIDN fast-RT weights in `crates/neoblender-render/weights/` are licensed under Apache-2.0.
+
+### three.js experimental interoperability
+
+Capture a live WebGL scene into the shared sampled IR and render or export it
+without a separate modeling kernel. See [three.js interop quick start and
+compatibility matrix](interop/three/README.md).

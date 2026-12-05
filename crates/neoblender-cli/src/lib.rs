@@ -376,7 +376,10 @@ fn cmd_eval_scene(args: &[String], ir: Option<neoblender_ir::Scene>) -> Result<(
         let encode_start = Instant::now();
         img.save_png(Path::new(p))?;
         if neoblender_ir::envvar::var_os("DEBUG").is_some() {
-            eprintln!("hb: png encode/write {:7.2} ms", encode_start.elapsed().as_secs_f64() * 1e3);
+            eprintln!(
+                "hb: png encode/write {:7.2} ms",
+                encode_start.elapsed().as_secs_f64() * 1e3
+            );
         }
         if !json_out {
             println!(

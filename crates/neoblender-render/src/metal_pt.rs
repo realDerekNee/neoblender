@@ -314,7 +314,13 @@ struct Gpu {
 }
 
 impl Gpu {
-    fn make_spec_pso(&self, name: &str, has_transparent: bool, has_volume: bool, has_transmission: bool) -> Result<Pso, String> {
+    fn make_spec_pso(
+        &self,
+        name: &str,
+        has_transparent: bool,
+        has_volume: bool,
+        has_transmission: bool,
+    ) -> Result<Pso, String> {
         let fc = MTLFunctionConstantValues::new();
         let ht = has_transparent;
         let hv = has_volume;
@@ -1333,7 +1339,9 @@ pub(crate) fn render(
     }
     if dbg {
         let as_end = as_build_cb.as_ref().map_or(0.0, |cb| cb.GPUEndTime());
-        let as_ms = as_build_cb.as_ref().map_or(0.0, |cb| gpu_elapsed(std::slice::from_ref(cb), 0.0));
+        let as_ms = as_build_cb
+            .as_ref()
+            .map_or(0.0, |cb| gpu_elapsed(std::slice::from_ref(cb), 0.0));
         let gpu_ms = gpu_elapsed(&cbs, as_end);
         eprintln!("hb: gpu AS build {as_ms:7.2} ms");
         eprintln!(
@@ -2182,11 +2190,13 @@ impl GpuAnimSession {
         }
         let trace_end = cbs.iter().map(|cb| cb.GPUEndTime()).fold(0.0, f64::max);
         self.profile_trace(&cbs);
-        let denoised_opt = pending.and_then(|p| p.wait_profiled(trace_end).ok().map(|(v, gpu_ms, read_ms)| {
-            self.profile.denoise_gpu_ms += gpu_ms;
-            self.profile.readback_cpu_ms += read_ms;
-            v
-        }));
+        let denoised_opt = pending.and_then(|p| {
+            p.wait_profiled(trace_end).ok().map(|(v, gpu_ms, read_ms)| {
+                self.profile.denoise_gpu_ms += gpu_ms;
+                self.profile.readback_cpu_ms += read_ms;
+                v
+            })
+        });
 
         let read_start = std::time::Instant::now();
         let hdr_color = match denoised_opt {

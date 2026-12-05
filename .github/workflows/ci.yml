@@ -65,3 +65,20 @@ jobs:
           for s in examples/01_precision_flange.nb examples/02_studio_product_turntable.nb examples/03_robot_arm_ik.nb examples/04_architectural_pavilion.nb; do
             ./target/release/neoblender eval "$s" --lint
           done
+
+      - name: Install locked three.js interop dependencies
+        working-directory: interop/three
+        run: npm ci --no-audit --no-fund
+      - name: Browser capture regression tests
+        working-directory: interop/three
+        env:
+          NEOBLENDER_CHROME: /usr/bin/google-chrome
+        run: npm test
+      - name: Native three.js interop smoke test
+        env:
+          NEOBLENDER_CHROME: /usr/bin/google-chrome
+        run: |
+          ./target/release/neoblender three import 'interop/three/fixtures/index.html?case=product&variant=0' --out /tmp/three-capture.json --width 160 --height 120 --frames 2
+          ./target/release/neoblender render /tmp/three-capture.json --pathtrace /tmp/three-preview.png --samples 2 --device cpu --out /tmp/three-scene.glb
+          ./target/release/neoblender three export /tmp/three-capture.json --out /tmp/three-viewer
+          test -s /tmp/three-viewer/scene.glb

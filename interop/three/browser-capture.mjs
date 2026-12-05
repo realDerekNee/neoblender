@@ -185,7 +185,7 @@ export function installCapture({ fps, seed }) {
         output.meshes[mid]={positions:pts,normals:ns,uvs:us,indices:ts,smooth_angle_deg:m.flatShading?0:180};
         output.materials[mid]=material;
         output.objects[mid]={id:mid,mesh_id:mid,material_id:mid,transform:baked?identity():transform.transform,visible:true,collection:'Three.js',tags:[o.name||o.type]};
-        if(td)output.textureRefs[mid]=td.key;
+        if(td)output.textureRefs[mid]={key:td.key,baseColor:bm.base_color,emission:bm.emission,basic:!!m.isMeshBasicMaterial,matrix:m.map.matrix.elements.slice(),flipY:m.map.flipY,wrapS:m.map.wrapS,wrapT:m.map.wrapT};
       }
     }
     if(deformed || o.morphTargetInfluences?.length || o.isSkinnedMesh) {

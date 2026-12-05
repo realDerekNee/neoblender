@@ -428,7 +428,12 @@ pub fn run(args: &[String]) -> Result<(), String> {
                 neoblender_render::envmap::EnvMap::from_environment(&scene.environment)
                     .write_hdr(&out.join("environment.hdr"))?;
             }
-            node("pack.mjs", &[out.to_string_lossy().into_owned()])
+            let mut pack_args = vec![out.to_string_lossy().into_owned()];
+            if !source.ends_with(".blend") {
+                pack_args.push(source.clone());
+                pack_args.push(opt(args, &["--frame", "-f"]).unwrap_or("0").into());
+            }
+            node("pack.mjs", &pack_args)
         }
         _ => Err("usage: neoblender three import|export <source> [--out path]".into()),
     }

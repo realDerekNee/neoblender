@@ -367,11 +367,7 @@ pub fn display_encode(c: [f32; 3], view: ViewTransform, exposure_stops: f32) -> 
                     ((e[2].max(floor)).log2() - LOG2_MIN) / (LOG2_MAX - LOG2_MIN),
                 ];
                 let o = lut.tetra(l);
-                [
-                    rec1886_to_srgb(o[0]),
-                    rec1886_to_srgb(o[1]),
-                    rec1886_to_srgb(o[2]),
-                ]
+                [rec1886_to_srgb(o[0]), rec1886_to_srgb(o[1]), rec1886_to_srgb(o[2])]
             }
             None => agx_analytic(c),
         },

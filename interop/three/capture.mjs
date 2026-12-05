@@ -3,7 +3,7 @@ import { chromium } from 'playwright-core';
 import { installCapture } from './browser-capture.mjs';
 import { createServer } from 'node:http';
 import { createHash } from 'node:crypto';
-import { promises as fs } from 'node:fs';
+import { promises as fs, existsSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { performance } from 'node:perf_hooks';
@@ -108,7 +108,7 @@ export async function capture(source, config, sharedBrowser) {
   } finally {await context?.close();if(!sharedBrowser)await browser?.close();await local?.close();}
 }
 export async function launch(headless=true){
-  const executablePath=process.env.NEOBLENDER_CHROME||(process.platform==='darwin'?'/Applications/Google Chrome.app/Contents/MacOS/Google Chrome':undefined);
+  const executablePath=process.env.NEOBLENDER_CHROME||['/Applications/Google Chrome.app/Contents/MacOS/Google Chrome','/usr/bin/google-chrome','/usr/bin/chromium'].find(p=>existsSync(p));
   return chromium.launch({executablePath,headless,args:['--enable-webgl','--use-gl=angle','--use-angle='+ (process.env.NEOBLENDER_ANGLE||'swiftshader'),'--enable-unsafe-swiftshader']});
 }
 if(process.argv[1]&&path.resolve(process.argv[1])===fileURLToPath(import.meta.url)){

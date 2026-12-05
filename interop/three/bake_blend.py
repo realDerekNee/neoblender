@@ -1,6 +1,6 @@
 """Bake captured samples into a Blender scene; shared geometry/material datablocks."""
 import bpy
-from neoblender_bridge.compiler import _build_mesh, _build_material, _apply_transform, _build_camera, _build_light, _build_environment
+from compiler import _build_mesh, _build_material, _apply_transform, _build_camera, _build_light, _build_environment
 bpy.ops.wm.read_factory_settings(use_empty=True)
 scene = bpy.context.scene
 scene.render.resolution_x, scene.render.resolution_y = NB_SIZE
