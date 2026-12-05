@@ -18,7 +18,7 @@ use crate::bvh4::Bvh4;
 use crate::clock::Instant;
 use crate::cycles_tex::{bump_params, eval_height, graph_from_fac};
 use crate::denoiser::{denoise_atrous, DenoiseBuffers};
-use crate::envmap::EnvMap;
+use crate::envmap::{build_alias_table, AliasEntry, EnvMap};
 use crate::image::ImageBuffer;
 use crate::microfacet::{
     energy_multiplier, f0_from_ior, fresnel_dielectric, fresnel_dielectric_fss, ggx_d, ggx_lambda,
@@ -474,13 +474,14 @@ pub(crate) struct AnalyticLight {
 pub(crate) struct MeshLight {
     pub(crate) tri: u32,
     pub(crate) area: f32,
+    pub(crate) pm: f32,
     pub(crate) le: [f32; 3],
 }
 
 pub(crate) struct LightSet {
     pub(crate) analytic: Vec<AnalyticLight>,
     pub(crate) mesh: Vec<MeshLight>,
-    pub(crate) mesh_cdf: Vec<f32>,
+    pub(crate) mesh_alias: Vec<AliasEntry>,
     /// tri index -> mesh light index
     pub(crate) tri_to_mesh: Vec<u32>,
     /// selection CDF over [analytic..., env, mesh-group]
@@ -727,22 +728,24 @@ fn build_lights(scene: &Scene, tris: &[PackedTri], radius: f32, mats: &[MatInfo]
         mesh.push(MeshLight {
             tri: i as u32,
             area,
+            pm: 0.0,
             le: m.emission,
         });
     }
-    let mut mesh_cdf = Vec::with_capacity(mesh.len() + 1);
-    mesh_cdf.push(0.0f32);
+    let mut mesh_weights = Vec::with_capacity(mesh.len());
     let mut acc = 0.0f32;
     for ml in &mesh {
-        acc += ml.area * lum(ml.le).max(1e-8);
-        mesh_cdf.push(acc);
+        let wt = ml.area * lum(ml.le).max(1e-8);
+        mesh_weights.push(wt);
+        acc += wt;
     }
     let mesh_power = acc * PI * 2.0;
     if acc > 0.0 {
-        for v in mesh_cdf.iter_mut() {
-            *v /= acc;
+        for (ml, &wt) in mesh.iter_mut().zip(mesh_weights.iter()) {
+            ml.pm = wt / acc;
         }
     }
+    let mesh_alias = build_alias_table(&mesh_weights);
     let mut env_entry = None;
     if !env.is_black() && scene.environment.fog_density <= 0.0 {
         env_entry = Some(powers.len());
@@ -776,7 +779,7 @@ fn build_lights(scene: &Scene, tris: &[PackedTri], radius: f32, mats: &[MatInfo]
     LightSet {
         analytic,
         mesh,
-        mesh_cdf,
+        mesh_alias,
         tri_to_mesh,
         sel_cdf,
         sel_pdf,
@@ -834,9 +837,17 @@ fn sample_light(ls: &LightSet, env: &EnvMap, tris: &[PackedTri], p: [f32; 3], u:
         });
     }
     if Some(idx) == ls.mesh_entry {
-        let mi = find_cdf(&ls.mesh_cdf, u[3]);
+        let nm = ls.mesh_alias.len();
+        if nm == 0 {
+            return None;
+        }
+        let scaled = u[3] * nm as f32;
+        let bucket = (scaled as usize).min(nm - 1);
+        let rem = (scaled - bucket as f32).clamp(0.0, 1.0);
+        let e = ls.mesh_alias[bucket];
+        let mi = if rem < e.prob { bucket } else { e.alias as usize };
         let ml = &ls.mesh[mi];
-        let pm = ls.mesh_cdf[mi + 1] - ls.mesh_cdf[mi];
+        let pm = ml.pm;
         let tri = &tris[ml.tri as usize];
         let (mut a, mut b) = (u[1], u[2]);
         if a + b > 1.0 {
@@ -1813,7 +1824,7 @@ fn trace_path(ctx: &Ctx, mut o: [f32; 3], mut d: [f32; 3], s: &mut Sampler) -> P
             } else if let (Some(me), Some(&mli)) = (ctx.lights.mesh_entry, ctx.lights.tri_to_mesh.get(h.tri as usize)) {
                 if mli != u32::MAX {
                     let ml = &ctx.lights.mesh[mli as usize];
-                    let pm = ctx.lights.mesh_cdf[mli as usize + 1] - ctx.lights.mesh_cdf[mli as usize];
+                    let pm = ml.pm;
                     let cos_l = dot(tri.geo_n, d).abs().max(1e-6);
                     let lp = ctx.lights.sel_pdf[me] * pm / ml.area * h.t * h.t / cos_l;
                     power_heuristic(mis_pdf, lp)

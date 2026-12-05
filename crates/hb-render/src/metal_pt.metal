@@ -42,13 +42,14 @@ struct Params {
     float4 eye1, fwd1, right1, up1;
 };
 
-struct TriG { float4 n0, n1, n2, gn; uint mat, obj, pad0, pad1; };
+struct AliasEntry { float prob; uint alias; };
+struct TriG { float4 gn; half4 n0, n1, n2; uint mat, obj; };
 struct TriV { float4 v0, e1, e2; };
 // base = (rgb, roughness); p1 = (metallic, ior, transmission, coat); p2 = (coat_rough, transparency, bump_strength, bump_distance)
 struct MatG { float4 base, p1, p2, emis, color2; uint proc; float pscale; float pa; uint flags; };
 // kind 0 rect: a=(c, lu) b=(u, lv) c=(v,0) d=(n,0); kind 1 point/spot: a=(p, r) b=(axis, cos_half) c=(smooth,..); kind 2 sun: a=(d, cos_half) b=(t,0) c=(bt,0)
 struct LightG { uint kind, has_spot, pad0, pad1; float4 a, b, c, d, le; };
-struct MeshL { uint tri; float area; uint pad0, pad1; float4 le; };
+struct MeshL { uint tri; float area; float pm; uint pad1; float4 le; };
 
 struct Ctx {
     constant Params *P;
@@ -60,11 +61,10 @@ struct Ctx {
     device const float *sel_cdf;
     device const float *sel_pdf;
     device const MeshL *meshl;
-    device const float *mesh_cdf;
+    device const AliasEntry *mesh_alias;
     device const uint *tri_to_mesh;
     device const float4 *env_px;
-    device const float *env_marg;
-    device const float *env_cond;
+    device const AliasEntry *env_alias;
     device const float *tab; // e[256] | e_avg[16] | s_ior[4096] | glass_e[4096] | glass_e_inv[4096] | glass_e_avg[256] | glass_e_inv_avg[256]
     device const uint *sobol;
     device const float *ftab;
@@ -898,13 +898,24 @@ inline bool env_sample(thread const Ctx &c, float u1, float u2, thread float3 &d
         return true;
     }
     uint w = c.P->env_w, h = c.P->env_h;
-    uint j = find_cdf(c.env_marg, h, u1);
-    device const float *row = c.env_cond + j * (w + 1);
-    uint i = find_cdf(row, w, u2);
-    float dm = c.env_marg[j + 1] - c.env_marg[j];
-    float fy = dm > 0.0f ? clamp((u1 - c.env_marg[j]) / dm, 0.0f, 1.0f) : 0.5f;
-    float dc = row[i + 1] - row[i];
-    float fx = dc > 0.0f ? clamp((u2 - row[i]) / dc, 0.0f, 1.0f) : 0.5f;
+    uint n = w * h;
+    float scaled = u1 * float(n);
+    uint idx = min(uint(scaled), n - 1u);
+    float rem = clamp(scaled - float(idx), 0.0f, 1.0f);
+    AliasEntry e = c.env_alias[idx];
+    uint k;
+    float fx;
+    if (rem < e.prob) {
+        k = idx;
+        fx = e.prob > 0.0f ? clamp(rem / e.prob, 0.0f, 1.0f) : 0.5f;
+    } else {
+        k = e.alias;
+        float denom = 1.0f - e.prob;
+        fx = denom > 0.0f ? clamp((rem - e.prob) / denom, 0.0f, 1.0f) : 0.5f;
+    }
+    uint j = k / w;
+    uint i = k - j * w;
+    float fy = u2;
     float u = (float(i) + fx) / float(w);
     float v = 1.0f - (float(j) + fy) / float(h);
     d = uv_to_dir(u, v);
@@ -986,9 +997,15 @@ inline bool sample_light(thread const Ctx &c, float3 p, float4 u, thread LightSa
         return true;
     }
     if (int(idx) == c.P->mesh_entry) {
-        uint mi = find_cdf(c.mesh_cdf, c.P->n_mesh, u.w);
+        uint nm = c.P->n_mesh;
+        if (nm == 0u) return false;
+        float scaled = u.w * float(nm);
+        uint bucket = min(uint(scaled), nm - 1u);
+        float rem = clamp(scaled - float(bucket), 0.0f, 1.0f);
+        AliasEntry ae = c.mesh_alias[bucket];
+        uint mi = rem < ae.prob ? bucket : ae.alias;
         MeshL ml = c.meshl[mi];
-        float pm = c.mesh_cdf[mi + 1] - c.mesh_cdf[mi];
+        float pm = ml.pm;
         TriV tv = c.triv[ml.tri];
         float a = u.y, b = u.z;
         if (a + b > 1.0f) { a = 1.0f - a; b = 1.0f - b; }
@@ -1389,7 +1406,7 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
         bool backfacing = dot(gn, wi) < 0.0f;
         float3 ng = backfacing ? -gn : gn;
         float wgt = 1.0f - h.u - h.v;
-        float3 nraw = wgt * tri.n0.xyz + h.u * tri.n1.xyz + h.v * tri.n2.xyz;
+        float3 nraw = wgt * float3(tri.n0.xyz) + h.u * float3(tri.n1.xyz) + h.v * float3(tri.n2.xyz);
         float nl = length(nraw);
         float3 n = nl > 1e-7f ? nraw / nl : gn;
 
@@ -1439,7 +1456,7 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
                 uint mli = c.tri_to_mesh[h.tri];
                 if (mli != 0xffffffffu) {
                     MeshL ml = c.meshl[mli];
-                    float pm = c.mesh_cdf[mli + 1] - c.mesh_cdf[mli];
+                    float pm = ml.pm;
                     float cos_l = max(fabs(dot(gn, d)), 1e-6f);
                     float lp = c.sel_pdf[P.mesh_entry] * pm / ml.area * h.t * h.t / cos_l;
                     w = power_heuristic(st.mis_pdf, lp);
@@ -1528,11 +1545,10 @@ kernel void render(primitive_acceleration_structure accel [[buffer(0)]],
                    device const float *sel_cdf [[buffer(7)]],
                    device const float *sel_pdf [[buffer(8)]],
                    device const MeshL *meshl [[buffer(9)]],
-                   device const float *mesh_cdf [[buffer(10)]],
+                   device const AliasEntry *mesh_alias [[buffer(10)]],
                    device const uint *tri_to_mesh [[buffer(11)]],
                    device const float4 *env_px [[buffer(12)]],
-                   device const float *env_marg [[buffer(13)]],
-                   device const float *env_cond [[buffer(14)]],
+                   device const AliasEntry *env_alias [[buffer(13)]],
                    device const float *tab [[buffer(15)]],
                    device const uint *sobol_t [[buffer(16)]],
                    device const float *ftab [[buffer(17)]],
@@ -1545,8 +1561,8 @@ kernel void render(primitive_acceleration_structure accel [[buffer(0)]],
     if (gid.x >= P.width || gid.y >= P.height) return;
     Ctx c;
     c.P = &P; c.tris = tris; c.triv = triv; c.mats = mats; c.objinv = objinv; c.lights = lights;
-    c.sel_cdf = sel_cdf; c.sel_pdf = sel_pdf; c.meshl = meshl; c.mesh_cdf = mesh_cdf; c.tri_to_mesh = tri_to_mesh;
-    c.env_px = env_px; c.env_marg = env_marg; c.env_cond = env_cond; c.tab = tab; c.sobol = sobol_t; c.ftab = ftab;
+    c.sel_cdf = sel_cdf; c.sel_pdf = sel_pdf; c.meshl = meshl; c.mesh_alias = mesh_alias; c.tri_to_mesh = tri_to_mesh;
+    c.env_px = env_px; c.env_alias = env_alias; c.tab = tab; c.sobol = sobol_t; c.ftab = ftab;
     c.prim_to_tri = prim_to_tri;
     Accels A;
     A.opaque = accel; A.transp = taccel;
@@ -1779,11 +1795,10 @@ kernel void wf_shade(constant Params &P [[buffer(0)]],
                      device const float *sel_cdf [[buffer(6)]],
                      device const float *sel_pdf [[buffer(7)]],
                      device const MeshL *meshl [[buffer(8)]],
-                     device const float *mesh_cdf [[buffer(9)]],
+                     device const AliasEntry *mesh_alias [[buffer(9)]],
                      device const uint *tri_to_mesh [[buffer(10)]],
                      device const float4 *env_px [[buffer(11)]],
-                     device const float *env_marg [[buffer(12)]],
-                     device const float *env_cond [[buffer(13)]],
+                     device const AliasEntry *env_alias [[buffer(12)]],
                      device const float *tab [[buffer(14)]],
                      device const uint *sobol_t [[buffer(15)]],
                      device WfRay *rays [[buffer(16)]],
@@ -1846,8 +1861,8 @@ kernel void wf_shade(constant Params &P [[buffer(0)]],
 
         Ctx c;
         c.P = &P; c.tris = tris; c.triv = triv; c.mats = mats; c.objinv = objinv; c.lights = lights;
-        c.sel_cdf = sel_cdf; c.sel_pdf = sel_pdf; c.meshl = meshl; c.mesh_cdf = mesh_cdf; c.tri_to_mesh = tri_to_mesh;
-        c.env_px = env_px; c.env_marg = env_marg; c.env_cond = env_cond; c.tab = tab; c.sobol = sobol_t;
+        c.sel_cdf = sel_cdf; c.sel_pdf = sel_pdf; c.meshl = meshl; c.mesh_alias = mesh_alias; c.tri_to_mesh = tri_to_mesh;
+        c.env_px = env_px; c.env_alias = env_alias; c.tab = tab; c.sobol = sobol_t;
 
         do {
             if (guard >= 64u) break;
@@ -1932,7 +1947,7 @@ kernel void wf_shade(constant Params &P [[buffer(0)]],
             bool backfacing = dot(gn, wi) < 0.0f;
             float3 ng = backfacing ? -gn : gn;
             float wgt = 1.0f - wh.y - wh.z;
-            float3 nraw = wgt * tri.n0.xyz + wh.y * tri.n1.xyz + wh.z * tri.n2.xyz;
+            float3 nraw = wgt * float3(tri.n0.xyz) + wh.y * float3(tri.n1.xyz) + wh.z * float3(tri.n2.xyz);
             float nl = length(nraw);
             float3 n = nl > 1e-7f ? nraw / nl : gn;
 
@@ -1983,7 +1998,7 @@ kernel void wf_shade(constant Params &P [[buffer(0)]],
                     uint mli = tri_to_mesh[htri];
                     if (mli != 0xffffffffu) {
                         MeshL ml = meshl[mli];
-                        float pm = mesh_cdf[mli + 1] - mesh_cdf[mli];
+                        float pm = ml.pm;
                         float cos_l = max(fabs(dot(gn, d)), 1e-6f);
                         float lp = sel_pdf[P.mesh_entry] * pm / ml.area * wh.x * wh.x / cos_l;
                         w = power_heuristic(mis_pdf, lp);

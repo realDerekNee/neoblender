@@ -12,6 +12,70 @@ use std::f32::consts::{PI, TAU};
 use std::io::Write;
 use std::path::Path;
 
+/// Single entry in an O(1) Vose alias table (8 bytes, GPU-friendly alignment).
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct AliasEntry {
+    pub(crate) prob: f32,
+    pub(crate) alias: u32,
+}
+
+/// Build an O(1) Vose alias table for discrete non-negative `weights`.
+pub(crate) fn build_alias_table(weights: &[f32]) -> Vec<AliasEntry> {
+    let n = weights.len();
+    if n == 0 {
+        return Vec::new();
+    }
+    let sum: f64 = weights.iter().map(|&w| (w as f64).max(0.0)).sum();
+    if sum <= 0.0 {
+        return (0..n)
+            .map(|i| AliasEntry {
+                prob: 1.0,
+                alias: i as u32,
+            })
+            .collect();
+    }
+    let scale = n as f64 / sum;
+    let mut scaled = vec![0.0f64; n];
+    let mut small = Vec::with_capacity(n);
+    let mut large = Vec::with_capacity(n);
+    for (i, &w) in weights.iter().enumerate() {
+        let p = (w as f64).max(0.0) * scale;
+        scaled[i] = p;
+        if p < 1.0 {
+            small.push(i);
+        } else {
+            large.push(i);
+        }
+    }
+    let mut out = vec![AliasEntry { prob: 1.0, alias: 0 }; n];
+    while let (Some(s), Some(l)) = (small.pop(), large.pop()) {
+        out[s] = AliasEntry {
+            prob: (scaled[s] as f32).clamp(0.0, 1.0),
+            alias: l as u32,
+        };
+        scaled[l] = (scaled[l] + scaled[s]) - 1.0;
+        if scaled[l] < 1.0 {
+            small.push(l);
+        } else {
+            large.push(l);
+        }
+    }
+    for l in large {
+        out[l] = AliasEntry {
+            prob: 1.0,
+            alias: l as u32,
+        };
+    }
+    for s in small {
+        out[s] = AliasEntry {
+            prob: 1.0,
+            alias: s as u32,
+        };
+    }
+    out
+}
+
 pub struct EnvMap {
     pub width: usize,
     pub height: usize,
@@ -20,9 +84,8 @@ pub struct EnvMap {
     pub strength: f32,
     /// Solid colour (no texture) when the preset is `Solid`.
     pub solid: Option<[f32; 3]>,
-    pub(crate) marginal_cdf: Vec<f32>,    // len h+1
-    pub(crate) conditional_cdf: Vec<f32>, // h * (w+1)
-    row_weight: Vec<f32>,                 // integral per row (unnormalised)
+    /// Flat 2D Vose alias table of length `width * height` for O(1) importance sampling.
+    pub(crate) alias: Vec<AliasEntry>,
     pub(crate) total: f32,
 }
 
@@ -80,37 +143,44 @@ impl EnvMap {
 
     fn preset_cache_path(preset: EnvPreset, w: usize, h: usize) -> Option<std::path::PathBuf> {
         let home = std::env::var("HOME").ok()?;
-        Some(std::path::Path::new(&home).join(format!(".cache/hyperblend/env_{preset:?}_{w}x{h}_v1.bin")))
+        Some(std::path::Path::new(&home).join(format!(".cache/hyperblend/env_{preset:?}_{w}x{h}_v2.bin")))
     }
 
     fn load_cached_preset(preset: EnvPreset, w: usize, h: usize, strength: f32) -> Option<Self> {
         let path = Self::preset_cache_path(preset, w, h)?;
         let bytes = std::fs::read(&path).ok()?;
-        let n_px = w * h * 3;
-        let n_marg = h + 1;
-        let n_cond = h * (w + 1);
-        let expected = (1 + n_px + n_marg + n_cond) * 4;
+        let npx = w * h;
+        let expected = 4 + npx * 12 + npx * 8;
         if bytes.len() != expected {
             return None;
         }
-        let mut off = 0usize;
-        let rd_f32 = |o: &mut usize| -> f32 {
-            let v = f32::from_le_bytes([bytes[*o], bytes[*o + 1], bytes[*o + 2], bytes[*o + 3]]);
-            *o += 4;
-            v
-        };
-        let total = rd_f32(&mut off);
-        let mut pixels = Vec::with_capacity(w * h);
-        for _ in 0..w * h {
-            pixels.push([rd_f32(&mut off), rd_f32(&mut off), rd_f32(&mut off)]);
+        let total = f32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]);
+        let mut pixels = vec![[0.0f32; 3]; npx];
+        let mut alias = vec![AliasEntry { prob: 1.0, alias: 0 }; npx];
+        #[cfg(target_endian = "little")]
+        unsafe {
+            std::ptr::copy_nonoverlapping(bytes.as_ptr().add(4), pixels.as_mut_ptr() as *mut u8, npx * 12);
+            std::ptr::copy_nonoverlapping(
+                bytes.as_ptr().add(4 + npx * 12),
+                alias.as_mut_ptr() as *mut u8,
+                npx * 8,
+            );
         }
-        let mut marginal_cdf = Vec::with_capacity(n_marg);
-        for _ in 0..n_marg {
-            marginal_cdf.push(rd_f32(&mut off));
-        }
-        let mut conditional_cdf = Vec::with_capacity(n_cond);
-        for _ in 0..n_cond {
-            conditional_cdf.push(rd_f32(&mut off));
+        #[cfg(not(target_endian = "little"))]
+        {
+            let mut off = 4usize;
+            for p in &mut pixels {
+                for c in p.iter_mut() {
+                    *c = f32::from_le_bytes([bytes[off], bytes[off + 1], bytes[off + 2], bytes[off + 3]]);
+                    off += 4;
+                }
+            }
+            for e in &mut alias {
+                e.prob = f32::from_le_bytes([bytes[off], bytes[off + 1], bytes[off + 2], bytes[off + 3]]);
+                off += 4;
+                e.alias = u32::from_le_bytes([bytes[off], bytes[off + 1], bytes[off + 2], bytes[off + 3]]);
+                off += 4;
+            }
         }
         Some(Self {
             width: w,
@@ -118,9 +188,7 @@ impl EnvMap {
             pixels,
             strength,
             solid: None,
-            marginal_cdf,
-            conditional_cdf,
-            row_weight: Vec::new(),
+            alias,
             total,
         })
     }
@@ -132,19 +200,33 @@ impl EnvMap {
         if let Some(parent) = path.parent() {
             let _ = std::fs::create_dir_all(parent);
         }
-        let n = 1 + map.pixels.len() * 3 + map.marginal_cdf.len() + map.conditional_cdf.len();
-        let mut bytes = Vec::with_capacity(n * 4);
-        bytes.extend_from_slice(&map.total.to_le_bytes());
-        for p in &map.pixels {
-            bytes.extend_from_slice(&p[0].to_le_bytes());
-            bytes.extend_from_slice(&p[1].to_le_bytes());
-            bytes.extend_from_slice(&p[2].to_le_bytes());
+        let npx = map.pixels.len();
+        let mut bytes = vec![0u8; 4 + npx * 12 + npx * 8];
+        bytes[..4].copy_from_slice(&map.total.to_le_bytes());
+        #[cfg(target_endian = "little")]
+        unsafe {
+            std::ptr::copy_nonoverlapping(map.pixels.as_ptr() as *const u8, bytes.as_mut_ptr().add(4), npx * 12);
+            std::ptr::copy_nonoverlapping(
+                map.alias.as_ptr() as *const u8,
+                bytes.as_mut_ptr().add(4 + npx * 12),
+                npx * 8,
+            );
         }
-        for &v in &map.marginal_cdf {
-            bytes.extend_from_slice(&v.to_le_bytes());
-        }
-        for &v in &map.conditional_cdf {
-            bytes.extend_from_slice(&v.to_le_bytes());
+        #[cfg(not(target_endian = "little"))]
+        {
+            let mut off = 4usize;
+            for p in &map.pixels {
+                for &c in p {
+                    bytes[off..off + 4].copy_from_slice(&c.to_le_bytes());
+                    off += 4;
+                }
+            }
+            for e in &map.alias {
+                bytes[off..off + 4].copy_from_slice(&e.prob.to_le_bytes());
+                off += 4;
+                bytes[off..off + 4].copy_from_slice(&e.alias.to_le_bytes());
+                off += 4;
+            }
         }
         let tmp = path.with_extension("tmp");
         if std::fs::write(&tmp, &bytes).is_ok() {
@@ -153,48 +235,28 @@ impl EnvMap {
     }
 
     fn finish(w: usize, h: usize, pixels: Vec<[f32; 3]>, strength: f32, solid: Option<[f32; 3]>) -> Self {
-        let mut conditional_cdf = vec![0.0f32; h * (w + 1)];
-        let mut row_weight = vec![0.0f32; h];
+        let mut weights = vec![0.0f32; w * h];
+        let mut total = 0.0f64;
         for j in 0..h {
             let theta = (j as f32 + 0.5) / h as f32 * PI;
             let st = theta.sin();
-            let base = j * (w + 1);
-            let mut acc = 0.0f32;
             for i in 0..w {
                 let c = pixels[j * w + i];
                 let lum = (0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]).max(0.0);
-                acc += (lum + 1e-6) * st;
-                conditional_cdf[base + i + 1] = acc;
-            }
-            row_weight[j] = acc;
-            if acc > 0.0 {
-                for i in 1..=w {
-                    conditional_cdf[base + i] /= acc;
-                }
+                let wt = (lum + 1e-6) * st;
+                weights[j * w + i] = wt;
+                total += wt as f64;
             }
         }
-        let mut marginal_cdf = vec![0.0f32; h + 1];
-        let mut acc = 0.0f32;
-        for j in 0..h {
-            acc += row_weight[j];
-            marginal_cdf[j + 1] = acc;
-        }
-        let total = acc;
-        if total > 0.0 {
-            for j in 1..=h {
-                marginal_cdf[j] /= total;
-            }
-        }
+        let alias = build_alias_table(&weights);
         Self {
             width: w,
             height: h,
             pixels,
             strength,
             solid,
-            marginal_cdf,
-            conditional_cdf,
-            row_weight,
-            total,
+            alias,
+            total: total as f32,
         }
     }
 
@@ -240,24 +302,8 @@ impl EnvMap {
         out
     }
 
-    #[inline]
-    fn find(cdf: &[f32], u: f32) -> usize {
-        // largest i with cdf[i] <= u, within [0, len-2]
-        let n = cdf.len() - 1;
-        let mut lo = 0usize;
-        let mut hi = n;
-        while lo + 1 < hi {
-            let mid = (lo + hi) / 2;
-            if cdf[mid] <= u {
-                lo = mid;
-            } else {
-                hi = mid;
-            }
-        }
-        lo.min(n - 1)
-    }
-
-    /// Importance-sample a direction. Returns (direction, radiance, pdf in solid angle).
+    /// Importance-sample a direction in O(1) via the flat 2D Vose alias table.
+    /// Returns (direction, radiance, pdf in solid angle).
     pub fn sample(&self, u1: f32, u2: f32) -> Option<([f32; 3], [f32; 3], f32)> {
         if self.is_black() {
             return None;
@@ -272,22 +318,30 @@ impl EnvMap {
         }
         let w = self.width;
         let h = self.height;
-        let j = Self::find(&self.marginal_cdf, u1);
-        let row = &self.conditional_cdf[j * (w + 1)..(j + 1) * (w + 1)];
-        let i = Self::find(row, u2);
-        // continuous offsets inside the texel
-        let dm = self.marginal_cdf[j + 1] - self.marginal_cdf[j];
-        let fy = if dm > 0.0 {
-            ((u1 - self.marginal_cdf[j]) / dm).clamp(0.0, 1.0)
+        let n = self.alias.len();
+        let scaled = u1 * n as f32;
+        let idx = (scaled as usize).min(n - 1);
+        let rem = (scaled - idx as f32).clamp(0.0, 1.0);
+        let e = self.alias[idx];
+        let (k, fx) = if rem < e.prob {
+            let f = if e.prob > 0.0 {
+                (rem / e.prob).clamp(0.0, 1.0)
+            } else {
+                0.5
+            };
+            (idx, f)
         } else {
-            0.5
+            let denom = 1.0 - e.prob;
+            let f = if denom > 0.0 {
+                ((rem - e.prob) / denom).clamp(0.0, 1.0)
+            } else {
+                0.5
+            };
+            (e.alias as usize, f)
         };
-        let dc = row[i + 1] - row[i];
-        let fx = if dc > 0.0 {
-            ((u2 - row[i]) / dc).clamp(0.0, 1.0)
-        } else {
-            0.5
-        };
+        let j = k / w;
+        let i = k - j * w;
+        let fy = u2;
         let u = (i as f32 + fx) / w as f32;
         let v = 1.0 - (j as f32 + fy) / h as f32;
         let d = uv_to_dir(u, v);
@@ -346,11 +400,6 @@ impl EnvMap {
     /// Write the raw (pre-strength) radiance as a Radiance `.hdr` (new-style RLE scanlines).
     pub fn write_hdr(&self, path: &Path) -> Result<(), String> {
         write_hdr(path, self.width, self.height, &self.pixels)
-    }
-
-    #[allow(dead_code)]
-    fn row_weight(&self, j: usize) -> f32 {
-        self.row_weight[j]
     }
 }
 

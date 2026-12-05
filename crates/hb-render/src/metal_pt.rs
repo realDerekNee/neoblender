@@ -16,7 +16,7 @@ use std::sync::{Mutex, OnceLock};
 use hb_ir::ProceduralTex;
 use objc2::rc::Retained;
 use objc2::runtime::ProtocolObject;
-use objc2_foundation::{NSArray, NSString};
+use objc2_foundation::{NSArray, NSString, NSURL};
 use objc2_metal::*;
 
 use crate::microfacet::tables;
@@ -24,6 +24,7 @@ use crate::pathtracer::{filter_table, Ctx, LightShape};
 use crate::sampler::SOBOL_BYTES;
 
 const SRC: &str = include_str!("metal_pt.metal");
+const PRECOMPILED_LIB: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/metal_pt.metallib"));
 /// Paths per command buffer: big enough that path regeneration keeps SIMD lanes busy, small enough that a
 /// command buffer stays far below the GPU watchdog (~100 ms on the slowest showcase scene).
 const PATHS_PER_DISPATCH: usize = 8_000_000;
@@ -94,16 +95,49 @@ struct Params {
     up1: [f32; 4],
 }
 
+/// Convert f32 to IEEE 754 binary16 (half-precision float) for compact GPU vertex normals.
+#[inline]
+fn f32_to_f16(v: f32) -> u16 {
+    let b = v.to_bits();
+    let sign = ((b >> 16) & 0x8000) as u16;
+    let exp = ((b >> 23) & 0xff) as i32;
+    let mant = b & 0x007f_ffff;
+    if exp == 0xff {
+        return sign | 0x7c00 | if mant != 0 { 0x0200 } else { 0 };
+    }
+    let e = exp - 127 + 15;
+    if e >= 31 {
+        return sign | 0x7c00;
+    }
+    if e <= 0 {
+        if e < -10 {
+            return sign;
+        }
+        let m = (mant | 0x0080_0000) >> (1 - e);
+        return sign | ((m + 0x1000) >> 13) as u16;
+    }
+    let m = mant + 0x1000;
+    if (m & 0x0080_0000) != 0 {
+        sign | (((e + 1) as u16) << 10)
+    } else {
+        sign | ((e as u16) << 10) | ((m >> 13) as u16)
+    }
+}
+
+#[inline]
+fn h4(a: [f32; 3]) -> [u16; 4] {
+    [f32_to_f16(a[0]), f32_to_f16(a[1]), f32_to_f16(a[2]), 0]
+}
+
 #[repr(C)]
 #[derive(Clone, Copy)]
 struct TriG {
-    n0: [f32; 4],
-    n1: [f32; 4],
-    n2: [f32; 4],
     gn: [f32; 4],
+    n0: [u16; 4],
+    n1: [u16; 4],
+    n2: [u16; 4],
     mat: u32,
     obj: u32,
-    _pad: [u32; 2],
 }
 
 #[repr(C)]
@@ -146,12 +180,13 @@ struct LightG {
 struct MeshL {
     tri: u32,
     area: f32,
-    _pad: [u32; 2],
+    pm: f32,
+    _pad1: u32,
     le: [f32; 4],
 }
 
 const _: () = assert!(std::mem::size_of::<Params>() == 272);
-const _: () = assert!(std::mem::size_of::<TriG>() == 80);
+const _: () = assert!(std::mem::size_of::<TriG>() == 48);
 const _: () = assert!(std::mem::size_of::<MatG>() == 96);
 const _: () = assert!(std::mem::size_of::<LightG>() == 96);
 const _: () = assert!(std::mem::size_of::<MeshL>() == 32);
@@ -202,8 +237,7 @@ struct WfSpecPsos {
 struct EnvGpuCache {
     ptr: usize,
     env_px: Buffer,
-    env_marg: Buffer,
-    env_cond: Buffer,
+    env_alias: Buffer,
 }
 
 struct SceneGpuCache {
@@ -218,7 +252,7 @@ struct SceneGpuCache {
     b_sel_cdf: Buffer,
     b_sel_pdf: Buffer,
     b_meshl: Buffer,
-    b_mesh_cdf: Buffer,
+    b_mesh_alias: Buffer,
     b_t2m: Buffer,
     b_p2t: Buffer,
     has_transparent: bool,
@@ -413,21 +447,43 @@ fn system_default_device() -> Option<Retained<ProtocolObject<dyn MTLDevice>>> {
     }
 }
 
+fn load_precompiled_library(dev: &ProtocolObject<dyn MTLDevice>) -> Option<Retained<ProtocolObject<dyn MTLLibrary>>> {
+    if PRECOMPILED_LIB.is_empty() || std::env::var_os("HB_METAL_SAFE_MATH").is_some() {
+        return None;
+    }
+    let home = std::env::var("HOME").ok()?;
+    let hash = fnv1a_128(&[PRECOMPILED_LIB]);
+    let dir = std::path::Path::new(&home).join(".cache/hyperblend");
+    let path = dir.join(format!("metal_pt_{hash:032x}.metallib"));
+    if std::fs::metadata(&path).map(|m| m.len() as usize).unwrap_or(0) != PRECOMPILED_LIB.len() {
+        let _ = std::fs::create_dir_all(&dir);
+        let tmp = path.with_extension("tmp");
+        std::fs::write(&tmp, PRECOMPILED_LIB).ok()?;
+        let _ = std::fs::rename(&tmp, &path);
+    }
+    let path_str = path.to_str()?;
+    let url = NSURL::fileURLWithPath(&NSString::from_str(path_str));
+    dev.newLibraryWithURL_error(&url).ok()
+}
+
 fn init() -> Result<Gpu, String> {
     let dev = system_default_device().ok_or("no Metal device")?;
     if !dev.supportsRaytracing() {
         return Err(format!("{} has no ray-tracing support", dev.name()));
     }
-    let opts = MTLCompileOptions::new();
-    // Fast math gives ~1.6-2x GPU throughput with >60 dB parity vs CPU; HB_METAL_SAFE_MATH=1 restores strict mode.
-    if std::env::var_os("HB_METAL_SAFE_MATH").is_some() {
-        opts.setMathMode(MTLMathMode::Safe);
+    let lib = if let Some(lib) = load_precompiled_library(&dev) {
+        lib
     } else {
-        opts.setMathMode(MTLMathMode::Fast);
-    }
-    let lib = dev
-        .newLibraryWithSource_options_error(&NSString::from_str(SRC), Some(&opts))
-        .map_err(|e| format!("Metal compile failed: {}", e.localizedDescription()))?;
+        let opts = MTLCompileOptions::new();
+        // Fast math gives ~1.6-2x GPU throughput with >60 dB parity vs CPU; HB_METAL_SAFE_MATH=1 restores strict mode.
+        if std::env::var_os("HB_METAL_SAFE_MATH").is_some() {
+            opts.setMathMode(MTLMathMode::Safe);
+        } else {
+            opts.setMathMode(MTLMathMode::Fast);
+        }
+        dev.newLibraryWithSource_options_error(&NSString::from_str(SRC), Some(&opts))
+            .map_err(|e| format!("Metal compile failed: {}", e.localizedDescription()))?
+    };
     let queue = dev.newCommandQueue().ok_or("no command queue")?;
 
     let t = tables();
@@ -452,7 +508,8 @@ fn init() -> Result<Gpu, String> {
     let sobol = buf_with(&dev, &sobol).ok_or("buffer")?;
     let ftab = buf_with(&dev, filter_table()).ok_or("buffer")?;
     let name = dev.name().to_string();
-    let g = Gpu {
+    // Compile PSOs lazily on first use so opaque CLI runs never pay for 8 unused wavefront pipelines.
+    Ok(Gpu {
         dev,
         queue,
         lib,
@@ -467,14 +524,7 @@ fn init() -> Result<Gpu, String> {
         env_cache: Mutex::new(None),
         scene_cache: Mutex::new(None),
         name,
-    };
-    // Warm the common opaque/non-volume megakernel + wavefront pipelines on init.
-    let _ = g.pso(false, false);
-    if std::env::var("HB_WAVEFRONT").map_or(true, |v| v != "0") {
-        let _ = g.wf_common();
-        let _ = g.wf_spec(false, false);
-    }
-    Ok(g)
+    })
 }
 
 fn gpu() -> Result<&'static Gpu, String> {
@@ -602,42 +652,39 @@ pub(crate) fn render(
         .map(|m| MeshL {
             tri: m.tri,
             area: m.area,
-            _pad: [0; 2],
+            pm: m.pm,
+            _pad1: 0,
             le: v4(m.le, 0.0),
         })
         .collect();
     let env = &ctx.env;
     let env_ptr = std::sync::Arc::as_ptr(env) as usize;
-    let (b_env, b_marg, b_cond) = {
+    let (b_env, b_env_alias) = {
         let mut cache = g.env_cache.lock().map_err(|_| "env cache lock")?;
         if let Some(c) = cache.as_ref() {
             if c.ptr == env_ptr {
-                (c.env_px.clone(), c.env_marg.clone(), c.env_cond.clone())
+                (c.env_px.clone(), c.env_alias.clone())
             } else {
                 let env_px: Vec<[f32; 4]> = env.pixels.iter().map(|p| v4(*p, 0.0)).collect();
                 let b_env = buf_with(dev, &env_px).ok_or("buffer")?;
-                let b_marg = buf_with(dev, &env.marginal_cdf).ok_or("buffer")?;
-                let b_cond = buf_with(dev, &env.conditional_cdf).ok_or("buffer")?;
+                let b_env_alias = buf_with(dev, &env.alias).ok_or("buffer")?;
                 *cache = Some(EnvGpuCache {
                     ptr: env_ptr,
                     env_px: b_env.clone(),
-                    env_marg: b_marg.clone(),
-                    env_cond: b_cond.clone(),
+                    env_alias: b_env_alias.clone(),
                 });
-                (b_env, b_marg, b_cond)
+                (b_env, b_env_alias)
             }
         } else {
             let env_px: Vec<[f32; 4]> = env.pixels.iter().map(|p| v4(*p, 0.0)).collect();
             let b_env = buf_with(dev, &env_px).ok_or("buffer")?;
-            let b_marg = buf_with(dev, &env.marginal_cdf).ok_or("buffer")?;
-            let b_cond = buf_with(dev, &env.conditional_cdf).ok_or("buffer")?;
+            let b_env_alias = buf_with(dev, &env.alias).ok_or("buffer")?;
             *cache = Some(EnvGpuCache {
                 ptr: env_ptr,
                 env_px: b_env.clone(),
-                env_marg: b_marg.clone(),
-                env_cond: b_cond.clone(),
+                env_alias: b_env_alias.clone(),
             });
-            (b_env, b_marg, b_cond)
+            (b_env, b_env_alias)
         }
     };
 
@@ -649,7 +696,7 @@ pub(crate) fn render(
         slice_bytes(&meshl),
         slice_bytes(&ls.sel_cdf),
         slice_bytes(&ls.sel_pdf),
-        slice_bytes(&ls.mesh_cdf),
+        slice_bytes(&ls.mesh_alias),
         slice_bytes(&ls.tri_to_mesh),
     ]);
     let mut sc_guard = g.scene_cache.lock().map_err(|_| "scene cache lock")?;
@@ -658,13 +705,12 @@ pub(crate) fn render(
         let tri_g: Vec<TriG> = tris
             .iter()
             .map(|t| TriG {
-                n0: v4(t.n0, 0.0),
-                n1: v4(t.n1, 0.0),
-                n2: v4(t.n2, 0.0),
                 gn: v4(t.geo_n, 0.0),
+                n0: h4(t.n0),
+                n1: h4(t.n1),
+                n2: h4(t.n2),
                 mat: t.mat_idx,
                 obj: t.obj_idx,
-                _pad: [0; 2],
             })
             .collect();
         let tri_v: Vec<TriV> = tris
@@ -740,7 +786,7 @@ pub(crate) fn render(
             b_sel_cdf: buf_with(dev, &ls.sel_cdf).ok_or("buffer")?,
             b_sel_pdf: buf_with(dev, &ls.sel_pdf).ok_or("buffer")?,
             b_meshl: buf_with(dev, &meshl).ok_or("buffer")?,
-            b_mesh_cdf: buf_with(dev, &ls.mesh_cdf).ok_or("buffer")?,
+            b_mesh_alias: buf_with(dev, &ls.mesh_alias).ok_or("buffer")?,
             b_t2m: buf_with(dev, &ls.tri_to_mesh).ok_or("buffer")?,
             b_p2t: buf_with(dev, &prim_to_tri).ok_or("buffer")?,
             has_transparent,
@@ -764,7 +810,7 @@ pub(crate) fn render(
     let b_sel_cdf = &sc.b_sel_cdf;
     let b_sel_pdf = &sc.b_sel_pdf;
     let b_meshl = &sc.b_meshl;
-    let b_mesh_cdf = &sc.b_mesh_cdf;
+    let b_mesh_alias = &sc.b_mesh_alias;
     let b_t2m = &sc.b_t2m;
     let b_p2t = &sc.b_p2t;
     let has_transparent = sc.has_transparent;
@@ -1015,7 +1061,7 @@ pub(crate) fn render(
                 enc.setComputePipelineState(&wfs.shade);
                 unsafe {
                     enc.setBytes_length_atIndex(params_ptr, params_len, 0);
-                    let bufs: [(&Buffer, usize); 24] = [
+                    let bufs: [(&Buffer, usize); 23] = [
                         (&b_tris, 1),
                         (&b_triv, 2),
                         (&b_mats, 3),
@@ -1024,11 +1070,10 @@ pub(crate) fn render(
                         (&b_sel_cdf, 6),
                         (&b_sel_pdf, 7),
                         (&b_meshl, 8),
-                        (&b_mesh_cdf, 9),
+                        (&b_mesh_alias, 9),
                         (&b_t2m, 10),
                         (&b_env, 11),
-                        (&b_marg, 12),
-                        (&b_cond, 13),
+                        (&b_env_alias, 12),
                         (&g.tab, 14),
                         (&g.sobol, 15),
                         (&wf.rays, 16),
@@ -1156,7 +1201,7 @@ pub(crate) fn render(
                     std::mem::size_of::<Params>(),
                     1,
                 );
-                let bufs: [(&Buffer, usize); 20] = [
+                let bufs: [(&Buffer, usize); 19] = [
                     (&b_tris, 2),
                     (&b_triv, 3),
                     (&b_mats, 4),
@@ -1165,11 +1210,10 @@ pub(crate) fn render(
                     (&b_sel_cdf, 7),
                     (&b_sel_pdf, 8),
                     (&b_meshl, 9),
-                    (&b_mesh_cdf, 10),
+                    (&b_mesh_alias, 10),
                     (&b_t2m, 11),
                     (&b_env, 12),
-                    (&b_marg, 13),
-                    (&b_cond, 14),
+                    (&b_env_alias, 13),
                     (&g.tab, 15),
                     (&g.sobol, 16),
                     (&g.ftab, 17),
@@ -1332,12 +1376,11 @@ pub(crate) struct GpuAnimSession {
     b_sel_cdf: Buffer,
     b_sel_pdf: Buffer,
     b_meshl: Buffer,
-    b_mesh_cdf: Buffer,
+    b_mesh_alias: Buffer,
     b_t2m: Buffer,
     b_p2t: Buffer,
     b_env: Buffer,
-    b_marg: Buffer,
-    b_cond: Buffer,
+    b_env_alias: Buffer,
     /// Maps each scene triangle index `ti` -> `(accel_slot 0|1, local_prim_idx_in_vbuf)`.
     tri_to_slot: Vec<(u8, u32)>,
     /// Index of opaque (0) and transparent (1) entries in `accels`/`vbufs`, or `None` if absent.
@@ -1383,26 +1426,25 @@ impl GpuAnimSession {
             .map(|m| MeshL {
                 tri: m.tri,
                 area: m.area,
-                _pad: [0; 2],
+                pm: m.pm,
+                _pad1: 0,
                 le: v4(m.le, 0.0),
             })
             .collect();
         let env = &ctx.env;
         let env_px: Vec<[f32; 4]> = env.pixels.iter().map(|p| v4(*p, 0.0)).collect();
         let b_env = buf_with(dev, &env_px).ok_or("buffer")?;
-        let b_marg = buf_with(dev, &env.marginal_cdf).ok_or("buffer")?;
-        let b_cond = buf_with(dev, &env.conditional_cdf).ok_or("buffer")?;
+        let b_env_alias = buf_with(dev, &env.alias).ok_or("buffer")?;
 
         let tri_g: Vec<TriG> = tris
             .iter()
             .map(|t| TriG {
-                n0: v4(t.n0, 0.0),
-                n1: v4(t.n1, 0.0),
-                n2: v4(t.n2, 0.0),
                 gn: v4(t.geo_n, 0.0),
+                n0: h4(t.n0),
+                n1: h4(t.n1),
+                n2: h4(t.n2),
                 mat: t.mat_idx,
                 obj: t.obj_idx,
-                _pad: [0; 2],
             })
             .collect();
         let tri_v: Vec<TriV> = tris
@@ -1499,12 +1541,11 @@ impl GpuAnimSession {
             b_sel_cdf: buf_with(dev, &ls.sel_cdf).ok_or("buffer")?,
             b_sel_pdf: buf_with(dev, &ls.sel_pdf).ok_or("buffer")?,
             b_meshl: buf_with(dev, &meshl).ok_or("buffer")?,
-            b_mesh_cdf: buf_with(dev, &ls.mesh_cdf).ok_or("buffer")?,
+            b_mesh_alias: buf_with(dev, &ls.mesh_alias).ok_or("buffer")?,
             b_t2m: buf_with(dev, &ls.tri_to_mesh).ok_or("buffer")?,
             b_p2t: buf_with(dev, &prim_to_tri).ok_or("buffer")?,
             b_env,
-            b_marg,
-            b_cond,
+            b_env_alias,
             tri_to_slot,
             group_slot,
             has_transparent: !ids[1].is_empty(),
@@ -1548,13 +1589,12 @@ impl GpuAnimSession {
                 for ti in r.clone() {
                     let t = &tris[ti];
                     *tri_g_ptr.add(ti) = TriG {
-                        n0: v4(t.n0, 0.0),
-                        n1: v4(t.n1, 0.0),
-                        n2: v4(t.n2, 0.0),
                         gn: v4(t.geo_n, 0.0),
+                        n0: h4(t.n0),
+                        n1: h4(t.n1),
+                        n2: h4(t.n2),
                         mat: t.mat_idx,
                         obj: t.obj_idx,
-                        _pad: [0; 2],
                     };
                     *tri_v_ptr.add(ti) = TriV {
                         v0: v4(t.v0, 0.0),
@@ -1855,7 +1895,7 @@ impl GpuAnimSession {
                     enc.setComputePipelineState(&wfs.shade);
                     unsafe {
                         enc.setBytes_length_atIndex(params_ptr, params_len, 0);
-                        let bufs: [(&Buffer, usize); 24] = [
+                        let bufs: [(&Buffer, usize); 23] = [
                             (&self.b_tris, 1),
                             (&self.b_triv, 2),
                             (&self.b_mats, 3),
@@ -1864,11 +1904,10 @@ impl GpuAnimSession {
                             (&self.b_sel_cdf, 6),
                             (&self.b_sel_pdf, 7),
                             (&self.b_meshl, 8),
-                            (&self.b_mesh_cdf, 9),
+                            (&self.b_mesh_alias, 9),
                             (&self.b_t2m, 10),
                             (&self.b_env, 11),
-                            (&self.b_marg, 12),
-                            (&self.b_cond, 13),
+                            (&self.b_env_alias, 12),
                             (&g.tab, 14),
                             (&g.sobol, 15),
                             (&wf.rays, 16),
@@ -1962,7 +2001,7 @@ impl GpuAnimSession {
                     std::mem::size_of::<Params>(),
                     1,
                 );
-                let bufs: [(&Buffer, usize); 20] = [
+                let bufs: [(&Buffer, usize); 19] = [
                     (&self.b_tris, 2),
                     (&self.b_triv, 3),
                     (&self.b_mats, 4),
@@ -1971,11 +2010,10 @@ impl GpuAnimSession {
                     (&self.b_sel_cdf, 7),
                     (&self.b_sel_pdf, 8),
                     (&self.b_meshl, 9),
-                    (&self.b_mesh_cdf, 10),
+                    (&self.b_mesh_alias, 10),
                     (&self.b_t2m, 11),
                     (&self.b_env, 12),
-                    (&self.b_marg, 13),
-                    (&self.b_cond, 14),
+                    (&self.b_env_alias, 13),
                     (&g.tab, 15),
                     (&g.sobol, 16),
                     (&g.ftab, 17),
