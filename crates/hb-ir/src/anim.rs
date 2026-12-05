@@ -1,4 +1,4 @@
-use crate::math::{Aabb, Mat4};
+use crate::math::{Aabb, Mat4, Quat};
 use crate::scene::Transform;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -50,6 +50,10 @@ pub enum Easing {
     Bounce,
     Step,
     Bezier { x1: f64, y1: f64, x2: f64, y2: f64 },
+    /// C1 Catmull-Rom cubic Hermite spline across neighboring keyframes.
+    CatmullRom,
+    /// Shortest-arc quaternion SLERP for Euler-degree rotation tracks.
+    Slerp,
 }
 
 impl Default for Easing {
@@ -69,6 +73,8 @@ impl Easing {
             "spring" => Self::Spring { stiffness: 12.0, damping: 0.7 },
             "bounce" => Self::Bounce,
             "step" | "constant" => Self::Step,
+            "catmull_rom" | "spline" | "hermite" => Self::CatmullRom,
+            "slerp" | "quat" => Self::Slerp,
             _ => Self::CubicInOut,
         }
     }
@@ -136,8 +142,19 @@ impl Easing {
                 let inv = 1.0 - u;
                 3.0 * inv * inv * u * y1 + 3.0 * inv * u * u * y2 + u * u * u
             }
+            Self::CatmullRom | Self::Slerp => t,
         }
     }
+}
+
+/// Out-of-range keyframe extrapolation behavior.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Extrapolation {
+    #[default]
+    Clamp,
+    Cycle,
+    PingPong,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -179,32 +196,152 @@ pub struct AnimTrack {
 
 impl AnimTrack {
     pub fn sample(&self, frame: f64) -> Option<[f64; 3]> {
+        self.sample_extrapolated(frame, Extrapolation::Clamp)
+    }
+
+    pub fn sample_extrapolated(&self, frame: f64, extrap: Extrapolation) -> Option<[f64; 3]> {
         if self.keyframes.is_empty() {
             return None;
         }
-        if frame <= self.keyframes[0].frame {
+        let n = self.keyframes.len();
+        if n == 1 {
             return Some(self.keyframes[0].value);
         }
-        let last = self.keyframes.last().unwrap();
-        if frame >= last.frame {
-            return Some(last.value);
+        let f_start = self.keyframes[0].frame;
+        let f_end = self.keyframes[n - 1].frame;
+        let f = match extrap {
+            Extrapolation::Clamp => frame,
+            Extrapolation::Cycle => {
+                let dur = (f_end - f_start).max(1e-9);
+                f_start + (frame - f_start).rem_euclid(dur)
+            }
+            Extrapolation::PingPong => {
+                let dur = (f_end - f_start).max(1e-9);
+                let period = 2.0 * dur;
+                let m = (frame - f_start).rem_euclid(period);
+                if m <= dur { f_start + m } else { f_end - (m - dur) }
+            }
+        };
+        if f <= f_start {
+            return Some(self.keyframes[0].value);
         }
-        for w in self.keyframes.windows(2) {
-            let k0 = &w[0];
-            let k1 = &w[1];
-            if frame >= k0.frame && frame <= k1.frame {
-                let span = (k1.frame - k0.frame).max(1e-9);
-                let raw_t = (frame - k0.frame) / span;
+        if f >= f_end {
+            return Some(self.keyframes[n - 1].value);
+        }
+        // Binary search for segment [i, i+1] containing `f`
+        let idx = self.keyframes.partition_point(|k| k.frame <= f);
+        let i = idx.saturating_sub(1).min(n - 2);
+        let k0 = &self.keyframes[i];
+        let k1 = &self.keyframes[i + 1];
+        let span = (k1.frame - k0.frame).max(1e-9);
+        let raw_t = ((f - k0.frame) / span).clamp(0.0, 1.0);
+
+        match k0.easing {
+            Easing::CatmullRom => {
+                let km1 = if i > 0 { &self.keyframes[i - 1] } else { k0 };
+                let kp2 = if i + 2 < n { &self.keyframes[i + 2] } else { k1 };
+                let t = raw_t;
+                let t2 = t * t;
+                let t3 = t2 * t;
+                let h00 = 2.0 * t3 - 3.0 * t2 + 1.0;
+                let h10 = t3 - 2.0 * t2 + t;
+                let h01 = -2.0 * t3 + 3.0 * t2;
+                let h11 = t3 - t2;
+                let dt0 = (k1.frame - km1.frame).max(1e-9);
+                let dt1 = (kp2.frame - k0.frame).max(1e-9);
+                let mut out = [0.0; 3];
+                for c in 0..3 {
+                    let m0 = if i > 0 {
+                        (k1.value[c] - km1.value[c]) * (span / dt0)
+                    } else {
+                        k1.value[c] - k0.value[c]
+                    };
+                    let m1 = if i + 2 < n {
+                        (kp2.value[c] - k0.value[c]) * (span / dt1)
+                    } else {
+                        k1.value[c] - k0.value[c]
+                    };
+                    out[c] = h00 * k0.value[c] + h10 * m0 + h01 * k1.value[c] + h11 * m1;
+                }
+                Some(out)
+            }
+            Easing::Slerp => {
+                let q0 = Quat::from_euler_xyz_deg(k0.value);
+                let q1 = Quat::from_euler_xyz_deg(k1.value);
+                Some(q0.slerp(q1, raw_t).to_euler_xyz_deg())
+            }
+            _ => {
                 let t = k0.easing.eval(raw_t);
-                return Some([
+                Some([
                     k0.value[0] + (k1.value[0] - k0.value[0]) * t,
                     k0.value[1] + (k1.value[1] - k0.value[1]) * t,
                     k0.value[2] + (k1.value[2] - k0.value[2]) * t,
-                ]);
+                ])
             }
         }
-        Some(last.value)
     }
+}
+
+fn default_aim_axis() -> [f64; 3] {
+    [0.0, 1.0, 0.0]
+}
+fn default_up_axis() -> [f64; 3] {
+    [0.0, 0.0, 1.0]
+}
+fn default_one() -> f64 {
+    1.0
+}
+
+/// Object and rig animation constraints evaluated each frame after kinematics.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum Constraint {
+    /// Orient an object so its local `aim_axis` points toward another object's world origin.
+    LookAt {
+        object_id: String,
+        target_id: String,
+        #[serde(default = "default_aim_axis")]
+        aim_axis: [f64; 3],
+        #[serde(default = "default_up_axis")]
+        up_axis: [f64; 3],
+        #[serde(default = "default_one")]
+        influence: f64,
+    },
+    /// Copy world translation from `target_id` with an optional world offset.
+    CopyLocation {
+        object_id: String,
+        target_id: String,
+        #[serde(default)]
+        offset: [f64; 3],
+        #[serde(default = "default_one")]
+        influence: f64,
+    },
+    /// Copy world rotation from `target_id` (SLERP weighted by `influence`).
+    CopyRotation {
+        object_id: String,
+        target_id: String,
+        #[serde(default = "default_one")]
+        influence: f64,
+    },
+    /// Clamp an object's world translation to `[min, max]`.
+    LimitLocation {
+        object_id: String,
+        min: [f64; 3],
+        max: [f64; 3],
+    },
+    /// Clamp a rig bone's local Euler rotation (degrees) to `[min_deg, max_deg]`.
+    BoneLimitRotation {
+        rig_id: String,
+        bone: String,
+        min_deg: [f64; 3],
+        max_deg: [f64; 3],
+    },
+    /// Explicit world-space pole target controlling the bend plane of an IK chain.
+    IkPoleTarget {
+        rig_id: String,
+        tip_bone: String,
+        pole: [f64; 3],
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

@@ -1,4 +1,4 @@
-use crate::anim::{AnimTrack, Rig, Timeline};
+use crate::anim::{AnimTrack, Constraint, Rig, Timeline};
 use crate::math::{Mat4, Quat, Vec3};
 use crate::mesh::TriMesh;
 use serde::{Deserialize, Serialize};
@@ -469,6 +469,8 @@ pub struct Scene {
     pub timeline: Timeline,
     pub rigs: BTreeMap<String, Rig>,
     pub animations: Vec<AnimTrack>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub constraints: Vec<Constraint>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub external_blends: Vec<String>,
 }

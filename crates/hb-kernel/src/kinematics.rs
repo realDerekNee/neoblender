@@ -1,5 +1,5 @@
 use hb_ir::{
-    Aabb, AnimChannel, EvaluatedFrame, Mat4, Quat, Rig, Scene, TriMesh, Vec3,
+    Aabb, AnimChannel, Constraint, EvaluatedFrame, Mat4, Quat, Rig, Scene, TriMesh, Vec3,
 };
 use std::collections::{BTreeMap, HashMap};
 
@@ -59,10 +59,23 @@ pub fn evaluate_frame(scene: &Scene, frame: f64) -> EvaluatedFrame {
         }
     }
 
-    // 2. Evaluate all Rigs (FK + Analytical 2-Bone / FABRIK Multi-Bone IK)
+    // 2. Evaluate all Rigs (FK + Analytical 2-Bone / FABRIK Multi-Bone IK + bone limits + pole targets)
+    let mut bone_limits: HashMap<(String, String), ([f64; 3], [f64; 3])> = HashMap::new();
+    let mut ik_poles: HashMap<(String, String), [f64; 3]> = HashMap::new();
+    for c in &scene.constraints {
+        match c {
+            Constraint::BoneLimitRotation { rig_id, bone, min_deg, max_deg } => {
+                bone_limits.insert((rig_id.clone(), bone.clone()), (*min_deg, *max_deg));
+            }
+            Constraint::IkPoleTarget { rig_id, tip_bone, pole } => {
+                ik_poles.insert((rig_id.clone(), tip_bone.clone()), *pole);
+            }
+            _ => {}
+        }
+    }
     let mut bone_world: BTreeMap<(String, String), (Mat4, [f64; 3], [f64; 3])> = BTreeMap::new();
     for (rig_id, rig) in &scene.rigs {
-        let solved = solve_rig(rig, &bone_rot_overrides, &ik_targets);
+        let solved = solve_rig(rig, &bone_rot_overrides, &ik_targets, &bone_limits, &ik_poles);
         for (bname, data) in solved {
             bone_world.insert((rig_id.clone(), bname), data);
         }
@@ -74,6 +87,9 @@ pub fn evaluate_frame(scene: &Scene, frame: f64) -> EvaluatedFrame {
     for id in &obj_ids {
         resolve_object_world(id, scene, &trs_override, &bone_world, &mut object_world, 0);
     }
+
+    // 3b. Evaluate object constraints (LookAt, CopyLocation, CopyRotation, LimitLocation) in declaration order
+    apply_object_constraints(&scene.constraints, &mut object_world);
 
     // 4. Compute per-object world AABBs and global scene AABB
     let mut object_aabb = BTreeMap::new();
@@ -193,12 +209,85 @@ fn resolve_object_world(
     world
 }
 
+/// Apply object-level animation constraints (`LookAt`, `CopyLocation`, `CopyRotation`, `LimitLocation`).
+fn apply_object_constraints(constraints: &[Constraint], object_world: &mut BTreeMap<String, Mat4>) {
+    for c in constraints {
+        match c {
+            Constraint::LookAt { object_id, target_id, aim_axis, up_axis, influence } => {
+                let (Some(&om), Some(&tm)) = (object_world.get(object_id), object_world.get(target_id)) else {
+                    continue;
+                };
+                let (pos, cur_rot, scale) = om.decompose_trs();
+                let target_pos = Vec3::new(tm.cols[3][0], tm.cols[3][1], tm.cols[3][2]);
+                let to_target = target_pos - pos;
+                if to_target.length_sq() < 1e-12 {
+                    continue;
+                }
+                let fwd = to_target.normalized();
+                let mut up = Vec3::from_array(*up_axis).normalized();
+                if up.length_sq() < 0.5 || fwd.dot(up).abs() > 0.999 {
+                    up = if fwd.z.abs() < 0.9 { Vec3::Z } else { Vec3::Y };
+                }
+                // Build a right-handed frame aligning local `aim_axis` -> `fwd` and `up_axis` -> `up`.
+                let local_aim = Vec3::from_array(*aim_axis).normalized();
+                let base_q = Quat::from_to(local_aim, fwd);
+                // Twist around `fwd` to align rotated `up_axis` with desired world `up`
+                let local_up_world = base_q.rotate_vec3(up);
+                let proj_cur = local_up_world - fwd * local_up_world.dot(fwd);
+                let proj_des = up - fwd * up.dot(fwd);
+                let target_rot = if proj_cur.length_sq() > 1e-10 && proj_des.length_sq() > 1e-10 {
+                    let twist = Quat::from_to(proj_cur.normalized(), proj_des.normalized());
+                    twist.mul(base_q).normalized()
+                } else {
+                    base_q
+                };
+                let w = influence.clamp(0.0, 1.0);
+                let final_rot = cur_rot.slerp(target_rot, w);
+                object_world.insert(object_id.clone(), Mat4::from_trs(pos, final_rot, scale));
+            }
+            Constraint::CopyLocation { object_id, target_id, offset, influence } => {
+                let (Some(&om), Some(&tm)) = (object_world.get(object_id), object_world.get(target_id)) else {
+                    continue;
+                };
+                let (pos, rot, scale) = om.decompose_trs();
+                let tpos = Vec3::new(tm.cols[3][0], tm.cols[3][1], tm.cols[3][2]) + Vec3::from_array(*offset);
+                let w = influence.clamp(0.0, 1.0);
+                let final_pos = pos * (1.0 - w) + tpos * w;
+                object_world.insert(object_id.clone(), Mat4::from_trs(final_pos, rot, scale));
+            }
+            Constraint::CopyRotation { object_id, target_id, influence } => {
+                let (Some(&om), Some(&tm)) = (object_world.get(object_id), object_world.get(target_id)) else {
+                    continue;
+                };
+                let (pos, rot, scale) = om.decompose_trs();
+                let (_, trot, _) = tm.decompose_trs();
+                let w = influence.clamp(0.0, 1.0);
+                let final_rot = rot.slerp(trot, w);
+                object_world.insert(object_id.clone(), Mat4::from_trs(pos, final_rot, scale));
+            }
+            Constraint::LimitLocation { object_id, min, max } => {
+                let Some(&om) = object_world.get(object_id) else {
+                    continue;
+                };
+                let mut m = om;
+                m.cols[3][0] = m.cols[3][0].clamp(min[0], max[0]);
+                m.cols[3][1] = m.cols[3][1].clamp(min[1], max[1]);
+                m.cols[3][2] = m.cols[3][2].clamp(min[2], max[2]);
+                object_world.insert(object_id.clone(), m);
+            }
+            Constraint::BoneLimitRotation { .. } | Constraint::IkPoleTarget { .. } => {}
+        }
+    }
+}
+
 /// Solve Forward Kinematics + Analytical 2-Bone / FABRIK Multi-Bone Inverse Kinematics for a Rig.
 /// Returns map of `bone_name -> (world_delta_matrix, posed_head_world, posed_tail_world)`.
 fn solve_rig(
     rig: &Rig,
     bone_rots: &HashMap<(String, String), [f64; 3]>,
     ik_targets: &BTreeMap<(String, String), ([f64; 3], u32)>,
+    bone_limits: &HashMap<(String, String), ([f64; 3], [f64; 3])>,
+    ik_poles: &HashMap<(String, String), [f64; 3]>,
 ) -> BTreeMap<String, (Mat4, [f64; 3], [f64; 3])> {
     let rig_mat = rig.origin.to_mat4();
     let n = rig.bones.len();
@@ -226,10 +315,16 @@ fn solve_rig(
     let mut posed_rot = vec![Quat::IDENTITY; n];
 
     for (i, b) in rig.bones.iter().enumerate() {
-        let local_rot = bone_rots
+        let mut deg = bone_rots
             .get(&(rig.id.clone(), b.name.clone()))
-            .map(|&deg| Quat::from_euler_xyz_deg(deg))
-            .unwrap_or(Quat::IDENTITY);
+            .copied()
+            .unwrap_or([0.0; 3]);
+        if let Some(&(lo, hi)) = bone_limits.get(&(rig.id.clone(), b.name.clone())) {
+            deg[0] = deg[0].clamp(lo[0], hi[0]);
+            deg[1] = deg[1].clamp(lo[1], hi[1]);
+            deg[2] = deg[2].clamp(lo[2], hi[2]);
+        }
+        let local_rot = Quat::from_euler_xyz_deg(deg);
 
         if let Some(pname) = &b.parent {
             if let Some(&pi) = name_to_idx.get(pname.as_str()) {
@@ -293,14 +388,28 @@ fn solve_rig(
                 joints[k + 1] = joints[k] + dir * lengths[k];
             }
         } else {
-            // Nudge middle joint slightly along pole direction if collinear so FABRIK bends cleanly
+            // Bias intermediate joints toward the explicit pole target (if provided) or a clean bend plane
             if m >= 2 {
-                let d0 = (joints[m] - joints[0]).normalized();
-                let mid_offset = (joints[1] - joints[0]).cross(d0).length();
-                if mid_offset < 1e-4 {
-                    let pole = if d0.y.abs() < 0.9 { Vec3::new(0.0, -1.0, 0.3).normalized() } else { Vec3::X };
-                    let bend = (pole - d0 * pole.dot(d0)).normalized();
-                    joints[1] += bend * (lengths[0] * 0.1);
+                let d0 = (target - joints[0]).normalized();
+                if let Some(&pole_arr) = ik_poles.get(&(rig.id.clone(), tip_name.clone())) {
+                    let pole_vec = Vec3::from_array(pole_arr) - joints[0];
+                    let bend = pole_vec - d0 * pole_vec.dot(d0);
+                    if bend.length_sq() > 1e-8 {
+                        let bend_dir = bend.normalized();
+                        for k in 1..m {
+                            let proj = joints[k] - joints[0];
+                            let along = proj.dot(d0);
+                            let perp_len = (proj - d0 * along).length().max(lengths[k - 1] * 0.15);
+                            joints[k] = joints[0] + d0 * along + bend_dir * perp_len;
+                        }
+                    }
+                } else {
+                    let mid_offset = (joints[1] - joints[0]).cross(d0).length();
+                    if mid_offset < 1e-4 {
+                        let pole = if d0.y.abs() < 0.9 { Vec3::new(0.0, -1.0, 0.3).normalized() } else { Vec3::X };
+                        let bend = (pole - d0 * pole.dot(d0)).normalized();
+                        joints[1] += bend * (lengths[0] * 0.1);
+                    }
                 }
             }
 

@@ -1180,8 +1180,55 @@ impl SceneSession {
                     }
                     None => existing.map(|c| *c).unwrap_or(0),
                 };
+                if let Some(pole_val) = a.kw.get("pole") {
+                    let pole = pole_val.as_vec3("ik.pole")?;
+                    self.scene.constraints.push(hb_ir::Constraint::IkPoleTarget {
+                        rig_id: rig_id.clone(),
+                        tip_bone: tip_bone.clone(),
+                        pole,
+                    });
+                }
                 self.extend_timeline(f1 as u32);
                 self.push_track(&rig_id, AnimChannel::IkTarget { tip_bone, chain }, f0, from, f1, to, ease);
+                Ok(Value::Unit)
+            }
+            "look_at" | "track_to" => {
+                let object_id = a.str_or(0, "object", "")?;
+                let target_id = a.str_or(1, "target", "")?;
+                let aim_axis = a.kw.get("aim").map(|v| v.as_vec3("aim")).transpose()?.unwrap_or([0.0, 1.0, 0.0]);
+                let up_axis = a.kw.get("up").map(|v| v.as_vec3("up")).transpose()?.unwrap_or([0.0, 0.0, 1.0]);
+                let influence = a.f64_or(99, "influence", 1.0)?;
+                self.scene.constraints.push(hb_ir::Constraint::LookAt { object_id, target_id, aim_axis, up_axis, influence });
+                Ok(Value::Unit)
+            }
+            "copy_loc" => {
+                let object_id = a.str_or(0, "object", "")?;
+                let target_id = a.str_or(1, "target", "")?;
+                let offset = a.kw.get("offset").map(|v| v.as_vec3("offset")).transpose()?.unwrap_or([0.0; 3]);
+                let influence = a.f64_or(99, "influence", 1.0)?;
+                self.scene.constraints.push(hb_ir::Constraint::CopyLocation { object_id, target_id, offset, influence });
+                Ok(Value::Unit)
+            }
+            "copy_rot" => {
+                let object_id = a.str_or(0, "object", "")?;
+                let target_id = a.str_or(1, "target", "")?;
+                let influence = a.f64_or(99, "influence", 1.0)?;
+                self.scene.constraints.push(hb_ir::Constraint::CopyRotation { object_id, target_id, influence });
+                Ok(Value::Unit)
+            }
+            "limit_loc" => {
+                let object_id = a.str_or(0, "object", "")?;
+                let min = a.kw.get("min").ok_or("limit_loc requires min=(x,y,z)")?.as_vec3("min")?;
+                let max = a.kw.get("max").ok_or("limit_loc requires max=(x,y,z)")?.as_vec3("max")?;
+                self.scene.constraints.push(hb_ir::Constraint::LimitLocation { object_id, min, max });
+                Ok(Value::Unit)
+            }
+            "bone_limit" => {
+                let rig_id = a.str_or(0, "rig", "")?;
+                let bone = a.str_or(1, "bone", "")?;
+                let min_deg = a.kw.get("min").ok_or("bone_limit requires min=(rx,ry,rz)")?.as_vec3("min")?;
+                let max_deg = a.kw.get("max").ok_or("bone_limit requires max=(rx,ry,rz)")?.as_vec3("max")?;
+                self.scene.constraints.push(hb_ir::Constraint::BoneLimitRotation { rig_id, bone, min_deg, max_deg });
                 Ok(Value::Unit)
             }
 
@@ -1212,6 +1259,7 @@ impl SceneSession {
                     "sphere", "torus", "capsule", "plane", "extrude", "revolve", "tube", "loft", "load",
                     "inst", "light_sun", "light_area", "light_point", "light_spot", "cam", "anim",
                     "turntable", "orbit_cam", "dolly_cam", "follow_path", "oscillate", "pose", "ik",
+                    "look_at", "track_to", "copy_loc", "copy_rot", "limit_loc", "bone_limit",
                     "parent", "hide", "delete",
                 ];
                 Err(unknown_with_hint("function", unknown, KNOWN))

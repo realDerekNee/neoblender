@@ -297,6 +297,26 @@ impl Quat {
         .normalized()
     }
 
+    pub fn from_basis(x: Vec3, y: Vec3, z: Vec3) -> Self {
+        let m00 = x.x; let m01 = y.x; let m02 = z.x;
+        let m10 = x.y; let m11 = y.y; let m12 = z.y;
+        let m20 = x.z; let m21 = y.z; let m22 = z.z;
+        let tr = m00 + m11 + m22;
+        if tr > 0.0 {
+            let s = (tr + 1.0).sqrt() * 2.0;
+            Self { w: 0.25 * s, x: (m21 - m12) / s, y: (m02 - m20) / s, z: (m10 - m01) / s }.normalized()
+        } else if m00 > m11 && m00 > m22 {
+            let s = (1.0 + m00 - m11 - m22).sqrt() * 2.0;
+            Self { w: (m21 - m12) / s, x: 0.25 * s, y: (m01 + m10) / s, z: (m02 + m20) / s }.normalized()
+        } else if m11 > m22 {
+            let s = (1.0 + m11 - m00 - m22).sqrt() * 2.0;
+            Self { w: (m02 - m20) / s, x: (m01 + m10) / s, y: 0.25 * s, z: (m12 + m21) / s }.normalized()
+        } else {
+            let s = (1.0 + m22 - m00 - m11).sqrt() * 2.0;
+            Self { w: (m10 - m01) / s, x: (m02 + m20) / s, y: (m12 + m21) / s, z: 0.25 * s }.normalized()
+        }
+    }
+
     pub fn to_mat4(self) -> Mat4 {
         let q = self.normalized();
         let (x, y, z, w) = (q.x, q.y, q.z, q.w);
@@ -378,6 +398,26 @@ impl Mat4 {
 
     pub fn from_trs(t: Vec3, r: Quat, s: Vec3) -> Self {
         Self::from_translation(t).mul(&r.to_mat4()).mul(&Self::from_scale(s))
+    }
+
+    /// Decompose a rigid+uniform/non-uniform-scale transform matrix into `(translation, rotation, scale)`.
+    pub fn decompose_trs(&self) -> (Vec3, Quat, Vec3) {
+        let t = Vec3::new(self.cols[3][0], self.cols[3][1], self.cols[3][2]);
+        let c0 = Vec3::new(self.cols[0][0], self.cols[0][1], self.cols[0][2]);
+        let c1 = Vec3::new(self.cols[1][0], self.cols[1][1], self.cols[1][2]);
+        let c2 = Vec3::new(self.cols[2][0], self.cols[2][1], self.cols[2][2]);
+        let sx = c0.length();
+        let sy = c1.length();
+        let mut sz = c2.length();
+        let bx = if sx > 1e-12 { c0 / sx } else { Vec3::X };
+        let by = if sy > 1e-12 { c1 / sy } else { Vec3::Y };
+        let mut bz = if sz > 1e-12 { c2 / sz } else { Vec3::Z };
+        if bx.cross(by).dot(bz) < 0.0 {
+            sz = -sz;
+            bz = -bz;
+        }
+        let q = Quat::from_basis(bx, by, bz);
+        (t, q, Vec3::new(sx, sy, sz))
     }
 
     pub fn mul(&self, rhs: &Self) -> Self {

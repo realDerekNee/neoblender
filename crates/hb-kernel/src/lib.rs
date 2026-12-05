@@ -306,4 +306,122 @@ mod tests {
         let err = (Vec3::from_array(tail) - Vec3::new(1.0, 0.5, 1.0)).length();
         assert!(err < 1e-3, "IK tip error too large: {}", err);
     }
+
+    #[test]
+    fn spline_slerp_extrapolation_and_constraints() {
+        // Catmull-Rom passes smoothly through control keys without kinks
+        let spline = AnimTrack {
+            target_id: "p".into(),
+            channel: AnimChannel::Translation,
+            keyframes: vec![
+                Keyframe { frame: 0.0, value: [0.0, 0.0, 0.0], easing: Easing::CatmullRom },
+                Keyframe { frame: 10.0, value: [1.0, 1.0, 0.0], easing: Easing::CatmullRom },
+                Keyframe { frame: 20.0, value: [2.0, 0.0, 0.0], easing: Easing::CatmullRom },
+            ],
+        };
+        let mid = spline.sample(10.0).unwrap();
+        assert!((mid[0] - 1.0).abs() < 1e-9 && (mid[1] - 1.0).abs() < 1e-9);
+        let q1 = spline.sample(5.0).unwrap();
+        assert!(q1[1] > 0.5 && q1[1] < 1.0, "expected smooth arch, got {:?}", q1);
+        // Cycle & PingPong extrapolation
+        let cyc = spline.sample_extrapolated(30.0, Extrapolation::Cycle).unwrap();
+        assert!((cyc[0] - 1.0).abs() < 1e-6);
+        let pp = spline.sample_extrapolated(30.0, Extrapolation::PingPong).unwrap();
+        assert!((pp[0] - 1.0).abs() < 1e-6 && (pp[1] - 1.0).abs() < 1e-6);
+
+        // SLERP shortest arc from 350 deg to 10 deg passes through 0 deg, not 180 deg
+        let rot_track = AnimTrack {
+            target_id: "r".into(),
+            channel: AnimChannel::RotationDeg,
+            keyframes: vec![
+                Keyframe { frame: 0.0, value: [0.0, 0.0, 350.0], easing: Easing::Slerp },
+                Keyframe { frame: 10.0, value: [0.0, 0.0, 10.0], easing: Easing::Slerp },
+            ],
+        };
+        let rmid = rot_track.sample(5.0).unwrap();
+        assert!(rmid[2].abs() < 1e-6, "SLERP midpoint should be ~0 deg, got {:?}", rmid);
+
+        // Object constraints + IK pole + bone rotation limit
+        let mut scene = Scene::new();
+        scene.meshes.insert("m".into(), make_box(0.2, 0.2, 0.2));
+        scene.objects.insert("target".into(), SceneObject {
+            id: "target".into(),
+            mesh_id: "m".into(),
+            material_id: "studio_clay".into(),
+            transform: Transform { translation: [3.0, 4.0, 0.0], ..Transform::IDENTITY },
+            parent: None,
+            rig_attach: None,
+            visible: true,
+            tags: vec![],
+            collection: "Scene".into(),
+        });
+        scene.objects.insert("tracker".into(), SceneObject {
+            id: "tracker".into(),
+            mesh_id: "m".into(),
+            material_id: "studio_clay".into(),
+            transform: Transform::IDENTITY,
+            parent: None,
+            rig_attach: None,
+            visible: true,
+            tags: vec![],
+            collection: "Scene".into(),
+        });
+        scene.objects.insert("clamped".into(), SceneObject {
+            id: "clamped".into(),
+            mesh_id: "m".into(),
+            material_id: "studio_clay".into(),
+            transform: Transform::IDENTITY,
+            parent: None,
+            rig_attach: None,
+            visible: true,
+            tags: vec![],
+            collection: "Scene".into(),
+        });
+        scene.constraints.push(Constraint::LookAt {
+            object_id: "tracker".into(),
+            target_id: "target".into(),
+            aim_axis: [0.0, 1.0, 0.0],
+            up_axis: [0.0, 0.0, 1.0],
+            influence: 1.0,
+        });
+        scene.constraints.push(Constraint::CopyLocation {
+            object_id: "clamped".into(),
+            target_id: "target".into(),
+            offset: [0.0, 0.0, 1.0],
+            influence: 1.0,
+        });
+        scene.constraints.push(Constraint::LimitLocation {
+            object_id: "clamped".into(),
+            min: [-1.0, -1.0, 0.0],
+            max: [2.0, 2.0, 0.5],
+        });
+        scene.rigs.insert("arm".into(), Rig {
+            id: "arm".into(),
+            origin: Transform::IDENTITY,
+            bones: vec![
+                Bone { name: "upper".into(), parent: None, head: [0.0, 0.0, 0.0], tail: [0.0, 0.0, 1.0], roll_deg: 0.0 },
+                Bone { name: "forearm".into(), parent: Some("upper".into()), head: [0.0, 0.0, 1.0], tail: [0.0, 0.0, 2.0], roll_deg: 0.0 },
+            ],
+        });
+        scene.animations.push(AnimTrack {
+            target_id: "arm".into(),
+            channel: AnimChannel::IkTarget { tip_bone: "forearm".into(), chain: 0 },
+            keyframes: vec![Keyframe { frame: 0.0, value: [0.0, 0.0, 1.2], easing: Easing::Linear }],
+        });
+        scene.constraints.push(Constraint::IkPoleTarget {
+            rig_id: "arm".into(),
+            tip_bone: "forearm".into(),
+            pole: [0.0, 5.0, 0.6],
+        });
+
+        let ev = evaluate_frame(&scene, 0.0);
+        let tm = ev.object_world["tracker"];
+        let aimed = tm.transform_vector(Vec3::Y).normalized();
+        let expected = Vec3::new(3.0, 4.0, 0.0).normalized();
+        assert!(aimed.dot(expected) > 0.9999, "LookAt failed: {:?} vs {:?}", aimed, expected);
+        let cm = ev.object_world["clamped"];
+        assert!((cm.cols[3][0] - 2.0).abs() < 1e-9 && (cm.cols[3][1] - 2.0).abs() < 1e-9 && (cm.cols[3][2] - 0.5).abs() < 1e-9);
+        let (_, _, elbow) = ev.bone_world[&("arm".into(), "upper".into())];
+        assert!(elbow[1] > 0.2, "IK pole target +Y should bend elbow toward +Y, got {:?}", elbow);
+    }
 }
