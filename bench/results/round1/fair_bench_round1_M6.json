@@ -1,0 +1,81 @@
+{
+  "machine": "Apple M6",
+  "reps": 7,
+  "tasks": {
+    "01_precision_flange": {
+      "tokens_o200k": {
+        "hb_file": 506,
+        "hb_no_comments": 480,
+        "bpy": 1088
+      },
+      "hb_eval_glb_ms": 19.09,
+      "bpy_cold_ms": 511.82,
+      "bpy_warm_ms": 129.98,
+      "token_ratio_bpy_over_hb_no_comments": 2.27,
+      "speedup_vs_bpy_cold": 26.8,
+      "speedup_vs_bpy_warm": 6.8
+    },
+    "02_studio_product_turntable": {
+      "tokens_o200k": {
+        "hb_file": 774,
+        "hb_no_comments": 750,
+        "bpy": 1196
+      },
+      "hb_eval_glb_ms": 3.66,
+      "bpy_cold_ms": 409.46,
+      "bpy_warm_ms": 27.68,
+      "token_ratio_bpy_over_hb_no_comments": 1.59,
+      "speedup_vs_bpy_cold": 111.9,
+      "speedup_vs_bpy_warm": 7.6
+    },
+    "03_robot_arm_ik": {
+      "tokens_o200k": {
+        "hb_file": 804,
+        "hb_no_comments": 776,
+        "bpy": 1896
+      },
+      "hb_eval_glb_ms": 3.43,
+      "bpy_cold_ms": 413.56,
+      "bpy_warm_ms": 30.72,
+      "token_ratio_bpy_over_hb_no_comments": 2.44,
+      "speedup_vs_bpy_cold": 120.6,
+      "speedup_vs_bpy_warm": 9.0
+    },
+    "04_architectural_pavilion": {
+      "tokens_o200k": {
+        "hb_file": 575,
+        "hb_no_comments": 557,
+        "bpy": 1182
+      },
+      "hb_eval_glb_ms": 2.74,
+      "bpy_cold_ms": 408.1,
+      "bpy_warm_ms": 25.52,
+      "token_ratio_bpy_over_hb_no_comments": 2.12,
+      "speedup_vs_bpy_cold": 148.9,
+      "speedup_vs_bpy_warm": 9.3
+    }
+  },
+  "bpy_import_ms": 363.66,
+  "hb_spawn_ms": 2.12,
+  "render": {
+    "01_precision_flange": {
+      "hb_pathtrace_24spp_wall_ms": 445.28,
+      "hb_pathtrace_24spp_render_ms": 423.7
+    },
+    "02_studio_product_turntable": {
+      "hb_pathtrace_24spp_wall_ms": 1023.76,
+      "hb_pathtrace_24spp_render_ms": 1023.1,
+      "cycles_32spp_wall_ms_warm_daemon": 1976.52,
+      "cycles_32spp_render_ms": 1939.2,
+      "cycles_device": "METAL:Apple M6 (GPU - 12 cores)"
+    },
+    "03_robot_arm_ik": {
+      "hb_pathtrace_24spp_wall_ms": 463.42,
+      "hb_pathtrace_24spp_render_ms": 458.7
+    },
+    "04_architectural_pavilion": {
+      "hb_pathtrace_24spp_wall_ms": 530.15,
+      "hb_pathtrace_24spp_render_ms": 527.8
+    }
+  }
+}

@@ -1,0 +1,42 @@
+{
+  "01_precision_flange": {
+    "v0.1.0": {
+      "psnr_db": 18.1,
+      "ssim": 0.7963
+    },
+    "第1轮": {
+      "psnr_db": 42.85,
+      "ssim": 0.9908
+    }
+  },
+  "02_studio_product_turntable": {
+    "v0.1.0": {
+      "psnr_db": 18.98,
+      "ssim": 0.7045
+    },
+    "第1轮": {
+      "psnr_db": 37.65,
+      "ssim": 0.9704
+    }
+  },
+  "03_robot_arm_ik": {
+    "v0.1.0": {
+      "psnr_db": 22.23,
+      "ssim": 0.9556
+    },
+    "第1轮": {
+      "psnr_db": 41.72,
+      "ssim": 0.9918
+    }
+  },
+  "04_architectural_pavilion": {
+    "v0.1.0": {
+      "psnr_db": 22.19,
+      "ssim": 0.8928
+    },
+    "第1轮": {
+      "psnr_db": 42.58,
+      "ssim": 0.9877
+    }
+  }
+}

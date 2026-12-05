@@ -24,8 +24,8 @@ AI Agent (Fused 5-Tool MCP / CLI / HTTP API, <1k schema tokens)
 │                temporal animation lint                       │
 │  • hb-render:  (A) 3ms CPU Studio Rasterizer (4-view quad,   │
 │                    3x3 animation filmstrips + motion trails) │
-│                (B) Multi-threaded SAH-BVH Monte Carlo PBR    │
-│                    Path Tracer + A-Trous AOV Denoiser        │
+│                (B) Cycles-matched PBR path tracer (BVH4,     │
+│                    Sobol) + OIDN denoiser (A-Trous fallback) │
 │                (C) Dimensioned SVG blueprints + FFmpeg MP4   │
 │  • hb-export:  Native glTF 2.0 (.glb w/ PBR, instancing,     │
 │                keyframe & skeletal animation), .usda, .obj,  │

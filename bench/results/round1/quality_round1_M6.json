@@ -1,0 +1,117 @@
+{
+  "size": [
+    640,
+    480
+  ],
+  "ref_spp": 1024,
+  "scenes": {
+    "01_precision_flange": {
+      "cycles_ref": {
+        "wall_ms": 5282.9,
+        "render_ms": 5236.0
+      },
+      "cycles_budget": {
+        "spp": 32,
+        "wall_ms": 1669.0,
+        "render_ms": 1624.8,
+        "psnr_db": 50.05,
+        "ssim": 0.9976
+      },
+      "hb": {
+        "spp": 24,
+        "wall_ms": 455.6,
+        "render_ms": 433.4,
+        "psnr_db": 42.85,
+        "ssim": 0.9908
+      },
+      "hb_high": {
+        "spp": 512,
+        "wall_ms": 7038.2,
+        "render_ms": 7018.1,
+        "psnr_db": 41.61,
+        "ssim": 0.9901
+      }
+    },
+    "02_studio_product_turntable": {
+      "cycles_ref": {
+        "wall_ms": 14897.9,
+        "render_ms": 14865.9
+      },
+      "cycles_budget": {
+        "spp": 32,
+        "wall_ms": 2003.2,
+        "render_ms": 1971.2,
+        "psnr_db": 41.59,
+        "ssim": 0.9808
+      },
+      "hb": {
+        "spp": 24,
+        "wall_ms": 1052.4,
+        "render_ms": 1045.5,
+        "psnr_db": 37.65,
+        "ssim": 0.9704
+      },
+      "hb_high": {
+        "spp": 512,
+        "wall_ms": 19150.1,
+        "render_ms": 19145.9,
+        "psnr_db": 37.33,
+        "ssim": 0.9626
+      }
+    },
+    "03_robot_arm_ik": {
+      "cycles_ref": {
+        "wall_ms": 5233.2,
+        "render_ms": 5205.6
+      },
+      "cycles_budget": {
+        "spp": 32,
+        "wall_ms": 1652.1,
+        "render_ms": 1624.7,
+        "psnr_db": 50.88,
+        "ssim": 0.9981
+      },
+      "hb": {
+        "spp": 24,
+        "wall_ms": 471.9,
+        "render_ms": 465.7,
+        "psnr_db": 41.72,
+        "ssim": 0.9918
+      },
+      "hb_high": {
+        "spp": 512,
+        "wall_ms": 7719.0,
+        "render_ms": 7715.0,
+        "psnr_db": 41.74,
+        "ssim": 0.9909
+      }
+    },
+    "04_architectural_pavilion": {
+      "cycles_ref": {
+        "wall_ms": 5989.4,
+        "render_ms": 5956.5
+      },
+      "cycles_budget": {
+        "spp": 32,
+        "wall_ms": 2064.8,
+        "render_ms": 2036.4,
+        "psnr_db": 48.61,
+        "ssim": 0.9956
+      },
+      "hb": {
+        "spp": 24,
+        "wall_ms": 592.2,
+        "render_ms": 585.8,
+        "psnr_db": 42.58,
+        "ssim": 0.9877
+      },
+      "hb_high": {
+        "spp": 512,
+        "wall_ms": 9916.8,
+        "render_ms": 9913.0,
+        "psnr_db": 42.69,
+        "ssim": 0.9871
+      }
+    }
+  }
+}
