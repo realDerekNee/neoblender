@@ -1252,6 +1252,7 @@ mod tests {
             target_id: "robot_arm".into(),
             channel: AnimChannel::IkTarget {
                 tip_bone: "forearm".into(),
+                chain: 2,
             },
             keyframes: vec![
                 Keyframe {

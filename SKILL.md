@@ -54,6 +54,7 @@ rig("arm") {
   bone("forearm", parent="upper", tail=(0,0.7,1.2))
 }
 upper_mesh = capsule(0.08, 0.8) | move(0,0,0.8) | attach("arm.upper") | mat("car_paint")
-ik("arm", tip="forearm", 0..60, from=(0,0.7,1.2), to=(0.5,0.6,0.9), ease="cubic_in_out")
+ik("arm", tip="forearm", 0..60, from=(0,0.7,1.2), to=(0.5,0.6,0.9), ease="cubic_in_out", chain=2)
 ```
+- `ik(..., chain=N)` rotates only the last `N` bones up to `tip` (Blender `chain_count`), so `chain=2` keeps `base` upright; default `0` = whole chain (the base tilts too). Set once per tip. `.blend` gets the same IK chain; `.glb` does not carry IK animation.
 - Existing `.blend` projects: `load_blend("scene.blend")` or call `hb_blend` (`action: "inspect"`) first!
