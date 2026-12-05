@@ -1634,6 +1634,20 @@ pub fn prepare_persistent() {
     crate::oidn::enable_gpu_assist();
 }
 
+/// Denoise linear HDR `color` with OIDN's "fast" RT network running as Metal compute kernels (macOS).
+/// Returns the denoised image and the GPU time of the denoise command buffer in ms.
+pub fn denoise_metal_nn(w: usize, h: usize, color: &[[f32; 3]], albedo: &[[f32; 3]], normal: &[[f32; 3]]) -> Result<(Vec<[f32; 3]>, f64), String> {
+    #[cfg(target_os = "macos")]
+    {
+        crate::metal_nn::denoise(w, h, color, albedo, normal).map(|(v, s)| (v, s.gpu_ms))
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = (w, h, color, albedo, normal);
+        Err("the Metal denoiser needs macOS".into())
+    }
+}
+
 /// Name of the Metal GPU the path tracer would use, if any.
 pub fn gpu_device_name() -> Option<String> {
     #[cfg(target_os = "macos")]
@@ -1659,6 +1673,25 @@ fn finish_render(
     device: &'static str,
 ) -> (ImageBuffer, PathTraceStats) {
     let wu = w as usize;
+    if let Some(p) = std::env::var_os("HB_DUMP_AOV") {
+        // Debug: raw denoiser inputs (u32 w, u32 h, then color, albedo, normal as f32 RGB) for offline
+        // denoiser validation (bench/denoise_quality.py).
+        let mut b: Vec<u8> = Vec::with_capacity(8 + 36 * color.len());
+        b.extend_from_slice(&w.to_le_bytes());
+        b.extend_from_slice(&h.to_le_bytes());
+        for buf in [&color, &albedo, &normal] {
+            for px in buf.iter() {
+                for v in px {
+                    b.extend_from_slice(&v.to_le_bytes());
+                }
+            }
+        }
+        let mut path = std::path::PathBuf::from(p);
+        path.as_mut_os_string().push(".aov");
+        if let Err(e) = std::fs::write(&path, b) {
+            eprintln!("hb: HB_DUMP_AOV: {e}");
+        }
+    }
 
     let t1 = Instant::now();
     let mut denoiser = "none";
