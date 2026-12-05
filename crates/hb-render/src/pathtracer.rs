@@ -112,7 +112,6 @@ const MAX_DIFFUSE: u32 = 4;
 const MAX_GLOSSY: u32 = 4;
 const MAX_TRANSMISSION: u32 = 12;
 const MAX_TRANSPARENT: u32 = 8;
-const MAX_VOLUME: u32 = 0;
 const CLAMP_INDIRECT: f32 = 10.0 * 3.0;
 const FILTER_GLOSSY: f32 = 1.0;
 const COAT_IOR: f32 = 1.5;
@@ -134,6 +133,16 @@ enum Denoiser {
     MetalNn,
     Oidn,
     Atrous,
+}
+
+fn denoise_disabled_by_env() -> bool {
+    matches!(
+        std::env::var("HB_DENOISER")
+            .unwrap_or_default()
+            .to_ascii_lowercase()
+            .as_str(),
+        "none" | "off" | "0"
+    )
 }
 
 fn pick_denoiser(gpu_trace: bool, spp: u32, pixels: usize) -> Denoiser {
@@ -292,26 +301,6 @@ fn hg_phase(cos_theta: f32, g: f32) -> f32 {
     let g2 = g * g;
     let denom = (1.0 + g2 - 2.0 * g * cos_theta).max(1e-6);
     (1.0 - g2) / (4.0 * PI * denom * denom.sqrt())
-}
-
-#[inline]
-fn sample_hg(d: [f32; 3], g: f32, u1: f32, u2: f32) -> ([f32; 3], f32) {
-    let cos_theta = if g.abs() < 1e-3 {
-        1.0 - 2.0 * u1
-    } else {
-        let sq = (1.0 - g * g) / (1.0 - g + 2.0 * g * u1);
-        ((1.0 + g * g - sq * sq) / (2.0 * g)).clamp(-1.0, 1.0)
-    };
-    let sin_theta = (1.0 - cos_theta * cos_theta).max(0.0).sqrt();
-    let phi = TAU * u2;
-    let (t, b) = make_frame(d);
-    let wo = normalize(to_world(
-        [sin_theta * phi.cos(), sin_theta * phi.sin(), cos_theta],
-        t,
-        b,
-        d,
-    ));
-    (wo, hg_phase(cos_theta, g))
 }
 
 /// Cycles `ensure_valid_specular_reflection`: bend the shading normal so both `i` and the mirror
@@ -1509,6 +1498,130 @@ struct PathOut {
     normal: [f32; 3],
 }
 
+/// Evaluate equiangular sampling PDF on `[0, t_geo]` for a light centered at `lp`.
+#[inline]
+fn vol_eq_pdf(o: [f32; 3], d: [f32; 3], t_geo: f32, lp: [f32; 3], t: f32) -> f32 {
+    let to_l = sub(lp, o);
+    let delta = dot(to_l, d);
+    let d_sq = (dot(to_l, to_l) - delta * delta).max(1e-8);
+    let big_d = d_sq.sqrt();
+    let ta = (-delta).atan2(big_d);
+    let tb = if t_geo.is_finite() {
+        (t_geo - delta).atan2(big_d)
+    } else {
+        std::f32::consts::FRAC_PI_2
+    };
+    let dt = tb - ta;
+    if dt <= 1e-6 {
+        return 0.0;
+    }
+    let dist_sq = d_sq + (t - delta) * (t - delta);
+    big_d / (dt * dist_sq)
+}
+
+/// Sample a single-scattering distance along `(o, d)` in `[0, t_geo]` using a 50/50 mixture of
+/// truncated exponential and equiangular sampling toward finite analytic lights.
+/// Cycles `ShaderNodeVolumeScatter` has `sigma_s = sigma_t = fog_color * fog_density` (RGB).
+/// Returns `Some((t, weight_rgb))` where `weight_rgb = sigma_t * exp(-sigma_t * t) / pdf(t)`.
+#[inline]
+fn sample_vol_distance(
+    ctx: &Ctx,
+    o: [f32; 3],
+    d: [f32; 3],
+    t_geo: f32,
+    u0: f32,
+    u1: f32,
+) -> Option<(f32, [f32; 3])> {
+    let sigma_t = scale(ctx.fog_color, ctx.fog_density);
+    let d_guide = avg(sigma_t);
+    if d_guide <= 1e-6 {
+        return None;
+    }
+    let tr_guide = if t_geo.is_finite() {
+        (-d_guide * t_geo).exp()
+    } else {
+        0.0
+    };
+    let c_exp = 1.0 - tr_guide;
+    if c_exp <= 1e-7 {
+        return None;
+    }
+    // Count finite analytic lights (Rect / Point / Spot) for equiangular sampling.
+    let mut n_fin = 0usize;
+    for l in &ctx.lights.analytic {
+        if matches!(l.shape, LightShape::Rect { .. } | LightShape::Point { .. }) {
+            n_fin += 1;
+        }
+    }
+    let t_cap = if t_geo.is_finite() {
+        t_geo * (1.0 - 1e-5)
+    } else {
+        1e9
+    };
+    let t = if n_fin == 0 || u0 < 0.5 {
+        let ts = -((1.0 - u1 * c_exp).max(1e-7).ln()) / d_guide;
+        ts.clamp(1e-6, t_cap)
+    } else {
+        let pick = (((u0 - 0.5) * 2.0) * n_fin as f32).min((n_fin - 1) as f32) as usize;
+        let mut idx = 0usize;
+        let mut lp = [0.0f32; 3];
+        for l in &ctx.lights.analytic {
+            match l.shape {
+                LightShape::Rect { c, .. } => {
+                    if idx == pick {
+                        lp = c;
+                        break;
+                    }
+                    idx += 1;
+                }
+                LightShape::Point { p, .. } => {
+                    if idx == pick {
+                        lp = p;
+                        break;
+                    }
+                    idx += 1;
+                }
+                LightShape::Sun { .. } => {}
+            }
+        }
+        let to_l = sub(lp, o);
+        let delta = dot(to_l, d);
+        let d_sq = (dot(to_l, to_l) - delta * delta).max(1e-8);
+        let big_d = d_sq.sqrt();
+        let ta = (-delta).atan2(big_d);
+        let tb = if t_geo.is_finite() {
+            (t_geo - delta).atan2(big_d)
+        } else {
+            std::f32::consts::FRAC_PI_2
+        };
+        let ts = delta + big_d * (ta + u1 * (tb - ta)).tan();
+        ts.clamp(1e-6, t_cap)
+    };
+    let p_exp = d_guide * (-d_guide * t).exp() / c_exp;
+    let pdf_t = if n_fin == 0 {
+        p_exp
+    } else {
+        let mut eq_sum = 0.0f32;
+        for l in &ctx.lights.analytic {
+            match l.shape {
+                LightShape::Rect { c, .. } => eq_sum += vol_eq_pdf(o, d, t_geo, c, t),
+                LightShape::Point { p, .. } => eq_sum += vol_eq_pdf(o, d, t_geo, p, t),
+                LightShape::Sun { .. } => {}
+            }
+        }
+        0.5 * p_exp + 0.5 * (eq_sum / n_fin as f32)
+    };
+    if !(pdf_t > 1e-12) {
+        return None;
+    }
+    let tr_v = [
+        (-sigma_t[0] * t).exp(),
+        (-sigma_t[1] * t).exp(),
+        (-sigma_t[2] * t).exp(),
+    ];
+    Some((t, scale(mul(sigma_t, tr_v), 1.0 / pdf_t)))
+}
+
 fn trace_path(ctx: &Ctx, mut o: [f32; 3], mut d: [f32; 3], s: &mut Sampler) -> PathOut {
     let mut out = PathOut {
         l: [0.0; 3],
@@ -1517,7 +1630,7 @@ fn trace_path(ctx: &Ctx, mut o: [f32; 3], mut d: [f32; 3], s: &mut Sampler) -> P
     };
     let mut tp = [1.0f32; 3];
     let mut bounce: u32 = 0;
-    let (mut n_diff, mut n_gloss, mut n_trans, mut n_transp, mut n_vol) = (0u32, 0u32, 0u32, 0u32, 0u32);
+    let (mut n_diff, mut n_gloss, mut n_trans, mut n_transp) = (0u32, 0u32, 0u32, 0u32);
     let mut camera_ray = true;
     let mut mis_pdf = 0.0f32; // previous BSDF pdf (0 => camera / no MIS)
     let mut min_ray_pdf = f32::MAX;
@@ -1531,30 +1644,19 @@ fn trace_path(ctx: &Ctx, mut o: [f32; 3], mut d: [f32; 3], s: &mut Sampler) -> P
         let hit = intersect(ctx.bvh4(), o, d, f32::INFINITY, skip);
         let t_geo = hit.as_ref().map(|h| h.t).unwrap_or(f32::INFINITY);
 
-        // Homogeneous world volume (Cycles Volume Scatter: sigma_s = sigma_t = fog_color * fog_density).
-        // Uses 3-channel MIS distance sampling matching Cycles `volume_sample_channel`.
+        // Homogeneous world volume matching Cycles `ShaderNodeVolumeScatter`:
+        // pure scattering `sigma_s = sigma_t = fog_color * fog_density`.
+        // Deterministic per-channel transmittance + 50/50 truncated-exp / equiangular MIS for single
+        // scattering (`volume_bounces = 0`) eliminates Bernoulli coin-flip noise and 1/r^2 spot singularities.
         let sigma_t = scale(ctx.fog_color, ctx.fog_density);
         let has_vol = maxc(sigma_t) > 1e-6;
-        let t_vol = if has_vol {
-            let u_ch = s.next1();
-            let ch = ((u_ch * 3.0) as usize).min(2);
-            let sc = sigma_t[ch];
-            if sc > 1e-6 {
-                -(1.0 - s.next1()).max(1e-7).ln() / sc
-            } else {
-                f32::INFINITY
-            }
-        } else {
-            f32::INFINITY
-        };
-        let t_limit = t_geo.min(t_vol);
 
         // Area lights are invisible to camera rays but visible to every other ray type.
         if !camera_ray {
             for (li, l) in ctx.lights.analytic.iter().enumerate() {
                 if let LightShape::Rect { c, u, v, lu, lv, n } = &l.shape {
                     if let Some(t) = rect_intersect(o, d, *c, *u, *v, *lu, *lv, *n) {
-                        if t < t_limit {
+                        if t < t_geo {
                             let (_, pdf_sa) = rect_sample(o, *c, *u, *lu, *v, *lv, None);
                             let lp = pdf_sa * ctx.lights.sel_pdf[li];
                             let w = if mis_pdf > 0.0 {
@@ -1569,8 +1671,7 @@ fn trace_path(ctx: &Ctx, mut o: [f32; 3], mut d: [f32; 3], s: &mut Sampler) -> P
                                     (-sigma_t[1] * t).exp(),
                                     (-sigma_t[2] * t).exp(),
                                 ];
-                                let pm = avg(tr).max(1e-8);
-                                c_lt = scale(mul(c_lt, tr), 1.0 / pm);
+                                c_lt = mul(c_lt, tr);
                             }
                             add_clamped(&mut out.l, c_lt, bounce as i32 - 1);
                         }
@@ -1579,96 +1680,56 @@ fn trace_path(ctx: &Ctx, mut o: [f32; 3], mut d: [f32; 3], s: &mut Sampler) -> P
             }
         }
 
-        // Volume scattering event before hitting any surface
-        if has_vol && t_vol < t_geo {
-            let pv = add(o, scale(d, t_vol));
-            path_len += t_vol;
-            let tr = [
-                (-sigma_t[0] * t_vol).exp(),
-                (-sigma_t[1] * t_vol).exp(),
-                (-sigma_t[2] * t_vol).exp(),
-            ];
-            let st_tr = mul(sigma_t, tr);
-            let pdf_t = avg(st_tr);
-            if pdf_t <= 1e-12 {
-                break;
-            }
-            tp = scale(mul(tp, st_tr), 1.0 / pdf_t);
-            if terminate_next {
-                break;
-            }
-            if bounce > 1 {
-                let prob = maxc(tp).sqrt().min(1.0);
-                if prob <= 0.0 {
-                    break;
-                }
-                if prob < 1.0 {
-                    if s.next1() >= prob {
-                        break;
-                    }
-                    tp = scale(tp, 1.0 / prob);
-                }
-            }
-            let u_light = s.next4();
-            let u_phase = s.next4();
-            // Volumetric NEE
-            if let Some(ls) = sample_light(&ctx.lights, &ctx.env, ctx.cpu_tris(), pv, u_light) {
-                if ls.pdf > 0.0 && ls.dist.is_finite() && !is_zero(ls.le) {
-                    let tr_med = [
-                        (-sigma_t[0] * ls.dist).exp(),
-                        (-sigma_t[1] * ls.dist).exp(),
-                        (-sigma_t[2] * ls.dist).exp(),
-                    ];
-                    if maxc(tr_med) > 1e-6 {
-                        let tmax = ls.dist * (1.0 - 1e-4);
-                        let vis = shadow(
-                            ctx.bvh4(),
-                            ctx.cpu_tris(),
-                            &ctx.mats,
-                            pv,
-                            ls.dir,
-                            tmax,
-                            u32::MAX,
-                            ls.skip_tri,
-                        );
-                        if vis > 0.0 {
-                            let ph = hg_phase(dot(d, ls.dir), ctx.fog_anisotropy);
-                            let w = if ls.mis { power_heuristic(ls.pdf, ph) } else { 1.0 };
-                            let c = scale(mul(mul(tp, tr_med), ls.le), ph * vis * w / ls.pdf);
-                            add_clamped(&mut out.l, c, bounce as i32);
+        // Single-scattering volumetric in-scattering along `[0, t_geo]` (Cycles `volume_bounces = 0`).
+        if has_vol {
+            if !terminate_next {
+                let u0 = s.next1();
+                let u1 = s.next1();
+                let u_light = s.next4();
+                if let Some((t_vol, vol_w)) = sample_vol_distance(ctx, o, d, t_geo, u0, u1) {
+                    let pv = add(o, scale(d, t_vol));
+                    if let Some(ls) = sample_light(&ctx.lights, &ctx.env, ctx.cpu_tris(), pv, u_light) {
+                        if ls.pdf > 0.0 && ls.dist.is_finite() && !is_zero(ls.le) {
+                            let tr_med = [
+                                (-sigma_t[0] * ls.dist).exp(),
+                                (-sigma_t[1] * ls.dist).exp(),
+                                (-sigma_t[2] * ls.dist).exp(),
+                            ];
+                            if maxc(tr_med) > 1e-6 {
+                                let tmax = ls.dist * (1.0 - 1e-4);
+                                let vis = shadow(
+                                    ctx.bvh4(),
+                                    ctx.cpu_tris(),
+                                    &ctx.mats,
+                                    pv,
+                                    ls.dir,
+                                    tmax,
+                                    u32::MAX,
+                                    ls.skip_tri,
+                                );
+                                if vis > 0.0 {
+                                    let ph = hg_phase(dot(d, ls.dir), ctx.fog_anisotropy);
+                                    // Single-scattering only (`volume_bounces == 0`): no continuation ray can hit lights.
+                                    let c = scale(mul(mul(mul(tp, vol_w), tr_med), ls.le), ph * vis / ls.pdf);
+                                    add_clamped(&mut out.l, c, bounce as i32);
+                                }
+                            }
                         }
                     }
                 }
             }
-            #[allow(clippy::absurd_extreme_comparisons)]
-            if n_vol >= MAX_VOLUME || bounce >= ctx.max_bounce {
+            if !t_geo.is_finite() {
                 break;
             }
-            let (wo, pdf) = sample_hg(d, ctx.fog_anisotropy, u_phase[0], u_phase[1]);
-            n_vol += 1;
-            bounce += 1;
-            if bounce > ctx.max_bounce {
-                terminate_next = true;
-            }
-            mis_pdf = pdf;
-            min_ray_pdf = min_ray_pdf.min(pdf);
-            camera_ray = false;
-            o = pv;
-            d = wo;
-            skip = u32::MAX;
-            continue;
-        }
-        if has_vol && t_geo.is_finite() {
-            let tr = [
+            let tr_geo = [
                 (-sigma_t[0] * t_geo).exp(),
                 (-sigma_t[1] * t_geo).exp(),
                 (-sigma_t[2] * t_geo).exp(),
             ];
-            let pm = avg(tr);
-            if pm <= 1e-12 {
+            if maxc(tr_geo) <= 1e-8 {
                 break;
             }
-            tp = scale(mul(tp, tr), 1.0 / pm);
+            tp = mul(tp, tr_geo);
         }
 
         let Some(h) = hit else {
@@ -2024,7 +2085,7 @@ pub fn render_pathtrace_with_stats(
     let seed = (opts.seed as u32) ^ ((opts.seed >> 32) as u32);
 
     #[cfg_attr(not(target_os = "macos"), allow(unused_variables))]
-    let denoise = opts.denoise && w >= 4 && h >= 4;
+    let denoise = opts.denoise && w >= 4 && h >= 4 && !denoise_disabled_by_env();
     #[cfg_attr(not(target_os = "macos"), allow(unused_mut))]
     let mut gpu_out = None;
     #[cfg_attr(not(target_os = "macos"), allow(unused_mut))]
@@ -2255,7 +2316,7 @@ fn finish_render(
         denoiser = "metal-nn";
         denoise_ms = ms;
         out
-    } else if opts.denoise && w >= 4 && h >= 4 {
+    } else if opts.denoise && w >= 4 && h >= 4 && !denoise_disabled_by_env() {
         let choice = pick_denoiser(device == "metal", spp, wu * h as usize);
         let mut out = None;
         if choice == Denoiser::MetalNn {

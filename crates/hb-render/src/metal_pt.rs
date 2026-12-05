@@ -831,7 +831,7 @@ pub(crate) fn render(
         Some("0") | Some("off") | Some("false") => 0.0f32,
         Some(v) => v.parse::<f32>().unwrap_or(0.015),
         None => {
-            if spp >= 12 && nn {
+            if spp >= 12 && nn && !has_volume {
                 0.015
             } else {
                 0.0
@@ -844,7 +844,7 @@ pub(crate) fn render(
     let use_wf = match std::env::var("HB_WAVEFRONT").ok().as_deref() {
         Some("0") => false,
         Some("1") => true,
-        _ => has_transmission || has_transparent || has_volume,
+        _ => has_transmission || has_transparent,
     };
 
     let mut cbs = Vec::new();
@@ -857,8 +857,11 @@ pub(crate) fn render(
         let max_b = ((WF_MAX_PATHS / npx.max(1)) as u32).clamp(1, spp);
         batch = if adaptive_threshold > 0.0 { max_b.min(4) } else { max_b };
         let need_paths = npx * (batch as usize);
+        let need_shadows = if has_volume { need_paths * 2 } else { need_paths };
         let mut wf_guard = g.wf_pool.lock().map_err(|_| "wf pool lock")?;
-        let need_alloc = wf_guard.as_ref().map_or(true, |p| p.cap_paths < need_paths);
+        let need_alloc = wf_guard
+            .as_ref()
+            .map_or(true, |p| p.cap_paths < need_paths || p.shadows.length() < need_shadows * 48);
         if need_alloc {
             let mk = |bytes: usize| {
                 dev.newBufferWithLength_options(bytes.max(16), MTLResourceOptions::StorageModePrivate)
@@ -870,8 +873,8 @@ pub(crate) fn render(
                 hits: mk(need_paths * 16)?,
                 states: mk(need_paths * 48)?,
                 outs: mk(need_paths * 32)?,
-                shadows: mk(need_paths * 48)?,
-                shadows_p: mk(need_paths * 16)?,
+                shadows: mk(need_shadows * 48)?,
+                shadows_p: mk(need_shadows * 16)?,
                 q_a: mk(need_paths * 4)?,
                 q_b: mk(need_paths * 4)?,
                 ctrl: mk(64)?,
