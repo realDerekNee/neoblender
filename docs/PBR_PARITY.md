@@ -380,3 +380,55 @@ glossy/transport history is invalid. Do not merely reduce the global spp.
 A weighted rough/specular guide trial and the existing integrated AOV mode
 improved some 12-spp pixels but did not solve the low-spp glass clarity gap;
 do not make them default on this evidence.
+
+### Contact continuation — explicit source-primitive filtering (Metal)
+
+A late R10 diagnostic identified a concrete Metal traversal issue: an
+intersection query over geometry marked opaque can automatically commit the
+source triangle, without exposing it as a rejectable candidate. Merely
+checking an ID in the candidate loop does not exclude that primitive.
+For real BSDF continuation in scenes with physical transmission:
+
+* Reconstruct the surface point from the actual hit triangle and barycentrics;
+  for interior hits (all barycentric weights > 2e-7), start the next ray
+  there with tmin=0, and carry its uniquely flattened source-triangle ID.
+  Reject precisely that triangle, not its entire object or all hits below
+  an epsilon. Neighboring distinct surfaces at zero distance are eligible.
+* In Metal, force non-opaque candidate enumeration for both ASes, even the
+  one built with opaque geometry. Preserve the existing nearest-hit
+  comparison across ASes. Use a normal-offset fallback at triangle edges
+  where finite precision can hit a neighbor of the source face.
+* The high bit of the existing skip-primitive word distinguishes real
+  exact-point continuation from the older alpha/null continuation. No
+  payload expansion; both megakernel and wavefront use the same rule;
+  opaque-only scene specializations retain the prior fast path.
+
+OptiX/CUDA should use per-object + primitive or unique flattened primitive
+identity, and confirm that any-hit filtering really runs for that identity
+(not disabled by opaque acceleration flags). Do NOT port the Metal marker
+literally into a backend with different traversal/payload conventions.
+This R10 change is Metal-specific; CPU and NVIDIA numerical contact parity
+still need separate validation. Cycles additionally performs a projected
+triangle self/neighbor test before conditionally offsetting the origin;
+see [math_intersect.h](https://github.com/blender/blender/blob/main/intern/cycles/util/math_intersect.h).
+We tested a similar projected-edge guard but it did not materially improve
+parity and increased runtime. Alpha original-origin/tmin and exact shadow
+ray trials on top of this change also worsened the original ROI; do not
+adopt them wholesale based on this result.
+
+Unchanged original 640x480 turntable, 2048 raw, M4 Max vs Cycles Metal:
+R9 base ROI 30.55 dB / +5.82% -> 651cd02 30.78 dB / +5.25% ->
+explicit source filter 33.46 dB / +0.94%. At 12/32 spp, relative to
+same-spp Cycles OIDN, ROI 30.08/31.20 dB (R9) -> 32.70/34.68 dB.
+This clears the original 640x480 mean-bias target, not the 35 dB target
+and not universal coincident-interface parity.
+
+Independent 24-triangle probes are in `bench/contact/`. At 480x360
+2048 raw, signed linear base bias / display ROI PSNR: alpha=.25 contact
++26.52% / 25.56 dB -> +6.22% / 29.45 dB; pure glass alpha=1 contact
++20.85% / 26.51 dB -> -14.99% / 27.79 dB. Both 0.1 mm diagnostic-gap
+controls change by <0.001 dB. The pure-glass result overcorrects; the
+problem remains for competing distinct co-planar intersections. Need
+object-aware hit event ordering and robust paired-interface handling,
+not arbitrary substrate/glass material priority. Neither the original
+geometry nor `on()` has been changed.

@@ -1,0 +1,8 @@
+# Independent contact micro-scene, no relation to the production model.
+units("m")
+env("dark_studio", strength=0.85)
+plinth = box(3, 3, 0.20) | ground() | mat("studio_clay", color=#7d5c40, roughness=0.35)
+glass = box(1.4, 1.0, 0.35) | on(plinth)  | mat("clear_glass", color=#eef8ff, ior=1.48, roughness=0.02, transmission=0.98, alpha=0.25)
+light_area("key", pos=(2.2, -1.9, 3.2), target=(0, 0, 0.3), size=(2, 2), energy=150, color=#fff4e4)
+light_area("rim", pos=(0.3, 2.5, 2.0), target=(0, 0, 0.3), size=(2, 1.5), energy=90, color=#ddeeff)
+cam("hero", pos=(2.4, -2.6, 1.65), target=(0, 0, 0.30), lens=50)
