@@ -4,7 +4,7 @@ on every repetition (so load drift hits both equally), fresh process per call.
 
   python3 bench/stage_ab.py <old hb> <new hb> [--reps 9] [--only modeling|render] [--json out.json]
 
-Per scene and stage it reports the median wall time of the whole `hb eval` process and the median of the
+Per scene and stage it reports the median wall time of the whole `neoblender eval` process and the median of the
 CLI's own `DONE: ... total=` figure. Stages: eval only, lint, each exporter, studio quad, 3x3 filmstrip,
 the typical agent call (lint + .glb + quad), and the path tracer at its default sample count and at 32 spp.
 """
@@ -44,7 +44,7 @@ def stages(tmp):
 
 def run(hb, scene, args):
     t = time.perf_counter()
-    out = subprocess.run([hb, "eval", str(ROOT / "examples" / f"{scene}.hb"), *args], capture_output=True, text=True).stdout
+    out = subprocess.run([hb, "eval", str(ROOT / "examples" / f"{scene}.nb"), *args], capture_output=True, text=True).stdout
     wall = (time.perf_counter() - t) * 1000.0
     m = re.search(r"DONE: eval=[\d.]+ms total=([\d.]+)ms", out)
     return wall, float(m[1]) if m else float("nan")

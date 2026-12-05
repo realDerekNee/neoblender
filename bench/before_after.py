@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Before/after render-quality sheet: an earlier HyperBlend render vs the current one vs the Cycles reference.
+"""Before/after render-quality sheet: an earlier NeoBlender render vs the current one vs the Cycles reference.
 
-Both HyperBlend images are scored against the *same* Cycles reference (PSNR / SSIM on the 8-bit sRGB
+Both NeoBlender images are scored against the *same* Cycles reference (PSNR / SSIM on the 8-bit sRGB
 images), so the numbers are directly comparable even though the reference itself was re-rendered from the
 corrected .blend export.
 
@@ -83,8 +83,8 @@ def main():
         mb, ma = score(load(pb), ref), score(load(pa), ref)
         rep[s] = {a.before_tag: mb, a.after_tag: ma}
         tiles = [
-            tile(pb, f"{a.before_tag} HyperBlend {bspp}spp", f"{a.before_note.replace('{scene}', s[:2])}PSNR {mb['psnr_db']} dB · SSIM {mb['ssim']}", tw, th),
-            tile(pa, f"{a.after_tag} HyperBlend {aspp}spp", f"{a.after_note.replace('{scene}', s[:2])}PSNR {ma['psnr_db']} dB · SSIM {ma['ssim']}", tw, th),
+            tile(pb, f"{a.before_tag} NeoBlender {bspp}spp", f"{a.before_note.replace('{scene}', s[:2])}PSNR {mb['psnr_db']} dB · SSIM {mb['ssim']}", tw, th),
+            tile(pa, f"{a.after_tag} NeoBlender {aspp}spp", f"{a.after_note.replace('{scene}', s[:2])}PSNR {ma['psnr_db']} dB · SSIM {ma['ssim']}", tw, th),
             tile(pr, f"Cycles {a.ref_spp}spp Reference", "Same .blend export · Metric baseline", tw, th),
         ]
         sheet = Image.new("RGB", (tw * 3 + 12, th + 64), (8, 8, 10))

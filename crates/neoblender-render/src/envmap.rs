@@ -1,0 +1,580 @@
+//! Equirectangular environment map shared by the path tracer and the `.blend` export.
+//!
+//! NeoBlender's analytic studio/sky presets are baked into one lat-long radiance image. The path tracer
+//! evaluates and importance-samples that image; the Blender bridge packs the very same pixels into the
+//! `.blend` as an Environment Texture, so both renderers see an identical world.
+//! Mapping follows Cycles: u = 0.5 - atan2(y, x) / 2pi, v = 1 - acos(z) / pi (v = 1 is +Z, image top).
+
+use crate::procedural::eval_environment;
+use neoblender_ir::{EnvPreset, Environment, Vec3};
+use rayon::prelude::*;
+use std::f32::consts::{PI, TAU};
+use std::io::Write;
+use std::path::Path;
+
+/// Single entry in an O(1) Vose alias table (8 bytes, GPU-friendly alignment).
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct AliasEntry {
+    pub(crate) prob: f32,
+    pub(crate) alias: u32,
+}
+
+/// Build an O(1) Vose alias table for discrete non-negative `weights`.
+pub(crate) fn build_alias_table(weights: &[f32]) -> Vec<AliasEntry> {
+    let n = weights.len();
+    if n == 0 {
+        return Vec::new();
+    }
+    let sum: f64 = weights.iter().map(|&w| (w as f64).max(0.0)).sum();
+    if sum <= 0.0 {
+        return (0..n)
+            .map(|i| AliasEntry {
+                prob: 1.0,
+                alias: i as u32,
+            })
+            .collect();
+    }
+    let scale = n as f64 / sum;
+    let mut scaled = vec![0.0f64; n];
+    let mut small = Vec::with_capacity(n);
+    let mut large = Vec::with_capacity(n);
+    for (i, &w) in weights.iter().enumerate() {
+        let p = (w as f64).max(0.0) * scale;
+        scaled[i] = p;
+        if p < 1.0 {
+            small.push(i);
+        } else {
+            large.push(i);
+        }
+    }
+    let mut out = vec![AliasEntry { prob: 1.0, alias: 0 }; n];
+    while let (Some(s), Some(l)) = (small.pop(), large.pop()) {
+        out[s] = AliasEntry {
+            prob: (scaled[s] as f32).clamp(0.0, 1.0),
+            alias: l as u32,
+        };
+        scaled[l] = (scaled[l] + scaled[s]) - 1.0;
+        if scaled[l] < 1.0 {
+            small.push(l);
+        } else {
+            large.push(l);
+        }
+    }
+    for l in large {
+        out[l] = AliasEntry {
+            prob: 1.0,
+            alias: l as u32,
+        };
+    }
+    for s in small {
+        out[s] = AliasEntry {
+            prob: 1.0,
+            alias: s as u32,
+        };
+    }
+    out
+}
+
+pub struct EnvMap {
+    pub width: usize,
+    pub height: usize,
+    /// Row 0 = top (+Z). Radiance before `strength`.
+    pub pixels: Vec<[f32; 3]>,
+    pub strength: f32,
+    /// Solid colour (no texture) when the preset is `Solid`.
+    pub solid: Option<[f32; 3]>,
+    /// Flat 2D Vose alias table of length `width * height` for O(1) importance sampling.
+    pub(crate) alias: Vec<AliasEntry>,
+    pub(crate) total: f32,
+}
+
+pub const DEFAULT_ENV_W: usize = 1024;
+pub const DEFAULT_ENV_H: usize = 512;
+
+#[inline]
+pub fn dir_to_uv(d: [f32; 3]) -> (f32, f32) {
+    let len = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt().max(1e-12);
+    let u = 0.5 - d[1].atan2(d[0]) / TAU;
+    let v = 1.0 - (d[2] / len).clamp(-1.0, 1.0).acos() / PI;
+    (u - u.floor(), v)
+}
+
+#[inline]
+pub fn uv_to_dir(u: f32, v: f32) -> [f32; 3] {
+    let phi = (0.5 - u) * TAU;
+    let theta = (1.0 - v) * PI;
+    let st = theta.sin();
+    [st * phi.cos(), st * phi.sin(), theta.cos()]
+}
+
+impl EnvMap {
+    /// Bake (or load) the environment for `env`.
+    pub fn from_environment(env: &Environment) -> Self {
+        Self::from_environment_sized(env, DEFAULT_ENV_W, DEFAULT_ENV_H)
+    }
+
+    pub fn from_environment_sized(env: &Environment, w: usize, h: usize) -> Self {
+        let strength = env.strength.max(0.0);
+        if env.preset == EnvPreset::Solid && env.hdri_path.is_none() {
+            return Self::finish(1, 1, vec![env.bg_color], strength, Some(env.bg_color));
+        }
+        if let Some(p) = &env.hdri_path {
+            if let Ok((iw, ih, px)) = read_hdr(Path::new(p)) {
+                return Self::finish(iw, ih, px, strength, None);
+            }
+        }
+        if let Some(cached) = Self::load_cached_preset(env.preset, w, h, strength) {
+            return cached;
+        }
+        let mut unit = env.clone();
+        unit.strength = 1.0;
+        let mut px = vec![[0.0f32; 3]; w * h];
+        px.par_chunks_mut(w).enumerate().for_each(|(j, row)| {
+            for (i, o) in row.iter_mut().enumerate() {
+                let d = uv_to_dir((i as f32 + 0.5) / w as f32, 1.0 - (j as f32 + 0.5) / h as f32);
+                *o = eval_environment(&unit, Vec3::new(d[0] as f64, d[1] as f64, d[2] as f64));
+            }
+        });
+        let map = Self::finish(w, h, px, strength, None);
+        Self::save_cached_preset(env.preset, &map);
+        map
+    }
+
+    fn preset_cache_path(preset: EnvPreset, w: usize, h: usize) -> Option<std::path::PathBuf> {
+        let home = std::env::var("HOME").ok()?;
+        Some(std::path::Path::new(&home).join(format!(".cache/neoblender/env_{preset:?}_{w}x{h}_v2.bin")))
+    }
+
+    fn load_cached_preset(preset: EnvPreset, w: usize, h: usize, strength: f32) -> Option<Self> {
+        let path = Self::preset_cache_path(preset, w, h)?;
+        let bytes = std::fs::read(&path).ok()?;
+        let npx = w * h;
+        let expected = 4 + npx * 12 + npx * 8;
+        if bytes.len() != expected {
+            return None;
+        }
+        let total = f32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]);
+        let mut pixels = vec![[0.0f32; 3]; npx];
+        let mut alias = vec![AliasEntry { prob: 1.0, alias: 0 }; npx];
+        #[cfg(target_endian = "little")]
+        unsafe {
+            std::ptr::copy_nonoverlapping(bytes.as_ptr().add(4), pixels.as_mut_ptr() as *mut u8, npx * 12);
+            std::ptr::copy_nonoverlapping(bytes.as_ptr().add(4 + npx * 12), alias.as_mut_ptr() as *mut u8, npx * 8);
+        }
+        #[cfg(not(target_endian = "little"))]
+        {
+            let mut off = 4usize;
+            for p in &mut pixels {
+                for c in p.iter_mut() {
+                    *c = f32::from_le_bytes([bytes[off], bytes[off + 1], bytes[off + 2], bytes[off + 3]]);
+                    off += 4;
+                }
+            }
+            for e in &mut alias {
+                e.prob = f32::from_le_bytes([bytes[off], bytes[off + 1], bytes[off + 2], bytes[off + 3]]);
+                off += 4;
+                e.alias = u32::from_le_bytes([bytes[off], bytes[off + 1], bytes[off + 2], bytes[off + 3]]);
+                off += 4;
+            }
+        }
+        Some(Self {
+            width: w,
+            height: h,
+            pixels,
+            strength,
+            solid: None,
+            alias,
+            total,
+        })
+    }
+
+    fn save_cached_preset(preset: EnvPreset, map: &Self) {
+        let Some(path) = Self::preset_cache_path(preset, map.width, map.height) else {
+            return;
+        };
+        if let Some(parent) = path.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        let npx = map.pixels.len();
+        let mut bytes = vec![0u8; 4 + npx * 12 + npx * 8];
+        bytes[..4].copy_from_slice(&map.total.to_le_bytes());
+        #[cfg(target_endian = "little")]
+        unsafe {
+            std::ptr::copy_nonoverlapping(map.pixels.as_ptr() as *const u8, bytes.as_mut_ptr().add(4), npx * 12);
+            std::ptr::copy_nonoverlapping(
+                map.alias.as_ptr() as *const u8,
+                bytes.as_mut_ptr().add(4 + npx * 12),
+                npx * 8,
+            );
+        }
+        #[cfg(not(target_endian = "little"))]
+        {
+            let mut off = 4usize;
+            for p in &map.pixels {
+                for &c in p {
+                    bytes[off..off + 4].copy_from_slice(&c.to_le_bytes());
+                    off += 4;
+                }
+            }
+            for e in &map.alias {
+                bytes[off..off + 4].copy_from_slice(&e.prob.to_le_bytes());
+                off += 4;
+                bytes[off..off + 4].copy_from_slice(&e.alias.to_le_bytes());
+                off += 4;
+            }
+        }
+        let tmp = path.with_extension("tmp");
+        if std::fs::write(&tmp, &bytes).is_ok() {
+            let _ = std::fs::rename(&tmp, &path);
+        }
+    }
+
+    fn finish(w: usize, h: usize, pixels: Vec<[f32; 3]>, strength: f32, solid: Option<[f32; 3]>) -> Self {
+        let mut weights = vec![0.0f32; w * h];
+        let mut total = 0.0f64;
+        for j in 0..h {
+            let theta = (j as f32 + 0.5) / h as f32 * PI;
+            let st = theta.sin();
+            for i in 0..w {
+                let c = pixels[j * w + i];
+                let lum = (0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]).max(0.0);
+                let wt = (lum + 1e-6) * st;
+                weights[j * w + i] = wt;
+                total += wt as f64;
+            }
+        }
+        let alias = build_alias_table(&weights);
+        Self {
+            width: w,
+            height: h,
+            pixels,
+            strength,
+            solid,
+            alias,
+            total: total as f32,
+        }
+    }
+
+    #[inline]
+    pub fn is_black(&self) -> bool {
+        self.strength <= 0.0 || self.total <= 0.0
+    }
+
+    #[inline]
+    fn texel(&self, i: isize, j: isize) -> [f32; 3] {
+        let w = self.width as isize;
+        let h = self.height as isize;
+        let ii = i.rem_euclid(w) as usize;
+        let jj = j.clamp(0, h - 1) as usize;
+        self.pixels[jj * self.width + ii]
+    }
+
+    /// Radiance (including strength) arriving from world direction `d`. Bilinear like Cycles "Linear".
+    #[inline]
+    pub fn eval(&self, d: [f32; 3]) -> [f32; 3] {
+        if let Some(c) = self.solid {
+            return [c[0] * self.strength, c[1] * self.strength, c[2] * self.strength];
+        }
+        let (u, v) = dir_to_uv(d);
+        let x = u * self.width as f32 - 0.5;
+        let y = (1.0 - v) * self.height as f32 - 0.5;
+        let x0 = x.floor();
+        let y0 = y.floor();
+        let fx = x - x0;
+        let fy = y - y0;
+        let (i0, j0) = (x0 as isize, y0 as isize);
+        let a = self.texel(i0, j0);
+        let b = self.texel(i0 + 1, j0);
+        let c = self.texel(i0, j0 + 1);
+        let e = self.texel(i0 + 1, j0 + 1);
+        let s = self.strength;
+        let mut out = [0.0f32; 3];
+        for k in 0..3 {
+            let top = a[k] + (b[k] - a[k]) * fx;
+            let bot = c[k] + (e[k] - c[k]) * fx;
+            out[k] = (top + (bot - top) * fy) * s;
+        }
+        out
+    }
+
+    /// Importance-sample a direction in O(1) via the flat 2D Vose alias table.
+    /// Returns (direction, radiance, pdf in solid angle).
+    pub fn sample(&self, u1: f32, u2: f32) -> Option<([f32; 3], [f32; 3], f32)> {
+        if self.is_black() {
+            return None;
+        }
+        if self.solid.is_some() {
+            // uniform sphere
+            let z = 1.0 - 2.0 * u1;
+            let r = (1.0 - z * z).max(0.0).sqrt();
+            let phi = TAU * u2;
+            let d = [r * phi.cos(), r * phi.sin(), z];
+            return Some((d, self.eval(d), 1.0 / (4.0 * PI)));
+        }
+        let w = self.width;
+        let h = self.height;
+        let n = self.alias.len();
+        let scaled = u1 * n as f32;
+        let idx = (scaled as usize).min(n - 1);
+        let rem = (scaled - idx as f32).clamp(0.0, 1.0);
+        let e = self.alias[idx];
+        let (k, fx) = if rem < e.prob {
+            let f = if e.prob > 0.0 {
+                (rem / e.prob).clamp(0.0, 1.0)
+            } else {
+                0.5
+            };
+            (idx, f)
+        } else {
+            let denom = 1.0 - e.prob;
+            let f = if denom > 0.0 {
+                ((rem - e.prob) / denom).clamp(0.0, 1.0)
+            } else {
+                0.5
+            };
+            (e.alias as usize, f)
+        };
+        let j = k / w;
+        let i = k - j * w;
+        let fy = u2;
+        let u = (i as f32 + fx) / w as f32;
+        let v = 1.0 - (j as f32 + fy) / h as f32;
+        let d = uv_to_dir(u, v);
+        let pdf = self.pdf_texel(i, j);
+        if pdf <= 0.0 {
+            return None;
+        }
+        Some((d, self.eval(d), pdf))
+    }
+
+    #[inline]
+    fn pdf_texel(&self, i: usize, j: usize) -> f32 {
+        let w = self.width;
+        let h = self.height;
+        let theta = (j as f32 + 0.5) / h as f32 * PI;
+        let st = theta.sin();
+        if st <= 0.0 || self.total <= 0.0 {
+            return 0.0;
+        }
+        let c = self.pixels[j * w + i];
+        let lum = (0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]).max(0.0) + 1e-6;
+        // p(u,v) = lum*st / total * (w*h); solid angle: / (2 pi^2 sin(theta))
+        let p_uv = lum * st / self.total * (w * h) as f32;
+        p_uv / (2.0 * PI * PI * st)
+    }
+
+    /// Solid-angle pdf that [`Self::sample`] would generate direction `d`.
+    #[inline]
+    pub fn pdf(&self, d: [f32; 3]) -> f32 {
+        if self.is_black() {
+            return 0.0;
+        }
+        if self.solid.is_some() {
+            return 1.0 / (4.0 * PI);
+        }
+        let (u, v) = dir_to_uv(d);
+        let i = ((u * self.width as f32) as usize).min(self.width - 1);
+        let j = (((1.0 - v) * self.height as f32) as usize).min(self.height - 1);
+        self.pdf_texel(i, j)
+    }
+
+    /// Approximate total power proxy used for light selection.
+    pub fn power(&self) -> f32 {
+        if self.is_black() {
+            return 0.0;
+        }
+        if let Some(c) = self.solid {
+            return (0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]) * self.strength * 4.0 * PI;
+        }
+        // integral of luminance over the sphere
+        let w = self.width as f32;
+        let h = self.height as f32;
+        self.total * (2.0 * PI / w) * (PI / h) * self.strength
+    }
+
+    /// Write the raw (pre-strength) radiance as a Radiance `.hdr` (new-style RLE scanlines).
+    pub fn write_hdr(&self, path: &Path) -> Result<(), String> {
+        write_hdr(path, self.width, self.height, &self.pixels)
+    }
+}
+
+fn to_rgbe(c: [f32; 3]) -> [u8; 4] {
+    let m = c[0].max(c[1]).max(c[2]);
+    if !(m > 1e-32) || !m.is_finite() {
+        return [0, 0, 0, 0];
+    }
+    let e = m.log2().floor() as i32 + 1;
+    let scale = (2.0f32).powi(-e) * 256.0;
+    let q = |v: f32| ((v.max(0.0) * scale) as i32).clamp(0, 255) as u8;
+    [q(c[0]), q(c[1]), q(c[2]), (e + 128).clamp(0, 255) as u8]
+}
+
+pub fn write_hdr(path: &Path, w: usize, h: usize, px: &[[f32; 3]]) -> Result<(), String> {
+    if let Some(parent) = path.parent() {
+        if !parent.as_os_str().is_empty() {
+            std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+        }
+    }
+    let mut out: Vec<u8> = Vec::with_capacity(w * h * 4 + 128);
+    out.extend_from_slice(b"#?RADIANCE\nFORMAT=32-bit_rle_rgbe\nSOFTWARE=NeoBlender\n\n");
+    out.extend_from_slice(format!("-Y {} +X {}\n", h, w).as_bytes());
+    let rle = (8..=0x7fff).contains(&w);
+    let mut chans = vec![[0u8; 4]; w];
+    for j in 0..h {
+        for i in 0..w {
+            chans[i] = to_rgbe(px[j * w + i]);
+        }
+        if rle {
+            out.extend_from_slice(&[2, 2, (w >> 8) as u8, (w & 0xff) as u8]);
+            for c in 0..4 {
+                let mut i = 0;
+                while i < w {
+                    let n = (w - i).min(128);
+                    out.push(n as u8);
+                    for k in 0..n {
+                        out.push(chans[i + k][c]);
+                    }
+                    i += n;
+                }
+            }
+        } else {
+            for p in &chans {
+                out.extend_from_slice(p);
+            }
+        }
+    }
+    let mut f = std::fs::File::create(path).map_err(|e| format!("create {}: {e}", path.display()))?;
+    f.write_all(&out).map_err(|e| e.to_string())
+}
+
+/// Minimal Radiance `.hdr` reader (flat + new-style RLE, `-Y H +X W` orientation).
+pub fn read_hdr(path: &Path) -> Result<(usize, usize, Vec<[f32; 3]>), String> {
+    let data = std::fs::read(path).map_err(|e| e.to_string())?;
+    let mut pos = 0usize;
+    let mut line = || -> Option<String> {
+        let start = pos;
+        while pos < data.len() && data[pos] != b'\n' {
+            pos += 1;
+        }
+        let s = String::from_utf8_lossy(&data[start..pos]).to_string();
+        pos += 1;
+        Some(s)
+    };
+    let first = line().ok_or("empty")?;
+    if !first.starts_with("#?") {
+        return Err("not a Radiance HDR".into());
+    }
+    loop {
+        let l = line().ok_or("truncated header")?;
+        if l.trim().is_empty() {
+            break;
+        }
+    }
+    let res = line().ok_or("missing resolution")?;
+    let parts: Vec<&str> = res.split_whitespace().collect();
+    if parts.len() != 4 || parts[0] != "-Y" || parts[2] != "+X" {
+        return Err(format!("unsupported HDR orientation: {res}"));
+    }
+    let h: usize = parts[1].parse().map_err(|_| "bad height")?;
+    let w: usize = parts[3].parse().map_err(|_| "bad width")?;
+    let mut px = vec![[0.0f32; 3]; w * h];
+    let mut scan = vec![[0u8; 4]; w];
+    for j in 0..h {
+        if pos + 4 <= data.len()
+            && data[pos] == 2
+            && data[pos + 1] == 2
+            && ((data[pos + 2] as usize) << 8 | data[pos + 3] as usize) == w
+        {
+            pos += 4;
+            for c in 0..4 {
+                let mut i = 0;
+                while i < w {
+                    let n = *data.get(pos).ok_or("truncated")? as usize;
+                    pos += 1;
+                    if n > 128 {
+                        let cnt = n - 128;
+                        let v = *data.get(pos).ok_or("truncated")?;
+                        pos += 1;
+                        for k in 0..cnt.min(w - i) {
+                            scan[i + k][c] = v;
+                        }
+                        i += cnt;
+                    } else {
+                        for k in 0..n.min(w - i) {
+                            scan[i + k][c] = *data.get(pos + k).ok_or("truncated")?;
+                        }
+                        pos += n;
+                        i += n;
+                    }
+                }
+            }
+        } else {
+            for p in scan.iter_mut() {
+                let s = data.get(pos..pos + 4).ok_or("truncated")?;
+                *p = [s[0], s[1], s[2], s[3]];
+                pos += 4;
+            }
+        }
+        for i in 0..w {
+            let p = scan[i];
+            px[j * w + i] = if p[3] == 0 {
+                [0.0; 3]
+            } else {
+                let f = (2.0f32).powi(p[3] as i32 - 136);
+                [
+                    (p[0] as f32 + 0.5) * f,
+                    (p[1] as f32 + 0.5) * f,
+                    (p[2] as f32 + 0.5) * f,
+                ]
+            };
+        }
+    }
+    Ok((w, h, px))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn uv_roundtrip_and_hdr_io() {
+        for &(x, y, z) in &[(1.0f32, 0.0, 0.0), (0.0, 1.0, 0.0), (0.3, -0.5, 0.8), (-0.7, 0.2, -0.4)] {
+            let l = (x * x + y * y + z * z).sqrt();
+            let d = [x / l, y / l, z / l];
+            let (u, v) = dir_to_uv(d);
+            let r = uv_to_dir(u, v);
+            assert!((r[0] - d[0]).abs() < 1e-4 && (r[1] - d[1]).abs() < 1e-4 && (r[2] - d[2]).abs() < 1e-4);
+        }
+        let env = Environment::default();
+        let m = EnvMap::from_environment_sized(&env, 64, 32);
+        let p = std::env::temp_dir().join("hb_env_test.hdr");
+        m.write_hdr(&p).unwrap();
+        let (w, h, px) = read_hdr(&p).unwrap();
+        assert_eq!((w, h), (64, 32));
+        for (a, b) in px.iter().zip(m.pixels.iter()) {
+            for k in 0..3 {
+                assert!((a[k] - b[k]).abs() <= b[k] * 0.02 + 1e-4);
+            }
+        }
+    }
+
+    #[test]
+    fn sampling_pdf_is_normalised() {
+        let env = Environment::default();
+        let m = EnvMap::from_environment_sized(&env, 128, 64);
+        // Monte Carlo: E[1/pdf] over samples should equal 4*pi
+        let n = 20000;
+        let mut acc = 0.0f64;
+        for k in 0..n {
+            let u1 = (k as f32 + 0.5) / n as f32;
+            let u2 = ((k as f32 * 0.618_034) % 1.0).abs();
+            let (d, _, pdf) = m.sample(u1, u2).unwrap();
+            let p2 = m.pdf(d);
+            assert!((pdf - p2).abs() <= pdf * 0.05 + 1e-3, "pdf mismatch {pdf} vs {p2}");
+            acc += 1.0 / pdf as f64;
+        }
+        let est = acc / n as f64;
+        assert!((est - 4.0 * std::f64::consts::PI).abs() < 0.6, "E[1/pdf]={est}");
+    }
+}

@@ -1,7 +1,7 @@
-# HyperBlend Architecture Specification
+# NeoBlender Architecture Specification
 
 ## 1. Mission
-HyperBlend (`hb`) is a next-generation, agent-native headless 3D modeling, animation, and physically-based rendering engine with full bidirectional compatibility with traditional Blender (`.blend`) pipelines.
+NeoBlender (`hb`) is a next-generation, agent-native headless 3D modeling, animation, and physically-based rendering engine with full bidirectional compatibility with traditional Blender (`.blend`) pipelines.
 
 It bridges the gap between:
 - **Ultra-lightweight pure-Rust modeling kernels** (millisecond startup, declarative pipe DSL, watertight CSG, zero-GPU previews, ~4x–6x fewer LLM tokens), and
@@ -11,31 +11,31 @@ It bridges the gap between:
 
 ```text
 AI Agent (Fused 5-Tool MCP / CLI / HTTP API, <1k schema tokens)
-        │  HyperBlend DSL (Modeling + Materials/Lighting + Timeline/Rig/IK)
+        │  NeoBlender DSL (Modeling + Materials/Lighting + Timeline/Rig/IK)
         ▼
 ┌──────────────────────────────────────────────────────────────┐
 │ Core 1: Pure-Rust Fast Engine (`hb`, ~2-3 MB native binary)  │
-│  • hb-dsl:     Declarative Pipe + Scene + Timeline language  │
+│  • neoblender-dsl:     Declarative Pipe + Scene + Timeline language  │
 │                Content-addressed DAG cache & O(1) snapshots  │
-│  • hb-ir:      Compact Scene/Mesh/Material/Rig/Anim IR       │
-│  • hb-kernel:  Double-precision watertight meshes, BVH CSG,  │
+│  • neoblender-ir:      Compact Scene/Mesh/Material/Rig/Anim IR       │
+│  • neoblender-kernel:  Double-precision watertight meshes, BVH CSG,  │
 │                semantic selectors, modifiers, relational     │
 │                placement, FK + 2-Bone/FABRIK IK, spatial &   │
 │                temporal animation lint                       │
-│  • hb-render:  (A) 3ms CPU Studio Rasterizer (4-view quad,   │
+│  • neoblender-render:  (A) 3ms CPU Studio Rasterizer (4-view quad,   │
 │                    3x3 animation filmstrips + motion trails) │
 │                (B) Cycles-matched PBR path tracer: Metal GPU │
 │                    (hardware RT) or CPU (BVH4), same Sobol   │
 │                    sampler + OIDN-net denoiser (Metal / CPU) │
 │                (C) Dimensioned SVG blueprints + FFmpeg MP4   │
-│  • hb-export:  Native glTF 2.0 (.glb w/ PBR, instancing,     │
+│  • neoblender-export:  Native glTF 2.0 (.glb w/ PBR, instancing,     │
 │                keyframe & skeletal animation), .usda, .obj,  │
 │                .stl, .3mf                                    │
 └───────────────────────────────┬──────────────────────────────┘
                                 │ Incremental Scene & Motion IR
                                 ▼
 ┌──────────────────────────────────────────────────────────────┐
-│ Core 2: Persistent Headless Blender Daemon (`blender_bridge`)│
+│ Core 2: Persistent Headless Blender Daemon (`neoblender_bridge`)│
 │  • Long-lived Unix socket JSON-RPC worker (0ms cold start)   │
 │  • IR -> Native .blend compiler (Collections, Shared Mesh    │
 │    Instances, Principled + Procedural Shader Node Trees,     │
@@ -47,7 +47,7 @@ AI Agent (Fused 5-Tool MCP / CLI / HTTP API, <1k schema tokens)
 
 ### Path tracer devices
 
-`crates/hb-render/src/pathtracer.rs` prepares the scene once (triangles, materials, light-selection CDFs,
+`crates/neoblender-render/src/pathtracer.rs` prepares the scene once (triangles, materials, light-selection CDFs,
 baked world map with its sampling CDFs, multiscatter-GGX metal and dielectric glass tables, camera). The CPU
 loop traces it with a 4-wide BVH (`bvh4.rs`) and skips CPU SAH BVH construction completely when running on GPU.
 On macOS with a ray-tracing GPU, `metal_pt.rs` uploads the scene (cached across unchanged-scene renders via a
@@ -84,7 +84,7 @@ avoid full scene rebuilds per frame:
   with depth/normal/albedo disocclusion rejection and 3×3 neighborhood variance clamping suppresses frame-to-frame
   denoiser shimmer without ghosting.
 
-### Modeling Kernel (`hb-kernel`)
+### Modeling Kernel (`neoblender-kernel`)
 
 - **Dual-BVH CSG Booleans (`csg.rs`, `bvh.rs`)**: `overlapping_tri_masks` restricts BSP construction strictly to
   triangle pairs whose AABBs overlap; `rayon::join` builds and splits both BSP trees in parallel; `classify_inside_fast`
@@ -102,7 +102,7 @@ avoid full scene rebuilds per frame:
 - **metal-nn** (default for GPU renders ≤ 64 spp, images ≤ 2160×2160): `metal_nn.rs` / `metal_nn.metal` run
   OIDN 2.5's RT UNet with OIDN's own `rt_hdr_alb_nrm_small` weights (the network OIDN uses at
   `quality = fast`, which HB already chose for ≤ 64 spp). The weights are vendored in
-  `crates/hb-render/weights/` (Apache-2.0, provenance in its README). Pre/post-processing is OIDN's:
+  `crates/neoblender-render/weights/` (Apache-2.0, provenance in its README). Pre/post-processing is OIDN's:
   autoexposure, PU transfer function, aux sanitising, padding to a multiple of 16.
 - **oidn**: Intel OIDN loaded at run time from Blender (CPU; Metal device for ≤ 16 spp frames in persistent
   processes). Default for CPU renders, > 64 spp, and when `HB_OIDN_QUALITY` / `HB_OIDN_PREFILTER` ask for it.
@@ -127,13 +127,13 @@ How metal-nn runs:
 - **Pipelines.** Built once per process on the prewarm thread. Image sizes are runtime parameters, so a new
   size only allocates its buffers (plans for up to 3 sizes / 1 GiB are kept).
 - **Validation.** `bench/denoise_quality.py` checks it against OIDN on the CPU and against the Cycles
-  references; `crates/hb-render/examples/nn_denoise.rs` times it from `HB_DUMP_AOV` dumps
+  references; `crates/neoblender-render/examples/nn_denoise.rs` times it from `HB_DUMP_AOV` dumps
   (`HB_NN_PROFILE=1` prints per-kernel GPU times).
 
 ## 3. Token-Efficiency Design Principles
 1. **Declarative Pipe + Relational Spatial Layout**: Zero integer vertex indices; semantic edge/face selectors (`top_rim`, `sharp`, `vertical`, `sides`) and relational positioning (`| on(base)`, `| align(base, x=center)`, `| ground()`).
-2. **Fused Single-Turn Operations**: `hb_eval` executes DSL, runs deterministic spatial/topology/temporal lint, renders a preview/filmstrip, and exports `.glb`/`.blend`/`.mp4` in **one** MCP round-trip.
+2. **Fused Single-Turn Operations**: `nb_eval` executes DSL, runs deterministic spatial/topology/temporal lint, renders a preview/filmstrip, and exports `.glb`/`.blend`/`.mp4` in **one** MCP round-trip.
 3. **Zero-Noise Deterministic Lint**: Clean builds emit 0 lint tokens. Defects emit structured 1-line diagnostics with exact penetration/gap metrics and camera framing fix hints.
-4. **Delta-First State Observation**: `hb_observe` returns diffs from the prior turn rather than re-dumping the entire scene graph.
+4. **Delta-First State Observation**: `nb_observe` returns diffs from the prior turn rather than re-dumping the entire scene graph.
 5. **Visual Compression via Contact Sheets**: 4-view geometry quads and 3x3 animation filmstrips with motion trajectory overlays pack an entire geometry/motion review into a single compact PNG.
 6. **Transactional Exploration**: Instant content-addressed `snapshot` / `rollback` / `branch` lets agents backtrack without regenerating scripts.

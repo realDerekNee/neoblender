@@ -1,0 +1,227 @@
+//! Declarative pipe-based 3D modeling, material, animation, and constraint DSL (`neoblender-dsl`).
+//!
+//! Implements the lexer, parser, AST, and transactional `SceneSession` evaluator with O(1)
+//! snapshot/rollback support and nearest-match error diagnostics.
+
+pub mod ast;
+pub mod eval;
+pub mod lexer;
+pub mod parser;
+
+pub use eval::SceneSession;
+pub use parser::parse;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use neoblender_kernel::{analyze_scene_lint, evaluate_frame};
+
+    #[test]
+    fn eval_all_showcase_scripts_cleanly() {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples");
+        for name in [
+            "01_precision_flange.nb",
+            "02_studio_product_turntable.nb",
+            "03_robot_arm_ik.nb",
+            "04_architectural_pavilion.nb",
+        ] {
+            let src = std::fs::read_to_string(dir.join(name)).expect(name);
+            let mut session = SceneSession::new();
+            let (summary, _) = session
+                .eval_script(&src, true)
+                .unwrap_or_else(|e| panic!("{}: {}", name, e));
+            assert!(summary.object_count >= 4, "{}: expected >=4 objs", name);
+            assert!(summary.total_tris > 100, "{}: expected >100 tris", name);
+            let lint = analyze_scene_lint(&session.scene, true);
+            for p in &lint.parts {
+                assert!(
+                    p.stats.watertight,
+                    "{} part '{}' not watertight: {:?}",
+                    name, p.id, p.stats
+                );
+                assert_eq!(p.stats.non_manifold_edges, 0, "{} part '{}' non-manifold", name, p.id);
+            }
+        }
+    }
+
+    #[test]
+    fn lint_warns_about_visible_boolean_tools_only() {
+        let helpers = |src: &str| -> Vec<String> {
+            let mut s = SceneSession::new();
+            s.eval_script(src, true).unwrap();
+            s.lint(false)
+                .warnings
+                .into_iter()
+                .filter(|w| w.starts_with("HELPER["))
+                .collect()
+        };
+        let named = helpers(
+            "p = box(1,1,0.1) | ground()\nh = cyl(0.1, 0.3)\np = p | cut(h)\nt = box(0.1,0.1,0.1)\np = p | merge(t)",
+        );
+        assert_eq!(named.len(), 2, "{named:?}");
+        assert!(
+            named[0].starts_with("HELPER[h]: cut()") && named[1].starts_with("HELPER[t]: merge()"),
+            "{named:?}"
+        );
+        assert!(helpers("p = box(1,1,0.1) | cut(cyl(0.1, 0.3), at=[(0.2,0,0)])").is_empty());
+        assert!(helpers("p = box(1,1,0.1)\n_h = cyl(0.1, 0.3)\np = p | cut(_h)").is_empty());
+        assert!(helpers("p = box(1,1,0.1)\nh = cyl(0.1, 0.3)\np = p | cut(h)\nhide(h)").is_empty());
+        assert!(helpers("p = box(1,1,0.1)\nh = cyl(0.1, 0.3)\np = p | cut(h)\ndelete(h)").is_empty());
+        // The base of a consuming pipe assigned to a new name, while it still overlaps the result.
+        let base = helpers("bar = box(1,0.3,0.2)\n_post = cyl(0.1,0.4) | move(0.4,0,0.3)\npiece = bar | merge(_post)");
+        assert_eq!(base.len(), 1, "{base:?}");
+        assert!(
+            base[0].starts_with("HELPER[bar]: still visible after merge() into piece"),
+            "{base:?}"
+        );
+        assert!(
+            helpers("t = box(0.1,0.1,0.1) | move(0.5,0,0)\nteeth = t | array_radial(4)")[0].starts_with("HELPER[t]")
+        );
+        // Deliberate copies: moved away, plain transforms, or a hidden result.
+        assert!(helpers("a = box(1,1,1)\nb = a | cut(cyl(0.1,2)) | move(3,0,0)").is_empty());
+        assert!(helpers("a = box(1,1,1)\nb = a | move(0.2,0,0)").is_empty());
+        assert!(helpers("a = box(1,1,1)\n_b = a | merge(box(0.2,0.2,2))").is_empty());
+    }
+
+    #[test]
+    fn bare_mesh_statements_become_objects_or_explain() {
+        let mut s = SceneSession::new();
+        let (sum, _) = s
+            .eval_script("cube(0.5) | ground()\ncube(0.2) | move(1,0,0)\nbox(1,1,1)", true)
+            .unwrap();
+        assert_eq!(sum.object_count, 3);
+        for id in ["cube", "cube_2", "box"] {
+            assert!(s.scene.objects.contains_key(id), "missing {id}");
+        }
+        let err = s
+            .eval_script("plate = box(1,1,0.1)\nplate | cut(cyl(0.1, 1))", true)
+            .unwrap_err();
+        assert!(err.starts_with("L2:") && err.contains("plate = plate | ..."), "{err}");
+    }
+
+    #[test]
+    fn lint_flags_a_thin_part_piercing_a_slab() {
+        // No triangle centroid of either part lies inside the other one.
+        let mut s = SceneSession::new();
+        s.eval_script(
+            "top = box(1.2, 0.8, 0.05) | move(0, 0, 0.725)\nleg = box(0.06, 0.06, 0.7) | move(0.5, 0.3, 0.7)",
+            true,
+        )
+        .unwrap();
+        let text = s.lint(false).to_compact_text();
+        assert!(text.contains("INTERSECT[leg <-> top]"), "{text}");
+        // Resting on / touching is not an intersection.
+        s.eval_script(
+            "top = box(1.2, 0.8, 0.05) | move(0, 0, 0.725)\nleg = box(0.06, 0.06, 0.7) | move(0.5, 0.3, 0.35)",
+            true,
+        )
+        .unwrap();
+        assert!(!s.lint(false).to_compact_text().contains("INTERSECT"));
+    }
+
+    #[test]
+    fn camera_targets_accept_objects_and_meshes() {
+        let mut s = SceneSession::new();
+        s.eval_script(
+            "c = cube(0.5) | ground()\n_p = sphere(0.01) | move(0,0,1)\ncam(\"a\", pos=(4,0,1), target=c)\n\
+             orbit_cam(\"a\", target=_p, 0..24)\nlight_area(\"k\", pos=(2,2,3), target=c)",
+            true,
+        )
+        .unwrap();
+        let near = |a: [f64; 3], b: [f64; 3]| a.iter().zip(b).all(|(x, y)| (x - y).abs() < 1e-3);
+        assert!(near(
+            s.scene.cameras.iter().find(|c| c.id == "a").unwrap().target,
+            [0.0, 0.0, 0.25]
+        ));
+        let t = s
+            .scene
+            .animations
+            .iter()
+            .find(|t| t.channel == neoblender_ir::AnimChannel::CameraTarget)
+            .unwrap();
+        assert!(near(t.keyframes[0].value, [0.0, 0.0, 1.0]));
+        assert!(
+            matches!(s.scene.lights[0].kind, neoblender_ir::LightKind::Area { target, .. } if near(target, [0.0, 0.0, 0.25]))
+        );
+    }
+
+    #[test]
+    fn transactional_snapshot_rollback_and_delta_observe() {
+        let mut s = SceneSession::new();
+        let (sum1, _) = s
+            .eval_script(r#"a = box(1,1,1) | ground() | mat("gold")"#, true)
+            .unwrap();
+        assert_eq!(sum1.object_count, 1);
+        s.snapshot("v1");
+
+        let (sum2, diff2) = s
+            .eval_script(r#"b = sphere(0.5) | on(a) | mat("clear_glass")"#, false)
+            .unwrap();
+        assert_eq!(sum2.object_count, 2);
+        assert_eq!(diff2.added, vec!["b".to_string()]);
+        assert_eq!(diff2.unchanged_count, 1);
+
+        s.rollback("v1").unwrap();
+        let (sum3, _) = s.observe_delta();
+        assert_eq!(sum3.object_count, 1);
+    }
+
+    #[test]
+    fn error_scent_suggests_nearest_operator() {
+        let mut s = SceneSession::new();
+        let err = s.eval_script("a = box(1,1,1) | bevl(0.1)", true).unwrap_err();
+        assert!(err.contains("bevel"), "expected suggestion for 'bevel', got: {}", err);
+    }
+
+    /// `ik(..., chain=N)` (an05): the base bone stays upright with chain=2; `chain` belongs to the tip's whole IK
+    /// track, so a later ik() without it keeps the value; bad values are errors.
+    #[test]
+    fn ik_chain_argument() {
+        let rig = r#"timeline(fps=30, frames=60)
+rig("arm") {
+  bone("base", head=(0, 0, 0), tail=(0, 0, 0.4))
+  bone("upper", parent="base", tail=(0, 0, 1.2))
+  bone("forearm", parent="upper", tail=(0, 0.7, 1.2))
+}
+"#;
+        let base_tilt = |src: &str, frame: f64| {
+            let mut s = SceneSession::new();
+            s.eval_script(&format!("{rig}{src}"), true).unwrap();
+            let ev = evaluate_frame(&s.scene, frame);
+            let (_, h, t) = ev.bone_world[&("arm".into(), "base".into())];
+            let d = neoblender_ir::Vec3::from_array(t) - neoblender_ir::Vec3::from_array(h);
+            (d.x * d.x + d.y * d.y).sqrt()
+        };
+        let reach = r#"ik("arm", tip="forearm", 0..40, from=(0, 0.7, 1.2), to=(0.5, 0.5, 0.6), ease="linear""#;
+        assert!(
+            base_tilt(&format!("{reach})"), 40.0) > 0.01,
+            "default chain=0 moves the base"
+        );
+        assert!(base_tilt(&format!("{reach}, chain=2)"), 40.0) < 1e-12);
+        let two_legs = format!(
+            "{reach}, chain=2)\nik(\"arm\", tip=\"forearm\", 40..60, from=(0.5, 0.5, 0.6), to=(-0.4, 0.5, 0.8))"
+        );
+        assert!(base_tilt(&two_legs, 50.0) < 1e-12, "second ik() keeps chain=2");
+        let mut s = SceneSession::new();
+        let err = s.eval_script(&format!("{rig}{reach}, chain=-1)"), true).unwrap_err();
+        assert!(err.contains("chain"), "{err}");
+    }
+
+    #[test]
+    fn robot_arm_ik_evaluates_along_timeline() {
+        let src = std::fs::read_to_string(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/03_robot_arm_ik.nb"),
+        )
+        .unwrap();
+        let mut s = SceneSession::new();
+        s.eval_script(&src, true).unwrap();
+        let f0 = evaluate_frame(&s.scene, 0.0);
+        let f30 = evaluate_frame(&s.scene, 30.0);
+        let (_, _, tip0) = f0.bone_world[&("robot_arm".into(), "forearm".into())];
+        let (_, _, tip30) = f30.bone_world[&("robot_arm".into(), "forearm".into())];
+        let d0 = (neoblender_ir::Vec3::from_array(tip0) - neoblender_ir::Vec3::new(0.0, 0.65, 1.25)).length();
+        let d30 = (neoblender_ir::Vec3::from_array(tip30) - neoblender_ir::Vec3::new(0.55, 0.65, 0.42)).length();
+        assert!(d0 < 1e-2, "f0 tip err={}", d0);
+        assert!(d30 < 1e-2, "f30 tip err={}", d30);
+    }
+}

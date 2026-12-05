@@ -1,12 +1,12 @@
-// HyperBlend for JavaScript: the Rust engine compiled to WebAssembly. Works in Node (>=18) and browsers.
+// NeoBlender for JavaScript: the Rust engine compiled to WebAssembly. Works in Node (>=18) and browsers.
 //
-//   import { evaluate } from 'hyperblend';
+//   import { evaluate } from 'neoblender';
 //   const r = await evaluate(src, { render: 'quad' });   // r.glb, r.render (PNG bytes), r.lint.text, ...
 //
 // Lower level: `await init()` once, then `new Scene()` for incremental sessions.
 
 // Namespace import: optional exports (e.g. lastPathtraceStats) may be absent in slimmer builds.
-import * as wasm from './pkg/hb_wasm.js';
+import * as wasm from './pkg/neoblender_wasm.js';
 
 const isNode = typeof process !== 'undefined' && process.versions != null && process.versions.node != null;
 let readyPromise = null;
@@ -22,7 +22,7 @@ export function init(input) {
     readyPromise = (async () => {
       if (input === undefined && isNode) {
         const fs = await import(/* webpackIgnore: true */ /* @vite-ignore */ 'node:fs/promises');
-        wasm.initSync({ module: await fs.readFile(new URL('./pkg/hb_wasm_bg.wasm', import.meta.url)) });
+        wasm.initSync({ module: await fs.readFile(new URL('./pkg/neoblender_wasm_bg.wasm', import.meta.url)) });
       } else {
         await wasm.default(input === undefined ? undefined : { module_or_path: input });
       }
@@ -43,10 +43,10 @@ export function initFromBytes(bytesOrModule) {
 }
 
 /** Errors from the engine. `kind`: "eval" (script/lint/export error, same text as the CLI) or "panic". */
-export class HyperBlendError extends Error {
+export class NeoBlenderError extends Error {
   constructor(message, kind) {
     super(message);
-    this.name = 'HyperBlendError';
+    this.name = 'NeoBlenderError';
     this.kind = kind;
   }
 }
@@ -55,18 +55,18 @@ function call(fn) {
   try {
     return fn();
   } catch (e) {
-    if (e instanceof HyperBlendError) throw e;
+    if (e instanceof NeoBlenderError) throw e;
     if (typeof WebAssembly !== 'undefined' && e instanceof WebAssembly.RuntimeError) {
       const p = wasm.lastPanic();
-      throw new HyperBlendError(p ? `engine panic: ${p}` : `engine trap: ${e.message}`, 'panic');
+      throw new NeoBlenderError(p ? `engine panic: ${p}` : `engine trap: ${e.message}`, 'panic');
     }
-    if (e instanceof Error) throw new HyperBlendError(e.message, 'eval');
+    if (e instanceof Error) throw new NeoBlenderError(e.message, 'eval');
     throw e;
   }
 }
 
 function requireInit() {
-  if (!initialized) throw new Error('hyperblend: call `await init()` before using Scene');
+  if (!initialized) throw new Error('neoblender: call `await init()` before using Scene');
 }
 
 /** Engine version (same as `hb --version`). Requires init. */
@@ -81,7 +81,7 @@ export function features() {
   return JSON.parse(wasm.features());
 }
 
-/** One modeling session. `eval()` replaces the scene by default (like `hb eval`); `{reset:false}` edits it. */
+/** One modeling session. `eval()` replaces the scene by default (like `neoblender eval`); `{reset:false}` edits it. */
 export class Scene {
   constructor() {
     requireInit();
@@ -108,7 +108,7 @@ export class Scene {
     return JSON.parse(this._s.materialsJson());
   }
 
-  /** Lint: `{clean, text, cliText, report}`; `cliText` is exactly what `hb eval --lint` prints. */
+  /** Lint: `{clean, text, cliText, report}`; `cliText` is exactly what `neoblender eval --lint` prints. */
   lint() {
     const l = JSON.parse(call(() => this._s.lintJson()));
     return { clean: l.clean, text: l.text, cliText: l.cli_text, report: l.report };
@@ -140,7 +140,7 @@ export class Scene {
    */
   renderPathtrace({ width = 800, height = 600, samples = 12, frame, denoise = true, look = 'agx', exposure = 0 } = {}) {
     if (typeof this._s.renderPathtrace !== 'function') {
-      throw new HyperBlendError('this build was compiled without the path tracer', 'eval');
+      throw new NeoBlenderError('this build was compiled without the path tracer', 'eval');
     }
     const t0 = performance.now();
     const png = call(() =>
@@ -169,7 +169,7 @@ export class Scene {
 
 /**
  * One-shot: evaluate a script and return what was asked for.
- * @param {string} src HyperBlend DSL
+ * @param {string} src NeoBlender DSL
  * @param {object} [opts] `{lint=true, glb=true, render=false|true|view, filmstrip=false, svg=false,
  *   pathtrace=false|{samples, denoise, look, exposure}, width=800, height=600, frame}`
  */

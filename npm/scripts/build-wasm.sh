@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Build crates/hb-wasm for wasm32 and generate npm/pkg/ (JS glue + .wasm).
+# Build crates/neoblender-wasm for wasm32 and generate npm/pkg/ (JS glue + .wasm).
 #   npm/scripts/build-wasm.sh            # profile wasm-release (opt-level s, fat LTO) + wasm-opt -Oz
 #   PROFILE=wasm-min npm/scripts/build-wasm.sh   # smallest (opt-level z), ~1.5x slower rendering
 #   PROFILE=release npm/scripts/build-wasm.sh   # workspace release profile instead
@@ -14,14 +14,14 @@ features="${FEATURES:-}"
 
 cd "$root"
 # shellcheck disable=SC2086
-cargo build -p hb-wasm --target wasm32-unknown-unknown --profile "$profile" $features
-raw="$root/target/wasm32-unknown-unknown/$profile/hb_wasm.wasm"
+cargo build -p neoblender-wasm --target wasm32-unknown-unknown --profile "$profile" $features
+raw="$root/target/wasm32-unknown-unknown/$profile/neoblender_wasm.wasm"
 
 rm -rf "$here/pkg"
-wasm-bindgen --target web --out-dir "$here/pkg" --out-name hb_wasm "$raw"
+wasm-bindgen --target web --out-dir "$here/pkg" --out-name neoblender_wasm "$raw"
 rm -f "$here/pkg/.gitignore" "$here/pkg/package.json"
 
-wasm="$here/pkg/hb_wasm_bg.wasm"
+wasm="$here/pkg/neoblender_wasm_bg.wasm"
 if [ "${NO_WASM_OPT:-0}" != "1" ] && command -v wasm-opt >/dev/null 2>&1; then
   # wasm-bindgen output uses these post-MVP features (enabled by default in Rust's wasm32 target).
   wasm-opt -Oz --enable-bulk-memory --enable-nontrapping-float-to-int --enable-sign-ext \
@@ -34,4 +34,4 @@ cp "$root/SKILL.md" "$here/SKILL.md"
 
 size=$(wc -c < "$wasm" | tr -d ' ')
 gz=$(gzip -9 -c "$wasm" | wc -c | tr -d ' ')
-echo "hb_wasm_bg.wasm: $size bytes raw, $gz bytes gzip -9 (profile=$profile)"
+echo "neoblender_wasm_bg.wasm: $size bytes raw, $gz bytes gzip -9 (profile=$profile)"

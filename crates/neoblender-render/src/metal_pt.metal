@@ -1,0 +1,2217 @@
+// NeoBlender Metal path tracer: a line-by-line port of pathtracer.rs (Cycles-matched shading) that uses the
+// GPU's ray-tracing hardware for intersection. Keep it in sync with the CPU tracer; the Rust side checks the
+// two agree statistically (tests/gpu_parity).
+
+#include <metal_stdlib>
+#include <metal_raytracing>
+using namespace metal;
+using namespace raytracing;
+
+#define PI_F 3.14159265358979323846f
+#define TAU_F 6.28318530717958647692f
+#define INV_PI_F 0.31830988618379067154f
+
+constant uint MAX_DIFFUSE = 4;
+constant uint MAX_GLOSSY = 4;
+constant uint MAX_TRANSMISSION = 12;
+constant uint MAX_TRANSPARENT = 8;
+constant uint MAX_VOLUME = 0;
+constant float CLAMP_INDIRECT = 30.0f;
+constant float FILTER_GLOSSY = 1.0f;
+constant float COAT_IOR = 1.5f;
+constant float WEIGHT_CUTOFF = 1e-5f;
+constant uint TAB_RES = 16;
+
+// Compile-time specialization constants: dead-strip transparent intersection_query and volume math when unused.
+constant bool FC_HAS_TRANSPARENT [[function_constant(0)]];
+constant bool FC_HAS_VOLUME [[function_constant(1)]];
+
+struct Params {
+    uint width, height, sample_start, sample_count;
+    uint seed, max_bounce, n_lights, n_mesh;
+    int env_entry, mesh_entry;
+    uint env_w, env_h;
+    float env_strength, env_total;
+    uint env_solid, n_sel;
+    float4 env_solid_color;
+    float4 eye, fwd, right, up;
+    float half_w, half_h, aperture, focus;
+    float pixel_spread, fog_anisotropy; uint has_transparent, n_opaque;
+    float4 fog_color_density;
+    float adaptive_threshold; uint adaptive_min_spp, has_cam_motion, pad_a1;
+    float4 eye1, fwd1, right1, up1;
+};
+
+struct AliasEntry { float prob; uint alias; };
+struct TriG { float4 gn; half4 n0, n1, n2; uint mat, obj; };
+struct TriV { float4 v0, e1, e2; };
+// base = (rgb, roughness); p1 = (metallic, ior, transmission, coat); p2 = (coat_rough, transparency, bump_strength, bump_distance)
+struct MatG { float4 base, p1, p2, emis, color2; uint proc; float pscale; float pa; uint flags; };
+// kind 0 rect: a=(c, lu) b=(u, lv) c=(v,0) d=(n,0); kind 1 point/spot: a=(p, r) b=(axis, cos_half) c=(smooth,..); kind 2 sun: a=(d, cos_half) b=(t,0) c=(bt,0)
+struct LightG { uint kind, has_spot, pad0, pad1; float4 a, b, c, d, le; };
+struct MeshL { uint tri; float area; float pm; uint pad1; float4 le; };
+
+struct Ctx {
+    constant Params *P;
+    device const TriG *tris;
+    device const TriV *triv;
+    device const MatG *mats;
+    device const float4 *objinv;
+    device const LightG *lights;
+    device const float *sel_cdf;
+    device const float *sel_pdf;
+    device const MeshL *meshl;
+    device const AliasEntry *mesh_alias;
+    device const uint *tri_to_mesh;
+    device const float4 *env_px;
+    device const AliasEntry *env_alias;
+    device const float *tab; // e[256] | e_avg[16] | s_ior[4096] | glass_e[4096] | glass_e_inv[4096] | glass_e_avg[256] | glass_e_inv_avg[256]
+    device const uint *sobol;
+    device const float *ftab;
+    device const uint *prim_to_tri;
+};
+
+// ------------------------------------------------------------------------------------------------
+// helpers
+// ------------------------------------------------------------------------------------------------
+
+inline float avg3(float3 a) { return (a.x + a.y + a.z) * (1.0f / 3.0f); }
+inline float maxc(float3 a) { return max(a.x, max(a.y, a.z)); }
+inline bool is_zero(float3 a) { return a.x == 0.0f && a.y == 0.0f && a.z == 0.0f; }
+inline float3 safe_normalize(float3 a) {
+    float l = length(a);
+    return l > 1e-20f ? a / l : float3(0, 0, 1);
+}
+inline void make_frame(float3 n, thread float3 &t, thread float3 &b) {
+    float s = copysign(1.0f, n.z);
+    float a = -1.0f / (s + n.z);
+    float bb = n.x * n.y * a;
+    t = float3(1.0f + s * n.x * n.x * a, s * bb, -s * n.x);
+    b = float3(bb, s + n.y * n.y * a, -n.y);
+}
+inline float3 to_local(float3 v, float3 t, float3 b, float3 n) { return float3(dot(v, t), dot(v, b), dot(v, n)); }
+inline float3 to_world(float3 v, float3 t, float3 b, float3 n) { return v.x * t + v.y * b + v.z * n; }
+inline float power_heuristic(float a, float b) {
+    float a2 = a * a, b2 = b * b;
+    if (a2 + b2 <= 0.0f || !isfinite(a2)) return 1.0f;
+    return a2 / (a2 + b2);
+}
+inline float2 sample_disk(float u1, float u2) {
+    float a = 2.0f * u1 - 1.0f, b = 2.0f * u2 - 1.0f;
+    if (a == 0.0f && b == 0.0f) return float2(0);
+    float r, phi;
+    if (a * a > b * b) { r = a; phi = (PI_F / 4.0f) * (b / a); }
+    else { r = b; phi = (PI_F / 2.0f) - (PI_F / 4.0f) * (a / b); }
+    return float2(r * cos(phi), r * sin(phi));
+}
+inline float3 sample_cos_hemisphere(float u1, float u2) {
+    float2 d = sample_disk(u1, u2);
+    return float3(d.x, d.y, sqrt(max(1.0f - d.x * d.x - d.y * d.y, 0.0f)));
+}
+inline float hg_phase(float cos_theta, float g) {
+    float g2 = g * g;
+    float denom = max(1.0f + g2 - 2.0f * g * cos_theta, 1e-6f);
+    return (1.0f - g2) / (4.0f * PI_F * denom * sqrt(denom));
+}
+inline float3 sample_hg(float3 d, float g, float u1, float u2, thread float &pdf) {
+    float cos_theta;
+    if (fabs(g) < 1e-3f) {
+        cos_theta = 1.0f - 2.0f * u1;
+    } else {
+        float sq = (1.0f - g * g) / (1.0f - g + 2.0f * g * u1);
+        cos_theta = clamp((1.0f + g * g - sq * sq) / (2.0f * g), -1.0f, 1.0f);
+    }
+    float sin_theta = sqrt(max(1.0f - cos_theta * cos_theta, 0.0f));
+    float phi = TAU_F * u2;
+    float3 t, b;
+    make_frame(d, t, b);
+    pdf = hg_phase(cos_theta, g);
+    return safe_normalize(to_world(float3(sin_theta * cos(phi), sin_theta * sin(phi), cos_theta), t, b, d));
+}
+inline float3 ensure_valid_specular_reflection(float3 ng, float3 i, float3 n) {
+    float iz = dot(i, ng);
+    if (iz <= 0.0f) return ng;
+    float ndi = dot(n, i);
+    if (ndi <= 1e-4f) {
+        float t = clamp((1e-3f - ndi) / max(iz - ndi, 1e-6f), 0.0f, 1.0f);
+        n = safe_normalize(n * (1.0f - t) + ng * t);
+        ndi = dot(n, i);
+    }
+    float3 r = n * (2.0f * ndi) - i;
+    float threshold = min(0.9f * iz, 0.01f);
+    if (dot(ng, r) >= threshold) return n;
+    float3 xv = n - ng * dot(n, ng);
+    if (dot(xv, xv) < 1e-12f) return ng;
+    float3 x = safe_normalize(xv);
+    float ix = dot(i, x);
+    float a = ix * ix + iz * iz;
+    float b = 2.0f * (a + iz * threshold);
+    float c = (threshold + iz) * (threshold + iz);
+    float disc = sqrt(max(b * b - 4.0f * a * c, 0.0f));
+    float nz2 = ix < 0.0f ? 0.25f * (b + disc) / a : 0.25f * (b - disc) / a;
+    float nx = sqrt(max(1.0f - nz2, 0.0f));
+    float nz = sqrt(max(nz2, 0.0f));
+    return safe_normalize(x * nx + ng * nz);
+}
+// Ray Tracing Gems ch. 6: robust origin offset along the (ray-side) geometric normal.
+inline float3 offset_ray(float3 p, float3 n) {
+    const float origin = 1.0f / 32.0f;
+    const float float_scale = 1.0f / 65536.0f;
+    const float int_scale = 256.0f;
+    int3 of_i = int3(int_scale * n.x, int_scale * n.y, int_scale * n.z);
+    float3 p_i = float3(as_type<float>(as_type<int>(p.x) + ((p.x < 0) ? -of_i.x : of_i.x)),
+                        as_type<float>(as_type<int>(p.y) + ((p.y < 0) ? -of_i.y : of_i.y)),
+                        as_type<float>(as_type<int>(p.z) + ((p.z < 0) ? -of_i.z : of_i.z)));
+    return float3(fabs(p.x) < origin ? p.x + float_scale * n.x : p_i.x,
+                  fabs(p.y) < origin ? p.y + float_scale * n.y : p_i.y,
+                  fabs(p.z) < origin ? p.z + float_scale * n.z : p_i.z);
+}
+
+// ------------------------------------------------------------------------------------------------
+// Owen-scrambled Sobol (identical integer math to sampler.rs)
+// ------------------------------------------------------------------------------------------------
+
+inline uint hash_u32(uint x) {
+    x ^= x >> 16; x *= 0x7feb352du; x ^= x >> 15; x *= 0x846ca68bu; x ^= x >> 16; return x;
+}
+inline uint hash_combine(uint seed, uint v) { return seed ^ (v + 0x9e3779b9u + (seed << 6) + (seed >> 2)); }
+inline uint laine_karras(uint x, uint seed) {
+    x += seed; x ^= x * 0x6c50b47cu; x ^= x * 0xb82f1e52u; x ^= x * 0xc7afe638u; x ^= x * 0x8d22f6e6u; return x;
+}
+inline uint nus(uint x, uint seed) { return reverse_bits(laine_karras(reverse_bits(x), seed)); }
+inline float to_unit(uint x) { return min(float(x >> 8) * (1.0f / 16777216.0f), 0.99999994f); }
+
+struct Sampler { uint pixel_seed; uint sample_index; uint group; };
+inline Sampler sampler_new(uint px, uint py, uint frame_seed, uint si) {
+    Sampler s;
+    s.pixel_seed = hash_u32(hash_combine(hash_u32((px * 0x8da6b343u) ^ (py * 0xd8163841u)), frame_seed));
+    s.sample_index = si;
+    s.group = 0;
+    return s;
+}
+inline uint sobol(device const uint *T, uint index, uint dim) {
+    device const uint *t = T + dim * 1024u;
+    return t[index & 0xffu] ^ t[256u + ((index >> 8) & 0xffu)] ^ t[512u + ((index >> 16) & 0xffu)] ^ t[768u + (index >> 24)];
+}
+inline float4 next4(thread Sampler &s, device const uint *T) {
+    uint seed = hash_u32(hash_combine(s.pixel_seed, s.group));
+    s.group += 1;
+    uint idx = nus(s.sample_index, seed);
+    float4 o;
+    for (uint d = 0; d < 4; d++) {
+        uint sv = sobol(T, idx, d);
+        uint dseed = hash_u32(hash_combine(seed, d + 1));
+        o[d] = to_unit(nus(sv, dseed));
+    }
+    return o;
+}
+inline float next1(thread Sampler &s) {
+    uint seed = hash_u32(hash_combine(s.pixel_seed ^ 0xa511e9b3u, s.group));
+    s.group += 1;
+    uint idx = nus(s.sample_index, seed);
+    return to_unit(nus(reverse_bits(idx), hash_u32(seed ^ 0x68e31da4u)));
+}
+
+// ------------------------------------------------------------------------------------------------
+// Cycles procedural textures (cycles_tex.rs)
+// ------------------------------------------------------------------------------------------------
+
+inline uint rotl(uint x, uint k) { return (x << k) | (x >> (32u - k)); }
+inline uint hash_uint3(uint kx, uint ky, uint kz) {
+    uint init = 0xdeadbeefu + (3u << 2) + 13u;
+    uint a = init + kx, b = init + ky, c = init + kz;
+    c ^= b; c -= rotl(b, 14);
+    a ^= c; a -= rotl(c, 11);
+    b ^= a; b -= rotl(a, 25);
+    c ^= b; c -= rotl(b, 16);
+    a ^= c; a -= rotl(c, 4);
+    b ^= a; b -= rotl(a, 14);
+    c ^= b; c -= rotl(b, 24);
+    return c;
+}
+inline float fade(float t) { return t * t * t * (t * (t * 6.0f - 15.0f) + 10.0f); }
+constant float3 GRAD3_LUT[16] = {
+    float3( 1,  1,  0), float3(-1,  1,  0), float3( 1, -1,  0), float3(-1, -1,  0),
+    float3( 1,  0,  1), float3(-1,  0,  1), float3( 1,  0, -1), float3(-1,  0, -1),
+    float3( 0,  1,  1), float3( 0, -1,  1), float3( 0,  1, -1), float3( 0, -1, -1),
+    float3( 1,  1,  0), float3( 0, -1,  1), float3(-1,  1,  0), float3( 0, -1, -1),
+};
+inline float dfade(float t) { float tm = t - 1.0f; return 30.0f * t * t * tm * tm; }
+inline float grad3(uint hash, float x, float y, float z) {
+    float3 g = GRAD3_LUT[hash & 15u];
+    return g.x * x + g.y * y + g.z * z;
+}
+inline float4 perlin_3d_grad(float x, float y, float z) {
+    float flx = floor(x), fly = floor(y), flz = floor(z);
+    float fx = x - flx, fy = y - fly, fz = z - flz;
+    uint x0 = uint(int(flx)), y0 = uint(int(fly)), z0 = uint(int(flz));
+    uint x1 = x0 + 1u, y1 = y0 + 1u, z1 = z0 + 1u;
+    float u = fade(fx), v = fade(fy), w = fade(fz);
+    float du = dfade(fx), dv = dfade(fy), dw = dfade(fz);
+    float3 g000 = GRAD3_LUT[hash_uint3(x0, y0, z0) & 15u];
+    float3 g100 = GRAD3_LUT[hash_uint3(x1, y0, z0) & 15u];
+    float3 g010 = GRAD3_LUT[hash_uint3(x0, y1, z0) & 15u];
+    float3 g110 = GRAD3_LUT[hash_uint3(x1, y1, z0) & 15u];
+    float3 g001 = GRAD3_LUT[hash_uint3(x0, y0, z1) & 15u];
+    float3 g101 = GRAD3_LUT[hash_uint3(x1, y0, z1) & 15u];
+    float3 g011 = GRAD3_LUT[hash_uint3(x0, y1, z1) & 15u];
+    float3 g111 = GRAD3_LUT[hash_uint3(x1, y1, z1) & 15u];
+    float d000 = dot(g000, float3(fx,        fy,        fz));
+    float d100 = dot(g100, float3(fx - 1.0f, fy,        fz));
+    float d010 = dot(g010, float3(fx,        fy - 1.0f, fz));
+    float d110 = dot(g110, float3(fx - 1.0f, fy - 1.0f, fz));
+    float d001 = dot(g001, float3(fx,        fy,        fz - 1.0f));
+    float d101 = dot(g101, float3(fx - 1.0f, fy,        fz - 1.0f));
+    float d011 = dot(g011, float3(fx,        fy - 1.0f, fz - 1.0f));
+    float d111 = dot(g111, float3(fx - 1.0f, fy - 1.0f, fz - 1.0f));
+    float k0 = d000;
+    float k1 = d100 - d000;
+    float k2 = d010 - d000;
+    float k3 = d001 - d000;
+    float k4 = d000 - d100 - d010 + d110;
+    float k5 = d000 - d010 - d001 + d011;
+    float k6 = d000 - d100 - d001 + d101;
+    float k7 = -d000 + d100 + d010 - d110 + d001 - d101 - d011 + d111;
+    float val = k0 + k1 * u + k2 * v + k3 * w + k4 * u * v + k5 * v * w + k6 * w * u + k7 * u * v * w;
+    float3 gi = mix(mix(mix(g000, g100, u), mix(g010, g110, u), v),
+                    mix(mix(g001, g101, u), mix(g011, g111, u), v), w);
+    float3 gr = gi + float3(du * (k1 + k4 * v + k6 * w + k7 * v * w),
+                            dv * (k2 + k5 * w + k4 * u + k7 * w * u),
+                            dw * (k3 + k6 * u + k5 * v + k7 * u * v));
+    return float4(val, gr);
+}
+inline float4 snoise_3d_grad(float3 p) {
+    float4 r = perlin_3d_grad(p.x, p.y, p.z);
+    return isfinite(r.x) ? (0.9820f * r) : float4(0.0f);
+}
+inline float4 noise_fbm_grad(float3 p, float detail, float roughness, float lacunarity) {
+    float fscale = 1.0f, amp = 1.0f, maxamp = 0.0f, sum = 0.0f;
+    float3 gsum = float3(0.0f);
+    int n = int(detail);
+    for (int i = 0; i <= n; i++) {
+        float4 t = snoise_3d_grad(fscale * p);
+        sum += t.x * amp;
+        gsum += t.yzw * (amp * fscale);
+        maxamp += amp;
+        amp *= roughness;
+        fscale *= lacunarity;
+    }
+    float rmd = detail - floor(detail);
+    if (rmd != 0.0f) {
+        float4 t = snoise_3d_grad(fscale * p);
+        float sum2 = sum + t.x * amp;
+        float3 gsum2 = gsum + t.yzw * (amp * fscale);
+        float inv1 = 0.5f / maxamp;
+        float inv2 = 0.5f / (maxamp + amp);
+        float v = mix(sum * inv1 + 0.5f, sum2 * inv2 + 0.5f, rmd);
+        float3 g = mix(gsum * inv1, gsum2 * inv2, rmd);
+        return float4(v, g);
+    }
+    float inv = 0.5f / maxamp;
+    return float4(sum * inv + 0.5f, gsum * inv);
+}
+inline float4 tex_noise_fac_grad(float3 co, float scale, float detail, float roughness, float lacunarity) {
+    float4 r = noise_fbm_grad(co * scale, clamp(detail, 0.0f, 15.0f), max(roughness, 0.0f), lacunarity);
+    return float4(r.x, r.yzw * scale);
+}
+inline float4 wave_sin_grad(uint kind, float3 p_in, float distortion, float detail, float dscale, float droughness) {
+    float3 p = (p_in + 0.000001f) * 0.999999f;
+    float n;
+    float3 gn;
+    if (kind == 0u) {
+        float r = sqrt(p.x * p.x + p.y * p.y);
+        n = r * 20.0f;
+        gn = r > 1e-7f ? float3(p.x / r * 20.0f, p.y / r * 20.0f, 0.0f) : float3(0.0f);
+    } else {
+        n = (p.x + p.y + p.z) * 10.0f;
+        gn = float3(10.0f, 10.0f, 10.0f);
+    }
+    if (distortion != 0.0f) {
+        float4 fg = noise_fbm_grad(p * dscale, clamp(detail, 0.0f, 15.0f), clamp(droughness, 0.0f, 1.0f), 2.0f);
+        n += distortion * (fg.x * 2.0f - 1.0f);
+        gn += (distortion * 2.0f * dscale) * fg.yzw;
+    }
+    float a = n - PI_F * 0.5f;
+    float val = 0.5f + 0.5f * sin(a);
+    float3 gv = (0.5f * cos(a) * 0.999999f) * gn;
+    return float4(val, gv);
+}
+inline float bi_mix(float v0, float v1, float v2, float v3, float x, float y) {
+    float x1 = 1.0f - x;
+    return (1.0f - y) * (v0 * x1 + v1 * x) + y * (v2 * x1 + v3 * x);
+}
+inline float perlin_3d(float x, float y, float z) {
+    float flx = floor(x), fly = floor(y), flz = floor(z);
+    float fx = x - flx, fy = y - fly, fz = z - flz;
+    uint x0 = uint(int(flx)), y0 = uint(int(fly)), z0 = uint(int(flz));
+    uint x1 = x0 + 1u, y1 = y0 + 1u, z1 = z0 + 1u;
+    float u = fade(fx), v = fade(fy), w = fade(fz);
+    float a = bi_mix(grad3(hash_uint3(x0, y0, z0), fx, fy, fz),
+                     grad3(hash_uint3(x1, y0, z0), fx - 1.0f, fy, fz),
+                     grad3(hash_uint3(x0, y1, z0), fx, fy - 1.0f, fz),
+                     grad3(hash_uint3(x1, y1, z0), fx - 1.0f, fy - 1.0f, fz), u, v);
+    float b = bi_mix(grad3(hash_uint3(x0, y0, z1), fx, fy, fz - 1.0f),
+                     grad3(hash_uint3(x1, y0, z1), fx - 1.0f, fy, fz - 1.0f),
+                     grad3(hash_uint3(x0, y1, z1), fx, fy - 1.0f, fz - 1.0f),
+                     grad3(hash_uint3(x1, y1, z1), fx - 1.0f, fy - 1.0f, fz - 1.0f), u, v);
+    return (1.0f - w) * a + w * b;
+}
+inline float snoise_3d(float3 p) {
+    float r = perlin_3d(p.x, p.y, p.z);
+    return 0.9820f * (isfinite(r) ? r : 0.0f);
+}
+inline float noise_fbm(float3 p, float detail, float roughness, float lacunarity) {
+    float fscale = 1.0f, amp = 1.0f, maxamp = 0.0f, sum = 0.0f;
+    int n = int(detail);
+    for (int i = 0; i <= n; i++) {
+        float t = snoise_3d(fscale * p);
+        sum += t * amp;
+        maxamp += amp;
+        amp *= roughness;
+        fscale *= lacunarity;
+    }
+    float rmd = detail - floor(detail);
+    if (rmd != 0.0f) {
+        float t = snoise_3d(fscale * p);
+        float sum2 = sum + t * amp;
+        float a = 0.5f * sum / maxamp + 0.5f;
+        float b = 0.5f * sum2 / (maxamp + amp) + 0.5f;
+        return (1.0f - rmd) * a + rmd * b;
+    }
+    return 0.5f * sum / maxamp + 0.5f;
+}
+inline float tex_noise_fac(float3 co, float scale, float detail, float roughness, float lacunarity) {
+    return noise_fbm(co * scale, clamp(detail, 0.0f, 15.0f), max(roughness, 0.0f), lacunarity);
+}
+// kind: 0 rings Z, 1 bands diagonal
+inline float wave_sin(uint kind, float3 p_in, float distortion, float detail, float dscale, float droughness) {
+    float3 p = (p_in + 0.000001f) * 0.999999f;
+    float n = kind == 0u ? sqrt(p.x * p.x + p.y * p.y) * 20.0f : (p.x + p.y + p.z) * 10.0f;
+    if (distortion != 0.0f) {
+        n += distortion * (noise_fbm(p * dscale, clamp(detail, 0.0f, 15.0f), clamp(droughness, 0.0f, 1.0f), 2.0f) * 2.0f - 1.0f);
+    }
+    return 0.5f + 0.5f * sin(n - PI_F * 0.5f);
+}
+inline float svm_checker(float3 p) {
+    float x = (p.x + 0.000001f) * 0.999999f, y = (p.y + 0.000001f) * 0.999999f, z = (p.z + 0.000001f) * 0.999999f;
+    uint xi = uint(abs(int(floor(x)))), yi = uint(abs(int(floor(y)))), zi = uint(abs(int(floor(z))));
+    return (uint((xi % 2u) == (yi % 2u)) == (zi % 2u)) ? 1.0f : 0.0f;
+}
+inline float eval_height(device const MatG &m, float3 co) {
+    switch (m.proc) {
+        case 1: return tex_noise_fac(co, m.pscale, m.pa, 0.55f, 2.0f);
+        case 2: return svm_checker(co * m.pscale);
+        case 3: {
+            float s = max(m.pscale, 0.1f);
+            return wave_sin(0u, float3(co.x * s, co.y * s, co.z * 0.22f * s), max(m.pa * 0.45f, 1.0f), 4.5f, 2.0f, 0.55f);
+        }
+        case 4: {
+            float s = max(m.pscale, 0.1f);
+            return wave_sin(1u, co * s, 8.5f, 6.0f, 2.0f, 0.6f);
+        }
+        case 5: {
+            float3 q = float3(co.x * m.pscale, co.y * max(m.pscale * 0.08f, 1.0f), co.z * m.pscale);
+            return tex_noise_fac(q, 1.0f, 8.0f, 0.65f, 2.0f);
+        }
+        default: return 0.0f;
+    }
+}
+inline float4 eval_height_grad(device const MatG &m, float3 co) {
+    switch (m.proc) {
+        case 1: return tex_noise_fac_grad(co, m.pscale, m.pa, 0.55f, 2.0f);
+        case 2: return float4(svm_checker(co * m.pscale), 0.0f, 0.0f, 0.0f);
+        case 3: {
+            float s = max(m.pscale, 0.1f);
+            float3 sc = float3(s, s, 0.22f * s);
+            float4 r = wave_sin_grad(0u, co * sc, max(m.pa * 0.45f, 1.0f), 4.5f, 2.0f, 0.55f);
+            return float4(r.x, r.yzw * sc);
+        }
+        case 4: {
+            float s = max(m.pscale, 0.1f);
+            float4 r = wave_sin_grad(1u, co * s, 8.5f, 6.0f, 2.0f, 0.6f);
+            return float4(r.x, r.yzw * s);
+        }
+        case 5: {
+            float3 sc = float3(m.pscale, max(m.pscale * 0.08f, 1.0f), m.pscale);
+            float4 r = tex_noise_fac_grad(co * sc, 1.0f, 8.0f, 0.65f, 2.0f);
+            return float4(r.x, r.yzw * sc);
+        }
+        default: return float4(0.0f);
+    }
+}
+inline float3 color_ramp2(float fac, float p0, float3 c0, float p1, float3 c1) {
+    if (fac <= p0) return c0;
+    if (fac >= p1) return c1;
+    return c0 + (c1 - c0) * ((fac - p0) / (p1 - p0));
+}
+inline float map_range01(float v, float to_min, float to_max) {
+    float r = to_min + v * (to_max - to_min);
+    return clamp(r, min(to_min, to_max), max(to_min, to_max));
+}
+inline void graph_from_fac(device const MatG &m, float f, thread float3 &albedo, thread float &rough) {
+    float3 base = m.base.xyz;
+    float r = m.base.w;
+    albedo = base;
+    rough = r;
+    switch (m.proc) {
+        case 1: albedo = base + (m.color2.xyz - base) * clamp(f, 0.0f, 1.0f); break;
+        case 2: albedo = f == 1.0f ? base : m.color2.xyz; break;
+        case 3:
+            albedo = color_ramp2(f, 0.2f, m.color2.xyz, 0.8f, base);
+            rough = map_range01(f, max(r - 0.10f, 0.05f), min(r + 0.10f, 0.98f));
+            break;
+        case 4: albedo = color_ramp2(f, 0.25f, base, 0.85f, m.color2.xyz); break;
+        case 5: {
+            float delta = clamp(m.pa * 0.6f, 0.02f, 0.35f);
+            rough = map_range01(f, max(r - delta, 0.02f), min(r + delta, 0.95f));
+            break;
+        }
+        default: break;
+    }
+}
+
+// ------------------------------------------------------------------------------------------------
+// microfacet (microfacet.rs)
+// ------------------------------------------------------------------------------------------------
+
+inline float ggx_d(float cos_nh, float a2) {
+    float c2 = cos_nh * cos_nh;
+    float d = c2 * (a2 - 1.0f) + 1.0f;
+    return a2 / max(PI_F * d * d, 1e-30f);
+}
+inline float ggx_lambda(float c, float a2) {
+    float c2 = max(c * c, 1e-12f);
+    float tan2 = max((1.0f - c2) / c2, 0.0f);
+    return 0.5f * (sqrt(1.0f + a2 * tan2) - 1.0f);
+}
+inline float2 fresnel_dielectric(float cos_i, float eta) {
+    float ci = clamp(cos_i, 0.0f, 1.0f);
+    float sin_t2 = (1.0f - ci * ci) / (eta * eta);
+    if (sin_t2 >= 1.0f) return float2(1.0f, 0.0f);
+    float ct = sqrt(1.0f - sin_t2);
+    float rs = (ci - eta * ct) / (ci + eta * ct);
+    float rp = (eta * ci - ct) / (eta * ci + ct);
+    return float2(0.5f * (rs * rs + rp * rp), ct);
+}
+inline float f0_from_ior(float ior) { float r = (ior - 1.0f) / (ior + 1.0f); return r * r; }
+inline float fresnel_dielectric_fss(float eta) {
+    if (eta < 1.0f) return 0.997118f + eta * (0.1014f - eta * (0.965241f + eta * 0.130607f));
+    return (eta - 1.0f) / (4.08567f + 1.00071f * eta);
+}
+inline float3 sample_vndf(float3 wi, float alpha, float u1, float u2) {
+    float3 v = float3(alpha * wi.x, alpha * wi.y, wi.z);
+    v /= max(length(v), 1e-12f);
+    float phi = TAU_F * u1;
+    float z = (1.0f - u2) * (1.0f + v.z) - v.z;
+    float st = sqrt(max(1.0f - z * z, 0.0f));
+    float3 h = float3(st * cos(phi) + v.x, st * sin(phi) + v.y, z + v.z);
+    float3 m = float3(alpha * h.x, alpha * h.y, max(h.z, 1e-7f));
+    return m / length(m);
+}
+inline void lerp_idx(float x, thread uint &i0, thread uint &i1, thread float &t) {
+    float xx = clamp(x, 0.0f, 1.0f) * float(TAB_RES - 1);
+    i0 = min(uint(xx), TAB_RES - 1);
+    i1 = min(i0 + 1, TAB_RES - 1);
+    t = xx - float(i0);
+}
+inline float2 tab_e(device const float *tab, float alpha, float mu) {
+    uint r0, r1, y0, y1; float tr, ty;
+    lerp_idx(sqrt(max(alpha, 0.0f)), r0, r1, tr);
+    lerp_idx(sqrt(max(mu, 0.0f)), y0, y1, ty);
+    float a = tab[r0 * TAB_RES + y0] * (1.0f - ty) + tab[r0 * TAB_RES + y1] * ty;
+    float b = tab[r1 * TAB_RES + y0] * (1.0f - ty) + tab[r1 * TAB_RES + y1] * ty;
+    float e = a * (1.0f - tr) + b * tr;
+    device const float *ea = tab + TAB_RES * TAB_RES;
+    float eav = ea[r0] * (1.0f - tr) + ea[r1] * tr;
+    return float2(e, eav);
+}
+inline float tab_s_ior(device const float *tab, float alpha, float mu, float ior) {
+    device const float *s = tab + TAB_RES * TAB_RES + TAB_RES;
+    uint r[2], y[2], z[2]; float tr, ty, tz;
+    lerp_idx(sqrt(max(alpha, 0.0f)), r[0], r[1], tr);
+    lerp_idx(sqrt(max(mu, 0.0f)), y[0], y[1], ty);
+    lerp_idx(sqrt(fabs((ior - 1.0f) / (ior + 1.0f))), z[0], z[1], tz);
+    float wr[2] = {1.0f - tr, tr}, wy[2] = {1.0f - ty, ty}, wz[2] = {1.0f - tz, tz};
+    float acc = 0.0f;
+    for (int a = 0; a < 2; a++)
+        for (int b = 0; b < 2; b++)
+            for (int c = 0; c < 2; c++)
+                acc += s[(r[a] * TAB_RES + y[b]) * TAB_RES + z[c]] * wr[a] * wy[b] * wz[c];
+    return acc;
+}
+inline float3 energy_multiplier(device const float *tab, float alpha, float mu, float3 fss) {
+    float2 ee = tab_e(tab, alpha, mu);
+    float missing = (1.0f - ee.x) / ee.x;
+    float3 out;
+    for (int k = 0; k < 3; k++) {
+        float f = fss[k];
+        float fms = f * ee.y / max(1.0f - f * (1.0f - ee.y), 1e-6f);
+        out[k] = 1.0f + fms * missing;
+    }
+    return out;
+}
+inline float2 tab_glass_e(device const float *tab, float alpha, float mu, float eta) {
+    const uint OFF_GE = TAB_RES * TAB_RES + TAB_RES + TAB_RES * TAB_RES * TAB_RES;
+    const uint OFF_GE_INV = OFF_GE + TAB_RES * TAB_RES * TAB_RES;
+    const uint OFF_GE_AVG = OFF_GE_INV + TAB_RES * TAB_RES * TAB_RES;
+    const uint OFF_GE_INV_AVG = OFF_GE_AVG + TAB_RES * TAB_RES;
+    device const float *tbl = eta >= 1.0f ? (tab + OFF_GE) : (tab + OFF_GE_INV);
+    device const float *tavg = eta >= 1.0f ? (tab + OFF_GE_AVG) : (tab + OFF_GE_INV_AVG);
+    uint r[2], y[2], z[2]; float tr, ty, tz;
+    lerp_idx(sqrt(max(alpha, 0.0f)), r[0], r[1], tr);
+    lerp_idx(sqrt(max(mu, 0.0f)), y[0], y[1], ty);
+    lerp_idx(sqrt(fabs((eta - 1.0f) / (eta + 1.0f))), z[0], z[1], tz);
+    float wr[2] = {1.0f - tr, tr}, wy[2] = {1.0f - ty, ty}, wz[2] = {1.0f - tz, tz};
+    float acc = 0.0f;
+    for (int a = 0; a < 2; a++)
+        for (int b = 0; b < 2; b++)
+            for (int c = 0; c < 2; c++)
+                acc += tbl[(r[a] * TAB_RES + y[b]) * TAB_RES + z[c]] * wr[a] * wy[b] * wz[c];
+    float eav = 0.0f;
+    for (int a = 0; a < 2; a++)
+        for (int c = 0; c < 2; c++)
+            eav += tavg[r[a] * TAB_RES + z[c]] * wr[a] * wz[c];
+    return float2(clamp(acc, 1e-3f, 1.0f), clamp(eav, 1e-3f, 1.0f));
+}
+inline float3 glass_energy_multiplier(device const float *tab, float alpha, float mu, float eta, float3 tint_t) {
+    if (alpha <= 1e-4f) return float3(1.0f);
+    float2 ee = tab_glass_e(tab, alpha, mu, eta);
+    float missing = (1.0f - ee.x) / ee.x;
+    float fss = fresnel_dielectric_fss(eta);
+    float3 out;
+    for (int k = 0; k < 3; k++) {
+        float c = tint_t[k] + (1.0f - tint_t[k]) * fss;
+        float fms = c * ee.y / max(1.0f - c * (1.0f - ee.y), 1e-6f);
+        out[k] = 1.0f + fms * missing;
+    }
+    return out;
+}
+
+// ------------------------------------------------------------------------------------------------
+// Principled closure
+// ------------------------------------------------------------------------------------------------
+
+#define K_DIFFUSE 0u
+#define K_SPEC 1u
+#define K_METAL 2u
+#define K_COAT 3u
+#define K_GLASS 4u
+#define L_DIFFUSE 0u
+#define L_GLOSSY 1u
+#define L_TRANSMIT 2u
+#define MAX_LOBES 5
+
+// tint: metal F0 (Schlick base) or glass transmission tint; unused by the other lobes.
+struct Lobe { uint kind; float alpha; float eta; float sw; float3 n; float3 tint; float3 weight; };
+struct Closure { Lobe lobes[MAX_LOBES]; uint n; float sw_sum; float3 emission; float3 ng; };
+// Denoiser-guide accumulation (Cycles: diffuse-ish lobes' albedo, specular chains pass through).
+struct Aov { float3 diff_alb; float3 spec_alb; float3 nsum; float sum_w; float nonspec_w; };
+
+inline void push_lobe(thread Closure &c, Lobe l, float3 albedo, bool want_aov, thread Aov &aov) {
+    if (c.n < MAX_LOBES && l.sw > 0.0f) {
+        c.lobes[c.n] = l;
+        c.n += 1;
+        c.sw_sum += l.sw;
+        if (want_aov) {
+            float rough_sq = l.kind == K_DIFFUSE ? 1.0f : l.alpha * l.alpha;
+            if (rough_sq > 0.075f * 0.075f) {
+                aov.diff_alb += albedo;
+                aov.nonspec_w += l.sw;
+            } else {
+                aov.spec_alb += albedo;
+            }
+            aov.nsum += l.n * l.sw;
+            aov.sum_w += l.sw;
+        }
+    }
+}
+
+inline Closure build_closure(device const MatG &m, device const float *tab, float3 base, float rough_in, float3 n, float3 ng,
+                             float3 wi, bool backfacing, float blur, bool want_aov, thread Aov &aov) {
+    Closure c;
+    c.n = 0; c.sw_sum = 0.0f; c.emission = float3(0); c.ng = ng;
+    float3 w = float3(1.0f);
+    float rough = clamp(rough_in, 0.0f, 1.0f);
+    float alpha0 = rough * rough;
+    float metallic_in = m.p1.x, ior_in = m.p1.y, trans_in = m.p1.z, coat_in = m.p1.w;
+
+    float coat_w = max(coat_in, 0.0f);
+    if (coat_w > WEIGHT_CUTOFF) {
+        float3 cn = ensure_valid_specular_reflection(ng, wi, n);
+        float cr = clamp(m.p2.x, 0.0f, 1.0f);
+        float ca = cr * cr;
+        float mu = max(dot(wi, cn), 0.0f);
+        float f0 = f0_from_ior(COAT_IOR);
+        float albedo = mix(f0, 1.0f, tab_s_ior(tab, ca, mu, COAT_IOR));
+        float3 em = energy_multiplier(tab, ca, mu, float3(fresnel_dielectric_fss(COAT_IOR)));
+        float3 cw = w * coat_w;
+        Lobe l; l.kind = K_COAT; l.n = cn; l.alpha = max(ca, blur); l.eta = COAT_IOR; l.tint = float3(1);
+        l.weight = cw * em; l.sw = avg3(cw) * albedo;
+        push_lobe(c, l, cw * albedo, want_aov, aov);
+        float a = coat_w * albedo;
+        w = max(w - a * w, float3(0));
+    }
+    if (!is_zero(m.emis.xyz)) c.emission = m.emis.xyz * w;
+
+    float3 sn = ensure_valid_specular_reflection(ng, wi, n);
+    float mu = max(dot(wi, sn), 0.0f);
+    float3 cb = clamp(base, 0.0f, 1.0f);
+
+    float metallic = clamp(metallic_in, 0.0f, 1.0f);
+    if (metallic > WEIGHT_CUTOFF) {
+        float3 fss = mix(cb, float3(1.0f), 1.0f / 21.0f);
+        float3 em = energy_multiplier(tab, alpha0, mu, fss);
+        float3 mw = w * metallic;
+        float s = pow(1.0f - mu, 5.0f);
+        float3 alb = mix(cb, float3(1.0f), s);
+        Lobe l; l.kind = K_METAL; l.n = sn; l.alpha = max(alpha0, blur); l.eta = 1.0f; l.tint = cb;
+        l.weight = mw * em; l.sw = avg3(mw) * avg3(alb);
+        push_lobe(c, l, mw * alb, want_aov, aov);
+        w *= (1.0f - metallic);
+    }
+
+    float ior = max(ior_in, 1e-5f);
+    float trans = clamp(trans_in, 0.0f, 1.0f);
+    if (trans > WEIGHT_CUTOFF) {
+        float3 tw = w * trans;
+        float3 tint_t = sqrt(cb);
+        float eta = backfacing ? 1.0f / ior : ior;
+        float3 em = glass_energy_multiplier(tab, alpha0, mu, eta, tint_t);
+        float refl = mix(f0_from_ior(ior), 1.0f, tab_s_ior(tab, alpha0, mu, max(ior, 1.0f / ior)));
+        float alb = refl + (1.0f - refl) * avg3(tint_t);
+        Lobe l; l.kind = K_GLASS; l.n = sn; l.alpha = max(alpha0, blur); l.eta = eta; l.tint = tint_t;
+        l.weight = tw * em; l.sw = avg3(tw) * alb;
+        push_lobe(c, l, tw * alb, want_aov, aov);
+        w *= (1.0f - trans);
+    }
+
+    if (fabs(ior - 1.0f) > 1e-6f && maxc(w) > 0.0f) {
+        float f0 = f0_from_ior(ior);
+        float s = tab_s_ior(tab, alpha0, mu, max(ior, 1.0f / ior));
+        float albedo = mix(f0, 1.0f, s);
+        float3 em = energy_multiplier(tab, alpha0, mu, float3(fresnel_dielectric_fss(ior)));
+        Lobe l; l.kind = K_SPEC; l.n = sn; l.alpha = max(alpha0, blur); l.eta = ior; l.tint = float3(1);
+        l.weight = w * em; l.sw = avg3(w) * albedo;
+        push_lobe(c, l, w * albedo, want_aov, aov);
+        w = max(w * (1.0f - albedo), float3(0));
+    }
+
+    float3 dw = max(base, float3(0)) * w;
+    if (maxc(dw) > 0.0f) {
+        Lobe l; l.kind = K_DIFFUSE; l.n = n; l.alpha = 1.0f; l.eta = 1.0f; l.tint = float3(1);
+        l.weight = dw; l.sw = avg3(dw);
+        push_lobe(c, l, dw, want_aov, aov);
+    }
+    return c;
+}
+
+// returns f*cos in xyz, pdf in w
+inline float4 eval_lobe(thread const Lobe &l, float3 wi, float3 wo, bool geo_trans) {
+    float3 n = l.n;
+    if (l.kind == K_DIFFUSE) {
+        if (geo_trans) return float4(0);
+        float c = dot(n, wo);
+        if (c <= 0.0f) return float4(0);
+        return float4(l.weight * (c * INV_PI_F), c * INV_PI_F);
+    }
+    if (l.kind != K_GLASS) {
+        if (geo_trans) return float4(0);
+        float cni = dot(n, wi), cno = dot(n, wo);
+        if (cni <= 0.0f || cno <= 0.0f) return float4(0);
+        float3 h = safe_normalize(wi + wo);
+        float chi = max(dot(h, wi), 0.0f);
+        float3 f;
+        if (l.kind == K_METAL) {
+            float s = pow(1.0f - chi, 5.0f);
+            f = mix(l.tint, float3(1.0f), s);
+        } else {
+            f = float3(fresnel_dielectric(chi, l.eta).x);
+        }
+        float a2 = max(l.alpha * l.alpha, 1e-12f);
+        float d = ggx_d(dot(n, h), a2);
+        float li = ggx_lambda(cni, a2), lo = ggx_lambda(cno, a2);
+        float common = d / cni * 0.25f;
+        float pdf = common / (1.0f + li);
+        float g = common / (1.0f + li + lo);
+        return float4(l.weight * f * g, pdf);
+    }
+    float cni = dot(n, wi);
+    if (cni <= 0.0f) return float4(0);
+    float cno = dot(n, wo);
+    bool is_trans = cno < 0.0f;
+    if (is_trans != geo_trans) return float4(0);
+    float eta = l.eta;
+    float3 hu = is_trans ? -(wo * eta + wi) : (wi + wo);
+    float hl = length(hu);
+    if (hl <= 1e-12f) return float4(0);
+    float3 h = hu / hl;
+    if (dot(h, n) < 0.0f) h = -h;
+    float chi = dot(h, wi), cho = dot(h, wo);
+    if (chi <= 0.0f || (is_trans && cho >= 0.0f) || (!is_trans && cho <= 0.0f)) return float4(0);
+    float fr = fresnel_dielectric(chi, eta).x;
+    float3 refl = float3(fr);
+    float3 tr = l.tint * (1.0f - fr);
+    float pr = avg3(refl) / max(avg3(refl) + avg3(tr), 1e-12f);
+    float a2 = max(l.alpha * l.alpha, 1e-12f);
+    float d = ggx_d(dot(n, h), a2);
+    float li = ggx_lambda(cni, a2), lo = ggx_lambda(cno, a2);
+    float common = d / cni * (is_trans ? (eta / hl) * (eta / hl) * fabs(chi * cho) : 0.25f);
+    float lobe_pdf = is_trans ? 1.0f - pr : pr;
+    float pdf = common * lobe_pdf / (1.0f + li);
+    float g = common / (1.0f + li + lo);
+    return float4(l.weight * (is_trans ? tr : refl) * g, pdf);
+}
+
+inline float4 eval_closure(thread const Closure &c, float3 wi, float3 wo) {
+    bool geo_trans = dot(c.ng, wo) < 0.0f;
+    float3 f = float3(0);
+    float pdf = 0.0f;
+    for (uint i = 0; i < c.n; i++) {
+        float4 r = eval_lobe(c.lobes[i], wi, wo, geo_trans);
+        f += r.xyz;
+        pdf += c.lobes[i].sw * r.w;
+    }
+    return float4(f, c.sw_sum > 0.0f ? pdf / c.sw_sum : 0.0f);
+}
+
+inline bool sample_closure(thread const Closure &c, float3 wi, float4 u, thread float3 &wo, thread float3 &f, thread float &pdf, thread uint &label) {
+    if (c.n == 0 || c.sw_sum <= 0.0f) return false;
+    float target = u.x * c.sw_sum;
+    float acc = 0.0f;
+    uint li = c.n - 1;
+    for (uint i = 0; i < c.n; i++) {
+        acc += c.lobes[i].sw;
+        if (target < acc) { li = i; break; }
+    }
+    Lobe l = c.lobes[li];
+    float3 t, b;
+    make_frame(l.n, t, b);
+    if (l.kind == K_DIFFUSE) {
+        wo = to_world(sample_cos_hemisphere(u.y, u.z), t, b, l.n);
+        label = L_DIFFUSE;
+    } else {
+        float3 wil = to_local(wi, t, b, l.n);
+        if (wil.z <= 0.0f) return false;
+        float3 hl = sample_vndf(wil, max(l.alpha, 1e-4f), u.y, u.z);
+        float3 h = to_world(hl, t, b, l.n);
+        float chi = dot(wi, h);
+        if (chi <= 0.0f) return false;
+        if (l.kind == K_GLASS) {
+            float2 fc = fresnel_dielectric(chi, l.eta);
+            float refl = fc.x;
+            float tr = avg3(l.tint * (1.0f - fc.x));
+            float pr = refl / max(refl + tr, 1e-12f);
+            if (u.w < pr) {
+                wo = h * (2.0f * chi) - wi;
+                label = L_GLOSSY;
+            } else {
+                float inv = 1.0f / l.eta;
+                wo = safe_normalize(h * (chi * inv - fc.y) - wi * inv);
+                label = L_TRANSMIT;
+            }
+        } else {
+            wo = h * (2.0f * chi) - wi;
+            label = L_GLOSSY;
+        }
+    }
+    bool gtrans = dot(c.ng, wo) < 0.0f;
+    if ((label == L_TRANSMIT) != gtrans) return false;
+    float4 e = eval_closure(c, wi, wo);
+    if (!(e.w > 0.0f) || is_zero(e.xyz)) return false;
+    f = e.xyz;
+    pdf = e.w;
+    return true;
+}
+
+// ------------------------------------------------------------------------------------------------
+// World map (envmap.rs)
+// ------------------------------------------------------------------------------------------------
+
+inline float2 dir_to_uv(float3 d) {
+    float len = max(length(d), 1e-12f);
+    float u = 0.5f - atan2(d.y, d.x) / TAU_F;
+    float v = 1.0f - acos(clamp(d.z / len, -1.0f, 1.0f)) / PI_F;
+    return float2(u - floor(u), v);
+}
+inline float3 uv_to_dir(float u, float v) {
+    float phi = (0.5f - u) * TAU_F;
+    float theta = (1.0f - v) * PI_F;
+    float st = sin(theta);
+    return float3(st * cos(phi), st * sin(phi), cos(theta));
+}
+inline bool env_black(thread const Ctx &c) { return c.P->env_strength <= 0.0f || c.P->env_total <= 0.0f; }
+inline float3 env_texel(thread const Ctx &c, int i, int j) {
+    int w = int(c.P->env_w), h = int(c.P->env_h);
+    int ii = ((i % w) + w) % w;
+    int jj = clamp(j, 0, h - 1);
+    return c.env_px[jj * w + ii].xyz;
+}
+inline float3 env_eval(thread const Ctx &c, float3 d) {
+    if (c.P->env_solid != 0u) return c.P->env_solid_color.xyz * c.P->env_strength;
+    float2 uv = dir_to_uv(d);
+    float x = uv.x * float(c.P->env_w) - 0.5f;
+    float y = (1.0f - uv.y) * float(c.P->env_h) - 0.5f;
+    float x0 = floor(x), y0 = floor(y);
+    float fx = x - x0, fy = y - y0;
+    int i0 = int(x0), j0 = int(y0);
+    float3 a = env_texel(c, i0, j0), b = env_texel(c, i0 + 1, j0), cc = env_texel(c, i0, j0 + 1), e = env_texel(c, i0 + 1, j0 + 1);
+    float3 top = a + (b - a) * fx;
+    float3 bot = cc + (e - cc) * fx;
+    return (top + (bot - top) * fy) * c.P->env_strength;
+}
+inline uint find_cdf(device const float *cdf, uint n, float u) {
+    // largest i with cdf[i] <= u within [0, n-1]; cdf has n+1 entries
+    uint lo = 0, hi = n;
+    while (lo + 1 < hi) {
+        uint mid = (lo + hi) / 2;
+        if (cdf[mid] <= u) lo = mid; else hi = mid;
+    }
+    return min(lo, n > 0 ? n - 1 : 0u);
+}
+inline float env_pdf_texel(thread const Ctx &c, uint i, uint j) {
+    uint w = c.P->env_w, h = c.P->env_h;
+    float theta = (float(j) + 0.5f) / float(h) * PI_F;
+    float st = sin(theta);
+    if (st <= 0.0f || c.P->env_total <= 0.0f) return 0.0f;
+    float3 px = c.env_px[j * w + i].xyz;
+    float lum = max(0.2126f * px.x + 0.7152f * px.y + 0.0722f * px.z, 0.0f) + 1e-6f;
+    float p_uv = lum * st / c.P->env_total * float(w * h);
+    return p_uv / (2.0f * PI_F * PI_F * st);
+}
+inline float env_pdf(thread const Ctx &c, float3 d) {
+    if (env_black(c)) return 0.0f;
+    if (c.P->env_solid != 0u) return 1.0f / (4.0f * PI_F);
+    float2 uv = dir_to_uv(d);
+    uint i = min(uint(uv.x * float(c.P->env_w)), c.P->env_w - 1);
+    uint j = min(uint((1.0f - uv.y) * float(c.P->env_h)), c.P->env_h - 1);
+    return env_pdf_texel(c, i, j);
+}
+inline bool env_sample(thread const Ctx &c, float u1, float u2, thread float3 &d, thread float3 &le, thread float &pdf) {
+    if (env_black(c)) return false;
+    if (c.P->env_solid != 0u) {
+        float z = 1.0f - 2.0f * u1;
+        float r = sqrt(max(1.0f - z * z, 0.0f));
+        float phi = TAU_F * u2;
+        d = float3(r * cos(phi), r * sin(phi), z);
+        le = env_eval(c, d);
+        pdf = 1.0f / (4.0f * PI_F);
+        return true;
+    }
+    uint w = c.P->env_w, h = c.P->env_h;
+    uint n = w * h;
+    float scaled = u1 * float(n);
+    uint idx = min(uint(scaled), n - 1u);
+    float rem = clamp(scaled - float(idx), 0.0f, 1.0f);
+    AliasEntry e = c.env_alias[idx];
+    uint k;
+    float fx;
+    if (rem < e.prob) {
+        k = idx;
+        fx = e.prob > 0.0f ? clamp(rem / e.prob, 0.0f, 1.0f) : 0.5f;
+    } else {
+        k = e.alias;
+        float denom = 1.0f - e.prob;
+        fx = denom > 0.0f ? clamp((rem - e.prob) / denom, 0.0f, 1.0f) : 0.5f;
+    }
+    uint j = k / w;
+    uint i = k - j * w;
+    float fy = u2;
+    float u = (float(i) + fx) / float(w);
+    float v = 1.0f - (float(j) + fy) / float(h);
+    d = uv_to_dir(u, v);
+    pdf = env_pdf_texel(c, i, j);
+    if (pdf <= 0.0f) return false;
+    le = env_eval(c, d);
+    return true;
+}
+
+// ------------------------------------------------------------------------------------------------
+// Lights
+// ------------------------------------------------------------------------------------------------
+
+inline float rect_sample(float3 p, float3 cc, float3 axu, float lu, float3 axv, float lv, bool has_rand, float r1, float r2, thread float3 &out) {
+    float3 corner = cc - axu * (lu * 0.5f) - axv * (lv * 0.5f);
+    float3 x = axu, y = axv;
+    float3 z = cross(x, y);
+    float3 dir = corner - p;
+    float z0 = dot(dir, z);
+    if (z0 > 0.0f) { z = -z; z0 = -z0; }
+    float x0 = dot(dir, x), y0 = dot(dir, y);
+    float x1 = x0 + lu, y1 = y0 + lv;
+    float diff[4] = {x0 - x1, y1 - y0, x1 - x0, y0 - y1};
+    float base[4] = {y0, x1, y1, x0};
+    float nz[4];
+    for (int k = 0; k < 4; k++) {
+        float v = base[k] * diff[k];
+        nz[k] = v / max(sqrt(z0 * z0 * diff[k] * diff[k] + v * v), 1e-30f);
+    }
+    float g0 = acos(clamp(-nz[0] * nz[1], -1.0f, 1.0f));
+    float g1 = acos(clamp(-nz[1] * nz[2], -1.0f, 1.0f));
+    float g2 = acos(clamp(-nz[2] * nz[3], -1.0f, 1.0f));
+    float g3 = acos(clamp(-nz[3] * nz[0], -1.0f, 1.0f));
+    float b0 = nz[0], b1 = nz[2];
+    float b0sq = b0 * b0;
+    float k = TAU_F - g2 - g3;
+    float s = g0 + g1 - k;
+    out = cc;
+    if (!(s > 1e-9f)) return 0.0f;
+    if (has_rand) {
+        float au = r1 * s + k;
+        float fu = (cos(au) * b0 - b1) / sin(au);
+        float cu = 1.0f / sqrt(fu * fu + b0sq) * (fu > 0.0f ? 1.0f : -1.0f);
+        cu = clamp(cu, -1.0f, 1.0f);
+        float xu = -(cu * z0) / max(sqrt(1.0f - cu * cu), 1e-7f);
+        xu = clamp(xu, x0, x1);
+        float z0sq = z0 * z0;
+        float dd = sqrt(xu * xu + z0sq);
+        float h0 = y0 / sqrt(dd * dd + y0 * y0);
+        float h1 = y1 / sqrt(dd * dd + y1 * y1);
+        float hv = h0 + r2 * (h1 - h0);
+        float hv2 = hv * hv;
+        float yv = hv2 < 1.0f - 1e-6f ? (hv * dd) / sqrt(1.0f - hv2) : y1;
+        out = p + x * xu + y * yv + z * z0;
+    }
+    return 1.0f / s;
+}
+inline bool rect_intersect(float3 o, float3 d, float3 cc, float3 u, float3 v, float lu, float lv, float3 n, thread float &t) {
+    float dn = dot(d, n);
+    if (dn >= 0.0f) return false;
+    t = dot(cc - o, n) / dn;
+    if (!(t > 0.0f)) return false;
+    float3 q = o + d * t - cc;
+    return fabs(dot(q, u)) <= lu * 0.5f && fabs(dot(q, v)) <= lv * 0.5f;
+}
+
+struct LightSample { float3 dir; float dist; float3 le; float pdf; bool mis; };
+
+inline bool sample_light(thread const Ctx &c, float3 p, float4 u, thread LightSample &out) {
+    uint n = c.P->n_sel;
+    if (n == 0) return false;
+    uint idx = find_cdf(c.sel_cdf, n, u.x);
+    float psel = c.sel_pdf[idx];
+    if (psel <= 0.0f) return false;
+    if (int(idx) == c.P->env_entry) {
+        float3 d, le; float pdf;
+        if (!env_sample(c, u.y, u.z, d, le, pdf)) return false;
+        out.dir = d; out.dist = INFINITY; out.le = le; out.pdf = pdf * psel; out.mis = true;
+        return true;
+    }
+    if (int(idx) == c.P->mesh_entry) {
+        uint nm = c.P->n_mesh;
+        if (nm == 0u) return false;
+        float scaled = u.w * float(nm);
+        uint bucket = min(uint(scaled), nm - 1u);
+        float rem = clamp(scaled - float(bucket), 0.0f, 1.0f);
+        AliasEntry ae = c.mesh_alias[bucket];
+        uint mi = rem < ae.prob ? bucket : ae.alias;
+        MeshL ml = c.meshl[mi];
+        float pm = ml.pm;
+        TriV tv = c.triv[ml.tri];
+        float a = u.y, b = u.z;
+        if (a + b > 1.0f) { a = 1.0f - a; b = 1.0f - b; }
+        float3 q = tv.v0.xyz + tv.e1.xyz * a + tv.e2.xyz * b;
+        float3 to = q - p;
+        float d2 = dot(to, to);
+        if (d2 <= 1e-12f) return false;
+        float dist = sqrt(d2);
+        float3 dir = to / dist;
+        float cos_l = fabs(dot(c.tris[ml.tri].gn.xyz, dir));
+        if (cos_l <= 1e-6f) return false;
+        out.dir = dir; out.dist = dist; out.le = ml.le.xyz; out.pdf = psel * pm / ml.area * d2 / cos_l; out.mis = true;
+        return true;
+    }
+    LightG l = c.lights[idx];
+    if (l.kind == 0u) {
+        float3 cc = l.a.xyz, au = l.b.xyz, av = l.c.xyz, ln = l.d.xyz;
+        float lu = l.a.w, lv = l.b.w;
+        if (dot(p - cc, ln) <= 0.0f) return false;
+        float3 q;
+        float pdf = rect_sample(p, cc, au, lu, av, lv, true, u.y, u.z, q);
+        if (pdf <= 0.0f) return false;
+        float3 to = q - p;
+        float dist = length(to);
+        if (dist <= 1e-7f) return false;
+        out.dir = to / dist; out.dist = dist; out.le = l.le.xyz; out.pdf = pdf * psel; out.mis = true;
+        return true;
+    }
+    if (l.kind == 1u) {
+        float3 lp = l.a.xyz;
+        float r = l.a.w;
+        float3 q = lp;
+        float3 lightn = safe_normalize(p - lp);
+        float pdf_area_fac = 1.0f;
+        if (r > 0.0f) {
+            float3 t, b;
+            make_frame(lightn, t, b);
+            float2 dd = sample_disk(u.y, u.z);
+            q = q + t * (dd.x * r) + b * (dd.y * r);
+            pdf_area_fac = 1.0f / (PI_F * r * r);
+        }
+        float3 to = q - p;
+        float d2 = dot(to, to);
+        if (d2 <= 1e-12f) return false;
+        float dist = sqrt(d2);
+        float3 dir = to / dist;
+        float3 le = l.le.xyz;
+        if (l.has_spot != 0u) {
+            float cs = dot(-dir, l.b.xyz);
+            float cos_half = l.b.w, smooth = l.c.x;
+            float att;
+            if (smooth > 0.0f) {
+                float t = clamp((cs - cos_half) / smooth, 0.0f, 1.0f);
+                att = t * t * (3.0f - 2.0f * t);
+            } else {
+                att = cs > cos_half ? 1.0f : 0.0f;
+            }
+            if (att <= 0.0f) return false;
+            le *= att;
+        }
+        float pdf = r > 0.0f ? pdf_area_fac * d2 / max(fabs(dot(lightn, -dir)), 1e-6f) : d2;
+        out.dir = dir; out.dist = dist; out.le = le; out.pdf = pdf * psel; out.mis = false;
+        return true;
+    }
+    // sun
+    float3 sd = l.a.xyz;
+    float cos_half = l.a.w;
+    float3 dir = sd;
+    if (cos_half < 0.999999f) {
+        float z = mix(1.0f, cos_half, u.y);
+        float r = sqrt(max(1.0f - z * z, 0.0f));
+        float phi = TAU_F * u.z;
+        dir = safe_normalize(to_world(float3(r * cos(phi), r * sin(phi), z), l.b.xyz, l.c.xyz, sd));
+    }
+    out.dir = dir; out.dist = INFINITY; out.le = l.le.xyz; out.pdf = psel; out.mis = false;
+    return true;
+}
+
+// ------------------------------------------------------------------------------------------------
+// Ray queries
+// ------------------------------------------------------------------------------------------------
+
+// Two acceleration structures: `accel` holds opaque triangles, `taccel` the alpha-transparent ones (only
+// valid when has_transparent). prim_to_tri = [opaque ids..., transparent ids...].
+struct Accels { primitive_acceleration_structure opaque; primitive_acceleration_structure transp; };
+
+struct HitG { bool hit; float t; float u; float v; uint tri; };
+
+inline HitG closest_hit(thread const Accels &A, thread const Ctx &c, float3 o, float3 d, uint skip_tri) {
+    HitG out;
+    out.hit = false;
+    float tmax = INFINITY;
+    if (!FC_HAS_TRANSPARENT || skip_tri == 0xffffffffu) {
+        intersector<triangle_data> it;
+        it.assume_geometry_type(geometry_type::triangle);
+        it.force_opacity(forced_opacity::opaque);
+        if (c.P->n_opaque > 0u) {
+            auto h = it.intersect(ray(o, d, 0.0f, tmax), A.opaque);
+            if (h.type == intersection_type::triangle) {
+                out.hit = true; out.t = h.distance; tmax = h.distance;
+                out.u = h.triangle_barycentric_coord.x; out.v = h.triangle_barycentric_coord.y;
+                out.tri = c.prim_to_tri[h.primitive_id];
+            }
+        }
+        if (FC_HAS_TRANSPARENT && c.P->has_transparent != 0u) {
+            auto h = it.intersect(ray(o, d, 0.0f, tmax), A.transp);
+            if (h.type == intersection_type::triangle && h.distance < tmax) {
+                out.hit = true; out.t = h.distance;
+                out.u = h.triangle_barycentric_coord.x; out.v = h.triangle_barycentric_coord.y;
+                out.tri = c.prim_to_tri[c.P->n_opaque + h.primitive_id];
+            }
+        }
+        return out;
+    }
+    // After a transparent pass-through, trace from exact `o` skipping `skip_tri` so thin gaps (e.g. 10um)
+    // between glass and a floor behind it are never teleported across by an origin offset.
+    if (c.P->n_opaque > 0u) {
+        intersector<triangle_data> it;
+        it.assume_geometry_type(geometry_type::triangle);
+        it.force_opacity(forced_opacity::opaque);
+        auto h = it.intersect(ray(o, d, 1e-7f, tmax), A.opaque);
+        if (h.type == intersection_type::triangle) {
+            out.hit = true; out.t = h.distance; tmax = h.distance;
+            out.u = h.triangle_barycentric_coord.x; out.v = h.triangle_barycentric_coord.y;
+            out.tri = c.prim_to_tri[h.primitive_id];
+        }
+    }
+    if (FC_HAS_TRANSPARENT && c.P->has_transparent != 0u) {
+        intersection_params ip;
+        ip.assume_geometry_type(geometry_type::triangle);
+        intersection_query<triangle_data> q;
+        q.reset(ray(o, d, 0.0f, tmax), A.transp, ip);
+        while (q.next()) {
+            if (q.get_candidate_intersection_type() == intersection_type::triangle) {
+                uint tri = c.prim_to_tri[c.P->n_opaque + q.get_candidate_primitive_id()];
+                if (tri != skip_tri && q.get_candidate_triangle_distance() > 1e-7f) {
+                    q.commit_triangle_intersection();
+                }
+            }
+        }
+        if (q.get_committed_intersection_type() == intersection_type::triangle && q.get_committed_distance() < tmax) {
+            out.hit = true; out.t = q.get_committed_distance();
+            out.u = q.get_committed_triangle_barycentric_coord().x;
+            out.v = q.get_committed_triangle_barycentric_coord().y;
+            out.tri = c.prim_to_tri[c.P->n_opaque + q.get_committed_primitive_id()];
+        }
+    }
+    return out;
+}
+
+// Only alpha transparency lets light through (glass blocks shadow rays, like Cycles).
+// Opaque blockers use `so` (offset from surface); transparent surfaces trace from `p - d*1e-6` skipping
+// `skip_tri` so coplanar glass resting on opaque geometry still attenuates shadows cleanly.
+inline float shadow_tr(thread const Accels &A, thread const Ctx &c, float3 p, float3 so, float3 d, float tmax, uint skip_tri) {
+    if (c.P->n_opaque > 0u) {
+        ray r(so, d, 0.0f, tmax);
+        intersector<triangle_data> it;
+        it.assume_geometry_type(geometry_type::triangle);
+        it.force_opacity(forced_opacity::opaque);
+        it.accept_any_intersection(true);
+        if (it.intersect(r, A.opaque).type == intersection_type::triangle) return 0.0f;
+    }
+    if (!FC_HAS_TRANSPARENT || c.P->has_transparent == 0u) return 1.0f;
+    float eps = 1e-6f;
+    ray rt(p - d * eps, d, 0.0f, isfinite(tmax) ? tmax + eps : INFINITY);
+    intersection_params ip;
+    ip.assume_geometry_type(geometry_type::triangle);
+    ip.accept_any_intersection(true);
+    intersection_query<triangle_data> q;
+    q.reset(rt, A.transp, ip);
+    float trans = 1.0f;
+    uint crossings = 0;
+    while (q.next()) {
+        if (q.get_candidate_intersection_type() == intersection_type::triangle) {
+            uint tri = c.prim_to_tri[c.P->n_opaque + q.get_candidate_primitive_id()];
+            if (tri == skip_tri) continue;
+            float pass = c.mats[c.tris[tri].mat].p2.y;
+            trans *= pass;
+            crossings += 1;
+            if (pass <= 0.0f || crossings > MAX_TRANSPARENT || trans < 1e-4f) {
+                q.abort();
+                return 0.0f;
+            }
+        }
+    }
+    if (q.get_committed_intersection_type() == intersection_type::triangle) return 0.0f;
+    return trans;
+}
+
+inline void add_clamped(thread float3 &L, float3 cc, int bounce_for_clamp) {
+    if (!(isfinite(cc.x) && isfinite(cc.y) && isfinite(cc.z))) return;
+    if (bounce_for_clamp > 0) {
+        float s = fabs(cc.x) + fabs(cc.y) + fabs(cc.z);
+        if (s > CLAMP_INDIRECT) cc *= CLAMP_INDIRECT / s;
+    }
+    L += cc;
+}
+
+inline float3 xform_point(thread const Ctx &c, uint obj, float3 p) {
+    float4 r0 = c.objinv[obj * 3], r1 = c.objinv[obj * 3 + 1], r2 = c.objinv[obj * 3 + 2];
+    return float3(r0.x * p.x + r0.y * p.y + r0.z * p.z + r0.w,
+                  r1.x * p.x + r1.y * p.y + r1.z * p.z + r1.w,
+                  r2.x * p.x + r2.y * p.y + r2.z * p.z + r2.w);
+}
+inline float3 xform_dir(thread const Ctx &c, uint obj, float3 v) {
+    float4 r0 = c.objinv[obj * 3], r1 = c.objinv[obj * 3 + 1], r2 = c.objinv[obj * 3 + 2];
+    return float3(r0.x * v.x + r0.y * v.y + r0.z * v.z, r1.x * v.x + r1.y * v.y + r1.z * v.z, r2.x * v.x + r2.y * v.y + r2.z * v.z);
+}
+// Transform an object-space gradient covector to world space via transpose(objinv_3x3).
+inline float3 xform_grad(thread const Ctx &c, uint obj, float3 g) {
+    float4 r0 = c.objinv[obj * 3], r1 = c.objinv[obj * 3 + 1], r2 = c.objinv[obj * 3 + 2];
+    return float3(r0.x * g.x + r1.x * g.y + r2.x * g.z,
+                  r0.y * g.x + r1.y * g.y + r2.y * g.z,
+                  r0.z * g.x + r1.z * g.y + r2.z * g.z);
+}
+
+// Per-lane path state; path_step advances one segment (exactly the CPU tracer's loop body).
+struct PathState {
+    float3 o, d, tp, L, albedo, normal, aov_tp;
+    float mis_pdf, min_ray_pdf, path_len, prim_depth;
+    uint bounce, n_diff, n_gloss, n_trans, n_transp, n_vol, guard, skip_tri;
+    bool camera_ray, terminate_next, aov_open;
+};
+
+inline void path_init(thread PathState &st, float3 o, float3 d) {
+    st.o = o; st.d = d;
+    st.tp = float3(1); st.L = float3(0); st.albedo = float3(0); st.normal = float3(0); st.aov_tp = float3(1);
+    st.mis_pdf = 0.0f; st.min_ray_pdf = FLT_MAX; st.path_len = 0.0f; st.prim_depth = 65000.0f;
+    st.bounce = 0; st.n_diff = 0; st.n_gloss = 0; st.n_trans = 0; st.n_transp = 0; st.n_vol = 0; st.guard = 0;
+    st.skip_tri = 0xffffffffu;
+    st.camera_ray = true; st.terminate_next = false; st.aov_open = true;
+}
+
+inline float vol_eq_pdf(float3 o, float3 d, float t_geo, float3 lp, float t) {
+    float3 to_l = lp - o;
+    float delta = dot(to_l, d);
+    float d_sq = max(dot(to_l, to_l) - delta * delta, 1e-8f);
+    float big_d = sqrt(d_sq);
+    float ta = atan2(-delta, big_d);
+    float tb = isfinite(t_geo) ? atan2(t_geo - delta, big_d) : (0.5f * PI_F);
+    float dt = tb - ta;
+    if (dt <= 1e-6f) return 0.0f;
+    float dist_sq = d_sq + (t - delta) * (t - delta);
+    return big_d / (dt * dist_sq);
+}
+
+inline bool sample_vol_distance(thread const Ctx &c, float3 o, float3 d, float t_geo, float u0, float u1,
+                                thread float &out_t, thread float3 &out_w) {
+    constant Params &P = *c.P;
+    float3 sigma_t = P.fog_color_density.xyz * P.fog_color_density.w;
+    float d_guide = avg3(sigma_t);
+    if (d_guide <= 1e-6f) return false;
+    float tr_guide = isfinite(t_geo) ? exp(-d_guide * t_geo) : 0.0f;
+    float c_exp = 1.0f - tr_guide;
+    if (c_exp <= 1e-7f) return false;
+
+    uint n_fin = 0u;
+    for (uint li = 0u; li < P.n_lights; li++) {
+        uint k = c.lights[li].kind;
+        if (k == 0u || k == 1u) n_fin += 1u;
+    }
+    float t_cap = isfinite(t_geo) ? (t_geo * (1.0f - 1e-5f)) : 1e9f;
+    float t;
+    if (n_fin == 0u || u0 < 0.5f) {
+        t = clamp(-log(max(1.0f - u1 * c_exp, 1e-7f)) / d_guide, 1e-6f, t_cap);
+    } else {
+        uint pick = min(uint(((u0 - 0.5f) * 2.0f) * float(n_fin)), n_fin - 1u);
+        uint idx = 0u;
+        float3 lp = float3(0.0f);
+        for (uint li = 0u; li < P.n_lights; li++) {
+            LightG l = c.lights[li];
+            if (l.kind == 0u || l.kind == 1u) {
+                if (idx == pick) { lp = l.a.xyz; break; }
+                idx += 1u;
+            }
+        }
+        float3 to_l = lp - o;
+        float delta = dot(to_l, d);
+        float d_sq = max(dot(to_l, to_l) - delta * delta, 1e-8f);
+        float big_d = sqrt(d_sq);
+        float ta = atan2(-delta, big_d);
+        float tb = isfinite(t_geo) ? atan2(t_geo - delta, big_d) : (0.5f * PI_F);
+        t = clamp(delta + big_d * tan(ta + u1 * (tb - ta)), 1e-6f, t_cap);
+    }
+    float p_exp = d_guide * exp(-d_guide * t) / c_exp;
+    float pdf_t;
+    if (n_fin == 0u) {
+        pdf_t = p_exp;
+    } else {
+        float eq_sum = 0.0f;
+        for (uint li = 0u; li < P.n_lights; li++) {
+            LightG l = c.lights[li];
+            if (l.kind == 0u || l.kind == 1u) {
+                eq_sum += vol_eq_pdf(o, d, t_geo, l.a.xyz, t);
+            }
+        }
+        pdf_t = 0.5f * p_exp + 0.5f * (eq_sum / float(n_fin));
+    }
+    if (!(pdf_t > 1e-12f)) return false;
+    out_t = t;
+    out_w = (sigma_t * exp(-sigma_t * t)) / pdf_t;
+    return true;
+}
+
+inline void atomic_add_f32(device float *addr, float val) {
+    if (val == 0.0f || !isfinite(val)) return;
+    device atomic_uint *uaddr = (device atomic_uint *)addr;
+    uint expected = atomic_load_explicit(uaddr, memory_order_relaxed);
+    for (uint iter = 0u; iter < 64u; iter++) {
+        uint desired = as_type<uint>(as_type<float>(expected) + val);
+        if (atomic_compare_exchange_weak_explicit(uaddr, &expected, desired, memory_order_relaxed, memory_order_relaxed)) {
+            break;
+        }
+    }
+}
+
+// Returns false once the path has terminated (its result is in st.L / st.albedo / st.normal).
+inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread PathState &st, thread Sampler &s) {
+    if (st.guard >= 64) return false;
+    st.guard += 1;
+    constant Params &P = *c.P;
+    float3 o = st.o, d = st.d;
+    {
+        HitG h = closest_hit(accel, c, o, d, st.skip_tri);
+        st.skip_tri = 0xffffffffu;
+        float t_geo = h.hit ? h.t : INFINITY;
+
+        float3 sigma_t = FC_HAS_VOLUME ? (P.fog_color_density.xyz * P.fog_color_density.w) : float3(0.0f);
+        bool has_vol = FC_HAS_VOLUME && (maxc(sigma_t) > 1e-6f);
+
+        if (!st.camera_ray) {
+            for (uint li = 0; li < P.n_lights; li++) {
+                LightG l = c.lights[li];
+                if (l.kind != 0u) continue;
+                float t;
+                if (rect_intersect(o, d, l.a.xyz, l.b.xyz, l.c.xyz, l.a.w, l.b.w, l.d.xyz, t) && t < t_geo) {
+                    float3 dummy;
+                    float pdf_sa = rect_sample(o, l.a.xyz, l.b.xyz, l.a.w, l.c.xyz, l.b.w, false, 0.0f, 0.0f, dummy);
+                    float lp = pdf_sa * c.sel_pdf[li];
+                    float w = st.mis_pdf > 0.0f ? power_heuristic(st.mis_pdf, lp) : 1.0f;
+                    float3 clt = st.tp * l.le.xyz * w;
+                    if (has_vol) {
+                        clt *= exp(-sigma_t * t);
+                    }
+                    add_clamped(st.L, clt, int(st.bounce) - 1);
+                }
+            }
+        }
+
+        if (has_vol) {
+            if (!st.terminate_next) {
+                float u0 = next1(s);
+                float u1 = next1(s);
+                float4 u_light = next4(s, c.sobol);
+                float t_vol; float3 vol_w;
+                if (sample_vol_distance(c, o, d, t_geo, u0, u1, t_vol, vol_w)) {
+                    float3 pv = o + d * t_vol;
+                    LightSample ls;
+                    if (sample_light(c, pv, u_light, ls)) {
+                        if (ls.pdf > 0.0f && isfinite(ls.dist) && !is_zero(ls.le)) {
+                            float3 tr_med = exp(-sigma_t * ls.dist);
+                            if (maxc(tr_med) > 1e-6f) {
+                                float tmax = ls.dist * (1.0f - 1e-4f);
+                                float vis = shadow_tr(accel, c, pv, pv, ls.dir, tmax, 0xffffffffu);
+                                if (vis > 0.0f) {
+                                    float ph = hg_phase(dot(d, ls.dir), P.fog_anisotropy);
+                                    add_clamped(st.L, st.tp * vol_w * tr_med * ls.le * (ph * vis / ls.pdf), int(st.bounce));
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            if (!isfinite(t_geo)) return false;
+            float3 tr_geo = exp(-sigma_t * t_geo);
+            if (maxc(tr_geo) <= 1e-8f) return false;
+            st.tp *= tr_geo;
+        }
+
+        if (!h.hit) {
+            float3 le = env_eval(c, d);
+            float w = 1.0f;
+            if (!st.camera_ray && st.mis_pdf > 0.0f && P.env_entry >= 0) {
+                w = power_heuristic(st.mis_pdf, env_pdf(c, d) * c.sel_pdf[P.env_entry]);
+            }
+            add_clamped(st.L, st.tp * le * w, int(st.bounce) - 1);
+            if (st.aov_open) st.albedo = st.aov_tp * min(le, float3(1.0f));
+            return false;
+        }
+
+        TriG tri = c.tris[h.tri];
+        device const MatG &m = c.mats[tri.mat];
+        float3 p = o + d * h.t;
+        if (st.camera_ray) st.prim_depth = min(h.t, 65000.0f);
+        st.path_len += h.t;
+        float3 wi = -d;
+        float3 gn = tri.gn.xyz;
+        bool backfacing = dot(gn, wi) < 0.0f;
+        float3 ng = backfacing ? -gn : gn;
+        float wgt = 1.0f - h.u - h.v;
+        float3 nraw = wgt * float3(tri.n0.xyz) + h.u * float3(tri.n1.xyz) + h.v * float3(tri.n2.xyz);
+        float nl = length(nraw);
+        float3 n = nl > 1e-7f ? nraw / nl : gn;
+
+        if (FC_HAS_TRANSPARENT) {
+            float transparency = m.p2.y;
+            if (transparency > 0.0f) {
+                float ua = next1(s);
+                if (ua < transparency) {
+                    st.n_transp += 1;
+                    if (st.n_transp >= MAX_TRANSPARENT) return false;
+                    st.o = p;
+                    st.skip_tri = h.tri;
+                    return true;
+                }
+            }
+        }
+
+        float3 base = m.base.xyz;
+        float rough = m.base.w;
+        if (m.proc != 0u) {
+            float3 co = xform_point(c, tri.obj, p);
+            if ((m.flags & 1u) != 0u && st.min_ray_pdf >= 1.0f) {
+                float4 hg = eval_height_grad(m, co);
+                graph_from_fac(m, hg.x, base, rough);
+                float strength = m.p2.z, distance = m.p2.w;
+                float3 gw = xform_grad(c, tri.obj, hg.yzw);
+                float3 grad = gw - n * dot(gw, n);
+                float3 nb = safe_normalize(n - grad * distance);
+                n = safe_normalize(nb * strength + n * (1.0f - strength));
+            } else {
+                float hc = eval_height(m, co);
+                graph_from_fac(m, hc, base, rough);
+            }
+        }
+        if (backfacing) n = -n;
+
+        float blur_pdf = FILTER_GLOSSY * st.min_ray_pdf;
+        float blur = blur_pdf < 1.0f ? sqrt(1.0f - blur_pdf) * 0.5f : 0.0f;
+
+        Aov aov;
+        aov.diff_alb = float3(0); aov.spec_alb = float3(0); aov.nsum = float3(0); aov.sum_w = 0.0f; aov.nonspec_w = 0.0f;
+        Closure cl = build_closure(m, c.tab, base, rough, n, ng, wi, backfacing, blur, st.aov_open, aov);
+
+        if (!is_zero(cl.emission)) {
+            float w = 1.0f;
+            if (!st.camera_ray && st.mis_pdf > 0.0f && P.mesh_entry >= 0) {
+                uint mli = c.tri_to_mesh[h.tri];
+                if (mli != 0xffffffffu) {
+                    MeshL ml = c.meshl[mli];
+                    float pm = ml.pm;
+                    float cos_l = max(fabs(dot(gn, d)), 1e-6f);
+                    float lp = c.sel_pdf[P.mesh_entry] * pm / ml.area * h.t * h.t / cos_l;
+                    w = power_heuristic(st.mis_pdf, lp);
+                }
+            }
+            add_clamped(st.L, st.tp * cl.emission * w, int(st.bounce) - 1);
+        }
+
+        if (st.aov_open) {
+            if (aov.sum_w == 0.0f || aov.nonspec_w * 4.0f > aov.sum_w) {
+                st.albedo = st.aov_tp * aov.diff_alb;
+                st.normal = safe_normalize(dot(aov.nsum, aov.nsum) > 0.0f ? aov.nsum : n);
+                st.aov_open = false;
+            } else {
+                st.aov_tp *= aov.spec_alb;
+            }
+        }
+
+        if (st.terminate_next) return false;
+
+        if (st.bounce > 1) {
+            float prob = min(sqrt(maxc(st.tp)), 1.0f);
+            if (prob <= 0.0f) return false;
+            if (prob < 1.0f) {
+                if (next1(s) >= prob) return false;
+                st.tp *= 1.0f / prob;
+            }
+        }
+
+        if (cl.n == 0) return false;
+
+        float4 u_light = next4(s, c.sobol);
+        float4 u_bsdf = next4(s, c.sobol);
+
+        LightSample ls;
+        if (sample_light(c, p, u_light, ls)) {
+            if (ls.pdf > 0.0f && !is_zero(ls.le)) {
+                float4 fe = eval_closure(cl, wi, ls.dir);
+                if (!is_zero(fe.xyz)) {
+                    float3 so = offset_ray(p, dot(ng, ls.dir) >= 0.0f ? ng : -ng);
+                    float tmax = isfinite(ls.dist) ? ls.dist * (1.0f - 1e-4f) : INFINITY;
+                    float3 tr_med = has_vol ? (isfinite(ls.dist) ? exp(-sigma_t * ls.dist) : float3(0.0f)) : float3(1.0f);
+                    if (maxc(tr_med) > 1e-6f) {
+                        float vis = shadow_tr(accel, c, p, so, ls.dir, tmax, h.tri);
+                        if (vis > 0.0f) {
+                            float w = ls.mis ? power_heuristic(ls.pdf, fe.w) : 1.0f;
+                            add_clamped(st.L, st.tp * tr_med * fe.xyz * ls.le * (vis * w / ls.pdf), int(st.bounce));
+                        }
+                    }
+                }
+            }
+        }
+
+        float3 wo, f; float pdf; uint label;
+        if (!sample_closure(cl, wi, u_bsdf, wo, f, pdf, label)) return false;
+        st.tp *= f * (1.0f / pdf);
+        if (maxc(st.tp) <= 0.0f || !isfinite(st.tp.x)) return false;
+        st.bounce += 1;
+        if (st.bounce > P.max_bounce) st.terminate_next = true;
+        if (label == L_DIFFUSE) { st.n_diff += 1; if (st.n_diff > MAX_DIFFUSE) st.terminate_next = true; }
+        else if (label == L_GLOSSY) { st.n_gloss += 1; if (st.n_gloss > MAX_GLOSSY) st.terminate_next = true; }
+        else { st.n_trans += 1; if (st.n_trans > MAX_TRANSMISSION) st.terminate_next = true; }
+        st.mis_pdf = pdf;
+        st.min_ray_pdf = min(st.min_ray_pdf, pdf);
+        st.camera_ray = false;
+        st.o = offset_ray(p, dot(ng, wo) >= 0.0f ? ng : -ng);
+        st.d = wo;
+    }
+    return true;
+}
+
+inline float filter_offset(device const float *t, float u) {
+    float x = u * 1023.0f;
+    uint i = min(uint(x), 1022u);
+    float f = x - float(i);
+    return t[i] * (1.0f - f) + t[i + 1] * f;
+}
+
+kernel void render(primitive_acceleration_structure accel [[buffer(0)]],
+                   constant Params &P [[buffer(1)]],
+                   device const TriG *tris [[buffer(2)]],
+                   device const TriV *triv [[buffer(3)]],
+                   device const MatG *mats [[buffer(4)]],
+                   device const float4 *objinv [[buffer(5)]],
+                   device const LightG *lights [[buffer(6)]],
+                   device const float *sel_cdf [[buffer(7)]],
+                   device const float *sel_pdf [[buffer(8)]],
+                   device const MeshL *meshl [[buffer(9)]],
+                   device const AliasEntry *mesh_alias [[buffer(10)]],
+                   device const uint *tri_to_mesh [[buffer(11)]],
+                   device const float4 *env_px [[buffer(12)]],
+                   device const AliasEntry *env_alias [[buffer(13)]],
+                   device const float *tab [[buffer(15)]],
+                   device const uint *sobol_t [[buffer(16)]],
+                   device const float *ftab [[buffer(17)]],
+                   device const uint *prim_to_tri [[buffer(18)]],
+                   primitive_acceleration_structure taccel [[buffer(19)]],
+                   device float4 *acc_c [[buffer(20)]],
+                   device float4 *acc_a [[buffer(21)]],
+                   device float4 *acc_n [[buffer(22)]],
+                   uint2 gid [[thread_position_in_grid]]) {
+    if (gid.x >= P.width || gid.y >= P.height) return;
+    Ctx c;
+    c.P = &P; c.tris = tris; c.triv = triv; c.mats = mats; c.objinv = objinv; c.lights = lights;
+    c.sel_cdf = sel_cdf; c.sel_pdf = sel_pdf; c.meshl = meshl; c.mesh_alias = mesh_alias; c.tri_to_mesh = tri_to_mesh;
+    c.env_px = env_px; c.env_alias = env_alias; c.tab = tab; c.sobol = sobol_t; c.ftab = ftab;
+    c.prim_to_tri = prim_to_tri;
+    Accels A;
+    A.opaque = accel; A.transp = taccel;
+
+    uint px = gid.x, py = gid.y;
+    float W = float(P.width), H = float(P.height);
+    float3 eye = P.eye.xyz, fwd = P.fwd.xyz, right = P.right.xyz, up = P.up.xyz;
+    float3 sc = float3(0), sa = float3(0), sn = float3(0);
+    float sum_lum2 = 0.0f;
+    float sum_depth = 0.0f;
+    float n_done = 0.0f;
+    uint idx = py * P.width + px;
+    bool skip_pixel = false;
+    if (P.adaptive_threshold > 0.0f && P.sample_start >= P.adaptive_min_spp) {
+        float4 ac = acc_c[idx];
+        float n = max(acc_a[idx].w, 1.0f);
+        float mean = (0.2126f * ac.x + 0.7152f * ac.y + 0.0722f * ac.z) / n;
+        float var = max(ac.w / n - mean * mean, 0.0f);
+        float err = sqrt(var / n) / max(mean, 0.01f);
+        if (err < P.adaptive_threshold) skip_pixel = true;
+    }
+    // One sample at a time for the whole SIMD group: lanes start camera rays together, which keeps rays and
+    // shading coherent (measured faster than regenerating finished lanes with new samples).
+    if (!skip_pixel) {
+        for (uint k = 0; k < P.sample_count; k++) {
+            uint si = P.sample_start + k;
+            Sampler s = sampler_new(px, py, P.seed, si);
+            float4 uc = next4(s, sobol_t);
+            float fx = float(px) + 0.5f + filter_offset(ftab, uc.x);
+            float fy = float(py) + 0.5f + filter_offset(ftab, uc.y);
+            float sx = (2.0f * fx / W - 1.0f) * P.half_w;
+            float sy = (1.0f - 2.0f * fy / H) * P.half_h;
+            float3 c_eye = eye, c_fwd = fwd, c_right = right, c_up = up;
+            if (P.has_cam_motion != 0u) {
+                float rt = to_unit(hash_u32(hash_combine(s.pixel_seed ^ 0x517cc1b7u, si)));
+                c_eye = mix(eye, P.eye1.xyz, rt);
+                c_fwd = safe_normalize(mix(fwd, P.fwd1.xyz, rt));
+                c_right = safe_normalize(mix(right, P.right1.xyz, rt));
+                c_up = safe_normalize(cross(c_right, c_fwd));
+            }
+            float3 dir = safe_normalize(c_fwd + c_right * sx + c_up * sy);
+            float3 o = c_eye, d = dir;
+            if (P.aperture > 0.0f) {
+                float2 dd = sample_disk(uc.z, uc.w);
+                float3 lens = c_right * (dd.x * P.aperture) + c_up * (dd.y * P.aperture);
+                float ft = P.focus / max(dot(dir, c_fwd), 1e-6f);
+                float3 pf = c_eye + dir * ft;
+                o = c_eye + lens;
+                d = safe_normalize(pf - o);
+            }
+            PathState st;
+            path_init(st, o, d);
+            while (path_step(A, c, st, s)) {}
+            sc += st.L; sa += st.albedo; sn += st.normal;
+            float lum = 0.2126f * st.L.x + 0.7152f * st.L.y + 0.0722f * st.L.z;
+            sum_lum2 += lum * lum;
+            sum_depth += st.prim_depth;
+            n_done += 1.0f;
+        }
+    }
+    if (P.sample_start == 0u) {
+        acc_c[idx] = float4(sc, sum_lum2);
+        acc_a[idx] = float4(sa, n_done);
+        acc_n[idx] = float4(sn, sum_depth);
+    } else if (n_done > 0.0f) {
+        acc_c[idx] += float4(sc, sum_lum2);
+        acc_a[idx] += float4(sa, n_done);
+        acc_n[idx] += float4(sn, sum_depth);
+    }
+}
+
+// ------------------------------------------------------------------------------------------------
+// Wavefront path tracer (split intersect / shade / shadow + SIMD-compacted active path queues)
+// ------------------------------------------------------------------------------------------------
+
+struct WfRay {
+    float4 o_skip; // xyz = origin, w = as_type<float>(skip_tri)
+    float4 d_len;  // xyz = dir,    w = path_len
+};
+
+struct WfState {
+    float4 tp_mis;     // xyz = tp,     w = mis_pdf
+    float4 aov_minpdf; // xyz = aov_tp, w = min_ray_pdf
+    uint4 meta;        // x = pixel_idx, y = sample_index, z = group|guard|bounce|n_vol, w = counts|flags
+};
+
+struct WfOut {
+    float4 L;   // xyz = radiance, w = 1.0 if path was spawned (adaptive tracking)
+    half4 alb;  // xyz = albedo
+    half4 nrm;  // xyz = normal
+};
+
+struct WfShadow {
+    float4 so_tmax;  // xyz = shadow origin, w = tmax
+    float4 d_pid;    // xyz = shadow dir,    w = as_type<float>(pid)
+    float4 c_bclamp; // xyz = contrib,       w = as_type<float>(bounce_for_clamp)
+};
+
+constant uint WF_TG = 64u;
+
+kernel void wf_init(device uint *ctrl [[buffer(0)]], uint tid [[thread_position_in_grid]]) {
+    if (tid == 0u) {
+        for (uint i = 0u; i < 12u; i++) ctrl[i] = 0u;
+    }
+}
+
+kernel void wf_raygen(constant Params &P [[buffer(0)]],
+                      device const uint *sobol_t [[buffer(1)]],
+                      device const float *ftab [[buffer(2)]],
+                      device WfRay *rays [[buffer(3)]],
+                      device WfState *states [[buffer(4)]],
+                      device WfOut *outs [[buffer(5)]],
+                      device uint *q_out [[buffer(6)]],
+                      device atomic_uint *ctrl [[buffer(7)]],
+                      device const float4 *acc_c [[buffer(8)]],
+                      device const float4 *acc_a [[buffer(9)]],
+                      uint3 gid [[thread_position_in_grid]]) {
+    bool in_bounds = (gid.x < P.width && gid.y < P.height && gid.z < P.sample_count);
+    bool valid = in_bounds;
+    uint pid = 0u;
+    if (in_bounds) {
+        uint px = gid.x, py = gid.y;
+        uint npx = P.width * P.height;
+        uint pixel_idx = py * P.width + px;
+        pid = gid.z * npx + pixel_idx;
+        if (P.adaptive_threshold > 0.0f && P.sample_start >= P.adaptive_min_spp) {
+            float4 ac = acc_c[pixel_idx];
+            float n = max(acc_a[pixel_idx].w, 1.0f);
+            float mean = (0.2126f * ac.x + 0.7152f * ac.y + 0.0722f * ac.z) / n;
+            float var = max(ac.w / n - mean * mean, 0.0f);
+            float err = sqrt(var / n) / max(mean, 0.01f);
+            if (err < P.adaptive_threshold) {
+                valid = false;
+                outs[pid].L = float4(0.0f);
+            }
+        }
+        if (valid) {
+            uint si = P.sample_start + gid.z;
+            Sampler s = sampler_new(px, py, P.seed, si);
+            float4 uc = next4(s, sobol_t);
+            float W = float(P.width), H = float(P.height);
+            float fx = float(px) + 0.5f + filter_offset(ftab, uc.x);
+            float fy = float(py) + 0.5f + filter_offset(ftab, uc.y);
+            float sx = (2.0f * fx / W - 1.0f) * P.half_w;
+            float sy = (1.0f - 2.0f * fy / H) * P.half_h;
+            float3 eye = P.eye.xyz, fwd = P.fwd.xyz, right = P.right.xyz, up = P.up.xyz;
+            if (P.has_cam_motion != 0u) {
+                float rt = to_unit(hash_u32(hash_combine(s.pixel_seed ^ 0x517cc1b7u, si)));
+                eye = mix(eye, P.eye1.xyz, rt);
+                fwd = safe_normalize(mix(fwd, P.fwd1.xyz, rt));
+                right = safe_normalize(mix(right, P.right1.xyz, rt));
+                up = safe_normalize(cross(right, fwd));
+            }
+            float3 dir = safe_normalize(fwd + right * sx + up * sy);
+            float3 o = eye, d = dir;
+            if (P.aperture > 0.0f) {
+                float2 dd = sample_disk(uc.z, uc.w);
+                float3 lens = right * (dd.x * P.aperture) + up * (dd.y * P.aperture);
+                float ft = P.focus / max(dot(dir, fwd), 1e-6f);
+                float3 pf = eye + dir * ft;
+                o = eye + lens;
+                d = safe_normalize(pf - o);
+            }
+            rays[pid].o_skip = float4(o, as_type<float>(0xffffffffu));
+            rays[pid].d_len = float4(d, 0.0f);
+            states[pid].tp_mis = float4(1.0f, 1.0f, 1.0f, 0.0f);
+            states[pid].aov_minpdf = float4(1.0f, 1.0f, 1.0f, FLT_MAX);
+            // camera_ray=1 (bit 24), terminate_next=0 (bit 25), aov_open=1 (bit 26)
+            states[pid].meta = uint4(pixel_idx, si, s.group, (1u << 24) | (1u << 26));
+            outs[pid].L = float4(0.0f, 0.0f, 0.0f, 1.0f);
+            outs[pid].alb = half4(0.0h);
+            outs[pid].nrm = half4(0.0h, 0.0h, 0.0h, 65000.0h);
+        }
+    }
+    uint lane = valid ? 1u : 0u;
+    uint off = simd_prefix_exclusive_sum(lane);
+    uint tot = simd_sum(lane);
+    uint base = 0u;
+    if (simd_is_first() && tot > 0u) {
+        base = atomic_fetch_add_explicit(&ctrl[0], tot, memory_order_relaxed);
+    }
+    base = simd_broadcast_first(base);
+    if (valid) {
+        q_out[base + off] = pid;
+    }
+}
+
+kernel void wf_prep_step(device uint *ctrl [[buffer(0)]], uint tid [[thread_position_in_grid]]) {
+    if (tid == 0u) {
+        uint n_act = ctrl[0];
+        ctrl[2] = n_act;
+        ctrl[0] = 0u;
+        ctrl[1] = 0u;
+        uint tgs = (n_act + WF_TG - 1u) / WF_TG;
+        ctrl[4] = tgs;
+        ctrl[5] = tgs > 0u ? 1u : 0u;
+        ctrl[6] = tgs > 0u ? 1u : 0u;
+    }
+}
+
+kernel void wf_intersect(primitive_acceleration_structure accel [[buffer(0)]],
+                         primitive_acceleration_structure taccel [[buffer(1)]],
+                         constant Params &P [[buffer(2)]],
+                         device const uint *prim_to_tri [[buffer(3)]],
+                         device const WfRay *rays [[buffer(4)]],
+                         device float4 *hits [[buffer(5)]],
+                         device const uint *q_in [[buffer(6)]],
+                         device const uint *ctrl [[buffer(7)]],
+                         uint tid [[thread_position_in_grid]]) {
+    if (tid >= ctrl[2]) return;
+    uint pid = q_in[tid];
+    WfRay r = rays[pid];
+    Ctx c;
+    c.P = &P;
+    c.prim_to_tri = prim_to_tri;
+    Accels A;
+    A.opaque = accel;
+    A.transp = taccel;
+    HitG h = closest_hit(A, c, r.o_skip.xyz, r.d_len.xyz, as_type<uint>(r.o_skip.w));
+    hits[pid] = h.hit ? float4(h.t, h.u, h.v, as_type<float>(h.tri))
+                      : float4(INFINITY, 0.0f, 0.0f, as_type<float>(0xffffffffu));
+}
+
+kernel void wf_shade(constant Params &P [[buffer(0)]],
+                     device const TriG *tris [[buffer(1)]],
+                     device const TriV *triv [[buffer(2)]],
+                     device const MatG *mats [[buffer(3)]],
+                     device const float4 *objinv [[buffer(4)]],
+                     device const LightG *lights [[buffer(5)]],
+                     device const float *sel_cdf [[buffer(6)]],
+                     device const float *sel_pdf [[buffer(7)]],
+                     device const MeshL *meshl [[buffer(8)]],
+                     device const AliasEntry *mesh_alias [[buffer(9)]],
+                     device const uint *tri_to_mesh [[buffer(10)]],
+                     device const float4 *env_px [[buffer(11)]],
+                     device const AliasEntry *env_alias [[buffer(12)]],
+                     device const float *tab [[buffer(14)]],
+                     device const uint *sobol_t [[buffer(15)]],
+                     device WfRay *rays [[buffer(16)]],
+                     device const float4 *hits [[buffer(17)]],
+                     device WfState *states [[buffer(18)]],
+                     device WfOut *outs [[buffer(19)]],
+                     device WfShadow *shadows [[buffer(20)]],
+                     device const uint *q_in [[buffer(21)]],
+                     device uint *q_out [[buffer(22)]],
+                     device atomic_uint *ctrl [[buffer(23)]],
+                     device float4 *shadows_p [[buffer(24)]],
+                     uint tid [[thread_position_in_grid]]) {
+    uint n_act = atomic_load_explicit(&ctrl[2], memory_order_relaxed);
+    bool alive = false;
+    bool emit_shadow = false;
+    bool emit_vol_shadow = false;
+    uint pid = 0u;
+    WfShadow sh;
+    WfShadow sh_vol;
+    float4 sh_p = float4(0.0f);
+    float4 sh_vol_p = float4(0.0f);
+
+    if (tid < n_act) {
+        pid = q_in[tid];
+        WfRay wr = rays[pid];
+        float4 wh = hits[pid];
+        WfState ws = states[pid];
+
+        uint pixel_idx = ws.meta.x;
+        uint sample_index = ws.meta.y;
+        uint z = ws.meta.z;
+        uint wbits = ws.meta.w;
+
+        uint px = pixel_idx % P.width;
+        uint py = pixel_idx / P.width;
+        Sampler s = sampler_new(px, py, P.seed, sample_index);
+        s.group = z & 0x3ffu;
+        uint guard = (z >> 10) & 0xffu;
+        uint bounce = (z >> 18) & 0xffu;
+        uint n_vol = (z >> 26) & 0x3fu;
+
+        uint n_diff = wbits & 0x3fu;
+        uint n_gloss = (wbits >> 6) & 0x3fu;
+        uint n_trans = (wbits >> 12) & 0x3fu;
+        uint n_transp = (wbits >> 18) & 0x3fu;
+        bool camera_ray = ((wbits >> 24) & 1u) != 0u;
+        bool terminate_next = ((wbits >> 25) & 1u) != 0u;
+        bool aov_open = ((wbits >> 26) & 1u) != 0u;
+
+        float3 o = wr.o_skip.xyz;
+        float3 d = wr.d_len.xyz;
+        float path_len = wr.d_len.w;
+        float3 tp = ws.tp_mis.xyz;
+        float mis_pdf = ws.tp_mis.w;
+        float3 aov_tp = ws.aov_minpdf.xyz;
+        float min_ray_pdf = ws.aov_minpdf.w;
+
+        float3 L_add = float3(0.0f);
+        uint next_skip = 0xffffffffu;
+
+        Ctx c;
+        c.P = &P; c.tris = tris; c.triv = triv; c.mats = mats; c.objinv = objinv; c.lights = lights;
+        c.sel_cdf = sel_cdf; c.sel_pdf = sel_pdf; c.meshl = meshl; c.mesh_alias = mesh_alias; c.tri_to_mesh = tri_to_mesh;
+        c.env_px = env_px; c.env_alias = env_alias; c.tab = tab; c.sobol = sobol_t;
+
+        do {
+            if (guard >= 64u) break;
+            guard += 1u;
+
+            uint htri = as_type<uint>(wh.w);
+            bool hhit = (htri != 0xffffffffu);
+            float t_geo = hhit ? wh.x : INFINITY;
+
+            float3 sigma_t = FC_HAS_VOLUME ? (P.fog_color_density.xyz * P.fog_color_density.w) : float3(0.0f);
+            bool has_vol = FC_HAS_VOLUME && (maxc(sigma_t) > 1e-6f);
+
+            if (!camera_ray) {
+                for (uint li = 0u; li < P.n_lights; li++) {
+                    LightG l = lights[li];
+                    if (l.kind != 0u) continue;
+                    float t;
+                    if (rect_intersect(o, d, l.a.xyz, l.b.xyz, l.c.xyz, l.a.w, l.b.w, l.d.xyz, t) && t < t_geo) {
+                        float3 dummy;
+                        float pdf_sa = rect_sample(o, l.a.xyz, l.b.xyz, l.a.w, l.c.xyz, l.b.w, false, 0.0f, 0.0f, dummy);
+                        float lp = pdf_sa * sel_pdf[li];
+                        float w = mis_pdf > 0.0f ? power_heuristic(mis_pdf, lp) : 1.0f;
+                        float3 clt = tp * l.le.xyz * w;
+                        if (has_vol) {
+                            clt *= exp(-sigma_t * t);
+                        }
+                        add_clamped(L_add, clt, int(bounce) - 1);
+                    }
+                }
+            }
+
+            if (has_vol) {
+                if (!terminate_next) {
+                    float u0 = next1(s);
+                    float u1 = next1(s);
+                    float4 u_light = next4(s, sobol_t);
+                    float t_vol; float3 vol_w;
+                    if (sample_vol_distance(c, o, d, t_geo, u0, u1, t_vol, vol_w)) {
+                        float3 pv = o + d * t_vol;
+                        LightSample ls;
+                        if (sample_light(c, pv, u_light, ls)) {
+                            if (ls.pdf > 0.0f && isfinite(ls.dist) && !is_zero(ls.le)) {
+                                float3 tr_med = exp(-sigma_t * ls.dist);
+                                if (maxc(tr_med) > 1e-6f) {
+                                    float ph = hg_phase(dot(d, ls.dir), P.fog_anisotropy);
+                                    sh_vol.so_tmax = float4(pv, ls.dist * (1.0f - 1e-4f));
+                                    sh_vol.d_pid = float4(ls.dir, as_type<float>(pid));
+                                    sh_vol.c_bclamp = float4(tp * vol_w * tr_med * ls.le * (ph / ls.pdf), as_type<float>(int(bounce)));
+                                    sh_vol_p = float4(pv, as_type<float>(0xffffffffu));
+                                    emit_vol_shadow = true;
+                                }
+                            }
+                        }
+                    }
+                }
+                if (!isfinite(t_geo)) break;
+                float3 tr_geo = exp(-sigma_t * t_geo);
+                if (maxc(tr_geo) <= 1e-8f) break;
+                tp *= tr_geo;
+            }
+
+            if (!hhit) {
+                float3 le = env_eval(c, d);
+                float w = 1.0f;
+                if (!camera_ray && mis_pdf > 0.0f && P.env_entry >= 0) {
+                    w = power_heuristic(mis_pdf, env_pdf(c, d) * sel_pdf[P.env_entry]);
+                }
+                add_clamped(L_add, tp * le * w, int(bounce) - 1);
+                if (aov_open) {
+                    outs[pid].alb = half4(half3(aov_tp * min(le, float3(1.0f))), 0.0h);
+                }
+                break;
+            }
+
+            TriG tri = tris[htri];
+            device const MatG &m = mats[tri.mat];
+            float3 p = o + d * wh.x;
+            if (camera_ray) outs[pid].nrm.w = half(min(wh.x, 65000.0f));
+            path_len += wh.x;
+            float3 wi = -d;
+            float3 gn = tri.gn.xyz;
+            bool backfacing = dot(gn, wi) < 0.0f;
+            float3 ng = backfacing ? -gn : gn;
+            float wgt = 1.0f - wh.y - wh.z;
+            float3 nraw = wgt * float3(tri.n0.xyz) + wh.y * float3(tri.n1.xyz) + wh.z * float3(tri.n2.xyz);
+            float nl = length(nraw);
+            float3 n = nl > 1e-7f ? nraw / nl : gn;
+
+            if (FC_HAS_TRANSPARENT) {
+                float transparency = m.p2.y;
+                if (transparency > 0.0f) {
+                    float ua = next1(s);
+                    if (ua < transparency) {
+                        n_transp += 1u;
+                        if (n_transp >= MAX_TRANSPARENT) break;
+                        o = p;
+                        next_skip = htri;
+                        alive = true;
+                        break;
+                    }
+                }
+            }
+
+            float3 base = m.base.xyz;
+            float rough = m.base.w;
+            if (m.proc != 0u) {
+                float3 co = xform_point(c, tri.obj, p);
+                if ((m.flags & 1u) != 0u && min_ray_pdf >= 1.0f) {
+                    float4 hg = eval_height_grad(m, co);
+                    graph_from_fac(m, hg.x, base, rough);
+                    float strength = m.p2.z, distance = m.p2.w;
+                    float3 gw = xform_grad(c, tri.obj, hg.yzw);
+                    float3 grad = gw - n * dot(gw, n);
+                    float3 nb = safe_normalize(n - grad * distance);
+                    n = safe_normalize(nb * strength + n * (1.0f - strength));
+                } else {
+                    float hc = eval_height(m, co);
+                    graph_from_fac(m, hc, base, rough);
+                }
+            }
+            if (backfacing) n = -n;
+
+            float blur_pdf = FILTER_GLOSSY * min_ray_pdf;
+            float blur = blur_pdf < 1.0f ? sqrt(1.0f - blur_pdf) * 0.5f : 0.0f;
+
+            Aov aov;
+            aov.diff_alb = float3(0); aov.spec_alb = float3(0); aov.nsum = float3(0); aov.sum_w = 0.0f; aov.nonspec_w = 0.0f;
+            Closure cl = build_closure(m, tab, base, rough, n, ng, wi, backfacing, blur, aov_open, aov);
+
+            if (!is_zero(cl.emission)) {
+                float w = 1.0f;
+                if (!camera_ray && mis_pdf > 0.0f && P.mesh_entry >= 0) {
+                    uint mli = tri_to_mesh[htri];
+                    if (mli != 0xffffffffu) {
+                        MeshL ml = meshl[mli];
+                        float pm = ml.pm;
+                        float cos_l = max(fabs(dot(gn, d)), 1e-6f);
+                        float lp = sel_pdf[P.mesh_entry] * pm / ml.area * wh.x * wh.x / cos_l;
+                        w = power_heuristic(mis_pdf, lp);
+                    }
+                }
+                add_clamped(L_add, tp * cl.emission * w, int(bounce) - 1);
+            }
+
+            if (aov_open) {
+                if (aov.sum_w == 0.0f || aov.nonspec_w * 4.0f > aov.sum_w) {
+                    outs[pid].alb = half4(half3(aov_tp * aov.diff_alb), 0.0h);
+                    outs[pid].nrm.xyz = half3(safe_normalize(dot(aov.nsum, aov.nsum) > 0.0f ? aov.nsum : n));
+                    aov_open = false;
+                } else {
+                    aov_tp *= aov.spec_alb;
+                }
+            }
+
+            if (terminate_next) break;
+
+            if (bounce > 1u) {
+                float prob = min(sqrt(maxc(tp)), 1.0f);
+                if (prob <= 0.0f) break;
+                if (prob < 1.0f) {
+                    if (next1(s) >= prob) break;
+                    tp *= 1.0f / prob;
+                }
+            }
+
+            if (cl.n == 0) break;
+
+            float4 u_light = next4(s, sobol_t);
+            float4 u_bsdf = next4(s, sobol_t);
+
+            LightSample ls;
+            if (sample_light(c, p, u_light, ls)) {
+                if (ls.pdf > 0.0f && !is_zero(ls.le)) {
+                    float4 fe = eval_closure(cl, wi, ls.dir);
+                    if (!is_zero(fe.xyz)) {
+                        float3 tr_med = has_vol ? (isfinite(ls.dist) ? exp(-sigma_t * ls.dist) : float3(0.0f)) : float3(1.0f);
+                        if (maxc(tr_med) > 1e-6f) {
+                            float3 so = offset_ray(p, dot(ng, ls.dir) >= 0.0f ? ng : -ng);
+                            float tmax = isfinite(ls.dist) ? ls.dist * (1.0f - 1e-4f) : INFINITY;
+                            float w = ls.mis ? power_heuristic(ls.pdf, fe.w) : 1.0f;
+                            sh.so_tmax = float4(so, tmax);
+                            sh.d_pid = float4(ls.dir, as_type<float>(pid));
+                            sh.c_bclamp = float4(tp * tr_med * fe.xyz * ls.le * (w / ls.pdf), as_type<float>(int(bounce)));
+                            sh_p = float4(p, as_type<float>(htri));
+                            emit_shadow = true;
+                        }
+                    }
+                }
+            }
+
+            float3 wo, f; float pdf; uint label;
+            if (!sample_closure(cl, wi, u_bsdf, wo, f, pdf, label)) break;
+            tp *= f * (1.0f / pdf);
+            if (maxc(tp) <= 0.0f || !isfinite(tp.x)) break;
+            bounce += 1u;
+            if (bounce > P.max_bounce) terminate_next = true;
+            if (label == L_DIFFUSE) { n_diff += 1u; if (n_diff > MAX_DIFFUSE) terminate_next = true; }
+            else if (label == L_GLOSSY) { n_gloss += 1u; if (n_gloss > MAX_GLOSSY) terminate_next = true; }
+            else { n_trans += 1u; if (n_trans > MAX_TRANSMISSION) terminate_next = true; }
+            mis_pdf = pdf;
+            min_ray_pdf = min(min_ray_pdf, pdf);
+            camera_ray = false;
+            o = offset_ray(p, dot(ng, wo) >= 0.0f ? ng : -ng);
+            d = wo;
+            alive = true;
+        } while (false);
+
+        if (!is_zero(L_add)) {
+            outs[pid].L.xyz += L_add;
+        }
+        if (alive) {
+            rays[pid].o_skip = float4(o, as_type<float>(next_skip));
+            rays[pid].d_len = float4(d, path_len);
+            states[pid].tp_mis = float4(tp, mis_pdf);
+            states[pid].aov_minpdf = float4(aov_tp, min_ray_pdf);
+            uint nz = (s.group & 0x3ffu) | ((guard & 0xffu) << 10) | ((bounce & 0xffu) << 18) | ((n_vol & 0x3fu) << 26);
+            uint nw = (n_diff & 0x3fu) | ((n_gloss & 0x3fu) << 6) | ((n_trans & 0x3fu) << 12) | ((n_transp & 0x3fu) << 18)
+                    | (camera_ray ? (1u << 24) : 0u) | (terminate_next ? (1u << 25) : 0u) | (aov_open ? (1u << 26) : 0u);
+            states[pid].meta = uint4(pixel_idx, sample_index, nz, nw);
+        }
+    }
+
+    // SIMD-group ballot compaction for shadow rays (surface NEE + optional volumetric NEE)
+    uint slane = (emit_shadow ? 1u : 0u) + (FC_HAS_VOLUME && emit_vol_shadow ? 1u : 0u);
+    uint soff = simd_prefix_exclusive_sum(slane);
+    uint stot = simd_sum(slane);
+    uint sbase = 0u;
+    if (simd_is_first() && stot > 0u) {
+        sbase = atomic_fetch_add_explicit(&ctrl[1], stot, memory_order_relaxed);
+    }
+    sbase = simd_broadcast_first(sbase);
+    uint sidx = sbase + soff;
+    if (emit_shadow) {
+        shadows[sidx] = sh;
+        if (FC_HAS_TRANSPARENT) {
+            shadows_p[sidx] = sh_p;
+        }
+        sidx += 1u;
+    }
+    if (FC_HAS_VOLUME && emit_vol_shadow) {
+        shadows[sidx] = sh_vol;
+        if (FC_HAS_TRANSPARENT) {
+            shadows_p[sidx] = sh_vol_p;
+        }
+    }
+
+    // SIMD-group ballot compaction for continuing paths
+    uint alane = alive ? 1u : 0u;
+    uint aoff = simd_prefix_exclusive_sum(alane);
+    uint atot = simd_sum(alane);
+    uint abase = 0u;
+    if (simd_is_first() && atot > 0u) {
+        abase = atomic_fetch_add_explicit(&ctrl[0], atot, memory_order_relaxed);
+    }
+    abase = simd_broadcast_first(abase);
+    if (alive) {
+        q_out[abase + aoff] = pid;
+    }
+}
+
+kernel void wf_prep_shadow(device uint *ctrl [[buffer(0)]], uint tid [[thread_position_in_grid]]) {
+    if (tid == 0u) {
+        uint n_sh = ctrl[1];
+        ctrl[3] = n_sh;
+        uint tgs = (n_sh + WF_TG - 1u) / WF_TG;
+        ctrl[8] = tgs;
+        ctrl[9] = tgs > 0u ? 1u : 0u;
+        ctrl[10] = tgs > 0u ? 1u : 0u;
+    }
+}
+
+kernel void wf_shadow(primitive_acceleration_structure accel [[buffer(0)]],
+                      primitive_acceleration_structure taccel [[buffer(1)]],
+                      constant Params &P [[buffer(2)]],
+                      device const TriG *tris [[buffer(3)]],
+                      device const MatG *mats [[buffer(4)]],
+                      device const uint *prim_to_tri [[buffer(5)]],
+                      device const WfShadow *shadows [[buffer(6)]],
+                      device WfOut *outs [[buffer(7)]],
+                      device const uint *ctrl [[buffer(8)]],
+                      device const float4 *shadows_p [[buffer(9)]],
+                      uint tid [[thread_position_in_grid]]) {
+    if (tid >= ctrl[3]) return;
+    WfShadow sh = shadows[tid];
+    Ctx c;
+    c.P = &P;
+    c.tris = tris;
+    c.mats = mats;
+    c.prim_to_tri = prim_to_tri;
+    Accels A;
+    A.opaque = accel;
+    A.transp = taccel;
+    float3 sp = FC_HAS_TRANSPARENT ? shadows_p[tid].xyz : float3(0.0f);
+    uint skip_tri = FC_HAS_TRANSPARENT ? as_type<uint>(shadows_p[tid].w) : 0xffffffffu;
+    float vis = shadow_tr(A, c, sp, sh.so_tmax.xyz, sh.d_pid.xyz, sh.so_tmax.w, skip_tri);
+    if (vis > 0.0f) {
+        uint pid = as_type<uint>(sh.d_pid.w);
+        float3 cc = sh.c_bclamp.xyz * vis;
+        if (isfinite(cc.x) && isfinite(cc.y) && isfinite(cc.z)) {
+            int bclamp = as_type<int>(sh.c_bclamp.w);
+            if (bclamp > 0) {
+                float s = fabs(cc.x) + fabs(cc.y) + fabs(cc.z);
+                if (s > CLAMP_INDIRECT) cc *= CLAMP_INDIRECT / s;
+            }
+            if (FC_HAS_VOLUME) {
+                device float *Lp = (device float *)&outs[pid].L;
+                atomic_add_f32(Lp + 0, cc.x);
+                atomic_add_f32(Lp + 1, cc.y);
+                atomic_add_f32(Lp + 2, cc.z);
+            } else {
+                outs[pid].L.xyz += cc;
+            }
+        }
+    }
+}
+
+kernel void wf_resolve(constant Params &P [[buffer(0)]],
+                       device const WfOut *outs [[buffer(1)]],
+                       device float4 *acc_c [[buffer(2)]],
+                       device float4 *acc_a [[buffer(3)]],
+                       device float4 *acc_n [[buffer(4)]],
+                       uint2 gid [[thread_position_in_grid]]) {
+    if (gid.x >= P.width || gid.y >= P.height) return;
+    uint npx = P.width * P.height;
+    uint idx = gid.y * P.width + gid.x;
+    float3 sc = float3(0.0f), sa = float3(0.0f), sn = float3(0.0f);
+    float sum_lum2 = 0.0f;
+    float sum_depth = 0.0f;
+    float n_done = 0.0f;
+    for (uint k = 0u; k < P.sample_count; k++) {
+        WfOut o = outs[k * npx + idx];
+        if (o.L.w > 0.5f) {
+            float3 c = o.L.xyz;
+            sc += c;
+            sa += float3(o.alb.xyz);
+            sn += float3(o.nrm.xyz);
+            sum_depth += float(o.nrm.w);
+            float lum = 0.2126f * c.x + 0.7152f * c.y + 0.0722f * c.z;
+            sum_lum2 += lum * lum;
+            n_done += 1.0f;
+        }
+    }
+    if (P.sample_start == 0u) {
+        acc_c[idx] = float4(sc, sum_lum2);
+        acc_a[idx] = float4(sa, n_done);
+        acc_n[idx] = float4(sn, sum_depth);
+    } else if (n_done > 0.0f) {
+        acc_c[idx] += float4(sc, sum_lum2);
+        acc_a[idx] += float4(sa, n_done);
+        acc_n[idx] += float4(sn, sum_depth);
+    }
+}

@@ -9,7 +9,7 @@ labels: bug
 A concise description of the bug.
 
 ## Minimal Reproduction
-Include a minimal `.hb` script or command that reproduces the issue:
+Include a minimal `.nb` script or command that reproduces the issue:
 
 ```python
 units("m")
@@ -18,7 +18,7 @@ units("m")
 
 Command run:
 ```bash
-hb eval repro.hb --pathtrace out.png -W 640 -H 480 -s 12
+neoblender eval repro.nb --pathtrace out.png -W 640 -H 480 -s 12
 ```
 
 ## Expected Behavior

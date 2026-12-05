@@ -66,39 +66,39 @@ dependencies = [
 ]
 
 [[package]]
-name = "hb-dsl"
+name = "neoblender-dsl"
 version = "0.1.0"
 dependencies = [
- "hb-export",
- "hb-ir",
- "hb-kernel",
+ "neoblender-export",
+ "neoblender-ir",
+ "neoblender-kernel",
  "serde",
  "serde_json",
 ]
 
 [[package]]
-name = "hb-export"
+name = "neoblender-export"
 version = "0.1.0"
 dependencies = [
  "crc32fast",
  "flate2",
- "hb-ir",
+ "neoblender-ir",
  "serde",
  "serde_json",
 ]
 
 [[package]]
-name = "hb-ir"
+name = "neoblender-ir"
 version = "0.1.0"
 dependencies = [
  "serde",
 ]
 
 [[package]]
-name = "hb-kernel"
+name = "neoblender-kernel"
 version = "0.1.0"
 dependencies = [
- "hb-ir",
+ "neoblender-ir",
  "rayon",
 ]
 
@@ -106,9 +106,9 @@ dependencies = [
 name = "hbprobe"
 version = "0.1.0"
 dependencies = [
- "hb-dsl",
- "hb-ir",
- "hb-kernel",
+ "neoblender-dsl",
+ "neoblender-ir",
+ "neoblender-kernel",
  "serde_json",
 ]
 

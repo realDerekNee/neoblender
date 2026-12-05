@@ -4,7 +4,7 @@ PSNR of the two final PNGs against each other and of each against the Cycles 102
 PSNR as bench/gpu_bench.py), plus a byte-identity check over repeated runs.
 
 Run:  .venv-bpy/bin/python bench/denoise_quality.py --refs <dir with *_cycles_1024spp.png> [--spp 4,8,24]
-          [--hb target/release/hb] [--out DIR] [--json results.json] [--repeat 3]
+          [--hb target/release/neoblender] [--out DIR] [--json results.json] [--repeat 3]
 """
 import argparse, hashlib, json, os, re, subprocess, sys
 from pathlib import Path
@@ -23,7 +23,7 @@ def load(p):
 
 def render(hb, scene, out, spp, denoiser):
     env = dict(os.environ, HB_DENOISER=denoiser)
-    cmd = [str(hb), "eval", str(ROOT / "examples" / f"{scene}.hb"), "--pathtrace", str(out), "-W", "640", "-H", "480", "-s", str(spp), "--device", "gpu"]
+    cmd = [str(hb), "eval", str(ROOT / "examples" / f"{scene}.nb"), "--pathtrace", str(out), "-W", "640", "-H", "480", "-s", str(spp), "--device", "gpu"]
     o = subprocess.run(cmd, capture_output=True, text=True, check=True, env=env).stdout
     t = re.search(r"denoise ([\d.]+)ms via ([\w-]+)", o)
     return float(t[1]), t[2]
@@ -31,7 +31,7 @@ def render(hb, scene, out, spp, denoiser):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--hb", default=str(ROOT / "target" / "release" / "hb"))
+    ap.add_argument("--hb", default=str(ROOT / "target" / "release" / "neoblender"))
     ap.add_argument("--refs", required=True)
     ap.add_argument("--spp", default="4,8,24")
     ap.add_argument("--out", default="/tmp/hb_denoise_quality")

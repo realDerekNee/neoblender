@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""Render-quality comparison: HyperBlend path tracer vs Blender 5.3 Cycles, same scene, same camera.
+"""Render-quality comparison: NeoBlender path tracer vs Blender 5.3 Cycles, same scene, same camera.
 
 For every showcase scene this renders (640x480 by default):
   * Cycles reference  : --ref-spp samples (default 1024), OIDN on   -> "ground truth" look
   * Cycles budget     : --cyc-spp samples (default 32), OIDN on     -> what run_bench.py renders
-  * HyperBlend        : --hb-spp samples (default 24), A-Trous on   -> what run_bench.py renders
-  * HyperBlend high   : --hb-high-spp samples (default 512), denoise off -> HyperBlend's converged look
+  * NeoBlender        : --hb-spp samples (default 24), A-Trous on   -> what run_bench.py renders
+  * NeoBlender high   : --hb-high-spp samples (default 512), denoise off -> NeoBlender's converged look
 and writes a labelled side-by-side PNG plus metrics (PSNR / SSIM against the Cycles reference, on the
 8-bit sRGB images each tool hands an agent). Metrics measure *agreement with Cycles*, so differences in
 materials or tone mapping count as error, which is the point: the .blend export promises the same scene.
@@ -25,7 +25,7 @@ from PIL import Image, ImageDraw, ImageFont
 from skimage.metrics import peak_signal_noise_ratio, structural_similarity
 
 ROOT = Path(__file__).resolve().parent.parent
-HB = ROOT / "target" / "release" / "hb"
+HB = ROOT / "target" / "release" / "neoblender"
 EX = ROOT / "examples"
 SCENES = ["01_precision_flange", "02_studio_product_turntable", "03_robot_arm_ik", "04_architectural_pavilion"]
 FONT_PATHS = ["/System/Library/Fonts/PingFang.ttc", "/System/Library/Fonts/Hiragino Sans GB.ttc",
@@ -94,7 +94,7 @@ def main():
     report = {"size": [W, H], "ref_spp": args.ref_spp, "scenes": {}}
 
     for name in args.scenes.split(","):
-        hb_file = EX / f"{name}.hb"
+        hb_file = EX / f"{name}.nb"
         p_ref = out / f"{name}_cycles_{args.ref_spp}spp.png"
         p_cyc = out / f"{name}_cycles_{args.cyc_spp}spp.png"
         p_hb = out / f"{name}_hb_{args.hb_spp}spp.png"
@@ -119,9 +119,9 @@ def main():
 
         tw, th = 480, 360
         tiles = [
-            label_tile(p_hb, f"{args.tag} HyperBlend {args.hb_spp}spp+Denoise",
+            label_tile(p_hb, f"{args.tag} NeoBlender {args.hb_spp}spp+Denoise",
                        f"{rec['hb']['render_ms']:.0f} ms · PSNR {rec['hb']['psnr_db']} · SSIM {rec['hb']['ssim']}", tw, th),
-            label_tile(p_hbh, f"{args.tag} HyperBlend {args.hb_high_spp}spp Raw",
+            label_tile(p_hbh, f"{args.tag} NeoBlender {args.hb_high_spp}spp Raw",
                        f"{rec['hb_high']['render_ms']:.0f} ms · PSNR {rec['hb_high']['psnr_db']} · SSIM {rec['hb_high']['ssim']}", tw, th),
             label_tile(p_cyc, f"Cycles {args.cyc_spp}spp+OIDN (Metal GPU)",
                        f"{rec['cycles_budget']['render_ms']:.0f} ms · PSNR {rec['cycles_budget']['psnr_db']} · SSIM {rec['cycles_budget']['ssim']}", tw, th),

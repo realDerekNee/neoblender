@@ -1,25 +1,25 @@
 [workspace]
 resolver = "2"
 members = [
-    "crates/hb-ir",
-    "crates/hb-kernel",
-    "crates/hb-render",
-    "crates/hb-export",
-    "crates/hb-dsl",
-    "crates/hb-blender",
-    "crates/hb-cli",
-    "crates/hb-wasm",
+    "crates/neoblender-ir",
+    "crates/neoblender-kernel",
+    "crates/neoblender-render",
+    "crates/neoblender-export",
+    "crates/neoblender-dsl",
+    "crates/neoblender-bridge",
+    "crates/neoblender-cli",
+    "crates/neoblender-wasm",
 ]
-# `cargo build` at the root builds exactly what it did before hb-wasm existed; the wasm crate is built
-# with `npm/scripts/build-wasm.sh` (or `cargo build -p hb-wasm --target wasm32-unknown-unknown`).
+# `cargo build` at the root builds exactly what it did before neoblender-wasm existed; the wasm crate is built
+# with `npm/scripts/build-wasm.sh` (or `cargo build -p neoblender-wasm --target wasm32-unknown-unknown`).
 default-members = [
-    "crates/hb-ir",
-    "crates/hb-kernel",
-    "crates/hb-render",
-    "crates/hb-export",
-    "crates/hb-dsl",
-    "crates/hb-blender",
-    "crates/hb-cli",
+    "crates/neoblender-ir",
+    "crates/neoblender-kernel",
+    "crates/neoblender-render",
+    "crates/neoblender-export",
+    "crates/neoblender-dsl",
+    "crates/neoblender-bridge",
+    "crates/neoblender-cli",
 ]
 
 [workspace.package]

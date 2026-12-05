@@ -44,7 +44,7 @@ export interface LintResult {
   clean: boolean;
   /** Findings, one per line; empty when clean. */
   text: string;
-  /** Exactly what `hb eval --lint` prints (`LINT: CLEAN` or `LINT:\n...`). */
+  /** Exactly what `neoblender eval --lint` prints (`LINT: CLEAN` or `LINT:\n...`). */
   cliText: string;
   /** Full structured report (parts, contacts, framing, temporal issues, warnings). */
   report: Record<string, unknown>;
@@ -69,7 +69,7 @@ export function initFromBytes(bytesOrModule: BufferSource | WebAssembly.Module):
 export function version(): string;
 export function features(): string[];
 
-export class HyperBlendError extends Error {
+export class NeoBlenderError extends Error {
   kind: 'eval' | 'panic';
 }
 
@@ -114,6 +114,6 @@ export interface EvaluateResult {
   pathtrace?: { png: Uint8Array; stats: { total_ms: number; denoiser: string } };
 }
 
-/** One-shot evaluate; throws HyperBlendError with the CLI's error text on script errors. */
+/** One-shot evaluate; throws NeoBlenderError with the CLI's error text on script errors. */
 export function evaluate(src: string, opts?: EvaluateOptions): Promise<EvaluateResult>;
 export { evaluate as eval };

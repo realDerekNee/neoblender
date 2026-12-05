@@ -36,13 +36,13 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - name: Run unit and integration tests (core crates)
-        run: cargo test --release --workspace --exclude hb-blender
+        run: cargo test --release --workspace --exclude neoblender-bridge
       - name: Build release CLI binary
-        run: cargo build --release -p hb-cli --bin hb
+        run: cargo build --release -p neoblender-cli --bin neoblender
       - name: Smoke test CLI on showcase scenes
         run: |
-          for s in examples/01_precision_flange.hb examples/02_studio_product_turntable.hb examples/03_robot_arm_ik.hb examples/04_architectural_pavilion.hb; do
-            ./target/release/hb eval "$s" --lint
+          for s in examples/01_precision_flange.nb examples/02_studio_product_turntable.nb examples/03_robot_arm_ik.nb examples/04_architectural_pavilion.nb; do
+            ./target/release/neoblender eval "$s" --lint
           done
 
   test-linux:
@@ -55,4 +55,4 @@ jobs:
       - name: Run core tests on CPU
         env:
           HB_DEVICE: cpu
-        run: cargo test --release --workspace --exclude hb-blender
+        run: cargo test --release --workspace --exclude neoblender-bridge

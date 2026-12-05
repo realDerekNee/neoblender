@@ -103,96 +103,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "hb-blender"
-version = "0.1.0"
-dependencies = [
- "hb-ir",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "hb-cli"
-version = "0.1.0"
-dependencies = [
- "base64",
- "hb-blender",
- "hb-dsl",
- "hb-export",
- "hb-ir",
- "hb-kernel",
- "hb-render",
- "libm",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "hb-dsl"
-version = "0.1.0"
-dependencies = [
- "hb-export",
- "hb-ir",
- "hb-kernel",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "hb-export"
-version = "0.1.0"
-dependencies = [
- "crc32fast",
- "flate2",
- "hb-ir",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "hb-ir"
-version = "0.1.0"
-dependencies = [
- "serde",
-]
-
-[[package]]
-name = "hb-kernel"
-version = "0.1.0"
-dependencies = [
- "hb-ir",
- "rayon",
-]
-
-[[package]]
-name = "hb-render"
-version = "0.1.0"
-dependencies = [
- "adler2",
- "crc32fast",
- "flate2",
- "hb-ir",
- "objc2",
- "objc2-foundation",
- "objc2-metal",
- "rayon",
- "serde_json",
-]
-
-[[package]]
-name = "hb-wasm"
-version = "0.1.0"
-dependencies = [
- "hb-dsl",
- "hb-export",
- "hb-ir",
- "hb-kernel",
- "hb-render",
- "serde_json",
- "wasm-bindgen",
-]
-
-[[package]]
 name = "itoa"
 version = "1.0.19"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -224,6 +134,96 @@ checksum = "b63fbc4a50860e98e7b2aa7804ded1db5cbc3aff9193adaff57a6931bf7c4b4c"
 dependencies = [
  "adler2",
  "simd-adler32",
+]
+
+[[package]]
+name = "neoblender-bridge"
+version = "0.1.0"
+dependencies = [
+ "neoblender-ir",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "neoblender-cli"
+version = "0.1.0"
+dependencies = [
+ "base64",
+ "libm",
+ "neoblender-bridge",
+ "neoblender-dsl",
+ "neoblender-export",
+ "neoblender-ir",
+ "neoblender-kernel",
+ "neoblender-render",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "neoblender-dsl"
+version = "0.1.0"
+dependencies = [
+ "neoblender-export",
+ "neoblender-ir",
+ "neoblender-kernel",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "neoblender-export"
+version = "0.1.0"
+dependencies = [
+ "crc32fast",
+ "flate2",
+ "neoblender-ir",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "neoblender-ir"
+version = "0.1.0"
+dependencies = [
+ "serde",
+]
+
+[[package]]
+name = "neoblender-kernel"
+version = "0.1.0"
+dependencies = [
+ "neoblender-ir",
+ "rayon",
+]
+
+[[package]]
+name = "neoblender-render"
+version = "0.1.0"
+dependencies = [
+ "adler2",
+ "crc32fast",
+ "flate2",
+ "neoblender-ir",
+ "objc2",
+ "objc2-foundation",
+ "objc2-metal",
+ "rayon",
+ "serde_json",
+]
+
+[[package]]
+name = "neoblender-wasm"
+version = "0.1.0"
+dependencies = [
+ "neoblender-dsl",
+ "neoblender-export",
+ "neoblender-ir",
+ "neoblender-kernel",
+ "neoblender-render",
+ "serde_json",
+ "wasm-bindgen",
 ]
 
 [[package]]

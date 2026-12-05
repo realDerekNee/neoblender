@@ -1,9 +1,0 @@
-[package]
-name = "hb-blender"
-version.workspace = true
-edition.workspace = true
-
-[dependencies]
-hb-ir = { path = "../hb-ir" }
-serde.workspace = true
-serde_json.workspace = true

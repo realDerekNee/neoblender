@@ -1,0 +1,1494 @@
+"""NeoBlender IR (neoblender_ir::Scene) -> Native Blender 5.3 compiler.
+
+Compiles NeoBlender's JSON Scene IR into native Blender datablocks:
+- Shared Mesh datablocks (preserving instancing + per-object material overrides)
+- Full PBR Principled BSDF & procedural Shader Node trees
+- Collections, parent-child hierarchies, and Euler XYZ transforms
+- Area / Sun / Point / Spot lights with exact look-at orientation
+- World Environment shader graphs (StudioSoftbox, Overcast, Sunset, NightNeon, DarkStudio, Solid, HDRI)
+- Cameras with lens, sensor, look-at, DoF, auto-framing, and animated target tracking
+- Armatures (EditBones + PoseBones), rigid bone parenting, and smooth distance/explicit skinning
+- Layered Actions / Channelbags / F-Curves (Blender 5.3+) with easing and real IK constraints
+- Automatic Cycles GPU (Metal / OptiX / CUDA / HIP / OneAPI) + OpenImageDenoise setup
+"""
+
+from __future__ import annotations
+
+import math
+import os
+import time
+from typing import Any, Dict, List, Optional, Tuple
+
+
+import bpy
+import numpy as np
+from mathutils import Euler, Matrix, Vector
+
+Sequence3 = Tuple[float, float, float] | List[float] | Vector
+
+try:
+    from bpy_extras import anim_utils as _anim_utils
+except Exception:
+    _anim_utils = None
+
+
+# ---------------------------------------------------------------------------
+# Units & Device Configuration
+# ---------------------------------------------------------------------------
+
+_UNIT_MAP: Dict[str, Tuple[str, float]] = {
+    "meters": ("METRIC", 1.0),
+    "centimeters": ("METRIC", 0.01),
+    "millimeters": ("METRIC", 0.001),
+    "inches": ("IMPERIAL", 0.0254),
+    "feet": ("IMPERIAL", 0.3048),
+}
+
+
+def detect_gpu_info() -> Dict[str, Any]:
+    """Probe Cycles GPU backend availability without crashing on CPU-only machines."""
+    info: Dict[str, Any] = {
+        "gpu_available": False,
+        "gpu_backend": "CPU",
+        "gpu_devices": [],
+    }
+    try:
+        addon = bpy.context.preferences.addons.get("cycles")
+        if addon is None:
+            return info
+        prefs = addon.preferences
+        for backend in ("METAL", "OPTIX", "CUDA", "HIP", "ONEAPI"):
+            try:
+                prefs.compute_device_type = backend
+                prefs.get_devices()
+            except Exception:
+                continue
+            gpu_devs = [d for d in prefs.devices if d.type == backend]
+            if gpu_devs:
+                info["gpu_available"] = True
+                info["gpu_backend"] = backend
+                info["gpu_devices"] = [d.name for d in gpu_devs]
+                return info
+    except Exception:
+        pass
+    return info
+
+
+def configure_cycles_device(scene: bpy.types.Scene, prefer_gpu: bool = True) -> str:
+    """Configure Cycles for best available hardware (Metal/OptiX/CUDA/HIP/OneAPI -> CPU) + OIDN."""
+    device_label = "CPU"
+    try:
+        scene.cycles.use_denoising = True
+        if hasattr(scene.cycles, "denoiser"):
+            try:
+                scene.cycles.denoiser = "OPENIMAGEDENOISE"
+            except Exception:
+                pass
+        if hasattr(scene.cycles, "use_adaptive_sampling"):
+            scene.cycles.use_adaptive_sampling = True
+    except Exception:
+        pass
+
+    if not prefer_gpu:
+        try:
+            scene.cycles.device = "CPU"
+        except Exception:
+            pass
+        return "CPU"
+
+    try:
+        addon = bpy.context.preferences.addons.get("cycles")
+        if addon is not None:
+            prefs = addon.preferences
+            for backend in ("METAL", "OPTIX", "CUDA", "HIP", "ONEAPI"):
+                try:
+                    prefs.compute_device_type = backend
+                    prefs.get_devices()
+                except Exception:
+                    continue
+                gpu_devs = [d for d in prefs.devices if d.type == backend]
+                if gpu_devs:
+                    for d in prefs.devices:
+                        d.use = d.type == backend
+                    scene.cycles.device = "GPU"
+                    device_label = f"{backend}:{gpu_devs[0].name}"
+                    return device_label
+    except Exception:
+        pass
+
+    try:
+        scene.cycles.device = "CPU"
+    except Exception:
+        pass
+    return device_label
+
+
+def configure_render_look(scene: bpy.types.Scene) -> None:
+    """Pin the settings NeoBlender's path tracer mirrors (Blender 5.x defaults, set explicitly so a
+    .blend renders the same regardless of the user's startup file)."""
+    settings = {
+        "max_bounces": 12,
+        "diffuse_bounces": 4,
+        "glossy_bounces": 4,
+        "transmission_bounces": 12,
+        "volume_bounces": 0,
+        "transparent_max_bounces": 8,
+        "sample_clamp_direct": 0.0,
+        "sample_clamp_indirect": 10.0,
+        "blur_glossy": 1.0,
+        "caustics_reflective": True,
+        "caustics_refractive": True,
+        "pixel_filter_type": "BLACKMAN_HARRIS",
+        "filter_width": 1.5,
+    }
+    cyc = getattr(scene, "cycles", None)
+    if cyc is not None:
+        for k, v in settings.items():
+            if hasattr(cyc, k):
+                try:
+                    setattr(cyc, k, v)
+                except Exception:
+                    pass
+    try:
+        scene.display_settings.display_device = "sRGB"
+    except Exception:
+        pass
+    vs = scene.view_settings
+    for attr, val in (("view_transform", "AgX"), ("look", "None"), ("exposure", 0.0), ("gamma", 1.0)):
+        try:
+            setattr(vs, attr, val)
+        except Exception:
+            pass
+    try:
+        vs.use_curve_mapping = False
+    except Exception:
+        pass
+
+
+# ---------------------------------------------------------------------------
+# Math / Orientation Helpers
+# ---------------------------------------------------------------------------
+
+
+def _ensure_node_tree(id_block: Any) -> bpy.types.ShaderNodeTree:
+    """Get ShaderNodeTree cleanly without triggering Blender 5.3 use_nodes deprecation warnings."""
+    nt = getattr(id_block, "node_tree", None)
+    if nt is None:
+        id_block.use_nodes = True
+        nt = id_block.node_tree
+    return nt
+
+
+def _socket(sockets: Any, *names: str) -> Any:
+    """Look up a shader node socket by prioritized candidate names/identifiers."""
+    for name in names:
+        s = sockets.get(name)
+        if s is not None:
+            return s
+    for s in sockets:
+        if getattr(s, "identifier", None) in names:
+            return s
+    raise KeyError(f"None of sockets {names} found in {[s.name for s in sockets]}")
+
+
+def _mix_rgba_sockets(mix_node: bpy.types.Node) -> Tuple[Any, Any, Any, Any]:
+    """Return (Factor, A_Color, B_Color, Result_Color) sockets on ShaderNodeMix(RGBA)."""
+    mix_node.data_type = "RGBA"
+    fac = next(
+        (s for s in mix_node.inputs if s.identifier == "Factor_Float"),
+        mix_node.inputs[0],
+    )
+    col_a = next(
+        (s for s in mix_node.inputs if s.identifier == "A_Color"),
+        mix_node.inputs[6],
+    )
+    col_b = next(
+        (s for s in mix_node.inputs if s.identifier == "B_Color"),
+        mix_node.inputs[7],
+    )
+    res = next(
+        (s for s in mix_node.outputs if s.identifier == "Result_Color"),
+        mix_node.outputs[2],
+    )
+    return fac, col_a, col_b, res
+
+
+def _look_at_euler(
+    eye: Sequence3,
+    target: Sequence3,
+    up: Sequence3 = (0.0, 0.0, 1.0),
+) -> Euler:
+    """Build exact Blender camera/light Euler XYZ orientation (-Z forward, +Y up, +X right)."""
+    eye_v = Vector(eye)
+    tgt_v = Vector(target)
+    fwd = tgt_v - eye_v
+    if fwd.length < 1e-8:
+        fwd = Vector((0.0, 1.0, 0.0))
+    else:
+        fwd.normalize()
+
+    up_v = Vector(up)
+    if up_v.length < 1e-8:
+        up_v = Vector((0.0, 0.0, 1.0))
+    else:
+        up_v.normalize()
+
+    if abs(fwd.dot(up_v)) > 0.999:
+        up_v = Vector((0.0, 1.0, 0.0)) if abs(fwd.y) < 0.9 else Vector((1.0, 0.0, 0.0))
+
+    z_axis = -fwd
+    x_axis = fwd.cross(up_v).normalized()
+    y_axis = z_axis.cross(x_axis).normalized()
+
+    rot_mat = Matrix(
+        (
+            (x_axis.x, y_axis.x, z_axis.x),
+            (x_axis.y, y_axis.y, z_axis.y),
+            (x_axis.z, y_axis.z, z_axis.z),
+        )
+    )
+    return rot_mat.to_euler("XYZ")
+
+
+def _direction_to_euler(direction: Sequence3) -> Euler:
+    """Align local -Z axis with `direction` (used by Sun/Area/Spot lights)."""
+    d = Vector(direction)
+    if d.length < 1e-8:
+        d = Vector((0.0, 0.0, -1.0))
+    else:
+        d.normalize()
+    return _look_at_euler((0.0, 0.0, 0.0), d, (0.0, 0.0, 1.0))
+
+
+def _apply_transform(obj: bpy.types.Object, tr: Dict[str, Any]) -> None:
+    translation = tr.get("translation", [0.0, 0.0, 0.0])
+    rotation_deg = tr.get("rotation_deg", [0.0, 0.0, 0.0])
+    scale = tr.get("scale", [1.0, 1.0, 1.0])
+    obj.location = (float(translation[0]), float(translation[1]), float(translation[2]))
+    obj.rotation_mode = "XYZ"
+    obj.rotation_euler = Euler(
+        (
+            math.radians(float(rotation_deg[0])),
+            math.radians(float(rotation_deg[1])),
+            math.radians(float(rotation_deg[2])),
+        ),
+        "XYZ",
+    )
+    obj.scale = (float(scale[0]), float(scale[1]), float(scale[2]))
+
+
+def _point_to_segment_distance(p: Vector, a: Vector, b: Vector) -> float:
+    ab = b - a
+    len_sq = ab.length_squared
+    if len_sq < 1e-12:
+        return (p - a).length
+    t = max(0.0, min(1.0, (p - a).dot(ab) / len_sq))
+    proj = a + ab * t
+    return (p - proj).length
+
+
+# ---------------------------------------------------------------------------
+# Collections
+# ---------------------------------------------------------------------------
+
+
+def _get_or_create_collection(
+    scene: bpy.types.Scene, name: str
+) -> bpy.types.Collection:
+    if not name:
+        return scene.collection
+    col = bpy.data.collections.get(name)
+    if col is None:
+        col = bpy.data.collections.new(name)
+        scene.collection.children.link(col)
+    elif col.name not in scene.collection.children:
+        # Ensure it's reachable from the active scene root
+        if not _collection_in_tree(scene.collection, col):
+            scene.collection.children.link(col)
+    return col
+
+
+def _collection_in_tree(
+    root: bpy.types.Collection, target: bpy.types.Collection
+) -> bool:
+    if root == target:
+        return True
+    for child in root.children:
+        if _collection_in_tree(child, target):
+            return True
+    return False
+
+
+# ---------------------------------------------------------------------------
+# Meshes
+# ---------------------------------------------------------------------------
+
+
+def _flat_array(values: Any, dtype: Any, width: int) -> "np.ndarray":
+    """[[x, y, z], ...] -> contiguous (n, width) array without per-element Python work."""
+    if not values:
+        return np.zeros((0, width), dtype=dtype)
+    return np.asarray(values, dtype=dtype).reshape(-1, width)
+
+
+def _build_mesh(mesh_id: str, spec: Dict[str, Any]) -> bpy.types.Mesh:
+    """Triangle mesh from the IR via bulk foreach_set (same result as from_pydata + a bmesh pass,
+    without per-vertex / per-edge Python loops, which made large CSG meshes take seconds)."""
+    mesh = bpy.data.meshes.new(name=mesh_id)
+    pos = _flat_array(spec.get("positions"), np.float32, 3)
+    tri = _flat_array(spec.get("indices"), np.int32, 3)
+    n_verts, n_tris = len(pos), len(tri)
+    if n_verts:
+        mesh.vertices.add(n_verts)
+        mesh.vertices.foreach_set("co", pos.ravel())
+    if n_tris:
+        mesh.loops.add(n_tris * 3)
+        mesh.loops.foreach_set("vertex_index", tri.ravel())
+        mesh.polygons.add(n_tris)
+        mesh.polygons.foreach_set("loop_start", np.arange(0, n_tris * 3, 3, dtype=np.int32))
+    mesh.update(calc_edges=True)
+
+    # Smooth shading + angle-based sharp edges (Blender 4.1+/5.x sharp_edge attribute): manifold edges
+    # whose face angle exceeds the threshold are sharp, everything else smooth.
+    smooth_angle = float(spec.get("smooth_angle_deg", 35.0))
+    if n_tris:
+        if smooth_angle <= 0.0:
+            mesh.shade_flat()
+        else:
+            mesh.shade_smooth()
+            if smooth_angle < 179.9:
+                mesh.set_sharp_from_angle(angle=math.radians(smooth_angle))
+
+    # UV layer (per-vertex UVs from the IR -> per-loop)
+    uv = _flat_array(spec.get("uvs"), np.float32, 2)
+    n_loops = n_tris * 3
+    if len(uv) == n_verts and n_loops > 0:
+        uv_layer = mesh.uv_layers.new(name="UVMap")
+        uv_layer.data.foreach_set("uv", uv[tri.ravel()].ravel())
+
+    mesh.update()
+    return mesh
+
+
+# ---------------------------------------------------------------------------
+# Materials & Procedural Shader Graphs
+# ---------------------------------------------------------------------------
+
+
+def _rgba(rgb: List[float], alpha: float = 1.0) -> Tuple[float, float, float, float]:
+    return (float(rgb[0]), float(rgb[1]), float(rgb[2]), float(alpha))
+
+
+def _set_input_default(node: bpy.types.Node, value: Any, *names: str) -> None:
+    for name in names:
+        sock = node.inputs.get(name)
+        if sock is not None:
+            sock.default_value = value
+            return
+
+
+def _build_material(mat_id: str, spec: Dict[str, Any]) -> bpy.types.Material:
+    mat = bpy.data.materials.new(name=mat_id)
+    mat.use_fake_user = True
+    nt = _ensure_node_tree(mat)
+    nodes = nt.nodes
+    links = nt.links
+    nodes.clear()
+
+    out_node = nodes.new("ShaderNodeOutputMaterial")
+    out_node.location = (520, 0)
+
+    bsdf = nodes.new("ShaderNodeBsdfPrincipled")
+    bsdf.location = (200, 0)
+    links.new(bsdf.outputs["BSDF"], out_node.inputs["Surface"])
+
+    base_color = spec.get("base_color", [0.72, 0.74, 0.78])
+    metallic = float(spec.get("metallic", 0.0))
+    roughness = float(spec.get("roughness", 0.45))
+    ior = float(spec.get("ior", 1.45))
+    transmission = float(spec.get("transmission", 0.0))
+    clearcoat = float(spec.get("clearcoat", 0.0))
+    clearcoat_roughness = float(spec.get("clearcoat_roughness", 0.1))
+    emission = spec.get("emission", [0.0, 0.0, 0.0])
+    emission_strength = float(spec.get("emission_strength", 0.0))
+    alpha = float(spec.get("alpha", 1.0))
+
+    _set_input_default(bsdf, _rgba(base_color, 1.0), "Base Color")
+    _set_input_default(bsdf, metallic, "Metallic")
+    _set_input_default(bsdf, roughness, "Roughness")
+    _set_input_default(bsdf, ior, "IOR")
+    _set_input_default(bsdf, transmission, "Transmission Weight", "Transmission")
+    _set_input_default(bsdf, clearcoat, "Coat Weight", "Clearcoat")
+    _set_input_default(bsdf, clearcoat_roughness, "Coat Roughness", "Clearcoat Roughness")
+    _set_input_default(bsdf, _rgba(emission, 1.0), "Emission Color", "Emission")
+    _set_input_default(bsdf, emission_strength, "Emission Strength")
+    _set_input_default(bsdf, alpha, "Alpha")
+
+    # Procedural texture graph
+    proc = spec.get("procedural") or {"type": "none"}
+    proc_type = proc.get("type", "none")
+    if proc_type != "none":
+        _attach_procedural_nodes(
+            nt=nt,
+            bsdf=bsdf,
+            proc=proc,
+            base_color=base_color,
+            roughness=roughness,
+        )
+
+    return mat
+
+
+def _attach_procedural_nodes(
+    nt: bpy.types.ShaderNodeTree,
+    bsdf: bpy.types.Node,
+    proc: Dict[str, Any],
+    base_color: List[float],
+    roughness: float,
+) -> None:
+    nodes = nt.nodes
+    links = nt.links
+    proc_type = proc.get("type", "none")
+
+    tex_coord = nodes.new("ShaderNodeTexCoord")
+    tex_coord.location = (-900, 0)
+
+    mapping = nodes.new("ShaderNodeMapping")
+    mapping.location = (-700, 0)
+    links.new(tex_coord.outputs["Object"], mapping.inputs["Vector"])
+
+    if proc_type == "noise":
+        scale = float(proc.get("scale", 8.0))
+        detail = float(proc.get("detail", 4.0))
+        color2 = proc.get("color2", base_color)
+
+        noise = nodes.new("ShaderNodeTexNoise")
+        noise.location = (-450, 80)
+        noise.inputs["Scale"].default_value = scale
+        noise.inputs["Detail"].default_value = detail
+        noise.inputs["Roughness"].default_value = 0.55
+        links.new(mapping.outputs["Vector"], noise.inputs["Vector"])
+
+        mix = nodes.new("ShaderNodeMix")
+        mix.location = (-160, 140)
+        fac_in, col_a, col_b, res_out = _mix_rgba_sockets(mix)
+        col_a.default_value = _rgba(base_color)
+        col_b.default_value = _rgba(color2)
+        noise_fac = _socket(noise.outputs, "Factor", "Fac")
+        links.new(noise_fac, fac_in)
+        links.new(res_out, bsdf.inputs["Base Color"])
+
+        bump = nodes.new("ShaderNodeBump")
+        bump.location = (-160, -140)
+        bump.inputs["Strength"].default_value = 0.14
+        bump.inputs["Distance"].default_value = 0.01
+        links.new(noise_fac, bump.inputs["Height"])
+        links.new(bump.outputs["Normal"], bsdf.inputs["Normal"])
+
+    elif proc_type == "checker":
+        scale = float(proc.get("scale", 2.0))
+        color2 = proc.get("color2", [0.25, 0.25, 0.25])
+
+        checker = nodes.new("ShaderNodeTexChecker")
+        checker.location = (-420, 80)
+        checker.inputs["Scale"].default_value = scale
+        checker.inputs["Color1"].default_value = _rgba(base_color)
+        checker.inputs["Color2"].default_value = _rgba(color2)
+        links.new(mapping.outputs["Vector"], checker.inputs["Vector"])
+        links.new(checker.outputs["Color"], bsdf.inputs["Base Color"])
+
+        checker_fac = _socket(checker.outputs, "Factor", "Fac")
+        bump = nodes.new("ShaderNodeBump")
+        bump.location = (-160, -140)
+        bump.inputs["Strength"].default_value = 0.04
+        bump.inputs["Distance"].default_value = 0.004
+        links.new(checker_fac, bump.inputs["Height"])
+        links.new(bump.outputs["Normal"], bsdf.inputs["Normal"])
+
+    elif proc_type == "wood_grain":
+        scale = float(proc.get("scale", 5.0))
+        ring_scale = float(proc.get("ring_scale", 12.0))
+        color2 = proc.get("color2", [0.35, 0.20, 0.10])
+
+        # Elongate along Z to simulate natural timber grain
+        mapping.inputs["Scale"].default_value = (1.0, 1.0, 0.22)
+
+        wave = nodes.new("ShaderNodeTexWave")
+        wave.location = (-460, 100)
+        wave.wave_type = "RINGS"
+        wave.rings_direction = "Z"
+        wave.wave_profile = "SIN"
+        wave.inputs["Scale"].default_value = max(0.1, scale)
+        wave.inputs["Distortion"].default_value = max(1.0, ring_scale * 0.45)
+        wave.inputs["Detail"].default_value = 4.5
+        wave.inputs["Detail Scale"].default_value = 2.0
+        wave.inputs["Detail Roughness"].default_value = 0.55
+        links.new(mapping.outputs["Vector"], wave.inputs["Vector"])
+
+        wave_fac = _socket(wave.outputs, "Factor", "Fac")
+
+        ramp = nodes.new("ShaderNodeValToRGB")
+        ramp.location = (-200, 180)
+        ramp.color_ramp.elements[0].position = 0.2
+        ramp.color_ramp.elements[0].color = _rgba(color2)
+        ramp.color_ramp.elements[1].position = 0.8
+        ramp.color_ramp.elements[1].color = _rgba(base_color)
+        links.new(wave_fac, _socket(ramp.inputs, "Factor", "Fac"))
+        links.new(ramp.outputs["Color"], bsdf.inputs["Base Color"])
+
+        # Subtle roughness variation along wood rings
+        mr = nodes.new("ShaderNodeMapRange")
+        mr.location = (-180, -40)
+        mr.inputs["From Min"].default_value = 0.0
+        mr.inputs["From Max"].default_value = 1.0
+        mr.inputs["To Min"].default_value = max(0.05, roughness - 0.10)
+        mr.inputs["To Max"].default_value = min(0.98, roughness + 0.10)
+        links.new(wave_fac, mr.inputs["Value"])
+        links.new(mr.outputs["Result"], bsdf.inputs["Roughness"])
+
+        bump = nodes.new("ShaderNodeBump")
+        bump.location = (-160, -240)
+        bump.inputs["Strength"].default_value = 0.10
+        bump.inputs["Distance"].default_value = 0.005
+        links.new(wave_fac, bump.inputs["Height"])
+        links.new(bump.outputs["Normal"], bsdf.inputs["Normal"])
+
+    elif proc_type == "marble":
+        scale = float(proc.get("scale", 4.0))
+        color2 = proc.get("color2", [0.55, 0.56, 0.60])
+
+        wave = nodes.new("ShaderNodeTexWave")
+        wave.location = (-460, 100)
+        wave.wave_type = "BANDS"
+        wave.bands_direction = "DIAGONAL"
+        wave.wave_profile = "SIN"
+        wave.inputs["Scale"].default_value = max(0.1, scale)
+        wave.inputs["Distortion"].default_value = 8.5
+        wave.inputs["Detail"].default_value = 6.0
+        wave.inputs["Detail Scale"].default_value = 2.0
+        wave.inputs["Detail Roughness"].default_value = 0.6
+        links.new(mapping.outputs["Vector"], wave.inputs["Vector"])
+
+        wave_fac = _socket(wave.outputs, "Factor", "Fac")
+
+        ramp = nodes.new("ShaderNodeValToRGB")
+        ramp.location = (-200, 140)
+        ramp.color_ramp.elements[0].position = 0.25
+        ramp.color_ramp.elements[0].color = _rgba(base_color)
+        ramp.color_ramp.elements[1].position = 0.85
+        ramp.color_ramp.elements[1].color = _rgba(color2)
+        links.new(wave_fac, _socket(ramp.inputs, "Factor", "Fac"))
+        links.new(ramp.outputs["Color"], bsdf.inputs["Base Color"])
+
+        bump = nodes.new("ShaderNodeBump")
+        bump.location = (-160, -140)
+        bump.inputs["Strength"].default_value = 0.05
+        bump.inputs["Distance"].default_value = 0.003
+        links.new(wave_fac, bump.inputs["Height"])
+        links.new(bump.outputs["Normal"], bsdf.inputs["Normal"])
+
+    elif proc_type == "brushed_metal":
+        scale = float(proc.get("scale", 40.0))
+        strength = float(proc.get("strength", 0.12))
+
+        # Anisotropic stretch along Y to create brushed metal micro-scratches
+        mapping.inputs["Scale"].default_value = (scale, max(1.0, scale * 0.08), scale)
+
+        noise = nodes.new("ShaderNodeTexNoise")
+        noise.location = (-460, 40)
+        noise.inputs["Scale"].default_value = 1.0
+        noise.inputs["Detail"].default_value = 8.0
+        noise.inputs["Roughness"].default_value = 0.65
+        links.new(mapping.outputs["Vector"], noise.inputs["Vector"])
+
+        noise_fac = _socket(noise.outputs, "Factor", "Fac")
+
+        # Modulate roughness subtly around base roughness
+        mr = nodes.new("ShaderNodeMapRange")
+        mr.location = (-180, 60)
+        mr.inputs["From Min"].default_value = 0.0
+        mr.inputs["From Max"].default_value = 1.0
+        delta = min(0.35, max(0.02, strength * 0.6))
+        mr.inputs["To Min"].default_value = max(0.02, roughness - delta)
+        mr.inputs["To Max"].default_value = min(0.95, roughness + delta)
+        links.new(noise_fac, mr.inputs["Value"])
+        links.new(mr.outputs["Result"], bsdf.inputs["Roughness"])
+
+        # Subtle micro-groove normal bump
+        bump = nodes.new("ShaderNodeBump")
+        bump.location = (-160, -160)
+        bump.inputs["Strength"].default_value = min(0.25, max(0.01, strength))
+        bump.inputs["Distance"].default_value = 0.002
+        links.new(noise_fac, bump.inputs["Height"])
+        links.new(bump.outputs["Normal"], bsdf.inputs["Normal"])
+
+
+# ---------------------------------------------------------------------------
+# World Environment
+# ---------------------------------------------------------------------------
+
+
+def _build_environment(scene: bpy.types.Scene, env: Dict[str, Any]) -> None:
+    world = scene.world
+    if world is None:
+        world = bpy.data.worlds.new("NeoBlenderWorld")
+        scene.world = world
+
+    nt = _ensure_node_tree(world)
+    nodes = nt.nodes
+    links = nt.links
+    nodes.clear()
+
+    out = nodes.new("ShaderNodeOutputWorld")
+    out.location = (520, 0)
+
+    bg = nodes.new("ShaderNodeBackground")
+    bg.location = (260, 0)
+    strength = float(env.get("strength", 1.0))
+    bg_color = env.get("bg_color", [0.09, 0.10, 0.12])
+    bg.inputs["Strength"].default_value = strength
+    bg.inputs["Color"].default_value = _rgba(bg_color)
+    links.new(bg.outputs["Background"], out.inputs["Surface"])
+
+    # Homogeneous world volume scattering (matches NeoBlender's volumetric path tracer)
+    fog_density = float(env.get("fog_density", 0.0))
+    if fog_density > 0.0:
+        vol = nodes.new("ShaderNodeVolumeScatter")
+        vol.location = (260, -180)
+        fog_color = env.get("fog_color", [0.85, 0.90, 0.96])
+        fog_g = max(-0.95, min(0.95, float(env.get("fog_anisotropy", 0.0))))
+        vol.inputs["Color"].default_value = _rgba(fog_color)
+        vol.inputs["Density"].default_value = fog_density
+        vol.inputs["Anisotropy"].default_value = fog_g
+        links.new(vol.outputs["Volume"], out.inputs["Volume"])
+
+    hdri_path = env.get("hdri_path")
+    if hdri_path and os.path.isfile(hdri_path):
+        # Equirectangular world map. NeoBlender bakes its analytic presets into exactly this image, so the
+        # .blend and NeoBlender's path tracer light the scene identically. The default vector input is the
+        # world ray direction (Cycles equirect convention); the image is packed so the .blend is portable.
+        env_tex = nodes.new("ShaderNodeTexEnvironment")
+        env_tex.location = (-80, 0)
+        img = bpy.data.images.load(hdri_path, check_existing=True)
+        try:
+            img.colorspace_settings.name = "Linear Rec.709"
+        except Exception:
+            pass
+        try:
+            if img.packed_file is None:
+                img.pack()
+        except Exception:
+            pass
+        env_tex.image = img
+        env_tex.interpolation = "Linear"
+        env_tex.projection = "EQUIRECTANGULAR"
+        links.new(env_tex.outputs["Color"], bg.inputs["Color"])
+        return
+
+    preset = env.get("preset", "studio_softbox")
+    if preset == "solid":
+        return
+
+    tex_coord = nodes.new("ShaderNodeTexCoord")
+    tex_coord.location = (-840, 0)
+    sep = nodes.new("ShaderNodeSeparateXYZ")
+    sep.location = (-640, 0)
+    links.new(tex_coord.outputs["Generated"], sep.inputs["Vector"])
+
+    # World Generated coordinates are ray directions in [-1, 1]; remap Z to [0, 1]
+    remap = nodes.new("ShaderNodeMapRange")
+    remap.location = (-420, 0)
+    remap.inputs["From Min"].default_value = -1.0
+    remap.inputs["From Max"].default_value = 1.0
+    remap.inputs["To Min"].default_value = 0.0
+    remap.inputs["To Max"].default_value = 1.0
+    links.new(sep.outputs["Z"], remap.inputs["Value"])
+
+    ramp = nodes.new("ShaderNodeValToRGB")
+    ramp.location = (-160, 0)
+    cr = ramp.color_ramp
+    links.new(remap.outputs["Result"], _socket(ramp.inputs, "Factor", "Fac"))
+    links.new(ramp.outputs["Color"], bg.inputs["Color"])
+
+    if preset == "studio_softbox":
+        # Ground bounce -> neutral studio horizon -> bright overhead softbox
+        cr.elements[0].position = 0.0
+        cr.elements[0].color = (0.06, 0.065, 0.075, 1.0)
+        cr.elements[1].position = 0.48
+        cr.elements[1].color = (0.20, 0.22, 0.26, 1.0)
+        e2 = cr.elements.new(0.68)
+        e2.color = (0.58, 0.62, 0.68, 1.0)
+        e3 = cr.elements.new(0.88)
+        e3.color = (1.15, 1.13, 1.10, 1.0)
+    elif preset == "overcast":
+        cr.elements[0].position = 0.0
+        cr.elements[0].color = (0.22, 0.24, 0.27, 1.0)
+        cr.elements[1].position = 0.50
+        cr.elements[1].color = (0.64, 0.68, 0.74, 1.0)
+        e2 = cr.elements.new(0.90)
+        e2.color = (0.85, 0.89, 0.94, 1.0)
+    elif preset == "sunset":
+        cr.elements[0].position = 0.0
+        cr.elements[0].color = (0.06, 0.04, 0.06, 1.0)
+        cr.elements[1].position = 0.46
+        cr.elements[1].color = (0.98, 0.36, 0.12, 1.0)
+        e2 = cr.elements.new(0.62)
+        e2.color = (0.92, 0.58, 0.36, 1.0)
+        e3 = cr.elements.new(0.86)
+        e3.color = (0.10, 0.15, 0.36, 1.0)
+    elif preset == "night_neon":
+        cr.elements[0].position = 0.0
+        cr.elements[0].color = (0.01, 0.012, 0.025, 1.0)
+        cr.elements[1].position = 0.47
+        cr.elements[1].color = (0.04, 0.42, 0.64, 1.0)
+        e2 = cr.elements.new(0.55)
+        e2.color = (0.52, 0.08, 0.40, 1.0)
+        e3 = cr.elements.new(0.75)
+        e3.color = (0.018, 0.016, 0.045, 1.0)
+    elif preset == "dark_studio":
+        cr.elements[0].position = 0.0
+        cr.elements[0].color = (0.02, 0.022, 0.028, 1.0)
+        cr.elements[1].position = 0.55
+        cr.elements[1].color = _rgba(bg_color)
+        e2 = cr.elements.new(0.92)
+        e2.color = (0.18, 0.20, 0.25, 1.0)
+
+
+# ---------------------------------------------------------------------------
+# Lights & Cameras
+# ---------------------------------------------------------------------------
+
+
+def _build_light(scene: bpy.types.Scene, spec: Dict[str, Any]) -> bpy.types.Object:
+    light_id = spec.get("id", "Light")
+    kind = spec.get("kind") or {}
+    ltype = kind.get("type", "area")
+    color = spec.get("color", [1.0, 1.0, 1.0])
+    energy = float(spec.get("energy", 100.0))
+
+    col = _get_or_create_collection(scene, "Lights")
+
+    if ltype == "sun":
+        ldata = bpy.data.lights.new(name=light_id, type="SUN")
+        ldata.angle = math.radians(float(kind.get("angle_deg", 0.53)))
+        lobj = bpy.data.objects.new(name=light_id, object_data=ldata)
+        lobj.rotation_mode = "XYZ"
+        lobj.rotation_euler = _direction_to_euler(kind.get("direction", [0.3, 0.3, -1.0]))
+    elif ltype == "area":
+        ldata = bpy.data.lights.new(name=light_id, type="AREA")
+        ldata.shape = "RECTANGLE"
+        size = kind.get("size", [2.0, 2.0])
+        ldata.size = float(size[0])
+        ldata.size_y = float(size[1])
+        lobj = bpy.data.objects.new(name=light_id, object_data=ldata)
+        pos = kind.get("position", [4.0, -4.0, 5.0])
+        tgt = kind.get("target", [0.0, 0.0, 0.0])
+        lobj.location = (float(pos[0]), float(pos[1]), float(pos[2]))
+        lobj.rotation_mode = "XYZ"
+        lobj.rotation_euler = _look_at_euler(pos, tgt)
+    elif ltype == "point":
+        ldata = bpy.data.lights.new(name=light_id, type="POINT")
+        ldata.shadow_soft_size = float(kind.get("radius", 0.1))
+        lobj = bpy.data.objects.new(name=light_id, object_data=ldata)
+        pos = kind.get("position", [0.0, 0.0, 3.0])
+        lobj.location = (float(pos[0]), float(pos[1]), float(pos[2]))
+    elif ltype == "spot":
+        ldata = bpy.data.lights.new(name=light_id, type="SPOT")
+        ldata.spot_size = math.radians(float(kind.get("spot_deg", 45.0)))
+        ldata.spot_blend = float(kind.get("blend", 0.15))
+        lobj = bpy.data.objects.new(name=light_id, object_data=ldata)
+        pos = kind.get("position", [3.0, -3.0, 4.0])
+        tgt = kind.get("target", [0.0, 0.0, 0.0])
+        lobj.location = (float(pos[0]), float(pos[1]), float(pos[2]))
+        lobj.rotation_mode = "XYZ"
+        lobj.rotation_euler = _look_at_euler(pos, tgt)
+    else:
+        ldata = bpy.data.lights.new(name=light_id, type="POINT")
+        lobj = bpy.data.objects.new(name=light_id, object_data=ldata)
+
+    ldata.color = (float(color[0]), float(color[1]), float(color[2]))
+    ldata.energy = energy
+    col.objects.link(lobj)
+    return lobj
+
+
+def _compute_world_bounds(objs: List[bpy.types.Object]) -> Optional[Tuple[Vector, Vector]]:
+    bmin = Vector((float("inf"), float("inf"), float("inf")))
+    bmax = Vector((float("-inf"), float("-inf"), float("-inf")))
+    found = False
+    for obj in objs:
+        if obj.type != "MESH" or obj.hide_render:
+            continue
+        mw = obj.matrix_world
+        for corner in obj.bound_box:
+            wp = mw @ Vector(corner)
+            bmin.x = min(bmin.x, wp.x)
+            bmin.y = min(bmin.y, wp.y)
+            bmin.z = min(bmin.z, wp.z)
+            bmax.x = max(bmax.x, wp.x)
+            bmax.y = max(bmax.y, wp.y)
+            bmax.z = max(bmax.z, wp.z)
+            found = True
+    return (bmin, bmax) if found else None
+
+
+def _build_camera(
+    scene: bpy.types.Scene,
+    spec: Dict[str, Any],
+    mesh_objects: Dict[str, bpy.types.Object],
+) -> bpy.types.Object:
+    cam_id = spec.get("id", "main")
+    cdata = bpy.data.cameras.new(name=cam_id)
+    cdata.lens = float(spec.get("lens_mm", 50.0))
+    cdata.sensor_width = float(spec.get("sensor_width_mm", 36.0))
+    # NeoBlender defines the field of view along the image width for every aspect ratio.
+    cdata.sensor_fit = "HORIZONTAL"
+    cdata.clip_start = 0.01
+    cdata.clip_end = 1000.0
+
+    pos = list(spec.get("position", [4.0, -4.0, 3.0]))
+    tgt = list(spec.get("target", [0.0, 0.0, 0.5]))
+    up = list(spec.get("up", [0.0, 0.0, 1.0]))
+
+    auto_frame = spec.get("auto_frame")
+    if auto_frame:
+        target_ids = auto_frame.get("target_ids") or []
+        objs = (
+            [mesh_objects[i] for i in target_ids if i in mesh_objects]
+            if target_ids
+            else list(mesh_objects.values())
+        )
+        bounds = _compute_world_bounds(objs)
+        if bounds is not None:
+            bmin, bmax = bounds
+            center = (bmin + bmax) * 0.5
+            radius = max(0.05, (bmax - bmin).length * 0.5)
+            fov = 2.0 * math.atan(cdata.sensor_width / (2.0 * max(1.0, cdata.lens)))
+            fill = max(0.1, min(0.95, float(auto_frame.get("fill", 0.7))))
+            dist = radius / (math.sin(fov * 0.5) * fill)
+            az = math.radians(float(auto_frame.get("azimuth_deg", 35.0)))
+            el = math.radians(float(auto_frame.get("elevation_deg", 25.0)))
+            offset = Vector(
+                (
+                    dist * math.cos(el) * math.sin(az),
+                    -dist * math.cos(el) * math.cos(az),
+                    dist * math.sin(el),
+                )
+            )
+            tgt = [center.x, center.y, center.z]
+            eye = center + offset
+            pos = [eye.x, eye.y, eye.z]
+
+    cobj = bpy.data.objects.new(name=cam_id, object_data=cdata)
+    cobj.location = (float(pos[0]), float(pos[1]), float(pos[2]))
+    cobj.rotation_mode = "XYZ"
+    cobj.rotation_euler = _look_at_euler(pos, tgt, up)
+
+    dof_fstop = spec.get("dof_fstop")
+    if dof_fstop is not None:
+        cdata.dof.use_dof = True
+        cdata.dof.aperture_fstop = float(dof_fstop)
+        focus_dist = spec.get("dof_focus_dist")
+        if focus_dist is None:
+            focus_dist = (Vector(tgt) - Vector(pos)).length
+        cdata.dof.focus_distance = max(0.05, float(focus_dist))
+
+    col = _get_or_create_collection(scene, "Cameras")
+    col.objects.link(cobj)
+    return cobj
+
+
+# ---------------------------------------------------------------------------
+# Rigs & Skinning
+# ---------------------------------------------------------------------------
+
+
+def _build_rig(scene: bpy.types.Scene, rig_id: str, spec: Dict[str, Any]) -> bpy.types.Object:
+    arm_data = bpy.data.armatures.new(name=rig_id)
+    arm_obj = bpy.data.objects.new(name=rig_id, object_data=arm_data)
+    col = _get_or_create_collection(scene, "Rigs")
+    col.objects.link(arm_obj)
+
+    origin = spec.get("origin")
+    if origin:
+        _apply_transform(arm_obj, origin)
+
+    bones_spec = spec.get("bones") or []
+    bpy.context.view_layer.objects.active = arm_obj
+    bpy.ops.object.mode_set(mode="EDIT")
+    try:
+        edit_bones = arm_data.edit_bones
+        created: Dict[str, bpy.types.EditBone] = {}
+        for b in bones_spec:
+            bname = b["name"]
+            eb = edit_bones.new(bname)
+            head = Vector(b["head"])
+            tail = Vector(b["tail"])
+            if (tail - head).length < 1e-6:
+                tail = head + Vector((0.0, 0.0, 0.05))
+            eb.head = head
+            eb.tail = tail
+            eb.roll = math.radians(float(b.get("roll_deg", 0.0)))
+            created[bname] = eb
+
+        for b in bones_spec:
+            parent_name = b.get("parent")
+            if parent_name and parent_name in created:
+                eb = created[b["name"]]
+                peb = created[parent_name]
+                eb.parent = peb
+                if (eb.head - peb.tail).length < 1e-4:
+                    eb.use_connect = True
+    finally:
+        bpy.ops.object.mode_set(mode="OBJECT")
+
+    # Configure Euler XYZ on PoseBones for deterministic Euler keyframing
+    for pb in arm_obj.pose.bones:
+        pb.rotation_mode = "XYZ"
+
+    return arm_obj
+
+
+def _attach_object_to_rig(
+    obj: bpy.types.Object,
+    arm_obj: bpy.types.Object,
+    rig_spec: Dict[str, Any],
+    mesh_spec: Dict[str, Any],
+    bone_name: Optional[str],
+) -> None:
+    if bone_name is not None:
+        # Rigid bone attachment preserving exact rest-pose world transform
+        pb = arm_obj.pose.bones.get(bone_name)
+        if pb is None:
+            return
+        obj.parent = arm_obj
+        obj.parent_type = "BONE"
+        obj.parent_bone = bone_name
+        bone_tail_local = pb.matrix @ Matrix.Translation((0.0, pb.length, 0.0))
+        parent_world = arm_obj.matrix_world @ bone_tail_local
+        obj.matrix_parent_inverse = parent_world.inverted()
+        return
+
+    # Smooth skinning: Armature modifier + vertex groups
+    obj.parent = arm_obj
+    obj.matrix_parent_inverse = arm_obj.matrix_world.inverted()
+
+    mod = obj.modifiers.new(name="Armature", type="ARMATURE")
+    mod.object = arm_obj
+
+    bones_spec = rig_spec.get("bones") or []
+    vgroups = [obj.vertex_groups.new(name=b["name"]) for b in bones_spec]
+    if not vgroups or obj.type != "MESH":
+        return
+
+    mesh = obj.data
+    n_verts = len(mesh.vertices)
+    skin_joints = mesh_spec.get("skin_joints") or []
+    skin_weights = mesh_spec.get("skin_weights") or []
+
+    if len(skin_joints) == n_verts and len(skin_weights) == n_verts and n_verts > 0:
+        for v_idx in range(n_verts):
+            joints = skin_joints[v_idx]
+            weights = skin_weights[v_idx]
+            for j, w in zip(joints, weights):
+                wf = float(w)
+                ji = int(j)
+                if wf > 1e-6 and 0 <= ji < len(vgroups):
+                    vgroups[ji].add([v_idx], wf, "REPLACE")
+    else:
+        # Smooth inverse-distance falloff weights to bone segments in rig space
+        arm_inv = arm_obj.matrix_world.inverted()
+        obj_to_arm = arm_inv @ obj.matrix_world
+        segs = [(Vector(b["head"]), Vector(b["tail"])) for b in bones_spec]
+
+        for v in mesh.vertices:
+            p = obj_to_arm @ v.co
+            scored: List[Tuple[float, int]] = []
+            for bi, (a, b_pt) in enumerate(segs):
+                d = _point_to_segment_distance(p, a, b_pt)
+                w = 1.0 / ((d + 0.02) ** 3)
+                scored.append((w, bi))
+            scored.sort(key=lambda item: item[0], reverse=True)
+            top = scored[:4]
+            total = sum(w for w, _ in top)
+            if total > 1e-12:
+                for w, bi in top:
+                    vgroups[bi].add([v.index], w / total, "REPLACE")
+
+
+# ---------------------------------------------------------------------------
+# Animations (Blender 5.3 Layered Action Slots / Channelbags + IK)
+# ---------------------------------------------------------------------------
+
+
+def _get_fcurves(anim_data: Optional[bpy.types.AnimData]) -> List[bpy.types.FCurve]:
+    """Retrieve F-Curves for an ID's assigned action across Blender 5.x (channelbags) and 4.x."""
+    if anim_data is None or anim_data.action is None:
+        return []
+    action = anim_data.action
+    # Blender 5.0+ layered Action API
+    if _anim_utils is not None and hasattr(_anim_utils, "animdata_get_channelbag_for_assigned_slot"):
+        cb = _anim_utils.animdata_get_channelbag_for_assigned_slot(anim_data)
+        if cb is not None:
+            return list(cb.fcurves)
+    if hasattr(action, "layers"):
+        out: List[bpy.types.FCurve] = []
+        for layer in action.layers:
+            for strip in layer.strips:
+                if hasattr(strip, "channelbags"):
+                    for cb in strip.channelbags:
+                        out.extend(cb.fcurves)
+        return out
+    # Legacy Blender 4.x fallback
+    if hasattr(action, "fcurves"):
+        return list(action.fcurves)
+    return []
+
+
+def _apply_easing_to_fcurves(
+    anim_data: Optional[bpy.types.AnimData],
+    data_path: str,
+    keyframes: List[Dict[str, Any]],
+) -> None:
+    """Apply NeoBlender Easing types onto Blender F-Curve keyframe points."""
+    fcurves = [fc for fc in _get_fcurves(anim_data) if fc.data_path == data_path]
+    if not fcurves:
+        return
+
+    kf_by_frame = [(float(k["frame"]), k.get("easing") or {"type": "cubic_in_out"}) for k in keyframes]
+
+    for fc in fcurves:
+        pts = fc.keyframe_points
+        n_pts = len(pts)
+        for idx, kp in enumerate(pts):
+            # Match keyframe metadata by closest frame
+            easing = {"type": "cubic_in_out"}
+            kp_frame = float(kp.co.x)
+            for f_val, e_val in kf_by_frame:
+                if abs(f_val - kp_frame) < 1e-3:
+                    easing = e_val
+                    break
+
+            etype = easing.get("type", "cubic_in_out")
+            if etype == "linear":
+                kp.interpolation = "LINEAR"
+            elif etype == "step":
+                kp.interpolation = "CONSTANT"
+            elif etype == "ease_in":
+                kp.interpolation = "QUAD"
+                kp.easing = "EASE_IN"
+            elif etype == "ease_out":
+                kp.interpolation = "QUAD"
+                kp.easing = "EASE_OUT"
+            elif etype == "ease_in_out":
+                kp.interpolation = "BEZIER"
+                kp.handle_left_type = "AUTO_CLAMPED"
+                kp.handle_right_type = "AUTO_CLAMPED"
+            elif etype == "cubic_in_out":
+                kp.interpolation = "CUBIC"
+                kp.easing = "EASE_IN_OUT"
+            elif etype == "bounce":
+                kp.interpolation = "BOUNCE"
+                kp.easing = "EASE_OUT"
+            elif etype == "spring":
+                kp.interpolation = "ELASTIC"
+                kp.easing = "EASE_OUT"
+            elif etype == "bezier":
+                kp.interpolation = "BEZIER"
+                if idx + 1 < n_pts:
+                    nxt = pts[idx + 1]
+                    dt = nxt.co.x - kp.co.x
+                    dy = nxt.co.y - kp.co.y
+                    x1 = float(easing.get("x1", 0.42))
+                    y1 = float(easing.get("y1", 0.0))
+                    x2 = float(easing.get("x2", 0.58))
+                    y2 = float(easing.get("y2", 1.0))
+                    kp.handle_right_type = "FREE"
+                    kp.handle_right = (kp.co.x + dt * x1, kp.co.y + dy * y1)
+                    nxt.handle_left_type = "FREE"
+                    nxt.handle_left = (kp.co.x + dt * x2, kp.co.y + dy * y2)
+                else:
+                    kp.handle_left_type = "AUTO_CLAMPED"
+                    kp.handle_right_type = "AUTO_CLAMPED"
+            else:
+                kp.interpolation = "BEZIER"
+                kp.handle_left_type = "AUTO_CLAMPED"
+                kp.handle_right_type = "AUTO_CLAMPED"
+
+        fc.update()
+
+
+def _ensure_camera_target_empty(
+    scene: bpy.types.Scene,
+    cam_obj: bpy.types.Object,
+    cam_specs: Dict[str, Dict[str, Any]],
+    cache: Dict[str, bpy.types.Object],
+) -> bpy.types.Object:
+    key = cam_obj.name
+    if key in cache:
+        return cache[key]
+    target_name = f"{cam_obj.name}_target"
+    empty = bpy.data.objects.new(name=target_name, object_data=None)
+    empty.empty_display_type = "PLAIN_AXES"
+    empty.empty_display_size = 0.2
+    spec = cam_specs.get(cam_obj.name) or {}
+    tgt = spec.get("target", [0.0, 0.0, 0.0])
+    empty.location = (float(tgt[0]), float(tgt[1]), float(tgt[2]))
+    col = _get_or_create_collection(scene, "Cameras")
+    col.objects.link(empty)
+
+    con = cam_obj.constraints.new(type="TRACK_TO")
+    con.target = empty
+    con.track_axis = "TRACK_NEGATIVE_Z"
+    con.up_axis = "UP_Y"
+
+    cache[key] = empty
+    return empty
+
+
+def _build_animations(
+    scene: bpy.types.Scene,
+    animations: List[Dict[str, Any]],
+    objects_by_id: Dict[str, bpy.types.Object],
+    cameras_by_id: Dict[str, bpy.types.Object],
+    camera_specs: Dict[str, Dict[str, Any]],
+    rigs_by_id: Dict[str, bpy.types.Object],
+) -> None:
+    cam_targets: Dict[str, bpy.types.Object] = {}
+    ik_empties: Dict[Tuple[str, str], bpy.types.Object] = {}
+
+    for track in animations:
+        target_id = track.get("target_id", "")
+        channel = track.get("channel") or {}
+        kind = channel.get("kind", "")
+        keyframes = track.get("keyframes") or []
+        if not keyframes:
+            continue
+
+        # Sort keyframes ascending by frame
+        keyframes = sorted(keyframes, key=lambda k: float(k["frame"]))
+
+        if kind == "translation":
+            obj = objects_by_id.get(target_id) or rigs_by_id.get(target_id) or cameras_by_id.get(target_id)
+            if obj is None:
+                continue
+            for kf in keyframes:
+                v = kf["value"]
+                obj.location = (float(v[0]), float(v[1]), float(v[2]))
+                obj.keyframe_insert(data_path="location", frame=float(kf["frame"]))
+            _apply_easing_to_fcurves(obj.animation_data, "location", keyframes)
+
+        elif kind == "rotation_deg":
+            obj = objects_by_id.get(target_id) or rigs_by_id.get(target_id) or cameras_by_id.get(target_id)
+            if obj is None:
+                continue
+            obj.rotation_mode = "XYZ"
+            for kf in keyframes:
+                v = kf["value"]
+                obj.rotation_euler = Euler(
+                    (math.radians(float(v[0])), math.radians(float(v[1])), math.radians(float(v[2]))),
+                    "XYZ",
+                )
+                obj.keyframe_insert(data_path="rotation_euler", frame=float(kf["frame"]))
+            _apply_easing_to_fcurves(obj.animation_data, "rotation_euler", keyframes)
+
+        elif kind == "scale":
+            obj = objects_by_id.get(target_id) or rigs_by_id.get(target_id)
+            if obj is None:
+                continue
+            for kf in keyframes:
+                v = kf["value"]
+                obj.scale = (float(v[0]), float(v[1]), float(v[2]))
+                obj.keyframe_insert(data_path="scale", frame=float(kf["frame"]))
+            _apply_easing_to_fcurves(obj.animation_data, "scale", keyframes)
+
+        elif kind == "camera_pos":
+            cam_obj = cameras_by_id.get(target_id) or scene.camera
+            if cam_obj is None:
+                continue
+            # Ensure camera stays aimed at its target as it moves
+            _ensure_camera_target_empty(scene, cam_obj, camera_specs, cam_targets)
+            for kf in keyframes:
+                v = kf["value"]
+                cam_obj.location = (float(v[0]), float(v[1]), float(v[2]))
+                cam_obj.keyframe_insert(data_path="location", frame=float(kf["frame"]))
+            _apply_easing_to_fcurves(cam_obj.animation_data, "location", keyframes)
+
+        elif kind == "camera_target":
+            cam_obj = cameras_by_id.get(target_id) or scene.camera
+            if cam_obj is None:
+                continue
+            tgt_empty = _ensure_camera_target_empty(scene, cam_obj, camera_specs, cam_targets)
+            for kf in keyframes:
+                v = kf["value"]
+                tgt_empty.location = (float(v[0]), float(v[1]), float(v[2]))
+                tgt_empty.keyframe_insert(data_path="location", frame=float(kf["frame"]))
+            _apply_easing_to_fcurves(tgt_empty.animation_data, "location", keyframes)
+
+        elif kind == "bone_rot_deg":
+            arm_obj = rigs_by_id.get(target_id)
+            bone_name = channel.get("bone", "")
+            if arm_obj is None or bone_name not in arm_obj.pose.bones:
+                continue
+            pb = arm_obj.pose.bones[bone_name]
+            pb.rotation_mode = "XYZ"
+            dpath = f'pose.bones["{bone_name}"].rotation_euler'
+            for kf in keyframes:
+                v = kf["value"]
+                pb.rotation_euler = Euler(
+                    (math.radians(float(v[0])), math.radians(float(v[1])), math.radians(float(v[2]))),
+                    "XYZ",
+                )
+                pb.keyframe_insert(data_path="rotation_euler", frame=float(kf["frame"]))
+            _apply_easing_to_fcurves(arm_obj.animation_data, dpath, keyframes)
+
+        elif kind == "ik_target":
+            arm_obj = rigs_by_id.get(target_id)
+            tip_bone = channel.get("tip_bone", "")
+            if arm_obj is None or tip_bone not in arm_obj.pose.bones:
+                continue
+            pb = arm_obj.pose.bones[tip_bone]
+            ik_key = (target_id, tip_bone)
+            ik_empty = ik_empties.get(ik_key)
+            if ik_empty is None:
+                ik_name = f"{target_id}_{tip_bone}_ik_target"
+                ik_empty = bpy.data.objects.new(name=ik_name, object_data=None)
+                ik_empty.empty_display_type = "SPHERE"
+                ik_empty.empty_display_size = 0.08
+                first_v = keyframes[0]["value"]
+                ik_empty.location = (float(first_v[0]), float(first_v[1]), float(first_v[2]))
+                col = _get_or_create_collection(scene, "Rigs")
+                col.objects.link(ik_empty)
+
+                con = pb.constraints.new(type="IK")
+                con.name = f"IK_{tip_bone}"
+                con.target = ik_empty
+                # Same chain length as NeoBlender's solver: ik(..., chain=N), 0 (default) = whole chain.
+                con.chain_count = max(0, int(channel.get("chain", 0)))
+                ik_empties[ik_key] = ik_empty
+
+            for kf in keyframes:
+                v = kf["value"]
+                ik_empty.location = (float(v[0]), float(v[1]), float(v[2]))
+                ik_empty.keyframe_insert(data_path="location", frame=float(kf["frame"]))
+            _apply_easing_to_fcurves(ik_empty.animation_data, "location", keyframes)
+
+
+# ---------------------------------------------------------------------------
+# Main Scene Compiler Entrypoint
+# ---------------------------------------------------------------------------
+
+
+def compile_scene(
+    scene_dict: Dict[str, Any],
+    out_blend: Optional[str] = None,
+) -> Dict[str, Any]:
+    """Compile an neoblender_ir::Scene dict into native Blender 5.3 datablocks."""
+    t0 = time.perf_counter()
+    phases: Dict[str, float] = {}
+    t_prev = [t0]
+
+    def _lap(name: str) -> None:
+        now = time.perf_counter()
+        phases[name] = round((now - t_prev[0]) * 1000.0, 2)
+        t_prev[0] = now
+
+    external_blends = scene_dict.get("external_blends") or []
+    if external_blends:
+        first = external_blends[0]
+        if not os.path.isfile(first):
+            raise FileNotFoundError(f"External base .blend not found: {first}")
+        bpy.ops.wm.open_mainfile(filepath=first)
+        # Append any additional external .blend files
+        for extra_path in external_blends[1:]:
+            if os.path.isfile(extra_path):
+                with bpy.data.libraries.load(extra_path, link=False) as (data_from, data_to):
+                    data_to.objects = list(data_from.objects)
+                for obj in data_to.objects:
+                    if obj is not None and obj.name not in bpy.context.scene.collection.objects:
+                        bpy.context.scene.collection.objects.link(obj)
+    else:
+        # Same empty factory scene as read_factory_settings(use_empty=True), without also resetting the user
+        # preferences (2.5 ms instead of 13 ms per compile); the Cycles device prefs are set explicitly below.
+        bpy.ops.wm.read_homefile(use_empty=True, use_factory_startup=True)
+
+    scene = bpy.context.scene
+
+    # 1. Units
+    units_key = str(scene_dict.get("units", "meters")).lower()
+    sys_name, scale_len = _UNIT_MAP.get(units_key, ("METRIC", 1.0))
+    scene.unit_settings.system = sys_name
+    scene.unit_settings.scale_length = scale_len
+
+    # 2. Timeline
+    timeline = scene_dict.get("timeline") or {}
+    fps = max(1.0, float(timeline.get("fps", 30.0)))
+    fps_int = int(round(fps))
+    scene.render.fps = max(1, fps_int)
+    scene.render.fps_base = float(scene.render.fps) / fps
+    start_frame = int(timeline.get("start_frame", 0))
+    end_frame = max(start_frame, int(timeline.get("end_frame", start_frame)))
+    scene.frame_start = start_frame
+    scene.frame_end = end_frame
+
+    _lap("setup")
+    # 3. Meshes (shared datablocks)
+    meshes_spec: Dict[str, Dict[str, Any]] = scene_dict.get("meshes") or {}
+    bpy_meshes: Dict[str, bpy.types.Mesh] = {}
+    for mesh_id, mspec in meshes_spec.items():
+        bpy_meshes[mesh_id] = _build_mesh(mesh_id, mspec)
+
+    _lap("meshes")
+    # 4. Materials (Principled BSDF + Procedural Shader Node graphs)
+    mats_spec: Dict[str, Dict[str, Any]] = scene_dict.get("materials") or {}
+    bpy_mats: Dict[str, bpy.types.Material] = {}
+    for mat_id, mspec in mats_spec.items():
+        bpy_mats[mat_id] = _build_material(mat_id, mspec)
+
+    _lap("materials")
+    # 5. Objects & Collections
+    objs_spec: Dict[str, Dict[str, Any]] = scene_dict.get("objects") or {}
+    bpy_objects: Dict[str, bpy.types.Object] = {}
+    for obj_id, ospec in objs_spec.items():
+        mesh_id = ospec.get("mesh_id", "")
+        bpy_mesh = bpy_meshes.get(mesh_id)
+        if bpy_mesh is None:
+            continue
+        obj = bpy.data.objects.new(name=obj_id, object_data=bpy_mesh)
+        col_name = ospec.get("collection", "Scene")
+        col = _get_or_create_collection(scene, col_name)
+        col.objects.link(obj)
+
+        # Assign material while preserving shared Mesh datablocks across instances
+        mat_id = ospec.get("material_id", "")
+        bpy_mat = bpy_mats.get(mat_id)
+        if bpy_mat is not None:
+            if len(bpy_mesh.materials) == 0:
+                bpy_mesh.materials.append(bpy_mat)
+            if bpy_mesh.materials[0] != bpy_mat:
+                obj.material_slots[0].link = "OBJECT"
+                obj.material_slots[0].material = bpy_mat
+
+        _apply_transform(obj, ospec.get("transform") or {})
+        visible = bool(ospec.get("visible", True))
+        obj.hide_viewport = not visible
+        obj.hide_render = not visible
+
+        tags = ospec.get("tags") or []
+        if tags:
+            obj["hb_tags"] = list(tags)
+
+        bpy_objects[obj_id] = obj
+
+    # Pass 2: Object-to-object parent-child relationships (non-rig)
+    for obj_id, ospec in objs_spec.items():
+        if ospec.get("rig_attach"):
+            continue
+        parent_id = ospec.get("parent")
+        if parent_id and parent_id in bpy_objects and obj_id in bpy_objects:
+            child_obj = bpy_objects[obj_id]
+            child_obj.parent = bpy_objects[parent_id]
+            child_obj.matrix_parent_inverse = Matrix.Identity(4)
+
+    _lap("objects")
+    # 6. Rigs (Armatures + EditBones + Rigid / Skinned Attachments)
+    rigs_spec: Dict[str, Dict[str, Any]] = scene_dict.get("rigs") or {}
+    bpy_rigs: Dict[str, bpy.types.Object] = {}
+    for rig_id, rspec in rigs_spec.items():
+        bpy_rigs[rig_id] = _build_rig(scene, rig_id, rspec)
+
+    bpy.context.view_layer.update()
+
+    for obj_id, ospec in objs_spec.items():
+        rig_attach = ospec.get("rig_attach")
+        if not rig_attach or obj_id not in bpy_objects:
+            continue
+        rig_id = rig_attach.get("rig_id", "")
+        arm_obj = bpy_rigs.get(rig_id)
+        if arm_obj is None:
+            continue
+        _attach_object_to_rig(
+            obj=bpy_objects[obj_id],
+            arm_obj=arm_obj,
+            rig_spec=rigs_spec[rig_id],
+            mesh_spec=meshes_spec.get(ospec.get("mesh_id", ""), {}),
+            bone_name=rig_attach.get("bone_name"),
+        )
+
+    bpy.context.view_layer.update()
+
+    # 7. Lights
+    lights_spec: List[Dict[str, Any]] = scene_dict.get("lights") or []
+    for lspec in lights_spec:
+        _build_light(scene, lspec)
+
+    # 8. World Environment
+    _build_environment(scene, scene_dict.get("environment") or {})
+
+    # 9. Cameras
+    cameras_spec: List[Dict[str, Any]] = scene_dict.get("cameras") or []
+    bpy_cameras: Dict[str, bpy.types.Object] = {}
+    camera_specs_map: Dict[str, Dict[str, Any]] = {}
+    for cspec in cameras_spec:
+        cobj = _build_camera(scene, cspec, bpy_objects)
+        cid = cspec.get("id", cobj.name)
+        bpy_cameras[cid] = cobj
+        camera_specs_map[cobj.name] = cspec
+    if cameras_spec and scene.camera is None:
+        first_cid = cameras_spec[0].get("id", "")
+        if first_cid in bpy_cameras:
+            scene.camera = bpy_cameras[first_cid]
+    elif cameras_spec:
+        first_cid = cameras_spec[0].get("id", "")
+        if first_cid in bpy_cameras:
+            scene.camera = bpy_cameras[first_cid]
+
+    _lap("rigs_lights_world_cameras")
+    # 10. Animations (Keyframes + Easing + IK Constraints)
+    animations_spec: List[Dict[str, Any]] = scene_dict.get("animations") or []
+    if animations_spec:
+        _build_animations(
+            scene=scene,
+            animations=animations_spec,
+            objects_by_id=bpy_objects,
+            cameras_by_id=bpy_cameras,
+            camera_specs=camera_specs_map,
+            rigs_by_id=bpy_rigs,
+        )
+
+    _lap("animations")
+    # Set active frame to timeline start and evaluate depsgraph
+    scene.frame_set(start_frame)
+    bpy.context.view_layer.update()
+
+    _lap("depsgraph")
+    # 11. Auto-configure Cycles GPU + OIDN denoiser, pin light paths and colour management
+    configure_cycles_device(scene, prefer_gpu=True)
+    configure_render_look(scene)
+
+    _lap("render_config")
+    # 12. Save .blend if requested
+    saved_blend: Optional[str] = None
+    if out_blend:
+        abs_out = os.path.abspath(out_blend)
+        parent_dir = os.path.dirname(abs_out)
+        if parent_dir:
+            os.makedirs(parent_dir, exist_ok=True)
+        bpy.ops.wm.save_as_mainfile(filepath=abs_out)
+        saved_blend = abs_out
+
+    _lap("save")
+    compile_ms = (time.perf_counter() - t0) * 1000.0
+    return {
+        "objects": len(bpy.data.objects),
+        "mesh_objects": len(bpy_objects),
+        "meshes": len(bpy.data.meshes),
+        "materials": len(bpy.data.materials),
+        "lights": len(bpy.data.lights),
+        "cameras": len(bpy.data.cameras),
+        "rigs": len(bpy.data.armatures),
+        "actions": len(bpy.data.actions),
+        "out_blend": saved_blend,
+        "compile_ms": round(compile_ms, 2),
+        "phases_ms": phases,
+    }

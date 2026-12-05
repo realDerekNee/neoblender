@@ -1,0 +1,11 @@
+[package]
+name = "neoblender-dsl"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+neoblender-ir = { path = "../neoblender-ir" }
+neoblender-kernel = { path = "../neoblender-kernel" }
+neoblender-export = { path = "../neoblender-export" }
+serde.workspace = true
+serde_json.workspace = true

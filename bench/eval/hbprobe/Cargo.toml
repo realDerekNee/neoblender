@@ -12,9 +12,9 @@ name = "hbprobe"
 path = "src/main.rs"
 
 [dependencies]
-hb-ir = { path = "../../../crates/hb-ir" }
-hb-kernel = { path = "../../../crates/hb-kernel" }
-hb-dsl = { path = "../../../crates/hb-dsl" }
+neoblender-ir = { path = "../../../crates/neoblender-ir" }
+neoblender-kernel = { path = "../../../crates/neoblender-kernel" }
+neoblender-dsl = { path = "../../../crates/neoblender-dsl" }
 serde_json = "1"
 
 [profile.release]

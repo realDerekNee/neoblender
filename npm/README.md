@@ -1,6 +1,6 @@
-# hyperblend (WebAssembly)
+# neoblender (WebAssembly)
 
-HyperBlend's Rust engine compiled to WebAssembly: the `.hb` modeling DSL, lint, binary glTF export,
+NeoBlender's Rust engine compiled to WebAssembly: the `.nb` modeling DSL, lint, binary glTF export,
 studio previews (4-view quad, single views, 3x3 animation filmstrip), dimensioned SVG blueprints and the
 CPU path tracer. One ~0.9 MB `.wasm` (~0.38 MB gzipped), no native dependencies, runs in Node >= 18 and
 in browsers.
@@ -12,25 +12,25 @@ native run uses the same denoiser and tone map (`HB_OIDN=0 HB_AGX_ANALYTIC=1`).
 ## CLI
 
 ```bash
-npx hyperblend eval scene.hb --out scene.glb --render quad.png
-npx hyperblend eval scene.hb --lint --filmstrip strip.png --draw plan.svg -W 1200 -H 900
-npx hyperblend eval scene.hb --pathtrace pt.png -W 640 -H 480 -s 16
-cat scene.hb | npx hyperblend eval - --json
-npx hyperblend skill        # DSL cheatsheet for agents
+npx --offline neoblender eval scene.nb --out scene.glb --render quad.png
+npx --offline neoblender eval scene.nb --lint --filmstrip strip.png --draw plan.svg -W 1200 -H 900
+npx --offline neoblender eval scene.nb --pathtrace pt.png -W 640 -H 480 -s 16
+cat scene.nb | npx --offline neoblender eval - --json
+npx --offline neoblender skill        # DSL cheatsheet for agents
 ```
 
-Flags and printed lines match `hb eval` (`LINT:`, `EXPORT`, `STUDIO`, `SCENE:` ..., errors as
+Flags and printed lines match `neoblender eval` (`LINT:`, `EXPORT`, `STUDIO`, `SCENE:` ..., errors as
 `error: L3: ...` with exit code 1).
 
 ## Library
 
 ```js
-import { evaluate } from 'hyperblend';
+import { evaluate } from 'neoblender';
 
 const r = await evaluate(src, { render: 'quad', filmstrip: true });
 r.summary;      // objects (material, tris, watertight, bounds), frames, ...
 r.materials;    // PBR parameters by material name
-r.lint.text;    // lint findings ('' when clean); r.lint.cliText is what `hb eval --lint` prints
+r.lint.text;    // lint findings ('' when clean); r.lint.cliText is what `neoblender eval --lint` prints
 r.glb;          // Uint8Array, binary glTF
 r.render;       // Uint8Array, PNG
 ```
@@ -38,8 +38,8 @@ r.render;       // Uint8Array, PNG
 Incremental sessions (like the MCP server's `reset: false`):
 
 ```js
-import { init, Scene } from 'hyperblend';
-await init();                       // browsers: fetches hb_wasm_bg.wasm next to index.js
+import { init, Scene } from 'neoblender';
+await init();                       // browsers: fetches neoblender_wasm_bg.wasm next to index.js
 const s = new Scene();
 s.eval('base = box(1, 1, 0.2) | mat("oak_wood")');
 s.snapshot('v1');
@@ -49,19 +49,19 @@ const { png: pt } = s.renderPathtrace({ width: 640, height: 480, samples: 16 });
 s.free();
 ```
 
-Script errors throw `HyperBlendError` (`kind: "eval"`) with the CLI's message. In browsers you can pass
+Script errors throw `NeoBlenderError` (`kind: "eval"`) with the CLI's message. In browsers you can pass
 your own URL / `Response` / bytes to `init()`, or call `initFromBytes()`.
 
 ## What is not in the WebAssembly build
 
 Everything that needs threads, `dlopen`, subprocesses, sockets or the filesystem stays native-only:
 
-- `.blend` output, Cycles / EEVEE renders, `hb inspect` (persistent Blender daemon over a Unix socket)
+- `.blend` output, Cycles / EEVEE renders, `neoblender inspect` (persistent Blender daemon over a Unix socket)
 - MP4 / GIF video (ffmpeg subprocess)
 - OIDN denoising (dlopen of Blender's library): the path tracer uses the built-in A-Trous filter
 - Blender's exact AgX LUT (read from Blender.app): the analytic AgX fit is used
 - `load("mesh.glb")` and `.obj` / `.stl` / `.3mf` / `.usda` export (file-based APIs); `.glb` export works
-- `hb mcp`, `hb serve`
+- `neoblender mcp`, `neoblender serve`
 - Multithreading: everything runs on one thread (studio quad ~0.1 s; a 640x480 path trace at the default
   12 spp takes 3.5-10 s in Node on an Apple M6, vs well under 1 s for native `hb` on the GPU)
 
@@ -70,8 +70,8 @@ Everything that needs threads, `dlopen`, subprocesses, sockets or the filesystem
 The native and WASM builds run the same code, but the C math library differs: macOS/glibc `sin`,
 `cos`, `powf`, ... and the pure-Rust `libm` used on wasm32 disagree in the last bit for some inputs. That
 moves a few `.glb` floats by one ulp and a few preview pixels by one level. `hb` built with
-`cargo build --release -p hb-cli --features portable-math` uses the same `libm` and is byte-identical
-to this package. `npm test` checks that against `../target/release/hb` (or `--hb <path>`).
+`cargo build --release -p neoblender-cli --features portable-math` uses the same `libm` and is byte-identical
+to this package. `npm test` checks that against `../target/release/neoblender` (or `--hb <path>`).
 
 ## Building from source
 

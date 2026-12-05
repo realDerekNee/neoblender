@@ -1,0 +1,8 @@
+[package]
+name = "neoblender-kernel"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+neoblender-ir = { path = "../neoblender-ir" }
+rayon.workspace = true

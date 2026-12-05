@@ -1,4 +1,4 @@
-// Byte-identity test: WASM build (through the `hyperblend` CLI) vs the native `hb` CLI on examples/*.hb.
+// Byte-identity test: WASM build (through the `neoblender` CLI) vs the native `hb` CLI on examples/*.nb.
 //   node npm/test/identity.mjs [--hb path/to/hb] [--examples dir]
 // Compares .glb, quad PNG, 3x3 filmstrip PNG, SVG blueprint, and the lint / SCENE text.
 // Exit code 1 if any .glb / PNG / text differs.
@@ -16,9 +16,9 @@ const opt = (name, d) => {
   const i = argv.indexOf(name);
   return i >= 0 ? argv[i + 1] : d;
 };
-const hb = opt('--hb', process.env.HB_BIN || join(root, 'target', 'release', 'hb'));
+const hb = opt('--hb', process.env.HB_BIN || join(root, 'target', 'release', 'neoblender'));
 const exDir = opt('--examples', join(root, 'examples'));
-const cli = join(here, '..', 'bin', 'hyperblend.js');
+const cli = join(here, '..', 'bin', 'neoblender.js');
 const tmp = mkdtempSync(join(tmpdir(), 'hb-identity-'));
 
 /** CLI stdout without lines that contain timings or output paths. */
@@ -45,11 +45,11 @@ function glbDiff(a, b) {
   return `${bytes} bytes in ${words} 4-byte words differ`;
 }
 
-const examples = readdirSync(exDir).filter((f) => f.endsWith('.hb')).sort();
+const examples = readdirSync(exDir).filter((f) => f.endsWith('.nb')).sort();
 let failed = false;
 const rows = [];
 for (const f of examples) {
-  const n = basename(f, '.hb');
+  const n = basename(f, '.nb');
   const src = join(exDir, f);
   const run = (tag, cmd, args) => {
     const o = (ext) => join(tmp, `${n}.${tag}.${ext}`);
@@ -81,7 +81,7 @@ for (const r of rows) {
 rmSync(tmp, { recursive: true, force: true });
 if (failed) {
   console.log(`\nNOT byte-identical against ${hb}.\nIf only last-ulp float / 1-LSB pixel differences remain, the native binary uses the platform libm:` +
-    `\nbuild it with \`cargo build --release -p hb-cli --features portable-math\` (see crates/hb-cli/src/portable_math.rs).`);
+    `\nbuild it with \`cargo build --release -p neoblender-cli --features portable-math\` (see crates/neoblender-cli/src/portable_math.rs).`);
   process.exit(1);
 }
 console.log(`\nAll outputs byte-identical to ${hb}.`);

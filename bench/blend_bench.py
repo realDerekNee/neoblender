@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 """`.blend` export benchmark: time the Blender-side compile of each showcase scene for two versions of
-blender_bridge/compiler.py, in-process (bpy module), and check the meshes they build are identical.
+neoblender_bridge/compiler.py, in-process (bpy module), and check the meshes they build are identical.
 
   .venv-bpy/bin/python bench/blend_bench.py --old <dir with old compiler.py> [--reps 5] [--json out.json]
 
 Scene JSON is what the worker receives; it is produced once per showcase with
-`HB_DUMP_SCENE_JSON=<file> hb eval <scene> --blend <tmp>` (needs the Blender daemon), or pass --scenes-dir
+`HB_DUMP_SCENE_JSON=<file> neoblender eval <scene> --blend <tmp>` (needs the Blender daemon), or pass --scenes-dir
 with existing <name>.json files. Times reported: json.load of the scene file + compile_scene (median), and
 compile_scene's own phase split.
 """
@@ -36,7 +36,7 @@ def load_compiler(path, name):
 
 def dump_scene(hb, scene, out_json, tmp):
     env = dict(os.environ, HB_DUMP_SCENE_JSON=str(out_json))
-    subprocess.run([str(hb), "eval", str(ROOT / "examples" / f"{scene}.hb"), "--blend", str(Path(tmp) / f"{scene}.blend")],
+    subprocess.run([str(hb), "eval", str(ROOT / "examples" / f"{scene}.nb"), "--blend", str(Path(tmp) / f"{scene}.blend")],
                    check=True, capture_output=True, env=env)
 
 
@@ -80,8 +80,8 @@ def same(a, b):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--old", required=True, help="directory containing the baseline compiler.py")
-    ap.add_argument("--new", default=str(ROOT / "blender_bridge"))
-    ap.add_argument("--hb", default=str(ROOT / "target" / "release" / "hb"))
+    ap.add_argument("--new", default=str(ROOT / "neoblender_bridge"))
+    ap.add_argument("--hb", default=str(ROOT / "target" / "release" / "neoblender"))
     ap.add_argument("--scenes-dir", default=None)
     ap.add_argument("--reps", type=int, default=5)
     ap.add_argument("--json", default=None)

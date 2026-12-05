@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """
-HyperBlend vs Stock Headless Blender 5.3 (bpy) Benchmark & Verification Suite.
+NeoBlender vs Stock Headless Blender 5.3 (bpy) Benchmark & Verification Suite.
 Measures:
-  1. Code & Token Efficiency (HyperBlend DSL vs canonical bpy Python)
+  1. Code & Token Efficiency (NeoBlender DSL vs canonical bpy Python)
   2. Cold-Start Eval + GLB Export Latency
   3. 4-View Studio Preview & 3x3 Animation Filmstrip Latency
   4. Built-in Rust PBR Path Tracer vs Blender 5.3 Cycles (Metal GPU)
@@ -21,7 +21,7 @@ import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-HB_BIN = ROOT / "target" / "release" / "hb"
+HB_BIN = ROOT / "target" / "release" / "neoblender"
 BPY_PY = ROOT / ".venv-bpy" / "bin" / "python"
 EXAMPLES = ROOT / "examples"
 OUT_DIR = ROOT / "bench" / "outputs"
@@ -371,8 +371,8 @@ def main():
     assert BPY_PY.exists(), f"Missing bpy venv: {BPY_PY}"
 
     hb_size_mb = HB_BIN.stat().st_size / (1024 * 1024)
-    print(f"=== HyperBlend Benchmark Suite ===")
-    print(f"HyperBlend native binary: {hb_size_mb:.2f} MB ({HB_BIN})\n")
+    print(f"=== NeoBlender Benchmark Suite ===")
+    print(f"NeoBlender native binary: {hb_size_mb:.2f} MB ({HB_BIN})\n")
 
     results = {"binary_mb": round(hb_size_mb, 2), "tasks": {}, "mcp": {}}
 
@@ -382,7 +382,7 @@ def main():
 
     # Warm up or test each showcase task
     for name, bpy_code in BPY_EQUIVALENTS.items():
-        hb_path = EXAMPLES / f"{name}.hb"
+        hb_path = EXAMPLES / f"{name}.nb"
         hb_src = hb_path.read_text()
 
         hb_tok = approx_tokens(hb_src)
@@ -397,7 +397,7 @@ def main():
         svg_path = OUT_DIR / f"{name}_blueprint.svg"
         blend_path = OUT_DIR / f"{name}.blend"
 
-        # 1. Cold-Start Build + GLB Export: HyperBlend vs Stock Blender 5.3 (bpy)
+        # 1. Cold-Start Build + GLB Export: NeoBlender vs Stock Blender 5.3 (bpy)
         rc_hb, hb_glb_ms, out_hb, err_hb = run_timed([str(HB_BIN), "eval", str(hb_path), "--out", str(hb_glb), "--lint"])
         assert rc_hb == 0, f"hb failed on {name}: {err_hb}"
 
@@ -460,7 +460,7 @@ def main():
     # 6. Render a real Blender 5.3 Cycles GPU comparison still + MP4 video on Showcase 2 & 3!
     cycles_png = OUT_DIR / "02_studio_product_cycles.png"
     rc, cyc_ms, out_cyc, err_cyc = run_timed([
-        str(HB_BIN), "eval", str(EXAMPLES / "02_studio_product_turntable.hb"),
+        str(HB_BIN), "eval", str(EXAMPLES / "02_studio_product_turntable.nb"),
         "--cycles", str(cycles_png), "-W", "640", "-H", "480", "-s", "32"
     ])
     assert rc == 0, f"cycles render failed: {err_cyc}"
@@ -469,7 +469,7 @@ def main():
 
     mp4_path = OUT_DIR / "03_robot_arm_ik.mp4"
     rc, mp4_ms, _, err_mp4 = run_timed([
-        str(HB_BIN), "eval", str(EXAMPLES / "03_robot_arm_ik.hb"),
+        str(HB_BIN), "eval", str(EXAMPLES / "03_robot_arm_ik.nb"),
         "--mp4", str(mp4_path), "-W", "640", "-H", "480"
     ])
     assert rc == 0, f"mp4 render failed: {err_mp4}"
@@ -481,14 +481,14 @@ def main():
         json.dumps({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}}),
         json.dumps({"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}}),
         json.dumps({"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {
-            "name": "hb_eval",
+            "name": "nb_eval",
             "arguments": {"code": "b = box(1,1,1) | bevel(0.1) | ground() | mat(\"gold\")", "reset": True, "lint": True, "preview": "quad"}
         }}),
         json.dumps({"jsonrpc": "2.0", "id": 4, "method": "tools/call", "params": {
-            "name": "hb_tx", "arguments": {"action": "snapshot", "name": "v1"}
+            "name": "nb_tx", "arguments": {"action": "snapshot", "name": "v1"}
         }}),
         json.dumps({"jsonrpc": "2.0", "id": 5, "method": "tools/call", "params": {
-            "name": "hb_eval",
+            "name": "nb_eval",
             "arguments": {"code": "c = sphere(0.4) | on(b) | mat(\"clear_glass\")", "reset": False}
         }}),
     ]) + "\n"

@@ -1,0 +1,9 @@
+[package]
+name = "neoblender-bridge"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+neoblender-ir = { path = "../neoblender-ir" }
+serde.workspace = true
+serde_json.workspace = true

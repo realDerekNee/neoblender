@@ -1,0 +1,397 @@
+//! Display transforms matching Blender's color management, so NeoBlender PNGs look like Blender renders.
+//!
+//! * `AgX` (Blender's default view): exact when Blender's own `AgX_Base_sRGB.cube` can be found on this
+//!   machine (Blender.app, a `bpy` wheel next to the binary, or `HB_AGX_LUT`); the LUT is read at run
+//!   time and cached as raw floats, never redistributed. Without it, a published analytic AgX fit is used.
+//! * `Standard`: plain sRGB OETF.
+//!
+//! Pipeline for AgX (Blender 5.x "AgX Base Rec.1886" view on an sRGB display):
+//!   linear Rec.709 -> FilmLight E-Gamut -> log2 allocation [-12.47393, +12.526069] -> 57^3 LUT (tetrahedral)
+//!   -> Rec.1886 decode (x^2.4) -> sRGB piecewise encode.
+
+use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ViewTransform {
+    AgX,
+    Standard,
+}
+
+impl Default for ViewTransform {
+    fn default() -> Self {
+        ViewTransform::AgX
+    }
+}
+
+impl ViewTransform {
+    pub fn from_str_loose(s: &str) -> Option<Self> {
+        match s.to_ascii_lowercase().as_str() {
+            "agx" => Some(Self::AgX),
+            "standard" | "srgb" | "none" => Some(Self::Standard),
+            _ => None,
+        }
+    }
+}
+
+const LOG2_MIN: f32 = -12.47393;
+const LOG2_MAX: f32 = 12.526_069;
+
+// linear Rec.709 -> XYZ (D65) -> FilmLight E-Gamut, combined
+const REC709_TO_EGAMUT: [[f32; 3]; 3] = [
+    [0.559_460_08, 0.304_776_31, 0.135_812_97],
+    [0.076_232_93, 0.787_953_62, 0.135_774_92],
+    [0.065_537_14, 0.164_542_92, 0.769_741_78],
+];
+
+pub struct AgxLut {
+    n: usize,
+    data: Vec<[f32; 3]>, // index = (r * n + g) * n + b
+}
+
+static LUT: OnceLock<Option<AgxLut>> = OnceLock::new();
+
+fn candidate_lut_paths() -> Vec<PathBuf> {
+    let mut v = Vec::new();
+    if let Ok(p) = neoblender_ir::envvar::var("AGX_LUT") {
+        v.push(PathBuf::from(p));
+    }
+    let rel = "datafiles/colormanagement/luts/AgX_Base_sRGB.cube";
+    let mut roots: Vec<PathBuf> = Vec::new();
+    for app in [
+        "/Applications",
+        "/Applications/Blender",
+        &format!("{}/Applications", std::env::var("HOME").unwrap_or_default()),
+    ] {
+        if let Ok(rd) = std::fs::read_dir(app) {
+            for e in rd.flatten() {
+                let name = e.file_name().to_string_lossy().to_string();
+                if name.starts_with("Blender") && name.ends_with(".app") {
+                    roots.push(e.path().join("Contents/Resources"));
+                }
+            }
+        }
+    }
+    if let Ok(exe) = std::env::current_exe() {
+        // <repo>/target/release/neoblender -> <repo>/.venv-bpy/lib/python3.*/site-packages/bpy
+        for anc in exe.ancestors().skip(1).take(4) {
+            let lib = anc.join(".venv-bpy/lib");
+            if let Ok(rd) = std::fs::read_dir(&lib) {
+                for e in rd.flatten() {
+                    roots.push(e.path().join("site-packages/bpy"));
+                }
+            }
+        }
+    }
+    for linux in ["/usr/share/blender", "/opt/blender"] {
+        roots.push(PathBuf::from(linux));
+    }
+    for r in roots {
+        if let Ok(rd) = std::fs::read_dir(&r) {
+            let mut vers: Vec<PathBuf> = rd
+                .flatten()
+                .map(|e| e.path())
+                .filter(|p| p.join(rel).is_file())
+                .collect();
+            vers.sort();
+            for p in vers.into_iter().rev() {
+                v.push(p.join(rel));
+            }
+        }
+    }
+    v
+}
+
+fn cache_path() -> Option<PathBuf> {
+    let home = std::env::var("HOME").ok()?;
+    Some(Path::new(&home).join(".cache/neoblender/agx_base_srgb.f32"))
+}
+
+fn parse_cube(text: &str) -> Option<AgxLut> {
+    let mut n = 0usize;
+    let mut vals: Vec<[f32; 3]> = Vec::new();
+    for line in text.lines() {
+        let s = line.trim();
+        if s.is_empty() || s.starts_with('#') {
+            continue;
+        }
+        if let Some(rest) = s.strip_prefix("LUT_3D_SIZE") {
+            n = rest.trim().parse().ok()?;
+            vals.reserve(n * n * n);
+            continue;
+        }
+        let c = s.as_bytes()[0];
+        if c.is_ascii_alphabetic() {
+            continue;
+        }
+        let mut it = s.split_whitespace().map(|t| t.parse::<f32>());
+        let (Some(Ok(r)), Some(Ok(g)), Some(Ok(b))) = (it.next(), it.next(), it.next()) else {
+            continue;
+        };
+        vals.push([r, g, b]);
+    }
+    if n < 2 || vals.len() != n * n * n {
+        return None;
+    }
+    // .cube order: red fastest. Re-index to (r * n + g) * n + b.
+    let mut data = vec![[0.0f32; 3]; n * n * n];
+    for b in 0..n {
+        for g in 0..n {
+            for r in 0..n {
+                data[(r * n + g) * n + b] = vals[(b * n + g) * n + r];
+            }
+        }
+    }
+    Some(AgxLut { n, data })
+}
+
+fn load_lut() -> Option<AgxLut> {
+    if neoblender_ir::envvar::var("AGX_ANALYTIC").is_ok() {
+        return None;
+    }
+    if let Some(cp) = cache_path() {
+        if let Ok(bytes) = std::fs::read(&cp) {
+            if bytes.len() >= 4 {
+                let n = u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]) as usize;
+                if n >= 2 && bytes.len() == 4 + n * n * n * 12 {
+                    let mut data = Vec::with_capacity(n * n * n);
+                    for c in bytes[4..].chunks_exact(12) {
+                        data.push([
+                            f32::from_le_bytes([c[0], c[1], c[2], c[3]]),
+                            f32::from_le_bytes([c[4], c[5], c[6], c[7]]),
+                            f32::from_le_bytes([c[8], c[9], c[10], c[11]]),
+                        ]);
+                    }
+                    return Some(AgxLut { n, data });
+                }
+            }
+        }
+    }
+    for p in candidate_lut_paths() {
+        if let Ok(text) = std::fs::read_to_string(&p) {
+            if let Some(lut) = parse_cube(&text) {
+                if let Some(cp) = cache_path() {
+                    let mut bytes = Vec::with_capacity(4 + lut.data.len() * 12);
+                    bytes.extend_from_slice(&(lut.n as u32).to_le_bytes());
+                    for v in &lut.data {
+                        for c in v {
+                            bytes.extend_from_slice(&c.to_le_bytes());
+                        }
+                    }
+                    if let Some(parent) = cp.parent() {
+                        let _ = std::fs::create_dir_all(parent);
+                    }
+                    let tmp = cp.with_extension("tmp");
+                    if std::fs::write(&tmp, &bytes).is_ok() {
+                        let _ = std::fs::rename(&tmp, &cp);
+                    }
+                }
+                return Some(lut);
+            }
+        }
+    }
+    None
+}
+
+/// True when Blender's exact AgX LUT is in use (false = analytic fallback).
+pub fn agx_is_exact() -> bool {
+    LUT.get_or_init(load_lut).is_some()
+}
+
+impl AgxLut {
+    #[inline]
+    fn at(&self, r: usize, g: usize, b: usize) -> [f32; 3] {
+        self.data[(r * self.n + g) * self.n + b]
+    }
+
+    #[inline]
+    fn tetra(&self, x: [f32; 3]) -> [f32; 3] {
+        let m = (self.n - 1) as f32;
+        let fx = x[0].clamp(0.0, 1.0) * m;
+        let fy = x[1].clamp(0.0, 1.0) * m;
+        let fz = x[2].clamp(0.0, 1.0) * m;
+        let ix = (fx as usize).min(self.n - 2);
+        let iy = (fy as usize).min(self.n - 2);
+        let iz = (fz as usize).min(self.n - 2);
+        let (r, g, b) = (fx - ix as f32, fy - iy as f32, fz - iz as f32);
+        let c000 = self.at(ix, iy, iz);
+        let c111 = self.at(ix + 1, iy + 1, iz + 1);
+        let (w0, w1, w2, w3, c1, c2);
+        if r >= g {
+            if g >= b {
+                w0 = 1.0 - r;
+                w1 = r - g;
+                w2 = g - b;
+                w3 = b;
+                c1 = self.at(ix + 1, iy, iz);
+                c2 = self.at(ix + 1, iy + 1, iz);
+            } else if r >= b {
+                w0 = 1.0 - r;
+                w1 = r - b;
+                w2 = b - g;
+                w3 = g;
+                c1 = self.at(ix + 1, iy, iz);
+                c2 = self.at(ix + 1, iy, iz + 1);
+            } else {
+                w0 = 1.0 - b;
+                w1 = b - r;
+                w2 = r - g;
+                w3 = g;
+                c1 = self.at(ix, iy, iz + 1);
+                c2 = self.at(ix + 1, iy, iz + 1);
+            }
+        } else if b > g {
+            w0 = 1.0 - b;
+            w1 = b - g;
+            w2 = g - r;
+            w3 = r;
+            c1 = self.at(ix, iy, iz + 1);
+            c2 = self.at(ix, iy + 1, iz + 1);
+        } else if b > r {
+            w0 = 1.0 - g;
+            w1 = g - b;
+            w2 = b - r;
+            w3 = r;
+            c1 = self.at(ix, iy + 1, iz);
+            c2 = self.at(ix, iy + 1, iz + 1);
+        } else {
+            w0 = 1.0 - g;
+            w1 = g - r;
+            w2 = r - b;
+            w3 = b;
+            c1 = self.at(ix, iy + 1, iz);
+            c2 = self.at(ix + 1, iy + 1, iz);
+        }
+        [
+            w0 * c000[0] + w1 * c1[0] + w2 * c2[0] + w3 * c111[0],
+            w0 * c000[1] + w1 * c1[1] + w2 * c2[1] + w3 * c111[1],
+            w0 * c000[2] + w1 * c1[2] + w2 * c2[2] + w3 * c111[2],
+        ]
+    }
+}
+
+#[inline]
+fn srgb_oetf(v: f32) -> f32 {
+    let v = if v.is_finite() { v.clamp(0.0, 1.0) } else { 0.0 };
+    if v <= 0.003_130_8 {
+        12.92 * v
+    } else {
+        1.055 * v.powf(1.0 / 2.4) - 0.055
+    }
+}
+
+#[inline]
+fn mat3(m: &[[f32; 3]; 3], c: [f32; 3]) -> [f32; 3] {
+    [
+        m[0][0] * c[0] + m[0][1] * c[1] + m[0][2] * c[2],
+        m[1][0] * c[0] + m[1][1] * c[1] + m[1][2] * c[2],
+        m[2][0] * c[0] + m[2][1] * c[1] + m[2][2] * c[2],
+    ]
+}
+
+/// Analytic AgX approximation (Filament / three.js formulation of Blender's AgX).
+fn agx_analytic(c: [f32; 3]) -> [f32; 3] {
+    const S2R: [[f32; 3]; 3] = [
+        [0.6274, 0.3293, 0.0433],
+        [0.0691, 0.9195, 0.0113],
+        [0.0164, 0.0880, 0.8956],
+    ];
+    const R2S: [[f32; 3]; 3] = [
+        [1.6605, -0.5876, -0.0728],
+        [-0.1246, 1.1329, -0.0083],
+        [-0.0182, -0.1006, 1.1187],
+    ];
+    const INSET: [[f32; 3]; 3] = [
+        [0.856_627_15, 0.137_318_97, 0.111_898_21],
+        [0.095_121_24, 0.761_241_99, 0.076_799_42],
+        [0.048_251_61, 0.101_439_04, 0.811_302_37],
+    ];
+    const OUTSET: [[f32; 3]; 3] = [
+        [1.127_100_6, -0.141_329_76, -0.141_329_76],
+        [-0.110_606_64, 1.157_823_7, -0.110_606_64],
+        [-0.016_493_94, -0.016_493_94, 1.251_936_4],
+    ];
+    let mut v = mat3(&INSET, mat3(&S2R, c));
+    for x in v.iter_mut() {
+        let l = ((x.max(1e-10)).log2() + 12.47393) / (4.026_069 + 12.47393);
+        let t = l.clamp(0.0, 1.0);
+        let t2 = t * t;
+        let t4 = t2 * t2;
+        *x = 15.5 * t4 * t2 - 40.14 * t4 * t + 31.96 * t4 - 6.868 * t2 * t + 0.4298 * t2 + 0.1191 * t - 0.00232;
+    }
+    let mut o = mat3(&OUTSET, v);
+    for x in o.iter_mut() {
+        *x = x.max(0.0).powf(2.2);
+    }
+    let s = mat3(&R2S, o);
+    [srgb_oetf(s[0]), srgb_oetf(s[1]), srgb_oetf(s[2])]
+}
+
+/// Map scene-linear Rec.709 radiance to display-encoded sRGB in [0, 1].
+#[inline]
+pub fn display_encode(c: [f32; 3], view: ViewTransform, exposure_stops: f32) -> [f32; 3] {
+    let k = if exposure_stops != 0.0 {
+        exposure_stops.exp2()
+    } else {
+        1.0
+    };
+    let c = [
+        if c[0].is_finite() { (c[0] * k).max(0.0) } else { 0.0 },
+        if c[1].is_finite() { (c[1] * k).max(0.0) } else { 0.0 },
+        if c[2].is_finite() { (c[2] * k).max(0.0) } else { 0.0 },
+    ];
+    match view {
+        ViewTransform::Standard => [srgb_oetf(c[0]), srgb_oetf(c[1]), srgb_oetf(c[2])],
+        ViewTransform::AgX => match LUT.get_or_init(load_lut) {
+            Some(lut) => {
+                let e = mat3(&REC709_TO_EGAMUT, c);
+                let floor = LOG2_MIN.exp2();
+                let l = [
+                    ((e[0].max(floor)).log2() - LOG2_MIN) / (LOG2_MAX - LOG2_MIN),
+                    ((e[1].max(floor)).log2() - LOG2_MIN) / (LOG2_MAX - LOG2_MIN),
+                    ((e[2].max(floor)).log2() - LOG2_MIN) / (LOG2_MAX - LOG2_MIN),
+                ];
+                let o = lut.tetra(l);
+                [
+                    srgb_oetf(o[0].clamp(0.0, 1.0).powf(2.4)),
+                    srgb_oetf(o[1].clamp(0.0, 1.0).powf(2.4)),
+                    srgb_oetf(o[2].clamp(0.0, 1.0).powf(2.4)),
+                ]
+            }
+            None => agx_analytic(c),
+        },
+    }
+}
+
+#[inline]
+pub fn display_rgba8(c: [f32; 3], view: ViewTransform, exposure_stops: f32) -> [u8; 4] {
+    let d = display_encode(c, view, exposure_stops);
+    [
+        (d[0] * 255.0 + 0.5).clamp(0.0, 255.0) as u8,
+        (d[1] * 255.0 + 0.5).clamp(0.0, 255.0) as u8,
+        (d[2] * 255.0 + 0.5).clamp(0.0, 255.0) as u8,
+        255,
+    ]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn agx_monotonic_and_bounded() {
+        let mut prev = -1.0f32;
+        for k in -40..30 {
+            let v = (k as f32 * 0.5).exp2();
+            let d = display_encode([v, v, v], ViewTransform::AgX, 0.0);
+            assert!(d[0] >= prev - 1e-4, "AgX must be monotonic");
+            assert!((0.0..=1.0).contains(&d[0]));
+            prev = d[0];
+        }
+        // mid grey 0.18 maps near Blender's AgX value (~0.47-0.50 display)
+        let g = display_encode([0.18; 3], ViewTransform::AgX, 0.0)[0];
+        assert!((0.40..0.56).contains(&g), "mid grey -> {g}");
+        let a = agx_analytic([0.18; 3])[0];
+        assert!((0.40..0.56).contains(&a), "analytic mid grey -> {a}");
+    }
+}

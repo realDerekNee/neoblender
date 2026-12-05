@@ -1,8 +1,21 @@
-# HyperBlend (`hb`)
+# NeoBlender
 
-**A fast, pure-Rust headless 3D modeling, animation, and Cycles-matched PBR path-tracing engine — with native `.blend` export and WebAssembly support.**
+**AI-native, Blender-compatible 3D engine — headless modeling, animation, and physically based rendering in Rust.**
 
-HyperBlend combines a **~3 MB pure-Rust kernel** (watertight CSG booleans, multi-loop bevels, Loop subdivision, FK/FABRIK IK & constraints, Metal 4 wavefront path tracing, and a hand-written Metal UNet denoiser) with an optional persistent headless Blender bridge for full artist-editable `.blend` workflows.
+NeoBlender combines a **~3 MB pure-Rust kernel** (watertight CSG booleans, multi-loop bevels, Loop subdivision, FK/FABRIK IK & constraints, Metal 4 wavefront path tracing, and a hand-written Metal UNet denoiser) with an optional persistent headless Blender bridge for full artist-editable `.blend` workflows.
+
+
+## Quickstart (from source)
+
+```bash
+cargo build --release -p neoblender-cli --bin neoblender
+mkdir -p out
+./target/release/neoblender eval examples/02_studio_product_turntable.nb --out out/product.glb --pathtrace out/product.png -W 640 -H 480 -s 12
+```
+
+![NeoBlender product turntable alongside Blender Cycles](docs/images/02_studio_product_turntable_compare.png)
+
+The compact `.nb` DSL is the native entrance. Existing `.hb` scripts and the `hb` / `hyperblend` CLI names are supported as legacy aliases.
 
 ---
 
@@ -21,7 +34,7 @@ HyperBlend combines a **~3 MB pure-Rust kernel** (watertight CSG booleans, multi
   - Native watertight multi-segment chamfer/fillet **bevel on planar faces with CSG holes** (Eberly bridge-cut triangulation), flat-sorted Loop subdivision with boundary stencils, even-thickness shell/solidify, arrays, and centroid-averaged decimation.
 - **Native Interop & Agent Ergonomics**
   - Exports `.glb` (glTF 2.0 PBR + instancing + skeletal/keyframe animation), `.usda` (OpenUSD), `.obj`, `.stl`, `.3mf`, hidden-line SVG blueprints, H.264 MP4/GIF, and native `.blend` via a warm Unix-socket Blender bridge.
-  - Unified CLI (`hb`), 5-tool MCP stdio server (`hb mcp`), HTTP worker (`hb serve`), and a 0.92 MB WebAssembly / npm package (`npm/`).
+  - Unified CLI (`neoblender`), 5-tool MCP stdio server (`neoblender mcp`), HTTP worker (`neoblender serve`), and a 0.92 MB WebAssembly / npm package (`npm/`).
 
 ---
 
@@ -29,11 +42,11 @@ HyperBlend combines a **~3 MB pure-Rust kernel** (watertight CSG booleans, multi
 
 ```mermaid
 flowchart LR
-    DSL["HyperBlend DSL (.hb)<br/>CLI / MCP / HTTP / WASM"] --> IR["hb-ir<br/>Double-Precision Scene, Mesh,<br/>Material, Rig, Anim & Constraints"]
-    IR --> KERNEL["hb-kernel<br/>Dual-BVH CSG · Multi-Loop Bevel<br/>Loop Subsurf · Shell · FK/IK Solver"]
-    KERNEL --> RENDER["hb-render<br/>Metal Wavefront PT · CPU BVH4 PT<br/>Metal NN UNet · Temporal Filter<br/>Studio Raster · SVG · FFmpeg MP4"]
-    KERNEL --> EXPORT["hb-export<br/>glTF (.glb) · OpenUSD (.usda)<br/>OBJ · STL · 3MF"]
-    IR -. "Unix Socket JSON-RPC<br/>(Optional)" .-> BRIDGE["hb-blender + blender_bridge<br/>Native .blend Compiler<br/>Cycles / EEVEE"]
+    DSL["NeoBlender DSL (.nb)<br/>CLI / MCP / HTTP / WASM"] --> IR["neoblender-ir<br/>Double-Precision Scene, Mesh,<br/>Material, Rig, Anim & Constraints"]
+    IR --> KERNEL["neoblender-kernel<br/>Dual-BVH CSG · Multi-Loop Bevel<br/>Loop Subsurf · Shell · FK/IK Solver"]
+    KERNEL --> RENDER["neoblender-render<br/>Metal Wavefront PT · CPU BVH4 PT<br/>Metal NN UNet · Temporal Filter<br/>Studio Raster · SVG · FFmpeg MP4"]
+    KERNEL --> EXPORT["neoblender-export<br/>glTF (.glb) · OpenUSD (.usda)<br/>OBJ · STL · 3MF"]
+    IR -. "Unix Socket JSON-RPC<br/>(Optional)" .-> BRIDGE["neoblender-bridge + neoblender_bridge<br/>Native .blend Compiler<br/>Cycles / EEVEE"]
 ```
 
 See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for detailed subsystem design.
@@ -74,58 +87,59 @@ Measured on **Apple M4 Max** (14 CPU cores, 32-core Metal 4 GPU, 36 GB RAM). Ful
 
 Reproduce locally:
 ```bash
-cargo build --release -p hb-cli --bin hb --example warm_render
+cargo build --release -p neoblender-cli --bin neoblender --example warm_render
 GAPS=0 SPP=4,12,32 python3 bench/persistent_bench.py bench_persistent.json
 python3 bench/quality_compare.py --out /tmp/hb_quality --hb-spp 12 --hb-high-spp 512 --cyc-spp 32 --ref-spp 1024
 ```
 
 ---
 
-## Quickstart
+## More workflows
 
 ```bash
 # Build the release CLI binary
-cargo build --release -p hb-cli --bin hb
+cargo build --release -p neoblender-cli --bin neoblender
 
 # Model, lint, export .glb, studio 4-view quad, and Metal path trace
-./target/release/hb eval examples/02_studio_product_turntable.hb \
+mkdir -p out
+./target/release/neoblender eval examples/02_studio_product_turntable.nb \
   --lint \
   --out out/product.glb \
   --render out/quad.png --view quad \
   --pathtrace out/product.png -W 800 -H 600 -s 16
 
 # Render a 61-frame path-traced MP4 with motion blur and temporal stability
-./target/release/hb eval examples/02_studio_product_turntable.hb \
+./target/release/neoblender eval examples/02_studio_product_turntable.nb \
   --mp4 out/product.mp4 --mp4-pathtrace --shutter 0.5 --motion-steps 4 -W 800 -H 600 -s 16
 
 # Export native .blend or render with Blender Cycles (optional, requires Blender 5.2+)
-./target/release/hb eval examples/02_studio_product_turntable.hb --blend out/product.blend --cycles out/cycles.png
+./target/release/neoblender eval examples/02_studio_product_turntable.nb --blend out/product.blend --cycles out/cycles.png
 
 # Start the 5-tool MCP server or HTTP worker
-./target/release/hb mcp
-./target/release/hb serve --port 8765
+./target/release/neoblender mcp
+./target/release/neoblender serve --port 8765
 ```
 
 ## Workspace Crates
 
 | Crate | Purpose |
 | :--- | :--- |
-| `crates/hb-ir` | Double-precision scene, mesh, material, lighting, camera, rig, animation, and constraint IR |
-| `crates/hb-kernel` | Watertight primitives, dual-BVH CSG, multi-loop bevel, Loop subsurf, shell, FK/IK solver, lint |
-| `crates/hb-render` | Metal wavefront/megakernel path tracer, CPU BVH4 tracer, Metal NN denoiser, temporal filter, studio raster, SVG, MP4 |
-| `crates/hb-export` | Pure-Rust `.glb`, `.usda`, `.obj`, `.stl`, `.3mf` exporters and importers |
-| `crates/hb-dsl` | Declarative pipe + timeline + rig/constraint DSL with O(1) snapshots |
-| `crates/hb-blender` | Persistent Unix-socket JSON-RPC bridge to headless Blender (`blender_bridge/`) |
-| `crates/hb-cli` | Unified `hb` binary (CLI, MCP stdio server, HTTP worker) |
-| `npm/` | Zero-install WebAssembly build (`npx hyperblend`) |
+| `crates/neoblender-ir` | Double-precision scene, mesh, material, lighting, camera, rig, animation, and constraint IR |
+| `crates/neoblender-kernel` | Watertight primitives, dual-BVH CSG, multi-loop bevel, Loop subsurf, shell, FK/IK solver, lint |
+| `crates/neoblender-render` | Metal wavefront/megakernel path tracer, CPU BVH4 tracer, Metal NN denoiser, temporal filter, studio raster, SVG, MP4 |
+| `crates/neoblender-export` | Pure-Rust `.glb`, `.usda`, `.obj`, `.stl`, `.3mf` exporters and importers |
+| `crates/neoblender-dsl` | Declarative pipe + timeline + rig/constraint DSL with O(1) snapshots |
+| `crates/neoblender-bridge` | Persistent Unix-socket JSON-RPC bridge to headless Blender (`neoblender_bridge/`) |
+| `crates/neoblender-cli` | Unified `neoblender` binary (CLI, MCP stdio server, HTTP worker) |
+| `npm/` | Zero-install WebAssembly build (`npx neoblender`) |
 
 ## Documentation & Community
 
 - [Architecture Specification](docs/ARCHITECTURE.md)
 - [Benchmarks & Reproduction Guide](docs/BENCHMARKS.md)
-- [Agent DSL Reference](SKILL.md) & [GBNF Grammar](grammar/hyperblend.gbnf)
+- [Agent DSL Reference](SKILL.md) & [GBNF Grammar](grammar/neoblender.gbnf)
 - [Contributing Guide](CONTRIBUTING.md) · [Code of Conduct](CODE_OF_CONDUCT.md) · [Security Policy](SECURITY.md) · [Changelog](CHANGELOG.md)
 
 ## License
 
-License selection is pending maintainer decision (see release notes / repository metadata once finalized). Vendored OIDN fast-RT weights in `crates/hb-render/weights/` are licensed under Apache-2.0.
+License selection is pending maintainer decision (see release notes / repository metadata once finalized). Vendored OIDN fast-RT weights in `crates/neoblender-render/weights/` are licensed under Apache-2.0.

@@ -11,12 +11,12 @@ Security fixes are applied to the active development branch (`v0.2-dev`) and fut
 
 ## Threat Model Considerations
 
-HyperBlend executes user- or agent-supplied DSL scripts, reads/writes local asset files (`.glb`, `.obj`, `.stl`, `.3mf`, `.usda`, `.blend`), and optionally communicates with a local headless Blender worker over a Unix domain socket.
+NeoBlender executes user- or agent-supplied DSL scripts, reads/writes local asset files (`.glb`, `.obj`, `.stl`, `.3mf`, `.usda`, `.blend`), and optionally communicates with a local headless Blender worker over a Unix domain socket.
 
 Key areas of security interest include:
 - Out-of-bounds memory access or panics when parsing untrusted `.glb`, `.obj`, `.stl`, or `.hb` inputs
-- Command injection or path traversal in the CLI, HTTP server (`hb serve`), MCP server (`hb mcp`), or Blender bridge (`blender_bridge/`)
-- Unsafe FFI or Metal shader/buffer bounds issues in `hb-render`
+- Command injection or path traversal in the CLI, HTTP server (`neoblender serve`), MCP server (`neoblender mcp`), or Blender bridge (`neoblender_bridge/`)
+- Unsafe FFI or Metal shader/buffer bounds issues in `neoblender-render`
 
 ## Reporting a Vulnerability
 

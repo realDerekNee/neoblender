@@ -1,4 +1,4 @@
-# HyperBlend Benchmarks (Round 4 — Apple M4 Max)
+# NeoBlender Benchmarks (Round 4 — Apple M4 Max)
 
 All Round 4 numbers below were measured on the same machine (**Apple M4 Max**, 14 CPU cores, 32-core Metal 4 GPU, 36 GB RAM, Blender 5.2.3 LTS RC Metal Cycles reference).
 
@@ -6,7 +6,7 @@ All Round 4 numbers below were measured on the same machine (**Apple M4 Max**, 1
 
 ```bash
 # Build release binaries
-cargo build --release -p hb-cli --bin hb --example warm_render
+cargo build --release -p neoblender-cli --bin neoblender --example warm_render
 
 # 1. Persistent warm path-tracing speed (640x480, 4 / 12 / 32 spp)
 GAPS=0 SPP=4,12,32 python3 bench/persistent_bench.py bench_persistent.json
@@ -15,11 +15,11 @@ GAPS=0 SPP=4,12,32 python3 bench/persistent_bench.py bench_persistent.json
 python3 bench/quality_compare.py --out /tmp/hb_quality --hb-spp 12 --hb-high-spp 512 --cyc-spp 32 --ref-spp 1024
 
 # 3. 61-frame path-traced animation sequence with incremental updates, motion blur, and temporal stability
-./target/release/hb eval examples/02_studio_product_turntable.hb \
+./target/release/neoblender eval examples/02_studio_product_turntable.nb \
   --mp4 /tmp/anim.mp4 --mp4-pathtrace --shutter 0.5 --motion-steps 4 -W 640 -H 480 -s 12
 
 # 4. Pure-Rust modeling evaluation & watertightness
-for s in examples/*.hb; do ./target/release/hb eval "$s" --lint; done
+for s in examples/*.nb; do ./target/release/neoblender eval "$s" --lint; done
 ```
 
 ---

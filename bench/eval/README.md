@@ -98,7 +98,7 @@ lowest cross IoU 0.966, hs08, where the two sweep implementations differ at the 
 
 ## Running
 
-Requirements: `cargo build --release -p hb-cli` (→ `target/release/hb`), `cargo build --release --offline` in
+Requirements: `cargo build --release -p neoblender-cli` (→ `target/release/hb`), `cargo build --release --offline` in
 `bench/eval/hbprobe/`, and the Python in `config/eval.json` (bpy 5.3, numpy, scipy, tiktoken).
 
 ```sh

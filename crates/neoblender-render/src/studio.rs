@@ -1,0 +1,1498 @@
+use crate::bvh::{flatten_scene_tris, resolve_camera, resolve_scene_aabb, PackedTri};
+use crate::image::{hdr_to_rgba8, ImageBuffer};
+use crate::procedural::{eval_environment, eval_material_albedo, eval_material_roughness};
+use neoblender_ir::{Aabb, EvaluatedFrame, LightKind, Mat4, Material, Scene, Vec3};
+use rayon::prelude::*;
+use std::collections::BTreeMap;
+use std::f32::consts::PI;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StudioView {
+    Quad,
+    Iso,
+    Front,
+    Back,
+    Left,
+    Right,
+    Top,
+    Camera,
+}
+
+#[derive(Debug, Clone)]
+pub struct StudioOptions {
+    pub width: u32,
+    pub height: u32,
+    pub view: StudioView,
+    pub wireframe: bool,
+    pub show_axes: bool,
+    pub show_labels: bool,
+    pub ssao: bool,
+}
+
+impl Default for StudioOptions {
+    fn default() -> Self {
+        Self {
+            width: 512,
+            height: 512,
+            view: StudioView::Iso,
+            wireframe: false,
+            show_axes: true,
+            show_labels: true,
+            ssao: true,
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+struct ViewCamera {
+    eye: Vec3,
+    right: Vec3,
+    up: Vec3,
+    forward: Vec3,
+    view_proj: Mat4,
+    is_ortho: bool,
+    half_w: f64,
+    half_h: f64,
+}
+
+impl ViewCamera {
+    fn build_ortho(eye: Vec3, target: Vec3, up: Vec3, half_w: f64, half_h: f64, near: f64, far: f64) -> Self {
+        let forward = (target - eye).normalized();
+        let up_ref = if forward.dot(up.normalized()).abs() > 0.999 {
+            Vec3::Y
+        } else {
+            up.normalized()
+        };
+        let right = forward.cross(up_ref).normalized();
+        let cam_up = right.cross(forward).normalized();
+        let view = Mat4::look_at(eye, target, up_ref);
+        let proj = Mat4::orthographic(half_w, half_h, near, far);
+        Self {
+            eye,
+            right,
+            up: cam_up,
+            forward,
+            view_proj: proj.mul(&view),
+            is_ortho: true,
+            half_w,
+            half_h,
+        }
+    }
+
+    fn build_persp(eye: Vec3, target: Vec3, up: Vec3, fov_y_rad: f64, aspect: f64, near: f64, far: f64) -> Self {
+        let forward = (target - eye).normalized();
+        let up_ref = if forward.dot(up.normalized()).abs() > 0.999 {
+            Vec3::Y
+        } else {
+            up.normalized()
+        };
+        let right = forward.cross(up_ref).normalized();
+        let cam_up = right.cross(forward).normalized();
+        let view = Mat4::look_at(eye, target, up_ref);
+        let proj = Mat4::perspective(fov_y_rad, aspect, near, far);
+        let half_h = (fov_y_rad * 0.5).tan();
+        let half_w = half_h * aspect;
+        Self {
+            eye,
+            right,
+            up: cam_up,
+            forward,
+            view_proj: proj.mul(&view),
+            is_ortho: false,
+            half_w,
+            half_h,
+        }
+    }
+
+    /// World-space ray origin & unit direction for pixel `(px + 0.5, py + 0.5)`.
+    #[inline]
+    fn pixel_ray(&self, ndc_x: f64, ndc_y: f64) -> (Vec3, Vec3) {
+        if self.is_ortho {
+            let ro = self.eye + self.right * (ndc_x * self.half_w) + self.up * (ndc_y * self.half_h);
+            (ro, self.forward)
+        } else {
+            let dir =
+                (self.forward + self.right * (ndc_x * self.half_w) + self.up * (ndc_y * self.half_h)).normalized();
+            (self.eye, dir)
+        }
+    }
+
+    /// Project world-space point into screen coordinates `(sx, sy)` if in front of camera.
+    fn project_screen(&self, p: Vec3, width: u32, height: u32) -> Option<(f32, f32)> {
+        let (ndc, w) = self.view_proj.project_point(p)?;
+        if !self.is_ortho && w <= 0.0 {
+            return None;
+        }
+        let sx = ((ndc.x * 0.5 + 0.5) * width as f64) as f32;
+        let sy = ((0.5 - ndc.y * 0.5) * height as f64) as f32;
+        Some((sx, sy))
+    }
+}
+
+fn build_ortho_fit(aabb: &Aabb, view_dir: Vec3, up: Vec3, aspect: f64) -> ViewCamera {
+    let center = aabb.center();
+    let diag = aabb.diagonal().max(0.5);
+    let fwd = view_dir.normalized();
+    let up_ref = if fwd.dot(up.normalized()).abs() > 0.999 {
+        Vec3::Y
+    } else {
+        up.normalized()
+    };
+    let right = fwd.cross(up_ref).normalized();
+    let cam_up = right.cross(fwd).normalized();
+
+    let mut max_r = 0.25f64;
+    let mut max_u = 0.25f64;
+    for ix in 0..2 {
+        for iy in 0..2 {
+            for iz in 0..2 {
+                let corner = Vec3::new(
+                    if ix == 0 { aabb.min.x } else { aabb.max.x },
+                    if iy == 0 { aabb.min.y } else { aabb.max.y },
+                    if iz == 0 { aabb.min.z } else { aabb.max.z },
+                );
+                let rel = corner - center;
+                max_r = max_r.max(rel.dot(right).abs());
+                max_u = max_u.max(rel.dot(cam_up).abs());
+            }
+        }
+    }
+
+    // 18% comfortable margin around silhouette
+    let mut half_w = max_r * 1.18;
+    let mut half_h = max_u * 1.18;
+    if half_w / half_h < aspect {
+        half_w = half_h * aspect;
+    } else {
+        half_h = half_w / aspect;
+    }
+
+    let dist = diag * 2.5 + 1.0;
+    let eye = center - fwd * dist;
+    ViewCamera::build_ortho(eye, center, cam_up, half_w, half_h, 0.01, dist * 3.5)
+}
+
+fn build_iso_fit(aabb: &Aabb, aspect: f64) -> ViewCamera {
+    let center = aabb.center();
+    let diag = aabb.diagonal().max(0.5);
+    let radius = diag * 0.5;
+    let fov_y = 36.0f64.to_radians();
+    let fov_x = 2.0 * ((fov_y * 0.5).tan() * aspect).atan();
+    let min_half = (fov_y.min(fov_x) * 0.5).max(0.1);
+    let dist = radius / (min_half.sin() * 0.76);
+    let dir = Vec3::new(1.0, -1.15, 0.72).normalized();
+    let eye = center + dir * dist;
+    let near = (dist - diag * 1.6).max(0.02);
+    let far = dist + diag * 6.0 + 20.0;
+    ViewCamera::build_persp(eye, center, Vec3::Z, fov_y, aspect, near, far)
+}
+
+fn build_view_camera(
+    scene: &Scene,
+    frame: &EvaluatedFrame,
+    view: StudioView,
+    aabb: &Aabb,
+    aspect: f64,
+    override_aabb: Option<Aabb>,
+) -> (ViewCamera, &'static str) {
+    match view {
+        StudioView::Front => (build_ortho_fit(aabb, Vec3::Y, Vec3::Z, aspect), "FRONT"),
+        StudioView::Back => (build_ortho_fit(aabb, -Vec3::Y, Vec3::Z, aspect), "BACK"),
+        StudioView::Right => (build_ortho_fit(aabb, -Vec3::X, Vec3::Z, aspect), "RIGHT"),
+        StudioView::Left => (build_ortho_fit(aabb, Vec3::X, Vec3::Z, aspect), "LEFT"),
+        StudioView::Top => (build_ortho_fit(aabb, -Vec3::Z, Vec3::Y, aspect), "TOP"),
+        StudioView::Iso | StudioView::Quad => (build_iso_fit(aabb, aspect), "ISO"),
+        StudioView::Camera => {
+            let (eye, target, up, cam) = resolve_camera(scene, frame, aspect, override_aabb);
+            let dist = (target - eye).length().max(0.1);
+            let diag = aabb.diagonal().max(1.0);
+            let near = (dist * 0.01).clamp(0.01, 0.25);
+            let far = (dist + diag * 4.0).max(100.0);
+            let fov_y = cam.fov_y_rad(aspect).clamp(0.15, 2.5);
+            (
+                ViewCamera::build_persp(eye, target, up, fov_y, aspect, near, far),
+                "CAM",
+            )
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+struct ClipVert {
+    clip: [f32; 4],
+    pos: [f32; 3],
+    nrm: [f32; 3],
+    uv: [f32; 2],
+    orig_bary: [f32; 3],
+    lin_z: f32,
+}
+
+#[inline]
+fn lerp_clip_vert(a: &ClipVert, b: &ClipVert, t: f32) -> ClipVert {
+    ClipVert {
+        clip: [
+            a.clip[0] + (b.clip[0] - a.clip[0]) * t,
+            a.clip[1] + (b.clip[1] - a.clip[1]) * t,
+            a.clip[2] + (b.clip[2] - a.clip[2]) * t,
+            a.clip[3] + (b.clip[3] - a.clip[3]) * t,
+        ],
+        pos: [
+            a.pos[0] + (b.pos[0] - a.pos[0]) * t,
+            a.pos[1] + (b.pos[1] - a.pos[1]) * t,
+            a.pos[2] + (b.pos[2] - a.pos[2]) * t,
+        ],
+        nrm: [
+            a.nrm[0] + (b.nrm[0] - a.nrm[0]) * t,
+            a.nrm[1] + (b.nrm[1] - a.nrm[1]) * t,
+            a.nrm[2] + (b.nrm[2] - a.nrm[2]) * t,
+        ],
+        uv: [a.uv[0] + (b.uv[0] - a.uv[0]) * t, a.uv[1] + (b.uv[1] - a.uv[1]) * t],
+        orig_bary: [
+            a.orig_bary[0] + (b.orig_bary[0] - a.orig_bary[0]) * t,
+            a.orig_bary[1] + (b.orig_bary[1] - a.orig_bary[1]) * t,
+            a.orig_bary[2] + (b.orig_bary[2] - a.orig_bary[2]) * t,
+        ],
+        lin_z: a.lin_z + (b.lin_z - a.lin_z) * t,
+    }
+}
+
+/// Screen-space triangle ready for tile binning and deferred shading.
+#[derive(Clone, Copy)]
+struct ScreenTri {
+    sx: [f32; 3],
+    sy: [f32; 3],
+    sz: [f32; 3],
+    inv_w: [f32; 3],
+    lin_z: [f32; 3],
+    pos: [[f32; 3]; 3],
+    nrm: [[f32; 3]; 3],
+    uv: [[f32; 2]; 3],
+    orig_bary: [[f32; 3]; 3],
+    mat_idx: u32,
+    obj_idx: u32,
+    inv_area: f32,
+    min_x: i32,
+    max_x: i32,
+    min_y: i32,
+    max_y: i32,
+}
+
+#[inline]
+fn clip_project_tri(tri: &PackedTri, cam: &ViewCamera, w: f32, h: f32, out: &mut Vec<ScreenTri>) {
+    let p0 = tri.v0;
+    let p1 = [p0[0] + tri.e1[0], p0[1] + tri.e1[1], p0[2] + tri.e1[2]];
+    let p2 = [p0[0] + tri.e2[0], p0[1] + tri.e2[1], p0[2] + tri.e2[2]];
+
+    let make_cv = |p: [f32; 3], n: [f32; 3], uv: [f32; 2], ob: [f32; 3]| -> ClipVert {
+        let px = p[0] as f64;
+        let py = p[1] as f64;
+        let pz = p[2] as f64;
+        let m = &cam.view_proj.cols;
+        let cx = (m[0][0] * px + m[1][0] * py + m[2][0] * pz + m[3][0]) as f32;
+        let cy = (m[0][1] * px + m[1][1] * py + m[2][1] * pz + m[3][1]) as f32;
+        let cz = (m[0][2] * px + m[1][2] * py + m[2][2] * pz + m[3][2]) as f32;
+        let cw = (m[0][3] * px + m[1][3] * py + m[2][3] * pz + m[3][3]) as f32;
+        let rel = Vec3::new(px - cam.eye.x, py - cam.eye.y, pz - cam.eye.z);
+        let lin_z = rel.dot(cam.forward) as f32;
+        ClipVert {
+            clip: [cx, cy, cz, cw],
+            pos: p,
+            nrm: n,
+            uv,
+            orig_bary: ob,
+            lin_z,
+        }
+    };
+
+    let v0 = make_cv(p0, tri.n0, tri.uv0, [1.0, 0.0, 0.0]);
+    let v1 = make_cv(p1, tri.n1, tri.uv1, [0.0, 1.0, 0.0]);
+    let v2 = make_cv(p2, tri.n2, tri.uv2, [0.0, 0.0, 1.0]);
+
+    // Near-plane clipping: clip_z + clip_w >= 0 and clip_w >= 1e-4
+    let dist = |v: &ClipVert| -> f32 { v.clip[2] + v.clip[3] };
+    let d0 = dist(&v0);
+    let d1 = dist(&v1);
+    let d2 = dist(&v2);
+
+    let in0 = d0 >= 0.0 && v0.clip[3] > 1e-4;
+    let in1 = d1 >= 0.0 && v1.clip[3] > 1e-4;
+    let in2 = d2 >= 0.0 && v2.clip[3] > 1e-4;
+
+    if !in0 && !in1 && !in2 {
+        return;
+    }
+
+    let push_tri = |a: ClipVert, b: ClipVert, c: ClipVert, dst: &mut Vec<ScreenTri>| {
+        let mut verts = [a, b, c];
+        let mut sx = [0.0f32; 3];
+        let mut sy = [0.0f32; 3];
+        let mut sz = [0.0f32; 3];
+        let mut inv_w = [0.0f32; 3];
+
+        for i in 0..3 {
+            let iw = 1.0 / verts[i].clip[3].max(1e-5);
+            inv_w[i] = iw;
+            let nx = verts[i].clip[0] * iw;
+            let ny = verts[i].clip[1] * iw;
+            let nz = verts[i].clip[2] * iw;
+            sx[i] = (nx * 0.5 + 0.5) * w;
+            sy[i] = (0.5 - ny * 0.5) * h;
+            sz[i] = nz * 0.5 + 0.5;
+        }
+
+        // Frustum reject in XY and Z
+        let min_xf = sx[0].min(sx[1]).min(sx[2]);
+        let max_xf = sx[0].max(sx[1]).max(sx[2]);
+        let min_yf = sy[0].min(sy[1]).min(sy[2]);
+        let max_yf = sy[0].max(sy[1]).max(sy[2]);
+        if max_xf < 0.0 || min_xf >= w || max_yf < 0.0 || min_yf >= h {
+            return;
+        }
+        if sz[0] > 1.0 && sz[1] > 1.0 && sz[2] > 1.0 {
+            return;
+        }
+
+        let mut area = (sx[1] - sx[0]) * (sy[2] - sy[0]) - (sy[1] - sy[0]) * (sx[2] - sx[0]);
+        if area.abs() < 1e-4 {
+            return;
+        }
+        // Normalize winding to positive screen-space area (double-sided rendering)
+        if area < 0.0 {
+            area = -area;
+            verts.swap(1, 2);
+            sx.swap(1, 2);
+            sy.swap(1, 2);
+            sz.swap(1, 2);
+            inv_w.swap(1, 2);
+        }
+
+        let min_x = (min_xf.floor() as i32).max(0);
+        let max_x = (max_xf.ceil() as i32).min(w as i32 - 1);
+        let min_y = (min_yf.floor() as i32).max(0);
+        let max_y = (max_yf.ceil() as i32).min(h as i32 - 1);
+        if min_x > max_x || min_y > max_y {
+            return;
+        }
+
+        dst.push(ScreenTri {
+            sx,
+            sy,
+            sz,
+            inv_w,
+            lin_z: [verts[0].lin_z, verts[1].lin_z, verts[2].lin_z],
+            pos: [verts[0].pos, verts[1].pos, verts[2].pos],
+            nrm: [verts[0].nrm, verts[1].nrm, verts[2].nrm],
+            uv: [verts[0].uv, verts[1].uv, verts[2].uv],
+            orig_bary: [verts[0].orig_bary, verts[1].orig_bary, verts[2].orig_bary],
+            mat_idx: tri.mat_idx,
+            obj_idx: tri.obj_idx,
+            inv_area: 1.0 / area,
+            min_x,
+            max_x,
+            min_y,
+            max_y,
+        });
+    };
+
+    if in0 && in1 && in2 {
+        push_tri(v0, v1, v2, out);
+        return;
+    }
+
+    // Sutherland-Hodgman clip against near plane
+    let input = [v0, v1, v2];
+    let dists = [d0, d1, d2];
+    let ins = [in0, in1, in2];
+    let mut poly = [v0; 4];
+    let mut n_poly = 0usize;
+
+    for i in 0..3 {
+        let j = (i + 1) % 3;
+        if ins[i] {
+            poly[n_poly] = input[i];
+            n_poly += 1;
+        }
+        if ins[i] != ins[j] {
+            let denom = dists[i] - dists[j];
+            let t = if denom.abs() > 1e-8 {
+                (dists[i] / denom).clamp(0.0, 1.0)
+            } else {
+                0.5
+            };
+            poly[n_poly] = lerp_clip_vert(&input[i], &input[j], t);
+            n_poly += 1;
+        }
+    }
+
+    if n_poly >= 3 {
+        push_tri(poly[0], poly[1], poly[2], out);
+    }
+    if n_poly == 4 {
+        push_tri(poly[0], poly[2], poly[3], out);
+    }
+}
+
+#[derive(Clone, Copy)]
+struct GPixel {
+    z_ndc: f32,
+    tri_idx: u32,
+    b0: f32,
+    b1: f32,
+}
+
+impl Default for GPixel {
+    fn default() -> Self {
+        Self {
+            z_ndc: 2.0,
+            tri_idx: u32::MAX,
+            b0: 0.0,
+            b1: 0.0,
+        }
+    }
+}
+
+struct StudioLight {
+    dir: [f32; 3],
+    color: [f32; 3],
+}
+
+fn build_studio_lights(scene: &Scene, cam: &ViewCamera) -> Vec<StudioLight> {
+    let mut out = Vec::with_capacity(4);
+    let scene_center = [0.0f32, 0.0, 0.5];
+
+    for l in &scene.lights {
+        if l.energy <= 0.0 {
+            continue;
+        }
+        let (dir, scale) = match l.kind {
+            LightKind::Sun { direction, .. } => {
+                let d = Vec3::from_array(direction).normalized();
+                ([-d.x as f32, -d.y as f32, -d.z as f32], (l.energy * 0.45).min(2.8))
+            }
+            LightKind::Area { position, target, .. } | LightKind::Spot { position, target, .. } => {
+                let p = Vec3::from_array(position);
+                let t = Vec3::from_array(target);
+                let v = p - t;
+                let dist2 = v.length_sq().max(1.0) as f32;
+                let d = v.normalized();
+                (
+                    [d.x as f32, d.y as f32, d.z as f32],
+                    (l.energy / (PI * dist2) * 1.45).clamp(0.15, 2.6),
+                )
+            }
+            LightKind::Point { position, .. } => {
+                let p = Vec3::from_array(position);
+                let v = p - Vec3::new(scene_center[0] as f64, scene_center[1] as f64, scene_center[2] as f64);
+                let dist2 = v.length_sq().max(1.0) as f32;
+                let d = v.normalized();
+                (
+                    [d.x as f32, d.y as f32, d.z as f32],
+                    (l.energy / (4.0 * PI * dist2) * 2.0).clamp(0.15, 2.6),
+                )
+            }
+        };
+        out.push(StudioLight {
+            dir: norm3(dir),
+            color: [l.color[0] * scale, l.color[1] * scale, l.color[2] * scale],
+        });
+        if out.len() >= 4 {
+            break;
+        }
+    }
+
+    if out.is_empty() {
+        // Camera-anchored 3-point key/fill/rim studio rig for crisp form readability from every angle
+        let key = (cam.right * 0.65 + cam.up * 0.72 - cam.forward * 0.58).normalized();
+        let fill = (-cam.right * 0.78 + cam.up * 0.28 - cam.forward * 0.45).normalized();
+        let rim = (-cam.right * 0.25 + cam.up * 0.75 + cam.forward * 0.62).normalized();
+        out.push(StudioLight {
+            dir: [key.x as f32, key.y as f32, key.z as f32],
+            color: [1.45, 1.40, 1.32],
+        });
+        out.push(StudioLight {
+            dir: [fill.x as f32, fill.y as f32, fill.z as f32],
+            color: [0.46, 0.54, 0.68],
+        });
+        out.push(StudioLight {
+            dir: [rim.x as f32, rim.y as f32, rim.z as f32],
+            color: [0.68, 0.74, 0.85],
+        });
+    } else {
+        // Subtle camera headlight fill so ortho/back views remain readable in studio mode
+        let head = (-cam.forward * 0.85 + cam.up * 0.40 + cam.right * 0.25).normalized();
+        out.push(StudioLight {
+            dir: [head.x as f32, head.y as f32, head.z as f32],
+            color: [0.24, 0.26, 0.30],
+        });
+    }
+    out
+}
+
+#[inline]
+fn dot3(a: [f32; 3], b: [f32; 3]) -> f32 {
+    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+}
+
+#[inline]
+fn norm3(a: [f32; 3]) -> [f32; 3] {
+    let l = dot3(a, a).sqrt();
+    if l > 1e-7 {
+        [a[0] / l, a[1] / l, a[2] / l]
+    } else {
+        [0.0, 0.0, 1.0]
+    }
+}
+
+#[inline]
+fn ggx_spec(ndoth: f32, ndotv: f32, ndotl: f32, rough: f32) -> f32 {
+    let a = (rough * rough).max(0.02);
+    let a2 = a * a;
+    let denom = ndoth * ndoth * (a2 - 1.0) + 1.0;
+    let d = a2 / (PI * denom * denom).max(1e-7);
+    let k = (rough + 1.0).powi(2) * 0.125;
+    let gv = ndotv / (ndotv * (1.0 - k) + k).max(1e-5);
+    let gl = ndotl / (ndotl * (1.0 - k) + k).max(1e-5);
+    (d * gv * gl) / (4.0 * ndotv * ndotl).max(1e-4)
+}
+
+struct ShadowCaster {
+    cx: f32,
+    cy: f32,
+    rx: f32,
+    ry: f32,
+    height_above: f32,
+}
+
+fn collect_shadow_casters(scene: &Scene, frame: &EvaluatedFrame, ground_z: f64) -> Vec<ShadowCaster> {
+    let mut casters = Vec::new();
+    for (id, obj) in &scene.objects {
+        if !obj.visible {
+            continue;
+        }
+        let ab = frame.object_aabb.get(id).copied().or_else(|| {
+            scene.meshes.get(&obj.mesh_id).map(|m| {
+                let w = frame
+                    .object_world
+                    .get(id)
+                    .copied()
+                    .unwrap_or_else(|| obj.transform.to_mat4());
+                m.aabb().transform(&w)
+            })
+        });
+        if let Some(aabb) = ab {
+            if !aabb.is_valid() {
+                continue;
+            }
+            let sz = aabb.size();
+            // Skip huge thin floors themselves so they don't cast a giant dark shadow over the grid
+            if sz.z < 0.06 && sz.x.max(sz.y) > 4.0 {
+                continue;
+            }
+            let c = aabb.center();
+            casters.push(ShadowCaster {
+                cx: c.x as f32,
+                cy: c.y as f32,
+                rx: (sz.x as f32 * 0.55).max(0.08),
+                ry: (sz.y as f32 * 0.55).max(0.08),
+                height_above: (aabb.min.z - ground_z).max(0.0) as f32,
+            });
+        }
+    }
+    casters
+}
+
+fn render_single_view(
+    scene: &Scene,
+    frame: &EvaluatedFrame,
+    tris: &[PackedTri],
+    materials: &[Material],
+    scene_aabb: &Aabb,
+    cam: &ViewCamera,
+    label: &str,
+    opts: &StudioOptions,
+) -> ImageBuffer {
+    let w = opts.width.max(1);
+    let h = opts.height.max(1);
+    let wu = w as usize;
+    let hu = h as usize;
+    let total = wu * hu;
+
+    // 1. Project & near-clip triangles
+    let mut screen_tris = Vec::with_capacity(tris.len());
+    for tri in tris {
+        clip_project_tri(tri, cam, w as f32, h as f32, &mut screen_tris);
+    }
+
+    // 2. Tile binning (32x32 tiles fit snugly in L1 cache and allow lock-free parallel rasterization)
+    const TILE: usize = 32;
+    let tiles_x = (wu + TILE - 1) / TILE;
+    let tiles_y = (hu + TILE - 1) / TILE;
+    let num_tiles = tiles_x * tiles_y;
+
+    let mut tile_bins: Vec<Vec<u32>> = vec![Vec::new(); num_tiles];
+    for (ti, st) in screen_tris.iter().enumerate() {
+        let tx0 = (st.min_x as usize) / TILE;
+        let tx1 = (st.max_x as usize) / TILE;
+        let ty0 = (st.min_y as usize) / TILE;
+        let ty1 = (st.max_y as usize) / TILE;
+        for ty in ty0..=ty1 {
+            let row_off = ty * tiles_x;
+            for tx in tx0..=tx1 {
+                tile_bins[row_off + tx].push(ti as u32);
+            }
+        }
+    }
+
+    // 3. Parallel tile rasterization -> G-buffer (only winning visible pixel per coordinate!)
+    let tile_results: Vec<(usize, usize, usize, usize, Vec<GPixel>)> = tile_bins
+        .par_iter()
+        .enumerate()
+        .map(|(tile_id, bin)| {
+            let tx = tile_id % tiles_x;
+            let ty = tile_id / tiles_x;
+            let x0 = tx * TILE;
+            let y0 = ty * TILE;
+            let tw = TILE.min(wu - x0);
+            let th = TILE.min(hu - y0);
+            let mut local = vec![GPixel::default(); tw * th];
+
+            for &tri_u32 in bin {
+                let st = &screen_tris[tri_u32 as usize];
+                let bx0 = (st.min_x as usize).max(x0);
+                let bx1 = (st.max_x as usize).min(x0 + tw - 1);
+                let by0 = (st.min_y as usize).max(y0);
+                let by1 = (st.max_y as usize).min(y0 + th - 1);
+
+                // Edge functions: e_i(p) = (p - v_j) x (v_k - v_j)
+                let (vx0, vy0) = (st.sx[0], st.sy[0]);
+                let (vx1, vy1) = (st.sx[1], st.sy[1]);
+                let (vx2, vy2) = (st.sx[2], st.sy[2]);
+
+                let a0 = vy1 - vy2;
+                let b0 = vx2 - vx1;
+                let a1 = vy2 - vy0;
+                let b1 = vx0 - vx2;
+                let a2 = vy0 - vy1;
+                let b2 = vx1 - vx0;
+
+                let start_x = bx0 as f32 + 0.5;
+                let start_y = by0 as f32 + 0.5;
+
+                // Positive inside for positive-area triangle: (vx1-vx0)*(vy2-vy0) - (vy1-vy0)*(vx2-vx0) > 0
+                // e_i(p) = (v_k - v_j) x (p - v_j) = (vx_k - vx_j)*(py - vy_j) - (vy_k - vy_j)*(px - vx_j)
+                let mut row_e0 = (vx2 - vx1) * (start_y - vy1) - (vy2 - vy1) * (start_x - vx1);
+                let mut row_e1 = (vx0 - vx2) * (start_y - vy2) - (vy0 - vy2) * (start_x - vx2);
+                let mut row_e2 = (vx1 - vx0) * (start_y - vy0) - (vy1 - vy0) * (start_x - vx0);
+
+                // d/dx = -(vy_k - vy_j) = vy_j - vy_k = a_i; d/dy = vx_k - vx_j = b_i
+                let dx0 = a0;
+                let dy0 = b0;
+                let dx1 = a1;
+                let dy1 = b1;
+                let dx2 = a2;
+                let dy2 = b2;
+
+                // Tiny negative tolerance bridges FP accumulation drift along shared triangle diagonals
+                const EDGE_EPS: f32 = -1e-2;
+                for py in by0..=by1 {
+                    let mut e0 = row_e0;
+                    let mut e1 = row_e1;
+                    let mut e2 = row_e2;
+                    let ly = (py - y0) * tw;
+                    for px in bx0..=bx1 {
+                        if e0 >= EDGE_EPS && e1 >= EDGE_EPS && e2 >= EDGE_EPS {
+                            let l0 = (e0 * st.inv_area).max(0.0);
+                            let l1 = (e1 * st.inv_area).max(0.0);
+                            let l2 = (1.0 - l0 - l1).max(0.0);
+                            let z = l0 * st.sz[0] + l1 * st.sz[1] + l2 * st.sz[2];
+                            let slot = &mut local[ly + (px - x0)];
+                            if z >= 0.0 && z <= 1.0 && z < slot.z_ndc {
+                                let iw0 = l0 * st.inv_w[0];
+                                let iw1 = l1 * st.inv_w[1];
+                                let iw2 = l2 * st.inv_w[2];
+                                let inv_s = 1.0 / (iw0 + iw1 + iw2).max(1e-12);
+                                slot.z_ndc = z;
+                                slot.tri_idx = tri_u32;
+                                slot.b0 = iw0 * inv_s;
+                                slot.b1 = iw1 * inv_s;
+                            }
+                        }
+                        e0 += dx0;
+                        e1 += dx1;
+                        e2 += dx2;
+                    }
+                    row_e0 += dy0;
+                    row_e1 += dy1;
+                    row_e2 += dy2;
+                }
+            }
+            (x0, y0, tw, th, local)
+        })
+        .collect();
+
+    // Scatter tiles into full G-buffer
+    let mut gbuf = vec![GPixel::default(); total];
+    for (x0, y0, tw, th, local) in tile_results {
+        for ly in 0..th {
+            let dst_off = (y0 + ly) * wu + x0;
+            let src_off = ly * tw;
+            gbuf[dst_off..dst_off + tw].copy_from_slice(&local[src_off..src_off + tw]);
+        }
+    }
+
+    // 4. Deferred shading pass -> linear HDR color, linear depth, world normal, object ID, wireframe edge factor
+    let studio_lights = build_studio_lights(scene, cam);
+    let ground_z = if scene_aabb.min.z >= -0.05 && scene_aabb.min.z <= 0.15 {
+        0.0
+    } else {
+        scene_aabb.min.z
+    };
+    let shadow_casters = collect_shadow_casters(scene, frame, ground_z);
+    let diag = scene_aabb.diagonal().max(0.5);
+    let scene_center = scene_aabb.center();
+
+    // Choose clean adaptive metric grid spacing (powers of 10 or half-steps)
+    let raw_step = (diag * 0.22).max(0.05);
+    let mag = 10.0f64.powf(raw_step.log10().floor());
+    let grid_step = if raw_step / mag < 2.0 {
+        mag
+    } else if raw_step / mag < 5.0 {
+        mag * 2.0
+    } else {
+        mag * 5.0
+    };
+    let grid_fade_radius = (diag * 3.2).max(3.5);
+    let show_floor_plane = !cam.is_ortho || cam.forward.z.abs() > 0.25;
+
+    let mut hdr_col = vec![[0.0f32; 3]; total];
+    let mut lin_depth = vec![0.0f32; total];
+    let mut world_nrm = vec![[0.0f32; 3]; total];
+    let mut obj_id_buf = vec![u32::MAX; total];
+    let mut emissive_mask = vec![false; total];
+    let mut wire_bary = vec![[1.0f32; 3]; total];
+
+    let inv_w = 1.0 / w as f64;
+    let inv_h = 1.0 / h as f64;
+    let env = &scene.environment;
+
+    hdr_col
+        .par_chunks_mut(wu)
+        .zip(lin_depth.par_chunks_mut(wu))
+        .zip(world_nrm.par_chunks_mut(wu))
+        .zip(obj_id_buf.par_chunks_mut(wu))
+        .zip(emissive_mask.par_chunks_mut(wu))
+        .zip(wire_bary.par_chunks_mut(wu))
+        .enumerate()
+        .for_each(|(py, (((((r_col, r_dep), r_nrm), r_obj), r_emi), r_wb))| {
+            let v_frac = (py as f64 + 0.5) * inv_h;
+            let ndc_y = 1.0 - 2.0 * v_frac;
+
+            for px in 0..wu {
+                let u_frac = (px as f64 + 0.5) * inv_w;
+                let ndc_x = 2.0 * u_frac - 1.0;
+
+                // Clean studio cyclorama vignette backdrop
+                let vig_x = (u_frac - 0.5) as f32;
+                let vig_y = (v_frac - 0.48) as f32;
+                let vig = (1.0 - (vig_x * vig_x + vig_y * vig_y) * 0.72).clamp(0.45, 1.0);
+                let grad_t = (1.0 - v_frac as f32).clamp(0.0, 1.0);
+                let mut bg = [
+                    (0.052 + 0.055 * grad_t) * vig,
+                    (0.058 + 0.060 * grad_t) * vig,
+                    (0.070 + 0.072 * grad_t) * vig,
+                ];
+
+                let gp = gbuf[py * wu + px];
+
+                if gp.tri_idx != u32::MAX {
+                    let st = &screen_tris[gp.tri_idx as usize];
+                    let b0 = gp.b0;
+                    let b1 = gp.b1;
+                    let b2 = 1.0 - b0 - b1;
+
+                    let pz = b0 * st.lin_z[0] + b1 * st.lin_z[1] + b2 * st.lin_z[2];
+
+                    let wp = [
+                        b0 * st.pos[0][0] + b1 * st.pos[1][0] + b2 * st.pos[2][0],
+                        b0 * st.pos[0][1] + b1 * st.pos[1][1] + b2 * st.pos[2][1],
+                        b0 * st.pos[0][2] + b1 * st.pos[1][2] + b2 * st.pos[2][2],
+                    ];
+                    let wp_v3 = Vec3::new(wp[0] as f64, wp[1] as f64, wp[2] as f64);
+
+                    let view_dir = if cam.is_ortho {
+                        [-cam.forward.x as f32, -cam.forward.y as f32, -cam.forward.z as f32]
+                    } else {
+                        norm3([
+                            cam.eye.x as f32 - wp[0],
+                            cam.eye.y as f32 - wp[1],
+                            cam.eye.z as f32 - wp[2],
+                        ])
+                    };
+
+                    let mut n = norm3([
+                        b0 * st.nrm[0][0] + b1 * st.nrm[1][0] + b2 * st.nrm[2][0],
+                        b0 * st.nrm[0][1] + b1 * st.nrm[1][1] + b2 * st.nrm[2][1],
+                        b0 * st.nrm[0][2] + b1 * st.nrm[1][2] + b2 * st.nrm[2][2],
+                    ]);
+                    if dot3(n, view_dir) < 0.0 {
+                        n = [-n[0], -n[1], -n[2]];
+                    }
+
+                    let uv = [
+                        (b0 * st.uv[0][0] + b1 * st.uv[1][0] + b2 * st.uv[2][0]) as f64,
+                        (b0 * st.uv[0][1] + b1 * st.uv[1][1] + b2 * st.uv[2][1]) as f64,
+                    ];
+
+                    let mat = &materials[st.mat_idx as usize];
+                    let albedo = eval_material_albedo(mat, wp_v3, uv);
+                    let rough = eval_material_roughness(mat, wp_v3, uv);
+                    let metallic = mat.metallic.clamp(0.0, 1.0);
+                    let clearcoat = mat.clearcoat.clamp(0.0, 1.0);
+                    let ndotv = dot3(n, view_dir).clamp(0.02, 1.0);
+
+                    let f0_d = ((mat.ior.clamp(1.01, 2.5) - 1.0) / (mat.ior.clamp(1.01, 2.5) + 1.0)).powi(2);
+                    let f0 = [
+                        f0_d + (albedo[0] - f0_d) * metallic,
+                        f0_d + (albedo[1] - f0_d) * metallic,
+                        f0_d + (albedo[2] - f0_d) * metallic,
+                    ];
+
+                    // Direct studio key / fill / rim lighting
+                    let mut col = [0.0f32; 3];
+                    for l in &studio_lights {
+                        let ndotl = dot3(n, l.dir).max(0.0);
+                        // Gentle wrap diffuse for smooth clay legibility on grazing turns
+                        let wrap_diff = ((dot3(n, l.dir) + 0.12) / 1.12).max(0.0);
+                        let h_vec = norm3([view_dir[0] + l.dir[0], view_dir[1] + l.dir[1], view_dir[2] + l.dir[2]]);
+                        let ndoth = dot3(n, h_vec).max(0.0);
+                        let vdoth = dot3(view_dir, h_vec).max(0.0);
+                        let fres_t = (1.0 - vdoth).powi(5);
+                        let f = [
+                            f0[0] + (1.0 - f0[0]) * fres_t,
+                            f0[1] + (1.0 - f0[1]) * fres_t,
+                            f0[2] + (1.0 - f0[2]) * fres_t,
+                        ];
+
+                        let spec_s = if ndotl > 0.0 {
+                            ggx_spec(ndoth, ndotv, ndotl, rough) * ndotl
+                        } else {
+                            0.0
+                        };
+                        let diff_k = (1.0 - metallic) * (1.0 / PI) * wrap_diff;
+                        col[0] += l.color[0] * (albedo[0] * diff_k * (1.0 - f[0]) + f[0] * spec_s);
+                        col[1] += l.color[1] * (albedo[1] * diff_k * (1.0 - f[1]) + f[1] * spec_s);
+                        col[2] += l.color[2] * (albedo[2] * diff_k * (1.0 - f[2]) + f[2] * spec_s);
+
+                        if clearcoat > 0.01 && ndotl > 0.0 {
+                            let cc_s = ggx_spec(ndoth, ndotv, ndotl, mat.clearcoat_roughness.clamp(0.03, 0.8))
+                                * ndotl
+                                * 0.25
+                                * clearcoat
+                                * (0.04 + 0.96 * fres_t);
+                            col[0] += l.color[0] * cc_s;
+                            col[1] += l.color[1] * cc_s;
+                            col[2] += l.color[2] * cc_s;
+                        }
+                    }
+
+                    // Analytical IBL studio reflection + hemisphere ambient
+                    let refl = norm3([
+                        2.0 * ndotv * n[0] - view_dir[0],
+                        2.0 * ndotv * n[1] - view_dir[1],
+                        2.0 * ndotv * n[2] - view_dir[2],
+                    ]);
+                    let env_refl = eval_environment(env, Vec3::new(refl[0] as f64, refl[1] as f64, refl[2] as f64));
+                    let hemi = 0.5 + 0.5 * n[2];
+                    let amb_sky = [0.16 + 0.22 * hemi, 0.17 + 0.24 * hemi, 0.20 + 0.28 * hemi];
+                    let fres_v = (1.0 - ndotv).powi(5);
+                    let fv = [
+                        f0[0] + (1.0 - f0[0]) * fres_v,
+                        f0[1] + (1.0 - f0[1]) * fres_v,
+                        f0[2] + (1.0 - f0[2]) * fres_v,
+                    ];
+                    let env_weight = (1.0 - rough * 0.72).clamp(0.12, 0.95);
+                    let ibl_spec = [
+                        (env_refl[0] * env_weight + amb_sky[0] * (1.0 - env_weight)) * 0.45,
+                        (env_refl[1] * env_weight + amb_sky[1] * (1.0 - env_weight)) * 0.45,
+                        (env_refl[2] * env_weight + amb_sky[2] * (1.0 - env_weight)) * 0.45,
+                    ];
+
+                    col[0] += (1.0 - metallic) * albedo[0] * amb_sky[0] * 0.55 + fv[0] * ibl_spec[0];
+                    col[1] += (1.0 - metallic) * albedo[1] * amb_sky[1] * 0.55 + fv[1] * ibl_spec[1];
+                    col[2] += (1.0 - metallic) * albedo[2] * amb_sky[2] * 0.55 + fv[2] * ibl_spec[2];
+
+                    if clearcoat > 0.01 {
+                        let cc_f = (0.04 + 0.96 * fres_v) * clearcoat * 0.35;
+                        col[0] += env_refl[0] * cc_f;
+                        col[1] += env_refl[1] * cc_f;
+                        col[2] += env_refl[2] * cc_f;
+                    }
+
+                    // Glass / transmissive preview polish so crystal/glass stands out in Studio mode
+                    if mat.transmission > 0.1 {
+                        let t_amt = mat.transmission.clamp(0.0, 1.0);
+                        let glass_f = (0.06 + 0.94 * (1.0 - ndotv).powi(4)).clamp(0.06, 0.98);
+                        let refr_tint = [
+                            (bg[0] * 0.85 + 0.08) * albedo[0],
+                            (bg[1] * 0.85 + 0.10) * albedo[1],
+                            (bg[2] * 0.85 + 0.13) * albedo[2],
+                        ];
+                        let glass_col = [
+                            refr_tint[0] * (1.0 - glass_f) + env_refl[0] * glass_f * 0.72 + col[0] * 0.28,
+                            refr_tint[1] * (1.0 - glass_f) + env_refl[1] * glass_f * 0.72 + col[1] * 0.28,
+                            refr_tint[2] * (1.0 - glass_f) + env_refl[2] * glass_f * 0.72 + col[2] * 0.28,
+                        ];
+                        col[0] = col[0] * (1.0 - t_amt) + glass_col[0] * t_amt;
+                        col[1] = col[1] * (1.0 - t_amt) + glass_col[1] * t_amt;
+                        col[2] = col[2] * (1.0 - t_amt) + glass_col[2] * t_amt;
+                    }
+
+                    // Emissive contribution
+                    if mat.emission_strength > 0.01 {
+                        col[0] += mat.emission[0] * mat.emission_strength;
+                        col[1] += mat.emission[1] * mat.emission_strength;
+                        col[2] += mat.emission[2] * mat.emission_strength;
+                        r_emi[px] = true;
+                    }
+
+                    r_col[px] = col;
+                    r_dep[px] = pz;
+                    r_nrm[px] = n;
+                    r_obj[px] = st.obj_idx;
+
+                    if opts.wireframe {
+                        r_wb[px] = [
+                            b0 * st.orig_bary[0][0] + b1 * st.orig_bary[1][0] + b2 * st.orig_bary[2][0],
+                            b0 * st.orig_bary[0][1] + b1 * st.orig_bary[1][1] + b2 * st.orig_bary[2][1],
+                            b0 * st.orig_bary[0][2] + b1 * st.orig_bary[1][2] + b2 * st.orig_bary[2][2],
+                        ];
+                    }
+                } else {
+                    // Ground grid + soft contact shadow plane on background pixels
+                    let (ro, rd) = cam.pixel_ray(ndc_x, ndc_y);
+                    if show_floor_plane && rd.z.abs() > 1e-3 {
+                        let t = (ground_z - ro.z) / rd.z;
+                        if t > 0.0 {
+                            let gx = ro.x + rd.x * t;
+                            let gy = ro.y + rd.y * t;
+                            let dx = gx - scene_center.x;
+                            let dy = gy - scene_center.y;
+                            let radial = (dx * dx + dy * dy).sqrt();
+                            if radial < grid_fade_radius {
+                                let fade = (1.0 - (radial / grid_fade_radius)).powi(2) as f32;
+                                let mut fl = [bg[0] + 0.022 * fade, bg[1] + 0.024 * fade, bg[2] + 0.028 * fade];
+
+                                // Soft ambient contact shadow beneath objects
+                                let mut shadow = 1.0f32;
+                                for sc in &shadow_casters {
+                                    let expand = 1.0 + sc.height_above * 0.35;
+                                    let ux = (gx as f32 - sc.cx) / (sc.rx * expand);
+                                    let uy = (gy as f32 - sc.cy) / (sc.ry * expand);
+                                    let r2 = ux * ux + uy * uy;
+                                    if r2 < 2.5 {
+                                        let h_atten = 1.0 / (1.0 + sc.height_above * 1.4);
+                                        let s = (-r2 * 1.45).exp() * 0.52 * h_atten;
+                                        shadow *= 1.0 - s;
+                                    }
+                                }
+                                fl[0] *= shadow;
+                                fl[1] *= shadow;
+                                fl[2] *= shadow;
+
+                                // Anti-aliased metric grid + subtle RGB origin axes
+                                let line_w = (t * 0.0022).clamp(grid_step * 0.012, grid_step * 0.09);
+                                let gx_mod = (gx / grid_step).fract().abs();
+                                let gy_mod = (gy / grid_step).fract().abs();
+                                let dx_line = gx_mod.min(1.0 - gx_mod) * grid_step;
+                                let dy_line = gy_mod.min(1.0 - gy_mod) * grid_step;
+                                let d_minor = dx_line.min(dy_line);
+                                let line_cov = ((line_w - d_minor) / line_w).clamp(0.0, 1.0) as f32;
+
+                                if line_cov > 0.0 {
+                                    let axis_w = line_w * 1.5;
+                                    if gy.abs() < axis_w {
+                                        let a = line_cov * fade * 0.72;
+                                        fl[0] = fl[0] * (1.0 - a) + 0.55 * a;
+                                        fl[1] = fl[1] * (1.0 - a) + 0.16 * a;
+                                        fl[2] = fl[2] * (1.0 - a) + 0.16 * a;
+                                    } else if gx.abs() < axis_w {
+                                        let a = line_cov * fade * 0.72;
+                                        fl[0] = fl[0] * (1.0 - a) + 0.16 * a;
+                                        fl[1] = fl[1] * (1.0 - a) + 0.50 * a;
+                                        fl[2] = fl[2] * (1.0 - a) + 0.22 * a;
+                                    } else {
+                                        let a = line_cov * fade * 0.34;
+                                        fl[0] = fl[0] * (1.0 - a) + 0.24 * a;
+                                        fl[1] = fl[1] * (1.0 - a) + 0.27 * a;
+                                        fl[2] = fl[2] * (1.0 - a) + 0.32 * a;
+                                    }
+                                }
+                                bg = fl;
+                            }
+                        }
+                    } else if cam.is_ortho && cam.forward.z.abs() < 0.05 {
+                        let world_z = ro.z;
+                        let px_world_h = (2.0 * cam.half_h) / h as f64;
+                        if (world_z - ground_z).abs() < px_world_h * 0.75 {
+                            bg[0] = bg[0] * 0.6 + 0.18 * 0.4;
+                            bg[1] = bg[1] * 0.6 + 0.21 * 0.4;
+                            bg[2] = bg[2] * 0.6 + 0.25 * 0.4;
+                        }
+                    }
+
+                    r_col[px] = bg;
+                }
+            }
+        });
+
+    // 5. Post-process: SSAO-lite + Depth/Normal Silhouette Edge Darkening + Optional Wireframe + ACES Tonemap
+    const SSAO_OFFSETS: [(f32, f32); 8] = [
+        (1.0, 0.0),
+        (-1.0, 0.0),
+        (0.0, 1.0),
+        (0.0, -1.0),
+        (0.707, 0.707),
+        (-0.707, 0.707),
+        (0.707, -0.707),
+        (-0.707, -0.707),
+    ];
+    let ssao_radius = (w.min(h) as f32 * 0.024).clamp(3.0, 14.0);
+    let ssao_range = (diag as f32 * 0.14).max(0.05);
+    let ssao_bias = (diag as f32 * 0.004).max(0.002);
+    let edge_depth_thresh = (diag as f32 * 0.045).max(0.02);
+
+    let mut img = ImageBuffer::new(w, h, [0, 0, 0, 255]);
+    img.rgba.par_chunks_mut(wu * 4).enumerate().for_each(|(y, out_row)| {
+        let yi = y as i32;
+        let row_off = y * wu;
+        for x in 0..wu {
+            let idx = row_off + x;
+            let mut col = hdr_col[idx];
+            let obj = obj_id_buf[idx];
+
+            if obj != u32::MAX {
+                let z0 = lin_depth[idx];
+                let n0 = world_nrm[idx];
+
+                // SSAO-lite from depth buffer
+                if opts.ssao && !emissive_mask[idx] {
+                    let xi = x as i32;
+                    // Interleaved gradient noise rotation angle per pixel
+                    let ign = ((52.982918 * ((0.06711056 * x as f32 + 0.00583715 * y as f32).fract())).fract())
+                        * std::f32::consts::TAU;
+                    let (sin_a, cos_a) = ign.sin_cos();
+
+                    let mut occ = 0.0f32;
+                    for (k, &(ox, oy)) in SSAO_OFFSETS.iter().enumerate() {
+                        let rad = ssao_radius * if k < 4 { 0.55 } else { 1.0 };
+                        let rx = (ox * cos_a - oy * sin_a) * rad;
+                        let ry = (ox * sin_a + oy * cos_a) * rad;
+                        let sx = (xi + rx.round() as i32).clamp(0, wu as i32 - 1) as usize;
+                        let sy = (yi + ry.round() as i32).clamp(0, hu as i32 - 1) as usize;
+                        let sidx = sy * wu + sx;
+                        if obj_id_buf[sidx] != u32::MAX {
+                            let dz = z0 - lin_depth[sidx];
+                            if dz > ssao_bias && dz < ssao_range {
+                                let range_w = 1.0 - (dz / ssao_range);
+                                occ += range_w * range_w;
+                            }
+                        }
+                    }
+                    let ao = (1.0 - (occ / 8.0) * 0.72).clamp(0.42, 1.0);
+                    col[0] *= ao;
+                    col[1] *= ao;
+                    col[2] *= ao;
+                }
+
+                // Depth, normal, and object-ID discontinuity silhouette edge darkening
+                if x > 0 && y > 0 && x + 1 < wu && y + 1 < hu && !emissive_mask[idx] {
+                    let neighbors = [idx - 1, idx + 1, idx - wu, idx + wu];
+                    let mut max_edge = 0.0f32;
+                    for &nidx in &neighbors {
+                        let nobj = obj_id_buf[nidx];
+                        if nobj == u32::MAX {
+                            max_edge = max_edge.max(0.32);
+                        } else {
+                            if nobj != obj {
+                                max_edge = max_edge.max(0.24);
+                            }
+                            let dz = (z0 - lin_depth[nidx]).abs();
+                            if dz > edge_depth_thresh {
+                                max_edge = max_edge.max(0.28);
+                            }
+                            let nn = world_nrm[nidx];
+                            let ndot = dot3(n0, nn);
+                            if ndot < 0.72 {
+                                let crease = ((0.72 - ndot) * 0.55).clamp(0.0, 0.26);
+                                max_edge = max_edge.max(crease);
+                            }
+                        }
+                    }
+                    let factor = 1.0 - max_edge;
+                    col[0] *= factor;
+                    col[1] *= factor;
+                    col[2] *= factor;
+                }
+
+                // Wireframe overlay via same-triangle screen-space barycentric derivatives
+                if opts.wireframe {
+                    let wb = wire_bary[idx];
+                    let my_tri = gbuf[idx].tri_idx;
+                    let wb_x = if x + 1 < wu && gbuf[idx + 1].tri_idx == my_tri {
+                        wire_bary[idx + 1]
+                    } else if x > 0 && gbuf[idx - 1].tri_idx == my_tri {
+                        wire_bary[idx - 1]
+                    } else {
+                        wb
+                    };
+                    let wb_y = if y + 1 < hu && gbuf[idx + wu].tri_idx == my_tri {
+                        wire_bary[idx + wu]
+                    } else if y > 0 && gbuf[idx - wu].tri_idx == my_tri {
+                        wire_bary[idx - wu]
+                    } else {
+                        wb
+                    };
+                    let mut min_px = f32::INFINITY;
+                    for c in 0..3 {
+                        let fw = ((wb_x[c] - wb[c]).abs() + (wb_y[c] - wb[c]).abs()).max(1e-4);
+                        min_px = min_px.min(wb[c] / fw);
+                    }
+                    let line_cov = (1.15 - min_px).clamp(0.0, 1.0);
+                    if line_cov > 0.0 {
+                        let wire_col = [0.04f32, 0.06, 0.09];
+                        let a = line_cov * 0.78;
+                        col[0] = col[0] * (1.0 - a) + wire_col[0] * a;
+                        col[1] = col[1] * (1.0 - a) + wire_col[1] * a;
+                        col[2] = col[2] * (1.0 - a) + wire_col[2] * a;
+                    }
+                }
+            }
+
+            let px = hdr_to_rgba8(col, 1.05);
+            let out_i = x * 4;
+            out_row[out_i..out_i + 4].copy_from_slice(&px);
+        }
+    });
+
+    // 6. Subtle 3D XYZ axis triad gizmo in bottom-left corner
+    if opts.show_axes && w >= 96 && h >= 96 {
+        draw_axis_gizmo(&mut img, cam);
+    }
+
+    // 7. Crisp view label badge in top-left corner
+    if opts.show_labels && !label.is_empty() && w >= 64 && h >= 40 {
+        let scale = if w >= 720 { 2 } else { 1 };
+        img.draw_badge(
+            8,
+            8,
+            label,
+            [236, 241, 248, 255],
+            [16, 20, 28, 208],
+            [74, 86, 108, 220],
+            scale,
+        );
+    }
+
+    img
+}
+
+fn draw_axis_gizmo(img: &mut ImageBuffer, cam: &ViewCamera) {
+    let cx = 28.0f32;
+    let cy = img.height as f32 - 28.0;
+    let len = 17.0f32;
+
+    // Subtle circular backing disc
+    img.draw_circle(cx, cy, 21.0, [14, 18, 24, 145]);
+
+    let axes = [
+        (Vec3::X, [238, 86, 86, 245], "X"),
+        (Vec3::Y, [78, 214, 118, 245], "Y"),
+        (Vec3::Z, [86, 158, 248, 245], "Z"),
+    ];
+
+    // Sort back-to-front along camera forward axis
+    let mut order: Vec<_> = axes
+        .iter()
+        .map(|&(axis, color, name)| {
+            let depth = axis.dot(cam.forward);
+            let sx = axis.dot(cam.right) as f32 * len;
+            let sy = -(axis.dot(cam.up) as f32) * len;
+            (depth, sx, sy, color, name)
+        })
+        .collect();
+    order.sort_by(|a, b| b.0.total_cmp(&a.0));
+
+    for (_, sx, sy, color, name) in order {
+        let ex = cx + sx;
+        let ey = cy + sy;
+        img.draw_thick_line(cx, cy, ex, ey, 1.2, color);
+        img.draw_circle(ex, ey, 1.8, color);
+        if sx * sx + sy * sy > 16.0 {
+            let lx = (cx + sx * 1.32 - 2.0).round() as i32;
+            let ly = (cy + sy * 1.32 - 3.0).round() as i32;
+            img.draw_text_5x7(lx, ly, name, color, 1);
+        }
+    }
+    img.draw_circle(cx, cy, 2.2, [225, 232, 242, 240]);
+}
+
+/// Ultra-fast multi-threaded CPU Studio Rasterizer (supports single views & 2x2 Quad sheet).
+pub fn render_studio(scene: &Scene, frame: &EvaluatedFrame, opts: &StudioOptions) -> ImageBuffer {
+    let w = opts.width.max(2);
+    let h = opts.height.max(2);
+    let (tris, materials, _) = flatten_scene_tris(scene, frame);
+    let scene_aabb = resolve_scene_aabb(scene, frame);
+
+    if opts.view == StudioView::Quad {
+        let qw = w / 2;
+        let qh = h / 2;
+        let rw = w - qw;
+        let rh = h - qh;
+
+        let br_view = if !scene.cameras.is_empty() {
+            StudioView::Camera
+        } else {
+            StudioView::Iso
+        };
+
+        let specs = [
+            (0u32, 0u32, qw, qh, StudioView::Front),
+            (qw, 0, rw, qh, StudioView::Right),
+            (0, qh, qw, rh, StudioView::Top),
+            (qw, qh, rw, rh, br_view),
+        ];
+
+        // Render all 4 views in parallel
+        let quads: Vec<(u32, u32, ImageBuffer)> = specs
+            .into_par_iter()
+            .map(|(ox, oy, vw, vh, view)| {
+                let aspect = vw as f64 / vh.max(1) as f64;
+                let (cam, label) = build_view_camera(scene, frame, view, &scene_aabb, aspect, None);
+                let sub_opts = StudioOptions {
+                    width: vw,
+                    height: vh,
+                    view,
+                    wireframe: opts.wireframe,
+                    show_axes: opts.show_axes,
+                    show_labels: opts.show_labels,
+                    ssao: opts.ssao,
+                };
+                let buf = render_single_view(scene, frame, &tris, &materials, &scene_aabb, &cam, label, &sub_opts);
+                (ox, oy, buf)
+            })
+            .collect();
+
+        let mut out = ImageBuffer::new(w, h, [16, 19, 25, 255]);
+        for (ox, oy, buf) in quads {
+            out.blit(&buf, ox, oy);
+        }
+
+        // Crisp hairline dividers between quadrants
+        let div = [58, 68, 86, 255];
+        out.draw_rect(qw as i32 - 1, 0, 2, h, div, true);
+        out.draw_rect(0, qh as i32 - 1, w, 2, div, true);
+        out
+    } else {
+        let aspect = w as f64 / h as f64;
+        let (cam, label) = build_view_camera(scene, frame, opts.view, &scene_aabb, aspect, None);
+        render_single_view(scene, frame, &tris, &materials, &scene_aabb, &cam, label, opts)
+    }
+}
+
+/// Extract per-object world center at a specific evaluated frame.
+fn object_center_at(scene: &Scene, frame: &EvaluatedFrame, id: &str) -> Option<Vec3> {
+    if let Some(ab) = frame.object_aabb.get(id) {
+        if ab.is_valid() {
+            return Some(ab.center());
+        }
+    }
+    let obj = scene.objects.get(id)?;
+    let mesh = scene.meshes.get(&obj.mesh_id)?;
+    let world = frame
+        .object_world
+        .get(id)
+        .copied()
+        .unwrap_or_else(|| obj.transform.to_mat4());
+    let ab = mesh.aabb().transform(&world);
+    if ab.is_valid() {
+        Some(ab.center())
+    } else {
+        Some(Vec3::new(world.cols[3][0], world.cols[3][1], world.cols[3][2]))
+    }
+}
+
+/// Render an animation filmstrip contact sheet (`cols x rows`) with frame badges and optional motion trails.
+pub fn render_filmstrip(
+    scene: &Scene,
+    frames: &[EvaluatedFrame],
+    cols: u32,
+    rows: u32,
+    cell_w: u32,
+    cell_h: u32,
+    show_trails: bool,
+) -> ImageBuffer {
+    let cols = cols.max(1);
+    let rows = rows.max(1);
+    let cell_w = cell_w.max(32);
+    let cell_h = cell_h.max(32);
+    let total_w = cols * cell_w;
+    let total_h = rows * cell_h;
+
+    if frames.is_empty() {
+        return ImageBuffer::new(total_w, total_h, [18, 21, 28, 255]);
+    }
+
+    // Compute consistent global AABB across all frames so auto-framing stays rock-steady
+    let mut global_aabb = Aabb::EMPTY;
+    for fr in frames {
+        let ab = resolve_scene_aabb(scene, fr);
+        if ab.is_valid() {
+            global_aabb = global_aabb.merge(&ab);
+        }
+    }
+    if !global_aabb.is_valid() {
+        global_aabb = resolve_scene_aabb(scene, &frames[0]);
+    }
+    let global_diag = global_aabb.diagonal().max(0.5);
+
+    // Precompute motion trajectories for every moving visible object across all input frames
+    let mut trails: Vec<(String, Vec<Vec3>, [u8; 3])> = Vec::new();
+    if show_trails && frames.len() >= 2 {
+        const PALETTE: [[u8; 3]; 8] = [
+            [56, 224, 248],  // electric cyan
+            [255, 184, 56],  // warm amber
+            [255, 96, 136],  // coral rose
+            [114, 236, 128], // mint lime
+            [182, 134, 255], // vivid violet
+            [255, 136, 72],  // tangerine
+            [92, 176, 255],  // sky azure
+            [244, 232, 92],  // lemon yellow
+        ];
+        let mut obj_paths: BTreeMap<String, Vec<Vec3>> = BTreeMap::new();
+        for (id, obj) in &scene.objects {
+            if !obj.visible {
+                continue;
+            }
+            let pts: Vec<Vec3> = frames.iter().filter_map(|fr| object_center_at(scene, fr, id)).collect();
+            if pts.len() == frames.len() {
+                let mut total_dist = 0.0f64;
+                for w in pts.windows(2) {
+                    total_dist += (w[1] - w[0]).length();
+                }
+                if total_dist > (global_diag * 0.004).max(1e-3) {
+                    obj_paths.insert(id.clone(), pts);
+                }
+            }
+        }
+        for (idx, (id, pts)) in obj_paths.into_iter().enumerate() {
+            trails.push((id, pts, PALETTE[idx % PALETTE.len()]));
+        }
+    }
+
+    let max_cells = (cols * rows) as usize;
+    let selected_indices: Vec<usize> = if frames.len() <= max_cells {
+        (0..frames.len()).collect()
+    } else if max_cells == 1 {
+        vec![0]
+    } else {
+        (0..max_cells)
+            .map(|i| (i * (frames.len() - 1) + (max_cells - 1) / 2) / (max_cells - 1))
+            .collect()
+    };
+
+    let has_explicit_cam = !scene.cameras.is_empty();
+    let aspect = cell_w as f64 / cell_h as f64;
+
+    let rendered_cells: Vec<(usize, ImageBuffer)> = selected_indices
+        .par_iter()
+        .enumerate()
+        .map(|(cell_idx, &frame_idx)| {
+            let fr = &frames[frame_idx];
+            let (tris, materials, _) = flatten_scene_tris(scene, fr);
+
+            let frame_has_cam =
+                (Vec3::from_array(fr.camera_pos) - Vec3::from_array(fr.camera_target)).length_sq() > 1e-10;
+            let view_kind = if has_explicit_cam || frame_has_cam {
+                StudioView::Camera
+            } else {
+                StudioView::Iso
+            };
+            let (cam, _) = build_view_camera(scene, fr, view_kind, &global_aabb, aspect, Some(global_aabb));
+
+            let cell_opts = StudioOptions {
+                width: cell_w,
+                height: cell_h,
+                view: view_kind,
+                wireframe: false,
+                show_axes: false,
+                show_labels: false,
+                ssao: true,
+            };
+
+            let mut img = render_single_view(scene, fr, &tris, &materials, &global_aabb, &cam, "", &cell_opts);
+
+            // Overlay motion trajectory polylines connecting centers across frames 0..=frame_idx
+            if show_trails && frame_idx > 0 {
+                for (_, pts, rgb) in &trails {
+                    let seg_count = frame_idx;
+                    for s in 0..seg_count {
+                        let p0 = pts[s];
+                        let p1 = pts[s + 1];
+                        if let (Some((x0, y0)), Some((x1, y1))) = (
+                            cam.project_screen(p0, cell_w, cell_h),
+                            cam.project_screen(p1, cell_w, cell_h),
+                        ) {
+                            let age = (s + 1) as f32 / seg_count as f32;
+                            let alpha = (65.0 + 180.0 * age * age).round() as u8;
+                            let radius = 0.8 + 0.9 * age;
+                            img.draw_thick_line(x0, y0, x1, y1, radius, [rgb[0], rgb[1], rgb[2], alpha]);
+                            if s + 1 < seg_count {
+                                img.draw_circle(x1, y1, 1.6, [rgb[0], rgb[1], rgb[2], alpha.saturating_sub(20)]);
+                            }
+                        }
+                    }
+                    // Highlight current position marker
+                    if let Some((cx, cy)) = cam.project_screen(pts[frame_idx], cell_w, cell_h) {
+                        img.draw_circle(cx, cy, 3.6, [12, 16, 24, 210]);
+                        img.draw_circle(cx, cy, 2.4, [rgb[0], rgb[1], rgb[2], 255]);
+                    }
+                }
+            }
+
+            // Crisp frame badge in top-left corner
+            let f_num = fr.frame.round() as i64;
+            let badge = format!("F{}", f_num);
+            let scale = if cell_w >= 480 { 2 } else { 1 };
+            img.draw_badge(
+                6,
+                6,
+                &badge,
+                [244, 247, 252, 255],
+                [14, 18, 26, 215],
+                [84, 98, 124, 230],
+                scale,
+            );
+
+            (cell_idx, img)
+        })
+        .collect();
+
+    let mut sheet = ImageBuffer::new(total_w, total_h, [18, 21, 28, 255]);
+    for (cell_idx, cell_img) in rendered_cells {
+        let cx = (cell_idx as u32) % cols;
+        let cy = (cell_idx as u32) / cols;
+        sheet.blit(&cell_img, cx * cell_w, cy * cell_h);
+    }
+
+    // Draw crisp cell separators
+    let border = [52, 60, 76, 255];
+    for c in 1..cols {
+        sheet.draw_rect((c * cell_w) as i32 - 1, 0, 2, total_h, border, true);
+    }
+    for r in 1..rows {
+        sheet.draw_rect(0, (r * cell_h) as i32 - 1, total_w, 2, border, true);
+    }
+    sheet.draw_rect(0, 0, total_w, total_h, border, false);
+
+    sheet
+}

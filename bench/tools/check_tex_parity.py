@@ -1,5 +1,5 @@
-"""Render HyperBlend's procedural node graphs in Blender (emission = texture Fac) and compare
-with the Rust ports (cargo test -p hb-render dump_tex_grid -- --ignored writes /tmp/hb_tex_grid.json).
+"""Render NeoBlender's procedural node graphs in Blender (emission = texture Fac) and compare
+with the Rust ports (cargo test -p neoblender-render dump_tex_grid -- --ignored writes /tmp/hb_tex_grid.json).
 Run: blender -b --factory-startup --python bench/tools/check_tex_parity.py"""
 import bpy, json, math
 N = 96

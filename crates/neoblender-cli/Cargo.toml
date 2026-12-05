@@ -1,0 +1,33 @@
+[package]
+name = "neoblender-cli"
+version.workspace = true
+edition.workspace = true
+
+[[bin]]
+name = "neoblender"
+path = "src/main.rs"
+
+# Legacy alias kept so existing HyperBlend scripts (`hb eval ...`) keep working.
+[[bin]]
+name = "hb"
+path = "src/bin/hb.rs"
+
+[[bin]]
+name = "hyperblend"
+path = "src/bin/hyperblend.rs"
+
+[dependencies]
+neoblender-ir = { path = "../neoblender-ir" }
+neoblender-kernel = { path = "../neoblender-kernel" }
+neoblender-render = { path = "../neoblender-render" }
+neoblender-export = { path = "../neoblender-export" }
+neoblender-dsl = { path = "../neoblender-dsl" }
+neoblender-bridge = { path = "../neoblender-bridge" }
+serde.workspace = true
+serde_json.workspace = true
+base64.workspace = true
+# Opt-in: see src/portable_math.rs. Makes native output byte-identical to the WASM build.
+libm = { version = "0.2.16", optional = true }
+
+[features]
+portable-math = ["dep:libm"]

@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
-"""Fair HyperBlend vs bpy benchmark (same machine, repeated runs, cold vs warm split).
+"""Fair NeoBlender vs bpy benchmark (same machine, repeated runs, cold vs warm split).
 
 Why this exists: bench/run_bench.py times one fresh `python script.py` per bpy task, so
 its "~500 ms" bpy column is mostly `import bpy` (Blender process start-up), and it counts
 tokens with a regex rather than a real tokenizer. This script reports, per showcase:
 
   * tokens with tiktoken o200k_base (hb file with and without its comment lines, and bpy)
-  * hb  : median wall time of `hb eval x.hb --out x.glb --lint` (fresh process each run)
+  * hb  : median wall time of `neoblender eval x.nb --out x.glb --lint` (fresh process each run)
   * bpy cold : median wall time of `python x_bpy.py` (fresh process each run)
   * bpy import : median wall time of `python -c "import bpy"` (start-up share of the above)
   * bpy warm : median in-process time to run the same script again with bpy already
@@ -30,7 +30,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "bench"))
 from run_bench import BPY_EQUIVALENTS  # noqa: E402
 
-HB = ROOT / "target" / "release" / "hb"
+HB = ROOT / "target" / "release" / "neoblender"
 PY = ROOT / ".venv-bpy" / "bin" / "python"
 EX = ROOT / "examples"
 
@@ -111,7 +111,7 @@ def main():
     warm = json.loads(r.stdout.split("WARMJSON", 1)[1])
 
     for name, code in BPY_EQUIVALENTS.items():
-        hb_path = EX / f"{name}.hb"
+        hb_path = EX / f"{name}.nb"
         src = hb_path.read_text()
         bpy_code = code.replace("__OUT_GLB__", str(tmp / f"{name}_bpy.glb"))
         bpy_file = tmp / f"{name}_bpy.py"
@@ -141,14 +141,14 @@ def main():
     if not args.skip_render:
         rend = {}
         for name in BPY_EQUIVALENTS:
-            hb_path = EX / f"{name}.hb"
+            hb_path = EX / f"{name}.nb"
             pts, last = wall([str(HB), "eval", str(hb_path), "--pathtrace", str(tmp / f"{name}_pt.png"),
                               "-W", "640", "-H", "480", "-s", "24"], max(3, args.reps // 2))
             m = re.search(r"in ([\d.]+)ms", last.stdout)
             rend[name] = {"hb_pathtrace_24spp_wall_ms": med(pts), "hb_pathtrace_24spp_render_ms": float(m.group(1)) if m else None}
         # Cycles: first call boots the daemon; time warm calls only
         name = "02_studio_product_turntable"
-        hb_path = EX / f"{name}.hb"
+        hb_path = EX / f"{name}.nb"
         cyc_cmd = [str(HB), "eval", str(hb_path), "--cycles", str(tmp / f"{name}_cycles.png"), "-W", "640", "-H", "480", "-s", "32"]
         subprocess.run(cyc_cmd, capture_output=True, text=True)
         cts, last = wall(cyc_cmd, 3)

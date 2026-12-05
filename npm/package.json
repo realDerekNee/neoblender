@@ -1,7 +1,7 @@
 {
-  "name": "hyperblend",
+  "name": "neoblender",
   "version": "0.1.0",
-  "description": "HyperBlend headless 3D modeling / lint / glTF export / studio previews for AI agents, compiled to WebAssembly. Zero install, no native dependencies.",
+  "description": "NeoBlender headless 3D modeling / lint / glTF export / studio previews for AI agents, compiled to WebAssembly. Zero install, no native dependencies.",
   "private": true,
   "type": "module",
   "main": "./index.js",
@@ -11,20 +11,21 @@
       "types": "./index.d.ts",
       "default": "./index.js"
     },
-    "./hb_wasm_bg.wasm": "./pkg/hb_wasm_bg.wasm",
+    "./neoblender_wasm_bg.wasm": "./pkg/neoblender_wasm_bg.wasm",
     "./package.json": "./package.json"
   },
   "bin": {
-    "hyperblend": "bin/hyperblend.js"
+    "neoblender": "bin/neoblender.js",
+    "hyperblend": "bin/neoblender.js"
   },
   "files": [
     "index.js",
     "index.d.ts",
-    "bin/hyperblend.js",
-    "pkg/hb_wasm.js",
-    "pkg/hb_wasm.d.ts",
-    "pkg/hb_wasm_bg.wasm",
-    "pkg/hb_wasm_bg.wasm.d.ts",
+    "bin/neoblender.js",
+    "pkg/neoblender_wasm.js",
+    "pkg/neoblender_wasm.d.ts",
+    "pkg/neoblender_wasm_bg.wasm",
+    "pkg/neoblender_wasm_bg.wasm.d.ts",
     "SKILL.md",
     "README.md"
   ],

@@ -27,7 +27,7 @@ def load(p):
 
 
 def run(hb, scene, out, spp, device):
-    cmd = [str(hb), "eval", str(ROOT / "examples" / f"{scene}.hb"), "--pathtrace", str(out), "-W", "640", "-H", "480", "-s", str(spp)]
+    cmd = [str(hb), "eval", str(ROOT / "examples" / f"{scene}.nb"), "--pathtrace", str(out), "-W", "640", "-H", "480", "-s", str(spp)]
     if device:
         cmd += ["--device", device]
     o = subprocess.run(cmd, capture_output=True, text=True, check=True).stdout
@@ -39,7 +39,7 @@ def run(hb, scene, out, spp, device):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--base", required=True, help="baseline hb binary (e.g. round-1 build)")
-    ap.add_argument("--hb", default=str(ROOT / "target" / "release" / "hb"))
+    ap.add_argument("--hb", default=str(ROOT / "target" / "release" / "neoblender"))
     ap.add_argument("--refs", required=True)
     ap.add_argument("--reps", type=int, default=7)
     ap.add_argument("--spp", default="8,24")

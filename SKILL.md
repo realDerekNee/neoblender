@@ -1,17 +1,17 @@
 ---
-name: hyperblend
+name: neoblender
 description: Ultra-fast, token-efficient headless 3D modeling, animation, and PBR rendering engine for AI agents with native .blend compatibility.
 ---
 
-# HyperBlend Agent Skill (`hb`)
+# NeoBlender Agent Skill (`neoblender`)
 
-Use HyperBlend instead of writing verbose raw `bpy` scripts. HyperBlend compiles compact declarative DSL into watertight meshes, articulated FK/IK animations, 3ms studio previews, built-in PBR path-traced renders, `.glb`/`.usda`/`.3mf`/`.stl`/`.obj`, AND 100% native `.blend` scenes.
+Use NeoBlender instead of writing verbose raw `bpy` scripts. NeoBlender compiles compact declarative DSL into watertight meshes, articulated FK/IK animations, 3ms studio previews, built-in PBR path-traced renders, `.glb`/`.usda`/`.3mf`/`.stl`/`.obj`, AND 100% native `.blend` scenes.
 
 ## Token-Saving Workflow
-1. **One-Shot Build + Verify + Export**: Call `hb_eval` once with your full DSL script, `lint: true`, `render: "quad"` (or `"filmstrip"` for animation), and `out: ["model.glb", "scene.blend"]`.
+1. **One-Shot Build + Verify + Export**: Call `nb_eval` once with your full DSL script, `lint: true`, `render: "quad"` (or `"filmstrip"` for animation), and `out: ["model.glb", "scene.blend"]`.
 2. **Never Guess Coordinates**: Use relational placement `| ground()`, `| on(base)`, `| align(base, x=center, y=center)`, `| beside(base, dir="+x", gap=0.1)`, and `cam("hero", frame="all", angle=(38, 25), fill=0.72)`.
-3. **Never Guess Vertex Indices**: Use semantic selectors in `bevel`/`shell`: `"all"`, `"sharp"`, `"top"`, `"bottom"`, `"sides"`, `"vertical"`, `"horizontal"`, `"top_rim"`, `"bottom_rim"`, `"outer_rim"`.
-4. **Iterate Incrementally**: Keep `reset: false` in `hb_eval` to modify only changed parts; use `hb_tx` (`snapshot` / `rollback`) to backtrack cleanly without regenerating scripts.
+3. **Never Guess Vertex Indices**: Use semantic selectors in `bevel`/`solidify`: `"all"`, `"sharp"`, `"top"`, `"bottom"`, `"sides"`, `"vertical"`, `"horizontal"`, `"top_rim"`, `"bottom_rim"`, `"outer_rim"`.
+4. **Iterate Incrementally**: Keep `reset: false` in `nb_eval` to modify only changed parts; use `nb_tx` (`snapshot` / `rollback`) to backtrack cleanly without regenerating scripts.
 5. **Fast Preview First, Path-Trace/Cycles Last**: Validate geometry with `quad` (~3ms) and motion with `filmstrip` (~25ms), then render final stills/MP4 with built-in `pathtrace` or GPU `cycles`.
 
 ## Compact DSL Cheatsheet
@@ -22,12 +22,12 @@ Use HyperBlend instead of writing verbose raw `bpy` scripts. HyperBlend compiles
 - `from_pos=`/`to_pos=` place an object's bottom-center (the summary's `pos` is its box center): after `| ground() | move(1,0,0)` it sits at (1,0,0).
 
 ### Pipe Operators (`|`)
-- Modeling: `bevel(amt, sel="all", segs=2)` · `shell(thick, open="top")` · `subsurf(levels=2)` · `decimate(ratio=0.5)`
+- Modeling: `bevel(amt, sel="all", segs=2)` · `solidify(thick, open="top")` · `subsurf(levels=2)` · `decimate(ratio=0.5)`
 - Booleans: `cut(tool, at=[...])` · `union(tool, at=[...])` · `intersect(tool)` · `merge(other)` (keep cutter `segs` ≤ 96)
   - Every `name = <mesh>` stays a visible object after use: `b = a | merge(c)` leaves `a` and `c` in the scene too. Pass helpers inline (`plate | cut(cyl(0.05, 0.3), at=[(0.4,0.2,0)])`), name them `_c` (hidden), or `hide(c)`.
 - Arrays: `mirror(axis="x", merge=true)` · `array_linear(count, offset=(x,y,z))` · `array_radial(count, axis="z", angle=360)`
 - Placement: `move(x,y,z)` · `rot(rx,ry,rz)` · `scale(s)` · `fit(size, by="height")` · `ground()` · `on(target, gap=0)` · `align(target, x="center", y="center")` · `beside(target, dir="+x", gap=0)`
-- Material: `mat(preset, color=#rrggbb, metallic=0..1, roughness=0..1, ior=1.5, transmission=0..1, clearcoat=0..1, emission=#rrggbb, emission_strength=5, tex="noise"|"checker"|"wood"|"marble"|"brushed", scale=4)`
+- Material: `material(preset, base_color=#rrggbb, metallic=0..1, roughness=0..1, ior=1.5, transmission_weight=0..1, coat_weight=0..1, emission_color=#rrggbb, emission_strength=5, tex="noise"|"checker"|"wood"|"marble"|"brushed", scale=4)`
 - Presets: `studio_clay`, `brushed_aluminum`, `brushed_steel`, `titanium`, `chrome`, `gold`, `copper`, `matte_black`, `matte_white`, `matte_plastic`, `glossy_ceramic`, `car_paint`, `rubber`, `oak_wood`, `walnut`, `marble`, `concrete`, `checker`, `clear_glass`, `frosted_glass`, `emissive_cyan`, `emissive_warm`, `emissive_magenta`, `fabric`
 - Instancing: `inst(proto, at=[(x,y,z),...], rot=[...], scale=[...], mat="gold", prefix="bolt")` (prefix helper prototypes with `_proto = ...` to keep them hidden!). Each `at` is a copy's bottom-center, like `from_pos`: `at=[(x,y,0)]` stands it on the ground.
 
@@ -58,4 +58,7 @@ upper_mesh = capsule(0.08, 0.8) | move(0,0,0.8) | attach("arm.upper") | mat("car
 ik("arm", tip="forearm", 0..60, from=(0,0.7,1.2), to=(0.5,0.6,0.9), ease="cubic_in_out", chain=2)
 ```
 - `ik(..., chain=N)` rotates only the last `N` bones up to `tip` (Blender `chain_count`), so `chain=2` keeps `base` upright; default `0` = whole chain (the base tilts too). Set once per tip. `.blend` gets the same IK chain; `.glb` does not carry IK animation.
-- Existing `.blend` projects: `load_blend("scene.blend")` or call `hb_blend` (`action: "inspect"`) first!
+- Existing `.blend` projects: `load_blend("scene.blend")` or call `nb_blend` (`action: "inspect"`) first!
+
+## Blender vocabulary
+Use `solidify`, `material`, `base_color`, `transmission_weight`, `coat_weight`, `emission_color`, `track_to`, `copy_location`, `copy_rotation`, `limit_location`, and `limit_rotation`. For animation use `interpolation="LINEAR"`, `"CONSTANT"` or `"BEZIER"` (auto smooth handles). Previous names and `ease=` remain accepted. The native subdivision modifier uses Loop subdivision, not Catmull–Clark.

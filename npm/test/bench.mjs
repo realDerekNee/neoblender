@@ -19,10 +19,10 @@ const opt = (name, d) => {
   const i = argv.indexOf(name);
   return i >= 0 ? argv[i + 1] : d;
 };
-const hb = opt('--hb', process.env.HB_BIN || join(root, 'target', 'release', 'hb'));
+const hb = opt('--hb', process.env.HB_BIN || join(root, 'target', 'release', 'neoblender'));
 const runs = Number(opt('--runs', 7));
 const exDir = join(root, 'examples');
-const cli = join(here, '..', 'bin', 'hyperblend.js');
+const cli = join(here, '..', 'bin', 'neoblender.js');
 const tmp = mkdtempSync(join(tmpdir(), 'hb-bench-'));
 const median = (a) => {
   const s = [...a].sort((x, y) => x - y);
@@ -35,7 +35,7 @@ const wall = (cmd, args) => {
   return performance.now() - t;
 };
 
-const examples = readdirSync(exDir).filter((x) => x.endsWith('.hb')).sort();
+const examples = readdirSync(exDir).filter((x) => x.endsWith('.nb')).sort();
 
 // Cold first eval in a fresh process (includes V8's baseline-compiled first execution).
 const cold = {};
@@ -82,7 +82,7 @@ for (const x of examples) {
   }
   s.free();
   rows.push({
-    name: basename(x, '.hb'),
+    name: basename(x, '.nb'),
     nEval: median(nEval), wEval: median(wEval), wCold: cold[x], wGlb: median(wGlb),
     nStudio: median(nStudio), wStudio: median(wStudio), nFilm: median(nFilm), wFilm: median(wFilm),
     nWall: median(nWall), wWall: median(wWall),

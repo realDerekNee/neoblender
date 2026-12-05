@@ -1,10 +1,10 @@
-"""Mesh identity check between two hb binaries: .glb + .obj of examples/*.hb and bench/eval/tasks/*/*.hb.
+"""Mesh identity check between two hb binaries: .glb + .obj of examples/*.nb and bench/eval/tasks/*/*.hb.
    python3 bench/mesh_identity.py <old hb> <new hb> [repo root]"""
 import subprocess, sys, glob, os, tempfile
 from pathlib import Path
 OLD, NEW = sys.argv[1], sys.argv[2]
-ROOT = Path(sys.argv[3] if len(sys.argv) > 3 else "/Users/stanmac2/flowith/.staging/hyperblend-src")
-scripts = sorted(glob.glob(str(ROOT / "examples/*.hb"))) + sorted(glob.glob(str(ROOT / "bench/eval/tasks/*/*.hb")))
+ROOT = Path(sys.argv[3] if len(sys.argv) > 3 else "/Users/stanmac2/flowith/.staging/neoblender-src")
+scripts = sorted(glob.glob(str(ROOT / "examples/*.nb"))) + sorted(glob.glob(str(ROOT / "bench/eval/tasks/*/*.hb")))
 tmp = tempfile.mkdtemp(prefix="meshcmp_")
 same = diff = err = 0
 for sc in scripts:

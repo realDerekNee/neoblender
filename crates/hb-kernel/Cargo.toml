@@ -1,8 +1,0 @@
-[package]
-name = "hb-kernel"
-version.workspace = true
-edition.workspace = true
-
-[dependencies]
-hb-ir = { path = "../hb-ir" }
-rayon.workspace = true

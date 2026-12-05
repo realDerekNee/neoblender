@@ -5,13 +5,13 @@
 //! The .glb is the deliverable the scorer voxelizes for rest-pose geometry. This probe exists because
 //! the .glb is lossy for things the eval also checks: hb's glTF export carries no lights/cameras and
 //! drops `ik()` tracks (only object TRS and FK bone rotations are exported). The probe evaluates the
-//! scene with `hb_kernel::evaluate_frame` (the same evaluator the studio renderer / MP4 path uses) and
+//! scene with `neoblender_kernel::evaluate_frame` (the same evaluator the studio renderer / MP4 path uses) and
 //! writes per-frame world matrices, posed bone heads/tails, skinned vertex positions and camera pose,
 //! plus materials/lights/timeline. All lengths are converted to meters.
 
-use hb_dsl::SceneSession;
-use hb_ir::*;
-use hb_kernel::evaluate_frame;
+use neoblender_dsl::SceneSession;
+use neoblender_ir::*;
+use neoblender_kernel::evaluate_frame;
 use serde_json::{json, Map, Value};
 use std::collections::BTreeMap;
 
@@ -216,7 +216,7 @@ fn main() {
             let Some(w) = ev.object_world.get(id) else { continue };
             let wm = unit_m.mul(w);
             objs.insert(id.clone(), mat_json(&wm));
-            // Smooth-skinned meshes: replicate the renderer's linear blend skinning (hb-render bvh.rs).
+            // Smooth-skinned meshes: replicate the renderer's linear blend skinning (neoblender-render bvh.rs).
             if let Some(att) = &obj.rig_attach {
                 if att.bone_name.is_none() {
                     if let (Some(mesh), Some(rig)) = (scene.meshes.get(&obj.mesh_id), scene.rigs.get(&att.rig_id)) {
