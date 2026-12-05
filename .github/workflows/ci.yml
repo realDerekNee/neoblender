@@ -13,11 +13,12 @@ env:
 jobs:
   lint:
     name: Format, Clippy & Rustdoc
-    runs-on: macos-15
+    runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with:
+          toolchain: stable
           components: rustfmt, clippy
       - name: Check formatting
         run: cargo fmt --all -- --check
@@ -29,11 +30,26 @@ jobs:
         run: cargo doc --no-deps --workspace
 
   test-macos:
-    name: Test & Release Build (macOS Apple Silicon)
+    name: Metal renderer tests (macOS Apple Silicon)
     runs-on: macos-15
     steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          toolchain: stable
+      - name: Build and test Metal renderer
+        run: cargo test --release -p neoblender-render
+
+  test-linux:
+    name: Core tests & CLI (Linux x86_64)
+    runs-on: ubuntu-latest
+    env:
+      HB_DEVICE: cpu
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          toolchain: stable
       - name: Run unit and integration tests (core crates)
         run: cargo test --release --workspace --exclude neoblender-bridge
       - name: Build release CLI binary
@@ -46,13 +62,3 @@ jobs:
             ./target/release/neoblender eval "$s" --lint
           done
 
-  test-linux:
-    name: Test CPU Backend (Linux x86_64)
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-      - name: Run core tests on CPU
-        env:
-          HB_DEVICE: cpu
-        run: cargo test --release --workspace --exclude neoblender-bridge

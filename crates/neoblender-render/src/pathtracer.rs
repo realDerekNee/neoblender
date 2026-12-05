@@ -2428,6 +2428,7 @@ pub struct AnimRenderStats {
     pub used_gpu: bool,
 }
 
+#[cfg(target_os = "macos")]
 fn resolve_gpu_camera(scene: &Scene, frame: &EvaluatedFrame, aspect: f64) -> (crate::temporal::CameraFrame, f32, f32) {
     let (eye, target, up, cam) = resolve_camera(scene, frame, aspect, None);
     let forward = (target - eye).normalized();
@@ -2469,6 +2470,7 @@ fn resolve_gpu_camera(scene: &Scene, frame: &EvaluatedFrame, aspect: f64) -> (cr
 /// incrementally updates only moved objects per frame, supports camera + object shutter motion blur,
 /// and applies screen-space temporal reprojection with variance clamping to eliminate denoiser flicker.
 pub struct AnimSequenceRenderer {
+    #[cfg(target_os = "macos")]
     inc: crate::bvh::IncrementalSceneTris,
     #[cfg(target_os = "macos")]
     gpu: Option<crate::metal_pt::GpuAnimSession>,
@@ -2477,7 +2479,9 @@ pub struct AnimSequenceRenderer {
     height: u32,
     samples: u32,
     denoise: bool,
+    #[cfg(target_os = "macos")]
     view: ViewTransform,
+    #[cfg(target_os = "macos")]
     exposure: f32,
     pub stats: AnimRenderStats,
 }
@@ -2546,6 +2550,7 @@ impl AnimSequenceRenderer {
         let used_gpu = false;
 
         Self {
+            #[cfg(target_os = "macos")]
             inc,
             #[cfg(target_os = "macos")]
             gpu,
@@ -2558,7 +2563,9 @@ impl AnimSequenceRenderer {
             height: h,
             samples: samples.max(1),
             denoise,
+            #[cfg(target_os = "macos")]
             view: ViewTransform::AgX,
+            #[cfg(target_os = "macos")]
             exposure: 0.0,
             stats: AnimRenderStats {
                 total_tris,
@@ -2580,8 +2587,12 @@ impl AnimSequenceRenderer {
     ) -> ImageBuffer {
         let w = self.width;
         let h = self.height;
+        #[cfg(target_os = "macos")]
         let wu = w as usize;
+        #[cfg(target_os = "macos")]
         let aspect = w as f64 / h as f64;
+        #[cfg(not(target_os = "macos"))]
+        let _ = (next_frame_for_cam_blur, shutter_subframes);
         // Correlated low-discrepancy 4-frame seed cycle eliminates white-noise boiling across frames.
         let seed = if self.temporal.is_some() {
             42u32.wrapping_add((frame_index as u32 & 3) * 17)
