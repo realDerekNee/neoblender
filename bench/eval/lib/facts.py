@@ -56,7 +56,7 @@ def load_hb(path):
     if not fx.ok:
         return fx
     fx.timeline = d.get("timeline", {})
-    us = d.get("units_to_m", 1.0)
+    # hbprobe world matrices already include the unit scale (units_to_m)
     meshes = {k: (np.array(v["p"], dtype=np.float64).reshape(-1, 3), np.array(v["i"], dtype=np.int64).reshape(-1, 3))
               for k, v in d["meshes"].items()}
     objs = {o["id"]: o for o in d["objects"]}
@@ -97,7 +97,6 @@ def load_hb(path):
     fx.rigs = d.get("rigs", [])
     fx.tracks = d.get("tracks", [])
     fx.has_camera = bool(d.get("cameras"))
-    _ = us
     return fx
 
 

@@ -113,6 +113,12 @@ def score(task, res, refs):
         m["fail_reason"] = "bad_output"
         return m
     m["n_objects"] = len({name for name, _, _ in cand.meshes})
+    # Tool-neutral topology check on the delivered meshes (hb also reports its own TOPO lint).
+    bnd = nm = n_open = 0
+    for _, V, F in cand.meshes:
+        b, n = voxel.open_edges(V, F)
+        bnd, nm, n_open = bnd + b, nm + n, n_open + (1 if (b or n) else 0)
+    m["open_edges"], m["nonmanifold_edges"], m["meshes_not_watertight"] = bnd, nm, n_open
     m["n_ground_planes"] = len(cand.ground)
     m["glb_anim_channels"] = cand.glb_info["n_animation_channels"]
     if not cand.meshes:
@@ -147,6 +153,8 @@ def score(task, res, refs):
         try:
             nat = _nonground(fx.frame(rest)["meshes"])
             m["iou_native_rest"] = round(voxel.compare(refs[best_tool].meshes, nat, res=task.get("voxel_res"))["iou"], 4) if nat else 0.0
+            # exporter faithfulness: the candidate's own .glb vs its own native evaluation
+            m["iou_glb_vs_native"] = round(voxel.compare(nat, cand.meshes, res=task.get("voxel_res"))["iou"], 4) if nat else 0.0
         except KeyError:
             pass
 

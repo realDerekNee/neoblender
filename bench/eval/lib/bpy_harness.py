@@ -23,6 +23,15 @@ import time
 import traceback
 
 
+def _candidate_traceback(e, candidate):
+    """Traceback without the harness/runpy frames, with the script shown as `script.py`."""
+    te = traceback.TracebackException.from_exception(e)
+    keep = [f for f in te.stack
+            if not (f.filename.endswith(("runpy.py", "bpy_harness.py")) or f.filename.startswith("<frozen runpy"))]
+    te.stack = traceback.StackSummary.from_list(keep[-8:])
+    return "".join(te.format()).replace(candidate, "script.py")
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("candidate")
@@ -50,8 +59,8 @@ def main():
     except SystemExit as e:  # a script calling sys.exit(0) has still "run"
         if e.code not in (None, 0):
             err = f"SystemExit({e.code})"
-    except BaseException:  # noqa: BLE001 - any failure of the candidate is data, not a harness crash
-        err = traceback.format_exc(limit=8)
+    except BaseException as e:  # noqa: BLE001 - any failure of the candidate is data, not a harness crash
+        err = _candidate_traceback(e, candidate)
     finally:
         sys.argv = saved_argv
     run_ms = (time.perf_counter() - t1) * 1000.0

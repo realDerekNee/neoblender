@@ -3,9 +3,10 @@
   "category": "hard_surface",
   "features": ["radial-array", "csg-union", "csg"],
   "prompt": "Model a spur-gear blank lying on the ground, centered at the origin: a disc of radius 0.5 m and thickness 0.12 m, plus 12 rectangular teeth evenly spaced around the rim (every 30°, the first one centered on the +X axis). Each tooth is a box 0.14 m long in the radial direction, 0.10 m wide tangentially and 0.12 m tall (same as the disc), with its inner face at radius 0.47 m so it sticks out 0.11 m beyond the rim. The disc and teeth form one solid. Cut a central through-hole of radius 0.12 m. Use at least 64 segments for the disc. Steel.",
+  "voxel_res": 256,
   "probes": {
-    "solid": [[0.58, 0.0, 0.06], [0.0, 0.58, 0.06], [0.3, 0.0, 0.06], [-0.502, 0.29, 0.06]],
-    "empty": [[0.5602, 0.1501, 0.06], [0.0, 0.0, 0.06], [0.08, 0.0, 0.06], [0.58, 0.0, 0.15]]
+    "solid": [[0.58, 0.0, 0.06], [0.0, 0.58, 0.06], [0.3, 0.0, 0.06], [-0.502, 0.29, 0.06], [0.0, 0.6, 0.06]],
+    "empty": [[0.5602, 0.1501, 0.06], [0.0, 0.0, 0.06], [0.08, 0.0, 0.06], [0.58, 0.0, 0.15], [0.062, 0.54, 0.06]]
   },
   "checks": []
 }

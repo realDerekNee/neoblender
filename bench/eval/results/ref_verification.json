@@ -13,6 +13,9 @@
    "lint_kinds": {},
    "pass": true,
    "n_objects": 1,
+   "open_edges": 0,
+   "nonmanifold_edges": 0,
+   "meshes_not_watertight": 0,
    "n_ground_planes": 0,
    "glb_anim_channels": 1,
    "iou_glb": 1.0,
@@ -25,6 +28,7 @@
    "bbox_err_rel": 0.0,
    "probes_failed": [],
    "iou_native_rest": 1.0,
+   "iou_glb_vs_native": 1.0,
    "iou_frames": {
     "0": 1.0,
     "30": 1.0,
@@ -52,6 +56,9 @@
    "timeout": false,
    "pass": true,
    "n_objects": 1,
+   "open_edges": 0,
+   "nonmanifold_edges": 0,
+   "meshes_not_watertight": 0,
    "n_ground_planes": 0,
    "glb_anim_channels": 1,
    "iou_glb": 1.0,
@@ -64,6 +71,7 @@
    "bbox_err_rel": 0.0,
    "probes_failed": [],
    "iou_native_rest": 1.0,
+   "iou_glb_vs_native": 1.0,
    "iou_frames": {
     "0": 1.0,
     "30": 1.0,
@@ -84,7 +92,7 @@
    "checks_total": 1
   },
   "valid": true,
-  "secs": 0.8
+  "secs": 1.21
  },
  {
   "task": "an02_slide_lift",
@@ -100,6 +108,9 @@
    "lint_kinds": {},
    "pass": true,
    "n_objects": 1,
+   "open_edges": 0,
+   "nonmanifold_edges": 0,
+   "meshes_not_watertight": 0,
    "n_ground_planes": 0,
    "glb_anim_channels": 1,
    "iou_glb": 1.0,
@@ -112,6 +123,7 @@
    "bbox_err_rel": 0.0,
    "probes_failed": [],
    "iou_native_rest": 1.0,
+   "iou_glb_vs_native": 1.0,
    "iou_frames": {
     "0": 1.0,
     "10": 1.0,
@@ -158,6 +170,9 @@
    "timeout": false,
    "pass": true,
    "n_objects": 1,
+   "open_edges": 0,
+   "nonmanifold_edges": 0,
+   "meshes_not_watertight": 0,
    "n_ground_planes": 0,
    "glb_anim_channels": 1,
    "iou_glb": 1.0,
@@ -170,6 +185,7 @@
    "bbox_err_rel": 0.0,
    "probes_failed": [],
    "iou_native_rest": 1.0,
+   "iou_glb_vs_native": 1.0,
    "iou_frames": {
     "0": 1.0,
     "10": 1.0,
@@ -209,7 +225,7 @@
    "checks_total": 4
   },
   "valid": true,
-  "secs": 1.46
+  "secs": 2.96
  },
  {
   "task": "an03_bob_oscillate",
@@ -225,6 +241,9 @@
    "lint_kinds": {},
    "pass": true,
    "n_objects": 2,
+   "open_edges": 0,
+   "nonmanifold_edges": 0,
+   "meshes_not_watertight": 0,
    "n_ground_planes": 0,
    "glb_anim_channels": 1,
    "iou_glb": 0.9998,
@@ -237,6 +256,7 @@
    "bbox_err_rel": 0.0,
    "probes_failed": [],
    "iou_native_rest": 0.9998,
+   "iou_glb_vs_native": 1.0,
    "iou_frames": {
     "0": 0.9998,
     "15": 1.0,
@@ -277,6 +297,9 @@
    "timeout": false,
    "pass": true,
    "n_objects": 2,
+   "open_edges": 0,
+   "nonmanifold_edges": 0,
+   "meshes_not_watertight": 0,
    "n_ground_planes": 0,
    "glb_anim_channels": 1,
    "iou_glb": 0.9998,
@@ -289,6 +312,7 @@
    "bbox_err_rel": 0.0,
    "probes_failed": [],
    "iou_native_rest": 0.9998,
+   "iou_glb_vs_native": 1.0,
    "iou_frames": {
     "0": 0.9998,
     "15": 1.0,
@@ -322,7 +346,7 @@
    "checks_total": 3
   },
   "valid": true,
-  "secs": 0.59
+  "secs": 1.18
  },
  {
   "task": "an04_orbit_camera",
@@ -338,6 +362,9 @@
    "lint_kinds": {},
    "pass": true,
    "n_objects": 1,
+   "open_edges": 0,
+   "nonmanifold_edges": 0,
+   "meshes_not_watertight": 0,
    "n_ground_planes": 0,
    "glb_anim_channels": 0,
    "iou_glb": 1.0,
@@ -350,6 +377,7 @@
    "bbox_err_rel": 0.0,
    "probes_failed": [],
    "iou_native_rest": 1.0,
+   "iou_glb_vs_native": 1.0,
    "iou": 1.0,
    "checks": [
     {
@@ -394,6 +422,9 @@
    "timeout": false,
    "pass": true,
    "n_objects": 1,
+   "open_edges": 0,
+   "nonmanifold_edges": 0,
+   "meshes_not_watertight": 0,
    "n_ground_planes": 0,
    "glb_anim_channels": 1,
    "iou_glb": 1.0,
@@ -406,6 +437,7 @@
    "bbox_err_rel": 0.0,
    "probes_failed": [],
    "iou_native_rest": 1.0,
+   "iou_glb_vs_native": 1.0,
    "iou": 1.0,
    "checks": [
     {
@@ -443,7 +475,7 @@
    "checks_total": 5
   },
   "valid": true,
-  "secs": 0.41
+  "secs": 1.1
  },
  {
   "task": "an05_ik_reach",
@@ -462,6 +494,9 @@
    },
    "pass": true,
    "n_objects": 3,
+   "open_edges": 0,
+   "nonmanifold_edges": 0,
+   "meshes_not_watertight": 0,
    "n_ground_planes": 0,
    "glb_anim_channels": 0,
    "iou_glb": 1.0,
@@ -474,6 +509,7 @@
    "bbox_err_rel": 0.0,
    "probes_failed": [],
    "iou_native_rest": 1.0,
+   "iou_glb_vs_native": 1.0,
    "iou_frames": {
     "0": 1.0
    },
@@ -522,6 +558,9 @@
    "timeout": false,
    "pass": true,
    "n_objects": 3,
+   "open_edges": 0,
+   "nonmanifold_edges": 0,
+   "meshes_not_watertight": 0,
    "n_ground_planes": 0,
    "glb_anim_channels": 1,
    "iou_glb": 1.0,
@@ -534,6 +573,7 @@
    "bbox_err_rel": 0.0,
    "probes_failed": [],
    "iou_native_rest": 1.0,
+   "iou_glb_vs_native": 1.0,
    "iou_frames": {
     "0": 1.0
    },
@@ -575,7 +615,7 @@
    "checks_total": 5
   },
   "valid": true,
-  "secs": 0.3
+  "secs": 0.56
  },
  {
   "task": "hs01_plate_holes",
@@ -591,6 +631,9 @@
    "lint_kinds": {},
    "pass": true,
    "n_objects": 1,
+   "open_edges": 0,
+   "nonmanifold_edges": 0,
+   "meshes_not_watertight": 0,
    "n_ground_planes": 0,
    "glb_anim_channels": 0,
    "iou_glb": 1.0,
@@ -603,6 +646,7 @@
    "bbox_err_rel": 0.0,
    "probes_failed": [],
    "iou_native_rest": 1.0,
+   "iou_glb_vs_native": 1.0,
    "iou": 1.0,
    "checks": [
     {
@@ -623,6 +667,9 @@
    "timeout": false,
    "pass": true,
    "n_objects": 1,
+   "open_edges": 0,
+   "nonmanifold_edges": 0,
+   "meshes_not_watertight": 0,
    "n_ground_planes": 0,
    "glb_anim_channels": 0,
    "iou_glb": 1.0,
@@ -635,6 +682,7 @@
    "bbox_err_rel": 0.0,
    "probes_failed": [],
    "iou_native_rest": 1.0,
+   "iou_glb_vs_native": 1.0,
    "iou": 1.0,
    "checks": [
     {
@@ -648,7 +696,7 @@
    "checks_total": 1
   },
   "valid": true,
-  "secs": 1.16
+  "secs": 1.71
  },
  {
   "task": "hs02_rounded_block",
@@ -664,19 +712,23 @@
    "lint_kinds": {},
    "pass": true,
    "n_objects": 1,
+   "open_edges": 0,
+   "nonmanifold_edges": 0,
+   "meshes_not_watertight": 0,
    "n_ground_planes": 0,
    "glb_anim_channels": 0,
-   "iou_glb": 0.9931,
+   "iou_glb": 0.9934,
    "iou_glb_vs": {
-    "bpy": 0.9931
+    "bpy": 0.9934
    },
    "best_ref": "bpy",
-   "vol_rel_err": 0.0069,
+   "vol_rel_err": 0.0067,
    "bbox_err": 0.0,
    "bbox_err_rel": 0.0,
    "probes_failed": [],
-   "iou_native_rest": 0.9931,
-   "iou": 0.9931,
+   "iou_native_rest": 0.9934,
+   "iou_glb_vs_native": 1.0,
+   "iou": 0.9934,
    "checks": [
     {
      "type": "material",
@@ -696,19 +748,23 @@
    "timeout": false,
    "pass": true,
    "n_objects": 1,
+   "open_edges": 0,
+   "nonmanifold_edges": 0,
+   "meshes_not_watertight": 0,
    "n_ground_planes": 0,
    "glb_anim_channels": 0,
-   "iou_glb": 0.9931,
+   "iou_glb": 0.9934,
    "iou_glb_vs": {
-    "hb": 0.9931
+    "hb": 0.9934
    },
    "best_ref": "hb",
-   "vol_rel_err": -0.0069,
+   "vol_rel_err": -0.0066,
    "bbox_err": 0.0,
    "bbox_err_rel": 0.0,
    "probes_failed": [],
-   "iou_native_rest": 0.9931,
-   "iou": 0.9931,
+   "iou_native_rest": 0.9934,
+   "iou_glb_vs_native": 1.0,
+   "iou": 0.9934,
    "checks": [
     {
      "type": "material",
@@ -721,7 +777,7 @@
    "checks_total": 1
   },
   "valid": true,
-  "secs": 0.51
+  "secs": 4.15
  },
  {
   "task": "hs03_hollow_cup",
@@ -737,6 +793,9 @@
    "lint_kinds": {},
    "pass": true,
    "n_objects": 1,
+   "open_edges": 0,
+   "nonmanifold_edges": 0,
+   "meshes_not_watertight": 0,
    "n_ground_planes": 0,
    "glb_anim_channels": 0,
    "iou_glb": 0.9903,
@@ -749,6 +808,7 @@
    "bbox_err_rel": 0.0,
    "probes_failed": [],
    "iou_native_rest": 0.9903,
+   "iou_glb_vs_native": 1.0,
    "iou": 0.9903,
    "checks": [],
    "checks_passed": 0,
@@ -762,6 +822,9 @@
    "timeout": false,
    "pass": true,
    "n_objects": 1,
+   "open_edges": 0,
+   "nonmanifold_edges": 0,
+   "meshes_not_watertight": 0,
    "n_ground_planes": 0,
    "glb_anim_channels": 0,
    "iou_glb": 0.9903,
@@ -774,13 +837,14 @@
    "bbox_err_rel": 0.0,
    "probes_failed": [],
    "iou_native_rest": 0.9903,
+   "iou_glb_vs_native": 1.0,
    "iou": 0.9903,
    "checks": [],
    "checks_passed": 0,
    "checks_total": 0
   },
   "valid": true,
-  "secs": 4.07
+  "secs": 6.69
  },
  {
   "task": "hs04_vase_revolve",
@@ -796,6 +860,9 @@
    "lint_kinds": {},
    "pass": true,
    "n_objects": 1,
+   "open_edges": 0,
+   "nonmanifold_edges": 0,
+   "meshes_not_watertight": 0,
    "n_ground_planes": 0,
    "glb_anim_channels": 0,
    "iou_glb": 1.0,
@@ -808,6 +875,7 @@
    "bbox_err_rel": 0.0,
    "probes_failed": [],
    "iou_native_rest": 1.0,
+   "iou_glb_vs_native": 1.0,
    "iou": 1.0,
    "checks": [],
    "checks_passed": 0,
@@ -821,6 +889,9 @@
    "timeout": false,
    "pass": true,
    "n_objects": 1,
+   "open_edges": 0,
+   "nonmanifold_edges": 0,
+   "meshes_not_watertight": 0,
    "n_ground_planes": 0,
    "glb_anim_channels": 0,
    "iou_glb": 1.0,
@@ -833,13 +904,14 @@
    "bbox_err_rel": 0.0,
    "probes_failed": [],
    "iou_native_rest": 1.0,
+   "iou_glb_vs_native": 1.0,
    "iou": 1.0,
    "checks": [],
    "checks_passed": 0,
    "checks_total": 0
   },
   "valid": true,
-  "secs": 0.64
+  "secs": 1.28
  },
  {
   "task": "hs05_loft_tower",
@@ -857,6 +929,9 @@
    },
    "pass": true,
    "n_objects": 1,
+   "open_edges": 0,
+   "nonmanifold_edges": 0,
+   "meshes_not_watertight": 0,
    "n_ground_planes": 0,
    "glb_anim_channels": 0,
    "iou_glb": 1.0,
@@ -869,6 +944,7 @@
    "bbox_err_rel": 0.0,
    "probes_failed": [],
    "iou_native_rest": 1.0,
+   "iou_glb_vs_native": 1.0,
    "iou": 1.0,
    "checks": [],
    "checks_passed": 0,
@@ -882,6 +958,9 @@
    "timeout": false,
    "pass": true,
    "n_objects": 1,
+   "open_edges": 0,
+   "nonmanifold_edges": 0,
+   "meshes_not_watertight": 0,
    "n_ground_planes": 0,
    "glb_anim_channels": 0,
    "iou_glb": 1.0,
@@ -894,13 +973,14 @@
    "bbox_err_rel": 0.0,
    "probes_failed": [],
    "iou_native_rest": 1.0,
+   "iou_glb_vs_native": 1.0,
    "iou": 1.0,
    "checks": [],
    "checks_passed": 0,
    "checks_total": 0
   },
   "valid": true,
-  "secs": 0.16
+  "secs": 0.4
  },
  {
   "task": "hs06_lbracket_extrude",
@@ -918,6 +998,9 @@
    },
    "pass": true,
    "n_objects": 1,
+   "open_edges": 4,
+   "nonmanifold_edges": 2,
+   "meshes_not_watertight": 1,
    "n_ground_planes": 0,
    "glb_anim_channels": 0,
    "iou_glb": 0.9998,
@@ -930,6 +1013,7 @@
    "bbox_err_rel": 0.0,
    "probes_failed": [],
    "iou_native_rest": 0.9998,
+   "iou_glb_vs_native": 1.0,
    "iou": 0.9998,
    "checks": [
     {
@@ -950,6 +1034,9 @@
    "timeout": false,
    "pass": true,
    "n_objects": 1,
+   "open_edges": 0,
+   "nonmanifold_edges": 0,
+   "meshes_not_watertight": 0,
    "n_ground_planes": 0,
    "glb_anim_channels": 0,
    "iou_glb": 0.9998,
@@ -962,6 +1049,7 @@
    "bbox_err_rel": 0.0,
    "probes_failed": [],
    "iou_native_rest": 0.9998,
+   "iou_glb_vs_native": 1.0,
    "iou": 0.9998,
    "checks": [
     {
@@ -975,7 +1063,7 @@
    "checks_total": 1
   },
   "valid": true,
-  "secs": 0.48
+  "secs": 0.77
  },
  {
   "task": "hs07_gear_radial",
@@ -993,19 +1081,23 @@
    },
    "pass": true,
    "n_objects": 1,
+   "open_edges": 100,
+   "nonmanifold_edges": 37,
+   "meshes_not_watertight": 1,
    "n_ground_planes": 0,
    "glb_anim_channels": 0,
-   "iou_glb": 0.9993,
+   "iou_glb": 0.9996,
    "iou_glb_vs": {
-    "bpy": 0.9993
+    "bpy": 0.9996
    },
    "best_ref": "bpy",
-   "vol_rel_err": 0.0007,
+   "vol_rel_err": 0.0002,
    "bbox_err": 0.0,
    "bbox_err_rel": 0.0,
    "probes_failed": [],
-   "iou_native_rest": 0.9993,
-   "iou": 0.9993,
+   "iou_native_rest": 0.9996,
+   "iou_glb_vs_native": 1.0,
+   "iou": 0.9996,
    "checks": [],
    "checks_passed": 0,
    "checks_total": 0
@@ -1018,25 +1110,29 @@
    "timeout": false,
    "pass": true,
    "n_objects": 1,
+   "open_edges": 0,
+   "nonmanifold_edges": 0,
+   "meshes_not_watertight": 0,
    "n_ground_planes": 0,
    "glb_anim_channels": 0,
-   "iou_glb": 0.9993,
+   "iou_glb": 0.9996,
    "iou_glb_vs": {
-    "hb": 0.9993
+    "hb": 0.9996
    },
    "best_ref": "hb",
-   "vol_rel_err": -0.0007,
+   "vol_rel_err": -0.0002,
    "bbox_err": 0.0,
    "bbox_err_rel": 0.0,
    "probes_failed": [],
-   "iou_native_rest": 0.9993,
-   "iou": 0.9993,
+   "iou_native_rest": 0.9996,
+   "iou_glb_vs_native": 1.0,
+   "iou": 0.9996,
    "checks": [],
    "checks_passed": 0,
    "checks_total": 0
   },
   "valid": true,
-  "secs": 0.5
+  "secs": 3.49
  },
  {
   "task": "hs08_bent_pipe",
@@ -1052,19 +1148,23 @@
    "lint_kinds": {},
    "pass": true,
    "n_objects": 1,
+   "open_edges": 0,
+   "nonmanifold_edges": 0,
+   "meshes_not_watertight": 0,
    "n_ground_planes": 0,
    "glb_anim_channels": 0,
-   "iou_glb": 0.9654,
+   "iou_glb": 0.9657,
    "iou_glb_vs": {
-    "bpy": 0.9654
+    "bpy": 0.9657
    },
    "best_ref": "bpy",
-   "vol_rel_err": 0.0355,
+   "vol_rel_err": 0.0351,
    "bbox_err": 0.0008,
    "bbox_err_rel": 0.0008,
    "probes_failed": [],
-   "iou_native_rest": 0.9654,
-   "iou": 0.9654,
+   "iou_native_rest": 0.9657,
+   "iou_glb_vs_native": 1.0,
+   "iou": 0.9657,
    "checks": [],
    "checks_passed": 0,
    "checks_total": 0
@@ -1077,25 +1177,29 @@
    "timeout": false,
    "pass": true,
    "n_objects": 1,
+   "open_edges": 0,
+   "nonmanifold_edges": 0,
+   "meshes_not_watertight": 0,
    "n_ground_planes": 0,
    "glb_anim_channels": 0,
-   "iou_glb": 0.9662,
+   "iou_glb": 0.9665,
    "iou_glb_vs": {
-    "hb": 0.9662
+    "hb": 0.9665
    },
    "best_ref": "hb",
-   "vol_rel_err": -0.0336,
+   "vol_rel_err": -0.0332,
    "bbox_err": 0.0008,
    "bbox_err_rel": 0.0008,
    "probes_failed": [],
-   "iou_native_rest": 0.9662,
-   "iou": 0.9662,
+   "iou_native_rest": 0.9665,
+   "iou_glb_vs_native": 1.0,
+   "iou": 0.9665,
    "checks": [],
    "checks_passed": 0,
    "checks_total": 0
   },
   "valid": true,
-  "secs": 1.01
+  "secs": 1.92
  },
  {
   "task": "hs09_ladder_array",
@@ -1113,6 +1217,9 @@
    },
    "pass": true,
    "n_objects": 2,
+   "open_edges": 0,
+   "nonmanifold_edges": 0,
+   "meshes_not_watertight": 0,
    "n_ground_planes": 0,
    "glb_anim_channels": 0,
    "iou_glb": 1.0,
@@ -1125,6 +1232,7 @@
    "bbox_err_rel": 0.0,
    "probes_failed": [],
    "iou_native_rest": 1.0,
+   "iou_glb_vs_native": 1.0,
    "iou": 1.0,
    "checks": [],
    "checks_passed": 0,
@@ -1138,6 +1246,9 @@
    "timeout": false,
    "pass": true,
    "n_objects": 9,
+   "open_edges": 0,
+   "nonmanifold_edges": 0,
+   "meshes_not_watertight": 0,
    "n_ground_planes": 0,
    "glb_anim_channels": 0,
    "iou_glb": 1.0,
@@ -1150,13 +1261,14 @@
    "bbox_err_rel": 0.0,
    "probes_failed": [],
    "iou_native_rest": 1.0,
+   "iou_glb_vs_native": 1.0,
    "iou": 1.0,
    "checks": [],
    "checks_passed": 0,
    "checks_total": 0
   },
   "valid": true,
-  "secs": 1.13
+  "secs": 1.78
  },
  {
   "task": "ml01_product_shot",
@@ -1174,6 +1286,9 @@
    },
    "pass": true,
    "n_objects": 2,
+   "open_edges": 0,
+   "nonmanifold_edges": 0,
+   "meshes_not_watertight": 0,
    "n_ground_planes": 0,
    "glb_anim_channels": 0,
    "iou_glb": 1.0,
@@ -1186,6 +1301,7 @@
    "bbox_err_rel": 0.0,
    "probes_failed": [],
    "iou_native_rest": 1.0,
+   "iou_glb_vs_native": 1.0,
    "iou": 1.0,
    "checks": [
     {
@@ -1230,6 +1346,9 @@
    "timeout": false,
    "pass": true,
    "n_objects": 2,
+   "open_edges": 0,
+   "nonmanifold_edges": 0,
+   "meshes_not_watertight": 0,
    "n_ground_planes": 0,
    "glb_anim_channels": 0,
    "iou_glb": 1.0,
@@ -1242,6 +1361,7 @@
    "bbox_err_rel": 0.0,
    "probes_failed": [],
    "iou_native_rest": 1.0,
+   "iou_glb_vs_native": 1.0,
    "iou": 1.0,
    "checks": [
     {
@@ -1279,7 +1399,7 @@
    "checks_total": 5
   },
   "valid": true,
-  "secs": 0.68
+  "secs": 1.72
  },
  {
   "task": "ml02_glass_neon",
@@ -1295,6 +1415,9 @@
    "lint_kinds": {},
    "pass": true,
    "n_objects": 2,
+   "open_edges": 0,
+   "nonmanifold_edges": 0,
+   "meshes_not_watertight": 0,
    "n_ground_planes": 0,
    "glb_anim_channels": 0,
    "iou_glb": 1.0,
@@ -1307,6 +1430,7 @@
    "bbox_err_rel": 0.0,
    "probes_failed": [],
    "iou_native_rest": 1.0,
+   "iou_glb_vs_native": 1.0,
    "iou": 1.0,
    "checks": [
     {
@@ -1333,6 +1457,9 @@
    "timeout": false,
    "pass": true,
    "n_objects": 2,
+   "open_edges": 0,
+   "nonmanifold_edges": 0,
+   "meshes_not_watertight": 0,
    "n_ground_planes": 0,
    "glb_anim_channels": 0,
    "iou_glb": 1.0,
@@ -1345,6 +1472,7 @@
    "bbox_err_rel": 0.0,
    "probes_failed": [],
    "iou_native_rest": 1.0,
+   "iou_glb_vs_native": 1.0,
    "iou": 1.0,
    "checks": [
     {
@@ -1364,7 +1492,7 @@
    "checks_total": 2
   },
   "valid": true,
-  "secs": 0.27
+  "secs": 0.77
  },
  {
   "task": "ml03_three_point",
@@ -1382,6 +1510,9 @@
    },
    "pass": true,
    "n_objects": 2,
+   "open_edges": 0,
+   "nonmanifold_edges": 0,
+   "meshes_not_watertight": 0,
    "n_ground_planes": 0,
    "glb_anim_channels": 0,
    "iou_glb": 1.0,
@@ -1394,6 +1525,7 @@
    "bbox_err_rel": 0.0,
    "probes_failed": [],
    "iou_native_rest": 1.0,
+   "iou_glb_vs_native": 1.0,
    "iou": 1.0,
    "checks": [
     {
@@ -1438,6 +1570,9 @@
    "timeout": false,
    "pass": true,
    "n_objects": 2,
+   "open_edges": 0,
+   "nonmanifold_edges": 0,
+   "meshes_not_watertight": 0,
    "n_ground_planes": 0,
    "glb_anim_channels": 0,
    "iou_glb": 1.0,
@@ -1450,6 +1585,7 @@
    "bbox_err_rel": 0.0,
    "probes_failed": [],
    "iou_native_rest": 1.0,
+   "iou_glb_vs_native": 1.0,
    "iou": 1.0,
    "checks": [
     {
@@ -1487,7 +1623,7 @@
    "checks_total": 5
   },
   "valid": true,
-  "secs": 0.39
+  "secs": 0.86
  },
  {
   "task": "ml04_sun_colors",
@@ -1503,6 +1639,9 @@
    "lint_kinds": {},
    "pass": true,
    "n_objects": 3,
+   "open_edges": 0,
+   "nonmanifold_edges": 0,
+   "meshes_not_watertight": 0,
    "n_ground_planes": 0,
    "glb_anim_channels": 0,
    "iou_glb": 1.0,
@@ -1515,6 +1654,7 @@
    "bbox_err_rel": 0.0,
    "probes_failed": [],
    "iou_native_rest": 1.0,
+   "iou_glb_vs_native": 1.0,
    "iou": 1.0,
    "checks": [
     {
@@ -1565,6 +1705,9 @@
    "timeout": false,
    "pass": true,
    "n_objects": 3,
+   "open_edges": 0,
+   "nonmanifold_edges": 0,
+   "meshes_not_watertight": 0,
    "n_ground_planes": 0,
    "glb_anim_channels": 0,
    "iou_glb": 1.0,
@@ -1577,6 +1720,7 @@
    "bbox_err_rel": 0.0,
    "probes_failed": [],
    "iou_native_rest": 1.0,
+   "iou_glb_vs_native": 1.0,
    "iou": 1.0,
    "checks": [
     {
@@ -1620,7 +1764,7 @@
    "checks_total": 6
   },
   "valid": true,
-  "secs": 0.04
+  "secs": 0.11
  },
  {
   "task": "sc01_table",
@@ -1636,6 +1780,9 @@
    "lint_kinds": {},
    "pass": true,
    "n_objects": 5,
+   "open_edges": 0,
+   "nonmanifold_edges": 0,
+   "meshes_not_watertight": 0,
    "n_ground_planes": 0,
    "glb_anim_channels": 0,
    "iou_glb": 1.0,
@@ -1648,6 +1795,7 @@
    "bbox_err_rel": 0.0,
    "probes_failed": [],
    "iou_native_rest": 1.0,
+   "iou_glb_vs_native": 1.0,
    "iou": 1.0,
    "checks": [],
    "checks_passed": 0,
@@ -1661,6 +1809,9 @@
    "timeout": false,
    "pass": true,
    "n_objects": 5,
+   "open_edges": 0,
+   "nonmanifold_edges": 0,
+   "meshes_not_watertight": 0,
    "n_ground_planes": 0,
    "glb_anim_channels": 0,
    "iou_glb": 1.0,
@@ -1673,13 +1824,14 @@
    "bbox_err_rel": 0.0,
    "probes_failed": [],
    "iou_native_rest": 1.0,
+   "iou_glb_vs_native": 1.0,
    "iou": 1.0,
    "checks": [],
    "checks_passed": 0,
    "checks_total": 0
   },
   "valid": true,
-  "secs": 0.37
+  "secs": 0.92
  },
  {
   "task": "sc02_shelf_align",
@@ -1695,6 +1847,9 @@
    "lint_kinds": {},
    "pass": true,
    "n_objects": 4,
+   "open_edges": 0,
+   "nonmanifold_edges": 0,
+   "meshes_not_watertight": 0,
    "n_ground_planes": 0,
    "glb_anim_channels": 0,
    "iou_glb": 1.0,
@@ -1707,6 +1862,7 @@
    "bbox_err_rel": 0.0,
    "probes_failed": [],
    "iou_native_rest": 1.0,
+   "iou_glb_vs_native": 1.0,
    "iou": 1.0,
    "checks": [],
    "checks_passed": 0,
@@ -1720,6 +1876,9 @@
    "timeout": false,
    "pass": true,
    "n_objects": 4,
+   "open_edges": 0,
+   "nonmanifold_edges": 0,
+   "meshes_not_watertight": 0,
    "n_ground_planes": 0,
    "glb_anim_channels": 0,
    "iou_glb": 1.0,
@@ -1732,13 +1891,14 @@
    "bbox_err_rel": 0.0,
    "probes_failed": [],
    "iou_native_rest": 1.0,
+   "iou_glb_vs_native": 1.0,
    "iou": 1.0,
    "checks": [],
    "checks_passed": 0,
    "checks_total": 0
   },
   "valid": true,
-  "secs": 0.17
+  "secs": 1.59
  },
  {
   "task": "sc03_colonnade",
@@ -1756,6 +1916,9 @@
    },
    "pass": true,
    "n_objects": 14,
+   "open_edges": 0,
+   "nonmanifold_edges": 0,
+   "meshes_not_watertight": 0,
    "n_ground_planes": 0,
    "glb_anim_channels": 0,
    "iou_glb": 1.0,
@@ -1768,6 +1931,7 @@
    "bbox_err_rel": 0.0,
    "probes_failed": [],
    "iou_native_rest": 1.0,
+   "iou_glb_vs_native": 1.0,
    "iou": 1.0,
    "checks": [],
    "checks_passed": 0,
@@ -1781,6 +1945,9 @@
    "timeout": false,
    "pass": true,
    "n_objects": 14,
+   "open_edges": 0,
+   "nonmanifold_edges": 0,
+   "meshes_not_watertight": 0,
    "n_ground_planes": 0,
    "glb_anim_channels": 0,
    "iou_glb": 1.0,
@@ -1793,13 +1960,14 @@
    "bbox_err_rel": 0.0,
    "probes_failed": [],
    "iou_native_rest": 1.0,
+   "iou_glb_vs_native": 1.0,
    "iou": 1.0,
    "checks": [],
    "checks_passed": 0,
    "checks_total": 0
   },
   "valid": true,
-  "secs": 1.28
+  "secs": 2.13
  },
  {
   "task": "sc04_row_beside",
@@ -1815,6 +1983,9 @@
    "lint_kinds": {},
    "pass": true,
    "n_objects": 4,
+   "open_edges": 0,
+   "nonmanifold_edges": 0,
+   "meshes_not_watertight": 0,
    "n_ground_planes": 0,
    "glb_anim_channels": 0,
    "iou_glb": 1.0,
@@ -1827,6 +1998,7 @@
    "bbox_err_rel": 0.0,
    "probes_failed": [],
    "iou_native_rest": 1.0,
+   "iou_glb_vs_native": 1.0,
    "iou": 1.0,
    "checks": [],
    "checks_passed": 0,
@@ -1840,6 +2012,9 @@
    "timeout": false,
    "pass": true,
    "n_objects": 4,
+   "open_edges": 0,
+   "nonmanifold_edges": 0,
+   "meshes_not_watertight": 0,
    "n_ground_planes": 0,
    "glb_anim_channels": 0,
    "iou_glb": 1.0,
@@ -1852,13 +2027,14 @@
    "bbox_err_rel": 0.0,
    "probes_failed": [],
    "iou_native_rest": 1.0,
+   "iou_glb_vs_native": 1.0,
    "iou": 1.0,
    "checks": [],
    "checks_passed": 0,
    "checks_total": 0
   },
   "valid": true,
-  "secs": 0.07
+  "secs": 0.16
  },
  {
   "task": "sc05_snowman",
@@ -1876,6 +2052,9 @@
    },
    "pass": true,
    "n_objects": 4,
+   "open_edges": 0,
+   "nonmanifold_edges": 0,
+   "meshes_not_watertight": 0,
    "n_ground_planes": 0,
    "glb_anim_channels": 0,
    "iou_glb": 1.0,
@@ -1888,6 +2067,7 @@
    "bbox_err_rel": 0.0,
    "probes_failed": [],
    "iou_native_rest": 1.0,
+   "iou_glb_vs_native": 1.0,
    "iou": 1.0,
    "checks": [
     {
@@ -1908,6 +2088,9 @@
    "timeout": false,
    "pass": true,
    "n_objects": 4,
+   "open_edges": 0,
+   "nonmanifold_edges": 0,
+   "meshes_not_watertight": 0,
    "n_ground_planes": 0,
    "glb_anim_channels": 0,
    "iou_glb": 1.0,
@@ -1920,6 +2103,7 @@
    "bbox_err_rel": 0.0,
    "probes_failed": [],
    "iou_native_rest": 1.0,
+   "iou_glb_vs_native": 1.0,
    "iou": 1.0,
    "checks": [
     {
@@ -1933,7 +2117,7 @@
    "checks_total": 1
   },
   "valid": true,
-  "secs": 0.16
+  "secs": 0.4
  },
  {
   "task": "sc06_benches_radial",
@@ -1951,6 +2135,9 @@
    },
    "pass": true,
    "n_objects": 8,
+   "open_edges": 0,
+   "nonmanifold_edges": 0,
+   "meshes_not_watertight": 0,
    "n_ground_planes": 0,
    "glb_anim_channels": 0,
    "iou_glb": 1.0,
@@ -1963,6 +2150,7 @@
    "bbox_err_rel": 0.0,
    "probes_failed": [],
    "iou_native_rest": 1.0,
+   "iou_glb_vs_native": 1.0,
    "iou": 1.0,
    "checks": [],
    "checks_passed": 0,
@@ -1976,6 +2164,9 @@
    "timeout": false,
    "pass": true,
    "n_objects": 8,
+   "open_edges": 0,
+   "nonmanifold_edges": 0,
+   "meshes_not_watertight": 0,
    "n_ground_planes": 0,
    "glb_anim_channels": 0,
    "iou_glb": 1.0,
@@ -1988,12 +2179,13 @@
    "bbox_err_rel": 0.0,
    "probes_failed": [],
    "iou_native_rest": 1.0,
+   "iou_glb_vs_native": 1.0,
    "iou": 1.0,
    "checks": [],
    "checks_passed": 0,
    "checks_total": 0
   },
   "valid": true,
-  "secs": 0.25
+  "secs": 0.59
  }
 ]

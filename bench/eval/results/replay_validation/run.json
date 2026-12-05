@@ -1,0 +1,69 @@
+{
+ "run": "replay_validation",
+ "started": "2026-12-04T20:45:42",
+ "git_commit": "df01150",
+ "args": {
+  "models": "replay:ref,replay:alt,replay:near,replay:broken",
+  "tracks": "hb,bpy",
+  "tasks": "",
+  "samples": 1,
+  "repair": true,
+  "run": "replay_validation",
+  "max_tokens": 16000,
+  "effort": null,
+  "bpy_prompt": "bpy",
+  "jobs": 6,
+  "http_retries": 0,
+  "approve_spend": null,
+  "force_budget": false,
+  "price_as": null,
+  "dry_run": false,
+  "print_prompt": null
+ },
+ "models": [
+  "replay:ref",
+  "replay:alt",
+  "replay:near",
+  "replay:broken"
+ ],
+ "tracks": [
+  "hb",
+  "bpy"
+ ],
+ "tasks": [
+  "an01_turntable",
+  "an02_slide_lift",
+  "an03_bob_oscillate",
+  "an04_orbit_camera",
+  "an05_ik_reach",
+  "hs01_plate_holes",
+  "hs02_rounded_block",
+  "hs03_hollow_cup",
+  "hs04_vase_revolve",
+  "hs05_loft_tower",
+  "hs06_lbracket_extrude",
+  "hs07_gear_radial",
+  "hs08_bent_pipe",
+  "hs09_ladder_array",
+  "ml01_product_shot",
+  "ml02_glass_neon",
+  "ml03_three_point",
+  "ml04_sun_colors",
+  "sc01_table",
+  "sc02_shelf_align",
+  "sc03_colonnade",
+  "sc04_row_beside",
+  "sc05_snowman",
+  "sc06_benches_radial"
+ ],
+ "iou_threshold": 0.85,
+ "prices_verified": false,
+ "budget_usd": null,
+ "system_prompt_tokens": {
+  "hb": 1845,
+  "bpy": 435
+ },
+ "finished": "2026-12-04T20:46:35",
+ "elapsed_s": 52.7,
+ "spent_usd": 0.0
+}

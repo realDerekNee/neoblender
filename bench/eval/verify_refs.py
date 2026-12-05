@@ -3,7 +3,7 @@
 
 For each task: run ref.hb and ref_bpy.py, then score each one *only against the other* (cross IoU,
 probes, checks). A task is valid when both cross-scores pass. Also reports hb lint on ref.hb and the
-.glb-vs-native IoU (exporter faithfulness).
+own-.glb-vs-own-native IoU (exporter faithfulness) and open-edge counts.
 
     python bench/eval/verify_refs.py [task_id ...] [--force]
 Writes bench/eval/results/ref_verification.{json,md}.
@@ -56,8 +56,8 @@ def main():
             return s
 
         print(f"[{tid}] {'OK ' if row['valid'] else 'BAD'} hb->bpyref {brief(h)} | bpy->hbref {brief(b)} | "
-              f"hb lint={h.get('lint_count')} {h.get('lint_kinds') or ''} | glb~native hb={h.get('iou_native_rest')} "
-              f"bpy={b.get('iou_native_rest')} ({row['secs']}s)")
+              f"hb lint={h.get('lint_count')} {h.get('lint_kinds') or ''} | open edges hb={h.get('open_edges')} bpy={b.get('open_edges')} | "
+              f"glb~native hb={h.get('iou_glb_vs_native')} bpy={b.get('iou_glb_vs_native')} ({row['secs']}s)")
     out_dir = os.path.join(score.EVAL_DIR, "results")
     os.makedirs(out_dir, exist_ok=True)
     if not args.tasks:
@@ -72,18 +72,18 @@ def write_md(rows, path):
     L = ["# Reference verification", "",
          "Each reference is scored against the *other* tool's reference only (cross-check). "
          "IoU = solid voxel IoU (static: exported .glb; animated: min over sampled frames, native evaluator).", "",
-         "| task | valid | IoU hb→bpy ref | IoU bpy→hb ref | probes ok | checks (hb / bpy) | hb lint | .glb≈native (hb / bpy) |",
-         "|---|:-:|--:|--:|:-:|:-:|---|:-:|"]
+         "| task | valid | IoU hb→bpy ref | IoU bpy→hb ref | probes ok | checks (hb / bpy) | hb lint | open edges (hb / bpy) | own .glb vs own native IoU (hb / bpy) |",
+         "|---|:-:|--:|--:|:-:|:-:|---|:-:|:-:|"]
     for r in rows:
         if "hb" not in r:
-            L.append(f"| {r['task']} | ✗ | – | – | – | – | {r.get('error', '')[:60]} | – |")
+            L.append(f"| {r['task']} | ✗ | – | – | – | – | {r.get('error', '')[:60]} | – | – |")
             continue
         h, b = r["hb"], r["bpy"]
         probes = "✓" if not (h.get("probes_failed") or b.get("probes_failed")) else "✗"
         lint = ", ".join(f"{k}×{v}" for k, v in (h.get("lint_kinds") or {}).items()) or "clean"
         L.append(f"| {r['task']} | {'✓' if r['valid'] else '✗'} | {h.get('iou')} | {b.get('iou')} | {probes} | "
                  f"{h.get('checks_passed')}/{h.get('checks_total')} / {b.get('checks_passed')}/{b.get('checks_total')} | "
-                 f"{lint} | {h.get('iou_native_rest')} / {b.get('iou_native_rest')} |")
+                 f"{lint} | {h.get('open_edges')} / {b.get('open_edges')} | {h.get('iou_glb_vs_native')} / {b.get('iou_glb_vs_native')} |")
     open(path, "w").write("\n".join(L) + "\n")
 
 
