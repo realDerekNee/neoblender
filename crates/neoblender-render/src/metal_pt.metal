@@ -25,6 +25,9 @@ constant uint TAB_RES = 16;
 // Compile-time specialization constants: dead-strip transparent intersection_query and volume math when unused.
 constant bool FC_HAS_TRANSPARENT [[function_constant(0)]];
 constant bool FC_HAS_VOLUME [[function_constant(1)]];
+// Alpha transparency and physical transmission are different scene features. Without any
+// transmissive BSDF, specialize away the large GGX refraction branches of the closure.
+constant bool FC_HAS_TRANSMISSION [[function_constant(2)]];
 
 struct Params {
     uint width, height, sample_start, sample_count;
@@ -672,7 +675,7 @@ inline Closure build_closure(device const MatG &m, device const float *tab, floa
 
     float ior = max(ior_in, 1e-5f);
     float trans = clamp(trans_in, 0.0f, 1.0f);
-    if (trans > WEIGHT_CUTOFF) {
+    if (FC_HAS_TRANSMISSION && trans > WEIGHT_CUTOFF) {
         float3 tw = w * trans;
         float3 tint_t = sqrt(cb);
         float eta = backfacing ? 1.0f / ior : ior;
@@ -714,7 +717,7 @@ inline float4 eval_lobe(thread const Lobe &l, float3 wi, float3 wo, bool geo_tra
         if (c <= 0.0f) return float4(0);
         return float4(l.weight * (c * INV_PI_F), c * INV_PI_F);
     }
-    if (l.kind != K_GLASS) {
+    if (!FC_HAS_TRANSMISSION || l.kind != K_GLASS) {
         if (geo_trans) return float4(0);
         float cni = dot(n, wi), cno = dot(n, wo);
         if (cni <= 0.0f || cno <= 0.0f) return float4(0);
@@ -796,7 +799,7 @@ inline bool sample_closure(thread const Closure &c, float3 wi, float4 u, thread 
         float3 h = to_world(hl, t, b, l.n);
         float chi = dot(wi, h);
         if (chi <= 0.0f) return false;
-        if (l.kind == K_GLASS) {
+        if (FC_HAS_TRANSMISSION && l.kind == K_GLASS) {
             float2 fc = fresnel_dielectric(chi, l.eta);
             float refl = fc.x;
             float tr = avg3(l.tint * (1.0f - fc.x));

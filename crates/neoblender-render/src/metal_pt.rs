@@ -292,12 +292,12 @@ struct Gpu {
     dev: Device,
     queue: Retained<ProtocolObject<dyn MTLCommandQueue>>,
     lib: Retained<ProtocolObject<dyn MTLLibrary>>,
-    /// Specialized megakernel pipelines indexed by `(has_transparent as usize) | ((has_volume as usize) << 1)`.
-    psos: [OnceLock<Result<Pso, String>>; 4],
+    /// Specialized megakernel pipelines indexed by the alpha, volume and transmission feature bits.
+    psos: [OnceLock<Result<Pso, String>>; 8],
     /// Wavefront unspecialized helper pipelines.
     wf_common: OnceLock<Result<WfCommonPsos, String>>,
     /// Wavefront specialized `(intersect, shade, shadow)` pipelines.
-    wf_spec: [OnceLock<Result<WfSpecPsos, String>>; 4],
+    wf_spec: [OnceLock<Result<WfSpecPsos, String>>; 8],
     /// Static lookup tables (identical for every render).
     tab: Buffer,
     sobol: Buffer,
@@ -314,10 +314,11 @@ struct Gpu {
 }
 
 impl Gpu {
-    fn make_spec_pso(&self, name: &str, has_transparent: bool, has_volume: bool) -> Result<Pso, String> {
+    fn make_spec_pso(&self, name: &str, has_transparent: bool, has_volume: bool, has_transmission: bool) -> Result<Pso, String> {
         let fc = MTLFunctionConstantValues::new();
         let ht = has_transparent;
         let hv = has_volume;
+        let hs = has_transmission;
         unsafe {
             fc.setConstantValue_type_atIndex(
                 NonNull::new(&ht as *const bool as *mut c_void).unwrap(),
@@ -328,6 +329,11 @@ impl Gpu {
                 NonNull::new(&hv as *const bool as *mut c_void).unwrap(),
                 MTLDataType::Bool,
                 1,
+            );
+            fc.setConstantValue_type_atIndex(
+                NonNull::new(&hs as *const bool as *mut c_void).unwrap(),
+                MTLDataType::Bool,
+                2,
             );
         }
         let func = self
@@ -353,10 +359,11 @@ impl Gpu {
         &self,
         has_transparent: bool,
         has_volume: bool,
+        has_transmission: bool,
     ) -> Result<&ProtocolObject<dyn MTLComputePipelineState>, String> {
-        let idx = (has_transparent as usize) | ((has_volume as usize) << 1);
+        let idx = (has_transparent as usize) | ((has_volume as usize) << 1) | ((has_transmission as usize) << 2);
         self.psos[idx]
-            .get_or_init(|| self.make_spec_pso("render", has_transparent, has_volume))
+            .get_or_init(|| self.make_spec_pso("render", has_transparent, has_volume, has_transmission))
             .as_deref()
             .map_err(|e| e.clone())
     }
@@ -376,14 +383,14 @@ impl Gpu {
             .map_err(|e| e.clone())
     }
 
-    fn wf_spec(&self, has_transparent: bool, has_volume: bool) -> Result<&WfSpecPsos, String> {
-        let idx = (has_transparent as usize) | ((has_volume as usize) << 1);
+    fn wf_spec(&self, has_transparent: bool, has_volume: bool, has_transmission: bool) -> Result<&WfSpecPsos, String> {
+        let idx = (has_transparent as usize) | ((has_volume as usize) << 1) | ((has_transmission as usize) << 2);
         self.wf_spec[idx]
             .get_or_init(|| {
                 Ok(WfSpecPsos {
-                    intersect: self.make_spec_pso("wf_intersect", has_transparent, has_volume)?,
-                    shade: self.make_spec_pso("wf_shade", has_transparent, has_volume)?,
-                    shadow: self.make_spec_pso("wf_shadow", has_transparent, has_volume)?,
+                    intersect: self.make_spec_pso("wf_intersect", has_transparent, has_volume, has_transmission)?,
+                    shade: self.make_spec_pso("wf_shade", has_transparent, has_volume, has_transmission)?,
+                    shadow: self.make_spec_pso("wf_shadow", has_transparent, has_volume, has_transmission)?,
                 })
             })
             .as_ref()
@@ -514,9 +521,9 @@ fn init() -> Result<Gpu, String> {
         dev,
         queue,
         lib,
-        psos: [OnceLock::new(), OnceLock::new(), OnceLock::new(), OnceLock::new()],
+        psos: std::array::from_fn(|_| OnceLock::new()),
         wf_common: OnceLock::new(),
-        wf_spec: [OnceLock::new(), OnceLock::new(), OnceLock::new(), OnceLock::new()],
+        wf_spec: std::array::from_fn(|_| OnceLock::new()),
         tab,
         sobol,
         ftab,
@@ -788,7 +795,7 @@ pub(crate) fn render(
             as_build_cb = Some(cb);
         }
         let has_transparent = !ids[1].is_empty();
-        let has_transmission = mats.iter().any(|m| m.p1[2] > 1e-4);
+        let has_transmission = mats.iter().any(|m| m.p1[2] > 1e-5);
         *sc_guard = Some(SceneGpuCache {
             key: scene_key,
             accels,
@@ -915,7 +922,7 @@ pub(crate) fn render(
     let batch;
     if use_wf {
         let wfc = g.wf_common()?;
-        let wfs = g.wf_spec(has_transparent, has_volume)?;
+        let wfs = g.wf_spec(has_transparent, has_volume, has_transmission)?;
         const WF_MAX_PATHS: usize = 1_310_720;
         let max_b = ((WF_MAX_PATHS / npx.max(1)) as u32).clamp(1, spp);
         batch = if adaptive_threshold > 0.0 { max_b.min(4) } else { max_b };
@@ -1202,7 +1209,7 @@ pub(crate) fn render(
         }
         _wf_guard_hold = Some(wf_guard);
     } else {
-        let pso = g.pso(has_transparent, has_volume)?;
+        let pso = g.pso(has_transparent, has_volume, has_transmission)?;
         // --- dispatch: a few samples per command buffer keeps each one far below the GPU watchdog ----
         let max_b = ((PATHS_PER_DISPATCH / npx.max(1)) as u32).clamp(1, spp);
         batch = if adaptive_threshold > 0.0 {
@@ -1622,7 +1629,7 @@ impl GpuAnimSession {
             tri_to_slot,
             group_slot,
             has_transparent: !ids[1].is_empty(),
-            has_transmission: mats.iter().any(|m| m.p1[2] > 1e-4),
+            has_transmission: mats.iter().any(|m| m.p1[2] > 1e-5),
             n_opaque: ids[0].len() as u32,
             n_lights: lights.len() as u32,
             n_mesh: meshl.len() as u32,
@@ -1853,7 +1860,7 @@ impl GpuAnimSession {
         let mut _wf_guard_hold = None;
         if use_wf {
             let wfc = g.wf_common()?;
-            let wfs = g.wf_spec(self.has_transparent, has_volume)?;
+            let wfs = g.wf_spec(self.has_transparent, has_volume, self.has_transmission)?;
             const WF_MAX_PATHS: usize = 1_310_720;
             let batch = ((WF_MAX_PATHS / npx.max(1)) as u32).clamp(1, sample_count);
             let need_paths = npx * (batch as usize);
@@ -2086,7 +2093,7 @@ impl GpuAnimSession {
             }
             _wf_guard_hold = Some(wf_guard);
         } else {
-            let pso = g.pso(self.has_transparent, has_volume)?;
+            let pso = g.pso(self.has_transparent, has_volume, self.has_transmission)?;
             let cb = g.queue.commandBuffer().ok_or("command buffer")?;
             let enc = cb.computeCommandEncoder().ok_or("compute encoder")?;
             enc.setComputePipelineState(pso);
