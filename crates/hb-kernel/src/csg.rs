@@ -332,10 +332,38 @@ impl BspNode {
 }
 
 /// True spatial radius vertex welding using 3x3x3 cell neighborhood search (zero grid-boundary misses!).
+/// FxHash-style hasher for integer grid keys: fast, and deterministic (no random seed). Maps hashed with it
+/// are only used for keyed lookups, never iterated, so results don't depend on the hash.
+#[derive(Default, Clone, Copy)]
+struct GridHasher(u64);
+
+impl std::hash::Hasher for GridHasher {
+    fn write(&mut self, bytes: &[u8]) {
+        for &b in bytes {
+            self.write_u64(b as u64);
+        }
+    }
+    #[inline]
+    fn write_u64(&mut self, v: u64) {
+        self.0 = (self.0.rotate_left(5) ^ v).wrapping_mul(0x51_7c_c1_b7_27_22_0a_95);
+    }
+    #[inline]
+    fn write_i64(&mut self, v: i64) {
+        self.write_u64(v as u64);
+    }
+    #[inline]
+    fn finish(&self) -> u64 {
+        self.0
+    }
+}
+
+type GridMap<K, V> = std::collections::HashMap<K, V, std::hash::BuildHasherDefault<GridHasher>>;
+
 fn weld_spatial(mesh: &mut TriMesh, eps: f64) {
     let eps2 = eps * eps;
     let inv = 1.0 / eps.max(1e-9);
-    let mut cells: BTreeMap<(i64, i64, i64), Vec<u32>> = BTreeMap::new();
+    let mut cells: GridMap<(i64, i64, i64), Vec<u32>> = GridMap::default();
+    cells.reserve(mesh.positions.len());
     let mut new_pos: Vec<[f64; 3]> = Vec::with_capacity(mesh.positions.len());
     let mut remap: Vec<u32> = vec![0; mesh.positions.len()];
 
