@@ -7,6 +7,7 @@
 //! - `neoblender serve [--port 8765]`: start the persistent HTTP worker.
 //! - `neoblender blender <status|shutdown>`: manage the persistent headless Blender bridge daemon.
 
+mod bpy;
 mod http;
 mod mcp;
 #[cfg(feature = "portable-math")]
@@ -42,7 +43,16 @@ fn run() -> Result<(), String> {
     }
 
     match args[1].as_str() {
-        "eval" => cmd_eval(&args[2..]),
+        "eval" => cmd_eval_scene(&args[2..], None),
+        "bpy" => bpy::run(&args[2..]),
+        "render" => {
+            let path = args
+                .get(2)
+                .ok_or("usage: neoblender render scene.json [eval options]")?;
+            let scene =
+                serde_json::from_slice(&std::fs::read(path).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+            cmd_eval_scene(&args[3..], Some(scene))
+        }
         "inspect" => cmd_inspect(&args[2..]),
         "mcp" => {
             neoblender_render::prepare_persistent();
@@ -79,7 +89,7 @@ fn run() -> Result<(), String> {
     }
 }
 
-fn cmd_eval(args: &[String]) -> Result<(), String> {
+fn cmd_eval_scene(args: &[String], ir: Option<neoblender_ir::Scene>) -> Result<(), String> {
     let t_total = Instant::now();
     let mut script_path: Option<String> = None;
     let mut outs: Vec<String> = Vec::new();
@@ -231,20 +241,25 @@ fn cmd_eval(args: &[String]) -> Result<(), String> {
         neoblender_render::prewarm_gpu();
     }
 
-    let src = match script_path.as_deref() {
-        None | Some("-") => {
-            let mut s = String::new();
-            std::io::stdin()
-                .read_to_string(&mut s)
-                .map_err(|e| format!("read stdin: {}", e))?;
-            s
-        }
-        Some(p) => std::fs::read_to_string(p).map_err(|e| format!("read {}: {}", p, e))?,
-    };
-
     let t_eval = Instant::now();
     let mut session = SceneSession::new();
-    let (summary, _) = session.eval_script(&src, true)?;
+    let (summary, _) = if let Some(scene) = ir {
+        session.scene = scene;
+        session.observe_delta()
+    } else {
+        let src = match script_path.as_deref() {
+            None | Some("-") => {
+                let mut s = String::new();
+                std::io::stdin()
+                    .read_to_string(&mut s)
+                    .map_err(|e| format!("read stdin: {}", e))?;
+                s
+            }
+            Some(p) => std::fs::read_to_string(p).map_err(|e| format!("read {}: {}", p, e))?,
+        };
+
+        session.eval_script(&src, true)?
+    };
     let eval_ms = t_eval.elapsed().as_secs_f64() * 1000.0;
     let eval_frame_num = frame.unwrap_or(session.scene.timeline.start_frame as f64);
 
@@ -549,6 +564,8 @@ USAGE:
     --eevee <out.png>      Render via persistent Blender 5.3 EEVEE
     --width N --height N --samples N --frame F --lint --json
 
+  neoblender bpy <script.py> [--native-only|--blender-only] [--ir scene.json] [eval options]
+  neoblender render <scene.json> [eval options]
   neoblender inspect <file.blend> [--export-glb proxy.glb]
   neoblender mcp                   Start ultra-compact 5-tool MCP server on stdio
   neoblender serve [--port 8765]   Start lightweight HTTP worker daemon

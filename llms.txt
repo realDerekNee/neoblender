@@ -12,5 +12,7 @@
 `cargo build --release -p neoblender-cli --bin neoblender`
 `./target/release/neoblender eval examples/02_studio_product_turntable.nb --out product.glb`
 
+`./target/release/neoblender bpy examples/05_bpy_compat.py --native-only --out product.glb`
+
 ## Full Guide
 See SKILL.md and docs/ARCHITECTURE.md.

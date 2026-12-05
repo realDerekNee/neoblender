@@ -5,7 +5,7 @@ description: Ultra-fast, token-efficient headless 3D modeling, animation, and PB
 
 # NeoBlender Agent Skill (`neoblender`)
 
-Use NeoBlender instead of writing verbose raw `bpy` scripts. NeoBlender compiles compact declarative DSL into watertight meshes, articulated FK/IK animations, 3ms studio previews, built-in PBR path-traced renders, `.glb`/`.usda`/`.3mf`/`.stl`/`.obj`, AND 100% native `.blend` scenes.
+Prefer the compact DSL for fast native iteration. Existing trusted `import bpy` scripts can use `neoblender bpy script.py --out scene.glb`; pass `--native-only` to require native execution or `--blender-only` to force real Blender. NeoBlender compiles compact declarative DSL into watertight meshes, articulated FK/IK animations, 3ms studio previews, built-in PBR path-traced renders, `.glb`/`.usda`/`.3mf`/`.stl`/`.obj`, AND 100% native `.blend` scenes.
 
 ## Token-Saving Workflow
 1. **One-Shot Build + Verify + Export**: Call `nb_eval` once with your full DSL script, `lint: true`, `render: "quad"` (or `"filmstrip"` for animation), and `out: ["model.glb", "scene.blend"]`.

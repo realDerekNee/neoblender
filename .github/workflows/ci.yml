@@ -1,6 +1,7 @@
 name: CI
 
 on:
+  workflow_dispatch:
   push:
     branches: [main, v0.2-dev]
   pull_request:
@@ -18,7 +19,6 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
-      - uses: Swatinem/rust-cache@v2
       - name: Check formatting
         run: cargo fmt --all -- --check
       - name: Run clippy
@@ -34,11 +34,12 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
       - name: Run unit and integration tests (core crates)
         run: cargo test --release --workspace --exclude neoblender-bridge
       - name: Build release CLI binary
         run: cargo build --release -p neoblender-cli --bin neoblender
+      - name: Smoke test native bpy entry
+        run: ./target/release/neoblender bpy examples/05_bpy_compat.py --native-only --out /tmp/native.glb
       - name: Smoke test CLI on showcase scenes
         run: |
           for s in examples/01_precision_flange.nb examples/02_studio_product_turntable.nb examples/03_robot_arm_ik.nb examples/04_architectural_pavilion.nb; do
@@ -51,7 +52,6 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
       - name: Run core tests on CPU
         env:
           HB_DEVICE: cpu

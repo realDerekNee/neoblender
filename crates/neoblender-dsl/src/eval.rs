@@ -1795,6 +1795,10 @@ impl SceneSession {
                     mat.clearcoat = v.as_f64("clearcoat")? as f32;
                     customized = true;
                 }
+                if let Some(v) = a.kw.get("coat_roughness").or_else(|| a.kw.get("clearcoat_roughness")) {
+                    mat.clearcoat_roughness = v.as_f64("coat_roughness")? as f32;
+                    customized = true;
+                }
                 if let Some(v) = a.kw.get("emission_color").or_else(|| a.kw.get("emission")) {
                     mat.emission = v.as_color("emission")?;
                     if mat.emission_strength == 0.0 {

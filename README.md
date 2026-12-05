@@ -15,7 +15,13 @@ mkdir -p out
 
 ![NeoBlender product turntable alongside Blender Cycles](docs/images/02_studio_product_turntable_compare.png)
 
-The compact `.nb` DSL is the native entrance. Existing `.hb` scripts and the `hb` / `hyperblend` CLI names are supported as legacy aliases.
+**Two entrances, one native scene IR:** use the compact `.nb` DSL above or a familiar `import bpy` Python script.
+
+```bash
+./target/release/neoblender bpy examples/05_bpy_compat.py --native-only --out out/bpy.glb --pathtrace out/bpy.png -W 640 -H 480 -s 12
+```
+
+The bpy entrance runs supported primitives, materials, transforms, modifiers and keyframes without launching Blender. Unsupported scripts are handed to the resident Blender bridge unless `--native-only` is used. The native subset is strict and not full bpy; see [compatibility](docs/BPY_COMPAT.md). Existing `.hb` scripts and the `hb` / `hyperblend` CLI names are supported as legacy aliases.
 
 ---
 

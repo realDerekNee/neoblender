@@ -17,6 +17,18 @@ mod tests {
     use neoblender_kernel::{analyze_scene_lint, evaluate_frame};
 
     #[test]
+    fn blender_word_aliases_preserve_scene_geometry_and_materials() {
+        let mut old = SceneSession::new();
+        let mut new = SceneSession::new();
+        old.eval_script("a = box(1,1,1) | shell(0.05, open=\"top\") | mat(\"clear_glass\", color=#eef8ff, transmission=0.7, clearcoat=0.3)",true).unwrap();
+        new.eval_script("a = box(1,1,1) | solidify(0.05, open=\"top\") | material(\"clear_glass\", base_color=#eef8ff, transmission_weight=0.7, coat_weight=0.3)",true).unwrap();
+        assert_eq!(
+            serde_json::to_value(&old.scene).unwrap(),
+            serde_json::to_value(&new.scene).unwrap()
+        );
+    }
+
+    #[test]
     fn eval_all_showcase_scripts_cleanly() {
         let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples");
         for name in [
