@@ -42,6 +42,7 @@ fn fade(t: f32) -> f32 {
     t * t * t * (t * (t * 6.0 - 15.0) + 10.0)
 }
 
+#[cfg(test)]
 #[inline]
 fn negate_if(v: f32, cond: u32) -> f32 {
     if cond != 0 {
@@ -51,6 +52,7 @@ fn negate_if(v: f32, cond: u32) -> f32 {
     }
 }
 
+#[cfg(test)]
 #[inline]
 fn grad3(hash: u32, x: f32, y: f32, z: f32) -> f32 {
     let h = hash & 15;
@@ -72,8 +74,46 @@ fn bi_mix(v0: f32, v1: f32, v2: f32, v3: f32, x: f32, y: f32) -> f32 {
     (1.0 - y) * (v0 * x1 + v1 * x) + y * (v2 * x1 + v3 * x)
 }
 
+/// Branch-free `grad3` (same result bit-for-bit: negation is a sign-bit flip), so the 8 corners vectorize.
+#[inline(always)]
+fn grad3_bits(h: u32, x: f32, y: f32, z: f32) -> f32 {
+    let h = h & 15;
+    let u = if h < 8 { x } else { y };
+    let vt = if h == 12 || h == 14 { x } else { z };
+    let v = if h < 4 { y } else { vt };
+    f32::from_bits(u.to_bits() ^ ((h & 1) << 31)) + f32::from_bits(v.to_bits() ^ ((h & 2) << 30))
+}
+
+/// Cycles `perlin_3d`, written as 8 corner lanes so LLVM vectorizes the Jenkins hashes (NEON/SSE),
+/// like Cycles' own SSE path. Bit-identical to the scalar port (checked in tests).
 #[inline]
 fn perlin_3d(x: f32, y: f32, z: f32) -> f32 {
+    let (xi, fx) = floor_frac(x);
+    let (yi, fy) = floor_frac(y);
+    let (zi, fz) = floor_frac(z);
+    let u = fade(fx);
+    let v = fade(fy);
+    let w = fade(fz);
+    let (x0, y0, z0) = (xi as u32, yi as u32, zi as u32);
+    let mut h = [0u32; 8];
+    for (k, hk) in h.iter_mut().enumerate() {
+        let k = k as u32;
+        *hk = hash_uint3(x0.wrapping_add(k & 1), y0.wrapping_add((k >> 1) & 1), z0.wrapping_add(k >> 2));
+    }
+    let mut g = [0.0f32; 8];
+    for (k, gk) in g.iter_mut().enumerate() {
+        let px = if k & 1 != 0 { fx - 1.0 } else { fx };
+        let py = if k & 2 != 0 { fy - 1.0 } else { fy };
+        let pz = if k & 4 != 0 { fz - 1.0 } else { fz };
+        *gk = grad3_bits(h[k], px, py, pz);
+    }
+    let a = bi_mix(g[0], g[1], g[2], g[3], u, v);
+    let b = bi_mix(g[4], g[5], g[6], g[7], u, v);
+    (1.0 - w) * a + w * b
+}
+
+#[cfg(test)]
+fn perlin_3d_scalar(x: f32, y: f32, z: f32) -> f32 {
     let (xi, fx) = floor_frac(x);
     let (yi, fy) = floor_frac(y);
     let (zi, fz) = floor_frac(z);
@@ -305,6 +345,19 @@ pub fn graph_from_fac(proc: &ProceduralTex, base_color: [f32; 3], roughness: f32
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn vector_perlin_is_bit_identical() {
+        let mut st = 0x9e37_79b9u32;
+        let mut r = || {
+            st = super::hash_uint3(st, 7, 11);
+            (st as f32 / u32::MAX as f32 - 0.5) * 200.0
+        };
+        for _ in 0..200_000 {
+            let (x, y, z) = (r(), r(), r());
+            assert_eq!(super::perlin_3d(x, y, z).to_bits(), super::perlin_3d_scalar(x, y, z).to_bits(), "{x} {y} {z}");
+        }
+    }
 
     #[test]
     fn hash_matches_cycles_reference_values() {

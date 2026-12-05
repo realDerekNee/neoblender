@@ -1,6 +1,6 @@
 use crate::selectors::{canonical_vertices, select_edges, select_faces, Selector};
 use hb_ir::{Mat4, Quat, TriMesh, Vec3};
-use std::collections::{BTreeMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 /// Group coplanar adjacent triangles into planar face regions.
 struct PlanarFace {
@@ -560,10 +560,10 @@ pub fn bevel_mesh(mesh: &TriMesh, amount: f64, selector: &Selector, segments: u3
     out
 }
 
-fn bevel_fallback_simple(mesh: &TriMesh, amount: f64, selected: &HashSet<(u32, u32)>) -> TriMesh {
+fn bevel_fallback_simple(mesh: &TriMesh, amount: f64, selected: &BTreeSet<(u32, u32)>) -> TriMesh {
     // Gentle Taubin/vertex-inset smoothing on vertices touching selected edges when planar faces have complex CSG holes
     let (remap, _) = canonical_vertices(mesh);
-    let mut touched = HashSet::new();
+    let mut touched = BTreeSet::new();
     for &(u, v) in selected {
         touched.insert(u);
         touched.insert(v);
@@ -585,7 +585,7 @@ fn bevel_fallback_simple(mesh: &TriMesh, amount: f64, selected: &HashSet<(u32, u
 pub fn shell_mesh(mesh: &TriMesh, thickness: f64, open_selector: Option<&Selector>) -> TriMesh {
     let t = thickness.abs().max(1e-5);
     let (remap, canon_pos) = canonical_vertices(mesh);
-    let open_faces: HashSet<usize> = open_selector
+    let open_faces: BTreeSet<usize> = open_selector
         .map(|s| select_faces(mesh, s))
         .unwrap_or_default();
 
@@ -697,7 +697,7 @@ fn loop_subdivide_once(mesh: &TriMesh) -> TriMesh {
 
     // Map undirected edge -> opposite vertices across adjacent triangles
     let mut edge_opp: BTreeMap<(u32, u32), Vec<u32>> = BTreeMap::new();
-    let mut neighbors: Vec<HashSet<u32>> = vec![HashSet::new(); n_v];
+    let mut neighbors: Vec<BTreeSet<u32>> = vec![BTreeSet::new(); n_v];
 
     for &[a, b, c] in &mesh.indices {
         neighbors[a as usize].insert(b);

@@ -42,8 +42,48 @@ const fn build_directions() -> [[u32; 32]; 4] {
     d
 }
 
+/// Sobol is linear over GF(2): sobol(i) = XOR of the direction numbers of i's set bits. Splitting the
+/// index into bytes gives 4 table lookups per dimension instead of a 32-step bit loop (the Owen-scrambled
+/// index is a full 32-bit value, so the loop always ran 32 data-dependent iterations). 16 KB, fits L1.
+const SOBOL_BYTES: [[[u32; 256]; 4]; 4] = build_byte_tables();
+
+const fn build_byte_tables() -> [[[u32; 256]; 4]; 4] {
+    let mut t = [[[0u32; 256]; 4]; 4];
+    let mut d = 0;
+    while d < 4 {
+        let mut b = 0;
+        while b < 4 {
+            let mut v = 0;
+            while v < 256 {
+                let mut x = 0u32;
+                let mut k = 0;
+                while k < 8 {
+                    if v & (1 << k) != 0 {
+                        x ^= SOBOL_DIRS[d][b * 8 + k];
+                    }
+                    k += 1;
+                }
+                t[d][b][v] = x;
+                v += 1;
+            }
+            b += 1;
+        }
+        d += 1;
+    }
+    t
+}
+
 #[inline]
 fn sobol(index: u32, dim: usize) -> u32 {
+    let t = &SOBOL_BYTES[dim];
+    t[0][(index & 0xff) as usize]
+        ^ t[1][((index >> 8) & 0xff) as usize]
+        ^ t[2][((index >> 16) & 0xff) as usize]
+        ^ t[3][(index >> 24) as usize]
+}
+
+#[cfg(test)]
+fn sobol_reference(index: u32, dim: usize) -> u32 {
     let dirs = &SOBOL_DIRS[dim];
     let mut x = 0u32;
     let mut i = index;
@@ -140,7 +180,7 @@ impl Sampler {
         self.group += 1;
         let idx = nested_uniform_scramble(self.sample_index, seed);
         let _ = INV_2_32;
-        to_unit(nested_uniform_scramble(sobol(idx, 0), hash_u32(seed ^ 0x68e3_1da4)))
+        to_unit(nested_uniform_scramble(idx.reverse_bits(), hash_u32(seed ^ 0x68e3_1da4)))
     }
 }
 
@@ -167,6 +207,18 @@ mod tests {
             let y = (p[1] * 4.0) as usize;
             assert!(!s_cells[y * 4 + x], "scrambled cell reused at i={i}");
             s_cells[y * 4 + x] = true;
+        }
+    }
+
+    #[test]
+    fn byte_tables_match_bit_loop() {
+        let mut x = 0x1234_5678u32;
+        for _ in 0..20000 {
+            x = hash_u32(x);
+            for d in 0..4 {
+                assert_eq!(sobol(x, d), sobol_reference(x, d));
+            }
+            assert_eq!(sobol(x, 0), x.reverse_bits());
         }
     }
 

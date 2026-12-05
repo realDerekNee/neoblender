@@ -1,5 +1,5 @@
 use hb_ir::{TriMesh, Vec3};
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Selector {
@@ -38,7 +38,7 @@ impl Selector {
 /// Build canonical vertex mapping so vertices at the same 3D coordinate share topological identity.
 pub fn canonical_vertices(mesh: &TriMesh) -> (Vec<u32>, Vec<Vec3>) {
     let inv = 1e6;
-    let mut map: HashMap<(i64, i64, i64), u32> = HashMap::with_capacity(mesh.positions.len());
+    let mut map: BTreeMap<(i64, i64, i64), u32> = BTreeMap::new();
     let mut canon_pos: Vec<Vec3> = Vec::new();
     let mut remap = Vec::with_capacity(mesh.positions.len());
     for &p in &mesh.positions {
@@ -54,10 +54,10 @@ pub fn canonical_vertices(mesh: &TriMesh) -> (Vec<u32>, Vec<Vec3>) {
 }
 
 /// Select triangle indices matching the semantic selector.
-pub fn select_faces(mesh: &TriMesh, sel: &Selector) -> HashSet<usize> {
+pub fn select_faces(mesh: &TriMesh, sel: &Selector) -> BTreeSet<usize> {
     let aabb = mesh.aabb();
     let z_tol = aabb.size().z.max(1e-3) * 0.02;
-    let mut out = HashSet::new();
+    let mut out = BTreeSet::new();
 
     for (ti, &[ia, ib, ic]) in mesh.indices.iter().enumerate() {
         let a = Vec3::from_array(mesh.positions[ia as usize]);
@@ -96,13 +96,13 @@ pub fn select_faces(mesh: &TriMesh, sel: &Selector) -> HashSet<usize> {
 }
 
 /// Select canonical undirected edges `(min_v, max_v)` matching the semantic selector.
-pub fn select_edges(mesh: &TriMesh, sel: &Selector) -> HashSet<(u32, u32)> {
+pub fn select_edges(mesh: &TriMesh, sel: &Selector) -> BTreeSet<(u32, u32)> {
     let (remap, canon_pos) = canonical_vertices(mesh);
     let aabb = mesh.aabb();
     let z_tol = aabb.size().z.max(1e-3) * 0.03;
 
     // Map each undirected canonical edge to adjacent triangle normals
-    let mut edge_tris: HashMap<(u32, u32), Vec<Vec3>> = HashMap::new();
+    let mut edge_tris: BTreeMap<(u32, u32), Vec<Vec3>> = BTreeMap::new();
     for &[ia, ib, ic] in &mesh.indices {
         let a = Vec3::from_array(mesh.positions[ia as usize]);
         let b = Vec3::from_array(mesh.positions[ib as usize]);
@@ -120,7 +120,7 @@ pub fn select_edges(mesh: &TriMesh, sel: &Selector) -> HashSet<(u32, u32)> {
         }
     }
 
-    let mut out = HashSet::new();
+    let mut out = BTreeSet::new();
     for (&(u, v), normals) in &edge_tris {
         if normals.len() < 2 {
             continue;
