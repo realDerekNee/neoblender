@@ -17,11 +17,13 @@ Use HyperBlend instead of writing verbose raw `bpy` scripts. HyperBlend compiles
 ## Compact DSL Cheatsheet
 
 ### Primitives
-`box(w, d, h)` · `cube(s)` · `cyl(r, h, segs=32)` · `cone(r1, r2, h, segs=32)` · `prism(sides, r, h)` · `sphere(r, segs=32)` · `torus(major, minor)` · `capsule(r, h)` · `plane(w, d)` · `extrude(pts=[(x,y),...], h=1)` · `revolve(profile=[(r,z),...], segs=36)` · `tube(path=[(x,y,z),...], r=0.1)` · `loft(rings=[[...],...])` · `load("asset.glb"|"a.obj"|"a.stl")`
+`box(w, d, h)` · `cube(s)` · `cyl(r, h, segs=32)` · `cone(r1, r2, h, segs=32)` · `prism(sides, r, h)` · `sphere(r, segs=32)` · `torus(major, minor, segs=32, minor_segs=16)` · `capsule(r, h)` · `plane(w, d)` · `extrude(pts=[(x,y),...], h=1)` · `revolve(profile=[(r,z),...], segs=36)` · `tube(path=[(x,y,z),...], r=0.1, segs=16)` · `loft(rings=[[...],...])` · `load("asset.glb"|"a.obj"|"a.stl")`
+- Primitives are centered on the origin (z from -h/2 to h/2, `extrude` too), except `revolve`, which keeps the profile's z. Add `| ground()` to stand them on z=0.
+- `from_pos=`/`to_pos=` place an object's bottom-center (the summary's `pos` is its box center): after `| ground() | move(1,0,0)` it sits at (1,0,0).
 
 ### Pipe Operators (`|`)
 - Modeling: `bevel(amt, sel="all", segs=2)` · `shell(thick, open="top")` · `subsurf(levels=2)` · `decimate(ratio=0.5)`
-- Booleans: `cut(tool, at=[...])` · `union(tool, at=[...])` · `intersect(tool)` · `merge(other)`
+- Booleans: `cut(tool, at=[...])` · `union(tool, at=[...])` · `intersect(tool)` · `merge(other)` (keep cutter `segs` ≤ 96)
 - Arrays: `mirror(axis="x", merge=true)` · `array_linear(count, offset=(x,y,z))` · `array_radial(count, axis="z", angle=360)`
 - Placement: `move(x,y,z)` · `rot(rx,ry,rz)` · `scale(s)` · `fit(size, by="height")` · `ground()` · `on(target, gap=0)` · `align(target, x="center", y="center")` · `beside(target, dir="+x", gap=0)`
 - Material: `mat(preset, color=#rrggbb, metallic=0..1, roughness=0..1, ior=1.5, transmission=0..1, clearcoat=0..1, emission=#rrggbb, emission_strength=5, tex="noise"|"checker"|"wood"|"marble"|"brushed", scale=4)`
@@ -32,13 +34,18 @@ Use HyperBlend instead of writing verbose raw `bpy` scripts. HyperBlend compiles
 - `env("studio_softbox"|"overcast"|"sunset"|"night_neon"|"dark_studio"|"solid", strength=1.2)`
 - `light_area("key", pos=(3,-3,4), target=(0,0,0.5), size=(2,2), energy=200, color=#fff7ec)`
 - `light_sun("sun", dir=(-0.6,-0.5,-1), energy=3.5)` · `light_point(...)` · `light_spot(...)`
-- `cam("hero", frame="all", angle=(38, 25), fill=0.72, lens=50, dof_fstop=2.8)`
+- `cam("hero", frame="all", angle=(38, 25), fill=0.72, lens=50, dof_fstop=2.8)` · exact placement: `cam("hero", pos=(4,-4,2), target=(0,0,0.5), lens=35)`
 
 ### Animation & Articulated Rigs (FK + IK)
 - `timeline(fps=30, frames=90)`
 - `anim(obj, 0..60, move=(0,0,1), rot=(0,0,180), scale=(1.2,1.2,1.2), ease="cubic_in_out")`
+  - `move=` / `rot=` are offsets from the object's **rest** transform, not from the end of an earlier `anim`; `scale=` is the end scale.
+  - To chain moves, give each leg absolute positions:
+    `anim(b, 0..40, to_pos=(1,0,0), ease="linear")` then `anim(b, 40..60, from_pos=(1,0,0), to_pos=(1,0,0.5), ease="linear")` (also `from_rot=`, `from_scale=`).
 - Easing: `linear`, `ease_in`, `ease_out`, `ease_in_out`, `cubic_in_out`, `spring`, `bounce`, `step`
-- Verbs: `turntable(obj, 0..90, deg=360)` · `orbit_cam("hero", target=obj, 0..90, deg=180, elev=25, radius=3.0)` · `dolly_cam("hero", from=(...), to=(...), target=(...), 0..90)` · `follow_path(obj, points=[...], 0..90)` · `oscillate(obj, axis="z", amp=0.15, freq=2, 0..90)`
+  - Defaults: `anim`, `ik`, `dolly_cam` and `follow_path` use `cubic_in_out`; `turntable` and `orbit_cam` use `linear`.
+  - Pass `ease="linear"` for constant speed.
+- Verbs: `turntable(obj, 0..90, deg=360)` · `orbit_cam("hero", target=obj, 0..90, deg=180, elev=25, radius=3.0, start_angle=-45)` (azimuth in degrees from +x) · `dolly_cam("hero", from=(...), to=(...), target=(...), 0..90)` · `follow_path(obj, points=[...], 0..90)` · `oscillate(obj, axis="z", amp=0.15, freq=2, 0..90)` (sine, `freq` = cycles over the range)
 - Rigs & IK:
 ```hb
 rig("arm") {
