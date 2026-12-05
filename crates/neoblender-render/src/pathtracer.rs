@@ -1025,6 +1025,13 @@ struct Lobe {
     albedo: [f32; 3],
 }
 
+/// A guide follows only nearly perfect GGX paths (perceptual roughness <= 0.075).
+const GUIDE_ROUGHNESS: f32 = 0.075;
+
+fn is_delta_guide(l: &Lobe) -> bool {
+    l.kind != LobeKind::Diffuse && l.guide_alpha <= GUIDE_ROUGHNESS * GUIDE_ROUGHNESS
+}
+
 const MAX_LOBES: usize = 5;
 
 struct Closure {
@@ -1638,6 +1645,213 @@ fn sample_vol_distance(ctx: &Ctx, o: [f32; 3], d: [f32; 3], t_geo: f32, u0: f32,
     Some((t, scale(mul(sigma_t, tr_v), 1.0 / pdf_t)))
 }
 
+// Follow ideal (zero microfacet roughness) guide rays independently of noisy
+// radiance paths. Shared stratified alpha/Fresnel decisions retain the expected
+// mixture while making the refracted contours coherent between neighboring
+// pixels. No light sampling, Russian roulette, or indirect glossy blur is used.
+fn specular_guide(
+    ctx: &Ctx,
+    mut o: [f32; 3],
+    mut d: [f32; 3],
+    first: Option<Hit>,
+    mut s: Sampler,
+    mut path_len: f32,
+) -> ([f32; 3], [f32; 3]) {
+    let mut hit = first;
+    let mut tp = [1.0; 3];
+    for _ in 0..32 {
+        let Some(h) = hit else {
+            return (mul(tp, ctx.env.eval(d).map(|v| v.min(1.0))), [0.0; 3]);
+        };
+        let tri = &ctx.cpu_tris()[h.tri as usize];
+        let mi = &ctx.mats[tri.mat_idx as usize];
+        let p = add(o, scale(d, h.t));
+        path_len += h.t;
+        let u = s.next4();
+        if mi.transparency > 0.0 && u[0] < mi.transparency {
+            o = p;
+        } else {
+            let wi = neg(d);
+            let backfacing = dot(tri.geo_n, wi) < 0.0;
+            let ng = if backfacing { neg(tri.geo_n) } else { tri.geo_n };
+            let mut n = tri.interpolate_normal(h.u, h.v);
+            let (base, rough) = if mi.has_proc {
+                let inv = &ctx.obj_inv[tri.obj_idx as usize];
+                let co = xform_point(inv, p);
+                let hc = eval_height(&mi.m.procedural, co);
+                let ts = graph_from_fac(&mi.m.procedural, mi.m.base_color, mi.m.roughness, hc);
+                if let Some((strength, distance)) = mi.bump {
+                    let eps = (0.1 * path_len * ctx.pixel_spread).max(1e-5);
+                    let (tt, bb) = make_frame(n);
+                    let hx = eval_height(&mi.m.procedural, add(co, xform_dir(inv, scale(tt, eps))));
+                    let hy = eval_height(&mi.m.procedural, add(co, xform_dir(inv, scale(bb, eps))));
+                    let grad = add(scale(tt, (hx - hc) / eps), scale(bb, (hy - hc) / eps));
+                    let nb = normalize(sub(n, scale(grad, distance)));
+                    n = normalize(add(scale(nb, strength), scale(n, 1.0 - strength)));
+                }
+                (ts.albedo, ts.roughness)
+            } else {
+                (mi.m.base_color, mi.m.roughness)
+            };
+            if backfacing {
+                n = neg(n);
+            }
+            let cl = build_closure(mi, base, rough, n, ng, wi, backfacing, 0.0);
+            let mut diff_alb = [0.0; 3];
+            let mut spec_alb = [0.0; 3];
+            let mut nsum = [0.0; 3];
+            let mut spec_w = 0.0;
+            for l in &cl.lobes[..cl.n] {
+                if is_delta_guide(l) {
+                    spec_alb = add(spec_alb, l.albedo);
+                    spec_w += l.sw;
+                } else {
+                    diff_alb = add(diff_alb, l.albedo);
+                }
+                nsum = add(nsum, scale(l.n, l.sw));
+            }
+            if spec_w <= 0.0 || spec_w < 0.75 * cl.sw_sum {
+                return (
+                    mul(tp, diff_alb),
+                    normalize(if dot(nsum, nsum) > 0.0 { nsum } else { n }),
+                );
+            }
+            let mut target = u[1] * spec_w;
+            let mut selected = None;
+            for l in &cl.lobes[..cl.n] {
+                if is_delta_guide(l) {
+                    selected = Some(l);
+                    target -= l.sw;
+                    if target < 0.0 {
+                        break;
+                    }
+                }
+            }
+            let l = selected.expect("positive delta lobe weight");
+            let ci = dot(wi, l.n).max(0.0);
+            let refl = sub(scale(l.n, 2.0 * ci), wi);
+            let mut wo = refl;
+            if l.kind == LobeKind::Glass {
+                let (fr, ct) = fresnel_dielectric(ci, l.eta);
+                let pr = fr / (fr + (1.0 - fr) * avg(l.tint_t)).max(1e-12);
+                if u[2] >= pr && ct > 0.0 {
+                    let inv = 1.0 / l.eta;
+                    let refr = normalize(sub(scale(l.n, ci * inv - ct), scale(wi, inv)));
+                    if dot(ng, refr) < 0.0 {
+                        wo = refr;
+                    }
+                }
+            }
+            tp = mul(tp, spec_alb);
+            d = wo;
+            o = offset_origin(p, ng, d);
+        }
+        hit = intersect(ctx.bvh4(), o, d, f32::INFINITY, h.tri);
+    }
+    // Bounded cost on trapped mirror paths; unlike radiance, no energy is lost
+    // by terminating the auxiliary guide after the cap.
+    (mul(tp, ctx.env.eval(d).map(|v| v.min(1.0))), [0.0; 3])
+}
+
+#[cfg(test)]
+mod guide_tests {
+    use super::*;
+
+    // Oblique rays distinguish the true refracted and reflected target from
+    // straight-through background. The red rough-metal target must terminate
+    // the guide at roughness 0.12; the old alpha threshold passed through it.
+    #[test]
+    fn ideal_glass_and_mirror_guide_hit_rough_surface() {
+        fn tri(z: f32, x: f32, r: f32, mat: u32, normal: [f32; 3]) -> PackedTri {
+            PackedTri {
+                v0: [x - r, -r, z],
+                e1: [2.0 * r, 0.0, 0.0],
+                e2: [r, 2.0 * r, 0.0],
+                n0: normal,
+                n1: normal,
+                n2: normal,
+                geo_n: normal,
+                uv0: [0.0; 2],
+                uv1: [0.0; 2],
+                uv2: [0.0; 2],
+                mat_idx: mat,
+                obj_idx: 0,
+            }
+        }
+        fn mat(m: Material) -> MatInfo {
+            MatInfo {
+                m,
+                emission: [0.0; 3],
+                transparency: 0.0,
+                bump: None,
+                has_proc: false,
+            }
+        }
+        for glass in [true, false] {
+            let mut scene = neoblender_ir::Scene::new();
+            scene.environment.preset = neoblender_ir::EnvPreset::Solid;
+            scene.environment.strength = 0.0;
+            let mut front = if glass {
+                Material::preset("clear_glass")
+            } else {
+                Material::preset("mirror")
+            };
+            front.base_color = [1.0; 3];
+            front.alpha = 1.0;
+            front.roughness = 0.02;
+            if glass {
+                front.transmission = 1.0;
+                front.ior = 1.5;
+            }
+            let back = Material {
+                base_color: [0.9, 0.07, 0.02],
+                roughness: 0.12,
+                ..Material::preset("gold")
+            };
+            let target = if glass {
+                tri(-1.0, 0.4364, 0.15, 1, [0.0, 0.0, 1.0])
+            } else {
+                tri(1.0, 0.75, 0.15, 1, [0.0, 0.0, -1.0])
+            };
+            let tris = vec![tri(0.0, 0.0, 2.0, 0, [0.0, 0.0, 1.0]), target];
+            let mats = vec![mat(front), mat(back)];
+            let env = cached_env_map(&scene.environment);
+            // `cpu_tris()` uses the BVH's reordered triangles, as with scene renders.
+            let bvh = Bvh::build(tris);
+            let lights = build_lights(&scene, &bvh.tris, 2.0, &mats, &env);
+            let ctx = Ctx {
+                tris: Vec::new(),
+                cpu_bvh: OnceLock::from(bvh),
+                bvh4: OnceLock::new(),
+                mats,
+                obj_inv: Vec::new(),
+                env,
+                lights,
+                max_bounce: 12,
+                pixel_spread: 0.001,
+                fog_density: 0.0,
+                fog_color: [0.0; 3],
+                fog_anisotropy: 0.0,
+                _p: std::marker::PhantomData,
+            };
+            let o = [-0.75, 0.0, 1.0];
+            let d = [0.6, 0.0, -0.8];
+            let mut alb = [0.0; 3];
+            let mut nrm = [0.0; 3];
+            for si in 0..32 {
+                let first = intersect(ctx.bvh4(), o, d, f32::INFINITY, u32::MAX);
+                let (a, n) = specular_guide(&ctx, o, d, first, Sampler::new(0, 0, 0x2dc842a9, si), 0.0);
+                alb = add(alb, a);
+                nrm = add(nrm, n);
+            }
+            alb = scale(alb, 1.0 / 32.0);
+            nrm = scale(nrm, 1.0 / 32.0);
+            assert!(alb[0] > 0.65 && alb[1] < 0.2, "glass={glass}: {alb:?}");
+            assert!(nrm[2] * if glass { 1.0 } else { -1.0 } > 0.8, "glass={glass}: {nrm:?}");
+        }
+    }
+}
+
 fn trace_path(ctx: &Ctx, mut o: [f32; 3], mut d: [f32; 3], s: &mut Sampler) -> PathOut {
     let mut out = PathOut {
         l: [0.0; 3],
@@ -1842,7 +2056,10 @@ fn trace_path(ctx: &Ctx, mut o: [f32; 3], mut d: [f32; 3], s: &mut Sampler) -> P
             add_clamped(&mut out.l, scale(mul(tp, cl.emission), w), bounce as i32 - 1);
         }
 
-        // Denoising features (Cycles: wait while >= 75% of the sample weight is specular-like)
+        // Denoising features: follow near-delta specular chains. `guide_alpha` is
+        // GGX alpha (perceptual roughness squared), not perceptual roughness.
+        // Comparing it to 0.075 directly incorrectly classified roughness up
+        // to sqrt(0.075) as a perfect mirror, including softly reflecting metals.
         if aov_open {
             let mut diff_alb = [0.0f32; 3];
             let mut spec_alb = [0.0f32; 3];
@@ -1850,12 +2067,7 @@ fn trace_path(ctx: &Ctx, mut o: [f32; 3], mut d: [f32; 3], s: &mut Sampler) -> P
             let mut nonspec_w = 0.0f32;
             let mut nsum = [0.0f32; 3];
             for l in &cl.lobes[..cl.n] {
-                let rough_sq = if l.kind == LobeKind::Diffuse {
-                    1.0
-                } else {
-                    l.guide_alpha * l.guide_alpha
-                };
-                if rough_sq > 0.075 * 0.075 {
+                if !is_delta_guide(l) {
                     diff_alb = add(diff_alb, l.albedo);
                     nonspec_w += l.sw;
                 } else {
@@ -2193,6 +2405,9 @@ fn render_cpu(
     let mut albedo = vec![[0.0f32; 3]; npx];
     let mut normal = vec![[0.0f32; 3]; npx];
     let inv_spp = 1.0 / spp as f32;
+    let wants_ideal_guide =
+        |m: &MatInfo| m.m.roughness <= GUIDE_ROUGHNESS && (m.m.transmission > 0.5 || m.m.metallic > 0.5);
+    let has_ideal_guide = ctx.mats.iter().any(wants_ideal_guide);
     color
         .par_chunks_mut(wu)
         .zip(albedo.par_chunks_mut(wu))
@@ -2225,6 +2440,47 @@ fn render_cpu(
                     sc = add(sc, r.l);
                     sa = add(sa, r.albedo);
                     sn = add(sn, r.normal);
+                }
+                // Recompute only pixels whose center ray sees smooth glass or mirror.
+                // Camera samples and ideal-path choices are coherent between pixels,
+                // while the original path trace and direct (non-specular) guides remain unchanged.
+                if has_ideal_guide {
+                    let sx = (2.0 * (px as f32 + 0.5) / w as f32 - 1.0) * half_w;
+                    let sy = (1.0 - 2.0 * (py as f32 + 0.5) / h as f32) * half_h;
+                    let dir = normalize(add(add(fwd_f, scale(right_f, sx)), scale(up_f, sy)));
+                    if let Some(center) = intersect(ctx.bvh4(), eye_f, dir, f32::INFINITY, u32::MAX) {
+                        let mi = &ctx.mats[ctx.cpu_tris()[center.tri as usize].mat_idx as usize];
+                        if wants_ideal_guide(mi) {
+                            let guide_spp = spp.clamp(16, 32);
+                            sa = [0.0; 3];
+                            sn = [0.0; 3];
+                            for si in 0..guide_spp {
+                                let uc = Sampler::new(0, 0, 0x41f236a9, si).next4();
+                                let fx = px as f32 + 0.5 + filter_offset(uc[0]);
+                                let fy = py as f32 + 0.5 + filter_offset(uc[1]);
+                                let sx = (2.0 * fx / w as f32 - 1.0) * half_w;
+                                let sy = (1.0 - 2.0 * fy / h as f32) * half_h;
+                                let dir = normalize(add(add(fwd_f, scale(right_f, sx)), scale(up_f, sy)));
+                                let (o, d) = if aperture > 0.0 {
+                                    let (dx, dy) = sample_disk(uc[2], uc[3]);
+                                    let lens = add(scale(right_f, dx * aperture), scale(up_f, dy * aperture));
+                                    let ft = focus / dot(dir, fwd_f).max(1e-6);
+                                    let pf = add(eye_f, scale(dir, ft));
+                                    let ro = add(eye_f, lens);
+                                    (ro, normalize(sub(pf, ro)))
+                                } else {
+                                    (eye_f, dir)
+                                };
+                                let first = intersect(ctx.bvh4(), o, d, f32::INFINITY, u32::MAX);
+                                let sampler = Sampler::new(0, 0, 0x2dc842a9, si);
+                                let (a, n) = specular_guide(ctx, o, d, first, sampler, 0.0);
+                                sa = add(sa, a);
+                                sn = add(sn, n);
+                            }
+                            sa = scale(sa, spp as f32 / guide_spp as f32);
+                            sn = scale(sn, spp as f32 / guide_spp as f32);
+                        }
+                    }
                 }
                 rc[px] = scale(sc, inv_spp);
                 ra[px] = scale(sa, inv_spp);

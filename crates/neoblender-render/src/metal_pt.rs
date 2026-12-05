@@ -296,6 +296,8 @@ struct Gpu {
     psos: [OnceLock<Result<Pso, String>>; 8],
     /// Wavefront unspecialized helper pipelines.
     wf_common: OnceLock<Result<WfCommonPsos, String>>,
+    /// Auxiliary coherent ideal-specular guide pass, with/without alpha transparency.
+    guide_psos: [OnceLock<Result<Pso, String>>; 2],
     /// Wavefront specialized `(intersect, shade, shadow)` pipelines.
     wf_spec: [OnceLock<Result<WfSpecPsos, String>>; 8],
     /// Static lookup tables (identical for every render).
@@ -529,6 +531,7 @@ fn init() -> Result<Gpu, String> {
         lib,
         psos: std::array::from_fn(|_| OnceLock::new()),
         wf_common: OnceLock::new(),
+        guide_psos: [OnceLock::new(), OnceLock::new()],
         wf_spec: std::array::from_fn(|_| OnceLock::new()),
         tab,
         sobol,
@@ -539,6 +542,78 @@ fn init() -> Result<Gpu, String> {
         scene_cache: Mutex::new(None),
         name,
     })
+}
+
+/// Enqueue the auxiliary pass behind radiance accumulation on the same queue.
+/// The pass updates only guide RGB; alpha (sample count) and depth remain unchanged.
+#[allow(clippy::too_many_arguments)]
+fn enqueue_ideal_guides(
+    g: &Gpu,
+    mut params: Params,
+    spp: u32,
+    has_transparent: bool,
+    tris: &Buffer,
+    mats: &Buffer,
+    objinv: &Buffer,
+    env: &Buffer,
+    p2t: &Buffer,
+    as_opaque: &ProtocolObject<dyn MTLAccelerationStructure>,
+    as_transp: &ProtocolObject<dyn MTLAccelerationStructure>,
+    vbufs: &[Buffer],
+    acc_a: &Buffer,
+    acc_n: &Buffer,
+) -> Result<Retained<ProtocolObject<dyn MTLCommandBuffer>>, String> {
+    params.sample_count = spp.clamp(16, 32);
+    let pso = g.guide_psos[has_transparent as usize]
+        .get_or_init(|| g.make_spec_pso("ideal_guides", has_transparent, false, true))
+        .as_ref()
+        .map_err(|e| e.clone())?;
+    let cb = g.queue.commandBuffer().ok_or("guide command buffer")?;
+    let enc = cb.computeCommandEncoder().ok_or("guide encoder")?;
+    enc.setComputePipelineState(pso);
+    for a in [as_opaque, as_transp] {
+        enc.useResource_usage(ProtocolObject::from_ref(a), MTLResourceUsage::Read);
+    }
+    for vb in vbufs {
+        enc.useResource_usage(ProtocolObject::from_ref(&**vb), MTLResourceUsage::Read);
+    }
+    unsafe {
+        enc.setBytes_length_atIndex(
+            NonNull::new(&params as *const Params as *mut c_void).unwrap(),
+            std::mem::size_of::<Params>(),
+            0,
+        );
+        for (i, b) in [tris, mats, objinv, env, &g.tab, &g.sobol, &g.ftab, p2t]
+            .iter()
+            .enumerate()
+        {
+            enc.setBuffer_offset_atIndex(Some(b), 0, i + 1);
+        }
+        enc.setAccelerationStructure_atBufferIndex(Some(as_opaque), 9);
+        enc.setAccelerationStructure_atBufferIndex(Some(as_transp), 10);
+        enc.setBuffer_offset_atIndex(Some(acc_a), 0, 11);
+        enc.setBuffer_offset_atIndex(Some(acc_n), 0, 12);
+    }
+    enc.dispatchThreads_threadsPerThreadgroup(
+        MTLSize {
+            width: params.width as usize,
+            height: params.height as usize,
+            depth: 1,
+        },
+        MTLSize {
+            width: 8,
+            height: 8,
+            depth: 1,
+        },
+    );
+    enc.endEncoding();
+    cb.commit();
+    Ok(cb)
+}
+
+fn needs_ideal_guides(mats: &[MatG]) -> bool {
+    mats.iter()
+        .any(|m| m.base[3] <= 0.075 && (m.p1[0] > 0.5 || m.p1[2] > 0.5))
 }
 
 fn gpu() -> Result<&'static Gpu, String> {
@@ -1307,6 +1382,24 @@ pub(crate) fn render(
             cbs.push(cb);
         }
     }
+    if needs_ideal_guides(&mats) {
+        cbs.push(enqueue_ideal_guides(
+            g,
+            params,
+            spp,
+            has_transparent,
+            b_tris,
+            b_mats,
+            b_objinv,
+            &b_env,
+            b_p2t,
+            as_opaque,
+            as_transp,
+            vbufs,
+            &acc_a,
+            &acc_n,
+        )?);
+    }
     let inv = if adaptive_threshold > 0.0 {
         0.0
     } else {
@@ -1460,6 +1553,7 @@ pub(crate) struct GpuAnimSession {
     group_slot: [Option<usize>; 2],
     has_transparent: bool,
     has_transmission: bool,
+    has_ideal_guide: bool,
     n_opaque: u32,
     n_lights: u32,
     n_mesh: u32,
@@ -1638,6 +1732,7 @@ impl GpuAnimSession {
             group_slot,
             has_transparent: !ids[1].is_empty(),
             has_transmission: mats.iter().any(|m| m.p1[2] > 1e-5),
+            has_ideal_guide: needs_ideal_guides(&mats),
             n_opaque: ids[0].len() as u32,
             n_lights: lights.len() as u32,
             n_mesh: meshl.len() as u32,
@@ -2170,6 +2265,24 @@ impl GpuAnimSession {
             return Ok(None);
         }
 
+        if self.has_ideal_guide && sample_start == 0 && sample_count == total_spp && denoise {
+            cbs.push(enqueue_ideal_guides(
+                g,
+                params,
+                total_spp,
+                self.has_transparent,
+                &self.b_tris,
+                &self.b_mats,
+                &self.b_objinv,
+                &self.b_env,
+                &self.b_p2t,
+                as_opaque,
+                as_transp,
+                &self.vbufs,
+                &acc_a,
+                &acc_n,
+            )?);
+        }
         let inv = 1.0 / total_spp.max(1) as f32;
         let pending = if denoise && w >= 4 && h >= 4 {
             let inputs = crate::metal_nn::Inputs {

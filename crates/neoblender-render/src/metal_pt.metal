@@ -602,6 +602,7 @@ inline float3 glass_energy_multiplier(device const float *tab, float alpha, floa
 #define L_GLOSSY 1u
 #define L_TRANSMIT 2u
 #define MAX_LOBES 5
+#define GUIDE_ROUGHNESS 0.075f
 
 // tint: metal F0 (Schlick base) or glass transmission tint; unused by the other lobes.
 struct Lobe { uint kind; float alpha; float eta; float sw; float3 n; float3 tint; float3 weight; };
@@ -615,8 +616,10 @@ inline void push_lobe(thread Closure &c, Lobe l, float3 albedo, float guide_alph
         c.n += 1;
         c.sw_sum += l.sw;
         if (want_aov) {
-            float rough_sq = l.kind == K_DIFFUSE ? 1.0f : guide_alpha * guide_alpha;
-            if (rough_sq > 0.075f * 0.075f) {
+            // guide_alpha is GGX alpha, i.e. perceptual roughness squared.
+            // Follow only near-delta chains; rough metal surfaces must contribute
+            // their albedo and normal instead of noisy reflected scenery.
+            if (l.kind == K_DIFFUSE || guide_alpha > GUIDE_ROUGHNESS * GUIDE_ROUGHNESS) {
                 aov.diff_alb += albedo;
                 aov.nonspec_w += l.sw;
             } else {
@@ -1224,6 +1227,91 @@ inline float3 xform_grad(thread const Ctx &c, uint obj, float3 g) {
                   r0.z * g.x + r1.z * g.y + r2.z * g.z);
 }
 
+// Auxiliary specular-only path. Synchronized stratified alpha/lobe/Fresnel
+// decisions keep features coherent across pixels; radiance uses its original
+// independently scrambled sampler. Trace exactly ideal mirror/refraction
+// directions until the first predominantly non-delta closure, without RR.
+inline void specular_guide(thread const Accels &A, thread const Ctx &c,
+                           float3 o, float3 d, HitG h, uint si,
+                           thread float3 &alb, thread float3 &normal) {
+    Sampler s = sampler_new(0u, 0u, 0x2dc842a9u, si);
+    float3 tp = float3(1.0f);
+    normal = float3(0.0f);
+    for (uint step = 0u; step < 32u; ++step) {
+        if (!h.hit) { alb = tp * min(env_eval(c, d), float3(1.0f)); return; }
+        TriG tri = c.tris[h.tri];
+        device const MatG &m = c.mats[tri.mat];
+        float3 p = o + d * h.t;
+        float4 u = next4(s, c.sobol);
+        if (FC_HAS_TRANSPARENT && m.p2.y > 0.0f && u.x < m.p2.y) {
+            o = p;
+        } else {
+            float3 wi = -d, gn = tri.gn.xyz;
+            bool backfacing = dot(gn, wi) < 0.0f;
+            float3 ng = backfacing ? -gn : gn;
+            float3 nraw = (1.0f - h.u - h.v) * float3(tri.n0.xyz) + h.u * float3(tri.n1.xyz) + h.v * float3(tri.n2.xyz);
+            float nl = length(nraw);
+            float3 n = nl > 1e-7f ? nraw / nl : gn;
+            float3 base = m.base.xyz;
+            float rough = m.base.w;
+            if (m.proc != 0u) {
+                float3 co = xform_point(c, tri.obj, p);
+                if ((m.flags & 1u) != 0u) {
+                    float4 hg = eval_height_grad(m, co);
+                    graph_from_fac(m, hg.x, base, rough);
+                    float3 gw = xform_grad(c, tri.obj, hg.yzw);
+                    float3 grad = gw - n * dot(gw, n);
+                    float3 nb = safe_normalize(n - grad * m.p2.w);
+                    n = safe_normalize(nb * m.p2.z + n * (1.0f - m.p2.z));
+                } else {
+                    graph_from_fac(m, eval_height(m, co), base, rough);
+                }
+            }
+            if (backfacing) n = -n;
+            Aov aov = {float3(0), float3(0), float3(0), 0.0f, 0.0f};
+            Closure cl = build_closure(m, c.tab, base, rough, n, ng, wi, backfacing, 0.0f, true, aov);
+            float spec_w = aov.sum_w - aov.nonspec_w;
+            if (spec_w <= 0.0f || spec_w < 0.75f * aov.sum_w) {
+                alb = tp * aov.diff_alb;
+                normal = safe_normalize(dot(aov.nsum, aov.nsum) > 0.0f ? aov.nsum : n);
+                return;
+            }
+            float target = u.y * spec_w;
+            uint li = 0u;
+            for (uint k = 0u; k < cl.n; ++k) {
+                Lobe l = cl.lobes[k];
+                if (l.kind != K_DIFFUSE && l.alpha <= GUIDE_ROUGHNESS * GUIDE_ROUGHNESS) {
+                    li = k;
+                    target -= l.sw;
+                    if (target < 0.0f) break;
+                }
+            }
+            Lobe l = cl.lobes[li];
+            float ci = max(dot(wi, l.n), 0.0f);
+            float3 wo = 2.0f * ci * l.n - wi;
+            if (l.kind == K_GLASS) {
+                float2 fc = fresnel_dielectric(ci, l.eta);
+                float pr = fc.x / max(fc.x + (1.0f - fc.x) * avg3(l.tint), 1e-12f);
+                if (u.z >= pr && fc.y > 0.0f) {
+                    float inv = 1.0f / l.eta;
+                    float3 refr = safe_normalize(l.n * (ci * inv - fc.y) - wi * inv);
+                    if (dot(ng, refr) < 0.0f) wo = refr;
+                }
+            }
+            tp *= aov.spec_alb;
+            d = wo;
+            o = offset_ray(p, dot(ng, d) >= 0.0f ? ng : -ng);
+        }
+        h = closest_hit(A, c, o, d, h.tri);
+    }
+    // Bounded cost for trapped mirror paths.
+    alb = tp * min(env_eval(c, d), float3(1.0f));
+}
+
+inline bool wants_ideal_guide(device const MatG &m) {
+    return m.base.w <= GUIDE_ROUGHNESS && (m.p1.x > 0.5f || m.p1.z > 0.5f);
+}
+
 // Per-lane path state; path_step advances one segment (exactly the CPU tracer's loop body).
 struct PathState {
     float3 o, d, tp, L, albedo, normal, aov_tp;
@@ -1535,6 +1623,74 @@ inline float filter_offset(device const float *t, float u) {
     uint i = min(uint(x), 1022u);
     float f = x - float(i);
     return t[i] * (1.0f - f) + t[i + 1] * f;
+}
+
+// The auxiliary pass runs after color accumulation and before denoising, only
+// for scenes with near-delta glass or mirrors. Keep the main kernels lean and
+// leave direct non-specular guide pixels, sample counts and depth untouched.
+kernel void ideal_guides(constant Params &P [[buffer(0)]],
+                         device const TriG *tris [[buffer(1)]],
+                         device const MatG *mats [[buffer(2)]],
+                         device const float4 *objinv [[buffer(3)]],
+                         device const float4 *env_px [[buffer(4)]],
+                         device const float *tab [[buffer(5)]],
+                         device const uint *sobol_t [[buffer(6)]],
+                         device const float *ftab [[buffer(7)]],
+                         device const uint *prim_to_tri [[buffer(8)]],
+                         primitive_acceleration_structure accel [[buffer(9)]],
+                         primitive_acceleration_structure taccel [[buffer(10)]],
+                         device float4 *acc_a [[buffer(11)]],
+                         device float4 *acc_n [[buffer(12)]],
+                         uint2 gid [[thread_position_in_grid]]) {
+    if (gid.x >= P.width || gid.y >= P.height) return;
+    Ctx c;
+    c.P = &P; c.tris = tris; c.mats = mats; c.objinv = objinv;
+    c.env_px = env_px; c.tab = tab; c.sobol = sobol_t; c.ftab = ftab; c.prim_to_tri = prim_to_tri;
+    Accels A; A.opaque = accel; A.transp = taccel;
+    float W = float(P.width), H = float(P.height);
+    float sx = (2.0f * (float(gid.x) + 0.5f) / W - 1.0f) * P.half_w;
+    float sy = (1.0f - 2.0f * (float(gid.y) + 0.5f) / H) * P.half_h;
+    float3 o = P.eye.xyz;
+    float3 d = safe_normalize(P.fwd.xyz + P.right.xyz * sx + P.up.xyz * sy);
+    HitG center = closest_hit(A, c, o, d, 0xffffffffu);
+    if (!center.hit || !wants_ideal_guide(mats[tris[center.tri].mat])) return;
+    float3 sa = float3(0), sn = float3(0);
+    for (uint si = 0u; si < P.sample_count; ++si) {
+        // Coherent low-discrepancy camera filter/lens samples also prevent
+        // tiny subpixel jitter from becoming spurious high-frequency guide noise.
+        Sampler s = sampler_new(0u, 0u, 0x41f236a9u, si);
+        float4 uc = next4(s, sobol_t);
+        float fx = float(gid.x) + 0.5f + filter_offset(ftab, uc.x);
+        float fy = float(gid.y) + 0.5f + filter_offset(ftab, uc.y);
+        sx = (2.0f * fx / W - 1.0f) * P.half_w;
+        sy = (1.0f - 2.0f * fy / H) * P.half_h;
+        float3 eye = P.eye.xyz, fwd = P.fwd.xyz, right = P.right.xyz, up = P.up.xyz;
+        if (P.has_cam_motion != 0u) {
+            float rt = next1(s);
+            eye = mix(eye, P.eye1.xyz, rt);
+            fwd = safe_normalize(mix(fwd, P.fwd1.xyz, rt));
+            right = safe_normalize(mix(right, P.right1.xyz, rt));
+            up = safe_normalize(cross(right, fwd));
+        }
+        d = safe_normalize(fwd + right * sx + up * sy);
+        o = eye;
+        if (P.aperture > 0.0f) {
+            float2 dd = sample_disk(uc.z, uc.w);
+            float3 lens = right * (dd.x * P.aperture) + up * (dd.y * P.aperture);
+            float ft = P.focus / max(dot(d, fwd), 1e-6f);
+            float3 pf = eye + d * ft;
+            o = eye + lens;
+            d = safe_normalize(pf - o);
+        }
+        HitG hit = closest_hit(A, c, o, d, 0xffffffffu);
+        float3 alb, nrm;
+        specular_guide(A, c, o, d, hit, si, alb, nrm);
+        sa += alb; sn += nrm;
+    }
+    uint idx = gid.y * P.width + gid.x;
+    float scale = acc_a[idx].w / float(P.sample_count);
+    acc_a[idx].xyz = sa * scale;
+    acc_n[idx].xyz = sn * scale;
 }
 
 kernel void render(primitive_acceleration_structure accel [[buffer(0)]],
