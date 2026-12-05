@@ -1,0 +1,34 @@
+{
+ "01_precision_flange_32": {
+  "total_ms": 180.5,
+  "psnr_db": 42.76
+ },
+ "01_precision_flange_12": {
+  "total_ms": 145.9,
+  "psnr_db": 42.72
+ },
+ "02_studio_product_turntable_32": {
+  "total_ms": 344.2,
+  "psnr_db": 37.85
+ },
+ "02_studio_product_turntable_12": {
+  "total_ms": 208.2,
+  "psnr_db": 36.55
+ },
+ "03_robot_arm_ik_32": {
+  "total_ms": 181.7,
+  "psnr_db": 41.92
+ },
+ "03_robot_arm_ik_12": {
+  "total_ms": 144.2,
+  "psnr_db": 41.37
+ },
+ "04_architectural_pavilion_32": {
+  "total_ms": 231.6,
+  "psnr_db": 42.78
+ },
+ "04_architectural_pavilion_12": {
+  "total_ms": 174.9,
+  "psnr_db": 41.92
+ }
+}

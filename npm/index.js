@@ -138,7 +138,7 @@ export class Scene {
    * CPU path tracer (single-threaded in WASM; A-Trous denoiser instead of OIDN; analytic AgX).
    * Returns `{png, stats}`. Only if `features()` includes "pathtrace".
    */
-  renderPathtrace({ width = 800, height = 600, samples = 32, frame, denoise = true, look = 'agx', exposure = 0 } = {}) {
+  renderPathtrace({ width = 800, height = 600, samples = 12, frame, denoise = true, look = 'agx', exposure = 0 } = {}) {
     if (typeof this._s.renderPathtrace !== 'function') {
       throw new HyperBlendError('this build was compiled without the path tracer', 'eval');
     }

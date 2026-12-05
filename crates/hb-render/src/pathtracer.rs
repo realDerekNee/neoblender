@@ -71,12 +71,18 @@ impl RenderDevice {
     }
 }
 
+/// Default samples per pixel for the built-in path tracer (agent previews; denoised). 12 spp keeps
+/// persistent servers on the GPU denoiser (it is used up to 16 spp) and is within ~1 dB of 32 spp.
+pub const PREVIEW_SPP: u32 = 12;
+/// Default samples for Blender Cycles / EEVEE renders (final images).
+pub const BLENDER_SPP: u32 = 32;
+
 impl Default for PathTraceOptions {
     fn default() -> Self {
         Self {
             width: 512,
             height: 512,
-            samples: 32,
+            samples: PREVIEW_SPP,
             max_bounces: 12,
             denoise: true,
             seed: 42,

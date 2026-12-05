@@ -74,7 +74,7 @@ pub fn run_http_server(port: u16) -> Result<(), String> {
                 let mode = v.get("mode").and_then(|x| x.as_str()).unwrap_or("quad");
                 let w = v.get("width").and_then(|x| x.as_u64()).unwrap_or(512) as u32;
                 let h = v.get("height").and_then(|x| x.as_u64()).unwrap_or(512) as u32;
-                let samples = v.get("samples").and_then(|x| x.as_u64()).unwrap_or(24) as u32;
+                let samples = v.get("samples").and_then(|x| x.as_u64()).map(|x| x as u32).unwrap_or(hb_render::PREVIEW_SPP);
                 let guard = session.lock().unwrap();
                 let res = if mode == "pathtrace" {
                     let ev = evaluate_frame(&guard.scene, guard.scene.timeline.start_frame as f64);

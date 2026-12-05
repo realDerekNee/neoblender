@@ -38,6 +38,12 @@ exported `.blend`:
 | 03 Robot Arm IK | 139 ms | 169 ms | 450 ms | 41.7 dB / 0.992 | 1,625 ms | 50.9 dB |
 | 04 Architectural Pavilion | 152 ms | 206 ms | 520 ms | 42.6 dB / 0.988 | 2,036 ms | 48.6 dB |
 
+**Default sample count**: the built-in path tracer renders **12 spp** unless `-s` / `samples` is given (CLI,
+MCP `hb_render`, `hb serve`, npm); Cycles / EEVEE keep 32. Against the previous 32 spp default this is
+144–208 ms instead of 181–344 ms per one-shot CLI render and 56–117 ms instead of 143–308 ms back to back in
+a persistent server (GPU denoiser, see below), for 0.04–1.3 dB lower PSNR
+(`bench/results/round3/spp_default_*_M6.json`).
+
 In a one-shot CLI run the CPU denoiser (OIDN, ~83 ms at 640×480) is now the largest part: the GPU trace
 itself is 35–200 ms including scene upload, and Metal start-up (~17 ms) overlaps script evaluation.
 Long-running processes (`hb mcp`, `hb serve`, `--mp4-pathtrace`) keep the GPU state warm and move OIDN to the GPU

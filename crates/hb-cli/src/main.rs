@@ -85,7 +85,7 @@ fn cmd_eval(args: &[String]) -> Result<(), String> {
     let mut mp4_pathtrace = false;
     let mut width = 800u32;
     let mut height = 600u32;
-    let mut samples = 32u32;
+    let mut samples: Option<u32> = None; // default: PREVIEW_SPP for the path tracer, BLENDER_SPP for Cycles/EEVEE
     let mut frame: Option<f64> = None;
     let mut no_denoise = false;
     let mut look = ViewTransform::AgX;
@@ -122,7 +122,7 @@ fn cmd_eval(args: &[String]) -> Result<(), String> {
             "--mp4-pathtrace" => { mp4_pathtrace = true; i += 1; }
             "--width" | "-W" if i + 1 < args.len() => { width = args[i + 1].parse().unwrap_or(800); i += 2; }
             "--height" | "-H" if i + 1 < args.len() => { height = args[i + 1].parse().unwrap_or(600); i += 2; }
-            "--samples" | "-s" if i + 1 < args.len() => { samples = args[i + 1].parse().unwrap_or(32); i += 2; }
+            "--samples" | "-s" if i + 1 < args.len() => { samples = args[i + 1].parse().ok(); i += 2; }
             "--frame" | "-f" if i + 1 < args.len() => { frame = args[i + 1].parse().ok(); i += 2; }
             "--no-denoise" => { no_denoise = true; i += 1; }
             "--look" | "--view-transform" if i + 1 < args.len() => {
@@ -215,7 +215,10 @@ fn cmd_eval(args: &[String]) -> Result<(), String> {
         }
     }
 
+    let pt_samples = samples.unwrap_or(hb_render::PREVIEW_SPP);
+    let blender_samples = samples.unwrap_or(hb_render::BLENDER_SPP);
     if let Some(ref p) = pathtrace_out {
+        let samples = pt_samples;
         let t = Instant::now();
         let ev = evaluate_frame(&session.scene, eval_frame_num);
         let (img, st) = render_pathtrace_with_stats(
@@ -246,7 +249,7 @@ fn cmd_eval(args: &[String]) -> Result<(), String> {
         let t = Instant::now();
         let frames = mcp::sample_timeline_frames(&session.scene, None);
         let mode = if mp4_pathtrace {
-            VideoMode::PathTrace { samples: samples.min(24), denoise: !no_denoise }
+            VideoMode::PathTrace { samples: pt_samples.min(24), denoise: !no_denoise }
         } else {
             VideoMode::Studio
         };
@@ -268,13 +271,13 @@ fn cmd_eval(args: &[String]) -> Result<(), String> {
             }
         }
         if let Some(ref p) = cycles_out {
-            let st = b.render_still(Some(&bscene), Path::new(p), BlenderEngine::Cycles, width, height, samples, eval_frame_num as u32)?;
+            let st = b.render_still(Some(&bscene), Path::new(p), BlenderEngine::Cycles, width, height, blender_samples, eval_frame_num as u32)?;
             if !json_out {
-                println!("CYCLES {}: {}x{} {}spp device={} in {:.1}ms", p, width, height, samples, st.device, st.render_ms);
+                println!("CYCLES {}: {}x{} {}spp device={} in {:.1}ms", p, width, height, blender_samples, st.device, st.render_ms);
             }
         }
         if let Some(ref p) = eevee_out {
-            let st = b.render_still(Some(&bscene), Path::new(p), BlenderEngine::Eevee, width, height, samples, eval_frame_num as u32)?;
+            let st = b.render_still(Some(&bscene), Path::new(p), BlenderEngine::Eevee, width, height, blender_samples, eval_frame_num as u32)?;
             if !json_out {
                 println!("EEVEE {}: {}x{} in {:.1}ms", p, width, height, st.render_ms);
             }

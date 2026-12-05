@@ -23,7 +23,7 @@ pub mod video;
 pub use bvh::{Bvh, BvhNode, PackedTri, RayHit};
 pub use denoiser::{denoise_atrous, DenoiseBuffers};
 pub use image::{aces_tonemap, hdr_to_rgba8, linear_to_srgb, linear_to_srgb_u8, ImageBuffer};
-pub use pathtracer::{gpu_device_name, prepare_persistent, prewarm_gpu, render_pathtrace, render_pathtrace_with_stats, PathTraceOptions, PathTraceStats, RenderDevice};
+pub use pathtracer::{gpu_device_name, prepare_persistent, prewarm_gpu, render_pathtrace, render_pathtrace_with_stats, PathTraceOptions, PathTraceStats, RenderDevice, BLENDER_SPP, PREVIEW_SPP};
 pub use tonemap::ViewTransform;
 pub use blender_prep::{baked_world_hdr, prepare_scene_for_blender};
 pub use procedural::{eval_environment, eval_material_albedo, eval_material_roughness};

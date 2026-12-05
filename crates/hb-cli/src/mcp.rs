@@ -171,7 +171,7 @@ pub fn tool_schemas() -> Value {
                     "out": { "type": "string", "description": "Output file path (omitted -> inline PNG)" },
                     "width": { "type": "integer" },
                     "height": { "type": "integer" },
-                    "samples": { "type": "integer" },
+                    "samples": { "type": "integer", "description": "Samples per pixel (default 12 for pathtrace, 32 for cycles/eevee)" },
                     "frame": { "type": "number" },
                     "denoise": { "type": "boolean" }
                 },
@@ -332,7 +332,8 @@ fn dispatch_tool(
             let mode = args.get("mode").and_then(|v| v.as_str()).unwrap_or("quad");
             let w = args.get("width").and_then(|v| v.as_u64()).unwrap_or(512) as u32;
             let h = args.get("height").and_then(|v| v.as_u64()).unwrap_or(512) as u32;
-            let samples = args.get("samples").and_then(|v| v.as_u64()).unwrap_or(32) as u32;
+            let samples_arg = args.get("samples").and_then(|v| v.as_u64()).map(|v| v as u32);
+            let samples = samples_arg.unwrap_or(if mode == "pathtrace" { hb_render::PREVIEW_SPP } else { hb_render::BLENDER_SPP });
             let frame = args.get("frame").and_then(|v| v.as_f64()).unwrap_or(session.scene.timeline.start_frame as f64);
             let denoise = args.get("denoise").and_then(|v| v.as_bool()).unwrap_or(true);
             let out_path = args.get("out").and_then(|v| v.as_str());

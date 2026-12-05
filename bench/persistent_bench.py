@@ -1,5 +1,5 @@
 """Steady-state path-trace timings of a long-running process (what hb mcp / hb serve pay per render):
-build `cargo build --release -p hb-cli --example warm_render`, then `python3 bench/persistent_bench.py out.json`.
+build `cargo build --release -p hb-cli --example warm_render`, then `python3 bench/persistent_bench.py out.json` (env SPPS=4,8,24 picks the sample counts).
 Gap 0 = back to back, gap 1000 = renders 1 s apart (clocks drop in between)."""
 
 import subprocess, re, statistics, json, sys, os
@@ -9,7 +9,7 @@ EX = str(ROOT / "examples")
 scenes = ["01_precision_flange", "02_studio_product_turntable", "03_robot_arm_ik", "04_architectural_pavilion"]
 res = {}
 for gap in [0, 1000]:
-    for spp in [4, 8, 24]:
+    for spp in [int(x) for x in os.environ.get("SPPS", "4,8,24").split(",")]:
         for s in scenes:
             env = dict(os.environ, PERSIST="1", PAUSE_MS=str(gap), HB_DEBUG="1")
             o = subprocess.run([W, f"{EX}/{s}.hb", str(spp), "12", "gpu"], capture_output=True, text=True, env=env)

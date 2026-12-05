@@ -56,7 +56,7 @@ function cmdEval(args) {
   let scriptPath = null;
   const outs = [];
   let studioOut = null, view = 'quad', filmstripOut = null, svgOut = null, ptOut = null;
-  let width = 800, height = 600, samples = 32, frame;
+  let width = 800, height = 600, samples = 12, frame;
   let noDenoise = false, look = 'agx', exposure = 0, doLint = false, json = false;
 
   const num = (v, d) => {
@@ -77,7 +77,7 @@ function cmdEval(args) {
     else if ((a === '--pathtrace' || a === '--pt') && hasVal) ptOut = args[++i];
     else if ((a === '--width' || a === '-W') && hasVal) width = num(args[++i], 800);
     else if ((a === '--height' || a === '-H') && hasVal) height = num(args[++i], 600);
-    else if ((a === '--samples' || a === '-s') && hasVal) samples = num(args[++i], 32);
+    else if ((a === '--samples' || a === '-s') && hasVal) samples = num(args[++i], 12);
     else if ((a === '--frame' || a === '-f') && hasVal) {
       const f = Number.parseFloat(args[++i]);
       frame = Number.isFinite(f) ? f : undefined;
