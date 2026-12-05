@@ -7,12 +7,14 @@ NeoBlender combines a **~3 MB pure-Rust kernel** (watertight CSG booleans, multi
 
 ## Quickstart — three entrances, one native scene IR
 
-From a fresh clone, install stable Rust/Cargo and Python 3; the three.js entrance
-also needs Node.js 20+ and Chrome/Chromium. Blender is **optional** (needed for
+From a fresh clone, install stable Rust/Cargo and Python 3 (on macOS, Xcode or
+Command Line Tools). The three.js entrance also needs Node.js 20+ and Chrome/Chromium. Blender is **optional** (needed for
 full bpy fallback, Cycles and `.blend` export), not for these native examples.
 Run from the repository root:
 
 ```bash
+# On macOS select the SDK matched to the active developer toolchain.
+if [ "$(uname -s)" = Darwin ]; then export SDKROOT="$(xcrun --sdk macosx --show-sdk-path)"; fi
 cargo build --release -p neoblender-cli --bin neoblender
 export PATH="$PWD/target/release:$PATH"
 mkdir -p out

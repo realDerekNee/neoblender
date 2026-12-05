@@ -46,6 +46,14 @@ struct Object {
     data: Value,
     #[serde(default)]
     active_camera: bool,
+    #[serde(default)]
+    camera_samples: Vec<CameraSample>,
+}
+#[derive(Deserialize)]
+struct CameraSample {
+    frame: f64,
+    position: [f64; 3],
+    target: [f64; 3],
 }
 #[derive(Deserialize)]
 struct MeshGeometry {
@@ -396,6 +404,13 @@ fn native(description: Description) -> Result<(Scene, Vec<String>), String> {
     scene.environment.bg_color = description.world_color;
     scene.environment.strength = description.world_strength;
     scene.timeline = description.timeline;
+    let mut camera_specs = std::collections::BTreeMap::new();
+    let aspect = description.settings.width as f64 / description.settings.height.max(1) as f64;
+    let include_cameras = description
+        .exports
+        .iter()
+        .flatten()
+        .any(|v| v == "--include-cameras-glb");
     for obj in description.objects {
         let transform = Transform {
             translation: obj.location,
@@ -454,22 +469,55 @@ fn native(description: Description) -> Result<(Scene, Vec<String>), String> {
                 }
             }
             "CAMERA" => {
+                if include_cameras {
+                    let near = num(&obj.data, "clip_start")?;
+                    let far = num(&obj.data, "clip_end")?;
+                    if aspect < 1.0 || near <= 0.0 || far <= near {
+                        return Err("unsupported source camera projection".into());
+                    }
+                    camera_specs.insert(obj.name.clone(), [aspect, near, far]);
+                }
                 if obj.data["type"] != "PERSP" {
                     return Err("orthographic/panoramic camera".into());
                 }
                 let d = direction(obj.rotation, [0., 0., -1.]);
                 let up = direction(obj.rotation, [0., 1., 0.]);
+                let sampled = obj.camera_samples.first();
                 let camera = Camera {
                     id: obj.name,
-                    position: obj.location,
-                    target: std::array::from_fn(|i| obj.location[i] + d[i]),
-                    up,
+                    position: sampled.map(|s| s.position).unwrap_or(obj.location),
+                    target: sampled
+                        .map(|s| s.target)
+                        .unwrap_or_else(|| std::array::from_fn(|i| obj.location[i] + d[i])),
+                    up: if sampled.is_some() { [0.0, 0.0, 1.0] } else { up },
                     lens_mm: num(&obj.data, "lens")?,
                     sensor_width_mm: num(&obj.data, "sensor_width")?,
                     dof_fstop: None,
                     dof_focus_dist: None,
                     auto_frame: None,
                 };
+                if !obj.camera_samples.is_empty() {
+                    for channel in [AnimChannel::CameraPos, AnimChannel::CameraTarget] {
+                        let keyframes = obj
+                            .camera_samples
+                            .iter()
+                            .map(|s| Keyframe {
+                                frame: s.frame,
+                                value: if channel == AnimChannel::CameraPos {
+                                    s.position
+                                } else {
+                                    s.target
+                                },
+                                easing: Easing::Linear,
+                            })
+                            .collect();
+                        scene.animations.push(AnimTrack {
+                            target_id: camera.id.clone(),
+                            channel,
+                            keyframes,
+                        });
+                    }
+                }
                 if obj.active_camera {
                     scene.cameras.insert(0, camera)
                 } else {
@@ -539,6 +587,10 @@ fn native(description: Description) -> Result<(Scene, Vec<String>), String> {
     }
     for e in description.exports {
         args.extend(e);
+    }
+    if include_cameras {
+        args.push("--glb-camera-specs".into());
+        args.push(serde_json::to_string(&camera_specs).map_err(|e| e.to_string())?);
     }
     Ok((scene, args))
 }
@@ -700,6 +752,61 @@ mod tests {
         assert_eq!(scene.lights.len(), 1);
         assert_eq!(scene.animations.len(), 1);
         assert!(scene.meshes.values().next().unwrap().is_watertight());
+    }
+    #[test]
+    fn camera_samples_keep_animation_and_opt_in_projection() {
+        let script = r#"import bpy, math
+from mathutils import Vector
+from bpy_extras.anim_utils import action_get_channelbag_for_slot
+bpy.ops.wm.read_factory_settings(use_empty=True)
+bpy.ops.mesh.primitive_cube_add()
+bpy.ops.object.camera_add()
+cam=bpy.context.object
+cam.rotation_mode='QUATERNION'
+scene=bpy.context.scene
+scene.frame_start=0
+scene.frame_end=2
+scene.render.resolution_x=1920
+scene.render.resolution_y=1080
+for f in range(3):
+    cam.location=(3*math.cos(f*0.7),3*math.sin(f*0.7),2)
+    cam.rotation_quaternion=(-cam.location).to_track_quat('-Z','Y')
+    cam.keyframe_insert(data_path='location',frame=f)
+    cam.keyframe_insert(data_path='rotation_quaternion',frame=f)
+for curve in action_get_channelbag_for_slot(cam.animation_data.action,cam.animation_data.action_slot).fcurves:
+    for p in curve.keyframe_points:p.interpolation='LINEAR'
+bpy.ops.export_scene.gltf(filepath='camera.glb',export_format='GLB',export_cameras=True)
+"#;
+        let (scene, args) = capture(script).unwrap();
+        assert_eq!(scene.animations.len(), 2);
+        assert_eq!(scene.cameras[0].up, [0.0, 0.0, 1.0]);
+        let ev = evaluate_frame(&scene, 2.0);
+        assert!((ev.camera_pos[0] - 3.0 * 1.4f64.cos()).abs() < 1e-9);
+        assert!(args.iter().any(|a| a == "--include-cameras-glb"));
+        let i = args.iter().position(|a| a == "--glb-camera-specs").unwrap();
+        let specs: serde_json::Value = serde_json::from_str(&args[i + 1]).unwrap();
+        assert!((specs["Camera"][0].as_f64().unwrap() - 16.0 / 9.0).abs() < 1e-12);
+    }
+    #[test]
+    fn static_track_to_constraint_bakes_camera_rotation() {
+        let script = r#"import bpy
+bpy.ops.wm.read_factory_settings(use_empty=True)
+bpy.ops.mesh.primitive_cube_add()
+cam = bpy.data.objects.new('camera', bpy.data.cameras.new('camera'))
+cam.location=(3,-4,2)
+tgt=bpy.data.objects.new('target',None)
+tgt.location=(0,0,0.5)
+bpy.context.collection.objects.link(tgt)
+bpy.context.collection.objects.link(cam)
+cam.constraints.new('TRACK_TO').target=tgt
+bpy.context.scene.camera=cam
+"#;
+        let (s, _) = capture(script).unwrap();
+        let c = &s.cameras[0];
+        let expected = (Vec3::new(0., 0., 0.5) - Vec3::from_array(c.position)).normalized();
+        let actual = (Vec3::from_array(c.target) - Vec3::from_array(c.position)).normalized();
+        assert!((actual - expected).length() < 1e-9);
+        assert_eq!(s.objects.len(), 1);
     }
     #[test]
     fn unsupported_bpy_does_not_emit_partial_scene() {

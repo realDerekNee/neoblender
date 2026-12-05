@@ -659,6 +659,15 @@ struct RigExportInfo {
 
 /// Export a NeoBlender `Scene` into a valid glTF 2.0 binary (`.glb`) byte buffer.
 pub fn export_glb_bytes(scene: &Scene) -> Result<Vec<u8>, String> {
+    export_glb_bytes_with_camera_specs(scene, &BTreeMap::new())
+}
+
+// Optional source-specific camera projection metadata: [aspect, znear, zfar].
+// Keep the public default camera export behavior unchanged.
+fn export_glb_bytes_with_camera_specs(
+    scene: &Scene,
+    camera_specs: &BTreeMap<String, [f64; 3]>,
+) -> Result<Vec<u8>, String> {
     let unit_scale = scene.units.to_meters_scale();
     let mut bin = BinBuilder::new();
     let mut extensions_used = BTreeSet::<String>::new();
@@ -1319,7 +1328,21 @@ pub fn export_glb_bytes(scene: &Scene) -> Result<Vec<u8>, String> {
         node.insert("name".into(), json!(camera.id));
         node.insert("camera".into(), json!(cameras_json.len()));
         write_trs_to_node(&mut node, p, q, [1.0; 3]);
-        cameras_json.push(json!({"name":camera.id,"type":"perspective","perspective":{"yfov":camera.fov_y_rad(4.0/3.0),"znear":0.01,"zfar":1000.0}}));
+        let projection = if let Some(&[aspect, near, far]) = camera_specs.get(&camera.id) {
+            if !aspect.is_finite()
+                || aspect < 1.0
+                || !near.is_finite()
+                || near <= 0.0
+                || !far.is_finite()
+                || far <= near
+            {
+                return Err("invalid source camera projection".into());
+            }
+            json!({"aspectRatio":aspect,"yfov":camera.fov_y_rad(aspect),"znear":near,"zfar":far})
+        } else {
+            json!({"yfov":camera.fov_y_rad(4.0/3.0),"znear":0.01,"zfar":1000.0})
+        };
+        cameras_json.push(json!({"name":camera.id,"type":"perspective","perspective":projection}));
         nodes_json.push(node);
         root_nodes.push(idx);
         if scene.timeline.is_animated()
@@ -1499,7 +1522,16 @@ pub fn export_glb_bytes(scene: &Scene) -> Result<Vec<u8>, String> {
 
 /// Export a NeoBlender `Scene` to a `.glb` file on disk, returning its byte size.
 pub fn export_glb(scene: &Scene, out_path: &Path) -> Result<usize, String> {
-    let bytes = export_glb_bytes(scene)?;
+    export_glb_with_camera_specs(scene, out_path, &BTreeMap::new())
+}
+
+/// Export GLB with optional source camera projection metadata (aspect, near and far).
+pub fn export_glb_with_camera_specs(
+    scene: &Scene,
+    out_path: &Path,
+    camera_specs: &BTreeMap<String, [f64; 3]>,
+) -> Result<usize, String> {
+    let bytes = export_glb_bytes_with_camera_specs(scene, camera_specs)?;
     if let Some(parent) = out_path.parent() {
         if !parent.as_os_str().is_empty() {
             std::fs::create_dir_all(parent)

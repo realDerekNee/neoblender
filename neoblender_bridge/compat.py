@@ -170,10 +170,19 @@ class Matrix(list):
         return Matrix([r[n:] for r in rows])
 
     def to_euler(self,order='XYZ',euler_compat=None):
-        if order!='XYZ' or euler_compat is not None: raise Unsupported('Euler conversion order/compatibility')
+        if order!='XYZ': raise Unsupported('Euler conversion order')
         m=self.to_3x3(); ry=math.asin(max(-1,min(1,-m[2][0])))
-        if abs(math.cos(ry)) < 1e-8: return Euler((math.atan2(-m[1][2],m[1][1]),ry,0))
-        return Euler((math.atan2(m[2][1],m[2][2]),ry,math.atan2(m[1][0],m[0][0])))
+        if abs(math.cos(ry)) < 1e-8:
+            if euler_compat is not None:raise Unsupported('Euler compatibility at gimbal pole')
+            return Euler((math.atan2(-m[1][2],m[1][1]),ry,0))
+        solution=(math.atan2(m[2][1],m[2][2]),ry,math.atan2(m[1][0],m[0][0]))
+        if euler_compat is None:return Euler(solution)
+        # Both XYZ branches represent the same rotation. Unwrap around the
+        # previous sample, avoiding an artificial turn at the +/- pi seam.
+        # Exact pose at each dense camera key; sparse in-between rotation may differ.
+        def unwrap(v):return Euler(x+round((p-x)/(2*math.pi))*2*math.pi for x,p in zip(v,euler_compat))
+        a=unwrap(solution);b=unwrap((solution[0]+math.pi,math.pi-solution[1],solution[2]+math.pi))
+        return min((a,b),key=lambda v:sum(abs(x-y) for x,y in zip(v,euler_compat)))
 
     def to_quaternion(self): return Quaternion.from_matrix(self.to_3x3())
 
@@ -267,7 +276,7 @@ class Registry(list):
 
     def remove(self, item, do_unlink=False):
         if isinstance(item,Object):
-            if item.type!='FACTORY':item.data.users-=1
+            if item.type not in ('FACTORY','EMPTY'):item.data.users-=1
             item.linked=False
         super().remove(item)
 
@@ -449,12 +458,18 @@ class EvaluatedObject(Record):
     pass
 
 
+class TrackConstraint(Record):
+    def __init__(self,type):
+        if type!='TRACK_TO':raise Unsupported('unsupported object constraint')
+        super().__init__(name='Track To',type=type,target=None,track_axis='TRACK_NEGATIVE_Z',up_axis='UP_Y',use_target_z=False,influence=1.,owner_space='WORLD',target_space='WORLD',mute=False)
+
+
 class Object(Record):
     def __init__(self,name,object_data=None):
-        if object_data is None: raise Unsupported('empty objects')
-        super().__init__(name=name,data=object_data,type=object_data.kind,location=Vector((0,0,0)),rotation_euler=Euler(),rotation_quaternion=Quaternion(),rotation_mode='XYZ',
-            scale=Vector((1,1,1)),modifiers=Registry(Modifier),hide_render=False,selected=False,linked=False, tracks={},parent=None,matrix_parent_inverse=Matrix.Identity(4),evaluated_world=Matrix.Identity(4))
-        if self.type!='FACTORY':object_data.users+=1
+        kind=object_data.kind if object_data is not None else 'EMPTY'
+        super().__init__(name=name,data=object_data,type=kind,location=Vector((0,0,0)),rotation_euler=Euler(),rotation_quaternion=Quaternion(),rotation_mode='XYZ',
+            scale=Vector((1,1,1)),modifiers=Registry(Modifier),constraints=Registry(TrackConstraint),hide_render=False,selected=False,linked=False, tracks={},parent=None,matrix_parent_inverse=Matrix.Identity(4),evaluated_world=Matrix.Identity(4),empty_display_type='PLAIN_AXES',empty_display_size=1.)
+        if self.type not in ('FACTORY','EMPTY'):object_data.users+=1
 
     def __setattr__(self,key,value):
         if key=='data':
@@ -488,6 +503,18 @@ class Object(Record):
         seen.add(id(self))
         m=self.local_matrix()
         if self.parent is not None: m=self.parent.world_matrix(seen) @ self.matrix_parent_inverse @ m
+        if self.constraints:
+            if self.type not in ('CAMERA','LIGHT') or len(self.constraints)!=1 or self.parent is not None:raise Unsupported('only single unparented camera/light TRACK_TO is native')
+            c=self.constraints[0]
+            if c.mute or c.target is None:return m
+            target=c.target
+            if not isinstance(target,Object) or target is self or target.parent is not None or target.tracks or target.constraints:
+                raise Unsupported('TRACK_TO requires unparented static target')
+            if (c.track_axis,c.up_axis,c.use_target_z,c.influence,c.owner_space,c.target_space)!=('TRACK_NEGATIVE_Z','UP_Y',False,1.,'WORLD','WORLD'):
+                raise Unsupported('unmapped TRACK_TO constraint parameters')
+            direction=target.location-self.location
+            if direction.length<1e-8 or direction.normalized().cross(Vector((0,0,1))).length<1e-8:raise Unsupported('degenerate TRACK_TO direction')
+            m=Matrix.Translation(self.location) @ direction.to_track_quat('-Z','Y').to_matrix().to_4x4() @ Matrix.Diagonal((*self.scale,1))
         return m
 
     @property
@@ -499,7 +526,10 @@ class Object(Record):
 
     def select_set(self,state): self.selected=state
     def keyframe_insert(self,data_path,frame,index=-1):
-        if data_path not in ('location','rotation_euler','scale') or index not in (-1,0,1,2) or self.type!='MESH': raise Unsupported('keyframe channel')
+        if self.type=='CAMERA':
+            if data_path not in ('location','rotation_euler','rotation_quaternion') or index!=-1:raise Unsupported('camera keyframe channel')
+            if data_path=='rotation_quaternion' and self.rotation_mode!='QUATERNION':raise Unsupported('quaternion keyframes on non-quaternion rotation')
+        elif self.type!='MESH' or data_path not in ('location','rotation_euler','scale') or index not in (-1,0,1,2):raise Unsupported('keyframe channel')
         if data_path=='rotation_euler' and self.rotation_mode!='XYZ':raise Unsupported('Euler keyframes on non-Euler rotation')
         points=self.tracks.setdefault(data_path, {})
         # A single scalar curve is equivalent to a vector curve only if the
@@ -1058,7 +1088,8 @@ def capture(src):
         snapshots.append(json.dumps(describe(),sort_keys=True,allow_nan=False))
         exports.append([flag,path]); return {'FINISHED'}
     def export(filepath,export_format='GLB',**kwargs):
-        if export_format!='GLB' or any(k not in ('export_apply','export_animations','use_selection','export_frame_range','export_force_sampling') for k in kwargs):raise Unsupported('glTF export options')
+        if export_format!='GLB' or any(k not in ('export_apply','export_animations','use_selection','export_frame_range','export_force_sampling','export_cameras','export_lights') for k in kwargs):raise Unsupported('glTF export options')
+        if kwargs.get('export_lights',False):raise Unsupported('glTF light export options')
         if kwargs.get('use_selection',False) and any(not o.selected for o in data.objects if o.linked and o.type=='MESH'):raise Unsupported('selection-only export of partial scene')
         if not kwargs.get('export_animations',True) and any(o.tracks for o in data.objects):raise Unsupported('animation export disabled with animated scene')
         if kwargs.get('export_apply') is False and any(o.modifiers for o in data.objects):raise Unsupported('non-applied modifiers in export')
@@ -1066,10 +1097,14 @@ def capture(src):
             for o in data.objects:
                 for channel,points in o.tracks.items():
                     frames=sorted(points)
-                    if channel=='rotation_euler' or any(p.interpolation!='LINEAR' for p in points.values()):raise Unsupported('explicit sampling of nonlinear/rotation curves')
+                    if (channel=='rotation_euler' and o.type!='CAMERA') or any(p.interpolation!='LINEAR' for p in points.values()):raise Unsupported('explicit sampling of nonlinear/rotation curves')
                     if kwargs.get('export_frame_range',False) and (frames[0]!=scene.frame_start or frames[-1]!=scene.frame_end):raise Unsupported('animation clip requires additional sampling')
                     if frames[0]!=scene.frame_start:raise Unsupported('animation first frame differs from scene start')
-        return defer('--out',filepath)
+        include_cameras=bool(kwargs.get('export_cameras',False))
+        if any(e[0]=='--out' and (len(e)>2)!=include_cameras for e in exports):raise Unsupported('mixed GLB camera export options')
+        result=defer('--out',filepath)
+        if include_cameras:exports[-1].append('--include-cameras-glb')
+        return result
     def save(filepath): return defer('--blend',filepath)
     def render_still(write_still=False,animation=False):
         if not write_still or animation or not render.filepath or render.image_settings.file_format!='PNG': raise Unsupported('render mode')
@@ -1094,13 +1129,38 @@ def capture(src):
     safe_os=types.ModuleType('os'); safe_path=types.ModuleType('os.path'); safe_os.getcwd=os.getcwd
     safe_path.join=os.path.join; safe_os.path=safe_path
     sys.modules['os']=safe_os; sys.modules['os.path']=safe_path
+    def camera_samples(o):
+        if not o.tracks:return []
+        if o.parent is not None or list(o.scale)!=[1,1,1]:raise Unsupported('animated camera parent/scale')
+        if scene.frame_end-scene.frame_start>10000:raise Unsupported('camera bake frame limit')
+        saved=(o.location.copy(),o.rotation_euler.copy(),o.rotation_quaternion.copy())
+        samples=[]
+        try:
+            for frame in range(scene.frame_start,scene.frame_end+1):
+                o.evaluate_frame(frame)
+                rotation=o.world_matrix().to_3x3() if o.constraints else (o.rotation_quaternion.to_matrix() if o.rotation_mode=='QUATERNION' else o.rotation_euler.to_matrix())
+                forward=rotation @ Vector((0,0,-1)); up=rotation @ Vector((0,1,0))
+                right=forward.cross(Vector((0,0,1)))
+                if right.length<1e-8 or right.normalized().cross(forward).dot(up)<1-1e-8:
+                    raise Unsupported('animated camera roll/pole requires sampled up vectors')
+                samples.append(dict(frame=frame,position=o.location.copy(),target=o.location+forward))
+        finally:
+            o.location,o.rotation_euler,o.rotation_quaternion=saved
+        return samples
     def describe():
         objects=[]
+        target_empties={id(c.target) for o in data.objects if o.linked and o.type in ('CAMERA','LIGHT') for c in o.constraints if c.target is not None and not c.mute}
         for o in data.objects:
             if not o.linked: continue
             if o.type=='FACTORY': raise Unsupported('factory objects retained')
+            if o.type=='EMPTY':
+                if id(o) not in target_empties or o.tracks or o.parent is not None or o.constraints or any(x.parent is o for x in data.objects):raise Unsupported('empty object outside static TRACK_TO target subset')
+                continue # camera/light orientation is baked; empty has no render geometry
             if any(fc.extrapolation!='CONSTANT' for fc in o.__dict__.get('_curve_views',{}).values()):raise Unsupported('nonconstant FCurve extrapolation')
             location,rotation,scale=o.location,o.euler(),o.scale
+            if o.constraints:
+                if any(c.target is None or not c.target.linked for c in o.constraints):raise Unsupported('unlinked TRACK_TO target')
+                location,rotation,scale=decompose_trs(o.world_matrix())
             if o.parent is not None:
                 o.world_matrix() # validate acyclic hierarchy
                 current=o
@@ -1119,6 +1179,8 @@ def capture(src):
             else:
                 if o.type=='CAMERA' and (o.data.lens_unit!='MILLIMETERS' or o.data.sensor_fit!='AUTO'):raise Unsupported('camera lens unit')
                 obj['data']=o.data.__dict__; obj['active_camera']=o is scene.camera
+                if o.type=='CAMERA':obj['camera_samples']=camera_samples(o)
+                elif o.tracks:raise Unsupported('animated light')
             objects.append(obj)
         if len({o['name'] for o in objects})!=len(objects): raise Unsupported('duplicate object names')
         if render.film_transparent or scene.view_settings.gamma!=1 or scene.view_settings.look != 'None' or scene.view_settings.view_transform not in ('AgX','Standard') or render.engine!='CYCLES': raise Unsupported('unmapped render/color settings')

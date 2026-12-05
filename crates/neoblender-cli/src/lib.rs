@@ -126,6 +126,8 @@ fn cmd_eval_scene(args: &[String], ir: Option<neoblender_ir::Scene>) -> Result<(
     let mut do_lint = false;
     let mut json_out = false;
     let mut mesh_only_glb = false;
+    let mut include_cameras_glb = false;
+    let mut glb_camera_specs = std::collections::BTreeMap::new();
 
     let mut i = 0;
     while i < args.len() {
@@ -237,6 +239,14 @@ fn cmd_eval_scene(args: &[String], ir: Option<neoblender_ir::Scene>) -> Result<(
                 mesh_only_glb = true;
                 i += 1;
             }
+            "--include-cameras-glb" => {
+                include_cameras_glb = true;
+                i += 1;
+            }
+            "--glb-camera-specs" if i + 1 < args.len() => {
+                glb_camera_specs = serde_json::from_str(&args[i + 1]).map_err(|e| format!("camera specs: {e}"))?;
+                i += 2;
+            }
             "--json" => {
                 json_out = true;
                 i += 1;
@@ -306,15 +316,18 @@ fn cmd_eval_scene(args: &[String], ir: Option<neoblender_ir::Scene>) -> Result<(
                 // Blender's bpy.ops.export_scene.gltf defaults to no cameras/lights.
                 // Keep them in the native IR and render, but preserve export semantics.
                 let mut mesh_scene = session.scene.clone();
-                mesh_scene.cameras.clear();
                 mesh_scene.lights.clear();
-                mesh_scene.animations.retain(|track| {
-                    !matches!(
-                        track.channel,
-                        neoblender_ir::AnimChannel::CameraPos | neoblender_ir::AnimChannel::CameraTarget
-                    )
-                });
-                export_by_extension(&mesh_scene, p)?
+                if !include_cameras_glb {
+                    mesh_scene.cameras.clear();
+                    mesh_scene.animations.retain(|track| {
+                        !matches!(
+                            track.channel,
+                            neoblender_ir::AnimChannel::CameraPos | neoblender_ir::AnimChannel::CameraTarget
+                        )
+                    });
+                }
+                let size = neoblender_export::glb::export_glb_with_camera_specs(&mesh_scene, p, &glb_camera_specs)?;
+                format!("Exported GLB ({} bytes) to {}", size, p.display())
             } else {
                 export_by_extension(&session.scene, p)?
             };
