@@ -256,9 +256,14 @@ before the source display transform. Uniform HDR test pins this gain.
   stale radiance, clamp to a fresh variance-based interval, and normalize by
   *actual* retained sample count (NN/RGB/AOV/depth). `NB_HISTORY_STATS=1` enables
   blocking diagnostic count readback; do not include this in FPS measurement.
-  Validation is heuristic and cannot prove indirect-light visibility; moving
-  caustics/occluders and defocused pixels require further work. Never default
-  this mode without animation quality/ghosting and caustics verification.
+  If dirty geometry contains a transmissive material, invalidate the entire
+  resident slot's prior history (including unrelated receiving surfaces)
+  and trace the full current frame. A moving glass lens can shift a floor
+  caustic even when the floor's motion vector and depth remain valid.
+  Validation is still heuristic and cannot prove indirect-light visibility;
+  moving indirect occluders/emitters and defocused pixels require further
+  work. Never default this mode without animation quality/ghosting and
+  caustics verification.
 
 ### Coincident-boundary trials, unchanged geometry
 

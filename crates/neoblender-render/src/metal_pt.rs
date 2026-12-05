@@ -2198,6 +2198,7 @@ pub(crate) struct GpuAnimSession {
     event_value: u64,
     last_trace: Option<Retained<ProtocolObject<dyn MTLCommandBuffer>>>,
     history: Option<AnimHistory>,
+    moving_transmission: bool,
     texture_data: Option<TextureBuffers>,
 }
 
@@ -2436,6 +2437,7 @@ impl GpuAnimSession {
             event_value: 0,
             last_trace: None,
             history: None,
+            moving_transmission: false,
             texture_data: if ctx.mats.iter().any(|m| m.maps.is_some())
                 || ctx.camera_background_map.is_some()
                 || ctx.raster_fog.is_some()
@@ -2463,6 +2465,25 @@ impl GpuAnimSession {
         // reading shared scene/AS buffers. Other slots can already run.
         if let Some(last) = self.last_trace.take() {
             last.waitUntilCompleted();
+        }
+        // A moving refractor changes indirect visibility far beyond its own
+        // projected pixels (e.g. the floor caustic of a moving glass lens).
+        // Center-hit reprojection cannot certify that lighting. Discard this
+        // slot's entire history until the refractive geometry is stationary.
+        // The ordinary (history disabled) path does not scan dirty triangles.
+        self.moving_transmission = false;
+        if self.has_transmission && self.history.is_some() {
+            let mats = self.b_mats.contents().as_ptr() as *const MatG;
+            self.moving_transmission = dirty_ranges.iter().any(|r| {
+                r.clone()
+                    .any(|ti| unsafe { (*mats.add(tris[ti].mat_idx as usize)).p1[2] > 1e-5 })
+            });
+            if self.moving_transmission {
+                self.history.as_mut().unwrap().params = None;
+                if neoblender_ir::envvar::var_os("HISTORY_STATS").is_some() {
+                    eprintln!("nb: history invalidated: moving transmissive geometry");
+                }
+            }
         }
         if dirty_ranges.is_empty() {
             return Ok(());
@@ -2700,6 +2721,7 @@ impl GpuAnimSession {
             && cam1.is_none()
             && denoise
             && !has_volume
+            && !self.moving_transmission
             && self.texture_data.is_none();
         if history_on {
             if self.history.as_ref().is_none_or(|x| x.cap != npx) {
