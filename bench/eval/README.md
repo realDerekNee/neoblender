@@ -157,12 +157,15 @@ emission 1, camera without Track To, IK target 0.3 m off).
 
 ## Findings while building the references (hb)
 
-1. `cut()` by a cylinder with ≥ 56 segments leaves an open mesh: cap triangles around the hole are dropped
+1. **Fixed in v0.2-dev** (BSP depth cap in `csg.rs`, test `csg_cut_with_fine_cylinders_is_watertight`): `cut()` by
+   a cylinder with ≥ 56 segments left an open mesh, because cap triangles around the hole were dropped
    (`box(1.2,0.8,0.1) | cut(cyl(0.2,0.5,segs=64))` → `TOPO bnd=64`; 56 → 32, 96 → 196, 128 → 322; ≤ 48 clean).
-   The holes are real (IoU of a plate with a 64-segment hole drops to 0.23 because the fill leaks). Same cause made
-   the hs03 reference use a 48-segment cavity.
-2. `union()` of parts with coplanar faces leaves seams (gear: disc ∪ 12 teeth of equal height → `TOPO nm=37 bnd=100`;
-   with a 48-segment disc still `bnd=12`). Hairline only: the scorer's closing step seals it.
+   - The holes were real: a plate with a 64-segment hole scored IoU 0.23 because the fill leaked.
+   - The same cause made the hs03 reference use a 48-segment cavity.
+   - Now 56, 64 and 96 segments are watertight; 128 leaves 1 open edge, and 256 still shows sliver seams (a separate
+     precision limit).
+2. **Fixed by the same change**: `union()` of many parts (gear: disc ∪ 12 teeth) left seams (`TOPO nm=37 bnd=100`).
+   The hs07 reference now lints clean.
 3. `shell(0.03, open="top")` on a cylinder gives a 0.045 m wall at the bottom rim (miter), IoU 0.877 vs the exact cup.
 4. `extrude()` + `cut()` (hs06) leaves `TOPO nm=2 bnd=4`.
 5. `ik()` has no chain length / pinned root: it rotates every bone up to the root, so the base bone tilts about 8°

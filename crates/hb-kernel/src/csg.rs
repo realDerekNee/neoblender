@@ -92,6 +92,7 @@ impl Poly {
 }
 
 const PLANE_EPS: f64 = 1e-6;
+const MAX_BSP_DEPTH: usize = 2048;
 
 #[inline]
 fn snap(p: Vec3) -> Vec3 {
@@ -262,7 +263,10 @@ impl BspNode {
             }
         }
 
-        if depth >= 48 {
+        // Depth cap is only a stack guard: a convex solid with N faces needs ~N levels (a 64-segment
+        // cylinder ~66), and stopping early leaves the remaining planes unsplit, so faces straddling them
+        // are classified wholesale (this used to drop cap triangles around holes cut with >= 56 segments).
+        if depth >= MAX_BSP_DEPTH {
             return Some(Box::new(Self {
                 plane: best_plane,
                 bounds,

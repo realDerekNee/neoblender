@@ -75,6 +75,21 @@ mod tests {
         assert!(stsub.watertight && stsub.non_manifold_edges == 0, "loop subsurf: {:?}", stsub);
     }
 
+    /// Regression (found by bench/eval): holes cut with >= 56-segment cylinders lost cap triangles because
+    /// the BSP stopped splitting at depth 48.
+    #[test]
+    fn csg_cut_with_fine_cylinders_is_watertight() {
+        let plate = make_box(1.2, 0.8, 0.1);
+        for segs in [48u32, 56, 64, 96] {
+            let hole = make_cylinder(0.2, 0.5, segs);
+            let st = csg_boolean(&plate, &hole, CsgOp::Difference).topology_stats();
+            assert!(st.watertight && st.non_manifold_edges == 0, "segs={segs}: {st:?}");
+            let poly = 0.5 * segs as f64 * 0.04 * (2.0 * std::f64::consts::PI / segs as f64).sin();
+            let expected = (1.2 * 0.8 - poly) * 0.1;
+            assert!((st.volume - expected).abs() < 1e-3, "segs={segs}: vol {} vs {expected}", st.volume);
+        }
+    }
+
     #[test]
     fn csg_difference_and_union_watertight() {
         let plate = make_box(4.0, 2.0, 0.4);
