@@ -163,14 +163,18 @@ emission 1, camera without Track To, IK target 0.3 m off).
    - The holes were real: a plate with a 64-segment hole scored IoU 0.23 because the fill leaked.
    - The same cause made the hs03 reference use a 48-segment cavity.
    - Now 56, 64 and 96 segments are watertight; 128 leaves 1 open edge, and 256 still shows sliver seams (a separate
-     precision limit).
+     precision limit). **Fixed in v0.3-kernel** (T-junction repair spliced vertices up to 2e-4 off an edge; test
+     extended): 128–512 segments are watertight, and so is a 64-segment cup cavity.
 2. **Fixed by the same change**: `union()` of many parts (gear: disc ∪ 12 teeth) left seams (`TOPO nm=37 bnd=100`).
    The hs07 reference now lints clean.
 3. `shell(0.03, open="top")` on a cylinder gives a 0.045 m wall at the bottom rim (miter), IoU 0.877 vs the exact cup.
-4. `extrude()` + `cut()` (hs06) leaves `TOPO nm=2 bnd=4`.
+   **Fixed in v0.3-kernel** (even thickness, test `shell_has_even_thickness`): wall 0.030 everywhere, IoU 0.997.
+4. `extrude()` + `cut()` (hs06) leaves `TOPO nm=2 bnd=4`. **Fixed in v0.3-kernel** (same T-junction fix as 1, test
+   `csg_cut_extruded_bracket_is_watertight`).
 5. `ik()` has no chain length / pinned root: it rotates every bone up to the root, so the base bone tilts about 8°
    and its mesh dips 0.03 m below the ground (the reference itself triggers `ANIM GROUND_PENETRATION`); Blender's
-   reference uses `chain_count=2`.
+   reference uses `chain_count=2`. **Fixed in v0.3-kernel**: `ik(..., chain=2)` keeps the base upright (default
+   `chain=0` = whole chain, unchanged; test `ik_chain_length_pins_bones_above_the_chain`).
 6. Doc gaps in `SKILL.md`: `anim(move=...)` is relative to the rest position, not cumulative, so two chained
    `anim` calls jump back (an02 needs `from_pos`/`to_pos`, which `SKILL.md` does not mention); primitive pivots are not
    stated (`box`/`cyl`/`sphere`/`cone` and even `extrude` are centered on the origin, `extrude` spanning −h/2..h/2,
@@ -178,4 +182,4 @@ emission 1, camera without Track To, IK target 0.3 m off).
    quarter of the clip) while `turntable()` defaults to linear, and neither default is documented; `cam(pos=,
    target=)`, `orbit_cam(start_angle=)`, `torus(segs=, minor_segs=)` and `tube(segs=)` work but are undocumented;
    `material(` is an accepted alias of `mat(`. The one point not in `SKILL.md` that the CSG bugs above make
-   important: keep cut cylinders at ≤ 48 segments.
+   important: keep cut cylinders at ≤ 48 segments (no longer needed after the v0.3-kernel fixes).

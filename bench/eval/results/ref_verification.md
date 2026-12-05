@@ -14,8 +14,8 @@ Each reference is scored against the *other* tool's reference only (cross-check)
 | hs03_hollow_cup | ✓ | 0.9903 | 0.9903 | ✓ | 0/0 / 0/0 | clean | 0 / 0 | 1.0 / 1.0 |
 | hs04_vase_revolve | ✓ | 1.0 | 1.0 | ✓ | 0/0 / 0/0 | clean | 0 / 0 | 1.0 / 1.0 |
 | hs05_loft_tower | ✓ | 1.0 | 1.0 | ✓ | 0/0 / 0/0 | FRAME×1 | 0 / 0 | 1.0 / 1.0 |
-| hs06_lbracket_extrude | ✓ | 0.9998 | 0.9998 | ✓ | 1/1 / 1/1 | TOPO×1 | 4 / 0 | 1.0 / 1.0 |
-| hs07_gear_radial | ✓ | 0.9996 | 0.9996 | ✓ | 0/0 / 0/0 | TOPO×1 | 100 / 0 | 1.0 / 1.0 |
+| hs06_lbracket_extrude | ✓ | 0.9998 | 0.9998 | ✓ | 1/1 / 1/1 | clean | 0 / 0 | 1.0 / 1.0 |
+| hs07_gear_radial | ✓ | 0.9995 | 0.9995 | ✓ | 0/0 / 0/0 | clean | 0 / 0 | 1.0 / 1.0 |
 | hs08_bent_pipe | ✓ | 0.9657 | 0.9665 | ✓ | 0/0 / 0/0 | clean | 0 / 0 | 1.0 / 1.0 |
 | hs09_ladder_array | ✓ | 1.0 | 1.0 | ✓ | 0/0 / 0/0 | FRAME×1 | 0 / 0 | 1.0 / 1.0 |
 | ml01_product_shot | ✓ | 1.0 | 1.0 | ✓ | 5/5 / 5/5 | FRAME×1 | 0 / 0 | 1.0 / 1.0 |

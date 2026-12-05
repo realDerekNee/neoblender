@@ -1,0 +1,2456 @@
+{
+ "run": "replay_validation_kernel",
+ "meta": {
+  "run": "replay_validation_kernel",
+  "started": "2026-12-04T21:36:42",
+  "git_commit": "b49cbc4",
+  "args": {
+   "models": "replay:ref,replay:alt,replay:near,replay:broken",
+   "tracks": "hb,bpy",
+   "tasks": "",
+   "samples": 1,
+   "repair": true,
+   "run": "replay_validation_kernel",
+   "max_tokens": 16000,
+   "effort": null,
+   "bpy_prompt": "bpy",
+   "jobs": 4,
+   "http_retries": 0,
+   "approve_spend": null,
+   "force_budget": false,
+   "price_as": null,
+   "dry_run": false,
+   "print_prompt": null
+  },
+  "models": [
+   "replay:ref",
+   "replay:alt",
+   "replay:near",
+   "replay:broken"
+  ],
+  "tracks": [
+   "hb",
+   "bpy"
+  ],
+  "tasks": [
+   "an01_turntable",
+   "an02_slide_lift",
+   "an03_bob_oscillate",
+   "an04_orbit_camera",
+   "an05_ik_reach",
+   "hs01_plate_holes",
+   "hs02_rounded_block",
+   "hs03_hollow_cup",
+   "hs04_vase_revolve",
+   "hs05_loft_tower",
+   "hs06_lbracket_extrude",
+   "hs07_gear_radial",
+   "hs08_bent_pipe",
+   "hs09_ladder_array",
+   "ml01_product_shot",
+   "ml02_glass_neon",
+   "ml03_three_point",
+   "ml04_sun_colors",
+   "sc01_table",
+   "sc02_shelf_align",
+   "sc03_colonnade",
+   "sc04_row_beside",
+   "sc05_snowman",
+   "sc06_benches_radial"
+  ],
+  "iou_threshold": 0.85,
+  "prices_verified": false,
+  "budget_usd": null,
+  "system_prompt_tokens": {
+   "hb": 2304,
+   "bpy": 435
+  },
+  "finished": "2026-12-04T21:37:54",
+  "elapsed_s": 72.0,
+  "spent_usd": 0.0
+ },
+ "overall": [
+  {
+   "model": "replay:alt",
+   "track": "bpy",
+   "attempts": 5,
+   "api_errors": 0,
+   "skipped_budget": 0,
+   "pass_at_1": 1.0,
+   "pass_at_1_ci95": [
+    0.566,
+    1.0
+   ],
+   "pass_at_1_repair": 1.0,
+   "repair_turns": 0,
+   "repair_fixed": 0,
+   "ran_at_1": 1.0,
+   "ran_after_repair": 1.0,
+   "contract_ok": 1.0,
+   "iou_mean": 0.9997,
+   "iou_median_ran": 1.0,
+   "checks_rate_ran": 1.0,
+   "lint_errors_mean": null,
+   "lint_clean_rate": null,
+   "fail_reasons_at_1": {},
+   "input_tokens_mean": 584.2,
+   "output_tokens_mean": 289.0,
+   "reasoning_tokens_mean": 0.0,
+   "code_tokens_mean": 284.0,
+   "code_tokens_median": 270,
+   "code_tokens_mean_passing": 284.0,
+   "token_source": [
+    "tiktoken"
+   ],
+   "cost_usd_total": 0.0,
+   "cost_usd_per_attempt": 0.0,
+   "cost_usd_per_pass": 0.0,
+   "latency_ms_mean": 0.0,
+   "exec_wall_ms_mean": 493.624,
+   "exec_wall_ms_median": 496.97
+  },
+  {
+   "model": "replay:alt",
+   "track": "hb",
+   "attempts": 5,
+   "api_errors": 0,
+   "skipped_budget": 0,
+   "pass_at_1": 1.0,
+   "pass_at_1_ci95": [
+    0.566,
+    1.0
+   ],
+   "pass_at_1_repair": 1.0,
+   "repair_turns": 0,
+   "repair_fixed": 0,
+   "ran_at_1": 1.0,
+   "ran_after_repair": 1.0,
+   "contract_ok": 1.0,
+   "iou_mean": 0.9988,
+   "iou_median_ran": 1.0,
+   "checks_rate_ran": 1.0,
+   "lint_errors_mean": 0.0,
+   "lint_clean_rate": 1.0,
+   "fail_reasons_at_1": {},
+   "input_tokens_mean": 2442.0,
+   "output_tokens_mean": 134.0,
+   "reasoning_tokens_mean": 0.0,
+   "code_tokens_mean": 129.0,
+   "code_tokens_median": 100,
+   "code_tokens_mean_passing": 129.0,
+   "token_source": [
+    "tiktoken"
+   ],
+   "cost_usd_total": 0.0,
+   "cost_usd_per_attempt": 0.0,
+   "cost_usd_per_pass": 0.0,
+   "latency_ms_mean": 0.0,
+   "exec_wall_ms_mean": 15.052,
+   "exec_wall_ms_median": 12.25
+  },
+  {
+   "model": "replay:broken",
+   "track": "bpy",
+   "attempts": 24,
+   "api_errors": 0,
+   "skipped_budget": 0,
+   "pass_at_1": 0.0,
+   "pass_at_1_ci95": [
+    0.0,
+    0.138
+   ],
+   "pass_at_1_repair": 1.0,
+   "repair_turns": 24,
+   "repair_fixed": 24,
+   "ran_at_1": 0.0,
+   "ran_after_repair": 1.0,
+   "contract_ok": 0.75,
+   "iou_mean": 0.0,
+   "iou_median_ran": null,
+   "checks_rate_ran": null,
+   "lint_errors_mean": null,
+   "lint_clean_rate": null,
+   "fail_reasons_at_1": {
+    "error": 24
+   },
+   "input_tokens_mean": 592.1667,
+   "output_tokens_mean": 293.2083,
+   "reasoning_tokens_mean": 0.0,
+   "code_tokens_mean": 289.4583,
+   "code_tokens_median": 308.5,
+   "code_tokens_mean_passing": null,
+   "token_source": [
+    "tiktoken"
+   ],
+   "cost_usd_total": 0.0,
+   "cost_usd_per_attempt": 0.0,
+   "cost_usd_per_pass": 0.0,
+   "latency_ms_mean": 0.0,
+   "exec_wall_ms_mean": 512.0271,
+   "exec_wall_ms_median": 473.03
+  },
+  {
+   "model": "replay:broken",
+   "track": "hb",
+   "attempts": 24,
+   "api_errors": 0,
+   "skipped_budget": 0,
+   "pass_at_1": 0.0,
+   "pass_at_1_ci95": [
+    0.0,
+    0.138
+   ],
+   "pass_at_1_repair": 1.0,
+   "repair_turns": 24,
+   "repair_fixed": 24,
+   "ran_at_1": 0.0,
+   "ran_after_repair": 1.0,
+   "contract_ok": 0.75,
+   "iou_mean": 0.0,
+   "iou_median_ran": null,
+   "checks_rate_ran": null,
+   "lint_errors_mean": null,
+   "lint_clean_rate": null,
+   "fail_reasons_at_1": {
+    "error": 24
+   },
+   "input_tokens_mean": 2458.1667,
+   "output_tokens_mean": 126.125,
+   "reasoning_tokens_mean": 0.0,
+   "code_tokens_mean": 122.375,
+   "code_tokens_median": 116.0,
+   "code_tokens_mean_passing": null,
+   "token_source": [
+    "tiktoken"
+   ],
+   "cost_usd_total": 0.0,
+   "cost_usd_per_attempt": 0.0,
+   "cost_usd_per_pass": 0.0,
+   "latency_ms_mean": 0.0,
+   "exec_wall_ms_mean": 10.5008,
+   "exec_wall_ms_median": 9.35
+  },
+  {
+   "model": "replay:near",
+   "track": "bpy",
+   "attempts": 24,
+   "api_errors": 0,
+   "skipped_budget": 0,
+   "pass_at_1": 0.0,
+   "pass_at_1_ci95": [
+    0.0,
+    0.138
+   ],
+   "pass_at_1_repair": 0.0,
+   "repair_turns": 0,
+   "repair_fixed": 0,
+   "ran_at_1": 1.0,
+   "ran_after_repair": 1.0,
+   "contract_ok": 1.0,
+   "iou_mean": 0.7525,
+   "iou_median_ran": 0.9288,
+   "checks_rate_ran": 0.6,
+   "lint_errors_mean": null,
+   "lint_clean_rate": null,
+   "fail_reasons_at_1": {
+    "geometry": 11,
+    "check": 6,
+    "probe": 7
+   },
+   "input_tokens_mean": 592.1667,
+   "output_tokens_mean": 370.4583,
+   "reasoning_tokens_mean": 0.0,
+   "code_tokens_mean": 365.4583,
+   "code_tokens_median": 370.0,
+   "code_tokens_mean_passing": null,
+   "token_source": [
+    "tiktoken"
+   ],
+   "cost_usd_total": 0.0,
+   "cost_usd_per_attempt": 0.0,
+   "cost_usd_per_pass": null,
+   "latency_ms_mean": 0.0,
+   "exec_wall_ms_mean": 518.6387,
+   "exec_wall_ms_median": 504.895
+  },
+  {
+   "model": "replay:near",
+   "track": "hb",
+   "attempts": 24,
+   "api_errors": 0,
+   "skipped_budget": 0,
+   "pass_at_1": 0.0,
+   "pass_at_1_ci95": [
+    0.0,
+    0.138
+   ],
+   "pass_at_1_repair": 0.0,
+   "repair_turns": 0,
+   "repair_fixed": 0,
+   "ran_at_1": 1.0,
+   "ran_after_repair": 1.0,
+   "contract_ok": 1.0,
+   "iou_mean": 0.743,
+   "iou_median_ran": 0.8921,
+   "checks_rate_ran": 0.6,
+   "lint_errors_mean": 0.0417,
+   "lint_clean_rate": 0.9583,
+   "fail_reasons_at_1": {
+    "geometry": 11,
+    "check": 6,
+    "probe": 7
+   },
+   "input_tokens_mean": 2458.1667,
+   "output_tokens_mean": 138.5833,
+   "reasoning_tokens_mean": 0.0,
+   "code_tokens_mean": 133.5833,
+   "code_tokens_median": 117.0,
+   "code_tokens_mean_passing": null,
+   "token_source": [
+    "tiktoken"
+   ],
+   "cost_usd_total": 0.0,
+   "cost_usd_per_attempt": 0.0,
+   "cost_usd_per_pass": null,
+   "latency_ms_mean": 0.0,
+   "exec_wall_ms_mean": 12.26,
+   "exec_wall_ms_median": 9.285
+  },
+  {
+   "model": "replay:ref",
+   "track": "bpy",
+   "attempts": 24,
+   "api_errors": 0,
+   "skipped_budget": 0,
+   "pass_at_1": 1.0,
+   "pass_at_1_ci95": [
+    0.862,
+    1.0
+   ],
+   "pass_at_1_repair": 1.0,
+   "repair_turns": 0,
+   "repair_fixed": 0,
+   "ran_at_1": 1.0,
+   "ran_after_repair": 1.0,
+   "contract_ok": 1.0,
+   "iou_mean": 1.0,
+   "iou_median_ran": 1.0,
+   "checks_rate_ran": 1.0,
+   "lint_errors_mean": null,
+   "lint_clean_rate": null,
+   "fail_reasons_at_1": {},
+   "input_tokens_mean": 592.1667,
+   "output_tokens_mean": 374.4583,
+   "reasoning_tokens_mean": 0.0,
+   "code_tokens_mean": 369.4583,
+   "code_tokens_median": 371.0,
+   "code_tokens_mean_passing": 369.4583,
+   "token_source": [
+    "tiktoken"
+   ],
+   "cost_usd_total": 0.0,
+   "cost_usd_per_attempt": 0.0,
+   "cost_usd_per_pass": 0.0,
+   "latency_ms_mean": 0.0,
+   "exec_wall_ms_mean": 503.765,
+   "exec_wall_ms_median": 484.51
+  },
+  {
+   "model": "replay:ref",
+   "track": "hb",
+   "attempts": 24,
+   "api_errors": 0,
+   "skipped_budget": 0,
+   "pass_at_1": 1.0,
+   "pass_at_1_ci95": [
+    0.862,
+    1.0
+   ],
+   "pass_at_1_repair": 1.0,
+   "repair_turns": 0,
+   "repair_fixed": 0,
+   "ran_at_1": 1.0,
+   "ran_after_repair": 1.0,
+   "contract_ok": 1.0,
+   "iou_mean": 1.0,
+   "iou_median_ran": 1.0,
+   "checks_rate_ran": 1.0,
+   "lint_errors_mean": 0.125,
+   "lint_clean_rate": 0.9583,
+   "fail_reasons_at_1": {},
+   "input_tokens_mean": 2458.1667,
+   "output_tokens_mean": 149.375,
+   "reasoning_tokens_mean": 0.0,
+   "code_tokens_mean": 144.375,
+   "code_tokens_median": 130.0,
+   "code_tokens_mean_passing": 144.375,
+   "token_source": [
+    "tiktoken"
+   ],
+   "cost_usd_total": 0.0,
+   "cost_usd_per_attempt": 0.0,
+   "cost_usd_per_pass": 0.0,
+   "latency_ms_mean": 0.0,
+   "exec_wall_ms_mean": 11.1796,
+   "exec_wall_ms_median": 8.47
+  }
+ ],
+ "by_category": [
+  {
+   "model": "replay:alt",
+   "track": "bpy",
+   "category": "animation",
+   "attempts": 1,
+   "pass_at_1": 1.0,
+   "pass_at_1_repair": 1.0,
+   "iou_mean": 1.0
+  },
+  {
+   "model": "replay:alt",
+   "track": "bpy",
+   "category": "hard_surface",
+   "attempts": 1,
+   "pass_at_1": 1.0,
+   "pass_at_1_repair": 1.0,
+   "iou_mean": 1.0
+  },
+  {
+   "model": "replay:alt",
+   "track": "bpy",
+   "category": "materials_lights_camera",
+   "attempts": 1,
+   "pass_at_1": 1.0,
+   "pass_at_1_repair": 1.0,
+   "iou_mean": 1.0
+  },
+  {
+   "model": "replay:alt",
+   "track": "bpy",
+   "category": "scene_assembly",
+   "attempts": 2,
+   "pass_at_1": 1.0,
+   "pass_at_1_repair": 1.0,
+   "iou_mean": 0.9992
+  },
+  {
+   "model": "replay:alt",
+   "track": "hb",
+   "category": "animation",
+   "attempts": 1,
+   "pass_at_1": 1.0,
+   "pass_at_1_repair": 1.0,
+   "iou_mean": 1.0
+  },
+  {
+   "model": "replay:alt",
+   "track": "hb",
+   "category": "hard_surface",
+   "attempts": 2,
+   "pass_at_1": 1.0,
+   "pass_at_1_repair": 1.0,
+   "iou_mean": 0.9987
+  },
+  {
+   "model": "replay:alt",
+   "track": "hb",
+   "category": "materials_lights_camera",
+   "attempts": 1,
+   "pass_at_1": 1.0,
+   "pass_at_1_repair": 1.0,
+   "iou_mean": 0.9966
+  },
+  {
+   "model": "replay:alt",
+   "track": "hb",
+   "category": "scene_assembly",
+   "attempts": 1,
+   "pass_at_1": 1.0,
+   "pass_at_1_repair": 1.0,
+   "iou_mean": 1.0
+  },
+  {
+   "model": "replay:broken",
+   "track": "bpy",
+   "category": "animation",
+   "attempts": 5,
+   "pass_at_1": 0.0,
+   "pass_at_1_repair": 1.0,
+   "iou_mean": 0.0
+  },
+  {
+   "model": "replay:broken",
+   "track": "bpy",
+   "category": "hard_surface",
+   "attempts": 9,
+   "pass_at_1": 0.0,
+   "pass_at_1_repair": 1.0,
+   "iou_mean": 0.0
+  },
+  {
+   "model": "replay:broken",
+   "track": "bpy",
+   "category": "materials_lights_camera",
+   "attempts": 4,
+   "pass_at_1": 0.0,
+   "pass_at_1_repair": 1.0,
+   "iou_mean": 0.0
+  },
+  {
+   "model": "replay:broken",
+   "track": "bpy",
+   "category": "scene_assembly",
+   "attempts": 6,
+   "pass_at_1": 0.0,
+   "pass_at_1_repair": 1.0,
+   "iou_mean": 0.0
+  },
+  {
+   "model": "replay:broken",
+   "track": "hb",
+   "category": "animation",
+   "attempts": 5,
+   "pass_at_1": 0.0,
+   "pass_at_1_repair": 1.0,
+   "iou_mean": 0.0
+  },
+  {
+   "model": "replay:broken",
+   "track": "hb",
+   "category": "hard_surface",
+   "attempts": 9,
+   "pass_at_1": 0.0,
+   "pass_at_1_repair": 1.0,
+   "iou_mean": 0.0
+  },
+  {
+   "model": "replay:broken",
+   "track": "hb",
+   "category": "materials_lights_camera",
+   "attempts": 4,
+   "pass_at_1": 0.0,
+   "pass_at_1_repair": 1.0,
+   "iou_mean": 0.0
+  },
+  {
+   "model": "replay:broken",
+   "track": "hb",
+   "category": "scene_assembly",
+   "attempts": 6,
+   "pass_at_1": 0.0,
+   "pass_at_1_repair": 1.0,
+   "iou_mean": 0.0
+  },
+  {
+   "model": "replay:near",
+   "track": "bpy",
+   "category": "animation",
+   "attempts": 5,
+   "pass_at_1": 0.0,
+   "pass_at_1_repair": 0.0,
+   "iou_mean": 0.6054
+  },
+  {
+   "model": "replay:near",
+   "track": "bpy",
+   "category": "hard_surface",
+   "attempts": 9,
+   "pass_at_1": 0.0,
+   "pass_at_1_repair": 0.0,
+   "iou_mean": 0.7289
+  },
+  {
+   "model": "replay:near",
+   "track": "bpy",
+   "category": "materials_lights_camera",
+   "attempts": 4,
+   "pass_at_1": 0.0,
+   "pass_at_1_repair": 0.0,
+   "iou_mean": 1.0
+  },
+  {
+   "model": "replay:near",
+   "track": "bpy",
+   "category": "scene_assembly",
+   "attempts": 6,
+   "pass_at_1": 0.0,
+   "pass_at_1_repair": 0.0,
+   "iou_mean": 0.7453
+  },
+  {
+   "model": "replay:near",
+   "track": "hb",
+   "category": "animation",
+   "attempts": 5,
+   "pass_at_1": 0.0,
+   "pass_at_1_repair": 0.0,
+   "iou_mean": 0.6403
+  },
+  {
+   "model": "replay:near",
+   "track": "hb",
+   "category": "hard_surface",
+   "attempts": 9,
+   "pass_at_1": 0.0,
+   "pass_at_1_repair": 0.0,
+   "iou_mean": 0.6742
+  },
+  {
+   "model": "replay:near",
+   "track": "hb",
+   "category": "materials_lights_camera",
+   "attempts": 4,
+   "pass_at_1": 0.0,
+   "pass_at_1_repair": 0.0,
+   "iou_mean": 1.0
+  },
+  {
+   "model": "replay:near",
+   "track": "hb",
+   "category": "scene_assembly",
+   "attempts": 6,
+   "pass_at_1": 0.0,
+   "pass_at_1_repair": 0.0,
+   "iou_mean": 0.7604
+  },
+  {
+   "model": "replay:ref",
+   "track": "bpy",
+   "category": "animation",
+   "attempts": 5,
+   "pass_at_1": 1.0,
+   "pass_at_1_repair": 1.0,
+   "iou_mean": 1.0
+  },
+  {
+   "model": "replay:ref",
+   "track": "bpy",
+   "category": "hard_surface",
+   "attempts": 9,
+   "pass_at_1": 1.0,
+   "pass_at_1_repair": 1.0,
+   "iou_mean": 1.0
+  },
+  {
+   "model": "replay:ref",
+   "track": "bpy",
+   "category": "materials_lights_camera",
+   "attempts": 4,
+   "pass_at_1": 1.0,
+   "pass_at_1_repair": 1.0,
+   "iou_mean": 1.0
+  },
+  {
+   "model": "replay:ref",
+   "track": "bpy",
+   "category": "scene_assembly",
+   "attempts": 6,
+   "pass_at_1": 1.0,
+   "pass_at_1_repair": 1.0,
+   "iou_mean": 1.0
+  },
+  {
+   "model": "replay:ref",
+   "track": "hb",
+   "category": "animation",
+   "attempts": 5,
+   "pass_at_1": 1.0,
+   "pass_at_1_repair": 1.0,
+   "iou_mean": 1.0
+  },
+  {
+   "model": "replay:ref",
+   "track": "hb",
+   "category": "hard_surface",
+   "attempts": 9,
+   "pass_at_1": 1.0,
+   "pass_at_1_repair": 1.0,
+   "iou_mean": 1.0
+  },
+  {
+   "model": "replay:ref",
+   "track": "hb",
+   "category": "materials_lights_camera",
+   "attempts": 4,
+   "pass_at_1": 1.0,
+   "pass_at_1_repair": 1.0,
+   "iou_mean": 1.0
+  },
+  {
+   "model": "replay:ref",
+   "track": "hb",
+   "category": "scene_assembly",
+   "attempts": 6,
+   "pass_at_1": 1.0,
+   "pass_at_1_repair": 1.0,
+   "iou_mean": 1.0
+  }
+ ],
+ "by_task": [
+  {
+   "model": "replay:alt",
+   "track": "bpy",
+   "task": "an01_turntable",
+   "n": 1,
+   "pass_at_1": 1,
+   "pass_after_repair": 1,
+   "iou_mean": 1.0,
+   "fail_reasons": []
+  },
+  {
+   "model": "replay:alt",
+   "track": "bpy",
+   "task": "hs02_rounded_block",
+   "n": 1,
+   "pass_at_1": 1,
+   "pass_after_repair": 1,
+   "iou_mean": 1.0,
+   "fail_reasons": []
+  },
+  {
+   "model": "replay:alt",
+   "track": "bpy",
+   "task": "ml04_sun_colors",
+   "n": 1,
+   "pass_at_1": 1,
+   "pass_after_repair": 1,
+   "iou_mean": 1.0,
+   "fail_reasons": []
+  },
+  {
+   "model": "replay:alt",
+   "track": "bpy",
+   "task": "sc01_table",
+   "n": 1,
+   "pass_at_1": 1,
+   "pass_after_repair": 1,
+   "iou_mean": 1.0,
+   "fail_reasons": []
+  },
+  {
+   "model": "replay:alt",
+   "track": "bpy",
+   "task": "sc03_colonnade",
+   "n": 1,
+   "pass_at_1": 1,
+   "pass_after_repair": 1,
+   "iou_mean": 0.9985,
+   "fail_reasons": []
+  },
+  {
+   "model": "replay:alt",
+   "track": "hb",
+   "task": "an01_turntable",
+   "n": 1,
+   "pass_at_1": 1,
+   "pass_after_repair": 1,
+   "iou_mean": 1.0,
+   "fail_reasons": []
+  },
+  {
+   "model": "replay:alt",
+   "track": "hb",
+   "task": "hs01_plate_holes",
+   "n": 1,
+   "pass_at_1": 1,
+   "pass_after_repair": 1,
+   "iou_mean": 1.0,
+   "fail_reasons": []
+  },
+  {
+   "model": "replay:alt",
+   "track": "hb",
+   "task": "hs03_hollow_cup",
+   "n": 1,
+   "pass_at_1": 1,
+   "pass_after_repair": 1,
+   "iou_mean": 0.9973,
+   "fail_reasons": []
+  },
+  {
+   "model": "replay:alt",
+   "track": "hb",
+   "task": "ml03_three_point",
+   "n": 1,
+   "pass_at_1": 1,
+   "pass_after_repair": 1,
+   "iou_mean": 0.9966,
+   "fail_reasons": []
+  },
+  {
+   "model": "replay:alt",
+   "track": "hb",
+   "task": "sc04_row_beside",
+   "n": 1,
+   "pass_at_1": 1,
+   "pass_after_repair": 1,
+   "iou_mean": 1.0,
+   "fail_reasons": []
+  },
+  {
+   "model": "replay:broken",
+   "track": "bpy",
+   "task": "an01_turntable",
+   "n": 1,
+   "pass_at_1": 0,
+   "pass_after_repair": 1,
+   "iou_mean": 0.0,
+   "fail_reasons": [
+    "error"
+   ]
+  },
+  {
+   "model": "replay:broken",
+   "track": "bpy",
+   "task": "an02_slide_lift",
+   "n": 1,
+   "pass_at_1": 0,
+   "pass_after_repair": 1,
+   "iou_mean": 0.0,
+   "fail_reasons": [
+    "error"
+   ]
+  },
+  {
+   "model": "replay:broken",
+   "track": "bpy",
+   "task": "an03_bob_oscillate",
+   "n": 1,
+   "pass_at_1": 0,
+   "pass_after_repair": 1,
+   "iou_mean": 0.0,
+   "fail_reasons": [
+    "error"
+   ]
+  },
+  {
+   "model": "replay:broken",
+   "track": "bpy",
+   "task": "an04_orbit_camera",
+   "n": 1,
+   "pass_at_1": 0,
+   "pass_after_repair": 1,
+   "iou_mean": 0.0,
+   "fail_reasons": [
+    "error"
+   ]
+  },
+  {
+   "model": "replay:broken",
+   "track": "bpy",
+   "task": "an05_ik_reach",
+   "n": 1,
+   "pass_at_1": 0,
+   "pass_after_repair": 1,
+   "iou_mean": 0.0,
+   "fail_reasons": [
+    "error"
+   ]
+  },
+  {
+   "model": "replay:broken",
+   "track": "bpy",
+   "task": "hs01_plate_holes",
+   "n": 1,
+   "pass_at_1": 0,
+   "pass_after_repair": 1,
+   "iou_mean": 0.0,
+   "fail_reasons": [
+    "error"
+   ]
+  },
+  {
+   "model": "replay:broken",
+   "track": "bpy",
+   "task": "hs02_rounded_block",
+   "n": 1,
+   "pass_at_1": 0,
+   "pass_after_repair": 1,
+   "iou_mean": 0.0,
+   "fail_reasons": [
+    "error"
+   ]
+  },
+  {
+   "model": "replay:broken",
+   "track": "bpy",
+   "task": "hs03_hollow_cup",
+   "n": 1,
+   "pass_at_1": 0,
+   "pass_after_repair": 1,
+   "iou_mean": 0.0,
+   "fail_reasons": [
+    "error"
+   ]
+  },
+  {
+   "model": "replay:broken",
+   "track": "bpy",
+   "task": "hs04_vase_revolve",
+   "n": 1,
+   "pass_at_1": 0,
+   "pass_after_repair": 1,
+   "iou_mean": 0.0,
+   "fail_reasons": [
+    "error"
+   ]
+  },
+  {
+   "model": "replay:broken",
+   "track": "bpy",
+   "task": "hs05_loft_tower",
+   "n": 1,
+   "pass_at_1": 0,
+   "pass_after_repair": 1,
+   "iou_mean": 0.0,
+   "fail_reasons": [
+    "error"
+   ]
+  },
+  {
+   "model": "replay:broken",
+   "track": "bpy",
+   "task": "hs06_lbracket_extrude",
+   "n": 1,
+   "pass_at_1": 0,
+   "pass_after_repair": 1,
+   "iou_mean": 0.0,
+   "fail_reasons": [
+    "error"
+   ]
+  },
+  {
+   "model": "replay:broken",
+   "track": "bpy",
+   "task": "hs07_gear_radial",
+   "n": 1,
+   "pass_at_1": 0,
+   "pass_after_repair": 1,
+   "iou_mean": 0.0,
+   "fail_reasons": [
+    "error"
+   ]
+  },
+  {
+   "model": "replay:broken",
+   "track": "bpy",
+   "task": "hs08_bent_pipe",
+   "n": 1,
+   "pass_at_1": 0,
+   "pass_after_repair": 1,
+   "iou_mean": 0.0,
+   "fail_reasons": [
+    "error"
+   ]
+  },
+  {
+   "model": "replay:broken",
+   "track": "bpy",
+   "task": "hs09_ladder_array",
+   "n": 1,
+   "pass_at_1": 0,
+   "pass_after_repair": 1,
+   "iou_mean": 0.0,
+   "fail_reasons": [
+    "error"
+   ]
+  },
+  {
+   "model": "replay:broken",
+   "track": "bpy",
+   "task": "ml01_product_shot",
+   "n": 1,
+   "pass_at_1": 0,
+   "pass_after_repair": 1,
+   "iou_mean": 0.0,
+   "fail_reasons": [
+    "error"
+   ]
+  },
+  {
+   "model": "replay:broken",
+   "track": "bpy",
+   "task": "ml02_glass_neon",
+   "n": 1,
+   "pass_at_1": 0,
+   "pass_after_repair": 1,
+   "iou_mean": 0.0,
+   "fail_reasons": [
+    "error"
+   ]
+  },
+  {
+   "model": "replay:broken",
+   "track": "bpy",
+   "task": "ml03_three_point",
+   "n": 1,
+   "pass_at_1": 0,
+   "pass_after_repair": 1,
+   "iou_mean": 0.0,
+   "fail_reasons": [
+    "error"
+   ]
+  },
+  {
+   "model": "replay:broken",
+   "track": "bpy",
+   "task": "ml04_sun_colors",
+   "n": 1,
+   "pass_at_1": 0,
+   "pass_after_repair": 1,
+   "iou_mean": 0.0,
+   "fail_reasons": [
+    "error"
+   ]
+  },
+  {
+   "model": "replay:broken",
+   "track": "bpy",
+   "task": "sc01_table",
+   "n": 1,
+   "pass_at_1": 0,
+   "pass_after_repair": 1,
+   "iou_mean": 0.0,
+   "fail_reasons": [
+    "error"
+   ]
+  },
+  {
+   "model": "replay:broken",
+   "track": "bpy",
+   "task": "sc02_shelf_align",
+   "n": 1,
+   "pass_at_1": 0,
+   "pass_after_repair": 1,
+   "iou_mean": 0.0,
+   "fail_reasons": [
+    "error"
+   ]
+  },
+  {
+   "model": "replay:broken",
+   "track": "bpy",
+   "task": "sc03_colonnade",
+   "n": 1,
+   "pass_at_1": 0,
+   "pass_after_repair": 1,
+   "iou_mean": 0.0,
+   "fail_reasons": [
+    "error"
+   ]
+  },
+  {
+   "model": "replay:broken",
+   "track": "bpy",
+   "task": "sc04_row_beside",
+   "n": 1,
+   "pass_at_1": 0,
+   "pass_after_repair": 1,
+   "iou_mean": 0.0,
+   "fail_reasons": [
+    "error"
+   ]
+  },
+  {
+   "model": "replay:broken",
+   "track": "bpy",
+   "task": "sc05_snowman",
+   "n": 1,
+   "pass_at_1": 0,
+   "pass_after_repair": 1,
+   "iou_mean": 0.0,
+   "fail_reasons": [
+    "error"
+   ]
+  },
+  {
+   "model": "replay:broken",
+   "track": "bpy",
+   "task": "sc06_benches_radial",
+   "n": 1,
+   "pass_at_1": 0,
+   "pass_after_repair": 1,
+   "iou_mean": 0.0,
+   "fail_reasons": [
+    "error"
+   ]
+  },
+  {
+   "model": "replay:broken",
+   "track": "hb",
+   "task": "an01_turntable",
+   "n": 1,
+   "pass_at_1": 0,
+   "pass_after_repair": 1,
+   "iou_mean": 0.0,
+   "fail_reasons": [
+    "error"
+   ]
+  },
+  {
+   "model": "replay:broken",
+   "track": "hb",
+   "task": "an02_slide_lift",
+   "n": 1,
+   "pass_at_1": 0,
+   "pass_after_repair": 1,
+   "iou_mean": 0.0,
+   "fail_reasons": [
+    "error"
+   ]
+  },
+  {
+   "model": "replay:broken",
+   "track": "hb",
+   "task": "an03_bob_oscillate",
+   "n": 1,
+   "pass_at_1": 0,
+   "pass_after_repair": 1,
+   "iou_mean": 0.0,
+   "fail_reasons": [
+    "error"
+   ]
+  },
+  {
+   "model": "replay:broken",
+   "track": "hb",
+   "task": "an04_orbit_camera",
+   "n": 1,
+   "pass_at_1": 0,
+   "pass_after_repair": 1,
+   "iou_mean": 0.0,
+   "fail_reasons": [
+    "error"
+   ]
+  },
+  {
+   "model": "replay:broken",
+   "track": "hb",
+   "task": "an05_ik_reach",
+   "n": 1,
+   "pass_at_1": 0,
+   "pass_after_repair": 1,
+   "iou_mean": 0.0,
+   "fail_reasons": [
+    "error"
+   ]
+  },
+  {
+   "model": "replay:broken",
+   "track": "hb",
+   "task": "hs01_plate_holes",
+   "n": 1,
+   "pass_at_1": 0,
+   "pass_after_repair": 1,
+   "iou_mean": 0.0,
+   "fail_reasons": [
+    "error"
+   ]
+  },
+  {
+   "model": "replay:broken",
+   "track": "hb",
+   "task": "hs02_rounded_block",
+   "n": 1,
+   "pass_at_1": 0,
+   "pass_after_repair": 1,
+   "iou_mean": 0.0,
+   "fail_reasons": [
+    "error"
+   ]
+  },
+  {
+   "model": "replay:broken",
+   "track": "hb",
+   "task": "hs03_hollow_cup",
+   "n": 1,
+   "pass_at_1": 0,
+   "pass_after_repair": 1,
+   "iou_mean": 0.0,
+   "fail_reasons": [
+    "error"
+   ]
+  },
+  {
+   "model": "replay:broken",
+   "track": "hb",
+   "task": "hs04_vase_revolve",
+   "n": 1,
+   "pass_at_1": 0,
+   "pass_after_repair": 1,
+   "iou_mean": 0.0,
+   "fail_reasons": [
+    "error"
+   ]
+  },
+  {
+   "model": "replay:broken",
+   "track": "hb",
+   "task": "hs05_loft_tower",
+   "n": 1,
+   "pass_at_1": 0,
+   "pass_after_repair": 1,
+   "iou_mean": 0.0,
+   "fail_reasons": [
+    "error"
+   ]
+  },
+  {
+   "model": "replay:broken",
+   "track": "hb",
+   "task": "hs06_lbracket_extrude",
+   "n": 1,
+   "pass_at_1": 0,
+   "pass_after_repair": 1,
+   "iou_mean": 0.0,
+   "fail_reasons": [
+    "error"
+   ]
+  },
+  {
+   "model": "replay:broken",
+   "track": "hb",
+   "task": "hs07_gear_radial",
+   "n": 1,
+   "pass_at_1": 0,
+   "pass_after_repair": 1,
+   "iou_mean": 0.0,
+   "fail_reasons": [
+    "error"
+   ]
+  },
+  {
+   "model": "replay:broken",
+   "track": "hb",
+   "task": "hs08_bent_pipe",
+   "n": 1,
+   "pass_at_1": 0,
+   "pass_after_repair": 1,
+   "iou_mean": 0.0,
+   "fail_reasons": [
+    "error"
+   ]
+  },
+  {
+   "model": "replay:broken",
+   "track": "hb",
+   "task": "hs09_ladder_array",
+   "n": 1,
+   "pass_at_1": 0,
+   "pass_after_repair": 1,
+   "iou_mean": 0.0,
+   "fail_reasons": [
+    "error"
+   ]
+  },
+  {
+   "model": "replay:broken",
+   "track": "hb",
+   "task": "ml01_product_shot",
+   "n": 1,
+   "pass_at_1": 0,
+   "pass_after_repair": 1,
+   "iou_mean": 0.0,
+   "fail_reasons": [
+    "error"
+   ]
+  },
+  {
+   "model": "replay:broken",
+   "track": "hb",
+   "task": "ml02_glass_neon",
+   "n": 1,
+   "pass_at_1": 0,
+   "pass_after_repair": 1,
+   "iou_mean": 0.0,
+   "fail_reasons": [
+    "error"
+   ]
+  },
+  {
+   "model": "replay:broken",
+   "track": "hb",
+   "task": "ml03_three_point",
+   "n": 1,
+   "pass_at_1": 0,
+   "pass_after_repair": 1,
+   "iou_mean": 0.0,
+   "fail_reasons": [
+    "error"
+   ]
+  },
+  {
+   "model": "replay:broken",
+   "track": "hb",
+   "task": "ml04_sun_colors",
+   "n": 1,
+   "pass_at_1": 0,
+   "pass_after_repair": 1,
+   "iou_mean": 0.0,
+   "fail_reasons": [
+    "error"
+   ]
+  },
+  {
+   "model": "replay:broken",
+   "track": "hb",
+   "task": "sc01_table",
+   "n": 1,
+   "pass_at_1": 0,
+   "pass_after_repair": 1,
+   "iou_mean": 0.0,
+   "fail_reasons": [
+    "error"
+   ]
+  },
+  {
+   "model": "replay:broken",
+   "track": "hb",
+   "task": "sc02_shelf_align",
+   "n": 1,
+   "pass_at_1": 0,
+   "pass_after_repair": 1,
+   "iou_mean": 0.0,
+   "fail_reasons": [
+    "error"
+   ]
+  },
+  {
+   "model": "replay:broken",
+   "track": "hb",
+   "task": "sc03_colonnade",
+   "n": 1,
+   "pass_at_1": 0,
+   "pass_after_repair": 1,
+   "iou_mean": 0.0,
+   "fail_reasons": [
+    "error"
+   ]
+  },
+  {
+   "model": "replay:broken",
+   "track": "hb",
+   "task": "sc04_row_beside",
+   "n": 1,
+   "pass_at_1": 0,
+   "pass_after_repair": 1,
+   "iou_mean": 0.0,
+   "fail_reasons": [
+    "error"
+   ]
+  },
+  {
+   "model": "replay:broken",
+   "track": "hb",
+   "task": "sc05_snowman",
+   "n": 1,
+   "pass_at_1": 0,
+   "pass_after_repair": 1,
+   "iou_mean": 0.0,
+   "fail_reasons": [
+    "error"
+   ]
+  },
+  {
+   "model": "replay:broken",
+   "track": "hb",
+   "task": "sc06_benches_radial",
+   "n": 1,
+   "pass_at_1": 0,
+   "pass_after_repair": 1,
+   "iou_mean": 0.0,
+   "fail_reasons": [
+    "error"
+   ]
+  },
+  {
+   "model": "replay:near",
+   "track": "bpy",
+   "task": "an01_turntable",
+   "n": 1,
+   "pass_at_1": 0,
+   "pass_after_repair": 0,
+   "iou_mean": 0.2929,
+   "fail_reasons": [
+    "geometry"
+   ]
+  },
+  {
+   "model": "replay:near",
+   "track": "bpy",
+   "task": "an02_slide_lift",
+   "n": 1,
+   "pass_at_1": 0,
+   "pass_after_repair": 0,
+   "iou_mean": 0.2344,
+   "fail_reasons": [
+    "geometry"
+   ]
+  },
+  {
+   "model": "replay:near",
+   "track": "bpy",
+   "task": "an03_bob_oscillate",
+   "n": 1,
+   "pass_at_1": 0,
+   "pass_after_repair": 0,
+   "iou_mean": 0.4999,
+   "fail_reasons": [
+    "geometry"
+   ]
+  },
+  {
+   "model": "replay:near",
+   "track": "bpy",
+   "task": "an04_orbit_camera",
+   "n": 1,
+   "pass_at_1": 0,
+   "pass_after_repair": 0,
+   "iou_mean": 1.0,
+   "fail_reasons": [
+    "check"
+   ]
+  },
+  {
+   "model": "replay:near",
+   "track": "bpy",
+   "task": "an05_ik_reach",
+   "n": 1,
+   "pass_at_1": 0,
+   "pass_after_repair": 0,
+   "iou_mean": 1.0,
+   "fail_reasons": [
+    "check"
+   ]
+  },
+  {
+   "model": "replay:near",
+   "track": "bpy",
+   "task": "hs01_plate_holes",
+   "n": 1,
+   "pass_at_1": 0,
+   "pass_after_repair": 0,
+   "iou_mean": 0.9408,
+   "fail_reasons": [
+    "probe"
+   ]
+  },
+  {
+   "model": "replay:near",
+   "track": "bpy",
+   "task": "hs02_rounded_block",
+   "n": 1,
+   "pass_at_1": 0,
+   "pass_after_repair": 0,
+   "iou_mean": 0.9489,
+   "fail_reasons": [
+    "probe"
+   ]
+  },
+  {
+   "model": "replay:near",
+   "track": "bpy",
+   "task": "hs03_hollow_cup",
+   "n": 1,
+   "pass_at_1": 0,
+   "pass_after_repair": 0,
+   "iou_mean": 0.8209,
+   "fail_reasons": [
+    "geometry"
+   ]
+  },
+  {
+   "model": "replay:near",
+   "track": "bpy",
+   "task": "hs04_vase_revolve",
+   "n": 1,
+   "pass_at_1": 0,
+   "pass_after_repair": 0,
+   "iou_mean": 0.0114,
+   "fail_reasons": [
+    "geometry"
+   ]
+  },
+  {
+   "model": "replay:near",
+   "track": "bpy",
+   "task": "hs05_loft_tower",
+   "n": 1,
+   "pass_at_1": 0,
+   "pass_after_repair": 0,
+   "iou_mean": 0.7273,
+   "fail_reasons": [
+    "geometry"
+   ]
+  },
+  {
+   "model": "replay:near",
+   "track": "bpy",
+   "task": "hs06_lbracket_extrude",
+   "n": 1,
+   "pass_at_1": 0,
+   "pass_after_repair": 0,
+   "iou_mean": 0.9439,
+   "fail_reasons": [
+    "probe"
+   ]
+  },
+  {
+   "model": "replay:near",
+   "track": "bpy",
+   "task": "hs07_gear_radial",
+   "n": 1,
+   "pass_at_1": 0,
+   "pass_after_repair": 0,
+   "iou_mean": 0.952,
+   "fail_reasons": [
+    "probe"
+   ]
+  },
+  {
+   "model": "replay:near",
+   "track": "bpy",
+   "task": "hs08_bent_pipe",
+   "n": 1,
+   "pass_at_1": 0,
+   "pass_after_repair": 0,
+   "iou_mean": 0.2976,
+   "fail_reasons": [
+    "geometry"
+   ]
+  },
+  {
+   "model": "replay:near",
+   "track": "bpy",
+   "task": "hs09_ladder_array",
+   "n": 1,
+   "pass_at_1": 0,
+   "pass_after_repair": 0,
+   "iou_mean": 0.9169,
+   "fail_reasons": [
+    "probe"
+   ]
+  },
+  {
+   "model": "replay:near",
+   "track": "bpy",
+   "task": "ml01_product_shot",
+   "n": 1,
+   "pass_at_1": 0,
+   "pass_after_repair": 0,
+   "iou_mean": 1.0,
+   "fail_reasons": [
+    "check"
+   ]
+  },
+  {
+   "model": "replay:near",
+   "track": "bpy",
+   "task": "ml02_glass_neon",
+   "n": 1,
+   "pass_at_1": 0,
+   "pass_after_repair": 0,
+   "iou_mean": 1.0,
+   "fail_reasons": [
+    "check"
+   ]
+  },
+  {
+   "model": "replay:near",
+   "track": "bpy",
+   "task": "ml03_three_point",
+   "n": 1,
+   "pass_at_1": 0,
+   "pass_after_repair": 0,
+   "iou_mean": 1.0,
+   "fail_reasons": [
+    "check"
+   ]
+  },
+  {
+   "model": "replay:near",
+   "track": "bpy",
+   "task": "ml04_sun_colors",
+   "n": 1,
+   "pass_at_1": 0,
+   "pass_after_repair": 0,
+   "iou_mean": 1.0,
+   "fail_reasons": [
+    "check"
+   ]
+  },
+  {
+   "model": "replay:near",
+   "track": "bpy",
+   "task": "sc01_table",
+   "n": 1,
+   "pass_at_1": 0,
+   "pass_after_repair": 0,
+   "iou_mean": 0.6867,
+   "fail_reasons": [
+    "geometry"
+   ]
+  },
+  {
+   "model": "replay:near",
+   "track": "bpy",
+   "task": "sc02_shelf_align",
+   "n": 1,
+   "pass_at_1": 0,
+   "pass_after_repair": 0,
+   "iou_mean": 0.9523,
+   "fail_reasons": [
+    "probe"
+   ]
+  },
+  {
+   "model": "replay:near",
+   "track": "bpy",
+   "task": "sc03_colonnade",
+   "n": 1,
+   "pass_at_1": 0,
+   "pass_after_repair": 0,
+   "iou_mean": 0.6904,
+   "fail_reasons": [
+    "geometry"
+   ]
+  },
+  {
+   "model": "replay:near",
+   "track": "bpy",
+   "task": "sc04_row_beside",
+   "n": 1,
+   "pass_at_1": 0,
+   "pass_after_repair": 0,
+   "iou_mean": 0.5136,
+   "fail_reasons": [
+    "geometry"
+   ]
+  },
+  {
+   "model": "replay:near",
+   "track": "bpy",
+   "task": "sc05_snowman",
+   "n": 1,
+   "pass_at_1": 0,
+   "pass_after_repair": 0,
+   "iou_mean": 0.9972,
+   "fail_reasons": [
+    "probe"
+   ]
+  },
+  {
+   "model": "replay:near",
+   "track": "bpy",
+   "task": "sc06_benches_radial",
+   "n": 1,
+   "pass_at_1": 0,
+   "pass_after_repair": 0,
+   "iou_mean": 0.6317,
+   "fail_reasons": [
+    "geometry"
+   ]
+  },
+  {
+   "model": "replay:near",
+   "track": "hb",
+   "task": "an01_turntable",
+   "n": 1,
+   "pass_at_1": 0,
+   "pass_after_repair": 0,
+   "iou_mean": 0.7013,
+   "fail_reasons": [
+    "geometry"
+   ]
+  },
+  {
+   "model": "replay:near",
+   "track": "hb",
+   "task": "an02_slide_lift",
+   "n": 1,
+   "pass_at_1": 0,
+   "pass_after_repair": 0,
+   "iou_mean": 0.0,
+   "fail_reasons": [
+    "geometry"
+   ]
+  },
+  {
+   "model": "replay:near",
+   "track": "hb",
+   "task": "an03_bob_oscillate",
+   "n": 1,
+   "pass_at_1": 0,
+   "pass_after_repair": 0,
+   "iou_mean": 0.5,
+   "fail_reasons": [
+    "geometry"
+   ]
+  },
+  {
+   "model": "replay:near",
+   "track": "hb",
+   "task": "an04_orbit_camera",
+   "n": 1,
+   "pass_at_1": 0,
+   "pass_after_repair": 0,
+   "iou_mean": 1.0,
+   "fail_reasons": [
+    "check"
+   ]
+  },
+  {
+   "model": "replay:near",
+   "track": "hb",
+   "task": "an05_ik_reach",
+   "n": 1,
+   "pass_at_1": 0,
+   "pass_after_repair": 0,
+   "iou_mean": 1.0,
+   "fail_reasons": [
+    "check"
+   ]
+  },
+  {
+   "model": "replay:near",
+   "track": "hb",
+   "task": "hs01_plate_holes",
+   "n": 1,
+   "pass_at_1": 0,
+   "pass_after_repair": 0,
+   "iou_mean": 0.9408,
+   "fail_reasons": [
+    "probe"
+   ]
+  },
+  {
+   "model": "replay:near",
+   "track": "hb",
+   "task": "hs02_rounded_block",
+   "n": 1,
+   "pass_at_1": 0,
+   "pass_after_repair": 0,
+   "iou_mean": 0.9591,
+   "fail_reasons": [
+    "probe"
+   ]
+  },
+  {
+   "model": "replay:near",
+   "track": "hb",
+   "task": "hs03_hollow_cup",
+   "n": 1,
+   "pass_at_1": 0,
+   "pass_after_repair": 0,
+   "iou_mean": 0.2176,
+   "fail_reasons": [
+    "geometry"
+   ]
+  },
+  {
+   "model": "replay:near",
+   "track": "hb",
+   "task": "hs04_vase_revolve",
+   "n": 1,
+   "pass_at_1": 0,
+   "pass_after_repair": 0,
+   "iou_mean": 0.1378,
+   "fail_reasons": [
+    "geometry"
+   ]
+  },
+  {
+   "model": "replay:near",
+   "track": "hb",
+   "task": "hs05_loft_tower",
+   "n": 1,
+   "pass_at_1": 0,
+   "pass_after_repair": 0,
+   "iou_mean": 0.7273,
+   "fail_reasons": [
+    "geometry"
+   ]
+  },
+  {
+   "model": "replay:near",
+   "track": "hb",
+   "task": "hs06_lbracket_extrude",
+   "n": 1,
+   "pass_at_1": 0,
+   "pass_after_repair": 0,
+   "iou_mean": 0.972,
+   "fail_reasons": [
+    "probe"
+   ]
+  },
+  {
+   "model": "replay:near",
+   "track": "hb",
+   "task": "hs07_gear_radial",
+   "n": 1,
+   "pass_at_1": 0,
+   "pass_after_repair": 0,
+   "iou_mean": 0.8508,
+   "fail_reasons": [
+    "probe"
+   ]
+  },
+  {
+   "model": "replay:near",
+   "track": "hb",
+   "task": "hs08_bent_pipe",
+   "n": 1,
+   "pass_at_1": 0,
+   "pass_after_repair": 0,
+   "iou_mean": 0.3053,
+   "fail_reasons": [
+    "geometry"
+   ]
+  },
+  {
+   "model": "replay:near",
+   "track": "hb",
+   "task": "hs09_ladder_array",
+   "n": 1,
+   "pass_at_1": 0,
+   "pass_after_repair": 0,
+   "iou_mean": 0.9571,
+   "fail_reasons": [
+    "probe"
+   ]
+  },
+  {
+   "model": "replay:near",
+   "track": "hb",
+   "task": "ml01_product_shot",
+   "n": 1,
+   "pass_at_1": 0,
+   "pass_after_repair": 0,
+   "iou_mean": 1.0,
+   "fail_reasons": [
+    "check"
+   ]
+  },
+  {
+   "model": "replay:near",
+   "track": "hb",
+   "task": "ml02_glass_neon",
+   "n": 1,
+   "pass_at_1": 0,
+   "pass_after_repair": 0,
+   "iou_mean": 1.0,
+   "fail_reasons": [
+    "check"
+   ]
+  },
+  {
+   "model": "replay:near",
+   "track": "hb",
+   "task": "ml03_three_point",
+   "n": 1,
+   "pass_at_1": 0,
+   "pass_after_repair": 0,
+   "iou_mean": 1.0,
+   "fail_reasons": [
+    "check"
+   ]
+  },
+  {
+   "model": "replay:near",
+   "track": "hb",
+   "task": "ml04_sun_colors",
+   "n": 1,
+   "pass_at_1": 0,
+   "pass_after_repair": 0,
+   "iou_mean": 1.0,
+   "fail_reasons": [
+    "check"
+   ]
+  },
+  {
+   "model": "replay:near",
+   "track": "hb",
+   "task": "sc01_table",
+   "n": 1,
+   "pass_at_1": 0,
+   "pass_after_repair": 0,
+   "iou_mean": 0.6867,
+   "fail_reasons": [
+    "geometry"
+   ]
+  },
+  {
+   "model": "replay:near",
+   "track": "hb",
+   "task": "sc02_shelf_align",
+   "n": 1,
+   "pass_at_1": 0,
+   "pass_after_repair": 0,
+   "iou_mean": 0.7996,
+   "fail_reasons": [
+    "geometry"
+   ]
+  },
+  {
+   "model": "replay:near",
+   "track": "hb",
+   "task": "sc03_colonnade",
+   "n": 1,
+   "pass_at_1": 0,
+   "pass_after_repair": 0,
+   "iou_mean": 0.9334,
+   "fail_reasons": [
+    "probe"
+   ]
+  },
+  {
+   "model": "replay:near",
+   "track": "hb",
+   "task": "sc04_row_beside",
+   "n": 1,
+   "pass_at_1": 0,
+   "pass_after_repair": 0,
+   "iou_mean": 0.5136,
+   "fail_reasons": [
+    "geometry"
+   ]
+  },
+  {
+   "model": "replay:near",
+   "track": "hb",
+   "task": "sc05_snowman",
+   "n": 1,
+   "pass_at_1": 0,
+   "pass_after_repair": 0,
+   "iou_mean": 0.9972,
+   "fail_reasons": [
+    "probe"
+   ]
+  },
+  {
+   "model": "replay:near",
+   "track": "hb",
+   "task": "sc06_benches_radial",
+   "n": 1,
+   "pass_at_1": 0,
+   "pass_after_repair": 0,
+   "iou_mean": 0.6317,
+   "fail_reasons": [
+    "geometry"
+   ]
+  },
+  {
+   "model": "replay:ref",
+   "track": "bpy",
+   "task": "an01_turntable",
+   "n": 1,
+   "pass_at_1": 1,
+   "pass_after_repair": 1,
+   "iou_mean": 1.0,
+   "fail_reasons": []
+  },
+  {
+   "model": "replay:ref",
+   "track": "bpy",
+   "task": "an02_slide_lift",
+   "n": 1,
+   "pass_at_1": 1,
+   "pass_after_repair": 1,
+   "iou_mean": 1.0,
+   "fail_reasons": []
+  },
+  {
+   "model": "replay:ref",
+   "track": "bpy",
+   "task": "an03_bob_oscillate",
+   "n": 1,
+   "pass_at_1": 1,
+   "pass_after_repair": 1,
+   "iou_mean": 1.0,
+   "fail_reasons": []
+  },
+  {
+   "model": "replay:ref",
+   "track": "bpy",
+   "task": "an04_orbit_camera",
+   "n": 1,
+   "pass_at_1": 1,
+   "pass_after_repair": 1,
+   "iou_mean": 1.0,
+   "fail_reasons": []
+  },
+  {
+   "model": "replay:ref",
+   "track": "bpy",
+   "task": "an05_ik_reach",
+   "n": 1,
+   "pass_at_1": 1,
+   "pass_after_repair": 1,
+   "iou_mean": 1.0,
+   "fail_reasons": []
+  },
+  {
+   "model": "replay:ref",
+   "track": "bpy",
+   "task": "hs01_plate_holes",
+   "n": 1,
+   "pass_at_1": 1,
+   "pass_after_repair": 1,
+   "iou_mean": 1.0,
+   "fail_reasons": []
+  },
+  {
+   "model": "replay:ref",
+   "track": "bpy",
+   "task": "hs02_rounded_block",
+   "n": 1,
+   "pass_at_1": 1,
+   "pass_after_repair": 1,
+   "iou_mean": 1.0,
+   "fail_reasons": []
+  },
+  {
+   "model": "replay:ref",
+   "track": "bpy",
+   "task": "hs03_hollow_cup",
+   "n": 1,
+   "pass_at_1": 1,
+   "pass_after_repair": 1,
+   "iou_mean": 1.0,
+   "fail_reasons": []
+  },
+  {
+   "model": "replay:ref",
+   "track": "bpy",
+   "task": "hs04_vase_revolve",
+   "n": 1,
+   "pass_at_1": 1,
+   "pass_after_repair": 1,
+   "iou_mean": 1.0,
+   "fail_reasons": []
+  },
+  {
+   "model": "replay:ref",
+   "track": "bpy",
+   "task": "hs05_loft_tower",
+   "n": 1,
+   "pass_at_1": 1,
+   "pass_after_repair": 1,
+   "iou_mean": 1.0,
+   "fail_reasons": []
+  },
+  {
+   "model": "replay:ref",
+   "track": "bpy",
+   "task": "hs06_lbracket_extrude",
+   "n": 1,
+   "pass_at_1": 1,
+   "pass_after_repair": 1,
+   "iou_mean": 1.0,
+   "fail_reasons": []
+  },
+  {
+   "model": "replay:ref",
+   "track": "bpy",
+   "task": "hs07_gear_radial",
+   "n": 1,
+   "pass_at_1": 1,
+   "pass_after_repair": 1,
+   "iou_mean": 1.0,
+   "fail_reasons": []
+  },
+  {
+   "model": "replay:ref",
+   "track": "bpy",
+   "task": "hs08_bent_pipe",
+   "n": 1,
+   "pass_at_1": 1,
+   "pass_after_repair": 1,
+   "iou_mean": 1.0,
+   "fail_reasons": []
+  },
+  {
+   "model": "replay:ref",
+   "track": "bpy",
+   "task": "hs09_ladder_array",
+   "n": 1,
+   "pass_at_1": 1,
+   "pass_after_repair": 1,
+   "iou_mean": 1.0,
+   "fail_reasons": []
+  },
+  {
+   "model": "replay:ref",
+   "track": "bpy",
+   "task": "ml01_product_shot",
+   "n": 1,
+   "pass_at_1": 1,
+   "pass_after_repair": 1,
+   "iou_mean": 1.0,
+   "fail_reasons": []
+  },
+  {
+   "model": "replay:ref",
+   "track": "bpy",
+   "task": "ml02_glass_neon",
+   "n": 1,
+   "pass_at_1": 1,
+   "pass_after_repair": 1,
+   "iou_mean": 1.0,
+   "fail_reasons": []
+  },
+  {
+   "model": "replay:ref",
+   "track": "bpy",
+   "task": "ml03_three_point",
+   "n": 1,
+   "pass_at_1": 1,
+   "pass_after_repair": 1,
+   "iou_mean": 1.0,
+   "fail_reasons": []
+  },
+  {
+   "model": "replay:ref",
+   "track": "bpy",
+   "task": "ml04_sun_colors",
+   "n": 1,
+   "pass_at_1": 1,
+   "pass_after_repair": 1,
+   "iou_mean": 1.0,
+   "fail_reasons": []
+  },
+  {
+   "model": "replay:ref",
+   "track": "bpy",
+   "task": "sc01_table",
+   "n": 1,
+   "pass_at_1": 1,
+   "pass_after_repair": 1,
+   "iou_mean": 1.0,
+   "fail_reasons": []
+  },
+  {
+   "model": "replay:ref",
+   "track": "bpy",
+   "task": "sc02_shelf_align",
+   "n": 1,
+   "pass_at_1": 1,
+   "pass_after_repair": 1,
+   "iou_mean": 1.0,
+   "fail_reasons": []
+  },
+  {
+   "model": "replay:ref",
+   "track": "bpy",
+   "task": "sc03_colonnade",
+   "n": 1,
+   "pass_at_1": 1,
+   "pass_after_repair": 1,
+   "iou_mean": 1.0,
+   "fail_reasons": []
+  },
+  {
+   "model": "replay:ref",
+   "track": "bpy",
+   "task": "sc04_row_beside",
+   "n": 1,
+   "pass_at_1": 1,
+   "pass_after_repair": 1,
+   "iou_mean": 1.0,
+   "fail_reasons": []
+  },
+  {
+   "model": "replay:ref",
+   "track": "bpy",
+   "task": "sc05_snowman",
+   "n": 1,
+   "pass_at_1": 1,
+   "pass_after_repair": 1,
+   "iou_mean": 1.0,
+   "fail_reasons": []
+  },
+  {
+   "model": "replay:ref",
+   "track": "bpy",
+   "task": "sc06_benches_radial",
+   "n": 1,
+   "pass_at_1": 1,
+   "pass_after_repair": 1,
+   "iou_mean": 1.0,
+   "fail_reasons": []
+  },
+  {
+   "model": "replay:ref",
+   "track": "hb",
+   "task": "an01_turntable",
+   "n": 1,
+   "pass_at_1": 1,
+   "pass_after_repair": 1,
+   "iou_mean": 1.0,
+   "fail_reasons": []
+  },
+  {
+   "model": "replay:ref",
+   "track": "hb",
+   "task": "an02_slide_lift",
+   "n": 1,
+   "pass_at_1": 1,
+   "pass_after_repair": 1,
+   "iou_mean": 1.0,
+   "fail_reasons": []
+  },
+  {
+   "model": "replay:ref",
+   "track": "hb",
+   "task": "an03_bob_oscillate",
+   "n": 1,
+   "pass_at_1": 1,
+   "pass_after_repair": 1,
+   "iou_mean": 1.0,
+   "fail_reasons": []
+  },
+  {
+   "model": "replay:ref",
+   "track": "hb",
+   "task": "an04_orbit_camera",
+   "n": 1,
+   "pass_at_1": 1,
+   "pass_after_repair": 1,
+   "iou_mean": 1.0,
+   "fail_reasons": []
+  },
+  {
+   "model": "replay:ref",
+   "track": "hb",
+   "task": "an05_ik_reach",
+   "n": 1,
+   "pass_at_1": 1,
+   "pass_after_repair": 1,
+   "iou_mean": 1.0,
+   "fail_reasons": []
+  },
+  {
+   "model": "replay:ref",
+   "track": "hb",
+   "task": "hs01_plate_holes",
+   "n": 1,
+   "pass_at_1": 1,
+   "pass_after_repair": 1,
+   "iou_mean": 1.0,
+   "fail_reasons": []
+  },
+  {
+   "model": "replay:ref",
+   "track": "hb",
+   "task": "hs02_rounded_block",
+   "n": 1,
+   "pass_at_1": 1,
+   "pass_after_repair": 1,
+   "iou_mean": 1.0,
+   "fail_reasons": []
+  },
+  {
+   "model": "replay:ref",
+   "track": "hb",
+   "task": "hs03_hollow_cup",
+   "n": 1,
+   "pass_at_1": 1,
+   "pass_after_repair": 1,
+   "iou_mean": 1.0,
+   "fail_reasons": []
+  },
+  {
+   "model": "replay:ref",
+   "track": "hb",
+   "task": "hs04_vase_revolve",
+   "n": 1,
+   "pass_at_1": 1,
+   "pass_after_repair": 1,
+   "iou_mean": 1.0,
+   "fail_reasons": []
+  },
+  {
+   "model": "replay:ref",
+   "track": "hb",
+   "task": "hs05_loft_tower",
+   "n": 1,
+   "pass_at_1": 1,
+   "pass_after_repair": 1,
+   "iou_mean": 1.0,
+   "fail_reasons": []
+  },
+  {
+   "model": "replay:ref",
+   "track": "hb",
+   "task": "hs06_lbracket_extrude",
+   "n": 1,
+   "pass_at_1": 1,
+   "pass_after_repair": 1,
+   "iou_mean": 1.0,
+   "fail_reasons": []
+  },
+  {
+   "model": "replay:ref",
+   "track": "hb",
+   "task": "hs07_gear_radial",
+   "n": 1,
+   "pass_at_1": 1,
+   "pass_after_repair": 1,
+   "iou_mean": 1.0,
+   "fail_reasons": []
+  },
+  {
+   "model": "replay:ref",
+   "track": "hb",
+   "task": "hs08_bent_pipe",
+   "n": 1,
+   "pass_at_1": 1,
+   "pass_after_repair": 1,
+   "iou_mean": 1.0,
+   "fail_reasons": []
+  },
+  {
+   "model": "replay:ref",
+   "track": "hb",
+   "task": "hs09_ladder_array",
+   "n": 1,
+   "pass_at_1": 1,
+   "pass_after_repair": 1,
+   "iou_mean": 1.0,
+   "fail_reasons": []
+  },
+  {
+   "model": "replay:ref",
+   "track": "hb",
+   "task": "ml01_product_shot",
+   "n": 1,
+   "pass_at_1": 1,
+   "pass_after_repair": 1,
+   "iou_mean": 1.0,
+   "fail_reasons": []
+  },
+  {
+   "model": "replay:ref",
+   "track": "hb",
+   "task": "ml02_glass_neon",
+   "n": 1,
+   "pass_at_1": 1,
+   "pass_after_repair": 1,
+   "iou_mean": 1.0,
+   "fail_reasons": []
+  },
+  {
+   "model": "replay:ref",
+   "track": "hb",
+   "task": "ml03_three_point",
+   "n": 1,
+   "pass_at_1": 1,
+   "pass_after_repair": 1,
+   "iou_mean": 1.0,
+   "fail_reasons": []
+  },
+  {
+   "model": "replay:ref",
+   "track": "hb",
+   "task": "ml04_sun_colors",
+   "n": 1,
+   "pass_at_1": 1,
+   "pass_after_repair": 1,
+   "iou_mean": 1.0,
+   "fail_reasons": []
+  },
+  {
+   "model": "replay:ref",
+   "track": "hb",
+   "task": "sc01_table",
+   "n": 1,
+   "pass_at_1": 1,
+   "pass_after_repair": 1,
+   "iou_mean": 1.0,
+   "fail_reasons": []
+  },
+  {
+   "model": "replay:ref",
+   "track": "hb",
+   "task": "sc02_shelf_align",
+   "n": 1,
+   "pass_at_1": 1,
+   "pass_after_repair": 1,
+   "iou_mean": 1.0,
+   "fail_reasons": []
+  },
+  {
+   "model": "replay:ref",
+   "track": "hb",
+   "task": "sc03_colonnade",
+   "n": 1,
+   "pass_at_1": 1,
+   "pass_after_repair": 1,
+   "iou_mean": 1.0,
+   "fail_reasons": []
+  },
+  {
+   "model": "replay:ref",
+   "track": "hb",
+   "task": "sc04_row_beside",
+   "n": 1,
+   "pass_at_1": 1,
+   "pass_after_repair": 1,
+   "iou_mean": 1.0,
+   "fail_reasons": []
+  },
+  {
+   "model": "replay:ref",
+   "track": "hb",
+   "task": "sc05_snowman",
+   "n": 1,
+   "pass_at_1": 1,
+   "pass_after_repair": 1,
+   "iou_mean": 1.0,
+   "fail_reasons": []
+  },
+  {
+   "model": "replay:ref",
+   "track": "hb",
+   "task": "sc06_benches_radial",
+   "n": 1,
+   "pass_at_1": 1,
+   "pass_after_repair": 1,
+   "iou_mean": 1.0,
+   "fail_reasons": []
+  }
+ ],
+ "paired": [
+  {
+   "model": "replay:alt",
+   "tasks": 1,
+   "hb_better": 0,
+   "bpy_better": 0,
+   "tied": 1,
+   "mean_diff_pass_at_1": 0.0
+  },
+  {
+   "model": "replay:broken",
+   "tasks": 24,
+   "hb_better": 0,
+   "bpy_better": 0,
+   "tied": 24,
+   "mean_diff_pass_at_1": 0.0
+  },
+  {
+   "model": "replay:near",
+   "tasks": 24,
+   "hb_better": 0,
+   "bpy_better": 0,
+   "tied": 24,
+   "mean_diff_pass_at_1": 0.0
+  },
+  {
+   "model": "replay:ref",
+   "tasks": 24,
+   "hb_better": 0,
+   "bpy_better": 0,
+   "tied": 24,
+   "mean_diff_pass_at_1": 0.0
+  }
+ ]
+}
