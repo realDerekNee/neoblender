@@ -214,13 +214,16 @@ pub fn render_video_mp4_with_options(
             // A bounded queue limits peak memory to three RGBA frames and backpressures a slow encoder.
             let res = std::thread::scope(|scope| {
                 let (tx, rx) = std::sync::mpsc::sync_channel::<Vec<u8>>(3);
-                let writer = scope.spawn(|| -> Result<(), String> {
+                let writer = scope.spawn(|| -> Result<f64, String> {
+                    let mut write_ms = 0.0;
                     for (i, rgba) in rx.into_iter().enumerate() {
+                        let t = std::time::Instant::now();
                         stdin
                             .write_all(&rgba)
                             .map_err(|e| format!("Failed writing frame {i} to ffmpeg stdin: {e}"))?;
+                        write_ms += t.elapsed().as_secs_f64() * 1e3;
                     }
-                    Ok(())
+                    Ok(write_ms)
                 });
                 for (i, fr) in frames.iter().enumerate() {
                     let next_fr = frames.get(i + 1);
@@ -246,6 +249,9 @@ pub fn render_video_mp4_with_options(
                 writer.join().map_err(|_| "video writer thread panicked".to_string())?
             });
             anim_stats = renderer.stats;
+            if let Ok(write_ms) = &res {
+                anim_stats.write_ms = *write_ms;
+            }
             if neoblender_ir::envvar::var_os("DEBUG").is_some() {
                 let total_possible = anim_stats.frames_rendered * anim_stats.total_tris.max(1);
                 let pct = 100.0 * anim_stats.total_moved_tris as f64 / total_possible.max(1) as f64;
@@ -260,17 +266,28 @@ pub fn render_video_mp4_with_options(
                     anim_stats.trace_ms,
                     anim_stats.temporal_ms
                 );
+                eprintln!(
+                    "hb: anim stages GPU AS build={:.2}ms ({}) refit={:.2}ms ({}) trace={:.2}ms denoise={:.2}ms; CPU readback={:.2}ms temporal={:.2}ms tone={:.2}ms ffmpeg pipe={:.2}ms",
+                    anim_stats.build_gpu_ms, anim_stats.builds, anim_stats.refit_gpu_ms, anim_stats.refits,
+                    anim_stats.trace_gpu_ms, anim_stats.denoise_gpu_ms, anim_stats.readback_cpu_ms,
+                    anim_stats.temporal_ms, anim_stats.tone_ms, anim_stats.write_ms
+                );
             }
-            res
+            res.map(|_| ())
         }
     };
 
     // Close stdin so ffmpeg flushes and exits
+    let encode_flush_start = std::time::Instant::now();
     drop(stdin);
 
     let output = child
         .wait_with_output()
         .map_err(|e| format!("Failed waiting for ffmpeg process: {}", e))?;
+    anim_stats.encoder_flush_ms = encode_flush_start.elapsed().as_secs_f64() * 1e3;
+    if neoblender_ir::envvar::var_os("DEBUG").is_some() {
+        eprintln!("hb: ffmpeg flush  {:7.2} ms", anim_stats.encoder_flush_ms);
+    }
 
     write_res?;
 

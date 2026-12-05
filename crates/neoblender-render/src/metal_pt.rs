@@ -614,6 +614,18 @@ fn light_g(l: &crate::pathtracer::AnalyticLight) -> LightG {
     g
 }
 
+/// Timestamp intervals are clipped at the previous queued command buffer's GPU end.
+/// Metal may schedule a later command buffer before the preceding work finishes.
+fn gpu_elapsed(cbs: &[Retained<ProtocolObject<dyn MTLCommandBuffer>>], mut prior_end: f64) -> f64 {
+    let mut ms = 0.0;
+    for cb in cbs {
+        let end = cb.GPUEndTime();
+        ms += ((end - cb.GPUStartTime().max(prior_end)) * 1e3).max(0.0);
+        prior_end = prior_end.max(end);
+    }
+    ms
+}
+
 /// Render `spp` samples per pixel on the GPU. Returns per-pixel averages of radiance, denoiser albedo
 /// and denoiser normal, laid out like the CPU path's buffers. With `nn`, the Metal UNet denoiser runs right
 /// behind the trace on the same queue, straight from the accumulation buffers.
@@ -702,6 +714,7 @@ pub(crate) fn render(
     ]);
     let mut sc_guard = g.scene_cache.lock().map_err(|_| "scene cache lock")?;
     let cache_hit = sc_guard.as_ref().map_or(false, |sc| sc.key == scene_key);
+    let mut as_build_cb = None;
     if !cache_hit {
         let tri_g: Vec<TriG> = tris
             .iter()
@@ -772,6 +785,7 @@ pub(crate) fn render(
             }
             ae.endEncoding();
             cb.commit();
+            as_build_cb = Some(cb);
         }
         let has_transparent = !ids[1].is_empty();
         let has_transmission = mats.iter().any(|m| m.p1[2] > 1e-4);
@@ -896,6 +910,8 @@ pub(crate) fn render(
 
     let mut cbs = Vec::new();
     let mut _wf_guard_hold = None;
+    let profile_passes = use_wf && neoblender_ir::envvar::var_os("PROFILE_PASSES").is_some();
+    let mut pass_labels = Vec::new();
     let batch;
     if use_wf {
         let wfc = g.wf_common()?;
@@ -954,13 +970,30 @@ pub(crate) fn render(
             params.sample_start = s0;
             params.sample_count = batch.min(spp - s0);
             s0 += params.sample_count;
-            let cb = g.queue.commandBuffer().ok_or("command buffer")?;
-            let enc = cb.computeCommandEncoder().ok_or("compute encoder")?;
-            for a in accels {
-                enc.useResource_usage(ProtocolObject::from_ref(&**a), MTLResourceUsage::Read);
-            }
-            for vb in vbufs {
-                enc.useResource_usage(ProtocolObject::from_ref(&**vb), MTLResourceUsage::Read);
+            let new_pass = || -> Result<_, String> {
+                let cb = g.queue.commandBuffer().ok_or("command buffer")?;
+                let enc = cb.computeCommandEncoder().ok_or("compute encoder")?;
+                for a in accels {
+                    enc.useResource_usage(ProtocolObject::from_ref(&**a), MTLResourceUsage::Read);
+                }
+                for vb in vbufs {
+                    enc.useResource_usage(ProtocolObject::from_ref(&**vb), MTLResourceUsage::Read);
+                }
+                Ok((cb, enc))
+            };
+            let (mut cb, mut enc) = new_pass()?;
+            // Optional diagnostic: isolate dispatches into their own timestamped command buffers.
+            // This adds scheduling overhead, so never enable it for end-to-end benchmarks.
+            macro_rules! split_pass {
+                ($label:expr) => {
+                    if profile_passes {
+                        enc.endEncoding();
+                        cb.commit();
+                        cbs.push(cb);
+                        pass_labels.push($label);
+                        (cb, enc) = new_pass()?;
+                    }
+                };
             }
             let params_ptr = NonNull::new(&params as *const Params as *mut c_void).unwrap();
             let params_len = std::mem::size_of::<Params>();
@@ -1042,6 +1075,8 @@ pub(crate) fn render(
                     },
                 );
 
+                split_pass!(0usize);
+
                 // wf_intersect
                 enc.setComputePipelineState(&wfs.intersect);
                 unsafe {
@@ -1057,6 +1092,8 @@ pub(crate) fn render(
                         &wf.ctrl, 16, wf_tg,
                     );
                 }
+
+                split_pass!(1usize);
 
                 // wf_shade
                 enc.setComputePipelineState(&wfs.shade);
@@ -1095,6 +1132,8 @@ pub(crate) fn render(
                     );
                 }
 
+                split_pass!(2usize);
+
                 // wf_prep_shadow + wf_shadow
                 enc.setComputePipelineState(&wfc.prep_shadow);
                 unsafe {
@@ -1113,6 +1152,7 @@ pub(crate) fn render(
                     },
                 );
 
+                split_pass!(0usize);
                 enc.setComputePipelineState(&wfs.shadow);
                 unsafe {
                     enc.setAccelerationStructure_atBufferIndex(Some(as_opaque), 0);
@@ -1129,6 +1169,7 @@ pub(crate) fn render(
                         &wf.ctrl, 32, wf_tg,
                     );
                 }
+                split_pass!(3usize);
             }
 
             // 4. wf_resolve
@@ -1155,6 +1196,9 @@ pub(crate) fn render(
             enc.endEncoding();
             cb.commit();
             cbs.push(cb);
+            if profile_passes {
+                pass_labels.push(0usize);
+            }
         }
         _wf_guard_hold = Some(wf_guard);
     } else {
@@ -1281,20 +1325,33 @@ pub(crate) fn render(
         }
     }
     if dbg {
-        let gpu_ms: f64 = cbs.iter().map(|cb| (cb.GPUEndTime() - cb.GPUStartTime()) * 1e3).sum();
+        let as_end = as_build_cb.as_ref().map_or(0.0, |cb| cb.GPUEndTime());
+        let as_ms = as_build_cb.as_ref().map_or(0.0, |cb| gpu_elapsed(std::slice::from_ref(cb), 0.0));
+        let gpu_ms = gpu_elapsed(&cbs, as_end);
+        eprintln!("hb: gpu AS build {as_ms:7.2} ms");
         eprintln!(
             "hb: gpu kernel   {gpu_ms:7.2} ms ({} command buffers, {batch} spp each)",
             cbs.len()
         );
     }
 
+    if profile_passes {
+        let mut prev_end = as_build_cb.as_ref().map_or(0.0, |cb| cb.GPUEndTime());
+        let mut ms = [0.0f64; 4];
+        for (cb, label) in cbs.iter().zip(pass_labels) {
+            ms[label] += gpu_elapsed(std::slice::from_ref(cb), prev_end);
+            prev_end = prev_end.max(cb.GPUEndTime());
+        }
+        eprintln!("hb: gpu WF isolated passes (diagnostic, {} CBs): queue/raygen/resolve={:.2}ms traversal={:.2}ms shading={:.2}ms shadow traversal={:.2}ms", cbs.len(), ms[0], ms[1], ms[2], ms[3]);
+    }
     lap("gpu render", tp);
     let tp = std::time::Instant::now();
     let trace_end = cbs.iter().map(|cb| cb.GPUEndTime()).fold(0.0, f64::max);
-    let denoised = pending.and_then(|p| match p.wait(trace_end) {
-        Ok((v, gpu_ms)) => {
+    let denoised = pending.and_then(|p| match p.wait_profiled(trace_end) {
+        Ok((v, gpu_ms, read_ms)) => {
             if dbg {
                 eprintln!("hb: metal-nn gpu  {gpu_ms:7.2} ms");
+                eprintln!("hb: nn readback   {read_ms:7.2} ms");
             }
             Some(v)
         }
@@ -1405,6 +1462,19 @@ pub(crate) struct GpuAnimSession {
     fog_density: f32,
     fog_anisotropy: f32,
     refit_count: u32,
+    pending_as: Option<(Retained<ProtocolObject<dyn MTLCommandBuffer>>, bool)>,
+    pub(crate) profile: GpuAnimProfile,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct GpuAnimProfile {
+    pub build_gpu_ms: f64,
+    pub refit_gpu_ms: f64,
+    pub trace_gpu_ms: f64,
+    pub denoise_gpu_ms: f64,
+    pub readback_cpu_ms: f64,
+    pub builds: usize,
+    pub refits: usize,
 }
 
 unsafe impl Send for GpuAnimSession {}
@@ -1478,6 +1548,7 @@ impl GpuAnimSession {
         let mut refit_scratches = Vec::new();
         let mut vbufs = Vec::new();
         let mut group_slot = [None, None];
+        let initial_build_ms;
         {
             let cb = g.queue.commandBuffer().ok_or("command buffer")?;
             let ae = cb.accelerationStructureCommandEncoder().ok_or("AS encoder")?;
@@ -1526,6 +1597,7 @@ impl GpuAnimSession {
             ae.endEncoding();
             cb.commit();
             cb.waitUntilCompleted();
+            initial_build_ms = gpu_elapsed(std::slice::from_ref(&cb), 0.0);
         }
 
         Ok(Self {
@@ -1568,6 +1640,12 @@ impl GpuAnimSession {
             fog_density: ctx.fog_density,
             fog_anisotropy: ctx.fog_anisotropy,
             refit_count: 0,
+            pending_as: None,
+            profile: GpuAnimProfile {
+                build_gpu_ms: initial_build_ms,
+                builds: 1,
+                ..Default::default()
+            },
         })
     }
 
@@ -1656,7 +1734,25 @@ impl GpuAnimSession {
         }
         ae.endEncoding();
         cb.commit();
+        self.pending_as = Some((cb, do_rebuild));
         Ok(())
+    }
+
+    /// Waited trace commands are complete, including the preceding AS command on the same queue.
+    fn profile_trace(&mut self, cbs: &[Retained<ProtocolObject<dyn MTLCommandBuffer>>]) {
+        let mut prior_end = 0.0;
+        if let Some((cb, rebuild)) = self.pending_as.take() {
+            let ms = gpu_elapsed(std::slice::from_ref(&cb), 0.0);
+            prior_end = cb.GPUEndTime();
+            if rebuild {
+                self.profile.build_gpu_ms += ms;
+                self.profile.builds += 1;
+            } else {
+                self.profile.refit_gpu_ms += ms;
+                self.profile.refits += 1;
+            }
+        }
+        self.profile.trace_gpu_ms += gpu_elapsed(cbs, prior_end);
     }
 
     /// Trace `[sample_start .. sample_start + sample_count)` samples (optionally with continuous camera
@@ -2055,6 +2151,7 @@ impl GpuAnimSession {
             if let Some(last) = cbs.last() {
                 last.waitUntilCompleted();
             }
+            self.profile_trace(&cbs);
             return Ok(None);
         }
 
@@ -2077,8 +2174,14 @@ impl GpuAnimSession {
             last.waitUntilCompleted();
         }
         let trace_end = cbs.iter().map(|cb| cb.GPUEndTime()).fold(0.0, f64::max);
-        let denoised_opt = pending.and_then(|p| p.wait(trace_end).ok().map(|(v, _)| v));
+        self.profile_trace(&cbs);
+        let denoised_opt = pending.and_then(|p| p.wait_profiled(trace_end).ok().map(|(v, gpu_ms, read_ms)| {
+            self.profile.denoise_gpu_ms += gpu_ms;
+            self.profile.readback_cpu_ms += read_ms;
+            v
+        }));
 
+        let read_start = std::time::Instant::now();
         let hdr_color = match denoised_opt {
             Some(v) => v,
             None => {
@@ -2110,6 +2213,7 @@ impl GpuAnimSession {
             (Vec::new(), Vec::new(), Vec::new())
         };
 
+        self.profile.readback_cpu_ms += read_start.elapsed().as_secs_f64() * 1e3;
         Ok(Some(AnimFrameGpu {
             hdr_color,
             albedo,

@@ -2425,6 +2425,16 @@ pub struct AnimRenderStats {
     pub update_ms: f64,
     pub trace_ms: f64,
     pub temporal_ms: f64,
+    pub tone_ms: f64,
+    pub write_ms: f64,
+    pub encoder_flush_ms: f64,
+    pub build_gpu_ms: f64,
+    pub refit_gpu_ms: f64,
+    pub trace_gpu_ms: f64,
+    pub denoise_gpu_ms: f64,
+    pub readback_cpu_ms: f64,
+    pub builds: usize,
+    pub refits: usize,
     pub used_gpu: bool,
 }
 
@@ -2697,6 +2707,13 @@ impl AnimSequenceRenderer {
                 self.stats.trace_ms += tt.elapsed().as_secs_f64() * 1e3;
             }
 
+            self.stats.build_gpu_ms = gpu.profile.build_gpu_ms;
+            self.stats.refit_gpu_ms = gpu.profile.refit_gpu_ms;
+            self.stats.trace_gpu_ms = gpu.profile.trace_gpu_ms;
+            self.stats.denoise_gpu_ms = gpu.profile.denoise_gpu_ms;
+            self.stats.readback_cpu_ms = gpu.profile.readback_cpu_ms;
+            self.stats.builds = gpu.profile.builds;
+            self.stats.refits = gpu.profile.refits;
             if let Some(frame_out) = result_gpu {
                 self.stats.frames_rendered += 1;
                 let final_hdr: &[[f32; 3]] = if let Some(ref mut tf) = self.temporal {
@@ -2713,6 +2730,7 @@ impl AnimSequenceRenderer {
                 } else {
                     &frame_out.hdr_color
                 };
+                let tone_start = Instant::now();
                 let mut img = ImageBuffer::new(w, h, [0, 0, 0, 255]);
                 let view = self.view;
                 let exposure = self.exposure;
@@ -2722,6 +2740,7 @@ impl AnimSequenceRenderer {
                         row[x * 4..x * 4 + 4].copy_from_slice(&p);
                     }
                 });
+                self.stats.tone_ms += tone_start.elapsed().as_secs_f64() * 1e3;
                 return img;
             }
         }

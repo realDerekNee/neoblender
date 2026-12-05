@@ -373,7 +373,11 @@ fn cmd_eval_scene(args: &[String], ir: Option<neoblender_ir::Scene>) -> Result<(
                 ..PathTraceOptions::default()
             },
         );
+        let encode_start = Instant::now();
         img.save_png(Path::new(p))?;
+        if neoblender_ir::envvar::var_os("DEBUG").is_some() {
+            eprintln!("hb: png encode/write {:7.2} ms", encode_start.elapsed().as_secs_f64() * 1e3);
+        }
         if !json_out {
             println!(
                 "PATHTRACE {}: {}x{} {}spp in {:.1}ms (trace {:.1}ms on {}, denoise {:.1}ms via {})",

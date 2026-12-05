@@ -912,11 +912,13 @@ pub(crate) struct Pending {
 impl Pending {
     /// Wait for the GPU; returns the denoised image and the denoiser's GPU time (ms). `prev_gpu_end` is the
     /// GPU end time of the work queued before it: its command buffer may be scheduled early, so its own
-    /// start timestamp can precede the end of that work.
-    pub(crate) fn wait(self, prev_gpu_end: f64) -> Result<(Vec<[f32; 3]>, f64), String> {
+    /// start timestamp can precede the end of that work. CPU readback excludes the wait for GPU work.
+    pub(crate) fn wait_profiled(self, prev_gpu_end: f64) -> Result<(Vec<[f32; 3]>, f64, f64), String> {
         check(&self.cb)?;
-        let gpu_ms = (self.cb.GPUEndTime() - self.cb.GPUStartTime().max(prev_gpu_end)) * 1e3;
-        Ok((read_rgb(&self.plans.last().unwrap().out, self.n), gpu_ms))
+        let gpu_ms = ((self.cb.GPUEndTime() - self.cb.GPUStartTime().max(prev_gpu_end)) * 1e3).max(0.0);
+        let t = std::time::Instant::now();
+        let rgb = read_rgb(&self.plans.last().unwrap().out, self.n);
+        Ok((rgb, gpu_ms, t.elapsed().as_secs_f64() * 1e3))
     }
 }
 
