@@ -1,7 +1,7 @@
 use crate::bvh::{point_triangle_dist_sq, MeshBvh};
 use hb_ir::{Aabb, TriMesh, Vec3};
 use rayon::prelude::*;
-use std::collections::{BTreeMap, HashSet};
+use std::collections::HashSet;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CsgOp {
@@ -352,12 +352,48 @@ impl std::hash::Hasher for GridHasher {
         self.write_u64(v as u64);
     }
     #[inline]
+    fn write_u32(&mut self, v: u32) {
+        self.write_u64(v as u64);
+    }
+    #[inline]
+    fn write_usize(&mut self, v: usize) {
+        self.write_u64(v as u64);
+    }
+    #[inline]
     fn finish(&self) -> u64 {
         self.0
     }
 }
 
 type GridMap<K, V> = std::collections::HashMap<K, V, std::hash::BuildHasherDefault<GridHasher>>;
+
+/// Every triangle edge as (undirected edge key, tag), sorted by key and then tag. `tag(ti, slot)` picks
+/// what is stored per edge (slot 0, 1, 2 = edges a-b, b-c, c-a). Runs of equal keys are the triangles
+/// sharing an edge, in triangle order: the same grouping and order as a BTreeMap<edge, Vec<_>>.
+fn sorted_edges(indices: &[[u32; 3]], tag: impl Fn(usize, usize) -> u32) -> Vec<(u64, u32)> {
+    let mut edges = Vec::with_capacity(indices.len() * 3);
+    for (ti, &[a, b, c]) in indices.iter().enumerate() {
+        for (slot, (u, v)) in [(a, b), (b, c), (c, a)].into_iter().enumerate() {
+            let (lo, hi) = if u < v { (u, v) } else { (v, u) };
+            edges.push((((lo as u64) << 32) | hi as u64, tag(ti, slot)));
+        }
+    }
+    edges.sort_unstable();
+    edges
+}
+
+/// Calls `f(run)` for each run of equal keys in a sorted (key, value) list.
+fn for_each_run<K: PartialEq + Copy, V>(sorted: &[(K, V)], mut f: impl FnMut(&[(K, V)])) {
+    let mut i = 0;
+    while i < sorted.len() {
+        let mut j = i + 1;
+        while j < sorted.len() && sorted[j].0 == sorted[i].0 {
+            j += 1;
+        }
+        f(&sorted[i..j]);
+        i = j;
+    }
+}
 
 fn weld_spatial(mesh: &mut TriMesh, eps: f64) {
     let eps2 = eps * eps;
@@ -419,21 +455,26 @@ fn weld_spatial(mesh: &mut TriMesh, eps: f64) {
 
 /// Remove duplicate triangles and cancel back-to-back opposite-winding sliver pairs.
 fn clean_manifold_triangles(mesh: &mut TriMesh) {
-    let mut seen: BTreeMap<(u32, u32, u32), Vec<[u32; 3]>> = BTreeMap::new();
-    for &[a, b, c] in &mesh.indices {
+    // Triangles grouped by their sorted vertex triple, groups in key order and triangles within a group in
+    // mesh order (what a BTreeMap<key, Vec<tri>> gives, without the per-key allocations).
+    let mut keyed: Vec<([u32; 3], u32)> = Vec::with_capacity(mesh.indices.len());
+    for (ti, &[a, b, c]) in mesh.indices.iter().enumerate() {
         if a == b || b == c || c == a {
             continue;
         }
         let mut key = [a, b, c];
         key.sort_unstable();
-        seen.entry((key[0], key[1], key[2])).or_default().push([a, b, c]);
+        keyed.push((key, ti as u32));
     }
+    keyed.sort_unstable();
     let mut clean = Vec::with_capacity(mesh.indices.len());
-    for (_, list) in seen {
-        if list.len() == 1 {
-            clean.push(list[0]);
+    let tris = &mesh.indices;
+    for_each_run(&keyed, |run| {
+        let list = run.iter().map(|&(_, ti)| tris[ti as usize]);
+        if run.len() == 1 {
+            clean.push(tris[run[0].1 as usize]);
         } else {
-            let ref_tri = list[0];
+            let ref_tri = tris[run[0].1 as usize];
             let is_same = |t: [u32; 3]| -> bool {
                 t == ref_tri
                     || t == [ref_tri[1], ref_tri[2], ref_tri[0]]
@@ -458,7 +499,7 @@ fn clean_manifold_triangles(mesh: &mut TriMesh) {
                 }
             }
         }
-    }
+    });
     mesh.indices = clean;
 }
 
@@ -466,21 +507,19 @@ fn clean_manifold_triangles(mesh: &mut TriMesh) {
 /// that can occasionally arise from grazing seam slivers, restoring strict 2-manifold watertightness.
 fn prune_non_manifold_fins(mesh: &mut TriMesh) {
     for _ in 0..8 {
-        let mut edge_cnt: BTreeMap<(u32, u32), usize> = BTreeMap::new();
-        for &[a, b, c] in &mesh.indices {
-            for (u, v) in [(a, b), (b, c), (c, a)] {
-                let e = if u < v { (u, v) } else { (v, u) };
-                *edge_cnt.entry(e).or_insert(0) += 1;
+        // Number of triangles on each triangle's edges, indexed by ti * 3 + slot.
+        let mut edge_cnt = vec![0usize; mesh.indices.len() * 3];
+        for_each_run(&sorted_edges(&mesh.indices, |ti, slot| (ti * 3 + slot) as u32), |run| {
+            for &(_, k) in run {
+                edge_cnt[k as usize] = run.len();
             }
-        }
+        });
         let mut removed = false;
         let mut kept = Vec::with_capacity(mesh.indices.len());
-        for &[a, b, c] in &mesh.indices {
+        for (ti, &[a, b, c]) in mesh.indices.iter().enumerate() {
             let mut n_bnd = 0usize;
             let mut n_nm = 0usize;
-            for (u, v) in [(a, b), (b, c), (c, a)] {
-                let e = if u < v { (u, v) } else { (v, u) };
-                let cnt = edge_cnt[&e];
+            for &cnt in &edge_cnt[ti * 3..ti * 3 + 3] {
                 if cnt == 1 { n_bnd += 1; }
                 else if cnt > 2 { n_nm += 1; }
             }
@@ -513,23 +552,17 @@ const T_JUNCTION_EXACT: f64 = 2e-6;
 /// adjacent facet of a finely segmented cylinder, is left alone.
 fn repair_t_junctions(mesh: &mut TriMesh) {
     for _pass in 0..16 {
-        let mut edge_tris: BTreeMap<(u32, u32), Vec<usize>> = BTreeMap::new();
-        for (ti, &[a, b, c]) in mesh.indices.iter().enumerate() {
-            for (u, v) in [(a, b), (b, c), (c, a)] {
-                let e = if u < v { (u, v) } else { (v, u) };
-                edge_tris.entry(e).or_default().push(ti);
-            }
-        }
-
+        // Boundary edges (one triangle) in edge-key order; neighbour lists are only queried.
         let mut boundary_edges = Vec::new();
-        let mut boundary_nbrs: BTreeMap<u32, Vec<u32>> = BTreeMap::new();
-        for (&(u, v), tris) in &edge_tris {
-            if tris.len() == 1 {
-                boundary_edges.push((u, v, tris[0]));
+        let mut boundary_nbrs: GridMap<u32, Vec<u32>> = GridMap::default();
+        for_each_run(&sorted_edges(&mesh.indices, |ti, _| ti as u32), |run| {
+            if let [(key, ti)] = *run {
+                let (u, v) = ((key >> 32) as u32, key as u32);
+                boundary_edges.push((u, v, ti as usize));
                 boundary_nbrs.entry(u).or_default().push(v);
                 boundary_nbrs.entry(v).or_default().push(u);
             }
-        }
+        });
         if boundary_edges.is_empty() {
             break;
         }
@@ -538,7 +571,7 @@ fn repair_t_junctions(mesh: &mut TriMesh) {
         let mut by_x: Vec<(f64, u32)> = boundary_nbrs.keys().map(|&w| (mesh.positions[w as usize][0], w)).collect();
         by_x.sort_by(|p, q| p.0.total_cmp(&q.0).then(p.1.cmp(&q.1)));
 
-        let mut tri_splits: BTreeMap<usize, (usize, Vec<u32>)> = BTreeMap::new();
+        let mut tri_splits: GridMap<usize, (usize, Vec<u32>)> = GridMap::default();
 
         for (u, v, ti) in boundary_edges {
             if tri_splits.contains_key(&ti) {
