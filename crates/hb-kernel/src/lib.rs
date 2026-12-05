@@ -424,4 +424,48 @@ mod tests {
         let (_, _, elbow) = ev.bone_world[&("arm".into(), "upper".into())];
         assert!(elbow[1] > 0.2, "IK pole target +Y should bend elbow toward +Y, got {:?}", elbow);
     }
+
+    #[test]
+    fn bevel_after_csg_holes_is_watertight_and_creates_fillets() {
+        let plate = make_box(1.0, 0.8, 0.14);
+        let hole = make_cylinder(0.18, 0.30, 32);
+        let holed = csg_boolean(&plate, &hole, CsgOp::Difference);
+        assert!(holed.topology_stats().watertight, "CSG holed plate must be watertight");
+        let beveled = bevel_mesh(&holed, 0.015, &Selector::TopRim, 3);
+        let rep = beveled.topology_stats();
+        assert!(
+            rep.watertight && rep.non_manifold_edges == 0,
+            "Bevel after CSG hole cut must be watertight: {:?}",
+            rep
+        );
+        // Verify true 3-segment fillet arcs exist at intermediate Z heights along the beveled top rim
+        // (and volume cleanly decreases as material is removed by the chamfer/fillet).
+        let mid_z_verts = beveled
+            .positions
+            .iter()
+            .filter(|p| p[2] > 0.056 && p[2] < 0.0695)
+            .count();
+        assert!(
+            mid_z_verts >= 36,
+            "Expected rounded fillet arc vertices on outer + hole top rims, got {mid_z_verts}"
+        );
+        assert!(
+            rep.volume < holed.topology_stats().volume - 1e-4,
+            "Bevel should remove top-rim volume (before={}, after={})",
+            holed.topology_stats().volume,
+            rep.volume
+        );
+    }
+
+    #[test]
+    fn csg_sphere_cube_intersect_and_double_cut_watertight() {
+        let s = make_sphere(0.6, 32, 20);
+        let b = make_box(0.9, 0.9, 0.9);
+        let c1 = make_cylinder(0.28, 1.4, 32);
+        let c2 = make_cylinder(0.28, 1.4, 32).transformed(&Mat4::from_trs(Vec3::ZERO, Quat::from_euler_xyz_deg([90.0, 0.0, 0.0]), Vec3::ONE));
+        let part = csg_boolean(&csg_boolean(&csg_boolean(&s, &b, CsgOp::Intersect), &c1, CsgOp::Difference), &c2, CsgOp::Difference);
+        let rep = part.topology_stats();
+        assert!(rep.watertight && rep.non_manifold_edges == 0, "Complex 3-op CSG must be watertight: {:?}", rep);
+        assert!(rep.volume > 0.15);
+    }
 }

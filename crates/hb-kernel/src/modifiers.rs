@@ -116,24 +116,7 @@ fn extract_planar_faces(mesh: &TriMesh, remap: &[u32], canon_pos: &[Vec3]) -> Ve
                     None => break,
                 }
             }
-            // Drop collinear redundant vertices along straight boundary edges
-            let mut simplified = Vec::new();
-            let rn = ring.len();
-            if rn >= 3 {
-                for i in 0..rn {
-                    let prev = canon_pos[ring[(i + rn - 1) % rn] as usize];
-                    let curr_p = canon_pos[ring[i] as usize];
-                    let next = canon_pos[ring[(i + 1) % rn] as usize];
-                    let d0 = (curr_p - prev).normalized();
-                    let d1 = (next - curr_p).normalized();
-                    if d0.dot(d1) < 0.9999 {
-                        simplified.push(ring[i]);
-                    }
-                }
-            }
-            if simplified.len() >= 3 {
-                loops.push(simplified);
-            } else if ring.len() >= 3 {
+            if ring.len() >= 3 {
                 loops.push(ring);
             }
         }
@@ -142,6 +125,36 @@ fn extract_planar_faces(mesh: &TriMesh, remap: &[u32], canon_pos: &[Vec3]) -> Ve
             normal: n_sum.normalized(),
             loops,
         });
+    }
+
+    // Globally simplify collinear vertices ONLY when a vertex is strictly collinear in EVERY
+    // face loop that visits it, guaranteeing twin half-edges (u, v) / (v, u) stay 100% paired.
+    let mut non_collinear: std::collections::HashSet<u32> = std::collections::HashSet::new();
+    for face in &faces {
+        for lp in &face.loops {
+            let rn = lp.len();
+            if rn < 3 {
+                continue;
+            }
+            for i in 0..rn {
+                let prev = canon_pos[lp[(i + rn - 1) % rn] as usize];
+                let curr_p = canon_pos[lp[i] as usize];
+                let next = canon_pos[lp[(i + 1) % rn] as usize];
+                let d0 = (curr_p - prev).normalized();
+                let d1 = (next - curr_p).normalized();
+                if d0.dot(d1) < 0.9999 {
+                    non_collinear.insert(lp[i]);
+                }
+            }
+        }
+    }
+    for face in &mut faces {
+        for lp in &mut face.loops {
+            let simplified: Vec<u32> = lp.iter().copied().filter(|v| non_collinear.contains(v)).collect();
+            if simplified.len() >= 3 {
+                *lp = simplified;
+            }
+        }
     }
 
     faces
@@ -236,7 +249,246 @@ fn triangulate_3d_polygon(pts: &[Vec3], normal: Vec3) -> Vec<[usize; 3]> {
     tris
 }
 
-/// Watertight polyhedral edge bevel supporting chamfers (`segments=1`) and rounded fillets (`segments>=2`).
+/// Triangulate a 3D planar polygon with zero or more interior holes via Eberly's bridge-cut + ear-clipping.
+fn triangulate_3d_polygon_with_holes(
+    outer: &[Vec3],
+    holes: &[Vec<Vec3>],
+    normal: Vec3,
+) -> (Vec<Vec3>, Vec<[usize; 3]>) {
+    if holes.is_empty() {
+        let tris = triangulate_3d_polygon(outer, normal);
+        return (outer.to_vec(), tris);
+    }
+    let u_ref = if normal.z.abs() < 0.9 { Vec3::Z } else { Vec3::X };
+    let t1 = normal.cross(u_ref).normalized();
+    let t2 = normal.cross(t1).normalized();
+    let origin = outer[0];
+    let proj = |p: Vec3| -> [f64; 2] {
+        let d = p - origin;
+        [d.dot(t1), d.dot(t2)]
+    };
+    let signed_area2 = |pts: &[[f64; 2]]| -> f64 {
+        let n = pts.len();
+        let mut a = 0.0;
+        for i in 0..n {
+            let p = pts[i];
+            let q = pts[(i + 1) % n];
+            a += p[0] * q[1] - q[0] * p[1];
+        }
+        a
+    };
+
+    // Collect all vertices into a single flat array (indices refer into `all_pts` / `all_2d`).
+    let mut all_pts: Vec<Vec3> = Vec::new();
+    let mut all_2d: Vec<[f64; 2]> = Vec::new();
+
+    let mut outer_idx: Vec<usize> = Vec::with_capacity(outer.len());
+    for &p in outer {
+        outer_idx.push(all_pts.len());
+        all_pts.push(p);
+        all_2d.push(proj(p));
+    }
+    let outer_2d: Vec<[f64; 2]> = outer_idx.iter().map(|&i| all_2d[i]).collect();
+    if signed_area2(&outer_2d) < 0.0 {
+        outer_idx.reverse();
+    }
+
+    // Build hole index rings (ensuring CW winding = negative signed area) with rightmost vertex info.
+    let mut hole_rings: Vec<(f64, usize, Vec<usize>)> = Vec::with_capacity(holes.len());
+    for hole in holes {
+        if hole.len() < 3 {
+            continue;
+        }
+        let mut ring: Vec<usize> = Vec::with_capacity(hole.len());
+        for &p in hole {
+            ring.push(all_pts.len());
+            all_pts.push(p);
+            all_2d.push(proj(p));
+        }
+        let h2d: Vec<[f64; 2]> = ring.iter().map(|&i| all_2d[i]).collect();
+        if signed_area2(&h2d) > 0.0 {
+            ring.reverse();
+        }
+        let mut best_k = 0usize;
+        let mut best_x = f64::NEG_INFINITY;
+        for (k, &vi) in ring.iter().enumerate() {
+            if all_2d[vi][0] > best_x {
+                best_x = all_2d[vi][0];
+                best_k = k;
+            }
+        }
+        hole_rings.push((best_x, best_k, ring));
+    }
+    // Splice rightmost holes first so bridge rays never hit an unspliced hole.
+    hole_rings.sort_by(|a, b| b.0.total_cmp(&a.0));
+
+    let cross2 = |a: [f64; 2], b: [f64; 2], c: [f64; 2]| -> f64 {
+        (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])
+    };
+    let in_tri = |p: [f64; 2], a: [f64; 2], b: [f64; 2], c: [f64; 2]| -> bool {
+        let c1 = cross2(a, b, p);
+        let c2 = cross2(b, c, p);
+        let c3 = cross2(c, a, p);
+        let has_neg = c1 < -1e-10 || c2 < -1e-10 || c3 < -1e-10;
+        let has_pos = c1 > 1e-10 || c2 > 1e-10 || c3 > 1e-10;
+        !(has_neg && has_pos)
+    };
+
+    let mut poly = outer_idx;
+    for (_, m_pos, hring) in hole_rings {
+        let m_vi = hring[m_pos];
+        let m = all_2d[m_vi];
+        let pn = poly.len();
+
+        // Find closest edge intersection along +X ray from M
+        let mut best_ix = f64::INFINITY;
+        let mut best_edge_i = None;
+        for i in 0..pn {
+            let a = all_2d[poly[i]];
+            let b = all_2d[poly[(i + 1) % pn]];
+            // Edge must cross horizontal line y = m[1] with interior to the left (a.y <= m.y < b.y or b.y <= m.y < a.y)
+            let crosses = (a[1] <= m[1] && b[1] > m[1]) || (b[1] <= m[1] && a[1] > m[1]);
+            if !crosses {
+                continue;
+            }
+            let t = (m[1] - a[1]) / (b[1] - a[1]);
+            let ix = a[0] + t * (b[0] - a[0]);
+            if ix >= m[0] - 1e-9 && ix < best_ix {
+                best_ix = ix;
+                best_edge_i = Some(i);
+            }
+        }
+
+        // Choose mutually visible vertex on `poly`
+        let splice_pos = if let Some(ei) = best_edge_i {
+            let i0 = ei;
+            let i1 = (ei + 1) % pn;
+            let cand_pos = if all_2d[poly[i0]][0] >= all_2d[poly[i1]][0] { i0 } else { i1 };
+            let mut p_pos = cand_pos;
+            let p_pt = all_2d[poly[p_pos]];
+            let i_pt = [best_ix, m[1]];
+            let mut best_ang = f64::INFINITY;
+            let mut best_d2 = f64::INFINITY;
+            for k in 0..pn {
+                if k == cand_pos {
+                    continue;
+                }
+                let vk = all_2d[poly[k]];
+                let prev = all_2d[poly[(k + pn - 1) % pn]];
+                let next = all_2d[poly[(k + 1) % pn]];
+                // Check reflex vertices inside triangle (M, I, P)
+                if cross2(prev, vk, next) < 1e-9 && in_tri(vk, m, i_pt, p_pt) {
+                    let dx = vk[0] - m[0];
+                    let dy = (vk[1] - m[1]).abs();
+                    let ang = dy.atan2(dx.max(1e-12));
+                    let d2 = dx * dx + dy * dy;
+                    if ang < best_ang - 1e-9 || ((ang - best_ang).abs() <= 1e-9 && d2 < best_d2) {
+                        best_ang = ang;
+                        best_d2 = d2;
+                        p_pos = k;
+                    }
+                }
+            }
+            p_pos
+        } else {
+            // Fallback: nearest vertex on `poly` to M
+            (0..pn)
+                .min_by(|&i, &j| {
+                    let ai = all_2d[poly[i]];
+                    let aj = all_2d[poly[j]];
+                    let di = (ai[0] - m[0]).powi(2) + (ai[1] - m[1]).powi(2);
+                    let dj = (aj[0] - m[0]).powi(2) + (aj[1] - m[1]).powi(2);
+                    di.total_cmp(&dj)
+                })
+                .unwrap_or(0)
+        };
+
+        // Splice hole into `poly` right after `splice_pos`
+        let hn = hring.len();
+        let mut next_poly = Vec::with_capacity(pn + hn + 2);
+        next_poly.extend_from_slice(&poly[..=splice_pos]);
+        for k in 0..hn {
+            next_poly.push(hring[(m_pos + k) % hn]);
+        }
+        next_poly.push(m_vi);
+        next_poly.push(poly[splice_pos]);
+        next_poly.extend_from_slice(&poly[splice_pos + 1..]);
+        poly = next_poly;
+    }
+
+    // Ear-clipping on the combined simple polygon `poly`
+    let mut tris = Vec::with_capacity(poly.len().saturating_sub(2));
+    let mut guard = 0usize;
+    let max_guard = poly.len() * poly.len().max(4);
+    while poly.len() > 3 && guard < max_guard {
+        guard += 1;
+        let len = poly.len();
+        let mut clipped = false;
+        for i in 0..len {
+            let prev = poly[(i + len - 1) % len];
+            let curr = poly[i];
+            let next = poly[(i + 1) % len];
+            if prev == curr || curr == next || prev == next {
+                poly.remove(i);
+                clipped = true;
+                break;
+            }
+            if cross2(all_2d[prev], all_2d[curr], all_2d[next]) <= 1e-10 {
+                continue;
+            }
+            let mut inside = false;
+            for (k, &vi) in poly.iter().enumerate() {
+                if k == i || k == (i + len - 1) % len || k == (i + 1) % len {
+                    continue;
+                }
+                if vi == prev || vi == curr || vi == next {
+                    continue;
+                }
+                let p = all_2d[vi];
+                if cross2(all_2d[prev], all_2d[curr], p) >= -1e-10
+                    && cross2(all_2d[curr], all_2d[next], p) >= -1e-10
+                    && cross2(all_2d[next], all_2d[prev], p) >= -1e-10
+                {
+                    inside = true;
+                    break;
+                }
+            }
+            if !inside {
+                tris.push([prev, curr, next]);
+                poly.remove(i);
+                clipped = true;
+                break;
+            }
+        }
+        if !clipped {
+            // Relaxed convex ear pass before fan fallback
+            for i in 0..len {
+                let prev = poly[(i + len - 1) % len];
+                let curr = poly[i];
+                let next = poly[(i + 1) % len];
+                if prev != curr && curr != next && prev != next && cross2(all_2d[prev], all_2d[curr], all_2d[next]) > 0.0 {
+                    tris.push([prev, curr, next]);
+                    poly.remove(i);
+                    clipped = true;
+                    break;
+                }
+            }
+            if !clipped {
+                for k in 1..(poly.len() - 1) {
+                    tris.push([poly[0], poly[k], poly[k + 1]]);
+                }
+                break;
+            }
+        }
+    }
+    if poly.len() == 3 && poly[0] != poly[1] && poly[1] != poly[2] && poly[2] != poly[0] {
+        tris.push([poly[0], poly[1], poly[2]]);
+    }
+    (all_pts, tris)
+}
+
+/// Watertight polyhedral edge bevel supporting chamfers (`segments=1`), rounded fillets (`segments>=2`),
+/// and planar faces with interior CSG holes.
 pub fn bevel_mesh(mesh: &TriMesh, amount: f64, selector: &Selector, segments: u32) -> TriMesh {
     let amt = amount.abs();
     if amt < 1e-6 || mesh.indices.is_empty() {
@@ -251,16 +503,63 @@ pub fn bevel_mesh(mesh: &TriMesh, amount: f64, selector: &Selector, segments: u3
     let (remap, canon_pos) = canonical_vertices(mesh);
     let faces = extract_planar_faces(mesh, &remap, &canon_pos);
 
-    // Verify every face has a single simple boundary loop (handles boxes, prisms, cylinders, extrusions, etc.)
-    // If a face has holes (e.g., after CSG boolean), fall back to safe clamped local bevel on selected sharp rims.
-    let has_complex_holes = faces.iter().any(|f| f.loops.len() != 1);
-    if has_complex_holes {
+    if faces.is_empty() || faces.iter().any(|f| f.loops.is_empty()) {
         return bevel_fallback_simple(mesh, amt, &selected);
     }
 
-    // Clamp bevel amount safely to avoid inverting the shortest incident edge
+    // Map directed edge (u, v) -> face index across all loops (outer + holes)
+    let mut edge_face: std::collections::HashMap<(u32, u32), usize> = std::collections::HashMap::with_capacity(faces.len() * 8);
+    for (fi, face) in faces.iter().enumerate() {
+        for lp in &face.loops {
+            let ln = lp.len();
+            for i in 0..ln {
+                edge_face.insert((lp[i], lp[(i + 1) % ln]), fi);
+            }
+        }
+    }
+
+    // Project selected raw mesh edges onto simplified planar face edges (handles CSG-split edges whose
+    // collinear mid-vertices were globally simplified).
+    let mut face_selected: BTreeSet<(u32, u32)> = BTreeSet::new();
+    for (&(u, v), _) in &edge_face {
+        let e = if u < v { (u, v) } else { (v, u) };
+        if face_selected.contains(&e) {
+            continue;
+        }
+        if selected.contains(&e) {
+            face_selected.insert(e);
+            continue;
+        }
+        // Check if any selected sub-edge lies collinearly on segment (u, v)
+        let pu = canon_pos[u as usize];
+        let pv = canon_pos[v as usize];
+        let uv = pv - pu;
+        let len2 = uv.length_sq();
+        if len2 > 1e-12 {
+            let hit = selected.iter().any(|&(a, b)| {
+                let pa = canon_pos[a as usize];
+                let pb = canon_pos[b as usize];
+                let ta = (pa - pu).dot(uv) / len2;
+                let tb = (pb - pu).dot(uv) / len2;
+                if ta < -1e-4 || ta > 1.0 + 1e-4 || tb < -1e-4 || tb > 1.0 + 1e-4 {
+                    return false;
+                }
+                let da = (pa - (pu + uv * ta)).length();
+                let db = (pb - (pu + uv * tb)).length();
+                da < 1e-4 && db < 1e-4
+            });
+            if hit {
+                face_selected.insert(e);
+            }
+        }
+    }
+    if face_selected.is_empty() {
+        return mesh.clone();
+    }
+
+    // Re-clamp bevel amount against shortest selected planar edge
     let mut min_edge = f64::INFINITY;
-    for &(u, v) in &selected {
+    for &(u, v) in &face_selected {
         let len = (canon_pos[v as usize] - canon_pos[u as usize]).length();
         if len > 1e-8 {
             min_edge = min_edge.min(len);
@@ -268,80 +567,65 @@ pub fn bevel_mesh(mesh: &TriMesh, amount: f64, selector: &Selector, segments: u3
     }
     let safe_amt = amt.min(min_edge * 0.42);
 
-    // Map directed edge (u, v) -> face index
-    let mut edge_face: BTreeMap<(u32, u32), usize> = BTreeMap::new();
-    for (fi, face) in faces.iter().enumerate() {
-        let lp = &face.loops[0];
-        let ln = lp.len();
-        for i in 0..ln {
-            edge_face.insert((lp[i], lp[(i + 1) % ln]), fi);
-        }
-    }
-
-    // Check if an undirected edge is selected
+    // Check if an undirected planar face edge is selected
     let is_sel = |u: u32, v: u32| -> bool {
         let e = if u < v { (u, v) } else { (v, u) };
-        selected.contains(&e)
+        face_selected.contains(&e)
     };
 
     // For each (face_idx, vertex_id), compute the inset corner point p(F, v) inside face F.
-    let mut corner_pts: BTreeMap<(usize, u32), Vec3> = BTreeMap::new();
+    // Works identically for CCW outer loops and CW hole loops because `n x d_next` points into the solid in both cases!
+    let mut corner_pts: std::collections::HashMap<(usize, u32), Vec3> = std::collections::HashMap::with_capacity(faces.len() * 8);
     for (fi, face) in faces.iter().enumerate() {
-        let lp = &face.loops[0];
-        let ln = lp.len();
         let n = face.normal;
-        for i in 0..ln {
-            let v_prev = lp[(i + ln - 1) % ln];
-            let v = lp[i];
-            let v_next = lp[(i + 1) % ln];
+        for lp in &face.loops {
+            let ln = lp.len();
+            for i in 0..ln {
+                let v_prev = lp[(i + ln - 1) % ln];
+                let v = lp[i];
+                let v_next = lp[(i + 1) % ln];
 
-            let sel_prev = is_sel(v_prev, v);
-            let sel_next = is_sel(v, v_next);
+                let sel_prev = is_sel(v_prev, v);
+                let sel_next = is_sel(v, v_next);
 
-            let pv = canon_pos[v as usize];
-            let d_prev = (canon_pos[v_prev as usize] - pv).normalized();
-            let d_next = (canon_pos[v_next as usize] - pv).normalized();
+                let pv = canon_pos[v as usize];
+                let d_prev = (canon_pos[v_prev as usize] - pv).normalized();
+                let d_next = (canon_pos[v_next as usize] - pv).normalized();
 
-            let p_new = match (sel_prev, sel_next) {
-                (false, false) => pv,
-                (true, false) => {
-                    // Edge (v_prev, v) is beveled; slide along non-beveled edge d_next
-                    let sin_ang = n.dot(d_next.cross(d_prev)).abs().max(0.25);
-                    pv + d_next * (safe_amt / sin_ang).min((canon_pos[v_next as usize] - pv).length() * 0.42)
-                }
-                (false, true) => {
-                    // Edge (v, v_next) is beveled; slide along non-beveled edge d_prev
-                    let sin_ang = n.dot(d_next.cross(d_prev)).abs().max(0.25);
-                    pv + d_prev * (safe_amt / sin_ang).min((canon_pos[v_prev as usize] - pv).length() * 0.42)
-                }
-                (true, true) => {
-                    // Both adjacent edges are beveled: intersect the two inset lines in face plane!
-                    // Inward perpendicular to edge (v -> v_next) in plane F is n x d_next
-                    let in_next = n.cross(d_next).normalized();
-                    // Inward perpendicular to edge (v_prev -> v) is n x (-d_prev) = d_prev x n
-                    let in_prev = d_prev.cross(n).normalized();
-                    let p1 = pv + in_next * safe_amt;
-                    let p2 = pv + in_prev * safe_amt;
-                    // Solve p1 + t * d_next = p2 + s * d_prev in 2D
-                    let denom = n.dot(d_next.cross(d_prev));
-                    if denom.abs() > 1e-6 {
-                        let rhs = p2 - p1;
-                        let t = n.dot(rhs.cross(d_prev)) / denom;
-                        let cand = p1 + d_next * t;
-                        // Clamp displacement to prevent spikes on sharp acute angles
-                        let delta = cand - pv;
-                        let max_d = safe_amt * 2.5;
-                        if delta.length() > max_d {
-                            pv + delta.normalized() * max_d
-                        } else {
-                            cand
-                        }
-                    } else {
-                        pv + (in_next + in_prev).normalized() * safe_amt
+                let p_new = match (sel_prev, sel_next) {
+                    (false, false) => pv,
+                    (true, false) => {
+                        let sin_ang = n.dot(d_next.cross(d_prev)).abs().max(0.25);
+                        pv + d_next * (safe_amt / sin_ang).min((canon_pos[v_next as usize] - pv).length() * 0.42)
                     }
-                }
-            };
-            corner_pts.insert((fi, v), p_new);
+                    (false, true) => {
+                        let sin_ang = n.dot(d_next.cross(d_prev)).abs().max(0.25);
+                        pv + d_prev * (safe_amt / sin_ang).min((canon_pos[v_prev as usize] - pv).length() * 0.42)
+                    }
+                    (true, true) => {
+                        let in_next = n.cross(d_next).normalized();
+                        let in_prev = d_prev.cross(n).normalized();
+                        let p1 = pv + in_next * safe_amt;
+                        let p2 = pv + in_prev * safe_amt;
+                        let denom = n.dot(d_next.cross(d_prev));
+                        if denom.abs() > 1e-6 {
+                            let rhs = p2 - p1;
+                            let t = n.dot(rhs.cross(d_prev)) / denom;
+                            let cand = p1 + d_next * t;
+                            let delta = cand - pv;
+                            let max_d = safe_amt * 2.5;
+                            if delta.length() > max_d {
+                                pv + delta.normalized() * max_d
+                            } else {
+                                cand
+                            }
+                        } else {
+                            pv + (in_next + in_prev).normalized() * safe_amt
+                        }
+                    }
+                };
+                corner_pts.insert((fi, v), p_new);
+            }
         }
     }
 
@@ -353,16 +637,51 @@ pub fn bevel_mesh(mesh: &TriMesh, amount: f64, selector: &Selector, segments: u3
         id
     }
 
-    // 1. Emit inset planar faces
+    // 1. Emit inset planar faces (handling both single-loop faces and multi-loop CSG-holed faces!)
     for (fi, face) in faces.iter().enumerate() {
-        let lp = &face.loops[0];
-        let pts: Vec<Vec3> = lp.iter().map(|&v| corner_pts[&(fi, v)]).collect();
-        let base = out_pos.len() as u32;
-        for &p in &pts {
-            push_v(&mut out_pos, p);
-        }
-        for [a, b, c] in triangulate_3d_polygon(&pts, face.normal) {
-            out_idx.push([base + a as u32, base + b as u32, base + c as u32]);
+        if face.loops.len() == 1 {
+            let lp = &face.loops[0];
+            let pts: Vec<Vec3> = lp.iter().map(|&v| corner_pts[&(fi, v)]).collect();
+            let base = out_pos.len() as u32;
+            for &p in &pts {
+                push_v(&mut out_pos, p);
+            }
+            for [a, b, c] in triangulate_3d_polygon(&pts, face.normal) {
+                out_idx.push([base + a as u32, base + b as u32, base + c as u32]);
+            }
+        } else {
+            let u_ref = if face.normal.z.abs() < 0.9 { Vec3::Z } else { Vec3::X };
+            let t1 = face.normal.cross(u_ref).normalized();
+            let t2 = face.normal.cross(t1).normalized();
+            let mut loop_pts: Vec<(f64, Vec<Vec3>)> = face
+                .loops
+                .iter()
+                .map(|lp| {
+                    let pts: Vec<Vec3> = lp.iter().map(|&v| corner_pts[&(fi, v)]).collect();
+                    let p0 = pts[0];
+                    let mut a2 = 0.0;
+                    for i in 0..pts.len() {
+                        let d0 = pts[i] - p0;
+                        let d1 = pts[(i + 1) % pts.len()] - p0;
+                        a2 += d0.dot(t1) * d1.dot(t2) - d1.dot(t1) * d0.dot(t2);
+                    }
+                    (a2.abs(), pts)
+                })
+                .collect();
+            // Largest absolute area loop is the outer boundary; the rest are interior holes.
+            let outer_i = (0..loop_pts.len())
+                .max_by(|&i, &j| loop_pts[i].0.total_cmp(&loop_pts[j].0))
+                .unwrap_or(0);
+            let outer = loop_pts.remove(outer_i).1;
+            let holes: Vec<Vec<Vec3>> = loop_pts.into_iter().map(|(_, p)| p).collect();
+            let (all_pts, tris) = triangulate_3d_polygon_with_holes(&outer, &holes, face.normal);
+            let base = out_pos.len() as u32;
+            for &p in &all_pts {
+                push_v(&mut out_pos, p);
+            }
+            for [a, b, c] in tris {
+                out_idx.push([base + a as u32, base + b as u32, base + c as u32]);
+            }
         }
     }
 
@@ -389,7 +708,7 @@ pub fn bevel_mesh(mesh: &TriMesh, amount: f64, selector: &Selector, segments: u3
     // 2. Emit beveled edge strips (with `segs` rows)
     // Store strip boundary vertices at each vertex `v` for corner cap stitching
     let mut vertex_bevel_arcs: BTreeMap<(u32, usize, usize), Vec<Vec3>> = BTreeMap::new();
-    for &(u, v) in &selected {
+    for &(u, v) in &face_selected {
         let f_uv = edge_face.get(&(u, v)).copied();
         let f_vu = edge_face.get(&(v, u)).copied();
         let (Some(f1), Some(f2)) = (f_uv, f_vu) else { continue };
@@ -440,8 +759,10 @@ pub fn bevel_mesh(mesh: &TriMesh, amount: f64, selector: &Selector, segments: u3
     // 3. Emit corner caps where >= 3 beveled faces meet at a vertex `v`
     let mut vert_faces: BTreeMap<u32, Vec<usize>> = BTreeMap::new();
     for (fi, face) in faces.iter().enumerate() {
-        for &v in &face.loops[0] {
-            vert_faces.entry(v).or_default().push(fi);
+        for lp in &face.loops {
+            for &v in lp {
+                vert_faces.entry(v).or_default().push(fi);
+            }
         }
     }
 
@@ -704,7 +1025,7 @@ pub fn shell_mesh(mesh: &TriMesh, thickness: f64, open_selector: Option<&Selecto
     // Distinct face planes around each vertex (coplanar triangles merged), weighted by corner angle so the
     // result does not depend on how faces are triangulated.
     let mut planes: Vec<Vec<(Vec3, f64)>> = vec![Vec::new(); n_canon];
-    let mut directed_edges: BTreeMap<(u32, u32), usize> = BTreeMap::new();
+    let mut directed_edges: Vec<u64> = Vec::with_capacity(kept_tris.len() * 3);
     for &[a, b, c] in &kept_tris {
         let p = [canon_pos[a as usize], canon_pos[b as usize], canon_pos[c as usize]];
         let fn_v = (p[1] - p[0]).cross(p[2] - p[0]);
@@ -723,10 +1044,11 @@ pub fn shell_mesh(mesh: &TriMesh, thickness: f64, open_selector: Option<&Selecto
                 }
             }
         }
-        for (u, v) in [(a, b), (b, c), (c, a)] {
-            *directed_edges.entry((u, v)).or_insert(0) += 1;
-        }
+        directed_edges.push(((a as u64) << 32) | (b as u64));
+        directed_edges.push(((b as u64) << 32) | (c as u64));
+        directed_edges.push(((c as u64) << 32) | (a as u64));
     }
+    directed_edges.sort_unstable();
 
     let mut positions: Vec<[f64; 3]> = Vec::with_capacity(n_canon * 2);
     for &p in &canon_pos {
@@ -747,14 +1069,26 @@ pub fn shell_mesh(mesh: &TriMesh, thickness: f64, open_selector: Option<&Selecto
     for &[a, b, c] in &kept_tris {
         indices.push([off + a, off + c, off + b]);
     }
-    // Bridge boundary rim edges (edges whose opposite half-edge does not exist)
-    for (&(u, v), &cnt) in &directed_edges {
-        if cnt == 1 && !directed_edges.contains_key(&(v, u)) {
-            let u_in = off + u;
-            let v_in = off + v;
-            indices.push([u, v_in, v]);
-            indices.push([u, u_in, v_in]);
+    // Bridge boundary rim edges (edges appearing once with no opposite half-edge)
+    let mut ei = 0usize;
+    while ei < directed_edges.len() {
+        let key = directed_edges[ei];
+        let mut ej = ei + 1;
+        while ej < directed_edges.len() && directed_edges[ej] == key {
+            ej += 1;
         }
+        if ej - ei == 1 {
+            let u = (key >> 32) as u32;
+            let v = key as u32;
+            let rev = ((v as u64) << 32) | (u as u64);
+            if directed_edges.binary_search(&rev).is_err() {
+                let u_in = off + u;
+                let v_in = off + v;
+                indices.push([u, v_in, v]);
+                indices.push([u, u_in, v_in]);
+            }
+        }
+        ei = ej;
     }
 
     let mut out = TriMesh::new(positions, indices);
@@ -779,33 +1113,82 @@ pub fn subsurf_mesh(mesh: &TriMesh, levels: u32) -> TriMesh {
 
 fn loop_subdivide_once(mesh: &TriMesh) -> TriMesh {
     let n_v = mesh.positions.len();
+    let n_t = mesh.indices.len();
+    if n_t == 0 {
+        return mesh.clone();
+    }
     let old_pos: Vec<Vec3> = mesh.positions.iter().map(|&p| Vec3::from_array(p)).collect();
 
-    // Map undirected edge -> opposite vertices across adjacent triangles
-    let mut edge_opp: BTreeMap<(u32, u32), Vec<u32>> = BTreeMap::new();
-    let mut neighbors: Vec<BTreeSet<u32>> = vec![BTreeSet::new(); n_v];
-
-    for &[a, b, c] in &mesh.indices {
-        neighbors[a as usize].insert(b);
-        neighbors[a as usize].insert(c);
-        neighbors[b as usize].insert(a);
-        neighbors[b as usize].insert(c);
-        neighbors[c as usize].insert(a);
-        neighbors[c as usize].insert(b);
-
-        for (u, v, opp) in [(a, b, c), (b, c, a), (c, a, b)] {
-            let e = if u < v { (u, v) } else { (v, u) };
-            edge_opp.entry(e).or_default().push(opp);
+    // Flat sorted half-edge table: `(undirected_edge_key, opp_vertex, tri_edge_slot)`.
+    // Eliminates all BTreeMap / BTreeSet / per-edge Vec allocations and gives O(1) triangle lookup.
+    let mut half_edges: Vec<(u64, u32, u32)> = Vec::with_capacity(n_t * 3);
+    for (ti, &[a, b, c]) in mesh.indices.iter().enumerate() {
+        let base = (ti * 3) as u32;
+        for (slot, (u, v, opp)) in [(a, b, c), (b, c, a), (c, a, b)].into_iter().enumerate() {
+            let (lo, hi) = if u < v { (u, v) } else { (v, u) };
+            half_edges.push((((lo as u64) << 32) | (hi as u64), opp, base + slot as u32));
         }
     }
+    half_edges.sort_unstable_by_key(|e| e.0);
 
-    // Updated positions for original vertices (Loop weights)
-    let mut new_pos: Vec<[f64; 3]> = Vec::with_capacity(n_v + edge_opp.len());
-    for i in 0..n_v {
-        let nbrs = &neighbors[i];
-        let k = nbrs.len();
+    let mut deg = vec![0u32; n_v];
+    let mut nbr_sum = vec![Vec3::ZERO; n_v];
+    let mut bnd_deg = vec![0u32; n_v];
+    let mut bnd_sum = vec![Vec3::ZERO; n_v];
+    let mut tri_edge_mid = vec![0u32; n_t * 3];
+
+    // Reserve original vertex slots [0..n_v), then append unique edge midpoint vertices
+    let mut new_pos: Vec<[f64; 3]> = Vec::with_capacity(n_v + half_edges.len() / 2 + 16);
+    new_pos.resize(n_v, [0.0; 3]);
+
+    let mut i = 0usize;
+    while i < half_edges.len() {
+        let key = half_edges[i].0;
+        let mut j = i + 1;
+        while j < half_edges.len() && half_edges[j].0 == key {
+            j += 1;
+        }
+        let u = (key >> 32) as usize;
+        let v = (key as u32) as usize;
+        let run = &half_edges[i..j];
+
+        deg[u] += 1;
+        deg[v] += 1;
+        nbr_sum[u] += old_pos[v];
+        nbr_sum[v] += old_pos[u];
+
+        let mid_p = if run.len() == 2 {
+            let o0 = run[0].1 as usize;
+            let o1 = run[1].1 as usize;
+            (old_pos[u] + old_pos[v]) * 0.375 + (old_pos[o0] + old_pos[o1]) * 0.125
+        } else {
+            // Open boundary edge: exact Loop boundary rule
+            if run.len() == 1 {
+                bnd_deg[u] += 1;
+                bnd_deg[v] += 1;
+                bnd_sum[u] += old_pos[v];
+                bnd_sum[v] += old_pos[u];
+            }
+            (old_pos[u] + old_pos[v]) * 0.5
+        };
+
+        let mid_idx = new_pos.len() as u32;
+        new_pos.push(mid_p.to_array());
+        for &(_, _, slot) in run {
+            tri_edge_mid[slot as usize] = mid_idx;
+        }
+        i = j;
+    }
+
+    // Update original vertices with Loop interior/boundary stencils
+    for vi in 0..n_v {
+        if bnd_deg[vi] == 2 {
+            new_pos[vi] = (old_pos[vi] * 0.75 + bnd_sum[vi] * 0.125).to_array();
+            continue;
+        }
+        let k = deg[vi] as usize;
         if k == 0 {
-            new_pos.push(old_pos[i].to_array());
+            new_pos[vi] = old_pos[vi].to_array();
             continue;
         }
         let beta = if k == 3 {
@@ -815,38 +1198,16 @@ fn loop_subdivide_once(mesh: &TriMesh) -> TriMesh {
             let c = 0.375 + 0.25 * (2.0 * std::f64::consts::PI / kf).cos();
             (0.625 - c * c) / kf
         };
-        let mut sum = Vec3::ZERO;
-        for &nb in nbrs {
-            sum += old_pos[nb as usize];
-        }
-        let p = old_pos[i] * (1.0 - (k as f64) * beta) + sum * beta;
-        new_pos.push(p.to_array());
+        let p = old_pos[vi] * (1.0 - (k as f64) * beta) + nbr_sum[vi] * beta;
+        new_pos[vi] = p.to_array();
     }
 
-    // Create new midpoint vertices for each edge
-    let mut edge_mid: BTreeMap<(u32, u32), u32> = BTreeMap::new();
-    for (&(u, v), opps) in &edge_opp {
-        let p = if opps.len() == 2 {
-            (old_pos[u as usize] + old_pos[v as usize]) * 0.375
-                + (old_pos[opps[0] as usize] + old_pos[opps[1] as usize]) * 0.125
-        } else {
-            (old_pos[u as usize] + old_pos[v as usize]) * 0.5
-        };
-        let idx = new_pos.len() as u32;
-        new_pos.push(p.to_array());
-        edge_mid.insert((u, v), idx);
-    }
-
-    let get_mid = |u: u32, v: u32| -> u32 {
-        let e = if u < v { (u, v) } else { (v, u) };
-        edge_mid[&e]
-    };
-
-    let mut new_idx = Vec::with_capacity(mesh.indices.len() * 4);
-    for &[a, b, c] in &mesh.indices {
-        let mab = get_mid(a, b);
-        let mbc = get_mid(b, c);
-        let mca = get_mid(c, a);
+    let mut new_idx = Vec::with_capacity(n_t * 4);
+    for (ti, &[a, b, c]) in mesh.indices.iter().enumerate() {
+        let base = ti * 3;
+        let mab = tri_edge_mid[base];
+        let mbc = tri_edge_mid[base + 1];
+        let mca = tri_edge_mid[base + 2];
         new_idx.push([a, mab, mca]);
         new_idx.push([b, mbc, mab]);
         new_idx.push([c, mca, mbc]);
@@ -874,22 +1235,42 @@ pub fn mirror_mesh(mesh: &TriMesh, axis: usize, merge_with_original: bool) -> Tr
     }
 }
 
-/// Linear array repetition of a mesh.
+/// Linear array repetition of a mesh (pre-allocated single pass).
 pub fn array_linear(mesh: &TriMesh, count: u32, offset: [f64; 3]) -> TriMesh {
-    let n = count.max(1);
-    let mut out = TriMesh::default();
-    let step = Vec3::from_array(offset);
+    let n = count.max(1) as usize;
+    let nv = mesh.positions.len();
+    let nt = mesh.indices.len();
+    let has_nrm = mesh.normals.len() == nv;
+    let has_uv = mesh.uvs.len() == nv;
+    let mut positions = Vec::with_capacity(nv * n);
+    let mut normals = Vec::with_capacity(if has_nrm { nv * n } else { 0 });
+    let mut uvs = Vec::with_capacity(if has_uv { nv * n } else { 0 });
+    let mut indices = Vec::with_capacity(nt * n);
     for i in 0..n {
-        let m = Mat4::from_translation(step * (i as f64));
-        out.merge(&mesh.transformed(&m));
+        let f = i as f64;
+        let dx = offset[0] * f;
+        let dy = offset[1] * f;
+        let dz = offset[2] * f;
+        let base = (i * nv) as u32;
+        for &[x, y, z] in &mesh.positions {
+            positions.push([x + dx, y + dy, z + dz]);
+        }
+        if has_nrm {
+            normals.extend_from_slice(&mesh.normals);
+        }
+        if has_uv {
+            uvs.extend_from_slice(&mesh.uvs);
+        }
+        for &[a, b, c] in &mesh.indices {
+            indices.push([base + a, base + b, base + c]);
+        }
     }
-    out
+    TriMesh { positions, normals, uvs, indices, smooth_angle_deg: mesh.smooth_angle_deg, skin_joints: Vec::new(), skin_weights: Vec::new() }
 }
 
-/// Radial array around axis (0=X, 1=Y, 2=Z).
+/// Radial array around axis (0=X, 1=Y, 2=Z), pre-allocated single pass.
 pub fn array_radial(mesh: &TriMesh, count: u32, axis: usize, total_angle_deg: f64) -> TriMesh {
-    let n = count.max(1);
-    let mut out = TriMesh::default();
+    let n = count.max(1) as usize;
     let ax = match axis {
         0 => Vec3::X,
         1 => Vec3::Y,
@@ -900,15 +1281,37 @@ pub fn array_radial(mesh: &TriMesh, count: u32, axis: usize, total_angle_deg: f6
     } else {
         (n.saturating_sub(1)).max(1) as f64
     };
+    let nv = mesh.positions.len();
+    let nt = mesh.indices.len();
+    let has_nrm = mesh.normals.len() == nv;
+    let has_uv = mesh.uvs.len() == nv;
+    let mut positions = Vec::with_capacity(nv * n);
+    let mut normals = Vec::with_capacity(if has_nrm { nv * n } else { 0 });
+    let mut uvs = Vec::with_capacity(if has_uv { nv * n } else { 0 });
+    let mut indices = Vec::with_capacity(nt * n);
     for i in 0..n {
         let ang = (total_angle_deg * (i as f64) / denom).to_radians();
-        let m = Quat::from_axis_angle(ax, ang).to_mat4();
-        out.merge(&mesh.transformed(&m));
+        let q = Quat::from_axis_angle(ax, ang);
+        let base = (i * nv) as u32;
+        for &p in &mesh.positions {
+            positions.push(q.rotate_vec3(Vec3::from_array(p)).to_array());
+        }
+        if has_nrm {
+            for &nr in &mesh.normals {
+                normals.push(q.rotate_vec3(Vec3::from_array(nr)).to_array());
+            }
+        }
+        if has_uv {
+            uvs.extend_from_slice(&mesh.uvs);
+        }
+        for &[a, b, c] in &mesh.indices {
+            indices.push([base + a, base + b, base + c]);
+        }
     }
-    out
+    TriMesh { positions, normals, uvs, indices, smooth_angle_deg: mesh.smooth_angle_deg, skin_joints: Vec::new(), skin_weights: Vec::new() }
 }
 
-/// Grid-clustering decimation reducing vertex/triangle density cleanly.
+/// Centroid-averaged grid-clustering decimation reducing vertex/triangle density cleanly.
 pub fn decimate_mesh(mesh: &TriMesh, ratio: f64) -> TriMesh {
     let r = ratio.clamp(0.05, 1.0);
     if r >= 0.99 || mesh.indices.len() <= 12 {
@@ -918,8 +1321,49 @@ pub fn decimate_mesh(mesh: &TriMesh, ratio: f64) -> TriMesh {
     let diag = aabb.diagonal().max(1e-6);
     let target_cells = ((mesh.positions.len() as f64 * r).cbrt().max(3.0)) as f64;
     let cell_size = (diag / (target_cells * 2.2)).max(1e-5);
-    let mut out = mesh.clone();
-    out.weld(cell_size);
+    let inv = 1.0 / cell_size;
+
+    let mut cell_map: std::collections::HashMap<(i64, i64, i64), u32> = std::collections::HashMap::with_capacity(mesh.positions.len());
+    let mut sums: Vec<[f64; 3]> = Vec::new();
+    let mut counts: Vec<u32> = Vec::new();
+    let mut remap: Vec<u32> = Vec::with_capacity(mesh.positions.len());
+
+    for &p in &mesh.positions {
+        let key = ((p[0] * inv).floor() as i64, (p[1] * inv).floor() as i64, (p[2] * inv).floor() as i64);
+        let id = *cell_map.entry(key).or_insert_with(|| {
+            let id = sums.len() as u32;
+            sums.push([0.0; 3]);
+            counts.push(0);
+            id
+        });
+        let s = &mut sums[id as usize];
+        s[0] += p[0];
+        s[1] += p[1];
+        s[2] += p[2];
+        counts[id as usize] += 1;
+        remap.push(id);
+    }
+
+    let positions: Vec<[f64; 3]> = sums
+        .into_iter()
+        .zip(counts)
+        .map(|(s, c)| {
+            let inv_c = 1.0 / c.max(1) as f64;
+            [s[0] * inv_c, s[1] * inv_c, s[2] * inv_c]
+        })
+        .collect();
+    let mut indices = Vec::with_capacity(mesh.indices.len());
+    for &[a, b, c] in &mesh.indices {
+        let ra = remap[a as usize];
+        let rb = remap[b as usize];
+        let rc = remap[c as usize];
+        if ra != rb && rb != rc && rc != ra {
+            indices.push([ra, rb, rc]);
+        }
+    }
+    let mut out = TriMesh::new(positions, indices);
     out.ensure_outward_winding();
+    out.compute_normals(35.0);
+    out.compute_box_uvs();
     out
 }

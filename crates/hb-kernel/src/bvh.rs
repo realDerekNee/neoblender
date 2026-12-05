@@ -208,6 +208,67 @@ impl MeshBvh {
         out
     }
 
+    /// Mark all triangles in `self` and `other` whose AABBs (inflated by `eps`) overlap at least one
+    /// triangle in the opposite mesh. Triangles not marked cannot intersect the opposite surface.
+    pub fn overlapping_tri_masks(&self, other: &MeshBvh, eps: f64) -> (Vec<bool>, Vec<bool>) {
+        let mut mask_a = vec![false; self.tri_aabbs.len()];
+        let mut mask_b = vec![false; other.tri_aabbs.len()];
+        if self.nodes.is_empty() || other.nodes.is_empty() {
+            return (mask_a, mask_b);
+        }
+        let touches = |a: &Aabb, b: &Aabb| -> bool {
+            a.min.x <= b.max.x + eps
+                && a.max.x + eps >= b.min.x
+                && a.min.y <= b.max.y + eps
+                && a.max.y + eps >= b.min.y
+                && a.min.z <= b.max.z + eps
+                && a.max.z + eps >= b.min.z
+        };
+        let mut stack = vec![(0u32, 0u32)];
+        while let Some((ia, ib)) = stack.pop() {
+            let na = &self.nodes[ia as usize];
+            let nb = &other.nodes[ib as usize];
+            if !touches(&na.bounds, &nb.bounds) {
+                continue;
+            }
+            let a_leaf = na.prim_count > 0;
+            let b_leaf = nb.prim_count > 0;
+            match (a_leaf, b_leaf) {
+                (true, true) => {
+                    let sa = na.first_prim as usize;
+                    let sb = nb.first_prim as usize;
+                    for &ta in &self.prim_indices[sa..sa + na.prim_count as usize] {
+                        let ba = &self.tri_aabbs[ta];
+                        for &tb in &other.prim_indices[sb..sb + nb.prim_count as usize] {
+                            if touches(ba, &other.tri_aabbs[tb]) {
+                                mask_a[ta] = true;
+                                mask_b[tb] = true;
+                            }
+                        }
+                    }
+                }
+                (true, false) => {
+                    stack.push((ia, nb.left));
+                    stack.push((ia, nb.right));
+                }
+                (false, true) => {
+                    stack.push((na.left, ib));
+                    stack.push((na.right, ib));
+                }
+                (false, false) => {
+                    if na.bounds.surface_area() > nb.bounds.surface_area() {
+                        stack.push((na.left, ib));
+                        stack.push((na.right, ib));
+                    } else {
+                        stack.push((ia, nb.left));
+                        stack.push((ia, nb.right));
+                    }
+                }
+            }
+        }
+        (mask_a, mask_b)
+    }
+
     /// Find all pairs `(tri_a, tri_b)` whose AABBs overlap between two BVHs.
     pub fn overlapping_pairs(&self, other: &MeshBvh) -> Vec<(usize, usize)> {
         let mut pairs = Vec::new();
@@ -255,6 +316,86 @@ impl MeshBvh {
             }
         }
         pairs
+    }
+
+    /// Fast O(log N) inside/outside classification via BVH ray-parity, automatically falling back
+    /// to exact Generalized Winding Number whenever the ray grazes a triangle, edge, or vertex.
+    pub fn classify_inside_fast(&self, mesh: &TriMesh, p: Vec3) -> f64 {
+        if self.nodes.is_empty() {
+            return 0.0;
+        }
+        // Irrational ray direction avoids axis-aligned mesh seams.
+        let dir = Vec3::new(0.577_350_269_189_625_8, 0.707_106_781_186_547_5, 0.408_248_290_463_863_1);
+        let ray = Ray::new(p, dir);
+        let mut stack = [0u32; 64];
+        let mut sp = 1usize;
+        let mut hits = 0u32;
+        let mut hit_ts: [f64; 32] = [0.0; 32];
+        let mut n_ts = 0usize;
+
+        while sp > 0 {
+            sp -= 1;
+            let node = &self.nodes[stack[sp] as usize];
+            if node.bounds.intersect_ray(&ray, 0.0, f64::INFINITY).is_none() {
+                continue;
+            }
+            if node.prim_count > 0 {
+                let s = node.first_prim as usize;
+                let e = s + node.prim_count as usize;
+                for &ti in &self.prim_indices[s..e] {
+                    let [ia, ib, ic] = mesh.indices[ti];
+                    let v0 = Vec3::from_array(mesh.positions[ia as usize]);
+                    let v1 = Vec3::from_array(mesh.positions[ib as usize]);
+                    let v2 = Vec3::from_array(mesh.positions[ic as usize]);
+                    let e1 = v1 - v0;
+                    let e2 = v2 - v0;
+                    let h = ray.dir.cross(e2);
+                    let a = e1.dot(h);
+                    if a.abs() < 1e-12 {
+                        continue;
+                    }
+                    let f = 1.0 / a;
+                    let sv = ray.origin - v0;
+                    let u = f * sv.dot(h);
+                    if !(-1e-4..=1.0 + 1e-4).contains(&u) {
+                        continue;
+                    }
+                    let q = sv.cross(e1);
+                    let v = f * ray.dir.dot(q);
+                    if v < -1e-4 || u + v > 1.0 + 1e-4 {
+                        continue;
+                    }
+                    let t = f * e2.dot(q);
+                    if t < -1e-6 {
+                        continue;
+                    }
+                    // Ambiguous: point is near surface, ray hits near triangle edge/vertex, or grazing angle.
+                    let n = e1.cross(e2);
+                    let nlen = n.length();
+                    let grazing = nlen < 1e-12 || (n.dot(ray.dir).abs() / nlen) < 1e-3;
+                    let near_edge = u < 1e-4 || v < 1e-4 || (u + v) > 1.0 - 1e-4;
+                    if t < 1e-4 || grazing || near_edge {
+                        return Self::winding_number(mesh, p);
+                    }
+                    // Check duplicate hit distance (shared seam)
+                    for &prev_t in &hit_ts[..n_ts] {
+                        if (t - prev_t).abs() < 1e-6 {
+                            return Self::winding_number(mesh, p);
+                        }
+                    }
+                    if n_ts < hit_ts.len() {
+                        hit_ts[n_ts] = t;
+                        n_ts += 1;
+                    }
+                    hits += 1;
+                }
+            } else if sp + 2 <= stack.len() {
+                stack[sp] = node.left;
+                stack[sp + 1] = node.right;
+                sp += 2;
+            }
+        }
+        if hits & 1 == 1 { 1.0 } else { 0.0 }
     }
 
     /// Exact Generalized Winding Number via Van Oosterom-Strackee solid angle formula.

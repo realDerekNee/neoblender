@@ -1,7 +1,6 @@
 use crate::bvh::{point_triangle_dist_sq, MeshBvh};
 use hb_ir::{Aabb, TriMesh, Vec3};
 use rayon::prelude::*;
-use std::collections::HashSet;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CsgOp {
@@ -51,12 +50,21 @@ impl Plane {
 struct Poly {
     verts: Vec<Vec3>,
     plane: Plane,
+    bb: Aabb,
 }
 
 impl Poly {
+    fn from_verts(verts: Vec<Vec3>, plane: Plane) -> Self {
+        let mut bb = Aabb::EMPTY;
+        for &v in &verts {
+            bb.expand_point(v);
+        }
+        Self { verts, plane, bb }
+    }
+
     fn from_tri(a: Vec3, b: Vec3, c: Vec3) -> Option<Self> {
         let plane = Plane::from_points(a, b, c)?;
-        Some(Self { verts: vec![a, b, c], plane })
+        Some(Self::from_verts(vec![a, b, c], plane))
     }
 
     fn centroid(&self) -> Vec3 {
@@ -82,12 +90,9 @@ impl Poly {
         self.plane.w = -self.plane.w;
     }
 
+    #[inline]
     fn aabb(&self) -> Aabb {
-        let mut bb = Aabb::EMPTY;
-        for &v in &self.verts {
-            bb.expand_point(v);
-        }
-        bb
+        self.bb
     }
 }
 
@@ -123,9 +128,17 @@ fn split_poly(
         return;
     }
 
+    let n = poly.verts.len();
     let mut poly_type = 0u8;
-    let mut types = Vec::with_capacity(poly.verts.len());
-    for &v in &poly.verts {
+    let mut stack_types = [0u8; 32];
+    let mut heap_types: Vec<u8> = Vec::new();
+    let types: &mut [u8] = if n <= 32 {
+        &mut stack_types[..n]
+    } else {
+        heap_types.resize(n, 0);
+        &mut heap_types[..]
+    };
+    for (i, &v) in poly.verts.iter().enumerate() {
         let t = plane.signed_dist(v);
         let vt = if t < -PLANE_EPS {
             BACK
@@ -135,7 +148,7 @@ fn split_poly(
             COPLANAR
         };
         poly_type |= vt;
-        types.push(vt);
+        types[i] = vt;
     }
 
     match poly_type {
@@ -189,13 +202,13 @@ fn split_poly(
             let f = dedup(f);
             let b = dedup(b);
             if f.len() >= 3 {
-                let pf = Poly { verts: f, plane: poly.plane };
+                let pf = Poly::from_verts(f, poly.plane);
                 if pf.area() > 1e-11 {
                     front.push(pf);
                 }
             }
             if b.len() >= 3 {
-                let pb = Poly { verts: b, plane: poly.plane };
+                let pb = Poly::from_verts(b, poly.plane);
                 if pb.area() > 1e-11 {
                     back.push(pb);
                 }
@@ -718,15 +731,8 @@ pub fn csg_boolean(a: &TriMesh, b: &TriMesh, op: CsgOp) -> TriMesh {
         };
     }
 
-    let bvh_a = MeshBvh::build(a);
-    let bvh_b = MeshBvh::build(b);
-
-    let inflate = |bb: Aabb| Aabb {
-        min: bb.min - Vec3::splat(1e-4),
-        max: bb.max + Vec3::splat(1e-4),
-    };
-    let ov_a_set: HashSet<usize> = bvh_a.query_aabb(&inflate(aabb_b)).into_iter().collect();
-    let ov_b_set: HashSet<usize> = bvh_b.query_aabb(&inflate(aabb_a)).into_iter().collect();
+    let (bvh_a, bvh_b) = rayon::join(|| MeshBvh::build(a), || MeshBvh::build(b));
+    let (ov_a_mask, ov_b_mask) = bvh_a.overlapping_tri_masks(&bvh_b, 1e-4);
 
     let to_poly = |mesh: &TriMesh, ti: usize| -> Option<Poly> {
         let [i0, i1, i2] = mesh.indices[ti];
@@ -741,7 +747,7 @@ pub fn csg_boolean(a: &TriMesh, b: &TriMesh, op: CsgOp) -> TriMesh {
     let mut untouched_a = Vec::new();
     for ti in 0..a.indices.len() {
         if let Some(p) = to_poly(a, ti) {
-            if ov_a_set.contains(&ti) {
+            if ov_a_mask[ti] {
                 overlap_a.push(p);
             } else {
                 untouched_a.push(p);
@@ -753,7 +759,7 @@ pub fn csg_boolean(a: &TriMesh, b: &TriMesh, op: CsgOp) -> TriMesh {
     let mut untouched_b = Vec::new();
     for ti in 0..b.indices.len() {
         if let Some(p) = to_poly(b, ti) {
-            if ov_b_set.contains(&ti) {
+            if ov_b_mask[ti] {
                 overlap_b.push(p);
             } else {
                 untouched_b.push(p);
@@ -761,21 +767,44 @@ pub fn csg_boolean(a: &TriMesh, b: &TriMesh, op: CsgOp) -> TriMesh {
         }
     }
 
-    let bsp_b = BspNode::build(overlap_b.clone(), 0);
-    let bsp_a = BspNode::build(overlap_a.clone(), 0);
+    let (bsp_b, bsp_a) = rayon::join(
+        || BspNode::build(overlap_b.clone(), 0),
+        || BspNode::build(overlap_a.clone(), 0),
+    );
 
-    let mut split_a = if let Some(ref tree_b) = bsp_b {
-        tree_b.split_all(overlap_a)
-    } else {
-        overlap_a
-    };
+    let (mut split_a, mut split_b) = rayon::join(
+        || {
+            if let Some(ref tree_b) = bsp_b {
+                if overlap_a.len() >= 64 {
+                    overlap_a
+                        .into_par_iter()
+                        .chunks(32)
+                        .flat_map(|chunk| tree_b.split_all(chunk))
+                        .collect()
+                } else {
+                    tree_b.split_all(overlap_a)
+                }
+            } else {
+                overlap_a
+            }
+        },
+        || {
+            if let Some(ref tree_a) = bsp_a {
+                if overlap_b.len() >= 64 {
+                    overlap_b
+                        .into_par_iter()
+                        .chunks(32)
+                        .flat_map(|chunk| tree_a.split_all(chunk))
+                        .collect()
+                } else {
+                    tree_a.split_all(overlap_b)
+                }
+            } else {
+                overlap_b
+            }
+        },
+    );
     split_a.extend(untouched_a);
-
-    let mut split_b = if let Some(ref tree_a) = bsp_a {
-        tree_a.split_all(overlap_b)
-    } else {
-        overlap_b
-    };
     split_b.extend(untouched_b);
 
     // Globally exact classification via True Coplanar Detection + Generalized Winding Number
@@ -793,13 +822,13 @@ pub fn csg_boolean(a: &TriMesh, b: &TriMesh, op: CsgOp) -> TriMesh {
         if let Some(coplanar_cls) = detect_true_coplanar(c, poly.plane.normal, other, other_bvh) {
             return coplanar_cls;
         }
-        let mut wn = MeshBvh::winding_number(other, c);
+        let mut wn = other_bvh.classify_inside_fast(other, c);
         if (wn - 0.5).abs() < 0.08 && poly.verts.len() >= 3 {
             // Multi-point interior sample for grazing seam slivers
             let mut votes = 0i32;
             for &v in &poly.verts {
                 let p = c.lerp(v, 0.25);
-                if MeshBvh::winding_number(other, p) > 0.5 { votes += 1; } else { votes -= 1; }
+                if other_bvh.classify_inside_fast(other, p) > 0.5 { votes += 1; } else { votes -= 1; }
             }
             wn = if votes >= 0 { 1.0 } else { 0.0 };
         }
