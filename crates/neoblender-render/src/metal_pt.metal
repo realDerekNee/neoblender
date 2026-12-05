@@ -241,8 +241,10 @@ constant float3 GRAD3_LUT[16] = {
 };
 inline float dfade(float t) { float tm = t - 1.0f; return 30.0f * t * t * tm * tm; }
 inline float grad3(uint hash, float x, float y, float z) {
-    float3 g = GRAD3_LUT[hash & 15u];
-    return g.x * x + g.y * y + g.z * z;
+    uint h = hash & 15u;
+    float u = h < 8u ? x : y;
+    float v = h < 4u ? y : ((h == 12u || h == 14u) ? x : z);
+    return ((h & 1u) ? -u : u) + ((h & 2u) ? -v : v);
 }
 inline float4 perlin_3d_grad(float x, float y, float z) {
     float flx = floor(x), fly = floor(y), flz = floor(z);
@@ -528,19 +530,23 @@ inline float2 tab_e(device const float *tab, float alpha, float mu) {
     float eav = ea[r0] * (1.0f - tr) + ea[r1] * tr;
     return float2(e, eav);
 }
+inline float table_lerp3(device const float *s, uint r0, uint r1, uint y0, uint y1, uint z0, uint z1,
+                         float tr, float ty, float tz) {
+    uint a = (r0 * TAB_RES + y0) * TAB_RES, b = (r0 * TAB_RES + y1) * TAB_RES;
+    uint c = (r1 * TAB_RES + y0) * TAB_RES, d = (r1 * TAB_RES + y1) * TAB_RES;
+    float q0 = mix(s[a + z0], s[a + z1], tz);
+    float q1 = mix(s[b + z0], s[b + z1], tz);
+    float q2 = mix(s[c + z0], s[c + z1], tz);
+    float q3 = mix(s[d + z0], s[d + z1], tz);
+    return mix(mix(q0, q1, ty), mix(q2, q3, ty), tr);
+}
 inline float tab_s_ior(device const float *tab, float alpha, float mu, float ior) {
     device const float *s = tab + TAB_RES * TAB_RES + TAB_RES;
-    uint r[2], y[2], z[2]; float tr, ty, tz;
-    lerp_idx(sqrt(max(alpha, 0.0f)), r[0], r[1], tr);
-    lerp_idx(sqrt(max(mu, 0.0f)), y[0], y[1], ty);
-    lerp_idx(sqrt(fabs((ior - 1.0f) / (ior + 1.0f))), z[0], z[1], tz);
-    float wr[2] = {1.0f - tr, tr}, wy[2] = {1.0f - ty, ty}, wz[2] = {1.0f - tz, tz};
-    float acc = 0.0f;
-    for (int a = 0; a < 2; a++)
-        for (int b = 0; b < 2; b++)
-            for (int c = 0; c < 2; c++)
-                acc += s[(r[a] * TAB_RES + y[b]) * TAB_RES + z[c]] * wr[a] * wy[b] * wz[c];
-    return acc;
+    uint r0, r1, y0, y1, z0, z1; float tr, ty, tz;
+    lerp_idx(sqrt(max(alpha, 0.0f)), r0, r1, tr);
+    lerp_idx(sqrt(max(mu, 0.0f)), y0, y1, ty);
+    lerp_idx(sqrt(fabs((ior - 1.0f) / (ior + 1.0f))), z0, z1, tz);
+    return table_lerp3(s, r0, r1, y0, y1, z0, z1, tr, ty, tz);
 }
 inline float3 energy_multiplier(device const float *tab, float alpha, float mu, float3 fss) {
     float2 ee = tab_e(tab, alpha, mu);
@@ -560,20 +566,13 @@ inline float2 tab_glass_e(device const float *tab, float alpha, float mu, float 
     const uint OFF_GE_INV_AVG = OFF_GE_AVG + TAB_RES * TAB_RES;
     device const float *tbl = eta >= 1.0f ? (tab + OFF_GE) : (tab + OFF_GE_INV);
     device const float *tavg = eta >= 1.0f ? (tab + OFF_GE_AVG) : (tab + OFF_GE_INV_AVG);
-    uint r[2], y[2], z[2]; float tr, ty, tz;
-    lerp_idx(sqrt(max(alpha, 0.0f)), r[0], r[1], tr);
-    lerp_idx(sqrt(max(mu, 0.0f)), y[0], y[1], ty);
-    lerp_idx(sqrt(fabs((eta - 1.0f) / (eta + 1.0f))), z[0], z[1], tz);
-    float wr[2] = {1.0f - tr, tr}, wy[2] = {1.0f - ty, ty}, wz[2] = {1.0f - tz, tz};
-    float acc = 0.0f;
-    for (int a = 0; a < 2; a++)
-        for (int b = 0; b < 2; b++)
-            for (int c = 0; c < 2; c++)
-                acc += tbl[(r[a] * TAB_RES + y[b]) * TAB_RES + z[c]] * wr[a] * wy[b] * wz[c];
-    float eav = 0.0f;
-    for (int a = 0; a < 2; a++)
-        for (int c = 0; c < 2; c++)
-            eav += tavg[r[a] * TAB_RES + z[c]] * wr[a] * wz[c];
+    uint r0, r1, y0, y1, z0, z1; float tr, ty, tz;
+    lerp_idx(sqrt(max(alpha, 0.0f)), r0, r1, tr);
+    lerp_idx(sqrt(max(mu, 0.0f)), y0, y1, ty);
+    lerp_idx(sqrt(fabs((eta - 1.0f) / (eta + 1.0f))), z0, z1, tz);
+    float acc = table_lerp3(tbl, r0, r1, y0, y1, z0, z1, tr, ty, tz);
+    float eav = mix(mix(tavg[r0 * TAB_RES + z0], tavg[r0 * TAB_RES + z1], tz),
+                    mix(tavg[r1 * TAB_RES + z0], tavg[r1 * TAB_RES + z1], tz), tr);
     return float2(clamp(acc, 1e-3f, 1.0f), clamp(eav, 1e-3f, 1.0f));
 }
 inline float3 glass_energy_multiplier(device const float *tab, float alpha, float mu, float eta, float3 tint_t) {
