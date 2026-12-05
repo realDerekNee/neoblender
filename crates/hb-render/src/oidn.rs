@@ -3,7 +3,8 @@
 //! Blender ships OIDN 2.x (CPU + Metal devices) and so does the `bpy` wheel, so on any machine that can
 //! run the `.blend` bridge the same denoiser Cycles uses is available. The library is `dlopen`ed from
 //! `$HB_OIDN_LIB`, the bundled Blender.app, or the project's `.venv-bpy` wheel. When it cannot be found,
-//! callers fall back to the built-in A-Trous filter.
+//! callers fall back to the built-in A-Trous filter. GPU renders at preview sample counts run the same network
+//! (OIDN's "fast" weights) as Metal compute kernels instead (`metal_nn.rs`); `HB_DENOISER=oidn` keeps OIDN.
 //!
 //! Prefilter: "Fast" by default (albedo/normal passed as-is, `cleanAux = false`). Cycles defaults to
 //! "Accurate" (denoise the guides first); on the showcase scenes at 24 spp both give the same PSNR against a

@@ -1,0 +1,266 @@
+{
+ "gap0_spp4_01_precision_flange": {
+  "total": 15.8,
+  "trace": 10.4,
+  "denoise": 2.8,
+  "kernel": 7.0649999999999995,
+  "nn_gpu": 2.7649999999999997,
+  "denoiser": [
+   "metal-nn"
+  ],
+  "first_total": 34.2
+ },
+ "gap0_spp4_02_studio_product_turntable": {
+  "total": 36.3,
+  "trace": 30.85,
+  "denoise": 2.8,
+  "kernel": 27.39,
+  "nn_gpu": 2.78,
+  "denoiser": [
+   "metal-nn"
+  ],
+  "first_total": 60.3
+ },
+ "gap0_spp4_03_robot_arm_ik": {
+  "total": 15.350000000000001,
+  "trace": 9.95,
+  "denoise": 2.8,
+  "kernel": 7.515,
+  "nn_gpu": 2.76,
+  "denoiser": [
+   "metal-nn"
+  ],
+  "first_total": 42.0
+ },
+ "gap0_spp4_04_architectural_pavilion": {
+  "total": 21.75,
+  "trace": 16.35,
+  "denoise": 2.8,
+  "kernel": 13.44,
+  "nn_gpu": 2.78,
+  "denoiser": [
+   "metal-nn"
+  ],
+  "first_total": 47.8
+ },
+ "gap0_spp8_01_precision_flange": {
+  "total": 22.9,
+  "trace": 17.4,
+  "denoise": 2.8,
+  "kernel": 13.93,
+  "nn_gpu": 2.8,
+  "denoiser": [
+   "metal-nn"
+  ],
+  "first_total": 32.6
+ },
+ "gap0_spp8_02_studio_product_turntable": {
+  "total": 63.650000000000006,
+  "trace": 58.25,
+  "denoise": 2.8,
+  "kernel": 54.7,
+  "nn_gpu": 2.79,
+  "denoiser": [
+   "metal-nn"
+  ],
+  "first_total": 86.9
+ },
+ "gap0_spp8_03_robot_arm_ik": {
+  "total": 22.75,
+  "trace": 17.45,
+  "denoise": 2.8,
+  "kernel": 14.865,
+  "nn_gpu": 2.78,
+  "denoiser": [
+   "metal-nn"
+  ],
+  "first_total": 46.4
+ },
+ "gap0_spp8_04_architectural_pavilion": {
+  "total": 34.9,
+  "trace": 29.6,
+  "denoise": 2.8,
+  "kernel": 26.71,
+  "nn_gpu": 2.775,
+  "denoiser": [
+   "metal-nn"
+  ],
+  "first_total": 61.5
+ },
+ "gap0_spp24_01_precision_flange": {
+  "total": 50.3,
+  "trace": 45.0,
+  "denoise": 2.8,
+  "kernel": 41.495,
+  "nn_gpu": 2.78,
+  "denoiser": [
+   "metal-nn"
+  ],
+  "first_total": 59.4
+ },
+ "gap0_spp24_02_studio_product_turntable": {
+  "total": 173.05,
+  "trace": 167.7,
+  "denoise": 2.8,
+  "kernel": 164.13,
+  "nn_gpu": 2.815,
+  "denoiser": [
+   "metal-nn"
+  ],
+  "first_total": 197.3
+ },
+ "gap0_spp24_03_robot_arm_ik": {
+  "total": 52.25,
+  "trace": 46.9,
+  "denoise": 2.8,
+  "kernel": 44.254999999999995,
+  "nn_gpu": 2.79,
+  "denoiser": [
+   "metal-nn"
+  ],
+  "first_total": 82.5
+ },
+ "gap0_spp24_04_architectural_pavilion": {
+  "total": 88.15,
+  "trace": 82.8,
+  "denoise": 2.8,
+  "kernel": 79.875,
+  "nn_gpu": 2.7649999999999997,
+  "denoiser": [
+   "metal-nn"
+  ],
+  "first_total": 112.7
+ },
+ "gap1000_spp4_01_precision_flange": {
+  "total": 38.849999999999994,
+  "trace": 28.85,
+  "denoise": 2.9,
+  "kernel": 15.719999999999999,
+  "nn_gpu": 2.77,
+  "denoiser": [
+   "metal-nn"
+  ],
+  "first_total": 26.9
+ },
+ "gap1000_spp4_02_studio_product_turntable": {
+  "total": 68.75,
+  "trace": 53.0,
+  "denoise": 3.0,
+  "kernel": 36.39,
+  "nn_gpu": 2.78,
+  "denoiser": [
+   "metal-nn"
+  ],
+  "first_total": 91.1
+ },
+ "gap1000_spp4_03_robot_arm_ik": {
+  "total": 44.9,
+  "trace": 28.9,
+  "denoise": 3.0,
+  "kernel": 16.310000000000002,
+  "nn_gpu": 2.76,
+  "denoiser": [
+   "metal-nn"
+  ],
+  "first_total": 72.4
+ },
+ "gap1000_spp4_04_architectural_pavilion": {
+  "total": 52.150000000000006,
+  "trace": 36.849999999999994,
+  "denoise": 3.0,
+  "kernel": 22.35,
+  "nn_gpu": 2.755,
+  "denoiser": [
+   "metal-nn"
+  ],
+  "first_total": 74.8
+ },
+ "gap1000_spp8_01_precision_flange": {
+  "total": 53.45,
+  "trace": 38.85,
+  "denoise": 2.95,
+  "kernel": 22.82,
+  "nn_gpu": 2.77,
+  "denoiser": [
+   "metal-nn"
+  ],
+  "first_total": 44.8
+ },
+ "gap1000_spp8_02_studio_product_turntable": {
+  "total": 96.65,
+  "trace": 80.05,
+  "denoise": 3.0,
+  "kernel": 63.555,
+  "nn_gpu": 2.78,
+  "denoiser": [
+   "metal-nn"
+  ],
+  "first_total": 119.1
+ },
+ "gap1000_spp8_03_robot_arm_ik": {
+  "total": 52.6,
+  "trace": 36.25,
+  "denoise": 3.0,
+  "kernel": 23.810000000000002,
+  "nn_gpu": 2.76,
+  "denoiser": [
+   "metal-nn"
+  ],
+  "first_total": 80.8
+ },
+ "gap1000_spp8_04_architectural_pavilion": {
+  "total": 66.35,
+  "trace": 50.05,
+  "denoise": 3.0,
+  "kernel": 35.64,
+  "nn_gpu": 2.76,
+  "denoiser": [
+   "metal-nn"
+  ],
+  "first_total": 92.5
+ },
+ "gap1000_spp24_01_precision_flange": {
+  "total": 81.6,
+  "trace": 65.94999999999999,
+  "denoise": 3.0,
+  "kernel": 50.254999999999995,
+  "nn_gpu": 2.7649999999999997,
+  "denoiser": [
+   "metal-nn"
+  ],
+  "first_total": 73.0
+ },
+ "gap1000_spp24_02_studio_product_turntable": {
+  "total": 206.60000000000002,
+  "trace": 190.0,
+  "denoise": 3.0,
+  "kernel": 172.95499999999998,
+  "nn_gpu": 2.78,
+  "denoiser": [
+   "metal-nn"
+  ],
+  "first_total": 229.6
+ },
+ "gap1000_spp24_03_robot_arm_ik": {
+  "total": 81.45,
+  "trace": 65.8,
+  "denoise": 3.0,
+  "kernel": 53.18,
+  "nn_gpu": 2.76,
+  "denoiser": [
+   "metal-nn"
+  ],
+  "first_total": 110.6
+ },
+ "gap1000_spp24_04_architectural_pavilion": {
+  "total": 119.0,
+  "trace": 103.1,
+  "denoise": 3.0,
+  "kernel": 88.77,
+  "nn_gpu": 2.7649999999999997,
+  "denoiser": [
+   "metal-nn"
+  ],
+  "first_total": 146.9
+ }
+}

@@ -41,9 +41,14 @@ pub(crate) struct Camera {
 }
 
 pub(crate) struct GpuImage {
+    /// Per-pixel averages (empty when the Metal denoiser ran and the raw AOVs are not needed).
     pub color: Vec<[f32; 3]>,
     pub albedo: Vec<[f32; 3]>,
     pub normal: Vec<[f32; 3]>,
+    /// Output of the Metal UNet denoiser (`metal_nn`) when requested and successful.
+    pub denoised: Option<Vec<[f32; 3]>>,
+    /// Wall time from the end of the trace to the denoised image on the CPU (0 without the denoiser).
+    pub denoise_ms: f64,
 }
 
 #[repr(C)]
@@ -237,6 +242,11 @@ fn gpu() -> Result<&'static Gpu, String> {
     G.get_or_init(init).as_ref().map_err(|e| e.clone())
 }
 
+/// The tracer's device and command queue, shared with the Metal denoiser (`metal_nn`).
+pub(crate) fn device_queue() -> Result<(&'static ProtocolObject<dyn MTLDevice>, &'static ProtocolObject<dyn MTLCommandQueue>), String> {
+    gpu().map(|g| (&*g.dev, &*g.queue))
+}
+
 /// The path tracer's command queue (an `id<MTLCommandQueue>`), so OIDN's Metal device can share it.
 pub(crate) fn queue_ptr() -> Option<*mut c_void> {
     gpu().ok().map(|g| Retained::as_ptr(&g.queue) as *mut c_void)
@@ -301,8 +311,9 @@ fn light_g(l: &crate::pathtracer::AnalyticLight) -> LightG {
 }
 
 /// Render `spp` samples per pixel on the GPU. Returns per-pixel averages of radiance, denoiser albedo
-/// and denoiser normal, laid out like the CPU path's buffers.
-pub(crate) fn render(ctx: &Ctx, cam: &Camera, w: u32, h: u32, spp: u32, seed: u32) -> Result<GpuImage, String> {
+/// and denoiser normal, laid out like the CPU path's buffers. With `nn`, the Metal UNet denoiser runs right
+/// behind the trace on the same queue, straight from the accumulation buffers.
+pub(crate) fn render(ctx: &Ctx, cam: &Camera, w: u32, h: u32, spp: u32, seed: u32, nn: bool) -> Result<GpuImage, String> {
     let dbg = std::env::var_os("HB_DEBUG").is_some();
     let lap = |what: &str, t: std::time::Instant| {
         if dbg {
@@ -486,6 +497,14 @@ pub(crate) fn render(ctx: &Ctx, cam: &Camera, w: u32, h: u32, spp: u32, seed: u3
         cb.commit();
         cbs.push(cb);
     }
+    let inv = 1.0 / spp as f32;
+    let pending = if nn {
+        // Same scaling as the CPU readback below (`sum * (1 / spp)` in f32), applied on the GPU.
+        let inputs = crate::metal_nn::Inputs { color: &acc_c, albedo: &acc_a, normal: &acc_n, stride: 4, inv };
+        crate::metal_nn::submit(w as usize, h as usize, &inputs).map_err(|e| crate::metal_nn::warn_once(&e)).ok()
+    } else {
+        None
+    };
     cbs.last().ok_or("no samples")?.waitUntilCompleted();
     for cb in &cbs {
         if cb.status() == MTLCommandBufferStatus::Error {
@@ -500,12 +519,37 @@ pub(crate) fn render(ctx: &Ctx, cam: &Camera, w: u32, h: u32, spp: u32, seed: u3
 
     lap("gpu render", tp);
     let tp = std::time::Instant::now();
-    let inv = 1.0 / spp as f32;
+    let trace_end = cbs.iter().map(|cb| cb.GPUEndTime()).fold(0.0, f64::max);
+    let denoised = pending.and_then(|p| match p.wait(trace_end) {
+        Ok((v, gpu_ms)) => {
+            if dbg {
+                eprintln!("hb: metal-nn gpu  {gpu_ms:7.2} ms");
+            }
+            Some(v)
+        }
+        Err(e) => {
+            crate::metal_nn::warn_once(&e);
+            None
+        }
+    });
+    let denoise_ms = if denoised.is_some() { tp.elapsed().as_secs_f64() * 1e3 } else { 0.0 };
+    if denoised.is_some() {
+        lap("metal-nn", tp);
+    }
+    let tp = std::time::Instant::now();
     let read = |b: &Buffer| -> Vec<[f32; 3]> {
         let s = unsafe { std::slice::from_raw_parts(b.contents().as_ptr() as *const [f32; 4], npx) };
         s.iter().map(|p| [p[0] * inv, p[1] * inv, p[2] * inv]).collect()
     };
-    let out = GpuImage { color: read(&acc_c), albedo: read(&acc_a), normal: read(&acc_n) };
-    lap("readback", tp);
+    // The raw AOVs are only needed without a denoised image (or to dump them).
+    let need = denoised.is_none() || std::env::var_os("HB_DUMP_AOV").is_some();
+    let out = if need {
+        GpuImage { color: read(&acc_c), albedo: read(&acc_a), normal: read(&acc_n), denoised, denoise_ms }
+    } else {
+        GpuImage { color: Vec::new(), albedo: Vec::new(), normal: Vec::new(), denoised, denoise_ms }
+    };
+    if need {
+        lap("readback", tp);
+    }
     Ok(out)
 }
