@@ -72,6 +72,7 @@ struct Params {
     env_solid: u32,
     n_sel: u32,
     env_solid_color: [f32; 4],
+    camera_bg: [f32; 4],
     eye: [f32; 4],
     fwd: [f32; 4],
     right: [f32; 4],
@@ -88,7 +89,7 @@ struct Params {
     adaptive_threshold: f32,
     adaptive_min_spp: u32,
     has_cam_motion: u32,
-    pad_a1: u32,
+    guide_mode: u32,
     eye1: [f32; 4],
     fwd1: [f32; 4],
     right1: [f32; 4],
@@ -185,7 +186,7 @@ struct MeshL {
     le: [f32; 4],
 }
 
-const _: () = assert!(std::mem::size_of::<Params>() == 272);
+const _: () = assert!(std::mem::size_of::<Params>() == 288);
 const _: () = assert!(std::mem::size_of::<TriG>() == 48);
 const _: () = assert!(std::mem::size_of::<MatG>() == 96);
 const _: () = assert!(std::mem::size_of::<LightG>() == 96);
@@ -629,7 +630,12 @@ fn enqueue_ideal_guides(
     acc_a: &Buffer,
     acc_n: &Buffer,
 ) -> Result<Retained<ProtocolObject<dyn MTLCommandBuffer>>, String> {
-    params.sample_count = spp.clamp(16, 32);
+    params.guide_mode = guide_mode();
+    params.sample_count = match params.guide_mode {
+        2 => 4,
+        3 => spp.clamp(8, 12),
+        _ => spp.clamp(16, 32),
+    };
     let pso = g.guide_psos[has_transparent as usize]
         .get_or_init(|| g.make_spec_pso("ideal_guides", has_transparent, false, true))
         .as_ref()
@@ -677,6 +683,14 @@ fn enqueue_ideal_guides(
     Ok(cb)
 }
 
+fn guide_mode() -> u32 {
+    match neoblender_ir::envvar::var("GUIDE_MODE").ok().as_deref() {
+        Some("integrated") => 1,
+        Some("dominant") => 2,
+        Some("reduced") => 3,
+        _ => 0,
+    }
+}
 fn needs_ideal_guides(mats: &[MatG]) -> bool {
     mats.iter()
         .any(|m| m.base[3] <= 0.075 && (m.p1[0] > 0.5 || m.p1[2] > 0.5))
@@ -1025,6 +1039,10 @@ pub(crate) fn render(
         env_solid: env.solid.is_some() as u32,
         n_sel: ls.sel_pdf.len() as u32,
         env_solid_color: v4(env.solid.unwrap_or([0.0; 3]), 0.0),
+        camera_bg: v4(
+            ctx.camera_background.unwrap_or([0.; 3]),
+            ctx.camera_background.is_some() as u32 as f32,
+        ),
         eye: v4(cam.eye, 0.0),
         fwd: v4(cam.fwd, 0.0),
         right: v4(cam.right, 0.0),
@@ -1448,7 +1466,7 @@ pub(crate) fn render(
             cbs.push(cb);
         }
     }
-    let has_guides = needs_ideal_guides(&mats);
+    let has_guides = needs_ideal_guides(&mats) && guide_mode() != 1;
     if has_guides {
         cbs.push(enqueue_ideal_guides(
             g,
@@ -1728,23 +1746,39 @@ fn read_anim_acc(
     need_temporal_aovs: bool,
     denoised: Option<Vec<[f32; 3]>>,
 ) -> AnimFrameGpu {
+    let counts = unsafe { std::slice::from_raw_parts(acc.acc_a.contents().as_ptr() as *const [f32; 4], npx) };
+    let norm = |i: usize| if inv == 0. { 1. / counts[i][3].max(1.) } else { inv };
     let hdr_color = denoised.unwrap_or_else(|| {
         let s = unsafe { std::slice::from_raw_parts(acc.acc_c.contents().as_ptr() as *const [f32; 4], npx) };
-        s.iter().map(|p| [p[0] * inv, p[1] * inv, p[2] * inv]).collect()
+        s.iter()
+            .enumerate()
+            .map(|(i, p)| {
+                let k = norm(i);
+                [p[0] * k, p[1] * k, p[2] * k]
+            })
+            .collect()
     });
     let (albedo, normal, depth) = if need_temporal_aovs {
         let sa = unsafe { std::slice::from_raw_parts(acc.acc_a.contents().as_ptr() as *const [f32; 4], npx) };
         let sn = unsafe { std::slice::from_raw_parts(acc.acc_n.contents().as_ptr() as *const [f32; 4], npx) };
-        let alb = sa.iter().map(|p| [p[0] * inv, p[1] * inv, p[2] * inv]).collect();
+        let alb = sa
+            .iter()
+            .enumerate()
+            .map(|(i, p)| {
+                let k = norm(i);
+                [p[0] * k, p[1] * k, p[2] * k]
+            })
+            .collect();
         let mut nrm = Vec::with_capacity(npx);
         let mut dep = Vec::with_capacity(npx);
-        for p in sn {
-            let nx = p[0] * inv;
-            let ny = p[1] * inv;
-            let nz = p[2] * inv;
+        for (i, p) in sn.iter().enumerate() {
+            let k = norm(i);
+            let nx = p[0] * k;
+            let ny = p[1] * k;
+            let nz = p[2] * k;
             let l = (nx * nx + ny * ny + nz * nz).sqrt();
             nrm.push(if l > 1e-6 { [nx / l, ny / l, nz / l] } else { [0.0; 3] });
-            dep.push(p[3] * inv);
+            dep.push(p[3] * k);
         }
         (alb, nrm, dep)
     } else {
@@ -1798,6 +1832,7 @@ pub(crate) struct GpuAnimSession {
     env_total: f32,
     env_solid: u32,
     env_solid_color: [f32; 4],
+    camera_bg: [f32; 4],
     n_sel: u32,
     max_bounce: u32,
     fog_color: [f32; 3],
@@ -2026,6 +2061,10 @@ impl GpuAnimSession {
             env_total: env.total,
             env_solid: env.solid.is_some() as u32,
             env_solid_color: v4(env.solid.unwrap_or([0.0; 3]), 0.0),
+            camera_bg: v4(
+                ctx.camera_background.unwrap_or([0.; 3]),
+                ctx.camera_background.is_some() as u32 as f32,
+            ),
             n_sel: ls.sel_pdf.len() as u32,
             max_bounce: ctx.max_bounce,
             fog_color: ctx.fog_color,
@@ -2217,6 +2256,15 @@ impl GpuAnimSession {
         };
 
         let has_volume = self.fog_density > 0.0 && self.fog_color.iter().copied().fold(0.0f32, f32::max) > 1e-6;
+        let anim_adaptive = if sample_start == 0 && sample_count == total_spp && finalize && denoise && cam1.is_none() {
+            neoblender_ir::envvar::var("ANIM_ADAPTIVE")
+                .ok()
+                .and_then(|v| v.parse::<f32>().ok())
+                .filter(|v| v.is_finite() && *v > 0.)
+                .unwrap_or(0.)
+        } else {
+            0.
+        };
         let mut params = Params {
             width: w,
             height: h,
@@ -2235,6 +2283,7 @@ impl GpuAnimSession {
             env_solid: self.env_solid,
             n_sel: self.n_sel,
             env_solid_color: self.env_solid_color,
+            camera_bg: self.camera_bg,
             eye: v4(cam0.eye, 0.0),
             fwd: v4(cam0.fwd, 0.0),
             right: v4(cam0.right, 0.0),
@@ -2248,10 +2297,14 @@ impl GpuAnimSession {
             has_transparent: self.has_transparent as u32,
             n_opaque: self.n_opaque,
             fog_color_density: v4(self.fog_color, self.fog_density),
-            adaptive_threshold: 0.0,
-            adaptive_min_spp: total_spp,
+            adaptive_threshold: anim_adaptive,
+            adaptive_min_spp: if anim_adaptive > 0. {
+                4.min(total_spp)
+            } else {
+                total_spp
+            },
             has_cam_motion: cam1.is_some() as u32,
-            pad_a1: 0,
+            guide_mode: 0,
             eye1: cam1.map_or([0.0; 4], |c| v4(c.eye, 0.0)),
             fwd1: cam1.map_or([0.0; 4], |c| v4(c.fwd, 0.0)),
             right1: cam1.map_or([0.0; 4], |c| v4(c.right, 0.0)),
@@ -2270,7 +2323,9 @@ impl GpuAnimSession {
             let wfc = g.wf_common()?;
             let wfs = g.wf_spec(self.has_transparent, has_volume, self.has_transmission)?;
             const WF_MAX_PATHS: usize = 1_310_720;
-            let batch = ((WF_MAX_PATHS / npx.max(1)) as u32).clamp(1, sample_count);
+            let batch = ((WF_MAX_PATHS / npx.max(1)) as u32)
+                .clamp(1, sample_count)
+                .min(if anim_adaptive > 0. { 4 } else { sample_count });
             let need_paths = npx * (batch as usize);
             let mut wf_guard = g.wf_pool.lock().map_err(|_| "wf pool lock")?;
             let need_alloc = wf_guard.as_ref().map_or(true, |p| p.cap_paths < need_paths);
@@ -2502,63 +2557,69 @@ impl GpuAnimSession {
             _wf_guard_hold = Some(wf_guard);
         } else {
             let pso = g.pso(self.has_transparent, has_volume, self.has_transmission)?;
-            let cb = g.queue.commandBuffer().ok_or("command buffer")?;
-            let enc = cb.computeCommandEncoder().ok_or("compute encoder")?;
-            enc.setComputePipelineState(pso);
-            unsafe {
-                enc.setAccelerationStructure_atBufferIndex(Some(as_opaque), 0);
-                enc.setAccelerationStructure_atBufferIndex(Some(as_transp), 19);
-                enc.setBytes_length_atIndex(
-                    NonNull::new(&params as *const Params as *mut c_void).unwrap(),
-                    std::mem::size_of::<Params>(),
-                    1,
-                );
-                let bufs: [(&Buffer, usize); 19] = [
-                    (&self.b_tris, 2),
-                    (&self.b_triv, 3),
-                    (&self.b_mats, 4),
-                    (&self.b_objinv, 5),
-                    (&self.b_lights, 6),
-                    (&self.b_sel_cdf, 7),
-                    (&self.b_sel_pdf, 8),
-                    (&self.b_meshl, 9),
-                    (&self.b_mesh_alias, 10),
-                    (&self.b_t2m, 11),
-                    (&self.b_env, 12),
-                    (&self.b_env_alias, 13),
-                    (&g.tab, 15),
-                    (&g.sobol, 16),
-                    (&g.ftab, 17),
-                    (&self.b_p2t, 18),
-                    (&acc_c, 20),
-                    (&acc_a, 21),
-                    (&acc_n, 22),
-                ];
-                for (b, i) in bufs {
-                    enc.setBuffer_offset_atIndex(Some(b), 0, i);
+            let mut done = 0;
+            while done < sample_count {
+                params.sample_start = sample_start + done;
+                params.sample_count = (sample_count - done).min(if anim_adaptive > 0. { 4 } else { sample_count });
+                done += params.sample_count;
+                let cb = g.queue.commandBuffer().ok_or("command buffer")?;
+                let enc = cb.computeCommandEncoder().ok_or("compute encoder")?;
+                enc.setComputePipelineState(pso);
+                unsafe {
+                    enc.setAccelerationStructure_atBufferIndex(Some(as_opaque), 0);
+                    enc.setAccelerationStructure_atBufferIndex(Some(as_transp), 19);
+                    enc.setBytes_length_atIndex(
+                        NonNull::new(&params as *const Params as *mut c_void).unwrap(),
+                        std::mem::size_of::<Params>(),
+                        1,
+                    );
+                    let bufs: [(&Buffer, usize); 19] = [
+                        (&self.b_tris, 2),
+                        (&self.b_triv, 3),
+                        (&self.b_mats, 4),
+                        (&self.b_objinv, 5),
+                        (&self.b_lights, 6),
+                        (&self.b_sel_cdf, 7),
+                        (&self.b_sel_pdf, 8),
+                        (&self.b_meshl, 9),
+                        (&self.b_mesh_alias, 10),
+                        (&self.b_t2m, 11),
+                        (&self.b_env, 12),
+                        (&self.b_env_alias, 13),
+                        (&g.tab, 15),
+                        (&g.sobol, 16),
+                        (&g.ftab, 17),
+                        (&self.b_p2t, 18),
+                        (&acc_c, 20),
+                        (&acc_a, 21),
+                        (&acc_n, 22),
+                    ];
+                    for (b, i) in bufs {
+                        enc.setBuffer_offset_atIndex(Some(b), 0, i);
+                    }
                 }
+                for a in &self.accels {
+                    enc.useResource_usage(ProtocolObject::from_ref(&**a), MTLResourceUsage::Read);
+                }
+                for vb in &self.vbufs {
+                    enc.useResource_usage(ProtocolObject::from_ref(&**vb), MTLResourceUsage::Read);
+                }
+                enc.dispatchThreads_threadsPerThreadgroup(
+                    MTLSize {
+                        width: w as usize,
+                        height: h as usize,
+                        depth: 1,
+                    },
+                    MTLSize {
+                        width: 8,
+                        height: 8,
+                        depth: 1,
+                    },
+                );
+                enc.endEncoding();
+                cb.commit();
+                cbs.push(cb);
             }
-            for a in &self.accels {
-                enc.useResource_usage(ProtocolObject::from_ref(&**a), MTLResourceUsage::Read);
-            }
-            for vb in &self.vbufs {
-                enc.useResource_usage(ProtocolObject::from_ref(&**vb), MTLResourceUsage::Read);
-            }
-            enc.dispatchThreads_threadsPerThreadgroup(
-                MTLSize {
-                    width: w as usize,
-                    height: h as usize,
-                    depth: 1,
-                },
-                MTLSize {
-                    width: 8,
-                    height: 8,
-                    depth: 1,
-                },
-            );
-            enc.endEncoding();
-            cb.commit();
-            cbs.push(cb);
         }
 
         if !finalize {
@@ -2570,7 +2631,7 @@ impl GpuAnimSession {
             return Ok(None);
         }
 
-        if self.has_ideal_guide && sample_start == 0 && sample_count == total_spp && denoise {
+        if self.has_ideal_guide && guide_mode() != 1 && sample_start == 0 && sample_count == total_spp && denoise {
             cbs.push(enqueue_ideal_guides(
                 g,
                 params,
@@ -2588,7 +2649,11 @@ impl GpuAnimSession {
                 &acc_n,
             )?);
         }
-        let inv = 1.0 / total_spp.max(1) as f32;
+        let inv = if anim_adaptive > 0. {
+            0.
+        } else {
+            1.0 / total_spp.max(1) as f32
+        };
         if defer {
             // Accumulators are now exclusively owned by this frame. Signal
             // after all trace/guide commands; NN queue waits on the event.

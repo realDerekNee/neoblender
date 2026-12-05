@@ -61,10 +61,12 @@ export async function capture(source, config, sharedBrowser) {
         const res=await route.fetch();
         let body=await res.text(), n=0;
         if(body.includes('isWebGLRenderer')) {
+          body=body.replace(/(fromScene\( scene, sigma = 0,[\s\S]*?)(return cubeUVRenderTarget;)/g,(m,a,b)=>{n++;return a+'globalThis.__NB_CAPTURE_PMREM?.(this._renderer,cubeUVRenderTarget);'+b;});
           body=body.replace(/this\.render\s*=\s*function\s*\(\s*([\w$]+)\s*,\s*([\w$]+)\s*\)\s*\{/g,(m,s,c)=>{
             n++;return m+'globalThis.__NB_CAPTURE_RENDER?.(this,'+s+','+c+');';
           });
         }
+        if(u.includes("UnrealBloomPass.js"))body=body.replace(/render\(\s*renderer, writeBuffer, readBuffer, deltaTime, maskActive\s*\)\s*\{/g,m=>{n++;return m+"globalThis.__NB_CAPTURE_BLOOM?.(this);";});
         if(n) {hookScripts.add(u);await route.fulfill({response:res,body});}
         else await route.fulfill({response:res});
       } catch(e){errors.push('Script fetch: '+u+' '+e.message);try{await route.continue();}catch{}}
@@ -129,11 +131,15 @@ export async function capture(source, config, sharedBrowser) {
       for(const f of samples)if(f.environmentRef===env.key)f.environment.hdri_path=dest;
       environmentList.push({...env,file:path.basename(texDir)+'/'+filename});
     }
+    const texturePaths=new Map();
     for(const {png,...tx} of textures.values()){
       const filename=sha(tx.key)+'.png';
       await fs.writeFile(path.join(texDir,filename),Buffer.from(png.split(',')[1],'base64'));
       textureList.push({...tx,file:path.basename(texDir)+'/'+filename});
+      texturePaths.set('@texture:'+tx.key,path.resolve(texDir,filename));
     }
+    for(const material of Object.values(pool.materials))if(material.maps)for(const map of Object.values(material.maps))if(map?.path&&texturePaths.has(map.path))map.path=texturePaths.get(map.path);
+    for(const f of samples){const m=f.environment.camera_background_map;if(m&&texturePaths.has(m.path))m.path=texturePaths.get(m.path);}
     const bundle={format:'neoblender-three-capture-v1',fps,width,height,source,seed,...pool,frames:samples,textures:textureList,environments:environmentList,
       report:{wall_ms:performance.now()-t0,hooked_scripts:[...hookScripts],mirrored_assets:[...mirrored],exact:[...exact],approximate:[...warns.values()].filter(w=>w.category==='approximate').map(w=>w.detail),skipped:[...warns.values()].filter(w=>w.category==='skipped').map(w=>w.detail),errors}};
     await fs.mkdir(path.dirname(path.resolve(out)),{recursive:true});

@@ -10,6 +10,7 @@ flate2.workspace = true
 adler2 = "2"
 crc32fast = "1.5"
 serde_json.workspace = true
+png = "0.17"
 
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "0.6"

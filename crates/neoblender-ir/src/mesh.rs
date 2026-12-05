@@ -21,6 +21,8 @@ pub struct TriMesh {
     pub positions: Vec<[f64; 3]>,
     pub normals: Vec<[f64; 3]>,
     pub uvs: Vec<[f64; 2]>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub extra_uvs: Vec<[f64; 2]>,
     pub indices: Vec<[u32; 3]>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub skin_joints: Vec<[u16; 4]>,
@@ -36,6 +38,7 @@ impl TriMesh {
             positions,
             normals: Vec::new(),
             uvs: Vec::new(),
+            extra_uvs: Vec::new(),
             indices,
             skin_joints: Vec::new(),
             skin_weights: Vec::new(),
@@ -94,6 +97,11 @@ impl TriMesh {
             self.uvs.extend_from_slice(&other.uvs);
         } else {
             self.uvs.clear();
+        }
+        if self.extra_uvs.len() == base as usize && other.extra_uvs.len() == other.positions.len() {
+            self.extra_uvs.extend_from_slice(&other.extra_uvs);
+        } else {
+            self.extra_uvs.clear();
         }
         for &[a, b, c] in &other.indices {
             self.indices.push([a + base, b + base, c + base]);

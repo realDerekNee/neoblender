@@ -32,7 +32,7 @@ try{
   const assetMirror=id==='helmet'&&process.env.NB_REAL_OFFLINE_HELMET==='1'?{[base+'/model-index.json']:path.join(reportRoot,'external-assets/model-index.json'),[base+'/DamagedHelmet/glTF-Binary/DamagedHelmet.glb']:path.join(reportRoot,'external-assets/DamagedHelmet.glb')}:null;
   const item={id,title,example:example?'https://threejs.org/examples/'+example+'.html':null,source,width:1920,height:1080,demo};
   try{
-   const b=await capture(source,{root,out:path.join(dir,'capture.json'),screenshots:path.join(dir,'browser'),width:1920,height:1080,frames:count,fps,settle:example?3500:0,assetMirror},browser);
+   const b=await capture(source,{root,out:path.join(dir,'capture.json'),screenshots:path.join(dir,'browser'),width:1920,height:1080,frames:count,fps,settle:example?3500:0,maxPoints:id==="points"?250000:50000,assetMirror},browser);
    const f=b.frames[0];Object.assign(item,{status:'captured',frames:b.frames.length,fps,objects:Object.keys(f.objects).length,triangles:Object.values(f.objects).reduce((n,o)=>n+b.meshes[o.mesh_id].indices.length,0),uniqueMeshes:Object.keys(b.meshes).length,uniqueMaterials:Object.keys(b.materials).length,skins:Object.values(f.deformation).filter(d=>d.boneMatrices.length>0).length,pointClouds:f.pointClouds,environments:b.environments,textures:b.textures.length,wall_ms:b.report.wall_ms,frame_ms:b.frames.map(f=>f.capture_ms),...b.report});
   }catch(e){Object.assign(item,{status:'failed',error:e.stack});}
   const i=results.findIndex(r=>r.id===id);if(i>=0)results[i]=item;else results.push(item);

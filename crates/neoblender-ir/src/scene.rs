@@ -77,6 +77,69 @@ impl Default for ProceduralTex {
     }
 }
 
+/// A linear-sampled image and its original UV transform. The path names the
+/// lossless source image (not a per-triangle color approximation).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ImageMap {
+    pub path: String,
+    pub transform: [f32; 9],
+    pub wrap_s: u32,
+    pub wrap_t: u32,
+    pub flip_y: bool,
+    pub srgb: bool,
+    #[serde(default)]
+    pub channel: u32,
+    #[serde(default)]
+    pub uv_set: u32,
+    #[serde(default)]
+    pub nearest: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct MaterialMaps {
+    pub base_color: Option<ImageMap>,
+    pub roughness: Option<ImageMap>,
+    pub metallic: Option<ImageMap>,
+    pub emissive: Option<ImageMap>,
+    pub alpha: Option<ImageMap>,
+    pub normal: Option<ImageMap>,
+    pub ao: Option<ImageMap>,
+    #[serde(default = "default_normal_scale")]
+    pub normal_scale: [f32; 2],
+    #[serde(default = "default_ao_strength")]
+    pub ao_strength: f32,
+    #[serde(default)]
+    pub alpha_test: f32,
+    #[serde(default)]
+    pub transparent: bool,
+    #[serde(default)]
+    pub unlit: bool,
+}
+fn default_normal_scale() -> [f32; 2] {
+    [1., 1.]
+}
+fn default_ao_strength() -> f32 {
+    1.
+}
+impl Default for MaterialMaps {
+    fn default() -> Self {
+        Self {
+            base_color: None,
+            roughness: None,
+            metallic: None,
+            emissive: None,
+            alpha: None,
+            normal: None,
+            ao: None,
+            normal_scale: default_normal_scale(),
+            ao_strength: default_ao_strength(),
+            alpha_test: 0.,
+            transparent: false,
+            unlit: false,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Material {
     pub name: String,
@@ -92,11 +155,49 @@ pub struct Material {
     pub alpha: f32,
     #[serde(default)]
     pub procedural: ProceduralTex,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub maps: Option<MaterialMaps>,
+    /// Captured physical material thickness in source world units. None is
+    /// the original NeoBlender solid-interface semantics.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thickness: Option<f32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub attenuation_distance: Option<f32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub attenuation_color: Option<[f32; 3]>,
 }
 
 impl Default for Material {
     fn default() -> Self {
         Self::preset("studio_clay")
+    }
+}
+
+impl Material {
+    /// Nominal Beer–Lambert transmittance for a captured Three.js physical slab.
+    /// This is the source material's thickness hint, not a measured solid path length.
+    pub fn nominal_transmittance(&self) -> [f32; 3] {
+        match (self.thickness, self.attenuation_distance, self.attenuation_color) {
+            (Some(t), Some(d), Some(c)) if t > 0. && d.is_finite() && d > 0. => c.map(|v| v.clamp(0., 1.).powf(t / d)),
+            _ => [1.; 3],
+        }
+    }
+}
+
+#[cfg(test)]
+mod capture_material_tests {
+    use super::*;
+
+    #[test]
+    fn nominal_absorption_preserves_legacy_and_thin_wall() {
+        let mut material = Material::default();
+        material.attenuation_distance = Some(2.);
+        material.attenuation_color = Some([0.25, 0.5, 1.]);
+        assert_eq!(material.nominal_transmittance(), [1.; 3]);
+        material.thickness = Some(0.);
+        assert_eq!(material.nominal_transmittance(), [1.; 3]);
+        material.thickness = Some(4.);
+        assert_eq!(material.nominal_transmittance(), [0.0625, 0.25, 1.]);
     }
 }
 
@@ -115,6 +216,10 @@ impl Material {
             emission_strength: 0.0,
             alpha: 1.0,
             procedural: ProceduralTex::None,
+            maps: None,
+            thickness: None,
+            attenuation_distance: None,
+            attenuation_color: None,
         };
         match name.to_ascii_lowercase().as_str() {
             "studio_clay" | "clay" | "default" => base,
@@ -426,6 +531,17 @@ pub struct Environment {
     pub strength: f32,
     pub bg_color: [f32; 3],
     pub hdri_path: Option<String>,
+    /// Camera-visible background independent of world lighting.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub camera_background: Option<[f32; 3]>,
+    /// Camera-projected source background (texture/cube/sky).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub camera_background_map: Option<ImageMap>,
+    /// Source raster depth fog, not a physical scattering volume.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub raster_fog: Option<RasterFog>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bloom: Option<BloomSettings>,
     /// Homogeneous world scattering volume density (0.0 disables volumetrics).
     #[serde(default)]
     pub fog_density: f32,
@@ -437,6 +553,21 @@ pub struct Environment {
     pub fog_anisotropy: f32,
 }
 
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct BloomSettings {
+    pub threshold: f32,
+    pub strength: f32,
+    pub radius: f32,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct RasterFog {
+    pub color: [f32; 3],
+    pub near: f32,
+    pub far: f32,
+    pub density: f32,
+}
+
 impl Default for Environment {
     fn default() -> Self {
         Self {
@@ -444,6 +575,10 @@ impl Default for Environment {
             strength: 1.0,
             bg_color: [0.09, 0.10, 0.12],
             hdri_path: None,
+            camera_background: None,
+            camera_background_map: None,
+            raster_fog: None,
+            bloom: None,
             fog_density: 0.0,
             fog_color: default_fog_color(),
             fog_anisotropy: 0.0,
@@ -495,6 +630,12 @@ impl Camera {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct CaptureDisplay {
+    pub look: String,
+    pub exposure: f32,
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct Scene {
     pub units: Units,
@@ -504,6 +645,8 @@ pub struct Scene {
     pub lights: Vec<Light>,
     pub cameras: Vec<Camera>,
     pub environment: Environment,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub capture_display: Option<CaptureDisplay>,
     pub timeline: Timeline,
     pub rigs: BTreeMap<String, Rig>,
     pub animations: Vec<AnimTrack>,

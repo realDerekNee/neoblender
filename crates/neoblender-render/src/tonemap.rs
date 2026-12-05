@@ -16,6 +16,11 @@ use std::sync::OnceLock;
 pub enum ViewTransform {
     AgX,
     Standard,
+    AcesThree,
+    Neutral,
+    AgxThree,
+    Reinhard,
+    Cineon,
 }
 
 impl Default for ViewTransform {
@@ -29,6 +34,11 @@ impl ViewTransform {
         match s.to_ascii_lowercase().as_str() {
             "agx" => Some(Self::AgX),
             "standard" | "srgb" | "none" => Some(Self::Standard),
+            "aces-three" => Some(Self::AcesThree),
+            "neutral" => Some(Self::Neutral),
+            "agx-three" => Some(Self::AgxThree),
+            "reinhard" => Some(Self::Reinhard),
+            "cineon" => Some(Self::Cineon),
             _ => None,
         }
     }
@@ -342,6 +352,40 @@ fn agx_analytic(c: [f32; 3]) -> [f32; 3] {
     [srgb_oetf(s[0]), srgb_oetf(s[1]), srgb_oetf(s[2])]
 }
 
+// Source three.js transfer curves in scene-linear Rec.709. These are
+// distinct from Blender AgX and are only selected by captured source scenes.
+fn aces_three(c: [f32; 3]) -> [f32; 3] {
+    let a = mat3(
+        &[
+            [0.59719, 0.35458, 0.04823],
+            [0.076, 0.90834, 0.01566],
+            [0.0284, 0.13383, 0.83777],
+        ],
+        c.map(|x| x / 0.6),
+    );
+    let b = a.map(|x| (x * (x + 0.0245786) - 0.000090537) / (x * (0.983729 * x + 0.432951) + 0.238081));
+    mat3(
+        &[
+            [1.60475, -0.53108, -0.07367],
+            [-0.10208, 1.10813, -0.00605],
+            [-0.00327, -0.07276, 1.07602],
+        ],
+        b,
+    )
+    .map(|x| x.clamp(0., 1.))
+}
+fn neutral(c: [f32; 3]) -> [f32; 3] {
+    let x = c[0].min(c[1]).min(c[2]);
+    let offset = if x < 0.08 { x - 6.25 * x * x } else { 0.04 };
+    let c = c.map(|x| x - offset);
+    let p = c[0].max(c[1]).max(c[2]);
+    if p < 0.76 {
+        return c;
+    }
+    let np = 1. - 0.24 * 0.24 / (p + 0.24 - 0.76);
+    let g = 1. - 1. / (0.15 * (p - np) + 1.);
+    c.map(|x| (x * np / p) * (1. - g) + np * g)
+}
 /// Map scene-linear Rec.709 radiance to display-encoded sRGB in [0, 1].
 #[inline]
 pub fn display_encode(c: [f32; 3], view: ViewTransform, exposure_stops: f32) -> [f32; 3] {
@@ -356,7 +400,15 @@ pub fn display_encode(c: [f32; 3], view: ViewTransform, exposure_stops: f32) -> 
         if c[2].is_finite() { (c[2] * k).max(0.0) } else { 0.0 },
     ];
     match view {
-        ViewTransform::Standard => [srgb_oetf(c[0]), srgb_oetf(c[1]), srgb_oetf(c[2])],
+        ViewTransform::Standard => c.map(srgb_oetf),
+        ViewTransform::AcesThree => aces_three(c).map(srgb_oetf),
+        ViewTransform::Neutral => neutral(c).map(srgb_oetf),
+        ViewTransform::AgxThree => agx_analytic(c),
+        ViewTransform::Reinhard => c.map(|x| srgb_oetf(x / (1. + x))),
+        ViewTransform::Cineon => c.map(|x| {
+            let x = (x - 0.004).max(0.);
+            srgb_oetf(((x * (6.2 * x + 0.5)) / (x * (6.2 * x + 1.7) + 0.06)).powf(2.2))
+        }),
         ViewTransform::AgX => match LUT.get_or_init(load_lut) {
             Some(lut) => {
                 let e = mat3(&REC709_TO_EGAMUT, c);

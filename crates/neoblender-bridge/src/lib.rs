@@ -1125,6 +1125,10 @@ mod tests {
             strength: 0.8,
             bg_color: [0.08, 0.09, 0.11],
             hdri_path: None,
+            camera_background: None,
+            camera_background_map: None,
+            raster_fog: None,
+            bloom: None,
             ..Environment::default()
         };
 

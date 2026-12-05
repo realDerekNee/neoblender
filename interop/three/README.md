@@ -53,10 +53,11 @@ at the requested time, not an inferred description of source code.
 | Dynamic geometry, material changes, visibility | Baked frame snapshots; native MP4 and Blender frame visibility/cameras, GLB selected-frame fallback |
 | Perspective camera | Position/direction/up/focal length mapped; clipping and cropped/orthographic projections approximated |
 | Lights | Photometric/radiometric approximation, point/spot/directional glTF extension; area lights become point sources in GLB |
-| Texture maps | Base-color, roughness (G), metalness (B), emissive and alpha (G) sampled into a per-triangle palette; thumbnails preserved; normal/AO/other channels explicitly skipped |
-| HDR/PMREM, renderer tone map | Linear equirectangular HDR pixels captured, PMREM cubeUV/preset approximation; fog, ACES/Neutral and environment rotation not equivalent |
-| Custom shader/postprocessing/DOM/Points | Explicit approximate/skipped diagnostics; PointsMaterial supports bounded billboard proxies; largest captured triangle scene wins for multiple render passes |
-| GLB reverse interop | Offline viewer with meshopt compression and native environment HDR; source .blend can export with Blender; KTX2 UASTC for restored captured thumbnails and source GLB textures; no full-res texture in native IR |
+| Texture maps | Full-resolution PNG sidecars; per-hit interpolated UV0/UV1, texture matrix, wrap S/T, flipY, nearest/bilinear, sRGB or linear, base color, roughness G, metalness B, AO R, emission, normal, alpha G/cutout. No mip/anisotropic filtering parity. Native CPU and Blender graph support; Metal texture scenes fall back to CPU explicitly. |
+| Scene background, HDR, PMREM, fog, display | Separate camera background (color or isolated sky/texture/cube projection) and illumination; true PMREM CubeUV fromScene readback decoded to equirectangular HDR; source depth fog; three.js Standard/ACES/Neutral/AgX/Reinhard/Cineon native display. Environment rotation and prefilter/blur, Blender OCIO variants and some projections approximate. |
+| Physical transmission | Smooth fully transmissive `thickness=0` sheet has reflection plus straight-through transmission; positive thickness applies nominal Beer–Lambert loss on entry (Blender graph for pure transmission). Rough/partial thin sheets, nested IOR, object-scaled screen-space thickness and actual volumetric path length remain approximate. |
+| Custom shader/postprocessing/DOM/Points | UnrealBloomPass threshold/strength/radius sampled and linear HDR multiscale Gaussian replay; other custom passes/GLSL/DOM explicitly approximate/skipped. PointsMaterial bounded camera-facing proxies preserve point diameter; quantized colors and raster sprites approximate. |
+| GLB reverse interop | Offline viewer with meshopt compression and native environment HDR; source .blend can export with Blender; KTX2 UASTC for restored base color and source GLB textures. Full multi-map reverse IR-to-GLB material export is not yet implemented. |
 
 Native path tracing and WebGL rasterization have different physical lighting
 models: passing conversion does **not** imply pixel equality.
@@ -96,16 +97,18 @@ neoblender render tokyo.json --cycles tokyo-cycles.png -s 12
 The project file is not modified; instrumentation is injected into the
 framework renderer at runtime. Original scenes that render on demand are
 captured after their loaders finish. Linear floating/half-float equirectangular
-HDR data is retained at the source resolution as a Radiance RGBE sidecar,
-used by both Native and Cycles (background and illumination still share a
-single world; PMREM cubeUV and background rotations are approximate).
+HDR data is retained as a Radiance RGBE sidecar, used by both Native and
+Cycles. Camera-only background imagery is captured from the isolated source
+background (not a foreground screenshot); PMREM CubeUV fromScene lighting
+is read back and sampled into an equirectangular light map. Background
+rotation/blur and environmental prefiltering remain approximate.
 PointsMaterial can produce **approximate** camera-facing emissive quads;
 set `--maxPoints 0` to skip or a larger limit to preserve more points. The
 default cap is 50,000 points and the report specifies sampled/omitted counts,
-quantized colors and area compensation. No per-point texture/alpha parity. Recognizable single-sided `outline` or
+quantized colors and source diameter without area compensation. No per-point texture/alpha parity. Recognizable single-sided `outline` or
 `silhouette` material shells are explicitly omitted: the native core uses
 two-sided triangles, so rendering these shells would occlude the primary
-textured surface. Native texture sampling is still per-triangle, not per-pixel.
+textured surface. Native per-hit texture sampling currently runs on the CPU.
 
 The `projects/` folder contains three complete original projects: kinetic
 sculpture, gallery camera flythrough, premium speaker turntable. All are
@@ -128,3 +131,7 @@ Khronos' model-index and GLB URLs at runtime; the runner also accepts a
 local byte-identical Khronos cache when `NB_REAL_OFFLINE_HELMET=1` and the
 exact `external-assets/model-index.json` / `DamagedHelmet.glb` are placed in
 the report directory. This is recorded in `mirrored_assets`.
+DamagedHelmet's non-commercial asset and Soldier (rights not established)
+are local-only test inputs: never commit the models, captures/sidecars, stills
+or use them in outward-facing demo video. Keep all real-project output outside
+the repository; only freely usable original projects are demo candidates.

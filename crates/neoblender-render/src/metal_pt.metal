@@ -37,11 +37,12 @@ struct Params {
     float env_strength, env_total;
     uint env_solid, n_sel;
     float4 env_solid_color;
+    float4 camera_bg;
     float4 eye, fwd, right, up;
     float half_w, half_h, aperture, focus;
     float pixel_spread, fog_anisotropy; uint has_transparent, n_opaque;
     float4 fog_color_density;
-    float adaptive_threshold; uint adaptive_min_spp, has_cam_motion, pad_a1;
+    float adaptive_threshold; uint adaptive_min_spp, has_cam_motion, guide_mode;
     float4 eye1, fwd1, right1, up1;
 };
 
@@ -1335,7 +1336,8 @@ inline void specular_guide(thread const Accels &A, thread const Ctx &c,
         device const MatG &m = c.mats[tri.mat];
         float3 p = o + d * h.t;
         float4 u = random[step];
-        if (FC_HAS_TRANSPARENT && m.p2.y > 0.0f && u.x < m.p2.y) {
+        bool dominant = c.P->guide_mode == 2u;
+        if (FC_HAS_TRANSPARENT && m.p2.y > 0.0f && (dominant ? m.p2.y >= 0.5f : u.x < m.p2.y)) {
             o = p;
         } else {
             float3 wi = -d, gn = tri.gn.xyz;
@@ -1377,12 +1379,13 @@ inline void specular_guide(thread const Accels &A, thread const Ctx &c,
                     selected_glass = target < 0.0f || (cl.ideal_sw.z > 0.0f && cl.ideal_sw.w <= 0.0f);
                 }
             }
+            if (dominant) selected_glass = cl.ideal_sw.z > 0.0f && cl.ideal_sw.z >= max(cl.ideal_sw.x,max(cl.ideal_sw.y,cl.ideal_sw.w));
             float ci = max(dot(wi, cl.spec_n), 0.0f);
             float3 wo = 2.0f * ci * cl.spec_n - wi;
             if (selected_glass) {
                 float2 fc = fresnel_dielectric(ci, cl.eta);
                 float pr = fc.x / max(fc.x + (1.0f - fc.x) * cl.tint_mean, 1e-12f);
-                if (u.z >= pr && fc.y > 0.0f) {
+                if ((dominant ? pr <= 0.5f : u.z >= pr) && fc.y > 0.0f) {
                     float inv = 1.0f / cl.eta;
                     float3 refr = safe_normalize(cl.spec_n * (ci * inv - fc.y) - wi * inv);
                     if (dot(ng, refr) < 0.0f) wo = refr;
@@ -1566,7 +1569,7 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
         }
 
         if (!h.hit) {
-            float3 le = env_eval(c, d);
+            float3 le = st.camera_ray && P.camera_bg.w > 0.0f ? P.camera_bg.xyz : env_eval(c, d);
             float w = 1.0f;
             if (!st.camera_ray && st.mis_pdf > 0.0f && P.env_entry >= 0) {
                 w = power_heuristic(st.mis_pdf, env_pdf(c, d) * c.sel_pdf[P.env_entry]);
@@ -2173,7 +2176,7 @@ kernel void wf_shade(constant Params &P [[buffer(0)]],
             }
 
             if (!hhit) {
-                float3 le = env_eval(c, d);
+                float3 le = camera_ray && P.camera_bg.w > 0.0f ? P.camera_bg.xyz : env_eval(c, d);
                 float w = 1.0f;
                 if (!camera_ray && mis_pdf > 0.0f && P.env_entry >= 0) {
                     w = power_heuristic(mis_pdf, env_pdf(c, d) * sel_pdf[P.env_entry]);

@@ -13,6 +13,7 @@ pub struct PackedTri {
     pub uv0: [f32; 2],
     pub uv1: [f32; 2],
     pub uv2: [f32; 2],
+    pub extra_uv: [[f32; 2]; 3],
     pub mat_idx: u32,
     pub obj_idx: u32,
 }
@@ -1011,6 +1012,7 @@ pub fn flatten_scene_tris(scene: &Scene, frame: &EvaluatedFrame) -> (Vec<PackedT
                 uv0,
                 uv1,
                 uv2,
+                extra_uv: [a, b, c].map(|i| mesh.extra_uvs.get(i).map_or([0.; 2], |u| u.map(|x| x as f32))),
                 mat_idx,
                 obj_idx,
             });
@@ -1134,6 +1136,11 @@ fn transform_local_tris_into(local: &[PackedTri], world: &Mat4, dst: &mut [Packe
             uv0: src.uv0,
             uv1,
             uv2,
+            extra_uv: if flip {
+                [src.extra_uv[0], src.extra_uv[2], src.extra_uv[1]]
+            } else {
+                src.extra_uv
+            },
             mat_idx: src.mat_idx,
             obj_idx: src.obj_idx,
         };
@@ -1422,6 +1429,7 @@ fn flatten_single_object(
             } else {
                 [0.0; 2]
             },
+            extra_uv: [a, b, c].map(|i| mesh.extra_uvs.get(i).map_or([0.; 2], |u| u.map(|x| x as f32))),
             mat_idx,
             obj_idx,
         });

@@ -1290,6 +1290,7 @@ pub fn array_linear(mesh: &TriMesh, count: u32, offset: [f64; 3]) -> TriMesh {
         smooth_angle_deg: mesh.smooth_angle_deg,
         skin_joints: Vec::new(),
         skin_weights: Vec::new(),
+        extra_uvs: Vec::new(),
     }
 }
 
@@ -1341,6 +1342,7 @@ pub fn array_radial(mesh: &TriMesh, count: u32, axis: usize, total_angle_deg: f6
         smooth_angle_deg: mesh.smooth_angle_deg,
         skin_joints: Vec::new(),
         skin_weights: Vec::new(),
+        extra_uvs: Vec::new(),
     }
 }
 

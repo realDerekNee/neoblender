@@ -16,6 +16,7 @@ pub mod sampler;
 pub mod tonemap;
 // No dlopen on wasm32: the stub always reports OIDN unavailable, so the A-Trous fallback is used.
 pub mod blender_prep;
+mod bloom;
 pub mod denoiser;
 pub mod image;
 #[cfg(target_os = "macos")]
@@ -29,6 +30,7 @@ pub mod procedural;
 pub mod studio;
 pub mod svg;
 pub mod temporal;
+mod textures;
 pub mod video;
 
 pub use blender_prep::{baked_world_hdr, prepare_scene_for_blender};
@@ -398,6 +400,10 @@ mod tests {
                 strength: 1.0,
                 bg_color: [0.2, 0.3, 0.4],
                 hdri_path: None,
+                camera_background: None,
+                camera_background_map: None,
+                raster_fog: None,
+                bloom: None,
                 ..neoblender_ir::Environment::default()
             };
             let up_c = eval_environment(&env, Vec3::new(0.1, -0.2, 0.95));

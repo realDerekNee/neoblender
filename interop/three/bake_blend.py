@@ -1,6 +1,6 @@
 """Bake captured samples into a Blender scene; shared geometry/material datablocks."""
 import bpy
-from compiler import _build_mesh, _build_material, _apply_transform, _build_camera, _build_light, _build_environment
+from compiler import _build_mesh, _build_material, _apply_transform, _build_camera, _build_light, _build_environment, _build_capture_compositor
 bpy.ops.wm.read_factory_settings(use_empty=True)
 scene = bpy.context.scene
 scene.render.resolution_x, scene.render.resolution_y = NB_SIZE
@@ -10,7 +10,11 @@ scene.render.fps_base = scene.render.fps / NB_CAPTURE["fps"]
 scene.frame_start = 0
 scene.frame_end = len(NB_CAPTURE["frames"]) - 1
 scene.render.engine = "CYCLES"
-scene.view_settings.view_transform = "Standard" if NB_CAPTURE["frames"][0]["render"]["look"] == "standard" else "AgX"
+look = NB_CAPTURE["frames"][0]["render"]["look"]
+try:
+    scene.view_settings.view_transform = {"standard":"Standard", "neutral":"Khronos PBR Neutral", "aces-three":"ACES 2.0"}.get(look, "AgX")
+except Exception:
+    scene.view_settings.view_transform = "AgX"
 scene.view_settings.exposure = NB_CAPTURE["frames"][0]["render"]["exposure"]
 mesh_cache = {}
 material_cache = {}
@@ -45,5 +49,6 @@ for i, frame in enumerate(NB_CAPTURE["frames"]):
         marker.camera = cam
         if i == 0: scene.camera = cam
 _build_environment(scene, NB_CAPTURE["frames"][0]["environment"])
+_build_capture_compositor(scene, NB_CAPTURE["frames"][0]["environment"])
 scene.frame_set(0)
 scene["NeoBlender capture limitations"] = "Sampled mesh poses, no editable source skeleton; world uses first frame; animation fidelity at captured integer frames."

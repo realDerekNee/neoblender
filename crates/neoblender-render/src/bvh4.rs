@@ -271,7 +271,7 @@ impl Bvh4 {
         skip: u32,
         skip2: u32,
         max_crossings: u32,
-        pass: impl Fn(u32) -> f32,
+        pass: impl Fn(u32, Option<[f32; 2]>) -> f32,
     ) -> f32 {
         if self.nodes.is_empty() {
             return 1.0;
@@ -295,11 +295,12 @@ impl Bvh4 {
                         if idx == skip || idx == skip2 {
                             continue;
                         }
-                        let p = pass(idx);
+                        let p = pass(idx, None);
                         // Allow coplanar transparent surfaces (e.g. glass resting directly on a plinth)
                         // to attenuate shadow rays at t ~= 0, while rejecting opaque self-hits.
                         let tmin = if p > 0.0 { -1e-6 } else { 1e-5 };
-                        if Self::tri(&self.tv[idx as usize], o, d, tmin, t_max).is_some() {
+                        if let Some((_, u, v)) = Self::tri(&self.tv[idx as usize], o, d, tmin, t_max) {
+                            let p = pass(idx, Some([u, v]));
                             if p <= 0.0 {
                                 return 0.0;
                             }
@@ -384,6 +385,7 @@ mod tests {
                     uv0: [0.0; 2],
                     uv1: [0.0; 2],
                     uv2: [0.0; 2],
+                    extra_uv: [[0.; 2]; 3],
                     mat_idx: 0,
                     obj_idx: 0,
                 }
@@ -421,10 +423,10 @@ mod tests {
                 _ => panic!("mismatch at ray {k}: {a:?} vs {e:?}"),
             }
             // transmittance with everything opaque == visibility of the closest hit
-            let vis = b4.transmittance(o, d, idir, f32::INFINITY, skip, u32::MAX, 8, |_| 0.0);
+            let vis = b4.transmittance(o, d, idir, f32::INFINITY, skip, u32::MAX, 8, |_, _| 0.0);
             assert_eq!(vis == 0.0, e.is_some());
             // all half-transparent: 0.5^crossings
-            let tr = b4.transmittance(o, d, idir, f32::INFINITY, skip, u32::MAX, 64, |_| 0.5);
+            let tr = b4.transmittance(o, d, idir, f32::INFINITY, skip, u32::MAX, 64, |_, _| 0.5);
             let cnt = b
                 .tris
                 .iter()

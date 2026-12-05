@@ -378,6 +378,7 @@ pub fn import_obj_str(text: &str) -> Result<TriMesh, String> {
         indices: out_indices,
         skin_joints: Vec::new(),
         skin_weights: Vec::new(),
+        extra_uvs: Vec::new(),
         smooth_angle_deg: 35.0,
     };
 
@@ -521,6 +522,7 @@ fn parse_ascii_stl(text: &str) -> Result<TriMesh, String> {
         indices,
         skin_joints: Vec::new(),
         skin_weights: Vec::new(),
+        extra_uvs: Vec::new(),
         smooth_angle_deg: 35.0,
     };
     if !mesh.positions.is_empty() {
@@ -577,6 +579,7 @@ fn parse_binary_stl(bytes: &[u8]) -> Result<TriMesh, String> {
         indices,
         skin_joints: Vec::new(),
         skin_weights: Vec::new(),
+        extra_uvs: Vec::new(),
         smooth_angle_deg: 35.0,
     };
     if !mesh.positions.is_empty() {

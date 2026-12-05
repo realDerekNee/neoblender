@@ -114,6 +114,10 @@ impl Capture {
             lights: f.lights.clone(),
             cameras: f.cameras.clone(),
             environment: f.environment.clone(),
+            capture_display: Some(neoblender_ir::CaptureDisplay {
+                look: f.render.look.clone(),
+                exposure: f.render.exposure,
+            }),
             timeline: Timeline {
                 fps: self.fps,
                 start_frame: i as u32,
@@ -446,13 +450,7 @@ fn write_blend(raw: &serde_json::Value, rigid: Option<&Scene>, path: &Path, w: u
         let normalized = neoblender_render::prepare_scene_for_blender(scene, &ev, w as f64 / h.max(1) as f64);
         let json = serde_json::to_string(&normalized).map_err(|e| e.to_string())?;
         let literal = serde_json::to_string(&json).map_err(|e| e.to_string())?;
-        let look = if raw["frames"][0]["render"]["look"] == "standard" {
-            "Standard"
-        } else {
-            "AgX"
-        };
-        let exposure = raw["frames"][0]["render"]["exposure"].as_f64().unwrap_or(0.0);
-        let code = format!("import json, bpy\nfrom compiler import compile_scene\ncompile_scene(json.loads({literal}))\nscene=bpy.context.scene\nscene.render.resolution_x={w}\nscene.render.resolution_y={h}\nscene.render.resolution_percentage=100\nscene.view_settings.view_transform='{look}'\nscene.view_settings.exposure={exposure}\n");
+        let code = format!("import json, bpy\nfrom compiler import compile_scene\ncompile_scene(json.loads({literal}))\nscene=bpy.context.scene\nscene.render.resolution_x={w}\nscene.render.resolution_y={h}\nscene.render.resolution_percentage=100\n");
         bridge.exec_bpy(&code, Some(path))?;
         println!("THREE BLEND {}: editable rigid timeline", path.display());
         return Ok(());

@@ -63,16 +63,20 @@ export function installCapture({ fps, seed, maxPoints=50000 }) {
     }
     if(m?.isMeshPhysicalMaterial) {
       exact.add('Principled base color, metallic, roughness, IOR, transmission, clearcoat and emission');
-      if(m.thickness || Number.isFinite(m.attenuationDistance)) warn('approximate','Physical thickness / absorption attenuation is not represented by the existing IR');
+      if(m.transmission>0) {
+        exact.add('Physical thickness and attenuation parameters recorded');
+        if(m.thickness>0)warn('approximate','Positive physical thickness replays nominal Beer–Lambert attenuation, not actual screen-space refraction or nested solid path length');
+        if(m.thickness===0&&(m.roughness>0.001||m.transmission<0.999||m.clearcoat>0.001))warn('approximate','Partially transmitting or rough zero-thickness sheet still uses solid BSDF');
+      }
       if(m.sheen>0) warn('skipped','Physical sheen lobe');
       if(m.iridescence>0) warn('skipped','Physical iridescence lobe');
       if(m.anisotropy>0) warn('skipped','Physical anisotropy lobe');
       if(m.dispersion>0) warn('skipped','Physical dispersion');
     }
-    for(const k of ['normalMap','aoMap','lightMap','displacementMap','bumpMap','transmissionMap','clearcoatMap','thicknessMap','sheenColorMap','iridescenceMap']) {
+    for(const k of ['lightMap','displacementMap','bumpMap','transmissionMap','clearcoatMap','thicknessMap','sheenColorMap','iridescenceMap']) {
       if(m?.[k]) warn('skipped',type+': '+k+' is not consumed by the core IR');
     }
-    if(m?.alphaTest>0) warn('approximate',type+': alpha cutout threshold sampled at triangle centroid');
+    if(m?.alphaTest>0) exact.add('Alpha cutout threshold captured');
     if(m?.wireframe) warn('skipped',type+': wireframe raster mode');
     if(m?.onBeforeCompile && !String(m.onBeforeCompile).includes('/* shaderobject, renderer */') && !/^onBeforeCompile\s*\([^)]*\)\s*\{\s*\}$/.test(String(m.onBeforeCompile))) warn('approximate',type+': custom onBeforeCompile shader changes are not mapped');
     if(m?.isMeshStandardMaterial) exact.add('MeshStandardMaterial core PBR parameters');
@@ -87,7 +91,8 @@ export function installCapture({ fps, seed, maxPoints=50000 }) {
       clearcoat_roughness:clamp(m?.clearcoatRoughness??.03),
       emission:clean(basic?color:(m?.emissive?col(m.emissive):[0,0,0])),
       emission_strength:basic?1:Math.max(0,finite(m?.emissiveIntensity,0)),
-      alpha:clamp(m?.transparent?m.opacity:1)
+      alpha:clamp(m?.transparent||m?.alphaTest>0?m.opacity:1),
+      ...(m?.isMeshPhysicalMaterial&&m.transmission>0?{thickness:finite(m.thickness,0),attenuation_distance:Number.isFinite(m.attenuationDistance)?m.attenuationDistance:null,attenuation_color:col(m.attenuationColor)}:{})
     };
   }
   const textures = new Map(), sentTextures=new Set();
@@ -99,7 +104,8 @@ export function installCapture({ fps, seed, maxPoints=50000 }) {
     let result=null;
     try {
       if(!image) throw new Error('missing image');
-      const width=Math.min(128,image.width||image.videoWidth||128), height=Math.min(128,image.height||image.videoHeight||128);
+      const width=image.width||image.videoWidth, height=image.height||image.videoHeight;
+      if(!width||!height||width>16384||height>16384)throw new Error("invalid or too-large texture dimensions");
       const c=document.createElement('canvas');c.width=width;c.height=height;const ctx=c.getContext('2d',{willReadFrequently:true});
       if(image.data && image.width && image.height) {
         // ordinary unsigned byte RGBA data textures only; float/HDR maps are not color maps
@@ -108,22 +114,15 @@ export function installCapture({ fps, seed, maxPoints=50000 }) {
         c2.getContext('2d').putImageData(new ImageData(new Uint8ClampedArray(image.data),image.width,image.height),0,0);
         ctx.drawImage(c2,0,0,width,height);
       } else ctx.drawImage(image,0,0,width,height);
-      result={key,width,height,pixels:ctx.getImageData(0,0,width,height).data,png:c.toDataURL('image/png'),name:tex.name||image.src||tex.uuid,colorSpace:tex.colorSpace||''};
+      result={key,width,height,png:c.toDataURL('image/png'),name:tex.name||image.src||tex.uuid,colorSpace:tex.colorSpace||''};
     } catch(e) {warn('skipped','Unreadable sampled material texture: '+(tex.name||key)+' ('+String(e.message)+')');}
-    textures.set(key,result);
+    if(result)textures.set(key,result);
     return result;
   }
-  const srgb = x=>x<=.04045?x/12.92:((x+.055)/1.055)**2.4;
-  function sampleMap(tex, texData, u,v) {
-    if(!texData) return [1,1,1,1];
+  function imageMap(tex, data) {
+    if(!data)return null;
     if(tex.matrixAutoUpdate)tex.updateMatrix();
-    const m=tex.matrix?.elements;
-    if(m) {const a=m[0]*u+m[3]*v+m[6], b=m[1]*u+m[4]*v+m[7];u=a;v=b;}
-    const wrap=(a,w)=>w===1000?a-Math.floor(a):w===1002?1-Math.abs(((a%2)+2)%2-1):clamp(a);
-    u=wrap(u,tex.wrapS);v=wrap(v,tex.wrapT);
-    if(tex.flipY)v=1-v;
-    const p=(Math.min(texData.height-1,Math.floor(v*texData.height))*texData.width+Math.min(texData.width-1,Math.floor(u*texData.width)))*4;
-    return [0,1,2,3].map(i=>texData.colorSpace==='srgb'&&i<3?srgb(texData.pixels[p+i]/255):texData.pixels[p+i]/255);
+    return {path:'@texture:'+data.key,transform:tex.matrix.elements.slice(),wrap_s:tex.wrapS,wrap_t:tex.wrapT,flip_y:!!tex.flipY,srgb:tex.colorSpace==='srgb',channel:tex.channel??0,nearest:tex.magFilter===1003};
   }
   function attr3(a,i) {return [a.getX(i),a.getY(i),a.getZ(i)];}
   function buildMeshes(o, matrix, transform, output, rendererCamera, instance, instanceColor) {
@@ -133,7 +132,7 @@ export function installCapture({ fps, seed, maxPoints=50000 }) {
     const deformed=!!o.isSkinnedMesh || !!o.morphTargetInfluences?.some(w=>w!==0);
     if(o.isSkinnedMesh) {o.skeleton?.update();exact.add('Skinned mesh deformation sampled at every captured frame');warn('approximate','Skinned mesh bone matrices and morph weights are preserved as baked pose metadata; editable rig not reconstructed');}
     if(o.morphTargetInfluences?.length) {exact.add('Morph weights and evaluated vertex positions sampled per frame');warn('approximate','Morph targets baked to evaluated mesh samples rather than editable channels');}
-    const target=o.position.clone(), points=[], normals=[], uv=[], attrN=g.attributes.normal, attrUv=g.attributes.uv;
+    const target=o.position.clone(), points=[], normals=[], attrN=g.attributes.normal;
     const baked=transform.shear;
     if(baked)warn('approximate','Non-TRS/sheared world matrix baked into geometry');
     for(let i=0;i<pos.count;i++){
@@ -141,7 +140,6 @@ export function installCapture({ fps, seed, maxPoints=50000 }) {
       if(baked)target.applyMatrix4(matrix);
       points.push(clean(C(target)));
       if(attrN && !deformed && !baked){const n=target.set(...attr3(attrN,i));normals.push(clean(C(n)));}
-      if(attrUv)uv.push(clean([attrUv.getX(i),attrUv.getY(i)]));
     }
     const index=g.index, count=index?.count||pos.count, drawStart=g.drawRange?.start||0;
     const drawEnd=Math.min(count,drawStart+(Number.isFinite(g.drawRange?.count)?g.drawRange.count:count));
@@ -157,41 +155,32 @@ export function installCapture({ fps, seed, maxPoints=50000 }) {
       // explicitly omit only recognizable outline/silhouette backface shells.
       if(m.side!==2&&/outline|silhouette/i.test(m.name||'')){warn('skipped','Single-sided outline shell omitted; two-sided native triangles would occlude the textured model');continue;}
       if(m.side===1)warn('approximate','BackSide-only material rendered as ordinary two-sided native triangles');
-      const bm=baseMaterial(m), td=textureData(m.map), ca=m.vertexColors?g.attributes.color:null;
-      const channels=['roughnessMap','metalnessMap','emissiveMap','alphaMap'], maps=Object.fromEntries(channels.map(k=>[k,textureData(m[k])]));
-      for(const k of channels)if(m[k]&&maps[k])warn('approximate',m.type+': '+k+' UV-sampled per-triangle material palette (not a native texture)');
-      if(m.map&&td)warn('approximate','Base-color texture: preserved thumbnail and UV-sampled per-triangle color palette (not full-resolution native texture)');
+      const bm=baseMaterial(m), ca=m.vertexColors?g.attributes.color:null;
+      const slots={base_color:'map',roughness:'roughnessMap',metallic:'metalnessMap',emissive:'emissiveMap',alpha:'alphaMap',normal:'normalMap',ao:'aoMap'};
+      const mapData={}, maps={};
+      for(const [slot,k] of Object.entries(slots)){const data=textureData(m[k]);if(data){mapData[slot]=data;maps[slot]=imageMap(m[k],data);}}
+      const uvChannels=[...new Set(Object.values(maps).map(x=>x.channel))];
+      const uvChannel=uvChannels.includes(0)?0:uvChannels[0]??0;
+      const attrUv=g.attributes[uvChannel===0?'uv':'uv'+uvChannel];
+      const extraChannel=uvChannels.find(x=>x!==uvChannel),attrUvExtra=extraChannel===undefined?null:g.attributes['uv'+extraChannel];
+      for(const [slot,ma] of Object.entries(maps)){
+        if(!(ma.channel===uvChannel&&attrUv||ma.channel===extraChannel&&attrUvExtra)){warn('skipped','Unsupported/missing UV channel '+ma.channel+' for '+slot);delete maps[slot];}
+        else {ma.uv_set=ma.channel===uvChannel?0:1;exact.add('Full-resolution '+slot+' image with source UV channel, UV transform, wrap and color space');}
+      }
+      const td=mapData.base_color;
+      if(Object.keys(maps).length||m.alphaTest>0||m.isMeshBasicMaterial){bm.maps={...maps,normal_scale:m.normalScale?[m.normalScale.x,m.normalScale.y]:[1,1],ao_strength:m.aoMapIntensity??1,alpha_test:m.alphaTest??0,transparent:!!m.transparent,unlit:!!m.isMeshBasicMaterial};}
       if(ca)warn('approximate','Vertex colors baked to per-triangle palette');
-      if(instanceColor)warn('approximate','InstancedMesh colors multiply the base color');
+      if(instanceColor)exact.add('InstancedMesh colors multiply the base color');
       const bins=new Map(), start=Math.max(drawStart,grp.start),end=Math.min(drawEnd,grp.start+grp.count);
       for(let k=start;k+2<end;k+=3){
         let tri=[k,k+1,k+2].map(i=>index?index.getX(i):i);
         if(tri.some(i=>i>=points.length))continue;
         if(baked&&matrix.determinant()<0)[tri[1],tri[2]]=[tri[2],tri[1]];
-        function sample(tex,data){
-          if(!data)return [1,1,1,1];
-          const a=g.attributes[(tex.channel??0)===0?'uv':'uv'+tex.channel];
-          if(!a){warn('skipped','Texture missing UV channel '+(tex.channel??0));return [1,1,1,1];}
-          let u=0,v=0;for(const i of tri){u+=a.getX(i)/3;v+=a.getY(i)/3;}
-          return sampleMap(tex,data,u,v);
-        }
-        const colorAlpha=sample(m.map,td);let base=colorAlpha.slice(0,3);
-        if(ca){base=base.map((v,c)=>v*tri.reduce((sum,i)=>sum+attr3(ca,i)[c]/3,0));}
-        if(instanceColor)base=base.map((v,c)=>v*instanceColor[c]);
-        // Perceptual bins preserve dark albedo values; low-level metallic /
-        // roughness bins bound the number of native material groups.
-        const qColor=(x,n=7)=>(Math.round(clamp(x)**(1/2.2)*n)/n)**2.2;
-        const mappedPbr=maps.roughnessMap||maps.metalnessMap||maps.emissiveMap;
-        const palette=(td||ca)?base.map(x=>mappedPbr?qColor(x):Math.round(clamp(x)*7)/7):base;
-        const qScalar=(x,n=4)=>Math.round(clamp(x)*n)/n;
-        const roughness=maps.roughnessMap?qScalar(bm.roughness*sample(m.roughnessMap,maps.roughnessMap)[1]):bm.roughness;
-        const metallic=maps.metalnessMap?qScalar(bm.metallic*sample(m.metalnessMap,maps.metalnessMap)[2]):bm.metallic;
-        const em=sample(m.emissiveMap,maps.emissiveMap).slice(0,3);
-        const emission=bm.emission.map((x,i)=>x*(m.isMeshBasicMaterial?palette[i]:maps.emissiveMap?qColor(em[i],4):1));
-        let alpha=(m.opacity??1)*colorAlpha[3]*sample(m.alphaMap,maps.alphaMap)[1];
-        if(m.alphaTest>0&&alpha<m.alphaTest)continue;
-        alpha=m.transparent?qScalar(alpha,8):1;
-        const fields={base_color:clean(bm.base_color.map((x,i)=>x*palette[i])),metallic,roughness,emission:clean(emission),alpha};
+        let factor=[1,1,1];
+        if(ca)factor=factor.map((v,c)=>tri.reduce((sum,i)=>sum+attr3(ca,i)[c]/3,0));
+        if(instanceColor)factor=factor.map((v,c)=>v*instanceColor[c]);
+        if(ca)factor=factor.map(x=>(Math.round(clamp(x)**(1/2.2)*31)/31)**2.2);
+        const fields={base_color:clean(bm.base_color.map((x,i)=>x*factor[i])),emission:clean(bm.emission.map((x,i)=>x*(m.isMeshBasicMaterial?factor[i]:1)))};
         const key=JSON.stringify(fields);
         if(!bins.has(key))bins.set(key,{fields,indices:[]});
         bins.get(key).indices.push(tri);
@@ -202,17 +191,17 @@ export function installCapture({ fps, seed, maxPoints=50000 }) {
         const mid=id+':g'+gi+':p'+bi++, material={...bm,...fields};
         // Compact geometry for material groups and palette bins. For flat-shaded
         // materials duplicate triangle corners so recomputed normals remain flat.
-        let pts=[], ns=[], us=[], ts=[], lookup=new Map();
+        let pts=[], ns=[], us=[], extra=[], ts=[], lookup=new Map();
         for(const t of indices){
           const tt=t.map(i=>{
             if(!m.flatShading&&lookup.has(i))return lookup.get(i);
-            const j=pts.length;lookup.set(i,j);pts.push(points[i]);if(normals.length&&!m.flatShading)ns.push(normals[i]);if(uv.length)us.push(uv[i]);return j;
+            const j=pts.length;lookup.set(i,j);pts.push(points[i]);if(normals.length&&!m.flatShading)ns.push(normals[i]);if(attrUv)us.push(clean([attrUv.getX(i),attrUv.getY(i)]));if(attrUvExtra)extra.push(clean([attrUvExtra.getX(i),attrUvExtra.getY(i)]));return j;
           });ts.push(tt);
         }
-        output.meshes[mid]={positions:pts,normals:ns,uvs:us,indices:ts,smooth_angle_deg:m.flatShading?0:180};
+        output.meshes[mid]={positions:pts,normals:ns,uvs:us,extra_uvs:extra,indices:ts,smooth_angle_deg:m.flatShading?0:180};
         output.materials[mid]=material;
         output.objects[mid]={id:mid,mesh_id:mid,material_id:mid,transform:baked?identity():transform.transform,visible:true,collection:'Three.js',tags:[o.name||o.type]};
-        if(td)output.textureRefs[mid]={key:td.key,baseColor:bm.base_color,emission:bm.emission,basic:!!m.isMeshBasicMaterial,matrix:m.map.matrix.elements.slice(),flipY:m.map.flipY,wrapS:m.map.wrapS,wrapT:m.map.wrapT};
+        if(td&&maps.base_color)output.textureRefs[mid]={key:td.key,baseColor:bm.base_color,emission:bm.emission,basic:!!m.isMeshBasicMaterial,matrix:m.map.matrix.elements.slice(),flipY:m.map.flipY,wrapS:m.map.wrapS,wrapT:m.map.wrapT};
       }
     }
     if(deformed || o.morphTargetInfluences?.length || o.isSkinnedMesh) {
@@ -224,10 +213,44 @@ export function installCapture({ fps, seed, maxPoints=50000 }) {
   // equirect UV convention matches NeoBlender's Z-up azimuth after C().
   // PMREM-rendered cubeUV textures cannot be read through their original data.
   const environments=new Map(), sentEnvironments=new Set();
+  // Read the actual PMREM CubeUV atlas at its largest face mip. This is
+  // the source lighting field, not a screenshot or a fitted studio preset.
+  globalThis.__NB_CAPTURE_PMREM=(r,target)=>{
+    try{
+      const tex=target.texture,key=tex.uuid+':'+tex.version;
+      if(environments.has(key))return;
+      const w=target.width,h=target.height,size=h/4;
+      if(!Number.isInteger(size)||size<16||w<size*3)return;
+      const raw=new Uint16Array(w*h*4);
+      r.readRenderTargetPixels(target,0,0,w,h,raw);
+      const half=v=>{const e=(v>>10)&31,m=v&1023;return (v&32768?-1:1)*(e===0?m*2**-24:e===31?0:(1+m/1024)*2**(e-15));};
+      const W=size*4,H=size*2,px=new Uint8Array(W*H*4);
+      function sample(x,y,z){
+        const a=Math.abs(x),b=Math.abs(y),c=Math.abs(z);let face,u,v;
+        if(a>c&&a>b){face=x>0?0:3;u=(x>0?z:-z)/a;v=y/a;}
+        else if(c>b){face=z>0?2:5;u=(z>0?-x:x)/c;v=y/c;}
+        else{face=y>0?1:4;u=-x/b;v=(y>0?-z:z)/b;}
+        const X=(u*.5+.5)*(size-2)+.5+(face%3)*size;
+        const Y=(v*.5+.5)*(size-2)+.5+(face>=3?size:0);
+        const ix=Math.floor(X),iy=Math.floor(Y),fx=X-ix,fy=Y-iy;
+        return [0,1,2].map(k=>{const get=(i,j)=>Math.max(0,half(raw[4*(j*w+i)+k]));return (1-fy)*((1-fx)*get(ix,iy)+fx*get(ix+1,iy))+fy*((1-fx)*get(ix,iy+1)+fx*get(ix+1,iy+1));});
+      }
+      for(let y=0;y<H;y++){const t=Math.PI*(y+.5)/H,sz=Math.cos(t),rxy=Math.sin(t);
+        for(let x=0;x<W;x++){const a=(.5-(x+.5)/W)*Math.PI*2,[r,g,b]=sample(rxy*Math.cos(a),sz,-rxy*Math.sin(a)),max=Math.max(r,g,b),i=4*(y*W+x);
+          if(max<1e-20)continue;const e=Math.floor(Math.log2(max))+1,k=256*2**-e;px[i]=Math.min(255,r*k);px[i+1]=Math.min(255,g*k);px[i+2]=Math.min(255,b*k);px[i+3]=e+128;
+        }
+      }
+      let binary='';for(let i=0;i<px.length;i+=8192)binary+=String.fromCharCode(...px.subarray(i,i+8192));
+      if(!px.some(x=>x))throw Error('PMREM readback is empty');
+      environments.set(key,{key,width:W,height:H,rgbe:btoa(binary),name:'PMREM CubeUV '+tex.uuid});
+      exact.add('Actual scene-generated PMREM largest mip read back and reprojected to HDR latitude-longitude');
+    }catch(e){warn('approximate','PMREM readback unavailable: '+e.message);}
+  };
   function captureEnvironment(tex) {
-    if(!tex || ![303,304].includes(tex.mapping))return null;
+    if(!tex)return null;
     const key=tex.uuid+':'+tex.version;
     if(environments.has(key))return key;
+    if(![303,304].includes(tex.mapping))return null;
     const img=tex.image,d=img?.data,w=img?.width,h=img?.height;
     if(!w||!h||w<8||w>32767||!(d instanceof Uint16Array||d instanceof Float32Array)||d.length!==w*h*4)return null;
     const half=v=>{const e=(v>>10)&31,m=v&1023;return (v&32768?-1:1)*(e===0?m*2**-24:e===31?0:(1+m/1024)*2**(e-15));};
@@ -254,16 +277,15 @@ export function installCapture({ fps, seed, maxPoints=50000 }) {
     const count=end-start,stride=Math.max(1,Math.ceil(count/maxPoints)),bins=new Map(),p=o.position.clone(),v=o.position.clone();
     const right=p.clone().set(1,0,0).transformDirection(c.matrixWorld),up=p.clone().set(0,1,0).transformDirection(c.matrixWorld);
     const tan=Math.tan((c.getEffectiveFOV?.()??c.fov??50)*Math.PI/360),ca=m.vertexColors?o.geometry.attributes.color:null;
-    const color=col(m.color),fog=s.fog?.isFog?col(s.fog.color):null;
+    const color=col(m.color);
     let rendered=0;
     for(let i=start;i<end;i+=stride){
       p.set(...attr3(pos,i)).applyMatrix4(o.matrixWorld);v.copy(p).applyMatrix4(c.matrixWorldInverse);const z=-v.z;
       if(z<c.near||z>c.far)continue;
       const h=c.isOrthographicCamera?(m.size*(c.top-c.bottom)/(r.domElement.height*c.zoom))/2:
         m.size*tan*(m.sizeAttenuation ? .5 :z/r.domElement.height);
-      const halfSize=h*Math.sqrt(stride);
+      const halfSize=h;
       let rgb=color.map((x,k)=>x*(ca?attr3(ca,i)[k]:1));
-      if(fog){const a=clamp((z-s.fog.near)/(s.fog.far-s.fog.near)),t=a*a*(3-2*a);rgb=rgb.map((x,k)=>x*(1-t)+fog[k]*t);}
       rgb=rgb.map(x=>(Math.round(clamp(x)**(1/2.2)*7)/7)**2.2);const key=rgb.join(',');
       let b=bins.get(key);if(!b){b={rgb,positions:[],indices:[]};bins.set(key,b);}
       const n=b.positions.length;
@@ -272,21 +294,21 @@ export function installCapture({ fps, seed, maxPoints=50000 }) {
     }
     let j=0;for(const b of bins.values()){
       const id=o.uuid+':points'+j++;frame.meshes[id]={positions:b.positions,normals:[],uvs:[],indices:b.indices,smooth_angle_deg:0};
-      frame.materials[id]={name:'PointsMaterial proxy',base_color:[0,0,0],metallic:0,roughness:1,ior:1.5,transmission:0,clearcoat:0,clearcoat_roughness:.03,emission:b.rgb,emission_strength:1,alpha:1};
+      frame.materials[id]={name:'PointsMaterial proxy',base_color:[0,0,0],metallic:0,roughness:1,ior:1.5,transmission:0,clearcoat:0,clearcoat_roughness:.03,emission:b.rgb,emission_strength:1,alpha:1,maps:{unlit:true}};
       frame.objects[id]={id,mesh_id:id,material_id:id,transform:identity(),visible:true,collection:'Three.js',tags:[o.name||o.type]};
     }
     frame.pointClouds.push({name:o.name||o.type,sourceCount:count,samplingStride:stride,proxyCount:rendered});
-    warn('approximate','PointsMaterial: camera-facing emissive quad proxy, quantized colors, stride '+stride+', '+rendered+' of '+count+' source points, area-compensated size');
+    warn('approximate','PointsMaterial: camera-facing emissive quad proxy, quantized colors, stride '+stride+', '+rendered+' of '+count+' source points, source point diameter (no area compensation)');
     if(stride>1)warn('skipped','Point cloud decimation: omitted '+(count-rendered)+' source points (including out-of-clip points)');
     if(m.map||m.alphaMap||m.transparent)warn('skipped','Point sprite texture / raster alpha blending');
   }
   function captureScene(r,s,c) {
     s.updateMatrixWorld(true);c.updateMatrixWorld(true);
     const frame={objects:{},meshes:{},materials:{},lights:[],cameras:[],textureRefs:{},deformation:{},environment:null,render:{},source:[],pointClouds:[],score:0};
-    let ambient=[0,0,0],materialEnv=null;
+    let ambient=[0,0,0],materialEnv=null,sky=null;
     s.traverseVisible(o=>{
       if(o.isMesh) {
-        if(o.isSky||o.material?.name==='SkyShader'){warn('approximate','Procedural Sky shader excluded as world background; existing environment approximation used');return;}
+        if(o.isSky||o.material?.name==='SkyShader'){sky=o;return;}
         if(!materialEnv){const ms=Array.isArray(o.material)?o.material:[o.material];materialEnv=ms.find(m=>m?.envMap)?.envMap||null;}
         if(o.layers && c.layers && !o.layers.test(c.layers))return;
         if(o.isInstancedMesh){
@@ -331,24 +353,51 @@ export function installCapture({ fps, seed, maxPoints=50000 }) {
     const bg=s.background?.isColor?col(s.background):(clear?.isColor?col(clear):[0,0,0]);
     // Existing IR uses one environment for both world lighting and the visible
     // background. Preserve the background; ambient energy is approximate.
-    frame.environment={preset:s.environment?'studio_softbox':'solid',strength:s.environment?finite(s.environmentIntensity,1):1,bg_color:clean(bg),hdri_path:null};
+    frame.environment={preset:s.environment?'studio_softbox':'solid',strength:s.environment?finite(s.environmentIntensity,1):1,bg_color:clean(ambient.some(x=>x>0)?ambient.map(x=>x/Math.PI):bg),hdri_path:null};
+    if(!s.background?.isTexture&&!sky){
+      frame.sourceBackgroundColor=clean(bg);
+      let input=bg.slice();
+      if(r.toneMapping===7){
+        const np=Math.max(...input);
+        if(np>=.76&&np<.9999){const p=.0576/(1-np)+.52,g=1-1/(.15*(p-np)+1);input=input.map(x=>Math.max(0,(x-g*np)/(1-g)*p/np));}
+        const min=Math.min(...input),offset=min<.04?Math.sqrt(min/6.25)-min:.04;
+        input=input.map(x=>(x+offset)/Math.max(.0001,r.toneMappingExposure));
+      }
+      frame.environment.camera_background=clean(input);exact.add('Independent camera background color');
+    }
+    if(s.fog){frame.environment.raster_fog={color:col(s.fog.color),near:s.fog.near??0,far:s.fog.far??1,density:s.fog.isFogExp2?s.fog.density:0};exact.add('Raster depth fog parameters');}
+    if((sky||s.background?.isTexture&&!captureEnvironment(s.background))&&!r.getRenderTarget?.()){
+      // An isolated background render, never a copy of foreground pixels.
+      // Render the real texture/cube/sky with exactly this camera.
+      const bs=new s.constructor();bs.background=s.background;
+      bs.backgroundRotation?.copy(s.backgroundRotation);bs.backgroundIntensity=s.backgroundIntensity;
+      bs.backgroundBlurriness=s.backgroundBlurriness;
+      if(sky){const sk=sky.clone();sk.matrixAutoUpdate=false;sk.matrix.copy(sky.matrixWorld);bs.add(sk);}
+      const oldTone=r.toneMapping,oldArmed=armed;
+      try{armed=false;r.toneMapping=0;r.render(bs,c);
+        const data=textureData({uuid:'background-'+calls,version:0,image:r.domElement,name:'camera background',colorSpace:'srgb'});
+        if(data){frame.environment.camera_background_map={path:'@texture:'+data.key,transform:[1,0,0,0,1,0,0,0,1],wrap_s:1001,wrap_t:1001,flip_y:false,srgb:true,nearest:false};exact.add('Isolated background-only source projection');}
+      }catch(e){warn('skipped','Background isolation: '+e.message);}finally{r.toneMapping=oldTone;armed=oldArmed;}
+    }
     const env=s.environment||materialEnv||s.background;
     const envKey=captureEnvironment(env);
     if(envKey){frame.environmentRef=envKey;frame.environment.preset='studio_softbox';frame.environment.strength=finite(s.environmentIntensity,1);exact.add('Linear equirectangular environment pixels captured at native resolution (RGBE HDR encoding)');
-      if(s.background!==env)warn('approximate','Textured illumination and visible background share the same HDR world in IR');
+      if(s.background!==env&&!frame.environment.camera_background&&!frame.environment.camera_background_map)warn('approximate','Textured illumination and visible background share the same HDR world in IR');
       if(s.environmentRotation&&s.environmentRotation.toArray().slice(0,3).some(x=>x!==0)||s.backgroundRotation&&s.backgroundRotation.toArray().slice(0,3).some(x=>x!==0))warn('approximate','HDR environment/background rotations not applied');
       if(s.backgroundBlurriness>0)warn('approximate','Background blur not reproduced');
-    }else{if(s.environment||materialEnv)warn('approximate','Environment/PMREM texture or RoomEnvironment replaced by studio environment; HDR orientation and lighting are not exact');if(s.background?.isTexture)warn('skipped','Textured scene background');if(materialEnv)warn('approximate','Material envMap approximated through shared world');}
-    if(s.fog)warn('approximate','Raster fog is not the same as homogeneous path-traced scattering');
-    if(ambient.some(x=>x>0))warn('approximate','Ambient illumination shares the IR world background/clear color; independent ambient intensity not mapped');
+    }else{if(s.environment||materialEnv)warn('approximate','Environment/PMREM texture or RoomEnvironment replaced by studio environment; HDR orientation and lighting are not exact');if(s.background?.isTexture&&!frame.environment.camera_background_map)warn('skipped','Textured scene background');if(materialEnv)warn('approximate','Material envMap approximated through shared world');}
+    if(s.fog)warn('approximate','Raster depth fog is camera-only, not physical scattering');
+    if(ambient.some(x=>x>0))warn('approximate','Ambient/hemisphere illumination mapped to uniform diffuse environment');
     const tone=r.toneMapping, outputColorSpace=r.outputColorSpace;
-    const look=tone===0?'standard':tone===6?'agx':'agx'; // AgX is the nearest existing filmic option.
-    if(tone!==0&&tone!==6)warn('approximate','Tone mapping '+tone+' mapped to AgX (ACES/Neutral/Reinhard curves are not identical)');
+    const look=({0:'standard',1:'standard',2:'reinhard',3:'cineon',4:'aces-three',6:'agx-three',7:'neutral'})[tone]||'agx';
+    if(tone===5||tone>7)warn('approximate','Custom tone mapping '+tone+' mapped to AgX');
     if(outputColorSpace!=='srgb')warn('approximate','Output color space '+outputColorSpace+' mapped to sRGB');
     frame.render={width:r.domElement.width,height:r.domElement.height,look,exposure:Math.log2(Math.max(.0001,finite(r.toneMappingExposure,1))),toneMapping:tone,outputColorSpace};
     frame.score=Object.values(frame.meshes).reduce((n,m)=>n+m.indices.length,0);
     return frame;
   }
+  let bloom=null;
+  globalThis.__NB_CAPTURE_BLOOM=p=>{if(armed&&p.enabled!==false)bloom={threshold:p.threshold,strength:p.strength,radius:p.radius};};
   globalThis.__NB_CAPTURE_RENDER=(r,s,c)=>{
     if(!r?.isWebGLRenderer||!c?.isCamera||!s?.traverseVisible)return;
     calls++;
@@ -378,11 +427,12 @@ export function installCapture({ fps, seed, maxPoints=50000 }) {
   globalThis.__NB_STEP=async frame=>{
     clock=frame*1000/fps;
     armed=true;
-    const prior=best||last;best=null;
+    const prior=best||last;best=null;bloom=null;
     const fns=[...queue.values()];queue.clear();
     for(const fn of fns){try{fn(clock);}catch(e){warn('skipped','RAF exception: '+String(e.message||e));}}
     await Promise.resolve();
     const snap=best||prior;
+    if(snap&&bloom){snap.environment.bloom={...bloom};exact.add("UnrealBloomPass threshold, strength and radius sampled");}
     last=snap;
     armed=false;
     const rect=canvas?.getBoundingClientRect();

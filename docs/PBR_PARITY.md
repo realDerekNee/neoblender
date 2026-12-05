@@ -75,3 +75,92 @@ pipeline or infer a GPU speedup without visual comparisons and parity
 measurements. A future GPU splitter would require independent per-contribution
 accumulators and matching guide semantics rather than classifying an entire
 beauty sample by its last bounce.
+
+## Round 8 shared capture/renderer contract (CPU, Metal, future CUDA/OptiX)
+
+The legacy material, DSL, and AgX defaults are unchanged. These optional IR
+fields model captured three.js scenes; do not silently ignore them on another
+backend. Capability-check and explicitly fall back until implemented.
+
+* `Material.maps` contains image paths (full lossless PNG sidecars), source
+  column-major 3×3 UV transforms, independent S/T wrap (1000 repeat, 1001
+  clamp, 1002 mirror), flipY, color-space flag, original channel and mapped
+  UV set, and nearest/bilinear filter. UV0 is `TriMesh.uvs`, UV1 is
+  `TriMesh.extra_uvs`; in the packed CPU triangle each is barycentrically
+  interpolated. Decode sRGB **before** filtering; linear channels stay linear.
+  Multiply base color/emission by image factors, use roughness G, metallic B,
+  AO R, alpha G or base RGBA alpha and alpha-test; normal-map vectors use
+  the corresponding UV tangent with source normal scale. Unlit is emitted
+  at the visible hit, not used as a mesh NEE light. Per-material image
+  emission is visible on hits but spatially importance-sampled mesh NEE is
+  not yet implemented. The native image-map path is CPU-only for now, and
+  Blender builds actual image/UV nodes. Packed Metal `TriG`/`MatG` layouts
+  remain 48/96 bytes; CPU `PackedTri` gains `extra_uvs`.
+* `Material.thickness`, `attenuation_distance`, `attenuation_color` are
+  optional capture properties, distinct from legacy DSL glass. Smooth pure
+  `thickness=0` uses one Fresnel reflection vs straight-through transmission
+  (no finite medium or backface TIR); positive thickness multiplies glass
+  transmission on entry by `attenuation_color^(thickness/attenuation_distance)`.
+  This is the source nominal-distance approximation, **not** nested medium
+  tracking, object-scale-dependent screen-space refraction, or actual measured
+  interior path length. Cycles pure-transmission graph uses the squared color
+  on entry because its glass interface uses sqrt(base). Rough/partial thin
+  sheets remain solid-BSDF approximations. Do not modify legacy DSL material
+  transmission to implement this capture-only rule.
+* `Environment.camera_background` and `camera_background_map` are independent
+  of the lighting HDR. A solid camera miss uses the former on CPU/Metal; the
+  map is a camera-projected isolated background render on CPU (never copied
+  foreground). Metal `Params` now 288 bytes (was 272), with a `float4`
+  `camera_bg` after `env_solid_color`, w=1 for explicit color. The resident
+  animation pathway supports solid camera backgrounds; image/fog/thin
+  materials fall back. `raster_fog` is source depth fog (linear smoothstep or
+  exponential-squared), not homogeneous physical world fog. PMREM fromScene
+  largest CubeUV mip is decoded to a linear RGBE lat-long environment. Native
+  display has explicit source ACES fit, Neutral, Reinhard, Cineon, AgX-ish
+  three.js and Standard choices; `AgX` legacy uses the existing LUT.
+* `Environment.bloom` stores threshold, strength and radius sampled from
+  UnrealBloomPass. Linear HDR before tone-mapping: half-resolution smooth
+  high-pass, five Gaussian levels (r185 radii 6/10/14/18/22, sigma radius/3),
+  weighted additive composite. Blender Fog Glow is an approximation.
+
+### Guide and adaptive experiments (not defaults)
+
+The beauty path already carries its first predominantly non-delta hit albedo
+and normal through an ideal mirror/glass chain. Keep all AOV RGB sums, number
+of completed camera samples in `acc_a.w`, and depth sum in `acc_n.w`. Metal
+`NB_GUIDE_MODE=integrated` drops the independent coherent stratified ideal
+chain pass and uses those main-path AOVs. `dominant` uses four coherent camera
+samples with deterministic largest alpha/lobe/Fresnel decisions; `reduced`
+uses 8–12 coherent stochastic guides with original directions and decisions.
+Default remains 16–32 dedicated guides; integrated/dominant/reduced can
+reduce local detail (q01 especially) and must not become defaults merely
+because a benchmark is faster. This is a comparison of reconstruction, not
+an unbiased beauty change. `NB_ANIM_ADAPTIVE=<positive relative error>` is an
+opt-in full-frame, no-camera-motion, denoised resident animation experiment,
+with 4-spp batches, per-pixel luminance mean/second moment, minimum 4 or 8
+samples and actual sample-count normalization for NN, RGB, guides and depth.
+Do not renormalize by requested spp when pixels terminate early. Shutter
+substeps and camera motion keep the fixed-sample path. Temporal motion-vector
+radiance reuse is **not** implemented; the existing screen-space temporal
+filter and exact whole-frame reuse are not equivalent.
+
+### Coincident interface diagnosis (M4 Max, original turntable)
+
+At frame 0 the vessel is a closed, consistently wound shell, outer bottom z=.22
+exactly on the opaque plinth top z=.22. 40 vessel triangles covering .40548 m²
+share that plane with 46 plinth faces. A double-precision geometric ideal-ray
+probe on 4,608 center rays in the lower-vase ROI found 3,310 coincident-hit
+encounters (multiple bounces permitted), zero incorrect inside/outside
+ordering for this one-material shell; changing geometric to stored interpolated
+vertex normals changes TIR classification on 3,211 of 18,644 interface hits.
+The latter is diagnostic only (not final split corner normals, no stochastic
+alpha/DOF). Critical angle 42.5066° for IOR 1.48. On the unchanged scene, Metal
+2048 spp raw vs frozen Cycles Metal 2048 spp raw yielded 41.01 dB full-frame,
+30.55 dB base, +5.82% base linear bias. A same-geometry **diagnostic variant**
+with 0.1 mm positive gap in both renderers yielded 43.95/35.44 dB, -2.98% base
+bias. It changes the physical scene: do not substitute the easier variant as
+an acceptance image. A trial that shifted the opaque ray origin back 5e-7
+after transparent hits yielded +101.67% base bias and was reverted. A robust
+solution must define explicit coincident-interface priority, front/back IOR,
+self-intersection exclusion and geometric-vs-shading-normal validity; do not
+blindly widen tmin, insert a gap, or globally replace smooth normals.

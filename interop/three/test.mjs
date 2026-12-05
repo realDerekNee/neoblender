@@ -17,11 +17,14 @@ try {
  assert(Object.values(skin.frames[2].deformation).some(x=>x.boneMatrices.length>0));
  assert.notDeepEqual(Object.keys(skin.frames[0].objects).map(k=>skin.frames[0].objects[k].mesh_id),Object.keys(skin.frames[2].objects).map(k=>skin.frames[2].objects[k].mesh_id));
  const tex=await run('tex','texture');assert(tex.textures.length>0);
- assert(tex.report.approximate.some(x=>x.includes('texture')));
+ assert(tex.report.exact.some(x=>x.includes('Full-resolution base_color')));
+ assert(Object.values(tex.materials).some(m=>m.maps?.base_color?.path));
  const mapped=await run('mapped','materialmaps');
  const m=Object.values(mapped.materials).find(x=>x.name==='mapped');assert(m);
- assert.equal(m.roughness,.25);assert.equal(m.metallic,.75);
- assert(m.emission[0]>.45&&m.emission[0]<.6&&m.emission[1]===0&&m.emission[2]===0);
+ assert.equal(m.roughness,1);assert.equal(m.metallic,1);
+ assert.deepEqual(m.emission,[1,1,1]);
+ assert(m.maps.roughness.path&&m.maps.metallic.path&&m.maps.emissive.path);
+ assert.equal(m.maps.roughness.srgb,false);assert.equal(m.maps.metallic.srgb,false);
  assert(mapped.report.skipped.some(x=>x.includes('outline shell')));
  const points=await run('points','effects',1,{maxPoints:10});
  assert.equal(points.frames[0].pointClouds[0].sourceCount,100);assert.equal(points.frames[0].pointClouds[0].proxyCount,10);

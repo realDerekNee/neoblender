@@ -25,6 +25,7 @@ use crate::microfacet::{
     glass_energy_multiplier, sample_vndf, tables,
 };
 use crate::sampler::Sampler;
+use crate::textures::{LoadedMaps, Surface};
 use crate::tonemap::{display_rgba8, ViewTransform};
 use neoblender_ir::{EvaluatedFrame, LightKind, Material, ProceduralTex, Scene, Vec3};
 use rayon::prelude::*;
@@ -432,8 +433,9 @@ fn shadow(
     skip: u32,
     skip2: u32,
 ) -> f32 {
-    bvh.transmittance(o, d, inv_dir(d), t_max, skip, skip2, MAX_TRANSPARENT, |i| {
-        mats[tris[i as usize].mat_idx as usize].transparency
+    bvh.transmittance(o, d, inv_dir(d), t_max, skip, skip2, MAX_TRANSPARENT, |i, uv| {
+        let t = &tris[i as usize];
+        mats[t.mat_idx as usize].alpha_pass(t, uv)
     })
 }
 
@@ -726,7 +728,7 @@ fn build_lights(scene: &Scene, tris: &[PackedTri], radius: f32, mats: &[MatInfo]
     let mut tri_to_mesh = vec![u32::MAX; tris.len()];
     for (i, tri) in tris.iter().enumerate() {
         let m = &mats[tri.mat_idx as usize];
-        if is_zero(m.emission) {
+        if is_zero(m.emission) || m.maps.as_ref().is_some_and(LoadedMaps::spatial_emission) {
             continue;
         }
         let area = 0.5 * len(cross(tri.e1, tri.e2));
@@ -999,6 +1001,26 @@ pub(crate) struct MatInfo {
     pub(crate) transparency: f32,
     pub(crate) bump: Option<(f32, f32)>,
     pub(crate) has_proc: bool,
+    pub(crate) maps: Option<LoadedMaps>,
+}
+
+impl MatInfo {
+    fn alpha_pass(&self, tri: &PackedTri, uv: Option<[f32; 2]>) -> f32 {
+        match &self.maps {
+            Some(m) if m.has_alpha() => uv.map_or(1.0, |[u, v]| m.transparency(&self.m, tri, u, v)),
+            _ => self.transparency,
+        }
+    }
+    fn surface(&self, tri: &PackedTri, u: f32, v: f32, base: [f32; 3], rough: f32, n: [f32; 3]) -> Surface {
+        let surf = Surface {
+            base,
+            rough,
+            metallic: self.m.metallic,
+            emission: self.emission,
+            normal: n,
+        };
+        self.maps.as_ref().map_or(surf, |m| m.shade(&self.m, tri, u, v, surf))
+    }
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -1070,6 +1092,8 @@ fn build_closure(
     mi: &MatInfo,
     base: [f32; 3],
     rough: f32,
+    metallic: f32,
+    emission: [f32; 3],
     n: [f32; 3],
     ng: [f32; 3],
     wi: [f32; 3],
@@ -1085,6 +1109,10 @@ fn build_closure(
         emission: [0.0; 3],
         ng,
     };
+    if mi.maps.as_ref().is_some_and(|m| m.unlit) {
+        c.emission = emission;
+        return c;
+    }
     let mut w = [1.0f32; 3];
     let rough = rough.clamp(0.0, 1.0);
     let alpha0 = rough * rough;
@@ -1122,8 +1150,8 @@ fn build_closure(
     }
 
     // Emission (attenuated by coat)
-    if !is_zero(mi.emission) {
-        c.emission = mul(mi.emission, w);
+    if !is_zero(emission) {
+        c.emission = mul(emission, w);
     }
 
     let sn = ensure_valid_specular_reflection(ng, wi, n);
@@ -1135,7 +1163,7 @@ fn build_closure(
     ];
 
     // Metal (F82-tint with white tint == Schlick on base colour)
-    let metallic = m.metallic.clamp(0.0, 1.0);
+    let metallic = metallic.clamp(0.0, 1.0);
     if metallic > WEIGHT_CUTOFF {
         let fss = [
             lerp(clamped_base[0], 1.0, 1.0 / 21.0),
@@ -1170,7 +1198,14 @@ fn build_closure(
     let trans = m.transmission.clamp(0.0, 1.0);
     if trans > WEIGHT_CUTOFF {
         let tw = scale(w, trans);
-        let tint_t = [clamped_base[0].sqrt(), clamped_base[1].sqrt(), clamped_base[2].sqrt()];
+        let mut tint_t = [clamped_base[0].sqrt(), clamped_base[1].sqrt(), clamped_base[2].sqrt()];
+        // Three.js specifies nominal slab distance in its screen-space volume
+        // approximation. Apply its Beer–Lambert loss on entry only, not twice
+        // at a closed object's front and rear interfaces. DSL materials have
+        // no thickness hint; their original solid-interface behavior is unchanged.
+        if !backfacing && m.thickness.is_some() {
+            tint_t = mul(tint_t, m.nominal_transmittance());
+        }
         let eta = if backfacing { 1.0 / ior } else { ior };
         let em = glass_energy_multiplier(alpha0, mu, eta, tint_t);
         let refl = lerp(f0_from_ior(ior), 1.0, t.s_ior(alpha0, mu, ior.max(1.0 / ior)));
@@ -1427,6 +1462,10 @@ pub(crate) struct Ctx<'a> {
     pub(crate) lights: LightSet,
     pub(crate) max_bounce: u32,
     pub(crate) pixel_spread: f32,
+    pub(crate) camera_background: Option<[f32; 3]>,
+    camera_background_map: Option<crate::textures::LoadedMap>,
+    camera_basis: Option<([f32; 3], [f32; 3], [f32; 3], f32, f32)>,
+    raster_fog: Option<neoblender_ir::RasterFog>,
     pub(crate) fog_density: f32,
     pub(crate) fog_color: [f32; 3],
     pub(crate) fog_anisotropy: f32,
@@ -1784,7 +1823,7 @@ fn specular_guide(
         let p = add(o, scale(d, h.t));
         path_len += h.t;
         let u = s.next4();
-        if mi.transparency > 0.0 && u[0] < mi.transparency {
+        if u[0] < mi.alpha_pass(tri, Some([h.u, h.v])) {
             o = p;
         } else {
             let wi = neg(d);
@@ -1809,10 +1848,23 @@ fn specular_guide(
             } else {
                 (mi.m.base_color, mi.m.roughness)
             };
+            let surf = mi.surface(tri, h.u, h.v, base, rough, n);
+            n = surf.normal;
             if backfacing {
                 n = neg(n);
             }
-            let cl = build_closure(mi, base, rough, n, ng, wi, backfacing, 0.0);
+            let cl = build_closure(
+                mi,
+                surf.base,
+                surf.rough,
+                surf.metallic,
+                surf.emission,
+                n,
+                ng,
+                wi,
+                backfacing,
+                0.0,
+            );
             let mut diff_alb = [0.0; 3];
             let mut spec_alb = [0.0; 3];
             let mut nsum = [0.0; 3];
@@ -1890,6 +1942,7 @@ mod guide_tests {
                 uv0: [0.0; 2],
                 uv1: [0.0; 2],
                 uv2: [0.0; 2],
+                extra_uv: [[0.; 2]; 3],
                 mat_idx: mat,
                 obj_idx: 0,
             }
@@ -1901,6 +1954,7 @@ mod guide_tests {
                 transparency: 0.0,
                 bump: None,
                 has_proc: false,
+                maps: None,
             }
         }
         for glass in [true, false] {
@@ -1945,6 +1999,10 @@ mod guide_tests {
                 lights,
                 max_bounce: 12,
                 pixel_spread: 0.001,
+                camera_background: None,
+                camera_background_map: None,
+                camera_basis: None,
+                raster_fog: None,
                 fog_density: 0.0,
                 fog_color: [0.0; 3],
                 fog_anisotropy: 0.0,
@@ -1991,6 +2049,7 @@ fn trace_path<const SPLIT: bool>(
     let mut aov_open = true;
     let mut aov_tp = [1.0f32; 3];
     let mut path_len = 0.0f32;
+    let mut raster_depth = None;
 
     loop {
         let hit = intersect(ctx.bvh4(), o, d, f32::INFINITY, skip);
@@ -2085,7 +2144,17 @@ fn trace_path<const SPLIT: bool>(
         }
 
         let Some(h) = hit else {
-            let le = ctx.env.eval(d);
+            let le = if camera_ray {
+                if let (Some(map), Some((fwd, right, up, hw, hh))) = (&ctx.camera_background_map, ctx.camera_basis) {
+                    let k = dot(d, fwd).max(1e-6);
+                    let v = map.sample([0.5 + 0.5 * dot(d, right) / (k * hw), 0.5 - 0.5 * dot(d, up) / (k * hh)]);
+                    [v[0], v[1], v[2]]
+                } else {
+                    ctx.camera_background.unwrap_or_else(|| ctx.env.eval(d))
+                }
+            } else {
+                ctx.env.eval(d)
+            };
             let w = if camera_ray || mis_pdf <= 0.0 {
                 1.0
             } else if let Some(e) = ctx.lights.env_entry {
@@ -2110,9 +2179,10 @@ fn trace_path<const SPLIT: bool>(
         let mut n = tri.interpolate_normal(h.u, h.v);
 
         // Alpha: stochastic transparent pass-through (keeps ray type and MIS state, like Cycles)
-        if mi.transparency > 0.0 {
+        let pass = mi.alpha_pass(tri, Some([h.u, h.v]));
+        if pass > 0.0 {
             let ua = s.next1();
-            if ua < mi.transparency {
+            if ua < pass {
                 n_transp += 1;
                 if n_transp >= MAX_TRANSPARENT {
                     break;
@@ -2123,6 +2193,9 @@ fn trace_path<const SPLIT: bool>(
             }
         }
 
+        if camera_ray && ctx.raster_fog.is_some() && raster_depth.is_none() {
+            raster_depth = Some(path_len * ctx.camera_basis.map_or(1., |b| dot(d, b.0)));
+        }
         // Textures in object space + bump. Bump is skipped once the path has scattered diffusely
         // (min_ray_pdf < 1, same signal Cycles uses for filter-glossy): it cannot be resolved in indirect
         // light and costs two extra texture-graph evaluations per hit.
@@ -2144,8 +2217,42 @@ fn trace_path<const SPLIT: bool>(
         } else {
             (mi.m.base_color, mi.m.roughness)
         };
+        let surf = mi.surface(tri, h.u, h.v, base, rough, n);
+        n = surf.normal;
         if backfacing {
             n = neg(n);
+        }
+
+        if mi.m.thickness == Some(0.0)
+            && mi.m.transmission >= 0.999
+            && surf.metallic <= 0.001
+            && surf.rough <= 0.001
+            && mi.m.clearcoat <= 0.001
+        {
+            // Smooth, zero-thickness sheet: no second refraction or finite medium.
+            // Both polygon orientations are incident from the surrounding medium.
+            let sn = ensure_valid_specular_reflection(ng, wi, n);
+            let (f, _) = fresnel_dielectric(dot(wi, sn).max(0.), mi.m.ior.max(1.001));
+            if s.next1() < f {
+                let wo = normalize(sub(scale(sn, 2. * dot(wi, sn)), wi));
+                if dot(wo, ng) <= 0. {
+                    break;
+                }
+                d = wo;
+                camera_ray = false;
+                mis_pdf = 0.;
+                bounce += 1;
+                o = offset_origin(p, ng, wo);
+            } else {
+                tp = mul(tp, surf.base);
+                o = offset_origin(p, ng, d);
+                n_transp += 1;
+            }
+            skip = h.tri;
+            if bounce >= ctx.max_bounce || n_transp >= MAX_TRANSPARENT {
+                break;
+            }
+            continue;
         }
 
         // Filter glossy
@@ -2156,7 +2263,18 @@ fn trace_path<const SPLIT: bool>(
             0.0
         };
 
-        let cl = build_closure(mi, base, rough, n, ng, wi, backfacing, blur);
+        let cl = build_closure(
+            mi,
+            surf.base,
+            surf.rough,
+            surf.metallic,
+            surf.emission,
+            n,
+            ng,
+            wi,
+            backfacing,
+            blur,
+        );
 
         // Emission (surface hit)
         if !is_zero(cl.emission) {
@@ -2337,6 +2455,15 @@ fn trace_path<const SPLIT: bool>(
         d = wo;
         skip = h.tri;
     }
+    if let (Some(fog), Some(z)) = (&ctx.raster_fog, raster_depth) {
+        let a = if fog.density > 0. {
+            1. - (-(fog.density * z).powi(2)).exp()
+        } else {
+            let t = ((z - fog.near) / (fog.far - fog.near).max(1e-6)).clamp(0., 1.);
+            t * t * (3. - 2. * t)
+        };
+        out.l = add(scale(out.l, 1. - a), scale(fog.color, a));
+    }
     out
 }
 
@@ -2361,7 +2488,18 @@ pub fn render_pathtrace_with_stats(
             eprintln!("hb: {what:<14} {:7.2} ms", t.elapsed().as_secs_f64() * 1e3);
         }
     };
-    let device = opts.device.resolve();
+    let mut device = opts.device.resolve();
+    if (scene
+        .materials
+        .values()
+        .any(|m| m.maps.is_some() || m.thickness.is_some())
+        || scene.environment.camera_background_map.is_some()
+        || scene.environment.raster_fog.is_some())
+        && device != RenderDevice::Cpu
+    {
+        eprintln!("neoblender: captured scene uses native CPU path (Metal image maps / raster fog / thin transmission not implemented)");
+        device = RenderDevice::Cpu;
+    }
     let want_cpu_bvh = !cfg!(target_os = "macos") || device == RenderDevice::Cpu;
     let tp = Instant::now();
     let (tris, cpu_bvh, materials, obj_ids, scene_radius) = if want_cpu_bvh {
@@ -2389,8 +2527,10 @@ pub fn render_pathtrace_with_stats(
             let transparency = (1.0 - m.alpha.clamp(0.0, 1.0)).clamp(0.0, 1.0);
             let bump = bump_params(&m.procedural);
             let has_proc = !matches!(m.procedural, ProceduralTex::None);
+            let maps = m.maps.as_ref().map(LoadedMaps::load);
             MatInfo {
                 m,
+                maps,
                 emission,
                 transparency,
                 bump,
@@ -2446,6 +2586,14 @@ pub fn render_pathtrace_with_stats(
         lights,
         max_bounce: opts.max_bounces.max(1),
         pixel_spread: 2.0 * half_h / h as f32,
+        camera_background: scene.environment.camera_background,
+        camera_background_map: scene
+            .environment
+            .camera_background_map
+            .as_ref()
+            .and_then(crate::textures::LoadedMap::load),
+        camera_basis: Some((fwd_f, right_f, up_f, half_w, half_h)),
+        raster_fog: scene.environment.raster_fog.clone(),
         fog_density: scene.environment.fog_density.max(0.0),
         fog_color: scene.environment.fog_color,
         fog_anisotropy: scene.environment.fog_anisotropy.clamp(-0.95, 0.95),
@@ -2522,6 +2670,7 @@ pub fn render_pathtrace_with_stats(
         trace_ms,
         used_device,
         transmissive,
+        scene.environment.bloom.as_ref(),
     )
 }
 
@@ -2791,6 +2940,7 @@ fn finish_render(
     trace_ms: f64,
     device: &'static str,
     transmissive: bool,
+    bloom: Option<&neoblender_ir::BloomSettings>,
 ) -> (ImageBuffer, PathTraceStats) {
     let wu = w as usize;
     if let Some(p) = neoblender_ir::envvar::var_os("DUMP_AOV") {
@@ -2816,7 +2966,7 @@ fn finish_render(
     let t1 = Instant::now();
     let mut denoiser = "none";
     let mut denoise_ms = 0.0;
-    let final_hdr = if let Some((out, ms)) = pre_denoised {
+    let mut final_hdr = if let Some((out, ms)) = pre_denoised {
         // Denoised on the GPU right behind the trace (metal_pt::render).
         denoiser = "metal-nn";
         denoise_ms = ms;
@@ -2882,6 +3032,9 @@ fn finish_render(
         denoise_ms = t1.elapsed().as_secs_f64() * 1000.0;
     }
 
+    if let Some(bloom) = bloom {
+        crate::bloom::apply(&mut final_hdr, w as usize, h as usize, bloom);
+    }
     let mut img = ImageBuffer::new(w, h, [0, 0, 0, 255]);
     let view = opts.view;
     let exposure = opts.exposure;
@@ -3135,7 +3288,16 @@ impl AnimSequenceRenderer {
         let total_tris = inc.tris.len();
 
         #[cfg(target_os = "macos")]
-        let (gpu, secondary) = if RenderDevice::Auto.resolve() != RenderDevice::Cpu && !inc.tris.is_empty() {
+        let (gpu, secondary) = if RenderDevice::Auto.resolve() != RenderDevice::Cpu
+            && !inc.tris.is_empty()
+            && !scene
+                .materials
+                .values()
+                .any(|m| m.maps.is_some() || m.thickness.is_some())
+            && scene.environment.camera_background_map.is_none()
+            && scene.environment.raster_fog.is_none()
+            && scene.environment.bloom.is_none()
+        {
             let mats: Vec<MatInfo> = inc
                 .materials
                 .iter()
@@ -3146,6 +3308,7 @@ impl AnimSequenceRenderer {
                     let has_proc = !matches!(m.procedural, ProceduralTex::None);
                     MatInfo {
                         m: m.clone(),
+                        maps: m.maps.as_ref().map(LoadedMaps::load),
                         emission,
                         transparency,
                         bump,
@@ -3167,6 +3330,10 @@ impl AnimSequenceRenderer {
                 lights,
                 max_bounce: 12,
                 pixel_spread: 1.0 / h as f32,
+                camera_background: scene.environment.camera_background,
+                camera_background_map: None,
+                camera_basis: None,
+                raster_fog: None,
                 fog_density: scene.environment.fog_density.max(0.0),
                 fog_color: scene.environment.fog_color,
                 fog_anisotropy: scene.environment.fog_anisotropy.clamp(-0.95, 0.95),

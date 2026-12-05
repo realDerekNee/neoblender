@@ -2227,6 +2227,7 @@ pub fn import_glb_bytes(bytes: &[u8]) -> Result<TriMesh, String> {
                 indices: tris,
                 skin_joints: Vec::new(),
                 skin_weights: Vec::new(),
+                extra_uvs: Vec::new(),
                 smooth_angle_deg: 35.0,
             };
 

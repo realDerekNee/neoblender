@@ -1,0 +1,327 @@
+//! CPU texture sampling for captured image materials. Pixels are immutable;
+//! color texels are linearized before interpolation, while data maps remain
+//! linear. The IR preserves the source UV transform and wrap/filter metadata.
+use crate::bvh::PackedTri;
+use neoblender_ir::{ImageMap, Material, MaterialMaps};
+use std::{
+    collections::HashMap,
+    sync::{Arc, Mutex, OnceLock, Weak},
+};
+
+#[derive(Debug)]
+struct Image {
+    width: u32,
+    height: u32,
+    rgba: Vec<u8>,
+}
+type ImageCache = Mutex<HashMap<String, Weak<Image>>>;
+static IMAGES: OnceLock<ImageCache> = OnceLock::new();
+fn load_image(path: &str) -> Result<Arc<Image>, String> {
+    let mut cache = IMAGES
+        .get_or_init(|| Mutex::new(HashMap::new()))
+        .lock()
+        .map_err(|_| "texture cache lock")?;
+    if let Some(image) = cache.get(path).and_then(Weak::upgrade) {
+        return Ok(image);
+    }
+    let file = std::fs::File::open(path).map_err(|e| format!("{path}: {e}"))?;
+    let mut decoder = png::Decoder::new(file);
+    decoder.set_transformations(png::Transformations::EXPAND | png::Transformations::STRIP_16);
+    let mut reader = decoder.read_info().map_err(|e| e.to_string())?;
+    let mut bytes = vec![0; reader.output_buffer_size()];
+    let info = reader.next_frame(&mut bytes).map_err(|e| e.to_string())?;
+    let n = info.width as usize * info.height as usize;
+    let mut rgba = Vec::with_capacity(n * 4);
+    let data = &bytes[..info.buffer_size()];
+    match info.color_type {
+        png::ColorType::Rgba => rgba.extend_from_slice(data),
+        png::ColorType::Rgb => {
+            for p in data.chunks_exact(3) {
+                rgba.extend_from_slice(&[p[0], p[1], p[2], 255])
+            }
+        }
+        png::ColorType::Grayscale => {
+            for &v in data {
+                rgba.extend_from_slice(&[v, v, v, 255])
+            }
+        }
+        png::ColorType::GrayscaleAlpha => {
+            for p in data.chunks_exact(2) {
+                rgba.extend_from_slice(&[p[0], p[0], p[0], p[1]])
+            }
+        }
+        _ => return Err("unsupported PNG color type".into()),
+    }
+    if rgba.len() != n * 4 {
+        return Err("invalid image size".into());
+    }
+    let img = Arc::new(Image {
+        width: info.width,
+        height: info.height,
+        rgba,
+    });
+    cache.insert(path.to_owned(), Arc::downgrade(&img));
+    Ok(img)
+}
+fn linear(v: u8, srgb: bool) -> f32 {
+    if !srgb {
+        return v as f32 / 255.0;
+    }
+    static LUT: OnceLock<[f32; 256]> = OnceLock::new();
+    LUT.get_or_init(|| {
+        std::array::from_fn(|i| {
+            let x = i as f32 / 255.;
+            if x <= 0.04045 {
+                x / 12.92
+            } else {
+                ((x + 0.055) / 1.055).powf(2.4)
+            }
+        })
+    })[v as usize]
+}
+#[derive(Debug, Clone)]
+pub(crate) struct LoadedMap {
+    spec: ImageMap,
+    image: Arc<Image>,
+}
+impl LoadedMap {
+    pub(crate) fn load(spec: &ImageMap) -> Option<Self> {
+        match load_image(&spec.path) {
+            Ok(image) => Some(Self {
+                spec: spec.clone(),
+                image,
+            }),
+            Err(e) => {
+                eprintln!("neoblender texture: {e}");
+                None
+            }
+        }
+    }
+    fn transform(&self, uv: [f32; 2]) -> [f32; 2] {
+        let m = self.spec.transform;
+        [m[0] * uv[0] + m[3] * uv[1] + m[6], m[1] * uv[0] + m[4] * uv[1] + m[7]]
+    }
+    fn index(i: i64, n: u32, wrap: u32) -> usize {
+        let n = n as i64;
+        match wrap {
+            1000 => i.rem_euclid(n) as usize,
+            1002 => {
+                let x = i.rem_euclid(n * 2);
+                if x >= n {
+                    (n * 2 - 1 - x) as usize
+                } else {
+                    x as usize
+                }
+            }
+            _ => i.clamp(0, n - 1) as usize,
+        }
+    }
+    fn texel(&self, x: i64, y: i64) -> [f32; 4] {
+        let i = (Self::index(y, self.image.height, self.spec.wrap_t) * self.image.width as usize
+            + Self::index(x, self.image.width, self.spec.wrap_s))
+            * 4;
+        let p = &self.image.rgba[i..i + 4];
+        [
+            linear(p[0], self.spec.srgb),
+            linear(p[1], self.spec.srgb),
+            linear(p[2], self.spec.srgb),
+            p[3] as f32 / 255.,
+        ]
+    }
+    pub(crate) fn sample(&self, uv: [f32; 2]) -> [f32; 4] {
+        let [u, mut v] = self.transform(uv);
+        if self.spec.flip_y {
+            v = 1. - v;
+        }
+        if !u.is_finite() || !v.is_finite() {
+            return [1.; 4];
+        }
+        let x = u * self.image.width as f32 - 0.5;
+        let y = v * self.image.height as f32 - 0.5;
+        if self.spec.nearest {
+            return self.texel((x + 0.5).floor() as i64, (y + 0.5).floor() as i64);
+        }
+        let x0 = x.floor();
+        let y0 = y.floor();
+        let fx = x - x0;
+        let fy = y - y0;
+        let a = self.texel(x0 as i64, y0 as i64);
+        let b = self.texel(x0 as i64 + 1, y0 as i64);
+        let c = self.texel(x0 as i64, y0 as i64 + 1);
+        let d = self.texel(x0 as i64 + 1, y0 as i64 + 1);
+        std::array::from_fn(|i| (a[i] * (1. - fx) + b[i] * fx) * (1. - fy) + (c[i] * (1. - fx) + d[i] * fx) * fy)
+    }
+}
+#[derive(Debug, Clone)]
+pub(crate) struct LoadedMaps {
+    base: Option<LoadedMap>,
+    rough: Option<LoadedMap>,
+    metallic: Option<LoadedMap>,
+    emission: Option<LoadedMap>,
+    alpha: Option<LoadedMap>,
+    normal: Option<LoadedMap>,
+    ao: Option<LoadedMap>,
+    scale: [f32; 2],
+    ao_strength: f32,
+    alpha_test: f32,
+    transparent: bool,
+    pub(crate) unlit: bool,
+}
+#[derive(Clone, Copy)]
+pub(crate) struct Surface {
+    pub(crate) base: [f32; 3],
+    pub(crate) rough: f32,
+    pub(crate) metallic: f32,
+    pub(crate) emission: [f32; 3],
+    pub(crate) normal: [f32; 3],
+}
+fn dot(a: [f32; 3], b: [f32; 3]) -> f32 {
+    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+}
+fn cross(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
+    [
+        a[1] * b[2] - a[2] * b[1],
+        a[2] * b[0] - a[0] * b[2],
+        a[0] * b[1] - a[1] * b[0],
+    ]
+}
+fn norm(a: [f32; 3]) -> [f32; 3] {
+    let l = dot(a, a).sqrt();
+    if l > 1e-12 {
+        a.map(|x| x / l)
+    } else {
+        [0.; 3]
+    }
+}
+fn sample(map: &Option<LoadedMap>, t: &PackedTri, u: f32, v: f32) -> [f32; 4] {
+    map.as_ref().map_or([1.; 4], |m| m.sample(uv(t, u, v, m.spec.uv_set)))
+}
+fn tri_uvs(t: &PackedTri, set: u32) -> [[f32; 2]; 3] {
+    if set == 1 {
+        t.extra_uv
+    } else {
+        [t.uv0, t.uv1, t.uv2]
+    }
+}
+fn uv(t: &PackedTri, u: f32, v: f32, set: u32) -> [f32; 2] {
+    let w = 1. - u - v;
+    let [a, b, c] = tri_uvs(t, set);
+    std::array::from_fn(|i| w * a[i] + u * b[i] + v * c[i])
+}
+impl LoadedMaps {
+    pub(crate) fn load(s: &MaterialMaps) -> Self {
+        let l = |o: &Option<ImageMap>| o.as_ref().and_then(LoadedMap::load);
+        Self {
+            base: l(&s.base_color),
+            rough: l(&s.roughness),
+            metallic: l(&s.metallic),
+            emission: l(&s.emissive),
+            alpha: l(&s.alpha),
+            normal: l(&s.normal),
+            ao: l(&s.ao),
+            scale: s.normal_scale,
+            ao_strength: s.ao_strength,
+            alpha_test: s.alpha_test,
+            transparent: s.transparent,
+            unlit: s.unlit,
+        }
+    }
+    pub(crate) fn has_alpha(&self) -> bool {
+        self.transparent || self.alpha_test > 0.
+    }
+    pub(crate) fn spatial_emission(&self) -> bool {
+        self.emission.is_some() || self.unlit
+    }
+    pub(crate) fn transparency(&self, m: &Material, t: &PackedTri, u: f32, v: f32) -> f32 {
+        let a = (m.alpha * sample(&self.base, t, u, v)[3] * sample(&self.alpha, t, u, v)[1]).clamp(0., 1.);
+        if self.alpha_test > 0. && a < self.alpha_test {
+            1.
+        } else if self.transparent {
+            1. - a
+        } else {
+            0.
+        }
+    }
+    pub(crate) fn shade(&self, m: &Material, t: &PackedTri, u: f32, v: f32, mut surf: Surface) -> Surface {
+        let b = sample(&self.base, t, u, v);
+        let e = sample(&self.emission, t, u, v);
+        // AO is a raster approximation to indirect occlusion, not a second
+        // physical occluder. Preserve it as an albedo modulation for now.
+        let ao = 1. + (sample(&self.ao, t, u, v)[0] - 1.) * self.ao_strength.clamp(0., 1.);
+        surf.base = std::array::from_fn(|i| surf.base[i] * b[i] * ao);
+        surf.rough *= sample(&self.rough, t, u, v)[1];
+        surf.metallic *= sample(&self.metallic, t, u, v)[2];
+        surf.emission = std::array::from_fn(|i| surf.emission[i] * if self.unlit { b[i] } else { e[i] });
+        if let Some(map) = &self.normal {
+            let n = surf.normal;
+            let [p0, p1, p2] = tri_uvs(t, map.spec.uv_set).map(|uv| map.transform(uv));
+            let du = [p1[0] - p0[0], p1[1] - p0[1]];
+            let dv = [p2[0] - p0[0], p2[1] - p0[1]];
+            let det = du[0] * dv[1] - du[1] * dv[0];
+            if det.abs() > 1e-10 {
+                let tr: [f32; 3] = std::array::from_fn(|i| (t.e1[i] * dv[1] - t.e2[i] * du[1]) / det);
+                let br: [f32; 3] = std::array::from_fn(|i| (t.e2[i] * du[0] - t.e1[i] * dv[0]) / det);
+                let dt = dot(tr, n);
+                let tangent = norm(std::array::from_fn(|i| tr[i] - n[i] * dt));
+                let mut bitangent = cross(n, tangent);
+                if dot(bitangent, br) < 0. {
+                    bitangent = bitangent.map(|x| -x);
+                }
+                let c = map.sample(uv(t, u, v, map.spec.uv_set));
+                let local = [
+                    (2. * c[0] - 1.) * self.scale[0],
+                    (2. * c[1] - 1.) * self.scale[1],
+                    2. * c[2] - 1.,
+                ];
+                let bumped = norm(std::array::from_fn(|i| {
+                    tangent[i] * local[0] + bitangent[i] * local[1] + n[i] * local[2]
+                }));
+                if dot(bumped, bumped) > 0. {
+                    surf.normal = bumped;
+                }
+            }
+        }
+        let _ = m;
+        surf
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn map(srgb: bool, flip_y: bool, nearest: bool) -> LoadedMap {
+        LoadedMap {
+            spec: ImageMap {
+                path: String::new(),
+                transform: [1., 0., 0., 0., 1., 0., 0., 0., 1.],
+                wrap_s: 1000,
+                wrap_t: 1001,
+                flip_y,
+                srgb,
+                channel: 0,
+                uv_set: 0,
+                nearest,
+            },
+            image: Arc::new(Image {
+                width: 2,
+                height: 2,
+                rgba: vec![0, 0, 0, 255, 255, 255, 255, 255, 128, 64, 32, 128, 64, 128, 255, 64],
+            }),
+        }
+    }
+    #[test]
+    fn uv_wrap_orientation_and_color_space() {
+        let a = map(true, false, true);
+        assert_eq!(a.sample([0.25, 0.25]), [0., 0., 0., 1.]);
+        assert_eq!(a.sample([1.75, 0.25]), [1., 1., 1., 1.]);
+        let b = map(true, true, true);
+        let c = b.sample([0.25, 0.25]);
+        assert!((c[0] - 0.21586).abs() < 0.0001);
+        assert!((c[3] - 128. / 255.).abs() < 1e-6);
+        let c = map(false, true, true).sample([0.25, 0.25]);
+        assert!((c[0] - 128. / 255.).abs() < 1e-6);
+        let c = map(true, false, false).sample([0.5, 0.25]);
+        assert!((c[0] - 0.5).abs() < 1e-6);
+    }
+}

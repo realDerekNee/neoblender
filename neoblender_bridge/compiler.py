@@ -14,6 +14,7 @@ Compiles NeoBlender's JSON Scene IR into native Blender datablocks:
 
 from __future__ import annotations
 
+import json
 import math
 import os
 import time
@@ -366,6 +367,13 @@ def _build_mesh(mesh_id: str, spec: Dict[str, Any]) -> bpy.types.Mesh:
         uv_layer = mesh.uv_layers.new(name="UVMap")
         uv_layer.data.foreach_set("uv", uv[tri.ravel()].ravel())
 
+    uv2 = _flat_array(spec.get("extra_uvs"), np.float32, 2)
+    if len(uv2)==n_verts and n_loops>0:
+        uv_layer=mesh.uv_layers.new(name="UVMap1");uv_layer.data.foreach_set("uv",uv2[tri.ravel()].ravel())
+    # Retain evaluated source normals (e.g. glTF hard/smooth seams).
+    normal = _flat_array(spec.get("normals"), np.float32, 3)
+    if len(normal) == n_verts and n_tris and smooth_angle >= 179.9:
+        mesh.normals_split_custom_set_from_vertices(normal.tolist())
     mesh.update()
     return mesh
 
@@ -424,6 +432,54 @@ def _build_material(mat_id: str, spec: Dict[str, Any]) -> bpy.types.Material:
     _set_input_default(bsdf, emission_strength, "Emission Strength")
     _set_input_default(bsdf, alpha, "Alpha")
 
+    if spec.get("maps"):
+        _attach_image_maps(nt, bsdf, out_node, spec)
+
+    # A positive Three.js thickness is a nominal screen-space slab, not
+    # necessarily the modeled solid depth. For pure transmission apply its
+    # Beer–Lambert attenuation to the front face only (Cycles uses sqrt(base)
+    # for each transmitting interface). Preserve the image-map link, if any.
+    thickness=spec.get("thickness") or 0
+    distance=spec.get("attenuation_distance")
+    attenuation=spec.get("attenuation_color")
+    if thickness>0 and distance and distance>0 and attenuation and transmission>=.999 and metallic<=.001:
+        factor=[max(0.,min(1.,float(c)))**(2*thickness/distance) for c in attenuation]
+        base=bsdf.inputs["Base Color"]
+        original=base.links[0].from_socket if base.is_linked else None
+        multiply=nodes.new("ShaderNodeMixRGB");multiply.blend_type="MULTIPLY"
+        geo=nodes.new("ShaderNodeNewGeometry");front=nodes.new("ShaderNodeMath");front.operation="SUBTRACT";front.inputs[0].default_value=1
+        links.new(geo.outputs["Backfacing"],front.inputs[1]);links.new(front.outputs[0],multiply.inputs[0]);multiply.inputs[2].default_value=_rgba(factor)
+        if original:links.new(original,multiply.inputs[1])
+        else:multiply.inputs[1].default_value=base.default_value
+        links.new(multiply.outputs[0],base)
+
+    if spec.get("thickness") == 0 and transmission >= .999 and metallic <= .001 and roughness <= .001 and clearcoat <= .001:
+        # Zero-thickness smooth dielectric sheet: reflection + non-refracting transmission.
+        def scalar(op,a,b=None):
+            node=nodes.new("ShaderNodeMath");node.operation=op
+            for j,v in enumerate((a,b)):
+                if v is None: continue
+                if isinstance(v,(int,float)):node.inputs[j].default_value=v
+                else:links.new(v,node.inputs[j])
+            return node.outputs[0]
+        geom=nodes.new("ShaderNodeNewGeometry");dot=nodes.new("ShaderNodeVectorMath");dot.operation="DOT_PRODUCT"
+        links.new(geom.outputs["Incoming"],dot.inputs[0]);links.new(geom.outputs["Normal"],dot.inputs[1])
+        ci=scalar("ABSOLUTE",dot.outputs["Value"])
+        ct=scalar("SQRT",scalar("MAXIMUM",0,scalar("SUBTRACT",1,scalar("DIVIDE",scalar("SUBTRACT",1,scalar("MULTIPLY",ci,ci)),ior*ior))))
+        a=scalar("MULTIPLY",ior,ct);b=scalar("MULTIPLY",ior,ci)
+        rs=scalar("DIVIDE",scalar("SUBTRACT",ci,a),scalar("ADD",ci,a));rp=scalar("DIVIDE",scalar("SUBTRACT",b,ct),scalar("ADD",b,ct))
+        fresnel=scalar("MULTIPLY",.5,scalar("ADD",scalar("MULTIPLY",rs,rs),scalar("MULTIPLY",rp,rp)))
+        mirror=nodes.new("ShaderNodeBsdfGlossy");mirror.inputs["Roughness"].default_value=0
+        transparent=nodes.new("ShaderNodeBsdfTransparent");transparent.inputs["Color"].default_value=_rgba(base_color)
+        interface=nodes.new("ShaderNodeMixShader");links.new(fresnel,interface.inputs[0]);links.new(transparent.outputs[0],interface.inputs[1]);links.new(mirror.outputs[0],interface.inputs[2])
+        if spec.get("maps",{}).get("transparent"):
+            passthrough=nodes.new("ShaderNodeBsdfTransparent");mix=nodes.new("ShaderNodeMixShader")
+            sock=bsdf.inputs["Alpha"]
+            if sock.is_linked: links.new(sock.links[0].from_socket,mix.inputs[0])
+            else: mix.inputs[0].default_value=sock.default_value
+            links.new(passthrough.outputs[0],mix.inputs[1]);links.new(interface.outputs[0],mix.inputs[2]);links.new(mix.outputs[0],out_node.inputs["Surface"])
+        else: links.new(interface.outputs[0],out_node.inputs["Surface"])
+
     # Procedural texture graph
     proc = spec.get("procedural") or {"type": "none"}
     proc_type = proc.get("type", "none")
@@ -437,6 +493,110 @@ def _build_material(mat_id: str, spec: Dict[str, Any]) -> bpy.types.Material:
         )
 
     return mat
+
+
+def _attach_image_maps(nt, bsdf, out_node, spec):
+    """Translate captured PBR texture factors and UV transforms; no palette."""
+    nodes, links = nt.nodes, nt.links
+    maps = spec["maps"]
+    def math_node(op, a, b=None):
+        n = nodes.new("ShaderNodeMath"); n.operation = op
+        for j, x in enumerate((a, b)):
+            if x is None: continue
+            if isinstance(x, (int, float)): n.inputs[j].default_value = x
+            else: links.new(x, n.inputs[j])
+        return n.outputs[0]
+    def mul_color(a, b):
+        n = nodes.new("ShaderNodeMixRGB"); n.blend_type = "MULTIPLY"; n.inputs[0].default_value = 1
+        for j, x in enumerate((a, b), 1):
+            if isinstance(x, (list, tuple)): n.inputs[j].default_value = _rgba(x)
+            else: links.new(x, n.inputs[j])
+        return n.outputs[0]
+    tex_nodes={}
+    def tex(key):
+        m=maps.get(key)
+        if not m or not os.path.isfile(m["path"]): return None
+        k=str(m)
+        if k in tex_nodes: return tex_nodes[k]
+        n=nodes.new("ShaderNodeTexImage")
+        # Different interpretations of the same file must not mutate a shared image.
+        name=m["path"]+("#srgb" if m["srgb"] else "#linear")
+        img=bpy.data.images.get(name)
+        if img is None:
+            img=bpy.data.images.load(m["path"],check_existing=False); img.name=name
+            img.colorspace_settings.name="sRGB" if m["srgb"] else "Non-Color"
+        n.image=img; n.interpolation="Closest" if m.get("nearest") else "Linear"
+        n.extension="EXTEND"
+        uv=nodes.new("ShaderNodeUVMap"); uv.uv_map="UVMap1" if m.get("uv_set")==1 else "UVMap"
+        sep=nodes.new("ShaderNodeSeparateXYZ"); links.new(uv.outputs[0],sep.inputs[0])
+        x,y=sep.outputs[0],sep.outputs[1]; t=m["transform"]
+        if t==[1,0,0,0,1,0,0,0,1] and m["flip_y"] and m["wrap_s"]==m["wrap_t"]:
+            n.extension={1000:"REPEAT",1001:"EXTEND",1002:"MIRROR"}.get(m["wrap_s"],"EXTEND")
+            links.new(uv.outputs[0],n.inputs["Vector"]);tex_nodes[k]=n
+            return n
+        u=math_node("ADD",math_node("ADD",math_node("MULTIPLY",x,t[0]),math_node("MULTIPLY",y,t[3])),t[6])
+        v=math_node("ADD",math_node("ADD",math_node("MULTIPLY",x,t[1]),math_node("MULTIPLY",y,t[4])),t[7])
+        def wrap(v, mode):
+            if mode==1000: return math_node("FRACT",v)
+            if mode==1002: return math_node("PINGPONG",v,1.)
+            return v
+        u=wrap(u,m["wrap_s"]); v=wrap(v,m["wrap_t"])
+        if not m["flip_y"]: v=math_node("SUBTRACT",1.,v)
+        xy=nodes.new("ShaderNodeCombineXYZ"); links.new(u,xy.inputs[0]); links.new(v,xy.inputs[1])
+        links.new(xy.outputs[0],n.inputs["Vector"]);tex_nodes[k]=n
+        return n
+    def channel(n,i):
+        sep=nodes.new("ShaderNodeSeparateColor"); links.new(n.outputs["Color"],sep.inputs[0]); return sep.outputs[i]
+    base=tex("base_color")
+    factor=spec.get("emission" if maps.get("unlit") else "base_color",[1,1,1])
+    if spec.get("_object_color"):factor=nodes.new("ShaderNodeObjectInfo").outputs["Color"]
+    color=mul_color(base.outputs["Color"],factor) if base else None
+    ao=tex("ao")
+    if ao and not maps.get("unlit"):
+        fac=float(maps.get("ao_strength",1))
+        a=math_node("ADD",1-fac,math_node("MULTIPLY",channel(ao,0),fac))
+        if color is None:
+            color=mul_color(a,spec.get("base_color",[1,1,1]))
+        else: color=mul_color(a,color)
+    if color is not None:
+        links.new(color,bsdf.inputs["Emission Color" if maps.get("unlit") else "Base Color"])
+    for key,ch,socket in (("roughness",1,"Roughness"),("metallic",2,"Metallic")):
+        n=tex(key)
+        if n: links.new(math_node("MULTIPLY",channel(n,ch),float(spec.get(key,1))),bsdf.inputs[socket])
+    e=tex("emissive")
+    if e and not maps.get("unlit"):
+        links.new(mul_color(e.outputs["Color"],spec.get("emission",[0,0,0])),bsdf.inputs["Emission Color"])
+    n=tex("normal")
+    if n:
+        normal=nodes.new("ShaderNodeNormalMap");normal.uv_map="UVMap1" if maps.get("normal",{}).get("uv_set")==1 else "UVMap"
+        ns=maps.get("normal_scale",[1,1])
+        if ns[0]!=ns[1] or ns[0]<0:
+            sep=nodes.new("ShaderNodeSeparateColor");links.new(n.outputs["Color"],sep.inputs[0])
+            combine=nodes.new("ShaderNodeCombineColor")
+            for j in (0,1):links.new(math_node("ADD",.5,math_node("MULTIPLY",math_node("SUBTRACT",sep.outputs[j],.5),float(ns[j]))),combine.inputs[j])
+            links.new(sep.outputs[2],combine.inputs[2]);links.new(combine.outputs[0],normal.inputs["Color"])
+            normal.inputs["Strength"].default_value=1
+        else:
+            normal.inputs["Strength"].default_value=float(ns[0]);links.new(n.outputs["Color"],normal.inputs["Color"])
+        links.new(normal.outputs[0],bsdf.inputs["Normal"])
+    if maps.get("transparent") or maps.get("alpha_test",0)>0:
+        alpha=float(spec.get("alpha",1))
+        if base: alpha=math_node("MULTIPLY",alpha,base.outputs["Alpha"])
+        am=tex("alpha")
+        if am: alpha=math_node("MULTIPLY",alpha,channel(am,1))
+        if maps.get("alpha_test",0)>0: alpha=math_node("GREATER_THAN",alpha,float(maps["alpha_test"]))
+        if not isinstance(alpha,(int,float)): links.new(alpha,bsdf.inputs["Alpha"])
+    if maps.get("unlit"):
+        # Pure emission: no specular lobe on MeshBasicMaterial.
+        emit=nodes.new("ShaderNodeEmission")
+        if color is not None: links.new(color,emit.inputs["Color"])
+        else: emit.inputs["Color"].default_value=_rgba(spec.get("emission",[1,1,1]))
+        if maps.get("transparent") or maps.get("alpha_test",0)>0:
+            tr=nodes.new("ShaderNodeBsdfTransparent");mix=nodes.new("ShaderNodeMixShader")
+            if isinstance(alpha,(int,float)): mix.inputs[0].default_value=alpha
+            else: links.new(alpha,mix.inputs[0])
+            links.new(tr.outputs[0],mix.inputs[1]);links.new(emit.outputs[0],mix.inputs[2]);links.new(mix.outputs[0],out_node.inputs["Surface"])
+        else: links.new(emit.outputs[0],out_node.inputs["Surface"])
 
 
 def _attach_procedural_nodes(
@@ -628,6 +788,43 @@ def _attach_procedural_nodes(
 # ---------------------------------------------------------------------------
 
 
+def _build_capture_compositor(scene, env):
+    """Source depth fog and bloom replay in the Cycles compositor."""
+    fog=env.get("raster_fog");bloom=env.get("bloom")
+    if not fog and not bloom: return
+    group=bpy.data.node_groups.new("NeoBlender Capture Compositor","CompositorNodeTree")
+    scene.compositing_node_group=group
+    group.interface.new_socket(name="Image",in_out="OUTPUT",socket_type="NodeSocketColor")
+    nodes,links=group.nodes,group.links
+    if fog: scene.view_layers[0].use_pass_z=True
+    render=nodes.new("CompositorNodeRLayers"); image=render.outputs["Image"]
+    def math(op,a,b=None):
+        n=nodes.new("ShaderNodeMath");n.operation=op
+        for i,v in enumerate((a,b)):
+            if v is None: continue
+            if isinstance(v,(int,float)):n.inputs[i].default_value=v
+            else:links.new(v,n.inputs[i])
+        return n.outputs[0]
+    if fog:
+        z=render.outputs["Depth"]
+        if fog.get("density",0)>0:
+            f=math("MULTIPLY",z,float(fog["density"]))
+            fac=math("SUBTRACT",1.,math("EXPONENT",math("MULTIPLY",-1.,math("MULTIPLY",f,f))))
+        else:
+            t=math("MINIMUM",1.,math("MAXIMUM",0.,math("DIVIDE",math("SUBTRACT",z,float(fog["near"])),max(1.e-6,float(fog["far"])-float(fog["near"])))))
+            fac=math("MULTIPLY",math("MULTIPLY",t,t),math("SUBTRACT",3.,math("MULTIPLY",2.,t)))
+        fac=math("MULTIPLY",fac,math("LESS_THAN",z,1.e9))
+        mix=nodes.new("ShaderNodeMix");mix.data_type="RGBA";links.new(fac,mix.inputs[0]);links.new(image,mix.inputs[6]);mix.inputs[7].default_value=_rgba(fog["color"]);image=mix.outputs[2]
+    if bloom:
+        glare=nodes.new("CompositorNodeGlare")
+        glare.inputs["Type"].default_value="Fog Glow"
+        glare.inputs["Threshold"].default_value=float(bloom["threshold"])
+        glare.inputs["Strength"].default_value=float(bloom["strength"])
+        glare.inputs["Size"].default_value=float(bloom["radius"])
+        links.new(image,glare.inputs["Image"]);image=glare.outputs["Image"]
+    out=nodes.new("NodeGroupOutput");links.new(image,out.inputs["Image"])
+
+
 def _build_environment(scene: bpy.types.Scene, env: Dict[str, Any]) -> None:
     world = scene.world
     if world is None:
@@ -649,6 +846,24 @@ def _build_environment(scene: bpy.types.Scene, env: Dict[str, Any]) -> None:
     bg.inputs["Strength"].default_value = strength
     bg.inputs["Color"].default_value = _rgba(bg_color)
     links.new(bg.outputs["Background"], out.inputs["Surface"])
+
+    # Camera visibility is independent of the lighting environment.
+    if env.get("camera_background") is not None or env.get("camera_background_map"):
+        camera_bg = nodes.new("ShaderNodeBackground")
+        camera_bg.inputs["Strength"].default_value = 1
+        camera_bg.inputs["Color"].default_value = _rgba(env.get("camera_background",[0,0,0]))
+        spec=env.get("camera_background_map")
+        if spec and os.path.isfile(spec["path"]):
+            tex=nodes.new("ShaderNodeTexImage");tex.image=bpy.data.images.load(spec["path"],check_existing=True)
+            tex.extension="EXTEND"
+            coords=nodes.new("ShaderNodeTexCoord")
+            links.new(coords.outputs["Window"],tex.inputs["Vector"])
+            links.new(tex.outputs["Color"],camera_bg.inputs["Color"])
+        lightpath = nodes.new("ShaderNodeLightPath")
+        mix=nodes.new("ShaderNodeMixShader")
+        links.new(lightpath.outputs["Is Camera Ray"],mix.inputs[0])
+        links.new(bg.outputs[0],mix.inputs[1]);links.new(camera_bg.outputs[0],mix.inputs[2])
+        links.new(mix.outputs[0],out.inputs["Surface"])
 
     # Homogeneous world volume scattering (matches NeoBlender's volumetric path tracer)
     fog_density = float(env.get("fog_density", 0.0))
@@ -1358,8 +1573,22 @@ def compile_scene(
     # 4. Materials (Principled BSDF + Procedural Shader Node graphs)
     mats_spec: Dict[str, Dict[str, Any]] = scene_dict.get("materials") or {}
     bpy_mats: Dict[str, bpy.types.Material] = {}
+    # A captured InstancedMesh can have thousands of RGB tints on one
+    # textured shader. Group strictly identical base-map shaders except the
+    # tint, and carry the tint in Object Info; this avoids N full node trees.
+    groups={};object_tints={}
     for mat_id, mspec in mats_spec.items():
-        bpy_mats[mat_id] = _build_material(mat_id, mspec)
+        m=mspec.get("maps") or {}
+        if m.get("base_color") and not m.get("unlit") and not m.get("transparent") and not m.get("alpha_test") and (mspec.get("procedural") or {"type":"none"}).get("type")=="none":
+            key=json.dumps({k:v for k,v in mspec.items() if k!="base_color"},sort_keys=True)
+            groups.setdefault(key,[]).append(mat_id)
+    for ids in groups.values():
+        if len(ids)<16: continue
+        shader=_build_material(ids[0],{**mats_spec[ids[0]],"_object_color":True})
+        for mat_id in ids:
+            bpy_mats[mat_id]=shader;object_tints[mat_id]=_rgba(mats_spec[mat_id]["base_color"])
+    for mat_id, mspec in mats_spec.items():
+        if mat_id not in bpy_mats:bpy_mats[mat_id] = _build_material(mat_id, mspec)
 
     _lap("materials")
     # 5. Objects & Collections
@@ -1378,6 +1607,7 @@ def compile_scene(
         # Assign material while preserving shared Mesh datablocks across instances
         mat_id = ospec.get("material_id", "")
         bpy_mat = bpy_mats.get(mat_id)
+        if mat_id in object_tints: obj.color=object_tints[mat_id]
         if bpy_mat is not None:
             if len(bpy_mesh.materials) == 0:
                 bpy_mesh.materials.append(bpy_mat)
@@ -1440,6 +1670,7 @@ def compile_scene(
 
     # 8. World Environment
     _build_environment(scene, scene_dict.get("environment") or {})
+    _build_capture_compositor(scene, scene_dict.get("environment") or {})
 
     # 9. Cameras
     cameras_spec: List[Dict[str, Any]] = scene_dict.get("cameras") or []
@@ -1482,6 +1713,14 @@ def compile_scene(
     # 11. Auto-configure Cycles GPU + OIDN denoiser, pin light paths and colour management
     configure_cycles_device(scene, prefer_gpu=True)
     configure_render_look(scene)
+    captured=scene_dict.get("capture_display")
+    if captured:
+        # Current Blender OCIO includes Khronos PBR Neutral; ACES variants
+        # aren't identical to the small three.js ACES fit.
+        name={"standard":"Standard","neutral":"Khronos PBR Neutral","aces-three":"ACES 2.0","agx-three":"AgX"}.get(captured["look"],"AgX")
+        try: scene.view_settings.view_transform=name
+        except Exception: pass
+        scene.view_settings.exposure=float(captured["exposure"])
 
     _lap("render_config")
     # 12. Save .blend if requested
