@@ -3349,6 +3349,8 @@ pub(crate) struct AnimPostprocess {
     #[cfg(target_os = "macos")]
     temporal: Option<crate::temporal::TemporalFilter>,
     #[cfg(target_os = "macos")]
+    metal_post: Option<crate::metal_post::MetalPost>,
+    #[cfg(target_os = "macos")]
     static_epoch: Option<usize>,
     #[cfg(target_os = "macos")]
     static_cache: [Option<(crate::metal_pt::AnimFrameGpu, crate::temporal::CameraFrame)>; 4],
@@ -3366,6 +3368,14 @@ impl AnimPostprocess {
             #[cfg(target_os = "macos")]
             temporal: _temporal_stability
                 .then(|| crate::temporal::TemporalFilter::new(_width as usize, _height as usize)),
+            #[cfg(target_os = "macos")]
+            metal_post: if _temporal_stability && neoblender_ir::envvar::var("ANIM_GPU_POST").is_ok_and(|s| s == "1") {
+                crate::metal_post::MetalPost::new(_width, _height)
+                    .map_err(|e| eprintln!("hb: GPU postprocess: {e}"))
+                    .ok()
+            } else {
+                None
+            },
             #[cfg(target_os = "macos")]
             static_epoch: None,
             #[cfg(target_os = "macos")]
@@ -3411,6 +3421,19 @@ impl AnimPostprocess {
         frame_out: crate::metal_pt::AnimFrameGpu,
         cam_main: crate::temporal::CameraFrame,
     ) -> ImageBuffer {
+        if let Some(post) = &mut self.metal_post {
+            let start = Instant::now();
+            match post.render(&frame_out, cam_main) {
+                Ok(image) => {
+                    self.tone_ms += start.elapsed().as_secs_f64() * 1e3;
+                    return image;
+                }
+                Err(e) => {
+                    eprintln!("hb: GPU postprocess fallback: {e}");
+                    self.metal_post = None;
+                }
+            }
+        }
         let final_hdr: &[[f32; 3]] = if let Some(ref mut tf) = self.temporal {
             let ttf = Instant::now();
             let filtered = tf.filter_frame(

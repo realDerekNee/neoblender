@@ -432,3 +432,94 @@ problem remains for competing distinct co-planar intersections. Need
 object-aware hit event ordering and robust paired-interface handling,
 not arbitrary substrate/glass material priority. Neither the original
 geometry nor `on()` has been changed.
+
+## Round 11 — restrict exact continuation to the transmissive source
+
+The R10 scene-wide test (`FC_HAS_TRANSMISSION`) was too broad: opaque
+BSDF scatters in a scene containing one glass material needlessly used exact
+candidate enumeration. R11 retains the original, ray-side geometric-normal
+origin offset for ordinary opaque and null/alpha paths. Only a *real BSDF
+scatter on a material with nonzero physical transmission* can mark the exact
+interior-triangle origin, regardless of whether that particular sample reflects
+or refracts. The old barycentric edge guard remains. The test must use the
+resolved material, not a scene-level `has_transmission` flag alone.
+
+Metal uses one additional bit of the existing skip-primitive word to identify
+which acceleration structure owns the source triangle. Only that AS requires
+forced non-opaque candidate enumeration to reject the source; the other AS can
+use hardware closest-hit. Preserve the strict nearest comparison and the
+all-ones no-source sentinel; the remaining 30 bits hold the unique flattened
+triangle index. The uncommon exact traversal is outlined to avoid incorporating
+its entire live working set into the usual intersection helper. Both the
+megakernel and wavefront use these semantics. CPU/OptiX should follow the
+semantic rule, not copy the literal payload encoding; this is not a claim of
+cross-backend numerical parity. A hardware-first/second-query-on-self-hit
+variant gave byte-identical 2048-spp results in the four probes and turntable,
+but did not consistently reduce time. It is not the shipped helper.
+
+### Contact parity remains open
+
+M4 Max, unchanged meshes, Cycles Metal raw 2048-spp references and frozen
+R10 executable: R10 -> R11 base ROI on the 640x480 turntable
+33.464 -> 33.288 dB, signed linear mean error +0.943% -> +1.340%; at 720p
+33.437 -> 33.264 dB, +0.998% -> +1.391%. The four independent plate tests
+(`bench/contact/`, 480x360): alpha contact +6.218% -> +5.629%; pure physical
+contact -14.990% -> -13.875%; alpha 0.1mm gap -1.00603% -> -1.00603%; pure
+0.1mm gap -0.16149% -> -0.16144%. Gap ROI PSNR changes <0.001 dB. This does
+**not** clear either the four-probe +/-1% criterion or 35 dB; the geometry,
+`on()`, texture, light, sampler, and material parameters were not modified.
+
+Tested and rejected: exact continuation for sampled transmission lobes only;
+reject a near-zero back-facing opaque hit on a reflected ray; carry exact
+barycentrics through alpha null steps; weighted-vertex origin reconstruction;
+and substitution of a relative glass/substrate IOR at an approximate paired
+interface. For instance the back-facing-hit exclusion brought the turntable
+back to +5.39% and pure contact to +20.45%; relative IOR without coordinated
+interface/visibility bookkeeping yielded -38.37% in the pure-contact probe.
+Do not implement a global zero-distance rejection, material priority, tuned
+bias, or geometric displacement. Remaining work needs explicit, object-aware
+paired interface events, consistent medium and reflection/transmission state,
+and matching path and shadow visibility; distinguish actual duplicates from
+neighboring distinct surfaces and verify genuine microscopic air gaps.
+
+### Low-spp reconstruction and equal-quality animation
+
+The additional exact-origin specular-guide experiment, local/full albedo
+radiance demodulation and guide-correlated display detail restoration did not
+improve the fixed convergence and q01/caustics gates together. Keep the
+independent specular-chain guide and existing denoiser defaults; do not treat
+albedo detail as measured transmitted radiance. Same-spp Cycles still has
+crisper turntable wood grain and glass edges. The static q01 ROI PSNR against
+raw Cycles at 12/32 spp stays 43.169/45.560 dB. The q02 fixed-reference PSNR
+changes only -0.002/-0.001 dB, within one RGB8 level from R10.
+
+Resident history is not a source of extra independent radiance samples merely
+because the reprojected primary surface matches. R11 evaluated extra recursive
+history and a nonrecursive two-frame estimator (store fresh-only radiance,
+check prior and current variance with geometry/depth/normal/material/motion
+rejection); the latter avoids stale accumulation but neither reached both
+showcases' R8 12-spp quality at the 2x time target. Reduced global spp, expanded
+history and alternate guide modes remain off by default. Preserve the R9
+moving-transmission/caustic invalidation; a displaced caustic can invalidate
+indirect transport even where primary surface motion is zero.
+
+`NB_ANIM_GPU_POST=1` is a Metal-only, opt-in implementation of the existing
+ordered temporal display filter plus exact AgX LUT tetrahedral lookup. It keeps
+linear HDR history and guide/depth reprojection on a separate command queue,
+uses the same 3x3 variance clamp, disocclusion tests, blend weight, gamut
+matrix, log limits and sRGB transfer as the CPU code, and falls back to CPU
+when Metal or the exact LUT is unavailable. It does not alter the radiance
+estimator, guide samples, history eligibility, AgX reference LUT, exposure, or
+sample count. A CPU/Metal test checks individual RGB8 channels within one
+level through a static camera, moving camera, sky and disocclusion sequence.
+Real video references are independent Cycles Metal raw 2048 spp at frames
+0/30/60. The 12-spp option preserves measured showcase image quality but
+this is **not** a verified 2x equal-quality default. Preserve the CPU default.
+Do not mechanically port the Metal postprocess shader to CUDA; the semantic
+shared reference is `temporal.rs` and `tonemap.rs`.
+
+R11 does not replace the existing Metal adaptive convergence criterion while
+the separately developed shared `adaptive.rs` and CUDA card validation are
+pending. Integrate the reviewed common criterion after that tested revision
+is available; do not silently apply the old low-spp threshold as an
+alternative to the common policy.

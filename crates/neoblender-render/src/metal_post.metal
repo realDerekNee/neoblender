@@ -1,0 +1,104 @@
+#include <metal_stdlib>
+using namespace metal;
+#pragma clang fp contract(off)
+
+// Port of temporal.rs and tonemap.rs (same nine-neighbor clamp, exact shared
+// AgX LUT). Use safe math: this is a display filter, not a new light estimator.
+struct Camera { float4 eye, fwd, right, up; };
+struct PostParams {
+    Camera current, previous;
+    uint4 size; // w, h, AgX table size, previous frame valid
+    uint4 flags; // same camera, temporal enabled
+    float4 gamut[3];
+    float4 logs;
+};
+inline float3 ray_dir(Camera c, float x,float y,float w,float h) {
+    float sx=(2.f*x/w-1.f)*c.right.w,sy=(1.f-2.f*y/h)*c.up.w;
+    float3 d=c.fwd.xyz+c.right.xyz*sx+c.up.xyz*sy;
+    return d*(1.f/max(sqrt(dot(d,d)),1e-20f));
+}
+inline float3 sample_lut(device const packed_float3 *lut,uint n,uint3 p) {
+    return float3(lut[(p.x*n+p.y)*n+p.z]);
+}
+inline float3 agx(device const packed_float3 *lut,constant PostParams &P,float3 c) {
+    c=select(float3(0),max(c,0.f),isfinite(c));
+    float3 e=float3(dot(P.gamut[0].xyz,c),dot(P.gamut[1].xyz,c),dot(P.gamut[2].xyz,c));
+    float3 x=clamp((log2(max(e,exp2(P.logs.x)))-P.logs.x)/(P.logs.y-P.logs.x),0.f,1.f)*float(P.size.z-1u);
+    uint3 i=min(uint3(x),P.size.z-2u);float3 f=x-float3(i);
+    float r=f.x,g=f.y,b=f.z;float4 w;uint3 a,z;
+    if(r>=g) {
+        if(g>=b){w=float4(1.f-r,r-g,g-b,b);a=uint3(1,0,0);z=uint3(1,1,0);}
+        else if(r>=b){w=float4(1.f-r,r-b,b-g,g);a=uint3(1,0,0);z=uint3(1,0,1);}
+        else{w=float4(1.f-b,b-r,r-g,g);a=uint3(0,0,1);z=uint3(1,0,1);}
+    }else if(b>g){w=float4(1.f-b,b-g,g-r,r);a=uint3(0,0,1);z=uint3(0,1,1);}
+    else if(b>r){w=float4(1.f-g,g-b,b-r,r);a=uint3(0,1,0);z=uint3(0,1,1);}
+    else{w=float4(1.f-g,g-r,r-b,b);a=uint3(0,1,0);z=uint3(1,1,0);}
+    float3 v=clamp(w.x*sample_lut(lut,P.size.z,i)+w.y*sample_lut(lut,P.size.z,i+a)+w.z*sample_lut(lut,P.size.z,i+z)+w.w*sample_lut(lut,P.size.z,i+1u),0.f,1.f);
+    return select(1.055f*v-.055f,12.92f*pow(v,float3(2.4f)),v<=.09047385f);
+}
+kernel void post_frame(constant PostParams &P [[buffer(0)]],
+    device const packed_float3 *curr [[buffer(1)]],device const packed_float3 *alb [[buffer(2)]],
+    device const packed_float3 *nrm [[buffer(3)]],device const float *dep [[buffer(4)]],
+    device const packed_float3 *prev [[buffer(5)]],device const packed_float3 *pa [[buffer(6)]],
+    device const packed_float3 *pn [[buffer(7)]],device const float *pd [[buffer(8)]],
+    device const packed_float3 *lut [[buffer(9)]],device packed_float3 *out [[buffer(10)]],
+    device uchar4 *rgba [[buffer(11)]],uint i [[thread_position_in_grid]]) {
+    uint w=P.size.x,h=P.size.y;if(i>=w*h)return;
+    uint x=i%w,y=i/w;float3 cur=float3(curr[i]),hist=cur;bool valid=false;
+    if(P.size.w!=0u && P.flags.y!=0u) {
+        float d=dep[i];bool sky=!isfinite(d)||d>60000.f;
+        if(P.flags.x!=0u) {
+            if(x+1u<w&&y+1u<h) {
+                float p=pd[i];bool psky=!isfinite(p)||p>60000.f;
+                if(sky&&psky)valid=true;
+                else if(!sky&&!psky) {
+                    float3 delta=abs(float3(alb[i])-float3(pa[i]));
+                    valid=abs(d-p)<=.06f*d+.04f && dot(float3(nrm[i]),float3(pn[i]))>.88f && delta.x+delta.y+delta.z<.25f;
+                }
+                if(valid)hist=float3(prev[i]);
+            }
+        }else {
+            float3 dir=ray_dir(P.current,float(x)+.5f,float(y)+.5f,float(w),float(h));
+            float3 pw=P.current.eye.xyz+dir*d;
+            float3 rel=sky?dir:(pw-P.previous.eye.xyz);
+            float z=dot(rel,P.previous.fwd.xyz);
+            if(z>1e-5f) {
+                float pu=(dot(rel,P.previous.right.xyz)/z/P.previous.right.w*.5f+.5f)*float(w);
+                float pv=(.5f-dot(rel,P.previous.up.xyz)/z/P.previous.up.w*.5f)*float(h);
+                float fx=pu-.5f,fy=pv-.5f;
+                if(fx>=0.f&&fy>=0.f&&fx<=float(w)-1.001f&&fy<=float(h)-1.001f) {
+                    uint ix=min(uint(pu),w-1u),iy=min(uint(pv),h-1u),pi=iy*w+ix;
+                    float p=pd[pi];bool psky=!isfinite(p)||p>60000.f;
+                    if(sky&&psky)valid=true;
+                    else if(!sky&&!psky) {
+                        float3 pdir=ray_dir(P.previous,float(ix)+.5f,float(iy)+.5f,float(w),float(h));
+                        float3 delta=abs(float3(alb[i])-float3(pa[pi]));
+                        float3 dp=pw-(P.previous.eye.xyz+pdir*p);
+                        float tol=.06f*d+.04f;
+                        valid=dot(dp,dp)<=tol*tol&&dot(float3(nrm[i]),float3(pn[pi]))>.88f&&delta.x+delta.y+delta.z<.25f;
+                    }
+                    if(valid) {
+                        uint x0=min(uint(fx),w-1u),y0=min(uint(fy),h-1u),x1=min(x0+1u,w-1u),y1=min(y0+1u,h-1u);
+                        float tx=clamp(fx-float(x0),0.f,1.f),ty=clamp(fy-float(y0),0.f,1.f);
+                        float3 top=float3(prev[y0*w+x0])*(1.f-tx)+float3(prev[y0*w+x1])*tx;
+                        float3 bot=float3(prev[y1*w+x0])*(1.f-tx)+float3(prev[y1*w+x1])*tx;
+                        hist=top*(1.f-ty)+bot*ty;
+                    }
+                }
+            }
+        }
+        if(valid) {
+            float3 m1=0.f,m2=0.f;float cnt=0.f;
+            for(uint yy=y>0u?y-1u:0u;yy<=min(y+1u,h-1u);yy++)
+                for(uint xx=x>0u?x-1u:0u;xx<=min(x+1u,w-1u);xx++) {
+                    float3 c=float3(curr[yy*w+xx]);m1+=c;m2+=c*c;cnt+=1.f;
+                }
+            float inv_c=1.f/cnt;
+            float3 mean=m1*inv_c,var=max(m2*inv_c-mean*mean,0.f),margin=1.25f*sqrt(var)+.06f*abs(mean)+.008f;
+            cur=clamp(hist,max(mean-margin,0.f),mean+margin)*.75f+cur*.25f;
+        }
+    }
+    out[i]=packed_float3(cur);
+    float3 c=clamp(agx(lut,P,cur)*255.f+.5f,0.f,255.f);
+    rgba[i]=uchar4(uchar3(c),255);
+}

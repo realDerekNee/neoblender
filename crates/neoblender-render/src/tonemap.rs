@@ -208,6 +208,17 @@ pub fn agx_is_exact() -> bool {
     LUT.get_or_init(load_lut).is_some()
 }
 
+#[cfg(target_os = "macos")]
+pub(crate) fn agx_gpu_lut() -> Option<(u32, &'static [[f32; 3]], [[f32; 4]; 3], [f32; 4])> {
+    let lut = LUT.get_or_init(load_lut).as_ref()?;
+    Some((
+        lut.n as u32,
+        &lut.data,
+        REC709_TO_EGAMUT.map(|x| [x[0], x[1], x[2], 0.]),
+        [LOG2_MIN, LOG2_MAX, 0., 0.],
+    ))
+}
+
 impl AgxLut {
     #[inline]
     fn at(&self, r: usize, g: usize, b: usize) -> [f32; 3] {

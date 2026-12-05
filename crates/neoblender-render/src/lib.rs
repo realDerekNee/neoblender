@@ -22,6 +22,8 @@ pub mod image;
 #[cfg(target_os = "macos")]
 mod metal_nn;
 #[cfg(target_os = "macos")]
+mod metal_post;
+#[cfg(target_os = "macos")]
 mod metal_pt;
 #[cfg_attr(target_arch = "wasm32", path = "oidn_wasm.rs")]
 pub mod oidn;

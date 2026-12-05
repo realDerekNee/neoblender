@@ -1198,62 +1198,84 @@ struct HitG { bool hit; float t; float u; float v; uint tri; };
 // Reserve the high bit for *real* surface scatters starting on the face itself.
 // Keep the all-ones no-source sentinel distinct.
 constant uint EXACT_SURFACE_BIT = 0x80000000u;
-constant uint SURFACE_TRI_MASK = 0x7fffffffu;
+constant uint SOURCE_ALPHA_BIT = 0x40000000u;
+constant uint SURFACE_TRI_MASK = 0x3fffffffu;
+
+// Keep the uncommon exact-contact traversal out of the ordinary closest-hit
+// function's live register set. Only a transmissive source sets the marker.
+__attribute__((noinline)) HitG exact_surface_hit(thread const Accels &A, thread const Ctx &c, float3 o, float3 d, uint skip_tri) {
+    HitG out;
+    out.hit = false;
+    float tmax = INFINITY;
+
+    uint skip = skip_tri & SURFACE_TRI_MASK;
+    bool source_alpha = FC_HAS_TRANSPARENT && (skip_tri & SOURCE_ALPHA_BIT) != 0u;
+    intersector<triangle_data> it;
+    it.assume_geometry_type(geometry_type::triangle);
+    it.force_opacity(forced_opacity::opaque);
+    if (c.P->n_opaque > 0u) {
+        if (source_alpha) {
+            auto h = it.intersect(ray(o, d, 0.0f, tmax),A.opaque);
+            if (h.type == intersection_type::triangle) {
+                out.hit = true; out.t = h.distance; tmax = h.distance;
+                out.u = h.triangle_barycentric_coord.x; out.v = h.triangle_barycentric_coord.y;
+                out.tri = c.prim_to_tri[h.primitive_id];
+            }
+        } else {
+            intersection_params ip;
+            ip.assume_geometry_type(geometry_type::triangle);
+            ip.force_opacity(forced_opacity::non_opaque);
+            intersection_query<triangle_data> q;
+            q.reset(ray(o, d, 0.0f, tmax),A.opaque, ip);
+            while (q.next()) {
+                if (q.get_candidate_intersection_type() == intersection_type::triangle &&
+                   c.prim_to_tri[q.get_candidate_primitive_id()] != skip) q.commit_triangle_intersection();
+            }
+            if (q.get_committed_intersection_type() == intersection_type::triangle) {
+                out.hit = true; out.t = q.get_committed_distance(); tmax = out.t;
+                float2 uv = q.get_committed_triangle_barycentric_coord();
+                out.u = uv.x; out.v = uv.y; out.tri = c.prim_to_tri[q.get_committed_primitive_id()];
+            }
+        }
+    }
+    if (FC_HAS_TRANSPARENT && c.P->has_transparent != 0u) {
+        if (!source_alpha) {
+            auto h = it.intersect(ray(o, d, 0.0f, tmax),A.transp);
+            if (h.type == intersection_type::triangle && h.distance < tmax) {
+                out.hit = true; out.t = h.distance;
+                out.u = h.triangle_barycentric_coord.x; out.v = h.triangle_barycentric_coord.y;
+                out.tri = c.prim_to_tri[c.P->n_opaque + h.primitive_id];
+            }
+        } else {
+            intersection_params ip;
+            ip.assume_geometry_type(geometry_type::triangle);
+            ip.force_opacity(forced_opacity::non_opaque);
+            intersection_query<triangle_data> q;
+            q.reset(ray(o, d, 0.0f, tmax),A.transp, ip);
+            while (q.next()) {
+                if (q.get_candidate_intersection_type() == intersection_type::triangle &&
+                   c.prim_to_tri[c.P->n_opaque + q.get_candidate_primitive_id()] != skip) q.commit_triangle_intersection();
+            }
+            if (q.get_committed_intersection_type() == intersection_type::triangle &&
+               q.get_committed_distance() < tmax) {
+                out.hit = true; out.t = q.get_committed_distance();
+                float2 uv = q.get_committed_triangle_barycentric_coord();
+                out.u = uv.x; out.v = uv.y; out.tri = c.prim_to_tri[c.P->n_opaque + q.get_committed_primitive_id()];
+            }
+        }
+    }
+    return out;
+}
 
 inline HitG closest_hit(thread const Accels &A, thread const Ctx &c, float3 o, float3 d, uint skip_tri) {
     HitG out;
     out.hit = false;
     float tmax = INFINITY;
-    // The geometric normal offset can jump across an immediately adjacent
-    // interface (e.g. glass on an opaque table). For an interior face hit,
-    // continue from the barycentric position and reject only the exact source
-    // primitive, while accepting other primitives even at distance zero.
-    //
-    // Metal auto-commits opaque candidates by default. A query without
-    // force_opacity(non_opaque) cannot actually apply the self-hit filter to
-    // opaque geometry. Enable the callback explicitly in both ASes.
+    // Exact surface continuation. The source belongs to exactly one AS:
+    // only that AS needs candidate filtering, the other uses hardware closest.
+    // Force non-opaque explicitly or Metal auto-commits opaque source hits.
     if (FC_HAS_TRANSMISSION && skip_tri != 0xffffffffu && (skip_tri & EXACT_SURFACE_BIT)) {
-        uint skip = skip_tri & SURFACE_TRI_MASK;
-        if (c.P->n_opaque > 0u) {
-            intersection_params ip;
-            ip.assume_geometry_type(geometry_type::triangle);
-            ip.force_opacity(forced_opacity::non_opaque);
-            intersection_query<triangle_data> q;
-            q.reset(ray(o, d, 0.0f, tmax), A.opaque, ip);
-            while (q.next()) {
-                if (q.get_candidate_intersection_type() == intersection_type::triangle &&
-                    c.prim_to_tri[q.get_candidate_primitive_id()] != skip) {
-                    q.commit_triangle_intersection();
-                }
-            }
-            if (q.get_committed_intersection_type() == intersection_type::triangle) {
-                out.hit = true; out.t = q.get_committed_distance(); tmax = out.t;
-                float2 uv = q.get_committed_triangle_barycentric_coord();
-                out.u = uv.x; out.v = uv.y;
-                out.tri = c.prim_to_tri[q.get_committed_primitive_id()];
-            }
-        }
-        if (FC_HAS_TRANSPARENT && c.P->has_transparent != 0u) {
-            intersection_params ip;
-            ip.assume_geometry_type(geometry_type::triangle);
-            ip.force_opacity(forced_opacity::non_opaque);
-            intersection_query<triangle_data> q;
-            q.reset(ray(o, d, 0.0f, tmax), A.transp, ip);
-            while (q.next()) {
-                if (q.get_candidate_intersection_type() == intersection_type::triangle &&
-                    c.prim_to_tri[c.P->n_opaque + q.get_candidate_primitive_id()] != skip) {
-                    q.commit_triangle_intersection();
-                }
-            }
-            if (q.get_committed_intersection_type() == intersection_type::triangle &&
-                q.get_committed_distance() < tmax) {
-                out.hit = true; out.t = q.get_committed_distance();
-                float2 uv = q.get_committed_triangle_barycentric_coord();
-                out.u = uv.x; out.v = uv.y;
-                out.tri = c.prim_to_tri[c.P->n_opaque + q.get_committed_primitive_id()];
-            }
-        }
-        return out;
+        return exact_surface_hit(A, c, o, d, skip_tri);
     }
     if (!FC_HAS_TRANSPARENT || skip_tri == 0xffffffffu) {
         intersector<triangle_data> it;
@@ -1860,11 +1882,11 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
         st.camera_ray = false;
         // At edges keep the existing numerical offset to avoid hitting a
         // neighboring triangle of the same surface due to rounding.
-        if (FC_HAS_TRANSMISSION && h.tri < SURFACE_TRI_MASK &&
+        if (FC_HAS_TRANSMISSION && m.p1.z > WEIGHT_CUTOFF && h.tri < SURFACE_TRI_MASK &&
             min(1.0f - h.u - h.v, min(h.u, h.v)) > 2e-7f) {
             TriV tv = c.triv[h.tri];
             st.o = tv.v0.xyz + h.u * tv.e1.xyz + h.v * tv.e2.xyz;
-            st.skip_tri = h.tri | EXACT_SURFACE_BIT;
+            st.skip_tri = h.tri | EXACT_SURFACE_BIT | ((m.p2.y > 0.0f || (m.flags & 2u)) ? SOURCE_ALPHA_BIT : 0u);
         } else {
             st.o = offset_ray(p, dot(ng, wo) >= 0.0f ? ng : -ng);
         }
@@ -2676,11 +2698,11 @@ kernel void wf_shade(constant Params &P [[buffer(0)]],
             min_ray_pdf = min(min_ray_pdf, pdf);
             camera_ray = false;
             // Use the same exact interior-face/self-exclusion rule as path_step.
-            if (FC_HAS_TRANSMISSION && htri < SURFACE_TRI_MASK &&
+            if (FC_HAS_TRANSMISSION && m.p1.z > WEIGHT_CUTOFF && htri < SURFACE_TRI_MASK &&
                 min(1.0f - wh.y - wh.z, min(wh.y, wh.z)) > 2e-7f) {
                 TriV tv = c.triv[htri];
                 o = tv.v0.xyz + wh.y * tv.e1.xyz + wh.z * tv.e2.xyz;
-                next_skip = htri | EXACT_SURFACE_BIT;
+                next_skip = htri | EXACT_SURFACE_BIT | ((m.p2.y > 0.0f || (m.flags & 2u)) ? SOURCE_ALPHA_BIT : 0u);
             } else {
                 o = offset_ray(p, dot(ng, wo) >= 0.0f ? ng : -ng);
             }
