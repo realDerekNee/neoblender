@@ -836,6 +836,7 @@ def _build_camera(
     scene: bpy.types.Scene,
     spec: Dict[str, Any],
     mesh_objects: Dict[str, bpy.types.Object],
+    world_bounds: Optional[Tuple[Vector, Vector]] = None,
 ) -> bpy.types.Object:
     cam_id = spec.get("id", "main")
     cdata = bpy.data.cameras.new(name=cam_id)
@@ -878,6 +879,21 @@ def _build_camera(
             tgt = [center.x, center.y, center.z]
             eye = center + offset
             pos = [eye.x, eye.y, eye.z]
+
+    # Keep the original near/far defaults for ordinary-size scenes. Large
+    # scenes (e.g. imported point clouds viewed thousands of units away) must
+    # not disappear in Cycles merely because Blender's camera clips at 1000.
+    # A caller supplying explicit clipping metadata takes precedence.
+    near = float(spec.get("clip_start", 0.01))
+    cdata.clip_start = near if math.isfinite(near) and near > 0.0 else 0.01
+    far = spec.get("clip_end")
+    if far is not None and math.isfinite(float(far)) and float(far) > cdata.clip_start:
+        cdata.clip_end = float(far)
+    elif world_bounds is not None:
+        lo, hi = world_bounds
+        eye = Vector(pos)
+        delta = Vector(tuple(max(abs(eye[i] - lo[i]), abs(eye[i] - hi[i])) for i in range(3)))
+        cdata.clip_end = max(1000.0, 1.05 * delta.length)
 
     cobj = bpy.data.objects.new(name=cam_id, object_data=cdata)
     cobj.location = (float(pos[0]), float(pos[1]), float(pos[2]))
@@ -1429,8 +1445,9 @@ def compile_scene(
     cameras_spec: List[Dict[str, Any]] = scene_dict.get("cameras") or []
     bpy_cameras: Dict[str, bpy.types.Object] = {}
     camera_specs_map: Dict[str, Dict[str, Any]] = {}
+    camera_world_bounds = _compute_world_bounds(list(bpy_objects.values())) if cameras_spec else None
     for cspec in cameras_spec:
-        cobj = _build_camera(scene, cspec, bpy_objects)
+        cobj = _build_camera(scene, cspec, bpy_objects, camera_world_bounds)
         cid = cspec.get("id", cobj.name)
         bpy_cameras[cid] = cobj
         camera_specs_map[cobj.name] = cspec

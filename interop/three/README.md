@@ -53,9 +53,9 @@ at the requested time, not an inferred description of source code.
 | Dynamic geometry, material changes, visibility | Baked frame snapshots; native MP4 and Blender frame visibility/cameras, GLB selected-frame fallback |
 | Perspective camera | Position/direction/up/focal length mapped; clipping and cropped/orthographic projections approximated |
 | Lights | Photometric/radiometric approximation, point/spot/directional glTF extension; area lights become point sources in GLB |
-| Texture maps | Base-color image thumbnail preserved; per-triangle palette approximation; other texture channels explicitly reported as skipped |
-| HDR/PMREM, renderer tone map | Environment preset approximation, sRGB with AgX or standard; fog, ACES/Neutral and environment rotation not equivalent |
-| Custom shader/postprocessing/DOM/Points | Explicit approximate or skipped diagnostic; largest captured triangle scene wins if multiple render passes |
+| Texture maps | Base-color, roughness (G), metalness (B), emissive and alpha (G) sampled into a per-triangle palette; thumbnails preserved; normal/AO/other channels explicitly skipped |
+| HDR/PMREM, renderer tone map | Linear equirectangular HDR pixels captured, PMREM cubeUV/preset approximation; fog, ACES/Neutral and environment rotation not equivalent |
+| Custom shader/postprocessing/DOM/Points | Explicit approximate/skipped diagnostics; PointsMaterial supports bounded billboard proxies; largest captured triangle scene wins for multiple render passes |
 | GLB reverse interop | Offline viewer with meshopt compression and native environment HDR; source .blend can export with Blender; KTX2 UASTC for restored captured thumbnails and source GLB textures; no full-res texture in native IR |
 
 Native path tracing and WebGL rasterization have different physical lighting
@@ -77,3 +77,54 @@ raster screenshots, capture files and per-case timings/status. Then run
 `python3 interop/three/render_suite.py /path/to/output` from the repository root
 for paired native/Cycles renders and contact sheets. Use
 `NB_SUITE_CASES=product-0,skin-0` for a subset.
+
+## Full-resolution real-project capture (r185 official examples)
+
+For a complete local project with relative imports/assets beyond the HTML's
+folder, set the serving root explicitly. Use `--settle` in milliseconds to
+wait for request quiescence plus a decode/compile grace period (does not
+advance the sampled animation clock):
+
+```sh
+neoblender three import /path/to/three.js/examples/webgl_animation_keyframes.html \
+  --root /path/to/three.js --settle 3500 --width 1920 --height 1080 \
+  --fps 30 --frames 3 --out tokyo.json --screenshots tokyo-original
+neoblender render tokyo.json --pathtrace tokyo-native.png -s 12
+neoblender render tokyo.json --cycles tokyo-cycles.png -s 12
+```
+
+The project file is not modified; instrumentation is injected into the
+framework renderer at runtime. Original scenes that render on demand are
+captured after their loaders finish. Linear floating/half-float equirectangular
+HDR data is retained at the source resolution as a Radiance RGBE sidecar,
+used by both Native and Cycles (background and illumination still share a
+single world; PMREM cubeUV and background rotations are approximate).
+PointsMaterial can produce **approximate** camera-facing emissive quads;
+set `--maxPoints 0` to skip or a larger limit to preserve more points. The
+default cap is 50,000 points and the report specifies sampled/omitted counts,
+quantized colors and area compensation. No per-point texture/alpha parity. Recognizable single-sided `outline` or
+`silhouette` material shells are explicitly omitted: the native core uses
+two-sided triangles, so rendering these shells would occlude the primary
+textured surface. Native texture sampling is still per-triangle, not per-pixel.
+
+The `projects/` folder contains three complete original projects: kinetic
+sculpture, gallery camera flythrough, premium speaker turntable. All are
+source-driven, not hand-translated to the DSL. For two 8-second original
+project demos at 1080p and 24fps, as well as seven **unmodified actual**
+official HTML pages with the upstream r185 models/textures, use:
+
+```sh
+NEOBLENDER_ANGLE=metal NB_REAL_DEMOS=flythrough,product \
+  node interop/three/real_projects.mjs /path/to/report /path/to/three.js
+python3 interop/three/render_real_projects.py /path/to/report \
+  --bin target/release/neoblender --samples 12 --video-samples 8
+```
+
+The official checkout must contain the r185 `build/` and `examples/` paths
+(no asset substitutions). See upstream example and asset licenses; the
+three.js MIT software license does **not** automatically apply to all models
+and HDR images. The official glTF loader example fetches DamagedHelmet from
+Khronos' model-index and GLB URLs at runtime; the runner also accepts a
+local byte-identical Khronos cache when `NB_REAL_OFFLINE_HELMET=1` and the
+exact `external-assets/model-index.json` / `DamagedHelmet.glb` are placed in
+the report directory. This is recorded in `mirrored_assets`.

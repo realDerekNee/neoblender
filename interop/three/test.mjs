@@ -1,13 +1,13 @@
 import assert from 'node:assert/strict';
 import {capture,launch} from './capture.mjs';
-import {mkdtemp,rm} from 'node:fs/promises';
+import {mkdtemp,rm,readFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 const here=path.dirname(fileURLToPath(import.meta.url)), root=await mkdtemp(path.join(tmpdir(),'nb-three-test-'));
 const browser=await launch();
 try {
- const run=(name,caseId)=>capture(path.join(here,'fixtures/index.html')+'?case='+caseId+'&variant=0',{out:path.join(root,name+'.json'),frames:3,fps:30,width:160,height:120,seed:42},browser);
+ const run=(name,caseId,variant=0,extra={})=>capture(path.join(here,'fixtures/index.html')+'?case='+caseId+'&variant='+variant,{out:path.join(root,name+'.json'),frames:3,fps:30,width:160,height:120,seed:42,...extra},browser);
  const a=await run('a','product'),b=await run('b','product');
  assert.equal(a.frames.length,3);assert.equal(a.report.errors.length,0);
  const pose=f=>Object.values(f.objects).map(o=>[o.mesh_id,o.material_id,o.transform]).sort((a,b)=>JSON.stringify(a).localeCompare(JSON.stringify(b)));
@@ -18,5 +18,18 @@ try {
  assert.notDeepEqual(Object.keys(skin.frames[0].objects).map(k=>skin.frames[0].objects[k].mesh_id),Object.keys(skin.frames[2].objects).map(k=>skin.frames[2].objects[k].mesh_id));
  const tex=await run('tex','texture');assert(tex.textures.length>0);
  assert(tex.report.approximate.some(x=>x.includes('texture')));
- console.log('three capture: deterministic rigid animation, sampled skinning, texture diagnostics OK');
+ const mapped=await run('mapped','materialmaps');
+ const m=Object.values(mapped.materials).find(x=>x.name==='mapped');assert(m);
+ assert.equal(m.roughness,.25);assert.equal(m.metallic,.75);
+ assert(m.emission[0]>.45&&m.emission[0]<.6&&m.emission[1]===0&&m.emission[2]===0);
+ assert(mapped.report.skipped.some(x=>x.includes('outline shell')));
+ const points=await run('points','effects',1,{maxPoints:10});
+ assert.equal(points.frames[0].pointClouds[0].sourceCount,100);assert.equal(points.frames[0].pointClouds[0].proxyCount,10);
+ assert(points.report.skipped.some(x=>x.includes('Point cloud decimation')));
+ const hdr=await run('hdr','hdr');assert.equal(hdr.environments.length,1);
+ assert.equal(hdr.environments[0].width,8);assert.equal(hdr.environments[0].height,4);
+ const rgbe=await readFile(hdr.frames[0].environment.hdri_path),hdrStart=rgbe.indexOf(Buffer.from('-Y 4 +X 8\n'))+10;
+ assert.deepEqual(Array.from(rgbe.subarray(hdrStart,hdrStart+6)),[2,2,0,8,8,128],'top row and RGBE linear encoding preserved');
+ assert.equal(hdr.frames[2].environment.hdri_path,hdr.frames[0].environment.hdri_path);
+ console.log('three capture: deterministic rigid animation, sampled skinning, texture channels, outline handling, bounded points and HDR environment diagnostics OK');
 } finally {await browser.close();await rm(root,{recursive:true,force:true});}
