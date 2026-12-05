@@ -4,7 +4,7 @@
 use rayon::prelude::*;
 
 /// Resolved pinhole camera basis for a single animation frame.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct CameraFrame {
     pub eye: [f32; 3],
     pub fwd: [f32; 3],
@@ -102,6 +102,7 @@ impl TemporalFilter {
         let alb_ref = &albedo;
         let nrm_ref = &normal;
         let dep_ref = &depth;
+        let same_camera = *cam == prev_cam;
 
         let mut out = vec![[0.0f32; 3]; n];
         out.par_chunks_mut(w).enumerate().for_each(|(y, row)| {
@@ -111,84 +112,110 @@ impl TemporalFilter {
                 let d = dep_ref[idx];
                 let is_sky = !d.is_finite() || d > 60000.0;
 
-                // Reproject pixel center into previous camera
-                let dir = cam.ray_dir(x as f32 + 0.5, y as f32 + 0.5, wf, hf);
-                let proj = if is_sky {
-                    prev_cam.project_dir(dir, wf, hf)
-                } else {
-                    let pw = [
-                        cam.eye[0] + dir[0] * d,
-                        cam.eye[1] + dir[1] * d,
-                        cam.eye[2] + dir[2] * d,
-                    ];
-                    let rel = [
-                        pw[0] - prev_cam.eye[0],
-                        pw[1] - prev_cam.eye[1],
-                        pw[2] - prev_cam.eye[2],
-                    ];
-                    prev_cam.project_dir(rel, wf, hf)
-                };
-
                 let mut valid = false;
                 let mut hist = cur;
-                if let Some((pu, pv)) = proj {
-                    let fx = pu - 0.5;
-                    let fy = pv - 0.5;
-                    if fx >= 0.0 && fy >= 0.0 && fx <= wf - 1.001 && fy <= hf - 1.001 {
-                        let ix = (pu as usize).min(w - 1);
-                        let iy = (pv as usize).min(h - 1);
-                        let pidx = iy * w + ix;
-                        let pd = prev_dep[pidx];
+                if same_camera {
+                    // Reprojection is the identity: a pixel center maps to exactly itself, with
+                    // world position displacement along its unit ray equal to the depth difference.
+                    // Keep disocclusion, normal/albedo rejection, and variance clamping unchanged.
+                    // Preserve the moving-camera path's exclusion of the last row/column.
+                    if x + 1 < w && y + 1 < h {
+                        let pd = prev_dep[idx];
                         let prev_sky = !pd.is_finite() || pd > 60000.0;
-
                         if is_sky && prev_sky {
                             valid = true;
                         } else if !is_sky && !prev_sky {
-                            // World position + normal + albedo consistency rejection
-                            let pw = [
-                                cam.eye[0] + dir[0] * d,
-                                cam.eye[1] + dir[1] * d,
-                                cam.eye[2] + dir[2] * d,
-                            ];
-                            let pdir = prev_cam.ray_dir(ix as f32 + 0.5, iy as f32 + 0.5, wf, hf);
-                            let ppw = [
-                                prev_cam.eye[0] + pdir[0] * pd,
-                                prev_cam.eye[1] + pdir[1] * pd,
-                                prev_cam.eye[2] + pdir[2] * pd,
-                            ];
-                            let dp = [pw[0] - ppw[0], pw[1] - ppw[1], pw[2] - ppw[2]];
-                            let pos_err2 = dp[0] * dp[0] + dp[1] * dp[1] + dp[2] * dp[2];
                             let pos_tol = 0.06 * d + 0.04;
-
                             let n0 = nrm_ref[idx];
-                            let n1 = prev_nrm[pidx];
+                            let n1 = prev_nrm[idx];
                             let ndot = n0[0] * n1[0] + n0[1] * n1[1] + n0[2] * n1[2];
-
                             let a0 = alb_ref[idx];
-                            let a1 = prev_alb[pidx];
+                            let a1 = prev_alb[idx];
                             let adiff = (a0[0] - a1[0]).abs() + (a0[1] - a1[1]).abs() + (a0[2] - a1[2]).abs();
-
-                            if pos_err2 <= pos_tol * pos_tol && ndot > 0.88 && adiff < 0.25 {
-                                valid = true;
-                            }
+                            valid = (d - pd).abs() <= pos_tol && ndot > 0.88 && adiff < 0.25;
                         }
-
                         if valid {
-                            // Bilinear sample from previous temporally-filtered HDR buffer
-                            let x0 = (fx.floor() as usize).min(w - 1);
-                            let y0 = (fy.floor() as usize).min(h - 1);
-                            let x1 = (x0 + 1).min(w - 1);
-                            let y1 = (y0 + 1).min(h - 1);
-                            let tx = (fx - x0 as f32).clamp(0.0, 1.0);
-                            let ty = (fy - y0 as f32).clamp(0.0, 1.0);
-                            let c00 = prev_hdr[y0 * w + x0];
-                            let c10 = prev_hdr[y0 * w + x1];
-                            let c01 = prev_hdr[y1 * w + x0];
-                            let c11 = prev_hdr[y1 * w + x1];
-                            for k in 0..3 {
-                                let top = c00[k] * (1.0 - tx) + c10[k] * tx;
-                                let bot = c01[k] * (1.0 - tx) + c11[k] * tx;
-                                hist[k] = top * (1.0 - ty) + bot * ty;
+                            hist = prev_hdr[idx];
+                        }
+                    }
+                } else {
+                    // Reproject pixel center into previous camera
+                    let dir = cam.ray_dir(x as f32 + 0.5, y as f32 + 0.5, wf, hf);
+                    let proj = if is_sky {
+                        prev_cam.project_dir(dir, wf, hf)
+                    } else {
+                        let pw = [
+                            cam.eye[0] + dir[0] * d,
+                            cam.eye[1] + dir[1] * d,
+                            cam.eye[2] + dir[2] * d,
+                        ];
+                        let rel = [
+                            pw[0] - prev_cam.eye[0],
+                            pw[1] - prev_cam.eye[1],
+                            pw[2] - prev_cam.eye[2],
+                        ];
+                        prev_cam.project_dir(rel, wf, hf)
+                    };
+
+                    if let Some((pu, pv)) = proj {
+                        let fx = pu - 0.5;
+                        let fy = pv - 0.5;
+                        if fx >= 0.0 && fy >= 0.0 && fx <= wf - 1.001 && fy <= hf - 1.001 {
+                            let ix = (pu as usize).min(w - 1);
+                            let iy = (pv as usize).min(h - 1);
+                            let pidx = iy * w + ix;
+                            let pd = prev_dep[pidx];
+                            let prev_sky = !pd.is_finite() || pd > 60000.0;
+
+                            if is_sky && prev_sky {
+                                valid = true;
+                            } else if !is_sky && !prev_sky {
+                                // World position + normal + albedo consistency rejection
+                                let pw = [
+                                    cam.eye[0] + dir[0] * d,
+                                    cam.eye[1] + dir[1] * d,
+                                    cam.eye[2] + dir[2] * d,
+                                ];
+                                let pdir = prev_cam.ray_dir(ix as f32 + 0.5, iy as f32 + 0.5, wf, hf);
+                                let ppw = [
+                                    prev_cam.eye[0] + pdir[0] * pd,
+                                    prev_cam.eye[1] + pdir[1] * pd,
+                                    prev_cam.eye[2] + pdir[2] * pd,
+                                ];
+                                let dp = [pw[0] - ppw[0], pw[1] - ppw[1], pw[2] - ppw[2]];
+                                let pos_err2 = dp[0] * dp[0] + dp[1] * dp[1] + dp[2] * dp[2];
+                                let pos_tol = 0.06 * d + 0.04;
+
+                                let n0 = nrm_ref[idx];
+                                let n1 = prev_nrm[pidx];
+                                let ndot = n0[0] * n1[0] + n0[1] * n1[1] + n0[2] * n1[2];
+
+                                let a0 = alb_ref[idx];
+                                let a1 = prev_alb[pidx];
+                                let adiff = (a0[0] - a1[0]).abs() + (a0[1] - a1[1]).abs() + (a0[2] - a1[2]).abs();
+
+                                if pos_err2 <= pos_tol * pos_tol && ndot > 0.88 && adiff < 0.25 {
+                                    valid = true;
+                                }
+                            }
+
+                            if valid {
+                                // Bilinear sample from previous temporally-filtered HDR buffer
+                                let x0 = (fx.floor() as usize).min(w - 1);
+                                let y0 = (fy.floor() as usize).min(h - 1);
+                                let x1 = (x0 + 1).min(w - 1);
+                                let y1 = (y0 + 1).min(h - 1);
+                                let tx = (fx - x0 as f32).clamp(0.0, 1.0);
+                                let ty = (fy - y0 as f32).clamp(0.0, 1.0);
+                                let c00 = prev_hdr[y0 * w + x0];
+                                let c10 = prev_hdr[y0 * w + x1];
+                                let c01 = prev_hdr[y1 * w + x0];
+                                let c11 = prev_hdr[y1 * w + x1];
+                                for k in 0..3 {
+                                    let top = c00[k] * (1.0 - tx) + c10[k] * tx;
+                                    let bot = c01[k] * (1.0 - tx) + c11[k] * tx;
+                                    hist[k] = top * (1.0 - ty) + bot * ty;
+                                }
                             }
                         }
                     }

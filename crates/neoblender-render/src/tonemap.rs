@@ -280,6 +280,20 @@ fn srgb_oetf(v: f32) -> f32 {
     }
 }
 
+/// Rec.1886 decode followed by sRGB OETF. Above the sRGB toe their exponents
+/// cancel, so preserve the exact display transform without two expensive powf calls.
+#[inline]
+fn rec1886_to_srgb(v: f32) -> f32 {
+    let v = if v.is_nan() { 0.0 } else { v.clamp(0.0, 1.0) };
+    // 0.0031308^(1/2.4); strictly below this, sRGB uses its linear toe.
+    const TOE: f32 = 0.09047385;
+    if v <= TOE {
+        12.92 * v.powf(2.4)
+    } else {
+        1.055 * v - 0.055
+    }
+}
+
 #[inline]
 fn mat3(m: &[[f32; 3]; 3], c: [f32; 3]) -> [f32; 3] {
     [
@@ -354,9 +368,9 @@ pub fn display_encode(c: [f32; 3], view: ViewTransform, exposure_stops: f32) -> 
                 ];
                 let o = lut.tetra(l);
                 [
-                    srgb_oetf(o[0].clamp(0.0, 1.0).powf(2.4)),
-                    srgb_oetf(o[1].clamp(0.0, 1.0).powf(2.4)),
-                    srgb_oetf(o[2].clamp(0.0, 1.0).powf(2.4)),
+                    rec1886_to_srgb(o[0]),
+                    rec1886_to_srgb(o[1]),
+                    rec1886_to_srgb(o[2]),
                 ]
             }
             None => agx_analytic(c),
@@ -378,6 +392,20 @@ pub fn display_rgba8(c: [f32; 3], view: ViewTransform, exposure_stops: f32) -> [
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rec1886_srgb_cancellation_matches_reference() {
+        for i in 0..=65536 {
+            let v = i as f32 / 65536.0;
+            let reference = srgb_oetf(v.powf(2.4));
+            let fast = rec1886_to_srgb(v);
+            assert!((reference - fast).abs() < 5e-7, "{v}: {reference} vs {fast}");
+        }
+        for v in [-1.0, 1.1, f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+            let reference = srgb_oetf(v.clamp(0.0, 1.0).powf(2.4));
+            assert!((reference - rec1886_to_srgb(v)).abs() < 5e-7);
+        }
+    }
 
     #[test]
     fn agx_monotonic_and_bounded() {
