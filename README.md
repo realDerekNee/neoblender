@@ -55,7 +55,7 @@ on export, non-Cycles shading and lights), with 24 spp times of 227 / 745 / 226 
 
 > *Other measurements (round 1):* studio 4-view quad 11–27 ms, 3×3 filmstrip 15–26 ms, warm `.blend`
 > compile 28–34 ms (414 ms with daemon boot), 61-frame MP4 309 ms, MCP 5-turn session 8.8 ms (5 tools,
-> ~989 schema tokens), binary 1.8 MB (2.0 MB with the Metal backend). Every generated `.blend` is reopened in
+> ~989 schema tokens), binary 1.9 MB with the Metal backend (1.8 MB before). Every generated `.blend` is reopened in
 > Blender 5.3 and its object / material / armature counts checked. Output is deterministic: the same script
 > gives byte-identical meshes, SVGs and renders on the same machine and device.
 
