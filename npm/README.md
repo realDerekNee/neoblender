@@ -11,6 +11,8 @@ native run uses the same denoiser and tone map (`HB_OIDN=0 HB_AGX_ANALYTIC=1`).
 
 ## CLI
 
+This package is private and has not been published. Build from source (below), then install the locally generated tarball in your project to use the following offline CLI commands.
+
 ```bash
 npx --offline neoblender eval scene.nb --out scene.glb --render quad.png
 npx --offline neoblender eval scene.nb --lint --filmstrip strip.png --draw plan.svg -W 1200 -H 900

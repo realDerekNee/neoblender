@@ -58,7 +58,16 @@ class Vector(list):
         return math.sqrt(sum(x*x for x in self))
 
     def normalized(self):
-        return self * (1/self.length)
+        return self * (1/self.length) if self.length else self.copy()
+
+    def dot(self, other):
+        return sum(a*b for a,b in zip(self,other))
+
+    def __truediv__(self, value):
+        return self * (1/value)
+
+    def __neg__(self):
+        return self * -1
 
     def cross(self, v):
         a,b,c=self; x,y,z=v
@@ -115,7 +124,7 @@ class NodeTree(Record):
 
 class Material(Record):
     def __init__(self, name):
-        super().__init__(name=name, users=0, use_nodes=True, diffuse_color=(.8,.8,.8,1), node_tree=NodeTree('Principled BSDF', {
+        super().__init__(name=name, users=0, use_nodes=True, diffuse_color=(.8,.8,.8,1), metallic=0., roughness=.5, node_tree=NodeTree('Principled BSDF', {
             'Base Color':(.8,.8,.8,1), 'Metallic':0., 'Roughness':.5, 'IOR':1.5,
             'Transmission Weight':0., 'Coat Weight':0., 'Coat Roughness':.03,
             'Emission Color':(0,0,0,1), 'Emission Strength':0., 'Alpha':1.,
@@ -125,18 +134,18 @@ class Material(Record):
         p=self.node_tree.nodes[0].inputs
         q={k:v.default_value for k,v in p.items()}
         return dict(name=self.name,base_color=q['Base Color'][:3] if self.use_nodes else self.diffuse_color[:3],
-            metallic=q['Metallic'],roughness=q['Roughness'],ior=q['IOR'],transmission=q['Transmission Weight'],
+            metallic=q['Metallic'] if self.use_nodes else self.metallic,roughness=q['Roughness'] if self.use_nodes else self.roughness,ior=q['IOR'],transmission=q['Transmission Weight'],
             clearcoat=q['Coat Weight'],clearcoat_roughness=q['Coat Roughness'],emission=q['Emission Color'][:3],
             emission_strength=q['Emission Strength'],alpha=q['Alpha'])
 
 
 class Mesh(Record):
     def __init__(self,name,primitive=None):
-        super().__init__(name=name,users=0,kind='MESH',primitive=primitive,vertices=[],faces=[],materials=[],smooth=False,operations=[])
+        super().__init__(name=name,users=0,kind='MESH',primitive=primitive,vertices=[],faces=[],materials=[],smooth=False,operations=[],polygon_flags=None)
 
     def from_pydata(self,vertices,edges,faces):
         if edges: raise Unsupported('loose edges in from_pydata')
-        self.vertices=list(vertices); self.faces=list(faces)
+        self.vertices=list(vertices); self.faces=list(faces); self.polygon_flags=None
 
     def update(self):
         pass
@@ -148,8 +157,23 @@ class Mesh(Record):
 
     @property
     def polygons(self):
-        # Native meshes only support one smoothing angle. Individual polygon edits require fallback.
-        raise Unsupported('per-face polygon access; use object.shade_smooth')
+        # The native kernel uses a single smoothing angle, so arbitrary mixed face
+        # shading still falls back. Do not expose fabricated primitive vertex indices.
+        if self.polygon_flags is None:
+            if self.primitive:
+                kind,p=self.primitive
+                count={'cube':lambda:6,'plane':lambda:1,'cylinder':lambda:int(p[2])+2,
+                       'cone':lambda:int(p[3])+int(p[0]>0)+int(p[1]>0),
+                       'sphere':lambda:int(p[1])*int(p[2]),'torus':lambda:int(p[2])*int(p[3])}[kind]()
+                self.polygon_flags=[Record(use_smooth=self.smooth) for _ in range(count)]
+            else:
+                self.polygon_flags=[Record(use_smooth=self.smooth,vertices=tuple(f)) for f in self.faces]
+        return self.polygon_flags
+
+    def smoothing(self):
+        flags={p.use_smooth for p in self.polygon_flags} if self.polygon_flags is not None else {self.smooth}
+        if len(flags)>1: raise Unsupported('mixed polygon shading')
+        return next(iter(flags),False)
 
 
 class Modifier(Record):
@@ -158,6 +182,7 @@ class Modifier(Record):
         elif type == 'ARRAY': fields=dict(count=2,use_relative_offset=True,relative_offset_displace=Vector((1,0,0)),use_constant_offset=False,constant_offset_displace=Vector((0,0,0)))
         elif type == 'DECIMATE': fields=dict(ratio=1.,decimate_type='COLLAPSE')
         elif type == 'SOLIDIFY': fields=dict(thickness=.01,offset=-1.,use_even_offset=False,use_rim=True)
+        elif type == 'BOOLEAN': fields=dict(operation='DIFFERENCE',object=None,solver='EXACT',operand_type='OBJECT',use_self=False,use_hole_tolerant=False)
         else: raise Unsupported(f'modifier {type}')
         super().__init__(name=name,type=type,**fields)
 
@@ -177,14 +202,18 @@ class Object(Record):
 
     def select_set(self,state): self.selected=state
     def keyframe_insert(self,data_path,frame,index=-1):
-        if data_path not in ('location','rotation_euler','scale') or index!=-1 or self.type!='MESH': raise Unsupported('keyframe channel')
+        if data_path not in ('location','rotation_euler','scale') or index not in (-1,0,1,2) or self.type!='MESH': raise Unsupported('keyframe channel')
         points=self.tracks.setdefault(data_path, {})
-        points[float(frame)]=Record(value=list(getattr(self,data_path)),interpolation='BEZIER')
+        # A single scalar curve is equivalent to a vector curve only if the
+        # unkeyed components remain constant. Validate at serialization below.
+        if points and next(iter(points.values())).index != index: raise Unsupported('mixed keyframe component indices')
+        points[float(frame)]=Record(value=list(getattr(self,data_path)),interpolation='BEZIER',index=index)
         return True
 
     @property
     def animation_data(self):
-        return Record(action=Record(fcurves=[Record(data_path=k,keyframe_points=list(v.values())) for k,v in self.tracks.items()]))
+        slot=Record()
+        return Record(action=Record(fcurves=[Record(data_path=k,keyframe_points=list(v.values())) for k,v in self.tracks.items()],slot=slot),action_slot=slot)
 
 
 class BMVertices(list):
@@ -272,9 +301,10 @@ def capture(src):
     # Fallback before executing scripts importing modules beyond the native subset. Scripts are trusted
     # input, not a security boundary; exporting is deferred so failed attempts cannot leave half-built files.
     tree=ast.parse(src)
+    modules=('bpy','math','mathutils','bmesh','bpy_extras','bpy_extras.anim_utils')
     for n in ast.walk(tree):
-        if isinstance(n, ast.Import) and any(x.name not in ('bpy','math','mathutils','bmesh') for x in n.names): raise Unsupported('external import')
-        if isinstance(n, ast.ImportFrom) and n.module not in ('bpy','math','mathutils','bmesh'): raise Unsupported(f'import {n.module}')
+        if isinstance(n, ast.Import) and any(x.name not in modules for x in n.names): raise Unsupported('external import')
+        if isinstance(n, ast.ImportFrom) and n.module not in modules: raise Unsupported(f'import {n.module}')
         if isinstance(n,ast.Call) and isinstance(n.func,ast.Name) and n.func.id in ('open','exec','eval','__import__','compile','input'): raise Unsupported('external side effects')
     data=Record(objects=Registry(Object),materials=Registry(Material),meshes=Registry(Mesh),
         cameras=Registry(lambda name:Record(name=name,users=0,kind='CAMERA',lens=50.,sensor_width=36.,type='PERSP',clip_start=.1,clip_end=1000.)),
@@ -342,45 +372,82 @@ def capture(src):
         o=active.active
         if not o or o.type!='MESH': raise Unsupported('modifier active mesh')
         m=o.modifiers[modifier]
-        o.data.operations.append(m.dump()); o.modifiers.remove(m)
+        if m is not o.modifiers[0]: raise Unsupported('out-of-order modifier application')
+        o.data.operations.append(json.loads(json.dumps(dump_modifier(o,m,set())))); o.modifiers.remove(m)
+    def dump_modifier(o,m,stack):
+        if m.type!='BOOLEAN': return m.dump()
+        if m.solver!='EXACT' or m.operand_type!='OBJECT' or m.use_self or m.use_hole_tolerant: raise Unsupported('boolean solver/options')
+        tool=m.object
+        if not isinstance(tool,Object) or tool.type!='MESH' or tool is o or tool.parent is not None or tool.tracks or o.tracks: raise Unsupported('animated, parented or invalid boolean operand')
+        return dict(type='BOOLEAN',operation=m.operation,tool=geometry(tool,stack),
+                    tool_transform=dict(location=tool.location.copy(),rotation=tool.rotation_euler.copy(),scale=tool.scale.copy()),
+                    target_transform=dict(location=o.location.copy(),rotation=o.rotation_euler.copy(),scale=o.scale.copy()))
+    def geometry(o,stack):
+        if id(o) in stack: raise Unsupported('cyclic boolean modifier')
+        stack=stack|{id(o)}; m=o.data
+        # Material/animation are object-level, not part of a CSG operand.
+        return dict(primitive=m.primitive,vertices=m.vertices,faces=m.faces,smooth=m.smoothing(),
+                    operations=m.operations+[dump_modifier(o,v,stack) for v in o.modifiers])
     def shade_smooth():
         for o in context.selected_objects:
-            if o.type=='MESH': o.data.smooth=True
-    exports=[]
+            if o.type=='MESH':
+                o.data.smooth=True
+                if o.data.polygon_flags is not None:
+                    for p in o.data.polygon_flags: p.use_smooth=True
+    exports=[]; snapshots=[]
+    def defer(flag,path):
+        if any(e[0]==flag for e in exports): raise Unsupported('multiple exports of the same kind')
+        snapshots.append(json.dumps(describe(),sort_keys=True,allow_nan=False))
+        exports.append([flag,path]); return {'FINISHED'}
     def export(filepath,export_format='GLB',**kwargs):
         if export_format!='GLB' or any(k not in ('export_apply','export_animations') or not v for k,v in kwargs.items()): raise Unsupported('glTF export options')
-        exports.append(['--out',filepath]); return {'FINISHED'}
-    def save(filepath): exports.append(['--blend',filepath]); return {'FINISHED'}
+        return defer('--out',filepath)
+    def save(filepath): return defer('--blend',filepath)
     def render_still(write_still=False,animation=False):
         if not write_still or animation or not render.filepath or render.image_settings.file_format!='PNG': raise Unsupported('render mode')
         p=render.filepath if render.filepath.lower().endswith('.png') else render.filepath+'.png'
-        exports.append(['--pathtrace',p]); return {'FINISHED'}
+        return defer('--pathtrace',p)
     bpy=types.ModuleType('bpy'); bpy.data=data; bpy.context=context
     bpy.ops=Record(mesh=Record(primitive_cube_add=cube,primitive_cylinder_add=cylinder,primitive_uv_sphere_add=sphere,primitive_cone_add=cone,primitive_torus_add=torus,primitive_plane_add=plane),
         object=Record(select_all=select_all,delete=delete,transform_apply=apply_transform,modifier_apply=apply_modifier,shade_smooth=shade_smooth,camera_add=lambda **kw:special('CAMERA',**kw),light_add=lambda **kw:special('LIGHT',**kw)),
         wm=Record(read_factory_settings=reset,save_as_mainfile=save),export_scene=Record(gltf=export),render=Record(render=render_still))
     sys.modules['bpy']=bpy; mu=types.ModuleType('mathutils'); mu.Vector=Vector; mu.Euler=Vector; sys.modules['mathutils']=mu
+    # Blender 4.4+ action slots: the common single-object channel bag accessor.
+    # Reject unknown slots rather than inventing a curve.
+    extras=types.ModuleType('bpy_extras'); extras.__path__=[]; anim=types.ModuleType('bpy_extras.anim_utils')
+    def channelbag(action,slot):
+        if slot is not action.slot: raise Unsupported('action slot')
+        return Record(fcurves=action.fcurves)
+    anim.action_get_channelbag_for_slot=channelbag; extras.anim_utils=anim
+    sys.modules['bpy_extras']=extras; sys.modules['bpy_extras.anim_utils']=anim
     bm=types.ModuleType('bmesh'); bm.new=BMesh; bm.ops=Record(recalc_face_normals=recalc_face_normals,translate=bmesh_translate,scale=bmesh_scale,create_cube=bmesh_cube); sys.modules['bmesh']=bm
+    def describe():
+        objects=[]
+        for o in data.objects:
+            if not o.linked: continue
+            if o.type=='FACTORY': raise Unsupported('factory objects retained')
+            if o.parent is not None: raise Unsupported('object parenting')
+            obj=dict(name=o.name,kind=o.type,location=o.location,rotation=o.rotation_euler,scale=o.scale,visible=not o.hide_render)
+            if o.type=='MESH':
+                m=o.data
+                if len(m.materials)>1: raise Unsupported('multiple mesh material slots')
+                for channel,points in o.tracks.items():
+                    index=next(iter(points.values())).index
+                    if index!=-1 and any(any(v.value[i]!=getattr(o,channel)[i] for i in range(3) if i!=index) for v in points.values()): raise Unsupported('changing unkeyed components')
+                obj.update(geometry(o,set()),material=m.materials[0].dump() if m.materials else Material('default').dump(),tracks={k:[dict(frame=f,**v.__dict__) for f,v in sorted(points.items())] for k,points in o.tracks.items()})
+            else: obj['data']=o.data.__dict__; obj['active_camera']=o is scene.camera
+            objects.append(obj)
+        if len({o['name'] for o in objects})!=len(objects): raise Unsupported('duplicate object names')
+        if render.film_transparent or scene.view_settings.gamma!=1 or scene.view_settings.look != 'None' or scene.view_settings.view_transform not in ('AgX','Standard') or render.engine!='CYCLES': raise Unsupported('unmapped render/color settings')
+        w=scene.world; bg=w.node_tree.nodes[0].inputs
+        return dict(objects=objects,world_color=list(bg['Color'].default_value[:3] if w.use_nodes else w.color),world_strength=bg['Strength'].default_value if w.use_nodes else 1.,
+            timeline=dict(fps=render.fps/render.fps_base,start_frame=scene.frame_start,end_frame=scene.frame_end),
+            settings=dict(width=render.resolution_x*render.resolution_percentage//100,height=render.resolution_y*render.resolution_percentage//100,samples=scene.cycles.samples,frame=scene.frame_current,look=scene.view_settings.view_transform,exposure=scene.view_settings.exposure,denoise=scene.cycles.use_denoising))
     with contextlib.redirect_stdout(sys.stderr): exec(compile(tree,'<bpy-compat>','exec'),{'__name__':'__main__'})
-    objects=[]
-    for o in data.objects:
-        if not o.linked: continue
-        if o.type=='FACTORY': raise Unsupported('factory objects retained')
-        if o.parent is not None: raise Unsupported('object parenting')
-        obj=dict(name=o.name,kind=o.type,location=o.location,rotation=o.rotation_euler,scale=o.scale,visible=not o.hide_render)
-        if o.type=='MESH':
-            m=o.data
-            if len(m.materials)>1: raise Unsupported('multiple mesh material slots')
-            obj.update(primitive=m.primitive,vertices=m.vertices,faces=m.faces,smooth=m.smooth,material=m.materials[0].dump() if m.materials else Material('default').dump(),operations=m.operations+[v.dump() for v in o.modifiers],tracks={k:[dict(frame=f,**v.__dict__) for f,v in sorted(points.items())] for k,points in o.tracks.items()})
-        else: obj['data']=o.data.__dict__; obj['active_camera']=o is scene.camera
-        objects.append(obj)
-    if len({o['name'] for o in objects})!=len(objects): raise Unsupported('duplicate object names')
-    if render.film_transparent or scene.view_settings.gamma!=1 or scene.view_settings.look != 'None' or scene.view_settings.view_transform not in ('AgX','Standard') or render.engine!='CYCLES': raise Unsupported('unmapped render/color settings')
-    w=scene.world; bg=w.node_tree.nodes[0].inputs
-    return dict(objects=objects,world_color=list(bg['Color'].default_value[:3] if w.use_nodes else w.color),world_strength=bg['Strength'].default_value if w.use_nodes else 1.,
-        timeline=dict(fps=render.fps/render.fps_base,start_frame=scene.frame_start,end_frame=scene.frame_end),exports=exports,
-        settings=dict(width=render.resolution_x*render.resolution_percentage//100,height=render.resolution_y*render.resolution_percentage//100,samples=scene.cycles.samples,frame=scene.frame_current,look=scene.view_settings.view_transform,exposure=scene.view_settings.exposure,denoise=scene.cycles.use_denoising))
-
+    result=describe()
+    if any(s!=json.dumps(result,sort_keys=True,allow_nan=False) for s in snapshots): raise Unsupported('scene changed after deferred export')
+    result['exports']=exports
+    return result
 
 def main():
     try:

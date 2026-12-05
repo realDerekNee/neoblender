@@ -59,7 +59,7 @@ See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for detailed subsystem design.
 
 ---
 
-## Visual Quality vs Blender Cycles
+## Round 4 visual quality reference vs Blender Cycles
 
 Side-by-side comparisons against Blender Cycles (same exported `.blend`, Apple M4 Max):
 
@@ -73,9 +73,9 @@ Side-by-side comparisons against Blender Cycles (same exported `.blend`, Apple M
 
 ---
 
-## Benchmarks (Apple M4 Max)
+## Round 4 reference benchmarks (Apple M4 Max)
 
-Measured on **Apple M4 Max** (14 CPU cores, 32-core Metal 4 GPU, 36 GB RAM). Full methodology, reproduction commands, and feature breakdowns are in [docs/BENCHMARKS.md](docs/BENCHMARKS.md).
+Historical round-4 measurements on **Apple M4 Max** (14 CPU cores, 32-core Metal 4 GPU, 36 GB RAM), not current round-5 regression measurements. Full methodology, reproduction commands, and feature breakdowns are in [docs/BENCHMARKS.md](docs/BENCHMARKS.md).
 
 ### Persistent Metal Path Tracing + Denoising (640×480, 12 spp)
 
@@ -137,7 +137,7 @@ mkdir -p out
 | `crates/neoblender-dsl` | Declarative pipe + timeline + rig/constraint DSL with O(1) snapshots |
 | `crates/neoblender-bridge` | Persistent Unix-socket JSON-RPC bridge to headless Blender (`neoblender_bridge/`) |
 | `crates/neoblender-cli` | Unified `neoblender` binary (CLI, MCP stdio server, HTTP worker) |
-| `npm/` | Zero-install WebAssembly build (`npx neoblender`) |
+| `npm/` | Private WebAssembly package (build and install the local tarball) |
 
 ## Documentation & Community
 

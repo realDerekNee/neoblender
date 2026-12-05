@@ -1,6 +1,7 @@
 import bpy
 import math
 from mathutils import Vector
+from bpy_extras import anim_utils
 bpy.ops.wm.read_factory_settings(use_empty=True)
 bpy.ops.mesh.primitive_cube_add(size=1,location=(0,0,.5))
 box=bpy.context.object
@@ -16,7 +17,8 @@ box.data.materials.append(mat)
 box.keyframe_insert(data_path='location',frame=1)
 box.location.x=1
 box.keyframe_insert(data_path='location',frame=10)
-for f in box.animation_data.action.fcurves:
+ad=box.animation_data
+for f in anim_utils.action_get_channelbag_for_slot(ad.action,ad.action_slot).fcurves:
     for k in f.keyframe_points:k.interpolation='LINEAR'
 bpy.ops.object.camera_add(location=(4,-4,3))
 cam=bpy.context.object

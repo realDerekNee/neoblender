@@ -35,6 +35,18 @@ struct Object {
     rotation: [f64; 3],
     scale: [f64; 3],
     visible: bool,
+    #[serde(flatten)]
+    geometry: MeshGeometry,
+    material: Option<Material>,
+    #[serde(default)]
+    tracks: std::collections::BTreeMap<String, Vec<BpyKey>>,
+    #[serde(default)]
+    data: Value,
+    #[serde(default)]
+    active_camera: bool,
+}
+#[derive(Deserialize)]
+struct MeshGeometry {
     primitive: Option<(String, Vec<f64>)>,
     #[serde(default)]
     vertices: Vec<[f64; 3]>,
@@ -42,15 +54,8 @@ struct Object {
     faces: Vec<Vec<u32>>,
     #[serde(default)]
     smooth: bool,
-    material: Option<Material>,
     #[serde(default)]
     operations: Vec<Value>,
-    #[serde(default)]
-    tracks: std::collections::BTreeMap<String, Vec<BpyKey>>,
-    #[serde(default)]
-    data: Value,
-    #[serde(default)]
-    active_camera: bool,
 }
 #[derive(Deserialize)]
 struct BpyKey {
@@ -170,6 +175,87 @@ fn triangulate_face(vertices: &[[f64; 3]], face: &[u32]) -> Result<Vec<[u32; 3]>
     result.push([face[ring[0]], face[ring[1]], face[ring[2]]]);
     Ok(result)
 }
+fn build_mesh(geometry: MeshGeometry, depth: usize) -> Result<TriMesh, String> {
+    if depth > 32 {
+        return Err("boolean operation nesting limit".into());
+    }
+    let mut mesh = if let Some((kind, p)) = geometry.primitive {
+        primitive(&kind, &p)?
+    } else {
+        let mut tris = Vec::new();
+        for f in geometry.faces {
+            tris.extend(triangulate_face(&geometry.vertices, &f)?);
+        }
+        TriMesh::new(geometry.vertices, tris)
+    };
+    for op in geometry.operations {
+        match op["type"].as_str().unwrap_or("") {
+            "TRANSFORM" => mesh.transform(
+                &Transform {
+                    translation: vec3(&op, "location")?,
+                    rotation_deg: degrees(vec3(&op, "rotation")?),
+                    scale: vec3(&op, "scale")?,
+                }
+                .to_mat4(),
+            ),
+            "BEVEL" => mesh = bevel_mesh(&mesh, num(&op, "width")?, &Selector::All, num(&op, "segments")? as u32),
+            "ARRAY" => {
+                let mut offset = [0.; 3];
+                if op["use_relative_offset"].as_bool() == Some(true) {
+                    let size = mesh.aabb().size().to_array();
+                    let rel = vec3(&op, "relative_offset_displace")?;
+                    for i in 0..3 {
+                        offset[i] += size[i] * rel[i];
+                    }
+                }
+                if op["use_constant_offset"].as_bool() == Some(true) {
+                    let a = vec3(&op, "constant_offset_displace")?;
+                    for i in 0..3 {
+                        offset[i] += a[i];
+                    }
+                }
+                mesh = array_linear(&mesh, num(&op, "count")? as u32, offset);
+            }
+            "DECIMATE" => mesh = decimate_mesh(&mesh, num(&op, "ratio")?),
+            "SOLIDIFY" => mesh = shell_mesh(&mesh, num(&op, "thickness")?, None),
+            "BOOLEAN" => {
+                let operand: MeshGeometry = serde_json::from_value(op["tool"].clone()).map_err(|e| e.to_string())?;
+                let mut tool = build_mesh(operand, depth + 1)?;
+                let transform = |key: &str| -> Result<Mat4, String> {
+                    let t = &op[key];
+                    Ok(Transform {
+                        translation: vec3(t, "location")?,
+                        rotation_deg: degrees(vec3(t, "rotation")?),
+                        scale: vec3(t, "scale")?,
+                    }
+                    .to_mat4())
+                };
+                let relative = transform("target_transform")?
+                    .inverse()
+                    .ok_or("singular boolean target transform")?
+                    .mul(&transform("tool_transform")?);
+                tool.transform(&relative);
+                let operation = match op["operation"].as_str() {
+                    Some("DIFFERENCE") => CsgOp::Difference,
+                    Some("UNION") => CsgOp::Union,
+                    Some("INTERSECT") => CsgOp::Intersect,
+                    _ => return Err("unsupported boolean operator".into()),
+                };
+                if !mesh.is_watertight() || !tool.is_watertight() {
+                    return Err("boolean requires closed operands".into());
+                }
+                mesh = csg_boolean(&mesh, &tool, operation);
+                if !mesh.is_watertight() {
+                    return Err("boolean produced non-watertight geometry".into());
+                }
+            }
+            _ => return Err("unsupported mesh operation".into()),
+        }
+    }
+    mesh.smooth_angle_deg = if geometry.smooth { 180. } else { 0. };
+    mesh.compute_normals(mesh.smooth_angle_deg);
+    Ok(mesh)
+}
 fn native(description: Description) -> Result<(Scene, Vec<String>), String> {
     let mut scene = Scene::new();
     scene.environment.preset = EnvPreset::Solid;
@@ -184,52 +270,7 @@ fn native(description: Description) -> Result<(Scene, Vec<String>), String> {
         };
         match obj.kind.as_str() {
             "MESH" => {
-                let mut mesh = if let Some((kind, p)) = obj.primitive {
-                    primitive(&kind, &p)?
-                } else {
-                    let mut tris = Vec::new();
-                    for f in obj.faces {
-                        tris.extend(triangulate_face(&obj.vertices, &f)?);
-                    }
-                    TriMesh::new(obj.vertices, tris)
-                };
-                for op in obj.operations {
-                    match op["type"].as_str().unwrap_or("") {
-                        "TRANSFORM" => mesh.transform(
-                            &Transform {
-                                translation: vec3(&op, "location")?,
-                                rotation_deg: degrees(vec3(&op, "rotation")?),
-                                scale: vec3(&op, "scale")?,
-                            }
-                            .to_mat4(),
-                        ),
-                        "BEVEL" => {
-                            mesh = bevel_mesh(&mesh, num(&op, "width")?, &Selector::All, num(&op, "segments")? as u32)
-                        }
-                        "ARRAY" => {
-                            let mut offset = [0.; 3];
-                            if op["use_relative_offset"].as_bool() == Some(true) {
-                                let size = mesh.aabb().size().to_array();
-                                let rel = vec3(&op, "relative_offset_displace")?;
-                                for i in 0..3 {
-                                    offset[i] += size[i] * rel[i];
-                                }
-                            }
-                            if op["use_constant_offset"].as_bool() == Some(true) {
-                                let a = vec3(&op, "constant_offset_displace")?;
-                                for i in 0..3 {
-                                    offset[i] += a[i];
-                                }
-                            }
-                            mesh = array_linear(&mesh, num(&op, "count")? as u32, offset);
-                        }
-                        "DECIMATE" => mesh = decimate_mesh(&mesh, num(&op, "ratio")?),
-                        "SOLIDIFY" => mesh = shell_mesh(&mesh, num(&op, "thickness")?, None),
-                        _ => return Err("unsupported mesh operation".into()),
-                    }
-                }
-                mesh.smooth_angle_deg = if obj.smooth { 180. } else { 0. };
-                mesh.compute_normals(mesh.smooth_angle_deg);
+                let mesh = build_mesh(obj.geometry, 0)?;
                 let id = obj.name;
                 let m = obj.material.unwrap_or_default();
                 let material_id = m.name.clone();
@@ -396,11 +437,16 @@ pub(crate) fn run(args: &[String]) -> Result<(), String> {
     let mut ir = None;
     let mut native_only = false;
     let mut blender_only = false;
+    let mut check_native = false;
     let mut i = 1;
     while i < args.len() {
         match args[i].as_str() {
             "--native-only" => native_only = true,
             "--blender-only" => blender_only = true,
+            "--check-native" => {
+                native_only = true;
+                check_native = true;
+            }
             "--ir" => {
                 i += 1;
                 ir = Some(args.get(i).ok_or("--ir requires path")?.clone());
@@ -417,6 +463,13 @@ pub(crate) fn run(args: &[String]) -> Result<(), String> {
     match result {
         Ok((scene, mut render_args)) => {
             eprintln!("BPY: native NeoBlender kernel");
+            if check_native {
+                if ir.is_some() || !extra.is_empty() {
+                    return Err("--check-native cannot be combined with output flags".into());
+                }
+                println!("BPY: native scene check passed ({} objects)", scene.objects.len());
+                return Ok(());
+            }
             if let Some(path) = ir {
                 std::fs::write(path, serde_json::to_vec(&scene).map_err(|e| e.to_string())?)
                     .map_err(|e| e.to_string())?;
@@ -517,6 +570,52 @@ mod tests {
     fn unsupported_bpy_does_not_emit_partial_scene() {
         let source = "import bpy\nbpy.ops.wm.read_factory_settings(use_empty=True)\nbpy.ops.mesh.primitive_cube_add()\nbpy.ops.mesh.primitive_monkey_add()";
         assert!(capture(source).is_err());
+    }
+    #[test]
+    fn nonterminal_export_requires_fallback() {
+        let source = "import bpy\nbpy.ops.wm.read_factory_settings(use_empty=True)\nbpy.ops.mesh.primitive_cube_add()\nbpy.ops.export_scene.gltf(filepath='unused.glb')\nbpy.context.object.location.x=3";
+        assert!(capture(source)
+            .unwrap_err()
+            .contains("scene changed after deferred export"));
+    }
+    #[test]
+    fn boolean_modifier_uses_snapshot_and_relative_transform() {
+        let source = r#"import bpy
+bpy.ops.wm.read_factory_settings(use_empty=True)
+bpy.ops.mesh.primitive_cube_add(size=2,location=(3,0,0))
+target=bpy.context.object
+bpy.ops.mesh.primitive_cube_add(size=1,location=(3,0,0.8))
+tool=bpy.context.object
+mod=target.modifiers.new('cut','BOOLEAN')
+mod.object=tool
+bpy.context.view_layer.objects.active=target
+bpy.ops.object.modifier_apply(modifier=mod.name)
+bpy.data.objects.remove(tool,do_unlink=True)
+"#;
+        let (scene, _) = capture(source).unwrap();
+        assert_eq!(scene.objects.len(), 1);
+        let mesh = scene.meshes.values().next().unwrap();
+        assert!(mesh.is_watertight());
+        assert!((mesh.topology_stats().volume - 7.3).abs() < 1e-6);
+    }
+    #[test]
+    fn uniform_polygon_shading_and_partial_keyframes() {
+        let source = r#"import bpy
+from bpy_extras import anim_utils
+bpy.ops.wm.read_factory_settings(use_empty=True)
+bpy.ops.mesh.primitive_uv_sphere_add()
+o=bpy.context.object
+for p in o.data.polygons: p.use_smooth=True
+o.keyframe_insert('location',index=0,frame=1)
+o.location.x=2
+o.keyframe_insert('location',index=0,frame=2)
+ad=o.animation_data
+for f in anim_utils.action_get_channelbag_for_slot(ad.action,ad.action_slot).fcurves:
+    for k in f.keyframe_points: k.interpolation='LINEAR'
+"#;
+        let (scene, _) = capture(source).unwrap();
+        assert_eq!(scene.meshes.values().next().unwrap().smooth_angle_deg, 180.);
+        assert_eq!(scene.animations[0].keyframes[1].value, [2., 0., 0.]);
     }
     #[test]
     fn concave_face_preserves_area() {

@@ -14,6 +14,7 @@ import re
 import statistics
 import subprocess
 import sys
+import tempfile
 import time
 from concurrent.futures import ThreadPoolExecutor
 
@@ -49,9 +50,21 @@ def inventory(out):
             return (path,r['ok'],r.get('reason',''))
         except Exception as e: return (path,False,type(e).__name__)
     with ThreadPoolExecutor(max_workers=6) as pool: rows=list(pool.map(capture,unique.items()))
-    report=dict(files=len(files),parsed=parsed,unique_parsable_scripts=len(unique),native_capture=sum(x[1] for x in rows),common_calls=calls.most_common(100),fallback_reasons=collections.Counter(x[2] for x in rows if not x[1]).most_common(50),results=rows)
+    # Python capture alone does not establish kernel acceptance. Probe actual
+    # CLI conversion without executing deferred exports or writing user files.
+    def probe(row):
+        path,ok,reason=row
+        if not ok: return row
+        try:
+            with tempfile.TemporaryDirectory(dir=out) as work:
+                script=Path(work)/'input.py'; script.write_text(source(ROOT/path))
+                cp=subprocess.run([str(ROOT/'target/release/neoblender'),'bpy',str(script),'--check-native'],cwd=work,capture_output=True,text=True,timeout=30)
+                return (path,cp.returncode==0,'' if cp.returncode==0 else cp.stderr.strip())
+        except Exception as e: return (path,False,type(e).__name__)
+    with ThreadPoolExecutor(max_workers=3) as pool: native_rows=list(pool.map(probe,rows))
+    report=dict(files=len(files),parsed=parsed,unique_parsable_scripts=len(unique),native_capture=sum(x[1] for x in rows),native_kernel=sum(x[1] for x in native_rows),common_calls=calls.most_common(100),fallback_reasons=collections.Counter(x[2] for x in rows if not x[1]).most_common(50),results=rows,kernel_results=native_rows)
     (out/'bpy_usage.json').write_text(json.dumps(report,indent=2))
-    print('Corpus',parsed,'parseable',len(unique),'unique,',report['native_capture'],'capture passes',flush=True)
+    print('Corpus',parsed,'parseable',len(unique),'unique,',report['native_capture'],'capture passes,',report['native_kernel'],'native kernel passes',flush=True)
 
 
 def mesh_metrics(path):
@@ -67,7 +80,7 @@ def run(out, repeats):
     binary=ROOT/'target/release/neoblender'
     # Fixed, small corpus selection spanning primitive and material/camera workflows as well as bevel/array.
     near='bench/eval/results/replay_validation/responses/replay_near/'
-    cases={t:ROOT/(near+t+'/bpy/s0.md') for t in ['sc05_snowman','ml02_glass_neon','hs02_rounded_block','ml01_product_shot','sc04_row_beside','sc02_shelf_align']}
+    cases={t:ROOT/(near+t+'/bpy/s0.md') for t in ['sc05_snowman','ml02_glass_neon','hs02_rounded_block','ml01_product_shot','sc04_row_beside','sc02_shelf_align','hs01_plate_holes','hs03_hollow_cup']}
     cases['sc03_colonnade']=ROOT/'bench/eval/results/replay_validation/responses/replay_ref/sc03_colonnade/bpy/s0.md'
     for t in ['hs09_ladder_array','sc01_table']:
         cases[t]=ROOT/f'bench/eval/results/sub_v2/responses/claudecode_claude-sonnet-5-5/{t}/bpy/s2.md'
