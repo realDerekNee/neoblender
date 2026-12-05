@@ -47,6 +47,16 @@ image; at 8 spp the new tracer takes the same time or less (225 / 416 / 221 / 24
 
 ---
 
+## Zero-install: WebAssembly / npm
+
+`npm/` packages the engine as WebAssembly (one 0.92 MB `.wasm`, 0.38 MB gzipped; Node >= 18 and browsers):
+`npx hyperblend eval scene.hb --out scene.glb --render quad.png --lint`. It covers the DSL, lint, `.glb`,
+studio quad / filmstrip, SVG blueprints and the path tracer (single-threaded, A-Trous, analytic AgX);
+Blender, ffmpeg, OIDN and file import stay native-only. Outputs are byte-identical to `hb` built with
+`--features portable-math`. Build with `npm/scripts/build-wasm.sh`; see [npm/README.md](npm/README.md).
+
+---
+
 ## Architecture
 
 - **`crates/hb-ir`**: Shared double-precision Scene, Mesh, PBR/Procedural Material, Lighting, Camera, Rig/Bone, and Animation IR with structural hashing and delta-first diffing.
