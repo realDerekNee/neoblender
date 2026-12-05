@@ -35,6 +35,8 @@ struct Object {
     rotation: [f64; 3],
     scale: [f64; 3],
     visible: bool,
+    #[serde(default)]
+    parent: Option<String>,
     #[serde(flatten)]
     geometry: MeshGeometry,
     material: Option<Material>,
@@ -54,6 +56,10 @@ struct MeshGeometry {
     faces: Vec<Vec<u32>>,
     #[serde(default)]
     smooth: bool,
+    #[serde(default)]
+    face_smooth: Vec<bool>,
+    #[serde(default)]
+    sharp_edges: Vec<[u32; 2]>,
     #[serde(default)]
     operations: Vec<Value>,
 }
@@ -102,7 +108,7 @@ fn primitive(kind: &str, p: &[f64]) -> Result<TriMesh, String> {
         _ => return Err(format!("unsupported primitive {kind}")),
     })
 }
-// Ear clipping in the dominant plane; preserve the original winding and reject non-planar faces.
+// Ear clipping in the dominant plane; non-planar quads use Blender-style diagonal tessellation.
 fn triangulate_face(vertices: &[[f64; 3]], face: &[u32]) -> Result<Vec<[u32; 3]>, String> {
     if face.len() < 3 || face.len() > 4096 || face.iter().any(|&i| i as usize >= vertices.len()) {
         return Err("invalid polygon".into());
@@ -118,7 +124,7 @@ fn triangulate_face(vertices: &[[f64; 3]], face: &[u32]) -> Result<Vec<[u32; 3]>
     }
     let n = normal * (1.0 / len);
     let diameter = p.iter().map(|v| (*v - p[0]).length()).fold(0.0f64, f64::max);
-    if p.iter().any(|v| (*v - p[0]).dot(n).abs() > diameter * 1e-6 + 1e-9) {
+    if p.len() > 4 && p.iter().any(|v| (*v - p[0]).dot(n).abs() > diameter * 1e-6 + 1e-9) {
         return Err("non-planar n-gon".into());
     }
     let a = n.to_array().map(f64::abs);
@@ -144,6 +150,11 @@ fn triangulate_face(vertices: &[[f64; 3]], face: &[u32]) -> Result<Vec<[u32; 3]>
     };
     let sign = n.to_array()[axis].signum();
     let eps = (diameter * diameter * 1e-12).max(1e-24);
+    // A convex quad is evaluated with the (0,2) diagonal unless that
+    // split creates a folded/degenerate triangle. Concave quads go through ear clipping.
+    if p.len() == 4 && (0..4).all(|i| sign * cross(i, (i + 1) % 4, (i + 2) % 4) > eps) {
+        return Ok(vec![[face[0], face[1], face[2]], [face[0], face[2], face[3]]]);
+    }
     let mut ring: Vec<_> = (0..p.len()).collect();
     let mut result = Vec::new();
     while ring.len() > 3 {
@@ -175,18 +186,132 @@ fn triangulate_face(vertices: &[[f64; 3]], face: &[u32]) -> Result<Vec<[u32; 3]>
     result.push([face[ring[0]], face[ring[1]], face[ring[2]]]);
     Ok(result)
 }
+fn affine(v: &Value) -> Result<Mat4, String> {
+    let rows: [[f64; 4]; 4] = serde_json::from_value(v.clone()).map_err(|e| e.to_string())?;
+    if rows.iter().flatten().any(|v| !v.is_finite()) || rows[3] != [0., 0., 0., 1.] {
+        return Err("non-affine transform".into());
+    }
+    Ok(Mat4 {
+        cols: std::array::from_fn(|i| std::array::from_fn(|j| rows[j][i])),
+    })
+}
+
+// Split vertices into smooth fans at original polygon boundaries, not at
+// tessellation diagonals. This preserves both flat and sharp-edge shading.
+fn polygon_mesh(geom: &MeshGeometry) -> Result<TriMesh, String> {
+    let split = !geom.face_smooth.is_empty();
+    if !split {
+        let mut tris = Vec::new();
+        for f in &geom.faces {
+            tris.extend(triangulate_face(&geom.vertices, f)?);
+        }
+        return Ok(TriMesh::new(geom.vertices.clone(), tris));
+    }
+    if geom.face_smooth.len() != geom.faces.len() || !geom.operations.is_empty() {
+        return Err("invalid per-face smoothing or topology operation".into());
+    }
+    use std::collections::{HashMap, HashSet};
+    let edge = |a, b| if a < b { (a, b) } else { (b, a) };
+    let sharp: HashSet<_> = geom.sharp_edges.iter().map(|&[a, b]| edge(a, b)).collect();
+    let mut parent = Vec::new();
+    let mut offsets = Vec::new();
+    let mut by_edge: HashMap<_, Vec<(usize, usize, usize)>> = HashMap::new();
+    let mut triangles = Vec::new();
+    for (i, f) in geom.faces.iter().enumerate() {
+        let offset = parent.len();
+        offsets.push(offset);
+        parent.extend(offset..offset + f.len());
+        triangles.push(triangulate_face(&geom.vertices, f)?);
+        if f.iter().collect::<HashSet<_>>().len() != f.len() {
+            return Err("duplicate polygon vertex".into());
+        }
+        if geom.face_smooth[i] {
+            for j in 0..f.len() {
+                let k = (j + 1) % f.len();
+                let (a, b) = (f[j], f[k]);
+                let corners = if a < b {
+                    (offset + j, offset + k)
+                } else {
+                    (offset + k, offset + j)
+                };
+                by_edge.entry(edge(a, b)).or_default().push((i, corners.0, corners.1));
+            }
+        }
+    }
+    fn root(parent: &mut [usize], mut i: usize) -> usize {
+        while parent[i] != i {
+            parent[i] = parent[parent[i]];
+            i = parent[i];
+        }
+        i
+    }
+    for (edge, faces) in by_edge {
+        if !sharp.contains(&edge) && faces.len() == 2 {
+            let (_, a, b) = faces[0];
+            let (_, c, d) = faces[1];
+            let (a, b, c, d) = (
+                root(&mut parent, a),
+                root(&mut parent, b),
+                root(&mut parent, c),
+                root(&mut parent, d),
+            );
+            parent[a] = c;
+            parent[b] = d;
+        }
+    }
+    let mut verts = Vec::new();
+    let mut normals = Vec::<Vec3>::new();
+    let mut tris = Vec::new();
+    let mut remap = HashMap::new();
+    for ((f, triangles), offset) in geom.faces.iter().zip(triangles).zip(offsets) {
+        let mut corner_map = HashMap::new();
+        let positions: Vec<_> = f.iter().map(|&v| Vec3::from_array(geom.vertices[v as usize])).collect();
+        let polygon_normal = (0..positions.len()).fold(Vec3::ZERO, |n, i| {
+            n + positions[i].cross(positions[(i + 1) % positions.len()])
+        });
+        let polygon_normal = polygon_normal / polygon_normal.length();
+        for (i, &v) in f.iter().enumerate() {
+            let r = root(&mut parent, offset + i);
+            let id = *remap.entry(r).or_insert_with(|| {
+                let id = verts.len() as u32;
+                verts.push(geom.vertices[v as usize]);
+                normals.push(Vec3::ZERO);
+                id
+            });
+            let p = positions[i];
+            let a = positions[(i + positions.len() - 1) % positions.len()] - p;
+            let b = positions[(i + 1) % positions.len()] - p;
+            let angle = (a.dot(b) / (a.length() * b.length()).max(1e-20)).clamp(-1., 1.).acos();
+            normals[id as usize] += polygon_normal * angle;
+            corner_map.insert(v, id);
+        }
+        tris.extend(triangles.into_iter().map(|tri| tri.map(|v| corner_map[&v])));
+    }
+    let mut mesh = TriMesh::new(verts, tris);
+    mesh.normals = normals
+        .into_iter()
+        .zip(mesh.normals)
+        .map(|(n, fallback)| {
+            if n.length() > 1e-12 {
+                (n / n.length()).to_array()
+            } else {
+                fallback
+            }
+        })
+        .collect();
+    mesh.smooth_angle_deg = 180.;
+    mesh.compute_box_uvs();
+    Ok(mesh)
+}
+
 fn build_mesh(geometry: MeshGeometry, depth: usize) -> Result<TriMesh, String> {
     if depth > 32 {
         return Err("boolean operation nesting limit".into());
     }
-    let mut mesh = if let Some((kind, p)) = geometry.primitive {
-        primitive(&kind, &p)?
+    let mut mesh = if let Some((kind, p)) = &geometry.primitive {
+        primitive(kind, p)?
     } else {
-        let mut tris = Vec::new();
-        for f in geometry.faces {
-            tris.extend(triangulate_face(&geometry.vertices, &f)?);
-        }
-        TriMesh::new(geometry.vertices, tris)
+        polygon_mesh(&geometry)?
     };
     for op in geometry.operations {
         match op["type"].as_str().unwrap_or("") {
@@ -198,6 +323,13 @@ fn build_mesh(geometry: MeshGeometry, depth: usize) -> Result<TriMesh, String> {
                 }
                 .to_mat4(),
             ),
+            "AFFINE" => mesh.transform(&affine(&op["matrix"])?),
+            "MERGE" => {
+                let source: MeshGeometry = serde_json::from_value(op["geometry"].clone()).map_err(|e| e.to_string())?;
+                let mut source = build_mesh(source, depth + 1)?;
+                source.transform(&affine(&op["matrix"])?);
+                mesh.merge(&source);
+            }
             "BEVEL" => mesh = bevel_mesh(&mesh, num(&op, "width")?, &Selector::All, num(&op, "segments")? as u32),
             "ARRAY" => {
                 let mut offset = [0.; 3];
@@ -253,7 +385,9 @@ fn build_mesh(geometry: MeshGeometry, depth: usize) -> Result<TriMesh, String> {
         }
     }
     mesh.smooth_angle_deg = if geometry.smooth { 180. } else { 0. };
-    mesh.compute_normals(mesh.smooth_angle_deg);
+    if geometry.face_smooth.is_empty() {
+        mesh.compute_normals(mesh.smooth_angle_deg);
+    }
     Ok(mesh)
 }
 fn native(description: Description) -> Result<(Scene, Vec<String>), String> {
@@ -283,7 +417,7 @@ fn native(description: Description) -> Result<(Scene, Vec<String>), String> {
                         mesh_id: id.clone(),
                         material_id,
                         transform,
-                        parent: None,
+                        parent: obj.parent,
                         rig_attach: None,
                         visible: obj.visible,
                         collection: "Scene".into(),
@@ -617,6 +751,142 @@ for f in anim_utils.action_get_channelbag_for_slot(ad.action,ad.action_slot).fcu
         assert_eq!(scene.meshes.values().next().unwrap().smooth_angle_deg, 180.);
         assert_eq!(scene.animations[0].keyframes[1].value, [2., 0., 0.]);
     }
+    #[test]
+    fn affine_bmesh_join_preserves_world_placement() {
+        let source = r#"import bpy, bmesh
+from mathutils import Matrix
+bpy.ops.wm.read_factory_settings(use_empty=True)
+mesh=bpy.data.meshes.new('M')
+bm=bmesh.new()
+bmesh.ops.create_cube(bm,size=2,matrix=Matrix.Translation((2,0,0)))
+bm.to_mesh(mesh)
+o=bpy.data.objects.new('first',mesh)
+bpy.context.collection.objects.link(o)
+o.location.x=4
+bpy.ops.mesh.primitive_cube_add(size=2,location=(0,0,0))
+target=bpy.context.object
+o.select_set(True)
+bpy.ops.object.join()
+"#;
+        let (scene, _) = capture(source).unwrap();
+        assert_eq!(scene.objects.len(), 1);
+        let mesh = scene.meshes.values().next().unwrap();
+        assert_eq!(mesh.aabb().min.to_array(), [-1., -1., -1.]);
+        assert_eq!(mesh.aabb().max.to_array(), [7., 1., 1.]);
+        assert!((mesh.signed_volume() - 16.).abs() < 1e-9);
+    }
+
+    #[test]
+    fn bmesh_extrusion_and_face_normals() {
+        let source = r#"import bpy, bmesh
+from mathutils import Vector
+bpy.ops.wm.read_factory_settings(use_empty=True)
+bm=bmesh.new()
+vs=[bm.verts.new(v) for v in [(0,0,0),(2,0,0),(2,1,0),(0,1,0)]]
+f=bm.faces.new(vs)
+assert abs(f.normal.z-1)<1e-8
+result=bmesh.ops.extrude_face_region(bm,geom=[f])
+new=[v for v in result['geom'] if isinstance(v,bmesh.types.BMVert)]
+bmesh.ops.translate(bm,verts=new,vec=Vector((0,0,3)))
+bmesh.ops.recalc_face_normals(bm,faces=bm.faces[:])
+mesh=bpy.data.meshes.new('M')
+bm.to_mesh(mesh)
+o=bpy.data.objects.new('extruded',mesh)
+bpy.context.collection.objects.link(o)
+"#;
+        let (scene, _) = capture(source).unwrap();
+        let mesh = scene.meshes.values().next().unwrap();
+        assert!(mesh.is_watertight());
+        assert!((mesh.signed_volume() - 6.).abs() < 1e-9);
+    }
+
+    #[test]
+    fn frame_set_and_static_matrix_parenting() {
+        let source = r#"import bpy
+from mathutils import Matrix
+bpy.ops.wm.read_factory_settings(use_empty=True)
+bpy.ops.mesh.primitive_cube_add()
+parent=bpy.context.object
+parent.name='Parent'
+parent.location=(10,0,0)
+bpy.ops.mesh.primitive_cube_add()
+child=bpy.context.object
+child.name='Child'
+child.location=(3,0,0)
+child.parent=parent
+child.matrix_parent_inverse=parent.matrix_world.inverted()
+bpy.context.view_layer.update()
+assert abs(child.matrix_world[0][3]-3)<1e-8
+bpy.ops.mesh.primitive_cube_add()
+anim=bpy.context.object
+anim.location=(1,0,0)
+anim.keyframe_insert('location',frame=0)
+anim.location=(5,0,0)
+anim.keyframe_insert('location',frame=10)
+for fc in anim.animation_data.action.fcurves:
+    for k in fc.keyframe_points:k.interpolation='LINEAR'
+    fc.update()
+bpy.context.scene.frame_set(5)
+assert abs(anim.location.x-3)<1e-8
+"#;
+        let (scene, _) = capture(source).unwrap();
+        let child = &scene.objects["Child"];
+        assert_eq!(child.parent.as_deref(), Some("Parent"));
+        assert_eq!(child.transform.translation, [-7., 0., 0.]);
+        assert_eq!(scene.animations[0].keyframes[0].value, [1., 0., 0.]);
+    }
+
+    #[test]
+    fn nonplanar_quad_and_mixed_smoothing() {
+        let source = r#"import bpy
+bpy.ops.wm.read_factory_settings(use_empty=True)
+mesh=bpy.data.meshes.new('M')
+mesh.from_pydata([(0,0,0),(1,0,0),(1,1,.1),(0,1,0),(1,0,1)],[],[(0,1,2,3),(1,4,2)])
+mesh.polygons[0].use_smooth=False
+mesh.polygons[1].use_smooth=True
+o=bpy.data.objects.new('mesh',mesh)
+bpy.context.collection.objects.link(o)
+"#;
+        let (scene, _) = capture(source).unwrap();
+        let mesh = scene.meshes.values().next().unwrap();
+        assert_eq!(mesh.positions.len(), 7); // duplicate two corners across flat/smooth seam
+        assert_eq!(mesh.indices.len(), 3);
+        assert_eq!(mesh.smooth_angle_deg, 180.);
+    }
+
+    #[test]
+    fn evaluated_mesh_is_an_independent_modifier_snapshot() {
+        let source = r#"import bpy
+bpy.ops.wm.read_factory_settings(use_empty=True)
+bpy.ops.mesh.primitive_cube_add(size=1)
+o=bpy.context.object
+mod=o.modifiers.new('Copies','ARRAY')
+mod.count=3
+mod.relative_offset_displace=(2,0,0)
+dg=bpy.context.evaluated_depsgraph_get()
+new_mesh=bpy.data.meshes.new_from_object(o.evaluated_get(dg))
+o.modifiers.clear()
+old=o.data
+o.data=new_mesh
+assert old.users==0 and new_mesh.users==1
+bpy.data.meshes.remove(old)
+"#;
+        let (scene, _) = capture(source).unwrap();
+        let mesh = scene.meshes.values().next().unwrap();
+        assert_eq!(mesh.aabb().max.to_array(), [4.5, 0.5, 0.5]);
+        assert!((mesh.signed_volume() - 3.).abs() < 1e-9);
+    }
+    #[test]
+    fn invalid_bmesh_attribute_and_duplicate_link_require_fallback() {
+        assert!(capture("import bmesh\nbm=bmesh.new()\nbm.nonexistent_property=True").is_err());
+        let src = r#"import bpy
+bpy.ops.wm.read_factory_settings(use_empty=True)
+bpy.ops.mesh.primitive_cube_add()
+bpy.context.collection.objects.link(bpy.context.object)
+"#;
+        assert!(capture(src).is_err());
+    }
+
     #[test]
     fn concave_face_preserves_area() {
         let pts = [[0., 0., 0.], [2., 0., 0.], [2., 2., 0.], [1., 1., 0.], [0., 2., 0.]];

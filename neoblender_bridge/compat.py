@@ -10,6 +10,7 @@ import ast
 import contextlib
 import json
 import math
+import os
 import sys
 import types
 
@@ -27,7 +28,7 @@ class Record:
             raise Unsupported(f"{type(self).__name__}.{key}")
         old = self.__dict__[key]
         if isinstance(old, Vector):
-            value = Vector(value)
+            value = type(old)(value)
         self.__dict__[key] = value
 
     def __getattr__(self, key):
@@ -38,6 +39,7 @@ class Vector(list):
     x = property(lambda s: s[0], lambda s, v: s.__setitem__(0, v))
     y = property(lambda s: s[1], lambda s, v: s.__setitem__(1, v))
     z = property(lambda s: s[2], lambda s, v: s.__setitem__(2, v))
+    w = property(lambda s: s[3], lambda s, v: s.__setitem__(3, v))
 
     def __add__(self, other):
         return Vector(a+b for a,b in zip(self, other))
@@ -50,6 +52,10 @@ class Vector(list):
 
     __rmul__ = __mul__
 
+    def __iadd__(self,other):self[:]=self+other; return self
+    def __isub__(self,other):self[:]=self-other; return self
+    def __imul__(self,k):self[:]=self*k; return self
+
     def copy(self):
         return Vector(self)
 
@@ -59,6 +65,12 @@ class Vector(list):
 
     def normalized(self):
         return self * (1/self.length) if self.length else self.copy()
+
+    def normalize(self): self[:] = self.normalized()
+
+    def angle(self, other):
+        if not self.length or not Vector(other).length: raise Unsupported('angle of zero vector')
+        return math.acos(max(-1,min(1,self.normalized().dot(Vector(other).normalized()))))
 
     def dot(self, other):
         return sum(a*b for a,b in zip(self,other))
@@ -76,25 +88,167 @@ class Vector(list):
     def to_track_quat(self, track, up):
         if (track,up) != ('-Z','Y'):
             raise Unsupported('only -Z/Y camera tracking is native')
+        if self.length<1e-12:raise Unsupported('zero tracking direction')
         z = self.normalized() * -1
         x = Vector((0,0,1)).cross(z)
         if x.length < 1e-9:
             x=Vector((1,0,0))
         x=x.normalized(); y=z.cross(x)
-        def euler():
-            ry=math.asin(max(-1,min(1,-x[2])))
-            if abs(math.cos(ry)) < 1e-8:
-                return Vector((0,ry,math.atan2(-y[0],y[1])))
-            return Vector((math.atan2(y[2],z[2]),ry,math.atan2(x[1],x[0])))
-        return Record(to_euler=euler)
+        return Quaternion.from_matrix(Matrix(zip(x,y,z)))
+
+    def rotation_difference(self, other):
+        a=self.normalized(); b=Vector(other).normalized()
+        if not a.length or not b.length: raise Unsupported('rotation of zero vector')
+        d=max(-1,min(1,a.dot(b)))
+        if d<-1+1e-10:
+            axis=a.cross((1,0,0))
+            if axis.length<1e-10: axis=a.cross((0,1,0))
+            return Quaternion(axis,math.pi)
+        return Quaternion((1+d,*a.cross(b))).normalized()
+
+
+class Matrix(list):
+    """Small affine/linear mathutils subset; actual matrix multiplication, not placeholders."""
+    def __init__(self, rows=None):
+        super().__init__([Vector(r) for r in (rows if rows is not None else Matrix.Identity(4))])
+        if len(self) not in (3,4) or any(len(r)!=len(self) for r in self): raise Unsupported('matrix dimensions')
+
+    @staticmethod
+    def Identity(n): return Matrix([[int(i==j) for j in range(n)] for i in range(n)])
+
+    @staticmethod
+    def Translation(v):
+        m=Matrix.Identity(4)
+        for i in range(3): m[i][3]=v[i]
+        return m
+
+    @staticmethod
+    def Diagonal(v): return Matrix([[v[i] if i==j else 0 for j in range(len(v))] for i in range(len(v))])
+
+    @staticmethod
+    def Rotation(angle,size,axis):
+        if isinstance(axis,str): axis={'X':(1,0,0),'Y':(0,1,0),'Z':(0,0,1)}[axis]
+        m=Quaternion(axis,angle).to_matrix()
+        if size==3: return m
+        if size==4: return m.to_4x4()
+        raise Unsupported('matrix rotation dimension')
+
+    @staticmethod
+    def Scale(factor,size,axis=None):
+        if axis is None: return Matrix.Diagonal((factor,)*3+((1,) if size==4 else ()))
+        v=Vector(axis).normalized()
+        m=Matrix([[int(i==j)+(factor-1)*v[i]*v[j] for j in range(3)] for i in range(3)])
+        return m if size==3 else m.to_4x4()
+
+    def copy(self): return Matrix(self)
+
+    def __matmul__(self,other):
+        if isinstance(other,Matrix):
+            if len(self)!=len(other): raise Unsupported('matrix multiply dimension mismatch')
+            return Matrix([[sum(a*b for a,b in zip(r,c)) for c in zip(*other)] for r in self])
+        v=Vector(other)
+        if len(self)==4 and len(v)==3: return Vector(r.dot([*v,1]) for r in self[:3])
+        if len(v)!=len(self): raise Unsupported('matrix vector dimension mismatch')
+        return Vector(r.dot(v) for r in self)
+
+    def to_3x3(self): return Matrix([r[:3] for r in self[:3]])
+
+    def to_4x4(self):
+        if len(self)==4:return self.copy()
+        return Matrix([[*r,0] for r in self]+[[0,0,0,1]])
+
+    def inverted(self):
+        n=len(self); rows=[list(r)+[int(i==j) for j in range(n)] for i,r in enumerate(self)]
+        for col in range(n):
+            pivot=max(range(col,n),key=lambda i:abs(rows[i][col]))
+            if abs(rows[pivot][col])<1e-14: raise Unsupported('singular matrix')
+            rows[col],rows[pivot]=rows[pivot],rows[col]; p=rows[col][col]
+            rows[col]=[v/p for v in rows[col]]
+            for i in range(n):
+                if i!=col:
+                    k=rows[i][col]; rows[i]=[a-k*b for a,b in zip(rows[i],rows[col])]
+        return Matrix([r[n:] for r in rows])
+
+    def to_euler(self,order='XYZ',euler_compat=None):
+        if order!='XYZ' or euler_compat is not None: raise Unsupported('Euler conversion order/compatibility')
+        m=self.to_3x3(); ry=math.asin(max(-1,min(1,-m[2][0])))
+        if abs(math.cos(ry)) < 1e-8: return Euler((math.atan2(-m[1][2],m[1][1]),ry,0))
+        return Euler((math.atan2(m[2][1],m[2][2]),ry,math.atan2(m[1][0],m[0][0])))
+
+    def to_quaternion(self): return Quaternion.from_matrix(self.to_3x3())
+
+
+class Euler(Vector):
+    def __init__(self, angles=(0,0,0), order='XYZ'):
+        if order!='XYZ': raise Unsupported('non-XYZ Euler rotation')
+        super().__init__(angles)
+    def to_matrix(self):
+        x,y,z=self
+        return Matrix.Rotation(z,3,'Z') @ Matrix.Rotation(y,3,'Y') @ Matrix.Rotation(x,3,'X')
+    def to_quaternion(self): return self.to_matrix().to_quaternion()
+    def copy(self): return Euler(self)
+
+
+class Quaternion(Vector):
+    # Blender stores w,x,y,z (not glTF's x,y,z,w).
+    w=property(lambda s:s[0],lambda s,v:s.__setitem__(0,v))
+    x=property(lambda s:s[1],lambda s,v:s.__setitem__(1,v))
+    y=property(lambda s:s[2],lambda s,v:s.__setitem__(2,v))
+    z=property(lambda s:s[3],lambda s,v:s.__setitem__(3,v))
+    def __init__(self,values=(1,0,0,0),angle=None):
+        if angle is not None:
+            v=Vector(values).normalized(); values=(math.cos(angle/2),*(v*math.sin(angle/2)))
+        super().__init__(values)
+        if len(self)!=4:raise Unsupported('invalid quaternion')
+    def copy(self): return Quaternion(self)
+    def normalized(self):
+        if self.length<1e-14:raise Unsupported('zero quaternion')
+        return Quaternion(v/self.length for v in self)
+    def negate(self):self[:]=[-v for v in self]
+    def __neg__(self):return Quaternion(-v for v in self)
+    def to_matrix(self):
+        w,x,y,z=self.normalized()
+        return Matrix(((1-2*(y*y+z*z),2*(x*y-w*z),2*(x*z+w*y)),(2*(x*y+w*z),1-2*(x*x+z*z),2*(y*z-w*x)),(2*(x*z-w*y),2*(y*z+w*x),1-2*(x*x+y*y))))
+    @staticmethod
+    def from_matrix(m):
+        tr=m[0][0]+m[1][1]+m[2][2]
+        if tr>0:
+            t=math.sqrt(max(0,1+tr))*2
+            q=(t/4,(m[2][1]-m[1][2])/t,(m[0][2]-m[2][0])/t,(m[1][0]-m[0][1])/t)
+        else:
+            i=max(range(3),key=lambda i:m[i][i]); j=(i+1)%3; k=(i+2)%3
+            t=2*math.sqrt(max(0,1+m[i][i]-m[j][j]-m[k][k])); a=[0,0,0]
+            a[i]=t/4; a[j]=(m[i][j]+m[j][i])/t; a[k]=(m[i][k]+m[k][i])/t
+            q=((m[k][j]-m[j][k])/t,*a)
+        return Quaternion(q).normalized()
+    def to_euler(self,order='XYZ',euler_compat=None):return self.to_matrix().to_euler(order,euler_compat)
+    def __matmul__(self,v): return self.to_matrix() @ v
+
+
+def matrix_trs(location,rotation,scale):
+    return Matrix.Translation(location) @ Euler(rotation).to_matrix().to_4x4() @ Matrix.Diagonal((*scale,1))
+
+
+def decompose_trs(m):
+    if len(m)!=4 or any(abs(a-b)>1e-9 for a,b in zip(m[3],[0,0,0,1])):raise Unsupported('non-affine transform')
+    columns=[Vector(m[j][i] for j in range(3)) for i in range(3)]
+    scale=Vector(c.length for c in columns)
+    if min(scale)<1e-12:raise Unsupported('singular transform')
+    basis=[c/s for c,s in zip(columns,scale)]
+    if any(abs(basis[i].dot(basis[j]))>1e-7 for i in range(3) for j in range(i)):raise Unsupported('sheared object transform')
+    if basis[0].cross(basis[1]).dot(basis[2])<0:scale[2]*=-1; basis[2]*=-1
+    return Vector(r[3] for r in m[:3]),Matrix(zip(*basis)).to_euler(),scale
 
 
 class Registry(list):
+    attempted_custom_nodes=False
     def __init__(self, factory):
         super().__init__(); self.factory=factory
 
     def new(self, *args, **kwargs):
-        if self.factory is None: raise Unsupported("custom node graph")
+        if self.factory is None:
+            Registry.attempted_custom_nodes=True
+            raise Unsupported("custom node graph")
         obj=self.factory(*args, **kwargs)
         base=obj.name; suffix=1
         while self.get(obj.name) is not None:
@@ -112,6 +266,9 @@ class Registry(list):
         return super().__getitem__(key)
 
     def remove(self, item, do_unlink=False):
+        if isinstance(item,Object):
+            if item.type!='FACTORY':item.data.users-=1
+            item.linked=False
         super().remove(item)
 
 
@@ -139,13 +296,98 @@ class Material(Record):
             emission_strength=q['Emission Strength'],alpha=q['Alpha'])
 
 
+def face_normal(verts):
+    n=Vector((0,0,0))
+    for a,b in zip(verts,verts[1:]+verts[:1]):n=n+Vector(a).cross(b)
+    return n.normalized()
+
+
+def cone_polys(rb,rt,h,n,cap=True,cap_tris=False):
+    n=int(n)
+    if not (3<=n<=4096) or rb<0 or rt<0 or h<=0 or (rb==0 and rt==0):raise Unsupported('cone dimensions')
+    verts=[]; rings=[]; faces=[]
+    for r,z in ((rb,-h/2),(rt,h/2)):
+        ids=[]
+        for i in range(n if r else 1):
+            a=2*math.pi*i/n; ids.append(len(verts)); verts.append(Vector((r*math.cos(a),r*math.sin(a),z)))
+        rings.append(ids)
+    bot,top=rings
+    for i in range(n):
+        j=(i+1)%n
+        f=(bot[i],bot[j],top[0]) if len(top)==1 else (bot[0],top[j],top[i]) if len(bot)==1 else (bot[i],bot[j],top[j],top[i])
+        faces.append(f)
+    if cap:
+        for ids,z in ((bot,-h/2),(top,h/2)):
+            if len(ids)<3:continue
+            ids=list(reversed(ids)) if z<0 else ids
+            if cap_tris:
+                center=len(verts); verts.append(Vector((0,0,z)))
+                faces.extend((center,a,b) for a,b in zip(ids,ids[1:]+ids[:1]))
+            else:faces.append(tuple(ids))
+    return verts,faces
+
+
+def primitive_polys(kind,p):
+    if kind=='cube':
+        h=p[0]/2
+        return [Vector((x*h,y*h,z*h)) for x,y,z in [(-1,-1,-1),(1,-1,-1),(1,1,-1),(-1,1,-1),(-1,-1,1),(1,-1,1),(1,1,1),(-1,1,1)]],[(3,2,1,0),(4,5,6,7),(0,1,5,4),(1,2,6,5),(2,3,7,6),(3,0,4,7)]
+    if kind=='plane':
+        h=p[0]/2;return [Vector(v) for v in ((-h,-h,0),(h,-h,0),(h,h,0),(-h,h,0))],[(0,1,2,3)]
+    if kind=='cylinder': return cone_polys(p[0],p[0],p[1],p[2])
+    if kind=='cone': return cone_polys(*p)
+    if kind=='sphere':
+        r,n,m=p; n=int(n);m=int(m)
+        if r<=0 or not 3<=n<=4096 or not 3<=m<=4096 or n*m>1000000:raise Unsupported('sphere dimensions')
+        v=[Vector((0,0,r))];fs=[]
+        for j in range(1,m):
+            a=math.pi*j/m
+            for i in range(n):
+                t=2*math.pi*i/n;v.append(Vector((r*math.sin(a)*math.cos(t),r*math.sin(a)*math.sin(t),r*math.cos(a))))
+        end=len(v);v.append(Vector((0,0,-r)))
+        for i in range(n):
+            j=(i+1)%n;fs.append((0,1+i,1+j))
+            for k in range(m-2):fs.append((1+k*n+i,1+(k+1)*n+i,1+(k+1)*n+j,1+k*n+j))
+            fs.append((end,1+(m-2)*n+j,1+(m-2)*n+i))
+        return v,fs
+    if kind=='torus':
+        R,r,n,m=p;n=int(n);m=int(m)
+        if not 3<=n<=4096 or not 3<=m<=4096 or n*m>1000000:raise Unsupported('torus dimensions')
+        v=[];f=[]
+        for i in range(n):
+            t=2*math.pi*i/n
+            for j in range(m):
+                a=2*math.pi*j/m;v.append(Vector(((R+r*math.cos(a))*math.cos(t),(R+r*math.cos(a))*math.sin(t),r*math.sin(a))))
+                f.append((i*m+j,((i+1)%n)*m+j,((i+1)%n)*m+(j+1)%m,i*m+(j+1)%m))
+        return v,f
+    raise Unsupported('primitive polygon data')
+
+
 class Mesh(Record):
     def __init__(self,name,primitive=None):
-        super().__init__(name=name,users=0,kind='MESH',primitive=primitive,vertices=[],faces=[],materials=[],smooth=False,operations=[],polygon_flags=None)
+        super().__init__(name=name,users=0,kind='MESH',primitive=primitive,vertices=[],faces=[],materials=[],smooth=False,operations=[],polygon_flags=None,sharp_edges=[],smooth_angle=None)
 
     def from_pydata(self,vertices,edges,faces):
         if edges: raise Unsupported('loose edges in from_pydata')
-        self.vertices=list(vertices); self.faces=list(faces); self.polygon_flags=None
+        self.primitive=None; self.vertices=[Vector(v) for v in vertices]; self.faces=list(faces); self.polygon_flags=None; self.smooth=False; self.operations=[]; self.sharp_edges=[]
+
+    def polygon_geometry(self):
+        v,f=primitive_polys(*self.primitive) if self.primitive else (self.vertices,self.faces)
+        v=[Vector(p) for p in v]
+        for op in self.operations:
+            if op['type']=='AFFINE':m=Matrix(op['matrix'])
+            elif op['type']=='TRANSFORM':m=matrix_trs(op['location'],op['rotation'],op['scale'])
+            else:raise Unsupported('polygon access after topology-changing modifier')
+            v=[m @ p for p in v]
+        return v,f
+
+    def transform(self,matrix,shape_keys=False):
+        if shape_keys:raise Unsupported('mesh shape keys')
+        m=Matrix(matrix).to_4x4()
+        if any(abs(a-b)>1e-12 for a,b in zip(m[3],[0,0,0,1])):raise Unsupported('non-affine mesh transform')
+        self.operations.append(dict(type='AFFINE',matrix=m))
+        if self.polygon_flags is not None:
+            v,f=self.polygon_geometry()
+            for p,face in zip(self.polygon_flags,f):p.normal=face_normal([v[i] for i in face])
 
     def update(self):
         pass
@@ -157,28 +399,19 @@ class Mesh(Record):
 
     @property
     def polygons(self):
-        # The native kernel uses a single smoothing angle, so arbitrary mixed face
-        # shading still falls back. Do not expose fabricated primitive vertex indices.
         if self.polygon_flags is None:
-            if self.primitive:
-                kind,p=self.primitive
-                count={'cube':lambda:6,'plane':lambda:1,'cylinder':lambda:int(p[2])+2,
-                       'cone':lambda:int(p[3])+int(p[0]>0)+int(p[1]>0),
-                       'sphere':lambda:int(p[1])*int(p[2]),'torus':lambda:int(p[2])*int(p[3])}[kind]()
-                self.polygon_flags=[Record(use_smooth=self.smooth) for _ in range(count)]
-            else:
-                self.polygon_flags=[Record(use_smooth=self.smooth,vertices=tuple(f)) for f in self.faces]
+            v,f=self.polygon_geometry()
+            self.polygon_flags=[Record(use_smooth=self.smooth,vertices=tuple(face),normal=face_normal([v[i] for i in face]),index=i) for i,face in enumerate(f)]
         return self.polygon_flags
 
     def smoothing(self):
         flags={p.use_smooth for p in self.polygon_flags} if self.polygon_flags is not None else {self.smooth}
-        if len(flags)>1: raise Unsupported('mixed polygon shading')
-        return next(iter(flags),False)
+        return len(flags)==1 and next(iter(flags),False)
 
 
 class Modifier(Record):
     def __init__(self,name,type):
-        if type == 'BEVEL': fields=dict(width=.1,segments=1,limit_method='ANGLE',angle_limit=math.radians(30),affect='EDGES',profile=.5,offset_type='OFFSET')
+        if type == 'BEVEL': fields=dict(width=.1,segments=1,limit_method='ANGLE',angle_limit=math.radians(30),affect='EDGES',profile=.5,offset_type='OFFSET',use_clamp_overlap=True)
         elif type == 'ARRAY': fields=dict(count=2,use_relative_offset=True,relative_offset_displace=Vector((1,0,0)),use_constant_offset=False,constant_offset_displace=Vector((0,0,0)))
         elif type == 'DECIMATE': fields=dict(ratio=1.,decimate_type='COLLAPSE')
         elif type == 'SOLIDIFY': fields=dict(thickness=.01,offset=-1.,use_even_offset=False,use_rim=True)
@@ -186,6 +419,9 @@ class Modifier(Record):
         else: raise Unsupported(f'modifier {type}')
         super().__init__(name=name,type=type,**fields)
 
+    def __setattr__(self,key,value):
+        if key=='use_clamp_overlap':self.__dict__['_clamp_explicit']=True
+        super().__setattr__(key,value)
     def dump(self):
         d=self.__dict__.copy()
         if self.type=='BEVEL' and (self.limit_method not in ('ANGLE','NONE') or self.affect!='EDGES' or self.profile!=.5 or self.offset_type!='OFFSET'): raise Unsupported('bevel selection')
@@ -194,15 +430,77 @@ class Modifier(Record):
         return d
 
 
+class FCurve(Record):
+    def __init__(self,path,points):
+        super().__init__(data_path=path,points=points,extrapolation='CONSTANT')
+    @property
+    def keyframe_points(self):return [p for _,p in sorted(self.points.items())]
+    def update(self):
+        # Control points are stored in a frame-indexed mapping; reads are sorted.
+        # No coordinate/handle mutations are exposed by this subset.
+        pass
+
+
+class Depsgraph(Record):
+    pass
+
+
+class EvaluatedObject(Record):
+    pass
+
+
 class Object(Record):
     def __init__(self,name,object_data=None):
         if object_data is None: raise Unsupported('empty objects')
-        super().__init__(name=name,data=object_data,type=object_data.kind,location=Vector((0,0,0)),rotation_euler=Vector((0,0,0)),
-            scale=Vector((1,1,1)),modifiers=Registry(Modifier),hide_render=False,selected=False,linked=False, tracks={},parent=None)
+        super().__init__(name=name,data=object_data,type=object_data.kind,location=Vector((0,0,0)),rotation_euler=Euler(),rotation_quaternion=Quaternion(),rotation_mode='XYZ',
+            scale=Vector((1,1,1)),modifiers=Registry(Modifier),hide_render=False,selected=False,linked=False, tracks={},parent=None,matrix_parent_inverse=Matrix.Identity(4),evaluated_world=Matrix.Identity(4))
+        if self.type!='FACTORY':object_data.users+=1
+
+    def __setattr__(self,key,value):
+        if key=='data':
+            if self.type!='MESH' or not isinstance(value,Mesh):raise Unsupported('unsupported object data reassignment')
+            self.data.users-=1;value.users+=1
+        if key=='rotation_mode':
+            if value not in ('XYZ','QUATERNION') or (value!=self.rotation_mode and self.tracks): raise Unsupported('rotation mode or changing animated rotation mode')
+            if value!=self.rotation_mode:
+                if value=='XYZ': self.rotation_euler=self.rotation_quaternion.to_euler()
+                else:self.rotation_quaternion=self.rotation_euler.to_quaternion()
+        if key=='matrix_world':
+            if self.tracks: raise Unsupported('animated matrix assignment')
+            m=Matrix(value)
+            if self.parent is not None:m=(self.parent.matrix_world @ self.matrix_parent_inverse).inverted() @ m
+            self.location,euler,self.scale=decompose_trs(m)
+            if self.rotation_mode=='QUATERNION':self.rotation_quaternion=euler.to_quaternion()
+            else:self.rotation_euler=euler
+            self.evaluated_world=Matrix(value)
+            return
+        if key=='matrix_parent_inverse': value=Matrix(value)
+        super().__setattr__(key,value)
+
+    def euler(self):
+        return self.rotation_quaternion.to_euler() if self.rotation_mode=='QUATERNION' else self.rotation_euler
+
+    def local_matrix(self):return matrix_trs(self.location,self.euler(),self.scale)
+
+    def world_matrix(self,seen=None):
+        seen=set() if seen is None else seen
+        if id(self) in seen:raise Unsupported('cyclic object parenting')
+        seen.add(id(self))
+        m=self.local_matrix()
+        if self.parent is not None: m=self.parent.world_matrix(seen) @ self.matrix_parent_inverse @ m
+        return m
+
+    @property
+    def matrix_world(self):return self.evaluated_world.copy()
+
+    def evaluated_get(self,depsgraph):
+        if not isinstance(depsgraph,Depsgraph) or self.type!='MESH' or self.tracks or self.parent is not None:raise Unsupported('evaluated mesh requires a static unparented mesh')
+        return depsgraph.snapshot(self)
 
     def select_set(self,state): self.selected=state
     def keyframe_insert(self,data_path,frame,index=-1):
         if data_path not in ('location','rotation_euler','scale') or index not in (-1,0,1,2) or self.type!='MESH': raise Unsupported('keyframe channel')
+        if data_path=='rotation_euler' and self.rotation_mode!='XYZ':raise Unsupported('Euler keyframes on non-Euler rotation')
         points=self.tracks.setdefault(data_path, {})
         # A single scalar curve is equivalent to a vector curve only if the
         # unkeyed components remain constant. Validate at serialization below.
@@ -212,38 +510,153 @@ class Object(Record):
 
     @property
     def animation_data(self):
-        slot=Record()
-        return Record(action=Record(fcurves=[Record(data_path=k,keyframe_points=list(v.values())) for k,v in self.tracks.items()],slot=slot),action_slot=slot)
+        if not self.tracks:return None
+        slot=self.__dict__.setdefault('_action_slot',Record())
+        curves=self.__dict__.setdefault('_curve_views',{})
+        for k,p in self.tracks.items():
+            if k not in curves:curves[k]=FCurve(k,p)
+        return Record(action=Record(fcurves=list(curves.values()),slot=slot,name=self.name+'Action'),action_slot=slot)
+
+    def evaluate_frame(self,frame):
+        for channel,points in self.tracks.items():
+            keys=sorted(points.items()); idx=keys[0][1].index
+            if frame<=keys[0][0]: v=keys[0][1].value
+            elif frame>=keys[-1][0]: v=keys[-1][1].value
+            elif frame in points:v=points[frame].value
+            else:
+                i=next(i for i,(f,_) in enumerate(keys) if f>frame)-1
+                fa,a=keys[i]; fb,b=keys[i+1]; t=(frame-fa)/(fb-fa)
+                if a.interpolation=='CONSTANT': t=0
+                elif a.interpolation!='LINEAR': raise Unsupported('frame_set between nonlinear keys')
+                v=[x+(y-x)*t for x,y in zip(a.value,b.value)]
+            if idx==-1:setattr(self,channel,v)
+            else:getattr(self,channel)[idx]=v[idx]
+
+
+class BMVert(Record):
+    def __init__(self,co,index):
+        super().__init__(co=Vector(co),index=index)
+
+
+class BMEdge(Record):
+    def __init__(self,verts,index,owner):
+        super().__init__(verts=list(verts),index=index,smooth=True,owner=owner,linked=[])
+
+    @property
+    def link_faces(self):
+        return self.linked
+
+    @property
+    def is_boundary(self): return len(self.link_faces)==1
+
+    @property
+    def is_manifold(self): return len(self.link_faces)==2
+
+    def calc_face_angle(self,fallback=None):
+        fs=self.link_faces
+        if len(fs)!=2:
+            if fallback is not None:return fallback
+            raise Unsupported('face angle of non-manifold edge')
+        return fs[0].normal.angle(fs[1].normal)
+
+
+class BMFace(Record):
+    def __init__(self,verts,index):
+        super().__init__(verts=list(verts),smooth=False,index=index)
+
+    @property
+    def normal(self): return face_normal([v.co for v in self.verts])
+
+    def normal_flip(self):self.verts.reverse()
 
 
 class BMVertices(list):
-    def new(self, co):
-        v=Record(co=Vector(co),index=len(self)); self.append(v); return v
-    def ensure_lookup_table(self):
-        pass
+    def new(self,co):
+        v=BMVert(co,len(self));self.append(v);return v
+    def ensure_lookup_table(self):pass
     def index_update(self):
-        for i,v in enumerate(self): v.index=i
+        for i,v in enumerate(self):v.index=i
 
 
 class BMFaces(list):
-    def new(self, verts):
-        f=Record(verts=list(verts),smooth=False,index=len(self)); self.append(f); return f
-    def ensure_lookup_table(self):
-        pass
+    def __init__(self,owner):super().__init__();self.owner=owner
+    def new(self,verts):
+        verts=list(verts)
+        if len(verts)<3 or len({id(v) for v in verts})!=len(verts):raise Unsupported('degenerate BMesh face')
+        if any(v.index>=len(self.owner.verts) or self.owner.verts[v.index] is not v for v in verts):raise Unsupported('foreign BMesh vertex')
+        f=BMFace(verts,len(self));self.append(f)
+        for a,b in zip(verts,verts[1:]+verts[:1]):self.owner.edges._ensure(a,b).linked.append(f)
+        return f
+    def ensure_lookup_table(self):pass
+    def index_update(self):
+        for i,f in enumerate(self):f.index=i
+
+
+class BMEdges(list):
+    def __init__(self,owner):super().__init__();self.owner=owner;self.by_pair={}
+    def _ensure(self,a,b):
+        key=frozenset((id(a),id(b)))
+        e=self.by_pair.get(key)
+        if e is None:e=BMEdge((a,b),len(self),self.owner);self.by_pair[key]=e;self.append(e)
+        return e
+    def new(self,verts):
+        a,b=verts
+        if a is b or a not in self.owner.verts or b not in self.owner.verts:raise Unsupported('invalid BMesh edge')
+        if self.get((a,b)) is not None:raise Unsupported('duplicate BMesh edge')
+        return self._ensure(a,b)
+    def get(self,verts):return self.by_pair.get(frozenset(id(v) for v in verts))
+    def ensure_lookup_table(self):pass
+    def index_update(self):
+        for i,e in enumerate(self):e.index=i
 
 
 class BMesh:
-    def __init__(self): self.verts=BMVertices(); self.faces=BMFaces()
+    def __setattr__(self,key,value):
+        if key not in ('verts','edges','faces','operations','_bevel_snapshot'):raise Unsupported(f'BMesh.{key}')
+        object.__setattr__(self,key,value)
+    def __getattribute__(self,key):
+        if key in ('verts','edges','faces') and self.__dict__.get('operations'):
+            raise Unsupported('BMesh topology access after deferred bevel')
+        return object.__getattribute__(self,key)
+    def __init__(self):self.verts=BMVertices();self.edges=BMEdges(self);self.faces=BMFaces(self);self.operations=[]
+    def check_mutable(self):
+        if self.operations:raise Unsupported('BMesh edit after deferred topology-changing operation')
+    def from_mesh(self,m):
+        self.check_mutable()
+        if self.verts or self.faces:raise Unsupported('BMesh.from_mesh into non-empty mesh')
+        v,f=m.polygon_geometry();verts=[self.verts.new(p) for p in v]
+        flags=[p.use_smooth for p in m.polygon_flags] if m.polygon_flags is not None else [m.smooth]*len(f)
+        for face,smooth in zip(f,flags):
+            self.faces.new([verts[i] for i in face]).smooth=smooth
+        for a,b in m.sharp_edges:
+            e=self.edges.get((verts[a],verts[b]))
+            if e is not None:e.smooth=False
     def to_mesh(self,m):
-        self.verts.index_update(); m.from_pydata([v.co for v in self.verts],[],[[v.index for v in f.verts] for f in self.faces]);
-        flags={f.smooth for f in self.faces}
-        if len(flags)>1: raise Unsupported('mixed BMesh face shading')
-        m.smooth=next(iter(flags),False)
-    def free(self): pass
-    def normal_update(self): pass
+        verts,faces,edges=(object.__getattribute__(self,k) for k in ('verts','faces','edges'))
+        verts.index_update()
+        if self.operations:
+            before,old_faces,old_edges=self._bevel_snapshot
+            if old_faces!=[tuple(f.verts) for f in faces] or old_edges!=[tuple(e.verts) for e in edges] or len(before)!=len(verts):raise Unsupported('BMesh topology edit after deferred bevel')
+            delta=verts[0].co-before[0]
+            if any((v.co-b-delta).length>1e-9 for v,b in zip(verts,before)):raise Unsupported('nonuniform edit after deferred bevel')
+            if any(not e.smooth for e in edges) or len({f.smooth for f in faces})>1:raise Unsupported('per-face or edge edit after deferred bevel')
+        if any(not e.link_faces for e in edges):raise Unsupported('loose edges in BMesh output')
+        m.from_pydata([v.co for v in verts],[],[[v.index for v in f.verts] for f in faces])
+        flags={f.smooth for f in faces}
+        if len(flags)>1:
+            for p,f in zip(m.polygons,faces):p.use_smooth=f.smooth
+        else:m.smooth=next(iter(flags),False)
+        m.sharp_edges=[tuple(v.index for v in e.verts) for e in edges if not e.smooth]
+        m.operations=list(self.operations)
+    def free(self):pass
+    def normal_update(self):pass
 
 
 def recalc_face_normals(bm,faces):
+    # Deferred native bevel preserves outward winding and computes its own normals.
+    if bm.operations:
+        if len(faces)==len(bm.faces) and all(op['type']=='BEVEL' for op in bm.operations):return {}
+        raise Unsupported('normal recalculation after topology change')
     if len(faces)!=len(bm.faces): raise Unsupported('partial BMesh normal recalculation')
     bm.verts.index_update()
     edges={}
@@ -277,19 +690,140 @@ def recalc_face_normals(bm,faces):
 
 
 def bmesh_translate(bm,verts,vec):
+    bm.check_mutable()
     for v in verts: v.co=v.co+vec
     return {}
 
 
 def bmesh_scale(bm,verts,vec):
+    bm.check_mutable()
     for v in verts: v.co=Vector(a*b for a,b in zip(v.co,vec))
     return {}
 
 
-def bmesh_cube(bm,size=2):
-    h=size/2; verts=[bm.verts.new((x*h,y*h,z*h)) for x,y,z in [(-1,-1,-1),(1,-1,-1),(1,1,-1),(-1,1,-1),(-1,-1,1),(1,-1,1),(1,1,1),(-1,1,1)]]
-    for face in [(3,2,1,0),(4,5,6,7),(0,1,5,4),(1,2,6,5),(2,3,7,6),(3,0,4,7)]: bm.faces.new([verts[i] for i in face])
-    return {'verts':verts}
+def bmesh_primitive(bm,verts,faces,matrix=None):
+    bm.check_mutable()
+    matrix=Matrix.Identity(4) if matrix is None else Matrix(matrix).to_4x4()
+    out=[bm.verts.new(matrix @ p) for p in verts]
+    for f in faces:bm.faces.new([out[i] for i in f])
+    return {'verts':out}
+
+
+def bmesh_cube(bm,size=2,matrix=None,calc_uvs=False):
+    if calc_uvs:raise Unsupported('BMesh cube UV generation')
+    return bmesh_primitive(bm,*primitive_polys('cube',[size]),matrix)
+
+
+def bmesh_cone(bm,cap_ends=False,cap_tris=False,segments=32,radius1=1.,radius2=1.,depth=2.,matrix=None,calc_uvs=False):
+    if calc_uvs:raise Unsupported('BMesh cone UV generation')
+    return bmesh_primitive(bm,*cone_polys(radius1,radius2,depth,segments,cap_ends,cap_tris),matrix)
+
+
+def bmesh_transform(bm,verts,matrix):
+    bm.check_mutable();m=Matrix(matrix).to_4x4()
+    for v in verts:v.co=m @ v.co
+    return {}
+
+
+def bmesh_extrude(bm,geom,use_keep_orig=False,**kwargs):
+    bm.check_mutable()
+    if kwargs or use_keep_orig or not geom or any(not isinstance(f,BMFace) for f in geom) or set(geom)!=set(bm.faces):raise Unsupported('extrusion requires full isolated face region')
+    selected=set(geom);boundary=[]
+    for f in geom:
+        for a,b in zip(f.verts,f.verts[1:]+f.verts[:1]):
+            e=bm.edges.get((a,b))
+            if len(e.link_faces)==1:boundary.append((a,b))
+            elif len(e.link_faces)!=2 or not all(g in selected for g in e.link_faces):raise Unsupported('nonmanifold extrusion region')
+    if not boundary:raise Unsupported('extruding closed region')
+    oldverts=list(bm.verts)
+    if set(oldverts)!={v for f in geom for v in f.verts}:raise Unsupported('loose extrusion vertices')
+    originals=list(geom); dup={v:bm.verts.new(v.co) for v in oldverts};result=list(dup.values())
+    for f in originals:
+        f2=bm.faces.new([dup[v] for v in reversed(f.verts)]);f2.smooth=f.smooth;result.append(f2)
+    for a,b in boundary:result.append(bm.faces.new((b,a,dup[a],dup[b])))
+    return {'geom':result}
+
+
+def bmesh_remove_doubles(bm,verts,dist=1e-4):
+    bm.check_mutable()
+    if set(verts)!=set(bm.verts) or dist<0:raise Unsupported('partial/negative merge by distance')
+    if dist==0:return {}
+    oldfaces=[(f.verts[:],f.smooth) for f in bm.faces];oldedges=[(e.verts[:],e.smooth) for e in bm.edges]
+    cell={}; remap={};new=[]
+    for v in bm.verts:
+        p=v.co; key=tuple(math.floor(x/dist) for x in p)
+        candidates=[o for dx in (-1,0,1) for dy in (-1,0,1) for dz in (-1,0,1) for o in cell.get((key[0]+dx,key[1]+dy,key[2]+dz),[]) if (o.co-p).length<=dist]
+        if candidates:remap[v]=min(candidates,key=lambda o:o.index)
+        else:remap[v]=v;new.append(v);cell.setdefault(key,[]).append(v)
+    bm.verts[:]=new;bm.verts.index_update();bm.edges=BMEdges(bm);bm.faces=BMFaces(bm);seen=set()
+    for vs,smooth in oldfaces:
+        vs=[remap[v] for v in vs];vs=[v for i,v in enumerate(vs) if v is not vs[i-1]]
+        if len(vs)<3:continue
+        if len(set(vs))!=len(vs):raise Unsupported('merge produced non-simple face')
+        key=frozenset(vs)
+        if key in seen:continue
+        seen.add(key);bm.faces.new(vs).smooth=smooth
+    for (a,b),smooth in oldedges:
+        a,b=remap[a],remap[b]
+        if a is not b and not smooth:bm.edges._ensure(a,b).smooth=False
+    return {'targetmap':{v:w for v,w in remap.items() if v is not w}}
+
+
+def bmesh_spin(bm,geom,cent,axis,angle,steps,use_merge=False,use_duplicate=False,**kwargs):
+    bm.check_mutable()
+    if bm.faces or kwargs or use_duplicate or not 1<=steps<=4096 or set(geom)!=set(bm.verts)|set(bm.edges):raise Unsupported('spin requires a full edge profile')
+    if use_merge and abs(abs(angle)-2*math.pi)>1e-6:raise Unsupported('merged spin requires full revolution')
+    axis=Vector(axis).normalized();cent=Vector(cent);orig=list(bm.verts);edges=[(e.verts[0],e.verts[1]) for e in bm.edges]
+    if not axis.length or not edges or len(orig)*steps>1000000:raise Unsupported('invalid spin geometry')
+    previous={v:v for v in orig}
+    result=[]
+    for k in range(1,steps+1):
+        rot=Matrix.Rotation(angle*k/steps,3,axis); row={}
+        for v in orig:
+            if use_merge and k==steps:row[v]=v
+            elif (v.co-cent).cross(axis).length<1e-10:row[v]=v
+            else:row[v]=bm.verts.new(rot @ (v.co-cent)+cent);result.append(row[v])
+        for a,b in edges:
+            vs=[previous[a],previous[b],row[b],row[a]]; vs=[v for i,v in enumerate(vs) if v is not vs[i-1]]
+            if len(vs)>=3:result.append(bm.faces.new(vs))
+        previous=row
+    return {'geom_last':list(previous.values())}
+
+
+def bmesh_triangulate(bm,faces,quad_method='BEAUTY',ngon_method='BEAUTY'):
+    bm.check_mutable()
+    if set(faces)!=set(bm.faces) or quad_method!='SHORT_EDGE' or any(len(f.verts) not in (3,4) for f in faces):raise Unsupported('triangulate currently supports complete triangle/quad mesh with SHORT_EDGE')
+    tris=[]
+    for f in bm.faces:
+        v=f.verts
+        if len(v)==3:tris.append((v[:],f.smooth)); continue
+        a,b,c,d=v
+        if (a.co-c.co).length<=(b.co-d.co).length:tris.extend([((a,b,c),f.smooth),((a,c,d),f.smooth)])
+        else:tris.extend([((a,b,d),f.smooth),((b,c,d),f.smooth)])
+    sharp=[e.verts[:] for e in bm.edges if not e.smooth]
+    bm.edges=BMEdges(bm);bm.faces=BMFaces(bm)
+    for v,sm in tris:bm.faces.new(v).smooth=sm
+    for a,b in sharp:bm.edges._ensure(a,b).smooth=False
+    return {'faces':list(bm.faces)}
+
+
+def bmesh_bevel(bm,geom,offset,segments=1,profile=.5,affect='EDGES',offset_type='OFFSET',clamp_overlap=False,**kwargs):
+    bm.check_mutable()
+    if kwargs or affect!='EDGES' or offset_type!='OFFSET' or profile!=.5 or offset<0 or not 1<=segments<=8:raise Unsupported('BMesh bevel options')
+    if set(g for g in geom if isinstance(g,BMEdge))!=set(bm.edges):raise Unsupported('partial BMesh edge bevel')
+    if len(bm.verts)!=8 or len(bm.faces)!=6 or any(len(f.verts)!=4 for f in bm.faces):raise Unsupported('BMesh bevel currently limited to full box edge selection')
+    # The kernel's box bevel is restricted to an orthogonal axis-aligned box.
+    for e in bm.edges:
+        if sum(abs(x)>1e-9 for x in e.verts[1].co-e.verts[0].co)!=1:raise Unsupported('non-axis-aligned box bevel')
+    # Full box edge bevel uses the same Rust kernel modifier as bpy bevel.
+    # Width below half the smallest adjacent edge is non-clamping by construction.
+    if offset*2>=min((e.verts[0].co-e.verts[1].co).length for e in bm.edges):raise Unsupported('overlap bevel')
+    recalc_face_normals(bm,list(bm.faces))
+    bm._bevel_snapshot=([v.co.copy() for v in bm.verts],[tuple(f.verts) for f in bm.faces],[tuple(e.verts) for e in bm.edges])
+    bm.operations.append(dict(type='BEVEL',width=offset,segments=segments))
+    # The result's new BMesh element references are not materialized before Rust evaluation.
+    # Scripts requiring them must fall back, rather than receiving fabricated topology.
+    return Record()
 
 
 class World(Record):
@@ -300,29 +834,105 @@ class World(Record):
 def capture(src):
     # Fallback before executing scripts importing modules beyond the native subset. Scripts are trusted
     # input, not a security boundary; exporting is deferred so failed attempts cannot leave half-built files.
+    Registry.attempted_custom_nodes=False
     tree=ast.parse(src)
-    modules=('bpy','math','mathutils','bmesh','bpy_extras','bpy_extras.anim_utils')
+    modules=('bpy','math','mathutils','bmesh','bpy_extras','bpy_extras.anim_utils','os','os.path')
     for n in ast.walk(tree):
         if isinstance(n, ast.Import) and any(x.name not in modules for x in n.names): raise Unsupported('external import')
         if isinstance(n, ast.ImportFrom) and n.module not in modules: raise Unsupported(f'import {n.module}')
         if isinstance(n,ast.Call) and isinstance(n.func,ast.Name) and n.func.id in ('open','exec','eval','__import__','compile','input'): raise Unsupported('external side effects')
+    # Whole-mesh smooth/flat shading and uniform translation are independent of
+    # tessellation. Lower only recognized loops whose loop variable is never read
+    # elsewhere, so a deferred modifier does not fabricate Python topology.
+    uniform={}
+    for n in ast.walk(tree):
+        if not isinstance(n,ast.For) or n.orelse or not isinstance(n.target,ast.Name) or not isinstance(n.iter,ast.Attribute) or len(n.body)!=1:continue
+        a=n.body[0]
+        if isinstance(a,ast.Assign) and len(a.targets)==1 and isinstance(a.value,ast.Constant) and type(a.value.value) is bool:
+            t=a.targets[0]
+            if isinstance(t,ast.Attribute) and (n.iter.attr,t.attr) in (('polygons','use_smooth'),('faces','smooth')) and isinstance(t.value,ast.Name) and t.value.id==n.target.id:
+                uniform[id(n)]=(t.value,a.value,'__nb_uniform_smooth')
+        if n.iter.attr=='verts' and isinstance(a,ast.AugAssign) and isinstance(a.op,ast.Add):
+            t=a.target
+            if isinstance(t,ast.Attribute) and t.attr in ('x','y','z') and isinstance(t.value,ast.Attribute) and t.value.attr=='co' and isinstance(t.value.value,ast.Name) and t.value.value.id==n.target.id:
+                if all(isinstance(e,(ast.BinOp,ast.UnaryOp,ast.Constant,ast.Name,ast.Load,ast.operator,ast.unaryop)) and not (isinstance(e,ast.Name) and e.id==n.target.id) for e in ast.walk(a.value)):
+                    uniform[id(n)]=(t.value.value,ast.Tuple([ast.Constant(t.attr),a.value],ast.Load()),'__nb_translate_axis')
+    safe={id(v) for v,_,_ in uniform.values()}
+    uses=[n for n in ast.walk(tree) if isinstance(n,ast.Name) and isinstance(n.ctx,ast.Load) and id(n) not in safe]
+    nested_loads={n.id for scope in ast.walk(tree) if isinstance(scope,(ast.FunctionDef,ast.AsyncFunctionDef,ast.Lambda)) for n in ast.walk(scope) if isinstance(n,ast.Name) and isinstance(n.ctx,ast.Load) and id(n) not in safe}
+    top_level={id(n) for n in tree.body if isinstance(n,ast.For)}
+    def loop_unused_after(n):
+        if not any(v.id==n.target.id for v in uses):return True
+        return id(n) in top_level and n.target.id not in nested_loads and not any(v.id==n.target.id and v.lineno>n.end_lineno for v in uses)
+    class UniformOps(ast.NodeTransformer):
+        def visit_For(self,n):
+            if id(n) in uniform and loop_unused_after(n):
+                _,value,helper=uniform[id(n)]
+                return ast.copy_location(ast.Expr(ast.Call(ast.Name(helper,ast.Load()),[n.iter.value,value],[])),n)
+            return self.generic_visit(n)
+        def visit_Call(self,n):
+            if ast.unparse(n.func)=='bmesh.ops.recalc_face_normals' and len(n.args)==1 and isinstance(n.args[0],ast.Name) and len(n.keywords)==1 and n.keywords[0].arg=='faces':
+                expected=ast.unparse(n.args[0])+'.faces'
+                actual=ast.unparse(n.keywords[0].value)
+                if actual in (expected,expected+'[:]',f'list({expected})'):
+                    return ast.copy_location(ast.Call(ast.Name('__nb_recalc_all',ast.Load()),n.args,[]),n)
+            return self.generic_visit(n)
+    tree=ast.fix_missing_locations(UniformOps().visit(tree))
+    def uniform_smooth(mesh,state):
+        if isinstance(mesh,Mesh):
+            mesh.smooth=state
+            if mesh.polygon_flags is not None:
+                for p in mesh.polygon_flags:p.use_smooth=state
+        elif isinstance(mesh,BMesh):
+            for f in object.__getattribute__(mesh,'faces'):f.smooth=state
+        else:raise Unsupported('uniform mesh smoothing')
+    def translate_axis(bm,spec):
+        if not isinstance(bm,BMesh):raise Unsupported('uniform BMesh translation')
+        axis,amount=spec
+        for v in object.__getattribute__(bm,'verts'):setattr(v.co,axis,getattr(v.co,axis)+amount)
+    def recalc_all(bm):
+        if not isinstance(bm,BMesh):raise Unsupported('BMesh normal recalculation')
+        if not bm.operations:recalc_face_normals(bm,list(bm.faces))
+        return {}
     data=Record(objects=Registry(Object),materials=Registry(Material),meshes=Registry(Mesh),
-        cameras=Registry(lambda name:Record(name=name,users=0,kind='CAMERA',lens=50.,sensor_width=36.,type='PERSP',clip_start=.1,clip_end=1000.)),
+        cameras=Registry(lambda name:Record(name=name,users=0,kind='CAMERA',lens=50.,lens_unit='MILLIMETERS',sensor_fit='AUTO',sensor_width=36.,type='PERSP',clip_start=.1,clip_end=1000.)),
         lights=Registry(lambda name,type:Record(name=name,users=0,kind='LIGHT',type=type,energy=10.,color=(1,1,1),shape='DISK',size=.25,size_y=.25,shadow_soft_size=.1,spot_size=math.pi/4,spot_blend=.15,angle=math.radians(.526))))
     def link(o):
-        o.linked=True; o.data.users+=1
+        if o.linked:raise Unsupported('object already linked to collection')
+        o.linked=True
     collection=Record(objects=Record(link=link))
     render=Record(engine='CYCLES',resolution_x=1920,resolution_y=1080,resolution_percentage=100,fps=24,fps_base=1.,filepath='',film_transparent=False,image_settings=Record(file_format='PNG'))
     scene=Record(collection=collection,world=World(),camera=None,frame_start=1,frame_end=250,frame_current=1,render=render,cycles=Record(samples=32,use_denoising=True,device='CPU'),view_settings=Record(view_transform='AgX',look='None',exposure=0.,gamma=1.))
+    def update_world():
+        # bpy's RNA matrix_world is the last evaluated dependency-graph
+        # transform, not live TRS. Explicit view_layer.update and operators
+        # synchronise it; custom mesh linking and property writes do not.
+        for o in data.objects:
+            if o.linked:o.evaluated_world=o.world_matrix()
+    def frame_set(frame,subframe=0.):
+        if subframe!=0. or frame!=int(frame) or frame<0:raise Unsupported('noninteger or negative scene frame')
+        scene.frame_current=int(frame)
+        for o in data.objects:o.evaluate_frame(frame)
+        update_world()
+    scene.__dict__['frame_set']=frame_set
     active=Record(active=None)
     class Context(Record):
+        def evaluated_depsgraph_get(self):
+            update_world()
+            return Depsgraph(snapshot=evaluated_snapshot)
+        @contextlib.contextmanager
+        def temp_override(self,object=None,active_object=None):
+            if object is not active_object or object is None or object not in data.objects or not object.linked:raise Unsupported('unsupported context override')
+            previous=active.active;active.active=object
+            try:yield self
+            finally:active.active=previous
         @property
         def active_object(self): return active.active
         @property
         def object(self): return active.active
         @property
         def selected_objects(self): return [o for o in data.objects if o.selected]
-    context=Context(scene=scene,collection=collection,view_layer=Record(objects=active,update=lambda:None))
+    context=Context(scene=scene,collection=collection,view_layer=Record(objects=active,update=update_world))
     # Default Blender datablocks are represented by markers; unmodified factory objects require real Blender.
     for name in ('Cube','Camera','Light'):
         o=data.objects.new(name,Record(kind='FACTORY')); o.linked=True; o.selected=name=='Cube'
@@ -334,6 +944,7 @@ def capture(src):
     def select_all(action='SELECT'):
         if action not in ('SELECT','DESELECT'): raise Unsupported('selection action')
         for o in data.objects: o.selected=action=='SELECT'
+        update_world()
     def delete(use_global=False,confirm=True):
         for o in list(data.objects):
             if o.selected: data.objects.remove(o)
@@ -341,6 +952,7 @@ def capture(src):
     def add(kind,params,location,rotation,scale):
         select_all('DESELECT'); m=data.meshes.new(kind.title(),primitive=[kind,params]); o=data.objects.new(kind.title(),m)
         link(o); o.selected=True; o.location=location; o.rotation_euler=rotation; o.scale=scale; active.active=o
+        update_world()
         return {'FINISHED'}
     def cube(size=2.,location=(0,0,0),rotation=(0,0,0),scale=(1,1,1)):
         return add('cube',[size],location,rotation,scale)
@@ -360,47 +972,103 @@ def capture(src):
         select_all('DESELECT'); d=data.cameras.new('Camera') if kind=='CAMERA' else data.lights.new('Light',type)
         o=data.objects.new(d.name,d); o.location=location; o.rotation_euler=rotation; link(o); o.selected=True; active.active=o
         if kind=='CAMERA' and scene.camera is None: scene.camera=o
+        update_world()
     def apply_transform(location=True,rotation=True,scale=True):
         for o in context.selected_objects:
-            if o.type!='MESH': raise Unsupported('transform_apply non-mesh')
-            if (location and not rotation and any(o.rotation_euler)) or (rotation and not scale and list(o.scale)!=[1,1,1]): raise Unsupported('partial noncommuting transform')
-            o.data.operations.append(dict(type='TRANSFORM',location=o.location.copy() if location else [0]*3,rotation=o.rotation_euler.copy() if rotation else [0]*3,scale=o.scale.copy() if scale else [1]*3))
+            if o.type!='MESH' or o.parent is not None or o.tracks: raise Unsupported('transform_apply animated, parented or non-mesh')
+            if (location and not rotation and any(o.euler())) or (rotation and not scale and list(o.scale)!=[1,1,1]): raise Unsupported('partial noncommuting transform')
+            o.data.operations.append(dict(type='TRANSFORM',location=o.location.copy() if location else [0]*3,rotation=o.euler().copy() if rotation else [0]*3,scale=o.scale.copy() if scale else [1]*3))
             if location: o.location=(0,0,0)
-            if rotation: o.rotation_euler=(0,0,0)
+            if rotation: o.rotation_euler=(0,0,0); o.rotation_quaternion=(1,0,0,0)
             if scale: o.scale=(1,1,1)
+        update_world()
     def apply_modifier(modifier):
         o=active.active
         if not o or o.type!='MESH': raise Unsupported('modifier active mesh')
         m=o.modifiers[modifier]
         if m is not o.modifiers[0]: raise Unsupported('out-of-order modifier application')
         o.data.operations.append(json.loads(json.dumps(dump_modifier(o,m,set())))); o.modifiers.remove(m)
+        update_world()
     def dump_modifier(o,m,stack):
+        if m.type=='BEVEL' and m.__dict__.get('_clamp_explicit'):
+            v,f=o.data.polygon_geometry()
+            if len(v)!=8 or len(f)!=6 or any(len(face)!=4 for face in f):raise Unsupported('explicit bevel clamp on non-box')
+            for face in f:
+                for a,b in zip(face,face[1:]+face[:1]):
+                    if sum(abs(x)>1e-9 for x in v[a]-v[b])!=1 or m.width*2>=(v[a]-v[b]).length:raise Unsupported('bevel clamp can change geometry')
         if m.type!='BOOLEAN': return m.dump()
         if m.solver!='EXACT' or m.operand_type!='OBJECT' or m.use_self or m.use_hole_tolerant: raise Unsupported('boolean solver/options')
         tool=m.object
-        if not isinstance(tool,Object) or tool.type!='MESH' or tool is o or tool.parent is not None or tool.tracks or o.tracks: raise Unsupported('animated, parented or invalid boolean operand')
+        if not isinstance(tool,Object) or tool.type!='MESH' or tool is o or tool.parent is not None or o.parent is not None or tool.tracks or o.tracks: raise Unsupported('animated, parented or invalid boolean operand')
         return dict(type='BOOLEAN',operation=m.operation,tool=geometry(tool,stack),
-                    tool_transform=dict(location=tool.location.copy(),rotation=tool.rotation_euler.copy(),scale=tool.scale.copy()),
-                    target_transform=dict(location=o.location.copy(),rotation=o.rotation_euler.copy(),scale=o.scale.copy()))
+                    tool_transform=dict(location=tool.location.copy(),rotation=tool.euler().copy(),scale=tool.scale.copy()),
+                    target_transform=dict(location=o.location.copy(),rotation=o.euler().copy(),scale=o.scale.copy()))
     def geometry(o,stack):
         if id(o) in stack: raise Unsupported('cyclic boolean modifier')
         stack=stack|{id(o)}; m=o.data
         # Material/animation are object-level, not part of a CSG operand.
-        return dict(primitive=m.primitive,vertices=m.vertices,faces=m.faces,smooth=m.smoothing(),
-                    operations=m.operations+[dump_modifier(o,v,stack) for v in o.modifiers])
+        flags=[p.use_smooth for p in m.polygon_flags] if m.polygon_flags is not None else []
+        mixed=bool(flags) and len(set(flags))>1
+        ops=m.operations+[dump_modifier(o,v,stack) for v in o.modifiers]
+        if mixed or m.sharp_edges:
+            if len(stack)>1 or any(op['type'] not in ('AFFINE','TRANSFORM') for op in ops):raise Unsupported('mixed smoothing with topology-changing operation')
+            v,f=m.polygon_geometry()
+            return dict(primitive=None,vertices=v,faces=f,smooth=True,face_smooth=flags or [m.smooth]*len(f),
+                        sharp_edges=m.sharp_edges,operations=[])
+        return dict(primitive=m.primitive,vertices=m.vertices,faces=m.faces,smooth=m.smoothing(),operations=ops)
+    def evaluated_snapshot(o):
+        g=json.loads(json.dumps(geometry(o,set()),allow_nan=False))
+        return EvaluatedObject(name=o.name,geometry=g,materials=list(o.data.materials))
+    def new_from_object(evaluated,preserve_all_data_layers=False,depsgraph=None):
+        if not isinstance(evaluated,EvaluatedObject) or preserve_all_data_layers or (depsgraph is not None and not isinstance(depsgraph,Depsgraph)):raise Unsupported('evaluated mesh options')
+        g=evaluated.geometry;m=data.meshes.new(evaluated.name)
+        m.primitive=g['primitive'];m.vertices=[Vector(v) for v in g['vertices']];m.faces=g['faces'];m.smooth=g['smooth'];m.operations=g['operations']
+        m.materials=list(evaluated.materials);m.sharp_edges=g.get('sharp_edges',[])
+        if 'face_smooth' in g:
+            for p,s in zip(m.polygons,g['face_smooth']):p.use_smooth=s
+        return m
+    data.meshes.new_from_object=new_from_object
+    def join():
+        update_world()
+        target=active.active; selected=context.selected_objects
+        if target not in selected or any(o.type!='MESH' or o.parent is not None or o.tracks or o.modifiers or o.data.users!=1 for o in selected):
+            raise Unsupported('join requires selected static single-user meshes without modifiers')
+        mats=target.data.materials
+        if any(o.data.materials!=mats for o in selected):raise Unsupported('joining different material slots')
+        if any(o.parent in selected for o in data.objects):raise Unsupported('join with dependent children')
+        if any(o.data.sharp_edges or o.data.polygon_flags is not None or o.data.smoothing()!=target.data.smoothing() for o in selected):raise Unsupported('join with per-face smoothing')
+        inverse=target.matrix_world.inverted()
+        for o in selected:
+            if o is target:continue
+            target.data.operations.append(dict(type='MERGE',matrix=inverse @ o.matrix_world,geometry=geometry(o,set())))
+            data.objects.remove(o)
+        update_world()
+        return {'FINISHED'}
     def shade_smooth():
         for o in context.selected_objects:
             if o.type=='MESH':
                 o.data.smooth=True
                 if o.data.polygon_flags is not None:
                     for p in o.data.polygon_flags: p.use_smooth=True
+        update_world()
     exports=[]; snapshots=[]
     def defer(flag,path):
         if any(e[0]==flag for e in exports): raise Unsupported('multiple exports of the same kind')
+        update_world()
         snapshots.append(json.dumps(describe(),sort_keys=True,allow_nan=False))
         exports.append([flag,path]); return {'FINISHED'}
     def export(filepath,export_format='GLB',**kwargs):
-        if export_format!='GLB' or any(k not in ('export_apply','export_animations') or not v for k,v in kwargs.items()): raise Unsupported('glTF export options')
+        if export_format!='GLB' or any(k not in ('export_apply','export_animations','use_selection','export_frame_range','export_force_sampling') for k in kwargs):raise Unsupported('glTF export options')
+        if kwargs.get('use_selection',False) and any(not o.selected for o in data.objects if o.linked and o.type=='MESH'):raise Unsupported('selection-only export of partial scene')
+        if not kwargs.get('export_animations',True) and any(o.tracks for o in data.objects):raise Unsupported('animation export disabled with animated scene')
+        if kwargs.get('export_apply') is False and any(o.modifiers for o in data.objects):raise Unsupported('non-applied modifiers in export')
+        if 'export_force_sampling' in kwargs or 'export_frame_range' in kwargs:
+            for o in data.objects:
+                for channel,points in o.tracks.items():
+                    frames=sorted(points)
+                    if channel=='rotation_euler' or any(p.interpolation!='LINEAR' for p in points.values()):raise Unsupported('explicit sampling of nonlinear/rotation curves')
+                    if kwargs.get('export_frame_range',False) and (frames[0]!=scene.frame_start or frames[-1]!=scene.frame_end):raise Unsupported('animation clip requires additional sampling')
+                    if frames[0]!=scene.frame_start:raise Unsupported('animation first frame differs from scene start')
         return defer('--out',filepath)
     def save(filepath): return defer('--blend',filepath)
     def render_still(write_still=False,animation=False):
@@ -409,9 +1077,9 @@ def capture(src):
         return defer('--pathtrace',p)
     bpy=types.ModuleType('bpy'); bpy.data=data; bpy.context=context
     bpy.ops=Record(mesh=Record(primitive_cube_add=cube,primitive_cylinder_add=cylinder,primitive_uv_sphere_add=sphere,primitive_cone_add=cone,primitive_torus_add=torus,primitive_plane_add=plane),
-        object=Record(select_all=select_all,delete=delete,transform_apply=apply_transform,modifier_apply=apply_modifier,shade_smooth=shade_smooth,camera_add=lambda **kw:special('CAMERA',**kw),light_add=lambda **kw:special('LIGHT',**kw)),
+        object=Record(select_all=select_all,delete=delete,join=join,transform_apply=apply_transform,modifier_apply=apply_modifier,shade_smooth=shade_smooth,camera_add=lambda **kw:special('CAMERA',**kw),light_add=lambda **kw:special('LIGHT',**kw)),
         wm=Record(read_factory_settings=reset,save_as_mainfile=save),export_scene=Record(gltf=export),render=Record(render=render_still))
-    sys.modules['bpy']=bpy; mu=types.ModuleType('mathutils'); mu.Vector=Vector; mu.Euler=Vector; sys.modules['mathutils']=mu
+    sys.modules['bpy']=bpy; mu=types.ModuleType('mathutils'); mu.Vector=Vector; mu.Euler=Euler; mu.Matrix=Matrix; mu.Quaternion=Quaternion; sys.modules['mathutils']=mu
     # Blender 4.4+ action slots: the common single-object channel bag accessor.
     # Reject unknown slots rather than inventing a curve.
     extras=types.ModuleType('bpy_extras'); extras.__path__=[]; anim=types.ModuleType('bpy_extras.anim_utils')
@@ -420,14 +1088,27 @@ def capture(src):
         return Record(fcurves=action.fcurves)
     anim.action_get_channelbag_for_slot=channelbag; extras.anim_utils=anim
     sys.modules['bpy_extras']=extras; sys.modules['bpy_extras.anim_utils']=anim
-    bm=types.ModuleType('bmesh'); bm.new=BMesh; bm.ops=Record(recalc_face_normals=recalc_face_normals,translate=bmesh_translate,scale=bmesh_scale,create_cube=bmesh_cube); sys.modules['bmesh']=bm
+    bm=types.ModuleType('bmesh'); bm.new=BMesh; bm.ops=Record(recalc_face_normals=recalc_face_normals,translate=bmesh_translate,scale=bmesh_scale,create_cube=bmesh_cube,create_cone=bmesh_cone,transform=bmesh_transform,extrude_face_region=bmesh_extrude,remove_doubles=bmesh_remove_doubles,spin=bmesh_spin,bevel=bmesh_bevel,triangulate=bmesh_triangulate)
+    bm.types=Record(BMVert=BMVert,BMEdge=BMEdge,BMFace=BMFace); sys.modules['bmesh']=bm
+    # Path assembly only; file writes remain deferred and other OS APIs are unsupported.
+    safe_os=types.ModuleType('os'); safe_path=types.ModuleType('os.path'); safe_os.getcwd=os.getcwd
+    safe_path.join=os.path.join; safe_os.path=safe_path
+    sys.modules['os']=safe_os; sys.modules['os.path']=safe_path
     def describe():
         objects=[]
         for o in data.objects:
             if not o.linked: continue
             if o.type=='FACTORY': raise Unsupported('factory objects retained')
-            if o.parent is not None: raise Unsupported('object parenting')
-            obj=dict(name=o.name,kind=o.type,location=o.location,rotation=o.rotation_euler,scale=o.scale,visible=not o.hide_render)
+            if any(fc.extrapolation!='CONSTANT' for fc in o.__dict__.get('_curve_views',{}).values()):raise Unsupported('nonconstant FCurve extrapolation')
+            location,rotation,scale=o.location,o.euler(),o.scale
+            if o.parent is not None:
+                o.world_matrix() # validate acyclic hierarchy
+                current=o
+                while current is not None:
+                    if current.type!='MESH' or current.tracks or not current.linked:raise Unsupported('parenting requires static linked meshes')
+                    current=current.parent
+                location,rotation,scale=decompose_trs(o.matrix_parent_inverse @ o.local_matrix())
+            obj=dict(name=o.name,kind=o.type,location=location,rotation=rotation,scale=scale,visible=not o.hide_render,parent=o.parent.name if o.parent is not None else None)
             if o.type=='MESH':
                 m=o.data
                 if len(m.materials)>1: raise Unsupported('multiple mesh material slots')
@@ -435,7 +1116,9 @@ def capture(src):
                     index=next(iter(points.values())).index
                     if index!=-1 and any(any(v.value[i]!=getattr(o,channel)[i] for i in range(3) if i!=index) for v in points.values()): raise Unsupported('changing unkeyed components')
                 obj.update(geometry(o,set()),material=m.materials[0].dump() if m.materials else Material('default').dump(),tracks={k:[dict(frame=f,**v.__dict__) for f,v in sorted(points.items())] for k,points in o.tracks.items()})
-            else: obj['data']=o.data.__dict__; obj['active_camera']=o is scene.camera
+            else:
+                if o.type=='CAMERA' and (o.data.lens_unit!='MILLIMETERS' or o.data.sensor_fit!='AUTO'):raise Unsupported('camera lens unit')
+                obj['data']=o.data.__dict__; obj['active_camera']=o is scene.camera
             objects.append(obj)
         if len({o['name'] for o in objects})!=len(objects): raise Unsupported('duplicate object names')
         if render.film_transparent or scene.view_settings.gamma!=1 or scene.view_settings.look != 'None' or scene.view_settings.view_transform not in ('AgX','Standard') or render.engine!='CYCLES': raise Unsupported('unmapped render/color settings')
@@ -443,7 +1126,8 @@ def capture(src):
         return dict(objects=objects,world_color=list(bg['Color'].default_value[:3] if w.use_nodes else w.color),world_strength=bg['Strength'].default_value if w.use_nodes else 1.,
             timeline=dict(fps=render.fps/render.fps_base,start_frame=scene.frame_start,end_frame=scene.frame_end),
             settings=dict(width=render.resolution_x*render.resolution_percentage//100,height=render.resolution_y*render.resolution_percentage//100,samples=scene.cycles.samples,frame=scene.frame_current,look=scene.view_settings.view_transform,exposure=scene.view_settings.exposure,denoise=scene.cycles.use_denoising))
-    with contextlib.redirect_stdout(sys.stderr): exec(compile(tree,'<bpy-compat>','exec'),{'__name__':'__main__'})
+    with contextlib.redirect_stdout(sys.stderr): exec(compile(tree,'<bpy-compat>','exec'),{'__name__':'__main__','__nb_uniform_smooth':uniform_smooth,'__nb_translate_axis':translate_axis,'__nb_recalc_all':recalc_all})
+    if Registry.attempted_custom_nodes:raise Unsupported('custom node graph (including attempted caught construction)')
     result=describe()
     if any(s!=json.dumps(result,sort_keys=True,allow_nan=False) for s in snapshots): raise Unsupported('scene changed after deferred export')
     result['exports']=exports
