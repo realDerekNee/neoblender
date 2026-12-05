@@ -107,6 +107,36 @@ const COAT_IOR: f32 = 1.5;
 const WEIGHT_CUTOFF: f32 = 1e-5;
 /// Above this sample count a GPU-traced frame keeps OIDN on the CPU even when its Metal device is ready.
 const GPU_DENOISE_MAX_SPP: u32 = 16;
+/// The Metal UNet runs OIDN's "fast" network, which `oidn::quality_for` uses up to this sample count; above
+/// it the default stays OIDN's "high" network.
+const NN_MAX_SPP: u32 = 64;
+
+/// Denoiser choice: `HB_DENOISER=metal-nn|oidn|atrous`. Default: the Metal UNet for GPU renders at preview
+/// sample counts (same network and output as OIDN "fast", ~3 ms instead of ~75 ms on the CPU), OIDN
+/// otherwise and whenever OIDN-specific settings (`HB_OIDN_QUALITY`, `HB_OIDN_PREFILTER`) ask for more.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Denoiser {
+    MetalNn,
+    Oidn,
+    Atrous,
+}
+
+fn pick_denoiser(gpu_trace: bool, spp: u32) -> Denoiser {
+    match std::env::var("HB_DENOISER").unwrap_or_default().to_ascii_lowercase().as_str() {
+        "metal-nn" | "metal_nn" | "metalnn" | "nn" | "metal" => Denoiser::MetalNn,
+        "oidn" => Denoiser::Oidn,
+        "atrous" | "a-trous" => Denoiser::Atrous,
+        _ => {
+            let oidn_custom = std::env::var("HB_OIDN_QUALITY").map(|q| !q.eq_ignore_ascii_case("fast")).unwrap_or(false)
+                || std::env::var("HB_OIDN_PREFILTER").map(|m| m.eq_ignore_ascii_case("accurate")).unwrap_or(false);
+            if cfg!(target_os = "macos") && gpu_trace && spp <= NN_MAX_SPP && !oidn_custom {
+                Denoiser::MetalNn
+            } else {
+                Denoiser::Oidn
+            }
+        }
+    }
+}
 
 // ---------------------------------------------------------------------------------------------
 // small vector helpers
@@ -1517,8 +1547,11 @@ pub fn render_pathtrace_with_stats(scene: &Scene, frame: &EvaluatedFrame, opts: 
     let seed = (opts.seed as u32) ^ ((opts.seed >> 32) as u32);
 
     let device = opts.device.resolve();
+    let denoise = opts.denoise && w >= 4 && h >= 4;
     #[cfg_attr(not(target_os = "macos"), allow(unused_mut))]
     let mut gpu_out = None;
+    #[cfg_attr(not(target_os = "macos"), allow(unused_mut))]
+    let mut pre_denoised = None;
     #[cfg(target_os = "macos")]
     if device != RenderDevice::Cpu {
         let cam = crate::metal_pt::Camera {
@@ -1531,8 +1564,12 @@ pub fn render_pathtrace_with_stats(scene: &Scene, frame: &EvaluatedFrame, opts: 
             aperture,
             focus,
         };
-        match crate::metal_pt::render(&ctx, &cam, w, h, spp, seed) {
-            Ok(g) => gpu_out = Some((g.color, g.albedo, g.normal)),
+        let nn = denoise && pick_denoiser(true, spp) == Denoiser::MetalNn;
+        match crate::metal_pt::render(&ctx, &cam, w, h, spp, seed, nn) {
+            Ok(g) => {
+                pre_denoised = g.denoised.map(|v| (v, g.denoise_ms));
+                gpu_out = Some((g.color, g.albedo, g.normal));
+            }
             Err(e) => {
                 if device == RenderDevice::Gpu || std::env::var_os("HB_DEBUG").is_some() {
                     eprintln!("hb: GPU path tracer unavailable ({e}); using CPU");
@@ -1549,8 +1586,8 @@ pub fn render_pathtrace_with_stats(scene: &Scene, frame: &EvaluatedFrame, opts: 
         Some(g) => g,
         None => render_cpu(&ctx, w, h, spp, seed, eye_f, fwd_f, right_f, up_f, half_w, half_h, aperture, focus),
     };
-    let trace_ms = t0.elapsed().as_secs_f64() * 1000.0;
-    finish_render(opts, w, h, spp, color, albedo, normal, trace_ms, used_device)
+    let trace_ms = t0.elapsed().as_secs_f64() * 1000.0 - pre_denoised.as_ref().map_or(0.0, |p| p.1);
+    finish_render(opts, w, h, spp, color, albedo, normal, pre_denoised, trace_ms, used_device)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1623,6 +1660,11 @@ pub fn prewarm_gpu() {
     if RenderDevice::Auto.resolve() != RenderDevice::Cpu {
         std::thread::spawn(|| {
             let _ = crate::metal_pt::device_name();
+            // The Metal denoiser's pipelines (~2 ms from the OS shader cache, ~0.2 s the first time).
+            if std::env::var("HB_DENOISER").map(|d| d.eq_ignore_ascii_case("oidn") || d.eq_ignore_ascii_case("atrous")).unwrap_or(false) {
+                return;
+            }
+            let _ = crate::metal_nn::prewarm();
         });
     }
 }
@@ -1639,7 +1681,7 @@ pub fn prepare_persistent() {
 pub fn denoise_metal_nn(w: usize, h: usize, color: &[[f32; 3]], albedo: &[[f32; 3]], normal: &[[f32; 3]]) -> Result<(Vec<[f32; 3]>, f64), String> {
     #[cfg(target_os = "macos")]
     {
-        crate::metal_nn::denoise(w, h, color, albedo, normal).map(|(v, s)| (v, s.gpu_ms))
+        crate::metal_nn::denoise(w, h, color, albedo, normal)
     }
     #[cfg(not(target_os = "macos"))]
     {
@@ -1669,6 +1711,7 @@ fn finish_render(
     color: Vec<[f32; 3]>,
     albedo: Vec<[f32; 3]>,
     normal: Vec<[f32; 3]>,
+    pre_denoised: Option<(Vec<[f32; 3]>, f64)>,
     trace_ms: f64,
     device: &'static str,
 ) -> (ImageBuffer, PathTraceStats) {
@@ -1695,23 +1738,45 @@ fn finish_render(
 
     let t1 = Instant::now();
     let mut denoiser = "none";
-    let final_hdr = if opts.denoise && w >= 4 && h >= 4 {
-        // OIDN on Metal saves ~50 ms per 640x480 frame, but measured on Apple M6 it also slows the next
-        // GPU trace (up to 1.5x, GPU clock governor), so it only pays off for preview sample counts. A fixed
-        // per-request rule (not a timing threshold, which flip-flops between devices).
-        let gpu_ok = device != "metal" || spp <= GPU_DENOISE_MAX_SPP;
-        if let Some((out, on)) = crate::oidn::denoise_on(wu, h as usize, &color, Some(&albedo), Some(&normal), spp, gpu_ok) {
-            denoiser = if on == "metal" { "oidn-metal" } else { "oidn" };
-            out
-        } else {
+    let mut denoise_ms = 0.0;
+    let final_hdr = if let Some((out, ms)) = pre_denoised {
+        // Denoised on the GPU right behind the trace (metal_pt::render).
+        denoiser = "metal-nn";
+        denoise_ms = ms;
+        out
+    } else if opts.denoise && w >= 4 && h >= 4 {
+        let choice = pick_denoiser(device == "metal", spp);
+        let mut out = None;
+        if choice == Denoiser::MetalNn {
+            match denoise_metal_nn(wu, h as usize, &color, &albedo, &normal) {
+                Ok((v, _)) => {
+                    denoiser = "metal-nn";
+                    out = Some(v);
+                }
+                Err(e) => eprintln!("hb: Metal denoiser unavailable ({e}); using OIDN"),
+            }
+        }
+        if out.is_none() && choice != Denoiser::Atrous {
+            // OIDN on Metal saves ~50 ms per 640x480 frame, but measured on Apple M6 it also slows the next
+            // GPU trace (up to 1.5x, GPU clock governor), so it only pays off for preview sample counts. A
+            // fixed per-request rule (not a timing threshold, which flip-flops between devices).
+            let gpu_ok = device != "metal" || spp <= GPU_DENOISE_MAX_SPP;
+            if let Some((v, on)) = crate::oidn::denoise_on(wu, h as usize, &color, Some(&albedo), Some(&normal), spp, gpu_ok) {
+                denoiser = if on == "metal" { "oidn-metal" } else { "oidn" };
+                out = Some(v);
+            }
+        }
+        out.unwrap_or_else(|| {
             denoiser = "atrous";
             let bufs = DenoiseBuffers { width: w, height: h, color, albedo, normal, depth: Vec::new() };
             denoise_atrous(&bufs, 4)
-        }
+        })
     } else {
         color
     };
-    let denoise_ms = t1.elapsed().as_secs_f64() * 1000.0;
+    if denoiser != "none" && denoise_ms == 0.0 {
+        denoise_ms = t1.elapsed().as_secs_f64() * 1000.0;
+    }
 
     let mut img = ImageBuffer::new(w, h, [0, 0, 0, 255]);
     let view = opts.view;

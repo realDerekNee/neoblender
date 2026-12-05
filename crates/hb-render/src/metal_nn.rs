@@ -293,7 +293,9 @@ fn init() -> Result<Net, String> {
 
     let opts = MTLCompileOptions::new();
     opts.setLanguageVersion(MTLLanguageVersion::Version4_0);
-    let src = format!("#define NN_TM {TM}\n#define NN_NSG {NSG}\n{SRC}");
+    // HB_NN_SALT changes the source text, defeating the OS shader cache (to measure a cold compile).
+    let salt = std::env::var("HB_NN_SALT").unwrap_or_default();
+    let src = format!("// {salt}\n#define NN_TM {TM}\n#define NN_NSG {NSG}\n{SRC}");
     let lib = dev
         .newLibraryWithSource_options_error(&NSString::from_str(&src), Some(&opts))
         .map_err(|e| format!("Metal NN compile failed: {}", e.localizedDescription()))?;
@@ -456,11 +458,18 @@ pub(crate) struct Inputs<'a> {
 struct Enc<'a> {
     enc: Retained<ProtocolObject<dyn MTLComputeCommandEncoder>>,
     net: &'a Net,
+    /// `HB_NN_PROFILE`: every dispatch in its own command buffer, timed separately
+    profile: Option<std::cell::RefCell<Vec<(usize, Retained<CmdBuf>)>>>,
 }
 
 impl Enc<'_> {
     fn run(&self, pso: usize, bufs: &[(&ProtocolObject<dyn MTLBuffer>, usize, usize)], bytes: &[(&[u8], usize)], groups: (usize, usize, usize), threads: (usize, usize)) {
-        let e = &self.enc;
+        let own = self.profile.as_ref().map(|_| {
+            let cb = self.net.queue.commandBuffer().expect("command buffer");
+            let e = cb.computeCommandEncoder().expect("encoder");
+            (cb, e)
+        });
+        let e = own.as_ref().map(|o| &o.1).unwrap_or(&self.enc);
         e.setComputePipelineState(&self.net.psos[pso]);
         unsafe {
             for &(b, off, i) in bufs {
@@ -474,6 +483,27 @@ impl Enc<'_> {
             MTLSize { width: groups.0, height: groups.1, depth: groups.2 },
             MTLSize { width: threads.0, height: threads.1, depth: 1 },
         );
+        if let (Some((cb, e)), Some(p)) = (own, &self.profile) {
+            e.endEncoding();
+            cb.commit();
+            p.borrow_mut().push((pso, cb));
+        }
+    }
+
+    fn finish(self) {
+        self.enc.endEncoding();
+        if let Some(p) = self.profile {
+            let v = p.into_inner();
+            let mut tot = 0.0;
+            for (pso, cb) in &v {
+                cb.waitUntilCompleted();
+                let ms = (cb.GPUEndTime() - cb.GPUStartTime()) * 1e3;
+                tot += ms;
+                let name = ["ae_bins", "ae_reduce", "input_process"].iter().chain(CONV_KERNELS.iter()).nth(*pso).unwrap();
+                eprintln!("  {name:<18} {ms:7.3} ms");
+            }
+            eprintln!("  {:<18} {tot:7.3} ms", "sum");
+        }
     }
 }
 
@@ -492,7 +522,8 @@ impl Net {
             blit.endEncoding();
             plan.fresh = false;
         }
-        let enc = Enc { enc: cb.computeCommandEncoder().ok_or("compute encoder")?, net: self };
+        let profile = std::env::var_os("HB_NN_PROFILE").map(|_| std::cell::RefCell::new(Vec::new()));
+        let enc = Enc { enc: cb.computeCommandEncoder().ok_or("compute encoder")?, net: self, profile };
         let (w, h) = (plan.w, plan.h);
         let (nw, nh) = plan.lv[0];
         let xmax = pu_max();
@@ -564,7 +595,7 @@ impl Net {
         conv(&plan.d2[1], Some(&plan.inp), &plan.l0[0], 0); // dec_conv1a
         conv(&plan.l0[0], None, &plan.l0[1], 0);
         conv(&plan.l0[1], None, &plan.io[3], 0); // dec_conv0 + output transform
-        enc.enc.endEncoding();
+        enc.finish();
         Ok(())
     }
 }
@@ -572,7 +603,11 @@ impl Net {
 /// Plans for the most recent sizes (most recently used last).
 const MAX_PLANS: usize = 2;
 
-fn with_plan<R>(net: &Net, w: usize, h: usize, f: impl FnOnce(&mut Plan) -> Result<R, String>) -> Result<R, String> {
+type Plans = std::sync::MutexGuard<'static, Vec<Plan>>;
+
+/// Lock the plan cache with the plan for `w x h` last (built if needed). The lock is held until the
+/// denoised image has been read back, so concurrent callers never share activation buffers.
+fn lock_plan(net: &'static Net, w: usize, h: usize) -> Result<Plans, String> {
     let mut plans = net.plans.lock().map_err(|_| "plan lock")?;
     if let Some(i) = plans.iter().position(|p| p.w == w && p.h == h) {
         let p = plans.remove(i);
@@ -583,19 +618,10 @@ fn with_plan<R>(net: &Net, w: usize, h: usize, f: impl FnOnce(&mut Plan) -> Resu
         }
         plans.push(Plan::new(net.dev, w, h)?);
     }
-    f(plans.last_mut().unwrap())
+    Ok(plans)
 }
 
-/// Timing of one denoise call.
-#[derive(Clone, Copy, Debug, Default)]
-pub struct NnStats {
-    /// GPU time of the denoise command buffer (timestamps)
-    pub gpu_ms: f64,
-    /// one-time pipeline creation of this process (0 if it was already done)
-    pub init_ms: f64,
-}
-
-/// Build the pipelines now (e.g. on a background thread at start-up).
+/// Build the pipelines now (e.g. on a background thread at start-up); returns the time it took.
 pub(crate) fn prewarm() -> Result<f64, String> {
     net().map(|n| n.init_ms)
 }
@@ -612,52 +638,53 @@ fn read_rgb(b: &ProtocolObject<dyn MTLBuffer>, n: usize) -> Vec<[f32; 3]> {
     unsafe { std::slice::from_raw_parts(b.contents().as_ptr() as *const [f32; 3], n) }.to_vec()
 }
 
-/// Denoise CPU-side buffers (linear HDR color, albedo, normal; `w * h` each).
-pub(crate) fn denoise(w: usize, h: usize, color: &[[f32; 3]], albedo: &[[f32; 3]], normal: &[[f32; 3]]) -> Result<(Vec<[f32; 3]>, NnStats), String> {
+/// Denoise CPU-side buffers (linear HDR color, albedo, normal; `w * h` each). Returns the image and the
+/// GPU time of the denoise command buffer (ms).
+pub(crate) fn denoise(w: usize, h: usize, color: &[[f32; 3]], albedo: &[[f32; 3]], normal: &[[f32; 3]]) -> Result<(Vec<[f32; 3]>, f64), String> {
     let n = w * h;
     if n == 0 || color.len() != n || albedo.len() != n || normal.len() != n {
         return Err("bad input size".into());
     }
-    let first = std::sync::atomic::AtomicBool::new(false);
-    static STARTED: OnceLock<()> = OnceLock::new();
-    STARTED.get_or_init(|| first.store(true, std::sync::atomic::Ordering::Relaxed));
     let net = net()?;
-    with_plan(net, w, h, |plan| {
-        for (b, src) in plan.io.iter().zip([color, albedo, normal]) {
-            unsafe { std::ptr::copy_nonoverlapping(src.as_ptr() as *const u8, b.contents().as_ptr() as *mut u8, n * 12) };
-        }
-        let cb = net.queue.commandBuffer().ok_or("command buffer")?;
-        let io = plan.io.clone();
-        let inputs = Inputs { color: &io[0], albedo: &io[1], normal: &io[2], stride: 3, inv: 1.0 };
-        net.encode(&cb, plan, &inputs)?;
-        cb.commit();
-        let gpu_ms = check(&cb)?;
-        let init_ms = if first.load(std::sync::atomic::Ordering::Relaxed) { net.init_ms } else { 0.0 };
-        Ok((read_rgb(&plan.io[3], n), NnStats { gpu_ms, init_ms }))
-    })
+    let mut plans = lock_plan(net, w, h)?;
+    let plan = plans.last_mut().unwrap();
+    for (b, src) in plan.io.iter().zip([color, albedo, normal]) {
+        unsafe { std::ptr::copy_nonoverlapping(src.as_ptr() as *const u8, b.contents().as_ptr() as *mut u8, n * 12) };
+    }
+    let cb = net.queue.commandBuffer().ok_or("command buffer")?;
+    let io = plan.io.clone();
+    let inputs = Inputs { color: &io[0], albedo: &io[1], normal: &io[2], stride: 3, inv: 1.0 };
+    net.encode(&cb, plan, &inputs)?;
+    cb.commit();
+    let gpu_ms = check(&cb)?;
+    Ok((read_rgb(&plan.io[3], n), gpu_ms))
 }
 
-/// Encode the denoiser after the tracer's work on the same queue, reading its raw accumulation buffers
-/// (f32 RGBA sums, scaled by `1 / spp`). Returns a handle to wait on.
-pub(crate) fn submit_accum(w: usize, h: usize, inputs: &Inputs) -> Result<Pending, String> {
+/// Encode the denoiser behind the work already committed to the shared queue (the tracer's), reading the
+/// tracer's accumulation buffers directly (no CPU round trip). `Pending::wait` returns the image.
+pub(crate) fn submit(w: usize, h: usize, inputs: &Inputs) -> Result<Pending, String> {
     let net = net()?;
+    let mut plans = lock_plan(net, w, h)?;
     let cb = net.queue.commandBuffer().ok_or("command buffer")?;
-    with_plan(net, w, h, |plan| net.encode(&cb, plan, inputs))?;
+    net.encode(&cb, plans.last_mut().unwrap(), inputs)?;
     cb.commit();
-    Ok(Pending { cb, w, h })
+    Ok(Pending { plans, cb, n: w * h })
 }
 
 pub(crate) struct Pending {
+    plans: Plans,
     cb: Retained<CmdBuf>,
-    w: usize,
-    h: usize,
+    n: usize,
 }
 
 impl Pending {
-    pub(crate) fn wait(self) -> Result<(Vec<[f32; 3]>, NnStats), String> {
-        let gpu_ms = check(&self.cb)?;
-        let net = net()?;
-        with_plan(net, self.w, self.h, |plan| Ok((read_rgb(&plan.io[3], self.w * self.h), NnStats { gpu_ms, init_ms: 0.0 })))
+    /// Wait for the GPU; returns the denoised image and the denoiser's GPU time (ms). `prev_gpu_end` is the
+    /// GPU end time of the work queued before it: its command buffer may be scheduled early, so its own
+    /// start timestamp can precede the end of that work.
+    pub(crate) fn wait(self, prev_gpu_end: f64) -> Result<(Vec<[f32; 3]>, f64), String> {
+        check(&self.cb)?;
+        let gpu_ms = (self.cb.GPUEndTime() - self.cb.GPUStartTime().max(prev_gpu_end)) * 1e3;
+        Ok((read_rgb(&self.plans.last().unwrap().io[3], self.n), gpu_ms))
     }
 }
 
