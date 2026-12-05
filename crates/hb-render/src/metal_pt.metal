@@ -38,7 +38,8 @@ struct Params {
     float half_w, half_h, aperture, focus;
     float pixel_spread, fog_anisotropy; uint has_transparent, n_opaque;
     float4 fog_color_density;
-    float adaptive_threshold; uint adaptive_min_spp, pad_a0, pad_a1;
+    float adaptive_threshold; uint adaptive_min_spp, has_cam_motion, pad_a1;
+    float4 eye1, fwd1, right1, up1;
 };
 
 struct TriG { float4 n0, n1, n2, gn; uint mat, obj, pad0, pad1; };
@@ -1207,7 +1208,7 @@ inline float3 xform_grad(thread const Ctx &c, uint obj, float3 g) {
 // Per-lane path state; path_step advances one segment (exactly the CPU tracer's loop body).
 struct PathState {
     float3 o, d, tp, L, albedo, normal, aov_tp;
-    float mis_pdf, min_ray_pdf, path_len;
+    float mis_pdf, min_ray_pdf, path_len, prim_depth;
     uint bounce, n_diff, n_gloss, n_trans, n_transp, n_vol, guard, skip_tri;
     bool camera_ray, terminate_next, aov_open;
 };
@@ -1215,7 +1216,7 @@ struct PathState {
 inline void path_init(thread PathState &st, float3 o, float3 d) {
     st.o = o; st.d = d;
     st.tp = float3(1); st.L = float3(0); st.albedo = float3(0); st.normal = float3(0); st.aov_tp = float3(1);
-    st.mis_pdf = 0.0f; st.min_ray_pdf = FLT_MAX; st.path_len = 0.0f;
+    st.mis_pdf = 0.0f; st.min_ray_pdf = FLT_MAX; st.path_len = 0.0f; st.prim_depth = 65000.0f;
     st.bounce = 0; st.n_diff = 0; st.n_gloss = 0; st.n_trans = 0; st.n_transp = 0; st.n_vol = 0; st.guard = 0;
     st.skip_tri = 0xffffffffu;
     st.camera_ray = true; st.terminate_next = false; st.aov_open = true;
@@ -1330,6 +1331,7 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
         TriG tri = c.tris[h.tri];
         device const MatG &m = c.mats[tri.mat];
         float3 p = o + d * h.t;
+        if (st.camera_ray) st.prim_depth = min(h.t, 65000.0f);
         st.path_len += h.t;
         float3 wi = -d;
         float3 gn = tri.gn.xyz;
@@ -1503,6 +1505,7 @@ kernel void render(primitive_acceleration_structure accel [[buffer(0)]],
     float3 eye = P.eye.xyz, fwd = P.fwd.xyz, right = P.right.xyz, up = P.up.xyz;
     float3 sc = float3(0), sa = float3(0), sn = float3(0);
     float sum_lum2 = 0.0f;
+    float sum_depth = 0.0f;
     float n_done = 0.0f;
     uint idx = py * P.width + px;
     bool skip_pixel = false;
@@ -1518,20 +1521,29 @@ kernel void render(primitive_acceleration_structure accel [[buffer(0)]],
     // shading coherent (measured faster than regenerating finished lanes with new samples).
     if (!skip_pixel) {
         for (uint k = 0; k < P.sample_count; k++) {
-            Sampler s = sampler_new(px, py, P.seed, P.sample_start + k);
+            uint si = P.sample_start + k;
+            Sampler s = sampler_new(px, py, P.seed, si);
             float4 uc = next4(s, sobol_t);
             float fx = float(px) + 0.5f + filter_offset(ftab, uc.x);
             float fy = float(py) + 0.5f + filter_offset(ftab, uc.y);
             float sx = (2.0f * fx / W - 1.0f) * P.half_w;
             float sy = (1.0f - 2.0f * fy / H) * P.half_h;
-            float3 dir = safe_normalize(fwd + right * sx + up * sy);
-            float3 o = eye, d = dir;
+            float3 c_eye = eye, c_fwd = fwd, c_right = right, c_up = up;
+            if (P.has_cam_motion != 0u) {
+                float rt = to_unit(hash_u32(hash_combine(s.pixel_seed ^ 0x517cc1b7u, si)));
+                c_eye = mix(eye, P.eye1.xyz, rt);
+                c_fwd = safe_normalize(mix(fwd, P.fwd1.xyz, rt));
+                c_right = safe_normalize(mix(right, P.right1.xyz, rt));
+                c_up = safe_normalize(cross(c_right, c_fwd));
+            }
+            float3 dir = safe_normalize(c_fwd + c_right * sx + c_up * sy);
+            float3 o = c_eye, d = dir;
             if (P.aperture > 0.0f) {
                 float2 dd = sample_disk(uc.z, uc.w);
-                float3 lens = right * (dd.x * P.aperture) + up * (dd.y * P.aperture);
-                float ft = P.focus / max(dot(dir, fwd), 1e-6f);
-                float3 pf = eye + dir * ft;
-                o = eye + lens;
+                float3 lens = c_right * (dd.x * P.aperture) + c_up * (dd.y * P.aperture);
+                float ft = P.focus / max(dot(dir, c_fwd), 1e-6f);
+                float3 pf = c_eye + dir * ft;
+                o = c_eye + lens;
                 d = safe_normalize(pf - o);
             }
             PathState st;
@@ -1540,17 +1552,18 @@ kernel void render(primitive_acceleration_structure accel [[buffer(0)]],
             sc += st.L; sa += st.albedo; sn += st.normal;
             float lum = 0.2126f * st.L.x + 0.7152f * st.L.y + 0.0722f * st.L.z;
             sum_lum2 += lum * lum;
+            sum_depth += st.prim_depth;
             n_done += 1.0f;
         }
     }
     if (P.sample_start == 0u) {
         acc_c[idx] = float4(sc, sum_lum2);
         acc_a[idx] = float4(sa, n_done);
-        acc_n[idx] = float4(sn, 0.0f);
+        acc_n[idx] = float4(sn, sum_depth);
     } else if (n_done > 0.0f) {
         acc_c[idx] += float4(sc, sum_lum2);
         acc_a[idx] += float4(sa, n_done);
-        acc_n[idx] += float4(sn, 0.0f);
+        acc_n[idx] += float4(sn, sum_depth);
     }
 }
 
@@ -1629,6 +1642,13 @@ kernel void wf_raygen(constant Params &P [[buffer(0)]],
             float sx = (2.0f * fx / W - 1.0f) * P.half_w;
             float sy = (1.0f - 2.0f * fy / H) * P.half_h;
             float3 eye = P.eye.xyz, fwd = P.fwd.xyz, right = P.right.xyz, up = P.up.xyz;
+            if (P.has_cam_motion != 0u) {
+                float rt = to_unit(hash_u32(hash_combine(s.pixel_seed ^ 0x517cc1b7u, si)));
+                eye = mix(eye, P.eye1.xyz, rt);
+                fwd = safe_normalize(mix(fwd, P.fwd1.xyz, rt));
+                right = safe_normalize(mix(right, P.right1.xyz, rt));
+                up = safe_normalize(cross(right, fwd));
+            }
             float3 dir = safe_normalize(fwd + right * sx + up * sy);
             float3 o = eye, d = dir;
             if (P.aperture > 0.0f) {
@@ -1647,7 +1667,7 @@ kernel void wf_raygen(constant Params &P [[buffer(0)]],
             states[pid].meta = uint4(pixel_idx, si, s.group, (1u << 24) | (1u << 26));
             outs[pid].L = float4(0.0f, 0.0f, 0.0f, 1.0f);
             outs[pid].alb = half4(0.0h);
-            outs[pid].nrm = half4(0.0h);
+            outs[pid].nrm = half4(0.0h, 0.0h, 0.0h, 65000.0h);
         }
     }
     uint lane = valid ? 1u : 0u;
@@ -1884,6 +1904,7 @@ kernel void wf_shade(constant Params &P [[buffer(0)]],
             TriG tri = tris[htri];
             device const MatG &m = mats[tri.mat];
             float3 p = o + d * wh.x;
+            if (camera_ray) outs[pid].nrm.w = half(min(wh.x, 65000.0f));
             path_len += wh.x;
             float3 wi = -d;
             float3 gn = tri.gn.xyz;
@@ -1953,7 +1974,7 @@ kernel void wf_shade(constant Params &P [[buffer(0)]],
             if (aov_open) {
                 if (aov.sum_w == 0.0f || aov.nonspec_w * 4.0f > aov.sum_w) {
                     outs[pid].alb = half4(half3(aov_tp * aov.diff_alb), 0.0h);
-                    outs[pid].nrm = half4(half3(safe_normalize(dot(aov.nsum, aov.nsum) > 0.0f ? aov.nsum : n)), 0.0h);
+                    outs[pid].nrm.xyz = half3(safe_normalize(dot(aov.nsum, aov.nsum) > 0.0f ? aov.nsum : n));
                     aov_open = false;
                 } else {
                     aov_tp *= aov.spec_alb;
@@ -2112,6 +2133,7 @@ kernel void wf_resolve(constant Params &P [[buffer(0)]],
     uint idx = gid.y * P.width + gid.x;
     float3 sc = float3(0.0f), sa = float3(0.0f), sn = float3(0.0f);
     float sum_lum2 = 0.0f;
+    float sum_depth = 0.0f;
     float n_done = 0.0f;
     for (uint k = 0u; k < P.sample_count; k++) {
         WfOut o = outs[k * npx + idx];
@@ -2120,6 +2142,7 @@ kernel void wf_resolve(constant Params &P [[buffer(0)]],
             sc += c;
             sa += float3(o.alb.xyz);
             sn += float3(o.nrm.xyz);
+            sum_depth += float(o.nrm.w);
             float lum = 0.2126f * c.x + 0.7152f * c.y + 0.0722f * c.z;
             sum_lum2 += lum * lum;
             n_done += 1.0f;
@@ -2128,10 +2151,10 @@ kernel void wf_resolve(constant Params &P [[buffer(0)]],
     if (P.sample_start == 0u) {
         acc_c[idx] = float4(sc, sum_lum2);
         acc_a[idx] = float4(sa, n_done);
-        acc_n[idx] = float4(sn, 0.0f);
+        acc_n[idx] = float4(sn, sum_depth);
     } else if (n_done > 0.0f) {
         acc_c[idx] += float4(sc, sum_lum2);
         acc_a[idx] += float4(sa, n_done);
-        acc_n[idx] += float4(sn, 0.0f);
+        acc_n[idx] += float4(sn, sum_depth);
     }
 }

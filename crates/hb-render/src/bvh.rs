@@ -1017,6 +1017,459 @@ pub fn flatten_scene_tris(
     (tris, materials, obj_ids)
 }
 
+/// Summary of work performed during an incremental per-frame scene update.
+#[derive(Debug, Clone, Default)]
+pub struct IncrementalUpdate {
+    pub dirty_ranges: Vec<std::ops::Range<usize>>,
+    pub moved_objects: usize,
+    pub moved_tris: usize,
+    pub total_tris: usize,
+}
+
+struct ObjSlot {
+    id: String,
+    mat_idx: u32,
+    obj_idx: u32,
+    tri_range: std::ops::Range<usize>,
+    last_world: Mat4,
+    is_skinned: bool,
+    /// Precomputed local-space triangles with crease-aware normals (empty for skinned objects).
+    local_tris: Vec<PackedTri>,
+}
+
+/// Persistent scene triangle store for multi-frame animation rendering: precomputes static/local
+/// mesh geometry and crease-aware normals once, and incrementally updates only objects whose
+/// world transform (or skin pose) actually changed between frames.
+pub struct IncrementalSceneTris {
+    pub tris: Vec<PackedTri>,
+    pub materials: Vec<Material>,
+    pub obj_ids: Vec<String>,
+    pub obj_inv: Vec<[[f32; 4]; 3]>,
+    slots: Vec<ObjSlot>,
+}
+
+#[inline]
+fn mat4_inv_3x4(world: &Mat4) -> [[f32; 4]; 3] {
+    let inv = world.inverse().unwrap_or(Mat4::IDENTITY);
+    let mut m = [[0.0f32; 4]; 3];
+    for (r, row) in m.iter_mut().enumerate() {
+        for (c, v) in row.iter_mut().enumerate() {
+            *v = inv.cols[c][r] as f32;
+        }
+    }
+    m
+}
+
+#[inline]
+fn xform_pt_f32(m: &Mat4, p: [f32; 3]) -> [f32; 3] {
+    let v = m.transform_point(Vec3::new(p[0] as f64, p[1] as f64, p[2] as f64));
+    [v.x as f32, v.y as f32, v.z as f32]
+}
+
+#[inline]
+fn xform_nrm_f32(nm: &Mat4, n: [f32; 3]) -> [f32; 3] {
+    let v = nm.transform_vector(Vec3::new(n[0] as f64, n[1] as f64, n[2] as f64)).normalized();
+    [v.x as f32, v.y as f32, v.z as f32]
+}
+
+fn transform_local_tris_into(local: &[PackedTri], world: &Mat4, dst: &mut [PackedTri]) {
+    let normal_mat = world.inverse().map(|inv| inv.transpose()).unwrap_or(*world);
+    let c0 = Vec3::new(world.cols[0][0], world.cols[0][1], world.cols[0][2]);
+    let c1 = Vec3::new(world.cols[1][0], world.cols[1][1], world.cols[1][2]);
+    let c2 = Vec3::new(world.cols[2][0], world.cols[2][1], world.cols[2][2]);
+    let flip = c0.dot(c1.cross(c2)) < 0.0;
+    for (src, out) in local.iter().zip(dst.iter_mut()) {
+        let p0 = xform_pt_f32(world, src.v0);
+        let p1 = xform_pt_f32(world, [src.v0[0] + src.e1[0], src.v0[1] + src.e1[1], src.v0[2] + src.e1[2]]);
+        let p2 = xform_pt_f32(world, [src.v0[0] + src.e2[0], src.v0[1] + src.e2[1], src.v0[2] + src.e2[2]]);
+        let (e1, e2, n0, n1, n2, uv1, uv2) = if flip {
+            (
+                [p2[0] - p0[0], p2[1] - p0[1], p2[2] - p0[2]],
+                [p1[0] - p0[0], p1[1] - p0[1], p1[2] - p0[2]],
+                xform_nrm_f32(&normal_mat, [-src.n0[0], -src.n0[1], -src.n0[2]]),
+                xform_nrm_f32(&normal_mat, [-src.n2[0], -src.n2[1], -src.n2[2]]),
+                xform_nrm_f32(&normal_mat, [-src.n1[0], -src.n1[1], -src.n1[2]]),
+                src.uv2,
+                src.uv1,
+            )
+        } else {
+            (
+                [p1[0] - p0[0], p1[1] - p0[1], p1[2] - p0[2]],
+                [p2[0] - p0[0], p2[1] - p0[1], p2[2] - p0[2]],
+                xform_nrm_f32(&normal_mat, src.n0),
+                xform_nrm_f32(&normal_mat, src.n1),
+                xform_nrm_f32(&normal_mat, src.n2),
+                src.uv1,
+                src.uv2,
+            )
+        };
+        let cx = e1[1] * e2[2] - e1[2] * e2[1];
+        let cy = e1[2] * e2[0] - e1[0] * e2[2];
+        let cz = e1[0] * e2[1] - e1[1] * e2[0];
+        let cl = (cx * cx + cy * cy + cz * cz).sqrt();
+        let geo_n = if cl > 1e-12 { [cx / cl, cy / cl, cz / cl] } else { [0.0, 0.0, 1.0] };
+        *out = PackedTri {
+            v0: p0,
+            e1,
+            e2,
+            n0,
+            n1,
+            n2,
+            geo_n,
+            uv0: src.uv0,
+            uv1,
+            uv2,
+            mat_idx: src.mat_idx,
+            obj_idx: src.obj_idx,
+        };
+    }
+}
+
+fn flatten_single_object(
+    scene: &Scene,
+    frame: &EvaluatedFrame,
+    id: &str,
+    mat_idx: u32,
+    obj_idx: u32,
+    override_world: Option<Mat4>,
+) -> Vec<PackedTri> {
+    let Some(obj) = scene.objects.get(id) else {
+        return Vec::new();
+    };
+    let Some(mesh) = scene.meshes.get(&obj.mesh_id) else {
+        return Vec::new();
+    };
+    let world = override_world.unwrap_or_else(|| {
+        frame.object_world.get(id).copied().unwrap_or_else(|| obj.transform.to_mat4())
+    });
+    let normal_mat = world.inverse().map(|inv| inv.transpose()).unwrap_or(world);
+    let c0 = Vec3::new(world.cols[0][0], world.cols[0][1], world.cols[0][2]);
+    let c1 = Vec3::new(world.cols[1][0], world.cols[1][1], world.cols[1][2]);
+    let c2 = Vec3::new(world.cols[2][0], world.cols[2][1], world.cols[2][2]);
+    let flip_winding = c0.dot(c1.cross(c2)) < 0.0;
+
+    let skin_deltas: Option<Vec<(Mat4, Mat4)>> = if override_world.is_some() {
+        None
+    } else {
+        obj.rig_attach.as_ref().and_then(|att| {
+            if att.bone_name.is_some()
+                || mesh.skin_joints.len() != mesh.positions.len()
+                || mesh.skin_weights.len() != mesh.positions.len()
+                || frame.bone_world.is_empty()
+            {
+                return None;
+            }
+            let rig = scene.rigs.get(&att.rig_id)?;
+            Some(
+                rig.bones
+                    .iter()
+                    .map(|b| {
+                        let dm = frame
+                            .bone_world
+                            .get(&(att.rig_id.clone(), b.name.clone()))
+                            .map(|(m, _, _)| *m)
+                            .unwrap_or(Mat4::IDENTITY);
+                        let nm = dm.inverse().map(|inv| inv.transpose()).unwrap_or(dm);
+                        (dm, nm)
+                    })
+                    .collect(),
+            )
+        })
+    };
+
+    let n_verts = mesh.positions.len();
+    let has_uvs = mesh.uvs.len() == n_verts;
+    let mut world_pos = Vec::with_capacity(n_verts);
+    for i in 0..n_verts {
+        let mut wp = world.transform_point(Vec3::from_array(mesh.positions[i]));
+        if let Some(ref deltas) = skin_deltas {
+            let joints = mesh.skin_joints[i];
+            let weights = mesh.skin_weights[i];
+            let mut sp = Vec3::ZERO;
+            let mut w_sum = 0.0f64;
+            for k in 0..4 {
+                let w = weights[k] as f64;
+                if w > 1e-6 {
+                    if let Some((dm, _)) = deltas.get(joints[k] as usize) {
+                        sp += dm.transform_point(wp) * w;
+                        w_sum += w;
+                    }
+                }
+            }
+            if w_sum > 1e-6 {
+                wp = sp / w_sum;
+            }
+        }
+        world_pos.push([wp.x as f32, wp.y as f32, wp.z as f32]);
+    }
+
+    let smooth_angle = mesh.smooth_angle_deg;
+    let cos_sharp = (smooth_angle.clamp(0.0, 180.0).to_radians().cos()) as f32;
+    let all_flat = smooth_angle <= 0.0;
+    let all_smooth = smooth_angle >= 179.9;
+    let n_tris = mesh.indices.len();
+    let mut tri_geo: Vec<[f32; 3]> = Vec::with_capacity(n_tris);
+    let mut tri_vs: Vec<[usize; 3]> = Vec::with_capacity(n_tris);
+    let mut vert_tris: Vec<Vec<u32>> = vec![Vec::new(); n_verts];
+
+    for (ti, &[ia, ib_raw, ic_raw]) in mesh.indices.iter().enumerate() {
+        let (ib, ic) = if flip_winding { (ic_raw, ib_raw) } else { (ib_raw, ic_raw) };
+        let (a, b, c) = (ia as usize, ib as usize, ic as usize);
+        if a >= n_verts || b >= n_verts || c >= n_verts {
+            tri_geo.push([0.0; 3]);
+            tri_vs.push([0, 0, 0]);
+            continue;
+        }
+        tri_vs.push([a, b, c]);
+        let (p0, p1, p2) = (world_pos[a], world_pos[b], world_pos[c]);
+        let e1 = [p1[0] - p0[0], p1[1] - p0[1], p1[2] - p0[2]];
+        let e2 = [p2[0] - p0[0], p2[1] - p0[1], p2[2] - p0[2]];
+        let cx = e1[1] * e2[2] - e1[2] * e2[1];
+        let cy = e1[2] * e2[0] - e1[0] * e2[2];
+        let cz = e1[0] * e2[1] - e1[1] * e2[0];
+        let clen = (cx * cx + cy * cy + cz * cz).sqrt();
+        if clen < 1e-12 {
+            tri_geo.push([0.0; 3]);
+            continue;
+        }
+        tri_geo.push([cx / clen, cy / clen, cz / clen]);
+        vert_tris[a].push(ti as u32);
+        vert_tris[b].push(ti as u32);
+        vert_tris[c].push(ti as u32);
+    }
+
+    let mut corner_n: Vec<[[f32; 3]; 3]> = tri_geo.iter().map(|g| [*g, *g, *g]).collect();
+    if !all_flat {
+        let corner_angle = |ti: usize, v: usize| -> f32 {
+            let [a, b, c] = tri_vs[ti];
+            let (o1, o2) = if v == a { (b, c) } else if v == b { (c, a) } else { (a, b) };
+            let pv = world_pos[v];
+            let d1 = [world_pos[o1][0] - pv[0], world_pos[o1][1] - pv[1], world_pos[o1][2] - pv[2]];
+            let d2 = [world_pos[o2][0] - pv[0], world_pos[o2][1] - pv[1], world_pos[o2][2] - pv[2]];
+            let l1 = (d1[0] * d1[0] + d1[1] * d1[1] + d1[2] * d1[2]).sqrt();
+            let l2 = (d2[0] * d2[0] + d2[1] * d2[1] + d2[2] * d2[2]).sqrt();
+            if l1 <= 0.0 || l2 <= 0.0 {
+                return 0.0;
+            }
+            ((d1[0] * d2[0] + d1[1] * d2[1] + d1[2] * d2[2]) / (l1 * l2)).clamp(-1.0, 1.0).acos()
+        };
+        let mut parent: Vec<usize> = Vec::new();
+        for v in 0..n_verts {
+            let ts = &vert_tris[v];
+            let k = ts.len();
+            if k == 0 {
+                continue;
+            }
+            parent.clear();
+            parent.extend(0..k);
+            fn find(p: &mut [usize], mut i: usize) -> usize {
+                while p[i] != i {
+                    p[i] = p[p[i]];
+                    i = p[i];
+                }
+                i
+            }
+            if k > 1 {
+                let others: Vec<[usize; 2]> = ts
+                    .iter()
+                    .map(|&t| {
+                        let [a, b, c] = tri_vs[t as usize];
+                        if v == a { [b, c] } else if v == b { [c, a] } else { [a, b] }
+                    })
+                    .collect();
+                for i in 0..k {
+                    for &x in &others[i] {
+                        let mut sharing = 0usize;
+                        let mut j_other = usize::MAX;
+                        for j in 0..k {
+                            if others[j][0] == x || others[j][1] == x {
+                                sharing += 1;
+                                if j != i {
+                                    j_other = j;
+                                }
+                            }
+                        }
+                        if sharing != 2 || j_other == usize::MAX || j_other < i {
+                            continue;
+                        }
+                        let g1 = tri_geo[ts[i] as usize];
+                        let g2 = tri_geo[ts[j_other] as usize];
+                        if all_smooth || g1[0] * g2[0] + g1[1] * g2[1] + g1[2] * g2[2] >= cos_sharp {
+                            let ri = find(&mut parent, i);
+                            let rj = find(&mut parent, j_other);
+                            if ri != rj {
+                                parent[ri] = rj;
+                            }
+                        }
+                    }
+                }
+            }
+            let mut acc: Vec<[f32; 3]> = vec![[0.0; 3]; k];
+            for i in 0..k {
+                let t = ts[i] as usize;
+                let w = corner_angle(t, v);
+                let g = tri_geo[t];
+                let r = find(&mut parent, i);
+                acc[r][0] += g[0] * w;
+                acc[r][1] += g[1] * w;
+                acc[r][2] += g[2] * w;
+            }
+            for i in 0..k {
+                let t = ts[i] as usize;
+                let r = find(&mut parent, i);
+                let s = acc[r];
+                let l = (s[0] * s[0] + s[1] * s[1] + s[2] * s[2]).sqrt();
+                let nrm = if l > 1e-12 { [s[0] / l, s[1] / l, s[2] / l] } else { tri_geo[t] };
+                let [a, b, _c] = tri_vs[t];
+                let kk = if v == a { 0 } else if v == b { 1 } else { 2 };
+                corner_n[t][kk] = nrm;
+            }
+        }
+    }
+    let _ = normal_mat;
+
+    let mut out = Vec::with_capacity(n_tris);
+    for (ti, &[ia, ib_raw, ic_raw]) in mesh.indices.iter().enumerate() {
+        let (ib, ic) = if flip_winding { (ic_raw, ib_raw) } else { (ib_raw, ic_raw) };
+        let (a, b, c) = (ia as usize, ib as usize, ic as usize);
+        if a >= n_verts || b >= n_verts || c >= n_verts {
+            continue;
+        }
+        let geo_n = tri_geo[ti];
+        if geo_n[0] == 0.0 && geo_n[1] == 0.0 && geo_n[2] == 0.0 {
+            continue;
+        }
+        let (p0, p1, p2) = (world_pos[a], world_pos[b], world_pos[c]);
+        out.push(PackedTri {
+            v0: p0,
+            e1: [p1[0] - p0[0], p1[1] - p0[1], p1[2] - p0[2]],
+            e2: [p2[0] - p0[0], p2[1] - p0[1], p2[2] - p0[2]],
+            n0: corner_n[ti][0],
+            n1: corner_n[ti][1],
+            n2: corner_n[ti][2],
+            geo_n,
+            uv0: if has_uvs { [mesh.uvs[a][0] as f32, mesh.uvs[a][1] as f32] } else { [0.0; 2] },
+            uv1: if has_uvs { [mesh.uvs[b][0] as f32, mesh.uvs[b][1] as f32] } else { [0.0; 2] },
+            uv2: if has_uvs { [mesh.uvs[c][0] as f32, mesh.uvs[c][1] as f32] } else { [0.0; 2] },
+            mat_idx,
+            obj_idx,
+        });
+    }
+    out
+}
+
+impl IncrementalSceneTris {
+    pub fn new(scene: &Scene, frame: &EvaluatedFrame) -> Self {
+        let mut materials: Vec<Material> = Vec::new();
+        let mut mat_map: HashMap<&str, u32> = HashMap::new();
+        if scene.materials.is_empty() {
+            materials.push(Material::default());
+            mat_map.insert("studio_clay", 0);
+        } else {
+            for (name, mat) in &scene.materials {
+                let idx = materials.len() as u32;
+                materials.push(mat.clone());
+                mat_map.insert(name.as_str(), idx);
+            }
+        }
+
+        let mut tris = Vec::new();
+        let mut obj_ids = Vec::new();
+        let mut obj_inv = Vec::new();
+        let mut slots = Vec::new();
+
+        for (id, obj) in &scene.objects {
+            if !obj.visible {
+                continue;
+            }
+            let Some(mesh) = scene.meshes.get(&obj.mesh_id) else {
+                continue;
+            };
+            let obj_idx = obj_ids.len() as u32;
+            obj_ids.push(id.clone());
+            let mat_idx = mat_map.get(obj.material_id.as_str()).copied().unwrap_or(0);
+            let world = frame
+                .object_world
+                .get(id)
+                .copied()
+                .unwrap_or_else(|| obj.transform.to_mat4());
+            obj_inv.push(mat4_inv_3x4(&world));
+
+            let is_skinned = obj.rig_attach.as_ref().map_or(false, |att| {
+                att.bone_name.is_none()
+                    && mesh.skin_joints.len() == mesh.positions.len()
+                    && mesh.skin_weights.len() == mesh.positions.len()
+                    && !scene.rigs.is_empty()
+            });
+
+            let start = tris.len();
+            let local_tris = if is_skinned {
+                let skinned = flatten_single_object(scene, frame, id, mat_idx, obj_idx, None);
+                tris.extend_from_slice(&skinned);
+                Vec::new()
+            } else {
+                // Compute crease-aware normals once in local space, then transform to frame 0 world space.
+                let local = flatten_single_object(scene, frame, id, mat_idx, obj_idx, Some(Mat4::IDENTITY));
+                let mut world_t = local.clone();
+                transform_local_tris_into(&local, &world, &mut world_t);
+                tris.extend_from_slice(&world_t);
+                local
+            };
+            let end = tris.len();
+            slots.push(ObjSlot {
+                id: id.clone(),
+                mat_idx,
+                obj_idx,
+                tri_range: start..end,
+                last_world: world,
+                is_skinned,
+                local_tris,
+            });
+        }
+
+        Self { tris, materials, obj_ids, obj_inv, slots }
+    }
+
+    /// Incrementally update only objects whose world matrix changed (or are skinned) for `frame`.
+    pub fn update_frame(&mut self, scene: &Scene, frame: &EvaluatedFrame) -> IncrementalUpdate {
+        let mut dirty_ranges = Vec::new();
+        let mut moved_objects = 0usize;
+        let mut moved_tris = 0usize;
+        let total_tris = self.tris.len();
+
+        for slot in &mut self.slots {
+            let Some(obj) = scene.objects.get(&slot.id) else {
+                continue;
+            };
+            let new_world = frame
+                .object_world
+                .get(&slot.id)
+                .copied()
+                .unwrap_or_else(|| obj.transform.to_mat4());
+
+            if !slot.is_skinned && new_world == slot.last_world {
+                continue;
+            }
+
+            if slot.is_skinned {
+                let updated = flatten_single_object(scene, frame, &slot.id, slot.mat_idx, slot.obj_idx, None);
+                if updated.len() == slot.tri_range.len() {
+                    self.tris[slot.tri_range.clone()].copy_from_slice(&updated);
+                }
+            } else {
+                transform_local_tris_into(&slot.local_tris, &new_world, &mut self.tris[slot.tri_range.clone()]);
+            }
+            self.obj_inv[slot.obj_idx as usize] = mat4_inv_3x4(&new_world);
+            slot.last_world = new_world;
+            moved_objects += 1;
+            moved_tris += slot.tri_range.len();
+            dirty_ranges.push(slot.tri_range.clone());
+        }
+
+        IncrementalUpdate { dirty_ranges, moved_objects, moved_tris, total_tris }
+    }
+}
+
 /// Resolve hero scene AABB (preferring non-floor/backdrop objects so studio views zoom cleanly onto hero geometry).
 pub(crate) fn resolve_scene_aabb(scene: &Scene, frame: &EvaluatedFrame) -> Aabb {
     let mut hero = Aabb::EMPTY;

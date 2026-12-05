@@ -20,18 +20,19 @@ pub mod pathtracer;
 pub mod procedural;
 pub mod studio;
 pub mod svg;
+pub mod temporal;
 pub mod video;
 
 pub use bvh::{Bvh, BvhNode, PackedTri, RayHit};
 pub use denoiser::{denoise_atrous, DenoiseBuffers};
 pub use image::{aces_tonemap, hdr_to_rgba8, linear_to_srgb, linear_to_srgb_u8, ImageBuffer};
-pub use pathtracer::{denoise_metal_nn, gpu_device_name, prepare_persistent, prewarm_gpu, render_pathtrace, render_pathtrace_with_stats, PathTraceOptions, PathTraceStats, RenderDevice, BLENDER_SPP, PREVIEW_SPP};
+pub use pathtracer::{denoise_metal_nn, gpu_device_name, prepare_persistent, prewarm_gpu, render_pathtrace, render_pathtrace_with_stats, AnimRenderStats, AnimSequenceRenderer, PathTraceOptions, PathTraceStats, RenderDevice, BLENDER_SPP, PREVIEW_SPP};
 pub use tonemap::ViewTransform;
 pub use blender_prep::{baked_world_hdr, prepare_scene_for_blender};
 pub use procedural::{eval_environment, eval_material_albedo, eval_material_roughness};
 pub use studio::{render_filmstrip, render_studio, StudioOptions, StudioView};
 pub use svg::render_blueprint_svg;
-pub use video::{render_video_mp4, VideoMode};
+pub use video::{render_video_mp4, render_video_mp4_with_options, VideoMode, VideoOptions};
 
 #[cfg(test)]
 mod tests {

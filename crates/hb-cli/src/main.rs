@@ -9,7 +9,7 @@ use hb_export::export_by_extension;
 use hb_kernel::evaluate_frame;
 use hb_render::{
     prepare_scene_for_blender, render_blueprint_svg, render_filmstrip, render_pathtrace_with_stats, render_studio,
-    render_video_mp4, PathTraceOptions, StudioOptions, StudioView, VideoMode, ViewTransform,
+    render_video_mp4_with_options, PathTraceOptions, StudioOptions, StudioView, VideoMode, VideoOptions, ViewTransform,
 };
 use std::io::Read;
 use std::path::Path;
@@ -83,6 +83,9 @@ fn cmd_eval(args: &[String]) -> Result<(), String> {
     let mut svg_out: Option<String> = None;
     let mut mp4_out: Option<String> = None;
     let mut mp4_pathtrace = false;
+    let mut shutter = 0.0f32;
+    let mut motion_steps = 4u32;
+    let mut no_temporal = false;
     let mut width = 800u32;
     let mut height = 600u32;
     let mut samples: Option<u32> = None; // default: PREVIEW_SPP for the path tracer, BLENDER_SPP for Cycles/EEVEE
@@ -120,6 +123,9 @@ fn cmd_eval(args: &[String]) -> Result<(), String> {
             "--draw" | "--svg" if i + 1 < args.len() => { svg_out = Some(args[i + 1].clone()); i += 2; }
             "--mp4" if i + 1 < args.len() => { mp4_out = Some(args[i + 1].clone()); i += 2; }
             "--mp4-pathtrace" => { mp4_pathtrace = true; i += 1; }
+            "--shutter" if i + 1 < args.len() => { shutter = args[i + 1].parse().unwrap_or(0.0); i += 2; }
+            "--motion-steps" if i + 1 < args.len() => { motion_steps = args[i + 1].parse().unwrap_or(4); i += 2; }
+            "--no-temporal" => { no_temporal = true; i += 1; }
             "--width" | "-W" if i + 1 < args.len() => { width = args[i + 1].parse().unwrap_or(800); i += 2; }
             "--height" | "-H" if i + 1 < args.len() => { height = args[i + 1].parse().unwrap_or(600); i += 2; }
             "--samples" | "-s" if i + 1 < args.len() => { samples = args[i + 1].parse().ok(); i += 2; }
@@ -249,13 +255,24 @@ fn cmd_eval(args: &[String]) -> Result<(), String> {
         let t = Instant::now();
         let frames = mcp::sample_timeline_frames(&session.scene, None);
         let mode = if mp4_pathtrace {
-            VideoMode::PathTrace { samples: pt_samples.min(24), denoise: !no_denoise }
+            VideoMode::PathTrace { samples: pt_samples.min(64), denoise: !no_denoise }
         } else {
             VideoMode::Studio
         };
-        render_video_mp4(&session.scene, &frames, width, height, mode, Path::new(p))?;
+        let vopts = VideoOptions { shutter, motion_steps, temporal_stability: !no_temporal };
+        let eval_fn = |f: f64| evaluate_frame(&session.scene, f);
+        let st = render_video_mp4_with_options(&session.scene, &frames, Some(&eval_fn), width, height, mode, vopts, Path::new(p))?;
         if !json_out {
-            println!("VIDEO {}: {} frames ({}x{}) in {:.1}ms", p, frames.len(), width, height, t.elapsed().as_secs_f64() * 1000.0);
+            if mp4_pathtrace && st.frames_rendered > 0 {
+                let total_possible = st.frames_rendered * st.total_tris.max(1);
+                let pct = 100.0 * st.total_moved_tris as f64 / total_possible.max(1) as f64;
+                println!(
+                    "VIDEO {}: {} frames ({}x{}) in {:.1}ms (incremental: {:.1}% tris updated, update {:.1}ms, trace {:.1}ms, temporal {:.1}ms)",
+                    p, frames.len(), width, height, t.elapsed().as_secs_f64() * 1000.0, pct, st.update_ms, st.trace_ms, st.temporal_ms
+                );
+            } else {
+                println!("VIDEO {}: {} frames ({}x{}) in {:.1}ms", p, frames.len(), width, height, t.elapsed().as_secs_f64() * 1000.0);
+            }
         }
     }
 

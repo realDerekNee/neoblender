@@ -86,8 +86,12 @@ struct Params {
     fog_color_density: [f32; 4],
     adaptive_threshold: f32,
     adaptive_min_spp: u32,
-    pad_a0: u32,
+    has_cam_motion: u32,
     pad_a1: u32,
+    eye1: [f32; 4],
+    fwd1: [f32; 4],
+    right1: [f32; 4],
+    up1: [f32; 4],
 }
 
 #[repr(C)]
@@ -146,7 +150,7 @@ struct MeshL {
     le: [f32; 4],
 }
 
-const _: () = assert!(std::mem::size_of::<Params>() == 208);
+const _: () = assert!(std::mem::size_of::<Params>() == 272);
 const _: () = assert!(std::mem::size_of::<TriG>() == 80);
 const _: () = assert!(std::mem::size_of::<MatG>() == 96);
 const _: () = assert!(std::mem::size_of::<LightG>() == 96);
@@ -1036,4 +1040,599 @@ pub(crate) fn render(ctx: &Ctx, cam: &Camera, w: u32, h: u32, spp: u32, seed: u3
         lap("readback", tp);
     }
     Ok(out)
+}
+
+/// Output of a single incremental animation frame rendered on Metal GPU.
+pub(crate) struct AnimFrameGpu {
+    pub hdr_color: Vec<[f32; 3]>,
+    pub albedo: Vec<[f32; 3]>,
+    pub normal: Vec<[f32; 3]>,
+    pub depth: Vec<f32>,
+}
+
+/// Persistent Metal animation session: builds hardware acceleration structures (with `Refit` usage)
+/// and uploads static buffers ONCE, then incrementally patches only dirty object triangle ranges
+/// and refits the AS in-place per frame / motion-blur sub-step.
+pub(crate) struct GpuAnimSession {
+    g: &'static Gpu,
+    accels: Vec<Retained<ProtocolObject<dyn MTLAccelerationStructure>>>,
+    descs: Vec<Retained<MTLPrimitiveAccelerationStructureDescriptor>>,
+    refit_scratches: Vec<Buffer>,
+    vbufs: Vec<Buffer>,
+    b_tris: Buffer,
+    b_triv: Buffer,
+    b_mats: Buffer,
+    b_objinv: Buffer,
+    b_lights: Buffer,
+    b_sel_cdf: Buffer,
+    b_sel_pdf: Buffer,
+    b_meshl: Buffer,
+    b_mesh_cdf: Buffer,
+    b_t2m: Buffer,
+    b_p2t: Buffer,
+    b_env: Buffer,
+    b_marg: Buffer,
+    b_cond: Buffer,
+    /// Maps each scene triangle index `ti` -> `(accel_slot 0|1, local_prim_idx_in_vbuf)`.
+    tri_to_slot: Vec<(u8, u32)>,
+    /// Index of opaque (0) and transparent (1) entries in `accels`/`vbufs`, or `None` if absent.
+    group_slot: [Option<usize>; 2],
+    has_transparent: bool,
+    has_transmission: bool,
+    n_opaque: u32,
+    n_lights: u32,
+    n_mesh: u32,
+    env_entry: i32,
+    mesh_entry: i32,
+    env_w: u32,
+    env_h: u32,
+    env_strength: f32,
+    env_total: f32,
+    env_solid: u32,
+    env_solid_color: [f32; 4],
+    n_sel: u32,
+    max_bounce: u32,
+    fog_color: [f32; 3],
+    fog_density: f32,
+    fog_anisotropy: f32,
+    refit_count: u32,
+}
+
+unsafe impl Send for GpuAnimSession {}
+
+impl GpuAnimSession {
+    pub(crate) fn new(ctx: &Ctx) -> Result<Self, String> {
+        let g = gpu()?;
+        let dev = &*g.dev;
+        let tris = &ctx.tris;
+        if tris.is_empty() {
+            return Err("empty scene".into());
+        }
+        let mats: Vec<MatG> = ctx.mats.iter().map(mat_g).collect();
+        let objinv: Vec<[f32; 4]> = ctx.obj_inv.iter().flat_map(|m| m.iter().copied()).collect();
+        let ls = &ctx.lights;
+        let lights: Vec<LightG> = ls.analytic.iter().map(light_g).collect();
+        let meshl: Vec<MeshL> = ls.mesh.iter().map(|m| MeshL { tri: m.tri, area: m.area, _pad: [0; 2], le: v4(m.le, 0.0) }).collect();
+        let env = &ctx.env;
+        let env_px: Vec<[f32; 4]> = env.pixels.iter().map(|p| v4(*p, 0.0)).collect();
+        let b_env = buf_with(dev, &env_px).ok_or("buffer")?;
+        let b_marg = buf_with(dev, &env.marginal_cdf).ok_or("buffer")?;
+        let b_cond = buf_with(dev, &env.conditional_cdf).ok_or("buffer")?;
+
+        let tri_g: Vec<TriG> = tris
+            .iter()
+            .map(|t| TriG { n0: v4(t.n0, 0.0), n1: v4(t.n1, 0.0), n2: v4(t.n2, 0.0), gn: v4(t.geo_n, 0.0), mat: t.mat_idx, obj: t.obj_idx, _pad: [0; 2] })
+            .collect();
+        let tri_v: Vec<TriV> = tris.iter().map(|t| TriV { v0: v4(t.v0, 0.0), e1: v4(t.e1, 0.0), e2: v4(t.e2, 0.0) }).collect();
+
+        let mut verts: [Vec<f32>; 2] = [Vec::new(), Vec::new()];
+        let mut ids: [Vec<u32>; 2] = [Vec::new(), Vec::new()];
+        let mut tri_to_slot = Vec::with_capacity(tris.len());
+        for (i, t) in tris.iter().enumerate() {
+            let k = (ctx.mats[t.mat_idx as usize].transparency > 0.0) as usize;
+            let local_idx = ids[k].len() as u32;
+            tri_to_slot.push((k as u8, local_idx));
+            let v1 = [t.v0[0] + t.e1[0], t.v0[1] + t.e1[1], t.v0[2] + t.e1[2]];
+            let v2 = [t.v0[0] + t.e2[0], t.v0[1] + t.e2[1], t.v0[2] + t.e2[2]];
+            verts[k].extend_from_slice(&t.v0);
+            verts[k].extend_from_slice(&v1);
+            verts[k].extend_from_slice(&v2);
+            ids[k].push(i as u32);
+        }
+        let prim_to_tri: Vec<u32> = ids[0].iter().chain(ids[1].iter()).copied().collect();
+
+        let mut accels = Vec::new();
+        let mut descs = Vec::new();
+        let mut refit_scratches = Vec::new();
+        let mut vbufs = Vec::new();
+        let mut group_slot = [None, None];
+        {
+            let cb = g.queue.commandBuffer().ok_or("command buffer")?;
+            let ae = cb.accelerationStructureCommandEncoder().ok_or("AS encoder")?;
+            let mut build_scratches = Vec::new();
+            for k in 0..2 {
+                if ids[k].is_empty() {
+                    continue;
+                }
+                let vb = buf_with(dev, &verts[k]).ok_or("vertex buffer")?;
+                let geo = MTLAccelerationStructureTriangleGeometryDescriptor::descriptor();
+                geo.setVertexBuffer(Some(&vb));
+                geo.setVertexStride(12);
+                geo.setTriangleCount(ids[k].len());
+                geo.setOpaque(k == 0);
+                geo.setAllowDuplicateIntersectionFunctionInvocation(false);
+                let desc = MTLPrimitiveAccelerationStructureDescriptor::descriptor();
+                desc.setUsage(MTLAccelerationStructureUsage::Refit);
+                let gd: Retained<MTLAccelerationStructureGeometryDescriptor> = Retained::into_super(geo);
+                desc.setGeometryDescriptors(Some(&NSArray::from_retained_slice(&[gd])));
+                let sizes = dev.accelerationStructureSizesWithDescriptor(&desc);
+                let accel = dev.newAccelerationStructureWithSize(sizes.accelerationStructureSize).ok_or("AS alloc")?;
+                let b_scratch = dev
+                    .newBufferWithLength_options(sizes.buildScratchBufferSize.max(16), MTLResourceOptions::StorageModePrivate)
+                    .ok_or("build scratch")?;
+                let r_scratch = dev
+                    .newBufferWithLength_options(sizes.refitScratchBufferSize.max(sizes.buildScratchBufferSize).max(16), MTLResourceOptions::StorageModePrivate)
+                    .ok_or("refit scratch")?;
+                ae.buildAccelerationStructure_descriptor_scratchBuffer_scratchBufferOffset(&accel, &desc, &b_scratch, 0);
+                group_slot[k] = Some(accels.len());
+                build_scratches.push(b_scratch);
+                refit_scratches.push(r_scratch);
+                accels.push(accel);
+                descs.push(desc);
+                vbufs.push(vb);
+            }
+            ae.endEncoding();
+            cb.commit();
+            cb.waitUntilCompleted();
+        }
+
+        Ok(Self {
+            g,
+            accels,
+            descs,
+            refit_scratches,
+            vbufs,
+            b_tris: buf_with(dev, &tri_g).ok_or("buffer")?,
+            b_triv: buf_with(dev, &tri_v).ok_or("buffer")?,
+            b_mats: buf_with(dev, &mats).ok_or("buffer")?,
+            b_objinv: buf_with(dev, &objinv).ok_or("buffer")?,
+            b_lights: buf_with(dev, &lights).ok_or("buffer")?,
+            b_sel_cdf: buf_with(dev, &ls.sel_cdf).ok_or("buffer")?,
+            b_sel_pdf: buf_with(dev, &ls.sel_pdf).ok_or("buffer")?,
+            b_meshl: buf_with(dev, &meshl).ok_or("buffer")?,
+            b_mesh_cdf: buf_with(dev, &ls.mesh_cdf).ok_or("buffer")?,
+            b_t2m: buf_with(dev, &ls.tri_to_mesh).ok_or("buffer")?,
+            b_p2t: buf_with(dev, &prim_to_tri).ok_or("buffer")?,
+            b_env,
+            b_marg,
+            b_cond,
+            tri_to_slot,
+            group_slot,
+            has_transparent: !ids[1].is_empty(),
+            has_transmission: mats.iter().any(|m| m.p1[2] > 1e-4),
+            n_opaque: ids[0].len() as u32,
+            n_lights: lights.len() as u32,
+            n_mesh: meshl.len() as u32,
+            env_entry: ls.env_entry.map_or(-1, |e| e as i32),
+            mesh_entry: ls.mesh_entry.map_or(-1, |e| e as i32),
+            env_w: env.width as u32,
+            env_h: env.height as u32,
+            env_strength: env.strength,
+            env_total: env.total,
+            env_solid: env.solid.is_some() as u32,
+            env_solid_color: v4(env.solid.unwrap_or([0.0; 3]), 0.0),
+            n_sel: ls.sel_pdf.len() as u32,
+            max_bounce: ctx.max_bounce,
+            fog_color: ctx.fog_color,
+            fog_density: ctx.fog_density,
+            fog_anisotropy: ctx.fog_anisotropy,
+            refit_count: 0,
+        })
+    }
+
+    /// Incrementally patch ONLY dirty triangle ranges into GPU shared buffers and refit affected ASes in-place.
+    pub(crate) fn update_dirty(
+        &mut self,
+        tris: &[crate::bvh::PackedTri],
+        obj_inv: &[[[f32; 4]; 3]],
+        dirty_ranges: &[std::ops::Range<usize>],
+    ) -> Result<(), String> {
+        if dirty_ranges.is_empty() {
+            return Ok(());
+        }
+        let tri_g_ptr = self.b_tris.contents().as_ptr() as *mut TriG;
+        let tri_v_ptr = self.b_triv.contents().as_ptr() as *mut TriV;
+        let mut group_dirty = [false, false];
+
+        unsafe {
+            for r in dirty_ranges {
+                for ti in r.clone() {
+                    let t = &tris[ti];
+                    *tri_g_ptr.add(ti) = TriG {
+                        n0: v4(t.n0, 0.0),
+                        n1: v4(t.n1, 0.0),
+                        n2: v4(t.n2, 0.0),
+                        gn: v4(t.geo_n, 0.0),
+                        mat: t.mat_idx,
+                        obj: t.obj_idx,
+                        _pad: [0; 2],
+                    };
+                    *tri_v_ptr.add(ti) = TriV { v0: v4(t.v0, 0.0), e1: v4(t.e1, 0.0), e2: v4(t.e2, 0.0) };
+                    let (grp, local_idx) = self.tri_to_slot[ti];
+                    let g_idx = grp as usize;
+                    group_dirty[g_idx] = true;
+                    if let Some(slot) = self.group_slot[g_idx] {
+                        let vptr = self.vbufs[slot].contents().as_ptr() as *mut [f32; 3];
+                        let base = (local_idx as usize) * 3;
+                        *vptr.add(base) = t.v0;
+                        *vptr.add(base + 1) = [t.v0[0] + t.e1[0], t.v0[1] + t.e1[1], t.v0[2] + t.e1[2]];
+                        *vptr.add(base + 2) = [t.v0[0] + t.e2[0], t.v0[1] + t.e2[1], t.v0[2] + t.e2[2]];
+                    }
+                }
+            }
+            // Update object inverses
+            let inv_ptr = self.b_objinv.contents().as_ptr() as *mut [f32; 4];
+            let mut k = 0usize;
+            for m in obj_inv {
+                for row in m {
+                    *inv_ptr.add(k) = *row;
+                    k += 1;
+                }
+            }
+        }
+
+        self.refit_count = self.refit_count.wrapping_add(1);
+        let do_rebuild = self.refit_count % 24 == 0;
+        let cb = self.g.queue.commandBuffer().ok_or("command buffer")?;
+        let ae = cb.accelerationStructureCommandEncoder().ok_or("AS encoder")?;
+        for g_idx in 0..2 {
+            if !group_dirty[g_idx] {
+                continue;
+            }
+            if let Some(slot) = self.group_slot[g_idx] {
+                if do_rebuild {
+                    ae.buildAccelerationStructure_descriptor_scratchBuffer_scratchBufferOffset(
+                        &self.accels[slot],
+                        &self.descs[slot],
+                        &self.refit_scratches[slot],
+                        0,
+                    );
+                } else {
+                    unsafe {
+                        ae.refitAccelerationStructure_descriptor_destination_scratchBuffer_scratchBufferOffset(
+                            &self.accels[slot],
+                            &self.descs[slot],
+                            None,
+                            Some(&self.refit_scratches[slot]),
+                            0,
+                        );
+                    }
+                }
+            }
+        }
+        ae.endEncoding();
+        cb.commit();
+        Ok(())
+    }
+
+    /// Trace `[sample_start .. sample_start + sample_count)` samples (optionally with continuous camera
+    /// shutter blur between `cam0` and `cam1`). When `finalize` is true, optionally runs Metal NN denoise
+    /// and returns `(hdr_color, albedo, normal, depth)`.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn trace_substep(
+        &mut self,
+        cam0: &Camera,
+        cam1: Option<&Camera>,
+        w: u32,
+        h: u32,
+        sample_start: u32,
+        sample_count: u32,
+        total_spp: u32,
+        seed: u32,
+        denoise: bool,
+        finalize: bool,
+        need_temporal_aovs: bool,
+    ) -> Result<Option<AnimFrameGpu>, String> {
+        let g = self.g;
+        let dev = &*g.dev;
+        let npx = (w as usize) * (h as usize);
+        let mut acc_guard = g.acc_pool.lock().map_err(|_| "acc pool lock")?;
+        let need_alloc = acc_guard.as_ref().map_or(true, |p| p.cap_px < npx);
+        if need_alloc {
+            let bytes = (npx * 16).max(16);
+            let mk = || dev.newBufferWithLength_options(bytes, MTLResourceOptions::StorageModeShared).ok_or("acc buffer");
+            *acc_guard = Some(AccPool { cap_px: npx, acc_c: mk()?, acc_a: mk()?, acc_n: mk()? });
+        }
+        let acc_ref = acc_guard.as_ref().unwrap();
+        let (acc_c, acc_a, acc_n) = (acc_ref.acc_c.clone(), acc_ref.acc_a.clone(), acc_ref.acc_n.clone());
+
+        let (as_opaque, as_transp) = match (self.group_slot[0], self.group_slot[1]) {
+            (Some(a), Some(b)) => (&self.accels[a], &self.accels[b]),
+            (Some(a), None) => (&self.accels[a], &self.accels[a]),
+            (None, Some(b)) => (&self.accels[b], &self.accels[b]),
+            (None, None) => return Err("empty AS".into()),
+        };
+
+        let has_volume = self.fog_density > 0.0 && self.fog_color.iter().copied().fold(0.0f32, f32::max) > 1e-6;
+        let mut params = Params {
+            width: w,
+            height: h,
+            sample_start,
+            sample_count,
+            seed,
+            max_bounce: self.max_bounce,
+            n_lights: self.n_lights,
+            n_mesh: self.n_mesh,
+            env_entry: self.env_entry,
+            mesh_entry: self.mesh_entry,
+            env_w: self.env_w,
+            env_h: self.env_h,
+            env_strength: self.env_strength,
+            env_total: self.env_total,
+            env_solid: self.env_solid,
+            n_sel: self.n_sel,
+            env_solid_color: self.env_solid_color,
+            eye: v4(cam0.eye, 0.0),
+            fwd: v4(cam0.fwd, 0.0),
+            right: v4(cam0.right, 0.0),
+            up: v4(cam0.up, 0.0),
+            half_w: cam0.half_w,
+            half_h: cam0.half_h,
+            aperture: cam0.aperture,
+            focus: cam0.focus,
+            pixel_spread: 2.0 * cam0.half_h / h as f32,
+            fog_anisotropy: self.fog_anisotropy,
+            has_transparent: self.has_transparent as u32,
+            n_opaque: self.n_opaque,
+            fog_color_density: v4(self.fog_color, self.fog_density),
+            adaptive_threshold: 0.0,
+            adaptive_min_spp: total_spp,
+            has_cam_motion: cam1.is_some() as u32,
+            pad_a1: 0,
+            eye1: cam1.map_or([0.0; 4], |c| v4(c.eye, 0.0)),
+            fwd1: cam1.map_or([0.0; 4], |c| v4(c.fwd, 0.0)),
+            right1: cam1.map_or([0.0; 4], |c| v4(c.right, 0.0)),
+            up1: cam1.map_or([0.0; 4], |c| v4(c.up, 0.0)),
+        };
+
+        let use_wf = match std::env::var("HB_WAVEFRONT").ok().as_deref() {
+            Some("0") => false,
+            Some("1") => true,
+            _ => self.has_transmission || self.has_transparent || has_volume,
+        };
+
+        let mut cbs = Vec::new();
+        let mut _wf_guard_hold = None;
+        if use_wf {
+            let wfc = g.wf_common()?;
+            let wfs = g.wf_spec(self.has_transparent, has_volume)?;
+            const WF_MAX_PATHS: usize = 1_310_720;
+            let batch = ((WF_MAX_PATHS / npx.max(1)) as u32).clamp(1, sample_count);
+            let need_paths = npx * (batch as usize);
+            let mut wf_guard = g.wf_pool.lock().map_err(|_| "wf pool lock")?;
+            let need_alloc = wf_guard.as_ref().map_or(true, |p| p.cap_paths < need_paths);
+            if need_alloc {
+                let mk = |bytes: usize| dev.newBufferWithLength_options(bytes.max(16), MTLResourceOptions::StorageModePrivate).ok_or("wf buffer");
+                *wf_guard = Some(WfPool {
+                    cap_paths: need_paths,
+                    rays: mk(need_paths * 32)?,
+                    hits: mk(need_paths * 16)?,
+                    states: mk(need_paths * 48)?,
+                    outs: mk(need_paths * 32)?,
+                    shadows: mk(need_paths * 48)?,
+                    shadows_p: mk(need_paths * 16)?,
+                    q_a: mk(need_paths * 4)?,
+                    q_b: mk(need_paths * 4)?,
+                    ctrl: mk(64)?,
+                });
+            }
+            let wf = wf_guard.as_ref().unwrap();
+            let max_steps = if self.has_transparent {
+                (self.max_bounce + 10) as usize
+            } else if self.has_transmission {
+                (self.max_bounce + 2) as usize
+            } else {
+                (self.max_bounce.min(8) + 2) as usize
+            };
+            let mut done = 0u32;
+            while done < sample_count {
+                params.sample_start = sample_start + done;
+                params.sample_count = batch.min(sample_count - done);
+                done += params.sample_count;
+                let cb = g.queue.commandBuffer().ok_or("command buffer")?;
+                let enc = cb.computeCommandEncoder().ok_or("compute encoder")?;
+                for a in &self.accels {
+                    enc.useResource_usage(ProtocolObject::from_ref(&**a), MTLResourceUsage::Read);
+                }
+                for vb in &self.vbufs {
+                    enc.useResource_usage(ProtocolObject::from_ref(&**vb), MTLResourceUsage::Read);
+                }
+                let params_ptr = NonNull::new(&params as *const Params as *mut c_void).unwrap();
+                let params_len = std::mem::size_of::<Params>();
+
+                enc.setComputePipelineState(&wfc.init);
+                unsafe { enc.setBuffer_offset_atIndex(Some(&wf.ctrl), 0, 0); }
+                enc.dispatchThreads_threadsPerThreadgroup(MTLSize { width: 1, height: 1, depth: 1 }, MTLSize { width: 1, height: 1, depth: 1 });
+
+                enc.setComputePipelineState(&wfc.raygen);
+                unsafe {
+                    enc.setBytes_length_atIndex(params_ptr, params_len, 0);
+                    enc.setBuffer_offset_atIndex(Some(&g.sobol), 0, 1);
+                    enc.setBuffer_offset_atIndex(Some(&g.ftab), 0, 2);
+                    enc.setBuffer_offset_atIndex(Some(&wf.rays), 0, 3);
+                    enc.setBuffer_offset_atIndex(Some(&wf.states), 0, 4);
+                    enc.setBuffer_offset_atIndex(Some(&wf.outs), 0, 5);
+                    enc.setBuffer_offset_atIndex(Some(&wf.q_a), 0, 6);
+                    enc.setBuffer_offset_atIndex(Some(&wf.ctrl), 0, 7);
+                    enc.setBuffer_offset_atIndex(Some(&acc_c), 0, 8);
+                    enc.setBuffer_offset_atIndex(Some(&acc_a), 0, 9);
+                }
+                let gx = (w as usize).div_ceil(8);
+                let gy = (h as usize).div_ceil(8);
+                enc.dispatchThreadgroups_threadsPerThreadgroup(
+                    MTLSize { width: gx, height: gy, depth: params.sample_count as usize },
+                    MTLSize { width: 8, height: 8, depth: 1 },
+                );
+
+                let wf_tg = MTLSize { width: 64, height: 1, depth: 1 };
+                for step in 0..max_steps {
+                    let (q_in, q_out) = if step % 2 == 0 { (&wf.q_a, &wf.q_b) } else { (&wf.q_b, &wf.q_a) };
+                    enc.setComputePipelineState(&wfc.prep_step);
+                    unsafe { enc.setBuffer_offset_atIndex(Some(&wf.ctrl), 0, 0); }
+                    enc.dispatchThreads_threadsPerThreadgroup(MTLSize { width: 1, height: 1, depth: 1 }, MTLSize { width: 1, height: 1, depth: 1 });
+
+                    enc.setComputePipelineState(&wfs.intersect);
+                    unsafe {
+                        enc.setAccelerationStructure_atBufferIndex(Some(as_opaque), 0);
+                        enc.setAccelerationStructure_atBufferIndex(Some(as_transp), 1);
+                        enc.setBytes_length_atIndex(params_ptr, params_len, 2);
+                        enc.setBuffer_offset_atIndex(Some(&self.b_p2t), 0, 3);
+                        enc.setBuffer_offset_atIndex(Some(&wf.rays), 0, 4);
+                        enc.setBuffer_offset_atIndex(Some(&wf.hits), 0, 5);
+                        enc.setBuffer_offset_atIndex(Some(q_in), 0, 6);
+                        enc.setBuffer_offset_atIndex(Some(&wf.ctrl), 0, 7);
+                        enc.dispatchThreadgroupsWithIndirectBuffer_indirectBufferOffset_threadsPerThreadgroup(&wf.ctrl, 16, wf_tg);
+                    }
+
+                    enc.setComputePipelineState(&wfs.shade);
+                    unsafe {
+                        enc.setBytes_length_atIndex(params_ptr, params_len, 0);
+                        let bufs: [(&Buffer, usize); 24] = [
+                            (&self.b_tris, 1), (&self.b_triv, 2), (&self.b_mats, 3), (&self.b_objinv, 4), (&self.b_lights, 5),
+                            (&self.b_sel_cdf, 6), (&self.b_sel_pdf, 7), (&self.b_meshl, 8), (&self.b_mesh_cdf, 9), (&self.b_t2m, 10),
+                            (&self.b_env, 11), (&self.b_marg, 12), (&self.b_cond, 13), (&g.tab, 14), (&g.sobol, 15),
+                            (&wf.rays, 16), (&wf.hits, 17), (&wf.states, 18), (&wf.outs, 19), (&wf.shadows, 20),
+                            (q_in, 21), (q_out, 22), (&wf.ctrl, 23), (&wf.shadows_p, 24),
+                        ];
+                        for (b, i) in bufs {
+                            enc.setBuffer_offset_atIndex(Some(b), 0, i);
+                        }
+                        enc.dispatchThreadgroupsWithIndirectBuffer_indirectBufferOffset_threadsPerThreadgroup(&wf.ctrl, 16, wf_tg);
+                    }
+
+                    enc.setComputePipelineState(&wfc.prep_shadow);
+                    unsafe { enc.setBuffer_offset_atIndex(Some(&wf.ctrl), 0, 0); }
+                    enc.dispatchThreads_threadsPerThreadgroup(MTLSize { width: 1, height: 1, depth: 1 }, MTLSize { width: 1, height: 1, depth: 1 });
+
+                    enc.setComputePipelineState(&wfs.shadow);
+                    unsafe {
+                        enc.setAccelerationStructure_atBufferIndex(Some(as_opaque), 0);
+                        enc.setAccelerationStructure_atBufferIndex(Some(as_transp), 1);
+                        enc.setBytes_length_atIndex(params_ptr, params_len, 2);
+                        enc.setBuffer_offset_atIndex(Some(&self.b_tris), 0, 3);
+                        enc.setBuffer_offset_atIndex(Some(&self.b_mats), 0, 4);
+                        enc.setBuffer_offset_atIndex(Some(&self.b_p2t), 0, 5);
+                        enc.setBuffer_offset_atIndex(Some(&wf.shadows), 0, 6);
+                        enc.setBuffer_offset_atIndex(Some(&wf.outs), 0, 7);
+                        enc.setBuffer_offset_atIndex(Some(&wf.ctrl), 0, 8);
+                        enc.setBuffer_offset_atIndex(Some(&wf.shadows_p), 0, 9);
+                        enc.dispatchThreadgroupsWithIndirectBuffer_indirectBufferOffset_threadsPerThreadgroup(&wf.ctrl, 32, wf_tg);
+                    }
+                }
+
+                enc.setComputePipelineState(&wfc.resolve);
+                unsafe {
+                    enc.setBytes_length_atIndex(params_ptr, params_len, 0);
+                    enc.setBuffer_offset_atIndex(Some(&wf.outs), 0, 1);
+                    enc.setBuffer_offset_atIndex(Some(&acc_c), 0, 2);
+                    enc.setBuffer_offset_atIndex(Some(&acc_a), 0, 3);
+                    enc.setBuffer_offset_atIndex(Some(&acc_n), 0, 4);
+                }
+                enc.dispatchThreads_threadsPerThreadgroup(
+                    MTLSize { width: w as usize, height: h as usize, depth: 1 },
+                    MTLSize { width: 8, height: 8, depth: 1 },
+                );
+                enc.endEncoding();
+                cb.commit();
+                cbs.push(cb);
+            }
+            _wf_guard_hold = Some(wf_guard);
+        } else {
+            let pso = g.pso(self.has_transparent, has_volume)?;
+            let cb = g.queue.commandBuffer().ok_or("command buffer")?;
+            let enc = cb.computeCommandEncoder().ok_or("compute encoder")?;
+            enc.setComputePipelineState(pso);
+            unsafe {
+                enc.setAccelerationStructure_atBufferIndex(Some(as_opaque), 0);
+                enc.setAccelerationStructure_atBufferIndex(Some(as_transp), 19);
+                enc.setBytes_length_atIndex(NonNull::new(&params as *const Params as *mut c_void).unwrap(), std::mem::size_of::<Params>(), 1);
+                let bufs: [(&Buffer, usize); 20] = [
+                    (&self.b_tris, 2), (&self.b_triv, 3), (&self.b_mats, 4), (&self.b_objinv, 5), (&self.b_lights, 6),
+                    (&self.b_sel_cdf, 7), (&self.b_sel_pdf, 8), (&self.b_meshl, 9), (&self.b_mesh_cdf, 10), (&self.b_t2m, 11),
+                    (&self.b_env, 12), (&self.b_marg, 13), (&self.b_cond, 14), (&g.tab, 15), (&g.sobol, 16), (&g.ftab, 17),
+                    (&self.b_p2t, 18), (&acc_c, 20), (&acc_a, 21), (&acc_n, 22),
+                ];
+                for (b, i) in bufs {
+                    enc.setBuffer_offset_atIndex(Some(b), 0, i);
+                }
+            }
+            for a in &self.accels {
+                enc.useResource_usage(ProtocolObject::from_ref(&**a), MTLResourceUsage::Read);
+            }
+            for vb in &self.vbufs {
+                enc.useResource_usage(ProtocolObject::from_ref(&**vb), MTLResourceUsage::Read);
+            }
+            enc.dispatchThreads_threadsPerThreadgroup(
+                MTLSize { width: w as usize, height: h as usize, depth: 1 },
+                MTLSize { width: 8, height: 8, depth: 1 },
+            );
+            enc.endEncoding();
+            cb.commit();
+            cbs.push(cb);
+        }
+
+        if !finalize {
+            // Let the GPU pipeline the next sub-step refit + trace on the same queue; wait before mutating shared buffers.
+            if let Some(last) = cbs.last() {
+                last.waitUntilCompleted();
+            }
+            return Ok(None);
+        }
+
+        let inv = 1.0 / total_spp.max(1) as f32;
+        let pending = if denoise && w >= 4 && h >= 4 {
+            let inputs = crate::metal_nn::Inputs { color: &acc_c, albedo: &acc_a, normal: &acc_n, stride: 4, inv };
+            crate::metal_nn::submit(w as usize, h as usize, &inputs).map_err(|e| crate::metal_nn::warn_once(&e)).ok()
+        } else {
+            None
+        };
+        if let Some(last) = cbs.last() {
+            last.waitUntilCompleted();
+        }
+        let trace_end = cbs.iter().map(|cb| cb.GPUEndTime()).fold(0.0, f64::max);
+        let denoised_opt = pending.and_then(|p| p.wait(trace_end).ok().map(|(v, _)| v));
+
+        let hdr_color = match denoised_opt {
+            Some(v) => v,
+            None => {
+                let s = unsafe { std::slice::from_raw_parts(acc_c.contents().as_ptr() as *const [f32; 4], npx) };
+                s.iter().map(|p| [p[0] * inv, p[1] * inv, p[2] * inv]).collect()
+            }
+        };
+
+        let (albedo, normal, depth) = if need_temporal_aovs {
+            let sa = unsafe { std::slice::from_raw_parts(acc_a.contents().as_ptr() as *const [f32; 4], npx) };
+            let sn = unsafe { std::slice::from_raw_parts(acc_n.contents().as_ptr() as *const [f32; 4], npx) };
+            let alb = sa.iter().map(|p| [p[0] * inv, p[1] * inv, p[2] * inv]).collect();
+            let mut nrm = Vec::with_capacity(npx);
+            let mut dep = Vec::with_capacity(npx);
+            for p in sn {
+                let nx = p[0] * inv;
+                let ny = p[1] * inv;
+                let nz = p[2] * inv;
+                let l = (nx * nx + ny * ny + nz * nz).sqrt();
+                if l > 1e-6 {
+                    nrm.push([nx / l, ny / l, nz / l]);
+                } else {
+                    nrm.push([0.0, 0.0, 0.0]);
+                }
+                dep.push(p[3] * inv);
+            }
+            (alb, nrm, dep)
+        } else {
+            (Vec::new(), Vec::new(), Vec::new())
+        };
+
+        Ok(Some(AnimFrameGpu { hdr_color, albedo, normal, depth }))
+    }
 }

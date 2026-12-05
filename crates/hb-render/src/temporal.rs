@@ -1,0 +1,290 @@
+//! Temporally stable screen-space reprojection and variance-clamped accumulation filter for
+//! path-traced animation sequences (eliminates frame-to-frame denoiser shimmer without ghosting).
+
+use rayon::prelude::*;
+
+/// Resolved pinhole camera basis for a single animation frame.
+#[derive(Debug, Clone, Copy)]
+pub struct CameraFrame {
+    pub eye: [f32; 3],
+    pub fwd: [f32; 3],
+    pub right: [f32; 3],
+    pub up: [f32; 3],
+    pub half_w: f32,
+    pub half_h: f32,
+}
+
+impl CameraFrame {
+    #[inline]
+    pub fn ray_dir(&self, px: f32, py: f32, w: f32, h: f32) -> [f32; 3] {
+        let sx = (2.0 * px / w - 1.0) * self.half_w;
+        let sy = (1.0 - 2.0 * py / h) * self.half_h;
+        let dx = self.fwd[0] + self.right[0] * sx + self.up[0] * sy;
+        let dy = self.fwd[1] + self.right[1] * sx + self.up[1] * sy;
+        let dz = self.fwd[2] + self.right[2] * sx + self.up[2] * sy;
+        let inv = 1.0 / (dx * dx + dy * dy + dz * dz).sqrt().max(1e-20);
+        [dx * inv, dy * inv, dz * inv]
+    }
+
+    /// Project a world-space direction (unit or unnormalized relative to `eye`) to continuous pixel coords.
+    #[inline]
+    pub fn project_dir(&self, dir: [f32; 3], w: f32, h: f32) -> Option<(f32, f32)> {
+        let z = dir[0] * self.fwd[0] + dir[1] * self.fwd[1] + dir[2] * self.fwd[2];
+        if z <= 1e-5 {
+            return None;
+        }
+        let x = (dir[0] * self.right[0] + dir[1] * self.right[1] + dir[2] * self.right[2]) / z;
+        let y = (dir[0] * self.up[0] + dir[1] * self.up[1] + dir[2] * self.up[2]) / z;
+        let u = (x / self.half_w * 0.5 + 0.5) * w;
+        let v = (0.5 - y / self.half_h * 0.5) * h;
+        Some((u, v))
+    }
+}
+
+/// SVGF-style temporal reprojection filter with 3x3 neighborhood variance clamping.
+pub struct TemporalFilter {
+    w: usize,
+    h: usize,
+    alpha: f32,
+    gamma: f32,
+    prev_hdr: Vec<[f32; 3]>,
+    prev_albedo: Vec<[f32; 3]>,
+    prev_normal: Vec<[f32; 3]>,
+    prev_depth: Vec<f32>,
+    prev_cam: Option<CameraFrame>,
+}
+
+impl TemporalFilter {
+    pub fn new(w: usize, h: usize) -> Self {
+        Self {
+            w,
+            h,
+            alpha: 0.25,
+            gamma: 1.25,
+            prev_hdr: Vec::new(),
+            prev_albedo: Vec::new(),
+            prev_normal: Vec::new(),
+            prev_depth: Vec::new(),
+            prev_cam: None,
+        }
+    }
+
+    /// Filter the current linear HDR frame using reprojected history from the previous frame.
+    pub fn filter_frame(
+        &mut self,
+        cam: &CameraFrame,
+        curr_hdr: &[[f32; 3]],
+        albedo: Vec<[f32; 3]>,
+        normal: Vec<[f32; 3]>,
+        depth: Vec<f32>,
+    ) -> &[ [f32; 3] ] {
+        let n = self.w * self.h;
+        debug_assert_eq!(curr_hdr.len(), n);
+        let Some(prev_cam) = self.prev_cam else {
+            self.prev_hdr = curr_hdr.to_vec();
+            self.prev_albedo = albedo;
+            self.prev_normal = normal;
+            self.prev_depth = depth;
+            self.prev_cam = Some(*cam);
+            return &self.prev_hdr;
+        };
+
+        let w = self.w;
+        let h = self.h;
+        let wf = w as f32;
+        let hf = h as f32;
+        let alpha = self.alpha;
+        let gamma = self.gamma;
+        let prev_hdr = &self.prev_hdr;
+        let prev_alb = &self.prev_albedo;
+        let prev_nrm = &self.prev_normal;
+        let prev_dep = &self.prev_depth;
+        let alb_ref = &albedo;
+        let nrm_ref = &normal;
+        let dep_ref = &depth;
+
+        let mut out = vec![[0.0f32; 3]; n];
+        out.par_chunks_mut(w).enumerate().for_each(|(y, row)| {
+            for x in 0..w {
+                let idx = y * w + x;
+                let cur = curr_hdr[idx];
+                let d = dep_ref[idx];
+                let is_sky = !d.is_finite() || d > 60000.0;
+
+                // Reproject pixel center into previous camera
+                let dir = cam.ray_dir(x as f32 + 0.5, y as f32 + 0.5, wf, hf);
+                let proj = if is_sky {
+                    prev_cam.project_dir(dir, wf, hf)
+                } else {
+                    let pw = [
+                        cam.eye[0] + dir[0] * d,
+                        cam.eye[1] + dir[1] * d,
+                        cam.eye[2] + dir[2] * d,
+                    ];
+                    let rel = [
+                        pw[0] - prev_cam.eye[0],
+                        pw[1] - prev_cam.eye[1],
+                        pw[2] - prev_cam.eye[2],
+                    ];
+                    prev_cam.project_dir(rel, wf, hf)
+                };
+
+                let mut valid = false;
+                let mut hist = cur;
+                if let Some((pu, pv)) = proj {
+                    let fx = pu - 0.5;
+                    let fy = pv - 0.5;
+                    if fx >= 0.0 && fy >= 0.0 && fx <= wf - 1.001 && fy <= hf - 1.001 {
+                        let ix = (pu as usize).min(w - 1);
+                        let iy = (pv as usize).min(h - 1);
+                        let pidx = iy * w + ix;
+                        let pd = prev_dep[pidx];
+                        let prev_sky = !pd.is_finite() || pd > 60000.0;
+
+                        if is_sky && prev_sky {
+                            valid = true;
+                        } else if !is_sky && !prev_sky {
+                            // World position + normal + albedo consistency rejection
+                            let pw = [
+                                cam.eye[0] + dir[0] * d,
+                                cam.eye[1] + dir[1] * d,
+                                cam.eye[2] + dir[2] * d,
+                            ];
+                            let pdir = prev_cam.ray_dir(ix as f32 + 0.5, iy as f32 + 0.5, wf, hf);
+                            let ppw = [
+                                prev_cam.eye[0] + pdir[0] * pd,
+                                prev_cam.eye[1] + pdir[1] * pd,
+                                prev_cam.eye[2] + pdir[2] * pd,
+                            ];
+                            let dp = [pw[0] - ppw[0], pw[1] - ppw[1], pw[2] - ppw[2]];
+                            let pos_err2 = dp[0] * dp[0] + dp[1] * dp[1] + dp[2] * dp[2];
+                            let pos_tol = 0.06 * d + 0.04;
+
+                            let n0 = nrm_ref[idx];
+                            let n1 = prev_nrm[pidx];
+                            let ndot = n0[0] * n1[0] + n0[1] * n1[1] + n0[2] * n1[2];
+
+                            let a0 = alb_ref[idx];
+                            let a1 = prev_alb[pidx];
+                            let adiff = (a0[0] - a1[0]).abs() + (a0[1] - a1[1]).abs() + (a0[2] - a1[2]).abs();
+
+                            if pos_err2 <= pos_tol * pos_tol && ndot > 0.88 && adiff < 0.25 {
+                                valid = true;
+                            }
+                        }
+
+                        if valid {
+                            // Bilinear sample from previous temporally-filtered HDR buffer
+                            let x0 = (fx.floor() as usize).min(w - 1);
+                            let y0 = (fy.floor() as usize).min(h - 1);
+                            let x1 = (x0 + 1).min(w - 1);
+                            let y1 = (y0 + 1).min(h - 1);
+                            let tx = (fx - x0 as f32).clamp(0.0, 1.0);
+                            let ty = (fy - y0 as f32).clamp(0.0, 1.0);
+                            let c00 = prev_hdr[y0 * w + x0];
+                            let c10 = prev_hdr[y0 * w + x1];
+                            let c01 = prev_hdr[y1 * w + x0];
+                            let c11 = prev_hdr[y1 * w + x1];
+                            for k in 0..3 {
+                                let top = c00[k] * (1.0 - tx) + c10[k] * tx;
+                                let bot = c01[k] * (1.0 - tx) + c11[k] * tx;
+                                hist[k] = top * (1.0 - ty) + bot * ty;
+                            }
+                        }
+                    }
+                }
+
+                if valid {
+                    // 3x3 neighborhood mean & std-dev variance clamping (eliminates ghosting on moving reflections/shadows)
+                    let mut m1 = [0.0f32; 3];
+                    let mut m2 = [0.0f32; 3];
+                    let mut cnt = 0.0f32;
+                    let y_lo = y.saturating_sub(1);
+                    let y_hi = (y + 1).min(h - 1);
+                    let x_lo = x.saturating_sub(1);
+                    let x_hi = (x + 1).min(w - 1);
+                    for ny in y_lo..=y_hi {
+                        let base = ny * w;
+                        for nx in x_lo..=x_hi {
+                            let c = curr_hdr[base + nx];
+                            for k in 0..3 {
+                                m1[k] += c[k];
+                                m2[k] += c[k] * c[k];
+                            }
+                            cnt += 1.0;
+                        }
+                    }
+                    let inv_c = 1.0 / cnt;
+                    let mut blended = [0.0f32; 3];
+                    for k in 0..3 {
+                        let mean = m1[k] * inv_c;
+                        let var = (m2[k] * inv_c - mean * mean).max(0.0);
+                        let sigma = var.sqrt();
+                        let margin = gamma * sigma + 0.06 * mean.abs() + 0.008;
+                        let lo = (mean - margin).max(0.0);
+                        let hi = mean + margin;
+                        let clamped = hist[k].clamp(lo, hi);
+                        blended[k] = clamped * (1.0 - alpha) + cur[k] * alpha;
+                    }
+                    row[x] = blended;
+                } else {
+                    row[x] = cur;
+                }
+            }
+        });
+
+        self.prev_hdr = out;
+        self.prev_albedo = albedo;
+        self.prev_normal = normal;
+        self.prev_depth = depth;
+        self.prev_cam = Some(*cam);
+        &self.prev_hdr
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn temporal_filter_reduces_static_flicker_without_ghosting() {
+        let (w, h) = (32, 32);
+        let cam = CameraFrame {
+            eye: [0.0, -3.0, 1.0],
+            fwd: [0.0, 1.0, 0.0],
+            right: [1.0, 0.0, 0.0],
+            up: [0.0, 0.0, 1.0],
+            half_w: 0.6,
+            half_h: 0.45,
+        };
+        let albedo = vec![[0.6, 0.6, 0.6]; w * h];
+        let normal = vec![[0.0, -1.0, 0.0]; w * h];
+        let depth = vec![3.0f32; w * h];
+        let mut tf = TemporalFilter::new(w, h);
+        let mut raw_diffs = Vec::new();
+        let mut filt_diffs = Vec::new();
+        let mut prev_raw = vec![[0.5; 3]; w * h];
+        let mut prev_filt = vec![[0.5; 3]; w * h];
+
+        for f in 0..10u32 {
+            // Alternating +/- 5% denoiser shimmer around 0.5
+            let delta = if f % 2 == 0 { 0.025 } else { -0.025 };
+            let raw = vec![[0.5 + delta; 3]; w * h];
+            let filt = tf.filter_frame(&cam, &raw, albedo.clone(), normal.clone(), depth.clone()).to_vec();
+            if f > 2 {
+                raw_diffs.push((raw[500][0] - prev_raw[500][0]).abs());
+                filt_diffs.push((filt[500][0] - prev_filt[500][0]).abs());
+            }
+            prev_raw = raw;
+            prev_filt = filt;
+        }
+        let avg_raw: f32 = raw_diffs.iter().sum::<f32>() / raw_diffs.len() as f32;
+        let avg_filt: f32 = filt_diffs.iter().sum::<f32>() / filt_diffs.len() as f32;
+        assert!(avg_filt < avg_raw * 0.35, "temporal filter did not suppress flicker: raw={avg_raw} filt={avg_filt}");
+
+        // Sudden large radiance change (moving bright object) must clamp cleanly without long ghosting
+        let jump = vec![[1.5f32; 3]; w * h];
+        let after_jump = tf.filter_frame(&cam, &jump, albedo, normal, depth);
+        assert!(after_jump[500][0] > 1.35, "variance clamp failed to prevent ghosting: {}", after_jump[500][0]);
+    }
+}

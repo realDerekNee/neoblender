@@ -2001,3 +2001,297 @@ fn finish_render(
     });
     (img, PathTraceStats { trace_ms, denoise_ms, denoiser, device })
 }
+
+/// Cumulative metrics from an incremental multi-frame animation sequence render.
+#[derive(Debug, Clone, Default)]
+pub struct AnimRenderStats {
+    pub frames_rendered: usize,
+    pub total_tris: usize,
+    pub total_moved_tris: usize,
+    pub update_ms: f64,
+    pub trace_ms: f64,
+    pub temporal_ms: f64,
+    pub used_gpu: bool,
+}
+
+fn resolve_gpu_camera(scene: &Scene, frame: &EvaluatedFrame, aspect: f64) -> (crate::temporal::CameraFrame, f32, f32) {
+    let (eye, target, up, cam) = resolve_camera(scene, frame, aspect, None);
+    let forward = (target - eye).normalized();
+    let up_ref = if forward.dot(up).abs() > 0.999 {
+        if forward.y.abs() < 0.9 { Vec3::Y } else { Vec3::X }
+    } else {
+        up
+    };
+    let right = forward.cross(up_ref).normalized();
+    let cam_up = right.cross(forward).normalized();
+    let fov_y = cam.fov_y_rad(aspect).clamp(0.01, 3.0);
+    let half_h = (fov_y * 0.5).tan() as f32;
+    let half_w = half_h * aspect as f32;
+    let cf = crate::temporal::CameraFrame {
+        eye: [eye.x as f32, eye.y as f32, eye.z as f32],
+        fwd: [forward.x as f32, forward.y as f32, forward.z as f32],
+        right: [right.x as f32, right.y as f32, right.z as f32],
+        up: [cam_up.x as f32, cam_up.y as f32, cam_up.z as f32],
+        half_w,
+        half_h,
+    };
+    let (aperture, focus) = match cam.dof_fstop {
+        Some(fs) if fs > 0.0 => {
+            let focal_m = (cam.lens_mm * 0.001).max(1e-3) as f32;
+            let fd = cam.dof_focus_dist.unwrap_or_else(|| (target - eye).length()).max(0.05) as f32;
+            (0.5 * focal_m / (fs as f32).max(0.1), fd)
+        }
+        _ => (0.0, 1.0),
+    };
+    (cf, aperture, focus)
+}
+
+/// Persistent incremental path-trace renderer for animation sequences:
+/// builds local-space normals, materials, environment maps, and Metal refittable BVHs ONCE,
+/// incrementally updates only moved objects per frame, supports camera + object shutter motion blur,
+/// and applies screen-space temporal reprojection with variance clamping to eliminate denoiser flicker.
+pub struct AnimSequenceRenderer {
+    inc: crate::bvh::IncrementalSceneTris,
+    #[cfg(target_os = "macos")]
+    gpu: Option<crate::metal_pt::GpuAnimSession>,
+    temporal: Option<crate::temporal::TemporalFilter>,
+    width: u32,
+    height: u32,
+    samples: u32,
+    denoise: bool,
+    view: ViewTransform,
+    exposure: f32,
+    pub stats: AnimRenderStats,
+}
+
+impl AnimSequenceRenderer {
+    pub fn new(
+        scene: &Scene,
+        first_frame: &EvaluatedFrame,
+        width: u32,
+        height: u32,
+        samples: u32,
+        denoise: bool,
+        temporal_stability: bool,
+    ) -> Self {
+        let w = width.max(1);
+        let h = height.max(1);
+        let inc = crate::bvh::IncrementalSceneTris::new(scene, first_frame);
+        let total_tris = inc.tris.len();
+
+        #[cfg(target_os = "macos")]
+        let gpu = if RenderDevice::Auto.resolve() != RenderDevice::Cpu && !inc.tris.is_empty() {
+            let mats: Vec<MatInfo> = inc
+                .materials
+                .iter()
+                .map(|m| {
+                    let emission = scale(m.emission, m.emission_strength.max(0.0));
+                    let transparency = (1.0 - m.alpha.clamp(0.0, 1.0)).clamp(0.0, 1.0);
+                    let bump = bump_params(&m.procedural);
+                    let has_proc = !matches!(m.procedural, ProceduralTex::None);
+                    MatInfo { m: m.clone(), emission, transparency, bump, has_proc }
+                })
+                .collect();
+            let env = cached_env_map(&scene.environment);
+            let radius = scene_radius_from_tris(&inc.tris);
+            let lights = build_lights(scene, &inc.tris, radius, &mats, &env);
+            let _ = tables();
+            let ctx = Ctx {
+                tris: inc.tris.clone(),
+                cpu_bvh: OnceLock::new(),
+                bvh4: OnceLock::new(),
+                mats,
+                obj_inv: inc.obj_inv.clone(),
+                env,
+                lights,
+                max_bounce: 12,
+                pixel_spread: 1.0 / h as f32,
+                fog_density: scene.environment.fog_density.max(0.0),
+                fog_color: scene.environment.fog_color,
+                fog_anisotropy: scene.environment.fog_anisotropy.clamp(-0.95, 0.95),
+                _p: std::marker::PhantomData,
+            };
+            crate::metal_pt::GpuAnimSession::new(&ctx).ok()
+        } else {
+            None
+        };
+
+        #[cfg(target_os = "macos")]
+        let used_gpu = gpu.is_some();
+        #[cfg(not(target_os = "macos"))]
+        let used_gpu = false;
+
+        Self {
+            inc,
+            #[cfg(target_os = "macos")]
+            gpu,
+            temporal: if temporal_stability {
+                Some(crate::temporal::TemporalFilter::new(w as usize, h as usize))
+            } else {
+                None
+            },
+            width: w,
+            height: h,
+            samples: samples.max(1),
+            denoise,
+            view: ViewTransform::AgX,
+            exposure: 0.0,
+            stats: AnimRenderStats { total_tris, used_gpu, ..Default::default() },
+        }
+    }
+
+    /// Render one frame of the sequence. Pass `shutter_subframes` (1..N frames spanning `[t, t + shutter]`)
+    /// to enable true camera + object motion blur; pass `&[]` for crisp shutter=0 rendering.
+    pub fn render_frame(
+        &mut self,
+        scene: &Scene,
+        frame: &EvaluatedFrame,
+        next_frame_for_cam_blur: Option<&EvaluatedFrame>,
+        shutter_subframes: &[EvaluatedFrame],
+        frame_index: usize,
+    ) -> ImageBuffer {
+        let w = self.width;
+        let h = self.height;
+        let wu = w as usize;
+        let aspect = w as f64 / h as f64;
+        // Correlated low-discrepancy 4-frame seed cycle eliminates white-noise boiling across frames.
+        let seed = if self.temporal.is_some() {
+            42u32.wrapping_add((frame_index as u32 & 3) * 17)
+        } else {
+            42u32.wrapping_add(frame_index as u32 * 1009)
+        };
+
+        #[cfg(target_os = "macos")]
+        if let Some(ref mut gpu) = self.gpu {
+            let (cam_main, ap_main, foc_main) = resolve_gpu_camera(scene, frame, aspect);
+            let to_pt_cam = |cf: &crate::temporal::CameraFrame, ap: f32, foc: f32| crate::metal_pt::Camera {
+                eye: cf.eye,
+                fwd: cf.fwd,
+                right: cf.right,
+                up: cf.up,
+                half_w: cf.half_w,
+                half_h: cf.half_h,
+                aperture: ap,
+                focus: foc,
+            };
+
+            let need_aovs = self.temporal.is_some();
+            let mut result_gpu = None;
+
+            if shutter_subframes.len() >= 2 && self.samples >= 2 {
+                // Multi-substep incremental object + continuous camera shutter motion blur!
+                let m = shutter_subframes.len().min(self.samples as usize);
+                let base_spp = self.samples / m as u32;
+                let rem = self.samples % m as u32;
+                let mut s_cursor = 0u32;
+                for sub_i in 0..m {
+                    let s_cnt = base_spp + u32::from((sub_i as u32) < rem);
+                    let sf0 = &shutter_subframes[sub_i];
+                    let sf1 = shutter_subframes.get(sub_i + 1).or(next_frame_for_cam_blur);
+
+                    let tu = Instant::now();
+                    let upd = self.inc.update_frame(scene, sf0);
+                    let _ = gpu.update_dirty(&self.inc.tris, &self.inc.obj_inv, &upd.dirty_ranges);
+                    self.stats.update_ms += tu.elapsed().as_secs_f64() * 1e3;
+                    self.stats.total_moved_tris += upd.moved_tris;
+
+                    let (c0, ap0, foc0) = resolve_gpu_camera(scene, sf0, aspect);
+                    let pt_c0 = to_pt_cam(&c0, ap0, foc0);
+                    let pt_c1 = sf1.map(|f1| {
+                        let (c1, ap1, foc1) = resolve_gpu_camera(scene, f1, aspect);
+                        to_pt_cam(&c1, ap1, foc1)
+                    });
+
+                    let tt = Instant::now();
+                    let is_last = sub_i + 1 == m;
+                    match gpu.trace_substep(
+                        &pt_c0,
+                        pt_c1.as_ref(),
+                        w,
+                        h,
+                        s_cursor,
+                        s_cnt,
+                        self.samples,
+                        seed,
+                        self.denoise,
+                        is_last,
+                        need_aovs,
+                    ) {
+                        Ok(Some(out)) => result_gpu = Some(out),
+                        Ok(None) => {}
+                        Err(_) => {
+                            result_gpu = None;
+                            break;
+                        }
+                    }
+                    self.stats.trace_ms += tt.elapsed().as_secs_f64() * 1e3;
+                    s_cursor += s_cnt;
+                }
+            } else {
+                let tu = Instant::now();
+                let upd = self.inc.update_frame(scene, frame);
+                let _ = gpu.update_dirty(&self.inc.tris, &self.inc.obj_inv, &upd.dirty_ranges);
+                self.stats.update_ms += tu.elapsed().as_secs_f64() * 1e3;
+                self.stats.total_moved_tris += upd.moved_tris;
+
+                let pt_c0 = to_pt_cam(&cam_main, ap_main, foc_main);
+                let pt_c1 = next_frame_for_cam_blur.map(|f1| {
+                    let (c1, ap1, foc1) = resolve_gpu_camera(scene, f1, aspect);
+                    to_pt_cam(&c1, ap1, foc1)
+                });
+                let tt = Instant::now();
+                if let Ok(Some(out)) = gpu.trace_substep(
+                    &pt_c0,
+                    pt_c1.as_ref(),
+                    w,
+                    h,
+                    0,
+                    self.samples,
+                    self.samples,
+                    seed,
+                    self.denoise,
+                    true,
+                    need_aovs,
+                ) {
+                    result_gpu = Some(out);
+                }
+                self.stats.trace_ms += tt.elapsed().as_secs_f64() * 1e3;
+            }
+
+            if let Some(frame_out) = result_gpu {
+                self.stats.frames_rendered += 1;
+                let final_hdr: &[[f32; 3]] = if let Some(ref mut tf) = self.temporal {
+                    let ttf = Instant::now();
+                    let filtered = tf.filter_frame(&cam_main, &frame_out.hdr_color, frame_out.albedo, frame_out.normal, frame_out.depth);
+                    self.stats.temporal_ms += ttf.elapsed().as_secs_f64() * 1e3;
+                    filtered
+                } else {
+                    &frame_out.hdr_color
+                };
+                let mut img = ImageBuffer::new(w, h, [0, 0, 0, 255]);
+                let view = self.view;
+                let exposure = self.exposure;
+                img.rgba.par_chunks_mut(wu * 4).enumerate().for_each(|(y, row)| {
+                    for x in 0..wu {
+                        let p = display_rgba8(final_hdr[y * wu + x], view, exposure);
+                        row[x * 4..x * 4 + 4].copy_from_slice(&p);
+                    }
+                });
+                return img;
+            }
+        }
+
+        // CPU fallback
+        self.stats.frames_rendered += 1;
+        let opts = PathTraceOptions {
+            width: w,
+            height: h,
+            samples: self.samples,
+            max_bounces: 12,
+            denoise: self.denoise,
+            seed: seed as u64,
+            ..PathTraceOptions::default()
+        };
+        render_pathtrace(scene, frame, &opts)
+    }
+}

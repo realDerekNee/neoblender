@@ -1,4 +1,4 @@
-use crate::pathtracer::{render_pathtrace, PathTraceOptions};
+use crate::pathtracer::{AnimRenderStats, AnimSequenceRenderer};
 use crate::studio::{render_studio, StudioOptions, StudioView};
 use hb_ir::{EvaluatedFrame, Scene};
 use rayon::prelude::*;
@@ -10,6 +10,23 @@ use std::process::{Command, Stdio};
 pub enum VideoMode {
     Studio,
     PathTrace { samples: u32, denoise: bool },
+}
+
+/// Additional rendering controls for path-traced video sequences.
+#[derive(Debug, Clone, Copy)]
+pub struct VideoOptions {
+    /// Shutter duration in frames (`0.0` = sharp instantaneous frame, `0.5` = 180-degree cinema motion blur).
+    pub shutter: f32,
+    /// Number of stratified sub-frame steps for object motion blur when `shutter > 0.0`.
+    pub motion_steps: u32,
+    /// Enable screen-space temporal reprojection + variance-clamped filtering to eliminate denoiser flicker.
+    pub temporal_stability: bool,
+}
+
+impl Default for VideoOptions {
+    fn default() -> Self {
+        Self { shutter: 0.0, motion_steps: 4, temporal_stability: true }
+    }
 }
 
 fn find_ffmpeg() -> &'static str {
@@ -32,6 +49,28 @@ pub fn render_video_mp4(
     mode: VideoMode,
     out_path: &Path,
 ) -> Result<(), String> {
+    let opts = VideoOptions {
+        shutter: std::env::var("HB_SHUTTER").ok().and_then(|v| v.parse().ok()).unwrap_or(0.0),
+        motion_steps: std::env::var("HB_MOTION_STEPS").ok().and_then(|v| v.parse().ok()).unwrap_or(4),
+        temporal_stability: std::env::var("HB_TEMPORAL").map_or(true, |v| v != "0"),
+    };
+    render_video_mp4_with_options(scene, frames, None, width, height, mode, opts, out_path).map(|_| ())
+}
+
+/// Render an animation sequence with explicit motion-blur shutter and temporal-stability controls.
+/// When `eval_at` is provided and `opts.shutter > 0.0`, fractional sub-frames are evaluated for true
+/// multi-step object + camera motion blur using incremental per-frame BVH refits.
+#[allow(clippy::too_many_arguments)]
+pub fn render_video_mp4_with_options(
+    scene: &Scene,
+    frames: &[EvaluatedFrame],
+    eval_at: Option<&dyn Fn(f64) -> EvaluatedFrame>,
+    width: u32,
+    height: u32,
+    mode: VideoMode,
+    vopts: VideoOptions,
+    out_path: &Path,
+) -> Result<AnimRenderStats, String> {
     if frames.is_empty() {
         return Err("Cannot render video: frames slice is empty".to_string());
     }
@@ -116,6 +155,7 @@ pub fn render_video_mp4(
         .take()
         .ok_or_else(|| "Failed to open ffmpeg stdin pipe".to_string())?;
 
+    let mut anim_stats = AnimRenderStats::default();
     let write_res: Result<(), String> = match mode {
         VideoMode::Studio => {
             // Render in parallel chunks so multi-core speed is high while memory stays bounded
@@ -152,23 +192,61 @@ pub fn render_video_mp4(
             res
         }
         VideoMode::PathTrace { samples, denoise } => {
-            // Each path-traced frame already saturates all CPU threads via rayon
+            let mut renderer = AnimSequenceRenderer::new(
+                scene,
+                &frames[0],
+                width,
+                height,
+                samples.max(1),
+                denoise,
+                vopts.temporal_stability,
+            );
+            let shutter = vopts.shutter.clamp(0.0, 1.0) as f64;
+            let m_steps = vopts.motion_steps.clamp(1, 16) as usize;
             let mut res = Ok(());
             for (i, fr) in frames.iter().enumerate() {
-                let opts = PathTraceOptions {
-                    width,
-                    height,
-                    samples: samples.max(1),
-                    max_bounces: 12,
-                    denoise,
-                    seed: 42u64.wrapping_add(i as u64 * 1009),
-                    ..PathTraceOptions::default()
-                };
-                let img = render_pathtrace(scene, fr, &opts);
+                let next_fr = frames.get(i + 1);
+                let (cam_end_owned, subframes): (Option<EvaluatedFrame>, Vec<EvaluatedFrame>) =
+                    if shutter > 1e-4 {
+                        if let Some(ev_fn) = eval_at {
+                            let subs: Vec<EvaluatedFrame> = (0..m_steps)
+                                .map(|m| ev_fn(fr.frame + shutter * (m as f64 / m_steps as f64)))
+                                .collect();
+                            let end_fr = ev_fn(fr.frame + shutter);
+                            (Some(end_fr), subs)
+                        } else {
+                            (next_fr.cloned(), Vec::new())
+                        }
+                    } else {
+                        (None, Vec::new())
+                    };
+                let img = renderer.render_frame(
+                    scene,
+                    fr,
+                    cam_end_owned.as_ref(),
+                    &subframes,
+                    i,
+                );
                 if let Err(e) = stdin.write_all(&img.rgba) {
                     res = Err(format!("Failed writing frame {} to ffmpeg stdin: {}", i, e));
                     break;
                 }
+            }
+            anim_stats = renderer.stats;
+            if std::env::var_os("HB_DEBUG").is_some() {
+                let total_possible = anim_stats.frames_rendered * anim_stats.total_tris.max(1);
+                let pct = 100.0 * anim_stats.total_moved_tris as f64 / total_possible.max(1) as f64;
+                eprintln!(
+                    "hb: anim seq  frames={} gpu={} moved_tris={}/{} ({:.1}%) update={:.1}ms trace={:.1}ms temporal={:.1}ms",
+                    anim_stats.frames_rendered,
+                    anim_stats.used_gpu,
+                    anim_stats.total_moved_tris,
+                    total_possible,
+                    pct,
+                    anim_stats.update_ms,
+                    anim_stats.trace_ms,
+                    anim_stats.temporal_ms
+                );
             }
             res
         }
@@ -192,5 +270,5 @@ pub fn render_video_mp4(
         ));
     }
 
-    Ok(())
+    Ok(anim_stats)
 }
