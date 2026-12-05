@@ -166,6 +166,7 @@ name = "neoblender-bridge"
 version = "0.1.0"
 dependencies = [
  "neoblender-ir",
+ "neoblender-kernel",
  "serde",
  "serde_json",
 ]

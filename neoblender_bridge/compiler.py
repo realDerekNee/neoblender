@@ -1134,7 +1134,7 @@ def _build_camera(
 # ---------------------------------------------------------------------------
 
 
-def _build_rig(scene: bpy.types.Scene, rig_id: str, spec: Dict[str, Any]) -> bpy.types.Object:
+def _build_rig(scene: bpy.types.Scene, rig_id: str, spec: Dict[str, Any], baked: bool = False) -> bpy.types.Object:
     arm_data = bpy.data.armatures.new(name=rig_id)
     arm_obj = bpy.data.objects.new(name=rig_id, object_data=arm_data)
     col = _get_or_create_collection(scene, "Rigs")
@@ -1143,6 +1143,15 @@ def _build_rig(scene: bpy.types.Scene, rig_id: str, spec: Dict[str, Any]) -> bpy
     origin = spec.get("origin")
     if origin:
         _apply_transform(arm_obj, origin)
+    # Native bone deltas are rigid in world space. Conjugating a rotation by a
+    # non-uniformly scaled armature would introduce shear, which Blender pose
+    # TRS keys cannot represent. Bake that scale into the rest skeleton instead.
+    rest_to_arm = Matrix.Identity(4)
+    scales = [abs(float(v)) for v in (origin or {}).get("scale", (1, 1, 1))]
+    if baked and (min(scales) <= 1e-8 or max(scales) - min(scales) > 1e-6 * max(scales)):
+        bpy.context.view_layer.update()
+        rest_to_arm = arm_obj.matrix_world.copy()
+        arm_obj.matrix_world = Matrix.Identity(4)
 
     bones_spec = spec.get("bones") or []
     bpy.context.view_layer.objects.active = arm_obj
@@ -1153,8 +1162,8 @@ def _build_rig(scene: bpy.types.Scene, rig_id: str, spec: Dict[str, Any]) -> bpy
         for b in bones_spec:
             bname = b["name"]
             eb = edit_bones.new(bname)
-            head = Vector(b["head"])
-            tail = Vector(b["tail"])
+            head = rest_to_arm @ Vector(b["head"])
+            tail = rest_to_arm @ Vector(b["tail"])
             if (tail - head).length < 1e-6:
                 tail = head + Vector((0.0, 0.0, 0.05))
             eb.head = head
@@ -1168,7 +1177,7 @@ def _build_rig(scene: bpy.types.Scene, rig_id: str, spec: Dict[str, Any]) -> bpy
                 eb = created[b["name"]]
                 peb = created[parent_name]
                 eb.parent = peb
-                if (eb.head - peb.tail).length < 1e-4:
+                if not baked and (eb.head - peb.tail).length < 1e-4:
                     eb.use_connect = True
     finally:
         bpy.ops.object.mode_set(mode="OBJECT")
@@ -1230,7 +1239,8 @@ def _attach_object_to_rig(
         # Smooth inverse-distance falloff weights to bone segments in rig space
         arm_inv = arm_obj.matrix_world.inverted()
         obj_to_arm = arm_inv @ obj.matrix_world
-        segs = [(Vector(b["head"]), Vector(b["tail"])) for b in bones_spec]
+        segs = [(arm_obj.data.bones[b["name"]].head_local, arm_obj.data.bones[b["name"]].tail_local)
+                for b in bones_spec]
 
         for v in mesh.vertices:
             p = obj_to_arm @ v.co
@@ -1384,6 +1394,7 @@ def _build_animations(
     cameras_by_id: Dict[str, bpy.types.Object],
     camera_specs: Dict[str, Dict[str, Any]],
     rigs_by_id: Dict[str, bpy.types.Object],
+    baked_rigs: Dict[str, Any],
 ) -> None:
     cam_targets: Dict[str, bpy.types.Object] = {}
     ik_empties: Dict[Tuple[str, str], bpy.types.Object] = {}
@@ -1398,6 +1409,9 @@ def _build_animations(
 
         # Sort keyframes ascending by frame
         keyframes = sorted(keyframes, key=lambda k: float(k["frame"]))
+
+        if target_id in baked_rigs and target_id not in objects_by_id and kind in ("translation", "rotation_deg", "scale"):
+            continue
 
         if kind == "translation":
             obj = objects_by_id.get(target_id) or rigs_by_id.get(target_id) or cameras_by_id.get(target_id)
@@ -1457,6 +1471,8 @@ def _build_animations(
             _apply_easing_to_fcurves(tgt_empty.animation_data, "location", keyframes)
 
         elif kind == "bone_rot_deg":
+            if target_id in baked_rigs:
+                continue
             arm_obj = rigs_by_id.get(target_id)
             bone_name = channel.get("bone", "")
             if arm_obj is None or bone_name not in arm_obj.pose.bones:
@@ -1496,6 +1512,8 @@ def _build_animations(
                 con.target = ik_empty
                 # Same chain length as NeoBlender's solver: ik(..., chain=N), 0 (default) = whole chain.
                 con.chain_count = max(0, int(channel.get("chain", 0)))
+                # Keep editable source targets, but never solve IK twice.
+                con.mute = target_id in baked_rigs
                 ik_empties[ik_key] = ik_empty
 
             for kf in keyframes:
@@ -1503,6 +1521,46 @@ def _build_animations(
                 ik_empty.location = (float(v[0]), float(v[1]), float(v[2]))
                 ik_empty.keyframe_insert(data_path="location", frame=float(kf["frame"]))
             _apply_easing_to_fcurves(ik_empty.animation_data, "location", keyframes)
+
+
+
+def _bake_native_rig_poses(
+    rigs_by_id: Dict[str, bpy.types.Object], baked_rigs: Dict[str, Any]
+) -> None:
+    """Turn native per-frame world deltas into editable Blender local pose keys."""
+    for rig_id, frames in baked_rigs.items():
+        arm = rigs_by_id[rig_id]
+        arm_world = arm.matrix_world.copy()
+        arm_inv = arm_world.inverted()
+        prev_q = {}
+        for sample in frames:
+            # Native matrices are column-major. Blender pose matrices are armature-local.
+            desired = {
+                name: arm_inv @ Matrix(delta["cols"]).transposed() @ arm_world
+                @ arm.pose.bones[name].bone.matrix_local
+                for name, delta in sample["bones"].items()
+            }
+            for name, pose in desired.items():
+                pb = arm.pose.bones[name]
+                args = {}
+                if pb.parent:
+                    args["parent_matrix"] = desired[pb.parent.name]
+                    args["parent_matrix_local"] = pb.parent.bone.matrix_local
+                basis = pb.bone.convert_local_to_pose(
+                    pose, pb.bone.matrix_local, invert=True, **args
+                )
+                loc, quat, scale = basis.decompose()
+                if name in prev_q and prev_q[name].dot(quat) < 0:
+                    quat.negate()
+                prev_q[name] = quat.copy()
+                pb.rotation_mode = "QUATERNION"
+                pb.location, pb.rotation_quaternion, pb.scale = loc, quat, scale
+                for path in ("location", "rotation_quaternion", "scale"):
+                    pb.keyframe_insert(data_path=path, frame=sample["frame"], group=name)
+        for fc in _get_fcurves(arm.animation_data):
+            if fc.data_path.startswith('pose.bones['):
+                for kp in fc.keyframe_points:
+                    kp.interpolation = "LINEAR"
 
 
 # ---------------------------------------------------------------------------
@@ -1639,9 +1697,10 @@ def compile_scene(
     _lap("objects")
     # 6. Rigs (Armatures + EditBones + Rigid / Skinned Attachments)
     rigs_spec: Dict[str, Dict[str, Any]] = scene_dict.get("rigs") or {}
+    baked_rigs = scene_dict.get("baked_rig_poses") or {}
     bpy_rigs: Dict[str, bpy.types.Object] = {}
     for rig_id, rspec in rigs_spec.items():
-        bpy_rigs[rig_id] = _build_rig(scene, rig_id, rspec)
+        bpy_rigs[rig_id] = _build_rig(scene, rig_id, rspec, baked=rig_id in baked_rigs)
 
     bpy.context.view_layer.update()
 
@@ -1702,7 +1761,9 @@ def compile_scene(
             cameras_by_id=bpy_cameras,
             camera_specs=camera_specs_map,
             rigs_by_id=bpy_rigs,
+            baked_rigs=baked_rigs,
         )
+    _bake_native_rig_poses(bpy_rigs, baked_rigs)
 
     _lap("animations")
     # Set active frame to timeline start and evaluate depsgraph

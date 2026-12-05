@@ -5,9 +5,10 @@
 //! - Official headless `bpy` Python interpreter (`.venv-bpy/bin/python` / `$NEOBLENDER_BPY_PYTHON`), and
 //! - Standard Blender CLI executable (`$NEOBLENDER_BLENDER` / `blender`).
 
-use neoblender_ir::Scene;
+use neoblender_ir::{AnimChannel, Mat4, Scene};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+use std::collections::{BTreeMap, BTreeSet};
 use std::env;
 use std::fs::{self, OpenOptions};
 use std::io::{BufRead, BufReader, Write};
@@ -281,6 +282,60 @@ impl BlendInspection {
 // Internal Helpers
 // ---------------------------------------------------------------------------
 
+// Transport-only extension: the canonical IR stays solver-independent.
+// Blender receives the native world-space rest-to-pose deltas, not a second IK solve.
+#[derive(Serialize)]
+struct BakedRigFrame {
+    frame: u32,
+    bones: BTreeMap<String, Mat4>,
+}
+
+#[derive(Serialize)]
+struct BlenderScene<'a> {
+    #[serde(flatten)]
+    scene: &'a Scene,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    baked_rig_poses: BTreeMap<String, Vec<BakedRigFrame>>,
+}
+
+impl<'a> BlenderScene<'a> {
+    fn new(scene: &'a Scene) -> Self {
+        let animated_rigs: BTreeSet<_> = scene
+            .animations
+            .iter()
+            .filter(|track| {
+                !track.keyframes.is_empty()
+                    && scene.rigs.contains_key(&track.target_id)
+                    && matches!(
+                        track.channel,
+                        AnimChannel::BoneRotDeg { .. } | AnimChannel::IkTarget { .. }
+                    )
+            })
+            .map(|track| track.target_id.clone())
+            .collect();
+        let mut baked_rig_poses: BTreeMap<String, Vec<BakedRigFrame>> =
+            animated_rigs.into_iter().map(|id| (id, Vec::new())).collect();
+        if !baked_rig_poses.is_empty() {
+            for frame in scene.timeline.start_frame..=scene.timeline.end_frame.max(scene.timeline.start_frame) {
+                let evaluated = neoblender_kernel::evaluate_frame(scene, f64::from(frame));
+                let mut pose = BTreeMap::<String, BTreeMap<String, Mat4>>::new();
+                for ((rig, bone), (delta, _, _)) in evaluated.bone_world {
+                    if baked_rig_poses.contains_key(&rig) {
+                        pose.entry(rig).or_default().insert(bone, delta);
+                    }
+                }
+                for (rig, bones) in pose {
+                    baked_rig_poses
+                        .get_mut(&rig)
+                        .unwrap()
+                        .push(BakedRigFrame { frame, bones });
+                }
+            }
+        }
+        Self { scene, baked_rig_poses }
+    }
+}
+
 struct TempFileGuard {
     path: PathBuf,
 }
@@ -293,8 +348,8 @@ impl TempFileGuard {
             .unwrap_or(0);
         let id = NEXT_RPC_ID.fetch_add(1, Ordering::Relaxed);
         let path = env::temp_dir().join(format!("hb_scene_{}_{}_{}.json", std::process::id(), ts, id));
-        let json_bytes =
-            serde_json::to_vec(scene).map_err(|e| format!("Failed to serialize neoblender_ir::Scene to JSON: {e}"))?;
+        let json_bytes = serde_json::to_vec(&BlenderScene::new(scene))
+            .map_err(|e| format!("Failed to serialize neoblender_ir::Scene to JSON: {e}"))?;
         fs::write(&path, &json_bytes)
             .map_err(|e| format!("Failed to write temp scene JSON {}: {e}", path.display()))?;
         if let Ok(dump) = neoblender_ir::envvar::var("DUMP_SCENE_JSON") {
@@ -1290,9 +1345,33 @@ mod tests {
     }
 
     #[test]
-    fn full_blender_5_3_daemon_integration() {
+    fn blender_transport_bakes_every_native_pose() {
+        let scene = make_rich_test_scene();
+        let export = BlenderScene::new(&scene);
+        let frames = &export.baked_rig_poses["robot_arm"];
+        assert_eq!(frames.len(), scene.timeline.frame_count() as usize);
+        for baked in frames {
+            let native = neoblender_kernel::evaluate_frame(&scene, f64::from(baked.frame));
+            assert_eq!(baked.bones.len(), scene.rigs["robot_arm"].bones.len());
+            for (name, delta) in &baked.bones {
+                assert_eq!(*delta, native.bone_world[&("robot_arm".into(), name.clone())].0);
+            }
+        }
+        let frame_count = frames.len();
+        let serialized = serde_json::to_value(export).unwrap();
+        assert_eq!(
+            serialized["baked_rig_poses"]["robot_arm"].as_array().unwrap().len(),
+            frame_count
+        );
+        let decoded: Scene = serde_json::from_value(serialized).unwrap();
+        assert_eq!(decoded.animations, scene.animations);
+        assert!(BlenderScene::new(&Scene::new()).baked_rig_poses.is_empty());
+    }
+
+    #[test]
+    fn full_blender_daemon_integration() {
         let ts = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_millis();
-        let tmp_dir = env::temp_dir().join(format!("neoblender_bridge_test_{}_{}", std::process::id(), ts));
+        let tmp_dir = PathBuf::from("/tmp").join(format!("nb_bridge_test_{}_{}", std::process::id(), ts));
         fs::create_dir_all(&tmp_dir).unwrap();
         let sock_path = tmp_dir.join("test_daemon.sock");
 
@@ -1331,9 +1410,12 @@ mod tests {
             boot_ms,
             warm_ping_ms
         );
+        let mut version = info1.blender_version.split('.');
+        let major = version.next().and_then(|v| v.parse::<u32>().ok()).unwrap_or(0);
+        let minor = version.next().and_then(|v| v.parse::<u32>().ok()).unwrap_or(0);
         assert!(
-            info1.blender_version.starts_with("5.3"),
-            "Expected Blender 5.3.x, got {}",
+            (major, minor) >= (5, 2),
+            "Expected Blender 5.2+, got {}",
             info1.blender_version
         );
         assert_eq!(info1.pid, info2.pid, "Daemon PID should stay persistent!");

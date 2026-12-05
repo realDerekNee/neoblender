@@ -282,3 +282,34 @@ widening epsilon/tie priority can skip a genuinely different coincident surface.
 Need object-instance-aware contact event ordering and matched shadow/continuation
 semantics, not geometric gaps, arbitrary radiance correction or default
 shading-normal clamps. Preserve original q01/caustics reference.
+
+## Round 10 — native pose contract for Blender export
+
+An editable Blender IK constraint is not an equivalent evaluation of the
+NeoBlender FK/FABRIK/pole/limit solver. For a rig with animated bone rotation
+or IK tracks, the Rust Blender bridge evaluates the canonical native scene
+at every integer timeline frame, including both endpoints. Its **bridge-only**
+JSON extension `baked_rig_poses[rig_id]` contains per-frame
+`{frame, bones: {bone_name: {cols: ...}}}` world-space rest-to-pose deltas.
+It is not a new required scene IR field and doesn't change native rendering,
+the shared flattening, or CUDA/OptiX kinematics.
+
+For rest bone matrix B in armature space and armature-to-world A, the
+desired Blender pose is A^-1 * D * A * B, where D is the native world delta.
+Convert that matrix to a parent-relative pose basis using the *desired*
+parent matrix and rest parent matrix; key location, quaternion (continuous
+sign), and scale at every frame. Keep the armature hierarchy, but disable
+connected-bone translation locking for baked rigs. If the rig origin has
+nonuniform scale, fold its rest transform into the rest bones first, avoiding
+shear in local pose channels. Source IK targets remain editable with the
+solver constraint muted: do not evaluate a second IK solver over baked keys.
+Interpolation between baked integer frames is linear; fractional native
+motion-blur evaluation is not claimed to be identical.
+
+On the unchanged robot showcase, opening the exported .blend in Blender
+5.2.3 and evaluating all 61 integer frames changed maximum bone endpoint
+error from 0.338 m to 0.000000363 m, and rigid attached mesh vertex error
+from 0.392 m to 0.000000489 m (Blender float precision). A renderer using the
+native evaluated frame should use the same world delta directly; it must not
+re-solve IK independently. No shader, sampling, material or AgX changes are
+required for this export fix.
