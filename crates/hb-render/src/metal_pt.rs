@@ -174,8 +174,36 @@ fn buf_with<T: Copy>(dev: &ProtocolObject<dyn MTLDevice>, data: &[T]) -> Option<
     unsafe { dev.newBufferWithBytes_length_options(NonNull::new(data.as_ptr() as *mut c_void)?, len, MTLResourceOptions::StorageModeShared) }
 }
 
+/// `MTLCreateSystemDefaultDevice()`, with Metal (and the Foundation classes the bindings use) loaded here on first
+/// GPU use instead of being linked: the `hb` binary is linked with `-dead_strip_dylibs`, so CLI calls that never
+/// touch the GPU don't load Metal/Foundation/CoreFoundation at process start (~0.6 ms of every call on an M6).
+fn system_default_device() -> Option<Retained<ProtocolObject<dyn MTLDevice>>> {
+    extern "C" {
+        fn dlopen(filename: *const std::ffi::c_char, flag: i32) -> *mut c_void;
+        fn dlsym(handle: *mut c_void, symbol: *const std::ffi::c_char) -> *mut c_void;
+    }
+    const RTLD_NOW: i32 = 0x2;
+    const RTLD_GLOBAL: i32 = 0x8;
+    unsafe {
+        if dlopen(c"/System/Library/Frameworks/Foundation.framework/Foundation".as_ptr(), RTLD_NOW | RTLD_GLOBAL).is_null() {
+            return None;
+        }
+        let metal = dlopen(c"/System/Library/Frameworks/Metal.framework/Metal".as_ptr(), RTLD_NOW | RTLD_GLOBAL);
+        if metal.is_null() {
+            return None;
+        }
+        let f = dlsym(metal, c"MTLCreateSystemDefaultDevice".as_ptr());
+        if f.is_null() {
+            return None;
+        }
+        let create: unsafe extern "C" fn() -> *mut ProtocolObject<dyn MTLDevice> = std::mem::transmute(f);
+        // Create rule: the device comes back retained.
+        Retained::from_raw(create())
+    }
+}
+
 fn init() -> Result<Gpu, String> {
-    let dev = MTLCreateSystemDefaultDevice().ok_or("no Metal device")?;
+    let dev = system_default_device().ok_or("no Metal device")?;
     if !dev.supportsRaytracing() {
         return Err(format!("{} has no ray-tracing support", dev.name()));
     }
