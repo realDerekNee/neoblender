@@ -4,9 +4,15 @@ use hb_dsl::SceneSession;
 use hb_export::export_by_extension;
 use hb_kernel::{analyze_scene_lint, evaluate_frame};
 use hb_render::{
-    render_blueprint_svg, render_filmstrip, render_pathtrace, render_studio, render_video_mp4,
+    prepare_scene_for_blender, render_blueprint_svg, render_filmstrip, render_pathtrace, render_studio, render_video_mp4,
     PathTraceOptions, StudioOptions, StudioView, VideoMode,
 };
+
+/// Scene as handed to Blender: cameras resolved and world baked so Cycles matches the path tracer.
+fn blender_scene(scene: &hb_ir::Scene, frame: f64, aspect: f64) -> hb_ir::Scene {
+    let ev = evaluate_frame(scene, frame);
+    prepare_scene_for_blender(scene, &ev, aspect)
+}
 use serde_json::{json, Value};
 use std::io::{self, BufRead, Write};
 use std::path::Path;
@@ -248,7 +254,8 @@ fn dispatch_tool(
                         match ext.as_str() {
                             "blend" => {
                                 let b = ensure_bridge(bridge)?;
-                                let st = b.compile_to_blend(&session.scene, p)?;
+                                let bs = blender_scene(&session.scene, session.scene.timeline.start_frame as f64, 4.0 / 3.0);
+                                let st = b.compile_to_blend(&bs, p)?;
                                 text.push_str(&format!("EXPORT[{}]: native .blend ({} objs, {:.1}ms)\n", p_str, st.objects, st.compile_ms));
                             }
                             "svg" => {
@@ -351,7 +358,8 @@ fn dispatch_tool(
                     let b = ensure_bridge(bridge)?;
                     let eng = if mode == "cycles" { BlenderEngine::Cycles } else { BlenderEngine::Eevee };
                     let tmp_path = out_path.map(|s| s.to_string()).unwrap_or_else(|| "/tmp/hb_mcp_render.png".into());
-                    let st = b.render_still(Some(&session.scene), Path::new(&tmp_path), eng, w, h, samples, frame as u32)?;
+                    let bs = blender_scene(&session.scene, frame, w as f64 / h.max(1) as f64);
+                    let st = b.render_still(Some(&bs), Path::new(&tmp_path), eng, w, h, samples, frame as u32)?;
                     let mut content = vec![json!({"type":"text","text":format!("Blender {} render ({}x{}, {} spp, {:.1}ms, device={}) -> {}", mode, w, h, samples, st.render_ms, st.device, tmp_path)})];
                     if out_path.is_none() {
                         if let Ok(bytes) = std::fs::read(&tmp_path) {
@@ -363,7 +371,7 @@ fn dispatch_tool(
                 }
                 "pathtrace" => {
                     let ev = evaluate_frame(&session.scene, frame);
-                    let img = render_pathtrace(&session.scene, &ev, &PathTraceOptions { width: w, height: h, samples, max_bounces: 10, denoise, seed: 42 });
+                    let img = render_pathtrace(&session.scene, &ev, &PathTraceOptions { width: w, height: h, samples, denoise, ..PathTraceOptions::default() });
                     let png = img.encode_png();
                     let ms = t0.elapsed().as_secs_f64() * 1000.0;
                     if let Some(p) = out_path {
@@ -404,7 +412,8 @@ fn dispatch_tool(
                 }
                 "compile" => {
                     let p = args.get("path").and_then(|v| v.as_str()).ok_or("compile requires 'path'")?;
-                    let st = b.compile_to_blend(&session.scene, Path::new(p))?;
+                    let bs = blender_scene(&session.scene, session.scene.timeline.start_frame as f64, 4.0 / 3.0);
+                    let st = b.compile_to_blend(&bs, Path::new(p))?;
                     Ok(vec![json!({"type":"text","text":format!("Compiled native .blend -> {} ({} objs, {} mats, {} rigs, {:.1}ms)", p, st.objects, st.materials, st.rigs, st.compile_ms)})])
                 }
                 "inspect" => {

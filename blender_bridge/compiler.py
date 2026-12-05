@@ -122,6 +122,48 @@ def configure_cycles_device(scene: bpy.types.Scene, prefer_gpu: bool = True) -> 
     return device_label
 
 
+def configure_render_look(scene: bpy.types.Scene) -> None:
+    """Pin the settings HyperBlend's path tracer mirrors (Blender 5.x defaults, set explicitly so a
+    .blend renders the same regardless of the user's startup file)."""
+    settings = {
+        "max_bounces": 12,
+        "diffuse_bounces": 4,
+        "glossy_bounces": 4,
+        "transmission_bounces": 12,
+        "volume_bounces": 0,
+        "transparent_max_bounces": 8,
+        "sample_clamp_direct": 0.0,
+        "sample_clamp_indirect": 10.0,
+        "blur_glossy": 1.0,
+        "caustics_reflective": True,
+        "caustics_refractive": True,
+        "pixel_filter_type": "BLACKMAN_HARRIS",
+        "filter_width": 1.5,
+    }
+    cyc = getattr(scene, "cycles", None)
+    if cyc is not None:
+        for k, v in settings.items():
+            if hasattr(cyc, k):
+                try:
+                    setattr(cyc, k, v)
+                except Exception:
+                    pass
+    try:
+        scene.display_settings.display_device = "sRGB"
+    except Exception:
+        pass
+    vs = scene.view_settings
+    for attr, val in (("view_transform", "AgX"), ("look", "None"), ("exposure", 0.0), ("gamma", 1.0)):
+        try:
+            setattr(vs, attr, val)
+        except Exception:
+            pass
+    try:
+        vs.use_curve_mapping = False
+    except Exception:
+        pass
+
+
 # ---------------------------------------------------------------------------
 # Math / Orientation Helpers
 # ---------------------------------------------------------------------------
@@ -612,15 +654,24 @@ def _build_environment(scene: bpy.types.Scene, env: Dict[str, Any]) -> None:
 
     hdri_path = env.get("hdri_path")
     if hdri_path and os.path.isfile(hdri_path):
-        tex_coord = nodes.new("ShaderNodeTexCoord")
-        tex_coord.location = (-520, 0)
-        mapping = nodes.new("ShaderNodeMapping")
-        mapping.location = (-320, 0)
+        # Equirectangular world map. HyperBlend bakes its analytic presets into exactly this image, so the
+        # .blend and HyperBlend's path tracer light the scene identically. The default vector input is the
+        # world ray direction (Cycles equirect convention); the image is packed so the .blend is portable.
         env_tex = nodes.new("ShaderNodeTexEnvironment")
         env_tex.location = (-80, 0)
-        env_tex.image = bpy.data.images.load(hdri_path, check_existing=True)
-        links.new(tex_coord.outputs["Generated"], mapping.inputs["Vector"])
-        links.new(mapping.outputs["Vector"], env_tex.inputs["Vector"])
+        img = bpy.data.images.load(hdri_path, check_existing=True)
+        try:
+            img.colorspace_settings.name = "Linear Rec.709"
+        except Exception:
+            pass
+        try:
+            if img.packed_file is None:
+                img.pack()
+        except Exception:
+            pass
+        env_tex.image = img
+        env_tex.interpolation = "Linear"
+        env_tex.projection = "EQUIRECTANGULAR"
         links.new(env_tex.outputs["Color"], bg.inputs["Color"])
         return
 
@@ -780,6 +831,8 @@ def _build_camera(
     cdata = bpy.data.cameras.new(name=cam_id)
     cdata.lens = float(spec.get("lens_mm", 50.0))
     cdata.sensor_width = float(spec.get("sensor_width_mm", 36.0))
+    # HyperBlend defines the field of view along the image width for every aspect ratio.
+    cdata.sensor_fit = "HORIZONTAL"
     cdata.clip_start = 0.01
     cdata.clip_end = 1000.0
 
@@ -1392,8 +1445,9 @@ def compile_scene(
     scene.frame_set(start_frame)
     bpy.context.view_layer.update()
 
-    # 11. Auto-configure Cycles GPU + OIDN denoiser
+    # 11. Auto-configure Cycles GPU + OIDN denoiser, pin light paths and colour management
     configure_cycles_device(scene, prefer_gpu=True)
+    configure_render_look(scene)
 
     # 12. Save .blend if requested
     saved_blend: Optional[str] = None

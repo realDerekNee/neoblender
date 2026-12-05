@@ -6,8 +6,8 @@ use hb_dsl::SceneSession;
 use hb_export::export_by_extension;
 use hb_kernel::{analyze_scene_lint, evaluate_frame};
 use hb_render::{
-    render_blueprint_svg, render_filmstrip, render_pathtrace, render_studio, render_video_mp4,
-    PathTraceOptions, StudioOptions, StudioView, VideoMode,
+    prepare_scene_for_blender, render_blueprint_svg, render_filmstrip, render_pathtrace_with_stats, render_studio,
+    render_video_mp4, PathTraceOptions, StudioOptions, StudioView, VideoMode, ViewTransform,
 };
 use std::io::Read;
 use std::path::Path;
@@ -82,6 +82,8 @@ fn cmd_eval(args: &[String]) -> Result<(), String> {
     let mut samples = 32u32;
     let mut frame: Option<f64> = None;
     let mut no_denoise = false;
+    let mut look = ViewTransform::AgX;
+    let mut exposure = 0.0f32;
     let mut do_lint = false;
     let mut json_out = false;
 
@@ -116,6 +118,11 @@ fn cmd_eval(args: &[String]) -> Result<(), String> {
             "--samples" | "-s" if i + 1 < args.len() => { samples = args[i + 1].parse().unwrap_or(32); i += 2; }
             "--frame" | "-f" if i + 1 < args.len() => { frame = args[i + 1].parse().ok(); i += 2; }
             "--no-denoise" => { no_denoise = true; i += 1; }
+            "--look" | "--view-transform" if i + 1 < args.len() => {
+                look = ViewTransform::from_str_loose(&args[i + 1]).ok_or_else(|| format!("unknown view transform '{}' (agx|standard)", args[i + 1]))?;
+                i += 2;
+            }
+            "--exposure" if i + 1 < args.len() => { exposure = args[i + 1].parse().unwrap_or(0.0); i += 2; }
             "--lint" => { do_lint = true; i += 1; }
             "--json" => { json_out = true; i += 1; }
             p if script_path.is_none() => { script_path = Some(p.to_string()); i += 1; }
@@ -153,7 +160,9 @@ fn cmd_eval(args: &[String]) -> Result<(), String> {
         if p.extension().and_then(|e| e.to_str()) == Some("blend") {
             let b = BlenderBridge::discover(None)?;
             b.ensure_running()?;
-            let st = b.compile_to_blend(&session.scene, p)?;
+            let ev = evaluate_frame(&session.scene, eval_frame_num);
+            let bscene = prepare_scene_for_blender(&session.scene, &ev, width as f64 / height.max(1) as f64);
+            let st = b.compile_to_blend(&bscene, p)?;
             if !json_out {
                 println!("EXPORT {}: native .blend ({} objs, {:.1}ms)", out_str, st.objects, st.compile_ms);
             }
@@ -192,14 +201,17 @@ fn cmd_eval(args: &[String]) -> Result<(), String> {
     if let Some(ref p) = pathtrace_out {
         let t = Instant::now();
         let ev = evaluate_frame(&session.scene, eval_frame_num);
-        let img = render_pathtrace(
+        let (img, st) = render_pathtrace_with_stats(
             &session.scene,
             &ev,
-            &PathTraceOptions { width, height, samples, max_bounces: 10, denoise: !no_denoise, seed: 42 },
+            &PathTraceOptions { width, height, samples, denoise: !no_denoise, view: look, exposure, ..PathTraceOptions::default() },
         );
         img.save_png(Path::new(p))?;
         if !json_out {
-            println!("PATHTRACE {}: {}x{} {}spp denoise={} in {:.1}ms", p, width, height, samples, !no_denoise, t.elapsed().as_secs_f64() * 1000.0);
+            println!(
+                "PATHTRACE {}: {}x{} {}spp in {:.1}ms (trace {:.1}ms, denoise {:.1}ms via {})",
+                p, width, height, samples, t.elapsed().as_secs_f64() * 1000.0, st.trace_ms, st.denoise_ms, st.denoiser
+            );
         }
     }
 
@@ -230,20 +242,22 @@ fn cmd_eval(args: &[String]) -> Result<(), String> {
     if blend_out.is_some() || cycles_out.is_some() || eevee_out.is_some() {
         let b = BlenderBridge::discover(None)?;
         b.ensure_running()?;
+        let ev = evaluate_frame(&session.scene, eval_frame_num);
+        let bscene = prepare_scene_for_blender(&session.scene, &ev, width as f64 / height.max(1) as f64);
         if let Some(ref p) = blend_out {
-            let st = b.compile_to_blend(&session.scene, Path::new(p))?;
+            let st = b.compile_to_blend(&bscene, Path::new(p))?;
             if !json_out {
                 println!("BLEND {}: {} objs, {} mats, {} rigs, {} actions in {:.1}ms", p, st.objects, st.materials, st.rigs, st.actions, st.compile_ms);
             }
         }
         if let Some(ref p) = cycles_out {
-            let st = b.render_still(Some(&session.scene), Path::new(p), BlenderEngine::Cycles, width, height, samples, eval_frame_num as u32)?;
+            let st = b.render_still(Some(&bscene), Path::new(p), BlenderEngine::Cycles, width, height, samples, eval_frame_num as u32)?;
             if !json_out {
                 println!("CYCLES {}: {}x{} {}spp device={} in {:.1}ms", p, width, height, samples, st.device, st.render_ms);
             }
         }
         if let Some(ref p) = eevee_out {
-            let st = b.render_still(Some(&session.scene), Path::new(p), BlenderEngine::Eevee, width, height, samples, eval_frame_num as u32)?;
+            let st = b.render_still(Some(&bscene), Path::new(p), BlenderEngine::Eevee, width, height, samples, eval_frame_num as u32)?;
             if !json_out {
                 println!("EEVEE {}: {}x{} in {:.1}ms", p, width, height, st.render_ms);
             }

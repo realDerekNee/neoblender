@@ -622,7 +622,7 @@ impl Bvh {
 }
 
 #[inline]
-fn intersect_aabb_dist(
+pub(crate) fn intersect_aabb_dist(
     node: &BvhNode,
     origin: [f32; 3],
     inv_dir: [f32; 3],
@@ -652,7 +652,7 @@ fn intersect_aabb_dist(
 }
 
 #[inline]
-fn intersect_tri(
+pub(crate) fn intersect_tri(
     tri: &PackedTri,
     origin: [f32; 3],
     dir: [f32; 3],
@@ -823,23 +823,29 @@ pub fn flatten_scene_tris(
             world_nrm.push([wn.x as f32, wn.y as f32, wn.z as f32]);
         }
 
-        // Precompute geometric face normals + crease-aware vertex adjacency for crisp auto-smooth shading
-        let smooth_angle = if mesh.smooth_angle_deg > 1.0 { mesh.smooth_angle_deg } else { 35.0 };
-        let cos_crease = (smooth_angle.to_radians().cos()) as f32;
+        // Corner normals exactly like the Blender export (`compiler._build_mesh`): faces are smooth, edges
+        // whose dihedral angle exceeds `smooth_angle_deg` are marked sharp (<= 0: flat, >= 179.9: all
+        // smooth), and each corner takes the corner-angle-weighted average of the face normals in its
+        // smooth fan (Blender's split-normal algorithm). Non-manifold edges are treated as sharp.
+        let smooth_angle = mesh.smooth_angle_deg;
+        let cos_sharp = (smooth_angle.clamp(0.0, 180.0).to_radians().cos()) as f32;
+        let all_flat = smooth_angle <= 0.0;
+        let all_smooth = smooth_angle >= 179.9;
 
         let n_tris = mesh.indices.len();
         let mut tri_geo: Vec<[f32; 3]> = Vec::with_capacity(n_tris);
-        let mut tri_area_n: Vec<[f32; 3]> = Vec::with_capacity(n_tris);
-        let mut vert_tris: Vec<Vec<usize>> = vec![Vec::new(); n_verts];
+        let mut tri_vs: Vec<[usize; 3]> = Vec::with_capacity(n_tris);
+        let mut vert_tris: Vec<Vec<u32>> = vec![Vec::new(); n_verts];
 
         for (ti, &[ia, ib_raw, ic_raw]) in mesh.indices.iter().enumerate() {
             let (ib, ic) = if flip_winding { (ic_raw, ib_raw) } else { (ib_raw, ic_raw) };
             let (a, b, c) = (ia as usize, ib as usize, ic as usize);
             if a >= n_verts || b >= n_verts || c >= n_verts {
-                tri_geo.push([0.0, 0.0, 1.0]);
-                tri_area_n.push([0.0, 0.0, 0.0]);
+                tri_geo.push([0.0, 0.0, 0.0]);
+                tri_vs.push([0, 0, 0]);
                 continue;
             }
+            tri_vs.push([a, b, c]);
             let p0 = world_pos[a];
             let p1 = world_pos[b];
             let p2 = world_pos[c];
@@ -851,37 +857,107 @@ pub fn flatten_scene_tris(
             let clen = (cx * cx + cy * cy + cz * cz).sqrt();
             if clen < 1e-12 {
                 tri_geo.push([0.0, 0.0, 0.0]);
-                tri_area_n.push([0.0, 0.0, 0.0]);
                 continue;
             }
             tri_geo.push([cx / clen, cy / clen, cz / clen]);
-            tri_area_n.push([cx, cy, cz]);
-            vert_tris[a].push(ti);
-            vert_tris[b].push(ti);
-            vert_tris[c].push(ti);
+            vert_tris[a].push(ti as u32);
+            vert_tris[b].push(ti as u32);
+            vert_tris[c].push(ti as u32);
         }
 
-        let compute_corner_n = |vi: usize, gn: [f32; 3]| -> [f32; 3] {
-            let mut sx = 0.0f32;
-            let mut sy = 0.0f32;
-            let mut sz = 0.0f32;
-            for &nt in &vert_tris[vi] {
-                let ng = tri_geo[nt];
-                let d = ng[0] * gn[0] + ng[1] * gn[1] + ng[2] * gn[2];
-                if d >= cos_crease {
-                    let an = tri_area_n[nt];
-                    sx += an[0];
-                    sy += an[1];
-                    sz += an[2];
+        // corner_n[ti][k] = normal of corner k of triangle ti
+        let mut corner_n: Vec<[[f32; 3]; 3]> = tri_geo.iter().map(|g| [*g, *g, *g]).collect();
+        if !all_flat {
+            let corner_angle = |ti: usize, v: usize| -> f32 {
+                let [a, b, c] = tri_vs[ti];
+                let (o1, o2) = if v == a { (b, c) } else if v == b { (c, a) } else { (a, b) };
+                let pv = world_pos[v];
+                let d1 = [world_pos[o1][0] - pv[0], world_pos[o1][1] - pv[1], world_pos[o1][2] - pv[2]];
+                let d2 = [world_pos[o2][0] - pv[0], world_pos[o2][1] - pv[1], world_pos[o2][2] - pv[2]];
+                let l1 = (d1[0] * d1[0] + d1[1] * d1[1] + d1[2] * d1[2]).sqrt();
+                let l2 = (d2[0] * d2[0] + d2[1] * d2[1] + d2[2] * d2[2]).sqrt();
+                if l1 <= 0.0 || l2 <= 0.0 {
+                    return 0.0;
+                }
+                ((d1[0] * d2[0] + d1[1] * d2[1] + d1[2] * d2[2]) / (l1 * l2)).clamp(-1.0, 1.0).acos()
+            };
+            let mut parent: Vec<usize> = Vec::new();
+            for v in 0..n_verts {
+                let ts = &vert_tris[v];
+                let k = ts.len();
+                if k == 0 {
+                    continue;
+                }
+                parent.clear();
+                parent.extend(0..k);
+                fn find(p: &mut [usize], mut i: usize) -> usize {
+                    while p[i] != i {
+                        p[i] = p[p[i]];
+                        i = p[i];
+                    }
+                    i
+                }
+                if k > 1 {
+                    // other vertices of each incident triangle
+                    let others: Vec<[usize; 2]> = ts
+                        .iter()
+                        .map(|&t| {
+                            let [a, b, c] = tri_vs[t as usize];
+                            if v == a { [b, c] } else if v == b { [c, a] } else { [a, b] }
+                        })
+                        .collect();
+                    for i in 0..k {
+                        for &x in &others[i] {
+                            // all incident triangles sharing edge (v, x)
+                            let mut sharing = 0usize;
+                            let mut j_other = usize::MAX;
+                            for j in 0..k {
+                                if others[j][0] == x || others[j][1] == x {
+                                    sharing += 1;
+                                    if j != i {
+                                        j_other = j;
+                                    }
+                                }
+                            }
+                            if sharing != 2 || j_other == usize::MAX || j_other < i {
+                                continue;
+                            }
+                            let g1 = tri_geo[ts[i] as usize];
+                            let g2 = tri_geo[ts[j_other] as usize];
+                            let d = g1[0] * g2[0] + g1[1] * g2[1] + g1[2] * g2[2];
+                            if all_smooth || d >= cos_sharp {
+                                let ri = find(&mut parent, i);
+                                let rj = find(&mut parent, j_other);
+                                if ri != rj {
+                                    parent[ri] = rj;
+                                }
+                            }
+                        }
+                    }
+                }
+                // accumulate per fan
+                let mut acc: Vec<[f32; 3]> = vec![[0.0; 3]; k];
+                for i in 0..k {
+                    let t = ts[i] as usize;
+                    let w = corner_angle(t, v);
+                    let g = tri_geo[t];
+                    let r = find(&mut parent, i);
+                    acc[r][0] += g[0] * w;
+                    acc[r][1] += g[1] * w;
+                    acc[r][2] += g[2] * w;
+                }
+                for i in 0..k {
+                    let t = ts[i] as usize;
+                    let r = find(&mut parent, i);
+                    let s = acc[r];
+                    let l = (s[0] * s[0] + s[1] * s[1] + s[2] * s[2]).sqrt();
+                    let nrm = if l > 1e-12 { [s[0] / l, s[1] / l, s[2] / l] } else { tri_geo[t] };
+                    let [a, b, _c] = tri_vs[t];
+                    let kk = if v == a { 0 } else if v == b { 1 } else { 2 };
+                    corner_n[t][kk] = nrm;
                 }
             }
-            let len = (sx * sx + sy * sy + sz * sz).sqrt();
-            if len > 1e-12 {
-                [sx / len, sy / len, sz / len]
-            } else {
-                gn
-            }
-        };
+        }
 
         let _ = &world_nrm; // crease-aware normals supersede unsplit vertex normals
 
@@ -925,9 +1001,9 @@ pub fn flatten_scene_tris(
                 v0: p0,
                 e1,
                 e2,
-                n0: compute_corner_n(a, geo_n),
-                n1: compute_corner_n(b, geo_n),
-                n2: compute_corner_n(c, geo_n),
+                n0: corner_n[ti][0],
+                n1: corner_n[ti][1],
+                n2: corner_n[ti][2],
                 geo_n,
                 uv0,
                 uv1,

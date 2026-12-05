@@ -78,7 +78,7 @@ pub fn run_http_server(port: u16) -> Result<(), String> {
                 let guard = session.lock().unwrap();
                 let res = if mode == "pathtrace" {
                     let ev = evaluate_frame(&guard.scene, guard.scene.timeline.start_frame as f64);
-                    Ok(render_pathtrace(&guard.scene, &ev, &PathTraceOptions { width: w, height: h, samples, max_bounces: 5, denoise: true, seed: 42 }).encode_png())
+                    Ok(render_pathtrace(&guard.scene, &ev, &PathTraceOptions { width: w, height: h, samples, denoise: true, ..PathTraceOptions::default() }).encode_png())
                 } else {
                     let _ = sample_timeline_frames(&guard.scene, Some(1));
                     render_preview_png(&guard.scene, mode, w, h)

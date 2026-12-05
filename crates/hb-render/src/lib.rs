@@ -1,4 +1,11 @@
 pub mod bvh;
+pub mod cycles_tex;
+pub mod sampler;
+pub mod tonemap;
+pub mod envmap;
+pub mod microfacet;
+pub mod oidn;
+pub mod blender_prep;
 pub mod denoiser;
 pub mod image;
 pub mod pathtracer;
@@ -10,7 +17,9 @@ pub mod video;
 pub use bvh::{Bvh, BvhNode, PackedTri, RayHit};
 pub use denoiser::{denoise_atrous, DenoiseBuffers};
 pub use image::{aces_tonemap, hdr_to_rgba8, linear_to_srgb, linear_to_srgb_u8, ImageBuffer};
-pub use pathtracer::{render_pathtrace, PathTraceOptions};
+pub use pathtracer::{render_pathtrace, render_pathtrace_with_stats, PathTraceOptions, PathTraceStats};
+pub use tonemap::ViewTransform;
+pub use blender_prep::{baked_world_hdr, prepare_scene_for_blender};
 pub use procedural::{eval_environment, eval_material_albedo, eval_material_roughness};
 pub use studio::{render_filmstrip, render_studio, StudioOptions, StudioView};
 pub use svg::render_blueprint_svg;
@@ -470,6 +479,7 @@ mod tests {
             max_bounces: 6,
             denoise: true,
             seed: 1337,
+            ..PathTraceOptions::default()
         };
 
         let t0 = Instant::now();
@@ -509,6 +519,7 @@ mod tests {
             max_bounces: 4,
             denoise: true,
             seed: 7,
+            ..PathTraceOptions::default()
         };
         let dof_img = render_pathtrace(&dof_scene, &frame, &dof_opts);
         assert_eq!(dof_img.rgba.len(), 128 * 128 * 4);

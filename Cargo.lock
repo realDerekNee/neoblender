@@ -138,6 +138,7 @@ dependencies = [
  "flate2",
  "hb-ir",
  "rayon",
+ "serde_json",
 ]
 
 [[package]]

@@ -159,9 +159,10 @@ pub fn render_video_mp4(
                     width,
                     height,
                     samples: samples.max(1),
-                    max_bounces: 6,
+                    max_bounces: 12,
                     denoise,
                     seed: 42u64.wrapping_add(i as u64 * 1009),
+                    ..PathTraceOptions::default()
                 };
                 let img = render_pathtrace(scene, fr, &opts);
                 if let Err(e) = stdin.write_all(&img.rgba) {
