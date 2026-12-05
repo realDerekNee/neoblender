@@ -125,6 +125,7 @@ fn cmd_eval_scene(args: &[String], ir: Option<neoblender_ir::Scene>) -> Result<(
     let mut device = neoblender_render::RenderDevice::Auto;
     let mut do_lint = false;
     let mut json_out = false;
+    let mut mesh_only_glb = false;
 
     let mut i = 0;
     while i < args.len() {
@@ -232,6 +233,10 @@ fn cmd_eval_scene(args: &[String], ir: Option<neoblender_ir::Scene>) -> Result<(
                 do_lint = true;
                 i += 1;
             }
+            "--mesh-only-glb" => {
+                mesh_only_glb = true;
+                i += 1;
+            }
             "--json" => {
                 json_out = true;
                 i += 1;
@@ -297,7 +302,22 @@ fn cmd_eval_scene(args: &[String], ir: Option<neoblender_ir::Scene>) -> Result<(
                 );
             }
         } else {
-            let info = export_by_extension(&session.scene, p)?;
+            let info = if mesh_only_glb && p.extension().and_then(|e| e.to_str()) == Some("glb") {
+                // Blender's bpy.ops.export_scene.gltf defaults to no cameras/lights.
+                // Keep them in the native IR and render, but preserve export semantics.
+                let mut mesh_scene = session.scene.clone();
+                mesh_scene.cameras.clear();
+                mesh_scene.lights.clear();
+                mesh_scene.animations.retain(|track| {
+                    !matches!(
+                        track.channel,
+                        neoblender_ir::AnimChannel::CameraPos | neoblender_ir::AnimChannel::CameraTarget
+                    )
+                });
+                export_by_extension(&mesh_scene, p)?
+            } else {
+                export_by_extension(&session.scene, p)?
+            };
             if !json_out {
                 println!("EXPORT {}: {}", out_str, info);
             }

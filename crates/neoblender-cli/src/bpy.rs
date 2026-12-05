@@ -608,6 +608,7 @@ pub(crate) fn run(args: &[String]) -> Result<(), String> {
                 std::fs::write(path, serde_json::to_vec(&scene).map_err(|e| e.to_string())?)
                     .map_err(|e| e.to_string())?;
             }
+            render_args.push("--mesh-only-glb".into());
             render_args.extend(extra);
             super::cmd_eval_scene(&render_args, Some(scene))
         }
