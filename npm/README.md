@@ -62,7 +62,8 @@ Everything that needs threads, `dlopen`, subprocesses, sockets or the filesystem
 - Blender's exact AgX LUT (read from Blender.app): the analytic AgX fit is used
 - `load("mesh.glb")` and `.obj` / `.stl` / `.3mf` / `.usda` export (file-based APIs); `.glb` export works
 - `hb mcp`, `hb serve`
-- Multithreading: everything runs on one thread (studio quad ~0.1 s, 640x480 8 spp path trace 2-7 s)
+- Multithreading: everything runs on one thread (studio quad ~0.1 s; a 640x480 path trace at the default
+  12 spp takes 3.5-10 s in Node on an Apple M6, vs well under 1 s for native `hb` on the GPU)
 
 ## Determinism
 

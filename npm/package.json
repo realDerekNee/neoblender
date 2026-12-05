@@ -36,6 +36,7 @@
   "scripts": {
     "build": "scripts/build-wasm.sh",
     "test": "node test/identity.mjs",
-    "bench": "node test/bench.mjs"
+    "bench": "node test/bench.mjs",
+    "test:pack": "test/pack_smoke.sh"
   }
 }
