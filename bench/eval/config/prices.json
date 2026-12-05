@@ -1,11 +1,11 @@
 {
-  "_note": "USD per 1M tokens, standard (non-batch, uncached) tier, short-context prompts. TO VERIFY against each provider's live pricing page before any paid run. Model IDs other than Anthropic's are also TO VERIFY. Output prices include reasoning/thinking tokens (all three providers bill them as output).",
-  "verified": false,
+  "_note": "USD per 1M tokens, standard (non-batch, uncached) tier, short-context prompts. Verified 2026-12-04 against the live pricing pages below (all 10 model IDs and prices listed there). Output prices include reasoning/thinking tokens (all three providers bill them as output).",
+  "verified": true,
   "as_of": "2026-12-04",
   "sources": {
-    "anthropic": "Claude API skill model table (cache dated 2026-11-03); https://platform.claude.com/docs/en/about-claude/pricing",
-    "openai": "https://developers.openai.com/api/docs/pricing (fetched 2026-12-04; page snapshots disagreed between openai.com and developers.openai.com)",
-    "google": "https://aistudio.google.com/docs/pricing (fetched 2026-12-04; Gemini 3.x Flash prices rise 2027-01-01, gemini-4-argon deprecated 2026-12-15)"
+    "anthropic": "Claude API model table (2026-11-03), matches https://platform.claude.com/docs/en/about-claude/pricing",
+    "openai": "https://developers.openai.com/api/docs/pricing (re-checked 2026-12-04: gpt-6.2-astra 8/40, gpt-6.2-sol 2/10, short context <= 272K)",
+    "google": "https://aistudio.google.com/docs/pricing (re-checked 2026-12-04: gemini-4-carbon 4/20, gemini-4-neon 3/15; Gemini 3.x Flash prices rise 2027-01-01)"
   },
   "tokenizer_factor_vs_o200k": {
     "_note": "Estimated provider tokens per o200k_base token, used only by estimate_cost.py and the pre-run spend guard. TO VERIFY (Anthropic's count_tokens endpoint is free; OpenAI uses o200k-family tokenizers).",
