@@ -47,6 +47,15 @@ mod tests {
         assert!(helpers("p = box(1,1,0.1)\n_h = cyl(0.1, 0.3)\np = p | cut(_h)").is_empty());
         assert!(helpers("p = box(1,1,0.1)\nh = cyl(0.1, 0.3)\np = p | cut(h)\nhide(h)").is_empty());
         assert!(helpers("p = box(1,1,0.1)\nh = cyl(0.1, 0.3)\np = p | cut(h)\ndelete(h)").is_empty());
+        // The base of a consuming pipe assigned to a new name, while it still overlaps the result.
+        let base = helpers("bar = box(1,0.3,0.2)\n_post = cyl(0.1,0.4) | move(0.4,0,0.3)\npiece = bar | merge(_post)");
+        assert_eq!(base.len(), 1, "{base:?}");
+        assert!(base[0].starts_with("HELPER[bar]: still visible after merge() into piece"), "{base:?}");
+        assert!(helpers("t = box(0.1,0.1,0.1) | move(0.5,0,0)\nteeth = t | array_radial(4)")[0].starts_with("HELPER[t]"));
+        // Deliberate copies: moved away, plain transforms, or a hidden result.
+        assert!(helpers("a = box(1,1,1)\nb = a | cut(cyl(0.1,2)) | move(3,0,0)").is_empty());
+        assert!(helpers("a = box(1,1,1)\nb = a | move(0.2,0,0)").is_empty());
+        assert!(helpers("a = box(1,1,1)\n_b = a | merge(box(0.2,0.2,2))").is_empty());
     }
 
     #[test]

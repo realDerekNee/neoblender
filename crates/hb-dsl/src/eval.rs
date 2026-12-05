@@ -179,9 +179,32 @@ pub struct SceneSession {
     mat_counter: u32,
     inst_counter: u32,
     light_counter: u32,
-    /// Scene objects passed by name as the tool of `cut` / `union` / `intersect` / `merge` (op per object, first
-    /// use). Lint warns when one of them is still visible: a named cutter stays in the scene and fills its hole.
-    bool_tools: BTreeMap<String, &'static str>,
+    /// Scene objects consumed by name into another object (first use per object). Lint warns when one is still
+    /// visible: a named cutter stays in the scene and fills its hole, a merged part doubles the result.
+    helpers: BTreeMap<String, HelperUse>,
+}
+
+/// How a named scene object was consumed.
+#[derive(Debug, Clone)]
+enum HelperUse {
+    /// Passed as the tool of `cut` / `union` / `intersect` / `merge`.
+    Tool(&'static str),
+    /// The start of a pipe (with a boolean / merge / array / mirror step) assigned to another name.
+    Base { op: &'static str, into: String },
+}
+
+/// Canonical name of a pipe step whose result contains or covers its input mesh.
+fn consuming_op(op: &str) -> Option<&'static str> {
+    Some(match op {
+        "cut" | "sub" | "diff" => "cut",
+        "union" | "add" => "union",
+        "intersect" => "intersect",
+        "merge" => "merge",
+        "array_linear" => "array_linear",
+        "array_radial" => "array_radial",
+        "mirror" => "mirror",
+        _ => return None,
+    })
 }
 
 impl Default for SceneSession {
@@ -202,7 +225,7 @@ impl SceneSession {
             mat_counter: 0,
             inst_counter: 0,
             light_counter: 0,
-            bool_tools: BTreeMap::new(),
+            helpers: BTreeMap::new(),
         }
     }
 
@@ -213,24 +236,43 @@ impl SceneSession {
         self.mat_counter = 0;
         self.inst_counter = 0;
         self.light_counter = 0;
-        self.bool_tools.clear();
+        self.helpers.clear();
     }
 
-    /// Scene lint (`hb_kernel::analyze_scene_lint`) plus session-level warnings: visible objects that were used
-    /// as boolean / merge tools.
+    /// Scene lint (`hb_kernel::analyze_scene_lint`) plus session-level warnings: named objects that were consumed
+    /// into another object (boolean / merge tools, or the base of a boolean / merge / array / mirror pipe
+    /// assigned to a new name) but are still visible.
     pub fn lint(&self, check_temporal: bool) -> LintReport {
         let mut report = analyze_scene_lint(&self.scene, check_temporal);
-        for (id, op) in &self.bool_tools {
-            if self.scene.objects.get(id).is_some_and(|o| o.visible) {
-                let effect = match *op {
-                    "cut" => "fills the hole it cut",
-                    "intersect" => "covers the result",
-                    _ => "doubles the joined geometry",
-                };
-                report.warnings.push(format!(
-                    "HELPER[{id}]: {op}() tool is still a visible object ({effect}); rename to _{id} (hidden helper) or hide({id})"
-                ));
+        let visible = |id: &str| self.scene.objects.get(id).is_some_and(|o| o.visible);
+        for (id, used) in &self.helpers {
+            if !visible(id) {
+                continue;
             }
+            let what = match used {
+                HelperUse::Tool(op) => {
+                    let effect = match *op {
+                        "cut" => "fills the hole it cut",
+                        "intersect" => "covers the result",
+                        _ => "doubles the joined geometry",
+                    };
+                    format!("{op}() tool is still a visible object ({effect})")
+                }
+                HelperUse::Base { op, into } => {
+                    // Only when the two still overlap: `b = a | cut(h) | move(2,0,0)` is a deliberate copy.
+                    let overlap = visible(into)
+                        && match (self.resolve_aabb(&Value::ObjectRef(id.clone()), "lint"), self.resolve_aabb(&Value::ObjectRef(into.clone()), "lint")) {
+                            (Ok(a), Ok(b)) => (0..3).all(|k| a.min.to_array()[k].max(b.min.to_array()[k]) + 1e-6 < a.max.to_array()[k].min(b.max.to_array()[k])),
+                            _ => false,
+                        };
+                    if !overlap {
+                        continue;
+                    }
+                    let effect = if *op == "cut" || *op == "intersect" { "covers it" } else { "doubles part of it" };
+                    format!("still visible after {op}() into {into} ({effect})")
+                }
+            };
+            report.warnings.push(format!("HELPER[{id}]: {what}; rename to _{id} (hidden helper) or hide({id})"));
         }
         report
     }
@@ -282,6 +324,20 @@ impl SceneSession {
     fn exec_stmt(&mut self, stmt: &Stmt) -> Result<(), String> {
         match stmt {
             Stmt::Assign { name, expr, line } => {
+                // `new = old | ... | merge(x) | ...`: remember `old` as consumed (lint: still visible?).
+                let mut base_use = None;
+                let mut e = expr;
+                while let Expr::Pipe { lhs, op_name, .. } = e {
+                    if let Some(op) = consuming_op(op_name) {
+                        base_use = Some(op); // innermost consuming step wins
+                    }
+                    e = lhs;
+                }
+                if let (Some(op), Expr::Ident(root)) = (base_use, e) {
+                    if root != name && matches!(self.vars.get(root), Some(Value::ObjectRef(_))) && !name.starts_with('_') {
+                        self.helpers.entry(root.clone()).or_insert(HelperUse::Base { op, into: name.clone() });
+                    }
+                }
                 let val = self.eval_expr(expr).map_err(|e| format!("L{}: {}", line, e))?;
                 match val {
                     Value::Mesh(part) => {
@@ -1131,7 +1187,7 @@ impl SceneSession {
                 _ => None,
             };
             if let Some(op_name) = op_name {
-                self.bool_tools.entry(id.clone()).or_insert(op_name);
+                self.helpers.entry(id.clone()).or_insert(HelperUse::Tool(op_name));
             }
         }
 

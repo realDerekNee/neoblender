@@ -24,7 +24,7 @@ Use HyperBlend instead of writing verbose raw `bpy` scripts. HyperBlend compiles
 ### Pipe Operators (`|`)
 - Modeling: `bevel(amt, sel="all", segs=2)` · `shell(thick, open="top")` · `subsurf(levels=2)` · `decimate(ratio=0.5)`
 - Booleans: `cut(tool, at=[...])` · `union(tool, at=[...])` · `intersect(tool)` · `merge(other)` (keep cutter `segs` ≤ 96)
-  - Every `name = <mesh>` is a visible scene object, cutters and merged parts too. Pass helpers inline (`plate | cut(cyl(0.05, 0.3), at=[(0.4,0.2,0)])`) or name them `_hole` (hidden); `hide(obj)` hides one later.
+  - Every `name = <mesh>` stays a visible object after use: `b = a | merge(c)` leaves `a` and `c` in the scene too. Pass helpers inline (`plate | cut(cyl(0.05, 0.3), at=[(0.4,0.2,0)])`), name them `_c` (hidden), or `hide(c)`.
 - Arrays: `mirror(axis="x", merge=true)` · `array_linear(count, offset=(x,y,z))` · `array_radial(count, axis="z", angle=360)`
 - Placement: `move(x,y,z)` · `rot(rx,ry,rz)` · `scale(s)` · `fit(size, by="height")` · `ground()` · `on(target, gap=0)` · `align(target, x="center", y="center")` · `beside(target, dir="+x", gap=0)`
 - Material: `mat(preset, color=#rrggbb, metallic=0..1, roughness=0..1, ior=1.5, transmission=0..1, clearcoat=0..1, emission=#rrggbb, emission_strength=5, tex="noise"|"checker"|"wood"|"marble"|"brushed", scale=4)`
