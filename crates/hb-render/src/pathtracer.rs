@@ -12,7 +12,8 @@
 //! * Object-space procedural textures + bump identical to the node graphs the bridge writes
 //! * OIDN denoising (Accurate prefilter) with A-Trous fallback; AgX Base display transform
 
-use crate::bvh::{intersect_aabb_dist, intersect_tri, resolve_camera, Bvh};
+use crate::bvh::{resolve_camera, Bvh, PackedTri};
+use crate::bvh4::Bvh4;
 use crate::cycles_tex::{bump_params, eval_height, graph_from_fac};
 use crate::denoiser::{denoise_atrous, DenoiseBuffers};
 use crate::envmap::EnvMap;
@@ -277,131 +278,15 @@ struct Hit {
     tri: u32,
 }
 
-fn intersect(bvh: &Bvh, o: [f32; 3], d: [f32; 3], mut t_max: f32, skip: u32) -> Option<Hit> {
-    if bvh.nodes.is_empty() {
-        return None;
-    }
-    let idir = inv_dir(d);
-    let t_min = 0.0;
-    intersect_aabb_dist(&bvh.nodes[0], o, idir, t_min, t_max)?;
-    let mut stack = [0u32; 64];
-    let mut sp = 0usize;
-    let mut cur = 0u32;
-    let mut best: Option<Hit> = None;
-    loop {
-        let node = &bvh.nodes[cur as usize];
-        if node.tri_count > 0 {
-            let first = node.left_or_first as usize;
-            for idx in first..first + node.tri_count as usize {
-                if idx as u32 == skip {
-                    continue;
-                }
-                if let Some((t, u, v)) = intersect_tri(&bvh.tris[idx], o, d, 1e-7, t_max) {
-                    t_max = t;
-                    best = Some(Hit { t, u, v, tri: idx as u32 });
-                }
-            }
-            if sp == 0 {
-                break;
-            }
-            sp -= 1;
-            cur = stack[sp];
-        } else {
-            let l = node.left_or_first;
-            let r = l + 1;
-            let dl = intersect_aabb_dist(&bvh.nodes[l as usize], o, idir, t_min, t_max);
-            let dr = intersect_aabb_dist(&bvh.nodes[r as usize], o, idir, t_min, t_max);
-            match (dl, dr) {
-                (Some(a), Some(b)) => {
-                    let (near, far) = if a <= b { (l, r) } else { (r, l) };
-                    if sp < 64 {
-                        stack[sp] = far;
-                        sp += 1;
-                    }
-                    cur = near;
-                }
-                (Some(_), None) => cur = l,
-                (None, Some(_)) => cur = r,
-                (None, None) => {
-                    if sp == 0 {
-                        break;
-                    }
-                    sp -= 1;
-                    cur = stack[sp];
-                }
-            }
-        }
-    }
-    best
+#[inline]
+fn intersect(bvh: &Bvh4, o: [f32; 3], d: [f32; 3], t_max: f32, skip: u32) -> Option<Hit> {
+    bvh.intersect(o, d, inv_dir(d), t_max, skip).map(|(t, u, v, tri)| Hit { t, u, v, tri })
 }
 
 /// Shadow-ray transmittance: only the alpha-transparent part of surfaces lets light through
 /// (Cycles: glass/transmission blocks shadow rays). Returns 0 on any fully opaque hit.
-fn shadow(bvh: &Bvh, mats: &[MatInfo], o: [f32; 3], d: [f32; 3], t_max: f32, skip: u32, skip2: u32) -> f32 {
-    if bvh.nodes.is_empty() {
-        return 1.0;
-    }
-    let idir = inv_dir(d);
-    if intersect_aabb_dist(&bvh.nodes[0], o, idir, 0.0, t_max).is_none() {
-        return 1.0;
-    }
-    let mut stack = [0u32; 64];
-    let mut sp = 0usize;
-    let mut cur = 0u32;
-    let mut trans = 1.0f32;
-    let mut crossings = 0u32;
-    loop {
-        let node = &bvh.nodes[cur as usize];
-        if node.tri_count > 0 {
-            let first = node.left_or_first as usize;
-            for idx in first..first + node.tri_count as usize {
-                let i = idx as u32;
-                if i == skip || i == skip2 {
-                    continue;
-                }
-                let tri = &bvh.tris[idx];
-                if intersect_tri(tri, o, d, 1e-7, t_max).is_some() {
-                    let pass = mats[tri.mat_idx as usize].transparency;
-                    if pass <= 0.0 {
-                        return 0.0;
-                    }
-                    trans *= pass;
-                    crossings += 1;
-                    if crossings > MAX_TRANSPARENT || trans < 1e-4 {
-                        return 0.0;
-                    }
-                }
-            }
-            if sp == 0 {
-                return trans;
-            }
-            sp -= 1;
-            cur = stack[sp];
-        } else {
-            let l = node.left_or_first;
-            let r = l + 1;
-            let hl = intersect_aabb_dist(&bvh.nodes[l as usize], o, idir, 0.0, t_max).is_some();
-            let hr = intersect_aabb_dist(&bvh.nodes[r as usize], o, idir, 0.0, t_max).is_some();
-            match (hl, hr) {
-                (true, true) => {
-                    if sp < 64 {
-                        stack[sp] = r;
-                        sp += 1;
-                    }
-                    cur = l;
-                }
-                (true, false) => cur = l,
-                (false, true) => cur = r,
-                (false, false) => {
-                    if sp == 0 {
-                        return trans;
-                    }
-                    sp -= 1;
-                    cur = stack[sp];
-                }
-            }
-        }
-    }
+fn shadow(bvh: &Bvh4, tris: &[PackedTri], mats: &[MatInfo], o: [f32; 3], d: [f32; 3], t_max: f32, skip: u32, skip2: u32) -> f32 {
+    bvh.transmittance(o, d, inv_dir(d), t_max, skip, skip2, MAX_TRANSPARENT, |i| mats[tris[i as usize].mat_idx as usize].transparency)
 }
 
 #[inline]
@@ -1180,6 +1065,7 @@ fn sample_closure(c: &Closure, wi: [f32; 3], u: [f32; 4]) -> Option<([f32; 3], [
 
 struct Ctx<'a> {
     bvh: Bvh,
+    bvh4: Bvh4,
     mats: Vec<MatInfo>,
     obj_inv: Vec<[[f32; 4]; 3]>,
     env: EnvMap,
@@ -1265,7 +1151,7 @@ fn trace_path(ctx: &Ctx, mut o: [f32; 3], mut d: [f32; 3], s: &mut Sampler) -> P
     let mut path_len = 0.0f32;
 
     loop {
-        let hit = intersect(&ctx.bvh, o, d, f32::INFINITY, skip);
+        let hit = intersect(&ctx.bvh4, o, d, f32::INFINITY, skip);
         let t_geo = hit.as_ref().map(|h| h.t).unwrap_or(f32::INFINITY);
 
         // Area lights are invisible to camera rays but visible to every other ray type.
@@ -1433,7 +1319,7 @@ fn trace_path(ctx: &Ctx, mut o: [f32; 3], mut d: [f32; 3], s: &mut Sampler) -> P
                 if !is_zero(f) {
                     let so = offset_origin(p, ng, ls.dir);
                     let tmax = if ls.dist.is_finite() { ls.dist * (1.0 - 1e-4) } else { f32::INFINITY };
-                    let vis = shadow(&ctx.bvh, &ctx.mats, so, ls.dir, tmax, h.tri, ls.skip_tri);
+                    let vis = shadow(&ctx.bvh4, &ctx.bvh.tris, &ctx.mats, so, ls.dir, tmax, h.tri, ls.skip_tri);
                     if vis > 0.0 {
                         let w = if ls.mis { power_heuristic(ls.pdf, bpdf) } else { 1.0 };
                         let c = scale(mul(mul(tp, f), ls.le), vis * w / ls.pdf);
@@ -1537,7 +1423,9 @@ pub fn render_pathtrace_with_stats(scene: &Scene, frame: &EvaluatedFrame, opts: 
         _ => (0.0, 1.0),
     };
 
+    let bvh4 = Bvh4::from_bvh(&bvh);
     let ctx = Ctx {
+        bvh4,
         bvh,
         mats,
         obj_inv,
@@ -1599,7 +1487,7 @@ pub fn render_pathtrace_with_stats(scene: &Scene, frame: &EvaluatedFrame, opts: 
     let t1 = Instant::now();
     let mut denoiser = "none";
     let final_hdr = if opts.denoise && w >= 4 && h >= 4 {
-        if let Some(out) = crate::oidn::denoise(wu, h as usize, &color, Some(&albedo), Some(&normal)) {
+        if let Some(out) = crate::oidn::denoise(wu, h as usize, &color, Some(&albedo), Some(&normal), spp) {
             denoiser = "oidn";
             out
         } else {

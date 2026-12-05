@@ -8,8 +8,9 @@
 //! Prefilter: "Fast" by default (albedo/normal passed as-is, `cleanAux = false`). Cycles defaults to
 //! "Accurate" (denoise the guides first); on the showcase scenes at 24 spp both give the same PSNR against a
 //! 1024 spp Cycles reference while Fast is ~6x cheaper (180 ms vs 1.2 s at 640x480 on CPU), so it is the
-//! default. `HB_OIDN_PREFILTER=accurate` restores Cycles' behaviour, `HB_OIDN_QUALITY=balanced|fast`
-//! trades quality for speed, `HB_OIDN_DEVICE=metal` tries the GPU device (slow to initialise per process).
+//! default. `HB_OIDN_PREFILTER=accurate` restores Cycles' behaviour. Network: "fast" for <= 64 spp
+//! (~85 ms, same PSNR as "high" on the showcase scenes), OIDN's "high" above; `HB_OIDN_QUALITY=fast|balanced|high`
+//! overrides, `HB_OIDN_DEVICE=metal` tries the GPU device (slow to initialise per process).
 
 use std::ffi::{c_char, c_void, CStr, CString};
 use std::path::PathBuf;
@@ -167,7 +168,7 @@ fn as_bytes(v: &[[f32; 3]]) -> (*const c_void, usize) {
 
 /// Denoise `color` (linear HDR) with optional albedo/normal guides. Returns `None` if OIDN is missing
 /// or reports an error, so callers can fall back.
-pub fn denoise(w: usize, h: usize, color: &[[f32; 3]], albedo: Option<&[[f32; 3]]>, normal: Option<&[[f32; 3]]>) -> Option<Vec<[f32; 3]>> {
+pub fn denoise(w: usize, h: usize, color: &[[f32; 3]], albedo: Option<&[[f32; 3]]>, normal: Option<&[[f32; 3]]>, spp: u32) -> Option<Vec<[f32; 3]>> {
     let n = w * h;
     if color.len() != n || n == 0 {
         return None;
@@ -215,7 +216,16 @@ pub fn denoise(w: usize, h: usize, color: &[[f32; 3]], albedo: Option<&[[f32; 3]
             "fast" => 4,
             "balanced" => 5,
             "high" => 6,
-            _ => 0,
+            // Default: the "fast" network for preview budgets (measured on the four showcase scenes at
+            // 24 spp: within +-0.2 dB PSNR of "high" against the Cycles reference, at half the cost),
+            // OIDN's default "high" for final-quality sample counts.
+            _ => {
+                if spp <= 64 {
+                    4
+                } else {
+                    0
+                }
+            }
         };
         let c_quality = CString::new("quality").unwrap();
         // Prefilter the auxiliary images ("Accurate" mode)

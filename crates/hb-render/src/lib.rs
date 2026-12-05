@@ -1,4 +1,5 @@
 pub mod bvh;
+mod bvh4;
 pub mod cycles_tex;
 pub mod sampler;
 pub mod tonemap;

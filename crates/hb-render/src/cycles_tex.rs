@@ -75,6 +75,7 @@ fn bi_mix(v0: f32, v1: f32, v2: f32, v3: f32, x: f32, y: f32) -> f32 {
 }
 
 /// Branch-free `grad3` (same result bit-for-bit: negation is a sign-bit flip), so the 8 corners vectorize.
+#[cfg_attr(target_arch = "aarch64", allow(dead_code))]
 #[inline(always)]
 fn grad3_bits(h: u32, x: f32, y: f32, z: f32) -> f32 {
     let h = h & 15;
@@ -84,8 +85,8 @@ fn grad3_bits(h: u32, x: f32, y: f32, z: f32) -> f32 {
     f32::from_bits(u.to_bits() ^ ((h & 1) << 31)) + f32::from_bits(v.to_bits() ^ ((h & 2) << 30))
 }
 
-/// Cycles `perlin_3d`, written as 8 corner lanes so LLVM vectorizes the Jenkins hashes (NEON/SSE),
-/// like Cycles' own SSE path. Bit-identical to the scalar port (checked in tests).
+/// Cycles `perlin_3d`. On aarch64 the 8 corner hashes and gradients run as two NEON vectors (like Cycles'
+/// own SSE path); elsewhere as 8 lanes LLVM may vectorize. Bit-identical to the scalar port (tested).
 #[inline]
 fn perlin_3d(x: f32, y: f32, z: f32) -> f32 {
     let (xi, fx) = floor_frac(x);
@@ -95,21 +96,85 @@ fn perlin_3d(x: f32, y: f32, z: f32) -> f32 {
     let v = fade(fy);
     let w = fade(fz);
     let (x0, y0, z0) = (xi as u32, yi as u32, zi as u32);
-    let mut h = [0u32; 8];
-    for (k, hk) in h.iter_mut().enumerate() {
-        let k = k as u32;
-        *hk = hash_uint3(x0.wrapping_add(k & 1), y0.wrapping_add((k >> 1) & 1), z0.wrapping_add(k >> 2));
-    }
-    let mut g = [0.0f32; 8];
-    for (k, gk) in g.iter_mut().enumerate() {
-        let px = if k & 1 != 0 { fx - 1.0 } else { fx };
-        let py = if k & 2 != 0 { fy - 1.0 } else { fy };
-        let pz = if k & 4 != 0 { fz - 1.0 } else { fz };
-        *gk = grad3_bits(h[k], px, py, pz);
-    }
+    let g = corner_grads(x0, y0, z0, fx, fy, fz);
     let a = bi_mix(g[0], g[1], g[2], g[3], u, v);
     let b = bi_mix(g[4], g[5], g[6], g[7], u, v);
     (1.0 - w) * a + w * b
+}
+
+#[cfg(target_arch = "aarch64")]
+#[inline(always)]
+fn corner_grads(x0: u32, y0: u32, z0: u32, fx: f32, fy: f32, fz: f32) -> [f32; 8] {
+    use std::arch::aarch64::*;
+    // SAFETY: NEON is part of the aarch64 baseline; all loads/stores are from local arrays.
+    unsafe {
+        macro_rules! rot {
+            ($x:expr, $k:literal) => {
+                vsriq_n_u32::<{ 32 - $k }>(vshlq_n_u32::<$k>($x), $x)
+            };
+        }
+        #[inline(always)]
+        unsafe fn hash4(kx: uint32x4_t, ky: uint32x4_t, kz: uint32x4_t) -> uint32x4_t {
+            let init = vdupq_n_u32(0xdead_beefu32.wrapping_add(3 << 2).wrapping_add(13));
+            let mut a = vaddq_u32(init, kx);
+            let mut b = vaddq_u32(init, ky);
+            let mut c = vaddq_u32(init, kz);
+            c = veorq_u32(c, b);
+            c = vsubq_u32(c, rot!(b, 14));
+            a = veorq_u32(a, c);
+            a = vsubq_u32(a, rot!(c, 11));
+            b = veorq_u32(b, a);
+            b = vsubq_u32(b, rot!(a, 25));
+            c = veorq_u32(c, b);
+            c = vsubq_u32(c, rot!(b, 16));
+            a = veorq_u32(a, c);
+            a = vsubq_u32(a, rot!(c, 4));
+            b = veorq_u32(b, a);
+            b = vsubq_u32(b, rot!(a, 14));
+            c = veorq_u32(c, b);
+            c = vsubq_u32(c, rot!(b, 24));
+            c
+        }
+        #[inline(always)]
+        unsafe fn grad4(h: uint32x4_t, x: float32x4_t, y: float32x4_t, z: float32x4_t) -> float32x4_t {
+            let h = vandq_u32(h, vdupq_n_u32(15));
+            let u = vbslq_f32(vcltq_u32(h, vdupq_n_u32(8)), x, y);
+            let m12 = vorrq_u32(vceqq_u32(h, vdupq_n_u32(12)), vceqq_u32(h, vdupq_n_u32(14)));
+            let vt = vbslq_f32(m12, x, z);
+            let v = vbslq_f32(vcltq_u32(h, vdupq_n_u32(4)), y, vt);
+            let su = vshlq_n_u32::<31>(vandq_u32(h, vdupq_n_u32(1)));
+            let sv = vshlq_n_u32::<30>(vandq_u32(h, vdupq_n_u32(2)));
+            let u = vreinterpretq_f32_u32(veorq_u32(vreinterpretq_u32_f32(u), su));
+            let v = vreinterpretq_f32_u32(veorq_u32(vreinterpretq_u32_f32(v), sv));
+            vaddq_f32(u, v)
+        }
+        let (x1, y1, z1) = (x0.wrapping_add(1), y0.wrapping_add(1), z0.wrapping_add(1));
+        let kx = vld1q_u32([x0, x1, x0, x1].as_ptr());
+        let ky = vld1q_u32([y0, y0, y1, y1].as_ptr());
+        let px = vld1q_f32([fx, fx - 1.0, fx, fx - 1.0].as_ptr());
+        let py = vld1q_f32([fy, fy, fy - 1.0, fy - 1.0].as_ptr());
+        let ga = grad4(hash4(kx, ky, vdupq_n_u32(z0)), px, py, vdupq_n_f32(fz));
+        let gb = grad4(hash4(kx, ky, vdupq_n_u32(z1)), px, py, vdupq_n_f32(fz - 1.0));
+        let mut out = [0.0f32; 8];
+        vst1q_f32(out.as_mut_ptr(), ga);
+        vst1q_f32(out.as_mut_ptr().add(4), gb);
+        out
+    }
+}
+
+#[cfg(not(target_arch = "aarch64"))]
+#[inline(always)]
+fn corner_grads(x0: u32, y0: u32, z0: u32, fx: f32, fy: f32, fz: f32) -> [f32; 8] {
+    let mut g = [0.0f32; 8];
+    for (k, gk) in g.iter_mut().enumerate() {
+        let kk = k as u32;
+        let h = hash_uint3(x0.wrapping_add(kk & 1), y0.wrapping_add((kk >> 1) & 1), z0.wrapping_add(kk >> 2));
+        let px = if k & 1 != 0 { fx - 1.0 } else { fx };
+        let py = if k & 2 != 0 { fy - 1.0 } else { fy };
+        let pz = if k & 4 != 0 { fz - 1.0 } else { fz };
+        *gk = grad3_bits(h, px, py, pz);
+    }
+    g
 }
 
 #[cfg(test)]
