@@ -36,6 +36,7 @@ type Handle = *mut c_void;
 struct Api {
     oidnNewDevice: unsafe extern "C" fn(i32) -> Handle,
     oidnCommitDevice: unsafe extern "C" fn(Handle),
+    #[cfg(target_os = "macos")]
     oidnNewMetalDevice: Option<unsafe extern "C" fn(*const *mut c_void, i32) -> Handle>,
     oidnGetDeviceError: unsafe extern "C" fn(Handle, *mut *const c_char) -> i32,
     oidnNewBuffer: unsafe extern "C" fn(Handle, usize) -> Handle,
@@ -119,6 +120,7 @@ fn load_api() -> Option<Api> {
         return Some(Api {
             oidnNewDevice: sym!(oidnNewDevice),
             oidnCommitDevice: sym!(oidnCommitDevice),
+            #[cfg(target_os = "macos")]
             oidnNewMetalDevice: {
                 let n = CString::new("oidnNewMetalDevice").unwrap();
                 let p = unsafe { dlsym(h, n.as_ptr()) };

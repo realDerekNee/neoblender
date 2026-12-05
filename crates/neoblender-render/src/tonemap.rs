@@ -302,14 +302,15 @@ fn agx_analytic(c: [f32; 3]) -> [f32; 3] {
         [-0.0182, -0.1006, 1.1187],
     ];
     const INSET: [[f32; 3]; 3] = [
-        [0.856_627_15, 0.137_318_97, 0.111_898_21],
-        [0.095_121_24, 0.761_241_99, 0.076_799_42],
-        [0.048_251_61, 0.101_439_04, 0.811_302_37],
+        // GLSL mat3 literals are column-major; mat3() above consumes rows.
+        [0.856_627_15, 0.095_121_24, 0.048_251_61],
+        [0.137_318_97, 0.761_241_99, 0.101_439_04],
+        [0.111_898_21, 0.076_799_42, 0.811_302_37],
     ];
     const OUTSET: [[f32; 3]; 3] = [
-        [1.127_100_6, -0.141_329_76, -0.141_329_76],
-        [-0.110_606_64, 1.157_823_7, -0.110_606_64],
-        [-0.016_493_94, -0.016_493_94, 1.251_936_4],
+        [1.127_100_6, -0.110_606_64, -0.016_493_94],
+        [-0.141_329_76, 1.157_823_7, -0.016_493_94],
+        [-0.141_329_76, -0.110_606_64, 1.251_936_4],
     ];
     let mut v = mat3(&INSET, mat3(&S2R, c));
     for x in v.iter_mut() {
@@ -381,12 +382,17 @@ mod tests {
     #[test]
     fn agx_monotonic_and_bounded() {
         let mut prev = -1.0f32;
+        let mut prev_analytic = -1.0f32;
         for k in -40..30 {
             let v = (k as f32 * 0.5).exp2();
             let d = display_encode([v, v, v], ViewTransform::AgX, 0.0);
             assert!(d[0] >= prev - 1e-4, "AgX must be monotonic");
             assert!((0.0..=1.0).contains(&d[0]));
             prev = d[0];
+            let analytic = agx_analytic([v; 3]);
+            assert!(analytic[0] >= prev_analytic - 1e-4, "analytic AgX must be monotonic");
+            assert!(analytic.iter().all(|x| (0.0..=1.0).contains(x)));
+            prev_analytic = analytic[0];
         }
         // mid grey 0.18 maps near Blender's AgX value (~0.47-0.50 display)
         let g = display_encode([0.18; 3], ViewTransform::AgX, 0.0)[0];

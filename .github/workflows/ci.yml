@@ -38,7 +38,9 @@ jobs:
         with:
           toolchain: stable
       - name: Build and test Metal renderer
-        run: cargo test --release -p neoblender-render
+        run: |
+          cargo test --release -p neoblender-render tests::gpu_matches_cpu
+          cargo test --release -p neoblender-render metal_nn::tests
 
   test-linux:
     name: Core tests & CLI (Linux x86_64)
@@ -50,6 +52,8 @@ jobs:
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with:
           toolchain: stable
+      - name: Install video encoder for integration tests
+        run: sudo apt-get update && sudo apt-get install -y ffmpeg
       - name: Run unit and integration tests (core crates)
         run: cargo test --release --workspace --exclude neoblender-bridge
       - name: Build release CLI binary
@@ -61,4 +65,3 @@ jobs:
           for s in examples/01_precision_flange.nb examples/02_studio_product_turntable.nb examples/03_robot_arm_ik.nb examples/04_architectural_pavilion.nb; do
             ./target/release/neoblender eval "$s" --lint
           done
-
