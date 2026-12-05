@@ -1,0 +1,233 @@
+{
+ "size": [
+  640,
+  480
+ ],
+ "reps": 7,
+ "scenes": {
+  "01_precision_flange": {
+   "base_8spp": {
+    "total_ms": 222.3,
+    "render_ms": 206.0,
+    "trace_ms": 115.7,
+    "denoise_ms": 84.7,
+    "device": "cpu",
+    "psnr_db": 42.6,
+    "ssim": 0.9892
+   },
+   "cpu_8spp": {
+    "total_ms": 217.8,
+    "render_ms": 201.4,
+    "trace_ms": 112.0,
+    "denoise_ms": 83.6,
+    "device": "cpu",
+    "psnr_db": 42.6,
+    "ssim": 0.9892
+   },
+   "gpu_8spp": {
+    "total_ms": 141.2,
+    "render_ms": 123.6,
+    "trace_ms": 35.0,
+    "denoise_ms": 83.1,
+    "device": "metal",
+    "psnr_db": 42.58,
+    "ssim": 0.9892
+   },
+   "base_24spp": {
+    "total_ms": 444.6,
+    "render_ms": 427.9,
+    "trace_ms": 336.8,
+    "denoise_ms": 85.2,
+    "device": "cpu",
+    "psnr_db": 42.85,
+    "ssim": 0.9908
+   },
+   "cpu_24spp": {
+    "total_ms": 429.9,
+    "render_ms": 413.1,
+    "trace_ms": 324.5,
+    "denoise_ms": 83.4,
+    "device": "cpu",
+    "psnr_db": 42.85,
+    "ssim": 0.9908
+   },
+   "gpu_24spp": {
+    "total_ms": 167.8,
+    "render_ms": 150.3,
+    "trace_ms": 62.1,
+    "denoise_ms": 82.9,
+    "device": "metal",
+    "psnr_db": 42.82,
+    "ssim": 0.9908
+   }
+  },
+  "02_studio_product_turntable": {
+   "base_8spp": {
+    "total_ms": 414.2,
+    "render_ms": 413.2,
+    "trace_ms": 320.1,
+    "denoise_ms": 84.7,
+    "device": "cpu",
+    "psnr_db": 36.13,
+    "ssim": 0.9573
+   },
+   "cpu_8spp": {
+    "total_ms": 408.5,
+    "render_ms": 407.5,
+    "trace_ms": 315.7,
+    "denoise_ms": 83.5,
+    "device": "cpu",
+    "psnr_db": 36.13,
+    "ssim": 0.9573
+   },
+   "gpu_8spp": {
+    "total_ms": 181.0,
+    "render_ms": 180.0,
+    "trace_ms": 89.0,
+    "denoise_ms": 82.8,
+    "device": "metal",
+    "psnr_db": 35.97,
+    "ssim": 0.9569
+   },
+   "base_24spp": {
+    "total_ms": 1025.6,
+    "render_ms": 1024.6,
+    "trace_ms": 931.3,
+    "denoise_ms": 85.3,
+    "device": "cpu",
+    "psnr_db": 37.65,
+    "ssim": 0.9704
+   },
+   "cpu_24spp": {
+    "total_ms": 1026.2,
+    "render_ms": 1025.2,
+    "trace_ms": 933.4,
+    "denoise_ms": 83.8,
+    "device": "cpu",
+    "psnr_db": 37.65,
+    "ssim": 0.9704
+   },
+   "gpu_24spp": {
+    "total_ms": 291.9,
+    "render_ms": 290.9,
+    "trace_ms": 198.9,
+    "denoise_ms": 84.0,
+    "device": "metal",
+    "psnr_db": 37.53,
+    "ssim": 0.9702
+   }
+  },
+  "03_robot_arm_ik": {
+   "base_8spp": {
+    "total_ms": 217.7,
+    "render_ms": 217.1,
+    "trace_ms": 126.8,
+    "denoise_ms": 85.0,
+    "device": "cpu",
+    "psnr_db": 41.02,
+    "ssim": 0.9901
+   },
+   "cpu_8spp": {
+    "total_ms": 213.5,
+    "render_ms": 213.0,
+    "trace_ms": 123.7,
+    "denoise_ms": 83.8,
+    "device": "cpu",
+    "psnr_db": 41.02,
+    "ssim": 0.9901
+   },
+   "gpu_8spp": {
+    "total_ms": 138.7,
+    "render_ms": 138.1,
+    "trace_ms": 50.1,
+    "denoise_ms": 82.9,
+    "device": "metal",
+    "psnr_db": 41.02,
+    "ssim": 0.9901
+   },
+   "base_24spp": {
+    "total_ms": 461.2,
+    "render_ms": 460.6,
+    "trace_ms": 369.9,
+    "denoise_ms": 84.9,
+    "device": "cpu",
+    "psnr_db": 41.72,
+    "ssim": 0.9918
+   },
+   "cpu_24spp": {
+    "total_ms": 449.8,
+    "render_ms": 449.2,
+    "trace_ms": 360.4,
+    "denoise_ms": 83.9,
+    "device": "cpu",
+    "psnr_db": 41.72,
+    "ssim": 0.9918
+   },
+   "gpu_24spp": {
+    "total_ms": 169.2,
+    "render_ms": 168.6,
+    "trace_ms": 79.7,
+    "denoise_ms": 83.1,
+    "device": "metal",
+    "psnr_db": 41.72,
+    "ssim": 0.9918
+   }
+  },
+  "04_architectural_pavilion": {
+   "base_8spp": {
+    "total_ms": 241.3,
+    "render_ms": 240.7,
+    "trace_ms": 149.1,
+    "denoise_ms": 84.8,
+    "device": "cpu",
+    "psnr_db": 41.56,
+    "ssim": 0.9845
+   },
+   "cpu_8spp": {
+    "total_ms": 237.6,
+    "render_ms": 237.1,
+    "trace_ms": 146.2,
+    "denoise_ms": 83.7,
+    "device": "cpu",
+    "psnr_db": 41.56,
+    "ssim": 0.9845
+   },
+   "gpu_8spp": {
+    "total_ms": 152.2,
+    "render_ms": 151.6,
+    "trace_ms": 61.7,
+    "denoise_ms": 83.1,
+    "device": "metal",
+    "psnr_db": 41.56,
+    "ssim": 0.9845
+   },
+   "base_24spp": {
+    "total_ms": 527.5,
+    "render_ms": 526.9,
+    "trace_ms": 435.6,
+    "denoise_ms": 85.1,
+    "device": "cpu",
+    "psnr_db": 42.58,
+    "ssim": 0.9877
+   },
+   "cpu_24spp": {
+    "total_ms": 519.9,
+    "render_ms": 519.3,
+    "trace_ms": 428.5,
+    "denoise_ms": 83.8,
+    "device": "cpu",
+    "psnr_db": 42.58,
+    "ssim": 0.9877
+   },
+   "gpu_24spp": {
+    "total_ms": 205.5,
+    "render_ms": 205.0,
+    "trace_ms": 115.0,
+    "denoise_ms": 83.1,
+    "device": "metal",
+    "psnr_db": 42.57,
+    "ssim": 0.9877
+   }
+  }
+ }
+}

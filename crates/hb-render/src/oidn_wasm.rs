@@ -26,6 +26,7 @@ pub fn denoise_on(
     _albedo: Option<&[[f32; 3]]>,
     _normal: Option<&[[f32; 3]]>,
     _spp: u32,
+    _gpu_ok: bool,
 ) -> Option<(Vec<[f32; 3]>, &'static str)> {
     None
 }

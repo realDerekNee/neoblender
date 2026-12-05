@@ -209,6 +209,11 @@ fn gpu() -> Result<&'static Gpu, String> {
     G.get_or_init(init).as_ref().map_err(|e| e.clone())
 }
 
+/// The path tracer's command queue (an `id<MTLCommandQueue>`), so OIDN's Metal device can share it.
+pub(crate) fn queue_ptr() -> Option<*mut c_void> {
+    gpu().ok().map(|g| Retained::as_ptr(&g.queue) as *mut c_void)
+}
+
 /// Name of the Metal device if the GPU backend is usable on this machine.
 pub fn device_name() -> Option<String> {
     gpu().ok().map(|g| g.name.clone())

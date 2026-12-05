@@ -105,6 +105,8 @@ const CLAMP_INDIRECT: f32 = 10.0 * 3.0;
 const FILTER_GLOSSY: f32 = 1.0;
 const COAT_IOR: f32 = 1.5;
 const WEIGHT_CUTOFF: f32 = 1e-5;
+/// Above this sample count a GPU-traced frame keeps OIDN on the CPU even when its Metal device is ready.
+const GPU_DENOISE_MAX_SPP: u32 = 16;
 
 // ---------------------------------------------------------------------------------------------
 // small vector helpers
@@ -1661,7 +1663,11 @@ fn finish_render(
     let t1 = Instant::now();
     let mut denoiser = "none";
     let final_hdr = if opts.denoise && w >= 4 && h >= 4 {
-        if let Some((out, on)) = crate::oidn::denoise_on(wu, h as usize, &color, Some(&albedo), Some(&normal), spp) {
+        // OIDN on Metal saves ~50 ms per 640x480 frame, but measured on Apple M6 it also slows the next
+        // GPU trace (up to 1.5x, GPU clock governor), so it only pays off for preview sample counts. A fixed
+        // per-request rule (not a timing threshold, which flip-flops between devices).
+        let gpu_ok = device != "metal" || spp <= GPU_DENOISE_MAX_SPP;
+        if let Some((out, on)) = crate::oidn::denoise_on(wu, h as usize, &color, Some(&albedo), Some(&normal), spp, gpu_ok) {
             denoiser = if on == "metal" { "oidn-metal" } else { "oidn" };
             out
         } else {

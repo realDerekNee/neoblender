@@ -35,6 +35,7 @@ type Handle = *mut c_void;
 struct Api {
     oidnNewDevice: unsafe extern "C" fn(i32) -> Handle,
     oidnCommitDevice: unsafe extern "C" fn(Handle),
+    oidnNewMetalDevice: Option<unsafe extern "C" fn(*const *mut c_void, i32) -> Handle>,
     oidnGetDeviceError: unsafe extern "C" fn(Handle, *mut *const c_char) -> i32,
     oidnNewBuffer: unsafe extern "C" fn(Handle, usize) -> Handle,
     oidnWriteBuffer: unsafe extern "C" fn(Handle, usize, usize, *const c_void),
@@ -109,6 +110,11 @@ fn load_api() -> Option<Api> {
         return Some(Api {
             oidnNewDevice: sym!(oidnNewDevice),
             oidnCommitDevice: sym!(oidnCommitDevice),
+            oidnNewMetalDevice: {
+                let n = CString::new("oidnNewMetalDevice").unwrap();
+                let p = unsafe { dlsym(h, n.as_ptr()) };
+                (!p.is_null()).then(|| unsafe { std::mem::transmute::<*mut c_void, unsafe extern "C" fn(*const *mut c_void, i32) -> Handle>(p) })
+            },
             oidnGetDeviceError: sym!(oidnGetDeviceError),
             oidnNewBuffer: sym!(oidnNewBuffer),
             oidnWriteBuffer: sym!(oidnWriteBuffer),
@@ -133,6 +139,10 @@ fn api() -> Option<&'static Api> {
 
 fn new_device(api: &'static Api, ty: i32, kind: &'static str) -> Option<Mutex<Device>> {
     let dev = unsafe { (api.oidnNewDevice)(ty) };
+    finish_device(api, dev, kind)
+}
+
+fn finish_device(api: &'static Api, dev: Handle, kind: &'static str) -> Option<Mutex<Device>> {
     if dev.is_null() {
         return None;
     }
@@ -187,7 +197,21 @@ pub fn enable_gpu_assist() {
 
 fn gpu_device() -> Option<&'static Mutex<Device>> {
     static DEV: OnceLock<Option<Mutex<Device>>> = OnceLock::new();
-    DEV.get_or_init(|| new_device(api()?, OIDN_DEVICE_TYPE_METAL, "metal")).as_ref()
+    DEV.get_or_init(|| {
+        let api = api()?;
+        // Share the path tracer's command queue when it exists, so both run as one GPU workload.
+        #[cfg(target_os = "macos")]
+        if std::env::var_os("HB_OIDN_OWN_QUEUE").is_none() {
+            if let (Some(f), Some(q)) = (api.oidnNewMetalDevice, crate::metal_pt::queue_ptr()) {
+                let dev = unsafe { f(&q, 1) };
+                if let Some(d) = finish_device(api, dev, "metal") {
+                    return Some(d);
+                }
+            }
+        }
+        new_device(api, OIDN_DEVICE_TYPE_METAL, "metal")
+    })
+    .as_ref()
 }
 
 type Key = (usize, usize, i32, bool, bool, bool);
@@ -395,10 +419,11 @@ unsafe fn run(d: &mut Device, key: Key, color: &[[f32; 3]], albedo: Option<&[[f3
 /// Denoise `color` (linear HDR) with optional albedo/normal guides. Returns `None` if OIDN is missing
 /// or reports an error, so callers can fall back.
 pub fn denoise(w: usize, h: usize, color: &[[f32; 3]], albedo: Option<&[[f32; 3]]>, normal: Option<&[[f32; 3]]>, spp: u32) -> Option<Vec<[f32; 3]>> {
-    denoise_on(w, h, color, albedo, normal, spp).map(|(v, _)| v)
+    denoise_on(w, h, color, albedo, normal, spp, true).map(|(v, _)| v)
 }
 
-/// [`denoise`], also returning the OIDN device that ran it ("cpu" / "metal").
+/// [`denoise`], also returning the OIDN device that ran it ("cpu" / "metal"). `gpu_ok = false` keeps
+/// this call on the primary device even when the GPU assist is enabled.
 pub fn denoise_on(
     w: usize,
     h: usize,
@@ -406,6 +431,7 @@ pub fn denoise_on(
     albedo: Option<&[[f32; 3]]>,
     normal: Option<&[[f32; 3]]>,
     spp: u32,
+    gpu_ok: bool,
 ) -> Option<(Vec<[f32; 3]>, &'static str)> {
     let n = w * h;
     if color.len() != n || n == 0 {
@@ -417,7 +443,7 @@ pub fn denoise_on(
     let key: Key = (w, h, quality_for(spp), accurate, albedo.is_some(), normal.is_some());
     let primary = device()?;
 
-    if GPU_ASSIST.load(Ordering::Relaxed) && primary.lock().map(|d| d.kind == "cpu").unwrap_or(false) {
+    if gpu_ok && GPU_ASSIST.load(Ordering::Relaxed) && primary.lock().map(|d| d.kind == "cpu").unwrap_or(false) {
         if let Some(gd) = gpu_device() {
             // Busy = a background build is running: do not wait for it.
             if let Ok(mut g) = gd.try_lock() {
