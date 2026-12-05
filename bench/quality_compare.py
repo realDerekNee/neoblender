@@ -119,14 +119,14 @@ def main():
 
         tw, th = 480, 360
         tiles = [
-            label_tile(p_hb, f"{args.tag} HyperBlend {args.hb_spp}spp+降噪",
+            label_tile(p_hb, f"{args.tag} HyperBlend {args.hb_spp}spp+Denoise",
                        f"{rec['hb']['render_ms']:.0f} ms · PSNR {rec['hb']['psnr_db']} · SSIM {rec['hb']['ssim']}", tw, th),
-            label_tile(p_hbh, f"{args.tag} HyperBlend {args.hb_high_spp}spp 无降噪",
+            label_tile(p_hbh, f"{args.tag} HyperBlend {args.hb_high_spp}spp Raw",
                        f"{rec['hb_high']['render_ms']:.0f} ms · PSNR {rec['hb_high']['psnr_db']} · SSIM {rec['hb_high']['ssim']}", tw, th),
             label_tile(p_cyc, f"Cycles {args.cyc_spp}spp+OIDN (Metal GPU)",
                        f"{rec['cycles_budget']['render_ms']:.0f} ms · PSNR {rec['cycles_budget']['psnr_db']} · SSIM {rec['cycles_budget']['ssim']}", tw, th),
-            label_tile(p_ref, f"Cycles {args.ref_spp}spp 参考图",
-                       "PSNR/SSIM 均以此图为基准", tw, th),
+            label_tile(p_ref, f"Cycles {args.ref_spp}spp Reference",
+                       "PSNR/SSIM reference baseline", tw, th),
         ]
         sheet = Image.new("RGB", (tw * 2 + 6, (th + 64) * 2 + 6), (8, 8, 10))
         for i, t in enumerate(tiles):

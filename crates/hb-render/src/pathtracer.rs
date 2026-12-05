@@ -1405,6 +1405,7 @@ fn trace_path(ctx: &Ctx, mut o: [f32; 3], mut d: [f32; 3], s: &mut Sampler) -> P
                     }
                 }
             }
+            #[allow(clippy::absurd_extreme_comparisons)]
             if n_vol >= MAX_VOLUME || bounce >= ctx.max_bounce {
                 break;
             }

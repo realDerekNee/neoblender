@@ -105,6 +105,7 @@ fn load_api() -> Option<Api> {
                 if p.is_null() {
                     continue;
                 }
+                #[allow(clippy::missing_transmute_annotations)]
                 unsafe { std::mem::transmute::<*mut c_void, _>(p) }
             }};
         }

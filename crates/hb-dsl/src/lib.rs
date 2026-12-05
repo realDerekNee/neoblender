@@ -1,3 +1,8 @@
+//! Declarative pipe-based 3D modeling, material, animation, and constraint DSL (`hb-dsl`).
+//!
+//! Implements the lexer, parser, AST, and transactional `SceneSession` evaluator with O(1)
+//! snapshot/rollback support and nearest-match error diagnostics.
+
 pub mod ast;
 pub mod eval;
 pub mod lexer;

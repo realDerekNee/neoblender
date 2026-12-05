@@ -1,3 +1,12 @@
+//! Unified HyperBlend CLI, MCP stdio server, and HTTP worker (`hb`).
+//!
+//! Subcommands:
+//! - `hb eval <script.hb> ...`: evaluate a DSL script and export meshes, renders, `.blend`, or MP4.
+//! - `hb inspect <file.blend>`: summarize an existing `.blend` file into compact semantic JSON.
+//! - `hb mcp`: start the 5-tool Model Context Protocol stdio server.
+//! - `hb serve [--port 8765]`: start the persistent HTTP worker.
+//! - `hb blender <status|shutdown>`: manage the persistent headless Blender bridge daemon.
+
 mod http;
 mod mcp;
 #[cfg(feature = "portable-math")]

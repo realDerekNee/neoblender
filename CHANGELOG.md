@@ -1,0 +1,45 @@
+# Changelog
+
+All notable changes to HyperBlend are documented in this file.
+
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [Unreleased] - v0.2-dev
+
+### Round 4 — Engine Parity, GPU Wavefront, Incremental Animation & Modeling Hardening
+- **Render Quality (Cycles Parity)**:
+  - Fixed Blackman-Harris pixel filter window width (`FILTER_WIDTH = 3.0`) to match Cycles `filter_width=1.5` radius, lifting raw 512 spp PSNR by +4.3 to +8.3 dB on hard-surface and architectural scenes.
+  - Added multiscatter GGX dielectric glass energy-compensation 16³ LUTs (`glass_e`, `glass_e_inv`, `glass_e_avg`, `glass_e_inv_avg`) on both CPU and Metal GPU.
+  - Fixed grazing smooth-normal reflection clamping, coplanar glass/transparent shadow pass-through (`skip_tri`), and Cycles bounce limit parity (`>` vs `>=`).
+  - Added homogeneous world volumetric scattering (`env(..., fog=..., fog_color=..., fog_anisotropy=...)`) with 3-channel spectral MIS distance sampling, Henyey-Greenstein phase function, volumetric NEE, and Blender `World.Volume` bridge parity (39.3 dB vs Cycles 512 spp).
+- **Render Speed (Metal GPU & Denoising)**:
+  - Implemented a split Metal Wavefront Path Tracer (`wf_raygen`, `wf_intersect`, `wf_shade`, `wf_shadow`, `wf_resolve`) with SIMD-group ballot compaction and indirect GPU dispatch, auto-selected for refractive/transparent/volumetric scenes.
+  - Replaced 3× finite-difference procedural bump queries with exact analytic 3D Perlin/FBM/Wave gradients (3× fewer Jenkins hashes per bump evaluation).
+  - Added variance-based GPU adaptive sampling (`HB_ADAPTIVE`), Metal function-constant pipeline specialization (`FC_HAS_TRANSPARENT`, `FC_HAS_VOLUME`), `MTLMathMode::Fast`, GPU scene/env/accumulation buffer pooling, and on-disk caches for GGX LUTs and baked environment maps.
+  - Tuned Metal NN UNet denoiser (`NSG=2`, `MTLMathMode::Fast`) for ~21% faster GPU denoising on Apple M4 Max.
+- **Animation Engine**:
+  - Added Catmull-Rom cubic Hermite spline (`ease="catmull_rom"`), shortest-arc quaternion SLERP (`ease="slerp"`), and `Clamp` / `Cycle` / `PingPong` track extrapolation.
+  - Added object & rig constraints: `look_at`, `copy_loc`, `copy_rot`, `limit_loc`, `bone_limit`, and explicit IK pole targets (`ik(..., pole=...)`).
+  - Built `IncrementalSceneTris` and `GpuAnimSession` for incremental per-frame updates: precomputes local crease-aware normals and Metal `Refit` BVHs once, patching and refitting only moved objects per frame (<0.3 ms/frame update cost).
+  - Added continuous camera + multi-substep object shutter motion blur (`--shutter`, `--motion-steps`) and SVGF-style screen-space temporal reprojection with 3×3 variance clamping (`TemporalFilter`) to suppress denoiser flicker across frames.
+- **Modeling Kernel**:
+  - Accelerated CSG booleans with dual-BVH triangle-pair localization (`overlapping_tri_masks`), BVH ray-parity fast inside/outside classification (`classify_inside_fast`), parallel `rayon::join` BSP build/split, and stack-allocated polygon splitting.
+  - Upgraded `bevel_mesh` with Eberly bridge-cut triangulation and global collinear vertex simplification to natively produce watertight chamfers/fillets on planar faces with CSG holes.
+  - Replaced `BTreeMap`/`BTreeSet` in Loop subdivision (`loop_subdivide_once`) with a flat sorted half-edge pass + exact open-boundary stencil (~2.1× faster), sped up `shell_mesh` and `array_linear`/`array_radial`, and upgraded `decimate_mesh` to centroid-averaged vertex clustering.
+- **Repository & Documentation**:
+  - Standardized all repository code, benchmarks, and docs to English; added `CONTRIBUTING.md`, `CODE_OF_CONDUCT.md`, `SECURITY.md`, `CHANGELOG.md`, issue/PR templates, GitHub Actions CI, and workspace rustdoc.
+
+### Round 3 — Metal NN Denoiser, Fast CSG & Warm Blender Bridge
+- Implemented hand-written Metal 4 compute UNet denoiser (`metal_nn.metal`) running OIDN 2.5 `rt_hdr_alb_nrm_small` weights directly on the path tracer's GPU buffers (~2.8 ms on Apple M6).
+- Lazily loaded Metal/Foundation frameworks so non-GPU CLI invocations pay zero Metal init overhead.
+- Sped up CSG welding/T-junction repair and vectorized Blender `.blend` compilation (`foreach_set` + empty homefile reset).
+
+### Round 2 — Hardware Metal Path Tracer & WASM/npm Package
+- Added hardware ray-tracing Metal GPU backend (`metal_pt.rs` / `metal_pt.metal`) matching the CPU path tracer statistically (>70 dB parity).
+- Added WebAssembly / npm package (`npm/`) with portable-math determinism.
+
+### Round 1 — Cycles-Matched Shading & BVH4 CPU Path Tracer
+- Replaced prototype shader with Cycles-matched Principled BSDF, Owen-scrambled Sobol sampler, 4-wide SIMD BVH4, spherical-rectangle area lights, importance-sampled environment maps, OIDN integration, and AgX view transform.
+
+## [0.1.0] - Initial Prototype
+- Pure-Rust declarative pipe DSL (`hb-dsl`), IR (`hb-ir`), watertight modeling/CSG/IK kernel (`hb-kernel`), CPU studio rasterizer + initial path tracer (`hb-render`), multi-format exporters (`hb-export`), persistent Blender bridge (`hb-blender`), and unified CLI/MCP/HTTP server (`hb-cli`).

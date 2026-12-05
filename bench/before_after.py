@@ -85,7 +85,7 @@ def main():
         tiles = [
             tile(pb, f"{a.before_tag} HyperBlend {bspp}spp", f"{a.before_note.replace('{scene}', s[:2])}PSNR {mb['psnr_db']} dB · SSIM {mb['ssim']}", tw, th),
             tile(pa, f"{a.after_tag} HyperBlend {aspp}spp", f"{a.after_note.replace('{scene}', s[:2])}PSNR {ma['psnr_db']} dB · SSIM {ma['ssim']}", tw, th),
-            tile(pr, f"Cycles {a.ref_spp}spp 参考图", "同一 .blend 导出 · 指标基准", tw, th),
+            tile(pr, f"Cycles {a.ref_spp}spp Reference", "Same .blend export · Metric baseline", tw, th),
         ]
         sheet = Image.new("RGB", (tw * 3 + 12, th + 64), (8, 8, 10))
         for i, t in enumerate(tiles):

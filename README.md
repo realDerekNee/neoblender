@@ -1,134 +1,131 @@
 # HyperBlend (`hb`)
 
-**Next-generation headless 3D modeling, animation, and PBR rendering engine built for AI agents — with 100% native `.blend` compatibility.**
+**A fast, pure-Rust headless 3D modeling, animation, and Cycles-matched PBR path-tracing engine — with native `.blend` export and WebAssembly support.**
 
-HyperBlend fuses the speed and token efficiency of a **2.8 MB pure-Rust modeling/animation/PBR path-tracing kernel** with the full production ecosystem of **Blender 5.3** via a zero-cold-start persistent headless daemon.
-
----
-
-## Measured Benchmarks (Apple M6 — 2 Super + 4 Performance + 6 Efficiency cores, 12-core GPU)
-
-Reproduce with `.venv-bpy/bin/python bench/fair_bench.py` (timings, 7 reps, medians),
-`bench/quality_compare.py` (render quality vs Cycles) and `bench/run_bench.py` (feature timings).
-Raw results: `bench/results/round0/` (v0.1.0) through `bench/results/round3/`.
-
-**Modeling + export** (`hb eval x.hb --out x.glb --lint`, fresh process) vs the equivalent `bpy` script
-(round 3, `bench/results/round3/fair_bench_M6.json`):
-
-| Showcase | Tokens, o200k (`hb` w/o comments vs `bpy`) | `hb` build + `.glb` | `bpy` cold process | `bpy` warm (already imported) | vs warm `bpy` |
-| :--- | :---: | :---: | :---: | :---: | :---: |
-| 01 Precision Flange | 480 vs 1,088 (2.27×) | 8.1 ms | 526 ms | 136 ms | 16.9× |
-| 02 Studio Product Turntable | 750 vs 1,196 (1.59×) | 3.8 ms | 425 ms | 29.8 ms | 7.8× |
-| 03 Robot Arm IK | 776 vs 1,896 (2.44×) | 3.5 ms | 420 ms | 33.7 ms | 9.6× |
-| 04 Architectural Pavilion | 557 vs 1,182 (2.12×) | 2.8 ms | 415 ms | 28.3 ms | 10.0× |
-
-`import bpy` alone costs ~360 ms, so the cold-process column is mostly Blender start-up; the warm column
-is what a persistent Blender worker pays per request. Round 3 made 01's CSG ~3.5x faster (identical meshes) and
-removed ~0.7 ms of process start-up that round 2's Metal backend had added to every call (Metal is now loaded
-on first GPU use). The typical agent call `--lint --out x.glb --render quad.png` takes 11-16 ms
-(was 17-33 ms at the start of round 3; `bench/stage_ab.py`, `bench/results/round3/stage_ab_final_M6.json`). The `bpy` scripts are simplified (no procedural
-shader graphs), so the token ratios are a lower bound for full parity, not a measured end-to-end saving.
-
-**Agent eval** (`bench/eval/`: 24 modeling / scene / lighting / animation tasks, 3 samples each, scored by IoU
-against reference geometry plus probes and checks; models driven through the local Claude Code CLI). Pass@1 when
-the model writes hb vs when it writes `bpy`: Fable 5.2 100% vs 90.3%, Opus 5.5 100% vs 94.4%, Sonnet 5.5 100% vs
-91.7%, Haiku 5.5 98.6% vs 91.7%, with 2.2–4.4× fewer code tokens and 1.6–2.7× lower latency; the hb prompt is
-~2,850 tokens longer because it carries SKILL.md (`bench/eval/results/sub_v3/summary.md`, `bench/eval/README.md`).
-
-**Built-in path tracer** (640×480, total CLI time of a fresh `hb eval` process, medians; `bench/stage_ab.py`,
-`bench/quality_compare.py`). The Metal GPU tracer (default on Apple GPUs with ray tracing, `--device cpu|gpu|auto`,
-env `HB_DEVICE`) is a port of the CPU tracer with the same sampler, so both give the same image (74–75 dB apart in
-`gpu_matches_cpu`). GPU renders up to 64 spp (and 2160×2160) are denoised on the GPU by a Metal port of OIDN 2.5's
-fast RT network (same weights; 2.8 ms instead of ~83 ms for OIDN on the CPU, PSNR within 0.02 dB of OIDN); larger
-renders use OIDN, A-Trous when Blender's OIDN library is not installed (`HB_DENOISER=metal-nn|oidn|atrous`).
-Quality is PSNR / SSIM against a Cycles 1024 spp render of the same exported `.blend`
-(`bench/results/round3/quality_M6.json`, `stage_ab_final_M6.json`):
-
-| Showcase | GPU 12 spp (default) | GPU 32 spp | 12 spp PSNR / SSIM | Cycles 32 spp (Metal GPU, warm daemon) | Cycles 32 spp PSNR |
-| :--- | :---: | :---: | :---: | :---: | :---: |
-| 01 Precision Flange | 67 ms | 102 ms | 42.7 dB / 0.990 | 1,885 ms | 50.1 dB |
-| 02 Studio Product Turntable | 130 ms | 267 ms | 36.6 dB / 0.963 | 2,073 ms | 41.6 dB |
-| 03 Robot Arm IK | 68 ms | 105 ms | 41.4 dB / 0.991 | 1,774 ms | 50.9 dB |
-| 04 Architectural Pavilion | 87 ms | 153 ms | 41.9 dB / 0.986 | 2,311 ms | 48.6 dB |
-
-**Default sample count**: the built-in path tracer renders **12 spp** unless `-s` / `samples` is given (CLI,
-MCP `hb_render`, `hb serve`, npm); Cycles / EEVEE keep 32. At the start of round 3 (32 spp default, OIDN on the
-CPU) a one-shot render took 177 / 342 / 179 / 228 ms for 42.8 / 37.9 / 41.9 / 42.8 dB, so the new default is
-2.6x faster for 0.04–1.3 dB less (`bench/results/round3/before_after_M6.json`, sheets from `bench/before_after.py`).
-One-shot renders are byte-identical run to run.
-
-Long-running processes (`hb mcp`, `hb serve`, `--mp4-pathtrace`) keep the GPU state warm. Back to back, a 640×480
-render then takes 29 / 91 / 29 / 48 ms at 12 spp and 16 / 36 / 15 / 21 ms at 4 spp (was 53 / 115 / 63 / 72 ms and
-38 / 58 / 35 / 45 ms with OIDN-Metal at the start of round 3); the first render in a process takes 40–115 ms
-(`bench/persistent_bench.py`, `bench/results/round3/persistent_*_M6.json`).
-
-v0.1.0's path tracer scored 18.1 / 19.0 / 22.2 / 22.2 dB against the same references (wrong camera framing
-on export, non-Cycles shading and lights), with 24 spp times of 227 / 745 / 226 / 345 ms. Side-by-side sheets:
-`bench/quality_compare.py` / `bench/before_after.py`.
-
-**Native `.blend` export** (`hb eval x.hb --blend x.blend` against the warm Blender daemon, 7-run medians):
-13.7–31.5 ms per call, of which 8.6–10.2 ms is the Blender-side compile (was 26.8–45.7 ms / 21.2–26.7 ms
-before round 3: the empty scene is now reset with `read_homefile(use_empty=True, use_factory_startup=True)`
-instead of `read_factory_settings`, and meshes are built with vectorized `foreach_set`). The generated files are
-unchanged: same meshes and the same scene / render / world / node / object settings for all tested scenes
-(`bench/blend_bench.py`, `bench/results/round3/blend_*_M6.json`). Starting the daemon costs ~360 ms once.
-
-> *Other measurements (round 1):* studio 4-view quad 11–27 ms, 3×3 filmstrip 15–26 ms, warm `.blend`
-> compile 28–34 ms (414 ms with daemon boot), 61-frame MP4 309 ms, MCP 5-turn session 8.8 ms (5 tools,
-> ~989 schema tokens), binary 1.9 MB with the Metal backend (1.8 MB before; 2.8 MB since round 3, 0.64 MB of it denoiser weights). Every generated `.blend` is reopened in
-> Blender 5.3 and its object / material / armature counts checked. Output is deterministic: the same script
-> gives byte-identical meshes, SVGs and renders on the same machine and device.
+HyperBlend combines a **~3 MB pure-Rust kernel** (watertight CSG booleans, multi-loop bevels, Loop subdivision, FK/FABRIK IK & constraints, Metal 4 wavefront path tracing, and a hand-written Metal UNet denoiser) with an optional persistent headless Blender bridge for full artist-editable `.blend` workflows.
 
 ---
 
-## Zero-install: WebAssembly / npm
+## Key Capabilities
 
-`npm/` packages the engine as WebAssembly (one 0.92 MB `.wasm`, 0.38 MB gzipped; Node >= 18 and browsers):
-`npx hyperblend eval scene.hb --out scene.glb --render quad.png --lint`. It covers the DSL, lint, `.glb`,
-studio quad / filmstrip, SVG blueprints and the path tracer (single-threaded, A-Trous, analytic AgX);
-Blender, ffmpeg, OIDN and file import stay native-only. Outputs are byte-identical to `hb` built with
-`--features portable-math`. Build with `npm/scripts/build-wasm.sh`; see [npm/README.md](npm/README.md).
+- **Cycles-Matched PBR Path Tracer (Metal GPU & Multi-Threaded CPU)**
+  - Principled BSDF with multiscatter GGX metals & dielectric glass LUTs, clearcoat, alpha transparency, depth of field, homogeneous world volumetrics (3-channel spectral MIS + Henyey-Greenstein phase), analytic 3D Perlin/FBM/Wave bump gradients, Blackman-Harris pixel filter, Owen-scrambled Sobol sampling, and AgX view transform.
+  - **Hybrid Wavefront / Megakernel Metal Backend**: split `wf_raygen` -> `wf_intersect` -> `wf_shade` -> `wf_shadow` -> `wf_resolve` with SIMD-group ballot compaction, indirect GPU dispatch, function-constant pipeline specialization, variance-based adaptive sampling, and a hand-written Metal 4 compute UNet denoiser (`rt_hdr_alb_nrm_small`).
+- **Incremental Animation & Temporally Stable Video**
+  - Keyframes with Linear, Ease, Cubic, Bezier, Spring, Bounce, Step, **Catmull-Rom spline**, and **Quaternion SLERP** interpolation plus `Clamp` / `Cycle` / `PingPong` extrapolation.
+  - Articulated FK + FABRIK IK rigs with **pole targets**, **bone rotation limits**, and object constraints (`look_at`, `copy_loc`, `copy_rot`, `limit_loc`).
+  - **Incremental per-frame updates**: precomputes local crease-aware normals and Metal `Refit` BVHs once; patches and refits only moved objects (<0.3 ms/frame).
+  - **Shutter motion blur** (continuous camera + multi-substep object blur) and **SVGF-style temporal reprojection + 3×3 variance clamping** for flicker-free MP4/GIF sequences.
+- **Watertight Modeling Kernel**
+  - Dual-BVH localized CSG booleans with BVH ray-parity fast classification + Generalized Winding Number fallback and T-junction seam repair.
+  - Native watertight multi-segment chamfer/fillet **bevel on planar faces with CSG holes** (Eberly bridge-cut triangulation), flat-sorted Loop subdivision with boundary stencils, even-thickness shell/solidify, arrays, and centroid-averaged decimation.
+- **Native Interop & Agent Ergonomics**
+  - Exports `.glb` (glTF 2.0 PBR + instancing + skeletal/keyframe animation), `.usda` (OpenUSD), `.obj`, `.stl`, `.3mf`, hidden-line SVG blueprints, H.264 MP4/GIF, and native `.blend` via a warm Unix-socket Blender bridge.
+  - Unified CLI (`hb`), 5-tool MCP stdio server (`hb mcp`), HTTP worker (`hb serve`), and a 0.92 MB WebAssembly / npm package (`npm/`).
 
 ---
 
 ## Architecture
 
-- **`crates/hb-ir`**: Shared double-precision Scene, Mesh, PBR/Procedural Material, Lighting, Camera, Rig/Bone, and Animation IR with structural hashing and delta-first diffing.
-- **`crates/hb-kernel`**: Watertight modeling primitives (`box`, `cyl`, `cone`, `prism`, `sphere`, `torus`, `capsule`, `extrude`, `revolve`, `loft`, `tube`), semantic edge/face selectors, polyhedral multi-segment bevels, hollow shell/solidify, Loop subsurf, BVH-localized Hybrid BSP + Generalized Winding Number CSG booleans, relational spatial placement (`on`, `align`, `beside`, `ground`), deterministic topology/contact/framing/temporal animation lint, and FK + FABRIK IK kinematics.
-- **`crates/hb-render`**: Dual-mode pure-Rust headless renderer — (1) multi-threaded CPU Studio Rasterizer (creased auto-smooth shading, SSAO-lite, 4-view quad sheets, 3×3 animation filmstrips with 3D motion trajectory trails), (2) path tracer that follows Blender 5.3 Cycles' formulas, running on the Metal GPU (hardware ray tracing) or multi-threaded on the CPU (Principled BSDF layering with multiscatter GGX, real dielectric Fresnel, Cycles bounce/clamp/filter-glossy rules, spherical-rectangle area lights, importance-sampled world, Blackman-Harris filter, AgX view transform; 4-wide BVH, Owen-scrambled Sobol, deterministic output) denoised on the GPU by a Metal port of OIDN 2.5's fast RT UNet (vendored Apache-2.0 weights) or with Intel OIDN 2.5 loaded from Blender's own library (A-Trous fallback when Blender is not installed), plus hidden-line dimensioned SVG blueprints and FFmpeg H.264 MP4 / GIF export.
-- **`crates/hb-export`**: Pure-Rust glTF 2.0 `.glb` (PBR + KHR extensions + `O(V)` instancing + animations + skeletal skinning) exporter & importer, `.obj`/`.mtl`, binary/ASCII `.stl`, `.3mf` with units, and OpenUSD `.usda` with `timeSamples`.
-- **`crates/hb-dsl`**: Ultra-compact declarative pipe + scene + timeline + rig/IK language (`HyperBlend DSL`) with transactional O(1) snapshots/rollback and nearest-match error scent diagnostics.
-- **`crates/hb-blender` + `blender_bridge/`**: Persistent headless Blender 5.3 Unix-socket JSON-RPC daemon compiling IR directly into artist-editable native `.blend` files (real Principled + procedural Shader Node graphs, shared mesh instances, Armatures, IK constraints, Blender 5.3 Layered Action F-Curves, Cycles Metal/CUDA GPU & EEVEE raytracing) and inspecting legacy `.blend` files into compact semantic summaries.
-- **`crates/hb-cli`**: Unified native binary (`hb`) providing CLI, an ultra-compact 5-tool MCP stdio server (`hb mcp`), and an HTTP worker (`hb serve`).
+```mermaid
+flowchart LR
+    DSL["HyperBlend DSL (.hb)<br/>CLI / MCP / HTTP / WASM"] --> IR["hb-ir<br/>Double-Precision Scene, Mesh,<br/>Material, Rig, Anim & Constraints"]
+    IR --> KERNEL["hb-kernel<br/>Dual-BVH CSG · Multi-Loop Bevel<br/>Loop Subsurf · Shell · FK/IK Solver"]
+    KERNEL --> RENDER["hb-render<br/>Metal Wavefront PT · CPU BVH4 PT<br/>Metal NN UNet · Temporal Filter<br/>Studio Raster · SVG · FFmpeg MP4"]
+    KERNEL --> EXPORT["hb-export<br/>glTF (.glb) · OpenUSD (.usda)<br/>OBJ · STL · 3MF"]
+    IR -. "Unix Socket JSON-RPC<br/>(Optional)" .-> BRIDGE["hb-blender + blender_bridge<br/>Native .blend Compiler<br/>Cycles / EEVEE"]
+```
+
+See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for detailed subsystem design.
+
+---
+
+## Visual Quality vs Blender Cycles
+
+Side-by-side comparisons against Blender Cycles (same exported `.blend`, Apple M4 Max):
+
+| Hard Surface (`01_precision_flange` — **49.92 dB** raw / 44.90 dB @ 12 spp) | Glass & Studio (`02_studio_product_turntable` — **39.10 dB** raw / 37.28 dB @ 12 spp) |
+| :---: | :---: |
+| ![Precision Flange Comparison](docs/images/01_precision_flange_compare.png) | ![Studio Product Turntable Comparison](docs/images/02_studio_product_turntable_compare.png) |
+
+| Glass Transmission (`q01` — **44.96 dB**, SSIM 0.991) | Rough Metals (`q03` — **46.88 dB**, SSIM 0.994) | World Volumetrics (`q05` — **39.32 dB**, 143 ms vs 29 s Cycles) |
+| :---: | :---: | :---: |
+| ![Glass Transmission](docs/images/q01_glass_transmission_compare.png) | ![Rough Metals](docs/images/q03_rough_metals_compare.png) | ![Volumetrics Fog](docs/images/q05_volumetrics_fog_compare.png) |
+
+---
+
+## Benchmarks (Apple M4 Max)
+
+Measured on **Apple M4 Max** (14 CPU cores, 32-core Metal 4 GPU, 36 GB RAM). Full methodology, reproduction commands, and feature breakdowns are in [docs/BENCHMARKS.md](docs/BENCHMARKS.md).
+
+### Persistent Metal Path Tracing + Denoising (640×480, 12 spp)
+
+| Showcase Scene | Warm Render Time (12 spp + Metal NN) | Raw 512 spp PSNR vs Cycles 1024 spp | 12 spp PSNR / SSIM | Cycles 32 spp PSNR |
+| :--- | :---: | :---: | :---: | :---: |
+| `01_precision_flange` | **20.9 ms** *(1.50× vs R3)* | **49.92 dB** *(+8.32 dB)* | 44.90 dB / 0.991 | 50.05 dB |
+| `02_studio_product_turntable` | **46.5 ms** *(2.37× vs R3)* | **39.10 dB** *(+1.72 dB)* | 37.28 dB / 0.963 | 41.54 dB |
+| `03_robot_arm_ik` | **21.9 ms** *(1.69× vs R3)* | **49.01 dB** *(+7.27 dB)* | 44.62 dB / 0.992 | 50.88 dB |
+| `04_architectural_pavilion` | **55.7 ms** *(2.57× vs R3)* | **47.00 dB** *(+4.32 dB)* | 43.71 dB / 0.988 | 48.61 dB |
+
+### Animation Sequence & Modeling Kernel (Apple M4 Max)
+
+- **61-frame Path-Traced MP4 (`02_studio_product_turntable`, 640×480, 12 spp)**: **8.82 s** total (`144.5 ms/frame`, **1.53× faster** than full rebuild; incremental scene+BVH refit = **0.22 ms/frame**; shutter=0.5 motion blur + temporal filter reduces flicker RMS by **15.0%**).
+- **Modeling Kernel**: 3-op CSG sphere/cube/cylinders **34.4 ms** (**1.38×**), Loop subsurf level 4 (27,648 tris) **4.80 ms** (**2.12×**), 64-seg cup shell + 24× array (24,576 tris) **3.46 ms** (**1.51×**), native watertight multi-loop bevel after CSG cut **2.35 ms** — all **100% watertight (`nm=0`)**.
+
+Reproduce locally:
+```bash
+cargo build --release -p hb-cli --bin hb --example warm_render
+GAPS=0 SPP=4,12,32 python3 bench/persistent_bench.py bench_persistent.json
+python3 bench/quality_compare.py --out /tmp/hb_quality --hb-spp 12 --hb-high-spp 512 --cyc-spp 32 --ref-spp 1024
+```
 
 ---
 
 ## Quickstart
 
 ```bash
-# Build release binary (~2.8 MB)
-cargo build --release
+# Build the release CLI binary
+cargo build --release -p hb-cli --bin hb
 
-# One-shot modeling + lint + .glb + 4-view quad + 3x3 filmstrip + PBR path trace + native .blend
+# Model, lint, export .glb, studio 4-view quad, and Metal path trace
 ./target/release/hb eval examples/02_studio_product_turntable.hb \
   --lint \
   --out out/product.glb \
   --render out/quad.png --view quad \
-  --filmstrip out/filmstrip.png \
-  --pathtrace out/pathtrace.png -W 800 -H 600 -s 32 \
-  --blend out/product.blend
+  --pathtrace out/product.png -W 800 -H 600 -s 16
 
-# Render 61-frame articulated IK animation to H.264 MP4 (~0.25s!)
-./target/release/hb eval examples/03_robot_arm_ik.hb --mp4 out/robot_ik.mp4 -W 640 -H 480
+# Render a 61-frame path-traced MP4 with motion blur and temporal stability
+./target/release/hb eval examples/02_studio_product_turntable.hb \
+  --mp4 out/product.mp4 --mp4-pathtrace --shutter 0.5 --motion-steps 4 -W 800 -H 600 -s 16
 
-# Render via persistent Blender 5.3 Cycles (Apple Metal GPU / OIDN)
-./target/release/hb eval examples/02_studio_product_turntable.hb --cycles out/cycles.png -W 800 -H 600 -s 32
+# Export native .blend or render with Blender Cycles (optional, requires Blender 5.2+)
+./target/release/hb eval examples/02_studio_product_turntable.hb --blend out/product.blend --cycles out/cycles.png
 
-# Inspect any existing human-made .blend file into compact agent JSON
-./target/release/hb inspect out/product.blend
-
-# Start ultra-compact 5-tool MCP server for AI agents
+# Start the 5-tool MCP server or HTTP worker
 ./target/release/hb mcp
+./target/release/hb serve --port 8765
 ```
 
-See [SKILL.md](SKILL.md) for the full agent DSL guide, [grammar/hyperblend.gbnf](grammar/hyperblend.gbnf) for constrained decoding, and [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for system design details.
+## Workspace Crates
+
+| Crate | Purpose |
+| :--- | :--- |
+| `crates/hb-ir` | Double-precision scene, mesh, material, lighting, camera, rig, animation, and constraint IR |
+| `crates/hb-kernel` | Watertight primitives, dual-BVH CSG, multi-loop bevel, Loop subsurf, shell, FK/IK solver, lint |
+| `crates/hb-render` | Metal wavefront/megakernel path tracer, CPU BVH4 tracer, Metal NN denoiser, temporal filter, studio raster, SVG, MP4 |
+| `crates/hb-export` | Pure-Rust `.glb`, `.usda`, `.obj`, `.stl`, `.3mf` exporters and importers |
+| `crates/hb-dsl` | Declarative pipe + timeline + rig/constraint DSL with O(1) snapshots |
+| `crates/hb-blender` | Persistent Unix-socket JSON-RPC bridge to headless Blender (`blender_bridge/`) |
+| `crates/hb-cli` | Unified `hb` binary (CLI, MCP stdio server, HTTP worker) |
+| `npm/` | Zero-install WebAssembly build (`npx hyperblend`) |
+
+## Documentation & Community
+
+- [Architecture Specification](docs/ARCHITECTURE.md)
+- [Benchmarks & Reproduction Guide](docs/BENCHMARKS.md)
+- [Agent DSL Reference](SKILL.md) & [GBNF Grammar](grammar/hyperblend.gbnf)
+- [Contributing Guide](CONTRIBUTING.md) · [Code of Conduct](CODE_OF_CONDUCT.md) · [Security Policy](SECURITY.md) · [Changelog](CHANGELOG.md)
+
+## License
+
+License selection is pending maintainer decision (see release notes / repository metadata once finalized). Vendored OIDN fast-RT weights in `crates/hb-render/weights/` are licensed under Apache-2.0.

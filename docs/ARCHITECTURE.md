@@ -48,21 +48,53 @@ AI Agent (Fused 5-Tool MCP / CLI / HTTP API, <1k schema tokens)
 ### Path tracer devices
 
 `crates/hb-render/src/pathtracer.rs` prepares the scene once (triangles, materials, light-selection CDFs,
-baked world map with its sampling CDFs, multiscatter-GGX tables, camera). The CPU loop traces it with a
-4-wide BVH. On macOS with a ray-tracing GPU, `metal_pt.rs` uploads the same data, builds two hardware
-acceleration structures and runs `metal_pt.metal`, a line-by-line MSL port of the CPU path loop.
-- Opaque triangles: closest hit, plus any-hit shadow rays.
-- Alpha-transparent triangles: non-opaque, so shadow queries multiply their pass-through fraction.
+baked world map with its sampling CDFs, multiscatter-GGX metal and dielectric glass tables, camera). The CPU
+loop traces it with a 4-wide BVH (`bvh4.rs`) and skips CPU SAH BVH construction completely when running on GPU.
+On macOS with a ray-tracing GPU, `metal_pt.rs` uploads the scene (cached across unchanged-scene renders via a
+128-bit content hash), builds two hardware acceleration structures (opaque and alpha-transparent), and runs
+`metal_pt.metal` with function-constant specialization (`FC_HAS_TRANSPARENT`, `FC_HAS_VOLUME`) and
+`MTLMathMode::Fast`:
+- **Hybrid Wavefront / Megakernel Execution**: Scenes with refractive glass, alpha transparency, or world
+  volumetrics automatically run the split wavefront pipeline (`wf_raygen` -> indirect-dispatched
+  `wf_intersect` -> `wf_shade` -> `wf_shadow` -> `wf_resolve` with SIMD-group ballot compaction), separating
+  hardware ray-tracing registers from BSDF shading and compacting finished paths every bounce. Opaque
+  non-volumetric scenes run the coherent 8×8 tile megakernel.
+- **Analytic Procedural Bump Gradients**: 3D Perlin, FBM, and Wave textures compute exact analytic derivatives
+  in a single pass (3× fewer Jenkins hashes than finite-difference bump queries).
+- **Adaptive Sampling**: Variance-based early stopping (`HB_ADAPTIVE`, default threshold `0.015` at ≥ 12 spp
+  with denoising) skips converged flat/background pixels while preserving full sample budgets on noisy regions.
+- **World Volumetrics**: Homogeneous world scattering (`env(..., fog=..., fog_color=..., fog_anisotropy=...)`)
+  uses 3-channel spectral MIS distance sampling, Henyey-Greenstein phase sampling, and volumetric NEE.
 
-Both devices use the same Owen-scrambled Sobol sampler, so a GPU render matches the CPU render up to float
-rounding (`gpu_matches_cpu` test: 74–75 dB). The AgX view transform is shared.
+Both CPU and GPU devices use the same Owen-scrambled Sobol sampler and AgX view transform (`gpu_matches_cpu`
+parity >50 dB with fast math, >70 dB with `HB_METAL_SAFE_MATH=1`).
 
-Long-running processes call `prepare_persistent()`. It warms Metal, and OIDN then builds a Metal plan per image size
-in the background, used for ≤ 16 spp GPU frames. Design notes from measuring on Apple M6:
-- Regenerating finished paths was slower than a nested per-sample loop.
-- 8×8 threadgroups beat 32×8.
-- OIDN's CPU path is matrix-unit bound (thread count has no effect).
-- An OIDN-Metal pass slows the next trace kernel.
+### Incremental Animation, Motion Blur & Temporal Stability
+
+Multi-frame path-traced sequences (`AnimSequenceRenderer` in `pathtracer.rs` + `GpuAnimSession` in `metal_pt.rs`)
+avoid full scene rebuilds per frame:
+- `IncrementalSceneTris` (`bvh.rs`) precomputes crease-aware local-space normals once per rigid object and
+  re-transforms only objects whose world matrix (or skin pose) changed between frames.
+- `GpuAnimSession` builds Metal acceleration structures with `MTLAccelerationStructureUsage::Refit` once,
+  patches only dirty triangle ranges into shared GPU buffers, and executes in-place hardware refits (<0.3 ms/frame).
+- **Shutter Motion Blur**: Continuous camera interpolation across `[t, t + shutter]` combined with stratified
+  multi-substep incremental refit accumulation (`--shutter`, `--motion-steps`) renders smooth camera and object
+  motion blur into a single denoised HDR buffer.
+- **Temporal Stability (`temporal.rs`)**: Screen-space world reprojection (using primary-hit depth in `acc_n.w`)
+  with depth/normal/albedo disocclusion rejection and 3×3 neighborhood variance clamping suppresses frame-to-frame
+  denoiser shimmer without ghosting.
+
+### Modeling Kernel (`hb-kernel`)
+
+- **Dual-BVH CSG Booleans (`csg.rs`, `bvh.rs`)**: `overlapping_tri_masks` restricts BSP construction strictly to
+  triangle pairs whose AABBs overlap; `rayon::join` builds and splits both BSP trees in parallel; `classify_inside_fast`
+  uses `O(log N)` BVH ray-parity with automatic Generalized Winding Number fallback near edges/seams.
+- **Multi-Loop Watertight Bevel (`modifiers.rs`)**: Global collinear vertex simplification preserves half-edge
+  pairing across CSG-split edges, while Eberly bridge-cut triangulation natively bevels planar faces with interior
+  CSG holes.
+- **Loop Subdivision & Modifiers (`modifiers.rs`)**: Flat sorted half-edge indexing replaces tree maps in
+  `loop_subdivide_once` (with exact open-boundary Loop stencils); `shell_mesh`, `array_linear`, `array_radial`,
+  and centroid-averaged `decimate_mesh` use pre-allocated flat passes.
 
 ### Denoisers
 

@@ -294,7 +294,7 @@ impl EnvMap {
         p_uv / (2.0 * PI * PI * st)
     }
 
-    /// Solid-angle pdf that [`sample`] would generate direction `d`.
+    /// Solid-angle pdf that [`Self::sample`] would generate direction `d`.
     #[inline]
     pub fn pdf(&self, d: [f32; 3]) -> f32 {
         if self.is_black() {

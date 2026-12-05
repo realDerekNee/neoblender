@@ -1,3 +1,10 @@
+//! Pure-Rust double-precision 3D modeling, kinematics, and geometry verification kernel (`hb-kernel`).
+//!
+//! Provides watertight primitives, semantic edge/face selectors, dual-BVH localized CSG booleans,
+//! multi-loop watertight bevels (including planar faces with CSG holes), even-thickness shelling,
+//! flat-sorted Loop subdivision, FK/FABRIK IK and constraint evaluation, relational placement,
+//! and deterministic topology/framing/temporal lint.
+
 pub mod bvh;
 pub mod csg;
 pub mod kinematics;

@@ -1,3 +1,11 @@
+//! Headless rendering engine (`hb-render`) for HyperBlend.
+//!
+//! Includes a fast CPU studio rasterizer (4-view quads and 3x3 animation filmstrips), a
+//! Cycles-matched physically-based path tracer (Metal GPU wavefront/megakernel and CPU BVH4),
+//! a hand-written Metal 4 compute UNet denoiser using OIDN 2.5 fast-RT weights, incremental
+//! per-frame animation rendering with motion blur and temporal reprojection stability filtering,
+//! hidden-line SVG blueprints, and FFmpeg MP4/GIF export.
+
 pub mod bvh;
 mod bvh4;
 pub mod cycles_tex;

@@ -1,3 +1,9 @@
+//! Pure-Rust 3D asset exporters and importers (`hb-export`).
+//!
+//! Supports glTF 2.0 binary (`.glb`) with PBR extensions, mesh instancing, skeletal skinning,
+//! and keyframe animations; OpenUSD ASCII (`.usda`) with `timeSamples`; Wavefront `.obj`/`.mtl`;
+//! binary and ASCII `.stl`; and `.3mf` with physical units.
+
 pub mod glb;
 pub mod obj_stl;
 pub mod threemf;

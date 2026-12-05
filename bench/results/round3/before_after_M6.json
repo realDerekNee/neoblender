@@ -1,40 +1,40 @@
 {
   "01_precision_flange": {
-    "第3轮开始的默认": {
+    "round3_start_default": {
       "psnr_db": 42.76,
       "ssim": 0.9912
     },
-    "现在的默认": {
+    "round3_end_default": {
       "psnr_db": 42.72,
       "ssim": 0.9899
     }
   },
   "02_studio_product_turntable": {
-    "第3轮开始的默认": {
+    "round3_start_default": {
       "psnr_db": 37.91,
       "ssim": 0.9729
     },
-    "现在的默认": {
+    "round3_end_default": {
       "psnr_db": 36.57,
       "ssim": 0.9625
     }
   },
   "03_robot_arm_ik": {
-    "第3轮开始的默认": {
+    "round3_start_default": {
       "psnr_db": 41.92,
       "ssim": 0.9921
     },
-    "现在的默认": {
+    "round3_end_default": {
       "psnr_db": 41.37,
       "ssim": 0.9909
     }
   },
   "04_architectural_pavilion": {
-    "第3轮开始的默认": {
+    "round3_start_default": {
       "psnr_db": 42.78,
       "ssim": 0.9883
     },
-    "现在的默认": {
+    "round3_end_default": {
       "psnr_db": 41.92,
       "ssim": 0.9856
     }
