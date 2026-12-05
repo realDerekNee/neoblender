@@ -1,0 +1,69 @@
+{
+ "run": "sub_v3",
+ "started": "2026-12-04T23:09:47",
+ "git_commit": "4555fe1",
+ "args": {
+  "models": "claudecode:claude-fable-5-2,claudecode:claude-opus-5-5,claudecode:claude-sonnet-5-5,claudecode:claude-haiku-5-5",
+  "tracks": "hb,bpy",
+  "tasks": "",
+  "samples": 3,
+  "repair": true,
+  "run": "sub_v3",
+  "max_tokens": 16000,
+  "effort": null,
+  "bpy_prompt": "bpy",
+  "jobs": 3,
+  "http_retries": 3,
+  "approve_spend": null,
+  "force_budget": false,
+  "price_as": null,
+  "dry_run": false,
+  "print_prompt": null
+ },
+ "models": [
+  "claudecode:claude-fable-5-2",
+  "claudecode:claude-opus-5-5",
+  "claudecode:claude-sonnet-5-5",
+  "claudecode:claude-haiku-5-5"
+ ],
+ "tracks": [
+  "hb",
+  "bpy"
+ ],
+ "tasks": [
+  "an01_turntable",
+  "an02_slide_lift",
+  "an03_bob_oscillate",
+  "an04_orbit_camera",
+  "an05_ik_reach",
+  "hs01_plate_holes",
+  "hs02_rounded_block",
+  "hs03_hollow_cup",
+  "hs04_vase_revolve",
+  "hs05_loft_tower",
+  "hs06_lbracket_extrude",
+  "hs07_gear_radial",
+  "hs08_bent_pipe",
+  "hs09_ladder_array",
+  "ml01_product_shot",
+  "ml02_glass_neon",
+  "ml03_three_point",
+  "ml04_sun_colors",
+  "sc01_table",
+  "sc02_shelf_align",
+  "sc03_colonnade",
+  "sc04_row_beside",
+  "sc05_snowman",
+  "sc06_benches_radial"
+ ],
+ "iou_threshold": 0.85,
+ "prices_verified": true,
+ "budget_usd": null,
+ "system_prompt_tokens": {
+  "hb": 2415,
+  "bpy": 435
+ },
+ "finished": "2026-12-04T23:20:40",
+ "elapsed_s": 652.5,
+ "spent_usd": 6.8111
+}

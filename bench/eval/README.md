@@ -139,6 +139,25 @@ turn. `--approve-spend` is not needed; `cost $` is the API-equivalent price of t
 $PY bench/eval/run_eval.py --models claudecode:claude-opus-5-5,claudecode:claude-sonnet-5-5 --samples 1 --repair --jobs 3 --run sub_pilot
 ```
 
+Subscription results (this machine's Claude Code, 24 tasks × 3 samples per track; bpy rows are the same
+replies in every run because its prompt did not change; `cost $` is API-equivalent, nothing was billed):
+
+| run (git) | Fable 5.2 hb / bpy | Opus 5.5 hb / bpy | Sonnet 5.5 hb / bpy | Haiku 5.5 hb / bpy |
+|---|--:|--:|--:|--:|
+| `sub_pilot_v1` (42bd6db, 1 sample) | 100 / 95.8 | 100 / 91.7 | 95.8 / 83.3 | 75.0 / 95.8 |
+| `sub_v2` (99477f1: helper note in SKILL.md) | 100 / 90.3 | 93.1 / 94.4 | 91.7 / 91.7 | 90.3 / 91.7 |
+| `sub_v3` (4555fe1: + inst pivot note, bare statements) | **100** / 90.3 | **100** / 94.4 | **100** / 91.7 | **98.6** / 91.7 |
+
+- What changed between runs: in the pilot 5 of 7 hb failures were named cutters / merged parts left visible
+  (lint `HELPER` and one SKILL.md line since 7b707ea / 99477f1). That line nudged Opus and Sonnet toward
+  `_proto` + `inst(at=...)`, whose bottom-center pivot was undocumented (sc01 / sc03 / hs09 failures in
+  `sub_v2`), documented in 4555fe1. The one `sub_v3` hb failure is again a visible pipe base
+  (`gear = disc | merge(...)` keeps `disc`), which lint now reports.
+- `sub_v3`, hb vs bpy: output tokens 415–1,317 vs 1,043–3,506, code tokens 177–244 vs 532–785, latency
+  4.9–6.6 s vs 8.2–15.3 s; input 4,290 vs 1,440 (SKILL.md is in the hb system prompt).
+- `hb lint err` rose to ~0.6 per attempt in `sub_v3` because lint now reports the ladder's rungs set into
+  its rails (hs09, by design, also in the reference).
+
 Outputs: `results/<run>/attempts.jsonl` (one line per task × track × sample with each turn's usage, cost, latency,
 code, metrics), `summary.md` / `summary.json` (per model × track: Pass@1 with Wilson 95% CI, Pass@1+repair,
 ran rate, IoU mean/median, check rate, lint, tokens, cost, $/pass, latency; per category; per task; paired hb−bpy),
