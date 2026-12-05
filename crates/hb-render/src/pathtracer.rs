@@ -10,7 +10,8 @@
 //! * Cycles light-path rules: bounces 12 / diffuse 4 / glossy 4 / transmission 12 / transparent 8, indirect
 //!   sample clamp 10, filter-glossy 1.0, Russian roulette after the first bounce
 //! * Object-space procedural textures + bump identical to the node graphs the bridge writes
-//! * OIDN denoising (Accurate prefilter) with A-Trous fallback; AgX Base display transform
+//! * Denoising with OIDN's RT network: as Metal compute kernels (`metal_nn`, default for GPU previews) or
+//!   Intel OIDN itself (`oidn`), A-Trous fallback (`HB_DENOISER`); AgX Base display transform
 
 use crate::bvh::{resolve_camera, Bvh, PackedTri};
 use crate::bvh4::Bvh4;
