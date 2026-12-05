@@ -80,15 +80,18 @@ neoblender blender shutdown
 
 Blender and three.js use local subprocesses and sockets. An Agent sandbox
 may prohibit starting Blender or binding a local HTTP listener for browser
-capture; a crash or `EACCES/EPERM` is not evidence of a bad scene. Ask for the
-normal execution permission for the specific command, then retry; don't
+capture; a crash or `EACCES/EPERM` is not evidence of a bad scene. Stop
+dependent steps until preflight/capture succeeds. Ask for the normal
+execution permission for the specific failing command, then retry; don't
 disable the sandbox or change security settings. The three.js helper resolves
 from the current checkout (or the executable's checkout), with
 `NEOBLENDER_THREE_HOME=/path/to/interop/three` as an explicit override.
 `npm ci` must have succeeded in that directory. Set `NEOBLENDER_CHROME` to
 the installed Chrome executable if auto-discovery fails. Quote local paths
 with query parameters. Capture JSON records exact/approximated/skipped
-features; inspect it before promising full fidelity.
+features; inspect it before promising full fidelity. For authoring a native
+bpy scene, start with `bpy.ops.wm.read_factory_settings(use_empty=True)` in
+a new script; see the complete [native bpy + animated three.js recipes](SKILL.md#reliable-native-bpy-animation-and-editable-export).
 
 ```bash
 neoblender three import 'interop/three/fixtures/index.html?case=product&variant=0' --out out/three.json --frames 3 --fps 30 --width 320 --height 240 --json

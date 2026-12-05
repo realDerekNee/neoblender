@@ -59,7 +59,9 @@ pub(crate) fn artifact(path: &Path, kind: &str, details: serde_json::Value) {
     }
 }
 fn error_info(e: &str) -> (&'static str, &'static str) {
-    if e.contains("native bpy unsupported") {
+    if e.contains("native bpy unsupported") && e.contains("factory objects retained") {
+        ("BPY_FACTORY_OBJECTS", "For a new authored script, add bpy.ops.wm.read_factory_settings(use_empty=True) before creating objects; for an existing project, remove --native-only to preserve its contents and use Blender.")
+    } else if e.contains("native bpy unsupported") {
         (
             "BPY_UNSUPPORTED",
             "Remove --native-only to use real Blender fallback, or replace the unsupported bpy operation.",
@@ -68,6 +70,8 @@ fn error_info(e: &str) -> (&'static str, &'static str) {
         ("BLENDER_RUNTIME", "Run neoblender blender ping; select a working Blender with NEOBLENDER_BLENDER or bpy Python with NEOBLENDER_BPY_PYTHON. Check the daemon log. Blender needs permission to start a subprocess and use a local Unix socket.")
     } else if e.contains("three.js helper") || e.contains("Node") || e.contains("three.js runtime") {
         ("THREE_RUNTIME", "Run npm ci in interop/three; set NEOBLENDER_THREE_HOME if the helper is elsewhere and NEOBLENDER_CHROME for Chrome. Local pages require permission to bind a loopback port and launch Chrome.")
+    } else if e.contains("No such file or directory") {
+        ("INPUT_OR_OUTPUT_PATH", "Check the exact path in the message, current working directory and prior command status. Create the output parent directory if missing; do not run a dependent command until its input exists.")
     } else if e.contains("unknown")
         || e.contains("requires")
         || e.contains("missing argument")

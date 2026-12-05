@@ -65,6 +65,67 @@ assuming fill is a screen-width percentage.
   specific local command. Don't bypass the execution sandbox. If it is still
   denied, report the real error and continue the independent tasks.
 
+## Reliable native bpy, animation and editable export
+
+Start authored scripts with `bpy.ops.wm.read_factory_settings(use_empty=True)`.
+Otherwise the factory Cube/Camera/Light are retained and native-only correctly
+rejects the scene. For existing projects, prefer full Blender fallback rather
+than deleting their contents. This complete native scene is ready to run:
+
+```bash
+cat > out/native.py <<'PYTHON'
+import bpy
+from mathutils import Vector
+bpy.ops.wm.read_factory_settings(use_empty=True)
+scene = bpy.context.scene
+scene.frame_start, scene.frame_end = 1, 13
+scene.render.fps = 12
+bpy.ops.mesh.primitive_cube_add(size=1, location=(0, 0, .5))
+obj = bpy.context.object
+mat = bpy.data.materials.new("Blue")
+mat.use_nodes = True
+mat.node_tree.nodes.get("Principled BSDF").inputs["Base Color"].default_value = (.04, .25, .8, 1)
+obj.data.materials.append(mat)
+obj.keyframe_insert(data_path="location", frame=1)
+obj.location.x = 1
+obj.keyframe_insert(data_path="location", frame=13)
+bpy.ops.object.camera_add(location=(4, -5, 3))
+cam = bpy.context.object
+cam.rotation_euler = (Vector((.5, 0, .5)) - cam.location).to_track_quat("-Z", "Y").to_euler()
+scene.camera = cam
+scene.frame_set(1)
+PYTHON
+neoblender bpy out/native.py --native-only --out out/native.glb --pathtrace out/native.png -W 320 -H 240 -s 4 --json
+```
+
+An animated GLB contains glTF `animations[].channels`; verify it, not just
+the file extension. The editable DSL export can create both outputs in one
+invocation after a successful bridge preflight:
+
+```bash
+neoblender blender ping --json
+neoblender eval out/quick.nb --out out/anim.glb --blend out/anim.blend --json
+neoblender inspect out/anim.blend --json
+```
+
+The product fixture moves with time. Sample a full 13-frame sequence at 12 fps
+and generate a genuinely path-traced animation:
+
+```bash
+neoblender three import 'interop/three/fixtures/index.html?case=product&variant=0' --out out/three13.json --frames 13 --fps 12 --width 320 --height 240 --json
+neoblender render out/three13.json --mp4 out/three13.mp4 --mp4-pathtrace -W 320 -H 240 -s 4 --json
+ffprobe -v error -count_frames -select_streams v:0 -show_entries stream=width,height,nb_read_frames -of json out/three13.mp4
+ffmpeg -v error -i out/three13.mp4 -f framemd5 -
+```
+
+**Recovery:** if a local runtime preflight or capture fails, do not run its
+dependent inspect/render/export commands until the failing command succeeds.
+Request permission for that specific command and retry it once; reuse the same
+working Blender socket throughout the session. If a combined export partially
+succeeds, see `artifacts` in its JSON and retry only the missing artifact.
+For a typo in a DSL script, read the exact error before changing geometry;
+`neoblender eval out/quick.nb --lint --json` validates without rendering.
+
 ## MCP Token-Saving Workflow
 1. **One-Shot Build + Verify + Export**: Call `nb_eval` once with your full DSL script, `lint: true`, `render: "quad"` (or `"filmstrip"` for animation), and `out: ["model.glb", "scene.blend"]`.
 2. **Never Guess Coordinates**: Use relational placement `| ground()`, `| on(base)`, `| align(base, x=center, y=center)`, `| beside(base, dir="+x", gap=0.1)`, and `cam("hero", frame="all", angle=(38, 25), fill=0.72)`.

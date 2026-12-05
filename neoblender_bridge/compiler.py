@@ -1655,7 +1655,7 @@ def compile_scene(
     for obj_id, ospec in objs_spec.items():
         mesh_id = ospec.get("mesh_id", "")
         bpy_mesh = bpy_meshes.get(mesh_id)
-        if bpy_mesh is None:
+        if bpy_mesh is None and mesh_id:
             continue
         obj = bpy.data.objects.new(name=obj_id, object_data=bpy_mesh)
         col_name = ospec.get("collection", "Scene")
@@ -1666,7 +1666,7 @@ def compile_scene(
         mat_id = ospec.get("material_id", "")
         bpy_mat = bpy_mats.get(mat_id)
         if mat_id in object_tints: obj.color=object_tints[mat_id]
-        if bpy_mat is not None:
+        if bpy_mat is not None and bpy_mesh is not None:
             if len(bpy_mesh.materials) == 0:
                 bpy_mesh.materials.append(bpy_mat)
             if bpy_mesh.materials[0] != bpy_mat:

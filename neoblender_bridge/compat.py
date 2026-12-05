@@ -277,6 +277,7 @@ class Registry(list):
     def remove(self, item, do_unlink=False):
         if isinstance(item,Object):
             if item.type not in ('FACTORY','EMPTY'):item.data.users-=1
+            if '_action' in item.__dict__:item.__dict__['_action'].users-=1
             item.linked=False
         super().remove(item)
 
@@ -418,6 +419,71 @@ class Mesh(Record):
         return len(flags)==1 and next(iter(flags),False)
 
 
+class PolyPoints(list):
+    def __init__(self):
+        super().__init__([Record(co=Vector((0,0,0,1)),radius=1.,tilt=0.)])
+    def add(self,count):
+        if not isinstance(count,int) or count<0 or len(self)+count>4096:raise Unsupported('curve point count')
+        self.extend(Record(co=Vector((0,0,0,1)),radius=1.,tilt=0.) for _ in range(count))
+
+
+class SplineList(list):
+    def new(self,type):
+        if type!='POLY':raise Unsupported('only POLY curve conversion is native')
+        spline=Record(type=type,points=PolyPoints(),use_cyclic_u=False,use_smooth=True)
+        self.append(spline);return spline
+
+
+class Curve(Record):
+    def __init__(self,name,type):
+        if type!='CURVE':raise Unsupported('curve type')
+        super().__init__(name=name,kind='CURVE',users=0,dimensions='3D',
+            bevel_depth=0.,bevel_resolution=4,use_fill_caps=False,splines=SplineList(),materials=[],
+            twist_mode='MINIMUM',resolution_u=12)
+    def mesh_geometry(self):
+        # Blender's poly bevel samples a circular section at each control
+        # point, orthogonal to the normalized tangent bisector, with minimum
+        # twist between successive tangents. Support the validated cardinal
+        # initial frame and full circular section; other twist modes fall back.
+        if self.dimensions!='3D' or self.twist_mode!='MINIMUM' or len(self.splines)!=1 or not self.use_fill_caps:
+            raise Unsupported('curve requires one capped 3D POLY spline with minimum twist')
+        sp=self.splines[0];r=float(self.bevel_depth);n=4+2*self.bevel_resolution
+        if not isinstance(n,int) or not 4<=n<=128 or n%4 or r<=0 or sp.use_cyclic_u or len(sp.points)<2:
+            raise Unsupported('unvalidated curve section, radius or topology')
+        if any(len(p.co)!=4 or p.co.w!=1 or p.radius!=1 or p.tilt!=0 for p in sp.points):
+            raise Unsupported('weighted or tilted curve point')
+        centers=[Vector(p.co[:3]) for p in sp.points]
+        ds=[b-a for a,b in zip(centers,centers[1:])]
+        if any(d.length<=2*r for d in ds):raise Unsupported('overlapping short curve segments')
+        dirs=[d.normalized() for d in ds]
+        tangents=[dirs[0]]
+        for a,b in zip(dirs,dirs[1:]):
+            if a.dot(b)<-0.999:raise Unsupported('degenerate curve reversal')
+            tangents.append((a+b).normalized())
+        tangents.append(dirs[-1])
+        if sum(abs(x)>1e-8 for x in tangents[0])!=1 or abs(tangents[0].z)>1e-8:
+            raise Unsupported('unvalidated initial curve bevel frame')
+        u=Vector((0,0,1));v=tangents[0].cross(u);verts=[];faces=[]
+        for i,(center,tangent) in enumerate(zip(centers,tangents)):
+            if i:
+                q=tangents[i-1].rotation_difference(tangent);u=q @ u;v=q @ v
+            verts.extend(center+r*(math.cos(2*math.pi*j/n)*u+math.sin(2*math.pi*j/n)*v) for j in range(n))
+        for i in range(len(centers)-1):
+            for j in range(n):
+                # Blender's converted POLY bevel starts each quad on the
+                # next ring vertex; its fixed split is the other diagonal.
+                # Non-planar bends then preserve the actual surface/volume.
+                k=(j+1)%n
+                a,b,c,d=i*n+j,i*n+k,(i+1)*n+k,(i+1)*n+j
+                faces.extend(((a,b,d),(b,c,d)))
+        # Blender conversion duplicates the cap ring, preserving flat normals
+        # at the junction; don't weld those vertices or claim closed topology.
+        first=len(verts);verts.extend(v.copy() for v in verts[:n]);faces.append(tuple(reversed(range(first,first+n))))
+        last=len(verts);start=(len(centers)-1)*n
+        verts.extend(v.copy() for v in verts[start:start+n]);faces.append(tuple(range(last,last+n)))
+        return verts,faces,sp.use_smooth
+
+
 class Modifier(Record):
     def __init__(self,name,type):
         if type == 'BEVEL': fields=dict(width=.1,segments=1,limit_method='ANGLE',angle_limit=math.radians(30),affect='EDGES',profile=.5,offset_type='OFFSET',use_clamp_overlap=True)
@@ -465,6 +531,8 @@ class TrackConstraint(Record):
 
 
 class Object(Record):
+    keyframe_interpolation = "BEZIER"
+    action_registry = None
     def __init__(self,name,object_data=None):
         kind=object_data.kind if object_data is not None else 'EMPTY'
         super().__init__(name=name,data=object_data,type=kind,location=Vector((0,0,0)),rotation_euler=Euler(),rotation_quaternion=Quaternion(),rotation_mode='XYZ',
@@ -504,7 +572,7 @@ class Object(Record):
         m=self.local_matrix()
         if self.parent is not None: m=self.parent.world_matrix(seen) @ self.matrix_parent_inverse @ m
         if self.constraints:
-            if self.type not in ('CAMERA','LIGHT') or len(self.constraints)!=1 or self.parent is not None:raise Unsupported('only single unparented camera/light TRACK_TO is native')
+            if self.type not in ('CAMERA','LIGHT') or len(self.constraints)!=1 or (self.type=='LIGHT' and self.parent is not None):raise Unsupported('only single camera/light TRACK_TO is native')
             c=self.constraints[0]
             if c.mute or c.target is None:return m
             target=c.target
@@ -512,9 +580,10 @@ class Object(Record):
                 raise Unsupported('TRACK_TO requires unparented static target')
             if (c.track_axis,c.up_axis,c.use_target_z,c.influence,c.owner_space,c.target_space)!=('TRACK_NEGATIVE_Z','UP_Y',False,1.,'WORLD','WORLD'):
                 raise Unsupported('unmapped TRACK_TO constraint parameters')
-            direction=target.location-self.location
+            world_pos,_,world_scale=decompose_trs(m)
+            direction=target.location-world_pos
             if direction.length<1e-8 or direction.normalized().cross(Vector((0,0,1))).length<1e-8:raise Unsupported('degenerate TRACK_TO direction')
-            m=Matrix.Translation(self.location) @ direction.to_track_quat('-Z','Y').to_matrix().to_4x4() @ Matrix.Diagonal((*self.scale,1))
+            m=Matrix.Translation(world_pos) @ direction.to_track_quat('-Z','Y').to_matrix().to_4x4() @ Matrix.Diagonal((*world_scale,1))
         return m
 
     @property
@@ -529,23 +598,28 @@ class Object(Record):
         if self.type=='CAMERA':
             if data_path not in ('location','rotation_euler','rotation_quaternion') or index!=-1:raise Unsupported('camera keyframe channel')
             if data_path=='rotation_quaternion' and self.rotation_mode!='QUATERNION':raise Unsupported('quaternion keyframes on non-quaternion rotation')
-        elif self.type!='MESH' or data_path not in ('location','rotation_euler','scale') or index not in (-1,0,1,2):raise Unsupported('keyframe channel')
+        elif self.type not in ('MESH','EMPTY') or data_path not in ('location','rotation_euler','scale') or index not in (-1,0,1,2):raise Unsupported('keyframe channel')
         if data_path=='rotation_euler' and self.rotation_mode!='XYZ':raise Unsupported('Euler keyframes on non-Euler rotation')
         points=self.tracks.setdefault(data_path, {})
         # A single scalar curve is equivalent to a vector curve only if the
         # unkeyed components remain constant. Validate at serialization below.
         if points and next(iter(points.values())).index != index: raise Unsupported('mixed keyframe component indices')
-        points[float(frame)]=Record(value=list(getattr(self,data_path)),interpolation='BEZIER',index=index)
+        interpolation=Object.keyframe_interpolation.keyframe_new_interpolation_type
+        if interpolation not in ('BEZIER','LINEAR','CONSTANT'):raise Unsupported('keyframe interpolation preference')
+        points[float(frame)]=Record(value=list(getattr(self,data_path)),interpolation=interpolation,index=index)
+        if '_action' not in self.__dict__:
+            self.__dict__['_action']=Record(name=self.name+'Action',users=1, fcurves=[],slot=Record())
+            Object.action_registry.append(self.__dict__['_action'])
         return True
 
     @property
     def animation_data(self):
         if not self.tracks:return None
-        slot=self.__dict__.setdefault('_action_slot',Record())
+        action=self.__dict__['_action']; slot=action.slot
         curves=self.__dict__.setdefault('_curve_views',{})
         for k,p in self.tracks.items():
             if k not in curves:curves[k]=FCurve(k,p)
-        return Record(action=Record(fcurves=list(curves.values()),slot=slot,name=self.name+'Action'),action_slot=slot)
+        action.fcurves=list(curves.values()); return Record(action=action,action_slot=slot)
 
     def evaluate_frame(self,frame):
         for channel,points in self.tracks.items():
@@ -924,7 +998,7 @@ def capture(src):
         if not isinstance(bm,BMesh):raise Unsupported('BMesh normal recalculation')
         if not bm.operations:recalc_face_normals(bm,list(bm.faces))
         return {}
-    data=Record(objects=Registry(Object),materials=Registry(Material),meshes=Registry(Mesh),
+    data=Record(objects=Registry(Object),materials=Registry(Material),meshes=Registry(Mesh),actions=Registry(None),curves=Registry(Curve),
         cameras=Registry(lambda name:Record(name=name,users=0,kind='CAMERA',lens=50.,lens_unit='MILLIMETERS',sensor_fit='AUTO',sensor_width=36.,type='PERSP',clip_start=.1,clip_end=1000.)),
         lights=Registry(lambda name,type:Record(name=name,users=0,kind='LIGHT',type=type,energy=10.,color=(1,1,1),shape='DISK',size=.25,size_y=.25,shadow_soft_size=.1,spot_size=math.pi/4,spot_blend=.15,angle=math.radians(.526))))
     def link(o):
@@ -932,7 +1006,7 @@ def capture(src):
         o.linked=True
     collection=Record(objects=Record(link=link))
     render=Record(engine='CYCLES',resolution_x=1920,resolution_y=1080,resolution_percentage=100,fps=24,fps_base=1.,filepath='',film_transparent=False,image_settings=Record(file_format='PNG'))
-    scene=Record(collection=collection,world=World(),camera=None,frame_start=1,frame_end=250,frame_current=1,render=render,cycles=Record(samples=32,use_denoising=True,device='CPU'),view_settings=Record(view_transform='AgX',look='None',exposure=0.,gamma=1.))
+    scene=Record(collection=collection,cursor=Record(location=Vector((0,0,0))),world=World(),camera=None,frame_start=1,frame_end=250,frame_current=1,render=render,cycles=Record(samples=32,use_denoising=True,device='CPU'),view_settings=Record(view_transform='AgX',look='None',exposure=0.,gamma=1.))
     def update_world():
         # bpy's RNA matrix_world is the last evaluated dependency-graph
         # transform, not live TRS. Explicit view_layer.update and operators
@@ -962,15 +1036,17 @@ def capture(src):
         def object(self): return active.active
         @property
         def selected_objects(self): return [o for o in data.objects if o.selected]
-    context=Context(scene=scene,collection=collection,view_layer=Record(objects=active,update=update_world))
+    Object.keyframe_interpolation=Record(keyframe_new_interpolation_type='BEZIER')
+    Object.action_registry=data.actions
+    context=Context(scene=scene,collection=collection,preferences=Record(edit=Object.keyframe_interpolation),view_layer=Record(objects=active,update=update_world))
     # Default Blender datablocks are represented by markers; unmodified factory objects require real Blender.
     for name in ('Cube','Camera','Light'):
         o=data.objects.new(name,Record(kind='FACTORY')); o.linked=True; o.selected=name=='Cube'
         if o.selected: active.active=o
     def reset(use_empty=False):
         if not use_empty: raise Unsupported('non-empty factory reset')
-        for k in ('objects','meshes','materials','lights','cameras'): getattr(data,k).clear()
-        active.active=None; scene.camera=None; scene.world=World()
+        for k in ('objects','meshes','materials','lights','cameras','actions','curves'): getattr(data,k).clear()
+        active.active=None; scene.camera=None; scene.world=World(); scene.cursor.location=(0,0,0)
     def select_all(action='SELECT'):
         if action not in ('SELECT','DESELECT'): raise Unsupported('selection action')
         for o in data.objects: o.selected=action=='SELECT'
@@ -981,28 +1057,57 @@ def capture(src):
         active.active=None
     def add(kind,params,location,rotation,scale):
         select_all('DESELECT'); m=data.meshes.new(kind.title(),primitive=[kind,params]); o=data.objects.new(kind.title(),m)
-        link(o); o.selected=True; o.location=location; o.rotation_euler=rotation; o.scale=scale; active.active=o
+        link(o); o.selected=True; o.location=scene.cursor.location if location is None else location; o.rotation_euler=rotation; o.scale=scale; active.active=o
         update_world()
         return {'FINISHED'}
-    def cube(size=2.,location=(0,0,0),rotation=(0,0,0),scale=(1,1,1)):
+    def cube(size=2.,location=None,rotation=(0,0,0),scale=(1,1,1)):
         return add('cube',[size],location,rotation,scale)
-    def cylinder(vertices=32,radius=1.,depth=2.,end_fill_type='NGON',location=(0,0,0),rotation=(0,0,0),scale=(1,1,1)):
+    def cylinder(vertices=32,radius=1.,depth=2.,end_fill_type='NGON',location=None,rotation=(0,0,0),scale=(1,1,1)):
         if end_fill_type!='NGON': raise Unsupported('cylinder cap')
         return add('cylinder',[radius,depth,vertices],location,rotation,scale)
-    def cone(vertices=32,radius1=1.,radius2=0.,depth=2.,end_fill_type='NGON',location=(0,0,0),rotation=(0,0,0),scale=(1,1,1)):
+    def cone(vertices=32,radius1=1.,radius2=0.,depth=2.,end_fill_type='NGON',location=None,rotation=(0,0,0),scale=(1,1,1)):
         if end_fill_type!='NGON': raise Unsupported('cone cap')
         return add('cone',[radius1,radius2,depth,vertices],location,rotation,scale)
-    def sphere(segments=32,ring_count=16,radius=1.,location=(0,0,0),rotation=(0,0,0),scale=(1,1,1)):
+    def sphere(segments=32,ring_count=16,radius=1.,location=None,rotation=(0,0,0),scale=(1,1,1)):
         return add('sphere',[radius,segments,ring_count],location,rotation,scale)
-    def torus(major_segments=48,minor_segments=12,major_radius=1.,minor_radius=.25,location=(0,0,0),rotation=(0,0,0),scale=(1,1,1)):
+    def torus(major_segments=48,minor_segments=12,major_radius=1.,minor_radius=.25,location=None,rotation=(0,0,0),scale=(1,1,1)):
         return add('torus',[major_radius,minor_radius,major_segments,minor_segments],location,rotation,scale)
-    def plane(size=2.,location=(0,0,0),rotation=(0,0,0),scale=(1,1,1)):
+    def plane(size=2.,location=None,rotation=(0,0,0),scale=(1,1,1)):
         return add('plane',[size],location,rotation,scale)
-    def special(kind,location=(0,0,0),rotation=(0,0,0),type='POINT'):
+    def special(kind,location=None,rotation=(0,0,0),type='POINT'):
         select_all('DESELECT'); d=data.cameras.new('Camera') if kind=='CAMERA' else data.lights.new('Light',type)
-        o=data.objects.new(d.name,d); o.location=location; o.rotation_euler=rotation; link(o); o.selected=True; active.active=o
+        o=data.objects.new(d.name,d); o.location=scene.cursor.location if location is None else location; o.rotation_euler=rotation; link(o); o.selected=True; active.active=o
         if kind=='CAMERA' and scene.camera is None: scene.camera=o
         update_world()
+    def empty_add(type='PLAIN_AXES',radius=1.,location=None,rotation=(0,0,0)):
+        if type not in ('PLAIN_AXES','ARROWS','SINGLE_ARROW','CIRCLE','CUBE','SPHERE','CONE'):raise Unsupported('empty display type')
+        select_all('DESELECT'); o=data.objects.new('Empty',None); link(o)
+        o.location=scene.cursor.location if location is None else location; o.rotation_euler=rotation
+        o.empty_display_type=type; o.empty_display_size=radius; o.selected=True; active.active=o;update_world()
+        return {'FINISHED'}
+    def convert(target='MESH'):
+        if target!='MESH':raise Unsupported('curve conversion target')
+        selected=context.selected_objects
+        if not selected or any(o.type!='CURVE' or o.parent is not None or o.tracks or o.modifiers or o.data.users!=1 for o in selected):
+            raise Unsupported('convert requires static selected single-user curves')
+        for o in selected:
+            old=o.data;verts,faces,smooth=old.mesh_geometry()
+            mesh=data.meshes.new(old.name);mesh.from_pydata(verts,[],faces);mesh.smooth=smooth;mesh.materials=list(old.materials)
+            old.users-=1;mesh.users+=1;o.__dict__['data']=mesh;o.type='MESH'
+        update_world()
+        return {'FINISHED'}
+    def origin_set(type='GEOMETRY_ORIGIN',center='MEDIAN'):
+        if type!='ORIGIN_CURSOR' or center!='MEDIAN':raise Unsupported('only ORIGIN_CURSOR is native')
+        update_world()
+        for o in context.selected_objects:
+            if o.type!='MESH' or o.parent is not None or o.tracks or o.modifiers or o.data.users!=1 or any(x.parent is o for x in data.objects):
+                raise Unsupported('origin_set requires static unparented single-user mesh without modifiers or dependent children')
+            old=o.matrix_world
+            o.location=scene.cursor.location
+            delta=o.local_matrix().inverted() @ old
+            o.data.transform(delta)
+        update_world()
+        return {'FINISHED'}
     def apply_transform(location=True,rotation=True,scale=True):
         for o in context.selected_objects:
             if o.type!='MESH' or o.parent is not None or o.tracks: raise Unsupported('transform_apply animated, parented or non-mesh')
@@ -1027,7 +1132,7 @@ def capture(src):
                 for a,b in zip(face,face[1:]+face[:1]):
                     if sum(abs(x)>1e-9 for x in v[a]-v[b])!=1 or m.width*2>=(v[a]-v[b]).length:raise Unsupported('bevel clamp can change geometry')
         if m.type!='BOOLEAN': return m.dump()
-        if m.solver!='EXACT' or m.operand_type!='OBJECT' or m.use_self or m.use_hole_tolerant: raise Unsupported('boolean solver/options')
+        if m.solver not in ('EXACT','MANIFOLD') or m.operand_type!='OBJECT' or m.use_self or m.use_hole_tolerant: raise Unsupported('boolean solver/options')
         tool=m.object
         if not isinstance(tool,Object) or tool.type!='MESH' or tool is o or tool.parent is not None or o.parent is not None or tool.tracks or o.tracks: raise Unsupported('animated, parented or invalid boolean operand')
         return dict(type='BOOLEAN',operation=m.operation,tool=geometry(tool,stack),
@@ -1081,6 +1186,28 @@ def capture(src):
                 if o.data.polygon_flags is not None:
                     for p in o.data.polygon_flags: p.use_smooth=True
         update_world()
+    def shade_by_angle(angle=math.pi/6,keep_sharp_edges=True):
+        if not 0<=angle<=math.pi:raise Unsupported('invalid smooth angle')
+        for o in context.selected_objects:
+            if o.type!='MESH':raise Unsupported('angle smoothing nonmesh')
+            if o.modifiers:raise Unsupported('angle smoothing after unapplied modifiers')
+            m=o.data
+            v,faces=m.polygon_geometry()
+            normals=[face_normal([v[i] for i in f]) for f in faces]
+            edges={}
+            for i,f in enumerate(faces):
+                for a,b in zip(f,f[1:]+f[:1]):
+                    edges.setdefault(tuple(sorted((a,b))),[]).append(i)
+            sharp=set(map(tuple,m.sharp_edges)) if keep_sharp_edges else set()
+            for e,adj in edges.items():
+                if len(adj)==2 and normals[adj[0]].angle(normals[adj[1]])>angle+1e-7:sharp.add(e)
+            m.sharp_edges=sorted(sharp)
+            m.smooth=True
+            for p in m.polygons:p.use_smooth=True
+        update_world()
+        return {'FINISHED'}
+    def shade_auto_smooth(angle=math.pi/6):
+        return shade_by_angle(angle,True)
     exports=[]; snapshots=[]
     def defer(flag,path):
         if any(e[0]==flag for e in exports): raise Unsupported('multiple exports of the same kind')
@@ -1089,7 +1216,9 @@ def capture(src):
         exports.append([flag,path]); return {'FINISHED'}
     def export(filepath,export_format='GLB',**kwargs):
         if export_format!='GLB' or any(k not in ('export_apply','export_animations','use_selection','export_frame_range','export_force_sampling','export_cameras','export_lights') for k in kwargs):raise Unsupported('glTF export options')
-        if kwargs.get('export_lights',False):raise Unsupported('glTF light export options')
+        if kwargs.get('export_lights',False) and any(o.data.type!='AREA' for o in data.objects if o.linked and o.type=='LIGHT'):
+            raise Unsupported('punctual glTF lights require source unit conversion')
+        # Blender glTF exports no area lights even with export_lights=True.
         if kwargs.get('use_selection',False) and any(not o.selected for o in data.objects if o.linked and o.type=='MESH'):raise Unsupported('selection-only export of partial scene')
         if not kwargs.get('export_animations',True) and any(o.tracks for o in data.objects):raise Unsupported('animation export disabled with animated scene')
         if kwargs.get('export_apply') is False and any(o.modifiers for o in data.objects):raise Unsupported('non-applied modifiers in export')
@@ -1112,7 +1241,7 @@ def capture(src):
         return defer('--pathtrace',p)
     bpy=types.ModuleType('bpy'); bpy.data=data; bpy.context=context
     bpy.ops=Record(mesh=Record(primitive_cube_add=cube,primitive_cylinder_add=cylinder,primitive_uv_sphere_add=sphere,primitive_cone_add=cone,primitive_torus_add=torus,primitive_plane_add=plane),
-        object=Record(select_all=select_all,delete=delete,join=join,transform_apply=apply_transform,modifier_apply=apply_modifier,shade_smooth=shade_smooth,camera_add=lambda **kw:special('CAMERA',**kw),light_add=lambda **kw:special('LIGHT',**kw)),
+        object=Record(select_all=select_all,delete=delete,join=join,convert=convert,transform_apply=apply_transform,modifier_apply=apply_modifier,shade_smooth=shade_smooth,shade_auto_smooth=shade_auto_smooth,shade_smooth_by_angle=shade_by_angle,empty_add=empty_add,origin_set=origin_set,camera_add=lambda **kw:special('CAMERA',**kw),light_add=lambda **kw:special('LIGHT',**kw)),
         wm=Record(read_factory_settings=reset,save_as_mainfile=save),export_scene=Record(gltf=export),render=Record(render=render_still))
     sys.modules['bpy']=bpy; mu=types.ModuleType('mathutils'); mu.Vector=Vector; mu.Euler=Euler; mu.Matrix=Matrix; mu.Quaternion=Quaternion; sys.modules['mathutils']=mu
     # Blender 4.4+ action slots: the common single-object channel bag accessor.
@@ -1130,22 +1259,28 @@ def capture(src):
     safe_path.join=os.path.join; safe_os.path=safe_path
     sys.modules['os']=safe_os; sys.modules['os.path']=safe_path
     def camera_samples(o):
-        if not o.tracks:return []
-        if o.parent is not None or list(o.scale)!=[1,1,1]:raise Unsupported('animated camera parent/scale')
+        chain=[o]; p=o.parent
+        while p is not None:
+            if p in chain or p.type!='EMPTY' or not p.linked or p.constraints:raise Unsupported('camera parent requires linked unconstrained empty hierarchy')
+            chain.append(p);p=p.parent
+        if not any(x.tracks for x in chain):return []
+        if any(list(x.scale)!=[1,1,1] or 'scale' in x.tracks for x in chain):raise Unsupported('animated camera hierarchy scale')
         if scene.frame_end-scene.frame_start>10000:raise Unsupported('camera bake frame limit')
-        saved=(o.location.copy(),o.rotation_euler.copy(),o.rotation_quaternion.copy())
+        saved=[(x,x.location.copy(),x.rotation_euler.copy(),x.rotation_quaternion.copy()) for x in chain]
         samples=[]
         try:
             for frame in range(scene.frame_start,scene.frame_end+1):
-                o.evaluate_frame(frame)
-                rotation=o.world_matrix().to_3x3() if o.constraints else (o.rotation_quaternion.to_matrix() if o.rotation_mode=='QUATERNION' else o.rotation_euler.to_matrix())
+                for x in chain:x.evaluate_frame(frame)
+                m=o.world_matrix(); pos,_,scale=decompose_trs(m)
+                if any(abs(v-1)>1e-8 for v in scale):raise Unsupported('animated camera world scale')
+                rotation=m.to_3x3()
                 forward=rotation @ Vector((0,0,-1)); up=rotation @ Vector((0,1,0))
                 right=forward.cross(Vector((0,0,1)))
                 if right.length<1e-8 or right.normalized().cross(forward).dot(up)<1-1e-8:
                     raise Unsupported('animated camera roll/pole requires sampled up vectors')
-                samples.append(dict(frame=frame,position=o.location.copy(),target=o.location+forward))
+                samples.append(dict(frame=frame,position=pos,target=pos+forward))
         finally:
-            o.location,o.rotation_euler,o.rotation_quaternion=saved
+            for x,loc,rot,quat in saved:x.location,x.rotation_euler,x.rotation_quaternion=loc,rot,quat
         return samples
     def describe():
         objects=[]
@@ -1153,29 +1288,40 @@ def capture(src):
         for o in data.objects:
             if not o.linked: continue
             if o.type=='FACTORY': raise Unsupported('factory objects retained')
+            if o.type not in ('MESH','EMPTY','CAMERA','LIGHT'):raise Unsupported('unconverted nonmesh datablock')
             if o.type=='EMPTY':
-                if id(o) not in target_empties or o.tracks or o.parent is not None or o.constraints or any(x.parent is o for x in data.objects):raise Unsupported('empty object outside static TRACK_TO target subset')
-                continue # camera/light orientation is baked; empty has no render geometry
-            if any(fc.extrapolation!='CONSTANT' for fc in o.__dict__.get('_curve_views',{}).values()):raise Unsupported('nonconstant FCurve extrapolation')
+                if o.constraints:raise Unsupported('constraints on empty')
+                if any(x.parent is o and x.type not in ('MESH','EMPTY','CAMERA') for x in data.objects):raise Unsupported('noncamera parenting requires pose baking')
+                if id(o) in target_empties:
+                    if o.tracks or o.parent is not None or any(x.parent is o for x in data.objects):raise Unsupported('animated/parented TRACK_TO target')
+                    continue # keep the prior baked static camera target representation
+            for fc in o.__dict__.get('_curve_views',{}).values():
+                if fc.extrapolation=='CONSTANT':continue
+                if fc.extrapolation!='LINEAR' or not fc.points or min(fc.points)>scene.frame_start or max(fc.points)<scene.frame_end:
+                    raise Unsupported('nonconstant FCurve extrapolation outside keyed timeline')
             location,rotation,scale=o.location,o.euler(),o.scale
             if o.constraints:
                 if any(c.target is None or not c.target.linked for c in o.constraints):raise Unsupported('unlinked TRACK_TO target')
                 location,rotation,scale=decompose_trs(o.world_matrix())
-            if o.parent is not None:
+            if o.parent is not None and o.type=='CAMERA':
+                if not o.constraints:raise Unsupported('parented camera requires a roll-preserving TRACK_TO')
+                if o.parent.type!='EMPTY' or not o.parent.linked:raise Unsupported('camera parent requires linked empty')
+                location,rotation,scale=decompose_trs(o.world_matrix())
+            elif o.parent is not None:
                 o.world_matrix() # validate acyclic hierarchy
                 current=o
                 while current is not None:
-                    if current.type!='MESH' or current.tracks or not current.linked:raise Unsupported('parenting requires static linked meshes')
+                    if current.type not in ('MESH','EMPTY') or current.tracks or not current.linked:raise Unsupported('parenting requires static linked mesh/empty hierarchy')
                     current=current.parent
                 location,rotation,scale=decompose_trs(o.matrix_parent_inverse @ o.local_matrix())
-            obj=dict(name=o.name,kind=o.type,location=location,rotation=rotation,scale=scale,visible=not o.hide_render,parent=o.parent.name if o.parent is not None else None)
-            if o.type=='MESH':
+            obj=dict(name=o.name,kind=o.type,location=location,rotation=rotation,scale=scale,visible=not o.hide_render,parent=o.parent.name if o.parent is not None and o.type!='CAMERA' else None)
+            if o.type in ('MESH','EMPTY'):
                 m=o.data
-                if len(m.materials)>1: raise Unsupported('multiple mesh material slots')
+                if m is not None and len(m.materials)>1: raise Unsupported('multiple mesh material slots')
                 for channel,points in o.tracks.items():
                     index=next(iter(points.values())).index
                     if index!=-1 and any(any(v.value[i]!=getattr(o,channel)[i] for i in range(3) if i!=index) for v in points.values()): raise Unsupported('changing unkeyed components')
-                obj.update(geometry(o,set()),material=m.materials[0].dump() if m.materials else Material('default').dump(),tracks={k:[dict(frame=f,**v.__dict__) for f,v in sorted(points.items())] for k,points in o.tracks.items()})
+                obj.update(geometry(o,set()) if o.type=='MESH' else dict(primitive=None),material=(m.materials[0].dump() if m.materials else Material('default').dump()) if o.type=='MESH' else None,tracks={k:[dict(frame=f,**v.__dict__) for f,v in sorted(points.items())] for k,points in o.tracks.items()})
             else:
                 if o.type=='CAMERA' and (o.data.lens_unit!='MILLIMETERS' or o.data.sensor_fit!='AUTO'):raise Unsupported('camera lens unit')
                 obj['data']=o.data.__dict__; obj['active_camera']=o is scene.camera

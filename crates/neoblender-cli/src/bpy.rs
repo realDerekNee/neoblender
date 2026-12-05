@@ -418,19 +418,22 @@ fn native(description: Description) -> Result<(Scene, Vec<String>), String> {
             scale: obj.scale,
         };
         match obj.kind.as_str() {
-            "MESH" => {
-                let mesh = build_mesh(obj.geometry, 0)?;
+            "MESH" | "EMPTY" => {
+                let empty = obj.kind == "EMPTY";
                 let id = obj.name;
                 let m = obj.material.unwrap_or_default();
                 let material_id = m.name.clone();
-                scene.materials.insert(material_id.clone(), m);
-                scene.meshes.insert(id.clone(), mesh);
+                if !empty {
+                    let mesh = build_mesh(obj.geometry, 0)?;
+                    scene.materials.insert(material_id.clone(), m);
+                    scene.meshes.insert(id.clone(), mesh);
+                }
                 scene.objects.insert(
                     id.clone(),
                     SceneObject {
                         id: id.clone(),
-                        mesh_id: id.clone(),
-                        material_id,
+                        mesh_id: if empty { String::new() } else { id.clone() },
+                        material_id: if empty { String::new() } else { material_id },
                         transform,
                         parent: obj.parent,
                         rig_attach: None,
@@ -837,6 +840,58 @@ bpy.context.scene.camera=cam
         assert!((actual - expected).length() < 1e-9);
         assert_eq!(s.objects.len(), 1);
     }
+    #[test]
+    fn cursor_empty_and_angle_smoothing() {
+        let source = r#"import bpy, math
+bpy.ops.wm.read_factory_settings(use_empty=True)
+scene=bpy.context.scene
+scene.cursor.location=(1,2,3)
+bpy.ops.mesh.primitive_cube_add(size=2)
+o=bpy.context.object
+scene.cursor.location=(0,0,0)
+bpy.ops.object.origin_set(type='ORIGIN_CURSOR')
+bpy.ops.object.shade_smooth_by_angle(angle=math.pi/6)
+bpy.ops.object.empty_add()
+anchor=bpy.context.object
+anchor.name='Anchor'
+o.parent=anchor
+bpy.context.preferences.edit.keyframe_new_interpolation_type='LINEAR'
+"#;
+        let (s, _) = capture(source).unwrap();
+        assert_eq!(s.objects.len(), 2);
+        assert!(s.objects["Anchor"].mesh_id.is_empty());
+        assert_eq!(s.objects["Cube"].parent.as_deref(), Some("Anchor"));
+        let m = &s.meshes["Cube"];
+        assert_eq!(m.aabb().min.to_array(), [0., 1., 2.]);
+        assert_eq!(m.aabb().max.to_array(), [2., 3., 4.]);
+    }
+
+    #[test]
+    fn min_twist_poly_curve_conversion() {
+        let source = r#"import bpy
+bpy.ops.wm.read_factory_settings(use_empty=True)
+c=bpy.data.curves.new('pipe','CURVE')
+c.dimensions='3D'
+c.bevel_depth=.03
+c.bevel_resolution=4
+c.use_fill_caps=True
+s=c.splines.new('POLY')
+s.points.add(3)
+for p,v in zip(s.points,[(0,0,.06),(1,0,.06),(1,.8,.06),(1,.8,.8)]):
+    p.co=(*v,1.)
+o=bpy.data.objects.new('pipe',c)
+bpy.context.collection.objects.link(o)
+bpy.context.view_layer.objects.active=o
+o.select_set(True)
+bpy.ops.object.convert(target='MESH')
+"#;
+        let (s, _) = capture(source).unwrap();
+        let m = &s.meshes["pipe"];
+        assert_eq!(m.positions.len(), 72);
+        assert_eq!(m.indices.len(), 92);
+        assert!((m.aabb().max.z - 0.8).abs() < 1e-9);
+    }
+
     #[test]
     fn unsupported_bpy_does_not_emit_partial_scene() {
         let source = "import bpy\nbpy.ops.wm.read_factory_settings(use_empty=True)\nbpy.ops.mesh.primitive_cube_add()\nbpy.ops.mesh.primitive_monkey_add()";
