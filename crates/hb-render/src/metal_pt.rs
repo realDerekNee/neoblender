@@ -80,9 +80,10 @@ struct Params {
     aperture: f32,
     focus: f32,
     pixel_spread: f32,
-    _pad0: u32,
+    fog_anisotropy: f32,
     has_transparent: u32,
     n_opaque: u32,
+    fog_color_density: [f32; 4],
 }
 
 #[repr(C)]
@@ -141,7 +142,7 @@ struct MeshL {
     le: [f32; 4],
 }
 
-const _: () = assert!(std::mem::size_of::<Params>() == 176);
+const _: () = assert!(std::mem::size_of::<Params>() == 192);
 const _: () = assert!(std::mem::size_of::<TriG>() == 80);
 const _: () = assert!(std::mem::size_of::<MatG>() == 96);
 const _: () = assert!(std::mem::size_of::<LightG>() == 96);
@@ -225,10 +226,22 @@ fn init() -> Result<Gpu, String> {
     let queue = dev.newCommandQueue().ok_or("no command queue")?;
 
     let t = tables();
-    let mut tab: Vec<f32> = Vec::with_capacity(t.e.len() + t.e_avg.len() + t.s_ior.len());
+    let mut tab: Vec<f32> = Vec::with_capacity(
+        t.e.len()
+            + t.e_avg.len()
+            + t.s_ior.len()
+            + t.glass_e.len()
+            + t.glass_e_inv.len()
+            + t.glass_e_avg.len()
+            + t.glass_e_inv_avg.len(),
+    );
     tab.extend_from_slice(&t.e);
     tab.extend_from_slice(&t.e_avg);
     tab.extend_from_slice(&t.s_ior);
+    tab.extend_from_slice(&t.glass_e);
+    tab.extend_from_slice(&t.glass_e_inv);
+    tab.extend_from_slice(&t.glass_e_avg);
+    tab.extend_from_slice(&t.glass_e_inv_avg);
     let sobol: Vec<u32> = SOBOL_BYTES.iter().flatten().flatten().copied().collect();
     let tab = buf_with(&dev, &tab).ok_or("buffer")?;
     let sobol = buf_with(&dev, &sobol).ok_or("buffer")?;
@@ -447,8 +460,10 @@ pub(crate) fn render(ctx: &Ctx, cam: &Camera, w: u32, h: u32, spp: u32, seed: u3
         aperture: cam.aperture,
         focus: cam.focus,
         pixel_spread: ctx.pixel_spread,
+        fog_anisotropy: ctx.fog_anisotropy,
         has_transparent: !ids[1].is_empty() as u32,
         n_opaque: ids[0].len() as u32,
+        fog_color_density: v4(ctx.fog_color, ctx.fog_density),
         ..Default::default()
     };
 

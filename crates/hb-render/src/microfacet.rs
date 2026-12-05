@@ -82,9 +82,17 @@ const RES: usize = 16;
 const N_SAMPLES: u32 = 256;
 
 pub struct Tables {
-    pub(crate) e: Vec<f32>,       // RES x RES       [rough][y]
-    pub(crate) e_avg: Vec<f32>,   // RES             [rough]
-    pub(crate) s_ior: Vec<f32>,   // RES x RES x RES [rough][y][z]
+    pub(crate) e: Vec<f32>,           // RES x RES       [rough][y]
+    pub(crate) e_avg: Vec<f32>,       // RES             [rough]
+    pub(crate) s_ior: Vec<f32>,       // RES x RES x RES [rough][y][z]
+    /// Single-scatter GGX glass albedo (reflection + transmission, F_tint = 1) for eta >= 1.
+    pub(crate) glass_e: Vec<f32>,     // RES x RES x RES [rough][y][z]
+    /// Single-scatter GGX glass albedo (reflection + transmission, F_tint = 1) for eta <= 1 (1/ior).
+    pub(crate) glass_e_inv: Vec<f32>, // RES x RES x RES [rough][y][z]
+    /// Cosine-weighted hemispherical average of glass_e for eta >= 1.
+    pub(crate) glass_e_avg: Vec<f32>, // RES x RES       [rough][z]
+    /// Cosine-weighted hemispherical average of glass_e_inv for eta <= 1.
+    pub(crate) glass_e_inv_avg: Vec<f32>, // RES x RES   [rough][z]
 }
 
 fn radical_inverse2(mut i: u32) -> f32 {
@@ -106,8 +114,8 @@ fn build_tables() -> Tables {
         let q = (z * z).min(0.9999);
         (1.0 + q) / (1.0 - q)
     };
-    // e[r][y] and the real-Fresnel weighted integral for every ior in one pass.
-    let rows: Vec<(f32, Vec<f32>)> = (0..RES * RES)
+    // e[r][y], real-Fresnel s_ior[r][y][z], and glass single-scatter albedo (eta>=1 & eta<=1) in one pass.
+    let rows: Vec<(f32, Vec<f32>, Vec<f32>, Vec<f32>)> = (0..RES * RES)
         .into_par_iter()
         .map(|k| {
             let ri = k / RES;
@@ -116,8 +124,11 @@ fn build_tables() -> Tables {
             let a2 = alpha * alpha;
             let mu = idx_to_mu(yi);
             let wi = [(1.0 - mu * mu).max(0.0).sqrt(), 0.0, mu];
+            let li = ggx_lambda(mu, a2);
             let mut e_sum = 0.0f64;
             let mut f_sum = vec![0.0f64; RES];
+            let mut ge_in = vec![0.0f64; RES];
+            let mut ge_out = vec![0.0f64; RES];
             for s in 0..N_SAMPLES {
                 let u1 = (s as f32 + 0.5) / N_SAMPLES as f32;
                 let u2 = radical_inverse2(s);
@@ -126,20 +137,52 @@ fn build_tables() -> Tables {
                 if cos_hi <= 0.0 {
                     continue;
                 }
-                let wo = [2.0 * cos_hi * h[0] - wi[0], 2.0 * cos_hi * h[1] - wi[1], 2.0 * cos_hi * h[2] - wi[2]];
-                if wo[2] <= 0.0 {
-                    continue;
-                }
-                let li = ggx_lambda(mu, a2);
-                let lo = ggx_lambda(wo[2], a2);
-                let w = ((1.0 + li) / (1.0 + li + lo)) as f64; // G2/G1
-                e_sum += w;
+                let wo_z = 2.0 * cos_hi * h[2] - wi[2];
+                let wr = if wo_z > 0.0 {
+                    let lo = ggx_lambda(wo_z, a2);
+                    ((1.0 + li) / (1.0 + li + lo)) as f64
+                } else {
+                    0.0
+                };
+                e_sum += wr;
                 for zi in 0..RES {
-                    let (f, _) = fresnel_dielectric(cos_hi, idx_to_ior(zi));
-                    f_sum[zi] += w * f as f64;
+                    let ior = idx_to_ior(zi);
+                    // Entering: eta = ior >= 1
+                    let (f_in, ct_in) = fresnel_dielectric(cos_hi, ior);
+                    f_sum[zi] += wr * f_in as f64;
+                    let wt_in = if f_in < 1.0 {
+                        let inv_eta = 1.0 / ior;
+                        let tz = h[2] * (cos_hi * inv_eta - ct_in) - wi[2] * inv_eta;
+                        if tz < 0.0 {
+                            let lo_t = ggx_lambda(-tz, a2);
+                            ((1.0 + li) / (1.0 + li + lo_t)) as f64
+                        } else {
+                            0.0
+                        }
+                    } else {
+                        0.0
+                    };
+                    ge_in[zi] += (f_in as f64) * wr + (1.0 - f_in as f64) * wt_in;
+
+                    // Exiting: eta = 1 / ior <= 1
+                    let eta_out = 1.0 / ior;
+                    let (f_out, ct_out) = fresnel_dielectric(cos_hi, eta_out);
+                    let wt_out = if f_out < 1.0 {
+                        let tz = h[2] * (cos_hi * ior - ct_out) - wi[2] * ior;
+                        if tz < 0.0 {
+                            let lo_t = ggx_lambda(-tz, a2);
+                            ((1.0 + li) / (1.0 + li + lo_t)) as f64
+                        } else {
+                            0.0
+                        }
+                    } else {
+                        0.0
+                    };
+                    ge_out[zi] += (f_out as f64) * wr + (1.0 - f_out as f64) * wt_out;
                 }
             }
-            let e = (e_sum / N_SAMPLES as f64) as f32;
+            let inv_n = 1.0 / N_SAMPLES as f64;
+            let e = (e_sum * inv_n) as f32;
             let s_row: Vec<f32> = (0..RES)
                 .map(|zi| {
                     let ior = idx_to_ior(zi);
@@ -151,17 +194,25 @@ fn build_tables() -> Tables {
                     ((favg - f0) / (1.0 - f0)).clamp(0.0, 1.0)
                 })
                 .collect();
-            (e.clamp(1e-4, 1.0), s_row)
+            let gi_row: Vec<f32> = ge_in.iter().map(|&v| ((v * inv_n) as f32).clamp(1e-3, 1.0)).collect();
+            let go_row: Vec<f32> = ge_out.iter().map(|&v| ((v * inv_n) as f32).clamp(1e-3, 1.0)).collect();
+            (e.clamp(1e-4, 1.0), s_row, gi_row, go_row)
         })
         .collect();
     let mut e = vec![0.0f32; RES * RES];
     let mut s_ior = vec![0.0f32; RES * RES * RES];
-    for (k, (ev, srow)) in rows.into_iter().enumerate() {
+    let mut glass_e = vec![0.0f32; RES * RES * RES];
+    let mut glass_e_inv = vec![0.0f32; RES * RES * RES];
+    for (k, (ev, srow, gi, go)) in rows.into_iter().enumerate() {
         e[k] = ev;
         s_ior[k * RES..(k + 1) * RES].copy_from_slice(&srow);
+        glass_e[k * RES..(k + 1) * RES].copy_from_slice(&gi);
+        glass_e_inv[k * RES..(k + 1) * RES].copy_from_slice(&go);
     }
     // E_avg = 2 * integral E(mu) mu dmu, integrate over mu with fine resolution using the bilinear table
     let mut e_avg = vec![0.0f32; RES];
+    let mut glass_e_avg = vec![0.0f32; RES * RES];
+    let mut glass_e_inv_avg = vec![0.0f32; RES * RES];
     for ri in 0..RES {
         let n = 64;
         let mut acc = 0.0f32;
@@ -175,8 +226,27 @@ fn build_tables() -> Tables {
             acc += 2.0 * ev * mu / n as f32;
         }
         e_avg[ri] = acc.clamp(1e-4, 1.0);
+        for zi in 0..RES {
+            let mut acc_in = 0.0f32;
+            let mut acc_out = 0.0f32;
+            for k in 0..n {
+                let mu = (k as f32 + 0.5) / n as f32;
+                let y = mu.sqrt() * (RES - 1) as f32;
+                let i0 = (y as usize).min(RES - 1);
+                let i1 = (i0 + 1).min(RES - 1);
+                let t = y - i0 as f32;
+                let v_in = glass_e[(ri * RES + i0) * RES + zi] * (1.0 - t)
+                    + glass_e[(ri * RES + i1) * RES + zi] * t;
+                let v_out = glass_e_inv[(ri * RES + i0) * RES + zi] * (1.0 - t)
+                    + glass_e_inv[(ri * RES + i1) * RES + zi] * t;
+                acc_in += 2.0 * v_in * mu / n as f32;
+                acc_out += 2.0 * v_out * mu / n as f32;
+            }
+            glass_e_avg[ri * RES + zi] = acc_in.clamp(1e-3, 1.0);
+            glass_e_inv_avg[ri * RES + zi] = acc_out.clamp(1e-3, 1.0);
+        }
     }
-    Tables { e, e_avg, s_ior }
+    Tables { e, e_avg, s_ior, glass_e, glass_e_inv, glass_e_avg, glass_e_inv_avg }
 }
 
 pub fn tables() -> &'static Tables {
@@ -223,6 +293,35 @@ impl Tables {
         }
         acc
     }
+
+    /// Single-scatter GGX glass albedo E_glass(alpha, mu, eta) and its hemispherical average.
+    /// `eta` is the relative IOR (`ior` when entering, `1/ior` when exiting).
+    #[inline]
+    pub fn glass_e(&self, alpha: f32, mu: f32, eta: f32) -> (f32, f32) {
+        let (r0, r1, tr) = lerp_idx(alpha.max(0.0).sqrt());
+        let (y0, y1, ty) = lerp_idx(mu.max(0.0).sqrt());
+        let (z0, z1, tz) = lerp_idx(((eta - 1.0) / (eta + 1.0)).abs().sqrt());
+        let (tbl, tbl_avg) = if eta >= 1.0 {
+            (&self.glass_e, &self.glass_e_avg)
+        } else {
+            (&self.glass_e_inv, &self.glass_e_inv_avg)
+        };
+        let mut acc = 0.0f32;
+        for (r, wr) in [(r0, 1.0 - tr), (r1, tr)] {
+            for (y, wy) in [(y0, 1.0 - ty), (y1, ty)] {
+                for (z, wz) in [(z0, 1.0 - tz), (z1, tz)] {
+                    acc += tbl[(r * RES + y) * RES + z] * wr * wy * wz;
+                }
+            }
+        }
+        let mut avg = 0.0f32;
+        for (r, wr) in [(r0, 1.0 - tr), (r1, tr)] {
+            for (z, wz) in [(z0, 1.0 - tz), (z1, tz)] {
+                avg += tbl_avg[r * RES + z] * wr * wz;
+            }
+        }
+        (acc.clamp(1e-3, 1.0), avg.clamp(1e-3, 1.0))
+    }
 }
 
 /// Multiscatter GGX energy multiplier on the single-scatter lobe (Cycles `microfacet_ggx_preserve_energy`
@@ -235,6 +334,26 @@ pub fn energy_multiplier(alpha: f32, mu: f32, fss: [f32; 3]) -> [f32; 3] {
     for k in 0..3 {
         let f = fss[k];
         let fms = f * e_avg / (1.0 - f * (1.0 - e_avg)).max(1e-6);
+        out[k] = 1.0 + fms * missing;
+    }
+    out
+}
+
+/// Multiscatter GGX energy compensation for dielectric glass (entering `eta >= 1` or exiting `eta < 1`).
+/// Restores missing energy on rough glass to match Cycles' Multiscatter GGX glass BSDF.
+#[inline]
+pub fn glass_energy_multiplier(alpha: f32, mu: f32, eta: f32, tint_t: [f32; 3]) -> [f32; 3] {
+    if alpha <= 1e-4 {
+        return [1.0; 3];
+    }
+    let (e, e_avg) = tables().glass_e(alpha, mu, eta);
+    let missing = (1.0 - e) / e;
+    let fss = fresnel_dielectric_fss(eta);
+    let mut out = [1.0f32; 3];
+    for k in 0..3 {
+        // Average single-bounce color inside the microsurface: reflection (1.0) or transmission (tint_t).
+        let c = tint_t[k] + (1.0 - tint_t[k]) * fss;
+        let fms = c * e_avg / (1.0 - c * (1.0 - e_avg)).max(1e-6);
         out[k] = 1.0 + fms * missing;
     }
     out

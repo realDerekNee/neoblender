@@ -380,6 +380,7 @@ mod tests {
                 strength: 1.0,
                 bg_color: [0.2, 0.3, 0.4],
                 hdri_path: None,
+                ..hb_ir::Environment::default()
             };
             let up_c = eval_environment(&env, Vec3::new(0.1, -0.2, 0.95));
             let dn_c = eval_environment(&env, Vec3::new(0.1, -0.2, -0.8));

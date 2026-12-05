@@ -378,12 +378,25 @@ impl Default for EnvPreset {
     }
 }
 
+fn default_fog_color() -> [f32; 3] {
+    [0.85, 0.90, 0.96]
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Environment {
     pub preset: EnvPreset,
     pub strength: f32,
     pub bg_color: [f32; 3],
     pub hdri_path: Option<String>,
+    /// Homogeneous world scattering volume density (0.0 disables volumetrics).
+    #[serde(default)]
+    pub fog_density: f32,
+    /// Single-scatter albedo of the world volume (Cycles Volume Scatter `Color`).
+    #[serde(default = "default_fog_color")]
+    pub fog_color: [f32; 3],
+    /// Henyey-Greenstein phase anisotropy in [-0.95, 0.95] (0 = isotropic, >0 = forward god-rays).
+    #[serde(default)]
+    pub fog_anisotropy: f32,
 }
 
 impl Default for Environment {
@@ -393,6 +406,9 @@ impl Default for Environment {
             strength: 1.0,
             bg_color: [0.09, 0.10, 0.12],
             hdri_path: None,
+            fog_density: 0.0,
+            fog_color: default_fog_color(),
+            fog_anisotropy: 0.0,
         }
     }
 }

@@ -15,6 +15,7 @@ constant uint MAX_DIFFUSE = 4;
 constant uint MAX_GLOSSY = 4;
 constant uint MAX_TRANSMISSION = 12;
 constant uint MAX_TRANSPARENT = 8;
+constant uint MAX_VOLUME = 0;
 constant float CLAMP_INDIRECT = 30.0f;
 constant float FILTER_GLOSSY = 1.0f;
 constant float COAT_IOR = 1.5f;
@@ -31,7 +32,8 @@ struct Params {
     float4 env_solid_color;
     float4 eye, fwd, right, up;
     float half_w, half_h, aperture, focus;
-    float pixel_spread; uint pad0, has_transparent, n_opaque;
+    float pixel_spread, fog_anisotropy; uint has_transparent, n_opaque;
+    float4 fog_color_density;
 };
 
 struct TriG { float4 n0, n1, n2, gn; uint mat, obj, pad0, pad1; };
@@ -57,7 +59,7 @@ struct Ctx {
     device const float4 *env_px;
     device const float *env_marg;
     device const float *env_cond;
-    device const float *tab; // e[256] | e_avg[16] | s_ior[4096]
+    device const float *tab; // e[256] | e_avg[16] | s_ior[4096] | glass_e[4096] | glass_e_inv[4096] | glass_e_avg[256] | glass_e_inv_avg[256]
     device const uint *sobol;
     device const float *ftab;
     device const uint *prim_to_tri;
@@ -100,10 +102,36 @@ inline float3 sample_cos_hemisphere(float u1, float u2) {
     float2 d = sample_disk(u1, u2);
     return float3(d.x, d.y, sqrt(max(1.0f - d.x * d.x - d.y * d.y, 0.0f)));
 }
+inline float hg_phase(float cos_theta, float g) {
+    float g2 = g * g;
+    float denom = max(1.0f + g2 - 2.0f * g * cos_theta, 1e-6f);
+    return (1.0f - g2) / (4.0f * PI_F * denom * sqrt(denom));
+}
+inline float3 sample_hg(float3 d, float g, float u1, float u2, thread float &pdf) {
+    float cos_theta;
+    if (fabs(g) < 1e-3f) {
+        cos_theta = 1.0f - 2.0f * u1;
+    } else {
+        float sq = (1.0f - g * g) / (1.0f - g + 2.0f * g * u1);
+        cos_theta = clamp((1.0f + g * g - sq * sq) / (2.0f * g), -1.0f, 1.0f);
+    }
+    float sin_theta = sqrt(max(1.0f - cos_theta * cos_theta, 0.0f));
+    float phi = TAU_F * u2;
+    float3 t, b;
+    make_frame(d, t, b);
+    pdf = hg_phase(cos_theta, g);
+    return safe_normalize(to_world(float3(sin_theta * cos(phi), sin_theta * sin(phi), cos_theta), t, b, d));
+}
 inline float3 ensure_valid_specular_reflection(float3 ng, float3 i, float3 n) {
-    float ndi = dot(n, i);
-    float3 r = n * (2.0f * ndi) - i;
     float iz = dot(i, ng);
+    if (iz <= 0.0f) return ng;
+    float ndi = dot(n, i);
+    if (ndi <= 1e-4f) {
+        float t = clamp((1e-3f - ndi) / max(iz - ndi, 1e-6f), 0.0f, 1.0f);
+        n = safe_normalize(n * (1.0f - t) + ng * t);
+        ndi = dot(n, i);
+    }
+    float3 r = n * (2.0f * ndi) - i;
     float threshold = min(0.9f * iz, 0.01f);
     if (dot(ng, r) >= threshold) return n;
     float3 xv = n - ng * dot(n, ng);
@@ -394,6 +422,42 @@ inline float3 energy_multiplier(device const float *tab, float alpha, float mu, 
     }
     return out;
 }
+inline float2 tab_glass_e(device const float *tab, float alpha, float mu, float eta) {
+    const uint OFF_GE = TAB_RES * TAB_RES + TAB_RES + TAB_RES * TAB_RES * TAB_RES;
+    const uint OFF_GE_INV = OFF_GE + TAB_RES * TAB_RES * TAB_RES;
+    const uint OFF_GE_AVG = OFF_GE_INV + TAB_RES * TAB_RES * TAB_RES;
+    const uint OFF_GE_INV_AVG = OFF_GE_AVG + TAB_RES * TAB_RES;
+    device const float *tbl = eta >= 1.0f ? (tab + OFF_GE) : (tab + OFF_GE_INV);
+    device const float *tavg = eta >= 1.0f ? (tab + OFF_GE_AVG) : (tab + OFF_GE_INV_AVG);
+    uint r[2], y[2], z[2]; float tr, ty, tz;
+    lerp_idx(sqrt(max(alpha, 0.0f)), r[0], r[1], tr);
+    lerp_idx(sqrt(max(mu, 0.0f)), y[0], y[1], ty);
+    lerp_idx(sqrt(fabs((eta - 1.0f) / (eta + 1.0f))), z[0], z[1], tz);
+    float wr[2] = {1.0f - tr, tr}, wy[2] = {1.0f - ty, ty}, wz[2] = {1.0f - tz, tz};
+    float acc = 0.0f;
+    for (int a = 0; a < 2; a++)
+        for (int b = 0; b < 2; b++)
+            for (int c = 0; c < 2; c++)
+                acc += tbl[(r[a] * TAB_RES + y[b]) * TAB_RES + z[c]] * wr[a] * wy[b] * wz[c];
+    float eav = 0.0f;
+    for (int a = 0; a < 2; a++)
+        for (int c = 0; c < 2; c++)
+            eav += tavg[r[a] * TAB_RES + z[c]] * wr[a] * wz[c];
+    return float2(clamp(acc, 1e-3f, 1.0f), clamp(eav, 1e-3f, 1.0f));
+}
+inline float3 glass_energy_multiplier(device const float *tab, float alpha, float mu, float eta, float3 tint_t) {
+    if (alpha <= 1e-4f) return float3(1.0f);
+    float2 ee = tab_glass_e(tab, alpha, mu, eta);
+    float missing = (1.0f - ee.x) / ee.x;
+    float fss = fresnel_dielectric_fss(eta);
+    float3 out;
+    for (int k = 0; k < 3; k++) {
+        float c = tint_t[k] + (1.0f - tint_t[k]) * fss;
+        float fms = c * ee.y / max(1.0f - c * (1.0f - ee.y), 1e-6f);
+        out[k] = 1.0f + fms * missing;
+    }
+    return out;
+}
 
 // ------------------------------------------------------------------------------------------------
 // Principled closure
@@ -484,10 +548,11 @@ inline Closure build_closure(device const MatG &m, device const float *tab, floa
         float3 tw = w * trans;
         float3 tint_t = sqrt(cb);
         float eta = backfacing ? 1.0f / ior : ior;
+        float3 em = glass_energy_multiplier(tab, alpha0, mu, eta, tint_t);
         float refl = mix(f0_from_ior(ior), 1.0f, tab_s_ior(tab, alpha0, mu, max(ior, 1.0f / ior)));
         float alb = refl + (1.0f - refl) * avg3(tint_t);
         Lobe l; l.kind = K_GLASS; l.n = sn; l.alpha = max(alpha0, blur); l.eta = eta; l.tint = tint_t;
-        l.weight = tw; l.sw = avg3(tw) * alb;
+        l.weight = tw * em; l.sw = avg3(tw) * alb;
         push_lobe(c, l, tw * alb, want_aov, aov);
         w *= (1.0f - trans);
     }
@@ -884,15 +949,39 @@ struct Accels { primitive_acceleration_structure opaque; primitive_acceleration_
 
 struct HitG { bool hit; float t; float u; float v; uint tri; };
 
-inline HitG closest_hit(thread const Accels &A, thread const Ctx &c, float3 o, float3 d) {
+inline HitG closest_hit(thread const Accels &A, thread const Ctx &c, float3 o, float3 d, uint skip_tri) {
     HitG out;
     out.hit = false;
     float tmax = INFINITY;
-    intersector<triangle_data> it;
-    it.assume_geometry_type(geometry_type::triangle);
-    it.force_opacity(forced_opacity::opaque);
+    if (skip_tri == 0xffffffffu) {
+        intersector<triangle_data> it;
+        it.assume_geometry_type(geometry_type::triangle);
+        it.force_opacity(forced_opacity::opaque);
+        if (c.P->n_opaque > 0u) {
+            auto h = it.intersect(ray(o, d, 0.0f, tmax), A.opaque);
+            if (h.type == intersection_type::triangle) {
+                out.hit = true; out.t = h.distance; tmax = h.distance;
+                out.u = h.triangle_barycentric_coord.x; out.v = h.triangle_barycentric_coord.y;
+                out.tri = c.prim_to_tri[h.primitive_id];
+            }
+        }
+        if (c.P->has_transparent != 0u) {
+            auto h = it.intersect(ray(o, d, 0.0f, tmax), A.transp);
+            if (h.type == intersection_type::triangle && h.distance < tmax) {
+                out.hit = true; out.t = h.distance;
+                out.u = h.triangle_barycentric_coord.x; out.v = h.triangle_barycentric_coord.y;
+                out.tri = c.prim_to_tri[c.P->n_opaque + h.primitive_id];
+            }
+        }
+        return out;
+    }
+    // After a transparent pass-through, trace from exact `o` skipping `skip_tri` so thin gaps (e.g. 10um)
+    // between glass and a floor behind it are never teleported across by an origin offset.
     if (c.P->n_opaque > 0u) {
-        auto h = it.intersect(ray(o, d, 0.0f, tmax), A.opaque);
+        intersector<triangle_data> it;
+        it.assume_geometry_type(geometry_type::triangle);
+        it.force_opacity(forced_opacity::opaque);
+        auto h = it.intersect(ray(o, d, 1e-7f, tmax), A.opaque);
         if (h.type == intersection_type::triangle) {
             out.hit = true; out.t = h.distance; tmax = h.distance;
             out.u = h.triangle_barycentric_coord.x; out.v = h.triangle_barycentric_coord.y;
@@ -900,21 +989,34 @@ inline HitG closest_hit(thread const Accels &A, thread const Ctx &c, float3 o, f
         }
     }
     if (c.P->has_transparent != 0u) {
-        auto h = it.intersect(ray(o, d, 0.0f, tmax), A.transp);
-        if (h.type == intersection_type::triangle && h.distance < tmax) {
-            out.hit = true; out.t = h.distance;
-            out.u = h.triangle_barycentric_coord.x; out.v = h.triangle_barycentric_coord.y;
-            out.tri = c.prim_to_tri[c.P->n_opaque + h.primitive_id];
+        intersection_params ip;
+        ip.assume_geometry_type(geometry_type::triangle);
+        intersection_query<triangle_data> q;
+        q.reset(ray(o, d, 0.0f, tmax), A.transp, ip);
+        while (q.next()) {
+            if (q.get_candidate_intersection_type() == intersection_type::triangle) {
+                uint tri = c.prim_to_tri[c.P->n_opaque + q.get_candidate_primitive_id()];
+                if (tri != skip_tri && q.get_candidate_triangle_distance() > 1e-7f) {
+                    q.commit_triangle_intersection();
+                }
+            }
+        }
+        if (q.get_committed_intersection_type() == intersection_type::triangle && q.get_committed_distance() < tmax) {
+            out.hit = true; out.t = q.get_committed_distance();
+            out.u = q.get_committed_triangle_barycentric_coord().x;
+            out.v = q.get_committed_triangle_barycentric_coord().y;
+            out.tri = c.prim_to_tri[c.P->n_opaque + q.get_committed_primitive_id()];
         }
     }
     return out;
 }
 
 // Only alpha transparency lets light through (glass blocks shadow rays, like Cycles).
-inline float shadow_tr(thread const Accels &A, thread const Ctx &c, float3 o, float3 d, float tmax) {
-    ray r(o, d, 0.0f, tmax);
+// Opaque blockers use `so` (offset from surface); transparent surfaces trace from `p - d*1e-6` skipping
+// `skip_tri` so coplanar glass resting on opaque geometry still attenuates shadows cleanly.
+inline float shadow_tr(thread const Accels &A, thread const Ctx &c, float3 p, float3 so, float3 d, float tmax, uint skip_tri) {
     if (c.P->n_opaque > 0u) {
-        // Any opaque hit blocks: let the hardware stop at the first one.
+        ray r(so, d, 0.0f, tmax);
         intersector<triangle_data> it;
         it.assume_geometry_type(geometry_type::triangle);
         it.force_opacity(forced_opacity::opaque);
@@ -922,16 +1024,19 @@ inline float shadow_tr(thread const Accels &A, thread const Ctx &c, float3 o, fl
         if (it.intersect(r, A.opaque).type == intersection_type::triangle) return 0.0f;
     }
     if (c.P->has_transparent == 0u) return 1.0f;
+    float eps = 1e-6f;
+    ray rt(p - d * eps, d, 0.0f, isfinite(tmax) ? tmax + eps : INFINITY);
     intersection_params ip;
     ip.assume_geometry_type(geometry_type::triangle);
     ip.accept_any_intersection(true);
     intersection_query<triangle_data> q;
-    q.reset(r, A.transp, ip);
+    q.reset(rt, A.transp, ip);
     float trans = 1.0f;
     uint crossings = 0;
     while (q.next()) {
         if (q.get_candidate_intersection_type() == intersection_type::triangle) {
             uint tri = c.prim_to_tri[c.P->n_opaque + q.get_candidate_primitive_id()];
+            if (tri == skip_tri) continue;
             float pass = c.mats[c.tris[tri].mat].p2.y;
             trans *= pass;
             crossings += 1;
@@ -969,7 +1074,7 @@ inline float3 xform_dir(thread const Ctx &c, uint obj, float3 v) {
 struct PathState {
     float3 o, d, tp, L, albedo, normal, aov_tp;
     float mis_pdf, min_ray_pdf, path_len;
-    uint bounce, n_diff, n_gloss, n_trans, n_transp, guard;
+    uint bounce, n_diff, n_gloss, n_trans, n_transp, n_vol, guard, skip_tri;
     bool camera_ray, terminate_next, aov_open;
 };
 
@@ -977,7 +1082,8 @@ inline void path_init(thread PathState &st, float3 o, float3 d) {
     st.o = o; st.d = d;
     st.tp = float3(1); st.L = float3(0); st.albedo = float3(0); st.normal = float3(0); st.aov_tp = float3(1);
     st.mis_pdf = 0.0f; st.min_ray_pdf = FLT_MAX; st.path_len = 0.0f;
-    st.bounce = 0; st.n_diff = 0; st.n_gloss = 0; st.n_trans = 0; st.n_transp = 0; st.guard = 0;
+    st.bounce = 0; st.n_diff = 0; st.n_gloss = 0; st.n_trans = 0; st.n_transp = 0; st.n_vol = 0; st.guard = 0;
+    st.skip_tri = 0xffffffffu;
     st.camera_ray = true; st.terminate_next = false; st.aov_open = true;
 }
 
@@ -988,22 +1094,92 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
     constant Params &P = *c.P;
     float3 o = st.o, d = st.d;
     {
-        HitG h = closest_hit(accel, c, o, d);
+        HitG h = closest_hit(accel, c, o, d, st.skip_tri);
+        st.skip_tri = 0xffffffffu;
         float t_geo = h.hit ? h.t : INFINITY;
+
+        float3 sigma_t = P.fog_color_density.xyz * P.fog_color_density.w;
+        bool has_vol = maxc(sigma_t) > 1e-6f;
+        float t_vol = INFINITY;
+        if (has_vol) {
+            uint ch = min(uint(next1(s) * 3.0f), 2u);
+            float sc = sigma_t[ch];
+            if (sc > 1e-6f) t_vol = -log(max(1.0f - next1(s), 1e-7f)) / sc;
+        }
+        float t_limit = min(t_geo, t_vol);
 
         if (!st.camera_ray) {
             for (uint li = 0; li < P.n_lights; li++) {
                 LightG l = c.lights[li];
                 if (l.kind != 0u) continue;
                 float t;
-                if (rect_intersect(o, d, l.a.xyz, l.b.xyz, l.c.xyz, l.a.w, l.b.w, l.d.xyz, t) && t < t_geo) {
+                if (rect_intersect(o, d, l.a.xyz, l.b.xyz, l.c.xyz, l.a.w, l.b.w, l.d.xyz, t) && t < t_limit) {
                     float3 dummy;
                     float pdf_sa = rect_sample(o, l.a.xyz, l.b.xyz, l.a.w, l.c.xyz, l.b.w, false, 0.0f, 0.0f, dummy);
                     float lp = pdf_sa * c.sel_pdf[li];
                     float w = st.mis_pdf > 0.0f ? power_heuristic(st.mis_pdf, lp) : 1.0f;
-                    add_clamped(st.L, st.tp * l.le.xyz * w, int(st.bounce) - 1);
+                    float3 clt = st.tp * l.le.xyz * w;
+                    if (has_vol) {
+                        float3 tr = exp(-sigma_t * t);
+                        clt *= tr / max(avg3(tr), 1e-8f);
+                    }
+                    add_clamped(st.L, clt, int(st.bounce) - 1);
                 }
             }
+        }
+
+        if (has_vol && t_vol < t_geo) {
+            float3 pv = o + d * t_vol;
+            st.path_len += t_vol;
+            float3 tr = exp(-sigma_t * t_vol);
+            float3 st_tr = sigma_t * tr;
+            float pdf_t = avg3(st_tr);
+            if (pdf_t <= 1e-12f) return false;
+            st.tp *= st_tr / pdf_t;
+            if (st.terminate_next) return false;
+            if (st.bounce > 1) {
+                float prob = min(sqrt(maxc(st.tp)), 1.0f);
+                if (prob <= 0.0f) return false;
+                if (prob < 1.0f) {
+                    if (next1(s) >= prob) return false;
+                    st.tp *= 1.0f / prob;
+                }
+            }
+            float4 u_light = next4(s, c.sobol);
+            float4 u_phase = next4(s, c.sobol);
+            LightSample ls;
+            if (sample_light(c, pv, u_light, ls)) {
+                if (ls.pdf > 0.0f && isfinite(ls.dist) && !is_zero(ls.le)) {
+                    float3 tr_med = exp(-sigma_t * ls.dist);
+                    if (maxc(tr_med) > 1e-6f) {
+                        float tmax = ls.dist * (1.0f - 1e-4f);
+                        float vis = shadow_tr(accel, c, pv, pv, ls.dir, tmax, 0xffffffffu);
+                        if (vis > 0.0f) {
+                            float ph = hg_phase(dot(d, ls.dir), P.fog_anisotropy);
+                            float w = ls.mis ? power_heuristic(ls.pdf, ph) : 1.0f;
+                            add_clamped(st.L, st.tp * tr_med * ls.le * (ph * vis * w / ls.pdf), int(st.bounce));
+                        }
+                    }
+                }
+            }
+            if (st.n_vol >= MAX_VOLUME || st.bounce >= P.max_bounce) return false;
+            float pdf;
+            float3 wo = sample_hg(d, P.fog_anisotropy, u_phase.x, u_phase.y, pdf);
+            st.n_vol += 1;
+            st.bounce += 1;
+            if (st.bounce > P.max_bounce) st.terminate_next = true;
+            st.mis_pdf = pdf;
+            st.min_ray_pdf = min(st.min_ray_pdf, pdf);
+            st.camera_ray = false;
+            st.o = pv;
+            st.d = wo;
+            return true;
+        }
+        if (has_vol && isfinite(t_geo)) {
+            float3 tr = exp(-sigma_t * t_geo);
+            float pm = avg3(tr);
+            if (pm <= 1e-12f) return false;
+            st.tp *= tr / pm;
         }
 
         if (!h.hit) {
@@ -1036,7 +1212,8 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
             if (ua < transparency) {
                 st.n_transp += 1;
                 if (st.n_transp >= MAX_TRANSPARENT) return false;
-                st.o = offset_ray(p, dot(gn, d) >= 0.0f ? gn : -gn);
+                st.o = p;
+                st.skip_tri = h.tri;
                 return true;
             }
         }
@@ -1116,10 +1293,13 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
                 if (!is_zero(fe.xyz)) {
                     float3 so = offset_ray(p, dot(ng, ls.dir) >= 0.0f ? ng : -ng);
                     float tmax = isfinite(ls.dist) ? ls.dist * (1.0f - 1e-4f) : INFINITY;
-                    float vis = shadow_tr(accel, c, so, ls.dir, tmax);
-                    if (vis > 0.0f) {
-                        float w = ls.mis ? power_heuristic(ls.pdf, fe.w) : 1.0f;
-                        add_clamped(st.L, st.tp * fe.xyz * ls.le * (vis * w / ls.pdf), int(st.bounce));
+                    float3 tr_med = has_vol ? (isfinite(ls.dist) ? exp(-sigma_t * ls.dist) : float3(0.0f)) : float3(1.0f);
+                    if (maxc(tr_med) > 1e-6f) {
+                        float vis = shadow_tr(accel, c, p, so, ls.dir, tmax, h.tri);
+                        if (vis > 0.0f) {
+                            float w = ls.mis ? power_heuristic(ls.pdf, fe.w) : 1.0f;
+                            add_clamped(st.L, st.tp * tr_med * fe.xyz * ls.le * (vis * w / ls.pdf), int(st.bounce));
+                        }
                     }
                 }
             }
@@ -1130,10 +1310,10 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
         st.tp *= f * (1.0f / pdf);
         if (maxc(st.tp) <= 0.0f || !isfinite(st.tp.x)) return false;
         st.bounce += 1;
-        if (st.bounce >= P.max_bounce) st.terminate_next = true;
-        if (label == L_DIFFUSE) { st.n_diff += 1; if (st.n_diff >= MAX_DIFFUSE) st.terminate_next = true; }
-        else if (label == L_GLOSSY) { st.n_gloss += 1; if (st.n_gloss >= MAX_GLOSSY) st.terminate_next = true; }
-        else { st.n_trans += 1; if (st.n_trans >= MAX_TRANSMISSION) st.terminate_next = true; }
+        if (st.bounce > P.max_bounce) st.terminate_next = true;
+        if (label == L_DIFFUSE) { st.n_diff += 1; if (st.n_diff > MAX_DIFFUSE) st.terminate_next = true; }
+        else if (label == L_GLOSSY) { st.n_gloss += 1; if (st.n_gloss > MAX_GLOSSY) st.terminate_next = true; }
+        else { st.n_trans += 1; if (st.n_trans > MAX_TRANSMISSION) st.terminate_next = true; }
         st.mis_pdf = pdf;
         st.min_ray_pdf = min(st.min_ray_pdf, pdf);
         st.camera_ray = false;

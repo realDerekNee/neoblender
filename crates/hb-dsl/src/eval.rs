@@ -680,7 +680,23 @@ impl SceneSession {
                     .transpose()?
                     .unwrap_or(self.scene.environment.bg_color);
                 let hdri_path = a.kw.get("hdri").map(|v| v.as_str("hdri")).transpose()?;
-                self.scene.environment = Environment { preset, strength, bg_color, hdri_path };
+                let fog_density = a.f64_or(99, "fog", a.f64_or(99, "fog_density", 0.0)?)? as f32;
+                let fog_color = a
+                    .kw
+                    .get("fog_color")
+                    .map(|v| v.as_color("fog_color"))
+                    .transpose()?
+                    .unwrap_or([0.85, 0.90, 0.96]);
+                let fog_anisotropy = (a.f64_or(99, "fog_anisotropy", a.f64_or(99, "anisotropy", 0.0)?)? as f32).clamp(-0.95, 0.95);
+                self.scene.environment = Environment {
+                    preset,
+                    strength,
+                    bg_color,
+                    hdri_path,
+                    fog_density: fog_density.max(0.0),
+                    fog_color,
+                    fog_anisotropy,
+                };
                 Ok(Value::Unit)
             }
             "load_blend" => {

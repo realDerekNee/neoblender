@@ -272,8 +272,11 @@ impl Bvh4 {
                         if idx == skip || idx == skip2 {
                             continue;
                         }
-                        if Self::tri(&self.tv[idx as usize], o, d, 1e-7, t_max).is_some() {
-                            let p = pass(idx);
+                        let p = pass(idx);
+                        // Allow coplanar transparent surfaces (e.g. glass resting directly on a plinth)
+                        // to attenuate shadow rays at t ~= 0, while rejecting opaque self-hits.
+                        let tmin = if p > 0.0 { -1e-6 } else { 1e-5 };
+                        if Self::tri(&self.tv[idx as usize], o, d, tmin, t_max).is_some() {
                             if p <= 0.0 {
                                 return 0.0;
                             }

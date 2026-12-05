@@ -20,7 +20,8 @@ use crate::denoiser::{denoise_atrous, DenoiseBuffers};
 use crate::envmap::EnvMap;
 use crate::image::ImageBuffer;
 use crate::microfacet::{
-    energy_multiplier, f0_from_ior, fresnel_dielectric, fresnel_dielectric_fss, ggx_d, ggx_lambda, sample_vndf, tables,
+    energy_multiplier, f0_from_ior, fresnel_dielectric, fresnel_dielectric_fss, ggx_d, ggx_lambda,
+    glass_energy_multiplier, sample_vndf, tables,
 };
 use crate::sampler::Sampler;
 use crate::tonemap::{display_rgba8, ViewTransform};
@@ -108,6 +109,7 @@ const MAX_DIFFUSE: u32 = 4;
 const MAX_GLOSSY: u32 = 4;
 const MAX_TRANSMISSION: u32 = 12;
 const MAX_TRANSPARENT: u32 = 8;
+const MAX_VOLUME: u32 = 0;
 const CLAMP_INDIRECT: f32 = 10.0 * 3.0;
 const FILTER_GLOSSY: f32 = 1.0;
 const COAT_IOR: f32 = 1.5;
@@ -263,12 +265,43 @@ fn sample_cos_hemisphere(u1: f32, u2: f32) -> [f32; 3] {
     [x, y, (1.0 - x * x - y * y).max(0.0).sqrt()]
 }
 
-/// Cycles `ensure_valid_specular_reflection`: bend the shading normal so the mirror direction of `i`
-/// stays above the geometric surface.
-fn ensure_valid_specular_reflection(ng: [f32; 3], i: [f32; 3], n: [f32; 3]) -> [f32; 3] {
-    let ndi = dot(n, i);
-    let r = sub(scale(n, 2.0 * ndi), i);
+#[inline]
+fn hg_phase(cos_theta: f32, g: f32) -> f32 {
+    let g2 = g * g;
+    let denom = (1.0 + g2 - 2.0 * g * cos_theta).max(1e-6);
+    (1.0 - g2) / (4.0 * PI * denom * denom.sqrt())
+}
+
+#[inline]
+fn sample_hg(d: [f32; 3], g: f32, u1: f32, u2: f32) -> ([f32; 3], f32) {
+    let cos_theta = if g.abs() < 1e-3 {
+        1.0 - 2.0 * u1
+    } else {
+        let sq = (1.0 - g * g) / (1.0 - g + 2.0 * g * u1);
+        ((1.0 + g * g - sq * sq) / (2.0 * g)).clamp(-1.0, 1.0)
+    };
+    let sin_theta = (1.0 - cos_theta * cos_theta).max(0.0).sqrt();
+    let phi = TAU * u2;
+    let (t, b) = make_frame(d);
+    let wo = normalize(to_world([sin_theta * phi.cos(), sin_theta * phi.sin(), cos_theta], t, b, d));
+    (wo, hg_phase(cos_theta, g))
+}
+
+/// Cycles `ensure_valid_specular_reflection`: bend the shading normal so both `i` and the mirror
+/// direction of `i` stay above the geometric surface (preventing black grazing silhouettes on curved meshes).
+fn ensure_valid_specular_reflection(ng: [f32; 3], i: [f32; 3], mut n: [f32; 3]) -> [f32; 3] {
     let iz = dot(i, ng);
+    if iz <= 0.0 {
+        return ng;
+    }
+    let mut ndi = dot(n, i);
+    if ndi <= 1e-4 {
+        // Smooth normal leans away from viewer at a grazing silhouette: blend minimally toward `ng`.
+        let t = ((1e-3 - ndi) / (iz - ndi).max(1e-6)).clamp(0.0, 1.0);
+        n = normalize(add(scale(n, 1.0 - t), scale(ng, t)));
+        ndi = dot(n, i);
+    }
+    let r = sub(scale(n, 2.0 * ndi), i);
     let threshold = (0.9 * iz).min(0.01);
     if dot(ng, r) >= threshold {
         return n;
@@ -290,10 +323,10 @@ fn ensure_valid_specular_reflection(ng: [f32; 3], i: [f32; 3], n: [f32; 3]) -> [
 }
 
 // ---------------------------------------------------------------------------------------------
-// Pixel filter (Blackman-Harris, width 1.5, importance sampled like Cycles' filter table)
+// Pixel filter (Blackman-Harris, Cycles filter_width = 1.5 radius => full support [-1.5, +1.5])
 // ---------------------------------------------------------------------------------------------
 
-const FILTER_WIDTH: f32 = 1.5;
+const FILTER_WIDTH: f32 = 3.0;
 const FILTER_TABLE: usize = 1024;
 
 pub(crate) fn filter_table() -> &'static [f32] {
@@ -597,7 +630,7 @@ fn build_lights(scene: &Scene, bvh: &Bvh, mats: &[MatInfo], env: &EnvMap) -> Lig
         }
     }
     let mut env_entry = None;
-    if !env.is_black() {
+    if !env.is_black() && scene.environment.fog_density <= 0.0 {
         env_entry = Some(powers.len());
         powers.push(env.power() * 0.25 * disk);
     }
@@ -905,13 +938,14 @@ fn build_closure(mi: &MatInfo, base: [f32; 3], rough: f32, n: [f32; 3], ng: [f32
         w = scale(w, 1.0 - metallic);
     }
 
-    // Glass
+    // Glass (Multiscatter GGX energy compensation matching Cycles Principled transmission)
     let ior = m.ior.max(1e-5);
     let trans = m.transmission.clamp(0.0, 1.0);
     if trans > WEIGHT_CUTOFF {
         let tw = scale(w, trans);
         let tint_t = [clamped_base[0].sqrt(), clamped_base[1].sqrt(), clamped_base[2].sqrt()];
         let eta = if backfacing { 1.0 / ior } else { ior };
+        let em = glass_energy_multiplier(alpha0, mu, eta, tint_t);
         let refl = lerp(f0_from_ior(ior), 1.0, t.s_ior(alpha0, mu, ior.max(1.0 / ior)));
         let alb = refl + (1.0 - refl) * avg(tint_t);
         c.push(Lobe {
@@ -921,7 +955,7 @@ fn build_closure(mi: &MatInfo, base: [f32; 3], rough: f32, n: [f32; 3], ng: [f32
             eta,
             f0: [f0_from_ior(ior); 3],
             tint_t,
-            weight: tw,
+            weight: mul(tw, em),
             sw: avg(tw) * alb,
             albedo: scale(tw, alb),
         });
@@ -1147,6 +1181,9 @@ pub(crate) struct Ctx<'a> {
     pub(crate) lights: LightSet,
     pub(crate) max_bounce: u32,
     pub(crate) pixel_spread: f32,
+    pub(crate) fog_density: f32,
+    pub(crate) fog_color: [f32; 3],
+    pub(crate) fog_anisotropy: f32,
     _p: std::marker::PhantomData<&'a ()>,
 }
 
@@ -1247,7 +1284,7 @@ fn trace_path(ctx: &Ctx, mut o: [f32; 3], mut d: [f32; 3], s: &mut Sampler) -> P
     let mut out = PathOut { l: [0.0; 3], albedo: [0.0; 3], normal: [0.0; 3] };
     let mut tp = [1.0f32; 3];
     let mut bounce: u32 = 0;
-    let (mut n_diff, mut n_gloss, mut n_trans, mut n_transp) = (0u32, 0u32, 0u32, 0u32);
+    let (mut n_diff, mut n_gloss, mut n_trans, mut n_transp, mut n_vol) = (0u32, 0u32, 0u32, 0u32, 0u32);
     let mut camera_ray = true;
     let mut mis_pdf = 0.0f32; // previous BSDF pdf (0 => camera / no MIS)
     let mut min_ray_pdf = f32::MAX;
@@ -1261,20 +1298,118 @@ fn trace_path(ctx: &Ctx, mut o: [f32; 3], mut d: [f32; 3], s: &mut Sampler) -> P
         let hit = intersect(ctx.bvh4(), o, d, f32::INFINITY, skip);
         let t_geo = hit.as_ref().map(|h| h.t).unwrap_or(f32::INFINITY);
 
+        // Homogeneous world volume (Cycles Volume Scatter: sigma_s = sigma_t = fog_color * fog_density).
+        // Uses 3-channel MIS distance sampling matching Cycles `volume_sample_channel`.
+        let sigma_t = scale(ctx.fog_color, ctx.fog_density);
+        let has_vol = maxc(sigma_t) > 1e-6;
+        let t_vol = if has_vol {
+            let u_ch = s.next1();
+            let ch = ((u_ch * 3.0) as usize).min(2);
+            let sc = sigma_t[ch];
+            if sc > 1e-6 {
+                -(1.0 - s.next1()).max(1e-7).ln() / sc
+            } else {
+                f32::INFINITY
+            }
+        } else {
+            f32::INFINITY
+        };
+        let t_limit = t_geo.min(t_vol);
+
         // Area lights are invisible to camera rays but visible to every other ray type.
         if !camera_ray {
             for (li, l) in ctx.lights.analytic.iter().enumerate() {
                 if let LightShape::Rect { c, u, v, lu, lv, n } = &l.shape {
                     if let Some(t) = rect_intersect(o, d, *c, *u, *v, *lu, *lv, *n) {
-                        if t < t_geo {
+                        if t < t_limit {
                             let (_, pdf_sa) = rect_sample(o, *c, *u, *lu, *v, *lv, None);
                             let lp = pdf_sa * ctx.lights.sel_pdf[li];
                             let w = if mis_pdf > 0.0 { power_heuristic(mis_pdf, lp) } else { 1.0 };
-                            add_clamped(&mut out.l, scale(mul(tp, l.le), w), bounce as i32 - 1);
+                            let mut c_lt = scale(mul(tp, l.le), w);
+                            if has_vol {
+                                let tr = [(-sigma_t[0] * t).exp(), (-sigma_t[1] * t).exp(), (-sigma_t[2] * t).exp()];
+                                let pm = avg(tr).max(1e-8);
+                                c_lt = scale(mul(c_lt, tr), 1.0 / pm);
+                            }
+                            add_clamped(&mut out.l, c_lt, bounce as i32 - 1);
                         }
                     }
                 }
             }
+        }
+
+        // Volume scattering event before hitting any surface
+        if has_vol && t_vol < t_geo {
+            let pv = add(o, scale(d, t_vol));
+            path_len += t_vol;
+            let tr = [(-sigma_t[0] * t_vol).exp(), (-sigma_t[1] * t_vol).exp(), (-sigma_t[2] * t_vol).exp()];
+            let st_tr = mul(sigma_t, tr);
+            let pdf_t = avg(st_tr);
+            if pdf_t <= 1e-12 {
+                break;
+            }
+            tp = scale(mul(tp, st_tr), 1.0 / pdf_t);
+            if terminate_next {
+                break;
+            }
+            if bounce > 1 {
+                let prob = maxc(tp).sqrt().min(1.0);
+                if prob <= 0.0 {
+                    break;
+                }
+                if prob < 1.0 {
+                    if s.next1() >= prob {
+                        break;
+                    }
+                    tp = scale(tp, 1.0 / prob);
+                }
+            }
+            let u_light = s.next4();
+            let u_phase = s.next4();
+            // Volumetric NEE
+            if let Some(ls) = sample_light(&ctx.lights, &ctx.env, &ctx.bvh, pv, u_light) {
+                if ls.pdf > 0.0 && ls.dist.is_finite() && !is_zero(ls.le) {
+                    let tr_med = [
+                        (-sigma_t[0] * ls.dist).exp(),
+                        (-sigma_t[1] * ls.dist).exp(),
+                        (-sigma_t[2] * ls.dist).exp(),
+                    ];
+                    if maxc(tr_med) > 1e-6 {
+                        let tmax = ls.dist * (1.0 - 1e-4);
+                        let vis = shadow(ctx.bvh4(), &ctx.bvh.tris, &ctx.mats, pv, ls.dir, tmax, u32::MAX, ls.skip_tri);
+                        if vis > 0.0 {
+                            let ph = hg_phase(dot(d, ls.dir), ctx.fog_anisotropy);
+                            let w = if ls.mis { power_heuristic(ls.pdf, ph) } else { 1.0 };
+                            let c = scale(mul(mul(tp, tr_med), ls.le), ph * vis * w / ls.pdf);
+                            add_clamped(&mut out.l, c, bounce as i32);
+                        }
+                    }
+                }
+            }
+            if n_vol >= MAX_VOLUME || bounce >= ctx.max_bounce {
+                break;
+            }
+            let (wo, pdf) = sample_hg(d, ctx.fog_anisotropy, u_phase[0], u_phase[1]);
+            n_vol += 1;
+            bounce += 1;
+            if bounce > ctx.max_bounce {
+                terminate_next = true;
+            }
+            mis_pdf = pdf;
+            min_ray_pdf = min_ray_pdf.min(pdf);
+            camera_ray = false;
+            o = pv;
+            d = wo;
+            skip = u32::MAX;
+            continue;
+        }
+        if has_vol && t_geo.is_finite() {
+            let tr = [(-sigma_t[0] * t_geo).exp(), (-sigma_t[1] * t_geo).exp(), (-sigma_t[2] * t_geo).exp()];
+            let pm = avg(tr);
+            if pm <= 1e-12 {
+                break;
+            }
+            tp = scale(mul(tp, tr), 1.0 / pm);
         }
 
         let Some(h) = hit else {
@@ -1424,13 +1559,25 @@ fn trace_path(ctx: &Ctx, mut o: [f32; 3], mut d: [f32; 3], s: &mut Sampler) -> P
             if ls.pdf > 0.0 && !is_zero(ls.le) {
                 let (f, bpdf) = eval_closure(&cl, wi, ls.dir);
                 if !is_zero(f) {
-                    let so = offset_origin(p, ng, ls.dir);
                     let tmax = if ls.dist.is_finite() { ls.dist * (1.0 - 1e-4) } else { f32::INFINITY };
-                    let vis = shadow(ctx.bvh4(), &ctx.bvh.tris, &ctx.mats, so, ls.dir, tmax, h.tri, ls.skip_tri);
-                    if vis > 0.0 {
-                        let w = if ls.mis { power_heuristic(ls.pdf, bpdf) } else { 1.0 };
-                        let c = scale(mul(mul(tp, f), ls.le), vis * w / ls.pdf);
-                        add_clamped(&mut out.l, c, bounce as i32);
+                    // Start at `p` (un-offset): `bvh4::transmittance` skips `h.tri` and uses tmin=-1e-6 for
+                    // transparent surfaces (catching coplanar glass resting on opaque geometry) and tmin=1e-5 for opaque.
+                    let tr_med = if has_vol {
+                        if ls.dist.is_finite() {
+                            [(-sigma_t[0] * ls.dist).exp(), (-sigma_t[1] * ls.dist).exp(), (-sigma_t[2] * ls.dist).exp()]
+                        } else {
+                            [0.0; 3]
+                        }
+                    } else {
+                        [1.0; 3]
+                    };
+                    if maxc(tr_med) > 1e-6 {
+                        let vis = shadow(ctx.bvh4(), &ctx.bvh.tris, &ctx.mats, p, ls.dir, tmax, h.tri, ls.skip_tri);
+                        if vis > 0.0 {
+                            let w = if ls.mis { power_heuristic(ls.pdf, bpdf) } else { 1.0 };
+                            let c = scale(mul(mul(mul(tp, tr_med), f), ls.le), vis * w / ls.pdf);
+                            add_clamped(&mut out.l, c, bounce as i32);
+                        }
                     }
                 }
             }
@@ -1445,25 +1592,25 @@ fn trace_path(ctx: &Ctx, mut o: [f32; 3], mut d: [f32; 3], s: &mut Sampler) -> P
             break;
         }
         bounce += 1;
-        if bounce >= ctx.max_bounce {
+        if bounce > ctx.max_bounce {
             terminate_next = true;
         }
         match label {
             Label::Diffuse => {
                 n_diff += 1;
-                if n_diff >= MAX_DIFFUSE {
+                if n_diff > MAX_DIFFUSE {
                     terminate_next = true;
                 }
             }
             Label::Glossy => {
                 n_gloss += 1;
-                if n_gloss >= MAX_GLOSSY {
+                if n_gloss > MAX_GLOSSY {
                     terminate_next = true;
                 }
             }
             Label::Transmit => {
                 n_trans += 1;
-                if n_trans >= MAX_TRANSMISSION {
+                if n_trans > MAX_TRANSMISSION {
                     terminate_next = true;
                 }
             }
@@ -1551,6 +1698,9 @@ pub fn render_pathtrace_with_stats(scene: &Scene, frame: &EvaluatedFrame, opts: 
         lights,
         max_bounce: opts.max_bounces.max(1),
         pixel_spread: 2.0 * half_h / h as f32,
+        fog_density: scene.environment.fog_density.max(0.0),
+        fog_color: scene.environment.fog_color,
+        fog_anisotropy: scene.environment.fog_anisotropy.clamp(-0.95, 0.95),
         _p: std::marker::PhantomData,
     };
 

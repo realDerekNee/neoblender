@@ -650,6 +650,18 @@ def _build_environment(scene: bpy.types.Scene, env: Dict[str, Any]) -> None:
     bg.inputs["Color"].default_value = _rgba(bg_color)
     links.new(bg.outputs["Background"], out.inputs["Surface"])
 
+    # Homogeneous world volume scattering (matches HyperBlend's volumetric path tracer)
+    fog_density = float(env.get("fog_density", 0.0))
+    if fog_density > 0.0:
+        vol = nodes.new("ShaderNodeVolumeScatter")
+        vol.location = (260, -180)
+        fog_color = env.get("fog_color", [0.85, 0.90, 0.96])
+        fog_g = max(-0.95, min(0.95, float(env.get("fog_anisotropy", 0.0))))
+        vol.inputs["Color"].default_value = _rgba(fog_color)
+        vol.inputs["Density"].default_value = fog_density
+        vol.inputs["Anisotropy"].default_value = fog_g
+        links.new(vol.outputs["Volume"], out.inputs["Volume"])
+
     hdri_path = env.get("hdri_path")
     if hdri_path and os.path.isfile(hdri_path):
         # Equirectangular world map. HyperBlend bakes its analytic presets into exactly this image, so the
