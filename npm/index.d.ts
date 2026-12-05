@@ -1,0 +1,119 @@
+export type StudioView = 'quad' | 'iso' | 'cam' | 'camera' | 'front' | 'right' | 'left' | 'back' | 'top';
+
+export interface ObjectSummary {
+  id: string;
+  mesh: string;
+  mat: string;
+  pos: [number, number, number];
+  size: [number, number, number];
+  tris: number;
+  wt: boolean;
+  hash: number;
+}
+
+export interface SceneSummary {
+  object_count: number;
+  unique_meshes: number;
+  total_tris: number;
+  rig_count: number;
+  anim_tracks: number;
+  frames: [number, number];
+  fps: number;
+  bounds_min: [number, number, number];
+  bounds_max: [number, number, number];
+  objects: Record<string, ObjectSummary>;
+}
+
+export interface SceneDiff {
+  added: string[];
+  removed: string[];
+  modified: string[];
+  unchanged_count: number;
+  anim_changed: boolean;
+}
+
+export interface EvalInfo {
+  summary: SceneSummary;
+  delta: SceneDiff;
+  /** The CLI's `SCENE:` block. */
+  text: string;
+  delta_text: string;
+}
+
+export interface LintResult {
+  clean: boolean;
+  /** Findings, one per line; empty when clean. */
+  text: string;
+  /** Exactly what `hb eval --lint` prints (`LINT: CLEAN` or `LINT:\n...`). */
+  cliText: string;
+  /** Full structured report (parts, contacts, framing, temporal issues, warnings). */
+  report: Record<string, unknown>;
+}
+
+export interface PathtraceOptions {
+  width?: number;
+  height?: number;
+  samples?: number;
+  frame?: number;
+  denoise?: boolean;
+  look?: 'agx' | 'standard';
+  exposure?: number;
+}
+
+export type InitInput = string | URL | Request | Response | BufferSource | WebAssembly.Module;
+
+/** Load the WebAssembly module (idempotent). Node reads the bundled file; browsers fetch it. */
+export function init(input?: InitInput): Promise<void>;
+/** Synchronous init from `.wasm` bytes or a compiled module. */
+export function initFromBytes(bytesOrModule: BufferSource | WebAssembly.Module): void;
+export function version(): string;
+export function features(): string[];
+
+export class HyperBlendError extends Error {
+  kind: 'eval' | 'panic';
+}
+
+export class Scene {
+  constructor();
+  eval(src: string, opts?: { reset?: boolean }): EvalInfo;
+  summary(): SceneSummary;
+  summaryText(): string;
+  materials(): Record<string, Record<string, unknown>>;
+  lint(): LintResult;
+  glb(): Uint8Array;
+  renderStudio(opts?: { width?: number; height?: number; view?: StudioView; frame?: number }): Uint8Array;
+  renderFilmstrip(opts?: { width?: number; height?: number }): Uint8Array;
+  blueprintSvg(opts?: { frame?: number }): string;
+  renderPathtrace(opts?: PathtraceOptions): { png: Uint8Array; stats: { total_ms: number; denoiser: string } };
+  snapshot(name: string): void;
+  rollback(name: string): void;
+  free(): void;
+}
+
+export interface EvaluateOptions {
+  lint?: boolean;
+  glb?: boolean;
+  render?: boolean | StudioView;
+  filmstrip?: boolean;
+  svg?: boolean;
+  pathtrace?: boolean | Omit<PathtraceOptions, 'width' | 'height' | 'frame'>;
+  width?: number;
+  height?: number;
+  frame?: number;
+}
+
+export interface EvaluateResult {
+  summary: SceneSummary;
+  text: string;
+  materials: Record<string, Record<string, unknown>>;
+  lint?: LintResult;
+  glb?: Uint8Array;
+  render?: Uint8Array;
+  filmstrip?: Uint8Array;
+  svg?: string;
+  pathtrace?: { png: Uint8Array; stats: { total_ms: number; denoiser: string } };
+}
+
+/** One-shot evaluate; throws HyperBlendError with the CLI's error text on script errors. */
+export function evaluate(src: string, opts?: EvaluateOptions): Promise<EvaluateResult>;
+export { evaluate as eval };

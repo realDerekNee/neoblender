@@ -5,6 +5,9 @@ pub mod sampler;
 pub mod tonemap;
 pub mod envmap;
 pub mod microfacet;
+mod clock;
+// No dlopen on wasm32: the stub always reports OIDN unavailable, so the A-Trous fallback is used.
+#[cfg_attr(target_arch = "wasm32", path = "oidn_wasm.rs")]
 pub mod oidn;
 pub mod blender_prep;
 pub mod denoiser;

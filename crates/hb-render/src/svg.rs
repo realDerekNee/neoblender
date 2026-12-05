@@ -1,6 +1,6 @@
 use crate::bvh::{flatten_scene_tris, resolve_scene_aabb, Bvh};
 use hb_ir::{Aabb, EvaluatedFrame, Scene, Units, Vec3};
-use std::collections::HashMap;
+use std::collections::BTreeMap;
 use std::fmt::Write;
 
 #[derive(Clone, Copy)]
@@ -70,7 +70,8 @@ fn extract_edges(bvh: &Bvh) -> Vec<EdgeRecord> {
     };
 
     type EdgeKey = (u32, (i64, i64, i64), (i64, i64, i64));
-    let mut map: HashMap<EdgeKey, EdgeRecord> = HashMap::with_capacity(bvh.tris.len() * 2);
+    // Ordered map: the SVG edge order (and so the file bytes) must not depend on hash seeds.
+    let mut map: BTreeMap<EdgeKey, EdgeRecord> = BTreeMap::new();
 
     for tri in &bvh.tris {
         let p0 = tri.v0;

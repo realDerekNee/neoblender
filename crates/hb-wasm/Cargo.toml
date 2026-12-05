@@ -1,0 +1,24 @@
+[package]
+name = "hb-wasm"
+version.workspace = true
+edition.workspace = true
+description = "WebAssembly bindings for HyperBlend (zero-install npm distribution)"
+publish = false
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[features]
+default = ["pathtrace"]
+# Expose the CPU path tracer (single-threaded on wasm, A-Trous denoiser, analytic AgX).
+pathtrace = []
+
+[dependencies]
+hb-ir = { path = "../hb-ir" }
+hb-kernel = { path = "../hb-kernel" }
+hb-render = { path = "../hb-render" }
+hb-export = { path = "../hb-export" }
+hb-dsl = { path = "../hb-dsl" }
+serde_json.workspace = true
+# Pinned: the generated JS glue must come from the same wasm-bindgen-cli version.
+wasm-bindgen = "=0.2.130"

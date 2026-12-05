@@ -1,0 +1,202 @@
+// HyperBlend for JavaScript: the Rust engine compiled to WebAssembly. Works in Node (>=18) and browsers.
+//
+//   import { evaluate } from 'hyperblend';
+//   const r = await evaluate(src, { render: 'quad' });   // r.glb, r.render (PNG bytes), r.lint.text, ...
+//
+// Lower level: `await init()` once, then `new Scene()` for incremental sessions.
+
+// Namespace import: optional exports (e.g. lastPathtraceStats) may be absent in slimmer builds.
+import * as wasm from './pkg/hb_wasm.js';
+
+const isNode = typeof process !== 'undefined' && process.versions != null && process.versions.node != null;
+let readyPromise = null;
+let initialized = false;
+
+/**
+ * Load and instantiate the WebAssembly module (idempotent). In Node the bundled `.wasm` is read from
+ * disk; in browsers it is fetched next to this file. Pass a URL, Response, BufferSource or
+ * WebAssembly.Module to load it from elsewhere.
+ */
+export function init(input) {
+  if (!readyPromise) {
+    readyPromise = (async () => {
+      if (input === undefined && isNode) {
+        const fs = await import(/* webpackIgnore: true */ /* @vite-ignore */ 'node:fs/promises');
+        wasm.initSync({ module: await fs.readFile(new URL('./pkg/hb_wasm_bg.wasm', import.meta.url)) });
+      } else {
+        await wasm.default(input === undefined ? undefined : { module_or_path: input });
+      }
+      initialized = true;
+    })();
+    readyPromise.catch(() => {
+      readyPromise = null;
+    });
+  }
+  return readyPromise;
+}
+
+/** Synchronous init from `.wasm` bytes or a compiled `WebAssembly.Module`. */
+export function initFromBytes(bytesOrModule) {
+  wasm.initSync({ module: bytesOrModule });
+  initialized = true;
+  readyPromise = Promise.resolve();
+}
+
+/** Errors from the engine. `kind`: "eval" (script/lint/export error, same text as the CLI) or "panic". */
+export class HyperBlendError extends Error {
+  constructor(message, kind) {
+    super(message);
+    this.name = 'HyperBlendError';
+    this.kind = kind;
+  }
+}
+
+function call(fn) {
+  try {
+    return fn();
+  } catch (e) {
+    if (e instanceof HyperBlendError) throw e;
+    if (typeof WebAssembly !== 'undefined' && e instanceof WebAssembly.RuntimeError) {
+      const p = wasm.lastPanic();
+      throw new HyperBlendError(p ? `engine panic: ${p}` : `engine trap: ${e.message}`, 'panic');
+    }
+    if (e instanceof Error) throw new HyperBlendError(e.message, 'eval');
+    throw e;
+  }
+}
+
+function requireInit() {
+  if (!initialized) throw new Error('hyperblend: call `await init()` before using Scene');
+}
+
+/** Engine version (same as `hb --version`). Requires init. */
+export function version() {
+  requireInit();
+  return wasm.version();
+}
+
+/** Capabilities compiled into this build, e.g. ["eval","lint","glb","studio","filmstrip","svg","pathtrace"]. */
+export function features() {
+  requireInit();
+  return JSON.parse(wasm.features());
+}
+
+/** One modeling session. `eval()` replaces the scene by default (like `hb eval`); `{reset:false}` edits it. */
+export class Scene {
+  constructor() {
+    requireInit();
+    this._s = new wasm.Session();
+  }
+
+  /** Evaluate DSL. Returns `{summary, delta, text, delta_text}`; `text` is what the CLI prints. */
+  eval(src, { reset = true } = {}) {
+    return JSON.parse(call(() => this._s.eval(String(src), reset)));
+  }
+
+  /** Scene summary (objects with material, triangle count, watertightness, bounds). */
+  summary() {
+    return JSON.parse(this._s.summaryJson());
+  }
+
+  /** Compact text summary, identical to the CLI's `SCENE:` block. */
+  summaryText() {
+    return this._s.summaryText();
+  }
+
+  /** Materials by name (PBR parameters, procedural texture). */
+  materials() {
+    return JSON.parse(this._s.materialsJson());
+  }
+
+  /** Lint: `{clean, text, cliText, report}`; `cliText` is exactly what `hb eval --lint` prints. */
+  lint() {
+    const l = JSON.parse(call(() => this._s.lintJson()));
+    return { clean: l.clean, text: l.text, cliText: l.cli_text, report: l.report };
+  }
+
+  /** Binary glTF 2.0 (`.glb`) bytes. */
+  glb() {
+    return call(() => this._s.glb());
+  }
+
+  /** Studio preview PNG. `view`: quad (default) | iso | cam | front | right | left | back | top. */
+  renderStudio({ width = 800, height = 600, view = 'quad', frame } = {}) {
+    return call(() => this._s.renderStudio(width >>> 0, height >>> 0, String(view), frame ?? undefined));
+  }
+
+  /** 3x3 animation filmstrip PNG (cells of width/3 x height/3, at least 200x150). */
+  renderFilmstrip({ width = 800, height = 600 } = {}) {
+    return call(() => this._s.renderFilmstrip(width >>> 0, height >>> 0));
+  }
+
+  /** Dimensioned 4-view technical drawing (SVG text). */
+  blueprintSvg({ frame } = {}) {
+    return call(() => this._s.blueprintSvg(frame ?? undefined));
+  }
+
+  /**
+   * CPU path tracer (single-threaded in WASM; A-Trous denoiser instead of OIDN; analytic AgX).
+   * Returns `{png, stats}`. Only if `features()` includes "pathtrace".
+   */
+  renderPathtrace({ width = 800, height = 600, samples = 32, frame, denoise = true, look = 'agx', exposure = 0 } = {}) {
+    if (typeof this._s.renderPathtrace !== 'function') {
+      throw new HyperBlendError('this build was compiled without the path tracer', 'eval');
+    }
+    const t0 = performance.now();
+    const png = call(() =>
+      this._s.renderPathtrace(width >>> 0, height >>> 0, samples >>> 0, frame ?? undefined, !!denoise, String(look), +exposure),
+    );
+    const st = JSON.parse(wasm.lastPathtraceStats());
+    return { png, stats: { total_ms: performance.now() - t0, denoiser: st.denoiser } };
+  }
+
+  snapshot(name) {
+    this._s.snapshot(String(name));
+  }
+
+  rollback(name) {
+    call(() => this._s.rollback(String(name)));
+  }
+
+  /** Release the WASM memory held by this scene (also happens on garbage collection). */
+  free() {
+    if (this._s) {
+      this._s.free();
+      this._s = null;
+    }
+  }
+}
+
+/**
+ * One-shot: evaluate a script and return what was asked for.
+ * @param {string} src HyperBlend DSL
+ * @param {object} [opts] `{lint=true, glb=true, render=false|true|view, filmstrip=false, svg=false,
+ *   pathtrace=false|{samples, denoise, look, exposure}, width=800, height=600, frame}`
+ */
+export async function evaluate(src, opts = {}) {
+  await init();
+  const s = new Scene();
+  try {
+    const r = s.eval(src);
+    const width = opts.width ?? 800;
+    const height = opts.height ?? 600;
+    const out = { summary: r.summary, text: r.text, materials: s.materials() };
+    if (opts.lint !== false) out.lint = s.lint();
+    if (opts.glb !== false) out.glb = s.glb();
+    if (opts.render) {
+      const view = opts.render === true ? 'quad' : opts.render;
+      out.render = s.renderStudio({ width, height, view, frame: opts.frame });
+    }
+    if (opts.filmstrip) out.filmstrip = s.renderFilmstrip({ width, height });
+    if (opts.svg) out.svg = s.blueprintSvg({ frame: opts.frame });
+    if (opts.pathtrace) {
+      const pt = typeof opts.pathtrace === 'object' ? opts.pathtrace : {};
+      out.pathtrace = s.renderPathtrace({ width, height, frame: opts.frame, ...pt });
+    }
+    return out;
+  } finally {
+    s.free();
+  }
+}
+
+export { evaluate as eval };
