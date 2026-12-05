@@ -1547,11 +1547,12 @@ pub fn render_pathtrace_with_stats(scene: &Scene, frame: &EvaluatedFrame, opts: 
     let seed = (opts.seed as u32) ^ ((opts.seed >> 32) as u32);
 
     let device = opts.device.resolve();
+    #[cfg_attr(not(target_os = "macos"), allow(unused_variables))]
     let denoise = opts.denoise && w >= 4 && h >= 4;
     #[cfg_attr(not(target_os = "macos"), allow(unused_mut))]
     let mut gpu_out = None;
     #[cfg_attr(not(target_os = "macos"), allow(unused_mut))]
-    let mut pre_denoised = None;
+    let mut pre_denoised: Option<(Vec<[f32; 3]>, f64)> = None;
     #[cfg(target_os = "macos")]
     if device != RenderDevice::Cpu {
         let cam = crate::metal_pt::Camera {
