@@ -58,6 +58,7 @@ static float3 load3(device const float* p, int i, int stride, float inv) {
 
 // --- autoexposure (devices/gpu/gpu_autoexposure.h; bins of <= 16x16 pixels) --------------------------
 kernel void ae_bins(device const float* color [[buffer(0)]], device float* bins [[buffer(1)]], constant InParams& p [[buffer(2)]],
+                    device const float* albedo [[buffer(3)]],
                     uint2 g [[threadgroup_position_in_grid]], uint2 ng [[threadgroups_per_grid]], uint2 l [[thread_position_in_threadgroup]],
                     uint li [[thread_index_in_threadgroup]]) {
   threadgroup float sums[256];
@@ -66,7 +67,9 @@ kernel void ae_bins(device const float* color [[buffer(0)]], device float* bins 
   const int y = h0 + int(l.y), x = w0 + int(l.x);
   float L = 0.0f;
   if (y < h1 && x < w1) {
-    float3 c = load3(color, y * p.w + x, p.stride, p.inv);
+    const int idx = y * p.w + x;
+    const float inv = (p.inv > 0.0f) ? p.inv : (1.0f / max(albedo[idx * p.stride + 3], 1.0f));
+    float3 c = load3(color, idx, p.stride, inv);
     c = float3(sanitize(c.x, 0.0f, FLT_MAX), sanitize(c.y, 0.0f, FLT_MAX), sanitize(c.z, 0.0f, FLT_MAX));
     L = 0.212671f * c.x + 0.715160f * c.y + 0.072169f * c.z;
   }
@@ -107,9 +110,10 @@ kernel void input_process(device const float* color [[buffer(0)]], device const 
   if (x < p.w && y < p.h) {
     const int i = y * p.w + x;
     const float s = scale[0];
-    const float3 c = load3(color, i, p.stride, p.inv) * s;
-    const float3 a = load3(albedo, i, p.stride, p.inv);
-    const float3 n = load3(normal, i, p.stride, p.inv);
+    const float inv = (p.inv > 0.0f) ? p.inv : (1.0f / max(albedo[i * p.stride + 3], 1.0f));
+    const float3 c = load3(color, i, p.stride, inv) * s;
+    const float3 a = load3(albedo, i, p.stride, inv);
+    const float3 n = load3(normal, i, p.stride, inv);
     for (int k = 0; k < 3; k++) {
       v[k] = pu_forward(sanitize(c[k], 0.0f, FLT_MAX)) * p.norm_scale;
       v[3 + k] = sanitize(a[k], 0.0f, 1.0f);

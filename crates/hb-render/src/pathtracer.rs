@@ -13,7 +13,7 @@
 //! * Denoising with OIDN's RT network: as Metal compute kernels (`metal_nn`, default for GPU previews) or
 //!   Intel OIDN itself (`oidn`), A-Trous fallback (`HB_DENOISER`); AgX Base display transform
 
-use crate::bvh::{resolve_camera, Bvh, PackedTri};
+use crate::bvh::{flatten_scene_tris, resolve_camera, Bvh, PackedTri};
 use crate::bvh4::Bvh4;
 use crate::cycles_tex::{bump_params, eval_height, graph_from_fac};
 use crate::denoiser::{denoise_atrous, DenoiseBuffers};
@@ -534,15 +534,25 @@ fn look_at_axes(pos: [f32; 3], target: [f32; 3]) -> ([f32; 3], [f32; 3], [f32; 3
     (x, y, fwd)
 }
 
-fn build_lights(scene: &Scene, bvh: &Bvh, mats: &[MatInfo], env: &EnvMap) -> LightSet {
+fn scene_radius_from_tris(tris: &[PackedTri]) -> f32 {
+    if tris.is_empty() {
+        return 5.0;
+    }
+    let mut bmin = [f32::INFINITY; 3];
+    let mut bmax = [f32::NEG_INFINITY; 3];
+    for t in tris {
+        let (mn, mx) = t.aabb();
+        for k in 0..3 {
+            if mn[k] < bmin[k] { bmin[k] = mn[k]; }
+            if mx[k] > bmax[k] { bmax[k] = mx[k]; }
+        }
+    }
+    0.5 * len(sub(bmax, bmin)).max(1.0)
+}
+
+fn build_lights(scene: &Scene, tris: &[PackedTri], radius: f32, mats: &[MatInfo], env: &EnvMap) -> LightSet {
     let mut analytic = Vec::new();
     let mut powers: Vec<f32> = Vec::new();
-    // scene radius for distant-light power estimates
-    let radius = if let Some(root) = bvh.nodes.first() {
-        0.5 * len(sub(root.aabb_max, root.aabb_min)).max(1.0)
-    } else {
-        5.0
-    };
     let disk = PI * radius * radius;
     for l in &scene.lights {
         if l.energy <= 0.0 {
@@ -603,8 +613,8 @@ fn build_lights(scene: &Scene, bvh: &Bvh, mats: &[MatInfo], env: &EnvMap) -> Lig
     }
     // emissive triangles (double sided, like Cycles' auto emission sampling for Principled emission)
     let mut mesh = Vec::new();
-    let mut tri_to_mesh = vec![u32::MAX; bvh.tris.len()];
-    for (i, tri) in bvh.tris.iter().enumerate() {
+    let mut tri_to_mesh = vec![u32::MAX; tris.len()];
+    for (i, tri) in tris.iter().enumerate() {
         let m = &mats[tri.mat_idx as usize];
         if is_zero(m.emission) {
             continue;
@@ -689,7 +699,7 @@ struct LightSample {
     skip_tri: u32,
 }
 
-fn sample_light(ls: &LightSet, env: &EnvMap, bvh: &Bvh, p: [f32; 3], u: [f32; 4]) -> Option<LightSample> {
+fn sample_light(ls: &LightSet, env: &EnvMap, tris: &[PackedTri], p: [f32; 3], u: [f32; 4]) -> Option<LightSample> {
     let n = ls.sel_pdf.len();
     if n == 0 {
         return None;
@@ -707,7 +717,7 @@ fn sample_light(ls: &LightSet, env: &EnvMap, bvh: &Bvh, p: [f32; 3], u: [f32; 4]
         let mi = find_cdf(&ls.mesh_cdf, u[3]);
         let ml = &ls.mesh[mi];
         let pm = ls.mesh_cdf[mi + 1] - ls.mesh_cdf[mi];
-        let tri = &bvh.tris[ml.tri as usize];
+        let tri = &tris[ml.tri as usize];
         let (mut a, mut b) = (u[1], u[2]);
         if a + b > 1.0 {
             a = 1.0 - a;
@@ -1172,8 +1182,9 @@ fn sample_closure(c: &Closure, wi: [f32; 3], u: [f32; 4]) -> Option<([f32; 3], [
 // ---------------------------------------------------------------------------------------------
 
 pub(crate) struct Ctx<'a> {
-    pub(crate) bvh: Bvh,
-    /// Built on first CPU use (the GPU path never needs it).
+    pub(crate) tris: Vec<PackedTri>,
+    /// Built only when running on CPU (skipped completely on Metal GPU renders).
+    cpu_bvh: OnceLock<Bvh>,
     bvh4: OnceLock<Bvh4>,
     pub(crate) mats: Vec<MatInfo>,
     pub(crate) obj_inv: Vec<[[f32; 4]; 3]>,
@@ -1215,7 +1226,15 @@ fn cached_env_map(env: &hb_ir::Environment) -> std::sync::Arc<EnvMap> {
 impl Ctx<'_> {
     #[inline]
     fn bvh4(&self) -> &Bvh4 {
-        self.bvh4.get_or_init(|| Bvh4::from_bvh(&self.bvh))
+        self.bvh4.get_or_init(|| {
+            let b = self.cpu_bvh.get_or_init(|| Bvh::build(self.tris.clone()));
+            Bvh4::from_bvh(b)
+        })
+    }
+
+    #[inline]
+    fn cpu_tris(&self) -> &[PackedTri] {
+        self.cpu_bvh.get().map_or(&self.tris, |b| &b.tris)
     }
 }
 
@@ -1367,7 +1386,7 @@ fn trace_path(ctx: &Ctx, mut o: [f32; 3], mut d: [f32; 3], s: &mut Sampler) -> P
             let u_light = s.next4();
             let u_phase = s.next4();
             // Volumetric NEE
-            if let Some(ls) = sample_light(&ctx.lights, &ctx.env, &ctx.bvh, pv, u_light) {
+            if let Some(ls) = sample_light(&ctx.lights, &ctx.env, ctx.cpu_tris(), pv, u_light) {
                 if ls.pdf > 0.0 && ls.dist.is_finite() && !is_zero(ls.le) {
                     let tr_med = [
                         (-sigma_t[0] * ls.dist).exp(),
@@ -1376,7 +1395,7 @@ fn trace_path(ctx: &Ctx, mut o: [f32; 3], mut d: [f32; 3], s: &mut Sampler) -> P
                     ];
                     if maxc(tr_med) > 1e-6 {
                         let tmax = ls.dist * (1.0 - 1e-4);
-                        let vis = shadow(ctx.bvh4(), &ctx.bvh.tris, &ctx.mats, pv, ls.dir, tmax, u32::MAX, ls.skip_tri);
+                        let vis = shadow(ctx.bvh4(), ctx.cpu_tris(), &ctx.mats, pv, ls.dir, tmax, u32::MAX, ls.skip_tri);
                         if vis > 0.0 {
                             let ph = hg_phase(dot(d, ls.dir), ctx.fog_anisotropy);
                             let w = if ls.mis { power_heuristic(ls.pdf, ph) } else { 1.0 };
@@ -1428,7 +1447,7 @@ fn trace_path(ctx: &Ctx, mut o: [f32; 3], mut d: [f32; 3], s: &mut Sampler) -> P
             break;
         };
 
-        let tri = &ctx.bvh.tris[h.tri as usize];
+        let tri = &ctx.cpu_tris()[h.tri as usize];
         let mi = &ctx.mats[tri.mat_idx as usize];
         let p = add(o, scale(d, h.t));
         path_len += h.t;
@@ -1555,7 +1574,7 @@ fn trace_path(ctx: &Ctx, mut o: [f32; 3], mut d: [f32; 3], s: &mut Sampler) -> P
         let u_bsdf = s.next4();
 
         // Next-event estimation
-        if let Some(ls) = sample_light(&ctx.lights, &ctx.env, &ctx.bvh, p, u_light) {
+        if let Some(ls) = sample_light(&ctx.lights, &ctx.env, ctx.cpu_tris(), p, u_light) {
             if ls.pdf > 0.0 && !is_zero(ls.le) {
                 let (f, bpdf) = eval_closure(&cl, wi, ls.dir);
                 if !is_zero(f) {
@@ -1572,7 +1591,7 @@ fn trace_path(ctx: &Ctx, mut o: [f32; 3], mut d: [f32; 3], s: &mut Sampler) -> P
                         [1.0; 3]
                     };
                     if maxc(tr_med) > 1e-6 {
-                        let vis = shadow(ctx.bvh4(), &ctx.bvh.tris, &ctx.mats, p, ls.dir, tmax, h.tri, ls.skip_tri);
+                        let vis = shadow(ctx.bvh4(), ctx.cpu_tris(), &ctx.mats, p, ls.dir, tmax, h.tri, ls.skip_tri);
                         if vis > 0.0 {
                             let w = if ls.mis { power_heuristic(ls.pdf, bpdf) } else { 1.0 };
                             let c = scale(mul(mul(mul(tp, tr_med), f), ls.le), vis * w / ls.pdf);
@@ -1642,8 +1661,25 @@ pub fn render_pathtrace_with_stats(scene: &Scene, frame: &EvaluatedFrame, opts: 
             eprintln!("hb: {what:<14} {:7.2} ms", t.elapsed().as_secs_f64() * 1e3);
         }
     };
+    let device = opts.device.resolve();
+    let want_cpu_bvh = !cfg!(target_os = "macos") || device == RenderDevice::Cpu;
     let tp = Instant::now();
-    let (bvh, materials, obj_ids) = Bvh::from_scene(scene, frame);
+    let (tris, cpu_bvh, materials, obj_ids, scene_radius) = if want_cpu_bvh {
+        let (bvh, materials, obj_ids) = Bvh::from_scene(scene, frame);
+        let radius = if let Some(root) = bvh.nodes.first() {
+            0.5 * len(sub(root.aabb_max, root.aabb_min)).max(1.0)
+        } else {
+            5.0
+        };
+        let lock = OnceLock::new();
+        let _ = lock.set(bvh);
+        (Vec::new(), lock, materials, obj_ids, radius)
+    } else {
+        // On Metal GPU, skip the CPU SAH BVH completely (GPU builds its own hardware AS).
+        let (tris, materials, obj_ids) = flatten_scene_tris(scene, frame);
+        let radius = scene_radius_from_tris(&tris);
+        (tris, OnceLock::new(), materials, obj_ids, radius)
+    };
     lap("bvh", tp);
     let tp = Instant::now();
     let mats: Vec<MatInfo> = materials
@@ -1660,7 +1696,8 @@ pub fn render_pathtrace_with_stats(scene: &Scene, frame: &EvaluatedFrame, opts: 
     let env = cached_env_map(&scene.environment);
     lap("mats+env", tp);
     let tp = Instant::now();
-    let lights = build_lights(scene, &bvh, &mats, &env);
+    let active_tris = cpu_bvh.get().map_or(&tris[..], |b| &b.tris[..]);
+    let lights = build_lights(scene, active_tris, scene_radius, &mats, &env);
     let _ = tables();
     lap("lights+tables", tp);
 
@@ -1689,9 +1726,10 @@ pub fn render_pathtrace_with_stats(scene: &Scene, frame: &EvaluatedFrame, opts: 
         _ => (0.0, 1.0),
     };
 
-    let ctx = Ctx {
+    let mut ctx = Ctx {
+        tris,
+        cpu_bvh,
         bvh4: OnceLock::new(),
-        bvh,
         mats,
         obj_inv,
         env,
@@ -1706,7 +1744,6 @@ pub fn render_pathtrace_with_stats(scene: &Scene, frame: &EvaluatedFrame, opts: 
 
     let seed = (opts.seed as u32) ^ ((opts.seed >> 32) as u32);
 
-    let device = opts.device.resolve();
     #[cfg_attr(not(target_os = "macos"), allow(unused_variables))]
     let denoise = opts.denoise && w >= 4 && h >= 4;
     #[cfg_attr(not(target_os = "macos"), allow(unused_mut))]
@@ -1745,7 +1782,16 @@ pub fn render_pathtrace_with_stats(scene: &Scene, frame: &EvaluatedFrame, opts: 
     let used_device = if gpu_out.is_some() { "metal" } else { "cpu" };
     let (color, albedo, normal) = match gpu_out {
         Some(g) => g,
-        None => render_cpu(&ctx, w, h, spp, seed, eye_f, fwd_f, right_f, up_f, half_w, half_h, aperture, focus),
+        None => {
+            // If GPU fallback occurred after skipping CPU BVH, build the CPU BVH and rebuild mesh light indices.
+            if ctx.cpu_bvh.get().is_none() {
+                let bvh = Bvh::build(std::mem::take(&mut ctx.tris));
+                let radius = bvh.nodes.first().map_or(5.0, |r| 0.5 * len(sub(r.aabb_max, r.aabb_min)).max(1.0));
+                ctx.lights = build_lights(scene, &bvh.tris, radius, &ctx.mats, &ctx.env);
+                let _ = ctx.cpu_bvh.set(bvh);
+            }
+            render_cpu(&ctx, w, h, spp, seed, eye_f, fwd_f, right_f, up_f, half_w, half_h, aperture, focus)
+        }
     };
     let trace_ms = t0.elapsed().as_secs_f64() * 1000.0 - pre_denoised.as_ref().map_or(0.0, |p| p.1);
     finish_render(opts, w, h, spp, color, albedo, normal, pre_denoised, trace_ms, used_device)

@@ -249,9 +249,81 @@ fn build_tables() -> Tables {
     Tables { e, e_avg, s_ior, glass_e, glass_e_inv, glass_e_avg, glass_e_inv_avg }
 }
 
+fn tables_cache_path() -> Option<std::path::PathBuf> {
+    let home = std::env::var("HOME").ok()?;
+    Some(std::path::Path::new(&home).join(".cache/hyperblend/ggx_tables_v2.f32"))
+}
+
+fn load_cached_tables() -> Option<Tables> {
+    let path = tables_cache_path()?;
+    let bytes = std::fs::read(&path).ok()?;
+    let expected_floats = RES * RES + RES + RES * RES * RES * 3 + RES * RES * 2;
+    if bytes.len() != expected_floats * 4 {
+        return None;
+    }
+    let mut floats = Vec::with_capacity(expected_floats);
+    for c in bytes.chunks_exact(4) {
+        floats.push(f32::from_le_bytes([c[0], c[1], c[2], c[3]]));
+    }
+    let mut off = 0;
+    let mut take = |n: usize| -> Vec<f32> {
+        let s = floats[off..off + n].to_vec();
+        off += n;
+        s
+    };
+    Some(Tables {
+        e: take(RES * RES),
+        e_avg: take(RES),
+        s_ior: take(RES * RES * RES),
+        glass_e: take(RES * RES * RES),
+        glass_e_inv: take(RES * RES * RES),
+        glass_e_avg: take(RES * RES),
+        glass_e_inv_avg: take(RES * RES),
+    })
+}
+
+fn save_cached_tables(t: &Tables) {
+    let Some(path) = tables_cache_path() else { return };
+    if let Some(parent) = path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    let total = t.e.len()
+        + t.e_avg.len()
+        + t.s_ior.len()
+        + t.glass_e.len()
+        + t.glass_e_inv.len()
+        + t.glass_e_avg.len()
+        + t.glass_e_inv_avg.len();
+    let mut bytes = Vec::with_capacity(total * 4);
+    for slice in [
+        &t.e[..],
+        &t.e_avg[..],
+        &t.s_ior[..],
+        &t.glass_e[..],
+        &t.glass_e_inv[..],
+        &t.glass_e_avg[..],
+        &t.glass_e_inv_avg[..],
+    ] {
+        for &v in slice {
+            bytes.extend_from_slice(&v.to_le_bytes());
+        }
+    }
+    let tmp = path.with_extension("tmp");
+    if std::fs::write(&tmp, &bytes).is_ok() {
+        let _ = std::fs::rename(&tmp, &path);
+    }
+}
+
 pub fn tables() -> &'static Tables {
     static T: OnceLock<Tables> = OnceLock::new();
-    T.get_or_init(build_tables)
+    T.get_or_init(|| {
+        if let Some(cached) = load_cached_tables() {
+            return cached;
+        }
+        let built = build_tables();
+        save_cached_tables(&built);
+        built
+    })
 }
 
 #[inline]

@@ -61,6 +61,9 @@ impl EnvMap {
                 return Self::finish(iw, ih, px, strength, None);
             }
         }
+        if let Some(cached) = Self::load_cached_preset(env.preset, w, h, strength) {
+            return cached;
+        }
         let mut unit = env.clone();
         unit.strength = 1.0;
         let mut px = vec![[0.0f32; 3]; w * h];
@@ -70,7 +73,81 @@ impl EnvMap {
                 *o = eval_environment(&unit, Vec3::new(d[0] as f64, d[1] as f64, d[2] as f64));
             }
         });
-        Self::finish(w, h, px, strength, None)
+        let map = Self::finish(w, h, px, strength, None);
+        Self::save_cached_preset(env.preset, &map);
+        map
+    }
+
+    fn preset_cache_path(preset: EnvPreset, w: usize, h: usize) -> Option<std::path::PathBuf> {
+        let home = std::env::var("HOME").ok()?;
+        Some(std::path::Path::new(&home).join(format!(".cache/hyperblend/env_{preset:?}_{w}x{h}_v1.bin")))
+    }
+
+    fn load_cached_preset(preset: EnvPreset, w: usize, h: usize, strength: f32) -> Option<Self> {
+        let path = Self::preset_cache_path(preset, w, h)?;
+        let bytes = std::fs::read(&path).ok()?;
+        let n_px = w * h * 3;
+        let n_marg = h + 1;
+        let n_cond = h * (w + 1);
+        let expected = (1 + n_px + n_marg + n_cond) * 4;
+        if bytes.len() != expected {
+            return None;
+        }
+        let mut off = 0usize;
+        let rd_f32 = |o: &mut usize| -> f32 {
+            let v = f32::from_le_bytes([bytes[*o], bytes[*o + 1], bytes[*o + 2], bytes[*o + 3]]);
+            *o += 4;
+            v
+        };
+        let total = rd_f32(&mut off);
+        let mut pixels = Vec::with_capacity(w * h);
+        for _ in 0..w * h {
+            pixels.push([rd_f32(&mut off), rd_f32(&mut off), rd_f32(&mut off)]);
+        }
+        let mut marginal_cdf = Vec::with_capacity(n_marg);
+        for _ in 0..n_marg {
+            marginal_cdf.push(rd_f32(&mut off));
+        }
+        let mut conditional_cdf = Vec::with_capacity(n_cond);
+        for _ in 0..n_cond {
+            conditional_cdf.push(rd_f32(&mut off));
+        }
+        Some(Self {
+            width: w,
+            height: h,
+            pixels,
+            strength,
+            solid: None,
+            marginal_cdf,
+            conditional_cdf,
+            row_weight: Vec::new(),
+            total,
+        })
+    }
+
+    fn save_cached_preset(preset: EnvPreset, map: &Self) {
+        let Some(path) = Self::preset_cache_path(preset, map.width, map.height) else { return };
+        if let Some(parent) = path.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        let n = 1 + map.pixels.len() * 3 + map.marginal_cdf.len() + map.conditional_cdf.len();
+        let mut bytes = Vec::with_capacity(n * 4);
+        bytes.extend_from_slice(&map.total.to_le_bytes());
+        for p in &map.pixels {
+            bytes.extend_from_slice(&p[0].to_le_bytes());
+            bytes.extend_from_slice(&p[1].to_le_bytes());
+            bytes.extend_from_slice(&p[2].to_le_bytes());
+        }
+        for &v in &map.marginal_cdf {
+            bytes.extend_from_slice(&v.to_le_bytes());
+        }
+        for &v in &map.conditional_cdf {
+            bytes.extend_from_slice(&v.to_le_bytes());
+        }
+        let tmp = path.with_extension("tmp");
+        if std::fs::write(&tmp, &bytes).is_ok() {
+            let _ = std::fs::rename(&tmp, &path);
+        }
     }
 
     fn finish(w: usize, h: usize, pixels: Vec<[f32; 3]>, strength: f32, solid: Option<[f32; 3]>) -> Self {

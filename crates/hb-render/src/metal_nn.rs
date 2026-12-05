@@ -23,9 +23,16 @@ use objc2_metal::*;
 const SRC: &str = include_str!("metal_nn.metal");
 /// Apache-2.0, from github.com/RenderKit/oidn-weights (see weights/README.md).
 const WEIGHTS: &[u8] = include_bytes!("../weights/rt_hdr_alb_nrm_small.tza");
-/// Output pixels per threadgroup along a row, and SIMD groups per threadgroup (must match the shader).
-const TM: usize = 32;
-const NSG: usize = 1;
+/// Default output pixels per threadgroup along a row, and SIMD groups per threadgroup.
+const DEFAULT_TM: usize = 32;
+const DEFAULT_NSG: usize = 2;
+
+fn nn_tm() -> usize {
+    std::env::var("HB_NN_TM").ok().and_then(|v| v.parse().ok()).filter(|&v| v == 16 || v == 32 || v == 64 || v == 128).unwrap_or(DEFAULT_TM)
+}
+fn nn_nsg() -> usize {
+    std::env::var("HB_NN_NSG").ok().and_then(|v| v.parse().ok()).filter(|&v| v == 1 || v == 2 || v == 4 || v == 8).unwrap_or(DEFAULT_NSG)
+}
 
 type Buffer = Retained<ProtocolObject<dyn MTLBuffer>>;
 type Pso = Retained<ProtocolObject<dyn MTLComputePipelineState>>;
@@ -270,6 +277,8 @@ struct Net {
     wbuf: Buffer,
     bbuf: Buffer,
     plans: Mutex<Vec<Plan>>,
+    tm: usize,
+    nsg: usize,
     init_ms: f64,
 }
 
@@ -291,11 +300,16 @@ fn init() -> Result<Net, String> {
     let tz = parse_tza(WEIGHTS)?;
     let get = |n: &str| tz.get(n).ok_or_else(|| format!("weights: missing {n}"));
 
+    let tm = nn_tm();
+    let nsg = nn_nsg();
     let opts = MTLCompileOptions::new();
     opts.setLanguageVersion(MTLLanguageVersion::Version4_0);
+    if std::env::var_os("HB_METAL_SAFE_MATH").is_none() {
+        opts.setMathMode(MTLMathMode::Fast);
+    }
     // HB_NN_SALT changes the source text, defeating the OS shader cache (to measure a cold compile).
     let salt = std::env::var("HB_NN_SALT").unwrap_or_default();
-    let src = format!("// {salt}\n#define NN_TM {TM}\n#define NN_NSG {NSG}\n{SRC}");
+    let src = format!("// {salt}\n#define NN_TM {tm}\n#define NN_NSG {nsg}\n{SRC}");
     let lib = dev
         .newLibraryWithSource_options_error(&NSString::from_str(&src), Some(&opts))
         .map_err(|e| format!("Metal NN compile failed: {}", e.localizedDescription()))?;
@@ -370,7 +384,7 @@ fn init() -> Result<Net, String> {
     if std::env::var_os("HB_DEBUG").is_some() {
         eprintln!("hb: metal-nn init {init_ms:7.2} ms (shader compile {t_compile:.2} ms, {} pipelines)", psos.len());
     }
-    Ok(Net { dev, queue, psos, layers, wbuf, bbuf, plans: Mutex::new(Vec::new()), init_ms })
+    Ok(Net { dev, queue, psos, layers, wbuf, bbuf, plans: Mutex::new(Vec::new()), tm, nsg, init_ms })
 }
 
 fn net() -> Result<&'static Net, String> {
@@ -409,18 +423,18 @@ struct Plan {
 
 unsafe impl Send for Plan {}
 
-fn act_bytes(lv: (usize, usize), c: usize) -> usize {
-    ((lv.0 + 2) * (lv.1 + 2) + 2 * TM + 8) * c * 2
+fn act_bytes(lv: (usize, usize), c: usize, tm: usize) -> usize {
+    ((lv.0 + 2) * (lv.1 + 2) + 2 * tm + 8) * c * 2
 }
 
 impl Plan {
-    fn new(dev: &Dev, w: usize, h: usize) -> Result<Plan, String> {
+    fn new(dev: &Dev, w: usize, h: usize, tm: usize) -> Result<Plan, String> {
         let nw = w.div_ceil(16) * 16;
         let nh = h.div_ceil(16) * 16;
         let lv = [0, 1, 2, 3, 4].map(|l| (nw >> l, nh >> l));
         let private = |bytes: usize| dev.newBufferWithLength_options(bytes, MTLResourceOptions::StorageModePrivate).ok_or_else(|| "buffer alloc".to_string());
         let shared = |bytes: usize| dev.newBufferWithLength_options(bytes.max(16), MTLResourceOptions::StorageModeShared).ok_or_else(|| "buffer alloc".to_string());
-        let act = |l: usize, c: usize| private(act_bytes(lv[l], c));
+        let act = |l: usize, c: usize| private(act_bytes(lv[l], c, tm));
         let nbins = h.div_ceil(16) * w.div_ceil(16);
         Ok(Plan {
             w,
@@ -438,7 +452,7 @@ impl Plan {
             out: shared(w * h * 12)?,
             staging: None,
             fresh: true,
-            bytes: (act_bytes(lv[0], 80) + act_bytes(lv[1], 128) + act_bytes(lv[2], 160) + act_bytes(lv[3], 160) + act_bytes(lv[4], 96)) + w * h * 48,
+            bytes: (act_bytes(lv[0], 80, tm) + act_bytes(lv[1], 128, tm) + act_bytes(lv[2], 160, tm) + act_bytes(lv[3], 160, tm) + act_bytes(lv[4], 96, tm)) + w * h * 48,
         })
     }
 
@@ -545,7 +559,7 @@ impl Net {
         };
         let (nbw, nbh) = (w.div_ceil(16), h.div_ceil(16));
         let ipb = as_bytes(&ip);
-        enc.run(0, &[(inp.color, 0, 0), (&plan.bins, 0, 1)], &[(ipb, 2)], (nbw, nbh, 1), (16, 16));
+        enc.run(0, &[(inp.color, 0, 0), (&plan.bins, 0, 1), (inp.albedo, 0, 3)], &[(ipb, 2)], (nbw, nbh, 1), (16, 16));
         let nbins = (nbw * nbh) as i32;
         enc.run(1, &[(&plan.bins, 0, 0), (&plan.scale, 0, 1)], &[(as_bytes(&nbins), 2)], (1, 1, 1), (1024, 1));
         enc.run(
@@ -557,7 +571,8 @@ impl Net {
         );
 
         let (wb, bb) = (&*self.wbuf, &*self.bbuf);
-        let tg = 32 * NSG;
+        let tm = self.tm;
+        let tg = 32 * self.nsg;
         let mut li = self.layers.iter();
         let mut conv = |src: &Buffer, src1: Option<&Buffer>, dst: &Buffer, level: usize| {
             let l = *li.next().unwrap();
@@ -567,19 +582,19 @@ impl Net {
             let w0 = l.w0 * 2;
             let b0 = l.b * 4;
             match l.kind {
-                Kind::Conv | Kind::Pool => enc.run(l.pso, &[(src, 0, 0), (wb, w0, 1), (bb, b0, 2), (dst, 0, 3)], &[(cpb, 4)], (lw.div_ceil(TM), lh, 1), (tg, 1)),
+                Kind::Conv | Kind::Pool => enc.run(l.pso, &[(src, 0, 0), (wb, w0, 1), (bb, b0, 2), (dst, 0, 3)], &[(cpb, 4)], (lw.div_ceil(tm), lh, 1), (tg, 1)),
                 Kind::Up => enc.run(
                     l.pso,
                     &[(src, 0, 0), (src1.unwrap(), 0, 1), (wb, w0, 2), (wb, l.w1 * 2, 3), (bb, b0, 4), (dst, 0, 5)],
                     &[(cpb, 6)],
-                    ((lw / 2).div_ceil(TM), lh, 2),
+                    ((lw / 2).div_ceil(tm), lh, 2),
                     (tg, 1),
                 ),
                 Kind::Out => enc.run(
                     l.pso,
                     &[(src, 0, 0), (wb, w0, 1), (bb, b0, 2), (dst, 0, 3), (&plan.scale, 0, 5)],
                     &[(cpb, 4), (ipb, 6)],
-                    (w.div_ceil(TM), h, 1),
+                    (w.div_ceil(tm), h, 1),
                     (tg, 1),
                 ),
             }
@@ -630,7 +645,7 @@ fn lock_plan(net: &'static Net, w: usize, h: usize) -> Result<Plans, String> {
         if w * h > MAX_PIXELS {
             return Err(format!("{w}x{h} exceeds the single-pass limit"));
         }
-        let p = Plan::new(net.dev, w, h)?;
+        let p = Plan::new(net.dev, w, h, net.tm)?;
         while !plans.is_empty() && (plans.len() >= MAX_PLANS || plans.iter().map(|q| q.bytes).sum::<usize>() + p.bytes > MAX_PLAN_BYTES) {
             plans.remove(0);
         }
