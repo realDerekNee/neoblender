@@ -451,7 +451,15 @@ fn find_blender_runtime(bridge_dir: &Path) -> Result<(PathBuf, bool), String> {
         }
     }
 
-    // 2. Repo-local `.venv-bpy/bin/python` (relative to bridge_dir parent, cwd, or workspace root)
+    // 2. Explicit Blender CLI binary (before implicit virtualenv discovery)
+    if let Ok(bl) = env::var("NEOBLENDER_BLENDER").or_else(|_| env::var("HYPERBLEND_BLENDER")) {
+        let p = PathBuf::from(&bl);
+        if is_executable_file(&p) {
+            return Ok((p, false));
+        }
+    }
+
+    // 3. Repo-local `.venv-bpy/bin/python` (relative to bridge_dir parent, cwd, or workspace root)
     let mut venv_candidates: Vec<PathBuf> = Vec::new();
     if let Some(repo_root) = bridge_dir.parent() {
         venv_candidates.push(repo_root.join(".venv-bpy/bin/python"));
@@ -469,14 +477,6 @@ fn find_blender_runtime(bridge_dir: &Path) -> Result<(PathBuf, bool), String> {
     for cand in venv_candidates {
         if is_executable_file(&cand) {
             return Ok((cand, true));
-        }
-    }
-
-    // 3. Fallback to Blender CLI binary
-    if let Ok(bl) = env::var("NEOBLENDER_BLENDER").or_else(|_| env::var("HYPERBLEND_BLENDER")) {
-        let p = PathBuf::from(&bl);
-        if is_executable_file(&p) {
-            return Ok((p, false));
         }
     }
 
@@ -642,8 +642,8 @@ impl BlenderBridge {
             if let Ok(Some(status)) = child.try_wait() {
                 let log_tail = fs::read_to_string(&log_path).unwrap_or_default();
                 return Err(format!(
-                    "Blender daemon exited early with status {status}.\nLog ({}):\n{log_tail}",
-                    log_path.display()
+                    "Blender daemon exited early with status {status}. Runtime: {}. Test this executable with --background --factory-startup (or Python import bpy), permit local Unix sockets and the subprocess, and select an alternative with NEOBLENDER_BLENDER / NEOBLENDER_BPY_PYTHON.\nLog ({}):\n{log_tail}",
+                    self.blender_bin.display(), log_path.display()
                 ));
             }
             if self.socket_path.exists() && self.ping().is_ok() {

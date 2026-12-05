@@ -42,23 +42,58 @@ pub fn is_capture(value: &serde_json::Value) -> bool {
     value.get("format").and_then(|v| v.as_str()) == Some(FORMAT)
 }
 fn home() -> PathBuf {
-    std::env::var_os("NEOBLENDER_THREE_HOME")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| Path::new(env!("CARGO_MANIFEST_DIR")).join("../../interop/three"))
+    if let Some(dir) = std::env::var_os("NEOBLENDER_THREE_HOME") {
+        return PathBuf::from(dir);
+    }
+    // Fresh clones and relocated prebuilt binaries should use the caller's
+    // checkout, not a stale compile-time path on a developer's machine.
+    for start in [std::env::current_dir().ok(), std::env::current_exe().ok()]
+        .into_iter()
+        .flatten()
+    {
+        for dir in start.ancestors() {
+            let helper = dir.join("interop/three");
+            if helper.join("capture.mjs").is_file() {
+                return helper;
+            }
+        }
+    }
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../interop/three")
 }
 fn node(script: &str, args: &[String]) -> Result<(), String> {
-    let script = home().join(script);
-    let status = Command::new("node")
-        .arg(&script)
-        .args(args)
-        .status()
-        .map_err(|e| format!("Launch Node ({script:?}): {e}"))?;
+    let path = home().join(script);
+    if !path.is_file() {
+        return Err(format!("three.js runtime helper {} not found", path.display()));
+    }
+    let mut cmd = Command::new("node");
+    cmd.arg(&path).args(args);
+    // Capture stdout only in JSON mode so spawned helpers cannot corrupt the
+    // outer document. Preserve helper diagnostics even on failure.
+    let mut detail = String::new();
+    let status = if super::json_mode() {
+        let out = cmd.output().map_err(|e| format!("Launch Node ({path:?}): {e}"))?;
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        if !stderr.is_empty() {
+            eprint!("{stderr}");
+            detail = stderr.chars().take(4096).collect();
+        }
+        if !stdout.is_empty() {
+            super::report_field(
+                "three",
+                serde_json::from_str(&stdout).unwrap_or_else(|_| serde_json::json!({"output":stdout})),
+            );
+        }
+        out.status
+    } else {
+        cmd.status().map_err(|e| format!("Launch Node ({path:?}): {e}"))?
+    };
     if status.success() {
         Ok(())
     } else {
         Err(format!(
-            "three.js helper failed: {status} (run npm ci in {})",
-            home().display()
+            "three.js helper failed: {status} (helper: {})\n{detail}",
+            path.display()
         ))
     }
 }
@@ -326,12 +361,19 @@ impl Capture {
         if !status.success() {
             return Err(format!("ffmpeg: {status}"));
         }
-        println!(
-            "THREE MP4 {path}: {} frames in {:.2}ms ({:.2} fps)",
-            self.frames.len(),
-            t.elapsed().as_secs_f64() * 1000.0,
-            self.frames.len() as f64 / t.elapsed().as_secs_f64()
+        super::artifact(
+            Path::new(path),
+            "mp4",
+            serde_json::json!({"frames":self.frames.len(),"width":w,"height":h,"requested_spp":samples,"ms":t.elapsed().as_secs_f64()*1000.0}),
         );
+        if !super::json_mode() {
+            println!(
+                "THREE MP4 {path}: {} frames in {:.2}ms ({:.2} fps)",
+                self.frames.len(),
+                t.elapsed().as_secs_f64() * 1000.0,
+                self.frames.len() as f64 / t.elapsed().as_secs_f64()
+            );
+        }
         Ok(())
     }
 }
@@ -452,14 +494,20 @@ fn write_blend(raw: &serde_json::Value, rigid: Option<&Scene>, path: &Path, w: u
         let literal = serde_json::to_string(&json).map_err(|e| e.to_string())?;
         let code = format!("import json, bpy\nfrom compiler import compile_scene\ncompile_scene(json.loads({literal}))\nscene=bpy.context.scene\nscene.render.resolution_x={w}\nscene.render.resolution_y={h}\nscene.render.resolution_percentage=100\n");
         bridge.exec_bpy(&code, Some(path))?;
-        println!("THREE BLEND {}: editable rigid timeline", path.display());
+        super::artifact(path, "blend", serde_json::json!({"timeline":"rigid"}));
+        if !super::json_mode() {
+            println!("THREE BLEND {}: editable rigid timeline", path.display());
+        }
         return Ok(());
     }
     let py = include_str!("../../../interop/three/bake_blend.py");
     let literal = serde_json::to_string(&raw.to_string()).map_err(|e| e.to_string())?;
     let code = format!("import json\nNB_CAPTURE = json.loads({literal})\nNB_SIZE = ({w}, {h})\n{py}");
     bridge.exec_bpy(&code, Some(path))?;
-    println!("THREE BLEND {}: fully sampled timeline", path.display());
+    super::artifact(path, "blend", serde_json::json!({"timeline":"sampled"}));
+    if !super::json_mode() {
+        println!("THREE BLEND {}: fully sampled timeline", path.display());
+    }
     Ok(())
 }
 pub fn run(args: &[String]) -> Result<(), String> {
@@ -467,7 +515,15 @@ pub fn run(args: &[String]) -> Result<(), String> {
         .get(1)
         .ok_or("usage: neoblender three import|export <source> [--out path]")?;
     match args.first().map(String::as_str) {
-        Some("import") => node("capture.mjs", &args[1..]),
+        Some("import") => {
+            node("capture.mjs", &args[1..])?;
+            super::artifact(
+                Path::new(opt(args, &["--out"]).unwrap_or("capture.json")),
+                "three_capture",
+                serde_json::json!({}),
+            );
+            Ok(())
+        }
         Some("export") => {
             let out = Path::new(opt(args, &["--out", "-o"]).unwrap_or("three-viewer"));
             std::fs::create_dir_all(out).map_err(|e| e.to_string())?;
@@ -509,7 +565,17 @@ pub fn run(args: &[String]) -> Result<(), String> {
                 pack_args.push(source.clone());
                 pack_args.push(opt(args, &["--frame", "-f"]).unwrap_or("0").into());
             }
-            node("pack.mjs", &pack_args)
+            node("pack.mjs", &pack_args)?;
+            for name in [
+                "index.html",
+                "scene.glb",
+                "raw.glb",
+                "environment.hdr",
+                "conversion.json",
+            ] {
+                super::artifact(&out.join(name), "three_export", serde_json::json!({}));
+            }
+            Ok(())
         }
         _ => Err("usage: neoblender three import|export <source> [--out path]".into()),
     }

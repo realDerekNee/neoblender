@@ -28,21 +28,110 @@ use std::time::Instant;
 
 const SKILL_DOC: &str = include_str!("../../../SKILL.md");
 
+// A single stdout document for automation. Keep user-facing diagnostics on
+// stderr and preserve completed artifacts even when a later stage fails.
+thread_local! {
+    static JSON_REPORT: std::cell::RefCell<Option<serde_json::Value>> = const { std::cell::RefCell::new(None) };
+}
+pub(crate) fn json_mode() -> bool {
+    JSON_REPORT.with(|r| r.borrow().is_some())
+}
+pub(crate) fn report_field(key: &str, value: serde_json::Value) {
+    JSON_REPORT.with(|r| {
+        if let Some(report) = r.borrow_mut().as_mut() {
+            report[key] = value;
+        }
+    });
+}
+pub(crate) fn artifact(path: &Path, kind: &str, details: serde_json::Value) {
+    if !json_mode() {
+        return;
+    }
+    if let Ok(meta) = std::fs::metadata(path) {
+        let canonical = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+        JSON_REPORT.with(|r| {
+            if let Some(report) = r.borrow_mut().as_mut() {
+                report["artifacts"].as_array_mut().unwrap().push(serde_json::json!({
+                    "path": canonical, "kind": kind, "bytes": meta.len(), "details": details
+                }));
+            }
+        });
+    }
+}
+fn error_info(e: &str) -> (&'static str, &'static str) {
+    if e.contains("native bpy unsupported") {
+        (
+            "BPY_UNSUPPORTED",
+            "Remove --native-only to use real Blender fallback, or replace the unsupported bpy operation.",
+        )
+    } else if e.contains("Blender daemon") || e.contains("Blender socket") || e.contains("locate headless bpy") {
+        ("BLENDER_RUNTIME", "Run neoblender blender ping; select a working Blender with NEOBLENDER_BLENDER or bpy Python with NEOBLENDER_BPY_PYTHON. Check the daemon log. Blender needs permission to start a subprocess and use a local Unix socket.")
+    } else if e.contains("three.js helper") || e.contains("Node") || e.contains("three.js runtime") {
+        ("THREE_RUNTIME", "Run npm ci in interop/three; set NEOBLENDER_THREE_HOME if the helper is elsewhere and NEOBLENDER_CHROME for Chrome. Local pages require permission to bind a loopback port and launch Chrome.")
+    } else if e.contains("unknown")
+        || e.contains("requires")
+        || e.contains("missing argument")
+        || e.contains("expects")
+        || e.contains("usage:")
+        || e.contains("invalid value")
+    {
+        (
+            "ARGUMENT",
+            "Run neoblender --help for the accepted options; provide values for all output and numeric flags.",
+        )
+    } else {
+        ("EXECUTION", "Confirm input paths, output directories and supported DSL syntax with neoblender --help and neoblender skill; retry the failing stage separately.")
+    }
+}
 /// CLI entry point shared by the `neoblender` binary and the legacy `hb` alias.
 pub fn main() {
-    if let Err(e) = run() {
-        eprintln!("error: {}", e);
+    let mut args: Vec<String> = std::env::args().collect();
+    let command = args.get(1).cloned().unwrap_or_default();
+    let wants_json = matches!(
+        command.as_str(),
+        "eval" | "render" | "bpy" | "three" | "inspect" | "blender"
+    ) && args.iter().any(|a| a == "--json");
+    if wants_json {
+        args.retain(|a| a != "--json");
+        JSON_REPORT.with(|r| {
+            *r.borrow_mut() = Some(serde_json::json!({
+                "schema": "neoblender-cli-v1", "command": command, "ok": false, "artifacts": []
+            }))
+        });
+    }
+    let started = Instant::now();
+    let result = run(&args);
+    if wants_json {
+        let mut report = JSON_REPORT.with(|r| r.borrow_mut().take().unwrap());
+        report["ok"] = serde_json::json!(result.is_ok());
+        report["wall_ms"] = serde_json::json!(started.elapsed().as_secs_f64() * 1000.0);
+        if let Err(ref e) = result {
+            let (code, hint) = error_info(e);
+            report["error"] = serde_json::json!({"code": code, "message": e, "hint": hint});
+        }
+        println!("{}", report);
+    } else if let Err(ref e) = result {
+        eprintln!("error: {}\nHint: {}", e, error_info(e).1);
+    }
+    if result.is_err() {
         std::process::exit(1);
     }
 }
 
-fn run() -> Result<(), String> {
-    let args: Vec<String> = std::env::args().collect();
+fn run(args: &[String]) -> Result<(), String> {
     if args.len() < 2 {
         print_usage();
         return Ok(());
     }
 
+    if matches!(
+        args[1].as_str(),
+        "eval" | "render" | "bpy" | "three" | "inspect" | "blender"
+    ) && args[2..].iter().any(|a| a == "--help" || a == "-h")
+    {
+        print_usage();
+        return Ok(());
+    }
     match args[1].as_str() {
         "eval" => cmd_eval_scene(&args[2..], None),
         "bpy" => bpy::run(&args[2..]),
@@ -98,6 +187,64 @@ fn run() -> Result<(), String> {
     }
 }
 
+const VALUE_FLAGS: &[&str] = &[
+    "--out",
+    "-o",
+    "--render",
+    "--studio",
+    "--view",
+    "--filmstrip",
+    "--pathtrace",
+    "--pt",
+    "--blend",
+    "--cycles",
+    "--eevee",
+    "--draw",
+    "--svg",
+    "--mp4",
+    "--shutter",
+    "--motion-steps",
+    "--width",
+    "-W",
+    "--height",
+    "-H",
+    "--samples",
+    "-s",
+    "--frame",
+    "-f",
+    "--look",
+    "--view-transform",
+    "--exposure",
+    "--device",
+    "--glb-camera-specs",
+];
+fn parse_value<T: std::str::FromStr>(flag: &str, value: &str) -> Result<T, String> {
+    value.parse().map_err(|_| format!("invalid value '{value}' for {flag}"))
+}
+fn eval_argument_error(flag: &str) -> String {
+    fn distance(a: &str, b: &str) -> usize {
+        let mut row: Vec<_> = (0..=b.len()).collect();
+        for (i, x) in a.bytes().enumerate() {
+            let mut diag = row[0];
+            row[0] = i + 1;
+            for (j, y) in b.bytes().enumerate() {
+                let old = row[j + 1];
+                row[j + 1] = (diag + usize::from(x != y)).min(old + 1).min(row[j] + 1);
+                diag = old;
+            }
+        }
+        row[b.len()]
+    }
+    match VALUE_FLAGS
+        .iter()
+        .chain(["--lint", "--no-denoise", "--mp4-pathtrace", "--no-temporal"].iter())
+        .min_by_key(|f| distance(flag, f))
+    {
+        Some(s) if distance(flag, s) <= 2 => format!("unknown eval option '{flag}'; did you mean {s}?"),
+        _ => format!("unknown eval option or extra input '{flag}' (run neoblender eval --help)"),
+    }
+}
+
 fn cmd_eval_scene(args: &[String], ir: Option<neoblender_ir::Scene>) -> Result<(), String> {
     let t_total = Instant::now();
     let mut script_path: Option<String> = None;
@@ -124,13 +271,16 @@ fn cmd_eval_scene(args: &[String], ir: Option<neoblender_ir::Scene>) -> Result<(
     let mut exposure = 0.0f32;
     let mut device = neoblender_render::RenderDevice::Auto;
     let mut do_lint = false;
-    let mut json_out = false;
+    let json_out = json_mode();
     let mut mesh_only_glb = false;
     let mut include_cameras_glb = false;
     let mut glb_camera_specs = std::collections::BTreeMap::new();
 
     let mut i = 0;
     while i < args.len() {
+        if VALUE_FLAGS.contains(&args[i].as_str()) && (i + 1 == args.len() || args[i + 1].starts_with("--")) {
+            return Err(format!("{} requires a value", args[i]));
+        }
         match args[i].as_str() {
             "--out" | "-o" if i + 1 < args.len() => {
                 outs.push(args[i + 1].clone());
@@ -149,7 +299,12 @@ fn cmd_eval_scene(args: &[String], ir: Option<neoblender_ir::Scene>) -> Result<(
                     "left" => StudioView::Left,
                     "back" => StudioView::Back,
                     "top" => StudioView::Top,
-                    _ => StudioView::Quad,
+                    "quad" => StudioView::Quad,
+                    other => {
+                        return Err(format!(
+                            "invalid value '{other}' for --view; use quad|iso|cam|front|right|left|back|top"
+                        ))
+                    }
                 };
                 i += 2;
             }
@@ -186,11 +341,11 @@ fn cmd_eval_scene(args: &[String], ir: Option<neoblender_ir::Scene>) -> Result<(
                 i += 1;
             }
             "--shutter" if i + 1 < args.len() => {
-                shutter = args[i + 1].parse().unwrap_or(0.0);
+                shutter = parse_value(&args[i], &args[i + 1])?;
                 i += 2;
             }
             "--motion-steps" if i + 1 < args.len() => {
-                motion_steps = args[i + 1].parse().unwrap_or(4);
+                motion_steps = parse_value(&args[i], &args[i + 1])?;
                 i += 2;
             }
             "--no-temporal" => {
@@ -198,19 +353,19 @@ fn cmd_eval_scene(args: &[String], ir: Option<neoblender_ir::Scene>) -> Result<(
                 i += 1;
             }
             "--width" | "-W" if i + 1 < args.len() => {
-                width = args[i + 1].parse().unwrap_or(800);
+                width = parse_value(&args[i], &args[i + 1])?;
                 i += 2;
             }
             "--height" | "-H" if i + 1 < args.len() => {
-                height = args[i + 1].parse().unwrap_or(600);
+                height = parse_value(&args[i], &args[i + 1])?;
                 i += 2;
             }
             "--samples" | "-s" if i + 1 < args.len() => {
-                samples = args[i + 1].parse().ok();
+                samples = Some(parse_value(&args[i], &args[i + 1])?);
                 i += 2;
             }
             "--frame" | "-f" if i + 1 < args.len() => {
-                frame = args[i + 1].parse().ok();
+                frame = Some(parse_value(&args[i], &args[i + 1])?);
                 i += 2;
             }
             "--no-denoise" => {
@@ -223,7 +378,7 @@ fn cmd_eval_scene(args: &[String], ir: Option<neoblender_ir::Scene>) -> Result<(
                 i += 2;
             }
             "--exposure" if i + 1 < args.len() => {
-                exposure = args[i + 1].parse().unwrap_or(0.0);
+                exposure = parse_value(&args[i], &args[i + 1])?;
                 i += 2;
             }
             "--device" if i + 1 < args.len() => {
@@ -248,15 +403,27 @@ fn cmd_eval_scene(args: &[String], ir: Option<neoblender_ir::Scene>) -> Result<(
                 i += 2;
             }
             "--json" => {
-                json_out = true;
                 i += 1;
             }
-            p if script_path.is_none() => {
+            flag if flag.starts_with('-') && flag != "-" => {
+                return Err(eval_argument_error(flag));
+            }
+            p if script_path.is_none() && ir.is_none() => {
                 script_path = Some(p.to_string());
                 i += 1;
             }
-            other => return Err(format!("unknown eval option '{}'", other)),
+            other => return Err(eval_argument_error(other)),
         }
+    }
+    if width == 0
+        || height == 0
+        || samples == Some(0)
+        || motion_steps == 0
+        || !shutter.is_finite()
+        || !exposure.is_finite()
+        || frame.is_some_and(|f| !f.is_finite())
+    {
+        return Err("invalid value: dimensions, samples, and motion steps must be positive; frame/exposure/shutter must be finite".into());
     }
     // Overlap Metal start-up (~17 ms) with script evaluation.
     if mp4_out.is_some() && mp4_pathtrace {
@@ -290,13 +457,19 @@ fn cmd_eval_scene(args: &[String], ir: Option<neoblender_ir::Scene>) -> Result<(
     if do_lint {
         let lint = session.lint(true);
         let ltxt = lint.to_compact_text();
-        if !ltxt.is_empty() {
+        report_field(
+            "lint",
+            serde_json::json!({"clean": lint.is_clean(), "text": ltxt, "report":lint}),
+        );
+        if !ltxt.is_empty() && !json_out {
             println!("LINT:\n{}", ltxt);
         } else if !json_out {
             println!("LINT: CLEAN");
         }
     }
 
+    report_field("summary", serde_json::json!(&summary));
+    report_field("eval_ms", serde_json::json!(eval_ms));
     for out_str in &outs {
         let p = Path::new(out_str);
         if p.extension().and_then(|e| e.to_str()) == Some("blend") {
@@ -335,6 +508,11 @@ fn cmd_eval_scene(args: &[String], ir: Option<neoblender_ir::Scene>) -> Result<(
                 println!("EXPORT {}: {}", out_str, info);
             }
         }
+        artifact(
+            p,
+            p.extension().and_then(|e| e.to_str()).unwrap_or("export"),
+            serde_json::json!({}),
+        );
     }
 
     if let Some(ref p) = studio_out {
@@ -351,6 +529,11 @@ fn cmd_eval_scene(args: &[String], ir: Option<neoblender_ir::Scene>) -> Result<(
             },
         );
         img.save_png(Path::new(p))?;
+        artifact(
+            Path::new(p),
+            "studio",
+            serde_json::json!({"width":width,"height":height,"ms":t.elapsed().as_secs_f64()*1000.0}),
+        );
         if !json_out {
             println!(
                 "STUDIO {}: {}x{} in {:.2}ms",
@@ -375,6 +558,11 @@ fn cmd_eval_scene(args: &[String], ir: Option<neoblender_ir::Scene>) -> Result<(
             true,
         );
         img.save_png(Path::new(p))?;
+        artifact(
+            Path::new(p),
+            "filmstrip",
+            serde_json::json!({"width":img.width,"height":img.height}),
+        );
         if !json_out {
             println!(
                 "FILMSTRIP {}: 3x3 ({}x{}) in {:.2}ms",
@@ -408,6 +596,11 @@ fn cmd_eval_scene(args: &[String], ir: Option<neoblender_ir::Scene>) -> Result<(
         );
         let encode_start = Instant::now();
         img.save_png(Path::new(p))?;
+        artifact(
+            Path::new(p),
+            "pathtrace",
+            serde_json::json!({"width":width,"height":height,"requested_spp":samples,"device":st.device,"trace_ms":st.trace_ms,"denoise_ms":st.denoise_ms,"denoiser":st.denoiser,"ms":t.elapsed().as_secs_f64()*1000.0}),
+        );
         if neoblender_ir::envvar::var_os("DEBUG").is_some() {
             eprintln!(
                 "hb: png encode/write {:7.2} ms",
@@ -435,6 +628,7 @@ fn cmd_eval_scene(args: &[String], ir: Option<neoblender_ir::Scene>) -> Result<(
         let ev = evaluate_frame(&session.scene, eval_frame_num);
         let svg = render_blueprint_svg(&session.scene, &ev, 1200, 900);
         std::fs::write(p, svg).map_err(|e| format!("write svg: {}", e))?;
+        artifact(Path::new(p), "svg", serde_json::json!({}));
         if !json_out {
             println!("SVG {}: {:.2}ms", p, t.elapsed().as_secs_f64() * 1000.0);
         }
@@ -467,6 +661,11 @@ fn cmd_eval_scene(args: &[String], ir: Option<neoblender_ir::Scene>) -> Result<(
             vopts,
             Path::new(p),
         )?;
+        artifact(
+            Path::new(p),
+            "mp4",
+            serde_json::json!({"width":width,"height":height,"frames":st.frames_rendered,"requested_spp": if mp4_pathtrace { Some(pt_samples.min(64)) } else { None },"gpu":st.used_gpu,"trace_ms":st.trace_ms,"temporal_ms":st.temporal_ms,"ms":t.elapsed().as_secs_f64()*1000.0}),
+        );
         if !json_out {
             if mp4_pathtrace && st.frames_rendered > 0 {
                 let total_possible = st.frames_rendered * st.total_tris.max(1);
@@ -495,6 +694,11 @@ fn cmd_eval_scene(args: &[String], ir: Option<neoblender_ir::Scene>) -> Result<(
         let bscene = prepare_scene_for_blender(&session.scene, &ev, width as f64 / height.max(1) as f64);
         if let Some(ref p) = blend_out {
             let st = b.compile_to_blend(&bscene, Path::new(p))?;
+            artifact(
+                Path::new(p),
+                "blend",
+                serde_json::json!({"objects":st.objects,"materials":st.materials,"rigs":st.rigs,"actions":st.actions,"ms":st.compile_ms}),
+            );
             if !json_out {
                 println!(
                     "BLEND {}: {} objs, {} mats, {} rigs, {} actions in {:.1}ms",
@@ -512,6 +716,11 @@ fn cmd_eval_scene(args: &[String], ir: Option<neoblender_ir::Scene>) -> Result<(
                 blender_samples,
                 eval_frame_num as u32,
             )?;
+            artifact(
+                Path::new(p),
+                "cycles",
+                serde_json::json!({"width":width,"height":height,"requested_spp":blender_samples,"device":st.device,"ms":st.render_ms}),
+            );
             if !json_out {
                 println!(
                     "CYCLES {}: {}x{} {}spp device={} in {:.1}ms",
@@ -529,6 +738,11 @@ fn cmd_eval_scene(args: &[String], ir: Option<neoblender_ir::Scene>) -> Result<(
                 blender_samples,
                 eval_frame_num as u32,
             )?;
+            artifact(
+                Path::new(p),
+                "eevee",
+                serde_json::json!({"width":width,"height":height,"requested_spp":blender_samples,"device":st.device,"ms":st.render_ms}),
+            );
             if !json_out {
                 println!("EEVEE {}: {}x{} in {:.1}ms", p, width, height, st.render_ms);
             }
@@ -536,15 +750,7 @@ fn cmd_eval_scene(args: &[String], ir: Option<neoblender_ir::Scene>) -> Result<(
     }
 
     if json_out {
-        println!(
-            "{}",
-            serde_json::json!({
-                "ok": true,
-                "eval_ms": eval_ms,
-                "total_ms": t_total.elapsed().as_secs_f64() * 1000.0,
-                "summary": summary,
-            })
-        );
+        report_field("total_ms", serde_json::json!(t_total.elapsed().as_secs_f64() * 1000.0));
     } else {
         print!("{}", summary.to_compact_text());
         println!(
@@ -567,13 +773,25 @@ fn cmd_inspect(args: &[String]) -> Result<(), String> {
             export_glb = Some(Path::new(args[i + 1].as_str()));
             i += 2;
         } else {
-            i += 1;
+            return Err(eval_argument_error(&args[i]));
         }
+    }
+    if !Path::new(blend_path).is_file() {
+        return Err(format!(
+            "inspect: input file '{blend_path}' does not exist; first export it with neoblender eval --blend"
+        ));
     }
     let b = BlenderBridge::discover(None)?;
     b.ensure_running()?;
     let info = b.inspect_blend(Path::new(blend_path), export_glb)?;
-    println!("{}", serde_json::to_string_pretty(&info).unwrap_or_default());
+    if json_mode() {
+        report_field("inspection", serde_json::json!(info));
+    } else {
+        println!("{}", serde_json::to_string_pretty(&info).unwrap_or_default());
+    }
+    if let Some(p) = export_glb {
+        artifact(p, "glb", serde_json::json!({}));
+    }
     Ok(())
 }
 
@@ -584,11 +802,17 @@ fn cmd_blender(args: &[String]) -> Result<(), String> {
         "ping" => {
             b.ensure_running()?;
             let info = b.ping()?;
-            println!("{}", serde_json::to_string_pretty(&info).unwrap_or_default());
+            if json_mode() {
+                report_field("blender", serde_json::json!(info));
+            } else {
+                println!("{}", serde_json::to_string_pretty(&info).unwrap_or_default());
+            }
         }
         "shutdown" => {
             b.shutdown()?;
-            println!("Blender bridge daemon stopped.");
+            if !json_mode() {
+                println!("Blender bridge daemon stopped.");
+            }
         }
         other => return Err(format!("unknown blender command '{}' (use ping|shutdown)", other)),
     }
@@ -596,7 +820,7 @@ fn cmd_blender(args: &[String]) -> Result<(), String> {
 }
 
 fn print_usage() {
-    println!(
+    let usage = format!(
         "NeoBlender (hb) {} — Agent-Native Headless 3D Modeling, Animation & PBR Engine
 
 USAGE:
@@ -604,13 +828,13 @@ USAGE:
     --out <file>           Export .glb / .obj / .stl / .3mf / .usda / .blend (repeatable)
     --render <out.png>     Ultra-fast CPU studio preview (--view quad|iso|cam|front|right|top)
     --filmstrip <out.png>  3x3 animation contact sheet with 3D motion trails
-    --pathtrace <out.png>  Built-in Cycles-matched path tracer (Metal GPU or CPU) + OIDN denoiser
+    --pathtrace <out.png>  Built-in Cycles-matched path tracer (Metal GPU or CPU) + Metal NN or OIDN denoiser
       --device auto|cpu|gpu  Path-tracer device (default auto: GPU when available; env HB_DEVICE)
     --draw <out.svg>       Dimensioned 4-view technical SVG blueprint
     --mp4 <out.mp4>        Render animation video (--mp4-pathtrace for path-traced video)
-    --blend <out.blend>    Compile to 100% native .blend via persistent Blender 5.3 daemon
-    --cycles <out.png>     Render via persistent Blender 5.3 Cycles (Metal GPU / OIDN)
-    --eevee <out.png>      Render via persistent Blender 5.3 EEVEE
+    --blend <out.blend>    Compile to 100% native .blend via persistent Blender 5.x daemon
+    --cycles <out.png>     Render via persistent Blender 5.x Cycles (Metal GPU / OIDN)
+    --eevee <out.png>      Render via persistent Blender 5.x EEVEE
     --width N --height N --samples N --frame F --lint --json
 
   neoblender bpy <script.py> [--native-only|--blender-only] [--ir scene.json] [eval options]
@@ -620,8 +844,13 @@ USAGE:
   neoblender inspect <file.blend> [--export-glb proxy.glb]
   neoblender mcp                   Start ultra-compact 5-tool MCP server on stdio
   neoblender serve [--port 8765]   Start lightweight HTTP worker daemon
-  neoblender blender ping|shutdown Manage persistent headless Blender 5.3 worker
+  neoblender blender ping|shutdown Manage persistent headless Blender 5.x worker
   hb skill                 Print agent DSL cheatsheet (SKILL.md)",
         env!("CARGO_PKG_VERSION")
     );
+    if json_mode() {
+        report_field("help", serde_json::json!(usage));
+    } else {
+        println!("{usage}");
+    }
 }

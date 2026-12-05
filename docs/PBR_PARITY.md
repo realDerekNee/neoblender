@@ -523,3 +523,67 @@ the separately developed shared `adaptive.rs` and CUDA card validation are
 pending. Integrate the reviewed common criterion after that tested revision
 is available; do not silently apply the old low-spp threshold as an
 alternative to the common policy.
+
+## Round 12 — paired contact events and independently tested gates
+
+Keep the original model, coincident `on()` placement and the true 0.1 mm
+controls. Two explicit Metal paired-event experiments identified opposing faces
+on different objects at the same geometric point using a floating-point
+roundoff bound, not a transport-origin bias. (1) Order the air-boundary exit
+before the opaque substrate hit; when transmission is sampled, visit its
+partner at zero distance, while reflection remains on its incident side.
+(2) Substitute a single glass-to-substrate event on exit, rather than creating
+an artificial air interval. The second experiment did **not** implement the
+full relative-IOR/medium stack and visibility contract.
+
+Independent Cycles Metal 2048-spp raw reference, identical 480x360 plates and
+640x480 turntable, signed scene-linear ROI bias / display PSNR:
+
+| Case | R11 default | Ordered air pair | Direct medium pair |
+|---|---:|---:|---:|
+| Alpha contact | +5.629% / 30.086 dB | +26.526% / 25.543 dB | +20.763% / 23.440 dB |
+| Pure glass contact | -13.875% / 27.116 dB | +21.279% / 26.632 dB | -34.480% / 19.778 dB |
+| Turntable base | +1.340% / 33.288 dB | +5.704% / 30.491 dB | +9.083% / 27.516 dB |
+
+Both 0.1 mm gap controls retained their R11 raw AOV values. Neither candidate
+passes; **do not port either one** as a fix. The actual R11 rendering code
+remains the default. In particular, a zero-distance partner event alone does
+not define the scattering process. A robust implementation needs an ordered
+hit pair independent of which coincident primitive was found first, incident
+and outgoing medium state for both reflection and transmission, matched BSDF
+and pdf relative to the incident medium, and consistent shadow/connection
+visibility.
+
+Independent reference diagnostic: Blender Cycles itself gives different
+results for exactly coincident faces on CPU and Metal. On the pure physical
+contact probe (same materials/camera/lights, no denoise, 2048 spp), Cycles CPU
+linear ROI mean was 0.063526 vs 0.300172 on Cycles Metal (-78.84%, 9.15 dB).
+Reversing object creation order in the prepared scene on Metal reproduced the
+original ROI (RGB8 identical; mean difference <0.000001%). For alpha contact,
+CPU mean was 0.184777 vs Metal 0.188921 (-2.19%, 25.16 dB); reversed Metal
+mean matched within 0.000001%. These are empirical backend differences, not
+an excuse to fit an epsilon, treat either device as uniquely physically
+correct, or redefine the requested Metal reference. Keep the fixed Metal
+and NVIDIA targets explicitly labeled, and test real gap controls separately.
+
+R12 also tested staged history: collect four independent current-frame
+samples, validate a geometry/depth-reprojected prior candidate via current
+albedo, normal and luminance variance, then accept prior sums or trace all
+remaining current samples. At 640x480, 61-frame 12-spp runs, mean display
+PSNR at f0/f30/f60 against independent Cycles 2048-spp renders was 39.857 dB
+(R11 39.823) for robot and 34.384 dB (R11 34.856) for turntable. Robot time
+was 2033.5 ms (R11 1833.1), turntable 5025.1 ms (R11 5667.8).
+The protected moving caustics decoded movie matched the default byte for
+byte. This does **not** meet the 2x equal-quality target; repeated history
+validation from too few fresh samples can accept biased radiance. No default
+policy change. Keep moving transmission invalidation.
+
+A coherent specular-chain endpoint early-stop after eight nearly identical
+albedo/normal samples was likewise rejected: q01 smooth inner ROI vs
+same-spp Cycles 42.860/45.696 -> 42.501/45.078 dB at 12/32 spp, with caustics
+reference PSNR 42.046/43.386 -> 41.899/43.323 dB. It did not consistently
+improve warm Metal time; do not infer radiance convergence from stable guides.
+
+A shared NVIDIA/Metal adaptive-sampling implementation is still pending the
+separate NVIDIA on-card validation and integration. This round does not change
+CUDA, the existing adaptive criterion, scene/material IR, AgX, or sampler.

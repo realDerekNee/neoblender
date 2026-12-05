@@ -7,7 +7,65 @@ description: Ultra-fast, token-efficient headless 3D modeling, animation, and PB
 
 Prefer the compact DSL for fast native iteration. Existing trusted `import bpy` scripts can use `neoblender bpy script.py --out scene.glb`; pass `--native-only` to require native execution or `--blender-only` to force real Blender. NeoBlender compiles compact declarative DSL into watertight meshes, articulated FK/IK animations, 3ms studio previews, built-in PBR path-traced renders, `.glb`/`.usda`/`.3mf`/`.stl`/`.obj`, AND 100% native `.blend` scenes.
 
-## Token-Saving Workflow
+## CLI quick reference (no MCP setup required)
+
+From the repository root, put `target/release` on PATH after the README build.
+Use a heredoc to create a scene; use `--lint --json` to validate and inspect
+`summary.objects`, `wt` (watertight), material names, bounds and animation
+tracks. `lint.report.parts[].stats` gives closed-mesh Euler characteristic,
+genus, boundary/non-manifold edges and volume. A single connected closed
+plate with four nonintersecting through-holes has genus 4; do not interpret
+genus this way for disconnected or open meshes. Inspect a top view as well.
+`lint.report.framing` gives projected coverage and clipping. Do not infer
+success from a script alone: check the real artifacts.
+
+```bash
+mkdir -p out
+cat > out/quick.nb <<'NB'
+units("m")
+base = box(1.4, 0.8, 0.12) | bevel(0.02) | ground() | material("walnut")
+part = box(0.7, 0.5, 0.12) | cut(cyl(0.09, 0.4, segs=32), at=[(-0.2,0,0),(0.2,0,0)]) | bevel(0.008) | on(base) | material("brushed_steel")
+glass = sphere(0.16) | on(part) | material("clear_glass")
+env("studio_softbox", strength=1.2)
+cam("hero", frame="all", angle=(38,25), fill=0.8)
+timeline(fps=12, frames=12)
+turntable(part, 0..12, deg=180)
+NB
+neoblender eval out/quick.nb --lint --json --out out/model.glb --render out/preview.png --view cam -W 320 -H 240
+neoblender eval out/quick.nb --json --pathtrace out/render.png -W 320 -H 240 -s 4
+neoblender eval out/quick.nb --json --mp4 out/animation.mp4 --mp4-pathtrace -W 320 -H 240 -s 4
+```
+
+The `frames=` endpoint is **inclusive**: frames=12 gives frames 0..12 (13
+frames). `--mp4` without `--mp4-pathtrace` uses studio preview, not a path
+traced movie. Validate the decoded frame count with
+`ffprobe -v error -count_frames -select_streams v:0 -show_entries stream=width,height,nb_read_frames -of json out/animation.mp4`.
+`cam(..., frame="all", fill=0.8)` frames all visible objects;
+large floors/background objects can make the subject small. Use explicit
+camera position/target or a named subject for tighter framing. Inspect the
+`--lint --json` projected coverage and iterate the camera or lens rather than
+assuming fill is a screen-width percentage.
+
+- Blender: `neoblender blender ping --json`, then
+  `neoblender eval out/quick.nb --blend out/scene.blend --json`,
+  `neoblender inspect out/scene.blend --json` and
+  `neoblender blender shutdown`. Choose Blender with
+  `NEOBLENDER_BLENDER` or compatible bpy Python with `NEOBLENDER_BPY_PYTHON`;
+  use a short distinct `NEOBLENDER_BLENDER_SOCKET` for concurrent sessions.
+- three.js: install helper dependencies as in README, then
+  `neoblender three import 'interop/three/fixtures/index.html?case=product&variant=0' --out out/three.json --frames 3 --fps 30 --width 320 --height 240 --json`;
+  `neoblender render out/three.json --pathtrace out/three.png --out out/three.glb -s 4 --json`.
+- `--json` returns one stdout document; `ok:false` and a nonzero exit
+  include an error code, exact message and repair hint. Successfully written
+  outputs appear under `artifacts` even if a later stage fails. Rendering in
+  a sandbox can fall back to CPU; inspect the artifact's `details.device`
+  rather than advertising a GPU render based on platform or requested device.
+- If Blender exits early or local three.js capture reports a loopback/Chrome
+  launch permission error, request the normal execution permission for the
+  specific local command. Don't bypass the execution sandbox. If it is still
+  denied, report the real error and continue the independent tasks.
+
+## MCP Token-Saving Workflow
 1. **One-Shot Build + Verify + Export**: Call `nb_eval` once with your full DSL script, `lint: true`, `render: "quad"` (or `"filmstrip"` for animation), and `out: ["model.glb", "scene.blend"]`.
 2. **Never Guess Coordinates**: Use relational placement `| ground()`, `| on(base)`, `| align(base, x=center, y=center)`, `| beside(base, dir="+x", gap=0.1)`, and `cam("hero", frame="all", angle=(38, 25), fill=0.72)`.
 3. **Never Guess Vertex Indices**: Use semantic selectors in `bevel`/`solidify`: `"all"`, `"sharp"`, `"top"`, `"bottom"`, `"sides"`, `"vertical"`, `"horizontal"`, `"top_rim"`, `"bottom_rim"`, `"outer_rim"`.

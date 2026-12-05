@@ -44,6 +44,57 @@ postprocessing and other unsupported features are reported, not silently treated
 as exact. Existing `.hb` scripts and `hb` / `hyperblend` CLI names remain legacy
 aliases.
 
+## First successful Agent run (CLI and JSON)
+
+Create an output directory, then build your own scene with the DSL in
+[SKILL.md](SKILL.md). `--json` works with `eval`, `render`, `bpy`, `three`,
+`inspect`, and `blender`: stdout contains one JSON object
+(`schema: "neoblender-cli-v1"`, `ok`, `artifacts`, `error` on failure).
+Check the exit status **and** artifact list. Each completed artifact includes
+its actual path, byte count and available render/export statistics; diagnostics
+go to stderr. `summary.objects.*.wt` reports mesh watertightness, and
+`--lint` adds contact/topology diagnostics. `requested_spp` is the requested
+budget, not a claim of the adaptive sampler's actual per-pixel count.
+
+```bash
+neoblender eval examples/02_studio_product_turntable.nb --lint --json --out out/model.glb
+neoblender eval examples/02_studio_product_turntable.nb --json --pathtrace out/render.png -W 320 -H 240 -s 4
+neoblender eval examples/02_studio_product_turntable.nb --json --mp4 out/animation.mp4 --mp4-pathtrace -W 320 -H 240 -s 4
+```
+
+For editable Blender export, use an installed working Blender 5.x or a
+compatible headless bpy environment. `neoblender blender ping --json`
+preflights the bridge before you export. If needed set
+`NEOBLENDER_BLENDER=/path/to/blender` (macOS app executable:
+`/Applications/Blender.app/Contents/MacOS/Blender`) or
+`NEOBLENDER_BPY_PYTHON=/path/to/python` (with bpy installed). For parallel
+sessions choose a distinct short `NEOBLENDER_BLENDER_SOCKET=/tmp/nb-your-task.sock`.
+Do not share a daemon across simultaneous editing tasks.
+
+```bash
+neoblender blender ping --json
+neoblender eval examples/02_studio_product_turntable.nb --blend out/scene.blend --json
+neoblender inspect out/scene.blend --json
+neoblender blender shutdown
+```
+
+Blender and three.js use local subprocesses and sockets. An Agent sandbox
+may prohibit starting Blender or binding a local HTTP listener for browser
+capture; a crash or `EACCES/EPERM` is not evidence of a bad scene. Ask for the
+normal execution permission for the specific command, then retry; don't
+disable the sandbox or change security settings. The three.js helper resolves
+from the current checkout (or the executable's checkout), with
+`NEOBLENDER_THREE_HOME=/path/to/interop/three` as an explicit override.
+`npm ci` must have succeeded in that directory. Set `NEOBLENDER_CHROME` to
+the installed Chrome executable if auto-discovery fails. Quote local paths
+with query parameters. Capture JSON records exact/approximated/skipped
+features; inspect it before promising full fidelity.
+
+```bash
+neoblender three import 'interop/three/fixtures/index.html?case=product&variant=0' --out out/three.json --frames 3 --fps 30 --width 320 --height 240 --json
+neoblender render out/three.json --pathtrace out/three.png --out out/three.glb -s 4 --json
+```
+
 ![NeoBlender product turntable alongside Blender Cycles](docs/images/02_studio_product_turntable_compare.png)
 
 ---

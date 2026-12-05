@@ -13,7 +13,8 @@ const mime={'.html':'text/html','.js':'text/javascript','.mjs':'text/javascript'
 const sha=x=>createHash('sha256').update(x).digest('hex').slice(0,24);
 export async function serve(input, projectRoot) {
   const [filePath, query]=input.split(/\?(.*)/s);
-  const abs=path.resolve(filePath), st=await fs.stat(abs);
+  const localPath=filePath.startsWith('file:')?fileURLToPath(filePath):filePath;
+  const abs=path.resolve(localPath), st=await fs.stat(abs);
   const root=await fs.realpath(projectRoot|| (st.isDirectory()?abs:path.dirname(abs)));
   const target=await fs.realpath(st.isDirectory()?path.join(abs,"index.html"):abs);
   if(!target.startsWith(root+path.sep))throw Error("Input outside explicit project root");
@@ -32,7 +33,12 @@ export async function serve(input, projectRoot) {
       res.end(await fs.readFile(p));
     } catch {res.statusCode=404;res.end('Not found');}
   });
-  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
+  await new Promise((resolve,reject)=>{
+    const failed=e=>reject(new Error('Cannot start the local capture server on 127.0.0.1: '+e.message+
+      '. Allow local loopback listening and Chrome launch in your execution environment; then retry.',{cause:e}));
+    server.once('error',failed);
+    server.listen(0,'127.0.0.1',()=>{server.removeListener('error',failed);resolve();});
+  });
   return {url:'http://127.0.0.1:'+server.address().port+'/'+file+(query?'?'+query:''),close:()=>new Promise(r=>server.close(r))};
 }
 export async function capture(source, config, sharedBrowser) {

@@ -641,6 +641,9 @@ pub(crate) fn run(args: &[String]) -> Result<(), String> {
         }
         i += 1;
     }
+    if native_only && blender_only {
+        return Err("--native-only and --blender-only are mutually exclusive; choose one engine".into());
+    }
     let result = if blender_only {
         Err("Blender explicitly requested".into())
     } else {
@@ -649,16 +652,21 @@ pub(crate) fn run(args: &[String]) -> Result<(), String> {
     match result {
         Ok((scene, mut render_args)) => {
             eprintln!("BPY: native NeoBlender kernel");
+            super::report_field("bpy_engine", serde_json::json!("native"));
             if check_native {
                 if ir.is_some() || !extra.is_empty() {
                     return Err("--check-native cannot be combined with output flags".into());
                 }
-                println!("BPY: native scene check passed ({} objects)", scene.objects.len());
+                super::report_field("native_check", serde_json::json!({"objects":scene.objects.len()}));
+                if !super::json_mode() {
+                    println!("BPY: native scene check passed ({} objects)", scene.objects.len());
+                }
                 return Ok(());
             }
             if let Some(path) = ir {
-                std::fs::write(path, serde_json::to_vec(&scene).map_err(|e| e.to_string())?)
+                std::fs::write(&path, serde_json::to_vec(&scene).map_err(|e| e.to_string())?)
                     .map_err(|e| e.to_string())?;
+                super::artifact(Path::new(&path), "ir", serde_json::json!({}));
             }
             render_args.push("--mesh-only-glb".into());
             render_args.extend(extra);
@@ -669,6 +677,8 @@ pub(crate) fn run(args: &[String]) -> Result<(), String> {
                 return Err(format!("native bpy unsupported: {reason}"));
             }
             eprintln!("BPY: resident Blender fallback ({reason})");
+            super::report_field("bpy_engine", serde_json::json!("blender"));
+            super::report_field("fallback_reason", serde_json::json!(reason));
             let b = BlenderBridge::discover(None)?;
             // Execute only once in a clean Blender session. Relative output paths are resolved in the caller's cwd.
             let cwd = serde_json::to_string(&std::env::current_dir().map_err(|e| e.to_string())?.to_string_lossy())
@@ -714,7 +724,16 @@ pub(crate) fn run(args: &[String]) -> Result<(), String> {
                 i += 2;
             }
             let out = b.exec_bpy(&code, None)?;
-            print!("{out}");
+            if super::json_mode() {
+                super::report_field("bpy_stdout", serde_json::json!(out));
+            } else {
+                print!("{out}");
+            }
+            for pair in extra.windows(2) {
+                if pair[0] == "--out" || pair[0] == "--blend" {
+                    super::artifact(Path::new(&pair[1]), "export", serde_json::json!({}));
+                }
+            }
             if let Some(p) = still {
                 b.render_still(
                     None,
@@ -725,6 +744,11 @@ pub(crate) fn run(args: &[String]) -> Result<(), String> {
                     samples,
                     frame,
                 )?;
+                super::artifact(
+                    Path::new(p),
+                    "cycles",
+                    serde_json::json!({"width":width,"height":height,"requested_spp":samples}),
+                );
             }
             if let Some(p) = video {
                 b.render_animation(
@@ -735,6 +759,11 @@ pub(crate) fn run(args: &[String]) -> Result<(), String> {
                     height,
                     samples,
                 )?;
+                super::artifact(
+                    Path::new(p),
+                    "mp4",
+                    serde_json::json!({"width":width,"height":height,"requested_spp":samples}),
+                );
             }
             Ok(())
         }

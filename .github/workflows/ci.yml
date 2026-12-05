@@ -78,7 +78,17 @@ jobs:
         env:
           NEOBLENDER_CHROME: /usr/bin/google-chrome
         run: |
-          ./target/release/neoblender three import 'interop/three/fixtures/index.html?case=product&variant=0' --out /tmp/three-capture.json --width 160 --height 120 --frames 2
-          ./target/release/neoblender render /tmp/three-capture.json --pathtrace /tmp/three-preview.png --samples 2 --device cpu --out /tmp/three-scene.glb
-          ./target/release/neoblender three export /tmp/three-capture.json --out /tmp/three-viewer
+          ./target/release/neoblender three import 'interop/three/fixtures/index.html?case=product&variant=0' --out /tmp/three-capture.json --width 160 --height 120 --frames 2 --json > /tmp/three-import-status.json
+          ./target/release/neoblender render /tmp/three-capture.json --pathtrace /tmp/three-preview.png --samples 2 --device cpu --out /tmp/three-scene.glb --json > /tmp/three-render-status.json
+          ./target/release/neoblender three export /tmp/three-capture.json --out /tmp/three-viewer --json > /tmp/three-export-status.json
           test -s /tmp/three-viewer/scene.glb
+          python3 - <<'PYJSON'
+          import json, pathlib
+          for name in ('import', 'render', 'export'):
+              report = json.loads(pathlib.Path(f'/tmp/three-{name}-status.json').read_text())
+              assert report['schema'] == 'neoblender-cli-v1' and report['ok'], report
+              assert report['artifacts'], report
+              for artifact in report['artifacts']:
+                  artifact_path = pathlib.Path(artifact['path'])
+                  assert artifact_path.is_file() and artifact_path.stat().st_size == artifact['bytes'] > 0, artifact
+          PYJSON
