@@ -506,6 +506,10 @@ fn repair_t_junctions(mesh: &mut TriMesh) {
             break;
         }
 
+        // Boundary vertices sorted by x, so each edge only scans the vertices inside its x-range (+- tol).
+        let mut by_x: Vec<(f64, u32)> = boundary_nbrs.keys().map(|&w| (mesh.positions[w as usize][0], w)).collect();
+        by_x.sort_by(|p, q| p.0.total_cmp(&q.0).then(p.1.cmp(&q.1)));
+
         let mut tri_splits: BTreeMap<usize, (usize, Vec<u32>)> = BTreeMap::new();
 
         for (u, v, ti) in boundary_edges {
@@ -537,8 +541,14 @@ fn repair_t_junctions(mesh: &mut TriMesh) {
                 (t, (px - (pu + uv * t)).length())
             };
 
+            let x_lo = pu.x.min(pv.x) - T_JUNCTION_TOL;
+            let x_hi = pu.x.max(pv.x) + T_JUNCTION_TOL;
+            let start = by_x.partition_point(|&(x, _)| x < x_lo);
             let mut hits: Vec<(f64, u32)> = Vec::new();
-            for (&w, nbrs) in &boundary_nbrs {
+            for &(x, w) in &by_x[start..] {
+                if x > x_hi {
+                    break;
+                }
                 if w == eu || w == ev {
                     continue;
                 }
@@ -551,7 +561,7 @@ fn repair_t_junctions(mesh: &mut TriMesh) {
                     continue;
                 }
                 let (mut before, mut after) = (false, false);
-                for &x in nbrs {
+                for &x in &boundary_nbrs[&w] {
                     let (tx, dx) = along(x);
                     if dx < T_JUNCTION_TOL {
                         if tx < t {
@@ -566,7 +576,7 @@ fn repair_t_junctions(mesh: &mut TriMesh) {
                 }
             }
             if !hits.is_empty() {
-                hits.sort_by(|x, y| x.0.partial_cmp(&y.0).unwrap_or(std::cmp::Ordering::Equal));
+                hits.sort_by(|x, y| x.0.total_cmp(&y.0).then(x.1.cmp(&y.1)));
                 tri_splits.insert(ti, (slot, hits.into_iter().map(|(_, w)| w).collect()));
             }
         }
