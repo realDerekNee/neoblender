@@ -482,6 +482,21 @@ pub fn denoise_on(
     spp: u32,
     gpu_ok: bool,
 ) -> Option<(Vec<[f32; 3]>, &'static str)> {
+    denoise_on_profile(w, h, color, albedo, normal, spp, gpu_ok, false)
+}
+
+/// Select the high-quality clean-guide network for difficult specular stills, without changing process environment.
+#[allow(clippy::too_many_arguments)]
+pub fn denoise_on_profile(
+    w: usize,
+    h: usize,
+    color: &[[f32; 3]],
+    albedo: Option<&[[f32; 3]]>,
+    normal: Option<&[[f32; 3]]>,
+    spp: u32,
+    gpu_ok: bool,
+    quality: bool,
+) -> Option<(Vec<[f32; 3]>, &'static str)> {
     let n = w * h;
     if color.len() != n || n == 0 {
         return None;
@@ -492,10 +507,18 @@ pub fn denoise_on(
     } else {
         None
     };
-    let accurate = neoblender_ir::envvar::var("OIDN_PREFILTER")
-        .map(|m| m.eq_ignore_ascii_case("accurate"))
-        .unwrap_or(false);
-    let key: Key = (w, h, quality_for(spp), accurate, albedo.is_some(), normal.is_some());
+    let accurate = quality
+        || neoblender_ir::envvar::var("OIDN_PREFILTER")
+            .map(|m| m.eq_ignore_ascii_case("accurate"))
+            .unwrap_or(false);
+    let key: Key = (
+        w,
+        h,
+        if quality { 6 } else { quality_for(spp) },
+        accurate,
+        albedo.is_some(),
+        normal.is_some(),
+    );
     let primary = device()?;
 
     if gpu_ok && GPU_ASSIST.load(Ordering::Relaxed) && primary.lock().map(|d| d.kind == "cpu").unwrap_or(false) {

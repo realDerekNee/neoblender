@@ -34,20 +34,30 @@ impl SceneSummary {
         let mut objects = BTreeMap::new();
         let mut total_tris = 0usize;
         let mut scene_box = Aabb::EMPTY;
+        // Shared meshes (instances) need topology and content hashing only once per observation.
+        let mut mesh_cache = BTreeMap::new();
 
         for (id, obj) in &scene.objects {
             if !obj.visible {
                 continue;
             }
             if let Some(mesh) = scene.meshes.get(&obj.mesh_id) {
+                let (local_aabb, triangles, watertight, mesh_hash) =
+                    *mesh_cache.entry(&obj.mesh_id).or_insert_with(|| {
+                        (
+                            mesh.aabb(),
+                            mesh.indices.len(),
+                            mesh.is_watertight(),
+                            mesh.content_hash(),
+                        )
+                    });
                 let world = obj.transform.to_mat4();
-                let aabb = mesh.aabb().transform(&world);
+                let aabb = local_aabb.transform(&world);
                 if aabb.is_valid() {
                     scene_box = scene_box.merge(&aabb);
                 }
-                let stats = mesh.topology_stats();
-                total_tris += stats.triangles;
-                let mut h = mesh.content_hash();
+                total_tris += triangles;
+                let mut h = mesh_hash;
                 for v in obj
                     .transform
                     .translation
@@ -66,8 +76,8 @@ impl SceneSummary {
                         mat: obj.material_id.clone(),
                         pos: aabb.center().to_array(),
                         size: aabb.size().to_array(),
-                        tris: stats.triangles,
-                        wt: stats.watertight,
+                        tris: triangles,
+                        wt: watertight,
                         hash: h,
                     },
                 );

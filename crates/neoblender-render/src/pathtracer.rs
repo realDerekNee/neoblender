@@ -132,6 +132,7 @@ pub(crate) const NN_MAX_PIXELS: usize = 2160 * 2160;
 enum Denoiser {
     MetalNn,
     Oidn,
+    OidnQuality,
     Atrous,
 }
 
@@ -145,7 +146,7 @@ fn denoise_disabled_by_env() -> bool {
     )
 }
 
-fn pick_denoiser(gpu_trace: bool, spp: u32, pixels: usize) -> Denoiser {
+fn pick_denoiser(gpu_trace: bool, spp: u32, pixels: usize, transmissive: bool) -> Denoiser {
     match neoblender_ir::envvar::var("DENOISER")
         .unwrap_or_default()
         .to_ascii_lowercase()
@@ -153,6 +154,7 @@ fn pick_denoiser(gpu_trace: bool, spp: u32, pixels: usize) -> Denoiser {
     {
         "metal-nn" | "metal_nn" | "metalnn" | "nn" | "metal" => Denoiser::MetalNn,
         "oidn" => Denoiser::Oidn,
+        "quality" => Denoiser::OidnQuality,
         "atrous" | "a-trous" => Denoiser::Atrous,
         _ => {
             let oidn_custom = neoblender_ir::envvar::var("OIDN_QUALITY")
@@ -161,7 +163,14 @@ fn pick_denoiser(gpu_trace: bool, spp: u32, pixels: usize) -> Denoiser {
                 || neoblender_ir::envvar::var("OIDN_PREFILTER")
                     .map(|m| m.eq_ignore_ascii_case("accurate"))
                     .unwrap_or(false);
-            if cfg!(target_os = "macos") && gpu_trace && spp <= NN_MAX_SPP && pixels <= NN_MAX_PIXELS && !oidn_custom {
+            if transmissive && spp >= 24 && !oidn_custom && crate::oidn::device_kind().is_some() {
+                Denoiser::OidnQuality
+            } else if cfg!(target_os = "macos")
+                && gpu_trace
+                && spp <= NN_MAX_SPP
+                && pixels <= NN_MAX_PIXELS
+                && !oidn_custom
+            {
                 Denoiser::MetalNn
             } else {
                 Denoiser::Oidn
@@ -1006,6 +1015,7 @@ struct Lobe {
     kind: LobeKind,
     n: [f32; 3],
     alpha: f32,
+    guide_alpha: f32,
     /// ior used for Fresnel (relative for glass: inverted on back faces)
     eta: f32,
     f0: [f32; 3],
@@ -1029,6 +1039,7 @@ const EMPTY_LOBE: Lobe = Lobe {
     kind: LobeKind::Diffuse,
     n: [0.0, 0.0, 1.0],
     alpha: 0.0,
+    guide_alpha: 0.0,
     eta: 1.0,
     f0: [0.0; 3],
     tint_t: [1.0; 3],
@@ -1087,6 +1098,7 @@ fn build_closure(
             kind: LobeKind::Coat,
             n: cn,
             alpha: blur_alpha(ca),
+            guide_alpha: ca,
             eta: COAT_IOR,
             f0: [f0; 3],
             tint_t: [1.0; 3],
@@ -1135,6 +1147,7 @@ fn build_closure(
             kind: LobeKind::Metal,
             n: sn,
             alpha: blur_alpha(alpha0),
+            guide_alpha: alpha0,
             eta: 1.0,
             f0: clamped_base,
             tint_t: [1.0; 3],
@@ -1159,6 +1172,7 @@ fn build_closure(
             kind: LobeKind::Glass,
             n: sn,
             alpha: blur_alpha(alpha0),
+            guide_alpha: alpha0,
             eta,
             f0: [f0_from_ior(ior); 3],
             tint_t,
@@ -1179,6 +1193,7 @@ fn build_closure(
             kind: LobeKind::Spec,
             n: sn,
             alpha: blur_alpha(alpha0),
+            guide_alpha: alpha0,
             eta: ior,
             f0: [f0; 3],
             tint_t: [1.0; 3],
@@ -1200,6 +1215,7 @@ fn build_closure(
             kind: LobeKind::Diffuse,
             n,
             alpha: 1.0,
+            guide_alpha: 1.0,
             eta: 1.0,
             f0: [0.0; 3],
             tint_t: [1.0; 3],
@@ -1837,7 +1853,7 @@ fn trace_path(ctx: &Ctx, mut o: [f32; 3], mut d: [f32; 3], s: &mut Sampler) -> P
                 let rough_sq = if l.kind == LobeKind::Diffuse {
                     1.0
                 } else {
-                    l.alpha * l.alpha
+                    l.guide_alpha * l.guide_alpha
                 };
                 if rough_sq > 0.075 * 0.075 {
                     diff_alb = add(diff_alb, l.albedo);
@@ -2082,6 +2098,7 @@ pub fn render_pathtrace_with_stats(
         _p: std::marker::PhantomData,
     };
 
+    let transmissive = ctx.mats.iter().any(|m| m.m.transmission > 1e-4);
     let seed = (opts.seed as u32) ^ ((opts.seed >> 32) as u32);
 
     #[cfg_attr(not(target_os = "macos"), allow(unused_variables))]
@@ -2102,7 +2119,7 @@ pub fn render_pathtrace_with_stats(
             aperture,
             focus,
         };
-        let nn = denoise && pick_denoiser(true, spp, (w * h) as usize) == Denoiser::MetalNn;
+        let nn = denoise && pick_denoiser(true, spp, (w * h) as usize, transmissive) == Denoiser::MetalNn;
         match crate::metal_pt::render(&ctx, &cam, w, h, spp, seed, nn) {
             Ok(g) => {
                 pre_denoised = g.denoised.map(|v| (v, g.denoise_ms));
@@ -2150,6 +2167,7 @@ pub fn render_pathtrace_with_stats(
         pre_denoised,
         trace_ms,
         used_device,
+        transmissive,
     )
 }
 
@@ -2286,6 +2304,7 @@ fn finish_render(
     pre_denoised: Option<(Vec<[f32; 3]>, f64)>,
     trace_ms: f64,
     device: &'static str,
+    transmissive: bool,
 ) -> (ImageBuffer, PathTraceStats) {
     let wu = w as usize;
     if let Some(p) = neoblender_ir::envvar::var_os("DUMP_AOV") {
@@ -2317,7 +2336,7 @@ fn finish_render(
         denoise_ms = ms;
         out
     } else if opts.denoise && w >= 4 && h >= 4 && !denoise_disabled_by_env() {
-        let choice = pick_denoiser(device == "metal", spp, wu * h as usize);
+        let choice = pick_denoiser(device == "metal", spp, wu * h as usize, transmissive);
         let mut out = None;
         if choice == Denoiser::MetalNn {
             match denoise_metal_nn(wu, h as usize, &color, &albedo, &normal) {
@@ -2338,10 +2357,23 @@ fn finish_render(
             // GPU trace (up to 1.5x, GPU clock governor), so it only pays off for preview sample counts. A
             // fixed per-request rule (not a timing threshold, which flip-flops between devices).
             let gpu_ok = device != "metal" || spp <= GPU_DENOISE_MAX_SPP;
-            if let Some((v, on)) =
-                crate::oidn::denoise_on(wu, h as usize, &color, Some(&albedo), Some(&normal), spp, gpu_ok)
-            {
-                denoiser = if on == "metal" { "oidn-metal" } else { "oidn" };
+            if let Some((v, on)) = crate::oidn::denoise_on_profile(
+                wu,
+                h as usize,
+                &color,
+                Some(&albedo),
+                Some(&normal),
+                spp,
+                gpu_ok,
+                choice == Denoiser::OidnQuality,
+            ) {
+                denoiser = if choice == Denoiser::OidnQuality {
+                    "oidn-quality"
+                } else if on == "metal" {
+                    "oidn-metal"
+                } else {
+                    "oidn"
+                };
                 out = Some(v);
             }
         }

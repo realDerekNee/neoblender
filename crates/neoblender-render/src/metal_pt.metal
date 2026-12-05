@@ -607,13 +607,13 @@ struct Closure { Lobe lobes[MAX_LOBES]; uint n; float sw_sum; float3 emission; f
 // Denoiser-guide accumulation (Cycles: diffuse-ish lobes' albedo, specular chains pass through).
 struct Aov { float3 diff_alb; float3 spec_alb; float3 nsum; float sum_w; float nonspec_w; };
 
-inline void push_lobe(thread Closure &c, Lobe l, float3 albedo, bool want_aov, thread Aov &aov) {
+inline void push_lobe(thread Closure &c, Lobe l, float3 albedo, float guide_alpha, bool want_aov, thread Aov &aov) {
     if (c.n < MAX_LOBES && l.sw > 0.0f) {
         c.lobes[c.n] = l;
         c.n += 1;
         c.sw_sum += l.sw;
         if (want_aov) {
-            float rough_sq = l.kind == K_DIFFUSE ? 1.0f : l.alpha * l.alpha;
+            float rough_sq = l.kind == K_DIFFUSE ? 1.0f : guide_alpha * guide_alpha;
             if (rough_sq > 0.075f * 0.075f) {
                 aov.diff_alb += albedo;
                 aov.nonspec_w += l.sw;
@@ -647,7 +647,7 @@ inline Closure build_closure(device const MatG &m, device const float *tab, floa
         float3 cw = w * coat_w;
         Lobe l; l.kind = K_COAT; l.n = cn; l.alpha = max(ca, blur); l.eta = COAT_IOR; l.tint = float3(1);
         l.weight = cw * em; l.sw = avg3(cw) * albedo;
-        push_lobe(c, l, cw * albedo, want_aov, aov);
+        push_lobe(c, l, cw * albedo, ca, want_aov, aov);
         float a = coat_w * albedo;
         w = max(w - a * w, float3(0));
     }
@@ -666,7 +666,7 @@ inline Closure build_closure(device const MatG &m, device const float *tab, floa
         float3 alb = mix(cb, float3(1.0f), s);
         Lobe l; l.kind = K_METAL; l.n = sn; l.alpha = max(alpha0, blur); l.eta = 1.0f; l.tint = cb;
         l.weight = mw * em; l.sw = avg3(mw) * avg3(alb);
-        push_lobe(c, l, mw * alb, want_aov, aov);
+        push_lobe(c, l, mw * alb, alpha0, want_aov, aov);
         w *= (1.0f - metallic);
     }
 
@@ -681,7 +681,7 @@ inline Closure build_closure(device const MatG &m, device const float *tab, floa
         float alb = refl + (1.0f - refl) * avg3(tint_t);
         Lobe l; l.kind = K_GLASS; l.n = sn; l.alpha = max(alpha0, blur); l.eta = eta; l.tint = tint_t;
         l.weight = tw * em; l.sw = avg3(tw) * alb;
-        push_lobe(c, l, tw * alb, want_aov, aov);
+        push_lobe(c, l, tw * alb, alpha0, want_aov, aov);
         w *= (1.0f - trans);
     }
 
@@ -692,7 +692,7 @@ inline Closure build_closure(device const MatG &m, device const float *tab, floa
         float3 em = energy_multiplier(tab, alpha0, mu, float3(fresnel_dielectric_fss(ior)));
         Lobe l; l.kind = K_SPEC; l.n = sn; l.alpha = max(alpha0, blur); l.eta = ior; l.tint = float3(1);
         l.weight = w * em; l.sw = avg3(w) * albedo;
-        push_lobe(c, l, w * albedo, want_aov, aov);
+        push_lobe(c, l, w * albedo, alpha0, want_aov, aov);
         w = max(w * (1.0f - albedo), float3(0));
     }
 
@@ -700,7 +700,7 @@ inline Closure build_closure(device const MatG &m, device const float *tab, floa
     if (maxc(dw) > 0.0f) {
         Lobe l; l.kind = K_DIFFUSE; l.n = n; l.alpha = 1.0f; l.eta = 1.0f; l.tint = float3(1);
         l.weight = dw; l.sw = avg3(dw);
-        push_lobe(c, l, dw, want_aov, aov);
+        push_lobe(c, l, dw, 1.0f, want_aov, aov);
     }
     return c;
 }

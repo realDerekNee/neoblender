@@ -219,6 +219,40 @@ impl TriMesh {
         }
     }
 
+    /// Fast watertightness predicate for scene observations. Same quantized seam connectivity as topology_stats,
+    /// without calculating areas, volume, genus, or hash-table counts for every edge.
+    pub fn is_watertight(&self) -> bool {
+        if self.indices.is_empty() {
+            return false;
+        }
+        let mut positions = HashMap::with_capacity(self.positions.len());
+        let mut canonical = Vec::with_capacity(self.positions.len());
+        for p in &self.positions {
+            let key = p.map(|x| (x * 1e6).round() as i64);
+            let next = positions.len() as u32;
+            canonical.push(*positions.entry(key).or_insert(next));
+        }
+        let mut edges = Vec::with_capacity(self.indices.len() * 3);
+        for &[a, b, c] in &self.indices {
+            let [a, b, c] = [a, b, c].map(|i| canonical[i as usize]);
+            for (a, b) in [(a, b), (b, c), (c, a)] {
+                let (a, b) = (a.min(b), a.max(b));
+                edges.push(((a as u64) << 32) | (b as u64));
+            }
+        }
+        edges.sort_unstable();
+        let mut chunks = edges.chunks_exact(2);
+        if !chunks.remainder().is_empty() {
+            return false;
+        }
+        let mut previous = None;
+        chunks.all(|pair| {
+            let ok = pair[0] == pair[1] && previous != Some(pair[0]);
+            previous = Some(pair[0]);
+            ok
+        })
+    }
+
     pub fn topology_stats(&self) -> TopologyStats {
         let mut edge_counts: HashMap<(u32, u32), usize> = HashMap::with_capacity(self.indices.len() * 2);
         let mut area = 0.0;

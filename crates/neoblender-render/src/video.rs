@@ -210,28 +210,41 @@ pub fn render_video_mp4_with_options(
             );
             let shutter = vopts.shutter.clamp(0.0, 1.0) as f64;
             let m_steps = vopts.motion_steps.clamp(1, 16) as usize;
-            let mut res = Ok(());
-            for (i, fr) in frames.iter().enumerate() {
-                let next_fr = frames.get(i + 1);
-                let (cam_end_owned, subframes): (Option<EvaluatedFrame>, Vec<EvaluatedFrame>) = if shutter > 1e-4 {
-                    if let Some(ev_fn) = eval_at {
-                        let subs: Vec<EvaluatedFrame> = (0..m_steps)
-                            .map(|m| ev_fn(fr.frame + shutter * (m as f64 / m_steps as f64)))
-                            .collect();
-                        let end_fr = ev_fn(fr.frame + shutter);
-                        (Some(end_fr), subs)
-                    } else {
-                        (next_fr.cloned(), Vec::new())
+            // Keep the incremental renderer/temporal history ordered, but overlap encoding with tracing.
+            // A bounded queue limits peak memory to three RGBA frames and backpressures a slow encoder.
+            let res = std::thread::scope(|scope| {
+                let (tx, rx) = std::sync::mpsc::sync_channel::<Vec<u8>>(3);
+                let writer = scope.spawn(|| -> Result<(), String> {
+                    for (i, rgba) in rx.into_iter().enumerate() {
+                        stdin
+                            .write_all(&rgba)
+                            .map_err(|e| format!("Failed writing frame {i} to ffmpeg stdin: {e}"))?;
                     }
-                } else {
-                    (None, Vec::new())
-                };
-                let img = renderer.render_frame(scene, fr, cam_end_owned.as_ref(), &subframes, i);
-                if let Err(e) = stdin.write_all(&img.rgba) {
-                    res = Err(format!("Failed writing frame {} to ffmpeg stdin: {}", i, e));
-                    break;
+                    Ok(())
+                });
+                for (i, fr) in frames.iter().enumerate() {
+                    let next_fr = frames.get(i + 1);
+                    let (cam_end_owned, subframes): (Option<EvaluatedFrame>, Vec<EvaluatedFrame>) = if shutter > 1e-4 {
+                        if let Some(ev_fn) = eval_at {
+                            let subs: Vec<EvaluatedFrame> = (0..m_steps)
+                                .map(|m| ev_fn(fr.frame + shutter * (m as f64 / m_steps as f64)))
+                                .collect();
+                            let end_fr = ev_fn(fr.frame + shutter);
+                            (Some(end_fr), subs)
+                        } else {
+                            (next_fr.cloned(), Vec::new())
+                        }
+                    } else {
+                        (None, Vec::new())
+                    };
+                    let img = renderer.render_frame(scene, fr, cam_end_owned.as_ref(), &subframes, i);
+                    if tx.send(img.rgba).is_err() {
+                        break;
+                    }
                 }
-            }
+                drop(tx);
+                writer.join().map_err(|_| "video writer thread panicked".to_string())?
+            });
             anim_stats = renderer.stats;
             if neoblender_ir::envvar::var_os("DEBUG").is_some() {
                 let total_possible = anim_stats.frames_rendered * anim_stats.total_tris.max(1);

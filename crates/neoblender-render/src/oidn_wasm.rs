@@ -33,3 +33,18 @@ pub fn denoise_on(
 
 /// No-op on wasm32.
 pub fn enable_gpu_assist() {}
+
+/// Always `None` on wasm32 (callers fall back to A-Trous).
+#[allow(clippy::too_many_arguments)]
+pub fn denoise_on_profile(
+    _w: usize,
+    _h: usize,
+    _color: &[[f32; 3]],
+    _albedo: Option<&[[f32; 3]]>,
+    _normal: Option<&[[f32; 3]]>,
+    _spp: u32,
+    _gpu_ok: bool,
+    _quality: bool,
+) -> Option<(Vec<[f32; 3]>, &'static str)> {
+    None
+}
