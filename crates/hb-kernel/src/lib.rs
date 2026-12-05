@@ -76,18 +76,60 @@ mod tests {
     }
 
     /// Regression (found by bench/eval): holes cut with >= 56-segment cylinders lost cap triangles because
-    /// the BSP stopped splitting at depth 48.
+    /// the BSP stopped splitting at depth 48. 128 segments then left 1 open edge and 256 left sliver seams
+    /// (`nm`/`bnd` in the hundreds), because the T-junction repair spliced vertices up to 2e-4 off an edge,
+    /// more than the facet features of such fine holes.
     #[test]
     fn csg_cut_with_fine_cylinders_is_watertight() {
         let plate = make_box(1.2, 0.8, 0.1);
-        for segs in [48u32, 56, 64, 96] {
+        for segs in [48u32, 56, 64, 96, 128, 160, 192, 256, 384, 512] {
             let hole = make_cylinder(0.2, 0.5, segs);
             let st = csg_boolean(&plate, &hole, CsgOp::Difference).topology_stats();
             assert!(st.watertight && st.non_manifold_edges == 0, "segs={segs}: {st:?}");
             let poly = 0.5 * segs as f64 * 0.04 * (2.0 * std::f64::consts::PI / segs as f64).sin();
             let expected = (1.2 * 0.8 - poly) * 0.1;
-            assert!((st.volume - expected).abs() < 1e-3, "segs={segs}: vol {} vs {expected}", st.volume);
+            assert!((st.volume - expected).abs() < 1e-6, "segs={segs}: vol {} vs {expected}", st.volume);
         }
+        // Smaller, off-centre, rotated and tilted holes.
+        for (r, segs, t, rot) in [
+            (0.05, 128u32, [0.0, 0.0, 0.0], [0.0, 0.0, 0.0]),
+            (0.05, 256, [0.0, 0.0, 0.0], [0.0, 0.0, 0.0]),
+            (0.13, 256, [0.31, -0.17, 0.0], [0.0, 0.0, 7.0]),
+            (0.13, 256, [0.1, 0.05, 0.0], [17.0, 9.0, 0.0]),
+        ] {
+            let hole = make_cylinder(r, 0.5, segs)
+                .transformed(&Mat4::from_trs(Vec3::from_array(t), Quat::from_euler_xyz_deg(rot), Vec3::splat(1.0)));
+            let cut = csg_boolean(&plate, &hole, CsgOp::Difference).topology_stats();
+            let int = csg_boolean(&plate, &hole, CsgOp::Intersect).topology_stats();
+            assert!(cut.watertight && int.watertight, "r={r} segs={segs} t={t:?} rot={rot:?}: {cut:?} {int:?}");
+            let total = cut.volume + int.volume;
+            assert!((total - 1.2 * 0.8 * 0.1).abs() < 1e-6, "r={r} segs={segs}: cut + intersect = {total}");
+        }
+        // A cup: cavity with the same segment count as the outer wall (hs03 used a 48-segment cavity because
+        // a 64-segment one left an open mesh).
+        for segs in [64u32, 128, 256] {
+            let cavity = make_cylinder(0.37, 0.8, segs).transformed(&Mat4::from_translation(Vec3::new(0.0, 0.0, 0.03)));
+            let st = csg_boolean(&make_cylinder(0.4, 0.8, segs), &cavity, CsgOp::Difference).topology_stats();
+            assert!(st.watertight, "cup segs={segs}: {st:?}");
+        }
+    }
+
+    /// Regression (hs06): an extruded L-bracket with two small holes left `TOPO nm=2 bnd=4`; the corners of
+    /// the 32-segment, r = 0.025 hole sit ~2e-4 from the neighbouring facets' lines.
+    #[test]
+    fn csg_cut_extruded_bracket_is_watertight() {
+        let pts = [[0.0, 0.0], [0.6, 0.0], [0.6, 0.1], [0.1, 0.1], [0.1, 0.5], [0.0, 0.5]];
+        let mut m = extrude_polygon(&pts, 0.05).transformed(&Mat4::from_translation(Vec3::new(0.0, 0.0, 0.025)));
+        let area = 0.6 * 0.1 + 0.1 * 0.4;
+        let hole = make_cylinder(0.025, 0.2, 32);
+        let hole_area = 0.5 * 32.0 * 0.025f64.powi(2) * (2.0 * std::f64::consts::PI / 32.0).sin();
+        for at in [[0.35, 0.05, 0.025], [0.05, 0.3, 0.025]] {
+            m = csg_boolean(&m, &hole.transformed(&Mat4::from_translation(Vec3::from_array(at))), CsgOp::Difference);
+            let st = m.topology_stats();
+            assert!(st.watertight && st.non_manifold_edges == 0, "after hole at {at:?}: {st:?}");
+        }
+        let expected = (area - 2.0 * hole_area) * 0.05;
+        assert!((m.topology_stats().volume - expected).abs() < 1e-8);
     }
 
     #[test]

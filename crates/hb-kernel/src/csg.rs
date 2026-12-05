@@ -1,7 +1,7 @@
 use crate::bvh::{point_triangle_dist_sq, MeshBvh};
 use hb_ir::{Aabb, TriMesh, Vec3};
 use rayon::prelude::*;
-use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::collections::{BTreeMap, HashSet};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CsgOp {
@@ -469,8 +469,20 @@ fn prune_non_manifold_fins(mesh: &mut TriMesh) {
     }
 }
 
-/// Robust multi-vertex T-junction repair pass: splits any boundary edge containing 1 or more
-/// boundary vertices along its interior so localized CSG seams close completely watertight.
+/// Largest distance at which a boundary vertex can count as lying on a boundary edge (a T-junction). It
+/// matches the weld radius: welding moves vertices by up to that much, so true T-vertices can sit that far
+/// off. v0.1.0 used 2e-4, which is larger than the features of a fine cut: the corners and diagonal
+/// crossings of a 128-segment, r = 0.2 hole lie ~2e-4 from the extended lines of the neighbouring facets,
+/// so they were spliced into the wrong edges and left `nm`/`bnd` seams (also hs06's `nm=2 bnd=4`).
+const T_JUNCTION_TOL: f64 = 1e-5;
+/// Within this distance (2x `PLANE_EPS`) a boundary vertex is on the edge without further checks.
+const T_JUNCTION_EXACT: f64 = 2e-6;
+
+/// Multi-vertex T-junction repair: splits each boundary edge at the boundary vertices lying along its
+/// interior so CSG seams close watertight. A vertex between `T_JUNCTION_EXACT` and `T_JUNCTION_TOL` from
+/// the edge only counts if the open boundary it sits on runs along the edge (it has a boundary neighbour on
+/// the edge's line on each side of it); a vertex that merely lies near the line, such as the corner of an
+/// adjacent facet of a finely segmented cylinder, is left alone.
 fn repair_t_junctions(mesh: &mut TriMesh) {
     for _pass in 0..16 {
         let mut edge_tris: BTreeMap<(u32, u32), Vec<usize>> = BTreeMap::new();
@@ -482,19 +494,18 @@ fn repair_t_junctions(mesh: &mut TriMesh) {
         }
 
         let mut boundary_edges = Vec::new();
-        let mut boundary_verts = BTreeSet::new();
+        let mut boundary_nbrs: BTreeMap<u32, Vec<u32>> = BTreeMap::new();
         for (&(u, v), tris) in &edge_tris {
             if tris.len() == 1 {
                 boundary_edges.push((u, v, tris[0]));
-                boundary_verts.insert(u);
-                boundary_verts.insert(v);
+                boundary_nbrs.entry(u).or_default().push(v);
+                boundary_nbrs.entry(v).or_default().push(u);
             }
         }
         if boundary_edges.is_empty() {
             break;
         }
 
-        let b_verts: Vec<u32> = boundary_verts.into_iter().collect();
         let mut tri_splits: BTreeMap<usize, (usize, Vec<u32>)> = BTreeMap::new();
 
         for (u, v, ti) in boundary_edges {
@@ -519,19 +530,39 @@ fn repair_t_junctions(mesh: &mut TriMesh) {
             if len2 < 1e-12 {
                 continue;
             }
+            // Parameter along u->v and distance from the (infinite) line through u, v.
+            let along = |x: u32| -> (f64, f64) {
+                let px = Vec3::from_array(mesh.positions[x as usize]);
+                let t = (px - pu).dot(uv) / len2;
+                (t, (px - (pu + uv * t)).length())
+            };
 
             let mut hits: Vec<(f64, u32)> = Vec::new();
-            for &w in &b_verts {
+            for (&w, nbrs) in &boundary_nbrs {
                 if w == eu || w == ev {
                     continue;
                 }
-                let pw = Vec3::from_array(mesh.positions[w as usize]);
-                let t = (pw - pu).dot(uv) / len2;
-                if t > 1e-5 && t < 1.0 - 1e-5 {
-                    let proj = pu + uv * t;
-                    if (pw - proj).length() < 2e-4 {
-                        hits.push((t, w));
+                let (t, d) = along(w);
+                if !(t > 1e-5 && t < 1.0 - 1e-5 && d < T_JUNCTION_TOL) {
+                    continue;
+                }
+                if d < T_JUNCTION_EXACT {
+                    hits.push((t, w));
+                    continue;
+                }
+                let (mut before, mut after) = (false, false);
+                for &x in nbrs {
+                    let (tx, dx) = along(x);
+                    if dx < T_JUNCTION_TOL {
+                        if tx < t {
+                            before = true;
+                        } else if tx > t {
+                            after = true;
+                        }
                     }
+                }
+                if before && after {
+                    hits.push((t, w));
                 }
             }
             if !hits.is_empty() {
