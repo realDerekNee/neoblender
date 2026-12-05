@@ -296,6 +296,10 @@ struct Net {
     wbuf: Buffer,
     bbuf: Buffer,
     plans: Mutex<Vec<Plan>>,
+    // The animation queue and its plans never share writable buffers with
+    // still/CPU denoise. This permits independent trace and NN submissions.
+    anim_queue: OnceLock<Result<Retained<Queue>, String>>,
+    anim_plans: Mutex<Vec<Plan>>,
     tm: usize,
     nsg: usize,
     init_ms: f64,
@@ -476,6 +480,8 @@ fn init() -> Result<Net, String> {
         wbuf,
         bbuf,
         plans: Mutex::new(Vec::new()),
+        anim_queue: OnceLock::new(),
+        anim_plans: Mutex::new(Vec::new()),
         tm,
         nsg,
         init_ms,
@@ -922,6 +928,98 @@ impl Pending {
     }
 }
 
+/// Separate queue submission for an animation frame whose accumulation
+/// buffers are owned by the caller until this work completes. Wait explicitly
+/// for the producer's event; there is no CPU-side fence or shared activation.
+pub(crate) fn submit_animation(
+    w: usize,
+    h: usize,
+    inputs: &Inputs,
+    dependency: Option<(&ProtocolObject<dyn MTLEvent>, u64)>,
+) -> Result<AnimPending, String> {
+    let net = net()?;
+    if w * h > MAX_PIXELS {
+        return Err("animation denoiser image exceeds limit".into());
+    }
+    // Detailed per-dispatch diagnostics intentionally use the original queue.
+    if neoblender_ir::envvar::var_os("NN_PROFILE").is_some() {
+        return Err("animation overlap disabled during NN_PROFILE".into());
+    }
+    let queue = if dependency.is_some() {
+        &**net
+            .anim_queue
+            .get_or_init(|| net.dev.newCommandQueue().ok_or("NN animation queue".into()))
+            .as_ref()
+            .map_err(|e| e.clone())?
+    } else {
+        net.queue
+    };
+    let mut plan = {
+        let mut cache = net.anim_plans.lock().map_err(|_| "animation plan lock")?;
+        if let Some(i) = cache.iter().position(|p| p.w == w && p.h == h) {
+            cache.swap_remove(i)
+        } else {
+            drop(cache);
+            Plan::new(net.dev, w, h, net.tm)?
+        }
+    };
+    let cb = queue.commandBuffer().ok_or("animation NN command buffer")?;
+    if let Some((event, value)) = dependency {
+        cb.encodeWaitForEvent_value(event, value);
+    }
+    net.encode(&cb, &mut plan, inputs)?;
+    cb.commit();
+    Ok(AnimPending {
+        net,
+        plan: Some(plan),
+        cb,
+        n: w * h,
+        separate_queue: dependency.is_some(),
+    })
+}
+
+/// Owns a denoiser plan until its GPU use and CPU readback are over, so the
+/// producer can queue another frame without blocking on the still-image cache.
+pub(crate) struct AnimPending {
+    pub(crate) separate_queue: bool,
+    net: &'static Net,
+    plan: Option<Plan>,
+    cb: Retained<CmdBuf>,
+    n: usize,
+}
+
+// Metal command buffers and plans are thread-safe resources; a single pending
+// owner performs the wait and readback, and returns buffers only afterward.
+unsafe impl Send for AnimPending {}
+
+impl AnimPending {
+    pub(crate) fn wait_profiled(self, trace_end: f64) -> Result<(Vec<[f32; 3]>, f64, f64, (f64, f64)), String> {
+        check(&self.cb)?;
+        let begin = self.cb.GPUStartTime().max(trace_end);
+        let end = self.cb.GPUEndTime().max(begin);
+        let t = std::time::Instant::now();
+        let rgb = read_rgb(&self.plan.as_ref().unwrap().out, self.n);
+        Ok((rgb, (end - begin) * 1e3, t.elapsed().as_secs_f64() * 1e3, (begin, end)))
+    }
+}
+
+impl Drop for AnimPending {
+    fn drop(&mut self) {
+        if let Some(plan) = self.plan.take() {
+            // Also safe on cancellation/early channel close.
+            self.cb.waitUntilCompleted();
+            if let Ok(mut cache) = self.net.anim_plans.lock() {
+                while !cache.is_empty()
+                    && (cache.len() >= 2 || cache.iter().map(|p| p.bytes).sum::<usize>() + plan.bytes > MAX_PLAN_BYTES)
+                {
+                    cache.remove(0);
+                }
+                cache.push(plan);
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -986,6 +1084,50 @@ mod tests {
             mse(&a),
             mse(&noisy)
         );
+    }
+
+    #[test]
+    fn separate_animation_queue_waits_for_producer_event() {
+        if crate::metal_pt::device_name().is_none() {
+            return;
+        }
+        let (dev, queue) = crate::metal_pt::device_queue().unwrap();
+        let (w, h) = (64, 48);
+        let n = w * h;
+        let color: Vec<[f32; 3]> = (0..n).map(|i| [0.2 + (i % w) as f32 / w as f32, 0.3, 0.6]).collect();
+        let albedo = vec![[0.5f32; 3]; n];
+        let normal = vec![[0.0f32, 0.0, 1.0]; n];
+        let expected = denoise(w, h, &color, &albedo, &normal).unwrap().0;
+        let staging = [
+            buf_with(dev, &color).unwrap(),
+            buf_with(dev, &albedo).unwrap(),
+            buf_with(dev, &normal).unwrap(),
+        ];
+        let zero = vec![[0.0f32; 3]; n];
+        let dst = std::array::from_fn::<_, 3, _>(|_| buf_with(dev, &zero).unwrap());
+        let event = dev.newEvent().unwrap();
+        let input = Inputs {
+            color: &dst[0],
+            albedo: &dst[1],
+            normal: &dst[2],
+            stride: 3,
+            inv: 1.0,
+        };
+        // Submit consumer before producer; the event must make it wait for
+        // all three buffer writes, not read the earlier zero image.
+        let pending = submit_animation(w, h, &input, Some((&*event, 1))).unwrap();
+        let cb = queue.commandBuffer().unwrap();
+        let blit = cb.blitCommandEncoder().unwrap();
+        for (src, out) in staging.iter().zip(&dst) {
+            unsafe {
+                blit.copyFromBuffer_sourceOffset_toBuffer_destinationOffset_size(src, 0, out, 0, n * 12);
+            }
+        }
+        blit.endEncoding();
+        cb.encodeSignalEvent_value(&event, 1);
+        cb.commit();
+        cb.waitUntilCompleted();
+        assert_eq!(pending.wait_profiled(cb.GPUEndTime()).unwrap().0, expected);
     }
 
     #[test]

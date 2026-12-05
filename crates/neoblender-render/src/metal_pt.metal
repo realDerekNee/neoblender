@@ -1241,14 +1241,92 @@ inline float3 xform_grad(thread const Ctx &c, uint obj, float3 g) {
                   r0.z * g.x + r1.z * g.y + r2.z * g.z);
 }
 
+// The guide pass only needs lobe sampling weights, normals and guide
+// albedos. Do not construct the full radiance closure (GGX multiscatter
+// energy multipliers, emission and BSDF weights are never read here).
+// Keep the same lobe order and arithmetic as build_closure.
+// Every non-diffuse closure uses the same corrected shading normal here.
+// Only a selected glass lobe can refract; all other ideal lobes reflect
+// identically. Four scalar weights in original lobe order replace the
+// dynamically indexed lobe array and its register spills.
+struct GuideClosure { float4 ideal_sw; float3 spec_n, diff_alb, spec_alb, nsum; float sum_w, nonspec_w, eta, tint_mean; };
+inline void push_guide(thread GuideClosure &g, uint kind, float3 n, float alpha, float eta,
+                       float tint_mean, float sw, float3 albedo) {
+    if (sw <= 0.0f) return;
+    if (kind == K_DIFFUSE || alpha > GUIDE_ROUGHNESS * GUIDE_ROUGHNESS) {
+        g.diff_alb += albedo;
+        g.nonspec_w += sw;
+    } else {
+        g.spec_alb += albedo;
+        if (kind == K_COAT) g.ideal_sw.x = sw;
+        else if (kind == K_METAL) g.ideal_sw.y = sw;
+        else if (kind == K_GLASS) { g.ideal_sw.z = sw; g.eta = eta; g.tint_mean = tint_mean; }
+        else g.ideal_sw.w = sw;
+    }
+    g.nsum += n * sw;
+    g.sum_w += sw;
+}
+inline GuideClosure build_guide_closure(device const MatG &m, device const float *tab,
+                                        float3 base, float rough_in, float3 n, float3 ng,
+                                        float3 wi, bool backfacing) {
+    GuideClosure g;
+    g.ideal_sw = float4(0); g.diff_alb = float3(0); g.spec_alb = float3(0); g.nsum = float3(0);
+    g.sum_w = 0.0f; g.nonspec_w = 0.0f; g.eta = 1.0f; g.tint_mean = 1.0f;
+    float3 w = float3(1.0f);
+    float rough = clamp(rough_in, 0.0f, 1.0f);
+    float alpha0 = rough * rough;
+    float3 sn = ensure_valid_specular_reflection(ng, wi, n);
+    g.spec_n = sn;
+    float mu = max(dot(wi, sn), 0.0f);
+    float coat_w = max(m.p1.w, 0.0f);
+    if (coat_w > WEIGHT_CUTOFF) {
+        float cr = clamp(m.p2.x, 0.0f, 1.0f);
+        float ca = cr * cr;
+        float f0 = f0_from_ior(COAT_IOR);
+        float albedo = mix(f0, 1.0f, tab_s_ior(tab, ca, mu, COAT_IOR));
+        float3 cw = w * coat_w;
+        push_guide(g, K_COAT, sn, ca, COAT_IOR, 1.0f, avg3(cw) * albedo, cw * albedo);
+        float a = coat_w * albedo;
+        w = max(w - a * w, float3(0));
+    }
+    float3 cb = clamp(base, 0.0f, 1.0f);
+    float metallic = clamp(m.p1.x, 0.0f, 1.0f);
+    if (metallic > WEIGHT_CUTOFF) {
+        float3 mw = w * metallic;
+        float s = pow(1.0f - mu, 5.0f);
+        float3 alb = mix(cb, float3(1.0f), s);
+        push_guide(g, K_METAL, sn, alpha0, 1.0f, avg3(cb), avg3(mw) * avg3(alb), mw * alb);
+        w *= (1.0f - metallic);
+    }
+    float ior = max(m.p1.y, 1e-5f);
+    float trans = clamp(m.p1.z, 0.0f, 1.0f);
+    float refl = -1.0f;
+    if (trans > WEIGHT_CUTOFF) {
+        float3 tw = w * trans;
+        float tint_mean = avg3(sqrt(cb));
+        float eta = backfacing ? 1.0f / ior : ior;
+        refl = mix(f0_from_ior(ior), 1.0f, tab_s_ior(tab, alpha0, mu, max(ior, 1.0f / ior)));
+        float alb = refl + (1.0f - refl) * tint_mean;
+        push_guide(g, K_GLASS, sn, alpha0, eta, tint_mean, avg3(tw) * alb, tw * alb);
+        w *= (1.0f - trans);
+    }
+    if (fabs(ior - 1.0f) > 1e-6f && maxc(w) > 0.0f) {
+        float albedo = refl >= 0.0f ? refl : mix(f0_from_ior(ior), 1.0f, tab_s_ior(tab, alpha0, mu, max(ior, 1.0f / ior)));
+        push_guide(g, K_SPEC, sn, alpha0, ior, 1.0f, avg3(w) * albedo, w * albedo);
+        w = max(w * (1.0f - albedo), float3(0));
+    }
+    float3 dw = max(base, float3(0)) * w;
+    if (maxc(dw) > 0.0f) push_guide(g, K_DIFFUSE, n, 1.0f, 1.0f, 1.0f, avg3(dw), dw);
+    return g;
+}
+
 // Auxiliary specular-only path. Synchronized stratified alpha/lobe/Fresnel
 // decisions keep features coherent across pixels; radiance uses its original
 // independently scrambled sampler. Trace exactly ideal mirror/refraction
 // directions until the first predominantly non-delta closure, without RR.
 inline void specular_guide(thread const Accels &A, thread const Ctx &c,
-                           float3 o, float3 d, HitG h, uint si,
+                           float3 o, float3 d, HitG h, constant const float4 *random,
                            thread float3 &alb, thread float3 &normal) {
-    Sampler s = sampler_new(0u, 0u, 0x2dc842a9u, si);
     float3 tp = float3(1.0f);
     normal = float3(0.0f);
     for (uint step = 0u; step < 32u; ++step) {
@@ -1256,7 +1334,7 @@ inline void specular_guide(thread const Accels &A, thread const Ctx &c,
         TriG tri = c.tris[h.tri];
         device const MatG &m = c.mats[tri.mat];
         float3 p = o + d * h.t;
-        float4 u = next4(s, c.sobol);
+        float4 u = random[step];
         if (FC_HAS_TRANSPARENT && m.p2.y > 0.0f && u.x < m.p2.y) {
             o = p;
         } else {
@@ -1282,37 +1360,35 @@ inline void specular_guide(thread const Accels &A, thread const Ctx &c,
                 }
             }
             if (backfacing) n = -n;
-            Aov aov = {float3(0), float3(0), float3(0), 0.0f, 0.0f};
-            Closure cl = build_closure(m, c.tab, base, rough, n, ng, wi, backfacing, 0.0f, true, aov);
-            float spec_w = aov.sum_w - aov.nonspec_w;
-            if (spec_w <= 0.0f || spec_w < 0.75f * aov.sum_w) {
-                alb = tp * aov.diff_alb;
-                normal = safe_normalize(dot(aov.nsum, aov.nsum) > 0.0f ? aov.nsum : n);
+            GuideClosure cl = build_guide_closure(m, c.tab, base, rough, n, ng, wi, backfacing);
+            float spec_w = cl.sum_w - cl.nonspec_w;
+            if (spec_w <= 0.0f || spec_w < 0.75f * cl.sum_w) {
+                alb = tp * cl.diff_alb;
+                normal = safe_normalize(dot(cl.nsum, cl.nsum) > 0.0f ? cl.nsum : n);
                 return;
             }
             float target = u.y * spec_w;
-            uint li = 0u;
-            for (uint k = 0u; k < cl.n; ++k) {
-                Lobe l = cl.lobes[k];
-                if (l.kind != K_DIFFUSE && l.alpha <= GUIDE_ROUGHNESS * GUIDE_ROUGHNESS) {
-                    li = k;
-                    target -= l.sw;
-                    if (target < 0.0f) break;
+            target -= cl.ideal_sw.x;
+            bool selected_glass = false;
+            if (target >= 0.0f) {
+                target -= cl.ideal_sw.y;
+                if (target >= 0.0f) {
+                    target -= cl.ideal_sw.z;
+                    selected_glass = target < 0.0f || (cl.ideal_sw.z > 0.0f && cl.ideal_sw.w <= 0.0f);
                 }
             }
-            Lobe l = cl.lobes[li];
-            float ci = max(dot(wi, l.n), 0.0f);
-            float3 wo = 2.0f * ci * l.n - wi;
-            if (l.kind == K_GLASS) {
-                float2 fc = fresnel_dielectric(ci, l.eta);
-                float pr = fc.x / max(fc.x + (1.0f - fc.x) * avg3(l.tint), 1e-12f);
+            float ci = max(dot(wi, cl.spec_n), 0.0f);
+            float3 wo = 2.0f * ci * cl.spec_n - wi;
+            if (selected_glass) {
+                float2 fc = fresnel_dielectric(ci, cl.eta);
+                float pr = fc.x / max(fc.x + (1.0f - fc.x) * cl.tint_mean, 1e-12f);
                 if (u.z >= pr && fc.y > 0.0f) {
-                    float inv = 1.0f / l.eta;
-                    float3 refr = safe_normalize(l.n * (ci * inv - fc.y) - wi * inv);
+                    float inv = 1.0f / cl.eta;
+                    float3 refr = safe_normalize(cl.spec_n * (ci * inv - fc.y) - wi * inv);
                     if (dot(ng, refr) < 0.0f) wo = refr;
                 }
             }
-            tp *= aov.spec_alb;
+            tp *= cl.spec_alb;
             d = wo;
             o = offset_ray(p, dot(ng, d) >= 0.0f ? ng : -ng);
         }
@@ -1648,7 +1724,7 @@ kernel void ideal_guides(constant Params &P [[buffer(0)]],
                          device const float4 *objinv [[buffer(3)]],
                          device const float4 *env_px [[buffer(4)]],
                          device const float *tab [[buffer(5)]],
-                         device const uint *sobol_t [[buffer(6)]],
+                         constant const float4 *guide_random [[buffer(6)]],
                          device const float *ftab [[buffer(7)]],
                          device const uint *prim_to_tri [[buffer(8)]],
                          primitive_acceleration_structure accel [[buffer(9)]],
@@ -1659,7 +1735,7 @@ kernel void ideal_guides(constant Params &P [[buffer(0)]],
     if (gid.x >= P.width || gid.y >= P.height) return;
     Ctx c;
     c.P = &P; c.tris = tris; c.mats = mats; c.objinv = objinv;
-    c.env_px = env_px; c.tab = tab; c.sobol = sobol_t; c.ftab = ftab; c.prim_to_tri = prim_to_tri;
+    c.env_px = env_px; c.tab = tab; c.ftab = ftab; c.prim_to_tri = prim_to_tri;
     Accels A; A.opaque = accel; A.transp = taccel;
     float W = float(P.width), H = float(P.height);
     float sx = (2.0f * (float(gid.x) + 0.5f) / W - 1.0f) * P.half_w;
@@ -1672,15 +1748,15 @@ kernel void ideal_guides(constant Params &P [[buffer(0)]],
     for (uint si = 0u; si < P.sample_count; ++si) {
         // Coherent low-discrepancy camera filter/lens samples also prevent
         // tiny subpixel jitter from becoming spurious high-frequency guide noise.
-        Sampler s = sampler_new(0u, 0u, 0x41f236a9u, si);
-        float4 uc = next4(s, sobol_t);
+        constant const float4 *random = guide_random + si * 34u;
+        float4 uc = random[0];
         float fx = float(gid.x) + 0.5f + filter_offset(ftab, uc.x);
         float fy = float(gid.y) + 0.5f + filter_offset(ftab, uc.y);
         sx = (2.0f * fx / W - 1.0f) * P.half_w;
         sy = (1.0f - 2.0f * fy / H) * P.half_h;
         float3 eye = P.eye.xyz, fwd = P.fwd.xyz, right = P.right.xyz, up = P.up.xyz;
         if (P.has_cam_motion != 0u) {
-            float rt = next1(s);
+            float rt = random[1].x;
             eye = mix(eye, P.eye1.xyz, rt);
             fwd = safe_normalize(mix(fwd, P.fwd1.xyz, rt));
             right = safe_normalize(mix(right, P.right1.xyz, rt));
@@ -1698,7 +1774,7 @@ kernel void ideal_guides(constant Params &P [[buffer(0)]],
         }
         HitG hit = closest_hit(A, c, o, d, 0xffffffffu);
         float3 alb, nrm;
-        specular_guide(A, c, o, d, hit, si, alb, nrm);
+        specular_guide(A, c, o, d, hit, random + 2u, alb, nrm);
         sa += alb; sn += nrm;
     }
     uint idx = gid.y * P.width + gid.x;

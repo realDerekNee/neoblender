@@ -83,3 +83,21 @@ Metal NN UNet denoiser (`800×600` GPU kernel time): **7.58 ms** (`NSG=1`) -> **
 | `subsurf_lvl4` *(27,648 tris)* | 10.18 ms | **4.80 ms** | **2.12×** | Watertight (nm=0) |
 | `shell_and_array` *(64-seg cup + 24× array, 24,576 tris)* | 5.24 ms | **3.46 ms** | **1.51×** | Watertight (nm=0) |
 | `bevel_after_csg` *(3-seg fillet on CSG-holed plate)* | 1.86 ms *(fallback, no fillet)* | **2.35 ms** *(native multi-loop fillet)* | Native support | Watertight (nm=0) |
+
+## 5. Animation experiments (Round 7)
+
+The resident renderer still defaults to the established ordered CPU postprocess/encode pipeline. For small, sharp-shutter (`--shutter 0`) Metal animation workloads, two optional scheduling modes can be compared without changing resolution, samples, or the denoiser:
+
+- `NB_ANIM_GPU_PIPELINE=batch` queues up to two independently owned scene/accumulator slots before waiting on the older trace, using the regular Metal command queue.
+- `NB_ANIM_GPU_PIPELINE=overlap` additionally runs NN denoise on a second queue with an explicit event dependency on the completed trace. GPU timestamp-window intersection is reported as a diagnostic, **not** a guarantee of simultaneous GPU execution. Both modes are opt-in because queue/memory contention can outweigh any gain.
+- `NB_ANIM_GPU_PIPELINE=0` (the default) keeps synchronous GPU trace/denoise with concurrent ordered CPU postprocess and encode.
+- `NB_ANIM_STATIC_REUSE=0` disables exact cross-frame caching of a *fully unchanged* scene and camera. With temporal stability and a sharp shutter, the existing deterministic four-phase seed cycle permits reusing linear HDR/AOV results after the first four frames of an unchanged hold. This does not assume that a stationary surface in a changing scene has unchanged lighting; moving-scene partial-region reuse is not enabled.
+- `NB_DEBUG=1` prints per-stage accumulated GPU AS build/refit, trace, denoise, CPU readback, temporal, tone, encoder pipe/flush and static reuse frame counts. Timings overlap and should not be summed to infer wall time.
+
+Example:
+
+```bash
+NB_DEBUG=1 NB_ANIM_GPU_PIPELINE=batch ./target/release/neoblender eval \
+  examples/03_robot_arm_ik.nb --mp4 /tmp/robot.mp4 --mp4-pathtrace \
+  -W 640 -H 480 -s 12 --shutter 0
+```

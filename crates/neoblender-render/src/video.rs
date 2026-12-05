@@ -6,6 +6,19 @@ use std::io::Write;
 use std::path::Path;
 use std::process::{Command, Stdio};
 
+// The entire sampled scene/camera state must be exactly unchanged. A static
+// primary surface alone is not proof that its indirect illumination or shadow
+// visibility is unchanged, so partial dynamic regions are deliberately excluded.
+#[cfg(target_os = "macos")]
+fn same_radiance_state(a: &EvaluatedFrame, b: &EvaluatedFrame) -> bool {
+    a.object_world == b.object_world
+        && a.object_aabb == b.object_aabb
+        && a.bone_world == b.bone_world
+        && a.camera_pos == b.camera_pos
+        && a.camera_target == b.camera_target
+        && a.scene_aabb == b.scene_aabb
+}
+
 #[derive(Debug, Clone, Copy)]
 pub enum VideoMode {
     Studio,
@@ -199,7 +212,12 @@ pub fn render_video_mp4_with_options(
             res
         }
         VideoMode::PathTrace { samples, denoise } => {
-            let mut renderer = AnimSequenceRenderer::new(
+            let shutter = vopts.shutter.clamp(0.0, 1.0) as f64;
+            let m_steps = vopts.motion_steps.clamp(1, 16) as usize;
+            let pipeline = neoblender_ir::envvar::var("ANIM_PIPELINE").map_or(true, |s| s != "0");
+            let gpu_pipeline = neoblender_ir::envvar::var("ANIM_GPU_PIPELINE")
+                .is_ok_and(|s| matches!(s.as_str(), "1" | "batch" | "overlap"));
+            let mut renderer = AnimSequenceRenderer::new_for_video(
                 scene,
                 &frames[0],
                 width,
@@ -207,26 +225,28 @@ pub fn render_video_mp4_with_options(
                 samples.max(1),
                 denoise,
                 vopts.temporal_stability,
+                pipeline && gpu_pipeline && frames.len() >= 2 && shutter <= 1e-4,
             );
-            let shutter = vopts.shutter.clamp(0.0, 1.0) as f64;
-            let m_steps = vopts.motion_steps.clamp(1, 16) as usize;
-            // Ordered history is held by the writer. Trace and NN complete before the owned frame
-            // crosses threads; CPU reprojection, view conversion and ffmpeg can overlap the next GPU trace.
-            // The bounded queue also limits retained HDR/AOV frame memory.
-            let pipeline = neoblender_ir::envvar::var("ANIM_PIPELINE").map_or(true, |s| s != "0");
+            // Ordered history lives on the consumer. Two independent scene
+            // slots can have GPU commands outstanding; the event-dependent NN
+            // queue reads only an owned accumulation lease. The bounded channel
+            // limits pending frames and prevents unbounded GPU allocations.
             let mut post = pipeline.then(|| renderer.take_postprocess());
             let res = std::thread::scope(|scope| {
-                let (tx, rx) = std::sync::mpsc::sync_channel::<PendingAnimFrame>(2);
+                let queue_capacity = if gpu_pipeline { 1 } else { 2 };
+                let (tx, rx) = std::sync::mpsc::sync_channel::<PendingAnimFrame>(queue_capacity);
                 let stdin = &mut stdin;
                 let writer = scope.spawn(move || -> Result<(f64, f64, f64), String> {
                     let mut write_ms = 0.0;
                     for (i, pending) in rx.into_iter().enumerate() {
                         let img = match &mut post {
-                            Some(post) => post.finish(pending),
+                            Some(post) => post.finish(pending)?,
                             None => match pending {
                                 PendingAnimFrame::Ready(img) => img,
                                 #[cfg(target_os = "macos")]
-                                PendingAnimFrame::Gpu(..) => unreachable!("synchronous renderer returns RGBA"),
+                                PendingAnimFrame::Gpu(..) | PendingAnimFrame::GpuCache { .. } => {
+                                    unreachable!("synchronous renderer returns RGBA")
+                                }
                             },
                         };
                         let t = std::time::Instant::now();
@@ -238,7 +258,46 @@ pub fn render_video_mp4_with_options(
                     let (temporal_ms, tone_ms) = post.as_ref().map_or((0.0, 0.0), |p| (p.temporal_ms, p.tone_ms));
                     Ok((write_ms, temporal_ms, tone_ms))
                 });
+                #[cfg(target_os = "macos")]
+                let reuse = pipeline
+                    && renderer.stats.used_gpu
+                    && vopts.temporal_stability
+                    && shutter <= 1e-4
+                    && (width as usize) * (height as usize) <= 1_048_576
+                    && neoblender_ir::envvar::var("ANIM_STATIC_REUSE").map_or(true, |v| v != "0");
+                #[cfg(target_os = "macos")]
+                let (mut run_start, mut run_end, mut cached_mask) = (0usize, 0usize, 0u8);
                 for (i, fr) in frames.iter().enumerate() {
+                    #[cfg(target_os = "macos")]
+                    if reuse && i >= run_end {
+                        run_start = i;
+                        run_end = i + 1;
+                        while run_end < frames.len() && same_radiance_state(fr, &frames[run_end]) {
+                            run_end += 1;
+                        }
+                        cached_mask = 0;
+                    }
+                    #[cfg(target_os = "macos")]
+                    let use_cache = reuse && run_end - run_start > 4;
+                    #[cfg(target_os = "macos")]
+                    if use_cache && cached_mask & (1u8 << (i & 3)) != 0 {
+                        // The existing correlated seed sequence repeats every
+                        // four frames. Same seed + exact same state = same
+                        // Monte Carlo samples; preserve temporal processing.
+                        renderer.stats.frames_rendered += 1;
+                        renderer.stats.static_reuse_frames += 1;
+                        if tx
+                            .send(PendingAnimFrame::GpuCache {
+                                epoch: run_start,
+                                phase: i & 3,
+                                source: None,
+                            })
+                            .is_err()
+                        {
+                            break;
+                        }
+                        continue;
+                    }
                     let next_fr = frames.get(i + 1);
                     let (cam_end_owned, subframes): (Option<EvaluatedFrame>, Vec<EvaluatedFrame>) = if shutter > 1e-4 {
                         if let Some(ev_fn) = eval_at {
@@ -258,6 +317,22 @@ pub fn render_video_mp4_with_options(
                     } else {
                         PendingAnimFrame::Ready(renderer.render_frame(scene, fr, cam_end_owned.as_ref(), &subframes, i))
                     };
+                    #[cfg(target_os = "macos")]
+                    let pending = if use_cache {
+                        match pending {
+                            PendingAnimFrame::Gpu(frame, cam) => {
+                                cached_mask |= 1u8 << (i & 3);
+                                PendingAnimFrame::GpuCache {
+                                    epoch: run_start,
+                                    phase: i & 3,
+                                    source: Some((frame, cam)),
+                                }
+                            }
+                            p => p,
+                        }
+                    } else {
+                        pending
+                    };
                     if tx.send(pending).is_err() {
                         break;
                     }
@@ -265,6 +340,7 @@ pub fn render_video_mp4_with_options(
                 drop(tx);
                 writer.join().map_err(|_| "video writer thread panicked".to_string())?
             });
+            renderer.sync_gpu_stats();
             anim_stats = renderer.stats;
             if let Ok((write_ms, temporal_ms, tone_ms)) = &res {
                 anim_stats.write_ms = *write_ms;
@@ -286,6 +362,10 @@ pub fn render_video_mp4_with_options(
                     anim_stats.update_ms,
                     anim_stats.trace_ms,
                     anim_stats.temporal_ms
+                );
+                eprintln!(
+                    "hb: anim GPU pipeline slots={} static-reuse frames={} trace/NN command-window overlap={:.2}ms (not hardware occupancy)",
+                    anim_stats.gpu_pipeline_slots, anim_stats.static_reuse_frames, anim_stats.nn_overlap_window_ms
                 );
                 eprintln!(
                     "hb: anim stages GPU AS build={:.2}ms ({}) refit={:.2}ms ({}) trace={:.2}ms denoise={:.2}ms; CPU readback={:.2}ms temporal={:.2}ms tone={:.2}ms ffmpeg pipe={:.2}ms",

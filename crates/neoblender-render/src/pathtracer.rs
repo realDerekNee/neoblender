@@ -2885,6 +2885,9 @@ pub struct AnimRenderStats {
     pub builds: usize,
     pub refits: usize,
     pub used_gpu: bool,
+    pub gpu_pipeline_slots: usize,
+    pub nn_overlap_window_ms: f64,
+    pub static_reuse_frames: usize,
 }
 
 #[cfg(target_os = "macos")]
@@ -2924,12 +2927,20 @@ fn resolve_gpu_camera(scene: &Scene, frame: &EvaluatedFrame, aspect: f64) -> (cr
     (cf, aperture, focus)
 }
 
-/// A completed GPU frame owns all of its CPU-side data, so these values can be handed off
-/// after command completion without sharing any mutable Metal buffers.
+/// Frame-owned output or in-flight GPU leases. The ordered writer waits for
+/// completion before reading and never shares a writable accumulator.
 pub(crate) enum PendingAnimFrame {
     Ready(ImageBuffer),
     #[cfg(target_os = "macos")]
-    Gpu(crate::metal_pt::AnimFrameGpu, crate::temporal::CameraFrame),
+    Gpu(crate::metal_pt::PendingGpuFrame, crate::temporal::CameraFrame),
+    #[cfg(target_os = "macos")]
+    GpuCache {
+        epoch: usize,
+        phase: usize,
+        // First use owns a GPU result. A subsequent equal state/seed uses
+        // the cached radiance/AOV, not the prior display-converted image.
+        source: Option<(crate::metal_pt::PendingGpuFrame, crate::temporal::CameraFrame)>,
+    },
 }
 
 /// Serial, ordered history and display conversion, independent of the incremental tracer.
@@ -2937,6 +2948,10 @@ pub(crate) enum PendingAnimFrame {
 pub(crate) struct AnimPostprocess {
     #[cfg(target_os = "macos")]
     temporal: Option<crate::temporal::TemporalFilter>,
+    #[cfg(target_os = "macos")]
+    static_epoch: Option<usize>,
+    #[cfg(target_os = "macos")]
+    static_cache: [Option<(crate::metal_pt::AnimFrameGpu, crate::temporal::CameraFrame)>; 4],
     #[cfg(target_os = "macos")]
     width: u32,
     #[cfg(target_os = "macos")]
@@ -2952,6 +2967,10 @@ impl AnimPostprocess {
             temporal: _temporal_stability
                 .then(|| crate::temporal::TemporalFilter::new(_width as usize, _height as usize)),
             #[cfg(target_os = "macos")]
+            static_epoch: None,
+            #[cfg(target_os = "macos")]
+            static_cache: std::array::from_fn(|_| None),
+            #[cfg(target_os = "macos")]
             width: _width,
             #[cfg(target_os = "macos")]
             height: _height,
@@ -2960,38 +2979,63 @@ impl AnimPostprocess {
         }
     }
 
-    pub(crate) fn finish(&mut self, pending: PendingAnimFrame) -> ImageBuffer {
+    pub(crate) fn finish(&mut self, pending: PendingAnimFrame) -> Result<ImageBuffer, String> {
         match pending {
-            PendingAnimFrame::Ready(img) => img,
+            PendingAnimFrame::Ready(img) => Ok(img),
             #[cfg(target_os = "macos")]
-            PendingAnimFrame::Gpu(frame_out, cam_main) => {
-                let final_hdr: &[[f32; 3]] = if let Some(ref mut tf) = self.temporal {
-                    let ttf = Instant::now();
-                    let filtered = tf.filter_frame(
-                        &cam_main,
-                        &frame_out.hdr_color,
-                        frame_out.albedo,
-                        frame_out.normal,
-                        frame_out.depth,
-                    );
-                    self.temporal_ms += ttf.elapsed().as_secs_f64() * 1e3;
-                    filtered
+            PendingAnimFrame::Gpu(frame, cam) => Ok(self.finish_gpu(frame.finish()?, cam)),
+            #[cfg(target_os = "macos")]
+            PendingAnimFrame::GpuCache { epoch, phase, source } => {
+                if self.static_epoch != Some(epoch) {
+                    self.static_epoch = Some(epoch);
+                    self.static_cache = std::array::from_fn(|_| None);
+                }
+                let (frame, cam) = if let Some((pending, cam)) = source {
+                    let frame = pending.finish()?;
+                    self.static_cache[phase] = Some((frame.clone(), cam));
+                    (frame, cam)
                 } else {
-                    &frame_out.hdr_color
+                    self.static_cache[phase]
+                        .as_ref()
+                        .ok_or("missing static radiance frame")?
+                        .clone()
                 };
-                let tone_start = Instant::now();
-                let wu = self.width as usize;
-                let mut img = ImageBuffer::new(self.width, self.height, [0, 0, 0, 255]);
-                img.rgba.par_chunks_mut(wu * 4).enumerate().for_each(|(y, row)| {
-                    for x in 0..wu {
-                        let p = display_rgba8(final_hdr[y * wu + x], ViewTransform::AgX, 0.0);
-                        row[x * 4..x * 4 + 4].copy_from_slice(&p);
-                    }
-                });
-                self.tone_ms += tone_start.elapsed().as_secs_f64() * 1e3;
-                img
+                Ok(self.finish_gpu(frame, cam))
             }
         }
+    }
+
+    #[cfg(target_os = "macos")]
+    fn finish_gpu(
+        &mut self,
+        frame_out: crate::metal_pt::AnimFrameGpu,
+        cam_main: crate::temporal::CameraFrame,
+    ) -> ImageBuffer {
+        let final_hdr: &[[f32; 3]] = if let Some(ref mut tf) = self.temporal {
+            let ttf = Instant::now();
+            let filtered = tf.filter_frame(
+                &cam_main,
+                &frame_out.hdr_color,
+                frame_out.albedo,
+                frame_out.normal,
+                frame_out.depth,
+            );
+            self.temporal_ms += ttf.elapsed().as_secs_f64() * 1e3;
+            filtered
+        } else {
+            &frame_out.hdr_color
+        };
+        let tone_start = Instant::now();
+        let wu = self.width as usize;
+        let mut img = ImageBuffer::new(self.width, self.height, [0, 0, 0, 255]);
+        img.rgba.par_chunks_mut(wu * 4).enumerate().for_each(|(y, row)| {
+            for x in 0..wu {
+                let p = display_rgba8(final_hdr[y * wu + x], ViewTransform::AgX, 0.0);
+                row[x * 4..x * 4 + 4].copy_from_slice(&p);
+            }
+        });
+        self.tone_ms += tone_start.elapsed().as_secs_f64() * 1e3;
+        img
     }
 }
 
@@ -3004,6 +3048,8 @@ pub struct AnimSequenceRenderer {
     inc: crate::bvh::IncrementalSceneTris,
     #[cfg(target_os = "macos")]
     gpu: Option<crate::metal_pt::GpuAnimSession>,
+    #[cfg(target_os = "macos")]
+    secondary: Option<(crate::bvh::IncrementalSceneTris, crate::metal_pt::GpuAnimSession)>,
     temporal_enabled: bool,
     postprocess: Option<AnimPostprocess>,
     width: u32,
@@ -3023,13 +3069,36 @@ impl AnimSequenceRenderer {
         denoise: bool,
         temporal_stability: bool,
     ) -> Self {
+        Self::new_for_video(
+            scene,
+            first_frame,
+            width,
+            height,
+            samples,
+            denoise,
+            temporal_stability,
+            false,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn new_for_video(
+        scene: &Scene,
+        first_frame: &EvaluatedFrame,
+        width: u32,
+        height: u32,
+        samples: u32,
+        denoise: bool,
+        temporal_stability: bool,
+        _allow_gpu_pipeline: bool,
+    ) -> Self {
         let w = width.max(1);
         let h = height.max(1);
         let inc = crate::bvh::IncrementalSceneTris::new(scene, first_frame);
         let total_tris = inc.tris.len();
 
         #[cfg(target_os = "macos")]
-        let gpu = if RenderDevice::Auto.resolve() != RenderDevice::Cpu && !inc.tris.is_empty() {
+        let (gpu, secondary) = if RenderDevice::Auto.resolve() != RenderDevice::Cpu && !inc.tris.is_empty() {
             let mats: Vec<MatInfo> = inc
                 .materials
                 .iter()
@@ -3066,21 +3135,43 @@ impl AnimSequenceRenderer {
                 fog_anisotropy: scene.environment.fog_anisotropy.clamp(-0.95, 0.95),
                 _p: std::marker::PhantomData,
             };
-            crate::metal_pt::GpuAnimSession::new(&ctx).ok()
+            let gpu = crate::metal_pt::GpuAnimSession::new(&ctx).ok();
+            // Bound memory of two geometry/AS slots and the leased per-frame
+            // NN activations. Large scenes and shutter substeps retain the
+            // synchronous path. This can be disabled for exact A/B tests.
+            let secondary = if gpu.is_some()
+                && _allow_gpu_pipeline
+                && (w as usize) * (h as usize) <= 1_048_576
+                && total_tris <= 250_000
+                && neoblender_ir::envvar::var_os("NN_PROFILE").is_none()
+            {
+                crate::metal_pt::GpuAnimSession::new(&ctx)
+                    .ok()
+                    .map(|s| (crate::bvh::IncrementalSceneTris::new(scene, first_frame), s))
+            } else {
+                None
+            };
+            (gpu, secondary)
         } else {
-            None
+            (None, None)
         };
 
         #[cfg(target_os = "macos")]
         let used_gpu = gpu.is_some();
         #[cfg(not(target_os = "macos"))]
         let used_gpu = false;
+        #[cfg(target_os = "macos")]
+        let gpu_pipeline_slots = usize::from(gpu.is_some()) + usize::from(secondary.is_some());
+        #[cfg(not(target_os = "macos"))]
+        let gpu_pipeline_slots = 0;
 
         Self {
             #[cfg(target_os = "macos")]
             inc,
             #[cfg(target_os = "macos")]
             gpu,
+            #[cfg(target_os = "macos")]
+            secondary,
             temporal_enabled: temporal_stability,
             postprocess: Some(AnimPostprocess::new(w, h, temporal_stability)),
             width: w,
@@ -3090,6 +3181,7 @@ impl AnimSequenceRenderer {
             stats: AnimRenderStats {
                 total_tris,
                 used_gpu,
+                gpu_pipeline_slots,
                 ..Default::default()
             },
         }
@@ -3110,7 +3202,55 @@ impl AnimSequenceRenderer {
         let img = postprocess.finish(pending);
         self.stats.temporal_ms = postprocess.temporal_ms;
         self.stats.tone_ms = postprocess.tone_ms;
-        img
+        self.sync_gpu_stats();
+        img.unwrap_or_else(|_| {
+            render_pathtrace(
+                scene,
+                frame,
+                &PathTraceOptions {
+                    width: self.width,
+                    height: self.height,
+                    samples: self.samples,
+                    denoise: self.denoise,
+                    device: RenderDevice::Cpu,
+                    ..Default::default()
+                },
+            )
+        })
+    }
+
+    pub(crate) fn sync_gpu_stats(&mut self) {
+        #[cfg(target_os = "macos")]
+        if let Some(gpu) = &self.gpu {
+            let mut p = gpu.profile();
+            if let Some((_, other)) = &self.secondary {
+                p.add(&other.profile());
+            }
+            self.stats.build_gpu_ms = p.build_gpu_ms;
+            self.stats.refit_gpu_ms = p.refit_gpu_ms;
+            self.stats.trace_gpu_ms = p.trace_gpu_ms;
+            self.stats.denoise_gpu_ms = p.denoise_gpu_ms;
+            self.stats.readback_cpu_ms = p.readback_cpu_ms;
+            self.stats.builds = p.builds;
+            self.stats.refits = p.refits;
+            // Command-buffer timestamp windows from separate queues. Actual
+            // hardware occupancy is not implied by timer-window intersection.
+            // Both queues submit in order, so sort and sweep intervals.
+            p.trace_intervals.sort_by(|a, b| a.0.total_cmp(&b.0));
+            p.denoise_intervals.sort_by(|a, b| a.0.total_cmp(&b.0));
+            let (mut i, mut j, mut overlap) = (0, 0, 0.0);
+            while i < p.trace_intervals.len() && j < p.denoise_intervals.len() {
+                let a = p.trace_intervals[i];
+                let b = p.denoise_intervals[j];
+                overlap += (a.1.min(b.1) - a.0.max(b.0)).max(0.0);
+                if a.1 < b.1 {
+                    i += 1;
+                } else {
+                    j += 1;
+                }
+            }
+            self.stats.nn_overlap_window_ms = 1e3 * overlap;
+        }
     }
 
     pub(crate) fn take_postprocess(&mut self) -> AnimPostprocess {
@@ -3139,7 +3279,16 @@ impl AnimSequenceRenderer {
         };
 
         #[cfg(target_os = "macos")]
-        if let Some(ref mut gpu) = self.gpu {
+        let defer = self.secondary.is_some() && shutter_subframes.is_empty() && next_frame_for_cam_blur.is_none();
+        #[cfg(target_os = "macos")]
+        let (inc, gpu) = if defer && frame_index % 2 == 1 {
+            let (inc, gpu) = self.secondary.as_mut().unwrap();
+            (inc, Some(gpu))
+        } else {
+            (&mut self.inc, self.gpu.as_mut())
+        };
+        #[cfg(target_os = "macos")]
+        if let Some(gpu) = gpu {
             let (cam_main, ap_main, foc_main) = resolve_gpu_camera(scene, frame, aspect);
             let to_pt_cam = |cf: &crate::temporal::CameraFrame, ap: f32, foc: f32| crate::metal_pt::Camera {
                 eye: cf.eye,
@@ -3167,8 +3316,8 @@ impl AnimSequenceRenderer {
                     let sf1 = shutter_subframes.get(sub_i + 1).or(next_frame_for_cam_blur);
 
                     let tu = Instant::now();
-                    let upd = self.inc.update_frame(scene, sf0);
-                    let _ = gpu.update_dirty(&self.inc.tris, &self.inc.obj_inv, &upd.dirty_ranges);
+                    let upd = inc.update_frame(scene, sf0);
+                    let _ = gpu.update_dirty(&inc.tris, &inc.obj_inv, &upd.dirty_ranges);
                     self.stats.update_ms += tu.elapsed().as_secs_f64() * 1e3;
                     self.stats.total_moved_tris += upd.moved_tris;
 
@@ -3193,6 +3342,7 @@ impl AnimSequenceRenderer {
                         self.denoise,
                         is_last,
                         need_aovs,
+                        false,
                     ) {
                         Ok(Some(out)) => result_gpu = Some(out),
                         Ok(None) => {}
@@ -3206,8 +3356,8 @@ impl AnimSequenceRenderer {
                 }
             } else {
                 let tu = Instant::now();
-                let upd = self.inc.update_frame(scene, frame);
-                let _ = gpu.update_dirty(&self.inc.tris, &self.inc.obj_inv, &upd.dirty_ranges);
+                let upd = inc.update_frame(scene, frame);
+                let _ = gpu.update_dirty(&inc.tris, &inc.obj_inv, &upd.dirty_ranges);
                 self.stats.update_ms += tu.elapsed().as_secs_f64() * 1e3;
                 self.stats.total_moved_tris += upd.moved_tris;
 
@@ -3229,19 +3379,13 @@ impl AnimSequenceRenderer {
                     self.denoise,
                     true,
                     need_aovs,
+                    defer,
                 ) {
                     result_gpu = Some(out);
                 }
                 self.stats.trace_ms += tt.elapsed().as_secs_f64() * 1e3;
             }
 
-            self.stats.build_gpu_ms = gpu.profile.build_gpu_ms;
-            self.stats.refit_gpu_ms = gpu.profile.refit_gpu_ms;
-            self.stats.trace_gpu_ms = gpu.profile.trace_gpu_ms;
-            self.stats.denoise_gpu_ms = gpu.profile.denoise_gpu_ms;
-            self.stats.readback_cpu_ms = gpu.profile.readback_cpu_ms;
-            self.stats.builds = gpu.profile.builds;
-            self.stats.refits = gpu.profile.refits;
             if let Some(frame_out) = result_gpu {
                 self.stats.frames_rendered += 1;
                 return PendingAnimFrame::Gpu(frame_out, cam_main);

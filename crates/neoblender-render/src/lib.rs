@@ -546,6 +546,56 @@ mod tests {
         }
     }
 
+    /// Two in-flight geometry/accumulation slots must not render an earlier
+    /// mutable scene state into a later frame, nor change ordered history.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn gpu_matches_cpu_batched_animation() {
+        if crate::gpu_device_name().is_none() {
+            return;
+        }
+        let scene = build_rich_test_scene();
+        let frames: Vec<_> = (0..4)
+            .map(|i| {
+                let mut offsets = BTreeMap::new();
+                offsets.insert("gold_sphere".into(), Vec3::new(i as f64 * 0.12, 0.0, 0.0));
+                evaluate_static(&scene, i as f64, &offsets)
+            })
+            .collect();
+        let mut sync = crate::pathtracer::AnimSequenceRenderer::new(&scene, &frames[0], 96, 64, 4, true, true);
+        let expected: Vec<_> = frames
+            .iter()
+            .enumerate()
+            .map(|(i, fr)| sync.render_frame(&scene, fr, None, &[], i))
+            .collect();
+        let mut batch =
+            crate::pathtracer::AnimSequenceRenderer::new_for_video(&scene, &frames[0], 96, 64, 4, true, true, true);
+        assert_eq!(batch.stats.gpu_pipeline_slots, 2);
+        let mut post = batch.take_postprocess();
+        let mut pending = std::collections::VecDeque::new();
+        let mut actual = Vec::new();
+        for (i, fr) in frames.iter().enumerate() {
+            pending.push_back(batch.trace_frame(&scene, fr, None, &[], i));
+            if pending.len() >= 2 {
+                actual.push(post.finish(pending.pop_front().unwrap()).unwrap());
+            }
+        }
+        while let Some(frame) = pending.pop_front() {
+            actual.push(post.finish(frame).unwrap());
+        }
+        for (a, b) in actual.iter().zip(&expected) {
+            let mse = a
+                .rgba
+                .iter()
+                .zip(&b.rgba)
+                .map(|(x, y)| (*x as f64 - *y as f64).powi(2))
+                .sum::<f64>()
+                / a.rgba.len() as f64;
+            let psnr = 10.0 * (255.0f64 * 255.0 / mse.max(1e-12)).log10();
+            assert!(psnr > 55.0, "batched animation changed frame: {psnr:.1} dB");
+        }
+    }
+
     #[test]
     fn test_pathtracer_and_denoiser() {
         let scene = build_rich_test_scene();
