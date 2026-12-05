@@ -1,0 +1,44 @@
+{
+ "old_daemon_start_ms": 358.3,
+ "old_01_precision_flange": {
+  "first_wall_ms": 62.3,
+  "wall_ms": 45.7,
+  "compile_ms": 23.3
+ },
+ "old_02_studio_product_turntable": {
+  "first_wall_ms": 36.2,
+  "wall_ms": 35.2,
+  "compile_ms": 26.7
+ },
+ "old_03_robot_arm_ik": {
+  "first_wall_ms": 28.3,
+  "wall_ms": 27.8,
+  "compile_ms": 22.2
+ },
+ "old_04_architectural_pavilion": {
+  "first_wall_ms": 26.8,
+  "wall_ms": 26.8,
+  "compile_ms": 21.2
+ },
+ "new_daemon_start_ms": 359.6,
+ "new_01_precision_flange": {
+  "first_wall_ms": 45.5,
+  "wall_ms": 31.5,
+  "compile_ms": 9.3
+ },
+ "new_02_studio_product_turntable": {
+  "first_wall_ms": 18.3,
+  "wall_ms": 18.1,
+  "compile_ms": 10.2
+ },
+ "new_03_robot_arm_ik": {
+  "first_wall_ms": 15.0,
+  "wall_ms": 14.7,
+  "compile_ms": 9.4
+ },
+ "new_04_architectural_pavilion": {
+  "first_wall_ms": 13.9,
+  "wall_ms": 13.7,
+  "compile_ms": 8.6
+ }
+}

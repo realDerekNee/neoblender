@@ -19,8 +19,9 @@ import os
 import time
 from typing import Any, Dict, List, Optional, Tuple
 
-import bmesh
+
 import bpy
+import numpy as np
 from mathutils import Euler, Matrix, Vector
 
 Sequence3 = Tuple[float, float, float] | List[float] | Vector
@@ -323,50 +324,47 @@ def _collection_in_tree(
 # ---------------------------------------------------------------------------
 
 
+def _flat_array(values: Any, dtype: Any, width: int) -> "np.ndarray":
+    """[[x, y, z], ...] -> contiguous (n, width) array without per-element Python work."""
+    if not values:
+        return np.zeros((0, width), dtype=dtype)
+    return np.asarray(values, dtype=dtype).reshape(-1, width)
+
+
 def _build_mesh(mesh_id: str, spec: Dict[str, Any]) -> bpy.types.Mesh:
+    """Triangle mesh from the IR via bulk foreach_set (same result as from_pydata + a bmesh pass,
+    without per-vertex / per-edge Python loops, which made large CSG meshes take seconds)."""
     mesh = bpy.data.meshes.new(name=mesh_id)
-    positions = spec.get("positions") or []
-    indices = spec.get("indices") or []
+    pos = _flat_array(spec.get("positions"), np.float32, 3)
+    tri = _flat_array(spec.get("indices"), np.int32, 3)
+    n_verts, n_tris = len(pos), len(tri)
+    if n_verts:
+        mesh.vertices.add(n_verts)
+        mesh.vertices.foreach_set("co", pos.ravel())
+    if n_tris:
+        mesh.loops.add(n_tris * 3)
+        mesh.loops.foreach_set("vertex_index", tri.ravel())
+        mesh.polygons.add(n_tris)
+        mesh.polygons.foreach_set("loop_start", np.arange(0, n_tris * 3, 3, dtype=np.int32))
+    mesh.update(calc_edges=True)
 
-    verts = [(float(p[0]), float(p[1]), float(p[2])) for p in positions]
-    faces = [(int(f[0]), int(f[1]), int(f[2])) for f in indices]
-
-    mesh.from_pydata(verts, [], faces)
-
-    # Smooth shading + angle-based sharp edges (Blender 4.1+/5.x sharp_edge attribute)
+    # Smooth shading + angle-based sharp edges (Blender 4.1+/5.x sharp_edge attribute): manifold edges
+    # whose face angle exceeds the threshold are sharp, everything else smooth.
     smooth_angle = float(spec.get("smooth_angle_deg", 35.0))
-    n_polys = len(mesh.polygons)
-    if n_polys > 0:
+    if n_tris:
         if smooth_angle <= 0.0:
-            mesh.polygons.foreach_set("use_smooth", [False] * n_polys)
-        elif smooth_angle >= 179.9:
-            mesh.polygons.foreach_set("use_smooth", [True] * n_polys)
+            mesh.shade_flat()
         else:
-            bm = bmesh.new()
-            try:
-                bm.from_mesh(mesh)
-                bm.normal_update()
-                thresh = math.radians(smooth_angle)
-                for f in bm.faces:
-                    f.smooth = True
-                for e in bm.edges:
-                    if len(e.link_faces) == 2 and e.calc_face_angle(0.0) > thresh:
-                        e.smooth = False
-                bm.to_mesh(mesh)
-            finally:
-                bm.free()
+            mesh.shade_smooth()
+            if smooth_angle < 179.9:
+                mesh.set_sharp_from_angle(angle=math.radians(smooth_angle))
 
-    # UV layer
-    uvs = spec.get("uvs") or []
-    n_loops = len(mesh.loops)
-    if uvs and len(uvs) == len(verts) and n_loops > 0:
+    # UV layer (per-vertex UVs from the IR -> per-loop)
+    uv = _flat_array(spec.get("uvs"), np.float32, 2)
+    n_loops = n_tris * 3
+    if len(uv) == n_verts and n_loops > 0:
         uv_layer = mesh.uv_layers.new(name="UVMap")
-        flat_uvs: List[float] = [0.0] * (n_loops * 2)
-        for i, loop in enumerate(mesh.loops):
-            uv = uvs[loop.vertex_index]
-            flat_uvs[i * 2] = float(uv[0])
-            flat_uvs[i * 2 + 1] = float(uv[1])
-        uv_layer.data.foreach_set("uv", flat_uvs)
+        uv_layer.data.foreach_set("uv", uv[tri.ravel()].ravel())
 
     mesh.update()
     return mesh
@@ -1284,6 +1282,13 @@ def compile_scene(
 ) -> Dict[str, Any]:
     """Compile an hb_ir::Scene dict into native Blender 5.3 datablocks."""
     t0 = time.perf_counter()
+    phases: Dict[str, float] = {}
+    t_prev = [t0]
+
+    def _lap(name: str) -> None:
+        now = time.perf_counter()
+        phases[name] = round((now - t_prev[0]) * 1000.0, 2)
+        t_prev[0] = now
 
     external_blends = scene_dict.get("external_blends") or []
     if external_blends:
@@ -1300,7 +1305,9 @@ def compile_scene(
                     if obj is not None and obj.name not in bpy.context.scene.collection.objects:
                         bpy.context.scene.collection.objects.link(obj)
     else:
-        bpy.ops.wm.read_factory_settings(use_empty=True)
+        # Same empty factory scene as read_factory_settings(use_empty=True), without also resetting the user
+        # preferences (2.5 ms instead of 13 ms per compile); the Cycles device prefs are set explicitly below.
+        bpy.ops.wm.read_homefile(use_empty=True, use_factory_startup=True)
 
     scene = bpy.context.scene
 
@@ -1321,18 +1328,21 @@ def compile_scene(
     scene.frame_start = start_frame
     scene.frame_end = end_frame
 
+    _lap("setup")
     # 3. Meshes (shared datablocks)
     meshes_spec: Dict[str, Dict[str, Any]] = scene_dict.get("meshes") or {}
     bpy_meshes: Dict[str, bpy.types.Mesh] = {}
     for mesh_id, mspec in meshes_spec.items():
         bpy_meshes[mesh_id] = _build_mesh(mesh_id, mspec)
 
+    _lap("meshes")
     # 4. Materials (Principled BSDF + Procedural Shader Node graphs)
     mats_spec: Dict[str, Dict[str, Any]] = scene_dict.get("materials") or {}
     bpy_mats: Dict[str, bpy.types.Material] = {}
     for mat_id, mspec in mats_spec.items():
         bpy_mats[mat_id] = _build_material(mat_id, mspec)
 
+    _lap("materials")
     # 5. Objects & Collections
     objs_spec: Dict[str, Dict[str, Any]] = scene_dict.get("objects") or {}
     bpy_objects: Dict[str, bpy.types.Object] = {}
@@ -1377,6 +1387,7 @@ def compile_scene(
             child_obj.parent = bpy_objects[parent_id]
             child_obj.matrix_parent_inverse = Matrix.Identity(4)
 
+    _lap("objects")
     # 6. Rigs (Armatures + EditBones + Rigid / Skinned Attachments)
     rigs_spec: Dict[str, Dict[str, Any]] = scene_dict.get("rigs") or {}
     bpy_rigs: Dict[str, bpy.types.Object] = {}
@@ -1429,6 +1440,7 @@ def compile_scene(
         if first_cid in bpy_cameras:
             scene.camera = bpy_cameras[first_cid]
 
+    _lap("rigs_lights_world_cameras")
     # 10. Animations (Keyframes + Easing + IK Constraints)
     animations_spec: List[Dict[str, Any]] = scene_dict.get("animations") or []
     if animations_spec:
@@ -1441,14 +1453,17 @@ def compile_scene(
             rigs_by_id=bpy_rigs,
         )
 
+    _lap("animations")
     # Set active frame to timeline start and evaluate depsgraph
     scene.frame_set(start_frame)
     bpy.context.view_layer.update()
 
+    _lap("depsgraph")
     # 11. Auto-configure Cycles GPU + OIDN denoiser, pin light paths and colour management
     configure_cycles_device(scene, prefer_gpu=True)
     configure_render_look(scene)
 
+    _lap("render_config")
     # 12. Save .blend if requested
     saved_blend: Optional[str] = None
     if out_blend:
@@ -1459,6 +1474,7 @@ def compile_scene(
         bpy.ops.wm.save_as_mainfile(filepath=abs_out)
         saved_blend = abs_out
 
+    _lap("save")
     compile_ms = (time.perf_counter() - t0) * 1000.0
     return {
         "objects": len(bpy.data.objects),
@@ -1471,4 +1487,5 @@ def compile_scene(
         "actions": len(bpy.data.actions),
         "out_blend": saved_blend,
         "compile_ms": round(compile_ms, 2),
+        "phases_ms": phases,
     }

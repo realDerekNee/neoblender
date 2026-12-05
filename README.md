@@ -59,6 +59,13 @@ v0.1.0's path tracer scored 18.1 / 19.0 / 22.2 / 22.2 dB against the same refere
 on export, non-Cycles shading and lights), with 24 spp times of 227 / 745 / 226 / 345 ms. Side-by-side sheets:
 `bench/quality_compare.py` / `bench/before_after.py`.
 
+**Native `.blend` export** (`hb eval x.hb --blend x.blend` against the warm Blender daemon, 7-run medians):
+13.7–31.5 ms per call, of which 8.6–10.2 ms is the Blender-side compile (was 26.8–45.7 ms / 21.2–26.7 ms
+before round 3: the empty scene is now reset with `read_homefile(use_empty=True, use_factory_startup=True)`
+instead of `read_factory_settings`, and meshes are built with vectorized `foreach_set`). The generated files are
+unchanged: same meshes and the same scene / render / world / node / object settings for all tested scenes
+(`bench/blend_bench.py`, `bench/results/round3/blend_*_M6.json`). Starting the daemon costs ~360 ms once.
+
 > *Other measurements (round 1):* studio 4-view quad 11–27 ms, 3×3 filmstrip 15–26 ms, warm `.blend`
 > compile 28–34 ms (414 ms with daemon boot), 61-frame MP4 309 ms, MCP 5-turn session 8.8 ms (5 tools,
 > ~989 schema tokens), binary 1.9 MB with the Metal backend (1.8 MB before). Every generated `.blend` is reopened in

@@ -1,0 +1,101 @@
+{
+ "reps": 5,
+ "scenes": {
+  "01_precision_flange": {
+   "json_bytes": 236456,
+   "old": {
+    "load_plus_compile_ms": 26.3,
+    "compile_ms": 24.1,
+    "phases_ms": null
+   },
+   "new": {
+    "load_plus_compile_ms": 26.6,
+    "compile_ms": 22.7,
+    "phases_ms": {
+     "setup": 14.74,
+     "meshes": 1.57,
+     "materials": 1.19,
+     "objects": 0.06,
+     "rigs_lights_world_cameras": 0.55,
+     "animations": 0.0,
+     "depsgraph": 0.14,
+     "render_config": 0.05,
+     "save": 2.59
+    }
+   },
+   "meshes_identical": true
+  },
+  "02_studio_product_turntable": {
+   "json_bytes": 438661,
+   "old": {
+    "load_plus_compile_ms": 28.4,
+    "compile_ms": 25.5,
+    "phases_ms": null
+   },
+   "new": {
+    "load_plus_compile_ms": 48.7,
+    "compile_ms": 45.4,
+    "phases_ms": {
+     "setup": 18.1,
+     "meshes": 12.14,
+     "materials": 1.77,
+     "objects": 0.08,
+     "rigs_lights_world_cameras": 0.85,
+     "animations": 0.33,
+     "depsgraph": 0.32,
+     "render_config": 0.07,
+     "save": 11.71
+    }
+   },
+   "meshes_identical": true
+  },
+  "03_robot_arm_ik": {
+   "json_bytes": 185250,
+   "old": {
+    "load_plus_compile_ms": 24.0,
+    "compile_ms": 22.7,
+    "phases_ms": null
+   },
+   "new": {
+    "load_plus_compile_ms": 22.4,
+    "compile_ms": 21.1,
+    "phases_ms": {
+     "setup": 15.0,
+     "meshes": 0.86,
+     "materials": 1.49,
+     "objects": 0.07,
+     "rigs_lights_world_cameras": 0.97,
+     "animations": 0.05,
+     "depsgraph": 0.23,
+     "render_config": 0.05,
+     "save": 2.37
+    }
+   },
+   "meshes_identical": true
+  },
+  "04_architectural_pavilion": {
+   "json_bytes": 157973,
+   "old": {
+    "load_plus_compile_ms": 23.0,
+    "compile_ms": 21.8,
+    "phases_ms": null
+   },
+   "new": {
+    "load_plus_compile_ms": 21.5,
+    "compile_ms": 20.4,
+    "phases_ms": {
+     "setup": 14.87,
+     "meshes": 0.71,
+     "materials": 1.2,
+     "objects": 0.08,
+     "rigs_lights_world_cameras": 0.57,
+     "animations": 0.07,
+     "depsgraph": 0.23,
+     "render_config": 0.05,
+     "save": 2.59
+    }
+   },
+   "meshes_identical": true
+  }
+ }
+}

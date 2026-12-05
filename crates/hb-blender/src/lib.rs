@@ -306,6 +306,10 @@ impl TempFileGuard {
             .map_err(|e| format!("Failed to serialize hb_ir::Scene to JSON: {e}"))?;
         fs::write(&path, &json_bytes)
             .map_err(|e| format!("Failed to write temp scene JSON {}: {e}", path.display()))?;
+        if let Ok(dump) = env::var("HB_DUMP_SCENE_JSON") {
+            // Debug aid: keep a copy of what the Blender worker receives (bench/blend_bench.py uses it).
+            let _ = fs::write(dump, &json_bytes);
+        }
         Ok(Self { path })
     }
 
