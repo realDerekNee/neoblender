@@ -21,12 +21,28 @@ fn main() {
     let (mut tr, mut tp) = (Vec::new(), Vec::new());
     for _ in 0..n {
         let t = Instant::now();
-        let img = hb_render::render_studio(&session.scene, &ev, &hb_render::StudioOptions { width: w, height: h, view, ..Default::default() });
+        let img = hb_render::render_studio(
+            &session.scene,
+            &ev,
+            &hb_render::StudioOptions {
+                width: w,
+                height: h,
+                view,
+                ..Default::default()
+            },
+        );
         let r = t.elapsed().as_secs_f64() * 1e3;
         std::hint::black_box(img.encode_png());
         tr.push(r);
         tp.push(t.elapsed().as_secs_f64() * 1e3 - r);
     }
-    let med = |v: &mut Vec<f64>| { v.sort_by(|a, b| a.partial_cmp(b).unwrap()); v[v.len() / 2] };
-    println!("{mode} {w}x{h}: render median {:.2} ms, png median {:.2} ms over {n}", med(&mut tr), med(&mut tp));
+    let med = |v: &mut Vec<f64>| {
+        v.sort_by(|a, b| a.partial_cmp(b).unwrap());
+        v[v.len() / 2]
+    };
+    println!(
+        "{mode} {w}x{h}: render median {:.2} ms, png median {:.2} ms over {n}",
+        med(&mut tr),
+        med(&mut tp)
+    );
 }

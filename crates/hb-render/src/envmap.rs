@@ -22,7 +22,7 @@ pub struct EnvMap {
     pub solid: Option<[f32; 3]>,
     pub(crate) marginal_cdf: Vec<f32>,    // len h+1
     pub(crate) conditional_cdf: Vec<f32>, // h * (w+1)
-    row_weight: Vec<f32>,      // integral per row (unnormalised)
+    row_weight: Vec<f32>,                 // integral per row (unnormalised)
     pub(crate) total: f32,
 }
 
@@ -126,7 +126,9 @@ impl EnvMap {
     }
 
     fn save_cached_preset(preset: EnvPreset, map: &Self) {
-        let Some(path) = Self::preset_cache_path(preset, map.width, map.height) else { return };
+        let Some(path) = Self::preset_cache_path(preset, map.width, map.height) else {
+            return;
+        };
         if let Some(parent) = path.parent() {
             let _ = std::fs::create_dir_all(parent);
         }
@@ -183,7 +185,17 @@ impl EnvMap {
                 marginal_cdf[j] /= total;
             }
         }
-        Self { width: w, height: h, pixels, strength, solid, marginal_cdf, conditional_cdf, row_weight, total }
+        Self {
+            width: w,
+            height: h,
+            pixels,
+            strength,
+            solid,
+            marginal_cdf,
+            conditional_cdf,
+            row_weight,
+            total,
+        }
     }
 
     #[inline]
@@ -265,9 +277,17 @@ impl EnvMap {
         let i = Self::find(row, u2);
         // continuous offsets inside the texel
         let dm = self.marginal_cdf[j + 1] - self.marginal_cdf[j];
-        let fy = if dm > 0.0 { ((u1 - self.marginal_cdf[j]) / dm).clamp(0.0, 1.0) } else { 0.5 };
+        let fy = if dm > 0.0 {
+            ((u1 - self.marginal_cdf[j]) / dm).clamp(0.0, 1.0)
+        } else {
+            0.5
+        };
         let dc = row[i + 1] - row[i];
-        let fx = if dc > 0.0 { ((u2 - row[i]) / dc).clamp(0.0, 1.0) } else { 0.5 };
+        let fx = if dc > 0.0 {
+            ((u2 - row[i]) / dc).clamp(0.0, 1.0)
+        } else {
+            0.5
+        };
         let u = (i as f32 + fx) / w as f32;
         let v = 1.0 - (j as f32 + fy) / h as f32;
         let d = uv_to_dir(u, v);
@@ -416,7 +436,11 @@ pub fn read_hdr(path: &Path) -> Result<(usize, usize, Vec<[f32; 3]>), String> {
     let mut px = vec![[0.0f32; 3]; w * h];
     let mut scan = vec![[0u8; 4]; w];
     for j in 0..h {
-        if pos + 4 <= data.len() && data[pos] == 2 && data[pos + 1] == 2 && ((data[pos + 2] as usize) << 8 | data[pos + 3] as usize) == w {
+        if pos + 4 <= data.len()
+            && data[pos] == 2
+            && data[pos + 1] == 2
+            && ((data[pos + 2] as usize) << 8 | data[pos + 3] as usize) == w
+        {
             pos += 4;
             for c in 0..4 {
                 let mut i = 0;
@@ -453,7 +477,11 @@ pub fn read_hdr(path: &Path) -> Result<(usize, usize, Vec<[f32; 3]>), String> {
                 [0.0; 3]
             } else {
                 let f = (2.0f32).powi(p[3] as i32 - 136);
-                [(p[0] as f32 + 0.5) * f, (p[1] as f32 + 0.5) * f, (p[2] as f32 + 0.5) * f]
+                [
+                    (p[0] as f32 + 0.5) * f,
+                    (p[1] as f32 + 0.5) * f,
+                    (p[2] as f32 + 0.5) * f,
+                ]
             };
         }
     }

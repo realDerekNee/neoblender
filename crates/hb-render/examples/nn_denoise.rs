@@ -9,19 +9,38 @@ fn main() {
     let b = std::fs::read(&args[1]).expect("read aov");
     let w = u32::from_le_bytes(b[0..4].try_into().unwrap()) as usize;
     let h = u32::from_le_bytes(b[4..8].try_into().unwrap()) as usize;
-    let f: Vec<f32> = b[8..].chunks_exact(4).map(|c| f32::from_le_bytes(c.try_into().unwrap())).collect();
+    let f: Vec<f32> = b[8..]
+        .chunks_exact(4)
+        .map(|c| f32::from_le_bytes(c.try_into().unwrap()))
+        .collect();
     let runs: usize = args.get(3).and_then(|s| s.parse().ok()).unwrap_or(10);
     let sizes: Vec<(usize, usize)> = std::env::var("SIZES")
         .ok()
-        .map(|v| v.split(',').map(|p| { let mut it = p.split('x'); (it.next().unwrap().parse().unwrap(), it.next().unwrap().parse().unwrap()) }).collect())
+        .map(|v| {
+            v.split(',')
+                .map(|p| {
+                    let mut it = p.split('x');
+                    (it.next().unwrap().parse().unwrap(), it.next().unwrap().parse().unwrap())
+                })
+                .collect()
+        })
         .unwrap_or(vec![(w, h)]);
     let t0 = Instant::now();
     let dev = hb_render::gpu_device_name();
-    println!("tracer device init {:.1} ms ({dev:?})", t0.elapsed().as_secs_f64() * 1e3);
+    println!(
+        "tracer device init {:.1} ms ({dev:?})",
+        t0.elapsed().as_secs_f64() * 1e3
+    );
     for (cw, ch) in sizes {
         assert!(cw <= w && ch <= h);
         let px = |k: usize| -> Vec<[f32; 3]> {
-            (0..ch).flat_map(|y| (0..cw).map(move |x| (y, x))).map(|(y, x)| { let i = (k * w * h + y * w + x) * 3; [f[i], f[i + 1], f[i + 2]] }).collect()
+            (0..ch)
+                .flat_map(|y| (0..cw).map(move |x| (y, x)))
+                .map(|(y, x)| {
+                    let i = (k * w * h + y * w + x) * 3;
+                    [f[i], f[i + 1], f[i + 2]]
+                })
+                .collect()
         };
         let (c, a, n) = (px(0), px(1), px(2));
         let mut gpu = Vec::new();
@@ -45,7 +64,13 @@ fn main() {
         gpu.sort_by(|a, b| a.partial_cmp(b).unwrap());
         wall.sort_by(|a, b| a.partial_cmp(b).unwrap());
         if !gpu.is_empty() {
-            println!("{cw}x{ch}: gpu median {:.3} ms (min {:.3}), wall median {:.2} ms over {} runs", gpu[gpu.len() / 2], gpu[0], wall[wall.len() / 2], gpu.len());
+            println!(
+                "{cw}x{ch}: gpu median {:.3} ms (min {:.3}), wall median {:.2} ms over {} runs",
+                gpu[gpu.len() / 2],
+                gpu[0],
+                wall[wall.len() / 2],
+                gpu.len()
+            );
         }
         if let Some(p) = args.get(2).filter(|p| !p.is_empty()) {
             let mut v = Vec::with_capacity(8 + out.len() * 12);

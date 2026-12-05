@@ -44,7 +44,10 @@ impl Parser {
         if t.kind == expected {
             Ok(self.advance())
         } else {
-            Err(format!("L{}:C{}: expected {}, found {:?}", t.line, t.col, label, t.kind))
+            Err(format!(
+                "L{}:C{}: expected {}, found {:?}",
+                t.line, t.col, label, t.kind
+            ))
         }
     }
 
@@ -81,7 +84,12 @@ impl Parser {
                             Some(Expr::String(s)) | Some(Expr::Ident(s)) => s.clone(),
                             _ => "rig".to_string(),
                         };
-                        return Ok(Stmt::RigBlock { id: rig_id, origin: args, body, line });
+                        return Ok(Stmt::RigBlock {
+                            id: rig_id,
+                            origin: args,
+                            body,
+                            line,
+                        });
                     }
                 }
                 self.pos = save;
@@ -218,7 +226,11 @@ impl Parser {
                     Ok(Expr::Bool(false))
                 } else if matches!(self.peek().kind, TokenKind::LParen) {
                     let args = self.parse_arg_list()?;
-                    Ok(Expr::Call { name: s, args, line: tok.line })
+                    Ok(Expr::Call {
+                        name: s,
+                        args,
+                        line: tok.line,
+                    })
                 } else {
                     Ok(Expr::Ident(s))
                 }
@@ -282,12 +294,21 @@ impl Parser {
                     self.advance();
                     self.advance();
                     self.skip_nl();
-                    Arg { name: Some(k), value: self.parse_pipe()? }
+                    Arg {
+                        name: Some(k),
+                        value: self.parse_pipe()?,
+                    }
                 } else {
-                    Arg { name: None, value: self.parse_pipe()? }
+                    Arg {
+                        name: None,
+                        value: self.parse_pipe()?,
+                    }
                 }
             } else {
-                Arg { name: None, value: self.parse_pipe()? }
+                Arg {
+                    name: None,
+                    value: self.parse_pipe()?,
+                }
             };
             args.push(arg);
             self.skip_nl();

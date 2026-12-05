@@ -57,11 +57,7 @@ fn write_mtl(mats: &BTreeMap<String, Material>, mtl_path: &Path) -> Result<(), S
             mat.emission[1] * mat.emission_strength,
             mat.emission[2] * mat.emission_strength,
         ];
-        let illum = if opacity < 0.99 || mat.transmission > 0.0 {
-            4
-        } else {
-            2
-        };
+        let illum = if opacity < 0.99 || mat.transmission > 0.0 { 4 } else { 2 };
 
         let _ = writeln!(out, "\nnewmtl {}", mname);
         let _ = writeln!(out, "Ka {:.6} {:.6} {:.6}", r * 0.05, g * 0.05, b * 0.05);
@@ -86,8 +82,7 @@ fn write_mtl(mats: &BTreeMap<String, Material>, mtl_path: &Path) -> Result<(), S
         let _ = writeln!(out, "illum {}", illum);
     }
 
-    std::fs::write(mtl_path, out)
-        .map_err(|e| format!("Failed to write MTL {}: {}", mtl_path.display(), e))
+    std::fs::write(mtl_path, out).map_err(|e| format!("Failed to write MTL {}: {}", mtl_path.display(), e))
 }
 
 /// Export world-transformed visible objects to Wavefront `.obj` plus companion `.mtl`.
@@ -178,8 +173,7 @@ pub fn export_obj(scene: &Scene, out_path: &Path) -> Result<(), String> {
         vn_offset += mesh.normals.len() as u32;
     }
 
-    std::fs::write(out_path, obj_text)
-        .map_err(|e| format!("Failed to write OBJ {}: {}", out_path.display(), e))
+    std::fs::write(out_path, obj_text).map_err(|e| format!("Failed to write OBJ {}: {}", out_path.display(), e))
 }
 
 fn resolve_obj_index(raw: isize, len: usize) -> Result<usize, String> {
@@ -204,8 +198,7 @@ fn resolve_obj_index(raw: isize, len: usize) -> Result<usize, String> {
 
 /// Pure-Rust Wavefront `.obj` importer supporting negative indices, n-gon fan triangulation, and `v/vt/vn` variants.
 pub fn import_obj(path: &Path) -> Result<TriMesh, String> {
-    let text = std::fs::read_to_string(path)
-        .map_err(|e| format!("Failed to read OBJ {}: {}", path.display(), e))?;
+    let text = std::fs::read_to_string(path).map_err(|e| format!("Failed to read OBJ {}: {}", path.display(), e))?;
     import_obj_str(&text)
 }
 
@@ -282,10 +275,7 @@ pub fn import_obj_str(text: &str) -> Result<TriMesh, String> {
                     .ok_or_else(|| "OBJ 'vt' missing u".to_string())?
                     .parse()
                     .map_err(|e| format!("Invalid OBJ 'vt' u: {}", e))?;
-                let v: f64 = parts
-                    .next()
-                    .and_then(|s| s.parse().ok())
-                    .unwrap_or(0.0);
+                let v: f64 = parts.next().and_then(|s| s.parse().ok()).unwrap_or(0.0);
                 raw_uv.push([u, v]);
             }
             "vn" => {
@@ -310,9 +300,7 @@ pub fn import_obj_str(text: &str) -> Result<TriMesh, String> {
                 let mut face_verts: Vec<u32> = Vec::new();
                 for tok in parts {
                     let mut segs = tok.split('/');
-                    let v_str = segs
-                        .next()
-                        .ok_or_else(|| format!("Empty OBJ face token: {}", tok))?;
+                    let v_str = segs.next().ok_or_else(|| format!("Empty OBJ face token: {}", tok))?;
                     let v_raw: isize = v_str
                         .parse()
                         .map_err(|e| format!("Invalid OBJ vertex index '{}': {}", v_str, e))?;
@@ -320,9 +308,9 @@ pub fn import_obj_str(text: &str) -> Result<TriMesh, String> {
 
                     let vt_idx = match segs.next() {
                         Some(s) if !s.is_empty() => {
-                            let r: isize = s.parse().map_err(|e| {
-                                format!("Invalid OBJ texcoord index '{}': {}", s, e)
-                            })?;
+                            let r: isize = s
+                                .parse()
+                                .map_err(|e| format!("Invalid OBJ texcoord index '{}': {}", s, e))?;
                             Some(resolve_obj_index(r, raw_uv.len())?)
                         }
                         _ => None,
@@ -330,9 +318,9 @@ pub fn import_obj_str(text: &str) -> Result<TriMesh, String> {
 
                     let vn_idx = match segs.next() {
                         Some(s) if !s.is_empty() => {
-                            let r: isize = s.parse().map_err(|e| {
-                                format!("Invalid OBJ normal index '{}': {}", s, e)
-                            })?;
+                            let r: isize = s
+                                .parse()
+                                .map_err(|e| format!("Invalid OBJ normal index '{}': {}", s, e))?;
                             Some(resolve_obj_index(r, raw_norm.len())?)
                         }
                         _ => None,
@@ -350,14 +338,18 @@ pub fn import_obj_str(text: &str) -> Result<TriMesh, String> {
                         let id = out_pos.len() as u32;
                         out_pos.push(raw_pos[v_idx]);
                         out_uv.push(vt_idx.map(|i| raw_uv[i]).unwrap_or([0.0, 0.0]));
-                        out_norm.push(vn_idx.map(|i| {
-                            let n = Vec3::from_array(raw_norm[i]).normalized();
-                            if n.length_sq() > 1e-12 {
-                                n.to_array()
-                            } else {
-                                [0.0, 0.0, 1.0]
-                            }
-                        }).unwrap_or([0.0, 0.0, 1.0]));
+                        out_norm.push(
+                            vn_idx
+                                .map(|i| {
+                                    let n = Vec3::from_array(raw_norm[i]).normalized();
+                                    if n.length_sq() > 1e-12 {
+                                        n.to_array()
+                                    } else {
+                                        [0.0, 0.0, 1.0]
+                                    }
+                                })
+                                .unwrap_or([0.0, 0.0, 1.0]),
+                        );
                         id
                     });
                     face_verts.push(mapped);
@@ -433,12 +425,7 @@ pub fn export_stl(scene: &Scene, out_path: &Path) -> Result<(), String> {
             let b = world.transform_point(Vec3::from_array(mesh.positions[i1 as usize]));
             let c = world.transform_point(Vec3::from_array(mesh.positions[i2 as usize]));
             let n = (b - a).cross(c - a).normalized();
-            tris.push((
-                n.to_f32_array(),
-                a.to_f32_array(),
-                b.to_f32_array(),
-                c.to_f32_array(),
-            ));
+            tris.push((n.to_f32_array(), a.to_f32_array(), b.to_f32_array(), c.to_f32_array()));
         }
     }
 
@@ -460,8 +447,7 @@ pub fn export_stl(scene: &Scene, out_path: &Path) -> Result<(), String> {
         bytes.extend_from_slice(&0u16.to_le_bytes());
     }
 
-    std::fs::write(out_path, &bytes)
-        .map_err(|e| format!("Failed to write STL {}: {}", out_path.display(), e))
+    std::fs::write(out_path, &bytes).map_err(|e| format!("Failed to write STL {}: {}", out_path.display(), e))
 }
 
 fn parse_ascii_stl(text: &str) -> Result<TriMesh, String> {
@@ -568,9 +554,8 @@ fn parse_binary_stl(bytes: &[u8]) -> Result<TriMesh, String> {
     let mut positions = Vec::with_capacity(tri_count * 3);
     let mut indices = Vec::with_capacity(tri_count);
 
-    let read_f32 = |off: usize| -> f64 {
-        f32::from_le_bytes([bytes[off], bytes[off + 1], bytes[off + 2], bytes[off + 3]]) as f64
-    };
+    let read_f32 =
+        |off: usize| -> f64 { f32::from_le_bytes([bytes[off], bytes[off + 1], bytes[off + 2], bytes[off + 3]]) as f64 };
 
     for t in 0..tri_count {
         let base = 84 + t * 50;
@@ -603,8 +588,7 @@ fn parse_binary_stl(bytes: &[u8]) -> Result<TriMesh, String> {
 
 /// Auto-detect ASCII vs Binary `.stl` and import into a cleanly welded `TriMesh`.
 pub fn import_stl(path: &Path) -> Result<TriMesh, String> {
-    let bytes = std::fs::read(path)
-        .map_err(|e| format!("Failed to read STL {}: {}", path.display(), e))?;
+    let bytes = std::fs::read(path).map_err(|e| format!("Failed to read STL {}: {}", path.display(), e))?;
     import_stl_bytes(&bytes)
 }
 
@@ -622,14 +606,11 @@ pub fn import_stl_bytes(bytes: &[u8]) -> Result<TriMesh, String> {
 
     if let Ok(text) = std::str::from_utf8(bytes) {
         let trimmed = text.trim_start();
-        let lower_head = trimmed
-            .get(..trimmed.len().min(64))
-            .unwrap_or("")
-            .to_ascii_lowercase();
+        let lower_head = trimmed.get(..trimmed.len().min(64)).unwrap_or("").to_ascii_lowercase();
         if lower_head.starts_with("solid") {
             let lower_all = trimmed.to_ascii_lowercase();
-            let looks_like_ascii = (lower_all.contains("facet") && lower_all.contains("vertex"))
-                || lower_all.contains("endsolid");
+            let looks_like_ascii =
+                (lower_all.contains("facet") && lower_all.contains("vertex")) || lower_all.contains("endsolid");
             if looks_like_ascii && (!exact_binary_size || parse_ascii_stl(text).is_ok()) {
                 return parse_ascii_stl(text);
             }

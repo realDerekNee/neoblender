@@ -77,7 +77,7 @@ impl TemporalFilter {
         albedo: Vec<[f32; 3]>,
         normal: Vec<[f32; 3]>,
         depth: Vec<f32>,
-    ) -> &[ [f32; 3] ] {
+    ) -> &[[f32; 3]] {
         let n = self.w * self.h;
         debug_assert_eq!(curr_hdr.len(), n);
         let Some(prev_cam) = self.prev_cam else {
@@ -270,7 +270,9 @@ mod tests {
             // Alternating +/- 5% denoiser shimmer around 0.5
             let delta = if f % 2 == 0 { 0.025 } else { -0.025 };
             let raw = vec![[0.5 + delta; 3]; w * h];
-            let filt = tf.filter_frame(&cam, &raw, albedo.clone(), normal.clone(), depth.clone()).to_vec();
+            let filt = tf
+                .filter_frame(&cam, &raw, albedo.clone(), normal.clone(), depth.clone())
+                .to_vec();
             if f > 2 {
                 raw_diffs.push((raw[500][0] - prev_raw[500][0]).abs());
                 filt_diffs.push((filt[500][0] - prev_filt[500][0]).abs());
@@ -280,11 +282,18 @@ mod tests {
         }
         let avg_raw: f32 = raw_diffs.iter().sum::<f32>() / raw_diffs.len() as f32;
         let avg_filt: f32 = filt_diffs.iter().sum::<f32>() / filt_diffs.len() as f32;
-        assert!(avg_filt < avg_raw * 0.35, "temporal filter did not suppress flicker: raw={avg_raw} filt={avg_filt}");
+        assert!(
+            avg_filt < avg_raw * 0.35,
+            "temporal filter did not suppress flicker: raw={avg_raw} filt={avg_filt}"
+        );
 
         // Sudden large radiance change (moving bright object) must clamp cleanly without long ghosting
         let jump = vec![[1.5f32; 3]; w * h];
         let after_jump = tf.filter_frame(&cam, &jump, albedo, normal, depth);
-        assert!(after_jump[500][0] > 1.35, "variance clamp failed to prevent ghosting: {}", after_jump[500][0]);
+        assert!(
+            after_jump[500][0] > 1.35,
+            "variance clamp failed to prevent ghosting: {}",
+            after_jump[500][0]
+        );
     }
 }

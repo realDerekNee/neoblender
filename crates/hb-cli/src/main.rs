@@ -109,8 +109,14 @@ fn cmd_eval(args: &[String]) -> Result<(), String> {
     let mut i = 0;
     while i < args.len() {
         match args[i].as_str() {
-            "--out" | "-o" if i + 1 < args.len() => { outs.push(args[i + 1].clone()); i += 2; }
-            "--render" | "--studio" if i + 1 < args.len() => { studio_out = Some(args[i + 1].clone()); i += 2; }
+            "--out" | "-o" if i + 1 < args.len() => {
+                outs.push(args[i + 1].clone());
+                i += 2;
+            }
+            "--render" | "--studio" if i + 1 < args.len() => {
+                studio_out = Some(args[i + 1].clone());
+                i += 2;
+            }
             "--view" if i + 1 < args.len() => {
                 studio_view = match args[i + 1].to_ascii_lowercase().as_str() {
                     "iso" => StudioView::Iso,
@@ -124,34 +130,96 @@ fn cmd_eval(args: &[String]) -> Result<(), String> {
                 };
                 i += 2;
             }
-            "--filmstrip" if i + 1 < args.len() => { filmstrip_out = Some(args[i + 1].clone()); i += 2; }
-            "--pathtrace" | "--pt" if i + 1 < args.len() => { pathtrace_out = Some(args[i + 1].clone()); i += 2; }
-            "--blend" if i + 1 < args.len() => { blend_out = Some(args[i + 1].clone()); i += 2; }
-            "--cycles" if i + 1 < args.len() => { cycles_out = Some(args[i + 1].clone()); i += 2; }
-            "--eevee" if i + 1 < args.len() => { eevee_out = Some(args[i + 1].clone()); i += 2; }
-            "--draw" | "--svg" if i + 1 < args.len() => { svg_out = Some(args[i + 1].clone()); i += 2; }
-            "--mp4" if i + 1 < args.len() => { mp4_out = Some(args[i + 1].clone()); i += 2; }
-            "--mp4-pathtrace" => { mp4_pathtrace = true; i += 1; }
-            "--shutter" if i + 1 < args.len() => { shutter = args[i + 1].parse().unwrap_or(0.0); i += 2; }
-            "--motion-steps" if i + 1 < args.len() => { motion_steps = args[i + 1].parse().unwrap_or(4); i += 2; }
-            "--no-temporal" => { no_temporal = true; i += 1; }
-            "--width" | "-W" if i + 1 < args.len() => { width = args[i + 1].parse().unwrap_or(800); i += 2; }
-            "--height" | "-H" if i + 1 < args.len() => { height = args[i + 1].parse().unwrap_or(600); i += 2; }
-            "--samples" | "-s" if i + 1 < args.len() => { samples = args[i + 1].parse().ok(); i += 2; }
-            "--frame" | "-f" if i + 1 < args.len() => { frame = args[i + 1].parse().ok(); i += 2; }
-            "--no-denoise" => { no_denoise = true; i += 1; }
+            "--filmstrip" if i + 1 < args.len() => {
+                filmstrip_out = Some(args[i + 1].clone());
+                i += 2;
+            }
+            "--pathtrace" | "--pt" if i + 1 < args.len() => {
+                pathtrace_out = Some(args[i + 1].clone());
+                i += 2;
+            }
+            "--blend" if i + 1 < args.len() => {
+                blend_out = Some(args[i + 1].clone());
+                i += 2;
+            }
+            "--cycles" if i + 1 < args.len() => {
+                cycles_out = Some(args[i + 1].clone());
+                i += 2;
+            }
+            "--eevee" if i + 1 < args.len() => {
+                eevee_out = Some(args[i + 1].clone());
+                i += 2;
+            }
+            "--draw" | "--svg" if i + 1 < args.len() => {
+                svg_out = Some(args[i + 1].clone());
+                i += 2;
+            }
+            "--mp4" if i + 1 < args.len() => {
+                mp4_out = Some(args[i + 1].clone());
+                i += 2;
+            }
+            "--mp4-pathtrace" => {
+                mp4_pathtrace = true;
+                i += 1;
+            }
+            "--shutter" if i + 1 < args.len() => {
+                shutter = args[i + 1].parse().unwrap_or(0.0);
+                i += 2;
+            }
+            "--motion-steps" if i + 1 < args.len() => {
+                motion_steps = args[i + 1].parse().unwrap_or(4);
+                i += 2;
+            }
+            "--no-temporal" => {
+                no_temporal = true;
+                i += 1;
+            }
+            "--width" | "-W" if i + 1 < args.len() => {
+                width = args[i + 1].parse().unwrap_or(800);
+                i += 2;
+            }
+            "--height" | "-H" if i + 1 < args.len() => {
+                height = args[i + 1].parse().unwrap_or(600);
+                i += 2;
+            }
+            "--samples" | "-s" if i + 1 < args.len() => {
+                samples = args[i + 1].parse().ok();
+                i += 2;
+            }
+            "--frame" | "-f" if i + 1 < args.len() => {
+                frame = args[i + 1].parse().ok();
+                i += 2;
+            }
+            "--no-denoise" => {
+                no_denoise = true;
+                i += 1;
+            }
             "--look" | "--view-transform" if i + 1 < args.len() => {
-                look = ViewTransform::from_str_loose(&args[i + 1]).ok_or_else(|| format!("unknown view transform '{}' (agx|standard)", args[i + 1]))?;
+                look = ViewTransform::from_str_loose(&args[i + 1])
+                    .ok_or_else(|| format!("unknown view transform '{}' (agx|standard)", args[i + 1]))?;
                 i += 2;
             }
-            "--exposure" if i + 1 < args.len() => { exposure = args[i + 1].parse().unwrap_or(0.0); i += 2; }
+            "--exposure" if i + 1 < args.len() => {
+                exposure = args[i + 1].parse().unwrap_or(0.0);
+                i += 2;
+            }
             "--device" if i + 1 < args.len() => {
-                device = hb_render::RenderDevice::parse(&args[i + 1]).ok_or_else(|| format!("--device expects auto|cpu|gpu, got `{}`", args[i + 1]))?;
+                device = hb_render::RenderDevice::parse(&args[i + 1])
+                    .ok_or_else(|| format!("--device expects auto|cpu|gpu, got `{}`", args[i + 1]))?;
                 i += 2;
             }
-            "--lint" => { do_lint = true; i += 1; }
-            "--json" => { json_out = true; i += 1; }
-            p if script_path.is_none() => { script_path = Some(p.to_string()); i += 1; }
+            "--lint" => {
+                do_lint = true;
+                i += 1;
+            }
+            "--json" => {
+                json_out = true;
+                i += 1;
+            }
+            p if script_path.is_none() => {
+                script_path = Some(p.to_string());
+                i += 1;
+            }
             other => return Err(format!("unknown eval option '{}'", other)),
         }
     }
@@ -165,7 +233,9 @@ fn cmd_eval(args: &[String]) -> Result<(), String> {
     let src = match script_path.as_deref() {
         None | Some("-") => {
             let mut s = String::new();
-            std::io::stdin().read_to_string(&mut s).map_err(|e| format!("read stdin: {}", e))?;
+            std::io::stdin()
+                .read_to_string(&mut s)
+                .map_err(|e| format!("read stdin: {}", e))?;
             s
         }
         Some(p) => std::fs::read_to_string(p).map_err(|e| format!("read {}: {}", p, e))?,
@@ -196,7 +266,10 @@ fn cmd_eval(args: &[String]) -> Result<(), String> {
             let bscene = prepare_scene_for_blender(&session.scene, &ev, width as f64 / height.max(1) as f64);
             let st = b.compile_to_blend(&bscene, p)?;
             if !json_out {
-                println!("EXPORT {}: native .blend ({} objs, {:.1}ms)", out_str, st.objects, st.compile_ms);
+                println!(
+                    "EXPORT {}: native .blend ({} objs, {:.1}ms)",
+                    out_str, st.objects, st.compile_ms
+                );
             }
         } else {
             let info = export_by_extension(&session.scene, p)?;
@@ -212,21 +285,46 @@ fn cmd_eval(args: &[String]) -> Result<(), String> {
         let img = render_studio(
             &session.scene,
             &ev,
-            &StudioOptions { width, height, view: studio_view, ..StudioOptions::default() },
+            &StudioOptions {
+                width,
+                height,
+                view: studio_view,
+                ..StudioOptions::default()
+            },
         );
         img.save_png(Path::new(p))?;
         if !json_out {
-            println!("STUDIO {}: {}x{} in {:.2}ms", p, width, height, t.elapsed().as_secs_f64() * 1000.0);
+            println!(
+                "STUDIO {}: {}x{} in {:.2}ms",
+                p,
+                width,
+                height,
+                t.elapsed().as_secs_f64() * 1000.0
+            );
         }
     }
 
     if let Some(ref p) = filmstrip_out {
         let t = Instant::now();
         let frames = mcp::sample_timeline_frames(&session.scene, Some(9));
-        let img = render_filmstrip(&session.scene, &frames, 3, 3, (width / 3).max(200), (height / 3).max(150), true);
+        let img = render_filmstrip(
+            &session.scene,
+            &frames,
+            3,
+            3,
+            (width / 3).max(200),
+            (height / 3).max(150),
+            true,
+        );
         img.save_png(Path::new(p))?;
         if !json_out {
-            println!("FILMSTRIP {}: 3x3 ({}x{}) in {:.2}ms", p, img.width, img.height, t.elapsed().as_secs_f64() * 1000.0);
+            println!(
+                "FILMSTRIP {}: 3x3 ({}x{}) in {:.2}ms",
+                p,
+                img.width,
+                img.height,
+                t.elapsed().as_secs_f64() * 1000.0
+            );
         }
     }
 
@@ -239,13 +337,30 @@ fn cmd_eval(args: &[String]) -> Result<(), String> {
         let (img, st) = render_pathtrace_with_stats(
             &session.scene,
             &ev,
-            &PathTraceOptions { width, height, samples, denoise: !no_denoise, view: look, exposure, device, ..PathTraceOptions::default() },
+            &PathTraceOptions {
+                width,
+                height,
+                samples,
+                denoise: !no_denoise,
+                view: look,
+                exposure,
+                device,
+                ..PathTraceOptions::default()
+            },
         );
         img.save_png(Path::new(p))?;
         if !json_out {
             println!(
                 "PATHTRACE {}: {}x{} {}spp in {:.1}ms (trace {:.1}ms on {}, denoise {:.1}ms via {})",
-                p, width, height, samples, t.elapsed().as_secs_f64() * 1000.0, st.trace_ms, st.device, st.denoise_ms, st.denoiser
+                p,
+                width,
+                height,
+                samples,
+                t.elapsed().as_secs_f64() * 1000.0,
+                st.trace_ms,
+                st.device,
+                st.denoise_ms,
+                st.denoiser
             );
         }
     }
@@ -264,13 +379,29 @@ fn cmd_eval(args: &[String]) -> Result<(), String> {
         let t = Instant::now();
         let frames = mcp::sample_timeline_frames(&session.scene, None);
         let mode = if mp4_pathtrace {
-            VideoMode::PathTrace { samples: pt_samples.min(64), denoise: !no_denoise }
+            VideoMode::PathTrace {
+                samples: pt_samples.min(64),
+                denoise: !no_denoise,
+            }
         } else {
             VideoMode::Studio
         };
-        let vopts = VideoOptions { shutter, motion_steps, temporal_stability: !no_temporal };
+        let vopts = VideoOptions {
+            shutter,
+            motion_steps,
+            temporal_stability: !no_temporal,
+        };
         let eval_fn = |f: f64| evaluate_frame(&session.scene, f);
-        let st = render_video_mp4_with_options(&session.scene, &frames, Some(&eval_fn), width, height, mode, vopts, Path::new(p))?;
+        let st = render_video_mp4_with_options(
+            &session.scene,
+            &frames,
+            Some(&eval_fn),
+            width,
+            height,
+            mode,
+            vopts,
+            Path::new(p),
+        )?;
         if !json_out {
             if mp4_pathtrace && st.frames_rendered > 0 {
                 let total_possible = st.frames_rendered * st.total_tris.max(1);
@@ -280,7 +411,14 @@ fn cmd_eval(args: &[String]) -> Result<(), String> {
                     p, frames.len(), width, height, t.elapsed().as_secs_f64() * 1000.0, pct, st.update_ms, st.trace_ms, st.temporal_ms
                 );
             } else {
-                println!("VIDEO {}: {} frames ({}x{}) in {:.1}ms", p, frames.len(), width, height, t.elapsed().as_secs_f64() * 1000.0);
+                println!(
+                    "VIDEO {}: {} frames ({}x{}) in {:.1}ms",
+                    p,
+                    frames.len(),
+                    width,
+                    height,
+                    t.elapsed().as_secs_f64() * 1000.0
+                );
             }
         }
     }
@@ -293,17 +431,39 @@ fn cmd_eval(args: &[String]) -> Result<(), String> {
         if let Some(ref p) = blend_out {
             let st = b.compile_to_blend(&bscene, Path::new(p))?;
             if !json_out {
-                println!("BLEND {}: {} objs, {} mats, {} rigs, {} actions in {:.1}ms", p, st.objects, st.materials, st.rigs, st.actions, st.compile_ms);
+                println!(
+                    "BLEND {}: {} objs, {} mats, {} rigs, {} actions in {:.1}ms",
+                    p, st.objects, st.materials, st.rigs, st.actions, st.compile_ms
+                );
             }
         }
         if let Some(ref p) = cycles_out {
-            let st = b.render_still(Some(&bscene), Path::new(p), BlenderEngine::Cycles, width, height, blender_samples, eval_frame_num as u32)?;
+            let st = b.render_still(
+                Some(&bscene),
+                Path::new(p),
+                BlenderEngine::Cycles,
+                width,
+                height,
+                blender_samples,
+                eval_frame_num as u32,
+            )?;
             if !json_out {
-                println!("CYCLES {}: {}x{} {}spp device={} in {:.1}ms", p, width, height, blender_samples, st.device, st.render_ms);
+                println!(
+                    "CYCLES {}: {}x{} {}spp device={} in {:.1}ms",
+                    p, width, height, blender_samples, st.device, st.render_ms
+                );
             }
         }
         if let Some(ref p) = eevee_out {
-            let st = b.render_still(Some(&bscene), Path::new(p), BlenderEngine::Eevee, width, height, blender_samples, eval_frame_num as u32)?;
+            let st = b.render_still(
+                Some(&bscene),
+                Path::new(p),
+                BlenderEngine::Eevee,
+                width,
+                height,
+                blender_samples,
+                eval_frame_num as u32,
+            )?;
             if !json_out {
                 println!("EEVEE {}: {}x{} in {:.1}ms", p, width, height, st.render_ms);
             }
@@ -322,13 +482,19 @@ fn cmd_eval(args: &[String]) -> Result<(), String> {
         );
     } else {
         print!("{}", summary.to_compact_text());
-        println!("DONE: eval={:.2}ms total={:.2}ms", eval_ms, t_total.elapsed().as_secs_f64() * 1000.0);
+        println!(
+            "DONE: eval={:.2}ms total={:.2}ms",
+            eval_ms,
+            t_total.elapsed().as_secs_f64() * 1000.0
+        );
     }
     Ok(())
 }
 
 fn cmd_inspect(args: &[String]) -> Result<(), String> {
-    let blend_path = args.first().ok_or("usage: hb inspect <file.blend> [--export-glb out.glb]")?;
+    let blend_path = args
+        .first()
+        .ok_or("usage: hb inspect <file.blend> [--export-glb out.glb]")?;
     let mut export_glb = None;
     let mut i = 1;
     while i < args.len() {

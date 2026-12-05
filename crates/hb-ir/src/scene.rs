@@ -47,11 +47,28 @@ impl Units {
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum ProceduralTex {
     None,
-    Noise { scale: f32, detail: f32, color2: [f32; 3] },
-    Checker { scale: f32, color2: [f32; 3] },
-    WoodGrain { scale: f32, ring_scale: f32, color2: [f32; 3] },
-    Marble { scale: f32, color2: [f32; 3] },
-    BrushedMetal { scale: f32, strength: f32 },
+    Noise {
+        scale: f32,
+        detail: f32,
+        color2: [f32; 3],
+    },
+    Checker {
+        scale: f32,
+        color2: [f32; 3],
+    },
+    WoodGrain {
+        scale: f32,
+        ring_scale: f32,
+        color2: [f32; 3],
+    },
+    Marble {
+        scale: f32,
+        color2: [f32; 3],
+    },
+    BrushedMetal {
+        scale: f32,
+        strength: f32,
+    },
 }
 
 impl Default for ProceduralTex {
@@ -105,14 +122,20 @@ impl Material {
                 base_color: [0.84, 0.86, 0.89],
                 metallic: 0.96,
                 roughness: 0.24,
-                procedural: ProceduralTex::BrushedMetal { scale: 40.0, strength: 0.12 },
+                procedural: ProceduralTex::BrushedMetal {
+                    scale: 40.0,
+                    strength: 0.12,
+                },
                 ..base
             },
             "brushed_steel" | "steel" => Self {
                 base_color: [0.64, 0.67, 0.72],
                 metallic: 0.94,
                 roughness: 0.28,
-                procedural: ProceduralTex::BrushedMetal { scale: 35.0, strength: 0.15 },
+                procedural: ProceduralTex::BrushedMetal {
+                    scale: 35.0,
+                    strength: 0.15,
+                },
                 ..base
             },
             "titanium" => Self {
@@ -347,10 +370,25 @@ fn default_collection() -> String {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum LightKind {
-    Sun { direction: [f64; 3], angle_deg: f64 },
-    Area { position: [f64; 3], target: [f64; 3], size: [f64; 2] },
-    Point { position: [f64; 3], radius: f64 },
-    Spot { position: [f64; 3], target: [f64; 3], spot_deg: f64, blend: f64 },
+    Sun {
+        direction: [f64; 3],
+        angle_deg: f64,
+    },
+    Area {
+        position: [f64; 3],
+        target: [f64; 3],
+        size: [f64; 2],
+    },
+    Point {
+        position: [f64; 3],
+        radius: f64,
+    },
+    Spot {
+        position: [f64; 3],
+        target: [f64; 3],
+        spot_deg: f64,
+        blend: f64,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

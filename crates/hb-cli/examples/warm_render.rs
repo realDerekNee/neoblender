@@ -11,24 +11,52 @@ fn main() {
     let dev = hb_render::RenderDevice::parse(args.get(4).map(|s| s.as_str()).unwrap_or("auto")).unwrap();
     let w: u32 = args.get(5).and_then(|s| s.parse().ok()).unwrap_or(640);
     let h: u32 = args.get(6).and_then(|s| s.parse().ok()).unwrap_or(480);
-    if std::env::var_os("PERSIST").is_some() { hb_render::prepare_persistent(); }
+    if std::env::var_os("PERSIST").is_some() {
+        hb_render::prepare_persistent();
+    }
     let src = std::fs::read_to_string(path).unwrap();
     let mut session = hb_dsl::SceneSession::new();
     session.eval_script(&src, true).unwrap();
     let ev = hb_kernel::evaluate_frame(&session.scene, session.scene.timeline.start_frame as f64);
-    let sizes: Vec<(u32, u32)> = std::env::var("SIZES").ok().map(|v| v.split(',').map(|p| { let mut it = p.split('x'); (it.next().unwrap().parse().unwrap(), it.next().unwrap().parse().unwrap()) }).collect()).unwrap_or(vec![(w, h)]);
+    let sizes: Vec<(u32, u32)> = std::env::var("SIZES")
+        .ok()
+        .map(|v| {
+            v.split(',')
+                .map(|p| {
+                    let mut it = p.split('x');
+                    (it.next().unwrap().parse().unwrap(), it.next().unwrap().parse().unwrap())
+                })
+                .collect()
+        })
+        .unwrap_or(vec![(w, h)]);
     let mut tot = Vec::new();
     for i in 0..n {
         let (w, h) = sizes[i % sizes.len()];
         let denoise = std::env::var("DENOISE").map(|v| v != "0").unwrap_or(true);
-        let opts = hb_render::PathTraceOptions { width: w, height: h, samples: spp, device: dev, denoise, ..Default::default() };
+        let opts = hb_render::PathTraceOptions {
+            width: w,
+            height: h,
+            samples: spp,
+            device: dev,
+            denoise,
+            ..Default::default()
+        };
         let t = Instant::now();
         let (_img, st) = hb_render::render_pathtrace_with_stats(&session.scene, &ev, &opts);
         let ms = t.elapsed().as_secs_f64() * 1e3;
-        println!("run {i} {w}x{h}: total {ms:.1} ms  trace {:.1} ms on {}  denoise {:.1} ms via {}", st.trace_ms, st.device, st.denoise_ms, st.denoiser);
-        if i > 0 { tot.push(ms); }
-        if let Ok(v) = std::env::var("PAUSE_MS") { std::thread::sleep(std::time::Duration::from_millis(v.parse().unwrap())); }
+        println!(
+            "run {i} {w}x{h}: total {ms:.1} ms  trace {:.1} ms on {}  denoise {:.1} ms via {}",
+            st.trace_ms, st.device, st.denoise_ms, st.denoiser
+        );
+        if i > 0 {
+            tot.push(ms);
+        }
+        if let Ok(v) = std::env::var("PAUSE_MS") {
+            std::thread::sleep(std::time::Duration::from_millis(v.parse().unwrap()));
+        }
     }
     tot.sort_by(|a, b| a.partial_cmp(b).unwrap());
-    if !tot.is_empty() { println!("median warm total {:.1} ms", tot[tot.len() / 2]); }
+    if !tot.is_empty() {
+        println!("median warm total {:.1} ms", tot[tot.len() / 2]);
+    }
 }

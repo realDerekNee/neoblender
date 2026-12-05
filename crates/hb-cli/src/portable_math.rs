@@ -92,13 +92,19 @@ pub struct SinCosF {
 #[cfg(target_os = "macos")]
 #[no_mangle]
 pub extern "C" fn __sincos_stret(x: f64) -> SinCos {
-    SinCos { s: libm::sin(x), c: libm::cos(x) }
+    SinCos {
+        s: libm::sin(x),
+        c: libm::cos(x),
+    }
 }
 
 #[cfg(target_os = "macos")]
 #[no_mangle]
 pub extern "C" fn __sincosf_stret(x: f32) -> SinCosF {
-    SinCosF { s: libm::sinf(x), c: libm::cosf(x) }
+    SinCosF {
+        s: libm::sinf(x),
+        c: libm::cosf(x),
+    }
 }
 
 #[cfg(target_os = "linux")]

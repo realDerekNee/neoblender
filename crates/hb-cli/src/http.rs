@@ -48,12 +48,18 @@ pub fn run_http_server(port: u16) -> Result<(), String> {
             ("GET", "/health") => (
                 "200 OK",
                 "application/json",
-                json!({"ok": true, "engine": "hyperblend", "version": env!("CARGO_PKG_VERSION")}).to_string().into_bytes(),
+                json!({"ok": true, "engine": "hyperblend", "version": env!("CARGO_PKG_VERSION")})
+                    .to_string()
+                    .into_bytes(),
             ),
             ("GET", "/observe") => {
                 let guard = session.lock().unwrap();
                 let sum = hb_ir::SceneSummary::from_scene(&guard.scene);
-                ("200 OK", "application/json", serde_json::to_vec(&sum).unwrap_or_default())
+                (
+                    "200 OK",
+                    "application/json",
+                    serde_json::to_vec(&sum).unwrap_or_default(),
+                )
             }
             ("POST", "/eval") => {
                 let v: Value = serde_json::from_slice(&body).unwrap_or(json!({}));
@@ -66,7 +72,11 @@ pub fn run_http_server(port: u16) -> Result<(), String> {
                         let resp = json!({"ok": true, "summary": sum, "diff": diff, "lint_clean": lint.is_clean(), "lint_text": lint.to_compact_text()});
                         ("200 OK", "application/json", resp.to_string().into_bytes())
                     }
-                    Err(e) => ("400 Bad Request", "application/json", json!({"ok": false, "error": e}).to_string().into_bytes()),
+                    Err(e) => (
+                        "400 Bad Request",
+                        "application/json",
+                        json!({"ok": false, "error": e}).to_string().into_bytes(),
+                    ),
                 }
             }
             ("POST", "/render") => {
@@ -74,21 +84,44 @@ pub fn run_http_server(port: u16) -> Result<(), String> {
                 let mode = v.get("mode").and_then(|x| x.as_str()).unwrap_or("quad");
                 let w = v.get("width").and_then(|x| x.as_u64()).unwrap_or(512) as u32;
                 let h = v.get("height").and_then(|x| x.as_u64()).unwrap_or(512) as u32;
-                let samples = v.get("samples").and_then(|x| x.as_u64()).map(|x| x as u32).unwrap_or(hb_render::PREVIEW_SPP);
+                let samples = v
+                    .get("samples")
+                    .and_then(|x| x.as_u64())
+                    .map(|x| x as u32)
+                    .unwrap_or(hb_render::PREVIEW_SPP);
                 let guard = session.lock().unwrap();
                 let res = if mode == "pathtrace" {
                     let ev = evaluate_frame(&guard.scene, guard.scene.timeline.start_frame as f64);
-                    Ok(render_pathtrace(&guard.scene, &ev, &PathTraceOptions { width: w, height: h, samples, denoise: true, ..PathTraceOptions::default() }).encode_png())
+                    Ok(render_pathtrace(
+                        &guard.scene,
+                        &ev,
+                        &PathTraceOptions {
+                            width: w,
+                            height: h,
+                            samples,
+                            denoise: true,
+                            ..PathTraceOptions::default()
+                        },
+                    )
+                    .encode_png())
                 } else {
                     let _ = sample_timeline_frames(&guard.scene, Some(1));
                     render_preview_png(&guard.scene, mode, w, h)
                 };
                 match res {
                     Ok(png) => ("200 OK", "image/png", png),
-                    Err(e) => ("500 Internal Server Error", "application/json", json!({"error": e}).to_string().into_bytes()),
+                    Err(e) => (
+                        "500 Internal Server Error",
+                        "application/json",
+                        json!({"error": e}).to_string().into_bytes(),
+                    ),
                 }
             }
-            _ => ("404 Not Found", "application/json", b"{\"error\":\"not found\"}".to_vec()),
+            _ => (
+                "404 Not Found",
+                "application/json",
+                b"{\"error\":\"not found\"}".to_vec(),
+            ),
         };
 
         let header = format!(

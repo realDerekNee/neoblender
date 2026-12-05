@@ -111,10 +111,8 @@ impl ViewCamera {
             let ro = self.eye + self.right * (ndc_x * self.half_w) + self.up * (ndc_y * self.half_h);
             (ro, self.forward)
         } else {
-            let dir = (self.forward
-                + self.right * (ndc_x * self.half_w)
-                + self.up * (ndc_y * self.half_h))
-                .normalized();
+            let dir =
+                (self.forward + self.right * (ndc_x * self.half_w) + self.up * (ndc_y * self.half_h)).normalized();
             (self.eye, dir)
         }
     }
@@ -248,10 +246,7 @@ fn lerp_clip_vert(a: &ClipVert, b: &ClipVert, t: f32) -> ClipVert {
             a.nrm[1] + (b.nrm[1] - a.nrm[1]) * t,
             a.nrm[2] + (b.nrm[2] - a.nrm[2]) * t,
         ],
-        uv: [
-            a.uv[0] + (b.uv[0] - a.uv[0]) * t,
-            a.uv[1] + (b.uv[1] - a.uv[1]) * t,
-        ],
+        uv: [a.uv[0] + (b.uv[0] - a.uv[0]) * t, a.uv[1] + (b.uv[1] - a.uv[1]) * t],
         orig_bary: [
             a.orig_bary[0] + (b.orig_bary[0] - a.orig_bary[0]) * t,
             a.orig_bary[1] + (b.orig_bary[1] - a.orig_bary[1]) * t,
@@ -283,13 +278,7 @@ struct ScreenTri {
 }
 
 #[inline]
-fn clip_project_tri(
-    tri: &PackedTri,
-    cam: &ViewCamera,
-    w: f32,
-    h: f32,
-    out: &mut Vec<ScreenTri>,
-) {
+fn clip_project_tri(tri: &PackedTri, cam: &ViewCamera, w: f32, h: f32, out: &mut Vec<ScreenTri>) {
     let p0 = tri.v0;
     let p1 = [p0[0] + tri.e1[0], p0[1] + tri.e1[1], p0[2] + tri.e1[2]];
     let p2 = [p0[0] + tri.e2[0], p0[1] + tri.e2[1], p0[2] + tri.e2[2]];
@@ -861,8 +850,7 @@ fn render_single_view(
                     let clearcoat = mat.clearcoat.clamp(0.0, 1.0);
                     let ndotv = dot3(n, view_dir).clamp(0.02, 1.0);
 
-                    let f0_d = ((mat.ior.clamp(1.01, 2.5) - 1.0) / (mat.ior.clamp(1.01, 2.5) + 1.0))
-                        .powi(2);
+                    let f0_d = ((mat.ior.clamp(1.01, 2.5) - 1.0) / (mat.ior.clamp(1.01, 2.5) + 1.0)).powi(2);
                     let f0 = [
                         f0_d + (albedo[0] - f0_d) * metallic,
                         f0_d + (albedo[1] - f0_d) * metallic,
@@ -875,11 +863,7 @@ fn render_single_view(
                         let ndotl = dot3(n, l.dir).max(0.0);
                         // Gentle wrap diffuse for smooth clay legibility on grazing turns
                         let wrap_diff = ((dot3(n, l.dir) + 0.12) / 1.12).max(0.0);
-                        let h_vec = norm3([
-                            view_dir[0] + l.dir[0],
-                            view_dir[1] + l.dir[1],
-                            view_dir[2] + l.dir[2],
-                        ]);
+                        let h_vec = norm3([view_dir[0] + l.dir[0], view_dir[1] + l.dir[1], view_dir[2] + l.dir[2]]);
                         let ndoth = dot3(n, h_vec).max(0.0);
                         let vdoth = dot3(view_dir, h_vec).max(0.0);
                         let fres_t = (1.0 - vdoth).powi(5);
@@ -900,12 +884,8 @@ fn render_single_view(
                         col[2] += l.color[2] * (albedo[2] * diff_k * (1.0 - f[2]) + f[2] * spec_s);
 
                         if clearcoat > 0.01 && ndotl > 0.0 {
-                            let cc_s = ggx_spec(
-                                ndoth,
-                                ndotv,
-                                ndotl,
-                                mat.clearcoat_roughness.clamp(0.03, 0.8),
-                            ) * ndotl
+                            let cc_s = ggx_spec(ndoth, ndotv, ndotl, mat.clearcoat_roughness.clamp(0.03, 0.8))
+                                * ndotl
                                 * 0.25
                                 * clearcoat
                                 * (0.04 + 0.96 * fres_t);
@@ -921,16 +901,9 @@ fn render_single_view(
                         2.0 * ndotv * n[1] - view_dir[1],
                         2.0 * ndotv * n[2] - view_dir[2],
                     ]);
-                    let env_refl = eval_environment(
-                        env,
-                        Vec3::new(refl[0] as f64, refl[1] as f64, refl[2] as f64),
-                    );
+                    let env_refl = eval_environment(env, Vec3::new(refl[0] as f64, refl[1] as f64, refl[2] as f64));
                     let hemi = 0.5 + 0.5 * n[2];
-                    let amb_sky = [
-                        0.16 + 0.22 * hemi,
-                        0.17 + 0.24 * hemi,
-                        0.20 + 0.28 * hemi,
-                    ];
+                    let amb_sky = [0.16 + 0.22 * hemi, 0.17 + 0.24 * hemi, 0.20 + 0.28 * hemi];
                     let fres_v = (1.0 - ndotv).powi(5);
                     let fv = [
                         f0[0] + (1.0 - f0[0]) * fres_v,
@@ -1007,11 +980,7 @@ fn render_single_view(
                             let radial = (dx * dx + dy * dy).sqrt();
                             if radial < grid_fade_radius {
                                 let fade = (1.0 - (radial / grid_fade_radius)).powi(2) as f32;
-                                let mut fl = [
-                                    bg[0] + 0.022 * fade,
-                                    bg[1] + 0.024 * fade,
-                                    bg[2] + 0.028 * fade,
-                                ];
+                                let mut fl = [bg[0] + 0.022 * fade, bg[1] + 0.024 * fade, bg[2] + 0.028 * fade];
 
                                 // Soft ambient contact shadow beneath objects
                                 let mut shadow = 1.0f32;
@@ -1093,120 +1062,117 @@ fn render_single_view(
     let edge_depth_thresh = (diag as f32 * 0.045).max(0.02);
 
     let mut img = ImageBuffer::new(w, h, [0, 0, 0, 255]);
-    img.rgba
-        .par_chunks_mut(wu * 4)
-        .enumerate()
-        .for_each(|(y, out_row)| {
-            let yi = y as i32;
-            let row_off = y * wu;
-            for x in 0..wu {
-                let idx = row_off + x;
-                let mut col = hdr_col[idx];
-                let obj = obj_id_buf[idx];
+    img.rgba.par_chunks_mut(wu * 4).enumerate().for_each(|(y, out_row)| {
+        let yi = y as i32;
+        let row_off = y * wu;
+        for x in 0..wu {
+            let idx = row_off + x;
+            let mut col = hdr_col[idx];
+            let obj = obj_id_buf[idx];
 
-                if obj != u32::MAX {
-                    let z0 = lin_depth[idx];
-                    let n0 = world_nrm[idx];
+            if obj != u32::MAX {
+                let z0 = lin_depth[idx];
+                let n0 = world_nrm[idx];
 
-                    // SSAO-lite from depth buffer
-                    if opts.ssao && !emissive_mask[idx] {
-                        let xi = x as i32;
-                        // Interleaved gradient noise rotation angle per pixel
-                        let ign = ((52.982918 * ((0.06711056 * x as f32 + 0.00583715 * y as f32).fract())).fract())
-                            * std::f32::consts::TAU;
-                        let (sin_a, cos_a) = ign.sin_cos();
+                // SSAO-lite from depth buffer
+                if opts.ssao && !emissive_mask[idx] {
+                    let xi = x as i32;
+                    // Interleaved gradient noise rotation angle per pixel
+                    let ign = ((52.982918 * ((0.06711056 * x as f32 + 0.00583715 * y as f32).fract())).fract())
+                        * std::f32::consts::TAU;
+                    let (sin_a, cos_a) = ign.sin_cos();
 
-                        let mut occ = 0.0f32;
-                        for (k, &(ox, oy)) in SSAO_OFFSETS.iter().enumerate() {
-                            let rad = ssao_radius * if k < 4 { 0.55 } else { 1.0 };
-                            let rx = (ox * cos_a - oy * sin_a) * rad;
-                            let ry = (ox * sin_a + oy * cos_a) * rad;
-                            let sx = (xi + rx.round() as i32).clamp(0, wu as i32 - 1) as usize;
-                            let sy = (yi + ry.round() as i32).clamp(0, hu as i32 - 1) as usize;
-                            let sidx = sy * wu + sx;
-                            if obj_id_buf[sidx] != u32::MAX {
-                                let dz = z0 - lin_depth[sidx];
-                                if dz > ssao_bias && dz < ssao_range {
-                                    let range_w = 1.0 - (dz / ssao_range);
-                                    occ += range_w * range_w;
-                                }
+                    let mut occ = 0.0f32;
+                    for (k, &(ox, oy)) in SSAO_OFFSETS.iter().enumerate() {
+                        let rad = ssao_radius * if k < 4 { 0.55 } else { 1.0 };
+                        let rx = (ox * cos_a - oy * sin_a) * rad;
+                        let ry = (ox * sin_a + oy * cos_a) * rad;
+                        let sx = (xi + rx.round() as i32).clamp(0, wu as i32 - 1) as usize;
+                        let sy = (yi + ry.round() as i32).clamp(0, hu as i32 - 1) as usize;
+                        let sidx = sy * wu + sx;
+                        if obj_id_buf[sidx] != u32::MAX {
+                            let dz = z0 - lin_depth[sidx];
+                            if dz > ssao_bias && dz < ssao_range {
+                                let range_w = 1.0 - (dz / ssao_range);
+                                occ += range_w * range_w;
                             }
                         }
-                        let ao = (1.0 - (occ / 8.0) * 0.72).clamp(0.42, 1.0);
-                        col[0] *= ao;
-                        col[1] *= ao;
-                        col[2] *= ao;
                     }
-
-                    // Depth, normal, and object-ID discontinuity silhouette edge darkening
-                    if x > 0 && y > 0 && x + 1 < wu && y + 1 < hu && !emissive_mask[idx] {
-                        let neighbors = [idx - 1, idx + 1, idx - wu, idx + wu];
-                        let mut max_edge = 0.0f32;
-                        for &nidx in &neighbors {
-                            let nobj = obj_id_buf[nidx];
-                            if nobj == u32::MAX {
-                                max_edge = max_edge.max(0.32);
-                            } else {
-                                if nobj != obj {
-                                    max_edge = max_edge.max(0.24);
-                                }
-                                let dz = (z0 - lin_depth[nidx]).abs();
-                                if dz > edge_depth_thresh {
-                                    max_edge = max_edge.max(0.28);
-                                }
-                                let nn = world_nrm[nidx];
-                                let ndot = dot3(n0, nn);
-                                if ndot < 0.72 {
-                                    let crease = ((0.72 - ndot) * 0.55).clamp(0.0, 0.26);
-                                    max_edge = max_edge.max(crease);
-                                }
-                            }
-                        }
-                        let factor = 1.0 - max_edge;
-                        col[0] *= factor;
-                        col[1] *= factor;
-                        col[2] *= factor;
-                    }
-
-                    // Wireframe overlay via same-triangle screen-space barycentric derivatives
-                    if opts.wireframe {
-                        let wb = wire_bary[idx];
-                        let my_tri = gbuf[idx].tri_idx;
-                        let wb_x = if x + 1 < wu && gbuf[idx + 1].tri_idx == my_tri {
-                            wire_bary[idx + 1]
-                        } else if x > 0 && gbuf[idx - 1].tri_idx == my_tri {
-                            wire_bary[idx - 1]
-                        } else {
-                            wb
-                        };
-                        let wb_y = if y + 1 < hu && gbuf[idx + wu].tri_idx == my_tri {
-                            wire_bary[idx + wu]
-                        } else if y > 0 && gbuf[idx - wu].tri_idx == my_tri {
-                            wire_bary[idx - wu]
-                        } else {
-                            wb
-                        };
-                        let mut min_px = f32::INFINITY;
-                        for c in 0..3 {
-                            let fw = ((wb_x[c] - wb[c]).abs() + (wb_y[c] - wb[c]).abs()).max(1e-4);
-                            min_px = min_px.min(wb[c] / fw);
-                        }
-                        let line_cov = (1.15 - min_px).clamp(0.0, 1.0);
-                        if line_cov > 0.0 {
-                            let wire_col = [0.04f32, 0.06, 0.09];
-                            let a = line_cov * 0.78;
-                            col[0] = col[0] * (1.0 - a) + wire_col[0] * a;
-                            col[1] = col[1] * (1.0 - a) + wire_col[1] * a;
-                            col[2] = col[2] * (1.0 - a) + wire_col[2] * a;
-                        }
-                    }
+                    let ao = (1.0 - (occ / 8.0) * 0.72).clamp(0.42, 1.0);
+                    col[0] *= ao;
+                    col[1] *= ao;
+                    col[2] *= ao;
                 }
 
-                let px = hdr_to_rgba8(col, 1.05);
-                let out_i = x * 4;
-                out_row[out_i..out_i + 4].copy_from_slice(&px);
+                // Depth, normal, and object-ID discontinuity silhouette edge darkening
+                if x > 0 && y > 0 && x + 1 < wu && y + 1 < hu && !emissive_mask[idx] {
+                    let neighbors = [idx - 1, idx + 1, idx - wu, idx + wu];
+                    let mut max_edge = 0.0f32;
+                    for &nidx in &neighbors {
+                        let nobj = obj_id_buf[nidx];
+                        if nobj == u32::MAX {
+                            max_edge = max_edge.max(0.32);
+                        } else {
+                            if nobj != obj {
+                                max_edge = max_edge.max(0.24);
+                            }
+                            let dz = (z0 - lin_depth[nidx]).abs();
+                            if dz > edge_depth_thresh {
+                                max_edge = max_edge.max(0.28);
+                            }
+                            let nn = world_nrm[nidx];
+                            let ndot = dot3(n0, nn);
+                            if ndot < 0.72 {
+                                let crease = ((0.72 - ndot) * 0.55).clamp(0.0, 0.26);
+                                max_edge = max_edge.max(crease);
+                            }
+                        }
+                    }
+                    let factor = 1.0 - max_edge;
+                    col[0] *= factor;
+                    col[1] *= factor;
+                    col[2] *= factor;
+                }
+
+                // Wireframe overlay via same-triangle screen-space barycentric derivatives
+                if opts.wireframe {
+                    let wb = wire_bary[idx];
+                    let my_tri = gbuf[idx].tri_idx;
+                    let wb_x = if x + 1 < wu && gbuf[idx + 1].tri_idx == my_tri {
+                        wire_bary[idx + 1]
+                    } else if x > 0 && gbuf[idx - 1].tri_idx == my_tri {
+                        wire_bary[idx - 1]
+                    } else {
+                        wb
+                    };
+                    let wb_y = if y + 1 < hu && gbuf[idx + wu].tri_idx == my_tri {
+                        wire_bary[idx + wu]
+                    } else if y > 0 && gbuf[idx - wu].tri_idx == my_tri {
+                        wire_bary[idx - wu]
+                    } else {
+                        wb
+                    };
+                    let mut min_px = f32::INFINITY;
+                    for c in 0..3 {
+                        let fw = ((wb_x[c] - wb[c]).abs() + (wb_y[c] - wb[c]).abs()).max(1e-4);
+                        min_px = min_px.min(wb[c] / fw);
+                    }
+                    let line_cov = (1.15 - min_px).clamp(0.0, 1.0);
+                    if line_cov > 0.0 {
+                        let wire_col = [0.04f32, 0.06, 0.09];
+                        let a = line_cov * 0.78;
+                        col[0] = col[0] * (1.0 - a) + wire_col[0] * a;
+                        col[1] = col[1] * (1.0 - a) + wire_col[1] * a;
+                        col[2] = col[2] * (1.0 - a) + wire_col[2] * a;
+                    }
+                }
             }
-        });
+
+            let px = hdr_to_rgba8(col, 1.05);
+            let out_i = x * 4;
+            out_row[out_i..out_i + 4].copy_from_slice(&px);
+        }
+    });
 
     // 6. Subtle 3D XYZ axis triad gizmo in bottom-left corner
     if opts.show_axes && w >= 96 && h >= 96 {
@@ -1311,16 +1277,7 @@ pub fn render_studio(scene: &Scene, frame: &EvaluatedFrame, opts: &StudioOptions
                     show_labels: opts.show_labels,
                     ssao: opts.ssao,
                 };
-                let buf = render_single_view(
-                    scene,
-                    frame,
-                    &tris,
-                    &materials,
-                    &scene_aabb,
-                    &cam,
-                    label,
-                    &sub_opts,
-                );
+                let buf = render_single_view(scene, frame, &tris, &materials, &scene_aabb, &cam, label, &sub_opts);
                 (ox, oy, buf)
             })
             .collect();
@@ -1338,16 +1295,7 @@ pub fn render_studio(scene: &Scene, frame: &EvaluatedFrame, opts: &StudioOptions
     } else {
         let aspect = w as f64 / h as f64;
         let (cam, label) = build_view_camera(scene, frame, opts.view, &scene_aabb, aspect, None);
-        render_single_view(
-            scene,
-            frame,
-            &tris,
-            &materials,
-            &scene_aabb,
-            &cam,
-            label,
-            opts,
-        )
+        render_single_view(scene, frame, &tris, &materials, &scene_aabb, &cam, label, opts)
     }
 }
 
@@ -1425,10 +1373,7 @@ pub fn render_filmstrip(
             if !obj.visible {
                 continue;
             }
-            let pts: Vec<Vec3> = frames
-                .iter()
-                .filter_map(|fr| object_center_at(scene, fr, id))
-                .collect();
+            let pts: Vec<Vec3> = frames.iter().filter_map(|fr| object_center_at(scene, fr, id)).collect();
             if pts.len() == frames.len() {
                 let mut total_dist = 0.0f64;
                 for w in pts.windows(2) {
@@ -1466,21 +1411,13 @@ pub fn render_filmstrip(
             let (tris, materials, _) = flatten_scene_tris(scene, fr);
 
             let frame_has_cam =
-                (Vec3::from_array(fr.camera_pos) - Vec3::from_array(fr.camera_target)).length_sq()
-                    > 1e-10;
+                (Vec3::from_array(fr.camera_pos) - Vec3::from_array(fr.camera_target)).length_sq() > 1e-10;
             let view_kind = if has_explicit_cam || frame_has_cam {
                 StudioView::Camera
             } else {
                 StudioView::Iso
             };
-            let (cam, _) = build_view_camera(
-                scene,
-                fr,
-                view_kind,
-                &global_aabb,
-                aspect,
-                Some(global_aabb),
-            );
+            let (cam, _) = build_view_camera(scene, fr, view_kind, &global_aabb, aspect, Some(global_aabb));
 
             let cell_opts = StudioOptions {
                 width: cell_w,
@@ -1492,16 +1429,7 @@ pub fn render_filmstrip(
                 ssao: true,
             };
 
-            let mut img = render_single_view(
-                scene,
-                fr,
-                &tris,
-                &materials,
-                &global_aabb,
-                &cam,
-                "",
-                &cell_opts,
-            );
+            let mut img = render_single_view(scene, fr, &tris, &materials, &global_aabb, &cam, "", &cell_opts);
 
             // Overlay motion trajectory polylines connecting centers across frames 0..=frame_idx
             if show_trails && frame_idx > 0 {
@@ -1517,21 +1445,9 @@ pub fn render_filmstrip(
                             let age = (s + 1) as f32 / seg_count as f32;
                             let alpha = (65.0 + 180.0 * age * age).round() as u8;
                             let radius = 0.8 + 0.9 * age;
-                            img.draw_thick_line(
-                                x0,
-                                y0,
-                                x1,
-                                y1,
-                                radius,
-                                [rgb[0], rgb[1], rgb[2], alpha],
-                            );
+                            img.draw_thick_line(x0, y0, x1, y1, radius, [rgb[0], rgb[1], rgb[2], alpha]);
                             if s + 1 < seg_count {
-                                img.draw_circle(
-                                    x1,
-                                    y1,
-                                    1.6,
-                                    [rgb[0], rgb[1], rgb[2], alpha.saturating_sub(20)],
-                                );
+                                img.draw_circle(x1, y1, 1.6, [rgb[0], rgb[1], rgb[2], alpha.saturating_sub(20)]);
                             }
                         }
                     }

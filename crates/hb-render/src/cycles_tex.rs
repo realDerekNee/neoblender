@@ -168,7 +168,11 @@ fn corner_grads(x0: u32, y0: u32, z0: u32, fx: f32, fy: f32, fz: f32) -> [f32; 8
     let mut g = [0.0f32; 8];
     for (k, gk) in g.iter_mut().enumerate() {
         let kk = k as u32;
-        let h = hash_uint3(x0.wrapping_add(kk & 1), y0.wrapping_add((kk >> 1) & 1), z0.wrapping_add(kk >> 2));
+        let h = hash_uint3(
+            x0.wrapping_add(kk & 1),
+            y0.wrapping_add((kk >> 1) & 1),
+            z0.wrapping_add(kk >> 2),
+        );
         let px = if k & 1 != 0 { fx - 1.0 } else { fx };
         let py = if k & 2 != 0 { fy - 1.0 } else { fy };
         let pz = if k & 4 != 0 { fz - 1.0 } else { fz };
@@ -265,7 +269,15 @@ pub enum WaveKind {
 }
 
 /// Wave Texture node with SIN profile (Cycles `svm_wave`), input already multiplied by `scale`.
-pub fn svm_wave_sin(kind: WaveKind, p_in: [f32; 3], distortion: f32, detail: f32, dscale: f32, droughness: f32, phase: f32) -> f32 {
+pub fn svm_wave_sin(
+    kind: WaveKind,
+    p_in: [f32; 3],
+    distortion: f32,
+    detail: f32,
+    dscale: f32,
+    droughness: f32,
+    phase: f32,
+) -> f32 {
     let p = [
         (p_in[0] + 0.000001) * 0.999999,
         (p_in[1] + 0.000001) * 0.999999,
@@ -307,7 +319,11 @@ pub fn svm_checker(p: [f32; 3]) -> f32 {
 
 #[inline]
 fn lerp3(a: [f32; 3], b: [f32; 3], t: f32) -> [f32; 3] {
-    [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t]
+    [
+        a[0] + (b[0] - a[0]) * t,
+        a[1] + (b[1] - a[1]) * t,
+        a[2] + (b[2] - a[2]) * t,
+    ]
 }
 
 /// Two-stop linear Color Ramp (constant outside the stops).
@@ -373,7 +389,15 @@ fn wood_fac(co: [f32; 3], scale: f32, ring_scale: f32) -> f32 {
 #[inline]
 fn marble_fac(co: [f32; 3], scale: f32) -> f32 {
     let s = scale.max(0.1);
-    svm_wave_sin(WaveKind::BandsDiagonal, [co[0] * s, co[1] * s, co[2] * s], 8.5, 6.0, 2.0, 0.6, 0.0)
+    svm_wave_sin(
+        WaveKind::BandsDiagonal,
+        [co[0] * s, co[1] * s, co[2] * s],
+        8.5,
+        6.0,
+        2.0,
+        0.6,
+        0.0,
+    )
 }
 
 #[inline]
@@ -392,17 +416,32 @@ pub fn eval_graph(proc: &ProceduralTex, base_color: [f32; 3], roughness: f32, co
 /// point), so bump mapping can reuse it instead of evaluating the noise graph twice.
 pub fn graph_from_fac(proc: &ProceduralTex, base_color: [f32; 3], roughness: f32, f: f32) -> TexSample {
     match *proc {
-        ProceduralTex::None => TexSample { albedo: base_color, roughness },
-        ProceduralTex::Noise { color2, .. } => TexSample { albedo: lerp3(base_color, color2, f.clamp(0.0, 1.0)), roughness },
-        ProceduralTex::Checker { color2, .. } => TexSample { albedo: if f == 1.0 { base_color } else { color2 }, roughness },
+        ProceduralTex::None => TexSample {
+            albedo: base_color,
+            roughness,
+        },
+        ProceduralTex::Noise { color2, .. } => TexSample {
+            albedo: lerp3(base_color, color2, f.clamp(0.0, 1.0)),
+            roughness,
+        },
+        ProceduralTex::Checker { color2, .. } => TexSample {
+            albedo: if f == 1.0 { base_color } else { color2 },
+            roughness,
+        },
         ProceduralTex::WoodGrain { color2, .. } => TexSample {
             albedo: color_ramp2(f, 0.2, color2, 0.8, base_color),
             roughness: map_range01(f, (roughness - 0.10).max(0.05), (roughness + 0.10).min(0.98)),
         },
-        ProceduralTex::Marble { color2, .. } => TexSample { albedo: color_ramp2(f, 0.25, base_color, 0.85, color2), roughness },
+        ProceduralTex::Marble { color2, .. } => TexSample {
+            albedo: color_ramp2(f, 0.25, base_color, 0.85, color2),
+            roughness,
+        },
         ProceduralTex::BrushedMetal { strength, .. } => {
             let delta = (strength * 0.6).clamp(0.02, 0.35);
-            TexSample { albedo: base_color, roughness: map_range01(f, (roughness - delta).max(0.02), (roughness + delta).min(0.95)) }
+            TexSample {
+                albedo: base_color,
+                roughness: map_range01(f, (roughness - delta).max(0.02), (roughness + delta).min(0.95)),
+            }
         }
     }
 }
@@ -420,7 +459,11 @@ mod tests {
         };
         for _ in 0..200_000 {
             let (x, y, z) = (r(), r(), r());
-            assert_eq!(super::perlin_3d(x, y, z).to_bits(), super::perlin_3d_scalar(x, y, z).to_bits(), "{x} {y} {z}");
+            assert_eq!(
+                super::perlin_3d(x, y, z).to_bits(),
+                super::perlin_3d_scalar(x, y, z).to_bits(),
+                "{x} {y} {z}"
+            );
         }
     }
 

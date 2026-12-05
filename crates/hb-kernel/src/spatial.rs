@@ -32,8 +32,16 @@ pub fn place_on(mesh: &mut TriMesh, target: &Aabb, gap: f64, center_xy: bool) {
         return;
     }
     let dz = (target.max.z + gap) - bb.min.z;
-    let dx = if center_xy { target.center().x - bb.center().x } else { 0.0 };
-    let dy = if center_xy { target.center().y - bb.center().y } else { 0.0 };
+    let dx = if center_xy {
+        target.center().x - bb.center().x
+    } else {
+        0.0
+    };
+    let dy = if center_xy {
+        target.center().y - bb.center().y
+    } else {
+        0.0
+    };
     mesh.transform(&Mat4::from_translation(Vec3::new(dx, dy, dz)));
 }
 

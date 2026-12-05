@@ -27,12 +27,18 @@ mod tests {
         ] {
             let src = std::fs::read_to_string(dir.join(name)).expect(name);
             let mut session = SceneSession::new();
-            let (summary, _) = session.eval_script(&src, true).unwrap_or_else(|e| panic!("{}: {}", name, e));
+            let (summary, _) = session
+                .eval_script(&src, true)
+                .unwrap_or_else(|e| panic!("{}: {}", name, e));
             assert!(summary.object_count >= 4, "{}: expected >=4 objs", name);
             assert!(summary.total_tris > 100, "{}: expected >100 tris", name);
             let lint = analyze_scene_lint(&session.scene, true);
             for p in &lint.parts {
-                assert!(p.stats.watertight, "{} part '{}' not watertight: {:?}", name, p.id, p.stats);
+                assert!(
+                    p.stats.watertight,
+                    "{} part '{}' not watertight: {:?}",
+                    name, p.id, p.stats
+                );
                 assert_eq!(p.stats.non_manifold_edges, 0, "{} part '{}' non-manifold", name, p.id);
             }
         }
@@ -43,11 +49,20 @@ mod tests {
         let helpers = |src: &str| -> Vec<String> {
             let mut s = SceneSession::new();
             s.eval_script(src, true).unwrap();
-            s.lint(false).warnings.into_iter().filter(|w| w.starts_with("HELPER[")).collect()
+            s.lint(false)
+                .warnings
+                .into_iter()
+                .filter(|w| w.starts_with("HELPER["))
+                .collect()
         };
-        let named = helpers("p = box(1,1,0.1) | ground()\nh = cyl(0.1, 0.3)\np = p | cut(h)\nt = box(0.1,0.1,0.1)\np = p | merge(t)");
+        let named = helpers(
+            "p = box(1,1,0.1) | ground()\nh = cyl(0.1, 0.3)\np = p | cut(h)\nt = box(0.1,0.1,0.1)\np = p | merge(t)",
+        );
         assert_eq!(named.len(), 2, "{named:?}");
-        assert!(named[0].starts_with("HELPER[h]: cut()") && named[1].starts_with("HELPER[t]: merge()"), "{named:?}");
+        assert!(
+            named[0].starts_with("HELPER[h]: cut()") && named[1].starts_with("HELPER[t]: merge()"),
+            "{named:?}"
+        );
         assert!(helpers("p = box(1,1,0.1) | cut(cyl(0.1, 0.3), at=[(0.2,0,0)])").is_empty());
         assert!(helpers("p = box(1,1,0.1)\n_h = cyl(0.1, 0.3)\np = p | cut(_h)").is_empty());
         assert!(helpers("p = box(1,1,0.1)\nh = cyl(0.1, 0.3)\np = p | cut(h)\nhide(h)").is_empty());
@@ -55,8 +70,13 @@ mod tests {
         // The base of a consuming pipe assigned to a new name, while it still overlaps the result.
         let base = helpers("bar = box(1,0.3,0.2)\n_post = cyl(0.1,0.4) | move(0.4,0,0.3)\npiece = bar | merge(_post)");
         assert_eq!(base.len(), 1, "{base:?}");
-        assert!(base[0].starts_with("HELPER[bar]: still visible after merge() into piece"), "{base:?}");
-        assert!(helpers("t = box(0.1,0.1,0.1) | move(0.5,0,0)\nteeth = t | array_radial(4)")[0].starts_with("HELPER[t]"));
+        assert!(
+            base[0].starts_with("HELPER[bar]: still visible after merge() into piece"),
+            "{base:?}"
+        );
+        assert!(
+            helpers("t = box(0.1,0.1,0.1) | move(0.5,0,0)\nteeth = t | array_radial(4)")[0].starts_with("HELPER[t]")
+        );
         // Deliberate copies: moved away, plain transforms, or a hidden result.
         assert!(helpers("a = box(1,1,1)\nb = a | cut(cyl(0.1,2)) | move(3,0,0)").is_empty());
         assert!(helpers("a = box(1,1,1)\nb = a | move(0.2,0,0)").is_empty());
@@ -66,12 +86,16 @@ mod tests {
     #[test]
     fn bare_mesh_statements_become_objects_or_explain() {
         let mut s = SceneSession::new();
-        let (sum, _) = s.eval_script("cube(0.5) | ground()\ncube(0.2) | move(1,0,0)\nbox(1,1,1)", true).unwrap();
+        let (sum, _) = s
+            .eval_script("cube(0.5) | ground()\ncube(0.2) | move(1,0,0)\nbox(1,1,1)", true)
+            .unwrap();
         assert_eq!(sum.object_count, 3);
         for id in ["cube", "cube_2", "box"] {
             assert!(s.scene.objects.contains_key(id), "missing {id}");
         }
-        let err = s.eval_script("plate = box(1,1,0.1)\nplate | cut(cyl(0.1, 1))", true).unwrap_err();
+        let err = s
+            .eval_script("plate = box(1,1,0.1)\nplate | cut(cyl(0.1, 1))", true)
+            .unwrap_err();
         assert!(err.starts_with("L2:") && err.contains("plate = plate | ..."), "{err}");
     }
 
@@ -79,11 +103,19 @@ mod tests {
     fn lint_flags_a_thin_part_piercing_a_slab() {
         // No triangle centroid of either part lies inside the other one.
         let mut s = SceneSession::new();
-        s.eval_script("top = box(1.2, 0.8, 0.05) | move(0, 0, 0.725)\nleg = box(0.06, 0.06, 0.7) | move(0.5, 0.3, 0.7)", true).unwrap();
+        s.eval_script(
+            "top = box(1.2, 0.8, 0.05) | move(0, 0, 0.725)\nleg = box(0.06, 0.06, 0.7) | move(0.5, 0.3, 0.7)",
+            true,
+        )
+        .unwrap();
         let text = s.lint(false).to_compact_text();
         assert!(text.contains("INTERSECT[leg <-> top]"), "{text}");
         // Resting on / touching is not an intersection.
-        s.eval_script("top = box(1.2, 0.8, 0.05) | move(0, 0, 0.725)\nleg = box(0.06, 0.06, 0.7) | move(0.5, 0.3, 0.35)", true).unwrap();
+        s.eval_script(
+            "top = box(1.2, 0.8, 0.05) | move(0, 0, 0.725)\nleg = box(0.06, 0.06, 0.7) | move(0.5, 0.3, 0.35)",
+            true,
+        )
+        .unwrap();
         assert!(!s.lint(false).to_compact_text().contains("INTERSECT"));
     }
 
@@ -97,20 +129,34 @@ mod tests {
         )
         .unwrap();
         let near = |a: [f64; 3], b: [f64; 3]| a.iter().zip(b).all(|(x, y)| (x - y).abs() < 1e-3);
-        assert!(near(s.scene.cameras.iter().find(|c| c.id == "a").unwrap().target, [0.0, 0.0, 0.25]));
-        let t = s.scene.animations.iter().find(|t| t.channel == hb_ir::AnimChannel::CameraTarget).unwrap();
+        assert!(near(
+            s.scene.cameras.iter().find(|c| c.id == "a").unwrap().target,
+            [0.0, 0.0, 0.25]
+        ));
+        let t = s
+            .scene
+            .animations
+            .iter()
+            .find(|t| t.channel == hb_ir::AnimChannel::CameraTarget)
+            .unwrap();
         assert!(near(t.keyframes[0].value, [0.0, 0.0, 1.0]));
-        assert!(matches!(s.scene.lights[0].kind, hb_ir::LightKind::Area { target, .. } if near(target, [0.0, 0.0, 0.25])));
+        assert!(
+            matches!(s.scene.lights[0].kind, hb_ir::LightKind::Area { target, .. } if near(target, [0.0, 0.0, 0.25]))
+        );
     }
 
     #[test]
     fn transactional_snapshot_rollback_and_delta_observe() {
         let mut s = SceneSession::new();
-        let (sum1, _) = s.eval_script(r#"a = box(1,1,1) | ground() | mat("gold")"#, true).unwrap();
+        let (sum1, _) = s
+            .eval_script(r#"a = box(1,1,1) | ground() | mat("gold")"#, true)
+            .unwrap();
         assert_eq!(sum1.object_count, 1);
         s.snapshot("v1");
 
-        let (sum2, diff2) = s.eval_script(r#"b = sphere(0.5) | on(a) | mat("clear_glass")"#, false).unwrap();
+        let (sum2, diff2) = s
+            .eval_script(r#"b = sphere(0.5) | on(a) | mat("clear_glass")"#, false)
+            .unwrap();
         assert_eq!(sum2.object_count, 2);
         assert_eq!(diff2.added, vec!["b".to_string()]);
         assert_eq!(diff2.unchanged_count, 1);
@@ -147,9 +193,14 @@ rig("arm") {
             (d.x * d.x + d.y * d.y).sqrt()
         };
         let reach = r#"ik("arm", tip="forearm", 0..40, from=(0, 0.7, 1.2), to=(0.5, 0.5, 0.6), ease="linear""#;
-        assert!(base_tilt(&format!("{reach})"), 40.0) > 0.01, "default chain=0 moves the base");
+        assert!(
+            base_tilt(&format!("{reach})"), 40.0) > 0.01,
+            "default chain=0 moves the base"
+        );
         assert!(base_tilt(&format!("{reach}, chain=2)"), 40.0) < 1e-12);
-        let two_legs = format!("{reach}, chain=2)\nik(\"arm\", tip=\"forearm\", 40..60, from=(0.5, 0.5, 0.6), to=(-0.4, 0.5, 0.8))");
+        let two_legs = format!(
+            "{reach}, chain=2)\nik(\"arm\", tip=\"forearm\", 40..60, from=(0.5, 0.5, 0.6), to=(-0.4, 0.5, 0.8))"
+        );
         assert!(base_tilt(&two_legs, 50.0) < 1e-12, "second ik() keeps chain=2");
         let mut s = SceneSession::new();
         let err = s.eval_script(&format!("{rig}{reach}, chain=-1)"), true).unwrap_err();
@@ -160,7 +211,8 @@ rig("arm") {
     fn robot_arm_ik_evaluates_along_timeline() {
         let src = std::fs::read_to_string(
             std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/03_robot_arm_ik.hb"),
-        ).unwrap();
+        )
+        .unwrap();
         let mut s = SceneSession::new();
         s.eval_script(&src, true).unwrap();
         let f0 = evaluate_frame(&s.scene, 0.0);

@@ -24,5 +24,9 @@ fn main() {
         let bytes = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
         line.push(format!("{ext} {:.2} ms ({bytes} B)", med(&mut t)));
     }
-    println!("{}: {} (medians over {n})", args[1].rsplit('/').next().unwrap(), line.join(", "));
+    println!(
+        "{}: {} (medians over {n})",
+        args[1].rsplit('/').next().unwrap(),
+        line.join(", ")
+    );
 }

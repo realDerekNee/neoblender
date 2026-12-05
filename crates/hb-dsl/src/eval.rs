@@ -73,9 +73,7 @@ impl Value {
             Value::Tuple(v) | Value::List(v) if v.len() == 3 => {
                 Ok([v[0].as_f64(ctx)?, v[1].as_f64(ctx)?, v[2].as_f64(ctx)?])
             }
-            Value::Tuple(v) | Value::List(v) if v.len() == 2 => {
-                Ok([v[0].as_f64(ctx)?, v[1].as_f64(ctx)?, 0.0])
-            }
+            Value::Tuple(v) | Value::List(v) if v.len() == 2 => Ok([v[0].as_f64(ctx)?, v[1].as_f64(ctx)?, 0.0]),
             Value::Number(n) => Ok([*n, *n, *n]),
             _ => Err(format!("{}: expected (x,y,z) vector, got {}", ctx, self.kind_name())),
         }
@@ -83,9 +81,7 @@ impl Value {
 
     fn as_vec2(&self, ctx: &str) -> Result<[f64; 2], String> {
         match self {
-            Value::Tuple(v) | Value::List(v) if v.len() >= 2 => {
-                Ok([v[0].as_f64(ctx)?, v[1].as_f64(ctx)?])
-            }
+            Value::Tuple(v) | Value::List(v) if v.len() >= 2 => Ok([v[0].as_f64(ctx)?, v[1].as_f64(ctx)?]),
             Value::Number(n) => Ok([*n, *n]),
             _ => Err(format!("{}: expected (x,y) pair, got {}", ctx, self.kind_name())),
         }
@@ -103,21 +99,33 @@ impl Value {
                 let r = u8::from_str_radix(&s[1..3], 16).unwrap_or(255) as f32 / 255.0;
                 let g = u8::from_str_radix(&s[3..5], 16).unwrap_or(255) as f32 / 255.0;
                 let b = u8::from_str_radix(&s[5..7], 16).unwrap_or(255) as f32 / 255.0;
-                let to_lin = |c: f32| if c <= 0.04045 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) };
+                let to_lin = |c: f32| {
+                    if c <= 0.04045 {
+                        c / 12.92
+                    } else {
+                        ((c + 0.055) / 1.055).powf(2.4)
+                    }
+                };
                 Ok([to_lin(r), to_lin(g), to_lin(b)])
             }
-            _ => Err(format!("{}: expected #rrggbb or (r,g,b) color, got {}", ctx, self.kind_name())),
+            _ => Err(format!(
+                "{}: expected #rrggbb or (r,g,b) color, got {}",
+                ctx,
+                self.kind_name()
+            )),
         }
     }
 
     fn as_range(&self, ctx: &str) -> Result<(f64, f64), String> {
         match self {
             Value::Range(a, b) => Ok((*a, *b)),
-            Value::Tuple(v) | Value::List(v) if v.len() == 2 => {
-                Ok((v[0].as_f64(ctx)?, v[1].as_f64(ctx)?))
-            }
+            Value::Tuple(v) | Value::List(v) if v.len() == 2 => Ok((v[0].as_f64(ctx)?, v[1].as_f64(ctx)?)),
             Value::Number(n) => Ok((*n, *n)),
-            _ => Err(format!("{}: expected frame range start..end, got {}", ctx, self.kind_name())),
+            _ => Err(format!(
+                "{}: expected frame range start..end, got {}",
+                ctx,
+                self.kind_name()
+            )),
         }
     }
 
@@ -261,18 +269,30 @@ impl SceneSession {
                 HelperUse::Base { op, into } => {
                     // Only when the two still overlap: `b = a | cut(h) | move(2,0,0)` is a deliberate copy.
                     let overlap = visible(into)
-                        && match (self.resolve_aabb(&Value::ObjectRef(id.clone()), "lint"), self.resolve_aabb(&Value::ObjectRef(into.clone()), "lint")) {
-                            (Ok(a), Ok(b)) => (0..3).all(|k| a.min.to_array()[k].max(b.min.to_array()[k]) + 1e-6 < a.max.to_array()[k].min(b.max.to_array()[k])),
+                        && match (
+                            self.resolve_aabb(&Value::ObjectRef(id.clone()), "lint"),
+                            self.resolve_aabb(&Value::ObjectRef(into.clone()), "lint"),
+                        ) {
+                            (Ok(a), Ok(b)) => (0..3).all(|k| {
+                                a.min.to_array()[k].max(b.min.to_array()[k]) + 1e-6
+                                    < a.max.to_array()[k].min(b.max.to_array()[k])
+                            }),
                             _ => false,
                         };
                     if !overlap {
                         continue;
                     }
-                    let effect = if *op == "cut" || *op == "intersect" { "covers it" } else { "doubles part of it" };
+                    let effect = if *op == "cut" || *op == "intersect" {
+                        "covers it"
+                    } else {
+                        "doubles part of it"
+                    };
                     format!("still visible after {op}() into {into} ({effect})")
                 }
             };
-            report.warnings.push(format!("HELPER[{id}]: {what}; rename to _{id} (hidden helper) or hide({id})"));
+            report.warnings.push(format!(
+                "HELPER[{id}]: {what}; rename to _{id} (hidden helper) or hide({id})"
+            ));
         }
         report
     }
@@ -334,8 +354,13 @@ impl SceneSession {
                     e = lhs;
                 }
                 if let (Some(op), Expr::Ident(root)) = (base_use, e) {
-                    if root != name && matches!(self.vars.get(root), Some(Value::ObjectRef(_))) && !name.starts_with('_') {
-                        self.helpers.entry(root.clone()).or_insert(HelperUse::Base { op, into: name.clone() });
+                    if root != name
+                        && matches!(self.vars.get(root), Some(Value::ObjectRef(_)))
+                        && !name.starts_with('_')
+                    {
+                        self.helpers
+                            .entry(root.clone())
+                            .or_insert(HelperUse::Base { op, into: name.clone() });
                     }
                 }
                 let val = self.eval_expr(expr).map_err(|e| format!("L{}: {}", line, e))?;
@@ -389,13 +414,32 @@ impl SceneSession {
             }
             Stmt::RigBlock { id, origin, body, line } => {
                 let args = self.eval_args(origin).map_err(|e| format!("L{}: {}", line, e))?;
-                let pos = args.kw.get("pos").map(|v| v.as_vec3("pos")).transpose()?.unwrap_or([0.0; 3]);
-                let rot = args.kw.get("rot").map(|v| v.as_vec3("rot")).transpose()?.unwrap_or([0.0; 3]);
+                let pos = args
+                    .kw
+                    .get("pos")
+                    .map(|v| v.as_vec3("pos"))
+                    .transpose()?
+                    .unwrap_or([0.0; 3]);
+                let rot = args
+                    .kw
+                    .get("rot")
+                    .map(|v| v.as_vec3("rot"))
+                    .transpose()?
+                    .unwrap_or([0.0; 3]);
                 let mut bones: Vec<Bone> = Vec::new();
                 let mut bone_tails: HashMap<String, [f64; 3]> = HashMap::new();
 
                 for bs in body {
-                    if let Stmt::Expr { expr: Expr::Call { name, args: bargs, line: bl }, .. } = bs {
+                    if let Stmt::Expr {
+                        expr:
+                            Expr::Call {
+                                name,
+                                args: bargs,
+                                line: bl,
+                            },
+                        ..
+                    } = bs
+                    {
                         if name == "bone" {
                             let ea = self.eval_args(bargs).map_err(|e| format!("L{}: {}", bl, e))?;
                             let bname = ea.str_or(0, "name", "bone")?;
@@ -403,7 +447,9 @@ impl SceneSession {
                             let head = if let Some(hv) = ea.kw.get("head") {
                                 hv.as_vec3("head")?
                             } else if let Some(ref p) = parent {
-                                *bone_tails.get(p).ok_or_else(|| format!("L{}: parent bone '{}' not found", bl, p))?
+                                *bone_tails
+                                    .get(p)
+                                    .ok_or_else(|| format!("L{}: parent bone '{}' not found", bl, p))?
                             } else {
                                 [0.0, 0.0, 0.0]
                             };
@@ -417,7 +463,13 @@ impl SceneSession {
                             };
                             let roll_deg = ea.f64_or(99, "roll", 0.0)?;
                             bone_tails.insert(bname.clone(), tail);
-                            bones.push(Bone { name: bname, parent, head, tail, roll_deg });
+                            bones.push(Bone {
+                                name: bname,
+                                parent,
+                                head,
+                                tail,
+                                roll_deg,
+                            });
                         } else {
                             return Err(format!("L{}: expected bone(...) inside rig block, got '{}'", bl, name));
                         }
@@ -428,7 +480,11 @@ impl SceneSession {
                     id.clone(),
                     Rig {
                         id: id.clone(),
-                        origin: Transform { translation: pos, rotation_deg: rot, scale: [1.0; 3] },
+                        origin: Transform {
+                            translation: pos,
+                            rotation_deg: rot,
+                            scale: [1.0; 3],
+                        },
                         bones,
                     },
                 );
@@ -517,14 +573,20 @@ impl SceneSession {
                     keep_origin: false,
                 })
             }
-            other => Err(format!("{}: expected mesh or object reference, got {}", ctx, other.kind_name())),
+            other => Err(format!(
+                "{}: expected mesh or object reference, got {}",
+                ctx,
+                other.kind_name()
+            )),
         }
     }
 
     /// A look-at point: `(x,y,z)`, or an object / mesh value (its bounding-box center).
     fn target_point(&self, val: &Value, ctx: &str) -> Result<[f64; 3], String> {
         match val {
-            Value::Mesh(_) | Value::ObjectRef(_) | Value::String(_) => Ok(self.resolve_aabb(val, ctx)?.center().to_array()),
+            Value::Mesh(_) | Value::ObjectRef(_) | Value::String(_) => {
+                Ok(self.resolve_aabb(val, ctx)?.center().to_array())
+            }
             _ => val.as_vec3("target"),
         }
     }
@@ -610,10 +672,8 @@ impl SceneSession {
                 match v {
                     Value::Number(n) => Ok(Value::Number(-n)),
                     Value::Tuple(xs) => {
-                        let negs: Result<Vec<Value>, String> = xs
-                            .into_iter()
-                            .map(|x| Ok(Value::Number(-x.as_f64("neg")?)))
-                            .collect();
+                        let negs: Result<Vec<Value>, String> =
+                            xs.into_iter().map(|x| Ok(Value::Number(-x.as_f64("neg")?))).collect();
                         Ok(Value::Tuple(negs?))
                     }
                     _ => Err("unary '-' requires number or vector".into()),
@@ -626,7 +686,13 @@ impl SceneSession {
                     BinOp::Add => a + b,
                     BinOp::Sub => a - b,
                     BinOp::Mul => a * b,
-                    BinOp::Div => if b.abs() > 1e-12 { a / b } else { 0.0 },
+                    BinOp::Div => {
+                        if b.abs() > 1e-12 {
+                            a / b
+                        } else {
+                            0.0
+                        }
+                    }
                 }))
             }
             Expr::Call { name, args, .. } => self.eval_call(name, args),
@@ -643,8 +709,8 @@ impl SceneSession {
             // === Scene configuration ===
             "units" => {
                 let u = a.str_or(0, "unit", "m")?;
-                self.scene.units = Units::from_str_loose(&u)
-                    .ok_or_else(|| format!("unknown unit '{}' (use m, cm, mm, in, ft)", u))?;
+                self.scene.units =
+                    Units::from_str_loose(&u).ok_or_else(|| format!("unknown unit '{}' (use m, cm, mm, in, ft)", u))?;
                 Ok(Value::Unit)
             }
             "timeline" => {
@@ -657,7 +723,11 @@ impl SceneSession {
                 } else {
                     120
                 };
-                self.scene.timeline = Timeline { fps, start_frame: start, end_frame: end };
+                self.scene.timeline = Timeline {
+                    fps,
+                    start_frame: start,
+                    end_frame: end,
+                };
                 Ok(Value::Unit)
             }
             "env" => {
@@ -672,22 +742,21 @@ impl SceneSession {
                     _ => EnvPreset::StudioSoftbox,
                 };
                 let strength = a.f64_or(1, "strength", 1.0)? as f32;
-                let bg_color = a
-                    .kw
-                    .get("bg")
-                    .or_else(|| a.kw.get("color"))
-                    .map(|v| v.as_color("bg"))
-                    .transpose()?
-                    .unwrap_or(self.scene.environment.bg_color);
+                let bg_color =
+                    a.kw.get("bg")
+                        .or_else(|| a.kw.get("color"))
+                        .map(|v| v.as_color("bg"))
+                        .transpose()?
+                        .unwrap_or(self.scene.environment.bg_color);
                 let hdri_path = a.kw.get("hdri").map(|v| v.as_str("hdri")).transpose()?;
                 let fog_density = a.f64_or(99, "fog", a.f64_or(99, "fog_density", 0.0)?)? as f32;
-                let fog_color = a
-                    .kw
-                    .get("fog_color")
-                    .map(|v| v.as_color("fog_color"))
-                    .transpose()?
-                    .unwrap_or([0.85, 0.90, 0.96]);
-                let fog_anisotropy = (a.f64_or(99, "fog_anisotropy", a.f64_or(99, "anisotropy", 0.0)?)? as f32).clamp(-0.95, 0.95);
+                let fog_color =
+                    a.kw.get("fog_color")
+                        .map(|v| v.as_color("fog_color"))
+                        .transpose()?
+                        .unwrap_or([0.85, 0.90, 0.96]);
+                let fog_anisotropy =
+                    (a.f64_or(99, "fog_anisotropy", a.f64_or(99, "anisotropy", 0.0)?)? as f32).clamp(-0.95, 0.95);
                 self.scene.environment = Environment {
                     preset,
                     strength,
@@ -805,20 +874,18 @@ impl SceneSession {
 
             // === O(V) Instancing ===
             "inst" | "instance" => {
-                let proto_val = a.get(0, "proto").ok_or("inst requires a prototype mesh or object")?.clone();
+                let proto_val = a
+                    .get(0, "proto")
+                    .ok_or("inst requires a prototype mesh or object")?
+                    .clone();
                 let proto = self.resolve_mesh_part(proto_val, "inst")?;
                 let at_val = a.get(1, "at").ok_or("inst requires at=[(x,y,z), ...]")?;
                 let positions = parse_vec3_list(at_val, "inst.at")?;
-                let rots = a
-                    .kw
-                    .get("rot")
-                    .map(|v| parse_vec3_list(v, "inst.rot"))
-                    .transpose()?;
-                let scales = a
-                    .kw
-                    .get("scale")
-                    .map(|v| parse_vec3_list(v, "inst.scale"))
-                    .transpose()?;
+                let rots = a.kw.get("rot").map(|v| parse_vec3_list(v, "inst.rot")).transpose()?;
+                let scales =
+                    a.kw.get("scale")
+                        .map(|v| parse_vec3_list(v, "inst.scale"))
+                        .transpose()?;
                 let prefix = a.str_or(99, "prefix", "inst")?;
                 let mat_override = a.kw.get("mat").map(|v| v.as_str("mat")).transpose()?;
 
@@ -847,7 +914,11 @@ impl SceneSession {
                             id: obj_id,
                             mesh_id: shared_mesh_id.clone(),
                             material_id: mat_id.clone(),
-                            transform: Transform { translation: *pos, rotation_deg: rot, scale },
+                            transform: Transform {
+                                translation: *pos,
+                                rotation_deg: rot,
+                                scale,
+                            },
                             parent: proto.parent.clone(),
                             rig_attach: None,
                             visible: true,
@@ -863,13 +934,24 @@ impl SceneSession {
             "light_sun" => {
                 self.light_counter += 1;
                 let id = a.str_or(0, "id", &format!("sun_{}", self.light_counter))?;
-                let dir = a.kw.get("dir").map(|v| v.as_vec3("dir")).transpose()?.unwrap_or([-0.6, -0.5, -1.0]);
+                let dir =
+                    a.kw.get("dir")
+                        .map(|v| v.as_vec3("dir"))
+                        .transpose()?
+                        .unwrap_or([-0.6, -0.5, -1.0]);
                 let energy = a.f64_or(99, "energy", 3.5)? as f32;
                 let angle_deg = a.f64_or(99, "angle", 1.5)?;
-                let color = a.kw.get("color").map(|v| v.as_color("color")).transpose()?.unwrap_or([1.0, 0.96, 0.90]);
+                let color =
+                    a.kw.get("color")
+                        .map(|v| v.as_color("color"))
+                        .transpose()?
+                        .unwrap_or([1.0, 0.96, 0.90]);
                 self.scene.lights.push(Light {
                     id,
-                    kind: LightKind::Sun { direction: dir, angle_deg },
+                    kind: LightKind::Sun {
+                        direction: dir,
+                        angle_deg,
+                    },
                     color,
                     energy,
                 });
@@ -878,11 +960,27 @@ impl SceneSession {
             "light_area" => {
                 self.light_counter += 1;
                 let id = a.str_or(0, "id", &format!("area_{}", self.light_counter))?;
-                let position = a.kw.get("pos").map(|v| v.as_vec3("pos")).transpose()?.unwrap_or([3.0, -3.0, 4.0]);
-                let target = a.kw.get("target").map(|v| self.target_point(v, "light_area.target")).transpose()?.unwrap_or([0.0, 0.0, 0.5]);
-                let size = a.kw.get("size").map(|v| v.as_vec2("size")).transpose()?.unwrap_or([2.0, 2.0]);
+                let position =
+                    a.kw.get("pos")
+                        .map(|v| v.as_vec3("pos"))
+                        .transpose()?
+                        .unwrap_or([3.0, -3.0, 4.0]);
+                let target =
+                    a.kw.get("target")
+                        .map(|v| self.target_point(v, "light_area.target"))
+                        .transpose()?
+                        .unwrap_or([0.0, 0.0, 0.5]);
+                let size =
+                    a.kw.get("size")
+                        .map(|v| v.as_vec2("size"))
+                        .transpose()?
+                        .unwrap_or([2.0, 2.0]);
                 let energy = a.f64_or(99, "energy", 180.0)? as f32;
-                let color = a.kw.get("color").map(|v| v.as_color("color")).transpose()?.unwrap_or([1.0, 0.97, 0.92]);
+                let color =
+                    a.kw.get("color")
+                        .map(|v| v.as_color("color"))
+                        .transpose()?
+                        .unwrap_or([1.0, 0.97, 0.92]);
                 self.scene.lights.push(Light {
                     id,
                     kind: LightKind::Area { position, target, size },
@@ -894,10 +992,18 @@ impl SceneSession {
             "light_point" => {
                 self.light_counter += 1;
                 let id = a.str_or(0, "id", &format!("point_{}", self.light_counter))?;
-                let position = a.kw.get("pos").map(|v| v.as_vec3("pos")).transpose()?.unwrap_or([2.0, -2.0, 3.0]);
+                let position =
+                    a.kw.get("pos")
+                        .map(|v| v.as_vec3("pos"))
+                        .transpose()?
+                        .unwrap_or([2.0, -2.0, 3.0]);
                 let radius = a.f64_or(99, "radius", 0.15)?;
                 let energy = a.f64_or(99, "energy", 100.0)? as f32;
-                let color = a.kw.get("color").map(|v| v.as_color("color")).transpose()?.unwrap_or([1.0, 1.0, 1.0]);
+                let color =
+                    a.kw.get("color")
+                        .map(|v| v.as_color("color"))
+                        .transpose()?
+                        .unwrap_or([1.0, 1.0, 1.0]);
                 self.scene.lights.push(Light {
                     id,
                     kind: LightKind::Point { position, radius },
@@ -909,15 +1015,32 @@ impl SceneSession {
             "light_spot" => {
                 self.light_counter += 1;
                 let id = a.str_or(0, "id", &format!("spot_{}", self.light_counter))?;
-                let position = a.kw.get("pos").map(|v| v.as_vec3("pos")).transpose()?.unwrap_or([3.0, -3.0, 4.0]);
-                let target = a.kw.get("target").map(|v| self.target_point(v, "light_spot.target")).transpose()?.unwrap_or([0.0, 0.0, 0.5]);
+                let position =
+                    a.kw.get("pos")
+                        .map(|v| v.as_vec3("pos"))
+                        .transpose()?
+                        .unwrap_or([3.0, -3.0, 4.0]);
+                let target =
+                    a.kw.get("target")
+                        .map(|v| self.target_point(v, "light_spot.target"))
+                        .transpose()?
+                        .unwrap_or([0.0, 0.0, 0.5]);
                 let spot_deg = a.f64_or(99, "spot", 45.0)?;
                 let blend = a.f64_or(99, "blend", 0.2)?;
                 let energy = a.f64_or(99, "energy", 240.0)? as f32;
-                let color = a.kw.get("color").map(|v| v.as_color("color")).transpose()?.unwrap_or([1.0, 0.98, 0.95]);
+                let color =
+                    a.kw.get("color")
+                        .map(|v| v.as_color("color"))
+                        .transpose()?
+                        .unwrap_or([1.0, 0.98, 0.95]);
                 self.scene.lights.push(Light {
                     id,
-                    kind: LightKind::Spot { position, target, spot_deg, blend },
+                    kind: LightKind::Spot {
+                        position,
+                        target,
+                        spot_deg,
+                        blend,
+                    },
                     color,
                     energy,
                 });
@@ -927,7 +1050,11 @@ impl SceneSession {
             // === Cameras (with Smart Auto-Framing!) ===
             "cam" | "camera" => {
                 let id = a.str_or(0, "id", "main")?;
-                let position = a.kw.get("pos").map(|v| v.as_vec3("pos")).transpose()?.unwrap_or([4.0, -4.0, 3.0]);
+                let position =
+                    a.kw.get("pos")
+                        .map(|v| v.as_vec3("pos"))
+                        .transpose()?
+                        .unwrap_or([4.0, -4.0, 3.0]);
                 let target = if let Some(tv) = a.kw.get("target") {
                     self.target_point(tv, "cam.target")?
                 } else if let Some(lv) = a.kw.get("look_at") {
@@ -945,7 +1072,11 @@ impl SceneSession {
                         Value::List(xs) => xs.iter().map(|x| x.as_str("frame")).collect::<Result<Vec<_>, _>>()?,
                         _ => Vec::new(),
                     };
-                    let ang = a.kw.get("angle").map(|v| v.as_vec2("angle")).transpose()?.unwrap_or([38.0, 24.0]);
+                    let ang =
+                        a.kw.get("angle")
+                            .map(|v| v.as_vec2("angle"))
+                            .transpose()?
+                            .unwrap_or([38.0, 24.0]);
                     let fill = a.f64_or(99, "fill", 0.72)?;
                     Some(AutoFrameSpec {
                         target_ids,
@@ -980,11 +1111,19 @@ impl SceneSession {
             // === Animation Verbs ===
             "anim" => {
                 let target_id = a.str_or(0, "target", "")?;
-                let (f0, f1) = a.get(1, "frames").ok_or("anim requires frame range start..end")?.as_range("anim")?;
+                let (f0, f1) = a
+                    .get(1, "frames")
+                    .ok_or("anim requires frame range start..end")?
+                    .as_range("anim")?;
                 let ease = Easing::from_name(&a.str_or(99, "ease", "cubic_in_out")?);
                 self.extend_timeline(f1 as u32);
 
-                let base_tr = self.scene.objects.get(&target_id).map(|o| o.transform).unwrap_or_default();
+                let base_tr = self
+                    .scene
+                    .objects
+                    .get(&target_id)
+                    .map(|o| o.transform)
+                    .unwrap_or_default();
                 if let Some(mv) = a.kw.get("move") {
                     let d = mv.as_vec3("move")?;
                     let p0 = base_tr.translation;
@@ -992,31 +1131,51 @@ impl SceneSession {
                     self.push_track(&target_id, AnimChannel::Translation, f0, p0, f1, p1, ease);
                 }
                 if let Some(to_p) = a.kw.get("to_pos") {
-                    let p0 = a.kw.get("from_pos").map(|v| v.as_vec3("from_pos")).transpose()?.unwrap_or(base_tr.translation);
+                    let p0 =
+                        a.kw.get("from_pos")
+                            .map(|v| v.as_vec3("from_pos"))
+                            .transpose()?
+                            .unwrap_or(base_tr.translation);
                     let p1 = to_p.as_vec3("to_pos")?;
                     self.push_track(&target_id, AnimChannel::Translation, f0, p0, f1, p1, ease);
                 }
                 if let Some(rv) = a.kw.get("rot") {
                     let d = rv.as_vec3("rot")?;
-                    let r0 = a.kw.get("from_rot").map(|v| v.as_vec3("from_rot")).transpose()?.unwrap_or(base_tr.rotation_deg);
+                    let r0 =
+                        a.kw.get("from_rot")
+                            .map(|v| v.as_vec3("from_rot"))
+                            .transpose()?
+                            .unwrap_or(base_tr.rotation_deg);
                     let r1 = [r0[0] + d[0], r0[1] + d[1], r0[2] + d[2]];
                     self.push_track(&target_id, AnimChannel::RotationDeg, f0, r0, f1, r1, ease);
                 }
                 if let Some(sv) = a.kw.get("scale") {
                     let s1 = sv.as_vec3("scale")?;
-                    let s0 = a.kw.get("from_scale").map(|v| v.as_vec3("from_scale")).transpose()?.unwrap_or(base_tr.scale);
+                    let s0 =
+                        a.kw.get("from_scale")
+                            .map(|v| v.as_vec3("from_scale"))
+                            .transpose()?
+                            .unwrap_or(base_tr.scale);
                     self.push_track(&target_id, AnimChannel::Scale, f0, s0, f1, s1, ease);
                 }
                 Ok(Value::Unit)
             }
             "turntable" => {
                 let target_id = a.str_or(0, "target", "")?;
-                let (f0, f1) = a.get(1, "frames").ok_or("turntable requires start..end")?.as_range("turntable")?;
+                let (f0, f1) = a
+                    .get(1, "frames")
+                    .ok_or("turntable requires start..end")?
+                    .as_range("turntable")?;
                 let deg = a.f64_or(2, "deg", 360.0)?;
                 let axis = a.str_or(99, "axis", "z")?;
                 let ease = Easing::from_name(&a.str_or(99, "ease", "linear")?);
                 self.extend_timeline(f1 as u32);
-                let base = self.scene.objects.get(&target_id).map(|o| o.transform.rotation_deg).unwrap_or([0.0; 3]);
+                let base = self
+                    .scene
+                    .objects
+                    .get(&target_id)
+                    .map(|o| o.transform.rotation_deg)
+                    .unwrap_or([0.0; 3]);
                 let mut end = base;
                 match axis.to_ascii_lowercase().as_str() {
                     "x" => end[0] += deg,
@@ -1028,7 +1187,11 @@ impl SceneSession {
             }
             "orbit_cam" => {
                 let cam_id = a.str_or(0, "cam", "main")?;
-                let (f0, f1) = a.get(1, "frames").or_else(|| a.get(2, "frames")).ok_or("orbit_cam requires start..end")?.as_range("orbit_cam")?;
+                let (f0, f1) = a
+                    .get(1, "frames")
+                    .or_else(|| a.get(2, "frames"))
+                    .ok_or("orbit_cam requires start..end")?
+                    .as_range("orbit_cam")?;
                 let target = if let Some(tv) = a.kw.get("target") {
                     self.target_point(tv, "orbit_cam.target")?
                 } else {
@@ -1054,7 +1217,11 @@ impl SceneSession {
                         target[1] + radius * el.cos() * az.sin(),
                         target[2] + radius * el.sin(),
                     ];
-                    pos_kfs.push(Keyframe { frame: fr, value: p, easing: Easing::Linear });
+                    pos_kfs.push(Keyframe {
+                        frame: fr,
+                        value: p,
+                        easing: Easing::Linear,
+                    });
                 }
                 self.scene.animations.push(AnimTrack {
                     target_id: cam_id.clone(),
@@ -1065,27 +1232,56 @@ impl SceneSession {
                     target_id: cam_id,
                     channel: AnimChannel::CameraTarget,
                     keyframes: vec![
-                        Keyframe { frame: f0, value: target, easing: Easing::Linear },
-                        Keyframe { frame: f1, value: target, easing: Easing::Linear },
+                        Keyframe {
+                            frame: f0,
+                            value: target,
+                            easing: Easing::Linear,
+                        },
+                        Keyframe {
+                            frame: f1,
+                            value: target,
+                            easing: Easing::Linear,
+                        },
                     ],
                 });
                 Ok(Value::Unit)
             }
             "dolly_cam" => {
                 let cam_id = a.str_or(0, "cam", "main")?;
-                let (f0, f1) = a.get(1, "frames").ok_or("dolly_cam requires start..end")?.as_range("dolly_cam")?;
-                let from = a.kw.get("from").ok_or("dolly_cam requires from=(x,y,z)")?.as_vec3("from")?;
+                let (f0, f1) = a
+                    .get(1, "frames")
+                    .ok_or("dolly_cam requires start..end")?
+                    .as_range("dolly_cam")?;
+                let from =
+                    a.kw.get("from")
+                        .ok_or("dolly_cam requires from=(x,y,z)")?
+                        .as_vec3("from")?;
                 let to = a.kw.get("to").ok_or("dolly_cam requires to=(x,y,z)")?.as_vec3("to")?;
-                let target = a.kw.get("target").map(|v| self.target_point(v, "dolly_cam.target")).transpose()?.unwrap_or([0.0, 0.0, 0.5]);
+                let target =
+                    a.kw.get("target")
+                        .map(|v| self.target_point(v, "dolly_cam.target"))
+                        .transpose()?
+                        .unwrap_or([0.0, 0.0, 0.5]);
                 let ease = Easing::from_name(&a.str_or(99, "ease", "cubic_in_out")?);
                 self.extend_timeline(f1 as u32);
                 self.push_track(&cam_id, AnimChannel::CameraPos, f0, from, f1, to, ease);
-                self.push_track(&cam_id, AnimChannel::CameraTarget, f0, target, f1, target, Easing::Linear);
+                self.push_track(
+                    &cam_id,
+                    AnimChannel::CameraTarget,
+                    f0,
+                    target,
+                    f1,
+                    target,
+                    Easing::Linear,
+                );
                 Ok(Value::Unit)
             }
             "follow_path" => {
                 let target_id = a.str_or(0, "target", "")?;
-                let (f0, f1) = a.get(1, "frames").ok_or("follow_path requires start..end")?.as_range("follow_path")?;
+                let (f0, f1) = a
+                    .get(1, "frames")
+                    .ok_or("follow_path requires start..end")?
+                    .as_range("follow_path")?;
                 let pts = parse_vec3_list(a.kw.get("points").ok_or("follow_path requires points=[...]")?, "points")?;
                 let ease = Easing::from_name(&a.str_or(99, "ease", "cubic_in_out")?);
                 self.extend_timeline(f1 as u32);
@@ -1094,7 +1290,11 @@ impl SceneSession {
                     let m = pts.len() - 1;
                     for (i, &p) in pts.iter().enumerate() {
                         let fr = f0 + (f1 - f0) * (i as f64 / m as f64);
-                        kfs.push(Keyframe { frame: fr, value: p, easing: ease });
+                        kfs.push(Keyframe {
+                            frame: fr,
+                            value: p,
+                            easing: ease,
+                        });
                     }
                     self.scene.animations.push(AnimTrack {
                         target_id,
@@ -1106,12 +1306,20 @@ impl SceneSession {
             }
             "oscillate" => {
                 let target_id = a.str_or(0, "target", "")?;
-                let (f0, f1) = a.get(1, "frames").ok_or("oscillate requires start..end")?.as_range("oscillate")?;
+                let (f0, f1) = a
+                    .get(1, "frames")
+                    .ok_or("oscillate requires start..end")?
+                    .as_range("oscillate")?;
                 let axis = a.str_or(99, "axis", "z")?;
                 let amp = a.f64_or(99, "amp", 0.2)?;
                 let freq = a.f64_or(99, "freq", 1.0)?;
                 self.extend_timeline(f1 as u32);
-                let base = self.scene.objects.get(&target_id).map(|o| o.transform.translation).unwrap_or([0.0; 3]);
+                let base = self
+                    .scene
+                    .objects
+                    .get(&target_id)
+                    .map(|o| o.transform.translation)
+                    .unwrap_or([0.0; 3]);
                 let steps = ((freq * 16.0).ceil() as usize).clamp(8, 64);
                 let mut kfs = Vec::with_capacity(steps + 1);
                 for s in 0..=steps {
@@ -1123,7 +1331,11 @@ impl SceneSession {
                         "y" => p[1] += off,
                         _ => p[2] += off,
                     }
-                    kfs.push(Keyframe { frame: f0 + (f1 - f0) * u, value: p, easing: Easing::Linear });
+                    kfs.push(Keyframe {
+                        frame: f0 + (f1 - f0) * u,
+                        value: p,
+                        easing: Easing::Linear,
+                    });
                 }
                 self.scene.animations.push(AnimTrack {
                     target_id,
@@ -1135,9 +1347,21 @@ impl SceneSession {
             "pose" => {
                 let rig_id = a.str_or(0, "rig", "")?;
                 let bone = a.str_or(1, "bone", "")?;
-                let (f0, f1) = a.get(2, "frames").map(|v| v.as_range("pose")).transpose()?.unwrap_or((0.0, 0.0));
-                let from = a.kw.get("from").map(|v| v.as_vec3("from")).transpose()?.unwrap_or([0.0; 3]);
-                let to = a.kw.get("to").or_else(|| a.kw.get("rot")).ok_or("pose requires to=(rx,ry,rz) or rot=(...)")?.as_vec3("to")?;
+                let (f0, f1) = a
+                    .get(2, "frames")
+                    .map(|v| v.as_range("pose"))
+                    .transpose()?
+                    .unwrap_or((0.0, 0.0));
+                let from =
+                    a.kw.get("from")
+                        .map(|v| v.as_vec3("from"))
+                        .transpose()?
+                        .unwrap_or([0.0; 3]);
+                let to =
+                    a.kw.get("to")
+                        .or_else(|| a.kw.get("rot"))
+                        .ok_or("pose requires to=(rx,ry,rz) or rot=(...)")?
+                        .as_vec3("to")?;
                 let ease = Easing::from_name(&a.str_or(99, "ease", "cubic_in_out")?);
                 self.extend_timeline(f1 as u32);
                 self.push_track(&rig_id, AnimChannel::BoneRotDeg { bone }, f0, from, f1, to, ease);
@@ -1152,26 +1376,29 @@ impl SceneSession {
                     .map(|v| v.as_range("ik"))
                     .transpose()?
                     .unwrap_or((0.0, 0.0));
-                let to = a
-                    .kw
-                    .get("to")
-                    .or_else(|| a.kw.get("target"))
-                    .ok_or("ik requires to=(x,y,z) or target=(x,y,z)")?
-                    .as_vec3("ik.to")?;
+                let to =
+                    a.kw.get("to")
+                        .or_else(|| a.kw.get("target"))
+                        .ok_or("ik requires to=(x,y,z) or target=(x,y,z)")?
+                        .as_vec3("ik.to")?;
                 let from = a.kw.get("from").map(|v| v.as_vec3("from")).transpose()?.unwrap_or(to);
                 let ease = Easing::from_name(&a.str_or(99, "ease", "cubic_in_out")?);
                 // Bones the solver may rotate, counted from the tip (Blender's chain_count); 0 = whole chain.
                 // Like Blender's one IK constraint per bone, it belongs to the tip's whole IK track: `chain=` on
                 // any ik() call for this tip sets it, calls without it keep the current value.
                 let existing = self.scene.animations.iter_mut().find_map(|t| match &mut t.channel {
-                    AnimChannel::IkTarget { tip_bone: tb, chain } if t.target_id == rig_id && *tb == tip_bone => Some(chain),
+                    AnimChannel::IkTarget { tip_bone: tb, chain } if t.target_id == rig_id && *tb == tip_bone => {
+                        Some(chain)
+                    }
                     _ => None,
                 });
                 let chain = match a.kw.get("chain") {
                     Some(v) => {
                         let c = v.as_f64("chain")?;
                         if !(c >= 0.0 && c.fract() == 0.0 && c <= 255.0) {
-                            return Err(format!("ik: chain must be a whole number of bones >= 0 (0 = whole chain), got {c}"));
+                            return Err(format!(
+                                "ik: chain must be a whole number of bones >= 0 (0 = whole chain), got {c}"
+                            ));
                         }
                         if let Some(prev) = existing {
                             *prev = c as u32;
@@ -1189,46 +1416,100 @@ impl SceneSession {
                     });
                 }
                 self.extend_timeline(f1 as u32);
-                self.push_track(&rig_id, AnimChannel::IkTarget { tip_bone, chain }, f0, from, f1, to, ease);
+                self.push_track(
+                    &rig_id,
+                    AnimChannel::IkTarget { tip_bone, chain },
+                    f0,
+                    from,
+                    f1,
+                    to,
+                    ease,
+                );
                 Ok(Value::Unit)
             }
             "look_at" | "track_to" => {
                 let object_id = a.str_or(0, "object", "")?;
                 let target_id = a.str_or(1, "target", "")?;
-                let aim_axis = a.kw.get("aim").map(|v| v.as_vec3("aim")).transpose()?.unwrap_or([0.0, 1.0, 0.0]);
-                let up_axis = a.kw.get("up").map(|v| v.as_vec3("up")).transpose()?.unwrap_or([0.0, 0.0, 1.0]);
+                let aim_axis =
+                    a.kw.get("aim")
+                        .map(|v| v.as_vec3("aim"))
+                        .transpose()?
+                        .unwrap_or([0.0, 1.0, 0.0]);
+                let up_axis =
+                    a.kw.get("up")
+                        .map(|v| v.as_vec3("up"))
+                        .transpose()?
+                        .unwrap_or([0.0, 0.0, 1.0]);
                 let influence = a.f64_or(99, "influence", 1.0)?;
-                self.scene.constraints.push(hb_ir::Constraint::LookAt { object_id, target_id, aim_axis, up_axis, influence });
+                self.scene.constraints.push(hb_ir::Constraint::LookAt {
+                    object_id,
+                    target_id,
+                    aim_axis,
+                    up_axis,
+                    influence,
+                });
                 Ok(Value::Unit)
             }
             "copy_loc" => {
                 let object_id = a.str_or(0, "object", "")?;
                 let target_id = a.str_or(1, "target", "")?;
-                let offset = a.kw.get("offset").map(|v| v.as_vec3("offset")).transpose()?.unwrap_or([0.0; 3]);
+                let offset =
+                    a.kw.get("offset")
+                        .map(|v| v.as_vec3("offset"))
+                        .transpose()?
+                        .unwrap_or([0.0; 3]);
                 let influence = a.f64_or(99, "influence", 1.0)?;
-                self.scene.constraints.push(hb_ir::Constraint::CopyLocation { object_id, target_id, offset, influence });
+                self.scene.constraints.push(hb_ir::Constraint::CopyLocation {
+                    object_id,
+                    target_id,
+                    offset,
+                    influence,
+                });
                 Ok(Value::Unit)
             }
             "copy_rot" => {
                 let object_id = a.str_or(0, "object", "")?;
                 let target_id = a.str_or(1, "target", "")?;
                 let influence = a.f64_or(99, "influence", 1.0)?;
-                self.scene.constraints.push(hb_ir::Constraint::CopyRotation { object_id, target_id, influence });
+                self.scene.constraints.push(hb_ir::Constraint::CopyRotation {
+                    object_id,
+                    target_id,
+                    influence,
+                });
                 Ok(Value::Unit)
             }
             "limit_loc" => {
                 let object_id = a.str_or(0, "object", "")?;
-                let min = a.kw.get("min").ok_or("limit_loc requires min=(x,y,z)")?.as_vec3("min")?;
-                let max = a.kw.get("max").ok_or("limit_loc requires max=(x,y,z)")?.as_vec3("max")?;
-                self.scene.constraints.push(hb_ir::Constraint::LimitLocation { object_id, min, max });
+                let min =
+                    a.kw.get("min")
+                        .ok_or("limit_loc requires min=(x,y,z)")?
+                        .as_vec3("min")?;
+                let max =
+                    a.kw.get("max")
+                        .ok_or("limit_loc requires max=(x,y,z)")?
+                        .as_vec3("max")?;
+                self.scene
+                    .constraints
+                    .push(hb_ir::Constraint::LimitLocation { object_id, min, max });
                 Ok(Value::Unit)
             }
             "bone_limit" => {
                 let rig_id = a.str_or(0, "rig", "")?;
                 let bone = a.str_or(1, "bone", "")?;
-                let min_deg = a.kw.get("min").ok_or("bone_limit requires min=(rx,ry,rz)")?.as_vec3("min")?;
-                let max_deg = a.kw.get("max").ok_or("bone_limit requires max=(rx,ry,rz)")?.as_vec3("max")?;
-                self.scene.constraints.push(hb_ir::Constraint::BoneLimitRotation { rig_id, bone, min_deg, max_deg });
+                let min_deg =
+                    a.kw.get("min")
+                        .ok_or("bone_limit requires min=(rx,ry,rz)")?
+                        .as_vec3("min")?;
+                let max_deg =
+                    a.kw.get("max")
+                        .ok_or("bone_limit requires max=(rx,ry,rz)")?
+                        .as_vec3("max")?;
+                self.scene.constraints.push(hb_ir::Constraint::BoneLimitRotation {
+                    rig_id,
+                    bone,
+                    min_deg,
+                    max_deg,
+                });
                 Ok(Value::Unit)
             }
 
@@ -1255,12 +1536,47 @@ impl SceneSession {
             }
             unknown => {
                 const KNOWN: &[&str] = &[
-                    "units", "timeline", "env", "load_blend", "box", "cube", "cyl", "cone", "prism",
-                    "sphere", "torus", "capsule", "plane", "extrude", "revolve", "tube", "loft", "load",
-                    "inst", "light_sun", "light_area", "light_point", "light_spot", "cam", "anim",
-                    "turntable", "orbit_cam", "dolly_cam", "follow_path", "oscillate", "pose", "ik",
-                    "look_at", "track_to", "copy_loc", "copy_rot", "limit_loc", "bone_limit",
-                    "parent", "hide", "delete",
+                    "units",
+                    "timeline",
+                    "env",
+                    "load_blend",
+                    "box",
+                    "cube",
+                    "cyl",
+                    "cone",
+                    "prism",
+                    "sphere",
+                    "torus",
+                    "capsule",
+                    "plane",
+                    "extrude",
+                    "revolve",
+                    "tube",
+                    "loft",
+                    "load",
+                    "inst",
+                    "light_sun",
+                    "light_area",
+                    "light_point",
+                    "light_spot",
+                    "cam",
+                    "anim",
+                    "turntable",
+                    "orbit_cam",
+                    "dolly_cam",
+                    "follow_path",
+                    "oscillate",
+                    "pose",
+                    "ik",
+                    "look_at",
+                    "track_to",
+                    "copy_loc",
+                    "copy_rot",
+                    "limit_loc",
+                    "bone_limit",
+                    "parent",
+                    "hide",
+                    "delete",
                 ];
                 Err(unknown_with_hint("function", unknown, KNOWN))
             }
@@ -1305,10 +1621,8 @@ impl SceneSession {
                 part.mesh = decimate_mesh(&part.mesh, ratio);
             }
             "cut" | "sub" | "diff" => {
-                let tool = self.resolve_mesh_part(
-                    a.get(0, "tool").ok_or("cut requires a tool mesh")?.clone(),
-                    "cut",
-                )?;
+                let tool =
+                    self.resolve_mesh_part(a.get(0, "tool").ok_or("cut requires a tool mesh")?.clone(), "cut")?;
                 if let Some(at_val) = a.kw.get("at") {
                     for p in parse_vec3_list(at_val, "cut.at")? {
                         let moved = tool.mesh.transformed(&Mat4::from_translation(Vec3::from_array(p)));
@@ -1319,10 +1633,8 @@ impl SceneSession {
                 }
             }
             "union" | "add" => {
-                let tool = self.resolve_mesh_part(
-                    a.get(0, "tool").ok_or("union requires a tool mesh")?.clone(),
-                    "union",
-                )?;
+                let tool =
+                    self.resolve_mesh_part(a.get(0, "tool").ok_or("union requires a tool mesh")?.clone(), "union")?;
                 if let Some(at_val) = a.kw.get("at") {
                     for p in parse_vec3_list(at_val, "union.at")? {
                         let moved = tool.mesh.transformed(&Mat4::from_translation(Vec3::from_array(p)));
@@ -1340,10 +1652,7 @@ impl SceneSession {
                 part.mesh = csg_boolean(&part.mesh, &tool.mesh, CsgOp::Intersect);
             }
             "merge" => {
-                let tool = self.resolve_mesh_part(
-                    a.get(0, "tool").ok_or("merge requires a mesh")?.clone(),
-                    "merge",
-                )?;
+                let tool = self.resolve_mesh_part(a.get(0, "tool").ok_or("merge requires a mesh")?.clone(), "merge")?;
                 part.mesh.merge(&tool.mesh);
             }
             "move" | "translate" => {
@@ -1352,24 +1661,40 @@ impl SceneSession {
                 } else if let Some(tv) = a.get(0, "offset").or_else(|| a.kw.get("pos")) {
                     tv.as_vec3("move")?
                 } else {
-                    [a.f64_or(99, "x", 0.0)?, a.f64_or(99, "y", 0.0)?, a.f64_or(99, "z", 0.0)?]
+                    [
+                        a.f64_or(99, "x", 0.0)?,
+                        a.f64_or(99, "y", 0.0)?,
+                        a.f64_or(99, "z", 0.0)?,
+                    ]
                 };
                 part.mesh.transform(&Mat4::from_translation(Vec3::from_array(v)));
             }
             "rot" | "rotate" => {
                 let v = if a.pos.len() == 3 {
-                    [a.f64_or(0, "rx", 0.0)?, a.f64_or(1, "ry", 0.0)?, a.f64_or(2, "rz", 0.0)?]
+                    [
+                        a.f64_or(0, "rx", 0.0)?,
+                        a.f64_or(1, "ry", 0.0)?,
+                        a.f64_or(2, "rz", 0.0)?,
+                    ]
                 } else if let Some(tv) = a.get(0, "deg") {
                     tv.as_vec3("rot")?
                 } else {
-                    [a.f64_or(99, "x", 0.0)?, a.f64_or(99, "y", 0.0)?, a.f64_or(99, "z", 0.0)?]
+                    [
+                        a.f64_or(99, "x", 0.0)?,
+                        a.f64_or(99, "y", 0.0)?,
+                        a.f64_or(99, "z", 0.0)?,
+                    ]
                 };
                 let q = Quat::from_euler_xyz_deg(v);
                 part.mesh.transform(&q.to_mat4());
             }
             "scale" => {
                 let s = if a.pos.len() == 3 {
-                    [a.f64_or(0, "sx", 1.0)?, a.f64_or(1, "sy", 1.0)?, a.f64_or(2, "sz", 1.0)?]
+                    [
+                        a.f64_or(0, "sx", 1.0)?,
+                        a.f64_or(1, "sy", 1.0)?,
+                        a.f64_or(2, "sz", 1.0)?,
+                    ]
                 } else if let Some(sv) = a.get(0, "s") {
                     sv.as_vec3("scale")?
                 } else {
@@ -1389,7 +1714,11 @@ impl SceneSession {
             }
             "array_linear" | "array" => {
                 let count = a.f64_or(0, "count", 3.0)? as u32;
-                let offset = a.get(1, "offset").map(|v| v.as_vec3("offset")).transpose()?.unwrap_or([1.0, 0.0, 0.0]);
+                let offset = a
+                    .get(1, "offset")
+                    .map(|v| v.as_vec3("offset"))
+                    .transpose()?
+                    .unwrap_or([1.0, 0.0, 0.0]);
                 part.mesh = array_linear(&part.mesh, count, offset);
             }
             "array_radial" | "radial" => {
@@ -1482,18 +1811,32 @@ impl SceneSession {
                 if let Some(tv) = a.kw.get("tex") {
                     let tname = tv.as_str("tex")?;
                     let sc = a.f64_or(99, "scale", 4.0)? as f32;
-                    let c2 = a
-                        .kw
-                        .get("color2")
-                        .map(|v| v.as_color("color2"))
-                        .transpose()?
-                        .unwrap_or([mat.base_color[0] * 0.45, mat.base_color[1] * 0.45, mat.base_color[2] * 0.45]);
+                    let c2 =
+                        a.kw.get("color2")
+                            .map(|v| v.as_color("color2"))
+                            .transpose()?
+                            .unwrap_or([
+                                mat.base_color[0] * 0.45,
+                                mat.base_color[1] * 0.45,
+                                mat.base_color[2] * 0.45,
+                            ]);
                     mat.procedural = match tname.to_ascii_lowercase().as_str() {
-                        "noise" => ProceduralTex::Noise { scale: sc, detail: 4.0, color2: c2 },
+                        "noise" => ProceduralTex::Noise {
+                            scale: sc,
+                            detail: 4.0,
+                            color2: c2,
+                        },
                         "checker" => ProceduralTex::Checker { scale: sc, color2: c2 },
-                        "wood" | "wood_grain" => ProceduralTex::WoodGrain { scale: sc, ring_scale: 12.0, color2: c2 },
+                        "wood" | "wood_grain" => ProceduralTex::WoodGrain {
+                            scale: sc,
+                            ring_scale: 12.0,
+                            color2: c2,
+                        },
                         "marble" => ProceduralTex::Marble { scale: sc, color2: c2 },
-                        "brushed" | "brushed_metal" => ProceduralTex::BrushedMetal { scale: sc * 8.0, strength: 0.15 },
+                        "brushed" | "brushed_metal" => ProceduralTex::BrushedMetal {
+                            scale: sc * 8.0,
+                            strength: 0.15,
+                        },
                         _ => ProceduralTex::None,
                     };
                     customized = true;
@@ -1535,7 +1878,10 @@ impl SceneSession {
             }
             "skin" => {
                 let rig_id = a.str_or(0, "rig", "")?;
-                part.rig_attach = Some(RigAttachment { rig_id, bone_name: None });
+                part.rig_attach = Some(RigAttachment {
+                    rig_id,
+                    bone_name: None,
+                });
                 part.keep_origin = true;
             }
             "parent" => {
@@ -1550,10 +1896,31 @@ impl SceneSession {
             }
             unknown => {
                 const KNOWN: &[&str] = &[
-                    "bevel", "shell", "subsurf", "decimate", "cut", "union", "intersect", "merge",
-                    "move", "rot", "scale", "fit", "mirror", "array_linear", "array_radial",
-                    "ground", "on", "align", "beside", "mat", "attach", "skin", "parent",
-                    "collection", "tag",
+                    "bevel",
+                    "shell",
+                    "subsurf",
+                    "decimate",
+                    "cut",
+                    "union",
+                    "intersect",
+                    "merge",
+                    "move",
+                    "rot",
+                    "scale",
+                    "fit",
+                    "mirror",
+                    "array_linear",
+                    "array_radial",
+                    "ground",
+                    "on",
+                    "align",
+                    "beside",
+                    "mat",
+                    "attach",
+                    "skin",
+                    "parent",
+                    "collection",
+                    "tag",
                 ];
                 return Err(unknown_with_hint("pipe operator", unknown, KNOWN));
             }
@@ -1584,23 +1951,44 @@ impl SceneSession {
             .iter_mut()
             .find(|t| t.target_id == target_id && t.channel == channel)
         {
-            if existing.keyframes.last().map(|k| (k.frame - f0).abs() < 1e-6).unwrap_or(false) {
+            if existing
+                .keyframes
+                .last()
+                .map(|k| (k.frame - f0).abs() < 1e-6)
+                .unwrap_or(false)
+            {
                 if let Some(last) = existing.keyframes.last_mut() {
                     last.easing = easing;
                 }
             } else {
-                existing.keyframes.push(Keyframe { frame: f0, value: v0, easing });
+                existing.keyframes.push(Keyframe {
+                    frame: f0,
+                    value: v0,
+                    easing,
+                });
             }
             if (f1 - f0).abs() > 1e-6 {
-                existing.keyframes.push(Keyframe { frame: f1, value: v1, easing: Easing::Linear });
+                existing.keyframes.push(Keyframe {
+                    frame: f1,
+                    value: v1,
+                    easing: Easing::Linear,
+                });
             }
             existing
                 .keyframes
                 .sort_by(|a, b| a.frame.partial_cmp(&b.frame).unwrap_or(std::cmp::Ordering::Equal));
         } else {
-            let mut kfs = vec![Keyframe { frame: f0, value: v0, easing }];
+            let mut kfs = vec![Keyframe {
+                frame: f0,
+                value: v0,
+                easing,
+            }];
             if (f1 - f0).abs() > 1e-6 {
-                kfs.push(Keyframe { frame: f1, value: v1, easing: Easing::Linear });
+                kfs.push(Keyframe {
+                    frame: f1,
+                    value: v1,
+                    easing: Easing::Linear,
+                });
             }
             self.scene.animations.push(AnimTrack {
                 target_id: target_id.to_string(),
@@ -1651,10 +2039,7 @@ fn levenshtein(a: &str, b: &str) -> usize {
 }
 
 fn unknown_with_hint(kind: &str, name: &str, known: &[&str]) -> String {
-    let best = known
-        .iter()
-        .map(|&k| (levenshtein(name, k), k))
-        .min_by_key(|x| x.0);
+    let best = known.iter().map(|&k| (levenshtein(name, k), k)).min_by_key(|x| x.0);
     if let Some((d, sug)) = best {
         if d <= 3 {
             return format!("unknown {} '{}' (did you mean '{}'?)", kind, name, sug);

@@ -1,6 +1,4 @@
-use hb_ir::{
-    Aabb, AnimChannel, Constraint, EvaluatedFrame, Mat4, Quat, Rig, Scene, TriMesh, Vec3,
-};
+use hb_ir::{Aabb, AnimChannel, Constraint, EvaluatedFrame, Mat4, Quat, Rig, Scene, TriMesh, Vec3};
 use std::collections::{BTreeMap, HashMap};
 
 /// Evaluate the entire scene (object hierarchy, FK/IK rigs, animations, camera) at any fractional frame.
@@ -64,7 +62,12 @@ pub fn evaluate_frame(scene: &Scene, frame: f64) -> EvaluatedFrame {
     let mut ik_poles: HashMap<(String, String), [f64; 3]> = HashMap::new();
     for c in &scene.constraints {
         match c {
-            Constraint::BoneLimitRotation { rig_id, bone, min_deg, max_deg } => {
+            Constraint::BoneLimitRotation {
+                rig_id,
+                bone,
+                min_deg,
+                max_deg,
+            } => {
                 bone_limits.insert((rig_id.clone(), bone.clone()), (*min_deg, *max_deg));
             }
             Constraint::IkPoleTarget { rig_id, tip_bone, pole } => {
@@ -108,9 +111,10 @@ pub fn evaluate_frame(scene: &Scene, frame: f64) -> EvaluatedFrame {
     }
 
     // 5. Resolve camera auto-framing if specified and not overridden by animated CameraPos
-    let has_anim_cam = scene.animations.iter().any(|t| {
-        matches!(t.channel, AnimChannel::CameraPos) && (t.target_id == cam.id || t.target_id == "main")
-    });
+    let has_anim_cam = scene
+        .animations
+        .iter()
+        .any(|t| matches!(t.channel, AnimChannel::CameraPos) && (t.target_id == cam.id || t.target_id == "main"));
     if !has_anim_cam {
         if let Some(af) = &cam.auto_frame {
             let mut target_box = Aabb::EMPTY;
@@ -182,10 +186,11 @@ fn resolve_object_world(
     let Some(obj) = scene.objects.get(id) else {
         return Mat4::IDENTITY;
     };
-    let (t, r, s) = trs
-        .get(id)
-        .copied()
-        .unwrap_or((obj.transform.translation, obj.transform.rotation_deg, obj.transform.scale));
+    let (t, r, s) = trs.get(id).copied().unwrap_or((
+        obj.transform.translation,
+        obj.transform.rotation_deg,
+        obj.transform.scale,
+    ));
     let local = Mat4::from_trs(Vec3::from_array(t), Quat::from_euler_xyz_deg(r), Vec3::from_array(s));
 
     let world = if let Some(attach) = &obj.rig_attach {
@@ -213,7 +218,13 @@ fn resolve_object_world(
 fn apply_object_constraints(constraints: &[Constraint], object_world: &mut BTreeMap<String, Mat4>) {
     for c in constraints {
         match c {
-            Constraint::LookAt { object_id, target_id, aim_axis, up_axis, influence } => {
+            Constraint::LookAt {
+                object_id,
+                target_id,
+                aim_axis,
+                up_axis,
+                influence,
+            } => {
                 let (Some(&om), Some(&tm)) = (object_world.get(object_id), object_world.get(target_id)) else {
                     continue;
                 };
@@ -245,7 +256,12 @@ fn apply_object_constraints(constraints: &[Constraint], object_world: &mut BTree
                 let final_rot = cur_rot.slerp(target_rot, w);
                 object_world.insert(object_id.clone(), Mat4::from_trs(pos, final_rot, scale));
             }
-            Constraint::CopyLocation { object_id, target_id, offset, influence } => {
+            Constraint::CopyLocation {
+                object_id,
+                target_id,
+                offset,
+                influence,
+            } => {
                 let (Some(&om), Some(&tm)) = (object_world.get(object_id), object_world.get(target_id)) else {
                     continue;
                 };
@@ -255,7 +271,11 @@ fn apply_object_constraints(constraints: &[Constraint], object_world: &mut BTree
                 let final_pos = pos * (1.0 - w) + tpos * w;
                 object_world.insert(object_id.clone(), Mat4::from_trs(final_pos, rot, scale));
             }
-            Constraint::CopyRotation { object_id, target_id, influence } => {
+            Constraint::CopyRotation {
+                object_id,
+                target_id,
+                influence,
+            } => {
                 let (Some(&om), Some(&tm)) = (object_world.get(object_id), object_world.get(target_id)) else {
                     continue;
                 };
@@ -347,7 +367,9 @@ fn solve_rig(
         if rid != &rig.id {
             continue;
         }
-        let Some(&tip_idx) = name_to_idx.get(tip_name.as_str()) else { continue };
+        let Some(&tip_idx) = name_to_idx.get(tip_name.as_str()) else {
+            continue;
+        };
         // Build the chain from the tip up: `chain_len` bones (Blender's chain_count), 0 = up to the root.
         // Bones above the chain keep their FK pose; the chain's top joint stays pinned to its posed head.
         let mut chain = vec![tip_idx];
@@ -406,7 +428,11 @@ fn solve_rig(
                 } else {
                     let mid_offset = (joints[1] - joints[0]).cross(d0).length();
                     if mid_offset < 1e-4 {
-                        let pole = if d0.y.abs() < 0.9 { Vec3::new(0.0, -1.0, 0.3).normalized() } else { Vec3::X };
+                        let pole = if d0.y.abs() < 0.9 {
+                            Vec3::new(0.0, -1.0, 0.3).normalized()
+                        } else {
+                            Vec3::X
+                        };
                         let bend = (pole - d0 * pole.dot(d0)).normalized();
                         joints[1] += bend * (lengths[0] * 0.1);
                     }

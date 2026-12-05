@@ -68,7 +68,9 @@ fn candidate_libs() -> Vec<PathBuf> {
     if let Ok(p) = std::env::var("HB_OIDN_LIB") {
         v.push(PathBuf::from(p));
     }
-    v.push(PathBuf::from("/Applications/Blender.app/Contents/Resources/lib/libOpenImageDenoise.dylib"));
+    v.push(PathBuf::from(
+        "/Applications/Blender.app/Contents/Resources/lib/libOpenImageDenoise.dylib",
+    ));
     if let Ok(exe) = std::env::current_exe() {
         // target/release/hb -> project root
         for anc in exe.ancestors().skip(1).take(4) {
@@ -86,7 +88,10 @@ fn candidate_libs() -> Vec<PathBuf> {
 }
 
 fn load_api() -> Option<Api> {
-    if std::env::var("HB_OIDN").map(|v| v == "0" || v.eq_ignore_ascii_case("off")).unwrap_or(false) {
+    if std::env::var("HB_OIDN")
+        .map(|v| v == "0" || v.eq_ignore_ascii_case("off"))
+        .unwrap_or(false)
+    {
         return None;
     }
     for path in candidate_libs() {
@@ -106,7 +111,9 @@ fn load_api() -> Option<Api> {
                     continue;
                 }
                 #[allow(clippy::missing_transmute_annotations)]
-                unsafe { std::mem::transmute::<*mut c_void, _>(p) }
+                unsafe {
+                    std::mem::transmute::<*mut c_void, _>(p)
+                }
             }};
         }
         return Some(Api {
@@ -115,7 +122,9 @@ fn load_api() -> Option<Api> {
             oidnNewMetalDevice: {
                 let n = CString::new("oidnNewMetalDevice").unwrap();
                 let p = unsafe { dlsym(h, n.as_ptr()) };
-                (!p.is_null()).then(|| unsafe { std::mem::transmute::<*mut c_void, unsafe extern "C" fn(*const *mut c_void, i32) -> Handle>(p) })
+                (!p.is_null()).then(|| unsafe {
+                    std::mem::transmute::<*mut c_void, unsafe extern "C" fn(*const *mut c_void, i32) -> Handle>(p)
+                })
             },
             oidnGetDeviceError: sym!(oidnGetDeviceError),
             oidnNewBuffer: sym!(oidnNewBuffer),
@@ -153,7 +162,12 @@ fn finish_device(api: &'static Api, dev: Handle, kind: &'static str) -> Option<M
     if unsafe { (api.oidnGetDeviceError)(dev, &mut msg) } != 0 {
         return None;
     }
-    Some(Mutex::new(Device { api, dev, kind, plans: Vec::new() }))
+    Some(Mutex::new(Device {
+        api,
+        dev,
+        kind,
+        plans: Vec::new(),
+    }))
 }
 
 fn device() -> Option<&'static Mutex<Device>> {
@@ -268,7 +282,10 @@ impl Plan {
         for f in self.filters {
             (api.oidnReleaseFilter)(f);
         }
-        for b in [Some(self.color), self.albedo, self.normal, Some(self.output)].into_iter().flatten() {
+        for b in [Some(self.color), self.albedo, self.normal, Some(self.output)]
+            .into_iter()
+            .flatten()
+        {
             (api.oidnReleaseBuffer)(b);
         }
     }
@@ -283,7 +300,14 @@ impl Plan {
             let b = (api.oidnNewBuffer)(dev, bytes);
             (!b.is_null()).then_some(b)
         };
-        let mut plan = Plan { key, color: new_buf()?, albedo: None, normal: None, output: std::ptr::null_mut(), filters: Vec::new() };
+        let mut plan = Plan {
+            key,
+            color: new_buf()?,
+            albedo: None,
+            normal: None,
+            output: std::ptr::null_mut(),
+            filters: Vec::new(),
+        };
         let ok = (|| {
             plan.output = new_buf()?;
             if has_alb {
@@ -350,7 +374,11 @@ unsafe fn device_error(api: &Api, dev: Handle) -> bool {
 }
 
 fn quality_for(spp: u32) -> i32 {
-    match std::env::var("HB_OIDN_QUALITY").unwrap_or_default().to_ascii_lowercase().as_str() {
+    match std::env::var("HB_OIDN_QUALITY")
+        .unwrap_or_default()
+        .to_ascii_lowercase()
+        .as_str()
+    {
         "fast" => 4,
         "balanced" => 5,
         "high" => 6,
@@ -370,7 +398,13 @@ fn quality_for(spp: u32) -> i32 {
 const MAX_PLANS: usize = 3;
 
 /// Run `key` on device `d`, building (and caching) its plan if needed.
-unsafe fn run(d: &mut Device, key: Key, color: &[[f32; 3]], albedo: Option<&[[f32; 3]]>, normal: Option<&[[f32; 3]]>) -> Option<Vec<[f32; 3]>> {
+unsafe fn run(
+    d: &mut Device,
+    key: Key,
+    color: &[[f32; 3]],
+    albedo: Option<&[[f32; 3]]>,
+    normal: Option<&[[f32; 3]]>,
+) -> Option<Vec<[f32; 3]>> {
     let api = d.api;
     let dev = d.dev;
     let dbg = std::env::var("HB_OIDN_DEBUG").is_ok();
@@ -384,7 +418,11 @@ unsafe fn run(d: &mut Device, key: Key, color: &[[f32; 3]], albedo: Option<&[[f3
         }
         d.plans.push(Plan::build(api, dev, key)?);
         if dbg {
-            eprintln!("oidn[{}]: filter commit {:.1}ms", d.kind, t0.elapsed().as_secs_f64() * 1000.0);
+            eprintln!(
+                "oidn[{}]: filter commit {:.1}ms",
+                d.kind,
+                t0.elapsed().as_secs_f64() * 1000.0
+            );
         }
     }
     let plan = d.plans.last()?;
@@ -420,7 +458,14 @@ unsafe fn run(d: &mut Device, key: Key, color: &[[f32; 3]], albedo: Option<&[[f3
 
 /// Denoise `color` (linear HDR) with optional albedo/normal guides. Returns `None` if OIDN is missing
 /// or reports an error, so callers can fall back.
-pub fn denoise(w: usize, h: usize, color: &[[f32; 3]], albedo: Option<&[[f32; 3]]>, normal: Option<&[[f32; 3]]>, spp: u32) -> Option<Vec<[f32; 3]>> {
+pub fn denoise(
+    w: usize,
+    h: usize,
+    color: &[[f32; 3]],
+    albedo: Option<&[[f32; 3]]>,
+    normal: Option<&[[f32; 3]]>,
+    spp: u32,
+) -> Option<Vec<[f32; 3]>> {
     denoise_on(w, h, color, albedo, normal, spp, true).map(|(v, _)| v)
 }
 
@@ -440,8 +485,14 @@ pub fn denoise_on(
         return None;
     }
     let albedo = albedo.filter(|a| a.len() == n);
-    let normal = if albedo.is_some() { normal.filter(|a| a.len() == n) } else { None };
-    let accurate = std::env::var("HB_OIDN_PREFILTER").map(|m| m.eq_ignore_ascii_case("accurate")).unwrap_or(false);
+    let normal = if albedo.is_some() {
+        normal.filter(|a| a.len() == n)
+    } else {
+        None
+    };
+    let accurate = std::env::var("HB_OIDN_PREFILTER")
+        .map(|m| m.eq_ignore_ascii_case("accurate"))
+        .unwrap_or(false);
     let key: Key = (w, h, quality_for(spp), accurate, albedo.is_some(), normal.is_some());
     let primary = device()?;
 

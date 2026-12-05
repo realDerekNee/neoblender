@@ -212,15 +212,13 @@ pub fn export_3mf_bytes(scene: &Scene) -> Result<Vec<u8>, String> {
     let mut mats_ordered: BTreeMap<String, Material> = BTreeMap::new();
     for obj in scene.objects.values() {
         if obj.visible && scene.meshes.contains_key(&obj.mesh_id) && !obj.material_id.is_empty() {
-            mats_ordered
-                .entry(obj.material_id.clone())
-                .or_insert_with(|| {
-                    scene
-                        .materials
-                        .get(&obj.material_id)
-                        .cloned()
-                        .unwrap_or_else(|| Material::preset(&obj.material_id))
-                });
+            mats_ordered.entry(obj.material_id.clone()).or_insert_with(|| {
+                scene
+                    .materials
+                    .get(&obj.material_id)
+                    .cloned()
+                    .unwrap_or_else(|| Material::preset(&obj.material_id))
+            });
         }
     }
 
@@ -359,20 +357,12 @@ fn write_object_mesh_xml(
         let x = if p[0].is_finite() { p[0] } else { 0.0 };
         let y = if p[1].is_finite() { p[1] } else { 0.0 };
         let z = if p[2].is_finite() { p[2] } else { 0.0 };
-        let _ = writeln!(
-            out,
-            r#"          <vertex x="{:.6}" y="{:.6}" z="{:.6}"/>"#,
-            x, y, z
-        );
+        let _ = writeln!(out, r#"          <vertex x="{:.6}" y="{:.6}" z="{:.6}"/>"#, x, y, z);
     }
     let _ = writeln!(out, "        </vertices>");
     let _ = writeln!(out, "        <triangles>");
     for &[a, b, c] in indices {
-        let _ = writeln!(
-            out,
-            r#"          <triangle v1="{}" v2="{}" v3="{}"/>"#,
-            a, b, c
-        );
+        let _ = writeln!(out, r#"          <triangle v1="{}" v2="{}" v3="{}"/>"#, a, b, c);
     }
     let _ = writeln!(out, "        </triangles>");
     let _ = writeln!(out, "      </mesh>");
@@ -388,6 +378,5 @@ pub fn export_3mf(scene: &Scene, out_path: &Path) -> Result<(), String> {
                 .map_err(|e| format!("Failed to create directory {}: {}", parent.display(), e))?;
         }
     }
-    std::fs::write(out_path, &bytes)
-        .map_err(|e| format!("Failed to write 3MF {}: {}", out_path.display(), e))
+    std::fs::write(out_path, &bytes).map_err(|e| format!("Failed to write 3MF {}: {}", out_path.display(), e))
 }

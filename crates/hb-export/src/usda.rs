@@ -100,11 +100,7 @@ fn sample_track_for_usd(track: &AnimTrack) -> Vec<(f64, [f64; 3])> {
         return Vec::new();
     }
     let mut sorted = track.keyframes.clone();
-    sorted.sort_by(|a, b| {
-        a.frame
-            .partial_cmp(&b.frame)
-            .unwrap_or(std::cmp::Ordering::Equal)
-    });
+    sorted.sort_by(|a, b| a.frame.partial_cmp(&b.frame).unwrap_or(std::cmp::Ordering::Equal));
     let mut kfs = Vec::with_capacity(sorted.len());
     for kf in sorted {
         if let Some(last) = kfs.last_mut() {
@@ -123,10 +119,7 @@ fn sample_track_for_usd(track: &AnimTrack) -> Vec<(f64, [f64; 3])> {
         keyframes: kfs.clone(),
     };
 
-    let all_linear = kfs.len() <= 1
-        || kfs[..kfs.len() - 1]
-            .iter()
-            .all(|k| matches!(k.easing, Easing::Linear));
+    let all_linear = kfs.len() <= 1 || kfs[..kfs.len() - 1].iter().all(|k| matches!(k.easing, Easing::Linear));
     if all_linear {
         return kfs.iter().map(|k| (k.frame, k.value)).collect();
     }
@@ -163,24 +156,11 @@ fn sample_track_for_usd(track: &AnimTrack) -> Vec<(f64, [f64; 3])> {
     samples
 }
 
-fn write_time_samples(
-    out: &mut String,
-    indent: &str,
-    type_name: &str,
-    attr_name: &str,
-    samples: &[(f64, [f64; 3])],
-) {
+fn write_time_samples(out: &mut String, indent: &str, type_name: &str, attr_name: &str, samples: &[(f64, [f64; 3])]) {
     let _ = writeln!(out, "{}{} {}.timeSamples = {{", indent, type_name, attr_name);
     for (idx, (frame, val)) in samples.iter().enumerate() {
         let comma = if idx + 1 < samples.len() { "," } else { "" };
-        let _ = writeln!(
-            out,
-            "{}    {}: {}{}",
-            indent,
-            fmt_num(*frame),
-            fmt_vec3(*val),
-            comma
-        );
+        let _ = writeln!(out, "{}    {}: {}{}", indent, fmt_num(*frame), fmt_vec3(*val), comma);
     }
     let _ = writeln!(out, "{}}}", indent);
 }
@@ -218,11 +198,7 @@ pub fn export_usda_string(scene: &Scene) -> Result<String, String> {
     let _ = writeln!(out, r#"    defaultPrim = "Scene""#);
     let _ = writeln!(out, r#"    doc = "Exported by HyperBlend hb-export""#);
     let _ = writeln!(out, "    endTimeCode = {}", fmt_num(end_tc));
-    let _ = writeln!(
-        out,
-        "    metersPerUnit = {}",
-        fmt_num(scene.units.to_meters_scale())
-    );
+    let _ = writeln!(out, "    metersPerUnit = {}", fmt_num(scene.units.to_meters_scale()));
     let _ = writeln!(out, "    startTimeCode = {}", fmt_num(start_tc));
     let _ = writeln!(out, "    timeCodesPerSecond = {}", fmt_num(fps));
     let _ = writeln!(out, r#"    upAxis = "Z""#);
@@ -401,19 +377,11 @@ pub fn export_usda_string(scene: &Scene) -> Result<String, String> {
                 flat_idx.push(b.to_string());
                 flat_idx.push(c.to_string());
             }
-            let _ = writeln!(
-                out,
-                "            int[] faceVertexIndices = [{}]",
-                flat_idx.join(", ")
-            );
+            let _ = writeln!(out, "            int[] faceVertexIndices = [{}]", flat_idx.join(", "));
 
             // normals
             let norm_strs: Vec<String> = normals.iter().map(|&n| fmt_vec3(n)).collect();
-            let _ = writeln!(
-                out,
-                "            normal3f[] normals = [{}] (",
-                norm_strs.join(", ")
-            );
+            let _ = writeln!(out, "            normal3f[] normals = [{}] (", norm_strs.join(", "));
             let _ = writeln!(out, r#"                interpolation = "vertex""#);
             let _ = writeln!(out, "            )");
 
@@ -423,11 +391,7 @@ pub fn export_usda_string(scene: &Scene) -> Result<String, String> {
 
             // primvars:st (UVs)
             let uv_strs: Vec<String> = uvs.iter().map(|&u| fmt_vec2(u)).collect();
-            let _ = writeln!(
-                out,
-                "            texCoord2f[] primvars:st = [{}] (",
-                uv_strs.join(", ")
-            );
+            let _ = writeln!(out, "            texCoord2f[] primvars:st = [{}] (", uv_strs.join(", "));
             let _ = writeln!(out, r#"                interpolation = "vertex""#);
             let _ = writeln!(out, "            )");
 
@@ -647,11 +611,7 @@ pub fn export_usda_string(scene: &Scene) -> Result<String, String> {
             let ident = sanitize_usd_ident(&cam.id, &mut cam_names);
             let _ = writeln!(out, r#"        def Camera "{}""#, ident);
             out.push_str("        {\n");
-            let _ = writeln!(
-                out,
-                "            float focalLength = {}",
-                fmt_num(cam.lens_mm)
-            );
+            let _ = writeln!(out, "            float focalLength = {}", fmt_num(cam.lens_mm));
             let _ = writeln!(
                 out,
                 "            float horizontalAperture = {}",
@@ -699,33 +659,21 @@ pub fn export_usda_string(scene: &Scene) -> Result<String, String> {
                     let _ = writeln!(out, "            color3f inputs:color = {}", color);
                     let _ = writeln!(out, "            float inputs:intensity = {}", intensity);
                     let _ = writeln!(out, "            float inputs:radius = {}", fmt_num(*radius));
-                    let _ = writeln!(
-                        out,
-                        "            double3 xformOp:translate = {}",
-                        fmt_vec3(*position)
-                    );
+                    let _ = writeln!(out, "            double3 xformOp:translate = {}", fmt_vec3(*position));
                     let _ = writeln!(
                         out,
                         r#"            uniform token[] xformOpOrder = ["xformOp:translate"]"#
                     );
                     out.push_str("        }\n");
                 }
-                LightKind::Area {
-                    position,
-                    size,
-                    ..
-                } => {
+                LightKind::Area { position, size, .. } => {
                     let _ = writeln!(out, r#"        def RectLight "{}""#, ident);
                     out.push_str("        {\n");
                     let _ = writeln!(out, "            color3f inputs:color = {}", color);
                     let _ = writeln!(out, "            float inputs:intensity = {}", intensity);
                     let _ = writeln!(out, "            float inputs:width = {}", fmt_num(size[0]));
                     let _ = writeln!(out, "            float inputs:height = {}", fmt_num(size[1]));
-                    let _ = writeln!(
-                        out,
-                        "            double3 xformOp:translate = {}",
-                        fmt_vec3(*position)
-                    );
+                    let _ = writeln!(out, "            double3 xformOp:translate = {}", fmt_vec3(*position));
                     let _ = writeln!(
                         out,
                         r#"            uniform token[] xformOpOrder = ["xformOp:translate"]"#
@@ -748,11 +696,7 @@ pub fn export_usda_string(scene: &Scene) -> Result<String, String> {
                         "            float inputs:shaping:cone:angle = {}",
                         fmt_num(*spot_deg * 0.5)
                     );
-                    let _ = writeln!(
-                        out,
-                        "            double3 xformOp:translate = {}",
-                        fmt_vec3(*position)
-                    );
+                    let _ = writeln!(out, "            double3 xformOp:translate = {}", fmt_vec3(*position));
                     let _ = writeln!(
                         out,
                         "            custom vector3d hyperblend:spotDirection = {}",
@@ -782,6 +726,5 @@ pub fn export_usda(scene: &Scene, out_path: &Path) -> Result<(), String> {
                 .map_err(|e| format!("Failed to create directory {}: {}", parent.display(), e))?;
         }
     }
-    std::fs::write(out_path, text)
-        .map_err(|e| format!("Failed to write USDA {}: {}", out_path.display(), e))
+    std::fs::write(out_path, text).map_err(|e| format!("Failed to write USDA {}: {}", out_path.display(), e))
 }

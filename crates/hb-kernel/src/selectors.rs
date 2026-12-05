@@ -42,7 +42,11 @@ pub fn canonical_vertices(mesh: &TriMesh) -> (Vec<u32>, Vec<Vec3>) {
     let mut canon_pos: Vec<Vec3> = Vec::new();
     let mut remap = Vec::with_capacity(mesh.positions.len());
     for &p in &mesh.positions {
-        let key = ((p[0] * inv).round() as i64, (p[1] * inv).round() as i64, (p[2] * inv).round() as i64);
+        let key = (
+            (p[0] * inv).round() as i64,
+            (p[1] * inv).round() as i64,
+            (p[2] * inv).round() as i64,
+        );
         let id = *map.entry(key).or_insert_with(|| {
             let idx = canon_pos.len() as u32;
             canon_pos.push(Vec3::from_array(p));
@@ -68,8 +72,14 @@ pub fn select_faces(mesh: &TriMesh, sel: &Selector) -> BTreeSet<usize> {
 
         let matched = match sel {
             Selector::All | Selector::Sharp(_) => true,
-            Selector::Top => n.z > 0.7 && (center.z - aabb.max.z).abs() <= z_tol.max(1e-4) || n.z > 0.85 && center.z > aabb.center().z,
-            Selector::Bottom => n.z < -0.7 && (center.z - aabb.min.z).abs() <= z_tol.max(1e-4) || n.z < -0.85 && center.z < aabb.center().z,
+            Selector::Top => {
+                n.z > 0.7 && (center.z - aabb.max.z).abs() <= z_tol.max(1e-4)
+                    || n.z > 0.85 && center.z > aabb.center().z
+            }
+            Selector::Bottom => {
+                n.z < -0.7 && (center.z - aabb.min.z).abs() <= z_tol.max(1e-4)
+                    || n.z < -0.85 && center.z < aabb.center().z
+            }
             Selector::Sides => n.z.abs() < 0.5,
             Selector::Vertical => n.z.abs() < 0.3,
             Selector::Horizontal => n.z.abs() > 0.7,
@@ -80,9 +90,7 @@ pub fn select_faces(mesh: &TriMesh, sel: &Selector) -> BTreeSet<usize> {
                 let max_r = (aabb.size().x * 0.5).hypot(aabb.size().y * 0.5);
                 dxy > max_r * 0.65
             }
-            Selector::Near { center: sc, radius } => {
-                (center - Vec3::from_array(*sc)).length() <= *radius
-            }
+            Selector::Near { center: sc, radius } => (center - Vec3::from_array(*sc)).length() <= *radius,
             Selector::FaceNormal { dir, tol_deg } => {
                 let d = Vec3::from_array(*dir).normalized();
                 n.dot(d) >= tol_deg.to_radians().cos()
@@ -159,9 +167,7 @@ pub fn select_edges(mesh: &TriMesh, sel: &Selector) -> BTreeSet<(u32, u32)> {
                 let max_r = (aabb.size().x * 0.5).max(aabb.size().y * 0.5);
                 r >= max_r * 0.75
             }
-            Selector::Near { center, radius } => {
-                (mid - Vec3::from_array(*center)).length() <= *radius
-            }
+            Selector::Near { center, radius } => (mid - Vec3::from_array(*center)).length() <= *radius,
             Selector::FaceNormal { dir: fdir, tol_deg } => {
                 let d = Vec3::from_array(*fdir).normalized();
                 let c = tol_deg.to_radians().cos();

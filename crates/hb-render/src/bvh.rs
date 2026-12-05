@@ -203,19 +203,10 @@ impl Bvh {
             ordered.push(raw_tris[p.tri_idx as usize]);
         }
 
-        Self {
-            nodes,
-            tris: ordered,
-        }
+        Self { nodes, tris: ordered }
     }
 
-    fn subdivide(
-        node_idx: usize,
-        start: usize,
-        count: usize,
-        prims: &mut [BuildPrim],
-        nodes: &mut Vec<BvhNode>,
-    ) {
+    fn subdivide(node_idx: usize, start: usize, count: usize, prims: &mut [BuildPrim], nodes: &mut Vec<BvhNode>) {
         let mut bmin = [f32::INFINITY; 3];
         let mut bmax = [f32::NEG_INFINITY; 3];
         let mut cmin = [f32::INFINITY; 3];
@@ -341,13 +332,7 @@ impl Bvh {
 
     /// Closest-hit ray intersection using front-to-back ordered stack traversal.
     #[inline]
-    pub fn intersect(
-        &self,
-        origin: [f32; 3],
-        dir: [f32; 3],
-        t_min: f32,
-        mut t_max: f32,
-    ) -> Option<RayHit> {
+    pub fn intersect(&self, origin: [f32; 3], dir: [f32; 3], t_min: f32, mut t_max: f32) -> Option<RayHit> {
         if self.nodes.is_empty() {
             return None;
         }
@@ -488,12 +473,8 @@ impl Bvh {
             } else {
                 let left = node.left_or_first;
                 let right = left + 1;
-                let hl =
-                    intersect_aabb_dist(&self.nodes[left as usize], origin, inv_dir, t_min, t_max)
-                        .is_some();
-                let hr =
-                    intersect_aabb_dist(&self.nodes[right as usize], origin, inv_dir, t_min, t_max)
-                        .is_some();
+                let hl = intersect_aabb_dist(&self.nodes[left as usize], origin, inv_dir, t_min, t_max).is_some();
+                let hr = intersect_aabb_dist(&self.nodes[right as usize], origin, inv_dir, t_min, t_max).is_some();
                 match (hl, hr) {
                     (true, true) => {
                         if sp < stack.len() {
@@ -592,12 +573,8 @@ impl Bvh {
             } else {
                 let left = node.left_or_first;
                 let right = left + 1;
-                let hl =
-                    intersect_aabb_dist(&self.nodes[left as usize], origin, inv_dir, t_min, t_max)
-                        .is_some();
-                let hr =
-                    intersect_aabb_dist(&self.nodes[right as usize], origin, inv_dir, t_min, t_max)
-                        .is_some();
+                let hl = intersect_aabb_dist(&self.nodes[left as usize], origin, inv_dir, t_min, t_max).is_some();
+                let hr = intersect_aabb_dist(&self.nodes[right as usize], origin, inv_dir, t_min, t_max).is_some();
                 match (hl, hr) {
                     (true, true) => {
                         if sp < stack.len() {
@@ -669,11 +646,7 @@ pub(crate) fn intersect_tri(
         return None;
     }
     let inv_det = 1.0 / det;
-    let tvec = [
-        origin[0] - tri.v0[0],
-        origin[1] - tri.v0[1],
-        origin[2] - tri.v0[2],
-    ];
+    let tvec = [origin[0] - tri.v0[0], origin[1] - tri.v0[1], origin[2] - tri.v0[2]];
     let u = (tvec[0] * pvec[0] + tvec[1] * pvec[1] + tvec[2] * pvec[2]) * inv_det;
     if !(0.0..=1.0).contains(&u) {
         return None;
@@ -696,10 +669,7 @@ pub(crate) fn intersect_tri(
 }
 
 /// Flatten all visible meshes in `scene` transformed by `frame.object_world` (plus optional LBS skinning).
-pub fn flatten_scene_tris(
-    scene: &Scene,
-    frame: &EvaluatedFrame,
-) -> (Vec<PackedTri>, Vec<Material>, Vec<String>) {
+pub fn flatten_scene_tris(scene: &Scene, frame: &EvaluatedFrame) -> (Vec<PackedTri>, Vec<Material>, Vec<String>) {
     let mut materials = Vec::with_capacity(scene.materials.len() + 1);
     let mut mat_map: HashMap<&str, u32> = HashMap::with_capacity(scene.materials.len() + 1);
     materials.push(Material::default());
@@ -737,10 +707,7 @@ pub fn flatten_scene_tris(
             .get(id)
             .copied()
             .unwrap_or_else(|| obj.transform.to_mat4());
-        let normal_mat = world
-            .inverse()
-            .map(|inv| inv.transpose())
-            .unwrap_or(world);
+        let normal_mat = world.inverse().map(|inv| inv.transpose()).unwrap_or(world);
 
         let det3 = {
             let c0 = Vec3::new(world.cols[0][0], world.cols[0][1], world.cols[0][2]);
@@ -838,7 +805,11 @@ pub fn flatten_scene_tris(
         let mut vert_tris: Vec<Vec<u32>> = vec![Vec::new(); n_verts];
 
         for (ti, &[ia, ib_raw, ic_raw]) in mesh.indices.iter().enumerate() {
-            let (ib, ic) = if flip_winding { (ic_raw, ib_raw) } else { (ib_raw, ic_raw) };
+            let (ib, ic) = if flip_winding {
+                (ic_raw, ib_raw)
+            } else {
+                (ib_raw, ic_raw)
+            };
             let (a, b, c) = (ia as usize, ib as usize, ic as usize);
             if a >= n_verts || b >= n_verts || c >= n_verts {
                 tri_geo.push([0.0, 0.0, 0.0]);
@@ -870,16 +841,32 @@ pub fn flatten_scene_tris(
         if !all_flat {
             let corner_angle = |ti: usize, v: usize| -> f32 {
                 let [a, b, c] = tri_vs[ti];
-                let (o1, o2) = if v == a { (b, c) } else if v == b { (c, a) } else { (a, b) };
+                let (o1, o2) = if v == a {
+                    (b, c)
+                } else if v == b {
+                    (c, a)
+                } else {
+                    (a, b)
+                };
                 let pv = world_pos[v];
-                let d1 = [world_pos[o1][0] - pv[0], world_pos[o1][1] - pv[1], world_pos[o1][2] - pv[2]];
-                let d2 = [world_pos[o2][0] - pv[0], world_pos[o2][1] - pv[1], world_pos[o2][2] - pv[2]];
+                let d1 = [
+                    world_pos[o1][0] - pv[0],
+                    world_pos[o1][1] - pv[1],
+                    world_pos[o1][2] - pv[2],
+                ];
+                let d2 = [
+                    world_pos[o2][0] - pv[0],
+                    world_pos[o2][1] - pv[1],
+                    world_pos[o2][2] - pv[2],
+                ];
                 let l1 = (d1[0] * d1[0] + d1[1] * d1[1] + d1[2] * d1[2]).sqrt();
                 let l2 = (d2[0] * d2[0] + d2[1] * d2[1] + d2[2] * d2[2]).sqrt();
                 if l1 <= 0.0 || l2 <= 0.0 {
                     return 0.0;
                 }
-                ((d1[0] * d2[0] + d1[1] * d2[1] + d1[2] * d2[2]) / (l1 * l2)).clamp(-1.0, 1.0).acos()
+                ((d1[0] * d2[0] + d1[1] * d2[1] + d1[2] * d2[2]) / (l1 * l2))
+                    .clamp(-1.0, 1.0)
+                    .acos()
             };
             let mut parent: Vec<usize> = Vec::new();
             for v in 0..n_verts {
@@ -903,7 +890,13 @@ pub fn flatten_scene_tris(
                         .iter()
                         .map(|&t| {
                             let [a, b, c] = tri_vs[t as usize];
-                            if v == a { [b, c] } else if v == b { [c, a] } else { [a, b] }
+                            if v == a {
+                                [b, c]
+                            } else if v == b {
+                                [c, a]
+                            } else {
+                                [a, b]
+                            }
                         })
                         .collect();
                     for i in 0..k {
@@ -951,9 +944,19 @@ pub fn flatten_scene_tris(
                     let r = find(&mut parent, i);
                     let s = acc[r];
                     let l = (s[0] * s[0] + s[1] * s[1] + s[2] * s[2]).sqrt();
-                    let nrm = if l > 1e-12 { [s[0] / l, s[1] / l, s[2] / l] } else { tri_geo[t] };
+                    let nrm = if l > 1e-12 {
+                        [s[0] / l, s[1] / l, s[2] / l]
+                    } else {
+                        tri_geo[t]
+                    };
                     let [a, b, _c] = tri_vs[t];
-                    let kk = if v == a { 0 } else if v == b { 1 } else { 2 };
+                    let kk = if v == a {
+                        0
+                    } else if v == b {
+                        1
+                    } else {
+                        2
+                    };
                     corner_n[t][kk] = nrm;
                 }
             }
@@ -1068,7 +1071,9 @@ fn xform_pt_f32(m: &Mat4, p: [f32; 3]) -> [f32; 3] {
 
 #[inline]
 fn xform_nrm_f32(nm: &Mat4, n: [f32; 3]) -> [f32; 3] {
-    let v = nm.transform_vector(Vec3::new(n[0] as f64, n[1] as f64, n[2] as f64)).normalized();
+    let v = nm
+        .transform_vector(Vec3::new(n[0] as f64, n[1] as f64, n[2] as f64))
+        .normalized();
     [v.x as f32, v.y as f32, v.z as f32]
 }
 
@@ -1080,8 +1085,14 @@ fn transform_local_tris_into(local: &[PackedTri], world: &Mat4, dst: &mut [Packe
     let flip = c0.dot(c1.cross(c2)) < 0.0;
     for (src, out) in local.iter().zip(dst.iter_mut()) {
         let p0 = xform_pt_f32(world, src.v0);
-        let p1 = xform_pt_f32(world, [src.v0[0] + src.e1[0], src.v0[1] + src.e1[1], src.v0[2] + src.e1[2]]);
-        let p2 = xform_pt_f32(world, [src.v0[0] + src.e2[0], src.v0[1] + src.e2[1], src.v0[2] + src.e2[2]]);
+        let p1 = xform_pt_f32(
+            world,
+            [src.v0[0] + src.e1[0], src.v0[1] + src.e1[1], src.v0[2] + src.e1[2]],
+        );
+        let p2 = xform_pt_f32(
+            world,
+            [src.v0[0] + src.e2[0], src.v0[1] + src.e2[1], src.v0[2] + src.e2[2]],
+        );
         let (e1, e2, n0, n1, n2, uv1, uv2) = if flip {
             (
                 [p2[0] - p0[0], p2[1] - p0[1], p2[2] - p0[2]],
@@ -1107,7 +1118,11 @@ fn transform_local_tris_into(local: &[PackedTri], world: &Mat4, dst: &mut [Packe
         let cy = e1[2] * e2[0] - e1[0] * e2[2];
         let cz = e1[0] * e2[1] - e1[1] * e2[0];
         let cl = (cx * cx + cy * cy + cz * cz).sqrt();
-        let geo_n = if cl > 1e-12 { [cx / cl, cy / cl, cz / cl] } else { [0.0, 0.0, 1.0] };
+        let geo_n = if cl > 1e-12 {
+            [cx / cl, cy / cl, cz / cl]
+        } else {
+            [0.0, 0.0, 1.0]
+        };
         *out = PackedTri {
             v0: p0,
             e1,
@@ -1140,7 +1155,11 @@ fn flatten_single_object(
         return Vec::new();
     };
     let world = override_world.unwrap_or_else(|| {
-        frame.object_world.get(id).copied().unwrap_or_else(|| obj.transform.to_mat4())
+        frame
+            .object_world
+            .get(id)
+            .copied()
+            .unwrap_or_else(|| obj.transform.to_mat4())
     });
     let normal_mat = world.inverse().map(|inv| inv.transpose()).unwrap_or(world);
     let c0 = Vec3::new(world.cols[0][0], world.cols[0][1], world.cols[0][2]);
@@ -1213,7 +1232,11 @@ fn flatten_single_object(
     let mut vert_tris: Vec<Vec<u32>> = vec![Vec::new(); n_verts];
 
     for (ti, &[ia, ib_raw, ic_raw]) in mesh.indices.iter().enumerate() {
-        let (ib, ic) = if flip_winding { (ic_raw, ib_raw) } else { (ib_raw, ic_raw) };
+        let (ib, ic) = if flip_winding {
+            (ic_raw, ib_raw)
+        } else {
+            (ib_raw, ic_raw)
+        };
         let (a, b, c) = (ia as usize, ib as usize, ic as usize);
         if a >= n_verts || b >= n_verts || c >= n_verts {
             tri_geo.push([0.0; 3]);
@@ -1242,16 +1265,32 @@ fn flatten_single_object(
     if !all_flat {
         let corner_angle = |ti: usize, v: usize| -> f32 {
             let [a, b, c] = tri_vs[ti];
-            let (o1, o2) = if v == a { (b, c) } else if v == b { (c, a) } else { (a, b) };
+            let (o1, o2) = if v == a {
+                (b, c)
+            } else if v == b {
+                (c, a)
+            } else {
+                (a, b)
+            };
             let pv = world_pos[v];
-            let d1 = [world_pos[o1][0] - pv[0], world_pos[o1][1] - pv[1], world_pos[o1][2] - pv[2]];
-            let d2 = [world_pos[o2][0] - pv[0], world_pos[o2][1] - pv[1], world_pos[o2][2] - pv[2]];
+            let d1 = [
+                world_pos[o1][0] - pv[0],
+                world_pos[o1][1] - pv[1],
+                world_pos[o1][2] - pv[2],
+            ];
+            let d2 = [
+                world_pos[o2][0] - pv[0],
+                world_pos[o2][1] - pv[1],
+                world_pos[o2][2] - pv[2],
+            ];
             let l1 = (d1[0] * d1[0] + d1[1] * d1[1] + d1[2] * d1[2]).sqrt();
             let l2 = (d2[0] * d2[0] + d2[1] * d2[1] + d2[2] * d2[2]).sqrt();
             if l1 <= 0.0 || l2 <= 0.0 {
                 return 0.0;
             }
-            ((d1[0] * d2[0] + d1[1] * d2[1] + d1[2] * d2[2]) / (l1 * l2)).clamp(-1.0, 1.0).acos()
+            ((d1[0] * d2[0] + d1[1] * d2[1] + d1[2] * d2[2]) / (l1 * l2))
+                .clamp(-1.0, 1.0)
+                .acos()
         };
         let mut parent: Vec<usize> = Vec::new();
         for v in 0..n_verts {
@@ -1274,7 +1313,13 @@ fn flatten_single_object(
                     .iter()
                     .map(|&t| {
                         let [a, b, c] = tri_vs[t as usize];
-                        if v == a { [b, c] } else if v == b { [c, a] } else { [a, b] }
+                        if v == a {
+                            [b, c]
+                        } else if v == b {
+                            [c, a]
+                        } else {
+                            [a, b]
+                        }
                     })
                     .collect();
                 for i in 0..k {
@@ -1319,9 +1364,19 @@ fn flatten_single_object(
                 let r = find(&mut parent, i);
                 let s = acc[r];
                 let l = (s[0] * s[0] + s[1] * s[1] + s[2] * s[2]).sqrt();
-                let nrm = if l > 1e-12 { [s[0] / l, s[1] / l, s[2] / l] } else { tri_geo[t] };
+                let nrm = if l > 1e-12 {
+                    [s[0] / l, s[1] / l, s[2] / l]
+                } else {
+                    tri_geo[t]
+                };
                 let [a, b, _c] = tri_vs[t];
-                let kk = if v == a { 0 } else if v == b { 1 } else { 2 };
+                let kk = if v == a {
+                    0
+                } else if v == b {
+                    1
+                } else {
+                    2
+                };
                 corner_n[t][kk] = nrm;
             }
         }
@@ -1330,7 +1385,11 @@ fn flatten_single_object(
 
     let mut out = Vec::with_capacity(n_tris);
     for (ti, &[ia, ib_raw, ic_raw]) in mesh.indices.iter().enumerate() {
-        let (ib, ic) = if flip_winding { (ic_raw, ib_raw) } else { (ib_raw, ic_raw) };
+        let (ib, ic) = if flip_winding {
+            (ic_raw, ib_raw)
+        } else {
+            (ib_raw, ic_raw)
+        };
         let (a, b, c) = (ia as usize, ib as usize, ic as usize);
         if a >= n_verts || b >= n_verts || c >= n_verts {
             continue;
@@ -1348,9 +1407,21 @@ fn flatten_single_object(
             n1: corner_n[ti][1],
             n2: corner_n[ti][2],
             geo_n,
-            uv0: if has_uvs { [mesh.uvs[a][0] as f32, mesh.uvs[a][1] as f32] } else { [0.0; 2] },
-            uv1: if has_uvs { [mesh.uvs[b][0] as f32, mesh.uvs[b][1] as f32] } else { [0.0; 2] },
-            uv2: if has_uvs { [mesh.uvs[c][0] as f32, mesh.uvs[c][1] as f32] } else { [0.0; 2] },
+            uv0: if has_uvs {
+                [mesh.uvs[a][0] as f32, mesh.uvs[a][1] as f32]
+            } else {
+                [0.0; 2]
+            },
+            uv1: if has_uvs {
+                [mesh.uvs[b][0] as f32, mesh.uvs[b][1] as f32]
+            } else {
+                [0.0; 2]
+            },
+            uv2: if has_uvs {
+                [mesh.uvs[c][0] as f32, mesh.uvs[c][1] as f32]
+            } else {
+                [0.0; 2]
+            },
             mat_idx,
             obj_idx,
         });
@@ -1427,7 +1498,13 @@ impl IncrementalSceneTris {
             });
         }
 
-        Self { tris, materials, obj_ids, obj_inv, slots }
+        Self {
+            tris,
+            materials,
+            obj_ids,
+            obj_inv,
+            slots,
+        }
     }
 
     /// Incrementally update only objects whose world matrix changed (or are skinned) for `frame`.
@@ -1466,7 +1543,12 @@ impl IncrementalSceneTris {
             dirty_ranges.push(slot.tri_range.clone());
         }
 
-        IncrementalUpdate { dirty_ranges, moved_objects, moved_tris, total_tris }
+        IncrementalUpdate {
+            dirty_ranges,
+            moved_objects,
+            moved_tris,
+            total_tris,
+        }
     }
 }
 
@@ -1494,9 +1576,8 @@ pub(crate) fn resolve_scene_aabb(scene: &Scene, frame: &EvaluatedFrame) -> Aabb 
             continue;
         }
         all = all.merge(&bb);
-        let is_floor = obj.tags.iter().any(|t| t == "floor" || t == "backdrop")
-            || id.contains("floor")
-            || id.contains("ground");
+        let is_floor =
+            obj.tags.iter().any(|t| t == "floor" || t == "backdrop") || id.contains("floor") || id.contains("ground");
         if !is_floor {
             hero = hero.merge(&bb);
         }

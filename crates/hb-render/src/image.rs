@@ -90,8 +90,7 @@ impl ImageBuffer {
         for row in 0..copy_h {
             let s_off = row * src_stride;
             let d_off = (dst_y as usize + row) * dst_stride + (dst_x as usize) * 4;
-            self.rgba[d_off..d_off + row_bytes]
-                .copy_from_slice(&src.rgba[s_off..s_off + row_bytes]);
+            self.rgba[d_off..d_off + row_bytes].copy_from_slice(&src.rgba[s_off..s_off + row_bytes]);
         }
     }
 
@@ -150,15 +149,7 @@ impl ImageBuffer {
     }
 
     /// Draw a thicker anti-aliased line segment (for trajectories and axis gizmos).
-    pub fn draw_thick_line(
-        &mut self,
-        x0: f32,
-        y0: f32,
-        x1: f32,
-        y1: f32,
-        radius: f32,
-        color: [u8; 4],
-    ) {
+    pub fn draw_thick_line(&mut self, x0: f32, y0: f32, x1: f32, y1: f32, radius: f32, color: [u8; 4]) {
         if color[3] == 0 {
             return;
         }
@@ -236,14 +227,7 @@ impl ImageBuffer {
     }
 
     /// Draw crisp built-in 5x7 ASCII bitmap text at `(x, y)` with integer scale factor.
-    pub fn draw_text_5x7(
-        &mut self,
-        x: i32,
-        y: i32,
-        text: &str,
-        color: [u8; 4],
-        scale: u32,
-    ) {
+    pub fn draw_text_5x7(&mut self, x: i32, y: i32, text: &str, color: [u8; 4], scale: u32) {
         let s = scale.max(1) as i32;
         let advance = 6 * s;
         let line_height = 8 * s;
@@ -275,16 +259,7 @@ impl ImageBuffer {
     }
 
     /// Draw a sleek translucent badge containing 5x7 text (used for viewport & frame labels).
-    pub fn draw_badge(
-        &mut self,
-        x: i32,
-        y: i32,
-        text: &str,
-        fg: [u8; 4],
-        bg: [u8; 4],
-        border: [u8; 4],
-        scale: u32,
-    ) {
+    pub fn draw_badge(&mut self, x: i32, y: i32, text: &str, fg: [u8; 4], bg: [u8; 4], border: [u8; 4], scale: u32) {
         let s = scale.max(1);
         let chars = text.chars().count() as u32;
         if chars == 0 {
@@ -324,22 +299,35 @@ impl ImageBuffer {
                     raw.push(1u8);
                     let row = &self.rgba[y * row_bytes..(y + 1) * row_bytes];
                     raw.extend_from_slice(&row[..row_bytes.min(4)]);
-                    raw.extend(row[4.min(row_bytes)..].iter().zip(row.iter()).map(|(c, l)| c.wrapping_sub(*l)));
+                    raw.extend(
+                        row[4.min(row_bytes)..]
+                            .iter()
+                            .zip(row.iter())
+                            .map(|(c, l)| c.wrapping_sub(*l)),
+                    );
                 }
                 let last = y1 == height;
                 let mut z = Compress::new(Compression::fast(), false);
                 // Worst-case-sized output so one call completes: miniz_oxide does not finish a pending sync
                 // flush on a follow-up call with no input after the first call filled the buffer exactly.
                 let mut out = Vec::with_capacity(raw.len() + raw.len() / 8 + 1024);
-                let flush = if last { FlushCompress::Finish } else { FlushCompress::Sync };
+                let flush = if last {
+                    FlushCompress::Finish
+                } else {
+                    FlushCompress::Sync
+                };
                 loop {
                     let consumed = z.total_in() as usize;
-                    let status = z.compress_vec(&raw[consumed..], &mut out, flush).unwrap_or(Status::StreamEnd);
+                    let status = z
+                        .compress_vec(&raw[consumed..], &mut out, flush)
+                        .unwrap_or(Status::StreamEnd);
                     let done = if last {
                         status == Status::StreamEnd
                     } else {
                         // a completed sync flush ends with an empty stored block: 00 00 FF FF
-                        z.total_in() as usize == raw.len() && out.len() < out.capacity() && out.ends_with(&[0, 0, 0xff, 0xff])
+                        z.total_in() as usize == raw.len()
+                            && out.len() < out.capacity()
+                            && out.ends_with(&[0, 0, 0xff, 0xff])
                     };
                     if done {
                         break;
@@ -392,8 +380,7 @@ impl ImageBuffer {
             }
         }
         let bytes = self.encode_png();
-        std::fs::write(path, &bytes)
-            .map_err(|e| format!("Failed to write PNG {:?}: {}", path, e))
+        std::fs::write(path, &bytes).map_err(|e| format!("Failed to write PNG {:?}: {}", path, e))
     }
 }
 
@@ -410,11 +397,7 @@ fn write_png_chunk(out: &mut Vec<u8>, chunk_type: &[u8; 4], data: &[u8]) {
 /// ACES Filmic tone mapping curve (Narkowicz fit), safe against NaN/Inf/negative inputs.
 #[inline]
 pub fn aces_tonemap(c: [f32; 3]) -> [f32; 3] {
-    [
-        aces_channel(c[0]),
-        aces_channel(c[1]),
-        aces_channel(c[2]),
-    ]
+    [aces_channel(c[0]), aces_channel(c[1]), aces_channel(c[2])]
 }
 
 #[inline]
@@ -638,16 +621,32 @@ mod png_tests {
         let mut seed = 0x1234_5678u32;
         // sizes x content chosen so some chunks compress to exactly half their input (the old buffer size),
         // which used to leave a sync flush unfinished
-        for &(w, h) in &[(1u32, 1u32), (639, 480), (640, 480), (800, 600), (3, 200), (2000, 70), (517, 129), (1024, 64), (256, 256)] {
+        for &(w, h) in &[
+            (1u32, 1u32),
+            (639, 480),
+            (640, 480),
+            (800, 600),
+            (3, 200),
+            (2000, 70),
+            (517, 129),
+            (1024, 64),
+            (256, 256),
+        ] {
             for smooth in [false, true] {
                 let mut img = ImageBuffer::new(w, h, [0, 0, 0, 255]);
                 for (i, px) in img.rgba.iter_mut().enumerate() {
                     seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
-                    *px = if smooth { ((i / 7) % 251) as u8 } else { (seed >> 24) as u8 };
+                    *px = if smooth {
+                        ((i / 7) % 251) as u8
+                    } else {
+                        (seed >> 24) as u8
+                    };
                 }
                 let png = img.encode_png();
                 let mut raw = Vec::new();
-                flate2::read::ZlibDecoder::new(&idat(&png)[..]).read_to_end(&mut raw).unwrap_or_else(|e| panic!("{w}x{h} smooth={smooth}: {e}"));
+                flate2::read::ZlibDecoder::new(&idat(&png)[..])
+                    .read_to_end(&mut raw)
+                    .unwrap_or_else(|e| panic!("{w}x{h} smooth={smooth}: {e}"));
                 assert_eq!(raw.len(), h as usize * (w as usize * 4 + 1), "{w}x{h}");
                 let rb = w as usize * 4;
                 for y in 0..h as usize {
@@ -665,7 +664,6 @@ mod png_tests {
     }
 }
 
-
 #[cfg(test)]
 mod srgb_tests {
     use super::*;
@@ -678,7 +676,17 @@ mod srgb_tests {
             let v = f32::from_bits(bits);
             assert_eq!(linear_to_srgb_u8(v), linear_to_srgb_u8_exact(v), "v = {v:e}");
         }
-        for v in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY, -0.0, -1.0, 1.0, 1.5, 1e30, f32::MIN_POSITIVE] {
+        for v in [
+            f32::NAN,
+            f32::INFINITY,
+            f32::NEG_INFINITY,
+            -0.0,
+            -1.0,
+            1.0,
+            1.5,
+            1e30,
+            f32::MIN_POSITIVE,
+        ] {
             assert_eq!(linear_to_srgb_u8(v), linear_to_srgb_u8_exact(v), "v = {v:e}");
         }
     }

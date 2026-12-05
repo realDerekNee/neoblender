@@ -133,11 +133,7 @@ pub fn eval_material_albedo(mat: &Material, world_pos: Vec3, uv: [f64; 2]) -> [f
 
     match mat.procedural {
         ProceduralTex::None => mat.base_color,
-        ProceduralTex::Noise {
-            scale,
-            detail,
-            color2,
-        } => {
+        ProceduralTex::Noise { scale, detail, color2 } => {
             let s = scale.max(1e-4);
             let octaves = detail.round().clamp(1.0, 8.0) as u32;
             let n = fbm3(px * s, py * s, pz * s, octaves);
@@ -220,9 +216,7 @@ pub fn eval_material_roughness(mat: &Material, world_pos: Vec3, uv: [f64; 2]) ->
             );
             (base + n * strength * 0.18).clamp(0.03, 0.98)
         }
-        ProceduralTex::WoodGrain {
-            scale, ring_scale, ..
-        } => {
+        ProceduralTex::WoodGrain { scale, ring_scale, .. } => {
             let s = scale.max(1e-4);
             let r = (world_pos.x as f32 * s).hypot(world_pos.z as f32 * s) * ring_scale;
             let grain = 0.5 + 0.5 * (r * std::f32::consts::TAU).sin();

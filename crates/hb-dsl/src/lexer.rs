@@ -46,13 +46,21 @@ pub fn tokenize(src: &str) -> Result<Vec<Token>, String> {
                 col += 1;
             }
             '\n' => {
-                tokens.push(Token { kind: TokenKind::Newline, line, col });
+                tokens.push(Token {
+                    kind: TokenKind::Newline,
+                    line,
+                    col,
+                });
                 i += 1;
                 line += 1;
                 col = 1;
             }
             ';' => {
-                tokens.push(Token { kind: TokenKind::Semi, line, col });
+                tokens.push(Token {
+                    kind: TokenKind::Semi,
+                    line,
+                    col,
+                });
                 i += 1;
                 col += 1;
             }
@@ -63,7 +71,8 @@ pub fn tokenize(src: &str) -> Result<Vec<Token>, String> {
             }
             '#' => {
                 // Hex color `#rrggbb` if followed by 6 hex digits, otherwise line comment!
-                if i + 6 < n && chars[i + 1..=i + 6].iter().all(|c| c.is_ascii_hexdigit())
+                if i + 6 < n
+                    && chars[i + 1..=i + 6].iter().all(|c| c.is_ascii_hexdigit())
                     && (i + 7 >= n || !chars[i + 7].is_ascii_alphanumeric())
                 {
                     let hex: String = chars[i + 1..=i + 6].iter().collect();
@@ -71,7 +80,13 @@ pub fn tokenize(src: &str) -> Result<Vec<Token>, String> {
                     let g = u8::from_str_radix(&hex[2..4], 16).unwrap_or(255) as f32 / 255.0;
                     let b = u8::from_str_radix(&hex[4..6], 16).unwrap_or(255) as f32 / 255.0;
                     // Convert sRGB hex color to linear space for physically accurate rendering
-                    let to_lin = |c: f32| if c <= 0.04045 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) };
+                    let to_lin = |c: f32| {
+                        if c <= 0.04045 {
+                            c / 12.92
+                        } else {
+                            ((c + 0.055) / 1.055).powf(2.4)
+                        }
+                    };
                     tokens.push(Token {
                         kind: TokenKind::HexColor([to_lin(r), to_lin(g), to_lin(b)]),
                         line,
@@ -85,21 +100,129 @@ pub fn tokenize(src: &str) -> Result<Vec<Token>, String> {
                     }
                 }
             }
-            '(' => { tokens.push(Token { kind: TokenKind::LParen, line, col }); i += 1; col += 1; }
-            ')' => { tokens.push(Token { kind: TokenKind::RParen, line, col }); i += 1; col += 1; }
-            '[' => { tokens.push(Token { kind: TokenKind::LBracket, line, col }); i += 1; col += 1; }
-            ']' => { tokens.push(Token { kind: TokenKind::RBracket, line, col }); i += 1; col += 1; }
-            '{' => { tokens.push(Token { kind: TokenKind::LBrace, line, col }); i += 1; col += 1; }
-            '}' => { tokens.push(Token { kind: TokenKind::RBrace, line, col }); i += 1; col += 1; }
-            ',' => { tokens.push(Token { kind: TokenKind::Comma, line, col }); i += 1; col += 1; }
-            '=' => { tokens.push(Token { kind: TokenKind::Equals, line, col }); i += 1; col += 1; }
-            '|' => { tokens.push(Token { kind: TokenKind::Pipe, line, col }); i += 1; col += 1; }
-            '+' => { tokens.push(Token { kind: TokenKind::Plus, line, col }); i += 1; col += 1; }
-            '-' => { tokens.push(Token { kind: TokenKind::Minus, line, col }); i += 1; col += 1; }
-            '*' => { tokens.push(Token { kind: TokenKind::Star, line, col }); i += 1; col += 1; }
-            '/' => { tokens.push(Token { kind: TokenKind::Slash, line, col }); i += 1; col += 1; }
+            '(' => {
+                tokens.push(Token {
+                    kind: TokenKind::LParen,
+                    line,
+                    col,
+                });
+                i += 1;
+                col += 1;
+            }
+            ')' => {
+                tokens.push(Token {
+                    kind: TokenKind::RParen,
+                    line,
+                    col,
+                });
+                i += 1;
+                col += 1;
+            }
+            '[' => {
+                tokens.push(Token {
+                    kind: TokenKind::LBracket,
+                    line,
+                    col,
+                });
+                i += 1;
+                col += 1;
+            }
+            ']' => {
+                tokens.push(Token {
+                    kind: TokenKind::RBracket,
+                    line,
+                    col,
+                });
+                i += 1;
+                col += 1;
+            }
+            '{' => {
+                tokens.push(Token {
+                    kind: TokenKind::LBrace,
+                    line,
+                    col,
+                });
+                i += 1;
+                col += 1;
+            }
+            '}' => {
+                tokens.push(Token {
+                    kind: TokenKind::RBrace,
+                    line,
+                    col,
+                });
+                i += 1;
+                col += 1;
+            }
+            ',' => {
+                tokens.push(Token {
+                    kind: TokenKind::Comma,
+                    line,
+                    col,
+                });
+                i += 1;
+                col += 1;
+            }
+            '=' => {
+                tokens.push(Token {
+                    kind: TokenKind::Equals,
+                    line,
+                    col,
+                });
+                i += 1;
+                col += 1;
+            }
+            '|' => {
+                tokens.push(Token {
+                    kind: TokenKind::Pipe,
+                    line,
+                    col,
+                });
+                i += 1;
+                col += 1;
+            }
+            '+' => {
+                tokens.push(Token {
+                    kind: TokenKind::Plus,
+                    line,
+                    col,
+                });
+                i += 1;
+                col += 1;
+            }
+            '-' => {
+                tokens.push(Token {
+                    kind: TokenKind::Minus,
+                    line,
+                    col,
+                });
+                i += 1;
+                col += 1;
+            }
+            '*' => {
+                tokens.push(Token {
+                    kind: TokenKind::Star,
+                    line,
+                    col,
+                });
+                i += 1;
+                col += 1;
+            }
+            '/' => {
+                tokens.push(Token {
+                    kind: TokenKind::Slash,
+                    line,
+                    col,
+                });
+                i += 1;
+                col += 1;
+            }
             '.' if i + 1 < n && chars[i + 1] == '.' => {
-                tokens.push(Token { kind: TokenKind::DotDot, line, col });
+                tokens.push(Token {
+                    kind: TokenKind::DotDot,
+                    line,
+                    col,
+                });
                 i += 2;
                 col += 2;
             }
@@ -144,7 +267,11 @@ pub fn tokenize(src: &str) -> Result<Vec<Token>, String> {
                 if !closed {
                     return Err(format!("L{}:C{}: unterminated string literal", line, start_col));
                 }
-                tokens.push(Token { kind: TokenKind::String(s), line, col: start_col });
+                tokens.push(Token {
+                    kind: TokenKind::String(s),
+                    line,
+                    col: start_col,
+                });
             }
             c if c.is_ascii_digit() || (c == '.' && i + 1 < n && chars[i + 1].is_ascii_digit()) => {
                 let start = i;
@@ -174,7 +301,11 @@ pub fn tokenize(src: &str) -> Result<Vec<Token>, String> {
                 let val: f64 = raw
                     .parse()
                     .map_err(|_| format!("L{}:C{}: invalid number '{}'", line, start_col, raw))?;
-                tokens.push(Token { kind: TokenKind::Number(val), line, col: start_col });
+                tokens.push(Token {
+                    kind: TokenKind::Number(val),
+                    line,
+                    col: start_col,
+                });
             }
             c if c.is_ascii_alphabetic() || c == '_' => {
                 let start = i;
@@ -188,7 +319,11 @@ pub fn tokenize(src: &str) -> Result<Vec<Token>, String> {
                     col += 1;
                 }
                 let ident: String = chars[start..i].iter().collect();
-                tokens.push(Token { kind: TokenKind::Ident(ident), line, col: start_col });
+                tokens.push(Token {
+                    kind: TokenKind::Ident(ident),
+                    line,
+                    col: start_col,
+                });
             }
             other => {
                 return Err(format!("L{}:C{}: unexpected character '{}'", line, col, other));
@@ -196,6 +331,10 @@ pub fn tokenize(src: &str) -> Result<Vec<Token>, String> {
         }
     }
 
-    tokens.push(Token { kind: TokenKind::Eof, line, col });
+    tokens.push(Token {
+        kind: TokenKind::Eof,
+        line,
+        col,
+    });
     Ok(tokens)
 }

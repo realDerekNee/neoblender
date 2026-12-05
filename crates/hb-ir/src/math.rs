@@ -47,7 +47,11 @@ impl Vec3 {
     }
     #[inline]
     pub const fn from_array(a: [f64; 3]) -> Self {
-        Self { x: a[0], y: a[1], z: a[2] }
+        Self {
+            x: a[0],
+            y: a[1],
+            z: a[2],
+        }
     }
     #[inline]
     pub const fn to_array(self) -> [f64; 3] {
@@ -124,11 +128,7 @@ impl Vec3 {
     }
     #[inline]
     pub fn clamp(self, lo: f64, hi: f64) -> Self {
-        Self::new(
-            self.x.clamp(lo, hi),
-            self.y.clamp(lo, hi),
-            self.z.clamp(lo, hi),
-        )
+        Self::new(self.x.clamp(lo, hi), self.y.clamp(lo, hi), self.z.clamp(lo, hi))
     }
     #[inline]
     pub fn reflect(self, n: Self) -> Self {
@@ -210,13 +210,23 @@ impl Default for Quat {
 }
 
 impl Quat {
-    pub const IDENTITY: Self = Self { x: 0.0, y: 0.0, z: 0.0, w: 1.0 };
+    pub const IDENTITY: Self = Self {
+        x: 0.0,
+        y: 0.0,
+        z: 0.0,
+        w: 1.0,
+    };
 
     pub fn from_axis_angle(axis: Vec3, angle_rad: f64) -> Self {
         let a = axis.normalized();
         let half = angle_rad * 0.5;
         let (s, c) = half.sin_cos();
-        Self { x: a.x * s, y: a.y * s, z: a.z * s, w: c }
+        Self {
+            x: a.x * s,
+            y: a.y * s,
+            z: a.z * s,
+            w: c,
+        }
     }
 
     pub fn from_euler_xyz_deg(deg: [f64; 3]) -> Self {
@@ -242,13 +252,24 @@ impl Quat {
             return Self::from_axis_angle(axis, std::f64::consts::PI);
         }
         let c = u.cross(v);
-        Self { x: c.x, y: c.y, z: c.z, w: 1.0 + d }.normalized()
+        Self {
+            x: c.x,
+            y: c.y,
+            z: c.z,
+            w: 1.0 + d,
+        }
+        .normalized()
     }
 
     pub fn normalized(self) -> Self {
         let len = (self.x * self.x + self.y * self.y + self.z * self.z + self.w * self.w).sqrt();
         if len > 1e-12 {
-            Self { x: self.x / len, y: self.y / len, z: self.z / len, w: self.w / len }
+            Self {
+                x: self.x / len,
+                y: self.y / len,
+                z: self.z / len,
+                w: self.w / len,
+            }
         } else {
             Self::IDENTITY
         }
@@ -273,7 +294,12 @@ impl Quat {
         let mut dot = self.x * o.x + self.y * o.y + self.z * o.z + self.w * o.w;
         if dot < 0.0 {
             dot = -dot;
-            o = Self { x: -o.x, y: -o.y, z: -o.z, w: -o.w };
+            o = Self {
+                x: -o.x,
+                y: -o.y,
+                z: -o.z,
+                w: -o.w,
+            };
         }
         if dot > 0.9995 {
             return Self {
@@ -298,22 +324,52 @@ impl Quat {
     }
 
     pub fn from_basis(x: Vec3, y: Vec3, z: Vec3) -> Self {
-        let m00 = x.x; let m01 = y.x; let m02 = z.x;
-        let m10 = x.y; let m11 = y.y; let m12 = z.y;
-        let m20 = x.z; let m21 = y.z; let m22 = z.z;
+        let m00 = x.x;
+        let m01 = y.x;
+        let m02 = z.x;
+        let m10 = x.y;
+        let m11 = y.y;
+        let m12 = z.y;
+        let m20 = x.z;
+        let m21 = y.z;
+        let m22 = z.z;
         let tr = m00 + m11 + m22;
         if tr > 0.0 {
             let s = (tr + 1.0).sqrt() * 2.0;
-            Self { w: 0.25 * s, x: (m21 - m12) / s, y: (m02 - m20) / s, z: (m10 - m01) / s }.normalized()
+            Self {
+                w: 0.25 * s,
+                x: (m21 - m12) / s,
+                y: (m02 - m20) / s,
+                z: (m10 - m01) / s,
+            }
+            .normalized()
         } else if m00 > m11 && m00 > m22 {
             let s = (1.0 + m00 - m11 - m22).sqrt() * 2.0;
-            Self { w: (m21 - m12) / s, x: 0.25 * s, y: (m01 + m10) / s, z: (m02 + m20) / s }.normalized()
+            Self {
+                w: (m21 - m12) / s,
+                x: 0.25 * s,
+                y: (m01 + m10) / s,
+                z: (m02 + m20) / s,
+            }
+            .normalized()
         } else if m11 > m22 {
             let s = (1.0 + m11 - m00 - m22).sqrt() * 2.0;
-            Self { w: (m02 - m20) / s, x: (m01 + m10) / s, y: 0.25 * s, z: (m12 + m21) / s }.normalized()
+            Self {
+                w: (m02 - m20) / s,
+                x: (m01 + m10) / s,
+                y: 0.25 * s,
+                z: (m12 + m21) / s,
+            }
+            .normalized()
         } else {
             let s = (1.0 + m22 - m00 - m11).sqrt() * 2.0;
-            Self { w: (m10 - m01) / s, x: (m02 + m20) / s, y: (m12 + m21) / s, z: 0.25 * s }.normalized()
+            Self {
+                w: (m10 - m01) / s,
+                x: (m02 + m20) / s,
+                y: (m12 + m21) / s,
+                z: 0.25 * s,
+            }
+            .normalized()
         }
     }
 
@@ -722,14 +778,7 @@ impl Ray {
 
     /// Moller-Trumbore ray-triangle intersection returning (t, u, v).
     #[inline]
-    pub fn intersect_triangle(
-        &self,
-        v0: Vec3,
-        v1: Vec3,
-        v2: Vec3,
-        t_min: f64,
-        t_max: f64,
-    ) -> Option<(f64, f64, f64)> {
+    pub fn intersect_triangle(&self, v0: Vec3, v1: Vec3, v2: Vec3, t_min: f64, t_max: f64) -> Option<(f64, f64, f64)> {
         let e1 = v1 - v0;
         let e2 = v2 - v0;
         let pvec = self.dir.cross(e2);

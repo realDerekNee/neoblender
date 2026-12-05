@@ -8,15 +8,13 @@
 
 pub mod bvh;
 mod bvh4;
+mod clock;
 pub mod cycles_tex;
-pub mod sampler;
-pub mod tonemap;
 pub mod envmap;
 pub mod microfacet;
-mod clock;
+pub mod sampler;
+pub mod tonemap;
 // No dlopen on wasm32: the stub always reports OIDN unavailable, so the A-Trous fallback is used.
-#[cfg_attr(target_arch = "wasm32", path = "oidn_wasm.rs")]
-pub mod oidn;
 pub mod blender_prep;
 pub mod denoiser;
 pub mod image;
@@ -24,6 +22,8 @@ pub mod image;
 mod metal_nn;
 #[cfg(target_os = "macos")]
 mod metal_pt;
+#[cfg_attr(target_arch = "wasm32", path = "oidn_wasm.rs")]
+pub mod oidn;
 pub mod pathtracer;
 pub mod procedural;
 pub mod studio;
@@ -31,23 +31,26 @@ pub mod svg;
 pub mod temporal;
 pub mod video;
 
+pub use blender_prep::{baked_world_hdr, prepare_scene_for_blender};
 pub use bvh::{Bvh, BvhNode, PackedTri, RayHit};
 pub use denoiser::{denoise_atrous, DenoiseBuffers};
 pub use image::{aces_tonemap, hdr_to_rgba8, linear_to_srgb, linear_to_srgb_u8, ImageBuffer};
-pub use pathtracer::{denoise_metal_nn, gpu_device_name, prepare_persistent, prewarm_gpu, render_pathtrace, render_pathtrace_with_stats, AnimRenderStats, AnimSequenceRenderer, PathTraceOptions, PathTraceStats, RenderDevice, BLENDER_SPP, PREVIEW_SPP};
-pub use tonemap::ViewTransform;
-pub use blender_prep::{baked_world_hdr, prepare_scene_for_blender};
+pub use pathtracer::{
+    denoise_metal_nn, gpu_device_name, prepare_persistent, prewarm_gpu, render_pathtrace, render_pathtrace_with_stats,
+    AnimRenderStats, AnimSequenceRenderer, PathTraceOptions, PathTraceStats, RenderDevice, BLENDER_SPP, PREVIEW_SPP,
+};
 pub use procedural::{eval_environment, eval_material_albedo, eval_material_roughness};
 pub use studio::{render_filmstrip, render_studio, StudioOptions, StudioView};
 pub use svg::render_blueprint_svg;
+pub use tonemap::ViewTransform;
 pub use video::{render_video_mp4, render_video_mp4_with_options, VideoMode, VideoOptions};
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use hb_ir::{
-        Aabb, Camera, EnvPreset, EvaluatedFrame, Light, LightKind, Material, ProceduralTex, Scene,
-        SceneObject, Transform, TriMesh, Vec3,
+        Aabb, Camera, EnvPreset, EvaluatedFrame, Light, LightKind, Material, ProceduralTex, Scene, SceneObject,
+        Transform, TriMesh, Vec3,
     };
     use std::collections::BTreeMap;
     use std::time::Instant;
@@ -160,11 +163,17 @@ mod tests {
         // Materials: checker floor, brushed gold metal, clear glass, emissive cyan, marble
         scene.materials.insert("floor_mat".into(), Material::preset("checker"));
         scene.materials.insert("gold_mat".into(), Material::preset("gold"));
-        scene.materials.insert("glass_mat".into(), Material::preset("clear_glass"));
-        scene.materials.insert("neon_mat".into(), Material::preset("emissive_cyan"));
+        scene
+            .materials
+            .insert("glass_mat".into(), Material::preset("clear_glass"));
+        scene
+            .materials
+            .insert("neon_mat".into(), Material::preset("emissive_cyan"));
         scene.materials.insert("wood_mat".into(), Material::preset("oak_wood"));
         scene.materials.insert("marble_mat".into(), Material::preset("marble"));
-        scene.materials.insert("alum_mat".into(), Material::preset("brushed_aluminum"));
+        scene
+            .materials
+            .insert("alum_mat".into(), Material::preset("brushed_aluminum"));
 
         scene.meshes.insert("floor".into(), make_box_mesh(8.0, 8.0, 0.08));
         scene.meshes.insert("sphere".into(), make_uv_sphere(0.55, 16, 24));
@@ -431,7 +440,12 @@ mod tests {
             min_lum = min_lum.min(lum);
             max_lum = max_lum.max(lum);
         }
-        assert!(max_lum > min_lum + 80, "Studio quad lacks contrast: min={} max={}", min_lum, max_lum);
+        assert!(
+            max_lum > min_lum + 80,
+            "Studio quad lacks contrast: min={} max={}",
+            min_lum,
+            max_lum
+        );
 
         // Also test wireframe mode
         let mut wire_opts = opts.clone();
@@ -453,10 +467,7 @@ mod tests {
                 "gold_sphere".into(),
                 Vec3::new(t * 1.4, (angle).sin() * 0.6, (angle).sin().abs() * 0.8),
             );
-            offsets.insert(
-                "wood_cube".into(),
-                Vec3::new(-t * 0.9, -t * 0.5, 0.0),
-            );
+            offsets.insert("wood_cube".into(), Vec3::new(-t * 0.9, -t * 0.5, 0.0));
             frames.push(evaluate_static(&scene, (i * 5) as f64, &offsets));
         }
 
@@ -483,7 +494,11 @@ mod tests {
                 }
             }
         }
-        assert!(diff_count > 500, "Filmstrip cells barely changed across animation: diff={}", diff_count);
+        assert!(
+            diff_count > 500,
+            "Filmstrip cells barely changed across animation: diff={}",
+            diff_count
+        );
     }
 
     /// The Metal kernel is a port of the CPU tracer with the same sampler, so the two must give the same
@@ -502,15 +517,31 @@ mod tests {
                 scene.cameras[0].dof_fstop = Some(2.0);
                 scene.cameras[0].dof_focus_dist = Some(4.8);
             }
-            let mut opts = PathTraceOptions { width: 160, height: 120, samples: 64, denoise: false, seed: 9, ..PathTraceOptions::default() };
+            let mut opts = PathTraceOptions {
+                width: 160,
+                height: 120,
+                samples: 64,
+                denoise: false,
+                seed: 9,
+                ..PathTraceOptions::default()
+            };
             opts.device = crate::RenderDevice::Cpu;
             let (cpu, sc) = render_pathtrace_with_stats(&scene, &frame, &opts);
             opts.device = crate::RenderDevice::Gpu;
             let (gpu, sg) = render_pathtrace_with_stats(&scene, &frame, &opts);
             assert_eq!((sc.device, sg.device), ("cpu", "metal"));
-            let mse: f64 = cpu.rgba.iter().zip(&gpu.rgba).map(|(a, b)| (*a as f64 - *b as f64).powi(2)).sum::<f64>() / cpu.rgba.len() as f64;
+            let mse: f64 = cpu
+                .rgba
+                .iter()
+                .zip(&gpu.rgba)
+                .map(|(a, b)| (*a as f64 - *b as f64).powi(2))
+                .sum::<f64>()
+                / cpu.rgba.len() as f64;
             let psnr = 10.0 * (255.0f64 * 255.0 / mse.max(1e-12)).log10();
-            eprintln!("GPU vs CPU (dof={dof}): PSNR {psnr:.1} dB, trace cpu {:.1} ms / gpu {:.1} ms", sc.trace_ms, sg.trace_ms);
+            eprintln!(
+                "GPU vs CPU (dof={dof}): PSNR {psnr:.1} dB, trace cpu {:.1} ms / gpu {:.1} ms",
+                sc.trace_ms, sg.trace_ms
+            );
             assert!(psnr > 40.0, "GPU image diverges from CPU: {psnr:.1} dB");
         }
     }
@@ -532,7 +563,10 @@ mod tests {
         let t0 = Instant::now();
         let img = render_pathtrace(&scene, &frame, &opts);
         let elapsed_ms = t0.elapsed().as_secs_f64() * 1000.0;
-        eprintln!("PathTracer 256x256 @ 24 spp + 4-pass A-Trous denoiser: {:.2} ms", elapsed_ms);
+        eprintln!(
+            "PathTracer 256x256 @ 24 spp + 4-pass A-Trous denoiser: {:.2} ms",
+            elapsed_ms
+        );
 
         assert_eq!((img.width, img.height), (256, 256));
         let mut non_black = 0usize;
@@ -552,8 +586,17 @@ mod tests {
             max_lum = max_lum.max(lum);
         }
         assert!(non_black > 256 * 256 / 2, "Too many black pixels: {}", non_black);
-        assert!(bright_pixels > 100, "Missing bright lit/emissive highlights: {}", bright_pixels);
-        assert!(max_lum > min_lum + 120, "Low lighting contrast: min={} max={}", min_lum, max_lum);
+        assert!(
+            bright_pixels > 100,
+            "Missing bright lit/emissive highlights: {}",
+            bright_pixels
+        );
+        assert!(
+            max_lum > min_lum + 120,
+            "Low lighting contrast: min={} max={}",
+            min_lum,
+            max_lum
+        );
 
         // Also test thin-lens DoF path
         let mut dof_scene = scene.clone();
@@ -580,7 +623,11 @@ mod tests {
         let t0 = Instant::now();
         let svg = render_blueprint_svg(&scene, &frame, 1200, 900);
         let elapsed_ms = t0.elapsed().as_secs_f64() * 1000.0;
-        eprintln!("Blueprint SVG 1200x900 render time: {:.2} ms (len={} bytes)", elapsed_ms, svg.len());
+        eprintln!(
+            "Blueprint SVG 1200x900 render time: {:.2} ms (len={} bytes)",
+            elapsed_ms,
+            svg.len()
+        );
 
         assert!(svg.starts_with("<svg "));
         assert!(svg.trim_end().ends_with("</svg>"));

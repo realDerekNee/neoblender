@@ -45,11 +45,7 @@ pub fn denoise_atrous(buffers: &DenoiseBuffers, passes: usize) -> Vec<[f32; 3]> 
                         + buffers.normal[i][2] * buffers.normal[i][2])
                         > 0.25;
                 if is_geo {
-                    [
-                        c[0] / a[0].max(0.08),
-                        c[1] / a[1].max(0.08),
-                        c[2] / a[2].max(0.08),
-                    ]
+                    [c[0] / a[0].max(0.08), c[1] / a[1].max(0.08), c[2] / a[2].max(0.08)]
                 } else {
                     *c
                 }

@@ -28,10 +28,18 @@ const DEFAULT_TM: usize = 32;
 const DEFAULT_NSG: usize = 2;
 
 fn nn_tm() -> usize {
-    std::env::var("HB_NN_TM").ok().and_then(|v| v.parse().ok()).filter(|&v| v == 16 || v == 32 || v == 64 || v == 128).unwrap_or(DEFAULT_TM)
+    std::env::var("HB_NN_TM")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .filter(|&v| v == 16 || v == 32 || v == 64 || v == 128)
+        .unwrap_or(DEFAULT_TM)
 }
 fn nn_nsg() -> usize {
-    std::env::var("HB_NN_NSG").ok().and_then(|v| v.parse().ok()).filter(|&v| v == 1 || v == 2 || v == 4 || v == 8).unwrap_or(DEFAULT_NSG)
+    std::env::var("HB_NN_NSG")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .filter(|&v| v == 1 || v == 2 || v == 4 || v == 8)
+        .unwrap_or(DEFAULT_NSG)
 }
 
 type Buffer = Retained<ProtocolObject<dyn MTLBuffer>>;
@@ -76,8 +84,14 @@ fn parse_tza(b: &[u8]) -> Result<BTreeMap<String, Tensor>, String> {
         p += 9;
         let count: usize = dims.iter().product();
         let data = match ty {
-            b'h' => rd(off, 2 * count)?.chunks_exact(2).map(|c| f16_to_f32(u16::from_le_bytes([c[0], c[1]]))).collect(),
-            b'f' => rd(off, 4 * count)?.chunks_exact(4).map(|c| f32::from_le_bytes(c.try_into().unwrap())).collect(),
+            b'h' => rd(off, 2 * count)?
+                .chunks_exact(2)
+                .map(|c| f16_to_f32(u16::from_le_bytes([c[0], c[1]])))
+                .collect(),
+            b'f' => rd(off, 4 * count)?
+                .chunks_exact(4)
+                .map(|c| f32::from_le_bytes(c.try_into().unwrap()))
+                .collect(),
             _ => return Err(bad()),
         };
         out.insert(name, Tensor { dims, data });
@@ -161,7 +175,11 @@ impl Pack {
             for kx in 0..3 {
                 for ci in 0..cin_pad {
                     for co in 0..cout_pad {
-                        let v = if ci < n && co < o { w.data[((co * i + ci0 + ci) * 3 + ky) * 3 + kx] } else { 0.0 };
+                        let v = if ci < n && co < o {
+                            w.data[((co * i + ci0 + ci) * 3 + ky) * 3 + kx]
+                        } else {
+                            0.0
+                        };
                         self.half.push(f32_to_f16(v));
                     }
                 }
@@ -213,7 +231,8 @@ impl Pack {
             self.bias.push(0.0);
         }
         let off = self.bias.len();
-        self.bias.extend((0..pad).map(|c| b.data.get(c).copied().unwrap_or(0.0)));
+        self.bias
+            .extend((0..pad).map(|c| b.data.get(c).copied().unwrap_or(0.0)));
         off
     }
 }
@@ -285,13 +304,23 @@ struct Net {
 unsafe impl Send for Net {}
 unsafe impl Sync for Net {}
 
-const CONV_KERNELS: [&str; 9] =
-    ["conv_16_32", "conv_32_32", "conv_64_64", "conv_64_32", "conv_pool_32_32", "upconv_32_32_64", "upconv_64_32_64", "upconv_32_16_32", "conv_out_32"];
+const CONV_KERNELS: [&str; 9] = [
+    "conv_16_32",
+    "conv_32_32",
+    "conv_64_64",
+    "conv_64_32",
+    "conv_pool_32_32",
+    "upconv_32_32_64",
+    "upconv_64_32_64",
+    "upconv_32_16_32",
+    "conv_out_32",
+];
 
 fn buf_with<T: Copy>(dev: &Dev, data: &[T]) -> Result<Buffer, String> {
     let len = std::mem::size_of_val(data).max(16);
     let p = NonNull::new(data.as_ptr() as *mut c_void).ok_or("null")?;
-    unsafe { dev.newBufferWithBytes_length_options(p, len, MTLResourceOptions::StorageModeShared) }.ok_or_else(|| "buffer alloc".into())
+    unsafe { dev.newBufferWithBytes_length_options(p, len, MTLResourceOptions::StorageModeShared) }
+        .ok_or_else(|| "buffer alloc".into())
 }
 
 fn init() -> Result<Net, String> {
@@ -315,9 +344,16 @@ fn init() -> Result<Net, String> {
         .map_err(|e| format!("Metal NN compile failed: {}", e.localizedDescription()))?;
     let t_compile = t0.elapsed().as_secs_f64() * 1e3;
     let mut psos = Vec::new();
-    for name in ["ae_bins", "ae_reduce", "input_process"].iter().chain(CONV_KERNELS.iter()) {
-        let f = lib.newFunctionWithName(&NSString::from_str(name)).ok_or_else(|| format!("kernel {name} missing"))?;
-        let pso = dev.newComputePipelineStateWithFunction_error(&f).map_err(|e| format!("Metal NN pipeline {name}: {}", e.localizedDescription()))?;
+    for name in ["ae_bins", "ae_reduce", "input_process"]
+        .iter()
+        .chain(CONV_KERNELS.iter())
+    {
+        let f = lib
+            .newFunctionWithName(&NSString::from_str(name))
+            .ok_or_else(|| format!("kernel {name} missing"))?;
+        let pso = dev
+            .newComputePipelineStateWithFunction_error(&f)
+            .map_err(|e| format!("Metal NN pipeline {name}: {}", e.localizedDescription()))?;
         psos.push(pso);
     }
     let kidx = |n: &str| 3 + CONV_KERNELS.iter().position(|k| *k == n).unwrap();
@@ -325,7 +361,14 @@ fn init() -> Result<Net, String> {
     // Weights: OIDN's layer names, our kernels.
     let mut pk = Pack::default();
     let mut layers = Vec::new();
-    let mut conv = |pk: &mut Pack, name: &str, kind: Kind, kernel: &str, cin_pad: usize, cout_pad: usize, up: Option<(usize, usize)>| -> Result<(), String> {
+    let mut conv = |pk: &mut Pack,
+                    name: &str,
+                    kind: Kind,
+                    kernel: &str,
+                    cin_pad: usize,
+                    cout_pad: usize,
+                    up: Option<(usize, usize)>|
+     -> Result<(), String> {
         let w = get(&format!("{name}.weight"))?;
         let b = get(&format!("{name}.bias"))?;
         let (w0, w1) = match up {
@@ -335,7 +378,13 @@ fn init() -> Result<Net, String> {
             }
             None => (pk.conv(w, 0, w.dims[1], cin_pad, cout_pad), 0),
         };
-        layers.push(Layer { kind, pso: kidx(kernel), w0, w1, b: pk.bias(b, cout_pad) });
+        layers.push(Layer {
+            kind,
+            pso: kidx(kernel),
+            w0,
+            w1,
+            b: pk.bias(b, cout_pad),
+        });
         Ok(())
     };
     // Channel counts are those of rt_*_small; a mismatch is caught by the dims check below.
@@ -369,22 +418,68 @@ fn init() -> Result<Net, String> {
     }
     conv(&mut pk, "enc_conv5a", Kind::Conv, "conv_32_32", 32, 32, None)?;
     conv(&mut pk, "enc_conv5b", Kind::Conv, "conv_32_32", 32, 32, None)?;
-    conv(&mut pk, "dec_conv4a", Kind::Up, "upconv_32_32_64", 0, 64, Some((32, 32)))?;
+    conv(
+        &mut pk,
+        "dec_conv4a",
+        Kind::Up,
+        "upconv_32_32_64",
+        0,
+        64,
+        Some((32, 32)),
+    )?;
     conv(&mut pk, "dec_conv4b", Kind::Conv, "conv_64_64", 64, 64, None)?;
-    conv(&mut pk, "dec_conv3a", Kind::Up, "upconv_64_32_64", 0, 64, Some((64, 32)))?;
+    conv(
+        &mut pk,
+        "dec_conv3a",
+        Kind::Up,
+        "upconv_64_32_64",
+        0,
+        64,
+        Some((64, 32)),
+    )?;
     conv(&mut pk, "dec_conv3b", Kind::Conv, "conv_64_64", 64, 64, None)?;
-    conv(&mut pk, "dec_conv2a", Kind::Up, "upconv_64_32_64", 0, 64, Some((64, 32)))?;
+    conv(
+        &mut pk,
+        "dec_conv2a",
+        Kind::Up,
+        "upconv_64_32_64",
+        0,
+        64,
+        Some((64, 32)),
+    )?;
     conv(&mut pk, "dec_conv2b", Kind::Conv, "conv_64_32", 64, 32, None)?;
-    conv(&mut pk, "dec_conv1a", Kind::Up, "upconv_32_16_32", 0, 32, Some((32, 16)))?;
+    conv(
+        &mut pk,
+        "dec_conv1a",
+        Kind::Up,
+        "upconv_32_16_32",
+        0,
+        32,
+        Some((32, 16)),
+    )?;
     conv(&mut pk, "dec_conv1b", Kind::Conv, "conv_32_32", 32, 32, None)?;
     conv(&mut pk, "dec_conv0", Kind::Out, "conv_out_32", 32, 16, None)?;
     let wbuf = buf_with(dev, &pk.half)?;
     let bbuf = buf_with(dev, &pk.bias)?;
     let init_ms = t0.elapsed().as_secs_f64() * 1e3;
     if std::env::var_os("HB_DEBUG").is_some() {
-        eprintln!("hb: metal-nn init {init_ms:7.2} ms (shader compile {t_compile:.2} ms, {} pipelines)", psos.len());
+        eprintln!(
+            "hb: metal-nn init {init_ms:7.2} ms (shader compile {t_compile:.2} ms, {} pipelines)",
+            psos.len()
+        );
     }
-    Ok(Net { dev, queue, psos, layers, wbuf, bbuf, plans: Mutex::new(Vec::new()), tm, nsg, init_ms })
+    Ok(Net {
+        dev,
+        queue,
+        psos,
+        layers,
+        wbuf,
+        bbuf,
+        plans: Mutex::new(Vec::new()),
+        tm,
+        nsg,
+        init_ms,
+    })
 }
 
 fn net() -> Result<&'static Net, String> {
@@ -432,8 +527,14 @@ impl Plan {
         let nw = w.div_ceil(16) * 16;
         let nh = h.div_ceil(16) * 16;
         let lv = [0, 1, 2, 3, 4].map(|l| (nw >> l, nh >> l));
-        let private = |bytes: usize| dev.newBufferWithLength_options(bytes, MTLResourceOptions::StorageModePrivate).ok_or_else(|| "buffer alloc".to_string());
-        let shared = |bytes: usize| dev.newBufferWithLength_options(bytes.max(16), MTLResourceOptions::StorageModeShared).ok_or_else(|| "buffer alloc".to_string());
+        let private = |bytes: usize| {
+            dev.newBufferWithLength_options(bytes, MTLResourceOptions::StorageModePrivate)
+                .ok_or_else(|| "buffer alloc".to_string())
+        };
+        let shared = |bytes: usize| {
+            dev.newBufferWithLength_options(bytes.max(16), MTLResourceOptions::StorageModeShared)
+                .ok_or_else(|| "buffer alloc".to_string())
+        };
         let act = |l: usize, c: usize| private(act_bytes(lv[l], c, tm));
         let nbins = h.div_ceil(16) * w.div_ceil(16);
         Ok(Plan {
@@ -452,7 +553,12 @@ impl Plan {
             out: shared(w * h * 12)?,
             staging: None,
             fresh: true,
-            bytes: (act_bytes(lv[0], 80, tm) + act_bytes(lv[1], 128, tm) + act_bytes(lv[2], 160, tm) + act_bytes(lv[3], 160, tm) + act_bytes(lv[4], 96, tm)) + w * h * 48,
+            bytes: (act_bytes(lv[0], 80, tm)
+                + act_bytes(lv[1], 128, tm)
+                + act_bytes(lv[2], 160, tm)
+                + act_bytes(lv[3], 160, tm)
+                + act_bytes(lv[4], 96, tm))
+                + w * h * 48,
         })
     }
 
@@ -483,7 +589,14 @@ struct Enc<'a> {
 }
 
 impl Enc<'_> {
-    fn run(&self, pso: usize, bufs: &[(&ProtocolObject<dyn MTLBuffer>, usize, usize)], bytes: &[(&[u8], usize)], groups: (usize, usize, usize), threads: (usize, usize)) {
+    fn run(
+        &self,
+        pso: usize,
+        bufs: &[(&ProtocolObject<dyn MTLBuffer>, usize, usize)],
+        bytes: &[(&[u8], usize)],
+        groups: (usize, usize, usize),
+        threads: (usize, usize),
+    ) {
         let own = self.profile.as_ref().map(|_| {
             let cb = self.net.queue.commandBuffer().expect("command buffer");
             let e = cb.computeCommandEncoder().expect("encoder");
@@ -500,8 +613,16 @@ impl Enc<'_> {
             }
         }
         e.dispatchThreadgroups_threadsPerThreadgroup(
-            MTLSize { width: groups.0, height: groups.1, depth: groups.2 },
-            MTLSize { width: threads.0, height: threads.1, depth: 1 },
+            MTLSize {
+                width: groups.0,
+                height: groups.1,
+                depth: groups.2,
+            },
+            MTLSize {
+                width: threads.0,
+                height: threads.1,
+                depth: 1,
+            },
         );
         if let (Some((cb, e)), Some(p)) = (own, &self.profile) {
             e.endEncoding();
@@ -519,7 +640,11 @@ impl Enc<'_> {
                 cb.waitUntilCompleted();
                 let ms = (cb.GPUEndTime() - cb.GPUStartTime()) * 1e3;
                 tot += ms;
-                let name = ["ae_bins", "ae_reduce", "input_process"].iter().chain(CONV_KERNELS.iter()).nth(*pso).unwrap();
+                let name = ["ae_bins", "ae_reduce", "input_process"]
+                    .iter()
+                    .chain(CONV_KERNELS.iter())
+                    .nth(*pso)
+                    .unwrap();
                 eprintln!("  {name:<18} {ms:7.3} ms");
             }
             eprintln!("  {:<18} {tot:7.3} ms", "sum");
@@ -537,13 +662,24 @@ impl Net {
         if plan.fresh {
             let blit = cb.blitCommandEncoder().ok_or("blit encoder")?;
             for b in plan.activations() {
-                blit.fillBuffer_range_value(b, NSRange { location: 0, length: b.length() }, 0);
+                blit.fillBuffer_range_value(
+                    b,
+                    NSRange {
+                        location: 0,
+                        length: b.length(),
+                    },
+                    0,
+                );
             }
             blit.endEncoding();
             plan.fresh = false;
         }
         let profile = std::env::var_os("HB_NN_PROFILE").map(|_| std::cell::RefCell::new(Vec::new()));
-        let enc = Enc { enc: cb.computeCommandEncoder().ok_or("compute encoder")?, net: self, profile };
+        let enc = Enc {
+            enc: cb.computeCommandEncoder().ok_or("compute encoder")?,
+            net: self,
+            profile,
+        };
         let (w, h) = (plan.w, plan.h);
         let (nw, nh) = plan.lv[0];
         let xmax = pu_max();
@@ -559,12 +695,30 @@ impl Net {
         };
         let (nbw, nbh) = (w.div_ceil(16), h.div_ceil(16));
         let ipb = as_bytes(&ip);
-        enc.run(0, &[(inp.color, 0, 0), (&plan.bins, 0, 1), (inp.albedo, 0, 3)], &[(ipb, 2)], (nbw, nbh, 1), (16, 16));
+        enc.run(
+            0,
+            &[(inp.color, 0, 0), (&plan.bins, 0, 1), (inp.albedo, 0, 3)],
+            &[(ipb, 2)],
+            (nbw, nbh, 1),
+            (16, 16),
+        );
         let nbins = (nbw * nbh) as i32;
-        enc.run(1, &[(&plan.bins, 0, 0), (&plan.scale, 0, 1)], &[(as_bytes(&nbins), 2)], (1, 1, 1), (1024, 1));
+        enc.run(
+            1,
+            &[(&plan.bins, 0, 0), (&plan.scale, 0, 1)],
+            &[(as_bytes(&nbins), 2)],
+            (1, 1, 1),
+            (1024, 1),
+        );
         enc.run(
             2,
-            &[(inp.color, 0, 0), (inp.albedo, 0, 1), (inp.normal, 0, 2), (&plan.scale, 0, 3), (&plan.inp, 0, 4)],
+            &[
+                (inp.color, 0, 0),
+                (inp.albedo, 0, 1),
+                (inp.normal, 0, 2),
+                (&plan.scale, 0, 3),
+                (&plan.inp, 0, 4),
+            ],
             &[(ipb, 5)],
             (nw.div_ceil(8), nh.div_ceil(8), 1),
             (8, 8),
@@ -577,15 +731,33 @@ impl Net {
         let mut conv = |src: &Buffer, src1: Option<&Buffer>, dst: &Buffer, level: usize| {
             let l = *li.next().unwrap();
             let (lw, lh) = plan.lv[level];
-            let cp = ConvParams { w: lw as i32, h: lh as i32, img_w: w as i32, img_h: h as i32 };
+            let cp = ConvParams {
+                w: lw as i32,
+                h: lh as i32,
+                img_w: w as i32,
+                img_h: h as i32,
+            };
             let cpb = as_bytes(&cp);
             let w0 = l.w0 * 2;
             let b0 = l.b * 4;
             match l.kind {
-                Kind::Conv | Kind::Pool => enc.run(l.pso, &[(src, 0, 0), (wb, w0, 1), (bb, b0, 2), (dst, 0, 3)], &[(cpb, 4)], (lw.div_ceil(tm), lh, 1), (tg, 1)),
+                Kind::Conv | Kind::Pool => enc.run(
+                    l.pso,
+                    &[(src, 0, 0), (wb, w0, 1), (bb, b0, 2), (dst, 0, 3)],
+                    &[(cpb, 4)],
+                    (lw.div_ceil(tm), lh, 1),
+                    (tg, 1),
+                ),
                 Kind::Up => enc.run(
                     l.pso,
-                    &[(src, 0, 0), (src1.unwrap(), 0, 1), (wb, w0, 2), (wb, l.w1 * 2, 3), (bb, b0, 4), (dst, 0, 5)],
+                    &[
+                        (src, 0, 0),
+                        (src1.unwrap(), 0, 1),
+                        (wb, w0, 2),
+                        (wb, l.w1 * 2, 3),
+                        (bb, b0, 4),
+                        (dst, 0, 5),
+                    ],
                     &[(cpb, 6)],
                     ((lw / 2).div_ceil(tm), lh, 2),
                     (tg, 1),
@@ -646,7 +818,9 @@ fn lock_plan(net: &'static Net, w: usize, h: usize) -> Result<Plans, String> {
             return Err(format!("{w}x{h} exceeds the single-pass limit"));
         }
         let p = Plan::new(net.dev, w, h, net.tm)?;
-        while !plans.is_empty() && (plans.len() >= MAX_PLANS || plans.iter().map(|q| q.bytes).sum::<usize>() + p.bytes > MAX_PLAN_BYTES) {
+        while !plans.is_empty()
+            && (plans.len() >= MAX_PLANS || plans.iter().map(|q| q.bytes).sum::<usize>() + p.bytes > MAX_PLAN_BYTES)
+        {
             plans.remove(0);
         }
         plans.push(p);
@@ -662,7 +836,12 @@ pub(crate) fn prewarm() -> Result<f64, String> {
 fn check(cb: &CmdBuf) -> Result<f64, String> {
     cb.waitUntilCompleted();
     if cb.status() == MTLCommandBufferStatus::Error {
-        return Err(format!("Metal NN failed: {}", cb.error().map(|e| e.localizedDescription().to_string()).unwrap_or_default()));
+        return Err(format!(
+            "Metal NN failed: {}",
+            cb.error()
+                .map(|e| e.localizedDescription().to_string())
+                .unwrap_or_default()
+        ));
     }
     Ok((cb.GPUEndTime() - cb.GPUStartTime()) * 1e3)
 }
@@ -673,7 +852,13 @@ fn read_rgb(b: &ProtocolObject<dyn MTLBuffer>, n: usize) -> Vec<[f32; 3]> {
 
 /// Denoise CPU-side buffers (linear HDR color, albedo, normal; `w * h` each). Returns the image and the
 /// GPU time of the denoise command buffer (ms).
-pub(crate) fn denoise(w: usize, h: usize, color: &[[f32; 3]], albedo: &[[f32; 3]], normal: &[[f32; 3]]) -> Result<(Vec<[f32; 3]>, f64), String> {
+pub(crate) fn denoise(
+    w: usize,
+    h: usize,
+    color: &[[f32; 3]],
+    albedo: &[[f32; 3]],
+    normal: &[[f32; 3]],
+) -> Result<(Vec<[f32; 3]>, f64), String> {
     let n = w * h;
     if n == 0 || color.len() != n || albedo.len() != n || normal.len() != n {
         return Err("bad input size".into());
@@ -682,7 +867,11 @@ pub(crate) fn denoise(w: usize, h: usize, color: &[[f32; 3]], albedo: &[[f32; 3]
     let mut plans = lock_plan(net, w, h)?;
     let plan = plans.last_mut().unwrap();
     if plan.staging.is_none() {
-        let b = || net.dev.newBufferWithLength_options(n * 12, MTLResourceOptions::StorageModeShared).ok_or("buffer alloc");
+        let b = || {
+            net.dev
+                .newBufferWithLength_options(n * 12, MTLResourceOptions::StorageModeShared)
+                .ok_or("buffer alloc")
+        };
         plan.staging = Some([b()?, b()?, b()?]);
     }
     let io = plan.staging.clone().unwrap();
@@ -690,7 +879,13 @@ pub(crate) fn denoise(w: usize, h: usize, color: &[[f32; 3]], albedo: &[[f32; 3]
         unsafe { std::ptr::copy_nonoverlapping(src.as_ptr() as *const u8, b.contents().as_ptr() as *mut u8, n * 12) };
     }
     let cb = net.queue.commandBuffer().ok_or("command buffer")?;
-    let inputs = Inputs { color: &io[0], albedo: &io[1], normal: &io[2], stride: 3, inv: 1.0 };
+    let inputs = Inputs {
+        color: &io[0],
+        albedo: &io[1],
+        normal: &io[2],
+        stride: 3,
+        inv: 1.0,
+    };
     net.encode(&cb, plan, &inputs)?;
     cb.commit();
     let gpu_ms = check(&cb)?;
@@ -734,7 +929,10 @@ mod tests {
         for &x in &[0.0f32, 1.0, -2.5, 65504.0, 1e-5, 6.1e-5, 3.0e-8, 0.333_333_34, 1e9] {
             let h = f32_to_f16(x);
             let y = f16_to_f32(h);
-            assert!((x - y).abs() <= x.abs() * 1e-3 + 6e-8 || (x > 65504.0 && y.is_infinite()), "{x} -> {y}");
+            assert!(
+                (x - y).abs() <= x.abs() * 1e-3 + 6e-8 || (x > 65504.0 && y.is_infinite()),
+                "{x} -> {y}"
+            );
             assert_eq!(f32_to_f16(y), h);
         }
     }
@@ -753,17 +951,39 @@ mod tests {
             seed ^= seed << 5;
             seed as f32 / u32::MAX as f32
         };
-        let clean: Vec<[f32; 3]> = (0..w * h).map(|i| { let (x, y) = ((i % w) as f32 / w as f32, (i / w) as f32 / h as f32); [0.2 + x, 0.3 + 0.5 * y, 0.6 - 0.3 * x * y] }).collect();
-        let noisy: Vec<[f32; 3]> = clean.iter().map(|c| { let k = 0.4 + 1.2 * rnd(); [c[0] * k, c[1] * k, c[2] * k] }).collect();
+        let clean: Vec<[f32; 3]> = (0..w * h)
+            .map(|i| {
+                let (x, y) = ((i % w) as f32 / w as f32, (i / w) as f32 / h as f32);
+                [0.2 + x, 0.3 + 0.5 * y, 0.6 - 0.3 * x * y]
+            })
+            .collect();
+        let noisy: Vec<[f32; 3]> = clean
+            .iter()
+            .map(|c| {
+                let k = 0.4 + 1.2 * rnd();
+                [c[0] * k, c[1] * k, c[2] * k]
+            })
+            .collect();
         let albedo = vec![[0.5f32; 3]; w * h];
         let normal = vec![[0.0f32, 0.0, 1.0]; w * h];
         let (a, _) = denoise(w, h, &noisy, &albedo, &normal).unwrap();
         let (b, _) = denoise(w, h, &noisy, &albedo, &normal).unwrap();
         assert!(a == b, "not deterministic");
-        let mse = |v: &[[f32; 3]]| v.iter().zip(&clean).map(|(p, q)| (0..3).map(|k| (p[k] - q[k]).powi(2)).sum::<f32>()).sum::<f32>() / (3 * w * h) as f32;
+        let mse = |v: &[[f32; 3]]| {
+            v.iter()
+                .zip(&clean)
+                .map(|(p, q)| (0..3).map(|k| (p[k] - q[k]).powi(2)).sum::<f32>())
+                .sum::<f32>()
+                / (3 * w * h) as f32
+        };
         assert!(a.iter().all(|p| p.iter().all(|v| v.is_finite())));
         eprintln!("metal-nn synthetic: mse {:.3e} (noisy {:.3e})", mse(&a), mse(&noisy));
-        assert!(mse(&a) < 0.2 * mse(&noisy), "denoised mse {} vs noisy {}", mse(&a), mse(&noisy));
+        assert!(
+            mse(&a) < 0.2 * mse(&noisy),
+            "denoised mse {} vs noisy {}",
+            mse(&a),
+            mse(&noisy)
+        );
     }
 
     #[test]

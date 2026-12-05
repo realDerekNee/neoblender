@@ -54,8 +54,14 @@ pub struct LintReport {
 
 impl LintReport {
     pub fn is_clean(&self) -> bool {
-        let non_wt = self.parts.iter().any(|p| !p.stats.watertight || p.stats.non_manifold_edges > 0);
-        let inter = self.contacts.iter().any(|c| matches!(c.relation, ContactRelation::Intersecting { .. }));
+        let non_wt = self
+            .parts
+            .iter()
+            .any(|p| !p.stats.watertight || p.stats.non_manifold_edges > 0);
+        let inter = self
+            .contacts
+            .iter()
+            .any(|c| matches!(c.relation, ContactRelation::Intersecting { .. }));
         let clipped = self
             .framing
             .as_ref()
@@ -74,7 +80,11 @@ impl LintReport {
             if !p.stats.watertight || p.stats.non_manifold_edges > 0 {
                 lines.push(format!(
                     "TOPO[{}]: wt={} nm={} bnd={} degen={}",
-                    p.id, p.stats.watertight, p.stats.non_manifold_edges, p.stats.boundary_edges, p.stats.degenerate_tris
+                    p.id,
+                    p.stats.watertight,
+                    p.stats.non_manifold_edges,
+                    p.stats.boundary_edges,
+                    p.stats.degenerate_tris
                 ));
             }
         }

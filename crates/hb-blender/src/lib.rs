@@ -229,11 +229,7 @@ pub struct BlendInspection {
 impl BlendInspection {
     /// Format a compact token-efficient text summary for AI agents.
     pub fn to_compact_text(&self) -> String {
-        let mesh_objs: Vec<&InspectedObject> = self
-            .objects
-            .iter()
-            .filter(|o| o.obj_type == "MESH")
-            .collect();
+        let mesh_objs: Vec<&InspectedObject> = self.objects.iter().filter(|o| o.obj_type == "MESH").collect();
         let total_tris: usize = mesh_objs.iter().map(|o| o.tris).sum();
         let mut out = format!(
             "BLEND[v{}] objs={} (meshes={} tris={}) mats={} lights={} cams={} rigs={} actions={} frames={}..{}@{}fps bounds=({:.2},{:.2},{:.2})..({:.2},{:.2},{:.2})\n",
@@ -296,14 +292,9 @@ impl TempFileGuard {
             .map(|d| d.as_nanos())
             .unwrap_or(0);
         let id = NEXT_RPC_ID.fetch_add(1, Ordering::Relaxed);
-        let path = env::temp_dir().join(format!(
-            "hb_scene_{}_{}_{}.json",
-            std::process::id(),
-            ts,
-            id
-        ));
-        let json_bytes = serde_json::to_vec(scene)
-            .map_err(|e| format!("Failed to serialize hb_ir::Scene to JSON: {e}"))?;
+        let path = env::temp_dir().join(format!("hb_scene_{}_{}_{}.json", std::process::id(), ts, id));
+        let json_bytes =
+            serde_json::to_vec(scene).map_err(|e| format!("Failed to serialize hb_ir::Scene to JSON: {e}"))?;
         fs::write(&path, &json_bytes)
             .map_err(|e| format!("Failed to write temp scene JSON {}: {e}", path.display()))?;
         if let Ok(dump) = env::var("HB_DUMP_SCENE_JSON") {
@@ -353,8 +344,7 @@ fn absolutize_path(p: &Path) -> Result<PathBuf, String> {
     if p.is_absolute() {
         Ok(p.to_path_buf())
     } else {
-        let cwd = env::current_dir()
-            .map_err(|e| format!("Failed to determine current directory: {e}"))?;
+        let cwd = env::current_dir().map_err(|e| format!("Failed to determine current directory: {e}"))?;
         Ok(cwd.join(p))
     }
 }
@@ -392,10 +382,7 @@ fn find_bridge_dir(explicit: Option<PathBuf>) -> Result<PathBuf, String> {
         }
     }
 
-    Err(
-        "Could not locate blender_bridge/worker.py (set HYPERBLEND_BRIDGE_DIR or pass bridge_dir)"
-            .to_string(),
-    )
+    Err("Could not locate blender_bridge/worker.py (set HYPERBLEND_BRIDGE_DIR or pass bridge_dir)".to_string())
 }
 
 /// Locate runtime executable, preferring headless `bpy` Python interpreter over Blender CLI.
@@ -550,9 +537,7 @@ impl BlenderBridge {
 
         let mut cmd = Command::new(&self.blender_bin);
         if self.is_bpy_python {
-            cmd.arg(&worker_py)
-                .arg("--socket")
-                .arg(&self.socket_path);
+            cmd.arg(&worker_py).arg("--socket").arg(&self.socket_path);
         } else {
             cmd.arg("--background")
                 .arg("--factory-startup")
@@ -574,12 +559,9 @@ impl BlenderBridge {
             cmd.process_group(0);
         }
 
-        let mut child = cmd.spawn().map_err(|e| {
-            format!(
-                "Failed to spawn Blender daemon ({}): {e}",
-                self.blender_bin.display()
-            )
-        })?;
+        let mut child = cmd
+            .spawn()
+            .map_err(|e| format!("Failed to spawn Blender daemon ({}): {e}", self.blender_bin.display()))?;
 
         let deadline = Instant::now() + Duration::from_secs(15);
         while Instant::now() < deadline {
@@ -607,8 +589,7 @@ impl BlenderBridge {
     /// Ping the persistent daemon and retrieve Blender/GPU/scene telemetry.
     pub fn ping(&self) -> Result<BlenderInfo, String> {
         let val = self.rpc_once("ping", json!({}), Duration::from_secs(5))?;
-        serde_json::from_value(val)
-            .map_err(|e| format!("Failed to deserialize BlenderInfo from ping: {e}"))
+        serde_json::from_value(val).map_err(|e| format!("Failed to deserialize BlenderInfo from ping: {e}"))
     }
 
     /// Compile an `hb_ir::Scene` into native Blender datablocks and save to `out_blend`.
@@ -623,8 +604,7 @@ impl BlenderBridge {
             "out_blend": abs_blend.to_string_lossy(),
         });
         let val = self.rpc_with_autostart("compile_scene", params, Duration::from_secs(300))?;
-        serde_json::from_value(val)
-            .map_err(|e| format!("Failed to deserialize CompileStats: {e}"))
+        serde_json::from_value(val).map_err(|e| format!("Failed to deserialize CompileStats: {e}"))
     }
 
     /// Render a single frame to PNG using Cycles, EEVEE, or Workbench.
@@ -658,8 +638,7 @@ impl BlenderBridge {
             params["scene_json_path"] = json!(guard.path().to_string_lossy());
         }
         let val = self.rpc_with_autostart("render_still", params, Duration::from_secs(600))?;
-        serde_json::from_value(val)
-            .map_err(|e| format!("Failed to deserialize RenderStats (still): {e}"))
+        serde_json::from_value(val).map_err(|e| format!("Failed to deserialize RenderStats (still): {e}"))
     }
 
     /// Render the scene's timeline frame range to an H.264 MP4 video.
@@ -688,17 +667,12 @@ impl BlenderBridge {
             params["scene_json_path"] = json!(guard.path().to_string_lossy());
         }
         let val = self.rpc_with_autostart("render_animation", params, Duration::from_secs(1800))?;
-        serde_json::from_value(val)
-            .map_err(|e| format!("Failed to deserialize RenderStats (animation): {e}"))
+        serde_json::from_value(val).map_err(|e| format!("Failed to deserialize RenderStats (animation): {e}"))
     }
 
     /// Open an existing `.blend` file, extract a compact semantic JSON inspection,
     /// and optionally export the scene to a `.glb` proxy file.
-    pub fn inspect_blend(
-        &self,
-        blend_path: &Path,
-        export_glb: Option<&Path>,
-    ) -> Result<BlendInspection, String> {
+    pub fn inspect_blend(&self, blend_path: &Path, export_glb: Option<&Path>) -> Result<BlendInspection, String> {
         self.inspect_blend_object(blend_path, export_glb, None)
     }
 
@@ -721,8 +695,7 @@ impl BlenderBridge {
             params["object_name"] = json!(obj);
         }
         let val = self.rpc_with_autostart("inspect_blend", params, Duration::from_secs(120))?;
-        serde_json::from_value(val)
-            .map_err(|e| format!("Failed to deserialize BlendInspection: {e}"))
+        serde_json::from_value(val).map_err(|e| format!("Failed to deserialize BlendInspection: {e}"))
     }
 
     /// Execute custom Python `bpy` code against the active scene in the daemon.
@@ -739,10 +712,7 @@ impl BlenderBridge {
             .and_then(|v| v.as_str())
             .unwrap_or_default()
             .to_string();
-        let stderr = val
-            .get("stderr")
-            .and_then(|v| v.as_str())
-            .unwrap_or_default();
+        let stderr = val.get("stderr").and_then(|v| v.as_str()).unwrap_or_default();
         if stderr.is_empty() {
             Ok(stdout)
         } else if stdout.is_empty() {
@@ -772,12 +742,7 @@ impl BlenderBridge {
     // Low-level Unix Domain Socket JSON-RPC Transport
     // -----------------------------------------------------------------------
 
-    fn rpc_with_autostart(
-        &self,
-        method: &str,
-        params: Value,
-        timeout: Duration,
-    ) -> Result<Value, String> {
+    fn rpc_with_autostart(&self, method: &str, params: Value, timeout: Duration) -> Result<Value, String> {
         if self.socket_path.exists() {
             match self.rpc_once(method, params.clone(), timeout) {
                 Ok(v) => return Ok(v),
@@ -807,8 +772,7 @@ impl BlenderBridge {
             "method": method,
             "params": params,
         });
-        let mut payload = serde_json::to_string(&req)
-            .map_err(|e| format!("Failed to encode JSON-RPC request: {e}"))?;
+        let mut payload = serde_json::to_string(&req).map_err(|e| format!("Failed to encode JSON-RPC request: {e}"))?;
         payload.push('\n');
 
         stream
@@ -854,9 +818,8 @@ impl BlenderBridge {
 mod tests {
     use super::*;
     use hb_ir::{
-        AnimChannel, AnimTrack, Bone, Camera, Easing, EnvPreset, Environment, Keyframe, Light,
-        LightKind, Material, ProceduralTex, Rig, RigAttachment, Scene, SceneObject, Timeline,
-        Transform, TriMesh, Units,
+        AnimChannel, AnimTrack, Bone, Camera, Easing, EnvPreset, Environment, Keyframe, Light, LightKind, Material,
+        ProceduralTex, Rig, RigAttachment, Scene, SceneObject, Timeline, Transform, TriMesh, Units,
     };
 
     struct TestDaemonGuard {
@@ -920,18 +883,10 @@ mod tests {
         scene
             .materials
             .insert("brushed_aluminum".into(), Material::preset("brushed_aluminum"));
-        scene
-            .materials
-            .insert("oak_wood".into(), Material::preset("oak_wood"));
-        scene
-            .materials
-            .insert("marble".into(), Material::preset("marble"));
-        scene
-            .materials
-            .insert("concrete".into(), Material::preset("concrete"));
-        scene
-            .materials
-            .insert("checker".into(), Material::preset("checker"));
+        scene.materials.insert("oak_wood".into(), Material::preset("oak_wood"));
+        scene.materials.insert("marble".into(), Material::preset("marble"));
+        scene.materials.insert("concrete".into(), Material::preset("concrete"));
+        scene.materials.insert("checker".into(), Material::preset("checker"));
         scene
             .materials
             .insert("clear_glass".into(), Material::preset("clear_glass"));
@@ -1233,9 +1188,7 @@ mod tests {
         });
         scene.animations.push(AnimTrack {
             target_id: "robot_arm".into(),
-            channel: AnimChannel::BoneRotDeg {
-                bone: "base".into(),
-            },
+            channel: AnimChannel::BoneRotDeg { bone: "base".into() },
             keyframes: vec![
                 Keyframe {
                     frame: 0.0,
@@ -1311,10 +1264,7 @@ mod tests {
 
     #[test]
     fn full_blender_5_3_daemon_integration() {
-        let ts = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap()
-            .as_millis();
+        let ts = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_millis();
         let tmp_dir = env::temp_dir().join(format!("hb_blender_test_{}_{}", std::process::id(), ts));
         fs::create_dir_all(&tmp_dir).unwrap();
         let sock_path = tmp_dir.join("test_daemon.sock");
@@ -1474,9 +1424,7 @@ mod tests {
         overlay_scene
             .external_blends
             .push(blend_path.to_string_lossy().into_owned());
-        overlay_scene
-            .meshes
-            .insert("overlay_cube".into(), make_unit_cube(0.2));
+        overlay_scene.meshes.insert("overlay_cube".into(), make_unit_cube(0.2));
         overlay_scene.objects.insert(
             "overlay_marker".into(),
             SceneObject {
@@ -1572,14 +1520,7 @@ mod tests {
         short_scene.timeline.end_frame = 3;
         let anim_mp4 = tmp_dir.join("anim.mp4");
         let r_anim = bridge
-            .render_animation(
-                Some(&short_scene),
-                &anim_mp4,
-                BlenderEngine::Eevee,
-                256,
-                192,
-                8,
-            )
+            .render_animation(Some(&short_scene), &anim_mp4, BlenderEngine::Eevee, 256, 192, 8)
             .expect("render_animation failed");
         let mp4_bytes = fs::read(&anim_mp4).expect("MP4 missing");
         println!(
@@ -1607,14 +1548,8 @@ mod tests {
 
         // 9. Clean shutdown
         bridge.shutdown().expect("shutdown failed");
-        assert!(
-            !sock_path.exists(),
-            "Socket file should be removed after shutdown"
-        );
-        assert!(
-            bridge.ping().is_err(),
-            "Ping must fail after daemon shutdown"
-        );
+        assert!(!sock_path.exists(), "Socket file should be removed after shutdown");
+        assert!(bridge.ping().is_err(), "Ping must fail after daemon shutdown");
         drop(guard);
     }
 }

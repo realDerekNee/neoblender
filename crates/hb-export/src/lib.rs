@@ -105,8 +105,8 @@ mod tests {
     use super::*;
     use flate2::read::DeflateDecoder;
     use hb_ir::{
-        AnimChannel, AnimTrack, Bone, Camera, Easing, Keyframe, Light, LightKind, Material, Rig,
-        RigAttachment, SceneObject, Timeline, Transform, Units, Vec3,
+        AnimChannel, AnimTrack, Bone, Camera, Easing, Keyframe, Light, LightKind, Material, Rig, RigAttachment,
+        SceneObject, Timeline, Transform, Units, Vec3,
     };
     use serde_json::Value;
     use std::collections::HashMap;
@@ -178,8 +178,7 @@ mod tests {
 
         let bin_start = 20 + json_len;
         let bin = if bin_start < bytes.len() {
-            let bin_len =
-                u32::from_le_bytes(bytes[bin_start..bin_start + 4].try_into().unwrap()) as usize;
+            let bin_len = u32::from_le_bytes(bytes[bin_start..bin_start + 4].try_into().unwrap()) as usize;
             assert_eq!(bin_len % 4, 0);
             assert_eq!(&bytes[bin_start + 4..bin_start + 8], b"BIN\0");
             bytes[bin_start + 8..bin_start + 8 + bin_len].to_vec()
@@ -317,7 +316,11 @@ mod tests {
         // Rest at the origin, but the first keyframe puts the box at x = -1: a viewer that does not play the
         // animation must show it at x = -1 (glTF is Y-up: z -> y, y -> -z). Unanimated objects keep their rest.
         let mut scene = Scene::new();
-        scene.timeline = Timeline { fps: 30.0, start_frame: 0, end_frame: 60 };
+        scene.timeline = Timeline {
+            fps: 30.0,
+            start_frame: 0,
+            end_frame: 60,
+        };
         scene.meshes.insert("cube".into(), make_unit_cube());
         for id in ["slider", "still"] {
             scene.objects.insert(
@@ -326,7 +329,10 @@ mod tests {
                     id: id.into(),
                     mesh_id: "cube".into(),
                     material_id: "studio_clay".into(),
-                    transform: Transform { translation: [0.0, 2.0, 0.0], ..Transform::IDENTITY },
+                    transform: Transform {
+                        translation: [0.0, 2.0, 0.0],
+                        ..Transform::IDENTITY
+                    },
                     parent: None,
                     rig_attach: None,
                     visible: true,
@@ -339,14 +345,41 @@ mod tests {
             target_id: "slider".into(),
             channel: AnimChannel::Translation,
             keyframes: vec![
-                Keyframe { frame: 0.0, value: [-1.0, 0.0, 0.5], easing: Easing::Linear },
-                Keyframe { frame: 40.0, value: [1.0, 0.0, 0.5], easing: Easing::Linear },
+                Keyframe {
+                    frame: 0.0,
+                    value: [-1.0, 0.0, 0.5],
+                    easing: Easing::Linear,
+                },
+                Keyframe {
+                    frame: 40.0,
+                    value: [1.0, 0.0, 0.5],
+                    easing: Easing::Linear,
+                },
             ],
         });
         let (gltf, _) = parse_glb_json_and_bin(&export_glb_bytes(&scene).expect("export glb"));
-        let node = |name: &str| gltf["nodes"].as_array().unwrap().iter().find(|n| n["name"] == name).unwrap().clone();
-        let tr = |name: &str| -> Vec<f64> { node(name)["translation"].as_array().unwrap().iter().map(|v| v.as_f64().unwrap()).collect() };
-        assert_vec3_close([tr("slider")[0], tr("slider")[1], tr("slider")[2]], [-1.0, 0.5, 0.0], 1e-9);
+        let node = |name: &str| {
+            gltf["nodes"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|n| n["name"] == name)
+                .unwrap()
+                .clone()
+        };
+        let tr = |name: &str| -> Vec<f64> {
+            node(name)["translation"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|v| v.as_f64().unwrap())
+                .collect()
+        };
+        assert_vec3_close(
+            [tr("slider")[0], tr("slider")[1], tr("slider")[2]],
+            [-1.0, 0.5, 0.0],
+            1e-9,
+        );
         assert_vec3_close([tr("still")[0], tr("still")[1], tr("still")[2]], [0.0, 0.0, -2.0], 1e-9);
     }
 
@@ -386,15 +419,11 @@ mod tests {
     fn test_glb_pbr_materials_and_all_khr_extensions() {
         let mut scene = Scene::new();
         scene.meshes.insert("cube".into(), make_unit_cube());
-        scene
-            .materials
-            .insert("glass".into(), Material::preset("clear_glass"));
+        scene.materials.insert("glass".into(), Material::preset("clear_glass"));
         scene
             .materials
             .insert("car_paint".into(), Material::preset("car_paint"));
-        scene
-            .materials
-            .insert("neon".into(), Material::preset("emissive_cyan"));
+        scene.materials.insert("neon".into(), Material::preset("emissive_cyan"));
 
         for (i, mat_id) in ["glass", "car_paint", "neon"].iter().enumerate() {
             scene.objects.insert(
@@ -435,19 +464,21 @@ mod tests {
 
         let glass = find_mat("clear_glass");
         assert_eq!(glass["alphaMode"].as_str(), Some("BLEND"));
-        assert!(glass["extensions"]["KHR_materials_transmission"]["transmissionFactor"]
-            .as_f64()
-            .unwrap()
-            > 0.9);
         assert!(
-            (glass["extensions"]["KHR_materials_ior"]["ior"].as_f64().unwrap() - 1.52).abs() < 1e-3
+            glass["extensions"]["KHR_materials_transmission"]["transmissionFactor"]
+                .as_f64()
+                .unwrap()
+                > 0.9
         );
+        assert!((glass["extensions"]["KHR_materials_ior"]["ior"].as_f64().unwrap() - 1.52).abs() < 1e-3);
 
         let paint = find_mat("car_paint");
-        assert!(paint["extensions"]["KHR_materials_clearcoat"]["clearcoatFactor"]
-            .as_f64()
-            .unwrap()
-            > 0.99);
+        assert!(
+            paint["extensions"]["KHR_materials_clearcoat"]["clearcoatFactor"]
+                .as_f64()
+                .unwrap()
+                > 0.99
+        );
 
         let neon = find_mat("emissive_cyan");
         assert!(neon.get("emissiveFactor").is_some());
@@ -614,9 +645,7 @@ mod tests {
         });
         scene.animations.push(AnimTrack {
             target_id: "arm_rig".into(),
-            channel: AnimChannel::BoneRotDeg {
-                bone: "lower".into(),
-            },
+            channel: AnimChannel::BoneRotDeg { bone: "lower".into() },
             keyframes: vec![
                 Keyframe {
                     frame: 0.0,
@@ -653,10 +682,7 @@ mod tests {
         assert!(sleeve_attrs.get("WEIGHTS_0").is_some());
 
         // Verify hand_prop is a child of "lower" bone node
-        let lower_bone = nodes
-            .iter()
-            .find(|n| n["name"].as_str() == Some("lower"))
-            .unwrap();
+        let lower_bone = nodes.iter().find(|n| n["name"].as_str() == Some("lower")).unwrap();
         let hand_idx = nodes
             .iter()
             .position(|n| n["name"].as_str() == Some("hand_prop"))
@@ -674,12 +700,8 @@ mod tests {
         let samplers = anims[0]["samplers"].as_array().unwrap();
         assert_eq!(channels.len(), 4);
         assert_eq!(samplers.len(), 4);
-        assert!(samplers
-            .iter()
-            .any(|s| s["interpolation"].as_str() == Some("STEP")));
-        assert!(samplers
-            .iter()
-            .any(|s| s["interpolation"].as_str() == Some("LINEAR")));
+        assert!(samplers.iter().any(|s| s["interpolation"].as_str() == Some("STEP")));
+        assert!(samplers.iter().any(|s| s["interpolation"].as_str() == Some("LINEAR")));
 
         // Verify bind-pose roundtrip AABB matches HyperBlend bind pose!
         let mut expected_aabb = hb_ir::Aabb::EMPTY;
@@ -699,9 +721,7 @@ mod tests {
     fn test_obj_roundtrip_and_parser_edge_cases() {
         let mut scene = Scene::new();
         scene.meshes.insert("cube".into(), make_unit_cube());
-        scene
-            .materials
-            .insert("gold".into(), Material::preset("gold"));
+        scene.materials.insert("gold".into(), Material::preset("gold"));
         scene.objects.insert(
             "block_a".into(),
             SceneObject {
@@ -892,8 +912,7 @@ endsolid tetra
         assert!(zip.len() >= 22);
         let eocd_off = zip.len() - 22;
         assert_eq!(&zip[eocd_off..eocd_off + 4], b"PK\x05\x06");
-        let total_entries =
-            u16::from_le_bytes(zip[eocd_off + 10..eocd_off + 12].try_into().unwrap()) as usize;
+        let total_entries = u16::from_le_bytes(zip[eocd_off + 10..eocd_off + 12].try_into().unwrap()) as usize;
         let cd_size = u32::from_le_bytes(zip[eocd_off + 12..eocd_off + 16].try_into().unwrap()) as usize;
         let cd_offset = u32::from_le_bytes(zip[eocd_off + 16..eocd_off + 20].try_into().unwrap()) as usize;
         assert_eq!(cd_offset + cd_size, eocd_off);
@@ -1004,9 +1023,7 @@ endsolid tetra
             end_frame: 60,
         };
         scene.meshes.insert("cube".into(), make_unit_cube());
-        scene
-            .materials
-            .insert("paint".into(), Material::preset("car_paint"));
+        scene.materials.insert("paint".into(), Material::preset("car_paint"));
         scene.objects.insert(
             "parent-node".into(),
             SceneObject {
@@ -1268,16 +1285,32 @@ endsolid tetra
             target_id: "mover".into(),
             channel: AnimChannel::Translation,
             keyframes: vec![
-                Keyframe { frame: 0.0, value: [100.0, 200.0, 300.0], easing: Easing::Linear },
-                Keyframe { frame: 20.0, value: [400.0, 500.0, 600.0], easing: Easing::Linear },
+                Keyframe {
+                    frame: 0.0,
+                    value: [100.0, 200.0, 300.0],
+                    easing: Easing::Linear,
+                },
+                Keyframe {
+                    frame: 20.0,
+                    value: [400.0, 500.0, 600.0],
+                    easing: Easing::Linear,
+                },
             ],
         });
         scene.animations.push(AnimTrack {
             target_id: "mover".into(),
             channel: AnimChannel::RotationDeg,
             keyframes: vec![
-                Keyframe { frame: 0.0, value: [0.0, 0.0, 0.0], easing: Easing::Linear },
-                Keyframe { frame: 20.0, value: [0.0, 0.0, 60.0], easing: Easing::Linear },
+                Keyframe {
+                    frame: 0.0,
+                    value: [0.0, 0.0, 0.0],
+                    easing: Easing::Linear,
+                },
+                Keyframe {
+                    frame: 20.0,
+                    value: [0.0, 0.0, 60.0],
+                    easing: Easing::Linear,
+                },
             ],
         });
 
@@ -1357,7 +1390,11 @@ endsolid tetra
         // GLB roundtrip preserves positive outward signed volume & exact AABB
         let glb_bytes = export_glb_bytes(&scene).unwrap();
         let glb_imp = glb::import_glb_bytes(&glb_bytes).unwrap();
-        assert!(glb_imp.signed_volume() > 1.9, "GLB mirrored volume must be positive: {}", glb_imp.signed_volume());
+        assert!(
+            glb_imp.signed_volume() > 1.9,
+            "GLB mirrored volume must be positive: {}",
+            glb_imp.signed_volume()
+        );
         assert_vec3_close(glb_imp.aabb().min.to_array(), [9.0, 1.5, 0.5], 1e-4);
         assert_vec3_close(glb_imp.aabb().max.to_array(), [11.0, 2.5, 1.5], 1e-4);
 

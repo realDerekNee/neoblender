@@ -48,7 +48,13 @@ impl SceneSummary {
                 let stats = mesh.topology_stats();
                 total_tris += stats.triangles;
                 let mut h = mesh.content_hash();
-                for v in obj.transform.translation.iter().chain(&obj.transform.rotation_deg).chain(&obj.transform.scale) {
+                for v in obj
+                    .transform
+                    .translation
+                    .iter()
+                    .chain(&obj.transform.rotation_deg)
+                    .chain(&obj.transform.scale)
+                {
                     h ^= (*v * 1e5).round() as i64 as u64;
                     h = h.wrapping_mul(0x100000001b3);
                 }
@@ -76,8 +82,16 @@ impl SceneSummary {
             anim_tracks: scene.animations.len(),
             frames: [scene.timeline.start_frame, scene.timeline.end_frame],
             fps: scene.timeline.fps,
-            bounds_min: if scene_box.is_valid() { scene_box.min.to_array() } else { [0.0; 3] },
-            bounds_max: if scene_box.is_valid() { scene_box.max.to_array() } else { [0.0; 3] },
+            bounds_min: if scene_box.is_valid() {
+                scene_box.min.to_array()
+            } else {
+                [0.0; 3]
+            },
+            bounds_max: if scene_box.is_valid() {
+                scene_box.max.to_array()
+            } else {
+                [0.0; 3]
+            },
             objects,
         }
     }

@@ -9,28 +9,34 @@ pub fn make_box(w: f64, d: f64, h: f64) -> TriMesh {
 
     let positions = vec![
         [-hx, -hy, -hz], // 0
-        [ hx, -hy, -hz], // 1
-        [ hx,  hy, -hz], // 2
-        [-hx,  hy, -hz], // 3
-        [-hx, -hy,  hz], // 4
-        [ hx, -hy,  hz], // 5
-        [ hx,  hy,  hz], // 6
-        [-hx,  hy,  hz], // 7
+        [hx, -hy, -hz],  // 1
+        [hx, hy, -hz],   // 2
+        [-hx, hy, -hz],  // 3
+        [-hx, -hy, hz],  // 4
+        [hx, -hy, hz],   // 5
+        [hx, hy, hz],    // 6
+        [-hx, hy, hz],   // 7
     ];
     // Outward CCW winding
     let indices = vec![
         // Bottom (-Z)
-        [0, 3, 2], [0, 2, 1],
+        [0, 3, 2],
+        [0, 2, 1],
         // Top (+Z)
-        [4, 5, 6], [4, 6, 7],
+        [4, 5, 6],
+        [4, 6, 7],
         // Front (-Y)
-        [0, 1, 5], [0, 5, 4],
+        [0, 1, 5],
+        [0, 5, 4],
         // Back (+Y)
-        [2, 3, 7], [2, 7, 6],
+        [2, 3, 7],
+        [2, 7, 6],
         // Left (-X)
-        [3, 0, 4], [3, 4, 7],
+        [3, 0, 4],
+        [3, 4, 7],
         // Right (+X)
-        [1, 2, 6], [1, 6, 5],
+        [1, 2, 6],
+        [1, 6, 5],
     ];
     TriMesh::new(positions, indices)
 }
@@ -69,7 +75,7 @@ pub fn make_cone(r_bottom: f64, r_top: f64, height: f64, segs: u32) -> TriMesh {
             let i0 = ring_start + i as u32;
             let i1 = ring_start + ((i + 1) % n) as u32;
             indices.push([bot_center, i1, i0]); // bottom (-Z)
-            indices.push([i0, i1, apex]);       // side
+            indices.push([i0, i1, apex]); // side
         }
     } else if rb < 1e-9 {
         // Inverted cone (apex at -hz)
@@ -86,7 +92,7 @@ pub fn make_cone(r_bottom: f64, r_top: f64, height: f64, segs: u32) -> TriMesh {
             let i0 = ring_start + i as u32;
             let i1 = ring_start + ((i + 1) % n) as u32;
             indices.push([top_center, i0, i1]); // top (+Z)
-            indices.push([apex, i1, i0]);       // side
+            indices.push([apex, i1, i0]); // side
         }
     } else {
         // Frustum / Cylinder
@@ -606,7 +612,11 @@ pub fn sweep_tube(path: &[[f64; 3]], radius: f64, segs: u32, closed: bool) -> Tr
             let t0 = (pts[i] - pts[i - 1]).normalized();
             let t1 = (pts[i + 1] - pts[i]).normalized();
             let sum = t0 + t1;
-            if sum.length() > 1e-6 { sum.normalized() } else { t0 }
+            if sum.length() > 1e-6 {
+                sum.normalized()
+            } else {
+                t0
+            }
         };
         tangents.push(if t.length() > 1e-9 { t } else { Vec3::Z });
     }

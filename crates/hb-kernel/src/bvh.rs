@@ -52,14 +52,7 @@ impl MeshBvh {
 
         let mut prim_indices: Vec<usize> = (0..n).collect();
         let mut nodes = Vec::with_capacity(n * 2);
-        Self::build_node(
-            &mut nodes,
-            &mut prim_indices,
-            &tri_aabbs,
-            &centroids,
-            0,
-            n,
-        );
+        Self::build_node(&mut nodes, &mut prim_indices, &tri_aabbs, &centroids, 0, n);
         Self {
             nodes,
             prim_indices,
@@ -325,7 +318,11 @@ impl MeshBvh {
             return 0.0;
         }
         // Irrational ray direction avoids axis-aligned mesh seams.
-        let dir = Vec3::new(0.577_350_269_189_625_8, 0.707_106_781_186_547_5, 0.408_248_290_463_863_1);
+        let dir = Vec3::new(
+            0.577_350_269_189_625_8,
+            0.707_106_781_186_547_5,
+            0.408_248_290_463_863_1,
+        );
         let ray = Ray::new(p, dir);
         let mut stack = [0u32; 64];
         let mut sp = 1usize;
@@ -395,7 +392,11 @@ impl MeshBvh {
                 sp += 2;
             }
         }
-        if hits & 1 == 1 { 1.0 } else { 0.0 }
+        if hits & 1 == 1 {
+            1.0
+        } else {
+            0.0
+        }
     }
 
     /// Exact Generalized Winding Number via Van Oosterom-Strackee solid angle formula.
@@ -447,11 +448,19 @@ impl MeshBvh {
                 let dl = aabb_dist_sq(&self.nodes[node.left as usize].bounds, p);
                 let dr = aabb_dist_sq(&self.nodes[node.right as usize].bounds, p);
                 if dl < dr {
-                    if dr < best_sq { stack.push(node.right); }
-                    if dl < best_sq { stack.push(node.left); }
+                    if dr < best_sq {
+                        stack.push(node.right);
+                    }
+                    if dl < best_sq {
+                        stack.push(node.left);
+                    }
                 } else {
-                    if dl < best_sq { stack.push(node.left); }
-                    if dr < best_sq { stack.push(node.right); }
+                    if dl < best_sq {
+                        stack.push(node.left);
+                    }
+                    if dr < best_sq {
+                        stack.push(node.right);
+                    }
                 }
             }
         }

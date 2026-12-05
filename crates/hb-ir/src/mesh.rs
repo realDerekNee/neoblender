@@ -231,7 +231,11 @@ impl TriMesh {
         let mut v_canon: Vec<u32> = Vec::with_capacity(self.positions.len());
         let mut canon_count = 0u32;
         for &p in &self.positions {
-            let k = ((p[0] * inv).round() as i64, (p[1] * inv).round() as i64, (p[2] * inv).round() as i64);
+            let k = (
+                (p[0] * inv).round() as i64,
+                (p[1] * inv).round() as i64,
+                (p[2] * inv).round() as i64,
+            );
             let id = *pos_map.entry(k).or_insert_with(|| {
                 let c = canon_count;
                 canon_count += 1;

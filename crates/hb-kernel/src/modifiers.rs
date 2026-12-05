@@ -103,7 +103,11 @@ fn extract_planar_faces(mesh: &TriMesh, remap: &[u32], canon_pos: &[Vec3]) -> Ve
             while guard < 10000 {
                 guard += 1;
                 let nxt = if let Some(vs) = next_map.get_mut(&curr) {
-                    if vs.is_empty() { None } else { Some(vs.remove(0)) }
+                    if vs.is_empty() {
+                        None
+                    } else {
+                        Some(vs.remove(0))
+                    }
                 } else {
                     None
                 };
@@ -363,7 +367,11 @@ fn triangulate_3d_polygon_with_holes(
         let splice_pos = if let Some(ei) = best_edge_i {
             let i0 = ei;
             let i1 = (ei + 1) % pn;
-            let cand_pos = if all_2d[poly[i0]][0] >= all_2d[poly[i1]][0] { i0 } else { i1 };
+            let cand_pos = if all_2d[poly[i0]][0] >= all_2d[poly[i1]][0] {
+                i0
+            } else {
+                i1
+            };
             let mut p_pos = cand_pos;
             let p_pt = all_2d[poly[p_pos]];
             let i_pt = [best_ix, m[1]];
@@ -466,7 +474,11 @@ fn triangulate_3d_polygon_with_holes(
                 let prev = poly[(i + len - 1) % len];
                 let curr = poly[i];
                 let next = poly[(i + 1) % len];
-                if prev != curr && curr != next && prev != next && cross2(all_2d[prev], all_2d[curr], all_2d[next]) > 0.0 {
+                if prev != curr
+                    && curr != next
+                    && prev != next
+                    && cross2(all_2d[prev], all_2d[curr], all_2d[next]) > 0.0
+                {
                     tris.push([prev, curr, next]);
                     poly.remove(i);
                     clipped = true;
@@ -508,7 +520,8 @@ pub fn bevel_mesh(mesh: &TriMesh, amount: f64, selector: &Selector, segments: u3
     }
 
     // Map directed edge (u, v) -> face index across all loops (outer + holes)
-    let mut edge_face: std::collections::HashMap<(u32, u32), usize> = std::collections::HashMap::with_capacity(faces.len() * 8);
+    let mut edge_face: std::collections::HashMap<(u32, u32), usize> =
+        std::collections::HashMap::with_capacity(faces.len() * 8);
     for (fi, face) in faces.iter().enumerate() {
         for lp in &face.loops {
             let ln = lp.len();
@@ -575,7 +588,8 @@ pub fn bevel_mesh(mesh: &TriMesh, amount: f64, selector: &Selector, segments: u3
 
     // For each (face_idx, vertex_id), compute the inset corner point p(F, v) inside face F.
     // Works identically for CCW outer loops and CW hole loops because `n x d_next` points into the solid in both cases!
-    let mut corner_pts: std::collections::HashMap<(usize, u32), Vec3> = std::collections::HashMap::with_capacity(faces.len() * 8);
+    let mut corner_pts: std::collections::HashMap<(usize, u32), Vec3> =
+        std::collections::HashMap::with_capacity(faces.len() * 8);
     for (fi, face) in faces.iter().enumerate() {
         let n = face.normal;
         for lp in &face.loops {
@@ -702,7 +716,11 @@ pub fn bevel_mesh(mesh: &TriMesh, amount: f64, selector: &Selector, segments: u3
         let b2 = t * t;
         let denom = b0 + b1 + b2;
         let q = (p0 * b0 + orig * b1 + p1 * b2) / denom;
-        if (orig - mid).length() < 1e-8 { p0.lerp(p1, t) } else { q }
+        if (orig - mid).length() < 1e-8 {
+            p0.lerp(p1, t)
+        } else {
+            q
+        }
     };
 
     // 2. Emit beveled edge strips (with `segs` rows)
@@ -771,10 +789,7 @@ pub fn bevel_mesh(mesh: &TriMesh, amount: f64, selector: &Selector, segments: u3
             continue;
         }
         // Check if corner actually has distinct inset points (>= 3 distinct points)
-        let mut pts_raw: Vec<(usize, Vec3)> = f_list
-            .iter()
-            .map(|&fi| (fi, corner_pts[&(fi, v)]))
-            .collect();
+        let mut pts_raw: Vec<(usize, Vec3)> = f_list.iter().map(|&fi| (fi, corner_pts[&(fi, v)])).collect();
         let mut distinct = 0;
         for i in 0..pts_raw.len() {
             if pts_raw[..i].iter().all(|(_, q)| (*q - pts_raw[i].1).length() > 1e-6) {
@@ -823,7 +838,11 @@ pub fn bevel_mesh(mesh: &TriMesh, amount: f64, selector: &Selector, segments: u3
         // Deduplicate consecutive identical points
         let mut clean_ring = Vec::new();
         for p in ring {
-            if clean_ring.last().map(|q: &Vec3| (*q - p).length() > 1e-6).unwrap_or(true) {
+            if clean_ring
+                .last()
+                .map(|q: &Vec3| (*q - p).length() > 1e-6)
+                .unwrap_or(true)
+            {
                 clean_ring.push(p);
             }
         }
@@ -1005,9 +1024,7 @@ fn even_thickness_offset(planes: &[(Vec3, f64)], t: f64) -> Vec3 {
 pub fn shell_mesh(mesh: &TriMesh, thickness: f64, open_selector: Option<&Selector>) -> TriMesh {
     let t = thickness.abs().max(1e-5);
     let (remap, canon_pos) = canonical_vertices(mesh);
-    let open_faces: BTreeSet<usize> = open_selector
-        .map(|s| select_faces(mesh, s))
-        .unwrap_or_default();
+    let open_faces: BTreeSet<usize> = open_selector.map(|s| select_faces(mesh, s)).unwrap_or_default();
 
     let kept_tris: Vec<[u32; 3]> = mesh
         .indices
@@ -1265,7 +1282,15 @@ pub fn array_linear(mesh: &TriMesh, count: u32, offset: [f64; 3]) -> TriMesh {
             indices.push([base + a, base + b, base + c]);
         }
     }
-    TriMesh { positions, normals, uvs, indices, smooth_angle_deg: mesh.smooth_angle_deg, skin_joints: Vec::new(), skin_weights: Vec::new() }
+    TriMesh {
+        positions,
+        normals,
+        uvs,
+        indices,
+        smooth_angle_deg: mesh.smooth_angle_deg,
+        skin_joints: Vec::new(),
+        skin_weights: Vec::new(),
+    }
 }
 
 /// Radial array around axis (0=X, 1=Y, 2=Z), pre-allocated single pass.
@@ -1308,7 +1333,15 @@ pub fn array_radial(mesh: &TriMesh, count: u32, axis: usize, total_angle_deg: f6
             indices.push([base + a, base + b, base + c]);
         }
     }
-    TriMesh { positions, normals, uvs, indices, smooth_angle_deg: mesh.smooth_angle_deg, skin_joints: Vec::new(), skin_weights: Vec::new() }
+    TriMesh {
+        positions,
+        normals,
+        uvs,
+        indices,
+        smooth_angle_deg: mesh.smooth_angle_deg,
+        skin_joints: Vec::new(),
+        skin_weights: Vec::new(),
+    }
 }
 
 /// Centroid-averaged grid-clustering decimation reducing vertex/triangle density cleanly.
@@ -1323,13 +1356,18 @@ pub fn decimate_mesh(mesh: &TriMesh, ratio: f64) -> TriMesh {
     let cell_size = (diag / (target_cells * 2.2)).max(1e-5);
     let inv = 1.0 / cell_size;
 
-    let mut cell_map: std::collections::HashMap<(i64, i64, i64), u32> = std::collections::HashMap::with_capacity(mesh.positions.len());
+    let mut cell_map: std::collections::HashMap<(i64, i64, i64), u32> =
+        std::collections::HashMap::with_capacity(mesh.positions.len());
     let mut sums: Vec<[f64; 3]> = Vec::new();
     let mut counts: Vec<u32> = Vec::new();
     let mut remap: Vec<u32> = Vec::with_capacity(mesh.positions.len());
 
     for &p in &mesh.positions {
-        let key = ((p[0] * inv).floor() as i64, (p[1] * inv).floor() as i64, (p[2] * inv).floor() as i64);
+        let key = (
+            (p[0] * inv).floor() as i64,
+            (p[1] * inv).floor() as i64,
+            (p[2] * inv).floor() as i64,
+        );
         let id = *cell_map.entry(key).or_insert_with(|| {
             let id = sums.len() as u32;
             sums.push([0.0; 3]);

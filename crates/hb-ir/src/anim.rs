@@ -46,10 +46,18 @@ pub enum Easing {
     EaseOut,
     EaseInOut,
     CubicInOut,
-    Spring { stiffness: f64, damping: f64 },
+    Spring {
+        stiffness: f64,
+        damping: f64,
+    },
     Bounce,
     Step,
-    Bezier { x1: f64, y1: f64, x2: f64, y2: f64 },
+    Bezier {
+        x1: f64,
+        y1: f64,
+        x2: f64,
+        y2: f64,
+    },
     /// C1 Catmull-Rom cubic Hermite spline across neighboring keyframes.
     CatmullRom,
     /// Shortest-arc quaternion SLERP for Euler-degree rotation tracks.
@@ -70,7 +78,10 @@ impl Easing {
             "ease_out" | "out" => Self::EaseOut,
             "ease_in_out" | "in_out" | "smooth" => Self::EaseInOut,
             "cubic_in_out" | "cubic" => Self::CubicInOut,
-            "spring" => Self::Spring { stiffness: 12.0, damping: 0.7 },
+            "spring" => Self::Spring {
+                stiffness: 12.0,
+                damping: 0.7,
+            },
             "bounce" => Self::Bounce,
             "step" | "constant" => Self::Step,
             "catmull_rom" | "spline" | "hermite" => Self::CatmullRom,
@@ -131,9 +142,7 @@ impl Easing {
                 for _ in 0..6 {
                     let inv = 1.0 - u;
                     let x = 3.0 * inv * inv * u * x1 + 3.0 * inv * u * u * x2 + u * u * u;
-                    let dx = 3.0 * inv * inv * x1
-                        + 6.0 * inv * u * (x2 - x1)
-                        + 3.0 * u * u * (1.0 - x2);
+                    let dx = 3.0 * inv * inv * x1 + 6.0 * inv * u * (x2 - x1) + 3.0 * u * u * (1.0 - x2);
                     if dx.abs() < 1e-8 {
                         break;
                     }
@@ -173,7 +182,9 @@ pub enum AnimChannel {
     Scale,
     CameraPos,
     CameraTarget,
-    BoneRotDeg { bone: String },
+    BoneRotDeg {
+        bone: String,
+    },
     /// IK target for the chain ending at `tip_bone`. `chain` = number of bones the solver may rotate, counted
     /// from the tip up (Blender's `chain_count`); 0 = the whole chain up to the root.
     IkTarget {
@@ -219,7 +230,11 @@ impl AnimTrack {
                 let dur = (f_end - f_start).max(1e-9);
                 let period = 2.0 * dur;
                 let m = (frame - f_start).rem_euclid(period);
-                if m <= dur { f_start + m } else { f_end - (m - dur) }
+                if m <= dur {
+                    f_start + m
+                } else {
+                    f_end - (m - dur)
+                }
             }
         };
         if f <= f_start {

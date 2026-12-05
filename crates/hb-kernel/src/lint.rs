@@ -1,8 +1,8 @@
 use crate::bvh::MeshBvh;
 use crate::kinematics::evaluate_frame;
 use hb_ir::{
-    Aabb, CameraFramingReport, ContactPair, ContactRelation, EvaluatedFrame, LintReport, Mat4,
-    PartLint, Scene, TemporalIssue, TriMesh, Vec3,
+    Aabb, CameraFramingReport, ContactPair, ContactRelation, EvaluatedFrame, LintReport, Mat4, PartLint, Scene,
+    TemporalIssue, TriMesh, Vec3,
 };
 
 /// Run deterministic topology, assembly contact graph, camera framing, and temporal animation lint.
@@ -16,7 +16,9 @@ pub fn analyze_scene_lint(scene: &Scene, check_temporal: bool) -> LintReport {
         if !obj.visible {
             continue;
         }
-        let Some(mesh) = scene.meshes.get(&obj.mesh_id) else { continue };
+        let Some(mesh) = scene.meshes.get(&obj.mesh_id) else {
+            continue;
+        };
         let stats = mesh.topology_stats();
         let bb = f0.object_aabb.get(id).copied().unwrap_or_else(|| mesh.aabb());
         visible_ids.push(id.clone());
@@ -239,8 +241,16 @@ pub fn analyze_camera_framing(scene: &Scene, frame: &EvaluatedFrame) -> CameraFr
         }
     }
 
-    let cov_x = if max_x >= min_x { ((max_x - min_x) * 0.5).clamp(0.0, 1.0) } else { 0.0 };
-    let cov_y = if max_y >= min_y { ((max_y - min_y) * 0.5).clamp(0.0, 1.0) } else { 0.0 };
+    let cov_x = if max_x >= min_x {
+        ((max_x - min_x) * 0.5).clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    let cov_y = if max_y >= min_y {
+        ((max_y - min_y) * 0.5).clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
     let hint = if !behind.is_empty() || !clipped.is_empty() {
         Some("Use cam(..., frame=all, fill=0.72) to auto-fit all hero objects cleanly.".to_string())
     } else if cov_x < 0.15 && cov_y < 0.15 && !frame.object_aabb.is_empty() {

@@ -82,11 +82,11 @@ const RES: usize = 16;
 const N_SAMPLES: u32 = 256;
 
 pub struct Tables {
-    pub(crate) e: Vec<f32>,           // RES x RES       [rough][y]
-    pub(crate) e_avg: Vec<f32>,       // RES             [rough]
-    pub(crate) s_ior: Vec<f32>,       // RES x RES x RES [rough][y][z]
+    pub(crate) e: Vec<f32>,     // RES x RES       [rough][y]
+    pub(crate) e_avg: Vec<f32>, // RES             [rough]
+    pub(crate) s_ior: Vec<f32>, // RES x RES x RES [rough][y][z]
     /// Single-scatter GGX glass albedo (reflection + transmission, F_tint = 1) for eta >= 1.
-    pub(crate) glass_e: Vec<f32>,     // RES x RES x RES [rough][y][z]
+    pub(crate) glass_e: Vec<f32>, // RES x RES x RES [rough][y][z]
     /// Single-scatter GGX glass albedo (reflection + transmission, F_tint = 1) for eta <= 1 (1/ior).
     pub(crate) glass_e_inv: Vec<f32>, // RES x RES x RES [rough][y][z]
     /// Cosine-weighted hemispherical average of glass_e for eta >= 1.
@@ -235,10 +235,9 @@ fn build_tables() -> Tables {
                 let i0 = (y as usize).min(RES - 1);
                 let i1 = (i0 + 1).min(RES - 1);
                 let t = y - i0 as f32;
-                let v_in = glass_e[(ri * RES + i0) * RES + zi] * (1.0 - t)
-                    + glass_e[(ri * RES + i1) * RES + zi] * t;
-                let v_out = glass_e_inv[(ri * RES + i0) * RES + zi] * (1.0 - t)
-                    + glass_e_inv[(ri * RES + i1) * RES + zi] * t;
+                let v_in = glass_e[(ri * RES + i0) * RES + zi] * (1.0 - t) + glass_e[(ri * RES + i1) * RES + zi] * t;
+                let v_out =
+                    glass_e_inv[(ri * RES + i0) * RES + zi] * (1.0 - t) + glass_e_inv[(ri * RES + i1) * RES + zi] * t;
                 acc_in += 2.0 * v_in * mu / n as f32;
                 acc_out += 2.0 * v_out * mu / n as f32;
             }
@@ -246,7 +245,15 @@ fn build_tables() -> Tables {
             glass_e_inv_avg[ri * RES + zi] = acc_out.clamp(1e-3, 1.0);
         }
     }
-    Tables { e, e_avg, s_ior, glass_e, glass_e_inv, glass_e_avg, glass_e_inv_avg }
+    Tables {
+        e,
+        e_avg,
+        s_ior,
+        glass_e,
+        glass_e_inv,
+        glass_e_avg,
+        glass_e_inv_avg,
+    }
 }
 
 fn tables_cache_path() -> Option<std::path::PathBuf> {

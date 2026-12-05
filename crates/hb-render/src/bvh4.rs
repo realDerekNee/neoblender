@@ -48,13 +48,25 @@ pub(crate) struct Bvh4 {
 
 #[inline(always)]
 fn half_area(b: &crate::bvh::BvhNode) -> f32 {
-    let d = [b.aabb_max[0] - b.aabb_min[0], b.aabb_max[1] - b.aabb_min[1], b.aabb_max[2] - b.aabb_min[2]];
+    let d = [
+        b.aabb_max[0] - b.aabb_min[0],
+        b.aabb_max[1] - b.aabb_min[1],
+        b.aabb_max[2] - b.aabb_min[2],
+    ];
     d[0] * d[1] + d[1] * d[2] + d[2] * d[0]
 }
 
 impl Bvh4 {
     pub(crate) fn from_bvh(b: &Bvh) -> Self {
-        let tv = b.tris.iter().map(|t| TriV { v0: t.v0, e1: t.e1, e2: t.e2 }).collect();
+        let tv = b
+            .tris
+            .iter()
+            .map(|t| TriV {
+                v0: t.v0,
+                e1: t.e1,
+                e2: t.e2,
+            })
+            .collect();
         let mut nodes = Vec::with_capacity(b.nodes.len() / 2 + 1);
         if !b.nodes.is_empty() {
             if b.nodes[0].tri_count > 0 {
@@ -134,7 +146,11 @@ impl Bvh4 {
     /// Möller–Trumbore, same arithmetic as `bvh::intersect_tri`.
     #[inline(always)]
     fn tri(t: &TriV, o: [f32; 3], d: [f32; 3], t_min: f32, t_max: f32) -> Option<(f32, f32, f32)> {
-        let pvec = [d[1] * t.e2[2] - d[2] * t.e2[1], d[2] * t.e2[0] - d[0] * t.e2[2], d[0] * t.e2[1] - d[1] * t.e2[0]];
+        let pvec = [
+            d[1] * t.e2[2] - d[2] * t.e2[1],
+            d[2] * t.e2[0] - d[0] * t.e2[2],
+            d[0] * t.e2[1] - d[1] * t.e2[0],
+        ];
         let det = t.e1[0] * pvec[0] + t.e1[1] * pvec[1] + t.e1[2] * pvec[2];
         if det.abs() < 1e-10 {
             return None;
@@ -164,7 +180,14 @@ impl Bvh4 {
 
     /// Closest hit `(t, u, v, tri)`, skipping triangle `skip` (self-intersection).
     #[inline]
-    pub(crate) fn intersect(&self, o: [f32; 3], d: [f32; 3], idir: [f32; 3], mut t_max: f32, skip: u32) -> Option<(f32, f32, f32, u32)> {
+    pub(crate) fn intersect(
+        &self,
+        o: [f32; 3],
+        d: [f32; 3],
+        idir: [f32; 3],
+        mut t_max: f32,
+        skip: u32,
+    ) -> Option<(f32, f32, f32, u32)> {
         if self.nodes.is_empty() {
             return None;
         }
@@ -345,7 +368,11 @@ mod tests {
                 let c = [r() * 10.0 - 5.0, r() * 10.0 - 5.0, r() * 10.0 - 5.0];
                 let e1 = [r() - 0.5, r() - 0.5, r() - 0.5];
                 let e2 = [r() - 0.5, r() - 0.5, r() - 0.5];
-                let nn = [e1[1] * e2[2] - e1[2] * e2[1], e1[2] * e2[0] - e1[0] * e2[2], e1[0] * e2[1] - e1[1] * e2[0]];
+                let nn = [
+                    e1[1] * e2[2] - e1[2] * e2[1],
+                    e1[2] * e2[0] - e1[0] * e2[2],
+                    e1[0] * e2[1] - e1[1] * e2[0],
+                ];
                 PackedTri {
                     v0: c,
                     e1,
@@ -398,8 +425,19 @@ mod tests {
             assert_eq!(vis == 0.0, e.is_some());
             // all half-transparent: 0.5^crossings
             let tr = b4.transmittance(o, d, idir, f32::INFINITY, skip, u32::MAX, 64, |_| 0.5);
-            let cnt = b.tris.iter().enumerate().filter(|(i, t)| *i as u32 != skip && intersect_tri(t, o, d, 1e-7, f32::INFINITY).is_some()).count();
-            let want = if cnt == 0 { 1.0 } else if 0.5f32.powi(cnt as i32) < 1e-4 { 0.0 } else { 0.5f32.powi(cnt as i32) };
+            let cnt = b
+                .tris
+                .iter()
+                .enumerate()
+                .filter(|(i, t)| *i as u32 != skip && intersect_tri(t, o, d, 1e-7, f32::INFINITY).is_some())
+                .count();
+            let want = if cnt == 0 {
+                1.0
+            } else if 0.5f32.powi(cnt as i32) < 1e-4 {
+                0.0
+            } else {
+                0.5f32.powi(cnt as i32)
+            };
             assert!((tr - want).abs() < 1e-6, "{tr} vs {want} ({cnt})");
         }
         assert!(hits > 500, "too few hits {hits}");

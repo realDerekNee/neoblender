@@ -261,12 +261,19 @@ impl BspNode {
                     let mut has_b = false;
                     for &v in &p.verts {
                         let d = cand.signed_dist(v);
-                        if d > PLANE_EPS { has_f = true; }
-                        else if d < -PLANE_EPS { has_b = true; }
+                        if d > PLANE_EPS {
+                            has_f = true;
+                        } else if d < -PLANE_EPS {
+                            has_b = true;
+                        }
                     }
-                    if has_f && has_b { ns += 1; }
-                    else if has_f { nf += 1; }
-                    else if has_b { nb += 1; }
+                    if has_f && has_b {
+                        ns += 1;
+                    } else if has_f {
+                        nf += 1;
+                    } else if has_b {
+                        nb += 1;
+                    }
                 }
                 let score = nf.abs_diff(nb) + ns * 3;
                 if score < best_score {
@@ -489,9 +496,7 @@ fn clean_manifold_triangles(mesh: &mut TriMesh) {
         } else {
             let ref_tri = tris[run[0].1 as usize];
             let is_same = |t: [u32; 3]| -> bool {
-                t == ref_tri
-                    || t == [ref_tri[1], ref_tri[2], ref_tri[0]]
-                    || t == [ref_tri[2], ref_tri[0], ref_tri[1]]
+                t == ref_tri || t == [ref_tri[1], ref_tri[2], ref_tri[0]] || t == [ref_tri[2], ref_tri[0], ref_tri[1]]
             };
             let mut pos = 0i32;
             let mut neg = 0i32;
@@ -533,8 +538,11 @@ fn prune_non_manifold_fins(mesh: &mut TriMesh) {
             let mut n_bnd = 0usize;
             let mut n_nm = 0usize;
             for &cnt in &edge_cnt[ti * 3..ti * 3 + 3] {
-                if cnt == 1 { n_bnd += 1; }
-                else if cnt > 2 { n_nm += 1; }
+                if cnt == 1 {
+                    n_bnd += 1;
+                } else if cnt > 2 {
+                    n_nm += 1;
+                }
             }
             if n_bnd >= 2 && n_nm >= 1 {
                 removed = true;
@@ -581,7 +589,10 @@ fn repair_t_junctions(mesh: &mut TriMesh) {
         }
 
         // Boundary vertices sorted by x, so each edge only scans the vertices inside its x-range (+- tol).
-        let mut by_x: Vec<(f64, u32)> = boundary_nbrs.keys().map(|&w| (mesh.positions[w as usize][0], w)).collect();
+        let mut by_x: Vec<(f64, u32)> = boundary_nbrs
+            .keys()
+            .map(|&w| (mesh.positions[w as usize][0], w))
+            .collect();
         by_x.sort_by(|p, q| p.0.total_cmp(&q.0).then(p.1.cmp(&q.1)));
 
         let mut tri_splits: GridMap<usize, (usize, Vec<u32>)> = GridMap::default();
@@ -828,11 +839,19 @@ pub fn csg_boolean(a: &TriMesh, b: &TriMesh, op: CsgOp) -> TriMesh {
             let mut votes = 0i32;
             for &v in &poly.verts {
                 let p = c.lerp(v, 0.25);
-                if other_bvh.classify_inside_fast(other, p) > 0.5 { votes += 1; } else { votes -= 1; }
+                if other_bvh.classify_inside_fast(other, p) > 0.5 {
+                    votes += 1;
+                } else {
+                    votes -= 1;
+                }
             }
             wn = if votes >= 0 { 1.0 } else { 0.0 };
         }
-        if wn > 0.5 { 1 } else { -1 }
+        if wn > 0.5 {
+            1
+        } else {
+            -1
+        }
     };
 
     let kept_a: Vec<Poly> = split_a
@@ -852,7 +871,13 @@ pub fn csg_boolean(a: &TriMesh, b: &TriMesh, op: CsgOp) -> TriMesh {
         .filter_map(|mut p| {
             let cls = classify(&p, a, &bvh_a, &aabb_a);
             match op {
-                CsgOp::Union => if cls == -1 { Some(p) } else { None },
+                CsgOp::Union => {
+                    if cls == -1 {
+                        Some(p)
+                    } else {
+                        None
+                    }
+                }
                 CsgOp::Difference => {
                     if cls == 1 {
                         p.flip();
@@ -861,7 +886,13 @@ pub fn csg_boolean(a: &TriMesh, b: &TriMesh, op: CsgOp) -> TriMesh {
                         None
                     }
                 }
-                CsgOp::Intersect => if cls == 1 { Some(p) } else { None },
+                CsgOp::Intersect => {
+                    if cls == 1 {
+                        Some(p)
+                    } else {
+                        None
+                    }
+                }
             }
         })
         .collect();

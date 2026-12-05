@@ -25,7 +25,11 @@ pub struct VideoOptions {
 
 impl Default for VideoOptions {
     fn default() -> Self {
-        Self { shutter: 0.0, motion_steps: 4, temporal_stability: true }
+        Self {
+            shutter: 0.0,
+            motion_steps: 4,
+            temporal_stability: true,
+        }
     }
 }
 
@@ -50,8 +54,14 @@ pub fn render_video_mp4(
     out_path: &Path,
 ) -> Result<(), String> {
     let opts = VideoOptions {
-        shutter: std::env::var("HB_SHUTTER").ok().and_then(|v| v.parse().ok()).unwrap_or(0.0),
-        motion_steps: std::env::var("HB_MOTION_STEPS").ok().and_then(|v| v.parse().ok()).unwrap_or(4),
+        shutter: std::env::var("HB_SHUTTER")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(0.0),
+        motion_steps: std::env::var("HB_MOTION_STEPS")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(4),
         temporal_stability: std::env::var("HB_TEMPORAL").map_or(true, |v| v != "0"),
     };
     render_video_mp4_with_options(scene, frames, None, width, height, mode, opts, out_path).map(|_| ())
@@ -175,10 +185,7 @@ pub fn render_video_mp4_with_options(
             };
             let mut res = Ok(());
             for chunk in frames.chunks(16) {
-                let batch: Vec<_> = chunk
-                    .par_iter()
-                    .map(|fr| render_studio(scene, fr, &opts))
-                    .collect();
+                let batch: Vec<_> = chunk.par_iter().map(|fr| render_studio(scene, fr, &opts)).collect();
                 for img in batch {
                     if let Err(e) = stdin.write_all(&img.rgba) {
                         res = Err(format!("Failed writing frame to ffmpeg stdin: {}", e));
@@ -206,27 +213,20 @@ pub fn render_video_mp4_with_options(
             let mut res = Ok(());
             for (i, fr) in frames.iter().enumerate() {
                 let next_fr = frames.get(i + 1);
-                let (cam_end_owned, subframes): (Option<EvaluatedFrame>, Vec<EvaluatedFrame>) =
-                    if shutter > 1e-4 {
-                        if let Some(ev_fn) = eval_at {
-                            let subs: Vec<EvaluatedFrame> = (0..m_steps)
-                                .map(|m| ev_fn(fr.frame + shutter * (m as f64 / m_steps as f64)))
-                                .collect();
-                            let end_fr = ev_fn(fr.frame + shutter);
-                            (Some(end_fr), subs)
-                        } else {
-                            (next_fr.cloned(), Vec::new())
-                        }
+                let (cam_end_owned, subframes): (Option<EvaluatedFrame>, Vec<EvaluatedFrame>) = if shutter > 1e-4 {
+                    if let Some(ev_fn) = eval_at {
+                        let subs: Vec<EvaluatedFrame> = (0..m_steps)
+                            .map(|m| ev_fn(fr.frame + shutter * (m as f64 / m_steps as f64)))
+                            .collect();
+                        let end_fr = ev_fn(fr.frame + shutter);
+                        (Some(end_fr), subs)
                     } else {
-                        (None, Vec::new())
-                    };
-                let img = renderer.render_frame(
-                    scene,
-                    fr,
-                    cam_end_owned.as_ref(),
-                    &subframes,
-                    i,
-                );
+                        (next_fr.cloned(), Vec::new())
+                    }
+                } else {
+                    (None, Vec::new())
+                };
+                let img = renderer.render_frame(scene, fr, cam_end_owned.as_ref(), &subframes, i);
                 if let Err(e) = stdin.write_all(&img.rgba) {
                     res = Err(format!("Failed writing frame {} to ffmpeg stdin: {}", i, e));
                     break;

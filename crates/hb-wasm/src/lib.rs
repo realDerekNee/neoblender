@@ -108,7 +108,11 @@ pub mod core {
         pub fn lint_json(&self) -> String {
             let lint = self.session.lint(true);
             let text = lint.to_compact_text();
-            let cli_text = if text.is_empty() { "LINT: CLEAN".to_string() } else { format!("LINT:\n{}", text) };
+            let cli_text = if text.is_empty() {
+                "LINT: CLEAN".to_string()
+            } else {
+                format!("LINT:\n{}", text)
+            };
             json!({ "clean": text.is_empty(), "text": text, "cli_text": cli_text, "report": lint }).to_string()
         }
 
@@ -120,7 +124,12 @@ pub mod core {
         pub fn render_studio_png(&self, width: u32, height: u32, view: &str, frame: Option<f64>) -> Vec<u8> {
             let scene = &self.session.scene;
             let ev = evaluate_frame(scene, self.frame_or_start(frame));
-            let opts = StudioOptions { width, height, view: parse_view(view), ..StudioOptions::default() };
+            let opts = StudioOptions {
+                width,
+                height,
+                view: parse_view(view),
+                ..StudioOptions::default()
+            };
             render_studio(scene, &ev, &opts).encode_png()
         }
 
@@ -158,7 +167,15 @@ pub mod core {
                 .ok_or_else(|| format!("unknown view transform '{}' (agx|standard)", look))?;
             let scene = &self.session.scene;
             let ev = evaluate_frame(scene, self.frame_or_start(frame));
-            let opts = PathTraceOptions { width, height, samples, denoise, view, exposure, ..PathTraceOptions::default() };
+            let opts = PathTraceOptions {
+                width,
+                height,
+                samples,
+                denoise,
+                view,
+                exposure,
+                ..PathTraceOptions::default()
+            };
             let (img, st) = render_pathtrace_with_stats(scene, &ev, &opts);
             Ok((img.encode_png(), st.trace_ms, st.denoise_ms, st.denoiser))
         }
@@ -222,7 +239,9 @@ impl Default for Session {
 impl Session {
     #[wasm_bindgen(constructor)]
     pub fn new() -> Session {
-        Session { core: core::Core::new() }
+        Session {
+            core: core::Core::new(),
+        }
     }
 
     /// Evaluate DSL. Returns JSON `{summary, delta, text, delta_text}`; throws with the CLI's error text.

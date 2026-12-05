@@ -13,11 +13,11 @@ use std::ffi::c_void;
 use std::ptr::NonNull;
 use std::sync::{Mutex, OnceLock};
 
+use hb_ir::ProceduralTex;
 use objc2::rc::Retained;
 use objc2::runtime::ProtocolObject;
 use objc2_foundation::{NSArray, NSString};
 use objc2_metal::*;
-use hb_ir::ProceduralTex;
 
 use crate::microfacet::tables;
 use crate::pathtracer::{filter_table, Ctx, LightShape};
@@ -285,8 +285,16 @@ impl Gpu {
         let ht = has_transparent;
         let hv = has_volume;
         unsafe {
-            fc.setConstantValue_type_atIndex(NonNull::new(&ht as *const bool as *mut c_void).unwrap(), MTLDataType::Bool, 0);
-            fc.setConstantValue_type_atIndex(NonNull::new(&hv as *const bool as *mut c_void).unwrap(), MTLDataType::Bool, 1);
+            fc.setConstantValue_type_atIndex(
+                NonNull::new(&ht as *const bool as *mut c_void).unwrap(),
+                MTLDataType::Bool,
+                0,
+            );
+            fc.setConstantValue_type_atIndex(
+                NonNull::new(&hv as *const bool as *mut c_void).unwrap(),
+                MTLDataType::Bool,
+                1,
+            );
         }
         let func = self
             .lib
@@ -307,7 +315,11 @@ impl Gpu {
             .map_err(|e| format!("Metal pipeline {name} failed: {}", e.localizedDescription()))
     }
 
-    fn pso(&self, has_transparent: bool, has_volume: bool) -> Result<&ProtocolObject<dyn MTLComputePipelineState>, String> {
+    fn pso(
+        &self,
+        has_transparent: bool,
+        has_volume: bool,
+    ) -> Result<&ProtocolObject<dyn MTLComputePipelineState>, String> {
         let idx = (has_transparent as usize) | ((has_volume as usize) << 1);
         self.psos[idx]
             .get_or_init(|| self.make_spec_pso("render", has_transparent, has_volume))
@@ -356,7 +368,13 @@ fn buf_with<T: Copy>(dev: &ProtocolObject<dyn MTLDevice>, data: &[T]) -> Option<
         // Metal rejects zero-length buffers; bind a small dummy that is never indexed.
         return dev.newBufferWithLength_options(16, MTLResourceOptions::StorageModeShared);
     }
-    unsafe { dev.newBufferWithBytes_length_options(NonNull::new(data.as_ptr() as *mut c_void)?, len, MTLResourceOptions::StorageModeShared) }
+    unsafe {
+        dev.newBufferWithBytes_length_options(
+            NonNull::new(data.as_ptr() as *mut c_void)?,
+            len,
+            MTLResourceOptions::StorageModeShared,
+        )
+    }
 }
 
 /// `MTLCreateSystemDefaultDevice()`, with Metal (and the Foundation classes the bindings use) loaded here on first
@@ -370,10 +388,18 @@ fn system_default_device() -> Option<Retained<ProtocolObject<dyn MTLDevice>>> {
     const RTLD_NOW: i32 = 0x2;
     const RTLD_GLOBAL: i32 = 0x8;
     unsafe {
-        if dlopen(c"/System/Library/Frameworks/Foundation.framework/Foundation".as_ptr(), RTLD_NOW | RTLD_GLOBAL).is_null() {
+        if dlopen(
+            c"/System/Library/Frameworks/Foundation.framework/Foundation".as_ptr(),
+            RTLD_NOW | RTLD_GLOBAL,
+        )
+        .is_null()
+        {
             return None;
         }
-        let metal = dlopen(c"/System/Library/Frameworks/Metal.framework/Metal".as_ptr(), RTLD_NOW | RTLD_GLOBAL);
+        let metal = dlopen(
+            c"/System/Library/Frameworks/Metal.framework/Metal".as_ptr(),
+            RTLD_NOW | RTLD_GLOBAL,
+        );
         if metal.is_null() {
             return None;
         }
@@ -457,7 +483,13 @@ fn gpu() -> Result<&'static Gpu, String> {
 }
 
 /// The tracer's device and command queue, shared with the Metal denoiser (`metal_nn`).
-pub(crate) fn device_queue() -> Result<(&'static ProtocolObject<dyn MTLDevice>, &'static ProtocolObject<dyn MTLCommandQueue>), String> {
+pub(crate) fn device_queue() -> Result<
+    (
+        &'static ProtocolObject<dyn MTLDevice>,
+        &'static ProtocolObject<dyn MTLCommandQueue>,
+    ),
+    String,
+> {
     gpu().map(|g| (&*g.dev, &*g.queue))
 }
 
@@ -477,7 +509,11 @@ fn mat_g(mi: &crate::pathtracer::MatInfo) -> MatG {
         ProceduralTex::None => (0, 0.0, 0.0, [0.0; 3]),
         ProceduralTex::Noise { scale, detail, color2 } => (1, scale, detail, color2),
         ProceduralTex::Checker { scale, color2 } => (2, scale, 0.0, color2),
-        ProceduralTex::WoodGrain { scale, ring_scale, color2 } => (3, scale, ring_scale, color2),
+        ProceduralTex::WoodGrain {
+            scale,
+            ring_scale,
+            color2,
+        } => (3, scale, ring_scale, color2),
         ProceduralTex::Marble { scale, color2 } => (4, scale, 0.0, color2),
         ProceduralTex::BrushedMetal { scale, strength } => (5, scale, strength, [0.0; 3]),
     };
@@ -496,7 +532,10 @@ fn mat_g(mi: &crate::pathtracer::MatInfo) -> MatG {
 }
 
 fn light_g(l: &crate::pathtracer::AnalyticLight) -> LightG {
-    let mut g = LightG { le: v4(l.le, 0.0), ..Default::default() };
+    let mut g = LightG {
+        le: v4(l.le, 0.0),
+        ..Default::default()
+    };
     match l.shape {
         LightShape::Rect { c, u, v, lu, lv, n } => {
             g.kind = 0;
@@ -527,7 +566,15 @@ fn light_g(l: &crate::pathtracer::AnalyticLight) -> LightG {
 /// Render `spp` samples per pixel on the GPU. Returns per-pixel averages of radiance, denoiser albedo
 /// and denoiser normal, laid out like the CPU path's buffers. With `nn`, the Metal UNet denoiser runs right
 /// behind the trace on the same queue, straight from the accumulation buffers.
-pub(crate) fn render(ctx: &Ctx, cam: &Camera, w: u32, h: u32, spp: u32, seed: u32, nn: bool) -> Result<GpuImage, String> {
+pub(crate) fn render(
+    ctx: &Ctx,
+    cam: &Camera,
+    w: u32,
+    h: u32,
+    spp: u32,
+    seed: u32,
+    nn: bool,
+) -> Result<GpuImage, String> {
     let dbg = std::env::var_os("HB_DEBUG").is_some();
     let lap = |what: &str, t: std::time::Instant| {
         if dbg {
@@ -549,7 +596,16 @@ pub(crate) fn render(ctx: &Ctx, cam: &Camera, w: u32, h: u32, spp: u32, seed: u3
     let objinv: Vec<[f32; 4]> = ctx.obj_inv.iter().flat_map(|m| m.iter().copied()).collect();
     let ls = &ctx.lights;
     let lights: Vec<LightG> = ls.analytic.iter().map(light_g).collect();
-    let meshl: Vec<MeshL> = ls.mesh.iter().map(|m| MeshL { tri: m.tri, area: m.area, _pad: [0; 2], le: v4(m.le, 0.0) }).collect();
+    let meshl: Vec<MeshL> = ls
+        .mesh
+        .iter()
+        .map(|m| MeshL {
+            tri: m.tri,
+            area: m.area,
+            _pad: [0; 2],
+            le: v4(m.le, 0.0),
+        })
+        .collect();
     let env = &ctx.env;
     let env_ptr = std::sync::Arc::as_ptr(env) as usize;
     let (b_env, b_marg, b_cond) = {
@@ -562,7 +618,12 @@ pub(crate) fn render(ctx: &Ctx, cam: &Camera, w: u32, h: u32, spp: u32, seed: u3
                 let b_env = buf_with(dev, &env_px).ok_or("buffer")?;
                 let b_marg = buf_with(dev, &env.marginal_cdf).ok_or("buffer")?;
                 let b_cond = buf_with(dev, &env.conditional_cdf).ok_or("buffer")?;
-                *cache = Some(EnvGpuCache { ptr: env_ptr, env_px: b_env.clone(), env_marg: b_marg.clone(), env_cond: b_cond.clone() });
+                *cache = Some(EnvGpuCache {
+                    ptr: env_ptr,
+                    env_px: b_env.clone(),
+                    env_marg: b_marg.clone(),
+                    env_cond: b_cond.clone(),
+                });
                 (b_env, b_marg, b_cond)
             }
         } else {
@@ -570,7 +631,12 @@ pub(crate) fn render(ctx: &Ctx, cam: &Camera, w: u32, h: u32, spp: u32, seed: u3
             let b_env = buf_with(dev, &env_px).ok_or("buffer")?;
             let b_marg = buf_with(dev, &env.marginal_cdf).ok_or("buffer")?;
             let b_cond = buf_with(dev, &env.conditional_cdf).ok_or("buffer")?;
-            *cache = Some(EnvGpuCache { ptr: env_ptr, env_px: b_env.clone(), env_marg: b_marg.clone(), env_cond: b_cond.clone() });
+            *cache = Some(EnvGpuCache {
+                ptr: env_ptr,
+                env_px: b_env.clone(),
+                env_marg: b_marg.clone(),
+                env_cond: b_cond.clone(),
+            });
             (b_env, b_marg, b_cond)
         }
     };
@@ -591,9 +657,24 @@ pub(crate) fn render(ctx: &Ctx, cam: &Camera, w: u32, h: u32, spp: u32, seed: u3
     if !cache_hit {
         let tri_g: Vec<TriG> = tris
             .iter()
-            .map(|t| TriG { n0: v4(t.n0, 0.0), n1: v4(t.n1, 0.0), n2: v4(t.n2, 0.0), gn: v4(t.geo_n, 0.0), mat: t.mat_idx, obj: t.obj_idx, _pad: [0; 2] })
+            .map(|t| TriG {
+                n0: v4(t.n0, 0.0),
+                n1: v4(t.n1, 0.0),
+                n2: v4(t.n2, 0.0),
+                gn: v4(t.geo_n, 0.0),
+                mat: t.mat_idx,
+                obj: t.obj_idx,
+                _pad: [0; 2],
+            })
             .collect();
-        let tri_v: Vec<TriV> = tris.iter().map(|t| TriV { v0: v4(t.v0, 0.0), e1: v4(t.e1, 0.0), e2: v4(t.e2, 0.0) }).collect();
+        let tri_v: Vec<TriV> = tris
+            .iter()
+            .map(|t| TriV {
+                v0: v4(t.v0, 0.0),
+                e1: v4(t.e1, 0.0),
+                e2: v4(t.e2, 0.0),
+            })
+            .collect();
         let mut verts: [Vec<f32>; 2] = [Vec::new(), Vec::new()];
         let mut ids: [Vec<u32>; 2] = [Vec::new(), Vec::new()];
         for (i, t) in tris.iter().enumerate() {
@@ -628,9 +709,14 @@ pub(crate) fn render(ctx: &Ctx, cam: &Camera, w: u32, h: u32, spp: u32, seed: u3
                 let gd: Retained<MTLAccelerationStructureGeometryDescriptor> = Retained::into_super(geo);
                 desc.setGeometryDescriptors(Some(&NSArray::from_retained_slice(&[gd])));
                 let sizes = dev.accelerationStructureSizesWithDescriptor(&desc);
-                let accel = dev.newAccelerationStructureWithSize(sizes.accelerationStructureSize).ok_or("acceleration structure alloc")?;
+                let accel = dev
+                    .newAccelerationStructureWithSize(sizes.accelerationStructureSize)
+                    .ok_or("acceleration structure alloc")?;
                 let scratch = dev
-                    .newBufferWithLength_options(sizes.buildScratchBufferSize.max(16), MTLResourceOptions::StorageModePrivate)
+                    .newBufferWithLength_options(
+                        sizes.buildScratchBufferSize.max(16),
+                        MTLResourceOptions::StorageModePrivate,
+                    )
                     .ok_or("scratch alloc")?;
                 ae.buildAccelerationStructure_descriptor_scratchBuffer_scratchBufferOffset(&accel, &desc, &scratch, 0);
                 scratch_bufs.push(scratch);
@@ -692,8 +778,16 @@ pub(crate) fn render(ctx: &Ctx, cam: &Camera, w: u32, h: u32, spp: u32, seed: u3
     let need_alloc = acc_guard.as_ref().map_or(true, |p| p.cap_px < npx);
     if need_alloc {
         let bytes = (npx * 16).max(16);
-        let mk = || dev.newBufferWithLength_options(bytes, MTLResourceOptions::StorageModeShared).ok_or("acc buffer");
-        *acc_guard = Some(AccPool { cap_px: npx, acc_c: mk()?, acc_a: mk()?, acc_n: mk()? });
+        let mk = || {
+            dev.newBufferWithLength_options(bytes, MTLResourceOptions::StorageModeShared)
+                .ok_or("acc buffer")
+        };
+        *acc_guard = Some(AccPool {
+            cap_px: npx,
+            acc_c: mk()?,
+            acc_a: mk()?,
+            acc_n: mk()?,
+        });
     }
     let acc_ref = acc_guard.as_ref().unwrap();
     let (acc_c, acc_a, acc_n) = (acc_ref.acc_c.clone(), acc_ref.acc_a.clone(), acc_ref.acc_n.clone());
@@ -766,7 +860,10 @@ pub(crate) fn render(ctx: &Ctx, cam: &Camera, w: u32, h: u32, spp: u32, seed: u3
         let mut wf_guard = g.wf_pool.lock().map_err(|_| "wf pool lock")?;
         let need_alloc = wf_guard.as_ref().map_or(true, |p| p.cap_paths < need_paths);
         if need_alloc {
-            let mk = |bytes: usize| dev.newBufferWithLength_options(bytes.max(16), MTLResourceOptions::StorageModePrivate).ok_or("wf buffer");
+            let mk = |bytes: usize| {
+                dev.newBufferWithLength_options(bytes.max(16), MTLResourceOptions::StorageModePrivate)
+                    .ok_or("wf buffer")
+            };
             *wf_guard = Some(WfPool {
                 cap_paths: need_paths,
                 rays: mk(need_paths * 32)?,
@@ -820,8 +917,21 @@ pub(crate) fn render(ctx: &Ctx, cam: &Camera, w: u32, h: u32, spp: u32, seed: u3
 
             // 1. wf_init
             enc.setComputePipelineState(&wfc.init);
-            unsafe { enc.setBuffer_offset_atIndex(Some(&wf.ctrl), 0, 0); }
-            enc.dispatchThreads_threadsPerThreadgroup(MTLSize { width: 1, height: 1, depth: 1 }, MTLSize { width: 1, height: 1, depth: 1 });
+            unsafe {
+                enc.setBuffer_offset_atIndex(Some(&wf.ctrl), 0, 0);
+            }
+            enc.dispatchThreads_threadsPerThreadgroup(
+                MTLSize {
+                    width: 1,
+                    height: 1,
+                    depth: 1,
+                },
+                MTLSize {
+                    width: 1,
+                    height: 1,
+                    depth: 1,
+                },
+            );
 
             // 2. wf_raygen (8x8x1 coherent tiles, SIMD-compacted into q_a)
             enc.setComputePipelineState(&wfc.raygen);
@@ -840,18 +950,47 @@ pub(crate) fn render(ctx: &Ctx, cam: &Camera, w: u32, h: u32, spp: u32, seed: u3
             let gx = (w as usize).div_ceil(8);
             let gy = (h as usize).div_ceil(8);
             enc.dispatchThreadgroups_threadsPerThreadgroup(
-                MTLSize { width: gx, height: gy, depth: params.sample_count as usize },
-                MTLSize { width: 8, height: 8, depth: 1 },
+                MTLSize {
+                    width: gx,
+                    height: gy,
+                    depth: params.sample_count as usize,
+                },
+                MTLSize {
+                    width: 8,
+                    height: 8,
+                    depth: 1,
+                },
             );
 
             // 3. Wavefront bounce loop (indirect dispatch, zero CPU sync)
-            let wf_tg = MTLSize { width: 64, height: 1, depth: 1 };
+            let wf_tg = MTLSize {
+                width: 64,
+                height: 1,
+                depth: 1,
+            };
             for step in 0..max_steps {
-                let (q_in, q_out) = if step % 2 == 0 { (&wf.q_a, &wf.q_b) } else { (&wf.q_b, &wf.q_a) };
+                let (q_in, q_out) = if step % 2 == 0 {
+                    (&wf.q_a, &wf.q_b)
+                } else {
+                    (&wf.q_b, &wf.q_a)
+                };
 
                 enc.setComputePipelineState(&wfc.prep_step);
-                unsafe { enc.setBuffer_offset_atIndex(Some(&wf.ctrl), 0, 0); }
-                enc.dispatchThreads_threadsPerThreadgroup(MTLSize { width: 1, height: 1, depth: 1 }, MTLSize { width: 1, height: 1, depth: 1 });
+                unsafe {
+                    enc.setBuffer_offset_atIndex(Some(&wf.ctrl), 0, 0);
+                }
+                enc.dispatchThreads_threadsPerThreadgroup(
+                    MTLSize {
+                        width: 1,
+                        height: 1,
+                        depth: 1,
+                    },
+                    MTLSize {
+                        width: 1,
+                        height: 1,
+                        depth: 1,
+                    },
+                );
 
                 // wf_intersect
                 enc.setComputePipelineState(&wfs.intersect);
@@ -864,7 +1003,9 @@ pub(crate) fn render(ctx: &Ctx, cam: &Camera, w: u32, h: u32, spp: u32, seed: u3
                     enc.setBuffer_offset_atIndex(Some(&wf.hits), 0, 5);
                     enc.setBuffer_offset_atIndex(Some(q_in), 0, 6);
                     enc.setBuffer_offset_atIndex(Some(&wf.ctrl), 0, 7);
-                    enc.dispatchThreadgroupsWithIndirectBuffer_indirectBufferOffset_threadsPerThreadgroup(&wf.ctrl, 16, wf_tg);
+                    enc.dispatchThreadgroupsWithIndirectBuffer_indirectBufferOffset_threadsPerThreadgroup(
+                        &wf.ctrl, 16, wf_tg,
+                    );
                 }
 
                 // wf_shade
@@ -872,21 +1013,56 @@ pub(crate) fn render(ctx: &Ctx, cam: &Camera, w: u32, h: u32, spp: u32, seed: u3
                 unsafe {
                     enc.setBytes_length_atIndex(params_ptr, params_len, 0);
                     let bufs: [(&Buffer, usize); 24] = [
-                        (&b_tris, 1), (&b_triv, 2), (&b_mats, 3), (&b_objinv, 4), (&b_lights, 5), (&b_sel_cdf, 6), (&b_sel_pdf, 7),
-                        (&b_meshl, 8), (&b_mesh_cdf, 9), (&b_t2m, 10), (&b_env, 11), (&b_marg, 12), (&b_cond, 13), (&g.tab, 14),
-                        (&g.sobol, 15), (&wf.rays, 16), (&wf.hits, 17), (&wf.states, 18), (&wf.outs, 19), (&wf.shadows, 20),
-                        (q_in, 21), (q_out, 22), (&wf.ctrl, 23), (&wf.shadows_p, 24),
+                        (&b_tris, 1),
+                        (&b_triv, 2),
+                        (&b_mats, 3),
+                        (&b_objinv, 4),
+                        (&b_lights, 5),
+                        (&b_sel_cdf, 6),
+                        (&b_sel_pdf, 7),
+                        (&b_meshl, 8),
+                        (&b_mesh_cdf, 9),
+                        (&b_t2m, 10),
+                        (&b_env, 11),
+                        (&b_marg, 12),
+                        (&b_cond, 13),
+                        (&g.tab, 14),
+                        (&g.sobol, 15),
+                        (&wf.rays, 16),
+                        (&wf.hits, 17),
+                        (&wf.states, 18),
+                        (&wf.outs, 19),
+                        (&wf.shadows, 20),
+                        (q_in, 21),
+                        (q_out, 22),
+                        (&wf.ctrl, 23),
+                        (&wf.shadows_p, 24),
                     ];
                     for (b, i) in bufs {
                         enc.setBuffer_offset_atIndex(Some(b), 0, i);
                     }
-                    enc.dispatchThreadgroupsWithIndirectBuffer_indirectBufferOffset_threadsPerThreadgroup(&wf.ctrl, 16, wf_tg);
+                    enc.dispatchThreadgroupsWithIndirectBuffer_indirectBufferOffset_threadsPerThreadgroup(
+                        &wf.ctrl, 16, wf_tg,
+                    );
                 }
 
                 // wf_prep_shadow + wf_shadow
                 enc.setComputePipelineState(&wfc.prep_shadow);
-                unsafe { enc.setBuffer_offset_atIndex(Some(&wf.ctrl), 0, 0); }
-                enc.dispatchThreads_threadsPerThreadgroup(MTLSize { width: 1, height: 1, depth: 1 }, MTLSize { width: 1, height: 1, depth: 1 });
+                unsafe {
+                    enc.setBuffer_offset_atIndex(Some(&wf.ctrl), 0, 0);
+                }
+                enc.dispatchThreads_threadsPerThreadgroup(
+                    MTLSize {
+                        width: 1,
+                        height: 1,
+                        depth: 1,
+                    },
+                    MTLSize {
+                        width: 1,
+                        height: 1,
+                        depth: 1,
+                    },
+                );
 
                 enc.setComputePipelineState(&wfs.shadow);
                 unsafe {
@@ -900,7 +1076,9 @@ pub(crate) fn render(ctx: &Ctx, cam: &Camera, w: u32, h: u32, spp: u32, seed: u3
                     enc.setBuffer_offset_atIndex(Some(&wf.outs), 0, 7);
                     enc.setBuffer_offset_atIndex(Some(&wf.ctrl), 0, 8);
                     enc.setBuffer_offset_atIndex(Some(&wf.shadows_p), 0, 9);
-                    enc.dispatchThreadgroupsWithIndirectBuffer_indirectBufferOffset_threadsPerThreadgroup(&wf.ctrl, 32, wf_tg);
+                    enc.dispatchThreadgroupsWithIndirectBuffer_indirectBufferOffset_threadsPerThreadgroup(
+                        &wf.ctrl, 32, wf_tg,
+                    );
                 }
             }
 
@@ -914,8 +1092,16 @@ pub(crate) fn render(ctx: &Ctx, cam: &Camera, w: u32, h: u32, spp: u32, seed: u3
                 enc.setBuffer_offset_atIndex(Some(&acc_n), 0, 4);
             }
             enc.dispatchThreads_threadsPerThreadgroup(
-                MTLSize { width: w as usize, height: h as usize, depth: 1 },
-                MTLSize { width: 8, height: 8, depth: 1 },
+                MTLSize {
+                    width: w as usize,
+                    height: h as usize,
+                    depth: 1,
+                },
+                MTLSize {
+                    width: 8,
+                    height: 8,
+                    depth: 1,
+                },
             );
             enc.endEncoding();
             cb.commit();
@@ -927,13 +1113,26 @@ pub(crate) fn render(ctx: &Ctx, cam: &Camera, w: u32, h: u32, spp: u32, seed: u3
         // --- dispatch: a few samples per command buffer keeps each one far below the GPU watchdog ----
         let max_b = ((PATHS_PER_DISPATCH / npx.max(1)) as u32).clamp(1, spp);
         batch = if adaptive_threshold > 0.0 {
-            if spp <= 16 { max_b.min(4) } else { max_b.min(8) }
+            if spp <= 16 {
+                max_b.min(4)
+            } else {
+                max_b.min(8)
+            }
         } else {
             max_b
         };
         let tew = pso.threadExecutionWidth().max(1);
         if dbg {
-            eprintln!("hb: metal pso   maxThreads/tg {} simd {} tris {} (transparent {}, vol {}, adapt {:.3}, cache_hit {})", pso.maxTotalThreadsPerThreadgroup(), tew, tris.len(), n_transp, has_volume, adaptive_threshold, cache_hit);
+            eprintln!(
+                "hb: metal pso   maxThreads/tg {} simd {} tris {} (transparent {}, vol {}, adapt {:.3}, cache_hit {})",
+                pso.maxTotalThreadsPerThreadgroup(),
+                tew,
+                tris.len(),
+                n_transp,
+                has_volume,
+                adaptive_threshold,
+                cache_hit
+            );
         }
         // 8x8 pixel tiles: each 32-wide SIMD group covers a compact 8x4 block, so camera rays and first hits
         // stay coherent (6% faster than 32x8 rows on the showcase scenes).
@@ -949,11 +1148,32 @@ pub(crate) fn render(ctx: &Ctx, cam: &Camera, w: u32, h: u32, spp: u32, seed: u3
             unsafe {
                 enc.setAccelerationStructure_atBufferIndex(Some(as_opaque), 0);
                 enc.setAccelerationStructure_atBufferIndex(Some(as_transp), 19);
-                enc.setBytes_length_atIndex(NonNull::new(&params as *const Params as *mut c_void).unwrap(), std::mem::size_of::<Params>(), 1);
+                enc.setBytes_length_atIndex(
+                    NonNull::new(&params as *const Params as *mut c_void).unwrap(),
+                    std::mem::size_of::<Params>(),
+                    1,
+                );
                 let bufs: [(&Buffer, usize); 20] = [
-                    (&b_tris, 2), (&b_triv, 3), (&b_mats, 4), (&b_objinv, 5), (&b_lights, 6), (&b_sel_cdf, 7), (&b_sel_pdf, 8), (&b_meshl, 9),
-                    (&b_mesh_cdf, 10), (&b_t2m, 11), (&b_env, 12), (&b_marg, 13), (&b_cond, 14), (&g.tab, 15), (&g.sobol, 16), (&g.ftab, 17),
-                    (&b_p2t, 18), (&acc_c, 20), (&acc_a, 21), (&acc_n, 22),
+                    (&b_tris, 2),
+                    (&b_triv, 3),
+                    (&b_mats, 4),
+                    (&b_objinv, 5),
+                    (&b_lights, 6),
+                    (&b_sel_cdf, 7),
+                    (&b_sel_pdf, 8),
+                    (&b_meshl, 9),
+                    (&b_mesh_cdf, 10),
+                    (&b_t2m, 11),
+                    (&b_env, 12),
+                    (&b_marg, 13),
+                    (&b_cond, 14),
+                    (&g.tab, 15),
+                    (&g.sobol, 16),
+                    (&g.ftab, 17),
+                    (&b_p2t, 18),
+                    (&acc_c, 20),
+                    (&acc_a, 21),
+                    (&acc_n, 22),
                 ];
                 for (b, i) in bufs {
                     enc.setBuffer_offset_atIndex(Some(b), 0, i);
@@ -966,32 +1186,58 @@ pub(crate) fn render(ctx: &Ctx, cam: &Camera, w: u32, h: u32, spp: u32, seed: u3
                 enc.useResource_usage(ProtocolObject::from_ref(&**vb), MTLResourceUsage::Read);
             }
             enc.dispatchThreads_threadsPerThreadgroup(
-                MTLSize { width: w as usize, height: h as usize, depth: 1 },
-                MTLSize { width: tg_w, height: tg_h, depth: 1 },
+                MTLSize {
+                    width: w as usize,
+                    height: h as usize,
+                    depth: 1,
+                },
+                MTLSize {
+                    width: tg_w,
+                    height: tg_h,
+                    depth: 1,
+                },
             );
             enc.endEncoding();
             cb.commit();
             cbs.push(cb);
         }
     }
-    let inv = if adaptive_threshold > 0.0 { 0.0 } else { 1.0 / spp as f32 };
+    let inv = if adaptive_threshold > 0.0 {
+        0.0
+    } else {
+        1.0 / spp as f32
+    };
     let pending = if nn {
         // Same scaling as the CPU readback below (`sum * (1 / spp)` or per-pixel `1 / acc_a.w` when adaptive).
-        let inputs = crate::metal_nn::Inputs { color: &acc_c, albedo: &acc_a, normal: &acc_n, stride: 4, inv };
-        crate::metal_nn::submit(w as usize, h as usize, &inputs).map_err(|e| crate::metal_nn::warn_once(&e)).ok()
+        let inputs = crate::metal_nn::Inputs {
+            color: &acc_c,
+            albedo: &acc_a,
+            normal: &acc_n,
+            stride: 4,
+            inv,
+        };
+        crate::metal_nn::submit(w as usize, h as usize, &inputs)
+            .map_err(|e| crate::metal_nn::warn_once(&e))
+            .ok()
     } else {
         None
     };
     cbs.last().ok_or("no samples")?.waitUntilCompleted();
     for cb in &cbs {
         if cb.status() == MTLCommandBufferStatus::Error {
-            let msg = cb.error().map(|e| e.localizedDescription().to_string()).unwrap_or_default();
+            let msg = cb
+                .error()
+                .map(|e| e.localizedDescription().to_string())
+                .unwrap_or_default();
             return Err(format!("Metal render failed: {msg}"));
         }
     }
     if dbg {
         let gpu_ms: f64 = cbs.iter().map(|cb| (cb.GPUEndTime() - cb.GPUStartTime()) * 1e3).sum();
-        eprintln!("hb: gpu kernel   {gpu_ms:7.2} ms ({} command buffers, {batch} spp each)", cbs.len());
+        eprintln!(
+            "hb: gpu kernel   {gpu_ms:7.2} ms ({} command buffers, {batch} spp each)",
+            cbs.len()
+        );
     }
 
     lap("gpu render", tp);
@@ -1009,7 +1255,11 @@ pub(crate) fn render(ctx: &Ctx, cam: &Camera, w: u32, h: u32, spp: u32, seed: u3
             None
         }
     });
-    let denoise_ms = if denoised.is_some() { tp.elapsed().as_secs_f64() * 1e3 } else { 0.0 };
+    let denoise_ms = if denoised.is_some() {
+        tp.elapsed().as_secs_f64() * 1e3
+    } else {
+        0.0
+    };
     if denoised.is_some() {
         lap("metal-nn", tp);
     }
@@ -1032,9 +1282,21 @@ pub(crate) fn render(ctx: &Ctx, cam: &Camera, w: u32, h: u32, spp: u32, seed: u3
     // The raw AOVs are only needed without a denoised image (or to dump them).
     let need = denoised.is_none() || std::env::var_os("HB_DUMP_AOV").is_some();
     let out = if need {
-        GpuImage { color: read(&acc_c), albedo: read(&acc_a), normal: read(&acc_n), denoised, denoise_ms }
+        GpuImage {
+            color: read(&acc_c),
+            albedo: read(&acc_a),
+            normal: read(&acc_n),
+            denoised,
+            denoise_ms,
+        }
     } else {
-        GpuImage { color: Vec::new(), albedo: Vec::new(), normal: Vec::new(), denoised, denoise_ms }
+        GpuImage {
+            color: Vec::new(),
+            albedo: Vec::new(),
+            normal: Vec::new(),
+            denoised,
+            denoise_ms,
+        }
     };
     if need {
         lap("readback", tp);
@@ -1112,7 +1374,16 @@ impl GpuAnimSession {
         let objinv: Vec<[f32; 4]> = ctx.obj_inv.iter().flat_map(|m| m.iter().copied()).collect();
         let ls = &ctx.lights;
         let lights: Vec<LightG> = ls.analytic.iter().map(light_g).collect();
-        let meshl: Vec<MeshL> = ls.mesh.iter().map(|m| MeshL { tri: m.tri, area: m.area, _pad: [0; 2], le: v4(m.le, 0.0) }).collect();
+        let meshl: Vec<MeshL> = ls
+            .mesh
+            .iter()
+            .map(|m| MeshL {
+                tri: m.tri,
+                area: m.area,
+                _pad: [0; 2],
+                le: v4(m.le, 0.0),
+            })
+            .collect();
         let env = &ctx.env;
         let env_px: Vec<[f32; 4]> = env.pixels.iter().map(|p| v4(*p, 0.0)).collect();
         let b_env = buf_with(dev, &env_px).ok_or("buffer")?;
@@ -1121,9 +1392,24 @@ impl GpuAnimSession {
 
         let tri_g: Vec<TriG> = tris
             .iter()
-            .map(|t| TriG { n0: v4(t.n0, 0.0), n1: v4(t.n1, 0.0), n2: v4(t.n2, 0.0), gn: v4(t.geo_n, 0.0), mat: t.mat_idx, obj: t.obj_idx, _pad: [0; 2] })
+            .map(|t| TriG {
+                n0: v4(t.n0, 0.0),
+                n1: v4(t.n1, 0.0),
+                n2: v4(t.n2, 0.0),
+                gn: v4(t.geo_n, 0.0),
+                mat: t.mat_idx,
+                obj: t.obj_idx,
+                _pad: [0; 2],
+            })
             .collect();
-        let tri_v: Vec<TriV> = tris.iter().map(|t| TriV { v0: v4(t.v0, 0.0), e1: v4(t.e1, 0.0), e2: v4(t.e2, 0.0) }).collect();
+        let tri_v: Vec<TriV> = tris
+            .iter()
+            .map(|t| TriV {
+                v0: v4(t.v0, 0.0),
+                e1: v4(t.e1, 0.0),
+                e2: v4(t.e2, 0.0),
+            })
+            .collect();
 
         let mut verts: [Vec<f32>; 2] = [Vec::new(), Vec::new()];
         let mut ids: [Vec<u32>; 2] = [Vec::new(), Vec::new()];
@@ -1166,14 +1452,24 @@ impl GpuAnimSession {
                 let gd: Retained<MTLAccelerationStructureGeometryDescriptor> = Retained::into_super(geo);
                 desc.setGeometryDescriptors(Some(&NSArray::from_retained_slice(&[gd])));
                 let sizes = dev.accelerationStructureSizesWithDescriptor(&desc);
-                let accel = dev.newAccelerationStructureWithSize(sizes.accelerationStructureSize).ok_or("AS alloc")?;
+                let accel = dev
+                    .newAccelerationStructureWithSize(sizes.accelerationStructureSize)
+                    .ok_or("AS alloc")?;
                 let b_scratch = dev
-                    .newBufferWithLength_options(sizes.buildScratchBufferSize.max(16), MTLResourceOptions::StorageModePrivate)
+                    .newBufferWithLength_options(
+                        sizes.buildScratchBufferSize.max(16),
+                        MTLResourceOptions::StorageModePrivate,
+                    )
                     .ok_or("build scratch")?;
                 let r_scratch = dev
-                    .newBufferWithLength_options(sizes.refitScratchBufferSize.max(sizes.buildScratchBufferSize).max(16), MTLResourceOptions::StorageModePrivate)
+                    .newBufferWithLength_options(
+                        sizes.refitScratchBufferSize.max(sizes.buildScratchBufferSize).max(16),
+                        MTLResourceOptions::StorageModePrivate,
+                    )
                     .ok_or("refit scratch")?;
-                ae.buildAccelerationStructure_descriptor_scratchBuffer_scratchBufferOffset(&accel, &desc, &b_scratch, 0);
+                ae.buildAccelerationStructure_descriptor_scratchBuffer_scratchBufferOffset(
+                    &accel, &desc, &b_scratch, 0,
+                );
                 group_slot[k] = Some(accels.len());
                 build_scratches.push(b_scratch);
                 refit_scratches.push(r_scratch);
@@ -1257,7 +1553,11 @@ impl GpuAnimSession {
                         obj: t.obj_idx,
                         _pad: [0; 2],
                     };
-                    *tri_v_ptr.add(ti) = TriV { v0: v4(t.v0, 0.0), e1: v4(t.e1, 0.0), e2: v4(t.e2, 0.0) };
+                    *tri_v_ptr.add(ti) = TriV {
+                        v0: v4(t.v0, 0.0),
+                        e1: v4(t.e1, 0.0),
+                        e2: v4(t.e2, 0.0),
+                    };
                     let (grp, local_idx) = self.tri_to_slot[ti];
                     let g_idx = grp as usize;
                     group_dirty[g_idx] = true;
@@ -1340,8 +1640,16 @@ impl GpuAnimSession {
         let need_alloc = acc_guard.as_ref().map_or(true, |p| p.cap_px < npx);
         if need_alloc {
             let bytes = (npx * 16).max(16);
-            let mk = || dev.newBufferWithLength_options(bytes, MTLResourceOptions::StorageModeShared).ok_or("acc buffer");
-            *acc_guard = Some(AccPool { cap_px: npx, acc_c: mk()?, acc_a: mk()?, acc_n: mk()? });
+            let mk = || {
+                dev.newBufferWithLength_options(bytes, MTLResourceOptions::StorageModeShared)
+                    .ok_or("acc buffer")
+            };
+            *acc_guard = Some(AccPool {
+                cap_px: npx,
+                acc_c: mk()?,
+                acc_a: mk()?,
+                acc_n: mk()?,
+            });
         }
         let acc_ref = acc_guard.as_ref().unwrap();
         let (acc_c, acc_a, acc_n) = (acc_ref.acc_c.clone(), acc_ref.acc_a.clone(), acc_ref.acc_n.clone());
@@ -1412,7 +1720,10 @@ impl GpuAnimSession {
             let mut wf_guard = g.wf_pool.lock().map_err(|_| "wf pool lock")?;
             let need_alloc = wf_guard.as_ref().map_or(true, |p| p.cap_paths < need_paths);
             if need_alloc {
-                let mk = |bytes: usize| dev.newBufferWithLength_options(bytes.max(16), MTLResourceOptions::StorageModePrivate).ok_or("wf buffer");
+                let mk = |bytes: usize| {
+                    dev.newBufferWithLength_options(bytes.max(16), MTLResourceOptions::StorageModePrivate)
+                        .ok_or("wf buffer")
+                };
                 *wf_guard = Some(WfPool {
                     cap_paths: need_paths,
                     rays: mk(need_paths * 32)?,
@@ -1451,8 +1762,21 @@ impl GpuAnimSession {
                 let params_len = std::mem::size_of::<Params>();
 
                 enc.setComputePipelineState(&wfc.init);
-                unsafe { enc.setBuffer_offset_atIndex(Some(&wf.ctrl), 0, 0); }
-                enc.dispatchThreads_threadsPerThreadgroup(MTLSize { width: 1, height: 1, depth: 1 }, MTLSize { width: 1, height: 1, depth: 1 });
+                unsafe {
+                    enc.setBuffer_offset_atIndex(Some(&wf.ctrl), 0, 0);
+                }
+                enc.dispatchThreads_threadsPerThreadgroup(
+                    MTLSize {
+                        width: 1,
+                        height: 1,
+                        depth: 1,
+                    },
+                    MTLSize {
+                        width: 1,
+                        height: 1,
+                        depth: 1,
+                    },
+                );
 
                 enc.setComputePipelineState(&wfc.raygen);
                 unsafe {
@@ -1470,16 +1794,45 @@ impl GpuAnimSession {
                 let gx = (w as usize).div_ceil(8);
                 let gy = (h as usize).div_ceil(8);
                 enc.dispatchThreadgroups_threadsPerThreadgroup(
-                    MTLSize { width: gx, height: gy, depth: params.sample_count as usize },
-                    MTLSize { width: 8, height: 8, depth: 1 },
+                    MTLSize {
+                        width: gx,
+                        height: gy,
+                        depth: params.sample_count as usize,
+                    },
+                    MTLSize {
+                        width: 8,
+                        height: 8,
+                        depth: 1,
+                    },
                 );
 
-                let wf_tg = MTLSize { width: 64, height: 1, depth: 1 };
+                let wf_tg = MTLSize {
+                    width: 64,
+                    height: 1,
+                    depth: 1,
+                };
                 for step in 0..max_steps {
-                    let (q_in, q_out) = if step % 2 == 0 { (&wf.q_a, &wf.q_b) } else { (&wf.q_b, &wf.q_a) };
+                    let (q_in, q_out) = if step % 2 == 0 {
+                        (&wf.q_a, &wf.q_b)
+                    } else {
+                        (&wf.q_b, &wf.q_a)
+                    };
                     enc.setComputePipelineState(&wfc.prep_step);
-                    unsafe { enc.setBuffer_offset_atIndex(Some(&wf.ctrl), 0, 0); }
-                    enc.dispatchThreads_threadsPerThreadgroup(MTLSize { width: 1, height: 1, depth: 1 }, MTLSize { width: 1, height: 1, depth: 1 });
+                    unsafe {
+                        enc.setBuffer_offset_atIndex(Some(&wf.ctrl), 0, 0);
+                    }
+                    enc.dispatchThreads_threadsPerThreadgroup(
+                        MTLSize {
+                            width: 1,
+                            height: 1,
+                            depth: 1,
+                        },
+                        MTLSize {
+                            width: 1,
+                            height: 1,
+                            depth: 1,
+                        },
+                    );
 
                     enc.setComputePipelineState(&wfs.intersect);
                     unsafe {
@@ -1491,28 +1844,64 @@ impl GpuAnimSession {
                         enc.setBuffer_offset_atIndex(Some(&wf.hits), 0, 5);
                         enc.setBuffer_offset_atIndex(Some(q_in), 0, 6);
                         enc.setBuffer_offset_atIndex(Some(&wf.ctrl), 0, 7);
-                        enc.dispatchThreadgroupsWithIndirectBuffer_indirectBufferOffset_threadsPerThreadgroup(&wf.ctrl, 16, wf_tg);
+                        enc.dispatchThreadgroupsWithIndirectBuffer_indirectBufferOffset_threadsPerThreadgroup(
+                            &wf.ctrl, 16, wf_tg,
+                        );
                     }
 
                     enc.setComputePipelineState(&wfs.shade);
                     unsafe {
                         enc.setBytes_length_atIndex(params_ptr, params_len, 0);
                         let bufs: [(&Buffer, usize); 24] = [
-                            (&self.b_tris, 1), (&self.b_triv, 2), (&self.b_mats, 3), (&self.b_objinv, 4), (&self.b_lights, 5),
-                            (&self.b_sel_cdf, 6), (&self.b_sel_pdf, 7), (&self.b_meshl, 8), (&self.b_mesh_cdf, 9), (&self.b_t2m, 10),
-                            (&self.b_env, 11), (&self.b_marg, 12), (&self.b_cond, 13), (&g.tab, 14), (&g.sobol, 15),
-                            (&wf.rays, 16), (&wf.hits, 17), (&wf.states, 18), (&wf.outs, 19), (&wf.shadows, 20),
-                            (q_in, 21), (q_out, 22), (&wf.ctrl, 23), (&wf.shadows_p, 24),
+                            (&self.b_tris, 1),
+                            (&self.b_triv, 2),
+                            (&self.b_mats, 3),
+                            (&self.b_objinv, 4),
+                            (&self.b_lights, 5),
+                            (&self.b_sel_cdf, 6),
+                            (&self.b_sel_pdf, 7),
+                            (&self.b_meshl, 8),
+                            (&self.b_mesh_cdf, 9),
+                            (&self.b_t2m, 10),
+                            (&self.b_env, 11),
+                            (&self.b_marg, 12),
+                            (&self.b_cond, 13),
+                            (&g.tab, 14),
+                            (&g.sobol, 15),
+                            (&wf.rays, 16),
+                            (&wf.hits, 17),
+                            (&wf.states, 18),
+                            (&wf.outs, 19),
+                            (&wf.shadows, 20),
+                            (q_in, 21),
+                            (q_out, 22),
+                            (&wf.ctrl, 23),
+                            (&wf.shadows_p, 24),
                         ];
                         for (b, i) in bufs {
                             enc.setBuffer_offset_atIndex(Some(b), 0, i);
                         }
-                        enc.dispatchThreadgroupsWithIndirectBuffer_indirectBufferOffset_threadsPerThreadgroup(&wf.ctrl, 16, wf_tg);
+                        enc.dispatchThreadgroupsWithIndirectBuffer_indirectBufferOffset_threadsPerThreadgroup(
+                            &wf.ctrl, 16, wf_tg,
+                        );
                     }
 
                     enc.setComputePipelineState(&wfc.prep_shadow);
-                    unsafe { enc.setBuffer_offset_atIndex(Some(&wf.ctrl), 0, 0); }
-                    enc.dispatchThreads_threadsPerThreadgroup(MTLSize { width: 1, height: 1, depth: 1 }, MTLSize { width: 1, height: 1, depth: 1 });
+                    unsafe {
+                        enc.setBuffer_offset_atIndex(Some(&wf.ctrl), 0, 0);
+                    }
+                    enc.dispatchThreads_threadsPerThreadgroup(
+                        MTLSize {
+                            width: 1,
+                            height: 1,
+                            depth: 1,
+                        },
+                        MTLSize {
+                            width: 1,
+                            height: 1,
+                            depth: 1,
+                        },
+                    );
 
                     enc.setComputePipelineState(&wfs.shadow);
                     unsafe {
@@ -1526,7 +1915,9 @@ impl GpuAnimSession {
                         enc.setBuffer_offset_atIndex(Some(&wf.outs), 0, 7);
                         enc.setBuffer_offset_atIndex(Some(&wf.ctrl), 0, 8);
                         enc.setBuffer_offset_atIndex(Some(&wf.shadows_p), 0, 9);
-                        enc.dispatchThreadgroupsWithIndirectBuffer_indirectBufferOffset_threadsPerThreadgroup(&wf.ctrl, 32, wf_tg);
+                        enc.dispatchThreadgroupsWithIndirectBuffer_indirectBufferOffset_threadsPerThreadgroup(
+                            &wf.ctrl, 32, wf_tg,
+                        );
                     }
                 }
 
@@ -1539,8 +1930,16 @@ impl GpuAnimSession {
                     enc.setBuffer_offset_atIndex(Some(&acc_n), 0, 4);
                 }
                 enc.dispatchThreads_threadsPerThreadgroup(
-                    MTLSize { width: w as usize, height: h as usize, depth: 1 },
-                    MTLSize { width: 8, height: 8, depth: 1 },
+                    MTLSize {
+                        width: w as usize,
+                        height: h as usize,
+                        depth: 1,
+                    },
+                    MTLSize {
+                        width: 8,
+                        height: 8,
+                        depth: 1,
+                    },
                 );
                 enc.endEncoding();
                 cb.commit();
@@ -1555,12 +1954,32 @@ impl GpuAnimSession {
             unsafe {
                 enc.setAccelerationStructure_atBufferIndex(Some(as_opaque), 0);
                 enc.setAccelerationStructure_atBufferIndex(Some(as_transp), 19);
-                enc.setBytes_length_atIndex(NonNull::new(&params as *const Params as *mut c_void).unwrap(), std::mem::size_of::<Params>(), 1);
+                enc.setBytes_length_atIndex(
+                    NonNull::new(&params as *const Params as *mut c_void).unwrap(),
+                    std::mem::size_of::<Params>(),
+                    1,
+                );
                 let bufs: [(&Buffer, usize); 20] = [
-                    (&self.b_tris, 2), (&self.b_triv, 3), (&self.b_mats, 4), (&self.b_objinv, 5), (&self.b_lights, 6),
-                    (&self.b_sel_cdf, 7), (&self.b_sel_pdf, 8), (&self.b_meshl, 9), (&self.b_mesh_cdf, 10), (&self.b_t2m, 11),
-                    (&self.b_env, 12), (&self.b_marg, 13), (&self.b_cond, 14), (&g.tab, 15), (&g.sobol, 16), (&g.ftab, 17),
-                    (&self.b_p2t, 18), (&acc_c, 20), (&acc_a, 21), (&acc_n, 22),
+                    (&self.b_tris, 2),
+                    (&self.b_triv, 3),
+                    (&self.b_mats, 4),
+                    (&self.b_objinv, 5),
+                    (&self.b_lights, 6),
+                    (&self.b_sel_cdf, 7),
+                    (&self.b_sel_pdf, 8),
+                    (&self.b_meshl, 9),
+                    (&self.b_mesh_cdf, 10),
+                    (&self.b_t2m, 11),
+                    (&self.b_env, 12),
+                    (&self.b_marg, 13),
+                    (&self.b_cond, 14),
+                    (&g.tab, 15),
+                    (&g.sobol, 16),
+                    (&g.ftab, 17),
+                    (&self.b_p2t, 18),
+                    (&acc_c, 20),
+                    (&acc_a, 21),
+                    (&acc_n, 22),
                 ];
                 for (b, i) in bufs {
                     enc.setBuffer_offset_atIndex(Some(b), 0, i);
@@ -1573,8 +1992,16 @@ impl GpuAnimSession {
                 enc.useResource_usage(ProtocolObject::from_ref(&**vb), MTLResourceUsage::Read);
             }
             enc.dispatchThreads_threadsPerThreadgroup(
-                MTLSize { width: w as usize, height: h as usize, depth: 1 },
-                MTLSize { width: 8, height: 8, depth: 1 },
+                MTLSize {
+                    width: w as usize,
+                    height: h as usize,
+                    depth: 1,
+                },
+                MTLSize {
+                    width: 8,
+                    height: 8,
+                    depth: 1,
+                },
             );
             enc.endEncoding();
             cb.commit();
@@ -1591,8 +2018,16 @@ impl GpuAnimSession {
 
         let inv = 1.0 / total_spp.max(1) as f32;
         let pending = if denoise && w >= 4 && h >= 4 {
-            let inputs = crate::metal_nn::Inputs { color: &acc_c, albedo: &acc_a, normal: &acc_n, stride: 4, inv };
-            crate::metal_nn::submit(w as usize, h as usize, &inputs).map_err(|e| crate::metal_nn::warn_once(&e)).ok()
+            let inputs = crate::metal_nn::Inputs {
+                color: &acc_c,
+                albedo: &acc_a,
+                normal: &acc_n,
+                stride: 4,
+                inv,
+            };
+            crate::metal_nn::submit(w as usize, h as usize, &inputs)
+                .map_err(|e| crate::metal_nn::warn_once(&e))
+                .ok()
         } else {
             None
         };
@@ -1633,6 +2068,11 @@ impl GpuAnimSession {
             (Vec::new(), Vec::new(), Vec::new())
         };
 
-        Ok(Some(AnimFrameGpu { hdr_color, albedo, normal, depth }))
+        Ok(Some(AnimFrameGpu {
+            hdr_color,
+            albedo,
+            normal,
+            depth,
+        }))
     }
 }

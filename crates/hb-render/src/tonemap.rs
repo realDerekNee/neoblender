@@ -58,7 +58,11 @@ fn candidate_lut_paths() -> Vec<PathBuf> {
     }
     let rel = "datafiles/colormanagement/luts/AgX_Base_sRGB.cube";
     let mut roots: Vec<PathBuf> = Vec::new();
-    for app in ["/Applications", "/Applications/Blender", &format!("{}/Applications", std::env::var("HOME").unwrap_or_default())] {
+    for app in [
+        "/Applications",
+        "/Applications/Blender",
+        &format!("{}/Applications", std::env::var("HOME").unwrap_or_default()),
+    ] {
         if let Ok(rd) = std::fs::read_dir(app) {
             for e in rd.flatten() {
                 let name = e.file_name().to_string_lossy().to_string();
@@ -84,7 +88,11 @@ fn candidate_lut_paths() -> Vec<PathBuf> {
     }
     for r in roots {
         if let Ok(rd) = std::fs::read_dir(&r) {
-            let mut vers: Vec<PathBuf> = rd.flatten().map(|e| e.path()).filter(|p| p.join(rel).is_file()).collect();
+            let mut vers: Vec<PathBuf> = rd
+                .flatten()
+                .map(|e| e.path())
+                .filter(|p| p.join(rel).is_file())
+                .collect();
             vers.sort();
             for p in vers.into_iter().rev() {
                 v.push(p.join(rel));
@@ -117,7 +125,9 @@ fn parse_cube(text: &str) -> Option<AgxLut> {
             continue;
         }
         let mut it = s.split_whitespace().map(|t| t.parse::<f32>());
-        let (Some(Ok(r)), Some(Ok(g)), Some(Ok(b))) = (it.next(), it.next(), it.next()) else { continue };
+        let (Some(Ok(r)), Some(Ok(g)), Some(Ok(b))) = (it.next(), it.next(), it.next()) else {
+            continue;
+        };
         vals.push([r, g, b]);
     }
     if n < 2 || vals.len() != n * n * n {
@@ -209,24 +219,48 @@ impl AgxLut {
         let (w0, w1, w2, w3, c1, c2);
         if r >= g {
             if g >= b {
-                w0 = 1.0 - r; w1 = r - g; w2 = g - b; w3 = b;
-                c1 = self.at(ix + 1, iy, iz); c2 = self.at(ix + 1, iy + 1, iz);
+                w0 = 1.0 - r;
+                w1 = r - g;
+                w2 = g - b;
+                w3 = b;
+                c1 = self.at(ix + 1, iy, iz);
+                c2 = self.at(ix + 1, iy + 1, iz);
             } else if r >= b {
-                w0 = 1.0 - r; w1 = r - b; w2 = b - g; w3 = g;
-                c1 = self.at(ix + 1, iy, iz); c2 = self.at(ix + 1, iy, iz + 1);
+                w0 = 1.0 - r;
+                w1 = r - b;
+                w2 = b - g;
+                w3 = g;
+                c1 = self.at(ix + 1, iy, iz);
+                c2 = self.at(ix + 1, iy, iz + 1);
             } else {
-                w0 = 1.0 - b; w1 = b - r; w2 = r - g; w3 = g;
-                c1 = self.at(ix, iy, iz + 1); c2 = self.at(ix + 1, iy, iz + 1);
+                w0 = 1.0 - b;
+                w1 = b - r;
+                w2 = r - g;
+                w3 = g;
+                c1 = self.at(ix, iy, iz + 1);
+                c2 = self.at(ix + 1, iy, iz + 1);
             }
         } else if b > g {
-            w0 = 1.0 - b; w1 = b - g; w2 = g - r; w3 = r;
-            c1 = self.at(ix, iy, iz + 1); c2 = self.at(ix, iy + 1, iz + 1);
+            w0 = 1.0 - b;
+            w1 = b - g;
+            w2 = g - r;
+            w3 = r;
+            c1 = self.at(ix, iy, iz + 1);
+            c2 = self.at(ix, iy + 1, iz + 1);
         } else if b > r {
-            w0 = 1.0 - g; w1 = g - b; w2 = b - r; w3 = r;
-            c1 = self.at(ix, iy + 1, iz); c2 = self.at(ix, iy + 1, iz + 1);
+            w0 = 1.0 - g;
+            w1 = g - b;
+            w2 = b - r;
+            w3 = r;
+            c1 = self.at(ix, iy + 1, iz);
+            c2 = self.at(ix, iy + 1, iz + 1);
         } else {
-            w0 = 1.0 - g; w1 = g - r; w2 = r - b; w3 = b;
-            c1 = self.at(ix, iy + 1, iz); c2 = self.at(ix + 1, iy + 1, iz);
+            w0 = 1.0 - g;
+            w1 = g - r;
+            w2 = r - b;
+            w3 = b;
+            c1 = self.at(ix, iy + 1, iz);
+            c2 = self.at(ix + 1, iy + 1, iz);
         }
         [
             w0 * c000[0] + w1 * c1[0] + w2 * c2[0] + w3 * c111[0],
@@ -257,8 +291,16 @@ fn mat3(m: &[[f32; 3]; 3], c: [f32; 3]) -> [f32; 3] {
 
 /// Analytic AgX approximation (Filament / three.js formulation of Blender's AgX).
 fn agx_analytic(c: [f32; 3]) -> [f32; 3] {
-    const S2R: [[f32; 3]; 3] = [[0.6274, 0.3293, 0.0433], [0.0691, 0.9195, 0.0113], [0.0164, 0.0880, 0.8956]];
-    const R2S: [[f32; 3]; 3] = [[1.6605, -0.5876, -0.0728], [-0.1246, 1.1329, -0.0083], [-0.0182, -0.1006, 1.1187]];
+    const S2R: [[f32; 3]; 3] = [
+        [0.6274, 0.3293, 0.0433],
+        [0.0691, 0.9195, 0.0113],
+        [0.0164, 0.0880, 0.8956],
+    ];
+    const R2S: [[f32; 3]; 3] = [
+        [1.6605, -0.5876, -0.0728],
+        [-0.1246, 1.1329, -0.0083],
+        [-0.0182, -0.1006, 1.1187],
+    ];
     const INSET: [[f32; 3]; 3] = [
         [0.856_627_15, 0.137_318_97, 0.111_898_21],
         [0.095_121_24, 0.761_241_99, 0.076_799_42],
@@ -288,7 +330,11 @@ fn agx_analytic(c: [f32; 3]) -> [f32; 3] {
 /// Map scene-linear Rec.709 radiance to display-encoded sRGB in [0, 1].
 #[inline]
 pub fn display_encode(c: [f32; 3], view: ViewTransform, exposure_stops: f32) -> [f32; 3] {
-    let k = if exposure_stops != 0.0 { exposure_stops.exp2() } else { 1.0 };
+    let k = if exposure_stops != 0.0 {
+        exposure_stops.exp2()
+    } else {
+        1.0
+    };
     let c = [
         if c[0].is_finite() { (c[0] * k).max(0.0) } else { 0.0 },
         if c[1].is_finite() { (c[1] * k).max(0.0) } else { 0.0 },

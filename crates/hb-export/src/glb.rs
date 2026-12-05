@@ -1,6 +1,4 @@
-use hb_ir::{
-    AnimChannel, AnimTrack, Easing, Mat4, Material, Quat, Rig, Scene, Transform, TriMesh, Vec3,
-};
+use hb_ir::{AnimChannel, AnimTrack, Easing, Mat4, Material, Quat, Rig, Scene, Transform, TriMesh, Vec3};
 use serde_json::{json, Map, Value};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::Path;
@@ -142,36 +140,16 @@ fn mat3_to_quat(c0: Vec3, c1: Vec3, c2: Vec3) -> Quat {
     let trace = r00 + r11 + r22;
     let (x, y, z, w) = if trace > 0.0 {
         let s = 2.0 * (trace + 1.0).max(1e-16).sqrt();
-        (
-            (r21 - r12) / s,
-            (r02 - r20) / s,
-            (r10 - r01) / s,
-            0.25 * s,
-        )
+        ((r21 - r12) / s, (r02 - r20) / s, (r10 - r01) / s, 0.25 * s)
     } else if r00 > r11 && r00 > r22 {
         let s = 2.0 * (1.0 + r00 - r11 - r22).max(1e-16).sqrt();
-        (
-            0.25 * s,
-            (r01 + r10) / s,
-            (r02 + r20) / s,
-            (r21 - r12) / s,
-        )
+        (0.25 * s, (r01 + r10) / s, (r02 + r20) / s, (r21 - r12) / s)
     } else if r11 > r22 {
         let s = 2.0 * (1.0 + r11 - r00 - r22).max(1e-16).sqrt();
-        (
-            (r01 + r10) / s,
-            0.25 * s,
-            (r12 + r21) / s,
-            (r02 - r20) / s,
-        )
+        ((r01 + r10) / s, 0.25 * s, (r12 + r21) / s, (r02 - r20) / s)
     } else {
         let s = 2.0 * (1.0 + r22 - r00 - r11).max(1e-16).sqrt();
-        (
-            (r02 + r20) / s,
-            (r12 + r21) / s,
-            0.25 * s,
-            (r10 - r01) / s,
-        )
+        ((r02 + r20) / s, (r12 + r21) / s, 0.25 * s, (r10 - r01) / s)
     };
     Quat { x, y, z, w }.normalized()
 }
@@ -192,11 +170,7 @@ fn decompose_mat4(m: &Mat4) -> ([f64; 3], [f64; 4], [f64; 3]) {
         c0 = -c0;
     }
 
-    let r0 = if sx.abs() > 1e-12 {
-        c0 / sx.abs()
-    } else {
-        Vec3::X
-    };
+    let r0 = if sx.abs() > 1e-12 { c0 / sx.abs() } else { Vec3::X };
     let r1 = if sy > 1e-12 { c1 / sy } else { Vec3::Y };
     let r2 = if sz > 1e-12 { c2 / sz } else { Vec3::Z };
 
@@ -220,11 +194,7 @@ fn write_trs_to_node(node: &mut Map<String, Value>, t: [f64; 3], r: [f64; 4], s:
     if !is_approx_zero_vec3(t) {
         node.insert(
             "translation".to_string(),
-            json!([
-                sanitize_f64(t[0]),
-                sanitize_f64(t[1]),
-                sanitize_f64(t[2])
-            ]),
+            json!([sanitize_f64(t[0]), sanitize_f64(t[1]), sanitize_f64(t[2])]),
         );
     }
     if !is_approx_identity_quat(r) {
@@ -241,11 +211,7 @@ fn write_trs_to_node(node: &mut Map<String, Value>, t: [f64; 3], r: [f64; 4], s:
     if !is_approx_one_vec3(s) {
         node.insert(
             "scale".to_string(),
-            json!([
-                sanitize_f64(s[0]),
-                sanitize_f64(s[1]),
-                sanitize_f64(s[2])
-            ]),
+            json!([sanitize_f64(s[0]), sanitize_f64(s[1]), sanitize_f64(s[2])]),
         );
     }
 }
@@ -491,9 +457,7 @@ fn build_material_json(mat: &Material, extensions_used: &mut BTreeSet<String>) -
     let mut exts = Map::new();
 
     // Emissive + KHR_materials_emissive_strength
-    let em_max = mat.emission[0]
-        .max(mat.emission[1])
-        .max(mat.emission[2]);
+    let em_max = mat.emission[0].max(mat.emission[1]).max(mat.emission[2]);
     if mat.emission_strength > 0.0 && em_max > 0.0 {
         let raw = [
             mat.emission[0] * mat.emission_strength,
@@ -543,10 +507,7 @@ fn build_material_json(mat: &Material, extensions_used: &mut BTreeSet<String>) -
 
     // KHR_materials_ior
     if mat.ior > 0.0 && ((mat.ior - 1.5).abs() > 1e-3 || mat.transmission > 0.0) {
-        exts.insert(
-            "KHR_materials_ior".to_string(),
-            json!({ "ior": sanitize_f32(mat.ior) }),
-        );
+        exts.insert("KHR_materials_ior".to_string(), json!({ "ior": sanitize_f32(mat.ior) }));
         extensions_used.insert("KHR_materials_ior".to_string());
     }
 
@@ -589,11 +550,7 @@ fn point_segment_dist_sq(p: Vec3, a: Vec3, b: Vec3) -> f64 {
     (p - proj).length_sq()
 }
 
-fn compute_smooth_skin_weights(
-    mesh: &TriMesh,
-    obj_world_hb: &Mat4,
-    rig: &Rig,
-) -> (Vec<[u16; 4]>, Vec<[f32; 4]>) {
+fn compute_smooth_skin_weights(mesh: &TriMesh, obj_world_hb: &Mat4, rig: &Rig) -> (Vec<[u16; 4]>, Vec<[f32; 4]>) {
     let n_verts = mesh.positions.len();
     let n_bones = rig.bones.len();
 
@@ -604,12 +561,7 @@ fn compute_smooth_skin_weights(
         for i in 0..n_verts {
             let j = mesh.skin_joints[i];
             let w = mesh.skin_weights[i];
-            let jc = [
-                j[0].min(max_j),
-                j[1].min(max_j),
-                j[2].min(max_j),
-                j[3].min(max_j),
-            ];
+            let jc = [j[0].min(max_j), j[1].min(max_j), j[2].min(max_j), j[3].min(max_j)];
             let sum = w[0].max(0.0) + w[1].max(0.0) + w[2].max(0.0) + w[3].max(0.0);
             let wc = if sum > 1e-6 {
                 [
@@ -640,11 +592,7 @@ fn compute_smooth_skin_weights(
             .iter()
             .enumerate()
             .map(|(bi, b)| {
-                let d2 = point_segment_dist_sq(
-                    p_rig,
-                    Vec3::from_array(b.head),
-                    Vec3::from_array(b.tail),
-                );
+                let d2 = point_segment_dist_sq(p_rig, Vec3::from_array(b.head), Vec3::from_array(b.tail));
                 (bi, d2)
             })
             .collect();
@@ -718,10 +666,7 @@ pub fn export_glb_bytes(scene: &Scene) -> Result<Vec<u8>, String> {
                     break;
                 }
                 needed_objects.insert(cid.to_string());
-                cur = scene
-                    .objects
-                    .get(cid)
-                    .and_then(|o| o.parent.as_deref());
+                cur = scene.objects.get(cid).and_then(|o| o.parent.as_deref());
             }
         }
     }
@@ -797,16 +742,10 @@ pub fn export_glb_bytes(scene: &Scene) -> Result<Vec<u8>, String> {
             let b_node = joint_nodes[bi];
             let local_head_hb = if let Some(pi) = bone_parent_idx[bi] {
                 let ph = rig.bones[pi].head;
-                children_by_node
-                    .entry(joint_nodes[pi])
-                    .or_default()
-                    .push(b_node);
+                children_by_node.entry(joint_nodes[pi]).or_default().push(b_node);
                 [bone.head[0] - ph[0], bone.head[1] - ph[1], bone.head[2] - ph[2]]
             } else {
-                children_by_node
-                    .entry(rig_root_idx)
-                    .or_default()
-                    .push(b_node);
+                children_by_node.entry(rig_root_idx).or_default().push(b_node);
                 bone.head
             };
             let local_head_gltf = z_to_y(local_head_hb);
@@ -870,8 +809,7 @@ pub fn export_glb_bytes(scene: &Scene) -> Result<Vec<u8>, String> {
     let mut skin_attr_cache: HashMap<(String, String, [i64; 16]), (usize, usize)> = HashMap::new();
     let mut meshes_json: Vec<Value> = Vec::new();
     // Deduplicate glTF mesh entries by (mesh_id, material_idx, optional skin_attr_accessors)
-    let mut gltf_mesh_cache: HashMap<(String, Option<usize>, Option<(usize, usize)>), usize> =
-        HashMap::new();
+    let mut gltf_mesh_cache: HashMap<(String, Option<usize>, Option<(usize, usize)>), usize> = HashMap::new();
 
     let mut skins_json: Vec<Value> = Vec::new();
     let mut skin_cache: HashMap<(String, [i64; 16]), usize> = HashMap::new();
@@ -924,11 +862,7 @@ pub fn export_glb_bytes(scene: &Scene) -> Result<Vec<u8>, String> {
         let pos_acc = bin.push_f32_vec3(&positions_gltf, Some(TARGET_ARRAY_BUFFER), true);
         let norm_acc = bin.push_f32_vec3(&normals_gltf, Some(TARGET_ARRAY_BUFFER), false);
         let uv_acc = if mesh.uvs.len() == mesh.positions.len() {
-            let uvs_f32: Vec<[f32; 2]> = mesh
-                .uvs
-                .iter()
-                .map(|&uv| [uv[0] as f32, uv[1] as f32])
-                .collect();
+            let uvs_f32: Vec<[f32; 2]> = mesh.uvs.iter().map(|&uv| [uv[0] as f32, uv[1] as f32]).collect();
             Some(bin.push_f32_vec2(&uvs_f32, Some(TARGET_ARRAY_BUFFER)))
         } else {
             None
@@ -989,13 +923,8 @@ pub fn export_glb_bytes(scene: &Scene) -> Result<Vec<u8>, String> {
         // Determine attachment mode
         enum AttachMode {
             Standard,
-            RigidBone {
-                bone_node: usize,
-                bone_world_gltf: Mat4,
-            },
-            SmoothSkin {
-                rig_id: String,
-            },
+            RigidBone { bone_node: usize, bone_world_gltf: Mat4 },
+            SmoothSkin { rig_id: String },
         }
 
         let attach_mode = if let Some(ra) = &obj.rig_attach {
@@ -1079,28 +1008,22 @@ pub fn export_glb_bytes(scene: &Scene) -> Result<Vec<u8>, String> {
                 let mat_key = mat4_quantized_key(&obj_world_gltf);
 
                 let rinfo = &rig_infos[rig_id];
-                let skin_idx = *skin_cache
-                    .entry((rig_id.clone(), mat_key))
-                    .or_insert_with(|| {
-                        let ibms: Vec<Mat4> = rinfo
-                            .bone_world_gltf
-                            .iter()
-                            .map(|bw| {
-                                bw.inverse()
-                                    .unwrap_or(Mat4::IDENTITY)
-                                    .mul(&obj_world_gltf)
-                            })
-                            .collect();
-                        let ibm_acc = bin.push_f32_mat4(&ibms);
-                        let s_idx = skins_json.len();
-                        skins_json.push(json!({
-                            "name": format!("{}_skin", rig_id),
-                            "skeleton": rinfo.root_node,
-                            "joints": rinfo.joint_nodes,
-                            "inverseBindMatrices": ibm_acc,
-                        }));
-                        s_idx
-                    });
+                let skin_idx = *skin_cache.entry((rig_id.clone(), mat_key)).or_insert_with(|| {
+                    let ibms: Vec<Mat4> = rinfo
+                        .bone_world_gltf
+                        .iter()
+                        .map(|bw| bw.inverse().unwrap_or(Mat4::IDENTITY).mul(&obj_world_gltf))
+                        .collect();
+                    let ibm_acc = bin.push_f32_mat4(&ibms);
+                    let s_idx = skins_json.len();
+                    skins_json.push(json!({
+                        "name": format!("{}_skin", rig_id),
+                        "skeleton": rinfo.root_node,
+                        "joints": rinfo.joint_nodes,
+                        "inverseBindMatrices": ibm_acc,
+                    }));
+                    s_idx
+                });
                 skin_idx_for_node = Some(skin_idx);
 
                 if obj.visible {
@@ -1203,22 +1126,16 @@ pub fn export_glb_bytes(scene: &Scene) -> Result<Vec<u8>, String> {
                 Some(&n) => (n, "scale", false, false, true),
                 None => continue,
             },
-            AnimChannel::BoneRotDeg { bone } => {
-                match bone_node_map.get(&(track.target_id.clone(), bone.clone())) {
-                    Some(&n) => (n, "rotation", true, false, false),
-                    None => continue,
-                }
-            }
+            AnimChannel::BoneRotDeg { bone } => match bone_node_map.get(&(track.target_id.clone(), bone.clone())) {
+                Some(&n) => (n, "rotation", true, false, false),
+                None => continue,
+            },
             _ => continue,
         };
 
         // Sort & deduplicate keyframes by frame
         let mut sorted_kfs = track.keyframes.clone();
-        sorted_kfs.sort_by(|a, b| {
-            a.frame
-                .partial_cmp(&b.frame)
-                .unwrap_or(std::cmp::Ordering::Equal)
-        });
+        sorted_kfs.sort_by(|a, b| a.frame.partial_cmp(&b.frame).unwrap_or(std::cmp::Ordering::Equal));
         let mut kfs = Vec::with_capacity(sorted_kfs.len());
         for kf in sorted_kfs {
             if let Some(last) = kfs.last_mut() {
@@ -1237,14 +1154,8 @@ pub fn export_glb_bytes(scene: &Scene) -> Result<Vec<u8>, String> {
             keyframes: kfs.clone(),
         };
 
-        let all_step = kfs.len() > 1
-            && kfs[..kfs.len() - 1]
-                .iter()
-                .all(|k| matches!(k.easing, Easing::Step));
-        let all_linear = kfs.len() <= 1
-            || kfs[..kfs.len() - 1]
-                .iter()
-                .all(|k| matches!(k.easing, Easing::Linear));
+        let all_step = kfs.len() > 1 && kfs[..kfs.len() - 1].iter().all(|k| matches!(k.easing, Easing::Step));
+        let all_linear = kfs.len() <= 1 || kfs[..kfs.len() - 1].iter().all(|k| matches!(k.easing, Easing::Linear));
 
         let large_rot_jump = is_rot
             && kfs.windows(2).any(|w| {
@@ -1255,15 +1166,9 @@ pub fn export_glb_bytes(scene: &Scene) -> Result<Vec<u8>, String> {
             });
 
         let (interp_str, sample_frames_vals): (&str, Vec<(f64, [f64; 3])>) = if all_step {
-            (
-                "STEP",
-                kfs.iter().map(|k| (k.frame.max(0.0), k.value)).collect(),
-            )
+            ("STEP", kfs.iter().map(|k| (k.frame.max(0.0), k.value)).collect())
         } else if all_linear && !large_rot_jump {
-            (
-                "LINEAR",
-                kfs.iter().map(|k| (k.frame.max(0.0), k.value)).collect(),
-            )
+            ("LINEAR", kfs.iter().map(|k| (k.frame.max(0.0), k.value)).collect())
         } else {
             // Resample eased / large-rotation tracks densely into LINEAR keyframes
             let mut pts: Vec<(f64, [f64; 3])> = Vec::new();
@@ -1281,11 +1186,7 @@ pub fn export_glb_bytes(scene: &Scene) -> Result<Vec<u8>, String> {
                 };
                 let steps_by_frame = span.ceil().max(1.0) as usize;
                 let steps_by_angle = (max_angle_delta / 25.0).ceil().max(1.0) as usize;
-                let min_curve_steps = if matches!(w[0].easing, Easing::Linear) {
-                    1
-                } else {
-                    8
-                };
+                let min_curve_steps = if matches!(w[0].easing, Easing::Linear) { 1 } else { 8 };
                 let steps = steps_by_frame.max(steps_by_angle).max(min_curve_steps).min(240);
                 for s in 0..steps {
                     let u = s as f64 / steps as f64;
@@ -1429,23 +1330,17 @@ pub fn export_glb_bytes(scene: &Scene) -> Result<Vec<u8>, String> {
         gltf.insert("bufferViews".to_string(), Value::Array(bin.buffer_views));
     }
     if !bin.data.is_empty() {
-        gltf.insert(
-            "buffers".to_string(),
-            json!([{ "byteLength": bin.data.len() }]),
-        );
+        gltf.insert("buffers".to_string(), json!([{ "byteLength": bin.data.len() }]));
     }
 
-    let mut json_bytes = serde_json::to_vec(&Value::Object(gltf))
-        .map_err(|e| format!("Failed to serialize glTF JSON: {}", e))?;
+    let mut json_bytes =
+        serde_json::to_vec(&Value::Object(gltf)).map_err(|e| format!("Failed to serialize glTF JSON: {}", e))?;
     while json_bytes.len() % 4 != 0 {
         json_bytes.push(0x20); // JSON chunk padded with ASCII spaces
     }
 
     let has_bin = !bin.data.is_empty();
-    let total_len = 12
-        + 8
-        + json_bytes.len()
-        + if has_bin { 8 + bin.data.len() } else { 0 };
+    let total_len = 12 + 8 + json_bytes.len() + if has_bin { 8 + bin.data.len() } else { 0 };
 
     let mut out = Vec::with_capacity(total_len);
     // GLB Header
@@ -1475,8 +1370,7 @@ pub fn export_glb(scene: &Scene, out_path: &Path) -> Result<usize, String> {
                 .map_err(|e| format!("Failed to create directory {}: {}", parent.display(), e))?;
         }
     }
-    std::fs::write(out_path, &bytes)
-        .map_err(|e| format!("Failed to write GLB {}: {}", out_path.display(), e))?;
+    std::fs::write(out_path, &bytes).map_err(|e| format!("Failed to write GLB {}: {}", out_path.display(), e))?;
     Ok(bytes.len())
 }
 
@@ -1545,11 +1439,7 @@ fn type_components(ty: &str) -> Result<usize, String> {
     }
 }
 
-fn resolve_accessor<'a>(
-    gltf: &Value,
-    bin: &'a [u8],
-    acc_idx: usize,
-) -> Result<AccessorLayout<'a>, String> {
+fn resolve_accessor<'a>(gltf: &Value, bin: &'a [u8], acc_idx: usize) -> Result<AccessorLayout<'a>, String> {
     let acc = gltf
         .get("accessors")
         .and_then(|v| v.as_array())
@@ -1687,12 +1577,7 @@ fn read_vec4_joints(gltf: &Value, bin: &[u8], acc_idx: usize) -> Result<Vec<[u16
                     read_u16_le(lay.bin, o + 6)?,
                 ]);
             }
-            other => {
-                return Err(format!(
-                    "Unsupported JOINTS_0 componentType {}",
-                    other
-                ))
-            }
+            other => return Err(format!("Unsupported JOINTS_0 componentType {}", other)),
         }
     }
     Ok(out)
@@ -1728,12 +1613,7 @@ fn read_vec4_weights(gltf: &Value, bin: &[u8], acc_idx: usize) -> Result<Vec<[f6
                     read_u16_le(lay.bin, o + 6)? as f64 / 65535.0,
                 ]);
             }
-            other => {
-                return Err(format!(
-                    "Unsupported WEIGHTS_0 componentType {}",
-                    other
-                ))
-            }
+            other => return Err(format!("Unsupported WEIGHTS_0 componentType {}", other)),
         }
     }
     Ok(out)
@@ -1742,10 +1622,7 @@ fn read_vec4_weights(gltf: &Value, bin: &[u8], acc_idx: usize) -> Result<Vec<[f6
 fn read_mat4_f32(gltf: &Value, bin: &[u8], acc_idx: usize) -> Result<Vec<Mat4>, String> {
     let lay = resolve_accessor(gltf, bin, acc_idx)?;
     if lay.component_type != COMP_F32 {
-        return Err(format!(
-            "Expected FLOAT componentType for MAT4 accessor {}",
-            acc_idx
-        ));
+        return Err(format!("Expected FLOAT componentType for MAT4 accessor {}", acc_idx));
     }
     let mut out = Vec::with_capacity(lay.count);
     for i in 0..lay.count {
@@ -1889,8 +1766,8 @@ pub fn import_glb_bytes(bytes: &[u8]) -> Result<TriMesh, String> {
     }
 
     let json_bytes = json_slice.ok_or_else(|| "GLB missing JSON chunk".to_string())?;
-    let gltf: Value = serde_json::from_slice(json_bytes)
-        .map_err(|e| format!("Failed to parse glTF JSON chunk: {}", e))?;
+    let gltf: Value =
+        serde_json::from_slice(json_bytes).map_err(|e| format!("Failed to parse glTF JSON chunk: {}", e))?;
 
     let nodes = match gltf.get("nodes").and_then(|v| v.as_array()) {
         Some(n) => n,
@@ -1909,11 +1786,7 @@ pub fn import_glb_bytes(bytes: &[u8]) -> Result<TriMesh, String> {
             .or_else(|| scenes.first())
             .and_then(|s| s.get("nodes"))
             .and_then(|v| v.as_array())
-            .map(|arr| {
-                arr.iter()
-                    .filter_map(|x| x.as_u64().map(|u| u as usize))
-                    .collect()
-            })
+            .map(|arr| arr.iter().filter_map(|x| x.as_u64().map(|u| u as usize)).collect())
             .unwrap_or_default()
     } else {
         let mut child_set = HashSet::new();
@@ -1949,24 +1822,14 @@ pub fn import_glb_bytes(bytes: &[u8]) -> Result<TriMesh, String> {
         node_worlds[node_idx] = Some(world);
 
         if let Some(mesh_idx) = node.get("mesh").and_then(|v| v.as_u64()) {
-            let skin_idx = node
-                .get("skin")
-                .and_then(|v| v.as_u64())
-                .map(|s| s as usize);
+            let skin_idx = node.get("skin").and_then(|v| v.as_u64()).map(|s| s as usize);
             mesh_instances.push((node_idx, mesh_idx as usize, skin_idx, world));
         }
 
         if let Some(children) = node.get("children").and_then(|v| v.as_array()) {
             for ch in children {
                 if let Some(ci) = ch.as_u64() {
-                    walk_nodes(
-                        ci as usize,
-                        world,
-                        nodes,
-                        node_worlds,
-                        mesh_instances,
-                        stack,
-                    );
+                    walk_nodes(ci as usize, world, nodes, node_worlds, mesh_instances, stack);
                 }
             }
         }
@@ -2004,18 +1867,12 @@ pub fn import_glb_bytes(bytes: &[u8]) -> Result<TriMesh, String> {
         };
 
         // Precompute bind-pose joint skin matrices if skinned
-        let joint_skin_mats: Option<Vec<Mat4>> = if let (Some(s_idx), Some(skins_arr)) =
-            (skin_idx_opt, skins)
-        {
+        let joint_skin_mats: Option<Vec<Mat4>> = if let (Some(s_idx), Some(skins_arr)) = (skin_idx_opt, skins) {
             if let Some(skin_val) = skins_arr.get(s_idx) {
                 let joints: Vec<usize> = skin_val
                     .get("joints")
                     .and_then(|v| v.as_array())
-                    .map(|a| {
-                        a.iter()
-                            .filter_map(|x| x.as_u64().map(|u| u as usize))
-                            .collect()
-                    })
+                    .map(|a| a.iter().filter_map(|x| x.as_u64().map(|u| u as usize)).collect())
                     .unwrap_or_default();
                 let ibms: Vec<Mat4> = skin_val
                     .get("inverseBindMatrices")
@@ -2025,10 +1882,7 @@ pub fn import_glb_bytes(bytes: &[u8]) -> Result<TriMesh, String> {
                     .unwrap_or_else(|| vec![Mat4::IDENTITY; joints.len()]);
                 let mut mats = Vec::with_capacity(joints.len());
                 for (ji, &j_node) in joints.iter().enumerate() {
-                    let jw = node_worlds
-                        .get(j_node)
-                        .and_then(|w| *w)
-                        .unwrap_or(Mat4::IDENTITY);
+                    let jw = node_worlds.get(j_node).and_then(|w| *w).unwrap_or(Mat4::IDENTITY);
                     let ibm = ibms.get(ji).copied().unwrap_or(Mat4::IDENTITY);
                     mats.push(jw.mul(&ibm));
                 }
@@ -2120,14 +1974,8 @@ pub fn import_glb_bytes(bytes: &[u8]) -> Result<TriMesh, String> {
             }
 
             let use_skin = joint_skin_mats.is_some()
-                && raw_joints
-                    .as_ref()
-                    .map(|j| j.len() == raw_pos.len())
-                    .unwrap_or(false)
-                && raw_weights
-                    .as_ref()
-                    .map(|w| w.len() == raw_pos.len())
-                    .unwrap_or(false);
+                && raw_joints.as_ref().map(|j| j.len() == raw_pos.len()).unwrap_or(false)
+                && raw_weights.as_ref().map(|w| w.len() == raw_pos.len()).unwrap_or(false);
 
             let mut positions = Vec::with_capacity(raw_pos.len());
             let mut normals = Vec::with_capacity(raw_pos.len());
@@ -2234,7 +2082,6 @@ pub fn import_glb_bytes(bytes: &[u8]) -> Result<TriMesh, String> {
 
 /// Pure-Rust `.glb` importer from a file path into a clean HyperBlend Z-up `TriMesh`.
 pub fn import_glb(path: &Path) -> Result<TriMesh, String> {
-    let bytes = std::fs::read(path)
-        .map_err(|e| format!("Failed to read GLB {}: {}", path.display(), e))?;
+    let bytes = std::fs::read(path).map_err(|e| format!("Failed to read GLB {}: {}", path.display(), e))?;
     import_glb_bytes(&bytes)
 }

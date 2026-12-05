@@ -138,14 +138,7 @@ fn project_aabb_extents(aabb: &Aabb, view: &OrthoView) -> (f64, f64, f64, f64) {
 }
 
 #[allow(clippy::too_many_arguments)]
-fn append_dimension_h(
-    svg: &mut String,
-    x0: f64,
-    x1: f64,
-    obj_bottom_y: f64,
-    dim_y: f64,
-    label: &str,
-) {
+fn append_dimension_h(svg: &mut String, x0: f64, x1: f64, obj_bottom_y: f64, dim_y: f64, label: &str) {
     if (x1 - x0).abs() < 8.0 {
         return;
     }
@@ -169,14 +162,7 @@ fn append_dimension_h(
 }
 
 #[allow(clippy::too_many_arguments)]
-fn append_dimension_v(
-    svg: &mut String,
-    y0: f64,
-    y1: f64,
-    obj_right_x: f64,
-    dim_x: f64,
-    label: &str,
-) {
+fn append_dimension_v(svg: &mut String, y0: f64, y1: f64, obj_right_x: f64, dim_x: f64, label: &str) {
     if (y1 - y0).abs() < 8.0 {
         return;
     }
@@ -202,12 +188,7 @@ fn append_dimension_v(
 /// Generate a crisp, self-contained 4-view (`FRONT`, `RIGHT`, `TOP`, `ISOMETRIC`) vector SVG
 /// technical blueprint with feature/silhouette extraction, BVH hidden-line removal,
 /// overall W x D x H dimensions, and an engineering title block.
-pub fn render_blueprint_svg(
-    scene: &Scene,
-    frame: &EvaluatedFrame,
-    width: u32,
-    height: u32,
-) -> String {
+pub fn render_blueprint_svg(scene: &Scene, frame: &EvaluatedFrame, width: u32, height: u32) -> String {
     let w = width.max(320) as f64;
     let h = height.max(240) as f64;
 
@@ -316,11 +297,7 @@ pub fn render_blueprint_svg(
         };
 
         // Offset slightly up-left on dimensioned ortho views to leave space for bottom & right dimension bars
-        let (off_x, off_y) = if dims.is_some() {
-            (-10.0, -8.0)
-        } else {
-            (0.0, 0.0)
-        };
+        let (off_x, off_y) = if dims.is_some() { (-10.0, -8.0) } else { (0.0, 0.0) };
         let cx_scr = qx + qw * 0.5 + off_x;
         let cy_scr = qy + qh * 0.5 + off_y;
         let mid_u = 0.5 * (min_u + max_u);

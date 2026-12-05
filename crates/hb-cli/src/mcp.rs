@@ -4,8 +4,8 @@ use hb_dsl::SceneSession;
 use hb_export::export_by_extension;
 use hb_kernel::evaluate_frame;
 use hb_render::{
-    prepare_scene_for_blender, render_blueprint_svg, render_filmstrip, render_pathtrace, render_studio, render_video_mp4,
-    PathTraceOptions, StudioOptions, StudioView, VideoMode,
+    prepare_scene_for_blender, render_blueprint_svg, render_filmstrip, render_pathtrace, render_studio,
+    render_video_mp4, PathTraceOptions, StudioOptions, StudioView, VideoMode,
 };
 
 /// Scene as handed to Blender: cameras resolved and world baked so Cycles matches the path tracer.
@@ -36,7 +36,8 @@ pub fn run_mcp_stdio() -> Result<(), String> {
         let req: Value = match serde_json::from_str(trimmed) {
             Ok(v) => v,
             Err(e) => {
-                let err = json!({"jsonrpc":"2.0","id":null,"error":{"code":-32700,"message":format!("parse error: {}", e)}});
+                let err =
+                    json!({"jsonrpc":"2.0","id":null,"error":{"code":-32700,"message":format!("parse error: {}", e)}});
                 let _ = writeln!(out, "{}", err);
                 let _ = out.flush();
                 continue;
@@ -250,13 +251,21 @@ fn dispatch_tool(
                 for ov in outs {
                     if let Some(p_str) = ov.as_str() {
                         let p = Path::new(p_str);
-                        let ext = p.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
+                        let ext = p
+                            .extension()
+                            .and_then(|e| e.to_str())
+                            .unwrap_or("")
+                            .to_ascii_lowercase();
                         match ext.as_str() {
                             "blend" => {
                                 let b = ensure_bridge(bridge)?;
-                                let bs = blender_scene(&session.scene, session.scene.timeline.start_frame as f64, 4.0 / 3.0);
+                                let bs =
+                                    blender_scene(&session.scene, session.scene.timeline.start_frame as f64, 4.0 / 3.0);
                                 let st = b.compile_to_blend(&bs, p)?;
-                                text.push_str(&format!("EXPORT[{}]: native .blend ({} objs, {:.1}ms)\n", p_str, st.objects, st.compile_ms));
+                                text.push_str(&format!(
+                                    "EXPORT[{}]: native .blend ({} objs, {:.1}ms)\n",
+                                    p_str, st.objects, st.compile_ms
+                                ));
                             }
                             "svg" => {
                                 let ev = evaluate_frame(&session.scene, session.scene.timeline.start_frame as f64);
@@ -302,13 +311,27 @@ fn dispatch_tool(
                 "lint" => {
                     let lint = session.lint(true);
                     let t = lint.to_compact_text();
-                    if t.is_empty() { "LINT: CLEAN (0 issues)".into() } else { t }
+                    if t.is_empty() {
+                        "LINT: CLEAN (0 issues)".into()
+                    } else {
+                        t
+                    }
                 }
                 "part" => {
-                    let pid = args.get("part").and_then(|v| v.as_str()).ok_or("mode=part requires 'part'")?;
-                    let fr = args.get("frame").and_then(|v| v.as_f64()).unwrap_or(session.scene.timeline.start_frame as f64);
+                    let pid = args
+                        .get("part")
+                        .and_then(|v| v.as_str())
+                        .ok_or("mode=part requires 'part'")?;
+                    let fr = args
+                        .get("frame")
+                        .and_then(|v| v.as_f64())
+                        .unwrap_or(session.scene.timeline.start_frame as f64);
                     let ev = evaluate_frame(&session.scene, fr);
-                    let obj = session.scene.objects.get(pid).ok_or_else(|| format!("object '{}' not found", pid))?;
+                    let obj = session
+                        .scene
+                        .objects
+                        .get(pid)
+                        .ok_or_else(|| format!("object '{}' not found", pid))?;
                     let mesh = session.scene.meshes.get(&obj.mesh_id).ok_or("mesh missing")?;
                     let st = mesh.topology_stats();
                     let bb = ev.object_aabb.get(pid).copied().unwrap_or_else(|| mesh.aabb());
@@ -333,8 +356,15 @@ fn dispatch_tool(
             let w = args.get("width").and_then(|v| v.as_u64()).unwrap_or(512) as u32;
             let h = args.get("height").and_then(|v| v.as_u64()).unwrap_or(512) as u32;
             let samples_arg = args.get("samples").and_then(|v| v.as_u64()).map(|v| v as u32);
-            let samples = samples_arg.unwrap_or(if mode == "pathtrace" { hb_render::PREVIEW_SPP } else { hb_render::BLENDER_SPP });
-            let frame = args.get("frame").and_then(|v| v.as_f64()).unwrap_or(session.scene.timeline.start_frame as f64);
+            let samples = samples_arg.unwrap_or(if mode == "pathtrace" {
+                hb_render::PREVIEW_SPP
+            } else {
+                hb_render::BLENDER_SPP
+            });
+            let frame = args
+                .get("frame")
+                .and_then(|v| v.as_f64())
+                .unwrap_or(session.scene.timeline.start_frame as f64);
             let denoise = args.get("denoise").and_then(|v| v.as_bool()).unwrap_or(true);
             let out_path = args.get("out").and_then(|v| v.as_str());
 
@@ -344,7 +374,9 @@ fn dispatch_tool(
                     let svg = render_blueprint_svg(&session.scene, &ev, w.max(800), h.max(600));
                     if let Some(p) = out_path {
                         std::fs::write(p, &svg).map_err(|e| format!("write svg: {}", e))?;
-                        Ok(vec![json!({"type":"text","text":format!("SVG written to {} ({} bytes, {:.1}ms)", p, svg.len(), t0.elapsed().as_secs_f64()*1000.0)})])
+                        Ok(vec![
+                            json!({"type":"text","text":format!("SVG written to {} ({} bytes, {:.1}ms)", p, svg.len(), t0.elapsed().as_secs_f64()*1000.0)}),
+                        ])
                     } else {
                         Ok(vec![json!({"type":"text","text":svg})])
                     }
@@ -353,15 +385,25 @@ fn dispatch_tool(
                     let p = Path::new(out_path.unwrap_or("hyperblend_anim.mp4"));
                     let frames = sample_timeline_frames(&session.scene, None);
                     render_video_mp4(&session.scene, &frames, w, h, VideoMode::Studio, p)?;
-                    Ok(vec![json!({"type":"text","text":format!("MP4 rendered to {} ({} frames, {:.1}ms)", p.display(), frames.len(), t0.elapsed().as_secs_f64()*1000.0)})])
+                    Ok(vec![
+                        json!({"type":"text","text":format!("MP4 rendered to {} ({} frames, {:.1}ms)", p.display(), frames.len(), t0.elapsed().as_secs_f64()*1000.0)}),
+                    ])
                 }
                 "cycles" | "eevee" => {
                     let b = ensure_bridge(bridge)?;
-                    let eng = if mode == "cycles" { BlenderEngine::Cycles } else { BlenderEngine::Eevee };
-                    let tmp_path = out_path.map(|s| s.to_string()).unwrap_or_else(|| "/tmp/hb_mcp_render.png".into());
+                    let eng = if mode == "cycles" {
+                        BlenderEngine::Cycles
+                    } else {
+                        BlenderEngine::Eevee
+                    };
+                    let tmp_path = out_path
+                        .map(|s| s.to_string())
+                        .unwrap_or_else(|| "/tmp/hb_mcp_render.png".into());
                     let bs = blender_scene(&session.scene, frame, w as f64 / h.max(1) as f64);
                     let st = b.render_still(Some(&bs), Path::new(&tmp_path), eng, w, h, samples, frame as u32)?;
-                    let mut content = vec![json!({"type":"text","text":format!("Blender {} render ({}x{}, {} spp, {:.1}ms, device={}) -> {}", mode, w, h, samples, st.render_ms, st.device, tmp_path)})];
+                    let mut content = vec![
+                        json!({"type":"text","text":format!("Blender {} render ({}x{}, {} spp, {:.1}ms, device={}) -> {}", mode, w, h, samples, st.render_ms, st.device, tmp_path)}),
+                    ];
                     if out_path.is_none() {
                         if let Ok(bytes) = std::fs::read(&tmp_path) {
                             let b64 = base64::engine::general_purpose::STANDARD.encode(bytes);
@@ -372,17 +414,29 @@ fn dispatch_tool(
                 }
                 "pathtrace" => {
                     let ev = evaluate_frame(&session.scene, frame);
-                    let img = render_pathtrace(&session.scene, &ev, &PathTraceOptions { width: w, height: h, samples, denoise, ..PathTraceOptions::default() });
+                    let img = render_pathtrace(
+                        &session.scene,
+                        &ev,
+                        &PathTraceOptions {
+                            width: w,
+                            height: h,
+                            samples,
+                            denoise,
+                            ..PathTraceOptions::default()
+                        },
+                    );
                     let png = img.encode_png();
                     let ms = t0.elapsed().as_secs_f64() * 1000.0;
                     if let Some(p) = out_path {
                         std::fs::write(p, &png).map_err(|e| format!("write png: {}", e))?;
-                        Ok(vec![json!({"type":"text","text":format!("PathTrace rendered to {} ({}x{}, {} spp, denoise={}, {:.1}ms)", p, w, h, samples, denoise, ms)})])
+                        Ok(vec![
+                            json!({"type":"text","text":format!("PathTrace rendered to {} ({}x{}, {} spp, denoise={}, {:.1}ms)", p, w, h, samples, denoise, ms)}),
+                        ])
                     } else {
                         let b64 = base64::engine::general_purpose::STANDARD.encode(png);
                         Ok(vec![
                             json!({"type":"text","text":format!("PathTrace ({}x{}, {} spp, {:.1}ms)", w, h, samples, ms)}),
-                            json!({"type":"image","data":b64,"mimeType":"image/png"})
+                            json!({"type":"image","data":b64,"mimeType":"image/png"}),
                         ])
                     }
                 }
@@ -391,12 +445,14 @@ fn dispatch_tool(
                     let ms = t0.elapsed().as_secs_f64() * 1000.0;
                     if let Some(p) = out_path {
                         std::fs::write(p, &png).map_err(|e| format!("write png: {}", e))?;
-                        Ok(vec![json!({"type":"text","text":format!("Studio '{}' rendered to {} ({:.1}ms)", other, p, ms)})])
+                        Ok(vec![
+                            json!({"type":"text","text":format!("Studio '{}' rendered to {} ({:.1}ms)", other, p, ms)}),
+                        ])
                     } else {
                         let b64 = base64::engine::general_purpose::STANDARD.encode(png);
                         Ok(vec![
                             json!({"type":"text","text":format!("Studio '{}' ({}x{}, {:.1}ms)", other, w, h, ms)}),
-                            json!({"type":"image","data":b64,"mimeType":"image/png"})
+                            json!({"type":"image","data":b64,"mimeType":"image/png"}),
                         ])
                     }
                 }
@@ -409,22 +465,37 @@ fn dispatch_tool(
             match action {
                 "ping" => {
                     let info = b.ping()?;
-                    Ok(vec![json!({"type":"text","text":serde_json::to_string(&info).unwrap_or_default()})])
+                    Ok(vec![
+                        json!({"type":"text","text":serde_json::to_string(&info).unwrap_or_default()}),
+                    ])
                 }
                 "compile" => {
-                    let p = args.get("path").and_then(|v| v.as_str()).ok_or("compile requires 'path'")?;
+                    let p = args
+                        .get("path")
+                        .and_then(|v| v.as_str())
+                        .ok_or("compile requires 'path'")?;
                     let bs = blender_scene(&session.scene, session.scene.timeline.start_frame as f64, 4.0 / 3.0);
                     let st = b.compile_to_blend(&bs, Path::new(p))?;
-                    Ok(vec![json!({"type":"text","text":format!("Compiled native .blend -> {} ({} objs, {} mats, {} rigs, {:.1}ms)", p, st.objects, st.materials, st.rigs, st.compile_ms)})])
+                    Ok(vec![
+                        json!({"type":"text","text":format!("Compiled native .blend -> {} ({} objs, {} mats, {} rigs, {:.1}ms)", p, st.objects, st.materials, st.rigs, st.compile_ms)}),
+                    ])
                 }
                 "inspect" => {
-                    let p = args.get("path").and_then(|v| v.as_str()).ok_or("inspect requires 'path'")?;
+                    let p = args
+                        .get("path")
+                        .and_then(|v| v.as_str())
+                        .ok_or("inspect requires 'path'")?;
                     let glb = args.get("export_glb").and_then(|v| v.as_str()).map(Path::new);
                     let rep = b.inspect_blend(Path::new(p), glb)?;
-                    Ok(vec![json!({"type":"text","text":serde_json::to_string_pretty(&rep).unwrap_or_default()})])
+                    Ok(vec![
+                        json!({"type":"text","text":serde_json::to_string_pretty(&rep).unwrap_or_default()}),
+                    ])
                 }
                 "exec" => {
-                    let code = args.get("code").and_then(|v| v.as_str()).ok_or("exec requires 'code'")?;
+                    let code = args
+                        .get("code")
+                        .and_then(|v| v.as_str())
+                        .ok_or("exec requires 'code'")?;
                     let save = args.get("path").and_then(|v| v.as_str()).map(Path::new);
                     let out = b.exec_bpy(code, save)?;
                     Ok(vec![json!({"type":"text","text":out})])
@@ -478,7 +549,12 @@ pub fn render_preview_png(scene: &hb_ir::Scene, mode: &str, w: u32, h: u32) -> R
     let img = render_studio(
         scene,
         &ev,
-        &StudioOptions { width: w, height: h, view, ..StudioOptions::default() },
+        &StudioOptions {
+            width: w,
+            height: h,
+            view,
+            ..StudioOptions::default()
+        },
     );
     Ok(img.encode_png())
 }

@@ -150,7 +150,10 @@ pub struct Sampler {
 impl Sampler {
     #[inline]
     pub fn new(px: u32, py: u32, frame_seed: u32, sample_index: u32) -> Self {
-        let pixel_seed = hash_u32(hash_combine(hash_u32(px.wrapping_mul(0x8da6_b343) ^ py.wrapping_mul(0xd816_3841)), frame_seed));
+        let pixel_seed = hash_u32(hash_combine(
+            hash_u32(px.wrapping_mul(0x8da6_b343) ^ py.wrapping_mul(0xd816_3841)),
+            frame_seed,
+        ));
         Self {
             pixel_seed,
             sample_index,
@@ -180,7 +183,10 @@ impl Sampler {
         self.group += 1;
         let idx = nested_uniform_scramble(self.sample_index, seed);
         let _ = INV_2_32;
-        to_unit(nested_uniform_scramble(idx.reverse_bits(), hash_u32(seed ^ 0x68e3_1da4)))
+        to_unit(nested_uniform_scramble(
+            idx.reverse_bits(),
+            hash_u32(seed ^ 0x68e3_1da4),
+        ))
     }
 }
 
