@@ -448,13 +448,24 @@ fn find_blender_runtime(bridge_dir: &Path) -> Result<(PathBuf, bool), String> {
     )
 }
 
+fn normalize_socket_path(path: PathBuf) -> PathBuf {
+    // The Python worker resolves its socket path. Normalize an existing parent
+    // here too so '..' and symlinks cannot inflate the client's sockaddr path.
+    if let (Some(parent), Some(name)) = (path.parent(), path.file_name()) {
+        if let Ok(parent) = parent.canonicalize() {
+            return parent.join(name);
+        }
+    }
+    path
+}
+
 fn default_socket_path() -> PathBuf {
     if let Ok(sock) = env::var("NEOBLENDER_BLENDER_SOCKET").or_else(|_| env::var("HYPERBLEND_BLENDER_SOCKET")) {
         if !sock.is_empty() {
-            return PathBuf::from(sock);
+            return normalize_socket_path(PathBuf::from(sock));
         }
     }
-    env::temp_dir().join("neoblender_blender_daemon.sock")
+    normalize_socket_path(env::temp_dir().join("neoblender_blender_daemon.sock"))
 }
 
 // ---------------------------------------------------------------------------
@@ -489,7 +500,7 @@ impl BlenderBridge {
 
     /// Override the Unix socket path (useful for isolated daemon instances or tests).
     pub fn with_socket_path(mut self, socket_path: PathBuf) -> Self {
-        self.socket_path = socket_path;
+        self.socket_path = normalize_socket_path(socket_path);
         self
     }
 
@@ -507,6 +518,14 @@ impl BlenderBridge {
 
     /// Ensure the persistent headless Blender daemon is running and responsive on `socket_path`.
     pub fn ensure_running(&self) -> Result<(), String> {
+        use std::os::unix::ffi::OsStrExt;
+        let max_len = if cfg!(target_os = "macos") { 103 } else { 107 };
+        if self.socket_path.as_os_str().as_bytes().len() > max_len {
+            return Err(format!(
+                "Blender socket path is too long; set NEOBLENDER_BLENDER_SOCKET to a short path under /tmp: {}",
+                self.socket_path.display()
+            ));
+        }
         if self.ping().is_ok() {
             return Ok(());
         }
@@ -578,6 +597,10 @@ impl BlenderBridge {
             std::thread::sleep(Duration::from_millis(80));
         }
 
+        // Only terminate the child this call created. Do not leave a detached
+        // Blender process running if startup never produced a usable socket.
+        let _ = child.kill();
+        let _ = child.wait();
         let log_tail = fs::read_to_string(&log_path).unwrap_or_default();
         Err(format!(
             "Timed out after 15s waiting for Blender daemon on {}.\nLog ({}):\n{log_tail}",

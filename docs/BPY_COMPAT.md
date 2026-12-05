@@ -14,3 +14,5 @@ cargo build --release -p neoblender-cli --bin neoblender
 - `--out .glb` or `.blend`, `--blend`, `--pathtrace`, and `--mp4` work through the native CLI; the latter two use Cycles when the script falls back. `--blender-only` is also useful for same-machine comparison.
 
 Unsupported operations are deliberately not silently emulated. The historical corpus contains substantial uses of BMesh editing, Blender action slots, parenting and arbitrary nodes; native *script* coverage is lower than the coverage of common bpy call names.
+
+For isolated local Blender sessions, set `NEOBLENDER_BLENDER_SOCKET=/tmp/neoblender-example.sock`. Unix-domain socket paths have a small platform-specific maximum length; the bridge rejects overlong paths before launching a daemon and reaps a newly launched daemon if startup fails.
