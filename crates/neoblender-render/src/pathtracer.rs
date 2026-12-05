@@ -1550,7 +1550,11 @@ enum GlassBranch {
 impl GlassBranch {
     fn at_hit(self, camera_ray: bool, glass: bool, transmitted: bool) -> Self {
         if camera_ray && glass {
-            if transmitted { Self::Transmission } else { Self::Reflection }
+            if transmitted {
+                Self::Transmission
+            } else {
+                Self::Reflection
+            }
         } else {
             self
         }
@@ -1623,7 +1627,11 @@ fn glass_split_routes_first_interface_and_preserves_clamped_sum() {
     assert_eq!(Other.at_hit(true, false, true), Other);
     assert_eq!(Transmission.at_hit(false, true, false), Transmission);
     assert_eq!(Reflection.at_hit(false, true, true), Reflection);
-    let mut out = PathOut { l: [0.0; 3], albedo: [0.0; 3], normal: [0.0; 3] };
+    let mut out = PathOut {
+        l: [0.0; 3],
+        albedo: [0.0; 3],
+        normal: [0.0; 3],
+    };
     let mut split = GlassSplitSample::default();
     add_path_contribution::<true>(&mut out, Other, &mut split, [1.0, 2.0, 3.0], 0);
     add_path_contribution::<true>(&mut out, Reflection, &mut split, [20.0, 30.0, 40.0], 2);
@@ -2168,7 +2176,11 @@ fn trace_path<const SPLIT: bool>(
                 1.0
             };
             add_path_contribution::<SPLIT>(
-                &mut out, split.branch, split, scale(mul(tp, cl.emission), w), bounce as i32 - 1,
+                &mut out,
+                split.branch,
+                split,
+                scale(mul(tp, cl.emission), w),
+                bounce as i32 - 1,
             );
         }
 
@@ -2266,7 +2278,11 @@ fn trace_path<const SPLIT: bool>(
                             let w = if ls.mis { power_heuristic(ls.pdf, bpdf) } else { 1.0 };
                             let c = scale(mul(mul(mul(tp, tr_med), f), ls.le), vis * w / ls.pdf);
                             let branch = if SPLIT {
-                                split.branch.at_hit(camera_ray, mi.m.transmission > WEIGHT_CUTOFF, dot(ng, ls.dir) < 0.0)
+                                split.branch.at_hit(
+                                    camera_ray,
+                                    mi.m.transmission > WEIGHT_CUTOFF,
+                                    dot(ng, ls.dir) < 0.0,
+                                )
                             } else {
                                 GlassBranch::Other
                             };
@@ -2282,7 +2298,9 @@ fn trace_path<const SPLIT: bool>(
             break;
         };
         if SPLIT {
-            split.branch = split.branch.at_hit(camera_ray, mi.m.transmission > WEIGHT_CUTOFF, label == Label::Transmit);
+            split.branch = split
+                .branch
+                .at_hit(camera_ray, mi.m.transmission > WEIGHT_CUTOFF, label == Label::Transmit);
         }
         tp = mul(tp, scale(f, 1.0 / pdf));
         if maxc(tp) <= 0.0 || !tp[0].is_finite() {
@@ -2525,7 +2543,20 @@ fn render_cpu(
 ) -> (Vec<[f32; 3]>, Vec<[f32; 3]>, Vec<[f32; 3]>) {
     if let Some(path) = neoblender_ir::envvar::var_os("GLASS_SPLIT") {
         render_cpu_impl::<true>(
-            ctx, w, h, spp, seed, eye_f, fwd_f, right_f, up_f, half_w, half_h, aperture, focus, Some(path),
+            ctx,
+            w,
+            h,
+            spp,
+            seed,
+            eye_f,
+            fwd_f,
+            right_f,
+            up_f,
+            half_w,
+            half_h,
+            aperture,
+            focus,
+            Some(path),
         )
     } else {
         render_cpu_impl::<false>(
@@ -2559,7 +2590,9 @@ fn render_cpu_impl<const SPLIT: bool>(
     // The optional diagnostic allocates three component estimators. Rows are
     // exclusive to rayon workers; the normal CPU renderer allocates none.
     let split_rows = SPLIT.then(|| {
-        (0..h).map(|_| std::sync::Mutex::new(vec![GlassSplitPixel::default(); wu])).collect::<Vec<_>>()
+        (0..h)
+            .map(|_| std::sync::Mutex::new(vec![GlassSplitPixel::default(); wu]))
+            .collect::<Vec<_>>()
     });
     let inv_spp = 1.0 / spp as f32;
     let wants_ideal_guide =
@@ -2666,8 +2699,12 @@ fn render_cpu_impl<const SPLIT: bool>(
         for row in rows {
             for px in row.into_inner().unwrap() {
                 for k in 0..3 {
-                    for v in px.color[k].into_iter().chain([px.lum2[k]])
-                        .chain(px.albedo[k]).chain(px.normal[k]).chain([px.guide_n[k]])
+                    for v in px.color[k]
+                        .into_iter()
+                        .chain([px.lum2[k]])
+                        .chain(px.albedo[k])
+                        .chain(px.normal[k])
+                        .chain([px.guide_n[k]])
                     {
                         bytes.extend_from_slice(&v.to_le_bytes());
                     }

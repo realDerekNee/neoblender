@@ -6,7 +6,10 @@ use std::path::Path;
 
 const BRANCHES: [&str; 3] = ["other", "reflection", "transmission"];
 fn f32s(bytes: &[u8]) -> Vec<f32> {
-    bytes.chunks_exact(4).map(|b| f32::from_le_bytes(b.try_into().unwrap())).collect()
+    bytes
+        .chunks_exact(4)
+        .map(|b| f32::from_le_bytes(b.try_into().unwrap()))
+        .collect()
 }
 fn rgb(f: &[f32]) -> Vec<[f32; 3]> {
     f.chunks_exact(3).map(|v| [v[0], v[1], v[2]]).collect()
@@ -43,8 +46,16 @@ fn main() {
     // Explicit CPU experiment. Never accidentally initialize the Metal device.
     std::env::set_var("NB_OIDN_DEVICE", "cpu");
     let (baseline, backend) = oidn::denoise_on_profile(
-        w, h, &combined, Some(&base_albedo), Some(&base_normal), spp as u32, false, true,
-    ).expect("CPU OIDN unavailable");
+        w,
+        h,
+        &combined,
+        Some(&base_albedo),
+        Some(&base_normal),
+        spp as u32,
+        false,
+        true,
+    )
+    .expect("CPU OIDN unavailable");
     assert_eq!(backend, "cpu");
     save(w, h, &baseline, &format!("{}_combined_oidn.png", a[2]));
     let mut report = Vec::new();
@@ -80,9 +91,9 @@ fn main() {
         let den = if c.iter().all(|v| *v == [0.0; 3]) {
             c
         } else {
-            let (den, backend) = oidn::denoise_on_profile(
-                w, h, &c, Some(&albedo), Some(&normal), spp as u32, false, true,
-            ).expect("CPU OIDN unavailable");
+            let (den, backend) =
+                oidn::denoise_on_profile(w, h, &c, Some(&albedo), Some(&normal), spp as u32, false, true)
+                    .expect("CPU OIDN unavailable");
             assert_eq!(backend, "cpu");
             den
         };
@@ -99,13 +110,19 @@ fn main() {
             "pixels_with_conditional_guide":active,
         }));
     }
-    let max_error = combined.iter().zip(&recombined).flat_map(|(a,b)| {
-        (0..3).map(move |k| (a[k]-b[k]).abs())
-    }).fold(0.0f32, f32::max);
+    let max_error = combined
+        .iter()
+        .zip(&recombined)
+        .flat_map(|(a, b)| (0..3).map(move |k| (a[k] - b[k]).abs()))
+        .fold(0.0f32, f32::max);
     save(w, h, &recombined, &format!("{}_recombined_raw.png", a[2]));
     save(w, h, &reconstructed, &format!("{}_split_oidn.png", a[2]));
-    println!("{}", serde_json::to_string_pretty(&serde_json::json!({
-        "width":w,"height":h,"spp":spp,"max_exact_partition_error":max_error,
-        "components":report,
-    })).unwrap());
+    println!(
+        "{}",
+        serde_json::to_string_pretty(&serde_json::json!({
+            "width":w,"height":h,"spp":spp,"max_exact_partition_error":max_error,
+            "components":report,
+        }))
+        .unwrap()
+    );
 }
