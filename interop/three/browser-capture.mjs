@@ -351,8 +351,7 @@ export function installCapture({ fps, seed, maxPoints=50000 }) {
     if(c.near!==.1||c.far!==2000)warn('approximate','Source near/far planes captured in metadata; path tracer does not clip to them');
     const clear=r.getClearColor?.({copy:v=>v});
     const bg=s.background?.isColor?col(s.background):(clear?.isColor?col(clear):[0,0,0]);
-    // Existing IR uses one environment for both world lighting and the visible
-    // background. Preserve the background; ambient energy is approximate.
+    // Illumination and camera background are independent. Ambient energy is approximate.
     frame.environment={preset:s.environment?'studio_softbox':'solid',strength:s.environment?finite(s.environmentIntensity,1):1,bg_color:clean(ambient.some(x=>x>0)?ambient.map(x=>x/Math.PI):bg),hdri_path:null};
     if(!s.background?.isTexture&&!sky){
       frame.sourceBackgroundColor=clean(bg);
@@ -366,7 +365,11 @@ export function installCapture({ fps, seed, maxPoints=50000 }) {
       frame.environment.camera_background=clean(input);exact.add('Independent camera background color');
     }
     if(s.fog){frame.environment.raster_fog={color:col(s.fog.color),near:s.fog.near??0,far:s.fog.far??1,density:s.fog.isFogExp2?s.fog.density:0};exact.add('Raster depth fog parameters');}
-    if((sky||s.background?.isTexture&&!captureEnvironment(s.background))&&!r.getRenderTarget?.()){
+    const env=s.environment||materialEnv||s.background;
+    const bgRotated=s.backgroundRotation?.toArray().slice(0,3).some(x=>x!==0);
+    // A distinct HDR background must not be replaced by the lighting HDR.
+    // Also isolate actual source rotation, blur, and intensity when needed.
+    if((sky||s.background?.isTexture&&(s.background!==env||bgRotated||s.backgroundBlurriness>0||s.backgroundIntensity!==1||!captureEnvironment(s.background)))&&!r.getRenderTarget?.()){
       // An isolated background render, never a copy of foreground pixels.
       // Render the real texture/cube/sky with exactly this camera.
       const bs=new s.constructor();bs.background=s.background;
@@ -379,7 +382,6 @@ export function installCapture({ fps, seed, maxPoints=50000 }) {
         if(data){frame.environment.camera_background_map={path:'@texture:'+data.key,transform:[1,0,0,0,1,0,0,0,1],wrap_s:1001,wrap_t:1001,flip_y:false,srgb:true,nearest:false};exact.add('Isolated background-only source projection');}
       }catch(e){warn('skipped','Background isolation: '+e.message);}finally{r.toneMapping=oldTone;armed=oldArmed;}
     }
-    const env=s.environment||materialEnv||s.background;
     const envKey=captureEnvironment(env);
     if(envKey){frame.environmentRef=envKey;frame.environment.preset='studio_softbox';frame.environment.strength=finite(s.environmentIntensity,1);exact.add('Linear equirectangular environment pixels captured at native resolution (RGBE HDR encoding)');
       if(s.background!==env&&!frame.environment.camera_background&&!frame.environment.camera_background_map)warn('approximate','Textured illumination and visible background share the same HDR world in IR');
@@ -402,7 +404,7 @@ export function installCapture({ fps, seed, maxPoints=50000 }) {
     if(!r?.isWebGLRenderer||!c?.isCamera||!s?.traverseVisible)return;
     calls++;
     if(!armed)return;
-    if(r.getRenderTarget?.())warn('approximate','Offscreen render target / EffectComposer postprocessing is not reproduced by the native path tracer');
+    if(r.getRenderTarget?.())warn('approximate','EffectComposer offscreen target: sampled UnrealBloomPass is replayed; other custom postprocessing passes are not mapped');
     try {
       const snap=captureScene(r,s,c);
       if(snap && (!best || snap.score>best.score)){best=snap;canvas=r.domElement;}

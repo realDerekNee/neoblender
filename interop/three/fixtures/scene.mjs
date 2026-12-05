@@ -59,7 +59,9 @@ if(type==='product'){
   const w=8,h=4,px=new Float32Array(w*h*4);
   for(let y=0;y<h;y++)for(let x=0;x<w;x++)px.set([2+y,x/8,.25,1],(y*w+x)*4);
   const tx=new T.DataTexture(px,w,h,T.RGBAFormat,T.FloatType);tx.mapping=T.EquirectangularReflectionMapping;tx.flipY=true;tx.colorSpace=T.LinearSRGBColorSpace;tx.needsUpdate=true;
-  s.environment=tx;s.background=tx;add(geom(),mat(0xdddddd,{metalness:.6}),0,1,0);
+  s.environment=tx;s.background=tx;
+  if(v===1){const bg=new T.DataTexture(new Float32Array(w*h*4).fill(.25),w,h,T.RGBAFormat,T.FloatType);bg.mapping=T.EquirectangularReflectionMapping;bg.colorSpace=T.LinearSRGBColorSpace;bg.needsUpdate=true;s.background=bg;s.fog=new T.Fog(0x778899,4,16);}
+  add(geom(),mat(0xdddddd,{metalness:.6}),0,1,0);
 } else if(type==='texture'){
   const c=document.createElement('canvas');c.width=c.height=128;const ctx=c.getContext('2d');const colors=['#bb4b36','#eacb72','#355d8f','#f4ece2'];for(let j=0;j<8;j++)for(let i=0;i<8;i++){ctx.fillStyle=colors[(i+j*3+v)%4];ctx.fillRect(i*16,j*16,16,16);}
   const tx=new T.CanvasTexture(c);tx.colorSpace=T.SRGBColorSpace;

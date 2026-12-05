@@ -34,5 +34,9 @@ try {
  const rgbe=await readFile(hdr.frames[0].environment.hdri_path),hdrStart=rgbe.indexOf(Buffer.from('-Y 4 +X 8\n'))+10;
  assert.deepEqual(Array.from(rgbe.subarray(hdrStart,hdrStart+6)),[2,2,0,8,8,128],'top row and RGBE linear encoding preserved');
  assert.equal(hdr.frames[2].environment.hdri_path,hdr.frames[0].environment.hdri_path);
+ const split=await run('split','hdr',1);const e=split.frames[0].environment;
+ assert(e.hdri_path&&e.camera_background_map?.path,'distinct HDR background and lighting must be retained independently');
+ assert.notEqual(e.hdri_path,e.camera_background_map.path);
+ assert.equal(e.raster_fog.near,4);assert.equal(e.raster_fog.far,16);
  console.log('three capture: deterministic rigid animation, sampled skinning, texture channels, outline handling, bounded points and HDR environment diagnostics OK');
 } finally {await browser.close();await rm(root,{recursive:true,force:true});}
