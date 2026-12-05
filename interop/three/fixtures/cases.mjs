@@ -7,3 +7,5 @@ export const families={
  texture:'webgl_materials_texture_canvas',effects:'webgl_buffergeometry_points'
 };
 export const cases=Object.entries(families).flatMap(([family,example])=>[0,1,2].map(variant=>({id:family+'-'+variant,family,variant,reference:'https://threejs.org/examples/#'+example})));
+
+cases.push({id:"effects-3",family:"effects",variant:3,reference:"https://threejs.org/examples/#webgl_postprocessing_unreal_bloom"});

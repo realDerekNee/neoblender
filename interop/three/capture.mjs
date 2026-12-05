@@ -64,7 +64,8 @@ export async function capture(source, config, sharedBrowser) {
     await page.goto(url,{waitUntil:'load',timeout:60000});
     // Allow async asset loaders to settle. A capture with no render is an error,
     // not a successful conversion of an empty scene.
-    await page.waitForFunction(()=>globalThis.__NB_STATE?.().hasSnapshot||globalThis.__NB_STATE?.().pending>0,{},{timeout:30000});
+    try { await page.waitForFunction(()=>globalThis.__NB_STATE?.().hasSnapshot||globalThis.__NB_STATE?.().pending>0,{},{polling:50,timeout:30000}); }
+    catch(e) { throw Error('No initial renderer/RAF after loading: '+JSON.stringify({hooks:[...hookScripts],errors,state:await page.evaluate(()=>globalThis.__NB_STATE?.()).catch(()=>null)})); }
     if(screenshots)await fs.mkdir(screenshots,{recursive:true});
     for(let i=0;i<frames;i++){
       const t=performance.now();

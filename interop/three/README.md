@@ -56,11 +56,11 @@ at the requested time, not an inferred description of source code.
 | Texture maps | Base-color image thumbnail preserved; per-triangle palette approximation; other texture channels explicitly reported as skipped |
 | HDR/PMREM, renderer tone map | Environment preset approximation, sRGB with AgX or standard; fog, ACES/Neutral and environment rotation not equivalent |
 | Custom shader/postprocessing/DOM/Points | Explicit approximate or skipped diagnostic; largest captured triangle scene wins if multiple render passes |
-| GLB reverse interop | Offline viewer with meshopt compression and native environment HDR; source .blend can export with Blender; KTX2 not encoded, no full-res texture in native IR |
+| GLB reverse interop | Offline viewer with meshopt compression and native environment HDR; source .blend can export with Blender; KTX2 UASTC for restored captured thumbnails and source GLB textures; no full-res texture in native IR |
 
 Native path tracing and WebGL rasterization have different physical lighting
 models: passing conversion does **not** imply pixel equality.
-The baked `.blend` uses the first frame's world, integer-frame visibility
+Rigid captures export an editable Blender timeline. For dynamic geometry/material captures, the baked `.blend` uses the first frame's world, integer-frame visibility
 and sampled poses, not an editable source skeleton; packed HDR is available in
 the reverse native viewer. A capture can contain approximated and skipped
 features even when it renders successfully. Inspect the embedded `report`.
@@ -68,10 +68,12 @@ features even when it renders successfully. Inspect the embedded `report`.
 ## Reproducible corpus
 
 `npm test` checks deterministic rigid samples, skinning deformation and texture
-diagnostics. `node interop/three/suite.mjs /path/to/output` runs 30 procedural
+diagnostics. `node interop/three/suite.mjs /path/to/output` runs 31 procedural
 scene variants exercising APIs used by the linked official examples in
 `fixtures/cases.mjs`; they are **not** wholesale copies of the official
 examples or their assets. Three cases additionally run an independent
-three-gpu-pathtracer reference at 16 spp in the browser. The suite writes
-raster screenshots, capture files and per-case timings/status. Use
+three-gpu-pathtracer reference at 16 spp in the browser (use `NEOBLENDER_ANGLE=metal` on Apple Silicon; software-only compilation/sampling may time out). The suite writes
+raster screenshots, capture files and per-case timings/status. Then run
+`python3 interop/three/render_suite.py /path/to/output` from the repository root
+for paired native/Cycles renders and contact sheets. Use
 `NB_SUITE_CASES=product-0,skin-0` for a subset.

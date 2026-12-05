@@ -10,6 +10,8 @@ scene.render.fps_base = scene.render.fps / NB_CAPTURE["fps"]
 scene.frame_start = 0
 scene.frame_end = len(NB_CAPTURE["frames"]) - 1
 scene.render.engine = "CYCLES"
+scene.view_settings.view_transform = "Standard" if NB_CAPTURE["frames"][0]["render"]["look"] == "standard" else "AgX"
+scene.view_settings.exposure = NB_CAPTURE["frames"][0]["render"]["exposure"]
 mesh_cache = {}
 material_cache = {}
 def visible_only(obj, i):

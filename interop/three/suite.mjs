@@ -27,9 +27,10 @@ try{
      page.on('pageerror',e=>errors.push(e.message));
      try{
        const t=performance.now();await page.goto(server.url,{waitUntil:'load',timeout:45000});
-       await page.waitForFunction(()=>window.__NB_REFERENCE_READY,{},{timeout:45000});
+       await page.waitForFunction(()=>window.__NB_REFERENCE_READY,{},{timeout:120000});
        await page.screenshot({path:path.join(dir,'three-gpu-pathtracer.png')});
-       item.browserPathTracer={status:'ok',wall_ms:performance.now()-t,spp:16,errors};
+       const measured=await page.evaluate(()=>window.__NB_REFERENCE_READY);if(measured.samples<16)throw Error('Path tracer did not reach 16 spp');
+       item.browserPathTracer={status:'ok',wall_ms:performance.now()-t,spp:measured.samples,render_ms:measured.elapsed_ms,errors};
      }catch(e){item.browserPathTracer={status:'failed',error:e.message,errors};}
      finally{await context.close();await server.close();}
    }

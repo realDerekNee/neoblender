@@ -5,10 +5,13 @@ export function installCapture({ fps, seed }) {
   const nativeDate = Date;
   const epoch = 1700000000000;
   let clock = 0, rafId = 0, rng = seed >>> 0, queue = new Map();
-  class FixedDate extends nativeDate {
-    constructor(...args) { super(...(args.length ? args : [epoch + clock])); }
-    static now() { return epoch + clock; }
+  function FixedDate(...args) {
+    if(!new.target) return new nativeDate(epoch+clock).toString();
+    return Reflect.construct(nativeDate,args.length?args:[epoch+clock],new.target);
   }
+  FixedDate.prototype=nativeDate.prototype;
+  Object.setPrototypeOf(FixedDate,nativeDate);
+  FixedDate.now=()=>epoch+clock;
   globalThis.Date = FixedDate;
   Object.defineProperty(performance, 'now', { value: () => clock, configurable: true });
   Math.random = () => {
@@ -258,11 +261,12 @@ export function installCapture({ fps, seed }) {
     if(!r?.isWebGLRenderer||!c?.isCamera||!s?.traverseVisible)return;
     calls++;
     if(!armed)return;
+    if(r.getRenderTarget?.())warn('approximate','Offscreen render target / EffectComposer postprocessing is not reproduced by the native path tracer');
     try {
       const snap=captureScene(r,s,c);
       if(snap && (!best || snap.score>best.score)){best=snap;canvas=r.domElement;}
       // More than one non-trivial render in a step is a rendering/composer approximation.
-      if(snap && best && snap!==best && snap.score>1)warn('approximate','Multiple scene renders in one frame: largest visible triangle scene selected');
+      if(snap && best && snap!==best && snap.score>0)warn('approximate','Multiple scene renders in one frame: largest visible triangle scene selected');
     } catch(e) {warn('skipped','Renderer snapshot error: '+String(e.message||e));}
   };
   globalThis.__NB_STATE=()=>({calls,pending:queue.size,hasSnapshot:!!best||!!last,warnings:[...warnMap.values()]});

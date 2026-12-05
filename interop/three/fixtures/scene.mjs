@@ -15,6 +15,7 @@ const key=new T.PointLight(0xffe6bf,65);key.position.set(2,5,3);s.add(key);
 const fill=new T.PointLight(0xc6dcff,35);fill.position.set(-3,2,-2);s.add(fill);
 s.add(new T.AmbientLight(0xffffff,.35));
 let updates=[];
+let composer=null;
 const geom=[()=>new T.SphereGeometry(.9,24,16),()=>new T.TorusKnotGeometry(.62,.21,64,12),()=>new T.DodecahedronGeometry(.95,0)][v%3];
 if(type==='product'){
   const o=add(geom(),mat(0xd08342,{metalness:.62,roughness:.22}),0,1,0);
@@ -59,14 +60,22 @@ if(type==='product'){
   const b=add(new T.BoxGeometry(.5,.5,.5),mat(0xe77726),1.3,.4,0);
   if(v===0){updates.push(t=>{o.material.color.setHSL((t+.2)%1,.8,.45);b.visible=Math.floor(t*30)%2===0;});}
   if(v===1){const g=new T.BufferGeometry(),p=[];for(let i=0;i<100;i++)p.push((Math.random()-.5)*4,Math.random()*3,(Math.random()-.5)*4);g.setAttribute('position',new T.Float32BufferAttribute(p,3));s.add(new T.Points(g,new T.PointsMaterial({color:0xffcc30,size:.08})));}
+  if(v===3){
+    const {EffectComposer}=await import('three/addons/postprocessing/EffectComposer.js');
+    const {RenderPass}=await import('three/addons/postprocessing/RenderPass.js');
+    const {UnrealBloomPass}=await import('three/addons/postprocessing/UnrealBloomPass.js');
+    const {OutputPass}=await import('three/addons/postprocessing/OutputPass.js');
+    o.material.emissive.set(0x2679ff);o.material.emissiveIntensity=3;
+    composer=new EffectComposer(r);composer.addPass(new RenderPass(s,cam));composer.addPass(new UnrealBloomPass(new T.Vector2(innerWidth,innerHeight),.65,.45,.8));composer.addPass(new OutputPass());
+  }
   if(v===2){const shader=new T.ShaderMaterial({uniforms:{color:{value:new T.Color(0xcf3080)}},vertexShader:'void main(){gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0);}',fragmentShader:'uniform vec3 color;void main(){gl_FragColor=vec4(color,1.0);}'});b.material=shader;}
 }
 if(params.get('pathtrace')==='1'){
   const {WebGLPathTracer}=await import('three-gpu-pathtracer');
-  updates.forEach(fn=>fn(0));const pt=new WebGLPathTracer(r);pt.renderDelay=0;pt.minSamples=1;pt.fadeDuration=0;pt.setScene(s,cam);
-  for(let i=0;i<16;i++)pt.renderSample();
-  window.__NB_REFERENCE_READY=true;
+  updates.forEach(fn=>fn(0));const pt=new WebGLPathTracer(r);pt.renderDelay=0;pt.minSamples=16;pt.fadeDuration=0;pt.rasterizeScene=false;pt.dynamicLowRes=false;pt.tiles.set(1,1);pt.setScene(s,cam);
+  const targetSamples=+(params.get("spp")||16),t0=performance.now();pt.minSamples=targetSamples;while(pt.samples<targetSamples){pt.renderSample();window.__NB_REFERENCE_PROGRESS={samples:pt.samples,compiling:pt.isCompiling,elapsed_ms:performance.now()-t0};await new Promise(resolve=>requestAnimationFrame(resolve));}
+  r.getContext().finish();window.__NB_REFERENCE_READY={samples:pt.samples,elapsed_ms:performance.now()-t0};
 }else{
-  function loop(ts){const t=ts/1000;updates.forEach(fn=>fn(t));r.render(s,cam);requestAnimationFrame(loop);}
+  function loop(ts){const t=ts/1000;updates.forEach(fn=>fn(t));if(composer)composer.render(1/60);else r.render(s,cam);requestAnimationFrame(loop);}
   requestAnimationFrame(loop);
 }

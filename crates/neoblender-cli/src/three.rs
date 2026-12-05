@@ -78,6 +78,13 @@ fn frame_index(args: &[String], count: usize) -> Result<usize, String> {
         Ok(i)
     }
 }
+fn camera_matches_world_up(camera: &Camera, world_up: [f64; 3]) -> bool {
+    use neoblender_ir::Vec3;
+    let f = (Vec3::from_array(camera.target) - Vec3::from_array(camera.position)).normalized();
+    let right = f.cross(Vec3::from_array(world_up)).normalized();
+    let reconstructed = right.cross(f).normalized();
+    reconstructed.dot(Vec3::from_array(camera.up).normalized()) > 1.0 - 1e-8
+}
 impl Capture {
     fn decode(value: serde_json::Value) -> Result<Self, String> {
         let mut b: Self = serde_json::from_value(value).map_err(|e| format!("three capture IR: {e}"))?;
@@ -148,7 +155,7 @@ impl Capture {
                 || f.cameras
                     .iter()
                     .zip(&first.cameras)
-                    .any(|(a, b)| a.up != b.up || a.lens_mm != b.lens_mm || a.sensor_width_mm != b.sensor_width_mm)
+                    .any(|(a, b)| a.lens_mm != b.lens_mm || a.sensor_width_mm != b.sensor_width_mm)
                 || f.objects.iter().any(|(id, o)| {
                     first.objects.get(id).is_none_or(|p| {
                         o.mesh_id != p.mesh_id || o.material_id != p.material_id || o.visible != p.visible
@@ -156,6 +163,24 @@ impl Capture {
                 })
             {
                 return Ok(None);
+            }
+        }
+        // A normal lookAt orbit has a changing camera-local up vector, but
+        // can be represented exactly by one fixed world-up vector. Preserve
+        // that animation instead of unnecessarily falling back to snapshots.
+        for (i, camera) in s.cameras.iter_mut().enumerate() {
+            let ups_equal = self.frames.iter().all(|f| f.cameras[i].up == camera.up);
+            if !ups_equal {
+                let world_up = [0.0, 0.0, 1.0];
+                if self
+                    .frames
+                    .iter()
+                    .all(|f| camera_matches_world_up(&f.cameras[i], world_up))
+                {
+                    camera.up = world_up;
+                } else {
+                    return Ok(None); // arbitrary camera roll remains exact per snapshot
+                }
             }
         }
         s.timeline.end_frame = self.frames.len() as u32 - 1;
@@ -321,10 +346,34 @@ pub fn render_capture(value: serde_json::Value, args: &[String]) -> Result<(), S
         "--exposure".into(),
         f.render.exposure.to_string(),
     ];
-    // Snapshot MP4 is lossless in the scene domain: every captured sample is
-    // rendered independently, including changing topology and materials.
+    let rigid = b.rigid()?;
+    // Use the resident animation pipeline for rigid captures. For topology /
+    // material changes render each exact sampled scene instead.
     if let Some(mp4) = opt(args, &["--mp4"]) {
-        b.movie(args, mp4)?;
+        if let Some(scene) = &rigid {
+            let mut movie_args = rest.clone();
+            movie_args.extend(["--mp4".into(), mp4.into(), "--mp4-pathtrace".into()]);
+            for flags in [
+                ["--samples", "-s"],
+                ["--width", "-W"],
+                ["--height", "-H"],
+                ["--look", "--view-transform"],
+                ["--exposure", "--exposure"],
+                ["--device", "--device"],
+            ] {
+                if let Some(value) = opt(args, &flags) {
+                    movie_args.extend([flags[0].into(), value.into()]);
+                }
+            }
+            for flag in ["--no-denoise", "--no-temporal"] {
+                if args.iter().any(|a| a == flag) {
+                    movie_args.push(flag.into());
+                }
+            }
+            super::cmd_eval_scene(&movie_args, Some(scene.clone()))?;
+        } else {
+            b.movie(args, mp4)?;
+        }
     }
     let mut j = 0;
     while j < args.len() {
@@ -347,17 +396,16 @@ pub fn render_capture(value: serde_json::Value, args: &[String]) -> Result<(), S
             }
         }
     }
-    let rigid = b.rigid()?;
     // For a baked dynamic capture, glTF cannot represent arbitrary frame-wise
     // topology/visibility. A GLB is explicitly a frame export; the full bundle
     // is retained for MP4 or Blender.
     let out = opt(&rest, &["--out", "-o"]).map(str::to_owned);
     if let Some(p) = out.filter(|p| p.ends_with(".blend")) {
-        write_blend(&raw, Path::new(&p), b.width, b.height)?;
+        write_blend(&raw, rigid.as_ref(), Path::new(&p), b.width, b.height)?;
         rest = strip_out(rest, &p);
     }
     if let Some(p) = opt(&rest, &["--blend"]).map(str::to_owned) {
-        write_blend(&raw, Path::new(&p), b.width, b.height)?;
+        write_blend(&raw, rigid.as_ref(), Path::new(&p), b.width, b.height)?;
         rest = strip_pair(rest, "--blend", &p);
     }
     if rigid.is_none() && opt(&rest, &["--out", "-o"]).is_some_and(|p| p.ends_with(".glb")) {
@@ -390,9 +438,25 @@ fn strip_pair(args: Vec<String>, flag: &str, p: &str) -> Vec<String> {
     }
     out
 }
-fn write_blend(raw: &serde_json::Value, path: &Path, w: u32, h: u32) -> Result<(), String> {
+fn write_blend(raw: &serde_json::Value, rigid: Option<&Scene>, path: &Path, w: u32, h: u32) -> Result<(), String> {
     let bridge = neoblender_bridge::BlenderBridge::discover(None)?;
     bridge.ensure_running()?;
+    if let Some(scene) = rigid {
+        let ev = neoblender_kernel::evaluate_frame(scene, 0.0);
+        let normalized = neoblender_render::prepare_scene_for_blender(scene, &ev, w as f64 / h.max(1) as f64);
+        let json = serde_json::to_string(&normalized).map_err(|e| e.to_string())?;
+        let literal = serde_json::to_string(&json).map_err(|e| e.to_string())?;
+        let look = if raw["frames"][0]["render"]["look"] == "standard" {
+            "Standard"
+        } else {
+            "AgX"
+        };
+        let exposure = raw["frames"][0]["render"]["exposure"].as_f64().unwrap_or(0.0);
+        let code = format!("import json, bpy\nfrom compiler import compile_scene\ncompile_scene(json.loads({literal}))\nscene=bpy.context.scene\nscene.render.resolution_x={w}\nscene.render.resolution_y={h}\nscene.render.resolution_percentage=100\nscene.view_settings.view_transform='{look}'\nscene.view_settings.exposure={exposure}\n");
+        bridge.exec_bpy(&code, Some(path))?;
+        println!("THREE BLEND {}: editable rigid timeline", path.display());
+        return Ok(());
+    }
     let py = include_str!("../../../interop/three/bake_blend.py");
     let literal = serde_json::to_string(&raw.to_string()).map_err(|e| e.to_string())?;
     let code = format!("import json\nNB_CAPTURE = json.loads({literal})\nNB_SIZE = ({w}, {h})\n{py}");
@@ -413,7 +477,11 @@ pub fn run(args: &[String]) -> Result<(), String> {
             if source.ends_with(".blend") {
                 let b = neoblender_bridge::BlenderBridge::discover(None)?;
                 b.ensure_running()?;
-                b.inspect_blend(Path::new(source), Some(&glb))?;
+                let absolute = std::fs::canonicalize(source).map_err(|e| e.to_string())?;
+                let dest = std::fs::canonicalize(out).map_err(|e| e.to_string())?.join("raw.glb");
+                let src = serde_json::to_string(&absolute.to_string_lossy()).map_err(|e| e.to_string())?;
+                let dst = serde_json::to_string(&dest.to_string_lossy()).map_err(|e| e.to_string())?;
+                b.exec_bpy(&format!("import bpy\nbpy.ops.wm.open_mainfile(filepath={src}, use_scripts=False)\nbpy.ops.export_scene.gltf(filepath={dst}, export_format='GLB', export_cameras=True, export_lights=True, export_animations=True, export_import_convert_lighting_mode='COMPAT')"), None)?;
             } else {
                 let v: serde_json::Value = serde_json::from_slice(&std::fs::read(source).map_err(|e| e.to_string())?)
                     .map_err(|e| e.to_string())?;
@@ -425,8 +493,18 @@ pub fn run(args: &[String]) -> Result<(), String> {
                     serde_json::from_value(v).map_err(|e| e.to_string())?
                 };
                 neoblender_export::export_glb(&scene, &glb)?;
-                neoblender_render::envmap::EnvMap::from_environment(&scene.environment)
-                    .write_hdr(&out.join("environment.hdr"))?;
+                // Three.js PMREM needs a non-degenerate, power-of-two
+                // equirectangular map, even for a constant world. Bake strength
+                // into the texels instead of exporting the pre-strength cache.
+                let map = neoblender_render::envmap::EnvMap::from_environment(&scene.environment);
+                let (w, h) = (map.width.max(64), map.height.max(32));
+                let pixels = (0..h)
+                    .flat_map(|y| (0..w).map(move |x| (x, y)))
+                    .map(|(x, y)| {
+                        map.pixels[(y * map.height / h) * map.width + x * map.width / w].map(|v| v * map.strength)
+                    })
+                    .collect::<Vec<_>>();
+                neoblender_render::envmap::write_hdr(&out.join("environment.hdr"), w, h, &pixels)?;
             }
             let mut pack_args = vec![out.to_string_lossy().into_owned()];
             if !source.ends_with(".blend") {

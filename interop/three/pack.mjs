@@ -21,6 +21,7 @@ if(source){
  const capture=JSON.parse(await fs.readFile(source,'utf8'));
  if(capture.format==='neoblender-three-capture-v1'){
   const frame=capture.frames[frameIndex]||capture.frames[0], root=path.dirname(path.resolve(source));
+  if(frame.sourceCamera?.fov>0)for(const camera of doc.getRoot().listCameras()){if(camera.getType()==='perspective')camera.setYFov(frame.sourceCamera.fov*Math.PI/180);}
   for(const node of doc.getRoot().listNodes()){
    const ref=frame.textureRefs?.[node.getName()];
    if(!ref||typeof ref==='string'||!node.getMesh())continue;
@@ -71,6 +72,7 @@ await io.write(packed,doc);
 const hasEnv=await fs.stat(path.join(out,'environment.hdr')).then(()=>true,()=>false);
 const report={original_bytes:(await fs.stat(original)).size,packed_bytes:(await fs.stat(packed)).size,meshopt:true,
   textures:doc.getRoot().listTextures().length,ktx2:ktxResults,restored_capture_textures:txRestored.size,
+  lighting:source?'native glTF light mapping':'Blender COMPAT unitless light mapping (approximate)',
   environment:hasEnv?'baked native environment HDR':'Blender world not included by glTF exporter',
   limitations:['Area lights mapped to point approximation in native GLB.','Dynamic topology and material snapshots export as selected frame when not rigid.','Native GLB palette approximation; reverse viewer can reattach source texture thumbnails as KTX2.']};
 await fs.writeFile(path.join(out,'conversion.json'),JSON.stringify(report,null,2));
@@ -89,18 +91,21 @@ import {KTX2Loader} from 'three/addons/loaders/KTX2Loader.js';
 import {HDRLoader} from 'three/addons/loaders/HDRLoader.js';
 import {OrbitControls} from 'three/addons/controls/OrbitControls.js';
 import {MeshoptDecoder} from 'three/addons/libs/meshopt_decoder.module.js';
-const r=new THREE.WebGLRenderer({antialias:true});r.setSize(innerWidth,innerHeight);r.setPixelRatio(Math.min(devicePixelRatio,2));r.toneMapping=THREE.AgXToneMapping;document.body.append(r.domElement);
+const r=new THREE.WebGLRenderer({antialias:true,preserveDrawingBuffer:true});r.setSize(innerWidth,innerHeight);r.setPixelRatio(Math.min(devicePixelRatio,2));r.toneMapping=THREE.AgXToneMapping;document.body.append(r.domElement);
 const s=new THREE.Scene();s.background=new THREE.Color(0x242932);
 const ktx=new KTX2Loader().setTranscoderPath('./three/addons/libs/basis/').detectSupport(r);
 const loader=new GLTFLoader().setMeshoptDecoder(MeshoptDecoder).setKTX2Loader(ktx);const g=await loader.loadAsync('./scene.glb');s.add(g.scene);
 if(${hasEnv}){const tex=await new HDRLoader().loadAsync('./environment.hdr');tex.mapping=THREE.EquirectangularReflectionMapping;s.environment=tex;}
 else{s.add(new THREE.HemisphereLight(0xffffff,0x555b66,1.5));}
 const box=new THREE.Box3().setFromObject(g.scene), center=box.getCenter(new THREE.Vector3()), d=Math.max(.01,box.getSize(new THREE.Vector3()).length());
-const cam=g.cameras[0]||new THREE.PerspectiveCamera(45,innerWidth/innerHeight,.001,Math.max(100,d*10));if(!g.cameras.length){cam.position.copy(center).add(new THREE.Vector3(d,d*.65,d));cam.lookAt(center);}
-const controls=new OrbitControls(cam,r.domElement);controls.target.copy(center);if(!g.cameras.length)controls.update();
+let importedCamera=null;g.scene.traverse(o=>{if(o.isCamera&&!importedCamera)importedCamera=o;});
+const cam=importedCamera||new THREE.PerspectiveCamera(45,innerWidth/innerHeight,.001,Math.max(100,d*10));if(!importedCamera){cam.position.copy(center).add(new THREE.Vector3(d,d*.65,d));cam.lookAt(center);}
+if(cam.isPerspectiveCamera){cam.aspect=innerWidth/innerHeight;cam.updateProjectionMatrix();}
+const controls=new OrbitControls(cam,r.domElement);controls.target.copy(center);if(!importedCamera)controls.update();
 let mixer=null;if(g.animations.length){mixer=new THREE.AnimationMixer(g.scene);mixer.clipAction(g.animations[0]).play();}
 let last=performance.now();r.setAnimationLoop(now=>{const dt=Math.min(.1,(now-last)/1000);last=now;mixer?.update(dt);r.render(s,cam);});
 window.addEventListener('resize',()=>{r.setSize(innerWidth,innerHeight);if(cam.isPerspectiveCamera){cam.aspect=innerWidth/innerHeight;cam.updateProjectionMatrix();}});
-window.__NEOBLENDER_VIEWER_READY={objects:g.scene.children.length,animations:g.animations.length};
+r.render(s,cam);const pixel=new Uint8Array(4);r.getContext().readPixels(Math.floor(r.domElement.width/2),Math.floor(r.domElement.height/2),1,1,r.getContext().RGBA,r.getContext().UNSIGNED_BYTE,pixel);
+window.__NEOBLENDER_VIEWER_READY={objects:g.scene.children.length,animations:g.animations.length,drawCalls:r.info.render.calls,camera:cam.position.toArray(),direction:cam.getWorldDirection(new THREE.Vector3()).toArray(),bounds:[box.min.toArray(),box.max.toArray()],pixel:Array.from(pixel)};
 </script></html>`);
 console.log(JSON.stringify(report,null,2));
