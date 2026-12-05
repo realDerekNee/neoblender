@@ -198,7 +198,8 @@ def main(argv=None):
         print("=== SYSTEM ===\n" + prompts.system_prompt(tr, args.bpy_prompt) + "\n=== USER ===\n" + prompts.user_prompt(t, tr))
         return 0
 
-    paid = [s for s in specs if backends.parse_spec(s)[0] != "replay"]
+    # Subscription CLIs (claudecode:) are not billed per token: no --approve-spend needed (costs are API-equivalent).
+    paid = [s for s in specs if backends.parse_spec(s)[0] not in ("replay", "claudecode")]
     est_rows, _ = estimate.estimate(paid, task_ids, tracks, args.samples, args.repair, args.max_tokens, args.bpy_prompt, prices) if paid else ([], None)
     n_calls = len(specs) * len(task_ids) * len(tracks) * args.samples
     print(f"plan: {len(specs)} model(s) x {len(task_ids)} tasks x {len(tracks)} tracks x {args.samples} samples = {n_calls} attempts"

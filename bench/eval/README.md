@@ -129,6 +129,16 @@ $PY bench/eval/run_eval.py \
 - Every reply is saved under `results/<run>/responses/<model>/...` in replay layout:
   `--models replay:results/<run>/responses/<model>` re-scores a paid run offline.
 
+Subscription run (no API key, nothing billed per token): `claudecode:<model>` drives the local Claude Code CLI
+(`claude -p`) on whatever plan it is logged in with. It sends the eval's own system prompt in place of Claude Code's
+(Claude Code still prepends ~600 tokens: Agent SDK identity, OS / working directory, date, account metadata),
+with no tools, no MCP servers, no user/project settings, an empty working directory, and `--resume` for the repair
+turn. `--approve-spend` is not needed; `cost $` is the API-equivalent price of the reported tokens.
+
+```sh
+$PY bench/eval/run_eval.py --models claudecode:claude-opus-5-5,claudecode:claude-sonnet-5-5 --samples 1 --repair --jobs 3 --run sub_pilot
+```
+
 Outputs: `results/<run>/attempts.jsonl` (one line per task × track × sample with each turn's usage, cost, latency,
 code, metrics), `summary.md` / `summary.json` (per model × track: Pass@1 with Wilson 95% CI, Pass@1+repair,
 ran rate, IoU mean/median, check rate, lint, tokens, cost, $/pass, latency; per category; per task; paired hb−bpy),

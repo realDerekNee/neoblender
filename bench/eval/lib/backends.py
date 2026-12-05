@@ -5,6 +5,12 @@ Model spec strings: "<provider>:<model_id>", e.g. "anthropic:claude-opus-5-5", "
 gpt-*/o<digit>* -> openai, gemini-* -> google).
 
 Keys (env): ANTHROPIC_API_KEY, OPENAI_API_KEY, GEMINI_API_KEY (or GOOGLE_API_KEY).
+
+"claudecode:<model_id>" runs the model through the local Claude Code CLI (`claude -p`) on whatever subscription
+that CLI is logged in with: no API key, nothing billed per token. It is made to behave like the plain API call:
+the eval's own system prompt replaces Claude Code's, no tools, no MCP servers, no user/project settings, an empty
+working directory (no CLAUDE.md), one model turn; the repair turn resumes the same session. Usage comes from the
+CLI's JSON; cost_usd is the API-equivalent price of those tokens (no caching), not money spent.
 Optional base URLs: ANTHROPIC_BASE_URL, OPENAI_BASE_URL, GEMINI_BASE_URL.
 
 Every call returns dict(text, usage{input_tokens, output_tokens, reasoning_tokens, cached_input_tokens},
@@ -212,7 +218,55 @@ def call_replay(set_name, system, messages, task_id, track, sample, turn):
             "request_id": os.path.relpath(p, execute.EVAL_DIR)}
 
 
-CALLERS = {"anthropic": call_anthropic, "openai": call_openai, "google": call_google}
+_CC_SESSIONS = {}  # (first user message, first reply) -> Claude Code session id, for the repair turn
+_CC_CWD = os.path.join(os.environ.get("TMPDIR", "/tmp"), "hb_eval_claudecode")
+
+
+def call_claudecode(model, system, messages, max_tokens, effort=None, timeout=900):
+    """One model turn through `claude -p` (see module docstring)."""
+    import subprocess
+
+    os.makedirs(_CC_CWD, exist_ok=True)
+    cmd = ["claude", "-p", "--model", model, "--system-prompt", system, "--tools", "", "--strict-mcp-config",
+           "--setting-sources", "", "--output-format", "json"]
+    if effort:
+        cmd += ["--effort", effort]
+    prompt = messages[-1]["content"]
+    if len(messages) > 1:
+        sid = _CC_SESSIONS.get((messages[0]["content"], messages[1]["content"]))
+        if sid is None:
+            raise ApiError("claudecode: no session to resume for the repair turn")
+        cmd += ["--resume", sid]
+    env = dict(os.environ, CLAUDE_CODE_MAX_OUTPUT_TOKENS=str(max_tokens))
+    t = time.perf_counter()
+    try:
+        p = subprocess.run(cmd, input=prompt, capture_output=True, text=True, cwd=_CC_CWD, env=env, timeout=timeout)
+    except subprocess.TimeoutExpired:
+        raise ApiError(f"claudecode: timed out after {timeout} s", retryable=True)
+    ms = (time.perf_counter() - t) * 1000.0
+    try:
+        d = json.loads(p.stdout)
+    except json.JSONDecodeError:
+        raise ApiError(f"claudecode: exit {p.returncode}: {(p.stdout + p.stderr)[-600:]}", retryable=True)
+    if d.get("is_error") or d.get("subtype") not in (None, "success"):
+        msg = str(d.get("result") or d.get("subtype"))[:600]
+        raise ApiError(f"claudecode: {msg}", retryable=any(k in msg.lower() for k in ("overloaded", "rate", "limit", "timeout")))
+    u = d.get("usage") or {}
+    cread = u.get("cache_read_input_tokens", 0) or 0
+    cwrite = u.get("cache_creation_input_tokens", 0) or 0
+    usage = {"input_tokens": (u.get("input_tokens", 0) or 0) + cread + cwrite,
+             "output_tokens": u.get("output_tokens", 0) or 0,  # includes thinking tokens
+             "reasoning_tokens": None,
+             "cached_input_tokens": 0,  # priced like the uncached API calls of the other backends
+             "cc_cache_read_tokens": cread}
+    text = d.get("result") or ""
+    if len(messages) == 1 and d.get("session_id"):
+        _CC_SESSIONS[(messages[0]["content"], text)] = d["session_id"]
+    return {"text": text, "usage": usage, "usage_source": "claude-code", "latency_ms": ms,
+            "stop_reason": d.get("stop_reason") or d.get("subtype"), "request_id": d.get("session_id")}
+
+
+CALLERS = {"anthropic": call_anthropic, "openai": call_openai, "google": call_google, "claudecode": call_claudecode}
 
 
 def call(spec, system, messages, max_tokens, effort=None, ctx=None, http_retries=0):
