@@ -5,23 +5,44 @@
 NeoBlender combines a **~3 MB pure-Rust kernel** (watertight CSG booleans, multi-loop bevels, Loop subdivision, FK/FABRIK IK & constraints, Metal 4 wavefront path tracing, and a hand-written Metal UNet denoiser) with an optional persistent headless Blender bridge for full artist-editable `.blend` workflows.
 
 
-## Quickstart (from source)
+## Quickstart — three entrances, one native scene IR
+
+From a fresh clone, install stable Rust/Cargo and Python 3; the three.js entrance
+also needs Node.js 20+ and Chrome/Chromium. Blender is **optional** (needed for
+full bpy fallback, Cycles and `.blend` export), not for these native examples.
+Run from the repository root:
 
 ```bash
 cargo build --release -p neoblender-cli --bin neoblender
+export PATH="$PWD/target/release:$PATH"
 mkdir -p out
-./target/release/neoblender eval examples/02_studio_product_turntable.nb --out out/product.glb --pathtrace out/product.png -W 640 -H 480 -s 12
+
+# 1. Blender-word DSL → native PBR render + GLB
+neoblender eval examples/02_studio_product_turntable.nb --pathtrace out/dsl.png --out out/dsl.glb -W 320 -H 240 -s 4
+
+# 2. Blender-compatible bpy Python → same kernel (no Blender launched)
+neoblender bpy examples/05_bpy_compat.py --native-only --pathtrace out/bpy.png --out out/bpy.glb -W 320 -H 240 -s 4
+
+# 3. Actual three.js WebGL scene → sampled IR → same renderer
+(cd interop/three && npm ci)
+neoblender three import 'interop/three/fixtures/index.html?case=product&variant=0' --out out/three.json --frames 3 --fps 30 --width 320 --height 240
+neoblender render out/three.json --pathtrace out/three.png --out out/three.glb -s 4
 ```
+
+The outputs are in `out/`. NeoBlender selects Metal on supported Apple Silicon
+and CPU elsewhere; use `--device cpu` to force CPU rendering. Set
+`NEOBLENDER_CHROME` if Chrome/Chromium is installed in an unusual location.
+For MP4 rendering install FFmpeg. [DSL reference](SKILL.md) ·
+[bpy compatibility](docs/BPY_COMPAT.md) · [three.js interop](interop/three/README.md).
+
+The bpy entrance is a strict native subset, with real Blender fallback for
+unsupported scripts (unless `--native-only` is used). The three.js entrance
+captures evaluated triangle geometry and animation; arbitrary shaders, textures,
+postprocessing and other unsupported features are reported, not silently treated
+as exact. Existing `.hb` scripts and `hb` / `hyperblend` CLI names remain legacy
+aliases.
 
 ![NeoBlender product turntable alongside Blender Cycles](docs/images/02_studio_product_turntable_compare.png)
-
-**Two entrances, one native scene IR:** use the compact `.nb` DSL above or a familiar `import bpy` Python script.
-
-```bash
-./target/release/neoblender bpy examples/05_bpy_compat.py --native-only --out out/bpy.glb --pathtrace out/bpy.png -W 640 -H 480 -s 12
-```
-
-The bpy entrance runs supported primitives, materials, transforms, modifiers and keyframes without launching Blender. Unsupported scripts are handed to the resident Blender bridge unless `--native-only` is used. The native subset is strict and not full bpy; see [compatibility](docs/BPY_COMPAT.md). Existing `.hb` scripts and the `hb` / `hyperblend` CLI names are supported as legacy aliases.
 
 ---
 
@@ -49,6 +70,8 @@ The bpy entrance runs supported primitives, materials, transforms, modifiers and
 ```mermaid
 flowchart LR
     DSL["NeoBlender DSL (.nb)<br/>CLI / MCP / HTTP / WASM"] --> IR["neoblender-ir<br/>Double-Precision Scene, Mesh,<br/>Material, Rig, Anim & Constraints"]
+    BPY["bpy Python<br/>Strict native adapter"] --> IR
+    THREE["three.js WebGL<br/>Sampled scene capture"] --> IR
     IR --> KERNEL["neoblender-kernel<br/>Dual-BVH CSG · Multi-Loop Bevel<br/>Loop Subsurf · Shell · FK/IK Solver"]
     KERNEL --> RENDER["neoblender-render<br/>Metal Wavefront PT · CPU BVH4 PT<br/>Metal NN UNet · Temporal Filter<br/>Studio Raster · SVG · FFmpeg MP4"]
     KERNEL --> EXPORT["neoblender-export<br/>glTF (.glb) · OpenUSD (.usda)<br/>OBJ · STL · 3MF"]
