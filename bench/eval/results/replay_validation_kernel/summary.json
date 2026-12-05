@@ -2,8 +2,8 @@
  "run": "replay_validation_kernel",
  "meta": {
   "run": "replay_validation_kernel",
-  "started": "2026-12-04T21:36:42",
-  "git_commit": "b49cbc4",
+  "started": "2026-12-04T21:45:39",
+  "git_commit": "e3134b2",
   "args": {
    "models": "replay:ref,replay:alt,replay:near,replay:broken",
    "tracks": "hb,bpy",
@@ -62,11 +62,11 @@
   "prices_verified": false,
   "budget_usd": null,
   "system_prompt_tokens": {
-   "hb": 2304,
+   "hb": 2287,
    "bpy": 435
   },
-  "finished": "2026-12-04T21:37:54",
-  "elapsed_s": 72.0,
+  "finished": "2026-12-04T21:46:54",
+  "elapsed_s": 75.4,
   "spent_usd": 0.0
  },
  "overall": [
@@ -106,8 +106,8 @@
    "cost_usd_per_attempt": 0.0,
    "cost_usd_per_pass": 0.0,
    "latency_ms_mean": 0.0,
-   "exec_wall_ms_mean": 493.624,
-   "exec_wall_ms_median": 496.97
+   "exec_wall_ms_mean": 543.838,
+   "exec_wall_ms_median": 535.31
   },
   {
    "model": "replay:alt",
@@ -132,7 +132,7 @@
    "lint_errors_mean": 0.0,
    "lint_clean_rate": 1.0,
    "fail_reasons_at_1": {},
-   "input_tokens_mean": 2442.0,
+   "input_tokens_mean": 2425.0,
    "output_tokens_mean": 134.0,
    "reasoning_tokens_mean": 0.0,
    "code_tokens_mean": 129.0,
@@ -145,8 +145,8 @@
    "cost_usd_per_attempt": 0.0,
    "cost_usd_per_pass": 0.0,
    "latency_ms_mean": 0.0,
-   "exec_wall_ms_mean": 15.052,
-   "exec_wall_ms_median": 12.25
+   "exec_wall_ms_mean": 22.934,
+   "exec_wall_ms_median": 18.45
   },
   {
    "model": "replay:broken",
@@ -186,8 +186,8 @@
    "cost_usd_per_attempt": 0.0,
    "cost_usd_per_pass": 0.0,
    "latency_ms_mean": 0.0,
-   "exec_wall_ms_mean": 512.0271,
-   "exec_wall_ms_median": 473.03
+   "exec_wall_ms_mean": 483.1842,
+   "exec_wall_ms_median": 478.865
   },
   {
    "model": "replay:broken",
@@ -214,7 +214,7 @@
    "fail_reasons_at_1": {
     "error": 24
    },
-   "input_tokens_mean": 2458.1667,
+   "input_tokens_mean": 2441.1667,
    "output_tokens_mean": 126.125,
    "reasoning_tokens_mean": 0.0,
    "code_tokens_mean": 122.375,
@@ -227,8 +227,8 @@
    "cost_usd_per_attempt": 0.0,
    "cost_usd_per_pass": 0.0,
    "latency_ms_mean": 0.0,
-   "exec_wall_ms_mean": 10.5008,
-   "exec_wall_ms_median": 9.35
+   "exec_wall_ms_mean": 12.7658,
+   "exec_wall_ms_median": 11.605
   },
   {
    "model": "replay:near",
@@ -270,8 +270,8 @@
    "cost_usd_per_attempt": 0.0,
    "cost_usd_per_pass": null,
    "latency_ms_mean": 0.0,
-   "exec_wall_ms_mean": 518.6387,
-   "exec_wall_ms_median": 504.895
+   "exec_wall_ms_mean": 540.4929,
+   "exec_wall_ms_median": 526.69
   },
   {
    "model": "replay:near",
@@ -300,7 +300,7 @@
     "check": 6,
     "probe": 7
    },
-   "input_tokens_mean": 2458.1667,
+   "input_tokens_mean": 2441.1667,
    "output_tokens_mean": 138.5833,
    "reasoning_tokens_mean": 0.0,
    "code_tokens_mean": 133.5833,
@@ -313,8 +313,8 @@
    "cost_usd_per_attempt": 0.0,
    "cost_usd_per_pass": null,
    "latency_ms_mean": 0.0,
-   "exec_wall_ms_mean": 12.26,
-   "exec_wall_ms_median": 9.285
+   "exec_wall_ms_mean": 15.1158,
+   "exec_wall_ms_median": 12.15
   },
   {
    "model": "replay:ref",
@@ -352,8 +352,8 @@
    "cost_usd_per_attempt": 0.0,
    "cost_usd_per_pass": 0.0,
    "latency_ms_mean": 0.0,
-   "exec_wall_ms_mean": 503.765,
-   "exec_wall_ms_median": 484.51
+   "exec_wall_ms_mean": 534.5213,
+   "exec_wall_ms_median": 510.25
   },
   {
    "model": "replay:ref",
@@ -378,7 +378,7 @@
    "lint_errors_mean": 0.125,
    "lint_clean_rate": 0.9583,
    "fail_reasons_at_1": {},
-   "input_tokens_mean": 2458.1667,
+   "input_tokens_mean": 2441.1667,
    "output_tokens_mean": 149.375,
    "reasoning_tokens_mean": 0.0,
    "code_tokens_mean": 144.375,
@@ -391,8 +391,8 @@
    "cost_usd_per_attempt": 0.0,
    "cost_usd_per_pass": 0.0,
    "latency_ms_mean": 0.0,
-   "exec_wall_ms_mean": 11.1796,
-   "exec_wall_ms_median": 8.47
+   "exec_wall_ms_mean": 25.3154,
+   "exec_wall_ms_median": 11.75
   }
  ],
  "by_category": [

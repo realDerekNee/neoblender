@@ -1,7 +1,7 @@
 {
  "run": "replay_validation_kernel",
- "started": "2026-12-04T21:36:42",
- "git_commit": "b49cbc4",
+ "started": "2026-12-04T21:45:39",
+ "git_commit": "e3134b2",
  "args": {
   "models": "replay:ref,replay:alt,replay:near,replay:broken",
   "tracks": "hb,bpy",
@@ -60,10 +60,10 @@
  "prices_verified": false,
  "budget_usd": null,
  "system_prompt_tokens": {
-  "hb": 2304,
+  "hb": 2287,
   "bpy": 435
  },
- "finished": "2026-12-04T21:37:54",
- "elapsed_s": 72.0,
+ "finished": "2026-12-04T21:46:54",
+ "elapsed_s": 75.4,
  "spent_usd": 0.0
 }
