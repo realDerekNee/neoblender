@@ -1,0 +1,11 @@
+{
+  "id": "sc04_row_beside",
+  "category": "scene_assembly",
+  "features": ["beside", "ground"],
+  "prompt": "Place four cubes in a row along +X, all resting on the ground and centered on y = 0, with edge lengths 0.2, 0.3, 0.4 and 0.5 m (in that order). The first cube's −X face is at x = 0, and each following cube sits on the +X side of the previous one with a 0.1 m gap between them.",
+  "probes": {
+    "solid": [[0.1, 0.0, 0.1], [0.45, 0.0, 0.15], [0.9, 0.0, 0.2], [1.45, 0.0, 0.25], [1.65, 0.2, 0.45]],
+    "empty": [[0.25, 0.0, 0.1], [0.65, 0.0, 0.1], [1.15, 0.0, 0.1], [0.1, 0.0, 0.25], [1.75, 0.0, 0.1], [-0.05, 0.0, 0.1]]
+  },
+  "checks": []
+}

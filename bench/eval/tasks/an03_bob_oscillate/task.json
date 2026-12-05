@@ -1,0 +1,16 @@
+{
+  "id": "an03_bob_oscillate",
+  "category": "animation",
+  "features": ["oscillate"],
+  "prompt": "Animate a hovering ball at 30 fps, frames 0 to 120. A sphere of radius 0.15 m whose center rests at (0, 0, 1.0) bobs vertically: its center height follows z(f) = 1.0 + 0.25 · sin(2π · f / 60) for every frame f from 0 to 120 (two full cycles, moving up first). Below it is a static cylindrical stand: radius 0.3 m, height 0.1 m, on the ground at the origin. Chrome ball, matte black stand.",
+  "anim_frames": [0, 15, 30, 45, 75],
+  "probes": {
+    "solid": [[0.0, 0.0, 1.0], [0.0, 0.0, 0.05]],
+    "empty": [[0.0, 0.0, 0.5], [0.0, 0.0, 1.2]]
+  },
+  "checks": [
+    {"type": "animated", "name": "keyframes through frame 120", "end_frame_min": 120},
+    {"type": "object_near", "name": "top of first cycle at frame 15", "rest_point": [0.0, 0.0, 1.0], "frame": 15, "position": [0.0, 0.0, 1.25], "tol": 0.02},
+    {"type": "object_near", "name": "bottom of second cycle at frame 105", "rest_point": [0.0, 0.0, 1.0], "frame": 105, "position": [0.0, 0.0, 0.75], "tol": 0.02}
+  ]
+}

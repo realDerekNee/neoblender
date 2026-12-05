@@ -124,7 +124,7 @@ def score(task, res, refs):
     # Rest-pose geometry from the deliverable (.glb), vs each reference.
     per_ref = {}
     for tool, ref in refs.items():
-        per_ref[tool] = voxel.compare(ref.meshes, cand.meshes, probes)
+        per_ref[tool] = voxel.compare(ref.meshes, cand.meshes, probes, res=task.get("voxel_res"))
     best_tool = max(per_ref, key=lambda k: per_ref[k]["iou"])
     best = per_ref[best_tool]
     m["iou_glb"] = round(best["iou"], 4)
@@ -146,7 +146,7 @@ def score(task, res, refs):
     if fx is not None and fx.frames:
         try:
             nat = _nonground(fx.frame(rest)["meshes"])
-            m["iou_native_rest"] = round(voxel.compare(refs[best_tool].meshes, nat)["iou"], 4) if nat else 0.0
+            m["iou_native_rest"] = round(voxel.compare(refs[best_tool].meshes, nat, res=task.get("voxel_res"))["iou"], 4) if nat else 0.0
         except KeyError:
             pass
 
@@ -163,7 +163,7 @@ def score(task, res, refs):
                 for tool, ref in refs.items():
                     rm = _nonground(ref.facts.frame(f)["meshes"])
                     if rm and cm:
-                        best_f = max(best_f, voxel.compare(rm, cm)["iou"])
+                        best_f = max(best_f, voxel.compare(rm, cm, res=task.get("voxel_res"))["iou"])
                 per_frame[str(f)] = round(best_f, 4)
             m["iou_frames"] = per_frame
             m["iou_anim_min"] = min(per_frame.values())

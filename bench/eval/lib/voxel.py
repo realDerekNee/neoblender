@@ -105,13 +105,13 @@ class Grid:
         return bool(occ[i[0], i[1], i[2]])
 
 
-def make_grid(ref_meshes, cand_meshes):
+def make_grid(ref_meshes, cand_meshes, res=None):
     rb = aabb(ref_meshes)
     cb = aabb(cand_meshes)
     if rb is None:
         raise ValueError("reference has no non-ground geometry")
     # non-round divisor so faces at round coordinates rarely coincide with voxel boundaries
-    pitch = float(np.max(rb[1] - rb[0])) / (RES + 0.37)
+    pitch = float(np.max(rb[1] - rb[0])) / ((res or RES) + 0.37)
     lo, hi = rb
     if cb is not None:
         lo, hi = np.minimum(lo, cb[0]), np.maximum(hi, cb[1])
@@ -121,9 +121,9 @@ def make_grid(ref_meshes, cand_meshes):
     return Grid(lo, hi, pitch)
 
 
-def compare(ref_meshes, cand_meshes, probes=None):
+def compare(ref_meshes, cand_meshes, probes=None, res=None):
     """IoU + volume/bbox errors between two lists of (name, V, F) (ground planes already removed)."""
-    g = make_grid(ref_meshes, cand_meshes)
+    g = make_grid(ref_meshes, cand_meshes, res)
     A = g.occupancy(ref_meshes)
     B = g.occupancy(cand_meshes) if cand_meshes else np.zeros(g.shape, dtype=bool)
     inter = np.logical_and(A, B).sum()

@@ -1,0 +1,13 @@
+{
+  "id": "sc05_snowman",
+  "category": "scene_assembly",
+  "features": ["on", "rotation"],
+  "prompt": "Build a snowman from three spheres stacked so that each one rests on (touches) the one below, all centered on the Z axis: a base sphere of radius 0.5 m resting on the ground, a middle sphere of radius 0.35 m and a head sphere of radius 0.22 m. Add a carrot nose: a cone with a 0.05 m base radius and 0.25 m length, pointing in the −Y direction, with its base centered on the front (−Y) surface of the head at the head's center height. The snow is matte white and the carrot is orange (#FF7A00).",
+  "probes": {
+    "solid": [[0.0, 0.0, 0.5], [0.0, 0.0, 1.35], [0.0, 0.0, 1.92], [0.0, -0.28, 1.92], [0.0, 0.0, 1.03]],
+    "empty": [[0.0, 0.28, 1.92], [0.0, -0.28, 1.75], [0.45, 0.0, 1.35], [0.0, 0.0, 2.17], [0.0, -0.5, 1.92]]
+  },
+  "checks": [
+    {"type": "material", "name": "carrot is orange", "at": [0.0, -0.3, 1.92], "base_color": "#FF7A00", "color_tol": 0.12}
+  ]
+}

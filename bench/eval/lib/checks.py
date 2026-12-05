@@ -9,6 +9,7 @@ Check types (task.json "checks"):
   rig           an armature/rig with >= min_bones bones
   bone_tip      at `frame`, some bone tail lies within tol of `position`
   object_near   object containing `rest_point` at the rest frame has its AABB center at `frame` within tol
+  object_touches  same object's AABB at `frame` comes within tol of `position` (e.g. a gripper reaching a target)
 Colors: hex in the prompt; the candidate passes if its base color matches either the linear (correct)
 or the sRGB (common bpy mistake) interpretation within `color_tol` (max channel abs diff).
 """
@@ -105,6 +106,8 @@ def _light_matches(L, c):
         ang = _angle_deg(L["direction"], c["direction"])
         if ang > c.get("angle_tol_deg", 12):
             why.append(f"dir off {ang:.0f}deg")
+    if "spot_deg" in c and not _in(L.get("spot_deg"), c["spot_deg"]):
+        why.append(f"spot {L.get('spot_deg')}")
     if "energy" in c and not _in(float(L["energy"]), c["energy"]):
         why.append(f"energy {L['energy']}")
     if "color" in c and L.get("color") is not None:
@@ -188,7 +191,23 @@ def check_object_near(fx, c, rest):
     return d <= c.get("tol", 0.08), f"{name} center {np.round(ctr, 3).tolist()} ({d:.3f}m off)"
 
 
+def check_object_touches(fx, c, rest):
+    hit = _object_at(fx.frame(rest), c["rest_point"])
+    if hit is None:
+        return False, f"no object at {c['rest_point']} in rest frame"
+    name = hit[0]
+    cands = [m for m in fx.frame(c["frame"])["meshes"] if m[0] == name]
+    if not cands:
+        return False, f"{name} missing at frame {c['frame']}"
+    V = cands[0][1]
+    p = np.asarray(c["position"])
+    lo, hi = V.min(axis=0), V.max(axis=0)
+    d = float(np.linalg.norm(np.maximum(0, np.maximum(lo - p, p - hi))))
+    return d <= c.get("tol", 0.05), f"{name} AABB is {d:.3f}m from {c['position']} at frame {c['frame']}"
+
+
 CHECKS = {
+    "object_touches": check_object_touches,
     "material": check_material,
     "light": check_light,
     "light_count": check_light_count,

@@ -1,0 +1,11 @@
+{
+  "id": "sc01_table",
+  "category": "scene_assembly",
+  "features": ["placement", "instancing"],
+  "prompt": "Model a simple table centered on the origin. Tabletop: 1.2 m (X) × 0.8 m (Y) × 0.05 m thick, with its top surface at z = 0.75 m. Four square legs, 0.06 × 0.06 m in cross-section, running from the ground up to the underside of the tabletop; each leg's two outer faces are inset 0.05 m from the tabletop's edges. Oak wood for everything.",
+  "probes": {
+    "solid": [[0.0, 0.0, 0.74], [0.52, 0.32, 0.35], [-0.52, -0.32, 0.05], [-0.52, 0.32, 0.6], [0.55, 0.37, 0.735]],
+    "empty": [[0.0, 0.0, 0.35], [0.575, 0.32, 0.35], [0.52, 0.385, 0.35], [0.0, 0.0, 0.78], [0.45, 0.32, 0.35]]
+  },
+  "checks": []
+}

@@ -1,0 +1,93 @@
+{
+  "id": "an02_slide_lift",
+  "category": "animation",
+  "features": [
+    "keyframes",
+    "chained-moves",
+    "linear-easing"
+  ],
+  "prompt": "Animate a 0.3 m cube at 30 fps. At frame 0 it rests on the ground centered at x = −1, y = 0 (its center is at (−1, 0, 0.15)). From frame 0 to frame 40 it slides at constant speed along +X to x = +1, staying on the ground. From frame 40 to frame 60 it rises straight up at constant speed by 0.5 m, ending with its center at (1, 0, 0.65). Use linear interpolation throughout.",
+  "anim_frames": [
+    0,
+    10,
+    40,
+    45,
+    60
+  ],
+  "probes": {
+    "solid": [
+      [
+        -1.0,
+        0.0,
+        0.15
+      ]
+    ],
+    "empty": [
+      [
+        0.0,
+        0.0,
+        0.15
+      ],
+      [
+        -1.0,
+        0.0,
+        0.35
+      ]
+    ]
+  },
+  "checks": [
+    {
+      "type": "animated",
+      "name": "keyframes through frame 60",
+      "end_frame_min": 60
+    },
+    {
+      "type": "object_near",
+      "name": "linear: x = -0.5 at frame 10",
+      "rest_point": [
+        -1.0,
+        0.0,
+        0.15
+      ],
+      "frame": 10,
+      "position": [
+        -0.5,
+        0.0,
+        0.15
+      ],
+      "tol": 0.02
+    },
+    {
+      "type": "object_near",
+      "name": "linear: lifted 0.125 m at frame 45",
+      "rest_point": [
+        -1.0,
+        0.0,
+        0.15
+      ],
+      "frame": 45,
+      "position": [
+        1.0,
+        0.0,
+        0.275
+      ],
+      "tol": 0.02
+    },
+    {
+      "type": "object_near",
+      "name": "lifted 0.5 m at frame 60",
+      "rest_point": [
+        -1.0,
+        0.0,
+        0.15
+      ],
+      "frame": 60,
+      "position": [
+        1.0,
+        0.0,
+        0.65
+      ],
+      "tol": 0.02
+    }
+  ]
+}

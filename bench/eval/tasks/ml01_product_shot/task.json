@@ -1,0 +1,17 @@
+{
+  "id": "ml01_product_shot",
+  "category": "materials_lights_camera",
+  "features": ["materials", "area-light", "camera"],
+  "prompt": "Set up a product shot. A cylindrical plinth (radius 0.5 m, height 0.3 m) stands on the ground at the origin, and a sphere of radius 0.3 m rests on top of it, centered above it. Materials: the sphere is polished gold (fully metallic, roughness at most 0.2); the plinth is matte black (non-metallic, roughness at least 0.6, base color #111111). Lighting: one area light of 300 W at (2, −2, 3), aimed at the sphere's center. Camera: at (2.5, −2.5, 1.6), looking at the sphere's center, with an 85 mm lens.",
+  "probes": {
+    "solid": [[0.0, 0.0, 0.15], [0.0, 0.0, 0.6], [0.45, 0.0, 0.15]],
+    "empty": [[0.45, 0.0, 0.6], [0.0, 0.0, 0.95], [0.55, 0.0, 0.15]]
+  },
+  "checks": [
+    {"type": "material", "name": "gold sphere", "at": [0.0, 0.0, 0.6], "metallic": [0.9, 1.0], "roughness": [0.0, 0.2]},
+    {"type": "material", "name": "matte black plinth", "at": [0.0, 0.0, 0.15], "metallic": [0.0, 0.1], "roughness": [0.6, 1.0], "base_color": "#111111", "color_tol": 0.05},
+    {"type": "light", "name": "300 W area key", "light_type": "AREA", "position": [2, -2, 3], "pos_tol": 0.05, "aim_at": [0, 0, 0.6], "angle_tol_deg": 3, "energy": [299, 301]},
+    {"type": "light_count", "name": "exactly one light", "min": 1, "max": 1},
+    {"type": "camera", "name": "85 mm camera", "position": [2.5, -2.5, 1.6], "pos_tol": 0.05, "look_at": [0, 0, 0.6], "angle_tol_deg": 1.5, "lens": [84.9, 85.1]}
+  ]
+}

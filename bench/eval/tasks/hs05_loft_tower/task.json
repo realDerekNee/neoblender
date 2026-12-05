@@ -1,0 +1,11 @@
+{
+  "id": "hs05_loft_tower",
+  "category": "hard_surface",
+  "features": ["loft"],
+  "prompt": "Model a twisted, tapering tower by lofting with straight (ruled) faces through three square cross-sections, all centered on the Z axis: at z = 0 a 1.0 m square with its edges parallel to X and Y; at z = 1.0 a 0.7 m square rotated 30° counter-clockwise (seen from above) about Z; at z = 2.0 a 0.4 m square rotated 60°. Each corner connects to the corresponding rotated corner of the next section. Cap the bottom and the top so it is a closed solid.",
+  "probes": {
+    "solid": [[0.0, 0.0, 0.5], [0.0, 0.0, 1.5], [0.0, 0.0, 1.95], [0.4, 0.4, 0.05]],
+    "empty": [[0.45, 0.45, 1.0], [0.3, 0.3, 1.9], [0.0, 0.0, 2.05], [0.0, 0.55, 0.5]]
+  },
+  "checks": []
+}

@@ -1,0 +1,1999 @@
+[
+ {
+  "task": "an01_turntable",
+  "category": "animation",
+  "hb": {
+   "ran": true,
+   "error": null,
+   "wall_ms": 7.69,
+   "script_ms": null,
+   "timeout": false,
+   "lint_count": 0,
+   "lint_errors": 0,
+   "lint_kinds": {},
+   "pass": true,
+   "n_objects": 1,
+   "n_ground_planes": 0,
+   "glb_anim_channels": 1,
+   "iou_glb": 1.0,
+   "iou_glb_vs": {
+    "bpy": 1.0
+   },
+   "best_ref": "bpy",
+   "vol_rel_err": 0.0,
+   "bbox_err": 0.0,
+   "bbox_err_rel": 0.0,
+   "probes_failed": [],
+   "iou_native_rest": 1.0,
+   "iou_frames": {
+    "0": 1.0,
+    "30": 1.0,
+    "60": 1.0,
+    "90": 1.0
+   },
+   "iou_anim_min": 1.0,
+   "iou": 1.0,
+   "checks": [
+    {
+     "type": "animated",
+     "name": "keyframes through frame 120",
+     "pass": true,
+     "detail": "1 tracks, last key 120.0"
+    }
+   ],
+   "checks_passed": 1,
+   "checks_total": 1
+  },
+  "bpy": {
+   "ran": true,
+   "error": null,
+   "wall_ms": 401.89,
+   "script_ms": 32.52,
+   "timeout": false,
+   "pass": true,
+   "n_objects": 1,
+   "n_ground_planes": 0,
+   "glb_anim_channels": 1,
+   "iou_glb": 1.0,
+   "iou_glb_vs": {
+    "hb": 1.0
+   },
+   "best_ref": "hb",
+   "vol_rel_err": 0.0,
+   "bbox_err": 0.0,
+   "bbox_err_rel": 0.0,
+   "probes_failed": [],
+   "iou_native_rest": 1.0,
+   "iou_frames": {
+    "0": 1.0,
+    "30": 1.0,
+    "60": 1.0,
+    "90": 1.0
+   },
+   "iou_anim_min": 1.0,
+   "iou": 1.0,
+   "checks": [
+    {
+     "type": "animated",
+     "name": "keyframes through frame 120",
+     "pass": true,
+     "detail": "1 tracks, last key 120.0"
+    }
+   ],
+   "checks_passed": 1,
+   "checks_total": 1
+  },
+  "valid": true,
+  "secs": 0.8
+ },
+ {
+  "task": "an02_slide_lift",
+  "category": "animation",
+  "hb": {
+   "ran": true,
+   "error": null,
+   "wall_ms": 3.58,
+   "script_ms": null,
+   "timeout": false,
+   "lint_count": 0,
+   "lint_errors": 0,
+   "lint_kinds": {},
+   "pass": true,
+   "n_objects": 1,
+   "n_ground_planes": 0,
+   "glb_anim_channels": 1,
+   "iou_glb": 1.0,
+   "iou_glb_vs": {
+    "bpy": 1.0
+   },
+   "best_ref": "bpy",
+   "vol_rel_err": 0.0,
+   "bbox_err": 0.0,
+   "bbox_err_rel": 0.0,
+   "probes_failed": [],
+   "iou_native_rest": 1.0,
+   "iou_frames": {
+    "0": 1.0,
+    "10": 1.0,
+    "40": 1.0,
+    "45": 1.0,
+    "60": 1.0
+   },
+   "iou_anim_min": 1.0,
+   "iou": 1.0,
+   "checks": [
+    {
+     "type": "animated",
+     "name": "keyframes through frame 60",
+     "pass": true,
+     "detail": "1 tracks, last key 60.0"
+    },
+    {
+     "type": "object_near",
+     "name": "linear: x = -0.5 at frame 10",
+     "pass": true,
+     "detail": "block center [-0.5, 0.0, 0.15] (0.000m off)"
+    },
+    {
+     "type": "object_near",
+     "name": "linear: lifted 0.125 m at frame 45",
+     "pass": true,
+     "detail": "block center [1.0, 0.0, 0.275] (0.000m off)"
+    },
+    {
+     "type": "object_near",
+     "name": "lifted 0.5 m at frame 60",
+     "pass": true,
+     "detail": "block center [1.0, 0.0, 0.65] (0.000m off)"
+    }
+   ],
+   "checks_passed": 4,
+   "checks_total": 4
+  },
+  "bpy": {
+   "ran": true,
+   "error": null,
+   "wall_ms": 396.94,
+   "script_ms": 30.65,
+   "timeout": false,
+   "pass": true,
+   "n_objects": 1,
+   "n_ground_planes": 0,
+   "glb_anim_channels": 1,
+   "iou_glb": 1.0,
+   "iou_glb_vs": {
+    "hb": 1.0
+   },
+   "best_ref": "hb",
+   "vol_rel_err": 0.0,
+   "bbox_err": 0.0,
+   "bbox_err_rel": 0.0,
+   "probes_failed": [],
+   "iou_native_rest": 1.0,
+   "iou_frames": {
+    "0": 1.0,
+    "10": 1.0,
+    "40": 1.0,
+    "45": 1.0,
+    "60": 1.0
+   },
+   "iou_anim_min": 1.0,
+   "iou": 1.0,
+   "checks": [
+    {
+     "type": "animated",
+     "name": "keyframes through frame 60",
+     "pass": true,
+     "detail": "1 tracks, last key 60.0"
+    },
+    {
+     "type": "object_near",
+     "name": "linear: x = -0.5 at frame 10",
+     "pass": true,
+     "detail": "block center [-0.5, 0.0, 0.15] (0.000m off)"
+    },
+    {
+     "type": "object_near",
+     "name": "linear: lifted 0.125 m at frame 45",
+     "pass": true,
+     "detail": "block center [1.0, 0.0, 0.275] (0.000m off)"
+    },
+    {
+     "type": "object_near",
+     "name": "lifted 0.5 m at frame 60",
+     "pass": true,
+     "detail": "block center [1.0, 0.0, 0.65] (0.000m off)"
+    }
+   ],
+   "checks_passed": 4,
+   "checks_total": 4
+  },
+  "valid": true,
+  "secs": 1.46
+ },
+ {
+  "task": "an03_bob_oscillate",
+  "category": "animation",
+  "hb": {
+   "ran": true,
+   "error": null,
+   "wall_ms": 3.57,
+   "script_ms": null,
+   "timeout": false,
+   "lint_count": 0,
+   "lint_errors": 0,
+   "lint_kinds": {},
+   "pass": true,
+   "n_objects": 2,
+   "n_ground_planes": 0,
+   "glb_anim_channels": 1,
+   "iou_glb": 0.9998,
+   "iou_glb_vs": {
+    "bpy": 0.9998
+   },
+   "best_ref": "bpy",
+   "vol_rel_err": 0.0002,
+   "bbox_err": 0.0,
+   "bbox_err_rel": 0.0,
+   "probes_failed": [],
+   "iou_native_rest": 0.9998,
+   "iou_frames": {
+    "0": 0.9998,
+    "15": 1.0,
+    "30": 0.9998,
+    "45": 0.9999,
+    "75": 1.0
+   },
+   "iou_anim_min": 0.9998,
+   "iou": 0.9998,
+   "checks": [
+    {
+     "type": "animated",
+     "name": "keyframes through frame 120",
+     "pass": true,
+     "detail": "1 tracks, last key 120.0"
+    },
+    {
+     "type": "object_near",
+     "name": "top of first cycle at frame 15",
+     "pass": true,
+     "detail": "ball center [0.0, 0.0, 1.25] (0.000m off)"
+    },
+    {
+     "type": "object_near",
+     "name": "bottom of second cycle at frame 105",
+     "pass": true,
+     "detail": "ball center [0.0, 0.0, 0.75] (0.000m off)"
+    }
+   ],
+   "checks_passed": 3,
+   "checks_total": 3
+  },
+  "bpy": {
+   "ran": true,
+   "error": null,
+   "wall_ms": 406.56,
+   "script_ms": 35.39,
+   "timeout": false,
+   "pass": true,
+   "n_objects": 2,
+   "n_ground_planes": 0,
+   "glb_anim_channels": 1,
+   "iou_glb": 0.9998,
+   "iou_glb_vs": {
+    "hb": 0.9998
+   },
+   "best_ref": "hb",
+   "vol_rel_err": -0.0002,
+   "bbox_err": 0.0,
+   "bbox_err_rel": 0.0,
+   "probes_failed": [],
+   "iou_native_rest": 0.9998,
+   "iou_frames": {
+    "0": 0.9998,
+    "15": 1.0,
+    "30": 0.9998,
+    "45": 0.9999,
+    "75": 1.0
+   },
+   "iou_anim_min": 0.9998,
+   "iou": 0.9998,
+   "checks": [
+    {
+     "type": "animated",
+     "name": "keyframes through frame 120",
+     "pass": true,
+     "detail": "1 tracks, last key 120.0"
+    },
+    {
+     "type": "object_near",
+     "name": "top of first cycle at frame 15",
+     "pass": true,
+     "detail": "ball center [0.0, 0.0, 1.25] (0.000m off)"
+    },
+    {
+     "type": "object_near",
+     "name": "bottom of second cycle at frame 105",
+     "pass": true,
+     "detail": "ball center [0.0, 0.0, 0.75] (0.000m off)"
+    }
+   ],
+   "checks_passed": 3,
+   "checks_total": 3
+  },
+  "valid": true,
+  "secs": 0.59
+ },
+ {
+  "task": "an04_orbit_camera",
+  "category": "animation",
+  "hb": {
+   "ran": true,
+   "error": null,
+   "wall_ms": 3.6,
+   "script_ms": null,
+   "timeout": false,
+   "lint_count": 0,
+   "lint_errors": 0,
+   "lint_kinds": {},
+   "pass": true,
+   "n_objects": 1,
+   "n_ground_planes": 0,
+   "glb_anim_channels": 0,
+   "iou_glb": 1.0,
+   "iou_glb_vs": {
+    "bpy": 1.0
+   },
+   "best_ref": "bpy",
+   "vol_rel_err": 0.0,
+   "bbox_err": 0.0,
+   "bbox_err_rel": 0.0,
+   "probes_failed": [],
+   "iou_native_rest": 1.0,
+   "iou": 1.0,
+   "checks": [
+    {
+     "type": "camera",
+     "name": "frame 0 at (4,0,1.5)",
+     "pass": true,
+     "detail": "ok"
+    },
+    {
+     "type": "camera",
+     "name": "frame 12 at 45 deg",
+     "pass": true,
+     "detail": "ok"
+    },
+    {
+     "type": "camera",
+     "name": "frame 24 at (0,4,1.5)",
+     "pass": true,
+     "detail": "ok"
+    },
+    {
+     "type": "camera",
+     "name": "frame 48 at (-4,0,1.5)",
+     "pass": true,
+     "detail": "ok"
+    },
+    {
+     "type": "camera",
+     "name": "frame 72 at (0,-4,1.5)",
+     "pass": true,
+     "detail": "ok"
+    }
+   ],
+   "checks_passed": 5,
+   "checks_total": 5
+  },
+  "bpy": {
+   "ran": true,
+   "error": null,
+   "wall_ms": 398.02,
+   "script_ms": 32.06,
+   "timeout": false,
+   "pass": true,
+   "n_objects": 1,
+   "n_ground_planes": 0,
+   "glb_anim_channels": 1,
+   "iou_glb": 1.0,
+   "iou_glb_vs": {
+    "hb": 1.0
+   },
+   "best_ref": "hb",
+   "vol_rel_err": 0.0,
+   "bbox_err": 0.0,
+   "bbox_err_rel": 0.0,
+   "probes_failed": [],
+   "iou_native_rest": 1.0,
+   "iou": 1.0,
+   "checks": [
+    {
+     "type": "camera",
+     "name": "frame 0 at (4,0,1.5)",
+     "pass": true,
+     "detail": "ok"
+    },
+    {
+     "type": "camera",
+     "name": "frame 12 at 45 deg",
+     "pass": true,
+     "detail": "ok"
+    },
+    {
+     "type": "camera",
+     "name": "frame 24 at (0,4,1.5)",
+     "pass": true,
+     "detail": "ok"
+    },
+    {
+     "type": "camera",
+     "name": "frame 48 at (-4,0,1.5)",
+     "pass": true,
+     "detail": "ok"
+    },
+    {
+     "type": "camera",
+     "name": "frame 72 at (0,-4,1.5)",
+     "pass": true,
+     "detail": "ok"
+    }
+   ],
+   "checks_passed": 5,
+   "checks_total": 5
+  },
+  "valid": true,
+  "secs": 0.41
+ },
+ {
+  "task": "an05_ik_reach",
+  "category": "animation",
+  "hb": {
+   "ran": true,
+   "error": null,
+   "wall_ms": 3.41,
+   "script_ms": null,
+   "timeout": false,
+   "lint_count": 3,
+   "lint_errors": 3,
+   "lint_kinds": {
+    "INTERSECT": 1,
+    "ANIM": 2
+   },
+   "pass": true,
+   "n_objects": 3,
+   "n_ground_planes": 0,
+   "glb_anim_channels": 0,
+   "iou_glb": 1.0,
+   "iou_glb_vs": {
+    "bpy": 1.0
+   },
+   "best_ref": "bpy",
+   "vol_rel_err": 0.0,
+   "bbox_err": 0.0,
+   "bbox_err_rel": 0.0,
+   "probes_failed": [],
+   "iou_native_rest": 1.0,
+   "iou_frames": {
+    "0": 1.0
+   },
+   "iou_anim_min": 1.0,
+   "iou": 1.0,
+   "checks": [
+    {
+     "type": "rig",
+     "name": "3-bone armature",
+     "pass": true,
+     "detail": "max bones 3"
+    },
+    {
+     "type": "bone_tip",
+     "name": "tip at rest on frame 0",
+     "pass": true,
+     "detail": "closest bone tail 0.000m from target"
+    },
+    {
+     "type": "bone_tip",
+     "name": "tip reaches target on frame 40",
+     "pass": true,
+     "detail": "closest bone tail 0.000m from target"
+    },
+    {
+     "type": "object_touches",
+     "name": "forearm mesh follows to target",
+     "pass": true,
+     "detail": "forearm_link AABB is 0.000m from [0.5, 0.5, 0.6] at frame 40"
+    },
+    {
+     "type": "animated",
+     "name": "keyframes through frame 40",
+     "pass": true,
+     "detail": "1 tracks, last key 40.0"
+    }
+   ],
+   "checks_passed": 5,
+   "checks_total": 5
+  },
+  "bpy": {
+   "ran": true,
+   "error": null,
+   "wall_ms": 399.9,
+   "script_ms": 34.45,
+   "timeout": false,
+   "pass": true,
+   "n_objects": 3,
+   "n_ground_planes": 0,
+   "glb_anim_channels": 1,
+   "iou_glb": 1.0,
+   "iou_glb_vs": {
+    "hb": 1.0
+   },
+   "best_ref": "hb",
+   "vol_rel_err": 0.0,
+   "bbox_err": 0.0,
+   "bbox_err_rel": 0.0,
+   "probes_failed": [],
+   "iou_native_rest": 1.0,
+   "iou_frames": {
+    "0": 1.0
+   },
+   "iou_anim_min": 1.0,
+   "iou": 1.0,
+   "checks": [
+    {
+     "type": "rig",
+     "name": "3-bone armature",
+     "pass": true,
+     "detail": "max bones 3"
+    },
+    {
+     "type": "bone_tip",
+     "name": "tip at rest on frame 0",
+     "pass": true,
+     "detail": "closest bone tail 0.000m from target"
+    },
+    {
+     "type": "bone_tip",
+     "name": "tip reaches target on frame 40",
+     "pass": true,
+     "detail": "closest bone tail 0.000m from target"
+    },
+    {
+     "type": "object_touches",
+     "name": "forearm mesh follows to target",
+     "pass": true,
+     "detail": "forearm_link AABB is 0.000m from [0.5, 0.5, 0.6] at frame 40"
+    },
+    {
+     "type": "animated",
+     "name": "keyframes through frame 40",
+     "pass": true,
+     "detail": "1 tracks, last key 40.0"
+    }
+   ],
+   "checks_passed": 5,
+   "checks_total": 5
+  },
+  "valid": true,
+  "secs": 0.3
+ },
+ {
+  "task": "hs01_plate_holes",
+  "category": "hard_surface",
+  "hb": {
+   "ran": true,
+   "error": null,
+   "wall_ms": 62.67,
+   "script_ms": null,
+   "timeout": false,
+   "lint_count": 0,
+   "lint_errors": 0,
+   "lint_kinds": {},
+   "pass": true,
+   "n_objects": 1,
+   "n_ground_planes": 0,
+   "glb_anim_channels": 0,
+   "iou_glb": 1.0,
+   "iou_glb_vs": {
+    "bpy": 1.0
+   },
+   "best_ref": "bpy",
+   "vol_rel_err": 0.0,
+   "bbox_err": 0.0,
+   "bbox_err_rel": 0.0,
+   "probes_failed": [],
+   "iou_native_rest": 1.0,
+   "iou": 1.0,
+   "checks": [
+    {
+     "type": "material",
+     "name": "steel is metallic",
+     "pass": true,
+     "detail": "plate [brushed_steel] ok"
+    }
+   ],
+   "checks_passed": 1,
+   "checks_total": 1
+  },
+  "bpy": {
+   "ran": true,
+   "error": null,
+   "wall_ms": 590.1,
+   "script_ms": 157.67,
+   "timeout": false,
+   "pass": true,
+   "n_objects": 1,
+   "n_ground_planes": 0,
+   "glb_anim_channels": 0,
+   "iou_glb": 1.0,
+   "iou_glb_vs": {
+    "hb": 1.0
+   },
+   "best_ref": "hb",
+   "vol_rel_err": 0.0,
+   "bbox_err": 0.0,
+   "bbox_err_rel": 0.0,
+   "probes_failed": [],
+   "iou_native_rest": 1.0,
+   "iou": 1.0,
+   "checks": [
+    {
+     "type": "material",
+     "name": "steel is metallic",
+     "pass": true,
+     "detail": "plate [brushed_steel] ok"
+    }
+   ],
+   "checks_passed": 1,
+   "checks_total": 1
+  },
+  "valid": true,
+  "secs": 1.16
+ },
+ {
+  "task": "hs02_rounded_block",
+  "category": "hard_surface",
+  "hb": {
+   "ran": true,
+   "error": null,
+   "wall_ms": 5.55,
+   "script_ms": null,
+   "timeout": false,
+   "lint_count": 0,
+   "lint_errors": 0,
+   "lint_kinds": {},
+   "pass": true,
+   "n_objects": 1,
+   "n_ground_planes": 0,
+   "glb_anim_channels": 0,
+   "iou_glb": 0.9931,
+   "iou_glb_vs": {
+    "bpy": 0.9931
+   },
+   "best_ref": "bpy",
+   "vol_rel_err": 0.0069,
+   "bbox_err": 0.0,
+   "bbox_err_rel": 0.0,
+   "probes_failed": [],
+   "iou_native_rest": 0.9931,
+   "iou": 0.9931,
+   "checks": [
+    {
+     "type": "material",
+     "name": "matte (rough, non-metal)",
+     "pass": true,
+     "detail": "block [matte_white] ok"
+    }
+   ],
+   "checks_passed": 1,
+   "checks_total": 1
+  },
+  "bpy": {
+   "ran": true,
+   "error": null,
+   "wall_ms": 421.36,
+   "script_ms": 32.42,
+   "timeout": false,
+   "pass": true,
+   "n_objects": 1,
+   "n_ground_planes": 0,
+   "glb_anim_channels": 0,
+   "iou_glb": 0.9931,
+   "iou_glb_vs": {
+    "hb": 0.9931
+   },
+   "best_ref": "hb",
+   "vol_rel_err": -0.0069,
+   "bbox_err": 0.0,
+   "bbox_err_rel": 0.0,
+   "probes_failed": [],
+   "iou_native_rest": 0.9931,
+   "iou": 0.9931,
+   "checks": [
+    {
+     "type": "material",
+     "name": "matte (rough, non-metal)",
+     "pass": true,
+     "detail": "block [matte_white] ok"
+    }
+   ],
+   "checks_passed": 1,
+   "checks_total": 1
+  },
+  "valid": true,
+  "secs": 0.51
+ },
+ {
+  "task": "hs03_hollow_cup",
+  "category": "hard_surface",
+  "hb": {
+   "ran": true,
+   "error": null,
+   "wall_ms": 5.99,
+   "script_ms": null,
+   "timeout": false,
+   "lint_count": 0,
+   "lint_errors": 0,
+   "lint_kinds": {},
+   "pass": true,
+   "n_objects": 1,
+   "n_ground_planes": 0,
+   "glb_anim_channels": 0,
+   "iou_glb": 0.9903,
+   "iou_glb_vs": {
+    "bpy": 0.9903
+   },
+   "best_ref": "bpy",
+   "vol_rel_err": -0.0011,
+   "bbox_err": 0.0,
+   "bbox_err_rel": 0.0,
+   "probes_failed": [],
+   "iou_native_rest": 0.9903,
+   "iou": 0.9903,
+   "checks": [],
+   "checks_passed": 0,
+   "checks_total": 0
+  },
+  "bpy": {
+   "ran": true,
+   "error": null,
+   "wall_ms": 442.53,
+   "script_ms": 54.9,
+   "timeout": false,
+   "pass": true,
+   "n_objects": 1,
+   "n_ground_planes": 0,
+   "glb_anim_channels": 0,
+   "iou_glb": 0.9903,
+   "iou_glb_vs": {
+    "hb": 0.9903
+   },
+   "best_ref": "hb",
+   "vol_rel_err": 0.0011,
+   "bbox_err": 0.0,
+   "bbox_err_rel": 0.0,
+   "probes_failed": [],
+   "iou_native_rest": 0.9903,
+   "iou": 0.9903,
+   "checks": [],
+   "checks_passed": 0,
+   "checks_total": 0
+  },
+  "valid": true,
+  "secs": 4.07
+ },
+ {
+  "task": "hs04_vase_revolve",
+  "category": "hard_surface",
+  "hb": {
+   "ran": true,
+   "error": null,
+   "wall_ms": 6.07,
+   "script_ms": null,
+   "timeout": false,
+   "lint_count": 0,
+   "lint_errors": 0,
+   "lint_kinds": {},
+   "pass": true,
+   "n_objects": 1,
+   "n_ground_planes": 0,
+   "glb_anim_channels": 0,
+   "iou_glb": 1.0,
+   "iou_glb_vs": {
+    "bpy": 1.0
+   },
+   "best_ref": "bpy",
+   "vol_rel_err": 0.0,
+   "bbox_err": 0.0,
+   "bbox_err_rel": 0.0,
+   "probes_failed": [],
+   "iou_native_rest": 1.0,
+   "iou": 1.0,
+   "checks": [],
+   "checks_passed": 0,
+   "checks_total": 0
+  },
+  "bpy": {
+   "ran": true,
+   "error": null,
+   "wall_ms": 422.97,
+   "script_ms": 37.4,
+   "timeout": false,
+   "pass": true,
+   "n_objects": 1,
+   "n_ground_planes": 0,
+   "glb_anim_channels": 0,
+   "iou_glb": 1.0,
+   "iou_glb_vs": {
+    "hb": 1.0
+   },
+   "best_ref": "hb",
+   "vol_rel_err": 0.0,
+   "bbox_err": 0.0,
+   "bbox_err_rel": 0.0,
+   "probes_failed": [],
+   "iou_native_rest": 1.0,
+   "iou": 1.0,
+   "checks": [],
+   "checks_passed": 0,
+   "checks_total": 0
+  },
+  "valid": true,
+  "secs": 0.64
+ },
+ {
+  "task": "hs05_loft_tower",
+  "category": "hard_surface",
+  "hb": {
+   "ran": true,
+   "error": null,
+   "wall_ms": 4.16,
+   "script_ms": null,
+   "timeout": false,
+   "lint_count": 1,
+   "lint_errors": 1,
+   "lint_kinds": {
+    "FRAME": 1
+   },
+   "pass": true,
+   "n_objects": 1,
+   "n_ground_planes": 0,
+   "glb_anim_channels": 0,
+   "iou_glb": 1.0,
+   "iou_glb_vs": {
+    "bpy": 1.0
+   },
+   "best_ref": "bpy",
+   "vol_rel_err": 0.0,
+   "bbox_err": 0.0,
+   "bbox_err_rel": 0.0,
+   "probes_failed": [],
+   "iou_native_rest": 1.0,
+   "iou": 1.0,
+   "checks": [],
+   "checks_passed": 0,
+   "checks_total": 0
+  },
+  "bpy": {
+   "ran": true,
+   "error": null,
+   "wall_ms": 442.73,
+   "script_ms": 31.28,
+   "timeout": false,
+   "pass": true,
+   "n_objects": 1,
+   "n_ground_planes": 0,
+   "glb_anim_channels": 0,
+   "iou_glb": 1.0,
+   "iou_glb_vs": {
+    "hb": 1.0
+   },
+   "best_ref": "hb",
+   "vol_rel_err": 0.0,
+   "bbox_err": 0.0,
+   "bbox_err_rel": 0.0,
+   "probes_failed": [],
+   "iou_native_rest": 1.0,
+   "iou": 1.0,
+   "checks": [],
+   "checks_passed": 0,
+   "checks_total": 0
+  },
+  "valid": true,
+  "secs": 0.16
+ },
+ {
+  "task": "hs06_lbracket_extrude",
+  "category": "hard_surface",
+  "hb": {
+   "ran": true,
+   "error": null,
+   "wall_ms": 7.64,
+   "script_ms": null,
+   "timeout": false,
+   "lint_count": 1,
+   "lint_errors": 1,
+   "lint_kinds": {
+    "TOPO": 1
+   },
+   "pass": true,
+   "n_objects": 1,
+   "n_ground_planes": 0,
+   "glb_anim_channels": 0,
+   "iou_glb": 0.9998,
+   "iou_glb_vs": {
+    "bpy": 0.9998
+   },
+   "best_ref": "bpy",
+   "vol_rel_err": 0.0002,
+   "bbox_err": 0.0,
+   "bbox_err_rel": 0.0,
+   "probes_failed": [],
+   "iou_native_rest": 0.9998,
+   "iou": 0.9998,
+   "checks": [
+    {
+     "type": "material",
+     "name": "aluminum is metallic",
+     "pass": true,
+     "detail": "bracket [brushed_aluminum] ok"
+    }
+   ],
+   "checks_passed": 1,
+   "checks_total": 1
+  },
+  "bpy": {
+   "ran": true,
+   "error": null,
+   "wall_ms": 494.69,
+   "script_ms": 67.17,
+   "timeout": false,
+   "pass": true,
+   "n_objects": 1,
+   "n_ground_planes": 0,
+   "glb_anim_channels": 0,
+   "iou_glb": 0.9998,
+   "iou_glb_vs": {
+    "hb": 0.9998
+   },
+   "best_ref": "hb",
+   "vol_rel_err": -0.0002,
+   "bbox_err": 0.0,
+   "bbox_err_rel": 0.0,
+   "probes_failed": [],
+   "iou_native_rest": 0.9998,
+   "iou": 0.9998,
+   "checks": [
+    {
+     "type": "material",
+     "name": "aluminum is metallic",
+     "pass": true,
+     "detail": "bracket [brushed_aluminum] ok"
+    }
+   ],
+   "checks_passed": 1,
+   "checks_total": 1
+  },
+  "valid": true,
+  "secs": 0.48
+ },
+ {
+  "task": "hs07_gear_radial",
+  "category": "hard_surface",
+  "hb": {
+   "ran": true,
+   "error": null,
+   "wall_ms": 29.49,
+   "script_ms": null,
+   "timeout": false,
+   "lint_count": 1,
+   "lint_errors": 1,
+   "lint_kinds": {
+    "TOPO": 1
+   },
+   "pass": true,
+   "n_objects": 1,
+   "n_ground_planes": 0,
+   "glb_anim_channels": 0,
+   "iou_glb": 0.9993,
+   "iou_glb_vs": {
+    "bpy": 0.9993
+   },
+   "best_ref": "bpy",
+   "vol_rel_err": 0.0007,
+   "bbox_err": 0.0,
+   "bbox_err_rel": 0.0,
+   "probes_failed": [],
+   "iou_native_rest": 0.9993,
+   "iou": 0.9993,
+   "checks": [],
+   "checks_passed": 0,
+   "checks_total": 0
+  },
+  "bpy": {
+   "ran": true,
+   "error": null,
+   "wall_ms": 692.96,
+   "script_ms": 302.23,
+   "timeout": false,
+   "pass": true,
+   "n_objects": 1,
+   "n_ground_planes": 0,
+   "glb_anim_channels": 0,
+   "iou_glb": 0.9993,
+   "iou_glb_vs": {
+    "hb": 0.9993
+   },
+   "best_ref": "hb",
+   "vol_rel_err": -0.0007,
+   "bbox_err": 0.0,
+   "bbox_err_rel": 0.0,
+   "probes_failed": [],
+   "iou_native_rest": 0.9993,
+   "iou": 0.9993,
+   "checks": [],
+   "checks_passed": 0,
+   "checks_total": 0
+  },
+  "valid": true,
+  "secs": 0.5
+ },
+ {
+  "task": "hs08_bent_pipe",
+  "category": "hard_surface",
+  "hb": {
+   "ran": true,
+   "error": null,
+   "wall_ms": 4.59,
+   "script_ms": null,
+   "timeout": false,
+   "lint_count": 0,
+   "lint_errors": 0,
+   "lint_kinds": {},
+   "pass": true,
+   "n_objects": 1,
+   "n_ground_planes": 0,
+   "glb_anim_channels": 0,
+   "iou_glb": 0.9654,
+   "iou_glb_vs": {
+    "bpy": 0.9654
+   },
+   "best_ref": "bpy",
+   "vol_rel_err": 0.0355,
+   "bbox_err": 0.0008,
+   "bbox_err_rel": 0.0008,
+   "probes_failed": [],
+   "iou_native_rest": 0.9654,
+   "iou": 0.9654,
+   "checks": [],
+   "checks_passed": 0,
+   "checks_total": 0
+  },
+  "bpy": {
+   "ran": true,
+   "error": null,
+   "wall_ms": 418.13,
+   "script_ms": 34.01,
+   "timeout": false,
+   "pass": true,
+   "n_objects": 1,
+   "n_ground_planes": 0,
+   "glb_anim_channels": 0,
+   "iou_glb": 0.9662,
+   "iou_glb_vs": {
+    "hb": 0.9662
+   },
+   "best_ref": "hb",
+   "vol_rel_err": -0.0336,
+   "bbox_err": 0.0008,
+   "bbox_err_rel": 0.0008,
+   "probes_failed": [],
+   "iou_native_rest": 0.9662,
+   "iou": 0.9662,
+   "checks": [],
+   "checks_passed": 0,
+   "checks_total": 0
+  },
+  "valid": true,
+  "secs": 1.01
+ },
+ {
+  "task": "hs09_ladder_array",
+  "category": "hard_surface",
+  "hb": {
+   "ran": true,
+   "error": null,
+   "wall_ms": 5.12,
+   "script_ms": null,
+   "timeout": false,
+   "lint_count": 1,
+   "lint_errors": 1,
+   "lint_kinds": {
+    "FRAME": 1
+   },
+   "pass": true,
+   "n_objects": 2,
+   "n_ground_planes": 0,
+   "glb_anim_channels": 0,
+   "iou_glb": 1.0,
+   "iou_glb_vs": {
+    "bpy": 1.0
+   },
+   "best_ref": "bpy",
+   "vol_rel_err": 0.0,
+   "bbox_err": 0.0,
+   "bbox_err_rel": 0.0,
+   "probes_failed": [],
+   "iou_native_rest": 1.0,
+   "iou": 1.0,
+   "checks": [],
+   "checks_passed": 0,
+   "checks_total": 0
+  },
+  "bpy": {
+   "ran": true,
+   "error": null,
+   "wall_ms": 405.34,
+   "script_ms": 35.48,
+   "timeout": false,
+   "pass": true,
+   "n_objects": 9,
+   "n_ground_planes": 0,
+   "glb_anim_channels": 0,
+   "iou_glb": 1.0,
+   "iou_glb_vs": {
+    "hb": 1.0
+   },
+   "best_ref": "hb",
+   "vol_rel_err": 0.0,
+   "bbox_err": 0.0,
+   "bbox_err_rel": 0.0,
+   "probes_failed": [],
+   "iou_native_rest": 1.0,
+   "iou": 1.0,
+   "checks": [],
+   "checks_passed": 0,
+   "checks_total": 0
+  },
+  "valid": true,
+  "secs": 1.13
+ },
+ {
+  "task": "ml01_product_shot",
+  "category": "materials_lights_camera",
+  "hb": {
+   "ran": true,
+   "error": null,
+   "wall_ms": 3.49,
+   "script_ms": null,
+   "timeout": false,
+   "lint_count": 1,
+   "lint_errors": 0,
+   "lint_kinds": {
+    "FRAME": 1
+   },
+   "pass": true,
+   "n_objects": 2,
+   "n_ground_planes": 0,
+   "glb_anim_channels": 0,
+   "iou_glb": 1.0,
+   "iou_glb_vs": {
+    "bpy": 1.0
+   },
+   "best_ref": "bpy",
+   "vol_rel_err": 0.0,
+   "bbox_err": 0.0,
+   "bbox_err_rel": 0.0,
+   "probes_failed": [],
+   "iou_native_rest": 1.0,
+   "iou": 1.0,
+   "checks": [
+    {
+     "type": "material",
+     "name": "gold sphere",
+     "pass": true,
+     "detail": "ball [gold_2] ok"
+    },
+    {
+     "type": "material",
+     "name": "matte black plinth",
+     "pass": true,
+     "detail": "plinth [matte_black_1] ok"
+    },
+    {
+     "type": "light",
+     "name": "300 W area key",
+     "pass": true,
+     "detail": "key ok"
+    },
+    {
+     "type": "light_count",
+     "name": "exactly one light",
+     "pass": true,
+     "detail": "1 lights"
+    },
+    {
+     "type": "camera",
+     "name": "85 mm camera",
+     "pass": true,
+     "detail": "ok"
+    }
+   ],
+   "checks_passed": 5,
+   "checks_total": 5
+  },
+  "bpy": {
+   "ran": true,
+   "error": null,
+   "wall_ms": 404.66,
+   "script_ms": 38.27,
+   "timeout": false,
+   "pass": true,
+   "n_objects": 2,
+   "n_ground_planes": 0,
+   "glb_anim_channels": 0,
+   "iou_glb": 1.0,
+   "iou_glb_vs": {
+    "hb": 1.0
+   },
+   "best_ref": "hb",
+   "vol_rel_err": 0.0,
+   "bbox_err": 0.0,
+   "bbox_err_rel": 0.0,
+   "probes_failed": [],
+   "iou_native_rest": 1.0,
+   "iou": 1.0,
+   "checks": [
+    {
+     "type": "material",
+     "name": "gold sphere",
+     "pass": true,
+     "detail": "ball [gold] ok"
+    },
+    {
+     "type": "material",
+     "name": "matte black plinth",
+     "pass": true,
+     "detail": "plinth [matte_black] ok"
+    },
+    {
+     "type": "light",
+     "name": "300 W area key",
+     "pass": true,
+     "detail": "key ok"
+    },
+    {
+     "type": "light_count",
+     "name": "exactly one light",
+     "pass": true,
+     "detail": "1 lights"
+    },
+    {
+     "type": "camera",
+     "name": "85 mm camera",
+     "pass": true,
+     "detail": "ok"
+    }
+   ],
+   "checks_passed": 5,
+   "checks_total": 5
+  },
+  "valid": true,
+  "secs": 0.68
+ },
+ {
+  "task": "ml02_glass_neon",
+  "category": "materials_lights_camera",
+  "hb": {
+   "ran": true,
+   "error": null,
+   "wall_ms": 4.28,
+   "script_ms": null,
+   "timeout": false,
+   "lint_count": 0,
+   "lint_errors": 0,
+   "lint_kinds": {},
+   "pass": true,
+   "n_objects": 2,
+   "n_ground_planes": 0,
+   "glb_anim_channels": 0,
+   "iou_glb": 1.0,
+   "iou_glb_vs": {
+    "bpy": 1.0
+   },
+   "best_ref": "bpy",
+   "vol_rel_err": 0.0,
+   "bbox_err": 0.0,
+   "bbox_err_rel": 0.0,
+   "probes_failed": [],
+   "iou_native_rest": 1.0,
+   "iou": 1.0,
+   "checks": [
+    {
+     "type": "material",
+     "name": "clear glass",
+     "pass": true,
+     "detail": "orb [clear_glass_1] ok"
+    },
+    {
+     "type": "material",
+     "name": "cyan neon",
+     "pass": true,
+     "detail": "ring [emissive_cyan_2] ok"
+    }
+   ],
+   "checks_passed": 2,
+   "checks_total": 2
+  },
+  "bpy": {
+   "ran": true,
+   "error": null,
+   "wall_ms": 411.38,
+   "script_ms": 41.45,
+   "timeout": false,
+   "pass": true,
+   "n_objects": 2,
+   "n_ground_planes": 0,
+   "glb_anim_channels": 0,
+   "iou_glb": 1.0,
+   "iou_glb_vs": {
+    "hb": 1.0
+   },
+   "best_ref": "hb",
+   "vol_rel_err": 0.0,
+   "bbox_err": 0.0,
+   "bbox_err_rel": 0.0,
+   "probes_failed": [],
+   "iou_native_rest": 1.0,
+   "iou": 1.0,
+   "checks": [
+    {
+     "type": "material",
+     "name": "clear glass",
+     "pass": true,
+     "detail": "orb [clear_glass] ok"
+    },
+    {
+     "type": "material",
+     "name": "cyan neon",
+     "pass": true,
+     "detail": "neon_ring [neon] ok"
+    }
+   ],
+   "checks_passed": 2,
+   "checks_total": 2
+  },
+  "valid": true,
+  "secs": 0.27
+ },
+ {
+  "task": "ml03_three_point",
+  "category": "materials_lights_camera",
+  "hb": {
+   "ran": true,
+   "error": null,
+   "wall_ms": 3.56,
+   "script_ms": null,
+   "timeout": false,
+   "lint_count": 1,
+   "lint_errors": 0,
+   "lint_kinds": {
+    "FRAME": 1
+   },
+   "pass": true,
+   "n_objects": 2,
+   "n_ground_planes": 0,
+   "glb_anim_channels": 0,
+   "iou_glb": 1.0,
+   "iou_glb_vs": {
+    "bpy": 1.0
+   },
+   "best_ref": "bpy",
+   "vol_rel_err": 0.0,
+   "bbox_err": 0.0,
+   "bbox_err_rel": 0.0,
+   "probes_failed": [],
+   "iou_native_rest": 1.0,
+   "iou": 1.0,
+   "checks": [
+    {
+     "type": "light",
+     "name": "key 400 W",
+     "pass": true,
+     "detail": "key ok"
+    },
+    {
+     "type": "light",
+     "name": "fill 150 W",
+     "pass": true,
+     "detail": "fill ok"
+    },
+    {
+     "type": "light",
+     "name": "rim 250 W",
+     "pass": true,
+     "detail": "rim ok"
+    },
+    {
+     "type": "light_count",
+     "name": "exactly three lights",
+     "pass": true,
+     "detail": "3 lights"
+    },
+    {
+     "type": "camera",
+     "name": "50 mm camera",
+     "pass": true,
+     "detail": "ok"
+    }
+   ],
+   "checks_passed": 5,
+   "checks_total": 5
+  },
+  "bpy": {
+   "ran": true,
+   "error": null,
+   "wall_ms": 416.97,
+   "script_ms": 40.61,
+   "timeout": false,
+   "pass": true,
+   "n_objects": 2,
+   "n_ground_planes": 0,
+   "glb_anim_channels": 0,
+   "iou_glb": 1.0,
+   "iou_glb_vs": {
+    "hb": 1.0
+   },
+   "best_ref": "hb",
+   "vol_rel_err": 0.0,
+   "bbox_err": 0.0,
+   "bbox_err_rel": 0.0,
+   "probes_failed": [],
+   "iou_native_rest": 1.0,
+   "iou": 1.0,
+   "checks": [
+    {
+     "type": "light",
+     "name": "key 400 W",
+     "pass": true,
+     "detail": "key ok"
+    },
+    {
+     "type": "light",
+     "name": "fill 150 W",
+     "pass": true,
+     "detail": "fill ok"
+    },
+    {
+     "type": "light",
+     "name": "rim 250 W",
+     "pass": true,
+     "detail": "rim ok"
+    },
+    {
+     "type": "light_count",
+     "name": "exactly three lights",
+     "pass": true,
+     "detail": "3 lights"
+    },
+    {
+     "type": "camera",
+     "name": "50 mm camera",
+     "pass": true,
+     "detail": "ok"
+    }
+   ],
+   "checks_passed": 5,
+   "checks_total": 5
+  },
+  "valid": true,
+  "secs": 0.39
+ },
+ {
+  "task": "ml04_sun_colors",
+  "category": "materials_lights_camera",
+  "hb": {
+   "ran": true,
+   "error": null,
+   "wall_ms": 3.55,
+   "script_ms": null,
+   "timeout": false,
+   "lint_count": 0,
+   "lint_errors": 0,
+   "lint_kinds": {},
+   "pass": true,
+   "n_objects": 3,
+   "n_ground_planes": 0,
+   "glb_anim_channels": 0,
+   "iou_glb": 1.0,
+   "iou_glb_vs": {
+    "bpy": 1.0
+   },
+   "best_ref": "bpy",
+   "vol_rel_err": 0.0,
+   "bbox_err": 0.0,
+   "bbox_err_rel": 0.0,
+   "probes_failed": [],
+   "iou_native_rest": 1.0,
+   "iou": 1.0,
+   "checks": [
+    {
+     "type": "material",
+     "name": "red",
+     "pass": true,
+     "detail": "left [matte_plastic_1] ok"
+    },
+    {
+     "type": "material",
+     "name": "teal",
+     "pass": true,
+     "detail": "middle [matte_plastic_2] ok"
+    },
+    {
+     "type": "material",
+     "name": "navy metal",
+     "pass": true,
+     "detail": "right [matte_plastic_3] ok"
+    },
+    {
+     "type": "light",
+     "name": "sun strength 3",
+     "pass": true,
+     "detail": "sun ok"
+    },
+    {
+     "type": "light_count",
+     "name": "single light",
+     "pass": true,
+     "detail": "1 lights"
+    },
+    {
+     "type": "camera",
+     "name": "camera",
+     "pass": true,
+     "detail": "ok"
+    }
+   ],
+   "checks_passed": 6,
+   "checks_total": 6
+  },
+  "bpy": {
+   "ran": true,
+   "error": null,
+   "wall_ms": 427.05,
+   "script_ms": 34.15,
+   "timeout": false,
+   "pass": true,
+   "n_objects": 3,
+   "n_ground_planes": 0,
+   "glb_anim_channels": 0,
+   "iou_glb": 1.0,
+   "iou_glb_vs": {
+    "hb": 1.0
+   },
+   "best_ref": "hb",
+   "vol_rel_err": 0.0,
+   "bbox_err": 0.0,
+   "bbox_err_rel": 0.0,
+   "probes_failed": [],
+   "iou_native_rest": 1.0,
+   "iou": 1.0,
+   "checks": [
+    {
+     "type": "material",
+     "name": "red",
+     "pass": true,
+     "detail": "Cube [D62828] ok"
+    },
+    {
+     "type": "material",
+     "name": "teal",
+     "pass": true,
+     "detail": "Cube.001 [2A9D8F] ok"
+    },
+    {
+     "type": "material",
+     "name": "navy metal",
+     "pass": true,
+     "detail": "Cube.002 [1D3557] ok"
+    },
+    {
+     "type": "light",
+     "name": "sun strength 3",
+     "pass": true,
+     "detail": "sun ok"
+    },
+    {
+     "type": "light_count",
+     "name": "single light",
+     "pass": true,
+     "detail": "1 lights"
+    },
+    {
+     "type": "camera",
+     "name": "camera",
+     "pass": true,
+     "detail": "ok"
+    }
+   ],
+   "checks_passed": 6,
+   "checks_total": 6
+  },
+  "valid": true,
+  "secs": 0.04
+ },
+ {
+  "task": "sc01_table",
+  "category": "scene_assembly",
+  "hb": {
+   "ran": true,
+   "error": null,
+   "wall_ms": 6.83,
+   "script_ms": null,
+   "timeout": false,
+   "lint_count": 0,
+   "lint_errors": 0,
+   "lint_kinds": {},
+   "pass": true,
+   "n_objects": 5,
+   "n_ground_planes": 0,
+   "glb_anim_channels": 0,
+   "iou_glb": 1.0,
+   "iou_glb_vs": {
+    "bpy": 1.0
+   },
+   "best_ref": "bpy",
+   "vol_rel_err": 0.0,
+   "bbox_err": 0.0,
+   "bbox_err_rel": 0.0,
+   "probes_failed": [],
+   "iou_native_rest": 1.0,
+   "iou": 1.0,
+   "checks": [],
+   "checks_passed": 0,
+   "checks_total": 0
+  },
+  "bpy": {
+   "ran": true,
+   "error": null,
+   "wall_ms": 401.56,
+   "script_ms": 34.39,
+   "timeout": false,
+   "pass": true,
+   "n_objects": 5,
+   "n_ground_planes": 0,
+   "glb_anim_channels": 0,
+   "iou_glb": 1.0,
+   "iou_glb_vs": {
+    "hb": 1.0
+   },
+   "best_ref": "hb",
+   "vol_rel_err": 0.0,
+   "bbox_err": 0.0,
+   "bbox_err_rel": 0.0,
+   "probes_failed": [],
+   "iou_native_rest": 1.0,
+   "iou": 1.0,
+   "checks": [],
+   "checks_passed": 0,
+   "checks_total": 0
+  },
+  "valid": true,
+  "secs": 0.37
+ },
+ {
+  "task": "sc02_shelf_align",
+  "category": "scene_assembly",
+  "hb": {
+   "ran": true,
+   "error": null,
+   "wall_ms": 3.27,
+   "script_ms": null,
+   "timeout": false,
+   "lint_count": 0,
+   "lint_errors": 0,
+   "lint_kinds": {},
+   "pass": true,
+   "n_objects": 4,
+   "n_ground_planes": 0,
+   "glb_anim_channels": 0,
+   "iou_glb": 1.0,
+   "iou_glb_vs": {
+    "bpy": 1.0
+   },
+   "best_ref": "bpy",
+   "vol_rel_err": 0.0,
+   "bbox_err": 0.0,
+   "bbox_err_rel": 0.0,
+   "probes_failed": [],
+   "iou_native_rest": 1.0,
+   "iou": 1.0,
+   "checks": [],
+   "checks_passed": 0,
+   "checks_total": 0
+  },
+  "bpy": {
+   "ran": true,
+   "error": null,
+   "wall_ms": 402.09,
+   "script_ms": 35.51,
+   "timeout": false,
+   "pass": true,
+   "n_objects": 4,
+   "n_ground_planes": 0,
+   "glb_anim_channels": 0,
+   "iou_glb": 1.0,
+   "iou_glb_vs": {
+    "hb": 1.0
+   },
+   "best_ref": "hb",
+   "vol_rel_err": 0.0,
+   "bbox_err": 0.0,
+   "bbox_err_rel": 0.0,
+   "probes_failed": [],
+   "iou_native_rest": 1.0,
+   "iou": 1.0,
+   "checks": [],
+   "checks_passed": 0,
+   "checks_total": 0
+  },
+  "valid": true,
+  "secs": 0.17
+ },
+ {
+  "task": "sc03_colonnade",
+  "category": "scene_assembly",
+  "hb": {
+   "ran": true,
+   "error": null,
+   "wall_ms": 3.22,
+   "script_ms": null,
+   "timeout": false,
+   "lint_count": 1,
+   "lint_errors": 0,
+   "lint_kinds": {
+    "FRAME": 1
+   },
+   "pass": true,
+   "n_objects": 14,
+   "n_ground_planes": 0,
+   "glb_anim_channels": 0,
+   "iou_glb": 1.0,
+   "iou_glb_vs": {
+    "bpy": 1.0
+   },
+   "best_ref": "bpy",
+   "vol_rel_err": 0.0,
+   "bbox_err": 0.0,
+   "bbox_err_rel": 0.0,
+   "probes_failed": [],
+   "iou_native_rest": 1.0,
+   "iou": 1.0,
+   "checks": [],
+   "checks_passed": 0,
+   "checks_total": 0
+  },
+  "bpy": {
+   "ran": true,
+   "error": null,
+   "wall_ms": 401.02,
+   "script_ms": 33.27,
+   "timeout": false,
+   "pass": true,
+   "n_objects": 14,
+   "n_ground_planes": 0,
+   "glb_anim_channels": 0,
+   "iou_glb": 1.0,
+   "iou_glb_vs": {
+    "hb": 1.0
+   },
+   "best_ref": "hb",
+   "vol_rel_err": 0.0,
+   "bbox_err": 0.0,
+   "bbox_err_rel": 0.0,
+   "probes_failed": [],
+   "iou_native_rest": 1.0,
+   "iou": 1.0,
+   "checks": [],
+   "checks_passed": 0,
+   "checks_total": 0
+  },
+  "valid": true,
+  "secs": 1.28
+ },
+ {
+  "task": "sc04_row_beside",
+  "category": "scene_assembly",
+  "hb": {
+   "ran": true,
+   "error": null,
+   "wall_ms": 3.4,
+   "script_ms": null,
+   "timeout": false,
+   "lint_count": 0,
+   "lint_errors": 0,
+   "lint_kinds": {},
+   "pass": true,
+   "n_objects": 4,
+   "n_ground_planes": 0,
+   "glb_anim_channels": 0,
+   "iou_glb": 1.0,
+   "iou_glb_vs": {
+    "bpy": 1.0
+   },
+   "best_ref": "bpy",
+   "vol_rel_err": 0.0,
+   "bbox_err": 0.0,
+   "bbox_err_rel": 0.0,
+   "probes_failed": [],
+   "iou_native_rest": 1.0,
+   "iou": 1.0,
+   "checks": [],
+   "checks_passed": 0,
+   "checks_total": 0
+  },
+  "bpy": {
+   "ran": true,
+   "error": null,
+   "wall_ms": 397.53,
+   "script_ms": 30.86,
+   "timeout": false,
+   "pass": true,
+   "n_objects": 4,
+   "n_ground_planes": 0,
+   "glb_anim_channels": 0,
+   "iou_glb": 1.0,
+   "iou_glb_vs": {
+    "hb": 1.0
+   },
+   "best_ref": "hb",
+   "vol_rel_err": 0.0,
+   "bbox_err": 0.0,
+   "bbox_err_rel": 0.0,
+   "probes_failed": [],
+   "iou_native_rest": 1.0,
+   "iou": 1.0,
+   "checks": [],
+   "checks_passed": 0,
+   "checks_total": 0
+  },
+  "valid": true,
+  "secs": 0.07
+ },
+ {
+  "task": "sc05_snowman",
+  "category": "scene_assembly",
+  "hb": {
+   "ran": true,
+   "error": null,
+   "wall_ms": 4.17,
+   "script_ms": null,
+   "timeout": false,
+   "lint_count": 1,
+   "lint_errors": 0,
+   "lint_kinds": {
+    "FRAME": 1
+   },
+   "pass": true,
+   "n_objects": 4,
+   "n_ground_planes": 0,
+   "glb_anim_channels": 0,
+   "iou_glb": 1.0,
+   "iou_glb_vs": {
+    "bpy": 1.0
+   },
+   "best_ref": "bpy",
+   "vol_rel_err": 0.0,
+   "bbox_err": 0.0,
+   "bbox_err_rel": 0.0,
+   "probes_failed": [],
+   "iou_native_rest": 1.0,
+   "iou": 1.0,
+   "checks": [
+    {
+     "type": "material",
+     "name": "carrot is orange",
+     "pass": true,
+     "detail": "nose [matte_plastic_1] ok"
+    }
+   ],
+   "checks_passed": 1,
+   "checks_total": 1
+  },
+  "bpy": {
+   "ran": true,
+   "error": null,
+   "wall_ms": 428.64,
+   "script_ms": 54.68,
+   "timeout": false,
+   "pass": true,
+   "n_objects": 4,
+   "n_ground_planes": 0,
+   "glb_anim_channels": 0,
+   "iou_glb": 1.0,
+   "iou_glb_vs": {
+    "hb": 1.0
+   },
+   "best_ref": "hb",
+   "vol_rel_err": 0.0,
+   "bbox_err": 0.0,
+   "bbox_err_rel": 0.0,
+   "probes_failed": [],
+   "iou_native_rest": 1.0,
+   "iou": 1.0,
+   "checks": [
+    {
+     "type": "material",
+     "name": "carrot is orange",
+     "pass": true,
+     "detail": "nose [carrot] ok"
+    }
+   ],
+   "checks_passed": 1,
+   "checks_total": 1
+  },
+  "valid": true,
+  "secs": 0.16
+ },
+ {
+  "task": "sc06_benches_radial",
+  "category": "scene_assembly",
+  "hb": {
+   "ran": true,
+   "error": null,
+   "wall_ms": 3.33,
+   "script_ms": null,
+   "timeout": false,
+   "lint_count": 1,
+   "lint_errors": 0,
+   "lint_kinds": {
+    "FRAME": 1
+   },
+   "pass": true,
+   "n_objects": 8,
+   "n_ground_planes": 0,
+   "glb_anim_channels": 0,
+   "iou_glb": 1.0,
+   "iou_glb_vs": {
+    "bpy": 1.0
+   },
+   "best_ref": "bpy",
+   "vol_rel_err": 0.0,
+   "bbox_err": 0.0,
+   "bbox_err_rel": 0.0,
+   "probes_failed": [],
+   "iou_native_rest": 1.0,
+   "iou": 1.0,
+   "checks": [],
+   "checks_passed": 0,
+   "checks_total": 0
+  },
+  "bpy": {
+   "ran": true,
+   "error": null,
+   "wall_ms": 403.41,
+   "script_ms": 35.54,
+   "timeout": false,
+   "pass": true,
+   "n_objects": 8,
+   "n_ground_planes": 0,
+   "glb_anim_channels": 0,
+   "iou_glb": 1.0,
+   "iou_glb_vs": {
+    "hb": 1.0
+   },
+   "best_ref": "hb",
+   "vol_rel_err": 0.0,
+   "bbox_err": 0.0,
+   "bbox_err_rel": 0.0,
+   "probes_failed": [],
+   "iou_native_rest": 1.0,
+   "iou": 1.0,
+   "checks": [],
+   "checks_passed": 0,
+   "checks_total": 0
+  },
+  "valid": true,
+  "secs": 0.25
+ }
+]

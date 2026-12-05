@@ -1,0 +1,93 @@
+{
+  "id": "ml02_glass_neon",
+  "category": "materials_lights_camera",
+  "features": [
+    "glass",
+    "emission"
+  ],
+  "prompt": "A solid glass sphere of radius 0.3 m rests on the ground at the origin. Its material is clear glass: transmission 1.0, IOR 1.45, roughness at most 0.05. Around it lies a neon ring: a torus with major radius 0.6 m and minor radius 0.03 m, lying flat on the ground (resting on it) and centered on the origin, with an emissive cyan material (emission color #00E5FF, emission strength 10).",
+  "probes": {
+    "solid": [
+      [
+        0.0,
+        0.0,
+        0.3
+      ],
+      [
+        0.6,
+        0.0,
+        0.03
+      ],
+      [
+        -0.6,
+        0.0,
+        0.03
+      ],
+      [
+        0.0,
+        0.6,
+        0.03
+      ]
+    ],
+    "empty": [
+      [
+        0.6,
+        0.0,
+        0.1
+      ],
+      [
+        0.0,
+        0.0,
+        0.65
+      ],
+      [
+        0.45,
+        0.0,
+        0.03
+      ],
+      [
+        0.0,
+        0.45,
+        0.03
+      ]
+    ]
+  },
+  "checks": [
+    {
+      "type": "material",
+      "name": "clear glass",
+      "at": [
+        0.0,
+        0.0,
+        0.3
+      ],
+      "transmission": [
+        0.95,
+        1.0
+      ],
+      "ior": [
+        1.43,
+        1.47
+      ],
+      "roughness": [
+        0.0,
+        0.05
+      ]
+    },
+    {
+      "type": "material",
+      "name": "cyan neon",
+      "at": [
+        0.6,
+        0.0,
+        0.03
+      ],
+      "emission_strength": [
+        9.5,
+        10.5
+      ],
+      "emission_color": "#00E5FF",
+      "color_tol": 0.15
+    }
+  ]
+}

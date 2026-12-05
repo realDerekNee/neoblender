@@ -1,0 +1,13 @@
+{
+  "id": "hs06_lbracket_extrude",
+  "category": "hard_surface",
+  "features": ["extrude", "csg"],
+  "prompt": "Model a flat L-shaped bracket: extrude this outline (x, y in meters, in the XY plane) straight up by 0.05 m, with its bottom face on the ground: (0, 0), (0.6, 0), (0.6, 0.1), (0.1, 0.1), (0.1, 0.5), (0, 0.5). Then drill two vertical through-holes of radius 0.025 m (at least 24 segments), centered at (x, y) = (0.35, 0.05) and (0.05, 0.3). Brushed aluminum.",
+  "probes": {
+    "solid": [[0.5, 0.05, 0.025], [0.05, 0.45, 0.025], [0.05, 0.05, 0.025], [0.2, 0.05, 0.025]],
+    "empty": [[0.35, 0.05, 0.025], [0.05, 0.3, 0.025], [0.3, 0.3, 0.025], [0.2, 0.05, 0.07]]
+  },
+  "checks": [
+    {"type": "material", "name": "aluminum is metallic", "at": [0.5, 0.05, 0.025], "metallic": [0.7, 1.0]}
+  ]
+}

@@ -1,0 +1,11 @@
+{
+  "id": "hs08_bent_pipe",
+  "category": "hard_surface",
+  "features": ["sweep"],
+  "prompt": "Model a bent pipe as a solid round tube of radius 0.06 m swept along the polyline (0, 0, 0.06) → (1.0, 0, 0.06) → (1.0, 0.8, 0.06) → (1.0, 0.8, 0.8). Both ends are capped so it is a closed solid. Use at least 16 segments around the tube. Copper.",
+  "probes": {
+    "solid": [[0.5, 0.0, 0.06], [1.0, 0.4, 0.06], [1.0, 0.8, 0.45], [0.05, 0.0, 0.06]],
+    "empty": [[0.5, 0.4, 0.06], [0.5, 0.0, 0.15], [1.0, 0.4, 0.2]]
+  },
+  "checks": []
+}

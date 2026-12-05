@@ -70,8 +70,9 @@ def parse_lint(stdout):
     for ln in lines:
         k = re.split(r"[\[:@]", ln, 1)[0]
         kinds[k] = kinds.get(k, 0) + 1
-    # "errors" = issues the lint itself treats as not-clean defects (not NEAR_GAP hints)
-    errors = sum(v for k, v in kinds.items() if k in ("TOPO", "INTERSECT", "FRAME", "ANIM", "WARN"))
+    # "errors" = geometry/animation defects. FRAME (camera clipping) and NEAR_GAP (hint) are reported in
+    # `kinds` but not counted: FRAME also fires on scripts that never declare a camera.
+    errors = sum(v for k, v in kinds.items() if k in ("TOPO", "INTERSECT", "ANIM", "WARN"))
     return {"count": len(lines), "errors": errors, "kinds": kinds, "lines": lines[:20]}
 
 

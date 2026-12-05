@@ -1,0 +1,11 @@
+{
+  "id": "hs03_hollow_cup",
+  "category": "hard_surface",
+  "features": ["shell"],
+  "prompt": "Model an open-top cylindrical cup standing on the ground, centered at the origin: outer radius 0.4 m, outer height 0.8 m. The side wall and the bottom are both 0.03 m thick and the top is open. Use at least 48 segments around. Glossy ceramic.",
+  "probes": {
+    "solid": [[0.385, 0.0, 0.4], [0.0, 0.0, 0.015], [-0.385, 0.0, 0.7], [0.0, 0.385, 0.1]],
+    "empty": [[0.0, 0.0, 0.5], [0.3, 0.0, 0.2], [0.0, 0.0, 0.06], [0.0, 0.0, 0.78]]
+  },
+  "checks": []
+}

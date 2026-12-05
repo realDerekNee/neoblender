@@ -1,0 +1,11 @@
+{
+  "id": "sc06_benches_radial",
+  "category": "scene_assembly",
+  "features": ["instancing", "per-instance-rotation"],
+  "prompt": "Model a round table with benches around it. Table: a cylindrical top of radius 0.6 m and thickness 0.04 m whose top surface is at z = 0.75 m, on a central cylindrical pedestal of radius 0.06 m running from the ground to the underside of the top; centered at the origin. Around it, six benches evenly spaced on a circle: bench k (k = 0…5) is at angle 60°·k counter-clockwise from +X, with its center 1.1 m from the origin. Each bench is a box 0.3 m deep (radial direction) × 0.6 m long (tangential direction) × 0.45 m tall, standing on the ground, oriented so its long side runs tangentially (bench k is rotated 60°·k about Z).",
+  "probes": {
+    "solid": [[0.3335, 1.0776, 0.225], [1.1, 0.25, 0.225], [0.0, 0.0, 0.74], [0.0, 0.0, 0.3], [-1.1, -0.25, 0.4]],
+    "empty": [[0.55, 1.2026, 0.225], [1.35, 0.0, 0.225], [0.3, 0.0, 0.3], [0.0, 0.0, 0.8], [-0.55, 1.2026, 0.225]]
+  },
+  "checks": []
+}

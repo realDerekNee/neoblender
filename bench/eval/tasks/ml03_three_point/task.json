@@ -1,0 +1,17 @@
+{
+  "id": "ml03_three_point",
+  "category": "materials_lights_camera",
+  "features": ["area-lights", "camera"],
+  "prompt": "Light a simple bust with classic three-point lighting. Geometry: a cylindrical pedestal of radius 0.12 m from the ground up to z = 1.2 m, and a sphere (the head) of radius 0.25 m resting on top of it, centered at z = 1.45 m. Lights, all area lights and each aimed at (0, 0, 1.4): key light 400 W at (2, −2, 2.5); fill light 150 W at (−2.5, −1.5, 1.8); rim light 250 W at (0, 2.5, 2.8). No other lights. Camera at (0, −4, 1.5) looking at (0, 0, 1.4) with a 50 mm lens.",
+  "probes": {
+    "solid": [[0.0, 0.0, 0.6], [0.0, 0.0, 1.45], [0.0, 0.0, 1.21]],
+    "empty": [[0.2, 0.0, 0.6], [0.0, 0.0, 1.75], [0.2, 0.0, 1.21]]
+  },
+  "checks": [
+    {"type": "light", "name": "key 400 W", "light_type": "AREA", "position": [2, -2, 2.5], "pos_tol": 0.05, "aim_at": [0, 0, 1.4], "angle_tol_deg": 3, "energy": [399, 401]},
+    {"type": "light", "name": "fill 150 W", "light_type": "AREA", "position": [-2.5, -1.5, 1.8], "pos_tol": 0.05, "aim_at": [0, 0, 1.4], "angle_tol_deg": 3, "energy": [149, 151]},
+    {"type": "light", "name": "rim 250 W", "light_type": "AREA", "position": [0, 2.5, 2.8], "pos_tol": 0.05, "aim_at": [0, 0, 1.4], "angle_tol_deg": 3, "energy": [249, 251]},
+    {"type": "light_count", "name": "exactly three lights", "min": 3, "max": 3},
+    {"type": "camera", "name": "50 mm camera", "position": [0, -4, 1.5], "pos_tol": 0.05, "look_at": [0, 0, 1.4], "angle_tol_deg": 1.5, "lens": [49.9, 50.1]}
+  ]
+}
