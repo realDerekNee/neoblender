@@ -305,7 +305,7 @@ export function installCapture({ fps, seed, maxPoints=50000 }) {
   function captureScene(r,s,c) {
     s.updateMatrixWorld(true);c.updateMatrixWorld(true);
     const frame={objects:{},meshes:{},materials:{},lights:[],cameras:[],textureRefs:{},deformation:{},environment:null,render:{},source:[],pointClouds:[],score:0};
-    let ambient=[0,0,0],materialEnv=null,sky=null;
+    let ambient=[0,0,0],hasHemisphere=false,materialEnv=null,sky=null;
     s.traverseVisible(o=>{
       if(o.isMesh) {
         if(o.isSky||o.material?.name==='SkyShader'){sky=o;return;}
@@ -321,7 +321,7 @@ export function installCapture({ fps, seed, maxPoints=50000 }) {
       else if(o.isLine || o.isSprite) warn('skipped',o.type+': raster primitive has no triangle mesh mapping');
       if(o.isLight) {
         const intensity=Math.max(0,finite(o.intensity,1)), color=col(o.color), p=o.getWorldPosition(o.position.clone());
-        if(o.isAmbientLight||o.isHemisphereLight){ambient=ambient.map((x,i)=>x+color[i]*intensity);if(o.isHemisphereLight)warn('approximate','HemisphereLight reduced to uniform ambient environment');return;}
+        if(o.isAmbientLight||o.isHemisphereLight){ambient=ambient.map((x,i)=>x+color[i]*intensity);if(o.isHemisphereLight){hasHemisphere=true;warn('approximate','HemisphereLight reduced to uniform ambient environment');}return;}
         let target=o.target?.getWorldPosition(o.position.clone());
         if(!target)target=o.position.clone().set(0,0,-1).applyMatrix4(o.matrixWorld);
         let kind, energy;
@@ -389,7 +389,15 @@ export function installCapture({ fps, seed, maxPoints=50000 }) {
       if(s.backgroundBlurriness>0)warn('approximate','Background blur not reproduced');
     }else{if(s.environment||materialEnv)warn('approximate','Environment/PMREM texture or RoomEnvironment replaced by studio environment; HDR orientation and lighting are not exact');if(s.background?.isTexture&&!frame.environment.camera_background_map)warn('skipped','Textured scene background');if(materialEnv)warn('approximate','Material envMap approximated through shared world');}
     if(s.fog)warn('approximate','Raster depth fog is camera-only, not physical scattering');
-    if(ambient.some(x=>x>0))warn('approximate','Ambient/hemisphere illumination mapped to uniform diffuse environment');
+    if(ambient.some(x=>x>0)){
+      if(!hasHemisphere&&!envKey&&!s.environment&&!materialEnv){
+        // Raster AmbientLight is diffuse irradiance, not a specular world;
+        // emissive surfaces are visible but don't inject additional light.
+        frame.environment.raster_lighting={ambient:clean(ambient.map(x=>x/Math.PI)),emission_visible_only:true,direct_rough:true};
+        exact.add('AmbientLight diffuse-only irradiance and camera-visible material emission recorded');
+        warn('approximate','Native source-light replay traces direct light and shadows on rough opaque surfaces, ideal specular/transmission paths still trace; Blender keeps its physical world/GI approximation');
+      }else warn('approximate','Ambient/hemisphere illumination mapped to uniform diffuse environment');
+    }
     const tone=r.toneMapping, outputColorSpace=r.outputColorSpace;
     const look=({0:'standard',1:'standard',2:'reinhard',3:'cineon',4:'aces-three',6:'agx-three',7:'neutral'})[tone]||'agx';
     if(tone===5||tone>7)warn('approximate','Custom tone mapping '+tone+' mapped to AgX');

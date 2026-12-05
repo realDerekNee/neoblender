@@ -94,6 +94,7 @@ struct Params {
     fwd1: [f32; 4],
     right1: [f32; 4],
     up1: [f32; 4],
+    raster_lighting: [f32; 4],
 }
 
 /// Convert f32 to IEEE 754 binary16 (half-precision float) for compact GPU vertex normals.
@@ -163,6 +164,141 @@ struct MatG {
     flags: u32,
 }
 
+// Separate image-map specialization: the DSL/WF pipelines retain their original
+// buffer layouts and never carry texture registers. Texture offsets index RGBA8.
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct ImageDescG {
+    info: [u32; 4],
+    row0: [f32; 4],
+    row1: [f32; 4],
+}
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct TexMatG {
+    ids0: [u32; 4],
+    ids1: [u32; 4],
+    factors: [f32; 4],
+}
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct TexTriG {
+    a: [f32; 4],
+    b: [f32; 4],
+    c: [f32; 4],
+}
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct TexSceneG {
+    bg: [u32; 4],
+    fog: [f32; 4],
+    fog_color: [f32; 4],
+}
+struct TextureBuffers {
+    pixels: Buffer,
+    desc: Buffer,
+    mats: Buffer,
+    uv: Buffer,
+    scene: Buffer,
+}
+fn texture_buffers(
+    dev: &ProtocolObject<dyn MTLDevice>,
+    ctx: &crate::pathtracer::Ctx,
+) -> Result<TextureBuffers, String> {
+    use crate::textures::LoadedMap;
+    let mut pixels = Vec::<u32>::new();
+    let mut offsets = std::collections::HashMap::<String, u32>::new();
+    let mut desc = Vec::<ImageDescG>::new();
+    let mut add = |map: Option<&LoadedMap>| -> Result<u32, String> {
+        let Some(map) = map else { return Ok(u32::MAX) };
+        let offset = if let Some(&o) = offsets.get(&map.spec.path) {
+            o
+        } else {
+            let o = u32::try_from(pixels.len()).map_err(|_| "texture atlas exceeds u32")?;
+            pixels.extend(
+                map.image
+                    .rgba
+                    .chunks_exact(4)
+                    .map(|p| u32::from_le_bytes([p[0], p[1], p[2], p[3]])),
+            );
+            offsets.insert(map.spec.path.clone(), o);
+            o
+        };
+        let wrap = |w| match w {
+            1000 => 0,
+            1002 => 2,
+            _ => 1,
+        };
+        let flags = (map.spec.srgb as u32)
+            | ((map.spec.flip_y as u32) << 1)
+            | ((map.spec.nearest as u32) << 2)
+            | (((map.spec.uv_set == 1) as u32) << 3)
+            | (wrap(map.spec.wrap_s) << 4)
+            | (wrap(map.spec.wrap_t) << 6);
+        let m = map.spec.transform;
+        let i = desc.len() as u32;
+        desc.push(ImageDescG {
+            info: [offset, map.image.width, map.image.height, flags],
+            row0: [m[0], m[3], m[6], 0.],
+            row1: [m[1], m[4], m[7], 0.],
+        });
+        Ok(i)
+    };
+    let mut mats = Vec::with_capacity(ctx.mats.len());
+    for mi in &ctx.mats {
+        let mut tm = TexMatG {
+            ids0: [u32::MAX; 4],
+            ids1: [u32::MAX, u32::MAX, u32::MAX, 0],
+            factors: [1., 1., 0., 0.],
+        };
+        if let Some(m) = &mi.maps {
+            tm.ids0 = [
+                add(m.base.as_ref())?,
+                add(m.rough.as_ref())?,
+                add(m.metallic.as_ref())?,
+                add(m.emission.as_ref())?,
+            ];
+            tm.ids1 = [
+                add(m.alpha.as_ref())?,
+                add(m.normal.as_ref())?,
+                add(m.ao.as_ref())?,
+                1 | ((m.transparent as u32) << 1) | ((m.unlit as u32) << 2),
+            ];
+            tm.factors = [m.scale[0], m.scale[1], m.ao_strength, m.alpha_test];
+        }
+        mats.push(tm);
+    }
+    let bg = add(ctx.camera_background_map.as_ref())?;
+    let mut scene = TexSceneG {
+        bg: [bg, 0, 0, 0],
+        fog: [0.; 4],
+        fog_color: [0.; 4],
+    };
+    if let Some(fog) = &ctx.raster_fog {
+        scene.fog = [fog.near, fog.far, fog.density, 1.];
+        scene.fog_color = v4(fog.color, 0.);
+    }
+    let uv: Vec<_> = ctx
+        .tris
+        .iter()
+        .map(|t| {
+            let pair = |a: [f32; 2], b: [f32; 2]| [a[0], a[1], b[0], b[1]];
+            TexTriG {
+                a: pair(t.uv0, t.extra_uv[0]),
+                b: pair(t.uv1, t.extra_uv[1]),
+                c: pair(t.uv2, t.extra_uv[2]),
+            }
+        })
+        .collect();
+    Ok(TextureBuffers {
+        pixels: buf_with(dev, &pixels).ok_or("texture pixels")?,
+        desc: buf_with(dev, &desc).ok_or("texture desc")?,
+        mats: buf_with(dev, &mats).ok_or("texture mats")?,
+        uv: buf_with(dev, &uv).ok_or("texture uv")?,
+        scene: buf_with(dev, &[scene]).ok_or("texture scene")?,
+    })
+}
+
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
 struct LightG {
@@ -186,7 +322,7 @@ struct MeshL {
     le: [f32; 4],
 }
 
-const _: () = assert!(std::mem::size_of::<Params>() == 288);
+const _: () = assert!(std::mem::size_of::<Params>() == 304);
 const _: () = assert!(std::mem::size_of::<TriG>() == 48);
 const _: () = assert!(std::mem::size_of::<MatG>() == 96);
 const _: () = assert!(std::mem::size_of::<LightG>() == 96);
@@ -343,14 +479,19 @@ struct Gpu {
     queue: Retained<ProtocolObject<dyn MTLCommandQueue>>,
     lib: Retained<ProtocolObject<dyn MTLLibrary>>,
     /// Specialized megakernel pipelines indexed by the alpha, volume and transmission feature bits.
-    psos: [OnceLock<Result<Pso, String>>; 8],
+    psos: [OnceLock<Result<Pso, String>>; 32],
     /// Wavefront unspecialized helper pipelines.
     wf_common: OnceLock<Result<WfCommonPsos, String>>,
     /// Auxiliary coherent ideal-specular guide pass, with/without alpha transparency.
     guide_psos: [OnceLock<Result<Pso, String>>; 2],
+    compact_guide_psos: [OnceLock<Result<Pso, String>>; 2],
+    mark_guide_psos: [OnceLock<Result<Pso, String>>; 2],
+    prep_guide_pso: OnceLock<Result<Pso, String>>,
+    history_seed_psos: [OnceLock<Result<Pso, String>>; 2],
+    history_validate_pso: OnceLock<Result<Pso, String>>,
     guide_random: Buffer,
     /// Wavefront specialized `(intersect, shade, shadow)` pipelines.
-    wf_spec: [OnceLock<Result<WfSpecPsos, String>>; 8],
+    wf_spec: [OnceLock<Result<WfSpecPsos, String>>; 16],
     /// Static lookup tables (identical for every render).
     tab: Buffer,
     sobol: Buffer,
@@ -374,6 +515,17 @@ impl Gpu {
         has_volume: bool,
         has_transmission: bool,
     ) -> Result<Pso, String> {
+        self.make_spec_pso_features(name, has_transparent, has_volume, has_transmission, false, false)
+    }
+    fn make_spec_pso_features(
+        &self,
+        name: &str,
+        has_transparent: bool,
+        has_volume: bool,
+        has_transmission: bool,
+        textured: bool,
+        raster: bool,
+    ) -> Result<Pso, String> {
         let fc = MTLFunctionConstantValues::new();
         let ht = has_transparent;
         let hv = has_volume;
@@ -393,6 +545,16 @@ impl Gpu {
                 NonNull::new(&hs as *const bool as *mut c_void).unwrap(),
                 MTLDataType::Bool,
                 2,
+            );
+            fc.setConstantValue_type_atIndex(
+                NonNull::new(&textured as *const bool as *mut c_void).unwrap(),
+                MTLDataType::Bool,
+                3,
+            );
+            fc.setConstantValue_type_atIndex(
+                NonNull::new(&raster as *const bool as *mut c_void).unwrap(),
+                MTLDataType::Bool,
+                4,
             );
         }
         let func = self
@@ -419,10 +581,25 @@ impl Gpu {
         has_transparent: bool,
         has_volume: bool,
         has_transmission: bool,
+        textured: bool,
+        raster: bool,
     ) -> Result<&ProtocolObject<dyn MTLComputePipelineState>, String> {
-        let idx = (has_transparent as usize) | ((has_volume as usize) << 1) | ((has_transmission as usize) << 2);
+        let idx = (has_transparent as usize)
+            | ((has_volume as usize) << 1)
+            | ((has_transmission as usize) << 2)
+            | ((textured as usize) << 3)
+            | ((raster as usize) << 4);
         self.psos[idx]
-            .get_or_init(|| self.make_spec_pso("render", has_transparent, has_volume, has_transmission))
+            .get_or_init(|| {
+                self.make_spec_pso_features(
+                    "render",
+                    has_transparent,
+                    has_volume,
+                    has_transmission,
+                    textured,
+                    raster,
+                )
+            })
             .as_deref()
             .map_err(|e| e.clone())
     }
@@ -442,13 +619,29 @@ impl Gpu {
             .map_err(|e| e.clone())
     }
 
-    fn wf_spec(&self, has_transparent: bool, has_volume: bool, has_transmission: bool) -> Result<&WfSpecPsos, String> {
-        let idx = (has_transparent as usize) | ((has_volume as usize) << 1) | ((has_transmission as usize) << 2);
+    fn wf_spec(
+        &self,
+        has_transparent: bool,
+        has_volume: bool,
+        has_transmission: bool,
+        raster: bool,
+    ) -> Result<&WfSpecPsos, String> {
+        let idx = (has_transparent as usize)
+            | ((has_volume as usize) << 1)
+            | ((has_transmission as usize) << 2)
+            | ((raster as usize) << 3);
         self.wf_spec[idx]
             .get_or_init(|| {
                 Ok(WfSpecPsos {
                     intersect: self.make_spec_pso("wf_intersect", has_transparent, has_volume, has_transmission)?,
-                    shade: self.make_spec_pso("wf_shade", has_transparent, has_volume, has_transmission)?,
+                    shade: self.make_spec_pso_features(
+                        "wf_shade",
+                        has_transparent,
+                        has_volume,
+                        has_transmission,
+                        false,
+                        raster,
+                    )?,
                     shadow: self.make_spec_pso("wf_shadow", has_transparent, has_volume, has_transmission)?,
                 })
             })
@@ -598,6 +791,11 @@ fn init() -> Result<Gpu, String> {
         psos: std::array::from_fn(|_| OnceLock::new()),
         wf_common: OnceLock::new(),
         guide_psos: [OnceLock::new(), OnceLock::new()],
+        compact_guide_psos: [OnceLock::new(), OnceLock::new()],
+        mark_guide_psos: [OnceLock::new(), OnceLock::new()],
+        prep_guide_pso: OnceLock::new(),
+        history_seed_psos: [OnceLock::new(), OnceLock::new()],
+        history_validate_pso: OnceLock::new(),
         guide_random,
         wf_spec: std::array::from_fn(|_| OnceLock::new()),
         tab,
@@ -636,19 +834,101 @@ fn enqueue_ideal_guides(
         3 => spp.clamp(8, 12),
         _ => spp.clamp(16, 32),
     };
-    let pso = g.guide_psos[has_transparent as usize]
-        .get_or_init(|| g.make_spec_pso("ideal_guides", has_transparent, false, true))
+    let lanes = neoblender_ir::envvar::var("GUIDE_COMPACT")
+        .ok()
+        .and_then(|v| v.parse::<u32>().ok())
+        .map(|n| if n == 1 { 32 } else { n })
+        .filter(|n| [2, 4, 8, 16, 32].contains(n))
+        .unwrap_or(0);
+    let compact = lanes != 0;
+    let pso = (if compact { &g.compact_guide_psos } else { &g.guide_psos })[has_transparent as usize]
+        .get_or_init(|| {
+            g.make_spec_pso(
+                if compact {
+                    "compact_ideal_guides"
+                } else {
+                    "ideal_guides"
+                },
+                has_transparent,
+                false,
+                true,
+            )
+        })
         .as_ref()
         .map_err(|e| e.clone())?;
     let cb = g.queue.commandBuffer().ok_or("guide command buffer")?;
     let enc = cb.computeCommandEncoder().ok_or("guide encoder")?;
-    enc.setComputePipelineState(pso);
     for a in [as_opaque, as_transp] {
         enc.useResource_usage(ProtocolObject::from_ref(a), MTLResourceUsage::Read);
     }
     for vb in vbufs {
         enc.useResource_usage(ProtocolObject::from_ref(&**vb), MTLResourceUsage::Read);
     }
+    let compact_buffers = if compact {
+        let mark = g.mark_guide_psos[has_transparent as usize]
+            .get_or_init(|| g.make_spec_pso("mark_ideal_guides", has_transparent, false, true))
+            .as_ref()
+            .map_err(|e| e.clone())?;
+        let prep = g
+            .prep_guide_pso
+            .get_or_init(|| g.make_plain_pso("prep_ideal_guides"))
+            .as_ref()
+            .map_err(|e| e.clone())?;
+        let npx = params.width as usize * params.height as usize;
+        let q = g
+            .dev
+            .newBufferWithLength_options(npx * 4, MTLResourceOptions::StorageModePrivate)
+            .ok_or("guide queue")?;
+        let ctrl = buf_with(&g.dev, &[0u32; 4]).ok_or("guide count")?;
+        enc.setComputePipelineState(mark);
+        unsafe {
+            enc.setBytes_length_atIndex(
+                NonNull::new(&params as *const Params as *mut c_void).unwrap(),
+                std::mem::size_of::<Params>(),
+                0,
+            );
+            for (i, b) in [tris, mats, p2t].iter().enumerate() {
+                enc.setBuffer_offset_atIndex(Some(b), 0, i + 1);
+            }
+            enc.setAccelerationStructure_atBufferIndex(Some(as_opaque), 4);
+            enc.setAccelerationStructure_atBufferIndex(Some(as_transp), 5);
+            enc.setBuffer_offset_atIndex(Some(&q), 0, 6);
+            enc.setBuffer_offset_atIndex(Some(&ctrl), 0, 7);
+        }
+        enc.dispatchThreads_threadsPerThreadgroup(
+            MTLSize {
+                width: npx,
+                height: 1,
+                depth: 1,
+            },
+            MTLSize {
+                width: 128,
+                height: 1,
+                depth: 1,
+            },
+        );
+        enc.setComputePipelineState(prep);
+        unsafe {
+            enc.setBuffer_offset_atIndex(Some(&ctrl), 0, 0);
+            enc.setBytes_length_atIndex(NonNull::new(&lanes as *const u32 as *mut c_void).unwrap(), 4, 1);
+        }
+        enc.dispatchThreads_threadsPerThreadgroup(
+            MTLSize {
+                width: 1,
+                height: 1,
+                depth: 1,
+            },
+            MTLSize {
+                width: 1,
+                height: 1,
+                depth: 1,
+            },
+        );
+        Some((q, ctrl))
+    } else {
+        None
+    };
+    enc.setComputePipelineState(pso);
     unsafe {
         enc.setBytes_length_atIndex(
             NonNull::new(&params as *const Params as *mut c_void).unwrap(),
@@ -666,18 +946,35 @@ fn enqueue_ideal_guides(
         enc.setBuffer_offset_atIndex(Some(acc_a), 0, 11);
         enc.setBuffer_offset_atIndex(Some(acc_n), 0, 12);
     }
-    enc.dispatchThreads_threadsPerThreadgroup(
-        MTLSize {
-            width: params.width as usize,
-            height: params.height as usize,
-            depth: 1,
-        },
-        MTLSize {
-            width: 8,
-            height: 8,
-            depth: 1,
-        },
-    );
+    if let Some((q, ctrl)) = &compact_buffers {
+        unsafe {
+            enc.setBuffer_offset_atIndex(Some(q), 0, 13);
+            enc.setBuffer_offset_atIndex(Some(ctrl), 0, 14);
+            enc.setBytes_length_atIndex(NonNull::new(&lanes as *const u32 as *mut c_void).unwrap(), 4, 15);
+            enc.dispatchThreadgroupsWithIndirectBuffer_indirectBufferOffset_threadsPerThreadgroup(
+                ctrl,
+                4,
+                MTLSize {
+                    width: 128,
+                    height: 1,
+                    depth: 1,
+                },
+            );
+        }
+    } else {
+        enc.dispatchThreads_threadsPerThreadgroup(
+            MTLSize {
+                width: params.width as usize,
+                height: params.height as usize,
+                depth: 1,
+            },
+            MTLSize {
+                width: 8,
+                height: 8,
+                depth: 1,
+            },
+        );
+    }
     enc.endEncoding();
     cb.commit();
     Ok(cb)
@@ -688,6 +985,7 @@ fn guide_mode() -> u32 {
         Some("integrated") => 1,
         Some("dominant") => 2,
         Some("reduced") => 3,
+        Some("full") => 4,
         _ => 0,
     }
 }
@@ -746,7 +1044,7 @@ fn mat_g(mi: &crate::pathtracer::MatInfo) -> MatG {
         proc_: if mi.has_proc { proc_ } else { 0 },
         pscale,
         pa,
-        flags: mi.bump.is_some() as u32,
+        flags: (mi.bump.is_some() as u32) | ((mi.maps.as_ref().is_some_and(|m| m.has_alpha()) as u32) << 1),
     }
 }
 
@@ -906,7 +1204,8 @@ pub(crate) fn render(
         let mut verts: [Vec<f32>; 2] = [Vec::new(), Vec::new()];
         let mut ids: [Vec<u32>; 2] = [Vec::new(), Vec::new()];
         for (i, t) in tris.iter().enumerate() {
-            let k = (ctx.mats[t.mat_idx as usize].transparency > 0.0) as usize;
+            let mi = &ctx.mats[t.mat_idx as usize];
+            let k = (mi.transparency > 0.0 || mi.maps.as_ref().is_some_and(|m| m.has_alpha())) as usize;
             let v1 = [t.v0[0] + t.e1[0], t.v0[1] + t.e1[1], t.v0[2] + t.e1[2]];
             let v2 = [t.v0[0] + t.e2[0], t.v0[1] + t.e2[1], t.v0[2] + t.e2[2]];
             verts[k].extend_from_slice(&t.v0);
@@ -1056,6 +1355,10 @@ pub(crate) fn render(
         has_transparent: has_transparent as u32,
         n_opaque,
         fog_color_density: v4(ctx.fog_color, ctx.fog_density),
+        raster_lighting: v4(
+            ctx.raster_ambient,
+            ((ctx.raster_emission_visible as u32) | ((ctx.raster_direct_rough as u32) << 1)) as f32,
+        ),
         ..Default::default()
     };
 
@@ -1074,11 +1377,20 @@ pub(crate) fn render(
     let adaptive_min_spp = if spp > 16 { 8u32 } else { 4u32.min(spp) };
     params.adaptive_threshold = adaptive_threshold;
     params.adaptive_min_spp = adaptive_min_spp;
-    let use_wf = match neoblender_ir::envvar::var("WAVEFRONT").ok().as_deref() {
-        Some("0") => false,
-        Some("1") => true,
-        _ => has_transmission || has_transparent,
+    let textured =
+        ctx.mats.iter().any(|m| m.maps.is_some()) || ctx.camera_background_map.is_some() || ctx.raster_fog.is_some();
+    let texture_data = if textured {
+        Some(texture_buffers(dev, ctx)?)
+    } else {
+        None
     };
+    let raster = params.raster_lighting.iter().any(|x| *x != 0.);
+    let use_wf = !textured
+        && match neoblender_ir::envvar::var("WAVEFRONT").ok().as_deref() {
+            Some("0") => false,
+            Some("1") => true,
+            _ => has_transmission || has_transparent,
+        };
 
     let mut cbs = Vec::new();
     let mut _wf_guard_hold = None;
@@ -1087,7 +1399,7 @@ pub(crate) fn render(
     let batch;
     if use_wf {
         let wfc = g.wf_common()?;
-        let wfs = g.wf_spec(has_transparent, has_volume, has_transmission)?;
+        let wfs = g.wf_spec(has_transparent, has_volume, has_transmission, raster)?;
         const WF_MAX_PATHS: usize = 1_310_720;
         let max_b = ((WF_MAX_PATHS / npx.max(1)) as u32).clamp(1, spp);
         batch = if adaptive_threshold > 0.0 { max_b.min(4) } else { max_b };
@@ -1374,7 +1686,7 @@ pub(crate) fn render(
         }
         _wf_guard_hold = Some(wf_guard);
     } else {
-        let pso = g.pso(has_transparent, has_volume, has_transmission)?;
+        let pso = g.pso(has_transparent, has_volume, has_transmission, textured, raster)?;
         // --- dispatch: a few samples per command buffer keeps each one far below the GPU watchdog ----
         let max_b = ((PATHS_PER_DISPATCH / npx.max(1)) as u32).clamp(1, spp);
         batch = if adaptive_threshold > 0.0 {
@@ -1442,6 +1754,11 @@ pub(crate) fn render(
                 for (b, i) in bufs {
                     enc.setBuffer_offset_atIndex(Some(b), 0, i);
                 }
+                if let Some(t) = &texture_data {
+                    for (i, b) in [&t.pixels, &t.desc, &t.mats, &t.uv, &t.scene].iter().enumerate() {
+                        enc.setBuffer_offset_atIndex(Some(b), 0, 23 + i);
+                    }
+                }
             }
             for a in accels {
                 enc.useResource_usage(ProtocolObject::from_ref(&**a), MTLResourceUsage::Read);
@@ -1466,7 +1783,7 @@ pub(crate) fn render(
             cbs.push(cb);
         }
     }
-    let has_guides = needs_ideal_guides(&mats) && guide_mode() != 1;
+    let has_guides = !textured && needs_ideal_guides(&mats) && guide_mode() != 1;
     if has_guides {
         cbs.push(enqueue_ideal_guides(
             g,
@@ -1792,6 +2109,39 @@ fn read_anim_acc(
     }
 }
 
+/// Opt-in approximate radiance reuse. Each alternating animation session
+/// owns its previous geometry/primary hits/accumulation (usually N-2).
+struct AnimHistory {
+    cap: usize,
+    params: Option<Params>,
+    old_triv: Buffer,
+    old_hits: Buffer,
+    hits: Buffer,
+    c: Buffer,
+    a: Buffer,
+    n: Buffer,
+    reuse: Buffer,
+}
+impl AnimHistory {
+    fn new(dev: &ProtocolObject<dyn MTLDevice>, npx: usize, tri_bytes: usize) -> Result<Self, String> {
+        let mk = |n| {
+            dev.newBufferWithLength_options(n, MTLResourceOptions::StorageModePrivate)
+                .ok_or("history buffer")
+        };
+        Ok(Self {
+            cap: npx,
+            params: None,
+            old_triv: mk(tri_bytes)?,
+            old_hits: mk(npx * 16)?,
+            hits: mk(npx * 16)?,
+            c: mk(npx * 16)?,
+            a: mk(npx * 16)?,
+            n: mk(npx * 16)?,
+            reuse: mk(npx * 8)?,
+        })
+    }
+}
+
 /// Persistent Metal animation session: builds hardware acceleration structures (with `Refit` usage)
 /// and uploads static buffers ONCE, then incrementally patches only dirty object triangle ranges
 /// and refits the AS in-place per frame / motion-blur sub-step.
@@ -1833,6 +2183,7 @@ pub(crate) struct GpuAnimSession {
     env_solid: u32,
     env_solid_color: [f32; 4],
     camera_bg: [f32; 4],
+    raster_lighting: [f32; 4],
     n_sel: u32,
     max_bounce: u32,
     fog_color: [f32; 3],
@@ -1846,6 +2197,8 @@ pub(crate) struct GpuAnimSession {
     deferred_event: Option<Retained<ProtocolObject<dyn MTLEvent>>>,
     event_value: u64,
     last_trace: Option<Retained<ProtocolObject<dyn MTLCommandBuffer>>>,
+    history: Option<AnimHistory>,
+    texture_data: Option<TextureBuffers>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -1957,7 +2310,8 @@ impl GpuAnimSession {
         let mut ids: [Vec<u32>; 2] = [Vec::new(), Vec::new()];
         let mut tri_to_slot = Vec::with_capacity(tris.len());
         for (i, t) in tris.iter().enumerate() {
-            let k = (ctx.mats[t.mat_idx as usize].transparency > 0.0) as usize;
+            let mi = &ctx.mats[t.mat_idx as usize];
+            let k = (mi.transparency > 0.0 || mi.maps.as_ref().is_some_and(|m| m.has_alpha())) as usize;
             let local_idx = ids[k].len() as u32;
             tri_to_slot.push((k as u8, local_idx));
             let v1 = [t.v0[0] + t.e1[0], t.v0[1] + t.e1[1], t.v0[2] + t.e1[2]];
@@ -2065,6 +2419,10 @@ impl GpuAnimSession {
                 ctx.camera_background.unwrap_or([0.; 3]),
                 ctx.camera_background.is_some() as u32 as f32,
             ),
+            raster_lighting: v4(
+                ctx.raster_ambient,
+                ((ctx.raster_emission_visible as u32) | ((ctx.raster_direct_rough as u32) << 1)) as f32,
+            ),
             n_sel: ls.sel_pdf.len() as u32,
             max_bounce: ctx.max_bounce,
             fog_color: ctx.fog_color,
@@ -2077,6 +2435,15 @@ impl GpuAnimSession {
             deferred_event: None,
             event_value: 0,
             last_trace: None,
+            history: None,
+            texture_data: if ctx.mats.iter().any(|m| m.maps.is_some())
+                || ctx.camera_background_map.is_some()
+                || ctx.raster_fog.is_some()
+            {
+                Some(texture_buffers(dev, ctx)?)
+            } else {
+                None
+            },
             profile: GpuAnimProfile {
                 build_gpu_ms: initial_build_ms,
                 builds: 1,
@@ -2309,19 +2676,105 @@ impl GpuAnimSession {
             fwd1: cam1.map_or([0.0; 4], |c| v4(c.fwd, 0.0)),
             right1: cam1.map_or([0.0; 4], |c| v4(c.right, 0.0)),
             up1: cam1.map_or([0.0; 4], |c| v4(c.up, 0.0)),
+            raster_lighting: self.raster_lighting,
         };
 
-        let use_wf = match neoblender_ir::envvar::var("WAVEFRONT").ok().as_deref() {
-            Some("0") => false,
-            Some("1") => true,
-            _ => self.has_transmission || self.has_transparent || has_volume,
-        };
+        let raster = self.raster_lighting.iter().any(|x| *x != 0.);
+        let use_wf = self.texture_data.is_none()
+            && match neoblender_ir::envvar::var("WAVEFRONT").ok().as_deref() {
+                Some("0") => false,
+                Some("1") => true,
+                _ => self.has_transmission || self.has_transparent || has_volume,
+            };
 
         let mut cbs = TraceCommands::default();
+        let history_spp = neoblender_ir::envvar::var("ANIM_HISTORY")
+            .ok()
+            .and_then(|v| v.parse::<u32>().ok())
+            .unwrap_or(0)
+            .min(total_spp.saturating_sub(4));
+        let history_on = history_spp > 0
+            && finalize
+            && sample_start == 0
+            && sample_count == total_spp
+            && cam1.is_none()
+            && denoise
+            && !has_volume
+            && self.texture_data.is_none();
+        if history_on {
+            if self.history.as_ref().is_none_or(|x| x.cap != npx) {
+                self.history = Some(AnimHistory::new(dev, npx, self.b_triv.length())?);
+            }
+            let hist = self.history.as_ref().unwrap();
+            params.guide_mode |= 0x100;
+            params.adaptive_threshold = 0.;
+            let prev = hist.params.unwrap_or(params);
+            let config = [hist.params.is_some() as u32, history_spp];
+            let pso = g.history_seed_psos[self.has_transparent as usize]
+                .get_or_init(|| g.make_spec_pso("history_seed", self.has_transparent, false, false))
+                .as_ref()
+                .map_err(|e| e.clone())?;
+            let cb = g.queue.commandBuffer().ok_or("history command")?;
+            let enc = cb.computeCommandEncoder().ok_or("history encoder")?;
+            enc.setComputePipelineState(pso);
+            unsafe {
+                for (i, p) in [&params, &prev].iter().enumerate() {
+                    enc.setBytes_length_atIndex(
+                        NonNull::new(*p as *const Params as *mut c_void).unwrap(),
+                        std::mem::size_of::<Params>(),
+                        i,
+                    );
+                }
+                for (b, i) in [
+                    (&self.b_tris, 2),
+                    (&self.b_triv, 3),
+                    (&hist.old_triv, 4),
+                    (&self.b_mats, 5),
+                    (&self.b_p2t, 6),
+                    (&hist.old_hits, 9),
+                    (&hist.hits, 10),
+                    (&hist.c, 11),
+                    (&hist.a, 12),
+                    (&hist.n, 13),
+                    (&acc_c, 14),
+                    (&acc_a, 15),
+                    (&acc_n, 16),
+                    (&hist.reuse, 17),
+                ] {
+                    enc.setBuffer_offset_atIndex(Some(b), 0, i);
+                }
+                enc.setAccelerationStructure_atBufferIndex(Some(as_opaque), 7);
+                enc.setAccelerationStructure_atBufferIndex(Some(as_transp), 8);
+                enc.setBytes_length_atIndex(NonNull::new(config.as_ptr() as *mut c_void).unwrap(), 8, 18);
+            }
+            for a in &self.accels {
+                enc.useResource_usage(ProtocolObject::from_ref(&**a), MTLResourceUsage::Read);
+            }
+            for v in &self.vbufs {
+                enc.useResource_usage(ProtocolObject::from_ref(&**v), MTLResourceUsage::Read);
+            }
+            enc.dispatchThreads_threadsPerThreadgroup(
+                MTLSize {
+                    width: npx,
+                    height: 1,
+                    depth: 1,
+                },
+                MTLSize {
+                    width: 128,
+                    height: 1,
+                    depth: 1,
+                },
+            );
+            enc.endEncoding();
+            cb.commit();
+            cbs.push(cb);
+        } else {
+            self.history = None;
+        }
         let mut _wf_guard_hold = None;
         if use_wf {
             let wfc = g.wf_common()?;
-            let wfs = g.wf_spec(self.has_transparent, has_volume, self.has_transmission)?;
+            let wfs = g.wf_spec(self.has_transparent, has_volume, self.has_transmission, raster)?;
             const WF_MAX_PATHS: usize = 1_310_720;
             let batch = ((WF_MAX_PATHS / npx.max(1)) as u32)
                 .clamp(1, sample_count)
@@ -2556,7 +3009,13 @@ impl GpuAnimSession {
             }
             _wf_guard_hold = Some(wf_guard);
         } else {
-            let pso = g.pso(self.has_transparent, has_volume, self.has_transmission)?;
+            let pso = g.pso(
+                self.has_transparent,
+                has_volume,
+                self.has_transmission,
+                self.texture_data.is_some(),
+                raster,
+            )?;
             let mut done = 0;
             while done < sample_count {
                 params.sample_start = sample_start + done;
@@ -2597,6 +3056,11 @@ impl GpuAnimSession {
                     for (b, i) in bufs {
                         enc.setBuffer_offset_atIndex(Some(b), 0, i);
                     }
+                    if let Some(t) = &self.texture_data {
+                        for (i, b) in [&t.pixels, &t.desc, &t.mats, &t.uv, &t.scene].iter().enumerate() {
+                            enc.setBuffer_offset_atIndex(Some(b), 0, 23 + i);
+                        }
+                    }
                 }
                 for a in &self.accels {
                     enc.useResource_usage(ProtocolObject::from_ref(&**a), MTLResourceUsage::Read);
@@ -2631,7 +3095,91 @@ impl GpuAnimSession {
             return Ok(None);
         }
 
-        if self.has_ideal_guide && guide_mode() != 1 && sample_start == 0 && sample_count == total_spp && denoise {
+        if history_on {
+            let hist = self.history.as_mut().unwrap();
+            let pso = g
+                .history_validate_pso
+                .get_or_init(|| g.make_plain_pso("history_validate"))
+                .as_ref()
+                .map_err(|e| e.clone())?;
+            let stats = buf_with(dev, &[0u32; 2]).ok_or("history stats")?;
+            let stats_on = neoblender_ir::envvar::var_os("HISTORY_STATS").is_some() as u32;
+            let cb = g.queue.commandBuffer().ok_or("history finalize command")?;
+            let enc = cb.computeCommandEncoder().ok_or("history validate encoder")?;
+            enc.setComputePipelineState(pso);
+            unsafe {
+                enc.setBytes_length_atIndex(
+                    NonNull::new(&params as *const Params as *mut c_void).unwrap(),
+                    std::mem::size_of::<Params>(),
+                    0,
+                );
+                for (i, b) in [
+                    &hist.reuse,
+                    &hist.c,
+                    &hist.a,
+                    &hist.n,
+                    &acc_c,
+                    &acc_a,
+                    &acc_n,
+                    &hist.hits,
+                    &stats,
+                ]
+                .iter()
+                .enumerate()
+                {
+                    enc.setBuffer_offset_atIndex(Some(b), 0, i + 1);
+                }
+                enc.setBytes_length_atIndex(NonNull::new(&stats_on as *const u32 as *mut c_void).unwrap(), 4, 10);
+            }
+            enc.dispatchThreads_threadsPerThreadgroup(
+                MTLSize {
+                    width: npx,
+                    height: 1,
+                    depth: 1,
+                },
+                MTLSize {
+                    width: 128,
+                    height: 1,
+                    depth: 1,
+                },
+            );
+            enc.endEncoding();
+            let blit = cb.blitCommandEncoder().ok_or("history copy")?;
+            unsafe {
+                for (src, dst, len) in [
+                    (&acc_c, &hist.c, npx * 16),
+                    (&acc_a, &hist.a, npx * 16),
+                    (&acc_n, &hist.n, npx * 16),
+                    (&hist.hits, &hist.old_hits, npx * 16),
+                    (&self.b_triv, &hist.old_triv, self.b_triv.length()),
+                ] {
+                    blit.copyFromBuffer_sourceOffset_toBuffer_destinationOffset_size(src, 0, dst, 0, len);
+                }
+            }
+            blit.endEncoding();
+            cb.commit();
+            if stats_on != 0 {
+                cb.waitUntilCompleted();
+                unsafe {
+                    let ptr = stats.contents().as_ptr() as *const u32;
+                    eprintln!(
+                        "nb: history kept {} samples, rejected {} pixels, out of {} pixels",
+                        *ptr,
+                        *ptr.add(1),
+                        npx
+                    );
+                }
+            }
+            cbs.push(cb);
+            hist.params = Some(params);
+        }
+        if self.texture_data.is_none()
+            && self.has_ideal_guide
+            && guide_mode() != 1
+            && sample_start == 0
+            && sample_count == total_spp
+            && denoise
+        {
             cbs.push(enqueue_ideal_guides(
                 g,
                 params,
@@ -2649,7 +3197,7 @@ impl GpuAnimSession {
                 &acc_n,
             )?);
         }
-        let inv = if anim_adaptive > 0. {
+        let inv = if anim_adaptive > 0. || history_on {
             0.
         } else {
             1.0 / total_spp.max(1) as f32

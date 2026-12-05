@@ -28,6 +28,8 @@ constant bool FC_HAS_VOLUME [[function_constant(1)]];
 // Alpha transparency and physical transmission are different scene features. Without any
 // transmissive BSDF, specialize away the large GGX refraction branches of the closure.
 constant bool FC_HAS_TRANSMISSION [[function_constant(2)]];
+constant bool FC_HAS_TEXTURE [[function_constant(3)]];
+constant bool FC_HAS_RASTER [[function_constant(4)]];
 
 struct Params {
     uint width, height, sample_start, sample_count;
@@ -44,6 +46,7 @@ struct Params {
     float4 fog_color_density;
     float adaptive_threshold; uint adaptive_min_spp, has_cam_motion, guide_mode;
     float4 eye1, fwd1, right1, up1;
+    float4 raster_lighting;
 };
 
 struct AliasEntry { float prob; uint alias; };
@@ -55,6 +58,10 @@ struct MatG { float4 base, p1, p2, emis, color2; uint proc; float pscale; float 
 struct LightG { uint kind, has_spot, pad0, pad1; float4 a, b, c, d, le; };
 struct MeshL { uint tri; float area; float pm; uint pad1; float4 le; };
 
+struct ImageDescG { uint4 info; float4 row0,row1; };
+struct TexMatG { uint4 ids0, ids1; float4 factors; };
+struct TexTriG { float4 a,b,c; };
+struct TexSceneG { uint4 bg; float4 fog,fog_color; };
 struct Ctx {
     constant Params *P;
     device const TriG *tris;
@@ -73,6 +80,11 @@ struct Ctx {
     device const uint *sobol;
     device const float *ftab;
     device const uint *prim_to_tri;
+    device const uint *pixels;
+    device const ImageDescG *images;
+    device const TexMatG *texmats;
+    device const TexTriG *uvs;
+    device const TexSceneG *texscene;
 };
 
 // ------------------------------------------------------------------------------------------------
@@ -85,6 +97,73 @@ inline bool is_zero(float3 a) { return a.x == 0.0f && a.y == 0.0f && a.z == 0.0f
 inline float3 safe_normalize(float3 a) {
     float l = length(a);
     return l > 1e-20f ? a / l : float3(0, 0, 1);
+}
+// CPU parity: image transforms and wrapping precede sampling; decode sRGB
+// texels before interpolation. UV channels are independent for each map.
+inline float2 tex_transform(ImageDescG m,float2 uv) {
+    return float2(dot(m.row0.xyz,float3(uv,1)),dot(m.row1.xyz,float3(uv,1)));
+}
+inline int tex_index(int i,int n,uint wrap) {
+    if (wrap==0u) return ((i%n)+n)%n;
+    if (wrap==2u) { int x=((i%(2*n))+2*n)%(2*n); return x>=n?2*n-1-x:x; }
+    return clamp(i,0,n-1);
+}
+inline float4 texel(thread const Ctx &c,ImageDescG m,int x,int y) {
+    uint off=m.info.x+uint(tex_index(y,int(m.info.z),(m.info.w>>6)&3u))*m.info.y+uint(tex_index(x,int(m.info.y),(m.info.w>>4)&3u));
+    uint p=c.pixels[off];
+    float4 r=float4(p&255u,(p>>8)&255u,(p>>16)&255u,p>>24)*(1.f/255.f);
+    if (m.info.w&1u) r.xyz=select(pow((r.xyz+0.055f)/1.055f,float3(2.4f)),r.xyz/12.92f,r.xyz<=0.04045f);
+    return r;
+}
+inline float4 sample_image(thread const Ctx &c,uint id,float2 uv) {
+    if (id==0xffffffffu) return float4(1);
+    ImageDescG m=c.images[id]; uv=tex_transform(m,uv);
+    if(m.info.w&2u)uv.y=1.f-uv.y;
+    if(!all(isfinite(uv)))return float4(1);
+    float2 xy=uv*float2(m.info.yz)-0.5f;
+    if(m.info.w&4u){int2 p=int2(floor(xy+.5f));return texel(c,m,p.x,p.y);}
+    int2 p=int2(floor(xy)); float2 f=fract(xy);
+    return mix(mix(texel(c,m,p.x,p.y),texel(c,m,p.x+1,p.y),f.x),mix(texel(c,m,p.x,p.y+1),texel(c,m,p.x+1,p.y+1),f.x),f.y);
+}
+inline float2 map_uv(float4 uv,uint flags){return (flags&8u)?uv.zw:uv.xy;}
+inline float4 sample_map(thread const Ctx &c,uint id,uint tri,float u,float v) {
+    if(id==0xffffffffu)return float4(1);
+    TexTriG t=c.uvs[tri];float4 uv=(1.f-u-v)*t.a+u*t.b+v*t.c;
+    return sample_image(c,id,map_uv(uv,c.images[id].info.w));
+}
+inline float texture_alpha(thread const Ctx &c,uint tri,float u,float v) {
+    uint mid=c.tris[tri].mat;
+    float tr=c.mats[mid].p2.y;
+    if(FC_HAS_TEXTURE){
+        TexMatG tm=c.texmats[mid];
+        if((tm.ids1.w&2u)||tm.factors.w>0.f){
+            float a=clamp((1.f-tr)*sample_map(c,tm.ids0.x,tri,u,v).w*sample_map(c,tm.ids1.x,tri,u,v).y,0.f,1.f);
+            if(tm.factors.w>0.f&&a<tm.factors.w)return 1.f;
+            return (tm.ids1.w&2u)?1.f-a:0.f;
+        }
+    }
+    return tr;
+}
+inline void sample_surface(thread const Ctx &c,uint tri,float u,float v,thread float3 &base,thread float &rough,thread float &metal,thread float3 &emission,thread float3 &n,thread bool &unlit){
+    TexMatG tm=c.texmats[c.tris[tri].mat];
+    if(!(tm.ids1.w&1u))return;
+    float4 b=sample_map(c,tm.ids0.x,tri,u,v);
+    unlit=(tm.ids1.w&4u)!=0u;
+    base*=b.xyz*mix(1.f,sample_map(c,tm.ids1.z,tri,u,v).x,clamp(tm.factors.z,0.f,1.f));
+    rough*=sample_map(c,tm.ids0.y,tri,u,v).y;metal*=sample_map(c,tm.ids0.z,tri,u,v).z;
+    emission*=unlit?b.xyz:sample_map(c,tm.ids0.w,tri,u,v).xyz;
+    if(tm.ids1.y!=0xffffffffu){
+        ImageDescG m=c.images[tm.ids1.y];TexTriG t=c.uvs[tri];TriV g=c.triv[tri];
+        float2 p0=tex_transform(m,map_uv(t.a,m.info.w)),p1=tex_transform(m,map_uv(t.b,m.info.w)),p2=tex_transform(m,map_uv(t.c,m.info.w));
+        float2 du=p1-p0,dv=p2-p0;float det=du.x*dv.y-du.y*dv.x;
+        if(fabs(det)>1e-10f){
+            float3 tr=(g.e1.xyz*dv.y-g.e2.xyz*du.y)/det,br=(g.e2.xyz*du.x-g.e1.xyz*dv.x)/det;
+            float3 tang=tr-n*dot(tr,n);float len=length(tang);tang=len>1e-12f?tang/len:float3(0);
+            float3 bitang=cross(n,tang);if(dot(bitang,br)<0.f)bitang=-bitang;
+            float3 l=sample_map(c,tm.ids1.y,tri,u,v).xyz*2.f-1.f;l.xy*=tm.factors.xy;
+            float3 bumped=tang*l.x+bitang*l.y+n*l.z;float bl=length(bumped);if(bl>1e-12f)n=bumped/bl;
+        }
+    }
 }
 inline void make_frame(float3 n, thread float3 &t, thread float3 &b) {
     float s = copysign(1.0f, n.z);
@@ -645,13 +724,14 @@ inline void push_lobe(thread Closure &c, Lobe l, float3 albedo, float guide_alph
 }
 
 inline Closure build_closure(device const MatG &m, device const float *tab, float3 base, float rough_in, float3 n, float3 ng,
-                             float3 wi, bool backfacing, float blur, bool want_aov, thread Aov &aov) {
+                             float3 wi, bool backfacing, float blur, bool want_aov, thread Aov &aov, float metal, float3 emission, bool unlit) {
     Closure c;
     c.n = 0; c.sw_sum = 0.0f; c.emission = float3(0); c.ng = ng;
+    if (FC_HAS_TEXTURE && unlit) {c.emission=emission;return c;}
     float3 w = float3(1.0f);
     float rough = clamp(rough_in, 0.0f, 1.0f);
     float alpha0 = rough * rough;
-    float metallic_in = m.p1.x, ior_in = m.p1.y, trans_in = m.p1.z, coat_in = m.p1.w;
+    float metallic_in = metal, ior_in = m.p1.y, trans_in = m.p1.z, coat_in = m.p1.w;
 
     float coat_w = max(coat_in, 0.0f);
     if (coat_w > WEIGHT_CUTOFF) {
@@ -669,7 +749,7 @@ inline Closure build_closure(device const MatG &m, device const float *tab, floa
         float a = coat_w * albedo;
         w = max(w - a * w, float3(0));
     }
-    if (!is_zero(m.emis.xyz)) c.emission = m.emis.xyz * w;
+    if (!is_zero(emission)) c.emission = emission * w;
 
     float3 sn = ensure_valid_specular_reflection(ng, wi, n);
     float mu = max(dot(wi, sn), 0.0f);
@@ -1202,7 +1282,8 @@ inline float shadow_tr(thread const Accels &A, thread const Ctx &c, float3 p, fl
         if (q.get_candidate_intersection_type() == intersection_type::triangle) {
             uint tri = c.prim_to_tri[c.P->n_opaque + q.get_candidate_primitive_id()];
             if (tri == skip_tri) continue;
-            float pass = c.mats[c.tris[tri].mat].p2.y;
+            float2 uv=q.get_candidate_triangle_barycentric_coord();
+            float pass = texture_alpha(c,tri,uv.x,uv.y);
             trans *= pass;
             crossings += 1;
             if (pass <= 0.0f || crossings > MAX_TRANSPARENT || trans < 1e-4f) {
@@ -1408,7 +1489,7 @@ inline bool wants_ideal_guide(device const MatG &m) {
 // Per-lane path state; path_step advances one segment (exactly the CPU tracer's loop body).
 struct PathState {
     float3 o, d, tp, L, albedo, normal, aov_tp;
-    float mis_pdf, min_ray_pdf, path_len, prim_depth;
+    float mis_pdf, min_ray_pdf, path_len, prim_depth, raster_depth;
     uint bounce, n_diff, n_gloss, n_trans, n_transp, n_vol, guard, skip_tri;
     bool camera_ray, terminate_next, aov_open;
 };
@@ -1416,7 +1497,7 @@ struct PathState {
 inline void path_init(thread PathState &st, float3 o, float3 d) {
     st.o = o; st.d = d;
     st.tp = float3(1); st.L = float3(0); st.albedo = float3(0); st.normal = float3(0); st.aov_tp = float3(1);
-    st.mis_pdf = 0.0f; st.min_ray_pdf = FLT_MAX; st.path_len = 0.0f; st.prim_depth = 65000.0f;
+    st.mis_pdf = 0.0f; st.min_ray_pdf = FLT_MAX; st.path_len = 0.0f; st.prim_depth = 65000.0f; st.raster_depth=-1.f;
     st.bounce = 0; st.n_diff = 0; st.n_gloss = 0; st.n_trans = 0; st.n_transp = 0; st.n_vol = 0; st.guard = 0;
     st.skip_tri = 0xffffffffu;
     st.camera_ray = true; st.terminate_next = false; st.aov_open = true;
@@ -1570,6 +1651,10 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
 
         if (!h.hit) {
             float3 le = st.camera_ray && P.camera_bg.w > 0.0f ? P.camera_bg.xyz : env_eval(c, d);
+            if (FC_HAS_TEXTURE && st.camera_ray && c.texscene->bg.x!=0xffffffffu) {
+                float k=max(dot(d,P.fwd.xyz),1e-6f);
+                le=sample_image(c,c.texscene->bg.x,float2(.5f+.5f*dot(d,P.right.xyz)/(k*P.half_w),.5f-.5f*dot(d,P.up.xyz)/(k*P.half_h))).xyz;
+            }
             float w = 1.0f;
             if (!st.camera_ray && st.mis_pdf > 0.0f && P.env_entry >= 0) {
                 w = power_heuristic(st.mis_pdf, env_pdf(c, d) * c.sel_pdf[P.env_entry]);
@@ -1594,7 +1679,7 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
         float3 n = nl > 1e-7f ? nraw / nl : gn;
 
         if (FC_HAS_TRANSPARENT) {
-            float transparency = m.p2.y;
+            float transparency = texture_alpha(c,h.tri,h.u,h.v);
             if (transparency > 0.0f) {
                 float ua = next1(s);
                 if (ua < transparency) {
@@ -1607,6 +1692,7 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
             }
         }
 
+        if (FC_HAS_TEXTURE && st.camera_ray && st.raster_depth<0.f && c.texscene->fog.w>0.f) st.raster_depth=st.path_len*dot(d,P.fwd.xyz);
         float3 base = m.base.xyz;
         float rough = m.base.w;
         if (m.proc != 0u) {
@@ -1624,6 +1710,8 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
                 graph_from_fac(m, hc, base, rough);
             }
         }
+        float metal=m.p1.x;float3 emission=m.emis.xyz;bool unlit=false;
+        if(FC_HAS_TEXTURE)sample_surface(c,h.tri,h.u,h.v,base,rough,metal,emission,n,unlit);
         if (backfacing) n = -n;
 
         float blur_pdf = FILTER_GLOSSY * st.min_ray_pdf;
@@ -1631,9 +1719,11 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
 
         Aov aov;
         aov.diff_alb = float3(0); aov.spec_alb = float3(0); aov.nsum = float3(0); aov.sum_w = 0.0f; aov.nonspec_w = 0.0f;
-        Closure cl = build_closure(m, c.tab, base, rough, n, ng, wi, backfacing, blur, st.aov_open, aov);
+        Closure cl = build_closure(m, c.tab, base, rough, n, ng, wi, backfacing, blur, st.aov_open, aov, metal, emission, unlit);
 
-        if (!is_zero(cl.emission)) {
+        if(FC_HAS_RASTER && st.camera_ray && !is_zero(P.raster_lighting.xyz) && !unlit)
+            add_clamped(st.L,st.tp*P.raster_lighting.xyz*base*(1.f-metal)*(1.f-m.p1.z),int(st.bounce)-1);
+        if (!is_zero(cl.emission) && (!FC_HAS_RASTER || (uint(P.raster_lighting.w)&1u)==0u || st.camera_ray)) {
             float w = 1.0f;
             if (!st.camera_ray && st.mis_pdf > 0.0f && P.mesh_entry >= 0) {
                 uint mli = c.tri_to_mesh[h.tri];
@@ -1671,6 +1761,7 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
 
         if (cl.n == 0) return false;
 
+        bool direct_only=FC_HAS_RASTER && (uint(P.raster_lighting.w)&2u) && rough>0.075f && m.p1.z<=WEIGHT_CUTOFF;
         float4 u_light = next4(s, c.sobol);
         float4 u_bsdf = next4(s, c.sobol);
 
@@ -1685,7 +1776,7 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
                     if (maxc(tr_med) > 1e-6f) {
                         float vis = shadow_tr(accel, c, p, so, ls.dir, tmax, h.tri);
                         if (vis > 0.0f) {
-                            float w = ls.mis ? power_heuristic(ls.pdf, fe.w) : 1.0f;
+                            float w = ls.mis && !direct_only ? power_heuristic(ls.pdf, fe.w) : 1.0f;
                             add_clamped(st.L, st.tp * tr_med * fe.xyz * ls.le * (vis * w / ls.pdf), int(st.bounce));
                         }
                     }
@@ -1693,6 +1784,7 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
             }
         }
 
+        if (direct_only)return false;
         float3 wo, f; float pdf; uint label;
         if (!sample_closure(cl, wi, u_bsdf, wo, f, pdf, label)) return false;
         st.tp *= f * (1.0f / pdf);
@@ -1748,7 +1840,11 @@ kernel void ideal_guides(constant Params &P [[buffer(0)]],
     HitG center = closest_hit(A, c, o, d, 0xffffffffu);
     if (!center.hit || !wants_ideal_guide(mats[tris[center.tri].mat])) return;
     float3 sa = float3(0), sn = float3(0);
-    for (uint si = 0u; si < P.sample_count; ++si) {
+    // High-alpha blended interfaces are mostly straight-through. Keep the
+    // full coherent guide sequence for physical glass and opaque mirrors.
+    uint count = P.sample_count;
+    if (P.guide_mode == 0u && mats[tris[center.tri].mat].p2.y >= .5f) count = max(8u, P.sample_count * 3u / 4u);
+    for (uint si = 0u; si < count; ++si) {
         // Coherent low-discrepancy camera filter/lens samples also prevent
         // tiny subpixel jitter from becoming spurious high-frequency guide noise.
         constant const float4 *random = guide_random + si * 34u;
@@ -1781,9 +1877,180 @@ kernel void ideal_guides(constant Params &P [[buffer(0)]],
         sa += alb; sn += nrm;
     }
     uint idx = gid.y * P.width + gid.x;
-    float scale = acc_a[idx].w / float(P.sample_count);
+    float scale = acc_a[idx].w / float(count);
     acc_a[idx].xyz = sa * scale;
     acc_n[idx].xyz = sn * scale;
+}
+
+// Build a compact GPU queue of pixels whose pinhole first hit is an ideal guide material.
+kernel void mark_ideal_guides(constant Params &P [[buffer(0)]],
+                              device const TriG *tris [[buffer(1)]],
+                              device const MatG *mats [[buffer(2)]],
+                              device const uint *prim_to_tri [[buffer(3)]],
+                              primitive_acceleration_structure accel [[buffer(4)]],
+                              primitive_acceleration_structure taccel [[buffer(5)]],
+                              device uint *queue [[buffer(6)]],
+                              device atomic_uint *count [[buffer(7)]],
+                              uint idx [[thread_position_in_grid]]) {
+    bool active = false;
+    if (idx < P.width * P.height) {
+        Ctx c; c.P = &P; c.tris = tris; c.mats = mats; c.prim_to_tri = prim_to_tri;
+        Accels A; A.opaque = accel; A.transp = taccel;
+        float sx = (2.0f * (float(idx % P.width) + 0.5f) / float(P.width) - 1.0f) * P.half_w;
+        float sy = (1.0f - 2.0f * (float(idx / P.width) + 0.5f) / float(P.height)) * P.half_h;
+        float3 d = safe_normalize(P.fwd.xyz + P.right.xyz * sx + P.up.xyz * sy);
+        HitG hit = closest_hit(A,c,P.eye.xyz,d,0xffffffffu);
+        active = hit.hit && wants_ideal_guide(mats[tris[hit.tri].mat]);
+    }
+    uint n = active ? 1u : 0u;
+    uint prefix = simd_prefix_exclusive_sum(n);
+    uint total = simd_sum(n), base = 0u;
+    if (simd_is_first() && total) base = atomic_fetch_add_explicit(count, total, memory_order_relaxed);
+    base = simd_broadcast_first(base);
+    if (active) queue[base + prefix] = idx;
+}
+kernel void prep_ideal_guides(device uint *ctrl [[buffer(0)]], constant uint &lanes [[buffer(1)]], uint tid [[thread_position_in_grid]]) {
+    if (tid == 0u) { uint pixels=128u/lanes; ctrl[1] = (ctrl[0] + pixels - 1u) / pixels; ctrl[2] = 1u; ctrl[3] = 1u; }
+}
+kernel void compact_ideal_guides(constant Params &P [[buffer(0)]],
+                         device const TriG *tris [[buffer(1)]],
+                         device const MatG *mats [[buffer(2)]],
+                         device const float4 *objinv [[buffer(3)]],
+                         device const float4 *env_px [[buffer(4)]],
+                         device const float *tab [[buffer(5)]],
+                         constant const float4 *guide_random [[buffer(6)]],
+                         device const float *ftab [[buffer(7)]],
+                         device const uint *prim_to_tri [[buffer(8)]],
+                         primitive_acceleration_structure accel [[buffer(9)]],
+                         primitive_acceleration_structure taccel [[buffer(10)]],
+                         device float4 *acc_a [[buffer(11)]],
+                         device float4 *acc_n [[buffer(12)]],
+                         device const uint *queue [[buffer(13)]],
+                         device const uint *ctrl [[buffer(14)]],
+                         constant uint &lanes [[buffer(15)]],
+                         uint tid [[thread_position_in_grid]]) {
+    uint lane = tid % lanes;
+    uint qi = tid / lanes;
+    if (qi >= ctrl[0]) return;
+    uint idx = queue[qi];
+    uint2 gid = uint2(idx % P.width, idx / P.width);
+    Ctx c;
+    c.P = &P; c.tris = tris; c.mats = mats; c.objinv = objinv;
+    c.env_px = env_px; c.tab = tab; c.ftab = ftab; c.prim_to_tri = prim_to_tri;
+    Accels A; A.opaque = accel; A.transp = taccel;
+    float W = float(P.width), H = float(P.height);
+    float sx, sy;
+    float3 o, d;
+    float3 sa = float3(0), sn = float3(0);
+    for (uint si = lane; si < P.sample_count; si += lanes) {
+        // Coherent low-discrepancy camera filter/lens samples also prevent
+        // tiny subpixel jitter from becoming spurious high-frequency guide noise.
+        constant const float4 *random = guide_random + si * 34u;
+        float4 uc = random[0];
+        float fx = float(gid.x) + 0.5f + filter_offset(ftab, uc.x);
+        float fy = float(gid.y) + 0.5f + filter_offset(ftab, uc.y);
+        sx = (2.0f * fx / W - 1.0f) * P.half_w;
+        sy = (1.0f - 2.0f * fy / H) * P.half_h;
+        float3 eye = P.eye.xyz, fwd = P.fwd.xyz, right = P.right.xyz, up = P.up.xyz;
+        if (P.has_cam_motion != 0u) {
+            float rt = random[1].x;
+            eye = mix(eye, P.eye1.xyz, rt);
+            fwd = safe_normalize(mix(fwd, P.fwd1.xyz, rt));
+            right = safe_normalize(mix(right, P.right1.xyz, rt));
+            up = safe_normalize(cross(right, fwd));
+        }
+        d = safe_normalize(fwd + right * sx + up * sy);
+        o = eye;
+        if (P.aperture > 0.0f) {
+            float2 dd = sample_disk(uc.z, uc.w);
+            float3 lens = right * (dd.x * P.aperture) + up * (dd.y * P.aperture);
+            float ft = P.focus / max(dot(d, fwd), 1e-6f);
+            float3 pf = eye + d * ft;
+            o = eye + lens;
+            d = safe_normalize(pf - o);
+        }
+        HitG hit = closest_hit(A, c, o, d, 0xffffffffu);
+        float3 alb, nrm;
+        specular_guide(A, c, o, d, hit, random + 2u, alb, nrm);
+        sa += alb; sn += nrm;
+    }
+    for(uint delta=lanes/2u;delta>0;delta/=2u){
+        sa += float3(simd_shuffle_xor(sa.x,delta),simd_shuffle_xor(sa.y,delta),simd_shuffle_xor(sa.z,delta));
+        sn += float3(simd_shuffle_xor(sn.x,delta),simd_shuffle_xor(sn.y,delta),simd_shuffle_xor(sn.z,delta));
+    }
+    if (lane == 0u) {
+        float scale = acc_a[idx].w / float(P.sample_count);
+        acc_a[idx].xyz = sa * scale;
+        acc_n[idx].xyz = sn * scale;
+    }
+}
+
+// Experimental resident-history mode. A center ray identifies the current
+// primary surface; its barycentric position in the previous triangle gives
+// a motion vector (including deforming geometry). Reject disocclusions,
+// mismatched primitive/depth/normal, and view-dependent materials.
+struct HistoryHit { float depth; uint tri; float u,v; };
+struct HistoryReuse { uint prev, count; };
+kernel void history_seed(constant Params &P [[buffer(0)]],constant Params &Q [[buffer(1)]],
+    device const TriG *tris [[buffer(2)]],device const TriV *triv [[buffer(3)]],device const TriV *old_triv [[buffer(4)]],
+    device const MatG *mats [[buffer(5)]],device const uint *p2t [[buffer(6)]],
+    primitive_acceleration_structure accel [[buffer(7)]],primitive_acceleration_structure taccel [[buffer(8)]],
+    device const HistoryHit *old_hits [[buffer(9)]],device HistoryHit *hits [[buffer(10)]],
+    device const float4 *old_c [[buffer(11)]],device const float4 *old_a [[buffer(12)]],device const float4 *old_n [[buffer(13)]],
+    device float4 *acc_c [[buffer(14)]],device float4 *acc_a [[buffer(15)]],device float4 *acc_n [[buffer(16)]],
+    device HistoryReuse *reuse [[buffer(17)]],constant uint2 &config [[buffer(18)]],uint idx [[thread_position_in_grid]]) {
+    if(idx>=P.width*P.height)return;
+    Ctx c;c.P=&P;c.tris=tris;c.triv=triv;c.mats=mats;c.prim_to_tri=p2t;
+    Accels A;A.opaque=accel;A.transp=taccel;
+    float sx=(2.f*(float(idx%P.width)+.5f)/float(P.width)-1.f)*P.half_w;
+    float sy=(1.f-2.f*(float(idx/P.width)+.5f)/float(P.height))*P.half_h;
+    float3 d=safe_normalize(P.fwd.xyz+P.right.xyz*sx+P.up.xyz*sy);
+    HitG h=closest_hit(A,c,P.eye.xyz,d,0xffffffffu);
+    HistoryHit hh;hh.depth=h.hit?h.t:65000.f;hh.tri=h.hit?h.tri:0xffffffffu;hh.u=h.hit?h.u:0.f;hh.v=h.hit?h.v:0.f;hits[idx]=hh;
+    acc_c[idx]=float4(0);acc_a[idx]=float4(0);acc_n[idx]=float4(0);reuse[idx]=HistoryReuse{0u,0u};
+    if(config.x==0u||!h.hit)return;
+    TriG tg=tris[h.tri];device const MatG &m=mats[tg.mat];
+    if(m.p1.x>.18f||m.base.w<.4f||m.p1.z>.001f||m.p2.y>.001f||m.p1.w>.05f||!is_zero(m.emis.xyz))return;
+    TriV t=triv[h.tri],ot=old_triv[h.tri];
+    float3 p=t.v0.xyz+h.u*t.e1.xyz+h.v*t.e2.xyz,op=ot.v0.xyz+h.u*ot.e1.xyz+h.v*ot.e2.xyz;
+    float3 to=op-Q.eye.xyz;float z=dot(to,Q.fwd.xyz);if(z<=0.f)return;
+    float2 screen=float2(.5f+.5f*dot(to,Q.right.xyz)/(z*Q.half_w),.5f-.5f*dot(to,Q.up.xyz)/(z*Q.half_h))*float2(Q.width,Q.height);
+    if(any(screen<1.f)||any(screen>=float2(Q.width-1u,Q.height-1u)))return;
+    // In a defocused pixel a center hit cannot certify all lens rays.
+    float cz=dot(p-P.eye.xyz,P.fwd.xyz);
+    float blur=P.aperture*fabs(1.f-cz/max(P.focus,1e-6f))/(max(cz,1e-6f)*P.half_h)*float(P.height)*.5f;
+    if(blur>1.25f)return;
+    uint2 xy=uint2(screen);uint pi=xy.y*Q.width+xy.x;
+    HistoryHit ph=old_hits[pi];if(ph.tri!=h.tri)return;
+    float pd=length(to);if(fabs(ph.depth-pd)>max(.002f,.005f*pd))return;
+    float3 pn=old_n[pi].xyz;float nl=length(pn); if(nl<1e-6f||fabs(dot(pn/nl,tg.gn.xyz))<.85f)return;
+    float n=old_a[pi].w;if(n<4.f||!all(isfinite(old_c[pi])))return;
+    // Copy *sums*, retaining the prior sample count as the normalization weight.
+    uint k=min(config.y,uint(n));float scale=float(k)/n;
+    acc_c[idx]=old_c[pi]*scale;acc_a[idx]=old_a[pi]*scale;
+    acc_n[idx]=float4(old_n[pi].xyz*scale,hh.depth*float(k));reuse[idx]=HistoryReuse{pi,k};
+}
+// Reject stale lighting independently of the geometric disocclusion test. Use
+// at least four current samples; cap the recycled radiance to the current mean
+// +/- three standard deviations, and never feed stale depth into the guides.
+kernel void history_validate(constant Params &P [[buffer(0)]],device const HistoryReuse *reuse [[buffer(1)]],
+    device const float4 *old_c [[buffer(2)]],device const float4 *old_a [[buffer(3)]],device const float4 *old_n [[buffer(4)]],
+    device float4 *acc_c [[buffer(5)]],device float4 *acc_a [[buffer(6)]],device float4 *acc_n [[buffer(7)]],
+    device const HistoryHit *hits [[buffer(8)]],device atomic_uint *stats [[buffer(9)]],constant uint &stats_on [[buffer(10)]],uint i [[thread_position_in_grid]]) {
+    if(i>=P.width*P.height)return;HistoryReuse r=reuse[i];if(!r.count)return;
+    float k=float(r.count),n=old_a[r.prev].w,scale=k/n;
+    float4 hist=old_c[r.prev]*scale;float3 ha=old_a[r.prev].xyz*scale,hn=old_n[r.prev].xyz*scale;
+    float4 fresh=acc_c[i]-hist;float num=acc_a[i].w-k;
+    if(num<1.f)return;
+    float3 avg=fresh.xyz/num,havg=hist.xyz/k;
+    float lum=dot(avg,float3(.2126f,.7152f,.0722f));
+    float var=max(fresh.w/num-lum*lum,0.f);float lim=3.f*sqrt(var/max(num,1.f))+.03f*max(lum,.02f)+.004f;
+    float3 clamped=clamp(havg,avg-lim,avg+lim);
+    // If the light changed significantly, use only genuine current samples.
+    if(maxc(abs(havg-avg))>lim*2.f){
+        acc_c[i]=fresh;acc_a[i]-=float4(ha,k);acc_n[i]-=float4(hn,hits[i].depth*k);
+        if(stats_on)atomic_fetch_add_explicit(stats+1,1u,memory_order_relaxed);
+    }else{acc_c[i].xyz=fresh.xyz+clamped*k;if(stats_on)atomic_fetch_add_explicit(stats, r.count,memory_order_relaxed);}
 }
 
 kernel void render(primitive_acceleration_structure accel [[buffer(0)]],
@@ -1808,6 +2075,11 @@ kernel void render(primitive_acceleration_structure accel [[buffer(0)]],
                    device float4 *acc_c [[buffer(20)]],
                    device float4 *acc_a [[buffer(21)]],
                    device float4 *acc_n [[buffer(22)]],
+                   device const uint *pixels [[buffer(23),function_constant(FC_HAS_TEXTURE)]],
+                   device const ImageDescG *images [[buffer(24),function_constant(FC_HAS_TEXTURE)]],
+                   device const TexMatG *texmats [[buffer(25),function_constant(FC_HAS_TEXTURE)]],
+                   device const TexTriG *uvs [[buffer(26),function_constant(FC_HAS_TEXTURE)]],
+                   device const TexSceneG *texscene [[buffer(27),function_constant(FC_HAS_TEXTURE)]],
                    uint2 gid [[thread_position_in_grid]]) {
     if (gid.x >= P.width || gid.y >= P.height) return;
     Ctx c;
@@ -1815,6 +2087,7 @@ kernel void render(primitive_acceleration_structure accel [[buffer(0)]],
     c.sel_cdf = sel_cdf; c.sel_pdf = sel_pdf; c.meshl = meshl; c.mesh_alias = mesh_alias; c.tri_to_mesh = tri_to_mesh;
     c.env_px = env_px; c.env_alias = env_alias; c.tab = tab; c.sobol = sobol_t; c.ftab = ftab;
     c.prim_to_tri = prim_to_tri;
+    if(FC_HAS_TEXTURE){c.pixels=pixels;c.images=images;c.texmats=texmats;c.uvs=uvs;c.texscene=texscene;}
     Accels A;
     A.opaque = accel; A.transp = taccel;
 
@@ -1840,6 +2113,7 @@ kernel void render(primitive_acceleration_structure accel [[buffer(0)]],
     if (!skip_pixel) {
         for (uint k = 0; k < P.sample_count; k++) {
             uint si = P.sample_start + k;
+            if ((P.guide_mode & 0x100u) && si < uint(acc_a[idx].w)) continue;
             Sampler s = sampler_new(px, py, P.seed, si);
             float4 uc = next4(s, sobol_t);
             float fx = float(px) + 0.5f + filter_offset(ftab, uc.x);
@@ -1867,6 +2141,12 @@ kernel void render(primitive_acceleration_structure accel [[buffer(0)]],
             PathState st;
             path_init(st, o, d);
             while (path_step(A, c, st, s)) {}
+            if(FC_HAS_TEXTURE && st.raster_depth>=0.f){
+                float4 f=c.texscene->fog;float z=st.raster_depth;float a;
+                if(f.z>0.f)a=1.f-exp(-pow(f.z*z,2.f));
+                else {float t=clamp((z-f.x)/max(f.y-f.x,1e-6f),0.f,1.f);a=t*t*(3.f-2.f*t);}
+                st.L=mix(st.L,c.texscene->fog_color.xyz,a);
+            }
             sc += st.L; sa += st.albedo; sn += st.normal;
             float lum = 0.2126f * st.L.x + 0.7152f * st.L.y + 0.0722f * st.L.z;
             sum_lum2 += lum * lum;
@@ -1874,7 +2154,7 @@ kernel void render(primitive_acceleration_structure accel [[buffer(0)]],
             n_done += 1.0f;
         }
     }
-    if (P.sample_start == 0u) {
+    if (P.sample_start == 0u && !(P.guide_mode & 0x100u)) {
         acc_c[idx] = float4(sc, sum_lum2);
         acc_a[idx] = float4(sa, n_done);
         acc_n[idx] = float4(sn, sum_depth);
@@ -1939,7 +2219,10 @@ kernel void wf_raygen(constant Params &P [[buffer(0)]],
         uint npx = P.width * P.height;
         uint pixel_idx = py * P.width + px;
         pid = gid.z * npx + pixel_idx;
-        if (P.adaptive_threshold > 0.0f && P.sample_start >= P.adaptive_min_spp) {
+        if ((P.guide_mode & 0x100u) && P.sample_start + gid.z < uint(acc_a[pixel_idx].w)) {
+            valid=false;outs[pid].L=float4(0);
+        }
+        if (valid && P.adaptive_threshold > 0.0f && P.sample_start >= P.adaptive_min_spp) {
             float4 ac = acc_c[pixel_idx];
             float n = max(acc_a[pixel_idx].w, 1.0f);
             float mean = (0.2126f * ac.x + 0.7152f * ac.y + 0.0722f * ac.z) / n;
@@ -2241,9 +2524,11 @@ kernel void wf_shade(constant Params &P [[buffer(0)]],
 
             Aov aov;
             aov.diff_alb = float3(0); aov.spec_alb = float3(0); aov.nsum = float3(0); aov.sum_w = 0.0f; aov.nonspec_w = 0.0f;
-            Closure cl = build_closure(m, tab, base, rough, n, ng, wi, backfacing, blur, aov_open, aov);
+            Closure cl = build_closure(m, tab, base, rough, n, ng, wi, backfacing, blur, aov_open, aov, m.p1.x, m.emis.xyz, false);
 
-            if (!is_zero(cl.emission)) {
+            if(FC_HAS_RASTER && camera_ray && !is_zero(P.raster_lighting.xyz))
+                add_clamped(L_add,tp*P.raster_lighting.xyz*base*(1.f-m.p1.x)*(1.f-m.p1.z),int(bounce)-1);
+            if (!is_zero(cl.emission) && (!FC_HAS_RASTER || (uint(P.raster_lighting.w)&1u)==0u || camera_ray)) {
                 float w = 1.0f;
                 if (!camera_ray && mis_pdf > 0.0f && P.mesh_entry >= 0) {
                     uint mli = tri_to_mesh[htri];
@@ -2281,6 +2566,7 @@ kernel void wf_shade(constant Params &P [[buffer(0)]],
 
             if (cl.n == 0) break;
 
+            bool direct_only=FC_HAS_RASTER && (uint(P.raster_lighting.w)&2u) && rough>0.075f && m.p1.z<=WEIGHT_CUTOFF;
             float4 u_light = next4(s, sobol_t);
             float4 u_bsdf = next4(s, sobol_t);
 
@@ -2293,7 +2579,7 @@ kernel void wf_shade(constant Params &P [[buffer(0)]],
                         if (maxc(tr_med) > 1e-6f) {
                             float3 so = offset_ray(p, dot(ng, ls.dir) >= 0.0f ? ng : -ng);
                             float tmax = isfinite(ls.dist) ? ls.dist * (1.0f - 1e-4f) : INFINITY;
-                            float w = ls.mis ? power_heuristic(ls.pdf, fe.w) : 1.0f;
+                            float w = ls.mis && !direct_only ? power_heuristic(ls.pdf, fe.w) : 1.0f;
                             sh.so_tmax = float4(so, tmax);
                             sh.d_pid = float4(ls.dir, as_type<float>(pid));
                             sh.c_bclamp = float4(tp * tr_med * fe.xyz * ls.le * (w / ls.pdf), as_type<float>(int(bounce)));
@@ -2304,6 +2590,7 @@ kernel void wf_shade(constant Params &P [[buffer(0)]],
                 }
             }
 
+            if (direct_only)break;
             float3 wo, f; float pdf; uint label;
             if (!sample_closure(cl, wi, u_bsdf, wo, f, pdf, label)) break;
             tp *= f * (1.0f / pdf);
@@ -2456,7 +2743,7 @@ kernel void wf_resolve(constant Params &P [[buffer(0)]],
             n_done += 1.0f;
         }
     }
-    if (P.sample_start == 0u) {
+    if (P.sample_start == 0u && !(P.guide_mode & 0x100u)) {
         acc_c[idx] = float4(sc, sum_lum2);
         acc_a[idx] = float4(sa, n_done);
         acc_n[idx] = float4(sn, sum_depth);

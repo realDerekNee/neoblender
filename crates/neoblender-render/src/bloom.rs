@@ -93,7 +93,8 @@ pub(crate) fn apply(hdr: &mut [[f32; 3]], w: usize, h: usize, s: &BloomSettings)
         }
         src = blur(&blur(&src, sw, sh, r, false), sw, sh, r, true);
         let f = 1. - 0.2 * i as f32;
-        let k = s.strength * (f * (1. - s.radius.clamp(0., 1.)) + (1.2 - f) * s.radius.clamp(0., 1.));
+        // r185 retains the previous alpha-based intensity with a 3.0 multiplier.
+        let k = 3.0 * s.strength * (f * (1. - s.radius.clamp(0., 1.)) + (1.2 - f) * s.radius.clamp(0., 1.));
         composite.par_iter_mut().enumerate().for_each(|(j, p)| {
             let a = sample(
                 &src,
@@ -124,6 +125,21 @@ pub(crate) fn apply(hdr: &mut [[f32; 3]], w: usize, h: usize, s: &BloomSettings)
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn r185_composite_gain_is_three_times_the_five_mip_weights() {
+        let mut hdr = vec![[2.; 3]; 32 * 32];
+        apply(
+            &mut hdr,
+            32,
+            32,
+            &BloomSettings {
+                threshold: 0.,
+                strength: 1.,
+                radius: 0.5,
+            },
+        );
+        assert!(hdr.iter().flatten().all(|v| (*v - 20.).abs() < 0.0001));
+    }
     #[test]
     fn threshold_and_strength_control_hdr_glow() {
         let mut hdr = vec![[0.; 3]; 32 * 32];

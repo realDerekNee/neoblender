@@ -164,3 +164,116 @@ after transparent hits yielded +101.67% base bias and was reverted. A robust
 solution must define explicit coincident-interface priority, front/back IOR,
 self-intersection exclusion and geometric-vs-shading-normal validity; do not
 blindly widen tmin, insert a gap, or globally replace smooth normals.
+
+## Round 9: image maps, source-light replay and resident history (shared contract)
+
+This section supersedes the Round 8 Metal image/fog fallback and guide/history
+status above. The original DSL/bpy physical lighting and material defaults are
+unchanged. NVIDIA implementation is **not** claimed validated by these Mac tests.
+
+### Image-map GPU parity
+
+* Metal has a separately specialized textured megakernel (untextured and
+  wavefront kernels dead-strip image accesses). Static and rigid resident
+  animation support the same image maps as CPU; the resident session keeps the
+  atlas and UV buffers alongside its refittable scene. Snapshot/deforming
+  captures still render each sampled scene. The same material map factors are
+  multiplied **at the hit**, not baked to vertices or approximated by an average.
+* RGBA8 pixels packed little-endian into a deduplicated, immutable atlas;
+  per-map descriptor is 48 bytes (`uint4 offset,width,height,flags`, 2 affine
+  UV rows). UV0/UV1 each at three triangle vertices, 48 bytes per triangle.
+  Per-map wrap repeat/clamp/mirror, flipY, nearest/bilinear, sRGB decode **before**
+  interpolation; data maps remain linear. Base alpha multiplied by material
+  opacity and alpha-map G; alpha-test is a hard cutout, otherwise alpha blend
+  is stochastic for path rays and multiplicative in shadow queries. Classify
+  alpha-test/transparent map triangles into the non-opaque AS even at opacity 1.
+* Base RGB, roughness G, metalness B, emission RGB, AO R; normal tangent frame
+  uses the selected transformed UV channel and triangle derivatives (including
+  mirrored handedness), normalScale XY; orient shading normal after sampling.
+  Unlit maps produce visible emission with no BSDF. Image emission remains
+  spatially varying and excluded from the constant-emission triangle sampler.
+* Camera image background is the projected source background only (not a light
+  probe); raster fog is applied using first accepted primary depth along camera
+  forward, smoothstep near/far or `1-exp(-density²*z²)`. Image maps still have no
+  mipmapping/anisotropic parity; positive/thin physical thickness is still CPU
+  fallback, and texture-aware auxiliary ideal guides are not implemented (main
+  path texture AOVs are used). Full Metal image sampling must be ported to CUDA
+  as a separate feature specialization, not as a change to DSL shading.
+* Actual Metal/CPU regression using an original generated 4×4 PNG and all map
+  roles, cutout, fog, background, 64 spp: 46.85 dB, backend asserted `metal`.
+  Resident animation allocation is also exercised. No external assets in tests.
+
+### Source-light replay (three.js only)
+
+`Environment.raster_lighting` is a new optional backward-compatible field:
+`ambient` is source AmbientLight irradiance / pi, `emission_visible_only`
+removes material-emission NEE and non-camera emission, `direct_rough` stops
+rough opaque continuation (roughness > .075, transmission <= 1e-5) **after**
+traced direct lighting/shadows; mirror-like and transmissive paths still trace.
+Without a source environment, pure AmbientLight is diffuse-only, not a specular
+world: native CPU/Metal use black non-camera world and apply the diffuse ambient
+term `base*(1-metallic)*(1-transmission)*ambient` on the camera-visible hit.
+The direct-only NEE estimator must use full weight when there is no competing
+BSDF continuation. Capture opts into this mode only for actual AmbientLight
+without HemisphereLight or HDR/material environment; legacy capture/DSL/bpy
+have no field and keep their physical path tracer. This is an explicit
+source-appearance approximation (not Cycles physical equivalence); the Blender
+bridge keeps the legacy physical world/GI reference. `Params` is now 304 bytes
+(16-byte `raster_lighting` tail, flags in w), with function constants 3/4 for
+texture and raster modes. Port these *semantics*, not Metal binding indices.
+
+The r185 UnrealBloomPass composite multiplies its five radius-weighted mip
+contributions by **3.0 × strength** for backward-compatible intensity. Apply
+before the source display transform. Uniform HDR test pins this gain.
+
+### Guide budget and temporal reuse
+
+* Default independent coherent guide pass still starts only from a center hit
+  on an ideal material. It retains 16–32 samples for physical glass and opaque
+  mirrors; for high-alpha blended first hits (transparent probability >= .5),
+  use 3/4 of that sample budget, at least 8. `NB_GUIDE_MODE=full` restores the
+  full old sequence. q01 12/32 spp and q02 12 spp default PNGs are byte-identical
+  to R8 on this M4 Max; turntable base 12 spp changes by -0.04 dB vs Cycles.
+  `NB_GUIDE_COMPACT=2|4|8|16|32` is a separate full-sequence experiment: compact
+  center-hit pixel queue via SIMD prefix/atomic, parallel guide samples per
+  subgroup, shuffle reduction. Quality matched, but timing fluctuated; not
+  default. Do not use integrated/dominant for physical glass by default.
+* `NB_ANIM_HISTORY=N` is an **opt-in approximate** render-time reuse mode, not
+  the existing postprocess temporal filter. Only complete crisp denoised
+  resident frames, no volumetrics, no textured scene, no camera shutter
+  substeps. Keep at least four fresh samples per pixel; no adaptive mode in the
+  same pass. Previous center hit stores primitive, barycentric coordinates and
+  depth; reconstruct the corresponding previous world-space triangle point and
+  project through previous camera to derive motion vector. Reject offscreen,
+  disoccluded/other primitive, depth mismatch, normal disagreement, defocus,
+  emission, specular/transmissive/alpha/coat and roughness < .4 surfaces. This
+  uses previous geometry, including deformation. The alternating two-session
+  pipeline can use frame N-2 history; each session owns its own data.
+* Seed the same RGB/second moment, albedo, normal/depth accumulation, with
+  actual recycled sample count. Skip camera sample indices below the seeded
+  prefix in raygen/megakernel; `resolve` adds rather than replaces the seeded
+  sums. Validate lighting against at least four fresh samples; reject gross
+  stale radiance, clamp to a fresh variance-based interval, and normalize by
+  *actual* retained sample count (NN/RGB/AOV/depth). `NB_HISTORY_STATS=1` enables
+  blocking diagnostic count readback; do not include this in FPS measurement.
+  Validation is heuristic and cannot prove indirect-light visibility; moving
+  caustics/occluders and defocused pixels require further work. Never default
+  this mode without animation quality/ghosting and caustics verification.
+
+### Coincident-boundary trials, unchanged geometry
+
+Cycles' closest traversal excludes the just-hit primitive/object for surface
+continuation (`intern/cycles/kernel/integrator/intersect_closest.h`); see
+[`shade_surface.h` surface_shader_ray_offset](https://github.com/blender/blender/blob/main/intern/cycles/kernel/integrator/shade_surface.h)
+for conditional self-intersection offset, not a uniform epsilon.
+Seven R9 Metal 2048 spp raw trials on the original turntable (no model edits):
+recover opposite opaque after alpha, recover transparent after opaque, alpha
+priority within a narrow interval, opaque priority, exact continuation with
+primitive exclusion, unified primary AS + exclusion, exact shadow exclusion.
+None reached ±1% linear bias or >=35 dB in the lower-vase ROI. Best diagnostic
+unified trial 31.71 dB / +3.92%, vs R8 default 30.55 dB / +5.82%; exact shadow
+trial 29.43 dB / +7.57%. Candidates not shipped in default kernels, since
+widening epsilon/tie priority can skip a genuinely different coincident surface.
+Need object-instance-aware contact event ordering and matched shadow/continuation
+semantics, not geometric gaps, arbitrary radiance correction or default
+shading-normal clamps. Preserve original q01/caustics reference.

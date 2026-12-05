@@ -724,11 +724,16 @@ fn build_lights(scene: &Scene, tris: &[PackedTri], radius: f32, mats: &[MatInfo]
         }
     }
     // emissive triangles (double sided, like Cycles' auto emission sampling for Principled emission)
+    let raster_emission = scene
+        .environment
+        .raster_lighting
+        .as_ref()
+        .is_some_and(|r| r.emission_visible_only);
     let mut mesh = Vec::new();
     let mut tri_to_mesh = vec![u32::MAX; tris.len()];
     for (i, tri) in tris.iter().enumerate() {
         let m = &mats[tri.mat_idx as usize];
-        if is_zero(m.emission) || m.maps.as_ref().is_some_and(LoadedMaps::spatial_emission) {
+        if raster_emission || is_zero(m.emission) || m.maps.as_ref().is_some_and(LoadedMaps::spatial_emission) {
             continue;
         }
         let area = 0.5 * len(cross(tri.e1, tri.e2));
@@ -1463,9 +1468,12 @@ pub(crate) struct Ctx<'a> {
     pub(crate) max_bounce: u32,
     pub(crate) pixel_spread: f32,
     pub(crate) camera_background: Option<[f32; 3]>,
-    camera_background_map: Option<crate::textures::LoadedMap>,
+    pub(crate) camera_background_map: Option<crate::textures::LoadedMap>,
     camera_basis: Option<([f32; 3], [f32; 3], [f32; 3], f32, f32)>,
-    raster_fog: Option<neoblender_ir::RasterFog>,
+    pub(crate) raster_fog: Option<neoblender_ir::RasterFog>,
+    pub(crate) raster_ambient: [f32; 3],
+    pub(crate) raster_emission_visible: bool,
+    pub(crate) raster_direct_rough: bool,
     pub(crate) fog_density: f32,
     pub(crate) fog_color: [f32; 3],
     pub(crate) fog_anisotropy: f32,
@@ -1490,7 +1498,18 @@ fn cached_env_map(env: &neoblender_ir::Environment) -> std::sync::Arc<EnvMap> {
             }
         }
     }
-    let m = Arc::new(EnvMap::from_environment(env));
+    // A raster AmbientLight illuminates diffuse surfaces only; it isn't an
+    // environment map and must not appear in metallic or dielectric reflections.
+    let m = if env.raster_lighting.is_some()
+        && matches!(env.preset, neoblender_ir::EnvPreset::Solid)
+        && env.hdri_path.is_none()
+    {
+        let mut world = env.clone();
+        world.bg_color = [0.; 3];
+        Arc::new(EnvMap::from_environment(&world))
+    } else {
+        Arc::new(EnvMap::from_environment(env))
+    };
     if let Ok(mut c) = CACHE.lock() {
         *c = Some((key, m.clone()));
     }
@@ -2003,6 +2022,9 @@ mod guide_tests {
                 camera_background_map: None,
                 camera_basis: None,
                 raster_fog: None,
+                raster_ambient: [0.; 3],
+                raster_emission_visible: false,
+                raster_direct_rough: false,
                 fog_density: 0.0,
                 fog_color: [0.0; 3],
                 fog_anisotropy: 0.0,
@@ -2276,8 +2298,25 @@ fn trace_path<const SPLIT: bool>(
             blur,
         );
 
+        // Source raster ambient is not a specular environment. Preserve its
+        // diffuse term on camera-visible surfaces without injecting a GI source.
+        if camera_ray && !is_zero(ctx.raster_ambient) && !mi.maps.as_ref().is_some_and(|m| m.unlit) {
+            add_path_contribution::<SPLIT>(
+                &mut out,
+                split.branch,
+                split,
+                mul(
+                    tp,
+                    mul(
+                        ctx.raster_ambient,
+                        scale(surf.base, (1. - surf.metallic) * (1. - mi.m.transmission)),
+                    ),
+                ),
+                bounce as i32 - 1,
+            );
+        }
         // Emission (surface hit)
-        if !is_zero(cl.emission) {
+        if !is_zero(cl.emission) && (!ctx.raster_emission_visible || camera_ray) {
             let w = if camera_ray || mis_pdf <= 0.0 {
                 1.0
             } else if let (Some(me), Some(&mli)) = (ctx.lights.mesh_entry, ctx.lights.tri_to_mesh.get(h.tri as usize)) {
@@ -2353,6 +2392,7 @@ fn trace_path<const SPLIT: bool>(
             break;
         }
 
+        let direct_only = ctx.raster_direct_rough && surf.rough > GUIDE_ROUGHNESS && mi.m.transmission <= WEIGHT_CUTOFF;
         let u_light = s.next4();
         let u_bsdf = s.next4();
 
@@ -2393,7 +2433,11 @@ fn trace_path<const SPLIT: bool>(
                             ls.skip_tri,
                         );
                         if vis > 0.0 {
-                            let w = if ls.mis { power_heuristic(ls.pdf, bpdf) } else { 1.0 };
+                            let w = if ls.mis && !direct_only {
+                                power_heuristic(ls.pdf, bpdf)
+                            } else {
+                                1.0
+                            };
                             let c = scale(mul(mul(mul(tp, tr_med), f), ls.le), vis * w / ls.pdf);
                             let branch = if SPLIT {
                                 split.branch.at_hit(
@@ -2411,6 +2455,9 @@ fn trace_path<const SPLIT: bool>(
             }
         }
 
+        if direct_only {
+            break;
+        }
         // BSDF sampling
         let Some((wo, f, pdf, label)) = sample_closure(&cl, wi, u_bsdf) else {
             break;
@@ -2489,15 +2536,8 @@ pub fn render_pathtrace_with_stats(
         }
     };
     let mut device = opts.device.resolve();
-    if (scene
-        .materials
-        .values()
-        .any(|m| m.maps.is_some() || m.thickness.is_some())
-        || scene.environment.camera_background_map.is_some()
-        || scene.environment.raster_fog.is_some())
-        && device != RenderDevice::Cpu
-    {
-        eprintln!("neoblender: captured scene uses native CPU path (Metal image maps / raster fog / thin transmission not implemented)");
+    if scene.materials.values().any(|m| m.thickness.is_some()) && device != RenderDevice::Cpu {
+        eprintln!("neoblender: captured scene uses native CPU path (Metal thin transmission not implemented)");
         device = RenderDevice::Cpu;
     }
     let want_cpu_bvh = !cfg!(target_os = "macos") || device == RenderDevice::Cpu;
@@ -2594,6 +2634,21 @@ pub fn render_pathtrace_with_stats(
             .and_then(crate::textures::LoadedMap::load),
         camera_basis: Some((fwd_f, right_f, up_f, half_w, half_h)),
         raster_fog: scene.environment.raster_fog.clone(),
+        raster_ambient: scene
+            .environment
+            .raster_lighting
+            .as_ref()
+            .map_or([0.; 3], |r| r.ambient),
+        raster_emission_visible: scene
+            .environment
+            .raster_lighting
+            .as_ref()
+            .is_some_and(|r| r.emission_visible_only),
+        raster_direct_rough: scene
+            .environment
+            .raster_lighting
+            .as_ref()
+            .is_some_and(|r| r.direct_rough),
         fog_density: scene.environment.fog_density.max(0.0),
         fog_color: scene.environment.fog_color,
         fog_anisotropy: scene.environment.fog_anisotropy.clamp(-0.95, 0.95),
@@ -3290,12 +3345,7 @@ impl AnimSequenceRenderer {
         #[cfg(target_os = "macos")]
         let (gpu, secondary) = if RenderDevice::Auto.resolve() != RenderDevice::Cpu
             && !inc.tris.is_empty()
-            && !scene
-                .materials
-                .values()
-                .any(|m| m.maps.is_some() || m.thickness.is_some())
-            && scene.environment.camera_background_map.is_none()
-            && scene.environment.raster_fog.is_none()
+            && !scene.materials.values().any(|m| m.thickness.is_some())
             && scene.environment.bloom.is_none()
         {
             let mats: Vec<MatInfo> = inc
@@ -3331,9 +3381,28 @@ impl AnimSequenceRenderer {
                 max_bounce: 12,
                 pixel_spread: 1.0 / h as f32,
                 camera_background: scene.environment.camera_background,
-                camera_background_map: None,
+                camera_background_map: scene
+                    .environment
+                    .camera_background_map
+                    .as_ref()
+                    .and_then(crate::textures::LoadedMap::load),
                 camera_basis: None,
-                raster_fog: None,
+                raster_fog: scene.environment.raster_fog.clone(),
+                raster_ambient: scene
+                    .environment
+                    .raster_lighting
+                    .as_ref()
+                    .map_or([0.; 3], |r| r.ambient),
+                raster_emission_visible: scene
+                    .environment
+                    .raster_lighting
+                    .as_ref()
+                    .is_some_and(|r| r.emission_visible_only),
+                raster_direct_rough: scene
+                    .environment
+                    .raster_lighting
+                    .as_ref()
+                    .is_some_and(|r| r.direct_rough),
                 fog_density: scene.environment.fog_density.max(0.0),
                 fog_color: scene.environment.fog_color,
                 fog_anisotropy: scene.environment.fog_anisotropy.clamp(-0.95, 0.95),

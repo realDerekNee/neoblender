@@ -9,10 +9,10 @@ use std::{
 };
 
 #[derive(Debug)]
-struct Image {
-    width: u32,
-    height: u32,
-    rgba: Vec<u8>,
+pub(crate) struct Image {
+    pub(crate) width: u32,
+    pub(crate) height: u32,
+    pub(crate) rgba: Vec<u8>,
 }
 type ImageCache = Mutex<HashMap<String, Weak<Image>>>;
 static IMAGES: OnceLock<ImageCache> = OnceLock::new();
@@ -81,8 +81,8 @@ fn linear(v: u8, srgb: bool) -> f32 {
 }
 #[derive(Debug, Clone)]
 pub(crate) struct LoadedMap {
-    spec: ImageMap,
-    image: Arc<Image>,
+    pub(crate) spec: ImageMap,
+    pub(crate) image: Arc<Image>,
 }
 impl LoadedMap {
     pub(crate) fn load(spec: &ImageMap) -> Option<Self> {
@@ -154,17 +154,17 @@ impl LoadedMap {
 }
 #[derive(Debug, Clone)]
 pub(crate) struct LoadedMaps {
-    base: Option<LoadedMap>,
-    rough: Option<LoadedMap>,
-    metallic: Option<LoadedMap>,
-    emission: Option<LoadedMap>,
-    alpha: Option<LoadedMap>,
-    normal: Option<LoadedMap>,
-    ao: Option<LoadedMap>,
-    scale: [f32; 2],
-    ao_strength: f32,
-    alpha_test: f32,
-    transparent: bool,
+    pub(crate) base: Option<LoadedMap>,
+    pub(crate) rough: Option<LoadedMap>,
+    pub(crate) metallic: Option<LoadedMap>,
+    pub(crate) emission: Option<LoadedMap>,
+    pub(crate) alpha: Option<LoadedMap>,
+    pub(crate) normal: Option<LoadedMap>,
+    pub(crate) ao: Option<LoadedMap>,
+    pub(crate) scale: [f32; 2],
+    pub(crate) ao_strength: f32,
+    pub(crate) alpha_test: f32,
+    pub(crate) transparent: bool,
     pub(crate) unlit: bool,
 }
 #[derive(Clone, Copy)]

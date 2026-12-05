@@ -10,6 +10,9 @@ try {
  const run=(name,caseId,variant=0,extra={})=>capture(path.join(here,'fixtures/index.html')+'?case='+caseId+'&variant='+variant,{out:path.join(root,name+'.json'),frames:3,fps:30,width:160,height:120,seed:42,...extra},browser);
  const a=await run('a','product'),b=await run('b','product');
  assert.equal(a.frames.length,3);assert.equal(a.report.errors.length,0);
+ assert(a.frames[0].environment.raster_lighting?.emission_visible_only);
+ assert(a.frames[0].environment.raster_lighting.direct_rough);
+ assert(a.frames[0].environment.raster_lighting.ambient.every(x=>x>0));
  const pose=f=>Object.values(f.objects).map(o=>[o.mesh_id,o.material_id,o.transform]).sort((a,b)=>JSON.stringify(a).localeCompare(JSON.stringify(b)));
  assert.deepEqual(a.frames.map(pose),b.frames.map(pose),'deterministic geometry / poses');
  assert.notDeepEqual(pose(a.frames[0]),pose(a.frames[2]),'animation sampled');
@@ -34,7 +37,7 @@ try {
  const rgbe=await readFile(hdr.frames[0].environment.hdri_path),hdrStart=rgbe.indexOf(Buffer.from('-Y 4 +X 8\n'))+10;
  assert.deepEqual(Array.from(rgbe.subarray(hdrStart,hdrStart+6)),[2,2,0,8,8,128],'top row and RGBE linear encoding preserved');
  assert.equal(hdr.frames[2].environment.hdri_path,hdr.frames[0].environment.hdri_path);
- const split=await run('split','hdr',1);const e=split.frames[0].environment;
+ const split=await run('split','hdr',1);const e=split.frames[0].environment;assert(!e.raster_lighting,'HDR illumination keeps physical GI');
  assert(e.hdri_path&&e.camera_background_map?.path,'distinct HDR background and lighting must be retained independently');
  assert.notEqual(e.hdri_path,e.camera_background_map.path);
  assert.equal(e.raster_fog.near,4);assert.equal(e.raster_fog.far,16);

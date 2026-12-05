@@ -765,6 +765,7 @@ impl SceneSession {
                     camera_background: None,
                     camera_background_map: None,
                     raster_fog: None,
+                    raster_lighting: None,
                     bloom: None,
                     fog_density: fog_density.max(0.0),
                     fog_color,

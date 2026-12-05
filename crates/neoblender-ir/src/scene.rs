@@ -540,6 +540,9 @@ pub struct Environment {
     /// Source raster depth fog, not a physical scattering volume.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub raster_fog: Option<RasterFog>,
+    /// Optional source-raster lighting replay, independent of physical world radiance.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub raster_lighting: Option<RasterLighting>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub bloom: Option<BloomSettings>,
     /// Homogeneous world scattering volume density (0.0 disables volumetrics).
@@ -551,6 +554,19 @@ pub struct Environment {
     /// Henyey-Greenstein phase anisotropy in [-0.95, 0.95] (0 = isotropic, >0 = forward god-rays).
     #[serde(default)]
     pub fog_anisotropy: f32,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct RasterLighting {
+    /// Diffuse-only ambient incoming radiance (source irradiance / pi).
+    pub ambient: [f32; 3],
+    /// Source material emission contributes to visible pixels rather than lighting other surfaces.
+    #[serde(default)]
+    pub emission_visible_only: bool,
+    /// Rough opaque surfaces receive direct illumination and traced shadows;
+    /// ideal specular and dielectric paths still trace. Source-light replay only.
+    #[serde(default)]
+    pub direct_rough: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -578,6 +594,7 @@ impl Default for Environment {
             camera_background: None,
             camera_background_map: None,
             raster_fog: None,
+            raster_lighting: None,
             bloom: None,
             fog_density: 0.0,
             fog_color: default_fog_color(),

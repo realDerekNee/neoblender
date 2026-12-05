@@ -552,6 +552,104 @@ mod tests {
         }
     }
 
+    /// Source image-map sampling (shared PNG, separate color/data roles, UV
+    /// transform, wrap, cutout, alpha, fog and background) must actually use
+    /// Metal, not silently fall back to CPU. No bundled third-party asset.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn gpu_matches_cpu_image_maps() {
+        if crate::gpu_device_name().is_none() {
+            return;
+        }
+        use neoblender_ir::{ImageMap, MaterialMaps, RasterFog};
+        let path = std::env::temp_dir().join(format!("neoblender-map-parity-{}.png", std::process::id()));
+        let mut tex = ImageBuffer::new(4, 4, [128, 128, 255, 255]);
+        for y in 0..4 {
+            for x in 0..4 {
+                tex.set_pixel(
+                    x,
+                    y,
+                    [
+                        (40 + x * 55) as u8,
+                        (70 + y * 43) as u8,
+                        (240 - x * 18) as u8,
+                        if (x + y) % 3 == 0 { 0 } else { 255 },
+                    ],
+                );
+            }
+        }
+        std::fs::write(&path, tex.encode_png()).unwrap();
+        let map = ImageMap {
+            path: path.to_string_lossy().into_owned(),
+            transform: [1.3, 0.1, 0., -0.1, 0.9, 0., 0.2, -0.15, 1.],
+            wrap_s: 1000,
+            wrap_t: 1002,
+            flip_y: true,
+            srgb: true,
+            channel: 0,
+            uv_set: 0,
+            nearest: false,
+        };
+        let data = ImageMap {
+            srgb: false,
+            ..map.clone()
+        };
+        let mut scene = build_rich_test_scene();
+        scene.materials.get_mut("gold_mat").unwrap().maps = Some(MaterialMaps {
+            base_color: Some(map.clone()),
+            roughness: Some(data.clone()),
+            metallic: Some(data.clone()),
+            normal: Some(data.clone()),
+            ao: Some(data.clone()),
+            ..Default::default()
+        });
+        scene.materials.get_mut("wood_mat").unwrap().maps = Some(MaterialMaps {
+            base_color: Some(map.clone()),
+            alpha_test: 0.4,
+            ..Default::default()
+        });
+        scene.materials.get_mut("neon_mat").unwrap().maps = Some(MaterialMaps {
+            emissive: Some(map.clone()),
+            ..Default::default()
+        });
+        scene.environment.camera_background_map = Some(map);
+        scene.environment.raster_fog = Some(RasterFog {
+            color: [0.1, 0.2, 0.3],
+            near: 4.,
+            far: 12.,
+            density: 0.,
+        });
+        let frame = evaluate_static(&scene, 0., &BTreeMap::new());
+        let mut opts = PathTraceOptions {
+            width: 160,
+            height: 120,
+            samples: 64,
+            denoise: false,
+            seed: 9,
+            device: crate::RenderDevice::Cpu,
+            ..Default::default()
+        };
+        let (cpu, sc) = render_pathtrace_with_stats(&scene, &frame, &opts);
+        opts.device = crate::RenderDevice::Gpu;
+        let (gpu, sg) = render_pathtrace_with_stats(&scene, &frame, &opts);
+        assert_eq!((sc.device, sg.device), ("cpu", "metal"));
+        let mse = cpu
+            .rgba
+            .iter()
+            .zip(&gpu.rgba)
+            .map(|(a, b)| (*a as f64 - *b as f64).powi(2))
+            .sum::<f64>()
+            / cpu.rgba.len() as f64;
+        let psnr = 10. * (255f64 * 255. / mse.max(1e-12)).log10();
+        eprintln!("image maps Metal/CPU PSNR {psnr:.2} dB");
+        assert!(psnr > 34., "image maps diverge: {psnr:.2} dB");
+        let mut anim = crate::pathtracer::AnimSequenceRenderer::new(&scene, &frame, 96, 64, 4, true, true);
+        assert!(anim.stats.gpu_pipeline_slots > 0);
+        let out = anim.render_frame(&scene, &frame, None, &[], 0);
+        assert_eq!((out.width, out.height), (96, 64));
+        let _ = std::fs::remove_file(path);
+    }
+
     /// Two in-flight geometry/accumulation slots must not render an earlier
     /// mutable scene state into a later frame, nor change ordered history.
     #[cfg(target_os = "macos")]
