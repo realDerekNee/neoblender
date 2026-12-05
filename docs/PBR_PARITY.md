@@ -9,7 +9,7 @@ linear radiance before measuring a denoiser or frame-time change.
 
 ## GGX near-delta numerical contract
 
-The perceptual material roughness (r\) maps to GGX alpha (r^2\). For the
+The perceptual material roughness `r` maps to GGX alpha `r²`. For the
 finite-width lobe approximation used by both CPU and Metal, enforce
 `alpha = max(alpha, 1e-4)` in **both** visible-normal sampling and BSDF/PDF
 evaluation. Retain the original perceptual roughness for material layering,
