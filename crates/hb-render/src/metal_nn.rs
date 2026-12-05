@@ -397,10 +397,14 @@ struct Plan {
     d2: [Buffer; 2],
     bins: Buffer,
     scale: Buffer,
-    /// f32 RGB staging for CPU-side inputs (color, albedo, normal) and the output
-    io: [Buffer; 4],
+    /// f32 RGB output (image size)
+    out: Buffer,
+    /// f32 RGB staging for CPU-side inputs (color, albedo, normal), allocated on first use
+    staging: Option<[Buffer; 3]>,
     /// activation buffers still need their one-time zero fill
     fresh: bool,
+    /// device memory held by this plan
+    bytes: usize,
 }
 
 unsafe impl Send for Plan {}
@@ -431,8 +435,10 @@ impl Plan {
             d2: [act(1, 64)?, act(1, 32)?],
             bins: private(nbins * 4)?,
             scale: private(16)?,
-            io: [shared(w * h * 12)?, shared(w * h * 12)?, shared(w * h * 12)?, shared(w * h * 12)?],
+            out: shared(w * h * 12)?,
+            staging: None,
             fresh: true,
+            bytes: (act_bytes(lv[0], 80) + act_bytes(lv[1], 128) + act_bytes(lv[2], 160) + act_bytes(lv[3], 160) + act_bytes(lv[4], 96)) + w * h * 48,
         })
     }
 
@@ -512,7 +518,7 @@ fn as_bytes<T: Copy>(v: &T) -> &[u8] {
 }
 
 impl Net {
-    /// Encode the whole denoiser into `cb`; the result lands in `plan.io[3]` (f32 RGB, image size).
+    /// Encode the whole denoiser into `cb`; the result lands in `plan.out` (f32 RGB, image size).
     fn encode(&self, cb: &CmdBuf, plan: &mut Plan, inp: &Inputs) -> Result<(), String> {
         if plan.fresh {
             let blit = cb.blitCommandEncoder().ok_or("blit encoder")?;
@@ -594,14 +600,22 @@ impl Net {
         conv(&plan.d2[0], None, &plan.d2[1], 1);
         conv(&plan.d2[1], Some(&plan.inp), &plan.l0[0], 0); // dec_conv1a
         conv(&plan.l0[0], None, &plan.l0[1], 0);
-        conv(&plan.l0[1], None, &plan.io[3], 0); // dec_conv0 + output transform
+        conv(&plan.l0[1], None, &plan.out, 0); // dec_conv0 + output transform
         enc.finish();
         Ok(())
     }
 }
 
-/// Plans for the most recent sizes (most recently used last).
-const MAX_PLANS: usize = 2;
+/// Plans for the most recent sizes (most recently used last), bounded by count and by memory.
+const MAX_PLANS: usize = 3;
+const MAX_PLAN_BYTES: usize = 1 << 30;
+use crate::pathtracer::NN_MAX_PIXELS as MAX_PIXELS;
+
+/// Report a denoiser failure once per process (callers fall back to OIDN).
+pub(crate) fn warn_once(e: &str) {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| eprintln!("hb: Metal denoiser unavailable ({e}); using OIDN"));
+}
 
 type Plans = std::sync::MutexGuard<'static, Vec<Plan>>;
 
@@ -613,10 +627,14 @@ fn lock_plan(net: &'static Net, w: usize, h: usize) -> Result<Plans, String> {
         let p = plans.remove(i);
         plans.push(p);
     } else {
-        if plans.len() >= MAX_PLANS {
+        if w * h > MAX_PIXELS {
+            return Err(format!("{w}x{h} exceeds the single-pass limit"));
+        }
+        let p = Plan::new(net.dev, w, h)?;
+        while !plans.is_empty() && (plans.len() >= MAX_PLANS || plans.iter().map(|q| q.bytes).sum::<usize>() + p.bytes > MAX_PLAN_BYTES) {
             plans.remove(0);
         }
-        plans.push(Plan::new(net.dev, w, h)?);
+        plans.push(p);
     }
     Ok(plans)
 }
@@ -648,16 +666,20 @@ pub(crate) fn denoise(w: usize, h: usize, color: &[[f32; 3]], albedo: &[[f32; 3]
     let net = net()?;
     let mut plans = lock_plan(net, w, h)?;
     let plan = plans.last_mut().unwrap();
-    for (b, src) in plan.io.iter().zip([color, albedo, normal]) {
+    if plan.staging.is_none() {
+        let b = || net.dev.newBufferWithLength_options(n * 12, MTLResourceOptions::StorageModeShared).ok_or("buffer alloc");
+        plan.staging = Some([b()?, b()?, b()?]);
+    }
+    let io = plan.staging.clone().unwrap();
+    for (b, src) in io.iter().zip([color, albedo, normal]) {
         unsafe { std::ptr::copy_nonoverlapping(src.as_ptr() as *const u8, b.contents().as_ptr() as *mut u8, n * 12) };
     }
     let cb = net.queue.commandBuffer().ok_or("command buffer")?;
-    let io = plan.io.clone();
     let inputs = Inputs { color: &io[0], albedo: &io[1], normal: &io[2], stride: 3, inv: 1.0 };
     net.encode(&cb, plan, &inputs)?;
     cb.commit();
     let gpu_ms = check(&cb)?;
-    Ok((read_rgb(&plan.io[3], n), gpu_ms))
+    Ok((read_rgb(&plan.out, n), gpu_ms))
 }
 
 /// Encode the denoiser behind the work already committed to the shared queue (the tracer's), reading the
@@ -684,7 +706,7 @@ impl Pending {
     pub(crate) fn wait(self, prev_gpu_end: f64) -> Result<(Vec<[f32; 3]>, f64), String> {
         check(&self.cb)?;
         let gpu_ms = (self.cb.GPUEndTime() - self.cb.GPUStartTime().max(prev_gpu_end)) * 1e3;
-        Ok((read_rgb(&self.plans.last().unwrap().io[3], self.n), gpu_ms))
+        Ok((read_rgb(&self.plans.last().unwrap().out, self.n), gpu_ms))
     }
 }
 
@@ -700,6 +722,33 @@ mod tests {
             assert!((x - y).abs() <= x.abs() * 1e-3 + 6e-8 || (x > 65504.0 && y.is_infinite()), "{x} -> {y}");
             assert_eq!(f32_to_f16(y), h);
         }
+    }
+
+    /// Synthetic noisy image at an odd size: finite, deterministic, and much closer to the clean image.
+    #[test]
+    fn denoises_synthetic_image() {
+        if crate::metal_pt::device_name().is_none() {
+            return;
+        }
+        let (w, h) = (101, 67);
+        let mut seed = 1u32;
+        let mut rnd = || {
+            seed ^= seed << 13;
+            seed ^= seed >> 17;
+            seed ^= seed << 5;
+            seed as f32 / u32::MAX as f32
+        };
+        let clean: Vec<[f32; 3]> = (0..w * h).map(|i| { let (x, y) = ((i % w) as f32 / w as f32, (i / w) as f32 / h as f32); [0.2 + x, 0.3 + 0.5 * y, 0.6 - 0.3 * x * y] }).collect();
+        let noisy: Vec<[f32; 3]> = clean.iter().map(|c| { let k = 0.4 + 1.2 * rnd(); [c[0] * k, c[1] * k, c[2] * k] }).collect();
+        let albedo = vec![[0.5f32; 3]; w * h];
+        let normal = vec![[0.0f32, 0.0, 1.0]; w * h];
+        let (a, _) = denoise(w, h, &noisy, &albedo, &normal).unwrap();
+        let (b, _) = denoise(w, h, &noisy, &albedo, &normal).unwrap();
+        assert!(a == b, "not deterministic");
+        let mse = |v: &[[f32; 3]]| v.iter().zip(&clean).map(|(p, q)| (0..3).map(|k| (p[k] - q[k]).powi(2)).sum::<f32>()).sum::<f32>() / (3 * w * h) as f32;
+        assert!(a.iter().all(|p| p.iter().all(|v| v.is_finite())));
+        eprintln!("metal-nn synthetic: mse {:.3e} (noisy {:.3e})", mse(&a), mse(&noisy));
+        assert!(mse(&a) < 0.2 * mse(&noisy), "denoised mse {} vs noisy {}", mse(&a), mse(&noisy));
     }
 
     #[test]

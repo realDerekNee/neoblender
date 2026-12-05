@@ -473,7 +473,7 @@ pub(crate) fn render(ctx: &Ctx, cam: &Camera, w: u32, h: u32, spp: u32, seed: u3
     let pending = if nn {
         // Same scaling as the CPU readback below (`sum * (1 / spp)` in f32), applied on the GPU.
         let inputs = crate::metal_nn::Inputs { color: &acc_c, albedo: &acc_a, normal: &acc_n, stride: 4, inv };
-        crate::metal_nn::submit(w as usize, h as usize, &inputs).map_err(|e| eprintln!("hb: Metal denoiser unavailable ({e})")).ok()
+        crate::metal_nn::submit(w as usize, h as usize, &inputs).map_err(|e| crate::metal_nn::warn_once(&e)).ok()
     } else {
         None
     };
@@ -500,7 +500,7 @@ pub(crate) fn render(ctx: &Ctx, cam: &Camera, w: u32, h: u32, spp: u32, seed: u3
             Some(v)
         }
         Err(e) => {
-            eprintln!("hb: Metal denoiser failed ({e})");
+            crate::metal_nn::warn_once(&e);
             None
         }
     });

@@ -1,6 +1,7 @@
 // Repeated in-process path traces (steady state of a long-running hb mcp / hb serve process).
 //   cargo run --release -p hb-cli --example warm_render -- <scene.hb> [spp] [runs] [auto|cpu|gpu] [W] [H]
-//   env: PERSIST=1 (prepare_persistent, as the servers do), PAUSE_MS=<gap between renders>, SIZES=640x480,800x600, HB_DEBUG=1 (phase timings)
+//   env: PERSIST=1 (prepare_persistent, as the servers do), PAUSE_MS=<gap between renders>, SIZES=640x480,800x600, HB_DEBUG=1 (phase timings),
+//        DENOISE=0 (no denoiser)
 use std::time::Instant;
 fn main() {
     let args: Vec<String> = std::env::args().collect();
@@ -19,7 +20,8 @@ fn main() {
     let mut tot = Vec::new();
     for i in 0..n {
         let (w, h) = sizes[i % sizes.len()];
-        let opts = hb_render::PathTraceOptions { width: w, height: h, samples: spp, device: dev, ..Default::default() };
+        let denoise = std::env::var("DENOISE").map(|v| v != "0").unwrap_or(true);
+        let opts = hb_render::PathTraceOptions { width: w, height: h, samples: spp, device: dev, denoise, ..Default::default() };
         let t = Instant::now();
         let (_img, st) = hb_render::render_pathtrace_with_stats(&session.scene, &ev, &opts);
         let ms = t.elapsed().as_secs_f64() * 1e3;

@@ -110,6 +110,9 @@ const GPU_DENOISE_MAX_SPP: u32 = 16;
 /// The Metal UNet runs OIDN's "fast" network, which `oidn::quality_for` uses up to this sample count; above
 /// it the default stays OIDN's "high" network.
 const NN_MAX_SPP: u32 = 64;
+/// Largest image the Metal UNet takes in one pass (OIDN's default maximum tile, 2160 x 2160); larger ones
+/// default to OIDN, which tiles them.
+pub(crate) const NN_MAX_PIXELS: usize = 2160 * 2160;
 
 /// Denoiser choice: `HB_DENOISER=metal-nn|oidn|atrous`. Default: the Metal UNet for GPU renders at preview
 /// sample counts (same network and output as OIDN "fast", ~3 ms instead of ~75 ms on the CPU), OIDN
@@ -121,7 +124,7 @@ enum Denoiser {
     Atrous,
 }
 
-fn pick_denoiser(gpu_trace: bool, spp: u32) -> Denoiser {
+fn pick_denoiser(gpu_trace: bool, spp: u32, pixels: usize) -> Denoiser {
     match std::env::var("HB_DENOISER").unwrap_or_default().to_ascii_lowercase().as_str() {
         "metal-nn" | "metal_nn" | "metalnn" | "nn" | "metal" => Denoiser::MetalNn,
         "oidn" => Denoiser::Oidn,
@@ -129,7 +132,7 @@ fn pick_denoiser(gpu_trace: bool, spp: u32) -> Denoiser {
         _ => {
             let oidn_custom = std::env::var("HB_OIDN_QUALITY").map(|q| !q.eq_ignore_ascii_case("fast")).unwrap_or(false)
                 || std::env::var("HB_OIDN_PREFILTER").map(|m| m.eq_ignore_ascii_case("accurate")).unwrap_or(false);
-            if cfg!(target_os = "macos") && gpu_trace && spp <= NN_MAX_SPP && !oidn_custom {
+            if cfg!(target_os = "macos") && gpu_trace && spp <= NN_MAX_SPP && pixels <= NN_MAX_PIXELS && !oidn_custom {
                 Denoiser::MetalNn
             } else {
                 Denoiser::Oidn
@@ -1565,7 +1568,7 @@ pub fn render_pathtrace_with_stats(scene: &Scene, frame: &EvaluatedFrame, opts: 
             aperture,
             focus,
         };
-        let nn = denoise && pick_denoiser(true, spp) == Denoiser::MetalNn;
+        let nn = denoise && pick_denoiser(true, spp, (w * h) as usize) == Denoiser::MetalNn;
         match crate::metal_pt::render(&ctx, &cam, w, h, spp, seed, nn) {
             Ok(g) => {
                 pre_denoised = g.denoised.map(|v| (v, g.denoise_ms));
@@ -1746,7 +1749,7 @@ fn finish_render(
         denoise_ms = ms;
         out
     } else if opts.denoise && w >= 4 && h >= 4 {
-        let choice = pick_denoiser(device == "metal", spp);
+        let choice = pick_denoiser(device == "metal", spp, wu * h as usize);
         let mut out = None;
         if choice == Denoiser::MetalNn {
             match denoise_metal_nn(wu, h as usize, &color, &albedo, &normal) {
@@ -1754,7 +1757,12 @@ fn finish_render(
                     denoiser = "metal-nn";
                     out = Some(v);
                 }
-                Err(e) => eprintln!("hb: Metal denoiser unavailable ({e}); using OIDN"),
+                Err(e) => {
+                    #[cfg(target_os = "macos")]
+                    crate::metal_nn::warn_once(&e);
+                    #[cfg(not(target_os = "macos"))]
+                    eprintln!("hb: {e}; using OIDN");
+                }
             }
         }
         if out.is_none() && choice != Denoiser::Atrous {
