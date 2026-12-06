@@ -94,6 +94,10 @@ struct MeshGeometry {
     sharp_edges: Vec<[u32; 2]>,
     #[serde(default)]
     operations: Vec<Value>,
+    #[serde(default)]
+    skin_joints: Vec<[u16; 4]>,
+    #[serde(default)]
+    skin_weights: Vec<[f32; 4]>,
 }
 #[derive(Deserialize)]
 struct BpyKey {
@@ -231,13 +235,24 @@ fn affine(v: &Value) -> Result<Mat4, String> {
 // Split vertices into smooth fans at original polygon boundaries, not at
 // tessellation diagonals. This preserves both flat and sharp-edge shading.
 fn polygon_mesh(geom: &MeshGeometry) -> Result<TriMesh, String> {
+    let weighted = !geom.skin_joints.is_empty();
+    if weighted
+        && (geom.skin_joints.len() != geom.vertices.len()
+            || geom.skin_weights.len() != geom.vertices.len()
+            || !geom.operations.is_empty())
+    {
+        return Err("invalid explicit skin weights".into());
+    }
     let split = !geom.face_smooth.is_empty();
     if !split {
         let mut tris = Vec::new();
         for f in &geom.faces {
             tris.extend(triangulate_face(&geom.vertices, f)?);
         }
-        return Ok(TriMesh::new(geom.vertices.clone(), tris));
+        let mut mesh = TriMesh::new(geom.vertices.clone(), tris);
+        mesh.skin_joints = geom.skin_joints.clone();
+        mesh.skin_weights = geom.skin_weights.clone();
+        return Ok(mesh);
     }
     if geom.face_smooth.len() != geom.faces.len() || !geom.operations.is_empty() {
         return Err("invalid per-face smoothing or topology operation".into());
@@ -292,6 +307,8 @@ fn polygon_mesh(geom: &MeshGeometry) -> Result<TriMesh, String> {
         }
     }
     let mut verts = Vec::new();
+    let mut skin_joints = Vec::new();
+    let mut skin_weights = Vec::new();
     let mut normals = Vec::<Vec3>::new();
     let mut tris = Vec::new();
     let mut remap = HashMap::new();
@@ -307,6 +324,10 @@ fn polygon_mesh(geom: &MeshGeometry) -> Result<TriMesh, String> {
             let id = *remap.entry(r).or_insert_with(|| {
                 let id = verts.len() as u32;
                 verts.push(geom.vertices[v as usize]);
+                if weighted {
+                    skin_joints.push(geom.skin_joints[v as usize]);
+                    skin_weights.push(geom.skin_weights[v as usize]);
+                }
                 normals.push(Vec3::ZERO);
                 id
             });
@@ -320,6 +341,8 @@ fn polygon_mesh(geom: &MeshGeometry) -> Result<TriMesh, String> {
         tris.extend(triangles.into_iter().map(|tri| tri.map(|v| corner_map[&v])));
     }
     let mut mesh = TriMesh::new(verts, tris);
+    mesh.skin_joints = skin_joints;
+    mesh.skin_weights = skin_weights;
     mesh.normals = normals
         .into_iter()
         .zip(mesh.normals)
@@ -337,21 +360,32 @@ fn polygon_mesh(geom: &MeshGeometry) -> Result<TriMesh, String> {
 }
 
 fn build_mesh(geometry: MeshGeometry, depth: usize) -> Result<TriMesh, String> {
+    let result = build_mesh_inner(&geometry, depth, false);
+    if result
+        .as_ref()
+        .is_err_and(|e| e == "boolean produced non-watertight geometry")
+        && geometry.operations.iter().any(|op| op["operation"] == "UNION")
+    {
+        return build_mesh_inner(&geometry, depth, true);
+    }
+    result
+}
+fn build_mesh_inner(geometry: &MeshGeometry, depth: usize, serial_union: bool) -> Result<TriMesh, String> {
     if depth > 32 {
         return Err("boolean operation nesting limit".into());
     }
     let mut mesh = if let Some((kind, p)) = &geometry.primitive {
         primitive(kind, p)?
     } else {
-        polygon_mesh(&geometry)?
+        polygon_mesh(geometry)?
     };
-    for op in geometry.operations {
+    for op in &geometry.operations {
         match op["type"].as_str().unwrap_or("") {
             "TRANSFORM" => mesh.transform(
                 &Transform {
-                    translation: vec3(&op, "location")?,
-                    rotation_deg: degrees(vec3(&op, "rotation")?),
-                    scale: vec3(&op, "scale")?,
+                    translation: vec3(op, "location")?,
+                    rotation_deg: degrees(vec3(op, "rotation")?),
+                    scale: vec3(op, "scale")?,
                 }
                 .to_mat4(),
             ),
@@ -362,26 +396,26 @@ fn build_mesh(geometry: MeshGeometry, depth: usize) -> Result<TriMesh, String> {
                 source.transform(&affine(&op["matrix"])?);
                 mesh.merge(&source);
             }
-            "BEVEL" => mesh = bevel_mesh(&mesh, num(&op, "width")?, &Selector::All, num(&op, "segments")? as u32),
+            "BEVEL" => mesh = bevel_mesh(&mesh, num(op, "width")?, &Selector::All, num(op, "segments")? as u32),
             "ARRAY" => {
                 let mut offset = [0.; 3];
                 if op["use_relative_offset"].as_bool() == Some(true) {
                     let size = mesh.aabb().size().to_array();
-                    let rel = vec3(&op, "relative_offset_displace")?;
+                    let rel = vec3(op, "relative_offset_displace")?;
                     for i in 0..3 {
                         offset[i] += size[i] * rel[i];
                     }
                 }
                 if op["use_constant_offset"].as_bool() == Some(true) {
-                    let a = vec3(&op, "constant_offset_displace")?;
+                    let a = vec3(op, "constant_offset_displace")?;
                     for i in 0..3 {
                         offset[i] += a[i];
                     }
                 }
-                mesh = array_linear(&mesh, num(&op, "count")? as u32, offset);
+                mesh = array_linear(&mesh, num(op, "count")? as u32, offset);
             }
-            "DECIMATE" => mesh = decimate_mesh(&mesh, num(&op, "ratio")?),
-            "SOLIDIFY" => mesh = shell_mesh(&mesh, num(&op, "thickness")?, None),
+            "DECIMATE" => mesh = decimate_mesh(&mesh, num(op, "ratio")?),
+            "SOLIDIFY" => mesh = shell_mesh(&mesh, num(op, "thickness")?, None),
             "BOOLEAN" => {
                 let operand: MeshGeometry = serde_json::from_value(op["tool"].clone()).map_err(|e| e.to_string())?;
                 let mut tool = build_mesh(operand, depth + 1)?;
@@ -408,7 +442,11 @@ fn build_mesh(geometry: MeshGeometry, depth: usize) -> Result<TriMesh, String> {
                 if !mesh.is_watertight() || !tool.is_watertight() {
                     return Err("boolean requires closed operands".into());
                 }
-                mesh = csg_boolean(&mesh, &tool, operation);
+                mesh = if serial_union && operation == CsgOp::Union {
+                    union_disjoint_components(&mesh, &tool).unwrap_or_else(|| csg_boolean(&mesh, &tool, operation))
+                } else {
+                    csg_boolean(&mesh, &tool, operation)
+                };
                 if !mesh.is_watertight() {
                     return Err("boolean produced non-watertight geometry".into());
                 }
@@ -659,7 +697,7 @@ fn native(description: Description) -> Result<(Scene, Vec<String>), String> {
 }
 fn capture(src: &str) -> Result<(Scene, Vec<String>), String> {
     let mut child = Command::new(std::env::var("NEOBLENDER_PYTHON").unwrap_or_else(|_| "python3".into()))
-        .args(["-I", "-c", include_str!("../../../neoblender_bridge/compat.py")])
+        .args(["-I", "-S", "-c", include_str!("../../../neoblender_bridge/compat.py")])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::inherit())
@@ -844,6 +882,113 @@ mod tests {
         assert_eq!(scene.lights.len(), 1);
         assert_eq!(scene.animations.len(), 1);
         assert!(scene.meshes.values().next().unwrap().is_watertight());
+    }
+    #[test]
+    fn radial_gear_disconnected_coplanar_union() {
+        let source = r#"import bpy
+import bmesh
+import math
+from mathutils import Matrix
+
+# Clear the default scene
+for ob in list(bpy.data.objects):
+    bpy.data.objects.remove(ob, do_unlink=True)
+
+T = 0.12  # thickness
+
+# Disc
+bpy.ops.mesh.primitive_cylinder_add(vertices=128, radius=0.5, depth=T, location=(0, 0, T / 2))
+gear = bpy.context.active_object
+gear.name = "SpurGearBlank"
+
+# Teeth: one object containing 12 boxes
+bm = bmesh.new()
+r_center = 0.47 + 0.14 / 2
+for i in range(12):
+    a = math.radians(30 * i)
+    mat = (Matrix.Rotation(a, 4, 'Z') @
+           Matrix.Translation((r_center, 0, T / 2)) @
+           Matrix.Diagonal((0.14, 0.10, T, 1.0)))
+    bmesh.ops.create_cube(bm, size=1.0, matrix=mat)
+teeth_me = bpy.data.meshes.new("Teeth")
+bm.to_mesh(teeth_me)
+bm.free()
+teeth = bpy.data.objects.new("Teeth", teeth_me)
+bpy.context.collection.objects.link(teeth)
+
+# Hole cutter
+bpy.ops.mesh.primitive_cylinder_add(vertices=64, radius=0.12, depth=T * 3, location=(0, 0, T / 2))
+hole = bpy.context.active_object
+hole.name = "HoleCutter"
+
+# Booleans
+bpy.context.view_layer.objects.active = gear
+for o in bpy.context.selected_objects:
+    o.select_set(False)
+gear.select_set(True)
+
+m1 = gear.modifiers.new("Union", 'BOOLEAN')
+m1.operation = 'UNION'
+m1.solver = 'EXACT'
+m1.object = teeth
+bpy.ops.object.modifier_apply(modifier=m1.name)
+
+m2 = gear.modifiers.new("Hole", 'BOOLEAN')
+m2.operation = 'DIFFERENCE'
+m2.solver = 'EXACT'
+m2.object = hole
+bpy.ops.object.modifier_apply(modifier=m2.name)
+
+bpy.data.objects.remove(teeth, do_unlink=True)
+bpy.data.objects.remove(hole, do_unlink=True)
+
+# Steel material
+mat = bpy.data.materials.new("Steel")
+bsdf = mat.node_tree.nodes.get("Principled BSDF")
+bsdf.inputs["Base Color"].default_value = (0.56, 0.57, 0.58, 1.0)
+bsdf.inputs["Metallic"].default_value = 1.0
+bsdf.inputs["Roughness"].default_value = 0.3
+gear.data.materials.clear()
+gear.data.materials.append(mat)
+
+bpy.ops.export_scene.gltf(filepath="output.glb", export_format='GLB', export_apply=True)
+"#;
+        let (scene, _) = capture(source).unwrap();
+        let mesh = scene.meshes.values().next().unwrap();
+        assert!(mesh.is_watertight());
+        assert_eq!(mesh.topology_stats().boundary_edges, 0);
+    }
+    #[test]
+    fn rebuilt_principled_material_preserves_opaque_specular_level() {
+        let script = r#"import bpy
+bpy.ops.wm.read_factory_settings(use_empty=True)
+bpy.ops.mesh.primitive_cube_add()
+m=bpy.data.materials.new('rebuilt')
+m.use_nodes=True
+n=m.node_tree.nodes
+n.clear()
+p=n.new(type='ShaderNodeBsdfPrincipled')
+o=n.new('ShaderNodeOutputMaterial')
+m.node_tree.links.new(p.outputs[0],o.inputs['Surface'])
+p.inputs['Base Color'].default_value=(.2,.3,.4,1)
+p.inputs['Roughness'].default_value=.85
+p.inputs['Specular IOR Level'].default_value=.35
+bpy.context.object.data.materials.append(m)
+"#;
+        let (scene, _) = capture(script).unwrap();
+        let m = &scene.materials["rebuilt"];
+        assert_eq!(m.base_color, [0.2, 0.3, 0.4]);
+        assert!((m.roughness - 0.85).abs() < 1e-6);
+        assert!((((m.ior - 1.) / (m.ior + 1.)).powi(2) - 0.028).abs() < 1e-6);
+        let disconnected = script.replace("m.node_tree.links.new(p.outputs[0],o.inputs['Surface'])", "");
+        assert!(capture(&disconnected).is_err());
+        let transmission = script.replace(
+            "p.inputs['Specular IOR Level']",
+            "p.inputs['Transmission Weight'].default_value=1\np.inputs['Specular IOR Level']",
+        );
+        assert!(capture(&transmission).is_err());
+        let indexed = script.replace("p.inputs['Specular IOR Level']", "p.inputs[5]");
+        assert!(capture(&indexed).is_err());
     }
     #[test]
     fn camera_samples_keep_animation_and_opt_in_projection() {
@@ -1258,8 +1403,8 @@ ik = arm.pose.bones["forearm"].constraints.new('IK'); ik.target = tgt; ik.chain_
     }
 
     #[test]
-    fn armature_unsupported_skinning_and_chain_lock_fall_back() {
-        // Multi-bone vertex groups must fall back
+    fn armature_multibone_skinning_and_chain_lock_fall_back() {
+        // Explicit multiple bone groups retain normalized Blender weights
         let multi = r#"import bpy
 bpy.ops.wm.read_factory_settings(use_empty=True)
 arm_data = bpy.data.armatures.new("Arm")
@@ -1277,7 +1422,19 @@ o.vertex_groups.new(name="c").add([4,5,6,7], 1.0, 'REPLACE')
 o.parent = arm
 m = o.modifiers.new("Armature", 'ARMATURE'); m.object = arm
 "#;
-        assert!(capture(multi).is_err());
+        let (scene, _) = capture(multi).unwrap();
+        let mesh = scene.meshes.values().next().unwrap();
+        assert_eq!(mesh.skin_joints.len(), mesh.positions.len());
+        assert_eq!(mesh.skin_joints[0][0], 0);
+        assert_eq!(mesh.skin_joints[4][0], 1);
+        let mixed = multi.replace(
+            "o.parent = arm",
+            "o.vertex_groups[0].add([4], .25, 'REPLACE')\no.parent = arm",
+        );
+        let (scene, _) = capture(&mixed).unwrap();
+        let mesh = scene.meshes.values().next().unwrap();
+        assert!((mesh.skin_weights[4][0] - 0.2).abs() < 1e-6);
+        assert!((mesh.skin_weights[4][1] - 0.8).abs() < 1e-6);
 
         // Locked IK axis inside the active IK chain must fall back
         let locked_chain = r#"import bpy

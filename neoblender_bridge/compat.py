@@ -282,26 +282,94 @@ class Registry(list):
         super().remove(item)
 
 
+class Sockets(dict):
+    def __getitem__(self,key):
+        if isinstance(key,int):
+            # The supported Principled inputs are only a subset of RNA sockets.
+            # Indices beyond Alpha depend on Blender version and omitted sockets.
+            if 'Specular IOR Level' in self and not 0<=key<5:
+                raise Unsupported('unmapped Principled socket index; use named inputs')
+            return list(self.values())[key]
+        return super().__getitem__(key)
+
+
+def sockets(inputs):
+    return Sockets((k,Record(default_value=v)) for k,v in inputs.items())
+
+
+PRINCIPLED_INPUTS = {
+    'Base Color':(.8,.8,.8,1), 'Metallic':0., 'Roughness':.5, 'IOR':1.5, 'Alpha':1.,
+    'Specular IOR Level':.5, 'Transmission Weight':0., 'Coat Weight':0., 'Coat Roughness':.03,
+    'Emission Color':(0,0,0,1), 'Emission Strength':0.,
+}
+
+
+class MaterialNodes(Registry):
+    @staticmethod
+    def create(type):
+        if type=='ShaderNodeBsdfPrincipled':
+            return Record(name='Principled BSDF',type='BSDF_PRINCIPLED',inputs=sockets(PRINCIPLED_INPUTS),outputs=sockets({'BSDF':None}),location=(0,0),label='')
+        if type=='ShaderNodeOutputMaterial':
+            return Record(name='Material Output',type='OUTPUT_MATERIAL',inputs=sockets({'Surface':None,'Volume':None,'Displacement':None}),outputs=Sockets(),location=(0,0),label='',is_active_output=True)
+        Registry.attempted_custom_nodes=True
+        raise Unsupported('custom node graph')
+
+    def __init__(self):
+        super().__init__(self.create)
+        self.links=[]
+
+    def clear(self):
+        super().clear();self.links.clear()
+
+    def remove(self,item,do_unlink=False):
+        removed=list(item.inputs.values())+list(item.outputs.values())
+        self.links[:]=[(a,b) for a,b in self.links if a not in removed and b not in removed]
+        super().remove(item,do_unlink)
+
+    def link(self,output,input):
+        if not any(output is n.outputs.get('BSDF') for n in self if n.type=='BSDF_PRINCIPLED') or not any(input is n.inputs.get('Surface') for n in self if n.type=='OUTPUT_MATERIAL'):
+            Registry.attempted_custom_nodes=True
+            raise Unsupported('custom node graph link')
+        self.links[:]=[(a,b) for a,b in self.links if b is not input]
+        self.links.append((output,input))
+
+
 class NodeTree(Record):
     def __init__(self, name, inputs):
-        node=Record(name=name, type="BSDF_PRINCIPLED" if name=="Principled BSDF" else "BACKGROUND", inputs={k:Record(default_value=v) for k,v in inputs.items()})
-        super().__init__(nodes=Registry(None))
-        self.nodes.append(node)
+        if name=='Principled BSDF':
+            nodes=MaterialNodes();p=nodes.new('ShaderNodeBsdfPrincipled');o=nodes.new('ShaderNodeOutputMaterial')
+            nodes.link(p.outputs['BSDF'],o.inputs['Surface'])
+            super().__init__(nodes=nodes,links=Record(new=nodes.link))
+        else:
+            node=Record(name=name,type='BACKGROUND',inputs=sockets(inputs))
+            super().__init__(nodes=Registry(None));self.nodes.append(node)
 
 
 class Material(Record):
     def __init__(self, name):
-        super().__init__(name=name, users=0, use_nodes=True, diffuse_color=(.8,.8,.8,1), metallic=0., roughness=.5, node_tree=NodeTree('Principled BSDF', {
-            'Base Color':(.8,.8,.8,1), 'Metallic':0., 'Roughness':.5, 'IOR':1.5,
-            'Transmission Weight':0., 'Coat Weight':0., 'Coat Roughness':.03,
-            'Emission Color':(0,0,0,1), 'Emission Strength':0., 'Alpha':1.,
-        }))
+        super().__init__(name=name, users=0, use_nodes=True, diffuse_color=(.8,.8,.8,1), metallic=0., roughness=.5, node_tree=NodeTree('Principled BSDF', PRINCIPLED_INPUTS))
 
     def dump(self):
-        p=self.node_tree.nodes[0].inputs
-        q={k:v.default_value for k,v in p.items()}
+        nodes=self.node_tree.nodes
+        q=PRINCIPLED_INPUTS.copy()
+        if self.use_nodes:
+            bsdf=[n for n in nodes if n.type=='BSDF_PRINCIPLED'];out=[n for n in nodes if n.type=='OUTPUT_MATERIAL']
+            if len(nodes)!=2 or len(bsdf)!=1 or len(out)!=1 or not out[0].is_active_output or nodes.links!=[(bsdf[0].outputs['BSDF'],out[0].inputs['Surface'])]:
+                raise Unsupported('material requires one connected Principled BSDF and Material Output')
+            q={k:v.default_value for k,v in bsdf[0].inputs.items()}
+        level=float(q['Specular IOR Level']);ior=float(q['IOR'])
+        if not 0.<=level<=1. or ior<1.:raise Unsupported('Principled specular IOR range')
+        # Opaque dielectric: level scales normal-incidence reflection by 2*level.
+        # Represent that reflectivity by an equivalent IOR, retaining default
+        # IOR exactly. For transmission, IOR also controls refraction; do not
+        # conflate the two and silently change the ray direction.
+        if level!=.5 and q['Metallic']<1.:
+            if q['Transmission Weight']>0.:raise Unsupported('non-default Specular IOR Level with transmission')
+            f0=((ior-1.)/(ior+1.))**2*2.*level
+            if f0>=1.:raise Unsupported('Principled specular reflectivity range')
+            r=math.sqrt(f0);ior=(1.+r)/(1.-r)
         return dict(name=self.name,base_color=q['Base Color'][:3] if self.use_nodes else self.diffuse_color[:3],
-            metallic=q['Metallic'] if self.use_nodes else self.metallic,roughness=q['Roughness'] if self.use_nodes else self.roughness,ior=q['IOR'],transmission=q['Transmission Weight'],
+            metallic=q['Metallic'] if self.use_nodes else self.metallic,roughness=q['Roughness'] if self.use_nodes else self.roughness,ior=ior,transmission=q['Transmission Weight'],
             clearcoat=q['Coat Weight'],clearcoat_roughness=q['Coat Roughness'],emission=q['Emission Color'][:3],
             emission_strength=q['Emission Strength'],alpha=q['Alpha'])
 
@@ -340,9 +408,9 @@ def cone_polys(rb,rt,h,n,cap=True,cap_tris=False):
 def primitive_polys(kind,p):
     if kind=='cube':
         h=p[0]/2
-        return [Vector((x*h,y*h,z*h)) for x,y,z in [(-1,-1,-1),(1,-1,-1),(1,1,-1),(-1,1,-1),(-1,-1,1),(1,-1,1),(1,1,1),(-1,1,1)]],[(3,2,1,0),(4,5,6,7),(0,1,5,4),(1,2,6,5),(2,3,7,6),(3,0,4,7)]
+        return [Vector((x*h,y*h,z*h)) for x,y,z in [(-1,-1,-1),(-1,-1,1),(-1,1,-1),(-1,1,1),(1,-1,-1),(1,-1,1),(1,1,-1),(1,1,1)]],[(0,1,3,2),(2,3,7,6),(6,7,5,4),(4,5,1,0),(2,6,4,0),(7,3,1,5)]
     if kind=='plane':
-        h=p[0]/2;return [Vector(v) for v in ((-h,-h,0),(h,-h,0),(h,h,0),(-h,h,0))],[(0,1,2,3)]
+        h=p[0]/2;return [Vector(v) for v in ((-h,-h,0),(h,-h,0),(-h,h,0),(h,h,0))],[(0,1,3,2)]
     if kind=='cylinder': return cone_polys(p[0],p[0],p[1],p[2])
     if kind=='cone': return cone_polys(*p)
     if kind=='sphere':
@@ -1413,6 +1481,29 @@ def capture(src):
         finally:
             for x,loc,rot,quat in saved:x.location,x.rotation_euler,x.rotation_quaternion=loc,rot,quat
         return samples
+    def skin_binding(o,arm):
+        verts=o.data.vertices
+        bones={b.name:i for i,b in enumerate(arm.data.bones)}
+        groups=[g for g in o.vertex_groups if g.name in bones]
+        if not verts or not groups:raise Unsupported('no bone vertex weights')
+        if len(groups)==1 and all(abs(groups[0].weights.get(v.index,0.)-1.)<1e-6 for v in verts):
+            return dict(rig_id=arm.name,bone_name=groups[0].name),None
+        if any(m.type!='ARMATURE' for m in o.modifiers):raise Unsupported('weighted skin topology modifiers')
+        if o.data.primitive and o.data.primitive[0] not in ('cube','plane'):
+            raise Unsupported('weighted skin primitive vertex order')
+        if any(len(g.weights)>len(verts) or any(i<0 or i>=len(verts) for i in g.weights) for g in groups):raise Unsupported('invalid vertex group index')
+        skin_joints=[];skin_weights=[]
+        for v in verts:
+            w=[(bones[g.name],g.weights.get(v.index,0.)) for g in groups if g.weights.get(v.index,0.)>0.]
+            if not w or len(w)>4:raise Unsupported('skin requires 1 to 4 nonzero bone weights per vertex')
+            total=sum(x[1] for x in w)
+            skin_joints.append([x[0] for x in w]+[0]*(4-len(w)))
+            skin_weights.append([x[1]/total for x in w]+[0.]*(4-len(w)))
+        v,f=o.data.polygon_geometry();flags=[p.use_smooth for p in o.data.polygon_flags] if o.data.polygon_flags is not None else []
+        geo=dict(primitive=None,vertices=v,faces=f,smooth=o.data.smoothing(),operations=[],skin_joints=skin_joints,skin_weights=skin_weights)
+        if flags and len(set(flags))>1 or o.data.sharp_edges:
+            geo.update(smooth=True,face_smooth=flags or [o.data.smooth]*len(f),sharp_edges=o.data.sharp_edges)
+        return dict(rig_id=arm.name,bone_name=None),geo
     def describe():
         if mode_state[0]!='OBJECT':raise Unsupported('scene exported outside OBJECT mode')
         objects=[]; rigs=[]
@@ -1487,6 +1578,7 @@ def capture(src):
             parent_name=None
             rig_attach=None
             skip_armature=False
+            skin_geometry=None
             if o.constraints:
                 if any(c.target is None or not c.target.linked for c in o.constraints):raise Unsupported('unlinked TRACK_TO target')
                 location,rotation,scale=decompose_trs(o.world_matrix())
@@ -1506,14 +1598,8 @@ def capture(src):
                     arm_mods=[m for m in o.modifiers if m.type=='ARMATURE']
                     if len(arm_mods)!=1 or arm_mods[0].object is not arm or not arm_mods[0].use_vertex_groups or arm_mods[0].use_bone_envelopes:
                         raise Unsupported('armature-parented mesh requires single vertex-group ARMATURE modifier')
-                    if len(o.vertex_groups)!=1:raise Unsupported('multi-bone armature skinning')
-                    vg=o.vertex_groups[0]
-                    if arm.data.bones.get(vg.name) is None:raise Unsupported('vertex group bone missing from armature')
-                    verts=o.data.vertices
-                    if not verts or any(abs(vg.weights.get(v.index,0.)-1.)>1e-6 for v in verts):
-                        raise Unsupported('partial-weight armature skinning')
                     location,rotation,scale=decompose_trs(o.world_matrix())
-                    rig_attach=dict(rig_id=arm.name,bone_name=vg.name)
+                    rig_attach,skin_geometry=skin_binding(o,arm)
                     skip_armature=True
                 else:
                     raise Unsupported('unsupported armature parenting mode')
@@ -1525,6 +1611,12 @@ def capture(src):
                     current=current.parent
                 location,rotation,scale=decompose_trs(o.matrix_parent_inverse @ o.local_matrix())
                 parent_name=o.parent.name
+            if o.parent is None and o.type=='MESH':
+                mods=[m for m in o.modifiers if m.type=='ARMATURE']
+                if mods:
+                    if len(mods)!=1 or mods[0].object is None or mods[0].object.type!='ARMATURE' or not mods[0].object.linked or not mods[0].use_vertex_groups or mods[0].use_bone_envelopes or o.tracks:
+                        raise Unsupported('unparented armature modifier options')
+                    rig_attach,skin_geometry=skin_binding(o,mods[0].object);skip_armature=True
             obj=dict(name=o.name,kind=o.type,location=location,rotation=rotation,scale=scale,visible=not o.hide_render,parent=parent_name,rig_attach=rig_attach)
             if o.type in ('MESH','EMPTY'):
                 m=o.data
@@ -1532,7 +1624,7 @@ def capture(src):
                 for channel,points in o.tracks.items():
                     index=next(iter(points.values())).index
                     if index!=-1 and any(any(v.value[i]!=getattr(o,channel)[i] for i in range(3) if i!=index) for v in points.values()): raise Unsupported('changing unkeyed components')
-                obj.update(geometry(o,set(),skip_armature=skip_armature) if o.type=='MESH' else dict(primitive=None),material=(m.materials[0].dump() if m.materials else Material('default').dump()) if o.type=='MESH' else None,tracks={k:[dict(frame=f,**v.__dict__) for f,v in sorted(points.items())] for k,points in o.tracks.items()})
+                obj.update((skin_geometry if skin_geometry is not None else geometry(o,set(),skip_armature=skip_armature)) if o.type=='MESH' else dict(primitive=None),material=(m.materials[0].dump() if m.materials else Material('default').dump()) if o.type=='MESH' else None,tracks={k:[dict(frame=f,**v.__dict__) for f,v in sorted(points.items())] for k,points in o.tracks.items()})
             else:
                 if o.type=='CAMERA' and (o.data.lens_unit!='MILLIMETERS' or o.data.sensor_fit!='AUTO'):raise Unsupported('camera lens unit')
                 obj['data']=o.data.__dict__; obj['active_camera']=o is scene.camera

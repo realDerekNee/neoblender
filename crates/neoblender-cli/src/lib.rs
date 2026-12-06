@@ -59,7 +59,9 @@ pub(crate) fn artifact(path: &Path, kind: &str, details: serde_json::Value) {
     }
 }
 fn error_info(e: &str) -> (&'static str, &'static str) {
-    if e.contains("native bpy unsupported") && e.contains("factory objects retained") {
+    if e.starts_with("DSL: ") {
+        ("DSL", "Check the DSL function names and syntax in README.md and SKILL.md, or run neoblender skill; use neoblender eval --lint after correcting the script.")
+    } else if e.contains("native bpy unsupported") && e.contains("factory objects retained") {
         ("BPY_FACTORY_OBJECTS", "For a new authored script, add bpy.ops.wm.read_factory_settings(use_empty=True) before creating objects; for an existing project, remove --native-only to preserve its contents and use Blender.")
     } else if e.contains("native bpy unsupported") {
         (
@@ -454,7 +456,7 @@ fn cmd_eval_scene(args: &[String], ir: Option<neoblender_ir::Scene>) -> Result<(
             Some(p) => std::fs::read_to_string(p).map_err(|e| format!("read {}: {}", p, e))?,
         };
 
-        session.eval_script(&src, true)?
+        session.eval_script(&src, true).map_err(|e| format!("DSL: {e}"))?
     };
     let eval_ms = t_eval.elapsed().as_secs_f64() * 1000.0;
     let eval_frame_num = frame.unwrap_or(session.scene.timeline.start_frame as f64);

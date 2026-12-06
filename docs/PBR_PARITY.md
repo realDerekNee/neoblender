@@ -857,6 +857,17 @@ Steady-state 3-round Latin-square interleaved benchmark on MacBook M4 Max
 - Turntable 61f: R9 `5404.1 ms` (`33.243 dB`), R13 `6180.6 ms` (`34.883 dB`),
   R14 **`2399.5 ms` (`2.25×` vs R9, `34.889 dB`)**.
 
+### R15 native bpy opaque Principled specular level
+
+For opaque dielectric Principled inputs, `Specular IOR Level` scales the normal-incidence
+reflectance by `2 * level` (default 0.5). The native bpy capture maps that reflectance
+`F0 = ((ior - 1) / (ior + 1))^2 * 2 * level` to the equivalent reflective IOR
+`(1 + sqrt(F0)) / (1 - sqrt(F0))` in the shared IR. This preserves the existing default
+and all backends use the same IOR; the Blender material's angular behavior is approximated
+by the native dielectric model. Non-default level with transmission is deliberately
+unsupported (rather than changing refracted directions). Nonstandard shader graphs also
+continue to fall back; only one directly linked Principled BSDF and Material Output are supported.
+
 ## Adaptive sampling (shared criterion: CPU, CUDA; Metal to port)
 
 `crates/neoblender-render/src/adaptive.rs` is the single definition, following
