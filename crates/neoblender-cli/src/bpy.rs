@@ -846,6 +846,36 @@ mod tests {
         assert!(scene.meshes.values().next().unwrap().is_watertight());
     }
     #[test]
+    fn rebuilt_principled_material_preserves_opaque_specular_level() {
+        let script = r#"import bpy
+bpy.ops.wm.read_factory_settings(use_empty=True)
+bpy.ops.mesh.primitive_cube_add()
+m=bpy.data.materials.new('rebuilt')
+m.use_nodes=True
+n=m.node_tree.nodes
+n.clear()
+p=n.new(type='ShaderNodeBsdfPrincipled')
+o=n.new('ShaderNodeOutputMaterial')
+m.node_tree.links.new(p.outputs[0],o.inputs['Surface'])
+p.inputs['Base Color'].default_value=(.2,.3,.4,1)
+p.inputs['Roughness'].default_value=.85
+p.inputs['Specular IOR Level'].default_value=.35
+bpy.context.object.data.materials.append(m)
+"#;
+        let (scene, _) = capture(script).unwrap();
+        let m = &scene.materials["rebuilt"];
+        assert_eq!(m.base_color, [0.2, 0.3, 0.4]);
+        assert!((m.roughness - 0.85).abs() < 1e-6);
+        assert!((((m.ior - 1.) / (m.ior + 1.)).powi(2) - 0.028).abs() < 1e-6);
+        let disconnected = script.replace("m.node_tree.links.new(p.outputs[0],o.inputs['Surface'])", "");
+        assert!(capture(&disconnected).is_err());
+        let transmission = script.replace(
+            "p.inputs['Specular IOR Level']",
+            "p.inputs['Transmission Weight'].default_value=1\np.inputs['Specular IOR Level']",
+        );
+        assert!(capture(&transmission).is_err());
+    }
+    #[test]
     fn camera_samples_keep_animation_and_opt_in_projection() {
         let script = r#"import bpy, math
 from mathutils import Vector

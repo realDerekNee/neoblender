@@ -282,26 +282,88 @@ class Registry(list):
         super().remove(item)
 
 
+class Sockets(dict):
+    def __getitem__(self,key):
+        return list(self.values())[key] if isinstance(key,int) else super().__getitem__(key)
+
+
+def sockets(inputs):
+    return Sockets((k,Record(default_value=v)) for k,v in inputs.items())
+
+
+PRINCIPLED_INPUTS = {
+    'Base Color':(.8,.8,.8,1), 'Metallic':0., 'Roughness':.5, 'IOR':1.5, 'Alpha':1.,
+    'Specular IOR Level':.5, 'Transmission Weight':0., 'Coat Weight':0., 'Coat Roughness':.03,
+    'Emission Color':(0,0,0,1), 'Emission Strength':0.,
+}
+
+
+class MaterialNodes(Registry):
+    @staticmethod
+    def create(type):
+        if type=='ShaderNodeBsdfPrincipled':
+            return Record(name='Principled BSDF',type='BSDF_PRINCIPLED',inputs=sockets(PRINCIPLED_INPUTS),outputs=sockets({'BSDF':None}),location=(0,0),label='')
+        if type=='ShaderNodeOutputMaterial':
+            return Record(name='Material Output',type='OUTPUT_MATERIAL',inputs=sockets({'Surface':None,'Volume':None,'Displacement':None}),outputs=Sockets(),location=(0,0),label='',is_active_output=True)
+        Registry.attempted_custom_nodes=True
+        raise Unsupported('custom node graph')
+
+    def __init__(self):
+        super().__init__(self.create)
+        self.links=[]
+
+    def clear(self):
+        super().clear();self.links.clear()
+
+    def remove(self,item,do_unlink=False):
+        removed=list(item.inputs.values())+list(item.outputs.values())
+        self.links[:]=[(a,b) for a,b in self.links if a not in removed and b not in removed]
+        super().remove(item,do_unlink)
+
+    def link(self,output,input):
+        if not any(output is n.outputs.get('BSDF') for n in self if n.type=='BSDF_PRINCIPLED') or not any(input is n.inputs.get('Surface') for n in self if n.type=='OUTPUT_MATERIAL'):
+            Registry.attempted_custom_nodes=True
+            raise Unsupported('custom node graph link')
+        self.links[:]=[(a,b) for a,b in self.links if b is not input]
+        self.links.append((output,input))
+
+
 class NodeTree(Record):
     def __init__(self, name, inputs):
-        node=Record(name=name, type="BSDF_PRINCIPLED" if name=="Principled BSDF" else "BACKGROUND", inputs={k:Record(default_value=v) for k,v in inputs.items()})
-        super().__init__(nodes=Registry(None))
-        self.nodes.append(node)
+        if name=='Principled BSDF':
+            nodes=MaterialNodes();p=nodes.new('ShaderNodeBsdfPrincipled');o=nodes.new('ShaderNodeOutputMaterial')
+            nodes.link(p.outputs['BSDF'],o.inputs['Surface'])
+            super().__init__(nodes=nodes,links=Record(new=nodes.link))
+        else:
+            node=Record(name=name,type='BACKGROUND',inputs=sockets(inputs))
+            super().__init__(nodes=Registry(None));self.nodes.append(node)
 
 
 class Material(Record):
     def __init__(self, name):
-        super().__init__(name=name, users=0, use_nodes=True, diffuse_color=(.8,.8,.8,1), metallic=0., roughness=.5, node_tree=NodeTree('Principled BSDF', {
-            'Base Color':(.8,.8,.8,1), 'Metallic':0., 'Roughness':.5, 'IOR':1.5,
-            'Transmission Weight':0., 'Coat Weight':0., 'Coat Roughness':.03,
-            'Emission Color':(0,0,0,1), 'Emission Strength':0., 'Alpha':1.,
-        }))
+        super().__init__(name=name, users=0, use_nodes=True, diffuse_color=(.8,.8,.8,1), metallic=0., roughness=.5, node_tree=NodeTree('Principled BSDF', PRINCIPLED_INPUTS))
 
     def dump(self):
-        p=self.node_tree.nodes[0].inputs
-        q={k:v.default_value for k,v in p.items()}
+        nodes=self.node_tree.nodes
+        q=PRINCIPLED_INPUTS.copy()
+        if self.use_nodes:
+            bsdf=[n for n in nodes if n.type=='BSDF_PRINCIPLED'];out=[n for n in nodes if n.type=='OUTPUT_MATERIAL']
+            if len(nodes)!=2 or len(bsdf)!=1 or len(out)!=1 or not out[0].is_active_output or nodes.links!=[(bsdf[0].outputs['BSDF'],out[0].inputs['Surface'])]:
+                raise Unsupported('material requires one connected Principled BSDF and Material Output')
+            q={k:v.default_value for k,v in bsdf[0].inputs.items()}
+        level=float(q['Specular IOR Level']);ior=float(q['IOR'])
+        if not 0.<=level<=1. or ior<1.:raise Unsupported('Principled specular IOR range')
+        # Opaque dielectric: level scales normal-incidence reflection by 2*level.
+        # Represent that reflectivity by an equivalent IOR, retaining default
+        # IOR exactly. For transmission, IOR also controls refraction; do not
+        # conflate the two and silently change the ray direction.
+        if level!=.5 and q['Metallic']<1.:
+            if q['Transmission Weight']>0.:raise Unsupported('non-default Specular IOR Level with transmission')
+            f0=((ior-1.)/(ior+1.))**2*2.*level
+            if f0>=1.:raise Unsupported('Principled specular reflectivity range')
+            r=math.sqrt(f0);ior=(1.+r)/(1.-r)
         return dict(name=self.name,base_color=q['Base Color'][:3] if self.use_nodes else self.diffuse_color[:3],
-            metallic=q['Metallic'] if self.use_nodes else self.metallic,roughness=q['Roughness'] if self.use_nodes else self.roughness,ior=q['IOR'],transmission=q['Transmission Weight'],
+            metallic=q['Metallic'] if self.use_nodes else self.metallic,roughness=q['Roughness'] if self.use_nodes else self.roughness,ior=ior,transmission=q['Transmission Weight'],
             clearcoat=q['Coat Weight'],clearcoat_roughness=q['Coat Roughness'],emission=q['Emission Color'][:3],
             emission_strength=q['Emission Strength'],alpha=q['Alpha'])
 
