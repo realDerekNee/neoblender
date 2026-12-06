@@ -67,7 +67,11 @@ assuming fill is a screen-width percentage.
   in-process. If the sandbox forbids the socket or a background process, or
   `NB_*`/`HB_*` settings differ from the daemon's, commands simply run
   in-process; there is nothing to fix.
-- If Blender exits early or local three.js capture reports a loopback/Chrome
+- `.blend` export/inspect need a working Blender. If its resident daemon
+  can't start (sandbox without local sockets), each command runs its own
+  Blender process automatically (`blender ping --json` shows
+  `"bridge_mode": "oneshot"`); results are the same, just slower.
+- If Blender itself exits early or local three.js capture reports a loopback/Chrome
   launch permission error, request the normal execution permission for the
   specific local command. Don't bypass the execution sandbox. If it is still
   denied, report the real error and continue the independent tasks.

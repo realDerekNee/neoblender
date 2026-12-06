@@ -78,9 +78,15 @@ neoblender inspect out/scene.blend --json
 neoblender blender shutdown
 ```
 
-Blender and three.js use local subprocesses and sockets. An Agent sandbox
-may prohibit starting Blender or binding a local HTTP listener for browser
-capture; a crash or `EACCES/EPERM` is not evidence of a bad scene. Stop
+Blender and three.js use local subprocesses and sockets. If the resident
+Blender daemon cannot start (for example an Agent sandbox forbids local
+sockets or long-lived processes), Blender commands automatically run one
+Blender process per request instead: same `.blend`/inspect results, about a
+second slower per command, no socket. `neoblender blender ping --json` then
+reports `"bridge_mode": "oneshot"`; `NEOBLENDER_BLENDER_MODE=oneshot|daemon`
+forces either mode. A sandbox may still prohibit starting Blender at all or
+binding a local HTTP listener for browser capture; a crash or `EACCES/EPERM`
+is not evidence of a bad scene. Stop
 dependent steps until preflight/capture succeeds. Ask for the normal
 execution permission for the specific failing command, then retry; don't
 disable the sandbox or change security settings. The three.js helper resolves
