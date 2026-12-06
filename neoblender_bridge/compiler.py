@@ -1395,6 +1395,7 @@ def _build_animations(
     camera_specs: Dict[str, Dict[str, Any]],
     rigs_by_id: Dict[str, bpy.types.Object],
     baked_rigs: Dict[str, Any],
+    ik_poles: Optional[Dict[Tuple[str, str], Tuple[Any, float]]] = None,
 ) -> None:
     cam_targets: Dict[str, bpy.types.Object] = {}
     ik_empties: Dict[Tuple[str, str], bpy.types.Object] = {}
@@ -1512,6 +1513,16 @@ def _build_animations(
                 con.target = ik_empty
                 # Same chain length as NeoBlender's solver: ik(..., chain=N), 0 (default) = whole chain.
                 con.chain_count = max(0, int(channel.get("chain", 0)))
+                pole = (ik_poles or {}).get(ik_key)
+                if pole is not None:
+                    # NeoBlender's pole: Blender pole target + the pole angle its solver used.
+                    pole_empty = bpy.data.objects.new(name=f"{target_id}_{tip_bone}_ik_pole", object_data=None)
+                    pole_empty.empty_display_type = "PLAIN_AXES"
+                    pole_empty.empty_display_size = 0.08
+                    pole_empty.location = tuple(float(v) for v in pole[0])
+                    _get_or_create_collection(scene, "Rigs").objects.link(pole_empty)
+                    con.pole_target = pole_empty
+                    con.pole_angle = float(pole[1])
                 # Keep editable source targets, but never solve IK twice.
                 con.mute = target_id in baked_rigs
                 ik_empties[ik_key] = ik_empty
@@ -1762,6 +1773,14 @@ def compile_scene(
             camera_specs=camera_specs_map,
             rigs_by_id=bpy_rigs,
             baked_rigs=baked_rigs,
+            ik_poles={
+                (c.get("rig_id", ""), c.get("tip_bone", "")): (
+                    c.get("pole", (0.0, 0.0, 0.0)),
+                    (scene_dict.get("ik_pole_angles") or {}).get(c.get("rig_id", ""), {}).get(c.get("tip_bone", ""), 0.0),
+                )
+                for c in (scene_dict.get("constraints") or [])
+                if c.get("kind") == "ik_pole_target"
+            },
         )
     _bake_native_rig_poses(bpy_rigs, baked_rigs)
 

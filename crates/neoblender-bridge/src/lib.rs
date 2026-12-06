@@ -304,6 +304,9 @@ struct BlenderScene<'a> {
     scene: &'a Scene,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     baked_rig_poses: BTreeMap<String, Vec<BakedRigFrame>>,
+    /// Blender `pole_angle` (radians) per rig and IK tip bone, as used by NeoBlender's solver.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    ik_pole_angles: BTreeMap<String, BTreeMap<String, f64>>,
 }
 
 impl<'a> BlenderScene<'a> {
@@ -350,7 +353,15 @@ impl<'a> BlenderScene<'a> {
                 }
             }
         }
-        Self { scene, baked_rig_poses }
+        let mut ik_pole_angles: BTreeMap<String, BTreeMap<String, f64>> = BTreeMap::new();
+        for ((rig, tip), angle) in neoblender_kernel::ik_pole_angles(scene) {
+            ik_pole_angles.entry(rig).or_default().insert(tip, angle);
+        }
+        Self {
+            scene,
+            baked_rig_poses,
+            ik_pole_angles,
+        }
     }
 }
 

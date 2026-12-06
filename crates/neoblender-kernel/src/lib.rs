@@ -573,11 +573,13 @@ mod tests {
                         tail: [0.0, 0.0, 1.0],
                         roll_deg: 0.0,
                     },
+                    // Rest chain bent towards -Y: a perfectly straight chain cannot bend in Blender's
+                    // solver (nor in NeoBlender's, which reproduces it), so the pole needs a bend to turn.
                     Bone {
                         name: "forearm".into(),
                         parent: Some("upper".into()),
                         head: [0.0, 0.0, 1.0],
-                        tail: [0.0, 0.0, 2.0],
+                        tail: [0.0, -0.3, 1.9],
                         roll_deg: 0.0,
                     },
                 ],
@@ -622,6 +624,11 @@ mod tests {
             elbow[1] > 0.2,
             "IK pole target +Y should bend elbow toward +Y, got {:?}",
             elbow
+        );
+        let (_, _, tip) = ev.bone_world[&("arm".into(), "forearm".into())];
+        assert!(
+            (Vec3::from_array(tip) - Vec3::new(0.0, 0.0, 1.2)).length() < 1e-3,
+            "IK tip should reach the target, got {tip:?}"
         );
     }
 
