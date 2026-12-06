@@ -510,7 +510,9 @@ pub(crate) struct LightSet {
     pub(crate) sel_pdf: Vec<f32>,
     pub(crate) env_entry: Option<usize>,
     pub(crate) mesh_entry: Option<usize>,
-    /// Hemisphere-averaged irradiance [W/m^2] of the environment map (`0.25 * env.power()`).
+    /// Local light-selection weight of the environment: `ENV_LOCAL_WEIGHT_SCALE` (2) times its
+    /// hemisphere-averaged irradiance [W/m^2] (`0.25 * env.power()`). The global fallback CDF keeps the
+    /// unscaled irradiance.
     pub(crate) env_irrad: f32,
     /// Total radiant flux [W] of emissive mesh triangles (`sum(area * lum(le)) * 2 * PI`).
     pub(crate) mesh_power: f32,
@@ -801,8 +803,9 @@ fn build_lights(scene: &Scene, tris: &[PackedTri], radius: f32, mats: &[MatInfo]
     let mut env_irrad = 0.0f32;
     if !env.is_black() && scene.environment.fog_density <= 0.0 {
         env_entry = Some(powers.len());
-        env_irrad = env.power() * 0.25;
-        powers.push(env_irrad * disk);
+        let irrad = env.power() * 0.25;
+        powers.push(irrad * disk);
+        env_irrad = irrad * ENV_LOCAL_WEIGHT_SCALE;
     }
     let mut mesh_entry = None;
     if !mesh.is_empty() {
@@ -846,6 +849,11 @@ fn build_lights(scene: &Scene, tris: &[PackedTri], radius: f32, mats: &[MatInfo]
 }
 
 const MAX_LOCAL_LIGHTS: usize = 16;
+/// R16: the environment's local light-selection weight is 2x its hemisphere-average irradiance
+/// (`0.25 * env.power()`). Only the selection probability changes (unbiased; MIS uses the same weights).
+/// Measured raw (no denoiser) at 16/64 spp on CPU, 3 seeds: flange +0.72/+0.61 dB, pavilion +0.22/+0.22 dB;
+/// 4x helps flange more but costs pavilion. Backends read the scaled `LightSet::env_irrad`.
+const ENV_LOCAL_WEIGHT_SCALE: f32 = 2.0;
 const LIGHT_MIX_FLOOR: f32 = 0.02;
 
 /// Local irradiance estimate [W/m^2] of light entry `idx` at world point `p`.

@@ -1004,23 +1004,24 @@ impl BlenderBridge {
                 .collect();
             tail
         };
-        let resp_text =
-            match (status, resp_text) {
-                (_, Ok(t)) => t,
-                (None, _) => {
-                    return Err(format!(
-                        "One-shot Blender timed out after {timeout:?} on '{method}'.\nLog ({}):\n{}",
-                        log_path.display(),
-                        log_tail()
-                    ))
-                }
-                (Some(st), Err(_)) => return Err(format!(
+        let resp_text = match (status, resp_text) {
+            (_, Ok(t)) => t,
+            (None, _) => {
+                return Err(format!(
+                    "One-shot Blender timed out after {timeout:?} on '{method}'.\nLog ({}):\n{}",
+                    log_path.display(),
+                    log_tail()
+                ))
+            }
+            (Some(st), Err(_)) => {
+                return Err(format!(
                     "One-shot Blender exited with {st} without a response to '{method}'. Runtime: {}.\nLog ({}):\n{}",
                     self.blender_bin.display(),
                     log_path.display(),
                     log_tail()
-                )),
-            };
+                ))
+            }
+        };
         let _ = fs::remove_file(&log_path);
         let resp: Value = serde_json::from_str(resp_text.trim())
             .map_err(|e| format!("Invalid one-shot response for '{method}': {e}"))?;
@@ -1596,7 +1597,11 @@ mod tests {
         bridge.compile_to_blend(&scene, &blend).expect("one-shot compile");
         assert!(blend.is_file());
         let insp = bridge.inspect_blend(&blend, None).expect("one-shot inspect");
-        assert!(insp.objects.iter().any(|o| o.name == "floor"), "floor missing: {:?}", insp.objects.len());
+        assert!(
+            insp.objects.iter().any(|o| o.name == "floor"),
+            "floor missing: {:?}",
+            insp.objects.len()
+        );
         assert!(!sock_path.exists(), "one-shot mode must not create a socket");
         let _ = fs::remove_dir_all(&tmp_dir);
     }

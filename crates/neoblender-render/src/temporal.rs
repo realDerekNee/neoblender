@@ -98,7 +98,11 @@ fn history_catmull_rom(prev: &[[f32; 3]], w: usize, h: usize, fx: f32, fy: f32) 
             acc[c] += row[c] * wj;
         }
     }
-    [acc[0].clamp(lo[0], hi[0]), acc[1].clamp(lo[1], hi[1]), acc[2].clamp(lo[2], hi[2])]
+    [
+        acc[0].clamp(lo[0], hi[0]),
+        acc[1].clamp(lo[1], hi[1]),
+        acc[2].clamp(lo[2], hi[2]),
+    ]
 }
 
 impl TemporalFilter {

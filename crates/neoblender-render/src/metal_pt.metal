@@ -49,7 +49,7 @@ struct Params {
     float4 eye1, fwd1, right1, up1;
     float4 raster_lighting;
     float4 mesh_sphere; // xyz = mesh light bounding center, w = radius
-    float4 light_irrad; // x = env_irrad (0.25*env.power()), y = mesh_power
+    float4 light_irrad; // x = env local selection weight (2 * 0.25*env.power(), R16), y = mesh_power
 };
 
 struct AliasEntry { float prob; uint alias; };

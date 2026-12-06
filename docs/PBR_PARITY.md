@@ -867,3 +867,51 @@ and all backends use the same IOR; the Blender material's angular behavior is ap
 by the native dielectric model. Non-default level with transmission is deliberately
 unsupported (rather than changing refracted directions). Nonstandard shader graphs also
 continue to fall back; only one directly linked Principled BSDF and Material Output are supported.
+
+## Round 16 — environment selection weight, display temporal filter (shared; CUDA inherits)
+
+### 1. Environment local light-selection weight ×2 (CPU, Metal; CUDA via `LightSet`)
+
+`LightSet::env_irrad`, the environment's weight in the R14 local light selection, is now
+`ENV_LOCAL_WEIGHT_SCALE (2) * 0.25 * env.power()`. The global fallback CDF (>16 lights) keeps the unscaled
+irradiance. Only selection probabilities change: `select_light` and `light_sel_pdf` read the same weight, so
+MIS stays consistent and converged images are unchanged. Every backend that copies `ls.env_irrad` into its
+constants (Metal `Params::light_irrad.x`, CUDA `env_irrad`) picks it up with no kernel change; re-run the
+CPU/GPU raw parity tests on the card.
+
+Why: the environment is also found by BSDF sampling, but with per-hit irradiance weights it lost too much
+selection probability to nearby rect lights / the sun. Raw (no denoiser) PSNR against each scene's own
+4096-spp image, 640x360, CPU, mean of 3 seeds, 16 / 64 spp (×1 → ×2):
+
+| scene | 16 spp | 64 spp |
+|---|---:|---:|
+| 01 flange | 34.37 → 35.09 | 41.20 → 41.81 |
+| 04 pavilion | 32.69 → 32.91 | 39.19 → 39.41 |
+| 03 robot | 34.57 → 35.18 | 41.49 → 42.06 |
+| q01 glass | 27.29 → 27.61 | 33.66 → 33.90 |
+| 02 turntable | 25.49 → 25.73 | 31.46 → 31.63 |
+| q02 caustics | 25.46 → 25.56 | 31.97 → 31.96 |
+
+Seed spread ≤0.05 dB. ×4 helps the flange further but costs the pavilion 0.1 dB; ×0.5 and below lose
+0.5–2 dB everywhere. For reference, Cycles Metal raw at 64 spp on the same plates: flange 42.33, pavilion
+38.82 dB (own 4096-spp references).
+
+### 2. Display temporal filter: Catmull-Rom history, tighter clamp (shared semantic reference `temporal.rs`)
+
+Under a moving camera the reprojected history was resampled bilinearly every frame, which low-passes it a
+little more each frame (soft glass edges, smeared refracted texture). Now: 4x4 Catmull-Rom resampling of the
+history, clamped to the min/max of its four nearest texels (no overshoot); the neighbourhood clamp band is
+`1.0 * sigma + 0.02 * |mean| + 0.004` (was `1.25 * sigma + 0.06 * |mean| + 0.008`). Same expression order in
+`temporal.rs::history_catmull_rom` and `metal_post.metal::history_cr` (GPU/CPU post parity test passes).
+Static-camera history is unchanged apart from the clamp band. Shimmer larger than ~2% of the mean between
+frames is now treated as real change (less lag and ghosting); measured frame-to-frame flicker on q02-moving /
+robot rose 3.6% / 1.5%.
+
+Same Mac, 61 frames, 640x480, 12 spp, PSNR mean of f0/30/60 vs Cycles 2048: turntable 35.316 → 35.421 dB
+(same time), q02-moving 39.453 → 40.337 dB, robot 42.233 → 42.259 dB.
+
+### 3. Metal-only, opt-in
+
+`NB_ANIM_REFINE_GLASS=n`: in the resident animation history pass, primary-visible transmissive pixels refine
+with their own sample count (the refine queue entry carries the count in its top 8 bits). Default = the
+existing count, byte-identical output. Turntable: n=3 gives +0.27 dB at +21% time; not a default.
