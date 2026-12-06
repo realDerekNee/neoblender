@@ -330,3 +330,66 @@ fn auto_mode_starts_a_daemon() {
     assert_eq!(json_of(&first), json_of(&second));
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// Killing the caller (Ctrl-C, a harness timeout) stops its command, as it would in-process: the daemon exits
+/// instead of rendering on for nobody.
+#[test]
+fn caller_hangup_stops_the_command() {
+    let exe = Path::new(CLI);
+    let dir = scratch("hangup");
+    let sock = dir.join("sock");
+    std::fs::write(dir.join("scene.nb"), SCENE).unwrap();
+    let daemon = Daemon::start(exe, &sock);
+    let pid = status(exe, &sock)["pid"].as_i64().unwrap();
+    let mut long = Command::new(exe)
+        .args([
+            "eval",
+            "scene.nb",
+            "--pathtrace",
+            "slow.png",
+            "-W",
+            "1920",
+            "-H",
+            "1080",
+            "-s",
+            "4096",
+        ])
+        .args(["--device", "cpu"])
+        .current_dir(&dir)
+        .env("NEOBLENDER_DAEMON_DIR", &sock)
+        .env_remove("NEOBLENDER_DAEMON")
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    let t = Instant::now();
+    while status(exe, &sock)["busy"] != true {
+        assert!(
+            t.elapsed() < Duration::from_secs(20),
+            "the render never reached the daemon"
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    long.kill().unwrap();
+    long.wait().unwrap();
+    let t = Instant::now();
+    while alive(pid) {
+        assert!(
+            t.elapsed() < Duration::from_secs(5),
+            "the daemon kept rendering for a dead caller"
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert_eq!(status(exe, &sock)["running"], false);
+    assert!(!dir.join("slow.png").exists());
+    drop(daemon);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+fn alive(pid: i64) -> bool {
+    Command::new("kill")
+        .args(["-0", &pid.to_string()])
+        .stderr(Stdio::null())
+        .status()
+        .is_ok_and(|s| s.success())
+}

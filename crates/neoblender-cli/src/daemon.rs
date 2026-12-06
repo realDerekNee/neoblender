@@ -1015,6 +1015,34 @@ mod imp {
         true
     }
 
+    /// Ends the daemon when the caller hangs up before its command finished (the caller sends nothing after
+    /// its request, so readable means end of file).
+    fn watch_caller(sock: &UnixStream, done: &std::sync::atomic::AtomicBool, shared: &Shared) {
+        use std::sync::atomic::Ordering;
+        while !done.load(Ordering::SeqCst) {
+            let mut p = libc::pollfd {
+                fd: sock.as_raw_fd(),
+                events: libc::POLLIN,
+                revents: 0,
+            };
+            if unsafe { libc::poll(&mut p, 1, 200) } > 0 {
+                let mut b = [0u8; 1];
+                let n = unsafe { libc::recv(sock.as_raw_fd(), b.as_mut_ptr() as *mut libc::c_void, 1, libc::MSG_PEEK) };
+                if n <= 0 && !done.load(Ordering::SeqCst) {
+                    if std::fs::symlink_metadata(&shared.sock).is_ok_and(|m| m.ino() == shared.sock_ino) {
+                        let _ = std::fs::remove_file(&shared.sock);
+                    }
+                    shared.log("exit: the caller went away during its command");
+                    // Immediately, without unwinding into the running render or flushing the caller's output.
+                    unsafe { libc::_exit(1) };
+                }
+                if n > 0 {
+                    return; // protocol violation: stop watching rather than spin
+                }
+            }
+        }
+    }
+
     /// Runs one request with the caller's descriptors, directory, umask and environment. Returns whether it
     /// ran, and a reason to exit afterwards when the process can no longer be trusted (a panic, unflushable
     /// output).
@@ -1022,7 +1050,7 @@ mod imp {
         job: Job,
         base_env: &[(OsString, OsString)],
         saved: &[RawFd; 3],
-        shared: &Shared,
+        shared: &Arc<Shared>,
     ) -> (bool, Option<&'static str>) {
         let Job { sock, req, fds } = job;
         let argv: Option<Vec<String>> = req["argv"]
@@ -1068,10 +1096,19 @@ mod imp {
         }
         drop(fds);
         let _ = reply(&sock, json!({"t": "started"}));
+        // A caller that goes away (Ctrl-C, harness timeout) takes its command with it, as in-process.
+        let done = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        if let Ok(watch) = sock.try_clone() {
+            let (done, shared) = (done.clone(), shared.clone());
+            let _ = std::thread::Builder::new()
+                .name("daemon-hangup".into())
+                .spawn(move || watch_caller(&watch, &done, &shared));
+        }
 
         // Exactly what a fresh process does, minus process start-up.
         neoblender_render::leave_persistent();
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| crate::run_main(argv)));
+        done.store(true, std::sync::atomic::Ordering::SeqCst);
         let flushed = std::io::stdout().flush().is_ok() && std::io::stderr().flush().is_ok();
         unsafe { libc::fflush(std::ptr::null_mut()) };
         neoblender_render::leave_persistent();
