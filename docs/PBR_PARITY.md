@@ -915,3 +915,14 @@ Same Mac, 61 frames, 640x480, 12 spp, PSNR mean of f0/30/60 vs Cycles 2048: turn
 `NB_ANIM_REFINE_GLASS=n`: in the resident animation history pass, primary-visible transmissive pixels refine
 with their own sample count (the refine queue entry carries the count in its top 8 bits). Default = the
 existing count, byte-identical output. Turntable: n=3 gives +0.27 dB at +21% time; not a default.
+
+### 4. CPU-only material features from the R16 bpy lane (GPU backends must decline)
+
+`Material.anisotropic` (Principled anisotropy, Cycles' GGX aspect `sqrt(1 - 0.9 * a)` with the tangent from
+the object-space direction Blender uses) and `Material.graph` (Noise → Map Range / Bump roughness and bump
+graphs evaluated with Cycles' formulas) are implemented only in the CPU path tracer (`pathtracer.rs`). Metal
+returns an error for scenes containing either, so the caller falls back to the CPU tracer (stills and
+animation). The CUDA backend must do the same until it ports them: a scene with `anisotropic > 0` or
+`graph.is_some()` must not render on the GPU with the features ignored. With `anisotropic == 0` and no graph,
+CPU and Metal output is byte-identical to before (flange, turntable checked). `Camera.up_keys` (rolled /
+straight-down animated cameras) is resolved in the shared `resolve_camera`, so every backend gets it.
