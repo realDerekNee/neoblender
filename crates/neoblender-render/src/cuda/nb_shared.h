@@ -38,6 +38,10 @@ typedef struct NbParams {
     float fog_color[4];
     uint32_t tex_bg;           // camera background image (index into the image table, NO_TRI = none)
     uint32_t pad_t0, pad_t1, pad_t2;
+    // Position-aware light selection (PBR_PARITY round 14): environment hemisphere irradiance [W/m^2], emissive
+    // mesh flux [W] and its bounding sphere (xyz centre, w radius).
+    float env_irrad, mesh_power, pad_l1, pad_l2;
+    float mesh_sphere[4];
 } NbParams;
 
 // Image maps (same records as metal_pt.rs ImageDescG / TexMatG / TexTriG). info = (atlas offset, width, height,
@@ -93,6 +97,9 @@ typedef struct NbLaunch {
     // Captured physical thickness per material (0 when no material has one): float4 = glass tint on entry
     // (attenuation_color^(thickness / attenuation_distance)), w = thickness (< 0: none, 0: thin sheet).
     uint64_t mat_thin;
+    // Coincident dielectric / opaque contacts (PBR_PARITY round 13, host contact_pair.rs; 0 without any): uint8 flag
+    // per triangle (0 separated, 1 near interface, 2 coincident pair), partner lists as offsets (n_tris + 1) + ids.
+    uint64_t contact_flags, contact_off, contact_idx;
 } NbLaunch;
 
 #ifdef __cplusplus

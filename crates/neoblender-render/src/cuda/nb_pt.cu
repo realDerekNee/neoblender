@@ -85,7 +85,7 @@ NB_INLINE HitG exact_surface_hit(float3 o, float3 d, uint32_t skip_tri) {
     return out;
 }
 
-NB_INLINE HitG closest_hit(float3 o, float3 d, uint32_t skip_tri) {
+NB_INLINE HitG closest_hit_raw(float3 o, float3 d, uint32_t skip_tri) {
     HitG out;
     out.hit = false;
     float tmax = NB_INF;
@@ -117,6 +117,38 @@ NB_INLINE HitG closest_hit(float3 o, float3 d, uint32_t skip_tri) {
         if (h.hit && h.t < tmax) out = h;
     }
     return out;
+}
+
+// Ordered contact events (PBR_PARITY round 13, pathtracer.rs beauty_hit): a ray leaving one face of a coincident
+// dielectric / opaque pair first visits the partner at zero distance; and when the nearest hit is the opaque face of
+// a pair while the ray crosses out of the dielectric, the dielectric face is the event (the positive-gap limit),
+// independent of which of the two coincident triangles traversal reported.
+NB_INLINE HitG closest_hit(float3 o, float3 d, uint32_t skip_tri) {
+    if (skip_tri != NO_TRI && (skip_tri & CONTACT_SOURCE_BIT) != 0u) {
+        const uint32_t src = skip_tri & SURFACE_TRI_MASK;
+        uint32_t pt;
+        float pu, pv;
+        if (partner_at(src, o, pt, pu, pv) && dot(v3(TRI(src).gn), d) > 0.0f) {
+            HitG h;
+            h.hit = true;
+            h.t = 0.0f;
+            h.u = pu;
+            h.v = pv;
+            h.tri = pt;
+            return h;
+        }
+    }
+    HitG h = closest_hit_raw(o, d, skip_tri);
+    if (h.hit && params.contact_flags && CONTACT_FLAG(h.tri) == 2u && MAT(TRI(h.tri).mat).p1[2] <= WEIGHT_CUTOFF) {
+        uint32_t pt;
+        float pu, pv;
+        if (partner_at(h.tri, tri_point(h.tri, h.u, h.v), pt, pu, pv) && dot(d, v3(TRI(pt).gn)) > 0.0f) {
+            h.tri = pt;
+            h.u = pu;
+            h.v = pv;
+        }
+    }
+    return h;
 }
 
 // Only alpha transparency lets light through (glass blocks shadow rays, like Cycles).
@@ -195,78 +227,159 @@ extern "C" __global__ void __miss__shadow() { optixSetPayload_0(1u); }
 // The ideal-specular guide programs live in their own OptiX module (NB_GUIDES, compiled only for scenes with
 // near-delta glass or mirrors), so the wavefront module holds just the trace programs and compiles fast.
 #ifdef NB_GUIDES
-// Auxiliary specular-only path (metal_pt.metal `specular_guide`). Synchronized stratified alpha/lobe/Fresnel
-// decisions from the shared guide sample table keep features coherent across pixels; radiance uses its own
-// independently scrambled sampler. Trace exactly ideal mirror/refraction directions until the first predominantly
-// non-delta closure, without RR.
-NB_INLINE void specular_guide(float3 o, float3 d, HitG h, const float4 *random, float3 &alb, float3 &normal) {
-    float3 tp = f3(1.0f);
-    normal = f3(0.0f);
-    for (uint32_t step = 0u; step < 32u; ++step) {
-        if (!h.hit) { alb = tp * min3(env_eval(d), f3(1.0f)); return; }
-        const NbTriG &tri = TRI(h.tri);
-        const NbMatG &m = MAT(tri.mat);
-        float3 p = o + d * h.t;
-        float4 u = __ldg(random + step);
-        if (FC_HAS_TRANSPARENT && m.p2[1] > 0.0f && u.x < m.p2[1]) {
-            o = p;
-        } else {
-            float3 wi = -d, gn = v3(tri.gn);
-            bool backfacing = dot(gn, wi) < 0.0f;
-            float3 ng = backfacing ? -gn : gn;
-            float3 n = shading_normal(tri, h.u, h.v);
-            float3 base = v3(m.base);
-            float rough = m.base[3];
-            if (m.proc != 0u) {
-                float3 co = xform_point(tri.obj, p);
-                if ((m.flags & 1u) != 0u) {
-                    float4 hg = eval_height_grad(m, co);
-                    graph_from_fac(m, hg.x, base, rough);
-                    float3 gw = xform_grad(tri.obj, f3(hg.y, hg.z, hg.w));
-                    float3 grad = gw - n * dot(gw, n);
-                    float3 nb = safe_normalize(n - grad * m.p2[3]);
-                    n = safe_normalize(nb * m.p2[2] + n * (1.0f - m.p2[2]));
-                } else {
-                    graph_from_fac(m, eval_height(m, co), base, rough);
-                }
-            }
-            if (backfacing) n = -n;
-            GuideClosure cl = build_guide_closure(m, base, rough, n, ng, wi, backfacing);
-            float spec_w = cl.sum_w - cl.nonspec_w;
-            if (spec_w <= 0.0f || spec_w < 0.75f * cl.sum_w) {
-                alb = tp * cl.diff_alb;
-                normal = safe_normalize(dot(cl.nsum, cl.nsum) > 0.0f ? cl.nsum : n);
-                return;
-            }
-            float target = u.y * spec_w;
-            target -= cl.ideal_sw.x;
-            bool selected_glass = false;
-            if (target >= 0.0f) {
-                target -= cl.ideal_sw.y;
-                if (target >= 0.0f) {
-                    target -= cl.ideal_sw.z;
-                    selected_glass = target < 0.0f || (cl.ideal_sw.z > 0.0f && cl.ideal_sw.w <= 0.0f);
-                }
-            }
-            float ci = fmaxf(dot(wi, cl.spec_n), 0.0f);
-            float3 wo = cl.spec_n * (2.0f * ci) - wi;
-            if (selected_glass) {
-                float2 fc = fresnel_dielectric(ci, cl.eta);
-                float pr = fc.x / fmaxf(fc.x + (1.0f - fc.x) * cl.tint_mean, 1e-12f);
-                if (u.z >= pr && fc.y > 0.0f) {
-                    float inv = 1.0f / cl.eta;
-                    float3 refr = safe_normalize(cl.spec_n * (ci * inv - fc.y) - wi * inv);
-                    if (dot(ng, refr) < 0.0f) wo = refr;
-                }
-            }
-            tp *= cl.spec_alb;
-            d = wo;
-            o = offset_ray(p, dot(ng, d) >= 0.0f ? ng : -ng);
+// Auxiliary specular-only denoiser guide (PBR_PARITY round 14, pathtracer.rs specular_guide): deterministic
+// expected-value splitting. At every alpha-blended or ideal dielectric interface the pass-through / Fresnel
+// reflection branch goes on a small stack and the refracted / surface branch is followed, accumulating the exact
+// probability-weighted albedo and normal of the first predominantly non-delta surfaces (no branching noise). Contact
+// aware through closest_hit. Budget 32 rays, depth 12, throughput cutoffs 0.02 / 0.01 / 0.015, emitters and the
+// environment clamped to 4.
+struct GuideBranch {
+    float3 o, d, tp;
+    uint32_t skip, step;
+};
+
+NB_INLINE void specular_guide(float3 o, float3 d, HitG h, float3 &alb, float3 &normal) {
+    GuideBranch stack[6];
+    uint32_t sp = 0u;
+    float3 tp = f3(1.0f), nsum = f3(0.0f);
+    uint32_t skip = NO_TRI, step = 0u;
+    bool have_hit = true;
+    alb = f3(0.0f);
+    for (uint32_t budget = 0u; budget < 32u; budget++) {
+        if (!have_hit) {
+            h = closest_hit(o, d, skip);
+            have_hit = true;
         }
-        h = closest_hit(o, d, h.tri);
+        bool pop = false;
+        const float t_geo = h.hit ? h.t : NB_INF;
+        if (step > 0u) {
+            float t_lt = t_geo;
+            bool lit = false;
+            float3 le = f3(0.0f);
+            for (uint32_t li = 0u; li < PP().n_lights; li++) {
+                const NbLightG &l = LIGHT(li);
+                if (l.kind != 0u) continue;
+                float tl;
+                if (rect_intersect(o, d, v3(l.a), v3(l.b), v3(l.c), l.a[3], l.b[3], v3(l.d), tl) && tl < t_lt) {
+                    t_lt = tl;
+                    le = v3(l.le);
+                    lit = true;
+                }
+            }
+            if (lit) {
+                alb += tp * min3(le, f3(4.0f));
+                pop = true;
+            }
+        }
+        if (!pop && (!h.hit || step >= 12u)) {
+            alb += tp * min3(env_eval(d), f3(4.0f));
+            pop = true;
+        }
+        if (!pop) {
+            const NbTriG &tri = TRI(h.tri);
+            const NbMatG &m = MAT(tri.mat);
+            const uint32_t cflag = CONTACT_FLAG(h.tri);
+            const float3 p = cflag == 2u ? tri_point(h.tri, h.u, h.v) : o + d * h.t;
+            const uint32_t src_bit = source_in_alpha_as(h.tri) ? SOURCE_ALPHA_BIT : 0u;
+            float a_pass = 0.0f;
+            if (FC_HAS_TRANSPARENT) a_pass = clampf(FC_HAS_TEXTURE ? texture_alpha(h.tri, h.u, h.v) : m.p2[1], 0.0f, 1.0f);
+            const float a_surf = 1.0f - a_pass;
+            if (a_pass > 1e-4f) {
+                const uint32_t pass_skip =
+                    h.tri | (cflag == 2u ? (CONTACT_SOURCE_BIT | EXACT_SURFACE_BIT | src_bit) : 0u);
+                if (a_surf <= 1e-4f) {
+                    o = p;
+                    skip = pass_skip;
+                    step += 1u;
+                    have_hit = false;
+                    continue;
+                }
+                const float3 pass_tp = tp * a_pass;
+                if (maxc(pass_tp) >= 0.02f && sp < 6u) stack[sp++] = {p, d, pass_tp, pass_skip, step + 1u};
+                tp *= a_surf;
+            }
+            if (maxc(tp) < 0.015f) {
+                pop = true;
+            } else {
+                const float3 wi = -d, gn = v3(tri.gn);
+                const bool backfacing = dot(gn, wi) < 0.0f;
+                const float3 ng = backfacing ? -gn : gn;
+                float3 n = shading_normal(tri, h.u, h.v);
+                float3 base = v3(m.base);
+                float rough = m.base[3];
+                if (m.proc != 0u) {
+                    float3 co = xform_point(tri.obj, p);
+                    if ((m.flags & 1u) != 0u) {
+                        float4 hg = eval_height_grad(m, co);
+                        graph_from_fac(m, hg.x, base, rough);
+                        float3 gw = xform_grad(tri.obj, f3(hg.y, hg.z, hg.w));
+                        float3 grad = gw - n * dot(gw, n);
+                        float3 nb = safe_normalize(n - grad * m.p2[3]);
+                        n = safe_normalize(nb * m.p2[2] + n * (1.0f - m.p2[2]));
+                    } else {
+                        graph_from_fac(m, eval_height(m, co), base, rough);
+                    }
+                }
+                if (backfacing) n = -n;
+                const GuideClosure cl = build_guide_closure(m, base, rough, n, ng, wi, backfacing);
+                const float spec_w = cl.sum_w - cl.nonspec_w;
+                if (spec_w <= 0.0f || spec_w < 0.75f * cl.sum_w || maxc(cl.emission) > 0.0f) {
+                    alb += tp * min3(cl.diff_alb + cl.emission, f3(4.0f));
+                    nsum += safe_normalize(dot(cl.nsum, cl.nsum) > 0.0f ? cl.nsum : n) * avg3(tp);
+                    pop = true;
+                } else {
+                    const float ci = fmaxf(dot(wi, cl.spec_n), 0.0f);
+                    const float3 refl = cl.spec_n * (2.0f * ci) - wi;
+                    const bool use_exact = (m.p1[2] > WEIGHT_CUTOFF && cflag >= 1u) || cflag == 2u;
+                    const uint32_t nskip =
+                        use_exact ? (h.tri | EXACT_SURFACE_BIT | CONTACT_SOURCE_BIT | src_bit) : NO_TRI;
+                    const float3 next_tp = tp * cl.spec_alb;
+                    float3 next_d = refl;
+                    float3 cont_tp = next_tp;
+                    bool follow = maxc(next_tp) >= 0.015f;
+                    if (cl.ideal_sw.z > 0.0f) {  // the ideal glass lobe: split reflection / refraction
+                        const float2 fc = fresnel_dielectric(ci, cl.eta);
+                        const float pr = fc.x / fmaxf(fc.x + (1.0f - fc.x) * cl.tint_mean, 1e-12f);
+                        if (fc.y > 0.0f) {
+                            const float inv = 1.0f / cl.eta;
+                            const float3 rr = safe_normalize(cl.spec_n * (ci * inv - fc.y) - wi * inv);
+                            if (dot(ng, rr) < 0.0f) {
+                                const float3 r_tp = next_tp * pr;
+                                if (maxc(r_tp) >= 0.01f && sp < 6u) {
+                                    const float3 ro = use_exact ? p : offset_ray(p, dot(ng, refl) >= 0.0f ? ng : -ng);
+                                    stack[sp++] = {ro, refl, r_tp, nskip, step + 1u};
+                                }
+                                next_d = rr;
+                                cont_tp = next_tp * (1.0f - pr);
+                                follow = maxc(cont_tp) >= 0.015f;
+                            }
+                        }
+                    }
+                    if (follow) {
+                        o = use_exact ? p : offset_ray(p, dot(ng, next_d) >= 0.0f ? ng : -ng);
+                        d = next_d;
+                        tp = cont_tp;
+                        skip = nskip;
+                        step += 1u;
+                        have_hit = false;
+                        continue;
+                    }
+                    pop = true;
+                }
+            }
+        }
+        if (pop) {
+            if (sp == 0u) break;
+            const GuideBranch &b = stack[--sp];
+            o = b.o;
+            d = b.d;
+            tp = b.tp;
+            skip = b.skip;
+            step = b.step;
+            have_hit = false;
+        }
     }
-    // Bounded cost for trapped mirror paths.
-    alb = tp * min3(env_eval(d), f3(1.0f));
+    normal = dot(nsum, nsum) > 1e-12f ? safe_normalize(nsum) : f3(0.0f);
 }
 
 #endif  // NB_GUIDES
@@ -455,7 +568,7 @@ extern "C" __global__ void __raygen__guides() {
         }
         HitG hit = closest_hit(o, d, NO_TRI);
         float3 alb, nrm;
-        specular_guide(o, d, hit, random + 2, alb, nrm);
+        specular_guide(o, d, hit, alb, nrm);
         sa += alb; sn += nrm;
     }
     uint32_t idx = li.y * P.width + li.x;

@@ -164,6 +164,10 @@ pub(crate) struct Params {
     fog_color: [f32; 4],
     tex_bg: u32,
     pad_t: [u32; 3],
+    env_irrad: f32,
+    mesh_power: f32,
+    pad_l: [f32; 2],
+    mesh_sphere: [f32; 4],
 }
 
 // Image maps: same records as metal_pt.rs (ImageDescG / TexMatG / TexTriG), see nb_shared.h.
@@ -430,11 +434,11 @@ struct MeshL {
     le: [f32; 4],
 }
 
-const _: () = assert!(std::mem::size_of::<Params>() == 352);
+const _: () = assert!(std::mem::size_of::<Params>() == 384);
 const _: () = assert!(std::mem::size_of::<ImageDescG>() == 48);
 const _: () = assert!(std::mem::size_of::<TexMatG>() == 48);
 const _: () = assert!(std::mem::size_of::<TexTriG>() == 48);
-const _: () = assert!(std::mem::size_of::<RenderDesc>() == 496);
+const _: () = assert!(std::mem::size_of::<RenderDesc>() == 528);
 const _: () = assert!(std::mem::size_of::<RenderOut>() == 112);
 const _: () = assert!(std::mem::size_of::<TriG>() == 48);
 const _: () = assert!(std::mem::size_of::<TriV>() == 48);
@@ -632,6 +636,12 @@ struct SceneDesc {
     n_tex_uv: u32,
     mat_thin: *const f32,
     n_mat_thin: u32,
+    contact_flags: *const u8,
+    n_contact_flags: u32,
+    contact_off: *const u32,
+    n_contact_off: u32,
+    contact_idx: *const u32,
+    n_contact_idx: u32,
 }
 
 #[repr(C)]
@@ -1129,6 +1139,54 @@ struct Packed {
     n_transp: u32,
     tex: Option<TexPack>,
     thin: Vec<[f32; 4]>,
+    contacts: ContactPack,
+}
+
+/// Round 13 contact table for the device (empty when no triangle is flagged): flag per triangle, partner lists as
+/// offsets + ids. Built by the shared contact_pair.rs on the GPU triangle order.
+#[derive(Default)]
+struct ContactPack {
+    flags: Vec<u8>,
+    off: Vec<u32>,
+    ids: Vec<u32>,
+}
+
+/// Guide samples per pixel (PBR_PARITY round 14, pathtracer.rs cpu_ideal_guide): 8 with physical transmission and no
+/// alpha transparency, else 2.
+fn guide_samples(ctx: &Ctx) -> u32 {
+    let has_transp = ctx
+        .mats
+        .iter()
+        .any(|m| m.transparency > 0.0 || m.maps.as_ref().is_some_and(|mp| mp.has_alpha()));
+    let has_transm = ctx.mats.iter().any(|m| m.m.transmission > 1e-5);
+    if !has_transm || has_transp {
+        2
+    } else {
+        8
+    }
+}
+
+fn pack_contacts(ctx: &Ctx) -> ContactPack {
+    // Same dielectric predicate as Ctx::contact_pairs (pathtracer.rs).
+    let pairs = crate::contact_pair::build(&ctx.tris, |m| {
+        let m = &ctx.mats[m as usize].m;
+        m.transmission > 1e-5 && m.thickness != Some(0.)
+    });
+    if !pairs.flags.iter().any(|&f| f > 0.5) {
+        return ContactPack::default();
+    }
+    let mut off = Vec::with_capacity(pairs.partners.len() + 1);
+    let mut ids = Vec::new();
+    for p in &pairs.partners {
+        off.push(ids.len() as u32);
+        ids.extend_from_slice(p);
+    }
+    off.push(ids.len() as u32);
+    ContactPack {
+        flags: pairs.flags.iter().map(|&f| f.round().clamp(0.0, 2.0) as u8).collect(),
+        off,
+        ids,
+    }
 }
 
 fn pack(ctx: &Ctx) -> Packed {
@@ -1172,6 +1230,7 @@ fn pack(ctx: &Ctx) -> Packed {
         tri_to_slot,
         tex: pack_textures(ctx),
         thin: pack_thin(ctx),
+        contacts: pack_contacts(ctx),
     }
 }
 
@@ -1218,6 +1277,12 @@ fn create_scene(ctx: &Ctx, pk: &Packed, allow_update: bool) -> Result<(Scene, f6
         n_tex_uv: pk.tex.as_ref().map_or(0, |t| t.uv.len() as u32),
         mat_thin: pk.thin.as_ptr() as *const f32,
         n_mat_thin: pk.thin.len() as u32,
+        contact_flags: pk.contacts.flags.as_ptr(),
+        n_contact_flags: pk.contacts.flags.len() as u32,
+        contact_off: pk.contacts.off.as_ptr(),
+        n_contact_off: pk.contacts.off.len() as u32,
+        contact_idx: pk.contacts.ids.as_ptr(),
+        n_contact_idx: pk.contacts.ids.len() as u32,
     };
     let mut err = [0u8; 2048];
     let mut build_ms = 0.0f64;
@@ -1294,6 +1359,9 @@ fn base_params(
             .map_or([0.0; 4], |f| [f.near, f.far, f.density, 1.0]),
         fog_color: ctx.raster_fog.as_ref().map_or([0.0; 4], |f| v4(f.color, 0.0)),
         tex_bg: u32::MAX,
+        env_irrad: ls.env_irrad,
+        mesh_power: ls.mesh_power,
+        mesh_sphere: v4(ls.mesh_center, ls.mesh_radius),
         ..Default::default()
     }
 }
@@ -1439,7 +1507,7 @@ pub(crate) fn render(
         fc_volume: has_volume as u32,
         fc_transmission: sc.has_transmission as u32,
         guides: sc.needs_guides as u32,
-        guide_spp: spp.clamp(16, 32),
+        guide_spp: guide_samples(ctx),
         finalize: 1,
         denoiser: if !denoise {
             0
@@ -1582,6 +1650,11 @@ pub(crate) struct GpuAnimSession {
     fog: [f32; 4],
     fog_rgb: [f32; 4],
     tex_bg: u32,
+    /// Position-aware light selection terms (round 14).
+    env_irrad: f32,
+    mesh_power: f32,
+    mesh_sphere: [f32; 4],
+    guide_spp: u32,
     refit_count: u32,
     pending_rebuild: bool,
     pub(crate) profile: GpuAnimProfile,
@@ -1638,6 +1711,10 @@ impl GpuAnimSession {
             fog: ext_p.fog,
             fog_rgb: ext_p.fog_color,
             tex_bg: pk.tex.as_ref().map_or(u32::MAX, |t| t.bg),
+            env_irrad: ls.env_irrad,
+            mesh_power: ls.mesh_power,
+            mesh_sphere: v4(ls.mesh_center, ls.mesh_radius),
+            guide_spp: guide_samples(ctx),
             tri_to_slot: pk.tri_to_slot,
             refit_count: 0,
             pending_rebuild: false,
@@ -1824,6 +1901,10 @@ impl GpuAnimSession {
             fog_color: self.fog_rgb,
             tex_bg: self.tex_bg,
             pad_t: [0; 3],
+            env_irrad: self.env_irrad,
+            mesh_power: self.mesh_power,
+            pad_l: [0.0; 2],
+            mesh_sphere: self.mesh_sphere,
         };
         let max_b = ((paths_per_launch() / npx.max(1)) as u32).clamp(1, sample_count.max(1));
         let dn = finalize && denoise && w >= 4 && h >= 4;
@@ -1838,7 +1919,7 @@ impl GpuAnimSession {
             fc_volume: has_volume as u32,
             fc_transmission: self.has_transmission as u32,
             guides: (self.has_ideal_guide && sample_start == 0 && sample_count == total_spp && denoise) as u32,
-            guide_spp: total_spp.clamp(16, 32),
+            guide_spp: self.guide_spp,
             finalize: finalize as u32,
             denoiser: if !dn {
                 0

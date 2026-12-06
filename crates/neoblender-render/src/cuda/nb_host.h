@@ -67,6 +67,13 @@ typedef struct NbcSceneDesc {
     uint32_t n_tex_uv;
     const float *mat_thin;  // optional float4 per material (NbLaunch::mat_thin); n_mat_thin == 0 without
     uint32_t n_mat_thin;
+    // Optional contact table (NbLaunch::contact_*); n_contact_flags == 0 without.
+    const uint8_t *contact_flags;
+    uint32_t n_contact_flags;
+    const uint32_t *contact_off;
+    uint32_t n_contact_off;
+    const uint32_t *contact_idx;
+    uint32_t n_contact_idx;
 } NbcSceneDesc;
 
 // Blender's AgX Base sRGB LUT for the GPU display transform: n^3 RGB entries indexed (r * n + g) * n + b, the

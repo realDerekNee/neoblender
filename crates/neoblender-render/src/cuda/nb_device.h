@@ -24,7 +24,10 @@
 // bit the word is the alpha/null continuation's skip triangle (or NO_TRI).
 #define EXACT_SURFACE_BIT 0x80000000u
 #define SOURCE_ALPHA_BIT 0x40000000u
-#define SURFACE_TRI_MASK 0x3fffffffu
+// The source is one face of a validated coincident pair: the next intersection first visits its partner at zero
+// distance (round 13 ordered contact events).
+#define CONTACT_SOURCE_BIT 0x20000000u
+#define SURFACE_TRI_MASK 0x1fffffffu
 
 #if defined(NB_FC_X)
 // Extended wavefront kernels (captured three.js scenes: image maps, camera background, source-light replay, depth
@@ -78,6 +81,55 @@ NB_INLINE const NbImageDesc &IMG(uint32_t i) { return ((const NbImageDesc *)para
 NB_INLINE const NbTexMat &TEXMAT(uint32_t i) { return ((const NbTexMat *)params.tex_mats)[i]; }
 NB_INLINE const NbTexTri &TEXTRI(uint32_t i) { return ((const NbTexTri *)params.tex_uv)[i]; }
 NB_INLINE float4 MAT_THIN(uint32_t i) { return __ldg(((const float4 *)params.mat_thin) + i); }
+
+// ------------------------------------------------------------------------------------------------
+// Coincident dielectric / opaque contacts (PBR_PARITY round 13, pathtracer.rs beauty_hit, contact_pair.rs)
+// ------------------------------------------------------------------------------------------------
+
+// 0 separated, 1 dielectric near another surface, 2 face of a validated coincident pair.
+NB_INLINE uint32_t CONTACT_FLAG(uint32_t tri) {
+    return params.contact_flags ? (uint32_t)((const uint8_t *)params.contact_flags)[tri] : 0u;
+}
+// The coincident partner of `source` containing `p` (double precision projection, as contact_pair::partner_at, so
+// a float tie never decides the event order).
+NB_INLINE bool partner_at(uint32_t source, float3 p, uint32_t &tri, float &u, float &v) {
+    if (!params.contact_off) return false;
+    const uint32_t *off = (const uint32_t *)params.contact_off;
+    const uint32_t *ids = (const uint32_t *)params.contact_idx;
+    for (uint32_t k = off[source]; k < off[source + 1u]; k++) {
+        const uint32_t t = ids[k];
+        const NbTriV &tv = TRIV(t);
+        const double ax = tv.e1[0], ay = tv.e1[1], az = tv.e1[2];
+        const double bx = tv.e2[0], by = tv.e2[1], bz = tv.e2[2];
+        const double qx = (double)p.x - tv.v0[0], qy = (double)p.y - tv.v0[1], qz = (double)p.z - tv.v0[2];
+        const double aa = ax * ax + ay * ay + az * az, ab = ax * bx + ay * by + az * bz, bb = bx * bx + by * by + bz * bz;
+        const double aq = ax * qx + ay * qy + az * qz, bq = bx * qx + by * qy + bz * qz;
+        const double det = aa * bb - ab * ab;
+        if (det <= 1e-30) continue;
+        const double du = (bb * aq - ab * bq) / det, dv = (aa * bq - ab * aq) / det;
+        if (du >= -1e-7 && dv >= -1e-7 && du + dv <= 1.0 + 1e-7) {
+            tri = t;
+            u = (float)fmax(du, 0.0);
+            v = (float)fmax(dv, 0.0);
+            return true;
+        }
+    }
+    return false;
+}
+NB_INLINE float3 tri_point(uint32_t tri, float u, float v) {
+    const NbTriV &tv = TRIV(tri);
+    return v3(tv.v0) + v3(tv.e1) * u + v3(tv.e2) * v;
+}
+// The triangle lives in the any-hit (alpha) acceleration structure (cuda_pt.rs mat_transparent).
+NB_INLINE bool source_in_alpha_as(uint32_t tri) {
+    const uint32_t mat = TRI(tri).mat;
+    bool a = MAT(mat).p2[1] > 0.0f;
+    if (FC_HAS_TEXTURE) {
+        const NbTexMat &tm = TEXMAT(mat);
+        a = a || (tm.ids1[3] & 2u) != 0u || tm.factors[3] > 0.0f;
+    }
+    return a;
+}
 
 NB_INLINE float2 tex_transform(const NbImageDesc &m, float2 uv) {
     return make_float2(m.row0[0] * uv.x + m.row0[1] * uv.y + m.row0[2], m.row1[0] * uv.x + m.row1[1] * uv.y + m.row1[2]);
@@ -867,7 +919,7 @@ NB_INLINE Closure build_closure(const NbMatG &m, float3 base, float rough_in, fl
 // order instead of the dynamically indexed lobe array.
 struct GuideClosure {
     float4 ideal_sw;
-    float3 spec_n, diff_alb, spec_alb, nsum;
+    float3 spec_n, diff_alb, spec_alb, nsum, emission;
     float sum_w, nonspec_w, eta, tint_mean;
 };
 NB_INLINE void push_guide(GuideClosure &g, uint32_t kind, float3 n, float alpha, float eta, float tint_mean, float sw,
@@ -890,7 +942,7 @@ NB_INLINE GuideClosure build_guide_closure(const NbMatG &m, float3 base, float r
                                            bool backfacing) {
     GuideClosure g;
     g.ideal_sw = make_float4(0.0f, 0.0f, 0.0f, 0.0f);
-    g.diff_alb = f3(0.0f); g.spec_alb = f3(0.0f); g.nsum = f3(0.0f);
+    g.diff_alb = f3(0.0f); g.spec_alb = f3(0.0f); g.nsum = f3(0.0f); g.emission = f3(0.0f);
     g.sum_w = 0.0f; g.nonspec_w = 0.0f; g.eta = 1.0f; g.tint_mean = 1.0f;
     float3 w = f3(1.0f);
     float rough = clampf(rough_in, 0.0f, 1.0f);
@@ -909,6 +961,8 @@ NB_INLINE GuideClosure build_guide_closure(const NbMatG &m, float3 base, float r
         float a = coat_w * albedo;
         w = max3(w - w * a, f3(0.0f));
     }
+    // Emission under the coat, as build_closure (round 14 guides stop at emitters).
+    g.emission = v3(m.emis) * w;
     float3 cb = clamp3(base, 0.0f, 1.0f);
     float metallic = clampf(m.p1[0], 0.0f, 1.0f);
     if (metallic > WEIGHT_CUTOFF) {
@@ -1234,12 +1288,133 @@ NB_INLINE bool rect_intersect(float3 o, float3 d, float3 cc, float3 u, float3 v,
 
 struct LightSample { float3 dir; float dist; float3 le; float pdf; bool mis; };
 
+// Position-aware local irradiance light selection (PBR_PARITY round 14, pathtracer.rs light_local_weight /
+// light_sel_pdf / select_light): per-point weights for up to MAX_LOCAL_LIGHTS selection entries (analytic lights,
+// environment, emissive mesh group), mixed with a uniform floor; the global power CDF beyond that.
+#define MAX_LOCAL_LIGHTS 16u
+#define LIGHT_MIX_FLOOR 0.02f
+
+// Local irradiance estimate [W/m^2] of selection entry `idx` at `p`; 0 only where its contribution is certainly 0
+// (behind a one-sided rect light, strictly outside a spot cone).
+NB_INLINE float light_local_weight(float3 p, uint32_t idx) {
+    const NbParams &P = PP();
+    if ((int)idx == P.env_entry) return P.env_irrad;
+    if ((int)idx == P.mesh_entry) {
+        float r = P.mesh_sphere[3];
+        float d = fmaxf(length(v3(P.mesh_sphere) - p) - r, fmaxf(r, 0.25f));
+        return P.mesh_power / (4.0f * PI_F * d * d);
+    }
+    const NbLightG &l = LIGHT(idx);
+    const float le = fmaxf(lum3(v3(l.le)), 1e-8f);
+    if (l.kind == 0u) {
+        float3 c = v3(l.a), ln = v3(l.d);
+        float dot_front = dot(p - c, ln);
+        if (dot_front <= 0.0f) return 0.0f;
+        float area = l.a[3] * l.b[3];
+        float3 to = c - p;
+        float dist2 = dot(to, to);
+        float d2 = fmaxf(dist2, 0.25f * area);
+        float cos_e = fmaxf(dot_front / sqrtf(dist2 + 1e-12f), 0.05f);
+        return le * area * cos_e / d2;
+    }
+    if (l.kind == 1u) {
+        float3 lp = v3(l.a);
+        float r = l.a[3];
+        float3 to = lp - p;
+        float dist2 = dot(to, to);
+        float d2 = fmaxf(dist2, fmaxf(r * r, 1e-4f));
+        float att = 1.0f;
+        if (l.has_spot) {
+            float dist = sqrtf(fmaxf(dist2, 1e-12f));
+            float cs = dot(p - lp, v3(l.b)) / dist;
+            if (r > 0.0f) {
+                float sin_e = fminf(r / dist, 1.0f);
+                float cos_e = sqrtf(fmaxf(1.0f - sin_e * sin_e, 0.0f));
+                float sin_i = sqrtf(fmaxf(1.0f - cs * cs, 0.0f));
+                cs = fminf(cs * cos_e + sin_i * sin_e, 1.0f);
+            }
+            float cos_half = l.b[3], smooth = l.c[0];
+            if (smooth > 0.0f) {
+                float t = clampf((cs - cos_half) / smooth, 0.0f, 1.0f);
+                att = t * t * (3.0f - 2.0f * t);
+            } else {
+                att = cs > cos_half ? 1.0f : 0.0f;
+            }
+            if (att <= 0.0f) return 0.0f;
+        }
+        float intensity = r > 0.0f ? le * PI_F * r * r : le;
+        return intensity * att / d2;
+    }
+    return le;  // sun
+}
+
+// Exact selection probability of entry `target` at `p` (must match select_light for unbiased MIS).
+NB_INLINE float light_sel_pdf(float3 p, uint32_t target) {
+    const uint32_t n = PP().n_sel;
+    if (n == 0u) return 0.0f;
+    if (n > MAX_LOCAL_LIGHTS) return SEL_PDF(target);
+    if (n == 1u) return light_local_weight(p, 0u) > 0.0f ? 1.0f : 0.0f;
+    float sum_w = 0.0f, tw = 0.0f;
+    uint32_t n_pos = 0u;
+    for (uint32_t i = 0u; i < n; i++) {
+        float w = light_local_weight(p, i);
+        if (w > 0.0f) {
+            sum_w += w;
+            n_pos += 1u;
+            if (i == target) tw = w;
+        }
+    }
+    if (sum_w <= 0.0f || n_pos == 0u || tw <= 0.0f) return 0.0f;
+    return (1.0f - LIGHT_MIX_FLOOR) * (tw / sum_w) + LIGHT_MIX_FLOOR / (float)n_pos;
+}
+
+// Pick a selection entry at `p` with `u`; false when nothing can light `p`.
+NB_INLINE bool select_light(float3 p, float u, uint32_t &idx, float &psel) {
+    const uint32_t n = PP().n_sel;
+    if (n == 0u) return false;
+    if (n > MAX_LOCAL_LIGHTS) {
+        idx = find_cdf(n, u);
+        psel = SEL_PDF(idx);
+        return psel > 0.0f;
+    }
+    if (n == 1u) {
+        idx = 0u;
+        psel = 1.0f;
+        return light_local_weight(p, 0u) > 0.0f;
+    }
+    // Two passes over the (cheap) weights instead of a local array.
+    float sum_w = 0.0f;
+    uint32_t n_pos = 0u, last_pos = 0u;
+    for (uint32_t i = 0u; i < n; i++) {
+        float w = light_local_weight(p, i);
+        if (w > 0.0f) {
+            sum_w += w;
+            n_pos += 1u;
+            last_pos = i;
+        }
+    }
+    if (sum_w <= 0.0f || n_pos == 0u) return false;
+    const float inv_sum = (1.0f - LIGHT_MIX_FLOOR) / sum_w, floor_p = LIGHT_MIX_FLOOR / (float)n_pos;
+    float acc = 0.0f;
+    for (uint32_t i = 0u; i < n; i++) {
+        float w = light_local_weight(p, i);
+        if (w > 0.0f) {
+            float prob = w * inv_sum + floor_p;
+            acc += prob;
+            if (u < acc || i == last_pos) {
+                idx = i;
+                psel = prob;
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
 NB_INLINE bool sample_light(float3 p, float4 u, LightSample &out) {
-    uint32_t n = PP().n_sel;
-    if (n == 0) return false;
-    uint32_t idx = find_cdf(n, u.x);
-    float psel = SEL_PDF(idx);
-    if (psel <= 0.0f) return false;
+    uint32_t idx;
+    float psel;
+    if (!select_light(p, u.x, idx, psel)) return false;
     if ((int)idx == PP().env_entry) {
         float3 d, le; float pdf;
         if (!env_sample(u.y, u.z, d, le, pdf)) return false;
@@ -1537,7 +1712,7 @@ NB_INLINE bool shade_step(PathState &st, Sampler &s, const HitG &h, ShadowReq &s
                 float3 dummy;
                 float pdf_sa = rect_sample(o - d * st.mis_distance, v3(l.a), v3(l.b), l.a[3], v3(l.c), l.b[3], false,
                                            0.0f, 0.0f, dummy);
-                float lp = pdf_sa * SEL_PDF(li);
+                float lp = pdf_sa * light_sel_pdf(o - d * st.mis_distance, li);
                 float w = st.mis_pdf > 0.0f ? power_heuristic(st.mis_pdf, lp) : 1.0f;
                 float3 clt = st.tp * v3(l.le) * w;
                 if (has_vol) clt *= exp3(-sigma_t * t);
@@ -1590,7 +1765,8 @@ NB_INLINE bool shade_step(PathState &st, Sampler &s, const HitG &h, ShadowReq &s
         }
         float w = 1.0f;
         if (!st.camera_ray && st.mis_pdf > 0.0f && P.env_entry >= 0) {
-            w = power_heuristic(st.mis_pdf, env_pdf(d) * SEL_PDF((uint32_t)P.env_entry));
+            w = power_heuristic(st.mis_pdf,
+                                env_pdf(d) * light_sel_pdf(o - d * st.mis_distance, (uint32_t)P.env_entry));
         }
         add_clamped(st.L, st.tp * le * w, (int)st.bounce - 1);
         if (st.aov_open) st.albedo = st.aov_tp * min3(le, f3(1.0f));
@@ -1599,7 +1775,9 @@ NB_INLINE bool shade_step(PathState &st, Sampler &s, const HitG &h, ShadowReq &s
 
     const NbTriG &tri = TRI(h.tri);
     const NbMatG &m = MAT(tri.mat);
-    float3 p = o + d * h.t;
+    // A face of a coincident pair takes its exact surface point, so both faces see the same event.
+    const uint32_t cflag = CONTACT_FLAG(h.tri);
+    float3 p = cflag == 2u ? tri_point(h.tri, h.u, h.v) : o + d * h.t;
     if (st.camera_ray) st.prim_depth = fminf(h.t, 65000.0f);
     st.path_len += h.t;
     float3 wi = -d;
@@ -1614,10 +1792,22 @@ NB_INLINE bool shade_step(PathState &st, Sampler &s, const HitG &h, ShadowReq &s
             float ua = next1(s);
             if (ua < transparency) {
                 st.n_transp += 1;
-                if (st.n_transp >= MAX_TRANSPARENT) return false;
+                if (st.n_transp > MAX_TRANSPARENT) return false;  // Cycles transparent_max_bounces (round 14)
                 st.mis_distance += h.t;
-                st.o = p;
-                st.skip_tri = h.tri;
+                if (cflag == 2u) {
+                    // Null event on a coincident face: leaving it visits the partner next; entering offsets.
+                    if (dot(gn, d) > 0.0f) {
+                        st.o = p;
+                        st.skip_tri = h.tri | CONTACT_SOURCE_BIT | EXACT_SURFACE_BIT |
+                                      (source_in_alpha_as(h.tri) ? SOURCE_ALPHA_BIT : 0u);
+                    } else {
+                        st.o = offset_ray(p, dot(ng, d) >= 0.0f ? ng : -ng);
+                        st.skip_tri = h.tri;
+                    }
+                } else {
+                    st.o = p;
+                    st.skip_tri = h.tri;
+                }
                 return true;
             }
         }
@@ -1673,7 +1863,7 @@ NB_INLINE bool shade_step(PathState &st, Sampler &s, const HitG &h, ShadowReq &s
                 st.n_transp += 1;
             }
             st.skip_tri = h.tri;
-            return st.bounce < P.max_bounce && st.n_transp < MAX_TRANSPARENT;
+            return st.bounce < P.max_bounce && st.n_transp <= MAX_TRANSPARENT;
         }
         if (th.w >= 0.0f && !backfacing) glass_entry = xyz(th);
     }
@@ -1701,7 +1891,8 @@ NB_INLINE bool shade_step(PathState &st, Sampler &s, const HitG &h, ShadowReq &s
                 float pm = ml.pm;
                 float cos_l = fmaxf(fabsf(dot(gn, d)), 1e-6f);
                 float dist = h.t + st.mis_distance;  // from the last real scatter
-                float lp = SEL_PDF((uint32_t)P.mesh_entry) * pm / ml.area * dist * dist / cos_l;
+                float lp = light_sel_pdf(o - d * st.mis_distance, (uint32_t)P.mesh_entry) * pm / ml.area * dist * dist /
+                           cos_l;
                 w = power_heuristic(st.mis_pdf, lp);
             }
         }
@@ -1773,19 +1964,19 @@ NB_INLINE bool shade_step(PathState &st, Sampler &s, const HitG &h, ShadowReq &s
     st.mis_pdf = pdf;
     st.min_ray_pdf = fminf(st.min_ray_pdf, pdf);
     st.camera_ray = false;
-    // Contact continuation (Metal metal_pt.metal path_step, PBR_PARITY rounds 10-11): only a real scatter on a
-    // material with physical transmission, at an interior point of its triangle, restarts from the exact surface
-    // point excluding just the source triangle; at edges and for every other material keep the normal offset.
-    if (FC_HAS_TRANSMISSION && m.p1[2] > WEIGHT_CUTOFF && h.tri < SURFACE_TRI_MASK &&
-        fminf(1.0f - h.u - h.v, fminf(h.u, h.v)) > 2e-7f) {
-        const NbTriV &tv = TRIV(h.tri);
-        st.o = v3(tv.v0) + v3(tv.e1) * h.u + v3(tv.e2) * h.v;
-        bool src_alpha = m.p2[1] > 0.0f;
-        if (FC_HAS_TEXTURE) {
-            const NbTexMat &tm = TEXMAT(tri.mat);
-            src_alpha = src_alpha || (tm.ids1[3] & 2u) != 0u || tm.factors[3] > 0.0f;
-        }
-        st.skip_tri = h.tri | EXACT_SURFACE_BIT | (src_alpha ? SOURCE_ALPHA_BIT : 0u);
+    // Continuation origin (pathtracer.rs trace_path, PBR_PARITY rounds 10-13):
+    //  - leaving a coincident face toward its validated partner: exact point, the partner is the next event;
+    //  - a dielectric near another surface, interior point: exact point, only the source triangle excluded;
+    //  - anything else: the usual offset.
+    uint32_t ptri;
+    float pu, pv;
+    if (cflag == 2u && dot(gn, wo) > 0.0f && partner_at(h.tri, p, ptri, pu, pv)) {
+        st.o = p;
+        st.skip_tri = h.tri | CONTACT_SOURCE_BIT | EXACT_SURFACE_BIT | (source_in_alpha_as(h.tri) ? SOURCE_ALPHA_BIT : 0u);
+    } else if (cflag == 1u && m.p1[2] > WEIGHT_CUTOFF && h.tri <= SURFACE_TRI_MASK &&
+               fminf(1.0f - h.u - h.v, fminf(h.u, h.v)) > 2e-7f) {
+        st.o = tri_point(h.tri, h.u, h.v);
+        st.skip_tri = h.tri | EXACT_SURFACE_BIT | (source_in_alpha_as(h.tri) ? SOURCE_ALPHA_BIT : 0u);
     } else {
         st.o = offset_ray(p, dot(ng, wo) >= 0.0f ? ng : -ng);
     }
