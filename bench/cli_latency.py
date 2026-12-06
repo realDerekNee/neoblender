@@ -130,10 +130,10 @@ def breakdown():
     try:
         name, base = CASES[0]
         argv = base + ["--pathtrace", str(WORK / "dbg.png"), "--json"]
-        out = {}
-        for mode in ("cold", "warm"):
-            phases = {}
-            for i in range(RUNS + 1):
+        out = {"cold": {}, "warm": {}}
+        for i in range(RUNS + 1):
+            for mode in ("cold", "warm"):  # alternating, like the main pass
+                phases = out[mode]
                 e = dict(env, NEOBLENDER_DAEMON="0") if mode == "cold" else env
                 dt, p = run(argv, env=e)
                 if i == 0:
@@ -150,8 +150,7 @@ def breakdown():
                     except (ValueError, IndexError):
                         continue
                     phases.setdefault(key.strip(), []).append(ms)
-            out[mode] = {k: statistics.median(v) for k, v in phases.items()}
-        return out
+        return {mode: {k: statistics.median(v) for k, v in ph.items()} for mode, ph in out.items()}
     finally:
         daemon("stop", SOCK_DEBUG)
 

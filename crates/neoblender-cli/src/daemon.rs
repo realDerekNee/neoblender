@@ -800,6 +800,10 @@ mod imp {
             if st.busy {
                 continue;
             }
+            // Children a command left running (the Blender bridge) would be reparented when a one-shot process
+            // exits; here they are reaped once they end. Only between requests (with the state locked, so none
+            // starts), never stealing a status a running command waits for.
+            while unsafe { libc::waitpid(-1, std::ptr::null_mut(), libc::WNOHANG) } > 0 {}
             if idle > 0 && st.last.elapsed() >= Duration::from_secs(idle) {
                 st.stopping = true;
                 shared.exit("idle timeout");
