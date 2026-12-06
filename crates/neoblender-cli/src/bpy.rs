@@ -815,9 +815,22 @@ fn capture(src: &str) -> Result<(Scene, Vec<String>), String> {
 /// Scene, kernel arguments, and per-output reasons the native scene would not
 /// match Blender for a default glTF export or a render/.blend requested on the CLI.
 type Captured = (Scene, Vec<String>, [Option<String>; 2]);
+const COMPAT_SOURCE: &str = include_str!("../../../neoblender_bridge/compat.py");
+const COMPAT_BOOTSTRAP: &str = "import sys,io\nd=sys.stdin.buffer.read()\nn=int(d[:20])\n\
+sys.stdin=io.TextIOWrapper(io.BytesIO(d[20+n:]),encoding='utf-8')\n\
+exec(compile(d[20:20+n].decode('utf-8'),'compat.py','exec'),{'__name__':'__main__'})\n";
+/// stdin for `COMPAT_BOOTSTRAP`: 20-digit length of compat.py, compat.py, then the user script.
+fn compat_payload(src: &str) -> Vec<u8> {
+    let mut v = format!("{:020}", COMPAT_SOURCE.len()).into_bytes();
+    v.extend_from_slice(COMPAT_SOURCE.as_bytes());
+    v.extend_from_slice(src.as_bytes());
+    v
+}
 fn capture_full(src: &str) -> Result<Captured, String> {
     let mut child = Command::new(std::env::var("NEOBLENDER_PYTHON").unwrap_or_else(|_| "python3".into()))
-        .args(["-I", "-S", "-c", include_str!("../../../neoblender_bridge/compat.py")])
+        // compat.py (>128 KiB) exceeds Linux's per-argument limit (MAX_ARG_STRLEN) as a `-c` argument, so a
+        // small bootstrap reads it from stdin, followed by the user script, which compat.py reads as stdin.
+        .args(["-I", "-S", "-c", COMPAT_BOOTSTRAP])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::inherit())
@@ -827,7 +840,7 @@ fn capture_full(src: &str) -> Result<Captured, String> {
         .stdin
         .take()
         .ok_or("python stdin")?
-        .write_all(src.as_bytes())
+        .write_all(&compat_payload(src))
         .map_err(|e| e.to_string())?;
     let output = child.wait_with_output().map_err(|e| e.to_string())?;
     let v: Value = serde_json::from_slice(&output.stdout).map_err(|e| format!("compat process: {e}"))?;

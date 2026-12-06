@@ -4988,6 +4988,7 @@ fn anim_ctx<'a>(scene: &Scene, inc: &crate::bvh::IncrementalSceneTris, h: u32) -
         bvh4: OnceLock::new(),
         mats,
         obj_inv: inc.obj_inv.clone(),
+        obj_tex: object_texspaces(scene, &inc.obj_ids),
         env,
         lights,
         max_bounce: 12,
