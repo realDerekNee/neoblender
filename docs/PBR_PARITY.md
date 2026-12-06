@@ -937,8 +937,9 @@ selection probability to nearby rect lights / the sun. Raw (no denoiser) PSNR ag
 | q02 caustics | 25.46 → 25.56 | 31.97 → 31.96 |
 
 Seed spread ≤0.05 dB. ×4 helps the flange further but costs the pavilion 0.1 dB; ×0.5 and below lose
-0.5–2 dB everywhere. For reference, Cycles Metal raw at 64 spp on the same plates: flange 42.33, pavilion
-38.82 dB (own 4096-spp references).
+0.5–2 dB everywhere. For reference, Cycles Metal raw at 64 spp on the same plates (own 4096-spp
+references): flange 42.47, pavilion 38.94, turntable 31.35 dB, so the flange is still ~0.7 dB behind Cycles
+per sample while the pavilion and turntable are ahead.
 
 ### 2. Display temporal filter: Catmull-Rom history, tighter clamp (shared semantic reference `temporal.rs`)
 

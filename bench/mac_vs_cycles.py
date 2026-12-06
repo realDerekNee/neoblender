@@ -151,8 +151,9 @@ def main():
         for spp in spps:
             if spp in have and "redo" not in stages:
                 continue
+            # dither 0: the chunked references are undithered float averages (bench/cycles_ref_chunked.py).
             job = dict(out=str(out / key), stem=s, w=W, h=H, denoiser=den, device=a.cyc_device, adaptive=True,
-                       mode="still", spp=[spp], runs=a.runs, **extra)
+                       mode="still", spp=[spp], runs=a.runs, dither=0, **extra)
             r = retry(lambda: nv.cycles(out / "blend" / f"{s}.blend", job), f"{key} {s} {spp}", tries=6)
             have[spp] = r[0]
             res[s][key] = [have[k] for k in sorted(have)]
