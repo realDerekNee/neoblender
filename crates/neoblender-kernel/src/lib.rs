@@ -2,7 +2,7 @@
 //!
 //! Provides watertight primitives, semantic edge/face selectors, dual-BVH localized CSG booleans,
 //! multi-loop watertight bevels (including planar faces with CSG holes), even-thickness shelling,
-//! flat-sorted Loop subdivision, FK/FABRIK IK and constraint evaluation, relational placement,
+//! flat-sorted Loop subdivision, FK/IK (Blender legacy IK solver) and constraint evaluation, relational placement,
 //! and deterministic topology/framing/temporal lint.
 
 pub mod bvh;

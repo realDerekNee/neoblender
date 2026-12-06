@@ -87,7 +87,7 @@ impl Mat3 {
             Vec3::new(m.cols[2][0], m.cols[2][1], m.cols[2][2]),
         )
     }
-    pub fn to_quat(&self) -> Quat {
+    pub fn to_quat(self) -> Quat {
         Quat::from_basis(self.col(0), self.col(1), self.col(2))
     }
     /// Orthonormalise the columns (Gram-Schmidt, Y first like a bone frame).

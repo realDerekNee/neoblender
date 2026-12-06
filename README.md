@@ -2,7 +2,7 @@
 
 **AI-native, Blender-compatible 3D engine — headless modeling, animation, and physically based rendering in Rust.**
 
-NeoBlender combines a **~3 MB pure-Rust kernel** (watertight CSG booleans, multi-loop bevels, Loop subdivision, FK/FABRIK IK & constraints, Metal 4 wavefront path tracing, and a hand-written Metal UNet denoiser) with an optional persistent headless Blender bridge for full artist-editable `.blend` workflows.
+NeoBlender combines a **~3 MB pure-Rust kernel** (watertight CSG booleans, multi-loop bevels, Loop subdivision, FK + Blender-matching IK & constraints, Metal 4 wavefront path tracing, and a hand-written Metal UNet denoiser) with an optional persistent headless Blender bridge for full artist-editable `.blend` workflows.
 
 
 ## Quickstart — three entrances, one native scene IR
@@ -109,7 +109,7 @@ neoblender render out/three.json --pathtrace out/three.png --out out/three.glb -
   - **Hybrid Wavefront / Megakernel Metal Backend**: split `wf_raygen` -> `wf_intersect` -> `wf_shade` -> `wf_shadow` -> `wf_resolve` with SIMD-group ballot compaction, indirect GPU dispatch, function-constant pipeline specialization, variance-based adaptive sampling, and a hand-written Metal 4 compute UNet denoiser (`rt_hdr_alb_nrm_small`).
 - **Incremental Animation & Temporally Stable Video**
   - Keyframes with Linear, Ease, Cubic, Bezier, Spring, Bounce, Step, **Catmull-Rom spline**, and **Quaternion SLERP** interpolation plus `Clamp` / `Cycle` / `PingPong` extrapolation.
-  - Articulated FK + FABRIK IK rigs with **pole targets**, **bone rotation limits**, and object constraints (`look_at`, `copy_loc`, `copy_rot`, `limit_loc`).
+  - Articulated FK + IK rigs (same Jacobian/SDLS solve as Blender's default IK, so poses match Blender's own IK constraint) with **pole targets**, **bone rotation limits**, and object constraints (`look_at`, `copy_loc`, `copy_rot`, `limit_loc`).
   - **Incremental per-frame updates**: precomputes local crease-aware normals and Metal `Refit` BVHs once; patches and refits only moved objects (<0.3 ms/frame).
   - **Shutter motion blur** (continuous camera + multi-substep object blur) and **SVGF-style temporal reprojection + 3×3 variance clamping** for flicker-free MP4/GIF sequences.
 - **Watertight Modeling Kernel**

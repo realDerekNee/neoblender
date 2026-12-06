@@ -60,7 +60,7 @@ pub fn evaluate_frame(scene: &Scene, frame: f64) -> EvaluatedFrame {
         }
     }
 
-    // 2. Evaluate all Rigs (FK + Analytical 2-Bone / FABRIK Multi-Bone IK + bone limits + pole targets)
+    // 2. Evaluate all Rigs (FK + bone limits, then Blender-legacy IK trees with pole targets)
     let mut bone_limits: HashMap<(String, String), ([f64; 3], [f64; 3])> = HashMap::new();
     let mut ik_poles: HashMap<(String, String), [f64; 3]> = HashMap::new();
     for c in &scene.constraints {
@@ -334,7 +334,7 @@ fn apply_object_constraints(constraints: &[Constraint], object_world: &mut BTree
     }
 }
 
-/// Solve Forward Kinematics + Analytical 2-Bone / FABRIK Multi-Bone Inverse Kinematics for a Rig.
+/// Solve Forward Kinematics, then Inverse Kinematics the way Blender's default IK solver does (`crate::ik`).
 /// Returns map of `bone_name -> (world_delta_matrix, posed_head_world, posed_tail_world)`.
 fn solve_rig(
     rig: &Rig,
