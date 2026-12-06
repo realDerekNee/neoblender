@@ -90,8 +90,10 @@ NB_INLINE float4 MAT_THIN(uint32_t i) { return __ldg(((const float4 *)params.mat
 NB_INLINE uint32_t CONTACT_FLAG(uint32_t tri) {
     return params.contact_flags ? (uint32_t)((const uint8_t *)params.contact_flags)[tri] : 0u;
 }
-// The coincident partner of `source` containing `p` (double precision projection, as contact_pair::partner_at, so
-// a float tie never decides the event order).
+// The coincident partner of `source` containing `p` (as contact_pair::partner_at). Partners are screened in single
+// precision (bounding box, then barycentric projection); only points within 1e-4 of a triangle edge are decided by
+// the double-precision projection the CPU uses, so a float tie never decides the event order while the common
+// clear-in / clear-out case stays cheap (FP64 runs at 1/64 rate on GeForce / RTX PRO GPUs).
 NB_INLINE bool partner_at(uint32_t source, float3 p, uint32_t &tri, float &u, float &v) {
     if (!params.contact_off) return false;
     const uint32_t *off = (const uint32_t *)params.contact_off;
@@ -99,14 +101,34 @@ NB_INLINE bool partner_at(uint32_t source, float3 p, uint32_t &tri, float &u, fl
     for (uint32_t k = off[source]; k < off[source + 1u]; k++) {
         const uint32_t t = ids[k];
         const NbTriV &tv = TRIV(t);
+        const float3 v0 = v3(tv.v0), e1 = v3(tv.e1), e2 = v3(tv.e2);
+        const float3 lo = min3(v0, min3(v0 + e1, v0 + e2)), hi = max3(v0, max3(v0 + e1, v0 + e2));
+        const float tol = 1e-4f * fmaxf(maxc(hi - lo), 1e-6f) + 1e-6f;
+        if (p.x < lo.x - tol || p.y < lo.y - tol || p.z < lo.z - tol || p.x > hi.x + tol || p.y > hi.y + tol ||
+            p.z > hi.z + tol)
+            continue;
+        const float3 q = p - v0;
+        const float aa = dot(e1, e1), ab = dot(e1, e2), bb = dot(e2, e2), aq = dot(e1, q), bq = dot(e2, q);
+        const float det = aa * bb - ab * ab;
+        if (det > 1e-20f) {
+            const float fu = (bb * aq - ab * bq) / det, fv = (aa * bq - ab * aq) / det;
+            const float m = 1e-4f;
+            if (fu < -m || fv < -m || fu + fv > 1.0f + m) continue;  // clearly outside
+            if (fu > m && fv > m && fu + fv < 1.0f - m) {            // clearly inside
+                tri = t;
+                u = fu;
+                v = fv;
+                return true;
+            }
+        }
         const double ax = tv.e1[0], ay = tv.e1[1], az = tv.e1[2];
         const double bx = tv.e2[0], by = tv.e2[1], bz = tv.e2[2];
         const double qx = (double)p.x - tv.v0[0], qy = (double)p.y - tv.v0[1], qz = (double)p.z - tv.v0[2];
-        const double aa = ax * ax + ay * ay + az * az, ab = ax * bx + ay * by + az * bz, bb = bx * bx + by * by + bz * bz;
-        const double aq = ax * qx + ay * qy + az * qz, bq = bx * qx + by * qy + bz * qz;
-        const double det = aa * bb - ab * ab;
-        if (det <= 1e-30) continue;
-        const double du = (bb * aq - ab * bq) / det, dv = (aa * bq - ab * aq) / det;
+        const double daa = ax * ax + ay * ay + az * az, dab = ax * bx + ay * by + az * bz, dbb = bx * bx + by * by + bz * bz;
+        const double daq = ax * qx + ay * qy + az * qz, dbq = bx * qx + by * qy + bz * qz;
+        const double ddet = daa * dbb - dab * dab;
+        if (ddet <= 1e-30) continue;
+        const double du = (dbb * daq - dab * dbq) / ddet, dv = (daa * dbq - dab * daq) / ddet;
         if (du >= -1e-7 && dv >= -1e-7 && du + dv <= 1.0 + 1e-7) {
             tri = t;
             u = (float)fmax(du, 0.0);

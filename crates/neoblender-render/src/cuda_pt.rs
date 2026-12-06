@@ -1167,6 +1167,9 @@ fn guide_samples(ctx: &Ctx) -> u32 {
 }
 
 fn pack_contacts(ctx: &Ctx) -> ContactPack {
+    if neoblender_ir::envvar::var("CONTACTS").is_ok_and(|v| v == "0") {
+        return ContactPack::default();
+    }
     // Same dielectric predicate as Ctx::contact_pairs (pathtracer.rs).
     let pairs = crate::contact_pair::build(&ctx.tris, |m| {
         let m = &ctx.mats[m as usize].m;
@@ -1182,6 +1185,16 @@ fn pack_contacts(ctx: &Ctx) -> ContactPack {
         ids.extend_from_slice(p);
     }
     off.push(ids.len() as u32);
+    if neoblender_ir::envvar::var_os("DEBUG").is_some() {
+        let n = |v: f32| pairs.flags.iter().filter(|&&f| (f - v).abs() < 0.5).count();
+        eprintln!(
+            "hb: cuda contacts: {} near, {} paired of {} triangles, {} partner links",
+            n(1.0),
+            n(2.0),
+            pairs.flags.len(),
+            ids.len()
+        );
+    }
     ContactPack {
         flags: pairs.flags.iter().map(|&f| f.round().clamp(0.0, 2.0) as u8).collect(),
         off,
