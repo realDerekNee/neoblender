@@ -912,7 +912,7 @@ longer uses that rule; Metal still does until ported.
   unchanged. CPU and CUDA parity tests compare adaptive renders by PSNR (stop
   decisions near the threshold can differ by float rounding).
 
-## Dielectric specular layering carries the multiscatter darkening (CPU, CUDA; Metal to port)
+## Dielectric specular layering carries the multiscatter darkening (CPU, CUDA, Metal)
 
 Cycles' Principled BSDF (Multiscatter GGX) sets up the dielectric specular
 closure with `microfacet_ggx_preserve_energy`, which multiplies the closure
@@ -941,13 +941,14 @@ weight and sample weight by the multi-bounce Fresnel darkening
   49.52 → 49.81 dB, contact-region bias −0.70% → −0.39%; converged look
   difference vs Cycles 16384 spp: glass 47.3 → 49.3, caustics 45.3 → 47.8,
   robot 49.9 → 53.1, flange 51.5 → 53.3, pavilion 49.5 → 52.4 dB.
-* Metal must take the same change before this lands: the macOS CI compares
-  Metal against the CPU tracer.
+* Metal: ported (`metal_pt.metal` `build_closure` and the guide closure); the
+  macOS Metal-vs-CPU parity tests pass.
 * Code: `pathtracer.rs` `build_closure` (also used by the CPU guides),
-  `cuda/nb_device.h` `build_closure` and `build_guide_closure`.
+  `cuda/nb_device.h` `build_closure` and `build_guide_closure`,
+  `metal_pt.metal` `build_closure` and the guide closure.
 * Rough glass: see the next section.
 
-## Rough glass: Cycles' refraction eval and constant worlds (CPU, CUDA; Metal to port)
+## Rough glass: Cycles' refraction eval and constant worlds (CPU, CUDA, Metal)
 
 Rough glass came out darker than Cycles under lights (roughness 0.7: −7.7% on
 `bench/contact/physical-gap`, −21% for a glass box lit by one area light) while
@@ -978,5 +979,7 @@ MIS renders agree. The difference is in what Cycles 5.3 evaluates:
   bench/contact alpha-contact −0.765% → +0.118%, physical-contact −0.111% →
   +0.388%, alpha-gap +0.152%, physical-gap +0.390%.
 * Code: `pathtracer.rs` `eval_lobe` (Glass) and `build_lights`,
-  `cuda/nb_device.h` `eval_slot` (glass branch; the light list is packed from Rust).
+  `cuda/nb_device.h` `eval_slot` (glass branch; the light list is packed from Rust),
+  `metal_pt.metal` `eval_lobe` (glass branch; Metal also takes the light list and
+  `env_entry` from Rust, so the constant-world rule needs no kernel change).
 

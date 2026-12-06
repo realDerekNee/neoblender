@@ -793,10 +793,12 @@ inline Closure build_closure(device const MatG &m, device const float *tab, floa
         float s = tab_s_ior(tab, alpha0, mu, max(ior, 1.0f / ior));
         float albedo = mix(f0, 1.0f, s);
         float3 em = energy_multiplier(tab, alpha0, mu, float3(fresnel_dielectric_fss(ior)));
+        // Multiscatter darkening em * E rides on the layer, as Cycles' closure_layer_albedo (pathtracer.rs).
+        float layer = albedo * em.x * tab_e(tab, alpha0, mu).x;
         Lobe l; l.kind = K_SPEC; l.n = sn; l.alpha = max(alpha0, blur); l.eta = ior; l.tint = float3(1);
-        l.weight = w * em; l.sw = avg3(w) * albedo;
-        push_lobe(c, l, w * albedo, alpha0, want_aov, aov);
-        w = max(w * (1.0f - albedo), float3(0));
+        l.weight = w * em; l.sw = avg3(w) * layer;
+        push_lobe(c, l, w * layer, alpha0, want_aov, aov);
+        w = max(w * (1.0f - layer), float3(0));
     }
 
     float3 dw = max(base, float3(0)) * w;
@@ -1751,6 +1753,7 @@ inline GuideClosure build_guide_closure(device const MatG &m, device const float
     }
     if (fabs(ior - 1.0f) > 1e-6f && maxc(w) > 0.0f) {
         float albedo = refl >= 0.0f ? refl : mix(f0_from_ior(ior), 1.0f, tab_s_ior(tab, alpha0, mu, max(ior, 1.0f / ior)));
+        albedo *= energy_multiplier(tab, alpha0, mu, float3(fresnel_dielectric_fss(ior))).x * tab_e(tab, alpha0, mu).x;
         push_guide(g, K_SPEC, sn, alpha0, ior, 1.0f, avg3(w) * albedo, w * albedo);
         w = max(w * (1.0f - albedo), float3(0));
     }
