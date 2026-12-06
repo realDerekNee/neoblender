@@ -970,3 +970,29 @@ animation). The CUDA backend must do the same until it ports them: a scene with 
 `graph.is_some()` must not render on the GPU with the features ignored. With `anisotropic == 0` and no graph,
 CPU and Metal output is byte-identical to before (flange, turntable checked). `Camera.up_keys` (rolled /
 straight-down animated cameras) is resolved in the shared `resolve_camera`, so every backend gets it.
+
+## Dielectric specular layering carries the multiscatter darkening (CPU, CUDA; Metal to port)
+
+Cycles' Principled BSDF (Multiscatter GGX) sets up the dielectric specular
+closure with `microfacet_ggx_preserve_energy`, which multiplies the closure
+weight and sample weight by the multi-bounce Fresnel darkening
+`em / energy_scale`, and then layers the base under
+`closure_layer_albedo = sc->weight * albedo_estimate`. The base therefore loses
+`albedo * em * E`, not `albedo`:
+
+* `E, E_avg = ggx_E(alpha0, mu)`, `Fss = fresnel_dielectric_Fss(ior)`,
+  `Fms = Fss * E_avg / (1 - Fss * (1 - E_avg))`, `em = 1 + Fms * (1 - E) / E`
+  (the existing energy multiplier), `layer = albedo * em * E`
+  (= `albedo * (E + Fms * (1 - E))`).
+* Specular lobe: eval weight `w * em` (unchanged), sample weight
+  `avg(w) * layer`, AOV / guide albedo `w * layer`; base below:
+  `w *= 1 - layer`. Coat keeps the bare estimate (`bsdf_coat_setup` layers with
+  `bsdf_microfacet_estimate_albedo` only); metal and glass are not layered.
+* Effect: rough dielectric bases no longer come out dark. Direct light on a
+  white roughness-1 base vs Cycles: −2.43% → −0.09%; roughness 0.7 −1.17% →
+  +0.13%. Filter glossy turns smooth surfaces rough on indirect paths, so this
+  also moves smooth scenes: `bench/contact/alpha-gap` −0.98% → −0.73% (Cycles
+  with `blur_glossy = 0` and NeoBlender without filter glossy agree to +0.02%
+  there, so the rest is still filter-glossy related).
+* Code: `pathtracer.rs` `build_closure` (also used by the CPU guides),
+  `cuda/nb_device.h` `build_closure` and `build_guide_closure`.

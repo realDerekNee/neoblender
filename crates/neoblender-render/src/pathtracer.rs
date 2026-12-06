@@ -1449,6 +1449,10 @@ fn build_closure(
         let s = t.s_ior(alpha0, mu, ior.max(1.0 / ior));
         let albedo = lerp(f0, 1.0, s);
         let em = energy_multiplier(alpha0, mu, [fresnel_dielectric_fss(ior); 3]);
+        // Cycles (Multiscatter GGX) folds the multi-bounce Fresnel darkening em / energy_scale = em * E into the
+        // specular closure's weight, so its sample weight, albedo and the layer taken off the base carry it too
+        // (closure_layer_albedo); the bare single-scatter estimate over-darkened rough bases (roughness 1: -2.4%).
+        let layer = albedo * em[0] * t.e(alpha0, mu).0;
         c.push(Lobe {
             kind: LobeKind::Spec,
             n: sn,
@@ -1458,14 +1462,14 @@ fn build_closure(
             f0: [f0; 3],
             tint_t: [1.0; 3],
             weight: mul(w, em),
-            sw: avg(w) * albedo,
-            albedo: scale(w, albedo),
+            sw: avg(w) * layer,
+            albedo: scale(w, layer),
             aniso,
         });
         w = [
-            (w[0] * (1.0 - albedo)).max(0.0),
-            (w[1] * (1.0 - albedo)).max(0.0),
-            (w[2] * (1.0 - albedo)).max(0.0),
+            (w[0] * (1.0 - layer)).max(0.0),
+            (w[1] * (1.0 - layer)).max(0.0),
+            (w[2] * (1.0 - layer)).max(0.0),
         ];
     }
 
