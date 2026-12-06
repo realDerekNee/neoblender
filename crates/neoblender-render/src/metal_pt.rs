@@ -1200,7 +1200,7 @@ fn enqueue_ideal_guides(
             .ok()
             .filter(|n| [1, 2, 4, 8, 16, 32].contains(n))
             .unwrap_or(1),
-        None => 1u32,
+        None => params.sample_count.min(4).next_power_of_two().min(4),
     };
     let compact = lanes != 0;
     let pso = (if compact { &g.compact_guide_psos } else { &g.guide_psos })[has_transparent as usize]
@@ -1474,21 +1474,30 @@ fn mat_g(mi: &crate::pathtracer::MatInfo) -> MatG {
 }
 
 fn light_g(l: &crate::pathtracer::AnalyticLight) -> LightG {
+    let lum = (0.2126 * l.le[0] + 0.7152 * l.le[1] + 0.0722 * l.le[2]).max(1e-8);
     let mut g = LightG {
-        le: v4(l.le, 0.0),
+        le: v4(l.le, lum),
         ..Default::default()
     };
     match l.shape {
         LightShape::Rect { c, u, v, lu, lv, n } => {
+            let area = lu * lv;
             g.kind = 0;
             g.a = v4(c, lu);
             g.b = v4(u, lv);
             g.c = v4(v, 0.0);
-            g.d = v4(n, 0.0);
+            g.d = v4(n, 0.25 * area);
+            g.le[3] = lum * area;
         }
         LightShape::Point { p, r, spot } => {
             g.kind = 1;
             g.a = v4(p, r);
+            g.d[3] = (r * r).max(1e-4);
+            g.le[3] = if r > 0.0 {
+                lum * std::f32::consts::PI * r * r
+            } else {
+                lum
+            };
             if let Some((axis, cos_half, smooth)) = spot {
                 g.has_spot = 1;
                 g.b = v4(axis, cos_half);
@@ -1826,8 +1835,9 @@ pub(crate) fn render(
     if use_wf {
         let wfc = g.wf_common()?;
         let wfs = g.wf_spec(has_transparent, has_volume, has_transmission, raster)?;
-        const WF_MAX_PATHS: usize = 1_310_720;
-        let max_b = ((WF_MAX_PATHS / npx.max(1)) as u32).clamp(1, spp);
+        let vram_paths = (dev.recommendedMaxWorkingSetSize() as usize / 32) / 204;
+        let wf_cap = vram_paths.clamp(1_310_720, 3_700_000);
+        let max_b = ((wf_cap / npx.max(1)) as u32).clamp(1, spp);
         batch = max_b;
         let need_paths = npx * (batch as usize);
         let need_shadows = if has_volume { need_paths * 2 } else { need_paths };
@@ -2009,7 +2019,7 @@ pub(crate) fn render(
                         &wf.ctrl, 16, wf_tg,
                     );
                 }
-                if has_transmission || has_transparent {
+                if (has_transmission || has_transparent) && step > 0 {
                     split_pass!(1usize);
                     enc.setComputePipelineState(&wfs.intersect_exact);
                     unsafe {

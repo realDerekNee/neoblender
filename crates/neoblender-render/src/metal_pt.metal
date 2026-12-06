@@ -71,7 +71,7 @@ struct Ctx {
     device const TriV *triv;
     device const MatG *mats;
     device const float4 *objinv;
-    device const LightG *lights;
+    constant LightG *lights;
     device const float *sel_cdf;
     device const float *sel_pdf;
     device const MeshL *meshl;
@@ -1107,28 +1107,25 @@ inline float light_local_weight(thread const Ctx &c, float3 p, uint idx) {
     }
     LightG l = c.lights[idx];
     if (l.kind == 0u) {
-        float3 cc = l.a.xyz, ln = l.d.xyz;
-        float dot_front = dot(p - cc, ln);
+        float3 to = l.a.xyz - p;
+        float dot_front = -dot(to, l.d.xyz);
         if (dot_front <= 0.0f) return 0.0f;
-        float area = l.a.w * l.b.w;
-        float3 to = cc - p;
         float dist2 = dot(to, to);
-        float d2 = max(dist2, 0.25f * area);
-        float cos_e = max(dot_front / sqrt(dist2 + 1e-12f), 0.05f);
-        return max(lum3(l.le.xyz), 1e-8f) * area * cos_e / d2;
+        float d2 = max(dist2, l.d.w);
+        float cos_e = max(dot_front * rsqrt(dist2 + 1e-12f), 0.05f);
+        return l.le.w * cos_e / d2;
     }
     if (l.kind == 1u) {
-        float3 lp = l.a.xyz;
-        float r = l.a.w;
-        float3 to = lp - p;
+        float3 to = l.a.xyz - p;
         float dist2 = dot(to, to);
-        float d2 = max(dist2, max(r * r, 1e-4f));
+        float d2 = max(dist2, l.d.w);
         float att = 1.0f;
         if (l.has_spot != 0u) {
-            float dist = sqrt(max(dist2, 1e-12f));
-            float cs = dot(p - lp, l.b.xyz) / dist;
+            float inv_d = rsqrt(max(dist2, 1e-12f));
+            float cs = -dot(to, l.b.xyz) * inv_d;
+            float r = l.a.w;
             if (r > 0.0f) {
-                float sin_e = min(r / dist, 1.0f);
+                float sin_e = min(r * inv_d, 1.0f);
                 float cos_e = sqrt(max(1.0f - sin_e * sin_e, 0.0f));
                 float sin_i = sqrt(max(1.0f - cs * cs, 0.0f));
                 cs = min(cs * cos_e + sin_i * sin_e, 1.0f);
@@ -1142,10 +1139,9 @@ inline float light_local_weight(thread const Ctx &c, float3 p, uint idx) {
             }
             if (att <= 0.0f) return 0.0f;
         }
-        float intensity = r > 0.0f ? max(lum3(l.le.xyz), 1e-8f) * PI_F * r * r : max(lum3(l.le.xyz), 1e-8f);
-        return intensity * att / d2;
+        return l.le.w * att / d2;
     }
-    return max(lum3(l.le.xyz), 1e-8f);
+    return l.le.w;
 }
 
 inline float light_sel_pdf(thread const Ctx &c, float3 p, uint target) {
@@ -2406,7 +2402,7 @@ kernel void ideal_guides(constant Params &P [[buffer(0)]],
                          device float4 *acc_n [[buffer(12)]],
                          device const TriV *triv [[buffer(13)]],
                          device const uint *partners [[buffer(14)]],
-                         device const LightG *lights [[buffer(15)]],
+                         constant LightG *lights [[buffer(15)]],
                          uint2 gid [[thread_position_in_grid]]) {
     if (gid.x >= P.width || gid.y >= P.height) return;
     Ctx c;
@@ -2522,7 +2518,7 @@ kernel void compact_ideal_guides(constant Params &P [[buffer(0)]],
                          constant uint &lanes [[buffer(15)]],
                          device const TriV *triv [[buffer(16)]],
                          device const uint *partners [[buffer(17)]],
-                         device const LightG *lights [[buffer(18)]],
+                         constant LightG *lights [[buffer(18)]],
                          uint tid [[thread_position_in_grid]]) {
     uint lane = lanes == 1u ? 0u : (tid % lanes);
     uint qi = lanes == 1u ? tid : (tid / lanes);
@@ -2824,7 +2820,7 @@ kernel void render_refine(primitive_acceleration_structure accel [[buffer(0)]],
                           device const TriV *triv [[buffer(3)]],
                           device const MatG *mats [[buffer(4)]],
                           device const float4 *objinv [[buffer(5)]],
-                          device const LightG *lights [[buffer(6)]],
+                          constant LightG *lights [[buffer(6)]],
                           device const float *sel_cdf [[buffer(7)]],
                           device const float *sel_pdf [[buffer(8)]],
                           device const MeshL *meshl [[buffer(9)]],
@@ -2916,7 +2912,7 @@ kernel void render(primitive_acceleration_structure accel [[buffer(0)]],
                    device const TriV *triv [[buffer(3)]],
                    device const MatG *mats [[buffer(4)]],
                    device const float4 *objinv [[buffer(5)]],
-                   device const LightG *lights [[buffer(6)]],
+                   constant LightG *lights [[buffer(6)]],
                    device const float *sel_cdf [[buffer(7)]],
                    device const float *sel_pdf [[buffer(8)]],
                    device const MeshL *meshl [[buffer(9)]],
@@ -3249,7 +3245,21 @@ kernel void wf_intersect(primitive_acceleration_structure accel [[buffer(0)]],
                     if (h.type == intersection_type::triangle) {
                         uint htri = prim_to_tri[h.primitive_id];
                         if ((!source_alpha || partner.hit) && (htri == sid || htri == reject)) {
-                            need_exact = true;
+                            if (h.distance < 1e-5f) {
+                                h = it.intersect(ray(o, d, h.distance + 5e-7f, tmax), accel);
+                                if (h.type == intersection_type::triangle) {
+                                    htri = prim_to_tri[h.primitive_id];
+                                    if (htri == sid || htri == reject) {
+                                        need_exact = true;
+                                    } else {
+                                        out.hit = true; out.t = h.distance; tmax = h.distance;
+                                        out.u = h.triangle_barycentric_coord.x; out.v = h.triangle_barycentric_coord.y;
+                                        out.tri = htri;
+                                    }
+                                }
+                            } else {
+                                need_exact = true;
+                            }
                         } else {
                             out.hit = true; out.t = h.distance; tmax = h.distance;
                             out.u = h.triangle_barycentric_coord.x; out.v = h.triangle_barycentric_coord.y;
@@ -3263,7 +3273,21 @@ kernel void wf_intersect(primitive_acceleration_structure accel [[buffer(0)]],
                     if (h.type == intersection_type::triangle && h.distance < tmax) {
                         uint htri = prim_to_tri[P.n_opaque + h.primitive_id];
                         if ((source_alpha || partner.hit) && (htri == sid || htri == reject)) {
-                            need_exact = true;
+                            if (h.distance < 1e-5f) {
+                                h = it.intersect(ray(o, d, h.distance + 5e-7f, tmax), taccel);
+                                if (h.type == intersection_type::triangle && h.distance < tmax) {
+                                    htri = prim_to_tri[P.n_opaque + h.primitive_id];
+                                    if (htri == sid || htri == reject) {
+                                        need_exact = true;
+                                    } else {
+                                        out.hit = true; out.t = h.distance;
+                                        out.u = h.triangle_barycentric_coord.x; out.v = h.triangle_barycentric_coord.y;
+                                        out.tri = htri;
+                                    }
+                                }
+                            } else {
+                                need_exact = true;
+                            }
                         } else {
                             out.hit = true; out.t = h.distance;
                             out.u = h.triangle_barycentric_coord.x; out.v = h.triangle_barycentric_coord.y;
@@ -3288,7 +3312,21 @@ kernel void wf_intersect(primitive_acceleration_structure accel [[buffer(0)]],
                 if (h.type == intersection_type::triangle && h.distance < tmax) {
                     uint htri = prim_to_tri[P.n_opaque + h.primitive_id];
                     if (skip != 0xffffffffu && htri == skip) {
-                        need_exact = true;
+                        if (h.distance < 1e-5f) {
+                            h = it.intersect(ray(o, d, h.distance + 5e-7f, tmax), taccel);
+                            if (h.type == intersection_type::triangle && h.distance < tmax) {
+                                htri = prim_to_tri[P.n_opaque + h.primitive_id];
+                                if (htri == skip) {
+                                    need_exact = true;
+                                } else {
+                                    out.hit = true; out.t = h.distance;
+                                    out.u = h.triangle_barycentric_coord.x; out.v = h.triangle_barycentric_coord.y;
+                                    out.tri = htri;
+                                }
+                            }
+                        } else {
+                            need_exact = true;
+                        }
                     } else {
                         out.hit = true; out.t = h.distance;
                         out.u = h.triangle_barycentric_coord.x; out.v = h.triangle_barycentric_coord.y;
@@ -3389,7 +3427,7 @@ kernel void wf_shade(constant Params &P [[buffer(0)]],
                      device const TriV *triv [[buffer(2)]],
                      device const MatG *mats [[buffer(3)]],
                      device const float4 *objinv [[buffer(4)]],
-                     device const LightG *lights [[buffer(5)]],
+                     constant LightG *lights [[buffer(5)]],
                      device const float *sel_cdf [[buffer(6)]],
                      device const float *sel_pdf [[buffer(7)]],
                      device const MeshL *meshl [[buffer(8)]],
