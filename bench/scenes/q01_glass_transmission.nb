@@ -1,0 +1,8 @@
+# Feature-quality scene q01 (round-4 quality suite): clear and frosted glass orbs over a checker floor.
+env("studio_softbox", strength=1.0)
+floor = plane(8, 8) | mat("checker", scale=2.0)
+clear_orb = sphere(0.42, segs=48, rings=32) | move(-0.55, 0, 0.44) | mat("clear_glass", color=#ffffff, ior=1.52, roughness=0.02, transmission=1.0, alpha=1.0)
+frosted_orb = sphere(0.42, segs=48, rings=32) | move(0.55, 0, 0.44) | mat("clear_glass", color=#44bb99, ior=1.50, roughness=0.32, transmission=1.0, alpha=1.0)
+light_area("key", pos=(3.0, -2.5, 4.0), target=(0, 0, 0.44), size=(2.2, 2.2), energy=220, color=#fff6e8)
+light_area("rim", pos=(-2.5, 3.0, 2.8), target=(0, 0, 0.44), size=(2.0, 1.8), energy=120, color=#cce0ff)
+cam("c", pos=(0.0, -2.8, 1.35), target=(0, 0, 0.44), lens=50)

@@ -142,8 +142,7 @@ impl EnvMap {
     }
 
     fn preset_cache_path(preset: EnvPreset, w: usize, h: usize) -> Option<std::path::PathBuf> {
-        let home = std::env::var("HOME").ok()?;
-        Some(std::path::Path::new(&home).join(format!(".cache/neoblender/env_{preset:?}_{w}x{h}_v2.bin")))
+        Some(crate::cache_dir::neoblender_cache_dir().join(format!("env_{preset:?}_{w}x{h}_v2.bin")))
     }
 
     fn load_cached_preset(preset: EnvPreset, w: usize, h: usize, strength: f32) -> Option<Self> {

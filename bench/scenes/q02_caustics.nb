@@ -1,0 +1,6 @@
+# Feature-quality scene q02 (round-4 quality suite): a glass sphere focusing a small area light into a caustic.
+env("dark_studio", strength=0.25)
+floor = plane(8, 8) | mat("matte_white", color=#e8e6e0, roughness=0.75)
+lens = sphere(0.45, segs=56, rings=36) | move(0, 0, 0.47) | mat("clear_glass", color=#eef8ff, ior=1.52, roughness=0.01, transmission=1.0, alpha=1.0)
+light_area("spot_key", pos=(2.2, -1.2, 3.4), target=(0, 0, 0.35), size=(0.35, 0.35), energy=260, color=#fff8ea)
+cam("c", pos=(-1.2, -2.6, 1.65), target=(0.1, 0.1, 0.32), lens=50)
