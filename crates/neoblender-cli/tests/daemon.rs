@@ -278,11 +278,11 @@ fn other_builds_do_not_share_a_daemon() {
 
     let copied = Daemon::start(&copy, &sock);
     assert_ne!(status(&copy, &sock)["build"], status(exe, &sock)["build"]);
-    // "Rebuild" the copy: its daemon notices and leaves.
-    let f = std::fs::File::options().append(true).open(&copy).unwrap();
-    f.set_modified(std::time::SystemTime::now() + Duration::from_secs(5))
-        .unwrap();
-    drop(f);
+    // "Rebuild" the copy the way cargo does (new file renamed over the old one; Linux refuses to open a
+    // running executable for writing with ETXTBSY): its daemon notices and leaves.
+    let rebuilt = dir.join("neoblender-copy.new");
+    std::fs::copy(exe, &rebuilt).unwrap();
+    std::fs::rename(&rebuilt, &copy).unwrap();
     let t = Instant::now();
     let pid = status(exe, &sock)["pid"].as_i64().unwrap();
     loop {
