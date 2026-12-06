@@ -358,4 +358,218 @@ impl TriMesh {
         }
         h
     }
+
+    /// Per-corner shading normals with Blender's split-normal rule, the same one the
+    /// path tracer shades with: faces are smooth, edges whose dihedral angle exceeds
+    /// `smooth_angle_deg` are sharp (<= 0: flat, >= 179.9: all manifold edges smooth),
+    /// non-manifold edges are sharp, and each corner takes the corner-angle-weighted
+    /// average of the face normals in its smooth fan. Degenerate triangles keep a zero normal.
+    pub fn corner_normals(&self) -> Vec<[[f64; 3]; 3]> {
+        let n_verts = self.positions.len();
+        let pos = |i: usize| Vec3::from_array(self.positions[i]);
+        let mut tri_geo = Vec::with_capacity(self.indices.len());
+        let mut vert_tris: Vec<Vec<usize>> = vec![Vec::new(); n_verts];
+        for (ti, t) in self.indices.iter().enumerate() {
+            let [a, b, c] = t.map(|i| i as usize);
+            if a >= n_verts || b >= n_verts || c >= n_verts {
+                tri_geo.push(Vec3::ZERO);
+                continue;
+            }
+            let n = (pos(b) - pos(a)).cross(pos(c) - pos(a));
+            let l = n.length();
+            if l < 1e-24 {
+                tri_geo.push(Vec3::ZERO);
+                continue;
+            }
+            tri_geo.push(n / l);
+            for v in [a, b, c] {
+                vert_tris[v].push(ti);
+            }
+        }
+        let mut corners: Vec<[[f64; 3]; 3]> = tri_geo.iter().map(|g| [g.to_array(); 3]).collect();
+        let angle = self.smooth_angle_deg;
+        if angle <= 0.0 {
+            return corners;
+        }
+        let all_smooth = angle >= 179.9;
+        let cos_sharp = angle.clamp(0.0, 180.0).to_radians().cos();
+        let slot = |ti: usize, v: usize| self.indices[ti].iter().position(|&x| x as usize == v).unwrap_or(0);
+        let mut parent = Vec::new();
+        for (v, ts) in vert_tris.iter().enumerate() {
+            let k = ts.len();
+            if k == 0 {
+                continue;
+            }
+            parent.clear();
+            parent.extend(0..k);
+            fn find(p: &mut [usize], mut i: usize) -> usize {
+                while p[i] != i {
+                    p[i] = p[p[i]];
+                    i = p[i];
+                }
+                i
+            }
+            let others: Vec<[usize; 2]> = ts
+                .iter()
+                .map(|&t| {
+                    let s = slot(t, v);
+                    let tri = self.indices[t];
+                    [tri[(s + 1) % 3] as usize, tri[(s + 2) % 3] as usize]
+                })
+                .collect();
+            for i in 0..k {
+                for &x in &others[i] {
+                    let sharing: Vec<usize> = (0..k).filter(|&j| others[j].contains(&x)).collect();
+                    if sharing.len() != 2 {
+                        continue;
+                    }
+                    let j = if sharing[0] == i { sharing[1] } else { sharing[0] };
+                    if j < i {
+                        continue;
+                    }
+                    if all_smooth || tri_geo[ts[i]].dot(tri_geo[ts[j]]) >= cos_sharp {
+                        let (ri, rj) = (find(&mut parent, i), find(&mut parent, j));
+                        if ri != rj {
+                            parent[ri] = rj;
+                        }
+                    }
+                }
+            }
+            let mut acc = vec![Vec3::ZERO; k];
+            for i in 0..k {
+                let t = ts[i];
+                let [o1, o2] = others[i];
+                let (d1, d2) = (pos(o1) - pos(v), pos(o2) - pos(v));
+                let (l1, l2) = (d1.length(), d2.length());
+                let w = if l1 > 0.0 && l2 > 0.0 {
+                    (d1.dot(d2) / (l1 * l2)).clamp(-1.0, 1.0).acos()
+                } else {
+                    0.0
+                };
+                let r = find(&mut parent, i);
+                acc[r] += tri_geo[t] * w;
+            }
+            for i in 0..k {
+                let t = ts[i];
+                let s = acc[find(&mut parent, i)];
+                let l = s.length();
+                corners[t][slot(t, v)] = if l > 1e-12 {
+                    (s / l).to_array()
+                } else {
+                    tri_geo[t].to_array()
+                };
+            }
+        }
+        corners
+    }
+
+    /// A copy whose vertices are split wherever corner normals differ, with those
+    /// normals stored per vertex (what a glTF consumer needs to shade like the
+    /// path tracer / Blender). Returns the copy and, per new vertex, its source vertex.
+    pub fn with_split_corner_normals(&self) -> (TriMesh, Vec<u32>) {
+        let corners = self.corner_normals();
+        let mut map: HashMap<(u32, [i64; 3]), u32> = HashMap::with_capacity(self.positions.len());
+        let mut src = Vec::with_capacity(self.positions.len());
+        let mut normals = Vec::with_capacity(self.positions.len());
+        let mut indices = Vec::with_capacity(self.indices.len());
+        for (t, tri) in self.indices.iter().enumerate() {
+            let mut out = [0u32; 3];
+            for k in 0..3 {
+                let n = corners[t][k];
+                let key = (tri[k], n.map(|x| (x * 1e6).round() as i64));
+                out[k] = *map.entry(key).or_insert_with(|| {
+                    src.push(tri[k]);
+                    normals.push(n);
+                    (src.len() - 1) as u32
+                });
+            }
+            indices.push(out);
+        }
+        let pick2 = |v: &Vec<[f64; 2]>| {
+            if v.len() == self.positions.len() {
+                src.iter().map(|&i| v[i as usize]).collect()
+            } else {
+                Vec::new()
+            }
+        };
+        let mesh = TriMesh {
+            positions: src.iter().map(|&i| self.positions[i as usize]).collect(),
+            normals,
+            uvs: pick2(&self.uvs),
+            extra_uvs: pick2(&self.extra_uvs),
+            indices,
+            skin_joints: if self.skin_joints.len() == self.positions.len() {
+                src.iter().map(|&i| self.skin_joints[i as usize]).collect()
+            } else {
+                Vec::new()
+            },
+            skin_weights: if self.skin_weights.len() == self.positions.len() {
+                src.iter().map(|&i| self.skin_weights[i as usize]).collect()
+            } else {
+                Vec::new()
+            },
+            smooth_angle_deg: self.smooth_angle_deg,
+        };
+        (mesh, src)
+    }
+}
+
+#[cfg(test)]
+mod corner_normal_tests {
+    use super::*;
+
+    fn cube() -> TriMesh {
+        let p = [
+            [-1., -1., -1.],
+            [1., -1., -1.],
+            [1., 1., -1.],
+            [-1., 1., -1.],
+            [-1., -1., 1.],
+            [1., -1., 1.],
+            [1., 1., 1.],
+            [-1., 1., 1.],
+        ];
+        let q = [
+            [0, 3, 2, 1],
+            [4, 5, 6, 7],
+            [0, 1, 5, 4],
+            [1, 2, 6, 5],
+            [2, 3, 7, 6],
+            [3, 0, 4, 7],
+        ];
+        let idx = q
+            .iter()
+            .flat_map(|f| [[f[0], f[1], f[2]], [f[0], f[2], f[3]]])
+            .collect();
+        TriMesh::new(p.to_vec(), idx)
+    }
+
+    #[test]
+    fn flat_and_angle_split_cube_like_blender() {
+        let mut m = cube();
+        for angle in [0.0, 30.0, 89.0] {
+            m.smooth_angle_deg = angle;
+            let (s, src) = m.with_split_corner_normals();
+            assert_eq!(s.positions.len(), 24, "angle {angle}");
+            assert_eq!(src.len(), 24);
+            for (t, tri) in s.indices.iter().enumerate() {
+                let a = Vec3::from_array(s.positions[tri[0] as usize]);
+                let g = (Vec3::from_array(s.positions[tri[1] as usize]) - a)
+                    .cross(Vec3::from_array(s.positions[tri[2] as usize]) - a)
+                    .normalized();
+                for &v in tri {
+                    assert!(
+                        (Vec3::from_array(s.normals[v as usize]).dot(g) - 1.0).abs() < 1e-9,
+                        "tri {t}"
+                    );
+                }
+            }
+        }
+        // Above the 90 degree dihedral every edge is smooth: one normal per vertex.
+        m.smooth_angle_deg = 180.0;
+        let (s, _) = m.with_split_corner_normals();
+        assert_eq!(s.positions.len(), 8);
+        let n = Vec3::from_array(s.normals[6]);
+        assert!((n - Vec3::new(1., 1., 1.).normalized()).length() < 1e-9);
+    }
 }

@@ -668,6 +668,18 @@ fn export_glb_bytes_with_camera_specs(
     scene: &Scene,
     camera_specs: &BTreeMap<String, [f64; 3]>,
 ) -> Result<Vec<u8>, String> {
+    // glTF stores one normal per vertex. Split vertices wherever the corner normals of
+    // the mesh's smoothing rule differ, so viewers shade flat / by-angle meshes like the
+    // path tracer and Blender's own glTF export instead of averaging across hard edges.
+    let split_scene;
+    let scene = {
+        let mut s = scene.clone();
+        for m in s.meshes.values_mut() {
+            *m = m.with_split_corner_normals().0;
+        }
+        split_scene = s;
+        &split_scene
+    };
     let unit_scale = scene.units.to_meters_scale();
     let mut bin = BinBuilder::new();
     let mut extensions_used = BTreeSet::<String>::new();
