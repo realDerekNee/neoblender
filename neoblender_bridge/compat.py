@@ -16,12 +16,24 @@ import types
 
 
 class Unsupported(Exception):
-    pass
+    # Every attempted unsupported operation is remembered, so a script that
+    # wraps one in try/except cannot silently continue down a path that real
+    # Blender would not take (Blender would have succeeded there).
+    raised = []
+
+    def __init__(self, *args):
+        super().__init__(*args)
+        Unsupported.raised.append(str(args[0]) if args else '')
 
 
 class Record:
     def __init__(self, **fields):
         self.__dict__.update(fields)
+
+    def user_clear(self):
+        # ID.user_clear(): zero the user count; current users keep referencing it.
+        if 'users' not in self.__dict__:raise Unsupported(f'{type(self).__name__}.user_clear')
+        self.__dict__['users']=0
 
     def __setattr__(self, key, value):
         if key not in self.__dict__:
@@ -251,6 +263,7 @@ def decompose_trs(m):
 
 class Registry(list):
     attempted_custom_nodes=False
+    on_remove=None  # capture-installed datablock removal cascade
     def __init__(self, factory):
         super().__init__(); self.factory=factory
 
@@ -278,85 +291,168 @@ class Registry(list):
         if isinstance(item,Object):
             if item.type not in ('FACTORY','EMPTY'):item.data.users-=1
             if '_action' in item.__dict__:item.__dict__['_action'].users-=1
+            for c in list(item.__dict__.get('_collections',())):c.objects._drop(item)
             item.linked=False
+        elif Registry.on_remove is not None:Registry.on_remove(item)
         super().remove(item)
 
 
-class Sockets(dict):
+class Socket(Record):
+    def __init__(self,node,name,identifier,default,is_output):
+        fields=dict(name=name,identifier=identifier,node=node,is_output=is_output,enabled=True,hide=False)
+        if default is not None:fields['default_value']=default
+        super().__init__(**fields)
+    @property
+    def is_linked(self):
+        tree=getattr(self.node,'__dict__',{}).get('_tree')
+        return tree is not None and any(l.from_socket is self or l.to_socket is self for l in tree.links)
+    @property
+    def links(self):
+        tree=getattr(self.node,'__dict__',{}).get('_tree')
+        return [] if tree is None else [l for l in tree.links if l.from_socket is self or l.to_socket is self]
+
+
+class Sockets(list):
+    """bpy_prop_collection of node sockets: string keys match the identifier, then the name."""
+    def _find(self,key):
+        return next((s for s in self if s.identifier==key),None) or next((s for s in self if s.name==key),None)
     def __getitem__(self,key):
-        if isinstance(key,int):
-            # The supported Principled inputs are only a subset of RNA sockets.
-            # Indices beyond Alpha depend on Blender version and omitted sockets.
-            if 'Specular IOR Level' in self and not 0<=key<5:
-                raise Unsupported('unmapped Principled socket index; use named inputs')
-            return list(self.values())[key]
+        if isinstance(key,str):
+            found=self._find(key)
+            if found is None:raise KeyError(f'bpy_prop_collection[key]: key "{key}" not found')
+            return found
         return super().__getitem__(key)
+    def get(self,key,default=None):
+        found=self._find(key)
+        return default if found is None else found
+    def __contains__(self,key):
+        return self._find(key) is not None if isinstance(key,str) else any(s is key for s in self)
+    def keys(self):return [s.name for s in self]
+    def values(self):return list(self)
+    def items(self):return [(s.name,s) for s in self]
 
 
-def sockets(inputs):
-    return Sockets((k,Record(default_value=v)) for k,v in inputs.items())
-
-
-PRINCIPLED_INPUTS = {
-    'Base Color':(.8,.8,.8,1), 'Metallic':0., 'Roughness':.5, 'IOR':1.5, 'Alpha':1.,
-    'Specular IOR Level':.5, 'Transmission Weight':0., 'Coat Weight':0., 'Coat Roughness':.03,
-    'Emission Color':(0,0,0,1), 'Emission Strength':0.,
+# Blender 5.3 socket lists (name, identifier, default) in RNA order, so names,
+# identifiers and integer indices resolve like the real node.
+PRINCIPLED_SOCKETS=[('Base Color','Base Color',(.8,.8,.8,1.)),('Metallic','Metallic',0.),('Roughness','Roughness',.5),('IOR','IOR',1.5),
+    ('Alpha','Alpha',1.),('Thin Wall','Thin Wall',False),('Normal','Normal',(0.,0.,0.)),('Weight','Weight',0.),('Diffuse Roughness','Diffuse Roughness',0.),
+    ('Subsurface Weight','Subsurface Weight',0.),('Subsurface Radius','Subsurface Radius',(1.,.2,.1)),('Subsurface Scale','Subsurface Scale',.005),
+    ('Subsurface IOR','Subsurface IOR',1.4),('Subsurface Anisotropy','Subsurface Anisotropy',0.),('Specular IOR Level','Specular IOR Level',.5),
+    ('Specular Tint','Specular Tint',(1.,1.,1.,1.)),('Anisotropic','Anisotropic',0.),('Anisotropic Rotation','Anisotropic Rotation',0.),
+    ('Tangent','Tangent',(0.,0.,0.)),('Transmission Weight','Transmission Weight',0.),('Transmission Dispersion Scale','Transmission Dispersion Scale',0.),
+    ('Transmission Dispersion Abbe Number','Transmission Dispersion Abbe Number',20.),('Coat Weight','Coat Weight',0.),('Coat Roughness','Coat Roughness',.03),
+    ('Coat IOR','Coat IOR',1.5),('Coat Tint','Coat Tint',(1.,1.,1.,1.)),('Coat Normal','Coat Normal',(0.,0.,0.)),('Sheen Weight','Sheen Weight',0.),
+    ('Sheen Roughness','Sheen Roughness',.5),('Sheen Tint','Sheen Tint',(1.,1.,1.,1.)),('Emission Color','Emission Color',(1.,1.,1.,1.)),
+    ('Emission Strength','Emission Strength',0.),('Thin Film Thickness','Thin Film Thickness',0.),('Thin Film IOR','Thin Film IOR',1.33)]
+PRINCIPLED_INPUTS={name:default for name,_,default in PRINCIPLED_SOCKETS}
+NODE_SPECS={
+    'ShaderNodeBsdfPrincipled':('Principled BSDF','BSDF_PRINCIPLED',PRINCIPLED_SOCKETS,[('BSDF','BSDF')],dict(distribution='MULTI_GGX',subsurface_method='RANDOM_WALK')),
+    'ShaderNodeOutputMaterial':('Material Output','OUTPUT_MATERIAL',[('Surface','Surface',None),('Volume','Volume',None),('Displacement','Displacement',(0.,0.,0.)),('Thickness','Thickness',0.)],[],dict(is_active_output=True,target='ALL')),
+    'ShaderNodeTexCoord':('Texture Coordinate','TEX_COORD',[],[(n,n) for n in ('Generated','Normal','UV','Object','Camera','Window','Reflection')],dict(object=None,from_instancer=False)),
+    'ShaderNodeMapping':('Mapping','MAPPING',[('Vector','Vector',(0.,0.,0.)),('Location','Location',(0.,0.,0.)),('Rotation','Rotation',(0.,0.,0.)),('Scale','Scale',(1.,1.,1.))],[('Vector','Vector')],dict(vector_type='POINT')),
+    'ShaderNodeTexNoise':('Noise Texture','TEX_NOISE',[('Vector','Vector',(0.,0.,0.)),('W','W',0.),('Scale','Scale',5.),('Detail','Detail',2.),('Roughness','Roughness',.5),
+        ('Lacunarity','Lacunarity',2.),('Offset','Offset',0.),('Gain','Gain',1.),('Distortion','Distortion',0.)],[('Factor','Fac'),('Color','Color')],dict(noise_dimensions='3D',noise_type='FBM',normalize=True)),
+    'ShaderNodeMapRange':('Map Range','MAP_RANGE',[('Value','Value',1.),('From Min','From Min',0.),('From Max','From Max',1.),('To Min','To Min',0.),('To Max','To Max',1.),('Steps','Steps',4.),
+        ('Vector','Vector',(0.,0.,0.)),('From Min','From_Min_FLOAT3',(0.,0.,0.)),('From Max','From_Max_FLOAT3',(1.,1.,1.)),('To Min','To_Min_FLOAT3',(0.,0.,0.)),('To Max','To_Max_FLOAT3',(1.,1.,1.)),('Steps','Steps_FLOAT3',(4.,4.,4.))],
+        [('Result','Result'),('Vector','Vector')],dict(data_type='FLOAT',interpolation_type='LINEAR',clamp=True)),
+    'ShaderNodeBump':('Bump','BUMP',[('Strength','Strength',1.),('Distance','Distance',.001),('Filter Width','Filter Width',.1),('Height','Height',1.),('Normal','Normal',(0.,0.,0.))],[('Normal','Normal')],dict(invert=False)),
 }
 
 
+class Node(Record):
+    def __init__(self,bl_idname):
+        name,kind,inputs,outputs,props=NODE_SPECS[bl_idname]
+        super().__init__(name=name,type=kind,bl_idname=bl_idname,label='',location=(0.,0.),width=140.,hide=False,mute=False,select=False,**props)
+        self.__dict__['inputs']=Sockets(Socket(self,n,i,d,False) for n,i,d in inputs)
+        self.__dict__['outputs']=Sockets(Socket(self,n,i,None,True) for n,i in outputs)
+
+
+class NodeLinks(list):
+    def __init__(self,tree):super().__init__();self.tree=tree
+    def new(self,output,input,verify_limits=True,handle_dynamic_sockets=False):
+        nodes=self.tree.nodes
+        if not isinstance(output,Socket) or not isinstance(input,Socket) or not output.is_output or input.is_output or output.node not in nodes or input.node not in nodes:
+            raise Unsupported('node link between unsupported sockets')
+        if output.node is input.node:raise Unsupported('node self link')
+        # An input socket takes one link; Blender replaces the previous one.
+        self[:]=[l for l in self if l.to_socket is not input]
+        link=Record(from_socket=output,to_socket=input,from_node=output.node,to_node=input.node,is_valid=True,is_muted=False,is_hidden=False)
+        self.append(link);return link
+    def remove(self,link):super().remove(link)
+
+
 class MaterialNodes(Registry):
-    @staticmethod
-    def create(type):
-        if type=='ShaderNodeBsdfPrincipled':
-            return Record(name='Principled BSDF',type='BSDF_PRINCIPLED',inputs=sockets(PRINCIPLED_INPUTS),outputs=sockets({'BSDF':None}),location=(0,0),label='')
-        if type=='ShaderNodeOutputMaterial':
-            return Record(name='Material Output',type='OUTPUT_MATERIAL',inputs=sockets({'Surface':None,'Volume':None,'Displacement':None}),outputs=Sockets(),location=(0,0),label='',is_active_output=True)
-        Registry.attempted_custom_nodes=True
-        raise Unsupported('custom node graph')
-
-    def __init__(self):
-        super().__init__(self.create)
-        self.links=[]
-
+    def __init__(self,tree):
+        super().__init__(self.create);self.tree=tree
+    def create(self,type):
+        if type not in NODE_SPECS:raise Unsupported('custom node graph')
+        node=Node(type);node.__dict__['_tree']=self.tree;return node
+    def new(self,type):
+        return super().new(type)
     def clear(self):
-        super().clear();self.links.clear()
-
+        super().clear();self.tree.links.clear()
     def remove(self,item,do_unlink=False):
-        removed=list(item.inputs.values())+list(item.outputs.values())
-        self.links[:]=[(a,b) for a,b in self.links if a not in removed and b not in removed]
-        super().remove(item,do_unlink)
-
-    def link(self,output,input):
-        if not any(output is n.outputs.get('BSDF') for n in self if n.type=='BSDF_PRINCIPLED') or not any(input is n.inputs.get('Surface') for n in self if n.type=='OUTPUT_MATERIAL'):
-            Registry.attempted_custom_nodes=True
-            raise Unsupported('custom node graph link')
-        self.links[:]=[(a,b) for a,b in self.links if b is not input]
-        self.links.append((output,input))
+        self.tree.links[:]=[l for l in self.tree.links if l.from_node is not item and l.to_node is not item]
+        list.remove(self,item)
+    @property
+    def links(self):return self.tree.links
 
 
 class NodeTree(Record):
     def __init__(self, name, inputs):
         if name=='Principled BSDF':
-            nodes=MaterialNodes();p=nodes.new('ShaderNodeBsdfPrincipled');o=nodes.new('ShaderNodeOutputMaterial')
-            nodes.link(p.outputs['BSDF'],o.inputs['Surface'])
-            super().__init__(nodes=nodes,links=Record(new=nodes.link))
+            super().__init__(nodes=None,links=None,type='SHADER')
+            self.__dict__['links']=NodeLinks(self);self.__dict__['nodes']=MaterialNodes(self)
+            p=self.nodes.new('ShaderNodeBsdfPrincipled');o=self.nodes.new('ShaderNodeOutputMaterial')
+            p.location=(-200.,0.);o.location=(200.,0.)
+            self.links.new(p.outputs['BSDF'],o.inputs['Surface'])
         else:
-            node=Record(name=name,type='BACKGROUND',inputs=sockets(inputs))
+            node=Record(name=name,type='BACKGROUND',inputs=Sockets(Socket(None,k,k,v,False) for k,v in inputs.items()))
             super().__init__(nodes=Registry(None));self.nodes.append(node)
+
+
+def _value(v):
+    return tuple(float(x) for x in v) if isinstance(v,(list,tuple,Vector)) else v
+
+
+# Principled inputs whose non-default value changes nothing unless the gating
+# weight is nonzero (Blender evaluates them only inside that lobe).
+PRINCIPLED_GATED={'Subsurface Radius':'Subsurface Weight','Subsurface Scale':'Subsurface Weight','Subsurface IOR':'Subsurface Weight',
+    'Subsurface Anisotropy':'Subsurface Weight','Anisotropic Rotation':'Anisotropic','Transmission Dispersion Abbe Number':'Transmission Dispersion Scale',
+    'Coat IOR':'Coat Weight','Coat Tint':'Coat Weight','Sheen Roughness':'Sheen Weight','Sheen Tint':'Sheen Weight','Thin Film IOR':'Thin Film Thickness'}
+PRINCIPLED_MAPPED={'Base Color','Metallic','Roughness','IOR','Alpha','Specular IOR Level','Transmission Weight','Coat Weight','Coat Roughness','Emission Color','Emission Strength'}
+# Never read when unlinked (shading normal / default tangent / hidden weight).
+PRINCIPLED_IGNORED_UNLINKED={'Normal','Tangent','Coat Normal','Weight'}
 
 
 class Material(Record):
     def __init__(self, name):
         super().__init__(name=name, users=0, use_nodes=True, diffuse_color=(.8,.8,.8,1), metallic=0., roughness=.5, node_tree=NodeTree('Principled BSDF', PRINCIPLED_INPUTS))
 
+    def __setattr__(self,key,value):
+        # Blender 5.x always shades with the node tree; use_nodes is a deprecated no-op.
+        if key=='use_nodes':return
+        super().__setattr__(key,value)
+
     def dump(self):
-        nodes=self.node_tree.nodes
-        q=PRINCIPLED_INPUTS.copy()
-        if self.use_nodes:
-            bsdf=[n for n in nodes if n.type=='BSDF_PRINCIPLED'];out=[n for n in nodes if n.type=='OUTPUT_MATERIAL']
-            if len(nodes)!=2 or len(bsdf)!=1 or len(out)!=1 or not out[0].is_active_output or nodes.links!=[(bsdf[0].outputs['BSDF'],out[0].inputs['Surface'])]:
-                raise Unsupported('material requires one connected Principled BSDF and Material Output')
-            q={k:v.default_value for k,v in bsdf[0].inputs.items()}
+        tree=self.node_tree;nodes=tree.nodes
+        outs=[n for n in nodes if n.type=='OUTPUT_MATERIAL']
+        if len(outs)!=1 or not outs[0].is_active_output or outs[0].target not in ('ALL','CYCLES'):raise Unsupported('material requires one active Material Output')
+        out=outs[0]
+        def link_into(sock):return next((l for l in tree.links if l.to_socket is sock),None)
+        surface=link_into(out.inputs['Surface'])
+        if surface is None or surface.from_node.type!='BSDF_PRINCIPLED' or surface.from_socket.identifier!='BSDF':
+            raise Unsupported('material requires one connected Principled BSDF and Material Output')
+        if any(link_into(out.inputs[k]) is not None for k in ('Volume','Displacement','Thickness')):raise Unsupported('material volume/displacement')
+        bsdf=surface.from_node
+        linked={s.name:link_into(s) for s in bsdf.inputs if link_into(s) is not None}
+        q={s.name:_value(s.default_value) for s in bsdf.inputs}
+        graph=self.graph(linked) if linked else None
+        for name,default in PRINCIPLED_INPUTS.items():
+            if name in PRINCIPLED_MAPPED or name in PRINCIPLED_IGNORED_UNLINKED or name in linked:continue
+            if name in PRINCIPLED_GATED and q[PRINCIPLED_GATED[name]]==PRINCIPLED_INPUTS[PRINCIPLED_GATED[name]]:continue
+            if q[name]!=_value(default):raise Unsupported(f'Principled input {name}')
+        if bsdf.distribution!='MULTI_GGX':raise Unsupported('Principled distribution')
         level=float(q['Specular IOR Level']);ior=float(q['IOR'])
         if not 0.<=level<=1. or ior<1.:raise Unsupported('Principled specular IOR range')
         # Opaque dielectric: level scales normal-incidence reflection by 2*level.
@@ -368,10 +464,14 @@ class Material(Record):
             f0=((ior-1.)/(ior+1.))**2*2.*level
             if f0>=1.:raise Unsupported('Principled specular reflectivity range')
             r=math.sqrt(f0);ior=(1.+r)/(1.-r)
-        return dict(name=self.name,base_color=q['Base Color'][:3] if self.use_nodes else self.diffuse_color[:3],
-            metallic=q['Metallic'] if self.use_nodes else self.metallic,roughness=q['Roughness'] if self.use_nodes else self.roughness,ior=ior,transmission=q['Transmission Weight'],
+        d=dict(name=self.name,base_color=q['Base Color'][:3],metallic=q['Metallic'],roughness=q['Roughness'],ior=ior,transmission=q['Transmission Weight'],
             clearcoat=q['Coat Weight'],clearcoat_roughness=q['Coat Roughness'],emission=q['Emission Color'][:3],
             emission_strength=q['Emission Strength'],alpha=q['Alpha'])
+        if graph:d['graph']=graph
+        return d
+
+    def graph(self,linked):
+        raise Unsupported('custom node graph')
 
 
 def face_normal(verts):
@@ -549,6 +649,19 @@ class Mesh(Record):
             v,f=self.polygon_geometry()
             self.polygon_flags=[Record(use_smooth=self.smooth,vertices=tuple(face),normal=face_normal([v[i] for i in face]),index=i) for i,face in enumerate(f)]
         return self.polygon_flags
+
+    def set_sharp_from_angle(self,angle=math.pi):
+        # Blender: sharp_edge = dihedral angle above the threshold (replacing the
+        # previous attribute); face smooth flags are untouched. Validated for
+        # uniformly smooth meshes only, where no sharp_face tagging interferes.
+        flags={p.use_smooth for p in self.polygon_flags} if self.polygon_flags is not None else {self.smooth}
+        if flags!={True}:raise Unsupported('set_sharp_from_angle on flat faces')
+        if not 0<=angle<=math.pi:raise Unsupported('invalid sharp angle')
+        v,faces=self.polygon_geometry()
+        normals=[face_normal([v[i] for i in f]) for f in faces];edges={}
+        for i,f in enumerate(faces):
+            for a,b in zip(f,f[1:]+f[:1]):edges.setdefault(tuple(sorted((a,b))),[]).append(i)
+        self.sharp_edges=sorted(e for e,adj in edges.items() if len(adj)==2 and normals[adj[0]].angle(normals[adj[1]])>angle+1e-7)
 
     def smoothing(self):
         flags={p.use_smooth for p in self.polygon_flags} if self.polygon_flags is not None else {self.smooth}
@@ -781,7 +894,7 @@ class Object(Record):
         if interpolation not in ('BEZIER','LINEAR','CONSTANT'):raise Unsupported('keyframe interpolation preference')
         points[float(frame)]=Record(value=list(getattr(self,data_path)),interpolation=interpolation,index=index)
         if '_action' not in self.__dict__:
-            self.__dict__['_action']=Record(name=self.name+'Action',users=1, fcurves=[],slot=Record())
+            self.__dict__['_action']=Record(name=self.name+'Action',users=1, _fcurves=[],slot=Record())
             Object.action_registry.append(self.__dict__['_action'])
         return True
 
@@ -792,7 +905,7 @@ class Object(Record):
         curves=self.__dict__.setdefault('_curve_views',{})
         for k,p in self.tracks.items():
             if k not in curves:curves[k]=FCurve(k,p)
-        action.fcurves=list(curves.values()); return Record(action=action,action_slot=slot)
+        action._fcurves=list(curves.values()); return Record(action=action,action_slot=slot)
 
     def evaluate_frame(self,frame):
         for channel,points in self.tracks.items():
@@ -1103,15 +1216,54 @@ def bmesh_bevel(bm,geom,offset,segments=1,profile=.5,affect='EDGES',offset_type=
     return Record()
 
 
+class CollectionObjects(list):
+    """Objects directly in one collection (bpy_prop_collection with link/unlink)."""
+    def __init__(self,owner,on_change):super().__init__();self.owner=owner;self.on_change=on_change
+    def link(self,o):
+        if not isinstance(o,Object):raise Unsupported('collection link of non-object')
+        # Blender: RuntimeError "Object ... already in collection ..."
+        if any(x is o for x in self):raise Unsupported('object already linked to collection')
+        self.append(o);o.__dict__.setdefault('_collections',[]).append(self.owner);self.on_change(o)
+    def unlink(self,o):
+        if not any(x is o for x in self):raise Unsupported('object not in collection')
+        self._drop(o);self.on_change(o)
+    def _drop(self,o):
+        self[:]=[x for x in self if x is not o]
+        o.__dict__['_collections']=[c for c in o.__dict__.get('_collections',[]) if c is not self.owner]
+    def get(self,name,default=None):return next((x for x in self if x.name==name),default)
+    def __getitem__(self,key):
+        if isinstance(key,str):
+            found=self.get(key)
+            if found is None:raise KeyError(f'bpy_prop_collection[key]: key "{key}" not found')
+            return found
+        return super().__getitem__(key)
+
+
+class Collection(Record):
+    def __init__(self,name,on_change):
+        super().__init__(name=name,objects=None,children=[],hide_render=False,hide_viewport=False)
+        self.__dict__['objects']=CollectionObjects(self,on_change)
+    @property
+    def all_objects(self):
+        out=list(self.objects)
+        for c in self.children:out.extend(o for o in c.all_objects if not any(o is x for x in out))
+        return out
+
+
 class World(Record):
-    def __init__(self):
-        super().__init__(use_nodes=True,color=(.05,.05,.05),node_tree=NodeTree('Background',{'Color':(.05,.05,.05,1),'Strength':1.}))
+    def __init__(self,name='World'):
+        super().__init__(name=name,users=0,use_nodes=True,color=(.05,.05,.05),node_tree=NodeTree('Background',{'Color':(.05,.05,.05,1),'Strength':1.}))
+
+    def __setattr__(self,key,value):
+        # Blender 5.x worlds always render their node tree; use_nodes is a deprecated no-op.
+        if key=='use_nodes':return
+        super().__setattr__(key,value)
 
 
 def capture(src):
     # Fallback before executing scripts importing modules beyond the native subset. Scripts are trusted
     # input, not a security boundary; exporting is deferred so failed attempts cannot leave half-built files.
-    Registry.attempted_custom_nodes=False
+    Registry.attempted_custom_nodes=False;Unsupported.raised=[]
     tree=ast.parse(src)
     modules=('bpy','math','mathutils','bmesh','bpy_extras','bpy_extras.anim_utils','os','os.path')
     for n in ast.walk(tree):
@@ -1171,14 +1323,39 @@ def capture(src):
         if not isinstance(bm,BMesh):raise Unsupported('BMesh normal recalculation')
         if not bm.operations:recalc_face_normals(bm,list(bm.faces))
         return {}
-    data=Record(objects=Registry(Object),materials=Registry(Material),meshes=Registry(Mesh),armatures=Registry(Armature),actions=Registry(None),curves=Registry(Curve),
+    data=Record(objects=Registry(Object),materials=Registry(Material),meshes=Registry(Mesh),armatures=Registry(Armature),actions=Registry(None),curves=Registry(Curve),worlds=Registry(World),
         cameras=Registry(lambda name:Record(name=name,users=0,kind='CAMERA',lens=50.,lens_unit='MILLIMETERS',sensor_fit='AUTO',sensor_width=36.,type='PERSP',clip_start=.1,clip_end=1000.)),
         lights=Registry(lambda name,type:Record(name=name,users=0,kind='LIGHT',type=type,energy=10.,color=(1,1,1),shape='DISK',size=.25,size_y=.25,shadow_soft_size=.1,spot_size=math.pi/4,spot_blend=.15,angle=math.radians(.526))))
-    def link(o):
-        if o.linked:raise Unsupported('object already linked to collection')
-        o.linked=True
-    collection=Record(objects=Record(link=link))
-    render=Record(engine='CYCLES',resolution_x=1920,resolution_y=1080,resolution_percentage=100,fps=24,fps_base=1.,filepath='',film_transparent=False,image_settings=Record(file_format='PNG'))
+    def relink(o):
+        # In the scene iff some collection reachable from the scene collection holds it.
+        o.linked=any(any(x is o for x in c.objects) for c in scene_collections())
+    def scene_collections():
+        out=[collection];i=0
+        while i<len(out):out.extend(out[i].children);i+=1
+        return out
+    collection=Collection('Scene Collection',relink)
+    id_registries=('objects','meshes','materials','armatures','curves','cameras','lights','actions','worlds')
+    def on_remove(item):
+        if not any(any(x is item for x in getattr(data,k)) for k in id_registries):return
+        # Blender's ID removal (do_unlink): objects using removed object data are
+        # deleted with it; material slots referencing a removed material empty out.
+        for o in list(data.objects):
+            if o.type!='EMPTY' and o.data is item:data.objects.remove(o)
+        if isinstance(item,Material):
+            for m in list(data.meshes)+list(data.curves):m.materials[:]=[None if x is item else x for x in m.materials]
+        if item is scene.world:scene.world=None
+    Registry.on_remove=on_remove
+    def batch_remove(ids):
+        for item in list(ids):
+            reg=next((getattr(data,k) for k in id_registries if any(x is item for x in getattr(data,k))),None)
+            if reg is None:raise Unsupported('batch_remove of unknown datablock')
+            reg.remove(item)
+    data.__dict__['batch_remove']=batch_remove
+    active_collection=[collection]
+    def link(o):active_collection[0].objects.link(o)
+    # Blender 5.3 factory settings render with EEVEE; only an explicit CYCLES
+    # scene is rendered natively (glTF exports do not depend on the engine).
+    render=Record(engine='BLENDER_EEVEE',resolution_x=1920,resolution_y=1080,resolution_percentage=100,fps=24,fps_base=1.,filepath='',film_transparent=False,image_settings=Record(file_format='PNG'))
     scene=Record(collection=collection,cursor=Record(location=Vector((0,0,0))),world=World(),camera=None,frame_start=1,frame_end=250,frame_current=1,render=render,cycles=Record(samples=32,use_denoising=True,device='CPU'),view_settings=Record(view_transform='AgX',look='None',exposure=0.,gamma=1.))
     def update_world():
         # bpy's RNA matrix_world is the last evaluated dependency-graph
@@ -1211,16 +1388,36 @@ def capture(src):
         def selected_objects(self): return [o for o in data.objects if o.selected]
     Object.keyframe_interpolation=Record(keyframe_new_interpolation_type='BEZIER')
     Object.action_registry=data.actions
-    context=Context(scene=scene,collection=collection,preferences=Record(edit=Object.keyframe_interpolation),view_layer=Record(objects=active,update=update_world))
-    # Default Blender datablocks are represented by markers; unmodified factory objects require real Blender.
-    for name in ('Cube','Camera','Light'):
-        o=data.objects.new(name,Record(kind='FACTORY')); o.linked=True; o.selected=name=='Cube'
-        if o.selected: active.active=o
+    Context.collection=property(lambda self:active_collection[0])
+    context=Context(scene=scene,preferences=Record(edit=Object.keyframe_interpolation),view_layer=Record(objects=active,update=update_world))
+    def factory_scene():
+        # Blender 5.3 factory startup (verified by dumping it): "Collection" holds the
+        # 2 m Cube (material "Material"), Camera and point Light; Cube selected/active.
+        child=Collection('Collection',relink);collection.children.append(child);active_collection[0]=child
+        data.materials.new('Dots Stroke');mat=data.materials.new('Material')
+        mesh=data.meshes.new('Cube')
+        mesh.from_pydata([(1,1,1),(1,1,-1),(1,-1,1),(1,-1,-1),(-1,1,1),(-1,1,-1),(-1,-1,1),(-1,-1,-1)],[],
+                         [(0,4,6,2),(3,2,6,7),(7,6,4,5),(5,1,3,7),(1,0,2,3),(5,4,0,1)])
+        mesh.materials.append(mat)
+        cube=data.objects.new('Cube',mesh);child.objects.link(cube);cube.selected=True;active.active=cube
+        cam_data=data.cameras.new('Camera');cam_data.clip_end=100.
+        cam=data.objects.new('Camera',cam_data);cam.location=(7.358891487121582,-6.925790786743164,4.958309173583984)
+        cam.rotation_euler=(1.1093189716339111,0.,0.8149281740188599);child.objects.link(cam);scene.camera=cam
+        light_data=data.lights.new('Light','POINT');light_data.energy=1000.;light_data.shadow_soft_size=.1
+        light=data.objects.new('Light',light_data);light.location=(4.076245307922363,1.0054539442062378,5.903861999511719)
+        light.rotation_euler=(0.6503279805183411,0.055217113345861435,1.8663908243179321);child.objects.link(light)
+        scene.world=data.worlds.new('World')
+        scene.world.node_tree.nodes[0].inputs['Color'].default_value=(0.05087608844041824,)*3+(1.,)
+        update_world()
     mode_state=['OBJECT']
     def reset(use_empty=False):
-        if not use_empty: raise Unsupported('non-empty factory reset')
-        for k in ('objects','meshes','armatures','materials','lights','cameras','actions','curves'): getattr(data,k).clear()
-        active.active=None; scene.camera=None; scene.world=World(); scene.cursor.location=(0,0,0); mode_state[0]='OBJECT'
+        for k in ('objects','meshes','armatures','materials','lights','cameras','actions','curves','worlds'): getattr(data,k).clear()
+        collection.objects.clear();collection.children.clear();active_collection[0]=collection
+        data.worlds.clear()
+        # use_empty keeps only scenes/windows/workspaces: scene.world is None.
+        active.active=None; scene.camera=None; scene.world=None; scene.cursor.location=(0,0,0); mode_state[0]='OBJECT'
+        if not use_empty:factory_scene()
+    factory_scene()
     def mode_set(mode='OBJECT'):
         if mode not in ('OBJECT','EDIT','POSE'):raise Unsupported(f'mode_set {mode}')
         if mode_state[0]=='EDIT' and mode!='EDIT':
@@ -1311,8 +1508,24 @@ def capture(src):
         if not o or o.type!='MESH': raise Unsupported('modifier active mesh')
         m=o.modifiers[modifier]
         if m is not o.modifiers[0]: raise Unsupported('out-of-order modifier application')
-        o.data.operations.append(json.loads(json.dumps(dump_modifier(o,m,set())))); o.modifiers.remove(m)
+        o.data.operations.append(json.loads(json.dumps(dump_modifier(o,m,set()))))
+        if m.type=='BOOLEAN':o.data.materials[:]=merge_slots(o.data.materials,evaluated_slots(m.object))
+        o.modifiers.remove(m)
         update_world()
+    def merge_slots(target,operand):
+        # Blender's EXACT/MANIFOLD Boolean result keeps every face's material
+        # index but appends the operand's slots; an object without slots
+        # contributes one empty slot (verified against Blender 5.3).
+        out=list(target) or [None]
+        for x in (list(operand) or [None]):
+            if not any(x is y for y in out):out.append(x)
+        return out
+    def evaluated_slots(o,seen=frozenset()):
+        if id(o) in seen:raise Unsupported('cyclic boolean modifier')
+        slots=list(o.data.materials)
+        for m in o.modifiers:
+            if m.type=='BOOLEAN' and isinstance(m.object,Object) and m.object.type=='MESH':slots=merge_slots(slots,evaluated_slots(m.object,seen|{id(o)}))
+        return slots
     def dump_modifier(o,m,stack):
         if m.type=='BEVEL' and m.__dict__.get('_clamp_explicit'):
             v,f=o.data.polygon_geometry()
@@ -1336,15 +1549,26 @@ def capture(src):
         mods=[v for v in o.modifiers if not (skip_armature and v.type=='ARMATURE')]
         if any(v.type=='ARMATURE' for v in mods):raise Unsupported('unhandled ARMATURE modifier')
         ops=m.operations+[dump_modifier(o,v,stack) for v in mods]
-        if mixed or m.sharp_edges:
+        sharp=m.sharp_edges
+        if o.__dict__.get('_auto_smooth') is not None:
+            # Blender 5.x "Smooth by Angle" modifier: last in the stack, evaluated for
+            # renders and export_apply=True; the default glTF export skips it.
+            if len(stack)>1 or mods:raise Unsupported('Smooth by Angle modifier with other modifiers or as Boolean operand')
+            if auto_smooth_mode[0]!='base':
+                if mixed or sharp:sharp=sorted(set(map(tuple,sharp))|set(angle_sharp_edges(m,o.__dict__['_auto_smooth'])))
+                else:
+                    # Uniformly smooth faces: the kernel's split normals mark edges sharper
+                    # than the angle, on the evaluated topology (e.g. after an applied bevel).
+                    return dict(primitive=m.primitive,vertices=m._verts,faces=m.faces,smooth=True,smooth_angle=o.__dict__['_auto_smooth'],operations=ops)
+        if mixed or sharp:
             if len(stack)>1 or any(op['type'] not in ('AFFINE','TRANSFORM') for op in ops):raise Unsupported('mixed smoothing with topology-changing operation')
             v,f=m.polygon_geometry()
             return dict(primitive=None,vertices=v,faces=f,smooth=True,face_smooth=flags or [m.smooth]*len(f),
-                        sharp_edges=m.sharp_edges,operations=[])
+                        sharp_edges=sharp,operations=[])
         return dict(primitive=m.primitive,vertices=m._verts,faces=m.faces,smooth=m.smoothing(),operations=ops)
     def evaluated_snapshot(o):
         g=json.loads(json.dumps(geometry(o,set()),allow_nan=False))
-        return EvaluatedObject(name=o.name,geometry=g,materials=list(o.data.materials))
+        return EvaluatedObject(name=o.name,geometry=g,materials=evaluated_slots(o))
     def new_from_object(evaluated,preserve_all_data_layers=False,depsgraph=None):
         if not isinstance(evaluated,EvaluatedObject) or preserve_all_data_layers or (depsgraph is not None and not isinstance(depsgraph,Depsgraph)):raise Unsupported('evaluated mesh options')
         g=evaluated.geometry;m=data.meshes.new(evaluated.name)
@@ -1370,8 +1594,9 @@ def capture(src):
             data.objects.remove(o)
         update_world()
         return {'FINISHED'}
-    def shade_smooth():
+    def shade_smooth(_auto=False):
         for o in context.selected_objects:
+            if o.type=='MESH' and not _auto and o.__dict__.get('_auto_smooth') is not None:raise Unsupported('shade_smooth with Smooth by Angle modifier')
             if o.type=='MESH':
                 o.data.smooth=True
                 if o.data.polygon_flags is not None:
@@ -1383,22 +1608,36 @@ def capture(src):
             if o.type!='MESH':raise Unsupported('angle smoothing nonmesh')
             if o.modifiers:raise Unsupported('angle smoothing after unapplied modifiers')
             m=o.data
-            v,faces=m.polygon_geometry()
-            normals=[face_normal([v[i] for i in f]) for f in faces]
-            edges={}
-            for i,f in enumerate(faces):
-                for a,b in zip(f,f[1:]+f[:1]):
-                    edges.setdefault(tuple(sorted((a,b))),[]).append(i)
             sharp=set(map(tuple,m.sharp_edges)) if keep_sharp_edges else set()
-            for e,adj in edges.items():
-                if len(adj)==2 and normals[adj[0]].angle(normals[adj[1]])>angle+1e-7:sharp.add(e)
-            m.sharp_edges=sorted(sharp)
+            m.sharp_edges=sorted(sharp|set(angle_sharp_edges(m,angle)))
             m.smooth=True
             for p in m.polygons:p.use_smooth=True
         update_world()
         return {'FINISHED'}
+    def angle_sharp_edges(m,angle):
+        v,faces=m.polygon_geometry()
+        normals=[face_normal([v[i] for i in f]) for f in faces]
+        edges={}
+        for i,f in enumerate(faces):
+            for a,b in zip(f,f[1:]+f[:1]):
+                edges.setdefault(tuple(sorted((a,b))),[]).append(i)
+        return [e for e,adj in edges.items() if len(adj)==2 and normals[adj[0]].angle(normals[adj[1]])>angle+1e-7]
+    auto_smooth_mode=[None]
+    def set_auto_smooth_mode(mode):
+        if not any(o.__dict__.get('_auto_smooth') is not None for o in data.objects if o.linked):return
+        if auto_smooth_mode[0] not in (None,mode):raise Unsupported('Smooth by Angle modifier both applied and unapplied in outputs')
+        auto_smooth_mode[0]=mode
     def shade_auto_smooth(angle=math.pi/6):
-        return shade_by_angle(angle,True)
+        # Blender 5.x: faces become smooth and a "Smooth by Angle" NODES modifier is
+        # added (repeated calls retune it). Renders and export_apply=True evaluate it;
+        # the default glTF export writes the smooth base mesh. Resolved in geometry().
+        if not 0<=angle<=math.pi:raise Unsupported('invalid smooth angle')
+        for o in context.selected_objects:
+            if o.type!='MESH':raise Unsupported('auto smooth nonmesh')
+            if any(m.type!='ARMATURE' for m in o.modifiers):raise Unsupported('Smooth by Angle after other modifiers')
+            o.__dict__['_auto_smooth']=angle
+        shade_smooth(_auto=True)
+        return {'FINISHED'}
     exports=[]; snapshots=[]
     def defer(flag,path):
         if any(e[0]==flag for e in exports): raise Unsupported('multiple exports of the same kind')
@@ -1413,8 +1652,14 @@ def capture(src):
         if kwargs.get('use_selection',False) and any(not o.selected for o in data.objects if o.linked and o.type=='MESH'):raise Unsupported('selection-only export of partial scene')
         ik_target_ids={id(c.target) for o in data.objects if o.linked and o.type=='ARMATURE' for pb in o.pose.bones for c in pb.constraints if not c.mute and c.target is not None}
         if not kwargs.get('export_animations',True) and (any(o.tracks for o in data.objects) or ik_target_ids):raise Unsupported('animation export disabled with animated scene')
-        if kwargs.get('export_bake_animation') is False and ik_target_ids:raise Unsupported('export_bake_animation=False with IK rig')
-        if kwargs.get('export_apply') is False and any(o.modifiers for o in data.objects):raise Unsupported('non-applied modifiers in export')
+        # Blender's glTF default (export_apply=False) writes the *unmodified* mesh while
+        # renders evaluate the stack; the native IR holds one evaluated mesh.
+        if not kwargs.get('export_apply',False) and (reason:=unapplied_glb_reason()):raise Unsupported(reason)
+        set_auto_smooth_mode('angle' if kwargs.get('export_apply',False) else 'base')
+        # Without export_bake_animation Blender exports an armature lacking an action at
+        # rest (no solver involved). A baked export samples the IK-evaluated pose, which
+        # still differs from Blender's solver (up to 90 deg on the corpus arm, R16).
+        if kwargs.get('export_bake_animation',False) and ik_target_ids:raise Unsupported('baked IK pose export needs the Blender-matching IK solver')
         if 'export_force_sampling' in kwargs or 'export_frame_range' in kwargs:
             for o in data.objects:
                 for channel,points in o.tracks.items():
@@ -1432,10 +1677,22 @@ def capture(src):
         result=defer('--out',filepath)
         if include_cameras:exports[-1].append('--include-cameras-glb')
         return result
-    def save(filepath): return defer('--blend',filepath)
+    def ik_constraints():
+        return [c for o in data.objects if o.linked and o.type=='ARMATURE' for pb in o.pose.bones for c in pb.constraints if not c.mute and c.target is not None]
+    def unapplied_glb_reason():
+        for o in data.objects:
+            if not o.linked or o.type!='MESH':continue
+            if any(m.type!='ARMATURE' for m in o.modifiers):return 'glTF export without export_apply keeps modifiers unapplied'
+        return None
+    def save(filepath):
+        if any(o.__dict__.get('_auto_smooth') is not None for o in data.objects if o.linked):raise Unsupported('Smooth by Angle modifier in .blend')
+        return defer('--blend',filepath)
     def render_still(write_still=False,animation=False):
         if not write_still or animation or not render.filepath or render.image_settings.file_format!='PNG': raise Unsupported('render mode')
         p=render.filepath if render.filepath.lower().endswith('.png') else render.filepath+'.png'
+        if ik_constraints():raise Unsupported('IK pose render needs the Blender-matching IK solver')
+        if render.engine!='CYCLES':raise Unsupported('script render with a non-Cycles engine')
+        set_auto_smooth_mode('angle')
         return defer('--pathtrace',p)
     bpy=types.ModuleType('bpy'); bpy.data=data; bpy.context=context
     bpy.ops=Record(mesh=Record(primitive_cube_add=cube,primitive_cylinder_add=cylinder,primitive_uv_sphere_add=sphere,primitive_cone_add=cone,primitive_torus_add=torus,primitive_plane_add=plane),
@@ -1448,7 +1705,7 @@ def capture(src):
     extras=types.ModuleType('bpy_extras'); extras.__path__=[]; anim=types.ModuleType('bpy_extras.anim_utils')
     def channelbag(action,slot):
         if slot is not action.slot: raise Unsupported('action slot')
-        return Record(fcurves=action.fcurves)
+        return Record(fcurves=action._fcurves)
     anim.action_get_channelbag_for_slot=channelbag; extras.anim_utils=anim
     sys.modules['bpy_extras']=extras; sys.modules['bpy_extras.anim_utils']=anim
     bm=types.ModuleType('bmesh'); bm.new=BMesh; bm.ops=Record(recalc_face_normals=recalc_face_normals,translate=bmesh_translate,scale=bmesh_scale,create_cube=bmesh_cube,create_cone=bmesh_cone,transform=bmesh_transform,extrude_face_region=bmesh_extrude,remove_doubles=bmesh_remove_doubles,spin=bmesh_spin,bevel=bmesh_bevel,triangulate=bmesh_triangulate)
@@ -1560,7 +1817,6 @@ def capture(src):
         for o in data.objects:
             if not o.linked: continue
             if o.type=='ARMATURE': continue
-            if o.type=='FACTORY': raise Unsupported('factory objects retained')
             if o.type not in ('MESH','EMPTY','CAMERA','LIGHT'):raise Unsupported('unconverted nonmesh datablock')
             if o.type=='EMPTY':
                 if o.constraints:raise Unsupported('constraints on empty')
@@ -1568,8 +1824,8 @@ def capture(src):
                 if id(o) in target_empties:
                     if o.tracks or o.parent is not None or any(x.parent is o for x in data.objects):raise Unsupported('animated/parented TRACK_TO target')
                     continue # keep the prior baked static camera target representation
-                if id(o) in ik_target_empties:
-                    continue # exported via rig ik_tracks
+                # IK targets stay ordinary (animated) empties: Blender's glTF exports their
+                # action; the rig's ik_tracks copy the same keys for native solving.
             for fc in o.__dict__.get('_curve_views',{}).values():
                 if fc.extrapolation=='CONSTANT':continue
                 if fc.extrapolation!='LINEAR' or not fc.points or min(fc.points)>scene.frame_start or max(fc.points)<scene.frame_end:
@@ -1620,11 +1876,13 @@ def capture(src):
             obj=dict(name=o.name,kind=o.type,location=location,rotation=rotation,scale=scale,visible=not o.hide_render,parent=parent_name,rig_attach=rig_attach)
             if o.type in ('MESH','EMPTY'):
                 m=o.data
-                if m is not None and len(m.materials)>1: raise Unsupported('multiple mesh material slots')
+                # No per-face material indices are representable natively, so
+                # every face uses slot 0; further slots are unused (as in Blender).
+                slot0=m.materials[0] if m is not None and m.materials else None
                 for channel,points in o.tracks.items():
                     index=next(iter(points.values())).index
                     if index!=-1 and any(any(v.value[i]!=getattr(o,channel)[i] for i in range(3) if i!=index) for v in points.values()): raise Unsupported('changing unkeyed components')
-                obj.update((skin_geometry if skin_geometry is not None else geometry(o,set(),skip_armature=skip_armature)) if o.type=='MESH' else dict(primitive=None),material=(m.materials[0].dump() if m.materials else Material('default').dump()) if o.type=='MESH' else None,tracks={k:[dict(frame=f,**v.__dict__) for f,v in sorted(points.items())] for k,points in o.tracks.items()})
+                obj.update((skin_geometry if skin_geometry is not None else geometry(o,set(),skip_armature=skip_armature)) if o.type=='MESH' else dict(primitive=None),material=(slot0.dump() if slot0 is not None else Material('default').dump()) if o.type=='MESH' else None,tracks={k:[dict(frame=f,**v.__dict__) for f,v in sorted(points.items())] for k,points in o.tracks.items()})
             else:
                 if o.type=='CAMERA' and (o.data.lens_unit!='MILLIMETERS' or o.data.sensor_fit!='AUTO'):raise Unsupported('camera lens unit')
                 obj['data']=o.data.__dict__; obj['active_camera']=o is scene.camera
@@ -1632,13 +1890,20 @@ def capture(src):
                 elif o.tracks:raise Unsupported('animated light')
             objects.append(obj)
         if len({o['name'] for o in objects})!=len(objects): raise Unsupported('duplicate object names')
-        if render.film_transparent or scene.view_settings.gamma!=1 or scene.view_settings.look != 'None' or scene.view_settings.view_transform not in ('AgX','Standard') or render.engine!='CYCLES': raise Unsupported('unmapped render/color settings')
-        w=scene.world; bg=w.node_tree.nodes[0].inputs
-        return dict(objects=objects,rigs=rigs,world_color=list(bg['Color'].default_value[:3] if w.use_nodes else w.color),world_strength=bg['Strength'].default_value if w.use_nodes else 1.,
+        if render.film_transparent or scene.view_settings.gamma!=1 or scene.view_settings.look != 'None' or scene.view_settings.view_transform not in ('AgX','Standard'): raise Unsupported('unmapped render/color settings')
+        if render.engine not in ('CYCLES','BLENDER_EEVEE','BLENDER_EEVEE_NEXT','BLENDER_WORKBENCH'):raise Unsupported('render engine')
+        w=scene.world
+        if w is not None and (not isinstance(w,World) or len(w.node_tree.nodes)!=1):raise Unsupported('world node graph')
+        bg=w.node_tree.nodes[0].inputs if w is not None else {'Color':Record(default_value=(0,0,0,1)),'Strength':Record(default_value=0.)}
+        auto=any(o.__dict__.get('_auto_smooth') is not None for o in data.objects if o.linked)
+        return dict(default_glb_unsupported=unapplied_glb_reason() or ('Smooth by Angle modifier applied for renders, not by default glTF' if auto and auto_smooth_mode[0]!='base' else None),
+            default_render_unsupported='Smooth by Angle modifier skipped by the source glTF export' if auto and auto_smooth_mode[0]=='base' else ('IK pose evaluation needs the Blender-matching IK solver' if ik_constraints() else None),
+            objects=objects,rigs=rigs,world_color=list(bg['Color'].default_value[:3]),world_strength=bg['Strength'].default_value,
             timeline=dict(fps=render.fps/render.fps_base,start_frame=scene.frame_start,end_frame=scene.frame_end),
             settings=dict(width=render.resolution_x*render.resolution_percentage//100,height=render.resolution_y*render.resolution_percentage//100,samples=scene.cycles.samples,frame=scene.frame_current,look=scene.view_settings.view_transform,exposure=scene.view_settings.exposure,denoise=scene.cycles.use_denoising))
     with contextlib.redirect_stdout(sys.stderr): exec(compile(tree,'<bpy-compat>','exec'),{'__name__':'__main__','__nb_uniform_smooth':uniform_smooth,'__nb_translate_axis':translate_axis,'__nb_recalc_all':recalc_all})
     if Registry.attempted_custom_nodes:raise Unsupported('custom node graph (including attempted caught construction)')
+    if Unsupported.raised:raise Unsupported(f'unsupported operation caught by the script: {Unsupported.raised[0]}')
     result=describe()
     if any(s!=json.dumps(result,sort_keys=True,allow_nan=False) for s in snapshots): raise Unsupported('scene changed after deferred export')
     result['exports']=exports

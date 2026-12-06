@@ -18,6 +18,14 @@ struct Description {
     timeline: Timeline,
     exports: Vec<Vec<String>>,
     settings: Settings,
+    /// Why a default-option glTF export (`--out x.glb` without the script's own
+    /// export call) would differ from Blender's, e.g. unapplied modifiers.
+    #[serde(default)]
+    default_glb_unsupported: Option<String>,
+    /// Why a render or `.blend` requested on the command line would differ from
+    /// Blender's (the native scene holds the source glTF export's evaluation).
+    #[serde(default)]
+    default_render_unsupported: Option<String>,
 }
 #[derive(Deserialize)]
 struct BpyRigOrigin {
@@ -88,6 +96,10 @@ struct MeshGeometry {
     faces: Vec<Vec<u32>>,
     #[serde(default)]
     smooth: bool,
+    /// Smooth faces with edges sharper than this angle (radians) split, like
+    /// Blender's "Smooth by Angle" modifier on the evaluated mesh.
+    #[serde(default)]
+    smooth_angle: Option<f64>,
     #[serde(default)]
     face_smooth: Vec<bool>,
     #[serde(default)]
@@ -454,7 +466,11 @@ fn build_mesh_inner(geometry: &MeshGeometry, depth: usize, serial_union: bool) -
             _ => return Err("unsupported mesh operation".into()),
         }
     }
-    mesh.smooth_angle_deg = if geometry.smooth { 180. } else { 0. };
+    mesh.smooth_angle_deg = match geometry.smooth_angle {
+        Some(angle) if geometry.smooth => angle.to_degrees(),
+        _ if geometry.smooth => 180.,
+        _ => 0.,
+    };
     if geometry.face_smooth.is_empty() {
         mesh.compute_normals(mesh.smooth_angle_deg);
     }
@@ -695,7 +711,14 @@ fn native(description: Description) -> Result<(Scene, Vec<String>), String> {
     }
     Ok((scene, args))
 }
+#[cfg(test)]
 fn capture(src: &str) -> Result<(Scene, Vec<String>), String> {
+    capture_full(src).map(|(scene, args, _)| (scene, args))
+}
+/// Scene, kernel arguments, and per-output reasons the native scene would not
+/// match Blender for a default glTF export or a render/.blend requested on the CLI.
+type Captured = (Scene, Vec<String>, [Option<String>; 2]);
+fn capture_full(src: &str) -> Result<Captured, String> {
     let mut child = Command::new(std::env::var("NEOBLENDER_PYTHON").unwrap_or_else(|_| "python3".into()))
         .args(["-I", "-S", "-c", include_str!("../../../neoblender_bridge/compat.py")])
         .stdin(Stdio::piped())
@@ -714,7 +737,13 @@ fn capture(src: &str) -> Result<(Scene, Vec<String>), String> {
     if v["ok"] != true {
         return Err(v["reason"].as_str().unwrap_or("unsupported script").to_owned());
     }
-    native(serde_json::from_value(v["description"].clone()).map_err(|e| e.to_string())?)
+    let description: Description = serde_json::from_value(v["description"].clone()).map_err(|e| e.to_string())?;
+    let reasons = [
+        description.default_glb_unsupported.clone(),
+        description.default_render_unsupported.clone(),
+    ];
+    let (scene, args) = native(description)?;
+    Ok((scene, args, reasons))
 }
 
 pub(crate) fn run(args: &[String]) -> Result<(), String> {
@@ -745,10 +774,35 @@ pub(crate) fn run(args: &[String]) -> Result<(), String> {
     if native_only && blender_only {
         return Err("--native-only and --blender-only are mutually exclusive; choose one engine".into());
     }
+    let is_glb = |p: &str| Path::new(p).extension().and_then(|x| x.to_str()) == Some("glb");
+    let default_glb_out = extra
+        .windows(2)
+        .any(|w| matches!(w[0].as_str(), "--out" | "-o") && is_glb(&w[1]));
+    let render_out = extra.windows(2).any(|w| {
+        matches!(
+            w[0].as_str(),
+            "--render"
+                | "--studio"
+                | "--filmstrip"
+                | "--pathtrace"
+                | "--pt"
+                | "--blend"
+                | "--cycles"
+                | "--eevee"
+                | "--draw"
+                | "--svg"
+                | "--mp4"
+        ) || (matches!(w[0].as_str(), "--out" | "-o") && !is_glb(&w[1]))
+    });
     let result = if blender_only {
         Err("Blender explicitly requested".into())
     } else {
-        capture(&src)
+        capture_full(&src).and_then(|(scene, args, [glb, render])| match (glb, render) {
+            // `--out x.glb` stands for bpy.ops.export_scene.gltf with default options.
+            (Some(reason), _) if default_glb_out => Err(format!("Unsupported: {reason}")),
+            (_, Some(reason)) if render_out => Err(format!("Unsupported: {reason}")),
+            _ => Ok((scene, args)),
+        })
     };
     match result {
         Ok((scene, mut render_args)) => {
@@ -1220,7 +1274,9 @@ anim.location=(1,0,0)
 anim.keyframe_insert('location',frame=0)
 anim.location=(5,0,0)
 anim.keyframe_insert('location',frame=10)
-for fc in anim.animation_data.action.fcurves:
+from bpy_extras import anim_utils
+ad=anim.animation_data
+for fc in anim_utils.action_get_channelbag_for_slot(ad.action, ad.action_slot).fcurves:
     for k in fc.keyframe_points:k.interpolation='LINEAR'
     fc.update()
 bpy.context.scene.frame_set(5)
@@ -1337,11 +1393,20 @@ ik.target = target; ik.chain_count = 2; ik.use_tail = True; ik.use_stretch = Fal
 arm.pose.bones["base"].lock_ik_x = True
 arm.pose.bones["base"].lock_ik_y = True
 arm.pose.bones["base"].lock_ik_z = True
-bpy.ops.export_scene.gltf(filepath="out.glb", export_format='GLB', export_animations=True, export_force_sampling=True, export_frame_range=True, export_bake_animation=True)
+bpy.ops.export_scene.gltf(filepath="out.glb", export_format='GLB', export_animations=True, export_force_sampling=True, export_frame_range=True)
 "#;
-        let (scene, _) = capture(source).unwrap();
+        // Sampling the IK-evaluated pose into the GLB waits for the Blender-matching solver.
+        let baked_export = source.replace(
+            "export_frame_range=True)",
+            "export_frame_range=True, export_bake_animation=True)",
+        );
+        assert!(capture(&baked_export).unwrap_err().contains("baked IK pose export"));
+        let (scene, args) = capture(source).unwrap();
+        assert!(!args.iter().any(|a| a == "--glb-bake-ik"));
         assert_eq!(scene.rigs.len(), 1);
-        assert_eq!(scene.objects.len(), 3);
+        // Three skinned links plus the IK target, an ordinary animated empty as in Blender's glTF.
+        assert_eq!(scene.objects.len(), 4);
+        assert!(scene.objects["IK_Target"].mesh_id.is_empty());
         let ev0 = evaluate_frame(&scene, 0.0);
         let ev40 = evaluate_frame(&scene, 40.0);
         // Base stays fixed
@@ -1350,9 +1415,9 @@ bpy.ops.export_scene.gltf(filepath="out.glb", export_format='GLB', export_animat
         let (_, _, tip40) = ev40.bone_world[&("RobotArm".into(), "forearm".into())];
         let err = (Vec3::from_array(tip40) - Vec3::new(0.5, 0.5, 0.6)).length();
         assert!(err < 1e-3, "IK tip error too large: {err}");
-        // Baking IK produces BoneRotDeg tracks for upper & forearm
+        // Baking IK produces BoneRotDeg tracks for upper & forearm (+ the target's location)
         let baked = bake_ik_to_bone_tracks(&scene);
-        assert_eq!(baked.animations.len(), 2);
+        assert_eq!(baked.animations.len(), 3);
         let glb = neoblender_export::export_glb_bytes(&baked).unwrap();
         assert!(glb.len() > 256);
     }

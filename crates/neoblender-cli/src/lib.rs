@@ -280,6 +280,7 @@ fn cmd_eval_scene(args: &[String], ir: Option<neoblender_ir::Scene>) -> Result<(
     let json_out = json_mode();
     let mut mesh_only_glb = false;
     let mut include_cameras_glb = false;
+    let mut glb_bake_ik = false;
     let mut glb_camera_specs = std::collections::BTreeMap::new();
 
     let mut i = 0;
@@ -404,6 +405,10 @@ fn cmd_eval_scene(args: &[String], ir: Option<neoblender_ir::Scene>) -> Result<(
                 include_cameras_glb = true;
                 i += 1;
             }
+            "--glb-bake-ik" => {
+                glb_bake_ik = true;
+                i += 1;
+            }
             "--glb-camera-specs" if i + 1 < args.len() => {
                 glb_camera_specs = serde_json::from_str(&args[i + 1]).map_err(|e| format!("camera specs: {e}"))?;
                 i += 2;
@@ -494,7 +499,13 @@ fn cmd_eval_scene(args: &[String], ir: Option<neoblender_ir::Scene>) -> Result<(
             let info = if mesh_only_glb && p.extension().and_then(|e| e.to_str()) == Some("glb") {
                 // Blender's bpy.ops.export_scene.gltf defaults to no cameras/lights.
                 // Keep them in the native IR and render, but preserve export semantics.
-                let mut mesh_scene = neoblender_kernel::bake_ik_to_bone_tracks(&session.scene);
+                // Like Blender, an armature without an action exports at rest unless
+                // the source export asked for export_bake_animation.
+                let mut mesh_scene = if glb_bake_ik {
+                    neoblender_kernel::bake_ik_to_bone_tracks(&session.scene)
+                } else {
+                    session.scene.clone()
+                };
                 mesh_scene.lights.clear();
                 if !include_cameras_glb {
                     mesh_scene.cameras.clear();
