@@ -724,3 +724,135 @@ CPU/Metal adaptive display parity is 51.6–69.6 dB. The Metal checkpoint
 dispatch overhead can exceed the saved work in a small or cold render;
 this is a rule-parity port, not a universal speed claim. Fixed 12/32 spp
 and resident animation do not turn on this still sampling rule.
+
+## Round 14 — shared light importance sampling, bounce parity, deterministic guides, and equal-quality 2× animation
+
+These four algorithm updates are implemented on CPU and Metal (where
+applicable) and define the shared contract for the separate CUDA/OptiX
+branch (`feat/nvidia-gpu`). No CUDA files are modified in this round;
+AgX tone mapping, material IR, and scene geometry remain unchanged.
+
+### 1. Position-aware local irradiance light importance sampling (CPU + Metal; port to CUDA)
+
+Previously all backends sampled lights from a single scene-wide global
+power CDF (`sel_cdf`/`sel_pdf`), wasting direct-lighting samples on
+distant or back-facing studio lights and leaving raw caustic noise ~1.2 dB
+higher than Cycles. Both CPU (`pathtracer.rs::light_local_weight` /
+`select_light` / `light_sel_pdf`) and Metal (`metal_pt.metal`) now compute
+per-hit local irradiance weights in consistent `[W/m²]` units whenever
+`total_lights <= MAX_LOCAL_LIGHTS` (`16`), falling back to the global
+power CDF for scenes with >16 lights:
+
+* **Rect light**: if `dot(p - c, n) <= 0` return `0`; otherwise
+  `w = max(lum(Le), 1e-8) * area * max(dot(p - c, n) / sqrt(|c - p|² + 1e-12), 0.05) / max(|c - p|², 0.25 * area)`.
+* **Point / Spot light**: `d² = max(|lp - p|², max(r², 1e-4))`,
+  `intensity = max(lum(Le), 1e-8) * (r > 0 ? π r² : 1)`. For a spotlight,
+  expand the cone angle by the disk angular radius `sin_e = min(r / d, 1)`
+  (`cos_eff = min(cos_i * cos_e + sin_i * sin_e, 1)`) before evaluating
+  the smoothstep/hard spot falloff `att` so nonzero-radius spotlights never
+  produce zero PDF where NEE can still hit the disk. `w = intensity * att / d²`.
+* **Sun light**: `w = max(lum(Le), 1e-8)`.
+* **Environment**: `w = 0.25 * env_power` (matching hemisphere irradiance).
+* **Mesh emitters**: `d = max(|mesh_center - p| - mesh_radius, max(mesh_radius, 0.25))`,
+  `w = mesh_power / (4 π d²)`.
+* **Selection PDF**: let `sum_w` be the sum of positive weights and `n_pos`
+  the count of lights with `w > 0`. Mix with `LIGHT_MIX_FLOOR = 0.02`:
+  `p_sel(i) = (1 - 0.02) * (w_i / sum_w) + 0.02 / n_pos` (zero if `w_i == 0`).
+* **MIS consistency**: when a BSDF ray hits a rect light, mesh light, or
+  environment, evaluate `light_sel_pdf(mis_origin, idx)` at the preserved
+  last non-null scatter point `mis_origin = hit_pos - ray_dir * mis_distance`
+  (preserving the Round 10 alpha-passthrough MIS contract).
+
+Measured on `q02_caustics.hb` (640×480, 128 spp raw, no denoise):
+R13 `35.608 dB` full / `31.374 dB` caustic ROI → R14 **`36.475 dB` full /
+`32.491 dB` caustic ROI** (vs Cycles same-engine `36.257 / 32.265 dB`;
+cross-engine caustic ROI vs Cycles 2048 raw improved `+1.25 dB`).
+CPU/Metal 128-spp raw parity: `66.769 dB`.
+
+### 2. Transparent bounce limit parity (`n_transp > MAX_TRANSPARENT`) (CPU + Metal; port to CUDA)
+
+`MAX_TRANSPARENT = 8` matches Cycles' `transparent_max_bounces = 8`.
+Previously both CPU and Metal terminated on `n_transp >= MAX_TRANSPARENT`
+(allowing only 7 crossings). Fixing this off-by-one to `n_transp > MAX_TRANSPARENT`
+on both CPU and Metal eliminates the residual `-3.79%` darkening on the
+alpha-glass turntable base: at 2048 spp raw vs the Cycles 10 µm microgap
+reference, turntable base ROI improves from `34.92 dB` (`-3.79%` bias) to
+**`36.804 dB` (`-0.774%` bias)**, while all four `bench/contact/` probes
+stay within `±1%` (`physical-contact -0.153%`, `physical-gap -0.161%`,
+`alpha-gap -0.989%`, `alpha-contact -0.973%` at 8192 spp).
+
+### 3. Contact-aware deterministic expected-value splitting `specular_guide` (CPU + Metal; port to CUDA)
+
+Stochastic coin-flip alpha/Fresnel decisions in `specular_guide` produced
+speckled denoiser guide AOVs on low-spp glass, causing OIDN/Metal-NN to blur
+refracted wood grain. Both CPU (`pathtracer.rs::specular_guide`) and Metal
+(`metal_pt.metal::specular_guide`) now use deterministic expected-value
+splitting with a compact explicit branch stack (`stack[6]`, total ray
+budget `32` per guide sample, alpha/reflection/transmission throughput
+cutoffs `0.02 / 0.01 / 0.015`, max depth `12`):
+
+* At every alpha-blended or ideal dielectric interface, push the
+  alpha-passthrough or Fresnel reflection branch onto `stack` and follow
+  the refracted/surface branch directly, accumulating exact probability-
+  weighted albedo and normal AOVs with zero Monte Carlo branching variance.
+* Use contact-aware `guide_hit` (`paired_boundary_fast` + exact source
+  exclusion) so dielectric–opaque contacts see the true underlying
+  substrate albedo/normal rather than dropping contact hits.
+* Clamp rect-light, environment, and emissive guide contributions to `4.0`
+  per branch before weighted averaging (preserving HDR Fresnel highlights
+  without blowing out denoiser AOVs).
+* Guide sample count: `2` for opaque mirrors and alpha-blended glass
+  (using 2-lane SIMD compaction on Metal), `8` for pure opaque-alpha
+  transmission (`q01`/`q02`).
+
+Measured on turntable base ROI (640×480, default denoised, vs Cycles 10 µm
+2048 raw): R13 `31.485 / 33.044 dB` → R14 **`32.655 / 34.374 dB`** at
+12 / 32 spp (beating same-spp Cycles `32.591 / 34.183 dB`); `q01`
+`43.712 / 45.900 dB`; `q02` `43.769 / 45.183 dB` (full).
+
+### 4. Fast hardware contact traversal & equal-quality 2× animation (Metal default; semantic contract for CUDA)
+
+* **Fast contact traversal**: split wavefront traversal into pure-hardware
+  `wf_intersect` (zero `intersection_query` in registers) with inline
+  analytical `paired_boundary_fast` reading a clean `uint` partner table
+  (`b_partners`), a single hardware self-hit retry (`h.distance + 5e-7`
+  for `h.distance < 1e-5`), and spill to `wf_intersect_exact` only for
+  unresolvable grazing self-hits or `>255`-partner overflow triangles
+  (skipped on `step == 0`). Eliminated serial prep dispatches via
+  load-guarded `atomic_fetch_max`; added an 8×8×8 occupancy bitset to
+  `ContactCache` (`233 ms → 13 ms` CPU update across 61 frames); VRAM-scaled
+  wavefront batch up to `3.7M` paths (`batch = 12` at 640×480 on ≥16 GB
+  GPUs, clamping to `1.31M` on 8 GB GPUs). Isolated traversal on turntable
+  dropped `22.69 ms (R13) → 10.19 ms (R14)` (faster than R9's `11.46 ms`).
+* **Stratified temporal radiance reuse + zero-copy GPU postprocess**
+  (default for resident denoised animations when `moving_transmission` is
+  false, no shutter substeps, no volumetrics, and untextured):
+  1. Pass 1 traces coherent base samples (`2` spp opaque, `4` spp glass).
+  2. Pass 2 (`history_merge`) computes 3×3 neighborhood mean/sigma and
+     reprojects prior-frame **radiance only** via 4-tap geometry-aware
+     bilinear filtering (`acc_a`/`acc_n` remain 100% current-frame so
+     textures and edges never blur), rejecting disocclusions, normal/depth
+     mismatches, high-frequency albedo gradients (`cam_moved &&
+     maxc(amax - amin) > 0.03`), and linear-space variance outliers
+     (`2.4 * sig + 0.05 * max(m1, 0.005) + 0.002`), compacting rejected
+     pixels into an indirect refinement list.
+  3. Pass 3 refines only rejected pixels in 2D parallel `(tgs, refine_spp, 1)`
+     up to the full requested spp, then stores current-frame mean radiance
+     for the next frame.
+  4. **Double-IIR lag prevention**: when `history_merge` is active, set
+     the post-denoise temporal display blend weight to `POST_HIST_WEIGHT = 0.50`
+     (instead of `0.75`) to prevent stacked IIR shadow lag.
+  5. **Zero-copy GPU postprocess**: `post_frame_gpu` (precompiled
+     `metal_post.metallib`) chains directly onto `metal_nn`'s command
+     buffer and streams `rgba8` straight to `ffmpeg` (`CPU readback = 0 ms`).
+  6. **Moving caustics protection**: whenever any dirty geometry contains a
+     transmissive material (`moving_transmission = true`), temporal reuse
+     is disabled automatically (`q02-moving.nb` improves `37.337 → 37.752 dB`
+     and runs 15% faster).
+
+Steady-state 3-round Latin-square interleaved benchmark on MacBook M4 Max
+(640×480, 12 spp, 61 frames):
+- Warm Turntable single-frame: R9 `83.8 ms`, R13 `90.3 ms`, R14 **`78.3 ms`** (`-6.6%` vs R9).
+- Robot 61f: R9 `2026.5 ms` (`39.823 dB`), R14 **`1015.1 ms` (`2.00×`, `39.856 dB`)**.
+- Turntable 61f: R9 `5404.1 ms` (`33.243 dB`), R13 `6180.6 ms` (`34.883 dB`),
+  R14 **`2399.5 ms` (`2.25×` vs R9, `34.889 dB`)**.
