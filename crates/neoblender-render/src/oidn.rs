@@ -215,6 +215,11 @@ pub fn enable_gpu_assist() {
     }
 }
 
+/// Back to the one-shot default: every render denoises on OIDN's primary device again.
+pub fn disable_gpu_assist() {
+    GPU_ASSIST.store(false, Ordering::Relaxed);
+}
+
 fn gpu_device() -> Option<&'static Mutex<Device>> {
     static DEV: OnceLock<Option<Mutex<Device>>> = OnceLock::new();
     DEV.get_or_init(|| {

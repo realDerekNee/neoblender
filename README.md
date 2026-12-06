@@ -98,6 +98,39 @@ neoblender three import 'interop/three/fixtures/index.html?case=product&variant=
 neoblender render out/three.json --pathtrace out/three.png --out out/three.glb -s 4 --json
 ```
 
+### Warm renders: `neoblender daemon`
+
+Every `neoblender eval` / `render` process starts the GPU from scratch (Metal
+device, kernels and denoiser; on NVIDIA the CUDA context and OptiX modules).
+For many renders in a row, keep one warm process of the same build:
+
+```bash
+neoblender daemon start        # warms up once; exits after 30 min idle (--idle-timeout SECS, 0 = never)
+neoblender eval scene.nb --pathtrace out/a.png -W 640 -H 480 -s 16 --json   # unchanged command, served warm
+neoblender daemon status --json
+neoblender daemon stop         # --all also stops daemons left by other builds
+```
+
+While a daemon of the same build runs, `eval` and `render` hand it their
+arguments, working directory, umask, environment and stdin/stdout/stderr, and
+it runs the identical code: byte-identical images, the same `--json` document
+and exit status, relative paths resolved from the caller's directory. Anything
+that prevents this silently runs the command in-process instead: no daemon, a
+different build (the socket is named after the executable's identity, and a
+daemon whose binary is rebuilt exits), a socket the sandbox forbids, a daemon
+still busy with another command after about a cold start's worth of waiting
+(it runs one command at a time), `NB_*`/`HB_*`/`OIDN_*` settings that differ
+from the daemon's, or a sandboxed caller talking to an unsandboxed daemon. `NEOBLENDER_DAEMON=0` disables forwarding;
+`NEOBLENDER_DAEMON=auto` starts a daemon in the background (10 min idle
+timeout) whenever none is running. Killing a command (Ctrl-C, a timeout) stops
+it in the daemon too. The socket lives in a private `neoblender-<uid>`
+directory (mode 0700) under the per-user temp dir or `$XDG_RUNTIME_DIR`
+(`NEOBLENDER_DAEMON_DIR` overrides). The daemon works with the rights of
+whoever started it, so start it inside the same sandbox as the Agent using it.
+macOS and Linux; on Windows commands always run in-process.
+`python3 bench/cli_latency.py --out results/` measures cold vs warm wall time
+and checks that outputs are identical.
+
 ![NeoBlender product turntable alongside Blender Cycles](docs/images/02_studio_product_turntable_compare.png)
 
 ---
@@ -199,6 +232,9 @@ mkdir -p out
 
 # Export native .blend or render with Blender Cycles (optional, requires Blender 5.2+)
 ./target/release/neoblender eval examples/02_studio_product_turntable.nb --blend out/product.blend --cycles out/cycles.png
+
+# Keep a warm render process for repeated eval/render calls (identical output)
+./target/release/neoblender daemon start
 
 # Start the 5-tool MCP server or HTTP worker
 ./target/release/neoblender mcp

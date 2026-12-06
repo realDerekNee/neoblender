@@ -29,5 +29,9 @@ base64.workspace = true
 # Opt-in: see src/portable_math.rs. Makes native output byte-identical to the WASM build.
 libm = { version = "0.2.16", optional = true }
 
+[target.'cfg(unix)'.dependencies]
+# `neoblender daemon`: descriptor passing (SCM_RIGHTS), peer credentials, flock, setsid.
+libc = "0.2"
+
 [features]
 portable-math = ["dep:libm"]

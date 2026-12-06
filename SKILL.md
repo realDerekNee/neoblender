@@ -60,6 +60,13 @@ assuming fill is a screen-width percentage.
   outputs appear under `artifacts` even if a later stage fails. Rendering in
   a sandbox can fall back to CPU; inspect the artifact's `details.device`
   rather than advertising a GPU render based on platform or requested device.
+- Many renders in one session: run `neoblender daemon start` once, then keep
+  using the same commands. Files, `--json` and exit status are identical; only
+  GPU start-up disappears. `neoblender daemon stop` when finished
+  (`neoblender daemon status --json` shows it). `NEOBLENDER_DAEMON=0` forces
+  in-process. If the sandbox forbids the socket or a background process, or
+  `NB_*`/`HB_*` settings differ from the daemon's, commands simply run
+  in-process; there is nothing to fix.
 - If Blender exits early or local three.js capture reports a loopback/Chrome
   launch permission error, request the normal execution permission for the
   specific local command. Don't bypass the execution sandbox. If it is still

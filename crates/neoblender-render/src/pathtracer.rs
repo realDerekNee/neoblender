@@ -1663,12 +1663,13 @@ pub(crate) struct Ctx<'a> {
 fn cached_env_map(env: &neoblender_ir::Environment) -> std::sync::Arc<EnvMap> {
     use std::sync::{Arc, Mutex};
     static CACHE: Mutex<Option<(String, Arc<EnvMap>)>> = Mutex::new(None);
-    let mtime = env
-        .hdri_path
-        .as_ref()
-        .and_then(|p| std::fs::metadata(p).ok())
-        .and_then(|m| m.modified().ok());
-    let key = format!("{env:?}|{mtime:?}");
+    // A relative HDRI path names a different file per working directory (resident processes serve many),
+    // so key on the resolved file as well as its size and modification time.
+    let stamp = env.hdri_path.as_ref().and_then(|p| {
+        let m = std::fs::metadata(p).ok()?;
+        Some((std::fs::canonicalize(p).ok(), m.len(), m.modified().ok()))
+    });
+    let key = format!("{env:?}|{stamp:?}");
     if let Ok(c) = CACHE.lock() {
         if let Some((k, m)) = c.as_ref() {
             if *k == key {
@@ -3692,8 +3693,23 @@ pub fn prewarm_gpu() {
 /// Setup for long-running processes (MCP / HTTP servers, many-frame renders): prewarm the GPU tracer and
 /// let OIDN move to the GPU per image size once its kernels are built in the background.
 pub fn prepare_persistent() {
-    prewarm_gpu();
+    prepare_resident();
     crate::oidn::enable_gpu_assist();
+}
+
+/// Output-neutral warm-up for a resident process whose renders must stay byte-identical to a fresh one-shot
+/// process (`neoblender daemon`): start every GPU back end now, without any switch that changes which device or
+/// denoiser a render picks (unlike [`prepare_persistent`], whose OIDN GPU assist does). Device back ends hook
+/// their start-up in here (through [`prewarm_gpu`]); callers that need the warm-up finished render once afterwards.
+pub fn prepare_resident() {
+    prewarm_gpu();
+}
+
+/// Undo the per-process switches of [`prepare_persistent`], so the next render picks devices and denoisers
+/// exactly as a fresh one-shot process would. Warm devices and caches stay. Used by the CLI daemon between
+/// requests (an `--mp4-pathtrace` request calls [`prepare_persistent`]).
+pub fn leave_persistent() {
+    crate::oidn::disable_gpu_assist();
 }
 
 /// Denoise linear HDR `color` with OIDN's "fast" RT network running as Metal compute kernels (macOS).
