@@ -431,6 +431,9 @@ def _build_material(mat_id: str, spec: Dict[str, Any]) -> bpy.types.Material:
     _set_input_default(bsdf, _rgba(emission, 1.0), "Emission Color", "Emission")
     _set_input_default(bsdf, emission_strength, "Emission Strength")
     _set_input_default(bsdf, alpha, "Alpha")
+    anisotropic = float(spec.get("anisotropic", 0.0))
+    if anisotropic > 0.0:
+        _set_input_default(bsdf, anisotropic, "Anisotropic")
 
     if spec.get("maps"):
         _attach_image_maps(nt, bsdf, out_node, spec)

@@ -165,6 +165,14 @@ pub struct Material {
     pub attenuation_distance: Option<f32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub attenuation_color: Option<[f32; 3]>,
+    /// Principled BSDF `Anisotropic` (0..1) with Blender's default tangent (radial about the
+    /// object Z axis in generated coordinates); applies to the metallic and specular GGX lobes.
+    #[serde(default, skip_serializing_if = "is_zero_f32")]
+    pub anisotropic: f32,
+}
+
+fn is_zero_f32(v: &f32) -> bool {
+    *v == 0.0
 }
 
 impl Default for Material {
@@ -220,6 +228,7 @@ impl Material {
             thickness: None,
             attenuation_distance: None,
             attenuation_color: None,
+            anisotropic: 0.0,
         };
         match name.to_ascii_lowercase().as_str() {
             "studio_clay" | "clay" | "default" => base,

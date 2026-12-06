@@ -1412,11 +1412,22 @@ bpy.context.scene.world=w
         let caught = "import bpy\nbpy.ops.wm.read_factory_settings(use_empty=True)\nbpy.ops.mesh.primitive_cube_add()\ntry:\n    bpy.context.object.data.set_sharp_from_angle(angle=0.5)\nexcept Exception:\n    pass";
         assert!(capture(caught).unwrap_err().contains("caught by the script"));
         // Unmapped Principled inputs exist (no KeyError) but a non-default value falls back.
+        let sheen = source.replace(
+            "m.use_nodes=False",
+            "m.node_tree.nodes['Principled BSDF'].inputs['Sheen Weight'].default_value=0.6",
+        );
+        assert!(capture(&sheen).unwrap_err().contains("Principled input Sheen Weight"));
+        // Anisotropy with Blender's default tangent is native; rotation is not mapped.
         let aniso = source.replace(
             "m.use_nodes=False",
             "m.node_tree.nodes['Principled BSDF'].inputs['Anisotropic'].default_value=0.6",
         );
-        assert!(capture(&aniso).unwrap_err().contains("Principled input Anisotropic"));
+        assert_eq!(capture(&aniso).unwrap().0.materials["Clay"].anisotropic, 0.6);
+        let rotated = aniso.replace(
+            "m.diffuse_color",
+            "m.node_tree.nodes['Principled BSDF'].inputs['Anisotropic Rotation'].default_value=0.25\nm.diffuse_color",
+        );
+        assert!(capture(&rotated).unwrap_err().contains("Anisotropic Rotation"));
     }
 
     #[test]

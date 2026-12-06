@@ -528,6 +528,15 @@ fn build_material_json(mat: &Material, extensions_used: &mut BTreeSet<String>) -
         extensions_used.insert("KHR_materials_ior".to_string());
     }
 
+    // KHR_materials_anisotropy (Blender's glTF writes the Principled strength, rotation 0 omitted)
+    if mat.anisotropic > 0.0 {
+        exts.insert(
+            "KHR_materials_anisotropy".to_string(),
+            json!({ "anisotropyStrength": sanitize_f32(mat.anisotropic.clamp(0.0, 1.0)) }),
+        );
+        extensions_used.insert("KHR_materials_anisotropy".to_string());
+    }
+
     // KHR_materials_transmission
     if mat.transmission > 0.0 {
         exts.insert(

@@ -420,7 +420,7 @@ def _value(v):
 PRINCIPLED_GATED={'Subsurface Radius':'Subsurface Weight','Subsurface Scale':'Subsurface Weight','Subsurface IOR':'Subsurface Weight',
     'Subsurface Anisotropy':'Subsurface Weight','Anisotropic Rotation':'Anisotropic','Transmission Dispersion Abbe Number':'Transmission Dispersion Scale',
     'Coat IOR':'Coat Weight','Coat Tint':'Coat Weight','Sheen Roughness':'Sheen Weight','Sheen Tint':'Sheen Weight','Thin Film IOR':'Thin Film Thickness'}
-PRINCIPLED_MAPPED={'Base Color','Metallic','Roughness','IOR','Alpha','Specular IOR Level','Transmission Weight','Coat Weight','Coat Roughness','Emission Color','Emission Strength'}
+PRINCIPLED_MAPPED={'Base Color','Metallic','Roughness','IOR','Alpha','Specular IOR Level','Transmission Weight','Coat Weight','Coat Roughness','Emission Color','Emission Strength','Anisotropic'}
 # Never read when unlinked (shading normal / default tangent / hidden weight).
 PRINCIPLED_IGNORED_UNLINKED={'Normal','Tangent','Coat Normal','Weight'}
 
@@ -453,6 +453,10 @@ class Material(Record):
             if name in PRINCIPLED_GATED and q[PRINCIPLED_GATED[name]]==PRINCIPLED_INPUTS[PRINCIPLED_GATED[name]]:continue
             if q[name]!=_value(default):raise Unsupported(f'Principled input {name}')
         if bsdf.distribution!='MULTI_GGX':raise Unsupported('Principled distribution')
+        aniso=float(q['Anisotropic'])
+        # Native anisotropy: default tangent, no rotation, opaque (Cycles also stretches
+        # transmission, which is not mapped).
+        if aniso!=0. and (not 0.<aniso<=1. or q['Anisotropic Rotation']!=0. or q['Transmission Weight']>0.):raise Unsupported('Principled anisotropy options')
         level=float(q['Specular IOR Level']);ior=float(q['IOR'])
         if not 0.<=level<=1. or ior<1.:raise Unsupported('Principled specular IOR range')
         # Opaque dielectric: level scales normal-incidence reflection by 2*level.
@@ -466,7 +470,7 @@ class Material(Record):
             r=math.sqrt(f0);ior=(1.+r)/(1.-r)
         d=dict(name=self.name,base_color=q['Base Color'][:3],metallic=q['Metallic'],roughness=q['Roughness'],ior=ior,transmission=q['Transmission Weight'],
             clearcoat=q['Coat Weight'],clearcoat_roughness=q['Coat Roughness'],emission=q['Emission Color'][:3],
-            emission_strength=q['Emission Strength'],alpha=q['Alpha'])
+            emission_strength=q['Emission Strength'],alpha=q['Alpha'],anisotropic=aniso)
         if graph:d['graph']=graph
         return d
 
