@@ -86,6 +86,11 @@ struct CameraSample {
     frame: f64,
     position: [f64; 3],
     target: [f64; 3],
+    #[serde(default)]
+    up: Option<[f64; 3]>,
+    /// The pose needs its own up vector (roll, or looking straight up/down).
+    #[serde(default)]
+    rolled: bool,
 }
 #[derive(Deserialize)]
 struct MeshGeometry {
@@ -690,6 +695,20 @@ fn native(description: Description) -> Result<(Scene, Vec<String>), String> {
                     dof_fstop: None,
                     dof_focus_dist: None,
                     auto_frame: None,
+                    up_keys: if obj.camera_samples.iter().any(|s| s.rolled) {
+                        obj.camera_samples
+                            .iter()
+                            .map(|s| {
+                                Ok(Keyframe {
+                                    frame: s.frame,
+                                    value: s.up.ok_or("camera sample without up")?,
+                                    easing: Easing::Linear,
+                                })
+                            })
+                            .collect::<Result<_, String>>()?
+                    } else {
+                        Vec::new()
+                    },
                 };
                 if !obj.camera_samples.is_empty() {
                     for channel in [AnimChannel::CameraPos, AnimChannel::CameraTarget] {
@@ -872,6 +891,9 @@ pub(crate) fn run(args: &[String]) -> Result<(), String> {
                 | "--mp4"
         ) || (matches!(w[0].as_str(), "--out" | "-o") && !is_glb(&w[1]))
     });
+    let blend_out = extra.windows(2).any(|w| {
+        w[0] == "--blend" || (matches!(w[0].as_str(), "--out" | "-o") && w[1].to_ascii_lowercase().ends_with(".blend"))
+    });
     let result = if blender_only {
         Err("Blender explicitly requested".into())
     } else {
@@ -879,6 +901,10 @@ pub(crate) fn run(args: &[String]) -> Result<(), String> {
             // `--out x.glb` stands for bpy.ops.export_scene.gltf with default options.
             (Some(reason), _) if default_glb_out => Err(format!("Unsupported: {reason}")),
             (_, Some(reason)) if render_out => Err(format!("Unsupported: {reason}")),
+            // Native .blend compilation keeps the camera's eye/target, not a sampled roll.
+            _ if blend_out && scene.cameras.iter().any(|c| !c.up_keys.is_empty()) => {
+                Err("Unsupported: .blend export of a rolling camera".into())
+            }
             _ => Ok((scene, args)),
         })
     };
@@ -1288,6 +1314,45 @@ bpy.data.objects.remove(tool,do_unlink=True)
         let m = primitive("cylinder", &[1.0, 2.0, 32.0]).unwrap();
         assert_eq!(m.positions.len(), 64);
         assert!((m.signed_volume() - 2.0 * 32.0 / 2.0 * (std::f64::consts::TAU / 32.0).sin()).abs() < 1e-9);
+    }
+
+    #[test]
+    fn orbiting_downward_camera_samples_its_roll() {
+        // Camera parented to a spinning empty, looking straight down: position/target
+        // alone cannot hold the pose, so the per-frame up vector is sampled too.
+        let source = r#"import bpy, math
+from bpy_extras import anim_utils
+bpy.ops.wm.read_factory_settings(use_empty=True)
+scene=bpy.context.scene
+scene.frame_start, scene.frame_end = 0, 96
+pivot=bpy.data.objects.new('pivot', None)
+scene.collection.objects.link(pivot)
+cam=bpy.data.objects.new('cam', bpy.data.cameras.new('cam'))
+scene.collection.objects.link(cam)
+cam.parent=pivot
+cam.location=(4,0,1.5)
+scene.camera=cam
+pivot.keyframe_insert('rotation_euler', index=2, frame=0)
+pivot.rotation_euler=(0,0,2*math.pi)
+pivot.keyframe_insert('rotation_euler', index=2, frame=96)
+ad=pivot.animation_data
+for fc in anim_utils.action_get_channelbag_for_slot(ad.action, ad.action_slot).fcurves:
+    for k in fc.keyframe_points:k.interpolation='LINEAR'
+scene.frame_set(0)
+bpy.ops.export_scene.gltf(filepath='o.glb', export_format='GLB'EXTRA)
+"#;
+        let (scene, _) = capture(&source.replace("EXTRA", "")).unwrap();
+        let cam = scene.active_camera();
+        assert_eq!(cam.up_keys.len(), 97);
+        // A quarter turn later the camera's up (local +Y) points along world -X.
+        let up = cam.up_at(24.0);
+        assert!((up[0] + 1.0).abs() < 1e-6 && up[1].abs() < 1e-6, "{up:?}");
+        let ev = evaluate_frame(&scene, 24.0);
+        assert!((ev.camera_pos[1] - 4.0).abs() < 1e-6 && (ev.camera_target[2] - 0.5).abs() < 1e-6);
+        // glTF camera export and .blend compile have no sampled-roll representation.
+        assert!(capture(&source.replace("EXTRA", ", export_cameras=True"))
+            .unwrap_err()
+            .contains("rolling camera"));
     }
 
     #[test]

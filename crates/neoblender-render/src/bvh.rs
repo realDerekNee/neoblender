@@ -1613,7 +1613,7 @@ pub(crate) fn resolve_camera(
 ) -> (Vec3, Vec3, Vec3, Camera) {
     let cam = scene.active_camera();
     let up = {
-        let u = Vec3::from_array(cam.up);
+        let u = Vec3::from_array(cam.up_at(frame.frame));
         if u.length_sq() > 1e-8 {
             u.normalized()
         } else {

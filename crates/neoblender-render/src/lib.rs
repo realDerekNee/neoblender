@@ -312,6 +312,7 @@ mod tests {
             dof_fstop: None,
             dof_focus_dist: None,
             auto_frame: None,
+            up_keys: Vec::new(),
         });
 
         scene

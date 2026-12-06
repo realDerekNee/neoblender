@@ -622,6 +622,10 @@ pub struct Camera {
     pub dof_fstop: Option<f64>,
     pub dof_focus_dist: Option<f64>,
     pub auto_frame: Option<AutoFrameSpec>,
+    /// Per-frame camera up vectors for rolled / straight-down animated cameras
+    /// (linear between keys, renormalised); empty = the constant `up`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub up_keys: Vec<crate::anim::Keyframe>,
 }
 
 impl Default for Camera {
@@ -636,11 +640,36 @@ impl Default for Camera {
             dof_fstop: None,
             dof_focus_dist: None,
             auto_frame: None,
+            up_keys: Vec::new(),
         }
     }
 }
 
 impl Camera {
+    /// Camera up at `frame`: the sampled `up_keys` when present, else `up`.
+    pub fn up_at(&self, frame: f64) -> [f64; 3] {
+        let k = &self.up_keys;
+        let (Some(first), Some(last)) = (k.first(), k.last()) else {
+            return self.up;
+        };
+        let v = if frame <= first.frame {
+            first.value
+        } else if frame >= last.frame {
+            last.value
+        } else {
+            let i = k.partition_point(|key| key.frame <= frame);
+            let (a, b) = (&k[i - 1], &k[i]);
+            let t = (frame - a.frame) / (b.frame - a.frame).max(1e-12);
+            std::array::from_fn(|j| a.value[j] + (b.value[j] - a.value[j]) * t)
+        };
+        let l = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
+        if l > 1e-12 {
+            v.map(|x| x / l)
+        } else {
+            self.up
+        }
+    }
+
     pub fn fov_y_rad(&self, aspect: f64) -> f64 {
         let fov_x = 2.0 * (self.sensor_width_mm / (2.0 * self.lens_mm)).atan();
         2.0 * ((fov_x * 0.5).tan() / aspect).atan()

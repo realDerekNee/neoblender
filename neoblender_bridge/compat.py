@@ -1680,6 +1680,8 @@ def capture(src):
                     if kwargs.get('export_frame_range',False) and (frames[0]!=scene.frame_start or frames[-1]!=scene.frame_end):raise Unsupported('animation clip requires additional sampling')
                     if frames[0]!=scene.frame_start:raise Unsupported('animation first frame differs from scene start')
         include_cameras=bool(kwargs.get('export_cameras',False))
+        if include_cameras and any(x['rolled'] for o in data.objects if o.linked and o.type=='CAMERA' for x in camera_samples(o)):
+            raise Unsupported('glTF camera export of a rolling camera')
         if any(e[0]=='--out' and (len(e)>2)!=include_cameras for e in exports):raise Unsupported('mixed GLB camera export options')
         result=defer('--out',filepath)
         if include_cameras:exports[-1].append('--include-cameras-glb')
@@ -1693,6 +1695,7 @@ def capture(src):
         return None
     def save(filepath):
         if any(o.__dict__.get('_auto_smooth') is not None for o in data.objects if o.linked):raise Unsupported('Smooth by Angle modifier in .blend')
+        if any(x['rolled'] for o in data.objects if o.linked and o.type=='CAMERA' for x in camera_samples(o)):raise Unsupported('.blend export of a rolling camera')
         return defer('--blend',filepath)
     def render_still(write_still=False,animation=False):
         if not write_still or animation or not render.filepath or render.image_settings.file_format!='PNG': raise Unsupported('render mode')
@@ -1739,9 +1742,10 @@ def capture(src):
                 rotation=m.to_3x3()
                 forward=rotation @ Vector((0,0,-1)); up=rotation @ Vector((0,1,0))
                 right=forward.cross(Vector((0,0,1)))
-                if right.length<1e-8 or right.normalized().cross(forward).dot(up)<1-1e-8:
-                    raise Unsupported('animated camera roll/pole requires sampled up vectors')
-                samples.append(dict(frame=frame,position=pos,target=pos+forward))
+                # World-up cameras keep the position/target form; rolled or pole-facing
+                # poses also carry the sampled camera up vector.
+                rolled=right.length<1e-8 or right.normalized().cross(forward).dot(up)<1-1e-8
+                samples.append(dict(frame=frame,position=pos,target=pos+forward,up=up.normalized(),rolled=rolled))
         finally:
             for x,loc,rot,quat in saved:x.location,x.rotation_euler,x.rotation_quaternion=loc,rot,quat
         return samples
@@ -1846,7 +1850,6 @@ def capture(src):
                 if any(c.target is None or not c.target.linked for c in o.constraints):raise Unsupported('unlinked TRACK_TO target')
                 location,rotation,scale=decompose_trs(o.world_matrix())
             if o.parent is not None and o.type=='CAMERA':
-                if not o.constraints:raise Unsupported('parented camera requires a roll-preserving TRACK_TO')
                 if o.parent.type!='EMPTY' or not o.parent.linked:raise Unsupported('camera parent requires linked empty')
                 location,rotation,scale=decompose_trs(o.world_matrix())
             elif o.parent is not None and o.parent.type=='ARMATURE':
