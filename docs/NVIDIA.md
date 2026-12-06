@@ -36,7 +36,7 @@ the same binary runs on machines without an NVIDIA driver, on the CPU.
 | `HB_OIDN_PREFILTER=1` | OIDN: denoise albedo / normal first (Cycles' "accurate" prefilter) |
 | `HB_CUDA_WAVEFRONT=0` | megakernel instead of the wavefront pipeline (diagnostic) |
 | `HB_GPU_DISPLAY=0` | display transform on the CPU instead of the GPU |
-| `HB_DEBUG=1`, `HB_CUDA_DEBUG=1` | timings; OptiX compile log, register and stack statistics |
+| `HB_DEBUG=1`, `HB_CUDA_DEBUG=1` | timings (also of the one-time setup: driver, context, OptiX, pipelines, denoiser); OptiX compile log, register and stack statistics |
 
 The AgX display transform uses Blender's `AgX_Base_sRGB.cube` LUT when it can find a Blender install
 (`NEOBLENDER_BLENDER`, `HB_AGX_LUT`, or the usual locations), as on the CPU.
@@ -62,8 +62,9 @@ The AgX display transform uses Blender's `AgX_Base_sRGB.cube` LUT when it can fi
 Everything the CPU tracer renders: DSL and bpy scenes, and captured three.js scenes with image maps (base /
 roughness / metalness / emission / AO / normal / alpha, cutout and blend), camera background colour or image,
 source-light replay (ambient, camera-only emission, direct-only rough surfaces), depth fog and physical `thickness`.
-The capture features run in one extended kernel variant so the DSL kernels keep their register budget. The first render that needs a new kernel variant compiles it once (several seconds); the driver and
-OptiX cache the result on disk.
+The capture features run in one extended kernel variant so the DSL kernels keep their register budget. The first
+render that needs a new OptiX pipeline variant compiles it once (about 0.25 s, plus about 1.3 s for the guide pass of
+scenes with glass or mirrors); OptiX caches the result on disk. The CUDA kernels ship as machine code.
 
 ## Performance notes
 
@@ -79,6 +80,16 @@ OptiX cache the result on disk.
   regex:smsp__average_warps_issue_stalled_.*_per_issue_active.ratio -k wf_shade`, not with the register count.
 - Wavefront kernels launch 64-thread blocks: at 160-230 registers a 256-thread block leaves 8 resident warps per SM,
   64-thread blocks reach 10-12 (flange / pavilion 8-11% faster, glass and caustics unchanged).
+- One `optixTrace` call site in `closest_hit_raw` (a loop over the opaque and transparent structures): every inlined
+  site is a continuation the OptiX compiler saves the live state around. With one site per case the guide pass took
+  9 s to compile per variant (first glass render 10.5 s on a fresh machine), now 1.3 s; traced paths also got 2-9%
+  faster.
+- Tried and dropped: sorting each step's queue by material before shading (3-5% faster on robot / pavilion, 20-30%
+  slower on glass: the sort and the scattered path records cost more than the coherence gains); hardware-first
+  exact-surface continuation with a retry past the source triangle (turntable 7% slower); register caps.
+- A one-shot CLI render spends ~0.45 s outside the path tracer: CUDA driver and context ~160 ms, OptiX context
+  ~70 ms, first allocations ~25 ms, first denoise ~45 ms, and ~100 ms of driver teardown at process exit. A
+  long-lived process (the MCP server) pays these once.
 
 ## Windows
 

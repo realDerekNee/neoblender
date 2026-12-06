@@ -16,6 +16,7 @@
 #include <optix_function_table_definition.h>
 #include <optix_stubs.h>
 
+#include <chrono>
 #include <cstdarg>
 #include <cstddef>
 #include <cstdio>
@@ -312,6 +313,18 @@ Globals g;
 
 void make_current() { CK(cu.cuCtxSetCurrent(g.ctx)); }
 
+// HB_DEBUG: wall time of the one-time setup steps (driver, OptiX, kernel modules, pipelines, denoiser).
+struct Lap {
+    const bool on = getenv("HB_DEBUG") != nullptr;
+    std::chrono::steady_clock::time_point t = std::chrono::steady_clock::now();
+    void operator()(const char *what, unsigned arg = 0) {
+        if (!on) return;
+        const auto now = std::chrono::steady_clock::now();
+        fprintf(stderr, "hb: cuda %-14s %2u %8.2f ms\n", what, arg, std::chrono::duration<double, std::milli>(now - t).count());
+        t = now;
+    }
+};
+
 void optix_log(unsigned level, const char *tag, const char *msg, void *) {
     if (level <= 2 || getenv("HB_CUDA_DEBUG")) fprintf(stderr, "hb: optix [%u][%s] %s\n", level, tag, msg);
 }
@@ -323,6 +336,7 @@ enum PipeKind { PK_WAVEFRONT = 0, PK_GUIDES = 1, PK_MEGAKERNEL = 2 };
 Pipeline &pipeline(unsigned variant, PipeKind kind = PK_WAVEFRONT) {
     Pipeline &p = g.pipes[(variant & 15) + 16u * (unsigned)kind];
     if (p.ok) return p;
+    Lap lap;
     const std::string &src = kind == PK_MEGAKERNEL ? g.ptx_mk : kind == PK_GUIDES ? g.ptx_g : g.ptx_pt;
     if (src.size() < 2) fail("OptiX module %d unavailable", (int)kind);
     static uint32_t bound_vals[16][4];
@@ -437,6 +451,7 @@ Pipeline &pipeline(unsigned variant, PipeKind kind = PK_WAVEFRONT) {
     upload(p.sbt_hit, hg, sizeof hg, g.stream);
     CK(cu.cuStreamSynchronize(g.stream));
     p.ok = true;
+    lap(kind == PK_MEGAKERNEL ? "pipeline mk" : kind == PK_GUIDES ? "pipeline guides" : "pipeline", variant & 15);
     return p;
 }
 
@@ -471,6 +486,7 @@ Globals::KMod &kmod(unsigned v) {
     if (k.mod) return k;
     const std::string &pk = g.kptx[ki];
     if (pk.empty()) fail("no wavefront kernels for variant %u", v);
+    Lap lap;
     // HB_WF_MAXREG caps the registers of the wavefront kernels at JIT time (occupancy vs. spills experiments).
     if (const char *mr = getenv("HB_WF_MAXREG")) {
         CUjit_option opt[1] = {CU_JIT_MAX_REGISTERS};
@@ -491,6 +507,7 @@ Globals::KMod &kmod(unsigned v) {
     size_t sz = 0;
     CK(cu.cuModuleGetGlobal(&k.params, &sz, k.mod, "params"));
     if (sz != sizeof(NbLaunch)) fail("wavefront module params size %zu != %zu", sz, sizeof(NbLaunch));
+    lap("kernels", ki);
     return k;
 }
 
@@ -498,8 +515,10 @@ void init_locked(const char *ptx_pt, size_t ptx_pt_len, const char *const *ptx_k
                  size_t n_tab, const uint32_t *sobol, size_t n_sobol, const float *ftab, size_t n_ftab,
                  const float *guide_random, size_t n_guide_random) {
     std::string e;
+    Lap lap;
     if (!load_cuda(e)) fail("%s", e.c_str());
     CK(cu.cuInit(0));
+    lap("driver");
     int count = 0;
     CK(cu.cuDeviceGetCount(&count));
     if (count <= 0) fail("no CUDA device");
@@ -517,6 +536,7 @@ void init_locked(const char *ptx_pt, size_t ptx_pt_len, const char *const *ptx_k
     make_current();
     CK(cu.cuStreamCreate(&g.stream, CU_STREAM_NON_BLOCKING));
     for (auto &ev : g.ev) CK(cu.cuEventCreate(&ev, CU_EVENT_DEFAULT));
+    lap("context");
 
     OptixResult r = optixInit();
     if (r != OPTIX_SUCCESS) fail("optixInit: %s (driver without OptiX %d support?)", optixGetErrorName(r), OPTIX_VERSION);
@@ -524,6 +544,7 @@ void init_locked(const char *ptx_pt, size_t ptx_pt_len, const char *const *ptx_k
     o.logCallbackFunction = optix_log;
     o.logCallbackLevel = 4;
     OX(optixDeviceContextCreate(g.ctx, &o, &g.optix));
+    lap("optix");
 
     g.ptx_pt.assign(ptx_pt, ptx_pt_len);
     for (int v = 0; v < 9; v++) g.kptx[v].assign(ptx_k[v], ptx_k_len[v]);
@@ -535,6 +556,7 @@ void init_locked(const char *ptx_pt, size_t ptx_pt_len, const char *const *ptx_k
     upload(g.ftab, ftab, n_ftab * sizeof(float), g.stream);
     upload(g.guide_random, guide_random, n_guide_random * sizeof(float), g.stream);
     CK(cu.cuStreamSynchronize(g.stream));
+    lap("tables");
 }
 
 }  // namespace
@@ -614,6 +636,7 @@ void ensure_image_buffers(size_t npx) {
 // OptiX AOV denoiser on col4/alb4/nrm4 -> out4.
 void run_optix_denoiser(unsigned w, unsigned h) {
     Denoiser &d = g.dn;
+    Lap lap;
     if (!d.den) {
         OptixDenoiserOptions o = {};
         o.guideAlbedo = 1;
@@ -631,6 +654,7 @@ void run_optix_denoiser(unsigned w, unsigned h) {
         OX(optixDenoiserSetup(d.den, g.stream, w, h, d.state.ptr, d.state_size, d.scratch.ptr, d.scratch_size));
         d.w = w;
         d.h = h;
+        lap("denoiser setup");
     }
     auto img = [&](DBuf &b) {
         OptixImage2D im = {};

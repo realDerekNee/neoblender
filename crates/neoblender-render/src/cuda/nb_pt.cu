@@ -61,60 +61,43 @@ NB_INLINE HitG trace_closest_ser(OptixTraversableHandle gas, float3 o, float3 d)
     return h;
 }
 
-// Contact continuation from the exact surface point (tmin 0) of a transmissive scatter: only the acceleration
-// structure holding the source triangle needs candidate filtering (any-hit rejects exactly that triangle, forced on
-// for the opaque structure); the other one keeps hardware closest-hit. Neighbouring distinct surfaces at zero
-// distance stay eligible.
-NB_INLINE HitG exact_surface_hit(float3 o, float3 d, uint32_t skip_tri) {
-    HitG out;
-    out.hit = false;
-    float tmax = NB_INF;
-    OptixTraversableHandle go = (OptixTraversableHandle)params.gas_opaque;
-    OptixTraversableHandle gt = (OptixTraversableHandle)params.gas_transp;
-    const bool src_alpha = FC_HAS_TRANSPARENT && (skip_tri & SOURCE_ALPHA_BIT) != 0u;
-    if (PP().n_opaque > 0u) {
-        HitG h = src_alpha ? trace_closest(go, o, d, 0.0f, tmax, OPTIX_RAY_FLAG_DISABLE_ANYHIT, NO_TRI, 0u)
-                           : trace_closest(go, o, d, 0.0f, tmax, OPTIX_RAY_FLAG_ENFORCE_ANYHIT, skip_tri, 0u);
-        if (h.hit) { out = h; tmax = h.t; }
-    }
-    if (FC_HAS_TRANSPARENT && PP().has_transparent != 0u) {
-        HitG h = src_alpha ? trace_closest(gt, o, d, 0.0f, tmax, OPTIX_RAY_FLAG_NONE, skip_tri, PP().n_opaque)
-                           : trace_closest(gt, o, d, 0.0f, tmax, OPTIX_RAY_FLAG_DISABLE_ANYHIT, NO_TRI, PP().n_opaque);
-        if (h.hit && h.t < tmax) out = h;
-    }
-    return out;
-}
-
+// Closest hit over the opaque and the alpha-transparent acceleration structures, through one optixTrace call site:
+// every site inlined into a raygen program is a continuation the OptiX compiler saves the live state around, and the
+// guide pass, which inlines this twice next to its branch stack, compiled for seconds per variant with one site per
+// case. Per structure the case picks the interval, whether any-hit filters candidates and what it rejects:
+//  - exact-surface continuation of a transmissive scatter (EXACT_SURFACE_BIT): from tmin 0, the structure holding
+//    the source triangle rejects exactly that triangle (any-hit forced on for the opaque one); neighbouring distinct
+//    surfaces at zero distance stay eligible;
+//  - after a transparent pass-through (`skip_tri` set): opaque from 1e-7, transparent with any-hit rejecting
+//    `skip_tri` and hits closer than 1e-7, so thin gaps (e.g. 10 um) behind glass are never teleported across by an
+//    origin offset;
+//  - otherwise plain hardware closest hits.
 NB_INLINE HitG closest_hit_raw(float3 o, float3 d, uint32_t skip_tri) {
+    const bool exact = FC_HAS_TRANSMISSION && skip_tri != NO_TRI && (skip_tri & EXACT_SURFACE_BIT) != 0u;
+#ifdef NB_MEGAKERNEL
+    if (!exact && params.use_ser != 0u && !FC_HAS_TRANSPARENT && PP().n_opaque > 0u)
+        return trace_closest_ser((OptixTraversableHandle)params.gas_opaque, o, d);
+#endif
+    const bool pass = !exact && FC_HAS_TRANSPARENT && skip_tri != NO_TRI;
+    const bool src_alpha = exact && FC_HAS_TRANSPARENT && (skip_tri & SOURCE_ALPHA_BIT) != 0u;
+    const uint32_t end = FC_HAS_TRANSPARENT && PP().has_transparent != 0u ? 2u : 1u;
     HitG out;
     out.hit = false;
     float tmax = NB_INF;
-    if (FC_HAS_TRANSMISSION && skip_tri != NO_TRI && (skip_tri & EXACT_SURFACE_BIT) != 0u)
-        return exact_surface_hit(o, d, skip_tri);
-    OptixTraversableHandle go = (OptixTraversableHandle)params.gas_opaque;
-    OptixTraversableHandle gt = (OptixTraversableHandle)params.gas_transp;
-    if (params.use_ser != 0u && !FC_HAS_TRANSPARENT && PP().n_opaque > 0u) return trace_closest_ser(go, o, d);
-    if (!FC_HAS_TRANSPARENT || skip_tri == NO_TRI) {
-        if (PP().n_opaque > 0u) {
-            HitG h = trace_closest(go, o, d, 0.0f, tmax, OPTIX_RAY_FLAG_DISABLE_ANYHIT, NO_TRI, 0u);
-            if (h.hit) { out = h; tmax = h.t; }
+#pragma unroll 1
+    for (uint32_t k = PP().n_opaque > 0u ? 0u : 1u; k < end; k++) {
+        const bool transp = k == 1u;
+        const bool filter = exact ? transp == src_alpha : pass && transp;
+        const uint32_t flags = !filter ? OPTIX_RAY_FLAG_DISABLE_ANYHIT
+                               : transp ? OPTIX_RAY_FLAG_NONE
+                                        : OPTIX_RAY_FLAG_ENFORCE_ANYHIT;
+        const HitG h = trace_closest((OptixTraversableHandle)(transp ? params.gas_transp : params.gas_opaque), o, d,
+                                     pass && !transp ? 1e-7f : 0.0f, tmax, flags, filter ? skip_tri : NO_TRI,
+                                     transp ? PP().n_opaque : 0u);
+        if (h.hit && h.t < tmax) {
+            out = h;
+            tmax = h.t;
         }
-        if (FC_HAS_TRANSPARENT && PP().has_transparent != 0u) {
-            HitG h = trace_closest(gt, o, d, 0.0f, tmax, OPTIX_RAY_FLAG_DISABLE_ANYHIT, NO_TRI, PP().n_opaque);
-            if (h.hit && h.t < tmax) out = h;
-        }
-        return out;
-    }
-    // After a transparent pass-through, trace from exact `o` skipping `skip_tri` so thin gaps (e.g. 10um)
-    // between glass and a floor behind it are never teleported across by an origin offset.
-    if (PP().n_opaque > 0u) {
-        HitG h = trace_closest(go, o, d, 1e-7f, tmax, OPTIX_RAY_FLAG_DISABLE_ANYHIT, NO_TRI, 0u);
-        if (h.hit) { out = h; tmax = h.t; }
-    }
-    if (FC_HAS_TRANSPARENT && PP().has_transparent != 0u) {
-        // Any-hit (`__anyhit__radiance`) rejects `skip_tri` and hits closer than 1e-7.
-        HitG h = trace_closest(gt, o, d, 0.0f, tmax, OPTIX_RAY_FLAG_NONE, skip_tri, PP().n_opaque);
-        if (h.hit && h.t < tmax) out = h;
     }
     return out;
 }
@@ -186,7 +169,7 @@ extern "C" __global__ void __closesthit__radiance() {
 
 extern "C" __global__ void __anyhit__radiance() {
     // Runs for transparent triangles of rays that skip the triangle they start on, and for every triangle of a
-    // contact-continuation ray (exact_surface_hit forces it on the opaque structure).
+    // contact-continuation ray (closest_hit_raw forces it on the opaque structure).
     uint32_t skip = optixGetPayload_4();
     const uint32_t base =
         optixGetGASTraversableHandle() == (OptixTraversableHandle)params.gas_opaque ? 0u : PP().n_opaque;
@@ -238,12 +221,14 @@ struct GuideBranch {
     uint32_t skip, step;
 };
 
-NB_INLINE void specular_guide(float3 o, float3 d, HitG h, float3 &alb, float3 &normal) {
+// Traces its own camera hit, so the pass has a single closest_hit call site inside its sample loop.
+NB_INLINE void specular_guide(float3 o, float3 d, float3 &alb, float3 &normal) {
     GuideBranch stack[6];
     uint32_t sp = 0u;
     float3 tp = f3(1.0f), nsum = f3(0.0f);
     uint32_t skip = NO_TRI, step = 0u;
-    bool have_hit = true;
+    bool have_hit = false;
+    HitG h;
     alb = f3(0.0f);
     for (uint32_t budget = 0u; budget < 32u; budget++) {
         if (!have_hit) {
@@ -566,9 +551,8 @@ extern "C" __global__ void __raygen__guides() {
             o = eye + lens;
             d = safe_normalize(pf - o);
         }
-        HitG hit = closest_hit(o, d, NO_TRI);
         float3 alb, nrm;
-        specular_guide(o, d, hit, alb, nrm);
+        specular_guide(o, d, alb, nrm);
         sa += alb; sn += nrm;
     }
     uint32_t idx = li.y * P.width + li.x;
