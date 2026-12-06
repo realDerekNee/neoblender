@@ -360,21 +360,32 @@ fn polygon_mesh(geom: &MeshGeometry) -> Result<TriMesh, String> {
 }
 
 fn build_mesh(geometry: MeshGeometry, depth: usize) -> Result<TriMesh, String> {
+    let result = build_mesh_inner(&geometry, depth, false);
+    if result
+        .as_ref()
+        .is_err_and(|e| e == "boolean produced non-watertight geometry")
+        && geometry.operations.iter().any(|op| op["operation"] == "UNION")
+    {
+        return build_mesh_inner(&geometry, depth, true);
+    }
+    result
+}
+fn build_mesh_inner(geometry: &MeshGeometry, depth: usize, serial_union: bool) -> Result<TriMesh, String> {
     if depth > 32 {
         return Err("boolean operation nesting limit".into());
     }
     let mut mesh = if let Some((kind, p)) = &geometry.primitive {
         primitive(kind, p)?
     } else {
-        polygon_mesh(&geometry)?
+        polygon_mesh(geometry)?
     };
-    for op in geometry.operations {
+    for op in &geometry.operations {
         match op["type"].as_str().unwrap_or("") {
             "TRANSFORM" => mesh.transform(
                 &Transform {
-                    translation: vec3(&op, "location")?,
-                    rotation_deg: degrees(vec3(&op, "rotation")?),
-                    scale: vec3(&op, "scale")?,
+                    translation: vec3(op, "location")?,
+                    rotation_deg: degrees(vec3(op, "rotation")?),
+                    scale: vec3(op, "scale")?,
                 }
                 .to_mat4(),
             ),
@@ -385,26 +396,26 @@ fn build_mesh(geometry: MeshGeometry, depth: usize) -> Result<TriMesh, String> {
                 source.transform(&affine(&op["matrix"])?);
                 mesh.merge(&source);
             }
-            "BEVEL" => mesh = bevel_mesh(&mesh, num(&op, "width")?, &Selector::All, num(&op, "segments")? as u32),
+            "BEVEL" => mesh = bevel_mesh(&mesh, num(op, "width")?, &Selector::All, num(op, "segments")? as u32),
             "ARRAY" => {
                 let mut offset = [0.; 3];
                 if op["use_relative_offset"].as_bool() == Some(true) {
                     let size = mesh.aabb().size().to_array();
-                    let rel = vec3(&op, "relative_offset_displace")?;
+                    let rel = vec3(op, "relative_offset_displace")?;
                     for i in 0..3 {
                         offset[i] += size[i] * rel[i];
                     }
                 }
                 if op["use_constant_offset"].as_bool() == Some(true) {
-                    let a = vec3(&op, "constant_offset_displace")?;
+                    let a = vec3(op, "constant_offset_displace")?;
                     for i in 0..3 {
                         offset[i] += a[i];
                     }
                 }
-                mesh = array_linear(&mesh, num(&op, "count")? as u32, offset);
+                mesh = array_linear(&mesh, num(op, "count")? as u32, offset);
             }
-            "DECIMATE" => mesh = decimate_mesh(&mesh, num(&op, "ratio")?),
-            "SOLIDIFY" => mesh = shell_mesh(&mesh, num(&op, "thickness")?, None),
+            "DECIMATE" => mesh = decimate_mesh(&mesh, num(op, "ratio")?),
+            "SOLIDIFY" => mesh = shell_mesh(&mesh, num(op, "thickness")?, None),
             "BOOLEAN" => {
                 let operand: MeshGeometry = serde_json::from_value(op["tool"].clone()).map_err(|e| e.to_string())?;
                 let mut tool = build_mesh(operand, depth + 1)?;
@@ -431,7 +442,11 @@ fn build_mesh(geometry: MeshGeometry, depth: usize) -> Result<TriMesh, String> {
                 if !mesh.is_watertight() || !tool.is_watertight() {
                     return Err("boolean requires closed operands".into());
                 }
-                mesh = csg_boolean(&mesh, &tool, operation);
+                mesh = if serial_union && operation == CsgOp::Union {
+                    union_disjoint_components(&mesh, &tool).unwrap_or_else(|| csg_boolean(&mesh, &tool, operation))
+                } else {
+                    csg_boolean(&mesh, &tool, operation)
+                };
                 if !mesh.is_watertight() {
                     return Err("boolean produced non-watertight geometry".into());
                 }
@@ -867,6 +882,81 @@ mod tests {
         assert_eq!(scene.lights.len(), 1);
         assert_eq!(scene.animations.len(), 1);
         assert!(scene.meshes.values().next().unwrap().is_watertight());
+    }
+    #[test]
+    fn radial_gear_disconnected_coplanar_union() {
+        let source = r#"import bpy
+import bmesh
+import math
+from mathutils import Matrix
+
+# Clear the default scene
+for ob in list(bpy.data.objects):
+    bpy.data.objects.remove(ob, do_unlink=True)
+
+T = 0.12  # thickness
+
+# Disc
+bpy.ops.mesh.primitive_cylinder_add(vertices=128, radius=0.5, depth=T, location=(0, 0, T / 2))
+gear = bpy.context.active_object
+gear.name = "SpurGearBlank"
+
+# Teeth: one object containing 12 boxes
+bm = bmesh.new()
+r_center = 0.47 + 0.14 / 2
+for i in range(12):
+    a = math.radians(30 * i)
+    mat = (Matrix.Rotation(a, 4, 'Z') @
+           Matrix.Translation((r_center, 0, T / 2)) @
+           Matrix.Diagonal((0.14, 0.10, T, 1.0)))
+    bmesh.ops.create_cube(bm, size=1.0, matrix=mat)
+teeth_me = bpy.data.meshes.new("Teeth")
+bm.to_mesh(teeth_me)
+bm.free()
+teeth = bpy.data.objects.new("Teeth", teeth_me)
+bpy.context.collection.objects.link(teeth)
+
+# Hole cutter
+bpy.ops.mesh.primitive_cylinder_add(vertices=64, radius=0.12, depth=T * 3, location=(0, 0, T / 2))
+hole = bpy.context.active_object
+hole.name = "HoleCutter"
+
+# Booleans
+bpy.context.view_layer.objects.active = gear
+for o in bpy.context.selected_objects:
+    o.select_set(False)
+gear.select_set(True)
+
+m1 = gear.modifiers.new("Union", 'BOOLEAN')
+m1.operation = 'UNION'
+m1.solver = 'EXACT'
+m1.object = teeth
+bpy.ops.object.modifier_apply(modifier=m1.name)
+
+m2 = gear.modifiers.new("Hole", 'BOOLEAN')
+m2.operation = 'DIFFERENCE'
+m2.solver = 'EXACT'
+m2.object = hole
+bpy.ops.object.modifier_apply(modifier=m2.name)
+
+bpy.data.objects.remove(teeth, do_unlink=True)
+bpy.data.objects.remove(hole, do_unlink=True)
+
+# Steel material
+mat = bpy.data.materials.new("Steel")
+bsdf = mat.node_tree.nodes.get("Principled BSDF")
+bsdf.inputs["Base Color"].default_value = (0.56, 0.57, 0.58, 1.0)
+bsdf.inputs["Metallic"].default_value = 1.0
+bsdf.inputs["Roughness"].default_value = 0.3
+gear.data.materials.clear()
+gear.data.materials.append(mat)
+
+bpy.ops.export_scene.gltf(filepath="output.glb", export_format='GLB', export_apply=True)
+"#;
+        let (scene, _) = capture(source).unwrap();
+        let mesh = scene.meshes.values().next().unwrap();
+        assert!(mesh.is_watertight());
+        assert_eq!(mesh.topology_stats().boundary_edges, 0);
     }
     #[test]
     fn rebuilt_principled_material_preserves_opaque_specular_level() {
