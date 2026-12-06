@@ -978,6 +978,73 @@ pub(crate) fn submit_animation(
     })
 }
 
+/// Submit animation denoiser and immediately append GPU postprocessing onto the SAME command buffer,
+/// eliminating CPU readback of float3 color/albedo/normal/depth buffers.
+pub(crate) fn submit_animation_post<F>(
+    w: usize,
+    h: usize,
+    inputs: &Inputs,
+    dependency: Option<(&ProtocolObject<dyn MTLEvent>, u64)>,
+    encode_post: F,
+) -> Result<AnimPending, String>
+where
+    F: FnOnce(&CmdBuf, &Buffer) -> Result<(), String>,
+{
+    let net = net()?;
+    if w * h > MAX_PIXELS {
+        return Err("animation denoiser image exceeds limit".into());
+    }
+    if neoblender_ir::envvar::var_os("NN_PROFILE").is_some() {
+        return Err("animation overlap disabled during NN_PROFILE".into());
+    }
+    let queue = if dependency.is_some() {
+        &**net
+            .anim_queue
+            .get_or_init(|| net.dev.newCommandQueue().ok_or("NN animation queue".into()))
+            .as_ref()
+            .map_err(|e| e.clone())?
+    } else {
+        net.queue
+    };
+    let mut plan = {
+        let mut cache = net.anim_plans.lock().map_err(|_| "animation plan lock")?;
+        if let Some(i) = cache.iter().position(|p| p.w == w && p.h == h) {
+            cache.swap_remove(i)
+        } else {
+            drop(cache);
+            Plan::new(net.dev, w, h, net.tm)?
+        }
+    };
+    let cb = queue.commandBuffer().ok_or("animation NN+post command buffer")?;
+    if let Some((event, value)) = dependency {
+        cb.encodeWaitForEvent_value(event, value);
+    }
+    net.encode(&cb, &mut plan, inputs)?;
+    encode_post(&cb, &plan.out)?;
+    cb.commit();
+    Ok(AnimPending {
+        net,
+        plan: Some(plan),
+        cb,
+        n: w * h,
+        separate_queue: dependency.is_some(),
+    })
+}
+
+/// Acquire the animation queue (separate when `separate_queue` is true) for post-only frames (`!denoise`).
+pub(crate) fn animation_queue(separate_queue: bool) -> Result<&'static Queue, String> {
+    let net = net()?;
+    if separate_queue {
+        net.anim_queue
+            .get_or_init(|| net.dev.newCommandQueue().ok_or("NN animation queue".into()))
+            .as_ref()
+            .map(|q| &**q)
+            .map_err(|e| e.clone())
+    } else {
+        Ok(net.queue)
+    }
+}
+
 /// Owns a denoiser plan until its GPU use and CPU readback are over, so the
 /// producer can queue another frame without blocking on the still-image cache.
 pub(crate) struct AnimPending {
@@ -1000,6 +1067,13 @@ impl AnimPending {
         let t = std::time::Instant::now();
         let rgb = read_rgb(&self.plan.as_ref().unwrap().out, self.n);
         Ok((rgb, (end - begin) * 1e3, t.elapsed().as_secs_f64() * 1e3, (begin, end)))
+    }
+
+    pub(crate) fn wait_done(self, trace_end: f64) -> Result<(f64, (f64, f64)), String> {
+        check(&self.cb)?;
+        let begin = self.cb.GPUStartTime().max(trace_end);
+        let end = self.cb.GPUEndTime().max(begin);
+        Ok(((end - begin) * 1e3, (begin, end)))
     }
 }
 

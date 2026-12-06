@@ -505,11 +505,18 @@ pub(crate) struct LightSet {
     pub(crate) mesh_alias: Vec<AliasEntry>,
     /// tri index -> mesh light index
     pub(crate) tri_to_mesh: Vec<u32>,
-    /// selection CDF over [analytic..., env, mesh-group]
+    /// fallback selection CDF over [analytic..., env, mesh-group] when n > MAX_LOCAL_LIGHTS
     pub(crate) sel_cdf: Vec<f32>,
     pub(crate) sel_pdf: Vec<f32>,
     pub(crate) env_entry: Option<usize>,
     pub(crate) mesh_entry: Option<usize>,
+    /// Hemisphere-averaged irradiance [W/m^2] of the environment map (`0.25 * env.power()`).
+    pub(crate) env_irrad: f32,
+    /// Total radiant flux [W] of emissive mesh triangles (`sum(area * lum(le)) * 2 * PI`).
+    pub(crate) mesh_power: f32,
+    /// Bounding sphere of emissive mesh triangles for local irradiance importance sampling.
+    pub(crate) mesh_center: [f32; 3],
+    pub(crate) mesh_radius: f32,
 }
 
 /// Cycles `area_light_rect_sample` (Urena et al. 2013 spherical rectangle). Returns (point, pdf = 1/solid angle).
@@ -760,11 +767,29 @@ fn build_lights(scene: &Scene, tris: &[PackedTri], radius: f32, mats: &[MatInfo]
     }
     let mut mesh_weights = Vec::with_capacity(mesh.len());
     let mut acc = 0.0f32;
+    let mut mb_min = [f32::INFINITY; 3];
+    let mut mb_max = [f32::NEG_INFINITY; 3];
     for ml in &mesh {
         let wt = ml.area * lum(ml.le).max(1e-8);
         mesh_weights.push(wt);
         acc += wt;
+        let t = &tris[ml.tri as usize];
+        let v1 = add(t.v0, t.e1);
+        let v2 = add(t.v0, t.e2);
+        for v in [t.v0, v1, v2] {
+            for k in 0..3 {
+                mb_min[k] = mb_min[k].min(v[k]);
+                mb_max[k] = mb_max[k].max(v[k]);
+            }
+        }
     }
+    let (mesh_center, mesh_radius) = if mesh.is_empty() {
+        ([0.0; 3], 0.0)
+    } else {
+        let c = scale(add(mb_min, mb_max), 0.5);
+        let r = 0.5 * len(sub(mb_max, mb_min));
+        (c, r)
+    };
     let mesh_power = acc * PI * 2.0;
     if acc > 0.0 {
         for (ml, &wt) in mesh.iter_mut().zip(mesh_weights.iter()) {
@@ -773,9 +798,11 @@ fn build_lights(scene: &Scene, tris: &[PackedTri], radius: f32, mats: &[MatInfo]
     }
     let mesh_alias = build_alias_table(&mesh_weights);
     let mut env_entry = None;
+    let mut env_irrad = 0.0f32;
     if !env.is_black() && scene.environment.fog_density <= 0.0 {
         env_entry = Some(powers.len());
-        powers.push(env.power() * 0.25 * disk);
+        env_irrad = env.power() * 0.25;
+        powers.push(env_irrad * disk);
     }
     let mut mesh_entry = None;
     if !mesh.is_empty() {
@@ -811,7 +838,155 @@ fn build_lights(scene: &Scene, tris: &[PackedTri], radius: f32, mats: &[MatInfo]
         sel_pdf,
         env_entry,
         mesh_entry,
+        env_irrad,
+        mesh_power,
+        mesh_center,
+        mesh_radius,
     }
+}
+
+const MAX_LOCAL_LIGHTS: usize = 16;
+const LIGHT_MIX_FLOOR: f32 = 0.02;
+
+/// Local irradiance estimate [W/m^2] of light entry `idx` at world point `p`.
+/// Returns 0.0 only when the light's contribution at `p` is guaranteed zero
+/// (behind a one-sided rect light or strictly outside a spotlight cone).
+#[inline]
+fn light_local_weight(ls: &LightSet, p: [f32; 3], idx: usize) -> f32 {
+    if Some(idx) == ls.env_entry {
+        return ls.env_irrad;
+    }
+    if Some(idx) == ls.mesh_entry {
+        let d = (len(sub(ls.mesh_center, p)) - ls.mesh_radius).max(ls.mesh_radius.max(0.25));
+        return ls.mesh_power / (4.0 * PI * d * d);
+    }
+    let l = &ls.analytic[idx];
+    match l.shape {
+        LightShape::Rect { c, lu, lv, n, .. } => {
+            let dot_front = dot(sub(p, c), n);
+            if dot_front <= 0.0 {
+                return 0.0;
+            }
+            let area = lu * lv;
+            let to = sub(c, p);
+            let dist2 = dot(to, to);
+            let d2 = dist2.max(0.25 * area);
+            let cos_e = (dot_front / (dist2 + 1e-12).sqrt()).max(0.05);
+            lum(l.le).max(1e-8) * area * cos_e / d2
+        }
+        LightShape::Point { p: lp, r, spot } => {
+            let to = sub(lp, p);
+            let dist2 = dot(to, to);
+            let d2 = dist2.max((r * r).max(1e-4));
+            let mut att = 1.0f32;
+            if let Some((axis, cos_half, smooth)) = spot {
+                let dist = dist2.max(1e-12).sqrt();
+                let mut cs = dot(sub(p, lp), axis) / dist;
+                if r > 0.0 {
+                    let sin_e = (r / dist).min(1.0);
+                    let cos_e = (1.0 - sin_e * sin_e).max(0.0).sqrt();
+                    let sin_i = (1.0 - cs * cs).max(0.0).sqrt();
+                    cs = (cs * cos_e + sin_i * sin_e).min(1.0);
+                }
+                att = if smooth > 0.0 {
+                    let t = ((cs - cos_half) / smooth).clamp(0.0, 1.0);
+                    t * t * (3.0 - 2.0 * t)
+                } else if cs > cos_half {
+                    1.0
+                } else {
+                    0.0
+                };
+                if att <= 0.0 {
+                    return 0.0;
+                }
+            }
+            let intensity = if r > 0.0 {
+                lum(l.le).max(1e-8) * PI * r * r
+            } else {
+                lum(l.le).max(1e-8)
+            };
+            intensity * att / d2
+        }
+        LightShape::Sun { .. } => lum(l.le).max(1e-8),
+    }
+}
+
+/// Exact discrete selection probability for light entry `target` at world point `p`.
+/// Must match `select_light` identically for unbiased MIS.
+#[inline]
+fn light_sel_pdf(ls: &LightSet, p: [f32; 3], target: usize) -> f32 {
+    let n = ls.sel_pdf.len();
+    if n == 0 {
+        return 0.0;
+    }
+    if n > MAX_LOCAL_LIGHTS {
+        return ls.sel_pdf[target];
+    }
+    if n == 1 {
+        return if light_local_weight(ls, p, 0) > 0.0 { 1.0 } else { 0.0 };
+    }
+    let mut sum_w = 0.0f32;
+    let mut n_pos = 0u32;
+    let mut tw = 0.0f32;
+    for i in 0..n {
+        let w = light_local_weight(ls, p, i);
+        if w > 0.0 {
+            sum_w += w;
+            n_pos += 1;
+            if i == target {
+                tw = w;
+            }
+        }
+    }
+    if sum_w <= 0.0 || n_pos == 0 || tw <= 0.0 {
+        return 0.0;
+    }
+    (1.0 - LIGHT_MIX_FLOOR) * (tw / sum_w) + LIGHT_MIX_FLOOR / (n_pos as f32)
+}
+
+#[inline]
+fn select_light(ls: &LightSet, p: [f32; 3], u: f32) -> Option<(usize, f32)> {
+    let n = ls.sel_pdf.len();
+    if n == 0 {
+        return None;
+    }
+    if n > MAX_LOCAL_LIGHTS {
+        let idx = find_cdf(&ls.sel_cdf, u);
+        let psel = ls.sel_pdf[idx];
+        return (psel > 0.0).then_some((idx, psel));
+    }
+    if n == 1 {
+        return (light_local_weight(ls, p, 0) > 0.0).then_some((0, 1.0));
+    }
+    let mut ws = [0.0f32; MAX_LOCAL_LIGHTS];
+    let mut sum_w = 0.0f32;
+    let mut n_pos = 0u32;
+    let mut last_pos = 0usize;
+    for (i, slot) in ws.iter_mut().enumerate().take(n) {
+        let w = light_local_weight(ls, p, i);
+        *slot = w;
+        if w > 0.0 {
+            sum_w += w;
+            n_pos += 1;
+            last_pos = i;
+        }
+    }
+    if sum_w <= 0.0 || n_pos == 0 {
+        return None;
+    }
+    let inv_sum = (1.0 - LIGHT_MIX_FLOOR) / sum_w;
+    let floor_p = LIGHT_MIX_FLOOR / (n_pos as f32);
+    let mut acc = 0.0f32;
+    for (i, &w) in ws.iter().enumerate().take(n) {
+        if w > 0.0 {
+            let prob = w * inv_sum + floor_p;
+            acc += prob;
+            if u < acc || i == last_pos {
+                return Some((i, prob));
+            }
+        }
+    }
+    None
 }
 
 #[inline]
@@ -842,15 +1017,7 @@ struct LightSample {
 }
 
 fn sample_light(ls: &LightSet, env: &EnvMap, tris: &[PackedTri], p: [f32; 3], u: [f32; 4]) -> Option<LightSample> {
-    let n = ls.sel_pdf.len();
-    if n == 0 {
-        return None;
-    }
-    let idx = find_cdf(&ls.sel_cdf, u[0]);
-    let psel = ls.sel_pdf[idx];
-    if psel <= 0.0 {
-        return None;
-    }
+    let (idx, psel) = select_light(ls, p, u[0])?;
     if Some(idx) == ls.env_entry {
         let (d, le, pdf) = env.sample(u[1], u[2])?;
         return Some(LightSample {
@@ -1873,119 +2040,259 @@ fn sample_vol_distance(ctx: &Ctx, o: [f32; 3], d: [f32; 3], t_geo: f32, u0: f32,
 // pixels. No light sampling, Russian roulette, or indirect glossy blur is used.
 fn specular_guide(
     ctx: &Ctx,
-    mut o: [f32; 3],
-    mut d: [f32; 3],
+    o0: [f32; 3],
+    d0: [f32; 3],
     first: Option<Hit>,
-    mut s: Sampler,
-    mut path_len: f32,
+    _s: Sampler,
+    path_len0: f32,
 ) -> ([f32; 3], [f32; 3]) {
-    let mut hit = first;
-    let mut tp = [1.0; 3];
-    for _ in 0..32 {
-        let Some(h) = hit else {
-            return (mul(tp, ctx.env.eval(d).map(|v| v.min(1.0))), [0.0; 3]);
-        };
-        let tri = &ctx.cpu_tris()[h.tri as usize];
-        let mi = &ctx.mats[tri.mat_idx as usize];
-        let p = add(o, scale(d, h.t));
-        path_len += h.t;
-        let u = s.next4();
-        if u[0] < mi.alpha_pass(tri, Some([h.u, h.v])) {
-            o = p;
-        } else {
-            let wi = neg(d);
-            let backfacing = dot(tri.geo_n, wi) < 0.0;
-            let ng = if backfacing { neg(tri.geo_n) } else { tri.geo_n };
-            let mut n = tri.interpolate_normal(h.u, h.v);
-            let (base, rough) = if mi.has_proc {
-                let inv = &ctx.obj_inv[tri.obj_idx as usize];
-                let co = xform_point(inv, p);
-                let hc = eval_height(&mi.m.procedural, co);
-                let ts = graph_from_fac(&mi.m.procedural, mi.m.base_color, mi.m.roughness, hc);
-                if let Some((strength, distance)) = mi.bump {
-                    let eps = (0.1 * path_len * ctx.pixel_spread).max(1e-5);
-                    let (tt, bb) = make_frame(n);
-                    let hx = eval_height(&mi.m.procedural, add(co, xform_dir(inv, scale(tt, eps))));
-                    let hy = eval_height(&mi.m.procedural, add(co, xform_dir(inv, scale(bb, eps))));
-                    let grad = add(scale(tt, (hx - hc) / eps), scale(bb, (hy - hc) / eps));
-                    let nb = normalize(sub(n, scale(grad, distance)));
-                    n = normalize(add(scale(nb, strength), scale(n, 1.0 - strength)));
-                }
-                (ts.albedo, ts.roughness)
-            } else {
-                (mi.m.base_color, mi.m.roughness)
-            };
-            let surf = mi.surface(tri, h.u, h.v, base, rough, n);
-            n = surf.normal;
-            if backfacing {
-                n = neg(n);
-            }
-            let cl = build_closure(
-                mi,
-                surf.base,
-                surf.rough,
-                surf.metallic,
-                surf.emission,
-                n,
-                ng,
-                wi,
-                backfacing,
-                0.0,
-            );
-            let mut diff_alb = [0.0; 3];
-            let mut spec_alb = [0.0; 3];
-            let mut nsum = [0.0; 3];
-            let mut spec_w = 0.0;
-            for l in &cl.lobes[..cl.n] {
-                if is_delta_guide(l) {
-                    spec_alb = add(spec_alb, l.albedo);
-                    spec_w += l.sw;
-                } else {
-                    diff_alb = add(diff_alb, l.albedo);
-                }
-                nsum = add(nsum, scale(l.n, l.sw));
-            }
-            if spec_w <= 0.0 || spec_w < 0.75 * cl.sw_sum {
-                return (
-                    mul(tp, diff_alb),
-                    normalize(if dot(nsum, nsum) > 0.0 { nsum } else { n }),
-                );
-            }
-            let mut target = u[1] * spec_w;
-            let mut selected = None;
-            for l in &cl.lobes[..cl.n] {
-                if is_delta_guide(l) {
-                    selected = Some(l);
-                    target -= l.sw;
-                    if target < 0.0 {
-                        break;
-                    }
-                }
-            }
-            let l = selected.expect("positive delta lobe weight");
-            let ci = dot(wi, l.n).max(0.0);
-            let refl = sub(scale(l.n, 2.0 * ci), wi);
-            let mut wo = refl;
-            if l.kind == LobeKind::Glass {
-                let (fr, ct) = fresnel_dielectric(ci, l.eta);
-                let pr = fr / (fr + (1.0 - fr) * avg(l.tint_t)).max(1e-12);
-                if u[2] >= pr && ct > 0.0 {
-                    let inv = 1.0 / l.eta;
-                    let refr = normalize(sub(scale(l.n, ci * inv - ct), scale(wi, inv)));
-                    if dot(ng, refr) < 0.0 {
-                        wo = refr;
-                    }
-                }
-            }
-            tp = mul(tp, spec_alb);
-            d = wo;
-            o = offset_origin(p, ng, d);
-        }
-        hit = intersect(ctx.bvh4(), o, d, f32::INFINITY, h.tri);
+    struct Branch {
+        o: [f32; 3],
+        d: [f32; 3],
+        tp: [f32; 3],
+        skip: u32,
+        contact: Option<u32>,
+        step: u32,
+        path_len: f32,
     }
-    // Bounded cost on trapped mirror paths; unlike radiance, no energy is lost
-    // by terminating the auxiliary guide after the cap.
-    (mul(tp, ctx.env.eval(d).map(|v| v.min(1.0))), [0.0; 3])
+    let mut alb = [0.0f32; 3];
+    let mut nsum = [0.0f32; 3];
+    let mut stack: Vec<Branch> = Vec::with_capacity(6);
+    let mut o = o0;
+    let mut d = d0;
+    let mut tp = [1.0f32; 3];
+    let mut skip = u32::MAX;
+    let mut contact: Option<u32> = None;
+    let mut step = 0u32;
+    let mut path_len = path_len0;
+    let mut hit = first;
+    let mut have_hit = true;
+    let mut budget = 0u32;
+
+    while budget < 32 {
+        budget += 1;
+        if !have_hit {
+            hit = ctx.beauty_hit(o, d, skip, contact.take());
+            have_hit = true;
+        }
+        let mut pop = false;
+        let t_geo = hit.as_ref().map(|h| h.t).unwrap_or(f32::INFINITY);
+        if step > 0 {
+            let mut t_lt = t_geo;
+            let mut hit_le: Option<[f32; 3]> = None;
+            for l in &ctx.lights.analytic {
+                if let LightShape::Rect { c, u, v, lu, lv, n } = &l.shape {
+                    if let Some(tl) = rect_intersect(o, d, *c, *u, *v, *lu, *lv, *n) {
+                        if tl < t_lt {
+                            t_lt = tl;
+                            hit_le = Some(l.le);
+                        }
+                    }
+                }
+            }
+            if let Some(le) = hit_le {
+                alb = add(alb, mul(tp, le.map(|v| v.min(4.0))));
+                pop = true;
+            }
+        }
+        if !pop && (hit.is_none() || step >= 12) {
+            alb = add(alb, mul(tp, ctx.env.eval(d).map(|v| v.min(4.0))));
+            pop = true;
+        }
+        if !pop {
+            let h = hit.as_ref().unwrap();
+            let tri = &ctx.cpu_tris()[h.tri as usize];
+            let mi = &ctx.mats[tri.mat_idx as usize];
+            let contact_flag = ctx.contact_pairs().flags[h.tri as usize];
+            let p = if contact_flag > 1.5 {
+                add(tri.v0, add(scale(tri.e1, h.u), scale(tri.e2, h.v)))
+            } else {
+                add(o, scale(d, h.t))
+            };
+            path_len += h.t;
+            let a_pass = mi.alpha_pass(tri, Some([h.u, h.v])).clamp(0.0, 1.0);
+            let a_surf = 1.0 - a_pass;
+            if a_pass > 1e-4 {
+                let pass_tp = scale(tp, a_pass);
+                let pass_contact = (contact_flag > 1.5).then_some(h.tri);
+                if a_surf <= 1e-4 {
+                    o = p;
+                    skip = h.tri;
+                    contact = pass_contact;
+                    step += 1;
+                    have_hit = false;
+                    continue;
+                }
+                if maxc(pass_tp) >= 0.02 && stack.len() < 6 {
+                    stack.push(Branch {
+                        o: p,
+                        d,
+                        tp: pass_tp,
+                        skip: h.tri,
+                        contact: pass_contact,
+                        step: step + 1,
+                        path_len,
+                    });
+                }
+                tp = scale(tp, a_surf);
+            }
+            if maxc(tp) < 0.015 {
+                pop = true;
+            } else {
+                let wi = neg(d);
+                let backfacing = dot(tri.geo_n, wi) < 0.0;
+                let ng = if backfacing { neg(tri.geo_n) } else { tri.geo_n };
+                let mut n = tri.interpolate_normal(h.u, h.v);
+                let (base, rough) = if mi.has_proc {
+                    let inv = &ctx.obj_inv[tri.obj_idx as usize];
+                    let co = xform_point(inv, p);
+                    let hc = eval_height(&mi.m.procedural, co);
+                    let ts = graph_from_fac(&mi.m.procedural, mi.m.base_color, mi.m.roughness, hc);
+                    if let Some((strength, distance)) = mi.bump {
+                        let eps = (0.1 * path_len * ctx.pixel_spread).max(1e-5);
+                        let (tt, bb) = make_frame(n);
+                        let hx = eval_height(&mi.m.procedural, add(co, xform_dir(inv, scale(tt, eps))));
+                        let hy = eval_height(&mi.m.procedural, add(co, xform_dir(inv, scale(bb, eps))));
+                        let grad = add(scale(tt, (hx - hc) / eps), scale(bb, (hy - hc) / eps));
+                        let nb = normalize(sub(n, scale(grad, distance)));
+                        n = normalize(add(scale(nb, strength), scale(n, 1.0 - strength)));
+                    }
+                    (ts.albedo, ts.roughness)
+                } else {
+                    (mi.m.base_color, mi.m.roughness)
+                };
+                let surf = mi.surface(tri, h.u, h.v, base, rough, n);
+                n = surf.normal;
+                if backfacing {
+                    n = neg(n);
+                }
+                let cl = build_closure(
+                    mi,
+                    surf.base,
+                    surf.rough,
+                    surf.metallic,
+                    surf.emission,
+                    n,
+                    ng,
+                    wi,
+                    backfacing,
+                    0.0,
+                );
+                let mut diff_alb = [0.0; 3];
+                let mut spec_alb = [0.0; 3];
+                let mut lnsum = [0.0; 3];
+                let mut spec_w = 0.0;
+                let mut glass_lobe = None;
+                let mut spec_lobe = None;
+                for l in &cl.lobes[..cl.n] {
+                    if is_delta_guide(l) {
+                        spec_alb = add(spec_alb, l.albedo);
+                        spec_w += l.sw;
+                        if l.kind == LobeKind::Glass {
+                            glass_lobe = Some(l);
+                        } else if spec_lobe.is_none() {
+                            spec_lobe = Some(l);
+                        }
+                    } else {
+                        diff_alb = add(diff_alb, l.albedo);
+                    }
+                    lnsum = add(lnsum, scale(l.n, l.sw));
+                }
+                if spec_w <= 0.0 || spec_w < 0.75 * cl.sw_sum || maxc(cl.emission) > 0.0 {
+                    let hit_alb = add(diff_alb, cl.emission).map(|v| v.min(4.0));
+                    alb = add(alb, mul(tp, hit_alb));
+                    let hn = normalize(if dot(lnsum, lnsum) > 0.0 { lnsum } else { n });
+                    nsum = add(nsum, scale(hn, avg(tp)));
+                    pop = true;
+                } else {
+                    let l = glass_lobe.or(spec_lobe).expect("positive delta lobe");
+                    let ci = dot(wi, l.n).max(0.0);
+                    let refl = sub(scale(l.n, 2.0 * ci), wi);
+                    let use_exact = (mi.m.transmission > WEIGHT_CUTOFF && contact_flag > 0.5) || contact_flag > 1.5;
+                    let next_tp = mul(tp, spec_alb);
+                    if l.kind == LobeKind::Glass {
+                        let (fr, ct) = fresnel_dielectric(ci, l.eta);
+                        let pr = fr / (fr + (1.0 - fr) * avg(l.tint_t)).max(1e-12);
+                        let refr_dir = if ct > 0.0 {
+                            let inv = 1.0 / l.eta;
+                            let rr = normalize(sub(scale(l.n, ci * inv - ct), scale(wi, inv)));
+                            (dot(ng, rr) < 0.0).then_some(rr)
+                        } else {
+                            None
+                        };
+                        if let Some(refr) = refr_dir {
+                            let r_tp = scale(next_tp, pr);
+                            let t_tp = scale(next_tp, 1.0 - pr);
+                            if maxc(r_tp) >= 0.01 && stack.len() < 6 {
+                                stack.push(Branch {
+                                    o: if use_exact { p } else { offset_origin(p, ng, refl) },
+                                    d: refl,
+                                    tp: r_tp,
+                                    skip: if use_exact { h.tri } else { u32::MAX },
+                                    contact: use_exact.then_some(h.tri),
+                                    step: step + 1,
+                                    path_len,
+                                });
+                            }
+                            if maxc(t_tp) >= 0.015 {
+                                o = if use_exact { p } else { offset_origin(p, ng, refr) };
+                                d = refr;
+                                tp = t_tp;
+                                skip = if use_exact { h.tri } else { u32::MAX };
+                                contact = use_exact.then_some(h.tri);
+                                step += 1;
+                                have_hit = false;
+                                continue;
+                            }
+                            pop = true;
+                        } else if maxc(next_tp) >= 0.015 {
+                            o = if use_exact { p } else { offset_origin(p, ng, refl) };
+                            d = refl;
+                            tp = next_tp;
+                            skip = if use_exact { h.tri } else { u32::MAX };
+                            contact = use_exact.then_some(h.tri);
+                            step += 1;
+                            have_hit = false;
+                            continue;
+                        } else {
+                            pop = true;
+                        }
+                    } else if maxc(next_tp) >= 0.015 {
+                        o = if use_exact { p } else { offset_origin(p, ng, refl) };
+                        d = refl;
+                        tp = next_tp;
+                        skip = if use_exact { h.tri } else { u32::MAX };
+                        contact = use_exact.then_some(h.tri);
+                        step += 1;
+                        have_hit = false;
+                        continue;
+                    } else {
+                        pop = true;
+                    }
+                }
+            }
+        }
+        if pop {
+            if let Some(b) = stack.pop() {
+                o = b.o;
+                d = b.d;
+                tp = b.tp;
+                skip = b.skip;
+                contact = b.contact;
+                step = b.step;
+                path_len = b.path_len;
+                have_hit = false;
+            } else {
+                break;
+            }
+        }
+    }
+    let nrm = if dot(nsum, nsum) > 1e-12 {
+        normalize(nsum)
+    } else {
+        [0.0; 3]
+    };
+    (alb, nrm)
 }
 
 #[cfg(test)]
@@ -2282,7 +2589,7 @@ fn trace_path<const SPLIT: bool>(
                     if let Some(t) = rect_intersect(o, d, *c, *u, *v, *lu, *lv, *n) {
                         if t < t_geo {
                             let (_, pdf_sa) = rect_sample(mis_origin, *c, *u, *lu, *v, *lv, None);
-                            let lp = pdf_sa * ctx.lights.sel_pdf[li];
+                            let lp = pdf_sa * light_sel_pdf(&ctx.lights, mis_origin, li);
                             let w = if mis_pdf > 0.0 {
                                 power_heuristic(mis_pdf, lp)
                             } else {
@@ -2298,6 +2605,10 @@ fn trace_path<const SPLIT: bool>(
                                 c_lt = mul(c_lt, tr);
                             }
                             add_path_contribution::<SPLIT>(&mut out, split.branch, split, c_lt, bounce as i32 - 1);
+                            if aov_open {
+                                out.albedo = mul(aov_tp, l.le.map(|v| v.min(4.0)));
+                                aov_open = false;
+                            }
                         }
                     }
                 }
@@ -2372,13 +2683,13 @@ fn trace_path<const SPLIT: bool>(
             let w = if camera_ray || mis_pdf <= 0.0 {
                 1.0
             } else if let Some(e) = ctx.lights.env_entry {
-                power_heuristic(mis_pdf, ctx.env.pdf(d) * ctx.lights.sel_pdf[e])
+                power_heuristic(mis_pdf, ctx.env.pdf(d) * light_sel_pdf(&ctx.lights, mis_origin, e))
             } else {
                 1.0
             };
             add_path_contribution::<SPLIT>(&mut out, split.branch, split, scale(mul(tp, le), w), bounce as i32 - 1);
             if aov_open {
-                out.albedo = mul(aov_tp, [le[0].min(1.0), le[1].min(1.0), le[2].min(1.0)]);
+                out.albedo = mul(aov_tp, [le[0].min(4.0), le[1].min(4.0), le[2].min(4.0)]);
             }
             break;
         };
@@ -2403,7 +2714,7 @@ fn trace_path<const SPLIT: bool>(
             let ua = s.next1();
             if ua < pass {
                 n_transp += 1;
-                if n_transp >= MAX_TRANSPARENT {
+                if n_transp > MAX_TRANSPARENT {
                     break;
                 }
                 if contact_flag > 1.5 {
@@ -2478,7 +2789,7 @@ fn trace_path<const SPLIT: bool>(
                 n_transp += 1;
             }
             skip = h.tri;
-            if bounce >= ctx.max_bounce || n_transp >= MAX_TRANSPARENT {
+            if bounce >= ctx.max_bounce || n_transp > MAX_TRANSPARENT {
                 break;
             }
             continue;
@@ -2532,7 +2843,7 @@ fn trace_path<const SPLIT: bool>(
                     let pm = ml.pm;
                     let cos_l = dot(tri.geo_n, d).abs().max(1e-6);
                     let delta = sub(p, mis_origin);
-                    let lp = ctx.lights.sel_pdf[me] * pm / ml.area * dot(delta, delta) / cos_l;
+                    let lp = light_sel_pdf(&ctx.lights, mis_origin, me) * pm / ml.area * dot(delta, delta) / cos_l;
                     power_heuristic(mis_pdf, lp)
                 } else {
                     1.0
@@ -2569,8 +2880,9 @@ fn trace_path<const SPLIT: bool>(
                 nsum = add(nsum, scale(l.n, l.sw));
                 sum_w += l.sw;
             }
-            if sum_w == 0.0 || nonspec_w * 4.0 > sum_w {
-                out.albedo = mul(aov_tp, diff_alb);
+            if sum_w == 0.0 || nonspec_w * 4.0 > sum_w || maxc(cl.emission) > 0.0 {
+                let alb = add(diff_alb, cl.emission).map(|v| v.min(4.0));
+                out.albedo = mul(aov_tp, alb);
                 out.normal = normalize(if dot(nsum, nsum) > 0.0 { nsum } else { n });
                 aov_open = false;
             } else {
@@ -3015,14 +3327,19 @@ impl CpuCam {
 /// Recompute the guide AOVs of pixels whose center ray sees smooth glass or mirror. Camera samples and ideal-path
 /// choices are coherent between pixels, while the original path trace and direct (non-specular) guides remain
 /// unchanged. Returns the albedo and normal sums scaled to `n` samples (`spp` picks the guide sample count).
-fn cpu_ideal_guide(ctx: &Ctx, cam: &CpuCam, px: usize, py: usize, spp: u32, n: f32) -> Option<([f32; 3], [f32; 3])> {
+fn cpu_ideal_guide(ctx: &Ctx, cam: &CpuCam, px: usize, py: usize, _spp: u32, n: f32) -> Option<([f32; 3], [f32; 3])> {
     let dir = cam.dir(px as f32 + 0.5, py as f32 + 0.5);
     let center = intersect(ctx.bvh4(), cam.eye, dir, f32::INFINITY, u32::MAX)?;
     let mi = &ctx.mats[ctx.cpu_tris()[center.tri as usize].mat_idx as usize];
     if !wants_ideal_guide(mi) {
         return None;
     }
-    let guide_spp = spp.clamp(16, 32);
+    let has_transp = ctx
+        .mats
+        .iter()
+        .any(|m| m.transparency > 0.0 || m.maps.as_ref().is_some_and(|mp| mp.has_alpha()));
+    let has_transm = ctx.mats.iter().any(|m| m.m.transmission > 1e-5);
+    let guide_spp = if !has_transm || has_transp { 2 } else { 8 };
     let mut sa = [0.0f32; 3];
     let mut sn = [0.0f32; 3];
     for si in 0..guide_spp {
@@ -3275,7 +3592,12 @@ fn render_cpu_impl<const SPLIT: bool>(
                     if let Some(center) = intersect(ctx.bvh4(), eye_f, dir, f32::INFINITY, u32::MAX) {
                         let mi = &ctx.mats[ctx.cpu_tris()[center.tri as usize].mat_idx as usize];
                         if wants_ideal_guide(mi) {
-                            let guide_spp = spp.clamp(16, 32);
+                            let has_transp = ctx
+        .mats
+        .iter()
+        .any(|m| m.transparency > 0.0 || m.maps.as_ref().is_some_and(|mp| mp.has_alpha()));
+    let has_transm = ctx.mats.iter().any(|m| m.m.transmission > 1e-5);
+    let guide_spp = if !has_transm || has_transp { 2 } else { 8 };
                             sa = [0.0; 3];
                             sn = [0.0; 3];
                             for si in 0..guide_spp {
@@ -3603,6 +3925,8 @@ pub(crate) enum PendingAnimFrame {
     #[cfg(target_os = "macos")]
     Gpu(crate::metal_pt::PendingGpuFrame, crate::temporal::CameraFrame),
     #[cfg(target_os = "macos")]
+    GpuRgba(Box<crate::metal_pt::DeferredRgbaFrame>),
+    #[cfg(target_os = "macos")]
     GpuCache {
         epoch: usize,
         phase: usize,
@@ -3638,7 +3962,7 @@ impl AnimPostprocess {
             temporal: _temporal_stability
                 .then(|| crate::temporal::TemporalFilter::new(_width as usize, _height as usize)),
             #[cfg(target_os = "macos")]
-            metal_post: if _temporal_stability && neoblender_ir::envvar::var("ANIM_GPU_POST").is_ok_and(|s| s == "1") {
+            metal_post: if _temporal_stability && neoblender_ir::envvar::var("ANIM_GPU_POST").map_or(true, |s| s != "0") {
                 crate::metal_post::MetalPost::new(_width, _height)
                     .map_err(|e| eprintln!("hb: GPU postprocess: {e}"))
                     .ok()
@@ -3663,6 +3987,8 @@ impl AnimPostprocess {
             PendingAnimFrame::Ready(img) => Ok(img),
             #[cfg(target_os = "macos")]
             PendingAnimFrame::Gpu(frame, cam) => Ok(self.finish_gpu(frame.finish()?, cam)),
+            #[cfg(target_os = "macos")]
+            PendingAnimFrame::GpuRgba(mut frame) => frame.finish_image(),
             #[cfg(target_os = "macos")]
             PendingAnimFrame::GpuCache { epoch, phase, source } => {
                 if self.static_epoch != Some(epoch) {
@@ -3742,6 +4068,8 @@ pub struct AnimSequenceRenderer {
     gpu: Option<crate::metal_pt::GpuAnimSession>,
     #[cfg(target_os = "macos")]
     secondary: Option<(crate::bvh::IncrementalSceneTris, crate::metal_pt::GpuAnimSession)>,
+    #[cfg(target_os = "macos")]
+    zero_copy_post: Option<crate::metal_post::MetalPost>,
     temporal_enabled: bool,
     postprocess: Option<AnimPostprocess>,
     width: u32,
@@ -3770,6 +4098,7 @@ impl AnimSequenceRenderer {
             denoise,
             temporal_stability,
             false,
+            false,
         )
     }
 
@@ -3783,6 +4112,7 @@ impl AnimSequenceRenderer {
         denoise: bool,
         temporal_stability: bool,
         _allow_gpu_pipeline: bool,
+        _allow_zero_copy: bool,
     ) -> Self {
         let w = width.max(1);
         let h = height.max(1);
@@ -3886,6 +4216,26 @@ impl AnimSequenceRenderer {
         #[cfg(not(target_os = "macos"))]
         let gpu_pipeline_slots = 0;
 
+        #[cfg(target_os = "macos")]
+        let zero_copy_post = if used_gpu
+            && secondary.is_none()
+            && _allow_zero_copy
+            && neoblender_ir::envvar::var("ANIM_GPU_POST").map_or(true, |s| s != "0")
+            && neoblender_ir::envvar::var_os("NN_PROFILE").is_none()
+        {
+            crate::metal_post::MetalPost::new(w, h).ok()
+        } else {
+            None
+        };
+        #[cfg(target_os = "macos")]
+        let postprocess = Some(if zero_copy_post.is_some() {
+            AnimPostprocess::new(w, h, false)
+        } else {
+            AnimPostprocess::new(w, h, temporal_stability)
+        });
+        #[cfg(not(target_os = "macos"))]
+        let postprocess = Some(AnimPostprocess::new(w, h, temporal_stability));
+
         Self {
             #[cfg(target_os = "macos")]
             inc,
@@ -3893,8 +4243,10 @@ impl AnimSequenceRenderer {
             gpu,
             #[cfg(target_os = "macos")]
             secondary,
+            #[cfg(target_os = "macos")]
+            zero_copy_post,
             temporal_enabled: temporal_stability,
-            postprocess: Some(AnimPostprocess::new(w, h, temporal_stability)),
+            postprocess,
             width: w,
             height: h,
             samples: samples.max(1),
@@ -4064,6 +4416,7 @@ impl AnimSequenceRenderer {
                         is_last,
                         need_aovs,
                         false,
+                        None,
                     ) {
                         Ok(Some(out)) => result_gpu = Some(out),
                         Ok(None) => {}
@@ -4088,6 +4441,13 @@ impl AnimSequenceRenderer {
                     to_pt_cam(&c1, ap1, foc1)
                 });
                 let tt = Instant::now();
+                let zc = if pt_c1.is_none() && !defer {
+                    self.zero_copy_post
+                        .as_mut()
+                        .map(|p| (p, cam_main, self.temporal_enabled))
+                } else {
+                    None
+                };
                 if let Ok(Some(out)) = gpu.trace_substep(
                     &pt_c0,
                     pt_c1.as_ref(),
@@ -4101,6 +4461,7 @@ impl AnimSequenceRenderer {
                     true,
                     need_aovs,
                     defer,
+                    zc,
                 ) {
                     result_gpu = Some(out);
                 }
@@ -4109,7 +4470,10 @@ impl AnimSequenceRenderer {
 
             if let Some(frame_out) = result_gpu {
                 self.stats.frames_rendered += 1;
-                return PendingAnimFrame::Gpu(frame_out, cam_main);
+                return match frame_out {
+                    crate::metal_pt::PendingGpuFrame::Rgba(rgba) => PendingAnimFrame::GpuRgba(rgba),
+                    other => PendingAnimFrame::Gpu(other, cam_main),
+                };
             }
         }
 

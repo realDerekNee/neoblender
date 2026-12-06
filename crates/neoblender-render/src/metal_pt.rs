@@ -29,7 +29,7 @@ const PRECOMPILED_LIB: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/metal_p
 /// command buffer stays far below the GPU watchdog (~100 ms on the slowest showcase scene).
 const PATHS_PER_DISPATCH: usize = 8_000_000;
 
-fn paired_flags(tris: &[crate::bvh::PackedTri], mats: &[MatG]) -> Vec<(f32, [f32; 3])> {
+fn paired_flags(tris: &[crate::bvh::PackedTri], mats: &[MatG]) -> (Vec<(f32, [f32; 3])>, Vec<u32>) {
     let pairs = crate::contact_pair::build_metal(tris, |i| mats[i as usize].p1[2] > 1e-5);
     let flags = pairs.flags;
     if neoblender_ir::envvar::var_os("CONTACT_STATS").is_some() {
@@ -40,24 +40,37 @@ fn paired_flags(tris: &[crate::bvh::PackedTri], mats: &[MatG]) -> Vec<(f32, [f32
             flags.len()
         );
     }
-    flags
+    let n_tris = tris.len();
+    let mut flat_partners = vec![0u32; n_tris];
+    let per_tri = flags
         .into_iter()
         .zip(pairs.partners)
+        .zip(pairs.near_partners)
         .enumerate()
-        .map(|(source, (flag, partners))| {
-            let mut data = [0.; 3];
-            if flag == 2. && !partners.is_empty() && partners.len() <= 3 && partners.iter().all(|&i| i < 16_777_215) {
-                for (i, idx) in partners.into_iter().enumerate() {
-                    data[i] = (idx + 1) as f32;
+        .map(|(source, ((flag, partners), near))| {
+            let data = [0.; 3];
+            if flag == 2. && !partners.is_empty() {
+                let bounds = crate::contact_pair::partner_bounds(tris, source, &partners);
+                if partners.len() <= 255 && flat_partners.len() < (1 << 24) {
+                    let off = flat_partners.len() as u32;
+                    let cnt = partners.len() as u32;
+                    flat_partners[source] = (off << 8) | cnt;
+                    flat_partners.extend_from_slice(&partners);
+                    (3., bounds)
+                } else {
+                    (flag, bounds)
                 }
-                (3., data)
-            } else if flag == 2. {
-                (flag, crate::contact_pair::partner_bounds(tris, source, &partners))
+            } else if flag == 1. && !near.is_empty() {
+                (flag, crate::contact_pair::partner_bounds(tris, source, &near))
             } else {
                 (flag, data)
             }
         })
-        .collect()
+        .collect();
+    if flat_partners.is_empty() {
+        flat_partners.push(0);
+    }
+    (per_tri, flat_partners)
 }
 
 /// Resident metadata is valid until the changed triangle bounds can reach a
@@ -65,18 +78,57 @@ fn paired_flags(tris: &[crate::bvh::PackedTri], mats: &[MatG]) -> Vec<(f32, [f32
 /// conservative check uses the *union* of the old and new bounds, so a pair
 /// which moves away is invalidated as well. No scene-specific object names.
 struct ContactCache {
+    glass_overall: ([f32; 3], [f32; 3]),
+    /// Conservative 8x8x8 occupancy bitset over `glass_overall` (expanded by margin).
+    glass_grid: [u64; 8],
+    glass_inv_cell: [f32; 3],
     glass_bounds: Vec<([f32; 3], [f32; 3])>,
     scale: f32,
 }
 impl ContactCache {
     fn new(tris: &[crate::bvh::PackedTri], mats: &[MatG]) -> Self {
+        let mut glass_bounds: Vec<_> = tris
+            .iter()
+            .filter(|t| mats[t.mat_idx as usize].p1[2] > 1e-5)
+            .map(|t| t.aabb())
+            .collect();
+        glass_bounds.sort_unstable_by(|a, b| a.0[0].total_cmp(&b.0[0]));
+        let mut glo = [f32::INFINITY; 3];
+        let mut ghi = [f32::NEG_INFINITY; 3];
+        for (a, b) in &glass_bounds {
+            for k in 0..3 {
+                glo[k] = glo[k].min(a[k]);
+                ghi[k] = ghi[k].max(b[k]);
+            }
+        }
+        let scale = Self::scale(tris);
+        let margin = scale * (512. * f32::EPSILON) + 1. / 65536.;
+        let mut glass_grid = [0u64; 8];
+        let mut glass_inv_cell = [0.0f32; 3];
+        if !glass_bounds.is_empty() {
+            for k in 0..3 {
+                let span = (ghi[k] - glo[k]).max(1e-6);
+                glass_inv_cell[k] = 8.0 / span;
+            }
+            for &(a, b) in &glass_bounds {
+                let lo = [0, 1, 2].map(|k| (((a[k] - margin - glo[k]) * glass_inv_cell[k]).floor() as i32).clamp(0, 7) as usize);
+                let hi = [0, 1, 2].map(|k| (((b[k] + margin - glo[k]) * glass_inv_cell[k]).floor() as i32).clamp(0, 7) as usize);
+                for z in lo[2]..=hi[2] {
+                    for y in lo[1]..=hi[1] {
+                        for x in lo[0]..=hi[0] {
+                            let bit = z * 64 + y * 8 + x;
+                            glass_grid[bit >> 6] |= 1u64 << (bit & 63);
+                        }
+                    }
+                }
+            }
+        }
         Self {
-            glass_bounds: tris
-                .iter()
-                .filter(|t| mats[t.mat_idx as usize].p1[2] > 1e-5)
-                .map(|t| t.aabb())
-                .collect(),
-            scale: Self::scale(tris),
+            glass_overall: (glo, ghi),
+            glass_grid,
+            glass_inv_cell,
+            glass_bounds,
+            scale,
         }
     }
     fn scale(tris: &[crate::bvh::PackedTri]) -> f32 {
@@ -100,9 +152,8 @@ impl ContactCache {
             return true;
         }
         let margin = self.scale * (512. * f32::EPSILON) + 1. / 65536.;
+        let (glo, ghi) = self.glass_overall;
         for r in dirty {
-            let mut lo = [f32::INFINITY; 3];
-            let mut hi = [f32::NEG_INFINITY; 3];
             for i in r.clone() {
                 let t = &tris[i];
                 if mats[t.mat_idx as usize].p1[2] > 1e-5 {
@@ -110,25 +161,45 @@ impl ContactCache {
                 }
                 let (a, b) = t.aabb();
                 let v = old[i];
+                let mut lo = a;
+                let mut hi = b;
                 for k in 0..3 {
-                    lo[k] = lo[k]
-                        .min(a[k])
-                        .min(v.v0[k])
-                        .min(v.v0[k] + v.e1[k])
-                        .min(v.v0[k] + v.e2[k]);
-                    hi[k] = hi[k]
-                        .max(b[k])
-                        .max(v.v0[k])
-                        .max(v.v0[k] + v.e1[k])
-                        .max(v.v0[k] + v.e2[k]);
+                    let v0 = v.v0[k];
+                    let v1 = v0 + v.e1[k];
+                    let v2 = v0 + v.e2[k];
+                    lo[k] = lo[k].min(v0).min(v1).min(v2);
+                    hi[k] = hi[k].max(v0).max(v1).max(v2);
                 }
-            }
-            if self
-                .glass_bounds
-                .iter()
-                .any(|(a, b)| (0..3).all(|k| a[k] <= hi[k] + margin && b[k] >= lo[k] - margin))
-            {
-                return true;
+                if (0..3).any(|k| glo[k] > hi[k] + margin || ghi[k] < lo[k] - margin) {
+                    continue;
+                }
+                let clo = [0, 1, 2].map(|k| (((lo[k] - margin - glo[k]) * self.glass_inv_cell[k]).floor() as i32).clamp(0, 7) as usize);
+                let chi = [0, 1, 2].map(|k| (((hi[k] + margin - glo[k]) * self.glass_inv_cell[k]).floor() as i32).clamp(0, 7) as usize);
+                let mut cell_hit = false;
+                'grid: for z in clo[2]..=chi[2] {
+                    let row = self.glass_grid[z];
+                    if row == 0 {
+                        continue;
+                    }
+                    let xmask = (((1u64 << (chi[0] - clo[0] + 1)) - 1) << clo[0]) as u64;
+                    for y in clo[1]..=chi[1] {
+                        if (row & (xmask << (y * 8))) != 0 {
+                            cell_hit = true;
+                            break 'grid;
+                        }
+                    }
+                }
+                if !cell_hit {
+                    continue;
+                }
+                for &(ga, gb) in &self.glass_bounds {
+                    if ga[0] > hi[0] + margin {
+                        break;
+                    }
+                    if (0..3).all(|k| ga[k] <= hi[k] + margin && gb[k] >= lo[k] - margin) {
+                        return true;
+                    }
+                }
             }
         }
         false
@@ -201,6 +272,8 @@ struct Params {
     right1: [f32; 4],
     up1: [f32; 4],
     raster_lighting: [f32; 4],
+    mesh_sphere: [f32; 4],
+    light_irrad: [f32; 4],
 }
 
 /// Convert f32 to IEEE 754 binary16 (half-precision float) for compact GPU vertex normals.
@@ -428,7 +501,7 @@ struct MeshL {
     le: [f32; 4],
 }
 
-const _: () = assert!(std::mem::size_of::<Params>() == 304);
+const _: () = assert!(std::mem::size_of::<Params>() == 336);
 const _: () = assert!(std::mem::size_of::<TriG>() == 48);
 const _: () = assert!(std::mem::size_of::<MatG>() == 96);
 const _: () = assert!(std::mem::size_of::<LightG>() == 96);
@@ -609,6 +682,7 @@ struct WfPool {
     shadows_p: Buffer,
     q_a: Buffer,
     q_b: Buffer,
+    q_exact: Buffer,
     ctrl: Buffer,
 }
 
@@ -617,13 +691,15 @@ type Pso = Retained<ProtocolObject<dyn MTLComputePipelineState>>;
 struct WfCommonPsos {
     init: Pso,
     raygen: Pso,
+    raygen_refine: Pso,
     prep_step: Pso,
-    prep_shadow: Pso,
     resolve: Pso,
+    resolve_refine: Pso,
 }
 
 struct WfSpecPsos {
     intersect: Pso,
+    intersect_exact: Pso,
     shade: Pso,
     shadow: Pso,
 }
@@ -649,6 +725,7 @@ struct SceneGpuCache {
     b_mesh_alias: Buffer,
     b_t2m: Buffer,
     b_p2t: Buffer,
+    b_partners: Buffer,
     has_transparent: bool,
     n_opaque: u32,
     n_transp: usize,
@@ -695,8 +772,10 @@ struct Gpu {
     compact_guide_psos: [OnceLock<Result<Pso, String>>; 2],
     mark_guide_psos: [OnceLock<Result<Pso, String>>; 2],
     prep_guide_pso: OnceLock<Result<Pso, String>>,
-    history_seed_psos: [OnceLock<Result<Pso, String>>; 2],
-    history_validate_pso: OnceLock<Result<Pso, String>>,
+    history_init_pso: OnceLock<Result<Pso, String>>,
+    history_merge_psos: [OnceLock<Result<Pso, String>>; 2],
+    history_update_pso: OnceLock<Result<Pso, String>>,
+    render_refine_psos: [OnceLock<Result<Pso, String>>; 16],
     guide_random: Buffer,
     /// Wavefront specialized `(intersect, shade, shadow)` pipelines.
     wf_spec: [OnceLock<Result<WfSpecPsos, String>>; 16],
@@ -708,6 +787,8 @@ struct Gpu {
     acc_pool: Mutex<Option<AccPool>>,
     /// Pooled wavefront buffers reused across renders.
     wf_pool: Mutex<Option<WfPool>>,
+    /// Pooled compact guide queue and counter buffers.
+    guide_pool: Mutex<Option<(usize, Buffer, Buffer)>>,
     /// Cached GPU copy of the most recently uploaded environment map (8 MB saved per warm render).
     env_cache: Mutex<Option<EnvGpuCache>>,
     /// Cached GPU geometry + Metal acceleration structures for unchanged scenes (camera/preview/warm renders).
@@ -821,15 +902,43 @@ impl Gpu {
             .map_err(|e| e.clone())
     }
 
+    fn refine_pso(
+        &self,
+        has_transparent: bool,
+        has_volume: bool,
+        has_transmission: bool,
+        raster: bool,
+    ) -> Result<&ProtocolObject<dyn MTLComputePipelineState>, String> {
+        let idx = (has_transparent as usize)
+            | ((has_volume as usize) << 1)
+            | ((has_transmission as usize) << 2)
+            | ((raster as usize) << 3);
+        self.render_refine_psos[idx]
+            .get_or_init(|| {
+                self.make_spec_pso_features(
+                    "render_refine",
+                    has_transparent,
+                    has_volume,
+                    has_transmission,
+                    false,
+                    raster,
+                    false,
+                )
+            })
+            .as_deref()
+            .map_err(|e| e.clone())
+    }
+
     fn wf_common(&self) -> Result<&WfCommonPsos, String> {
         self.wf_common
             .get_or_init(|| {
                 Ok(WfCommonPsos {
                     init: self.make_plain_pso("wf_init")?,
                     raygen: self.make_plain_pso("wf_raygen")?,
+                    raygen_refine: self.make_plain_pso("wf_raygen_refine")?,
                     prep_step: self.make_plain_pso("wf_prep_step")?,
-                    prep_shadow: self.make_plain_pso("wf_prep_shadow")?,
                     resolve: self.make_plain_pso("wf_resolve")?,
+                    resolve_refine: self.make_plain_pso("wf_resolve_refine")?,
                 })
             })
             .as_ref()
@@ -851,6 +960,12 @@ impl Gpu {
             .get_or_init(|| {
                 Ok(WfSpecPsos {
                     intersect: self.make_spec_pso("wf_intersect", has_transparent, has_volume, has_transmission)?,
+                    intersect_exact: self.make_spec_pso(
+                        "wf_intersect_exact",
+                        has_transparent,
+                        has_volume,
+                        has_transmission,
+                    )?,
                     shade: self.make_spec_pso_features(
                         "wf_shade",
                         has_transparent,
@@ -1012,8 +1127,10 @@ fn init() -> Result<Gpu, String> {
         compact_guide_psos: [OnceLock::new(), OnceLock::new()],
         mark_guide_psos: [OnceLock::new(), OnceLock::new()],
         prep_guide_pso: OnceLock::new(),
-        history_seed_psos: [OnceLock::new(), OnceLock::new()],
-        history_validate_pso: OnceLock::new(),
+        history_init_pso: OnceLock::new(),
+        history_merge_psos: [OnceLock::new(), OnceLock::new()],
+        history_update_pso: OnceLock::new(),
+        render_refine_psos: std::array::from_fn(|_| OnceLock::new()),
         guide_random,
         wf_spec: std::array::from_fn(|_| OnceLock::new()),
         tab,
@@ -1021,6 +1138,7 @@ fn init() -> Result<Gpu, String> {
         ftab,
         acc_pool: Mutex::new(None),
         wf_pool: Mutex::new(None),
+        guide_pool: Mutex::new(None),
         env_cache: Mutex::new(None),
         scene_cache: Mutex::new(None),
         name,
@@ -1033,9 +1151,14 @@ fn init() -> Result<Gpu, String> {
 fn enqueue_ideal_guides(
     g: &Gpu,
     mut params: Params,
-    spp: u32,
+    _spp: u32,
     has_transparent: bool,
+    has_transmission: bool,
+    anim_temporal: bool,
     tris: &Buffer,
+    triv: &Buffer,
+    partners: &Buffer,
+    lights: &Buffer,
     mats: &Buffer,
     objinv: &Buffer,
     env: &Buffer,
@@ -1048,16 +1171,31 @@ fn enqueue_ideal_guides(
 ) -> Result<Retained<ProtocolObject<dyn MTLCommandBuffer>>, String> {
     params.guide_mode = guide_mode();
     params.sample_count = match params.guide_mode {
-        2 => 4,
-        3 => spp.clamp(8, 12),
-        _ => spp.clamp(16, 32),
+        2 => 2,
+        3 => 2,
+        _ => {
+            if anim_temporal && has_transparent {
+                neoblender_ir::envvar::var("ANIM_GUIDE_SPP")
+                    .ok()
+                    .and_then(|v| v.parse::<u32>().ok())
+                    .unwrap_or(1)
+                    .clamp(1, 4)
+            } else if !has_transmission || has_transparent {
+                2
+            } else {
+                8
+            }
+        }
     };
-    let lanes = neoblender_ir::envvar::var("GUIDE_COMPACT")
-        .ok()
-        .and_then(|v| v.parse::<u32>().ok())
-        .map(|n| if n == 1 { 32 } else { n })
-        .filter(|n| [2, 4, 8, 16, 32].contains(n))
-        .unwrap_or(0);
+    let lanes = match neoblender_ir::envvar::var("GUIDE_COMPACT").ok().as_deref() {
+        Some("0") => 0u32,
+        Some(v) => v
+            .parse::<u32>()
+            .ok()
+            .filter(|n| [1, 2, 4, 8, 16, 32].contains(n))
+            .unwrap_or(1),
+        None => 1u32,
+    };
     let compact = lanes != 0;
     let pso = (if compact { &g.compact_guide_psos } else { &g.guide_psos })[has_transparent as usize]
         .get_or_init(|| {
@@ -1093,44 +1231,66 @@ fn enqueue_ideal_guides(
             .as_ref()
             .map_err(|e| e.clone())?;
         let npx = params.width as usize * params.height as usize;
-        let q = g
-            .dev
-            .newBufferWithLength_options(npx * 4, MTLResourceOptions::StorageModePrivate)
-            .ok_or("guide queue")?;
-        let ctrl = buf_with(&g.dev, &[0u32; 4]).ok_or("guide count")?;
-        enc.setComputePipelineState(mark);
+        let (q, ctrl) = {
+            let mut gp = g.guide_pool.lock().map_err(|_| "guide pool lock")?;
+            if gp.as_ref().map_or(true, |p| p.0 < npx) {
+                let q = g
+                    .dev
+                    .newBufferWithLength_options((npx * 4).max(16), MTLResourceOptions::StorageModePrivate)
+                    .ok_or("guide queue")?;
+                let ctrl = g
+                    .dev
+                    .newBufferWithLength_options(16, MTLResourceOptions::StorageModePrivate)
+                    .ok_or("guide count")?;
+                *gp = Some((npx, q, ctrl));
+            }
+            let p = gp.as_ref().unwrap();
+            (p.1.clone(), p.2.clone())
+        };
+        enc.endEncoding();
+        let blit = cb.blitCommandEncoder().ok_or("guide blit")?;
+        blit.fillBuffer_range_value(&ctrl, objc2_foundation::NSRange::new(0, 16), 0);
+        blit.endEncoding();
+        let enc2 = cb.computeCommandEncoder().ok_or("guide encoder")?;
+        for a in [as_opaque, as_transp] {
+            enc2.useResource_usage(ProtocolObject::from_ref(a), MTLResourceUsage::Read);
+        }
+        for vb in vbufs {
+            enc2.useResource_usage(ProtocolObject::from_ref(&**vb), MTLResourceUsage::Read);
+        }
+        enc2.setComputePipelineState(mark);
         unsafe {
-            enc.setBytes_length_atIndex(
+            enc2.setBytes_length_atIndex(
                 NonNull::new(&params as *const Params as *mut c_void).unwrap(),
                 std::mem::size_of::<Params>(),
                 0,
             );
             for (i, b) in [tris, mats, p2t].iter().enumerate() {
-                enc.setBuffer_offset_atIndex(Some(b), 0, i + 1);
+                enc2.setBuffer_offset_atIndex(Some(b), 0, i + 1);
             }
-            enc.setAccelerationStructure_atBufferIndex(Some(as_opaque), 4);
-            enc.setAccelerationStructure_atBufferIndex(Some(as_transp), 5);
-            enc.setBuffer_offset_atIndex(Some(&q), 0, 6);
-            enc.setBuffer_offset_atIndex(Some(&ctrl), 0, 7);
+            enc2.setAccelerationStructure_atBufferIndex(Some(as_opaque), 4);
+            enc2.setAccelerationStructure_atBufferIndex(Some(as_transp), 5);
+            enc2.setBuffer_offset_atIndex(Some(&q), 0, 6);
+            enc2.setBuffer_offset_atIndex(Some(&ctrl), 0, 7);
         }
-        enc.dispatchThreads_threadsPerThreadgroup(
+        enc2.dispatchThreads_threadsPerThreadgroup(
             MTLSize {
-                width: npx,
-                height: 1,
+                width: params.width as usize,
+                height: params.height as usize,
                 depth: 1,
             },
             MTLSize {
-                width: 128,
-                height: 1,
+                width: 8,
+                height: 8,
                 depth: 1,
             },
         );
-        enc.setComputePipelineState(prep);
+        enc2.setComputePipelineState(prep);
         unsafe {
-            enc.setBuffer_offset_atIndex(Some(&ctrl), 0, 0);
-            enc.setBytes_length_atIndex(NonNull::new(&lanes as *const u32 as *mut c_void).unwrap(), 4, 1);
+            enc2.setBuffer_offset_atIndex(Some(&ctrl), 0, 0);
+            enc2.setBytes_length_atIndex(NonNull::new(&lanes as *const u32 as *mut c_void).unwrap(), 4, 1);
         }
-        enc.dispatchThreads_threadsPerThreadgroup(
+        enc2.dispatchThreads_threadsPerThreadgroup(
             MTLSize {
                 width: 1,
                 height: 1,
@@ -1142,7 +1302,42 @@ fn enqueue_ideal_guides(
                 depth: 1,
             },
         );
-        Some((q, ctrl))
+        enc2.setComputePipelineState(pso);
+        unsafe {
+            enc2.setBytes_length_atIndex(
+                NonNull::new(&params as *const Params as *mut c_void).unwrap(),
+                std::mem::size_of::<Params>(),
+                0,
+            );
+            for (i, b) in [tris, mats, objinv, env, &g.tab, &g.guide_random, &g.ftab, p2t]
+                .iter()
+                .enumerate()
+            {
+                enc2.setBuffer_offset_atIndex(Some(b), 0, i + 1);
+            }
+            enc2.setAccelerationStructure_atBufferIndex(Some(as_opaque), 9);
+            enc2.setAccelerationStructure_atBufferIndex(Some(as_transp), 10);
+            enc2.setBuffer_offset_atIndex(Some(acc_a), 0, 11);
+            enc2.setBuffer_offset_atIndex(Some(acc_n), 0, 12);
+            enc2.setBuffer_offset_atIndex(Some(&q), 0, 13);
+            enc2.setBuffer_offset_atIndex(Some(&ctrl), 0, 14);
+            enc2.setBytes_length_atIndex(NonNull::new(&lanes as *const u32 as *mut c_void).unwrap(), 4, 15);
+            enc2.setBuffer_offset_atIndex(Some(triv), 0, 16);
+            enc2.setBuffer_offset_atIndex(Some(partners), 0, 17);
+            enc2.setBuffer_offset_atIndex(Some(lights), 0, 18);
+            enc2.dispatchThreadgroupsWithIndirectBuffer_indirectBufferOffset_threadsPerThreadgroup(
+                &ctrl,
+                4,
+                MTLSize {
+                    width: 128,
+                    height: 1,
+                    depth: 1,
+                },
+            );
+        }
+        enc2.endEncoding();
+        cb.commit();
+        return Ok(cb);
     } else {
         None
     };
@@ -1163,12 +1358,18 @@ fn enqueue_ideal_guides(
         enc.setAccelerationStructure_atBufferIndex(Some(as_transp), 10);
         enc.setBuffer_offset_atIndex(Some(acc_a), 0, 11);
         enc.setBuffer_offset_atIndex(Some(acc_n), 0, 12);
+        enc.setBuffer_offset_atIndex(Some(triv), 0, 13);
+        enc.setBuffer_offset_atIndex(Some(partners), 0, 14);
+        enc.setBuffer_offset_atIndex(Some(lights), 0, 15);
     }
     if let Some((q, ctrl)) = &compact_buffers {
         unsafe {
             enc.setBuffer_offset_atIndex(Some(q), 0, 13);
             enc.setBuffer_offset_atIndex(Some(ctrl), 0, 14);
             enc.setBytes_length_atIndex(NonNull::new(&lanes as *const u32 as *mut c_void).unwrap(), 4, 15);
+            enc.setBuffer_offset_atIndex(Some(triv), 0, 16);
+            enc.setBuffer_offset_atIndex(Some(partners), 0, 17);
+            enc.setBuffer_offset_atIndex(Some(lights), 0, 18);
             enc.dispatchThreadgroupsWithIndirectBuffer_indirectBufferOffset_threadsPerThreadgroup(
                 ctrl,
                 4,
@@ -1401,7 +1602,7 @@ pub(crate) fn render(
     let cache_hit = sc_guard.as_ref().map_or(false, |sc| sc.key == scene_key);
     let mut as_build_cb = None;
     if !cache_hit {
-        let flags = paired_flags(tris, &mats);
+        let (flags, partners) = paired_flags(tris, &mats);
         let tri_g: Vec<TriG> = tris
             .iter()
             .zip(&flags)
@@ -1493,6 +1694,7 @@ pub(crate) fn render(
             b_mesh_alias: buf_with(dev, &ls.mesh_alias).ok_or("buffer")?,
             b_t2m: buf_with(dev, &ls.tri_to_mesh).ok_or("buffer")?,
             b_p2t: buf_with(dev, &prim_to_tri).ok_or("buffer")?,
+            b_partners: buf_with(dev, &partners).ok_or("buffer")?,
             has_transparent,
             n_opaque: ids[0].len() as u32,
             n_transp: ids[1].len(),
@@ -1517,6 +1719,7 @@ pub(crate) fn render(
     let b_mesh_alias = &sc.b_mesh_alias;
     let b_t2m = &sc.b_t2m;
     let b_p2t = &sc.b_p2t;
+    let b_partners = &sc.b_partners;
     let has_transparent = sc.has_transparent;
     let n_opaque = sc.n_opaque;
     let n_transp = sc.n_transp;
@@ -1581,6 +1784,8 @@ pub(crate) fn render(
             ctx.raster_ambient,
             ((ctx.raster_emission_visible as u32) | ((ctx.raster_direct_rough as u32) << 1)) as f32,
         ),
+        mesh_sphere: v4(ls.mesh_center, ls.mesh_radius),
+        light_irrad: [ls.env_irrad, ls.mesh_power, 0.0, 0.0],
         ..Default::default()
     };
 
@@ -1639,7 +1844,8 @@ pub(crate) fn render(
                 shadows_p: mk(need_shadows * 16)?,
                 q_a: mk(need_paths * 4)?,
                 q_b: mk(need_paths * 4)?,
-                ctrl: mk(64)?,
+                q_exact: mk(need_paths * 4)?,
+                ctrl: mk(96)?,
             });
         }
         let wf = wf_guard.as_ref().unwrap();
@@ -1777,7 +1983,7 @@ pub(crate) fn render(
 
                 split_pass!(0usize);
 
-                // wf_intersect
+                // wf_intersect (fast hardware pass) + optional wf_intersect_exact (contact/exact continuation)
                 enc.setComputePipelineState(&wfs.intersect);
                 unsafe {
                     enc.setAccelerationStructure_atBufferIndex(Some(as_opaque), 0);
@@ -1791,12 +1997,35 @@ pub(crate) fn render(
                     enc.setBuffer_offset_atIndex(Some(&b_tris), 0, 8);
                     enc.setBuffer_offset_atIndex(Some(&b_mats), 0, 9);
                     enc.setBuffer_offset_atIndex(Some(&b_triv), 0, 10);
+                    enc.setBuffer_offset_atIndex(Some(&wf.q_exact), 0, 11);
+                    enc.setBuffer_offset_atIndex(Some(&b_partners), 0, 12);
                     enc.dispatchThreadgroupsWithIndirectBuffer_indirectBufferOffset_threadsPerThreadgroup(
                         &wf.ctrl, 16, wf_tg,
                     );
                 }
+                if has_transmission || has_transparent {
+                    split_pass!(1usize);
+                    enc.setComputePipelineState(&wfs.intersect_exact);
+                    unsafe {
+                        enc.setAccelerationStructure_atBufferIndex(Some(as_opaque), 0);
+                        enc.setAccelerationStructure_atBufferIndex(Some(as_transp), 1);
+                        enc.setBytes_length_atIndex(params_ptr, params_len, 2);
+                        enc.setBuffer_offset_atIndex(Some(&b_p2t), 0, 3);
+                        enc.setBuffer_offset_atIndex(Some(&wf.rays), 0, 4);
+                        enc.setBuffer_offset_atIndex(Some(&wf.hits), 0, 5);
+                        enc.setBuffer_offset_atIndex(Some(&wf.q_exact), 0, 6);
+                        enc.setBuffer_offset_atIndex(Some(&wf.ctrl), 0, 7);
+                        enc.setBuffer_offset_atIndex(Some(&b_tris), 0, 8);
+                        enc.setBuffer_offset_atIndex(Some(&b_mats), 0, 9);
+                        enc.setBuffer_offset_atIndex(Some(&b_triv), 0, 10);
+                        enc.setBuffer_offset_atIndex(Some(&b_partners), 0, 11);
+                        enc.dispatchThreadgroupsWithIndirectBuffer_indirectBufferOffset_threadsPerThreadgroup(
+                            &wf.ctrl, 64, wf_tg,
+                        );
+                    }
+                }
 
-                split_pass!(1usize);
+                split_pass!(4usize);
 
                 // wf_shade
                 enc.setComputePipelineState(&wfs.shade);
@@ -1837,25 +2066,7 @@ pub(crate) fn render(
 
                 split_pass!(2usize);
 
-                // wf_prep_shadow + wf_shadow
-                enc.setComputePipelineState(&wfc.prep_shadow);
-                unsafe {
-                    enc.setBuffer_offset_atIndex(Some(&wf.ctrl), 0, 0);
-                }
-                enc.dispatchThreads_threadsPerThreadgroup(
-                    MTLSize {
-                        width: 1,
-                        height: 1,
-                        depth: 1,
-                    },
-                    MTLSize {
-                        width: 1,
-                        height: 1,
-                        depth: 1,
-                    },
-                );
-
-                split_pass!(0usize);
+                // wf_shadow (indirect threadgroup count updated atomically by wf_shade)
                 enc.setComputePipelineState(&wfs.shadow);
                 unsafe {
                     enc.setAccelerationStructure_atBufferIndex(Some(as_opaque), 0);
@@ -1993,6 +2204,7 @@ pub(crate) fn render(
                         enc.setBuffer_offset_atIndex(Some(b), 0, 23 + i);
                     }
                 }
+                enc.setBuffer_offset_atIndex(Some(&b_partners), 0, 30);
             }
             for a in accels {
                 enc.useResource_usage(ProtocolObject::from_ref(&**a), MTLResourceUsage::Read);
@@ -2031,7 +2243,12 @@ pub(crate) fn render(
             params,
             spp,
             has_transparent,
+            has_transmission,
+            false,
             b_tris,
+            b_triv,
+            b_partners,
+            b_lights,
             b_mats,
             b_objinv,
             &b_env,
@@ -2094,12 +2311,12 @@ pub(crate) fn render(
 
     if profile_passes {
         let mut prev_end = as_build_cb.as_ref().map_or(0.0, |cb| cb.GPUEndTime());
-        let mut ms = [0.0f64; 4];
+        let mut ms = [0.0f64; 5];
         for (cb, label) in cbs.iter().zip(pass_labels) {
             ms[label] += gpu_elapsed(std::slice::from_ref(cb), prev_end);
             prev_end = prev_end.max(cb.GPUEndTime());
         }
-        eprintln!("hb: gpu WF isolated passes (diagnostic, {} CBs): queue/raygen/resolve={:.2}ms traversal={:.2}ms shading={:.2}ms shadow traversal={:.2}ms", cbs.len(), ms[0], ms[1], ms[2], ms[3]);
+        eprintln!("hb: gpu WF isolated passes (diagnostic, {} CBs): queue/raygen/resolve={:.2}ms traversal={:.2}ms (fast={:.2}ms exact={:.2}ms) shading={:.2}ms shadow traversal={:.2}ms", cbs.len(), ms[0], ms[1] + ms[4], ms[1], ms[4], ms[2], ms[3]);
     }
     lap("gpu render", tp);
     let tp = std::time::Instant::now();
@@ -2181,6 +2398,7 @@ pub(crate) struct AnimFrameGpu {
 pub(crate) enum PendingGpuFrame {
     Ready(AnimFrameGpu),
     InFlight(Box<DeferredGpuFrame>),
+    Rgba(Box<DeferredRgbaFrame>),
 }
 
 impl PendingGpuFrame {
@@ -2188,6 +2406,101 @@ impl PendingGpuFrame {
         match self {
             Self::Ready(img) => Ok(img),
             Self::InFlight(mut f) => f.finish(),
+            Self::Rgba(_) => Err("zero-copy RGBA frame has no float3 AOVs".into()),
+        }
+    }
+}
+
+/// Zero-copy GPU-postprocessed animation frame: trace ran on the trace queue,
+/// `metal_nn` + `post_frame_gpu` ran on the animation queue, and only the
+/// display RGBA8 buffer (`w * h * 4`) is read on the CPU writer thread.
+pub(crate) struct DeferredRgbaFrame {
+    cbs: Vec<Retained<ProtocolObject<dyn MTLCommandBuffer>>>,
+    pending_as: Option<(Retained<ProtocolObject<dyn MTLCommandBuffer>>, bool)>,
+    nn: Option<crate::metal_nn::AnimPending>,
+    post_cb: Option<Retained<ProtocolObject<dyn MTLCommandBuffer>>>,
+    _acc: AnimAcc,
+    rgba: Option<Buffer>,
+    rgba_pool: Arc<Mutex<Vec<Buffer>>>,
+    profile: Arc<Mutex<GpuAnimProfile>>,
+    w: u32,
+    h: u32,
+}
+
+unsafe impl Send for DeferredRgbaFrame {}
+
+impl DeferredRgbaFrame {
+    fn wait_all(&mut self) -> Result<&[u8], String> {
+        if let Some(last) = self.cbs.last() {
+            last.waitUntilCompleted();
+        }
+        for cb in self.cbs.iter().chain(self.pending_as.iter().map(|p| &p.0)) {
+            if cb.status() == MTLCommandBufferStatus::Error {
+                let msg = cb
+                    .error()
+                    .map(|e| e.localizedDescription().to_string())
+                    .unwrap_or_default();
+                return Err(format!("Metal animation render failed: {msg}"));
+            }
+        }
+        let trace_end = self.cbs.last().map_or(0.0, |cb| cb.GPUEndTime());
+        let mut local = GpuAnimProfile::default();
+        profile_trace_commands(&mut local, &self.cbs, self.pending_as.take());
+        if let Some(p) = self.nn.take() {
+            let separate = p.separate_queue;
+            let (gpu, interval) = p.wait_done(trace_end)?;
+            local.denoise_gpu_ms += gpu;
+            if separate {
+                local.denoise_intervals.push(interval);
+            }
+        } else if let Some(cb) = self.post_cb.take() {
+            cb.waitUntilCompleted();
+            if cb.status() == MTLCommandBufferStatus::Error {
+                return Err("Metal zero-copy postprocess failed".into());
+            }
+            local.denoise_gpu_ms += gpu_elapsed(std::slice::from_ref(&cb), trace_end);
+        }
+        if let Ok(mut all) = self.profile.lock() {
+            all.add(&local);
+        }
+        let len = (self.w as usize) * (self.h as usize) * 4;
+        let ptr = self.rgba.as_ref().unwrap().contents().as_ptr() as *const u8;
+        Ok(unsafe { std::slice::from_raw_parts(ptr, len) })
+    }
+
+    pub(crate) fn write_rgba_to(&mut self, writer: &mut dyn std::io::Write) -> Result<f64, String> {
+        let bytes = self.wait_all()?;
+        let t = std::time::Instant::now();
+        writer
+            .write_all(bytes)
+            .map_err(|e| format!("Failed writing zero-copy RGBA frame to ffmpeg stdin: {e}"))?;
+        Ok(t.elapsed().as_secs_f64() * 1e3)
+    }
+
+    pub(crate) fn finish_image(&mut self) -> Result<crate::ImageBuffer, String> {
+        let (w, h) = (self.w, self.h);
+        let bytes = self.wait_all()?;
+        let mut img = crate::ImageBuffer::new(w, h, [0, 0, 0, 255]);
+        img.rgba.copy_from_slice(bytes);
+        Ok(img)
+    }
+}
+
+impl Drop for DeferredRgbaFrame {
+    fn drop(&mut self) {
+        drop(self.nn.take());
+        if let Some(cb) = self.post_cb.take() {
+            cb.waitUntilCompleted();
+        }
+        if let Some(last) = self.cbs.last() {
+            last.waitUntilCompleted();
+        }
+        if let Some(buf) = self.rgba.take() {
+            if let Ok(mut pool) = self.rgba_pool.lock() {
+                if pool.len() < 4 {
+                    pool.push(buf);
+                }
+            }
         }
     }
 }
@@ -2350,35 +2663,38 @@ fn read_anim_acc(
     }
 }
 
-/// Opt-in approximate radiance reuse. Each alternating animation session
-/// owns its previous geometry/primary hits/accumulation (usually N-2).
+/// Resident previous-frame primary hits + validated radiance for temporal reuse.
 struct AnimHistory {
     cap: usize,
     params: Option<Params>,
+    frame_seq: u32,
     old_triv: Buffer,
     old_hits: Buffer,
     hits: Buffer,
+    old_c: Buffer,
     c: Buffer,
-    a: Buffer,
-    n: Buffer,
-    reuse: Buffer,
+    refine_q: Buffer,
+    refine_ctrl: Buffer,
 }
 impl AnimHistory {
     fn new(dev: &ProtocolObject<dyn MTLDevice>, npx: usize, tri_bytes: usize) -> Result<Self, String> {
-        let mk = |n| {
-            dev.newBufferWithLength_options(n, MTLResourceOptions::StorageModePrivate)
+        let mk = |n: usize| {
+            dev.newBufferWithLength_options(n.max(16), MTLResourceOptions::StorageModePrivate)
                 .ok_or("history buffer")
         };
         Ok(Self {
             cap: npx,
             params: None,
+            frame_seq: 0,
             old_triv: mk(tri_bytes)?,
             old_hits: mk(npx * 16)?,
             hits: mk(npx * 16)?,
+            old_c: mk(npx * 16)?,
             c: mk(npx * 16)?,
-            a: mk(npx * 16)?,
-            n: mk(npx * 16)?,
-            reuse: mk(npx * 8)?,
+            refine_q: mk(npx * 4)?,
+            refine_ctrl: dev
+                .newBufferWithLength_options(32, MTLResourceOptions::StorageModeShared)
+                .ok_or("history refine ctrl")?,
         })
     }
 }
@@ -2403,6 +2719,7 @@ pub(crate) struct GpuAnimSession {
     b_mesh_alias: Buffer,
     b_t2m: Buffer,
     b_p2t: Buffer,
+    b_partners: Buffer,
     b_env: Buffer,
     b_env_alias: Buffer,
     /// Maps each scene triangle index `ti` -> `(accel_slot 0|1, local_prim_idx_in_vbuf)`.
@@ -2425,6 +2742,8 @@ pub(crate) struct GpuAnimSession {
     env_solid_color: [f32; 4],
     camera_bg: [f32; 4],
     raster_lighting: [f32; 4],
+    mesh_sphere: [f32; 4],
+    light_irrad: [f32; 4],
     n_sel: u32,
     max_bounce: u32,
     fog_color: [f32; 3],
@@ -2435,6 +2754,7 @@ pub(crate) struct GpuAnimSession {
     profile: GpuAnimProfile,
     deferred_profile: Arc<Mutex<GpuAnimProfile>>,
     deferred_accs: Arc<Mutex<Vec<AccPool>>>,
+    rgba_pool: Arc<Mutex<Vec<Buffer>>>,
     deferred_event: Option<Retained<ProtocolObject<dyn MTLEvent>>>,
     event_value: u64,
     last_trace: Option<Retained<ProtocolObject<dyn MTLCommandBuffer>>>,
@@ -2529,7 +2849,7 @@ impl GpuAnimSession {
         let b_env = buf_with(dev, &env_px).ok_or("buffer")?;
         let b_env_alias = buf_with(dev, &env.alias).ok_or("buffer")?;
 
-        let flags = paired_flags(tris, &mats);
+        let (flags, partners) = paired_flags(tris, &mats);
         let tri_g: Vec<TriG> = tris
             .iter()
             .zip(&flags)
@@ -2643,6 +2963,7 @@ impl GpuAnimSession {
             b_mesh_alias: buf_with(dev, &ls.mesh_alias).ok_or("buffer")?,
             b_t2m: buf_with(dev, &ls.tri_to_mesh).ok_or("buffer")?,
             b_p2t: buf_with(dev, &prim_to_tri).ok_or("buffer")?,
+            b_partners: buf_with(dev, &partners).ok_or("buffer")?,
             b_env,
             b_env_alias,
             tri_to_slot,
@@ -2669,6 +2990,8 @@ impl GpuAnimSession {
                 ctx.raster_ambient,
                 ((ctx.raster_emission_visible as u32) | ((ctx.raster_direct_rough as u32) << 1)) as f32,
             ),
+            mesh_sphere: v4(ls.mesh_center, ls.mesh_radius),
+            light_irrad: [ls.env_irrad, ls.mesh_power, 0.0, 0.0],
             n_sel: ls.sel_pdf.len() as u32,
             max_bounce: ctx.max_bounce,
             fog_color: ctx.fog_color,
@@ -2678,6 +3001,7 @@ impl GpuAnimSession {
             pending_as: None,
             deferred_profile: Arc::new(Mutex::new(GpuAnimProfile::default())),
             deferred_accs: Arc::new(Mutex::new(Vec::new())),
+            rgba_pool: Arc::new(Mutex::new(Vec::new())),
             deferred_event: None,
             event_value: 0,
             last_trace: None,
@@ -2718,14 +3042,16 @@ impl GpuAnimSession {
         // slot's entire history until the refractive geometry is stationary.
         // The ordinary (history disabled) path does not scan dirty triangles.
         self.moving_transmission = false;
-        if self.has_transmission && self.history.is_some() {
+        if self.has_transmission && !dirty_ranges.is_empty() {
             let mats = self.b_mats.contents().as_ptr() as *const MatG;
             self.moving_transmission = dirty_ranges.iter().any(|r| {
                 r.clone()
                     .any(|ti| unsafe { (*mats.add(tris[ti].mat_idx as usize)).p1[2] > 1e-5 })
             });
             if self.moving_transmission {
-                self.history.as_mut().unwrap().params = None;
+                if let Some(h) = self.history.as_mut() {
+                    h.params = None;
+                }
                 if neoblender_ir::envvar::var_os("HISTORY_STATS").is_some() {
                     eprintln!("nb: history invalidated: moving transmissive geometry");
                 }
@@ -2791,13 +3117,14 @@ impl GpuAnimSession {
                     }
                 }
             }
-            if let Some(flags) = flags {
+            if let Some((flags, partners)) = flags {
                 for (i, flag) in flags.into_iter().enumerate() {
                     (*tri_g_ptr.add(i)).gn[3] = flag.0;
                     (*tri_v_ptr.add(i)).v0[3] = flag.1[0];
                     (*tri_v_ptr.add(i)).e1[3] = flag.1[1];
                     (*tri_v_ptr.add(i)).e2[3] = flag.1[2];
                 }
+                self.b_partners = buf_with(&self.g.dev, &partners).ok_or("buffer")?;
             }
             // Update object inverses
             let inv_ptr = self.b_objinv.contents().as_ptr() as *mut [f32; 4];
@@ -2876,13 +3203,15 @@ impl GpuAnimSession {
         finalize: bool,
         need_temporal_aovs: bool,
         defer: bool,
+        mut gpu_post: Option<(&mut crate::metal_post::MetalPost, crate::temporal::CameraFrame, bool)>,
     ) -> Result<Option<PendingGpuFrame>, String> {
         let g = self.g;
         let dev = &*g.dev;
         let npx = (w as usize) * (h as usize);
         // Only complete, crisp frames use the independently owned async
         // accumulation. Substeps retain the original shared accumulation.
-        let defer = defer && finalize && sample_start == 0 && sample_count == total_spp;
+        let zero_copy = gpu_post.is_some() && finalize && sample_start == 0 && sample_count == total_spp;
+        let defer = (defer || zero_copy) && finalize && sample_start == 0 && sample_count == total_spp;
         let deferred_acc = if defer {
             Some(AnimAcc::new(g, &self.deferred_accs, npx)?)
         } else {
@@ -2976,6 +3305,8 @@ impl GpuAnimSession {
             right1: cam1.map_or([0.0; 4], |c| v4(c.right, 0.0)),
             up1: cam1.map_or([0.0; 4], |c| v4(c.up, 0.0)),
             raster_lighting: self.raster_lighting,
+            mesh_sphere: self.mesh_sphere,
+            light_irrad: self.light_irrad,
         };
 
         let raster = self.raster_lighting.iter().any(|x| *x != 0.);
@@ -2987,98 +3318,59 @@ impl GpuAnimSession {
             };
 
         let mut cbs = TraceCommands::default();
-        let history_spp = neoblender_ir::envvar::var("ANIM_HISTORY")
-            .ok()
-            .and_then(|v| v.parse::<u32>().ok())
-            .unwrap_or(0)
-            .min(total_spp.saturating_sub(4));
-        let history_on = history_spp > 0
+        let temporal_reuse_enabled = neoblender_ir::envvar::var("ANIM_TEMPORAL_REUSE")
+            .map_or(true, |v| v != "0");
+        let history_on = temporal_reuse_enabled
+            && need_temporal_aovs
+            && denoise
             && finalize
             && sample_start == 0
             && sample_count == total_spp
             && cam1.is_none()
-            && denoise
             && !has_volume
             && !self.moving_transmission
-            && self.texture_data.is_none();
-        if history_on {
+            && self.texture_data.is_none()
+            && total_spp >= 8;
+        let (has_prev, pass1_spp, base_spp, refine_spp, hist_sobol_off) = if history_on {
             if self.history.as_ref().is_none_or(|x| x.cap != npx) {
                 self.history = Some(AnimHistory::new(dev, npx, self.b_triv.length())?);
             }
             let hist = self.history.as_ref().unwrap();
-            params.guide_mode |= 0x100;
+            let has_prev = hist.params.is_some();
+            let base = neoblender_ir::envvar::var("ANIM_BASE_SPP")
+                .ok()
+                .and_then(|v| v.parse::<u32>().ok())
+                .unwrap_or(if self.has_transmission { 3 } else { 2 })
+                .clamp(2, total_spp);
+            let refine = neoblender_ir::envvar::var("ANIM_REFINE_SPP")
+                .ok()
+                .and_then(|v| v.parse::<u32>().ok())
+                .unwrap_or(if self.has_transmission {
+                    1
+                } else {
+                    8u32.min(total_spp.saturating_sub(base))
+                })
+                .min(total_spp.saturating_sub(base));
+            let pass1 = if has_prev { base } else { total_spp };
+            let stride = base.next_power_of_two();
+            let sobol_off = (hist.frame_seq.wrapping_mul(stride)) & 0x3fff;
+            params.seed = 42;
             params.adaptive_threshold = 0.;
-            let prev = hist.params.unwrap_or(params);
-            let config = [hist.params.is_some() as u32, history_spp];
-            let pso = g.history_seed_psos[self.has_transparent as usize]
-                .get_or_init(|| g.make_spec_pso("history_seed", self.has_transparent, false, false))
-                .as_ref()
-                .map_err(|e| e.clone())?;
-            let cb = g.queue.commandBuffer().ok_or("history command")?;
-            let enc = cb.computeCommandEncoder().ok_or("history encoder")?;
-            enc.setComputePipelineState(pso);
-            unsafe {
-                for (i, p) in [&params, &prev].iter().enumerate() {
-                    enc.setBytes_length_atIndex(
-                        NonNull::new(*p as *const Params as *mut c_void).unwrap(),
-                        std::mem::size_of::<Params>(),
-                        i,
-                    );
-                }
-                for (b, i) in [
-                    (&self.b_tris, 2),
-                    (&self.b_triv, 3),
-                    (&hist.old_triv, 4),
-                    (&self.b_mats, 5),
-                    (&self.b_p2t, 6),
-                    (&hist.old_hits, 9),
-                    (&hist.hits, 10),
-                    (&hist.c, 11),
-                    (&hist.a, 12),
-                    (&hist.n, 13),
-                    (&acc_c, 14),
-                    (&acc_a, 15),
-                    (&acc_n, 16),
-                    (&hist.reuse, 17),
-                ] {
-                    enc.setBuffer_offset_atIndex(Some(b), 0, i);
-                }
-                enc.setAccelerationStructure_atBufferIndex(Some(as_opaque), 7);
-                enc.setAccelerationStructure_atBufferIndex(Some(as_transp), 8);
-                enc.setBytes_length_atIndex(NonNull::new(config.as_ptr() as *mut c_void).unwrap(), 8, 18);
-            }
-            for a in &self.accels {
-                enc.useResource_usage(ProtocolObject::from_ref(&**a), MTLResourceUsage::Read);
-            }
-            for v in &self.vbufs {
-                enc.useResource_usage(ProtocolObject::from_ref(&**v), MTLResourceUsage::Read);
-            }
-            enc.dispatchThreads_threadsPerThreadgroup(
-                MTLSize {
-                    width: npx,
-                    height: 1,
-                    depth: 1,
-                },
-                MTLSize {
-                    width: 128,
-                    height: 1,
-                    depth: 1,
-                },
-            );
-            enc.endEncoding();
-            cb.commit();
-            cbs.push(cb);
+            params.guide_mode = sobol_off << 16;
+            (has_prev, pass1, base, refine, sobol_off)
         } else {
             self.history = None;
-        }
+            (false, sample_count, sample_count, 0, 0)
+        };
         let mut _wf_guard_hold = None;
+        let mut pending_mega_cb: Option<Retained<ProtocolObject<dyn MTLCommandBuffer>>> = None;
         if use_wf {
             let wfc = g.wf_common()?;
             let wfs = g.wf_spec(self.has_transparent, has_volume, self.has_transmission, raster)?;
             const WF_MAX_PATHS: usize = 1_310_720;
             let batch = ((WF_MAX_PATHS / npx.max(1)) as u32)
-                .clamp(1, sample_count)
-                .min(if anim_adaptive > 0. { 4 } else { sample_count });
+                .clamp(1, pass1_spp.max(refine_spp).max(1))
+                .min(if anim_adaptive > 0. { 4 } else { u32::MAX });
             let need_paths = npx * (batch as usize);
             let mut wf_guard = g.wf_pool.lock().map_err(|_| "wf pool lock")?;
             let need_alloc = wf_guard.as_ref().map_or(true, |p| p.cap_paths < need_paths);
@@ -3097,7 +3389,8 @@ impl GpuAnimSession {
                     shadows_p: mk(need_paths * 16)?,
                     q_a: mk(need_paths * 4)?,
                     q_b: mk(need_paths * 4)?,
-                    ctrl: mk(64)?,
+                    q_exact: mk(need_paths * 4)?,
+                    ctrl: mk(96)?,
                 });
             }
             let wf = wf_guard.as_ref().unwrap();
@@ -3109,9 +3402,9 @@ impl GpuAnimSession {
                 (self.max_bounce.min(8) + 2) as usize
             };
             let mut done = 0u32;
-            while done < sample_count {
+            while done < pass1_spp {
                 params.sample_start = sample_start + done;
-                params.sample_count = batch.min(sample_count - done);
+                params.sample_count = batch.min(pass1_spp - done);
                 done += params.sample_count;
                 let cb = g.queue.commandBuffer().ok_or("command buffer")?;
                 let enc = cb.computeCommandEncoder().ok_or("compute encoder")?;
@@ -3211,9 +3504,31 @@ impl GpuAnimSession {
                         enc.setBuffer_offset_atIndex(Some(&self.b_tris), 0, 8);
                         enc.setBuffer_offset_atIndex(Some(&self.b_mats), 0, 9);
                         enc.setBuffer_offset_atIndex(Some(&self.b_triv), 0, 10);
+                        enc.setBuffer_offset_atIndex(Some(&wf.q_exact), 0, 11);
+                        enc.setBuffer_offset_atIndex(Some(&self.b_partners), 0, 12);
                         enc.dispatchThreadgroupsWithIndirectBuffer_indirectBufferOffset_threadsPerThreadgroup(
                             &wf.ctrl, 16, wf_tg,
                         );
+                    }
+                    if self.has_transmission || self.has_transparent {
+                        enc.setComputePipelineState(&wfs.intersect_exact);
+                        unsafe {
+                            enc.setAccelerationStructure_atBufferIndex(Some(as_opaque), 0);
+                            enc.setAccelerationStructure_atBufferIndex(Some(as_transp), 1);
+                            enc.setBytes_length_atIndex(params_ptr, params_len, 2);
+                            enc.setBuffer_offset_atIndex(Some(&self.b_p2t), 0, 3);
+                            enc.setBuffer_offset_atIndex(Some(&wf.rays), 0, 4);
+                            enc.setBuffer_offset_atIndex(Some(&wf.hits), 0, 5);
+                            enc.setBuffer_offset_atIndex(Some(&wf.q_exact), 0, 6);
+                            enc.setBuffer_offset_atIndex(Some(&wf.ctrl), 0, 7);
+                            enc.setBuffer_offset_atIndex(Some(&self.b_tris), 0, 8);
+                            enc.setBuffer_offset_atIndex(Some(&self.b_mats), 0, 9);
+                            enc.setBuffer_offset_atIndex(Some(&self.b_triv), 0, 10);
+                            enc.setBuffer_offset_atIndex(Some(&self.b_partners), 0, 11);
+                            enc.dispatchThreadgroupsWithIndirectBuffer_indirectBufferOffset_threadsPerThreadgroup(
+                                &wf.ctrl, 64, wf_tg,
+                            );
+                        }
                     }
 
                     enc.setComputePipelineState(&wfs.shade);
@@ -3251,23 +3566,6 @@ impl GpuAnimSession {
                             &wf.ctrl, 16, wf_tg,
                         );
                     }
-
-                    enc.setComputePipelineState(&wfc.prep_shadow);
-                    unsafe {
-                        enc.setBuffer_offset_atIndex(Some(&wf.ctrl), 0, 0);
-                    }
-                    enc.dispatchThreads_threadsPerThreadgroup(
-                        MTLSize {
-                            width: 1,
-                            height: 1,
-                            depth: 1,
-                        },
-                        MTLSize {
-                            width: 1,
-                            height: 1,
-                            depth: 1,
-                        },
-                    );
 
                     enc.setComputePipelineState(&wfs.shadow);
                     unsafe {
@@ -3323,9 +3621,9 @@ impl GpuAnimSession {
                 false,
             )?;
             let mut done = 0;
-            while done < sample_count {
+            while done < pass1_spp {
                 params.sample_start = sample_start + done;
-                params.sample_count = (sample_count - done).min(if anim_adaptive > 0. { 4 } else { sample_count });
+                params.sample_count = (pass1_spp - done).min(if anim_adaptive > 0. { 4 } else { pass1_spp });
                 done += params.sample_count;
                 let cb = g.queue.commandBuffer().ok_or("command buffer")?;
                 let enc = cb.computeCommandEncoder().ok_or("compute encoder")?;
@@ -3367,6 +3665,7 @@ impl GpuAnimSession {
                             enc.setBuffer_offset_atIndex(Some(b), 0, 23 + i);
                         }
                     }
+                    enc.setBuffer_offset_atIndex(Some(&self.b_partners), 0, 30);
                 }
                 for a in &self.accels {
                     enc.useResource_usage(ProtocolObject::from_ref(&**a), MTLResourceUsage::Read);
@@ -3387,8 +3686,12 @@ impl GpuAnimSession {
                     },
                 );
                 enc.endEncoding();
-                cb.commit();
-                cbs.push(cb);
+                if history_on && done >= pass1_spp {
+                    pending_mega_cb = Some(cb);
+                } else {
+                    cb.commit();
+                    cbs.push(cb);
+                }
             }
         }
 
@@ -3403,81 +3706,340 @@ impl GpuAnimSession {
 
         if history_on {
             let hist = self.history.as_mut().unwrap();
-            let pso = g
-                .history_validate_pso
-                .get_or_init(|| g.make_plain_pso("history_validate"))
+            let init_pso = g
+                .history_init_pso
+                .get_or_init(|| g.make_plain_pso("history_init_ctrl"))
                 .as_ref()
                 .map_err(|e| e.clone())?;
-            let stats = buf_with(dev, &[0u32; 2]).ok_or("history stats")?;
-            let stats_on = neoblender_ir::envvar::var_os("HISTORY_STATS").is_some() as u32;
-            let cb = g.queue.commandBuffer().ok_or("history finalize command")?;
-            let enc = cb.computeCommandEncoder().ok_or("history validate encoder")?;
-            enc.setComputePipelineState(pso);
+            let merge_pso = g.history_merge_psos[self.has_transparent as usize]
+                .get_or_init(|| g.make_spec_pso("history_merge", self.has_transparent, false, false))
+                .as_ref()
+                .map_err(|e| e.clone())?;
+            let prev = hist.params.unwrap_or(params);
+            let hist_cap = neoblender_ir::envvar::var("HIST_CAP")
+                .ok()
+                .and_then(|v| v.parse::<u32>().ok())
+                .unwrap_or(total_spp.saturating_sub(base_spp));
+            let config = [
+                has_prev as u32,
+                hist_cap,
+                total_spp,
+                u32::from(has_prev && refine_spp > 0),
+            ];
+            let grid_y: u32 = if use_wf { 1 } else { refine_spp.max(1) };
+            let cb_hist = match pending_mega_cb.take() {
+                Some(cb) => cb,
+                None => g.queue.commandBuffer().ok_or("history merge command")?,
+            };
+            let enc = cb_hist.computeCommandEncoder().ok_or("history merge encoder")?;
+            enc.setComputePipelineState(init_pso);
             unsafe {
-                enc.setBytes_length_atIndex(
-                    NonNull::new(&params as *const Params as *mut c_void).unwrap(),
-                    std::mem::size_of::<Params>(),
-                    0,
-                );
-                for (i, b) in [
-                    &hist.reuse,
-                    &hist.c,
-                    &hist.a,
-                    &hist.n,
-                    &acc_c,
-                    &acc_a,
-                    &acc_n,
-                    &hist.hits,
-                    &stats,
-                ]
-                .iter()
-                .enumerate()
-                {
-                    enc.setBuffer_offset_atIndex(Some(b), 0, i + 1);
-                }
-                enc.setBytes_length_atIndex(NonNull::new(&stats_on as *const u32 as *mut c_void).unwrap(), 4, 10);
+                enc.setBuffer_offset_atIndex(Some(&hist.refine_ctrl), 0, 0);
+                enc.setBytes_length_atIndex(NonNull::new(&grid_y as *const u32 as *mut c_void).unwrap(), 4, 1);
             }
             enc.dispatchThreads_threadsPerThreadgroup(
-                MTLSize {
-                    width: npx,
-                    height: 1,
-                    depth: 1,
-                },
-                MTLSize {
-                    width: 128,
-                    height: 1,
-                    depth: 1,
-                },
+                MTLSize { width: 1, height: 1, depth: 1 },
+                MTLSize { width: 1, height: 1, depth: 1 },
             );
-            enc.endEncoding();
-            let blit = cb.blitCommandEncoder().ok_or("history copy")?;
+            enc.setComputePipelineState(merge_pso);
             unsafe {
-                for (src, dst, len) in [
-                    (&acc_c, &hist.c, npx * 16),
-                    (&acc_a, &hist.a, npx * 16),
-                    (&acc_n, &hist.n, npx * 16),
-                    (&hist.hits, &hist.old_hits, npx * 16),
-                    (&self.b_triv, &hist.old_triv, self.b_triv.length()),
-                ] {
-                    blit.copyFromBuffer_sourceOffset_toBuffer_destinationOffset_size(src, 0, dst, 0, len);
-                }
-            }
-            blit.endEncoding();
-            cb.commit();
-            if stats_on != 0 {
-                cb.waitUntilCompleted();
-                unsafe {
-                    let ptr = stats.contents().as_ptr() as *const u32;
-                    eprintln!(
-                        "nb: history kept {} samples, rejected {} pixels, out of {} pixels",
-                        *ptr,
-                        *ptr.add(1),
-                        npx
+                for (i, p) in [&params, &prev].iter().enumerate() {
+                    enc.setBytes_length_atIndex(
+                        NonNull::new(*p as *const Params as *mut c_void).unwrap(),
+                        std::mem::size_of::<Params>(),
+                        i,
                     );
                 }
+                for (b, i) in [
+                    (&self.b_tris, 2),
+                    (&self.b_triv, 3),
+                    (&hist.old_triv, 4),
+                    (&self.b_mats, 5),
+                    (&self.b_p2t, 6),
+                    (&hist.old_hits, 9),
+                    (&hist.hits, 10),
+                    (&hist.old_c, 11),
+                    (&hist.c, 12),
+                    (&acc_c, 13),
+                    (&acc_a, 14),
+                    (&acc_n, 15),
+                    (&hist.refine_q, 16),
+                    (&hist.refine_ctrl, 17),
+                ] {
+                    enc.setBuffer_offset_atIndex(Some(b), 0, i);
+                }
+                enc.setAccelerationStructure_atBufferIndex(Some(as_opaque), 7);
+                enc.setAccelerationStructure_atBufferIndex(Some(as_transp), 8);
+                enc.setBytes_length_atIndex(NonNull::new(config.as_ptr() as *mut c_void).unwrap(), 16, 18);
             }
-            cbs.push(cb);
+            for a in &self.accels {
+                enc.useResource_usage(ProtocolObject::from_ref(&**a), MTLResourceUsage::Read);
+            }
+            for v in &self.vbufs {
+                enc.useResource_usage(ProtocolObject::from_ref(&**v), MTLResourceUsage::Read);
+            }
+            enc.dispatchThreads_threadsPerThreadgroup(
+                MTLSize { width: npx, height: 1, depth: 1 },
+                MTLSize { width: 128, height: 1, depth: 1 },
+            );
+            enc.endEncoding();
+
+            // Pass 3: Compacted selective refinement ONLY on rejected / disoccluded / glass pixels.
+            // Open a fresh compute encoder so Metal guarantees indirect-argument visibility of refine_ctrl.
+            if has_prev && refine_spp > 0 && !use_wf {
+                let enc2 = cb_hist.computeCommandEncoder().ok_or("refine encoder")?;
+                params.guide_mode = hist_sobol_off << 16;
+                let rpso = g.refine_pso(self.has_transparent, has_volume, self.has_transmission, raster)?;
+                params.sample_start = pass1_spp;
+                params.sample_count = refine_spp;
+                enc2.setComputePipelineState(rpso);
+                unsafe {
+                    enc2.setAccelerationStructure_atBufferIndex(Some(as_opaque), 0);
+                    enc2.setAccelerationStructure_atBufferIndex(Some(as_transp), 19);
+                    enc2.setBytes_length_atIndex(
+                        NonNull::new(&params as *const Params as *mut c_void).unwrap(),
+                        std::mem::size_of::<Params>(),
+                        1,
+                    );
+                    let bufs: [(&Buffer, usize); 21] = [
+                        (&self.b_tris, 2), (&self.b_triv, 3), (&self.b_mats, 4), (&self.b_objinv, 5),
+                        (&self.b_lights, 6), (&self.b_sel_cdf, 7), (&self.b_sel_pdf, 8),
+                        (&self.b_meshl, 9), (&self.b_mesh_alias, 10), (&self.b_t2m, 11),
+                        (&self.b_env, 12), (&self.b_env_alias, 13), (&g.tab, 15), (&g.sobol, 16),
+                        (&g.ftab, 17), (&self.b_p2t, 18), (&acc_c, 20), (&acc_a, 21), (&acc_n, 22),
+                        (&hist.refine_q, 23), (&hist.refine_ctrl, 24),
+                    ];
+                    for (b, i) in bufs {
+                        enc2.setBuffer_offset_atIndex(Some(b), 0, i);
+                    }
+                    enc2.setBuffer_offset_atIndex(Some(&self.b_partners), 0, 30);
+                    for a in &self.accels {
+                        enc2.useResource_usage(ProtocolObject::from_ref(&**a), MTLResourceUsage::Read);
+                    }
+                    for vb in &self.vbufs {
+                        enc2.useResource_usage(ProtocolObject::from_ref(&**vb), MTLResourceUsage::Read);
+                    }
+                    enc2.dispatchThreadgroupsWithIndirectBuffer_indirectBufferOffset_threadsPerThreadgroup(
+                        &hist.refine_ctrl,
+                        16,
+                        MTLSize { width: 64, height: 1, depth: 1 },
+                    );
+                    let upd_pso = g
+                        .history_update_pso
+                        .get_or_init(|| g.make_plain_pso("history_update_refined"))
+                        .as_ref()
+                        .map_err(|e| e.clone())?;
+                    enc2.setComputePipelineState(upd_pso);
+                    for (i, b) in [&acc_c, &acc_a, &hist.refine_q, &hist.refine_ctrl, &hist.c].iter().enumerate() {
+                        enc2.setBuffer_offset_atIndex(Some(b), 0, i);
+                    }
+                    enc2.dispatchThreadgroupsWithIndirectBuffer_indirectBufferOffset_threadsPerThreadgroup(
+                        &hist.refine_ctrl,
+                        16,
+                        MTLSize { width: 64, height: 1, depth: 1 },
+                    );
+                }
+                enc2.endEncoding();
+            }
+            if !(has_prev && refine_spp > 0 && use_wf) {
+                let blit = cb_hist.blitCommandEncoder().ok_or("history triv blit")?;
+                unsafe {
+                    blit.copyFromBuffer_sourceOffset_toBuffer_destinationOffset_size(
+                        &self.b_triv, 0, &hist.old_triv, 0, self.b_triv.length(),
+                    );
+                }
+                blit.endEncoding();
+            }
+            cb_hist.commit();
+            if neoblender_ir::envvar::var_os("HISTORY_STATS").is_some() {
+                cb_hist.waitUntilCompleted();
+                let n_ref = unsafe { *(hist.refine_ctrl.contents().as_ptr() as *const u32) };
+                eprintln!(
+                    "nb: history_merge frame={} has_prev={} refine={}/{} ({:.1}%)",
+                    hist.frame_seq,
+                    has_prev,
+                    n_ref,
+                    npx,
+                    100.0 * n_ref as f64 / npx.max(1) as f64
+                );
+            }
+            cbs.push(cb_hist);
+
+            if has_prev && refine_spp > 0 && use_wf {
+                params.guide_mode = hist_sobol_off << 16;
+                let wfc = g.wf_common()?;
+                let wfs = g.wf_spec(self.has_transparent, has_volume, self.has_transmission, raster)?;
+                let wf = _wf_guard_hold.as_ref().unwrap().as_ref().unwrap();
+                const WF_MAX_PATHS: usize = 1_310_720;
+                let batch = ((WF_MAX_PATHS / npx.max(1)) as u32).clamp(1, refine_spp);
+                let max_steps = if self.has_transparent {
+                    (self.max_bounce + 10) as usize
+                } else if self.has_transmission {
+                    (self.max_bounce + 2) as usize
+                } else {
+                    (self.max_bounce.min(8) + 2) as usize
+                };
+                let wf_tg = MTLSize { width: 64, height: 1, depth: 1 };
+                let mut done = 0u32;
+                while done < refine_spp {
+                    params.sample_start = pass1_spp + done;
+                    params.sample_count = batch.min(refine_spp - done);
+                    done += params.sample_count;
+                    let cb = g.queue.commandBuffer().ok_or("wf refine command")?;
+                    let enc = cb.computeCommandEncoder().ok_or("wf refine encoder")?;
+                    for a in &self.accels {
+                        enc.useResource_usage(ProtocolObject::from_ref(&**a), MTLResourceUsage::Read);
+                    }
+                    for vb in &self.vbufs {
+                        enc.useResource_usage(ProtocolObject::from_ref(&**vb), MTLResourceUsage::Read);
+                    }
+                    let params_ptr = NonNull::new(&params as *const Params as *mut c_void).unwrap();
+                    let params_len = std::mem::size_of::<Params>();
+
+                    enc.setComputePipelineState(&wfc.init);
+                    unsafe { enc.setBuffer_offset_atIndex(Some(&wf.ctrl), 0, 0); }
+                    enc.dispatchThreads_threadsPerThreadgroup(
+                        MTLSize { width: 1, height: 1, depth: 1 },
+                        MTLSize { width: 1, height: 1, depth: 1 },
+                    );
+
+                    enc.setComputePipelineState(&wfc.raygen_refine);
+                    unsafe {
+                        enc.setBytes_length_atIndex(params_ptr, params_len, 0);
+                        enc.setBuffer_offset_atIndex(Some(&g.sobol), 0, 1);
+                        enc.setBuffer_offset_atIndex(Some(&g.ftab), 0, 2);
+                        enc.setBuffer_offset_atIndex(Some(&wf.rays), 0, 3);
+                        enc.setBuffer_offset_atIndex(Some(&wf.states), 0, 4);
+                        enc.setBuffer_offset_atIndex(Some(&wf.outs), 0, 5);
+                        enc.setBuffer_offset_atIndex(Some(&wf.q_a), 0, 6);
+                        enc.setBuffer_offset_atIndex(Some(&wf.ctrl), 0, 7);
+                        enc.setBuffer_offset_atIndex(Some(&hist.refine_q), 0, 8);
+                        enc.setBuffer_offset_atIndex(Some(&hist.refine_ctrl), 0, 9);
+                        enc.dispatchThreadgroupsWithIndirectBuffer_indirectBufferOffset_threadsPerThreadgroup(
+                            &hist.refine_ctrl, 16, wf_tg,
+                        );
+                    }
+
+                    for step in 0..max_steps {
+                        let (q_in, q_out) = if step % 2 == 0 { (&wf.q_a, &wf.q_b) } else { (&wf.q_b, &wf.q_a) };
+                        enc.setComputePipelineState(&wfc.prep_step);
+                        unsafe { enc.setBuffer_offset_atIndex(Some(&wf.ctrl), 0, 0); }
+                        enc.dispatchThreads_threadsPerThreadgroup(
+                            MTLSize { width: 1, height: 1, depth: 1 },
+                            MTLSize { width: 1, height: 1, depth: 1 },
+                        );
+
+                        enc.setComputePipelineState(&wfs.intersect);
+                        unsafe {
+                            enc.setAccelerationStructure_atBufferIndex(Some(as_opaque), 0);
+                            enc.setAccelerationStructure_atBufferIndex(Some(as_transp), 1);
+                            enc.setBytes_length_atIndex(params_ptr, params_len, 2);
+                            enc.setBuffer_offset_atIndex(Some(&self.b_p2t), 0, 3);
+                            enc.setBuffer_offset_atIndex(Some(&wf.rays), 0, 4);
+                            enc.setBuffer_offset_atIndex(Some(&wf.hits), 0, 5);
+                            enc.setBuffer_offset_atIndex(Some(q_in), 0, 6);
+                            enc.setBuffer_offset_atIndex(Some(&wf.ctrl), 0, 7);
+                            enc.setBuffer_offset_atIndex(Some(&self.b_tris), 0, 8);
+                            enc.setBuffer_offset_atIndex(Some(&self.b_mats), 0, 9);
+                            enc.setBuffer_offset_atIndex(Some(&self.b_triv), 0, 10);
+                            enc.setBuffer_offset_atIndex(Some(&wf.q_exact), 0, 11);
+                            enc.setBuffer_offset_atIndex(Some(&self.b_partners), 0, 12);
+                            enc.dispatchThreadgroupsWithIndirectBuffer_indirectBufferOffset_threadsPerThreadgroup(
+                                &wf.ctrl, 16, wf_tg,
+                            );
+                        }
+                        if self.has_transmission || self.has_transparent {
+                            enc.setComputePipelineState(&wfs.intersect_exact);
+                            unsafe {
+                                enc.setAccelerationStructure_atBufferIndex(Some(as_opaque), 0);
+                                enc.setAccelerationStructure_atBufferIndex(Some(as_transp), 1);
+                                enc.setBytes_length_atIndex(params_ptr, params_len, 2);
+                                enc.setBuffer_offset_atIndex(Some(&self.b_p2t), 0, 3);
+                                enc.setBuffer_offset_atIndex(Some(&wf.rays), 0, 4);
+                                enc.setBuffer_offset_atIndex(Some(&wf.hits), 0, 5);
+                                enc.setBuffer_offset_atIndex(Some(&wf.q_exact), 0, 6);
+                                enc.setBuffer_offset_atIndex(Some(&wf.ctrl), 0, 7);
+                                enc.setBuffer_offset_atIndex(Some(&self.b_tris), 0, 8);
+                                enc.setBuffer_offset_atIndex(Some(&self.b_mats), 0, 9);
+                                enc.setBuffer_offset_atIndex(Some(&self.b_triv), 0, 10);
+                                enc.setBuffer_offset_atIndex(Some(&self.b_partners), 0, 11);
+                                enc.dispatchThreadgroupsWithIndirectBuffer_indirectBufferOffset_threadsPerThreadgroup(
+                                    &wf.ctrl, 64, wf_tg,
+                                );
+                            }
+                        }
+
+                        enc.setComputePipelineState(&wfs.shade);
+                        unsafe {
+                            enc.setBytes_length_atIndex(params_ptr, params_len, 0);
+                            let bufs: [(&Buffer, usize); 23] = [
+                                (&self.b_tris, 1), (&self.b_triv, 2), (&self.b_mats, 3), (&self.b_objinv, 4),
+                                (&self.b_lights, 5), (&self.b_sel_cdf, 6), (&self.b_sel_pdf, 7),
+                                (&self.b_meshl, 8), (&self.b_mesh_alias, 9), (&self.b_t2m, 10),
+                                (&self.b_env, 11), (&self.b_env_alias, 12), (&g.tab, 14), (&g.sobol, 15),
+                                (&wf.rays, 16), (&wf.hits, 17), (&wf.states, 18), (&wf.outs, 19),
+                                (&wf.shadows, 20), (q_in, 21), (q_out, 22), (&wf.ctrl, 23), (&wf.shadows_p, 24),
+                            ];
+                            for (b, i) in bufs {
+                                enc.setBuffer_offset_atIndex(Some(b), 0, i);
+                            }
+                            enc.dispatchThreadgroupsWithIndirectBuffer_indirectBufferOffset_threadsPerThreadgroup(
+                                &wf.ctrl, 16, wf_tg,
+                            );
+                        }
+
+                        enc.setComputePipelineState(&wfs.shadow);
+                        unsafe {
+                            enc.setAccelerationStructure_atBufferIndex(Some(as_opaque), 0);
+                            enc.setAccelerationStructure_atBufferIndex(Some(as_transp), 1);
+                            enc.setBytes_length_atIndex(params_ptr, params_len, 2);
+                            enc.setBuffer_offset_atIndex(Some(&self.b_tris), 0, 3);
+                            enc.setBuffer_offset_atIndex(Some(&self.b_mats), 0, 4);
+                            enc.setBuffer_offset_atIndex(Some(&self.b_p2t), 0, 5);
+                            enc.setBuffer_offset_atIndex(Some(&wf.shadows), 0, 6);
+                            enc.setBuffer_offset_atIndex(Some(&wf.outs), 0, 7);
+                            enc.setBuffer_offset_atIndex(Some(&wf.ctrl), 0, 8);
+                            enc.setBuffer_offset_atIndex(Some(&wf.shadows_p), 0, 9);
+                            enc.dispatchThreadgroupsWithIndirectBuffer_indirectBufferOffset_threadsPerThreadgroup(
+                                &wf.ctrl, 32, wf_tg,
+                            );
+                        }
+                    }
+
+                    enc.setComputePipelineState(&wfc.resolve_refine);
+                    unsafe {
+                        enc.setBytes_length_atIndex(params_ptr, params_len, 0);
+                        enc.setBuffer_offset_atIndex(Some(&wf.outs), 0, 1);
+                        enc.setBuffer_offset_atIndex(Some(&acc_c), 0, 2);
+                        enc.setBuffer_offset_atIndex(Some(&acc_a), 0, 3);
+                        enc.setBuffer_offset_atIndex(Some(&acc_n), 0, 4);
+                        enc.setBuffer_offset_atIndex(Some(&hist.refine_q), 0, 5);
+                        enc.setBuffer_offset_atIndex(Some(&hist.refine_ctrl), 0, 6);
+                        enc.setBuffer_offset_atIndex(Some(&hist.c), 0, 7);
+                        enc.dispatchThreadgroupsWithIndirectBuffer_indirectBufferOffset_threadsPerThreadgroup(
+                            &hist.refine_ctrl, 16, wf_tg,
+                        );
+                    }
+                    enc.endEncoding();
+                    if done >= refine_spp {
+                        let blit = cb.blitCommandEncoder().ok_or("history triv blit")?;
+                        unsafe {
+                            blit.copyFromBuffer_sourceOffset_toBuffer_destinationOffset_size(
+                                &self.b_triv, 0, &hist.old_triv, 0, self.b_triv.length(),
+                            );
+                        }
+                        blit.endEncoding();
+                    }
+                    cb.commit();
+                    cbs.push(cb);
+                }
+            }
+
+            std::mem::swap(&mut hist.hits, &mut hist.old_hits);
+            std::mem::swap(&mut hist.c, &mut hist.old_c);
+            params.guide_mode = 0;
             hist.params = Some(params);
+            hist.frame_seq = hist.frame_seq.wrapping_add(1);
         }
         if self.texture_data.is_none()
             && self.has_ideal_guide
@@ -3491,7 +4053,12 @@ impl GpuAnimSession {
                 params,
                 total_spp,
                 self.has_transparent,
+                self.has_transmission,
+                need_temporal_aovs,
                 &self.b_tris,
+                &self.b_triv,
+                &self.b_partners,
+                &self.b_lights,
                 &self.b_mats,
                 &self.b_objinv,
                 &self.b_env,
@@ -3508,6 +4075,80 @@ impl GpuAnimSession {
         } else {
             1.0 / total_spp.max(1) as f32
         };
+        if let (true, Some((post, cam_post, temporal_post))) = (zero_copy, gpu_post.take()) {
+            let rgba_bytes = (npx * 4).max(16);
+            let rgba_buf = {
+                let mut pool = self.rgba_pool.lock().map_err(|_| "rgba pool lock")?;
+                pool.iter().position(|b| b.length() >= rgba_bytes).map(|i| pool.swap_remove(i))
+            };
+            let rgba_buf = match rgba_buf {
+                Some(b) => b,
+                None => dev
+                    .newBufferWithLength_options(rgba_bytes, MTLResourceOptions::StorageModeShared)
+                    .ok_or("animation rgba buffer")?,
+            };
+            let overlap = match neoblender_ir::envvar::var("ANIM_OVERLAP").ok().as_deref() {
+                Some("1") => true,
+                _ => false,
+            };
+            let dependency = if overlap {
+                if self.deferred_event.is_none() {
+                    self.deferred_event = dev.newEvent();
+                }
+                let event = self.deferred_event.as_ref().ok_or("animation GPU event")?;
+                self.event_value += 1;
+                let signal = g.queue.commandBuffer().ok_or("animation signal command")?;
+                signal.encodeSignalEvent_value(event, self.event_value);
+                signal.commit();
+                Some((&**event, self.event_value))
+            } else {
+                None
+            };
+            let raw_cbs = std::mem::take(&mut cbs.0);
+            self.last_trace = raw_cbs.last().cloned();
+            let post_hw: f32 = neoblender_ir::envvar::var("POST_HIST_WEIGHT")
+                .ok()
+                .and_then(|v| v.parse::<f32>().ok())
+                .unwrap_or(if history_on { 0.50 } else { 0.75 });
+            let (nn_pending, post_cb) = if denoise && w >= 4 && h >= 4 {
+                let inputs = crate::metal_nn::Inputs {
+                    color: &acc_c,
+                    albedo: &acc_a,
+                    normal: &acc_n,
+                    stride: 4,
+                    inv,
+                };
+                let nn = crate::metal_nn::submit_animation_post(
+                    w as usize,
+                    h as usize,
+                    &inputs,
+                    dependency,
+                    |cb, out| post.encode_gpu(cb, Some(out), &acc_c, &acc_a, &acc_n, inv, post_hw, cam_post, temporal_post, &rgba_buf),
+                )?;
+                (Some(nn), None)
+            } else {
+                let q = crate::metal_nn::animation_queue(overlap)?;
+                let cb = q.commandBuffer().ok_or("post_only command buffer")?;
+                if let Some((event, value)) = dependency {
+                    cb.encodeWaitForEvent_value(event, value);
+                }
+                post.encode_gpu(&cb, None, &acc_c, &acc_a, &acc_n, inv, post_hw, cam_post, temporal_post, &rgba_buf)?;
+                cb.commit();
+                (None, Some(cb))
+            };
+            return Ok(Some(PendingGpuFrame::Rgba(Box::new(DeferredRgbaFrame {
+                cbs: raw_cbs,
+                pending_as: self.pending_as.take(),
+                nn: nn_pending,
+                post_cb,
+                _acc: deferred_acc.unwrap(),
+                rgba: Some(rgba_buf),
+                rgba_pool: self.rgba_pool.clone(),
+                profile: self.deferred_profile.clone(),
+                w,
+                h,
+            }))));
+        }
         if defer {
             // Accumulators are now exclusively owned by this frame. Signal
             // after all trace/guide commands; NN queue waits on the event.

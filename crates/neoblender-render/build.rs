@@ -2,7 +2,7 @@ use std::env;
 use std::path::PathBuf;
 use std::process::Command;
 
-fn compile_metallib(src_rel: &str, name: &str) {
+fn compile_metallib(src_rel: &str, name: &str, fast_math: bool) {
     println!("cargo:rerun-if-changed={src_rel}");
     let out_dir = PathBuf::from(env::var("OUT_DIR").expect("OUT_DIR not set"));
     let lib_path = out_dir.join(format!("{name}.metallib"));
@@ -14,8 +14,15 @@ fn compile_metallib(src_rel: &str, name: &str) {
     }
 
     let air_path = out_dir.join(format!("{name}.air"));
+    let mut args = vec!["-sdk", "macosx", "metal", "-c", "-O2"];
+    if fast_math {
+        args.push("-ffast-math");
+    } else {
+        args.push("-fno-fast-math");
+    }
+    args.extend([src_rel, "-o"]);
     let compile_ok = Command::new("xcrun")
-        .args(["-sdk", "macosx", "metal", "-c", "-O2", "-ffast-math", src_rel, "-o"])
+        .args(&args)
         .arg(&air_path)
         .status()
         .map(|s| s.success())
@@ -38,5 +45,6 @@ fn compile_metallib(src_rel: &str, name: &str) {
 }
 
 fn main() {
-    compile_metallib("src/metal_pt.metal", "metal_pt");
+    compile_metallib("src/metal_pt.metal", "metal_pt", true);
+    compile_metallib("src/metal_post.metal", "metal_post", false);
 }

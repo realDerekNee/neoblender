@@ -7,6 +7,8 @@ pub(crate) struct ContactPairs {
     /// 0: separated; 1: possible nearby interface; 2: coincident candidate.
     pub(crate) flags: Vec<f32>,
     pub(crate) partners: Vec<Vec<u32>>,
+    /// Nearby distinct-object/opposing triangles for flag == 1 triangles (for barycentric culling).
+    pub(crate) near_partners: Vec<Vec<u32>>,
 }
 
 fn vertices(t: &PackedTri) -> [[f32; 3]; 3] {
@@ -51,6 +53,7 @@ fn build_impl(tris: &[PackedTri], transmissive: impl Fn(u32) -> bool, legacy_if_
     let mut ret = ContactPairs {
         flags: vec![0.; tris.len()],
         partners: vec![Vec::new(); tris.len()],
+        near_partners: vec![Vec::new(); tris.len()],
     };
     let glass: Vec<_> = tris.iter().map(|t| transmissive(t.mat_idx)).collect();
     if !glass.iter().any(|&x| x) {
@@ -177,7 +180,7 @@ fn build_impl(tris: &[PackedTri], transmissive: impl Fn(u32) -> bool, legacy_if_
             }
             if !away {
                 ret.flags[i] = 1.;
-                break;
+                ret.near_partners[i].push(j as u32);
             }
         }
     }

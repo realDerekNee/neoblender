@@ -41,6 +41,7 @@ struct Params {
 pub(crate) struct MetalPost {
     queue: Retained<ProtocolObject<dyn MTLCommandQueue>>,
     pso: Retained<ProtocolObject<dyn MTLComputePipelineState>>,
+    pso_gpu: Retained<ProtocolObject<dyn MTLComputePipelineState>>,
     width: u32,
     height: u32,
     lut_size: u32,
@@ -61,20 +62,51 @@ fn copy<T: Copy>(dst: &Buffer, src: &[T]) {
     assert!(bytes <= dst.length());
     unsafe { std::ptr::copy_nonoverlapping(src.as_ptr().cast::<u8>(), dst.contents().as_ptr().cast::<u8>(), bytes) };
 }
+const PRECOMPILED_POST_LIB: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/metal_post.metallib"));
+
+fn load_post_library(dev: &ProtocolObject<dyn MTLDevice>) -> Result<Retained<ProtocolObject<dyn MTLLibrary>>, String> {
+    if !PRECOMPILED_POST_LIB.is_empty() {
+        let dir = std::env::temp_dir().join("neoblender-metallib");
+        if std::fs::create_dir_all(&dir).is_ok() {
+            let mut h: u64 = 0xcbf29ce484222325;
+            for &b in PRECOMPILED_POST_LIB {
+                h = (h ^ b as u64).wrapping_mul(0x100000001b3);
+            }
+            let path = dir.join(format!("metal_post_{h:016x}.metallib"));
+            if !path.exists() {
+                let tmp = dir.join(format!("metal_post_{h:016x}_{}.tmp", std::process::id()));
+                if std::fs::write(&tmp, PRECOMPILED_POST_LIB).is_ok() {
+                    let _ = std::fs::rename(&tmp, &path);
+                }
+            }
+            let url = objc2_foundation::NSURL::fileURLWithPath(&NSString::from_str(&path.to_string_lossy()));
+            if let Ok(lib) = dev.newLibraryWithURL_error(&url) {
+                return Ok(lib);
+            }
+        }
+    }
+    let opts = MTLCompileOptions::new();
+    opts.setMathMode(MTLMathMode::Safe);
+    dev.newLibraryWithSource_options_error(&NSString::from_str(include_str!("metal_post.metal")), Some(&opts))
+        .map_err(|e| e.localizedDescription().to_string())
+}
+
 impl MetalPost {
     pub(crate) fn new(width: u32, height: u32) -> Result<Self, String> {
         let (n, data, gamut, logs) = crate::tonemap::agx_gpu_lut().ok_or("exact AgX LUT unavailable")?;
         let (dev, _) = device_queue()?;
-        let opts = MTLCompileOptions::new();
-        opts.setMathMode(MTLMathMode::Safe);
-        let lib = dev
-            .newLibraryWithSource_options_error(&NSString::from_str(include_str!("metal_post.metal")), Some(&opts))
-            .map_err(|e| e.localizedDescription().to_string())?;
+        let lib = load_post_library(&dev)?;
         let f = lib
             .newFunctionWithName(&NSString::from_str("post_frame"))
             .ok_or("post function")?;
         let pso = dev
             .newComputePipelineStateWithFunction_error(&f)
+            .map_err(|e| e.localizedDescription().to_string())?;
+        let fg = lib
+            .newFunctionWithName(&NSString::from_str("post_frame_gpu"))
+            .ok_or("post_frame_gpu function")?;
+        let pso_gpu = dev
+            .newComputePipelineStateWithFunction_error(&fg)
             .map_err(|e| e.localizedDescription().to_string())?;
         let queue = dev.newCommandQueue().ok_or("post queue")?;
         let mk = |len| {
@@ -88,6 +120,7 @@ impl MetalPost {
         Ok(Self {
             queue,
             pso,
+            pso_gpu,
             width,
             height,
             lut_size: n,
@@ -174,6 +207,84 @@ impl MetalPost {
         }
         self.prev_cam = Some(cam);
         Ok(image)
+    }
+
+    /// Encode zero-copy GPU temporal reprojection + exact AgX tonemapping directly onto `cb`
+    /// right after `metal_nn` (or tracer when `!denoise`), writing only `rgba_dst` (`w * h * 4`).
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn encode_gpu(
+        &mut self,
+        cb: &ProtocolObject<dyn MTLCommandBuffer>,
+        curr_nn: Option<&Buffer>,
+        acc_c: &Buffer,
+        acc_a: &Buffer,
+        acc_n: &Buffer,
+        inv: f32,
+        hist_weight: f32,
+        cam: CameraFrame,
+        temporal: bool,
+        rgba_dst: &Buffer,
+    ) -> Result<(), String> {
+        let npx = self.width as usize * self.height as usize;
+        let prev = self.prev_cam.unwrap_or(cam);
+        let mut logs = self.logs;
+        logs[2] = inv;
+        logs[3] = hist_weight;
+        let p = Params {
+            current: cam.into(),
+            previous: prev.into(),
+            size: [self.width, self.height, self.lut_size, self.prev_cam.is_some() as u32],
+            flags: [(prev == cam) as u32, temporal as u32, curr_nn.is_none() as u32, 0],
+            gamut: self.gamut,
+            logs,
+        };
+        let curr_buf = curr_nn.unwrap_or(&self.out);
+        let enc = cb.computeCommandEncoder().ok_or("post_gpu encoder")?;
+        enc.setComputePipelineState(&self.pso_gpu);
+        unsafe {
+            enc.setBytes_length_atIndex(
+                NonNull::new(&p as *const Params as *mut c_void).unwrap(),
+                std::mem::size_of::<Params>(),
+                0,
+            );
+            let bufs: [&Buffer; 14] = [
+                curr_buf,
+                acc_c,
+                acc_a,
+                acc_n,
+                &self.previous[0],
+                &self.previous[1],
+                &self.previous[2],
+                &self.previous[3],
+                &self.lut,
+                &self.current[0],
+                &self.current[1],
+                &self.current[2],
+                &self.current[3],
+                rgba_dst,
+            ];
+            for (i, b) in bufs.iter().enumerate() {
+                enc.setBuffer_offset_atIndex(Some(*b), 0, i + 1);
+            }
+        }
+        enc.dispatchThreads_threadsPerThreadgroup(
+            MTLSize {
+                width: npx,
+                height: 1,
+                depth: 1,
+            },
+            MTLSize {
+                width: 128,
+                height: 1,
+                depth: 1,
+            },
+        );
+        enc.endEncoding();
+        for i in 0..4 {
+            std::mem::swap(&mut self.current[i], &mut self.previous[i]);
+        }
+        self.prev_cam = Some(cam);
+        Ok(())
     }
 }
 

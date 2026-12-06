@@ -217,6 +217,17 @@ pub fn render_video_mp4_with_options(
             let pipeline = neoblender_ir::envvar::var("ANIM_PIPELINE").map_or(true, |s| s != "0");
             let gpu_pipeline = neoblender_ir::envvar::var("ANIM_GPU_PIPELINE")
                 .is_ok_and(|s| matches!(s.as_str(), "1" | "batch" | "overlap"));
+            #[cfg(target_os = "macos")]
+            let has_static_run = frames
+                .windows(5)
+                .any(|w| w.windows(2).all(|p| same_radiance_state(&p[0], &p[1])));
+            #[cfg(not(target_os = "macos"))]
+            let has_static_run = false;
+            let allow_zero_copy = pipeline
+                && !gpu_pipeline
+                && shutter <= 1e-4
+                && !has_static_run
+                && (width as usize) * (height as usize) <= 1_048_576;
             let mut renderer = AnimSequenceRenderer::new_for_video(
                 scene,
                 &frames[0],
@@ -226,6 +237,7 @@ pub fn render_video_mp4_with_options(
                 denoise,
                 vopts.temporal_stability,
                 pipeline && gpu_pipeline && frames.len() >= 2 && shutter <= 1e-4,
+                allow_zero_copy,
             );
             // Ordered history lives on the consumer. Two independent scene
             // slots can have GPU commands outstanding; the event-dependent NN
@@ -239,12 +251,19 @@ pub fn render_video_mp4_with_options(
                 let writer = scope.spawn(move || -> Result<(f64, f64, f64), String> {
                     let mut write_ms = 0.0;
                     for (i, pending) in rx.into_iter().enumerate() {
+                        #[cfg(target_os = "macos")]
+                        if let PendingAnimFrame::GpuRgba(mut frame) = pending {
+                            write_ms += frame.write_rgba_to(stdin)?;
+                            continue;
+                        }
                         let img = match &mut post {
                             Some(post) => post.finish(pending)?,
                             None => match pending {
                                 PendingAnimFrame::Ready(img) => img,
                                 #[cfg(target_os = "macos")]
-                                PendingAnimFrame::Gpu(..) | PendingAnimFrame::GpuCache { .. } => {
+                                PendingAnimFrame::Gpu(..)
+                                | PendingAnimFrame::GpuRgba(..)
+                                | PendingAnimFrame::GpuCache { .. } => {
                                     unreachable!("synchronous renderer returns RGBA")
                                 }
                             },

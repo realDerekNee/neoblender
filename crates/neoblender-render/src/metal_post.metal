@@ -95,10 +95,111 @@ kernel void post_frame(constant PostParams &P [[buffer(0)]],
                 }
             float inv_c=1.f/cnt;
             float3 mean=m1*inv_c,var=max(m2*inv_c-mean*mean,0.f),margin=1.25f*sqrt(var)+.06f*abs(mean)+.008f;
-            cur=clamp(hist,max(mean-margin,0.f),mean+margin)*.75f+cur*.25f;
+            float hw = (P.logs.w > 0.f) ? P.logs.w : .75f;
+            cur=clamp(hist,max(mean-margin,0.f),mean+margin)*hw+cur*(1.f-hw);
         }
     }
     out[i]=packed_float3(cur);
+    float3 c=clamp(agx(lut,P,cur)*255.f+.5f,0.f,255.f);
+    rgba[i]=uchar4(uchar3(c),255);
+}
+
+inline float3 load_curr_gpu(constant PostParams &P, device const packed_float3 *curr_nn,
+                            device const float4 *acc_c, device const float4 *acc_a, uint idx) {
+    if (P.flags.z == 0u) return float3(curr_nn[idx]);
+    float inv = P.logs.z;
+    float k = (inv > 0.f) ? inv : (1.f / max(acc_a[idx].w, 1.f));
+    return acc_c[idx].xyz * k;
+}
+
+// Zero-copy GPU postprocess: reads metal_nn output + raw tracer accumulators directly,
+// updates ping-pong history buffers on GPU, and writes display RGBA8 only.
+kernel void post_frame_gpu(constant PostParams &P [[buffer(0)]],
+    device const packed_float3 *curr_nn [[buffer(1)]],
+    device const float4 *acc_c [[buffer(2)]],
+    device const float4 *acc_a [[buffer(3)]],
+    device const float4 *acc_n [[buffer(4)]],
+    device const packed_float3 *prev [[buffer(5)]],
+    device const packed_float3 *pa [[buffer(6)]],
+    device const packed_float3 *pn [[buffer(7)]],
+    device const float *pd [[buffer(8)]],
+    device const packed_float3 *lut [[buffer(9)]],
+    device packed_float3 *out_c [[buffer(10)]],
+    device packed_float3 *out_a [[buffer(11)]],
+    device packed_float3 *out_n [[buffer(12)]],
+    device float *out_d [[buffer(13)]],
+    device uchar4 *rgba [[buffer(14)]],
+    uint i [[thread_position_in_grid]]) {
+    uint w=P.size.x,h=P.size.y;if(i>=w*h)return;
+    uint x=i%w,y=i/w;
+    float inv=P.logs.z;
+    float k=(inv>0.f)?inv:(1.f/max(acc_a[i].w,1.f));
+    float3 alb_i=acc_a[i].xyz*k;
+    float4 an_i=acc_n[i];
+    float3 nv=an_i.xyz*k;
+    float nl=sqrt(dot(nv,nv));
+    float3 nrm_i=(nl>1e-6f)?(nv/nl):float3(0.f);
+    float d=an_i.w*k;
+    float3 cur=load_curr_gpu(P,curr_nn,acc_c,acc_a,i),hist=cur;
+    bool valid=false;
+    if(P.size.w!=0u && P.flags.y!=0u) {
+        bool sky=!isfinite(d)||d>60000.f;
+        if(P.flags.x!=0u) {
+            if(x+1u<w&&y+1u<h) {
+                float p=pd[i];bool psky=!isfinite(p)||p>60000.f;
+                if(sky&&psky)valid=true;
+                else if(!sky&&!psky) {
+                    float3 delta=abs(alb_i-float3(pa[i]));
+                    valid=abs(d-p)<=.06f*d+.04f && dot(nrm_i,float3(pn[i]))>.88f && delta.x+delta.y+delta.z<.25f;
+                }
+                if(valid)hist=float3(prev[i]);
+            }
+        }else {
+            float3 dir=ray_dir(P.current,float(x)+.5f,float(y)+.5f,float(w),float(h));
+            float3 pw=P.current.eye.xyz+dir*d;
+            float3 rel=sky?dir:(pw-P.previous.eye.xyz);
+            float z=dot(rel,P.previous.fwd.xyz);
+            if(z>1e-5f) {
+                float pu=(dot(rel,P.previous.right.xyz)/z/P.previous.right.w*.5f+.5f)*float(w);
+                float pv=(.5f-dot(rel,P.previous.up.xyz)/z/P.previous.up.w*.5f)*float(h);
+                float fx=pu-.5f,fy=pv-.5f;
+                if(fx>=0.f&&fy>=0.f&&fx<=float(w)-1.001f&&fy<=float(h)-1.001f) {
+                    uint ix=min(uint(pu),w-1u),iy=min(uint(pv),h-1u),pi=iy*w+ix;
+                    float p=pd[pi];bool psky=!isfinite(p)||p>60000.f;
+                    if(sky&&psky)valid=true;
+                    else if(!sky&&!psky) {
+                        float3 pdir=ray_dir(P.previous,float(ix)+.5f,float(iy)+.5f,float(w),float(h));
+                        float3 delta=abs(alb_i-float3(pa[pi]));
+                        float3 dp=pw-(P.previous.eye.xyz+pdir*p);
+                        float tol=.06f*d+.04f;
+                        valid=dot(dp,dp)<=tol*tol&&dot(nrm_i,float3(pn[pi]))>.88f&&delta.x+delta.y+delta.z<.25f;
+                    }
+                    if(valid) {
+                        uint x0=min(uint(fx),w-1u),y0=min(uint(fy),h-1u),x1=min(x0+1u,w-1u),y1=min(y0+1u,h-1u);
+                        float tx=clamp(fx-float(x0),0.f,1.f),ty=clamp(fy-float(y0),0.f,1.f);
+                        float3 top=float3(prev[y0*w+x0])*(1.f-tx)+float3(prev[y0*w+x1])*tx;
+                        float3 bot=float3(prev[y1*w+x0])*(1.f-tx)+float3(prev[y1*w+x1])*tx;
+                        hist=top*(1.f-ty)+bot*ty;
+                    }
+                }
+            }
+        }
+        if(valid) {
+            float3 m1=0.f,m2=0.f;float cnt=0.f;
+            for(uint yy=y>0u?y-1u:0u;yy<=min(y+1u,h-1u);yy++)
+                for(uint xx=x>0u?x-1u:0u;xx<=min(x+1u,w-1u);xx++) {
+                    float3 c=load_curr_gpu(P,curr_nn,acc_c,acc_a,yy*w+xx);m1+=c;m2+=c*c;cnt+=1.f;
+                }
+            float inv_c=1.f/cnt;
+            float3 mean=m1*inv_c,var=max(m2*inv_c-mean*mean,0.f),margin=1.25f*sqrt(var)+.06f*abs(mean)+.008f;
+            float hw = (P.logs.w > 0.f) ? P.logs.w : .75f;
+            cur=clamp(hist,max(mean-margin,0.f),mean+margin)*hw+cur*(1.f-hw);
+        }
+    }
+    out_c[i]=packed_float3(cur);
+    out_a[i]=packed_float3(alb_i);
+    out_n[i]=packed_float3(nrm_i);
+    out_d[i]=d;
     float3 c=clamp(agx(lut,P,cur)*255.f+.5f,0.f,255.f);
     rgba[i]=uchar4(uchar3(c),255);
 }
