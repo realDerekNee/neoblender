@@ -56,8 +56,12 @@ for i, off in enumerate(range(0, total, chunk)):
             time.sleep(1)
         if os.path.exists(pf + ".idle"):
             os.remove(pf + ".idle")
-    scene.cycles.samples = n
+    # Blender 5.x applies sample_offset only with use_sample_subset; without it every chunk renders the same
+    # first n samples (the averaged "reference" would silently be n spp).
+    scene.cycles.samples = total
+    scene.cycles.use_sample_subset = True
     scene.cycles.sample_offset = off
+    scene.cycles.sample_subset_length = n
     scene.render.image_settings.file_format = "OPEN_EXR"
     scene.render.image_settings.color_depth = "32"
     scene.render.image_settings.exr_codec = "ZIP"
