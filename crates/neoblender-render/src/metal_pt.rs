@@ -111,8 +111,10 @@ impl ContactCache {
                 glass_inv_cell[k] = 8.0 / span;
             }
             for &(a, b) in &glass_bounds {
-                let lo = [0, 1, 2].map(|k| (((a[k] - margin - glo[k]) * glass_inv_cell[k]).floor() as i32).clamp(0, 7) as usize);
-                let hi = [0, 1, 2].map(|k| (((b[k] + margin - glo[k]) * glass_inv_cell[k]).floor() as i32).clamp(0, 7) as usize);
+                let lo = [0, 1, 2]
+                    .map(|k| (((a[k] - margin - glo[k]) * glass_inv_cell[k]).floor() as i32).clamp(0, 7) as usize);
+                let hi = [0, 1, 2]
+                    .map(|k| (((b[k] + margin - glo[k]) * glass_inv_cell[k]).floor() as i32).clamp(0, 7) as usize);
                 for z in lo[2]..=hi[2] {
                     for y in lo[1]..=hi[1] {
                         for x in lo[0]..=hi[0] {
@@ -173,8 +175,12 @@ impl ContactCache {
                 if (0..3).any(|k| glo[k] > hi[k] + margin || ghi[k] < lo[k] - margin) {
                     continue;
                 }
-                let clo = [0, 1, 2].map(|k| (((lo[k] - margin - glo[k]) * self.glass_inv_cell[k]).floor() as i32).clamp(0, 7) as usize);
-                let chi = [0, 1, 2].map(|k| (((hi[k] + margin - glo[k]) * self.glass_inv_cell[k]).floor() as i32).clamp(0, 7) as usize);
+                let clo = [0, 1, 2].map(|k| {
+                    (((lo[k] - margin - glo[k]) * self.glass_inv_cell[k]).floor() as i32).clamp(0, 7) as usize
+                });
+                let chi = [0, 1, 2].map(|k| {
+                    (((hi[k] + margin - glo[k]) * self.glass_inv_cell[k]).floor() as i32).clamp(0, 7) as usize
+                });
                 let mut cell_hit = false;
                 'grid: for z in clo[2]..=chi[2] {
                     let row = self.glass_grid[z];
@@ -2411,6 +2417,9 @@ impl PendingGpuFrame {
     }
 }
 
+struct SendBuffer(Buffer);
+unsafe impl Send for SendBuffer {}
+
 /// Zero-copy GPU-postprocessed animation frame: trace ran on the trace queue,
 /// `metal_nn` + `post_frame_gpu` ran on the animation queue, and only the
 /// display RGBA8 buffer (`w * h * 4`) is read on the CPU writer thread.
@@ -2421,7 +2430,7 @@ pub(crate) struct DeferredRgbaFrame {
     post_cb: Option<Retained<ProtocolObject<dyn MTLCommandBuffer>>>,
     _acc: AnimAcc,
     rgba: Option<Buffer>,
-    rgba_pool: Arc<Mutex<Vec<Buffer>>>,
+    rgba_pool: Arc<Mutex<Vec<SendBuffer>>>,
     profile: Arc<Mutex<GpuAnimProfile>>,
     w: u32,
     h: u32,
@@ -2498,7 +2507,7 @@ impl Drop for DeferredRgbaFrame {
         if let Some(buf) = self.rgba.take() {
             if let Ok(mut pool) = self.rgba_pool.lock() {
                 if pool.len() < 4 {
-                    pool.push(buf);
+                    pool.push(SendBuffer(buf));
                 }
             }
         }
@@ -2754,7 +2763,7 @@ pub(crate) struct GpuAnimSession {
     profile: GpuAnimProfile,
     deferred_profile: Arc<Mutex<GpuAnimProfile>>,
     deferred_accs: Arc<Mutex<Vec<AccPool>>>,
-    rgba_pool: Arc<Mutex<Vec<Buffer>>>,
+    rgba_pool: Arc<Mutex<Vec<SendBuffer>>>,
     deferred_event: Option<Retained<ProtocolObject<dyn MTLEvent>>>,
     event_value: u64,
     last_trace: Option<Retained<ProtocolObject<dyn MTLCommandBuffer>>>,
@@ -3318,8 +3327,7 @@ impl GpuAnimSession {
             };
 
         let mut cbs = TraceCommands::default();
-        let temporal_reuse_enabled = neoblender_ir::envvar::var("ANIM_TEMPORAL_REUSE")
-            .map_or(true, |v| v != "0");
+        let temporal_reuse_enabled = neoblender_ir::envvar::var("ANIM_TEMPORAL_REUSE").map_or(true, |v| v != "0");
         let history_on = temporal_reuse_enabled
             && need_temporal_aovs
             && denoise
@@ -3738,8 +3746,16 @@ impl GpuAnimSession {
                 enc.setBytes_length_atIndex(NonNull::new(&grid_y as *const u32 as *mut c_void).unwrap(), 4, 1);
             }
             enc.dispatchThreads_threadsPerThreadgroup(
-                MTLSize { width: 1, height: 1, depth: 1 },
-                MTLSize { width: 1, height: 1, depth: 1 },
+                MTLSize {
+                    width: 1,
+                    height: 1,
+                    depth: 1,
+                },
+                MTLSize {
+                    width: 1,
+                    height: 1,
+                    depth: 1,
+                },
             );
             enc.setComputePipelineState(merge_pso);
             unsafe {
@@ -3779,8 +3795,16 @@ impl GpuAnimSession {
                 enc.useResource_usage(ProtocolObject::from_ref(&**v), MTLResourceUsage::Read);
             }
             enc.dispatchThreads_threadsPerThreadgroup(
-                MTLSize { width: npx, height: 1, depth: 1 },
-                MTLSize { width: 128, height: 1, depth: 1 },
+                MTLSize {
+                    width: npx,
+                    height: 1,
+                    depth: 1,
+                },
+                MTLSize {
+                    width: 128,
+                    height: 1,
+                    depth: 1,
+                },
             );
             enc.endEncoding();
 
@@ -3802,12 +3826,27 @@ impl GpuAnimSession {
                         1,
                     );
                     let bufs: [(&Buffer, usize); 21] = [
-                        (&self.b_tris, 2), (&self.b_triv, 3), (&self.b_mats, 4), (&self.b_objinv, 5),
-                        (&self.b_lights, 6), (&self.b_sel_cdf, 7), (&self.b_sel_pdf, 8),
-                        (&self.b_meshl, 9), (&self.b_mesh_alias, 10), (&self.b_t2m, 11),
-                        (&self.b_env, 12), (&self.b_env_alias, 13), (&g.tab, 15), (&g.sobol, 16),
-                        (&g.ftab, 17), (&self.b_p2t, 18), (&acc_c, 20), (&acc_a, 21), (&acc_n, 22),
-                        (&hist.refine_q, 23), (&hist.refine_ctrl, 24),
+                        (&self.b_tris, 2),
+                        (&self.b_triv, 3),
+                        (&self.b_mats, 4),
+                        (&self.b_objinv, 5),
+                        (&self.b_lights, 6),
+                        (&self.b_sel_cdf, 7),
+                        (&self.b_sel_pdf, 8),
+                        (&self.b_meshl, 9),
+                        (&self.b_mesh_alias, 10),
+                        (&self.b_t2m, 11),
+                        (&self.b_env, 12),
+                        (&self.b_env_alias, 13),
+                        (&g.tab, 15),
+                        (&g.sobol, 16),
+                        (&g.ftab, 17),
+                        (&self.b_p2t, 18),
+                        (&acc_c, 20),
+                        (&acc_a, 21),
+                        (&acc_n, 22),
+                        (&hist.refine_q, 23),
+                        (&hist.refine_ctrl, 24),
                     ];
                     for (b, i) in bufs {
                         enc2.setBuffer_offset_atIndex(Some(b), 0, i);
@@ -3822,7 +3861,11 @@ impl GpuAnimSession {
                     enc2.dispatchThreadgroupsWithIndirectBuffer_indirectBufferOffset_threadsPerThreadgroup(
                         &hist.refine_ctrl,
                         16,
-                        MTLSize { width: 64, height: 1, depth: 1 },
+                        MTLSize {
+                            width: 64,
+                            height: 1,
+                            depth: 1,
+                        },
                     );
                     let upd_pso = g
                         .history_update_pso
@@ -3830,13 +3873,20 @@ impl GpuAnimSession {
                         .as_ref()
                         .map_err(|e| e.clone())?;
                     enc2.setComputePipelineState(upd_pso);
-                    for (i, b) in [&acc_c, &acc_a, &hist.refine_q, &hist.refine_ctrl, &hist.c].iter().enumerate() {
+                    for (i, b) in [&acc_c, &acc_a, &hist.refine_q, &hist.refine_ctrl, &hist.c]
+                        .iter()
+                        .enumerate()
+                    {
                         enc2.setBuffer_offset_atIndex(Some(b), 0, i);
                     }
                     enc2.dispatchThreadgroupsWithIndirectBuffer_indirectBufferOffset_threadsPerThreadgroup(
                         &hist.refine_ctrl,
                         16,
-                        MTLSize { width: 64, height: 1, depth: 1 },
+                        MTLSize {
+                            width: 64,
+                            height: 1,
+                            depth: 1,
+                        },
                     );
                 }
                 enc2.endEncoding();
@@ -3845,7 +3895,11 @@ impl GpuAnimSession {
                 let blit = cb_hist.blitCommandEncoder().ok_or("history triv blit")?;
                 unsafe {
                     blit.copyFromBuffer_sourceOffset_toBuffer_destinationOffset_size(
-                        &self.b_triv, 0, &hist.old_triv, 0, self.b_triv.length(),
+                        &self.b_triv,
+                        0,
+                        &hist.old_triv,
+                        0,
+                        self.b_triv.length(),
                     );
                 }
                 blit.endEncoding();
@@ -3879,7 +3933,11 @@ impl GpuAnimSession {
                 } else {
                     (self.max_bounce.min(8) + 2) as usize
                 };
-                let wf_tg = MTLSize { width: 64, height: 1, depth: 1 };
+                let wf_tg = MTLSize {
+                    width: 64,
+                    height: 1,
+                    depth: 1,
+                };
                 let mut done = 0u32;
                 while done < refine_spp {
                     params.sample_start = pass1_spp + done;
@@ -3897,10 +3955,20 @@ impl GpuAnimSession {
                     let params_len = std::mem::size_of::<Params>();
 
                     enc.setComputePipelineState(&wfc.init);
-                    unsafe { enc.setBuffer_offset_atIndex(Some(&wf.ctrl), 0, 0); }
+                    unsafe {
+                        enc.setBuffer_offset_atIndex(Some(&wf.ctrl), 0, 0);
+                    }
                     enc.dispatchThreads_threadsPerThreadgroup(
-                        MTLSize { width: 1, height: 1, depth: 1 },
-                        MTLSize { width: 1, height: 1, depth: 1 },
+                        MTLSize {
+                            width: 1,
+                            height: 1,
+                            depth: 1,
+                        },
+                        MTLSize {
+                            width: 1,
+                            height: 1,
+                            depth: 1,
+                        },
                     );
 
                     enc.setComputePipelineState(&wfc.raygen_refine);
@@ -3916,17 +3984,33 @@ impl GpuAnimSession {
                         enc.setBuffer_offset_atIndex(Some(&hist.refine_q), 0, 8);
                         enc.setBuffer_offset_atIndex(Some(&hist.refine_ctrl), 0, 9);
                         enc.dispatchThreadgroupsWithIndirectBuffer_indirectBufferOffset_threadsPerThreadgroup(
-                            &hist.refine_ctrl, 16, wf_tg,
+                            &hist.refine_ctrl,
+                            16,
+                            wf_tg,
                         );
                     }
 
                     for step in 0..max_steps {
-                        let (q_in, q_out) = if step % 2 == 0 { (&wf.q_a, &wf.q_b) } else { (&wf.q_b, &wf.q_a) };
+                        let (q_in, q_out) = if step % 2 == 0 {
+                            (&wf.q_a, &wf.q_b)
+                        } else {
+                            (&wf.q_b, &wf.q_a)
+                        };
                         enc.setComputePipelineState(&wfc.prep_step);
-                        unsafe { enc.setBuffer_offset_atIndex(Some(&wf.ctrl), 0, 0); }
+                        unsafe {
+                            enc.setBuffer_offset_atIndex(Some(&wf.ctrl), 0, 0);
+                        }
                         enc.dispatchThreads_threadsPerThreadgroup(
-                            MTLSize { width: 1, height: 1, depth: 1 },
-                            MTLSize { width: 1, height: 1, depth: 1 },
+                            MTLSize {
+                                width: 1,
+                                height: 1,
+                                depth: 1,
+                            },
+                            MTLSize {
+                                width: 1,
+                                height: 1,
+                                depth: 1,
+                            },
                         );
 
                         enc.setComputePipelineState(&wfs.intersect);
@@ -3973,12 +4057,29 @@ impl GpuAnimSession {
                         unsafe {
                             enc.setBytes_length_atIndex(params_ptr, params_len, 0);
                             let bufs: [(&Buffer, usize); 23] = [
-                                (&self.b_tris, 1), (&self.b_triv, 2), (&self.b_mats, 3), (&self.b_objinv, 4),
-                                (&self.b_lights, 5), (&self.b_sel_cdf, 6), (&self.b_sel_pdf, 7),
-                                (&self.b_meshl, 8), (&self.b_mesh_alias, 9), (&self.b_t2m, 10),
-                                (&self.b_env, 11), (&self.b_env_alias, 12), (&g.tab, 14), (&g.sobol, 15),
-                                (&wf.rays, 16), (&wf.hits, 17), (&wf.states, 18), (&wf.outs, 19),
-                                (&wf.shadows, 20), (q_in, 21), (q_out, 22), (&wf.ctrl, 23), (&wf.shadows_p, 24),
+                                (&self.b_tris, 1),
+                                (&self.b_triv, 2),
+                                (&self.b_mats, 3),
+                                (&self.b_objinv, 4),
+                                (&self.b_lights, 5),
+                                (&self.b_sel_cdf, 6),
+                                (&self.b_sel_pdf, 7),
+                                (&self.b_meshl, 8),
+                                (&self.b_mesh_alias, 9),
+                                (&self.b_t2m, 10),
+                                (&self.b_env, 11),
+                                (&self.b_env_alias, 12),
+                                (&g.tab, 14),
+                                (&g.sobol, 15),
+                                (&wf.rays, 16),
+                                (&wf.hits, 17),
+                                (&wf.states, 18),
+                                (&wf.outs, 19),
+                                (&wf.shadows, 20),
+                                (q_in, 21),
+                                (q_out, 22),
+                                (&wf.ctrl, 23),
+                                (&wf.shadows_p, 24),
                             ];
                             for (b, i) in bufs {
                                 enc.setBuffer_offset_atIndex(Some(b), 0, i);
@@ -4017,7 +4118,9 @@ impl GpuAnimSession {
                         enc.setBuffer_offset_atIndex(Some(&hist.refine_ctrl), 0, 6);
                         enc.setBuffer_offset_atIndex(Some(&hist.c), 0, 7);
                         enc.dispatchThreadgroupsWithIndirectBuffer_indirectBufferOffset_threadsPerThreadgroup(
-                            &hist.refine_ctrl, 16, wf_tg,
+                            &hist.refine_ctrl,
+                            16,
+                            wf_tg,
                         );
                     }
                     enc.endEncoding();
@@ -4025,7 +4128,11 @@ impl GpuAnimSession {
                         let blit = cb.blitCommandEncoder().ok_or("history triv blit")?;
                         unsafe {
                             blit.copyFromBuffer_sourceOffset_toBuffer_destinationOffset_size(
-                                &self.b_triv, 0, &hist.old_triv, 0, self.b_triv.length(),
+                                &self.b_triv,
+                                0,
+                                &hist.old_triv,
+                                0,
+                                self.b_triv.length(),
                             );
                         }
                         blit.endEncoding();
@@ -4079,7 +4186,9 @@ impl GpuAnimSession {
             let rgba_bytes = (npx * 4).max(16);
             let rgba_buf = {
                 let mut pool = self.rgba_pool.lock().map_err(|_| "rgba pool lock")?;
-                pool.iter().position(|b| b.length() >= rgba_bytes).map(|i| pool.swap_remove(i))
+                pool.iter()
+                    .position(|b| b.0.length() >= rgba_bytes)
+                    .map(|i| pool.swap_remove(i).0)
             };
             let rgba_buf = match rgba_buf {
                 Some(b) => b,
@@ -4118,13 +4227,21 @@ impl GpuAnimSession {
                     stride: 4,
                     inv,
                 };
-                let nn = crate::metal_nn::submit_animation_post(
-                    w as usize,
-                    h as usize,
-                    &inputs,
-                    dependency,
-                    |cb, out| post.encode_gpu(cb, Some(out), &acc_c, &acc_a, &acc_n, inv, post_hw, cam_post, temporal_post, &rgba_buf),
-                )?;
+                let nn =
+                    crate::metal_nn::submit_animation_post(w as usize, h as usize, &inputs, dependency, |cb, out| {
+                        post.encode_gpu(
+                            cb,
+                            Some(out),
+                            &acc_c,
+                            &acc_a,
+                            &acc_n,
+                            inv,
+                            post_hw,
+                            cam_post,
+                            temporal_post,
+                            &rgba_buf,
+                        )
+                    })?;
                 (Some(nn), None)
             } else {
                 let q = crate::metal_nn::animation_queue(overlap)?;
@@ -4132,7 +4249,18 @@ impl GpuAnimSession {
                 if let Some((event, value)) = dependency {
                     cb.encodeWaitForEvent_value(event, value);
                 }
-                post.encode_gpu(&cb, None, &acc_c, &acc_a, &acc_n, inv, post_hw, cam_post, temporal_post, &rgba_buf)?;
+                post.encode_gpu(
+                    &cb,
+                    None,
+                    &acc_c,
+                    &acc_a,
+                    &acc_n,
+                    inv,
+                    post_hw,
+                    cam_post,
+                    temporal_post,
+                    &rgba_buf,
+                )?;
                 cb.commit();
                 (None, Some(cb))
             };

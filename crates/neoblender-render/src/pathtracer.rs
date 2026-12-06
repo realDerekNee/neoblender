@@ -3593,11 +3593,11 @@ fn render_cpu_impl<const SPLIT: bool>(
                         let mi = &ctx.mats[ctx.cpu_tris()[center.tri as usize].mat_idx as usize];
                         if wants_ideal_guide(mi) {
                             let has_transp = ctx
-        .mats
-        .iter()
-        .any(|m| m.transparency > 0.0 || m.maps.as_ref().is_some_and(|mp| mp.has_alpha()));
-    let has_transm = ctx.mats.iter().any(|m| m.m.transmission > 1e-5);
-    let guide_spp = if !has_transm || has_transp { 2 } else { 8 };
+                                .mats
+                                .iter()
+                                .any(|m| m.transparency > 0.0 || m.maps.as_ref().is_some_and(|mp| mp.has_alpha()));
+                            let has_transm = ctx.mats.iter().any(|m| m.m.transmission > 1e-5);
+                            let guide_spp = if !has_transm || has_transp { 2 } else { 8 };
                             sa = [0.0; 3];
                             sn = [0.0; 3];
                             for si in 0..guide_spp {
@@ -3962,7 +3962,8 @@ impl AnimPostprocess {
             temporal: _temporal_stability
                 .then(|| crate::temporal::TemporalFilter::new(_width as usize, _height as usize)),
             #[cfg(target_os = "macos")]
-            metal_post: if _temporal_stability && neoblender_ir::envvar::var("ANIM_GPU_POST").map_or(true, |s| s != "0") {
+            metal_post: if _temporal_stability && neoblender_ir::envvar::var("ANIM_GPU_POST").map_or(true, |s| s != "0")
+            {
                 crate::metal_post::MetalPost::new(_width, _height)
                     .map_err(|e| eprintln!("hb: GPU postprocess: {e}"))
                     .ok()

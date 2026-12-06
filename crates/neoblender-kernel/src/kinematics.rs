@@ -1,4 +1,6 @@
-use neoblender_ir::{Aabb, AnimChannel, AnimTrack, Constraint, Easing, EvaluatedFrame, Keyframe, Mat4, Quat, Rig, Scene, TriMesh, Vec3};
+use neoblender_ir::{
+    Aabb, AnimChannel, AnimTrack, Constraint, Easing, EvaluatedFrame, Keyframe, Mat4, Quat, Rig, Scene, TriMesh, Vec3,
+};
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 /// Evaluate the entire scene (object hierarchy, FK/IK rigs, animations, camera) at any fractional frame.
@@ -633,9 +635,7 @@ pub fn bake_ik_to_bone_tracks(scene: &Scene) -> Scene {
         !matches!(t.channel, AnimChannel::IkTarget { .. } | AnimChannel::BoneRotDeg { .. })
     });
     for ((rig_id, bone), keyframes) in per_bone {
-        let non_identity = keyframes
-            .iter()
-            .any(|k| k.value.iter().any(|v| v.abs() > 1e-6));
+        let non_identity = keyframes.iter().any(|k| k.value.iter().any(|v| v.abs() > 1e-6));
         if non_identity {
             baked.animations.push(AnimTrack {
                 target_id: rig_id,

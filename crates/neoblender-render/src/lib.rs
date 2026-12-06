@@ -724,8 +724,9 @@ mod tests {
             .enumerate()
             .map(|(i, fr)| sync.render_frame(&scene, fr, None, &[], i))
             .collect();
-        let mut batch =
-            crate::pathtracer::AnimSequenceRenderer::new_for_video(&scene, &frames[0], 96, 64, 4, true, true, true, false);
+        let mut batch = crate::pathtracer::AnimSequenceRenderer::new_for_video(
+            &scene, &frames[0], 96, 64, 4, true, true, true, false,
+        );
         assert_eq!(batch.stats.gpu_pipeline_slots, 2);
         let mut post = batch.take_postprocess();
         let mut pending = std::collections::VecDeque::new();

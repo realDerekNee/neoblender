@@ -65,6 +65,7 @@ fn copy<T: Copy>(dst: &Buffer, src: &[T]) {
 const PRECOMPILED_POST_LIB: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/metal_post.metallib"));
 
 fn load_post_library(dev: &ProtocolObject<dyn MTLDevice>) -> Result<Retained<ProtocolObject<dyn MTLLibrary>>, String> {
+    #[allow(clippy::const_is_empty)]
     if !PRECOMPILED_POST_LIB.is_empty() {
         let dir = std::env::temp_dir().join("neoblender-metallib");
         if std::fs::create_dir_all(&dir).is_ok() {

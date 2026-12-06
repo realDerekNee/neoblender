@@ -1241,7 +1241,15 @@ tgt.location = (0.5, 0.5, 0.6); tgt.keyframe_insert("location", frame=40)
 ik = arm.pose.bones["forearm"].constraints.new('IK'); ik.target = tgt; ik.chain_count = 2
 "#;
         let (scene, _) = capture(source).unwrap();
-        assert_eq!(scene.objects["Forearm"].rig_attach.as_ref().unwrap().bone_name.as_deref(), Some("forearm"));
+        assert_eq!(
+            scene.objects["Forearm"]
+                .rig_attach
+                .as_ref()
+                .unwrap()
+                .bone_name
+                .as_deref(),
+            Some("forearm")
+        );
         let ev0 = evaluate_frame(&scene, 0.0);
         assert!((ev0.object_aabb["Forearm"].max.y - 0.7).abs() < 1e-9);
         let ev40 = evaluate_frame(&scene, 40.0);
