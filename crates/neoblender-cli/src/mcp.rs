@@ -396,9 +396,12 @@ fn dispatch_tool(
                     } else {
                         BlenderEngine::Eevee
                     };
-                    let tmp_path = out_path
-                        .map(|s| s.to_string())
-                        .unwrap_or_else(|| "/tmp/hb_mcp_render.png".into());
+                    let tmp_path = out_path.map(|s| s.to_string()).unwrap_or_else(|| {
+                        std::env::temp_dir()
+                            .join("hb_mcp_render.png")
+                            .to_string_lossy()
+                            .into_owned()
+                    });
                     let bs = blender_scene(&session.scene, frame, w as f64 / h.max(1) as f64);
                     let st = b.render_still(Some(&bs), Path::new(&tmp_path), eng, w, h, samples, frame as u32)?;
                     let mut content = vec![

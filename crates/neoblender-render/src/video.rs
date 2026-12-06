@@ -266,6 +266,8 @@ pub fn render_video_mp4_with_options(
                                 | PendingAnimFrame::GpuCache { .. } => {
                                     unreachable!("synchronous renderer returns RGBA")
                                 }
+                                #[cfg(feature = "cuda")]
+                                PendingAnimFrame::Cuda(..) => unreachable!("synchronous renderer returns RGBA"),
                             },
                         };
                         let t = std::time::Instant::now();

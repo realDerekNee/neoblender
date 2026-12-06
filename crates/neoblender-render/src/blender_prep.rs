@@ -13,11 +13,7 @@ use std::hash::{Hash, Hasher};
 use std::path::PathBuf;
 
 fn cache_dir() -> PathBuf {
-    if let Ok(d) = neoblender_ir::envvar::var("CACHE_DIR") {
-        return PathBuf::from(d);
-    }
-    let home = std::env::var("HOME").unwrap_or_else(|_| "/tmp".into());
-    PathBuf::from(home).join(".cache/neoblender")
+    crate::cache_dir::neoblender_cache_dir()
 }
 
 /// Path of the baked world map for `scene.environment` (baking it on first use). `None` for solid colours

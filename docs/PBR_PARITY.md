@@ -856,3 +856,47 @@ Steady-state 3-round Latin-square interleaved benchmark on MacBook M4 Max
 - Robot 61f: R9 `2026.5 ms` (`39.823 dB`), R14 **`1015.1 ms` (`2.00×`, `39.856 dB`)**.
 - Turntable 61f: R9 `5404.1 ms` (`33.243 dB`), R13 `6180.6 ms` (`34.883 dB`),
   R14 **`2399.5 ms` (`2.25×` vs R9, `34.889 dB`)**.
+
+## Adaptive sampling (shared criterion: CPU, CUDA; Metal to port)
+
+`crates/neoblender-render/src/adaptive.rs` is the single definition, following
+Cycles (`film_adaptive_sampling_convergence_check`, `filter_x`/`filter_y`,
+`AdaptiveSampling`, `sample_is_class_A`). The CPU path tracer calls it
+directly; device code implements the same expressions and takes `threshold`,
+`min_samples` and `step` from `Adaptive`. It replaces the earlier per-pixel
+luminance-variance rule (`NB_ADAPTIVE=0.015`, minimum 4–8 samples), which
+stopped glass/caustic pixels whose rare bright path had not been sampled yet
+(small sample variance, then a firefly or missing caustic). The CUDA backend no
+longer uses that rule; Metal still does until ported.
+
+* Per pixel keep the full radiance sum `I`, the class-A sum `H`
+  (`popcount(sample & 0xaaaaaaaa) & 1`, two of every aligned four sample
+  indices, each half stratified) and the sample count `n` (`acc_a.w`).
+* Error `Σ_rgb |I − 2H| / n / (1e-4 + sqrt(Σ_rgb I / n))`, scene-linear before
+  exposure/display. Converged when below `threshold` = user noise threshold × 5.
+* Neighbourhood rule: a pixel stops only when it and its 8 neighbours converged
+  (Cycles' horizontal then vertical passes = 3×3 box). A stopped pixel never
+  resumes; pixels unconverged only because of a neighbour are re-checked later.
+* Parameters: noise threshold default 0.01 (Blender default; `auto` =
+  `max(0.001, 1/spp)`), minimum samples `ceil(16 / threshold^0.3)` (0.1 → 32,
+  0.01 → 64, 0.001 → 128) unless `NB_ADAPTIVE_MIN`, checks after
+  `((min + 1) | (step − 1)) + 1` samples and then every `step` = 16. Below the
+  first check nothing changes, so preview/medium sample counts render as before.
+* Default: on for denoised stills, off for raw renders (`--no-denoise`
+  references and parity measurements keep uniform noise). `NB_ADAPTIVE=off`
+  disables, `NB_ADAPTIVE=<threshold>` sets the noise threshold. Animation
+  sequences keep fixed samples (the Metal `NB_ANIM_ADAPTIVE` experiment is
+  separate).
+* Normalize every buffer (radiance, AOVs, depth) by the pixel's own `n`, never
+  by the requested spp. A stopped pixel keeps the samples it has; its sample
+  indices are the same Sobol indices a fixed-spp render uses.
+* CUDA: `nb_adapt_check` (own error) and `nb_adapt_dilate` (3×3 rule + warp
+  aggregated compaction of the pixels that keep sampling) run at each check;
+  the next batches trace only the compacted list (path id = sample × active +
+  slot) with as many samples per launch as the path buffers hold, so a nearly
+  converged image does not launch idle threads. One host wait per check reads
+  the active count.
+* Metal port (Codex): same `acc_h`-style class-A buffer, check/dilate kernels and
+  compacted active list; keep `NB_GUIDE_*` and resident-animation paths
+  unchanged. CPU and CUDA parity tests compare adaptive renders by PSNR (stop
+  decisions near the threshold can differ by float rounding).
