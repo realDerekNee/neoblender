@@ -1,0 +1,240 @@
+#!/usr/bin/env python3
+"""NeoBlender (Metal) vs Blender Cycles (Metal) on the same Mac, at equal quality.
+
+Same protocol as bench/nvidia_vs_cycles.py (that file is the NVIDIA lane's and stays untouched; this one reuses its
+helpers): every scene is exported once to .blend; NeoBlender renders through the in-process `gpu_bench` example
+(warm, like `neoblender serve` / `mcp`), Cycles inside one persistent Blender process with persistent data on
+(bench/cycles_gpu_bench.py, device METAL, MetalRT as Blender's default). Quality = PSNR of the 8-bit AgX images
+against each renderer's OWN converged raw image (16384 spp, no denoiser, no adaptive sampling).
+
+Quality tiers: the own-reference PSNR NeoBlender reaches with its default settings at 4 / 16 / 128 fixed samples.
+For each tier, each renderer's fastest configuration reaching it (fixed sample counts or adaptive sampling, any of
+its denoisers), with log-time interpolation inside each configuration's sweep.
+
+  cargo build --release -p neoblender-cli --bin neoblender
+  cargo build --release -p neoblender-render --example gpu_bench
+  python3 bench/mac_vs_cycles.py --out DIR --stages export,ref,nbref,nb,nb_adapt,cycles,cyc_adapt,report
+
+Stages can be re-run independently; results accumulate in DIR/results.json. Timing stages (nb, nb_adapt, cycles,
+cyc_adapt) want an otherwise idle machine; `ref` / `nbref` only measure quality.
+"""
+
+import argparse
+import json
+import os
+import sys
+import time
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import nvidia_vs_cycles as nv  # noqa: E402  (shared helpers: metrics, tiles, interpolation)
+
+ROOT = nv.ROOT
+HB, GB = nv.HB, nv.GB
+STILLS = nv.STILLS
+
+
+def nb_env(env, den, adaptive="0"):
+    e = dict(env, NB_ADAPTIVE=adaptive)
+    e.pop("HB_DENOISER", None)
+    e.pop("NB_DENOISER", None)
+    if den != "auto":
+        e["HB_DENOISER"] = den
+    return e
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--out", required=True)
+    ap.add_argument("--stages", default="export,ref,nbref,nb,nb_adapt,cycles,cyc_adapt,report")
+    ap.add_argument("--scenes", default=",".join(STILLS))
+    ap.add_argument("--w", type=int, default=1280)
+    ap.add_argument("--h", type=int, default=720)
+    ap.add_argument("--ref-spp", type=int, default=16384)
+    ap.add_argument("--nb-spp", default="1,2,4,8,16,32,64,128,256")
+    ap.add_argument("--nb-denoisers", default="auto,metal-nn,oidn,quality")
+    ap.add_argument("--nb-adapt", default="0.01,0.02,0.05")
+    ap.add_argument("--nb-adapt-spp", default="96,128,192,256,512")
+    ap.add_argument("--nb-adapt-denoisers", default="auto")
+    ap.add_argument("--cyc-device", default="METAL")
+    ap.add_argument("--cyc-denoisers", default="OPENIMAGEDENOISE")
+    ap.add_argument("--cyc-spp", default="1,2,4,8,16,32,64,128,256,512,1024")
+    ap.add_argument("--cyc-adapt", default="0.02,0.05")
+    ap.add_argument("--cyc-adapt-spp", default="128,256,512,1024")
+    ap.add_argument("--runs", type=int, default=4)
+    ap.add_argument("--tiers", default="4,16,128")
+    ap.add_argument("--tier-config", default="auto", help="NeoBlender denoiser whose fixed-spp PSNR defines a tier")
+    a = ap.parse_args()
+    out = Path(a.out)
+    stages = set(a.stages.split(","))
+    scenes = a.scenes.split(",")
+    W, H = a.w, a.h
+    for d in ["blend", "ref", "nbref", "sheets"]:
+        (out / d).mkdir(parents=True, exist_ok=True)
+    res_path = out / "results.json"
+    res = json.loads(res_path.read_text()) if res_path.exists() else {}
+
+    def save():
+        res_path.write_text(json.dumps(res, indent=1))
+
+    env = dict(os.environ)
+    cyc_dens = [(d, "cyc_" + d.lower()) for d in a.cyc_denoisers.split(",")]
+    if "export" in stages:
+        for s in scenes:
+            nv.sh([HB, "eval", STILLS[s], "--blend", out / "blend" / f"{s}.blend", "-W", W, "-H", H], env)
+        nv.sh([HB, "blender", "shutdown"], env)
+        print("exported", flush=True)
+    if "ref" in stages:
+        for s in scenes:
+            r = nv.cycles(out / "blend" / f"{s}.blend", dict(out=str(out / "ref"), stem=s, w=W, h=H, denoiser="NONE",
+                                                             device=a.cyc_device, adaptive=False, mode="still",
+                                                             spp=[a.ref_spp], runs=1))
+            res.setdefault(s, {})["ref"] = r[0]
+            print("ref", s, round(r[0]["first_ms"]), flush=True)
+            save()
+    if "nbref" in stages:
+        for s in scenes:
+            txt = nv.sh([GB, "still", STILLS[s], W, H, a.ref_spp, 1, out / "nbref"],
+                        dict(nb_env(env, "auto"), DENOISE="0"))
+            res.setdefault(s, {})["nbref"] = nv.jsonl(txt)[0]
+            print("nbref", s, round(res[s]["nbref"]["first_ms"]), flush=True)
+            save()
+    if "nb" in stages:
+        for den in a.nb_denoisers.split(","):
+            key = f"nb_{den}"
+            (out / key).mkdir(exist_ok=True)
+            for s in scenes:
+                txt = nv.sh([GB, "still", STILLS[s], W, H, a.nb_spp, a.runs, out / key], nb_env(env, den))
+                res.setdefault(s, {})[key] = nv.jsonl(txt)
+                print(key, s, [round(r["warm_ms"], 1) for r in res[s][key]], flush=True)
+                save()
+    if "nb_adapt" in stages:
+        for den in a.nb_adapt_denoisers.split(","):
+            for thr in a.nb_adapt.split(","):
+                key = f"nb_{den}_a{thr}"
+                (out / key).mkdir(exist_ok=True)
+                for s in scenes:
+                    txt = nv.sh([GB, "still", STILLS[s], W, H, a.nb_adapt_spp, a.runs, out / key],
+                                nb_env(env, den, thr))
+                    res.setdefault(s, {})[key] = nv.jsonl(txt)
+                    print(key, s, [round(r["warm_ms"], 1) for r in res[s][key]], flush=True)
+                    save()
+    if "cycles" in stages:
+        spps = [int(x) for x in a.cyc_spp.split(",")]
+        for s in scenes:
+            for den, d in cyc_dens:
+                (out / d).mkdir(exist_ok=True)
+                r = nv.cycles(out / "blend" / f"{s}.blend", dict(out=str(out / d), stem=s, w=W, h=H, denoiser=den,
+                                                                 device=a.cyc_device, adaptive=True, mode="still",
+                                                                 spp=spps, runs=a.runs))
+                res.setdefault(s, {})[d] = r
+                print(d, s, [round(x["warm_ms"], 1) for x in r], flush=True)
+                save()
+    if "cyc_adapt" in stages:
+        spps = [int(x) for x in a.cyc_adapt_spp.split(",")]
+        for thr in a.cyc_adapt.split(","):
+            for s in scenes:
+                for den, d in cyc_dens:
+                    key = f"{d}_a{thr}"
+                    (out / key).mkdir(exist_ok=True)
+                    r = nv.cycles(out / "blend" / f"{s}.blend",
+                                  dict(out=str(out / key), stem=s, w=W, h=H, denoiser=den, device=a.cyc_device,
+                                       adaptive=True, threshold=float(thr), mode="still", spp=spps, runs=a.runs))
+                    res.setdefault(s, {})[key] = r
+                    print(key, s, [round(x["warm_ms"], 1) for x in r], flush=True)
+                    save()
+    if "report" in stages:
+        report(out, res, scenes, a)
+        save()
+
+
+def report(out, res, scenes, a):
+    lines = ["# NeoBlender Metal vs Cycles Metal (same Mac, equal quality)\n",
+             f"Generated {time.strftime('%Y-%m-%d %H:%M')}. Errors are against each renderer's own "
+             f"{a.ref_spp}-spp raw image; times are warm in-process (NeoBlender) / persistent-data Blender (Cycles).\n"]
+    summary = {}
+    for s in scenes:
+        r = res.get(s, {})
+        if "nbref" not in r or "ref" not in r:
+            continue
+        own_nb, own_cy = r["nbref"]["png"], r["ref"]["png"]
+        nb_curves, cy_curves = {}, {}
+        for k, v in r.items():
+            if not isinstance(v, list):
+                continue
+            if k.startswith("nb_"):
+                for q in v:
+                    q["psnr_own"] = nv.metrics(q["png"], own_nb)["psnr"]
+                nb_curves[k[3:]] = [(q["warm_ms"], q["psnr_own"], q["spp"]) for q in v]
+            elif k.startswith("cyc_"):
+                for q in v:
+                    q["psnr_own"] = nv.metrics(q["png"], own_cy)["psnr"]
+                cy_curves[k[4:]] = [(q["warm_ms"], q["psnr_own"], q["spp"]) for q in v]
+        look = nv.metrics(own_nb, own_cy)
+        lines.append(f"\n## {s} ({r['ref']['w']}x{r['ref']['h']}; Cycles ref {r['ref']['first_ms'] / 1000:.1f} s, "
+                     f"NeoBlender ref {r['nbref']['first_ms'] / 1000:.1f} s; converged look difference "
+                     f"{look['psnr']:.2f} dB, SSIM {look['ssim']:.4f})\n")
+        lines.append("| config | spp: ms / PSNR (own ref) |")
+        lines.append("|---|---|")
+        for name, pts in sorted(nb_curves.items()):
+            lines.append(f"| NB {name} | " + " · ".join(f"{sp}: {t:.1f} / {p:.2f}" for t, p, sp in pts) + " |")
+        for name, pts in sorted(cy_curves.items()):
+            lines.append(f"| Cycles {name} | " + " · ".join(f"{sp}: {t:.0f} / {p:.2f}" for t, p, sp in pts) + " |")
+        fixed = {q["spp"]: q for q in r.get(f"nb_{a.tier_config}", [])}
+        lines.append("\n| tier | target PSNR | NeoBlender ms (config, spp) | Cycles ms (config, spp) | speed-up | "
+                     "NB outlier px (fixed / chosen) |")
+        lines.append("|---|---:|---:|---:|---:|---:|")
+        rows = []
+        for tier in [int(x) for x in a.tiers.split(",")]:
+            q = fixed.get(tier)
+            if not q:
+                continue
+            target = q["psnr_own"]
+            tn, en, cn, sn = nv.time_for(target, nb_curves)
+            tc, ec, cc, sc = nv.time_for(target, cy_curves)
+            x = tc / tn if tn > 0 else 0
+            chosen = next((qq for qq in r.get(f"nb_{cn}", []) if str(qq["spp"]) == sn.split("-")[-1]), q)
+            o_fixed, o_chosen = nv.outliers(q["png"], own_nb), nv.outliers(chosen["png"], own_nb)
+            rows.append(dict(tier=tier, target=round(target, 3), nb_ms=round(tn, 1), nb_cfg=cn, nb_spp=sn,
+                             cyc_ms=round(tc, 1), cyc_cfg=cc, cyc_spp=sc, speedup=round(x, 2), cyc_exact=ec,
+                             outliers_fixed=o_fixed, outliers_chosen=o_chosen))
+            lines.append(f"| {tier} spp | {target:.2f} | {tn:.1f} ({cn}, {sn}) | {nv.mark_t(ec)}{tc:.0f} ({cc}, {sc}) | "
+                         f"{nv.mark_x(ec)}{x:.2f}× | {o_fixed} / {o_chosen} |")
+        r["tiers"] = rows
+        summary[s] = rows
+        # Contact sheet: references + look difference; NB at the 16-spp tier vs Cycles same quality / same time.
+        cy_all = [q for k in r if k.startswith("cyc_") and isinstance(r[k], list) for q in r[k]]
+        if cy_all and fixed:
+            tw = 640
+            nb = fixed.get(16) or next(iter(fixed.values()))
+            above = [q for q in cy_all if q["psnr_own"] >= nb["psnr_own"]]
+            cy_q = min(above, key=lambda q: q["warm_ms"]) if above else max(cy_all, key=lambda q: q["psnr_own"])
+            cy_t = min(cy_all, key=lambda q: abs(q["warm_ms"] - nb["warm_ms"]))
+            tiles = [
+                nv.tile(own_cy, f"Cycles reference {r['ref']['spp']} spp", f"{r['ref']['first_ms'] / 1000:.1f} s", tw),
+                nv.tile(own_nb, f"NeoBlender reference {r['nbref']['spp']} spp",
+                        f"{r['nbref']['first_ms'] / 1000:.1f} s", tw),
+                nv.err_tile(own_nb, own_cy, f"Look difference NB vs Cycles: {look['psnr']:.1f} dB", tw),
+                nv.tile(nb["png"], f"NeoBlender {nb['spp']} spp + {nb['denoiser']}",
+                        f"{nb['warm_ms']:.1f} ms · {nb['psnr_own']:.2f} dB vs own ref", tw),
+                nv.tile(cy_q["png"], f"Cycles {cy_q['spp']} spp + {cy_q['denoiser']} (same quality)",
+                        f"{cy_q['warm_ms']:.1f} ms · {cy_q['psnr_own']:.2f} dB vs own ref", tw),
+                nv.tile(cy_t["png"], f"Cycles {cy_t['spp']} spp + {cy_t['denoiser']} (same time)",
+                        f"{cy_t['warm_ms']:.1f} ms · {cy_t['psnr_own']:.2f} dB vs own ref", tw),
+                nv.err_tile(nb["png"], own_nb, "NeoBlender error vs own ref", tw),
+                nv.err_tile(cy_q["png"], own_cy, "Cycles (same quality) error vs own ref", tw),
+                nv.err_tile(cy_t["png"], own_cy, "Cycles (same time) error vs own ref", tw),
+            ]
+            nv.sheet(tiles, 3, out / "sheets" / f"{s}_compare.png")
+    lines.append("\n## Summary (speed-up at equal quality)\n")
+    lines.append("| scene | " + " | ".join(f"{t} spp tier" for t in a.tiers.split(",")) + " |")
+    lines.append("|---|" + "---:|" * len(a.tiers.split(",")) + "")
+    for s, rows in summary.items():
+        lines.append(f"| {s} | " + " | ".join(f"{nv.mark_x(q['cyc_exact'])}{q['speedup']:.2f}×" for q in rows) + " |")
+    (out / "REPORT.md").write_text("\n".join(lines) + "\n")
+    (out / "summary.json").write_text(json.dumps(summary, indent=1))
+    print("\n".join(lines[-(len(summary) + 3):]))
+
+
+if __name__ == "__main__":
+    sys.exit(main())

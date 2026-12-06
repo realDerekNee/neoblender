@@ -12,6 +12,12 @@ crc32fast = "1.5"
 serde_json.workspace = true
 png = "0.17"
 
+# Only for examples/gpu_bench.rs (scene scripts in, renders out), which builds without the Blender bridge, so it
+# also runs on Windows.
+[dev-dependencies]
+neoblender-dsl = { path = "../neoblender-dsl" }
+neoblender-kernel = { path = "../neoblender-kernel" }
+
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "0.6"
 objc2-foundation = "0.3"
