@@ -143,32 +143,32 @@ def main():
                     res.setdefault(s, {})[key] = nv.jsonl(txt)
                     print(key, s, [round(r["warm_ms"], 1) for r in res[s][key]], flush=True)
                     save()
+    def cyc_sweep(s, den, key, spps, extra):
+        """One Blender run per sample count (persistent data within it): a GPU reset caused by another process
+        only loses that point, and finished points are kept (resume)."""
+        (out / key).mkdir(exist_ok=True)
+        have = {x["spp"]: x for x in res.setdefault(s, {}).get(key, [])}
+        for spp in spps:
+            if spp in have and "redo" not in stages:
+                continue
+            job = dict(out=str(out / key), stem=s, w=W, h=H, denoiser=den, device=a.cyc_device, adaptive=True,
+                       mode="still", spp=[spp], runs=a.runs, **extra)
+            r = retry(lambda: nv.cycles(out / "blend" / f"{s}.blend", job), f"{key} {s} {spp}", tries=6)
+            have[spp] = r[0]
+            res[s][key] = [have[k] for k in sorted(have)]
+            save()
+        print(key, s, [round(x["warm_ms"], 1) for x in res[s][key]], flush=True)
+
     if "cycles" in stages:
-        spps = [int(x) for x in a.cyc_spp.split(",")]
         for s in scenes:
             for den, d in cyc_dens:
-                (out / d).mkdir(exist_ok=True)
-                r = retry(lambda: nv.cycles(out / "blend" / f"{s}.blend",
-                                            dict(out=str(out / d), stem=s, w=W, h=H, denoiser=den,
-                                                 device=a.cyc_device, adaptive=True, mode="still", spp=spps,
-                                                 runs=a.runs)), f"{d} {s}")
-                res.setdefault(s, {})[d] = r
-                print(d, s, [round(x["warm_ms"], 1) for x in r], flush=True)
-                save()
+                cyc_sweep(s, den, d, [int(x) for x in a.cyc_spp.split(",")], {})
     if "cyc_adapt" in stages:
-        spps = [int(x) for x in a.cyc_adapt_spp.split(",")]
         for thr in a.cyc_adapt.split(","):
             for s in scenes:
                 for den, d in cyc_dens:
-                    key = f"{d}_a{thr}"
-                    (out / key).mkdir(exist_ok=True)
-                    r = retry(lambda: nv.cycles(out / "blend" / f"{s}.blend",
-                                                dict(out=str(out / key), stem=s, w=W, h=H, denoiser=den,
-                                                     device=a.cyc_device, adaptive=True, threshold=float(thr),
-                                                     mode="still", spp=spps, runs=a.runs)), f"{key} {s}")
-                    res.setdefault(s, {})[key] = r
-                    print(key, s, [round(x["warm_ms"], 1) for x in r], flush=True)
-                    save()
+                    cyc_sweep(s, den, f"{d}_a{thr}", [int(x) for x in a.cyc_adapt_spp.split(",")],
+                              {"threshold": float(thr)})
     if "report" in stages:
         report(out, res, scenes, a)
         save()
