@@ -1,3 +1,4 @@
+use crate::ik::{self, bone_rest_frame, Mat3};
 use neoblender_ir::{
     Aabb, AnimChannel, AnimTrack, Constraint, Easing, EvaluatedFrame, Keyframe, Mat4, Quat, Rig, Scene, TriMesh, Vec3,
 };
@@ -395,110 +396,46 @@ fn solve_rig(
         posed_tail[i] = posed_head[i] + local_rot.rotate_vec3(rest_dir[i]) * bone_len[i];
     }
 
-    // Pass 2: Inverse Kinematics (FABRIK + exact 2-bone convergence) for each active IK target!
-    for ((rid, tip_name), &(target_arr, chain_len)) in ik_targets {
+    // Pass 2: Inverse Kinematics — Blender's legacy ("Standard") IK solver, see `crate::ik`.
+    let parent_idx: Vec<Option<usize>> = rig
+        .bones
+        .iter()
+        .map(|b| b.parent.as_deref().and_then(|p| name_to_idx.get(p).copied()))
+        .collect();
+    let rig_rot = Mat3::from_quat(Quat::from_euler_xyz_deg(rig.origin.rotation_deg).normalized());
+    let rest_frame: Vec<Mat3> = rig
+        .bones
+        .iter()
+        .map(|b| {
+            let dir = Vec3::from_array(b.tail) - Vec3::from_array(b.head);
+            let dir = if dir.length() < 1e-9 { Vec3::Z } else { dir };
+            rig_rot.mul(&bone_rest_frame(dir, b.roll_deg.to_radians()))
+        })
+        .collect();
+    let mut targets: Vec<IkChainTarget> = Vec::new();
+    for ((rid, tip_name), &(target, chain)) in ik_targets {
         if rid != &rig.id {
             continue;
         }
-        let Some(&tip_idx) = name_to_idx.get(tip_name.as_str()) else {
-            continue;
-        };
-        // Build the chain from the tip up: `chain_len` bones (Blender's chain_count), 0 = up to the root.
-        // Bones above the chain keep their FK pose; the chain's top joint stays pinned to its posed head.
-        let mut chain = vec![tip_idx];
-        let mut curr = tip_idx;
-        while chain_len == 0 || chain.len() < chain_len as usize {
-            let Some(pname) = &rig.bones[curr].parent else { break };
-            if let Some(&pi) = name_to_idx.get(pname.as_str()) {
-                chain.push(pi);
-                curr = pi;
-            } else {
-                break;
-            }
+        if let Some(&tip) = name_to_idx.get(tip_name.as_str()) {
+            targets.push(IkChainTarget {
+                tip,
+                chain,
+                position: Vec3::from_array(target),
+                pole: ik_poles
+                    .get(&(rig.id.clone(), tip_name.clone()))
+                    .map(|&p| Vec3::from_array(p)),
+            });
         }
-        chain.reverse(); // [root, ..., tip]
-        if chain.is_empty() {
-            continue;
-        }
-
-        let target = Vec3::from_array(target_arr);
-        let root_pos = posed_head[chain[0]];
-        let m = chain.len();
-        let lengths: Vec<f64> = chain.iter().map(|&bi| bone_len[bi]).collect();
-        let total_len: f64 = lengths.iter().sum();
-
-        // Joint positions: joints[0] = root head, ..., joints[m] = tip tail
-        let mut joints: Vec<Vec3> = Vec::with_capacity(m + 1);
-        for &bi in &chain {
-            joints.push(posed_head[bi]);
-        }
-        joints.push(posed_tail[*chain.last().unwrap()]);
-
-        let dist_to_target = (target - root_pos).length();
-        if dist_to_target >= total_len - 1e-6 {
-            // Fully stretched toward target
-            let dir = (target - root_pos).normalized();
-            joints[0] = root_pos;
-            for k in 0..m {
-                joints[k + 1] = joints[k] + dir * lengths[k];
-            }
-        } else {
-            // Bias intermediate joints toward the explicit pole target (if provided) or a clean bend plane
-            if m >= 2 {
-                let d0 = (target - joints[0]).normalized();
-                if let Some(&pole_arr) = ik_poles.get(&(rig.id.clone(), tip_name.clone())) {
-                    let pole_vec = Vec3::from_array(pole_arr) - joints[0];
-                    let bend = pole_vec - d0 * pole_vec.dot(d0);
-                    if bend.length_sq() > 1e-8 {
-                        let bend_dir = bend.normalized();
-                        for k in 1..m {
-                            let proj = joints[k] - joints[0];
-                            let along = proj.dot(d0);
-                            let perp_len = (proj - d0 * along).length().max(lengths[k - 1] * 0.15);
-                            joints[k] = joints[0] + d0 * along + bend_dir * perp_len;
-                        }
-                    }
-                } else {
-                    let mid_offset = (joints[1] - joints[0]).cross(d0).length();
-                    if mid_offset < 1e-4 {
-                        let pole = if d0.y.abs() < 0.9 {
-                            Vec3::new(0.0, -1.0, 0.3).normalized()
-                        } else {
-                            Vec3::X
-                        };
-                        let bend = (pole - d0 * pole.dot(d0)).normalized();
-                        joints[1] += bend * (lengths[0] * 0.1);
-                    }
-                }
-            }
-
-            // FABRIK iterations (16 iterations -> sub-0.1mm accuracy)
-            for _ in 0..16 {
-                // Backward reaching (from tip to root)
-                joints[m] = target;
-                for k in (0..m).rev() {
-                    let dir = (joints[k] - joints[k + 1]).normalized();
-                    joints[k] = joints[k + 1] + dir * lengths[k];
-                }
-                // Forward reaching (pin root back to root_pos)
-                joints[0] = root_pos;
-                for k in 0..m {
-                    let dir = (joints[k + 1] - joints[k]).normalized();
-                    joints[k + 1] = joints[k] + dir * lengths[k];
-                }
-                if (joints[m] - target).length() < 1e-5 {
-                    break;
-                }
-            }
-        }
-
-        // Write solved positions and minimal rotations back to chain bones
-        for (k, &bi) in chain.iter().enumerate() {
-            posed_head[bi] = joints[k];
-            posed_tail[bi] = joints[k + 1];
-            let new_dir = (joints[k + 1] - joints[k]).normalized();
-            posed_rot[bi] = Quat::from_to(rest_dir[bi], new_dir);
-        }
+    }
+    targets.sort_by_key(|t| t.tip);
+    let mut pose = RigPose {
+        head: &mut posed_head,
+        tail: &mut posed_tail,
+        rot: &mut posed_rot,
+    };
+    for tree in build_ik_trees(&parent_idx, &targets) {
+        solve_ik_tree(&tree, &targets, &parent_idx, &rest_frame, &bone_len, rig_rot, &mut pose);
     }
 
     // Build delta world matrix for every bone: transforms a rest-space point attached to bone i into posed world space!
@@ -514,6 +451,191 @@ fn solve_rig(
         );
     }
     out
+}
+
+/// One IK constraint of a rig: tip bone (its tail is the end effector), Blender `chain_count`, target.
+struct IkChainTarget {
+    tip: usize,
+    chain: u32,
+    position: Vec3,
+    pole: Option<Vec3>,
+}
+
+/// A Blender "pose tree": bones (root first, parents before children) solved together.
+struct IkTree {
+    bones: Vec<usize>,
+    parent: Vec<Option<usize>>,
+    /// (index into `bones` of the end-effector bone, index of the target).
+    targets: Vec<(usize, usize)>,
+}
+
+/// Group IK constraints into pose trees the way Blender does: a chain whose root already carries a tree
+/// with a target outside the new chain is merged into that tree (shared bones solved once, all targets
+/// at the same time); otherwise it gets its own tree, solved after the earlier ones of the same root.
+/// Trees are returned in evaluation order (by root bone, then list order).
+fn build_ik_trees(parent: &[Option<usize>], targets: &[IkChainTarget]) -> Vec<IkTree> {
+    let mut in_chain = vec![false; parent.len()];
+    let mut by_root: BTreeMap<usize, Vec<IkTree>> = BTreeMap::new();
+    for (ti, t) in targets.iter().enumerate() {
+        // Chain from the tip up: `chain` bones, 0 = up to the armature root (Blender's chain_count).
+        let mut chain = Vec::new();
+        let mut cur = Some(t.tip);
+        while let Some(b) = cur {
+            in_chain[b] = true;
+            chain.push(b);
+            if chain.len() == t.chain as usize || chain.len() > 255 {
+                break;
+            }
+            cur = parent[b];
+        }
+        let seg = chain.len();
+        let trees = by_root.entry(chain[seg - 1]).or_default();
+        let mut merge = None;
+        'search: for (k, tree) in trees.iter().enumerate() {
+            for &(tip, _) in &tree.targets {
+                let b = tree.bones[tip];
+                if in_chain[b] {
+                    in_chain[b] = false;
+                } else {
+                    merge = Some(k);
+                    break 'search;
+                }
+            }
+        }
+        in_chain[t.tip] = false;
+        let Some(k) = merge else {
+            trees.push(IkTree {
+                bones: chain.iter().rev().copied().collect(),
+                parent: (0..seg).map(|a| a.checked_sub(1)).collect(),
+                targets: vec![(seg - 1, ti)],
+            });
+            continue;
+        };
+        let mut tree = trees.remove(k);
+        let total = tree.bones.len();
+        let size = seg.min(total);
+        // Skip the bones the new chain shares with the tree (both walked from the root).
+        let (mut a, mut i) = (0, 0);
+        while a < size && i < total {
+            while i < total && tree.bones[i] != chain[seg - a - 1] {
+                i += 1;
+            }
+            if i >= total {
+                break;
+            }
+            while a < size && i < total && tree.bones[i] == chain[seg - a - 1] {
+                a += 1;
+                i += 1;
+            }
+        }
+        let extra = seg - a;
+        // Like Blender, the target refers to the last appended bone (or the tree's last one).
+        tree.targets.push(((total + extra).saturating_sub(1), ti));
+        if extra > 0 {
+            let attach = parent[chain[extra - 1]];
+            let p = (a.saturating_sub(1)..total)
+                .find(|&p| Some(tree.bones[p]) == attach)
+                .unwrap_or(a.saturating_sub(1));
+            for j in 0..extra {
+                tree.bones.push(chain[extra - j - 1]);
+                tree.parent.push(Some(if j == 0 { p } else { total + j - 1 }));
+            }
+        }
+        trees.push(tree);
+    }
+    by_root.into_values().flatten().collect()
+}
+
+/// Mutable posed state of a rig (world space): bone heads, tails and rest-to-pose rotations.
+struct RigPose<'a> {
+    head: &'a mut [Vec3],
+    tail: &'a mut [Vec3],
+    rot: &'a mut [Quat],
+}
+
+/// Solve one pose tree with Blender's legacy IK and write the result back into `pose`, moving every
+/// descendant bone outside the tree rigidly with its parent.
+fn solve_ik_tree(
+    tree: &IkTree,
+    targets: &[IkChainTarget],
+    parent: &[Option<usize>],
+    rest_frame: &[Mat3],
+    bone_len: &[f64],
+    rig_rot: Mat3,
+    pose: &mut RigPose,
+) {
+    let n = parent.len();
+    let frame = |rot: &[Quat], b: usize| Mat3::from_quat(rot[b]).mul(&rest_frame[b]);
+    let old_frame: Vec<Mat3> = (0..n).map(|b| frame(pose.rot, b)).collect();
+    let old_head: Vec<Vec3> = pose.head.to_vec();
+
+    // Solver space (Blender): origin at the tree root's head, axes of the root's parent pose (else the
+    // armature's). Joint bases are the pose rotations relative to each bone's rest orientation.
+    let root = tree.bones[0];
+    let space = parent[root].map_or(rig_rot, |p| old_frame[p].orthonormalized());
+    let origin = old_head[root];
+    let to_space = |p: Vec3| space.transpose().mul_vec(p - origin);
+    let mut segs: Vec<ik::Segment> = Vec::with_capacity(tree.bones.len());
+    for (a, &b) in tree.bones.iter().enumerate() {
+        let (parent_pose, parent_rest, start) = match parent[b] {
+            Some(p) if a > 0 => (
+                old_frame[p],
+                rest_frame[p],
+                old_frame[p].transpose().mul_vec(old_head[b] - pose.tail[p]),
+            ),
+            Some(p) => (space, rest_frame[p], Vec3::ZERO),
+            None => (space, rig_rot, Vec3::ZERO),
+        };
+        let rest = parent_rest.transpose().mul(&rest_frame[b]);
+        let basis = rest.transpose().mul(&parent_pose.transpose()).mul(&old_frame[b]);
+        segs.push(ik::Segment::new(tree.parent[a], start, rest, basis, bone_len[b]));
+    }
+    let goals: Vec<ik::Goal> = tree
+        .targets
+        .iter()
+        .map(|&(tip, t)| ik::Goal {
+            tip,
+            position: to_space(targets[t].position),
+            weight: 1.0,
+        })
+        .collect();
+    let pole = tree.targets.iter().rev().find_map(|&(tip, t)| {
+        targets[t].pole.map(|pole| ik::Pole {
+            tip,
+            goal: to_space(targets[t].position),
+            pole: to_space(pole),
+            angle: 0.0,
+        })
+    });
+    ik::solve(&mut segs, &goals, pole, 500);
+
+    // Apply the per-joint basis changes on top of the FK pose (Blender's where_is_ik_bone), then carry
+    // every other descendant along rigidly, parents first.
+    let mut new_frame = old_frame.clone();
+    let mut moved = vec![false; n];
+    let mut change = vec![None; n];
+    for (a, &b) in tree.bones.iter().enumerate() {
+        change[b] = Some(segs[a].basis_change());
+    }
+    for b in 0..n {
+        let follow = parent[b].filter(|&p| moved[p]);
+        if change[b].is_none() && follow.is_none() {
+            continue;
+        }
+        let mut f = old_frame[b];
+        if let Some(p) = follow {
+            let carry = new_frame[p].mul(&old_frame[p].transpose());
+            f = carry.mul(&f);
+            pose.head[b] = pose.head[p] + carry.mul_vec(old_head[b] - old_head[p]);
+        }
+        if let Some(c) = change[b] {
+            f = f.mul(&c);
+        }
+        new_frame[b] = f;
+        moved[b] = true;
+        pose.tail[b] = pose.head[b] + f.col(1) * bone_len[b];
+        pose.rot[b] = f.mul(&rest_frame[b].transpose()).to_quat();
+    }
 }
 
 /// Automatically compute normalized inverse-distance skinning weights (up to 4 bones/vertex) for a mesh bound to a Rig.

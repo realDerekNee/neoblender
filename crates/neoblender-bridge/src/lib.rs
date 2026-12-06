@@ -308,12 +308,22 @@ struct BlenderScene<'a> {
 
 impl<'a> BlenderScene<'a> {
     fn new(scene: &'a Scene) -> Self {
+        // Debug/parity option: NEOBLENDER_LIVE_IK=1 leaves rigs with IK targets unbaked, so the exported
+        // .blend keeps Blender's own (unmuted) IK constraint solving them (bench/ik_parity.py reference).
+        let live_ik = env::var("NEOBLENDER_LIVE_IK").is_ok_and(|v| !v.is_empty() && v != "0");
+        let ik_rigs: BTreeSet<_> = scene
+            .animations
+            .iter()
+            .filter(|track| live_ik && matches!(track.channel, AnimChannel::IkTarget { .. }))
+            .map(|track| track.target_id.clone())
+            .collect();
         let animated_rigs: BTreeSet<_> = scene
             .animations
             .iter()
             .filter(|track| {
                 !track.keyframes.is_empty()
                     && scene.rigs.contains_key(&track.target_id)
+                    && !ik_rigs.contains(&track.target_id)
                     && matches!(
                         track.channel,
                         AnimChannel::BoneRotDeg { .. } | AnimChannel::IkTarget { .. }

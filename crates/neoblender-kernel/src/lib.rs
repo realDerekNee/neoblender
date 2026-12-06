@@ -7,6 +7,7 @@
 
 pub mod bvh;
 pub mod csg;
+mod ik;
 pub mod kinematics;
 pub mod lint;
 pub mod modifiers;
