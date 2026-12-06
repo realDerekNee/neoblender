@@ -393,3 +393,48 @@ fn alive(pid: i64) -> bool {
         .status()
         .is_ok_and(|s| s.success())
 }
+
+/// Callers arriving together: one at a time goes through the daemon, the others wait briefly or run in-process;
+/// every one of them gets the same image.
+#[test]
+fn parallel_callers_get_identical_results() {
+    let exe = Path::new(CLI);
+    let dir = scratch("parallel");
+    let sock = dir.join("sock");
+    std::fs::write(dir.join("scene.nb"), SCENE).unwrap();
+    let daemon = Daemon::start(exe, &sock);
+    let render = |out: &str, env: &[(&str, &str)]| {
+        let args = [
+            "eval",
+            "scene.nb",
+            "--pathtrace",
+            out,
+            "-W",
+            "160",
+            "-H",
+            "120",
+            "-s",
+            "8",
+            "--json",
+        ];
+        cli(exe, &sock, &dir, &args, env, None)
+    };
+    assert!(render("ref.png", &[("NEOBLENDER_DAEMON", "0")]).status.success());
+    let reference = std::fs::read(dir.join("ref.png")).unwrap();
+    let before = served(exe, &sock);
+    let outs: Vec<String> = (0..6).map(|i| format!("p{i}.png")).collect();
+    std::thread::scope(|s| {
+        let handles: Vec<_> = outs.iter().map(|o| s.spawn(|| render(o, &[]))).collect();
+        for h in handles {
+            let out = h.join().unwrap();
+            assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+            assert!(out.stderr.is_empty());
+        }
+    });
+    for o in &outs {
+        assert!(std::fs::read(dir.join(o)).unwrap() == reference, "{o} differs");
+    }
+    assert!(served(exe, &sock) > before);
+    drop(daemon);
+    let _ = std::fs::remove_dir_all(&dir);
+}

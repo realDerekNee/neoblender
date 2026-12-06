@@ -12,8 +12,9 @@
 //!   umask and environment to the client's, runs [`crate::run_main`] exactly as `main` does and returns the
 //!   exit status. Output goes straight into the caller's terminal, pipe or file; relative paths resolve
 //!   against the caller's directory.
-//! - One request at a time (cwd, environment and fds are process-wide). A request that arrives while
-//!   another runs is declined and runs in-process, so nobody queues behind a long render.
+//! - One request at a time (cwd, environment and fds are process-wide). A caller that finds the daemon busy
+//!   retries for at most the daemon's own start-up cost (capped at 0.5 s), then runs in-process, so nobody
+//!   queues behind a long render.
 //! - Same pixels: the daemon warms up through `neoblender_render::prepare_resident` (no OIDN GPU assist,
 //!   which would change the denoising device) plus one tiny render, and calls `leave_persistent` before
 //!   every request. Variables read once per process (`NB_*`, `HB_*`, `OIDN_*`, `METAL_*`, `CUDA_*`, ...)
@@ -135,10 +136,12 @@ mod imp {
         unsafe { libc::geteuid() }
     }
 
-    /// `neoblender-<uid>` under `$NEOBLENDER_DAEMON_DIR`'s parent is not used: that variable names the directory.
+    /// Socket directory: `$NEOBLENDER_DAEMON_DIR`, else `neoblender-<uid>` under `$XDG_RUNTIME_DIR` (Linux) or
+    /// the per-user temp dir.
     fn runtime_dir() -> PathBuf {
         if let Some(d) = std::env::var_os("NEOBLENDER_DAEMON_DIR").filter(|d| !d.is_empty()) {
-            return PathBuf::from(d);
+            // Absolute, so the daemon (working directory /) and callers anywhere agree on it.
+            return std::path::absolute(&d).unwrap_or_else(|_| PathBuf::from(d));
         }
         let name = format!("neoblender-{}", uid());
         let base = std::env::var_os("XDG_RUNTIME_DIR")
@@ -338,7 +341,9 @@ mod imp {
         Done(i32),
         /// No daemon (or it went away before running anything).
         Absent,
-        /// A daemon answered but did not take the request (busy, other settings, ...).
+        /// The daemon is running another command; worth retrying for this long (its own start-up cost).
+        Busy(Duration),
+        /// A daemon answered but will not take the request (other settings, sandbox, ...).
         Declined,
     }
 
@@ -347,15 +352,23 @@ mod imp {
         if mode == Mode::Off {
             return None;
         }
+        let t = Instant::now();
         let exe = own_exe()?;
         let id = build_id_of(&exe)?;
-        let dir = runtime_dir();
-        let paths = Paths::new(dir, &id);
-        let outcome = if secure_dir(&paths.dir, false).is_ok() {
-            request(&paths, &id, args)
-        } else {
-            Outcome::Absent
-        };
+        let paths = Paths::new(runtime_dir(), &id);
+        let mut outcome = Outcome::Absent;
+        if secure_dir(&paths.dir, false).is_ok() {
+            let payload = payload(&id, args)?;
+            outcome = send_request(&paths, &payload);
+            // Waiting for the daemon beats starting cold only while the wait is shorter than a cold start.
+            while let Outcome::Busy(worth) = outcome {
+                if t.elapsed() >= worth {
+                    return None;
+                }
+                std::thread::sleep(Duration::from_millis(3));
+                outcome = send_request(&paths, &payload);
+            }
+        }
         match outcome {
             Outcome::Done(code) => Some(code),
             Outcome::Absent => {
@@ -364,38 +377,41 @@ mod imp {
                 }
                 None
             }
-            Outcome::Declined => None,
+            Outcome::Busy(_) | Outcome::Declined => None,
         }
     }
 
-    fn request(paths: &Paths, id: &str, args: &[String]) -> Outcome {
-        // Everything is sent as UTF-8 JSON; an unusual environment simply runs in-process.
-        let Some(cwd) = std::env::current_dir().ok().and_then(|p| p.to_str().map(str::to_owned)) else {
-            return Outcome::Declined;
-        };
+    /// The request frame; `None` (run in-process) for what JSON cannot carry or fds that are not open.
+    fn payload(id: &str, args: &[String]) -> Option<Vec<u8>> {
+        let cwd = std::env::current_dir().ok()?.to_str()?.to_owned();
         let mut env = Vec::new();
         for (k, v) in std::env::vars_os() {
-            let (Some(k), Some(v)) = (k.to_str(), v.to_str()) else {
-                return Outcome::Declined;
-            };
-            env.push([k.to_owned(), v.to_owned()]);
+            env.push([k.to_str()?.to_owned(), v.to_str()?.to_owned()]);
         }
-        // fds 0-2 must be open to be passed on.
         if (0..3).any(|fd| unsafe { libc::fcntl(fd, libc::F_GETFD) } < 0) {
-            return Outcome::Declined;
+            return None;
         }
         let umask = unsafe {
             let m = libc::umask(0o022);
             libc::umask(m);
             m
         };
-        let Ok(sock) = UnixStream::connect(&paths.sock) else {
-            return Outcome::Absent;
-        };
         let req = json!({
             "proto": PROTO, "op": "run", "build": id, "argv": args, "cwd": cwd, "env": env, "umask": umask as u32,
         });
-        if send_frame(&sock, req.to_string().as_bytes(), &[0, 1, 2]).is_err() {
+        Some(req.to_string().into_bytes())
+    }
+
+    #[cfg(test)]
+    fn request(paths: &Paths, id: &str, args: &[String]) -> Outcome {
+        send_request(paths, &payload(id, args).unwrap())
+    }
+
+    fn send_request(paths: &Paths, payload: &[u8]) -> Outcome {
+        let Ok(sock) = UnixStream::connect(&paths.sock) else {
+            return Outcome::Absent;
+        };
+        if send_frame(&sock, payload, &[0, 1, 2]).is_err() {
             return Outcome::Absent;
         }
         let mut lines = BufReader::new(&sock);
@@ -417,6 +433,9 @@ mod imp {
                         Some(code) => Outcome::Done(code as i32),
                         None => Outcome::Absent,
                     }
+                }
+                Some("busy") => {
+                    return Outcome::Busy(Duration::from_millis(v["retry_ms"].as_u64().unwrap_or(0).min(1000)));
                 }
                 _ => return Outcome::Declined,
             }
@@ -863,7 +882,10 @@ mod imp {
                     } else if !st.ready || st.stopping {
                         Some("not ready".into())
                     } else if st.busy {
-                        Some("busy".into())
+                        // A cold process pays about the daemon's own warm-up; waiting longer than that is no gain.
+                        let retry_ms = st.warm_ms.min(500.0) as u64;
+                        let _ = reply(&sock, json!({"t": "busy", "retry_ms": retry_ms}));
+                        continue;
                     } else if fds.len() != 3 {
                         Some("missing descriptors".into())
                     } else if !sandbox_compatible(&sock) {
