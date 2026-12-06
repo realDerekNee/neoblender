@@ -481,23 +481,28 @@ def face_normal(verts):
 
 
 def cone_polys(rb,rt,h,n,cap=True,cap_tris=False):
+    # Blender 5.3 create_cone/primitive layout (mirrors bpy.rs blender_cone): rings
+    # start at +Y, clockwise from +Z (x=r sin, y=r cos); cylinders interleave
+    # bottom/top, a cone lists ring then apex, an inverted cone apex first.
     n=int(n)
     if not (3<=n<=4096) or rb<0 or rt<0 or h<=0 or (rb==0 and rt==0):raise Unsupported('cone dimensions')
-    verts=[]; rings=[]; faces=[]
-    for r,z in ((rb,-h/2),(rt,h/2)):
-        ids=[]
-        for i in range(n if r else 1):
-            a=2*math.pi*i/n; ids.append(len(verts)); verts.append(Vector((r*math.cos(a),r*math.sin(a),z)))
-        rings.append(ids)
-    bot,top=rings
-    for i in range(n):
-        j=(i+1)%n
-        f=(bot[i],bot[j],top[0]) if len(top)==1 else (bot[0],top[j],top[i]) if len(bot)==1 else (bot[i],bot[j],top[j],top[i])
-        faces.append(f)
+    at=lambda r,i,z:Vector((r*math.sin(2*math.pi*i/n),r*math.cos(2*math.pi*i/n),z))
+    verts=[];faces=[]
+    if rb and rt:
+        for i in range(n):verts+=[at(rb,i,-h/2),at(rt,i,h/2)]
+        bot=[2*i for i in range(n)];top=[2*i+1 for i in range(n)]
+        faces=[(bot[i],top[i],top[(i+1)%n],bot[(i+1)%n]) for i in range(n)]
+    elif not rt:
+        verts=[at(rb,i,-h/2) for i in range(n)]+[Vector((0,0,h/2))]
+        bot=list(range(n));top=[]
+        faces=[(i,n,(i+1)%n) for i in range(n)]
+    else:
+        verts=[Vector((0,0,-h/2))]+[at(rt,i,h/2) for i in range(n)]
+        bot=[];top=[i+1 for i in range(n)]
+        faces=[(0,i+1,(i+1)%n+1) for i in range(n)]
     if cap:
-        for ids,z in ((bot,-h/2),(top,h/2)):
+        for ids,z in ((bot,-h/2),(list(reversed(top)),h/2)):
             if len(ids)<3:continue
-            ids=list(reversed(ids)) if z<0 else ids
             if cap_tris:
                 center=len(verts); verts.append(Vector((0,0,z)))
                 faces.extend((center,a,b) for a,b in zip(ids,ids[1:]+ids[:1]))
@@ -520,12 +525,13 @@ def primitive_polys(kind,p):
         for j in range(1,m):
             a=math.pi*j/m
             for i in range(n):
-                t=2*math.pi*i/n;v.append(Vector((r*math.sin(a)*math.cos(t),r*math.sin(a)*math.sin(t),r*math.cos(a))))
+                t=2*math.pi*i/n;v.append(Vector((r*math.sin(a)*math.sin(t),r*math.sin(a)*math.cos(t),r*math.cos(a))))
         end=len(v);v.append(Vector((0,0,-r)))
+        # Rings run clockwise from +Y like Blender's (positions; vertex order differs).
         for i in range(n):
-            j=(i+1)%n;fs.append((0,1+i,1+j))
-            for k in range(m-2):fs.append((1+k*n+i,1+(k+1)*n+i,1+(k+1)*n+j,1+k*n+j))
-            fs.append((end,1+(m-2)*n+j,1+(m-2)*n+i))
+            j=(i+1)%n;fs.append((0,1+j,1+i))
+            for k in range(m-2):fs.append((1+k*n+i,1+k*n+j,1+(k+1)*n+j,1+(k+1)*n+i))
+            fs.append((end,1+(m-2)*n+i,1+(m-2)*n+j))
         return v,fs
     if kind=='torus':
         R,r,n,m=p;n=int(n);m=int(m)
@@ -1269,6 +1275,7 @@ def capture(src):
     for n in ast.walk(tree):
         if isinstance(n, ast.Import) and any(x.name not in modules for x in n.names): raise Unsupported('external import')
         if isinstance(n, ast.ImportFrom) and n.module not in modules: raise Unsupported(f'import {n.module}')
+        if isinstance(n,ast.Call) and isinstance(n.func,ast.Name) and n.func.id=='__import__' and len(n.args)==1 and not n.keywords and isinstance(n.args[0],ast.Constant) and n.args[0].value in modules:continue
         if isinstance(n,ast.Call) and isinstance(n.func,ast.Name) and n.func.id in ('open','exec','eval','__import__','compile','input'): raise Unsupported('external side effects')
     # Whole-mesh smooth/flat shading and uniform translation are independent of
     # tessellation. Lower only recognized loops whose loop variable is never read

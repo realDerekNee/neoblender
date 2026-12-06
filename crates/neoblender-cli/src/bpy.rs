@@ -142,9 +142,9 @@ fn primitive(kind: &str, p: &[f64]) -> Result<TriMesh, String> {
     };
     Ok(match (kind, p) {
         ("cube", [s]) => make_box(*s, *s, *s),
-        ("cylinder", [r, h, n]) => make_cylinder(*r, *h, segments(*n)?),
-        ("cone", [a, b, h, n]) => make_cone(*a, *b, *h, segments(*n)?),
-        ("sphere", [r, s, t]) => make_sphere(*r, segments(*s)?, segments(*t)?),
+        ("cylinder", [r, h, n]) => polygons_to_mesh(blender_cone(*r, *r, *h, segments(*n)?)?)?,
+        ("cone", [a, b, h, n]) => polygons_to_mesh(blender_cone(*a, *b, *h, segments(*n)?)?)?,
+        ("sphere", [r, s, t]) => polygons_to_mesh(blender_uv_sphere(*r, segments(*s)?, segments(*t)?)?)?,
         ("torus", [r, s, a, b]) => make_torus(*r, *s, segments(*a)?, segments(*b)?),
         ("plane", [s]) => {
             let h = s / 2.0;
@@ -155,6 +155,84 @@ fn primitive(kind: &str, p: &[f64]) -> Result<TriMesh, String> {
         }
         _ => return Err(format!("unsupported primitive {kind}")),
     })
+}
+type Polygons = (Vec<[f64; 3]>, Vec<Vec<u32>>);
+fn polygons_to_mesh((vertices, faces): Polygons) -> Result<TriMesh, String> {
+    let mut tris = Vec::new();
+    for f in &faces {
+        tris.extend(triangulate_face(&vertices, f)?);
+    }
+    Ok(TriMesh::new(vertices, tris))
+}
+/// Blender's `primitive_cylinder_add`/`primitive_cone_add` layout (dumped from 5.3):
+/// rings start at +Y and run clockwise seen from +Z (x = r sin, y = r cos), caps are
+/// n-gons without a centre vertex; cylinders/frustums interleave bottom/top vertices,
+/// a cone lists its ring then the apex, an inverted cone the apex first.
+fn blender_cone(r1: f64, r2: f64, depth: f64, n: u32) -> Result<Polygons, String> {
+    if !(r1 >= 0.0 && r2 >= 0.0 && depth > 0.0) || (r1 == 0.0 && r2 == 0.0) || !(r1 + r2 + depth).is_finite() {
+        return Err("cone dimensions".into());
+    }
+    let n = n as usize;
+    let h = depth / 2.0;
+    let at = |r: f64, i: usize, z: f64| {
+        let a = std::f64::consts::TAU * i as f64 / n as f64;
+        [r * a.sin(), r * a.cos(), z]
+    };
+    let ring = |i: usize| (i % n) as u32;
+    let mut v = Vec::new();
+    let mut f = Vec::new();
+    if r1 > 0.0 && r2 > 0.0 {
+        for i in 0..n {
+            v.push(at(r1, i, -h));
+            v.push(at(r2, i, h));
+        }
+        for i in 0..n {
+            let (b0, b1) = (2 * ring(i), 2 * ring(i + 1));
+            f.push(vec![b0, b0 + 1, b1 + 1, b1]);
+        }
+        f.push((0..n as u32).rev().map(|i| 2 * i + 1).collect());
+        f.push((0..n as u32).map(|i| 2 * i).collect());
+    } else if r2 == 0.0 {
+        v.extend((0..n).map(|i| at(r1, i, -h)));
+        v.push([0.0, 0.0, h]);
+        let apex = n as u32;
+        f.extend((0..n).map(|i| vec![ring(i), apex, ring(i + 1)]));
+        f.push((0..n as u32).collect());
+    } else {
+        v.push([0.0, 0.0, -h]);
+        v.extend((0..n).map(|i| at(r2, i, h)));
+        f.extend((0..n).map(|i| vec![0, ring(i) + 1, ring(i + 1) + 1]));
+        f.push((0..n as u32).rev().map(|i| i + 1).collect());
+    }
+    Ok((v, f))
+}
+/// Blender's `primitive_uv_sphere_add` geometry: poles on the Z axis, rings from +Y
+/// clockwise (x = r sin, y = r cos) like the cylinder; quads with pole triangle fans.
+fn blender_uv_sphere(r: f64, segments: u32, rings: u32) -> Result<Polygons, String> {
+    if !(r > 0.0 && r.is_finite()) || segments as u64 * rings as u64 > 1_000_000 {
+        return Err("sphere dimensions".into());
+    }
+    let (n, m) = (segments as usize, rings as usize);
+    let mut v = vec![[0.0, 0.0, r]];
+    for j in 1..m {
+        let phi = std::f64::consts::PI * j as f64 / m as f64;
+        for i in 0..n {
+            let a = std::f64::consts::TAU * i as f64 / n as f64;
+            v.push([r * phi.sin() * a.sin(), r * phi.sin() * a.cos(), r * phi.cos()]);
+        }
+    }
+    let south = v.len() as u32;
+    v.push([0.0, 0.0, -r]);
+    let at = |j: usize, i: usize| (1 + (j - 1) * n + i % n) as u32;
+    let mut f = Vec::new();
+    for i in 0..n {
+        f.push(vec![0, at(1, i + 1), at(1, i)]);
+        for j in 1..m - 1 {
+            f.push(vec![at(j, i), at(j, i + 1), at(j + 1, i + 1), at(j + 1, i)]);
+        }
+        f.push(vec![south, at(m - 1, i), at(m - 1, i + 1)]);
+    }
+    Ok((v, f))
 }
 // Ear clipping in the dominant plane; non-planar quads use Blender-style diagonal tessellation.
 fn triangulate_face(vertices: &[[f64; 3]], face: &[u32]) -> Result<Vec<[u32; 3]>, String> {
@@ -1183,6 +1261,181 @@ bpy.data.objects.remove(tool,do_unlink=True)
         assert!(mesh.is_watertight());
         assert!((mesh.topology_stats().volume - 7.3).abs() < 1e-6);
     }
+    #[test]
+    fn primitives_follow_blender_vertex_layout() {
+        // Positions dumped from Blender 5.3 (vertices=6 cone, 8-gon cylinder).
+        let (v, f) = blender_cone(1.0, 0.0, 2.0, 6).unwrap();
+        assert!((v[1][0] - 0.866025).abs() < 1e-6 && (v[1][1] - 0.5).abs() < 1e-9 && v[6] == [0., 0., 1.]);
+        assert_eq!(f.len(), 7);
+        let (v, f) = blender_cone(1.0, 1.0, 2.0, 8).unwrap();
+        assert_eq!(
+            (v[0], v[1], v[4]),
+            ([0., 1., -1.], [0., 1., 1.], [1., 6.123233995736766e-17, -1.])
+        );
+        assert_eq!(f.len(), 10);
+        for (kind, p) in [
+            ("cylinder", vec![0.5, 2.0, 6.0]),
+            ("cone", vec![1.0, 0.0, 2.0, 5.0]),
+            ("cone", vec![0.0, 1.0, 2.0, 7.0]),
+            ("cone", vec![1.0, 0.4, 2.0, 9.0]),
+            ("sphere", vec![1.0, 6.0, 3.0]),
+        ] {
+            let m = primitive(kind, &p).unwrap();
+            assert!(m.is_watertight(), "{kind} {p:?}");
+            assert!(m.signed_volume() > 0.0, "{kind} {p:?} winding");
+        }
+        // N-gon caps: no centre vertex, so smooth caps shade like Blender's.
+        let m = primitive("cylinder", &[1.0, 2.0, 32.0]).unwrap();
+        assert_eq!(m.positions.len(), 64);
+        assert!((m.signed_volume() - 2.0 * 32.0 / 2.0 * (std::f64::consts::TAU / 32.0).sin()).abs() < 1e-9);
+    }
+
+    #[test]
+    fn boolean_apply_gives_blender_material_slots() {
+        // Verified in Blender 5.3: an EXACT Boolean leaves a slotless target with one
+        // empty slot, so an appended material lands in slot 1 and no face uses it.
+        let source = r#"import bpy
+bpy.ops.wm.read_factory_settings(use_empty=True)
+bpy.ops.mesh.primitive_cube_add(size=1)
+plate=bpy.context.object
+bpy.ops.mesh.primitive_cylinder_add(radius=.2,depth=2)
+cut=bpy.context.object
+mod=plate.modifiers.new('cut','BOOLEAN')
+mod.object=cut
+bpy.context.view_layer.objects.active=plate
+bpy.ops.object.modifier_apply(modifier=mod.name)
+bpy.data.objects.remove(cut,do_unlink=True)
+mat=bpy.data.materials.new('Steel')
+mat.node_tree.nodes['Principled BSDF'].inputs['Metallic'].default_value=1.0
+CLEAR
+plate.data.materials.append(mat)
+"#;
+        let (scene, _) = capture(&source.replace("CLEAR", "")).unwrap();
+        assert_eq!(scene.objects["Cube"].material_id, "default");
+        let (scene, _) = capture(&source.replace("CLEAR", "plate.data.materials.clear()")).unwrap();
+        assert_eq!(scene.objects["Cube"].material_id, "Steel");
+        assert_eq!(scene.materials["Steel"].metallic, 1.0);
+    }
+
+    #[test]
+    fn blender5_material_world_and_action_api() {
+        // use_nodes is a deprecated no-op: the node values render and export.
+        let source = r#"import bpy
+bpy.ops.wm.read_factory_settings(use_empty=True)
+bpy.ops.mesh.primitive_cube_add()
+m=bpy.data.materials.new('Clay')
+m.use_nodes=False
+m.diffuse_color=(1,0,0,1)
+m.node_tree.nodes['Principled BSDF'].inputs['Base Color'].default_value=(0,0,1,1)
+m.node_tree.nodes['Principled BSDF'].inputs['Emission Strength'].default_value=2.0
+bpy.context.object.data.materials.append(m)
+assert bpy.context.scene.world is None
+w=bpy.data.worlds.new('World')
+w.node_tree.nodes['Background'].inputs[0].default_value=(0.2,0.3,0.4,1)
+bpy.context.scene.world=w
+"#;
+        let (scene, _) = capture(source).unwrap();
+        let mat = &scene.materials["Clay"];
+        assert_eq!(mat.base_color, [0., 0., 1.]);
+        // 5.x Principled Emission Color defaults to white.
+        assert_eq!((mat.emission, mat.emission_strength), ([1., 1., 1.], 2.));
+        assert_eq!(scene.environment.bg_color, [0.2, 0.3, 0.4]);
+        // Action.fcurves was removed in Blender 5.0.
+        let legacy = "import bpy\nbpy.ops.wm.read_factory_settings(use_empty=True)\nbpy.ops.mesh.primitive_cube_add()\no=bpy.context.object\no.keyframe_insert('location',frame=1)\nprint(o.animation_data.action.fcurves)";
+        assert!(capture(legacy).unwrap_err().contains("fcurves"));
+        // An unsupported call hidden in the script's own try/except is still a fallback.
+        let caught = "import bpy\nbpy.ops.wm.read_factory_settings(use_empty=True)\nbpy.ops.mesh.primitive_cube_add()\ntry:\n    bpy.context.object.data.set_sharp_from_angle(angle=0.5)\nexcept Exception:\n    pass";
+        assert!(capture(caught).unwrap_err().contains("caught by the script"));
+        // Unmapped Principled inputs exist (no KeyError) but a non-default value falls back.
+        let aniso = source.replace(
+            "m.use_nodes=False",
+            "m.node_tree.nodes['Principled BSDF'].inputs['Anisotropic'].default_value=0.6",
+        );
+        assert!(capture(&aniso).unwrap_err().contains("Principled input Anisotropic"));
+    }
+
+    #[test]
+    fn factory_startup_scene_and_collections() {
+        // No reset: Blender keeps its factory Cube/Camera/Light in "Collection".
+        let source = r#"import bpy
+bpy.ops.mesh.primitive_cube_add(size=1,location=(0,0,3))
+assert bpy.context.object.name=='Cube.001'
+assert bpy.context.collection.name=='Collection'
+bpy.context.scene.collection.objects.link(bpy.context.object)
+bpy.context.collection.objects.unlink(bpy.context.object)
+assert bpy.data.materials.new('Material').name=='Material.001'
+"#;
+        let (scene, _) = capture(source).unwrap();
+        assert_eq!(scene.objects.len(), 2);
+        assert_eq!(scene.objects["Cube"].material_id, "Material");
+        assert_eq!(scene.materials["Material"].base_color, [0.8, 0.8, 0.8]);
+        let cam = scene.active_camera();
+        assert_eq!((cam.id.as_str(), cam.lens_mm), ("Camera", 50.));
+        assert!(matches!(scene.lights[0].kind, LightKind::Point { radius, .. } if (radius - 0.1).abs() < 1e-9));
+        assert_eq!(scene.lights[0].energy, 1000.);
+        assert!((scene.environment.bg_color[0] - 0.050876).abs() < 1e-5);
+        // Blender: linking an object twice into one collection is a RuntimeError.
+        let twice = source.replace(
+            "bpy.context.collection.objects.unlink",
+            "bpy.context.scene.collection.objects.link",
+        );
+        assert!(capture(&twice).unwrap_err().contains("already linked"));
+        // Removing object data deletes its users; batch_remove/user_clear are supported.
+        let removal = "import bpy\nfor b in list(bpy.data.meshes)+list(bpy.data.lights):\n    b.user_clear()\n    bpy.data.batch_remove([b])";
+        let (scene, _) = capture(removal).unwrap();
+        assert!(scene.objects.is_empty() && scene.lights.is_empty() && scene.cameras.len() == 1);
+    }
+
+    #[test]
+    fn auto_smooth_modifier_follows_the_requested_output() {
+        let source = r#"import bpy
+bpy.ops.wm.read_factory_settings(use_empty=True)
+bpy.ops.mesh.primitive_cube_add()
+bpy.ops.object.shade_auto_smooth(angle=0.6)
+bpy.ops.export_scene.gltf(filepath='out.glb', export_format='GLB'EXTRA)
+"#;
+        // Default glTF export skips the Smooth by Angle modifier: smooth base mesh.
+        let (scene, _) = capture(&source.replace("EXTRA", "")).unwrap();
+        assert_eq!(scene.meshes["Cube"].smooth_angle_deg, 180.);
+        let (_, _, [glb, render]) = capture_full(&source.replace("EXTRA", "")).unwrap();
+        assert!(glb.is_none() && render.unwrap().contains("Smooth by Angle"));
+        // export_apply evaluates it: edges sharper than 0.6 rad split.
+        let (scene, _) = capture(&source.replace("EXTRA", ", export_apply=True")).unwrap();
+        assert!((scene.meshes["Cube"].smooth_angle_deg - 0.6f64.to_degrees()).abs() < 1e-9);
+    }
+
+    #[test]
+    fn unused_custom_node_material_is_not_evaluated() {
+        // The node-graph material sits in slot 1 after a Boolean apply; no face uses it,
+        // so Blender neither renders nor exports it. Moving it to slot 0 needs the graph.
+        let source = r#"import bpy
+bpy.ops.wm.read_factory_settings(use_empty=True)
+bpy.ops.mesh.primitive_cube_add(size=1)
+plate=bpy.context.object
+bpy.ops.mesh.primitive_cylinder_add(radius=.2,depth=2)
+cut=bpy.context.object
+mod=plate.modifiers.new('cut','BOOLEAN')
+mod.object=cut
+bpy.context.view_layer.objects.active=plate
+bpy.ops.object.modifier_apply(modifier=mod.name)
+bpy.data.objects.remove(cut,do_unlink=True)
+mat=bpy.data.materials.new('Brushed')
+nt=mat.node_tree
+noise=nt.nodes.new('ShaderNodeTexNoise')
+ramp=nt.nodes.new('ShaderNodeMapRange')
+nt.links.new(noise.outputs['Fac'],ramp.inputs['Value'])
+nt.links.new(ramp.outputs['Result'],nt.nodes['Principled BSDF'].inputs['Roughness'])
+CLEAR
+plate.data.materials.append(mat)
+"#;
+        let (scene, _) = capture(&source.replace("CLEAR", "")).unwrap();
+        assert_eq!(scene.objects["Cube"].material_id, "default");
+        let used = source.replace("CLEAR", "plate.data.materials.clear()");
+        assert!(capture(&used).unwrap_err().contains("node graph"));
+        let unknown = source.replace("'ShaderNodeMapRange'", "'ShaderNodeTexImage'");
+        assert!(capture(&unknown).is_err());
+    }
+
     #[test]
     fn uniform_polygon_shading_and_partial_keyframes() {
         let source = r#"import bpy
