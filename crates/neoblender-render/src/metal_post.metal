@@ -36,6 +36,33 @@ inline float3 agx(device const packed_float3 *lut,constant PostParams &P,float3 
     float3 v=clamp(w.x*sample_lut(lut,P.size.z,i)+w.y*sample_lut(lut,P.size.z,i+a)+w.z*sample_lut(lut,P.size.z,i+z)+w.w*sample_lut(lut,P.size.z,i+1u),0.f,1.f);
     return select(1.055f*v-.055f,12.92f*pow(v,float3(2.4f)),v<=.09047385f);
 }
+// Catmull-Rom (4x4) resampling of the reprojected history, clamped to the four nearest texels so it
+// cannot overshoot. Repeated bilinear resampling under a moving camera low-passes the history a little
+// more every frame (soft glass edges, smeared refracted texture); this kernel keeps it sharp.
+inline float cr_w(float t,int k) {
+    float t2=t*t,t3=t2*t;
+    if(k==0)return -.5f*t3+t2-.5f*t;
+    if(k==1)return 1.5f*t3-2.5f*t2+1.f;
+    if(k==2)return -1.5f*t3+2.f*t2+.5f*t;
+    return .5f*t3-.5f*t2;
+}
+inline float3 history_cr(device const packed_float3 *prev,uint w,uint h,float fx,float fy) {
+    int ix0=int(floor(fx)),iy0=int(floor(fy));
+    float tx=fx-float(ix0),ty=fy-float(iy0);
+    float3 acc=0.f,lo=float3(INFINITY),hi=float3(-INFINITY);
+    for(int j=0;j<4;j++) {
+        int yy=clamp(iy0-1+j,0,int(h)-1);
+        float3 row=0.f;
+        for(int k=0;k<4;k++) {
+            int xx=clamp(ix0-1+k,0,int(w)-1);
+            float3 v=float3(prev[uint(yy)*w+uint(xx)]);
+            row+=v*cr_w(tx,k);
+            if(j==1||j==2) if(k==1||k==2) {lo=min(lo,v);hi=max(hi,v);}
+        }
+        acc+=row*cr_w(ty,j);
+    }
+    return clamp(acc,lo,hi);
+}
 kernel void post_frame(constant PostParams &P [[buffer(0)]],
     device const packed_float3 *curr [[buffer(1)]],device const packed_float3 *alb [[buffer(2)]],
     device const packed_float3 *nrm [[buffer(3)]],device const float *dep [[buffer(4)]],
@@ -77,13 +104,7 @@ kernel void post_frame(constant PostParams &P [[buffer(0)]],
                         float tol=.06f*d+.04f;
                         valid=dot(dp,dp)<=tol*tol&&dot(float3(nrm[i]),float3(pn[pi]))>.88f&&delta.x+delta.y+delta.z<.25f;
                     }
-                    if(valid) {
-                        uint x0=min(uint(fx),w-1u),y0=min(uint(fy),h-1u),x1=min(x0+1u,w-1u),y1=min(y0+1u,h-1u);
-                        float tx=clamp(fx-float(x0),0.f,1.f),ty=clamp(fy-float(y0),0.f,1.f);
-                        float3 top=float3(prev[y0*w+x0])*(1.f-tx)+float3(prev[y0*w+x1])*tx;
-                        float3 bot=float3(prev[y1*w+x0])*(1.f-tx)+float3(prev[y1*w+x1])*tx;
-                        hist=top*(1.f-ty)+bot*ty;
-                    }
+                    if(valid) hist=history_cr(prev,w,h,fx,fy);
                 }
             }
         }
@@ -94,7 +115,7 @@ kernel void post_frame(constant PostParams &P [[buffer(0)]],
                     float3 c=float3(curr[yy*w+xx]);m1+=c;m2+=c*c;cnt+=1.f;
                 }
             float inv_c=1.f/cnt;
-            float3 mean=m1*inv_c,var=max(m2*inv_c-mean*mean,0.f),margin=1.25f*sqrt(var)+.06f*abs(mean)+.008f;
+            float3 mean=m1*inv_c,var=max(m2*inv_c-mean*mean,0.f),margin=1.f*sqrt(var)+.02f*abs(mean)+.004f;
             float hw = (P.logs.w > 0.f) ? P.logs.w : .75f;
             cur=clamp(hist,max(mean-margin,0.f),mean+margin)*hw+cur*(1.f-hw);
         }
@@ -174,13 +195,7 @@ kernel void post_frame_gpu(constant PostParams &P [[buffer(0)]],
                         float tol=.06f*d+.04f;
                         valid=dot(dp,dp)<=tol*tol&&dot(nrm_i,float3(pn[pi]))>.88f&&delta.x+delta.y+delta.z<.25f;
                     }
-                    if(valid) {
-                        uint x0=min(uint(fx),w-1u),y0=min(uint(fy),h-1u),x1=min(x0+1u,w-1u),y1=min(y0+1u,h-1u);
-                        float tx=clamp(fx-float(x0),0.f,1.f),ty=clamp(fy-float(y0),0.f,1.f);
-                        float3 top=float3(prev[y0*w+x0])*(1.f-tx)+float3(prev[y0*w+x1])*tx;
-                        float3 bot=float3(prev[y1*w+x0])*(1.f-tx)+float3(prev[y1*w+x1])*tx;
-                        hist=top*(1.f-ty)+bot*ty;
-                    }
+                    if(valid) hist=history_cr(prev,w,h,fx,fy);
                 }
             }
         }
@@ -191,7 +206,7 @@ kernel void post_frame_gpu(constant PostParams &P [[buffer(0)]],
                     float3 c=load_curr_gpu(P,curr_nn,acc_c,acc_a,yy*w+xx);m1+=c;m2+=c*c;cnt+=1.f;
                 }
             float inv_c=1.f/cnt;
-            float3 mean=m1*inv_c,var=max(m2*inv_c-mean*mean,0.f),margin=1.25f*sqrt(var)+.06f*abs(mean)+.008f;
+            float3 mean=m1*inv_c,var=max(m2*inv_c-mean*mean,0.f),margin=1.f*sqrt(var)+.02f*abs(mean)+.004f;
             float hw = (P.logs.w > 0.f) ? P.logs.w : .75f;
             cur=clamp(hist,max(mean-margin,0.f),mean+margin)*hw+cur*(1.f-hw);
         }

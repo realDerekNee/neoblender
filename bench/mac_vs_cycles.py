@@ -34,6 +34,19 @@ HB, GB = nv.HB, nv.GB
 STILLS = nv.STILLS
 
 
+def retry(fn, what, tries=3):
+    """GPU resets caused by other processes on a shared Mac discard in-flight command buffers ("innocent victim");
+    retry a failed render instead of losing the whole stage."""
+    for k in range(tries):
+        try:
+            return fn()
+        except RuntimeError as e:
+            print(f"retry {what} ({k + 1}/{tries}): {str(e).splitlines()[0][:160]}", flush=True)
+            if k == tries - 1:
+                raise
+            time.sleep(10)
+
+
 def nb_env(env, den, adaptive="0"):
     e = dict(env, NB_ADAPTIVE=adaptive)
     e.pop("HB_DENOISER", None)
@@ -51,6 +64,7 @@ def main():
     ap.add_argument("--w", type=int, default=1280)
     ap.add_argument("--h", type=int, default=720)
     ap.add_argument("--ref-spp", type=int, default=16384)
+    ap.add_argument("--ref-chunk", type=int, default=1024)
     ap.add_argument("--nb-spp", default="1,2,4,8,16,32,64,128,256")
     ap.add_argument("--nb-denoisers", default="auto,metal-nn,oidn,quality")
     ap.add_argument("--nb-adapt", default="0.01,0.02,0.05")
@@ -86,16 +100,25 @@ def main():
         print("exported", flush=True)
     if "ref" in stages:
         for s in scenes:
-            r = nv.cycles(out / "blend" / f"{s}.blend", dict(out=str(out / "ref"), stem=s, w=W, h=H, denoiser="NONE",
-                                                             device=a.cyc_device, adaptive=False, mode="still",
-                                                             spp=[a.ref_spp], runs=1))
+            if res.get(s, {}).get("ref", {}).get("spp") == a.ref_spp and "redo" not in stages:
+                continue
+            # Chunked + resumable (bench/cycles_ref_chunked.py): a GPU reset caused by another process only loses
+            # one chunk, and timing runs can pause it between chunks via DIR/PAUSE.
+            png = out / "ref" / f"{s}_cycles_{a.ref_spp}spp.png"
+            job = dict(out=str(png), w=W, h=H, spp=a.ref_spp, chunk=a.ref_chunk, device=a.cyc_device,
+                       work=str(out / "ref_chunks" / s), pause_file=str(out / "PAUSE"))
+            r = retry(lambda: nv.jsonl(nv.sh([nv.BLENDER, "-b", out / "blend" / f"{s}.blend", "--python",
+                                              ROOT / "bench" / "cycles_ref_chunked.py", "--", json.dumps(job)]),
+                                       "CYCLESJSON "), f"ref {s}", tries=6)
             res.setdefault(s, {})["ref"] = r[0]
             print("ref", s, round(r[0]["first_ms"]), flush=True)
             save()
     if "nbref" in stages:
         for s in scenes:
-            txt = nv.sh([GB, "still", STILLS[s], W, H, a.ref_spp, 1, out / "nbref"],
-                        dict(nb_env(env, "auto"), DENOISE="0"))
+            if res.get(s, {}).get("nbref", {}).get("spp") == a.ref_spp and "redo" not in stages:
+                continue
+            txt = retry(lambda: nv.sh([GB, "still", STILLS[s], W, H, a.ref_spp, 1, out / "nbref"],
+                                      dict(nb_env(env, "auto"), DENOISE="0")), f"nbref {s}")
             res.setdefault(s, {})["nbref"] = nv.jsonl(txt)[0]
             print("nbref", s, round(res[s]["nbref"]["first_ms"]), flush=True)
             save()

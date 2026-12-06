@@ -1,0 +1,88 @@
+"""Chunked, resumable Cycles reference render (runs inside Blender):
+
+  blender -b scene.blend --python bench/cycles_ref_chunked.py -- <json args>
+
+json args: {"out": png_path, "w": W, "h": H, "spp": total, "chunk": per_chunk, "device": "METAL"|"OPTIX"|"CPU",
+            "work": dir_for_chunk_exrs, "pause_file": optional path, "frame": optional}
+
+Splits `spp` into chunks of `chunk` samples using Cycles' sample offset (the same sample sequence as one
+contiguous render), writes each chunk as a linear EXR (skipped when already present, so a GPU reset or a
+kill only loses the current chunk), averages them and saves the AgX display PNG through the scene's own
+colour management. No denoiser, no adaptive sampling. While `pause_file` exists the script waits between
+chunks, so timing runs on the same GPU can have it idle. Prints one CYCLESJSON line.
+"""
+
+import json
+import os
+import sys
+import time
+
+import bpy
+import numpy as np
+
+args = json.loads(sys.argv[sys.argv.index("--") + 1])
+scene = bpy.context.scene
+prefs = bpy.context.preferences.addons["cycles"].preferences
+dev = args.get("device", "METAL")
+if dev != "CPU":
+    prefs.compute_device_type = dev
+    prefs.get_devices()
+    for d in prefs.devices:
+        d.use = d.type == dev
+scene.render.engine = "CYCLES"
+scene.cycles.device = "CPU" if dev == "CPU" else "GPU"
+scene.render.resolution_x = args["w"]
+scene.render.resolution_y = args["h"]
+scene.render.resolution_percentage = 100
+scene.cycles.use_denoising = False
+scene.cycles.use_adaptive_sampling = False
+if "frame" in args:
+    scene.frame_set(int(args["frame"]))
+total, chunk = int(args["spp"]), int(args["chunk"])
+work = args["work"]
+os.makedirs(work, exist_ok=True)
+t_render = 0.0
+paths = []
+for i, off in enumerate(range(0, total, chunk)):
+    n = min(chunk, total - off)
+    path = os.path.join(work, f"chunk_{off:06d}_{n}.exr")
+    paths.append((path, n))
+    if os.path.exists(path):
+        continue
+    pf = args.get("pause_file")
+    if pf and os.path.exists(pf):
+        open(pf + ".idle", "w").close()  # tells the timing script the GPU is free
+        while os.path.exists(pf):
+            time.sleep(1)
+        if os.path.exists(pf + ".idle"):
+            os.remove(pf + ".idle")
+    scene.cycles.samples = n
+    scene.cycles.sample_offset = off
+    scene.render.image_settings.file_format = "OPEN_EXR"
+    scene.render.image_settings.color_depth = "32"
+    scene.render.image_settings.exr_codec = "ZIP"
+    scene.render.filepath = path + ".tmp.exr"
+    t = time.perf_counter()
+    bpy.ops.render.render(write_still=True)
+    t_render += time.perf_counter() - t
+    os.replace(path + ".tmp.exr", path)
+    print(f"chunk {off}+{n} {time.perf_counter() - t:.1f}s", flush=True)
+
+acc = None
+for path, n in paths:
+    img = bpy.data.images.load(path, check_existing=False)
+    px = np.empty(len(img.pixels), dtype=np.float32)
+    img.pixels.foreach_get(px)
+    acc = px.astype(np.float64) * n if acc is None else acc + px.astype(np.float64) * n
+    bpy.data.images.remove(img)
+acc /= total
+out = bpy.data.images.new("nb_ref_avg", args["w"], args["h"], alpha=True, float_buffer=True)
+out.pixels.foreach_set(acc.astype(np.float32))
+scene.render.image_settings.file_format = "PNG"
+scene.render.image_settings.color_depth = "8"
+scene.render.image_settings.compression = 0
+out.save_render(args["out"], scene=scene)
+print("CYCLESJSON " + json.dumps({"device": dev, "blender": bpy.app.version_string, "mode": "still", "w": args["w"],
+                                  "h": args["h"], "spp": total, "chunks": len(paths), "denoiser": "NONE",
+                                  "adaptive": False, "first_ms": t_render * 1e3, "warm_ms": t_render * 1e3,
+                                  "png": args["out"]}), flush=True)
