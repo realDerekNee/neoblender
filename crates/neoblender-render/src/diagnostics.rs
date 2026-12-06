@@ -13,6 +13,8 @@ pub fn diagnostics(warm: bool) -> Value {
         notes.push("NB_DEVICE/HB_DEVICE=cpu: the GPU tracer is disabled by the environment".into());
     }
 
+    // Only the Metal / NVIDIA blocks below fill it in.
+    #[cfg_attr(not(any(target_os = "macos", feature = "cuda")), allow(unused_mut))]
     let mut gpu = json!({ "backend": Value::Null, "name": Value::Null });
     #[cfg(target_os = "macos")]
     if let Some(name) = crate::metal_pt::device_name() {
