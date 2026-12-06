@@ -34,3 +34,44 @@ supported. Unweighted vertices, >4 influences, topology-changing modifier chains
 and other indexed primitives still require Blender. Rigid single-bone fast path
 remains unchanged. Python capture skips site initialization (`-I -S`) because the
 bridge and supported modules are stdlib-only.
+
+### R16 Blender 5.3 fidelity audit and new native families
+
+Count: **342/363** native kernel passes (R15 335). The 363 denominator is unchanged. Of the 21 failures,
+15 also fail in real Blender 5.3 (removed operators, the 4.0 `Specular` socket, `Action.fcurves`, invalid
+API use) and must keep failing. A full native-vs-Blender GLB audit of every pass (geometry, materials,
+corner normals, animation channels) found R15 passes that did not match Blender. They are now fixed or
+rejected:
+
+- An EXACT/MANIFOLD Boolean applied to a target without materials gives an empty slot 0, and the
+  operand's slots are appended. Native rendering uses slot 0, so a material appended afterwards is unused,
+  as in Blender.
+- In 5.x, `Material/World.use_nodes` does nothing. `Action.fcurves` no longer exists. The Principled BSDF
+  socket list is complete, so names, identifiers and indices match. Non-default unmapped inputs fall back.
+- An unsupported call that the script catches in `try/except` still sends the script to Blender.
+- The factory startup scene is modelled: the `Collection` collection with Cube/"Material", Camera and
+  Light, and the world. After `read_factory_settings(use_empty=True)`, `scene.world` is `None`.
+  Collection link/unlink, `batch_remove` and `user_clear` work, and removing an ID cascades as in Blender.
+  The default engine is EEVEE, so a render from inside a script needs `CYCLES`.
+- `shade_auto_smooth` adds a Smooth by Angle modifier. The default glTF export writes the smooth base mesh.
+  Renders and `export_apply=True` split edges by angle. A glTF export without `export_apply` falls back if
+  it would have to drop unapplied modifiers.
+- IK targets are exported as animated empties. The default glTF export does not bake IK. A baked IK export,
+  or a render of an IK pose, falls back until the IK solver matches Blender.
+- Cylinders, cones and UV spheres use Blender's vertex layout: start at +Y, run clockwise, n-gon caps.
+
+New native families:
+- Rolled or straight-down animated cameras, such as a camera parented to a spinning empty. The camera up
+  is sampled per frame into `Camera.up_keys`. glTF camera export and `.blend` fall back for these cameras.
+- Principled `Anisotropic`, with the default tangent and no rotation, renders on the CPU path tracer only.
+  It is written to glTF as `KHR_materials_anisotropy`.
+- Noise node graphs: TexCoord.Object → Mapping → Noise (3D fBM) → [Map Range] → Roughness, and/or
+  → Bump → Normal. These are evaluated with the Cycles node math on the CPU only. In the GLB the
+  roughness factor is left at 1.0, which is what Blender's exporter writes.
+- Default `Collection` handling, the retained factory scene, `__import__` of the supported modules, and
+  iteration over `view_layer.objects`.
+
+Approximations (logged in the R16 notes): a 4-segment box bevel has 1.6 % more area and different
+rounded normals. Flat non-planar polygons are shaded per triangle, while Blender uses one polygon normal.
+Smooth-shaded CSG seams are welded differently, which changes normals only. Bump uses the existing
+filter-width × pixel-footprint finite difference.
