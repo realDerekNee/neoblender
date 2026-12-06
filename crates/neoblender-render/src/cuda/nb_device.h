@@ -86,19 +86,24 @@ NB_INLINE float4 MAT_THIN(uint32_t i) { return __ldg(((const float4 *)params.mat
 // Coincident dielectric / opaque contacts (PBR_PARITY round 13, pathtracer.rs beauty_hit, contact_pair.rs)
 // ------------------------------------------------------------------------------------------------
 
-// 0 separated, 1 dielectric near another surface, 2 face of a validated coincident pair.
+// Contact flag of `tri` (nb_shared.h NbContactList).
 NB_INLINE uint32_t CONTACT_FLAG(uint32_t tri) {
-    return params.contact_flags ? (uint32_t)((const uint8_t *)params.contact_flags)[tri] : 0u;
+    return params.contact_tri ? ((const uint32_t *)params.contact_tri)[tri] >> 30 : 0u;
 }
 // The coincident partner of `source` containing `p` (as contact_pair::partner_at). Partners are screened in single
 // precision (bounding box, then barycentric projection); only points within 1e-4 of a triangle edge are decided by
 // the double-precision projection the CPU uses, so a float tie never decides the event order while the common
 // clear-in / clear-out case stays cheap (FP64 runs at 1/64 rate on GeForce / RTX PRO GPUs).
-NB_INLINE bool partner_at(uint32_t source, float3 p, uint32_t &tri, float &u, float &v) {
-    if (!params.contact_off) return false;
-    const uint32_t *off = (const uint32_t *)params.contact_off;
+NB_COLD bool partner_at(uint32_t source, float3 p, uint32_t &tri, float &u, float &v) {
+    if (!params.contact_tri) return false;
+    const uint32_t li = ((const uint32_t *)params.contact_tri)[source] & NB_NO_LIST;
+    if (li == NB_NO_LIST) return false;
+    const NbContactList &L = ((const NbContactList *)params.contact_lists)[li];
+    // Most hits on a paired face (a plinth top around a resting vase) are nowhere near its partners.
+    if (p.x < L.lo[0] || p.y < L.lo[1] || p.z < L.lo[2] || p.x > L.hi[0] || p.y > L.hi[1] || p.z > L.hi[2])
+        return false;
     const uint32_t *ids = (const uint32_t *)params.contact_idx;
-    for (uint32_t k = off[source]; k < off[source + 1u]; k++) {
+    for (uint32_t k = L.first; k < L.first + L.count; k++) {
         const uint32_t t = ids[k];
         const NbTriV &tv = TRIV(t);
         const float3 v0 = v3(tv.v0), e1 = v3(tv.e1), e2 = v3(tv.e2);
@@ -1373,7 +1378,7 @@ NB_INLINE float light_local_weight(float3 p, uint32_t idx) {
 }
 
 // Exact selection probability of entry `target` at `p` (must match select_light for unbiased MIS).
-NB_INLINE float light_sel_pdf(float3 p, uint32_t target) {
+NB_COLD float light_sel_pdf(float3 p, uint32_t target) {
     const uint32_t n = PP().n_sel;
     if (n == 0u) return 0.0f;
     if (n > MAX_LOCAL_LIGHTS || PP().light_mode == 1u) return SEL_PDF(target);
@@ -1393,7 +1398,7 @@ NB_INLINE float light_sel_pdf(float3 p, uint32_t target) {
 }
 
 // Pick a selection entry at `p` with `u`; false when nothing can light `p`.
-NB_INLINE bool select_light(float3 p, float u, uint32_t &idx, float &psel) {
+NB_COLD bool select_light(float3 p, float u, uint32_t &idx, float &psel) {
     const uint32_t n = PP().n_sel;
     if (n == 0u) return false;
     if (n > MAX_LOCAL_LIGHTS || PP().light_mode == 1u) {

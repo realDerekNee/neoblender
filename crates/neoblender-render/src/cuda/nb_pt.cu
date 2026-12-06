@@ -139,7 +139,7 @@ NB_INLINE HitG closest_hit(float3 o, float3 d, uint32_t skip_tri) {
         }
     }
     HitG h = closest_hit_raw(o, d, skip_tri);
-    if (h.hit && params.contact_flags && CONTACT_FLAG(h.tri) == 2u && MAT(TRI(h.tri).mat).p1[2] <= WEIGHT_CUTOFF) {
+    if (h.hit && CONTACT_FLAG(h.tri) == 2u && MAT(TRI(h.tri).mat).p1[2] <= WEIGHT_CUTOFF) {
         uint32_t pt;
         float pu, pv;
         if (partner_at(h.tri, tri_point(h.tri, h.u, h.v), pt, pu, pv) && dot(d, v3(TRI(pt).gn)) > 0.0f) {

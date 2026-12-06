@@ -5,6 +5,10 @@
 #include <stdint.h>
 
 #define NB_INLINE __forceinline__ __device__
+// Out of line: helpers that are long but run rarely (or once per shading point). Inlined into wf_shade they raised its
+// register pressure enough that the compiler stopped overlapping the hit-record loads (2x long-scoreboard stalls,
+// glass 140 -> 170 ms at 128 spp on Pro 6000).
+#define NB_COLD __noinline__ __device__
 
 #define PI_F 3.14159265358979323846f
 #define TAU_F 6.28318530717958647692f

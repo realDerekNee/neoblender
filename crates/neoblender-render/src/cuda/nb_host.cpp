@@ -452,9 +452,13 @@ OptixShaderBindingTable sbt_for(Pipeline &p, Raygen rg) {
     return sbt;
 }
 
+// `max_grid` (in 256-thread blocks) marks the grid-stride wavefront kernels. Those run 64-thread blocks: at their
+// 160-230 registers a 256-thread block leaves an SM at 8 resident warps, 64-thread blocks fill it to 10-12 (flange
+// 86 -> 77 ms, pavilion 104 -> 96 ms at 128 spp on Pro 6000; glass and caustics unchanged).
 void launch_kernel(CUfunction f, unsigned n, void **args, unsigned max_grid = 0) {
-    unsigned block = 256;
+    const unsigned block = max_grid ? 64u : 256u;
     unsigned grid = (n + block - 1) / block;
+    if (max_grid) max_grid *= 256u / block;
     if (max_grid && grid > max_grid) grid = max_grid;
     if (grid == 0) return;
     CK(cu.cuLaunchKernel(f, grid, 1, 1, block, 1, 1, 0, g.stream, args, nullptr));
@@ -541,7 +545,7 @@ void init_locked(const char *ptx_pt, size_t ptx_pt_len, const char *const *ptx_k
 
 struct NbcScene {
     DBuf tris, triv, mats, objinv, lights, sel_cdf, sel_pdf, meshl, mesh_alias, t2m, p2t, env_px, env_alias;
-    DBuf tex_px, tex_desc, tex_mats, tex_uv, mat_thin, contact_flags, contact_off, contact_idx;
+    DBuf tex_px, tex_desc, tex_mats, tex_uv, mat_thin, contact_tri, contact_lists, contact_idx;
     bool has_texture = false;
     DBuf verts[2], gas[2], temp[2];
     OptixTraversableHandle handle[2] = {0, 0};
@@ -596,7 +600,7 @@ void destroy_scene(NbcScene *s) {
                     &s->mesh_alias, &s->t2m, &s->p2t, &s->env_px, &s->env_alias, &s->verts[0], &s->verts[1],
                     &s->gas[0], &s->gas[1], &s->temp[0], &s->temp[1], &s->hist_hdr[0], &s->hist_hdr[1], &s->hist_alb,
                     &s->hist_nrm, &s->hist_depth, &s->tex_px, &s->tex_desc, &s->tex_mats, &s->tex_uv,
-                    &s->mat_thin, &s->contact_flags, &s->contact_off, &s->contact_idx})
+                    &s->mat_thin, &s->contact_tri, &s->contact_lists, &s->contact_idx})
         b->free();
     delete s;
 }
@@ -888,9 +892,9 @@ NbcScene *nbc_scene_create(const NbcSceneDesc *d, double *build_ms, char *err, i
         upload(s->env_px, d->env_px, (size_t)d->n_env_px * 16, st);
         upload(s->env_alias, d->env_alias, (size_t)d->n_env_alias * sizeof(NbAlias), st);
         if (d->n_mat_thin > 0) upload(s->mat_thin, d->mat_thin, (size_t)d->n_mat_thin * 16, st);
-        if (d->n_contact_flags > 0) {
-            upload(s->contact_flags, d->contact_flags, d->n_contact_flags, st);
-            upload(s->contact_off, d->contact_off, (size_t)d->n_contact_off * 4, st);
+        if (d->n_contact_tri > 0) {
+            upload(s->contact_tri, d->contact_tri, (size_t)d->n_contact_tri * 4, st);
+            upload(s->contact_lists, d->contact_lists, (size_t)d->n_contact_lists * sizeof(NbContactList), st);
             // An empty partner list comes with a dangling (non-null) pointer: copy nothing, just allocate.
             upload(s->contact_idx, d->contact_idx, (size_t)d->n_contact_idx * 4, st);
         }
@@ -1016,8 +1020,8 @@ int nbc_render(NbcScene *s, const NbcRenderDesc *rd, NbcRenderOut *out, char *er
         L.tex_mats = s->tex_mats.ptr;
         L.tex_uv = s->tex_uv.ptr;
         L.mat_thin = s->mat_thin.ptr;
-        L.contact_flags = s->contact_flags.ptr;
-        L.contact_off = s->contact_off.ptr;
+        L.contact_tri = s->contact_tri.ptr;
+        L.contact_lists = s->contact_lists.ptr;
         L.contact_idx = s->contact_idx.ptr;
         L.use_ser = 1;
         if (const char *e = getenv("HB_CUDA_SER")) L.use_ser = atoi(e) != 0;

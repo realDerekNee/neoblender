@@ -59,11 +59,10 @@ The AgX display transform uses Blender's `AgX_Base_sRGB.cube` LUT when it can fi
 
 ## Scene features
 
-Everything the CPU tracer renders, except positive / thin physical `thickness` (CPU, as on Metal): DSL and bpy
-scenes, and captured three.js scenes with image maps (base / roughness / metalness / emission / AO / normal / alpha,
-cutout and blend), camera background colour or image, source-light replay (ambient, camera-only emission, direct-only
-rough surfaces) and depth fog. The capture features run in one extended kernel variant so the DSL kernels keep their
-register budget. The first render that needs a new kernel variant compiles it once (several seconds); the driver and
+Everything the CPU tracer renders: DSL and bpy scenes, and captured three.js scenes with image maps (base /
+roughness / metalness / emission / AO / normal / alpha, cutout and blend), camera background colour or image,
+source-light replay (ambient, camera-only emission, direct-only rough surfaces), depth fog and physical `thickness`.
+The capture features run in one extended kernel variant so the DSL kernels keep their register budget. The first render that needs a new kernel variant compiles it once (several seconds); the driver and
 OptiX cache the result on disk.
 
 ## Performance notes
@@ -74,6 +73,12 @@ OptiX cache the result on disk.
   32-byte ray it traced; the shade kernel rebuilds the sampler and state and shades that exact ray (both kernels are
   compiled separately, so recomputing the ray there could round differently).
 - 16M paths per batch keep the late bounces' queues full (13-17% faster than 4M at 128 spp; 32M adds ~3%).
+- Keep long, rarely run helpers out of `wf_shade` (`NB_COLD`: contact partner lookup, local light selection).
+  Inlined together they made the compiler stop overlapping the hit-record loads: the same instruction count with
+  twice the memory-latency stalls (glass 140 -> 170 ms at 128 spp). Check with `ncu --metrics
+  regex:smsp__average_warps_issue_stalled_.*_per_issue_active.ratio -k wf_shade`, not with the register count.
+- Wavefront kernels launch 64-thread blocks: at 160-230 registers a 256-thread block leaves 8 resident warps per SM,
+  64-thread blocks reach 10-12 (flange / pavilion 8-11% faster, glass and caustics unchanged).
 
 ## Windows
 

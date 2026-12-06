@@ -683,10 +683,10 @@ struct SceneDesc {
     n_tex_uv: u32,
     mat_thin: *const f32,
     n_mat_thin: u32,
-    contact_flags: *const u8,
-    n_contact_flags: u32,
-    contact_off: *const u32,
-    n_contact_off: u32,
+    contact_tri: *const u32,
+    n_contact_tri: u32,
+    contact_lists: *const ContactListG,
+    n_contact_lists: u32,
     contact_idx: *const u32,
     n_contact_idx: u32,
 }
@@ -1189,13 +1189,27 @@ struct Packed {
     contacts: ContactPack,
 }
 
-/// Round 13 contact table for the device (empty when no triangle is flagged): flag per triangle, partner lists as
-/// offsets + ids. Built by the shared contact_pair.rs on the GPU triangle order.
+/// Round 13 contact table for the device (empty when no triangle is flagged), built by the shared contact_pair.rs
+/// on the GPU triangle order: per triangle `flag << 30 | list` (nb_shared.h NB_NO_LIST = none), the partner lists and
+/// their triangle ids.
 #[derive(Default)]
 struct ContactPack {
-    flags: Vec<u8>,
-    off: Vec<u32>,
+    tri: Vec<u32>,
+    lists: Vec<ContactListG>,
     ids: Vec<u32>,
+}
+
+const NO_CONTACT_LIST: u32 = 0x3fff_ffff;
+
+/// nb_shared.h NbContactList: partners `ids[first..first + count]` and their bounding box, grown by the largest
+/// per-partner tolerance of the device partner_at (1e-4 of a partner's extent + 1e-6), so the box test is exact.
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct ContactListG {
+    lo: [f32; 3],
+    first: u32,
+    hi: [f32; 3],
+    count: u32,
 }
 
 /// Guide samples per pixel (PBR_PARITY round 14, pathtracer.rs cpu_ideal_guide): 8 with physical transmission and no
@@ -1225,13 +1239,38 @@ fn pack_contacts(ctx: &Ctx) -> ContactPack {
     if !pairs.flags.iter().any(|&f| f > 0.5) {
         return ContactPack::default();
     }
-    let mut off = Vec::with_capacity(pairs.partners.len() + 1);
+    let mut lists = Vec::new();
     let mut ids = Vec::new();
-    for p in &pairs.partners {
-        off.push(ids.len() as u32);
-        ids.extend_from_slice(p);
-    }
-    off.push(ids.len() as u32);
+    let tri = pairs
+        .flags
+        .iter()
+        .zip(&pairs.partners)
+        .map(|(&f, p)| {
+            let flag = (f.round().clamp(0.0, 2.0) as u32) << 30;
+            if p.is_empty() {
+                return flag | NO_CONTACT_LIST;
+            }
+            let (mut lo, mut hi, mut tol) = ([f32::INFINITY; 3], [f32::NEG_INFINITY; 3], 0f32);
+            for &t in p {
+                let v = tri_verts(&ctx.tris[t as usize]);
+                let tlo: [f32; 3] = std::array::from_fn(|a| v[a].min(v[a + 3]).min(v[a + 6]));
+                let thi: [f32; 3] = std::array::from_fn(|a| v[a].max(v[a + 3]).max(v[a + 6]));
+                let ext = (0..3).map(|a| thi[a] - tlo[a]).fold(1e-6f32, f32::max);
+                tol = tol.max(1e-4 * ext + 1e-6);
+                lo = std::array::from_fn(|a| lo[a].min(tlo[a]));
+                hi = std::array::from_fn(|a| hi[a].max(thi[a]));
+            }
+            // Twice the tolerance: margin for the rounding of the device's comparisons.
+            lists.push(ContactListG {
+                lo: lo.map(|x| x - 2.0 * tol),
+                first: ids.len() as u32,
+                hi: hi.map(|x| x + 2.0 * tol),
+                count: p.len() as u32,
+            });
+            ids.extend_from_slice(p);
+            flag | (lists.len() as u32 - 1)
+        })
+        .collect();
     if neoblender_ir::envvar::var_os("DEBUG").is_some() {
         let n = |v: f32| pairs.flags.iter().filter(|&&f| (f - v).abs() < 0.5).count();
         eprintln!(
@@ -1242,11 +1281,7 @@ fn pack_contacts(ctx: &Ctx) -> ContactPack {
             ids.len()
         );
     }
-    ContactPack {
-        flags: pairs.flags.iter().map(|&f| f.round().clamp(0.0, 2.0) as u8).collect(),
-        off,
-        ids,
-    }
+    ContactPack { tri, lists, ids }
 }
 
 fn pack(ctx: &Ctx) -> Packed {
@@ -1337,10 +1372,10 @@ fn create_scene(ctx: &Ctx, pk: &Packed, allow_update: bool) -> Result<(Scene, f6
         n_tex_uv: pk.tex.as_ref().map_or(0, |t| t.uv.len() as u32),
         mat_thin: pk.thin.as_ptr() as *const f32,
         n_mat_thin: pk.thin.len() as u32,
-        contact_flags: pk.contacts.flags.as_ptr(),
-        n_contact_flags: pk.contacts.flags.len() as u32,
-        contact_off: pk.contacts.off.as_ptr(),
-        n_contact_off: pk.contacts.off.len() as u32,
+        contact_tri: pk.contacts.tri.as_ptr(),
+        n_contact_tri: pk.contacts.tri.len() as u32,
+        contact_lists: pk.contacts.lists.as_ptr(),
+        n_contact_lists: pk.contacts.lists.len() as u32,
         contact_idx: pk.contacts.ids.as_ptr(),
         n_contact_idx: pk.contacts.ids.len() as u32,
     };

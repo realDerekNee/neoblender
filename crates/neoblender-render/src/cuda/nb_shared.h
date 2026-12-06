@@ -74,6 +74,11 @@ typedef struct NbMatG { float base[4], p1[4], p2[4], emis[4], color2[4]; uint32_
 // kind 0 rect: a=(c, lu) b=(u, lv) c=(v,0) d=(n,0); kind 1 point/spot: a=(p, r) b=(axis, cos_half) c=(smooth,..);
 // kind 2 sun: a=(d, cos_half) b=(t,0) c=(bt,0)
 typedef struct NbLightG { uint32_t kind, has_spot, pad0, pad1; float a[4], b[4], c[4], d[4], le[4]; } NbLightG;
+// Contact word per triangle: flag << 30 | partner list (NB_NO_LIST = none). Flag 0 separated, 1 dielectric near
+// another surface, 2 face of a validated coincident pair. A list carries its partners' bounding box, already grown by
+// the largest per-partner tolerance of partner_at, so a point outside it has no partner without touching one.
+#define NB_NO_LIST 0x3fffffffu
+typedef struct NbContactList { float lo[3]; uint32_t first; float hi[3]; uint32_t count; } NbContactList;
 typedef struct NbMeshL { uint32_t tri; float area; float pm; uint32_t pad1; float le[4]; } NbMeshL;
 
 // Launch parameters of the OptiX pipeline (device pointers are CUdeviceptr values).
@@ -107,9 +112,9 @@ typedef struct NbLaunch {
     // Captured physical thickness per material (0 when no material has one): float4 = glass tint on entry
     // (attenuation_color^(thickness / attenuation_distance)), w = thickness (< 0: none, 0: thin sheet).
     uint64_t mat_thin;
-    // Coincident dielectric / opaque contacts (PBR_PARITY round 13, host contact_pair.rs; 0 without any): uint8 flag
-    // per triangle (0 separated, 1 near interface, 2 coincident pair), partner lists as offsets (n_tris + 1) + ids.
-    uint64_t contact_flags, contact_off, contact_idx;
+    // Coincident dielectric / opaque contacts (PBR_PARITY round 13, host contact_pair.rs; 0 without any): one word
+    // per triangle (NB_CONTACT_WORD), partner lists (NbContactList) and their triangle ids.
+    uint64_t contact_tri, contact_lists, contact_idx;
 } NbLaunch;
 
 #ifdef __cplusplus
