@@ -166,8 +166,55 @@ pub(crate) struct Params {
     pad_t: [u32; 3],
     env_irrad: f32,
     mesh_power: f32,
-    pad_l: [f32; 2],
+    light_mode: u32,
+    n_lightw: u32,
     mesh_sphere: [f32; 4],
+    lightw: [LightW; MAX_LIGHTW],
+}
+
+/// Local light-selection record of an analytic light (nb_shared.h NbLightW), kept in the launch parameters.
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+struct LightW {
+    a: [f32; 4],
+    b: [f32; 4],
+    c: [f32; 4],
+}
+const MAX_LIGHTW: usize = 16;
+
+/// The local-selection records of the first MAX_LIGHTW analytic lights (selection is local only up to 16 entries,
+/// so whenever it applies every analytic light is here) and how many there are.
+fn light_w(ctx: &Ctx) -> ([LightW; MAX_LIGHTW], u32) {
+    let lum = |c: [f32; 3]| (0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]).max(1e-8);
+    let mut out = [LightW::default(); MAX_LIGHTW];
+    for (w, l) in out.iter_mut().zip(&ctx.lights.analytic) {
+        *w = match l.shape {
+            LightShape::Rect { c, lu, lv, n, .. } => LightW {
+                a: v4(c, lum(l.le)),
+                b: v4(n, lu * lv),
+                c: [0.0; 4],
+            },
+            LightShape::Point { p, r, spot } => {
+                let (axis, cos_half, smooth) = spot.unwrap_or(([0.0; 3], 0.0, 0.0));
+                LightW {
+                    a: v4(p, lum(l.le)),
+                    b: v4(axis, r),
+                    c: [1.0, spot.is_some() as u32 as f32, cos_half, smooth],
+                }
+            }
+            LightShape::Sun { .. } => LightW {
+                a: [0.0, 0.0, 0.0, lum(l.le)],
+                b: [0.0; 4],
+                c: [2.0, 0.0, 0.0, 0.0],
+            },
+        };
+    }
+    (out, ctx.lights.analytic.len().min(MAX_LIGHTW) as u32)
+}
+
+/// `NB_LIGHT_SELECTION=global`: the scene-wide power CDF instead of position-aware selection (diagnostic A/B).
+fn light_mode() -> u32 {
+    neoblender_ir::envvar::var("LIGHT_SELECTION").is_ok_and(|v| v.eq_ignore_ascii_case("global")) as u32
 }
 
 // Image maps: same records as metal_pt.rs (ImageDescG / TexMatG / TexTriG), see nb_shared.h.
@@ -434,11 +481,11 @@ struct MeshL {
     le: [f32; 4],
 }
 
-const _: () = assert!(std::mem::size_of::<Params>() == 384);
+const _: () = assert!(std::mem::size_of::<Params>() == 1152);
 const _: () = assert!(std::mem::size_of::<ImageDescG>() == 48);
 const _: () = assert!(std::mem::size_of::<TexMatG>() == 48);
 const _: () = assert!(std::mem::size_of::<TexTriG>() == 48);
-const _: () = assert!(std::mem::size_of::<RenderDesc>() == 528);
+const _: () = assert!(std::mem::size_of::<RenderDesc>() == 1296);
 const _: () = assert!(std::mem::size_of::<RenderOut>() == 112);
 const _: () = assert!(std::mem::size_of::<TriG>() == 48);
 const _: () = assert!(std::mem::size_of::<TriV>() == 48);
@@ -1375,6 +1422,9 @@ fn base_params(
         env_irrad: ls.env_irrad,
         mesh_power: ls.mesh_power,
         mesh_sphere: v4(ls.mesh_center, ls.mesh_radius),
+        light_mode: light_mode(),
+        n_lightw: light_w(ctx).1,
+        lightw: light_w(ctx).0,
         ..Default::default()
     }
 }
@@ -1667,6 +1717,8 @@ pub(crate) struct GpuAnimSession {
     env_irrad: f32,
     mesh_power: f32,
     mesh_sphere: [f32; 4],
+    lightw: [LightW; MAX_LIGHTW],
+    n_lightw: u32,
     guide_spp: u32,
     refit_count: u32,
     pending_rebuild: bool,
@@ -1727,6 +1779,8 @@ impl GpuAnimSession {
             env_irrad: ls.env_irrad,
             mesh_power: ls.mesh_power,
             mesh_sphere: v4(ls.mesh_center, ls.mesh_radius),
+            lightw: light_w(ctx).0,
+            n_lightw: light_w(ctx).1,
             guide_spp: guide_samples(ctx),
             tri_to_slot: pk.tri_to_slot,
             refit_count: 0,
@@ -1916,8 +1970,10 @@ impl GpuAnimSession {
             pad_t: [0; 3],
             env_irrad: self.env_irrad,
             mesh_power: self.mesh_power,
-            pad_l: [0.0; 2],
+            light_mode: light_mode(),
+            n_lightw: self.n_lightw,
             mesh_sphere: self.mesh_sphere,
+            lightw: self.lightw,
         };
         let max_b = ((paths_per_launch() / npx.max(1)) as u32).clamp(1, sample_count.max(1));
         let dn = finalize && denoise && w >= 4 && h >= 4;

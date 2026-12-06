@@ -37,9 +37,9 @@
 #include "nb_host.h"
 
 // Same sizes as the Rust records in cuda_pt.rs (checked there too).
-static_assert(sizeof(NbParams) == 384, "NbParams layout");
+static_assert(sizeof(NbParams) == 1152, "NbParams layout");
 static_assert(sizeof(NbImageDesc) == 48 && sizeof(NbTexMat) == 48 && sizeof(NbTexTri) == 48, "texture records");
-static_assert(sizeof(NbcRenderDesc) == 528, "NbcRenderDesc layout");
+static_assert(sizeof(NbcRenderDesc) == 1296, "NbcRenderDesc layout");
 static_assert(sizeof(NbcRenderOut) == 112, "NbcRenderOut layout");
 
 namespace {
@@ -1062,6 +1062,8 @@ int nbc_render(NbcScene *s, const NbcRenderDesc *rd, NbcRenderOut *out, char *er
         L.act_list = 0;
         L.acc_h = 0;
         unsigned max_grid = (unsigned)(g.sm_count > 0 ? g.sm_count : 64) * 16u;
+        const bool wf_stats = wavefront && getenv("HB_WF_STATS") != nullptr;
+        std::vector<uint64_t> stat_paths(64, 0), stat_shadows(64, 0);
         // One wavefront batch whose max_steps launch records start at `slot0` (device): camera rays, then
         // intersect -> shade -> shadow per bounce step, then the per-pixel sums of the batch's `nres` pixels.
         auto run_batch = [&](CUdeviceptr slot0, unsigned n, unsigned nres) {
@@ -1078,6 +1080,15 @@ int nbc_render(NbcScene *s, const NbcRenderDesc *rd, NbcRenderOut *out, char *er
                 OX(optixLaunch(p.pipe, st, slot, sizeof(NbLaunch), &sbt_sh, lw, 1, 1));
             }
             launch_kernel(km.wf_resolve, nres, nullptr);
+            if (wf_stats) {
+                // Diagnostic: live paths entering each bounce step and shadow rays per step, summed over batches.
+                uint32_t c[128];
+                CK(cu.cuMemcpyDtoHAsync(c, g.wf_ctrl.ptr, sizeof c, st));
+                CK(cu.cuStreamSynchronize(st));
+                stat_paths[0] += n;
+                for (unsigned k = 1; k < max_steps && k < 64; k++) stat_paths[k] += c[k];
+                for (unsigned k = 0; k < max_steps && k < 64; k++) stat_shadows[k] += c[64 + k];
+            }
         };
         std::vector<NbLaunch> slots;
         CK(cu.cuEventRecord(g.ev[0], st));
@@ -1169,6 +1180,12 @@ int nbc_render(NbcScene *s, const NbcRenderDesc *rd, NbcRenderOut *out, char *er
                     }
                 }
             }
+        }
+        if (wf_stats) {
+            fprintf(stderr, "hb: wf stats (paths / shadow rays per step):");
+            for (unsigned k = 0; k < max_steps && k < 64; k++)
+                fprintf(stderr, " %u:%llu/%llu", k, (unsigned long long)stat_paths[k], (unsigned long long)stat_shadows[k]);
+            fprintf(stderr, "\n");
         }
         CK(cu.cuEventRecord(g.ev[1], st));
         CK(cu.cuEventRecord(g.ev[2], st));

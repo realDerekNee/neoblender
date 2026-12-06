@@ -12,6 +12,13 @@
 extern "C" {
 #endif
 
+// What the local light-selection weights read of an analytic light (round 14), in the launch parameters so every
+// lane of a warp reads the same light through the constant cache. a = (centre / position xyz, luminance of Le);
+// b = (rect normal or spot axis xyz, rect area or point radius); c = (kind 0 rect / 1 point / 2 sun, has_spot,
+// spot cos_half, spot smoothness).
+typedef struct NbLightW { float a[4], b[4], c[4]; } NbLightW;
+#define NB_MAX_LIGHTW 16
+
 // The first 272 bytes keep the field order of the original Metal `Params` (metal_pt.rs); the capture fields at the
 // end (352 bytes in all) are CUDA-specific.
 typedef struct NbParams {
@@ -40,8 +47,11 @@ typedef struct NbParams {
     uint32_t pad_t0, pad_t1, pad_t2;
     // Position-aware light selection (PBR_PARITY round 14): environment hemisphere irradiance [W/m^2], emissive
     // mesh flux [W] and its bounding sphere (xyz centre, w radius).
-    float env_irrad, mesh_power, pad_l1, pad_l2;
+    float env_irrad, mesh_power;
+    uint32_t light_mode;  // 0 position-aware local selection, 1 global power CDF (NB_LIGHT_SELECTION=global, diagnostic)
+    uint32_t n_lightw;    // analytic lights in lightw (all of them whenever local selection applies)
     float mesh_sphere[4];
+    NbLightW lightw[NB_MAX_LIGHTW];
 } NbParams;
 
 // Image maps (same records as metal_pt.rs ImageDescG / TexMatG / TexTriG). info = (atlas offset, width, height,

@@ -1326,27 +1326,29 @@ NB_INLINE float light_local_weight(float3 p, uint32_t idx) {
         float d = fmaxf(length(v3(P.mesh_sphere) - p) - r, fmaxf(r, 0.25f));
         return P.mesh_power / (4.0f * PI_F * d * d);
     }
-    const NbLightG &l = LIGHT(idx);
-    const float le = fmaxf(lum3(v3(l.le)), 1e-8f);
-    if (l.kind == 0u) {
-        float3 c = v3(l.a), ln = v3(l.d);
+    // Compact record in constant memory (warp-uniform index: constant-cache broadcast).
+    const NbLightW &l = P.lightw[idx];
+    const float le = l.a[3];
+    const uint32_t kind = (uint32_t)l.c[0];
+    if (kind == 0u) {
+        float3 c = v3(l.a), ln = v3(l.b);
         float dot_front = dot(p - c, ln);
         if (dot_front <= 0.0f) return 0.0f;
-        float area = l.a[3] * l.b[3];
+        float area = l.b[3];
         float3 to = c - p;
         float dist2 = dot(to, to);
         float d2 = fmaxf(dist2, 0.25f * area);
         float cos_e = fmaxf(dot_front / sqrtf(dist2 + 1e-12f), 0.05f);
         return le * area * cos_e / d2;
     }
-    if (l.kind == 1u) {
+    if (kind == 1u) {
         float3 lp = v3(l.a);
-        float r = l.a[3];
+        float r = l.b[3];
         float3 to = lp - p;
         float dist2 = dot(to, to);
         float d2 = fmaxf(dist2, fmaxf(r * r, 1e-4f));
         float att = 1.0f;
-        if (l.has_spot) {
+        if (l.c[1] != 0.0f) {
             float dist = sqrtf(fmaxf(dist2, 1e-12f));
             float cs = dot(p - lp, v3(l.b)) / dist;
             if (r > 0.0f) {
@@ -1355,7 +1357,7 @@ NB_INLINE float light_local_weight(float3 p, uint32_t idx) {
                 float sin_i = sqrtf(fmaxf(1.0f - cs * cs, 0.0f));
                 cs = fminf(cs * cos_e + sin_i * sin_e, 1.0f);
             }
-            float cos_half = l.b[3], smooth = l.c[0];
+            float cos_half = l.c[2], smooth = l.c[3];
             if (smooth > 0.0f) {
                 float t = clampf((cs - cos_half) / smooth, 0.0f, 1.0f);
                 att = t * t * (3.0f - 2.0f * t);
@@ -1374,7 +1376,7 @@ NB_INLINE float light_local_weight(float3 p, uint32_t idx) {
 NB_INLINE float light_sel_pdf(float3 p, uint32_t target) {
     const uint32_t n = PP().n_sel;
     if (n == 0u) return 0.0f;
-    if (n > MAX_LOCAL_LIGHTS) return SEL_PDF(target);
+    if (n > MAX_LOCAL_LIGHTS || PP().light_mode == 1u) return SEL_PDF(target);
     if (n == 1u) return light_local_weight(p, 0u) > 0.0f ? 1.0f : 0.0f;
     float sum_w = 0.0f, tw = 0.0f;
     uint32_t n_pos = 0u;
@@ -1394,7 +1396,7 @@ NB_INLINE float light_sel_pdf(float3 p, uint32_t target) {
 NB_INLINE bool select_light(float3 p, float u, uint32_t &idx, float &psel) {
     const uint32_t n = PP().n_sel;
     if (n == 0u) return false;
-    if (n > MAX_LOCAL_LIGHTS) {
+    if (n > MAX_LOCAL_LIGHTS || PP().light_mode == 1u) {
         idx = find_cdf(n, u);
         psel = SEL_PDF(idx);
         return psel > 0.0f;
