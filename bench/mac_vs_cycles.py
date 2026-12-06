@@ -127,7 +127,8 @@ def main():
             key = f"nb_{den}"
             (out / key).mkdir(exist_ok=True)
             for s in scenes:
-                txt = nv.sh([GB, "still", STILLS[s], W, H, a.nb_spp, a.runs, out / key], nb_env(env, den))
+                txt = retry(lambda: nv.sh([GB, "still", STILLS[s], W, H, a.nb_spp, a.runs, out / key],
+                                          nb_env(env, den)), f"{key} {s}")
                 res.setdefault(s, {})[key] = nv.jsonl(txt)
                 print(key, s, [round(r["warm_ms"], 1) for r in res[s][key]], flush=True)
                 save()
@@ -137,8 +138,8 @@ def main():
                 key = f"nb_{den}_a{thr}"
                 (out / key).mkdir(exist_ok=True)
                 for s in scenes:
-                    txt = nv.sh([GB, "still", STILLS[s], W, H, a.nb_adapt_spp, a.runs, out / key],
-                                nb_env(env, den, thr))
+                    txt = retry(lambda: nv.sh([GB, "still", STILLS[s], W, H, a.nb_adapt_spp, a.runs, out / key],
+                                              nb_env(env, den, thr)), f"{key} {s}")
                     res.setdefault(s, {})[key] = nv.jsonl(txt)
                     print(key, s, [round(r["warm_ms"], 1) for r in res[s][key]], flush=True)
                     save()
@@ -147,9 +148,10 @@ def main():
         for s in scenes:
             for den, d in cyc_dens:
                 (out / d).mkdir(exist_ok=True)
-                r = nv.cycles(out / "blend" / f"{s}.blend", dict(out=str(out / d), stem=s, w=W, h=H, denoiser=den,
-                                                                 device=a.cyc_device, adaptive=True, mode="still",
-                                                                 spp=spps, runs=a.runs))
+                r = retry(lambda: nv.cycles(out / "blend" / f"{s}.blend",
+                                            dict(out=str(out / d), stem=s, w=W, h=H, denoiser=den,
+                                                 device=a.cyc_device, adaptive=True, mode="still", spp=spps,
+                                                 runs=a.runs)), f"{d} {s}")
                 res.setdefault(s, {})[d] = r
                 print(d, s, [round(x["warm_ms"], 1) for x in r], flush=True)
                 save()
@@ -160,9 +162,10 @@ def main():
                 for den, d in cyc_dens:
                     key = f"{d}_a{thr}"
                     (out / key).mkdir(exist_ok=True)
-                    r = nv.cycles(out / "blend" / f"{s}.blend",
-                                  dict(out=str(out / key), stem=s, w=W, h=H, denoiser=den, device=a.cyc_device,
-                                       adaptive=True, threshold=float(thr), mode="still", spp=spps, runs=a.runs))
+                    r = retry(lambda: nv.cycles(out / "blend" / f"{s}.blend",
+                                                dict(out=str(out / key), stem=s, w=W, h=H, denoiser=den,
+                                                     device=a.cyc_device, adaptive=True, threshold=float(thr),
+                                                     mode="still", spp=spps, runs=a.runs)), f"{key} {s}")
                     res.setdefault(s, {})[key] = r
                     print(key, s, [round(x["warm_ms"], 1) for x in r], flush=True)
                     save()
