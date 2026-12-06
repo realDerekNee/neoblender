@@ -73,12 +73,23 @@ for i, off in enumerate(range(0, total, chunk)):
     print(f"chunk {off}+{n} {time.perf_counter() - t:.1f}s", flush=True)
 
 acc = None
+means = []
 for path, n in paths:
     img = bpy.data.images.load(path, check_existing=False)
     px = np.empty(len(img.pixels), dtype=np.float32)
     img.pixels.foreach_get(px)
+    means.append(float(px.reshape(-1, 4)[:, :3].mean()))
     acc = px.astype(np.float64) * n if acc is None else acc + px.astype(np.float64) * n
     bpy.data.images.remove(img)
+# A GPU reset can leave a chunk that rendered only partly (seen: 0.3-1.6% darker than its siblings). Equal-size
+# chunks of a converging render agree far closer than that, so drop outliers and fail; the retry re-renders them.
+if len(paths) >= 4:
+    med = float(np.median(means))
+    bad = [p for (p, n), m in zip(paths, means) if n == chunk and abs(m - med) > 0.002 * abs(med) + 1e-4]
+    if bad:
+        for p in bad:
+            os.remove(p)
+        raise RuntimeError(f"rejected {len(bad)} inconsistent chunk(s): {[os.path.basename(p) for p in bad]}")
 acc /= total
 out = bpy.data.images.new("nb_ref_avg", args["w"], args["h"], alpha=True, float_buffer=True)
 out.pixels.foreach_set(acc.astype(np.float32))
