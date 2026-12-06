@@ -2,6 +2,7 @@
 //! Broad-phase flags do not modify model geometry. Exact partners are
 //! candidates; the actual hit position must lie in both triangles.
 use crate::bvh::PackedTri;
+use std::cmp::Ordering;
 
 pub(crate) struct ContactPairs {
     /// 0: separated; 1: possible nearby interface; 2: coincident candidate.
@@ -38,18 +39,26 @@ fn separated(v: &[[f32; 3]; 3], w: &[[f32; 3]; 3], n: [f32; 3], margin: f32) -> 
 }
 
 pub(crate) fn build(tris: &[PackedTri], transmissive: impl Fn(u32) -> bool) -> ContactPairs {
-    build_impl(tris, transmissive, false)
+    build_impl(tris, transmissive, false, SWEEP_BLOCK)
 }
+
+/// Sweep block: the sorted order is cut into blocks of this many triangles, each with its largest max-x.
+const SWEEP_BLOCK: usize = 64;
 
 /// Metal preserves its ordinary glass source-exclusion policy in scenes
 /// with no exact contacts. Don't run the expensive near-interface SAT just
 /// to overwrite its flags in those scenes (notably moving glass).
 #[cfg(target_os = "macos")]
 pub(crate) fn build_metal(tris: &[PackedTri], transmissive: impl Fn(u32) -> bool) -> ContactPairs {
-    build_impl(tris, transmissive, true)
+    build_impl(tris, transmissive, true, SWEEP_BLOCK)
 }
 
-fn build_impl(tris: &[PackedTri], transmissive: impl Fn(u32) -> bool, legacy_if_no_pair: bool) -> ContactPairs {
+fn build_impl(
+    tris: &[PackedTri],
+    transmissive: impl Fn(u32) -> bool,
+    legacy_if_no_pair: bool,
+    block: usize,
+) -> ContactPairs {
     let mut ret = ContactPairs {
         flags: vec![0.; tris.len()],
         partners: vec![Vec::new(); tris.len()],
@@ -64,6 +73,27 @@ fn build_impl(tris: &[PackedTri], transmissive: impl Fn(u32) -> bool, legacy_if_
     // to the right of the query, then tests the other two axes.
     let mut order: Vec<usize> = (0..tris.len()).collect();
     order.sort_unstable_by(|&a, &b| bounds[a].0[0].total_cmp(&bounds[b].0[0]));
+    // The triangles of `order` whose extent can reach [lo_x, hi_x] on x, in `order` sequence. A block whose largest
+    // max-x is left of lo_x holds only triangles the tests below reject, so it is skipped whole (the scan used to
+    // visit every triangle left of the query: 40 ms for a 6k-triangle glass scene). NaN extents keep their block.
+    let block_max: Vec<f32> = order
+        .chunks(block)
+        .map(|c| {
+            c.iter().map(|&j| bounds[j].1[0]).fold(
+                f32::NEG_INFINITY,
+                |m, x| if x.is_nan() { f32::INFINITY } else { m.max(x) },
+            )
+        })
+        .collect();
+    let (order_ref, bounds_ref) = (&order, &bounds);
+    let sweep = |lo_x: f32, hi_x: f32| {
+        order_ref
+            .chunks(block)
+            .zip(&block_max)
+            .filter(move |&(_, m)| m.partial_cmp(&lo_x) != Some(Ordering::Less))
+            .flat_map(|(c, _)| c.iter().copied())
+            .take_while(move |&j| bounds_ref[j].0[0].partial_cmp(&hi_x) != Some(Ordering::Greater))
+    };
     let max_coord = bounds
         .iter()
         .flat_map(|(a, b)| a.iter().chain(b))
@@ -80,11 +110,8 @@ fn build_impl(tris: &[PackedTri], transmissive: impl Fn(u32) -> bool, legacy_if_
         }
         let (lo, hi) = bounds[i];
         let v = vertices(t);
-        for &j in &order {
+        for j in sweep(lo[0] - margin, hi[0] + margin) {
             let (a, b) = bounds[j];
-            if a[0] > hi[0] + margin {
-                break;
-            }
             let u = &tris[j];
             if glass[j]
                 || t.obj_idx == u.obj_idx
@@ -129,11 +156,8 @@ fn build_impl(tris: &[PackedTri], transmissive: impl Fn(u32) -> bool, legacy_if_
         }
         let (lo, hi) = bounds[i];
         let v = vertices(t);
-        for &j in &order {
+        for j in sweep(lo[0] - margin, hi[0] + margin) {
             let (a, b) = bounds[j];
-            if a[0] > hi[0] + margin {
-                break;
-            }
             if i == j || (0..3).any(|k| b[k] < lo[k] - margin || a[k] > hi[k] + margin) {
                 continue;
             }
@@ -306,6 +330,42 @@ mod tests {
         let p = build(&[a, b], |m| m == 1);
         assert!(p.flags.iter().all(|&v| v < 1.5));
         assert!(p.partners.iter().all(Vec::is_empty));
+    }
+    /// The block sweep visits exactly the candidates of the plain scan (one block): same flags, same partner lists
+    /// in the same order, on a scene mixing small glass tiles, coincident and near opaque tiles and large floors.
+    #[test]
+    fn block_sweep_matches_full_scan() {
+        let mut seed = 0x9e3779b9u32;
+        let mut rnd = || {
+            seed ^= seed << 13;
+            seed ^= seed >> 17;
+            seed ^= seed << 5;
+            (seed >> 8) as f32 / (1u32 << 24) as f32
+        };
+        let mut tris = Vec::new();
+        for k in 0..900 {
+            let (x, y, s) = (rnd() * 6.0 - 3.0, rnd() * 6.0 - 3.0, 0.02 + rnd() * 0.3);
+            let z = [0.2, 0.2, 0.2000004, 0.35][k % 4];
+            let mut t = tri(z, k % 2 == 0, (k % 2) as u32, (k % 7) as u32);
+            t.v0 = [x, y, z];
+            t.e1 = t.e1.map(|c| c * s);
+            t.e2 = t.e2.map(|c| c * s);
+            tris.push(t);
+        }
+        for (k, s) in [8.0f32, 12.0, 3.0].into_iter().enumerate() {
+            let mut t = tri(0.2, false, 0, 100 + k as u32);
+            t.v0 = [-s / 2.0, -s / 2.0, 0.2];
+            t.e1 = [s, 0., 0.];
+            t.e2 = [0., s, 0.];
+            tris.push(t);
+        }
+        let glass = |m: u32| m == 1;
+        let a = build_impl(&tris, glass, false, SWEEP_BLOCK);
+        let b = build_impl(&tris, glass, false, tris.len());
+        assert_eq!(a.flags, b.flags);
+        assert_eq!(a.partners, b.partners);
+        assert_eq!(a.near_partners, b.near_partners);
+        assert!(a.flags.contains(&2.) && a.flags.contains(&1.));
     }
     #[test]
     fn distant_surface_uses_regular_origin() {
