@@ -16,13 +16,13 @@
 use crate::bvh::{flatten_scene_tris, resolve_camera, Bvh, PackedTri};
 use crate::bvh4::Bvh4;
 use crate::clock::Instant;
-use crate::cycles_tex::{bump_params, eval_height, graph_from_fac};
+use crate::cycles_tex::{bump_params, eval_height, graph_from_fac, noise_graph_fac, noise_graph_roughness};
 use crate::denoiser::{denoise_atrous, DenoiseBuffers};
 use crate::envmap::{build_alias_table, AliasEntry, EnvMap};
 use crate::image::ImageBuffer;
 use crate::microfacet::{
-    energy_multiplier, f0_from_ior, fresnel_dielectric, fresnel_dielectric_fss, ggx_alpha, ggx_d_at, ggx_lambda,
-    glass_energy_multiplier, sample_vndf, tables,
+    energy_multiplier, f0_from_ior, fresnel_dielectric, fresnel_dielectric_fss, ggx_alpha, ggx_d_aniso, ggx_d_at,
+    ggx_lambda, ggx_lambda_aniso, glass_energy_multiplier, sample_vndf, sample_vndf_aniso, tables,
 };
 use crate::sampler::Sampler;
 use crate::textures::{LoadedMaps, Surface};
@@ -260,6 +260,18 @@ fn make_frame(n: [f32; 3]) -> ([f32; 3], [f32; 3]) {
         [1.0 + s * n[0] * n[0] * a, s * b, -s * n[0]],
         [b, s + n[1] * n[1] * a, -n[1]],
     )
+}
+/// Cycles `make_orthonormals_tangent`: Y = normalize(N x T), X = Y x N (T projected onto the
+/// plane of N); falls back to an arbitrary frame for a degenerate tangent.
+#[inline]
+fn tangent_frame(n: [f32; 3], t: [f32; 3]) -> ([f32; 3], [f32; 3]) {
+    let y = cross(n, t);
+    let l = len(y);
+    if l <= 1e-12 {
+        return make_frame(n);
+    }
+    let y = scale(y, 1.0 / l);
+    (cross(y, n), y)
 }
 #[inline]
 fn to_local(v: [f32; 3], t: [f32; 3], b: [f32; 3], n: [f32; 3]) -> [f32; 3] {
@@ -1235,6 +1247,8 @@ struct Lobe {
     weight: [f32; 3],
     sw: f32,
     albedo: [f32; 3],
+    /// Principled anisotropy: (tangent, alpha along it, alpha across it); `alpha` is unused then.
+    aniso: Option<([f32; 3], f32, f32)>,
 }
 
 /// A guide follows only nearly perfect GGX paths (perceptual roughness <= 0.075).
@@ -1265,6 +1279,7 @@ const EMPTY_LOBE: Lobe = Lobe {
     weight: [0.0; 3],
     sw: 0.0,
     albedo: [0.0; 3],
+    aniso: None,
 };
 
 impl Closure {
@@ -1289,6 +1304,7 @@ fn build_closure(
     wi: [f32; 3],
     backfacing: bool,
     blur: f32,
+    tangent: Option<[f32; 3]>,
 ) -> Closure {
     let m = &mi.m;
     let t = tables();
@@ -1307,6 +1323,15 @@ fn build_closure(
     let rough = rough.clamp(0.0, 1.0);
     let alpha0 = rough * rough;
     let blur_alpha = |a: f32| a.max(blur);
+    // Cycles Principled: aspect = sqrt(1 - 0.9 a); alpha_x = r^2/aspect along T, alpha_y = r^2*aspect.
+    // Energy tables index (alpha_x*alpha_y)^(1/4) = roughness, so compensation is unchanged.
+    let aniso = match tangent {
+        Some(t) if m.anisotropic > 0.0 => {
+            let aspect = (1.0 - m.anisotropic.clamp(0.0, 1.0) * 0.9).sqrt();
+            Some((t, blur_alpha(alpha0 / aspect), blur_alpha(alpha0 * aspect)))
+        }
+        _ => None,
+    };
 
     // Coat
     let coat_w = m.clearcoat.max(0.0);
@@ -1330,6 +1355,7 @@ fn build_closure(
             weight: mul(cw, em),
             sw: avg(cw) * albedo,
             albedo: scale(cw, albedo),
+            aniso: None,
         });
         let a = coat_w * albedo;
         w = [
@@ -1379,6 +1405,7 @@ fn build_closure(
             weight: mul(mw, em),
             sw: avg(mw) * avg(alb),
             albedo: mul(mw, alb),
+            aniso,
         });
         w = scale(w, 1.0 - metallic);
     }
@@ -1411,6 +1438,7 @@ fn build_closure(
             weight: mul(tw, em),
             sw: avg(tw) * alb,
             albedo: scale(tw, alb),
+            aniso: None,
         });
         w = scale(w, 1.0 - trans);
     }
@@ -1432,6 +1460,7 @@ fn build_closure(
             weight: mul(w, em),
             sw: avg(w) * albedo,
             albedo: scale(w, albedo),
+            aniso,
         });
         w = [
             (w[0] * (1.0 - albedo)).max(0.0),
@@ -1454,6 +1483,7 @@ fn build_closure(
             weight: dw,
             sw: avg(dw),
             albedo: dw,
+            aniso: None,
         });
     }
     c
@@ -1495,11 +1525,20 @@ fn eval_lobe(l: &Lobe, wi: [f32; 3], wo: [f32; 3], geo_trans: bool) -> ([f32; 3]
                     [fr; 3]
                 }
             };
-            let alpha = ggx_alpha(l.alpha);
-            let a2 = alpha * alpha;
-            let d = ggx_d_at(n, h, a2);
-            let li = ggx_lambda(cni, a2);
-            let lo = ggx_lambda(cno, a2);
+            let (d, li, lo) = if let Some((t, ax, ay)) = l.aniso {
+                let (x, y) = tangent_frame(n, t);
+                let (ax, ay) = (ggx_alpha(ax), ggx_alpha(ay));
+                let local = |v: [f32; 3]| [dot(v, x), dot(v, y), dot(v, n)];
+                (
+                    ggx_d_aniso(local(h), ax, ay),
+                    ggx_lambda_aniso(local(wi), ax, ay),
+                    ggx_lambda_aniso(local(wo), ax, ay),
+                )
+            } else {
+                let alpha = ggx_alpha(l.alpha);
+                let a2 = alpha * alpha;
+                (ggx_d_at(n, h, a2), ggx_lambda(cni, a2), ggx_lambda(cno, a2))
+            };
             let common = d / cni * 0.25;
             let pdf = common / (1.0 + li);
             let g = common / (1.0 + li + lo);
@@ -1594,7 +1633,10 @@ fn sample_closure(c: &Closure, wi: [f32; 3], u: [f32; 4]) -> Option<([f32; 3], [
         }
     }
     let l = &c.lobes[li];
-    let (t, b) = make_frame(l.n);
+    let (t, b) = match l.aniso {
+        Some((tan, _, _)) => tangent_frame(l.n, tan),
+        None => make_frame(l.n),
+    };
     let (wo, label) = match l.kind {
         LobeKind::Diffuse => (to_world(sample_cos_hemisphere(u[1], u[2]), t, b, l.n), Label::Diffuse),
         LobeKind::Spec | LobeKind::Metal | LobeKind::Coat | LobeKind::Glass => {
@@ -1602,7 +1644,10 @@ fn sample_closure(c: &Closure, wi: [f32; 3], u: [f32; 4]) -> Option<([f32; 3], [
             if wil[2] <= 0.0 {
                 return None;
             }
-            let hl = sample_vndf(wil, ggx_alpha(l.alpha), u[1], u[2]);
+            let hl = match l.aniso {
+                Some((_, ax, ay)) => sample_vndf_aniso(wil, ggx_alpha(ax), ggx_alpha(ay), u[1], u[2]),
+                None => sample_vndf(wil, ggx_alpha(l.alpha), u[1], u[2]),
+            };
             let h = to_world(hl, t, b, l.n);
             let chi = dot(wi, h);
             if chi <= 0.0 {
@@ -1649,6 +1694,8 @@ pub(crate) struct Ctx<'a> {
     contacts: OnceLock<crate::contact_pair::ContactPairs>,
     pub(crate) mats: Vec<MatInfo>,
     pub(crate) obj_inv: Vec<[[f32; 4]; 3]>,
+    /// Per object: Blender auto texture space (centre, 1 / (2 * half size)) for generated coordinates.
+    pub(crate) obj_tex: Vec<[f32; 6]>,
     pub(crate) env: std::sync::Arc<EnvMap>,
     pub(crate) lights: LightSet,
     pub(crate) max_bounce: u32,
@@ -1771,6 +1818,91 @@ fn xform_dir(m: &[[f32; 4]; 3], v: [f32; 3]) -> [f32; 3] {
         m[1][0] * v[0] + m[1][1] * v[1] + m[1][2] * v[2],
         m[2][0] * v[0] + m[2][1] * v[1] + m[2][2] * v[2],
     ]
+}
+
+/// Blender's auto texture space per object (`BKE_mesh_texspace_calc`): generated coordinates are
+/// (co - centre) / (2 * size) + 0.5 with size = half the mesh bounds, zero sizes set to 1.
+pub(crate) fn object_texspaces(scene: &Scene, obj_ids: &[String]) -> Vec<[f32; 6]> {
+    obj_ids
+        .iter()
+        .map(|id| {
+            let Some(b) = scene
+                .objects
+                .get(id)
+                .and_then(|o| scene.meshes.get(&o.mesh_id))
+                .map(|m| m.aabb())
+            else {
+                return [0.0, 0.0, 0.0, 0.5, 0.5, 0.5];
+            };
+            let (lo, hi) = (b.min.to_array(), b.max.to_array());
+            let mut t = [0.0f32; 6];
+            for a in 0..3 {
+                let mut size = (hi[a] - lo[a]) * 0.5;
+                if size == 0.0 {
+                    size = 1.0;
+                } else if size.abs() < 1e-5 {
+                    size = 1e-5f64.copysign(size);
+                }
+                t[a] = ((lo[a] + hi[a]) * 0.5) as f32;
+                t[3 + a] = (0.5 / size) as f32;
+            }
+            t
+        })
+        .collect()
+}
+
+/// Tangent Cycles feeds an unlinked Principled `Tangent` (Geometry node / `primitive_tangent`):
+/// radial about object Z in generated coordinates, normal-transformed to world, then made
+/// perpendicular to the shading normal.
+fn principled_tangent(ctx: &Ctx, obj_idx: u32, p: [f32; 3], n: [f32; 3]) -> Option<[f32; 3]> {
+    let inv = ctx.obj_inv.get(obj_idx as usize)?;
+    let tex = ctx.obj_tex.get(obj_idx as usize)?;
+    let co = xform_point(inv, p);
+    let g = [(co[0] - tex[0]) * tex[3], (co[1] - tex[1]) * tex[4]];
+    let t_obj = [-g[1], g[0], 0.0];
+    // object_normal_transform: inverse-transpose of the object matrix.
+    let t = [
+        inv[0][0] * t_obj[0] + inv[1][0] * t_obj[1] + inv[2][0] * t_obj[2],
+        inv[0][1] * t_obj[0] + inv[1][1] * t_obj[1] + inv[2][1] * t_obj[2],
+        inv[0][2] * t_obj[0] + inv[1][2] * t_obj[1] + inv[2][2] * t_obj[2],
+    ];
+    let c = cross(t, n);
+    let l = len(c);
+    if l <= 1e-12 {
+        return None;
+    }
+    Some(cross(n, scale(c, 1.0 / l)))
+}
+
+/// Captured bpy noise graph at a hit: returns the Principled roughness and applies the Bump
+/// node to `n` like the procedural presets (Cycles bump: heights at P + filter_width * dP).
+#[allow(clippy::too_many_arguments)]
+fn noise_graph_shading(
+    ctx: &Ctx,
+    g: &neoblender_ir::NoiseGraph,
+    obj_idx: u32,
+    p: [f32; 3],
+    n: &mut [f32; 3],
+    path_len: f32,
+    bump_on: bool,
+    unlinked_rough: f32,
+) -> f32 {
+    let Some(inv) = ctx.obj_inv.get(obj_idx as usize) else {
+        return unlinked_rough;
+    };
+    let co = xform_point(inv, p);
+    let hc = noise_graph_fac(g, co);
+    if let (Some(b), true) = (g.bump, bump_on) {
+        let eps = (b.filter_width * path_len * ctx.pixel_spread).max(1e-5);
+        let (tt, bb) = make_frame(*n);
+        let hx = noise_graph_fac(g, add(co, xform_dir(inv, scale(tt, eps))));
+        let hy = noise_graph_fac(g, add(co, xform_dir(inv, scale(bb, eps))));
+        let grad = add(scale(tt, (hx - hc) / eps), scale(bb, (hy - hc) / eps));
+        let nb = normalize(sub(*n, scale(grad, b.distance)));
+        let s = b.strength.max(0.0);
+        *n = normalize(add(scale(nb, s), scale(*n, 1.0 - s)));
+    }
+    noise_graph_roughness(g, hc, unlinked_rough)
 }
 
 fn object_inverses(scene: &Scene, frame: &EvaluatedFrame, obj_ids: &[String]) -> Vec<[[f32; 4]; 3]> {
@@ -2167,6 +2299,9 @@ fn specular_guide(
                         n = normalize(add(scale(nb, strength), scale(n, 1.0 - strength)));
                     }
                     (ts.albedo, ts.roughness)
+                } else if let Some(g) = &mi.m.graph {
+                    let r = noise_graph_shading(ctx, g, tri.obj_idx, p, &mut n, path_len, true, mi.m.roughness);
+                    (mi.m.base_color, r)
                 } else {
                     (mi.m.base_color, mi.m.roughness)
                 };
@@ -2175,6 +2310,9 @@ fn specular_guide(
                 if backfacing {
                     n = neg(n);
                 }
+                let tangent = (mi.m.anisotropic > 0.0)
+                    .then(|| principled_tangent(ctx, tri.obj_idx, p, n))
+                    .flatten();
                 let cl = build_closure(
                     mi,
                     surf.base,
@@ -2186,6 +2324,7 @@ fn specular_guide(
                     wi,
                     backfacing,
                     0.0,
+                    tangent,
                 );
                 let mut diff_alb = [0.0; 3];
                 let mut spec_alb = [0.0; 3];
@@ -2416,6 +2555,7 @@ mod guide_tests {
                 contacts: OnceLock::new(),
                 mats,
                 obj_inv: Vec::new(),
+                obj_tex: Vec::new(),
                 env,
                 lights,
                 max_bounce: 4,
@@ -2517,6 +2657,7 @@ mod guide_tests {
                 contacts: OnceLock::new(),
                 mats,
                 obj_inv: Vec::new(),
+                obj_tex: Vec::new(),
                 env,
                 lights,
                 max_bounce: 12,
@@ -2762,6 +2903,18 @@ fn trace_path<const SPLIT: bool>(
                 n = normalize(add(scale(nb, strength), scale(n, 1.0 - strength)));
             }
             (ts.albedo, ts.roughness)
+        } else if let Some(g) = &mi.m.graph {
+            let r = noise_graph_shading(
+                ctx,
+                g,
+                tri.obj_idx,
+                p,
+                &mut n,
+                path_len,
+                min_ray_pdf >= 1.0,
+                mi.m.roughness,
+            );
+            (mi.m.base_color, r)
         } else {
             (mi.m.base_color, mi.m.roughness)
         };
@@ -2823,6 +2976,9 @@ fn trace_path<const SPLIT: bool>(
             wi,
             backfacing,
             blur,
+            (mi.m.anisotropic > 0.0)
+                .then(|| principled_tangent(ctx, tri.obj_idx, p, n))
+                .flatten(),
         );
 
         // Source raster ambient is not a specular environment. Preserve its
@@ -3124,6 +3280,7 @@ pub fn render_pathtrace_with_stats(
         })
         .collect();
     let obj_inv = object_inverses(scene, frame, &obj_ids);
+    let obj_tex = object_texspaces(scene, &obj_ids);
     let env = cached_env_map(&scene.environment);
     lap("mats+env", tp);
     let tp = Instant::now();
@@ -3168,6 +3325,7 @@ pub fn render_pathtrace_with_stats(
         contacts: OnceLock::new(),
         mats,
         obj_inv,
+        obj_tex,
         env,
         lights,
         max_bounce: opts.max_bounces.max(1),
@@ -4179,6 +4337,7 @@ impl AnimSequenceRenderer {
                 contacts: OnceLock::new(),
                 mats,
                 obj_inv: inc.obj_inv.clone(),
+                obj_tex: object_texspaces(scene, &inc.obj_ids),
                 env,
                 lights,
                 max_bounce: 12,

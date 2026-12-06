@@ -1406,6 +1406,7 @@ mod tests {
             dof_fstop: Some(5.6),
             dof_focus_dist: Some(6.0),
             auto_frame: None,
+            up_keys: Vec::new(),
         });
 
         // Animations: ALL 7 AnimChannel variants (Translation, RotationDeg, Scale,

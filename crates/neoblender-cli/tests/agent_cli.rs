@@ -119,3 +119,68 @@ fn bpy_native_check_is_json() {
         .contains("mutually exclusive"));
     assert!(r["native_check"]["objects"].as_u64().unwrap() >= 1);
 }
+#[test]
+fn bpy_blender5_fixture_exports_like_blender() {
+    // tests/fixtures/bpy_r16_blender5.py: factory scene kept, Boolean empty slot,
+    // unused node-graph material, use_nodes no-op, Smooth by Angle modifier.
+    let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/bpy_r16_blender5.py");
+    let d = std::env::temp_dir().join(format!("nb-bpy-r16-{}", std::process::id()));
+    std::fs::create_dir_all(&d).unwrap();
+    let out = Command::new(CLI)
+        .args(["bpy", src.to_str().unwrap(), "--native-only", "--json"])
+        .current_dir(&d)
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    let glb = std::fs::read(d.join("output.glb")).unwrap();
+    let n = u32::from_le_bytes(glb[12..16].try_into().unwrap()) as usize;
+    let gltf: Value = serde_json::from_slice(&glb[20..20 + n]).unwrap();
+    let material_of = |node: &str| {
+        let node = gltf["nodes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|x| x["name"] == node)
+            .unwrap();
+        let prim = &gltf["meshes"][node["mesh"].as_u64().unwrap() as usize]["primitives"][0];
+        gltf["materials"][prim["material"].as_u64().unwrap() as usize]["name"].clone()
+    };
+    assert_eq!(material_of("Cube"), "Material");
+    assert_eq!(material_of("Plate"), "default"); // Blender: no material
+    assert_eq!(material_of("Post"), "Clay");
+    let clay = gltf["materials"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|m| m["name"] == "Clay")
+        .unwrap();
+    let c = clay["pbrMetallicRoughness"]["baseColorFactor"].as_array().unwrap();
+    assert!((c[2].as_f64().unwrap() - 0.8).abs() < 1e-6);
+    // The flat factory cube exports 24 corner vertices (split normals), like Blender.
+    let cube = gltf["nodes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|x| x["name"] == "Cube")
+        .unwrap();
+    let pos = gltf["meshes"][cube["mesh"].as_u64().unwrap() as usize]["primitives"][0]["attributes"]["POSITION"]
+        .as_u64()
+        .unwrap() as usize;
+    assert_eq!(gltf["accessors"][pos]["count"], 24);
+    // A render would evaluate the Smooth by Angle modifier the source export skipped.
+    let render = Command::new(CLI)
+        .args([
+            "bpy",
+            src.to_str().unwrap(),
+            "--native-only",
+            "--pathtrace",
+            "x.png",
+            "--json",
+        ])
+        .current_dir(&d)
+        .output()
+        .unwrap();
+    assert!(!render.status.success());
+    assert!(String::from_utf8_lossy(&render.stdout).contains("Smooth by Angle"));
+    std::fs::remove_dir_all(d).unwrap();
+}
