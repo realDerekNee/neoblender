@@ -1,5 +1,5 @@
-use neoblender_ir::{Aabb, AnimChannel, Constraint, EvaluatedFrame, Mat4, Quat, Rig, Scene, TriMesh, Vec3};
-use std::collections::{BTreeMap, HashMap};
+use neoblender_ir::{Aabb, AnimChannel, AnimTrack, Constraint, Easing, EvaluatedFrame, Keyframe, Mat4, Quat, Rig, Scene, TriMesh, Vec3};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 /// Evaluate the entire scene (object hierarchy, FK/IK rigs, animations, camera) at any fractional frame.
 pub fn evaluate_frame(scene: &Scene, frame: f64) -> EvaluatedFrame {
@@ -532,4 +532,117 @@ pub fn compute_auto_skin_weights(mesh: &mut TriMesh, rig: &Rig) {
         mesh.skin_joints.push(j_arr);
         mesh.skin_weights.push(w_arr);
     }
+}
+
+fn quat_conjugate(q: Quat) -> Quat {
+    Quat {
+        x: -q.x,
+        y: -q.y,
+        z: -q.z,
+        w: q.w,
+    }
+}
+
+fn quat_to_euler_xyz_deg(q: Quat) -> [f64; 3] {
+    let m = q.normalized().to_mat4();
+    let ry = (-m.cols[0][2]).clamp(-1.0, 1.0).asin();
+    let (rx, rz) = if ry.cos().abs() < 1e-8 {
+        ((-m.cols[2][1]).atan2(m.cols[1][1]), 0.0)
+    } else {
+        (m.cols[1][2].atan2(m.cols[2][2]), m.cols[0][1].atan2(m.cols[0][0]))
+    };
+    [rx.to_degrees(), ry.to_degrees(), rz.to_degrees()]
+}
+
+/// Bake `AnimChannel::IkTarget` rig tracks into per-frame `AnimChannel::BoneRotDeg` tracks
+/// so exporters that serialize skeletal joint rotations (such as glTF/GLB) preserve exact IK motion.
+pub fn bake_ik_to_bone_tracks(scene: &Scene) -> Scene {
+    let ik_rigs: HashSet<String> = scene
+        .animations
+        .iter()
+        .filter_map(|t| match &t.channel {
+            AnimChannel::IkTarget { .. } if scene.rigs.contains_key(&t.target_id) => Some(t.target_id.clone()),
+            _ => None,
+        })
+        .collect();
+    if ik_rigs.is_empty() {
+        return scene.clone();
+    }
+
+    let start = scene.timeline.start_frame;
+    let end = scene.timeline.end_frame.max(start);
+    let frame_count = (end - start + 1) as usize;
+
+    let mut per_bone: BTreeMap<(String, String), Vec<Keyframe>> = BTreeMap::new();
+    let mut prev_euler: HashMap<(String, String), [f64; 3]> = HashMap::new();
+
+    for f in start..=end {
+        let ev = evaluate_frame(scene, f as f64);
+        for (rig_id, rig) in &scene.rigs {
+            if !ik_rigs.contains(rig_id) {
+                continue;
+            }
+            let rig_rot = Quat::from_euler_xyz_deg(rig.origin.rotation_deg).normalized();
+            let rig_rot_inv = quat_conjugate(rig_rot);
+
+            let mut rig_space_rot: HashMap<&str, Quat> = HashMap::with_capacity(rig.bones.len());
+            for bone in &rig.bones {
+                let world_rot = ev
+                    .bone_world
+                    .get(&(rig_id.clone(), bone.name.clone()))
+                    .map(|(delta, _, _)| delta.decompose_trs().1.normalized())
+                    .unwrap_or(Quat::IDENTITY);
+                let r_rig = rig_rot_inv.mul(world_rot).mul(rig_rot).normalized();
+                rig_space_rot.insert(bone.name.as_str(), r_rig);
+            }
+
+            for bone in &rig.bones {
+                let r_rig = rig_space_rot.get(bone.name.as_str()).copied().unwrap_or(Quat::IDENTITY);
+                let r_local = if let Some(pname) = &bone.parent {
+                    let p_rig = rig_space_rot.get(pname.as_str()).copied().unwrap_or(Quat::IDENTITY);
+                    quat_conjugate(p_rig).mul(r_rig).normalized()
+                } else {
+                    r_rig
+                };
+                let mut deg = quat_to_euler_xyz_deg(r_local);
+                let key = (rig_id.clone(), bone.name.clone());
+                if let Some(prev) = prev_euler.get(&key) {
+                    for i in 0..3 {
+                        let shift = ((prev[i] - deg[i]) / 360.0).round() * 360.0;
+                        deg[i] += shift;
+                    }
+                }
+                prev_euler.insert(key.clone(), deg);
+                per_bone
+                    .entry(key)
+                    .or_insert_with(|| Vec::with_capacity(frame_count))
+                    .push(Keyframe {
+                        frame: f as f64,
+                        value: deg,
+                        easing: Easing::Linear,
+                    });
+            }
+        }
+    }
+
+    let mut baked = scene.clone();
+    baked.animations.retain(|t| {
+        if !ik_rigs.contains(&t.target_id) {
+            return true;
+        }
+        !matches!(t.channel, AnimChannel::IkTarget { .. } | AnimChannel::BoneRotDeg { .. })
+    });
+    for ((rig_id, bone), keyframes) in per_bone {
+        let non_identity = keyframes
+            .iter()
+            .any(|k| k.value.iter().any(|v| v.abs() > 1e-6));
+        if non_identity {
+            baked.animations.push(AnimTrack {
+                target_id: rig_id,
+                channel: AnimChannel::BoneRotDeg { bone },
+                keyframes,
+            });
+        }
+    }
+    baked
 }

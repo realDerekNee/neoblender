@@ -372,16 +372,79 @@ def primitive_polys(kind,p):
     raise Unsupported('primitive polygon data')
 
 
+def vec_roll_to_mat3(vec,roll=0.):
+    v=Vector(vec)
+    if v.length<1e-12:raise Unsupported('zero-length bone')
+    x,y,z=v.normalized();theta=1.+y
+    if theta>1e-12:
+        b=Matrix(((1.-x*x/theta,x,-x*z/theta),(-x,y,-z),(-x*z/theta,z,1.-z*z/theta)))
+    else:
+        b=Matrix(((-1.,0.,0.),(0.,-1.,0.),(0.,0.,1.)))
+    return (Matrix.Rotation(roll,3,(x,y,z)) @ b) if abs(roll)>1e-12 else b
+
+
+class EditBone(Record):
+    def __init__(self,name):
+        super().__init__(name=name,head=Vector((0,0,0)),tail=Vector((0,1,0)),roll=0.,parent=None,use_connect=False)
+
+
+class Bone(Record):
+    def __init__(self,name,head,tail,roll=0.,parent=None,use_connect=False):
+        h=Vector(head);t=Vector(tail);d=t-h;length=d.length
+        m4=vec_roll_to_mat3(d,roll).to_4x4()
+        for i in range(3):m4[i][3]=h[i]
+        super().__init__(name=name,head=h,tail=t,head_local=h.copy(),tail_local=t.copy(),roll=float(roll),parent=parent,use_connect=bool(use_connect),length=length,matrix_local=m4)
+
+
+class IKConstraint(Record):
+    def __init__(self,type):
+        if type!='IK':raise Unsupported(f'pose bone constraint {type}')
+        super().__init__(name='IK',type=type,target=None,subtarget='',pole_target=None,pole_subtarget='',chain_count=0,use_tail=True,use_stretch=False,iterations=500,influence=1.,mute=False)
+
+
+class PoseBone(Record):
+    def __init__(self,name,bone,parent=None):
+        super().__init__(name=name,bone=bone,parent=parent,constraints=Registry(IKConstraint),lock_ik_x=False,lock_ik_y=False,lock_ik_z=False,rotation_mode='QUATERNION')
+
+
+class Armature(Record):
+    def __init__(self,name):
+        super().__init__(name=name,users=0,kind='ARMATURE',edit_bones=Registry(EditBone),bones=Registry(Bone))
+
+    def sync_bones(self):
+        built=[]
+        by_name={}
+        for eb in self.edit_bones:
+            b=Bone(eb.name,eb.head,eb.tail,eb.roll,None,eb.use_connect)
+            built.append((eb,b));by_name[b.name]=b
+        for eb,b in built:
+            if eb.parent is not None:
+                if eb.parent.name not in by_name:raise Unsupported('bone parent missing from armature')
+                b.parent=by_name[eb.parent.name]
+        self.bones.clear();self.bones.extend(b for _,b in built)
+
+
+class VertexGroup(Record):
+    def __init__(self,name):
+        super().__init__(name=name,weights={})
+    def add(self,index,weight,type='REPLACE'):
+        if type not in ('REPLACE','ADD') or not 0.<=float(weight)<=1.:raise Unsupported('vertex group weight options')
+        w=float(weight)
+        for i in index:
+            idx=int(i)
+            self.weights[idx]=w if type=='REPLACE' else min(1.,self.weights.get(idx,0.)+w)
+
+
 class Mesh(Record):
     def __init__(self,name,primitive=None):
-        super().__init__(name=name,users=0,kind='MESH',primitive=primitive,vertices=[],faces=[],materials=[],smooth=False,operations=[],polygon_flags=None,sharp_edges=[],smooth_angle=None)
+        super().__init__(name=name,users=0,kind='MESH',primitive=primitive,_verts=[],faces=[],materials=[],smooth=False,operations=[],polygon_flags=None,sharp_edges=[],smooth_angle=None)
 
     def from_pydata(self,vertices,edges,faces):
         if edges: raise Unsupported('loose edges in from_pydata')
-        self.primitive=None; self.vertices=[Vector(v) for v in vertices]; self.faces=list(faces); self.polygon_flags=None; self.smooth=False; self.operations=[]; self.sharp_edges=[]
+        self.primitive=None; self._verts=[Vector(v) for v in vertices]; self.faces=list(faces); self.polygon_flags=None; self.smooth=False; self.operations=[]; self.sharp_edges=[]
 
     def polygon_geometry(self):
-        v,f=primitive_polys(*self.primitive) if self.primitive else (self.vertices,self.faces)
+        v,f=primitive_polys(*self.primitive) if self.primitive else (self._verts,self.faces)
         v=[Vector(p) for p in v]
         for op in self.operations:
             if op['type']=='AFFINE':m=Matrix(op['matrix'])
@@ -389,6 +452,11 @@ class Mesh(Record):
             else:raise Unsupported('polygon access after topology-changing modifier')
             v=[m @ p for p in v]
         return v,f
+
+    @property
+    def vertices(self):
+        v,_=self.polygon_geometry()
+        return [Record(co=p,index=i) for i,p in enumerate(v)]
 
     def transform(self,matrix,shape_keys=False):
         if shape_keys:raise Unsupported('mesh shape keys')
@@ -403,7 +471,7 @@ class Mesh(Record):
         pass
 
     def validate(self, verbose=False):
-        if any(len(f)<3 or any(i<0 or i>=len(self.vertices) for i in f) for f in self.faces):
+        if any(len(f)<3 or any(i<0 or i>=len(self._verts) for i in f) for f in self.faces):
             raise Unsupported('invalid mesh')
         return False
 
@@ -491,6 +559,7 @@ class Modifier(Record):
         elif type == 'DECIMATE': fields=dict(ratio=1.,decimate_type='COLLAPSE')
         elif type == 'SOLIDIFY': fields=dict(thickness=.01,offset=-1.,use_even_offset=False,use_rim=True)
         elif type == 'BOOLEAN': fields=dict(operation='DIFFERENCE',object=None,solver='EXACT',operand_type='OBJECT',use_self=False,use_hole_tolerant=False)
+        elif type == 'ARMATURE': fields=dict(object=None,use_vertex_groups=True,use_bone_envelopes=False)
         else: raise Unsupported(f'modifier {type}')
         super().__init__(name=name,type=type,**fields)
 
@@ -535,23 +604,56 @@ class Object(Record):
     action_registry = None
     def __init__(self,name,object_data=None):
         kind=object_data.kind if object_data is not None else 'EMPTY'
+        pose=Record(bones=Registry(PoseBone)) if kind=='ARMATURE' else None
         super().__init__(name=name,data=object_data,type=kind,location=Vector((0,0,0)),rotation_euler=Euler(),rotation_quaternion=Quaternion(),rotation_mode='XYZ',
-            scale=Vector((1,1,1)),modifiers=Registry(Modifier),constraints=Registry(TrackConstraint),hide_render=False,selected=False,linked=False, tracks={},parent=None,matrix_parent_inverse=Matrix.Identity(4),evaluated_world=Matrix.Identity(4),empty_display_type='PLAIN_AXES',empty_display_size=1.)
+            scale=Vector((1,1,1)),modifiers=Registry(Modifier),constraints=Registry(TrackConstraint),vertex_groups=Registry(VertexGroup),pose=pose,hide_render=False,selected=False,linked=False, tracks={},parent=None,parent_type='OBJECT',parent_bone='',matrix_parent_inverse=Matrix.Identity(4),evaluated_world=Matrix.Identity(4),empty_display_type='PLAIN_AXES',empty_display_size=1.)
         if self.type not in ('FACTORY','EMPTY'):object_data.users+=1
+
+    def sync_pose(self):
+        if self.type!='ARMATURE':return
+        old={pb.name:pb for pb in self.pose.bones}
+        new_bones=[]
+        by_name={}
+        for b in self.data.bones:
+            pb=old.get(b.name)
+            if pb is None:pb=PoseBone(b.name,b)
+            else:pb.bone=b;pb.parent=None
+            new_bones.append((b,pb));by_name[b.name]=pb
+        for b,pb in new_bones:
+            if b.parent is not None:pb.parent=by_name.get(b.parent.name)
+        self.pose.bones.clear();self.pose.bones.extend(pb for _,pb in new_bones)
+
+    def parent_world_matrix(self,use_evaluated=False,seen=None):
+        if self.parent is None:return None
+        pm=self.parent.matrix_world if use_evaluated else self.parent.world_matrix(seen)
+        if self.parent_type=='BONE':
+            if self.parent.type!='ARMATURE' or not self.parent_bone:raise Unsupported('BONE parent requires armature and parent_bone')
+            bone=self.parent.data.bones[self.parent_bone]
+            pm=pm @ bone.matrix_local @ Matrix.Translation((0.,bone.length,0.))
+        elif self.parent_type!='OBJECT':raise Unsupported(f'parent_type {self.parent_type}')
+        return pm
 
     def __setattr__(self,key,value):
         if key=='data':
             if self.type!='MESH' or not isinstance(value,Mesh):raise Unsupported('unsupported object data reassignment')
             self.data.users-=1;value.users+=1
+        if key=='parent_type':
+            if value not in ('OBJECT','BONE'):raise Unsupported(f'parent_type {value}')
         if key=='rotation_mode':
             if value not in ('XYZ','QUATERNION') or (value!=self.rotation_mode and self.tracks): raise Unsupported('rotation mode or changing animated rotation mode')
             if value!=self.rotation_mode:
                 if value=='XYZ': self.rotation_euler=self.rotation_quaternion.to_euler()
                 else:self.rotation_quaternion=self.rotation_euler.to_quaternion()
+        if key=='matrix_basis':
+            if self.tracks: raise Unsupported('animated matrix_basis assignment')
+            self.location,euler,self.scale=decompose_trs(Matrix(value))
+            if self.rotation_mode=='QUATERNION':self.rotation_quaternion=euler.to_quaternion()
+            else:self.rotation_euler=euler
+            return
         if key=='matrix_world':
             if self.tracks: raise Unsupported('animated matrix assignment')
             m=Matrix(value)
-            if self.parent is not None:m=(self.parent.matrix_world @ self.matrix_parent_inverse).inverted() @ m
+            if self.parent is not None:m=(self.parent_world_matrix(use_evaluated=True) @ self.matrix_parent_inverse).inverted() @ m
             self.location,euler,self.scale=decompose_trs(m)
             if self.rotation_mode=='QUATERNION':self.rotation_quaternion=euler.to_quaternion()
             else:self.rotation_euler=euler
@@ -559,6 +661,9 @@ class Object(Record):
             return
         if key=='matrix_parent_inverse': value=Matrix(value)
         super().__setattr__(key,value)
+
+    @property
+    def matrix_basis(self):return self.local_matrix()
 
     def euler(self):
         return self.rotation_quaternion.to_euler() if self.rotation_mode=='QUATERNION' else self.rotation_euler
@@ -570,7 +675,7 @@ class Object(Record):
         if id(self) in seen:raise Unsupported('cyclic object parenting')
         seen.add(id(self))
         m=self.local_matrix()
-        if self.parent is not None: m=self.parent.world_matrix(seen) @ self.matrix_parent_inverse @ m
+        if self.parent is not None: m=self.parent_world_matrix(use_evaluated=False,seen=seen) @ self.matrix_parent_inverse @ m
         if self.constraints:
             if self.type not in ('CAMERA','LIGHT') or len(self.constraints)!=1 or (self.type=='LIGHT' and self.parent is not None):raise Unsupported('only single camera/light TRACK_TO is native')
             c=self.constraints[0]
@@ -998,7 +1103,7 @@ def capture(src):
         if not isinstance(bm,BMesh):raise Unsupported('BMesh normal recalculation')
         if not bm.operations:recalc_face_normals(bm,list(bm.faces))
         return {}
-    data=Record(objects=Registry(Object),materials=Registry(Material),meshes=Registry(Mesh),actions=Registry(None),curves=Registry(Curve),
+    data=Record(objects=Registry(Object),materials=Registry(Material),meshes=Registry(Mesh),armatures=Registry(Armature),actions=Registry(None),curves=Registry(Curve),
         cameras=Registry(lambda name:Record(name=name,users=0,kind='CAMERA',lens=50.,lens_unit='MILLIMETERS',sensor_fit='AUTO',sensor_width=36.,type='PERSP',clip_start=.1,clip_end=1000.)),
         lights=Registry(lambda name,type:Record(name=name,users=0,kind='LIGHT',type=type,energy=10.,color=(1,1,1),shape='DISK',size=.25,size_y=.25,shadow_soft_size=.1,spot_size=math.pi/4,spot_blend=.15,angle=math.radians(.526))))
     def link(o):
@@ -1043,10 +1148,26 @@ def capture(src):
     for name in ('Cube','Camera','Light'):
         o=data.objects.new(name,Record(kind='FACTORY')); o.linked=True; o.selected=name=='Cube'
         if o.selected: active.active=o
+    mode_state=['OBJECT']
     def reset(use_empty=False):
         if not use_empty: raise Unsupported('non-empty factory reset')
-        for k in ('objects','meshes','materials','lights','cameras','actions','curves'): getattr(data,k).clear()
-        active.active=None; scene.camera=None; scene.world=World(); scene.cursor.location=(0,0,0)
+        for k in ('objects','meshes','armatures','materials','lights','cameras','actions','curves'): getattr(data,k).clear()
+        active.active=None; scene.camera=None; scene.world=World(); scene.cursor.location=(0,0,0); mode_state[0]='OBJECT'
+    def mode_set(mode='OBJECT'):
+        if mode not in ('OBJECT','EDIT','POSE'):raise Unsupported(f'mode_set {mode}')
+        if mode_state[0]=='EDIT' and mode!='EDIT':
+            for a in data.armatures:a.sync_bones()
+            for o in data.objects:
+                if o.type=='ARMATURE':o.sync_pose()
+        if mode in ('EDIT','POSE'):
+            if active.active is None or active.active.type!='ARMATURE':raise Unsupported(f'{mode} mode requires active armature')
+            if mode=='POSE':active.active.sync_pose()
+        mode_state[0]=mode
+        update_world()
+        return {'FINISHED'}
+    def pose_select_all(action='SELECT'):
+        if mode_state[0]!='POSE' or action not in ('SELECT','DESELECT'):raise Unsupported('pose.select_all outside POSE mode')
+        return {'FINISHED'}
     def select_all(action='SELECT'):
         if action not in ('SELECT','DESELECT'): raise Unsupported('selection action')
         for o in data.objects: o.selected=action=='SELECT'
@@ -1138,26 +1259,28 @@ def capture(src):
         return dict(type='BOOLEAN',operation=m.operation,tool=geometry(tool,stack),
                     tool_transform=dict(location=tool.location.copy(),rotation=tool.euler().copy(),scale=tool.scale.copy()),
                     target_transform=dict(location=o.location.copy(),rotation=o.euler().copy(),scale=o.scale.copy()))
-    def geometry(o,stack):
+    def geometry(o,stack,skip_armature=False):
         if id(o) in stack: raise Unsupported('cyclic boolean modifier')
         stack=stack|{id(o)}; m=o.data
         # Material/animation are object-level, not part of a CSG operand.
         flags=[p.use_smooth for p in m.polygon_flags] if m.polygon_flags is not None else []
         mixed=bool(flags) and len(set(flags))>1
-        ops=m.operations+[dump_modifier(o,v,stack) for v in o.modifiers]
+        mods=[v for v in o.modifiers if not (skip_armature and v.type=='ARMATURE')]
+        if any(v.type=='ARMATURE' for v in mods):raise Unsupported('unhandled ARMATURE modifier')
+        ops=m.operations+[dump_modifier(o,v,stack) for v in mods]
         if mixed or m.sharp_edges:
             if len(stack)>1 or any(op['type'] not in ('AFFINE','TRANSFORM') for op in ops):raise Unsupported('mixed smoothing with topology-changing operation')
             v,f=m.polygon_geometry()
             return dict(primitive=None,vertices=v,faces=f,smooth=True,face_smooth=flags or [m.smooth]*len(f),
                         sharp_edges=m.sharp_edges,operations=[])
-        return dict(primitive=m.primitive,vertices=m.vertices,faces=m.faces,smooth=m.smoothing(),operations=ops)
+        return dict(primitive=m.primitive,vertices=m._verts,faces=m.faces,smooth=m.smoothing(),operations=ops)
     def evaluated_snapshot(o):
         g=json.loads(json.dumps(geometry(o,set()),allow_nan=False))
         return EvaluatedObject(name=o.name,geometry=g,materials=list(o.data.materials))
     def new_from_object(evaluated,preserve_all_data_layers=False,depsgraph=None):
         if not isinstance(evaluated,EvaluatedObject) or preserve_all_data_layers or (depsgraph is not None and not isinstance(depsgraph,Depsgraph)):raise Unsupported('evaluated mesh options')
         g=evaluated.geometry;m=data.meshes.new(evaluated.name)
-        m.primitive=g['primitive'];m.vertices=[Vector(v) for v in g['vertices']];m.faces=g['faces'];m.smooth=g['smooth'];m.operations=g['operations']
+        m.primitive=g['primitive'];m._verts=[Vector(v) for v in g['vertices']];m.faces=g['faces'];m.smooth=g['smooth'];m.operations=g['operations']
         m.materials=list(evaluated.materials);m.sharp_edges=g.get('sharp_edges',[])
         if 'face_smooth' in g:
             for p,s in zip(m.polygons,g['face_smooth']):p.use_smooth=s
@@ -1215,18 +1338,25 @@ def capture(src):
         snapshots.append(json.dumps(describe(),sort_keys=True,allow_nan=False))
         exports.append([flag,path]); return {'FINISHED'}
     def export(filepath,export_format='GLB',**kwargs):
-        if export_format!='GLB' or any(k not in ('export_apply','export_animations','use_selection','export_frame_range','export_force_sampling','export_cameras','export_lights') for k in kwargs):raise Unsupported('glTF export options')
+        if export_format!='GLB' or any(k not in ('export_apply','export_animations','use_selection','export_frame_range','export_force_sampling','export_bake_animation','export_cameras','export_lights') for k in kwargs):raise Unsupported('glTF export options')
         if kwargs.get('export_lights',False) and any(o.data.type!='AREA' for o in data.objects if o.linked and o.type=='LIGHT'):
             raise Unsupported('punctual glTF lights require source unit conversion')
         # Blender glTF exports no area lights even with export_lights=True.
         if kwargs.get('use_selection',False) and any(not o.selected for o in data.objects if o.linked and o.type=='MESH'):raise Unsupported('selection-only export of partial scene')
-        if not kwargs.get('export_animations',True) and any(o.tracks for o in data.objects):raise Unsupported('animation export disabled with animated scene')
+        ik_target_ids={id(c.target) for o in data.objects if o.linked and o.type=='ARMATURE' for pb in o.pose.bones for c in pb.constraints if not c.mute and c.target is not None}
+        if not kwargs.get('export_animations',True) and (any(o.tracks for o in data.objects) or ik_target_ids):raise Unsupported('animation export disabled with animated scene')
+        if kwargs.get('export_bake_animation') is False and ik_target_ids:raise Unsupported('export_bake_animation=False with IK rig')
         if kwargs.get('export_apply') is False and any(o.modifiers for o in data.objects):raise Unsupported('non-applied modifiers in export')
         if 'export_force_sampling' in kwargs or 'export_frame_range' in kwargs:
             for o in data.objects:
                 for channel,points in o.tracks.items():
                     frames=sorted(points)
-                    if (channel=='rotation_euler' and o.type!='CAMERA') or any(p.interpolation!='LINEAR' for p in points.values()):raise Unsupported('explicit sampling of nonlinear/rotation curves')
+                    is_ik_target=id(o) in ik_target_ids and channel=='location'
+                    if is_ik_target:
+                        if any(p.interpolation not in ('LINEAR','CONSTANT','BEZIER') for p in points.values()) or (len(points)>2 and any(p.interpolation=='BEZIER' for p in points.values())):
+                            raise Unsupported('explicit sampling of multi-key nonlinear IK curve')
+                    elif (channel=='rotation_euler' and o.type!='CAMERA') or any(p.interpolation!='LINEAR' for p in points.values()):
+                        raise Unsupported('explicit sampling of nonlinear/rotation curves')
                     if kwargs.get('export_frame_range',False) and (frames[0]!=scene.frame_start or frames[-1]!=scene.frame_end):raise Unsupported('animation clip requires additional sampling')
                     if frames[0]!=scene.frame_start:raise Unsupported('animation first frame differs from scene start')
         include_cameras=bool(kwargs.get('export_cameras',False))
@@ -1241,7 +1371,8 @@ def capture(src):
         return defer('--pathtrace',p)
     bpy=types.ModuleType('bpy'); bpy.data=data; bpy.context=context
     bpy.ops=Record(mesh=Record(primitive_cube_add=cube,primitive_cylinder_add=cylinder,primitive_uv_sphere_add=sphere,primitive_cone_add=cone,primitive_torus_add=torus,primitive_plane_add=plane),
-        object=Record(select_all=select_all,delete=delete,join=join,convert=convert,transform_apply=apply_transform,modifier_apply=apply_modifier,shade_smooth=shade_smooth,shade_auto_smooth=shade_auto_smooth,shade_smooth_by_angle=shade_by_angle,empty_add=empty_add,origin_set=origin_set,camera_add=lambda **kw:special('CAMERA',**kw),light_add=lambda **kw:special('LIGHT',**kw)),
+        object=Record(select_all=select_all,delete=delete,join=join,convert=convert,transform_apply=apply_transform,modifier_apply=apply_modifier,shade_smooth=shade_smooth,shade_auto_smooth=shade_auto_smooth,shade_smooth_by_angle=shade_by_angle,empty_add=empty_add,origin_set=origin_set,mode_set=mode_set,camera_add=lambda **kw:special('CAMERA',**kw),light_add=lambda **kw:special('LIGHT',**kw)),
+        pose=Record(select_all=pose_select_all),
         wm=Record(read_factory_settings=reset,save_as_mainfile=save),export_scene=Record(gltf=export),render=Record(render=render_still))
     sys.modules['bpy']=bpy; mu=types.ModuleType('mathutils'); mu.Vector=Vector; mu.Euler=Euler; mu.Matrix=Matrix; mu.Quaternion=Quaternion; sys.modules['mathutils']=mu
     # Blender 4.4+ action slots: the common single-object channel bag accessor.
@@ -1283,10 +1414,61 @@ def capture(src):
             for x,loc,rot,quat in saved:x.location,x.rotation_euler,x.rotation_quaternion=loc,rot,quat
         return samples
     def describe():
-        objects=[]
+        if mode_state[0]!='OBJECT':raise Unsupported('scene exported outside OBJECT mode')
+        objects=[]; rigs=[]
         target_empties={id(c.target) for o in data.objects if o.linked and o.type in ('CAMERA','LIGHT') for c in o.constraints if c.target is not None and not c.mute}
+        ik_target_empties=set()
+        for o in data.objects:
+            if not o.linked or o.type!='ARMATURE': continue
+            if o.parent is not None or o.tracks or o.constraints or o.modifiers:raise Unsupported('parented/animated/constrained armature')
+            if not o.data.bones:raise Unsupported('empty armature')
+            o.sync_pose()
+            bone_names={b.name for b in o.data.bones}
+            if len(bone_names)!=len(o.data.bones):raise Unsupported('duplicate bone names')
+            by_name={b.name:b for b in o.data.bones}
+            for b in o.data.bones:
+                seen_b=set(); cur=b
+                while cur is not None:
+                    if cur.name in seen_b:raise Unsupported('cyclic bone hierarchy')
+                    seen_b.add(cur.name); cur=cur.parent
+            ik_tracks=[]
+            for pb in o.pose.bones:
+                for c in pb.constraints:
+                    if c.mute or c.target is None:continue
+                    if c.type!='IK' or c.subtarget or c.pole_target is not None or not c.use_tail or c.use_stretch or abs(c.influence-1.)>1e-6:
+                        raise Unsupported('unmapped IK constraint options')
+                    tgt=c.target
+                    if not isinstance(tgt,Object) or tgt.type!='EMPTY' or not tgt.linked or tgt.parent is not None or tgt.constraints or any(x.parent is tgt for x in data.objects):
+                        raise Unsupported('IK target requires unparented linked empty')
+                    if any(ch!='location' for ch in tgt.tracks):raise Unsupported('IK target non-location track')
+                    # Validate lock_ik_x/y/z: only allowed on bones outside the active IK chain
+                    chain_names=[]; cur_pb=pb; cnt=int(c.chain_count)
+                    while cur_pb is not None and (cnt==0 or len(chain_names)<cnt):
+                        chain_names.append(cur_pb.name)
+                        if cur_pb.lock_ik_x or cur_pb.lock_ik_y or cur_pb.lock_ik_z:
+                            raise Unsupported('locked IK axis inside active IK chain')
+                        cur_pb=cur_pb.parent
+                    ik_target_empties.add(id(tgt))
+                    if 'location' in tgt.tracks:
+                        pts=tgt.tracks['location']
+                        idx=next(iter(pts.values())).index
+                        if idx!=-1 and any(any(v.value[i]!=tgt.location[i] for i in range(3) if i!=idx) for v in pts.values()):
+                            raise Unsupported('changing unkeyed IK target components')
+                        if len(pts)>2 and any(v.interpolation=='BEZIER' for v in pts.values()):
+                            raise Unsupported('multi-key nonlinear IK target curve')
+                        kfs=[dict(frame=f,value=list(v.value),interpolation=v.interpolation) for f,v in sorted(pts.items())]
+                    else:
+                        kfs=[dict(frame=float(scene.frame_start),value=list(tgt.location),interpolation='LINEAR')]
+                    ik_tracks.append(dict(tip_bone=pb.name,chain_count=cnt,keyframes=kfs))
+            rigs.append(dict(
+                id=o.name,
+                origin=dict(location=o.location,rotation=o.euler(),scale=o.scale),
+                bones=[dict(name=b.name,parent=b.parent.name if b.parent is not None else None,head=list(b.head_local),tail=list(b.tail_local),roll_deg=math.degrees(b.roll)) for b in o.data.bones],
+                ik_tracks=ik_tracks,
+            ))
         for o in data.objects:
             if not o.linked: continue
+            if o.type=='ARMATURE': continue
             if o.type=='FACTORY': raise Unsupported('factory objects retained')
             if o.type not in ('MESH','EMPTY','CAMERA','LIGHT'):raise Unsupported('unconverted nonmesh datablock')
             if o.type=='EMPTY':
@@ -1295,11 +1477,16 @@ def capture(src):
                 if id(o) in target_empties:
                     if o.tracks or o.parent is not None or any(x.parent is o for x in data.objects):raise Unsupported('animated/parented TRACK_TO target')
                     continue # keep the prior baked static camera target representation
+                if id(o) in ik_target_empties:
+                    continue # exported via rig ik_tracks
             for fc in o.__dict__.get('_curve_views',{}).values():
                 if fc.extrapolation=='CONSTANT':continue
                 if fc.extrapolation!='LINEAR' or not fc.points or min(fc.points)>scene.frame_start or max(fc.points)<scene.frame_end:
                     raise Unsupported('nonconstant FCurve extrapolation outside keyed timeline')
             location,rotation,scale=o.location,o.euler(),o.scale
+            parent_name=None
+            rig_attach=None
+            skip_armature=False
             if o.constraints:
                 if any(c.target is None or not c.target.linked for c in o.constraints):raise Unsupported('unlinked TRACK_TO target')
                 location,rotation,scale=decompose_trs(o.world_matrix())
@@ -1307,6 +1494,29 @@ def capture(src):
                 if not o.constraints:raise Unsupported('parented camera requires a roll-preserving TRACK_TO')
                 if o.parent.type!='EMPTY' or not o.parent.linked:raise Unsupported('camera parent requires linked empty')
                 location,rotation,scale=decompose_trs(o.world_matrix())
+            elif o.parent is not None and o.parent.type=='ARMATURE':
+                if o.type!='MESH' or o.tracks or o.constraints or not o.parent.linked:
+                    raise Unsupported('armature child requires static linked mesh')
+                arm=o.parent
+                if o.parent_type=='BONE':
+                    if not o.parent_bone or arm.data.bones.get(o.parent_bone) is None:raise Unsupported('invalid parent_bone')
+                    location,rotation,scale=decompose_trs(o.world_matrix())
+                    rig_attach=dict(rig_id=arm.name,bone_name=o.parent_bone)
+                elif o.parent_type=='OBJECT':
+                    arm_mods=[m for m in o.modifiers if m.type=='ARMATURE']
+                    if len(arm_mods)!=1 or arm_mods[0].object is not arm or not arm_mods[0].use_vertex_groups or arm_mods[0].use_bone_envelopes:
+                        raise Unsupported('armature-parented mesh requires single vertex-group ARMATURE modifier')
+                    if len(o.vertex_groups)!=1:raise Unsupported('multi-bone armature skinning')
+                    vg=o.vertex_groups[0]
+                    if arm.data.bones.get(vg.name) is None:raise Unsupported('vertex group bone missing from armature')
+                    verts=o.data.vertices
+                    if not verts or any(abs(vg.weights.get(v.index,0.)-1.)>1e-6 for v in verts):
+                        raise Unsupported('partial-weight armature skinning')
+                    location,rotation,scale=decompose_trs(o.world_matrix())
+                    rig_attach=dict(rig_id=arm.name,bone_name=vg.name)
+                    skip_armature=True
+                else:
+                    raise Unsupported('unsupported armature parenting mode')
             elif o.parent is not None:
                 o.world_matrix() # validate acyclic hierarchy
                 current=o
@@ -1314,14 +1524,15 @@ def capture(src):
                     if current.type not in ('MESH','EMPTY') or current.tracks or not current.linked:raise Unsupported('parenting requires static linked mesh/empty hierarchy')
                     current=current.parent
                 location,rotation,scale=decompose_trs(o.matrix_parent_inverse @ o.local_matrix())
-            obj=dict(name=o.name,kind=o.type,location=location,rotation=rotation,scale=scale,visible=not o.hide_render,parent=o.parent.name if o.parent is not None and o.type!='CAMERA' else None)
+                parent_name=o.parent.name
+            obj=dict(name=o.name,kind=o.type,location=location,rotation=rotation,scale=scale,visible=not o.hide_render,parent=parent_name,rig_attach=rig_attach)
             if o.type in ('MESH','EMPTY'):
                 m=o.data
                 if m is not None and len(m.materials)>1: raise Unsupported('multiple mesh material slots')
                 for channel,points in o.tracks.items():
                     index=next(iter(points.values())).index
                     if index!=-1 and any(any(v.value[i]!=getattr(o,channel)[i] for i in range(3) if i!=index) for v in points.values()): raise Unsupported('changing unkeyed components')
-                obj.update(geometry(o,set()) if o.type=='MESH' else dict(primitive=None),material=(m.materials[0].dump() if m.materials else Material('default').dump()) if o.type=='MESH' else None,tracks={k:[dict(frame=f,**v.__dict__) for f,v in sorted(points.items())] for k,points in o.tracks.items()})
+                obj.update(geometry(o,set(),skip_armature=skip_armature) if o.type=='MESH' else dict(primitive=None),material=(m.materials[0].dump() if m.materials else Material('default').dump()) if o.type=='MESH' else None,tracks={k:[dict(frame=f,**v.__dict__) for f,v in sorted(points.items())] for k,points in o.tracks.items()})
             else:
                 if o.type=='CAMERA' and (o.data.lens_unit!='MILLIMETERS' or o.data.sensor_fit!='AUTO'):raise Unsupported('camera lens unit')
                 obj['data']=o.data.__dict__; obj['active_camera']=o is scene.camera
@@ -1331,7 +1542,7 @@ def capture(src):
         if len({o['name'] for o in objects})!=len(objects): raise Unsupported('duplicate object names')
         if render.film_transparent or scene.view_settings.gamma!=1 or scene.view_settings.look != 'None' or scene.view_settings.view_transform not in ('AgX','Standard') or render.engine!='CYCLES': raise Unsupported('unmapped render/color settings')
         w=scene.world; bg=w.node_tree.nodes[0].inputs
-        return dict(objects=objects,world_color=list(bg['Color'].default_value[:3] if w.use_nodes else w.color),world_strength=bg['Strength'].default_value if w.use_nodes else 1.,
+        return dict(objects=objects,rigs=rigs,world_color=list(bg['Color'].default_value[:3] if w.use_nodes else w.color),world_strength=bg['Strength'].default_value if w.use_nodes else 1.,
             timeline=dict(fps=render.fps/render.fps_base,start_frame=scene.frame_start,end_frame=scene.frame_end),
             settings=dict(width=render.resolution_x*render.resolution_percentage//100,height=render.resolution_y*render.resolution_percentage//100,samples=scene.cycles.samples,frame=scene.frame_current,look=scene.view_settings.view_transform,exposure=scene.view_settings.exposure,denoise=scene.cycles.use_denoising))
     with contextlib.redirect_stdout(sys.stderr): exec(compile(tree,'<bpy-compat>','exec'),{'__name__':'__main__','__nb_uniform_smooth':uniform_smooth,'__nb_translate_axis':translate_axis,'__nb_recalc_all':recalc_all})

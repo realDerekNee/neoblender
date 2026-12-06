@@ -492,7 +492,7 @@ fn cmd_eval_scene(args: &[String], ir: Option<neoblender_ir::Scene>) -> Result<(
             let info = if mesh_only_glb && p.extension().and_then(|e| e.to_str()) == Some("glb") {
                 // Blender's bpy.ops.export_scene.gltf defaults to no cameras/lights.
                 // Keep them in the native IR and render, but preserve export semantics.
-                let mut mesh_scene = session.scene.clone();
+                let mut mesh_scene = neoblender_kernel::bake_ik_to_bone_tracks(&session.scene);
                 mesh_scene.lights.clear();
                 if !include_cameras_glb {
                     mesh_scene.cameras.clear();
@@ -505,6 +505,9 @@ fn cmd_eval_scene(args: &[String], ir: Option<neoblender_ir::Scene>) -> Result<(
                 }
                 let size = neoblender_export::glb::export_glb_with_camera_specs(&mesh_scene, p, &glb_camera_specs)?;
                 format!("Exported GLB ({} bytes) to {}", size, p.display())
+            } else if p.extension().and_then(|e| e.to_str()) == Some("glb") {
+                let baked = neoblender_kernel::bake_ik_to_bone_tracks(&session.scene);
+                export_by_extension(&baked, p)?
             } else {
                 export_by_extension(&session.scene, p)?
             };

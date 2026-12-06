@@ -11,11 +11,33 @@ use std::process::{Command, Stdio};
 #[derive(Deserialize)]
 struct Description {
     objects: Vec<Object>,
+    #[serde(default)]
+    rigs: Vec<BpyRig>,
     world_color: [f32; 3],
     world_strength: f32,
     timeline: Timeline,
     exports: Vec<Vec<String>>,
     settings: Settings,
+}
+#[derive(Deserialize)]
+struct BpyRigOrigin {
+    location: [f64; 3],
+    rotation: [f64; 3],
+    scale: [f64; 3],
+}
+#[derive(Deserialize)]
+struct BpyIkTrack {
+    tip_bone: String,
+    chain_count: u32,
+    keyframes: Vec<BpyKey>,
+}
+#[derive(Deserialize)]
+struct BpyRig {
+    id: String,
+    origin: BpyRigOrigin,
+    bones: Vec<Bone>,
+    #[serde(default)]
+    ik_tracks: Vec<BpyIkTrack>,
 }
 #[derive(Deserialize)]
 struct Settings {
@@ -37,6 +59,8 @@ struct Object {
     visible: bool,
     #[serde(default)]
     parent: Option<String>,
+    #[serde(default)]
+    rig_attach: Option<RigAttachment>,
     #[serde(flatten)]
     geometry: MeshGeometry,
     material: Option<Material>,
@@ -411,6 +435,42 @@ fn native(description: Description) -> Result<(Scene, Vec<String>), String> {
         .iter()
         .flatten()
         .any(|v| v == "--include-cameras-glb");
+    for rig in description.rigs {
+        let rig_id = rig.id.clone();
+        scene.rigs.insert(
+            rig_id.clone(),
+            Rig {
+                id: rig_id.clone(),
+                origin: Transform {
+                    translation: rig.origin.location,
+                    rotation_deg: degrees(rig.origin.rotation),
+                    scale: rig.origin.scale,
+                },
+                bones: rig.bones,
+            },
+        );
+        for ik in rig.ik_tracks {
+            let mut keyframes = Vec::with_capacity(ik.keyframes.len());
+            for k in ik.keyframes {
+                if !matches!(k.interpolation.as_str(), "LINEAR" | "CONSTANT" | "BEZIER") {
+                    return Err("unsupported IK interpolation".into());
+                }
+                keyframes.push(Keyframe {
+                    frame: k.frame,
+                    value: k.value,
+                    easing: Easing::from_name(&k.interpolation),
+                });
+            }
+            scene.animations.push(AnimTrack {
+                target_id: rig_id.clone(),
+                channel: AnimChannel::IkTarget {
+                    tip_bone: ik.tip_bone,
+                    chain: ik.chain_count,
+                },
+                keyframes,
+            });
+        }
+    }
     for obj in description.objects {
         let transform = Transform {
             translation: obj.location,
@@ -436,7 +496,7 @@ fn native(description: Description) -> Result<(Scene, Vec<String>), String> {
                         material_id: if empty { String::new() } else { material_id },
                         transform,
                         parent: obj.parent,
-                        rig_attach: None,
+                        rig_attach: obj.rig_attach,
                         visible: obj.visible,
                         collection: "Scene".into(),
                         tags: vec![],
@@ -1085,5 +1145,147 @@ bpy.context.collection.objects.link(bpy.context.object)
         let f = triangulate_face(&pts, &[0, 1, 2, 3, 4]).unwrap();
         assert_eq!(f.len(), 3);
         assert!((TriMesh::new(pts.to_vec(), f).topology_stats().surface_area - 3.).abs() < 1e-9);
+    }
+
+    #[test]
+    fn armature_bone_parent_and_ik_reach() {
+        let source = r#"import bpy
+from mathutils import Matrix
+bpy.ops.wm.read_factory_settings(use_empty=True)
+scene = bpy.context.scene
+scene.render.fps = 30
+scene.frame_start, scene.frame_end = 0, 40
+arm_data = bpy.data.armatures.new("RobotArmRig")
+arm = bpy.data.objects.new("RobotArm", arm_data)
+scene.collection.objects.link(arm)
+bpy.context.view_layer.objects.active = arm
+bpy.ops.object.mode_set(mode='EDIT')
+eb = arm_data.edit_bones
+base = eb.new("base"); base.head = (0, 0, 0); base.tail = (0, 0, 0.4)
+upper = eb.new("upper"); upper.head = (0, 0, 0.4); upper.tail = (0, 0, 1.2); upper.parent = base; upper.use_connect = True
+fore = eb.new("forearm"); fore.head = (0, 0, 1.2); fore.tail = (0, 0.7, 1.2); fore.parent = upper; fore.use_connect = True
+bpy.ops.object.mode_set(mode='OBJECT')
+
+def attach(ob, bname):
+    world = ob.matrix_world.copy()
+    bone = arm_data.bones[bname]
+    ob.parent = arm
+    ob.parent_type = 'BONE'
+    ob.parent_bone = bname
+    tail_mat = arm.matrix_world @ bone.matrix_local @ Matrix.Translation((0, bone.length, 0))
+    ob.matrix_parent_inverse = tail_mat.inverted()
+    ob.matrix_basis = world
+
+bpy.ops.mesh.primitive_cylinder_add(radius=0.15, depth=0.4, vertices=32, location=(0, 0, 0.2))
+c = bpy.context.active_object; c.name = "Base"; attach(c, "base")
+bpy.ops.mesh.primitive_cube_add(size=1.0, location=(0, 0, 0.8))
+u = bpy.context.active_object; u.name = "Upper"; u.scale = (0.12, 0.12, 0.8); bpy.ops.object.transform_apply(location=False, rotation=False, scale=True); attach(u, "upper")
+bpy.ops.mesh.primitive_cube_add(size=1.0, location=(0, 0.35, 1.2))
+f = bpy.context.active_object; f.name = "Forearm"; f.scale = (0.1, 0.7, 0.1); bpy.ops.object.transform_apply(location=False, rotation=False, scale=True); attach(f, "forearm")
+
+target = bpy.data.objects.new("IK_Target", None)
+scene.collection.objects.link(target)
+target.location = (0, 0.7, 1.2); target.keyframe_insert("location", frame=0)
+target.location = (0.5, 0.5, 0.6); target.keyframe_insert("location", frame=40)
+ik = arm.pose.bones["forearm"].constraints.new('IK')
+ik.target = target; ik.chain_count = 2; ik.use_tail = True; ik.use_stretch = False
+arm.pose.bones["base"].lock_ik_x = True
+arm.pose.bones["base"].lock_ik_y = True
+arm.pose.bones["base"].lock_ik_z = True
+bpy.ops.export_scene.gltf(filepath="out.glb", export_format='GLB', export_animations=True, export_force_sampling=True, export_frame_range=True, export_bake_animation=True)
+"#;
+        let (scene, _) = capture(source).unwrap();
+        assert_eq!(scene.rigs.len(), 1);
+        assert_eq!(scene.objects.len(), 3);
+        let ev0 = evaluate_frame(&scene, 0.0);
+        let ev40 = evaluate_frame(&scene, 40.0);
+        // Base stays fixed
+        assert!((ev0.object_aabb["Base"].min - ev40.object_aabb["Base"].min).length() < 1e-9);
+        // Forearm tip reaches target (0.5, 0.5, 0.6) at frame 40
+        let (_, _, tip40) = ev40.bone_world[&("RobotArm".into(), "forearm".into())];
+        let err = (Vec3::from_array(tip40) - Vec3::new(0.5, 0.5, 0.6)).length();
+        assert!(err < 1e-3, "IK tip error too large: {err}");
+        // Baking IK produces BoneRotDeg tracks for upper & forearm
+        let baked = bake_ik_to_bone_tracks(&scene);
+        assert_eq!(baked.animations.len(), 2);
+        let glb = neoblender_export::export_glb_bytes(&baked).unwrap();
+        assert!(glb.len() > 256);
+    }
+
+    #[test]
+    fn armature_modifier_single_bone_rigid_skin() {
+        let source = r#"import bpy
+bpy.ops.wm.read_factory_settings(use_empty=True)
+scene = bpy.context.scene
+scene.frame_start, scene.frame_end = 0, 40
+arm_data = bpy.data.armatures.new("Arm")
+arm = bpy.data.objects.new("Arm", arm_data)
+scene.collection.objects.link(arm)
+bpy.context.view_layer.objects.active = arm
+bpy.ops.object.mode_set(mode='EDIT')
+eb = arm_data.edit_bones
+b = eb.new("base"); b.head, b.tail = (0, 0, 0), (0, 0, 0.4)
+u = eb.new("upper"); u.head, u.tail = (0, 0, 0.4), (0, 0, 1.2); u.parent = b
+f = eb.new("forearm"); f.head, f.tail = (0, 0, 1.2), (0, 0.7, 1.2); f.parent = u
+bpy.ops.object.mode_set(mode='OBJECT')
+bpy.ops.mesh.primitive_cube_add(size=1, location=(0, 0.35, 1.2))
+o = bpy.context.object; o.name = "Forearm"; o.scale = (0.1, 0.7, 0.1)
+bpy.ops.object.transform_apply(location=False, rotation=False, scale=True)
+vg = o.vertex_groups.new(name="forearm")
+vg.add([v.index for v in o.data.vertices], 1.0, 'REPLACE')
+o.parent = arm
+m = o.modifiers.new("Armature", 'ARMATURE'); m.object = arm
+tgt = bpy.data.objects.new("T", None); scene.collection.objects.link(tgt)
+tgt.location = (0, 0.7, 1.2); tgt.keyframe_insert("location", frame=0)
+tgt.location = (0.5, 0.5, 0.6); tgt.keyframe_insert("location", frame=40)
+ik = arm.pose.bones["forearm"].constraints.new('IK'); ik.target = tgt; ik.chain_count = 2
+"#;
+        let (scene, _) = capture(source).unwrap();
+        assert_eq!(scene.objects["Forearm"].rig_attach.as_ref().unwrap().bone_name.as_deref(), Some("forearm"));
+        let ev0 = evaluate_frame(&scene, 0.0);
+        assert!((ev0.object_aabb["Forearm"].max.y - 0.7).abs() < 1e-9);
+        let ev40 = evaluate_frame(&scene, 40.0);
+        let (_, _, tip40) = ev40.bone_world[&("Arm".into(), "forearm".into())];
+        assert!((Vec3::from_array(tip40) - Vec3::new(0.5, 0.5, 0.6)).length() < 1e-3);
+    }
+
+    #[test]
+    fn armature_unsupported_skinning_and_chain_lock_fall_back() {
+        // Multi-bone vertex groups must fall back
+        let multi = r#"import bpy
+bpy.ops.wm.read_factory_settings(use_empty=True)
+arm_data = bpy.data.armatures.new("Arm")
+arm = bpy.data.objects.new("Arm", arm_data)
+bpy.context.scene.collection.objects.link(arm)
+bpy.context.view_layer.objects.active = arm
+bpy.ops.object.mode_set(mode='EDIT')
+b = arm_data.edit_bones.new("b"); b.head=(0,0,0); b.tail=(0,0,1)
+c = arm_data.edit_bones.new("c"); c.head=(0,0,1); c.tail=(0,1,1); c.parent=b
+bpy.ops.object.mode_set(mode='OBJECT')
+bpy.ops.mesh.primitive_cube_add()
+o = bpy.context.object
+o.vertex_groups.new(name="b").add([0,1,2,3], 1.0, 'REPLACE')
+o.vertex_groups.new(name="c").add([4,5,6,7], 1.0, 'REPLACE')
+o.parent = arm
+m = o.modifiers.new("Armature", 'ARMATURE'); m.object = arm
+"#;
+        assert!(capture(multi).is_err());
+
+        // Locked IK axis inside the active IK chain must fall back
+        let locked_chain = r#"import bpy
+bpy.ops.wm.read_factory_settings(use_empty=True)
+arm_data = bpy.data.armatures.new("Arm")
+arm = bpy.data.objects.new("Arm", arm_data)
+bpy.context.scene.collection.objects.link(arm)
+bpy.context.view_layer.objects.active = arm
+bpy.ops.object.mode_set(mode='EDIT')
+b = arm_data.edit_bones.new("b"); b.head=(0,0,0); b.tail=(0,0,1)
+c = arm_data.edit_bones.new("c"); c.head=(0,0,1); c.tail=(0,1,1); c.parent=b
+bpy.ops.object.mode_set(mode='OBJECT')
+tgt = bpy.data.objects.new("T", None); bpy.context.scene.collection.objects.link(tgt)
+ik = arm.pose.bones["c"].constraints.new('IK'); ik.target = tgt; ik.chain_count = 2
+arm.pose.bones["b"].lock_ik_x = True
+"#;
+        assert!(capture(locked_chain).is_err());
     }
 }
