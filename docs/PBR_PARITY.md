@@ -935,5 +935,20 @@ weight and sample weight by the multi-bounce Fresnel darkening
   also moves smooth scenes: `bench/contact/alpha-gap` −0.98% → −0.73% (Cycles
   with `blur_glossy = 0` and NeoBlender without filter glossy agree to +0.02%
   there, so the rest is still filter-glossy related).
+* Measured on RTX PRO 6000 (CPU == NVIDIA bit for bit, 0.000% bias):
+  bench/contact alpha-contact −1.011% → −0.765%, alpha-gap −0.978% → −0.732%,
+  physical −0.153% → −0.111%; turntable vs the 10 µm microgap reference
+  49.52 → 49.81 dB, contact-region bias −0.70% → −0.39%; converged look
+  difference vs Cycles 16384 spp: glass 47.3 → 49.3, caustics 45.3 → 47.8,
+  robot 49.9 → 53.1, flange 51.5 → 53.3, pavilion 49.5 → 52.4 dB.
+* Metal must take the same change before this lands: the macOS CI compares
+  Metal against the CPU tracer.
 * Code: `pathtracer.rs` `build_closure` (also used by the CPU guides),
   `cuda/nb_device.h` `build_closure` and `build_guide_closure`.
+* Open: rough glass. `bench/contact/physical-gap` with glass roughness 0.7 is
+  −7.7% vs Cycles (alpha 0.25: −2.9%). Not the multiscatter tables (−8.0% with
+  compensation off on both sides), not sample clamping (−8.4% unclamped), not
+  bounce limits (Cycles at 64 of each moves +2.1%); the GGX glass eval matches
+  `bsdf_microfacet_eval` term by term. Filter glossy turns smooth glass rough
+  on indirect paths, so this is likely where the rest of alpha-contact's
+  −0.77% comes from.
