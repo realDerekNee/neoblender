@@ -60,13 +60,13 @@ impl RenderDevice {
         match s.trim().to_ascii_lowercase().as_str() {
             "auto" => Some(Self::Auto),
             "cpu" => Some(Self::Cpu),
-            "gpu" | "metal" => Some(Self::Gpu),
+            "gpu" | "metal" | "cuda" | "optix" | "nvidia" => Some(Self::Gpu),
             _ => None,
         }
     }
 
     /// `Auto` resolved through `HB_DEVICE`; still `Auto` if unset.
-    fn resolve(self) -> Self {
+    pub(crate) fn resolve(self) -> Self {
         if self != Self::Auto {
             return self;
         }
@@ -104,7 +104,7 @@ pub struct PathTraceStats {
     pub trace_ms: f64,
     pub denoise_ms: f64,
     pub denoiser: &'static str,
-    /// "metal" or "cpu"
+    /// "metal", "optix" (NVIDIA, `--features cuda`) or "cpu"
     pub device: &'static str,
 }
 
@@ -3237,11 +3237,16 @@ pub fn render_pathtrace_with_stats(
         }
     };
     let mut device = opts.device.resolve();
-    if scene.materials.values().any(|m| m.thickness.is_some()) && device != RenderDevice::Cpu {
+    // The NVIDIA kernels implement captured thickness; Metal does not yet.
+    #[cfg(feature = "cuda")]
+    let gpu_thin = crate::cuda_pt::available();
+    #[cfg(not(feature = "cuda"))]
+    let gpu_thin = false;
+    if scene.materials.values().any(|m| m.thickness.is_some()) && device != RenderDevice::Cpu && !gpu_thin {
         eprintln!("neoblender: captured scene uses native CPU path (Metal thin transmission not implemented)");
         device = RenderDevice::Cpu;
     }
-    let want_cpu_bvh = !cfg!(target_os = "macos") || device == RenderDevice::Cpu;
+    let want_cpu_bvh = device == RenderDevice::Cpu || !gpu_backend_available();
     let tp = Instant::now();
     let (tris, cpu_bvh, materials, obj_ids, scene_radius) = if want_cpu_bvh {
         let (bvh, materials, obj_ids) = Bvh::from_scene(scene, frame);
@@ -3254,7 +3259,7 @@ pub fn render_pathtrace_with_stats(
         let _ = lock.set(bvh);
         (Vec::new(), lock, materials, obj_ids, radius)
     } else {
-        // On Metal GPU, skip the CPU SAH BVH completely (GPU builds its own hardware AS).
+        // On the GPU (Metal / OptiX), skip the CPU SAH BVH completely (GPU builds its own hardware AS).
         let (tris, materials, obj_ids) = flatten_scene_tris(scene, frame);
         let radius = scene_radius_from_tris(&tris);
         (tris, OnceLock::new(), materials, obj_ids, radius)
@@ -3364,6 +3369,7 @@ pub fn render_pathtrace_with_stats(
 
     #[cfg_attr(not(target_os = "macos"), allow(unused_variables))]
     let denoise = opts.denoise && w >= 4 && h >= 4 && !denoise_disabled_by_env();
+    // Shared Cycles-style criterion (crate::adaptive), used by every backend.
     let adaptive = crate::adaptive::Adaptive::for_still(spp, denoise);
     #[cfg_attr(not(target_os = "macos"), allow(unused_mut))]
     let mut gpu_out = None;
@@ -3394,11 +3400,69 @@ pub fn render_pathtrace_with_stats(
             }
         }
     }
-    #[cfg(not(target_os = "macos"))]
-    if device == RenderDevice::Gpu {
-        eprintln!("hb: GPU path tracer needs macOS + Metal; using CPU");
+    #[cfg_attr(not(feature = "cuda"), allow(unused_mut))]
+    let mut used_device = if gpu_out.is_some() { "metal" } else { "cpu" };
+    #[cfg_attr(not(feature = "cuda"), allow(unused_mut))]
+    let mut cuda_denoiser: &'static str = "optix";
+    #[cfg(feature = "cuda")]
+    if gpu_out.is_none() && device != RenderDevice::Cpu {
+        let cam = crate::cuda_pt::Camera {
+            eye: eye_f,
+            fwd: fwd_f,
+            right: right_f,
+            up: up_f,
+            half_w,
+            half_h,
+            aperture,
+            focus,
+        };
+        let gpu_denoise = denoise && cuda_gpu_denoise();
+        match crate::cuda_pt::render(
+            &ctx,
+            &cam,
+            w,
+            h,
+            spp,
+            seed,
+            gpu_denoise,
+            // The display transform runs on the GPU too unless a CPU denoiser or the CPU bloom still has to run.
+            ((!denoise || gpu_denoise) && scene.environment.bloom.is_none()).then_some((opts.view, opts.exposure)),
+            adaptive,
+        ) {
+            Ok(g) => {
+                if let Some(rgba) = g.rgba {
+                    // Denoised and display-transformed on the GPU: nothing left for the CPU.
+                    let mut img = ImageBuffer::new(w, h, [0, 0, 0, 255]);
+                    img.rgba = rgba;
+                    let trace_ms = t0.elapsed().as_secs_f64() * 1000.0 - g.denoise_ms;
+                    return (
+                        img,
+                        PathTraceStats {
+                            trace_ms,
+                            denoise_ms: g.denoise_ms,
+                            denoiser: if gpu_denoise { g.denoiser } else { "none" },
+                            device: "optix",
+                        },
+                    );
+                }
+                if g.denoised.is_some() {
+                    cuda_denoiser = g.denoiser;
+                }
+                pre_denoised = g.denoised.map(|v| (v, g.denoise_ms));
+                gpu_out = Some((g.color, g.albedo, g.normal));
+                used_device = "optix";
+            }
+            Err(e) => {
+                if device == RenderDevice::Gpu || neoblender_ir::envvar::var_os("DEBUG").is_some() {
+                    eprintln!("hb: NVIDIA path tracer unavailable ({e}); using CPU");
+                }
+            }
+        }
     }
-    let used_device = if gpu_out.is_some() { "metal" } else { "cpu" };
+    #[cfg(not(any(target_os = "macos", feature = "cuda")))]
+    if device == RenderDevice::Gpu {
+        eprintln!("hb: GPU path tracer needs macOS + Metal or an NVIDIA build (--features cuda); using CPU");
+    }
     let (color, albedo, normal) = match gpu_out {
         Some(g) => g,
         None => {
@@ -3418,7 +3482,7 @@ pub fn render_pathtrace_with_stats(
         }
     };
     let trace_ms = t0.elapsed().as_secs_f64() * 1000.0 - pre_denoised.as_ref().map_or(0.0, |p| p.1);
-    finish_render(
+    let (img, mut st) = finish_render(
         opts,
         w,
         h,
@@ -3431,7 +3495,11 @@ pub fn render_pathtrace_with_stats(
         used_device,
         transmissive,
         scene.environment.bloom.as_ref(),
-    )
+    );
+    if used_device == "optix" && st.denoiser == "optix" {
+        st.denoiser = cuda_denoiser;
+    }
+    (img, st)
 }
 
 fn wants_ideal_guide(m: &MatInfo) -> bool {
@@ -3669,10 +3737,11 @@ fn render_cpu(
             aperture,
             focus,
             Some(path),
+            None,
         )
     } else {
         render_cpu_impl::<false>(
-            ctx, w, h, spp, seed, eye_f, fwd_f, right_f, up_f, half_w, half_h, aperture, focus, None,
+            ctx, w, h, spp, seed, eye_f, fwd_f, right_f, up_f, half_w, half_h, aperture, focus, None, adaptive,
         )
     }
 }
@@ -3693,6 +3762,7 @@ fn render_cpu_impl<const SPLIT: bool>(
     aperture: f32,
     focus: f32,
     split_path: Option<std::ffi::OsString>,
+    adaptive: Option<crate::adaptive::Adaptive>,
 ) -> (Vec<[f32; 3]>, Vec<[f32; 3]>, Vec<[f32; 3]>) {
     let wu = w as usize;
     let npx = wu * h as usize;
@@ -3707,9 +3777,22 @@ fn render_cpu_impl<const SPLIT: bool>(
             .collect::<Vec<_>>()
     });
     let inv_spp = 1.0 / spp as f32;
-    let wants_ideal_guide =
-        |m: &MatInfo| m.m.roughness <= GUIDE_ROUGHNESS && (m.m.transmission > 0.5 || m.m.metallic > 0.5);
     let has_ideal_guide = ctx.mats.iter().any(wants_ideal_guide);
+    let cam = CpuCam {
+        w,
+        h,
+        eye: eye_f,
+        fwd: fwd_f,
+        right: right_f,
+        up: up_f,
+        half_w,
+        half_h,
+        aperture,
+        focus,
+    };
+    if let (Some(a), false) = (adaptive, SPLIT) {
+        return render_cpu_adaptive(ctx, &cam, spp, seed, has_ideal_guide, a);
+    }
     color
         .par_chunks_mut(wu)
         .zip(albedo.par_chunks_mut(wu))
@@ -3723,23 +3806,7 @@ fn render_cpu_impl<const SPLIT: bool>(
                 let mut sn = [0.0f32; 3];
                 let mut stats = GlassSplitPixel::default();
                 for si in 0..spp {
-                    let mut s = Sampler::new(px as u32, py as u32, seed, si);
-                    let uc = s.next4();
-                    let fx = px as f32 + 0.5 + filter_offset(uc[0]);
-                    let fy = py as f32 + 0.5 + filter_offset(uc[1]);
-                    let sx = (2.0 * fx / w as f32 - 1.0) * half_w;
-                    let sy = (1.0 - 2.0 * fy / h as f32) * half_h;
-                    let dir = normalize(add(add(fwd_f, scale(right_f, sx)), scale(up_f, sy)));
-                    let (o, d) = if aperture > 0.0 {
-                        let (dx, dy) = sample_disk(uc[2], uc[3]);
-                        let lens = add(scale(right_f, dx * aperture), scale(up_f, dy * aperture));
-                        let ft = focus / dot(dir, fwd_f).max(1e-6);
-                        let pf = add(eye_f, scale(dir, ft));
-                        let ro = add(eye_f, lens);
-                        (ro, normalize(sub(pf, ro)))
-                    } else {
-                        (eye_f, dir)
-                    };
+                    let (mut s, o, d) = cam.ray(px, py, seed, si);
                     let mut path_split = GlassSplitSample::default();
                     let r = trace_path::<SPLIT>(ctx, o, d, &mut s, &mut path_split);
                     sc = add(sc, r.l);
@@ -3749,50 +3816,10 @@ fn render_cpu_impl<const SPLIT: bool>(
                         stats.add(&r, &path_split);
                     }
                 }
-                // Recompute only pixels whose center ray sees smooth glass or mirror.
-                // Camera samples and ideal-path choices are coherent between pixels,
-                // while the original path trace and direct (non-specular) guides remain unchanged.
                 if has_ideal_guide {
-                    let sx = (2.0 * (px as f32 + 0.5) / w as f32 - 1.0) * half_w;
-                    let sy = (1.0 - 2.0 * (py as f32 + 0.5) / h as f32) * half_h;
-                    let dir = normalize(add(add(fwd_f, scale(right_f, sx)), scale(up_f, sy)));
-                    if let Some(center) = intersect(ctx.bvh4(), eye_f, dir, f32::INFINITY, u32::MAX) {
-                        let mi = &ctx.mats[ctx.cpu_tris()[center.tri as usize].mat_idx as usize];
-                        if wants_ideal_guide(mi) {
-                            let has_transp = ctx
-                                .mats
-                                .iter()
-                                .any(|m| m.transparency > 0.0 || m.maps.as_ref().is_some_and(|mp| mp.has_alpha()));
-                            let has_transm = ctx.mats.iter().any(|m| m.m.transmission > 1e-5);
-                            let guide_spp = if !has_transm || has_transp { 2 } else { 8 };
-                            sa = [0.0; 3];
-                            sn = [0.0; 3];
-                            for si in 0..guide_spp {
-                                let uc = Sampler::new(0, 0, 0x41f236a9, si).next4();
-                                let fx = px as f32 + 0.5 + filter_offset(uc[0]);
-                                let fy = py as f32 + 0.5 + filter_offset(uc[1]);
-                                let sx = (2.0 * fx / w as f32 - 1.0) * half_w;
-                                let sy = (1.0 - 2.0 * fy / h as f32) * half_h;
-                                let dir = normalize(add(add(fwd_f, scale(right_f, sx)), scale(up_f, sy)));
-                                let (o, d) = if aperture > 0.0 {
-                                    let (dx, dy) = sample_disk(uc[2], uc[3]);
-                                    let lens = add(scale(right_f, dx * aperture), scale(up_f, dy * aperture));
-                                    let ft = focus / dot(dir, fwd_f).max(1e-6);
-                                    let pf = add(eye_f, scale(dir, ft));
-                                    let ro = add(eye_f, lens);
-                                    (ro, normalize(sub(pf, ro)))
-                                } else {
-                                    (eye_f, dir)
-                                };
-                                let first = intersect(ctx.bvh4(), o, d, f32::INFINITY, u32::MAX);
-                                let sampler = Sampler::new(0, 0, 0x2dc842a9, si);
-                                let (a, n) = specular_guide(ctx, o, d, first, sampler, 0.0);
-                                sa = add(sa, a);
-                                sn = add(sn, n);
-                            }
-                            sa = scale(sa, spp as f32 / guide_spp as f32);
-                            sn = scale(sn, spp as f32 / guide_spp as f32);
-                        }
+                    if let Some((ga, gn)) = cpu_ideal_guide(ctx, &cam, px, py, spp, spp as f32) {
+                        sa = ga;
+                        sn = gn;
                     }
                 }
                 rc[px] = scale(sc, inv_spp);
@@ -3840,6 +3867,12 @@ fn render_cpu_impl<const SPLIT: bool>(
 /// Start initialising the Metal path tracer (device, shader, tables) on a background thread, so the first
 /// render does not pay for it. No-op when `HB_DEVICE=cpu` or without Metal.
 pub fn prewarm_gpu() {
+    #[cfg(feature = "cuda")]
+    if RenderDevice::Auto.resolve() != RenderDevice::Cpu {
+        std::thread::spawn(|| {
+            let _ = crate::cuda_pt::device_name();
+        });
+    }
     #[cfg(target_os = "macos")]
     if RenderDevice::Auto.resolve() != RenderDevice::Cpu {
         std::thread::spawn(|| {
@@ -3901,13 +3934,40 @@ pub fn denoise_metal_nn(
 /// Name of the Metal GPU the path tracer would use, if any.
 pub fn gpu_device_name() -> Option<String> {
     #[cfg(target_os = "macos")]
-    {
-        crate::metal_pt::device_name()
+    if let Some(n) = crate::metal_pt::device_name() {
+        return Some(n);
     }
-    #[cfg(not(target_os = "macos"))]
-    {
-        None
+    #[cfg(feature = "cuda")]
+    if let Some(n) = crate::cuda_pt::device_name() {
+        return Some(n);
     }
+    None
+}
+
+/// Whether a GPU path tracer (Metal on macOS, OptiX with `--features cuda`) can run here. On macOS this is assumed
+/// (the Metal device is probed lazily, as before); the NVIDIA backend is initialised by this call.
+fn gpu_backend_available() -> bool {
+    if cfg!(target_os = "macos") {
+        return true;
+    }
+    #[cfg(feature = "cuda")]
+    if crate::cuda_pt::available() {
+        return true;
+    }
+    false
+}
+
+/// Denoise NVIDIA renders on the GPU (OIDN on the CUDA device, or the OptiX AOV denoiser; see
+/// `cuda_pt::pick_denoiser`) unless `HB_DENOISER` asks for A-Trous / none.
+#[cfg(feature = "cuda")]
+fn cuda_gpu_denoise() -> bool {
+    !matches!(
+        neoblender_ir::envvar::var("DENOISER")
+            .unwrap_or_default()
+            .to_ascii_lowercase()
+            .as_str(),
+        "atrous" | "a-trous" | "none" | "off" | "0"
+    )
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -3950,8 +4010,8 @@ fn finish_render(
     let mut denoiser = "none";
     let mut denoise_ms = 0.0;
     let mut final_hdr = if let Some((out, ms)) = pre_denoised {
-        // Denoised on the GPU right behind the trace (metal_pt::render).
-        denoiser = "metal-nn";
+        // Denoised on the GPU right behind the trace (metal_pt::render / cuda_pt::render).
+        denoiser = if device == "optix" { "optix" } else { "metal-nn" };
         denoise_ms = ms;
         out
     } else if opts.denoise && w >= 4 && h >= 4 && !denoise_disabled_by_env() {
@@ -4063,7 +4123,7 @@ pub struct AnimRenderStats {
     pub static_reuse_frames: usize,
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", feature = "cuda"))]
 fn resolve_gpu_camera(scene: &Scene, frame: &EvaluatedFrame, aspect: f64) -> (crate::temporal::CameraFrame, f32, f32) {
     let (eye, target, up, cam) = resolve_camera(scene, frame, aspect, None);
     let forward = (target - eye).normalized();
@@ -4116,12 +4176,14 @@ pub(crate) enum PendingAnimFrame {
         // the cached radiance/AOV, not the prior display-converted image.
         source: Option<(crate::metal_pt::PendingGpuFrame, crate::temporal::CameraFrame)>,
     },
+    #[cfg(feature = "cuda")]
+    Cuda(crate::cuda_pt::AnimFrameGpu, crate::temporal::CameraFrame),
 }
 
 /// Serial, ordered history and display conversion, independent of the incremental tracer.
 /// Moving this to a worker lets frame N+1 trace while frame N is temporally filtered and encoded.
 pub(crate) struct AnimPostprocess {
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", feature = "cuda"))]
     temporal: Option<crate::temporal::TemporalFilter>,
     #[cfg(target_os = "macos")]
     metal_post: Option<crate::metal_post::MetalPost>,
@@ -4129,9 +4191,9 @@ pub(crate) struct AnimPostprocess {
     static_epoch: Option<usize>,
     #[cfg(target_os = "macos")]
     static_cache: [Option<(crate::metal_pt::AnimFrameGpu, crate::temporal::CameraFrame)>; 4],
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", feature = "cuda"))]
     width: u32,
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", feature = "cuda"))]
     height: u32,
     pub(crate) temporal_ms: f64,
     pub(crate) tone_ms: f64,
@@ -4140,7 +4202,7 @@ pub(crate) struct AnimPostprocess {
 impl AnimPostprocess {
     fn new(_width: u32, _height: u32, _temporal_stability: bool) -> Self {
         Self {
-            #[cfg(target_os = "macos")]
+            #[cfg(any(target_os = "macos", feature = "cuda"))]
             temporal: _temporal_stability
                 .then(|| crate::temporal::TemporalFilter::new(_width as usize, _height as usize)),
             #[cfg(target_os = "macos")]
@@ -4156,9 +4218,9 @@ impl AnimPostprocess {
             static_epoch: None,
             #[cfg(target_os = "macos")]
             static_cache: std::array::from_fn(|_| None),
-            #[cfg(target_os = "macos")]
+            #[cfg(any(target_os = "macos", feature = "cuda"))]
             width: _width,
-            #[cfg(target_os = "macos")]
+            #[cfg(any(target_os = "macos", feature = "cuda"))]
             height: _height,
             temporal_ms: 0.0,
             tone_ms: 0.0,
@@ -4190,6 +4252,8 @@ impl AnimPostprocess {
                 };
                 Ok(self.finish_gpu(frame, cam))
             }
+            #[cfg(feature = "cuda")]
+            PendingAnimFrame::Cuda(frame_out, cam_main) => Ok(self.finish_cuda(frame_out, cam_main)),
         }
     }
 
@@ -4238,6 +4302,46 @@ impl AnimPostprocess {
         self.tone_ms += tone_start.elapsed().as_secs_f64() * 1e3;
         img
     }
+
+    /// Temporal filtering (optional) and the AgX display transform of an NVIDIA frame (same as `finish_gpu`).
+    #[cfg(feature = "cuda")]
+    fn finish_cuda(
+        &mut self,
+        frame_out: crate::cuda_pt::AnimFrameGpu,
+        cam_main: crate::temporal::CameraFrame,
+    ) -> ImageBuffer {
+        if let Some(rgba) = frame_out.rgba {
+            // Temporal filter and display transform already ran on the GPU.
+            let mut img = ImageBuffer::new(self.width, self.height, [0, 0, 0, 255]);
+            img.rgba = rgba;
+            return img;
+        }
+        let final_hdr: &[[f32; 3]] = if let Some(ref mut tf) = self.temporal {
+            let ttf = Instant::now();
+            let filtered = tf.filter_frame(
+                &cam_main,
+                &frame_out.hdr_color,
+                frame_out.albedo,
+                frame_out.normal,
+                frame_out.depth,
+            );
+            self.temporal_ms += ttf.elapsed().as_secs_f64() * 1e3;
+            filtered
+        } else {
+            &frame_out.hdr_color
+        };
+        let tone_start = Instant::now();
+        let wu = self.width as usize;
+        let mut img = ImageBuffer::new(self.width, self.height, [0, 0, 0, 255]);
+        img.rgba.par_chunks_mut(wu * 4).enumerate().for_each(|(y, row)| {
+            for x in 0..wu {
+                let p = display_rgba8(final_hdr[y * wu + x], ViewTransform::AgX, 0.0);
+                row[x * 4..x * 4 + 4].copy_from_slice(&p);
+            }
+        });
+        self.tone_ms += tone_start.elapsed().as_secs_f64() * 1e3;
+        img
+    }
 }
 
 /// Persistent incremental path-trace renderer for animation sequences:
@@ -4245,7 +4349,7 @@ impl AnimPostprocess {
 /// incrementally updates only moved objects per frame, supports camera + object shutter motion blur,
 /// and applies screen-space temporal reprojection with variance clamping to eliminate denoiser flicker.
 pub struct AnimSequenceRenderer {
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", feature = "cuda"))]
     inc: crate::bvh::IncrementalSceneTris,
     #[cfg(target_os = "macos")]
     gpu: Option<crate::metal_pt::GpuAnimSession>,
@@ -4253,6 +4357,9 @@ pub struct AnimSequenceRenderer {
     secondary: Option<(crate::bvh::IncrementalSceneTris, crate::metal_pt::GpuAnimSession)>,
     #[cfg(target_os = "macos")]
     zero_copy_post: Option<crate::metal_post::MetalPost>,
+    /// NVIDIA session (`--features cuda`), used when there is no Metal session.
+    #[cfg(feature = "cuda")]
+    cuda: Option<crate::cuda_pt::GpuAnimSession>,
     temporal_enabled: bool,
     postprocess: Option<AnimPostprocess>,
     width: u32,
@@ -4299,6 +4406,7 @@ impl AnimSequenceRenderer {
     ) -> Self {
         let w = width.max(1);
         let h = height.max(1);
+        #[cfg_attr(not(any(target_os = "macos", feature = "cuda")), allow(unused_variables))]
         let inc = crate::bvh::IncrementalSceneTris::new(scene, first_frame);
         let total_tris = inc.tris.len();
 
@@ -4392,13 +4500,35 @@ impl AnimSequenceRenderer {
         };
 
         #[cfg(target_os = "macos")]
-        let used_gpu = gpu.is_some();
+        let metal_ok = gpu.is_some();
         #[cfg(not(target_os = "macos"))]
-        let used_gpu = false;
+        let metal_ok = false;
         #[cfg(target_os = "macos")]
         let gpu_pipeline_slots = usize::from(gpu.is_some()) + usize::from(secondary.is_some());
         #[cfg(not(target_os = "macos"))]
         let gpu_pipeline_slots = 0;
+        #[cfg(feature = "cuda")]
+        let cuda = if !metal_ok
+            && RenderDevice::Auto.resolve() != RenderDevice::Cpu
+            && !inc.tris.is_empty()
+            && scene.environment.bloom.is_none()
+            && crate::cuda_pt::available()
+        {
+            let ctx = anim_ctx(scene, &inc, h);
+            match crate::cuda_pt::GpuAnimSession::new(&ctx) {
+                Ok(s) => Some(s),
+                Err(e) => {
+                    eprintln!("hb: NVIDIA animation session unavailable ({e}); using CPU");
+                    None
+                }
+            }
+        } else {
+            None
+        };
+        #[cfg(feature = "cuda")]
+        let used_gpu = metal_ok || cuda.is_some();
+        #[cfg(not(feature = "cuda"))]
+        let used_gpu = metal_ok;
 
         #[cfg(target_os = "macos")]
         let zero_copy_post = if used_gpu
@@ -4421,7 +4551,7 @@ impl AnimSequenceRenderer {
         let postprocess = Some(AnimPostprocess::new(w, h, temporal_stability));
 
         Self {
-            #[cfg(target_os = "macos")]
+            #[cfg(any(target_os = "macos", feature = "cuda"))]
             inc,
             #[cfg(target_os = "macos")]
             gpu,
@@ -4429,6 +4559,8 @@ impl AnimSequenceRenderer {
             secondary,
             #[cfg(target_os = "macos")]
             zero_copy_post,
+            #[cfg(feature = "cuda")]
+            cuda,
             temporal_enabled: temporal_stability,
             postprocess,
             width: w,
@@ -4524,9 +4656,9 @@ impl AnimSequenceRenderer {
     ) -> PendingAnimFrame {
         let w = self.width;
         let h = self.height;
-        #[cfg(target_os = "macos")]
+        #[cfg(any(target_os = "macos", feature = "cuda"))]
         let aspect = w as f64 / h as f64;
-        #[cfg(not(target_os = "macos"))]
+        #[cfg(not(any(target_os = "macos", feature = "cuda")))]
         let _ = (next_frame_for_cam_blur, shutter_subframes);
         // Correlated low-discrepancy 4-frame seed cycle eliminates white-noise boiling across frames.
         let seed = if self.temporal_enabled {
@@ -4661,6 +4793,13 @@ impl AnimSequenceRenderer {
             }
         }
 
+        #[cfg(feature = "cuda")]
+        if let Some(pending) =
+            self.trace_frame_cuda(scene, frame, next_frame_for_cam_blur, shutter_subframes, seed, aspect)
+        {
+            return pending;
+        }
+
         // CPU fallback
         self.stats.frames_rendered += 1;
         let opts = PathTraceOptions {
@@ -4673,5 +4812,209 @@ impl AnimSequenceRenderer {
             ..PathTraceOptions::default()
         };
         PendingAnimFrame::Ready(render_pathtrace(scene, frame, &opts))
+    }
+    /// NVIDIA path of [`Self::trace_frame`] (same sub-step scheme as the Metal session). `None` when there is no
+    /// NVIDIA session or it failed (the caller falls back to the CPU).
+    #[cfg(feature = "cuda")]
+    fn trace_frame_cuda(
+        &mut self,
+        scene: &Scene,
+        frame: &EvaluatedFrame,
+        next_frame_for_cam_blur: Option<&EvaluatedFrame>,
+        shutter_subframes: &[EvaluatedFrame],
+        seed: u32,
+        aspect: f64,
+    ) -> Option<PendingAnimFrame> {
+        let w = self.width;
+        let h = self.height;
+        let gpu = self.cuda.as_mut()?;
+        let (cam_main, ap_main, foc_main) = resolve_gpu_camera(scene, frame, aspect);
+        let to_pt_cam = |cf: &crate::temporal::CameraFrame, ap: f32, foc: f32| crate::cuda_pt::Camera {
+            eye: cf.eye,
+            fwd: cf.fwd,
+            right: cf.right,
+            up: cf.up,
+            half_w: cf.half_w,
+            half_h: cf.half_h,
+            aperture: ap,
+            focus: foc,
+        };
+        let need_aovs = self.temporal_enabled;
+        let mut result_gpu = None;
+        let mut failed = false;
+        if shutter_subframes.len() >= 2 && self.samples >= 2 {
+            let m = shutter_subframes.len().min(self.samples as usize);
+            let base_spp = self.samples / m as u32;
+            let rem = self.samples % m as u32;
+            let mut s_cursor = 0u32;
+            for sub_i in 0..m {
+                let s_cnt = base_spp + u32::from((sub_i as u32) < rem);
+                let sf0 = &shutter_subframes[sub_i];
+                let sf1 = shutter_subframes.get(sub_i + 1).or(next_frame_for_cam_blur);
+                let tu = Instant::now();
+                let upd = self.inc.update_frame(scene, sf0);
+                if gpu
+                    .update_dirty(&self.inc.tris, &self.inc.obj_inv, &upd.dirty_ranges)
+                    .is_err()
+                {
+                    failed = true;
+                    break;
+                }
+                self.stats.update_ms += tu.elapsed().as_secs_f64() * 1e3;
+                self.stats.total_moved_tris += upd.moved_tris;
+                let (c0, ap0, foc0) = resolve_gpu_camera(scene, sf0, aspect);
+                let pt_c0 = to_pt_cam(&c0, ap0, foc0);
+                let pt_c1 = sf1.map(|f1| {
+                    let (c1, ap1, foc1) = resolve_gpu_camera(scene, f1, aspect);
+                    to_pt_cam(&c1, ap1, foc1)
+                });
+                let tt = Instant::now();
+                let is_last = sub_i + 1 == m;
+                match gpu.trace_substep(
+                    &pt_c0,
+                    pt_c1.as_ref(),
+                    w,
+                    h,
+                    s_cursor,
+                    s_cnt,
+                    self.samples,
+                    seed,
+                    self.denoise,
+                    is_last,
+                    need_aovs,
+                    &cam_main,
+                ) {
+                    Ok(Some(out)) => result_gpu = Some(out),
+                    Ok(None) => {}
+                    Err(e) => {
+                        eprintln!("hb: NVIDIA frame failed ({e}); using CPU");
+                        failed = true;
+                        break;
+                    }
+                }
+                self.stats.trace_ms += tt.elapsed().as_secs_f64() * 1e3;
+                s_cursor += s_cnt;
+            }
+        } else {
+            let tu = Instant::now();
+            let upd = self.inc.update_frame(scene, frame);
+            failed = gpu
+                .update_dirty(&self.inc.tris, &self.inc.obj_inv, &upd.dirty_ranges)
+                .is_err();
+            self.stats.update_ms += tu.elapsed().as_secs_f64() * 1e3;
+            self.stats.total_moved_tris += upd.moved_tris;
+            if !failed {
+                let pt_c0 = to_pt_cam(&cam_main, ap_main, foc_main);
+                let pt_c1 = next_frame_for_cam_blur.map(|f1| {
+                    let (c1, ap1, foc1) = resolve_gpu_camera(scene, f1, aspect);
+                    to_pt_cam(&c1, ap1, foc1)
+                });
+                let tt = Instant::now();
+                match gpu.trace_substep(
+                    &pt_c0,
+                    pt_c1.as_ref(),
+                    w,
+                    h,
+                    0,
+                    self.samples,
+                    self.samples,
+                    seed,
+                    self.denoise,
+                    true,
+                    need_aovs,
+                    &cam_main,
+                ) {
+                    Ok(out) => result_gpu = out,
+                    Err(e) => {
+                        eprintln!("hb: NVIDIA frame failed ({e}); using CPU");
+                        failed = true;
+                    }
+                }
+                self.stats.trace_ms += tt.elapsed().as_secs_f64() * 1e3;
+            }
+        }
+        self.stats.build_gpu_ms = gpu.profile.build_gpu_ms;
+        self.stats.refit_gpu_ms = gpu.profile.refit_gpu_ms;
+        self.stats.trace_gpu_ms = gpu.profile.trace_gpu_ms;
+        self.stats.denoise_gpu_ms = gpu.profile.denoise_gpu_ms;
+        self.stats.readback_cpu_ms = gpu.profile.readback_cpu_ms;
+        self.stats.builds = gpu.profile.builds;
+        self.stats.refits = gpu.profile.refits;
+        if failed {
+            // Do not keep a half-updated session around; later frames go to the CPU.
+            self.cuda = None;
+            return None;
+        }
+        let frame_out = result_gpu?;
+        self.stats.frames_rendered += 1;
+        Some(PendingAnimFrame::Cuda(frame_out, cam_main))
+    }
+}
+
+/// Path-tracer context of an animation session's first frame (materials, world, lights; the triangles are the
+/// incremental set, updated per frame by the session).
+#[cfg(feature = "cuda")]
+fn anim_ctx<'a>(scene: &Scene, inc: &crate::bvh::IncrementalSceneTris, h: u32) -> Ctx<'a> {
+    let mats: Vec<MatInfo> = inc
+        .materials
+        .iter()
+        .map(|m| {
+            let emission = scale(m.emission, m.emission_strength.max(0.0));
+            let transparency = (1.0 - m.alpha.clamp(0.0, 1.0)).clamp(0.0, 1.0);
+            let bump = bump_params(&m.procedural);
+            let has_proc = !matches!(m.procedural, ProceduralTex::None);
+            MatInfo {
+                m: m.clone(),
+                maps: m.maps.as_ref().map(LoadedMaps::load),
+                emission,
+                transparency,
+                bump,
+                has_proc,
+            }
+        })
+        .collect();
+    let env = cached_env_map(&scene.environment);
+    let radius = scene_radius_from_tris(&inc.tris);
+    let lights = build_lights(scene, &inc.tris, radius, &mats, &env);
+    let _ = tables();
+    Ctx {
+        tris: inc.tris.clone(),
+        cpu_bvh: OnceLock::new(),
+        contacts: OnceLock::new(),
+        bvh4: OnceLock::new(),
+        mats,
+        obj_inv: inc.obj_inv.clone(),
+        env,
+        lights,
+        max_bounce: 12,
+        pixel_spread: 1.0 / h as f32,
+        camera_background: scene.environment.camera_background,
+        camera_background_map: scene
+            .environment
+            .camera_background_map
+            .as_ref()
+            .and_then(crate::textures::LoadedMap::load),
+        // The NVIDIA kernels take the camera basis per frame from the launch parameters.
+        camera_basis: None,
+        raster_fog: scene.environment.raster_fog.clone(),
+        raster_ambient: scene
+            .environment
+            .raster_lighting
+            .as_ref()
+            .map_or([0.; 3], |r| r.ambient),
+        raster_emission_visible: scene
+            .environment
+            .raster_lighting
+            .as_ref()
+            .is_some_and(|r| r.emission_visible_only),
+        raster_direct_rough: scene
+            .environment
+            .raster_lighting
+            .as_ref()
+            .is_some_and(|r| r.direct_rough),
+        fog_density: scene.environment.fog_density.max(0.0),
+        fog_color: scene.environment.fog_color,
+        fog_anisotropy: scene.environment.fog_anisotropy.clamp(-0.95, 0.95),
+        _p: std::marker::PhantomData,
     }
 }

@@ -112,7 +112,7 @@ pub(crate) fn run_main(mut args: Vec<String>) -> i32 {
     let command = args.get(1).cloned().unwrap_or_default();
     let wants_json = matches!(
         command.as_str(),
-        "eval" | "render" | "bpy" | "three" | "inspect" | "blender" | "daemon"
+        "eval" | "render" | "bpy" | "three" | "inspect" | "blender" | "daemon" | "doctor"
     ) && args.iter().any(|a| a == "--json");
     if wants_json {
         args.retain(|a| a != "--json");
@@ -193,6 +193,7 @@ fn run(args: &[String]) -> Result<(), String> {
         }
         "blender" => cmd_blender(&args[2..]),
         "daemon" => daemon::command(&args[2..]),
+        "doctor" => cmd_doctor(&args[2..]),
         "skill" => {
             print!("{}", SKILL_DOC);
             Ok(())
@@ -831,6 +832,76 @@ fn cmd_inspect(args: &[String]) -> Result<(), String> {
     Ok(())
 }
 
+/// `neoblender doctor [--json] [--warm]`: what this machine renders with (GPU backend, denoisers, Blender, AgX LUT,
+/// adaptive sampling defaults, CPU-only features), so an agent can check its environment in one call. `--warm`
+/// compiles the GPU kernels now instead of on the first render. With `--json` the report is the `environment`
+/// field of the usual `neoblender-cli-v1` document.
+fn cmd_doctor(args: &[String]) -> Result<(), String> {
+    let warm = args.iter().any(|a| a == "--warm");
+    let mut v = neoblender_render::diagnostics(warm);
+    v["blender"] = match BlenderBridge::discover(None) {
+        Ok(b) => serde_json::json!({ "found": true, "binary": b.blender_bin.to_string_lossy() }),
+        Err(e) => serde_json::json!({ "found": false, "error": e }),
+    };
+    if json_mode() {
+        report_field("environment", v);
+        return Ok(());
+    }
+    let s = |p: &serde_json::Value| match p {
+        serde_json::Value::String(t) => t.clone(),
+        serde_json::Value::Null => "none".into(),
+        other => other.to_string(),
+    };
+    println!(
+        "neoblender {} ({} {})",
+        s(&v["version"]),
+        s(&v["platform"]["os"]),
+        s(&v["platform"]["arch"])
+    );
+    println!(
+        "path tracer : {}{}",
+        match v["gpu"]["backend"].as_str() {
+            Some(b) => format!("{b} on {}", s(&v["gpu"]["name"])),
+            None => "CPU".into(),
+        },
+        v["gpu"]["warm_ms"]
+            .as_f64()
+            .map_or(String::new(), |ms| format!(" (kernels warmed in {:.1} s)", ms / 1e3))
+    );
+    println!(
+        "denoisers   : GPU {}, OIDN on GPU {}, OIDN on CPU {}",
+        s(&v["denoisers"]["gpu"]),
+        if v["denoisers"]["oidn_gpu"] == true {
+            "yes"
+        } else {
+            "no"
+        },
+        s(&v["denoisers"]["oidn_cpu"])
+    );
+    println!(
+        "Blender     : {}",
+        if v["blender"]["found"] == true {
+            s(&v["blender"]["binary"])
+        } else {
+            s(&v["blender"]["error"])
+        }
+    );
+    println!(
+        "AgX LUT     : {}",
+        if v["agx_lut"] == true {
+            "Blender's"
+        } else {
+            "analytic fit"
+        }
+    );
+    println!("cache       : {}", s(&v["cache_dir"]));
+    println!("adaptive    : {}", s(&v["adaptive_sampling"]["default"]));
+    for n in v["notes"].as_array().into_iter().flatten() {
+        println!("note        : {}", s(n));
+    }
+    Ok(())
+}
+
 fn cmd_blender(args: &[String]) -> Result<(), String> {
     let sub = args.first().map(|s| s.as_str()).unwrap_or("ping");
     let b = BlenderBridge::discover(None)?;
@@ -884,6 +955,7 @@ USAGE:
   neoblender daemon start|stop|status [--idle-timeout SECS]
                            Keep a warm render process: eval/render reuse its GPU (same output;
                            NEOBLENDER_DAEMON=0 disables, =auto starts it on demand)
+  neoblender doctor [--json] [--warm]  GPU backend, denoisers, Blender, AgX LUT, CPU-only features; --warm compiles GPU kernels now
   hb skill                 Print agent DSL cheatsheet (SKILL.md)",
         env!("CARGO_PKG_VERSION")
     );

@@ -19,7 +19,11 @@ pub mod tonemap;
 // No dlopen on wasm32: the stub always reports OIDN unavailable, so the A-Trous fallback is used.
 pub mod blender_prep;
 mod bloom;
+mod cache_dir;
+#[cfg(feature = "cuda")]
+mod cuda_pt;
 pub mod denoiser;
+mod diagnostics;
 pub mod image;
 #[cfg(target_os = "macos")]
 mod metal_nn;
@@ -40,6 +44,7 @@ pub mod video;
 pub use blender_prep::{baked_world_hdr, prepare_scene_for_blender};
 pub use bvh::{Bvh, BvhNode, PackedTri, RayHit};
 pub use denoiser::{denoise_atrous, DenoiseBuffers};
+pub use diagnostics::diagnostics;
 pub use image::{aces_tonemap, hdr_to_rgba8, linear_to_srgb, linear_to_srgb_u8, ImageBuffer};
 pub use pathtracer::{
     denoise_metal_nn, gpu_device_name, leave_persistent, prepare_persistent, prepare_resident, prewarm_gpu,
@@ -513,13 +518,13 @@ mod tests {
         );
     }
 
-    /// The Metal kernel is a port of the CPU tracer with the same sampler, so the two must give the same
+    /// The Metal and NVIDIA kernels are ports of the CPU tracer with the same sampler, so they must give the same
     /// image up to float rounding (glass, alpha, emission, procedural bump, DoF all exercised).
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", feature = "cuda"))]
     #[test]
     fn gpu_matches_cpu() {
         if crate::gpu_device_name().is_none() {
-            eprintln!("no Metal ray-tracing device; skipping");
+            eprintln!("no GPU path tracer (Metal ray tracing / NVIDIA OptiX); skipping");
             return;
         }
         let mut scene = build_rich_test_scene();
@@ -541,7 +546,8 @@ mod tests {
             let (cpu, sc) = render_pathtrace_with_stats(&scene, &frame, &opts);
             opts.device = crate::RenderDevice::Gpu;
             let (gpu, sg) = render_pathtrace_with_stats(&scene, &frame, &opts);
-            assert_eq!((sc.device, sg.device), ("cpu", "metal"));
+            assert_eq!(sc.device, "cpu");
+            assert!(matches!(sg.device, "metal" | "optix"), "GPU device {}", sg.device);
             let mse: f64 = cpu
                 .rgba
                 .iter()
@@ -608,8 +614,8 @@ mod tests {
 
     /// Source image-map sampling (shared PNG, separate color/data roles, UV
     /// transform, wrap, cutout, alpha, fog and background) must actually use
-    /// Metal, not silently fall back to CPU. No bundled third-party asset.
-    #[cfg(target_os = "macos")]
+    /// the GPU (Metal or NVIDIA), not silently fall back to CPU. No bundled third-party asset.
+    #[cfg(any(target_os = "macos", feature = "cuda"))]
     #[test]
     fn gpu_matches_cpu_image_maps() {
         if crate::gpu_device_name().is_none() {
@@ -686,7 +692,8 @@ mod tests {
         let (cpu, sc) = render_pathtrace_with_stats(&scene, &frame, &opts);
         opts.device = crate::RenderDevice::Gpu;
         let (gpu, sg) = render_pathtrace_with_stats(&scene, &frame, &opts);
-        assert_eq!((sc.device, sg.device), ("cpu", "metal"));
+        assert_eq!(sc.device, "cpu");
+        assert!(matches!(sg.device, "metal" | "optix"), "GPU device {}", sg.device);
         let mse = cpu
             .rgba
             .iter()
@@ -695,13 +702,143 @@ mod tests {
             .sum::<f64>()
             / cpu.rgba.len() as f64;
         let psnr = 10. * (255f64 * 255. / mse.max(1e-12)).log10();
-        eprintln!("image maps Metal/CPU PSNR {psnr:.2} dB");
+        eprintln!("image maps {}/CPU PSNR {psnr:.2} dB", sg.device);
         assert!(psnr > 34., "image maps diverge: {psnr:.2} dB");
         let mut anim = crate::pathtracer::AnimSequenceRenderer::new(&scene, &frame, 96, 64, 4, true, true);
+        #[cfg(target_os = "macos")]
         assert!(anim.stats.gpu_pipeline_slots > 0);
         let out = anim.render_frame(&scene, &frame, None, &[], 0);
         assert_eq!((out.width, out.height), (96, 64));
         let _ = std::fs::remove_file(path);
+    }
+
+    /// three.js source-light replay (ambient on the camera hit, camera-only emission, direct-only rough surfaces)
+    /// and a solid camera background on the NVIDIA kernels against the CPU.
+    #[cfg(feature = "cuda")]
+    #[test]
+    fn cuda_matches_cpu_source_lighting() {
+        if crate::gpu_device_name().is_none() {
+            return;
+        }
+        let mut scene = build_rich_test_scene();
+        scene.environment.raster_lighting = Some(neoblender_ir::RasterLighting {
+            ambient: [0.08, 0.07, 0.06],
+            emission_visible_only: true,
+            direct_rough: true,
+        });
+        scene.environment.camera_background = Some([0.2, 0.3, 0.45]);
+        let frame = evaluate_static(&scene, 0., &BTreeMap::new());
+        let mut opts = PathTraceOptions {
+            width: 160,
+            height: 120,
+            samples: 64,
+            denoise: false,
+            seed: 9,
+            device: crate::RenderDevice::Cpu,
+            ..Default::default()
+        };
+        let (cpu, sc) = render_pathtrace_with_stats(&scene, &frame, &opts);
+        opts.device = crate::RenderDevice::Gpu;
+        let (gpu, sg) = render_pathtrace_with_stats(&scene, &frame, &opts);
+        assert_eq!((sc.device, sg.device), ("cpu", "optix"));
+        let mse = cpu
+            .rgba
+            .iter()
+            .zip(&gpu.rgba)
+            .map(|(a, b)| (*a as f64 - *b as f64).powi(2))
+            .sum::<f64>()
+            / cpu.rgba.len() as f64;
+        let psnr = 10. * (255f64 * 255. / mse.max(1e-12)).log10();
+        eprintln!("source lighting optix/CPU PSNR {psnr:.2} dB");
+        assert!(psnr > 38., "source lighting diverges: {psnr:.2} dB");
+    }
+
+    /// Captured physical thickness on the NVIDIA kernels against the CPU: a smooth zero-thickness sheet (Fresnel
+    /// reflection or straight-through) and a positive thickness with Beer-Lambert tint on entry.
+    #[cfg(feature = "cuda")]
+    #[test]
+    fn cuda_matches_cpu_thickness() {
+        if crate::gpu_device_name().is_none() {
+            return;
+        }
+        let mut scene = build_rich_test_scene();
+        {
+            let g = scene.materials.get_mut("glass_mat").unwrap();
+            g.transmission = 1.0;
+            g.roughness = 0.0;
+            g.metallic = 0.0;
+            g.clearcoat = 0.0;
+            g.thickness = Some(0.0);
+        }
+        {
+            let m = scene.materials.get_mut("marble_mat").unwrap();
+            m.transmission = 1.0;
+            m.roughness = 0.1;
+            m.thickness = Some(0.4);
+            m.attenuation_distance = Some(0.5);
+            m.attenuation_color = Some([0.9, 0.5, 0.3]);
+        }
+        let frame = evaluate_static(&scene, 0., &BTreeMap::new());
+        let mut opts = PathTraceOptions {
+            width: 160,
+            height: 120,
+            samples: 64,
+            denoise: false,
+            seed: 9,
+            device: crate::RenderDevice::Cpu,
+            ..Default::default()
+        };
+        let (cpu, sc) = render_pathtrace_with_stats(&scene, &frame, &opts);
+        opts.device = crate::RenderDevice::Gpu;
+        let (gpu, sg) = render_pathtrace_with_stats(&scene, &frame, &opts);
+        assert_eq!((sc.device, sg.device), ("cpu", "optix"));
+        let mse = cpu
+            .rgba
+            .iter()
+            .zip(&gpu.rgba)
+            .map(|(a, b)| (*a as f64 - *b as f64).powi(2))
+            .sum::<f64>()
+            / cpu.rgba.len() as f64;
+        let psnr = 10. * (255f64 * 255. / mse.max(1e-12)).log10();
+        eprintln!("thickness optix/CPU PSNR {psnr:.2} dB");
+        assert!(psnr > 40., "thickness diverges: {psnr:.2} dB");
+    }
+
+    /// Adaptive sampling (crate::adaptive) on the NVIDIA wavefront against the CPU: same criterion, so nearly the
+    /// same pixels stop; the images must still agree.
+    #[cfg(feature = "cuda")]
+    #[test]
+    fn cuda_matches_cpu_adaptive() {
+        if crate::gpu_device_name().is_none() {
+            return;
+        }
+        let scene = build_rich_test_scene();
+        let frame = evaluate_static(&scene, 0., &BTreeMap::new());
+        crate::adaptive::TEST_THRESHOLD.with(|c| c.set(Some(0.05)));
+        let mut opts = PathTraceOptions {
+            width: 160,
+            height: 120,
+            samples: 160,
+            denoise: false,
+            seed: 9,
+            device: crate::RenderDevice::Cpu,
+            ..Default::default()
+        };
+        let (cpu, _) = render_pathtrace_with_stats(&scene, &frame, &opts);
+        opts.device = crate::RenderDevice::Gpu;
+        let (gpu, sg) = render_pathtrace_with_stats(&scene, &frame, &opts);
+        crate::adaptive::TEST_THRESHOLD.with(|c| c.set(None));
+        assert_eq!(sg.device, "optix");
+        let mse = cpu
+            .rgba
+            .iter()
+            .zip(&gpu.rgba)
+            .map(|(a, b)| (*a as f64 - *b as f64).powi(2))
+            .sum::<f64>()
+            / cpu.rgba.len() as f64;
+        let psnr = 10. * (255f64 * 255. / mse.max(1e-12)).log10();
+        eprintln!("adaptive optix/CPU PSNR {psnr:.2} dB");
+        assert!(psnr > 40., "adaptive diverges: {psnr:.2} dB");
     }
 
     /// Two in-flight geometry/accumulation slots must not render an earlier

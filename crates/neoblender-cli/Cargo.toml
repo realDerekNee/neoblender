@@ -35,3 +35,5 @@ libc = "0.2"
 
 [features]
 portable-math = ["dep:libm"]
+# NVIDIA GPU path tracer (OptiX + CUDA); see crates/neoblender-render/Cargo.toml.
+cuda = ["neoblender-render/cuda"]

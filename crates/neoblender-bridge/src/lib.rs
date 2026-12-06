@@ -11,7 +11,9 @@ use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
 use std::env;
 use std::fs::{self, OpenOptions};
+#[cfg(unix)]
 use std::io::{BufRead, BufReader, Write};
+#[cfg(unix)]
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -402,6 +404,11 @@ impl Drop for TempFileGuard {
     }
 }
 
+/// The daemon talks JSON-RPC over a Unix domain socket; on Windows the bridge is not available yet (native rendering,
+/// GLB / USD export and the NVIDIA path tracer do not need it).
+const WINDOWS_UNSUPPORTED: &str =
+    "the persistent Blender bridge uses Unix domain sockets and is not available on Windows yet";
+
 fn is_executable_file(p: &Path) -> bool {
     if !p.is_file() {
         return false;
@@ -652,9 +659,11 @@ impl BlenderBridge {
 
     /// Start (or reuse) the resident daemon.
     fn ensure_daemon(&self) -> Result<(), String> {
-        use std::os::unix::ffi::OsStrExt;
+        if !cfg!(unix) {
+            return Err(WINDOWS_UNSUPPORTED.into());
+        }
         let max_len = if cfg!(target_os = "macos") { 103 } else { 107 };
-        if self.socket_path.as_os_str().as_bytes().len() > max_len {
+        if self.socket_path.as_os_str().len() > max_len {
             return Err(format!(
                 "Blender socket path is too long; set NEOBLENDER_BLENDER_SOCKET to a short path under /tmp: {}",
                 self.socket_path.display()
@@ -1042,6 +1051,12 @@ impl BlenderBridge {
         }
     }
 
+    #[cfg(not(unix))]
+    fn rpc_once(&self, _method: &str, _params: Value, _timeout: Duration) -> Result<Value, String> {
+        Err(WINDOWS_UNSUPPORTED.into())
+    }
+
+    #[cfg(unix)]
     fn rpc_once(&self, method: &str, params: Value, timeout: Duration) -> Result<Value, String> {
         let mut stream = UnixStream::connect(&self.socket_path).map_err(|e| {
             format!(

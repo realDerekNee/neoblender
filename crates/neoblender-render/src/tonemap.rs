@@ -96,6 +96,21 @@ fn candidate_lut_paths() -> Vec<PathBuf> {
     for linux in ["/usr/share/blender", "/opt/blender"] {
         roots.push(PathBuf::from(linux));
     }
+    // Windows installs: C:\Program Files\Blender Foundation\Blender 5.x\<version>\datafiles
+    for var in ["ProgramFiles", "ProgramW6432"] {
+        if let Some(pf) = std::env::var_os(var) {
+            if let Ok(rd) = std::fs::read_dir(Path::new(&pf).join("Blender Foundation")) {
+                roots.extend(rd.flatten().map(|e| e.path()));
+            }
+        }
+    }
+    // A Blender install the bridge is pointed at (Linux / Windows tarballs keep `<version>/datafiles` next to the
+    // executable).
+    for var in ["NEOBLENDER_BLENDER", "HYPERBLEND_BLENDER"] {
+        if let Some(dir) = std::env::var_os(var).and_then(|b| PathBuf::from(b).parent().map(Path::to_path_buf)) {
+            roots.push(dir);
+        }
+    }
     for r in roots {
         if let Ok(rd) = std::fs::read_dir(&r) {
             let mut vers: Vec<PathBuf> = rd
@@ -113,8 +128,7 @@ fn candidate_lut_paths() -> Vec<PathBuf> {
 }
 
 fn cache_path() -> Option<PathBuf> {
-    let home = std::env::var("HOME").ok()?;
-    Some(Path::new(&home).join(".cache/neoblender/agx_base_srgb.f32"))
+    Some(crate::cache_dir::neoblender_cache_dir().join("agx_base_srgb.f32"))
 }
 
 fn parse_cube(text: &str) -> Option<AgxLut> {
@@ -218,6 +232,19 @@ pub(crate) fn agx_gpu_lut() -> Option<(u32, &'static [[f32; 3]], [[f32; 4]; 3], 
         [LOG2_MIN, LOG2_MAX, 0., 0.],
     ))
 }
+
+/// Blender's AgX Base sRGB LUT as loaded for [`display_encode`]: size `n` and `n^3` RGB entries indexed
+/// `(r * n + g) * n + b` (GPU display transforms upload it).
+#[allow(dead_code)]
+pub(crate) fn agx_lut() -> Option<(usize, &'static [[f32; 3]])> {
+    LUT.get_or_init(load_lut).as_ref().map(|l| (l.n, l.data.as_slice()))
+}
+
+/// Constants of the LUT path of [`display_encode`] (Rec.709 -> AgX log encoding), shared with GPU ports.
+#[allow(dead_code)]
+pub(crate) const AGX_LOG2_RANGE: (f32, f32) = (LOG2_MIN, LOG2_MAX);
+#[allow(dead_code)]
+pub(crate) const AGX_REC709_TO_EGAMUT: [[f32; 3]; 3] = REC709_TO_EGAMUT;
 
 impl AgxLut {
     #[inline]

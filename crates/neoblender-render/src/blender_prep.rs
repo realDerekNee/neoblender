@@ -13,11 +13,7 @@ use std::hash::{Hash, Hasher};
 use std::path::PathBuf;
 
 fn cache_dir() -> PathBuf {
-    if let Ok(d) = neoblender_ir::envvar::var("CACHE_DIR") {
-        return PathBuf::from(d);
-    }
-    let home = std::env::var("HOME").unwrap_or_else(|_| "/tmp".into());
-    PathBuf::from(home).join(".cache/neoblender")
+    crate::cache_dir::neoblender_cache_dir()
 }
 
 /// Path of the baked world map for `scene.environment` (baking it on first use). `None` for solid colours
@@ -33,12 +29,29 @@ pub fn baked_world_hdr(scene: &Scene) -> Option<PathBuf> {
     let mut h = DefaultHasher::new();
     key.hash(&mut h);
     "envmap-v1-1024x512".hash(&mut h);
-    let path = cache_dir().join("env").join(format!("{:016x}.hdr", h.finish()));
-    if !path.is_file() {
-        let map = EnvMap::from_environment(&unit);
-        map.write_hdr(&path).ok()?;
+    let name = format!("{:016x}.hdr", h.finish());
+    // The cache, else the temp directory: a cache the user cannot write (e.g. created by another account) must not
+    // silently leave the bridge with its approximate gradient world, which lights the .blend differently.
+    let mut map = None;
+    let mut failed = Vec::new();
+    for dir in [cache_dir().join("env"), std::env::temp_dir().join("neoblender-env")] {
+        let path = dir.join(&name);
+        if path.is_file() {
+            return Some(path);
+        }
+        match map
+            .get_or_insert_with(|| EnvMap::from_environment(&unit))
+            .write_hdr(&path)
+        {
+            Ok(()) => return Some(path),
+            Err(e) => failed.push(format!("{}: {e}", path.display())),
+        }
     }
-    Some(path)
+    eprintln!(
+        "neoblender: could not bake the world map ({}); the .blend uses an approximate gradient world instead",
+        failed.join("; ")
+    );
+    None
 }
 
 /// Clone of `scene` with auto-framed cameras resolved and the world baked, ready for the bridge.

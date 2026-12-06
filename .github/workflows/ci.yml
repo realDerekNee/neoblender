@@ -28,6 +28,8 @@ jobs:
         env:
           RUSTDOCFLAGS: -D warnings
         run: cargo doc --no-deps --workspace
+      - name: NVIDIA backend compiles without a GPU (stub build of --features cuda)
+        run: cargo clippy -p neoblender-render -p neoblender-cli --features neoblender-render/cuda --all-targets -- -A clippy::all -D clippy::correctness -D clippy::suspicious -D warnings
 
   test-macos:
     name: Metal renderer tests (macOS Apple Silicon)

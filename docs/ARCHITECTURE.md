@@ -66,7 +66,12 @@ On macOS with a ray-tracing GPU, `metal_pt.rs` uploads the scene (cached across 
 - **World Volumetrics**: Homogeneous world scattering (`env(..., fog=..., fog_color=..., fog_anisotropy=...)`)
   uses 3-channel spectral MIS distance sampling, Henyey-Greenstein phase sampling, and volumetric NEE.
 
-Both CPU and GPU devices use the same Owen-scrambled Sobol sampler and AgX view transform (`gpu_matches_cpu`
+With `--features cuda`, `cuda_pt.rs` + `src/cuda/` add an NVIDIA device (Linux / Windows): OptiX (RT-core) intersection
+programs and CUDA shading kernels in the same wavefront structure (OptiX `wf_intersect` -> `wf_shade` -> OptiX
+`wf_shadow` per bounce, camera rays recomputed in bounce 0 instead of a generation pass, then `wf_resolve`), refittable acceleration structures for animation sessions, the OptiX AOV or
+OIDN-on-CUDA denoiser and the AgX display transform on the GPU. See [NVIDIA.md](NVIDIA.md).
+
+All devices use the same Owen-scrambled Sobol sampler and AgX view transform (`gpu_matches_cpu`
 parity >50 dB with fast math, >70 dB with `HB_METAL_SAFE_MATH=1`).
 
 ### Incremental Animation, Motion Blur & Temporal Stability

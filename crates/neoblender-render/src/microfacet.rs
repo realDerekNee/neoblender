@@ -312,8 +312,7 @@ fn build_tables() -> Tables {
 }
 
 fn tables_cache_path() -> Option<std::path::PathBuf> {
-    let home = std::env::var("HOME").ok()?;
-    Some(std::path::Path::new(&home).join(".cache/neoblender/ggx_tables_v2.f32"))
+    Some(crate::cache_dir::neoblender_cache_dir().join("ggx_tables_v2.f32"))
 }
 
 fn load_cached_tables() -> Option<Tables> {

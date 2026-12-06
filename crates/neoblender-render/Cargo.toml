@@ -22,3 +22,13 @@ neoblender-kernel = { path = "../neoblender-kernel" }
 objc2 = "0.6"
 objc2-foundation = "0.3"
 objc2-metal = "0.3"
+
+[features]
+# NVIDIA backend: OptiX (RT cores) + CUDA path tracer and OptiX denoiser (`src/cuda_pt.rs`, `src/cuda/`).
+# Building it for real needs the CUDA toolkit (CUDA_PATH) and the OptiX headers (OPTIX_ROOT); without them the
+# feature still compiles and the backend reports itself unavailable. The CUDA driver and OptiX are loaded at
+# run time, so the binary also runs (on the CPU / Metal) where there is no NVIDIA driver.
+cuda = ["dep:cc"]
+
+[build-dependencies]
+cc = { version = "1.2", optional = true }

@@ -18,13 +18,35 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, OnceLock};
 
+#[cfg(not(windows))]
 extern "C" {
     fn dlopen(filename: *const c_char, flag: i32) -> *mut c_void;
     fn dlsym(handle: *mut c_void, symbol: *const c_char) -> *mut c_void;
 }
 
+// Windows: the same two calls through kernel32 (the flags are ignored).
+#[cfg(windows)]
+#[link(name = "kernel32")]
+extern "system" {
+    fn LoadLibraryA(filename: *const c_char) -> *mut c_void;
+    fn GetProcAddress(handle: *mut c_void, symbol: *const c_char) -> *mut c_void;
+}
+#[cfg(windows)]
+unsafe fn dlopen(filename: *const c_char, _flag: i32) -> *mut c_void {
+    LoadLibraryA(filename)
+}
+#[cfg(windows)]
+unsafe fn dlsym(handle: *mut c_void, symbol: *const c_char) -> *mut c_void {
+    GetProcAddress(handle, symbol)
+}
+
 const RTLD_NOW: i32 = 0x2;
+// RTLD_LOCAL differs per platform: 0x4 on macOS, 0 on Linux (where 0x4 is RTLD_NOLOAD, which made every dlopen of a
+// not-yet-loaded OIDN fail and the CPU path fall back to A-Trous). Unused on Windows.
+#[cfg(target_vendor = "apple")]
 const RTLD_LOCAL: i32 = 0x4;
+#[cfg(not(target_vendor = "apple"))]
+const RTLD_LOCAL: i32 = 0;
 const OIDN_FORMAT_FLOAT3: i32 = 3;
 const OIDN_DEVICE_TYPE_DEFAULT: i32 = 0;
 const OIDN_DEVICE_TYPE_CPU: i32 = 1;
@@ -81,6 +103,14 @@ fn candidate_libs() -> Vec<PathBuf> {
                     v.push(e.path().join("site-packages/bpy/lib/libOpenImageDenoise.dylib"));
                 }
             }
+        }
+    }
+    // The OIDN Blender ships next to the binary the bridge uses (Linux tarball / Windows install).
+    for var in ["NEOBLENDER_BLENDER", "HYPERBLEND_BLENDER"] {
+        if let Some(dir) = std::env::var_os(var).and_then(|b| PathBuf::from(b).parent().map(PathBuf::from)) {
+            v.push(dir.join("lib/libOpenImageDenoise.so.2"));
+            v.push(dir.join("blender.shared/OpenImageDenoise.dll"));
+            v.push(dir.join("OpenImageDenoise.dll"));
         }
     }
     v.push(PathBuf::from("/usr/local/lib/libOpenImageDenoise.dylib"));
