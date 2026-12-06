@@ -1781,6 +1781,76 @@ bpy.ops.export_scene.gltf(filepath="out.glb", export_format='GLB', export_animat
     }
 
     #[test]
+    fn manual_ik_bake_reads_the_evaluated_pose() {
+        // Corpus pattern (an05): read the IK-evaluated pose per frame, key it as quaternions, export.
+        // The capture's legacy-IK port answers the reads; the asserts are Blender 5.3's frame-40 pose.
+        let source = r#"import bpy
+from mathutils import Vector
+bpy.ops.wm.read_factory_settings(use_empty=True)
+scene = bpy.context.scene
+scene.frame_start, scene.frame_end = 0, 40
+arm_data = bpy.data.armatures.new("Rig")
+arm = bpy.data.objects.new("Arm", arm_data)
+scene.collection.objects.link(arm)
+bpy.context.view_layer.objects.active = arm
+bpy.ops.object.mode_set(mode='EDIT')
+eb = arm_data.edit_bones
+b = eb.new("base"); b.head, b.tail = (0, 0, 0), (0, 0, 0.4)
+u = eb.new("upper"); u.head, u.tail = (0, 0, 0.4), (0, 0, 1.2); u.parent = b; u.use_connect = True
+f = eb.new("forearm"); f.head, f.tail = (0, 0, 1.2), (0, 0.7, 1.2); f.parent = u; f.use_connect = True
+bpy.ops.object.mode_set(mode='OBJECT')
+tgt = bpy.data.objects.new("T", None); scene.collection.objects.link(tgt)
+tgt.location = (0, 0.7, 1.2); tgt.keyframe_insert("location", frame=0)
+tgt.location = (0.5, 0.5, 0.6); tgt.keyframe_insert("location", frame=40)
+ik = arm.pose.bones["forearm"].constraints.new('IK'); ik.target = tgt; ik.chain_count = 2
+names = ["upper", "forearm"]
+keys = {n: [] for n in names}
+for fr in range(41):
+    scene.frame_set(fr)
+    pose = arm.evaluated_get(bpy.context.evaluated_depsgraph_get()).pose
+    for n in names:
+        pb = arm.pose.bones[n]
+        keys[n].append(arm.convert_space(pose_bone=pb, matrix=pose.bones[n].matrix, from_space='POSE', to_space='LOCAL').to_quaternion())
+assert (pose.bones["forearm"].matrix @ Vector((0, 0.7, 0)) - Vector((0.5, 0.5, 0.6))).length < 1e-6
+assert (pose.bones["upper"].matrix @ Vector((0, 0.8, 0)) - Vector((0.29820162057876587, 0.09742901474237442, 1.1359235048294067))).length < 1e-6
+for n in names:
+    pb = arm.pose.bones[n]
+    for fr, q in enumerate(keys[n]):
+        pb.rotation_quaternion = q
+        pb.keyframe_insert("rotation_quaternion", frame=fr)
+scene.frame_set(0)
+bpy.ops.export_scene.gltf(filepath="out.glb", export_format='GLB')
+"#;
+        // Blender samples the action with IK on top of the keyed pose; it equals IK from rest, which
+        // the native bake writes.
+        let (scene, args) = capture(source).unwrap();
+        assert!(args.iter().any(|a| a == "--glb-bake-ik"));
+        let tip = evaluate_frame(&scene, 40.0).bone_world[&("Arm".into(), "forearm".into())].2;
+        assert!((Vec3::from_array(tip) - Vec3::new(0.5, 0.5, 0.6)).length() < 1e-6);
+        let tail = "scene.frame_set(0)\nbpy.ops.export_scene.gltf(";
+        // Keys that are not the IK solution (a rotated base) would export a different pose.
+        let base_keys = "base = arm.pose.bones[\"base\"]\nfor fr in range(41):\n    base.rotation_quaternion = (0.7071067811865476, 0, 0, 0.7071067811865476)\n    base.keyframe_insert(\"rotation_quaternion\", frame=fr)\n";
+        let err = capture(&source.replace(tail, &format!("{base_keys}{tail}"))).unwrap_err();
+        assert!(err.contains("differ from the IK-evaluated pose"), "{err}");
+        // A pose read after changing an input without a depsgraph update is not guessed.
+        let stale = source.replace(
+            tail,
+            &format!("tgt.location = (0, 0, 0)\npose.bones[\"upper\"].matrix\n{tail}"),
+        );
+        assert!(capture(&stale).unwrap_err().contains("without a depsgraph update"));
+        // Unsampled exports, .blend saves and static (unkeyed) poses stay on Blender.
+        let unsampled = source.replace(
+            "export_format='GLB')",
+            "export_format='GLB', export_force_sampling=False)",
+        );
+        assert!(capture(&unsampled).is_err());
+        let static_pose = source.replace("pb.keyframe_insert(\"rotation_quaternion\", frame=fr)", "pass");
+        assert!(capture(&static_pose)
+            .unwrap_err()
+            .contains("posed armature bones without keyframes"));
+    }
+
+    #[test]
     fn armature_modifier_single_bone_rigid_skin() {
         let source = r#"import bpy
 bpy.ops.wm.read_factory_settings(use_empty=True)

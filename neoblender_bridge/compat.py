@@ -11,6 +11,7 @@ import contextlib
 import json
 import math
 import os
+import struct
 import sys
 import types
 
@@ -226,6 +227,11 @@ class Quaternion(Vector):
         if self.length<1e-14:raise Unsupported('zero quaternion')
         return Quaternion(v/self.length for v in self)
     def negate(self):self[:]=[-v for v in self]
+    def make_compatible(self,other):
+        # Same rotation, sign nearest `other` (unit quaternions only).
+        other=Quaternion(other)
+        if abs(self.length-1.)>1e-6 or abs(other.length-1.)>1e-6:raise Unsupported('make_compatible of non-unit quaternions')
+        if self.dot(other)<0:self.negate()
     def __neg__(self):return Quaternion(-v for v in self)
     def to_matrix(self):
         w,x,y,z=self.normalized()
@@ -606,6 +612,257 @@ def vec_roll_to_mat3(vec,roll=0.):
     return (Matrix.Rotation(roll,3,(x,y,z)) @ b) if abs(roll)>1e-12 else b
 
 
+# Blender's legacy ("Standard") IK, ported from the R16 kernel solver so evaluated pose bones
+# match Blender (and the native kernel) mid-script: crates/neoblender-kernel/src/ik.rs (Jacobian
+# + SDLS, same constants, iteration and stopping rule) and the pose-tree build/apply of
+# kinematics.rs, in armature space. 3x3 matrices are row-major; column i is the frame's i-th axis.
+_I3=((1.,0.,0.),(0.,1.,0.),(0.,0.,1.))
+_PI4=math.pi/4
+
+
+def _m3mul(a,b):
+    return [[a[i][0]*b[0][j]+a[i][1]*b[1][j]+a[i][2]*b[2][j] for j in range(3)] for i in range(3)]
+
+
+def _m3t(m):return [[m[0][0],m[1][0],m[2][0]],[m[0][1],m[1][1],m[2][1]],[m[0][2],m[1][2],m[2][2]]]
+def _m3v(m,v):return [m[0][0]*v[0]+m[0][1]*v[1]+m[0][2]*v[2],m[1][0]*v[0]+m[1][1]*v[1]+m[1][2]*v[2],m[2][0]*v[0]+m[2][1]*v[1]+m[2][2]*v[2]]
+def _col(m,i):return [m[0][i],m[1][i],m[2][i]]
+def _cols(x,y,z):return [[x[0],y[0],z[0]],[x[1],y[1],z[1]],[x[2],y[2],z[2]]]
+def _cross(a,b):return [a[1]*b[2]-a[2]*b[1],a[2]*b[0]-a[0]*b[2],a[0]*b[1]-a[1]*b[0]]
+def _vlen(v):return math.sqrt(v[0]*v[0]+v[1]*v[1]+v[2]*v[2])
+
+
+def _vnorm(v):
+    n=_vlen(v)
+    return [v[0]/n,v[1]/n,v[2]/n] if n>1e-12 else [0.,0.,0.]
+
+
+def _axis_angle(axis,angle):
+    s=math.sin(angle);c=math.cos(angle);t=1.-c;x,y,z=axis
+    return [[c+x*x*t,x*y*t-z*s,x*z*t+y*s],[x*y*t+z*s,c+y*y*t,y*z*t-x*s],[x*z*t-y*s,y*z*t+x*s,c+z*z*t]]
+
+
+def _ik_rest_frame(d,roll):
+    # Bone rest orientation (vec_roll_to_mat3), kernel bone_rest_frame incl. its near -Y series.
+    x,y,z=_vnorm(d);theta=1.+y;alt=x*x+z*z
+    if theta>6.1e-3 or alt>2.5e-4*2.5e-4:
+        if theta<=6.1e-3:theta=alt*.5+alt*alt*.125
+        b=_cols([1.-x*x/theta,-x,-x*z/theta],[x,y,z],[-x*z/theta,-z,1.-z*z/theta])
+    else:b=_cols([-1.,0.,0.],[0.,-1.,0.],[0.,0.,1.])
+    return b if roll==0. else _m3mul(_axis_angle([x,y,z],roll),b)
+
+
+def _svd_thin(a,m,n):
+    # One-sided Jacobi: a (m x n, m>=n, row-major) = u diag(w) v^T.
+    u=list(a);v=[0.]*(n*n)
+    for i in range(n):v[i*n+i]=1.
+    for _ in range(64):
+        rotated=False
+        for p in range(n):
+            for q in range(p+1,n):
+                alpha=beta=gamma=0.
+                for r in range(m):
+                    x=u[r*n+p];y=u[r*n+q];alpha+=x*x;beta+=y*y;gamma+=x*y
+                if gamma==0. or abs(gamma)<=1e-15*math.sqrt(alpha*beta):continue
+                rotated=True
+                zeta=(beta-alpha)/(2.*gamma)
+                t=1. if zeta==0. else math.copysign(1.,zeta)/(abs(zeta)+math.sqrt(1.+zeta*zeta))
+                c=1./math.sqrt(1.+t*t);s=c*t
+                for r in range(m):
+                    x=u[r*n+p];y=u[r*n+q];u[r*n+p]=c*x-s*y;u[r*n+q]=s*x+c*y
+                for r in range(n):
+                    x=v[r*n+p];y=v[r*n+q];v[r*n+p]=c*x-s*y;v[r*n+q]=s*x+c*y
+        if not rotated:break
+    w=[0.]*n
+    for j in range(n):
+        norm=0.
+        for r in range(m):norm+=u[r*n+j]*u[r*n+j]
+        norm=math.sqrt(norm);w[j]=norm
+        if norm>0.:
+            for r in range(m):u[r*n+j]/=norm
+    return u,w,v
+
+
+def _sdls(jac,beta,rows,dof):
+    # Selectively damped least squares (Buss & Kim) joint update, as the kernel's sdls_update.
+    k=min(rows,dof)
+    if rows<dof:
+        jt=[0.]*(dof*rows)
+        for r in range(rows):
+            for c in range(dof):jt[c*rows+r]=jac[r*dof+c]
+        u,w,v=_svd_thin(jt,dof,rows);ju,jv=v,u
+    else:ju,w,jv=_svd_thin(jac,rows,dof)
+    col_norm=[]
+    for c in range(dof):
+        s=0.
+        for r in range(0,rows,3):
+            a=jac[r*dof+c];b=jac[(r+1)*dof+c];d=jac[(r+2)*dof+c];s+=math.sqrt(a*a+b*b+d*d)
+        col_norm.append(s)
+    dtheta=[0.]*dof;tmp=[0.]*dof
+    for i,wi in enumerate(w):
+        if wi<=1e-10:continue
+        inv=1./wi;alpha=0.;n_sum=0.
+        for r in range(0,rows,3):
+            u0=ju[r*k+i];u1=ju[(r+1)*k+i];u2=ju[(r+2)*k+i]
+            alpha+=u0*beta[r]+u1*beta[r+1]+u2*beta[r+2]
+            n_sum+=math.sqrt(u0*u0+u1*u1+u2*u2)
+        alpha*=inv;m_sum=0.;max_change=0.
+        for c in range(dof):
+            vc=jv[c*k+i];m_sum+=abs(vc)*col_norm[c];tmp[c]=vc*alpha;max_change=max(max_change,abs(tmp[c]))
+        m_sum*=inv
+        gamma=_PI4*n_sum/m_sum if n_sum<m_sum else _PI4
+        damp=gamma/max_change if gamma<max_change else 1.
+        for c in range(dof):dtheta[c]+=.8*min(damp,1.)*tmp[c]
+    max_angle=0.
+    for d in dtheta:max_angle=max(max_angle,abs(d))
+    if max_angle>_PI4:
+        s=_PI4/(_PI4+max_angle);dtheta=[d*s for d in dtheta]
+    return dtheta
+
+
+def _ik_solve(segs,goals,max_iterations=500):
+    # segs: [parent, start, rest, basis, length] (parents first); goals: (tip segment, position).
+    # Returns each segment's basis change (FK basis -> solved basis). Kernel ik::solve without poles.
+    reach=[_vlen(s[1])+s[4] for s in segs]
+    tasks=[]
+    for tip,pos in goals:
+        path=[tip];cur=tip
+        while segs[cur][0] is not None:cur=segs[cur][0];path.append(cur)
+        clamp=0.
+        for s in path:clamp+=reach[s]
+        tasks.append([tip,pos,1./len(goals),clamp/(2.*len(path)),path])
+    total=0.
+    for r in reach:total+=r
+    scale=1. if total==0. else struct.unpack('f',struct.pack('f',1./total))[0]
+    start=[[x*scale for x in s[1]] for s in segs];length=[s[4]*scale for s in segs]
+    for t in tasks:t[1]=[x*scale for x in t[1]];t[3]*=scale
+    basis=[s[3] for s in segs];orig=list(basis);n=len(segs)
+    rows=3*len(tasks);dof=3*n;jac=[0.]*(rows*dof);beta=[0.]*rows
+    gs=[None]*n;gr=[None]*n;ge=[None]*n
+    for iteration in range(max_iterations):
+        for i,s in enumerate(segs):
+            if s[0] is None:prot=_I3;pend=(0.,0.,0.)
+            else:prot=gr[s[0]];pend=ge[s[0]]
+            p=_m3v(prot,start[i]);gs[i]=[pend[0]+p[0],pend[1]+p[1],pend[2]+p[2]]
+            gr[i]=_m3mul(_m3mul(prot,s[2]),basis[i])
+            ge[i]=[gs[i][j]+gr[i][j][1]*length[i] for j in range(3)]
+        for t,(tip,goal,weight,clamp,path) in enumerate(tasks):
+            end=ge[tip];err=[goal[0]-end[0],goal[1]-end[1],goal[2]-end[2]];l=_vlen(err)
+            if l>clamp:err=[x*(clamp/l) for x in err]
+            beta[3*t:3*t+3]=[x*weight for x in err]
+            for s in path:
+                lever=[gs[s][0]-end[0],gs[s][1]-end[1],gs[s][2]-end[2]]
+                for a in range(3):
+                    d=_cross(lever,[gr[s][0][a]*weight,gr[s][1][a]*weight,gr[s][2][a]*weight]);c=3*s+a
+                    jac[3*t*dof+c]=d[0];jac[(3*t+1)*dof+c]=d[1];jac[(3*t+2)*dof+c]=d[2]
+        dtheta=_sdls(jac,beta,rows,dof)
+        for s in range(n):
+            dq=dtheta[3*s:3*s+3];angle=_vlen(dq)
+            if angle>=1e-20:basis[s]=_m3mul(basis[s],_axis_angle([x/angle for x in dq],angle))
+        norm=0.
+        for d in dtheta:norm=max(norm,abs(d))
+        if norm<1e-3 and iteration>10:break
+    return [_m3mul(_m3t(o),b) for o,b in zip(orig,basis)]
+
+
+def _ik_trees(parent,targets):
+    # Kernel build_ik_trees: Blender's pose trees (chains sharing a root merge when the root's
+    # tree has a target outside the new chain), in evaluation order. targets: (tip, chain_count).
+    in_chain=[False]*len(parent);by_root={}
+    for ti,(tip,count) in enumerate(targets):
+        chain=[];cur=tip
+        while cur is not None:
+            in_chain[cur]=True;chain.append(cur)
+            if len(chain)==count or len(chain)>255:break
+            cur=parent[cur]
+        seg=len(chain);trees=by_root.setdefault(chain[-1],[]);merge=None
+        for k,tree in enumerate(trees):
+            for tp,_ in tree[2]:
+                b=tree[0][tp]
+                if in_chain[b]:in_chain[b]=False
+                else:merge=k;break
+            if merge is not None:break
+        in_chain[tip]=False
+        if merge is None:
+            trees.append([chain[::-1],[None]+list(range(seg-1)),[(seg-1,ti)]]);continue
+        tree=trees.pop(merge);total=len(tree[0]);size=min(seg,total);a=i=0
+        while a<size and i<total:
+            while i<total and tree[0][i]!=chain[seg-a-1]:i+=1
+            if i>=total:break
+            while a<size and i<total and tree[0][i]==chain[seg-a-1]:a+=1;i+=1
+        extra=seg-a
+        tree[2].append((max(total+extra-1,0),ti))
+        if extra>0:
+            attach=parent[chain[extra-1]]
+            p=next((p for p in range(max(a-1,0),total) if tree[0][p]==attach),max(a-1,0))
+            for j in range(extra):
+                tree[0].append(chain[extra-j-1]);tree[1].append(p if j==0 else total+j-1)
+        trees.append(tree)
+    return [t for root in sorted(by_root) for t in by_root[root]]
+
+
+def _ik_pose(bones,bases,iks):
+    """Pose of an armature in armature space: FK from the pose bases, then every IK tree solved
+    with the legacy solver and applied like the kernel's solve_ik_tree. bones: (parent index,
+    rest frame, head, tail, length), parents first; bases: 3x3 pose rotations; iks: (tip,
+    chain_count, target position) sorted by tip. Returns per bone (frame, head, tail)."""
+    n=len(bones);F=[None]*n;head=[None]*n;tail=[None]*n
+    for i,(p,R,h,_,L) in enumerate(bones):
+        if p is None:F[i]=_m3mul(R,bases[i]);head[i]=list(h)
+        else:
+            pR=_m3t(bones[p][1]);F[i]=_m3mul(_m3mul(F[p],_m3mul(pR,R)),bases[i])
+            off=_m3v(F[p],_m3v(pR,[h[j]-bones[p][2][j] for j in range(3)]))
+            head[i]=[head[p][j]+off[j] for j in range(3)]
+        tail[i]=[head[i][j]+F[i][j][1]*L for j in range(3)]
+    parent=[b[0] for b in bones];rest=[b[1] for b in bones]
+    for tree_bones,tree_parent,tree_targets in _ik_trees(parent,[(t,c) for t,c,_ in iks]):
+        old_F=list(F);old_head=[list(h) for h in head]
+        root=tree_bones[0]
+        space=_I3
+        if parent[root] is not None:
+            pf=old_F[parent[root]];y=_vnorm(_col(pf,1));x0=_col(pf,0);d=x0[0]*y[0]+x0[1]*y[1]+x0[2]*y[2]
+            x=_vnorm([x0[j]-y[j]*d for j in range(3)]);space=_cols(x,y,_cross(x,y))
+        spaceT=_m3t(space);origin=old_head[root]
+        segs=[]
+        for a,b in enumerate(tree_bones):
+            p=parent[b]
+            if p is not None and a>0:
+                pose_p=old_F[p];rest_p=rest[p];start=_m3v(_m3t(old_F[p]),[old_head[b][j]-tail[p][j] for j in range(3)])
+            else:pose_p=space;rest_p=rest[p] if p is not None else _I3;start=[0.,0.,0.]
+            r=_m3mul(_m3t(rest_p),rest[b])
+            segs.append([tree_parent[a],start,r,_m3mul(_m3mul(_m3t(r),_m3t(pose_p)),old_F[b]),bones[b][4]])
+        goals=[(tip,_m3v(spaceT,[iks[t][2][j]-origin[j] for j in range(3)])) for tip,t in tree_targets]
+        change=[None]*n
+        for b,c in zip(tree_bones,_ik_solve(segs,goals,500)):change[b]=c
+        moved=[False]*n
+        for b in range(n):
+            p=parent[b];follow=p is not None and moved[p]
+            if change[b] is None and not follow:continue
+            f=old_F[b]
+            if follow:
+                carry=_m3mul(F[p],_m3t(old_F[p]));f=_m3mul(carry,f)
+                off=_m3v(carry,[old_head[b][j]-old_head[p][j] for j in range(3)])
+                head[b]=[head[p][j]+off[j] for j in range(3)]
+            if change[b] is not None:f=_m3mul(f,change[b])
+            F[b]=f;moved[b]=True
+            tail[b]=[head[b][j]+f[j][1]*bones[b][4] for j in range(3)]
+    return [(F[i],head[i],tail[i]) for i in range(n)]
+
+
+_IK_MEMO={}
+def _ik_pose_cached(bones,bases,iks):
+    key=(tuple((b[0],tuple(map(tuple,b[1])),tuple(b[2]),b[4]) for b in bones),tuple(tuple(map(tuple,m)) for m in bases),tuple((t,c,tuple(p)) for t,c,p in iks))
+    if key not in _IK_MEMO:_IK_MEMO[key]=_ik_pose(bones,bases,iks)
+    return _IK_MEMO[key]
+
+
+def _quat_m3(q):
+    w,x,y,z=q;n=math.sqrt(w*w+x*x+y*y+z*z)
+    if n<1e-12:raise Unsupported('zero pose bone quaternion')
+    w,x,y,z=w/n,x/n,y/n,z/n
+    return [[1-2*(y*y+z*z),2*(x*y-w*z),2*(x*z+w*y)],[2*(x*y+w*z),1-2*(x*x+z*z),2*(y*z-w*x)],[2*(x*z-w*y),2*(y*z+w*x),1-2*(x*x+y*y)]]
+
+
 class EditBone(Record):
     def __init__(self,name):
         super().__init__(name=name,head=Vector((0,0,0)),tail=Vector((0,1,0)),roll=0.,parent=None,use_connect=False)
@@ -627,7 +884,71 @@ class IKConstraint(Record):
 
 class PoseBone(Record):
     def __init__(self,name,bone,parent=None):
-        super().__init__(name=name,bone=bone,parent=parent,constraints=Registry(IKConstraint),lock_ik_x=False,lock_ik_y=False,lock_ik_z=False,rotation_mode='QUATERNION')
+        super().__init__(name=name,bone=bone,parent=parent,constraints=Registry(IKConstraint),lock_ik_x=False,lock_ik_y=False,lock_ik_z=False,rotation_mode='QUATERNION',
+            location=Vector((0.,0.,0.)),rotation_quaternion=Quaternion(),rotation_euler=Euler(),scale=Vector((1.,1.,1.)))
+        self.__dict__['_tracks']={};self.__dict__['_owner']=None
+
+    def __setattr__(self,key,value):
+        # Blender converts the stored rotation when the mode changes; only unrotated bones may switch.
+        if key=='rotation_mode' and value!=self.rotation_mode and not self.at_rest():raise Unsupported('rotation mode change of a posed bone')
+        super().__setattr__(key,value)
+
+    def at_rest(self):
+        return not self._tracks and list(self.location)==[0,0,0] and list(self.scale)==[1,1,1] and list(self.rotation_quaternion)==[1,0,0,0] and list(self.rotation_euler)==[0,0,0]
+
+    def basis_rotation(self):
+        if list(self.location)!=[0,0,0] or list(self.scale)!=[1,1,1]:raise Unsupported('pose bone location/scale')
+        if self.rotation_mode=='QUATERNION':return _quat_m3(self.rotation_quaternion)
+        if self.rotation_mode=='XYZ':return [list(r) for r in Euler(self.rotation_euler).to_matrix()]
+        if list(self.rotation_euler)!=[0,0,0]:raise Unsupported('pose bone rotation mode')
+        return [list(r) for r in _I3]
+
+    def keyframe_insert(self,data_path,frame,index=-1):
+        # Quaternion keys only; the export path checks them against the IK-evaluated pose.
+        if data_path!='rotation_quaternion' or index!=-1 or self.rotation_mode!='QUATERNION' or self._owner is None:raise Unsupported('pose bone keyframe channel')
+        interpolation=Object.keyframe_interpolation.keyframe_new_interpolation_type
+        if interpolation not in ('BEZIER','LINEAR','CONSTANT'):raise Unsupported('keyframe interpolation preference')
+        self._tracks.setdefault(data_path,{})[float(frame)]=Record(value=list(self.rotation_quaternion),interpolation=interpolation,index=index)
+        owner=self._owner
+        if '_action' not in owner.__dict__:
+            owner.__dict__['_action']=Record(name=owner.name+'Action',users=1,_fcurves=[],slot=Record())
+            Object.action_registry.append(owner.__dict__['_action'])
+        return True
+
+    @property
+    def matrix(self):
+        # Armature-space pose matrix of the last depsgraph evaluation (FK + Blender legacy IK).
+        if self._owner is None:raise Unsupported('PoseBone.matrix')
+        F,h,_=self._owner.evaluated_pose()[self.name]
+        return Matrix([[*F[0],h[0]],[*F[1],h[1]],[*F[2],h[2]],[0.,0.,0.,1.]])
+
+
+class EvaluatedPoseBone:
+    """Read-only pose bone of an evaluated armature (Object.evaluated_get)."""
+    __slots__=('_pb','_bones')
+    def __init__(self,pb,bones):object.__setattr__(self,'_pb',pb);object.__setattr__(self,'_bones',bones)
+    name=property(lambda s:s._pb.name)
+    bone=property(lambda s:s._pb.bone)
+    matrix=property(lambda s:s._pb.matrix)
+    parent=property(lambda s:None if s._pb.parent is None else s._bones[s._pb.parent.name])
+    def __setattr__(self,key,value):raise Unsupported(f'evaluated PoseBone.{key} assignment')
+    def __getattr__(self,key):raise Unsupported(f'evaluated PoseBone.{key}')
+
+
+def _sample_keys(points,frame,smooth_two_keys):
+    keys=sorted(points.items())
+    if frame<=keys[0][0]:return keys[0][1].value
+    if frame>=keys[-1][0]:return keys[-1][1].value
+    if frame in points:return points[frame].value
+    i=next(i for i,(f,_) in enumerate(keys) if f>frame)-1
+    fa,a=keys[i];fb,b=keys[i+1];t=(frame-fa)/(fb-fa)
+    if a.interpolation=='CONSTANT':t=0
+    elif a.interpolation=='BEZIER' and len(keys)==2 and smooth_two_keys:
+        # Two auto-clamped keys with constant extrapolation have flat handles a third of the
+        # way in, so x(u)=u and the curve is smoothstep (the kernel's 'bezier' easing).
+        t=t*t*(3.-2.*t)
+    elif a.interpolation!='LINEAR':raise Unsupported('frame_set between nonlinear keys')
+    return [x+(y-x)*t for x,y in zip(a.value,b.value)]
 
 
 class Armature(Record):
@@ -857,7 +1178,63 @@ class Object(Record):
             new_bones.append((b,pb));by_name[b.name]=pb
         for b,pb in new_bones:
             if b.parent is not None:pb.parent=by_name.get(b.parent.name)
+            pb.__dict__['_owner']=self
         self.pose.bones.clear();self.pose.bones.extend(pb for _,pb in new_bones)
+
+    def pose_key(self):
+        # Every input of the armature's evaluated pose, read without evaluating (never raises):
+        # update_world records it; pose reads require it unchanged since that depsgraph update.
+        t=lambda v:tuple(v)
+        def obj(o):return id(o) if not isinstance(o,Object) else (id(o),t(o.location),t(o.rotation_euler),t(o.rotation_quaternion),o.rotation_mode,t(o.scale),id(o.parent),o.parent_type,len(o.constraints),bool(o.tracks))
+        return (obj(self),tuple((b.name,id(b.parent),t(b.head_local),t(b.tail_local),b.roll) for b in self.data.bones),
+            tuple((pb.name,id(pb.bone),id(pb.parent),pb.rotation_mode,t(pb.location),t(pb.rotation_quaternion),t(pb.rotation_euler),t(pb.scale),pb.lock_ik_x,pb.lock_ik_y,pb.lock_ik_z,
+                   tuple((c.type,obj(c.target),c.subtarget,id(c.pole_target),c.pole_subtarget,c.chain_count,c.use_tail,c.use_stretch,c.iterations,c.influence,c.mute) for c in pb.constraints)) for pb in self.pose.bones))
+
+    def pose_spec(self):
+        """Armature-space inputs of the legacy IK pose: (names, bones, bases, [(tip, chain, target)]).
+        Raises for anything the port (and the native kernel) does not model."""
+        if self.type!='ARMATURE' or self.parent is not None or self.tracks or self.constraints:raise Unsupported('pose of a parented/animated/constrained armature')
+        bones=list(self.data.bones);pbs=list(self.pose.bones)
+        if [b.name for b in bones]!=[pb.name for pb in pbs] or any(pb.bone is not b for b,pb in zip(bones,pbs)):raise Unsupported('pose out of sync with armature bones')
+        index={b.name:i for i,b in enumerate(bones)}
+        if len(index)!=len(bones):raise Unsupported('duplicate bone names')
+        spec=[]
+        for i,b in enumerate(bones):
+            p=index[b.parent.name] if b.parent is not None else None
+            if p is not None and p>=i:raise Unsupported('pose evaluation needs parent bones before children')
+            h=list(b.head_local);d=[x-y for x,y in zip(b.tail_local,h)];l=_vlen(d)
+            if l<1e-9 or 1.+d[1]/l<=6.1e-3:raise Unsupported('zero-length or -Y bone in pose evaluation')
+            spec.append((p,_ik_rest_frame(d,float(b.roll)),h,list(b.tail_local),max(l,1e-6)))
+        bases=[pb.basis_rotation() for pb in pbs]
+        world=self.world_matrix()
+        _,_,s=decompose_trs(world)
+        if max(s)-min(s)>1e-9*max(s):raise Unsupported('nonuniform armature scale in pose evaluation')
+        iks=[]
+        for i,pb in enumerate(pbs):
+            active=[c for c in pb.constraints if not c.mute and c.target is not None]
+            if len(active)>1:raise Unsupported('several IK constraints on one bone')
+            for c in active:
+                if c.subtarget or c.pole_target is not None or not c.use_tail or c.use_stretch or abs(c.influence-1.)>1e-6 or c.iterations!=500:raise Unsupported('unmapped IK constraint options')
+                tgt=c.target
+                if not isinstance(tgt,Object) or tgt.type!='EMPTY' or not tgt.linked or tgt.parent is not None or tgt.constraints or any(ch!='location' for ch in tgt.tracks):
+                    raise Unsupported('IK target requires unparented linked empty')
+                cnt=int(c.chain_count);cur=pb;n=0
+                while cur is not None and (cnt==0 or n<cnt):
+                    if cur.lock_ik_x or cur.lock_ik_y or cur.lock_ik_z:raise Unsupported('locked IK axis inside active IK chain')
+                    cur=cur.parent;n+=1
+                iks.append((i,cnt,tgt))
+        return [b.name for b in bones],spec,bases,iks,world
+
+    def ik_target_position(self,world,location):
+        # An unparented empty's world translation is its location; IK solves in armature space.
+        if all(abs(world[i][j]-(i==j))==0 for i in range(4) for j in range(4)):return list(location)
+        return list(world.inverted() @ Vector(location))
+
+    def evaluated_pose(self):
+        if self.__dict__.get('_pose_inputs')!=self.pose_key():raise Unsupported('pose bone matrix read without a depsgraph update')
+        names,spec,bases,iks,world=self.pose_spec()
+        pose=_ik_pose_cached(spec,bases,[(i,c,self.ik_target_position(world,t.location)) for i,c,t in iks])
+        return dict(zip(names,pose))
 
     def parent_world_matrix(self,use_evaluated=False,seen=None):
         if self.parent is None:return None
@@ -931,8 +1308,23 @@ class Object(Record):
     def matrix_world(self):return self.evaluated_world.copy()
 
     def evaluated_get(self,depsgraph):
+        if isinstance(depsgraph,Depsgraph) and self.type=='ARMATURE' and self.linked:
+            # Evaluated armature: read-only pose bones answering the evaluated (IK) pose.
+            bones=Registry(None)
+            bones.extend(EvaluatedPoseBone(pb,bones) for pb in self.pose.bones)
+            return EvaluatedObject(name=self.name,type='ARMATURE',data=self.data,pose=Record(bones=bones),matrix_world=self.matrix_world)
         if not isinstance(depsgraph,Depsgraph) or self.type!='MESH' or self.tracks or self.parent is not None:raise Unsupported('evaluated mesh requires a static unparented mesh')
         return depsgraph.snapshot(self)
+
+    def convert_space(self,pose_bone=None,matrix=None,from_space='WORLD',to_space='WORLD'):
+        # Pose space -> the bone's LOCAL (basis) space for default bone inheritance: the inverse of
+        # parent pose @ rest offset (or of the rest matrix for a root bone), times the matrix.
+        if self.type!='ARMATURE' or not isinstance(pose_bone,PoseBone) or pose_bone._owner is not self or (from_space,to_space)!=('POSE','LOCAL') or matrix is None:raise Unsupported('Object.convert_space')
+        m=Matrix(matrix)
+        if len(m)!=4:raise Unsupported('Object.convert_space')
+        b=pose_bone.bone;p=pose_bone.parent
+        base=b.matrix_local if p is None else p.matrix @ (p.bone.matrix_local.inverted() @ b.matrix_local)
+        return base.inverted() @ m
 
     def select_set(self,state): self.selected=state
     def keyframe_insert(self,data_path,frame,index=-1):
@@ -955,6 +1347,7 @@ class Object(Record):
 
     @property
     def animation_data(self):
+        if self.type=='ARMATURE' and any(pb._tracks for pb in self.pose.bones):raise Unsupported('armature action access')
         if not self.tracks:return None
         action=self.__dict__['_action']; slot=action.slot
         curves=self.__dict__.setdefault('_curve_views',{})
@@ -963,19 +1356,15 @@ class Object(Record):
         action._fcurves=list(curves.values()); return Record(action=action,action_slot=slot)
 
     def evaluate_frame(self,frame):
+        views=self.__dict__.get('_curve_views',{})
         for channel,points in self.tracks.items():
-            keys=sorted(points.items()); idx=keys[0][1].index
-            if frame<=keys[0][0]: v=keys[0][1].value
-            elif frame>=keys[-1][0]: v=keys[-1][1].value
-            elif frame in points:v=points[frame].value
-            else:
-                i=next(i for i,(f,_) in enumerate(keys) if f>frame)-1
-                fa,a=keys[i]; fb,b=keys[i+1]; t=(frame-fa)/(fb-fa)
-                if a.interpolation=='CONSTANT': t=0
-                elif a.interpolation!='LINEAR': raise Unsupported('frame_set between nonlinear keys')
-                v=[x+(y-x)*t for x,y in zip(a.value,b.value)]
+            idx=next(iter(points.values())).index
+            v=_sample_keys(points,frame,channel not in views or views[channel].extrapolation=='CONSTANT')
             if idx==-1:setattr(self,channel,v)
             else:getattr(self,channel)[idx]=v[idx]
+        if self.type=='ARMATURE':
+            for pb in self.pose.bones:
+                for channel,points in pb._tracks.items():setattr(pb,channel,_sample_keys(points,frame,False))
 
 
 class BMVert(Record):
@@ -1428,6 +1817,8 @@ def capture(src):
         # synchronise it; custom mesh linking and property writes do not.
         for o in data.objects:
             if o.linked:o.evaluated_world=o.world_matrix()
+            # The pose (FK + IK) is evaluated from these inputs when a pose bone is read.
+            if o.type=='ARMATURE':o.__dict__['_pose_inputs']=o.pose_key() if o.linked else None
     def frame_set(frame,subframe=0.):
         if subframe!=0. or frame!=int(frame) or frame<0:raise Unsupported('noninteger or negative scene frame')
         scene.frame_current=int(frame)
@@ -1717,6 +2108,9 @@ def capture(src):
         if kwargs.get('use_selection',False) and any(not o.selected for o in data.objects if o.linked and o.type=='MESH'):raise Unsupported('selection-only export of partial scene')
         ik_target_ids={id(c.target) for o in data.objects if o.linked and o.type=='ARMATURE' for pb in o.pose.bones for c in pb.constraints if not c.mute and c.target is not None}
         if not kwargs.get('export_animations',True) and (any(o.tracks for o in data.objects) or ik_target_ids):raise Unsupported('animation export disabled with animated scene')
+        # An armature action is sampled with its constraints (IK) evaluated, like a baked export.
+        sample_pose=any_pose_keyed()
+        if sample_pose and not kwargs.get('export_force_sampling',True):raise Unsupported('unsampled glTF export of pose keyframes')
         # Blender's glTF default (export_apply=False) writes the *unmodified* mesh while
         # renders evaluate the stack; the native IR holds one evaluated mesh.
         if not kwargs.get('export_apply',False) and (reason:=unapplied_glb_reason()):raise Unsupported(reason)
@@ -1742,10 +2136,41 @@ def capture(src):
         result=defer('--out',filepath)
         if include_cameras:exports[-1].append('--include-cameras-glb')
         # Blender's baked export samples the IK-evaluated pose into per-bone channels.
-        if kwargs.get('export_bake_animation',False) and ik_target_ids:exports[-1].append('--glb-bake-ik')
+        if (kwargs.get('export_bake_animation',False) or sample_pose) and ik_target_ids:exports[-1].append('--glb-bake-ik')
         return result
     def ik_constraints():
         return [c for o in data.objects if o.linked and o.type=='ARMATURE' for pb in o.pose.bones for c in pb.constraints if not c.mute and c.target is not None]
+    def pose_keyed(o):return o.type=='ARMATURE' and any(pb._tracks for pb in o.pose.bones)
+    def any_pose_keyed():return any(pose_keyed(o) for o in data.objects if o.linked)
+    def target_location_at(t,frame):
+        loc=list(t.location);pts=t.tracks.get('location')
+        if pts:
+            views=t.__dict__.get('_curve_views',{})
+            v=_sample_keys(pts,frame,'location' not in views or views['location'].extrapolation=='CONSTANT')
+            idx=next(iter(pts.values())).index
+            if idx==-1:loc=list(v)
+            else:loc[idx]=v[idx]
+        return loc
+    def check_pose(o):
+        # Native rigs carry no FK channels (IK from the rest pose, baked per frame). Pose bone keys
+        # are native only if Blender's sampled export -- IK on top of the keyed pose at every frame --
+        # equals that: e.g. scripts keying the IK solution they read back (manual IK bakes).
+        if not pose_keyed(o):
+            if any(not pb.at_rest() for pb in o.pose.bones):raise Unsupported('posed armature bones without keyframes')
+            return
+        names,spec,bases,iks,world=o.pose_spec()
+        if not iks:raise Unsupported('pose bone keyframes without IK')
+        pbs=list(o.pose.bones);rest=[[list(r) for r in _I3] for _ in pbs]
+        frames=sorted({f for pb in pbs for pts in pb._tracks.values() for f in pts})
+        if frames[0]!=scene.frame_start or frames[-1]!=scene.frame_end:raise Unsupported('pose keyframes not spanning the scene frame range')
+        if any(not pb._tracks and bases[i]!=rest[i] for i,pb in enumerate(pbs)):raise Unsupported('static pose rotation alongside pose keyframes')
+        worst=0.
+        for f in sorted(set(range(scene.frame_start,scene.frame_end+1))|{scene.frame_current}):
+            targets=[(i,c,o.ik_target_position(world,target_location_at(t,f))) for i,c,t in iks]
+            keyed=[_quat_m3(_sample_keys(pb._tracks['rotation_quaternion'],f,False)) if pb._tracks else rest[i] for i,pb in enumerate(pbs)]
+            for (F1,h1,t1),(F2,h2,t2) in zip(_ik_pose_cached(spec,rest,targets),_ik_pose_cached(spec,keyed,targets)):
+                worst=max(worst,max(abs(a-b) for r1,r2 in zip(F1,F2) for a,b in zip(r1,r2)),max(abs(a-b) for a,b in zip(h1+t1,h2+t2)))
+        if worst>1e-6:raise Unsupported('pose bone keyframes differ from the IK-evaluated pose')
     def unapplied_glb_reason():
         for o in data.objects:
             if not o.linked or o.type!='MESH':continue
@@ -1753,6 +2178,7 @@ def capture(src):
         return None
     def save(filepath):
         if any(o.__dict__.get('_auto_smooth') is not None for o in data.objects if o.linked):raise Unsupported('Smooth by Angle modifier in .blend')
+        if any_pose_keyed():raise Unsupported('.blend export of pose bone keyframes')
         if any(x['rolled'] for o in data.objects if o.linked and o.type=='CAMERA' for x in camera_samples(o)):raise Unsupported('.blend export of a rolling camera')
         # The native .blend compiler rebuilds plain Principled materials only.
         if any(o.linked and o.type=='MESH' and o.data.materials and o.data.materials[0] is not None and len(o.data.materials[0].node_tree.links)>1 for o in data.objects):raise Unsupported('.blend export of a node-graph material')
@@ -1841,6 +2267,7 @@ def capture(src):
             if o.parent is not None or o.tracks or o.constraints or o.modifiers:raise Unsupported('parented/animated/constrained armature')
             if not o.data.bones:raise Unsupported('empty armature')
             o.sync_pose()
+            check_pose(o)
             bone_names={b.name for b in o.data.bones}
             if len(bone_names)!=len(o.data.bones):raise Unsupported('duplicate bone names')
             by_name={b.name:b for b in o.data.bones}
@@ -1965,7 +2392,7 @@ def capture(src):
         if w is not None and (not isinstance(w,World) or len(w.node_tree.nodes)!=1):raise Unsupported('world node graph')
         bg=w.node_tree.nodes[0].inputs if w is not None else {'Color':Record(default_value=(0,0,0,1)),'Strength':Record(default_value=0.)}
         auto=any(o.__dict__.get('_auto_smooth') is not None for o in data.objects if o.linked)
-        return dict(default_glb_unsupported=unapplied_glb_reason() or ('Smooth by Angle modifier applied for renders, not by default glTF' if auto and auto_smooth_mode[0]!='base' else None),
+        return dict(default_glb_unsupported=unapplied_glb_reason() or ('Smooth by Angle modifier applied for renders, not by default glTF' if auto and auto_smooth_mode[0]!='base' else None) or ('glTF export samples the IK pose of the armature action' if any_pose_keyed() else None),
             default_render_unsupported='Smooth by Angle modifier skipped by the source glTF export' if auto and auto_smooth_mode[0]=='base' else None,
             objects=objects,rigs=rigs,world_color=list(bg['Color'].default_value[:3]),world_strength=bg['Strength'].default_value,
             timeline=dict(fps=render.fps/render.fps_base,start_frame=scene.frame_start,end_frame=scene.frame_end),

@@ -37,7 +37,8 @@ bridge and supported modules are stdlib-only.
 
 ### R16 Blender 5.3 fidelity audit and new native families
 
-Count: **342/363** native kernel passes (R15 335). The 363 denominator is unchanged. Of the 21 failures,
+Count: **346/363** native kernel passes (R15 335; 342 at the R16 merge, 343 with baked IK exports, 346 with
+IK in the capture). The 363 denominator is unchanged. Of the 21 failures at the merge,
 15 also fail in real Blender 5.3 (removed operators, the 4.0 `Specular` socket, `Action.fcurves`, invalid
 API use) and must keep failing. A full native-vs-Blender GLB audit of every pass (geometry, materials,
 corner normals, animation channels) found R15 passes that did not match Blender. They are now fixed or
@@ -56,8 +57,13 @@ rejected:
 - `shade_auto_smooth` adds a Smooth by Angle modifier. The default glTF export writes the smooth base mesh.
   Renders and `export_apply=True` split edges by angle. A glTF export without `export_apply` falls back if
   it would have to drop unapplied modifiers.
-- IK targets are exported as animated empties. The default glTF export does not bake IK. A baked IK export,
-  or a render of an IK pose, falls back until the IK solver matches Blender.
+- IK targets are exported as animated empties. The default glTF export does not bake IK. Kernel and capture
+  share Blender's legacy IK solver (`ik.rs`; the capture runs a pure-Python port of it), so baked IK exports
+  and IK renders are native, and scripts may read the evaluated pose mid-script (`pose.bones[n].matrix`,
+  `evaluated_get(depsgraph)`, `convert_space` POSE→LOCAL) after `frame_set`/an update; a read after changing
+  an input without an update falls back. Pose bone keys (quaternions) are native only when Blender's sampled
+  export, IK on top of the keyed pose at every frame, equals the native IK-from-rest bake (checked, < 1e-6),
+  e.g. manual IK bakes. Static poses, unsampled exports and `.blend` saves of keyed poses fall back.
 - Cylinders, cones and UV spheres use Blender's vertex layout: start at +Y, run clockwise, n-gon caps.
 
 New native families:
