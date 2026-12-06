@@ -284,7 +284,13 @@ class Registry(list):
 
 class Sockets(dict):
     def __getitem__(self,key):
-        return list(self.values())[key] if isinstance(key,int) else super().__getitem__(key)
+        if isinstance(key,int):
+            # The supported Principled inputs are only a subset of RNA sockets.
+            # Indices beyond Alpha depend on Blender version and omitted sockets.
+            if 'Specular IOR Level' in self and not 0<=key<5:
+                raise Unsupported('unmapped Principled socket index; use named inputs')
+            return list(self.values())[key]
+        return super().__getitem__(key)
 
 
 def sockets(inputs):

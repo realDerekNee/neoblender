@@ -987,6 +987,8 @@ bpy.context.object.data.materials.append(m)
             "p.inputs['Transmission Weight'].default_value=1\np.inputs['Specular IOR Level']",
         );
         assert!(capture(&transmission).is_err());
+        let indexed = script.replace("p.inputs['Specular IOR Level']", "p.inputs[5]");
+        assert!(capture(&indexed).is_err());
     }
     #[test]
     fn camera_samples_keep_animation_and_opt_in_projection() {
