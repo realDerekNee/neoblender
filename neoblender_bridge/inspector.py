@@ -24,20 +24,21 @@ def _r3_vec(vec: Any) -> List[float]:
     return [_r3(vec[0]), _r3(vec[1]), _r3(vec[2])]
 
 
-def _count_action_fcurves(action: bpy.types.Action) -> int:
+def _action_fcurves(action: bpy.types.Action) -> List[Dict[str, Any]]:
     # Blender 5.x layered Actions (layers -> strips -> channelbags -> fcurves)
     if hasattr(action, "layers"):
-        total = 0
+        curves = []
         for layer in action.layers:
             for strip in layer.strips:
                 if hasattr(strip, "channelbags"):
                     for cb in strip.channelbags:
-                        total += len(cb.fcurves)
-        return total
+                        curves.extend(cb.fcurves)
+        if curves:
+            return [{"data_path": fc.data_path, "array_index": fc.array_index} for fc in curves]
     # Blender 4.x legacy fallback
     if hasattr(action, "fcurves"):
-        return len(action.fcurves)
-    return 0
+        return [{"data_path": fc.data_path, "array_index": fc.array_index} for fc in action.fcurves]
+    return []
 
 
 def _world_aabb(obj: bpy.types.Object) -> tuple[List[float], List[float], List[float]]:
@@ -241,11 +242,13 @@ def inspect_current_scene(
     actions_out: List[Dict[str, Any]] = []
     for act in bpy.data.actions:
         fr = act.frame_range
+        curves = _action_fcurves(act)
         actions_out.append(
             {
                 "name": act.name,
                 "frame_range": [_r3(fr[0]), _r3(fr[1])],
-                "fcurve_count": _count_action_fcurves(act),
+                "fcurve_count": len(curves),
+                "fcurves": curves,
             }
         )
 
