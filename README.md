@@ -117,10 +117,10 @@ it runs the identical code: byte-identical images, the same `--json` document
 and exit status, relative paths resolved from the caller's directory. Anything
 that prevents this silently runs the command in-process instead: no daemon, a
 different build (the socket is named after the executable's identity, and a
-daemon whose binary is rebuilt exits), a socket the sandbox forbids, a busy
-daemon (requests run one at a time; others never queue), `NB_*`/`HB_*`/`OIDN_*`
-settings that differ from the daemon's, or a sandboxed caller talking to an
-unsandboxed daemon. `NEOBLENDER_DAEMON=0` disables forwarding;
+daemon whose binary is rebuilt exits), a socket the sandbox forbids, a daemon
+still busy with another command after about a cold start's worth of waiting
+(it runs one command at a time), `NB_*`/`HB_*`/`OIDN_*` settings that differ
+from the daemon's, or a sandboxed caller talking to an unsandboxed daemon. `NEOBLENDER_DAEMON=0` disables forwarding;
 `NEOBLENDER_DAEMON=auto` starts a daemon in the background (10 min idle
 timeout) whenever none is running. Killing a command (Ctrl-C, a timeout) stops
 it in the daemon too. The socket lives in a private `neoblender-<uid>`
