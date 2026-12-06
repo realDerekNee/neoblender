@@ -82,8 +82,14 @@ def main():
     ap.add_argument("--rounds", type=int, default=3)
     ap.add_argument("--scenes", default="turntable,robot,q02")
     ap.add_argument("--extra", default="", help="extra CLI args for every run (space separated)")
+    ap.add_argument("--binenv", action="append", default=[], help="name=KEY=VALUE: env var for one binary only")
     a = ap.parse_args()
     bins = dict(b.split("=", 1) for b in a.bin)
+    binenv = {}
+    for e in a.binenv:
+        name, kv = e.split("=", 1)
+        k, v = kv.split("=", 1)
+        binenv.setdefault(name, {})[k] = v
     out = Path(a.out)
     out.mkdir(parents=True, exist_ok=True)
     refs = refs_for(a.refs)
@@ -99,7 +105,7 @@ def main():
                 stem = out / f"{scene}-{k}-{r}"
                 cmd = [bins[k], "eval", src, "--mp4", f"{stem}.mp4", "--mp4-pathtrace", "--samples", "12", "--width",
                        "640", "--height", "480", "--device", "gpu", "--shutter", "0"] + a.extra.split()
-                env = dict(os.environ, HB_DEBUG="1")
+                env = dict(os.environ, HB_DEBUG="1", **binenv.get(k, {}))
                 cp = subprocess.run(cmd, cwd=ROOT, env=env, capture_output=True, text=True)
                 log = cp.stdout + cp.stderr
                 Path(f"{stem}.log").write_text(log)
