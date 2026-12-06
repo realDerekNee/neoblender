@@ -891,7 +891,8 @@ NbcScene *nbc_scene_create(const NbcSceneDesc *d, double *build_ms, char *err, i
         if (d->n_contact_flags > 0) {
             upload(s->contact_flags, d->contact_flags, d->n_contact_flags, st);
             upload(s->contact_off, d->contact_off, (size_t)d->n_contact_off * 4, st);
-            upload(s->contact_idx, d->contact_idx, (size_t)(d->n_contact_idx > 0 ? d->n_contact_idx : 1) * 4, st);
+            // An empty partner list comes with a dangling (non-null) pointer: copy nothing, just allocate.
+            upload(s->contact_idx, d->contact_idx, (size_t)d->n_contact_idx * 4, st);
         }
         s->has_texture = d->n_tex_px > 0 && d->n_tex_desc > 0;
         if (s->has_texture) {
