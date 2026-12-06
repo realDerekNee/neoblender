@@ -123,8 +123,9 @@ dependent inspect/render/export commands until the failing command succeeds.
 Request permission for that specific command and retry it once; reuse the same
 working Blender socket throughout the session. If a combined export partially
 succeeds, see `artifacts` in its JSON and retry only the missing artifact.
-For a typo in a DSL script, read the exact error before changing geometry;
+For a typo in a DSL script, `error.code = "DSL"` indicates a syntax/evaluation issue, not an invalid CLI flag. Check this document and read the exact error before changing geometry;
 `neoblender eval out/quick.nb --lint --json` validates without rendering.
+For `.blend` inspection, each action includes `fcurves` with `data_path` and `array_index` as well as `fcurve_count`.
 
 ## MCP Token-Saving Workflow
 1. **One-Shot Build + Verify + Export**: Call `nb_eval` once with your full DSL script, `lint: true`, `render: "quad"` (or `"filmstrip"` for animation), and `out: ["model.glb", "scene.blend"]`.

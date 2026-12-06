@@ -194,10 +194,18 @@ pub struct InspectedArmature {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct InspectedFCurve {
+    pub data_path: String,
+    pub array_index: usize,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct InspectedAction {
     pub name: String,
     pub frame_range: [f64; 2],
     pub fcurve_count: usize,
+    #[serde(default)]
+    pub fcurves: Vec<InspectedFCurve>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -1503,7 +1511,9 @@ mod tests {
         assert!((insp.fps - 24.0).abs() < 0.01);
         assert!(insp.actions.len() >= 3);
         assert!(
-            insp.actions.iter().all(|a| a.fcurve_count > 0),
+            insp.actions.iter().all(|a| a.fcurve_count > 0
+                && a.fcurves.len() == a.fcurve_count
+                && a.fcurves.iter().all(|f| !f.data_path.is_empty())),
             "All actions must report >0 F-Curves in Blender 5.3 channelbags: {:?}",
             insp.actions
         );

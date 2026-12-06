@@ -848,6 +848,66 @@ fn detect_true_coplanar(c: Vec3, n: Vec3, other: &TriMesh, other_bvh: &MeshBvh) 
     None
 }
 
+/// Recovery for a failed union with a disconnected, non-overlapping tool.
+/// The regular CSG result remains the fast path. Separating closed components
+/// avoids triangulating many independent coplanar intersection seams in a
+/// single pass. Refuse intersecting components or any non-watertight step.
+pub fn union_disjoint_components(a: &TriMesh, b: &TriMesh) -> Option<TriMesh> {
+    use std::collections::BTreeMap;
+    let mut parent: Vec<usize> = (0..b.positions.len()).collect();
+    fn root(parent: &mut [usize], mut i: usize) -> usize {
+        while parent[i] != i {
+            parent[i] = parent[parent[i]];
+            i = parent[i];
+        }
+        i
+    }
+    for tri in &b.indices {
+        let r = root(&mut parent, tri[0] as usize);
+        for &v in &tri[1..] {
+            let q = root(&mut parent, v as usize);
+            parent[q] = r;
+        }
+    }
+    let mut groups: BTreeMap<usize, Vec<[u32; 3]>> = BTreeMap::new();
+    for tri in &b.indices {
+        groups.entry(root(&mut parent, tri[0] as usize)).or_default().push(*tri);
+    }
+    if groups.len() < 2 || groups.len() > 128 {
+        return None;
+    }
+    let mut components: Vec<TriMesh> = Vec::new();
+    for tris in groups.into_values() {
+        let mut vertices = Vec::new();
+        let mut map = BTreeMap::new();
+        let faces = tris
+            .iter()
+            .map(|f| {
+                f.map(|v| {
+                    *map.entry(v).or_insert_with(|| {
+                        let i = vertices.len() as u32;
+                        vertices.push(b.positions[v as usize]);
+                        i
+                    })
+                })
+            })
+            .collect();
+        let part = TriMesh::new(vertices, faces);
+        if !part.is_watertight() || components.iter().any(|p| p.aabb().intersects(&part.aabb())) {
+            return None;
+        }
+        components.push(part);
+    }
+    let mut result = a.clone();
+    for part in components {
+        result = csg_boolean(&result, &part, CsgOp::Union);
+        if !result.is_watertight() {
+            return None;
+        }
+    }
+    Some(result)
+}
+
 /// BVH-localized Hybrid BSP + Generalized Winding Number Watertight CSG Boolean.
 pub fn csg_boolean(a: &TriMesh, b: &TriMesh, op: CsgOp) -> TriMesh {
     if a.indices.is_empty() {

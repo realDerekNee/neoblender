@@ -39,6 +39,16 @@ fn invalid_arguments_are_actionable_and_machine_readable() {
         .contains("--pathtrace"));
 }
 #[test]
+fn dsl_errors_are_distinct_from_cli_flags() {
+    let p = std::env::temp_dir().join(format!("nb-dsl-error-{}.nb", std::process::id()));
+    for script in ["plate = boxx(1,1,1)", "plate = box("] {
+        std::fs::write(&p, script).unwrap();
+        let issue = run(&["eval", p.to_str().unwrap(), "--json"], false);
+        assert_eq!(issue["error"]["code"], "DSL");
+        assert!(issue["error"]["hint"].as_str().unwrap().contains("SKILL.md"));
+    }
+}
+#[test]
 fn json_reports_real_geometry_and_artifacts() {
     let d = std::env::temp_dir().join(format!("nb-agent-cli-{}", std::process::id()));
     std::fs::create_dir_all(&d).unwrap();
