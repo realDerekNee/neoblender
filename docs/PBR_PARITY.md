@@ -945,10 +945,38 @@ weight and sample weight by the multi-bounce Fresnel darkening
   Metal against the CPU tracer.
 * Code: `pathtracer.rs` `build_closure` (also used by the CPU guides),
   `cuda/nb_device.h` `build_closure` and `build_guide_closure`.
-* Open: rough glass. `bench/contact/physical-gap` with glass roughness 0.7 is
-  −7.7% vs Cycles (alpha 0.25: −2.9%). Not the multiscatter tables (−8.0% with
-  compensation off on both sides), not sample clamping (−8.4% unclamped), not
-  bounce limits (Cycles at 64 of each moves +2.1%); the GGX glass eval matches
-  `bsdf_microfacet_eval` term by term. Filter glossy turns smooth glass rough
-  on indirect paths, so this is likely where the rest of alpha-contact's
-  −0.77% comes from.
+* Rough glass: see the next section.
+
+## Rough glass: Cycles' refraction eval and constant worlds (CPU, CUDA; Metal to port)
+
+Rough glass came out darker than Cycles under lights (roughness 0.7: −7.7% on
+`bench/contact/physical-gap`, −21% for a glass box lit by one area light) while
+a lossless rough-glass box in a constant world matched. NeoBlender's GGX glass
+sampling and eval are self-consistent (sampled direction histogram vs pdf,
+E[f/pdf] vs ∫f), and with clamping off its light-sampling-only, BSDF-only and
+MIS renders agree. The difference is in what Cycles 5.3 evaluates:
+
+* `bsdf_microfacet_eval` neither orients H nor rejects refraction pairs no
+  microfacet can produce (`cos_HI <= 0` or `cos_HO` on the wrong side; its own
+  TODO), and its dielectric Fresnel takes `|cos|`. BSDF sampling never yields
+  such pairs; light sampling does, and with a small light (light pdf ≫ BSDF
+  pdf) the MIS weight is ~1, so they add real light. Rule: evaluate the glass
+  lobe like Cycles — `H = normalize(−(eta·wo + wi))` (transmission) or
+  `normalize(wi + wo)`, no flip, no validity test, `F = fresnel(|dot(H, wi)|,
+  eta)`, D and Smith Λ on squared cosines, `common` with `|cos_HI·cos_HO|`.
+* With a constant world, Cycles' automatic world sampling does not light-sample
+  the background (setting the world's sampling method to None gives
+  bit-identical renders), so those pairs get no light-sampling weight there.
+  Rule: a constant world (`EnvPreset::Solid` without an HDRI) is not a
+  light-selection entry; its light arrives through BSDF-sampled rays with MIS
+  weight 1. Without this second rule the first adds 15–23% to rough glass in a
+  constant world.
+* Measured (CPU == NVIDIA): constant-world furnace, roughness 0.02 / 0.3 / 0.7
+  / 1.0: +0.00 / −0.45 / −0.72 / −0.44% vs Cycles (unchanged); roughness-0.7
+  glass on the plinth: −7.7% → +1.7% (lights + world), +0.4% (world only),
+  +1.5% (one area light); glass box under one area light −21.4% → −1.0%;
+  bench/contact alpha-contact −0.765% → +0.118%, physical-contact −0.111% →
+  +0.388%, alpha-gap +0.152%, physical-gap +0.390%.
+* Code: `pathtracer.rs` `eval_lobe` (Glass) and `build_lights`,
+  `cuda/nb_device.h` `eval_slot` (glass branch; the light list is packed from Rust).
+

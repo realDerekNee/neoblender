@@ -799,7 +799,12 @@ fn build_lights(scene: &Scene, tris: &[PackedTri], radius: f32, mats: &[MatInfo]
     let mesh_alias = build_alias_table(&mesh_weights);
     let mut env_entry = None;
     let mut env_irrad = 0.0f32;
-    if !env.is_black() && scene.environment.fog_density <= 0.0 {
+    // Like Cycles' automatic world sampling, a constant (untextured) world is not light-sampled: its light arrives
+    // through BSDF-sampled rays alone (MIS weight 1). Besides suiting a constant world, this keeps parity where
+    // Cycles' eval admits refraction pairs no microfacet produces (eval_lobe): light sampling picks those up.
+    let constant_world =
+        scene.environment.preset == neoblender_ir::EnvPreset::Solid && scene.environment.hdri_path.is_none();
+    if !env.is_black() && scene.environment.fog_density <= 0.0 && !constant_world {
         env_entry = Some(powers.len());
         env_irrad = env.power() * 0.25;
         powers.push(env_irrad * disk);
@@ -1521,16 +1526,14 @@ fn eval_lobe(l: &Lobe, wi: [f32; 3], wo: [f32; 3], geo_trans: bool) -> ([f32; 3]
             if hl <= 1e-12 {
                 return ([0.0; 3], 0.0);
             }
-            let mut h = scale(hu, 1.0 / hl);
-            if dot(h, n) < 0.0 {
-                h = neg(h);
-            }
+            // As Cycles' bsdf_microfacet_eval: H is not flipped and refraction pairs no microfacet can produce are
+            // not rejected; the Fresnel term takes |cos| (fresnel_dielectric_polarized), D and the Smith terms only
+            // see squared cosines. BSDF sampling never yields such pairs, light sampling does: rejecting them made
+            // rough glass (roughness 0.7) 7.7% darker than Cycles.
+            let h = scale(hu, 1.0 / hl);
             let chi = dot(h, wi);
             let cho = dot(h, wo);
-            if chi <= 0.0 || (is_trans && cho >= 0.0) || (!is_trans && cho <= 0.0) {
-                return ([0.0; 3], 0.0);
-            }
-            let (fr, _) = fresnel_dielectric(chi, eta);
+            let (fr, _) = fresnel_dielectric(chi.abs(), eta);
             let refl = [fr; 3];
             let tr = scale(l.tint_t, 1.0 - fr);
             let pr = avg(refl) / (avg(refl) + avg(tr)).max(1e-12);
