@@ -971,7 +971,7 @@ animation). The CUDA backend must do the same until it ports them: a scene with 
 CPU and Metal output is byte-identical to before (flange, turntable checked). `Camera.up_keys` (rolled /
 straight-down animated cameras) is resolved in the shared `resolve_camera`, so every backend gets it.
 
-## Dielectric specular layering carries the multiscatter darkening (CPU, CUDA; Metal to port)
+## Dielectric specular layering carries the multiscatter darkening (CPU, CUDA, Metal)
 
 Cycles' Principled BSDF (Multiscatter GGX) sets up the dielectric specular
 closure with `microfacet_ggx_preserve_energy`, which multiplies the closure
@@ -995,4 +995,5 @@ weight and sample weight by the multi-bounce Fresnel darkening
   with `blur_glossy = 0` and NeoBlender without filter glossy agree to +0.02%
   there, so the rest is still filter-glossy related).
 * Code: `pathtracer.rs` `build_closure` (also used by the CPU guides),
-  `cuda/nb_device.h` `build_closure` and `build_guide_closure`.
+  `cuda/nb_device.h` `build_closure` and `build_guide_closure`,
+  `metal_pt.metal` `build_closure` and the guide closure (R16 port).
