@@ -16,7 +16,7 @@
 use crate::bvh::{flatten_scene_tris, resolve_camera, Bvh, PackedTri};
 use crate::bvh4::Bvh4;
 use crate::clock::Instant;
-use crate::cycles_tex::{bump_params, eval_height, graph_from_fac};
+use crate::cycles_tex::{bump_params, eval_height, graph_from_fac, noise_graph_fac, noise_graph_roughness};
 use crate::denoiser::{denoise_atrous, DenoiseBuffers};
 use crate::envmap::{build_alias_table, AliasEntry, EnvMap};
 use crate::image::ImageBuffer;
@@ -1865,6 +1865,37 @@ fn principled_tangent(ctx: &Ctx, obj_idx: u32, p: [f32; 3], n: [f32; 3]) -> Opti
     Some(cross(n, scale(c, 1.0 / l)))
 }
 
+/// Captured bpy noise graph at a hit: returns the Principled roughness and applies the Bump
+/// node to `n` like the procedural presets (Cycles bump: heights at P + filter_width * dP).
+#[allow(clippy::too_many_arguments)]
+fn noise_graph_shading(
+    ctx: &Ctx,
+    g: &neoblender_ir::NoiseGraph,
+    obj_idx: u32,
+    p: [f32; 3],
+    n: &mut [f32; 3],
+    path_len: f32,
+    bump_on: bool,
+    unlinked_rough: f32,
+) -> f32 {
+    let Some(inv) = ctx.obj_inv.get(obj_idx as usize) else {
+        return unlinked_rough;
+    };
+    let co = xform_point(inv, p);
+    let hc = noise_graph_fac(g, co);
+    if let (Some(b), true) = (g.bump, bump_on) {
+        let eps = (b.filter_width * path_len * ctx.pixel_spread).max(1e-5);
+        let (tt, bb) = make_frame(*n);
+        let hx = noise_graph_fac(g, add(co, xform_dir(inv, scale(tt, eps))));
+        let hy = noise_graph_fac(g, add(co, xform_dir(inv, scale(bb, eps))));
+        let grad = add(scale(tt, (hx - hc) / eps), scale(bb, (hy - hc) / eps));
+        let nb = normalize(sub(*n, scale(grad, b.distance)));
+        let s = b.strength.max(0.0);
+        *n = normalize(add(scale(nb, s), scale(*n, 1.0 - s)));
+    }
+    noise_graph_roughness(g, hc, unlinked_rough)
+}
+
 fn object_inverses(scene: &Scene, frame: &EvaluatedFrame, obj_ids: &[String]) -> Vec<[[f32; 4]; 3]> {
     obj_ids
         .iter()
@@ -2259,6 +2290,9 @@ fn specular_guide(
                         n = normalize(add(scale(nb, strength), scale(n, 1.0 - strength)));
                     }
                     (ts.albedo, ts.roughness)
+                } else if let Some(g) = &mi.m.graph {
+                    let r = noise_graph_shading(ctx, g, tri.obj_idx, p, &mut n, path_len, true, mi.m.roughness);
+                    (mi.m.base_color, r)
                 } else {
                     (mi.m.base_color, mi.m.roughness)
                 };
@@ -2860,6 +2894,18 @@ fn trace_path<const SPLIT: bool>(
                 n = normalize(add(scale(nb, strength), scale(n, 1.0 - strength)));
             }
             (ts.albedo, ts.roughness)
+        } else if let Some(g) = &mi.m.graph {
+            let r = noise_graph_shading(
+                ctx,
+                g,
+                tri.obj_idx,
+                p,
+                &mut n,
+                path_len,
+                min_ray_pdf >= 1.0,
+                mi.m.roughness,
+            );
+            (mi.m.base_color, r)
         } else {
             (mi.m.base_color, mi.m.roughness)
         };

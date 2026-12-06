@@ -407,6 +407,33 @@ fn brushed_fac(co: [f32; 3], scale: f32) -> f32 {
     tex_noise_fac(m, 1.0, 8.0, 0.65, 2.0)
 }
 
+/// Noise `Fac` of a captured bpy node graph at object-space `co` (Texture Coordinate Object ->
+/// Mapping Point (scale, location) -> Noise Texture 3D fBM).
+#[inline]
+pub fn noise_graph_fac(g: &neoblender_ir::NoiseGraph, co: [f32; 3]) -> f32 {
+    let v = std::array::from_fn(|i| co[i] * g.mapping_scale[i] + g.mapping_location[i]);
+    tex_noise_fac(v, g.noise_scale, g.detail, g.roughness, g.lacunarity)
+}
+
+/// Principled roughness from the graph's noise `Fac` (Map Range FLOAT/LINEAR or direct link).
+#[inline]
+pub fn noise_graph_roughness(g: &neoblender_ir::NoiseGraph, fac: f32, unlinked: f32) -> f32 {
+    if let Some(m) = g.roughness_map {
+        let d = m.from_max - m.from_min;
+        let t = if d != 0.0 { (fac - m.from_min) / d } else { 0.0 };
+        let r = m.to_min + t * (m.to_max - m.to_min);
+        if m.clamp {
+            r.clamp(m.to_min.min(m.to_max), m.to_min.max(m.to_max))
+        } else {
+            r
+        }
+    } else if g.roughness_direct {
+        fac
+    } else {
+        unlinked
+    }
+}
+
 /// Evaluate albedo + roughness of the node graph the `.blend` compiler builds for this material.
 pub fn eval_graph(proc: &ProceduralTex, base_color: [f32; 3], roughness: f32, co: [f32; 3]) -> TexSample {
     graph_from_fac(proc, base_color, roughness, eval_height(proc, co))

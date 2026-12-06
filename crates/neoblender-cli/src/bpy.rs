@@ -901,9 +901,13 @@ pub(crate) fn run(args: &[String]) -> Result<(), String> {
             // `--out x.glb` stands for bpy.ops.export_scene.gltf with default options.
             (Some(reason), _) if default_glb_out => Err(format!("Unsupported: {reason}")),
             (_, Some(reason)) if render_out => Err(format!("Unsupported: {reason}")),
-            // Native .blend compilation keeps the camera's eye/target, not a sampled roll.
+            // Native .blend compilation keeps the camera's eye/target, not a sampled roll,
+            // and rebuilds plain Principled materials (no captured node graphs).
             _ if blend_out && scene.cameras.iter().any(|c| !c.up_keys.is_empty()) => {
                 Err("Unsupported: .blend export of a rolling camera".into())
+            }
+            _ if blend_out && scene.materials.values().any(|m| m.graph.is_some()) => {
+                Err("Unsupported: .blend export of a node-graph material".into())
             }
             _ => Ok((scene, args)),
         })
@@ -1507,7 +1511,31 @@ plate.data.materials.append(mat)
         let (scene, _) = capture(&source.replace("CLEAR", "")).unwrap();
         assert_eq!(scene.objects["Cube"].material_id, "default");
         let used = source.replace("CLEAR", "plate.data.materials.clear()");
-        assert!(capture(&used).unwrap_err().contains("node graph"));
+        // Unlinked texture vector = Generated coordinates: not mapped natively.
+        assert!(capture(&used).unwrap_err().contains("texture coordinates"));
+        // TexCoord.Object -> Mapping -> Noise -> Map Range -> Roughness is evaluated natively.
+        let mapped = used.replace(
+            "CLEAR",
+            "",
+        ).replace(
+            "nt.links.new(noise.outputs['Fac'],ramp.inputs['Value'])",
+            "nt.links.new(noise.outputs['Fac'],ramp.inputs['Value'])\ntc=nt.nodes.new('ShaderNodeTexCoord')\nmp=nt.nodes.new('ShaderNodeMapping')\nmp.inputs['Scale'].default_value=(1,80,1)\nnt.links.new(tc.outputs['Object'],mp.inputs['Vector'])\nnt.links.new(mp.outputs['Vector'],noise.inputs['Vector'])\nramp.inputs['To Min'].default_value=0.25",
+        );
+        let (scene, _) = capture(&mapped).unwrap();
+        let g = scene.materials["Brushed"].graph.as_ref().unwrap();
+        assert_eq!((g.mapping_scale, g.noise_scale), ([1., 80., 1.], 5.));
+        assert_eq!(g.roughness_map.unwrap().to_min, 0.25);
+        // Blender's glTF cannot bake the graph: roughnessFactor stays at the glTF default.
+        let glb = neoblender_export::export_glb_bytes(&scene).unwrap();
+        let n = u32::from_le_bytes(glb[12..16].try_into().unwrap()) as usize;
+        let j: Value = serde_json::from_slice(&glb[20..20 + n]).unwrap();
+        let m = j["materials"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|m| m["name"] == "Brushed")
+            .unwrap();
+        assert_eq!(m["pbrMetallicRoughness"]["roughnessFactor"], 1.0);
         let unknown = source.replace("'ShaderNodeMapRange'", "'ShaderNodeTexImage'");
         assert!(capture(&unknown).is_err());
     }

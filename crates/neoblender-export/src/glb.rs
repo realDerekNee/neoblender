@@ -452,6 +452,12 @@ fn build_material_json(mat: &Material, extensions_used: &mut BTreeSet<String>) -
     let mut m = Map::new();
     m.insert("name".to_string(), json!(mat.name));
 
+    // Blender's glTF exporter cannot bake a procedural roughness graph and leaves the factor
+    // at the glTF default (1.0); keep that export semantics for captured node graphs.
+    let graph_roughness = mat
+        .graph
+        .as_ref()
+        .is_some_and(|g| g.roughness_map.is_some() || g.roughness_direct);
     let base_color = [
         sanitize_f32(mat.base_color[0].clamp(0.0, 1.0)),
         sanitize_f32(mat.base_color[1].clamp(0.0, 1.0)),
@@ -463,7 +469,7 @@ fn build_material_json(mat: &Material, extensions_used: &mut BTreeSet<String>) -
         json!({
             "baseColorFactor": base_color,
             "metallicFactor": sanitize_f32(mat.metallic.clamp(0.0, 1.0)),
-            "roughnessFactor": sanitize_f32(mat.roughness.clamp(0.0, 1.0)),
+            "roughnessFactor": if graph_roughness { 1.0 } else { sanitize_f32(mat.roughness.clamp(0.0, 1.0)) },
         }),
     );
 

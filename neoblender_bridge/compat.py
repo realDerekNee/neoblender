@@ -475,7 +475,52 @@ class Material(Record):
         return d
 
     def graph(self,linked):
-        raise Unsupported('custom node graph')
+        # Native subset (Cycles node math in the renderer): TexCoord.Object -> [Mapping POINT
+        # scale/location] -> Noise 3D fBM normalized Fac -> [Map Range FLOAT LINEAR] ->
+        # Roughness and/or -> Bump Height -> Normal. Anything else falls back.
+        if set(linked)-{'Roughness','Normal'}:raise Unsupported('custom node graph')
+        links=self.node_tree.links
+        def into(sock):return next((l for l in links if l.to_socket is sock),None)
+        def plain(node,allowed=()):
+            if any(into(x) is not None for x in node.inputs if x.identifier not in allowed):raise Unsupported('custom node graph input link')
+        def noise_of(link):
+            if link is None or link.from_node.type!='TEX_NOISE' or link.from_socket.identifier!='Fac':raise Unsupported('custom node graph')
+            return link.from_node
+        g={};noises=[]
+        if 'Roughness' in linked:
+            l=linked['Roughness']
+            if l.from_node.type=='MAP_RANGE':
+                mr=l.from_node
+                if l.from_socket.identifier!='Result' or mr.data_type!='FLOAT' or mr.interpolation_type!='LINEAR':raise Unsupported('Map Range mode')
+                plain(mr,('Value',))
+                v={k:float(mr.inputs[k].default_value) for k in ('From Min','From Max','To Min','To Max')}
+                g['roughness_map']=dict(from_min=v['From Min'],from_max=v['From Max'],to_min=v['To Min'],to_max=v['To Max'],clamp=bool(mr.clamp))
+                noises.append(noise_of(into(mr.inputs['Value'])))
+            else:
+                g['roughness_direct']=True;noises.append(noise_of(l))
+        if 'Normal' in linked:
+            l=linked['Normal'];b=l.from_node
+            if b.type!='BUMP' or l.from_socket.identifier!='Normal' or b.invert:raise Unsupported('normal graph')
+            plain(b,('Height',))
+            g['bump']=dict(strength=float(b.inputs['Strength'].default_value),distance=float(b.inputs['Distance'].default_value),filter_width=float(b.inputs['Filter Width'].default_value))
+            noises.append(noise_of(into(b.inputs['Height'])))
+        noise=noises[0]
+        if any(x is not noise for x in noises):raise Unsupported('several noise textures')
+        if noise.noise_dimensions!='3D' or noise.noise_type!='FBM' or not noise.normalize or float(noise.inputs['Distortion'].default_value)!=0.:raise Unsupported('noise texture mode')
+        plain(noise,('Vector',))
+        loc,scale=(0.,0.,0.),(1.,1.,1.)
+        src=into(noise.inputs['Vector'])
+        if src is not None and src.from_node.type=='MAPPING':
+            mp=src.from_node
+            if src.from_socket.identifier!='Vector' or mp.vector_type!='POINT' or _value(mp.inputs['Rotation'].default_value)!=(0.,0.,0.):raise Unsupported('mapping mode')
+            plain(mp,('Vector',))
+            loc,scale=_value(mp.inputs['Location'].default_value),_value(mp.inputs['Scale'].default_value)
+            src=into(mp.inputs['Vector'])
+        # Unlinked texture vectors default to Generated coordinates (not mapped natively).
+        if src is None or src.from_node.type!='TEX_COORD' or src.from_socket.identifier!='Object' or src.from_node.object is not None:raise Unsupported('texture coordinates')
+        n={k:float(noise.inputs[k].default_value) for k in ('Scale','Detail','Roughness','Lacunarity')}
+        g.update(mapping_location=list(loc),mapping_scale=list(scale),noise_scale=n['Scale'],detail=n['Detail'],roughness=n['Roughness'],lacunarity=n['Lacunarity'])
+        return g
 
 
 def face_normal(verts):
@@ -1260,6 +1305,15 @@ class Collection(Record):
         return out
 
 
+class LayerObjects(Record):
+    """view_layer.objects: the active object plus iteration over objects in the scene."""
+    def __init__(self,objects):
+        super().__init__(active=None);self.__dict__['_objects']=objects
+    def __iter__(self):return iter([o for o in self._objects if o.linked])
+    def __len__(self):return sum(1 for o in self._objects if o.linked)
+    def get(self,name,default=None):return next((o for o in self if o.name==name),default)
+
+
 class World(Record):
     def __init__(self,name='World'):
         super().__init__(name=name,users=0,use_nodes=True,color=(.05,.05,.05),node_tree=NodeTree('Background',{'Color':(.05,.05,.05,1),'Strength':1.}))
@@ -1380,7 +1434,7 @@ def capture(src):
         for o in data.objects:o.evaluate_frame(frame)
         update_world()
     scene.__dict__['frame_set']=frame_set
-    active=Record(active=None)
+    active=LayerObjects(data.objects)
     class Context(Record):
         def evaluated_depsgraph_get(self):
             update_world()
@@ -1700,6 +1754,8 @@ def capture(src):
     def save(filepath):
         if any(o.__dict__.get('_auto_smooth') is not None for o in data.objects if o.linked):raise Unsupported('Smooth by Angle modifier in .blend')
         if any(x['rolled'] for o in data.objects if o.linked and o.type=='CAMERA' for x in camera_samples(o)):raise Unsupported('.blend export of a rolling camera')
+        # The native .blend compiler rebuilds plain Principled materials only.
+        if any(o.linked and o.type=='MESH' and o.data.materials and o.data.materials[0] is not None and len(o.data.materials[0].node_tree.links)>1 for o in data.objects):raise Unsupported('.blend export of a node-graph material')
         return defer('--blend',filepath)
     def render_still(write_still=False,animation=False):
         if not write_still or animation or not render.filepath or render.image_settings.file_format!='PNG': raise Unsupported('render mode')

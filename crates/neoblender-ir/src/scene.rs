@@ -169,6 +169,48 @@ pub struct Material {
     /// object Z axis in generated coordinates); applies to the metallic and specular GGX lobes.
     #[serde(default, skip_serializing_if = "is_zero_f32")]
     pub anisotropic: f32,
+    /// Blender node graph driving Principled inputs (captured bpy materials).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub graph: Option<NoiseGraph>,
+}
+
+/// A captured Blender shader-node graph: Texture Coordinate (Object) -> Mapping (Point) ->
+/// Noise Texture (3D fBM, normalized) whose `Fac` drives Principled Roughness (optionally
+/// through a linear Map Range) and/or a Bump node on the Principled Normal. Evaluated
+/// per shading point with the Cycles node math (`cycles_tex`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct NoiseGraph {
+    pub mapping_location: [f32; 3],
+    pub mapping_scale: [f32; 3],
+    pub noise_scale: f32,
+    pub detail: f32,
+    pub roughness: f32,
+    pub lacunarity: f32,
+    /// Fac -> Roughness through Map Range (from_min, from_max, to_min, to_max, clamp).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub roughness_map: Option<NoiseMapRange>,
+    /// Fac -> Principled Roughness directly (no Map Range).
+    #[serde(default)]
+    pub roughness_direct: bool,
+    /// Fac -> Bump Height; Bump Normal -> Principled Normal.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bump: Option<NoiseBump>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct NoiseMapRange {
+    pub from_min: f32,
+    pub from_max: f32,
+    pub to_min: f32,
+    pub to_max: f32,
+    pub clamp: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct NoiseBump {
+    pub strength: f32,
+    pub distance: f32,
+    pub filter_width: f32,
 }
 
 fn is_zero_f32(v: &f32) -> bool {
@@ -229,6 +271,7 @@ impl Material {
             attenuation_distance: None,
             attenuation_color: None,
             anisotropic: 0.0,
+            graph: None,
         };
         match name.to_ascii_lowercase().as_str() {
             "studio_clay" | "clay" | "default" => base,

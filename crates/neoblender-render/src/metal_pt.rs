@@ -1540,8 +1540,8 @@ pub(crate) fn render(
     adaptive: Option<crate::adaptive::Adaptive>,
 ) -> Result<GpuImage, String> {
     // Anisotropic GGX lobes are CPU-only for now; the caller falls back to the CPU tracer.
-    if ctx.mats.iter().any(|m| m.m.anisotropic > 0.0) {
-        return Err("anisotropic materials render on the CPU path tracer".into());
+    if ctx.mats.iter().any(|m| m.m.anisotropic > 0.0 || m.m.graph.is_some()) {
+        return Err("anisotropic / node-graph materials render on the CPU path tracer".into());
     }
     let dbg = neoblender_ir::envvar::var_os("DEBUG").is_some();
     let lap = |what: &str, t: std::time::Instant| {
@@ -2846,8 +2846,8 @@ unsafe impl Send for GpuAnimSession {}
 
 impl GpuAnimSession {
     pub(crate) fn new(ctx: &Ctx) -> Result<Self, String> {
-        if ctx.mats.iter().any(|m| m.m.anisotropic > 0.0) {
-            return Err("anisotropic materials render on the CPU path tracer".into());
+        if ctx.mats.iter().any(|m| m.m.anisotropic > 0.0 || m.m.graph.is_some()) {
+            return Err("anisotropic / node-graph materials render on the CPU path tracer".into());
         }
         let g = gpu()?;
         let dev = &*g.dev;
