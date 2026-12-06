@@ -402,9 +402,9 @@ def cone_polys(rb,rt,h,n,cap=True,cap_tris=False):
 def primitive_polys(kind,p):
     if kind=='cube':
         h=p[0]/2
-        return [Vector((x*h,y*h,z*h)) for x,y,z in [(-1,-1,-1),(1,-1,-1),(1,1,-1),(-1,1,-1),(-1,-1,1),(1,-1,1),(1,1,1),(-1,1,1)]],[(3,2,1,0),(4,5,6,7),(0,1,5,4),(1,2,6,5),(2,3,7,6),(3,0,4,7)]
+        return [Vector((x*h,y*h,z*h)) for x,y,z in [(-1,-1,-1),(-1,-1,1),(-1,1,-1),(-1,1,1),(1,-1,-1),(1,-1,1),(1,1,-1),(1,1,1)]],[(0,1,3,2),(2,3,7,6),(6,7,5,4),(4,5,1,0),(2,6,4,0),(7,3,1,5)]
     if kind=='plane':
-        h=p[0]/2;return [Vector(v) for v in ((-h,-h,0),(h,-h,0),(h,h,0),(-h,h,0))],[(0,1,2,3)]
+        h=p[0]/2;return [Vector(v) for v in ((-h,-h,0),(h,-h,0),(-h,h,0),(h,h,0))],[(0,1,3,2)]
     if kind=='cylinder': return cone_polys(p[0],p[0],p[1],p[2])
     if kind=='cone': return cone_polys(*p)
     if kind=='sphere':
@@ -1475,6 +1475,29 @@ def capture(src):
         finally:
             for x,loc,rot,quat in saved:x.location,x.rotation_euler,x.rotation_quaternion=loc,rot,quat
         return samples
+    def skin_binding(o,arm):
+        verts=o.data.vertices
+        bones={b.name:i for i,b in enumerate(arm.data.bones)}
+        groups=[g for g in o.vertex_groups if g.name in bones]
+        if not verts or not groups:raise Unsupported('no bone vertex weights')
+        if len(groups)==1 and all(abs(groups[0].weights.get(v.index,0.)-1.)<1e-6 for v in verts):
+            return dict(rig_id=arm.name,bone_name=groups[0].name),None
+        if any(m.type!='ARMATURE' for m in o.modifiers):raise Unsupported('weighted skin topology modifiers')
+        if o.data.primitive and o.data.primitive[0] not in ('cube','plane'):
+            raise Unsupported('weighted skin primitive vertex order')
+        if any(len(g.weights)>len(verts) or any(i<0 or i>=len(verts) for i in g.weights) for g in groups):raise Unsupported('invalid vertex group index')
+        skin_joints=[];skin_weights=[]
+        for v in verts:
+            w=[(bones[g.name],g.weights.get(v.index,0.)) for g in groups if g.weights.get(v.index,0.)>0.]
+            if not w or len(w)>4:raise Unsupported('skin requires 1 to 4 nonzero bone weights per vertex')
+            total=sum(x[1] for x in w)
+            skin_joints.append([x[0] for x in w]+[0]*(4-len(w)))
+            skin_weights.append([x[1]/total for x in w]+[0.]*(4-len(w)))
+        v,f=o.data.polygon_geometry();flags=[p.use_smooth for p in o.data.polygon_flags] if o.data.polygon_flags is not None else []
+        geo=dict(primitive=None,vertices=v,faces=f,smooth=o.data.smoothing(),operations=[],skin_joints=skin_joints,skin_weights=skin_weights)
+        if flags and len(set(flags))>1 or o.data.sharp_edges:
+            geo.update(smooth=True,face_smooth=flags or [o.data.smooth]*len(f),sharp_edges=o.data.sharp_edges)
+        return dict(rig_id=arm.name,bone_name=None),geo
     def describe():
         if mode_state[0]!='OBJECT':raise Unsupported('scene exported outside OBJECT mode')
         objects=[]; rigs=[]
@@ -1549,6 +1572,7 @@ def capture(src):
             parent_name=None
             rig_attach=None
             skip_armature=False
+            skin_geometry=None
             if o.constraints:
                 if any(c.target is None or not c.target.linked for c in o.constraints):raise Unsupported('unlinked TRACK_TO target')
                 location,rotation,scale=decompose_trs(o.world_matrix())
@@ -1568,14 +1592,8 @@ def capture(src):
                     arm_mods=[m for m in o.modifiers if m.type=='ARMATURE']
                     if len(arm_mods)!=1 or arm_mods[0].object is not arm or not arm_mods[0].use_vertex_groups or arm_mods[0].use_bone_envelopes:
                         raise Unsupported('armature-parented mesh requires single vertex-group ARMATURE modifier')
-                    if len(o.vertex_groups)!=1:raise Unsupported('multi-bone armature skinning')
-                    vg=o.vertex_groups[0]
-                    if arm.data.bones.get(vg.name) is None:raise Unsupported('vertex group bone missing from armature')
-                    verts=o.data.vertices
-                    if not verts or any(abs(vg.weights.get(v.index,0.)-1.)>1e-6 for v in verts):
-                        raise Unsupported('partial-weight armature skinning')
                     location,rotation,scale=decompose_trs(o.world_matrix())
-                    rig_attach=dict(rig_id=arm.name,bone_name=vg.name)
+                    rig_attach,skin_geometry=skin_binding(o,arm)
                     skip_armature=True
                 else:
                     raise Unsupported('unsupported armature parenting mode')
@@ -1587,6 +1605,12 @@ def capture(src):
                     current=current.parent
                 location,rotation,scale=decompose_trs(o.matrix_parent_inverse @ o.local_matrix())
                 parent_name=o.parent.name
+            if o.parent is None and o.type=='MESH':
+                mods=[m for m in o.modifiers if m.type=='ARMATURE']
+                if mods:
+                    if len(mods)!=1 or mods[0].object is None or mods[0].object.type!='ARMATURE' or not mods[0].object.linked or not mods[0].use_vertex_groups or mods[0].use_bone_envelopes or o.tracks:
+                        raise Unsupported('unparented armature modifier options')
+                    rig_attach,skin_geometry=skin_binding(o,mods[0].object);skip_armature=True
             obj=dict(name=o.name,kind=o.type,location=location,rotation=rotation,scale=scale,visible=not o.hide_render,parent=parent_name,rig_attach=rig_attach)
             if o.type in ('MESH','EMPTY'):
                 m=o.data
@@ -1594,7 +1618,7 @@ def capture(src):
                 for channel,points in o.tracks.items():
                     index=next(iter(points.values())).index
                     if index!=-1 and any(any(v.value[i]!=getattr(o,channel)[i] for i in range(3) if i!=index) for v in points.values()): raise Unsupported('changing unkeyed components')
-                obj.update(geometry(o,set(),skip_armature=skip_armature) if o.type=='MESH' else dict(primitive=None),material=(m.materials[0].dump() if m.materials else Material('default').dump()) if o.type=='MESH' else None,tracks={k:[dict(frame=f,**v.__dict__) for f,v in sorted(points.items())] for k,points in o.tracks.items()})
+                obj.update((skin_geometry if skin_geometry is not None else geometry(o,set(),skip_armature=skip_armature)) if o.type=='MESH' else dict(primitive=None),material=(m.materials[0].dump() if m.materials else Material('default').dump()) if o.type=='MESH' else None,tracks={k:[dict(frame=f,**v.__dict__) for f,v in sorted(points.items())] for k,points in o.tracks.items()})
             else:
                 if o.type=='CAMERA' and (o.data.lens_unit!='MILLIMETERS' or o.data.sensor_fit!='AUTO'):raise Unsupported('camera lens unit')
                 obj['data']=o.data.__dict__; obj['active_camera']=o is scene.camera

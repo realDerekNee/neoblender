@@ -104,7 +104,38 @@ pub fn evaluate_frame(scene: &Scene, frame: f64) -> EvaluatedFrame {
             continue;
         }
         if let (Some(mesh), Some(wmat)) = (scene.meshes.get(&obj.mesh_id), object_world.get(id)) {
-            let aabb = mesh.aabb().transform(wmat);
+            let mut aabb = mesh.aabb().transform(wmat);
+            if let Some(attach) = &obj.rig_attach {
+                if attach.bone_name.is_none()
+                    && mesh.skin_joints.len() == mesh.positions.len()
+                    && mesh.skin_weights.len() == mesh.positions.len()
+                {
+                    if let Some(rig) = scene.rigs.get(&attach.rig_id) {
+                        let matrices: Vec<Mat4> = rig
+                            .bones
+                            .iter()
+                            .map(|b| {
+                                bone_world
+                                    .get(&(rig.id.clone(), b.name.clone()))
+                                    .map_or(Mat4::IDENTITY, |v| v.0)
+                            })
+                            .collect();
+                        aabb = Aabb::EMPTY;
+                        for (i, p) in mesh.positions.iter().enumerate() {
+                            let p = wmat.transform_point(Vec3::from_array(*p));
+                            let mut posed = Vec3::ZERO;
+                            let mut sum = 0.;
+                            for (&j, &w) in mesh.skin_joints[i].iter().zip(&mesh.skin_weights[i]) {
+                                if let Some(m) = matrices.get(j as usize).filter(|_| w > 0.) {
+                                    posed += m.transform_point(p) * w as f64;
+                                    sum += w as f64;
+                                }
+                            }
+                            aabb.expand_point(if sum > 1e-6 { posed / sum } else { p });
+                        }
+                    }
+                }
+            }
             if aabb.is_valid() {
                 scene_aabb = scene_aabb.merge(&aabb);
                 object_aabb.insert(id.clone(), aabb);

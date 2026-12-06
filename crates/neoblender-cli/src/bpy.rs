@@ -94,6 +94,10 @@ struct MeshGeometry {
     sharp_edges: Vec<[u32; 2]>,
     #[serde(default)]
     operations: Vec<Value>,
+    #[serde(default)]
+    skin_joints: Vec<[u16; 4]>,
+    #[serde(default)]
+    skin_weights: Vec<[f32; 4]>,
 }
 #[derive(Deserialize)]
 struct BpyKey {
@@ -231,13 +235,24 @@ fn affine(v: &Value) -> Result<Mat4, String> {
 // Split vertices into smooth fans at original polygon boundaries, not at
 // tessellation diagonals. This preserves both flat and sharp-edge shading.
 fn polygon_mesh(geom: &MeshGeometry) -> Result<TriMesh, String> {
+    let weighted = !geom.skin_joints.is_empty();
+    if weighted
+        && (geom.skin_joints.len() != geom.vertices.len()
+            || geom.skin_weights.len() != geom.vertices.len()
+            || !geom.operations.is_empty())
+    {
+        return Err("invalid explicit skin weights".into());
+    }
     let split = !geom.face_smooth.is_empty();
     if !split {
         let mut tris = Vec::new();
         for f in &geom.faces {
             tris.extend(triangulate_face(&geom.vertices, f)?);
         }
-        return Ok(TriMesh::new(geom.vertices.clone(), tris));
+        let mut mesh = TriMesh::new(geom.vertices.clone(), tris);
+        mesh.skin_joints = geom.skin_joints.clone();
+        mesh.skin_weights = geom.skin_weights.clone();
+        return Ok(mesh);
     }
     if geom.face_smooth.len() != geom.faces.len() || !geom.operations.is_empty() {
         return Err("invalid per-face smoothing or topology operation".into());
@@ -292,6 +307,8 @@ fn polygon_mesh(geom: &MeshGeometry) -> Result<TriMesh, String> {
         }
     }
     let mut verts = Vec::new();
+    let mut skin_joints = Vec::new();
+    let mut skin_weights = Vec::new();
     let mut normals = Vec::<Vec3>::new();
     let mut tris = Vec::new();
     let mut remap = HashMap::new();
@@ -307,6 +324,10 @@ fn polygon_mesh(geom: &MeshGeometry) -> Result<TriMesh, String> {
             let id = *remap.entry(r).or_insert_with(|| {
                 let id = verts.len() as u32;
                 verts.push(geom.vertices[v as usize]);
+                if weighted {
+                    skin_joints.push(geom.skin_joints[v as usize]);
+                    skin_weights.push(geom.skin_weights[v as usize]);
+                }
                 normals.push(Vec3::ZERO);
                 id
             });
@@ -320,6 +341,8 @@ fn polygon_mesh(geom: &MeshGeometry) -> Result<TriMesh, String> {
         tris.extend(triangles.into_iter().map(|tri| tri.map(|v| corner_map[&v])));
     }
     let mut mesh = TriMesh::new(verts, tris);
+    mesh.skin_joints = skin_joints;
+    mesh.skin_weights = skin_weights;
     mesh.normals = normals
         .into_iter()
         .zip(mesh.normals)
@@ -659,7 +682,7 @@ fn native(description: Description) -> Result<(Scene, Vec<String>), String> {
 }
 fn capture(src: &str) -> Result<(Scene, Vec<String>), String> {
     let mut child = Command::new(std::env::var("NEOBLENDER_PYTHON").unwrap_or_else(|_| "python3".into()))
-        .args(["-I", "-c", include_str!("../../../neoblender_bridge/compat.py")])
+        .args(["-I", "-S", "-c", include_str!("../../../neoblender_bridge/compat.py")])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::inherit())
@@ -1288,8 +1311,8 @@ ik = arm.pose.bones["forearm"].constraints.new('IK'); ik.target = tgt; ik.chain_
     }
 
     #[test]
-    fn armature_unsupported_skinning_and_chain_lock_fall_back() {
-        // Multi-bone vertex groups must fall back
+    fn armature_multibone_skinning_and_chain_lock_fall_back() {
+        // Explicit multiple bone groups retain normalized Blender weights
         let multi = r#"import bpy
 bpy.ops.wm.read_factory_settings(use_empty=True)
 arm_data = bpy.data.armatures.new("Arm")
@@ -1307,7 +1330,19 @@ o.vertex_groups.new(name="c").add([4,5,6,7], 1.0, 'REPLACE')
 o.parent = arm
 m = o.modifiers.new("Armature", 'ARMATURE'); m.object = arm
 "#;
-        assert!(capture(multi).is_err());
+        let (scene, _) = capture(multi).unwrap();
+        let mesh = scene.meshes.values().next().unwrap();
+        assert_eq!(mesh.skin_joints.len(), mesh.positions.len());
+        assert_eq!(mesh.skin_joints[0][0], 0);
+        assert_eq!(mesh.skin_joints[4][0], 1);
+        let mixed = multi.replace(
+            "o.parent = arm",
+            "o.vertex_groups[0].add([4], .25, 'REPLACE')\no.parent = arm",
+        );
+        let (scene, _) = capture(&mixed).unwrap();
+        let mesh = scene.meshes.values().next().unwrap();
+        assert!((mesh.skin_weights[4][0] - 0.2).abs() < 1e-6);
+        assert!((mesh.skin_weights[4][1] - 0.8).abs() < 1e-6);
 
         // Locked IK axis inside the active IK chain must fall back
         let locked_chain = r#"import bpy

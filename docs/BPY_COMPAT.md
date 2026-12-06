@@ -23,3 +23,14 @@ Unsupported operations are deliberately not silently emulated. The historical co
 For isolated local Blender sessions, set `NEOBLENDER_BLENDER_SOCKET=/tmp/neoblender-example.sock`. Unix-domain socket paths have a small platform-specific maximum length; the bridge rejects overlong paths before launching a daemon and reaps a newly launched daemon if startup fails.
 
 R13 offline inventory (889 files, 875 parseable, 363 unique scripts): 322 native kernel passes (88.71%), up from 304 (83.75%). 18 additional scripts received real resident-Blender geometry checks. Remaining largest blocker: armatures/IK (14 distinct scripts). Deprecated/nonexistent operators and invalid scripts remain rejected; do not change the denominator or claim their compatibility.
+
+### R15 explicit armature weights
+
+The native bridge accepts static armature-bound meshes with one ARMATURE modifier
+and 1–4 positive deform-bone weights per vertex. Blender-style normalization is
+preserved; explicit joints/weights survive polygon triangulation and smooth fan
+splits. Authored vertex-index geometry and Blender-indexed cubes/planes are
+supported. Unweighted vertices, >4 influences, topology-changing modifier chains,
+and other indexed primitives still require Blender. Rigid single-bone fast path
+remains unchanged. Python capture skips site initialization (`-I -S`) because the
+bridge and supported modules are stdlib-only.
