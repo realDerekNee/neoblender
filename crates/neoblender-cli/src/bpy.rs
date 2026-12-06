@@ -1752,12 +1752,13 @@ arm.pose.bones["base"].lock_ik_y = True
 arm.pose.bones["base"].lock_ik_z = True
 bpy.ops.export_scene.gltf(filepath="out.glb", export_format='GLB', export_animations=True, export_force_sampling=True, export_frame_range=True)
 "#;
-        // Sampling the IK-evaluated pose into the GLB waits for the Blender-matching solver.
+        // A baked export samples the IK-evaluated pose (Blender-matching solver) into bone channels.
         let baked_export = source.replace(
             "export_frame_range=True)",
             "export_frame_range=True, export_bake_animation=True)",
         );
-        assert!(capture(&baked_export).unwrap_err().contains("baked IK pose export"));
+        let (_, baked_args) = capture(&baked_export).unwrap();
+        assert!(baked_args.iter().any(|a| a == "--glb-bake-ik"));
         let (scene, args) = capture(source).unwrap();
         assert!(!args.iter().any(|a| a == "--glb-bake-ik"));
         assert_eq!(scene.rigs.len(), 1);

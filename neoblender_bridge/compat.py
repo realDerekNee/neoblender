@@ -1721,10 +1721,8 @@ def capture(src):
         # renders evaluate the stack; the native IR holds one evaluated mesh.
         if not kwargs.get('export_apply',False) and (reason:=unapplied_glb_reason()):raise Unsupported(reason)
         set_auto_smooth_mode('angle' if kwargs.get('export_apply',False) else 'base')
-        # Without export_bake_animation Blender exports an armature lacking an action at
-        # rest (no solver involved). A baked export samples the IK-evaluated pose, which
-        # still differs from Blender's solver (up to 90 deg on the corpus arm, R16).
-        if kwargs.get('export_bake_animation',False) and ik_target_ids:raise Unsupported('baked IK pose export needs the Blender-matching IK solver')
+        # A baked export samples the IK-evaluated pose: the native solver is Blender's legacy
+        # IK (R16 kernel ik.rs, <0.001 mm on every frame), so no fallback is needed.
         if 'export_force_sampling' in kwargs or 'export_frame_range' in kwargs:
             for o in data.objects:
                 for channel,points in o.tracks.items():
@@ -1740,9 +1738,11 @@ def capture(src):
         include_cameras=bool(kwargs.get('export_cameras',False))
         if include_cameras and any(x['rolled'] for o in data.objects if o.linked and o.type=='CAMERA' for x in camera_samples(o)):
             raise Unsupported('glTF camera export of a rolling camera')
-        if any(e[0]=='--out' and (len(e)>2)!=include_cameras for e in exports):raise Unsupported('mixed GLB camera export options')
+        if any(e[0]=='--out' and ('--include-cameras-glb' in e[2:])!=include_cameras for e in exports):raise Unsupported('mixed GLB camera export options')
         result=defer('--out',filepath)
         if include_cameras:exports[-1].append('--include-cameras-glb')
+        # Blender's baked export samples the IK-evaluated pose into per-bone channels.
+        if kwargs.get('export_bake_animation',False) and ik_target_ids:exports[-1].append('--glb-bake-ik')
         return result
     def ik_constraints():
         return [c for o in data.objects if o.linked and o.type=='ARMATURE' for pb in o.pose.bones for c in pb.constraints if not c.mute and c.target is not None]
@@ -1760,7 +1760,6 @@ def capture(src):
     def render_still(write_still=False,animation=False):
         if not write_still or animation or not render.filepath or render.image_settings.file_format!='PNG': raise Unsupported('render mode')
         p=render.filepath if render.filepath.lower().endswith('.png') else render.filepath+'.png'
-        if ik_constraints():raise Unsupported('IK pose render needs the Blender-matching IK solver')
         if render.engine!='CYCLES':raise Unsupported('script render with a non-Cycles engine')
         set_auto_smooth_mode('angle')
         return defer('--pathtrace',p)
@@ -1967,7 +1966,7 @@ def capture(src):
         bg=w.node_tree.nodes[0].inputs if w is not None else {'Color':Record(default_value=(0,0,0,1)),'Strength':Record(default_value=0.)}
         auto=any(o.__dict__.get('_auto_smooth') is not None for o in data.objects if o.linked)
         return dict(default_glb_unsupported=unapplied_glb_reason() or ('Smooth by Angle modifier applied for renders, not by default glTF' if auto and auto_smooth_mode[0]!='base' else None),
-            default_render_unsupported='Smooth by Angle modifier skipped by the source glTF export' if auto and auto_smooth_mode[0]=='base' else ('IK pose evaluation needs the Blender-matching IK solver' if ik_constraints() else None),
+            default_render_unsupported='Smooth by Angle modifier skipped by the source glTF export' if auto and auto_smooth_mode[0]=='base' else None,
             objects=objects,rigs=rigs,world_color=list(bg['Color'].default_value[:3]),world_strength=bg['Strength'].default_value,
             timeline=dict(fps=render.fps/render.fps_base,start_frame=scene.frame_start,end_frame=scene.frame_end),
             settings=dict(width=render.resolution_x*render.resolution_percentage//100,height=render.resolution_y*render.resolution_percentage//100,samples=scene.cycles.samples,frame=scene.frame_current,look=scene.view_settings.view_transform,exposure=scene.view_settings.exposure,denoise=scene.cycles.use_denoising))
