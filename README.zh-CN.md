@@ -1,28 +1,25 @@
-# NeoBlender
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/banner-zh-dark.jpg">
+  <img src="docs/images/readme/banner-zh-light.jpg" width="100%" alt="NeoBlender：Cycles 画质，最高快 8 倍。给 AI Agent 用的 3D 引擎。">
+</picture>
 
-**给 AI Agent 和渲染流水线用的无界面 3D 引擎。** 用代码、或者用你手上现成的 `bpy` 脚本来建模、做动画、做路径追踪渲染，不用打开 Blender。出来的画面和 Blender Cycles 一样，用的时间更短。
+**Cycles 画质，[最高快 8 倍](#跑分)，给 AI Agent 用的 3D 引擎。** 用代码、或者用你手上现成的 `bpy` 脚本来建模、做动画、做路径追踪渲染，跑在 Apple Metal、NVIDIA OptiX 或 CPU 上，不用打开 Blender。
 
 [English](README.md) · [快速上手](#快速上手) · [跑分](#跑分) · [功能清单](#功能清单) · [不做的事和已知短板](#不做的事和已知短板) · [Agent 技能说明](SKILL.md) · [架构](docs/ARCHITECTURE.md)
 
 <p align="center">
   <img src="docs/images/readme/race-turntable.gif" width="100%"
-       alt="NeoBlender 和 Blender Cycles 在同一台 Mac 上渲染同一个玻璃产品场景，每一刻两边各自显示已经算完的最好画面。NeoBlender 2.5 秒到高画质，Cycles 要 7.5 秒。">
+       alt="NeoBlender 和 Blender Cycles 在同一台 Mac 上渲染同一个玻璃产品场景，每一刻两边各自显示已经算完的最好画面。NeoBlender 2.5 秒到高画质，Cycles 要 7.6 秒。">
 </p>
 <p align="center"><sub>同一台 Mac mini（M4 Pro）、同一个场景、同一个时钟，按真实速度播放。每一刻两边各显示已经算完的最好一张，
 数据来自第 16 轮实测扫描，不是示意动画：<a href="docs/images/readme/src/make_race.py">这张动图怎么生成的</a>。</sub></p>
 
-<table>
-  <tr>
-    <td align="center" width="33%"><h3>3.2–5.7 倍</h3>高画质比 Cycles 快<br><sub>RTX PRO 6000</sub></td>
-    <td align="center" width="33%"><h3>5.1–8.2 倍</h3>预览画质比 Cycles 快<br><sub>Mac · 高画质 1.2–3.0 倍</sub></td>
-    <td align="center" width="33%"><h3>7.5 倍</h3>路径追踪动画更快<br><sub>和 Cycles 同画质</sub></td>
-  </tr>
-  <tr>
-    <td align="center"><h3>2.1 秒</h3>全新机器上第一次出图<br><sub>NVIDIA，原来 10.5 秒</sub></td>
-    <td align="center"><h3>346 / 363</h3>真实 bpy 脚本原生能跑<br><sub>其余 17 个里 16 个 Blender 也报错</sub></td>
-    <td align="center"><h3>98.6–100%</h3>Agent 一次写对<br><sub>用 DSL；用 bpy 是 90.3–94.4%</sub></td>
-  </tr>
-</table>
+<picture>
+  <source media="(max-width: 600px) and (prefers-color-scheme: dark)" srcset="docs/images/readme/stats-zh-narrow-dark.svg">
+  <source media="(max-width: 600px)" srcset="docs/images/readme/stats-zh-narrow-light.svg">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/stats-zh-dark.svg">
+  <img src="docs/images/readme/stats-zh-light.svg" width="100%" alt="RTX PRO 6000 上高画质比 Cycles 快 3.2–5.7 倍；Apple M4 Pro 上预览画质快 5.1–8.2 倍（高画质 1.2–3.1 倍）；路径追踪动画快 7.5 倍；全新 NVIDIA 机器第一次出图 2.1 秒（原来 10.5 秒）；363 个真实 bpy 脚本 346 个原生能跑；Agent 用 DSL 一次写对 98.6–100%，用 bpy 是 90.3–94.4%。">
+</picture>
 
 这一页的每个数字都来自可以重跑的报告，计时口径见[计时怎么保证公平](#计时怎么保证公平)。
 
@@ -43,10 +40,24 @@ NeoBlender 是一个约 4.5 MB 的 Rust 程序：既是命令行工具，也是 
 - **手上有 bpy 脚本和渲染任务的团队**：想更快、无界面，不用守着一个 GUI 进程。
 - **跑在 NVIDIA 或 Apple 硬件上的渲染流水线**：想用更少的时间出和 Cycles 一样的图。
 
-<p align="center">
-  <img src="docs/images/readme/gallery.jpg" width="100%" alt="NeoBlender 渲染的六个场景：带玻璃花瓶的产品转台、两个玻璃球、焦散球、机械臂、精密法兰、展亭。">
-</p>
-<p align="center"><sub>NeoBlender 渲染（Metal，收敛图）。场景文件在 <a href="examples">examples/</a> 和 <a href="bench/scenes">bench/scenes/</a>。</sub></p>
+**用 NeoBlender 做的图**，每张一条命令：
+
+<table>
+  <tr>
+    <td width="50%" align="center"><img src="docs/images/readme/work-perfume.jpg" alt="石膏台上的玻璃香水瓶，鼠尾草绿的液体、黑色瓶盖，旁边两颗玻璃球投下焦散光斑。"><br><sub><b>香水瓶：玻璃、液体、焦散</b><br>1600×1000, 256 spp · M4 Pro 上 <b>4.1 秒</b></sub></td>
+    <td width="50%" align="center"><img src="docs/images/readme/work-product.jpg" alt="面霜罐、磨砂滴管瓶和绿色软管放在石材和石膏台上，一道窗光斜穿画面。"><br><sub><b>护肤品静物：窗光</b><br>1600×1000, 256 spp · M4 Pro 上 <b>5.5 秒</b></sub></td>
+  </tr>
+  <tr>
+    <td width="50%" align="center"><img src="docs/images/readme/work-interior.jpg" alt="简约客厅：沙发、落地灯、圆几；低角度的阳光从高窗照进来，在橡木地板和墙上留下光斑。"><br><sub><b>午后阳光的客厅</b><br>1600×1000, 64 spp · M4 Pro 上 <b>1.9 秒</b></sub></td>
+    <td width="50%" align="center"><img src="docs/images/readme/work-machine.jpg" alt="拉丝铝行星齿轮箱，盖子放在一边，太阳轮上一圈黄绿色点缀。"><br><sub><b>行星齿轮箱：拉丝铝</b><br>1600×1000, 64 spp · M4 Pro 上 <b>0.9 秒</b></sub></td>
+  </tr>
+  <tr>
+    <td width="50%" align="center"><img src="docs/images/readme/work-robot.jpg" alt="石墨色底座上的白色工业机械臂，伸向一排玻璃块，深色影棚。"><br><sub><b>工业机械臂（IK 与 Blender 一致）</b><br>1600×1000, 64 spp · M4 Pro 上 <b>2.4 秒</b></sub></td>
+    <td width="50%" align="center"><img src="docs/images/readme/work-arch.jpg" alt="平屋顶玻璃展亭，木质核心筒，倒映在黄昏天空下的水池里。"><br><sub><b>黄昏的玻璃展亭</b><br>1600×1000, 64 spp · M4 Pro 上 <b>2.3 秒</b></sub></td>
+  </tr>
+</table>
+
+每张图都是一条 `neoblender eval` 命令；时间是整条命令（启动、建模、路径追踪、降噪、写 PNG），在 Mac mini M4 Pro（Metal）上冷启动 3 次取中位数。场景和命令：[docs/images/readme/scenes](docs/images/readme/scenes)。
 
 ## 为什么用 NeoBlender
 
@@ -58,7 +69,7 @@ NeoBlender 是一个约 4.5 MB 的 Rust 程序：既是命令行工具，也是 
 | **Agent 接入方式** | 自己包一层 `blender -b --python` | 命令行 `--json`、MCP 服务（5 个工具，约 950 个 schema token）、HTTP 服务、[SKILL.md](SKILL.md)、[GBNF 语法](grammar/neoblender.gbnf) |
 | **Agent 要写的代码** | bpy，每题 532–785 token | DSL，每题 177–244 token，一次写对 98.6–100% |
 | **现有 bpy 脚本** | 能跑 | 支持的部分原生跑（346/363），比常驻的 Blender 快 1.04–4.63 倍；其余自动交给真 Blender |
-| **和 Blender 的兼容** | — | 着色对齐 Cycles（两边收敛图相差 48–58 dB），IK 和 Blender 误差小于 0.001 毫米，可导出原生 `.blend` 给人手改 |
+| **和 Blender 的兼容** | — | 着色对齐 Cycles（两边收敛图相差 52–58 dB），IK 和 Blender 误差小于 0.001 毫米，可导出原生 `.blend` 给人手改 |
 | **界面** | 有，无界面跑时用不上 | 没有；Blender 是可选的 |
 
 ## 快速上手
@@ -172,28 +183,28 @@ MCP 服务提供 5 个工具：`nb_eval`（一次调用完成建模、检查、�
        alt="条形图：六个场景、三档画质下，NeoBlender 在 Apple M4 Pro 和 NVIDIA RTX PRO 6000 上比 Cycles 快多少倍。">
 </picture>
 
-RTX PRO 6000 上，NeoBlender 高画质比 Cycles 快 3.2–5.7 倍（中档 4.1–6.2 倍，预览 4.6–7.1 倍）。Mac 上预览快 5.1–8.2 倍、中档快 2.4–4.8 倍，但高画质**只快 1.2–3.0 倍**。原因在降噪器：到 128 spp 这一档，Mac 上的 NeoBlender 要用高质量的 OIDN 网络，它在 CPU 上跑（720p 一张约 0.6 秒），而 Metal 上自带的 GPU 网络只有 OIDN 的 "fast" 权重；NVIDIA 上用的是跑在 GPU 上的 OptiX 降噪。下一步是把 OIDN 高质量权重搬到 Metal 上跑。
+RTX PRO 6000 上，NeoBlender 高画质比 Cycles 快 3.2–5.7 倍（中档 4.1–6.2 倍，预览 4.6–7.1 倍）。Mac 上预览快 5.1–8.2 倍、中档快 2.4–4.8 倍，但高画质**只快 1.2–3.1 倍**。原因在降噪器：到 128 spp 这一档，Mac 上的 NeoBlender 要用高质量的 OIDN 网络，它在 CPU 上跑（720p 一张约 0.6 秒），而 Metal 上自带的 GPU 网络只有 OIDN 的 "fast" 权重；NVIDIA 上用的是跑在 GPU 上的 OptiX 降噪。下一步是把 OIDN 高质量权重搬到 Metal 上跑。
 
 <details>
 <summary>数据表</summary>
 
 | 场景 | Mac 预览 | Mac 中档 | Mac 高画质 | NVIDIA 预览 | NVIDIA 中档 | NVIDIA 高画质 |
 |---|---:|---:|---:|---:|---:|---:|
-| 玻璃（`q01`）| 5.27× | 3.29× | 1.84× | 5.6× | 4.2× | 3.5× |
-| 焦散（`q02`）| 5.22× | 3.28× | 1.37× | 5.1× | 4.5× | 5.7× |
-| 产品转台 | 5.10× | 4.27× | 2.99× | 4.6× | 5.0× | 4.3× |
+| 玻璃（`q01`）| 5.37× | 3.38× | 2.03× | 5.6× | 4.2× | 3.5× |
+| 焦散（`q02`）| 5.33× | 3.40× | 1.48× | 5.1× | 4.5× | 5.7× |
+| 产品转台 | 5.08× | 4.34× | 3.08× | 4.6× | 5.0× | 4.3× |
 | 机械臂 | 8.15× | 4.75× | 2.67× | 7.1× | 6.2× | 3.5× |
 | 精密法兰 | 6.91× | 3.73× | 1.98× | 5.5× | 4.1× | 3.2× |
 | 展亭 | 5.26× | 2.36× | 1.17× | 5.4× | 4.5× | 3.2× |
 
-Mac：Mac mini M4 Pro（14 核 CPU、20 核 GPU），NeoBlender Metal 对 Cycles Metal（Blender 5.3.0，MetalRT），第 16 轮。NVIDIA：RTX PRO 6000 Blackwell（96 GB），NeoBlender OptiX + CUDA 对 Cycles OptiX，英伟达第 3 轮（提交 3527c95）。Mac 高画质档的实际耗时举例：转台 2.51 秒对 7.49 秒，机械臂 0.73 秒对 1.94 秒，展亭 1.42 秒对 1.67 秒。
+Mac：Mac mini M4 Pro（14 核 CPU、20 核 GPU），NeoBlender Metal 对 Cycles Metal（Blender 5.3.0，MetalRT），第 16 轮；合入英伟达第 5 轮后，玻璃、焦散、转台三个场景的 NeoBlender 一侧重跑过。NVIDIA：RTX PRO 6000 Blackwell（96 GB），NeoBlender OptiX + CUDA 对 Cycles OptiX，英伟达第 3 轮（提交 3527c95）。Mac 高画质档的实际耗时举例：转台 2.48 秒对 7.64 秒，机械臂 0.73 秒对 1.94 秒，展亭 1.42 秒对 1.67 秒。
 </details>
 
 ### 计时怎么保证公平
 
 - **比同画质，不比同采样数。** 两个渲染器各自把每个场景渲到 16384 spp，每张图都对**自己的**收敛图算 PSNR。三档画质定义为 NeoBlender 默认设置在 4、16、128 spp 时达到的 PSNR。每一档里，两边各取达到这个画质最快的配置：固定采样或自适应采样、任一种降噪器（Cycles：OIDN 或 OptiX；NeoBlender：Metal NN、OIDN 或 OptiX），在实测点之间按对数时间插值。
 - **同一台机器，两边都是热状态。** 两边都是 1280×720。NeoBlender 在同一进程内渲染；Cycles 在同一个 Blender 进程里、开持久数据渲染，两边都不算启动时间。Mac 上每段计时开始前，确认没有别的进程占用超过 150% CPU、1 分钟负载低于 6。
-- **两个渲染器收敛到同一张图。** 收敛图相差：法兰 58.1 dB、机械臂 56.4、展亭 54.5、玻璃 49.9、焦散 48.4 dB。转台按设计不同（33.3 dB）：花瓶完全贴在底座上的地方 Cycles 会发黑，NeoBlender 对齐的是 10 微米间隙的参考图（见 [PBR_PARITY.md](docs/PBR_PARITY.md)）。
+- **两个渲染器收敛到同一张图。** 收敛图相差：法兰 58.1 dB、机械臂 56.4、展亭 54.5、玻璃 53.1、焦散 52.2 dB。转台按设计不同（33.0 dB）：花瓶完全贴在底座上的地方 Cycles 会发黑，NeoBlender 对齐的是 10 微米间隙的参考图（见 [PBR_PARITY.md](docs/PBR_PARITY.md)）。
 - **先修掉了两个让 Cycles 吃亏的测量问题**（Mac 那一轮）：Blender 5.x 里 `sample_offset` 必须同时打开 `use_sample_subset` 才生效，修之前分块渲的 Cycles "16384 spp" 参考图实际只有约 1024 spp；另外 Cycles 直接出图带抖动，对着不带抖动的参考图算，PSNR 被封顶在约 53.6 dB。两处修完后 Cycles 高画质档的分数上升，NeoBlender 的倍数随之下降，图表里是修正后的数字。
 
 自己重跑：Mac 上 `python3 bench/mac_vs_cycles.py --out DIR`，NVIDIA 机器上 `python3 bench/nvidia_vs_cycles.py --out DIR` （编译步骤写在脚本开头）。
@@ -294,7 +305,7 @@ Agent 经常在全新的沙箱里启动，冷启动和热状态一样重要。�
 
 - **没有界面，也不替代美术用的 Blender。** 需要人手改场景时，导出 `.blend`。
 - **原生不支持**：物理模拟、粒子和毛发、雕刻、几何节点、形态键、UV 编辑、复杂的着色节点图。用到这些的 bpy 脚本会交给真 Blender。
-- **Mac 上高画质只比 Cycles 快 1.2–3.0 倍**（展亭 1.17 倍），因为那里的高质量降噪在 CPU 上跑（见[跑分](#跑分)）。
+- **Mac 上高画质只比 Cycles 快 1.2–3.1 倍**（展亭 1.17 倍），因为那里的高质量降噪在 CPU 上跑（见[跑分](#跑分)）。
 - **动画里的玻璃**：转台花瓶底部的接触圈在动画里还有零星亮点；能减少亮点的选项要多花 9–13% 时间，默认不开。
 - **IK**：只有 Blender 的 Legacy 解算器。关节限制、IK 锁定、刚度、拉伸、朝向目标还不在场景 IR 里，用到它们的脚本交给 Blender。
 - **bpy 的近似项**（有记录，几何本身精确）：4 段盒子倒角面积多 1.6%，不共面的平面多边形按三角形着色，平滑的布尔接缝法线不同。布尔结果的三角面可能比 Blender 多（一个环形齿轮：9394 对 1208，体积相同）。
@@ -381,7 +392,7 @@ flowchart LR
 - [架构](docs/ARCHITECTURE.md) · [NVIDIA 后端](docs/NVIDIA.md) · [和 Cycles 的 PBR 对齐](docs/PBR_PARITY.md) · [bpy 兼容](docs/BPY_COMPAT.md) · [早期跑分（第 4 轮，M4 Max）](docs/BENCHMARKS.md)
 - [Agent DSL 参考](SKILL.md) · [GBNF 语法](grammar/neoblender.gbnf) · [three.js 互通](interop/three/README.md) · [大模型评测框架](bench/eval/README.md)
 - [贡献指南](CONTRIBUTING.md) · [行为准则](CODE_OF_CONDUCT.md) · [安全](SECURITY.md) · [更新日志](CHANGELOG.md)
-- README 里的图由 [docs/images/readme/src](docs/images/readme/src) 里的脚本从跑分输出生成。
+- README 里的图由 [docs/images/readme/src](docs/images/readme/src) 里的脚本，从跑分输出和 [docs/images/readme/scenes](docs/images/readme/scenes) 里的场景生成。
 
 ## 许可证
 

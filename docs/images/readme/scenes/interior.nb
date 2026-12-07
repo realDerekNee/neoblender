@@ -1,0 +1,81 @@
+# Sunlit living-room corner — late-afternoon sun through a window cut into the wall.
+# Closed room (2.9 m ceiling): all light enters through the one opening.
+units("m")
+env("solid", color=#9cc0e0, strength=1.3)
+
+# ---------------------------------------------------------------- shell
+# Oak floor: 19 x 160 cm boards, bevelled seams, irregular stagger, three board tones,
+# clipped to the room (each tone is one merged mesh: 3 floor objects, ~900 boards).
+_b  = box(0.19, 1.6, 0.02) | bevel(0.002, segs=1)
+_r0 = _b | array_linear(4, offset=(0, 4.8, 0))
+_r1 = _r0 | move(0, 1.6, 0)
+_r2 = _r0 | move(0, 3.2, 0)
+_g0 = _r0 | merge(_r1 | move(0.19, 0.9, 0)) | merge(_r2 | move(0.38, 0.35, 0)) | merge(_r0 | move(0.57, 1.25, 0)) | merge(_r1 | move(0.76, 0.6, 0))
+_g1 = _r1 | merge(_r2 | move(0.19, 0.9, 0)) | merge(_r0 | move(0.38, 0.35, 0)) | merge(_r1 | move(0.57, 1.25, 0)) | merge(_r2 | move(0.76, 0.6, 0))
+_g2 = _r2 | merge(_r0 | move(0.19, 0.9, 0)) | merge(_r1 | move(0.38, 0.35, 0)) | merge(_r2 | move(0.57, 1.25, 0)) | merge(_r0 | move(0.76, 0.6, 0))
+_room = box(7.8, 8.7, 0.1) | move(0.9, -1.85, 0)
+oak_a = _g0 | array_linear(9, offset=(0.95, 0, 0)) | move(-2.905, -8.0, -0.01) | intersect(_room) | mat("oak_wood", base_color=#c9a173, roughness=0.38, tex="none")
+oak_b = _g1 | array_linear(9, offset=(0.95, 0, 0)) | move(-2.905, -8.0, -0.01) | intersect(_room) | mat("oak_wood", base_color=#bd946a, roughness=0.42, tex="none")
+oak_c = _g2 | array_linear(9, offset=(0.95, 0, 0)) | move(-2.905, -8.0, -0.01) | intersect(_room) | mat("oak_wood", base_color=#d0ab7f, roughness=0.40, tex="none")
+subfloor = box(8.4, 9.3, 0.2) | move(0.9, -1.85, -0.12) | mat("concrete")
+
+wall_back  = box(8.0, 0.2, 2.92) | move(1.0, 2.6, 1.44) | mat("matte_white", base_color=#ecebe7, roughness=0.9)
+wall_left  = box(0.2, 9.1, 2.92) | move(-3.1, -1.85, 1.44)
+  | cut(box(0.6, 1.9, 2.4), at=[(-3.1, 1.15, 1.32)])
+  | mat("matte_white", base_color=#ecebe7, roughness=0.9)
+wall_right = box(0.2, 8.7, 2.92) | move(4.9, -1.85, 1.44) | mat("matte_white", base_color=#ecebe7, roughness=0.9)
+wall_front = box(7.8, 0.2, 2.92) | move(0.9, -6.3, 1.44) | mat("matte_white", base_color=#ecebe7, roughness=0.9)
+ceiling    = box(8.4, 9.3, 0.2) | move(0.9, -1.85, 3.0) | mat("matte_white", base_color=#f2f1ee, roughness=0.9)
+
+skirt_back = box(7.8, 0.015, 0.08) | move(0.9, 2.4925, 0.04) | mat("matte_white", base_color=#eeedea, roughness=0.6)
+skirt_left = box(0.015, 8.685, 0.08) | move(-2.9925, -1.8575, 0.04) | mat("matte_white", base_color=#eeedea, roughness=0.6)
+
+# Graphite aluminium window frame in the 1.9 x 2.4 m opening (sill at 0.12 m), one mullion + transom.
+win_frame = box(0.07, 1.896, 2.396) | cut(box(0.3, 1.8, 2.3)) | move(-3.06, 1.15, 1.32)
+  | mat("matte_black", base_color=#2b2d31, metallic=0.6, roughness=0.35)
+win_bars = box(0.05, 0.035, 2.3) | union(box(0.05, 1.8, 0.035) | move(0, 0, 0.55)) | move(-3.06, 1.15, 1.32)
+  | mat("matte_black", base_color=#2b2d31, metallic=0.6, roughness=0.35)
+
+# ---------------------------------------------------------------- sofa (oat linen, against the back wall)
+sofa_legs = cyl(0.018, 0.1, segs=16) | ground()
+  | array_linear(2, offset=(2.06, 0, 0)) | array_linear(2, offset=(0, 0.74, 0)) | move(-0.43, 1.63, 0)
+  | mat("matte_black", base_color=#2b2d31, metallic=0.6, roughness=0.35)
+sofa_base = box(2.2, 0.9, 0.2) | bevel(0.03, segs=3) | move(0.6, 2.0, 0.2) | mat("fabric", base_color=#bdb5a8, roughness=0.95)
+sofa_back = box(2.2, 0.2, 0.46) | bevel(0.04, segs=3) | move(0.6, 2.35, 0.53) | mat("fabric", base_color=#bdb5a8, roughness=0.95)
+sofa_armL = box(0.2, 0.7, 0.26) | bevel(0.04, segs=3) | move(-0.4, 1.9, 0.43) | mat("fabric", base_color=#bdb5a8, roughness=0.95)
+sofa_armR = box(0.2, 0.7, 0.26) | bevel(0.04, segs=3) | move(1.6, 1.9, 0.43) | mat("fabric", base_color=#bdb5a8, roughness=0.95)
+seat_cush = box(0.89, 0.66, 0.14) | bevel(0.05, segs=4) | array_linear(2, offset=(0.9, 0, 0)) | move(0.155, 1.9, 0.37)
+  | mat("fabric", base_color=#c4bcaf, roughness=0.95)
+back_cush = box(0.89, 0.18, 0.36) | bevel(0.07, segs=4) | rot(-10, 0, 0) | array_linear(2, offset=(0.9, 0, 0)) | move(0.155, 2.13, 0.62)
+  | mat("fabric", base_color=#c4bcaf, roughness=0.95)
+pillow_a = box(0.44, 0.13, 0.42) | bevel(0.06, segs=4) | rot(-14, 0, 12) | on(seat_cush) | move(-0.62, 0.02, 0)
+  | mat("fabric", base_color=#676a70, roughness=0.95)
+pillow_b = box(0.42, 0.12, 0.40) | bevel(0.06, segs=4) | rot(-12, 0, -8) | on(seat_cush) | move(0.66, 0.04, 0)
+  | mat("fabric", base_color=#e3ddd2, roughness=0.95)
+
+# ---------------------------------------------------------------- rug + stone drum table + objects
+rug = box(2.7, 1.6, 0.012) | bevel(0.004, segs=1) | ground() | move(0.55, 0.7, 0)
+  | mat("fabric", base_color=#77736d, color2=#68645e, roughness=1.0, tex="noise", scale=40)
+table = cyl(0.38, 0.32, segs=96) | bevel(0.012, sel="top_rim", segs=3) | on(rug) | move(0, 0.1, 0)
+  | mat("concrete", base_color=#d2cabd, color2=#bcb2a3, roughness=0.75, tex="noise", scale=7)
+book1 = box(0.30, 0.22, 0.035) | bevel(0.004, segs=2) | rot(0, 0, -14) | on(table) | move(-0.1, -0.08, 0) | mat("matte_plastic", base_color=#3a3d42, roughness=0.6)
+book2 = box(0.26, 0.20, 0.03) | bevel(0.004, segs=2) | rot(0, 0, -6) | on(book1) | move(0.01, 0, 0) | mat("matte_plastic", base_color=#e6e1d6, roughness=0.7)
+vase = revolve(profile=[(0.0, 0.0), (0.07, 0.0), (0.095, 0.06), (0.09, 0.16), (0.05, 0.25), (0.045, 0.30), (0.0, 0.30)], segs=48)
+  | on(table) | move(0.17, 0.1, 0) | mat("glossy_ceramic", base_color=#ece8e0)
+
+# ---------------------------------------------------------------- floor lamp (in the light, left of the sofa)
+lamp_base = cyl(0.15, 0.025, segs=48) | bevel(0.006, segs=2) | ground() | move(-1.15, 2.15, 0) | mat("matte_black", base_color=#2b2d31, metallic=0.6, roughness=0.35)
+lamp_pole = cyl(0.011, 1.38, segs=16) | on(lamp_base) | mat("matte_black", base_color=#2b2d31, metallic=0.6, roughness=0.35)
+lamp_shade = cyl(0.2, 0.3, segs=48) | shell(0.006, open="top") | on(lamp_pole) | mat("fabric", base_color=#eae3d6, roughness=0.9)
+
+# ---------------------------------------------------------------- leaning print (right of the sofa, in shade)
+art_frame = box(0.84, 0.03, 1.24) | cut(box(0.78, 0.2, 1.18)) | move(0, 0, 0.62) | rot(-6, 0, 0) | move(2.55, 2.3555, 0.0016)
+  | mat("matte_black", base_color=#2b2d31, metallic=0.5, roughness=0.4)
+art_paper = box(0.778, 0.008, 1.178) | move(0, 0, 0.62) | rot(-6, 0, 0) | move(2.55, 2.3555, 0.0016)
+  | mat("matte_white", base_color=#e4e1da, roughness=0.9)
+art_field = box(0.46, 0.004, 0.62) | move(0, -0.006, 0.68) | rot(-6, 0, 0) | move(2.55, 2.3555, 0.0016)
+  | mat("matte_white", base_color=#5b5e63, roughness=0.95)
+
+# ---------------------------------------------------------------- light + camera
+light_sun("sun", dir=(0.819, 0.435, -0.375), energy=14.0, angle=0.6, color=#ffcc85)
+cam("hero", pos=(-0.2, -2.4, 1.1), target=(-0.2, 2.5, 1.1), lens=24)

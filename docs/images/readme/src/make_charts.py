@@ -21,10 +21,11 @@ SCENE_NAMES = {
            "robot": "机械臂", "flange": "精密法兰", "pavilion": "展亭"},
 }
 # Speed-up over Cycles at equal quality, tiers = NeoBlender's own-reference PSNR at 4 / 16 / 128 spp.
-# Mac: round 16 report (neoblender-reports/round16/REPORT.md section 1, eq/REPORT.md), Mac mini M4 Pro,
+# Mac: round 16 eq/REPORT.md (regenerated 12-06 after the nvidia-r5-metal merge re-ran glass, caustics and
+#      turntable on the NeoBlender side), Mac mini M4 Pro,
 #      NeoBlender Metal vs Cycles Metal (Blender 5.3.0), 1280x720.
 MAC = {
-    "glass": (5.27, 3.29, 1.84), "caustics": (5.22, 3.28, 1.37), "turntable": (5.10, 4.27, 2.99),
+    "glass": (5.37, 3.38, 2.03), "caustics": (5.33, 3.40, 1.48), "turntable": (5.08, 4.34, 3.08),
     "robot": (8.15, 4.75, 2.67), "flange": (6.91, 3.73, 1.98), "pavilion": (5.26, 2.36, 1.17),
 }
 # NVIDIA: round 3 report (neoblender-nvidia/results/round3/REPORT_zh.md), RTX PRO 6000 Blackwell,

@@ -7,8 +7,8 @@ At clock time t each side shows the best image (highest PSNR against its own
 16384-spp image) among the renders that finished within t (warm in-process
 NeoBlender vs persistent-data Cycles, same machine, 1280x720, cropped here).
 
-usage: make_race.py <eq dir> <out.gif> [--frames-dir DIR]
-Needs Pillow and ffmpeg.
+usage: make_race.py <eq dir> <out.gif> --fonts DIR [--frames-dir DIR]
+Needs Pillow and ffmpeg; fonts: Inter (OFL) and JetBrains Mono (OFL), not shipped in the repo.
 """
 import json
 import os
@@ -20,9 +20,8 @@ import tempfile
 from PIL import Image, ImageDraw, ImageFont
 
 SCENE = "02_studio_product_turntable"
-CROP = (372, 128, 912, 533)  # 540x405 of the 1280x720 frame: vase, ball, capsule
-PANEL = (456, 342)
-END_MS = 2600  # NeoBlender reaches the high tier (45.86 dB) at 2507 ms
+CROP = (160, 72, 1120, 612)  # 960x540 of the 1280x720 frame (75%): plinth, vase, ball, capsule
+PANEL = (720, 405)
 STEP_MS = 50
 HOLD_FRAMES = 60  # 3 s on the final frame
 
@@ -33,18 +32,11 @@ FAINT = (52, 54, 56)
 LIME = (190, 242, 100)
 CYC = (196, 198, 192)
 
-FONT = "/System/Library/Fonts/SFNS.ttf"
-MONO = "/System/Library/Fonts/SFNSMono.ttf"
+FONTS = {}
 
 
-def font(path, size, weight=400):
-    f = ImageFont.truetype(path, size)
-    names = [a["name"] for a in f.get_variation_axes()]
-    vals = []
-    for n in names:
-        vals.append({b"Width": 100, b"Optical Size": min(96, max(17, size)), b"GRAD": 400}.get(n, weight))
-    f.set_variation_by_axes(vals)
-    return f
+def font(kind, size):
+    return ImageFont.truetype(FONTS[kind], size)
 
 
 def frontier(entries):
@@ -68,12 +60,21 @@ def at(front, t):
 def main():
     eq, out_gif = sys.argv[1], sys.argv[2]
     frames_dir = None
+    fdir = sys.argv[sys.argv.index("--fonts") + 1]
+    FONTS.update({
+        "title": os.path.join(fdir, "inter/extras/ttf/InterDisplay-SemiBold.ttf"),
+        "label": os.path.join(fdir, "inter/extras/ttf/InterDisplay-Medium.ttf"),
+        "small": os.path.join(fdir, "inter/extras/ttf/InterDisplay-Regular.ttf"),
+        "mono": os.path.join(fdir, "jbm/fonts/ttf/JetBrainsMono-SemiBold.ttf"),
+        "mono_r": os.path.join(fdir, "jbm/fonts/ttf/JetBrainsMono-Medium.ttf"),
+    })
     if "--frames-dir" in sys.argv:
         frames_dir = sys.argv[sys.argv.index("--frames-dir") + 1]
     data = json.load(open(os.path.join(eq, "results.json")))[SCENE]
     nb = frontier([e for k, v in data.items() if k.startswith("nb_") for e in v])
     cy = frontier([e for k, v in data.items() if k.startswith("cyc_") for e in v])
     target = next(t for t in data["tiers"] if t["tier"] == 128)
+    END_MS = int(target["nb_ms"] // STEP_MS + 2) * STEP_MS  # just past NeoBlender reaching the high tier
 
     cache = {}
 
@@ -85,12 +86,12 @@ def main():
         return cache[png]
 
     W = PANEL[0] * 2 + 48
-    H = 58 + PANEL[1] + 112
-    f_title = font(FONT, 19, 600)
-    f_label = font(FONT, 15, 500)
-    f_small = font(FONT, 13, 400)
-    f_clock = font(MONO, 26, 600)
-    f_db = font(MONO, 15, 500)
+    H = 64 + PANEL[1] + 116
+    f_title = font("title", 22)
+    f_label = font("label", 16)
+    f_small = font("small", 14)
+    f_clock = font("mono", 30)
+    f_db = font("mono_r", 16)
 
     def frame(t, final=False):
         im = Image.new("RGB", (W, H), BG)
@@ -99,8 +100,8 @@ def main():
         for x, name in ((xs[0], "NeoBlender"), (xs[1], "Blender Cycles 5.3")):
             d.text((x, 22), name, font=f_title, fill=INK)
             sub = "Metal GPU"
-            d.text((x + PANEL[0] - d.textlength(sub, font=f_label), 25), sub, font=f_label, fill=MUTED)
-        y0 = 58
+            d.text((x + PANEL[0] - d.textlength(sub, font=f_label), 26), sub, font=f_label, fill=MUTED)
+        y0 = 64
         for x, front, accent in ((xs[0], nb, LIME), (xs[1], cy, CYC)):
             pt = at(front, t)
             if pt is None:
@@ -127,21 +128,21 @@ def main():
             if pt is not None and pt[1] >= target["target"]:
                 ok = "high quality reached"
                 d.text((x + PANEL[0] - d.textlength(ok, font=f_label), my + 15), ok, font=f_label, fill=LIME)
-        foot_y = H - 40
+        foot_y = H - 44
         clock = f"{t / 1000:4.2f} s"
         d.text((16, foot_y - 2), clock, font=f_clock, fill=LIME)
         fx = 16 + d.textlength("0.00 s", font=f_clock) + 20
         if final:
             l1 = (f"High quality ({target['target']:.1f} dB): NeoBlender {target['nb_ms'] / 1000:.1f} s, "
                   f"Cycles {target['cyc_ms'] / 1000:.1f} s")
-            l2 = "Cycles time interpolated between its 128- and 256-spp adaptive renders."
+            l2 = "Cycles' time is interpolated between its two nearest measured renders."
             d.text((fx, foot_y), l1, font=f_label, fill=INK)
-            d.text((fx, foot_y + 20), l2, font=f_small, fill=MUTED)
+            d.text((fx, foot_y + 22), l2, font=f_small, fill=MUTED)
         else:
-            l1 = "Same Mac mini (M4 Pro), same 1280×720 scene, cropped. Each side shows its best image"
+            l1 = "Same Mac mini (M4 Pro), same 1280×720 scene (75% crop). Each side shows its best image"
             l2 = "finished within the elapsed time. dB = PSNR against its own 16,384-spp image."
             d.text((fx, foot_y + 1), l1, font=f_small, fill=MUTED)
-            d.text((fx, foot_y + 19), l2, font=f_small, fill=MUTED)
+            d.text((fx, foot_y + 21), l2, font=f_small, fill=MUTED)
         return im
 
     tmp = frames_dir or tempfile.mkdtemp(prefix="nb-race-")
