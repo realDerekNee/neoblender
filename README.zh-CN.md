@@ -3,7 +3,7 @@
   <img src="docs/images/readme/banner-zh-light.jpg" width="100%" alt="NeoBlender：Cycles 画质，最高快 8 倍。给 AI Agent 用的 3D 引擎。">
 </picture>
 
-**Cycles 画质，[最高快 8 倍](#跑分)，给 AI Agent 用的 3D 引擎。** 用代码、或者用你手上现成的 `bpy` 脚本来建模、做动画、做路径追踪渲染，跑在 Apple Metal、NVIDIA OptiX 或 CPU 上，不用打开 Blender。
+用代码、或者用你手上现成的 `bpy` 脚本来建模、做动画、做路径追踪渲染，跑在 Apple Metal、NVIDIA OptiX 或 CPU 上，不用打开 Blender。
 
 [English](README.md) · [快速上手](#快速上手) · [跑分](#跑分) · [功能清单](#功能清单) · [不做的事和已知短板](#不做的事和已知短板) · [Agent 技能说明](SKILL.md) · [架构](docs/ARCHITECTURE.md)
 
@@ -27,12 +27,12 @@
 
 NeoBlender 是一个约 4.5 MB 的 Rust 程序：既是命令行工具，也是 MCP 服务和 HTTP 服务。它生成水密网格、骨骼和关键帧动画，再用一个按 Blender Cycles 着色规则对齐的路径追踪器渲染，可以跑在 Apple GPU（Metal）、NVIDIA GPU（OptiX + CUDA）或 CPU 上。
 
-```text
-  NeoBlender DSL (.nb)  ─┐                       ┌─▶ PNG 静帧、MP4/GIF、动画缩略图、SVG 图纸
-  你的 bpy 脚本 (.py)    ─┼─▶  同一套场景 IR  ───┼─▶ .glb  .usda  .obj  .stl  .3mf
-  一个 three.js 网页     ─┘  （网格内核、骨骼、   └─▶ 原生 .blend（经 Blender，可选）
-                              动画、检查）
-```
+<picture>
+  <source media="(max-width: 600px) and (prefers-color-scheme: dark)" srcset="docs/images/readme/flow-zh-narrow-dark.svg">
+  <source media="(max-width: 600px)" srcset="docs/images/readme/flow-zh-narrow-light.svg">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/flow-zh-dark.svg">
+  <img src="docs/images/readme/flow-zh-light.svg" width="100%" alt="三种入口：NeoBlender DSL（.nb）、你的 bpy 脚本（.py，原生运行）、运行中的 three.js 网页（WebGL 捕获）。同一套场景 IR：网格内核、骨骼、动画、检查。导出：图片和视频（PNG、MP4/GIF、SVG 图纸）、3D 文件（.glb、.usda、.obj、.stl、.3mf），以及经 Blender 的原生 .blend（可选）。">
+</picture>
 
 **给谁用**
 

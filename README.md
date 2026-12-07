@@ -3,7 +3,7 @@
   <img src="docs/images/readme/banner-light.jpg" width="100%" alt="NeoBlender: Cycles-quality renders, up to 8× faster. The 3D engine built for AI agents.">
 </picture>
 
-**Cycles-quality renders, [up to 8× faster](#benchmarks): the 3D engine built for AI agents.** Model, animate and path-trace from code or from the `bpy` scripts you already have, on Apple Metal, NVIDIA OptiX or the CPU, without opening Blender.
+Model, animate and path-trace from code or from the `bpy` scripts you already have, on Apple Metal, NVIDIA OptiX or the CPU, without opening Blender.
 
 [简体中文](README.zh-CN.md) · [Quickstart](#quickstart) · [Benchmarks](#benchmarks) · [Features](#features) · [Limitations](#limitations) · [Agent skill](SKILL.md) · [Architecture](docs/ARCHITECTURE.md)
 
@@ -27,12 +27,12 @@ Every number on this page comes from a report you can rerun; see [How the timing
 
 NeoBlender is one ~4.5 MB Rust binary: a command-line tool, an MCP server and an HTTP worker. It builds watertight meshes, rigs and keyframed animation, and renders them with a path tracer that follows Blender Cycles' shading, on an Apple GPU (Metal), an NVIDIA GPU (OptiX + CUDA) or the CPU.
 
-```text
-  NeoBlender DSL (.nb)  ─┐                       ┌─▶ PNG stills, MP4/GIF, filmstrips, SVG drawings
-  your bpy scripts (.py) ─┼─▶  one scene IR  ─────┼─▶ .glb  .usda  .obj  .stl  .3mf
-  a live three.js page  ─┘   (mesh kernel, rigs,  └─▶ native .blend (through Blender, optional)
-                              animation, lint)
-```
+<picture>
+  <source media="(max-width: 600px) and (prefers-color-scheme: dark)" srcset="docs/images/readme/flow-narrow-dark.svg">
+  <source media="(max-width: 600px)" srcset="docs/images/readme/flow-narrow-light.svg">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/flow-dark.svg">
+  <img src="docs/images/readme/flow-light.svg" width="100%" alt="Three ways in: the NeoBlender DSL (.nb), your bpy scripts (.py, run natively) or a live three.js page (WebGL capture). One scene IR: mesh kernel, rigs, animation, lint. Out: images and video (PNG, MP4/GIF, SVG drawings), 3D files (.glb, .usda, .obj, .stl, .3mf) and native .blend through Blender (optional).">
+</picture>
 
 **Who it is for**
 
