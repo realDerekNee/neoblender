@@ -236,4 +236,156 @@ rig("arm") {
         assert!(d0 < 1e-2, "f0 tip err={}", d0);
         assert!(d30 < 1e-2, "f30 tip err={}", d30);
     }
+
+    #[test]
+    fn unknown_env_preset_is_an_error_with_a_hint() {
+        let mut s = SceneSession::new();
+        let e = s.eval_script("env(\"studo_softbox\")", true).unwrap_err();
+        assert!(
+            e.contains("unknown env preset 'studo_softbox'") && e.contains("studio_softbox"),
+            "{e}"
+        );
+        for name in ["studio", "Overcast", "golden", "neon", "dark", "solid", "night_neon"] {
+            s.eval_script(&format!("env(\"{name}\")"), true).unwrap();
+        }
+        s.eval_script("env(\"sunset\", strength=0.5)", true).unwrap();
+        assert_eq!(s.scene.environment.preset, neoblender_ir::EnvPreset::Sunset);
+        assert!(s.eval_script("env(preset=\"moonlight\")", true).is_err());
+    }
+
+    /// A `.gltf` + `.bin` with one mesh of two primitives (materials "paint", textured with a JPEG, and "glass").
+    fn write_two_material_gltf(dir: &std::path::Path) -> std::path::PathBuf {
+        std::fs::create_dir_all(dir).unwrap();
+        std::fs::copy(
+            concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/../neoblender-export/testdata/solid_8x8.jpg"
+            ),
+            dir.join("paint.jpg"),
+        )
+        .unwrap();
+        let mut bin: Vec<u8> = Vec::new();
+        let mut views = Vec::new();
+        let mut push = |bytes: Vec<u8>, bin: &mut Vec<u8>| {
+            views.push(serde_json::json!({"buffer": 0, "byteOffset": bin.len(), "byteLength": bytes.len()}));
+            bin.extend_from_slice(&bytes);
+            views.len() - 1
+        };
+        let f = |v: &[f32]| v.iter().flat_map(|x| x.to_le_bytes()).collect::<Vec<u8>>();
+        let mut acc = Vec::new();
+        for x0 in [0.0f32, 1.0] {
+            let p = push(f(&[x0, 0., 0., x0 + 1., 0., 0., x0 + 1., 1., 0., x0, 1., 0.]), &mut bin);
+            let n = push(f(&[0., 0., 1., 0., 0., 1., 0., 0., 1., 0., 0., 1.]), &mut bin);
+            let t = push(f(&[0., 1., 1., 1., 1., 0., 0., 0.]), &mut bin);
+            let i = push(
+                [0u16, 1, 2, 0, 2, 3].iter().flat_map(|i| i.to_le_bytes()).collect(),
+                &mut bin,
+            );
+            for (bv, ct, ty, n) in [
+                (p, 5126, "VEC3", 4),
+                (n, 5126, "VEC3", 4),
+                (t, 5126, "VEC2", 4),
+                (i, 5123, "SCALAR", 6),
+            ] {
+                acc.push(serde_json::json!({"bufferView": bv, "componentType": ct, "type": ty, "count": n}));
+            }
+        }
+        std::fs::write(dir.join("car.bin"), &bin).unwrap();
+        let prim = |k: usize, mat: usize| {
+            serde_json::json!({"attributes": {"POSITION": 4 * k, "NORMAL": 4 * k + 1, "TEXCOORD_0": 4 * k + 2},
+                "indices": 4 * k + 3, "material": mat})
+        };
+        let gltf = serde_json::json!({
+            "asset": {"version": "2.0"},
+            "scenes": [{"nodes": [0]}],
+            "nodes": [{"mesh": 0}],
+            "meshes": [{"name": "body", "primitives": [prim(0, 0), prim(1, 1)]}],
+            "materials": [
+                {"name": "paint", "pbrMetallicRoughness": {"baseColorTexture": {"index": 0}, "metallicFactor": 0.5}},
+                {"name": "glass", "pbrMetallicRoughness": {"baseColorFactor": [0.2, 0.3, 0.4, 0.5]}, "alphaMode": "BLEND"}
+            ],
+            "textures": [{"source": 0}],
+            "images": [{"uri": "paint.jpg"}],
+            "accessors": acc,
+            "bufferViews": views,
+            "buffers": [{"byteLength": bin.len(), "uri": "car.bin"}]
+        });
+        let path = dir.join("car.gltf");
+        std::fs::write(&path, serde_json::to_vec(&gltf).unwrap()).unwrap();
+        path
+    }
+
+    #[test]
+    fn load_keeps_gltf_materials_parts_and_mat_override() {
+        let dir = std::env::temp_dir().join(format!("nb_dsl_load_{}", std::process::id()));
+        let path = write_two_material_gltf(&dir);
+        let p = path.to_string_lossy().replace('\\', "/");
+        let mut s = SceneSession::new();
+        s.eval_script(&format!("car = load(\"{p}\") | scale(2) | ground()"), true)
+            .unwrap();
+        let sc = &s.scene;
+        assert_eq!(sc.objects.len(), 2, "{:?}", sc.objects.keys().collect::<Vec<_>>());
+        let main = &sc.objects["car"];
+        let child = &sc.objects["car_body_glass"];
+        assert_eq!(main.material_id, "car/paint");
+        assert_eq!(child.material_id, "car/glass");
+        assert_eq!(child.parent.as_deref(), Some("car"));
+        assert!(child.tags.iter().any(|t| t == "part_of:car"));
+        let paint = &sc.materials["car/paint"];
+        assert_eq!(paint.metallic, 0.5);
+        assert!(paint
+            .maps
+            .as_ref()
+            .unwrap()
+            .base_color
+            .as_ref()
+            .unwrap()
+            .path
+            .ends_with("paint.jpg"));
+        assert!((sc.materials["car/glass"].alpha - 0.5).abs() < 1e-6);
+        assert!(sc.meshes[&main.mesh_id].source_normals);
+        // Scaled x2 as one asset: the two parts span x in [0, 4] (pivot at the asset's bottom center).
+        let bb = |id: &str| {
+            let o = &sc.objects[id];
+            let mut w = o.transform.to_mat4();
+            if let Some(pid) = &o.parent {
+                w = sc.objects[pid].transform.to_mat4().mul(&w);
+            }
+            sc.meshes[&o.mesh_id].aabb().transform(&w)
+        };
+        assert!((bb("car").min.x - 0.0).abs() < 1e-9 && (bb("car_body_glass").max.x - 4.0).abs() < 1e-9);
+        assert!(s.warnings().is_empty(), "{:?}", s.warnings());
+
+        // Re-assignment replaces the part children; hide() covers them.
+        s.eval_script("car = car | move(1, 0, 0)\nhide(car)", false).unwrap();
+        assert_eq!(s.scene.objects.len(), 2);
+        assert!(s.scene.objects.values().all(|o| !o.visible));
+
+        // An explicit material overrides every part: one object.
+        s.eval_script(&format!("gold_car = load(\"{p}\") | mat(\"gold\")"), true)
+            .unwrap();
+        assert_eq!(s.scene.objects.len(), 1);
+        assert_eq!(s.scene.objects["gold_car"].material_id, "gold");
+
+        // Rebuilding the mesh leaves one material and says so.
+        s.eval_script(&format!("soft = load(\"{p}\") | subsurf(1)"), true)
+            .unwrap();
+        assert_eq!(s.scene.objects.len(), 1);
+        assert!(
+            s.warnings().iter().any(|w| w.contains("subsurf()")),
+            "{:?}",
+            s.warnings()
+        );
+
+        // Errors: missing asset, unreadable / non-.hdr HDRI.
+        assert!(s.eval_script("x = load(\"/nonexistent/a.glb\")", true).is_err());
+        let e = s
+            .eval_script("env(\"studio\", hdri=\"/nonexistent/sky.hdr\")", true)
+            .unwrap_err();
+        assert!(e.contains("cannot read"), "{e}");
+        let e = s
+            .eval_script(&format!("env(\"studio\", hdri=\"{p}\")"), true)
+            .unwrap_err();
+        assert!(e.contains("not a Radiance .hdr"), "{e}");
+    }
 }

@@ -15,7 +15,18 @@ pub struct MeshPart {
     pub tags: Vec<String>,
     /// Keep world-origin coordinates without re-centering pivot (for rig-bound parts or explicit pivots).
     pub keep_origin: bool,
+    /// Multi-material asset (e.g. a glTF with several (mesh, material) parts): `(name, material id)` per part
+    /// and the part of every triangle of `mesh`. Registration makes one object per part: the first is the
+    /// named object, the others its children `<name>_<part>`. Empty for an ordinary single-material mesh.
+    pub parts: Vec<(String, String)>,
+    pub tri_part: Vec<u32>,
 }
+
+/// Tag on the child objects of a multi-part asset object: `part_of:<owner>`.
+const PART_TAG: &str = "part_of:";
+
+/// More parts than this are merged per material on `load` (keeps scene summaries short).
+const MAX_LOAD_PARTS: usize = 64;
 
 impl MeshPart {
     fn from_mesh(mesh: TriMesh) -> Self {
@@ -27,8 +38,95 @@ impl MeshPart {
             collection: "Scene".to_string(),
             tags: Vec::new(),
             keep_origin: false,
+            parts: Vec::new(),
+            tri_part: Vec::new(),
         }
     }
+}
+
+/// `env(hdri=...)`: the file must exist and be a Radiance `.hdr` (the renderer's only HDRI format). Returns the
+/// absolute path, so renders from another working directory (daemon, Blender bridge) read the same file.
+fn check_hdri(path: &str) -> Result<String, String> {
+    let p = Path::new(path);
+    let head = (|| {
+        use std::io::Read;
+        let mut f = std::fs::File::open(p)?;
+        let mut head = [0u8; 16];
+        let n = f.read(&mut head)?;
+        Ok::<_, std::io::Error>(head[..n].to_vec())
+    })()
+    .map_err(|e| format!("env(hdri=\"{path}\"): cannot read the file ({e})"))?;
+    if !head.starts_with(b"#?") {
+        let what = if head.starts_with(b"\x76\x2f\x31\x01") {
+            "an OpenEXR file; convert it to Radiance .hdr (e.g. in Blender: open the image, Save As Radiance HDR)"
+        } else {
+            "not a Radiance .hdr file (the only HDRI format NeoBlender reads)"
+        };
+        return Err(format!("env(hdri=\"{path}\"): {what}"));
+    }
+    Ok(std::fs::canonicalize(p)
+        .unwrap_or_else(|_| p.to_path_buf())
+        .to_string_lossy()
+        .into_owned())
+}
+
+/// Object / material ids from file and part names: ASCII letters, digits, `_`, `-`, `.`.
+fn sanitize_id(s: &str) -> String {
+    let out: String = s
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || "_-.".contains(c) {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    if out.is_empty() {
+        "part".into()
+    } else {
+        out
+    }
+}
+
+/// `mesh` split into one compact mesh per part index (`tri_part`, `n` parts).
+fn split_by_part(mesh: &TriMesh, tri_part: &[u32], n: usize) -> Vec<TriMesh> {
+    let nv = mesh.positions.len();
+    let mut out: Vec<TriMesh> = (0..n)
+        .map(|_| TriMesh {
+            smooth_angle_deg: mesh.smooth_angle_deg,
+            source_normals: mesh.source_normals,
+            ..TriMesh::default()
+        })
+        .collect();
+    let mut remap: Vec<HashMap<u32, u32>> = vec![HashMap::new(); n];
+    for (t, tri) in mesh.indices.iter().enumerate() {
+        let p = tri_part.get(t).copied().unwrap_or(0) as usize;
+        let Some(m) = out.get_mut(p) else { continue };
+        let mut new_tri = [0u32; 3];
+        for (k, &v) in tri.iter().enumerate() {
+            new_tri[k] = *remap[p].entry(v).or_insert_with(|| {
+                let vi = v as usize;
+                m.positions.push(mesh.positions[vi]);
+                if mesh.normals.len() == nv {
+                    m.normals.push(mesh.normals[vi]);
+                }
+                if mesh.uvs.len() == nv {
+                    m.uvs.push(mesh.uvs[vi]);
+                }
+                if mesh.extra_uvs.len() == nv {
+                    m.extra_uvs.push(mesh.extra_uvs[vi]);
+                }
+                if mesh.skin_joints.len() == nv && mesh.skin_weights.len() == nv {
+                    m.skin_joints.push(mesh.skin_joints[vi]);
+                    m.skin_weights.push(mesh.skin_weights[vi]);
+                }
+                (m.positions.len() - 1) as u32
+            });
+        }
+        m.indices.push(new_tri);
+    }
+    out
 }
 
 #[derive(Debug, Clone)]
@@ -190,6 +288,9 @@ pub struct SceneSession {
     /// Scene objects consumed by name into another object (first use per object). Lint warns when one is still
     /// visible: a named cutter stays in the scene and fills its hole, a merged part doubles the result.
     helpers: BTreeMap<String, HelperUse>,
+    /// What the script asked for but did not fully get (e.g. `load()` parts of an asset that were not
+    /// imported). Reported next to the summary; reset with the scene.
+    warnings: Vec<String>,
 }
 
 /// How a named scene object was consumed.
@@ -234,7 +335,130 @@ impl SceneSession {
             inst_counter: 0,
             light_counter: 0,
             helpers: BTreeMap::new(),
+            warnings: Vec::new(),
         }
+    }
+
+    /// Warnings collected since the last reset (e.g. what `load()` could not import), in order.
+    pub fn warnings(&self) -> &[String] {
+        &self.warnings
+    }
+
+    fn warn(&mut self, msg: String) {
+        if !self.warnings.contains(&msg) {
+            self.warnings.push(msg);
+        }
+    }
+
+    /// World matrix of an object through its parent chain (cycle-safe).
+    fn object_world(&self, id: &str) -> Mat4 {
+        let mut chain = Vec::new();
+        let mut cur = Some(id.to_string());
+        let mut seen = std::collections::HashSet::new();
+        while let Some(c) = cur {
+            if !seen.insert(c.clone()) {
+                break;
+            }
+            let Some(o) = self.scene.objects.get(&c) else { break };
+            chain.push(o.transform.to_mat4());
+            cur = o.parent.clone();
+        }
+        chain.iter().rev().fold(Mat4::IDENTITY, |w, m| w.mul(m))
+    }
+
+    /// Child objects holding the other parts of a multi-part asset object `id`.
+    fn part_children(&self, id: &str) -> Vec<String> {
+        let tag = format!("{PART_TAG}{id}");
+        self.scene
+            .objects
+            .iter()
+            .filter(|(_, o)| o.parent.as_deref() == Some(id) && o.tags.contains(&tag))
+            .map(|(k, _)| k.clone())
+            .collect()
+    }
+
+    /// Insert an imported material under `<file stem>/<material name>` (reused when the same material is
+    /// loaded again; a different material of the same name gets a numeric suffix).
+    fn insert_imported_material(&mut self, stem: &str, m: &Material) -> String {
+        let base = format!("{}/{}", sanitize_id(stem), sanitize_id(&m.name));
+        let mut id = base.clone();
+        let mut k = 2;
+        loop {
+            match self.scene.materials.get(&id) {
+                Some(existing) if existing == m => return id,
+                Some(_) => {
+                    id = format!("{base}_{k}");
+                    k += 1;
+                }
+                None => {
+                    self.scene.materials.insert(id.clone(), m.clone());
+                    return id;
+                }
+            }
+        }
+    }
+
+    /// `load(path)`: an asset with its materials as one mesh value (several parts for multi-material assets).
+    fn load_asset(&mut self, path: &str) -> Result<MeshPart, String> {
+        let p = Path::new(path);
+        let mut asset = neoblender_export::import_asset(p)?;
+        let label = p.file_name().and_then(|s| s.to_str()).unwrap_or(path).to_string();
+        let stem = p.file_stem().and_then(|s| s.to_str()).unwrap_or("asset").to_string();
+        if asset.parts.is_empty() {
+            return Err(format!("load(\"{label}\"): the file has no triangle geometry"));
+        }
+        if asset.parts.len() > MAX_LOAD_PARTS {
+            // One part per material instead of per (mesh, material).
+            let n = asset.parts.len();
+            let mut by_mat: Vec<neoblender_export::ImportedPart> = Vec::new();
+            for part in std::mem::take(&mut asset.parts) {
+                match by_mat.iter_mut().find(|q| q.material == part.material) {
+                    Some(q) => {
+                        let pair = neoblender_export::ImportedAsset {
+                            parts: vec![q.clone(), part],
+                            ..Default::default()
+                        };
+                        q.mesh = pair.merged().0;
+                    }
+                    None => {
+                        let name = part
+                            .material
+                            .and_then(|m| asset.materials.get(m))
+                            .map_or("default".to_string(), |m| m.name.clone());
+                        by_mat.push(neoblender_export::ImportedPart { name, ..part });
+                    }
+                }
+            }
+            asset.warnings.push(format!(
+                "{n} parts merged into {} objects, one per material (more than {MAX_LOAD_PARTS} parts)",
+                by_mat.len()
+            ));
+            asset.parts = by_mat;
+        }
+        for w in &asset.warnings {
+            self.warn(format!("load(\"{label}\"): {w}"));
+        }
+        let mat_ids: Vec<String> = asset
+            .materials
+            .iter()
+            .map(|m| self.insert_imported_material(&stem, m))
+            .collect();
+        let (mesh, tri_part) = asset.merged();
+        let parts: Vec<(String, String)> = asset
+            .parts
+            .iter()
+            .map(|q| {
+                let mat = q.material.and_then(|i| mat_ids.get(i).cloned());
+                (sanitize_id(&q.name), mat.unwrap_or_else(|| "studio_clay".to_string()))
+            })
+            .collect();
+        let mut part = MeshPart::from_mesh(mesh);
+        part.material_id = parts[0].1.clone();
+        if parts.len() > 1 {
+            part.parts = parts;
+            part.tri_part = tri_part;
+        }
+        Ok(part)
     }
 
     pub fn reset(&mut self) {
@@ -245,6 +469,7 @@ impl SceneSession {
         self.inst_counter = 0;
         self.light_counter = 0;
         self.helpers.clear();
+        self.warnings.clear();
     }
 
     /// Scene lint (`neoblender_kernel::analyze_scene_lint`) plus session-level warnings: named objects that were consumed
@@ -495,6 +720,14 @@ impl SceneSession {
     }
 
     fn register_mesh_object(&mut self, name: &str, part: &MeshPart) {
+        // Re-registering a multi-part asset object replaces its old part children.
+        for child in self.part_children(name) {
+            if let Some(o) = self.scene.objects.remove(&child) {
+                if o.mesh_id == format!("mesh_{child}") {
+                    self.scene.meshes.remove(&o.mesh_id);
+                }
+            }
+        }
         let mut mesh = part.mesh.clone();
         let translation = if part.keep_origin || part.rig_attach.is_some() {
             [0.0, 0.0, 0.0]
@@ -517,6 +750,11 @@ impl SceneSession {
                     compute_auto_skin_weights(&mut mesh, rig);
                 }
             }
+        }
+
+        if part.parts.len() > 1 && part.tri_part.len() == mesh.indices.len() {
+            self.register_parts(name, part, mesh, translation);
+            return;
         }
 
         let mesh_id = format!("mesh_{}", name);
@@ -547,6 +785,61 @@ impl SceneSession {
         );
     }
 
+    /// One object per part: the first part is `name` (pivot `translation`), the others are its children
+    /// `<name>_<part>` (identity transform, same local frame), tagged `part_of:<name>`.
+    fn register_parts(&mut self, name: &str, part: &MeshPart, local_mesh: TriMesh, translation: [f64; 3]) {
+        let subs = split_by_part(&local_mesh, &part.tri_part, part.parts.len());
+        let tag = format!("{PART_TAG}{name}");
+        for (i, (sub, (pname, mat))) in subs.into_iter().zip(&part.parts).enumerate() {
+            if sub.indices.is_empty() {
+                continue;
+            }
+            let id = if i == 0 {
+                name.to_string()
+            } else {
+                let base = format!("{name}_{pname}");
+                let mut id = base.clone();
+                let mut k = 2;
+                while self.scene.objects.contains_key(&id) || self.vars.contains_key(&id) {
+                    id = format!("{base}_{k}");
+                    k += 1;
+                }
+                id
+            };
+            if !self.scene.materials.contains_key(mat) {
+                self.scene.materials.insert(mat.clone(), Material::preset(mat));
+            }
+            let mesh_id = format!("mesh_{id}");
+            self.scene.meshes.insert(mesh_id.clone(), sub);
+            let mut tags = part.tags.clone();
+            if i > 0 {
+                tags.push(tag.clone());
+            }
+            self.scene.objects.insert(
+                id.clone(),
+                SceneObject {
+                    id,
+                    mesh_id,
+                    material_id: mat.clone(),
+                    transform: Transform {
+                        translation: if i == 0 { translation } else { [0.0; 3] },
+                        rotation_deg: [0.0; 3],
+                        scale: [1.0; 3],
+                    },
+                    parent: if i == 0 {
+                        part.parent.clone()
+                    } else {
+                        Some(name.to_string())
+                    },
+                    rig_attach: None,
+                    visible: true,
+                    collection: part.collection.clone(),
+                    tags,
+                },
+            );
+        }
+    }
+
     fn resolve_mesh_part(&self, val: Value, ctx: &str) -> Result<MeshPart, String> {
         match val {
             Value::Mesh(p) => Ok(p),
@@ -562,7 +855,47 @@ impl SceneSession {
                     .get(&obj.mesh_id)
                     .ok_or_else(|| format!("{}: mesh for '{}' missing", ctx, id))?;
                 let mut world_mesh = mesh.transformed(&obj.transform.to_mat4());
-                world_mesh.compute_normals(mesh.smooth_angle_deg);
+                if !mesh.source_normals {
+                    world_mesh.compute_normals(mesh.smooth_angle_deg);
+                }
+                // A multi-part asset object: gather its part children back into one mesh value.
+                let children = self.part_children(&id);
+                let (mut parts, mut tri_part) = (Vec::new(), Vec::new());
+                if !children.is_empty() {
+                    parts.push((String::new(), obj.material_id.clone()));
+                    tri_part = vec![0u32; world_mesh.indices.len()];
+                    let mut asset = neoblender_export::ImportedAsset::default();
+                    asset.parts.push(neoblender_export::ImportedPart {
+                        name: String::new(),
+                        mesh: world_mesh.clone(),
+                        material: None,
+                    });
+                    let owner = obj.transform.to_mat4();
+                    for child in &children {
+                        let (Some(co), Some(cm)) = (
+                            self.scene.objects.get(child),
+                            self.scene
+                                .objects
+                                .get(child)
+                                .and_then(|o| self.scene.meshes.get(&o.mesh_id)),
+                        ) else {
+                            continue;
+                        };
+                        let mut m = cm.transformed(&owner.mul(&co.transform.to_mat4()));
+                        if !cm.source_normals {
+                            m.compute_normals(cm.smooth_angle_deg);
+                        }
+                        tri_part.extend(std::iter::repeat(parts.len() as u32).take(m.indices.len()));
+                        let pname = child.strip_prefix(&format!("{id}_")).unwrap_or(child).to_string();
+                        parts.push((pname, co.material_id.clone()));
+                        asset.parts.push(neoblender_export::ImportedPart {
+                            name: String::new(),
+                            mesh: m,
+                            material: None,
+                        });
+                    }
+                    world_mesh = asset.merged().0;
+                }
                 Ok(MeshPart {
                     mesh: world_mesh,
                     material_id: obj.material_id.clone(),
@@ -571,6 +904,8 @@ impl SceneSession {
                     collection: obj.collection.clone(),
                     tags: obj.tags.clone(),
                     keep_origin: false,
+                    parts,
+                    tri_part,
                 })
             }
             other => Err(format!(
@@ -597,10 +932,10 @@ impl SceneSession {
             Value::ObjectRef(id) | Value::String(id) => {
                 if id == "all" {
                     let mut bb = Aabb::EMPTY;
-                    for obj in self.scene.objects.values() {
+                    for (oid, obj) in &self.scene.objects {
                         if obj.visible {
                             if let Some(m) = self.scene.meshes.get(&obj.mesh_id) {
-                                bb = bb.merge(&m.aabb().transform(&obj.transform.to_mat4()));
+                                bb = bb.merge(&m.aabb().transform(&self.object_world(oid)));
                             }
                         }
                     }
@@ -612,7 +947,18 @@ impl SceneSession {
                     .get(id)
                     .ok_or_else(|| format!("{}: target object '{}' not found", ctx, id))?;
                 let mesh = self.scene.meshes.get(&obj.mesh_id).unwrap();
-                Ok(mesh.aabb().transform(&obj.transform.to_mat4()))
+                let mut bb = mesh.aabb().transform(&self.object_world(id));
+                for child in self.part_children(id) {
+                    if let Some(m) = self
+                        .scene
+                        .objects
+                        .get(&child)
+                        .and_then(|o| self.scene.meshes.get(&o.mesh_id))
+                    {
+                        bb = bb.merge(&m.aabb().transform(&self.object_world(&child)));
+                    }
+                }
+                Ok(bb)
             }
             _ => Err(format!("{}: expected object name or mesh for target", ctx)),
         }
@@ -739,7 +1085,23 @@ impl SceneSession {
                     "night" | "night_neon" | "neon" => EnvPreset::NightNeon,
                     "dark" | "dark_studio" => EnvPreset::DarkStudio,
                     "solid" => EnvPreset::Solid,
-                    _ => EnvPreset::StudioSoftbox,
+                    other => {
+                        const KNOWN: &[&str] = &[
+                            "studio_softbox",
+                            "studio",
+                            "softbox",
+                            "overcast",
+                            "sunset",
+                            "golden",
+                            "night_neon",
+                            "night",
+                            "neon",
+                            "dark_studio",
+                            "dark",
+                            "solid",
+                        ];
+                        return Err(unknown_with_hint("env preset", other, KNOWN));
+                    }
                 };
                 let strength = a.f64_or(1, "strength", 1.0)? as f32;
                 let bg_color =
@@ -748,7 +1110,16 @@ impl SceneSession {
                         .map(|v| v.as_color("bg"))
                         .transpose()?
                         .unwrap_or(self.scene.environment.bg_color);
-                let hdri_path = a.kw.get("hdri").map(|v| v.as_str("hdri")).transpose()?;
+                let hdri_path =
+                    a.kw.get("hdri")
+                        .map(|v| v.as_str("hdri"))
+                        .transpose()?
+                        .map(|p| check_hdri(&p))
+                        .transpose()?;
+                let hdri_rotation_deg = a.f64_or(99, "rotation", a.f64_or(99, "hdri_rotation", 0.0)?)? as f32;
+                if !hdri_rotation_deg.is_finite() {
+                    return Err("env(rotation=...) must be a finite angle in degrees".into());
+                }
                 let fog_density = a.f64_or(99, "fog", a.f64_or(99, "fog_density", 0.0)?)? as f32;
                 let fog_color =
                     a.kw.get("fog_color")
@@ -762,6 +1133,7 @@ impl SceneSession {
                     strength,
                     bg_color,
                     hdri_path,
+                    hdri_rotation_deg,
                     camera_background: None,
                     camera_background_map: None,
                     raster_fog: None,
@@ -873,8 +1245,7 @@ impl SceneSession {
             }
             "load" => {
                 let path = a.str_or(0, "path", "")?;
-                let mesh = neoblender_export::import_mesh(Path::new(&path))?;
-                Ok(Value::Mesh(MeshPart::from_mesh(mesh)))
+                Ok(Value::Mesh(self.load_asset(&path)?))
             }
 
             // === O(V) Instancing ===
@@ -1532,13 +1903,18 @@ impl SceneSession {
             }
             "hide" => {
                 let id = a.str_or(0, "id", "")?;
-                if let Some(o) = self.scene.objects.get_mut(&id) {
-                    o.visible = false;
+                for oid in std::iter::once(id.clone()).chain(self.part_children(&id)) {
+                    if let Some(o) = self.scene.objects.get_mut(&oid) {
+                        o.visible = false;
+                    }
                 }
                 Ok(Value::Unit)
             }
             "delete" => {
                 let id = a.str_or(0, "id", "")?;
+                for oid in self.part_children(&id) {
+                    self.scene.objects.remove(&oid);
+                }
                 self.scene.objects.remove(&id);
                 Ok(Value::Unit)
             }
@@ -1935,6 +2311,39 @@ impl SceneSession {
                     "tag",
                 ];
                 return Err(unknown_with_hint("pipe operator", unknown, KNOWN));
+            }
+        }
+
+        if part.parts.len() > 1 {
+            // Whole-object placement keeps every triangle (and so the per-part materials); an explicit
+            // material overrides all parts; anything that rebuilds the mesh leaves one material.
+            let keeps = matches!(
+                op,
+                "move"
+                    | "translate"
+                    | "rot"
+                    | "rotate"
+                    | "scale"
+                    | "fit"
+                    | "ground"
+                    | "on"
+                    | "stack"
+                    | "align"
+                    | "beside"
+                    | "parent"
+                    | "collection"
+                    | "tag"
+            );
+            let is_mat = op == "mat" || op == "material";
+            if !is_mat && (!keeps || part.tri_part.len() != part.mesh.indices.len()) {
+                self.warn(format!(
+                    "{op}() on a multi-material asset merges its parts into one object with material '{}'",
+                    part.material_id
+                ));
+            }
+            if is_mat || !keeps || part.tri_part.len() != part.mesh.indices.len() {
+                part.parts.clear();
+                part.tri_part.clear();
             }
         }
 

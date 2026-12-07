@@ -120,8 +120,16 @@ impl EnvMap {
             return Self::finish(1, 1, vec![env.bg_color], strength, Some(env.bg_color));
         }
         if let Some(p) = &env.hdri_path {
-            if let Ok((iw, ih, px)) = read_hdr(Path::new(p)) {
-                return Self::finish(iw, ih, px, strength, None);
+            match read_hdr(Path::new(p)) {
+                Ok((iw, ih, px)) => {
+                    let px = rotate_equirect_z(iw, ih, px, env.hdri_rotation_deg);
+                    return Self::finish(iw, ih, px, strength, None);
+                }
+                // Not silent: the DSL rejects unreadable HDRIs up front; scenes from other sources say so here.
+                Err(e) => eprintln!(
+                    "neoblender: HDRI '{p}' could not be read ({e}); lighting with the {:?} preset instead",
+                    env.preset
+                ),
             }
         }
         if let Some(cached) = Self::load_cached_preset(env.preset, w, h, strength) {
@@ -448,6 +456,29 @@ pub fn write_hdr(path: &Path, w: usize, h: usize, px: &[[f32; 3]]) -> Result<(),
 }
 
 /// Minimal Radiance `.hdr` reader (flat + new-style RLE, `-Y H +X W` orientation).
+/// Rotate an equirectangular map about +Z by `deg` (Blender Mapping `Rotation Z` on the lookup vector: the map is
+/// sampled at `Rz(deg) * d`), resampling columns with linear interpolation (exact for whole-pixel shifts).
+pub fn rotate_equirect_z(w: usize, h: usize, px: Vec<[f32; 3]>, deg: f32) -> Vec<[f32; 3]> {
+    let turns = (deg as f64 / 360.0).rem_euclid(1.0);
+    if w == 0 || turns == 0.0 || !turns.is_finite() {
+        return px;
+    }
+    // u = 0.5 - atan2(y, x) / 2pi: rotating the lookup by +deg moves the source column by -deg / 360 * w.
+    let shift = turns * w as f64;
+    let k = shift.floor() as usize;
+    let f = (shift - shift.floor()) as f32;
+    let mut out = vec![[0.0f32; 3]; px.len()];
+    for j in 0..h {
+        let row = &px[j * w..(j + 1) * w];
+        for i in 0..w {
+            let a = row[(i + 2 * w - k) % w];
+            let b = row[(i + 2 * w - k - 1) % w];
+            out[j * w + i] = std::array::from_fn(|c| a[c] * (1.0 - f) + b[c] * f);
+        }
+    }
+    out
+}
+
 pub fn read_hdr(path: &Path) -> Result<(usize, usize, Vec<[f32; 3]>), String> {
     let data = std::fs::read(path).map_err(|e| e.to_string())?;
     let mut pos = 0usize;
@@ -477,6 +508,9 @@ pub fn read_hdr(path: &Path) -> Result<(usize, usize, Vec<[f32; 3]>), String> {
     }
     let h: usize = parts[1].parse().map_err(|_| "bad height")?;
     let w: usize = parts[3].parse().map_err(|_| "bad width")?;
+    if w == 0 || h == 0 || w.saturating_mul(h) > 1 << 28 {
+        return Err(format!("unsupported HDR size {w}x{h}"));
+    }
     let mut px = vec![[0.0f32; 3]; w * h];
     let mut scan = vec![[0u8; 4]; w];
     for j in 0..h {
@@ -535,6 +569,30 @@ pub fn read_hdr(path: &Path) -> Result<(usize, usize, Vec<[f32; 3]>), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn hdri_rotation_is_blender_mapping_rotation_z() {
+        // 8 x 4 map with a distinct value per column.
+        let (w, h) = (8usize, 4usize);
+        let px: Vec<[f32; 3]> = (0..w * h).map(|k| [(k % w) as f32, (k / w) as f32, 1.0]).collect();
+        // Whole-pixel shift: 90 degrees = 2 columns, sampled from 2 columns to the left.
+        let r = rotate_equirect_z(w, h, px.clone(), 90.0);
+        assert_eq!(r[3][0], 1.0);
+        assert_eq!(r[0][0], 6.0);
+        assert_eq!(rotate_equirect_z(w, h, px.clone(), 360.0), px);
+        // Half a column: linear blend of the neighbours.
+        let r = rotate_equirect_z(w, h, px.clone(), 22.5);
+        assert!((r[4][0] - 3.5).abs() < 1e-6);
+        // Blender: the world vector d is rotated by Rz(deg) before the lookup.
+        let base = EnvMap::finish(w, h, px.clone(), 1.0, None);
+        let rot = EnvMap::finish(w, h, rotate_equirect_z(w, h, px, 90.0), 1.0, None);
+        let (s, c) = (1.0f32, 0.0f32); // sin, cos of 90 degrees
+        for d in [[1.0f32, 0.0, 0.2], [0.3, -0.8, 0.1], [-0.6, 0.5, -0.3]] {
+            let rd = [c * d[0] - s * d[1], s * d[0] + c * d[1], d[2]];
+            let (a, b) = (rot.eval(d), base.eval(rd));
+            assert!((0..3).all(|k| (a[k] - b[k]).abs() < 1e-4), "{d:?}: {a:?} vs {b:?}");
+        }
+    }
 
     #[test]
     fn uv_roundtrip_and_hdr_io() {

@@ -204,6 +204,24 @@ pub fn import_obj(path: &Path) -> Result<TriMesh, String> {
 
 /// Parse Wavefront `.obj` text directly into a `TriMesh`.
 pub fn import_obj_str(text: &str) -> Result<TriMesh, String> {
+    Ok(parse_obj(text)?.mesh)
+}
+
+/// An OBJ with its `usemtl` assignment per triangle (index into `materials`, `u32::MAX` = none) and `mtllib`s.
+struct ObjParse {
+    mesh: TriMesh,
+    /// Every face had `vn` normals (kept as authored normals by the asset import).
+    authored_normals: bool,
+    tri_material: Vec<u32>,
+    materials: Vec<String>,
+    mtllibs: Vec<String>,
+}
+
+fn parse_obj(text: &str) -> Result<ObjParse, String> {
+    let mut current_mat = u32::MAX;
+    let mut materials: Vec<String> = Vec::new();
+    let mut mtllibs: Vec<String> = Vec::new();
+    let mut tri_material: Vec<u32> = Vec::new();
     let mut raw_pos: Vec<[f64; 3]> = Vec::new();
     let mut raw_uv: Vec<[f64; 2]> = Vec::new();
     let mut raw_norm: Vec<[f64; 3]> = Vec::new();
@@ -251,6 +269,17 @@ pub fn import_obj_str(text: &str) -> Result<TriMesh, String> {
         };
 
         match cmd {
+            "usemtl" => {
+                let name = line[cmd.len()..].trim().to_string();
+                current_mat = match materials.iter().position(|m| *m == name) {
+                    Some(i) => i as u32,
+                    None => {
+                        materials.push(name);
+                        (materials.len() - 1) as u32
+                    }
+                };
+            }
+            "mtllib" => mtllibs.push(line[cmd.len()..].trim().to_string()),
             "v" => {
                 let x: f64 = parts
                     .next()
@@ -363,6 +392,7 @@ pub fn import_obj_str(text: &str) -> Result<TriMesh, String> {
                         let v2 = face_verts[i + 1];
                         if v0 != v1 && v1 != v2 && v2 != v0 {
                             out_indices.push([v0, v1, v2]);
+                            tri_material.push(current_mat);
                         }
                     }
                 }
@@ -380,8 +410,10 @@ pub fn import_obj_str(text: &str) -> Result<TriMesh, String> {
         skin_weights: Vec::new(),
         extra_uvs: Vec::new(),
         smooth_angle_deg: 35.0,
+        source_normals: false,
     };
 
+    let authored_normals = !any_missing_norm && !mesh.positions.is_empty();
     if mesh.normals.len() != mesh.positions.len() {
         mesh.compute_normals(35.0);
     }
@@ -389,7 +421,292 @@ pub fn import_obj_str(text: &str) -> Result<TriMesh, String> {
         mesh.compute_box_uvs();
     }
 
-    Ok(mesh)
+    Ok(ObjParse {
+        mesh,
+        authored_normals,
+        tri_material,
+        materials,
+        mtllibs,
+    })
+}
+
+/// Wavefront `.obj` with its `.mtl` materials: one part per `usemtl` material. MTL `Kd`, `Ns` (roughness
+/// `1 - sqrt(Ns / 1000)`, Blender's rule) or PBR `Pr` / `Pm`, `d` / `Tr`, `Ke`, `Ni` and the maps `map_Kd`,
+/// `map_Bump` / `bump` / `norm` (tangent-space normal map, `-bm` scale), `map_Pr`, `map_Pm`, `map_Ke`, `map_d`
+/// with `-s` / `-o` / `-clamp` are mapped; OBJ UVs are v-up, so maps use `flip_y`. Faces with `vn` normals keep
+/// them as authored normals. Coordinates are taken as they are (NeoBlender Z-up), like [`import_obj`].
+pub fn import_obj_asset(path: &Path) -> Result<crate::ImportedAsset, String> {
+    let text = std::fs::read_to_string(path).map_err(|e| format!("Failed to read OBJ {}: {}", path.display(), e))?;
+    let obj = parse_obj(&text).map_err(|e| format!("{}: {e}", path.display()))?;
+    let dir = path
+        .parent()
+        .filter(|d| !d.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
+    let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("mesh").to_string();
+    let mut warnings = Vec::new();
+    let mut defs: HashMap<String, Material> = HashMap::new();
+    for lib in &obj.mtllibs {
+        let res = crate::gltf_import::resolve_relative(dir, lib)
+            .and_then(|p| std::fs::read_to_string(&p).map_err(|e| e.to_string()).map(|t| (p, t)));
+        match res {
+            Ok((p, t)) => {
+                let base = p
+                    .parent()
+                    .filter(|d| !d.as_os_str().is_empty())
+                    .unwrap_or(Path::new("."));
+                parse_mtl(&t, base, &mut defs, &mut warnings);
+            }
+            Err(e) => warnings.push(format!("mtllib '{lib}': {e}; its materials are not imported")),
+        }
+    }
+    let mut mesh = obj.mesh;
+    if obj.authored_normals {
+        mesh.source_normals = true;
+        mesh.smooth_angle_deg = 180.0;
+    }
+    let mut asset = crate::ImportedAsset::default();
+    let mut slot_material: Vec<Option<usize>> = Vec::new();
+    for name in &obj.materials {
+        slot_material.push(match defs.get(name) {
+            Some(m) => {
+                asset.materials.push(m.clone());
+                Some(asset.materials.len() - 1)
+            }
+            None => {
+                warnings.push(format!(
+                    "usemtl '{name}' is not defined in the .mtl files; default material used"
+                ));
+                None
+            }
+        });
+    }
+    // One part per material slot (first use order), plus faces without usemtl.
+    let mut order: Vec<u32> = Vec::new();
+    for &m in &obj.tri_material {
+        if !order.contains(&m) {
+            order.push(m);
+        }
+    }
+    let nv = mesh.positions.len();
+    for slot in order {
+        let mut remap: HashMap<u32, u32> = HashMap::new();
+        let mut part = TriMesh {
+            smooth_angle_deg: mesh.smooth_angle_deg,
+            source_normals: mesh.source_normals,
+            ..TriMesh::default()
+        };
+        for (t, tri) in mesh.indices.iter().enumerate() {
+            if obj.tri_material[t] != slot {
+                continue;
+            }
+            let mut nt = [0u32; 3];
+            for (k, &v) in tri.iter().enumerate() {
+                nt[k] = *remap.entry(v).or_insert_with(|| {
+                    let vi = v as usize;
+                    part.positions.push(mesh.positions[vi]);
+                    if mesh.normals.len() == nv {
+                        part.normals.push(mesh.normals[vi]);
+                    }
+                    if mesh.uvs.len() == nv {
+                        part.uvs.push(mesh.uvs[vi]);
+                    }
+                    (part.positions.len() - 1) as u32
+                });
+            }
+            part.indices.push(nt);
+        }
+        let (name, material) = match obj.materials.get(slot as usize) {
+            Some(n) => (n.clone(), slot_material[slot as usize]),
+            None => (stem.clone(), None),
+        };
+        asset.parts.push(crate::ImportedPart {
+            name,
+            mesh: part,
+            material,
+        });
+    }
+    if asset.parts.is_empty() {
+        mesh.source_normals = false;
+        asset.parts.push(crate::ImportedPart {
+            name: stem,
+            mesh: std::mem::take(&mut mesh),
+            material: None,
+        });
+    }
+    asset.warnings = warnings;
+    Ok(asset)
+}
+
+/// MTL statements into `defs` (see [`import_obj_asset`]); unsupported maps / statements become warnings.
+fn parse_mtl(text: &str, dir: &Path, defs: &mut HashMap<String, Material>, warnings: &mut Vec<String>) {
+    let mut cur: Option<(String, Material, MtlExtra)> = None;
+    #[derive(Default)]
+    struct MtlExtra {
+        ns: Option<f32>,
+        pr: Option<f32>,
+        ke: Option<[f32; 3]>,
+        maps: neoblender_ir::MaterialMaps,
+        any_map: bool,
+    }
+    fn finish(cur: Option<(String, Material, MtlExtra)>, defs: &mut HashMap<String, Material>) {
+        let Some((name, mut m, x)) = cur else { return };
+        m.roughness = match (x.pr, x.ns) {
+            (Some(r), _) => r.clamp(0.0, 1.0),
+            (None, Some(ns)) => 1.0 - (ns.clamp(0.0, 1000.0) / 1000.0).sqrt(),
+            _ => 0.5,
+        };
+        if let Some(ke) = x.ke {
+            m.emission = ke;
+            m.emission_strength = if ke.iter().any(|&c| c > 0.0) { 1.0 } else { 0.0 };
+        }
+        if x.any_map {
+            m.maps = Some(x.maps);
+        }
+        defs.insert(name, m);
+    }
+    let floats = |rest: &str| -> Vec<f32> { rest.split_whitespace().filter_map(|t| t.parse().ok()).collect() };
+    for raw in text.lines() {
+        let line = raw.split('#').next().unwrap_or("").trim();
+        let (key, rest) = line.split_once(char::is_whitespace).unwrap_or((line, ""));
+        let rest = rest.trim();
+        if key.is_empty() {
+            continue;
+        }
+        if key == "newmtl" {
+            finish(cur.take(), defs);
+            let mut m = Material::preset("studio_clay");
+            m.name = rest.to_string();
+            m.base_color = [0.8, 0.8, 0.8];
+            m.metallic = 0.0;
+            m.ior = 1.5;
+            m.clearcoat = 0.0;
+            cur = Some((rest.to_string(), m, MtlExtra::default()));
+            continue;
+        }
+        let Some((mname, m, x)) = cur.as_mut() else { continue };
+        let f = floats(rest);
+        match key {
+            "Kd" if f.len() >= 3 => m.base_color = [f[0], f[1], f[2]],
+            "Ns" if !f.is_empty() => x.ns = Some(f[0]),
+            "Pr" if !f.is_empty() => x.pr = Some(f[0]),
+            "Pm" if !f.is_empty() => m.metallic = f[0].clamp(0.0, 1.0),
+            "d" if !f.is_empty() => m.alpha = f[0].clamp(0.0, 1.0),
+            "Tr" if !f.is_empty() => m.alpha = (1.0 - f[0]).clamp(0.0, 1.0),
+            "Ke" if f.len() >= 3 => x.ke = Some([f[0], f[1], f[2]]),
+            "Ni" if !f.is_empty() && f[0] >= 1.0 => m.ior = f[0],
+            "Ka" | "Ks" | "illum" | "Tf" | "Pc" | "Pcr" | "Ps" | "aniso" | "anisor" => {}
+            "map_Kd" | "map_Bump" | "map_bump" | "bump" | "norm" | "map_Pr" | "map_Pm" | "map_Ke" | "map_d" => {
+                let (file, opts) = mtl_map_args(rest);
+                // Windows-authored MTL files often use backslashes.
+                let file = file.replace('\\', "/");
+                let res = crate::gltf_import::resolve_relative(dir, &file).and_then(|p| {
+                    let head = std::fs::read(&p).map_err(|e| format!("cannot be read ({e})"))?;
+                    crate::gltf_import::image_kind(&head[..head.len().min(16)])?;
+                    Ok(std::fs::canonicalize(&p).unwrap_or(p))
+                });
+                let path = match res {
+                    Ok(p) => p.to_string_lossy().into_owned(),
+                    Err(e) => {
+                        warnings.push(format!(
+                            "material '{mname}' {key}: image '{file}' {e}; the material factors are used instead"
+                        ));
+                        continue;
+                    }
+                };
+                let srgb = matches!(key, "map_Kd" | "map_Ke");
+                let map = neoblender_ir::ImageMap {
+                    path,
+                    transform: [opts.s[0], 0.0, 0.0, 0.0, opts.s[1], 0.0, opts.o[0], opts.o[1], 1.0],
+                    wrap_s: if opts.clamp { 1001 } else { 1000 },
+                    wrap_t: if opts.clamp { 1001 } else { 1000 },
+                    flip_y: true,
+                    srgb,
+                    channel: 0,
+                    uv_set: 0,
+                    nearest: false,
+                };
+                let mp = &mut x.maps;
+                match key {
+                    "map_Kd" => mp.base_color = Some(map),
+                    "map_Pr" => mp.roughness = Some(map),
+                    "map_Pm" => mp.metallic = Some(map),
+                    "map_Ke" => {
+                        mp.emissive = Some(map);
+                        if x.ke.is_none_or(|k| k.iter().all(|&c| c == 0.0)) {
+                            x.ke = Some([1.0; 3]);
+                        }
+                    }
+                    "map_d" => {
+                        mp.alpha = Some(map);
+                        mp.transparent = true;
+                    }
+                    _ => {
+                        // OBJ v points up the image, so +green follows +dP/dv: no sign flip (unlike glTF).
+                        mp.normal = Some(map);
+                        mp.normal_scale = [opts.bm, opts.bm];
+                    }
+                }
+                x.any_map = true;
+            }
+            other => warnings.push(format!("material '{mname}': MTL statement '{other}' not imported")),
+        }
+    }
+    finish(cur, defs);
+}
+
+struct MtlMapOpts {
+    s: [f32; 2],
+    o: [f32; 2],
+    bm: f32,
+    clamp: bool,
+}
+
+/// `[-opt args...] file name with spaces` -> (file, options).
+fn mtl_map_args(rest: &str) -> (String, MtlMapOpts) {
+    let mut o = MtlMapOpts {
+        s: [1.0, 1.0],
+        o: [0.0, 0.0],
+        bm: 1.0,
+        clamp: false,
+    };
+    let toks: Vec<&str> = rest.split_whitespace().collect();
+    let mut i = 0;
+    let num = |t: &str| t.parse::<f32>().ok();
+    while i < toks.len() && toks[i].starts_with('-') {
+        let opt = toks[i];
+        i += 1;
+        let mut vals = Vec::new();
+        let max = match opt {
+            "-o" | "-s" | "-t" => 3,
+            "-mm" => 2,
+            "-clamp" | "-blendu" | "-blendv" | "-cc" | "-imfchan" | "-type" => {
+                if let Some(v) = toks.get(i) {
+                    if opt == "-clamp" {
+                        o.clamp = *v == "on";
+                    }
+                    i += 1;
+                }
+                continue;
+            }
+            _ => 1,
+        };
+        while vals.len() < max && i < toks.len() {
+            match num(toks[i]) {
+                Some(v) => {
+                    vals.push(v);
+                    i += 1;
+                }
+                None => break,
+            }
+        }
+        match opt {
+            "-s" if vals.len() >= 2 => o.s = [vals[0], vals[1]],
+            "-o" if vals.len() >= 2 => o.o = [vals[0], vals[1]],
+            "-bm" if !vals.is_empty() => o.bm = vals[0],
+            _ => {}
+        }
+    }
+    (toks[i.min(toks.len())..].join(" "), o)
 }
 
 // ============================================================================
@@ -524,6 +841,7 @@ fn parse_ascii_stl(text: &str) -> Result<TriMesh, String> {
         skin_weights: Vec::new(),
         extra_uvs: Vec::new(),
         smooth_angle_deg: 35.0,
+        source_normals: false,
     };
     if !mesh.positions.is_empty() {
         let eps = (mesh.aabb().diagonal() * 1e-6).max(1e-6);
@@ -581,6 +899,7 @@ fn parse_binary_stl(bytes: &[u8]) -> Result<TriMesh, String> {
         skin_weights: Vec::new(),
         extra_uvs: Vec::new(),
         smooth_angle_deg: 35.0,
+        source_normals: false,
     };
     if !mesh.positions.is_empty() {
         let eps = (mesh.aabb().diagonal() * 1e-6).max(1e-6);

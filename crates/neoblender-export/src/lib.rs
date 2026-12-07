@@ -5,11 +5,13 @@
 //! binary and ASCII `.stl`; and `.3mf` with physical units.
 
 pub mod glb;
+pub mod gltf_import;
 pub mod obj_stl;
 pub mod threemf;
 pub mod usda;
 
 pub use glb::{export_glb, export_glb_bytes, import_glb};
+pub use gltf_import::{import_gltf_asset, import_gltf_asset_bytes, ImportedAsset, ImportedPart};
 pub use obj_stl::{export_obj, export_stl, import_obj, import_stl};
 pub use threemf::export_3mf;
 pub use usda::export_usda;
@@ -43,7 +45,8 @@ pub(crate) fn object_world_matrix(scene: &Scene, id: &str) -> Mat4 {
     world
 }
 
-/// Unified mesh importer dispatching `.glb`, `.obj`, and `.stl` by file extension.
+/// Unified mesh importer dispatching `.glb` / `.gltf`, `.obj`, and `.stl` by file extension (one merged mesh,
+/// geometry only).
 pub fn import_mesh(path: &Path) -> Result<TriMesh, String> {
     let ext = path
         .extension()
@@ -52,11 +55,41 @@ pub fn import_mesh(path: &Path) -> Result<TriMesh, String> {
         .unwrap_or_default();
 
     match ext.as_str() {
-        "glb" => import_glb(path),
+        "glb" | "gltf" => import_glb(path),
         "obj" => import_obj(path),
         "stl" => import_stl(path),
         other => Err(format!(
             "Unsupported mesh import extension '.{}' for {}",
+            other,
+            path.display()
+        )),
+    }
+}
+
+/// Unified asset importer: `.glb` / `.gltf` with materials and textures (one part per mesh and material),
+/// `.obj` (with its `.mtl` materials) and `.stl` (one part, no material), by file extension.
+pub fn import_asset(path: &Path) -> Result<ImportedAsset, String> {
+    let ext = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|s| s.to_ascii_lowercase())
+        .unwrap_or_default();
+    match ext.as_str() {
+        "glb" | "gltf" => import_gltf_asset(path),
+        "obj" => obj_stl::import_obj_asset(path),
+        "stl" => {
+            let mesh = import_stl(path)?;
+            Ok(ImportedAsset {
+                parts: vec![ImportedPart {
+                    name: path.file_stem().and_then(|s| s.to_str()).unwrap_or("mesh").to_string(),
+                    mesh,
+                    material: None,
+                }],
+                ..Default::default()
+            })
+        }
+        other => Err(format!(
+            "Unsupported asset import extension '.{}' for {} (use .glb, .gltf, .obj or .stl)",
             other,
             path.display()
         )),

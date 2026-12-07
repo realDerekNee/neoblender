@@ -498,6 +498,15 @@ fn cmd_eval_scene(args: &[String], ir: Option<neoblender_ir::Scene>) -> Result<(
 
     report_field("summary", serde_json::json!(&summary));
     report_field("eval_ms", serde_json::json!(eval_ms));
+    // What the script asked for but did not fully get (e.g. textures / extensions `load()` could not import).
+    if !session.warnings().is_empty() {
+        report_field("warnings", serde_json::json!(session.warnings()));
+        if !json_out {
+            for w in session.warnings() {
+                eprintln!("WARN: {w}");
+            }
+        }
+    }
     for out_str in &outs {
         let p = Path::new(out_str);
         if p.extension().and_then(|e| e.to_str()) == Some("blend") {
