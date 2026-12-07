@@ -1,9 +1,9 @@
 # NeoBlender (neoblender) — Agent-Native 3D Modeling, Animation & PBR Rendering Engine
 > Pure-Rust fast kernel + built-in studio rasterizer & PBR path tracer + persistent Headless Blender 5.3 native .blend bridge.
 
-## MCP Tools (5 fused tools, ~950 schema tokens)
+## MCP Tools (5 fused tools, ~1000 schema tokens)
 - `nb_eval`: Execute NeoBlender DSL (modeling + materials + lighting + animation + rigs), run zero-noise spatial/topology/temporal lint, render preview/filmstrip, and export .glb/.blend/.usda/.3mf/.stl/.obj/.svg in 1 turn.
-- `nb_observe`: Delta-first scene summary or single-part topology/contact/framing inspection.
+- `nb_observe`: Delta-first scene summary, single-part topology/contact/framing inspection, export check (`mode: "check"`, `profile`: general / game / print) and exact measurement (`mode: "measure"`: distance/overlap of `a`+`b`, bounds of `a`, ray hit).
 - `nb_render`: Render studio 4-view quad, 3x3 animation filmstrip with motion trails, built-in Cycles-matched PBR path tracer (Metal GPU hardware ray tracing, CPU fallback) + OIDN's denoising network (Metal compute kernels for GPU previews, Intel OIDN otherwise; A-Trous fallback), Blender Cycles/EEVEE GPU still, or MP4 animation video.
 - `nb_blend`: Bidirectional native .blend bridge (inspect existing .blend -> compact semantic summary, compile current scene -> native .blend, or run guarded bpy escape hatch).
 - `nb_tx`: Instant O(1) transactional state management (`snapshot`, `rollback`, `list`, `reset`).
