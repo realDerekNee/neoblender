@@ -1,75 +1,326 @@
-# NeoBlender
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/banner-dark.jpg">
+  <img src="docs/images/readme/banner-light.jpg" width="100%" alt="NeoBlender: Cycles-quality renders, up to 8× faster. The 3D engine built for AI agents.">
+</picture>
 
-**AI-native, Blender-compatible 3D engine — headless modeling, animation, and physically based rendering in Rust.**
+Model, animate and path-trace from code or from the `bpy` scripts you already have, on Apple Metal, NVIDIA OptiX or the CPU, without opening Blender.
 
-NeoBlender combines a **~3 MB pure-Rust kernel** (watertight CSG booleans, multi-loop bevels, Loop subdivision, FK + Blender-matching IK & constraints, Metal 4 wavefront path tracing, and a hand-written Metal UNet denoiser) with an optional persistent headless Blender bridge for full artist-editable `.blend` workflows.
+[简体中文](README.zh-CN.md) · [Quickstart](#quickstart) · [Benchmarks](#benchmarks) · [Features](#features) · [Limitations](#limitations) · [Agent skill](SKILL.md) · [Architecture](docs/ARCHITECTURE.md)
 
+<p align="center">
+  <img src="docs/images/readme/race-turntable.gif" width="100%"
+       alt="NeoBlender and Blender Cycles render the same glass product scene on the same Mac. At every moment each side shows the best image it has finished. NeoBlender reaches high quality in 2.5 s; Cycles needs 7.6 s.">
+</p>
+<p align="center"><sub>Same Mac mini (M4 Pro), same scene, same clock, played in real time. Each side shows the best image it
+has finished so far, from the measured round-16 sweep. Not a mock-up: <a href="docs/images/readme/src/make_race.py">how this GIF is built</a>.</sub></p>
 
-## Quickstart — three entrances, one native scene IR
+<picture>
+  <source media="(max-width: 600px) and (prefers-color-scheme: dark)" srcset="docs/images/readme/stats-narrow-dark.svg">
+  <source media="(max-width: 600px)" srcset="docs/images/readme/stats-narrow-light.svg">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/stats-dark.svg">
+  <img src="docs/images/readme/stats-light.svg" width="100%" alt="3.2–5.7× faster than Cycles at high quality on an RTX PRO 6000; 5.1–8.2× at preview quality on an Apple M4 Pro (1.2–3.1× at high quality); 7.5× faster path-traced animation; 2.1 s first render on a fresh NVIDIA machine (was 10.5 s); 346 of 363 real bpy scripts run natively; agents right on the first try 98.6–100% with the DSL vs 90.3–94.4% with bpy.">
+</picture>
 
-From a fresh clone, install stable Rust/Cargo and Python 3 (on macOS, Xcode or
-Command Line Tools). The three.js entrance also needs Node.js 20+ and Chrome/Chromium. Blender is **optional** (needed for
-full bpy fallback, Cycles and `.blend` export), not for these native examples.
-Run from the repository root:
+Every number on this page comes from a report you can rerun; see [How the timing is kept fair](#how-the-timing-is-kept-fair).
+
+## What it is
+
+NeoBlender is one ~4.5 MB Rust binary: a command-line tool, an MCP server and an HTTP worker. It builds watertight meshes, rigs and keyframed animation, and renders them with a path tracer that follows Blender Cycles' shading, on an Apple GPU (Metal), an NVIDIA GPU (OptiX + CUDA) or the CPU.
+
+<picture>
+  <source media="(max-width: 600px) and (prefers-color-scheme: dark)" srcset="docs/images/readme/flow-narrow-dark.svg">
+  <source media="(max-width: 600px)" srcset="docs/images/readme/flow-narrow-light.svg">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/flow-dark.svg">
+  <img src="docs/images/readme/flow-light.svg" width="100%" alt="Three ways in: the NeoBlender DSL (.nb), your bpy scripts (.py, run natively) or a live three.js page (WebGL capture). One scene IR: mesh kernel, rigs, animation, lint. Out: images and video (PNG, MP4/GIF, SVG drawings), 3D files (.glb, .usda, .obj, .stl, .3mf) and native .blend through Blender (optional).">
+</picture>
+
+**Who it is for**
+
+- **AI agents** (Claude Code, Codex and others) that need to make 3D: product shots, mechanical parts, interiors, animated explainers, previs. Every command answers in JSON, and the built-in lint tells the agent whether its mesh is watertight, whether parts touch, and whether the camera frames them, before anything is rendered.
+- **Teams with bpy scripts and render jobs** that want them faster, headless and without a GUI process to babysit.
+- **Render pipelines on NVIDIA or Apple hardware** that want Cycles-like images in a fraction of the time.
+
+**Made with NeoBlender**, one command each:
+
+<table>
+  <tr>
+    <td width="50%" align="center"><img src="docs/images/readme/work-perfume.jpg" alt="A glass perfume bottle with sage liquid and a black cap on a plaster plinth, two glass spheres casting caustics."><br><sub><b>Perfume bottle: glass, liquid, caustics</b><br>1600×1000, 256 spp · <b>4.1 s</b> on an M4 Pro</sub></td>
+    <td width="50%" align="center"><img src="docs/images/readme/work-product.jpg" alt="A cream jar, a frosted dropper bottle and a sage tube on stone and plaster podiums, crossed by a slice of window light."><br><sub><b>Skincare still life in window light</b><br>1600×1000, 256 spp · <b>5.5 s</b> on an M4 Pro</sub></td>
+  </tr>
+  <tr>
+    <td width="50%" align="center"><img src="docs/images/readme/work-interior.jpg" alt="A minimal living room with a sofa, floor lamp and round table; low sun through a tall window throws light patches on the oak floor and wall."><br><sub><b>Sunlit living room</b><br>1600×1000, 64 spp · <b>1.9 s</b> on an M4 Pro</sub></td>
+    <td width="50%" align="center"><img src="docs/images/readme/work-machine.jpg" alt="An open planetary gearbox in brushed aluminium on a dark plate, with a lime accent ring on the sun gear and the lid set aside."><br><sub><b>Planetary gearbox, brushed aluminium</b><br>1600×1000, 64 spp · <b>0.9 s</b> on an M4 Pro</sub></td>
+  </tr>
+  <tr>
+    <td width="50%" align="center"><img src="docs/images/readme/work-robot.jpg" alt="A white industrial robot arm on a graphite base reaching into a fixture of glass blocks, dark studio."><br><sub><b>Industrial robot arm, Blender-matched IK</b><br>1600×1000, 64 spp · <b>2.4 s</b> on an M4 Pro</sub></td>
+    <td width="50%" align="center"><img src="docs/images/readme/work-arch.jpg" alt="A flat-roofed glass pavilion with a wooden core, mirrored in a reflecting pool under a dusk sky."><br><sub><b>Glass pavilion at dusk</b><br>1600×1000, 64 spp · <b>2.3 s</b> on an M4 Pro</sub></td>
+  </tr>
+</table>
+
+Each image is one `neoblender eval` command; the time is the whole command (process start, modeling, path trace, denoise, PNG), median of 3 cold runs on a Mac mini M4 Pro (Metal). Scenes and commands: [docs/images/readme/scenes](docs/images/readme/scenes).
+
+## Why NeoBlender
+
+| | Headless Blender | NeoBlender |
+|---|---|---|
+| **Render time at equal quality** | Cycles = 1× | 3.2–5.7× faster at high quality on RTX PRO 6000; 1.2–8.2× on a Mac depending on quality ([charts](#benchmarks)) |
+| **Start-up** | a Blender process per job, or a daemon you manage | a 4.5 MB binary; `neoblender daemon` keeps the GPU warm (flange render 73.1 → 46.2 ms) |
+| **Output for an agent** | text logs | one JSON document per command: artifacts with paths and sizes, lint, error code and repair hint |
+| **Agent interfaces** | your own wrapper around `blender -b --python` | CLI `--json`, MCP server (5 tools, about 950 schema tokens), HTTP worker, [SKILL.md](SKILL.md), [GBNF grammar](grammar/neoblender.gbnf) |
+| **Code an agent writes** | bpy, 532–785 tokens per task | DSL, 177–244 tokens per task, 98.6–100% first-try pass |
+| **Existing bpy scripts** | run | run natively when supported (346/363), 1.04–4.63× faster than a warm Blender; anything else goes to real Blender automatically |
+| **Blender compatibility** | — | Cycles-matched shading (converged images agree to 52–58 dB), Blender's IK to < 0.001 mm, native `.blend` export for hand edits |
+| **GUI** | yes, not needed headless | none; Blender is optional |
+
+## Quickstart
+
+Needs stable Rust and Python 3 (on macOS, Xcode or the Command Line Tools). Blender 5.x is optional: it is used for `.blend` export, Cycles renders and bpy scripts NeoBlender cannot run natively. FFmpeg is needed for MP4.
+
+**1. Build**
 
 ```bash
+git clone https://github.com/techx-academy/neoblender.git
+cd neoblender
 # On macOS select the SDK matched to the active developer toolchain.
 if [ "$(uname -s)" = Darwin ]; then export SDKROOT="$(xcrun --sdk macosx --show-sdk-path)"; fi
 cargo build --release -p neoblender-cli --bin neoblender
 export PATH="$PWD/target/release:$PATH"
-mkdir -p out
-
-# 1. Blender-word DSL → native PBR render + GLB
-neoblender eval examples/02_studio_product_turntable.nb --pathtrace out/dsl.png --out out/dsl.glb -W 320 -H 240 -s 4
-
-# 2. Blender-compatible bpy Python → same kernel (no Blender launched)
-neoblender bpy examples/05_bpy_compat.py --native-only --pathtrace out/bpy.png --out out/bpy.glb -W 320 -H 240 -s 4
-
-# 3. Actual three.js WebGL scene → sampled IR → same renderer
-(cd interop/three && npm ci)
-neoblender three import 'interop/three/fixtures/index.html?case=product&variant=0' --out out/three.json --frames 3 --fps 30 --width 320 --height 240
-neoblender render out/three.json --pathtrace out/three.png --out out/three.glb -s 4
+neoblender doctor        # GPU backend, denoisers, Blender, AgX LUT
 ```
 
-The outputs are in `out/`. NeoBlender selects Metal on supported Apple Silicon
-and CPU elsewhere; use `--device cpu` to force CPU rendering. Set
-`NEOBLENDER_CHROME` if Chrome/Chromium is installed in an unusual location.
-For MP4 rendering install FFmpeg. [DSL reference](SKILL.md) ·
-[bpy compatibility](docs/BPY_COMPAT.md) · [three.js interop](interop/three/README.md).
+NeoBlender uses Metal on Apple silicon and the CPU elsewhere. For NVIDIA GPUs (Linux, Windows), build with `--features cuda`; see [docs/NVIDIA.md](docs/NVIDIA.md).
 
-The bpy entrance is a strict native subset, with real Blender fallback for
-unsupported scripts (unless `--native-only` is used). The three.js entrance
-captures evaluated triangle geometry and animation; arbitrary shaders, textures,
-postprocessing and other unsupported features are reported, not silently treated
-as exact. Existing `.hb` scripts and `hb` / `hyperblend` CLI names remain legacy
-aliases.
-
-## First successful Agent run (CLI and JSON)
-
-Create an output directory, then build your own scene with the DSL in
-[SKILL.md](SKILL.md). `--json` works with `eval`, `render`, `bpy`, `three`,
-`inspect`, and `blender`: stdout contains one JSON object
-(`schema: "neoblender-cli-v1"`, `ok`, `artifacts`, `error` on failure).
-Check the exit status **and** artifact list. Each completed artifact includes
-its actual path, byte count and available render/export statistics; diagnostics
-go to stderr. `summary.objects.*.wt` reports mesh watertightness, and
-`--lint` adds contact/topology diagnostics. `requested_spp` is the requested
-budget, not a claim of the adaptive sampler's actual per-pixel count.
+**2. Render your first image**
 
 ```bash
-neoblender eval examples/02_studio_product_turntable.nb --lint --json --out out/model.glb
-neoblender eval examples/02_studio_product_turntable.nb --json --pathtrace out/render.png -W 320 -H 240 -s 4
-neoblender eval examples/02_studio_product_turntable.nb --json --mp4 out/animation.mp4 --mp4-pathtrace -W 320 -H 240 -s 4
+mkdir -p out
+neoblender eval examples/02_studio_product_turntable.nb --pathtrace out/turntable.png -W 1280 -H 720 -s 16
 ```
 
-For editable Blender export, use an installed working Blender 5.x or a
-compatible headless bpy environment. `neoblender blender ping --json`
-preflights the bridge before you export. If needed set
-`NEOBLENDER_BLENDER=/path/to/blender` (macOS app executable:
-`/Applications/Blender.app/Contents/MacOS/Blender`) or
-`NEOBLENDER_BPY_PYTHON=/path/to/python` (with bpy installed). For parallel
-sessions choose a distinct short `NEOBLENDER_BLENDER_SOCKET=/tmp/nb-your-task.sock`.
-Do not share a daemon across simultaneous editing tasks.
+Then write a scene of your own. The DSL describes parts and where they sit, not vertices:
+
+```bash
+cat > out/quick.nb <<'NB'
+units("m")
+base = box(1.4, 0.8, 0.12) | bevel(0.02) | ground() | material("walnut")
+part = box(0.7, 0.5, 0.12) | cut(cyl(0.09, 0.4, segs=32), at=[(-0.2,0,0),(0.2,0,0)]) | bevel(0.008) | on(base) | material("brushed_steel")
+glass = sphere(0.16) | on(part) | material("clear_glass")
+env("studio_softbox", strength=1.2)
+cam("hero", frame="all", angle=(38,25), fill=0.8)
+timeline(fps=24, frames=48)
+turntable(part, 0..48, deg=180)
+NB
+neoblender eval out/quick.nb --lint --json --out out/quick.glb --pathtrace out/quick.png -W 960 -H 540 -s 16
+neoblender eval out/quick.nb --json --mp4 out/quick.mp4 --mp4-pathtrace -W 640 -H 360 -s 8
+```
+
+The first command checks the model (watertight, contacts, framing), exports a `.glb` and path-traces a still; the second path-traces all 49 frames to MP4 (about half a second on an M4 Pro).
+
+**3. Run a bpy script**
+
+```bash
+cat > out/hello_bpy.py <<'PY'
+import bpy
+
+bpy.ops.wm.read_factory_settings(use_empty=True)
+
+bpy.ops.mesh.primitive_cube_add(size=1.0, location=(0, 0, 0.5))
+block = bpy.context.active_object
+bevel = block.modifiers.new("Bevel", "BEVEL")
+bevel.width = 0.08
+bevel.segments = 4
+bpy.ops.object.modifier_apply(modifier="Bevel")
+
+steel = bpy.data.materials.new("Steel")
+steel.use_nodes = True
+bsdf = steel.node_tree.nodes["Principled BSDF"]
+bsdf.inputs["Base Color"].default_value = (0.8, 0.8, 0.82, 1.0)
+bsdf.inputs["Metallic"].default_value = 1.0
+bsdf.inputs["Roughness"].default_value = 0.25
+block.data.materials.append(steel)
+
+bpy.ops.mesh.primitive_plane_add(size=6.0)
+
+bpy.ops.object.light_add(type="AREA", location=(2.0, -2.0, 3.0))
+bpy.context.active_object.data.energy = 400.0
+
+bpy.ops.object.camera_add(location=(3.2, -3.2, 2.4), rotation=(1.1, 0.0, 0.785))
+bpy.context.scene.camera = bpy.context.active_object
+PY
+neoblender bpy out/hello_bpy.py --native-only --json --out out/hello.glb --pathtrace out/hello.png -W 640 -H 480 -s 16
+```
+
+No Blender is started. `--native-only` makes NeoBlender say why when a script is outside its native subset. For example, a GLB export with a modifier left unapplied would differ from Blender's exporter, so NeoBlender refuses instead of guessing; that is why this script applies its bevel. Drop `--native-only` and such scripts run in real Blender automatically; `--blender-only` forces Blender for a side-by-side check. Also try `neoblender bpy examples/05_bpy_compat.py --native-only --pathtrace out/bpy.png`.
+
+**4. Connect it to an agent**
+
+```bash
+# Claude Code: add the MCP server to this project (.mcp.json), then approve it when Claude Code starts
+claude mcp add --scope project neoblender -- "$PWD/target/release/neoblender" mcp
+
+# Any other MCP client: command = /path/to/neoblender, args = ["mcp"] (stdio)
+
+# Agents with a shell can call the CLI directly; give them SKILL.md (also: neoblender skill)
+neoblender eval out/quick.nb --lint --json --out out/model.glb
+
+# HTTP worker on 127.0.0.1
+neoblender serve --port 8765 &
+curl -s localhost:8765/health
+curl -s -X POST localhost:8765/eval -d '{"code":"part = box(0.6,0.4,0.1) | cut(cyl(0.08,0.3)) | ground()\ncam(\"hero\", frame=\"all\")"}'
+curl -s -X POST localhost:8765/render -d '{"mode":"pathtrace","width":640,"height":360,"samples":16}' -o out/http.png
+
+# Many renders in a row: keep one warm process (identical output, fewer milliseconds)
+neoblender daemon start
+```
+
+The MCP server exposes five tools: `nb_eval` (build, lint, preview and export in one call), `nb_observe` (scene diff or one part's topology/contact/framing), `nb_render` (preview, filmstrip, path trace, Cycles/EEVEE, MP4), `nb_blend` (inspect or write `.blend`, guarded bpy) and `nb_tx` (snapshot / rollback). All the commands above were run on a Mac mini M4 Pro for this page.
+
+## Benchmarks
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/chart-speed-dark.svg">
+  <img src="docs/images/readme/chart-speed-light.svg" width="100%"
+       alt="Bar chart of NeoBlender's speed-up over Cycles at equal quality for six scenes and three quality tiers, on an Apple M4 Pro and on an NVIDIA RTX PRO 6000.">
+</picture>
+
+On the RTX PRO 6000 NeoBlender is 3.2–5.7× faster than Cycles at high quality (4.1–6.2× medium, 4.6–7.1× preview). On the Mac it is 5.1–8.2× faster at preview quality and 2.4–4.8× at medium, but only **1.2–3.1×** at high quality. The reason is the denoiser: at 128-sample quality NeoBlender on the Mac needs the high-quality OIDN network, which runs on the CPU (about 0.6 s per 720p frame), while the GPU network it ships for Metal has only OIDN's "fast" weights. On NVIDIA the OptiX denoiser runs on the GPU. Running OIDN's high-quality weights on Metal is the next step.
+
+<details>
+<summary>Data table</summary>
+
+| Scene | Mac preview | Mac medium | Mac high | NVIDIA preview | NVIDIA medium | NVIDIA high |
+|---|---:|---:|---:|---:|---:|---:|
+| Glass (`q01`) | 5.37× | 3.38× | 2.03× | 5.6× | 4.2× | 3.5× |
+| Caustics (`q02`) | 5.33× | 3.40× | 1.48× | 5.1× | 4.5× | 5.7× |
+| Product turntable | 5.08× | 4.34× | 3.08× | 4.6× | 5.0× | 4.3× |
+| Robot arm | 8.15× | 4.75× | 2.67× | 7.1× | 6.2× | 3.5× |
+| Precision flange | 6.91× | 3.73× | 1.98× | 5.5× | 4.1× | 3.2× |
+| Pavilion | 5.26× | 2.36× | 1.17× | 5.4× | 4.5× | 3.2× |
+
+Mac: Mac mini M4 Pro (14-core CPU, 20-core GPU), NeoBlender Metal vs Cycles Metal (Blender 5.3.0, MetalRT), round 16; glass, caustics and turntable re-run on the NeoBlender side after the NVIDIA round-5 merge. NVIDIA: RTX PRO 6000 Blackwell (96 GB), NeoBlender OptiX + CUDA vs Cycles OptiX, NVIDIA round 3 (commit 3527c95). Example high-tier times on the Mac: turntable 2.48 s vs 7.64 s, robot arm 0.73 s vs 1.94 s, pavilion 1.42 s vs 1.67 s.
+</details>
+
+### How the timing is kept fair
+
+- **Equal quality, not equal samples.** Each renderer renders every scene to 16,384 samples per pixel, and each image is scored by its PSNR against the same renderer's own converged image. The three tiers are the PSNR NeoBlender's default settings reach at 4, 16 and 128 samples. For each tier, each renderer gets its fastest setting that reaches it: fixed or adaptive sampling, any of its denoisers (Cycles: OIDN or OptiX; NeoBlender: Metal NN, OIDN or OptiX), with time interpolated on a log scale between measured points.
+- **Same machine, both warm.** 1280×720 on both sides. NeoBlender renders in-process; Cycles renders with persistent data inside one Blender process, so neither pays start-up. Mac runs started only when no other process used more than 150% CPU and the load average was below 6.
+- **The two renderers converge to the same picture.** Converged images agree to 58.1 dB (flange), 56.4 (robot arm), 54.5 (pavilion), 53.1 (glass) and 52.2 dB (caustics). The turntable differs by design (33.0 dB): where the vase sits exactly on the plinth Cycles goes dark, and NeoBlender follows a 10 µm-gap reference instead ([PBR_PARITY.md](docs/PBR_PARITY.md)).
+- **Two measurement problems that hurt Cycles were fixed first** (Mac round): Blender 5.x ignores `sample_offset` unless `use_sample_subset` is on, so chunked "16,384-sample" Cycles references were really about 1,024 samples; and Cycles' dithered output, scored against an undithered reference, capped its PSNR at about 53.6 dB. Both fixes raised Cycles' high-tier scores and lowered NeoBlender's speed-ups. The charts show the corrected numbers.
+
+Rerun it: `python3 bench/mac_vs_cycles.py --out DIR` on a Mac, `python3 bench/nvidia_vs_cycles.py --out DIR` on an NVIDIA machine (build steps at the top of each script).
+
+### Same picture as Cycles
+
+<table>
+  <tr>
+    <td><img src="docs/images/readme/split-q02_caustics.jpg" alt="Caustics scene: left part rendered by Cycles, right part by NeoBlender; the caustic crosses the seam without a visible change."></td>
+    <td><img src="docs/images/readme/split-03_robot_arm_ik.jpg" alt="Robot arm scene: left half Cycles, right half NeoBlender."></td>
+  </tr>
+</table>
+
+Left of the line Cycles, right of it NeoBlender, both converged. The rules NeoBlender follows to match Cycles (GGX multiscatter, glass, layering, light sampling, contact) are written down, with tests, in [docs/PBR_PARITY.md](docs/PBR_PARITY.md). The CPU, Metal and NVIDIA backends render the same image: GPU-vs-CPU parity tests require more than 50 dB.
+
+### Animation
+
+<p align="center"><img src="docs/images/readme/anim-nvidia.jpg" width="80%" alt="Frames 0, 30 and 60 of the turntable animation: NeoBlender at 8 samples, 24.3 ms per frame, next to Cycles at 32 samples, 290 ms per frame."></p>
+
+Animations reuse the scene on the GPU and only refit what moved. On the RTX PRO 6000 the turntable renders at 8 samples in **24.3 ms per frame**; Cycles needs 182 ms per frame for the same quality: **7.5×** (7.2× at 64-sample quality). On the robot arm, Cycles' lowest setting (16 samples) already overshoots NeoBlender's 8-sample quality, so the gain there is at most 9.4×; at 64-sample quality it is 3.9×. On the Mac the 61-frame 640×480 turntable renders in 1.9 s at 12 samples. (Cycles' column shows a darker vase base: that is the exact-contact difference described above.)
+
+### Latency
+
+| | Before | Now |
+|---|---:|---:|
+| First render on a fresh NVIDIA machine (no OptiX cache), turntable / glass / robot arm | 10.5 / 5.6 / 4.6 s | **2.1 / 2.0 / 2.0 s** |
+| Mac, one CLI render, cold process vs `neoblender daemon`: flange 640×480, 16 spp | 73.1 ms | **46.2 ms** |
+| Same, turntable | 144.2 ms | **92.0 ms** |
+| Same, `render` of a saved scene IR | 51.4 ms | **15.2 ms** |
+
+Agents often start in a fresh sandbox, so the cold path matters as much as the warm one. With the daemon running, `eval` and `render` are forwarded to it and produce byte-identical files and JSON.
+
+### Your bpy scripts, natively
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/chart-bpy-dark.svg">
+  <img src="docs/images/readme/chart-bpy-light.svg" width="100%"
+       alt="Bar chart of wall time per bpy script: NeoBlender native 66 to 82 ms, Blender resident 70 to 379 ms.">
+</picture>
+
+Six common scripts, whole command including process start and GLB export, against a Blender that is already warm in its resident daemon (round 15, MacBook, Blender 5.2.3): 1.04–4.63× faster, and the more geometry work, the bigger the gap (plate with holes: 82 vs 379 ms). Coverage over a corpus of 363 real scripts is **346 (95.3%)**. Of the 17 that do not run natively, 16 also fail in real Blender 5.3 (removed operators, the 4.0 `Specular` socket, `Action.fcurves`, broken API use); one is a real gap. Every native pass was audited against real Blender's GLB output. Details in [docs/BPY_COMPAT.md](docs/BPY_COMPAT.md).
+
+### Agents
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/chart-agents-dark.svg">
+  <img src="docs/images/readme/chart-agents-light.svg" width="100%"
+       alt="Dot plot of first-try pass rate per Claude model, DSL 98.6 to 100 percent vs bpy 90.3 to 94.4 percent; bar chart of code tokens per answer, DSL 177 to 244 vs bpy 532 to 785.">
+</picture>
+
+24 tasks (hard-surface modeling, scene assembly, materials/lights/camera, animation including IK), each written in the NeoBlender DSL and in bpy by four Claude models through Claude Code, 3 samples per task. A pass means the code ran, the solid geometry matches the reference (voxel IoU ≥ 0.85), and every probe and check passed (hole radius, fillet vs chamfer, materials, lights, camera, keyframes, IK reach). Harness and full results: [bench/eval](bench/eval/README.md), run `sub_v3`.
+
+A fresh Claude Code agent that had only this README, [SKILL.md](SKILL.md) and the binary finished 4 of 4 end-to-end tasks (watertight plate, recovering from a DSL typo, keyframed `.blend` export inspected curve by curve, native bpy), including the `.blend` step inside a sandbox that blocks local sockets.
+
+## Features
+
+**Modeling**
+- Primitives (`box`, `cyl`, `cone`, `prism`, `sphere`, `torus`, `capsule`, `plane`), `extrude`, `revolve`, `loft`, `tube`, and `load` for `.glb` / `.obj` / `.stl` assets.
+- Watertight CSG booleans (`cut`, `union`, `intersect`, `merge`): double precision, dual-BVH, generalized winding number fallback near seams, every result checked for open and non-manifold edges.
+- Multi-segment bevel and fillet, also on faces with CSG holes; Loop subdivision; solidify/shell; decimate; mirror; linear and radial arrays; instancing.
+- Placement without coordinates (`ground`, `on`, `align`, `beside`, `fit`) and semantic edge selectors (`top_rim`, `sharp`, `vertical`, ...).
+- Lint: watertightness, genus, volume, penetrations and floating gaps between parts, camera coverage and clipping, temporal issues in animation; silent when clean.
+
+**Animation and rigging**
+- Keyframes with linear, eased, cubic, Bézier, spring, bounce and step interpolation; `turntable`, `orbit_cam`, `dolly_cam`, `follow_path`, `oscillate`.
+- Armatures with FK and IK. The IK solver is a re-implementation of Blender's default (legacy) IK: bones match Blender's own IK constraint to < 0.001 mm and < 0.0002° on every frame, pole targets and `chain` length included.
+- Skinned meshes with 1–4 bone weights per vertex (from bpy); constraints `track_to`, `copy_location`, `copy_rotation`, `limit_location`, `limit_rotation`.
+- Path-traced animation with incremental BVH refit (< 0.3 ms per frame), shutter motion blur and a temporal filter against flicker; MP4 and GIF output; 3×3 filmstrips with motion trails for quick review.
+
+**Materials and rendering**
+- Principled BSDF: multiscatter GGX metals and dielectric glass, transmission, clearcoat, emission, alpha, procedural wood / marble / noise / checker / brushed textures with analytic bump, anisotropy and noise node graphs (CPU path).
+- Area, sun, point and spot lights; studio, overcast, sunset and neon environments; depth of field; homogeneous fog with spectral MIS; Blender's AgX view transform (uses Blender's LUT when installed).
+- Three devices, one image: **Metal** (hardware ray tracing, wavefront or megakernel), **NVIDIA** (OptiX on RT cores + CUDA shading, Turing and newer, Linux and Windows builds), **CPU** (4-wide BVH). Owen-scrambled Sobol sampling and adaptive sampling on all of them.
+- Denoisers: a hand-written Metal UNet running OIDN's own weights, Intel OIDN, the OptiX AI denoiser, and an A-Trous fallback.
+- A 3 ms CPU studio rasterizer (4-view quad, any camera) for checking geometry before paying for a path trace, and dimensioned 4-view SVG drawings.
+
+**bpy compatibility**
+- `neoblender bpy script.py` runs trusted bpy scripts through a strict capture adapter into the same scene IR: primitives, BMesh, modifiers (array, bevel, solidify, decimate, closed-mesh boolean), Principled materials and simple noise node graphs, lights, animated cameras, keyframes and actions, armatures with weights and IK, glTF export.
+- Unsupported calls are never emulated silently: the whole script goes to real Blender (or, with `--native-only`, you get the reason). `--check-native` checks a script without exporting; `--ir` saves the scene for `neoblender render`.
+
+**Import and export**
+- Pure Rust: `.glb` (PBR, instancing, keyframe and skeletal animation), `.usda`, `.obj`, `.stl`, `.3mf`, PNG, SVG, MP4/GIF (FFmpeg).
+- Through Blender: native `.blend` (collections, shared meshes, node materials, armatures, IK constraints, F-curve actions), Cycles and EEVEE renders, and `neoblender inspect file.blend` for a compact JSON summary of an existing project.
+
+**three.js interop**
+- `neoblender three import <url|dir|index.html>` captures a live WebGL page in headless Chrome: evaluated geometry, animation, image maps, camera background, light replay and fog, into the same IR. Render it with the path tracer or export it; `neoblender three export` writes a viewer. Features it cannot reproduce are listed in the capture, not approximated quietly. See [interop/three](interop/three/README.md).
+
+**Command line and resident process**
+- One binary: `eval`, `render`, `bpy`, `three`, `inspect`, `blender`, `daemon`, `doctor`, `mcp`, `serve`.
+- `neoblender daemon start` keeps the GPU, kernels and denoiser warm; `eval`/`render` are forwarded to it when it is the same build with the same settings, otherwise they run in-process. `NEOBLENDER_DAEMON=auto` starts one on demand.
+
+**Agent integration**
+- `--json` on every command: one stdout document (`schema: "neoblender-cli-v1"`), artifacts with real paths, byte counts and render statistics, error codes with a repair hint, partial artifacts kept when a later step fails.
+- MCP server (`neoblender mcp`, 5 fused tools, about 950 schema tokens), HTTP worker (`neoblender serve`: `/health`, `/eval`, `/observe`, `/render`), transactional snapshot and rollback.
+- [SKILL.md](SKILL.md) (agent guide, also `neoblender skill`), [llms.txt](llms.txt), [GBNF grammar](grammar/neoblender.gbnf) for constrained decoding, and a private WebAssembly / npm build in [npm/](npm/README.md).
+
+## Limitations
+
+What NeoBlender does not do, and where it is still behind:
+
+- **No GUI, and not a Blender replacement for artists.** Export `.blend` when a person needs to edit the scene.
+- **Not covered natively:** physics simulation, particles and hair, sculpting, geometry nodes, shape keys, UV editing and complex shader node graphs. bpy scripts that use them run in real Blender instead.
+- **Mac high quality is only 1.2–3.1× faster than Cycles** (pavilion 1.17×), because the high-quality denoiser runs on the CPU there (see [Benchmarks](#benchmarks)).
+- **Animated glass:** sparse bright pixels remain around the contact ring at the bottom of the turntable vase in animation; options that reduce them cost 9–13% more time and are off by default.
+- **IK:** Blender's legacy solver only. Joint limits, IK locks, stiffness, stretch and orientation goals are not in the scene IR yet; scripts that use them go to Blender.
+- **bpy approximations** (logged, geometry still exact): a 4-segment box bevel has 1.6% more area, flat non-planar polygons are shaded per triangle, smooth CSG seams have different normals. Booleans can produce more triangles than Blender (a radial gear: 9,394 vs 1,208, same volume).
+- **CPU-only shading features:** anisotropy and noise node graphs render on the CPU path tracer; Metal falls back to the CPU for those scenes.
+- **NVIDIA:** measured on an RTX PRO 6000 under Linux. Not yet run on an RTX 5090; Windows is compile-checked only.
+- **Resident process:** macOS and Linux only; it keeps about 0.6 GB of GPU memory while idle.
+- **License:** not chosen yet (see [License](#license)).
+
+## Reference for agents and scripts
+
+**JSON contract.** `--json` works with `eval`, `render`, `bpy`, `three`, `inspect` and `blender`: stdout contains one JSON object (`schema: "neoblender-cli-v1"`, `ok`, `artifacts`, `error` on failure). Check the exit status **and** the artifact list. Each completed artifact includes its actual path, byte count and available render/export statistics; diagnostics go to stderr. `summary.objects.*.wt` reports mesh watertightness, and `--lint` adds contact/topology diagnostics. `requested_spp` is the requested budget, not a claim of the adaptive sampler's actual per-pixel count.
+
+**Blender bridge.** For editable Blender export, use an installed working Blender 5.x or a compatible headless bpy environment. `neoblender blender ping --json` preflights the bridge before you export. If needed set `NEOBLENDER_BLENDER=/path/to/blender` (macOS app executable: `/Applications/Blender.app/Contents/MacOS/Blender`) or `NEOBLENDER_BPY_PYTHON=/path/to/python` (with bpy installed). For parallel sessions choose a distinct short `NEOBLENDER_BLENDER_SOCKET=/tmp/nb-your-task.sock`. Do not share a daemon across simultaneous editing tasks. When a resident Blender cannot be started or reached (for example, a sandbox that forbids local sockets, or Windows), the bridge runs each request in a one-shot Blender process instead (`"bridge_mode": "oneshot"` in `blender ping --json`).
 
 ```bash
 neoblender blender ping --json
@@ -78,87 +329,41 @@ neoblender inspect out/scene.blend --json
 neoblender blender shutdown
 ```
 
-Blender and three.js use local subprocesses and sockets. If the resident
-Blender daemon cannot start (for example an Agent sandbox forbids local
-sockets or long-lived processes), Blender commands automatically run one
-Blender process per request instead: same `.blend`/inspect results, about a
-second slower per command, no socket. `neoblender blender ping --json` then
-reports `"bridge_mode": "oneshot"`; `NEOBLENDER_BLENDER_MODE=oneshot|daemon`
-forces either mode. A sandbox may still prohibit starting Blender at all or
-binding a local HTTP listener for browser capture; a crash or `EACCES/EPERM`
-is not evidence of a bad scene. Stop
-dependent steps until preflight/capture succeeds. Ask for the normal
-execution permission for the specific failing command, then retry; don't
-disable the sandbox or change security settings. The three.js helper resolves
-from the current checkout (or the executable's checkout), with
-`NEOBLENDER_THREE_HOME=/path/to/interop/three` as an explicit override.
-`npm ci` must have succeeded in that directory. Set `NEOBLENDER_CHROME` to
-the installed Chrome executable if auto-discovery fails. Quote local paths
-with query parameters. Capture JSON records exact/approximated/skipped
-features; inspect it before promising full fidelity. For authoring a native
-bpy scene, start with `bpy.ops.wm.read_factory_settings(use_empty=True)` in
-a new script; see the complete [native bpy + animated three.js recipes](SKILL.md#reliable-native-bpy-animation-and-editable-export).
+**Sandboxes.** Blender and three.js use local subprocesses and sockets. An Agent sandbox may prohibit starting Blender or binding a local HTTP listener for browser capture; a crash or `EACCES/EPERM` is not evidence of a bad scene. Stop dependent steps until preflight/capture succeeds. Ask for the normal execution permission for the specific failing command, then retry; don't disable the sandbox or change security settings. The three.js helper resolves from the current checkout (or the executable's checkout), with `NEOBLENDER_THREE_HOME=/path/to/interop/three` as an explicit override. `npm ci` must have succeeded in that directory. Set `NEOBLENDER_CHROME` to the installed Chrome executable if auto-discovery fails. Quote local paths with query parameters. Capture JSON records exact/approximated/skipped features; inspect it before promising full fidelity. For authoring a native bpy scene, start with `bpy.ops.wm.read_factory_settings(use_empty=True)` in a new script; see the complete [native bpy + animated three.js recipes](SKILL.md#reliable-native-bpy-animation-and-editable-export).
 
 ```bash
+(cd interop/three && npm ci)
 neoblender three import 'interop/three/fixtures/index.html?case=product&variant=0' --out out/three.json --frames 3 --fps 30 --width 320 --height 240 --json
 neoblender render out/three.json --pathtrace out/three.png --out out/three.glb -s 4 --json
 ```
 
-### Warm renders: `neoblender daemon`
+The bpy entrance is a strict native subset, with real Blender fallback for unsupported scripts (unless `--native-only` is used). The three.js entrance captures evaluated triangle geometry and animation; arbitrary shaders, textures, postprocessing and other unsupported features are reported, not silently treated as exact. Existing `.hb` scripts and `hb` / `hyperblend` CLI names remain legacy aliases.
 
-Every `neoblender eval` / `render` process starts the GPU from scratch (Metal
-device, kernels and denoiser; on NVIDIA the CUDA context and OptiX modules).
-For many renders in a row, keep one warm process of the same build:
+**Warm renders.** Every `neoblender eval` / `render` process starts the GPU from scratch (Metal device, kernels and denoiser; on NVIDIA the CUDA context and OptiX modules). For many renders in a row, keep one warm process of the same build:
 
 ```bash
 neoblender daemon start        # warms up once; exits after 30 min idle (--idle-timeout SECS, 0 = never)
-neoblender eval scene.nb --pathtrace out/a.png -W 640 -H 480 -s 16 --json   # unchanged command, served warm
+neoblender eval examples/01_precision_flange.nb --pathtrace out/a.png -W 640 -H 480 -s 16 --json   # unchanged command, served warm
 neoblender daemon status --json
 neoblender daemon stop         # --all also stops daemons left by other builds
 ```
 
-While a daemon of the same build runs, `eval` and `render` hand it their
-arguments, working directory, umask, environment and stdin/stdout/stderr, and
-it runs the identical code: byte-identical images, the same `--json` document
-and exit status, relative paths resolved from the caller's directory. Anything
-that prevents this silently runs the command in-process instead: no daemon, a
-different build (the socket is named after the executable's identity, and a
-daemon whose binary is rebuilt exits), a socket the sandbox forbids, a daemon
-still busy with another command after about a cold start's worth of waiting
-(it runs one command at a time), `NB_*`/`HB_*`/`OIDN_*` settings that differ
-from the daemon's, or a sandboxed caller talking to an unsandboxed daemon. `NEOBLENDER_DAEMON=0` disables forwarding;
-`NEOBLENDER_DAEMON=auto` starts a daemon in the background (10 min idle
-timeout) whenever none is running. Killing a command (Ctrl-C, a timeout) stops
-it in the daemon too. The socket lives in a private `neoblender-<uid>`
-directory (mode 0700) under the per-user temp dir or `$XDG_RUNTIME_DIR`
-(`NEOBLENDER_DAEMON_DIR` overrides). The daemon works with the rights of
-whoever started it, so start it inside the same sandbox as the Agent using it.
-macOS and Linux; on Windows commands always run in-process.
-`python3 bench/cli_latency.py --out results/` measures cold vs warm wall time
-and checks that outputs are identical.
+While a daemon of the same build runs, `eval` and `render` hand it their arguments, working directory, umask, environment and stdin/stdout/stderr, and it runs the identical code: byte-identical images, the same `--json` document and exit status, relative paths resolved from the caller's directory. Anything that prevents this silently runs the command in-process instead: no daemon, a different build (the socket is named after the executable's identity, and a daemon whose binary is rebuilt exits), a socket the sandbox forbids, a daemon still busy with another command after about a cold start's worth of waiting (it runs one command at a time), `NB_*`/`HB_*`/`OIDN_*` settings that differ from the daemon's, or a sandboxed caller talking to an unsandboxed daemon. `NEOBLENDER_DAEMON=0` disables forwarding; `NEOBLENDER_DAEMON=auto` starts a daemon in the background (10 min idle timeout) whenever none is running. Killing a command (Ctrl-C, a timeout) stops it in the daemon too. The socket lives in a private `neoblender-<uid>` directory (mode 0700) under the per-user temp dir or `$XDG_RUNTIME_DIR` (`NEOBLENDER_DAEMON_DIR` overrides). The daemon works with the rights of whoever started it, so start it inside the same sandbox as the Agent using it. macOS and Linux; on Windows commands always run in-process. `python3 bench/cli_latency.py --out results/` measures cold vs warm wall time and checks that outputs are identical.
 
-![NeoBlender product turntable alongside Blender Cycles](docs/images/02_studio_product_turntable_compare.png)
+**More commands**
 
----
+```bash
+# Lint, export, studio 4-view quad, SVG drawing and path trace in one call
+neoblender eval examples/02_studio_product_turntable.nb --lint --out out/product.glb \
+  --render out/quad.png --view quad --draw out/product.svg --pathtrace out/product.png -W 800 -H 600 -s 16
 
-## Key Capabilities
+# Path-traced MP4 with motion blur
+neoblender eval examples/02_studio_product_turntable.nb --mp4 out/product.mp4 --mp4-pathtrace \
+  --shutter 0.5 --motion-steps 4 -W 800 -H 600 -s 16
 
-- **Cycles-Matched PBR Path Tracer (Metal GPU & Multi-Threaded CPU)**
-  - Principled BSDF with multiscatter GGX metals & dielectric glass LUTs, clearcoat, alpha transparency, depth of field, homogeneous world volumetrics (3-channel spectral MIS + Henyey-Greenstein phase), analytic 3D Perlin/FBM/Wave bump gradients, Blackman-Harris pixel filter, Owen-scrambled Sobol sampling, and AgX view transform.
-  - **Hybrid Wavefront / Megakernel Metal Backend**: split `wf_raygen` -> `wf_intersect` -> `wf_shade` -> `wf_shadow` -> `wf_resolve` with SIMD-group ballot compaction, indirect GPU dispatch, function-constant pipeline specialization, variance-based adaptive sampling, and a hand-written Metal 4 compute UNet denoiser (`rt_hdr_alb_nrm_small`).
-- **Incremental Animation & Temporally Stable Video**
-  - Keyframes with Linear, Ease, Cubic, Bezier, Spring, Bounce, Step, **Catmull-Rom spline**, and **Quaternion SLERP** interpolation plus `Clamp` / `Cycle` / `PingPong` extrapolation.
-  - Articulated FK + IK rigs (same Jacobian/SDLS solve as Blender's default IK, so poses match Blender's own IK constraint) with **pole targets**, **bone rotation limits**, and object constraints (`look_at`, `copy_loc`, `copy_rot`, `limit_loc`).
-  - **Incremental per-frame updates**: precomputes local crease-aware normals and Metal `Refit` BVHs once; patches and refits only moved objects (<0.3 ms/frame).
-  - **Shutter motion blur** (continuous camera + multi-substep object blur) and **SVGF-style temporal reprojection + 3×3 variance clamping** for flicker-free MP4/GIF sequences.
-- **Watertight Modeling Kernel**
-  - Dual-BVH localized CSG booleans with BVH ray-parity fast classification + Generalized Winding Number fallback and T-junction seam repair.
-  - Native watertight multi-segment chamfer/fillet **bevel on planar faces with CSG holes** (Eberly bridge-cut triangulation), flat-sorted Loop subdivision with boundary stencils, even-thickness shell/solidify, arrays, and centroid-averaged decimation.
-- **Native Interop & Agent Ergonomics**
-  - Exports `.glb` (glTF 2.0 PBR + instancing + skeletal/keyframe animation), `.usda` (OpenUSD), `.obj`, `.stl`, `.3mf`, hidden-line SVG blueprints, H.264 MP4/GIF, and native `.blend` via a warm Unix-socket Blender bridge.
-  - Unified CLI (`neoblender`), 5-tool MCP stdio server (`neoblender mcp`), HTTP worker (`neoblender serve`), and a 0.92 MB WebAssembly / npm package (`npm/`).
-
----
+# Native .blend and a Blender Cycles render of the same scene (needs Blender 5.x)
+neoblender eval examples/02_studio_product_turntable.nb --blend out/product.blend --cycles out/cycles.png
+```
 
 ## Architecture
 
@@ -168,111 +373,29 @@ flowchart LR
     BPY["bpy Python<br/>Strict native adapter"] --> IR
     THREE["three.js WebGL<br/>Sampled scene capture"] --> IR
     IR --> KERNEL["neoblender-kernel<br/>Dual-BVH CSG · Multi-Loop Bevel<br/>Loop Subsurf · Shell · FK/IK Solver"]
-    KERNEL --> RENDER["neoblender-render<br/>Metal Wavefront PT · CPU BVH4 PT<br/>Metal NN UNet · Temporal Filter<br/>Studio Raster · SVG · FFmpeg MP4"]
+    KERNEL --> RENDER["neoblender-render<br/>Metal · OptiX/CUDA · CPU path tracers<br/>Metal NN / OIDN / OptiX denoisers<br/>Studio Raster · SVG · FFmpeg MP4"]
     KERNEL --> EXPORT["neoblender-export<br/>glTF (.glb) · OpenUSD (.usda)<br/>OBJ · STL · 3MF"]
     IR -. "Unix Socket JSON-RPC<br/>(Optional)" .-> BRIDGE["neoblender-bridge + neoblender_bridge<br/>Native .blend Compiler<br/>Cycles / EEVEE"]
 ```
 
-See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for detailed subsystem design.
-
----
-
-## Round 4 visual quality reference vs Blender Cycles
-
-Side-by-side comparisons against Blender Cycles (same exported `.blend`, Apple M4 Max):
-
-| Hard Surface (`01_precision_flange` — **49.92 dB** raw / 44.90 dB @ 12 spp) | Glass & Studio (`02_studio_product_turntable` — **39.10 dB** raw / 37.28 dB @ 12 spp) |
-| :---: | :---: |
-| ![Precision Flange Comparison](docs/images/01_precision_flange_compare.png) | ![Studio Product Turntable Comparison](docs/images/02_studio_product_turntable_compare.png) |
-
-| Glass Transmission (`q01` — **44.96 dB**, SSIM 0.991) | Rough Metals (`q03` — **46.88 dB**, SSIM 0.994) | World Volumetrics (`q05` — **39.32 dB**, 143 ms vs 29 s Cycles) |
-| :---: | :---: | :---: |
-| ![Glass Transmission](docs/images/q01_glass_transmission_compare.png) | ![Rough Metals](docs/images/q03_rough_metals_compare.png) | ![Volumetrics Fog](docs/images/q05_volumetrics_fog_compare.png) |
-
----
-
-## Round 4 reference benchmarks (Apple M4 Max)
-
-Historical round-4 measurements on **Apple M4 Max** (14 CPU cores, 32-core Metal 4 GPU, 36 GB RAM), not current round-5 regression measurements. Full methodology, reproduction commands, and feature breakdowns are in [docs/BENCHMARKS.md](docs/BENCHMARKS.md).
-
-### Persistent Metal Path Tracing + Denoising (640×480, 12 spp)
-
-| Showcase Scene | Warm Render Time (12 spp + Metal NN) | Raw 512 spp PSNR vs Cycles 1024 spp | 12 spp PSNR / SSIM | Cycles 32 spp PSNR |
-| :--- | :---: | :---: | :---: | :---: |
-| `01_precision_flange` | **20.9 ms** *(1.50× vs R3)* | **49.92 dB** *(+8.32 dB)* | 44.90 dB / 0.991 | 50.05 dB |
-| `02_studio_product_turntable` | **46.5 ms** *(2.37× vs R3)* | **39.10 dB** *(+1.72 dB)* | 37.28 dB / 0.963 | 41.54 dB |
-| `03_robot_arm_ik` | **21.9 ms** *(1.69× vs R3)* | **49.01 dB** *(+7.27 dB)* | 44.62 dB / 0.992 | 50.88 dB |
-| `04_architectural_pavilion` | **55.7 ms** *(2.57× vs R3)* | **47.00 dB** *(+4.32 dB)* | 43.71 dB / 0.988 | 48.61 dB |
-
-### Animation Sequence & Modeling Kernel (Apple M4 Max)
-
-- **61-frame Path-Traced MP4 (`02_studio_product_turntable`, 640×480, 12 spp)**: **8.82 s** total (`144.5 ms/frame`, **1.53× faster** than full rebuild; incremental scene+BVH refit = **0.22 ms/frame**; shutter=0.5 motion blur + temporal filter reduces flicker RMS by **15.0%**).
-- **Modeling Kernel**: 3-op CSG sphere/cube/cylinders **34.4 ms** (**1.38×**), Loop subsurf level 4 (27,648 tris) **4.80 ms** (**2.12×**), 64-seg cup shell + 24× array (24,576 tris) **3.46 ms** (**1.51×**), native watertight multi-loop bevel after CSG cut **2.35 ms** — all **100% watertight (`nm=0`)**.
-
-Reproduce locally:
-```bash
-cargo build --release -p neoblender-cli --bin neoblender --example warm_render
-GAPS=0 SPP=4,12,32 python3 bench/persistent_bench.py bench_persistent.json
-python3 bench/quality_compare.py --out /tmp/hb_quality --hb-spp 12 --hb-high-spp 512 --cyc-spp 32 --ref-spp 1024
-```
-
----
-
-## More workflows
-
-```bash
-# Build the release CLI binary
-cargo build --release -p neoblender-cli --bin neoblender
-
-# Model, lint, export .glb, studio 4-view quad, and Metal path trace
-mkdir -p out
-./target/release/neoblender eval examples/02_studio_product_turntable.nb \
-  --lint \
-  --out out/product.glb \
-  --render out/quad.png --view quad \
-  --pathtrace out/product.png -W 800 -H 600 -s 16
-
-# Render a 61-frame path-traced MP4 with motion blur and temporal stability
-./target/release/neoblender eval examples/02_studio_product_turntable.nb \
-  --mp4 out/product.mp4 --mp4-pathtrace --shutter 0.5 --motion-steps 4 -W 800 -H 600 -s 16
-
-# Export native .blend or render with Blender Cycles (optional, requires Blender 5.2+)
-./target/release/neoblender eval examples/02_studio_product_turntable.nb --blend out/product.blend --cycles out/cycles.png
-
-# Keep a warm render process for repeated eval/render calls (identical output)
-./target/release/neoblender daemon start
-
-# Start the 5-tool MCP server or HTTP worker
-./target/release/neoblender mcp
-./target/release/neoblender serve --port 8765
-```
-
-## Workspace Crates
-
 | Crate | Purpose |
 | :--- | :--- |
-| `crates/neoblender-ir` | Double-precision scene, mesh, material, lighting, camera, rig, animation, and constraint IR |
+| `crates/neoblender-ir` | Double-precision scene, mesh, material, lighting, camera, rig, animation and constraint IR |
 | `crates/neoblender-kernel` | Watertight primitives, dual-BVH CSG, multi-loop bevel, Loop subsurf, shell, FK/IK solver, lint |
-| `crates/neoblender-render` | Metal wavefront/megakernel path tracer, CPU BVH4 tracer, Metal NN denoiser, temporal filter, studio raster, SVG, MP4 |
+| `crates/neoblender-render` | Metal and NVIDIA (OptiX + CUDA) path tracers, CPU BVH4 tracer, denoisers, temporal filter, studio raster, SVG, MP4 |
 | `crates/neoblender-export` | Pure-Rust `.glb`, `.usda`, `.obj`, `.stl`, `.3mf` exporters and importers |
 | `crates/neoblender-dsl` | Declarative pipe + timeline + rig/constraint DSL with O(1) snapshots |
 | `crates/neoblender-bridge` | Persistent Unix-socket JSON-RPC bridge to headless Blender (`neoblender_bridge/`) |
-| `crates/neoblender-cli` | Unified `neoblender` binary (CLI, MCP stdio server, HTTP worker) |
+| `crates/neoblender-cli` | Unified `neoblender` binary (CLI, MCP stdio server, HTTP worker, daemon) |
 | `npm/` | Private WebAssembly package (build and install the local tarball) |
 
-## Documentation & Community
+## Documentation
 
-- [Architecture Specification](docs/ARCHITECTURE.md)
-- [Benchmarks & Reproduction Guide](docs/BENCHMARKS.md)
-- [Agent DSL Reference](SKILL.md) & [GBNF Grammar](grammar/neoblender.gbnf)
-- [Contributing Guide](CONTRIBUTING.md) · [Code of Conduct](CODE_OF_CONDUCT.md) · [Security Policy](SECURITY.md) · [Changelog](CHANGELOG.md)
+- [Architecture](docs/ARCHITECTURE.md) · [NVIDIA backend](docs/NVIDIA.md) · [PBR parity with Cycles](docs/PBR_PARITY.md) · [bpy compatibility](docs/BPY_COMPAT.md) · [Older benchmarks (round 4, M4 Max)](docs/BENCHMARKS.md)
+- [Agent DSL reference](SKILL.md) · [GBNF grammar](grammar/neoblender.gbnf) · [three.js interop](interop/three/README.md) · [LLM eval harness](bench/eval/README.md)
+- [Contributing](CONTRIBUTING.md) · [Code of Conduct](CODE_OF_CONDUCT.md) · [Security](SECURITY.md) · [Changelog](CHANGELOG.md)
+- The README images are generated from the benchmark outputs and the scenes in [docs/images/readme/scenes](docs/images/readme/scenes) by the scripts in [docs/images/readme/src](docs/images/readme/src).
 
 ## License
 
 License selection is pending maintainer decision (see release notes / repository metadata once finalized). Vendored OIDN fast-RT weights in `crates/neoblender-render/weights/` are licensed under Apache-2.0.
-
-### three.js experimental interoperability
-
-Capture a live WebGL scene into the shared sampled IR and render or export it
-without a separate modeling kernel. See [three.js interop quick start and
-compatibility matrix](interop/three/README.md).
