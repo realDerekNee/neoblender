@@ -71,6 +71,10 @@ assuming fill is a screen-width percentage.
   can't start (sandbox without local sockets), each command runs its own
   Blender process automatically (`blender ping --json` shows
   `"bridge_mode": "oneshot"`); results are the same, just slower.
+- If Blender itself crashes at startup, the command starts it once and stops
+  with `error.details` (`kind: blender_startup_crash`, signal, log, crash
+  report). `cause: metal_gpu_probe` means Blender 5.2.x crashed because the
+  sandbox blocks the GPU; Blender 5.3+ (`NEOBLENDER_BLENDER`) starts there.
 - If Blender itself exits early or local three.js capture reports a loopback/Chrome
   launch permission error, request the normal execution permission for the
   specific local command. Don't bypass the execution sandbox. If it is still

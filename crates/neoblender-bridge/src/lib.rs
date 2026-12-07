@@ -576,6 +576,106 @@ pub struct BlenderBridge {
     oneshot: std::sync::Arc<std::sync::atomic::AtomicBool>,
 }
 
+/// Why the resident daemon did not come up: a fatal signal in Blender itself, or anything else (socket refused,
+/// sandbox, timeout, ...). Only the second may fall back to one-shot Blender processes.
+enum DaemonStartError {
+    Crashed(String),
+    Other(String),
+}
+
+/// The fatal signal that ended a child, if any.
+fn exit_signal(status: &std::process::ExitStatus) -> Option<i32> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::ExitStatusExt;
+        status.signal()
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = status;
+        None
+    }
+}
+
+fn signal_name(sig: i32) -> &'static str {
+    match sig {
+        4 => "SIGILL",
+        5 => "SIGTRAP",
+        6 => "SIGABRT",
+        8 => "SIGFPE",
+        9 => "SIGKILL",
+        10 if cfg!(target_os = "macos") => "SIGBUS",
+        7 if !cfg!(target_os = "macos") => "SIGBUS",
+        11 => "SIGSEGV",
+        15 => "SIGTERM",
+        _ => "signal",
+    }
+}
+
+/// Error text for a Blender child that died from a signal before answering. Starts with a fixed phrase the CLI
+/// keys its hint and `error.details` on; names the signal, the start mode, the runtime, NeoBlender's log of the
+/// child and, when present, Blender's own crash report (`blender.crash.txt` in the temp directory, written within
+/// the last minute) with the first lines of its backtrace.
+fn startup_crash_message(sig: i32, mode: &str, runtime: &Path, log_path: &Path) -> String {
+    let mut msg = format!(
+        "Blender crashed during startup (signal {sig}, {}) in {mode} mode, before NeoBlender could connect; not \
+         retried. This is Blender failing to start in this environment, not a socket or scene problem.\n\
+         Runtime: {}\nLog: {}",
+        signal_name(sig),
+        runtime.display(),
+        log_path.display()
+    );
+    let recent = |p: &Path| {
+        fs::metadata(p)
+            .and_then(|m| m.modified())
+            .ok()
+            .and_then(|t| t.elapsed().ok())
+            .is_some_and(|age| age < Duration::from_secs(60))
+    };
+    let mut seen = BTreeSet::new();
+    let mut report = String::new();
+    let mut metal_probe = false;
+    for dir in [env::temp_dir(), PathBuf::from("/tmp")] {
+        let p = dir.join("blender.crash.txt");
+        let key = fs::canonicalize(&p).unwrap_or_else(|_| p.clone());
+        if !seen.insert(key) || !recent(&p) {
+            continue;
+        }
+        report.push_str(&format!("\nBlender crash report: {}", p.display()));
+        if let Ok(text) = fs::read_to_string(&p) {
+            metal_probe |= text.contains("metal_is_supported") || text.contains("supports_barycentric_whitelist");
+            for line in text.lines().filter(|l| !l.trim().is_empty()).take(12) {
+                report.push_str("\n  ");
+                report.push_str(line.trim_end());
+            }
+        }
+    }
+    // Codex runs sandboxed commands with CODEX_SANDBOX set (`seatbelt` on macOS); its sandbox denies the GPU.
+    if let Some(sb) = env::var("CODEX_SANDBOX").ok().filter(|v| !v.is_empty()) {
+        msg.push_str(&format!(
+            "\nSandbox: CODEX_SANDBOX={sb} (this command runs inside the Codex sandbox)"
+        ));
+    }
+    if metal_probe {
+        msg.push_str(
+            "\nCause: Blender crashed in its Metal GPU probe (MTLBackend::metal_is_supported). Blender 5.2.x does \
+             this when GPU access is blocked, e.g. by an Agent sandbox (seen with 5.2.3 and 5.2.5); Blender 5.3 \
+             starts there and uses the CPU.",
+        );
+    }
+    msg.push_str(&report);
+    let tail = fs::read_to_string(log_path).unwrap_or_default();
+    let lines: Vec<&str> = tail.lines().filter(|l| !l.trim().is_empty()).collect();
+    if !lines.is_empty() {
+        msg.push_str("\nLast log lines:");
+        for line in &lines[lines.len().saturating_sub(8)..] {
+            msg.push_str("\n  ");
+            msg.push_str(line);
+        }
+    }
+    msg
+}
+
 /// `NEOBLENDER_BLENDER_MODE`: `daemon` (resident daemon only), `oneshot` (one Blender process per request,
 /// no socket) or unset/`auto` (daemon, falling back to one-shot when the daemon cannot start, e.g. an Agent
 /// sandbox that forbids local sockets or long-lived processes).
@@ -641,8 +741,12 @@ impl BlenderBridge {
         }
         match self.ensure_daemon() {
             Ok(()) => Ok(()),
-            Err(e) if mode == "daemon" => Err(e),
-            Err(e) => match self.rpc_oneshot("ping", json!({}), Duration::from_secs(120)) {
+            // Blender itself died from a fatal signal before NeoBlender could talk to it. Starting the same
+            // executable again in one-shot mode only crashes it a second time (and pops a second macOS crash
+            // dialog); report the crash instead.
+            Err(DaemonStartError::Crashed(e)) => Err(e),
+            Err(DaemonStartError::Other(e)) if mode == "daemon" => Err(e),
+            Err(DaemonStartError::Other(e)) => match self.rpc_oneshot("ping", json!({}), Duration::from_secs(120)) {
                 Ok(_) => {
                     let first = e.lines().next().unwrap_or("").chars().take(200).collect::<String>();
                     eprintln!(
@@ -658,7 +762,12 @@ impl BlenderBridge {
     }
 
     /// Start (or reuse) the resident daemon.
-    fn ensure_daemon(&self) -> Result<(), String> {
+    fn ensure_daemon(&self) -> Result<(), DaemonStartError> {
+        self.start_daemon().map_err(DaemonStartError::Other).and_then(|r| r)
+    }
+
+    /// `Ok(Err(Crashed))` when the child died from a signal; `Err(msg)` for every other failure.
+    fn start_daemon(&self) -> Result<Result<(), DaemonStartError>, String> {
         if !cfg!(unix) {
             return Err(WINDOWS_UNSUPPORTED.into());
         }
@@ -670,7 +779,7 @@ impl BlenderBridge {
             ));
         }
         if self.ping().is_ok() {
-            return Ok(());
+            return Ok(Ok(()));
         }
 
         // Remove stale socket if left behind by a crashed process
@@ -728,6 +837,14 @@ impl BlenderBridge {
         let deadline = Instant::now() + Duration::from_secs(15);
         while Instant::now() < deadline {
             if let Ok(Some(status)) = child.try_wait() {
+                if let Some(sig) = exit_signal(&status) {
+                    return Ok(Err(DaemonStartError::Crashed(startup_crash_message(
+                        sig,
+                        "daemon",
+                        &self.blender_bin,
+                        &log_path,
+                    ))));
+                }
                 let log_tail = fs::read_to_string(&log_path).unwrap_or_default();
                 return Err(format!(
                     "Blender daemon exited early with status {status}. Runtime: {}. Test this executable with --background --factory-startup (or Python import bpy), permit local Unix sockets and the subprocess, and select an alternative with NEOBLENDER_BLENDER / NEOBLENDER_BPY_PYTHON.\nLog ({}):\n{log_tail}",
@@ -735,7 +852,7 @@ impl BlenderBridge {
                 ));
             }
             if self.socket_path.exists() && self.ping().is_ok() {
-                return Ok(());
+                return Ok(Ok(()));
             }
             std::thread::sleep(Duration::from_millis(80));
         }
@@ -1020,6 +1137,14 @@ impl BlenderBridge {
                     "One-shot Blender timed out after {timeout:?} on '{method}'.\nLog ({}):\n{}",
                     log_path.display(),
                     log_tail()
+                ))
+            }
+            (Some(st), Err(_)) if exit_signal(&st).is_some() => {
+                return Err(startup_crash_message(
+                    exit_signal(&st).unwrap_or(0),
+                    "one-shot",
+                    &self.blender_bin,
+                    &log_path,
                 ))
             }
             (Some(st), Err(_)) => {
@@ -1590,6 +1715,82 @@ mod tests {
         let decoded: Scene = serde_json::from_value(serialized).unwrap();
         assert_eq!(decoded.animations, scene.animations);
         assert!(BlenderScene::new(&Scene::new()).baked_rig_poses.is_empty());
+    }
+
+    /// Scratch dir + a fake `blender` (POSIX shell script) that appends a line to `starts` on every launch and then
+    /// runs `body` with Blender's argv.
+    #[cfg(unix)]
+    fn fake_blender(tag: &str, body: &str) -> (PathBuf, BlenderBridge) {
+        use std::os::unix::fs::PermissionsExt;
+        let ts = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+        let dir = PathBuf::from("/tmp").join(format!("nb_fake_{tag}_{}_{ts}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let exe = dir.join("blender");
+        let script = format!("#!/bin/sh\necho start >> '{}'\n{body}\n", dir.join("starts").display());
+        fs::write(&exe, script).unwrap();
+        fs::set_permissions(&exe, fs::Permissions::from_mode(0o755)).unwrap();
+        fs::write(dir.join("worker.py"), "").unwrap();
+        let bridge = BlenderBridge {
+            socket_path: dir.join("s.sock"),
+            blender_bin: exe,
+            bridge_dir: dir.clone(),
+            is_bpy_python: false,
+            oneshot: Default::default(),
+        };
+        (dir, bridge)
+    }
+
+    #[cfg(unix)]
+    fn starts(dir: &Path) -> usize {
+        fs::read_to_string(dir.join("starts")).map_or(0, |s| s.lines().count())
+    }
+
+    /// Blender dying from a signal while starting (seen: SIGSEGV in its Metal probe inside an Agent sandbox) is
+    /// reported once, with signal, mode and log; it is not started again in one-shot mode.
+    #[cfg(unix)]
+    #[test]
+    fn startup_crash_starts_blender_once_and_reports_the_signal() {
+        let (dir, bridge) = fake_blender("crash", "kill -SEGV $$");
+        let err = bridge.ensure_running().unwrap_err();
+        assert_eq!(starts(&dir), 1, "Blender was started again after it crashed: {err}");
+        assert!(
+            err.contains("Blender crashed during startup (signal 11, SIGSEGV) in daemon mode"),
+            "{err}"
+        );
+        assert!(err.contains(&format!("Log: {}", bridge.log_path().display())), "{err}");
+        assert!(!bridge.is_oneshot());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn oneshot_startup_crash_reports_the_signal() {
+        let (dir, bridge) = fake_blender("crash1", "kill -SEGV $$");
+        bridge.oneshot.store(true, Ordering::Relaxed);
+        let err = bridge.ping().unwrap_err();
+        assert_eq!(starts(&dir), 1);
+        assert!(err.contains("(signal 11, SIGSEGV) in one-shot mode"), "{err}");
+        assert!(err.contains("Log: "), "{err}");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// The daemon cannot serve (here: its socket bind is refused and Blender exits normally) but Blender itself
+    /// works: auto mode still falls back to one Blender process per request.
+    #[cfg(unix)]
+    #[test]
+    fn socket_refusal_still_falls_back_to_oneshot() {
+        let body = r#"resp=""
+while [ $# -gt 0 ]; do if [ "$1" = "--oneshot" ]; then resp="$3"; fi; shift; done
+if [ -z "$resp" ]; then echo "PermissionError: [Errno 1] Operation not permitted"; exit 0; fi
+printf '{"id":1,"ok":true,"result":{"blender_version":"fake 5","gpu_available":false,"uptime_s":0}}\n' > "$resp""#;
+        let (dir, bridge) = fake_blender("nosock", body);
+        bridge.ensure_running().unwrap();
+        assert!(bridge.is_oneshot());
+        assert_eq!(starts(&dir), 2, "one daemon attempt and one one-shot probe");
+        let info = bridge.ping().unwrap();
+        assert_eq!(info.bridge_mode.as_deref(), Some("oneshot"));
+        assert_eq!(starts(&dir), 3);
+        let _ = fs::remove_dir_all(&dir);
     }
 
     /// Sandboxes that forbid local sockets or resident processes: every request runs in its own Blender
