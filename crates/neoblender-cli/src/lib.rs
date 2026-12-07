@@ -3,12 +3,15 @@
 //! Subcommands:
 //! - `neoblender eval <script.nb> ...`: evaluate a DSL script and export meshes, renders, `.blend`, or MP4.
 //! - `neoblender inspect <file.blend>`: summarize an existing `.blend` file into compact semantic JSON.
+//! - `neoblender check <scene> [--profile general|game|print]`: export checks (topology, orientation, UVs, print size).
+//! - `neoblender measure <scene> --between a b | --ray o d | --bounds a`: exact distance, overlap, ray cast, bounds.
 //! - `neoblender mcp`: start the 5-tool Model Context Protocol stdio server.
 //! - `neoblender serve [--port 8765]`: start the persistent HTTP worker.
 //! - `neoblender blender <status|shutdown>`: manage the persistent headless Blender bridge daemon.
 //! - `neoblender daemon <start|stop|status>`: keep a warm render process that `eval` / `render` reuse.
 
 mod bpy;
+mod check;
 mod daemon;
 mod http;
 mod mcp;
@@ -74,6 +77,11 @@ fn error_info(e: &str) -> (&'static str, &'static str) {
         ("BLENDER_RUNTIME", "Run neoblender blender ping; select a working Blender with NEOBLENDER_BLENDER or bpy Python with NEOBLENDER_BPY_PYTHON. Check the daemon log. Blender needs permission to start a subprocess and use a local Unix socket.")
     } else if e.contains("three.js helper") || e.contains("Node") || e.contains("three.js runtime") {
         ("THREE_RUNTIME", "Run npm ci in interop/three; set NEOBLENDER_THREE_HOME if the helper is elsewhere and NEOBLENDER_CHROME for Chrome. Local pages require permission to bind a loopback port and launch Chrome.")
+    } else if e.starts_with("measure: no object") {
+        (
+            "OBJECT",
+            "Use an object id of the scene: neoblender eval <scene> --json lists them under summary.objects.",
+        )
     } else if e.contains("No such file or directory") {
         ("INPUT_OR_OUTPUT_PATH", "Check the exact path in the message, current working directory and prior command status. Create the output parent directory if missing; do not run a dependent command until its input exists.")
     } else if e.contains("unknown")
@@ -112,7 +120,7 @@ pub(crate) fn run_main(mut args: Vec<String>) -> i32 {
     let command = args.get(1).cloned().unwrap_or_default();
     let wants_json = matches!(
         command.as_str(),
-        "eval" | "render" | "bpy" | "three" | "inspect" | "blender" | "daemon" | "doctor"
+        "eval" | "render" | "bpy" | "three" | "inspect" | "blender" | "daemon" | "doctor" | "check" | "measure"
     ) && args.iter().any(|a| a == "--json");
     if wants_json {
         args.retain(|a| a != "--json");
@@ -147,7 +155,7 @@ fn run(args: &[String]) -> Result<(), String> {
 
     if matches!(
         args[1].as_str(),
-        "eval" | "render" | "bpy" | "three" | "inspect" | "blender" | "daemon"
+        "eval" | "render" | "bpy" | "three" | "inspect" | "blender" | "daemon" | "check" | "measure"
     ) && args[2..].iter().any(|a| a == "--help" || a == "-h")
     {
         print_usage();
@@ -173,6 +181,8 @@ fn run(args: &[String]) -> Result<(), String> {
             }
         }
         "inspect" => cmd_inspect(&args[2..]),
+        "check" => check::cmd_check(&args[2..]),
+        "measure" => check::cmd_measure(&args[2..]),
         "mcp" => {
             neoblender_render::prepare_persistent();
             mcp::run_mcp_stdio()
@@ -949,6 +959,12 @@ USAGE:
   neoblender three import <url|directory|index.html> --out capture.json [--fps 60 --frames N]
   neoblender three export <scene.json|capture.json|file.blend> --out viewer/
   neoblender inspect <file.blend> [--export-glb proxy.glb]
+  neoblender check <scene.nb|scene.json|mesh.glb|.obj|.stl> [--profile general|game|print]
+                   [--max-tris N] [--frame F] [--units mm] [--json]
+                           Export checks: flipped/inside-out, open/non-manifold, duplicates, shells;
+                           game adds tri budget (100k), UVs, object scale; print adds mm size, cm3, walls
+  neoblender measure <scene> --between A B | --ray x,y,z dx,dy,dz | --bounds A [--frame F] [--json]
+                           Exact closest points / overlap / containment, first hit of a ray, world bounds
   neoblender mcp                   Start ultra-compact 5-tool MCP server on stdio
   neoblender serve [--port 8765]   Start lightweight HTTP worker daemon
   neoblender blender ping|shutdown Manage persistent headless Blender 5.x worker
