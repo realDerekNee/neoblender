@@ -1,5 +1,5 @@
 use neoblender_ir::{
-    AnimChannel, AnimTrack, Easing, LightKind, Mat4, Material, Quat, Rig, Scene, Transform, TriMesh, Vec3,
+    AnimChannel, AnimTrack, Easing, ImageMap, LightKind, Mat4, Material, Quat, Rig, Scene, Transform, TriMesh, Vec3,
 };
 use serde_json::{json, Map, Value};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
@@ -444,10 +444,131 @@ struct BaseGeomAccessors {
     position: usize,
     normal: usize,
     texcoord: Option<usize>,
+    texcoord1: Option<usize>,
     indices: usize,
 }
 
-fn build_material_json(mat: &Material, extensions_used: &mut BTreeSet<String>) -> Value {
+/// Images / samplers / textures written for material image maps, deduplicated (file, sampler).
+#[derive(Default)]
+struct TextureWriter {
+    images: Vec<Value>,
+    samplers: Vec<Value>,
+    textures: Vec<Value>,
+    image_of: HashMap<String, Option<usize>>,
+    sampler_of: HashMap<(u32, u32, bool), usize>,
+    texture_of: HashMap<(usize, usize), usize>,
+}
+
+impl TextureWriter {
+    /// glTF `textureInfo` for an image map (embedding the PNG / JPEG file into the BIN chunk once), or `None`
+    /// when the file cannot be read or is not PNG / JPEG (reported on stderr).
+    fn info(
+        &mut self,
+        bin: &mut BinBuilder,
+        map: &ImageMap,
+        extensions_used: &mut BTreeSet<String>,
+    ) -> Option<Map<String, Value>> {
+        let image = match self.image_of.get(&map.path) {
+            Some(i) => (*i)?,
+            None => {
+                let res = std::fs::read(&map.path)
+                    .map_err(|e| e.to_string())
+                    .and_then(|b| crate::gltf_import::image_kind(&b).map(|k| (b, k)));
+                let idx = match res {
+                    Ok((bytes, kind)) => {
+                        let bv = bin.push_view(&bytes, None);
+                        let mime = if kind == "png" { "image/png" } else { "image/jpeg" };
+                        let name = Path::new(&map.path)
+                            .file_stem()
+                            .and_then(|s| s.to_str())
+                            .unwrap_or("image")
+                            .to_string();
+                        self.images
+                            .push(json!({ "name": name, "bufferView": bv, "mimeType": mime }));
+                        Some(self.images.len() - 1)
+                    }
+                    Err(e) => {
+                        eprintln!("neoblender glb export: texture '{}' not embedded: {e}", map.path);
+                        None
+                    }
+                };
+                self.image_of.insert(map.path.clone(), idx);
+                idx?
+            }
+        };
+        let gl_wrap = |w: u32| match w {
+            1001 => 33071,
+            1002 => 33648,
+            _ => 10497,
+        };
+        let skey = (map.wrap_s, map.wrap_t, map.nearest);
+        let sampler = *self.sampler_of.entry(skey).or_insert_with(|| {
+            let (mag, min) = if map.nearest { (9728, 9728) } else { (9729, 9987) };
+            self.samplers.push(json!({
+                "magFilter": mag, "minFilter": min, "wrapS": gl_wrap(map.wrap_s), "wrapT": gl_wrap(map.wrap_t)
+            }));
+            self.samplers.len() - 1
+        });
+        let texture = *self.texture_of.entry((image, sampler)).or_insert_with(|| {
+            self.textures.push(json!({ "source": image, "sampler": sampler }));
+            self.textures.len() - 1
+        });
+        let mut info = Map::new();
+        info.insert("index".into(), json!(texture));
+        if map.uv_set == 1 {
+            info.insert("texCoord".into(), json!(1));
+        }
+        // glTF samples v downwards from the image's first row (NeoBlender's flip_y = false). A flip_y map
+        // (three.js convention) samples 1 - v: fold that flip into the UV transform.
+        let t = map.transform;
+        let (a, b, c, d, e, f) = if map.flip_y {
+            (t[0], -t[1], t[3], -t[4], t[6], 1.0 - t[7])
+        } else {
+            (t[0], t[1], t[3], t[4], t[6], t[7])
+        };
+        let identity = (a - 1.0).abs() < 1e-7
+            && b.abs() < 1e-7
+            && c.abs() < 1e-7
+            && (d - 1.0).abs() < 1e-7
+            && e.abs() < 1e-7
+            && f.abs() < 1e-7;
+        if !identity {
+            // KHR_texture_transform = T(offset) R(rotation) S(scale): columns (cos sx, -sin sx), (sin sy, cos sy).
+            let rot = (-b as f64).atan2(a as f64);
+            let (sin, cos) = rot.sin_cos();
+            let sx = (a as f64 * cos - b as f64 * sin) as f32;
+            let sy = (c as f64 * sin + d as f64 * cos) as f32;
+            if (a * c + b * d).abs() > 1e-4 * (a.abs() + b.abs() + c.abs() + d.abs()).max(1e-6) {
+                eprintln!(
+                    "neoblender glb export: texture '{}' has a sheared UV transform; KHR_texture_transform approximates it",
+                    map.path
+                );
+            }
+            let mut tt = Map::new();
+            tt.insert("offset".into(), json!([sanitize_f32(e), sanitize_f32(f)]));
+            if rot.abs() > 1e-9 {
+                tt.insert("rotation".into(), json!(sanitize_f64(rot)));
+            }
+            tt.insert("scale".into(), json!([sanitize_f32(sx), sanitize_f32(sy)]));
+            if map.uv_set == 1 {
+                tt.insert("texCoord".into(), json!(1));
+            }
+            info.insert(
+                "extensions".into(),
+                json!({ "KHR_texture_transform": Value::Object(tt) }),
+            );
+            extensions_used.insert("KHR_texture_transform".to_string());
+        }
+        Some(info)
+    }
+}
+
+fn build_material_json(
+    mat: &Material,
+    extensions_used: &mut BTreeSet<String>,
+    tex: &mut TextureWriter,
+    bin: &mut BinBuilder,
+) -> Value {
     let mut m = Map::new();
     m.insert("name".to_string(), json!(mat.name));
 
@@ -472,15 +593,101 @@ fn build_material_json(mat: &Material, extensions_used: &mut BTreeSet<String>) -
         }),
     );
 
-    if mat.alpha < 0.99 || mat.transmission > 0.0 {
+    let maps = mat.maps.as_ref();
+    if maps.is_some_and(|mp| mp.alpha_test > 0.0) {
+        m.insert("alphaMode".to_string(), json!("MASK"));
+        m.insert(
+            "alphaCutoff".to_string(),
+            json!(sanitize_f32(maps.map_or(0.5, |mp| mp.alpha_test))),
+        );
+    } else if mat.alpha < 0.99 || mat.transmission > 0.0 || maps.is_some_and(|mp| mp.transparent) {
         m.insert("alphaMode".to_string(), json!("BLEND"));
     }
 
     let mut exts = Map::new();
 
+    // Image maps: embedded PNG / JPEG textures.
+    if let Some(mp) = maps {
+        let pbr = m
+            .get_mut("pbrMetallicRoughness")
+            .and_then(Value::as_object_mut)
+            .unwrap();
+        if mp.unlit {
+            // KHR_materials_unlit: color = baseColorFactor * baseColorTexture (NeoBlender: emission * map).
+            pbr.insert(
+                "baseColorFactor".into(),
+                json!([
+                    sanitize_f32(mat.emission[0].clamp(0.0, 1.0)),
+                    sanitize_f32(mat.emission[1].clamp(0.0, 1.0)),
+                    sanitize_f32(mat.emission[2].clamp(0.0, 1.0)),
+                    sanitize_f32(mat.alpha.clamp(0.0, 1.0)),
+                ]),
+            );
+            exts.insert("KHR_materials_unlit".into(), json!({}));
+            extensions_used.insert("KHR_materials_unlit".into());
+        }
+        if let Some(info) = mp.base_color.as_ref().and_then(|t| tex.info(bin, t, extensions_used)) {
+            pbr.insert("baseColorTexture".into(), Value::Object(info));
+        }
+        // glTF has one metallicRoughness texture (G = roughness, B = metallic), NeoBlender's two slots read the
+        // same channels: the roughness map is written (they are the same image for glTF / three.js sources).
+        let mr = mp.roughness.as_ref().or(mp.metallic.as_ref());
+        if let (Some(r), Some(mt)) = (&mp.roughness, &mp.metallic) {
+            if r.path != mt.path || r.transform != mt.transform || r.uv_set != mt.uv_set {
+                eprintln!(
+                    "neoblender glb export: material '{}' has separate roughness and metallic images; glTF keeps one (roughness)",
+                    mat.name
+                );
+            }
+        }
+        if let Some(info) = mr.and_then(|t| tex.info(bin, t, extensions_used)) {
+            pbr.insert("metallicRoughnessTexture".into(), Value::Object(info));
+        }
+        if let Some(t) = &mp.normal {
+            if let Some(mut info) = tex.info(bin, t, extensions_used) {
+                // NeoBlender perturbs along +dP/dv of the (unflipped) map UV; glTF's green axis points up the
+                // image (-dP/dv of its v-down coordinate). See gltf_import for the inverse mapping.
+                let s = if t.flip_y {
+                    mp.normal_scale[1]
+                } else {
+                    -mp.normal_scale[1]
+                };
+                if (mp.normal_scale[0] - s).abs() > 1e-4 {
+                    eprintln!(
+                        "neoblender glb export: material '{}' normal scale {:?} has no exact glTF equivalent",
+                        mat.name, mp.normal_scale
+                    );
+                }
+                if (s - 1.0).abs() > 1e-6 {
+                    info.insert("scale".into(), json!(sanitize_f32(s)));
+                }
+                m.insert("normalTexture".into(), Value::Object(info));
+            }
+        }
+        if let Some(t) = &mp.ao {
+            if let Some(mut info) = tex.info(bin, t, extensions_used) {
+                if (mp.ao_strength - 1.0).abs() > 1e-6 {
+                    info.insert("strength".into(), json!(sanitize_f32(mp.ao_strength.clamp(0.0, 1.0))));
+                }
+                m.insert("occlusionTexture".into(), Value::Object(info));
+            }
+        }
+        if !mp.unlit {
+            if let Some(info) = mp.emissive.as_ref().and_then(|t| tex.info(bin, t, extensions_used)) {
+                m.insert("emissiveTexture".into(), Value::Object(info));
+            }
+        }
+        if mp.alpha.is_some() {
+            eprintln!(
+                "neoblender glb export: material '{}' alpha map not written (glTF reads alpha from the base color texture)",
+                mat.name
+            );
+        }
+    }
+
     // Emissive + KHR_materials_emissive_strength
     let em_max = mat.emission[0].max(mat.emission[1]).max(mat.emission[2]);
-    if mat.emission_strength > 0.0 && em_max > 0.0 {
+    if mat.emission_strength > 0.0 && em_max > 0.0 && !maps.is_some_and(|mp| mp.unlit) {
         let raw = [
             mat.emission[0] * mat.emission_strength,
             mat.emission[1] * mat.emission_strength,
@@ -697,13 +904,14 @@ fn export_glb_bytes_with_camera_specs(
     let unit_scale = scene.units.to_meters_scale();
     let mut bin = BinBuilder::new();
     let mut extensions_used = BTreeSet::<String>::new();
+    let mut textures = TextureWriter::default();
 
     // 1. Export materials
     let mut materials_json: Vec<Value> = Vec::new();
     let mut mat_id_to_idx: HashMap<String, usize> = HashMap::new();
     for (mat_id, mat) in &scene.materials {
         let idx = materials_json.len();
-        materials_json.push(build_material_json(mat, &mut extensions_used));
+        materials_json.push(build_material_json(mat, &mut extensions_used, &mut textures, &mut bin));
         mat_id_to_idx.insert(mat_id.clone(), idx);
     }
 
@@ -919,12 +1127,19 @@ fn export_glb_bytes_with_camera_specs(
         } else {
             None
         };
+        let uv1_acc = if mesh.extra_uvs.len() == mesh.positions.len() && !mesh.positions.is_empty() {
+            let uvs_f32: Vec<[f32; 2]> = mesh.extra_uvs.iter().map(|&uv| [uv[0] as f32, uv[1] as f32]).collect();
+            Some(bin.push_f32_vec2(&uvs_f32, Some(TARGET_ARRAY_BUFFER)))
+        } else {
+            None
+        };
         let idx_acc = bin.push_indices(&mesh.indices, mesh.positions.len());
 
         let accs = BaseGeomAccessors {
             position: pos_acc,
             normal: norm_acc,
             texcoord: uv_acc,
+            texcoord1: uv1_acc,
             indices: idx_acc,
         };
         base_geom_cache.insert(mesh_id.to_string(), accs);
@@ -962,7 +1177,12 @@ fn export_glb_bytes_with_camera_specs(
             } else if !obj.material_id.is_empty() {
                 let fallback = Material::preset(&obj.material_id);
                 let idx = materials_json.len();
-                materials_json.push(build_material_json(&fallback, &mut extensions_used));
+                materials_json.push(build_material_json(
+                    &fallback,
+                    &mut extensions_used,
+                    &mut textures,
+                    &mut bin,
+                ));
                 mat_id_to_idx.insert(obj.material_id.clone(), idx);
                 Some(idx)
             } else {
@@ -1112,6 +1332,9 @@ fn export_glb_bytes_with_camera_specs(
                     attrs.insert("NORMAL".to_string(), json!(base_accs.normal));
                     if let Some(uv) = base_accs.texcoord {
                         attrs.insert("TEXCOORD_0".to_string(), json!(uv));
+                    }
+                    if let Some(uv) = base_accs.texcoord1 {
+                        attrs.insert("TEXCOORD_1".to_string(), json!(uv));
                     }
                     if let Some((j_acc, w_acc)) = skin_attr_accs {
                         attrs.insert("JOINTS_0".to_string(), json!(j_acc));
@@ -1494,6 +1717,11 @@ fn export_glb_bytes_with_camera_specs(
     }
     if !materials_json.is_empty() {
         gltf.insert("materials".to_string(), Value::Array(materials_json));
+    }
+    if !textures.textures.is_empty() {
+        gltf.insert("images".to_string(), Value::Array(textures.images));
+        gltf.insert("samplers".to_string(), Value::Array(textures.samplers));
+        gltf.insert("textures".to_string(), Value::Array(textures.textures));
     }
     if !skins_json.is_empty() {
         gltf.insert("skins".to_string(), Value::Array(skins_json));
