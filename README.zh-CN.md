@@ -79,7 +79,7 @@ NeoBlender 是一个约 4.5 MB 的 Rust 程序：既是命令行工具，也是 
 **1. 编译**
 
 ```bash
-git clone https://github.com/techx-academy/neoblender.git
+git clone https://github.com/realDerekNee/neoblender.git
 cd neoblender
 # On macOS select the SDK matched to the active developer toolchain.
 if [ "$(uname -s)" = Darwin ]; then export SDKROOT="$(xcrun --sdk macosx --show-sdk-path)"; fi
