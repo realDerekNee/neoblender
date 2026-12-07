@@ -711,6 +711,33 @@ mod tests {
     }
 
     #[test]
+    fn observe_check_and_measure() {
+        let mut s = SceneSession::new();
+        let code = "units(\"mm\")\na = box(10, 10, 10) | ground()\nb = box(10, 10, 10) | move(30, 0, 5)";
+        call(&mut s, "nb_eval", json!({"code": code, "reset": true})).unwrap();
+        let text = |out: Vec<Value>| out[0]["text"].as_str().unwrap().to_string();
+        let t = text(call(&mut s, "nb_observe", json!({"mode": "check"})).unwrap());
+        assert_eq!(t, "CHECK general: CLEAN (2 objects, 24 tris)");
+        let t = text(call(&mut s, "nb_observe", json!({"mode": "check", "profile": "print"})).unwrap());
+        assert!(t.contains("INFO[a]: 10.0 x 10.0 x 10.0 mm; 1.00 cm3"), "{t}");
+        let t = text(call(&mut s, "nb_observe", json!({"mode": "measure", "a": "a", "b": "b"})).unwrap());
+        assert!(t.starts_with("DIST[a <-> b]: 20.0000mm apart"), "{t}");
+        let t = text(
+            call(
+                &mut s,
+                "nb_observe",
+                json!({"mode": "measure", "ray_origin": [30, 0, 50]}),
+            )
+            .unwrap(),
+        );
+        assert!(t.contains("hit b at 40.0000mm"), "{t}");
+        let t = text(call(&mut s, "nb_observe", json!({"mode": "measure", "a": "b"})).unwrap());
+        assert!(t.starts_with("BOUNDS[b]: min (25.0000, -5.0000, 0.0000)"), "{t}");
+        assert!(call(&mut s, "nb_observe", json!({"mode": "measure"})).is_err());
+        assert!(call(&mut s, "nb_observe", json!({"mode": "check", "profile": "x"})).is_err());
+    }
+
+    #[test]
     fn failing_eval_says_the_scene_is_unchanged() {
         let mut s = SceneSession::new();
         call(&mut s, "nb_eval", json!({"code": "a = box(1,1,1)", "reset": true})).unwrap();

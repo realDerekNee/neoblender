@@ -63,10 +63,13 @@ pub struct MeshAnalysis {
     pub flipped_tris: usize,
     /// Edge-connected shells whose winding cannot be made consistent (Möbius-like).
     pub non_orientable_shells: usize,
-    /// Closed, consistently wound shells whose normals all point inward (cavities of hollow parts excluded).
+    /// Closed, consistently wound shells whose normals all point inward (nested shells excluded).
     pub inverted_shells: usize,
     /// Closed, consistently wound shells.
     pub closed_shells: usize,
+    /// Closed shells inside an odd number of other closed shells: the inner wall of a hollow part (winds inward)
+    /// or a part inside another (winds outward); their winding is not judged.
+    pub nested_shells: usize,
     /// Vertex-connected pieces.
     pub shells: usize,
     /// Vertices sharing a position with another vertex (not welded: smooth normals break there).
@@ -96,9 +99,9 @@ impl MeshAnalysis {
             && self.non_orientable_shells == 0
     }
 
-    /// Every closed shell points inward.
+    /// Every outer (not nested) closed shell points inward.
     pub fn inside_out(&self) -> bool {
-        self.inverted_shells > 0 && self.inverted_shells == self.closed_shells
+        self.inverted_shells > 0 && self.inverted_shells == self.closed_shells - self.nested_shells
     }
 }
 

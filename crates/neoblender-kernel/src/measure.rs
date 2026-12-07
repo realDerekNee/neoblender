@@ -326,3 +326,133 @@ pub fn measure_bounds(scene: &Scene, ev: &EvaluatedFrame, id: &str) -> Result<Bo
         floating_gap: floating_gap(&bb),
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::check::tests::{moved, scene_of};
+    use crate::kinematics::evaluate_frame;
+    use crate::primitives::make_box;
+    use neoblender_ir::{Measurement, Quat, Transform, Units, Vec3};
+
+    fn close(a: [f64; 3], b: [f64; 3]) -> bool {
+        (Vec3::from_array(a) - Vec3::from_array(b)).length() < 1e-9
+    }
+
+    fn between(scene: &Scene, a: &str, b: &str) -> PairMeasure {
+        measure_between(scene, &evaluate_frame(scene, 0.0), a, b).unwrap()
+    }
+
+    #[test]
+    fn two_boxes_at_a_known_distance() {
+        let s = scene_of(vec![
+            ("a", make_box(1.0, 1.0, 1.0), Transform::IDENTITY),
+            ("b", make_box(1.0, 1.0, 1.0), moved(3.0, 0.0, 0.0)),
+        ]);
+        let m = between(&s, "a", "b");
+        assert_eq!(m.relation, PairRelation::Disjoint);
+        assert!((m.distance - 2.0).abs() < 1e-12);
+        assert!((m.point_a[0] - 0.5).abs() < 1e-12 && (m.point_b[0] - 2.5).abs() < 1e-12);
+    }
+
+    #[test]
+    fn edge_to_edge_distance_is_exact() {
+        // Two cubes standing on an edge, crossed at 90 degrees: the closest points are mid-edge, where no vertex is.
+        let r = std::f64::consts::FRAC_1_SQRT_2;
+        let on_edge = |axis: Vec3| {
+            make_box(1.0, 1.0, 1.0).transformed(&Quat::from_axis_angle(axis, 0.25 * std::f64::consts::PI).to_mat4())
+        };
+        let s = scene_of(vec![
+            ("a", on_edge(Vec3::X), Transform::IDENTITY),
+            ("b", on_edge(Vec3::Y), moved(0.0, 0.0, 3.0)),
+        ]);
+        let m = between(&s, "a", "b");
+        assert!((m.distance - (3.0 - 2.0 * r)).abs() < 1e-9, "{}", m.distance);
+        assert!(
+            close(m.point_a, [0.0, 0.0, r]) && close(m.point_b, [0.0, 0.0, 3.0 - r]),
+            "{m:?}"
+        );
+    }
+
+    #[test]
+    fn containment_touching_and_intersecting() {
+        let s = scene_of(vec![
+            ("big", make_box(4.0, 4.0, 4.0), Transform::IDENTITY),
+            ("small", make_box(1.0, 1.0, 1.0), moved(0.5, 0.0, 0.0)),
+            ("lid", make_box(4.0, 4.0, 1.0), moved(0.0, 0.0, 2.5)),
+            ("rod", make_box(0.5, 0.5, 6.0), moved(1.0, 1.0, 0.0)),
+        ]);
+        let m = between(&s, "small", "big");
+        assert_eq!(m.relation, PairRelation::AInsideB);
+        assert!(
+            (m.distance - 1.0).abs() < 1e-12,
+            "clearance to the +x wall: {}",
+            m.distance
+        );
+        assert_eq!(between(&s, "big", "small").relation, PairRelation::BInsideA);
+        let m = between(&s, "big", "lid");
+        assert_eq!((m.relation, m.distance), (PairRelation::Touching, 0.0));
+        let m = between(&s, "rod", "big");
+        assert_eq!(m.relation, PairRelation::Intersecting);
+        assert!(m.crossing_tri_pairs > 0);
+        let text = Measurement::Between(m).to_compact_text(Units::Meters);
+        assert!(text.starts_with("DIST[rod <-> big]: INTERSECTING"), "{text}");
+        assert!(measure_between(&s, &evaluate_frame(&s, 0.0), "rod", "nope")
+            .unwrap_err()
+            .starts_with("measure: no object 'nope'"));
+    }
+
+    #[test]
+    fn ray_hits_the_nearest_object() {
+        let s = scene_of(vec![
+            ("low", make_box(1.0, 1.0, 1.0), Transform::IDENTITY),
+            ("high", make_box(1.0, 1.0, 1.0), moved(0.0, 0.0, 2.0)),
+        ]);
+        let ev = evaluate_frame(&s, 0.0);
+        let r = measure_ray(&s, &ev, [0.1, 0.2, 10.0], [0.0, 0.0, -2.0]).unwrap();
+        let h = r.hit.unwrap();
+        assert_eq!(h.object, "high");
+        assert!(
+            (h.distance - 7.5).abs() < 1e-12 && close(h.point, [0.1, 0.2, 2.5]) && close(h.normal, [0.0, 0.0, 1.0])
+        );
+        assert!(!h.backface);
+        let inside = measure_ray(&s, &ev, [0.0, 0.0, 0.0], [1.0, 0.0, 0.0])
+            .unwrap()
+            .hit
+            .unwrap();
+        assert!(inside.object == "low" && inside.backface && (inside.distance - 0.5).abs() < 1e-12);
+        assert!(measure_ray(&s, &ev, [5.0, 5.0, 5.0], [0.0, 0.0, 1.0])
+            .unwrap()
+            .hit
+            .is_none());
+        assert!(measure_ray(&s, &ev, [0.0; 3], [0.0; 3]).is_err());
+    }
+
+    #[test]
+    fn bounds_with_floating_gap() {
+        let s = scene_of(vec![("cup", make_box(1.0, 2.0, 1.0), moved(0.0, 0.0, 0.51))]);
+        let b = measure_bounds(&s, &evaluate_frame(&s, 0.0), "cup").unwrap();
+        assert!(close(b.size, [1.0, 2.0, 1.0]) && close(b.center, [0.0, 0.0, 0.51]));
+        assert!((b.floating_gap.unwrap() - 0.01).abs() < 1e-9);
+    }
+
+    #[test]
+    fn triangle_pairs() {
+        let t = [
+            Vec3::new(0.0, 0.0, 0.0),
+            Vec3::new(1.0, 0.0, 0.0),
+            Vec3::new(0.0, 1.0, 0.0),
+        ];
+        // Parallel, offset in z: face-to-face.
+        let up = t.map(|p| p + Vec3::new(0.2, 0.2, 0.5));
+        assert!((triangle_closest_points(t, up).0 - 0.5).abs() < 1e-12);
+        // Piercing: distance 0 at the crossing point.
+        let pierce = [
+            Vec3::new(0.2, 0.2, -1.0),
+            Vec3::new(0.2, 0.2, 1.0),
+            Vec3::new(0.3, 0.25, 1.0),
+        ];
+        let (d, p, q) = triangle_closest_points(t, pierce);
+        assert!(d == 0.0 && (p - q).length() == 0.0 && p.z.abs() < 1e-12);
+    }
+}

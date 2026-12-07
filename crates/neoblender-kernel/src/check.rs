@@ -286,10 +286,15 @@ pub fn analyze_mesh(mesh: &TriMesh) -> MeshAnalysis {
             negative.push(id as u32);
         }
     }
-    a.inverted_shells = negative.len();
-    if !negative.is_empty() && closed_ids.len() > 1 {
-        a.inverted_shells -= count_cavities(mesh, &negative, &closed_ids, &shell_of);
-    }
+    // A shell inside an odd number of others is a cavity wall (winds inward by design) or a part inside another
+    // part (winds outward): either way its winding is not an error. The others must enclose positive volume.
+    let nested = if closed_ids.len() > 1 {
+        nested_shells(mesh, &closed_ids, &shell_of)
+    } else {
+        BTreeSet::new()
+    };
+    a.nested_shells = nested.len();
+    a.inverted_shells = negative.iter().filter(|id| !nested.contains(id)).count();
 
     // Vertex-connected pieces.
     let mut parent: Vec<u32> = (0..n_canon).collect();
@@ -321,10 +326,10 @@ pub fn analyze_mesh(mesh: &TriMesh) -> MeshAnalysis {
     a
 }
 
-/// How many of the `negative` closed shells are cavities: inside an odd number of the other closed shells whose
-/// box contains theirs (the inner wall of a hollow part winds inward by design). Decided by ray parity from a
-/// triangle centroid, majority of three directions.
-fn count_cavities(mesh: &TriMesh, negative: &[u32], closed_ids: &[u32], shell_of: &[u32]) -> usize {
+/// Closed shells inside an odd number of the other closed shells: candidates are shells whose box lies inside
+/// another closed shell's box; decided by ray parity from a triangle centroid against those containers only,
+/// majority of three directions.
+fn nested_shells(mesh: &TriMesh, closed_ids: &[u32], shell_of: &[u32]) -> BTreeSet<u32> {
     let mut boxes: HashMap<u32, Aabb> = closed_ids.iter().map(|&id| (id, Aabb::EMPTY)).collect();
     let mut first_tri: HashMap<u32, usize> = HashMap::new();
     for (t, tri) in mesh.indices.iter().enumerate() {
@@ -339,7 +344,6 @@ fn count_cavities(mesh: &TriMesh, negative: &[u32], closed_ids: &[u32], shell_of
     let inside_box = |inner: &Aabb, outer: &Aabb| {
         (0..3).all(|k| inner.min.axis(k) >= outer.min.axis(k) - tol && inner.max.axis(k) <= outer.max.axis(k) + tol)
     };
-    let mut bvh: Option<MeshBvh> = None;
     let dirs = [
         Vec3::new(
             0.577_350_269_189_625_8,
@@ -357,8 +361,9 @@ fn count_cavities(mesh: &TriMesh, negative: &[u32], closed_ids: &[u32], shell_of
             0.267_261_241_912_424_4,
         ),
     ];
-    let mut cavities = 0;
-    for &id in negative {
+    let mut bvh: Option<MeshBvh> = None;
+    let mut nested = BTreeSet::new();
+    for &id in closed_ids {
         let bb = boxes[&id];
         let containers: BTreeSet<u32> = closed_ids
             .iter()
@@ -369,8 +374,7 @@ fn count_cavities(mesh: &TriMesh, negative: &[u32], closed_ids: &[u32], shell_of
             continue;
         }
         let bvh = bvh.get_or_insert_with(|| MeshBvh::build(mesh));
-        let t0 = first_tri[&id];
-        let c = mesh.indices[t0]
+        let c = mesh.indices[first_tri[&id]]
             .map(|i| Vec3::from_array(mesh.positions[i as usize]))
             .into_iter()
             .fold(Vec3::ZERO, |s, p| s + p / 3.0);
@@ -390,10 +394,10 @@ fn count_cavities(mesh: &TriMesh, negative: &[u32], closed_ids: &[u32], shell_of
             })
             .count();
         if odd_votes >= 2 {
-            cavities += 1;
+            nested.insert(id);
         }
     }
-    cavities
+    nested
 }
 
 fn uv_stats(mesh: &TriMesh, used: &[bool], per_tri: &[(f64, f64, bool)]) -> UvStats {
@@ -549,8 +553,9 @@ pub fn check_scene(scene: &Scene, opts: &CheckOptions) -> CheckReport {
             err.push("inside-out: normals point inward (flip the mesh)".to_string());
         } else if an.inverted_shells > 0 {
             err.push(format!(
-                "{} of {} closed shells inside-out",
-                an.inverted_shells, an.closed_shells
+                "{} of {} outer shells inside-out",
+                an.inverted_shells,
+                an.closed_shells - an.nested_shells
             ));
         }
         if an.flipped_tris > 0 {
@@ -685,4 +690,335 @@ pub fn check_scene(scene: &Scene, opts: &CheckOptions) -> CheckReport {
         });
     }
     report
+}
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use super::*;
+    use crate::primitives::make_box;
+    use neoblender_ir::{ImageMap, Material, MaterialMaps, SceneObject, Transform, Units};
+
+    /// A scene with the given (id, mesh, transform) objects.
+    pub(crate) fn scene_of(objects: Vec<(&str, TriMesh, Transform)>) -> Scene {
+        let mut s = Scene::new();
+        for (id, mesh, transform) in objects {
+            s.meshes.insert(id.to_string(), mesh);
+            s.objects.insert(
+                id.to_string(),
+                SceneObject {
+                    id: id.to_string(),
+                    mesh_id: id.to_string(),
+                    material_id: "studio_clay".into(),
+                    transform,
+                    parent: None,
+                    rig_attach: None,
+                    visible: true,
+                    collection: "Scene".into(),
+                    tags: Vec::new(),
+                },
+            );
+        }
+        s
+    }
+
+    pub(crate) fn moved(x: f64, y: f64, z: f64) -> Transform {
+        Transform {
+            translation: [x, y, z],
+            ..Transform::IDENTITY
+        }
+    }
+
+    fn flipped(mut m: TriMesh) -> TriMesh {
+        for t in &mut m.indices {
+            t.swap(1, 2);
+        }
+        m
+    }
+
+    fn check(scene: &Scene, profile: CheckProfile) -> CheckReport {
+        check_scene(
+            scene,
+            &CheckOptions {
+                profile,
+                ..Default::default()
+            },
+        )
+    }
+
+    #[test]
+    fn clean_cube_is_clean_in_every_profile() {
+        let a = analyze_mesh(&make_box(1.0, 1.0, 1.0));
+        assert!(a.watertight() && !a.inside_out());
+        assert_eq!(
+            (
+                a.flipped_tris,
+                a.shells,
+                a.closed_shells,
+                a.duplicate_verts,
+                a.degenerate_tris
+            ),
+            (0, 1, 1, 0, 0)
+        );
+        assert!((a.signed_volume - 1.0).abs() < 1e-12);
+        let s = scene_of(vec![("cube", make_box(1.0, 1.0, 1.0), Transform::IDENTITY)]);
+        for p in [CheckProfile::General, CheckProfile::Game] {
+            let r = check(&s, p);
+            assert!(r.is_clean(), "{}", r.to_compact_text());
+            assert_eq!(r.to_compact_text().lines().count(), 1, "one totals line when clean");
+        }
+        assert!(check(&s, CheckProfile::Print).is_clean());
+    }
+
+    #[test]
+    fn one_flipped_triangle() {
+        let mut m = make_box(1.0, 1.0, 1.0);
+        m.indices[3].swap(1, 2);
+        let a = analyze_mesh(&m);
+        assert_eq!((a.flipped_tris, a.inconsistent_edges, a.boundary_edges), (1, 3, 0));
+        assert!(!a.inside_out() && !a.watertight());
+        let r = check(&scene_of(vec![("c", m, Transform::IDENTITY)]), CheckProfile::General);
+        assert!(
+            r.to_compact_text().contains("ERROR[c]: 1 flipped tris"),
+            "{}",
+            r.to_compact_text()
+        );
+    }
+
+    #[test]
+    fn inside_out_cube_but_not_a_mirrored_one() {
+        let m = flipped(make_box(1.0, 1.0, 1.0));
+        let a = analyze_mesh(&m);
+        assert!(a.inside_out());
+        assert_eq!((a.flipped_tris, a.inverted_shells), (0, 1));
+        let r = check(&scene_of(vec![("c", m, Transform::IDENTITY)]), CheckProfile::Print);
+        assert!(
+            r.to_compact_text().contains("ERROR[c]: inside-out"),
+            "{}",
+            r.to_compact_text()
+        );
+        assert!(r.objects[0].volume_cm3.is_none(), "no volume for an inverted mesh");
+
+        // NeoBlender reverses the winding under a mirroring transform, so an outward mesh stays outward.
+        let mirror = Transform {
+            scale: [-1.0, 1.0, 1.0],
+            ..Transform::IDENTITY
+        };
+        let s = scene_of(vec![("m", make_box(1.0, 1.0, 1.0), mirror)]);
+        assert!(check(&s, CheckProfile::General).is_clean());
+        let game = check(&s, CheckProfile::Game).to_compact_text();
+        assert!(game.contains("WARN[m]: mirrored object scale (-1.000"), "{game}");
+        let stretched = Transform {
+            scale: [1.0, 2.0, 1.0],
+            ..Transform::IDENTITY
+        };
+        let game = check(
+            &scene_of(vec![("s", make_box(1.0, 1.0, 1.0), stretched)]),
+            CheckProfile::Game,
+        );
+        assert!(game.to_compact_text().contains("non-uniform object scale"));
+    }
+
+    #[test]
+    fn two_shells_and_one_inverted_part() {
+        let mut m = make_box(1.0, 1.0, 1.0);
+        m.merge(&make_box(1.0, 1.0, 1.0).transformed(&Mat4::from_translation(Vec3::new(3.0, 0.0, 0.0))));
+        let a = analyze_mesh(&m);
+        assert_eq!((a.shells, a.closed_shells, a.inverted_shells), (2, 2, 0));
+
+        let mut m = make_box(1.0, 1.0, 1.0);
+        m.merge(&flipped(make_box(1.0, 1.0, 1.0)).transformed(&Mat4::from_translation(Vec3::new(3.0, 0.0, 0.0))));
+        let a = analyze_mesh(&m);
+        assert_eq!((a.shells, a.inverted_shells), (2, 1));
+        assert!(!a.inside_out());
+        let r = check(&scene_of(vec![("pair", m, Transform::IDENTITY)]), CheckProfile::General);
+        assert!(r.to_compact_text().contains("1 of 2 outer shells inside-out"));
+    }
+
+    #[test]
+    fn hollow_part_cavity_is_not_inside_out() {
+        // Outer cube outward, inner cube wound inward: a hollow box with 0.1 walls.
+        let mut m = make_box(1.0, 1.0, 1.0);
+        m.merge(&flipped(make_box(0.8, 0.8, 0.8)));
+        let a = analyze_mesh(&m);
+        assert_eq!(
+            (a.closed_shells, a.nested_shells, a.inverted_shells, a.shells),
+            (2, 1, 0, 2)
+        );
+        assert!((a.signed_volume - (1.0 - 0.512)).abs() < 1e-9);
+        // The same pair with everything flipped is inside out.
+        assert!(analyze_mesh(&flipped(m.clone())).inside_out());
+        // A part inside another part (both outward, like eyes in a head) is fine too.
+        let mut eyes = make_box(1.0, 1.0, 1.0);
+        eyes.merge(&make_box(0.2, 0.2, 0.2));
+        let e = analyze_mesh(&eyes);
+        assert_eq!((e.closed_shells, e.nested_shells, e.inverted_shells), (2, 1, 0));
+
+        let mut s = scene_of(vec![("hollow", m, Transform::IDENTITY)]);
+        s.units = Units::Centimeters;
+        let r = check(&s, CheckProfile::Print);
+        assert!(r.errors == 0, "{}", r.to_compact_text());
+        let o = &r.objects[0];
+        assert!((o.size_mm.unwrap()[0] - 10.0).abs() < 1e-9);
+        assert!((o.volume_cm3.unwrap() - 0.488).abs() < 1e-9);
+        let wall = o.wall.as_ref().unwrap();
+        assert!((wall.min_mm - 1.0).abs() < 1e-6, "{wall:?}");
+        assert!(r.to_compact_text().contains("thin wall") == (wall.min_mm < MIN_WALL_MM));
+    }
+
+    #[test]
+    fn thin_wall_in_print() {
+        let mut s = scene_of(vec![("plate", make_box(20.0, 20.0, 0.4), Transform::IDENTITY)]);
+        s.units = Units::Millimeters;
+        let r = check(&s, CheckProfile::Print);
+        let w = r.objects[0].wall.as_ref().unwrap();
+        assert!((w.min_mm - 0.4).abs() < 1e-9 && (w.p5_mm - 0.4).abs() < 1e-9, "{w:?}");
+        assert!(
+            r.to_compact_text().contains("WARN[plate]: thin wall: 0.40 mm"),
+            "{}",
+            r.to_compact_text()
+        );
+        // Non-uniform scale is part of the wall: the same plate scaled 5x in z is 2 mm thick.
+        let thick = Transform {
+            scale: [1.0, 1.0, 5.0],
+            ..Transform::IDENTITY
+        };
+        let mut s = scene_of(vec![("plate", make_box(20.0, 20.0, 0.4), thick)]);
+        s.units = Units::Millimeters;
+        let r = check(&s, CheckProfile::Print);
+        assert!((r.objects[0].wall.as_ref().unwrap().min_mm - 2.0).abs() < 1e-9);
+        assert!(r.is_clean());
+    }
+
+    #[test]
+    fn duplicated_vertices() {
+        // Split one corner of the cube: two vertices at the same position, each used by some triangles.
+        let mut m = make_box(1.0, 1.0, 1.0);
+        let p = m.positions[0];
+        m.positions.push(p);
+        let dup = (m.positions.len() - 1) as u32;
+        for t in m.indices.iter_mut().take(2) {
+            for i in t.iter_mut() {
+                if *i == 0 {
+                    *i = dup;
+                }
+            }
+        }
+        let a = analyze_mesh(&m);
+        assert_eq!(a.duplicate_verts, 1);
+        assert!(a.watertight(), "welded for topology");
+        let r = check(&scene_of(vec![("d", m, Transform::IDENTITY)]), CheckProfile::General);
+        assert!(r.to_compact_text().contains("WARN[d]: 1 duplicate vertices"));
+    }
+
+    #[test]
+    fn open_box_by_profile() {
+        let mut m = make_box(1.0, 1.0, 1.0);
+        m.indices.drain(2..4); // drop the top
+        let a = analyze_mesh(&m);
+        assert_eq!((a.boundary_edges, a.flipped_tris, a.closed_shells), (4, 0, 0));
+        let s = scene_of(vec![("open", m, Transform::IDENTITY)]);
+        let general = check(&s, CheckProfile::General).to_compact_text();
+        assert!(general.contains("WARN[open]: open: 4 boundary edges"), "{general}");
+        assert!(
+            check(&s, CheckProfile::Game).is_clean(),
+            "open meshes are fine in a game"
+        );
+        let print = check(&s, CheckProfile::Print);
+        assert!(print.to_compact_text().contains("ERROR[open]: open: 4 boundary edges"));
+        assert!(print.objects[0].volume_cm3.is_none() && print.objects[0].wall.is_none());
+    }
+
+    #[test]
+    fn non_manifold_degenerate_and_loose() {
+        // Three triangles on one edge, a collapsed triangle, and a stray vertex far away.
+        let mut m = TriMesh::new(
+            vec![
+                [0.0, 0.0, 0.0],
+                [1.0, 0.0, 0.0],
+                [0.5, 1.0, 0.0],
+                [0.5, -1.0, 0.0],
+                [0.5, 0.0, 1.0],
+                [9.0, 9.0, 9.0],
+            ],
+            vec![[0, 1, 2], [1, 0, 3], [0, 1, 4], [2, 2, 4]],
+        );
+        m.positions.push([0.25, 0.25, 0.0]); // loose but inside the bounds: harmless
+        let a = analyze_mesh(&m);
+        assert_eq!(a.non_manifold_edges, 1);
+        assert_eq!((a.degenerate_tris, a.zero_length_edges), (1, 1));
+        assert_eq!((a.loose_verts, a.loose_verts_outside), (2, 1));
+        let r = check(&scene_of(vec![("nm", m, Transform::IDENTITY)]), CheckProfile::General).to_compact_text();
+        assert!(r.contains("1 non-manifold edges"), "{r}");
+        assert!(r.contains("1 degenerate tris (1 zero-length edges)"), "{r}");
+        assert!(r.contains("1 loose vertices (no triangle) outside the surface"), "{r}");
+    }
+
+    #[test]
+    fn game_budget_and_uvs_under_textures() {
+        let mut s = scene_of(vec![("cube", make_box(1.0, 1.0, 1.0), Transform::IDENTITY)]);
+        let r = check_scene(
+            &s,
+            &CheckOptions {
+                profile: CheckProfile::Game,
+                tri_budget: Some(10),
+                frame: None,
+            },
+        );
+        assert!(r.to_compact_text().contains("WARN[cube]: 12 tris > budget 10"));
+        // Box-projected UVs collapse on some faces of a shared-vertex cube: only a warning under an image.
+        let uv = analyze_mesh(&s.meshes["cube"]).uv.unwrap();
+        assert!(uv.zero_area_tris > 0);
+        assert!(check(&s, CheckProfile::Game).is_clean());
+        let mut mat = Material::preset("studio_clay");
+        mat.maps = Some(MaterialMaps {
+            base_color: Some(ImageMap {
+                path: "albedo.png".into(),
+                transform: [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0],
+                wrap_s: 10497,
+                wrap_t: 10497,
+                flip_y: false,
+                srgb: true,
+                channel: 0,
+                uv_set: 0,
+                nearest: false,
+            }),
+            ..Default::default()
+        });
+        s.materials.insert("textured".into(), mat);
+        s.objects.get_mut("cube").unwrap().material_id = "textured".into();
+        let r = check(&s, CheckProfile::Game).to_compact_text();
+        assert!(r.contains("tris with zero UV area under its image texture"), "{r}");
+        s.meshes.get_mut("cube").unwrap().uvs.clear();
+        assert!(check(&s, CheckProfile::Game)
+            .to_compact_text()
+            .contains("WARN[cube]: no UVs"));
+    }
+
+    #[test]
+    fn non_orientable_strip() {
+        // A Möbius strip: 2 x 6 grid, ends glued with a half twist.
+        let n = 6;
+        let mut pos = Vec::new();
+        for i in 0..n {
+            let u = i as f64 / n as f64 * std::f64::consts::TAU;
+            for w in [-0.2, 0.2] {
+                let (c, s) = ((u / 2.0).cos(), (u / 2.0).sin());
+                pos.push([(1.0 + w * c) * u.cos(), (1.0 + w * c) * u.sin(), w * s]);
+            }
+        }
+        let mut idx = Vec::new();
+        for i in 0..n {
+            let (a, b) = (2 * i as u32, 2 * i as u32 + 1);
+            let (c, d) = if i + 1 < n {
+                (2 * (i + 1) as u32, 2 * (i + 1) as u32 + 1)
+            } else {
+                (1, 0) // half twist
+            };
+            idx.push([a, c, b]);
+            idx.push([b, c, d]);
+        }
+        let a = analyze_mesh(&TriMesh::new(pos, idx));
+        assert_eq!(a.non_orientable_shells, 1);
+        assert!(!a.watertight());
+    }
 }
