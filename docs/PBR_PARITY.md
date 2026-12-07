@@ -911,3 +911,72 @@ longer uses that rule; Metal still does until ported.
   compacted active list; keep `NB_GUIDE_*` and resident-animation paths
   unchanged. CPU and CUDA parity tests compare adaptive renders by PSNR (stop
   decisions near the threshold can differ by float rounding).
+
+## Dielectric specular layering carries the multiscatter darkening (CPU, CUDA; Metal to port)
+
+Cycles' Principled BSDF (Multiscatter GGX) sets up the dielectric specular
+closure with `microfacet_ggx_preserve_energy`, which multiplies the closure
+weight and sample weight by the multi-bounce Fresnel darkening
+`em / energy_scale`, and then layers the base under
+`closure_layer_albedo = sc->weight * albedo_estimate`. The base therefore loses
+`albedo * em * E`, not `albedo`:
+
+* `E, E_avg = ggx_E(alpha0, mu)`, `Fss = fresnel_dielectric_Fss(ior)`,
+  `Fms = Fss * E_avg / (1 - Fss * (1 - E_avg))`, `em = 1 + Fms * (1 - E) / E`
+  (the existing energy multiplier), `layer = albedo * em * E`
+  (= `albedo * (E + Fms * (1 - E))`).
+* Specular lobe: eval weight `w * em` (unchanged), sample weight
+  `avg(w) * layer`, AOV / guide albedo `w * layer`; base below:
+  `w *= 1 - layer`. Coat keeps the bare estimate (`bsdf_coat_setup` layers with
+  `bsdf_microfacet_estimate_albedo` only); metal and glass are not layered.
+* Effect: rough dielectric bases no longer come out dark. Direct light on a
+  white roughness-1 base vs Cycles: −2.43% → −0.09%; roughness 0.7 −1.17% →
+  +0.13%. Filter glossy turns smooth surfaces rough on indirect paths, so this
+  also moves smooth scenes: `bench/contact/alpha-gap` −0.98% → −0.73% (Cycles
+  with `blur_glossy = 0` and NeoBlender without filter glossy agree to +0.02%
+  there, so the rest is still filter-glossy related).
+* Measured on RTX PRO 6000 (CPU == NVIDIA bit for bit, 0.000% bias):
+  bench/contact alpha-contact −1.011% → −0.765%, alpha-gap −0.978% → −0.732%,
+  physical −0.153% → −0.111%; turntable vs the 10 µm microgap reference
+  49.52 → 49.81 dB, contact-region bias −0.70% → −0.39%; converged look
+  difference vs Cycles 16384 spp: glass 47.3 → 49.3, caustics 45.3 → 47.8,
+  robot 49.9 → 53.1, flange 51.5 → 53.3, pavilion 49.5 → 52.4 dB.
+* Metal must take the same change before this lands: the macOS CI compares
+  Metal against the CPU tracer.
+* Code: `pathtracer.rs` `build_closure` (also used by the CPU guides),
+  `cuda/nb_device.h` `build_closure` and `build_guide_closure`.
+* Rough glass: see the next section.
+
+## Rough glass: Cycles' refraction eval and constant worlds (CPU, CUDA; Metal to port)
+
+Rough glass came out darker than Cycles under lights (roughness 0.7: −7.7% on
+`bench/contact/physical-gap`, −21% for a glass box lit by one area light) while
+a lossless rough-glass box in a constant world matched. NeoBlender's GGX glass
+sampling and eval are self-consistent (sampled direction histogram vs pdf,
+E[f/pdf] vs ∫f), and with clamping off its light-sampling-only, BSDF-only and
+MIS renders agree. The difference is in what Cycles 5.3 evaluates:
+
+* `bsdf_microfacet_eval` neither orients H nor rejects refraction pairs no
+  microfacet can produce (`cos_HI <= 0` or `cos_HO` on the wrong side; its own
+  TODO), and its dielectric Fresnel takes `|cos|`. BSDF sampling never yields
+  such pairs; light sampling does, and with a small light (light pdf ≫ BSDF
+  pdf) the MIS weight is ~1, so they add real light. Rule: evaluate the glass
+  lobe like Cycles — `H = normalize(−(eta·wo + wi))` (transmission) or
+  `normalize(wi + wo)`, no flip, no validity test, `F = fresnel(|dot(H, wi)|,
+  eta)`, D and Smith Λ on squared cosines, `common` with `|cos_HI·cos_HO|`.
+* With a constant world, Cycles' automatic world sampling does not light-sample
+  the background (setting the world's sampling method to None gives
+  bit-identical renders), so those pairs get no light-sampling weight there.
+  Rule: a constant world (`EnvPreset::Solid` without an HDRI) is not a
+  light-selection entry; its light arrives through BSDF-sampled rays with MIS
+  weight 1. Without this second rule the first adds 15–23% to rough glass in a
+  constant world.
+* Measured (CPU == NVIDIA): constant-world furnace, roughness 0.02 / 0.3 / 0.7
+  / 1.0: +0.00 / −0.45 / −0.72 / −0.44% vs Cycles (unchanged); roughness-0.7
+  glass on the plinth: −7.7% → +1.7% (lights + world), +0.4% (world only),
+  +1.5% (one area light); glass box under one area light −21.4% → −1.0%;
+  bench/contact alpha-contact −0.765% → +0.118%, physical-contact −0.111% →
+  +0.388%, alpha-gap +0.152%, physical-gap +0.390%.
+* Code: `pathtracer.rs` `eval_lobe` (Glass) and `build_lights`,
+  `cuda/nb_device.h` `eval_slot` (glass branch; the light list is packed from Rust).
+

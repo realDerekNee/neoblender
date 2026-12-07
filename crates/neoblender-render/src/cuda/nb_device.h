@@ -930,10 +930,12 @@ NB_INLINE Closure build_closure(const NbMatG &m, float3 base, float rough_in, fl
         float s = tab_s_ior(alpha0, mu, fmaxf(ior, 1.0f / ior));
         float albedo = mixf(f0, 1.0f, s);
         float3 em = energy_multiplier(alpha0, mu, f3(fresnel_dielectric_fss(ior)));
+        // Multiscatter darkening em * E rides on the layer, as Cycles' closure_layer_albedo (pathtracer.rs).
+        const float layer = albedo * em.x * tab_e(alpha0, mu).x;
         c.spec_eta = ior;
         c.alpha[S_SPEC] = fmaxf(alpha0, blur);
-        push_slot(c, S_SPEC, avg3(w) * albedo, w * em, sn, w * albedo, alpha0, want_aov, aov);
-        w = max3(w * (1.0f - albedo), f3(0.0f));
+        push_slot(c, S_SPEC, avg3(w) * layer, w * em, sn, w * layer, alpha0, want_aov, aov);
+        w = max3(w * (1.0f - layer), f3(0.0f));
     }
 
     float3 dw = max3(base, f3(0.0f)) * w;
@@ -1013,6 +1015,7 @@ NB_INLINE GuideClosure build_guide_closure(const NbMatG &m, float3 base, float r
     }
     if (fabsf(ior - 1.0f) > 1e-6f && maxc(w) > 0.0f) {
         float albedo = refl >= 0.0f ? refl : mixf(f0_from_ior(ior), 1.0f, tab_s_ior(alpha0, mu, fmaxf(ior, 1.0f / ior)));
+        albedo *= energy_multiplier(alpha0, mu, f3(fresnel_dielectric_fss(ior))).x * tab_e(alpha0, mu).x;
         push_guide(g, K_SPEC, sn, alpha0, ior, 1.0f, avg3(w) * albedo, w * albedo);
         w = max3(w * (1.0f - albedo), f3(0.0f));
     }
@@ -1063,11 +1066,11 @@ NB_INLINE float4 eval_slot(const Closure &c, int slot, float3 wi, float3 wo, boo
     float3 hu = is_trans ? -(wo * eta + wi) : (wi + wo);
     float hl = length(hu);
     if (hl <= 1e-12f) return make_float4(0.0f, 0.0f, 0.0f, 0.0f);
+    // As Cycles' bsdf_microfacet_eval (pathtracer.rs eval_lobe): no flip of H, no refraction-validity test, |cos|
+    // in the Fresnel term.
     float3 h = hu / hl;
-    if (dot(h, n) < 0.0f) h = -h;
     float chi = dot(h, wi), cho = dot(h, wo);
-    if (chi <= 0.0f || (is_trans && cho >= 0.0f) || (!is_trans && cho <= 0.0f)) return make_float4(0.0f, 0.0f, 0.0f, 0.0f);
-    float fr = fresnel_dielectric(chi, eta).x;
+    float fr = fresnel_dielectric(fabsf(chi), eta).x;
     float3 refl = f3(fr);
     float3 tr = c.glass_tint * (1.0f - fr);
     float pr = avg3(refl) / fmaxf(avg3(refl) + avg3(tr), 1e-12f);
