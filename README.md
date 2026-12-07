@@ -79,7 +79,7 @@ Needs stable Rust and Python 3 (on macOS, Xcode or the Command Line Tools). Blen
 **1. Build**
 
 ```bash
-git clone https://github.com/techx-academy/neoblender.git
+git clone https://github.com/realDerekNee/neoblender.git
 cd neoblender
 # On macOS select the SDK matched to the active developer toolchain.
 if [ "$(uname -s)" = Darwin ]; then export SDKROOT="$(xcrun --sdk macosx --show-sdk-path)"; fi
