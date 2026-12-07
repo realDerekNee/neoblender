@@ -132,7 +132,7 @@ pub fn run_mcp_stdio() -> Result<(), String> {
     Ok(())
 }
 
-/// Ultra-compact 5-tool schema (<950 tokens total!)
+/// Ultra-compact 5-tool schema (about 1k tokens total)
 pub fn tool_schemas() -> Value {
     json!([
         {
@@ -153,13 +153,18 @@ pub fn tool_schemas() -> Value {
         },
         {
             "name": "nb_observe",
-            "description": "Delta-first scene summary or single-part topology/contact/framing inspection.",
+            "description": "Scene summary (delta/full), part, lint, export check before .stl/.3mf/.glb, or measure: a+b distance/overlap, a bounds, ray hit.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
-                    "mode": { "type": "string", "enum": ["delta", "full", "part", "lint"], "description": "Observation granularity (default delta)" },
+                    "mode": { "type": "string", "enum": ["delta", "full", "part", "lint", "check", "measure"], "description": "Default delta" },
                     "part": { "type": "string", "description": "Object ID for mode=part" },
-                    "frame": { "type": "number", "description": "Frame to evaluate" }
+                    "frame": { "type": "number" },
+                    "profile": { "type": "string", "enum": ["general", "game", "print"] },
+                    "a": { "type": "string" },
+                    "b": { "type": "string" },
+                    "ray_origin": { "type": "array" },
+                    "ray_dir": { "type": "array" }
                 }
             }
         },
@@ -347,12 +352,61 @@ fn dispatch_tool(
                     let mesh = session.scene.meshes.get(&obj.mesh_id).ok_or("mesh missing")?;
                     let st = mesh.topology_stats();
                     let bb = ev.object_aabb.get(pid).copied().unwrap_or_else(|| mesh.aabb());
+                    let floating = neoblender_kernel::floating_gap(&bb)
+                        .map(|g| format!(" floating={g:.3} (above ground)"))
+                        .unwrap_or_default();
                     format!(
-                        "PART[{}]: mat={} tris={} verts={} wt={} nm={} genus={} vol={:.5} area={:.5} min=({:.3},{:.3},{:.3}) max=({:.3},{:.3},{:.3}) size=({:.3},{:.3},{:.3})",
+                        "PART[{}]: mat={} tris={} verts={} wt={} nm={} genus={} vol={:.5} area={:.5} min=({:.3},{:.3},{:.3}) max=({:.3},{:.3},{:.3}) size=({:.3},{:.3},{:.3}){floating}",
                         pid, obj.material_id, st.triangles, st.vertices, st.watertight, st.non_manifold_edges, st.genus,
                         st.volume, st.surface_area, bb.min.x, bb.min.y, bb.min.z, bb.max.x, bb.max.y, bb.max.z,
                         bb.size().x, bb.size().y, bb.size().z
                     )
+                }
+                "check" => {
+                    let profile = match args.get("profile").and_then(|v| v.as_str()) {
+                        None => neoblender_ir::CheckProfile::General,
+                        Some(p) => neoblender_ir::CheckProfile::parse(p)
+                            .ok_or_else(|| format!("unknown profile '{p}'; use general|game|print"))?,
+                    };
+                    let opts = neoblender_kernel::CheckOptions {
+                        profile,
+                        tri_budget: None,
+                        frame: args.get("frame").and_then(|v| v.as_f64()),
+                    };
+                    neoblender_kernel::check_scene(&session.scene, &opts).to_compact_text()
+                }
+                "measure" => {
+                    let scene = &session.scene;
+                    let fr = args
+                        .get("frame")
+                        .and_then(|v| v.as_f64())
+                        .unwrap_or(scene.timeline.start_frame as f64);
+                    let ev = evaluate_frame(scene, fr);
+                    let vec3 = |key: &str| -> Result<Option<[f64; 3]>, String> {
+                        let Some(v) = args.get(key) else { return Ok(None) };
+                        let xs: Vec<f64> = v.as_array().into_iter().flatten().filter_map(|x| x.as_f64()).collect();
+                        <[f64; 3]>::try_from(xs)
+                            .map(Some)
+                            .map_err(|_| format!("'{key}' must be [x, y, z]"))
+                    };
+                    let (a, b) = (
+                        args.get("a").and_then(|v| v.as_str()),
+                        args.get("b").and_then(|v| v.as_str()),
+                    );
+                    let m = match (vec3("ray_origin")?, a, b) {
+                        (Some(o), _, _) => {
+                            let d = vec3("ray_dir")?.unwrap_or([0.0, 0.0, -1.0]);
+                            neoblender_ir::Measurement::Ray(neoblender_kernel::measure_ray(scene, &ev, o, d)?)
+                        }
+                        (None, Some(a), Some(b)) => {
+                            neoblender_ir::Measurement::Between(neoblender_kernel::measure_between(scene, &ev, a, b)?)
+                        }
+                        (None, Some(a), None) => {
+                            neoblender_ir::Measurement::Bounds(neoblender_kernel::measure_bounds(scene, &ev, a)?)
+                        }
+                        _ => return Err("mode=measure needs a+b (distance/overlap), a (bounds) or ray_origin (+ray_dir, default down)".into()),
+                    };
+                    m.to_compact_text(scene.units)
                 }
                 _ => {
                     let (curr, diff) = session.observe_delta();
