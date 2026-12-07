@@ -850,11 +850,11 @@ inline float4 eval_lobe(thread const Lobe &l, float3 wi, float3 wo, bool geo_tra
     float3 hu = is_trans ? -(wo * eta + wi) : (wi + wo);
     float hl = length(hu);
     if (hl <= 1e-12f) return float4(0);
+    // As Cycles' bsdf_microfacet_eval (pathtracer.rs eval_lobe): no flip of H, no refraction-validity test, |cos|
+    // in the Fresnel term. Light sampling reaches pairs no microfacet produces; Cycles counts them.
     float3 h = hu / hl;
-    if (dot(h, n) < 0.0f) h = -h;
     float chi = dot(h, wi), cho = dot(h, wo);
-    if (chi <= 0.0f || (is_trans && cho >= 0.0f) || (!is_trans && cho <= 0.0f)) return float4(0);
-    float fr = fresnel_dielectric(chi, eta).x;
+    float fr = fresnel_dielectric(fabs(chi), eta).x;
     float3 refl = float3(fr);
     float3 tr = l.tint * (1.0f - fr);
     float pr = avg3(refl) / max(avg3(refl) + avg3(tr), 1e-12f);
