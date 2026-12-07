@@ -29,6 +29,52 @@ mod tests {
     }
 
     #[test]
+    fn unknown_material_preset_is_an_error_with_a_suggestion() {
+        let mut s = SceneSession::new();
+        let e = s.eval_script("a = box(1,1,1) | mat(\"gld\")", true).unwrap_err();
+        assert!(
+            e.contains("unknown material preset 'gld' (did you mean 'gold'?)"),
+            "{e}"
+        );
+        // Presets, aliases, custom materials and materials already in the scene still work.
+        s.eval_script("a = box(1,1,1) | mat(\"Gold\")\nb = cube(1) | mat(\"steel\")", true)
+            .unwrap();
+        s.eval_script("c = cube(1) | mat(\"my_red\", base_color=#ff0000)", false)
+            .unwrap();
+        s.eval_script("d = cube(1) | mat(\"gold\")", false).unwrap();
+    }
+
+    #[test]
+    fn failing_eval_leaves_the_session_unchanged() {
+        let scene = |s: &SceneSession| serde_json::to_value(&s.scene).unwrap();
+        let mut s = SceneSession::new();
+        s.eval_script("a = box(1,1,1)", true).unwrap();
+        let before = scene(&s);
+        // The first statement would add `b`; the second fails, so neither is applied.
+        assert!(s
+            .eval_script("b = sphere(0.5) | move(2,0,0)\nc = nosuch(1)", false)
+            .is_err());
+        assert_eq!(scene(&s), before);
+        assert!(
+            s.eval_script("d = b | move(1,0,0)", false).is_err(),
+            "b must not exist after the rollback"
+        );
+        // A failing reset keeps the old scene as well.
+        assert!(s.eval_script("x = box(2,2,2)\ny = nosuch(1)", true).is_err());
+        assert_eq!(scene(&s), before);
+        // Named snapshots restore everything, and survive the restore.
+        s.snapshot("one");
+        s.eval_script("e = cube(1) | move(0,3,0)", false).unwrap();
+        assert_ne!(scene(&s), before);
+        s.rollback("one").unwrap();
+        assert_eq!(scene(&s), before);
+        assert_eq!(s.list_snapshots(), vec!["one".to_string()]);
+        // Variables come back with the scene: `e` is gone, `a` still resolves.
+        assert!(s.eval_script("f = e | move(1,0,0)", false).is_err());
+        s.eval_script("g = a | move(0,0,2)", false).unwrap();
+    }
+
+    #[test]
     fn eval_all_showcase_scripts_cleanly() {
         let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples");
         for name in [

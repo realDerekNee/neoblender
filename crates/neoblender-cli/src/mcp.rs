@@ -137,14 +137,15 @@ pub fn tool_schemas() -> Value {
     json!([
         {
             "name": "nb_eval",
-            "description": "Evaluate NeoBlender DSL (modeling, materials, lights, rigs/IK, animation), run zero-noise lint, optionally preview and export (.glb/.blend/.usda/.3mf/.stl/.obj/.svg/.mp4) in 1 turn.",
+            "description": "Evaluate NeoBlender DSL (modeling, materials, lights, rigs/IK, animation), run zero-noise lint, optionally preview and export (.glb/.blend/.usda/.3mf/.stl/.obj/.svg/.mp4) in 1 turn. All or nothing: if a statement fails, the scene is unchanged; fix and resend the whole script.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
                     "code": { "type": "string", "description": "NeoBlender DSL source" },
                     "reset": { "type": "boolean", "description": "Clear scene before eval (default false)" },
                     "lint": { "type": "boolean", "description": "Run topology/contact/framing/temporal lint (default true; 0 tokens if clean)" },
-                    "preview": { "type": "string", "enum": ["quad", "iso", "cam", "filmstrip"], "description": "Return inline PNG preview" },
+                    "preview": { "type": "string", "enum": ["quad", "iso", "cam", "front", "right", "left", "back", "top", "filmstrip"], "description": "Return inline PNG preview (quad = labelled front/right/top/camera)" },
+                    "wireframe": { "type": "boolean", "description": "Overlay edges on the preview (default false)" },
                     "out": { "type": "array", "items": { "type": "string" }, "description": "Output file paths by extension" }
                 },
                 "required": ["code"]
@@ -168,7 +169,8 @@ pub fn tool_schemas() -> Value {
             "inputSchema": {
                 "type": "object",
                 "properties": {
-                    "mode": { "type": "string", "enum": ["quad", "iso", "cam", "filmstrip", "pathtrace", "cycles", "eevee", "mp4", "svg"] },
+                    "mode": { "type": "string", "enum": ["quad", "iso", "cam", "front", "right", "left", "back", "top", "filmstrip", "pathtrace", "cycles", "eevee", "mp4", "svg"] },
+                    "wireframe": { "type": "boolean", "description": "Edge overlay for studio views (default false)" },
                     "out": { "type": "string", "description": "Output file path (omitted -> inline PNG)" },
                     "width": { "type": "integer" },
                     "height": { "type": "integer" },
@@ -181,7 +183,7 @@ pub fn tool_schemas() -> Value {
         },
         {
             "name": "nb_blend",
-            "description": "Persistent headless Blender 5.3 bridge: inspect legacy .blend, compile current scene to native .blend, or run guarded bpy escape hatch.",
+            "description": "Persistent headless Blender bridge: inspect a .blend, compile the current scene to native .blend, or exec a bpy snippet (unrestricted Python in NeoBlender's own background Blender, not your open Blender; the next compile starts from a fresh file).",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -195,7 +197,7 @@ pub fn tool_schemas() -> Value {
         },
         {
             "name": "nb_tx",
-            "description": "Instant O(1) transactional scene state: snapshot, rollback, list, or reset.",
+            "description": "Named scene snapshots (full copy of scene and variables): snapshot, rollback, list, or reset. nb_eval is already all-or-nothing on errors.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -229,7 +231,11 @@ fn dispatch_tool(
             let code = args.get("code").and_then(|v| v.as_str()).ok_or("missing 'code'")?;
             let reset = args.get("reset").and_then(|v| v.as_bool()).unwrap_or(false);
             let do_lint = args.get("lint").and_then(|v| v.as_bool()).unwrap_or(true);
-            let (summary, diff) = session.eval_script(code, reset)?;
+            let (summary, diff) = session.eval_script(code, reset).map_err(|e| {
+                format!(
+                    "{e}\nSCENE UNCHANGED: nothing from this call was applied; fix it and send the whole script again."
+                )
+            })?;
 
             let mut text = if reset {
                 summary.to_compact_text()
@@ -296,8 +302,14 @@ fn dispatch_tool(
             text.push_str(&format!("EVAL_MS: {:.2}", t0.elapsed().as_secs_f64() * 1000.0));
             let mut content = vec![json!({ "type": "text", "text": text })];
 
-            if let Some(prev) = args.get("preview").and_then(|v| v.as_str()) {
-                let png = render_preview_png(&session.scene, prev, 512, 512)?;
+            // `render` was the documented name in older SKILL.md text; accept both.
+            if let Some(prev) = args
+                .get("preview")
+                .or_else(|| args.get("render"))
+                .and_then(|v| v.as_str())
+            {
+                let wire = args.get("wireframe").and_then(|v| v.as_bool()).unwrap_or(false);
+                let png = render_preview_png_opts(&session.scene, prev, 512, 512, None, wire)?;
                 let b64 = base64::engine::general_purpose::STANDARD.encode(png);
                 content.push(json!({ "type": "image", "data": b64, "mimeType": "image/png" }));
             }
@@ -444,7 +456,8 @@ fn dispatch_tool(
                     }
                 }
                 other => {
-                    let png = render_preview_png(&session.scene, other, w, h)?;
+                    let wire = args.get("wireframe").and_then(|v| v.as_bool()).unwrap_or(false);
+                    let png = render_preview_png_opts(&session.scene, other, w, h, Some(frame), wire)?;
                     let ms = t0.elapsed().as_secs_f64() * 1000.0;
                     if let Some(p) = out_path {
                         std::fs::write(p, &png).map_err(|e| format!("write png: {}", e))?;
@@ -533,6 +546,19 @@ fn dispatch_tool(
 }
 
 pub fn render_preview_png(scene: &neoblender_ir::Scene, mode: &str, w: u32, h: u32) -> Result<Vec<u8>, String> {
+    render_preview_png_opts(scene, mode, w, h, None, false)
+}
+
+/// Studio preview or filmstrip as PNG bytes. `frame` defaults to the timeline start; an unknown `mode` is an error
+/// naming the valid ones (it used to fall back to quad silently).
+pub fn render_preview_png_opts(
+    scene: &neoblender_ir::Scene,
+    mode: &str,
+    w: u32,
+    h: u32,
+    frame: Option<f64>,
+    wireframe: bool,
+) -> Result<Vec<u8>, String> {
     if mode == "filmstrip" {
         let frames = sample_timeline_frames(scene, Some(9));
         let cell_w = (w / 3).max(160);
@@ -541,14 +567,21 @@ pub fn render_preview_png(scene: &neoblender_ir::Scene, mode: &str, w: u32, h: u
         return Ok(img.encode_png());
     }
     let view = match mode {
+        "quad" => StudioView::Quad,
         "iso" => StudioView::Iso,
         "cam" | "camera" => StudioView::Camera,
         "front" => StudioView::Front,
         "right" => StudioView::Right,
+        "left" => StudioView::Left,
+        "back" => StudioView::Back,
         "top" => StudioView::Top,
-        _ => StudioView::Quad,
+        other => {
+            return Err(format!(
+                "unknown preview '{other}'; use quad|iso|cam|front|right|left|back|top|filmstrip"
+            ));
+        }
     };
-    let ev = evaluate_frame(scene, scene.timeline.start_frame as f64);
+    let ev = evaluate_frame(scene, frame.unwrap_or(scene.timeline.start_frame as f64));
     let img = render_studio(
         scene,
         &ev,
@@ -556,6 +589,7 @@ pub fn render_preview_png(scene: &neoblender_ir::Scene, mode: &str, w: u32, h: u
             width: w,
             height: h,
             view,
+            wireframe,
             ..StudioOptions::default()
         },
     );
@@ -588,5 +622,46 @@ pub fn sample_timeline_frames(
             let end = scene.timeline.end_frame;
             (start..=end).map(|f| evaluate_frame(scene, f as f64)).collect()
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn call(session: &mut SceneSession, name: &str, args: Value) -> Result<Vec<Value>, String> {
+        dispatch_tool(session, &mut None, name, &args)
+    }
+
+    #[test]
+    fn eval_previews_every_view_and_rejects_unknown_ones() {
+        let mut s = SceneSession::new();
+        let code = "a = box(1,0.5,0.3) | ground()";
+        for view in ["quad", "iso", "front", "right", "left", "back", "top", "filmstrip"] {
+            let out = call(&mut s, "nb_eval", json!({"code": code, "reset": true, "preview": view})).unwrap();
+            assert_eq!(out.last().unwrap()["type"], "image", "{view}");
+        }
+        // Older SKILL.md text called the argument `render`.
+        let out = call(
+            &mut s,
+            "nb_eval",
+            json!({"code": code, "reset": true, "render": "quad", "wireframe": true}),
+        )
+        .unwrap();
+        assert_eq!(out.last().unwrap()["type"], "image");
+        let err = call(&mut s, "nb_render", json!({"mode": "bogus"})).unwrap_err();
+        assert!(
+            err.contains("quad|iso|cam|front|right|left|back|top|filmstrip"),
+            "{err}"
+        );
+    }
+
+    #[test]
+    fn failing_eval_says_the_scene_is_unchanged() {
+        let mut s = SceneSession::new();
+        call(&mut s, "nb_eval", json!({"code": "a = box(1,1,1)", "reset": true})).unwrap();
+        let err = call(&mut s, "nb_eval", json!({"code": "b = cube(1)\nc = nosuch(1)"})).unwrap_err();
+        assert!(err.contains("SCENE UNCHANGED"), "{err}");
+        assert!(!s.scene.objects.contains_key("b"));
     }
 }
