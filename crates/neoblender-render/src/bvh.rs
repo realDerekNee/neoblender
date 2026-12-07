@@ -1724,3 +1724,60 @@ pub(crate) fn resolve_camera(
     let dir = Vec3::new(1.0, -1.15, 0.72).normalized();
     (center + dir * (radius * 2.8), center, Vec3::Z, cam)
 }
+
+#[cfg(test)]
+mod source_normal_tests {
+    use super::*;
+    use neoblender_ir::{EvaluatedFrame, SceneObject, Transform, TriMesh};
+
+    fn scene_with(mesh: TriMesh, rot_z: f64) -> Scene {
+        let mut s = Scene::new();
+        s.meshes.insert("m".into(), mesh);
+        s.objects.insert(
+            "o".into(),
+            SceneObject {
+                id: "o".into(),
+                mesh_id: "m".into(),
+                material_id: "studio_clay".into(),
+                transform: Transform {
+                    rotation_deg: [0.0, 0.0, rot_z],
+                    ..Transform::IDENTITY
+                },
+                parent: None,
+                rig_attach: None,
+                visible: true,
+                collection: "Scene".into(),
+                tags: vec![],
+            },
+        );
+        s
+    }
+
+    #[test]
+    fn authored_normals_are_used_as_corner_normals() {
+        // A flat triangle in z = 0 whose authored normals lean towards +x.
+        let lean = Vec3::new(0.6, 0.0, 0.8);
+        let mut mesh = TriMesh::new(vec![[0., 0., 0.], [1., 0., 0.], [0., 1., 0.]], vec![[0, 1, 2]]);
+        mesh.normals = vec![lean.to_array(); 3];
+        mesh.smooth_angle_deg = 180.0;
+        let frame = EvaluatedFrame::default();
+        let (tris, _, _) = flatten_scene_tris(&scene_with(mesh.clone(), 0.0), &frame);
+        assert!(
+            (tris[0].n0[2] - 1.0).abs() < 1e-6,
+            "without the flag: re-derived geometric normal"
+        );
+        mesh.source_normals = true;
+        let (tris, _, _) = flatten_scene_tris(&scene_with(mesh.clone(), 90.0), &frame);
+        // Rotated with the object: +x -> +y.
+        for n in [tris[0].n0, tris[0].n1, tris[0].n2] {
+            assert!(
+                (n[0]).abs() < 1e-5 && (n[1] - 0.6).abs() < 1e-5 && (n[2] - 0.8).abs() < 1e-5,
+                "{n:?}"
+            );
+        }
+        // A zero authored normal falls back to the geometric normal.
+        mesh.normals[1] = [0.0; 3];
+        let (tris, _, _) = flatten_scene_tris(&scene_with(mesh, 0.0), &frame);
+        assert!((tris[0].n1[2] - 1.0).abs() < 1e-6);
+    }
+}

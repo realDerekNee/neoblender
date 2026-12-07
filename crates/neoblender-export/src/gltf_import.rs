@@ -335,6 +335,32 @@ pub(crate) fn store_embedded_image(bytes: &[u8], ext: &str) -> Result<String, St
     Err(format!("could not store the embedded image ({})", errors.join("; ")))
 }
 
+/// `rel` (already percent-decoded) resolved against `base`; absolute paths, remote URLs and paths leaving `base`
+/// are refused (an untrusted asset must not read arbitrary files).
+pub(crate) fn resolve_relative(base: &Path, decoded: &str) -> Result<PathBuf, String> {
+    if decoded.contains("://") || decoded.starts_with("file:") {
+        return Err("remote / file: URIs are not read".into());
+    }
+    let rel = Path::new(decoded);
+    let windows_abs = decoded.len() >= 2 && decoded.as_bytes()[1] == b':';
+    if rel.is_absolute() || decoded.starts_with('/') || decoded.starts_with('\\') || windows_abs {
+        return Err("absolute paths are not read; use a path relative to the asset".into());
+    }
+    let mut depth = 0i32;
+    for c in rel.components() {
+        match c {
+            Component::ParentDir => depth -= 1,
+            Component::Normal(_) => depth += 1,
+            Component::CurDir => {}
+            _ => return Err("invalid relative path".into()),
+        }
+        if depth < 0 {
+            return Err("path leaves the asset's folder".into());
+        }
+    }
+    Ok(base.join(rel))
+}
+
 impl<'a> Doc<'a> {
     fn parse(bytes: &'a [u8], base_dir: Option<&Path>) -> Result<Self, String> {
         let (json, bin): (Value, Option<&'a [u8]>) = if u32_at(bytes, 0) == Some(GLB_MAGIC) {
@@ -427,31 +453,11 @@ impl<'a> Doc<'a> {
     /// folder are refused (an untrusted asset must not read arbitrary files).
     fn resolve_uri(&self, uri: &str) -> Result<PathBuf, String> {
         let decoded = String::from_utf8(percent_decode(uri)).map_err(|_| "URI is not UTF-8".to_string())?;
-        if decoded.contains("://") || decoded.starts_with("file:") {
-            return Err("remote / file: URIs are not read".into());
-        }
-        let rel = Path::new(&decoded);
-        let windows_abs = decoded.len() >= 2 && decoded.as_bytes()[1] == b':';
-        if rel.is_absolute() || decoded.starts_with('/') || decoded.starts_with('\\') || windows_abs {
-            return Err("absolute paths are not read; use a path relative to the asset".into());
-        }
-        let mut depth = 0i32;
-        for c in rel.components() {
-            match c {
-                Component::ParentDir => depth -= 1,
-                Component::Normal(_) => depth += 1,
-                Component::CurDir => {}
-                _ => return Err("invalid relative path".into()),
-            }
-            if depth < 0 {
-                return Err("path leaves the asset's folder".into());
-            }
-        }
         let base = self
             .base_dir
             .as_ref()
             .ok_or("relative URI, but the asset was read from memory (no folder)")?;
-        Ok(base.join(rel))
+        resolve_relative(base, &decoded)
     }
 
     fn view(&self, bv_idx: usize) -> Result<(&[u8], Option<usize>), String> {
@@ -1422,4 +1428,531 @@ fn prim_mesh(
     }
     m.source_normals = true;
     m
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+    use std::io::Write;
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    const JPEG: &[u8] = include_bytes!("../testdata/solid_8x8.jpg");
+
+    fn temp_dir(name: &str) -> PathBuf {
+        static N: AtomicU64 = AtomicU64::new(0);
+        let d = std::env::temp_dir().join(format!(
+            "nb_gltf_test_{}_{}_{name}",
+            std::process::id(),
+            N.fetch_add(1, Ordering::Relaxed)
+        ));
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    /// Minimal RGBA8 PNG (zlib via flate2).
+    fn png(w: u32, h: u32, rgba: &[u8]) -> Vec<u8> {
+        fn chunk(out: &mut Vec<u8>, kind: &[u8], data: &[u8]) {
+            out.extend_from_slice(&(data.len() as u32).to_be_bytes());
+            let mut c = kind.to_vec();
+            c.extend_from_slice(data);
+            out.extend_from_slice(&c);
+            out.extend_from_slice(&crc32fast::hash(&c).to_be_bytes());
+        }
+        let mut out = b"\x89PNG\r\n\x1a\n".to_vec();
+        let mut ihdr = Vec::new();
+        ihdr.extend_from_slice(&w.to_be_bytes());
+        ihdr.extend_from_slice(&h.to_be_bytes());
+        ihdr.extend_from_slice(&[8, 6, 0, 0, 0]);
+        chunk(&mut out, b"IHDR", &ihdr);
+        let mut raw = Vec::new();
+        for row in rgba.chunks_exact(w as usize * 4) {
+            raw.push(0);
+            raw.extend_from_slice(row);
+        }
+        let mut z = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::default());
+        z.write_all(&raw).unwrap();
+        chunk(&mut out, b"IDAT", &z.finish().unwrap());
+        chunk(&mut out, b"IEND", &[]);
+        out
+    }
+
+    fn glb(json: &Value, bin: &[u8]) -> Vec<u8> {
+        let mut j = serde_json::to_vec(json).unwrap();
+        while j.len() % 4 != 0 {
+            j.push(b' ');
+        }
+        let mut b = bin.to_vec();
+        while b.len() % 4 != 0 {
+            b.push(0);
+        }
+        let total = 12 + 8 + j.len() + 8 + b.len();
+        let mut out = Vec::new();
+        out.extend_from_slice(&GLB_MAGIC.to_le_bytes());
+        out.extend_from_slice(&2u32.to_le_bytes());
+        out.extend_from_slice(&(total as u32).to_le_bytes());
+        out.extend_from_slice(&(j.len() as u32).to_le_bytes());
+        out.extend_from_slice(&CHUNK_JSON.to_le_bytes());
+        out.extend_from_slice(&j);
+        out.extend_from_slice(&(b.len() as u32).to_le_bytes());
+        out.extend_from_slice(&CHUNK_BIN.to_le_bytes());
+        out.extend_from_slice(&b);
+        out
+    }
+
+    /// Binary buffer builder: appends 4-aligned views and returns their (offset, length).
+    #[derive(Default)]
+    struct Bin(Vec<u8>, Vec<Value>);
+    impl Bin {
+        fn view(&mut self, bytes: &[u8]) -> usize {
+            while self.0.len() % 4 != 0 {
+                self.0.push(0);
+            }
+            self.1
+                .push(json!({"buffer": 0, "byteOffset": self.0.len(), "byteLength": bytes.len()}));
+            self.0.extend_from_slice(bytes);
+            self.1.len() - 1
+        }
+        fn f32s(&mut self, v: &[f32]) -> usize {
+            self.view(&v.iter().flat_map(|x| x.to_le_bytes()).collect::<Vec<_>>())
+        }
+    }
+
+    /// A unit quad in the glTF XY plane facing +Z: 4 vertices, 2 triangles.
+    fn quad(b: &mut Bin, accessors: &mut Vec<Value>, x0: f32) -> (usize, usize, usize, usize, usize) {
+        let pos = [x0, 0., 0., x0 + 1., 0., 0., x0 + 1., 1., 0., x0, 1., 0.];
+        let nrm = [0., 0., 1., 0., 0., 1., 0., 0., 1., 0., 0., 1.];
+        let uv = [0., 1., 1., 1., 1., 0., 0., 0.];
+        let uv1 = [0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5];
+        let idx: Vec<u8> = [0u16, 1, 2, 0, 2, 3].iter().flat_map(|i| i.to_le_bytes()).collect();
+        let mut acc = |bv: usize, ct: u32, n: usize, ty: &str| {
+            accessors.push(json!({"bufferView": bv, "componentType": ct, "count": n, "type": ty}));
+            accessors.len() - 1
+        };
+        let p = b.f32s(&pos);
+        let p = acc(p, 5126, 4, "VEC3");
+        let n = b.f32s(&nrm);
+        let n = acc(n, 5126, 4, "VEC3");
+        let t = b.f32s(&uv);
+        let t = acc(t, 5126, 4, "VEC2");
+        let t1 = b.f32s(&uv1);
+        let t1 = acc(t1, 5126, 4, "VEC2");
+        let i = b.view(&idx);
+        let i = acc(i, 5123, 6, "SCALAR");
+        (p, n, t, t1, i)
+    }
+
+    #[test]
+    fn glb_embedded_textures_and_full_material_mapping() {
+        let mut b = Bin::default();
+        let mut accessors = Vec::new();
+        let (p, n, t, t1, i) = quad(&mut b, &mut accessors, 0.0);
+        let base_png = png(
+            2,
+            2,
+            &[255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255, 255, 255, 255, 128],
+        );
+        let img0 = b.view(&base_png);
+        let img1 = b.view(JPEG);
+        let gltf = json!({
+            "asset": {"version": "2.0"},
+            "extensionsUsed": ["KHR_texture_transform", "KHR_materials_emissive_strength", "KHR_materials_ior",
+                "KHR_materials_transmission", "KHR_materials_clearcoat", "KHR_materials_volume", "KHR_materials_sheen"],
+            "scenes": [{"nodes": [0]}],
+            "nodes": [{"mesh": 0, "name": "panel_node"}],
+            "meshes": [{"name": "panel", "primitives": [{"attributes": {"POSITION": p, "NORMAL": n, "TEXCOORD_0": t,
+                "TEXCOORD_1": t1}, "indices": i, "material": 0}]}],
+            "materials": [{
+                "name": "Panel Paint",
+                "pbrMetallicRoughness": {
+                    "baseColorFactor": [0.5, 0.6, 0.7, 0.8],
+                    "baseColorTexture": {"index": 0},
+                    "metallicFactor": 0.25, "roughnessFactor": 0.75,
+                    "metallicRoughnessTexture": {"index": 1, "extensions": {"KHR_texture_transform":
+                        {"offset": [0.25, 0.5], "rotation": std::f64::consts::FRAC_PI_2, "scale": [2.0, 3.0], "texCoord": 1}}}
+                },
+                "normalTexture": {"index": 1, "scale": 0.5},
+                "occlusionTexture": {"index": 1, "strength": 0.7},
+                "emissiveTexture": {"index": 0},
+                "emissiveFactor": [1.0, 0.5, 0.25],
+                "alphaMode": "MASK", "alphaCutoff": 0.3,
+                "extensions": {
+                    "KHR_materials_emissive_strength": {"emissiveStrength": 4.0},
+                    "KHR_materials_ior": {"ior": 1.33},
+                    "KHR_materials_transmission": {"transmissionFactor": 0.9, "transmissionTexture": {"index": 0}},
+                    "KHR_materials_clearcoat": {"clearcoatFactor": 0.6, "clearcoatRoughnessFactor": 0.2},
+                    "KHR_materials_volume": {"thicknessFactor": 0.05, "attenuationDistance": 2.0,
+                        "attenuationColor": [0.9, 0.8, 0.7]},
+                    "KHR_materials_sheen": {"sheenColorFactor": [1, 1, 1]}
+                }
+            }],
+            "textures": [{"source": 0, "sampler": 0}, {"source": 1, "sampler": 1}],
+            "samplers": [{"wrapS": 33071, "wrapT": 33648, "magFilter": 9728}, {}],
+            "images": [{"bufferView": img0, "mimeType": "image/png"}, {"bufferView": img1, "mimeType": "image/jpeg"}],
+            "accessors": accessors,
+            "bufferViews": b.1,
+            "buffers": [{"byteLength": b.0.len()}]
+        });
+        let asset = import_gltf_asset_bytes(&glb(&gltf, &b.0), None).unwrap();
+        assert_eq!(asset.parts.len(), 1);
+        assert_eq!(asset.parts[0].name, "panel");
+        let mesh = &asset.parts[0].mesh;
+        assert!(mesh.source_normals);
+        assert_eq!(mesh.extra_uvs.len(), 4);
+        // glTF +Z normal -> NeoBlender -Y.
+        assert!((mesh.normals[0][1] + 1.0).abs() < 1e-9);
+        let m = &asset.materials[asset.parts[0].material.unwrap()];
+        assert_eq!(m.name, "Panel Paint");
+        assert_eq!(m.base_color, [0.5, 0.6, 0.7]);
+        assert!((m.alpha - 0.8).abs() < 1e-6);
+        assert_eq!((m.metallic, m.roughness), (0.25, 0.75));
+        assert_eq!(m.emission, [1.0, 0.5, 0.25]);
+        assert_eq!(m.emission_strength, 4.0);
+        assert!((m.ior - 1.33).abs() < 1e-6);
+        assert!((m.transmission - 0.9).abs() < 1e-6);
+        assert!((m.clearcoat - 0.6).abs() < 1e-6 && (m.clearcoat_roughness - 0.2).abs() < 1e-6);
+        assert_eq!(m.thickness, Some(0.05));
+        assert_eq!(m.attenuation_distance, Some(2.0));
+        assert_eq!(m.attenuation_color, Some([0.9, 0.8, 0.7]));
+        let maps = m.maps.as_ref().unwrap();
+        let base = maps.base_color.as_ref().unwrap();
+        assert!(base.srgb && !base.flip_y && base.nearest);
+        assert_eq!((base.wrap_s, base.wrap_t), (1001, 1002));
+        assert_eq!(std::fs::read(&base.path).unwrap(), base_png);
+        let mr = maps.roughness.as_ref().unwrap();
+        assert_eq!(maps.metallic.as_ref(), Some(mr));
+        assert!(!mr.srgb);
+        assert_eq!(mr.uv_set, 1);
+        assert_eq!(std::fs::read(&mr.path).unwrap(), JPEG);
+        // T(0.25, 0.5) R(90 deg) S(2, 3): u' = 3 v + 0.25, v' = -2 u + 0.5.
+        let tr = mr.transform;
+        let expect = [0.0, -2.0, 0.0, 3.0, 0.0, 0.0, 0.25, 0.5, 1.0];
+        for k in 0..9 {
+            assert!((tr[k] - expect[k]).abs() < 1e-6, "transform {tr:?}");
+        }
+        assert_eq!(maps.normal_scale, [0.5, -0.5]);
+        assert!(maps.ao_indirect_only && (maps.ao_strength - 0.7).abs() < 1e-6);
+        assert!(maps.emissive.as_ref().unwrap().srgb);
+        assert!((maps.alpha_test - 0.3).abs() < 1e-6 && !maps.transparent);
+        let w = asset.warnings.join("\n");
+        assert!(w.contains("KHR_materials_sheen"), "{w}");
+        assert!(w.contains("transmissionTexture"), "{w}");
+    }
+
+    #[test]
+    fn gltf_external_bin_relative_images_data_uri_and_parts() {
+        use base64::Engine;
+        let dir = temp_dir("ext");
+        std::fs::create_dir_all(dir.join("tex dir")).unwrap();
+        let red = png(1, 1, &[255, 0, 0, 255]);
+        std::fs::write(dir.join("tex dir/red.png"), &red).unwrap();
+        let mut b = Bin::default();
+        let mut accessors = Vec::new();
+        let q0 = quad(&mut b, &mut accessors, 0.0);
+        let q1 = quad(&mut b, &mut accessors, 2.0);
+        let q2 = quad(&mut b, &mut accessors, 4.0);
+        std::fs::write(dir.join("geo.bin"), &b.0).unwrap();
+        let prim = |q: (usize, usize, usize, usize, usize), mat: usize| json!({"attributes": {"POSITION": q.0, "NORMAL": q.1, "TEXCOORD_0": q.2}, "indices": q.4, "material": mat});
+        let gltf = json!({
+            "asset": {"version": "2.0"},
+            "scene": 0,
+            "scenes": [{"nodes": [0, 1]}],
+            "nodes": [{"mesh": 0, "translation": [0, 0, 1]}, {"mesh": 1, "name": "lamp"}],
+            "meshes": [{"name": "body", "primitives": [prim(q0, 0), prim(q1, 1)]}, {"primitives": [prim(q2, 1)]}],
+            "materials": [
+                {"name": "paint", "pbrMetallicRoughness": {"baseColorTexture": {"index": 0}}},
+                {"name": "glass", "pbrMetallicRoughness": {"baseColorTexture": {"index": 1}}, "alphaMode": "BLEND"}
+            ],
+            "textures": [{"source": 0}, {"source": 1}],
+            "images": [
+                {"uri": "tex%20dir/red.png"},
+                {"uri": format!("data:image/jpeg;base64,{}", base64::engine::general_purpose::STANDARD.encode(JPEG))}
+            ],
+            "accessors": accessors,
+            "bufferViews": b.1,
+            "buffers": [{"byteLength": b.0.len(), "uri": "geo.bin"}]
+        });
+        let path = dir.join("asset.gltf");
+        std::fs::write(&path, serde_json::to_vec(&gltf).unwrap()).unwrap();
+        let asset = import_gltf_asset(&path).unwrap();
+        let names: Vec<&str> = asset.parts.iter().map(|p| p.name.as_str()).collect();
+        assert_eq!(names, ["body_paint", "body_glass", "lamp"]);
+        // Node translation (glTF +Y-up z = 1) -> NeoBlender y = -1.
+        assert!((asset.parts[0].mesh.positions[0][1] + 1.0).abs() < 1e-9);
+        let mat = |i: usize| &asset.materials[asset.parts[i].material.unwrap()];
+        assert_eq!(asset.parts[1].material, asset.parts[2].material);
+        let red_path = &mat(0).maps.as_ref().unwrap().base_color.as_ref().unwrap().path;
+        assert_eq!(
+            Path::new(red_path),
+            std::fs::canonicalize(dir.join("tex dir/red.png")).unwrap()
+        );
+        let glass = mat(1).maps.as_ref().unwrap();
+        assert!(glass.transparent);
+        assert_eq!(std::fs::read(&glass.base_color.as_ref().unwrap().path).unwrap(), JPEG);
+        assert!(asset.warnings.is_empty(), "{:?}", asset.warnings);
+        // Merged: every triangle tagged with its part.
+        let (merged, tri_part) = asset.merged();
+        assert_eq!(merged.indices.len(), 6);
+        assert_eq!(tri_part, [0, 0, 1, 1, 2, 2]);
+        // The legacy single-mesh import reads the same file.
+        let legacy = crate::import_mesh(&path).unwrap();
+        assert_eq!(legacy.indices.len(), 6);
+    }
+
+    #[test]
+    fn extension_errors_warnings_and_untrusted_uris() {
+        let mut b = Bin::default();
+        let mut accessors = Vec::new();
+        let q = quad(&mut b, &mut accessors, 0.0);
+        let base = |extra: Value| {
+            let mut g = json!({
+                "asset": {"version": "2.0"},
+                "scenes": [{"nodes": [0]}],
+                "nodes": [{"mesh": 0}],
+                "meshes": [{"name": "m", "primitives": [{"attributes": {"POSITION": q.0, "TEXCOORD_0": q.2,
+                    "COLOR_0": q.1}, "indices": q.4, "material": 0}]}],
+                "materials": [{"name": "mat", "pbrMetallicRoughness": {"baseColorTexture": {"index": 0}},
+                    "normalTexture": {"index": 1}, "emissiveTexture": {"index": 2}}],
+                "textures": [
+                    {"extensions": {"EXT_texture_webp": {"source": 0}}},
+                    {"source": 1},
+                    {"source": 2}
+                ],
+                "images": [{"uri": "a.webp"}, {"uri": "../outside.png"}, {"uri": "/etc/hosts"}],
+                "accessors": accessors.clone(),
+                "bufferViews": b.1.clone(),
+                "buffers": [{"byteLength": b.0.len()}]
+            });
+            for (k, v) in extra.as_object().unwrap() {
+                g[k] = v.clone();
+            }
+            glb(&g, &b.0)
+        };
+        let err = import_gltf_asset_bytes(
+            &base(json!({"extensionsRequired": ["KHR_draco_mesh_compression"],
+                "extensionsUsed": ["KHR_draco_mesh_compression"]})),
+            None,
+        )
+        .unwrap_err();
+        assert!(
+            err.contains("KHR_draco_mesh_compression") && err.contains("compression off"),
+            "{err}"
+        );
+        let err = import_gltf_asset_bytes(&base(json!({"extensionsRequired": ["EXT_made_up"]})), None).unwrap_err();
+        assert!(err.contains("EXT_made_up"), "{err}");
+        let dir = temp_dir("untrusted");
+        let a = super::import_gltf_asset_bytes(
+            &base(json!({"extensionsUsed": ["EXT_texture_webp", "EXT_made_up", "KHR_lights_punctual"]})),
+            Some(&dir),
+        )
+        .unwrap();
+        let w = a.warnings.join("\n");
+        for needle in [
+            "EXT_made_up",
+            "KHR_lights_punctual",
+            "baseColorTexture: texture 0 is WebP only (EXT_texture_webp)",
+            "normalTexture: image '../outside.png' path leaves the asset's folder",
+            "emissiveTexture: image '/etc/hosts' absolute paths are not read",
+            "COLOR_0",
+        ] {
+            assert!(w.contains(needle), "missing '{needle}' in:\n{w}");
+        }
+        assert!(a.materials[0].maps.is_none());
+        // Missing NORMAL: flat normals (glTF rule), still authored.
+        let m = &a.parts[0].mesh;
+        assert!(m.source_normals && m.positions.len() == 6);
+    }
+
+    #[test]
+    fn textured_materials_round_trip_through_glb_export() {
+        use neoblender_ir::{Scene, SceneObject, Transform};
+        let dir = temp_dir("roundtrip");
+        let png_path = dir.join("base.png");
+        std::fs::write(&png_path, png(2, 1, &[255, 0, 0, 255, 0, 0, 255, 255])).unwrap();
+        let jpg_path = dir.join("rm.jpg");
+        std::fs::write(&jpg_path, JPEG).unwrap();
+        let map = |p: &Path, srgb: bool, flip_y: bool, transform: [f32; 9]| ImageMap {
+            path: p.to_string_lossy().into_owned(),
+            transform,
+            wrap_s: 1000,
+            wrap_t: 1001,
+            flip_y,
+            srgb,
+            channel: 0,
+            uv_set: 0,
+            nearest: false,
+        };
+        let (s30, c30) = (0.5f32, 0.75f32.sqrt());
+        // KHR-style T(0.1, 0.2) R(30 deg) S(2, 0.5).
+        let tr = [c30 * 2.0, -s30 * 2.0, 0.0, s30 * 0.5, c30 * 0.5, 0.0, 0.1, 0.2, 1.0];
+        let id = [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0];
+        let mut gl = Material::preset("studio_clay");
+        gl.name = "gltf_style".into();
+        gl.maps = Some(MaterialMaps {
+            base_color: Some(map(&png_path, true, false, tr)),
+            roughness: Some(map(&jpg_path, false, false, id)),
+            metallic: Some(map(&jpg_path, false, false, id)),
+            normal: Some(map(&jpg_path, false, false, id)),
+            normal_scale: [0.7, -0.7],
+            ao: Some(map(&jpg_path, false, false, id)),
+            ao_strength: 0.5,
+            alpha_test: 0.4,
+            ..MaterialMaps::default()
+        });
+        let mut three = Material::preset("studio_clay");
+        three.name = "three_style".into();
+        three.maps = Some(MaterialMaps {
+            base_color: Some(map(&png_path, true, true, id)),
+            normal: Some(map(&jpg_path, false, true, id)),
+            normal_scale: [1.0, 1.0],
+            transparent: true,
+            ..MaterialMaps::default()
+        });
+        let mut scene = Scene::new();
+        let mut quad = TriMesh::new(
+            vec![[0., 0., 0.], [1., 0., 0.], [1., 0., 1.], [0., 0., 1.]],
+            vec![[0, 1, 2], [0, 2, 3]],
+        );
+        quad.uvs = vec![[0., 0.], [1., 0.], [1., 1.], [0., 1.]];
+        for (i, m) in [gl, three].into_iter().enumerate() {
+            let id = format!("o{i}");
+            scene.meshes.insert(id.clone(), quad.clone());
+            scene.materials.insert(m.name.clone(), m.clone());
+            scene.objects.insert(
+                id.clone(),
+                SceneObject {
+                    id: id.clone(),
+                    mesh_id: id,
+                    material_id: m.name.clone(),
+                    transform: Transform {
+                        translation: [i as f64 * 2.0, 0.0, 0.0],
+                        ..Transform::IDENTITY
+                    },
+                    parent: None,
+                    rig_attach: None,
+                    visible: true,
+                    collection: "Scene".into(),
+                    tags: vec![],
+                },
+            );
+        }
+        let bytes = crate::export_glb_bytes(&scene).unwrap();
+        let a = import_gltf_asset_bytes(&bytes, None).unwrap();
+        let by_name = |n: &str| a.materials.iter().find(|m| m.name == n).unwrap().maps.clone().unwrap();
+        // Where a map samples the image (after its transform and flip), for comparing conventions.
+        let at = |m: &ImageMap, uv: [f32; 2]| {
+            let t = m.transform;
+            let (u, v) = (t[0] * uv[0] + t[3] * uv[1] + t[6], t[1] * uv[0] + t[4] * uv[1] + t[7]);
+            [u, if m.flip_y { 1.0 - v } else { v }]
+        };
+        let g = by_name("gltf_style");
+        let b0 = g.base_color.as_ref().unwrap();
+        assert_eq!(std::fs::read(&b0.path).unwrap(), std::fs::read(&png_path).unwrap());
+        for k in 0..9 {
+            assert!((b0.transform[k] - tr[k]).abs() < 1e-5, "{:?}", b0.transform);
+        }
+        assert_eq!((b0.wrap_s, b0.wrap_t), (1000, 1001));
+        assert_eq!(g.normal_scale, [0.7, -0.7]);
+        assert!((g.ao_strength - 0.5).abs() < 1e-6 && (g.alpha_test - 0.4).abs() < 1e-6);
+        assert_eq!(std::fs::read(&g.roughness.as_ref().unwrap().path).unwrap(), JPEG);
+        let t = by_name("three_style");
+        assert!(t.transparent);
+        let (orig, back) = (map(&png_path, true, true, id), t.base_color.clone().unwrap());
+        assert!(!back.flip_y);
+        for uv in [[0.0, 0.0], [0.25, 0.75], [1.0, 0.5]] {
+            let (p, q) = (at(&orig, uv), at(&back, uv));
+            assert!((p[0] - q[0]).abs() < 1e-6 && (p[1] - q[1]).abs() < 1e-6, "{p:?} {q:?}");
+        }
+        // flip_y normal map (+dP/dv green) comes back as glTF style with the v flip in the transform.
+        assert_eq!(t.normal_scale, [1.0, -1.0]);
+        assert!(t.normal.as_ref().unwrap().transform[4] < 0.0);
+    }
+
+    #[test]
+    fn obj_with_mtl_materials_maps_and_parts() {
+        let dir = temp_dir("obj");
+        std::fs::create_dir_all(dir.join("tex dir")).unwrap();
+        std::fs::write(dir.join("tex dir/albedo.png"), png(1, 1, &[10, 20, 30, 255])).unwrap();
+        std::fs::write(dir.join("nrm.jpg"), JPEG).unwrap();
+        std::fs::write(
+            dir.join("m.mtl"),
+            "newmtl red\nKd 0.8 0.1 0.1\nNs 250\nd 0.5\nKs 0.5 0.5 0.5\nmap_Kd -s 2 3 -o 0.5 0 tex dir\\albedo.png\n\
+             map_Bump -bm 0.4 nrm.jpg\nmap_Ks spec.png\n\
+             newmtl lamp\nKd 1 1 1\nKe 2 1.5 1\nNi 1.33\nPr 0.2\nPm 1\nmap_Kd missing.png\n",
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join("m.obj"),
+            "mtllib m.mtl\nv 0 0 0\nv 1 0 0\nv 1 1 0\nv 0 1 0\nvt 0 0\nvt 1 0\nvt 1 1\nvt 0 1\nvn 0 0 1\n\
+             usemtl red\nf 1/1/1 2/2/1 3/3/1\nusemtl lamp\nf 1/1/1 3/3/1 4/4/1\nusemtl ghost\nf 2/2/1 3/3/1 4/4/1\n",
+        )
+        .unwrap();
+        let a = crate::import_asset(&dir.join("m.obj")).unwrap();
+        let names: Vec<&str> = a.parts.iter().map(|p| p.name.as_str()).collect();
+        assert_eq!(names, ["red", "lamp", "ghost"]);
+        assert!(a.parts[0].mesh.source_normals);
+        assert_eq!(a.parts[2].material, None);
+        let red = &a.materials[a.parts[0].material.unwrap()];
+        assert_eq!(red.base_color, [0.8, 0.1, 0.1]);
+        assert!((red.roughness - 0.5).abs() < 1e-6 && (red.alpha - 0.5).abs() < 1e-6);
+        let maps = red.maps.as_ref().unwrap();
+        let kd = maps.base_color.as_ref().unwrap();
+        assert!(kd.flip_y && kd.srgb && kd.path.ends_with("albedo.png"));
+        assert_eq!(kd.transform, [2.0, 0.0, 0.0, 0.0, 3.0, 0.0, 0.5, 0.0, 1.0]);
+        assert_eq!(maps.normal_scale, [0.4, 0.4]);
+        assert!(!maps.normal.as_ref().unwrap().srgb);
+        let lamp = &a.materials[a.parts[1].material.unwrap()];
+        assert_eq!((lamp.emission, lamp.emission_strength), ([2.0, 1.5, 1.0], 1.0));
+        assert!((lamp.ior - 1.33).abs() < 1e-6 && (lamp.roughness - 0.2).abs() < 1e-6 && lamp.metallic == 1.0);
+        assert!(lamp.maps.is_none());
+        let w = a.warnings.join("\n");
+        for needle in ["map_Ks", "missing.png", "usemtl 'ghost'"] {
+            assert!(w.contains(needle), "missing '{needle}' in:\n{w}");
+        }
+    }
+
+    #[test]
+    fn quantized_sparse_morph_and_skin_warning() {
+        let mut b = Bin::default();
+        // KHR_mesh_quantization: normalized SHORT positions (one triangle), u16 indices.
+        let pos: Vec<u8> = [0i16, 0, 0, 0, 32767, 0, 0, 0, 0, 32767, 0, 0]
+            .iter()
+            .flat_map(|x| x.to_le_bytes())
+            .collect();
+        let pv = b.view(&pos);
+        // Sparse morph target: vertex 2 moves by +1 in z.
+        let sidx = b.view(&2u16.to_le_bytes());
+        let sval = b.f32s(&[0.0, 0.0, 1.0]);
+        let gltf = json!({
+            "asset": {"version": "2.0"},
+            "extensionsRequired": ["KHR_mesh_quantization"],
+            "extensionsUsed": ["KHR_mesh_quantization"],
+            "scenes": [{"nodes": [0]}],
+            "nodes": [{"mesh": 0, "skin": 0}, {"name": "joint"}],
+            "skins": [{"joints": [1]}],
+            "animations": [{"channels": [], "samplers": []}],
+            "meshes": [{"weights": [0.5], "primitives": [{"attributes": {"POSITION": 0},
+                "targets": [{"POSITION": 1}]}]}],
+            "accessors": [
+                {"bufferView": pv, "componentType": 5122, "normalized": true, "count": 3, "type": "VEC3",
+                    "byteOffset": 0},
+                {"componentType": 5126, "count": 3, "type": "VEC3",
+                    "sparse": {"count": 1, "indices": {"bufferView": sidx, "componentType": 5123},
+                        "values": {"bufferView": sval}}}
+            ],
+            "bufferViews": b.1,
+            "buffers": [{"byteLength": b.0.len()}]
+        });
+        // Strided SHORT VEC3 elements are 6 bytes; set byteStride 8 like real quantized files.
+        let mut g = gltf;
+        g["bufferViews"][pv]["byteStride"] = json!(8);
+        let a = import_gltf_asset_bytes(&glb(&g, &b.0), None).unwrap();
+        let p = &a.parts[0].mesh.positions;
+        // glTF (x, y, z) -> NeoBlender (x, -z, y). Vertex 1 = (1, 0, 0); vertex 2 = (0, 1, 0) plus the morph
+        // delta 0.5 * (0, 0, 1) -> (0, -0.5, 1).
+        let close = |a: [f64; 3], b: [f64; 3]| (0..3).all(|k| (a[k] - b[k]).abs() < 1e-9);
+        assert!(close(p[1], [1.0, 0.0, 0.0]) && close(p[2], [0.0, -0.5, 1.0]), "{p:?}");
+        let w = a.warnings.join("\n");
+        assert!(w.contains("skin") && w.contains("animation"), "{w}");
+    }
 }

@@ -394,6 +394,66 @@ mod tests {
             }),
         }
     }
+    fn fixture(name: &str) -> Vec<u8> {
+        std::fs::read(format!(
+            "{}/../neoblender-export/testdata/{name}",
+            env!("CARGO_MANIFEST_DIR")
+        ))
+        .unwrap()
+    }
+
+    #[test]
+    fn decodes_png_and_jpeg_by_content_not_name() {
+        let near = |img: &Image, c: [u8; 3]| {
+            img.rgba
+                .chunks_exact(4)
+                .all(|p| (0..3).all(|k| (p[k] as i32 - c[k] as i32).abs() <= 3) && p[3] == 255)
+        };
+        let img = decode_image(&fixture("solid_8x8.jpg")).unwrap();
+        assert_eq!((img.width, img.height), (8, 8));
+        assert!(near(&img, [200, 100, 50]));
+        assert!(near(&decode_image(&fixture("gray_8x8.jpg")).unwrap(), [128, 128, 128]));
+        let prog = decode_image(&fixture("progressive_16x16.jpg")).unwrap();
+        assert!(prog.width == 16 && near(&prog, [10, 220, 90]));
+        let mut png_bytes = Vec::new();
+        {
+            let mut enc = png::Encoder::new(&mut png_bytes, 2, 1);
+            enc.set_color(png::ColorType::Rgb);
+            enc.set_depth(png::BitDepth::Eight);
+            enc.write_header()
+                .unwrap()
+                .write_image_data(&[1, 2, 3, 4, 5, 6])
+                .unwrap();
+        }
+        assert_eq!(decode_image(&png_bytes).unwrap().rgba, [1, 2, 3, 255, 4, 5, 6, 255]);
+        let webp = decode_image(b"RIFF\x10\0\0\0WEBPVP8 ").unwrap_err();
+        assert!(webp.contains("WebP"), "{webp}");
+        assert!(decode_image(b"\xABKTX 20\xBB\r\n").unwrap_err().contains("KTX2"));
+        // The file name does not matter: a JPEG saved as .png still decodes.
+        let dir = std::env::temp_dir().join(format!("nb_tex_test_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let p = dir.join("really_a_jpeg.png");
+        std::fs::write(&p, fixture("solid_8x8.jpg")).unwrap();
+        assert!(near(&load_image(p.to_str().unwrap()).unwrap(), [200, 100, 50]));
+    }
+
+    #[test]
+    fn gltf_occlusion_is_kept_but_not_applied() {
+        let dir = std::env::temp_dir().join(format!("nb_ao_test_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let p = dir.join("ao.jpg");
+        std::fs::write(&p, fixture("gray_8x8.jpg")).unwrap();
+        let mut spec = map(false, false, false).spec;
+        spec.path = p.to_string_lossy().into_owned();
+        let mut maps = MaterialMaps {
+            ao: Some(spec),
+            ..MaterialMaps::default()
+        };
+        assert!(LoadedMaps::load(&maps).ao.is_some());
+        maps.ao_indirect_only = true;
+        assert!(LoadedMaps::load(&maps).ao.is_none());
+    }
+
     #[test]
     fn uv_wrap_orientation_and_color_space() {
         let a = map(true, false, true);

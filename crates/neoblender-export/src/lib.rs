@@ -76,12 +76,9 @@ pub fn import_asset(path: &Path) -> Result<ImportedAsset, String> {
         .unwrap_or_default();
     match ext.as_str() {
         "glb" | "gltf" => import_gltf_asset(path),
-        "obj" | "stl" => {
-            let mesh = if ext == "obj" {
-                import_obj(path)?
-            } else {
-                import_stl(path)?
-            };
+        "obj" => obj_stl::import_obj_asset(path),
+        "stl" => {
+            let mesh = import_stl(path)?;
             Ok(ImportedAsset {
                 parts: vec![ImportedPart {
                     name: path.file_stem().and_then(|s| s.to_str()).unwrap_or("mesh").to_string(),
