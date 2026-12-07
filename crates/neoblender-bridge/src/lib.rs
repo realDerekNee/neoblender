@@ -69,6 +69,9 @@ pub struct BlenderInfo {
     pub pid: u32,
     #[serde(default)]
     pub active_scene: ActiveSceneStats,
+    /// `oneshot` when requests run in one Blender process each (daemon unavailable); absent for the daemon.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bridge_mode: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -306,16 +309,29 @@ struct BlenderScene<'a> {
     scene: &'a Scene,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     baked_rig_poses: BTreeMap<String, Vec<BakedRigFrame>>,
+    /// Blender `pole_angle` (radians) per rig and IK tip bone, as used by NeoBlender's solver.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    ik_pole_angles: BTreeMap<String, BTreeMap<String, f64>>,
 }
 
 impl<'a> BlenderScene<'a> {
     fn new(scene: &'a Scene) -> Self {
+        // Debug/parity option: NEOBLENDER_LIVE_IK=1 leaves rigs with IK targets unbaked, so the exported
+        // .blend keeps Blender's own (unmuted) IK constraint solving them (bench/ik_parity.py reference).
+        let live_ik = env::var("NEOBLENDER_LIVE_IK").is_ok_and(|v| !v.is_empty() && v != "0");
+        let ik_rigs: BTreeSet<_> = scene
+            .animations
+            .iter()
+            .filter(|track| live_ik && matches!(track.channel, AnimChannel::IkTarget { .. }))
+            .map(|track| track.target_id.clone())
+            .collect();
         let animated_rigs: BTreeSet<_> = scene
             .animations
             .iter()
             .filter(|track| {
                 !track.keyframes.is_empty()
                     && scene.rigs.contains_key(&track.target_id)
+                    && !ik_rigs.contains(&track.target_id)
                     && matches!(
                         track.channel,
                         AnimChannel::BoneRotDeg { .. } | AnimChannel::IkTarget { .. }
@@ -342,7 +358,15 @@ impl<'a> BlenderScene<'a> {
                 }
             }
         }
-        Self { scene, baked_rig_poses }
+        let mut ik_pole_angles: BTreeMap<String, BTreeMap<String, f64>> = BTreeMap::new();
+        for ((rig, tip), angle) in neoblender_kernel::ik_pole_angles(scene) {
+            ik_pole_angles.entry(rig).or_default().insert(tip, angle);
+        }
+        Self {
+            scene,
+            baked_rig_poses,
+            ik_pole_angles,
+        }
     }
 }
 
@@ -548,6 +572,17 @@ pub struct BlenderBridge {
     pub blender_bin: PathBuf,
     pub bridge_dir: PathBuf,
     is_bpy_python: bool,
+    /// Set once the resident daemon could not be used and one Blender process per request works instead.
+    oneshot: std::sync::Arc<std::sync::atomic::AtomicBool>,
+}
+
+/// `NEOBLENDER_BLENDER_MODE`: `daemon` (resident daemon only), `oneshot` (one Blender process per request,
+/// no socket) or unset/`auto` (daemon, falling back to one-shot when the daemon cannot start, e.g. an Agent
+/// sandbox that forbids local sockets or long-lived processes).
+fn bridge_mode() -> String {
+    env::var("NEOBLENDER_BLENDER_MODE")
+        .unwrap_or_default()
+        .to_ascii_lowercase()
 }
 
 impl BlenderBridge {
@@ -565,7 +600,13 @@ impl BlenderBridge {
             blender_bin,
             bridge_dir,
             is_bpy_python,
+            oneshot: Default::default(),
         })
+    }
+
+    /// True when requests run in one-shot Blender processes instead of the resident daemon.
+    pub fn is_oneshot(&self) -> bool {
+        self.oneshot.load(std::sync::atomic::Ordering::Relaxed)
     }
 
     /// Override the Unix socket path (useful for isolated daemon instances or tests).
@@ -586,8 +627,38 @@ impl BlenderBridge {
         PathBuf::from(p)
     }
 
-    /// Ensure the persistent headless Blender daemon is running and responsive on `socket_path`.
+    /// Ensure Blender can serve requests: the persistent headless daemon on `socket_path`, or (when that
+    /// cannot start and `NEOBLENDER_BLENDER_MODE` is not `daemon`) one Blender process per request.
     pub fn ensure_running(&self) -> Result<(), String> {
+        if self.is_oneshot() {
+            return Ok(());
+        }
+        let mode = bridge_mode();
+        if mode == "oneshot" {
+            self.rpc_oneshot("ping", json!({}), Duration::from_secs(120))?;
+            self.oneshot.store(true, std::sync::atomic::Ordering::Relaxed);
+            return Ok(());
+        }
+        match self.ensure_daemon() {
+            Ok(()) => Ok(()),
+            Err(e) if mode == "daemon" => Err(e),
+            Err(e) => match self.rpc_oneshot("ping", json!({}), Duration::from_secs(120)) {
+                Ok(_) => {
+                    let first = e.lines().next().unwrap_or("").chars().take(200).collect::<String>();
+                    eprintln!(
+                        "neoblender: Blender daemon unavailable ({first}); running one Blender process per request \
+                         instead (slower, no socket needed). Set NEOBLENDER_BLENDER_MODE=daemon to disable."
+                    );
+                    self.oneshot.store(true, std::sync::atomic::Ordering::Relaxed);
+                    Ok(())
+                }
+                Err(e2) => Err(format!("{e}\nOne-shot Blender fallback also failed: {e2}")),
+            },
+        }
+    }
+
+    /// Start (or reuse) the resident daemon.
+    fn ensure_daemon(&self) -> Result<(), String> {
         if !cfg!(unix) {
             return Err(WINDOWS_UNSUPPORTED.into());
         }
@@ -683,7 +754,11 @@ impl BlenderBridge {
 
     /// Ping the persistent daemon and retrieve Blender/GPU/scene telemetry.
     pub fn ping(&self) -> Result<BlenderInfo, String> {
-        let val = self.rpc_once("ping", json!({}), Duration::from_secs(5))?;
+        let val = if self.is_oneshot() {
+            self.rpc_oneshot("ping", json!({}), Duration::from_secs(120))?
+        } else {
+            self.rpc_once("ping", json!({}), Duration::from_secs(5))?
+        };
         serde_json::from_value(val).map_err(|e| format!("Failed to deserialize BlenderInfo from ping: {e}"))
     }
 
@@ -819,7 +894,7 @@ impl BlenderBridge {
 
     /// Cleanly shut down the persistent Blender daemon and wait for the socket to close.
     pub fn shutdown(&self) -> Result<(), String> {
-        if !self.socket_path.exists() {
+        if self.is_oneshot() || !self.socket_path.exists() {
             return Ok(());
         }
         let _ = self.rpc_once("shutdown", json!({}), Duration::from_secs(5));
@@ -838,6 +913,9 @@ impl BlenderBridge {
     // -----------------------------------------------------------------------
 
     fn rpc_with_autostart(&self, method: &str, params: Value, timeout: Duration) -> Result<Value, String> {
+        if self.is_oneshot() {
+            return self.rpc_oneshot(method, params, timeout);
+        }
         if self.socket_path.exists() {
             match self.rpc_once(method, params.clone(), timeout) {
                 Ok(v) => return Ok(v),
@@ -848,7 +926,129 @@ impl BlenderBridge {
             }
         }
         self.ensure_running()?;
+        if self.is_oneshot() {
+            return self.rpc_oneshot(method, params, timeout);
+        }
         self.rpc_once(method, params, timeout)
+    }
+
+    /// Run one request in its own Blender process (`worker.py --oneshot REQ RESP`): no socket, no resident
+    /// process. Costs one Blender start-up per request.
+    fn rpc_oneshot(&self, method: &str, params: Value, timeout: Duration) -> Result<Value, String> {
+        let worker_py = self.bridge_dir.join("worker.py");
+        if !worker_py.is_file() {
+            return Err(format!("worker.py not found at {}", worker_py.display()));
+        }
+        let id = NEXT_RPC_ID.fetch_add(1, Ordering::Relaxed);
+        let stem = env::temp_dir().join(format!("neoblender_oneshot_{}_{}", std::process::id(), id));
+        let req_path = stem.with_extension("req.json");
+        let resp_path = stem.with_extension("resp.json");
+        let log_path = stem.with_extension("log");
+        let req = json!({ "id": id, "method": method, "params": params });
+        fs::write(
+            &req_path,
+            serde_json::to_vec(&req).map_err(|e| format!("encode request: {e}"))?,
+        )
+        .map_err(|e| format!("Failed to write one-shot request {}: {e}", req_path.display()))?;
+        let cleanup = || {
+            let _ = fs::remove_file(&req_path);
+            let _ = fs::remove_file(&resp_path);
+        };
+        let log = fs::File::create(&log_path).ok();
+        let mut cmd = Command::new(&self.blender_bin);
+        if self.is_bpy_python {
+            cmd.arg(&worker_py);
+        } else {
+            cmd.arg("--background")
+                .arg("--factory-startup")
+                .arg("--python")
+                .arg(&worker_py)
+                .arg("--");
+        }
+        cmd.arg("--oneshot").arg(&req_path).arg(&resp_path).stdin(Stdio::null());
+        match log
+            .as_ref()
+            .and_then(|f| Some((f.try_clone().ok()?, f.try_clone().ok()?)))
+        {
+            Some((o, e)) => {
+                cmd.stdout(Stdio::from(o)).stderr(Stdio::from(e));
+            }
+            None => {
+                cmd.stdout(Stdio::null()).stderr(Stdio::null());
+            }
+        }
+        let mut child = match cmd.spawn() {
+            Ok(c) => c,
+            Err(e) => {
+                cleanup();
+                return Err(format!(
+                    "Failed to spawn one-shot Blender ({}): {e}",
+                    self.blender_bin.display()
+                ));
+            }
+        };
+        let deadline = Instant::now() + timeout;
+        let status = loop {
+            if let Ok(Some(st)) = child.try_wait() {
+                break Some(st);
+            }
+            if Instant::now() > deadline {
+                let _ = child.kill();
+                let _ = child.wait();
+                break None;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        };
+        let resp_text = fs::read_to_string(&resp_path);
+        cleanup();
+        let log_tail = || {
+            let t = fs::read_to_string(&log_path).unwrap_or_default();
+            let tail: String = t
+                .chars()
+                .rev()
+                .take(1500)
+                .collect::<Vec<_>>()
+                .into_iter()
+                .rev()
+                .collect();
+            tail
+        };
+        let resp_text = match (status, resp_text) {
+            (_, Ok(t)) => t,
+            (None, _) => {
+                return Err(format!(
+                    "One-shot Blender timed out after {timeout:?} on '{method}'.\nLog ({}):\n{}",
+                    log_path.display(),
+                    log_tail()
+                ))
+            }
+            (Some(st), Err(_)) => {
+                return Err(format!(
+                    "One-shot Blender exited with {st} without a response to '{method}'. Runtime: {}.\nLog ({}):\n{}",
+                    self.blender_bin.display(),
+                    log_path.display(),
+                    log_tail()
+                ))
+            }
+        };
+        let _ = fs::remove_file(&log_path);
+        let resp: Value = serde_json::from_str(resp_text.trim())
+            .map_err(|e| format!("Invalid one-shot response for '{method}': {e}"))?;
+        if resp.get("ok").and_then(|v| v.as_bool()).unwrap_or(false) {
+            let mut v = resp.get("result").cloned().unwrap_or(Value::Null);
+            if method == "ping" {
+                if let Some(o) = v.as_object_mut() {
+                    o.insert("bridge_mode".into(), json!("oneshot"));
+                }
+            }
+            Ok(v)
+        } else {
+            let err_msg = resp
+                .get("error")
+                .and_then(|v| v.as_str())
+                .unwrap_or("Unknown Blender error");
+            Err(format!("Blender RPC '{method}' failed: {err_msg}"))
+        }
     }
 
     #[cfg(not(unix))]
@@ -1221,6 +1421,7 @@ mod tests {
             dof_fstop: Some(5.6),
             dof_focus_dist: Some(6.0),
             auto_frame: None,
+            up_keys: Vec::new(),
         });
 
         // Animations: ALL 7 AnimChannel variants (Translation, RotationDeg, Scale,
@@ -1389,6 +1590,36 @@ mod tests {
         let decoded: Scene = serde_json::from_value(serialized).unwrap();
         assert_eq!(decoded.animations, scene.animations);
         assert!(BlenderScene::new(&Scene::new()).baked_rig_poses.is_empty());
+    }
+
+    /// Sandboxes that forbid local sockets or resident processes: every request runs in its own Blender
+    /// process (`worker.py --oneshot`). Same results as the daemon, no socket created.
+    #[test]
+    fn oneshot_bridge_exports_and_inspects_without_a_socket() {
+        let Ok(bridge) = BlenderBridge::discover(None) else {
+            eprintln!("skipped: no Blender runtime");
+            return;
+        };
+        let ts = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_millis();
+        let tmp_dir = PathBuf::from("/tmp").join(format!("nb_oneshot_test_{}_{}", std::process::id(), ts));
+        fs::create_dir_all(&tmp_dir).unwrap();
+        let sock_path = tmp_dir.join("never.sock");
+        let bridge = bridge.with_socket_path(sock_path.clone());
+        bridge.oneshot.store(true, Ordering::Relaxed);
+        let info = bridge.ping().expect("one-shot ping");
+        assert_eq!(info.bridge_mode.as_deref(), Some("oneshot"));
+        let scene = make_rich_test_scene();
+        let blend = tmp_dir.join("oneshot.blend");
+        bridge.compile_to_blend(&scene, &blend).expect("one-shot compile");
+        assert!(blend.is_file());
+        let insp = bridge.inspect_blend(&blend, None).expect("one-shot inspect");
+        assert!(
+            insp.objects.iter().any(|o| o.name == "floor"),
+            "floor missing: {:?}",
+            insp.objects.len()
+        );
+        assert!(!sock_path.exists(), "one-shot mode must not create a socket");
+        let _ = fs::remove_dir_all(&tmp_dir);
     }
 
     #[test]

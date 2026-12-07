@@ -11,17 +11,30 @@ import contextlib
 import json
 import math
 import os
+import struct
 import sys
 import types
 
 
 class Unsupported(Exception):
-    pass
+    # Every attempted unsupported operation is remembered, so a script that
+    # wraps one in try/except cannot silently continue down a path that real
+    # Blender would not take (Blender would have succeeded there).
+    raised = []
+
+    def __init__(self, *args):
+        super().__init__(*args)
+        Unsupported.raised.append(str(args[0]) if args else '')
 
 
 class Record:
     def __init__(self, **fields):
         self.__dict__.update(fields)
+
+    def user_clear(self):
+        # ID.user_clear(): zero the user count; current users keep referencing it.
+        if 'users' not in self.__dict__:raise Unsupported(f'{type(self).__name__}.user_clear')
+        self.__dict__['users']=0
 
     def __setattr__(self, key, value):
         if key not in self.__dict__:
@@ -214,6 +227,11 @@ class Quaternion(Vector):
         if self.length<1e-14:raise Unsupported('zero quaternion')
         return Quaternion(v/self.length for v in self)
     def negate(self):self[:]=[-v for v in self]
+    def make_compatible(self,other):
+        # Same rotation, sign nearest `other` (unit quaternions only).
+        other=Quaternion(other)
+        if abs(self.length-1.)>1e-6 or abs(other.length-1.)>1e-6:raise Unsupported('make_compatible of non-unit quaternions')
+        if self.dot(other)<0:self.negate()
     def __neg__(self):return Quaternion(-v for v in self)
     def to_matrix(self):
         w,x,y,z=self.normalized()
@@ -251,6 +269,7 @@ def decompose_trs(m):
 
 class Registry(list):
     attempted_custom_nodes=False
+    on_remove=None  # capture-installed datablock removal cascade
     def __init__(self, factory):
         super().__init__(); self.factory=factory
 
@@ -278,85 +297,172 @@ class Registry(list):
         if isinstance(item,Object):
             if item.type not in ('FACTORY','EMPTY'):item.data.users-=1
             if '_action' in item.__dict__:item.__dict__['_action'].users-=1
+            for c in list(item.__dict__.get('_collections',())):c.objects._drop(item)
             item.linked=False
+        elif Registry.on_remove is not None:Registry.on_remove(item)
         super().remove(item)
 
 
-class Sockets(dict):
+class Socket(Record):
+    def __init__(self,node,name,identifier,default,is_output):
+        fields=dict(name=name,identifier=identifier,node=node,is_output=is_output,enabled=True,hide=False)
+        if default is not None:fields['default_value']=default
+        super().__init__(**fields)
+    @property
+    def is_linked(self):
+        tree=getattr(self.node,'__dict__',{}).get('_tree')
+        return tree is not None and any(l.from_socket is self or l.to_socket is self for l in tree.links)
+    @property
+    def links(self):
+        tree=getattr(self.node,'__dict__',{}).get('_tree')
+        return [] if tree is None else [l for l in tree.links if l.from_socket is self or l.to_socket is self]
+
+
+class Sockets(list):
+    """bpy_prop_collection of node sockets: string keys match the identifier, then the name."""
+    def _find(self,key):
+        return next((s for s in self if s.identifier==key),None) or next((s for s in self if s.name==key),None)
     def __getitem__(self,key):
-        if isinstance(key,int):
-            # The supported Principled inputs are only a subset of RNA sockets.
-            # Indices beyond Alpha depend on Blender version and omitted sockets.
-            if 'Specular IOR Level' in self and not 0<=key<5:
-                raise Unsupported('unmapped Principled socket index; use named inputs')
-            return list(self.values())[key]
+        if isinstance(key,str):
+            found=self._find(key)
+            if found is None:raise KeyError(f'bpy_prop_collection[key]: key "{key}" not found')
+            return found
         return super().__getitem__(key)
+    def get(self,key,default=None):
+        found=self._find(key)
+        return default if found is None else found
+    def __contains__(self,key):
+        return self._find(key) is not None if isinstance(key,str) else any(s is key for s in self)
+    def keys(self):return [s.name for s in self]
+    def values(self):return list(self)
+    def items(self):return [(s.name,s) for s in self]
 
 
-def sockets(inputs):
-    return Sockets((k,Record(default_value=v)) for k,v in inputs.items())
-
-
-PRINCIPLED_INPUTS = {
-    'Base Color':(.8,.8,.8,1), 'Metallic':0., 'Roughness':.5, 'IOR':1.5, 'Alpha':1.,
-    'Specular IOR Level':.5, 'Transmission Weight':0., 'Coat Weight':0., 'Coat Roughness':.03,
-    'Emission Color':(0,0,0,1), 'Emission Strength':0.,
+# Blender 5.3 socket lists (name, identifier, default) in RNA order, so names,
+# identifiers and integer indices resolve like the real node.
+PRINCIPLED_SOCKETS=[('Base Color','Base Color',(.8,.8,.8,1.)),('Metallic','Metallic',0.),('Roughness','Roughness',.5),('IOR','IOR',1.5),
+    ('Alpha','Alpha',1.),('Thin Wall','Thin Wall',False),('Normal','Normal',(0.,0.,0.)),('Weight','Weight',0.),('Diffuse Roughness','Diffuse Roughness',0.),
+    ('Subsurface Weight','Subsurface Weight',0.),('Subsurface Radius','Subsurface Radius',(1.,.2,.1)),('Subsurface Scale','Subsurface Scale',.005),
+    ('Subsurface IOR','Subsurface IOR',1.4),('Subsurface Anisotropy','Subsurface Anisotropy',0.),('Specular IOR Level','Specular IOR Level',.5),
+    ('Specular Tint','Specular Tint',(1.,1.,1.,1.)),('Anisotropic','Anisotropic',0.),('Anisotropic Rotation','Anisotropic Rotation',0.),
+    ('Tangent','Tangent',(0.,0.,0.)),('Transmission Weight','Transmission Weight',0.),('Transmission Dispersion Scale','Transmission Dispersion Scale',0.),
+    ('Transmission Dispersion Abbe Number','Transmission Dispersion Abbe Number',20.),('Coat Weight','Coat Weight',0.),('Coat Roughness','Coat Roughness',.03),
+    ('Coat IOR','Coat IOR',1.5),('Coat Tint','Coat Tint',(1.,1.,1.,1.)),('Coat Normal','Coat Normal',(0.,0.,0.)),('Sheen Weight','Sheen Weight',0.),
+    ('Sheen Roughness','Sheen Roughness',.5),('Sheen Tint','Sheen Tint',(1.,1.,1.,1.)),('Emission Color','Emission Color',(1.,1.,1.,1.)),
+    ('Emission Strength','Emission Strength',0.),('Thin Film Thickness','Thin Film Thickness',0.),('Thin Film IOR','Thin Film IOR',1.33)]
+PRINCIPLED_INPUTS={name:default for name,_,default in PRINCIPLED_SOCKETS}
+NODE_SPECS={
+    'ShaderNodeBsdfPrincipled':('Principled BSDF','BSDF_PRINCIPLED',PRINCIPLED_SOCKETS,[('BSDF','BSDF')],dict(distribution='MULTI_GGX',subsurface_method='RANDOM_WALK')),
+    'ShaderNodeOutputMaterial':('Material Output','OUTPUT_MATERIAL',[('Surface','Surface',None),('Volume','Volume',None),('Displacement','Displacement',(0.,0.,0.)),('Thickness','Thickness',0.)],[],dict(is_active_output=True,target='ALL')),
+    'ShaderNodeTexCoord':('Texture Coordinate','TEX_COORD',[],[(n,n) for n in ('Generated','Normal','UV','Object','Camera','Window','Reflection')],dict(object=None,from_instancer=False)),
+    'ShaderNodeMapping':('Mapping','MAPPING',[('Vector','Vector',(0.,0.,0.)),('Location','Location',(0.,0.,0.)),('Rotation','Rotation',(0.,0.,0.)),('Scale','Scale',(1.,1.,1.))],[('Vector','Vector')],dict(vector_type='POINT')),
+    'ShaderNodeTexNoise':('Noise Texture','TEX_NOISE',[('Vector','Vector',(0.,0.,0.)),('W','W',0.),('Scale','Scale',5.),('Detail','Detail',2.),('Roughness','Roughness',.5),
+        ('Lacunarity','Lacunarity',2.),('Offset','Offset',0.),('Gain','Gain',1.),('Distortion','Distortion',0.)],[('Factor','Fac'),('Color','Color')],dict(noise_dimensions='3D',noise_type='FBM',normalize=True)),
+    'ShaderNodeMapRange':('Map Range','MAP_RANGE',[('Value','Value',1.),('From Min','From Min',0.),('From Max','From Max',1.),('To Min','To Min',0.),('To Max','To Max',1.),('Steps','Steps',4.),
+        ('Vector','Vector',(0.,0.,0.)),('From Min','From_Min_FLOAT3',(0.,0.,0.)),('From Max','From_Max_FLOAT3',(1.,1.,1.)),('To Min','To_Min_FLOAT3',(0.,0.,0.)),('To Max','To_Max_FLOAT3',(1.,1.,1.)),('Steps','Steps_FLOAT3',(4.,4.,4.))],
+        [('Result','Result'),('Vector','Vector')],dict(data_type='FLOAT',interpolation_type='LINEAR',clamp=True)),
+    'ShaderNodeBump':('Bump','BUMP',[('Strength','Strength',1.),('Distance','Distance',.001),('Filter Width','Filter Width',.1),('Height','Height',1.),('Normal','Normal',(0.,0.,0.))],[('Normal','Normal')],dict(invert=False)),
 }
 
 
+class Node(Record):
+    def __init__(self,bl_idname):
+        name,kind,inputs,outputs,props=NODE_SPECS[bl_idname]
+        super().__init__(name=name,type=kind,bl_idname=bl_idname,label='',location=(0.,0.),width=140.,hide=False,mute=False,select=False,**props)
+        self.__dict__['inputs']=Sockets(Socket(self,n,i,d,False) for n,i,d in inputs)
+        self.__dict__['outputs']=Sockets(Socket(self,n,i,None,True) for n,i in outputs)
+
+
+class NodeLinks(list):
+    def __init__(self,tree):super().__init__();self.tree=tree
+    def new(self,output,input,verify_limits=True,handle_dynamic_sockets=False):
+        nodes=self.tree.nodes
+        if not isinstance(output,Socket) or not isinstance(input,Socket) or not output.is_output or input.is_output or output.node not in nodes or input.node not in nodes:
+            raise Unsupported('node link between unsupported sockets')
+        if output.node is input.node:raise Unsupported('node self link')
+        # An input socket takes one link; Blender replaces the previous one.
+        self[:]=[l for l in self if l.to_socket is not input]
+        link=Record(from_socket=output,to_socket=input,from_node=output.node,to_node=input.node,is_valid=True,is_muted=False,is_hidden=False)
+        self.append(link);return link
+    def remove(self,link):super().remove(link)
+
+
 class MaterialNodes(Registry):
-    @staticmethod
-    def create(type):
-        if type=='ShaderNodeBsdfPrincipled':
-            return Record(name='Principled BSDF',type='BSDF_PRINCIPLED',inputs=sockets(PRINCIPLED_INPUTS),outputs=sockets({'BSDF':None}),location=(0,0),label='')
-        if type=='ShaderNodeOutputMaterial':
-            return Record(name='Material Output',type='OUTPUT_MATERIAL',inputs=sockets({'Surface':None,'Volume':None,'Displacement':None}),outputs=Sockets(),location=(0,0),label='',is_active_output=True)
-        Registry.attempted_custom_nodes=True
-        raise Unsupported('custom node graph')
-
-    def __init__(self):
-        super().__init__(self.create)
-        self.links=[]
-
+    def __init__(self,tree):
+        super().__init__(self.create);self.tree=tree
+    def create(self,type):
+        if type not in NODE_SPECS:raise Unsupported('custom node graph')
+        node=Node(type);node.__dict__['_tree']=self.tree;return node
+    def new(self,type):
+        return super().new(type)
     def clear(self):
-        super().clear();self.links.clear()
-
+        super().clear();self.tree.links.clear()
     def remove(self,item,do_unlink=False):
-        removed=list(item.inputs.values())+list(item.outputs.values())
-        self.links[:]=[(a,b) for a,b in self.links if a not in removed and b not in removed]
-        super().remove(item,do_unlink)
-
-    def link(self,output,input):
-        if not any(output is n.outputs.get('BSDF') for n in self if n.type=='BSDF_PRINCIPLED') or not any(input is n.inputs.get('Surface') for n in self if n.type=='OUTPUT_MATERIAL'):
-            Registry.attempted_custom_nodes=True
-            raise Unsupported('custom node graph link')
-        self.links[:]=[(a,b) for a,b in self.links if b is not input]
-        self.links.append((output,input))
+        self.tree.links[:]=[l for l in self.tree.links if l.from_node is not item and l.to_node is not item]
+        list.remove(self,item)
+    @property
+    def links(self):return self.tree.links
 
 
 class NodeTree(Record):
     def __init__(self, name, inputs):
         if name=='Principled BSDF':
-            nodes=MaterialNodes();p=nodes.new('ShaderNodeBsdfPrincipled');o=nodes.new('ShaderNodeOutputMaterial')
-            nodes.link(p.outputs['BSDF'],o.inputs['Surface'])
-            super().__init__(nodes=nodes,links=Record(new=nodes.link))
+            super().__init__(nodes=None,links=None,type='SHADER')
+            self.__dict__['links']=NodeLinks(self);self.__dict__['nodes']=MaterialNodes(self)
+            p=self.nodes.new('ShaderNodeBsdfPrincipled');o=self.nodes.new('ShaderNodeOutputMaterial')
+            p.location=(-200.,0.);o.location=(200.,0.)
+            self.links.new(p.outputs['BSDF'],o.inputs['Surface'])
         else:
-            node=Record(name=name,type='BACKGROUND',inputs=sockets(inputs))
+            node=Record(name=name,type='BACKGROUND',inputs=Sockets(Socket(None,k,k,v,False) for k,v in inputs.items()))
             super().__init__(nodes=Registry(None));self.nodes.append(node)
+
+
+def _value(v):
+    return tuple(float(x) for x in v) if isinstance(v,(list,tuple,Vector)) else v
+
+
+# Principled inputs whose non-default value changes nothing unless the gating
+# weight is nonzero (Blender evaluates them only inside that lobe).
+PRINCIPLED_GATED={'Subsurface Radius':'Subsurface Weight','Subsurface Scale':'Subsurface Weight','Subsurface IOR':'Subsurface Weight',
+    'Subsurface Anisotropy':'Subsurface Weight','Anisotropic Rotation':'Anisotropic','Transmission Dispersion Abbe Number':'Transmission Dispersion Scale',
+    'Coat IOR':'Coat Weight','Coat Tint':'Coat Weight','Sheen Roughness':'Sheen Weight','Sheen Tint':'Sheen Weight','Thin Film IOR':'Thin Film Thickness'}
+PRINCIPLED_MAPPED={'Base Color','Metallic','Roughness','IOR','Alpha','Specular IOR Level','Transmission Weight','Coat Weight','Coat Roughness','Emission Color','Emission Strength','Anisotropic'}
+# Never read when unlinked (shading normal / default tangent / hidden weight).
+PRINCIPLED_IGNORED_UNLINKED={'Normal','Tangent','Coat Normal','Weight'}
 
 
 class Material(Record):
     def __init__(self, name):
         super().__init__(name=name, users=0, use_nodes=True, diffuse_color=(.8,.8,.8,1), metallic=0., roughness=.5, node_tree=NodeTree('Principled BSDF', PRINCIPLED_INPUTS))
 
+    def __setattr__(self,key,value):
+        # Blender 5.x always shades with the node tree; use_nodes is a deprecated no-op.
+        if key=='use_nodes':return
+        super().__setattr__(key,value)
+
     def dump(self):
-        nodes=self.node_tree.nodes
-        q=PRINCIPLED_INPUTS.copy()
-        if self.use_nodes:
-            bsdf=[n for n in nodes if n.type=='BSDF_PRINCIPLED'];out=[n for n in nodes if n.type=='OUTPUT_MATERIAL']
-            if len(nodes)!=2 or len(bsdf)!=1 or len(out)!=1 or not out[0].is_active_output or nodes.links!=[(bsdf[0].outputs['BSDF'],out[0].inputs['Surface'])]:
-                raise Unsupported('material requires one connected Principled BSDF and Material Output')
-            q={k:v.default_value for k,v in bsdf[0].inputs.items()}
+        tree=self.node_tree;nodes=tree.nodes
+        outs=[n for n in nodes if n.type=='OUTPUT_MATERIAL']
+        if len(outs)!=1 or not outs[0].is_active_output or outs[0].target not in ('ALL','CYCLES'):raise Unsupported('material requires one active Material Output')
+        out=outs[0]
+        def link_into(sock):return next((l for l in tree.links if l.to_socket is sock),None)
+        surface=link_into(out.inputs['Surface'])
+        if surface is None or surface.from_node.type!='BSDF_PRINCIPLED' or surface.from_socket.identifier!='BSDF':
+            raise Unsupported('material requires one connected Principled BSDF and Material Output')
+        if any(link_into(out.inputs[k]) is not None for k in ('Volume','Displacement','Thickness')):raise Unsupported('material volume/displacement')
+        bsdf=surface.from_node
+        linked={s.name:link_into(s) for s in bsdf.inputs if link_into(s) is not None}
+        q={s.name:_value(s.default_value) for s in bsdf.inputs}
+        graph=self.graph(linked) if linked else None
+        for name,default in PRINCIPLED_INPUTS.items():
+            if name in PRINCIPLED_MAPPED or name in PRINCIPLED_IGNORED_UNLINKED or name in linked:continue
+            if name in PRINCIPLED_GATED and q[PRINCIPLED_GATED[name]]==PRINCIPLED_INPUTS[PRINCIPLED_GATED[name]]:continue
+            if q[name]!=_value(default):raise Unsupported(f'Principled input {name}')
+        if bsdf.distribution!='MULTI_GGX':raise Unsupported('Principled distribution')
+        aniso=float(q['Anisotropic'])
+        # Native anisotropy: default tangent, no rotation, opaque (Cycles also stretches
+        # transmission, which is not mapped).
+        if aniso!=0. and (not 0.<aniso<=1. or q['Anisotropic Rotation']!=0. or q['Transmission Weight']>0.):raise Unsupported('Principled anisotropy options')
         level=float(q['Specular IOR Level']);ior=float(q['IOR'])
         if not 0.<=level<=1. or ior<1.:raise Unsupported('Principled specular IOR range')
         # Opaque dielectric: level scales normal-incidence reflection by 2*level.
@@ -368,10 +474,59 @@ class Material(Record):
             f0=((ior-1.)/(ior+1.))**2*2.*level
             if f0>=1.:raise Unsupported('Principled specular reflectivity range')
             r=math.sqrt(f0);ior=(1.+r)/(1.-r)
-        return dict(name=self.name,base_color=q['Base Color'][:3] if self.use_nodes else self.diffuse_color[:3],
-            metallic=q['Metallic'] if self.use_nodes else self.metallic,roughness=q['Roughness'] if self.use_nodes else self.roughness,ior=ior,transmission=q['Transmission Weight'],
+        d=dict(name=self.name,base_color=q['Base Color'][:3],metallic=q['Metallic'],roughness=q['Roughness'],ior=ior,transmission=q['Transmission Weight'],
             clearcoat=q['Coat Weight'],clearcoat_roughness=q['Coat Roughness'],emission=q['Emission Color'][:3],
-            emission_strength=q['Emission Strength'],alpha=q['Alpha'])
+            emission_strength=q['Emission Strength'],alpha=q['Alpha'],anisotropic=aniso)
+        if graph:d['graph']=graph
+        return d
+
+    def graph(self,linked):
+        # Native subset (Cycles node math in the renderer): TexCoord.Object -> [Mapping POINT
+        # scale/location] -> Noise 3D fBM normalized Fac -> [Map Range FLOAT LINEAR] ->
+        # Roughness and/or -> Bump Height -> Normal. Anything else falls back.
+        if set(linked)-{'Roughness','Normal'}:raise Unsupported('custom node graph')
+        links=self.node_tree.links
+        def into(sock):return next((l for l in links if l.to_socket is sock),None)
+        def plain(node,allowed=()):
+            if any(into(x) is not None for x in node.inputs if x.identifier not in allowed):raise Unsupported('custom node graph input link')
+        def noise_of(link):
+            if link is None or link.from_node.type!='TEX_NOISE' or link.from_socket.identifier!='Fac':raise Unsupported('custom node graph')
+            return link.from_node
+        g={};noises=[]
+        if 'Roughness' in linked:
+            l=linked['Roughness']
+            if l.from_node.type=='MAP_RANGE':
+                mr=l.from_node
+                if l.from_socket.identifier!='Result' or mr.data_type!='FLOAT' or mr.interpolation_type!='LINEAR':raise Unsupported('Map Range mode')
+                plain(mr,('Value',))
+                v={k:float(mr.inputs[k].default_value) for k in ('From Min','From Max','To Min','To Max')}
+                g['roughness_map']=dict(from_min=v['From Min'],from_max=v['From Max'],to_min=v['To Min'],to_max=v['To Max'],clamp=bool(mr.clamp))
+                noises.append(noise_of(into(mr.inputs['Value'])))
+            else:
+                g['roughness_direct']=True;noises.append(noise_of(l))
+        if 'Normal' in linked:
+            l=linked['Normal'];b=l.from_node
+            if b.type!='BUMP' or l.from_socket.identifier!='Normal' or b.invert:raise Unsupported('normal graph')
+            plain(b,('Height',))
+            g['bump']=dict(strength=float(b.inputs['Strength'].default_value),distance=float(b.inputs['Distance'].default_value),filter_width=float(b.inputs['Filter Width'].default_value))
+            noises.append(noise_of(into(b.inputs['Height'])))
+        noise=noises[0]
+        if any(x is not noise for x in noises):raise Unsupported('several noise textures')
+        if noise.noise_dimensions!='3D' or noise.noise_type!='FBM' or not noise.normalize or float(noise.inputs['Distortion'].default_value)!=0.:raise Unsupported('noise texture mode')
+        plain(noise,('Vector',))
+        loc,scale=(0.,0.,0.),(1.,1.,1.)
+        src=into(noise.inputs['Vector'])
+        if src is not None and src.from_node.type=='MAPPING':
+            mp=src.from_node
+            if src.from_socket.identifier!='Vector' or mp.vector_type!='POINT' or _value(mp.inputs['Rotation'].default_value)!=(0.,0.,0.):raise Unsupported('mapping mode')
+            plain(mp,('Vector',))
+            loc,scale=_value(mp.inputs['Location'].default_value),_value(mp.inputs['Scale'].default_value)
+            src=into(mp.inputs['Vector'])
+        # Unlinked texture vectors default to Generated coordinates (not mapped natively).
+        if src is None or src.from_node.type!='TEX_COORD' or src.from_socket.identifier!='Object' or src.from_node.object is not None:raise Unsupported('texture coordinates')
+        n={k:float(noise.inputs[k].default_value) for k in ('Scale','Detail','Roughness','Lacunarity')}
+        g.update(mapping_location=list(loc),mapping_scale=list(scale),noise_scale=n['Scale'],detail=n['Detail'],roughness=n['Roughness'],lacunarity=n['Lacunarity'])
+        return g
 
 
 def face_normal(verts):
@@ -381,23 +536,28 @@ def face_normal(verts):
 
 
 def cone_polys(rb,rt,h,n,cap=True,cap_tris=False):
+    # Blender 5.3 create_cone/primitive layout (mirrors bpy.rs blender_cone): rings
+    # start at +Y, clockwise from +Z (x=r sin, y=r cos); cylinders interleave
+    # bottom/top, a cone lists ring then apex, an inverted cone apex first.
     n=int(n)
     if not (3<=n<=4096) or rb<0 or rt<0 or h<=0 or (rb==0 and rt==0):raise Unsupported('cone dimensions')
-    verts=[]; rings=[]; faces=[]
-    for r,z in ((rb,-h/2),(rt,h/2)):
-        ids=[]
-        for i in range(n if r else 1):
-            a=2*math.pi*i/n; ids.append(len(verts)); verts.append(Vector((r*math.cos(a),r*math.sin(a),z)))
-        rings.append(ids)
-    bot,top=rings
-    for i in range(n):
-        j=(i+1)%n
-        f=(bot[i],bot[j],top[0]) if len(top)==1 else (bot[0],top[j],top[i]) if len(bot)==1 else (bot[i],bot[j],top[j],top[i])
-        faces.append(f)
+    at=lambda r,i,z:Vector((r*math.sin(2*math.pi*i/n),r*math.cos(2*math.pi*i/n),z))
+    verts=[];faces=[]
+    if rb and rt:
+        for i in range(n):verts+=[at(rb,i,-h/2),at(rt,i,h/2)]
+        bot=[2*i for i in range(n)];top=[2*i+1 for i in range(n)]
+        faces=[(bot[i],top[i],top[(i+1)%n],bot[(i+1)%n]) for i in range(n)]
+    elif not rt:
+        verts=[at(rb,i,-h/2) for i in range(n)]+[Vector((0,0,h/2))]
+        bot=list(range(n));top=[]
+        faces=[(i,n,(i+1)%n) for i in range(n)]
+    else:
+        verts=[Vector((0,0,-h/2))]+[at(rt,i,h/2) for i in range(n)]
+        bot=[];top=[i+1 for i in range(n)]
+        faces=[(0,i+1,(i+1)%n+1) for i in range(n)]
     if cap:
-        for ids,z in ((bot,-h/2),(top,h/2)):
+        for ids,z in ((bot,-h/2),(list(reversed(top)),h/2)):
             if len(ids)<3:continue
-            ids=list(reversed(ids)) if z<0 else ids
             if cap_tris:
                 center=len(verts); verts.append(Vector((0,0,z)))
                 faces.extend((center,a,b) for a,b in zip(ids,ids[1:]+ids[:1]))
@@ -420,12 +580,13 @@ def primitive_polys(kind,p):
         for j in range(1,m):
             a=math.pi*j/m
             for i in range(n):
-                t=2*math.pi*i/n;v.append(Vector((r*math.sin(a)*math.cos(t),r*math.sin(a)*math.sin(t),r*math.cos(a))))
+                t=2*math.pi*i/n;v.append(Vector((r*math.sin(a)*math.sin(t),r*math.sin(a)*math.cos(t),r*math.cos(a))))
         end=len(v);v.append(Vector((0,0,-r)))
+        # Rings run clockwise from +Y like Blender's (positions; vertex order differs).
         for i in range(n):
-            j=(i+1)%n;fs.append((0,1+i,1+j))
-            for k in range(m-2):fs.append((1+k*n+i,1+(k+1)*n+i,1+(k+1)*n+j,1+k*n+j))
-            fs.append((end,1+(m-2)*n+j,1+(m-2)*n+i))
+            j=(i+1)%n;fs.append((0,1+j,1+i))
+            for k in range(m-2):fs.append((1+k*n+i,1+k*n+j,1+(k+1)*n+j,1+(k+1)*n+i))
+            fs.append((end,1+(m-2)*n+i,1+(m-2)*n+j))
         return v,fs
     if kind=='torus':
         R,r,n,m=p;n=int(n);m=int(m)
@@ -451,6 +612,257 @@ def vec_roll_to_mat3(vec,roll=0.):
     return (Matrix.Rotation(roll,3,(x,y,z)) @ b) if abs(roll)>1e-12 else b
 
 
+# Blender's legacy ("Standard") IK, ported from the R16 kernel solver so evaluated pose bones
+# match Blender (and the native kernel) mid-script: crates/neoblender-kernel/src/ik.rs (Jacobian
+# + SDLS, same constants, iteration and stopping rule) and the pose-tree build/apply of
+# kinematics.rs, in armature space. 3x3 matrices are row-major; column i is the frame's i-th axis.
+_I3=((1.,0.,0.),(0.,1.,0.),(0.,0.,1.))
+_PI4=math.pi/4
+
+
+def _m3mul(a,b):
+    return [[a[i][0]*b[0][j]+a[i][1]*b[1][j]+a[i][2]*b[2][j] for j in range(3)] for i in range(3)]
+
+
+def _m3t(m):return [[m[0][0],m[1][0],m[2][0]],[m[0][1],m[1][1],m[2][1]],[m[0][2],m[1][2],m[2][2]]]
+def _m3v(m,v):return [m[0][0]*v[0]+m[0][1]*v[1]+m[0][2]*v[2],m[1][0]*v[0]+m[1][1]*v[1]+m[1][2]*v[2],m[2][0]*v[0]+m[2][1]*v[1]+m[2][2]*v[2]]
+def _col(m,i):return [m[0][i],m[1][i],m[2][i]]
+def _cols(x,y,z):return [[x[0],y[0],z[0]],[x[1],y[1],z[1]],[x[2],y[2],z[2]]]
+def _cross(a,b):return [a[1]*b[2]-a[2]*b[1],a[2]*b[0]-a[0]*b[2],a[0]*b[1]-a[1]*b[0]]
+def _vlen(v):return math.sqrt(v[0]*v[0]+v[1]*v[1]+v[2]*v[2])
+
+
+def _vnorm(v):
+    n=_vlen(v)
+    return [v[0]/n,v[1]/n,v[2]/n] if n>1e-12 else [0.,0.,0.]
+
+
+def _axis_angle(axis,angle):
+    s=math.sin(angle);c=math.cos(angle);t=1.-c;x,y,z=axis
+    return [[c+x*x*t,x*y*t-z*s,x*z*t+y*s],[x*y*t+z*s,c+y*y*t,y*z*t-x*s],[x*z*t-y*s,y*z*t+x*s,c+z*z*t]]
+
+
+def _ik_rest_frame(d,roll):
+    # Bone rest orientation (vec_roll_to_mat3), kernel bone_rest_frame incl. its near -Y series.
+    x,y,z=_vnorm(d);theta=1.+y;alt=x*x+z*z
+    if theta>6.1e-3 or alt>2.5e-4*2.5e-4:
+        if theta<=6.1e-3:theta=alt*.5+alt*alt*.125
+        b=_cols([1.-x*x/theta,-x,-x*z/theta],[x,y,z],[-x*z/theta,-z,1.-z*z/theta])
+    else:b=_cols([-1.,0.,0.],[0.,-1.,0.],[0.,0.,1.])
+    return b if roll==0. else _m3mul(_axis_angle([x,y,z],roll),b)
+
+
+def _svd_thin(a,m,n):
+    # One-sided Jacobi: a (m x n, m>=n, row-major) = u diag(w) v^T.
+    u=list(a);v=[0.]*(n*n)
+    for i in range(n):v[i*n+i]=1.
+    for _ in range(64):
+        rotated=False
+        for p in range(n):
+            for q in range(p+1,n):
+                alpha=beta=gamma=0.
+                for r in range(m):
+                    x=u[r*n+p];y=u[r*n+q];alpha+=x*x;beta+=y*y;gamma+=x*y
+                if gamma==0. or abs(gamma)<=1e-15*math.sqrt(alpha*beta):continue
+                rotated=True
+                zeta=(beta-alpha)/(2.*gamma)
+                t=1. if zeta==0. else math.copysign(1.,zeta)/(abs(zeta)+math.sqrt(1.+zeta*zeta))
+                c=1./math.sqrt(1.+t*t);s=c*t
+                for r in range(m):
+                    x=u[r*n+p];y=u[r*n+q];u[r*n+p]=c*x-s*y;u[r*n+q]=s*x+c*y
+                for r in range(n):
+                    x=v[r*n+p];y=v[r*n+q];v[r*n+p]=c*x-s*y;v[r*n+q]=s*x+c*y
+        if not rotated:break
+    w=[0.]*n
+    for j in range(n):
+        norm=0.
+        for r in range(m):norm+=u[r*n+j]*u[r*n+j]
+        norm=math.sqrt(norm);w[j]=norm
+        if norm>0.:
+            for r in range(m):u[r*n+j]/=norm
+    return u,w,v
+
+
+def _sdls(jac,beta,rows,dof):
+    # Selectively damped least squares (Buss & Kim) joint update, as the kernel's sdls_update.
+    k=min(rows,dof)
+    if rows<dof:
+        jt=[0.]*(dof*rows)
+        for r in range(rows):
+            for c in range(dof):jt[c*rows+r]=jac[r*dof+c]
+        u,w,v=_svd_thin(jt,dof,rows);ju,jv=v,u
+    else:ju,w,jv=_svd_thin(jac,rows,dof)
+    col_norm=[]
+    for c in range(dof):
+        s=0.
+        for r in range(0,rows,3):
+            a=jac[r*dof+c];b=jac[(r+1)*dof+c];d=jac[(r+2)*dof+c];s+=math.sqrt(a*a+b*b+d*d)
+        col_norm.append(s)
+    dtheta=[0.]*dof;tmp=[0.]*dof
+    for i,wi in enumerate(w):
+        if wi<=1e-10:continue
+        inv=1./wi;alpha=0.;n_sum=0.
+        for r in range(0,rows,3):
+            u0=ju[r*k+i];u1=ju[(r+1)*k+i];u2=ju[(r+2)*k+i]
+            alpha+=u0*beta[r]+u1*beta[r+1]+u2*beta[r+2]
+            n_sum+=math.sqrt(u0*u0+u1*u1+u2*u2)
+        alpha*=inv;m_sum=0.;max_change=0.
+        for c in range(dof):
+            vc=jv[c*k+i];m_sum+=abs(vc)*col_norm[c];tmp[c]=vc*alpha;max_change=max(max_change,abs(tmp[c]))
+        m_sum*=inv
+        gamma=_PI4*n_sum/m_sum if n_sum<m_sum else _PI4
+        damp=gamma/max_change if gamma<max_change else 1.
+        for c in range(dof):dtheta[c]+=.8*min(damp,1.)*tmp[c]
+    max_angle=0.
+    for d in dtheta:max_angle=max(max_angle,abs(d))
+    if max_angle>_PI4:
+        s=_PI4/(_PI4+max_angle);dtheta=[d*s for d in dtheta]
+    return dtheta
+
+
+def _ik_solve(segs,goals,max_iterations=500):
+    # segs: [parent, start, rest, basis, length] (parents first); goals: (tip segment, position).
+    # Returns each segment's basis change (FK basis -> solved basis). Kernel ik::solve without poles.
+    reach=[_vlen(s[1])+s[4] for s in segs]
+    tasks=[]
+    for tip,pos in goals:
+        path=[tip];cur=tip
+        while segs[cur][0] is not None:cur=segs[cur][0];path.append(cur)
+        clamp=0.
+        for s in path:clamp+=reach[s]
+        tasks.append([tip,pos,1./len(goals),clamp/(2.*len(path)),path])
+    total=0.
+    for r in reach:total+=r
+    scale=1. if total==0. else struct.unpack('f',struct.pack('f',1./total))[0]
+    start=[[x*scale for x in s[1]] for s in segs];length=[s[4]*scale for s in segs]
+    for t in tasks:t[1]=[x*scale for x in t[1]];t[3]*=scale
+    basis=[s[3] for s in segs];orig=list(basis);n=len(segs)
+    rows=3*len(tasks);dof=3*n;jac=[0.]*(rows*dof);beta=[0.]*rows
+    gs=[None]*n;gr=[None]*n;ge=[None]*n
+    for iteration in range(max_iterations):
+        for i,s in enumerate(segs):
+            if s[0] is None:prot=_I3;pend=(0.,0.,0.)
+            else:prot=gr[s[0]];pend=ge[s[0]]
+            p=_m3v(prot,start[i]);gs[i]=[pend[0]+p[0],pend[1]+p[1],pend[2]+p[2]]
+            gr[i]=_m3mul(_m3mul(prot,s[2]),basis[i])
+            ge[i]=[gs[i][j]+gr[i][j][1]*length[i] for j in range(3)]
+        for t,(tip,goal,weight,clamp,path) in enumerate(tasks):
+            end=ge[tip];err=[goal[0]-end[0],goal[1]-end[1],goal[2]-end[2]];l=_vlen(err)
+            if l>clamp:err=[x*(clamp/l) for x in err]
+            beta[3*t:3*t+3]=[x*weight for x in err]
+            for s in path:
+                lever=[gs[s][0]-end[0],gs[s][1]-end[1],gs[s][2]-end[2]]
+                for a in range(3):
+                    d=_cross(lever,[gr[s][0][a]*weight,gr[s][1][a]*weight,gr[s][2][a]*weight]);c=3*s+a
+                    jac[3*t*dof+c]=d[0];jac[(3*t+1)*dof+c]=d[1];jac[(3*t+2)*dof+c]=d[2]
+        dtheta=_sdls(jac,beta,rows,dof)
+        for s in range(n):
+            dq=dtheta[3*s:3*s+3];angle=_vlen(dq)
+            if angle>=1e-20:basis[s]=_m3mul(basis[s],_axis_angle([x/angle for x in dq],angle))
+        norm=0.
+        for d in dtheta:norm=max(norm,abs(d))
+        if norm<1e-3 and iteration>10:break
+    return [_m3mul(_m3t(o),b) for o,b in zip(orig,basis)]
+
+
+def _ik_trees(parent,targets):
+    # Kernel build_ik_trees: Blender's pose trees (chains sharing a root merge when the root's
+    # tree has a target outside the new chain), in evaluation order. targets: (tip, chain_count).
+    in_chain=[False]*len(parent);by_root={}
+    for ti,(tip,count) in enumerate(targets):
+        chain=[];cur=tip
+        while cur is not None:
+            in_chain[cur]=True;chain.append(cur)
+            if len(chain)==count or len(chain)>255:break
+            cur=parent[cur]
+        seg=len(chain);trees=by_root.setdefault(chain[-1],[]);merge=None
+        for k,tree in enumerate(trees):
+            for tp,_ in tree[2]:
+                b=tree[0][tp]
+                if in_chain[b]:in_chain[b]=False
+                else:merge=k;break
+            if merge is not None:break
+        in_chain[tip]=False
+        if merge is None:
+            trees.append([chain[::-1],[None]+list(range(seg-1)),[(seg-1,ti)]]);continue
+        tree=trees.pop(merge);total=len(tree[0]);size=min(seg,total);a=i=0
+        while a<size and i<total:
+            while i<total and tree[0][i]!=chain[seg-a-1]:i+=1
+            if i>=total:break
+            while a<size and i<total and tree[0][i]==chain[seg-a-1]:a+=1;i+=1
+        extra=seg-a
+        tree[2].append((max(total+extra-1,0),ti))
+        if extra>0:
+            attach=parent[chain[extra-1]]
+            p=next((p for p in range(max(a-1,0),total) if tree[0][p]==attach),max(a-1,0))
+            for j in range(extra):
+                tree[0].append(chain[extra-j-1]);tree[1].append(p if j==0 else total+j-1)
+        trees.append(tree)
+    return [t for root in sorted(by_root) for t in by_root[root]]
+
+
+def _ik_pose(bones,bases,iks):
+    """Pose of an armature in armature space: FK from the pose bases, then every IK tree solved
+    with the legacy solver and applied like the kernel's solve_ik_tree. bones: (parent index,
+    rest frame, head, tail, length), parents first; bases: 3x3 pose rotations; iks: (tip,
+    chain_count, target position) sorted by tip. Returns per bone (frame, head, tail)."""
+    n=len(bones);F=[None]*n;head=[None]*n;tail=[None]*n
+    for i,(p,R,h,_,L) in enumerate(bones):
+        if p is None:F[i]=_m3mul(R,bases[i]);head[i]=list(h)
+        else:
+            pR=_m3t(bones[p][1]);F[i]=_m3mul(_m3mul(F[p],_m3mul(pR,R)),bases[i])
+            off=_m3v(F[p],_m3v(pR,[h[j]-bones[p][2][j] for j in range(3)]))
+            head[i]=[head[p][j]+off[j] for j in range(3)]
+        tail[i]=[head[i][j]+F[i][j][1]*L for j in range(3)]
+    parent=[b[0] for b in bones];rest=[b[1] for b in bones]
+    for tree_bones,tree_parent,tree_targets in _ik_trees(parent,[(t,c) for t,c,_ in iks]):
+        old_F=list(F);old_head=[list(h) for h in head]
+        root=tree_bones[0]
+        space=_I3
+        if parent[root] is not None:
+            pf=old_F[parent[root]];y=_vnorm(_col(pf,1));x0=_col(pf,0);d=x0[0]*y[0]+x0[1]*y[1]+x0[2]*y[2]
+            x=_vnorm([x0[j]-y[j]*d for j in range(3)]);space=_cols(x,y,_cross(x,y))
+        spaceT=_m3t(space);origin=old_head[root]
+        segs=[]
+        for a,b in enumerate(tree_bones):
+            p=parent[b]
+            if p is not None and a>0:
+                pose_p=old_F[p];rest_p=rest[p];start=_m3v(_m3t(old_F[p]),[old_head[b][j]-tail[p][j] for j in range(3)])
+            else:pose_p=space;rest_p=rest[p] if p is not None else _I3;start=[0.,0.,0.]
+            r=_m3mul(_m3t(rest_p),rest[b])
+            segs.append([tree_parent[a],start,r,_m3mul(_m3mul(_m3t(r),_m3t(pose_p)),old_F[b]),bones[b][4]])
+        goals=[(tip,_m3v(spaceT,[iks[t][2][j]-origin[j] for j in range(3)])) for tip,t in tree_targets]
+        change=[None]*n
+        for b,c in zip(tree_bones,_ik_solve(segs,goals,500)):change[b]=c
+        moved=[False]*n
+        for b in range(n):
+            p=parent[b];follow=p is not None and moved[p]
+            if change[b] is None and not follow:continue
+            f=old_F[b]
+            if follow:
+                carry=_m3mul(F[p],_m3t(old_F[p]));f=_m3mul(carry,f)
+                off=_m3v(carry,[old_head[b][j]-old_head[p][j] for j in range(3)])
+                head[b]=[head[p][j]+off[j] for j in range(3)]
+            if change[b] is not None:f=_m3mul(f,change[b])
+            F[b]=f;moved[b]=True
+            tail[b]=[head[b][j]+f[j][1]*bones[b][4] for j in range(3)]
+    return [(F[i],head[i],tail[i]) for i in range(n)]
+
+
+_IK_MEMO={}
+def _ik_pose_cached(bones,bases,iks):
+    key=(tuple((b[0],tuple(map(tuple,b[1])),tuple(b[2]),b[4]) for b in bones),tuple(tuple(map(tuple,m)) for m in bases),tuple((t,c,tuple(p)) for t,c,p in iks))
+    if key not in _IK_MEMO:_IK_MEMO[key]=_ik_pose(bones,bases,iks)
+    return _IK_MEMO[key]
+
+
+def _quat_m3(q):
+    w,x,y,z=q;n=math.sqrt(w*w+x*x+y*y+z*z)
+    if n<1e-12:raise Unsupported('zero pose bone quaternion')
+    w,x,y,z=w/n,x/n,y/n,z/n
+    return [[1-2*(y*y+z*z),2*(x*y-w*z),2*(x*z+w*y)],[2*(x*y+w*z),1-2*(x*x+z*z),2*(y*z-w*x)],[2*(x*z-w*y),2*(y*z+w*x),1-2*(x*x+y*y)]]
+
+
 class EditBone(Record):
     def __init__(self,name):
         super().__init__(name=name,head=Vector((0,0,0)),tail=Vector((0,1,0)),roll=0.,parent=None,use_connect=False)
@@ -472,7 +884,71 @@ class IKConstraint(Record):
 
 class PoseBone(Record):
     def __init__(self,name,bone,parent=None):
-        super().__init__(name=name,bone=bone,parent=parent,constraints=Registry(IKConstraint),lock_ik_x=False,lock_ik_y=False,lock_ik_z=False,rotation_mode='QUATERNION')
+        super().__init__(name=name,bone=bone,parent=parent,constraints=Registry(IKConstraint),lock_ik_x=False,lock_ik_y=False,lock_ik_z=False,rotation_mode='QUATERNION',
+            location=Vector((0.,0.,0.)),rotation_quaternion=Quaternion(),rotation_euler=Euler(),scale=Vector((1.,1.,1.)))
+        self.__dict__['_tracks']={};self.__dict__['_owner']=None
+
+    def __setattr__(self,key,value):
+        # Blender converts the stored rotation when the mode changes; only unrotated bones may switch.
+        if key=='rotation_mode' and value!=self.rotation_mode and not self.at_rest():raise Unsupported('rotation mode change of a posed bone')
+        super().__setattr__(key,value)
+
+    def at_rest(self):
+        return not self._tracks and list(self.location)==[0,0,0] and list(self.scale)==[1,1,1] and list(self.rotation_quaternion)==[1,0,0,0] and list(self.rotation_euler)==[0,0,0]
+
+    def basis_rotation(self):
+        if list(self.location)!=[0,0,0] or list(self.scale)!=[1,1,1]:raise Unsupported('pose bone location/scale')
+        if self.rotation_mode=='QUATERNION':return _quat_m3(self.rotation_quaternion)
+        if self.rotation_mode=='XYZ':return [list(r) for r in Euler(self.rotation_euler).to_matrix()]
+        if list(self.rotation_euler)!=[0,0,0]:raise Unsupported('pose bone rotation mode')
+        return [list(r) for r in _I3]
+
+    def keyframe_insert(self,data_path,frame,index=-1):
+        # Quaternion keys only; the export path checks them against the IK-evaluated pose.
+        if data_path!='rotation_quaternion' or index!=-1 or self.rotation_mode!='QUATERNION' or self._owner is None:raise Unsupported('pose bone keyframe channel')
+        interpolation=Object.keyframe_interpolation.keyframe_new_interpolation_type
+        if interpolation not in ('BEZIER','LINEAR','CONSTANT'):raise Unsupported('keyframe interpolation preference')
+        self._tracks.setdefault(data_path,{})[float(frame)]=Record(value=list(self.rotation_quaternion),interpolation=interpolation,index=index)
+        owner=self._owner
+        if '_action' not in owner.__dict__:
+            owner.__dict__['_action']=Record(name=owner.name+'Action',users=1,_fcurves=[],slot=Record())
+            Object.action_registry.append(owner.__dict__['_action'])
+        return True
+
+    @property
+    def matrix(self):
+        # Armature-space pose matrix of the last depsgraph evaluation (FK + Blender legacy IK).
+        if self._owner is None:raise Unsupported('PoseBone.matrix')
+        F,h,_=self._owner.evaluated_pose()[self.name]
+        return Matrix([[*F[0],h[0]],[*F[1],h[1]],[*F[2],h[2]],[0.,0.,0.,1.]])
+
+
+class EvaluatedPoseBone:
+    """Read-only pose bone of an evaluated armature (Object.evaluated_get)."""
+    __slots__=('_pb','_bones')
+    def __init__(self,pb,bones):object.__setattr__(self,'_pb',pb);object.__setattr__(self,'_bones',bones)
+    name=property(lambda s:s._pb.name)
+    bone=property(lambda s:s._pb.bone)
+    matrix=property(lambda s:s._pb.matrix)
+    parent=property(lambda s:None if s._pb.parent is None else s._bones[s._pb.parent.name])
+    def __setattr__(self,key,value):raise Unsupported(f'evaluated PoseBone.{key} assignment')
+    def __getattr__(self,key):raise Unsupported(f'evaluated PoseBone.{key}')
+
+
+def _sample_keys(points,frame,smooth_two_keys):
+    keys=sorted(points.items())
+    if frame<=keys[0][0]:return keys[0][1].value
+    if frame>=keys[-1][0]:return keys[-1][1].value
+    if frame in points:return points[frame].value
+    i=next(i for i,(f,_) in enumerate(keys) if f>frame)-1
+    fa,a=keys[i];fb,b=keys[i+1];t=(frame-fa)/(fb-fa)
+    if a.interpolation=='CONSTANT':t=0
+    elif a.interpolation=='BEZIER' and len(keys)==2 and smooth_two_keys:
+        # Two auto-clamped keys with constant extrapolation have flat handles a third of the
+        # way in, so x(u)=u and the curve is smoothstep (the kernel's 'bezier' easing).
+        t=t*t*(3.-2.*t)
+    elif a.interpolation!='LINEAR':raise Unsupported('frame_set between nonlinear keys')
+    return [x+(y-x)*t for x,y in zip(a.value,b.value)]
 
 
 class Armature(Record):
@@ -549,6 +1025,19 @@ class Mesh(Record):
             v,f=self.polygon_geometry()
             self.polygon_flags=[Record(use_smooth=self.smooth,vertices=tuple(face),normal=face_normal([v[i] for i in face]),index=i) for i,face in enumerate(f)]
         return self.polygon_flags
+
+    def set_sharp_from_angle(self,angle=math.pi):
+        # Blender: sharp_edge = dihedral angle above the threshold (replacing the
+        # previous attribute); face smooth flags are untouched. Validated for
+        # uniformly smooth meshes only, where no sharp_face tagging interferes.
+        flags={p.use_smooth for p in self.polygon_flags} if self.polygon_flags is not None else {self.smooth}
+        if flags!={True}:raise Unsupported('set_sharp_from_angle on flat faces')
+        if not 0<=angle<=math.pi:raise Unsupported('invalid sharp angle')
+        v,faces=self.polygon_geometry()
+        normals=[face_normal([v[i] for i in f]) for f in faces];edges={}
+        for i,f in enumerate(faces):
+            for a,b in zip(f,f[1:]+f[:1]):edges.setdefault(tuple(sorted((a,b))),[]).append(i)
+        self.sharp_edges=sorted(e for e,adj in edges.items() if len(adj)==2 and normals[adj[0]].angle(normals[adj[1]])>angle+1e-7)
 
     def smoothing(self):
         flags={p.use_smooth for p in self.polygon_flags} if self.polygon_flags is not None else {self.smooth}
@@ -689,7 +1178,63 @@ class Object(Record):
             new_bones.append((b,pb));by_name[b.name]=pb
         for b,pb in new_bones:
             if b.parent is not None:pb.parent=by_name.get(b.parent.name)
+            pb.__dict__['_owner']=self
         self.pose.bones.clear();self.pose.bones.extend(pb for _,pb in new_bones)
+
+    def pose_key(self):
+        # Every input of the armature's evaluated pose, read without evaluating (never raises):
+        # update_world records it; pose reads require it unchanged since that depsgraph update.
+        t=lambda v:tuple(v)
+        def obj(o):return id(o) if not isinstance(o,Object) else (id(o),t(o.location),t(o.rotation_euler),t(o.rotation_quaternion),o.rotation_mode,t(o.scale),id(o.parent),o.parent_type,len(o.constraints),bool(o.tracks))
+        return (obj(self),tuple((b.name,id(b.parent),t(b.head_local),t(b.tail_local),b.roll) for b in self.data.bones),
+            tuple((pb.name,id(pb.bone),id(pb.parent),pb.rotation_mode,t(pb.location),t(pb.rotation_quaternion),t(pb.rotation_euler),t(pb.scale),pb.lock_ik_x,pb.lock_ik_y,pb.lock_ik_z,
+                   tuple((c.type,obj(c.target),c.subtarget,id(c.pole_target),c.pole_subtarget,c.chain_count,c.use_tail,c.use_stretch,c.iterations,c.influence,c.mute) for c in pb.constraints)) for pb in self.pose.bones))
+
+    def pose_spec(self):
+        """Armature-space inputs of the legacy IK pose: (names, bones, bases, [(tip, chain, target)]).
+        Raises for anything the port (and the native kernel) does not model."""
+        if self.type!='ARMATURE' or self.parent is not None or self.tracks or self.constraints:raise Unsupported('pose of a parented/animated/constrained armature')
+        bones=list(self.data.bones);pbs=list(self.pose.bones)
+        if [b.name for b in bones]!=[pb.name for pb in pbs] or any(pb.bone is not b for b,pb in zip(bones,pbs)):raise Unsupported('pose out of sync with armature bones')
+        index={b.name:i for i,b in enumerate(bones)}
+        if len(index)!=len(bones):raise Unsupported('duplicate bone names')
+        spec=[]
+        for i,b in enumerate(bones):
+            p=index[b.parent.name] if b.parent is not None else None
+            if p is not None and p>=i:raise Unsupported('pose evaluation needs parent bones before children')
+            h=list(b.head_local);d=[x-y for x,y in zip(b.tail_local,h)];l=_vlen(d)
+            if l<1e-9 or 1.+d[1]/l<=6.1e-3:raise Unsupported('zero-length or -Y bone in pose evaluation')
+            spec.append((p,_ik_rest_frame(d,float(b.roll)),h,list(b.tail_local),max(l,1e-6)))
+        bases=[pb.basis_rotation() for pb in pbs]
+        world=self.world_matrix()
+        _,_,s=decompose_trs(world)
+        if max(s)-min(s)>1e-9*max(s):raise Unsupported('nonuniform armature scale in pose evaluation')
+        iks=[]
+        for i,pb in enumerate(pbs):
+            active=[c for c in pb.constraints if not c.mute and c.target is not None]
+            if len(active)>1:raise Unsupported('several IK constraints on one bone')
+            for c in active:
+                if c.subtarget or c.pole_target is not None or not c.use_tail or c.use_stretch or abs(c.influence-1.)>1e-6 or c.iterations!=500:raise Unsupported('unmapped IK constraint options')
+                tgt=c.target
+                if not isinstance(tgt,Object) or tgt.type!='EMPTY' or not tgt.linked or tgt.parent is not None or tgt.constraints or any(ch!='location' for ch in tgt.tracks):
+                    raise Unsupported('IK target requires unparented linked empty')
+                cnt=int(c.chain_count);cur=pb;n=0
+                while cur is not None and (cnt==0 or n<cnt):
+                    if cur.lock_ik_x or cur.lock_ik_y or cur.lock_ik_z:raise Unsupported('locked IK axis inside active IK chain')
+                    cur=cur.parent;n+=1
+                iks.append((i,cnt,tgt))
+        return [b.name for b in bones],spec,bases,iks,world
+
+    def ik_target_position(self,world,location):
+        # An unparented empty's world translation is its location; IK solves in armature space.
+        if all(abs(world[i][j]-(i==j))==0 for i in range(4) for j in range(4)):return list(location)
+        return list(world.inverted() @ Vector(location))
+
+    def evaluated_pose(self):
+        if self.__dict__.get('_pose_inputs')!=self.pose_key():raise Unsupported('pose bone matrix read without a depsgraph update')
+        names,spec,bases,iks,world=self.pose_spec()
+        pose=_ik_pose_cached(spec,bases,[(i,c,self.ik_target_position(world,t.location)) for i,c,t in iks])
+        return dict(zip(names,pose))
 
     def parent_world_matrix(self,use_evaluated=False,seen=None):
         if self.parent is None:return None
@@ -763,8 +1308,23 @@ class Object(Record):
     def matrix_world(self):return self.evaluated_world.copy()
 
     def evaluated_get(self,depsgraph):
+        if isinstance(depsgraph,Depsgraph) and self.type=='ARMATURE' and self.linked:
+            # Evaluated armature: read-only pose bones answering the evaluated (IK) pose.
+            bones=Registry(None)
+            bones.extend(EvaluatedPoseBone(pb,bones) for pb in self.pose.bones)
+            return EvaluatedObject(name=self.name,type='ARMATURE',data=self.data,pose=Record(bones=bones),matrix_world=self.matrix_world)
         if not isinstance(depsgraph,Depsgraph) or self.type!='MESH' or self.tracks or self.parent is not None:raise Unsupported('evaluated mesh requires a static unparented mesh')
         return depsgraph.snapshot(self)
+
+    def convert_space(self,pose_bone=None,matrix=None,from_space='WORLD',to_space='WORLD'):
+        # Pose space -> the bone's LOCAL (basis) space for default bone inheritance: the inverse of
+        # parent pose @ rest offset (or of the rest matrix for a root bone), times the matrix.
+        if self.type!='ARMATURE' or not isinstance(pose_bone,PoseBone) or pose_bone._owner is not self or (from_space,to_space)!=('POSE','LOCAL') or matrix is None:raise Unsupported('Object.convert_space')
+        m=Matrix(matrix)
+        if len(m)!=4:raise Unsupported('Object.convert_space')
+        b=pose_bone.bone;p=pose_bone.parent
+        base=b.matrix_local if p is None else p.matrix @ (p.bone.matrix_local.inverted() @ b.matrix_local)
+        return base.inverted() @ m
 
     def select_set(self,state): self.selected=state
     def keyframe_insert(self,data_path,frame,index=-1):
@@ -781,33 +1341,30 @@ class Object(Record):
         if interpolation not in ('BEZIER','LINEAR','CONSTANT'):raise Unsupported('keyframe interpolation preference')
         points[float(frame)]=Record(value=list(getattr(self,data_path)),interpolation=interpolation,index=index)
         if '_action' not in self.__dict__:
-            self.__dict__['_action']=Record(name=self.name+'Action',users=1, fcurves=[],slot=Record())
+            self.__dict__['_action']=Record(name=self.name+'Action',users=1, _fcurves=[],slot=Record())
             Object.action_registry.append(self.__dict__['_action'])
         return True
 
     @property
     def animation_data(self):
+        if self.type=='ARMATURE' and any(pb._tracks for pb in self.pose.bones):raise Unsupported('armature action access')
         if not self.tracks:return None
         action=self.__dict__['_action']; slot=action.slot
         curves=self.__dict__.setdefault('_curve_views',{})
         for k,p in self.tracks.items():
             if k not in curves:curves[k]=FCurve(k,p)
-        action.fcurves=list(curves.values()); return Record(action=action,action_slot=slot)
+        action._fcurves=list(curves.values()); return Record(action=action,action_slot=slot)
 
     def evaluate_frame(self,frame):
+        views=self.__dict__.get('_curve_views',{})
         for channel,points in self.tracks.items():
-            keys=sorted(points.items()); idx=keys[0][1].index
-            if frame<=keys[0][0]: v=keys[0][1].value
-            elif frame>=keys[-1][0]: v=keys[-1][1].value
-            elif frame in points:v=points[frame].value
-            else:
-                i=next(i for i,(f,_) in enumerate(keys) if f>frame)-1
-                fa,a=keys[i]; fb,b=keys[i+1]; t=(frame-fa)/(fb-fa)
-                if a.interpolation=='CONSTANT': t=0
-                elif a.interpolation!='LINEAR': raise Unsupported('frame_set between nonlinear keys')
-                v=[x+(y-x)*t for x,y in zip(a.value,b.value)]
+            idx=next(iter(points.values())).index
+            v=_sample_keys(points,frame,channel not in views or views[channel].extrapolation=='CONSTANT')
             if idx==-1:setattr(self,channel,v)
             else:getattr(self,channel)[idx]=v[idx]
+        if self.type=='ARMATURE':
+            for pb in self.pose.bones:
+                for channel,points in pb._tracks.items():setattr(pb,channel,_sample_keys(points,frame,False))
 
 
 class BMVert(Record):
@@ -1103,20 +1660,69 @@ def bmesh_bevel(bm,geom,offset,segments=1,profile=.5,affect='EDGES',offset_type=
     return Record()
 
 
+class CollectionObjects(list):
+    """Objects directly in one collection (bpy_prop_collection with link/unlink)."""
+    def __init__(self,owner,on_change):super().__init__();self.owner=owner;self.on_change=on_change
+    def link(self,o):
+        if not isinstance(o,Object):raise Unsupported('collection link of non-object')
+        # Blender: RuntimeError "Object ... already in collection ..."
+        if any(x is o for x in self):raise Unsupported('object already linked to collection')
+        self.append(o);o.__dict__.setdefault('_collections',[]).append(self.owner);self.on_change(o)
+    def unlink(self,o):
+        if not any(x is o for x in self):raise Unsupported('object not in collection')
+        self._drop(o);self.on_change(o)
+    def _drop(self,o):
+        self[:]=[x for x in self if x is not o]
+        o.__dict__['_collections']=[c for c in o.__dict__.get('_collections',[]) if c is not self.owner]
+    def get(self,name,default=None):return next((x for x in self if x.name==name),default)
+    def __getitem__(self,key):
+        if isinstance(key,str):
+            found=self.get(key)
+            if found is None:raise KeyError(f'bpy_prop_collection[key]: key "{key}" not found')
+            return found
+        return super().__getitem__(key)
+
+
+class Collection(Record):
+    def __init__(self,name,on_change):
+        super().__init__(name=name,objects=None,children=[],hide_render=False,hide_viewport=False)
+        self.__dict__['objects']=CollectionObjects(self,on_change)
+    @property
+    def all_objects(self):
+        out=list(self.objects)
+        for c in self.children:out.extend(o for o in c.all_objects if not any(o is x for x in out))
+        return out
+
+
+class LayerObjects(Record):
+    """view_layer.objects: the active object plus iteration over objects in the scene."""
+    def __init__(self,objects):
+        super().__init__(active=None);self.__dict__['_objects']=objects
+    def __iter__(self):return iter([o for o in self._objects if o.linked])
+    def __len__(self):return sum(1 for o in self._objects if o.linked)
+    def get(self,name,default=None):return next((o for o in self if o.name==name),default)
+
+
 class World(Record):
-    def __init__(self):
-        super().__init__(use_nodes=True,color=(.05,.05,.05),node_tree=NodeTree('Background',{'Color':(.05,.05,.05,1),'Strength':1.}))
+    def __init__(self,name='World'):
+        super().__init__(name=name,users=0,use_nodes=True,color=(.05,.05,.05),node_tree=NodeTree('Background',{'Color':(.05,.05,.05,1),'Strength':1.}))
+
+    def __setattr__(self,key,value):
+        # Blender 5.x worlds always render their node tree; use_nodes is a deprecated no-op.
+        if key=='use_nodes':return
+        super().__setattr__(key,value)
 
 
 def capture(src):
     # Fallback before executing scripts importing modules beyond the native subset. Scripts are trusted
     # input, not a security boundary; exporting is deferred so failed attempts cannot leave half-built files.
-    Registry.attempted_custom_nodes=False
+    Registry.attempted_custom_nodes=False;Unsupported.raised=[]
     tree=ast.parse(src)
     modules=('bpy','math','mathutils','bmesh','bpy_extras','bpy_extras.anim_utils','os','os.path')
     for n in ast.walk(tree):
         if isinstance(n, ast.Import) and any(x.name not in modules for x in n.names): raise Unsupported('external import')
         if isinstance(n, ast.ImportFrom) and n.module not in modules: raise Unsupported(f'import {n.module}')
+        if isinstance(n,ast.Call) and isinstance(n.func,ast.Name) and n.func.id=='__import__' and len(n.args)==1 and not n.keywords and isinstance(n.args[0],ast.Constant) and n.args[0].value in modules:continue
         if isinstance(n,ast.Call) and isinstance(n.func,ast.Name) and n.func.id in ('open','exec','eval','__import__','compile','input'): raise Unsupported('external side effects')
     # Whole-mesh smooth/flat shading and uniform translation are independent of
     # tessellation. Lower only recognized loops whose loop variable is never read
@@ -1171,14 +1777,39 @@ def capture(src):
         if not isinstance(bm,BMesh):raise Unsupported('BMesh normal recalculation')
         if not bm.operations:recalc_face_normals(bm,list(bm.faces))
         return {}
-    data=Record(objects=Registry(Object),materials=Registry(Material),meshes=Registry(Mesh),armatures=Registry(Armature),actions=Registry(None),curves=Registry(Curve),
+    data=Record(objects=Registry(Object),materials=Registry(Material),meshes=Registry(Mesh),armatures=Registry(Armature),actions=Registry(None),curves=Registry(Curve),worlds=Registry(World),
         cameras=Registry(lambda name:Record(name=name,users=0,kind='CAMERA',lens=50.,lens_unit='MILLIMETERS',sensor_fit='AUTO',sensor_width=36.,type='PERSP',clip_start=.1,clip_end=1000.)),
         lights=Registry(lambda name,type:Record(name=name,users=0,kind='LIGHT',type=type,energy=10.,color=(1,1,1),shape='DISK',size=.25,size_y=.25,shadow_soft_size=.1,spot_size=math.pi/4,spot_blend=.15,angle=math.radians(.526))))
-    def link(o):
-        if o.linked:raise Unsupported('object already linked to collection')
-        o.linked=True
-    collection=Record(objects=Record(link=link))
-    render=Record(engine='CYCLES',resolution_x=1920,resolution_y=1080,resolution_percentage=100,fps=24,fps_base=1.,filepath='',film_transparent=False,image_settings=Record(file_format='PNG'))
+    def relink(o):
+        # In the scene iff some collection reachable from the scene collection holds it.
+        o.linked=any(any(x is o for x in c.objects) for c in scene_collections())
+    def scene_collections():
+        out=[collection];i=0
+        while i<len(out):out.extend(out[i].children);i+=1
+        return out
+    collection=Collection('Scene Collection',relink)
+    id_registries=('objects','meshes','materials','armatures','curves','cameras','lights','actions','worlds')
+    def on_remove(item):
+        if not any(any(x is item for x in getattr(data,k)) for k in id_registries):return
+        # Blender's ID removal (do_unlink): objects using removed object data are
+        # deleted with it; material slots referencing a removed material empty out.
+        for o in list(data.objects):
+            if o.type!='EMPTY' and o.data is item:data.objects.remove(o)
+        if isinstance(item,Material):
+            for m in list(data.meshes)+list(data.curves):m.materials[:]=[None if x is item else x for x in m.materials]
+        if item is scene.world:scene.world=None
+    Registry.on_remove=on_remove
+    def batch_remove(ids):
+        for item in list(ids):
+            reg=next((getattr(data,k) for k in id_registries if any(x is item for x in getattr(data,k))),None)
+            if reg is None:raise Unsupported('batch_remove of unknown datablock')
+            reg.remove(item)
+    data.__dict__['batch_remove']=batch_remove
+    active_collection=[collection]
+    def link(o):active_collection[0].objects.link(o)
+    # Blender 5.3 factory settings render with EEVEE; only an explicit CYCLES
+    # scene is rendered natively (glTF exports do not depend on the engine).
+    render=Record(engine='BLENDER_EEVEE',resolution_x=1920,resolution_y=1080,resolution_percentage=100,fps=24,fps_base=1.,filepath='',film_transparent=False,image_settings=Record(file_format='PNG'))
     scene=Record(collection=collection,cursor=Record(location=Vector((0,0,0))),world=World(),camera=None,frame_start=1,frame_end=250,frame_current=1,render=render,cycles=Record(samples=32,use_denoising=True,device='CPU'),view_settings=Record(view_transform='AgX',look='None',exposure=0.,gamma=1.))
     def update_world():
         # bpy's RNA matrix_world is the last evaluated dependency-graph
@@ -1186,13 +1817,15 @@ def capture(src):
         # synchronise it; custom mesh linking and property writes do not.
         for o in data.objects:
             if o.linked:o.evaluated_world=o.world_matrix()
+            # The pose (FK + IK) is evaluated from these inputs when a pose bone is read.
+            if o.type=='ARMATURE':o.__dict__['_pose_inputs']=o.pose_key() if o.linked else None
     def frame_set(frame,subframe=0.):
         if subframe!=0. or frame!=int(frame) or frame<0:raise Unsupported('noninteger or negative scene frame')
         scene.frame_current=int(frame)
         for o in data.objects:o.evaluate_frame(frame)
         update_world()
     scene.__dict__['frame_set']=frame_set
-    active=Record(active=None)
+    active=LayerObjects(data.objects)
     class Context(Record):
         def evaluated_depsgraph_get(self):
             update_world()
@@ -1211,16 +1844,36 @@ def capture(src):
         def selected_objects(self): return [o for o in data.objects if o.selected]
     Object.keyframe_interpolation=Record(keyframe_new_interpolation_type='BEZIER')
     Object.action_registry=data.actions
-    context=Context(scene=scene,collection=collection,preferences=Record(edit=Object.keyframe_interpolation),view_layer=Record(objects=active,update=update_world))
-    # Default Blender datablocks are represented by markers; unmodified factory objects require real Blender.
-    for name in ('Cube','Camera','Light'):
-        o=data.objects.new(name,Record(kind='FACTORY')); o.linked=True; o.selected=name=='Cube'
-        if o.selected: active.active=o
+    Context.collection=property(lambda self:active_collection[0])
+    context=Context(scene=scene,preferences=Record(edit=Object.keyframe_interpolation),view_layer=Record(objects=active,update=update_world))
+    def factory_scene():
+        # Blender 5.3 factory startup (verified by dumping it): "Collection" holds the
+        # 2 m Cube (material "Material"), Camera and point Light; Cube selected/active.
+        child=Collection('Collection',relink);collection.children.append(child);active_collection[0]=child
+        data.materials.new('Dots Stroke');mat=data.materials.new('Material')
+        mesh=data.meshes.new('Cube')
+        mesh.from_pydata([(1,1,1),(1,1,-1),(1,-1,1),(1,-1,-1),(-1,1,1),(-1,1,-1),(-1,-1,1),(-1,-1,-1)],[],
+                         [(0,4,6,2),(3,2,6,7),(7,6,4,5),(5,1,3,7),(1,0,2,3),(5,4,0,1)])
+        mesh.materials.append(mat)
+        cube=data.objects.new('Cube',mesh);child.objects.link(cube);cube.selected=True;active.active=cube
+        cam_data=data.cameras.new('Camera');cam_data.clip_end=100.
+        cam=data.objects.new('Camera',cam_data);cam.location=(7.358891487121582,-6.925790786743164,4.958309173583984)
+        cam.rotation_euler=(1.1093189716339111,0.,0.8149281740188599);child.objects.link(cam);scene.camera=cam
+        light_data=data.lights.new('Light','POINT');light_data.energy=1000.;light_data.shadow_soft_size=.1
+        light=data.objects.new('Light',light_data);light.location=(4.076245307922363,1.0054539442062378,5.903861999511719)
+        light.rotation_euler=(0.6503279805183411,0.055217113345861435,1.8663908243179321);child.objects.link(light)
+        scene.world=data.worlds.new('World')
+        scene.world.node_tree.nodes[0].inputs['Color'].default_value=(0.05087608844041824,)*3+(1.,)
+        update_world()
     mode_state=['OBJECT']
     def reset(use_empty=False):
-        if not use_empty: raise Unsupported('non-empty factory reset')
-        for k in ('objects','meshes','armatures','materials','lights','cameras','actions','curves'): getattr(data,k).clear()
-        active.active=None; scene.camera=None; scene.world=World(); scene.cursor.location=(0,0,0); mode_state[0]='OBJECT'
+        for k in ('objects','meshes','armatures','materials','lights','cameras','actions','curves','worlds'): getattr(data,k).clear()
+        collection.objects.clear();collection.children.clear();active_collection[0]=collection
+        data.worlds.clear()
+        # use_empty keeps only scenes/windows/workspaces: scene.world is None.
+        active.active=None; scene.camera=None; scene.world=None; scene.cursor.location=(0,0,0); mode_state[0]='OBJECT'
+        if not use_empty:factory_scene()
+    factory_scene()
     def mode_set(mode='OBJECT'):
         if mode not in ('OBJECT','EDIT','POSE'):raise Unsupported(f'mode_set {mode}')
         if mode_state[0]=='EDIT' and mode!='EDIT':
@@ -1311,8 +1964,24 @@ def capture(src):
         if not o or o.type!='MESH': raise Unsupported('modifier active mesh')
         m=o.modifiers[modifier]
         if m is not o.modifiers[0]: raise Unsupported('out-of-order modifier application')
-        o.data.operations.append(json.loads(json.dumps(dump_modifier(o,m,set())))); o.modifiers.remove(m)
+        o.data.operations.append(json.loads(json.dumps(dump_modifier(o,m,set()))))
+        if m.type=='BOOLEAN':o.data.materials[:]=merge_slots(o.data.materials,evaluated_slots(m.object))
+        o.modifiers.remove(m)
         update_world()
+    def merge_slots(target,operand):
+        # Blender's EXACT/MANIFOLD Boolean result keeps every face's material
+        # index but appends the operand's slots; an object without slots
+        # contributes one empty slot (verified against Blender 5.3).
+        out=list(target) or [None]
+        for x in (list(operand) or [None]):
+            if not any(x is y for y in out):out.append(x)
+        return out
+    def evaluated_slots(o,seen=frozenset()):
+        if id(o) in seen:raise Unsupported('cyclic boolean modifier')
+        slots=list(o.data.materials)
+        for m in o.modifiers:
+            if m.type=='BOOLEAN' and isinstance(m.object,Object) and m.object.type=='MESH':slots=merge_slots(slots,evaluated_slots(m.object,seen|{id(o)}))
+        return slots
     def dump_modifier(o,m,stack):
         if m.type=='BEVEL' and m.__dict__.get('_clamp_explicit'):
             v,f=o.data.polygon_geometry()
@@ -1336,15 +2005,26 @@ def capture(src):
         mods=[v for v in o.modifiers if not (skip_armature and v.type=='ARMATURE')]
         if any(v.type=='ARMATURE' for v in mods):raise Unsupported('unhandled ARMATURE modifier')
         ops=m.operations+[dump_modifier(o,v,stack) for v in mods]
-        if mixed or m.sharp_edges:
+        sharp=m.sharp_edges
+        if o.__dict__.get('_auto_smooth') is not None:
+            # Blender 5.x "Smooth by Angle" modifier: last in the stack, evaluated for
+            # renders and export_apply=True; the default glTF export skips it.
+            if len(stack)>1 or mods:raise Unsupported('Smooth by Angle modifier with other modifiers or as Boolean operand')
+            if auto_smooth_mode[0]!='base':
+                if mixed or sharp:sharp=sorted(set(map(tuple,sharp))|set(angle_sharp_edges(m,o.__dict__['_auto_smooth'])))
+                else:
+                    # Uniformly smooth faces: the kernel's split normals mark edges sharper
+                    # than the angle, on the evaluated topology (e.g. after an applied bevel).
+                    return dict(primitive=m.primitive,vertices=m._verts,faces=m.faces,smooth=True,smooth_angle=o.__dict__['_auto_smooth'],operations=ops)
+        if mixed or sharp:
             if len(stack)>1 or any(op['type'] not in ('AFFINE','TRANSFORM') for op in ops):raise Unsupported('mixed smoothing with topology-changing operation')
             v,f=m.polygon_geometry()
             return dict(primitive=None,vertices=v,faces=f,smooth=True,face_smooth=flags or [m.smooth]*len(f),
-                        sharp_edges=m.sharp_edges,operations=[])
+                        sharp_edges=sharp,operations=[])
         return dict(primitive=m.primitive,vertices=m._verts,faces=m.faces,smooth=m.smoothing(),operations=ops)
     def evaluated_snapshot(o):
         g=json.loads(json.dumps(geometry(o,set()),allow_nan=False))
-        return EvaluatedObject(name=o.name,geometry=g,materials=list(o.data.materials))
+        return EvaluatedObject(name=o.name,geometry=g,materials=evaluated_slots(o))
     def new_from_object(evaluated,preserve_all_data_layers=False,depsgraph=None):
         if not isinstance(evaluated,EvaluatedObject) or preserve_all_data_layers or (depsgraph is not None and not isinstance(depsgraph,Depsgraph)):raise Unsupported('evaluated mesh options')
         g=evaluated.geometry;m=data.meshes.new(evaluated.name)
@@ -1370,8 +2050,9 @@ def capture(src):
             data.objects.remove(o)
         update_world()
         return {'FINISHED'}
-    def shade_smooth():
+    def shade_smooth(_auto=False):
         for o in context.selected_objects:
+            if o.type=='MESH' and not _auto and o.__dict__.get('_auto_smooth') is not None:raise Unsupported('shade_smooth with Smooth by Angle modifier')
             if o.type=='MESH':
                 o.data.smooth=True
                 if o.data.polygon_flags is not None:
@@ -1383,22 +2064,36 @@ def capture(src):
             if o.type!='MESH':raise Unsupported('angle smoothing nonmesh')
             if o.modifiers:raise Unsupported('angle smoothing after unapplied modifiers')
             m=o.data
-            v,faces=m.polygon_geometry()
-            normals=[face_normal([v[i] for i in f]) for f in faces]
-            edges={}
-            for i,f in enumerate(faces):
-                for a,b in zip(f,f[1:]+f[:1]):
-                    edges.setdefault(tuple(sorted((a,b))),[]).append(i)
             sharp=set(map(tuple,m.sharp_edges)) if keep_sharp_edges else set()
-            for e,adj in edges.items():
-                if len(adj)==2 and normals[adj[0]].angle(normals[adj[1]])>angle+1e-7:sharp.add(e)
-            m.sharp_edges=sorted(sharp)
+            m.sharp_edges=sorted(sharp|set(angle_sharp_edges(m,angle)))
             m.smooth=True
             for p in m.polygons:p.use_smooth=True
         update_world()
         return {'FINISHED'}
+    def angle_sharp_edges(m,angle):
+        v,faces=m.polygon_geometry()
+        normals=[face_normal([v[i] for i in f]) for f in faces]
+        edges={}
+        for i,f in enumerate(faces):
+            for a,b in zip(f,f[1:]+f[:1]):
+                edges.setdefault(tuple(sorted((a,b))),[]).append(i)
+        return [e for e,adj in edges.items() if len(adj)==2 and normals[adj[0]].angle(normals[adj[1]])>angle+1e-7]
+    auto_smooth_mode=[None]
+    def set_auto_smooth_mode(mode):
+        if not any(o.__dict__.get('_auto_smooth') is not None for o in data.objects if o.linked):return
+        if auto_smooth_mode[0] not in (None,mode):raise Unsupported('Smooth by Angle modifier both applied and unapplied in outputs')
+        auto_smooth_mode[0]=mode
     def shade_auto_smooth(angle=math.pi/6):
-        return shade_by_angle(angle,True)
+        # Blender 5.x: faces become smooth and a "Smooth by Angle" NODES modifier is
+        # added (repeated calls retune it). Renders and export_apply=True evaluate it;
+        # the default glTF export writes the smooth base mesh. Resolved in geometry().
+        if not 0<=angle<=math.pi:raise Unsupported('invalid smooth angle')
+        for o in context.selected_objects:
+            if o.type!='MESH':raise Unsupported('auto smooth nonmesh')
+            if any(m.type!='ARMATURE' for m in o.modifiers):raise Unsupported('Smooth by Angle after other modifiers')
+            o.__dict__['_auto_smooth']=angle
+        shade_smooth(_auto=True)
+        return {'FINISHED'}
     exports=[]; snapshots=[]
     def defer(flag,path):
         if any(e[0]==flag for e in exports): raise Unsupported('multiple exports of the same kind')
@@ -1413,8 +2108,15 @@ def capture(src):
         if kwargs.get('use_selection',False) and any(not o.selected for o in data.objects if o.linked and o.type=='MESH'):raise Unsupported('selection-only export of partial scene')
         ik_target_ids={id(c.target) for o in data.objects if o.linked and o.type=='ARMATURE' for pb in o.pose.bones for c in pb.constraints if not c.mute and c.target is not None}
         if not kwargs.get('export_animations',True) and (any(o.tracks for o in data.objects) or ik_target_ids):raise Unsupported('animation export disabled with animated scene')
-        if kwargs.get('export_bake_animation') is False and ik_target_ids:raise Unsupported('export_bake_animation=False with IK rig')
-        if kwargs.get('export_apply') is False and any(o.modifiers for o in data.objects):raise Unsupported('non-applied modifiers in export')
+        # An armature action is sampled with its constraints (IK) evaluated, like a baked export.
+        sample_pose=any_pose_keyed()
+        if sample_pose and not kwargs.get('export_force_sampling',True):raise Unsupported('unsampled glTF export of pose keyframes')
+        # Blender's glTF default (export_apply=False) writes the *unmodified* mesh while
+        # renders evaluate the stack; the native IR holds one evaluated mesh.
+        if not kwargs.get('export_apply',False) and (reason:=unapplied_glb_reason()):raise Unsupported(reason)
+        set_auto_smooth_mode('angle' if kwargs.get('export_apply',False) else 'base')
+        # A baked export samples the IK-evaluated pose: the native solver is Blender's legacy
+        # IK (R16 kernel ik.rs, <0.001 mm on every frame), so no fallback is needed.
         if 'export_force_sampling' in kwargs or 'export_frame_range' in kwargs:
             for o in data.objects:
                 for channel,points in o.tracks.items():
@@ -1428,14 +2130,64 @@ def capture(src):
                     if kwargs.get('export_frame_range',False) and (frames[0]!=scene.frame_start or frames[-1]!=scene.frame_end):raise Unsupported('animation clip requires additional sampling')
                     if frames[0]!=scene.frame_start:raise Unsupported('animation first frame differs from scene start')
         include_cameras=bool(kwargs.get('export_cameras',False))
-        if any(e[0]=='--out' and (len(e)>2)!=include_cameras for e in exports):raise Unsupported('mixed GLB camera export options')
+        if include_cameras and any(x['rolled'] for o in data.objects if o.linked and o.type=='CAMERA' for x in camera_samples(o)):
+            raise Unsupported('glTF camera export of a rolling camera')
+        if any(e[0]=='--out' and ('--include-cameras-glb' in e[2:])!=include_cameras for e in exports):raise Unsupported('mixed GLB camera export options')
         result=defer('--out',filepath)
         if include_cameras:exports[-1].append('--include-cameras-glb')
+        # Blender's baked export samples the IK-evaluated pose into per-bone channels.
+        if (kwargs.get('export_bake_animation',False) or sample_pose) and ik_target_ids:exports[-1].append('--glb-bake-ik')
         return result
-    def save(filepath): return defer('--blend',filepath)
+    def ik_constraints():
+        return [c for o in data.objects if o.linked and o.type=='ARMATURE' for pb in o.pose.bones for c in pb.constraints if not c.mute and c.target is not None]
+    def pose_keyed(o):return o.type=='ARMATURE' and any(pb._tracks for pb in o.pose.bones)
+    def any_pose_keyed():return any(pose_keyed(o) for o in data.objects if o.linked)
+    def target_location_at(t,frame):
+        loc=list(t.location);pts=t.tracks.get('location')
+        if pts:
+            views=t.__dict__.get('_curve_views',{})
+            v=_sample_keys(pts,frame,'location' not in views or views['location'].extrapolation=='CONSTANT')
+            idx=next(iter(pts.values())).index
+            if idx==-1:loc=list(v)
+            else:loc[idx]=v[idx]
+        return loc
+    def check_pose(o):
+        # Native rigs carry no FK channels (IK from the rest pose, baked per frame). Pose bone keys
+        # are native only if Blender's sampled export -- IK on top of the keyed pose at every frame --
+        # equals that: e.g. scripts keying the IK solution they read back (manual IK bakes).
+        if not pose_keyed(o):
+            if any(not pb.at_rest() for pb in o.pose.bones):raise Unsupported('posed armature bones without keyframes')
+            return
+        names,spec,bases,iks,world=o.pose_spec()
+        if not iks:raise Unsupported('pose bone keyframes without IK')
+        pbs=list(o.pose.bones);rest=[[list(r) for r in _I3] for _ in pbs]
+        frames=sorted({f for pb in pbs for pts in pb._tracks.values() for f in pts})
+        if frames[0]!=scene.frame_start or frames[-1]!=scene.frame_end:raise Unsupported('pose keyframes not spanning the scene frame range')
+        if any(not pb._tracks and bases[i]!=rest[i] for i,pb in enumerate(pbs)):raise Unsupported('static pose rotation alongside pose keyframes')
+        worst=0.
+        for f in sorted(set(range(scene.frame_start,scene.frame_end+1))|{scene.frame_current}):
+            targets=[(i,c,o.ik_target_position(world,target_location_at(t,f))) for i,c,t in iks]
+            keyed=[_quat_m3(_sample_keys(pb._tracks['rotation_quaternion'],f,False)) if pb._tracks else rest[i] for i,pb in enumerate(pbs)]
+            for (F1,h1,t1),(F2,h2,t2) in zip(_ik_pose_cached(spec,rest,targets),_ik_pose_cached(spec,keyed,targets)):
+                worst=max(worst,max(abs(a-b) for r1,r2 in zip(F1,F2) for a,b in zip(r1,r2)),max(abs(a-b) for a,b in zip(h1+t1,h2+t2)))
+        if worst>1e-6:raise Unsupported('pose bone keyframes differ from the IK-evaluated pose')
+    def unapplied_glb_reason():
+        for o in data.objects:
+            if not o.linked or o.type!='MESH':continue
+            if any(m.type!='ARMATURE' for m in o.modifiers):return 'glTF export without export_apply keeps modifiers unapplied'
+        return None
+    def save(filepath):
+        if any(o.__dict__.get('_auto_smooth') is not None for o in data.objects if o.linked):raise Unsupported('Smooth by Angle modifier in .blend')
+        if any_pose_keyed():raise Unsupported('.blend export of pose bone keyframes')
+        if any(x['rolled'] for o in data.objects if o.linked and o.type=='CAMERA' for x in camera_samples(o)):raise Unsupported('.blend export of a rolling camera')
+        # The native .blend compiler rebuilds plain Principled materials only.
+        if any(o.linked and o.type=='MESH' and o.data.materials and o.data.materials[0] is not None and len(o.data.materials[0].node_tree.links)>1 for o in data.objects):raise Unsupported('.blend export of a node-graph material')
+        return defer('--blend',filepath)
     def render_still(write_still=False,animation=False):
         if not write_still or animation or not render.filepath or render.image_settings.file_format!='PNG': raise Unsupported('render mode')
         p=render.filepath if render.filepath.lower().endswith('.png') else render.filepath+'.png'
+        if render.engine!='CYCLES':raise Unsupported('script render with a non-Cycles engine')
+        set_auto_smooth_mode('angle')
         return defer('--pathtrace',p)
     bpy=types.ModuleType('bpy'); bpy.data=data; bpy.context=context
     bpy.ops=Record(mesh=Record(primitive_cube_add=cube,primitive_cylinder_add=cylinder,primitive_uv_sphere_add=sphere,primitive_cone_add=cone,primitive_torus_add=torus,primitive_plane_add=plane),
@@ -1448,7 +2200,7 @@ def capture(src):
     extras=types.ModuleType('bpy_extras'); extras.__path__=[]; anim=types.ModuleType('bpy_extras.anim_utils')
     def channelbag(action,slot):
         if slot is not action.slot: raise Unsupported('action slot')
-        return Record(fcurves=action.fcurves)
+        return Record(fcurves=action._fcurves)
     anim.action_get_channelbag_for_slot=channelbag; extras.anim_utils=anim
     sys.modules['bpy_extras']=extras; sys.modules['bpy_extras.anim_utils']=anim
     bm=types.ModuleType('bmesh'); bm.new=BMesh; bm.ops=Record(recalc_face_normals=recalc_face_normals,translate=bmesh_translate,scale=bmesh_scale,create_cube=bmesh_cube,create_cone=bmesh_cone,transform=bmesh_transform,extrude_face_region=bmesh_extrude,remove_doubles=bmesh_remove_doubles,spin=bmesh_spin,bevel=bmesh_bevel,triangulate=bmesh_triangulate)
@@ -1475,9 +2227,10 @@ def capture(src):
                 rotation=m.to_3x3()
                 forward=rotation @ Vector((0,0,-1)); up=rotation @ Vector((0,1,0))
                 right=forward.cross(Vector((0,0,1)))
-                if right.length<1e-8 or right.normalized().cross(forward).dot(up)<1-1e-8:
-                    raise Unsupported('animated camera roll/pole requires sampled up vectors')
-                samples.append(dict(frame=frame,position=pos,target=pos+forward))
+                # World-up cameras keep the position/target form; rolled or pole-facing
+                # poses also carry the sampled camera up vector.
+                rolled=right.length<1e-8 or right.normalized().cross(forward).dot(up)<1-1e-8
+                samples.append(dict(frame=frame,position=pos,target=pos+forward,up=up.normalized(),rolled=rolled))
         finally:
             for x,loc,rot,quat in saved:x.location,x.rotation_euler,x.rotation_quaternion=loc,rot,quat
         return samples
@@ -1514,6 +2267,7 @@ def capture(src):
             if o.parent is not None or o.tracks or o.constraints or o.modifiers:raise Unsupported('parented/animated/constrained armature')
             if not o.data.bones:raise Unsupported('empty armature')
             o.sync_pose()
+            check_pose(o)
             bone_names={b.name for b in o.data.bones}
             if len(bone_names)!=len(o.data.bones):raise Unsupported('duplicate bone names')
             by_name={b.name:b for b in o.data.bones}
@@ -1560,7 +2314,6 @@ def capture(src):
         for o in data.objects:
             if not o.linked: continue
             if o.type=='ARMATURE': continue
-            if o.type=='FACTORY': raise Unsupported('factory objects retained')
             if o.type not in ('MESH','EMPTY','CAMERA','LIGHT'):raise Unsupported('unconverted nonmesh datablock')
             if o.type=='EMPTY':
                 if o.constraints:raise Unsupported('constraints on empty')
@@ -1568,8 +2321,8 @@ def capture(src):
                 if id(o) in target_empties:
                     if o.tracks or o.parent is not None or any(x.parent is o for x in data.objects):raise Unsupported('animated/parented TRACK_TO target')
                     continue # keep the prior baked static camera target representation
-                if id(o) in ik_target_empties:
-                    continue # exported via rig ik_tracks
+                # IK targets stay ordinary (animated) empties: Blender's glTF exports their
+                # action; the rig's ik_tracks copy the same keys for native solving.
             for fc in o.__dict__.get('_curve_views',{}).values():
                 if fc.extrapolation=='CONSTANT':continue
                 if fc.extrapolation!='LINEAR' or not fc.points or min(fc.points)>scene.frame_start or max(fc.points)<scene.frame_end:
@@ -1583,7 +2336,6 @@ def capture(src):
                 if any(c.target is None or not c.target.linked for c in o.constraints):raise Unsupported('unlinked TRACK_TO target')
                 location,rotation,scale=decompose_trs(o.world_matrix())
             if o.parent is not None and o.type=='CAMERA':
-                if not o.constraints:raise Unsupported('parented camera requires a roll-preserving TRACK_TO')
                 if o.parent.type!='EMPTY' or not o.parent.linked:raise Unsupported('camera parent requires linked empty')
                 location,rotation,scale=decompose_trs(o.world_matrix())
             elif o.parent is not None and o.parent.type=='ARMATURE':
@@ -1620,11 +2372,13 @@ def capture(src):
             obj=dict(name=o.name,kind=o.type,location=location,rotation=rotation,scale=scale,visible=not o.hide_render,parent=parent_name,rig_attach=rig_attach)
             if o.type in ('MESH','EMPTY'):
                 m=o.data
-                if m is not None and len(m.materials)>1: raise Unsupported('multiple mesh material slots')
+                # No per-face material indices are representable natively, so
+                # every face uses slot 0; further slots are unused (as in Blender).
+                slot0=m.materials[0] if m is not None and m.materials else None
                 for channel,points in o.tracks.items():
                     index=next(iter(points.values())).index
                     if index!=-1 and any(any(v.value[i]!=getattr(o,channel)[i] for i in range(3) if i!=index) for v in points.values()): raise Unsupported('changing unkeyed components')
-                obj.update((skin_geometry if skin_geometry is not None else geometry(o,set(),skip_armature=skip_armature)) if o.type=='MESH' else dict(primitive=None),material=(m.materials[0].dump() if m.materials else Material('default').dump()) if o.type=='MESH' else None,tracks={k:[dict(frame=f,**v.__dict__) for f,v in sorted(points.items())] for k,points in o.tracks.items()})
+                obj.update((skin_geometry if skin_geometry is not None else geometry(o,set(),skip_armature=skip_armature)) if o.type=='MESH' else dict(primitive=None),material=(slot0.dump() if slot0 is not None else Material('default').dump()) if o.type=='MESH' else None,tracks={k:[dict(frame=f,**v.__dict__) for f,v in sorted(points.items())] for k,points in o.tracks.items()})
             else:
                 if o.type=='CAMERA' and (o.data.lens_unit!='MILLIMETERS' or o.data.sensor_fit!='AUTO'):raise Unsupported('camera lens unit')
                 obj['data']=o.data.__dict__; obj['active_camera']=o is scene.camera
@@ -1632,13 +2386,20 @@ def capture(src):
                 elif o.tracks:raise Unsupported('animated light')
             objects.append(obj)
         if len({o['name'] for o in objects})!=len(objects): raise Unsupported('duplicate object names')
-        if render.film_transparent or scene.view_settings.gamma!=1 or scene.view_settings.look != 'None' or scene.view_settings.view_transform not in ('AgX','Standard') or render.engine!='CYCLES': raise Unsupported('unmapped render/color settings')
-        w=scene.world; bg=w.node_tree.nodes[0].inputs
-        return dict(objects=objects,rigs=rigs,world_color=list(bg['Color'].default_value[:3] if w.use_nodes else w.color),world_strength=bg['Strength'].default_value if w.use_nodes else 1.,
+        if render.film_transparent or scene.view_settings.gamma!=1 or scene.view_settings.look != 'None' or scene.view_settings.view_transform not in ('AgX','Standard'): raise Unsupported('unmapped render/color settings')
+        if render.engine not in ('CYCLES','BLENDER_EEVEE','BLENDER_EEVEE_NEXT','BLENDER_WORKBENCH'):raise Unsupported('render engine')
+        w=scene.world
+        if w is not None and (not isinstance(w,World) or len(w.node_tree.nodes)!=1):raise Unsupported('world node graph')
+        bg=w.node_tree.nodes[0].inputs if w is not None else {'Color':Record(default_value=(0,0,0,1)),'Strength':Record(default_value=0.)}
+        auto=any(o.__dict__.get('_auto_smooth') is not None for o in data.objects if o.linked)
+        return dict(default_glb_unsupported=unapplied_glb_reason() or ('Smooth by Angle modifier applied for renders, not by default glTF' if auto and auto_smooth_mode[0]!='base' else None) or ('glTF export samples the IK pose of the armature action' if any_pose_keyed() else None),
+            default_render_unsupported='Smooth by Angle modifier skipped by the source glTF export' if auto and auto_smooth_mode[0]=='base' else None,
+            objects=objects,rigs=rigs,world_color=list(bg['Color'].default_value[:3]),world_strength=bg['Strength'].default_value,
             timeline=dict(fps=render.fps/render.fps_base,start_frame=scene.frame_start,end_frame=scene.frame_end),
             settings=dict(width=render.resolution_x*render.resolution_percentage//100,height=render.resolution_y*render.resolution_percentage//100,samples=scene.cycles.samples,frame=scene.frame_current,look=scene.view_settings.view_transform,exposure=scene.view_settings.exposure,denoise=scene.cycles.use_denoising))
     with contextlib.redirect_stdout(sys.stderr): exec(compile(tree,'<bpy-compat>','exec'),{'__name__':'__main__','__nb_uniform_smooth':uniform_smooth,'__nb_translate_axis':translate_axis,'__nb_recalc_all':recalc_all})
     if Registry.attempted_custom_nodes:raise Unsupported('custom node graph (including attempted caught construction)')
+    if Unsupported.raised:raise Unsupported(f'unsupported operation caught by the script: {Unsupported.raised[0]}')
     result=describe()
     if any(s!=json.dumps(result,sort_keys=True,allow_nan=False) for s in snapshots): raise Unsupported('scene changed after deferred export')
     result['exports']=exports

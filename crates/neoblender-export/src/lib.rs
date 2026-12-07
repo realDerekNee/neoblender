@@ -301,7 +301,8 @@ mod tests {
 
         // Re-import via import_glb and verify vertex count, triangle count, and AABB conservation
         let imported = import_glb(&glb_path).expect("import_glb");
-        assert_eq!(imported.positions.len(), 5 * 8);
+        // The cube's 90 degree edges exceed its smoothing angle: 4 corners per face, like Blender.
+        assert_eq!(imported.positions.len(), 5 * 24);
         assert_eq!(imported.indices.len(), 5 * 12);
         assert_eq!(imported.normals.len(), imported.positions.len());
         assert_eq!(imported.uvs.len(), imported.positions.len());

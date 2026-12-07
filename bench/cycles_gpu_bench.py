@@ -37,6 +37,10 @@ scene.render.resolution_percentage = 100
 scene.render.use_persistent_data = True
 scene.render.image_settings.file_format = "PNG"
 scene.render.image_settings.compression = 0
+if "dither" in args:
+    # Blender dithers 8-bit output by default (intensity 1). References built from float buffers are undithered,
+    # which puts a ~53.6 dB floor under every comparison; pass "dither": 0 to compare like with like.
+    scene.render.dither_intensity = float(args["dither"])
 den = args.get("denoiser", "OPTIX")
 scene.cycles.use_denoising = den != "NONE"
 if den != "NONE":

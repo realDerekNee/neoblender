@@ -2,7 +2,7 @@
 
 **AI-native, Blender-compatible 3D engine — headless modeling, animation, and physically based rendering in Rust.**
 
-NeoBlender combines a **~3 MB pure-Rust kernel** (watertight CSG booleans, multi-loop bevels, Loop subdivision, FK/FABRIK IK & constraints, Metal 4 wavefront path tracing, and a hand-written Metal UNet denoiser) with an optional persistent headless Blender bridge for full artist-editable `.blend` workflows.
+NeoBlender combines a **~3 MB pure-Rust kernel** (watertight CSG booleans, multi-loop bevels, Loop subdivision, FK + Blender-matching IK & constraints, Metal 4 wavefront path tracing, and a hand-written Metal UNet denoiser) with an optional persistent headless Blender bridge for full artist-editable `.blend` workflows.
 
 
 ## Quickstart — three entrances, one native scene IR
@@ -78,9 +78,15 @@ neoblender inspect out/scene.blend --json
 neoblender blender shutdown
 ```
 
-Blender and three.js use local subprocesses and sockets. An Agent sandbox
-may prohibit starting Blender or binding a local HTTP listener for browser
-capture; a crash or `EACCES/EPERM` is not evidence of a bad scene. Stop
+Blender and three.js use local subprocesses and sockets. If the resident
+Blender daemon cannot start (for example an Agent sandbox forbids local
+sockets or long-lived processes), Blender commands automatically run one
+Blender process per request instead: same `.blend`/inspect results, about a
+second slower per command, no socket. `neoblender blender ping --json` then
+reports `"bridge_mode": "oneshot"`; `NEOBLENDER_BLENDER_MODE=oneshot|daemon`
+forces either mode. A sandbox may still prohibit starting Blender at all or
+binding a local HTTP listener for browser capture; a crash or `EACCES/EPERM`
+is not evidence of a bad scene. Stop
 dependent steps until preflight/capture succeeds. Ask for the normal
 execution permission for the specific failing command, then retry; don't
 disable the sandbox or change security settings. The three.js helper resolves
@@ -98,6 +104,39 @@ neoblender three import 'interop/three/fixtures/index.html?case=product&variant=
 neoblender render out/three.json --pathtrace out/three.png --out out/three.glb -s 4 --json
 ```
 
+### Warm renders: `neoblender daemon`
+
+Every `neoblender eval` / `render` process starts the GPU from scratch (Metal
+device, kernels and denoiser; on NVIDIA the CUDA context and OptiX modules).
+For many renders in a row, keep one warm process of the same build:
+
+```bash
+neoblender daemon start        # warms up once; exits after 30 min idle (--idle-timeout SECS, 0 = never)
+neoblender eval scene.nb --pathtrace out/a.png -W 640 -H 480 -s 16 --json   # unchanged command, served warm
+neoblender daemon status --json
+neoblender daemon stop         # --all also stops daemons left by other builds
+```
+
+While a daemon of the same build runs, `eval` and `render` hand it their
+arguments, working directory, umask, environment and stdin/stdout/stderr, and
+it runs the identical code: byte-identical images, the same `--json` document
+and exit status, relative paths resolved from the caller's directory. Anything
+that prevents this silently runs the command in-process instead: no daemon, a
+different build (the socket is named after the executable's identity, and a
+daemon whose binary is rebuilt exits), a socket the sandbox forbids, a daemon
+still busy with another command after about a cold start's worth of waiting
+(it runs one command at a time), `NB_*`/`HB_*`/`OIDN_*` settings that differ
+from the daemon's, or a sandboxed caller talking to an unsandboxed daemon. `NEOBLENDER_DAEMON=0` disables forwarding;
+`NEOBLENDER_DAEMON=auto` starts a daemon in the background (10 min idle
+timeout) whenever none is running. Killing a command (Ctrl-C, a timeout) stops
+it in the daemon too. The socket lives in a private `neoblender-<uid>`
+directory (mode 0700) under the per-user temp dir or `$XDG_RUNTIME_DIR`
+(`NEOBLENDER_DAEMON_DIR` overrides). The daemon works with the rights of
+whoever started it, so start it inside the same sandbox as the Agent using it.
+macOS and Linux; on Windows commands always run in-process.
+`python3 bench/cli_latency.py --out results/` measures cold vs warm wall time
+and checks that outputs are identical.
+
 ![NeoBlender product turntable alongside Blender Cycles](docs/images/02_studio_product_turntable_compare.png)
 
 ---
@@ -109,7 +148,7 @@ neoblender render out/three.json --pathtrace out/three.png --out out/three.glb -
   - **Hybrid Wavefront / Megakernel Metal Backend**: split `wf_raygen` -> `wf_intersect` -> `wf_shade` -> `wf_shadow` -> `wf_resolve` with SIMD-group ballot compaction, indirect GPU dispatch, function-constant pipeline specialization, variance-based adaptive sampling, and a hand-written Metal 4 compute UNet denoiser (`rt_hdr_alb_nrm_small`).
 - **Incremental Animation & Temporally Stable Video**
   - Keyframes with Linear, Ease, Cubic, Bezier, Spring, Bounce, Step, **Catmull-Rom spline**, and **Quaternion SLERP** interpolation plus `Clamp` / `Cycle` / `PingPong` extrapolation.
-  - Articulated FK + FABRIK IK rigs with **pole targets**, **bone rotation limits**, and object constraints (`look_at`, `copy_loc`, `copy_rot`, `limit_loc`).
+  - Articulated FK + IK rigs (same Jacobian/SDLS solve as Blender's default IK, so poses match Blender's own IK constraint) with **pole targets**, **bone rotation limits**, and object constraints (`look_at`, `copy_loc`, `copy_rot`, `limit_loc`).
   - **Incremental per-frame updates**: precomputes local crease-aware normals and Metal `Refit` BVHs once; patches and refits only moved objects (<0.3 ms/frame).
   - **Shutter motion blur** (continuous camera + multi-substep object blur) and **SVGF-style temporal reprojection + 3×3 variance clamping** for flicker-free MP4/GIF sequences.
 - **Watertight Modeling Kernel**
@@ -199,6 +238,9 @@ mkdir -p out
 
 # Export native .blend or render with Blender Cycles (optional, requires Blender 5.2+)
 ./target/release/neoblender eval examples/02_studio_product_turntable.nb --blend out/product.blend --cycles out/cycles.png
+
+# Keep a warm render process for repeated eval/render calls (identical output)
+./target/release/neoblender daemon start
 
 # Start the 5-tool MCP server or HTTP worker
 ./target/release/neoblender mcp

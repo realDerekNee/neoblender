@@ -1,4 +1,4 @@
-# Showcase 3: Articulated Robotic Arm with Real 3-Bone FABRIK IK + Native Blender Armature Export
+# Showcase 3: Articulated Robotic Arm with Real 3-Bone IK (Blender legacy IK solve) + Native Blender Armature Export
 units("m")
 timeline(fps=30, frames=60)
 env("studio_softbox", strength=1.0)

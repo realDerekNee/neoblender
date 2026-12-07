@@ -6,8 +6,10 @@
 //! - `neoblender mcp`: start the 5-tool Model Context Protocol stdio server.
 //! - `neoblender serve [--port 8765]`: start the persistent HTTP worker.
 //! - `neoblender blender <status|shutdown>`: manage the persistent headless Blender bridge daemon.
+//! - `neoblender daemon <start|stop|status>`: keep a warm render process that `eval` / `render` reuse.
 
 mod bpy;
+mod daemon;
 mod http;
 mod mcp;
 #[cfg(feature = "portable-math")]
@@ -91,11 +93,26 @@ fn error_info(e: &str) -> (&'static str, &'static str) {
 }
 /// CLI entry point shared by the `neoblender` binary and the legacy `hb` alias.
 pub fn main() {
-    let mut args: Vec<String> = std::env::args().collect();
+    let args: Vec<String> = std::env::args().collect();
+    // A warm `neoblender daemon` of this very build runs the command instead (same code, same output);
+    // anything that keeps it from doing so falls through to the in-process path.
+    if let Some(code) = daemon::forward(&args) {
+        std::process::exit(code);
+    }
+    let code = run_main(args);
+    if code != 0 {
+        std::process::exit(code);
+    }
+}
+
+/// One CLI invocation (argv including the program name); returns the process exit status. The binary and the
+/// daemon worker both run commands through here, so their stdout/stderr and status are the same.
+pub(crate) fn run_main(mut args: Vec<String>) -> i32 {
+    JSON_REPORT.with(|r| *r.borrow_mut() = None);
     let command = args.get(1).cloned().unwrap_or_default();
     let wants_json = matches!(
         command.as_str(),
-        "eval" | "render" | "bpy" | "three" | "inspect" | "blender" | "doctor"
+        "eval" | "render" | "bpy" | "three" | "inspect" | "blender" | "daemon" | "doctor"
     ) && args.iter().any(|a| a == "--json");
     if wants_json {
         args.retain(|a| a != "--json");
@@ -119,9 +136,7 @@ pub fn main() {
     } else if let Err(ref e) = result {
         eprintln!("error: {}\nHint: {}", e, error_info(e).1);
     }
-    if result.is_err() {
-        std::process::exit(1);
-    }
+    i32::from(result.is_err())
 }
 
 fn run(args: &[String]) -> Result<(), String> {
@@ -132,7 +147,7 @@ fn run(args: &[String]) -> Result<(), String> {
 
     if matches!(
         args[1].as_str(),
-        "eval" | "render" | "bpy" | "three" | "inspect" | "blender"
+        "eval" | "render" | "bpy" | "three" | "inspect" | "blender" | "daemon"
     ) && args[2..].iter().any(|a| a == "--help" || a == "-h")
     {
         print_usage();
@@ -177,6 +192,7 @@ fn run(args: &[String]) -> Result<(), String> {
             http::run_http_server(port)
         }
         "blender" => cmd_blender(&args[2..]),
+        "daemon" => daemon::command(&args[2..]),
         "doctor" => cmd_doctor(&args[2..]),
         "skill" => {
             print!("{}", SKILL_DOC);
@@ -281,6 +297,7 @@ fn cmd_eval_scene(args: &[String], ir: Option<neoblender_ir::Scene>) -> Result<(
     let json_out = json_mode();
     let mut mesh_only_glb = false;
     let mut include_cameras_glb = false;
+    let mut glb_bake_ik = false;
     let mut glb_camera_specs = std::collections::BTreeMap::new();
 
     let mut i = 0;
@@ -405,6 +422,10 @@ fn cmd_eval_scene(args: &[String], ir: Option<neoblender_ir::Scene>) -> Result<(
                 include_cameras_glb = true;
                 i += 1;
             }
+            "--glb-bake-ik" => {
+                glb_bake_ik = true;
+                i += 1;
+            }
             "--glb-camera-specs" if i + 1 < args.len() => {
                 glb_camera_specs = serde_json::from_str(&args[i + 1]).map_err(|e| format!("camera specs: {e}"))?;
                 i += 2;
@@ -495,7 +516,13 @@ fn cmd_eval_scene(args: &[String], ir: Option<neoblender_ir::Scene>) -> Result<(
             let info = if mesh_only_glb && p.extension().and_then(|e| e.to_str()) == Some("glb") {
                 // Blender's bpy.ops.export_scene.gltf defaults to no cameras/lights.
                 // Keep them in the native IR and render, but preserve export semantics.
-                let mut mesh_scene = neoblender_kernel::bake_ik_to_bone_tracks(&session.scene);
+                // Like Blender, an armature without an action exports at rest unless
+                // the source export asked for export_bake_animation.
+                let mut mesh_scene = if glb_bake_ik {
+                    neoblender_kernel::bake_ik_to_bone_tracks(&session.scene)
+                } else {
+                    session.scene.clone()
+                };
                 mesh_scene.lights.clear();
                 if !include_cameras_glb {
                     mesh_scene.cameras.clear();
@@ -925,6 +952,9 @@ USAGE:
   neoblender mcp                   Start ultra-compact 5-tool MCP server on stdio
   neoblender serve [--port 8765]   Start lightweight HTTP worker daemon
   neoblender blender ping|shutdown Manage persistent headless Blender 5.x worker
+  neoblender daemon start|stop|status [--idle-timeout SECS]
+                           Keep a warm render process: eval/render reuse its GPU (same output;
+                           NEOBLENDER_DAEMON=0 disables, =auto starts it on demand)
   neoblender doctor [--json] [--warm]  GPU backend, denoisers, Blender, AgX LUT, CPU-only features; --warm compiles GPU kernels now
   hb skill                 Print agent DSL cheatsheet (SKILL.md)",
         env!("CARGO_PKG_VERSION")

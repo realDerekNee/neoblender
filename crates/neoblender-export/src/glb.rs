@@ -452,6 +452,12 @@ fn build_material_json(mat: &Material, extensions_used: &mut BTreeSet<String>) -
     let mut m = Map::new();
     m.insert("name".to_string(), json!(mat.name));
 
+    // Blender's glTF exporter cannot bake a procedural roughness graph and leaves the factor
+    // at the glTF default (1.0); keep that export semantics for captured node graphs.
+    let graph_roughness = mat
+        .graph
+        .as_ref()
+        .is_some_and(|g| g.roughness_map.is_some() || g.roughness_direct);
     let base_color = [
         sanitize_f32(mat.base_color[0].clamp(0.0, 1.0)),
         sanitize_f32(mat.base_color[1].clamp(0.0, 1.0)),
@@ -463,7 +469,7 @@ fn build_material_json(mat: &Material, extensions_used: &mut BTreeSet<String>) -
         json!({
             "baseColorFactor": base_color,
             "metallicFactor": sanitize_f32(mat.metallic.clamp(0.0, 1.0)),
-            "roughnessFactor": sanitize_f32(mat.roughness.clamp(0.0, 1.0)),
+            "roughnessFactor": if graph_roughness { 1.0 } else { sanitize_f32(mat.roughness.clamp(0.0, 1.0)) },
         }),
     );
 
@@ -526,6 +532,15 @@ fn build_material_json(mat: &Material, extensions_used: &mut BTreeSet<String>) -
     if mat.ior > 0.0 && ((mat.ior - 1.5).abs() > 1e-3 || mat.transmission > 0.0) {
         exts.insert("KHR_materials_ior".to_string(), json!({ "ior": sanitize_f32(mat.ior) }));
         extensions_used.insert("KHR_materials_ior".to_string());
+    }
+
+    // KHR_materials_anisotropy (Blender's glTF writes the Principled strength, rotation 0 omitted)
+    if mat.anisotropic > 0.0 {
+        exts.insert(
+            "KHR_materials_anisotropy".to_string(),
+            json!({ "anisotropyStrength": sanitize_f32(mat.anisotropic.clamp(0.0, 1.0)) }),
+        );
+        extensions_used.insert("KHR_materials_anisotropy".to_string());
     }
 
     // KHR_materials_transmission
@@ -668,6 +683,18 @@ fn export_glb_bytes_with_camera_specs(
     scene: &Scene,
     camera_specs: &BTreeMap<String, [f64; 3]>,
 ) -> Result<Vec<u8>, String> {
+    // glTF stores one normal per vertex. Split vertices wherever the corner normals of
+    // the mesh's smoothing rule differ, so viewers shade flat / by-angle meshes like the
+    // path tracer and Blender's own glTF export instead of averaging across hard edges.
+    let split_scene;
+    let scene = {
+        let mut s = scene.clone();
+        for m in s.meshes.values_mut() {
+            *m = m.with_split_corner_normals().0;
+        }
+        split_scene = s;
+        &split_scene
+    };
     let unit_scale = scene.units.to_meters_scale();
     let mut bin = BinBuilder::new();
     let mut extensions_used = BTreeSet::<String>::new();

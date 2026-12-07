@@ -1539,6 +1539,10 @@ pub(crate) fn render(
     nn: bool,
     adaptive: Option<crate::adaptive::Adaptive>,
 ) -> Result<GpuImage, String> {
+    // Anisotropic GGX lobes are CPU-only for now; the caller falls back to the CPU tracer.
+    if ctx.mats.iter().any(|m| m.m.anisotropic > 0.0 || m.m.graph.is_some()) {
+        return Err("anisotropic / node-graph materials render on the CPU path tracer".into());
+    }
     let dbg = neoblender_ir::envvar::var_os("DEBUG").is_some();
     let lap = |what: &str, t: std::time::Instant| {
         if dbg {
@@ -2842,6 +2846,9 @@ unsafe impl Send for GpuAnimSession {}
 
 impl GpuAnimSession {
     pub(crate) fn new(ctx: &Ctx) -> Result<Self, String> {
+        if ctx.mats.iter().any(|m| m.m.anisotropic > 0.0 || m.m.graph.is_some()) {
+            return Err("anisotropic / node-graph materials render on the CPU path tracer".into());
+        }
         let g = gpu()?;
         let dev = &*g.dev;
         let tris = &ctx.tris;
@@ -3349,6 +3356,7 @@ impl GpuAnimSession {
             && !self.moving_transmission
             && self.texture_data.is_none()
             && total_spp >= 8;
+        let mut refine_counts = [0u32; 4];
         let (has_prev, pass1_spp, base_spp, refine_spp, hist_sobol_off) = if history_on {
             if self.history.as_ref().is_none_or(|x| x.cap != npx) {
                 self.history = Some(AnimHistory::new(dev, npx, self.b_triv.length())?);
@@ -3369,6 +3377,15 @@ impl GpuAnimSession {
                     8u32.min(total_spp.saturating_sub(base))
                 })
                 .min(total_spp.saturating_sub(base));
+            // Primary-visible transmissive pixels may refine with a different count (queue entries carry it).
+            let refine_glass = neoblender_ir::envvar::var("ANIM_REFINE_GLASS")
+                .ok()
+                .and_then(|v| v.parse::<u32>().ok())
+                .unwrap_or(refine)
+                .min(total_spp.saturating_sub(base))
+                .min(255);
+            refine_counts = [refine.min(255), refine_glass, 0, 0];
+            let refine = refine.max(refine_glass);
             let pass1 = if has_prev { base } else { total_spp };
             let stride = base.next_power_of_two();
             let sobol_off = (hist.frame_seq.wrapping_mul(stride)) & 0x3fff;
@@ -3797,6 +3814,7 @@ impl GpuAnimSession {
                 enc.setAccelerationStructure_atBufferIndex(Some(as_opaque), 7);
                 enc.setAccelerationStructure_atBufferIndex(Some(as_transp), 8);
                 enc.setBytes_length_atIndex(NonNull::new(config.as_ptr() as *mut c_void).unwrap(), 16, 18);
+                enc.setBytes_length_atIndex(NonNull::new(refine_counts.as_ptr() as *mut c_void).unwrap(), 16, 19);
             }
             for a in &self.accels {
                 enc.useResource_usage(ProtocolObject::from_ref(&**a), MTLResourceUsage::Read);
@@ -3950,6 +3968,7 @@ impl GpuAnimSession {
                 };
                 let mut done = 0u32;
                 while done < refine_spp {
+                    let refine_base: u32 = done;
                     params.sample_start = pass1_spp + done;
                     params.sample_count = batch.min(refine_spp - done);
                     done += params.sample_count;
@@ -3993,6 +4012,11 @@ impl GpuAnimSession {
                         enc.setBuffer_offset_atIndex(Some(&wf.ctrl), 0, 7);
                         enc.setBuffer_offset_atIndex(Some(&hist.refine_q), 0, 8);
                         enc.setBuffer_offset_atIndex(Some(&hist.refine_ctrl), 0, 9);
+                        enc.setBytes_length_atIndex(
+                            NonNull::new(&refine_base as *const u32 as *mut c_void).unwrap(),
+                            4,
+                            10,
+                        );
                         enc.dispatchThreadgroupsWithIndirectBuffer_indirectBufferOffset_threadsPerThreadgroup(
                             &hist.refine_ctrl,
                             16,
@@ -4127,6 +4151,11 @@ impl GpuAnimSession {
                         enc.setBuffer_offset_atIndex(Some(&hist.refine_q), 0, 5);
                         enc.setBuffer_offset_atIndex(Some(&hist.refine_ctrl), 0, 6);
                         enc.setBuffer_offset_atIndex(Some(&hist.c), 0, 7);
+                        enc.setBytes_length_atIndex(
+                            NonNull::new(&refine_base as *const u32 as *mut c_void).unwrap(),
+                            4,
+                            8,
+                        );
                         enc.dispatchThreadgroupsWithIndirectBuffer_indirectBufferOffset_threadsPerThreadgroup(
                             &hist.refine_ctrl,
                             16,

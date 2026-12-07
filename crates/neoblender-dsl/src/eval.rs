@@ -1104,6 +1104,7 @@ impl SceneSession {
                     dof_fstop,
                     dof_focus_dist,
                     auto_frame,
+                    up_keys: Vec::new(),
                 };
                 if let Some(pos_idx) = self.scene.cameras.iter().position(|c| c.id == id) {
                     self.scene.cameras[pos_idx] = cam;

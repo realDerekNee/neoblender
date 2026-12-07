@@ -18,6 +18,14 @@ struct Description {
     timeline: Timeline,
     exports: Vec<Vec<String>>,
     settings: Settings,
+    /// Why a default-option glTF export (`--out x.glb` without the script's own
+    /// export call) would differ from Blender's, e.g. unapplied modifiers.
+    #[serde(default)]
+    default_glb_unsupported: Option<String>,
+    /// Why a render or `.blend` requested on the command line would differ from
+    /// Blender's (the native scene holds the source glTF export's evaluation).
+    #[serde(default)]
+    default_render_unsupported: Option<String>,
 }
 #[derive(Deserialize)]
 struct BpyRigOrigin {
@@ -78,6 +86,11 @@ struct CameraSample {
     frame: f64,
     position: [f64; 3],
     target: [f64; 3],
+    #[serde(default)]
+    up: Option<[f64; 3]>,
+    /// The pose needs its own up vector (roll, or looking straight up/down).
+    #[serde(default)]
+    rolled: bool,
 }
 #[derive(Deserialize)]
 struct MeshGeometry {
@@ -88,6 +101,10 @@ struct MeshGeometry {
     faces: Vec<Vec<u32>>,
     #[serde(default)]
     smooth: bool,
+    /// Smooth faces with edges sharper than this angle (radians) split, like
+    /// Blender's "Smooth by Angle" modifier on the evaluated mesh.
+    #[serde(default)]
+    smooth_angle: Option<f64>,
     #[serde(default)]
     face_smooth: Vec<bool>,
     #[serde(default)]
@@ -130,9 +147,9 @@ fn primitive(kind: &str, p: &[f64]) -> Result<TriMesh, String> {
     };
     Ok(match (kind, p) {
         ("cube", [s]) => make_box(*s, *s, *s),
-        ("cylinder", [r, h, n]) => make_cylinder(*r, *h, segments(*n)?),
-        ("cone", [a, b, h, n]) => make_cone(*a, *b, *h, segments(*n)?),
-        ("sphere", [r, s, t]) => make_sphere(*r, segments(*s)?, segments(*t)?),
+        ("cylinder", [r, h, n]) => polygons_to_mesh(blender_cone(*r, *r, *h, segments(*n)?)?)?,
+        ("cone", [a, b, h, n]) => polygons_to_mesh(blender_cone(*a, *b, *h, segments(*n)?)?)?,
+        ("sphere", [r, s, t]) => polygons_to_mesh(blender_uv_sphere(*r, segments(*s)?, segments(*t)?)?)?,
         ("torus", [r, s, a, b]) => make_torus(*r, *s, segments(*a)?, segments(*b)?),
         ("plane", [s]) => {
             let h = s / 2.0;
@@ -143,6 +160,84 @@ fn primitive(kind: &str, p: &[f64]) -> Result<TriMesh, String> {
         }
         _ => return Err(format!("unsupported primitive {kind}")),
     })
+}
+type Polygons = (Vec<[f64; 3]>, Vec<Vec<u32>>);
+fn polygons_to_mesh((vertices, faces): Polygons) -> Result<TriMesh, String> {
+    let mut tris = Vec::new();
+    for f in &faces {
+        tris.extend(triangulate_face(&vertices, f)?);
+    }
+    Ok(TriMesh::new(vertices, tris))
+}
+/// Blender's `primitive_cylinder_add`/`primitive_cone_add` layout (dumped from 5.3):
+/// rings start at +Y and run clockwise seen from +Z (x = r sin, y = r cos), caps are
+/// n-gons without a centre vertex; cylinders/frustums interleave bottom/top vertices,
+/// a cone lists its ring then the apex, an inverted cone the apex first.
+fn blender_cone(r1: f64, r2: f64, depth: f64, n: u32) -> Result<Polygons, String> {
+    if !(r1 >= 0.0 && r2 >= 0.0 && depth > 0.0) || (r1 == 0.0 && r2 == 0.0) || !(r1 + r2 + depth).is_finite() {
+        return Err("cone dimensions".into());
+    }
+    let n = n as usize;
+    let h = depth / 2.0;
+    let at = |r: f64, i: usize, z: f64| {
+        let a = std::f64::consts::TAU * i as f64 / n as f64;
+        [r * a.sin(), r * a.cos(), z]
+    };
+    let ring = |i: usize| (i % n) as u32;
+    let mut v = Vec::new();
+    let mut f = Vec::new();
+    if r1 > 0.0 && r2 > 0.0 {
+        for i in 0..n {
+            v.push(at(r1, i, -h));
+            v.push(at(r2, i, h));
+        }
+        for i in 0..n {
+            let (b0, b1) = (2 * ring(i), 2 * ring(i + 1));
+            f.push(vec![b0, b0 + 1, b1 + 1, b1]);
+        }
+        f.push((0..n as u32).rev().map(|i| 2 * i + 1).collect());
+        f.push((0..n as u32).map(|i| 2 * i).collect());
+    } else if r2 == 0.0 {
+        v.extend((0..n).map(|i| at(r1, i, -h)));
+        v.push([0.0, 0.0, h]);
+        let apex = n as u32;
+        f.extend((0..n).map(|i| vec![ring(i), apex, ring(i + 1)]));
+        f.push((0..n as u32).collect());
+    } else {
+        v.push([0.0, 0.0, -h]);
+        v.extend((0..n).map(|i| at(r2, i, h)));
+        f.extend((0..n).map(|i| vec![0, ring(i) + 1, ring(i + 1) + 1]));
+        f.push((0..n as u32).rev().map(|i| i + 1).collect());
+    }
+    Ok((v, f))
+}
+/// Blender's `primitive_uv_sphere_add` geometry: poles on the Z axis, rings from +Y
+/// clockwise (x = r sin, y = r cos) like the cylinder; quads with pole triangle fans.
+fn blender_uv_sphere(r: f64, segments: u32, rings: u32) -> Result<Polygons, String> {
+    if !(r > 0.0 && r.is_finite()) || segments as u64 * rings as u64 > 1_000_000 {
+        return Err("sphere dimensions".into());
+    }
+    let (n, m) = (segments as usize, rings as usize);
+    let mut v = vec![[0.0, 0.0, r]];
+    for j in 1..m {
+        let phi = std::f64::consts::PI * j as f64 / m as f64;
+        for i in 0..n {
+            let a = std::f64::consts::TAU * i as f64 / n as f64;
+            v.push([r * phi.sin() * a.sin(), r * phi.sin() * a.cos(), r * phi.cos()]);
+        }
+    }
+    let south = v.len() as u32;
+    v.push([0.0, 0.0, -r]);
+    let at = |j: usize, i: usize| (1 + (j - 1) * n + i % n) as u32;
+    let mut f = Vec::new();
+    for i in 0..n {
+        f.push(vec![0, at(1, i + 1), at(1, i)]);
+        for j in 1..m - 1 {
+            f.push(vec![at(j, i), at(j, i + 1), at(j + 1, i + 1), at(j + 1, i)]);
+        }
+        f.push(vec![south, at(m - 1, i), at(m - 1, i + 1)]);
+    }
+    Ok((v, f))
 }
 // Ear clipping in the dominant plane; non-planar quads use Blender-style diagonal tessellation.
 fn triangulate_face(vertices: &[[f64; 3]], face: &[u32]) -> Result<Vec<[u32; 3]>, String> {
@@ -454,7 +549,11 @@ fn build_mesh_inner(geometry: &MeshGeometry, depth: usize, serial_union: bool) -
             _ => return Err("unsupported mesh operation".into()),
         }
     }
-    mesh.smooth_angle_deg = if geometry.smooth { 180. } else { 0. };
+    mesh.smooth_angle_deg = match geometry.smooth_angle {
+        Some(angle) if geometry.smooth => angle.to_degrees(),
+        _ if geometry.smooth => 180.,
+        _ => 0.,
+    };
     if geometry.face_smooth.is_empty() {
         mesh.compute_normals(mesh.smooth_angle_deg);
     }
@@ -596,6 +695,20 @@ fn native(description: Description) -> Result<(Scene, Vec<String>), String> {
                     dof_fstop: None,
                     dof_focus_dist: None,
                     auto_frame: None,
+                    up_keys: if obj.camera_samples.iter().any(|s| s.rolled) {
+                        obj.camera_samples
+                            .iter()
+                            .map(|s| {
+                                Ok(Keyframe {
+                                    frame: s.frame,
+                                    value: s.up.ok_or("camera sample without up")?,
+                                    easing: Easing::Linear,
+                                })
+                            })
+                            .collect::<Result<_, String>>()?
+                    } else {
+                        Vec::new()
+                    },
                 };
                 if !obj.camera_samples.is_empty() {
                     for channel in [AnimChannel::CameraPos, AnimChannel::CameraTarget] {
@@ -695,9 +808,29 @@ fn native(description: Description) -> Result<(Scene, Vec<String>), String> {
     }
     Ok((scene, args))
 }
+#[cfg(test)]
 fn capture(src: &str) -> Result<(Scene, Vec<String>), String> {
+    capture_full(src).map(|(scene, args, _)| (scene, args))
+}
+/// Scene, kernel arguments, and per-output reasons the native scene would not
+/// match Blender for a default glTF export or a render/.blend requested on the CLI.
+type Captured = (Scene, Vec<String>, [Option<String>; 2]);
+const COMPAT_SOURCE: &str = include_str!("../../../neoblender_bridge/compat.py");
+const COMPAT_BOOTSTRAP: &str = "import sys,io\nd=sys.stdin.buffer.read()\nn=int(d[:20])\n\
+sys.stdin=io.TextIOWrapper(io.BytesIO(d[20+n:]),encoding='utf-8')\n\
+exec(compile(d[20:20+n].decode('utf-8'),'compat.py','exec'),{'__name__':'__main__'})\n";
+/// stdin for `COMPAT_BOOTSTRAP`: 20-digit length of compat.py, compat.py, then the user script.
+fn compat_payload(src: &str) -> Vec<u8> {
+    let mut v = format!("{:020}", COMPAT_SOURCE.len()).into_bytes();
+    v.extend_from_slice(COMPAT_SOURCE.as_bytes());
+    v.extend_from_slice(src.as_bytes());
+    v
+}
+fn capture_full(src: &str) -> Result<Captured, String> {
     let mut child = Command::new(std::env::var("NEOBLENDER_PYTHON").unwrap_or_else(|_| "python3".into()))
-        .args(["-I", "-S", "-c", include_str!("../../../neoblender_bridge/compat.py")])
+        // compat.py (>128 KiB) exceeds Linux's per-argument limit (MAX_ARG_STRLEN) as a `-c` argument, so a
+        // small bootstrap reads it from stdin, followed by the user script, which compat.py reads as stdin.
+        .args(["-I", "-S", "-c", COMPAT_BOOTSTRAP])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::inherit())
@@ -707,14 +840,20 @@ fn capture(src: &str) -> Result<(Scene, Vec<String>), String> {
         .stdin
         .take()
         .ok_or("python stdin")?
-        .write_all(src.as_bytes())
+        .write_all(&compat_payload(src))
         .map_err(|e| e.to_string())?;
     let output = child.wait_with_output().map_err(|e| e.to_string())?;
     let v: Value = serde_json::from_slice(&output.stdout).map_err(|e| format!("compat process: {e}"))?;
     if v["ok"] != true {
         return Err(v["reason"].as_str().unwrap_or("unsupported script").to_owned());
     }
-    native(serde_json::from_value(v["description"].clone()).map_err(|e| e.to_string())?)
+    let description: Description = serde_json::from_value(v["description"].clone()).map_err(|e| e.to_string())?;
+    let reasons = [
+        description.default_glb_unsupported.clone(),
+        description.default_render_unsupported.clone(),
+    ];
+    let (scene, args) = native(description)?;
+    Ok((scene, args, reasons))
 }
 
 pub(crate) fn run(args: &[String]) -> Result<(), String> {
@@ -745,10 +884,46 @@ pub(crate) fn run(args: &[String]) -> Result<(), String> {
     if native_only && blender_only {
         return Err("--native-only and --blender-only are mutually exclusive; choose one engine".into());
     }
+    let is_glb = |p: &str| Path::new(p).extension().and_then(|x| x.to_str()) == Some("glb");
+    let default_glb_out = extra
+        .windows(2)
+        .any(|w| matches!(w[0].as_str(), "--out" | "-o") && is_glb(&w[1]));
+    let render_out = extra.windows(2).any(|w| {
+        matches!(
+            w[0].as_str(),
+            "--render"
+                | "--studio"
+                | "--filmstrip"
+                | "--pathtrace"
+                | "--pt"
+                | "--blend"
+                | "--cycles"
+                | "--eevee"
+                | "--draw"
+                | "--svg"
+                | "--mp4"
+        ) || (matches!(w[0].as_str(), "--out" | "-o") && !is_glb(&w[1]))
+    });
+    let blend_out = extra.windows(2).any(|w| {
+        w[0] == "--blend" || (matches!(w[0].as_str(), "--out" | "-o") && w[1].to_ascii_lowercase().ends_with(".blend"))
+    });
     let result = if blender_only {
         Err("Blender explicitly requested".into())
     } else {
-        capture(&src)
+        capture_full(&src).and_then(|(scene, args, [glb, render])| match (glb, render) {
+            // `--out x.glb` stands for bpy.ops.export_scene.gltf with default options.
+            (Some(reason), _) if default_glb_out => Err(format!("Unsupported: {reason}")),
+            (_, Some(reason)) if render_out => Err(format!("Unsupported: {reason}")),
+            // Native .blend compilation keeps the camera's eye/target, not a sampled roll,
+            // and rebuilds plain Principled materials (no captured node graphs).
+            _ if blend_out && scene.cameras.iter().any(|c| !c.up_keys.is_empty()) => {
+                Err("Unsupported: .blend export of a rolling camera".into())
+            }
+            _ if blend_out && scene.materials.values().any(|m| m.graph.is_some()) => {
+                Err("Unsupported: .blend export of a node-graph material".into())
+            }
+            _ => Ok((scene, args)),
+        })
     };
     match result {
         Ok((scene, mut render_args)) => {
@@ -1130,6 +1305,255 @@ bpy.data.objects.remove(tool,do_unlink=True)
         assert!((mesh.topology_stats().volume - 7.3).abs() < 1e-6);
     }
     #[test]
+    fn primitives_follow_blender_vertex_layout() {
+        // Positions dumped from Blender 5.3 (vertices=6 cone, 8-gon cylinder).
+        let (v, f) = blender_cone(1.0, 0.0, 2.0, 6).unwrap();
+        assert!((v[1][0] - 0.866025).abs() < 1e-6 && (v[1][1] - 0.5).abs() < 1e-9 && v[6] == [0., 0., 1.]);
+        assert_eq!(f.len(), 7);
+        let (v, f) = blender_cone(1.0, 1.0, 2.0, 8).unwrap();
+        assert_eq!(
+            (v[0], v[1], v[4]),
+            ([0., 1., -1.], [0., 1., 1.], [1., 6.123233995736766e-17, -1.])
+        );
+        assert_eq!(f.len(), 10);
+        for (kind, p) in [
+            ("cylinder", vec![0.5, 2.0, 6.0]),
+            ("cone", vec![1.0, 0.0, 2.0, 5.0]),
+            ("cone", vec![0.0, 1.0, 2.0, 7.0]),
+            ("cone", vec![1.0, 0.4, 2.0, 9.0]),
+            ("sphere", vec![1.0, 6.0, 3.0]),
+        ] {
+            let m = primitive(kind, &p).unwrap();
+            assert!(m.is_watertight(), "{kind} {p:?}");
+            assert!(m.signed_volume() > 0.0, "{kind} {p:?} winding");
+        }
+        // N-gon caps: no centre vertex, so smooth caps shade like Blender's.
+        let m = primitive("cylinder", &[1.0, 2.0, 32.0]).unwrap();
+        assert_eq!(m.positions.len(), 64);
+        assert!((m.signed_volume() - 2.0 * 32.0 / 2.0 * (std::f64::consts::TAU / 32.0).sin()).abs() < 1e-9);
+    }
+
+    #[test]
+    fn orbiting_downward_camera_samples_its_roll() {
+        // Camera parented to a spinning empty, looking straight down: position/target
+        // alone cannot hold the pose, so the per-frame up vector is sampled too.
+        let source = r#"import bpy, math
+from bpy_extras import anim_utils
+bpy.ops.wm.read_factory_settings(use_empty=True)
+scene=bpy.context.scene
+scene.frame_start, scene.frame_end = 0, 96
+pivot=bpy.data.objects.new('pivot', None)
+scene.collection.objects.link(pivot)
+cam=bpy.data.objects.new('cam', bpy.data.cameras.new('cam'))
+scene.collection.objects.link(cam)
+cam.parent=pivot
+cam.location=(4,0,1.5)
+scene.camera=cam
+pivot.keyframe_insert('rotation_euler', index=2, frame=0)
+pivot.rotation_euler=(0,0,2*math.pi)
+pivot.keyframe_insert('rotation_euler', index=2, frame=96)
+ad=pivot.animation_data
+for fc in anim_utils.action_get_channelbag_for_slot(ad.action, ad.action_slot).fcurves:
+    for k in fc.keyframe_points:k.interpolation='LINEAR'
+scene.frame_set(0)
+bpy.ops.export_scene.gltf(filepath='o.glb', export_format='GLB'EXTRA)
+"#;
+        let (scene, _) = capture(&source.replace("EXTRA", "")).unwrap();
+        let cam = scene.active_camera();
+        assert_eq!(cam.up_keys.len(), 97);
+        // A quarter turn later the camera's up (local +Y) points along world -X.
+        let up = cam.up_at(24.0);
+        assert!((up[0] + 1.0).abs() < 1e-6 && up[1].abs() < 1e-6, "{up:?}");
+        let ev = evaluate_frame(&scene, 24.0);
+        assert!((ev.camera_pos[1] - 4.0).abs() < 1e-6 && (ev.camera_target[2] - 0.5).abs() < 1e-6);
+        // glTF camera export and .blend compile have no sampled-roll representation.
+        assert!(capture(&source.replace("EXTRA", ", export_cameras=True"))
+            .unwrap_err()
+            .contains("rolling camera"));
+    }
+
+    #[test]
+    fn boolean_apply_gives_blender_material_slots() {
+        // Verified in Blender 5.3: an EXACT Boolean leaves a slotless target with one
+        // empty slot, so an appended material lands in slot 1 and no face uses it.
+        let source = r#"import bpy
+bpy.ops.wm.read_factory_settings(use_empty=True)
+bpy.ops.mesh.primitive_cube_add(size=1)
+plate=bpy.context.object
+bpy.ops.mesh.primitive_cylinder_add(radius=.2,depth=2)
+cut=bpy.context.object
+mod=plate.modifiers.new('cut','BOOLEAN')
+mod.object=cut
+bpy.context.view_layer.objects.active=plate
+bpy.ops.object.modifier_apply(modifier=mod.name)
+bpy.data.objects.remove(cut,do_unlink=True)
+mat=bpy.data.materials.new('Steel')
+mat.node_tree.nodes['Principled BSDF'].inputs['Metallic'].default_value=1.0
+CLEAR
+plate.data.materials.append(mat)
+"#;
+        let (scene, _) = capture(&source.replace("CLEAR", "")).unwrap();
+        assert_eq!(scene.objects["Cube"].material_id, "default");
+        let (scene, _) = capture(&source.replace("CLEAR", "plate.data.materials.clear()")).unwrap();
+        assert_eq!(scene.objects["Cube"].material_id, "Steel");
+        assert_eq!(scene.materials["Steel"].metallic, 1.0);
+    }
+
+    #[test]
+    fn blender5_material_world_and_action_api() {
+        // use_nodes is a deprecated no-op: the node values render and export.
+        let source = r#"import bpy
+bpy.ops.wm.read_factory_settings(use_empty=True)
+bpy.ops.mesh.primitive_cube_add()
+m=bpy.data.materials.new('Clay')
+m.use_nodes=False
+m.diffuse_color=(1,0,0,1)
+m.node_tree.nodes['Principled BSDF'].inputs['Base Color'].default_value=(0,0,1,1)
+m.node_tree.nodes['Principled BSDF'].inputs['Emission Strength'].default_value=2.0
+bpy.context.object.data.materials.append(m)
+assert bpy.context.scene.world is None
+w=bpy.data.worlds.new('World')
+w.node_tree.nodes['Background'].inputs[0].default_value=(0.2,0.3,0.4,1)
+bpy.context.scene.world=w
+"#;
+        let (scene, _) = capture(source).unwrap();
+        let mat = &scene.materials["Clay"];
+        assert_eq!(mat.base_color, [0., 0., 1.]);
+        // 5.x Principled Emission Color defaults to white.
+        assert_eq!((mat.emission, mat.emission_strength), ([1., 1., 1.], 2.));
+        assert_eq!(scene.environment.bg_color, [0.2, 0.3, 0.4]);
+        // Action.fcurves was removed in Blender 5.0.
+        let legacy = "import bpy\nbpy.ops.wm.read_factory_settings(use_empty=True)\nbpy.ops.mesh.primitive_cube_add()\no=bpy.context.object\no.keyframe_insert('location',frame=1)\nprint(o.animation_data.action.fcurves)";
+        assert!(capture(legacy).unwrap_err().contains("fcurves"));
+        // An unsupported call hidden in the script's own try/except is still a fallback.
+        let caught = "import bpy\nbpy.ops.wm.read_factory_settings(use_empty=True)\nbpy.ops.mesh.primitive_cube_add()\ntry:\n    bpy.context.object.data.set_sharp_from_angle(angle=0.5)\nexcept Exception:\n    pass";
+        assert!(capture(caught).unwrap_err().contains("caught by the script"));
+        // Unmapped Principled inputs exist (no KeyError) but a non-default value falls back.
+        let sheen = source.replace(
+            "m.use_nodes=False",
+            "m.node_tree.nodes['Principled BSDF'].inputs['Sheen Weight'].default_value=0.6",
+        );
+        assert!(capture(&sheen).unwrap_err().contains("Principled input Sheen Weight"));
+        // Anisotropy with Blender's default tangent is native; rotation is not mapped.
+        let aniso = source.replace(
+            "m.use_nodes=False",
+            "m.node_tree.nodes['Principled BSDF'].inputs['Anisotropic'].default_value=0.6",
+        );
+        assert_eq!(capture(&aniso).unwrap().0.materials["Clay"].anisotropic, 0.6);
+        let rotated = aniso.replace(
+            "m.diffuse_color",
+            "m.node_tree.nodes['Principled BSDF'].inputs['Anisotropic Rotation'].default_value=0.25\nm.diffuse_color",
+        );
+        assert!(capture(&rotated).unwrap_err().contains("Anisotropic Rotation"));
+    }
+
+    #[test]
+    fn factory_startup_scene_and_collections() {
+        // No reset: Blender keeps its factory Cube/Camera/Light in "Collection".
+        let source = r#"import bpy
+bpy.ops.mesh.primitive_cube_add(size=1,location=(0,0,3))
+assert bpy.context.object.name=='Cube.001'
+assert bpy.context.collection.name=='Collection'
+bpy.context.scene.collection.objects.link(bpy.context.object)
+bpy.context.collection.objects.unlink(bpy.context.object)
+assert bpy.data.materials.new('Material').name=='Material.001'
+"#;
+        let (scene, _) = capture(source).unwrap();
+        assert_eq!(scene.objects.len(), 2);
+        assert_eq!(scene.objects["Cube"].material_id, "Material");
+        assert_eq!(scene.materials["Material"].base_color, [0.8, 0.8, 0.8]);
+        let cam = scene.active_camera();
+        assert_eq!((cam.id.as_str(), cam.lens_mm), ("Camera", 50.));
+        assert!(matches!(scene.lights[0].kind, LightKind::Point { radius, .. } if (radius - 0.1).abs() < 1e-9));
+        assert_eq!(scene.lights[0].energy, 1000.);
+        assert!((scene.environment.bg_color[0] - 0.050876).abs() < 1e-5);
+        // Blender: linking an object twice into one collection is a RuntimeError.
+        let twice = source.replace(
+            "bpy.context.collection.objects.unlink",
+            "bpy.context.scene.collection.objects.link",
+        );
+        assert!(capture(&twice).unwrap_err().contains("already linked"));
+        // Removing object data deletes its users; batch_remove/user_clear are supported.
+        let removal = "import bpy\nfor b in list(bpy.data.meshes)+list(bpy.data.lights):\n    b.user_clear()\n    bpy.data.batch_remove([b])";
+        let (scene, _) = capture(removal).unwrap();
+        assert!(scene.objects.is_empty() && scene.lights.is_empty() && scene.cameras.len() == 1);
+    }
+
+    #[test]
+    fn auto_smooth_modifier_follows_the_requested_output() {
+        let source = r#"import bpy
+bpy.ops.wm.read_factory_settings(use_empty=True)
+bpy.ops.mesh.primitive_cube_add()
+bpy.ops.object.shade_auto_smooth(angle=0.6)
+bpy.ops.export_scene.gltf(filepath='out.glb', export_format='GLB'EXTRA)
+"#;
+        // Default glTF export skips the Smooth by Angle modifier: smooth base mesh.
+        let (scene, _) = capture(&source.replace("EXTRA", "")).unwrap();
+        assert_eq!(scene.meshes["Cube"].smooth_angle_deg, 180.);
+        let (_, _, [glb, render]) = capture_full(&source.replace("EXTRA", "")).unwrap();
+        assert!(glb.is_none() && render.unwrap().contains("Smooth by Angle"));
+        // export_apply evaluates it: edges sharper than 0.6 rad split.
+        let (scene, _) = capture(&source.replace("EXTRA", ", export_apply=True")).unwrap();
+        assert!((scene.meshes["Cube"].smooth_angle_deg - 0.6f64.to_degrees()).abs() < 1e-9);
+    }
+
+    #[test]
+    fn unused_custom_node_material_is_not_evaluated() {
+        // The node-graph material sits in slot 1 after a Boolean apply; no face uses it,
+        // so Blender neither renders nor exports it. Moving it to slot 0 needs the graph.
+        let source = r#"import bpy
+bpy.ops.wm.read_factory_settings(use_empty=True)
+bpy.ops.mesh.primitive_cube_add(size=1)
+plate=bpy.context.object
+bpy.ops.mesh.primitive_cylinder_add(radius=.2,depth=2)
+cut=bpy.context.object
+mod=plate.modifiers.new('cut','BOOLEAN')
+mod.object=cut
+bpy.context.view_layer.objects.active=plate
+bpy.ops.object.modifier_apply(modifier=mod.name)
+bpy.data.objects.remove(cut,do_unlink=True)
+mat=bpy.data.materials.new('Brushed')
+nt=mat.node_tree
+noise=nt.nodes.new('ShaderNodeTexNoise')
+ramp=nt.nodes.new('ShaderNodeMapRange')
+nt.links.new(noise.outputs['Fac'],ramp.inputs['Value'])
+nt.links.new(ramp.outputs['Result'],nt.nodes['Principled BSDF'].inputs['Roughness'])
+CLEAR
+plate.data.materials.append(mat)
+"#;
+        let (scene, _) = capture(&source.replace("CLEAR", "")).unwrap();
+        assert_eq!(scene.objects["Cube"].material_id, "default");
+        let used = source.replace("CLEAR", "plate.data.materials.clear()");
+        // Unlinked texture vector = Generated coordinates: not mapped natively.
+        assert!(capture(&used).unwrap_err().contains("texture coordinates"));
+        // TexCoord.Object -> Mapping -> Noise -> Map Range -> Roughness is evaluated natively.
+        let mapped = used.replace(
+            "CLEAR",
+            "",
+        ).replace(
+            "nt.links.new(noise.outputs['Fac'],ramp.inputs['Value'])",
+            "nt.links.new(noise.outputs['Fac'],ramp.inputs['Value'])\ntc=nt.nodes.new('ShaderNodeTexCoord')\nmp=nt.nodes.new('ShaderNodeMapping')\nmp.inputs['Scale'].default_value=(1,80,1)\nnt.links.new(tc.outputs['Object'],mp.inputs['Vector'])\nnt.links.new(mp.outputs['Vector'],noise.inputs['Vector'])\nramp.inputs['To Min'].default_value=0.25",
+        );
+        let (scene, _) = capture(&mapped).unwrap();
+        let g = scene.materials["Brushed"].graph.as_ref().unwrap();
+        assert_eq!((g.mapping_scale, g.noise_scale), ([1., 80., 1.], 5.));
+        assert_eq!(g.roughness_map.unwrap().to_min, 0.25);
+        // Blender's glTF cannot bake the graph: roughnessFactor stays at the glTF default.
+        let glb = neoblender_export::export_glb_bytes(&scene).unwrap();
+        let n = u32::from_le_bytes(glb[12..16].try_into().unwrap()) as usize;
+        let j: Value = serde_json::from_slice(&glb[20..20 + n]).unwrap();
+        let m = j["materials"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|m| m["name"] == "Brushed")
+            .unwrap();
+        assert_eq!(m["pbrMetallicRoughness"]["roughnessFactor"], 1.0);
+        let unknown = source.replace("'ShaderNodeMapRange'", "'ShaderNodeTexImage'");
+        assert!(capture(&unknown).is_err());
+    }
+
+    #[test]
     fn uniform_polygon_shading_and_partial_keyframes() {
         let source = r#"import bpy
 from bpy_extras import anim_utils
@@ -1220,7 +1644,9 @@ anim.location=(1,0,0)
 anim.keyframe_insert('location',frame=0)
 anim.location=(5,0,0)
 anim.keyframe_insert('location',frame=10)
-for fc in anim.animation_data.action.fcurves:
+from bpy_extras import anim_utils
+ad=anim.animation_data
+for fc in anim_utils.action_get_channelbag_for_slot(ad.action, ad.action_slot).fcurves:
     for k in fc.keyframe_points:k.interpolation='LINEAR'
     fc.update()
 bpy.context.scene.frame_set(5)
@@ -1337,11 +1763,21 @@ ik.target = target; ik.chain_count = 2; ik.use_tail = True; ik.use_stretch = Fal
 arm.pose.bones["base"].lock_ik_x = True
 arm.pose.bones["base"].lock_ik_y = True
 arm.pose.bones["base"].lock_ik_z = True
-bpy.ops.export_scene.gltf(filepath="out.glb", export_format='GLB', export_animations=True, export_force_sampling=True, export_frame_range=True, export_bake_animation=True)
+bpy.ops.export_scene.gltf(filepath="out.glb", export_format='GLB', export_animations=True, export_force_sampling=True, export_frame_range=True)
 "#;
-        let (scene, _) = capture(source).unwrap();
+        // A baked export samples the IK-evaluated pose (Blender-matching solver) into bone channels.
+        let baked_export = source.replace(
+            "export_frame_range=True)",
+            "export_frame_range=True, export_bake_animation=True)",
+        );
+        let (_, baked_args) = capture(&baked_export).unwrap();
+        assert!(baked_args.iter().any(|a| a == "--glb-bake-ik"));
+        let (scene, args) = capture(source).unwrap();
+        assert!(!args.iter().any(|a| a == "--glb-bake-ik"));
         assert_eq!(scene.rigs.len(), 1);
-        assert_eq!(scene.objects.len(), 3);
+        // Three skinned links plus the IK target, an ordinary animated empty as in Blender's glTF.
+        assert_eq!(scene.objects.len(), 4);
+        assert!(scene.objects["IK_Target"].mesh_id.is_empty());
         let ev0 = evaluate_frame(&scene, 0.0);
         let ev40 = evaluate_frame(&scene, 40.0);
         // Base stays fixed
@@ -1350,11 +1786,81 @@ bpy.ops.export_scene.gltf(filepath="out.glb", export_format='GLB', export_animat
         let (_, _, tip40) = ev40.bone_world[&("RobotArm".into(), "forearm".into())];
         let err = (Vec3::from_array(tip40) - Vec3::new(0.5, 0.5, 0.6)).length();
         assert!(err < 1e-3, "IK tip error too large: {err}");
-        // Baking IK produces BoneRotDeg tracks for upper & forearm
+        // Baking IK produces BoneRotDeg tracks for upper & forearm (+ the target's location)
         let baked = bake_ik_to_bone_tracks(&scene);
-        assert_eq!(baked.animations.len(), 2);
+        assert_eq!(baked.animations.len(), 3);
         let glb = neoblender_export::export_glb_bytes(&baked).unwrap();
         assert!(glb.len() > 256);
+    }
+
+    #[test]
+    fn manual_ik_bake_reads_the_evaluated_pose() {
+        // Corpus pattern (an05): read the IK-evaluated pose per frame, key it as quaternions, export.
+        // The capture's legacy-IK port answers the reads; the asserts are Blender 5.3's frame-40 pose.
+        let source = r#"import bpy
+from mathutils import Vector
+bpy.ops.wm.read_factory_settings(use_empty=True)
+scene = bpy.context.scene
+scene.frame_start, scene.frame_end = 0, 40
+arm_data = bpy.data.armatures.new("Rig")
+arm = bpy.data.objects.new("Arm", arm_data)
+scene.collection.objects.link(arm)
+bpy.context.view_layer.objects.active = arm
+bpy.ops.object.mode_set(mode='EDIT')
+eb = arm_data.edit_bones
+b = eb.new("base"); b.head, b.tail = (0, 0, 0), (0, 0, 0.4)
+u = eb.new("upper"); u.head, u.tail = (0, 0, 0.4), (0, 0, 1.2); u.parent = b; u.use_connect = True
+f = eb.new("forearm"); f.head, f.tail = (0, 0, 1.2), (0, 0.7, 1.2); f.parent = u; f.use_connect = True
+bpy.ops.object.mode_set(mode='OBJECT')
+tgt = bpy.data.objects.new("T", None); scene.collection.objects.link(tgt)
+tgt.location = (0, 0.7, 1.2); tgt.keyframe_insert("location", frame=0)
+tgt.location = (0.5, 0.5, 0.6); tgt.keyframe_insert("location", frame=40)
+ik = arm.pose.bones["forearm"].constraints.new('IK'); ik.target = tgt; ik.chain_count = 2
+names = ["upper", "forearm"]
+keys = {n: [] for n in names}
+for fr in range(41):
+    scene.frame_set(fr)
+    pose = arm.evaluated_get(bpy.context.evaluated_depsgraph_get()).pose
+    for n in names:
+        pb = arm.pose.bones[n]
+        keys[n].append(arm.convert_space(pose_bone=pb, matrix=pose.bones[n].matrix, from_space='POSE', to_space='LOCAL').to_quaternion())
+assert (pose.bones["forearm"].matrix @ Vector((0, 0.7, 0)) - Vector((0.5, 0.5, 0.6))).length < 1e-6
+assert (pose.bones["upper"].matrix @ Vector((0, 0.8, 0)) - Vector((0.29820162057876587, 0.09742901474237442, 1.1359235048294067))).length < 1e-6
+for n in names:
+    pb = arm.pose.bones[n]
+    for fr, q in enumerate(keys[n]):
+        pb.rotation_quaternion = q
+        pb.keyframe_insert("rotation_quaternion", frame=fr)
+scene.frame_set(0)
+bpy.ops.export_scene.gltf(filepath="out.glb", export_format='GLB')
+"#;
+        // Blender samples the action with IK on top of the keyed pose; it equals IK from rest, which
+        // the native bake writes.
+        let (scene, args) = capture(source).unwrap();
+        assert!(args.iter().any(|a| a == "--glb-bake-ik"));
+        let tip = evaluate_frame(&scene, 40.0).bone_world[&("Arm".into(), "forearm".into())].2;
+        assert!((Vec3::from_array(tip) - Vec3::new(0.5, 0.5, 0.6)).length() < 1e-6);
+        let tail = "scene.frame_set(0)\nbpy.ops.export_scene.gltf(";
+        // Keys that are not the IK solution (a rotated base) would export a different pose.
+        let base_keys = "base = arm.pose.bones[\"base\"]\nfor fr in range(41):\n    base.rotation_quaternion = (0.7071067811865476, 0, 0, 0.7071067811865476)\n    base.keyframe_insert(\"rotation_quaternion\", frame=fr)\n";
+        let err = capture(&source.replace(tail, &format!("{base_keys}{tail}"))).unwrap_err();
+        assert!(err.contains("differ from the IK-evaluated pose"), "{err}");
+        // A pose read after changing an input without a depsgraph update is not guessed.
+        let stale = source.replace(
+            tail,
+            &format!("tgt.location = (0, 0, 0)\npose.bones[\"upper\"].matrix\n{tail}"),
+        );
+        assert!(capture(&stale).unwrap_err().contains("without a depsgraph update"));
+        // Unsampled exports, .blend saves and static (unkeyed) poses stay on Blender.
+        let unsampled = source.replace(
+            "export_format='GLB')",
+            "export_format='GLB', export_force_sampling=False)",
+        );
+        assert!(capture(&unsampled).is_err());
+        let static_pose = source.replace("pb.keyframe_insert(\"rotation_quaternion\", frame=fr)", "pass");
+        assert!(capture(&static_pose)
+            .unwrap_err()
+            .contains("posed armature bones without keyframes"));
     }
 
     #[test]

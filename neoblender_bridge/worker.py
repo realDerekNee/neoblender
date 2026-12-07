@@ -58,10 +58,17 @@ def _parse_args(argv: list[str]) -> argparse.Namespace:
         cli_args = argv[1:]
 
     parser = argparse.ArgumentParser(description="NeoBlender persistent Blender 5.3 worker daemon")
-    parser.add_argument(
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument(
         "--socket",
-        required=True,
         help="Path to Unix domain socket to bind",
+    )
+    mode.add_argument(
+        "--oneshot",
+        nargs=2,
+        metavar=("REQUEST_JSON", "RESPONSE_JSON"),
+        help="Serve exactly one JSON-RPC request read from a file, write the response file and exit "
+        "(no socket; used where sandboxes forbid local sockets or a resident daemon)",
     )
     return parser.parse_args(cli_args)
 
@@ -490,9 +497,22 @@ def serve(socket_path: str) -> None:
         sys.stderr.flush()
 
 
+def serve_oneshot(request_path: str, response_path: str) -> None:
+    with open(request_path, "r", encoding="utf-8") as f:
+        raw = f.read().strip()
+    resp = _dispatch(raw)
+    tmp = response_path + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        f.write(json.dumps(resp, separators=(",", ":")) + "\n")
+    os.replace(tmp, response_path)
+
+
 def main() -> None:
     args = _parse_args(sys.argv)
-    serve(args.socket)
+    if args.oneshot:
+        serve_oneshot(args.oneshot[0], args.oneshot[1])
+    else:
+        serve(args.socket)
 
 
 if __name__ == "__main__":

@@ -47,8 +47,9 @@ pub use denoiser::{denoise_atrous, DenoiseBuffers};
 pub use diagnostics::diagnostics;
 pub use image::{aces_tonemap, hdr_to_rgba8, linear_to_srgb, linear_to_srgb_u8, ImageBuffer};
 pub use pathtracer::{
-    denoise_metal_nn, gpu_device_name, prepare_persistent, prewarm_gpu, render_pathtrace, render_pathtrace_with_stats,
-    AnimRenderStats, AnimSequenceRenderer, PathTraceOptions, PathTraceStats, RenderDevice, BLENDER_SPP, PREVIEW_SPP,
+    denoise_metal_nn, gpu_device_name, leave_persistent, prepare_persistent, prepare_resident, prewarm_gpu,
+    render_pathtrace, render_pathtrace_with_stats, AnimRenderStats, AnimSequenceRenderer, PathTraceOptions,
+    PathTraceStats, RenderDevice, BLENDER_SPP, PREVIEW_SPP,
 };
 pub use procedural::{eval_environment, eval_material_albedo, eval_material_roughness};
 pub use studio::{render_filmstrip, render_studio, StudioOptions, StudioView};
@@ -317,6 +318,7 @@ mod tests {
             dof_fstop: None,
             dof_focus_dist: None,
             auto_frame: None,
+            up_keys: Vec::new(),
         });
 
         scene

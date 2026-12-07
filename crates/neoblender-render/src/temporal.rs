@@ -54,13 +54,64 @@ pub struct TemporalFilter {
     prev_cam: Option<CameraFrame>,
 }
 
+/// Catmull-Rom weight of tap `k` (0..4) at fractional offset `t`.
+fn cr_weight(t: f32, k: usize) -> f32 {
+    let t2 = t * t;
+    let t3 = t2 * t;
+    match k {
+        0 => -0.5 * t3 + t2 - 0.5 * t,
+        1 => 1.5 * t3 - 2.5 * t2 + 1.0,
+        2 => -1.5 * t3 + 2.0 * t2 + 0.5 * t,
+        _ => 0.5 * t3 - 0.5 * t2,
+    }
+}
+
+/// Catmull-Rom (4x4) resampling of the reprojected history at pixel-centre coordinates (`fx`, `fy`),
+/// clamped to the min/max of the four nearest texels (no overshoot). Repeated bilinear resampling under
+/// a moving camera low-passes the history further every frame (soft glass edges, smeared refracted
+/// texture). Same expression order as `metal_post.metal::history_cr`.
+fn history_catmull_rom(prev: &[[f32; 3]], w: usize, h: usize, fx: f32, fy: f32) -> [f32; 3] {
+    let ix0 = fx.floor() as i64;
+    let iy0 = fy.floor() as i64;
+    let tx = fx - ix0 as f32;
+    let ty = fy - iy0 as f32;
+    let mut acc = [0.0f32; 3];
+    let mut lo = [f32::INFINITY; 3];
+    let mut hi = [f32::NEG_INFINITY; 3];
+    for j in 0..4 {
+        let yy = (iy0 - 1 + j as i64).clamp(0, h as i64 - 1) as usize;
+        let mut row = [0.0f32; 3];
+        for k in 0..4 {
+            let xx = (ix0 - 1 + k as i64).clamp(0, w as i64 - 1) as usize;
+            let v = prev[yy * w + xx];
+            let wk = cr_weight(tx, k);
+            for c in 0..3 {
+                row[c] += v[c] * wk;
+                if (j == 1 || j == 2) && (k == 1 || k == 2) {
+                    lo[c] = lo[c].min(v[c]);
+                    hi[c] = hi[c].max(v[c]);
+                }
+            }
+        }
+        let wj = cr_weight(ty, j);
+        for c in 0..3 {
+            acc[c] += row[c] * wj;
+        }
+    }
+    [
+        acc[0].clamp(lo[0], hi[0]),
+        acc[1].clamp(lo[1], hi[1]),
+        acc[2].clamp(lo[2], hi[2]),
+    ]
+}
+
 impl TemporalFilter {
     pub fn new(w: usize, h: usize) -> Self {
         Self {
             w,
             h,
             alpha: 0.25,
-            gamma: 1.25,
+            gamma: 1.0,
             prev_hdr: Vec::new(),
             prev_albedo: Vec::new(),
             prev_normal: Vec::new(),
@@ -200,22 +251,7 @@ impl TemporalFilter {
                             }
 
                             if valid {
-                                // Bilinear sample from previous temporally-filtered HDR buffer
-                                let x0 = (fx.floor() as usize).min(w - 1);
-                                let y0 = (fy.floor() as usize).min(h - 1);
-                                let x1 = (x0 + 1).min(w - 1);
-                                let y1 = (y0 + 1).min(h - 1);
-                                let tx = (fx - x0 as f32).clamp(0.0, 1.0);
-                                let ty = (fy - y0 as f32).clamp(0.0, 1.0);
-                                let c00 = prev_hdr[y0 * w + x0];
-                                let c10 = prev_hdr[y0 * w + x1];
-                                let c01 = prev_hdr[y1 * w + x0];
-                                let c11 = prev_hdr[y1 * w + x1];
-                                for k in 0..3 {
-                                    let top = c00[k] * (1.0 - tx) + c10[k] * tx;
-                                    let bot = c01[k] * (1.0 - tx) + c11[k] * tx;
-                                    hist[k] = top * (1.0 - ty) + bot * ty;
-                                }
+                                hist = history_catmull_rom(prev_hdr, w, h, fx, fy);
                             }
                         }
                     }
@@ -247,7 +283,7 @@ impl TemporalFilter {
                         let mean = m1[k] * inv_c;
                         let var = (m2[k] * inv_c - mean * mean).max(0.0);
                         let sigma = var.sqrt();
-                        let margin = gamma * sigma + 0.06 * mean.abs() + 0.008;
+                        let margin = gamma * sigma + 0.02 * mean.abs() + 0.004;
                         let lo = (mean - margin).max(0.0);
                         let hi = mean + margin;
                         let clamped = hist[k].clamp(lo, hi);
@@ -294,8 +330,10 @@ mod tests {
         let mut prev_filt = vec![[0.5; 3]; w * h];
 
         for f in 0..10u32 {
-            // Alternating +/- 5% denoiser shimmer around 0.5
-            let delta = if f % 2 == 0 { 0.025 } else { -0.025 };
+            // Alternating +/- 1.5% denoiser shimmer around 0.5. Since R16 the clamp band is
+            // 1.0 sigma + 2% of the mean + 0.004 (was 1.25 sigma + 6% + 0.008): shimmer inside the band is
+            // averaged away; larger frame-to-frame changes are treated as real (less lag and ghosting).
+            let delta = if f % 2 == 0 { 0.0075 } else { -0.0075 };
             let raw = vec![[0.5 + delta; 3]; w * h];
             let filt = tf
                 .filter_frame(&cam, &raw, albedo.clone(), normal.clone(), depth.clone())

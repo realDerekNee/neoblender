@@ -104,6 +104,35 @@ pub fn sample_vndf(wi: [f32; 3], alpha: f32, u1: f32, u2: f32) -> [f32; 3] {
     [mx / ml, my / ml, mz / ml]
 }
 
+/// Anisotropic GGX VNDF sample (Heitz 2018, as Cycles `microfacet_ggx_sample_vndf`):
+/// stretch the view by (alpha_x, alpha_y), sample the unit hemisphere, unstretch.
+#[inline]
+pub fn sample_vndf_aniso(wi: [f32; 3], ax: f32, ay: f32, u1: f32, u2: f32) -> [f32; 3] {
+    let s = [ax * wi[0], ay * wi[1], wi[2]];
+    let l = (s[0] * s[0] + s[1] * s[1] + s[2] * s[2]).sqrt().max(1e-12);
+    let h = sample_vndf([s[0] / l, s[1] / l, s[2] / l], 1.0, u1, u2);
+    let m = [ax * h[0], ay * h[1], h[2].max(0.0)];
+    let ml = (m[0] * m[0] + m[1] * m[1] + m[2] * m[2]).sqrt().max(1e-12);
+    [m[0] / ml, m[1] / ml, m[2] / ml]
+}
+
+/// Anisotropic GGX normal distribution for a half vector in the (T, B, N) frame.
+#[inline]
+pub fn ggx_d_aniso(h: [f32; 3], ax: f32, ay: f32) -> f32 {
+    let x = h[0] / ax;
+    let y = h[1] / ay;
+    let k = x * x + y * y + h[2] * h[2];
+    1.0 / (PI * ax * ay * k * k)
+}
+
+/// Anisotropic Smith GGX Lambda for a direction in the (T, B, N) frame.
+#[inline]
+pub fn ggx_lambda_aniso(w: [f32; 3], ax: f32, ay: f32) -> f32 {
+    let z2 = (w[2] * w[2]).max(1e-12);
+    let t = ((ax * w[0]).powi(2) + (ay * w[1]).powi(2)) / z2;
+    0.5 * ((1.0 + t).sqrt() - 1.0)
+}
+
 const RES: usize = 16;
 const N_SAMPLES: u32 = 256;
 
@@ -499,6 +528,34 @@ mod tests {
         assert_eq!(fresnel_dielectric(critical_cos - 1e-3, inv), (1.0, 0.0));
         let (f, ct) = fresnel_dielectric(critical_cos + 1e-3, inv);
         assert!(f < 1.0 && ct > 0.0);
+    }
+
+    #[test]
+    fn anisotropic_ggx_is_normalised_and_reduces_to_isotropic() {
+        // Projected-area normalisation: integral of D(h) * h.z over the hemisphere = 1.
+        for (ax, ay) in [(0.18f32, 0.083f32), (0.5, 0.2), (0.3, 0.3)] {
+            let (nt, np) = (400, 400);
+            let mut sum = 0.0f64;
+            for i in 0..nt {
+                let th = (i as f32 + 0.5) / nt as f32 * std::f32::consts::FRAC_PI_2;
+                for j in 0..np {
+                    let ph = (j as f32 + 0.5) / np as f32 * 2.0 * PI;
+                    let h = [th.sin() * ph.cos(), th.sin() * ph.sin(), th.cos()];
+                    let dw = th.sin() * (std::f32::consts::FRAC_PI_2 / nt as f32) * (2.0 * PI / np as f32);
+                    sum += (ggx_d_aniso(h, ax, ay) * h[2] * dw) as f64;
+                }
+            }
+            assert!((sum - 1.0).abs() < 0.02, "{ax} {ay}: {sum}");
+        }
+        let h = [0.3f32, 0.2, (1.0f32 - 0.13).sqrt()];
+        let a = 0.25f32;
+        assert!((ggx_d_aniso(h, a, a) - ggx_d(h[2], a * a)).abs() < 1e-3 * ggx_d(h[2], a * a));
+        let w = [0.6f32, 0.0, 0.8];
+        assert!((ggx_lambda_aniso(w, a, a) - ggx_lambda(0.8, a * a)).abs() < 1e-5);
+        // Equal alphas: the stretched sampler equals the isotropic one.
+        let wi = [0.3f32, -0.2, 0.93];
+        let (s1, s2) = (sample_vndf_aniso(wi, a, a, 0.3, 0.7), sample_vndf(wi, a, 0.3, 0.7));
+        assert!(s1.iter().zip(s2).all(|(x, y)| (x - y).abs() < 1e-5));
     }
 
     #[test]

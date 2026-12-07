@@ -49,7 +49,7 @@ struct Params {
     float4 eye1, fwd1, right1, up1;
     float4 raster_lighting;
     float4 mesh_sphere; // xyz = mesh light bounding center, w = radius
-    float4 light_irrad; // x = env_irrad (0.25*env.power()), y = mesh_power
+    float4 light_irrad; // x = env local selection weight (2 * 0.25*env.power(), R16), y = mesh_power
 };
 
 struct AliasEntry { float prob; uint alias; };
@@ -2612,9 +2612,11 @@ kernel void history_merge(constant Params &P [[buffer(0)]], constant Params &Q [
     device const float4 *old_hist_c [[buffer(11)]], device float4 *hist_c [[buffer(12)]],
     device float4 *acc_c [[buffer(13)]], device const float4 *acc_a [[buffer(14)]], device const float4 *acc_n [[buffer(15)]],
     device uint *refine_q [[buffer(16)]], device atomic_uint *refine_ctrl [[buffer(17)]],
-    constant uint4 &config [[buffer(18)]], uint idx [[thread_position_in_grid]]) {
+    constant uint4 &config [[buffer(18)]], constant uint4 &config2 [[buffer(19)]],
+    uint idx [[thread_position_in_grid]]) {
     uint npx = P.width * P.height;
     bool need_refine = false;
+    bool glass_px = false;
     if (idx < npx) {
         Ctx c; c.P = &P; c.tris = tris; c.triv = triv; c.mats = mats; c.prim_to_tri = p2t;
         Accels A; A.opaque = accel; A.transp = taccel;
@@ -2623,6 +2625,10 @@ kernel void history_merge(constant Params &P [[buffer(0)]], constant Params &Q [
         float sy = (1.f - 2.f * (float(py) + 0.5f) / float(P.height)) * P.half_h;
         float3 d = safe_normalize(P.fwd.xyz + P.right.xyz * sx + P.up.xyz * sy);
         HitG h = closest_hit_fast(A, c, P.eye.xyz, d, 0xffffffffu);
+        if (h.hit) {
+            device const MatG &gm = mats[tris[h.tri].mat];
+            glass_px = (gm.p1.z > 0.001f || gm.p2.y > 0.001f);
+        }
         HistoryHit hh;
         hh.depth = h.hit ? h.t : 65000.f;
         hh.tri = h.hit ? h.tri : 0xffffffffu;
@@ -2788,6 +2794,10 @@ kernel void history_merge(constant Params &P [[buffer(0)]], constant Params &Q [
             }
         }
     }
+    // Refine queue entry = pixel index | (refine sample count << 24): primary-visible transmissive pixels
+    // (glass, contact rings seen through it) can get a different count than other rejected pixels.
+    uint n_ref_px = min(glass_px ? config2.y : config2.x, 255u);
+    if (n_ref_px == 0u) need_refine = false;
     uint lane = need_refine ? 1u : 0u;
     uint off = simd_prefix_exclusive_sum(lane);
     uint tot = simd_sum(lane);
@@ -2801,7 +2811,7 @@ kernel void history_merge(constant Params &P [[buffer(0)]], constant Params &Q [
     }
     base = simd_broadcast_first(base);
     if (need_refine) {
-        refine_q[base + off] = idx;
+        refine_q[base + off] = idx | (n_ref_px << 24);
     }
 }
 
@@ -2846,7 +2856,9 @@ kernel void render_refine(primitive_acceleration_structure accel [[buffer(0)]],
     uint n_ref = refine_ctrl[0];
     uint tid = gid.x, k = gid.y;
     if (tid >= n_ref || k >= P.sample_count) return;
-    uint idx = refine_q[tid];
+    uint entry = refine_q[tid];
+    uint idx = entry & 0xffffffu;
+    if (k >= (entry >> 24)) return;
     uint px = idx % P.width, py = idx / P.width;
     Ctx c;
     c.P = &P; c.tris = tris; c.triv = triv; c.mats = mats; c.objinv = objinv; c.lights = lights;
@@ -2904,7 +2916,7 @@ kernel void history_update_refined(device const float4 *acc_c [[buffer(0)]],
                                    device float4 *hist_c [[buffer(4)]],
                                    uint2 gid [[thread_position_in_grid]]) {
     if (gid.y != 0u || gid.x >= refine_ctrl[0]) return;
-    uint idx = refine_q[gid.x];
+    uint idx = refine_q[gid.x] & 0xffffffu;
     float tot_n = max(acc_a[idx].w, 1.0f);
     hist_c[idx] = float4(acc_c[idx].xyz / tot_n, tot_n);
 }
@@ -3911,19 +3923,23 @@ kernel void wf_raygen_refine(constant Params &P [[buffer(0)]],
                              device atomic_uint *ctrl [[buffer(7)]],
                              device const uint *refine_q [[buffer(8)]],
                              device const uint *refine_ctrl [[buffer(9)]],
+                             constant uint &refine_base [[buffer(10)]],
                              uint tid [[thread_position_in_grid]]) {
     uint n_ref = refine_ctrl[0];
-    bool valid = tid < n_ref;
-    uint pixel_idx = valid ? refine_q[tid] : 0u;
+    bool valid_px = tid < n_ref;
+    uint entry = valid_px ? refine_q[tid] : 0u;
+    uint pixel_idx = entry & 0xffffffu;
+    uint n_px = entry >> 24;
     uint px = pixel_idx % P.width, py = pixel_idx / P.width;
     float W = float(P.width), H = float(P.height);
     float3 eye = P.eye.xyz, fwd = P.fwd.xyz, right = P.right.xyz, up = P.up.xyz;
     uint sobol_off = P.guide_mode >> 16;
-    uint lane = valid ? 1u : 0u;
-    uint off = simd_prefix_exclusive_sum(lane);
-    uint tot = simd_sum(lane);
     for (uint k = 0u; k < P.sample_count; k++) {
         uint pid = k * n_ref + tid;
+        bool valid = valid_px && (refine_base + k) < n_px;
+        uint lane = valid ? 1u : 0u;
+        uint off = simd_prefix_exclusive_sum(lane);
+        uint tot = simd_sum(lane);
         if (valid) {
             uint si = P.sample_start + k + sobol_off;
             Sampler s = sampler_new(px, py, P.seed, si);
@@ -3970,13 +3986,16 @@ kernel void wf_resolve_refine(constant Params &P [[buffer(0)]],
                               device const uint *refine_q [[buffer(5)]],
                               device const uint *refine_ctrl [[buffer(6)]],
                               device float4 *hist_c [[buffer(7)]],
+                              constant uint &refine_base [[buffer(8)]],
                               uint tid [[thread_position_in_grid]]) {
     uint n_ref = refine_ctrl[0];
     if (tid >= n_ref) return;
-    uint idx = refine_q[tid];
+    uint entry = refine_q[tid];
+    uint idx = entry & 0xffffffu;
+    uint n_px = entry >> 24;
     float3 sc = float3(0.0f), sa = float3(0.0f), sn = float3(0.0f);
     float sum_lum2 = 0.0f, sum_depth = 0.0f, n_done = 0.0f;
-    for (uint k = 0u; k < P.sample_count; k++) {
+    for (uint k = 0u; k < P.sample_count && (refine_base + k) < n_px; k++) {
         WfOut o = outs[k * n_ref + tid];
         if (o.L.w > 0.5f) {
             float3 c = o.L.xyz;

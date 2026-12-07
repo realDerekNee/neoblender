@@ -20,7 +20,7 @@ AI Agent (Fused 5-Tool MCP / CLI / HTTP API, <1k schema tokens)
 │  • neoblender-ir:      Compact Scene/Mesh/Material/Rig/Anim IR       │
 │  • neoblender-kernel:  Double-precision watertight meshes, BVH CSG,  │
 │                semantic selectors, modifiers, relational     │
-│                placement, FK + 2-Bone/FABRIK IK, spatial &   │
+│                placement, FK + Blender-legacy IK, spatial &  │
 │                temporal animation lint                       │
 │  • neoblender-render:  (A) 3ms CPU Studio Rasterizer (4-view quad,   │
 │                    3x3 animation filmstrips + motion trails) │
