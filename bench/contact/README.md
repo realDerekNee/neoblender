@@ -7,6 +7,17 @@ controls only (0.1 mm separation applied in both renderers); the `*-contact.nb`
 scenes have exactly touching surfaces using the normal DSL `on(plinth)`.
 Do not add a gap to production scenes to "fix" convergence.
 
+**Reference rule for the `*-contact.nb` scenes (R13, `docs/PBR_PARITY.md`):** compare
+NeoBlender's exact-contact render with Cycles rendering `*-microgap-10um.nb` (the same
+scene with the glass raised 10 µm), never with Cycles' own exact-contact render. Cycles
+does not define exactly coincident faces: on `physical-contact` its base-polygon mean is
+−52% (Metal) and −90% (CPU) of its own 10 µm render, and the two backends differ ~5× —
+the glass bottom loses the lit plinth face that every positive gap shows. NeoBlender's
+exact-contact render is within +0.39% / 42.9 dB of the 10 µm reference (M4 Pro, after
+the round-5 rough-glass rules); measured against Cycles' exact contact it would read
++110%, which is Cycles' artifact, not a NeoBlender error. The tables below that compare
+against exact-contact Cycles (R10) are historical.
+
 From repository root, build the release CLI, then render each scene at 480x360,
 2048 spp, no denoiser, frame zero. Example:
 
