@@ -18,7 +18,7 @@
   <source media="(max-width: 600px) and (prefers-color-scheme: dark)" srcset="docs/images/readme/stats-zh-narrow-dark.svg">
   <source media="(max-width: 600px)" srcset="docs/images/readme/stats-zh-narrow-light.svg">
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/stats-zh-dark.svg">
-  <img src="docs/images/readme/stats-zh-light.svg" width="100%" alt="RTX PRO 6000 上高画质比 Cycles 快 3.2–5.7 倍；Apple M4 Pro 上预览画质快 5.1–8.2 倍（高画质 1.2–3.1 倍）；路径追踪动画快 7.5 倍；全新 NVIDIA 机器第一次出图 2.1 秒（原来 10.5 秒）；363 个真实 bpy 脚本 346 个原生能跑；Agent 用 DSL 一次写对 98.6–100%，用 bpy 是 90.3–94.4%。">
+  <img src="docs/images/readme/stats-zh-light.svg" width="100%" alt="RTX PRO 6000 上高画质比 Cycles 快 3.2–5.7 倍；Apple M4 Pro 上预览画质快 5.1–8.2 倍（高画质 1.2–3.1 倍）；路径追踪动画快 7.5 倍；全新 NVIDIA 机器第一次出图 2.1 秒（原来 10.5 秒）；363 个 Agent 写的 bpy 脚本 346 个原生能跑；Agent 用 DSL 一次写对 98.6–100%，用 bpy 是 90.3–94.4%。">
 </picture>
 
 这一页的每个数字都来自可以重跑的报告，计时口径见[计时怎么保证公平](#计时怎么保证公平)。
@@ -205,6 +205,7 @@ Mac：Mac mini M4 Pro（14 核 CPU、20 核 GPU），NeoBlender Metal 对 Cycles
 - **比同画质，不比同采样数。** 两个渲染器各自把每个场景渲到 16384 spp，每张图都对**自己的**收敛图算 PSNR。三档画质定义为 NeoBlender 默认设置在 4、16、128 spp 时达到的 PSNR。每一档里，两边各取达到这个画质最快的配置：固定采样或自适应采样、任一种降噪器（Cycles：OIDN 或 OptiX；NeoBlender：Metal NN、OIDN 或 OptiX），在实测点之间按对数时间插值。
 - **同一台机器，两边都是热状态。** 两边都是 1280×720。NeoBlender 在同一进程内渲染；Cycles 在同一个 Blender 进程里、开持久数据渲染，两边都不算启动时间。Mac 上每段计时开始前，确认没有别的进程占用超过 150% CPU、1 分钟负载低于 6。
 - **两个渲染器收敛到同一张图。** 收敛图相差：法兰 58.1 dB、机械臂 56.4、展亭 54.5、玻璃 53.1、焦散 52.2 dB。转台按设计不同（33.0 dB）：花瓶完全贴在底座上的地方 Cycles 会发黑，NeoBlender 对齐的是 10 微米间隙的参考图（见 [PBR_PARITY.md](docs/PBR_PARITY.md)）。
+- **场景都是本项目自己的。** 六个场景都来自本仓库（`bench/scenes/`、`examples/`），只用 NeoBlender 原生能渲的功能；复杂着色节点图、毛发、粒子等会交给 Blender 的功能不在对比里，也还没有第三方或 Blender 官方演示场景。
 - **先修掉了两个让 Cycles 吃亏的测量问题**（Mac 那一轮）：Blender 5.x 里 `sample_offset` 必须同时打开 `use_sample_subset` 才生效，修之前分块渲的 Cycles "16384 spp" 参考图实际只有约 1024 spp；另外 Cycles 直接出图带抖动，对着不带抖动的参考图算，PSNR 被封顶在约 53.6 dB。两处修完后 Cycles 高画质档的分数上升，NeoBlender 的倍数随之下降，图表里是修正后的数字。
 
 自己重跑：Mac 上 `python3 bench/mac_vs_cycles.py --out DIR`，NVIDIA 机器上 `python3 bench/nvidia_vs_cycles.py --out DIR` （编译步骤写在脚本开头）。
@@ -245,7 +246,7 @@ Agent 经常在全新的沙箱里启动，冷启动和热状态一样重要。�
        alt="条形图：每个 bpy 脚本的整条命令耗时，NeoBlender 原生 66–82 毫秒，常驻 Blender 70–379 毫秒。">
 </picture>
 
-六个常见脚本，整条命令计时（含进程启动和 GLB 导出），对比的 Blender 已在常驻进程里热着（第 15 轮，MacBook，Blender 5.2.3）：快 1.04–4.63 倍，几何运算越多差距越大（打孔板 82 对 379 毫秒）。在 363 个真实脚本的语料上，原生能跑 **346 个（95.3%）**。没过的 17 个里，16 个在真 Blender 5.3 里也报错（已删除的算子、4.0 的 `Specular` 接口、`Action.fcurves`、错误的 API 用法），真正还差的只有 1 个。每个原生通过的脚本都和真 Blender 的 GLB 输出逐个核对过。详见 [docs/BPY_COMPAT.md](docs/BPY_COMPAT.md)。
+六个常见脚本，整条命令计时（含进程启动和 GLB 导出），对比的 Blender 已在常驻进程里热着（第 15 轮，MacBook，Blender 5.2.3）：快 1.04–4.63 倍，几何运算越多差距越大（打孔板 82 对 379 毫秒）。在 363 个不重复 bpy 脚本的语料上，原生能跑 **346 个（95.3%）**。这份语料不是独立的：它是 4 个 Claude 模型对下面 24 个评测任务写的 bpy 答案，加上参考答案和故意写错的变体；原生支持就是对着它做的，目前还没有留出集。所以 95.3% 说的是这类任务里 Agent 写出的脚本，不代表 bpy 整体。没过的 17 个里，16 个在真 Blender 5.3 里也报错（已删除的算子、4.0 的 `Specular` 接口、`Action.fcurves`、错误的 API 用法），真正还差的只有 1 个。每个原生通过的脚本都和真 Blender 的 GLB 输出逐个核对过。详见 [docs/BPY_COMPAT.md](docs/BPY_COMPAT.md)。
 
 ### Agent
 
@@ -255,9 +256,9 @@ Agent 经常在全新的沙箱里启动，冷启动和热状态一样重要。�
        alt="点图：各 Claude 模型一次写对的比例，DSL 98.6–100%，bpy 90.3–94.4%；条形图：每个答案的代码 token，DSL 177–244，bpy 532–785。">
 </picture>
 
-24 个任务（硬表面建模、场景摆放、材质/灯光/相机、含 IK 的动画），由 4 个 Claude 模型通过 Claude Code 分别用 NeoBlender DSL 和 bpy 各写一遍，每题 3 次。"通过"指代码跑通、实体几何和参考答案一致（体素 IoU ≥ 0.85），并且所有探针和检查项都过（孔径、圆角还是倒角、材质、灯光、相机、关键帧、IK 是否够到目标）。评测框架和完整结果：[bench/eval](bench/eval/README.md)，运行 `sub_v3`。
+24 个任务（硬表面建模、场景摆放、材质/灯光/相机、含 IK 的动画），由 4 个 Claude 模型通过 Claude Code 分别用 NeoBlender DSL 和 bpy 各写一遍，每题 3 次。"通过"指代码跑通、实体几何和参考答案一致（体素 IoU ≥ 0.85），并且所有探针和检查项都过（孔径、圆角还是倒角、材质、灯光、相机、关键帧、IK 是否够到目标）。评测框架和完整结果：[bench/eval](bench/eval/README.md)，运行 `sub_v3`。任务和参考答案是为本项目写的；SKILL.md 和 lint 在两轮之间按这些任务的失败调整过，bpy 一侧的提示没变，没有重跑。所以 DSL 和 bpy 的差距是同分布内的结果，不是留出集上的。
 
-一个全新的 Claude Code Agent 只拿到这份 README、[SKILL.md](SKILL.md) 和程序本身，4 个端到端任务全部完成（水密打孔板、从 DSL 拼写错误里自己恢复、导出带关键帧的 `.blend` 并逐条检查曲线、原生 bpy），其中 `.blend` 那一步是在禁止本地 socket 的沙箱里走通的。
+一个全新的 Claude Code Agent 只拿到这份 README、[SKILL.md](SKILL.md) 和程序本身，4 个端到端任务全部完成（水密打孔板、从 DSL 拼写错误里自己恢复、导出带关键帧的 `.blend` 并逐条检查曲线、原生 bpy），其中 `.blend` 那一步是在禁止本地 socket 的沙箱里走通的。这 4 个任务就是第 15 轮 `.blend` 那步失败的同一组，修好后由一个模型重跑了一次。
 
 ## 功能清单
 
