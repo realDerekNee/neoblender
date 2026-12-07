@@ -44,6 +44,32 @@ impl MeshPart {
     }
 }
 
+/// `env(hdri=...)`: the file must exist and be a Radiance `.hdr` (the renderer's only HDRI format). Returns the
+/// absolute path, so renders from another working directory (daemon, Blender bridge) read the same file.
+fn check_hdri(path: &str) -> Result<String, String> {
+    let p = Path::new(path);
+    let head = (|| {
+        use std::io::Read;
+        let mut f = std::fs::File::open(p)?;
+        let mut head = [0u8; 16];
+        let n = f.read(&mut head)?;
+        Ok::<_, std::io::Error>(head[..n].to_vec())
+    })()
+    .map_err(|e| format!("env(hdri=\"{path}\"): cannot read the file ({e})"))?;
+    if !head.starts_with(b"#?") {
+        let what = if head.starts_with(b"\x76\x2f\x31\x01") {
+            "an OpenEXR file; convert it to Radiance .hdr (e.g. in Blender: open the image, Save As Radiance HDR)"
+        } else {
+            "not a Radiance .hdr file (the only HDRI format NeoBlender reads)"
+        };
+        return Err(format!("env(hdri=\"{path}\"): {what}"));
+    }
+    Ok(std::fs::canonicalize(p)
+        .unwrap_or_else(|_| p.to_path_buf())
+        .to_string_lossy()
+        .into_owned())
+}
+
 /// Object / material ids from file and part names: ASCII letters, digits, `_`, `-`, `.`.
 fn sanitize_id(s: &str) -> String {
     let out: String = s
@@ -1068,7 +1094,16 @@ impl SceneSession {
                         .map(|v| v.as_color("bg"))
                         .transpose()?
                         .unwrap_or(self.scene.environment.bg_color);
-                let hdri_path = a.kw.get("hdri").map(|v| v.as_str("hdri")).transpose()?;
+                let hdri_path =
+                    a.kw.get("hdri")
+                        .map(|v| v.as_str("hdri"))
+                        .transpose()?
+                        .map(|p| check_hdri(&p))
+                        .transpose()?;
+                let hdri_rotation_deg = a.f64_or(99, "rotation", a.f64_or(99, "hdri_rotation", 0.0)?)? as f32;
+                if !hdri_rotation_deg.is_finite() {
+                    return Err("env(rotation=...) must be a finite angle in degrees".into());
+                }
                 let fog_density = a.f64_or(99, "fog", a.f64_or(99, "fog_density", 0.0)?)? as f32;
                 let fog_color =
                     a.kw.get("fog_color")
@@ -1082,6 +1117,7 @@ impl SceneSession {
                     strength,
                     bg_color,
                     hdri_path,
+                    hdri_rotation_deg,
                     camera_background: None,
                     camera_background_map: None,
                     raster_fog: None,

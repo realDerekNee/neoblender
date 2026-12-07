@@ -592,6 +592,10 @@ pub struct Environment {
     pub strength: f32,
     pub bg_color: [f32; 3],
     pub hdri_path: Option<String>,
+    /// Rotation of the HDRI about +Z in degrees, as Blender's Mapping node `Rotation Z` on the world vector
+    /// (positive turns the image clockwise seen from above).
+    #[serde(default, skip_serializing_if = "is_zero_f32")]
+    pub hdri_rotation_deg: f32,
     /// Camera-visible background independent of world lighting.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub camera_background: Option<[f32; 3]>,
@@ -652,6 +656,7 @@ impl Default for Environment {
             strength: 1.0,
             bg_color: [0.09, 0.10, 0.12],
             hdri_path: None,
+            hdri_rotation_deg: 0.0,
             camera_background: None,
             camera_background_map: None,
             raster_fog: None,

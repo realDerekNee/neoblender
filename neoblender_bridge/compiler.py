@@ -908,6 +908,17 @@ def _build_environment(scene: bpy.types.Scene, env: Dict[str, Any]) -> None:
         env_tex.image = img
         env_tex.interpolation = "Linear"
         env_tex.projection = "EQUIRECTANGULAR"
+        rot_z = float(env.get("hdri_rotation_deg", 0.0))
+        if rot_z:
+            # NeoBlender's env(rotation=) is exactly this Mapping node on the world vector.
+            coord = nodes.new("ShaderNodeTexCoord")
+            coord.location = (-480, 0)
+            mapping = nodes.new("ShaderNodeMapping")
+            mapping.location = (-280, 0)
+            mapping.vector_type = "POINT"
+            mapping.inputs["Rotation"].default_value = (0.0, 0.0, math.radians(rot_z))
+            links.new(coord.outputs["Generated"], mapping.inputs["Vector"])
+            links.new(mapping.outputs["Vector"], env_tex.inputs["Vector"])
         links.new(env_tex.outputs["Color"], bg.inputs["Color"])
         return
 
