@@ -793,10 +793,12 @@ inline Closure build_closure(device const MatG &m, device const float *tab, floa
         float s = tab_s_ior(tab, alpha0, mu, max(ior, 1.0f / ior));
         float albedo = mix(f0, 1.0f, s);
         float3 em = energy_multiplier(tab, alpha0, mu, float3(fresnel_dielectric_fss(ior)));
+        // Multiscatter darkening em * E rides on the layer, as Cycles' closure_layer_albedo (pathtracer.rs).
+        float layer = albedo * em.x * tab_e(tab, alpha0, mu).x;
         Lobe l; l.kind = K_SPEC; l.n = sn; l.alpha = max(alpha0, blur); l.eta = ior; l.tint = float3(1);
-        l.weight = w * em; l.sw = avg3(w) * albedo;
-        push_lobe(c, l, w * albedo, alpha0, want_aov, aov);
-        w = max(w * (1.0f - albedo), float3(0));
+        l.weight = w * em; l.sw = avg3(w) * layer;
+        push_lobe(c, l, w * layer, alpha0, want_aov, aov);
+        w = max(w * (1.0f - layer), float3(0));
     }
 
     float3 dw = max(base, float3(0)) * w;
@@ -848,11 +850,11 @@ inline float4 eval_lobe(thread const Lobe &l, float3 wi, float3 wo, bool geo_tra
     float3 hu = is_trans ? -(wo * eta + wi) : (wi + wo);
     float hl = length(hu);
     if (hl <= 1e-12f) return float4(0);
+    // As Cycles' bsdf_microfacet_eval (pathtracer.rs eval_lobe): no flip of H, no refraction-validity test, |cos|
+    // in the Fresnel term. Light sampling reaches pairs no microfacet produces; Cycles counts them.
     float3 h = hu / hl;
-    if (dot(h, n) < 0.0f) h = -h;
     float chi = dot(h, wi), cho = dot(h, wo);
-    if (chi <= 0.0f || (is_trans && cho >= 0.0f) || (!is_trans && cho <= 0.0f)) return float4(0);
-    float fr = fresnel_dielectric(chi, eta).x;
+    float fr = fresnel_dielectric(fabs(chi), eta).x;
     float3 refl = float3(fr);
     float3 tr = l.tint * (1.0f - fr);
     float pr = avg3(refl) / max(avg3(refl) + avg3(tr), 1e-12f);
@@ -1751,6 +1753,7 @@ inline GuideClosure build_guide_closure(device const MatG &m, device const float
     }
     if (fabs(ior - 1.0f) > 1e-6f && maxc(w) > 0.0f) {
         float albedo = refl >= 0.0f ? refl : mix(f0_from_ior(ior), 1.0f, tab_s_ior(tab, alpha0, mu, max(ior, 1.0f / ior)));
+        albedo *= energy_multiplier(tab, alpha0, mu, float3(fresnel_dielectric_fss(ior))).x * tab_e(tab, alpha0, mu).x;
         push_guide(g, K_SPEC, sn, alpha0, ior, 1.0f, avg3(w) * albedo, w * albedo);
         w = max(w * (1.0f - albedo), float3(0));
     }
