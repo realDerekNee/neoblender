@@ -1066,11 +1066,11 @@ NB_INLINE float4 eval_slot(const Closure &c, int slot, float3 wi, float3 wo, boo
     float3 hu = is_trans ? -(wo * eta + wi) : (wi + wo);
     float hl = length(hu);
     if (hl <= 1e-12f) return make_float4(0.0f, 0.0f, 0.0f, 0.0f);
+    // As Cycles' bsdf_microfacet_eval (pathtracer.rs eval_lobe): no flip of H, no refraction-validity test, |cos|
+    // in the Fresnel term.
     float3 h = hu / hl;
-    if (dot(h, n) < 0.0f) h = -h;
     float chi = dot(h, wi), cho = dot(h, wo);
-    if (chi <= 0.0f || (is_trans && cho >= 0.0f) || (!is_trans && cho <= 0.0f)) return make_float4(0.0f, 0.0f, 0.0f, 0.0f);
-    float fr = fresnel_dielectric(chi, eta).x;
+    float fr = fresnel_dielectric(fabsf(chi), eta).x;
     float3 refl = f3(fr);
     float3 tr = c.glass_tint * (1.0f - fr);
     float pr = avg3(refl) / fmaxf(avg3(refl) + avg3(tr), 1e-12f);
