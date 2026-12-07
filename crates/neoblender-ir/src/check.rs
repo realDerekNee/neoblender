@@ -154,17 +154,34 @@ impl CheckReport {
         self.errors == 0 && self.warnings == 0
     }
 
-    /// `ERROR[obj]: …` / `WARN[obj]: …` / `INFO[obj]: …` lines (findings of one object joined by `; `), then a
-    /// totals line. A clean general/game check is that one line.
+    /// `ERROR[obj]: …` / `WARN[obj]: …` / `INFO[obj]: …` lines (findings of one object joined by `; `; objects
+    /// with the same line, such as instances, share it: `INFO[a, b, +3]`), then a totals line. A clean
+    /// general/game check is that one line.
     pub fn to_compact_text(&self) -> String {
-        let mut lines = Vec::new();
+        // (tag, text) in order of first appearance, with the objects that have it.
+        let mut groups: Vec<(&str, String, Vec<&str>)> = Vec::new();
         for o in &self.objects {
             for (tag, items) in [("ERROR", &o.errors), ("WARN", &o.warnings), ("INFO", &o.info)] {
-                if !items.is_empty() {
-                    lines.push(format!("{tag}[{}]: {}", o.id, items.join("; ")));
+                if items.is_empty() {
+                    continue;
+                }
+                let text = items.join("; ");
+                match groups.iter_mut().find(|g| g.0 == tag && g.1 == text) {
+                    Some(g) => g.2.push(&o.id),
+                    None => groups.push((tag, text, vec![&o.id])),
                 }
             }
         }
+        let mut lines: Vec<String> = groups
+            .into_iter()
+            .map(|(tag, text, ids)| {
+                let mut who = ids.iter().take(3).copied().collect::<Vec<_>>().join(", ");
+                if ids.len() > 3 {
+                    who.push_str(&format!(", +{}", ids.len() - 3));
+                }
+                format!("{tag}[{who}]: {text}")
+            })
+            .collect();
         let budget = self
             .tri_budget
             .map(|b| format!(", budget {b}/object"))

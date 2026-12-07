@@ -330,14 +330,25 @@ pub fn analyze_mesh(mesh: &TriMesh) -> MeshAnalysis {
 /// another closed shell's box; decided by ray parity from a triangle centroid against those containers only,
 /// majority of three directions.
 fn nested_shells(mesh: &TriMesh, closed_ids: &[u32], shell_of: &[u32]) -> BTreeSet<u32> {
-    let mut boxes: HashMap<u32, Aabb> = closed_ids.iter().map(|&id| (id, Aabb::EMPTY)).collect();
-    let mut first_tri: HashMap<u32, usize> = HashMap::new();
+    // slot[shell] = index into closed_ids
+    let n_shells = closed_ids.iter().max().map_or(0, |&m| m as usize + 1);
+    let mut slot = vec![usize::MAX; n_shells];
+    for (k, &id) in closed_ids.iter().enumerate() {
+        slot[id as usize] = k;
+    }
+    let slot_of = |t: usize| slot.get(shell_of[t] as usize).copied().unwrap_or(usize::MAX);
+    let mut boxes = vec![Aabb::EMPTY; closed_ids.len()];
+    let mut first_tri = vec![usize::MAX; closed_ids.len()];
     for (t, tri) in mesh.indices.iter().enumerate() {
-        if let Some(bb) = boxes.get_mut(&shell_of[t]) {
-            for &i in tri {
-                bb.expand_point(Vec3::from_array(mesh.positions[i as usize]));
-            }
-            first_tri.entry(shell_of[t]).or_insert(t);
+        let k = slot_of(t);
+        if k == usize::MAX {
+            continue;
+        }
+        for &i in tri {
+            boxes[k].expand_point(Vec3::from_array(mesh.positions[i as usize]));
+        }
+        if first_tri[k] == usize::MAX {
+            first_tri[k] = t;
         }
     }
     let tol = mesh.aabb().diagonal() * 1e-9;
@@ -363,18 +374,16 @@ fn nested_shells(mesh: &TriMesh, closed_ids: &[u32], shell_of: &[u32]) -> BTreeS
     ];
     let mut bvh: Option<MeshBvh> = None;
     let mut nested = BTreeSet::new();
-    for &id in closed_ids {
-        let bb = boxes[&id];
-        let containers: BTreeSet<u32> = closed_ids
-            .iter()
-            .copied()
-            .filter(|&o| o != id && inside_box(&bb, &boxes[&o]))
+    for (k, &id) in closed_ids.iter().enumerate() {
+        let containers: BTreeSet<u32> = (0..closed_ids.len())
+            .filter(|&o| o != k && inside_box(&boxes[k], &boxes[o]))
+            .map(|o| closed_ids[o])
             .collect();
         if containers.is_empty() {
             continue;
         }
         let bvh = bvh.get_or_insert_with(|| MeshBvh::build(mesh));
-        let c = mesh.indices[first_tri[&id]]
+        let c = mesh.indices[first_tri[k]]
             .map(|i| Vec3::from_array(mesh.positions[i as usize]))
             .into_iter()
             .fold(Vec3::ZERO, |s, p| s + p / 3.0);
@@ -550,7 +559,7 @@ pub fn check_scene(scene: &Scene, opts: &CheckOptions) -> CheckReport {
         // NeoBlender (TriMesh::transform), glTF and the 3MF exporter reverse the winding under a mirroring
         // transform, so a negative determinant keeps an outward mesh outward: the mesh's own sign decides.
         if an.inside_out() {
-            err.push("inside-out: normals point inward (flip the mesh)".to_string());
+            err.push("inside-out: its outer surface faces inward (reverse the winding)".to_string());
         } else if an.inverted_shells > 0 {
             err.push(format!(
                 "{} of {} outer shells inside-out",

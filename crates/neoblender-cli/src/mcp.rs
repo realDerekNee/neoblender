@@ -719,7 +719,7 @@ mod tests {
         let t = text(call(&mut s, "nb_observe", json!({"mode": "check"})).unwrap());
         assert_eq!(t, "CHECK general: CLEAN (2 objects, 24 tris)");
         let t = text(call(&mut s, "nb_observe", json!({"mode": "check", "profile": "print"})).unwrap());
-        assert!(t.contains("INFO[a]: 10.0 x 10.0 x 10.0 mm; 1.00 cm3"), "{t}");
+        assert!(t.contains("INFO[a, b]: 10.0 x 10.0 x 10.0 mm; 1.00 cm3"), "{t}");
         let t = text(call(&mut s, "nb_observe", json!({"mode": "measure", "a": "a", "b": "b"})).unwrap());
         assert!(t.starts_with("DIST[a <-> b]: 20.0000mm apart"), "{t}");
         let t = text(
