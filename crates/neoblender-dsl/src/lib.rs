@@ -237,6 +237,22 @@ rig("arm") {
         assert!(d30 < 1e-2, "f30 tip err={}", d30);
     }
 
+    #[test]
+    fn unknown_env_preset_is_an_error_with_a_hint() {
+        let mut s = SceneSession::new();
+        let e = s.eval_script("env(\"studo_softbox\")", true).unwrap_err();
+        assert!(
+            e.contains("unknown env preset 'studo_softbox'") && e.contains("studio_softbox"),
+            "{e}"
+        );
+        for name in ["studio", "Overcast", "golden", "neon", "dark", "solid", "night_neon"] {
+            s.eval_script(&format!("env(\"{name}\")"), true).unwrap();
+        }
+        s.eval_script("env(\"sunset\", strength=0.5)", true).unwrap();
+        assert_eq!(s.scene.environment.preset, neoblender_ir::EnvPreset::Sunset);
+        assert!(s.eval_script("env(preset=\"moonlight\")", true).is_err());
+    }
+
     /// A `.gltf` + `.bin` with one mesh of two primitives (materials "paint", textured with a JPEG, and "glass").
     fn write_two_material_gltf(dir: &std::path::Path) -> std::path::PathBuf {
         std::fs::create_dir_all(dir).unwrap();

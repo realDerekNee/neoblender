@@ -1085,7 +1085,23 @@ impl SceneSession {
                     "night" | "night_neon" | "neon" => EnvPreset::NightNeon,
                     "dark" | "dark_studio" => EnvPreset::DarkStudio,
                     "solid" => EnvPreset::Solid,
-                    _ => EnvPreset::StudioSoftbox,
+                    other => {
+                        const KNOWN: &[&str] = &[
+                            "studio_softbox",
+                            "studio",
+                            "softbox",
+                            "overcast",
+                            "sunset",
+                            "golden",
+                            "night_neon",
+                            "night",
+                            "neon",
+                            "dark_studio",
+                            "dark",
+                            "solid",
+                        ];
+                        return Err(unknown_with_hint("env preset", other, KNOWN));
+                    }
                 };
                 let strength = a.f64_or(1, "strength", 1.0)? as f32;
                 let bg_color =
