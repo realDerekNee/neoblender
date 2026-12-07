@@ -182,7 +182,8 @@ impl EvalArgs {
 pub struct SceneSession {
     pub scene: Scene,
     vars: HashMap<String, Value>,
-    snapshots: BTreeMap<String, (Scene, HashMap<String, Value>)>,
+    /// Named copies of the whole session (scene, variables, counters, helper uses); their own `snapshots` are empty.
+    snapshots: BTreeMap<String, Box<SceneSession>>,
     last_summary: SceneSummary,
     mat_counter: u32,
     inst_counter: u32,
@@ -297,19 +298,34 @@ impl SceneSession {
         report
     }
 
+    /// The session without its snapshots (a full copy of the scene and every variable).
+    fn state_copy(&mut self) -> SceneSession {
+        let snaps = std::mem::take(&mut self.snapshots);
+        let copy = self.clone();
+        self.snapshots = snaps;
+        copy
+    }
+
+    /// Puts back a [`Self::state_copy`], keeping this session's snapshots and its last observed summary (so the
+    /// next delta shows what the restore changed).
+    fn restore_state(&mut self, mut state: SceneSession) {
+        state.snapshots = std::mem::take(&mut self.snapshots);
+        state.last_summary = std::mem::take(&mut self.last_summary);
+        *self = state;
+    }
+
     pub fn snapshot(&mut self, name: &str) {
-        self.snapshots
-            .insert(name.to_string(), (self.scene.clone(), self.vars.clone()));
+        let copy = self.state_copy();
+        self.snapshots.insert(name.to_string(), Box::new(copy));
     }
 
     pub fn rollback(&mut self, name: &str) -> Result<(), String> {
-        let (sc, vs) = self
+        let state = self
             .snapshots
             .get(name)
-            .cloned()
+            .map(|s| (**s).clone())
             .ok_or_else(|| format!("snapshot '{}' not found (available: {:?})", name, self.list_snapshots()))?;
-        self.scene = sc;
-        self.vars = vs;
+        self.restore_state(state);
         Ok(())
     }
 
@@ -318,14 +334,26 @@ impl SceneSession {
     }
 
     /// Evaluate a NeoBlender DSL script (either resetting first or applying incrementally onto the live scene).
+    ///
+    /// All or nothing: if any statement fails, the session (scene, variables, counters) is exactly as before the
+    /// call, so a caller fixes the script and sends it again whole.
     pub fn eval_script(&mut self, src: &str, reset_scene: bool) -> Result<(SceneSummary, SceneDiff), String> {
-        let prev = SceneSummary::from_scene(&self.scene);
-        if reset_scene {
-            self.reset();
-        }
         let stmts = parse(src)?;
+        let prev = SceneSummary::from_scene(&self.scene);
+        let before = if reset_scene {
+            // Nothing to copy: move the old state out and start from an empty one.
+            let mut fresh = SceneSession::new();
+            fresh.snapshots = std::mem::take(&mut self.snapshots);
+            fresh.last_summary = self.last_summary.clone();
+            std::mem::replace(self, fresh)
+        } else {
+            self.state_copy()
+        };
         for stmt in stmts {
-            self.exec_stmt(&stmt)?;
+            if let Err(e) = self.exec_stmt(&stmt) {
+                self.restore_state(before);
+                return Err(e);
+            }
         }
         let curr = SceneSummary::from_scene(&self.scene);
         let diff = SceneDiff::compute(&prev, &curr);
@@ -1867,6 +1895,14 @@ impl SceneSession {
                     }
                 }
 
+                // An unknown name with no parameters used to fall back to clay silently.
+                if !customized && !self.scene.materials.contains_key(&preset_name) && !Material::is_preset(&preset_name)
+                {
+                    return Err(format!(
+                        "{}; use a preset from SKILL.md, or add base_color=/metallic=/roughness=... to define a custom material",
+                        unknown_with_hint("material preset", &preset_name, Material::PRESET_NAMES)
+                    ));
+                }
                 let final_name = if customized {
                     self.mat_counter += 1;
                     let n = format!("{}_{}", preset_name, self.mat_counter);

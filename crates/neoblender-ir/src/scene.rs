@@ -249,9 +249,75 @@ mod capture_material_tests {
         material.thickness = Some(4.);
         assert_eq!(material.nominal_transmittance(), [0.0625, 0.25, 1.]);
     }
+    #[test]
+    fn preset_names_are_all_real_presets() {
+        let clay = Material::preset("studio_clay");
+        for &n in Material::PRESET_NAMES {
+            let mut m = Material::preset(n);
+            m.name = clay.name.clone();
+            let is_clay = matches!(n, "studio_clay" | "clay" | "default");
+            assert_eq!(format!("{m:?}") == format!("{clay:?}"), is_clay, "{n}");
+        }
+        assert!(Material::is_preset("Gold") && !Material::is_preset("gld"));
+    }
 }
 
 impl Material {
+    /// Every name [`Material::preset`] knows (lower case, aliases included); anything else gets the default clay.
+    pub const PRESET_NAMES: &'static [&'static str] = &[
+        "studio_clay",
+        "clay",
+        "default",
+        "brushed_aluminum",
+        "aluminum",
+        "brushed_steel",
+        "steel",
+        "titanium",
+        "chrome",
+        "mirror",
+        "gold",
+        "copper",
+        "bronze",
+        "matte_black",
+        "anodized_black",
+        "matte_white",
+        "plaster",
+        "matte_plastic",
+        "plastic",
+        "glossy_ceramic",
+        "ceramic",
+        "porcelain",
+        "car_paint",
+        "lacquer",
+        "rubber",
+        "tire",
+        "oak_wood",
+        "oak",
+        "wood",
+        "walnut",
+        "dark_wood",
+        "marble",
+        "concrete",
+        "stone",
+        "checker",
+        "grid_floor",
+        "clear_glass",
+        "glass",
+        "frosted_glass",
+        "emissive_cyan",
+        "neon_cyan",
+        "emissive_warm",
+        "warm_led",
+        "emissive_magenta",
+        "neon_pink",
+        "fabric",
+        "velvet",
+    ];
+
+    pub fn is_preset(name: &str) -> bool {
+        Self::PRESET_NAMES.contains(&name.to_ascii_lowercase().as_str())
+    }
+
     pub fn preset(name: &str) -> Self {
         let base = Self {
             name: name.to_string(),
