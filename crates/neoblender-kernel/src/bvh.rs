@@ -466,6 +466,96 @@ impl MeshBvh {
         }
         best_sq.sqrt()
     }
+
+    /// Call `hit(tri, t)` for every triangle the ray crosses with `t >= t_min` (in no particular order).
+    pub fn ray_hits_all(&self, mesh: &TriMesh, ray: &Ray, t_min: f64, mut hit: impl FnMut(usize, f64)) {
+        if self.nodes.is_empty() {
+            return;
+        }
+        let mut stack = vec![0u32];
+        while let Some(ni) = stack.pop() {
+            let node = &self.nodes[ni as usize];
+            if node.bounds.intersect_ray(ray, t_min, f64::INFINITY).is_none() {
+                continue;
+            }
+            if node.prim_count > 0 {
+                let s = node.first_prim as usize;
+                for &ti in &self.prim_indices[s..s + node.prim_count as usize] {
+                    let [a, b, c] = mesh.indices[ti].map(|i| Vec3::from_array(mesh.positions[i as usize]));
+                    if let Some((t, _, _)) = ray.intersect_triangle(a, b, c, t_min, f64::INFINITY) {
+                        hit(ti, t);
+                    }
+                }
+            } else {
+                stack.push(node.left);
+                stack.push(node.right);
+            }
+        }
+    }
+
+    /// Branch-and-bound search for the closest triangle pair between `self` and `other`. `tri_pair(ta, tb)` returns
+    /// the squared distance of one pair (and records whatever the caller needs); node pairs whose boxes are
+    /// already farther apart than the best pair are skipped, nearest boxes first. Returns the best squared
+    /// distance (infinity when either tree is empty). Exact as long as `tri_pair` is.
+    pub fn nearest_pair_search(&self, other: &MeshBvh, mut tri_pair: impl FnMut(usize, usize) -> f64) -> f64 {
+        let mut best = f64::INFINITY;
+        if self.nodes.is_empty() || other.nodes.is_empty() {
+            return best;
+        }
+        let mut stack = vec![(
+            0u32,
+            0u32,
+            aabb_aabb_dist_sq(&self.nodes[0].bounds, &other.nodes[0].bounds),
+        )];
+        while let Some((ia, ib, lower)) = stack.pop() {
+            if lower >= best {
+                continue;
+            }
+            let (na, nb) = (&self.nodes[ia as usize], &other.nodes[ib as usize]);
+            let (a_leaf, b_leaf) = (na.prim_count > 0, nb.prim_count > 0);
+            if a_leaf && b_leaf {
+                let (sa, sb) = (na.first_prim as usize, nb.first_prim as usize);
+                for &ta in &self.prim_indices[sa..sa + na.prim_count as usize] {
+                    for &tb in &other.prim_indices[sb..sb + nb.prim_count as usize] {
+                        if aabb_aabb_dist_sq(&self.tri_aabbs[ta], &other.tri_aabbs[tb]) >= best {
+                            continue;
+                        }
+                        best = best.min(tri_pair(ta, tb));
+                    }
+                }
+                continue;
+            }
+            // Split the larger (or the only inner) node; push the farther child first so the nearer pops first.
+            let split_a = !a_leaf && (b_leaf || na.bounds.surface_area() >= nb.bounds.surface_area());
+            let pairs = if split_a {
+                [(na.left, ib), (na.right, ib)]
+            } else {
+                [(ia, nb.left), (ia, nb.right)]
+            };
+            let mut kids = pairs.map(|(x, y)| {
+                let d = aabb_aabb_dist_sq(&self.nodes[x as usize].bounds, &other.nodes[y as usize].bounds);
+                (x, y, d)
+            });
+            if kids[0].2 < kids[1].2 {
+                kids.swap(0, 1);
+            }
+            for k in kids {
+                if k.2 < best {
+                    stack.push(k);
+                }
+            }
+        }
+        best
+    }
+}
+
+#[inline]
+fn aabb_aabb_dist_sq(a: &Aabb, b: &Aabb) -> f64 {
+    let gap = |lo_a: f64, hi_a: f64, lo_b: f64, hi_b: f64| (lo_b - hi_a).max(lo_a - hi_b).max(0.0);
+    let dx = gap(a.min.x, a.max.x, b.min.x, b.max.x);
+    let dy = gap(a.min.y, a.max.y, b.min.y, b.max.y);
+    let dz = gap(a.min.z, a.max.z, b.min.z, b.max.z);
+    dx * dx + dy * dy + dz * dz
 }
 
 #[inline]

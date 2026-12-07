@@ -132,19 +132,20 @@ pub fn run_mcp_stdio() -> Result<(), String> {
     Ok(())
 }
 
-/// Ultra-compact 5-tool schema (<950 tokens total!)
+/// Ultra-compact 5-tool schema (about 1k tokens total)
 pub fn tool_schemas() -> Value {
     json!([
         {
             "name": "nb_eval",
-            "description": "Evaluate NeoBlender DSL (modeling, materials, lights, rigs/IK, animation), run zero-noise lint, optionally preview and export (.glb/.blend/.usda/.3mf/.stl/.obj/.svg/.mp4) in 1 turn.",
+            "description": "Evaluate NeoBlender DSL (modeling, materials, lights, rigs/IK, animation), run zero-noise lint, optionally preview and export (.glb/.blend/.usda/.3mf/.stl/.obj/.svg/.mp4) in 1 turn. All or nothing: if a statement fails, the scene is unchanged; fix and resend the whole script.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
                     "code": { "type": "string", "description": "NeoBlender DSL source" },
                     "reset": { "type": "boolean", "description": "Clear scene before eval (default false)" },
                     "lint": { "type": "boolean", "description": "Run topology/contact/framing/temporal lint (default true; 0 tokens if clean)" },
-                    "preview": { "type": "string", "enum": ["quad", "iso", "cam", "filmstrip"], "description": "Return inline PNG preview" },
+                    "preview": { "type": "string", "enum": ["quad", "iso", "cam", "front", "right", "left", "back", "top", "filmstrip"], "description": "Return inline PNG preview (quad = labelled front/right/top/camera)" },
+                    "wireframe": { "type": "boolean", "description": "Overlay edges on the preview (default false)" },
                     "out": { "type": "array", "items": { "type": "string" }, "description": "Output file paths by extension" }
                 },
                 "required": ["code"]
@@ -152,13 +153,18 @@ pub fn tool_schemas() -> Value {
         },
         {
             "name": "nb_observe",
-            "description": "Delta-first scene summary or single-part topology/contact/framing inspection.",
+            "description": "Scene summary (delta/full), part, lint, export check before .stl/.3mf/.glb, or measure: a+b distance/overlap, a bounds, ray hit.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
-                    "mode": { "type": "string", "enum": ["delta", "full", "part", "lint"], "description": "Observation granularity (default delta)" },
+                    "mode": { "type": "string", "enum": ["delta", "full", "part", "lint", "check", "measure"], "description": "Default delta" },
                     "part": { "type": "string", "description": "Object ID for mode=part" },
-                    "frame": { "type": "number", "description": "Frame to evaluate" }
+                    "frame": { "type": "number" },
+                    "profile": { "type": "string", "enum": ["general", "game", "print"] },
+                    "a": { "type": "string" },
+                    "b": { "type": "string" },
+                    "ray_origin": { "type": "array" },
+                    "ray_dir": { "type": "array" }
                 }
             }
         },
@@ -168,7 +174,8 @@ pub fn tool_schemas() -> Value {
             "inputSchema": {
                 "type": "object",
                 "properties": {
-                    "mode": { "type": "string", "enum": ["quad", "iso", "cam", "filmstrip", "pathtrace", "cycles", "eevee", "mp4", "svg"] },
+                    "mode": { "type": "string", "enum": ["quad", "iso", "cam", "front", "right", "left", "back", "top", "filmstrip", "pathtrace", "cycles", "eevee", "mp4", "svg"] },
+                    "wireframe": { "type": "boolean", "description": "Edge overlay for studio views (default false)" },
                     "out": { "type": "string", "description": "Output file path (omitted -> inline PNG)" },
                     "width": { "type": "integer" },
                     "height": { "type": "integer" },
@@ -181,7 +188,7 @@ pub fn tool_schemas() -> Value {
         },
         {
             "name": "nb_blend",
-            "description": "Persistent headless Blender 5.3 bridge: inspect legacy .blend, compile current scene to native .blend, or run guarded bpy escape hatch.",
+            "description": "Persistent headless Blender bridge: inspect a .blend, compile the current scene to native .blend, or exec a bpy snippet (unrestricted Python in NeoBlender's own background Blender, not your open Blender; the next compile starts from a fresh file).",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -195,7 +202,7 @@ pub fn tool_schemas() -> Value {
         },
         {
             "name": "nb_tx",
-            "description": "Instant O(1) transactional scene state: snapshot, rollback, list, or reset.",
+            "description": "Named scene snapshots (full copy of scene and variables): snapshot, rollback, list, or reset. nb_eval is already all-or-nothing on errors.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -229,7 +236,11 @@ fn dispatch_tool(
             let code = args.get("code").and_then(|v| v.as_str()).ok_or("missing 'code'")?;
             let reset = args.get("reset").and_then(|v| v.as_bool()).unwrap_or(false);
             let do_lint = args.get("lint").and_then(|v| v.as_bool()).unwrap_or(true);
-            let (summary, diff) = session.eval_script(code, reset)?;
+            let (summary, diff) = session.eval_script(code, reset).map_err(|e| {
+                format!(
+                    "{e}\nSCENE UNCHANGED: nothing from this call was applied; fix it and send the whole script again."
+                )
+            })?;
 
             let mut text = if reset {
                 summary.to_compact_text()
@@ -296,8 +307,14 @@ fn dispatch_tool(
             text.push_str(&format!("EVAL_MS: {:.2}", t0.elapsed().as_secs_f64() * 1000.0));
             let mut content = vec![json!({ "type": "text", "text": text })];
 
-            if let Some(prev) = args.get("preview").and_then(|v| v.as_str()) {
-                let png = render_preview_png(&session.scene, prev, 512, 512)?;
+            // `render` was the documented name in older SKILL.md text; accept both.
+            if let Some(prev) = args
+                .get("preview")
+                .or_else(|| args.get("render"))
+                .and_then(|v| v.as_str())
+            {
+                let wire = args.get("wireframe").and_then(|v| v.as_bool()).unwrap_or(false);
+                let png = render_preview_png_opts(&session.scene, prev, 512, 512, None, wire)?;
                 let b64 = base64::engine::general_purpose::STANDARD.encode(png);
                 content.push(json!({ "type": "image", "data": b64, "mimeType": "image/png" }));
             }
@@ -335,12 +352,61 @@ fn dispatch_tool(
                     let mesh = session.scene.meshes.get(&obj.mesh_id).ok_or("mesh missing")?;
                     let st = mesh.topology_stats();
                     let bb = ev.object_aabb.get(pid).copied().unwrap_or_else(|| mesh.aabb());
+                    let floating = neoblender_kernel::floating_gap(&bb)
+                        .map(|g| format!(" floating={g:.3} (above ground)"))
+                        .unwrap_or_default();
                     format!(
-                        "PART[{}]: mat={} tris={} verts={} wt={} nm={} genus={} vol={:.5} area={:.5} min=({:.3},{:.3},{:.3}) max=({:.3},{:.3},{:.3}) size=({:.3},{:.3},{:.3})",
+                        "PART[{}]: mat={} tris={} verts={} wt={} nm={} genus={} vol={:.5} area={:.5} min=({:.3},{:.3},{:.3}) max=({:.3},{:.3},{:.3}) size=({:.3},{:.3},{:.3}){floating}",
                         pid, obj.material_id, st.triangles, st.vertices, st.watertight, st.non_manifold_edges, st.genus,
                         st.volume, st.surface_area, bb.min.x, bb.min.y, bb.min.z, bb.max.x, bb.max.y, bb.max.z,
                         bb.size().x, bb.size().y, bb.size().z
                     )
+                }
+                "check" => {
+                    let profile = match args.get("profile").and_then(|v| v.as_str()) {
+                        None => neoblender_ir::CheckProfile::General,
+                        Some(p) => neoblender_ir::CheckProfile::parse(p)
+                            .ok_or_else(|| format!("unknown profile '{p}'; use general|game|print"))?,
+                    };
+                    let opts = neoblender_kernel::CheckOptions {
+                        profile,
+                        tri_budget: None,
+                        frame: args.get("frame").and_then(|v| v.as_f64()),
+                    };
+                    neoblender_kernel::check_scene(&session.scene, &opts).to_compact_text()
+                }
+                "measure" => {
+                    let scene = &session.scene;
+                    let fr = args
+                        .get("frame")
+                        .and_then(|v| v.as_f64())
+                        .unwrap_or(scene.timeline.start_frame as f64);
+                    let ev = evaluate_frame(scene, fr);
+                    let vec3 = |key: &str| -> Result<Option<[f64; 3]>, String> {
+                        let Some(v) = args.get(key) else { return Ok(None) };
+                        let xs: Vec<f64> = v.as_array().into_iter().flatten().filter_map(|x| x.as_f64()).collect();
+                        <[f64; 3]>::try_from(xs)
+                            .map(Some)
+                            .map_err(|_| format!("'{key}' must be [x, y, z]"))
+                    };
+                    let (a, b) = (
+                        args.get("a").and_then(|v| v.as_str()),
+                        args.get("b").and_then(|v| v.as_str()),
+                    );
+                    let m = match (vec3("ray_origin")?, a, b) {
+                        (Some(o), _, _) => {
+                            let d = vec3("ray_dir")?.unwrap_or([0.0, 0.0, -1.0]);
+                            neoblender_ir::Measurement::Ray(neoblender_kernel::measure_ray(scene, &ev, o, d)?)
+                        }
+                        (None, Some(a), Some(b)) => {
+                            neoblender_ir::Measurement::Between(neoblender_kernel::measure_between(scene, &ev, a, b)?)
+                        }
+                        (None, Some(a), None) => {
+                            neoblender_ir::Measurement::Bounds(neoblender_kernel::measure_bounds(scene, &ev, a)?)
+                        }
+                        _ => return Err("mode=measure needs a+b (distance/overlap), a (bounds) or ray_origin (+ray_dir, default down)".into()),
+                    };
+                    m.to_compact_text(scene.units)
                 }
                 _ => {
                     let (curr, diff) = session.observe_delta();
@@ -444,7 +510,8 @@ fn dispatch_tool(
                     }
                 }
                 other => {
-                    let png = render_preview_png(&session.scene, other, w, h)?;
+                    let wire = args.get("wireframe").and_then(|v| v.as_bool()).unwrap_or(false);
+                    let png = render_preview_png_opts(&session.scene, other, w, h, Some(frame), wire)?;
                     let ms = t0.elapsed().as_secs_f64() * 1000.0;
                     if let Some(p) = out_path {
                         std::fs::write(p, &png).map_err(|e| format!("write png: {}", e))?;
@@ -533,6 +600,19 @@ fn dispatch_tool(
 }
 
 pub fn render_preview_png(scene: &neoblender_ir::Scene, mode: &str, w: u32, h: u32) -> Result<Vec<u8>, String> {
+    render_preview_png_opts(scene, mode, w, h, None, false)
+}
+
+/// Studio preview or filmstrip as PNG bytes. `frame` defaults to the timeline start; an unknown `mode` is an error
+/// naming the valid ones (it used to fall back to quad silently).
+pub fn render_preview_png_opts(
+    scene: &neoblender_ir::Scene,
+    mode: &str,
+    w: u32,
+    h: u32,
+    frame: Option<f64>,
+    wireframe: bool,
+) -> Result<Vec<u8>, String> {
     if mode == "filmstrip" {
         let frames = sample_timeline_frames(scene, Some(9));
         let cell_w = (w / 3).max(160);
@@ -541,14 +621,21 @@ pub fn render_preview_png(scene: &neoblender_ir::Scene, mode: &str, w: u32, h: u
         return Ok(img.encode_png());
     }
     let view = match mode {
+        "quad" => StudioView::Quad,
         "iso" => StudioView::Iso,
         "cam" | "camera" => StudioView::Camera,
         "front" => StudioView::Front,
         "right" => StudioView::Right,
+        "left" => StudioView::Left,
+        "back" => StudioView::Back,
         "top" => StudioView::Top,
-        _ => StudioView::Quad,
+        other => {
+            return Err(format!(
+                "unknown preview '{other}'; use quad|iso|cam|front|right|left|back|top|filmstrip"
+            ));
+        }
     };
-    let ev = evaluate_frame(scene, scene.timeline.start_frame as f64);
+    let ev = evaluate_frame(scene, frame.unwrap_or(scene.timeline.start_frame as f64));
     let img = render_studio(
         scene,
         &ev,
@@ -556,6 +643,7 @@ pub fn render_preview_png(scene: &neoblender_ir::Scene, mode: &str, w: u32, h: u
             width: w,
             height: h,
             view,
+            wireframe,
             ..StudioOptions::default()
         },
     );
@@ -588,5 +676,73 @@ pub fn sample_timeline_frames(
             let end = scene.timeline.end_frame;
             (start..=end).map(|f| evaluate_frame(scene, f as f64)).collect()
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn call(session: &mut SceneSession, name: &str, args: Value) -> Result<Vec<Value>, String> {
+        dispatch_tool(session, &mut None, name, &args)
+    }
+
+    #[test]
+    fn eval_previews_every_view_and_rejects_unknown_ones() {
+        let mut s = SceneSession::new();
+        let code = "a = box(1,0.5,0.3) | ground()";
+        for view in ["quad", "iso", "front", "right", "left", "back", "top", "filmstrip"] {
+            let out = call(&mut s, "nb_eval", json!({"code": code, "reset": true, "preview": view})).unwrap();
+            assert_eq!(out.last().unwrap()["type"], "image", "{view}");
+        }
+        // Older SKILL.md text called the argument `render`.
+        let out = call(
+            &mut s,
+            "nb_eval",
+            json!({"code": code, "reset": true, "render": "quad", "wireframe": true}),
+        )
+        .unwrap();
+        assert_eq!(out.last().unwrap()["type"], "image");
+        let err = call(&mut s, "nb_render", json!({"mode": "bogus"})).unwrap_err();
+        assert!(
+            err.contains("quad|iso|cam|front|right|left|back|top|filmstrip"),
+            "{err}"
+        );
+    }
+
+    #[test]
+    fn observe_check_and_measure() {
+        let mut s = SceneSession::new();
+        let code = "units(\"mm\")\na = box(10, 10, 10) | ground()\nb = box(10, 10, 10) | move(30, 0, 5)";
+        call(&mut s, "nb_eval", json!({"code": code, "reset": true})).unwrap();
+        let text = |out: Vec<Value>| out[0]["text"].as_str().unwrap().to_string();
+        let t = text(call(&mut s, "nb_observe", json!({"mode": "check"})).unwrap());
+        assert_eq!(t, "CHECK general: CLEAN (2 objects, 24 tris)");
+        let t = text(call(&mut s, "nb_observe", json!({"mode": "check", "profile": "print"})).unwrap());
+        assert!(t.contains("INFO[a, b]: 10.0 x 10.0 x 10.0 mm; 1.00 cm3"), "{t}");
+        let t = text(call(&mut s, "nb_observe", json!({"mode": "measure", "a": "a", "b": "b"})).unwrap());
+        assert!(t.starts_with("DIST[a <-> b]: 20.0000mm apart"), "{t}");
+        let t = text(
+            call(
+                &mut s,
+                "nb_observe",
+                json!({"mode": "measure", "ray_origin": [30, 0, 50]}),
+            )
+            .unwrap(),
+        );
+        assert!(t.contains("hit b at 40.0000mm"), "{t}");
+        let t = text(call(&mut s, "nb_observe", json!({"mode": "measure", "a": "b"})).unwrap());
+        assert!(t.starts_with("BOUNDS[b]: min (25.0000, -5.0000, 0.0000)"), "{t}");
+        assert!(call(&mut s, "nb_observe", json!({"mode": "measure"})).is_err());
+        assert!(call(&mut s, "nb_observe", json!({"mode": "check", "profile": "x"})).is_err());
+    }
+
+    #[test]
+    fn failing_eval_says_the_scene_is_unchanged() {
+        let mut s = SceneSession::new();
+        call(&mut s, "nb_eval", json!({"code": "a = box(1,1,1)", "reset": true})).unwrap();
+        let err = call(&mut s, "nb_eval", json!({"code": "b = cube(1)\nc = nosuch(1)"})).unwrap_err();
+        assert!(err.contains("SCENE UNCHANGED"), "{err}");
+        assert!(!s.scene.objects.contains_key("b"));
     }
 }

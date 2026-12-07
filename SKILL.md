@@ -139,11 +139,12 @@ For a typo in a DSL script, `error.code = "DSL"` indicates a syntax/evaluation i
 For `.blend` inspection, each action includes `fcurves` with `data_path` and `array_index` as well as `fcurve_count`.
 
 ## MCP Token-Saving Workflow
-1. **One-Shot Build + Verify + Export**: Call `nb_eval` once with your full DSL script, `lint: true`, `render: "quad"` (or `"filmstrip"` for animation), and `out: ["model.glb", "scene.blend"]`.
+1. **One-Shot Build + Verify + Export**: Call `nb_eval` once with your full DSL script, `lint: true`, `preview: "quad"` (or `"filmstrip"` for animation; add `wireframe: true` to see edges), and `out: ["model.glb", "scene.blend"]`.
 2. **Never Guess Coordinates**: Use relational placement `| ground()`, `| on(base)`, `| align(base, x=center, y=center)`, `| beside(base, dir="+x", gap=0.1)`, and `cam("hero", frame="all", angle=(38, 25), fill=0.72)`.
 3. **Never Guess Vertex Indices**: Use semantic selectors in `bevel`/`solidify`: `"all"`, `"sharp"`, `"top"`, `"bottom"`, `"sides"`, `"vertical"`, `"horizontal"`, `"top_rim"`, `"bottom_rim"`, `"outer_rim"`.
-4. **Iterate Incrementally**: Keep `reset: false` in `nb_eval` to modify only changed parts; use `nb_tx` (`snapshot` / `rollback`) to backtrack cleanly without regenerating scripts.
+4. **Iterate Incrementally**: Keep `reset: false` in `nb_eval` to modify only changed parts; a failing `nb_eval` changes nothing, so fix and resend that whole script; use `nb_tx` (`snapshot` / `rollback`) to go back further.
 5. **Fast Preview First, Path-Trace/Cycles Last**: Validate geometry with `quad` (~3ms) and motion with `filmstrip` (~25ms), then render final stills/MP4 with built-in `pathtrace` or GPU `cycles`.
+6. **Check Before Export, Measure Instead of Guessing**: before writing `.stl`/`.3mf` for printing call `nb_observe` with `mode: "check", profile: "print"` (open or non-manifold edges and inside-out shells are ERRORs; size in mm, volume in cm3, thinnest wall); before a game `.glb` use `profile: "game"` (100k tris per object, UVs under image textures, mirrored or non-uniform object scale); `"general"` (default) checks flipped/inside-out shells, open/non-manifold edges, degenerate tris and duplicate vertices. A clean check is one line. For clearances and fits use `mode: "measure"`: `a` + `b` gives the exact closest distance and points, or INTERSECTING / touching / `a INSIDE b`; `a` alone gives world bounds; `ray_origin` (+ `ray_dir`, default straight down) gives the first hit. CLI: `neoblender check scene.nb --profile print --json`, `neoblender measure scene.nb --between a b --ray 0,0,5 0,0,-1 --bounds a --json` (also `.json` scenes and `.glb`/`.obj`/`.stl` files with `--units mm`).
 
 ## Compact DSL Cheatsheet
 

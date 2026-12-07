@@ -184,3 +184,77 @@ fn bpy_blender5_fixture_exports_like_blender() {
     assert!(String::from_utf8_lossy(&render.stdout).contains("Smooth by Angle"));
     std::fs::remove_dir_all(d).unwrap();
 }
+#[test]
+fn check_and_measure_json() {
+    let d = std::env::temp_dir().join(format!("nb-check-{}", std::process::id()));
+    std::fs::create_dir_all(&d).unwrap();
+    let src = d.join("parts.nb");
+    std::fs::write(
+        &src,
+        "units(\"mm\")\nplate = box(40, 40, 0.5) | ground()\nknob = box(10, 10, 10) | move(0, 0, 20)\n",
+    )
+    .unwrap();
+    let s = src.to_str().unwrap();
+    let v = run(&["check", s, "--profile", "print", "--json"], true);
+    assert_eq!(v["check"]["profile"], "print");
+    let plate = &v["check"]["objects"][1];
+    assert_eq!(plate["id"], "plate");
+    assert!((plate["wall"]["min_mm"].as_f64().unwrap() - 0.5).abs() < 1e-9);
+    assert!((plate["size_mm"][0].as_f64().unwrap() - 40.0).abs() < 1e-9);
+    assert!(v["text"].as_str().unwrap().contains("WARN[plate]: thin wall"));
+    assert_eq!(
+        run(&["check", s, "--json"], true)["text"],
+        "CHECK general: CLEAN (2 objects, 24 tris)"
+    );
+
+    let v = run(
+        &[
+            "measure",
+            s,
+            "--between",
+            "plate",
+            "knob",
+            "--ray",
+            "0,0,100",
+            "0,0,-1",
+            "--bounds",
+            "knob",
+            "--json",
+        ],
+        true,
+    );
+    let m = &v["measurements"];
+    assert_eq!(m[0]["kind"], "between");
+    assert!((m[0]["distance"].as_f64().unwrap() - 14.5).abs() < 1e-9);
+    assert_eq!(m[1]["hit"]["object"], "knob");
+    assert!((m[1]["hit"]["distance"].as_f64().unwrap() - 75.0).abs() < 1e-9);
+    assert_eq!(m[2]["size"][2], 10.0);
+
+    // A mesh file is one object named after it; --units gives an STL its millimetres.
+    let stl = d.join("plate.stl");
+    run(&["eval", s, "--out", stl.to_str().unwrap(), "--json"], true);
+    let v = run(
+        &[
+            "check",
+            stl.to_str().unwrap(),
+            "--profile",
+            "print",
+            "--units",
+            "mm",
+            "--json",
+        ],
+        true,
+    );
+    assert_eq!(v["check"]["objects"][0]["id"], "plate");
+
+    for (args, code) in [
+        (vec!["measure", s, "--bounds", "nope", "--json"], "OBJECT"),
+        (vec!["check", s, "--profile", "printer", "--json"], "ARGUMENT"),
+        (vec!["measure", s, "--between", "plate", "--json"], "ARGUMENT"),
+        (vec!["measure", s, "--json"], "ARGUMENT"),
+        (vec!["check", "/nonexistent/scene.nb", "--json"], "INPUT_OR_OUTPUT_PATH"),
+    ] {
+        assert_eq!(run(&args, false)["error"]["code"], code, "{args:?}");
+    }
+    let _ = std::fs::remove_dir_all(&d);
+}
