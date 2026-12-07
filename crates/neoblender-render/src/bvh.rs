@@ -838,8 +838,9 @@ pub fn flatten_scene_tris(scene: &Scene, frame: &EvaluatedFrame) -> (Vec<PackedT
         }
 
         // corner_n[ti][k] = normal of corner k of triangle ti
+        let source = source_corner_normals(mesh, &normal_mat, &tri_vs, &tri_geo, skin_deltas.is_some());
         let mut corner_n: Vec<[[f32; 3]; 3]> = tri_geo.iter().map(|g| [*g, *g, *g]).collect();
-        if !all_flat {
+        if !all_flat && source.is_none() {
             let corner_angle = |ti: usize, v: usize| -> f32 {
                 let [a, b, c] = tri_vs[ti];
                 let (o1, o2) = if v == a {
@@ -963,7 +964,10 @@ pub fn flatten_scene_tris(scene: &Scene, frame: &EvaluatedFrame) -> (Vec<PackedT
             }
         }
 
-        let _ = &world_nrm; // crease-aware normals supersede unsplit vertex normals
+        if let Some(source) = source {
+            corner_n = source;
+        }
+        let _ = &world_nrm; // crease-aware (or authored, above) normals supersede unsplit vertex normals
 
         for (ti, &[ia, ib_raw, ic_raw]) in mesh.indices.iter().enumerate() {
             let (ib, ic) = if flip_winding {
@@ -1020,6 +1024,41 @@ pub fn flatten_scene_tris(scene: &Scene, frame: &EvaluatedFrame) -> (Vec<PackedT
     }
 
     (tris, materials, obj_ids)
+}
+
+/// Corner normals from authored per-vertex normals (`TriMesh::source_normals`, e.g. an imported glTF `NORMAL`),
+/// transformed to world space; `None` when the mesh has none (or is skinned) and the smoothing rule applies.
+/// Degenerate or non-finite normals fall back to the triangle's geometric normal.
+fn source_corner_normals(
+    mesh: &neoblender_ir::TriMesh,
+    normal_mat: &Mat4,
+    tri_vs: &[[usize; 3]],
+    tri_geo: &[[f32; 3]],
+    skinned: bool,
+) -> Option<Vec<[[f32; 3]; 3]>> {
+    if !mesh.source_normals || skinned || mesh.normals.len() != mesh.positions.len() {
+        return None;
+    }
+    let world: Vec<[f32; 3]> = mesh
+        .normals
+        .iter()
+        .map(|&n| {
+            let w = normal_mat.transform_vector(Vec3::from_array(n));
+            let l = w.length();
+            if l.is_finite() && l > 1e-12 {
+                [(w.x / l) as f32, (w.y / l) as f32, (w.z / l) as f32]
+            } else {
+                [0.0; 3]
+            }
+        })
+        .collect();
+    Some(
+        tri_vs
+            .iter()
+            .zip(tri_geo)
+            .map(|(vs, g)| vs.map(|v| if world[v] == [0.0; 3] { *g } else { world[v] }))
+            .collect(),
+    )
 }
 
 /// Summary of work performed during an incremental per-frame scene update.
@@ -1268,8 +1307,9 @@ fn flatten_single_object(
         vert_tris[c].push(ti as u32);
     }
 
+    let source = source_corner_normals(mesh, &normal_mat, &tri_vs, &tri_geo, skin_deltas.is_some());
     let mut corner_n: Vec<[[f32; 3]; 3]> = tri_geo.iter().map(|g| [*g, *g, *g]).collect();
-    if !all_flat {
+    if !all_flat && source.is_none() {
         let corner_angle = |ti: usize, v: usize| -> f32 {
             let [a, b, c] = tri_vs[ti];
             let (o1, o2) = if v == a {
@@ -1388,7 +1428,9 @@ fn flatten_single_object(
             }
         }
     }
-    let _ = normal_mat;
+    if let Some(source) = source {
+        corner_n = source;
+    }
 
     let mut out = Vec::with_capacity(n_tris);
     for (ti, &[ia, ib_raw, ic_raw]) in mesh.indices.iter().enumerate() {

@@ -114,6 +114,14 @@ pub struct MaterialMaps {
     pub transparent: bool,
     #[serde(default)]
     pub unlit: bool,
+    /// glTF occlusion semantics: `ao` only darkens indirect (ambient) light, which a path tracer already
+    /// computes, so the map is kept for export but not applied when rendering (Cycles ignores glTF
+    /// occlusion the same way). `false` keeps the captured three.js behaviour (albedo modulation).
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub ao_indirect_only: bool,
+}
+fn is_false(b: &bool) -> bool {
+    !*b
 }
 fn default_normal_scale() -> [f32; 2] {
     [1., 1.]
@@ -136,6 +144,7 @@ impl Default for MaterialMaps {
             alpha_test: 0.,
             transparent: false,
             unlit: false,
+            ao_indirect_only: false,
         }
     }
 }

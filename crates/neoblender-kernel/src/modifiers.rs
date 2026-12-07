@@ -1291,6 +1291,7 @@ pub fn array_linear(mesh: &TriMesh, count: u32, offset: [f64; 3]) -> TriMesh {
         skin_joints: Vec::new(),
         skin_weights: Vec::new(),
         extra_uvs: Vec::new(),
+        source_normals: mesh.source_normals && has_nrm,
     }
 }
 
@@ -1343,6 +1344,7 @@ pub fn array_radial(mesh: &TriMesh, count: u32, axis: usize, total_angle_deg: f6
         skin_joints: Vec::new(),
         skin_weights: Vec::new(),
         extra_uvs: Vec::new(),
+        source_normals: mesh.source_normals && has_nrm,
     }
 }
 

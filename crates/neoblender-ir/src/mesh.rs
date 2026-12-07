@@ -30,6 +30,15 @@ pub struct TriMesh {
     pub skin_weights: Vec<[f32; 4]>,
     #[serde(default)]
     pub smooth_angle_deg: f64,
+    /// `normals` are authored per-vertex shading normals (e.g. a glTF `NORMAL` attribute) that renderers and
+    /// exporters use as they are, instead of re-deriving them with the `smooth_angle_deg` rule. Recomputing
+    /// the normals (`compute_normals`, `weld`) clears it.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub source_normals: bool,
+}
+
+fn is_false(b: &bool) -> bool {
+    !*b
 }
 
 impl TriMesh {
@@ -43,6 +52,7 @@ impl TriMesh {
             skin_joints: Vec::new(),
             skin_weights: Vec::new(),
             smooth_angle_deg: 35.0,
+            source_normals: false,
         };
         m.compute_normals(35.0);
         m.compute_box_uvs();
@@ -87,6 +97,7 @@ impl TriMesh {
 
     pub fn merge(&mut self, other: &Self) {
         let base = self.positions.len() as u32;
+        self.source_normals = (self.source_normals || base == 0) && other.source_normals;
         self.positions.extend_from_slice(&other.positions);
         if self.normals.len() == base as usize && other.normals.len() == other.positions.len() {
             self.normals.extend_from_slice(&other.normals);
@@ -152,6 +163,7 @@ impl TriMesh {
 
     pub fn compute_normals(&mut self, smooth_angle_deg: f64) {
         self.smooth_angle_deg = smooth_angle_deg;
+        self.source_normals = false;
         let n_verts = self.positions.len();
         let mut accum = vec![Vec3::ZERO; n_verts];
         for &[ia, ib, ic] in &self.indices {
@@ -467,6 +479,9 @@ impl TriMesh {
     /// normals stored per vertex (what a glTF consumer needs to shade like the
     /// path tracer / Blender). Returns the copy and, per new vertex, its source vertex.
     pub fn with_split_corner_normals(&self) -> (TriMesh, Vec<u32>) {
+        if self.source_normals && self.normals.len() == self.positions.len() {
+            return (self.clone(), (0..self.positions.len() as u32).collect());
+        }
         let corners = self.corner_normals();
         let mut map: HashMap<(u32, [i64; 3]), u32> = HashMap::with_capacity(self.positions.len());
         let mut src = Vec::with_capacity(self.positions.len());
@@ -509,6 +524,7 @@ impl TriMesh {
                 Vec::new()
             },
             smooth_angle_deg: self.smooth_angle_deg,
+            source_normals: false,
         };
         (mesh, src)
     }
