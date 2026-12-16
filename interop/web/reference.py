@@ -41,7 +41,8 @@ def render(name):
 
 render("original.png")
 sc.render.engine = "CYCLES"
-sc.cycles.device = "GPU"
+# --device CPU: immune to GPU resets from other work on the machine (slower).
+sc.cycles.device = arg("--device", "GPU").upper()
 sc.cycles.samples = int(arg("--cycles-samples", "512"))
 sc.cycles.use_denoising = True
 render("cycles.png")
