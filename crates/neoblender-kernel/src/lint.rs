@@ -2,13 +2,26 @@ use crate::bvh::MeshBvh;
 use crate::kinematics::evaluate_frame;
 use neoblender_ir::{
     Aabb, CameraFramingReport, ContactPair, ContactRelation, EvaluatedFrame, LintReport, Mat4, PartLint, Scene,
-    TemporalIssue, TriMesh, Vec3,
+    TemporalIssue, TriMesh, Units, Vec3,
 };
 
+/// Lint's tolerances are physical lengths; this converts meters into the scene's `units()`.
+fn meters(units: Units, m: f64) -> f64 {
+    m / units.to_meters_scale()
+}
+
 /// Run deterministic topology, assembly contact graph, camera framing, and temporal animation lint.
+///
+/// Every tolerance is a physical length (contact within 2.5 mm, near gaps up to 25 mm, ...) converted into the
+/// scene's units, and reported lengths (`gap_m`, `depth_m`, `floating_gap_m`) are in meters.
 pub fn analyze_scene_lint(scene: &Scene, check_temporal: bool) -> LintReport {
     let f0 = evaluate_frame(scene, scene.timeline.start_frame as f64);
-    let mut report = LintReport::default();
+    let u = scene.units;
+    let to_m = u.to_meters_scale();
+    let mut report = LintReport {
+        units: u,
+        ..LintReport::default()
+    };
 
     // 1. Per-part topology & ground checks
     let mut visible_ids: Vec<String> = Vec::new();
@@ -27,7 +40,7 @@ pub fn analyze_scene_lint(scene: &Scene, check_temporal: bool) -> LintReport {
             stats,
             aabb_min: bb.min.to_array(),
             aabb_max: bb.max.to_array(),
-            floating_gap_m: floating_gap(&bb),
+            floating_gap_m: floating_gap(&bb, u).map(|g| g * to_m),
         });
     }
 
@@ -40,21 +53,21 @@ pub fn analyze_scene_lint(scene: &Scene, check_temporal: bool) -> LintReport {
                 continue;
             };
             let sd = bba.signed_distance(bbb);
-            if sd > 0.025 {
+            if sd > meters(u, 0.025) {
                 continue; // Clearly disjoint; omit from compact contact graph
             }
 
-            let relation = if sd < -0.002 {
+            let relation = if sd < -meters(u, 0.002) {
                 // Verify real mesh-level intersection using BVH overlap before flagging INTERSECTING!
-                if meshes_actually_intersect(scene, &f0, ida, idb) {
-                    ContactRelation::Intersecting { depth_m: -sd }
+                if meshes_actually_intersect(scene, &f0, ida, idb, meters(u, 0.002)) {
+                    ContactRelation::Intersecting { depth_m: -sd * to_m }
                 } else {
                     ContactRelation::Contact
                 }
-            } else if sd.abs() <= 0.0025 {
+            } else if sd.abs() <= meters(u, 0.0025) {
                 ContactRelation::Contact
             } else {
-                ContactRelation::NearGap { gap_m: sd }
+                ContactRelation::NearGap { gap_m: sd * to_m }
             };
 
             if !matches!(relation, ContactRelation::Disjoint) {
@@ -82,7 +95,7 @@ pub fn analyze_scene_lint(scene: &Scene, check_temporal: bool) -> LintReport {
             .filter(|id| {
                 f0.object_aabb
                     .get(*id)
-                    .map(|bb| bb.min.z >= -0.002 && bb.min.z <= 0.02)
+                    .map(|bb| bb.min.z >= -meters(u, 0.002) && bb.min.z <= meters(u, 0.02))
                     .unwrap_or(false)
             })
             .cloned()
@@ -94,11 +107,16 @@ pub fn analyze_scene_lint(scene: &Scene, check_temporal: bool) -> LintReport {
 
             for id in &initial_grounded {
                 if let Some(bb) = ev.object_aabb.get(id) {
-                    if bb.min.z < -0.015 {
+                    if bb.min.z < -meters(u, 0.015) {
                         report.temporal_issues.push(TemporalIssue {
                             frame: fr,
                             kind: "GROUND_PENETRATION".into(),
-                            detail: format!("'{}' dips {:.3}m below ground plane", id, -bb.min.z),
+                            detail: format!(
+                                "'{}' dips {:.3}{} below ground plane",
+                                id,
+                                -bb.min.z,
+                                neoblender_ir::unit_suffix(u)
+                            ),
                         });
                     }
                 }
@@ -118,12 +136,14 @@ pub fn analyze_scene_lint(scene: &Scene, check_temporal: bool) -> LintReport {
     report
 }
 
-/// Bottom of a box slightly above the ground plane (0.002..0.05): a part that probably should rest on it.
-pub fn floating_gap(bb: &Aabb) -> Option<f64> {
-    (bb.min.z > 0.002 && bb.min.z < 0.05).then_some(bb.min.z)
+/// Bottom of a box slightly above the ground plane (2 mm to 5 cm, in the scene's `units`): a part that probably
+/// should rest on it. The gap is returned in scene units.
+pub fn floating_gap(bb: &Aabb, units: Units) -> Option<f64> {
+    (bb.min.z > meters(units, 0.002) && bb.min.z < meters(units, 0.05)).then_some(bb.min.z)
 }
 
-fn meshes_actually_intersect(scene: &Scene, frame: &EvaluatedFrame, ida: &str, idb: &str) -> bool {
+/// `eps` (scene units): how deep a vertex must be inside the other mesh, or an edge across its face, to count.
+fn meshes_actually_intersect(scene: &Scene, frame: &EvaluatedFrame, ida: &str, idb: &str, eps: f64) -> bool {
     let (Some(oa), Some(ob)) = (scene.objects.get(ida), scene.objects.get(idb)) else {
         return false;
     };
@@ -142,14 +162,14 @@ fn meshes_actually_intersect(scene: &Scene, frame: &EvaluatedFrame, ida: &str, i
         return false;
     }
     let tri = |m: &TriMesh, t: usize| m.indices[t].map(|i| Vec3::from_array(m.positions[i as usize]));
-    // Check if any vertex of overlapping triangles lies strictly inside the other mesh (by > 2mm)
+    // Check if any vertex of overlapping triangles lies strictly inside the other mesh (by > eps, 2 mm)
     for &(ta, tb) in pairs.iter().take(64) {
         let [i0, i1, i2] = tma.indices[ta];
         let c = (Vec3::from_array(tma.positions[i0 as usize])
             + Vec3::from_array(tma.positions[i1 as usize])
             + Vec3::from_array(tma.positions[i2 as usize]))
             / 3.0;
-        if bvh_b.closest_distance(&tmb, c) > 0.002 && MeshBvh::winding_number(&tmb, c) > 0.65 {
+        if bvh_b.closest_distance(&tmb, c) > eps && MeshBvh::winding_number(&tmb, c) > 0.65 {
             return true;
         }
         let [j0, j1, j2] = tmb.indices[tb];
@@ -157,14 +177,14 @@ fn meshes_actually_intersect(scene: &Scene, frame: &EvaluatedFrame, ida: &str, i
             + Vec3::from_array(tmb.positions[j1 as usize])
             + Vec3::from_array(tmb.positions[j2 as usize]))
             / 3.0;
-        if bvh_a.closest_distance(&tma, cb) > 0.002 && MeshBvh::winding_number(&tma, cb) > 0.65 {
+        if bvh_a.closest_distance(&tma, cb) > eps && MeshBvh::winding_number(&tma, cb) > 0.65 {
             return true;
         }
     }
     // A thin part piercing a slab (a table leg through the top) has no triangle centroid inside the other
     // mesh: look for an edge that passes through the interior of an overlapping triangle instead.
     pairs.iter().take(4096).any(|&(ta, tb)| {
-        edge_pierces(tri(&tma, ta), tri(&tmb, tb), 0.002) || edge_pierces(tri(&tmb, tb), tri(&tma, ta), 0.002)
+        edge_pierces(tri(&tma, ta), tri(&tmb, tb), eps) || edge_pierces(tri(&tmb, tb), tri(&tma, ta), eps)
     })
 }
 
@@ -190,14 +210,72 @@ pub(crate) fn edge_pierces(t: [Vec3; 3], u: [Vec3; 3], eps: f64) -> bool {
     })
 }
 
+/// Projected extent of a set of points: whether any is behind the camera, whether any is outside the frame (by
+/// more than 2%), and the in-front points' NDC box clamped to the frame.
+struct Projected {
+    behind: bool,
+    clip: bool,
+    lo: [f64; 2],
+    hi: [f64; 2],
+}
+
+fn project_points(vp: &Mat4, near: f64, points: impl Iterator<Item = Vec3>) -> Projected {
+    let mut out = Projected {
+        behind: false,
+        clip: false,
+        lo: [f64::INFINITY; 2],
+        hi: [f64::NEG_INFINITY; 2],
+    };
+    for p in points {
+        if let Some((ndc, w)) = vp.project_point(p) {
+            if w <= near {
+                out.behind = true;
+            } else {
+                if ndc.x.abs() > 1.02 || ndc.y.abs() > 1.02 {
+                    out.clip = true;
+                }
+                for (k, c) in [ndc.x, ndc.y].into_iter().enumerate() {
+                    out.lo[k] = out.lo[k].min(c.clamp(-1.0, 1.0));
+                    out.hi[k] = out.hi[k].max(c.clamp(-1.0, 1.0));
+                }
+            }
+        }
+    }
+    out
+}
+
+/// The object's vertices in world space at `frame`, for meshes that move rigidly (not skinned to a rig).
+fn rigid_world_vertices<'a>(
+    scene: &'a Scene,
+    frame: &EvaluatedFrame,
+    id: &str,
+) -> Option<impl Iterator<Item = Vec3> + 'a> {
+    let obj = scene.objects.get(id)?;
+    let mesh = scene.meshes.get(&obj.mesh_id)?;
+    let skinned = obj
+        .rig_attach
+        .as_ref()
+        .is_some_and(|a| a.bone_name.is_none() && mesh.skin_joints.len() == mesh.positions.len());
+    if skinned || mesh.positions.is_empty() {
+        return None;
+    }
+    let world = *frame.object_world.get(id)?;
+    Some(
+        mesh.positions
+            .iter()
+            .map(move |p| world.transform_point(Vec3::from_array(*p))),
+    )
+}
+
 pub fn analyze_camera_framing(scene: &Scene, frame: &EvaluatedFrame) -> CameraFramingReport {
     let cam = scene.active_camera();
     let eye = Vec3::from_array(frame.camera_pos);
     let target = Vec3::from_array(frame.camera_target);
     let up = Vec3::from_array(cam.up);
     let aspect = 16.0 / 9.0;
+    let near = meters(scene.units, 0.05);
     let view = Mat4::look_at(eye, target, up);
-    let proj = Mat4::perspective(cam.fov_y_rad(aspect), aspect, 0.05, 500.0);
+    let proj = Mat4::perspective(cam.fov_y_rad(aspect), aspect, near, meters(scene.units, 500.0));
     let vp = proj.mul(&view);
 
     let mut min_x = f64::INFINITY;
@@ -218,26 +296,21 @@ pub fn analyze_camera_framing(scene: &Scene, frame: &EvaluatedFrame) -> CameraFr
                 continue;
             }
         }
-        let mut any_behind = false;
-        let mut any_clip = false;
-        for corner in aabb_corners(bb) {
-            if let Some((ndc, w)) = vp.project_point(corner) {
-                if w <= 0.05 {
-                    any_behind = true;
-                } else {
-                    if ndc.x.abs() > 1.02 || ndc.y.abs() > 1.02 {
-                        any_clip = true;
-                    }
-                    min_x = min_x.min(ndc.x.clamp(-1.0, 1.0));
-                    max_x = max_x.max(ndc.x.clamp(-1.0, 1.0));
-                    min_y = min_y.min(ndc.y.clamp(-1.0, 1.0));
-                    max_y = max_y.max(ndc.y.clamp(-1.0, 1.0));
-                }
+        // The box's corners reach past the object (a cylinder's box corners stick out ~40% beyond its rim, and a
+        // rotated part's box is looser still): when they leave the frame, decide on the vertices themselves.
+        let mut seen = project_points(&vp, near, aabb_corners(bb).into_iter());
+        if seen.behind || seen.clip {
+            if let Some(points) = rigid_world_vertices(scene, frame, id) {
+                seen = project_points(&vp, near, points);
             }
         }
-        if any_behind {
+        min_x = min_x.min(seen.lo[0]);
+        max_x = max_x.max(seen.hi[0]);
+        min_y = min_y.min(seen.lo[1]);
+        max_y = max_y.max(seen.hi[1]);
+        if seen.behind {
             behind.push(id.clone());
-        } else if any_clip {
+        } else if seen.clip {
             clipped.push(id.clone());
         }
     }
