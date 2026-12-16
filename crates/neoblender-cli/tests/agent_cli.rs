@@ -514,7 +514,10 @@ fn readback_and_device_budgets() {
     let rb_lines: Vec<&str> = text.lines().filter(|l| l.starts_with("READBACK[")).collect();
     assert_eq!(rb_lines.len(), 1, "{text}");
     assert!(
-        rb_lines[0].contains(": a: bounds ") && rb_lines[0].ends_with("(animated)"),
+        rb_lines[0].ends_with(
+            "]: 1 animated object is at its rest transform in the file (.obj is written with rest transforms, \
+             not the pose at the start frame)"
+        ),
         "{text}"
     );
     let r = run(
@@ -524,9 +527,54 @@ fn readback_and_device_budgets() {
     let rb = &r["artifacts"][0]["readback"];
     assert_eq!(
         (rb["clean"].as_bool(), rb["findings"][0]["kind"].as_str()),
-        (Some(false), Some("bounds"))
+        (Some(false), Some("rest_pose"))
     );
-    assert_eq!(rb["findings"][0]["objects"][0], "a");
+    let f = &rb["findings"][0];
+    assert_eq!(
+        (f["objects"][0].as_str(), f["group"].as_str()),
+        (Some("a"), Some("animation"))
+    );
+    assert!(
+        f["text"].as_str().unwrap().contains("in the scene") && f["text"].as_str().unwrap().ends_with("(animated)")
+    );
+
+    // A rig posed by ik(): its parts are one line per rig in text, one finding per part in JSON.
+    let rig = d.join("rig.nb");
+    std::fs::write(
+        &rig,
+        "rig(\"arm\") {\n  bone(\"base\", head=(0,0,0), tail=(0,0,0.4))\n  bone(\"upper\", parent=\"base\", tail=(0,0.05,1.2))\n  \
+         bone(\"fore\", parent=\"upper\", tail=(0,0.7,1.2))\n}\n\
+         up = capsule(0.08, 0.8) | move(0,0,0.8) | attach(\"arm.upper\")\n\
+         fore = box(0.1, 0.7, 0.1) | move(0,0.35,1.2) | attach(\"arm.fore\")\n\
+         ik(\"arm\", tip=\"fore\", to=(0.4,0.5,0.6), chain=2)\n",
+    )
+    .unwrap();
+    let out = std::process::Command::new(CLI)
+        .args(["eval", rig.to_str().unwrap(), "--out", glb.to_str().unwrap()])
+        .output()
+        .unwrap();
+    let text = String::from_utf8_lossy(&out.stdout);
+    let rb_lines: Vec<&str> = text.lines().filter(|l| l.starts_with("READBACK[")).collect();
+    assert_eq!(
+        rb_lines,
+        [format!(
+            "READBACK[{}]: 2 parts on rig arm are in the rest pose in the file (the start pose comes from ik() and is \
+             only in the animation tracks; viewers that don't play animation show the rest pose)",
+            glb.to_str().unwrap()
+        )],
+        "{text}"
+    );
+    let r = run(
+        &["eval", rig.to_str().unwrap(), "--out", glb.to_str().unwrap(), "--json"],
+        true,
+    );
+    let rb = &r["artifacts"][0]["readback"];
+    let findings = rb["findings"].as_array().unwrap();
+    assert_eq!(findings.len(), 2);
+    assert!(findings
+        .iter()
+        .all(|f| f["kind"] == "rest_pose" && f["group"] == "rig arm"));
+    assert_eq!(rb["text"], rb_lines[0]);
 
     // Device budgets: implied game profile, every row in JSON, one summary line when all pass.
     let v = run(&["check", s, "--device", "mobile", "--json"], true);

@@ -54,6 +54,18 @@ pub(crate) struct ObjDesc {
     /// Scene side: what moves the object besides its own transform (`follows bone arm.upper`, `animated`), shown
     /// with a bounds finding.
     pub note: Option<String>,
+    /// Scene side, for an object with a `note`: why its start pose differs from its rest transform, and its bounds
+    /// at the rest transform (what a file without that pose holds).
+    pub rest: Option<(RestCause, [f64; 3], [f64; 3])>,
+}
+
+/// Why an object's start pose differs from its rest transform.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum RestCause {
+    /// It follows a bone of, or is skinned to, rig `rig`; `ik`: the rig has IK targets, `tracks`: bone rotation tracks.
+    Rig { rig: String, ik: bool, tracks: bool },
+    /// Transform tracks on it or a parent.
+    Animation,
 }
 
 /// The material factors a file carries.
@@ -89,8 +101,8 @@ pub(crate) struct Rules {
 /// One difference between the scene and the file.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub(crate) struct Finding {
-    /// `missing`, `extra`, `duplicate`, `empty`, `tris`, `units`, `up_axis`, `facing`, `mirrored`, `scaled`, `bounds`,
-    /// `material`, `texture` or `unreadable`.
+    /// `missing`, `extra`, `duplicate`, `empty`, `tris`, `units`, `up_axis`, `facing`, `mirrored`, `scaled`,
+    /// `rest_pose`, `bounds`, `material`, `texture` or `unreadable`.
     pub kind: &'static str,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub objects: Vec<String>,
@@ -98,6 +110,11 @@ pub(crate) struct Finding {
     /// About the file as a whole (units, up-axis, unreadable): the text line names no objects.
     #[serde(skip)]
     pub global: bool,
+    /// `rest_pose` findings: `rig <id>` or `animation`. Text mode prints one line per group.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub group: Option<String>,
+    #[serde(skip)]
+    pub cause: Option<RestCause>,
 }
 
 impl Finding {
@@ -107,6 +124,54 @@ impl Finding {
             objects: vec![object.to_string()],
             text,
             global: false,
+            group: None,
+            cause: None,
+        }
+    }
+}
+
+/// The text line for `n` objects in their rest pose for one cause.
+fn rest_line(cause: &RestCause, n: usize, format: Format) -> String {
+    let ext = match format {
+        Format::Glb => ".glb",
+        Format::Obj => ".obj",
+        Format::Stl => ".stl",
+    };
+    match cause {
+        RestCause::Rig { rig, ik, tracks } => {
+            let parts = if n == 1 {
+                format!("1 part on rig {rig} is")
+            } else {
+                format!("{n} parts on rig {rig} are")
+            };
+            let src = if *ik { "ik()" } else { "the rig's bone animation" };
+            let why = match (format, ik, tracks) {
+                (Format::Glb, _, true) => format!(
+                    "the start pose comes from {src} and is only in the animation tracks; viewers that don't play \
+                     animation show the rest pose"
+                ),
+                (Format::Glb, true, false) => {
+                    "the start pose comes from ik(), which this .glb does not carry: its IK was not baked into bone \
+                     tracks"
+                        .to_string()
+                }
+                (Format::Glb, false, false) => "the scene poses the rig at the start frame; the file does not".into(),
+                _ => format!("{ext} is written with rest transforms and does not follow the rig's pose"),
+            };
+            format!("{parts} in the rest pose in the file ({why})")
+        }
+        RestCause::Animation => {
+            let (objs, their) = if n == 1 {
+                ("1 animated object is".to_string(), "its rest transform")
+            } else {
+                (format!("{n} animated objects are"), "their rest transforms")
+            };
+            let why = if format == Format::Glb {
+                "the start pose is only in the animation tracks".to_string()
+            } else {
+                format!("{ext} is written with rest transforms, not the pose at the start frame")
+            };
+            format!("{objs} at {their} in the file ({why})")
         }
     }
 }
@@ -129,22 +194,33 @@ pub(crate) struct Readback {
 }
 
 impl Readback {
-    /// `READBACK[label]: ...` lines, one per finding (none when clean).
+    /// `READBACK[label]: ...` lines, one per finding (none when clean); objects in their rest pose for one cause
+    /// (a rig, or animation) share one line.
     pub(crate) fn lines(&self, label: &str) -> Vec<String> {
-        self.findings
-            .iter()
-            .map(|f| {
-                if f.global || f.objects.is_empty() {
-                    format!("READBACK[{label}]: {}", f.text)
-                } else {
-                    let mut who = f.objects.iter().take(3).cloned().collect::<Vec<_>>().join(", ");
-                    if f.objects.len() > 3 {
-                        who.push_str(&format!(", +{}", f.objects.len() - 3));
-                    }
-                    format!("READBACK[{label}]: {who}: {}", f.text)
+        let mut out = Vec::new();
+        let mut groups_done: HashSet<&str> = HashSet::new();
+        for f in &self.findings {
+            if let (Some(g), Some(cause)) = (&f.group, &f.cause) {
+                if groups_done.insert(g) {
+                    let n: usize = self
+                        .findings
+                        .iter()
+                        .filter(|x| x.group.as_ref() == Some(g))
+                        .map(|x| x.objects.len())
+                        .sum();
+                    out.push(format!("READBACK[{label}]: {}", rest_line(cause, n, self.format)));
                 }
-            })
-            .collect()
+            } else if f.global || f.objects.is_empty() {
+                out.push(format!("READBACK[{label}]: {}", f.text));
+            } else {
+                let mut who = f.objects.iter().take(3).cloned().collect::<Vec<_>>().join(", ");
+                if f.objects.len() > 3 {
+                    who.push_str(&format!(", +{}", f.objects.len() - 3));
+                }
+                out.push(format!("READBACK[{label}]: {who}: {}", f.text));
+            }
+        }
+        out
     }
 
     /// The JSON object put on the export's artifact entry (`text` = the lines, empty when clean).
@@ -158,9 +234,21 @@ impl Readback {
 /// Read `path` back and compare it with `scene` (the scene handed to the exporter). `None` for formats without an
 /// importer (`.usda`, `.3mf`, `.blend`, ...).
 pub(crate) fn read_back(scene: &Scene, path: &Path) -> Option<Readback> {
+    read_back_from(scene, scene, path)
+}
+
+/// [`read_back`] of a scene prepared for export from `source` (e.g. with its IK baked into bone tracks); `source`
+/// tells which rigs are posed by `ik()` for the explanation of rest-pose findings.
+pub(crate) fn read_back_from(scene: &Scene, source: &Scene, path: &Path) -> Option<Readback> {
     let format = Format::of(path)?;
     let t = Instant::now();
-    let expected = describe_scene(scene, format);
+    let ik_rigs: HashSet<&str> = source
+        .animations
+        .iter()
+        .filter(|t| matches!(t.channel, AnimChannel::IkTarget { .. }))
+        .map(|t| t.target_id.as_str())
+        .collect();
+    let expected = describe_scene(scene, format, &ik_rigs);
     let meters = scene.units.to_meters_scale();
     // glTF is written in meters; OBJ / STL in scene units.
     let to_scene = if format == Format::Glb { 1.0 / meters } else { 1.0 };
@@ -181,6 +269,8 @@ pub(crate) fn read_back(scene: &Scene, path: &Path) -> Option<Readback> {
                 objects: Vec::new(),
                 text: format!("cannot read the file back: {e}"),
                 global: true,
+                group: None,
+                cause: None,
             }],
         ),
     };
@@ -354,18 +444,44 @@ fn scene_bounds(mesh: &TriMesh, world: &Mat4, skin: Option<&[Mat4]>) -> ([f64; 3
     b
 }
 
+/// An object's world matrix from the rest transforms of it and its parents (bones and animation ignored): what the
+/// OBJ / STL / 3MF exporters write, and a rigged part's static pose in a `.glb`.
+fn rest_world(scene: &Scene, id: &str) -> Mat4 {
+    let mut chain = Vec::new();
+    let mut cur = Some(id);
+    let mut seen = HashSet::new();
+    while let Some(c) = cur.filter(|c| seen.insert(*c)) {
+        let Some(obj) = scene.objects.get(c) else { break };
+        chain.push(obj.transform.to_mat4());
+        cur = obj.parent.as_deref();
+    }
+    chain.iter().rev().fold(Mat4::IDENTITY, |w, m| w.mul(m))
+}
+
 /// What poses an object besides its own rest transform: a bone or skin of a rig, or transform tracks on it or a
 /// parent.
-fn motion_note(scene: &Scene, id: &str) -> Option<String> {
+fn motion_note(scene: &Scene, id: &str, ik_rigs: &HashSet<&str>) -> Option<(String, RestCause)> {
     let mut cur = Some(id);
     let mut seen = HashSet::new();
     while let Some(c) = cur.filter(|c| seen.insert(*c)) {
         let obj = scene.objects.get(c)?;
         if let Some(ra) = &obj.rig_attach {
-            return Some(match &ra.bone_name {
+            let note = match &ra.bone_name {
                 Some(b) => format!("follows bone {}.{b}", ra.rig_id),
                 None => format!("skinned to rig {}", ra.rig_id),
-            });
+            };
+            let on_rig = |f: fn(&AnimChannel) -> bool| {
+                scene
+                    .animations
+                    .iter()
+                    .any(|t| t.target_id == ra.rig_id && f(&t.channel))
+            };
+            let cause = RestCause::Rig {
+                rig: ra.rig_id.clone(),
+                ik: ik_rigs.contains(ra.rig_id.as_str()) || on_rig(|ch| matches!(ch, AnimChannel::IkTarget { .. })),
+                tracks: on_rig(|ch| matches!(ch, AnimChannel::BoneRotDeg { .. })),
+            };
+            return Some((note, cause));
         }
         let animated = scene.animations.iter().any(|t| {
             t.target_id == c
@@ -375,11 +491,12 @@ fn motion_note(scene: &Scene, id: &str) -> Option<String> {
                 )
         });
         if animated {
-            return Some(if c == id {
+            let note = if c == id {
                 "animated".into()
             } else {
                 format!("parent {c} is animated")
-            });
+            };
+            return Some((note, RestCause::Animation));
         }
         cur = obj.parent.as_deref();
     }
@@ -387,7 +504,7 @@ fn motion_note(scene: &Scene, id: &str) -> Option<String> {
 }
 
 /// The scene's visible mesh objects at the timeline start, named as `format` names them (`.stl`: one merged mesh).
-pub(crate) fn describe_scene(scene: &Scene, format: Format) -> Desc {
+pub(crate) fn describe_scene(scene: &Scene, format: Format, ik_rigs: &HashSet<&str>) -> Desc {
     let ev = evaluate_frame(scene, scene.timeline.start_frame as f64);
     let mut objects = Vec::new();
     for (id, obj) in &scene.objects {
@@ -416,6 +533,11 @@ pub(crate) fn describe_scene(scene: &Scene, format: Format) -> Desc {
             )
         });
         let (min, max) = scene_bounds(mesh, &world, skin.as_deref());
+        let motion = motion_note(scene, id, ik_rigs);
+        let rest = motion.as_ref().map(|(_, cause)| {
+            let (rmin, rmax) = scene_bounds(mesh, &rest_world(scene, id), None);
+            (cause.clone(), rmin, rmax)
+        });
         objects.push(ObjDesc {
             name: if format == Format::Obj {
                 obj_name(id)
@@ -426,7 +548,8 @@ pub(crate) fn describe_scene(scene: &Scene, format: Format) -> Desc {
             min,
             max,
             material: scene_material(scene, obj, format),
-            note: motion_note(scene, id),
+            note: motion.map(|(n, _)| n),
+            rest,
         });
     }
     if format == Format::Stl && !objects.is_empty() {
@@ -442,6 +565,7 @@ pub(crate) fn describe_scene(scene: &Scene, format: Format) -> Desc {
             max: b.1,
             material: None,
             note: None,
+            rest: None,
         }];
     }
     Desc {
@@ -477,6 +601,7 @@ pub(crate) fn describe_file(path: &Path, format: Format, to_scene: f64) -> Resul
                 max: b.1,
                 material: None,
                 note: None,
+                rest: None,
             }]
         };
         return Ok(Desc {
@@ -516,6 +641,7 @@ pub(crate) fn describe_file(path: &Path, format: Format, to_scene: f64) -> Resul
             max: b.1,
             material,
             note: None,
+            rest: None,
         });
     }
     Ok(desc)
@@ -832,8 +958,9 @@ pub(crate) fn compare(expected: &Desc, actual: &Desc, rules: &Rules) -> Vec<Find
     merged
 }
 
-/// Bounds: a factor shared by every object (units), one axis map shared by several (up-axis / mirrored), else
-/// per object (scaled, facing / mirrored, or the plain difference).
+/// Bounds: a factor shared by every object (units), one axis map shared by several (up-axis / mirrored), else per
+/// object: at its rest transform where the scene poses it (rest pose, grouped per cause in text), scaled, facing /
+/// mirrored, or the plain difference.
 fn bounds_findings(matched: &[(&ObjDesc, &ObjDesc)], rules: &Rules, out: &mut Vec<Finding>) {
     let bad: Vec<(&ObjDesc, &ObjDesc)> = matched
         .iter()
@@ -874,6 +1001,8 @@ fn bounds_findings(matched: &[(&ObjDesc, &ObjDesc)], rules: &Rules, out: &mut Ve
                         unit_pair(k)
                     ),
                     global: true,
+                    group: None,
+                    cause: None,
                 });
                 return;
             }
@@ -912,11 +1041,41 @@ fn bounds_findings(matched: &[(&ObjDesc, &ObjDesc)], rules: &Rules, out: &mut Ve
                 objects: names(&bad),
                 text: format!("{what}: {all} arrive {}", m.describe()),
                 global: true,
+                group: None,
+                cause: None,
             });
             return;
         }
     }
-    for ((e, a), fit) in bad.iter().zip(&fits) {
+    // Objects the file holds at their rest transform, posed in the scene by a rig or animation (after the file-wide
+    // checks above, which also explain such objects when a whole file is scaled or flipped).
+    let at_rest = |(e, a): &(&ObjDesc, &ObjDesc)| {
+        e.rest
+            .as_ref()
+            .is_some_and(|(_, rmin, rmax)| box_gap(*rmin, *rmax, a.min, a.max) <= tolerance(e, rules))
+    };
+    for (e, a) in bad.iter().filter(|m| at_rest(m)) {
+        let Some((cause, _, _)) = &e.rest else { continue };
+        let note = e.note.as_ref().map(|n| format!(" ({n})")).unwrap_or_default();
+        out.push(Finding {
+            kind: "rest_pose",
+            objects: vec![e.name.clone()],
+            text: format!(
+                "in the rest pose in the file: bounds {}..{} in the scene, {}..{} in the file{note}",
+                v3(e.min),
+                v3(e.max),
+                v3(a.min),
+                v3(a.max)
+            ),
+            global: false,
+            group: Some(match cause {
+                RestCause::Rig { rig, .. } => format!("rig {rig}"),
+                RestCause::Animation => "animation".into(),
+            }),
+            cause: Some(cause.clone()),
+        });
+    }
+    for ((e, a), fit) in bad.iter().zip(&fits).filter(|(m, _)| !at_rest(m)) {
         let tol = tolerance(e, rules);
         let note = e.note.as_ref().map(|n| format!(" ({n})")).unwrap_or_default();
         let size = |o: &ObjDesc| [0, 1, 2].map(|k| o.max[k] - o.min[k]);
@@ -987,6 +1146,7 @@ mod tests {
             max,
             material: Some(mat("paint")),
             note: None,
+            rest: None,
         }
     }
 
@@ -1143,6 +1303,125 @@ mod tests {
                 "READBACK[x.glb]: lamp: 2x the scene's size in the file",
             ]
         );
+    }
+
+    /// Objects the file holds at their rest transform, posed in the scene by a rig or animation: one finding per
+    /// object in JSON, one text line per rig / for animation. An object matching neither pose stays a bounds line.
+    #[test]
+    fn rest_pose_is_one_line_per_cause() {
+        let rig = |name: &str| RestCause::Rig {
+            rig: name.into(),
+            ik: true,
+            tracks: true,
+        };
+        let posed = |name: &str, cause: RestCause, note: &str| {
+            let mut o = obj(name, [1.0, 0.0, 1.0], [1.2, 0.5, 1.6]);
+            o.rest = Some((cause, [0.0, 0.0, 1.0], [0.2, 0.5, 1.6]));
+            o.note = Some(note.into());
+            o
+        };
+        let mut sc = scene();
+        sc.objects.push(posed("upper", rig("arm"), "follows bone arm.upper"));
+        sc.objects.push(posed("fore", rig("arm"), "follows bone arm.fore"));
+        sc.objects.push(posed("shin", rig("leg"), "follows bone leg.shin"));
+        sc.objects.push(posed("door", RestCause::Animation, "animated"));
+        sc.objects.push(posed("lid", RestCause::Animation, "animated"));
+        let mut file = sc.clone();
+        for o in file.objects.iter_mut().skip(3) {
+            let (_, rmin, rmax) = o.rest.clone().unwrap();
+            (o.min, o.max) = (rmin, rmax);
+            o.rest = None;
+        }
+        // The lid is elsewhere again: neither its start pose nor its rest transform.
+        let lid = file.objects.last_mut().unwrap();
+        lid.min[0] += 3.0;
+        lid.max[0] += 3.0;
+        let fs = compare(&sc, &file, &RULES);
+        let kinds_groups: Vec<(&str, Option<&str>)> = fs.iter().map(|f| (f.kind, f.group.as_deref())).collect();
+        assert_eq!(
+            kinds_groups,
+            [
+                ("rest_pose", Some("rig arm")),
+                ("rest_pose", Some("rig arm")),
+                ("rest_pose", Some("rig leg")),
+                ("rest_pose", Some("animation")),
+                ("bounds", None)
+            ]
+        );
+        let rb = |format| Readback {
+            clean: false,
+            format,
+            frame: 0.0,
+            objects: 8,
+            file_objects: 8,
+            tris: 96,
+            file_tris: 96,
+            compared: vec![],
+            findings: fs.clone(),
+            ms: 0.0,
+        };
+        let lines = rb(Format::Glb).lines("x.glb");
+        assert_eq!(lines.len(), 4, "{lines:#?}");
+        assert_eq!(
+            lines[0],
+            "READBACK[x.glb]: 2 parts on rig arm are in the rest pose in the file (the start pose comes from ik() and \
+             is only in the animation tracks; viewers that don't play animation show the rest pose)"
+        );
+        assert!(lines[1].starts_with("READBACK[x.glb]: 1 part on rig leg is in the rest pose"));
+        assert_eq!(
+            lines[2],
+            "READBACK[x.glb]: 1 animated object is at its rest transform in the file (the start pose is only in the \
+             animation tracks)"
+        );
+        assert!(lines[3].starts_with("READBACK[x.glb]: lid: bounds ") && lines[3].ends_with("(animated)"));
+        let obj_lines = rb(Format::Obj).lines("x.obj");
+        assert!(obj_lines[0].ends_with("(.obj is written with rest transforms and does not follow the rig's pose)"));
+        // JSON keeps every object with its boxes; `text` is the grouped lines.
+        let j = rb(Format::Glb).to_json("x.glb");
+        assert_eq!(j["findings"].as_array().unwrap().len(), 5);
+        assert_eq!(j["findings"][1]["objects"][0], "fore");
+        assert!(j["findings"][1]["text"].as_str().unwrap().starts_with(
+            "in the rest pose in the file: bounds (1.0000, 0.0000, 1.0000)..(1.2000, 0.5000, 1.6000) in the scene"
+        ));
+        assert_eq!(j["text"].as_str().unwrap().lines().count(), 4);
+        // Baked or not: a .glb without bone tracks says the IK is not in it.
+        let unbaked = rest_line(
+            &RestCause::Rig {
+                rig: "arm".into(),
+                ik: true,
+                tracks: false,
+            },
+            2,
+            Format::Glb,
+        );
+        assert!(unbaked.ends_with("which this .glb does not carry: its IK was not baked into bone tracks)"));
+    }
+
+    /// The rest transform the read-back assumes is the one the exporters write: a rig posed by `ik()` reads back
+    /// as rest-pose findings for exactly its parts, in .glb (IK baked, as `eval` does) and .obj.
+    #[test]
+    fn rigged_parts_read_back_at_their_rest_transform() {
+        let src = "rig(\"arm\") {\n bone(\"base\", head=(0,0,0), tail=(0,0,0.4))\n bone(\"upper\", parent=\"base\", \
+                   tail=(0,0.05,1.2))\n bone(\"fore\", parent=\"upper\", tail=(0,0.7,1.2))\n}\n\
+                   up = capsule(0.08, 0.8) | move(0,0,0.8) | attach(\"arm.upper\")\n\
+                   fore = box(0.1, 0.7, 0.1) | move(0,0.35,1.2) | attach(\"arm.fore\")\n\
+                   ground = box(2, 2, 0.1) | move(0, 0, -0.05)\n\
+                   ik(\"arm\", tip=\"fore\", to=(0.4,0.5,0.6), chain=2)\n";
+        let scene = eval(src);
+        let baked = neoblender_kernel::bake_ik_to_bone_tracks(&scene);
+        for (ext, s) in [("glb", &baked), ("obj", &scene)] {
+            let p = temp(&format!("rig.{ext}"));
+            neoblender_export::export_by_extension(s, &p).unwrap();
+            let rb = read_back_from(s, &scene, &p).unwrap();
+            let got: Vec<(&str, &str)> = rb.findings.iter().map(|f| (f.kind, f.objects[0].as_str())).collect();
+            assert_eq!(
+                got,
+                [("rest_pose", "fore"), ("rest_pose", "up")],
+                ".{ext}: {:?}",
+                rb.findings
+            );
+            assert_eq!(rb.lines("f").len(), 1);
+        }
     }
 
     #[test]

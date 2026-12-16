@@ -833,9 +833,35 @@ mod tests {
         let lines: Vec<&str> = t.lines().filter(|l| l.starts_with("READBACK[")).collect();
         assert_eq!(lines.len(), 1, "{t}");
         assert!(
-            lines[0].starts_with(&format!("READBACK[{}]: a: bounds", obj.to_str().unwrap())),
+            lines[0].starts_with(&format!(
+                "READBACK[{}]: 1 animated object is at its rest transform",
+                obj.to_str().unwrap()
+            )),
             "{t}"
         );
+        // A rig posed by ik(): nb_eval does not bake IK into its .glb, and the line says so.
+        let rig = "rig(\"arm\") {\n bone(\"base\", head=(0,0,0), tail=(0,0,0.4))\n bone(\"upper\", parent=\"base\", \
+                   tail=(0,0.05,1.2))\n bone(\"fore\", parent=\"upper\", tail=(0,0.7,1.2))\n}\n\
+                   up = capsule(0.08, 0.8) | move(0,0,0.8) | attach(\"arm.upper\")\n\
+                   fore = box(0.1, 0.7, 0.1) | move(0,0.35,1.2) | attach(\"arm.fore\")\n\
+                   ik(\"arm\", tip=\"fore\", to=(0.4,0.5,0.6), chain=2)";
+        let out = call(
+            &mut s,
+            "nb_eval",
+            json!({"code": rig, "reset": true, "out": [glb.to_str().unwrap()]}),
+        )
+        .unwrap();
+        let t = out[0]["text"].as_str().unwrap();
+        let lines: Vec<&str> = t.lines().filter(|l| l.starts_with("READBACK[")).collect();
+        assert_eq!(lines.len(), 1, "{t}");
+        assert!(
+            lines[0].ends_with(
+                "2 parts on rig arm are in the rest pose in the file (the start pose comes from ik(), which this .glb \
+                 does not carry: its IK was not baked into bone tracks)"
+            ),
+            "{t}"
+        );
+        call(&mut s, "nb_eval", json!({"code": code, "reset": true})).unwrap();
 
         let out = call(&mut s, "nb_observe", json!({"mode": "check", "device": "web"})).unwrap();
         let t = out[0]["text"].as_str().unwrap();

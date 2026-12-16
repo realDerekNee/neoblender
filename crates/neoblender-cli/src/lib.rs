@@ -678,7 +678,7 @@ fn cmd_eval_scene(args: &[String], ir: Option<neoblender_ir::Scene>) -> Result<(
             serde_json::json!({}),
         );
         // Read the written file back (.glb / .obj / .stl): silent when it matches the scene.
-        if let Some(rb) = exported.and_then(|s| readback::read_back(&s, p)) {
+        if let Some(rb) = exported.and_then(|s| readback::read_back_from(&s, &session.scene, p)) {
             artifact_field(p, "readback", rb.to_json(out_str));
             if !json_out {
                 for line in rb.lines(out_str) {
