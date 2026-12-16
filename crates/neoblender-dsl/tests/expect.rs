@@ -306,10 +306,12 @@ fn units_set_the_default_tolerance_and_the_text() {
 
 #[test]
 fn scripts_without_expect_are_unchanged() {
-    let src = std::fs::read_to_string(
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/01_precision_flange.nb"),
-    )
-    .unwrap();
+    // The flange example without its own expect line.
+    let src: String = flange_src()
+        .lines()
+        .filter(|l| !l.starts_with("expect("))
+        .map(|l| format!("{l}\n"))
+        .collect();
     let plain = eval(&src);
     assert!(plain.verify_expectations(None).is_none() && plain.expectations().is_empty());
     // expect lines only record checks: the scene is byte-identical with them.
@@ -322,15 +324,35 @@ fn scripts_without_expect_are_unchanged() {
     );
 }
 
-/// The precision flange (examples/01): the bolts are meant to sit in their holes, but their hex heads are narrower
-/// than the holes and hang over them, about 4.3 mm from the flange. Lint is clean; a declared touch catches it.
-#[test]
-fn flange_bolts_do_not_touch_the_flange() {
-    let src = std::fs::read_to_string(
+fn flange_src() -> String {
+    std::fs::read_to_string(
         std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/01_precision_flange.nb"),
     )
-    .unwrap();
-    let mut s = eval(&src);
+    .unwrap()
+}
+
+/// The precision flange (examples/01) seats its bolts: hex heads wider than the holes rest on the flange, and the
+/// scene's own expect("touch") passes. Its earlier bolts had hex heads narrower than the holes and hung over them,
+/// about 4.3 mm from the flange: lint was clean, a declared touch caught it.
+#[test]
+fn flange_bolts_touch_and_the_old_floating_ones_are_caught() {
+    let src = flange_src();
+    let shipped = eval(&src).verify_expectations(None).unwrap();
+    assert!(shipped.all_passed(), "{}", shipped.to_full_text());
+    let seated = &shipped.results[0];
+    assert!(seated.checked == 4 && seated.measured["distance"] < 1e-9, "{seated:?}");
+
+    let (start, end) = (
+        src.find("# Hex head").unwrap(),
+        src.find("expect(\"touch\", \"bolt_*\", flange)\n").unwrap(),
+    );
+    let old = format!(
+        "{}_bolt = prism(6, 0.055, 0.05) | bevel(0.008, sel=\"top_rim\", segs=1) | mat(\"gold\")\n\
+         inst(_bolt, at=[(-0.42,-0.20,0.14), (-0.42,0.20,0.14), (0.42,-0.20,0.14), (0.42,0.20,0.14)], prefix=\"bolt\")\n{}",
+        &src[..start],
+        &src[end + "expect(\"touch\", \"bolt_*\", flange)\n".len()..]
+    );
+    let mut s = eval(&old);
     assert!(s.lint(true, 16.0 / 9.0).is_clean(), "lint does not see it");
     s.eval_script(
         "expect(\"touch\", \"bolt_*\", flange)\nexpect(\"touch\", collar, flange)\nexpect(\"count\", 4, \"bolt_*\")\n\
