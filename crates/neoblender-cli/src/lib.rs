@@ -5,6 +5,7 @@
 //! - `neoblender inspect <file.blend>`: summarize an existing `.blend` file into compact semantic JSON.
 //! - `neoblender check <scene> [--profile general|game|print]`: export checks (topology, orientation, UVs, print size).
 //! - `neoblender measure <scene> --between a b | --ray o d | --bounds a`: exact distance, overlap, ray cast, bounds.
+//! - `neoblender compare <scene> --ref picture.png`: how the silhouette at one view matches a reference picture.
 //! - `neoblender mcp`: start the 5-tool Model Context Protocol stdio server.
 //! - `neoblender serve [--port 8765]`: start the persistent HTTP worker.
 //! - `neoblender blender <status|shutdown>`: manage the persistent headless Blender bridge daemon.
@@ -12,6 +13,7 @@
 
 mod bpy;
 mod check;
+mod compare;
 mod daemon;
 mod http;
 mod mcp;
@@ -107,6 +109,11 @@ fn error_info(e: &str) -> (&'static str, &'static str) {
         ("BLENDER_RUNTIME", "Run neoblender blender ping; select a working Blender with NEOBLENDER_BLENDER or bpy Python with NEOBLENDER_BPY_PYTHON. Check the daemon log. Blender needs permission to start a subprocess and use a local Unix socket.")
     } else if e.contains("three.js helper") || e.contains("Node") || e.contains("three.js runtime") {
         ("THREE_RUNTIME", "Run npm ci in interop/three; set NEOBLENDER_THREE_HOME if the helper is elsewhere and NEOBLENDER_CHROME for Chrome. Local pages require permission to bind a loopback port and launch Chrome.")
+    } else if e.starts_with("reference: ") {
+        (
+            "REFERENCE",
+            "Give a PNG or JPEG of the subject as a cut-out (transparent background) or on a plain background, cropped to it.",
+        )
     } else if e.starts_with("measure: no object") {
         (
             "OBJECT",
@@ -150,7 +157,17 @@ pub(crate) fn run_main(mut args: Vec<String>) -> i32 {
     let command = args.get(1).cloned().unwrap_or_default();
     let wants_json = matches!(
         command.as_str(),
-        "eval" | "render" | "bpy" | "three" | "inspect" | "blender" | "daemon" | "doctor" | "check" | "measure"
+        "eval"
+            | "render"
+            | "bpy"
+            | "three"
+            | "inspect"
+            | "blender"
+            | "daemon"
+            | "doctor"
+            | "check"
+            | "measure"
+            | "compare"
     ) && args.iter().any(|a| a == "--json");
     if wants_json {
         args.retain(|a| a != "--json");
@@ -188,7 +205,7 @@ fn run(args: &[String]) -> Result<(), String> {
 
     if matches!(
         args[1].as_str(),
-        "eval" | "render" | "bpy" | "three" | "inspect" | "blender" | "daemon" | "check" | "measure"
+        "eval" | "render" | "bpy" | "three" | "inspect" | "blender" | "daemon" | "check" | "measure" | "compare"
     ) && args[2..].iter().any(|a| a == "--help" || a == "-h")
     {
         print_usage();
@@ -216,6 +233,7 @@ fn run(args: &[String]) -> Result<(), String> {
         "inspect" => cmd_inspect(&args[2..]),
         "check" => check::cmd_check(&args[2..]),
         "measure" => check::cmd_measure(&args[2..]),
+        "compare" => compare::cmd_compare(&args[2..]),
         "mcp" => {
             neoblender_render::prepare_persistent();
             mcp::run_mcp_stdio()
@@ -1007,6 +1025,11 @@ USAGE:
                            game adds tri budget (100k), UVs, object scale; print adds mm size, cm3, walls
   neoblender measure <scene> --between A B | --ray x,y,z dx,dy,dz | --bounds A [--frame F] [--json]
                            Exact closest points / overlap / containment, first hit of a ray, world bounds
+  neoblender compare <scene> --ref <picture.png|.jpg> [--view cam|front|back|left|right|top|iso]
+                   [--cam ID] [--targets a,b] [--align none|fit] [--size 512] [--pass-at 0.9]
+                   [--frame F] [--out compare.png] [--json]
+                           Silhouette vs a reference picture's subject: overlap (IoU), edge distances,
+                           the farthest gaps as 3D moves; fit (default for front/right/top) ignores framing
   neoblender mcp                   Start ultra-compact 5-tool MCP server on stdio
   neoblender serve [--port 8765]   Start lightweight HTTP worker daemon
   neoblender blender ping|shutdown Manage persistent headless Blender 5.x worker
