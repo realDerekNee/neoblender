@@ -612,3 +612,41 @@ pub fn point_triangle_dist_sq(p: Vec3, a: Vec3, b: Vec3, c: Vec3) -> f64 {
     let q = a + ab * v + ac * w;
     (p - q).length_sq()
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::primitives::make_sphere;
+
+    #[test]
+    fn axis_aligned_rays_hit_spheres_through_the_bvh() {
+        // A camera on an axis aimed at a sphere's centre passes vertices a hair off its line (cos(90°) = 6e-17):
+        // with a finite stand-in for 1/0 in the ray, 44% of these rays skipped the BVH nodes they pass through
+        // (`light_rig` retried them with a tilted ray).
+        let mut rays = 0;
+        for segs in [8u32, 16, 24, 48, 64] {
+            for rings in [6u32, 10, 16, 32] {
+                for (r, c) in [(1.0, Vec3::ZERO), (0.18, Vec3::new(0.0, 0.0, 0.62))] {
+                    let m = make_sphere(r, segs, rings).transformed(&neoblender_ir::Mat4::from_translation(c));
+                    let bvh = MeshBvh::build(&m);
+                    for d in [Vec3::X, Vec3::Y, Vec3::Z, -Vec3::X, -Vec3::Y, -Vec3::Z] {
+                        for dist in [2.0, 3.0, 5.0, 10.0, 20.0] {
+                            let ray = Ray::new(c - d * dist, d);
+                            let hit = bvh.raycast(&m, &ray, 0.0, f64::INFINITY);
+                            let t = hit.map(|h| h.t).unwrap_or(f64::NAN);
+                            // The polygon sits inside the sphere: the hit is at most r and (6 rings) at least 0.7 r
+                            // from the centre.
+                            assert!(
+                                t >= dist - r - 1e-9 && t <= dist - 0.7 * r,
+                                "sphere({r}, {segs}, {rings}) from {:?}: {t}",
+                                ray.origin
+                            );
+                            rays += 1;
+                        }
+                    }
+                }
+            }
+        }
+        assert_eq!(rays, 1200);
+    }
+}
