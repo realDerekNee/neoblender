@@ -146,18 +146,30 @@ fn gauss(seed: u64, x: usize, y: usize) -> f32 {
 
 /// Apply the look to a finished picture. `seed` varies the grain (use the frame number for animations).
 pub fn apply_look(img: &mut ImageBuffer, look: &LookSettings, seed: u64) {
+    let (w, h) = (img.width, img.height);
+    apply_look_in_frame(img, look, seed, [0, 0, w, h]);
+}
+
+/// [`apply_look`] for a picture that is one window `[x0, y0, frame_w, frame_h]` of a larger frame (a region
+/// render): vignetting, chromatic aberration and grain follow the frame's centre and pixel coordinates, so the
+/// window matches the full picture pixel for pixel. Halation near the window's edge sees only the window, so give
+/// it a margin of a few glow radii and crop it afterwards.
+pub fn apply_look_in_frame(img: &mut ImageBuffer, look: &LookSettings, seed: u64, frame: [u32; 4]) {
     let (w, h) = (img.width as usize, img.height as usize);
     if w < 2 || h < 2 || look.is_off() {
         return;
     }
+    let (ox, oy) = (frame[0] as f32, frame[1] as f32);
+    let (fw, fh) = (frame[2].max(img.width) as usize, frame[3].max(img.height) as usize);
     let lut: Vec<f32> = (0..256).map(|v| srgb_to_linear(v as f32 / 255.0)).collect();
     let lin: Vec<[f32; 3]> = img
         .rgba
         .par_chunks(4)
         .map(|p| [lut[p[0] as usize], lut[p[1] as usize], lut[p[2] as usize]])
         .collect();
-    let (cx, cy) = ((w as f32 - 1.0) * 0.5, (h as f32 - 1.0) * 0.5);
-    let hd = 0.5 * ((w * w + h * h) as f32).sqrt();
+    // Frame centre and half diagonal, in window pixel coordinates.
+    let (cx, cy) = ((fw as f32 - 1.0) * 0.5 - ox, (fh as f32 - 1.0) * 0.5 - oy);
+    let hd = 0.5 * ((fw * fw + fh * fh) as f32).sqrt();
     let ca = look.chromatic.clamp(0.0, 1.0) * CA_MAX;
     let vig = look.vignette.clamp(0.0, 1.0);
 
@@ -201,7 +213,11 @@ pub fn apply_look(img: &mut ImageBuffer, look: &LookSettings, seed: u64) {
     // 3. Film: grain, in display values, fine and monochrome, strongest in the mid-tones.
     let grain = look.grain.clamp(0.0, 1.0) * GRAIN_SIGMA;
     let noise: Option<Vec<f32>> = (grain > 0.0).then(|| {
-        let raw: Vec<f32> = (0..w * h).into_par_iter().map(|i| gauss(seed, i % w, i / w)).collect();
+        let (gx, gy) = (frame[0] as usize, frame[1] as usize);
+        let raw: Vec<f32> = (0..w * h)
+            .into_par_iter()
+            .map(|i| gauss(seed, gx + i % w, gy + i / w))
+            .collect();
         // A 3x3 tent filter makes the grain a little softer than one pixel (film grain, not sensor noise);
         // dividing by 0.375 restores unit variance.
         (0..w * h)
@@ -333,6 +349,34 @@ mod tests {
             "warm glow next to the highlight: {near:?}"
         );
         assert_eq!(img.get_pixel(10, 10), dim_far, "no glow far away");
+    }
+
+    #[test]
+    fn a_window_matches_the_full_picture() {
+        // Vignette, chromatic aberration and grain on a 40x30 window at (100, 60) of a 320x200 frame equal the
+        // same pixels of the full frame's look.
+        let mut full = flat(320, 200, 0);
+        for y in 0..200u32 {
+            for x in 0..320u32 {
+                let v = ((x * 7 + y * 13) % 200 + 30) as u8;
+                full.set_pixel(x, y, [v, 255 - v, v / 2, 255]);
+            }
+        }
+        let l = look(0.6, 0.8, 0.0, 0.5);
+        let mut win = ImageBuffer::new(40, 30, [0, 0, 0, 255]);
+        for y in 0..30 {
+            for x in 0..40 {
+                win.set_pixel(x, y, full.get_pixel(100 + x, 60 + y));
+            }
+        }
+        apply_look(&mut full, &l, 9);
+        apply_look_in_frame(&mut win, &l, 9, [100, 60, 320, 200]);
+        // Interior pixels (chromatic aberration samples a pixel or so around) are identical.
+        for y in 2..28 {
+            for x in 2..38 {
+                assert_eq!(win.get_pixel(x, y), full.get_pixel(100 + x, 60 + y), "({x}, {y})");
+            }
+        }
     }
 
     #[test]
