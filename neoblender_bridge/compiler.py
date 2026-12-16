@@ -352,12 +352,14 @@ def _build_mesh(mesh_id: str, spec: Dict[str, Any]) -> bpy.types.Mesh:
     # Smooth shading + angle-based sharp edges (Blender 4.1+/5.x sharp_edge attribute): manifold edges
     # whose face angle exceeds the threshold are sharp, everything else smooth.
     smooth_angle = float(spec.get("smooth_angle_deg", 35.0))
+    # Authored per-vertex normals (imported glTF / OBJ): smooth, no angle rule; set as custom normals below.
+    source_normals = bool(spec.get("source_normals"))
     if n_tris:
-        if smooth_angle <= 0.0:
+        if smooth_angle <= 0.0 and not source_normals:
             mesh.shade_flat()
         else:
             mesh.shade_smooth()
-            if smooth_angle < 179.9:
+            if smooth_angle < 179.9 and not source_normals:
                 mesh.set_sharp_from_angle(angle=math.radians(smooth_angle))
 
     # UV layer (per-vertex UVs from the IR -> per-loop)
@@ -372,7 +374,7 @@ def _build_mesh(mesh_id: str, spec: Dict[str, Any]) -> bpy.types.Mesh:
         uv_layer=mesh.uv_layers.new(name="UVMap1");uv_layer.data.foreach_set("uv",uv2[tri.ravel()].ravel())
     # Retain evaluated source normals (e.g. glTF hard/smooth seams).
     normal = _flat_array(spec.get("normals"), np.float32, 3)
-    if len(normal) == n_verts and n_tris and smooth_angle >= 179.9:
+    if len(normal) == n_verts and n_tris and (smooth_angle >= 179.9 or source_normals):
         mesh.normals_split_custom_set_from_vertices(normal.tolist())
     mesh.update()
     return mesh
@@ -528,6 +530,11 @@ def _attach_image_maps(nt, bsdf, out_node, spec):
         if img is None:
             img=bpy.data.images.load(m["path"],check_existing=False); img.name=name
             img.colorspace_settings.name="sRGB" if m["srgb"] else "Non-Color"
+            # Pack, like the world map: the .blend stays complete when the (cache / temp) source file is gone.
+            try:
+                if img.packed_file is None: img.pack()
+            except Exception:
+                pass
         n.image=img; n.interpolation="Closest" if m.get("nearest") else "Linear"
         n.extension="EXTEND"
         uv=nodes.new("ShaderNodeUVMap"); uv.uv_map="UVMap1" if m.get("uv_set")==1 else "UVMap"
@@ -554,7 +561,8 @@ def _attach_image_maps(nt, bsdf, out_node, spec):
     factor=spec.get("emission" if maps.get("unlit") else "base_color",[1,1,1])
     if spec.get("_object_color"):factor=nodes.new("ShaderNodeObjectInfo").outputs["Color"]
     color=mul_color(base.outputs["Color"],factor) if base else None
-    ao=tex("ao")
+    # glTF occlusion (ao_indirect_only) is not wired into the shader, as in Blender's own glTF importer.
+    ao=None if maps.get("ao_indirect_only") else tex("ao")
     if ao and not maps.get("unlit"):
         fac=float(maps.get("ao_strength",1))
         a=math_node("ADD",1-fac,math_node("MULTIPLY",channel(ao,0),fac))
@@ -900,6 +908,17 @@ def _build_environment(scene: bpy.types.Scene, env: Dict[str, Any]) -> None:
         env_tex.image = img
         env_tex.interpolation = "Linear"
         env_tex.projection = "EQUIRECTANGULAR"
+        rot_z = float(env.get("hdri_rotation_deg", 0.0))
+        if rot_z:
+            # NeoBlender's env(rotation=) is exactly this Mapping node on the world vector.
+            coord = nodes.new("ShaderNodeTexCoord")
+            coord.location = (-480, 0)
+            mapping = nodes.new("ShaderNodeMapping")
+            mapping.location = (-280, 0)
+            mapping.vector_type = "POINT"
+            mapping.inputs["Rotation"].default_value = (0.0, 0.0, math.radians(rot_z))
+            links.new(coord.outputs["Generated"], mapping.inputs["Vector"])
+            links.new(mapping.outputs["Vector"], env_tex.inputs["Vector"])
         links.new(env_tex.outputs["Color"], bg.inputs["Color"])
         return
 

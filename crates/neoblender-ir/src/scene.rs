@@ -114,6 +114,14 @@ pub struct MaterialMaps {
     pub transparent: bool,
     #[serde(default)]
     pub unlit: bool,
+    /// glTF occlusion semantics: `ao` only darkens indirect (ambient) light, which a path tracer already
+    /// computes, so the map is kept for export but not applied when rendering (Cycles ignores glTF
+    /// occlusion the same way). `false` keeps the captured three.js behaviour (albedo modulation).
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub ao_indirect_only: bool,
+}
+fn is_false(b: &bool) -> bool {
+    !*b
 }
 fn default_normal_scale() -> [f32; 2] {
     [1., 1.]
@@ -136,6 +144,7 @@ impl Default for MaterialMaps {
             alpha_test: 0.,
             transparent: false,
             unlit: false,
+            ao_indirect_only: false,
         }
     }
 }
@@ -583,6 +592,10 @@ pub struct Environment {
     pub strength: f32,
     pub bg_color: [f32; 3],
     pub hdri_path: Option<String>,
+    /// Rotation of the HDRI about +Z in degrees, as Blender's Mapping node `Rotation Z` on the world vector
+    /// (positive turns the image clockwise seen from above).
+    #[serde(default, skip_serializing_if = "is_zero_f32")]
+    pub hdri_rotation_deg: f32,
     /// Camera-visible background independent of world lighting.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub camera_background: Option<[f32; 3]>,
@@ -643,6 +656,7 @@ impl Default for Environment {
             strength: 1.0,
             bg_color: [0.09, 0.10, 0.12],
             hdri_path: None,
+            hdri_rotation_deg: 0.0,
             camera_background: None,
             camera_background_map: None,
             raster_fog: None,

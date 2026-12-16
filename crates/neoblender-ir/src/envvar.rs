@@ -16,6 +16,27 @@ pub fn var_os(name: &str) -> Option<OsString> {
     std::env::var_os(format!("NB_{name}")).or_else(|| std::env::var_os(format!("HB_{name}")))
 }
 
+/// Per-user cache directory (baked tables, world maps, LUTs, embedded textures), on every platform:
+/// `NB_CACHE_DIR` / `HB_CACHE_DIR`, else `$HOME/.cache/neoblender` (macOS / Linux), else
+/// `%LOCALAPPDATA%\neoblender\cache` or `%USERPROFILE%\.cache\neoblender` (Windows, where `HOME` is usually
+/// unset), else the system temp directory.
+pub fn cache_dir() -> std::path::PathBuf {
+    use std::path::PathBuf;
+    if let Ok(d) = var("CACHE_DIR") {
+        return PathBuf::from(d);
+    }
+    if let Some(home) = std::env::var_os("HOME") {
+        return PathBuf::from(home).join(".cache/neoblender");
+    }
+    if let Some(local) = std::env::var_os("LOCALAPPDATA") {
+        return PathBuf::from(local).join("neoblender").join("cache");
+    }
+    if let Some(profile) = std::env::var_os("USERPROFILE") {
+        return PathBuf::from(profile).join(".cache").join("neoblender");
+    }
+    std::env::temp_dir().join("neoblender-cache")
+}
+
 #[cfg(test)]
 mod tests {
     #[test]

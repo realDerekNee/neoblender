@@ -237,6 +237,14 @@ fn dispatch_tool(
                 diff.to_compact_text(&summary)
             };
 
+            if !session.warnings().is_empty() {
+                text.push_str("\nWARN:\n");
+                for w in session.warnings() {
+                    text.push_str(w);
+                    text.push('\n');
+                }
+            }
+
             if do_lint {
                 let lint = session.lint(true);
                 let ltxt = lint.to_compact_text();
