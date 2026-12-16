@@ -540,7 +540,13 @@ impl Ctx<'_> {
         res.observed = if rep.objects.is_empty() {
             "no visible mesh object to check".to_string()
         } else if bad.is_empty() {
-            format!("no errors ({} warnings, {} objects)", rep.warnings, rep.objects.len())
+            let n = rep.objects.len();
+            format!(
+                "no errors ({} warning{}, {n} object{})",
+                rep.warnings,
+                if rep.warnings == 1 { "" } else { "s" },
+                if n == 1 { "" } else { "s" }
+            )
         } else {
             let mut s: Vec<String> = bad
                 .iter()
