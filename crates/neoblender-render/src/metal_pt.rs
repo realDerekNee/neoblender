@@ -288,6 +288,10 @@ struct Params {
     win_y: u32,
     film_w: u32,
     film_h: u32,
+    /// Wavefront passes of a region render add their samples in groups of this many (the full frame's pass size);
+    /// 0 = the whole pass at once.
+    sample_group: u32,
+    pad_g: [u32; 3],
 }
 
 /// Convert f32 to IEEE 754 binary16 (half-precision float) for compact GPU vertex normals.
@@ -515,7 +519,7 @@ struct MeshL {
     le: [f32; 4],
 }
 
-const _: () = assert!(std::mem::size_of::<Params>() == 352);
+const _: () = assert!(std::mem::size_of::<Params>() == 368);
 const _: () = assert!(std::mem::size_of::<TriG>() == 48);
 const _: () = assert!(std::mem::size_of::<MatG>() == 96);
 const _: () = assert!(std::mem::size_of::<LightG>() == 96);
@@ -1860,8 +1864,13 @@ pub(crate) fn render(
         let wfs = g.wf_spec(has_transparent, has_volume, has_transmission, raster)?;
         let vram_paths = (dev.recommendedMaxWorkingSetSize() as usize / 32) / 204;
         let wf_cap = vram_paths.clamp(1_310_720, 3_700_000);
-        let max_b = ((wf_cap / film_npx.max(1)) as u32).clamp(1, spp);
-        batch = max_b;
+        // A window fits several of the full frame's passes into one; wf_resolve still adds them pass by pass.
+        let film_batch = ((wf_cap / film_npx.max(1)) as u32).clamp(1, spp);
+        let max_b = ((wf_cap / npx.max(1)) as u32).clamp(1, spp);
+        batch = film_batch.max(max_b / film_batch * film_batch);
+        if batch > film_batch {
+            params.sample_group = film_batch;
+        }
         let need_paths = npx * (batch as usize);
         let need_shadows = if has_volume { need_paths * 2 } else { need_paths };
         let mut wf_guard = g.wf_pool.lock().map_err(|_| "wf pool lock")?;
@@ -3362,6 +3371,8 @@ impl GpuAnimSession {
             win_y: 0,
             film_w: 0,
             film_h: 0,
+            sample_group: 0,
+            pad_g: [0; 3],
         };
 
         let raster = self.raster_lighting.iter().any(|x| *x != 0.);

@@ -53,6 +53,9 @@ struct Params {
     // Region renders: the width x height buffers hold the frame pixels from (win_x, win_y) of a film_w x film_h
     // frame; cameras and samplers use frame coordinates. film_w == 0: the buffers are the whole frame.
     uint win_x, win_y, film_w, film_h;
+    // Wavefront passes of a region render: samples are added to the accumulators in groups of this many (the full
+    // frame's pass size); 0 = the whole pass at once.
+    uint sample_group, pad_g0, pad_g1, pad_g2;
 };
 
 // Frame pixel of buffer pixel `p`, and the frame size the camera spans (see Params).
@@ -3879,22 +3882,16 @@ kernel void wf_shadow(primitive_acceleration_structure accel [[buffer(0)]],
     }
 }
 
-kernel void wf_resolve(constant Params &P [[buffer(0)]],
-                       device const WfOut *outs [[buffer(1)]],
-                       device float4 *acc_c [[buffer(2)]],
-                       device float4 *acc_a [[buffer(3)]],
-                       device float4 *acc_n [[buffer(4)]],
-                       device float4 *acc_h [[buffer(5)]],
-                       uint2 gid [[thread_position_in_grid]]) {
-    if (gid.x >= P.width || gid.y >= P.height) return;
-    uint npx = P.width * P.height;
-    uint idx = gid.y * P.width + gid.x;
+// Accumulate the batch samples k0..k1 of pixel idx into the accumulation buffers, exactly as one pass of that
+// many samples does (the first pass of a render stores instead of adding).
+inline void wf_resolve_range(constant Params &P, device const WfOut *outs, device float4 *acc_c, device float4 *acc_a,
+                             device float4 *acc_n, device float4 *acc_h, uint npx, uint idx, uint k0, uint k1) {
     float3 sc = float3(0.0f), sa = float3(0.0f), sn = float3(0.0f);
     float sum_lum2 = 0.0f;
     float sum_depth = 0.0f;
     float n_done = 0.0f;
     float3 class_a=float3(0.f);
-    for (uint k = 0u; k < P.sample_count; k++) {
+    for (uint k = k0; k < k1; k++) {
         WfOut o = outs[k * npx + idx];
         if (o.L.w > 0.5f) {
             float3 c = o.L.xyz;
@@ -3908,11 +3905,12 @@ kernel void wf_resolve(constant Params &P [[buffer(0)]],
             n_done += 1.0f;
         }
     }
+    bool first = P.sample_start + k0 == 0u;
     if(P.guide_mode&0x800u){
-        if(P.sample_start==0u) acc_h[idx]=float4(class_a,0.f);
+        if(first) acc_h[idx]=float4(class_a,0.f);
         else if(n_done>0.f) acc_h[idx]+=float4(class_a,0.f);
     }
-    if (P.sample_start == 0u && !(P.guide_mode & 0x100u)) {
+    if (first && !(P.guide_mode & 0x100u)) {
         acc_c[idx] = float4(sc, sum_lum2);
         acc_a[idx] = float4(sa, n_done);
         acc_n[idx] = float4(sn, sum_depth);
@@ -3921,6 +3919,23 @@ kernel void wf_resolve(constant Params &P [[buffer(0)]],
         acc_a[idx] += float4(sa, n_done);
         acc_n[idx] += float4(sn, sum_depth);
     }
+}
+
+kernel void wf_resolve(constant Params &P [[buffer(0)]],
+                       device const WfOut *outs [[buffer(1)]],
+                       device float4 *acc_c [[buffer(2)]],
+                       device float4 *acc_a [[buffer(3)]],
+                       device float4 *acc_n [[buffer(4)]],
+                       device float4 *acc_h [[buffer(5)]],
+                       uint2 gid [[thread_position_in_grid]]) {
+    if (gid.x >= P.width || gid.y >= P.height) return;
+    uint npx = P.width * P.height;
+    uint idx = gid.y * P.width + gid.x;
+    // Region renders trace several of the full frame's passes at once; their samples are still added in the full
+    // frame's groups (sample_group), so every pixel's sums are bit-identical to the full render's.
+    uint group = P.sample_group != 0u ? P.sample_group : P.sample_count;
+    for (uint k0 = 0u; k0 < P.sample_count; k0 += group)
+        wf_resolve_range(P, outs, acc_c, acc_a, acc_n, acc_h, npx, idx, k0, min(k0 + group, P.sample_count));
 }
 
 // Compact Pass-3 wavefront raygen & resolve over refine_q[0..n_refine].

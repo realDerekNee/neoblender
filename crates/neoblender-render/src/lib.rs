@@ -634,6 +634,38 @@ mod tests {
                 }
             }
         }
+        // A frame large enough to take several GPU wavefront passes: its window traces them in fewer, larger passes
+        // whose samples are still added pass by pass, so the pixels stay the same.
+        if crate::gpu_device_name().is_some() {
+            let opts = PathTraceOptions {
+                width: 1280,
+                height: 960,
+                samples: 32,
+                denoise: false,
+                seed: 9,
+                device: crate::RenderDevice::Gpu,
+                ..PathTraceOptions::default()
+            };
+            let full = render_pathtrace(&scene, &frame, &opts);
+            let win = PixelRect {
+                x: 600,
+                y: 410,
+                w: 96,
+                h: 64,
+            };
+            let part = render_pathtrace(
+                &scene,
+                &frame,
+                &PathTraceOptions {
+                    window: Some(win),
+                    ..opts.clone()
+                },
+            );
+            assert!(
+                crop_of(&full, win) == part.rgba,
+                "GPU window of a multi-pass frame differs"
+            );
+        }
         if let [cpu, gpu] = &windows[..] {
             let mse = cpu
                 .rgba
