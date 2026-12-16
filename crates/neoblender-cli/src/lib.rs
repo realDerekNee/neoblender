@@ -60,6 +60,32 @@ pub(crate) fn artifact(path: &Path, kind: &str, details: serde_json::Value) {
         });
     }
 }
+/// Structured fields of a Blender startup crash (see `neoblender_bridge::startup_crash_message`):
+/// `{"kind": "blender_startup_crash", "signal", "signal_name", "mode", "runtime", "log", "crash_report"}`.
+fn startup_crash_details(e: &str) -> Option<serde_json::Value> {
+    let start = e.find("Blender crashed during startup (signal ")?;
+    let rest = &e[start + "Blender crashed during startup (signal ".len()..];
+    let (sig, rest) = rest.split_once(", ")?;
+    let (name, rest) = rest.split_once(") in ")?;
+    let mode = rest.split_once(" mode")?.0;
+    let field = |label: &str| {
+        e[start..]
+            .lines()
+            .find_map(|l| l.strip_prefix(label))
+            .map(|v| v.trim().to_string())
+    };
+    Some(serde_json::json!({
+        "kind": "blender_startup_crash",
+        "signal": sig.trim().parse::<i32>().ok(),
+        "signal_name": name,
+        "mode": mode,
+        "runtime": field("Runtime: "),
+        "log": field("Log: "),
+        "crash_report": field("Blender crash report: "),
+        "cause": field("Cause: ").map(|c| if c.contains("Metal GPU probe") { "metal_gpu_probe".to_string() } else { c }),
+        "sandbox": field("Sandbox: ").and_then(|s| s.split_whitespace().next().map(str::to_string)),
+    }))
+}
 fn error_info(e: &str) -> (&'static str, &'static str) {
     if e.starts_with("DSL: ") {
         ("DSL", "Check the DSL function names and syntax in README.md and SKILL.md, or run neoblender skill; use neoblender eval --lint after correcting the script.")
@@ -70,6 +96,10 @@ fn error_info(e: &str) -> (&'static str, &'static str) {
             "BPY_UNSUPPORTED",
             "Remove --native-only to use real Blender fallback, or replace the unsupported bpy operation.",
         )
+    } else if e.contains("Blender crashed during startup") && e.contains("Metal GPU probe") {
+        ("BLENDER_RUNTIME", "Blender crashed in its Metal GPU probe because this environment blocks GPU access (an Agent sandbox such as Codex's); Blender 5.2.x does this, and NeoBlender did not start it again. Run the command outside the sandbox (in Codex, rerun it with escalated permissions), or set NEOBLENDER_BLENDER to Blender 5.3 or newer, which starts inside the sandbox and uses the CPU. Commands that do not need Blender (eval, render, --out .glb/.usda/.obj) keep working.")
+    } else if e.contains("Blender crashed during startup") {
+        ("BLENDER_RUNTIME", "Blender itself crashed while starting (signal and logs in the message, see error.details), before NeoBlender could connect; NeoBlender did not start it again. This is not a socket or scene problem: run the command where Blender can start normally (outside the Agent sandbox, or where the sandbox allows GPU/Metal access), or set NEOBLENDER_BLENDER to another Blender build. Commands that do not need Blender (eval, render, --out .glb/.usda/.obj) keep working.")
     } else if e.contains("Blender daemon") || e.contains("Blender socket") || e.contains("locate headless bpy") {
         ("BLENDER_RUNTIME", "Run neoblender blender ping; select a working Blender with NEOBLENDER_BLENDER or bpy Python with NEOBLENDER_BPY_PYTHON. Check the daemon log. Blender needs permission to start a subprocess and use a local Unix socket.")
     } else if e.contains("three.js helper") || e.contains("Node") || e.contains("three.js runtime") {
@@ -131,6 +161,9 @@ pub(crate) fn run_main(mut args: Vec<String>) -> i32 {
         if let Err(ref e) = result {
             let (code, hint) = error_info(e);
             report["error"] = serde_json::json!({"code": code, "message": e, "hint": hint});
+            if let Some(details) = startup_crash_details(e) {
+                report["error"]["details"] = details;
+            }
         }
         println!("{}", report);
     } else if let Err(ref e) = result {
@@ -963,5 +996,49 @@ USAGE:
         report_field("help", serde_json::json!(usage));
     } else {
         println!("{usage}");
+    }
+}
+
+#[cfg(test)]
+mod startup_crash_tests {
+    #[test]
+    fn startup_crash_gets_its_own_hint_and_details() {
+        let e = "Blender crashed during startup (signal 11, SIGSEGV) in daemon mode, before NeoBlender could connect; \
+                 not retried. This is Blender failing to start in this environment, not a socket or scene problem.\n\
+                 Runtime: /Applications/Blender.app/Contents/MacOS/Blender\n\
+                 Log: /tmp/nb.sock.log\n\
+                 Blender crash report: /tmp/blender.crash.txt\n  # Blender 5.2.3";
+        let (code, hint) = super::error_info(e);
+        assert_eq!(code, "BLENDER_RUNTIME");
+        assert!(
+            hint.contains("did not start it again") && !hint.contains("Unix socket"),
+            "{hint}"
+        );
+        let d = super::startup_crash_details(e).unwrap();
+        assert_eq!(d["signal"], 11);
+        assert_eq!(d["signal_name"], "SIGSEGV");
+        assert_eq!(d["mode"], "daemon");
+        assert_eq!(d["log"], "/tmp/nb.sock.log");
+        assert_eq!(d["runtime"], "/Applications/Blender.app/Contents/MacOS/Blender");
+        assert_eq!(d["crash_report"], "/tmp/blender.crash.txt");
+        assert!(d["cause"].is_null() && d["sandbox"].is_null());
+        assert!(super::startup_crash_details("Blender daemon exited early with status exit status: 0").is_none());
+    }
+
+    #[test]
+    fn metal_probe_crash_in_codex_sandbox_says_what_to_do() {
+        let e = "Blender crashed during startup (signal 11, SIGSEGV) in daemon mode, before NeoBlender could connect; \
+                 not retried.\n\
+                 Runtime: /Applications/Blender.app/Contents/MacOS/Blender\n\
+                 Log: /tmp/nb.sock.log\n\
+                 Sandbox: CODEX_SANDBOX=seatbelt (this command runs inside the Codex sandbox)\n\
+                 Cause: Blender crashed in its Metal GPU probe (MTLBackend::metal_is_supported).\n\
+                 Blender crash report: /tmp/blender.crash.txt";
+        let (code, hint) = super::error_info(e);
+        assert_eq!(code, "BLENDER_RUNTIME");
+        assert!(hint.contains("escalated permissions") && hint.contains("5.3"), "{hint}");
+        let d = super::startup_crash_details(e).unwrap();
+        assert_eq!(d["cause"], "metal_gpu_probe");
+        assert_eq!(d["sandbox"], "CODEX_SANDBOX=seatbelt");
     }
 }
