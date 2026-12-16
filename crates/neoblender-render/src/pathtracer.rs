@@ -3531,6 +3531,9 @@ pub struct ProgressiveCamera {
 /// threads) run one per worker, split the rows between them and keep the running sums, so the picture
 /// refines while the camera rests and starts over when it moves. Same kernel, materials and lights as
 /// [`render_pathtrace`] on the CPU, without adaptive sampling or the denoiser.
+/// Above this many triangles [`Progressive`] skips coincident-contact pairing (see `contact_pair`).
+pub const PROGRESSIVE_CONTACT_LIMIT: usize = 150_000;
+
 pub struct Progressive {
     ctx: Ctx<'static>,
     tris: usize,
@@ -3609,7 +3612,12 @@ impl Progressive {
             fog_anisotropy: scene.environment.fog_anisotropy.clamp(-0.95, 0.95),
             _p: std::marker::PhantomData,
         };
-        // Build the 4-wide BVH and the contact pairs now, so the first pass is not the slow one.
+        // Build the 4-wide BVH and the contact pairs now, so the first pass is not the slow one. Exact
+        // coincident-contact resolution costs seconds per worker on large scenes in WebAssembly (OGIVE,
+        // 375k triangles: ~20 s): past PROGRESSIVE_CONTACT_LIMIT triangles the viewer goes without it.
+        if tris > PROGRESSIVE_CONTACT_LIMIT {
+            let _ = ctx.contacts.set(crate::contact_pair::ContactPairs::none(tris));
+        }
         let _ = ctx.contact_pairs();
         Self { ctx, tris }
     }

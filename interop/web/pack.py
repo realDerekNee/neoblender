@@ -17,9 +17,10 @@ info = json.load(open(os.path.join(src, "scene.json")))
 def pack_glb(name_in, name_out):
     # Quantized positions (16 bit) and normals, float UVs (quantized UVs move into per-texture transforms,
     # which a separately loaded lightmap would miss); keep node names (the viewer matches animated objects
-    # by name), materials and extras. Textures stay WebP as Blender wrote them.
+    # by name), materials and extras; animation keys as exported (-af 0: no resampling, which moved fast
+    # rotations off their frames). Textures stay WebP as Blender wrote them.
     subprocess.run([gltfpack, "-i", os.path.join(src, name_in), "-o", os.path.join(dest, name_out),
-                    "-cc", "-kn", "-km", "-ke", "-vp", "16", "-vtf", "-vn", "10"], check=True,
+                    "-cc", "-kn", "-km", "-ke", "-vp", "16", "-vtf", "-vn", "10", "-af", "0"], check=True,
                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
@@ -56,8 +57,9 @@ if tri:
     os.makedirs(os.path.join(dest, "tex"), exist_ok=True)
 for spec in tri.values():
     shutil.copyfile(os.path.join(src, spec["file"]), os.path.join(dest, spec["file"]))
-for name in ("probe.hdr", "world.hdr"):
-    shutil.copyfile(os.path.join(src, name), os.path.join(dest, name))
+for name in ("probe.hdr", "world.hdr", "world_light.hdr"):
+    if os.path.exists(os.path.join(src, name)):
+        shutil.copyfile(os.path.join(src, name), os.path.join(dest, name))
 info.pop("log", None)
 
 size = lambda f: os.path.getsize(os.path.join(dest, f))  # noqa: E731

@@ -670,3 +670,44 @@ mod progressive_tests {
         assert!(alb[0] > 3.0 && alb[1] < 0.1 && alb[2] < 0.1, "red albedo: {alb:?}");
     }
 }
+
+#[cfg(all(test, feature = "pathtrace"))]
+mod progressive_timing {
+    /// NB_TIME_GLB=scene.raw.glb cargo test --release -p neoblender-wasm progressive_timing -- --ignored --nocapture
+    #[test]
+    #[ignore]
+    fn prepare_time_of_a_real_scene() {
+        let Ok(path) = std::env::var("NB_TIME_GLB") else { return };
+        let asset = neoblender_export::gltf_import::import_gltf_asset(std::path::Path::new(&path)).unwrap();
+        let mut scene = neoblender_ir::Scene::default();
+        for (i, p) in asset.parts.iter().enumerate() {
+            let id = format!("p{i}");
+            scene.meshes.insert(id.clone(), p.mesh.clone());
+            let m = p
+                .material
+                .map(|k| asset.materials[k].clone())
+                .unwrap_or_else(|| neoblender_ir::Material::preset("x"));
+            scene.materials.insert(id.clone(), m);
+            scene.objects.insert(
+                id.clone(),
+                neoblender_ir::SceneObject {
+                    id: id.clone(),
+                    mesh_id: id.clone(),
+                    material_id: id,
+                    transform: neoblender_ir::Transform::IDENTITY,
+                    parent: None,
+                    rig_attach: None,
+                    visible: true,
+                    collection: "x".into(),
+                    tags: vec![],
+                },
+            );
+        }
+        let t = std::time::Instant::now();
+        let frame = neoblender_kernel::evaluate_frame(&scene, 1.0);
+        eprintln!("evaluate_frame {:?}", t.elapsed());
+        let t = std::time::Instant::now();
+        let p = neoblender_render::Progressive::new(&scene, &frame, 6);
+        eprintln!("Progressive::new {:?} tris {}", t.elapsed(), p.triangles());
+    }
+}

@@ -42,6 +42,7 @@ LIGHTMAP = arg("--lightmap", flag=True)
 ANIM = arg("--anim", flag=True)
 ATLAS = int(arg("--atlas", "2048"))
 LM_SAMPLES = int(arg("--lm-samples", "256"))
+LM_SEED = int(arg("--lm-seed", "0"))
 MAT_SAMPLES = int(arg("--mat-samples", "4"))
 BAKE_DEVICE = (arg("--bake-device") or "").upper() or None  # CPU when the GPU is shared with other work
 PROBE_SAMPLES = int(arg("--probe-samples", "128"))
@@ -807,10 +808,30 @@ class TransparencySwap:
                 nt.nodes.remove(n)
 
 
+REFLECTIVE = {"ShaderNodeBsdfPrincipled", "ShaderNodeBsdfDiffuse", "ShaderNodeBsdfGlossy",
+              "ShaderNodeBsdfGlass", "ShaderNodeBsdfAnisotropic", "ShaderNodeBsdfToon", "ShaderNodeBsdfSheen",
+              "ShaderNodeBsdfMetallic", "ShaderNodeSubsurfaceScattering", "ShaderNodeBsdfTranslucent",
+              "ShaderNodeBsdfRefraction"}
+
+
 def fallback_color(m, src):
-    # A pure emitter (a photo shown as light) has no surface colour of its own.
-    if src is not None and src.bl_idname == "ShaderNodeEmission":
+    # A material with nothing that reflects light (an emitter, emission mixed with transparency like an
+    # aurora curtain, a photo shown as light) has no surface colour of its own.
+    stack, seen, reflective = [src], set(), None
+    while stack:
+        n = stack.pop()
+        if n is None or n.name in seen:
+            continue
+        seen.add(n.name)
+        if n.bl_idname in REFLECTIVE:
+            reflective = n
+            break
+        for i in n.inputs:
+            if i.type == "SHADER":
+                stack += [l.from_node for l in i.links]
+    if reflective is None:
         return (0.0, 0.0, 0.0, 1.0)
+    src = reflective
     if src is not None:
         for k in ("Color", "Base Color"):
             if k in src.inputs:
@@ -834,16 +855,17 @@ if needs_atlas:
     # black on some scenes).
     # ------------------------------------------------------------------ bake the lightmap
     if lm_objs:
-        img = new_image("nb_lightmap", True)
         # One long GPU bake (a 4K atlas at hundreds of samples) can outlive the GPU watchdog and come back
-        # black: bake in passes of about a billion samples with different seeds and average them.
-        passes = max(1, math.ceil(ATLAS * ATLAS * LM_SAMPLES / 1.0e9))
+        # black: bake in passes of about 200 million samples with different seeds and average them.
+        passes = max(1, math.ceil(ATLAS * ATLAS * LM_SAMPLES / 2.0e8))
         if BAKE_DEVICE:
             sc.cycles.device = BAKE_DEVICE
         lm = None
         for i in range(passes):
-            sc.cycles.seed = 17 + i
+            sc.cycles.seed = LM_SEED + i
             for attempt in range(3):
+                # a fresh image every pass: re-baking into the same one sometimes reads back cleared
+                img = new_image(f"nb_lightmap_{i}_{attempt}", True)
                 bake("DIFFUSE", img, [proxy], max(1, LM_SAMPLES // passes), {"DIRECT", "INDIRECT"})
                 part = pixels(img)[..., :3].copy()
                 if part.max() > 0:
@@ -851,6 +873,7 @@ if needs_atlas:
                 # A command buffer discarded after another process's GPU fault comes back black.
                 note("empty lightmap pass, baking it again on the CPU")
                 sc.cycles.device = "CPU"
+            sc.cycles.device = BAKE_DEVICE or "GPU"  # one bad pass doesn't send the rest to the CPU
             lm = part if lm is None else lm + part
         lm /= passes
         # A Metal command buffer lost to another process's GPU fault returns an all-black bake: retry,
@@ -920,7 +943,9 @@ if baked_maps:
     emi = baked_maps["emission"][..., :3]
     # The bake weights emission by coverage; blending multiplies by alpha again, so undo it once here.
     emi = emi / np.maximum(alpha, 0.05)[..., None]
-    emax = float(np.percentile(emi.max(axis=2)[emi.max(axis=2) > 0], 99.9)) if (emi > 0).any() else 0.0
+    # The brightest emitter sets the scale: neon and lamps keep their full strength (8-bit sRGB keeps the
+    # dim ones usable).
+    emax = float(emi.max()) if (emi > 0).any() else 0.0
     has_emission = emax > 1e-4
     if has_emission:
         save_png(np.clip(emi / emax, 0, 1), os.path.join(OUT, "_emission.png"), srgb_encode=True)
@@ -981,7 +1006,7 @@ if baked_maps:
             nt.links.new(te.outputs["Color"], bsdf.inputs["Emission Color"])
             bsdf.inputs["Emission Strength"].default_value = emax
         if p is not None:
-            for k in ("IOR", "Transmission Weight", "Coat Weight", "Coat Roughness"):
+            for k in ("IOR", "Transmission Weight", "Coat Weight", "Coat Roughness", "Anisotropic", "Anisotropic Rotation"):
                 if k in p.inputs and k in bsdf.inputs and not p.inputs[k].links:
                     bsdf.inputs[k].default_value = p.inputs[k].default_value
         replaced[name] = nm
@@ -1102,8 +1127,49 @@ elif max(hi - lo) > 200 and sc.camera:
 else:
     probe_pos = center.copy()
     probe_pos.z = lo.z + 0.6 * (hi.z - lo.z)
-render_equirect(os.path.join(OUT, "probe.hdr"), probe_pos, PROBE_SAMPLES, PROBE_W, PROBE_W // 2,
-                studio=PROBE_MODE == "studio")
+
+
+class LightingWorld:
+    """Worlds often show the camera one thing and light the scene with another (Light Path 'Is Camera Ray'
+    into a Mix Shader). A panorama camera only ever sees the camera branch, so while this is active every
+    Light Path output reads 0: the probe and the lighting map get the world as light and reflections see it."""
+
+    def __init__(self):
+        self.saved = []
+        w = sc.world
+        if not (w and w.use_nodes):
+            return
+        nt = w.node_tree
+        for n in list(nt.nodes):
+            if n.bl_idname != "ShaderNodeLightPath":
+                continue
+            for o in n.outputs:
+                for l in list(o.links):
+                    v = nt.nodes.new("ShaderNodeValue")
+                    v.outputs[0].default_value = 0.0
+                    to = l.to_socket
+                    nt.links.new(v.outputs[0], to)
+                    self.saved.append((nt, o, to, v))
+
+    def restore(self):
+        for nt, o, to, v in self.saved:
+            nt.links.new(o, to)
+            nt.nodes.remove(v)
+
+    @property
+    def active(self):
+        return bool(self.saved)
+
+
+lighting = LightingWorld()
+try:
+    render_equirect(os.path.join(OUT, "probe.hdr"), probe_pos, PROBE_SAMPLES, PROBE_W, PROBE_W // 2,
+                    studio=PROBE_MODE == "studio")
+    split_world = lighting.active
+    if split_world:
+        render_equirect(os.path.join(OUT, "world_light.hdr"), probe_pos, 32, 256, 128, world_only=True)
+finally:
+    lighting.restore()
 # The path tracer lights with a small linear world map. An HDRI world is also the visible background: that
 # one is rendered through the scene's own view transform, look and exposure into a sharp sRGB JPEG, so it
 # matches the film without shipping a large float image.
@@ -1143,6 +1209,48 @@ for o in sc.objects:
     else:
         kind = {"type": "point", "position": pos, "radius": L.shadow_soft_size}
     lights.append({"id": o.name, "kind": kind, "color": col, "energy": float(L.energy)})
+
+
+def card_emission(o):
+    """Emission colour x strength of a reflection card's material (Emission node or Principled)."""
+    for sl in o.material_slots:
+        m = sl.material
+        if not (m and m.use_nodes):
+            continue
+        for n in m.node_tree.nodes:
+            if n.bl_idname == "ShaderNodeEmission":
+                c, k = n.inputs["Color"].default_value, n.inputs["Strength"].default_value
+                return [c[0] * k, c[1] * k, c[2] * k]
+            if n.bl_idname == "ShaderNodeBsdfPrincipled":
+                c = n.inputs["Emission Color"].default_value
+                k = n.inputs["Emission Strength"].default_value
+                if k > 0:
+                    return [c[0] * k, c[1] * k, c[2] * k]
+    return None
+
+
+# Reflection cards become area lights: invisible to the camera, seen in reflections, exactly what a
+# camera-invisible emitting card is in Cycles. Power P = radiance x pi x area (Cycles area-light units).
+scene_center = (lo + hi) / 2
+for o in cards:
+    em = card_emission(o)
+    if not em or max(em) <= 0:
+        continue
+    mw = o.matrix_world
+    corners = [mw @ Vector(c) for c in o.bound_box]
+    center = sum(corners, Vector()) / 8
+    ax_u = (mw.to_3x3() @ Vector((1, 0, 0)))
+    ax_v = (mw.to_3x3() @ Vector((0, 1, 0)))
+    sx = o.dimensions.x or ax_u.length * 2 * max(abs(c[0]) for c in o.bound_box)
+    sy = o.dimensions.y or ax_v.length * 2 * max(abs(c[1]) for c in o.bound_box)
+    n = (mw.to_3x3() @ Vector((0, 0, 1))).normalized()
+    if n.dot(scene_center - center) < 0:
+        n = -n
+    radiance = max(em)
+    colour = [c / radiance for c in em]
+    lights.append({"id": o.name, "reflection_only": True, "color": colour,
+                   "energy": float(radiance * math.pi * sx * sy),
+                   "kind": {"type": "area", "position": list(center), "target": list(center + n), "size": [sx, sy]}})
 
 
 def cam_record(cam):
@@ -1266,13 +1374,15 @@ info = {
     "engine": "EEVEE" if "EEVEE" in str(bpy.data.scenes[0].get("nb_engine", "")) else None,
     "view": {"transform": vs.view_transform, "look": vs.look, "exposure": vs.exposure, "gamma": vs.gamma},
     "camera": camera,
+    "unit_scale": sc.unit_settings.scale_length,
     "path": {"step": PATH_STEP, "fields": "frame,pos3,fwd3,up3,fov_y_deg", "keys": path},
     "lights": lights,
     "world": {"color": world["color"], "strength": world["strength"], "file": "world.hdr",
               "hdri": bool(world["hdri"]), "rotation_deg": world["rotation_deg"], "sky": sky},
     "probe": {"file": "probe.hdr", "position": list(probe_pos), "mode": PROBE_MODE},
     # What the path tracer lights with: the world, or the studio probe (world + reflection cards).
-    "trace_world": "probe.hdr" if PROBE_MODE == "studio" else "world.hdr",
+    # What lights the scene: the world's lighting branch when it differs from what the camera sees.
+    "trace_world": "world_light.hdr" if split_world else "world.hdr",
     "cards": [o.name for o in cards],
     # Materials the viewer textures in world space (box / object projections without UVs).
     "triplanar": triplanar,

@@ -38,6 +38,17 @@ fn separated(v: &[[f32; 3]; 3], w: &[[f32; 3]; 3], n: [f32; 3], margin: f32) -> 
     al - bh > margin * norm || bl - ah > margin * norm
 }
 
+impl ContactPairs {
+    /// No contacts: every triangle separated (flag 0), no partners.
+    pub(crate) fn none(tris: usize) -> Self {
+        Self {
+            flags: vec![0.0; tris],
+            partners: Vec::new(),
+            near_partners: Vec::new(),
+        }
+    }
+}
+
 pub(crate) fn build(tris: &[PackedTri], transmissive: impl Fn(u32) -> bool) -> ContactPairs {
     build_impl(tris, transmissive, false, SWEEP_BLOCK)
 }
