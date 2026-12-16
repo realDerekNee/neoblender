@@ -1,6 +1,7 @@
 use crate::ik::{self, bone_rest_frame, Mat3};
 use neoblender_ir::{
-    Aabb, AnimChannel, AnimTrack, Constraint, Easing, EvaluatedFrame, Keyframe, Mat4, Quat, Rig, Scene, TriMesh, Vec3,
+    Aabb, AnimChannel, AnimTrack, AutoFrameSpec, Camera, Constraint, Easing, EvaluatedFrame, Keyframe, Mat4, Quat, Rig,
+    Scene, TriMesh, Vec3,
 };
 use std::collections::{BTreeMap, HashMap, HashSet};
 
@@ -151,43 +152,10 @@ pub fn evaluate_frame(scene: &Scene, frame: f64) -> EvaluatedFrame {
         .any(|t| matches!(t.channel, AnimChannel::CameraPos) && (t.target_id == cam.id || t.target_id == "main"));
     if !has_anim_cam {
         if let Some(af) = &cam.auto_frame {
-            let mut target_box = Aabb::EMPTY;
-            if af.target_ids.is_empty() {
-                for (id, bb) in &object_aabb {
-                    let is_floor = scene
-                        .objects
-                        .get(id)
-                        .map(|o| {
-                            o.tags.iter().any(|t| t == "floor" || t == "backdrop")
-                                || id.contains("floor")
-                                || id.contains("ground")
-                        })
-                        .unwrap_or(false);
-                    if !is_floor {
-                        target_box = target_box.merge(bb);
-                    }
-                }
-                if !target_box.is_valid() {
-                    target_box = scene_aabb;
-                }
-            } else {
-                for tid in &af.target_ids {
-                    if let Some(bb) = object_aabb.get(tid) {
-                        target_box = target_box.merge(bb);
-                    }
-                }
-            }
-            if target_box.is_valid() {
-                let center = target_box.center();
-                let radius = (target_box.diagonal() * 0.5).max(0.1);
-                let fov_y = cam.fov_y_rad(16.0 / 9.0);
-                let fill = af.fill.clamp(0.2, 0.95);
-                let dist = (radius / ((fov_y * 0.5).sin() * fill)).max(radius * 1.6);
-                let az = af.azimuth_deg.to_radians();
-                let el = af.elevation_deg.to_radians();
-                let dir = Vec3::new(el.cos() * az.sin(), -el.cos() * az.cos(), el.sin());
-                cam.target = center.to_array();
-                cam.position = (center + dir * dist).to_array();
+            let target_box = framing_box(scene, &object_aabb, scene_aabb, &af.target_ids);
+            if let Some((position, target)) = auto_frame_pose(&cam, af, target_box) {
+                cam.target = target;
+                cam.position = position;
             }
         }
     }
@@ -201,6 +169,98 @@ pub fn evaluate_frame(scene: &Scene, frame: f64) -> EvaluatedFrame {
         camera_target: cam.target,
         scene_aabb,
     }
+}
+
+/// The box `cam(frame=...)` frames, from per-object world boxes of an evaluated frame: the listed objects, or with
+/// none listed every visible object except floors and backdrops (tag `floor` / `backdrop`, or `floor` / `ground` in
+/// the id), else the whole scene. Invalid when nothing listed is visible.
+pub fn framing_box(scene: &Scene, object_aabb: &BTreeMap<String, Aabb>, scene_aabb: Aabb, ids: &[String]) -> Aabb {
+    let mut target_box = Aabb::EMPTY;
+    if ids.is_empty() {
+        for (id, bb) in object_aabb {
+            let is_floor = scene
+                .objects
+                .get(id)
+                .map(|o| {
+                    o.tags.iter().any(|t| t == "floor" || t == "backdrop")
+                        || id.contains("floor")
+                        || id.contains("ground")
+                })
+                .unwrap_or(false);
+            if !is_floor {
+                target_box = target_box.merge(bb);
+            }
+        }
+        if !target_box.is_valid() {
+            target_box = scene_aabb;
+        }
+    } else {
+        for tid in ids {
+            if let Some(bb) = object_aabb.get(tid) {
+                target_box = target_box.merge(bb);
+            }
+        }
+    }
+    target_box
+}
+
+/// Auto-framed `(position, target)` of `cam` around `target_box` (`None` for an invalid box).
+fn auto_frame_pose(cam: &Camera, af: &AutoFrameSpec, target_box: Aabb) -> Option<([f64; 3], [f64; 3])> {
+    if !target_box.is_valid() {
+        return None;
+    }
+    let center = target_box.center();
+    let radius = (target_box.diagonal() * 0.5).max(0.1);
+    let fov_y = cam.fov_y_rad(16.0 / 9.0);
+    let fill = af.fill.clamp(0.2, 0.95);
+    let dist = (radius / ((fov_y * 0.5).sin() * fill)).max(radius * 1.6);
+    let az = af.azimuth_deg.to_radians();
+    let el = af.elevation_deg.to_radians();
+    let dir = Vec3::new(el.cos() * az.sin(), -el.cos() * az.cos(), el.sin());
+    Some(((center + dir * dist).to_array(), center.to_array()))
+}
+
+/// Eye, look-at target and up vector of camera `cam_id` (the active camera when `None`) at an evaluated frame, as
+/// rendered: animated position / target tracks, else auto-framing, else the stored pose. `None` when the scene has
+/// no camera or none with that id.
+pub fn camera_pose(scene: &Scene, ev: &EvaluatedFrame, cam_id: Option<&str>) -> Option<(Vec3, Vec3, Vec3)> {
+    let active = scene.cameras.first()?;
+    let cam = match cam_id {
+        None => active,
+        Some(id) => scene.cameras.iter().find(|c| c.id == id)?,
+    };
+    let up = Vec3::from_array(cam.up_at(ev.frame));
+    if cam.id == active.id {
+        return Some((Vec3::from_array(ev.camera_pos), Vec3::from_array(ev.camera_target), up));
+    }
+    // An inactive camera: the same rules as `evaluate_frame` applies to the active one (minus the "main" alias).
+    let (mut position, mut target) = (cam.position, cam.target);
+    let mut animated = false;
+    for track in scene.animations.iter().filter(|t| t.target_id == cam.id) {
+        match track.channel {
+            AnimChannel::CameraPos => {
+                animated = true;
+                if let Some(v) = track.sample(ev.frame) {
+                    position = v;
+                }
+            }
+            AnimChannel::CameraTarget => {
+                if let Some(v) = track.sample(ev.frame) {
+                    target = v;
+                }
+            }
+            _ => {}
+        }
+    }
+    if !animated {
+        if let Some(af) = &cam.auto_frame {
+            let target_box = framing_box(scene, &ev.object_aabb, ev.scene_aabb, &af.target_ids);
+            if let Some((p, t)) = auto_frame_pose(cam, af, target_box) {
+                (position, target) = (p, t);
+            }
+        }
+    }
+    Some((Vec3::from_array(position), Vec3::from_array(target), up))
 }
 
 fn resolve_object_world(
