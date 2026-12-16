@@ -870,9 +870,10 @@ if needs_atlas:
                 part = pixels(img)[..., :3].copy()
                 if part.max() > 0:
                     break
-                # A command buffer discarded after another process's GPU fault comes back black.
-                note("empty lightmap pass, baking it again on the CPU")
-                sc.cycles.device = "CPU"
+                # A discarded Metal command buffer comes back black: one more try on the GPU, then the CPU.
+                device = "GPU" if attempt == 0 and (BAKE_DEVICE or "GPU") == "GPU" else "CPU"
+                note(f"empty lightmap pass, baking it again on the {device}")
+                sc.cycles.device = device
             sc.cycles.device = BAKE_DEVICE or "GPU"  # one bad pass doesn't send the rest to the CPU
             lm = part if lm is None else lm + part
         lm /= passes
