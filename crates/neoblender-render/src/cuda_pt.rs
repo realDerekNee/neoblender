@@ -163,7 +163,10 @@ pub(crate) struct Params {
     fog: [f32; 4],
     fog_color: [f32; 4],
     tex_bg: u32,
-    pad_t: [u32; 3],
+    /// Region renders (nb_shared.h): window origin `x | y << 16` and frame size `w | h << 16`; 0 = whole frame.
+    win_xy: u32,
+    film_wh: u32,
+    pad_t: u32,
     env_irrad: f32,
     mesh_power: f32,
     light_mode: u32,
@@ -1495,8 +1498,7 @@ fn run(scene: *mut RawScene, rd: &RenderDesc, out: &mut RenderOut) -> Result<(),
 pub(crate) fn render(
     ctx: &Ctx,
     cam: &Camera,
-    w: u32,
-    h: u32,
+    win: crate::pathtracer::Window,
     spp: u32,
     seed: u32,
     denoise: bool,
@@ -1504,6 +1506,13 @@ pub(crate) fn render(
     adaptive: Option<crate::adaptive::Adaptive>,
 ) -> Result<GpuImage, String> {
     static CACHE: Mutex<Option<CachedScene>> = Mutex::new(None);
+    // Buffers and launches cover the window (the whole frame unless a region is rendered); batch sizes follow
+    // the whole frame so every pixel accumulates its samples in the same groups as in a full render.
+    let (w, h) = (win.w, win.h);
+    let windowed = win != crate::pathtracer::Window::full(win.film_w, win.film_h);
+    if windowed && (win.film_w > 0xffff || win.film_h > 0xffff) {
+        return Err("region renders on NVIDIA support frames up to 65535 pixels a side".into());
+    }
     let dbg = neoblender_ir::envvar::var_os("DEBUG").is_some();
     let tp = std::time::Instant::now();
     gpu()?;
@@ -1578,11 +1587,15 @@ pub(crate) fn render(
         sc.has_transparent,
     );
     p.tex_bg = sc.tex_bg;
+    if windowed {
+        p.win_xy = win.x | (win.y << 16);
+        p.film_wh = win.film_w | (win.film_h << 16);
+    }
     // Adaptive sampling (crate::adaptive) runs in the wavefront's host loop; the per-pixel rule fields of the
     // packed params are not used by the CUDA kernels.
     p.adaptive_threshold = 0.0;
     p.adaptive_min_spp = spp;
-    let batch = ((paths_per_launch() / npx.max(1)) as u32).clamp(1, spp);
+    let batch = ((paths_per_launch() / win.film_npx().max(1)) as u32).clamp(1, spp);
     let dump = neoblender_ir::envvar::var_os("DUMP_AOV").is_some();
     let disp = if dump
         || neoblender_ir::envvar::var("GPU_DISPLAY")
@@ -2002,7 +2015,9 @@ impl GpuAnimSession {
             fog: self.fog,
             fog_color: self.fog_rgb,
             tex_bg: self.tex_bg,
-            pad_t: [0; 3],
+            win_xy: 0,
+            film_wh: 0,
+            pad_t: 0,
             env_irrad: self.env_irrad,
             mesh_power: self.mesh_power,
             light_mode: light_mode(),

@@ -272,3 +272,42 @@ fn sanitize_and_despike(color: &[[f32; 3]], w: usize, h: usize) -> Vec<[f32; 3]>
     });
     out
 }
+
+/// OIDN 2.5's autoexposure of a linear HDR image (the measurement `metal_nn.metal` `ae_bins` / `ae_reduce` make
+/// on the GPU): the mean luminance of each of the `ceil(w / 16) x ceil(h / 16)` bins, then
+/// `0.18 / 2^(mean log2 of the bins brighter than 1e-8)`. OIDN applies it internally without reporting it; region
+/// renders (`crate::region`) need the full frame's value to denoise a part of it the same way.
+pub(crate) fn oidn_autoexposure(w: usize, h: usize, color: &[[f32; 3]]) -> f32 {
+    if w == 0 || h == 0 || color.len() < w * h {
+        return 1.0;
+    }
+    let (nbw, nbh) = (w.div_ceil(16), h.div_ceil(16));
+    // Bins in parallel, their sum in order (the same value on every run).
+    let bins: Vec<(f64, usize)> = (0..nbw * nbh)
+        .into_par_iter()
+        .map(|b| {
+            let (gx, gy) = (b % nbw, b / nbw);
+            let (y0, y1) = (gy * h / nbh, (gy + 1) * h / nbh);
+            let (x0, x1) = (gx * w / nbw, (gx + 1) * w / nbw);
+            let mut l = 0.0f32;
+            for y in y0..y1 {
+                for c in &color[y * w + x0..y * w + x1] {
+                    let s = c.map(|v| if v.is_finite() { v.max(0.0) } else { 0.0 });
+                    l += 0.212671 * s[0] + 0.715160 * s[1] + 0.072169 * s[2];
+                }
+            }
+            let l = l / ((y1 - y0) * (x1 - x0)) as f32;
+            if l > 1e-8 {
+                (l.log2() as f64, 1usize)
+            } else {
+                (0.0, 0)
+            }
+        })
+        .collect();
+    let (sum, count) = bins.iter().fold((0.0, 0), |a, b| (a.0 + b.0, a.1 + b.1));
+    if count > 0 {
+        0.18 / (sum / count as f64).exp2() as f32
+    } else {
+        1.0
+    }
+}

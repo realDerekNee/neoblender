@@ -48,3 +48,19 @@ pub fn denoise_on_profile(
 ) -> Option<(Vec<[f32; 3]>, &'static str)> {
     None
 }
+
+/// Always `None` on wasm32.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn denoise_scaled(
+    _w: usize,
+    _h: usize,
+    _color: &[[f32; 3]],
+    _albedo: Option<&[[f32; 3]]>,
+    _normal: Option<&[[f32; 3]]>,
+    _spp: u32,
+    _gpu_ok: bool,
+    _quality: bool,
+    _input_scale: Option<f32>,
+) -> Option<(Vec<[f32; 3]>, &'static str)> {
+    None
+}

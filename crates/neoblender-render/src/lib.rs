@@ -36,6 +36,7 @@ pub mod oidn;
 pub mod outline;
 pub mod pathtracer;
 pub mod procedural;
+pub mod region;
 pub mod studio;
 pub mod svg;
 pub mod temporal;
@@ -51,7 +52,7 @@ pub use outline::{compare_reference, decode_reference, Align, CompareOptions, Co
 pub use pathtracer::{
     denoise_metal_nn, gpu_device_name, leave_persistent, prepare_persistent, prepare_resident, prewarm_gpu,
     render_pathtrace, render_pathtrace_with_stats, AnimRenderStats, AnimSequenceRenderer, PathTraceOptions,
-    PathTraceStats, RenderDevice, BLENDER_SPP, PREVIEW_SPP,
+    PathTraceStats, PixelRect, RenderDevice, BLENDER_SPP, PREVIEW_SPP,
 };
 pub use procedural::{eval_environment, eval_material_albedo, eval_material_roughness};
 pub use studio::{render_filmstrip, render_studio, StudioOptions, StudioView};
@@ -564,6 +565,295 @@ mod tests {
             );
             assert!(psnr > 40.0, "GPU image diverges from CPU: {psnr:.1} dB");
         }
+    }
+
+    /// The part of `img` at `r` (region renders compare windows with crops of the full frame).
+    fn crop_of(img: &ImageBuffer, r: PixelRect) -> Vec<u8> {
+        region::crop(img, r).rgba
+    }
+
+    /// A pixel window traces exactly the full frame's pixels (same camera rays and per-pixel samples), on the CPU
+    /// and on the GPU, also with adaptive sampling given a margin of one pixel per convergence check; and the GPU
+    /// window still agrees with the CPU one.
+    #[test]
+    fn gpu_matches_cpu_in_a_window() {
+        let scene = build_rich_test_scene();
+        let frame = evaluate_static(&scene, 0.0, &BTreeMap::new());
+        let win = PixelRect {
+            x: 37,
+            y: 29,
+            w: 61,
+            h: 45,
+        };
+        let mut devices = vec![crate::RenderDevice::Cpu];
+        if crate::gpu_device_name().is_some() {
+            devices.push(crate::RenderDevice::Gpu);
+        }
+        let mut windows = Vec::new();
+        for device in devices {
+            for adaptive in [false, true] {
+                let opts = PathTraceOptions {
+                    width: 160,
+                    height: 120,
+                    samples: if adaptive { 112 } else { 16 },
+                    denoise: false,
+                    seed: 9,
+                    device,
+                    ..PathTraceOptions::default()
+                };
+                crate::adaptive::TEST_THRESHOLD.with(|c| c.set(adaptive.then_some(0.02)));
+                let (full, st) = render_pathtrace_with_stats(&scene, &frame, &opts);
+                // Adaptive sampling's neighbour rule reaches one pixel further per convergence check.
+                let m = region::adaptive_checks(opts.samples, false);
+                assert_eq!(m, if adaptive { 3 } else { 0 });
+                let traced = PixelRect {
+                    x: win.x - m,
+                    y: win.y - m,
+                    w: win.w + 2 * m,
+                    h: win.h + 2 * m,
+                };
+                let (part, sw) = render_pathtrace_with_stats(
+                    &scene,
+                    &frame,
+                    &PathTraceOptions {
+                        window: Some(traced),
+                        ..opts.clone()
+                    },
+                );
+                crate::adaptive::TEST_THRESHOLD.with(|c| c.set(None));
+                assert_eq!((part.width, part.height), (traced.w, traced.h));
+                assert_eq!(st.device, sw.device);
+                let inner = PixelRect { x: m, y: m, ..win };
+                assert!(
+                    crop_of(&part, inner) == crop_of(&full, win),
+                    "{} window (adaptive {adaptive}) differs from the full frame",
+                    sw.device
+                );
+                if !adaptive {
+                    windows.push(part);
+                }
+            }
+        }
+        if let [cpu, gpu] = &windows[..] {
+            let mse = cpu
+                .rgba
+                .iter()
+                .zip(&gpu.rgba)
+                .map(|(a, b)| (*a as f64 - *b as f64).powi(2))
+                .sum::<f64>()
+                / cpu.rgba.len() as f64;
+            let psnr = 10.0 * (255.0f64 * 255.0 / mse.max(1e-12)).log10();
+            assert!(psnr > 38.0, "GPU window diverges from the CPU window: {psnr:.1} dB");
+        }
+    }
+
+    /// Denoised region renders: with the margin `region::margin_for` gives and the full frame's denoiser scale the
+    /// region is bit-identical to the full frame; without a margin the denoiser sees less and the region differs.
+    #[test]
+    fn region_margin_makes_the_denoised_region_exact() {
+        let scene = build_rich_test_scene();
+        let frame = evaluate_static(&scene, 0.0, &BTreeMap::new());
+        let opts = PathTraceOptions {
+            width: 384,
+            height: 288,
+            samples: 8,
+            denoise: true,
+            seed: 3,
+            device: crate::RenderDevice::Cpu,
+            ..PathTraceOptions::default()
+        };
+        let (full, st) = render_pathtrace_with_stats(&scene, &frame, &opts);
+        let region = PixelRect {
+            x: 171,
+            y: 131,
+            w: 40,
+            h: 30,
+        };
+        let crop_with = |margin: u32| {
+            let traced = region::window_for(region, margin, 384, 288);
+            let (part, sw) = render_pathtrace_with_stats(
+                &scene,
+                &frame,
+                &PathTraceOptions {
+                    window: Some(traced),
+                    denoise_scale: st.denoise_scale,
+                    ..opts.clone()
+                },
+            );
+            assert_eq!(sw.denoiser, st.denoiser);
+            crop_of(
+                &part,
+                PixelRect {
+                    x: region.x - traced.x,
+                    y: region.y - traced.y,
+                    ..region
+                },
+            )
+        };
+        let margin = region::margin_for(st.denoiser, 0);
+        assert!(margin >= 32, "{} margin {margin}", st.denoiser);
+        let want = crop_of(&full, region);
+        let diff = |got: &[u8]| {
+            let n = got.iter().zip(&want).filter(|(a, b)| a != b).count();
+            let max = got.iter().zip(&want).map(|(a, b)| a.abs_diff(*b)).max().unwrap_or(0);
+            (n, max)
+        };
+        let (n, max) = diff(&crop_with(margin));
+        if st.denoiser.starts_with("oidn") {
+            // OIDN applies its autoexposure without reporting it; the region gets the same measurement made here
+            // (denoiser::oidn_autoexposure), equal up to float summation order: at most 1/255 in rare pixels.
+            assert!(
+                max <= 1 && n * 200 < want.len(),
+                "{} region: {n} values differ, by up to {max}",
+                st.denoiser
+            );
+        } else {
+            assert_eq!((n, max), (0, 0), "{} region differs", st.denoiser);
+        }
+        let (n0, max0) = diff(&crop_with(0));
+        assert!(
+            n0 > 10 * n.max(1) && max0 > 1,
+            "{} without a margin: {n0} values differ by up to {max0}",
+            st.denoiser
+        );
+    }
+
+    /// `neoblender eval --pathtrace out.png --region ...` end to end on the CPU: an unchanged scene lays in the same
+    /// pixels, a changed one changes only the region, mismatched settings are refused, a failed write leaves the
+    /// last render as it was, and revert swaps the region back and forth.
+    #[test]
+    fn region_render_over_the_last_render() {
+        let dir = std::env::temp_dir().join(format!("nb-region-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let out = dir.join("out.png");
+        let read = |p: &std::path::Path| {
+            let b = std::fs::read(p).unwrap();
+            let r = decode_reference(&b).unwrap();
+            (b, r.rgba)
+        };
+        let scene = build_rich_test_scene();
+        let frame = evaluate_static(&scene, 0.0, &BTreeMap::new());
+        let opts = PathTraceOptions {
+            width: 256,
+            height: 192,
+            samples: 4,
+            seed: 5,
+            device: crate::RenderDevice::Cpu,
+            ..PathTraceOptions::default()
+        };
+        let (full, st) = render_pathtrace_with_stats(&scene, &frame, &opts);
+        full.save_png(&out).unwrap();
+        region::remember(&full, &scene, &frame, &opts, &st);
+        let (full_bytes, full_px) = read(&out);
+        let region = PixelRect {
+            x: 150,
+            y: 60,
+            w: 50,
+            h: 40,
+        };
+
+        // Unchanged scene: the same image (OIDN: up to 1/255 in rare pixels, see region_margin_makes_...).
+        let r = region::render_over(&scene, &frame, &opts, region, &out, None).unwrap();
+        assert_eq!(r.recorded, st.denoise_scale.is_some(), "{r:?}");
+        let again = read(&out).1;
+        let max = again.iter().zip(&full_px).map(|(a, b)| a.abs_diff(*b)).max().unwrap();
+        if st.denoiser.starts_with("oidn") {
+            assert!(max <= 1 && r.changed * 100 < (region.w * region.h) as usize, "{r:?}");
+        } else {
+            assert_eq!((r.changed, max), (0, 0), "{r:?}");
+        }
+        // From here on the last render is the full frame again.
+        std::fs::write(&out, &full_bytes).unwrap();
+        let prev = region::prev_path(&out);
+        assert!(prev.exists());
+
+        // Changed material: only the region changes.
+        let mut changed = scene.clone();
+        changed.materials.get_mut("wood_mat").unwrap().base_color = [0.1, 0.6, 0.9];
+        let r = region::render_over(&changed, &frame, &opts, region, &out, None).unwrap();
+        assert!(r.changed > 0);
+        let comp_px = read(&out).1;
+        let inside = |i: usize| {
+            let (x, y) = ((i / 4) as u32 % 256, (i / 4) as u32 / 256);
+            x >= region.x && x < region.x + region.w && y >= region.y && y < region.y + region.h
+        };
+        let outside_same = comp_px
+            .iter()
+            .zip(&full_px)
+            .enumerate()
+            .all(|(i, (a, b))| inside(i) || a == b);
+        assert!(outside_same, "pixels outside the region changed");
+
+        // Revert swaps the region back, a second revert lays it in again.
+        assert_eq!(region::revert(&out).unwrap(), region);
+        assert_eq!(read(&out).1, full_px);
+        region::revert(&out).unwrap();
+        assert_eq!(read(&out).1, comp_px);
+        std::fs::write(&out, &full_bytes).unwrap();
+        let e = region::revert(&out).unwrap_err();
+        assert!(e.contains("changed since"), "{e}");
+
+        // Refusals leave the file alone.
+        let refuse = |s: &Scene, o: &PathTraceOptions, over: Option<&std::path::Path>, want: &str| {
+            let frame = evaluate_static(s, 0.0, &BTreeMap::new());
+            let e = match region::render_over(s, &frame, o, region, &out, over) {
+                Ok(r) => panic!("expected a refusal ('{want}'), got {r:?}"),
+                Err(e) => e,
+            };
+            assert!(e.contains(want), "expected '{want}' in: {e}");
+            assert_eq!(std::fs::read(&out).unwrap(), full_bytes);
+        };
+        refuse(
+            &scene,
+            &PathTraceOptions {
+                samples: 8,
+                ..opts.clone()
+            },
+            None,
+            "samples",
+        );
+        refuse(
+            &scene,
+            &PathTraceOptions {
+                exposure: 1.0,
+                ..opts.clone()
+            },
+            None,
+            "exposure",
+        );
+        refuse(
+            &scene,
+            &PathTraceOptions {
+                width: 300,
+                ..opts.clone()
+            },
+            None,
+            "is 256x192",
+        );
+        let mut moved = scene.clone();
+        moved.cameras[0].position[0] += 0.5;
+        refuse(&moved, &opts, None, "camera");
+        let mut bloom = scene.clone();
+        bloom.environment.bloom = Some(neoblender_ir::BloomSettings {
+            threshold: 0.8,
+            strength: 0.5,
+            radius: 0.4,
+        });
+        refuse(&bloom, &opts, None, "bloom");
+        refuse(&scene, &opts, Some(&dir.join("missing.png")), "no last render");
+
+        // A write that fails (here: the revert file's name is taken by a directory) leaves out.png as it was.
+        let _ = std::fs::remove_file(&prev);
+        std::fs::create_dir_all(prev.join("blocker")).unwrap();
+        refuse(&changed, &opts, None, "write");
+        let leftovers: Vec<_> = std::fs::read_dir(&dir)
+            .unwrap()
+            .flatten()
+            .filter(|e| e.file_name().to_string_lossy().contains(".tmp-"))
+            .collect();
+        assert!(leftovers.is_empty(), "temporary files left: {leftovers:?}");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// Exercise both adaptive Metal kernels beyond the first convergence

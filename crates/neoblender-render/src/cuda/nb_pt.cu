@@ -402,6 +402,8 @@ extern "C" __global__ void __raygen__render() {
     float4 *acc_a = (float4 *)params.acc_a;
     float4 *acc_n = (float4 *)params.acc_n;
     uint32_t idx = py * P.width + px;
+    px = film_x(P, px);
+    py = film_y(P, py);
     float3 sc = f3(0.0f), sa = f3(0.0f), sn = f3(0.0f);
     float sum_lum2 = 0.0f, sum_depth = 0.0f, n_done = 0.0f;
     // The megakernel (HB_CUDA_WAVEFRONT=0) always takes every sample; adaptive sampling runs in the wavefront.
@@ -517,9 +519,10 @@ extern "C" __global__ void __raygen__guides() {
     if (li.x >= P.width || li.y >= P.height) return;
     float4 *acc_a = (float4 *)params.acc_a;
     float4 *acc_n = (float4 *)params.acc_n;
-    float W = (float)P.width, H = (float)P.height;
-    float sx = (2.0f * ((float)li.x + 0.5f) / W - 1.0f) * P.half_w;
-    float sy = (1.0f - 2.0f * ((float)li.y + 0.5f) / H) * P.half_h;
+    float W = film_w(P), H = film_h(P);
+    const uint32_t fx0 = film_x(P, li.x), fy0 = film_y(P, li.y);
+    float sx = (2.0f * ((float)fx0 + 0.5f) / W - 1.0f) * P.half_w;
+    float sy = (1.0f - 2.0f * ((float)fy0 + 0.5f) / H) * P.half_h;
     float3 o = v3(P.eye);
     float3 d = safe_normalize(v3(P.fwd) + v3(P.right) * sx + v3(P.up) * sy);
     HitG center = closest_hit(o, d, NO_TRI);
@@ -529,8 +532,8 @@ extern "C" __global__ void __raygen__guides() {
         // Coherent low-discrepancy camera filter / lens samples (shared table, see cuda_pt.rs guide_random).
         const float4 *random = (const float4 *)params.guide_random + si * 34u;
         float4 uc = __ldg(random);
-        float fx = (float)li.x + 0.5f + filter_offset(uc.x);
-        float fy = (float)li.y + 0.5f + filter_offset(uc.y);
+        float fx = (float)fx0 + 0.5f + filter_offset(uc.x);
+        float fy = (float)fy0 + 0.5f + filter_offset(uc.y);
         sx = (2.0f * fx / W - 1.0f) * P.half_w;
         sy = (1.0f - 2.0f * fy / H) * P.half_h;
         float3 eye = v3(P.eye), fwd = v3(P.fwd), right = v3(P.right), up = v3(P.up);

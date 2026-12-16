@@ -511,6 +511,7 @@ struct Plan {
     d3: [Buffer; 2],
     d2: [Buffer; 2],
     bins: Buffer,
+    /// autoexposure input scale (`[0]`); shared, so a fixed scale can be written and the measured one read back
     scale: Buffer,
     /// f32 RGB output (image size)
     out: Buffer,
@@ -555,7 +556,7 @@ impl Plan {
             d3: [act(2, 64)?, act(2, 64)?],
             d2: [act(1, 64)?, act(1, 32)?],
             bins: private(nbins * 4)?,
-            scale: private(16)?,
+            scale: shared(16)?,
             out: shared(w * h * 12)?,
             staging: None,
             fresh: true,
@@ -585,6 +586,9 @@ pub(crate) struct Inputs<'a> {
     pub normal: &'a ProtocolObject<dyn MTLBuffer>,
     pub stride: i32,
     pub inv: f32,
+    /// Fixed input scale instead of the autoexposure measured on these pixels (a region of a frame is denoised
+    /// with the frame's value, `crate::region`).
+    pub scale: Option<f32>,
 }
 
 struct Enc<'a> {
@@ -701,21 +705,26 @@ impl Net {
         };
         let (nbw, nbh) = (w.div_ceil(16), h.div_ceil(16));
         let ipb = as_bytes(&ip);
-        enc.run(
-            0,
-            &[(inp.color, 0, 0), (&plan.bins, 0, 1), (inp.albedo, 0, 3)],
-            &[(ipb, 2)],
-            (nbw, nbh, 1),
-            (16, 16),
-        );
-        let nbins = (nbw * nbh) as i32;
-        enc.run(
-            1,
-            &[(&plan.bins, 0, 0), (&plan.scale, 0, 1)],
-            &[(as_bytes(&nbins), 2)],
-            (1, 1, 1),
-            (1024, 1),
-        );
+        if let Some(s) = inp.scale {
+            // The caller holds the plan lock and no earlier command buffer still reads this plan.
+            unsafe { (plan.scale.contents().as_ptr() as *mut f32).write(s) };
+        } else {
+            enc.run(
+                0,
+                &[(inp.color, 0, 0), (&plan.bins, 0, 1), (inp.albedo, 0, 3)],
+                &[(ipb, 2)],
+                (nbw, nbh, 1),
+                (16, 16),
+            );
+            let nbins = (nbw * nbh) as i32;
+            enc.run(
+                1,
+                &[(&plan.bins, 0, 0), (&plan.scale, 0, 1)],
+                &[(as_bytes(&nbins), 2)],
+                (1, 1, 1),
+                (1024, 1),
+            );
+        }
         enc.run(
             2,
             &[
@@ -865,6 +874,18 @@ pub(crate) fn denoise(
     albedo: &[[f32; 3]],
     normal: &[[f32; 3]],
 ) -> Result<(Vec<[f32; 3]>, f64), String> {
+    denoise_scaled(w, h, color, albedo, normal, None).map(|(v, ms, _)| (v, ms))
+}
+
+/// [`denoise`] with an optional fixed input scale; also returns the input scale used (measured or given).
+pub(crate) fn denoise_scaled(
+    w: usize,
+    h: usize,
+    color: &[[f32; 3]],
+    albedo: &[[f32; 3]],
+    normal: &[[f32; 3]],
+    scale: Option<f32>,
+) -> Result<(Vec<[f32; 3]>, f64, f32), String> {
     let n = w * h;
     if n == 0 || color.len() != n || albedo.len() != n || normal.len() != n {
         return Err("bad input size".into());
@@ -891,11 +912,16 @@ pub(crate) fn denoise(
         normal: &io[2],
         stride: 3,
         inv: 1.0,
+        scale,
     };
     net.encode(&cb, plan, &inputs)?;
     cb.commit();
     let gpu_ms = check(&cb)?;
-    Ok((read_rgb(&plan.out, n), gpu_ms))
+    Ok((read_rgb(&plan.out, n), gpu_ms, read_scale(plan)))
+}
+
+fn read_scale(plan: &Plan) -> f32 {
+    unsafe { (plan.scale.contents().as_ptr() as *const f32).read() }
 }
 
 /// Encode the denoiser behind the work already committed to the shared queue (the tracer's), reading the
@@ -916,15 +942,17 @@ pub(crate) struct Pending {
 }
 
 impl Pending {
-    /// Wait for the GPU; returns the denoised image and the denoiser's GPU time (ms). `prev_gpu_end` is the
-    /// GPU end time of the work queued before it: its command buffer may be scheduled early, so its own
-    /// start timestamp can precede the end of that work. CPU readback excludes the wait for GPU work.
-    pub(crate) fn wait_profiled(self, prev_gpu_end: f64) -> Result<(Vec<[f32; 3]>, f64, f64), String> {
+    /// Wait for the GPU; returns the denoised image, the denoiser's GPU time (ms), the CPU readback time (ms)
+    /// and the input scale it used. `prev_gpu_end` is the GPU end time of the work queued before it: its command
+    /// buffer may be scheduled early, so its own start timestamp can precede the end of that work. CPU readback
+    /// excludes the wait for GPU work.
+    pub(crate) fn wait_profiled(self, prev_gpu_end: f64) -> Result<(Vec<[f32; 3]>, f64, f64, f32), String> {
         check(&self.cb)?;
         let gpu_ms = ((self.cb.GPUEndTime() - self.cb.GPUStartTime().max(prev_gpu_end)) * 1e3).max(0.0);
         let t = std::time::Instant::now();
-        let rgb = read_rgb(&self.plans.last().unwrap().out, self.n);
-        Ok((rgb, gpu_ms, t.elapsed().as_secs_f64() * 1e3))
+        let plan = self.plans.last().unwrap();
+        let rgb = read_rgb(&plan.out, self.n);
+        Ok((rgb, gpu_ms, t.elapsed().as_secs_f64() * 1e3, read_scale(plan)))
     }
 }
 
@@ -1186,6 +1214,7 @@ mod tests {
             normal: &dst[2],
             stride: 3,
             inv: 1.0,
+            scale: None,
         };
         // Submit consumer before producer; the event must make it wait for
         // all three buffer writes, not read the earlier zero image.

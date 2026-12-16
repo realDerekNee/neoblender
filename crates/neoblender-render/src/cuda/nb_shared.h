@@ -44,7 +44,10 @@ typedef struct NbParams {
     float fog[4];              // source depth fog: near, far, density (exp2 when > 0, else smoothstep), w = 1 when on
     float fog_color[4];
     uint32_t tex_bg;           // camera background image (index into the image table, NO_TRI = none)
-    uint32_t pad_t0, pad_t1, pad_t2;
+    // Region renders (cuda_pt.rs): the width x height buffers hold the frame pixels from (x, y) of a w x h frame;
+    // cameras and samplers use frame coordinates. win_xy = x | y << 16, film_wh = w | h << 16; film_wh 0 = the
+    // buffers are the whole frame.
+    uint32_t win_xy, film_wh, pad_t2;
     // Position-aware light selection (PBR_PARITY round 14): environment hemisphere irradiance [W/m^2], emissive
     // mesh flux [W] and its bounding sphere (xyz centre, w radius).
     float env_irrad, mesh_power;
