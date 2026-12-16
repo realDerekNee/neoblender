@@ -28,8 +28,8 @@ accent_b = box(0.24, 0.24, 0.36) | bevel(0.03, sel="all", segs=3) | move(-0.62, 
 light_area("key", pos=(3.2, -2.8, 3.8), target=(0, 0, 0.6), size=(2.2, 2.2), energy=220, color=#fff4e4)
 light_area("fill", pos=(-3.5, -2.0, 2.4), target=(0, 0, 0.5), size=(2.6, 2.6), energy=95, color=#a8d0ff)
 light_area("rim", pos=(0.5, 3.8, 3.2), target=(0, 0, 0.6), size=(2.0, 1.5), energy=150, color=#ffeedd)
-cam("hero", pos=(2.4, -2.6, 1.65), target=(0, 0, 0.58), lens=50, dof_fstop=2.8, dof_focus=3.6)
+cam("hero", pos=(2.4, -2.6, 1.65), target=(0, 0, 0.36), lens=35, dof_fstop=2.8, dof_focus=3.6)
 
 oscillate(core_orb, axis="z", amp=0.08, freq=1.0, 0..60)
 turntable(accent_b, 0..60, deg=180, ease="cubic_in_out")
-orbit_cam("hero", target=(0, 0, 0.58), 0..60, deg=120, elev=22, radius=3.4, start_angle=-50, ease="cubic_in_out")
+orbit_cam("hero", target=(0, 0, 0.36), 0..60, deg=120, elev=22, radius=3.4, start_angle=-50, ease="cubic_in_out")
