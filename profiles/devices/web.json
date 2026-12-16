@@ -1,0 +1,17 @@
+{
+  "id": "web",
+  "name": "Web: three.js in a browser",
+  "basis": "Starting point, not a vendor rule. WebGL 2 guarantees textures up to 2048 px; three.js uploads PNG/JPEG textures uncompressed (RGBA8) with mipmaps, skins with 4 influences per vertex and draws a blended double-sided material in two passes. Triangles, draw calls and download size are conservative values from common three.js advice for pages that must also run on phones.",
+  "texture_formats": { "color": "rgba8", "normal": "rgba8", "data": "rgba8" },
+  "blend_double_sided_passes": 2,
+  "budgets": {
+    "triangles": 500000,
+    "vertices": 750000,
+    "draw_calls": 200,
+    "texture_mb": 128,
+    "max_texture_px": 2048,
+    "bones": 128,
+    "influences": 4,
+    "file_mb": 10
+  }
+}

@@ -1,0 +1,15 @@
+{
+  "id": "pc",
+  "name": "PC / console: desktop GPU, native engine",
+  "basis": "Starting point, not a vendor rule. A scene or hero asset on a mid-range desktop GPU at 60 fps: 2M triangles, 2,000 draw calls (a conservative DirectX 11 era figure), 1 GB of BC7 / BC5 textures with mipmaps (a fraction of 6-8 GB of VRAM) at most 8192 px, 256 bones per skin and 8 influences per vertex. No file-size budget.",
+  "texture_formats": { "color": "bc7", "normal": "bc5", "data": "bc7" },
+  "budgets": {
+    "triangles": 2000000,
+    "vertices": 3000000,
+    "draw_calls": 2000,
+    "texture_mb": 1024,
+    "max_texture_px": 8192,
+    "bones": 256,
+    "influences": 8
+  }
+}
