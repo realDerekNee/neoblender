@@ -24,6 +24,7 @@ mod cache_dir;
 mod cuda_pt;
 pub mod denoiser;
 mod diagnostics;
+mod haze;
 pub mod image;
 #[cfg(target_os = "macos")]
 mod metal_nn;
@@ -407,6 +408,7 @@ mod tests {
             EnvPreset::NightNeon,
             EnvPreset::DarkStudio,
             EnvPreset::Solid,
+            EnvPreset::Sky,
         ] {
             let env = neoblender_ir::Environment {
                 preset: ep,

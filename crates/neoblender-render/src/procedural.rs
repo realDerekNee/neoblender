@@ -422,6 +422,24 @@ pub fn eval_environment(env: &Environment, dir: Vec3) -> [f32; 3] {
             col
         }
         EnvPreset::Solid => env.bg_color,
+        // Cheap stand-in for the studio rasterizer only: the path tracer and the .blend bake the physical sky
+        // (`neoblender_ir::sky`) into the world map instead of calling this.
+        EnvPreset::Sky => {
+            let sky = env.sky.clone().unwrap_or_default();
+            let s = sky.sun_dir;
+            let sl = (s[0] * s[0] + s[1] * s[1] + s[2] * s[2]).sqrt().max(1e-9);
+            let sun = [(s[0] / sl) as f32, (s[1] / sl) as f32, (s[2] / sl) as f32];
+            let day = sun[2].max(0.0).sqrt();
+            let mut col = if z >= 0.0 {
+                lerp_rgb([0.30, 0.33, 0.38], [0.07, 0.13, 0.30], z.powf(0.5))
+            } else {
+                lerp_rgb([0.30, 0.33, 0.38], [0.12, 0.11, 0.10], (-z * 8.0).min(1.0))
+            };
+            let c = (d[0] * sun[0] + d[1] * sun[1] + d[2] * sun[2]).max(0.0);
+            let glow = c.powf(8.0) * 0.6;
+            col = [col[0] + glow, col[1] + glow * 0.85, col[2] + glow * 0.6];
+            [col[0] * day, col[1] * day, col[2] * day]
+        }
     };
 
     [raw[0] * strength, raw[1] * strength, raw[2] * strength]

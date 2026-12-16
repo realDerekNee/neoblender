@@ -4,7 +4,8 @@
 //! `ProceduralTex`), lights, cameras, environments (including homogeneous world volumetrics),
 //! rigs/bones, keyframe animation tracks (`AnimTrack`, `Easing`, `Extrapolation`), object and
 //! rig constraints (`Constraint`), structural diffing, deterministic scene lint records, export-check /
-//! measurement reports, and declared expectations (`expect(...)`) with their report.
+//! measurement reports, declared expectations (`expect(...)`) with their report, and the sun position / physical
+//! sky model ([`sky`]).
 
 pub mod anim;
 pub mod check;
@@ -15,6 +16,7 @@ pub mod lint;
 pub mod math;
 pub mod mesh;
 pub mod scene;
+pub mod sky;
 
 pub use anim::*;
 pub use check::*;

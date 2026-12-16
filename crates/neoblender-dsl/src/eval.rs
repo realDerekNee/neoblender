@@ -301,7 +301,26 @@ pub struct SceneSession {
     managed_lights: Vec<ManagedLight>,
     /// Line of the statement being evaluated, for errors raised when managed lights resolve after the script.
     line: usize,
+    /// Sun lights placed by place and time (`light_sun(lat=, lon=, date=, time=)`), by id: their colour and energy
+    /// (unless given) follow the sky's air at the end of every `eval_script`. A later light call with the id drops it.
+    geo_suns: BTreeMap<String, GeoSun>,
+    /// `env("sky", sun=...)`: the sun light the sky follows (else the scene's only, or only geographic, sun) and the
+    /// line of that `env` call, for errors raised after the script.
+    sky_sun: Option<String>,
+    sky_line: usize,
 }
+
+/// A `light_sun` placed by place and time; see [`SceneSession::settle_sun_and_sky`].
+#[derive(Debug, Clone)]
+struct GeoSun {
+    /// Apparent elevation of the sun, degrees.
+    elevation_deg: f64,
+    auto_energy: bool,
+    auto_color: bool,
+}
+
+/// `light_sun` arguments that place the sun by place and time.
+const GEO_SUN_ARGS: &[&str] = &["lat", "lon", "date", "time", "utc", "tz", "north"];
 
 /// A light (or rig of lights) resolved from the finished scene; see [`SceneSession::resolve_managed_lights`].
 #[derive(Debug, Clone)]
@@ -364,6 +383,9 @@ impl SceneSession {
             warnings: Vec::new(),
             managed_lights: Vec::new(),
             line: 0,
+            geo_suns: BTreeMap::new(),
+            sky_sun: None,
+            sky_line: 0,
         }
     }
 
@@ -500,6 +522,9 @@ impl SceneSession {
         self.expectations.clear();
         self.warnings.clear();
         self.managed_lights.clear();
+        self.geo_suns.clear();
+        self.sky_sun = None;
+        self.sky_line = 0;
     }
 
     /// Scene lint (`neoblender_kernel::analyze_scene_lint`) plus session-level warnings: named objects that were consumed
@@ -613,6 +638,7 @@ impl SceneSession {
         // Lights placed by role / effect first, so expectations see (and are verified on) the finished scene.
         if let Err(e) = self
             .resolve_managed_lights()
+            .and_then(|()| self.settle_sun_and_sky())
             .and_then(|()| self.settle_expectations(declared_before))
         {
             self.restore_state(before);
@@ -715,6 +741,267 @@ impl SceneSession {
             }
         }
         Ok(())
+    }
+
+    /// After the script: sun lights placed by place and time take the colour and energy the sky's air lets through
+    /// (turbidity and strength of `env("sky")`, else the default turbidity at strength 1) unless the script gave them,
+    /// and an `env("sky")` world takes its sun direction from the scene's sun light, so the two always agree.
+    /// Sun for a place and time, physical sky and haze follow the design of angelo's "Sky and Sun" (GPL-3.0; idea
+    /// only, no code): see `neoblender_ir::sky` and THIRD_PARTY_NOTICES.md.
+    fn settle_sun_and_sky(&mut self) -> Result<(), String> {
+        let lights = &self.scene.lights;
+        self.geo_suns.retain(|id, _| {
+            lights
+                .iter()
+                .any(|l| &l.id == id && matches!(l.kind, LightKind::Sun { .. }))
+        });
+        let env = &self.scene.environment;
+        let (turbidity, strength) = match (&env.sky, env.preset) {
+            (Some(sky), EnvPreset::Sky) => (sky.turbidity as f64, env.strength as f64),
+            _ => (Sky::default().turbidity as f64, 1.0),
+        };
+        if !self.geo_suns.is_empty() {
+            let air = neoblender_ir::sky::Atmosphere::new(turbidity, [0.3; 3]);
+            for (id, g) in &self.geo_suns {
+                let e = air.sun_irradiance(g.elevation_deg.max(0.0));
+                let peak = e[0].max(e[1]).max(e[2]);
+                if let Some(l) = self.scene.lights.iter_mut().find(|l| &l.id == id) {
+                    if g.auto_energy {
+                        l.energy = (peak * strength) as f32;
+                    }
+                    if g.auto_color && peak > 0.0 {
+                        l.color = [(e[0] / peak) as f32, (e[1] / peak) as f32, (e[2] / peak) as f32];
+                    }
+                }
+            }
+        }
+        if self.scene.environment.preset != EnvPreset::Sky {
+            return Ok(());
+        }
+        let what = format!("L{}: env(\"sky\")", self.sky_line);
+        let suns: Vec<&Light> = self
+            .scene
+            .lights
+            .iter()
+            .filter(|l| matches!(l.kind, LightKind::Sun { .. }))
+            .collect();
+        let ids: Vec<&str> = suns.iter().map(|l| l.id.as_str()).collect();
+        let sun: &Light = if let Some(want) = &self.sky_sun {
+            suns.iter()
+                .find(|l| &l.id == want)
+                .ok_or_else(|| format!("{what}: {}", unknown_with_hint("sun light", want, &ids)))?
+        } else {
+            let geo: Vec<&Light> = suns
+                .iter()
+                .copied()
+                .filter(|l| self.geo_suns.contains_key(&l.id))
+                .collect();
+            match (suns.as_slice(), geo.as_slice()) {
+                ([only], _) | (_, [only]) => only,
+                ([], _) => {
+                    return Err(format!(
+                        "{what}: the sky follows the scene's sun and there is none; add light_sun(\"sun\", lat=.., lon=.., \
+                         date=\"YYYY-MM-DD\", time=\"HH:MM\", utc=..) or light_sun(\"sun\", dir=(x,y,z))"
+                    ))
+                }
+                _ => {
+                    return Err(format!(
+                        "{what}: several sun lights ({}); name the one the sky follows, e.g. env(\"sky\", sun=\"{}\")",
+                        ids.join(", "),
+                        ids[0]
+                    ))
+                }
+            }
+        };
+        let LightKind::Sun { direction: d, .. } = sun.kind else {
+            unreachable!("filtered to sun lights")
+        };
+        let len = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
+        if !(len > 1e-12 && len.is_finite()) {
+            return Err(format!("{what}: sun light '{}' has no direction", sun.id));
+        }
+        let toward = [-d[0] / len, -d[1] / len, -d[2] / len];
+        if let Some(sky) = self.scene.environment.sky.as_mut() {
+            sky.sun_dir = toward;
+        }
+        Ok(())
+    }
+
+    /// `env(...)` sky and haze arguments: `env("sky", turbidity=, ground=, sun=)` (its sun direction is filled in after
+    /// the script) and, for any world, `visibility=` (haze), `ground_fog=` and `fog_height=`. The physical sky brings
+    /// the haze of its own air unless `visibility=` says otherwise (`visibility=0`: none).
+    fn env_sky_and_haze(
+        &mut self,
+        a: &EvalArgs,
+        preset: EnvPreset,
+        hdri: bool,
+    ) -> Result<(Option<Sky>, Option<Haze>), String> {
+        let num = |k: &str| a.kw.get(k).map(|v| v.as_f64(k)).transpose();
+        let sky = if preset == EnvPreset::Sky {
+            if hdri {
+                return Err("env(\"sky\"): the physical sky and hdri= are two worlds; give one".into());
+            }
+            let turbidity = num("turbidity")?.unwrap_or(Sky::default().turbidity as f64);
+            if !(1.0..=10.0).contains(&turbidity) {
+                return Err(format!(
+                    "env(\"sky\", turbidity={turbidity}): turbidity is 1 (clean air) .. 10 (very hazy); 2-3 is a clear day"
+                ));
+            }
+            let ground_albedo =
+                a.kw.get("ground")
+                    .map(|v| v.as_color("ground"))
+                    .transpose()?
+                    .unwrap_or([0.3; 3]);
+            self.sky_sun = a.kw.get("sun").map(|v| v.as_str("sun")).transpose()?;
+            self.sky_line = self.line;
+            Some(Sky {
+                // Set from the scene's sun at the end of the script (settle_sun_and_sky).
+                sun_dir: Sky::default().sun_dir,
+                turbidity: turbidity as f32,
+                ground_albedo,
+            })
+        } else {
+            if let Some(k) = ["turbidity", "ground", "sun"].iter().find(|k| a.kw.contains_key(**k)) {
+                return Err(format!("env: {k}= only applies to env(\"sky\")"));
+            }
+            None
+        };
+        let distance = |k: &str| -> Result<Option<f64>, String> {
+            match num(k)? {
+                Some(v) if !(v >= 0.0 && v.is_finite()) => {
+                    Err(format!("env: {k}={v} must be a distance in metres (0 turns it off)"))
+                }
+                v => Ok(v),
+            }
+        };
+        let visibility = match (distance("visibility")?, &sky) {
+            (Some(v), _) => v,
+            (None, Some(s)) => neoblender_ir::sky::Atmosphere::new(s.turbidity as f64, [0.3; 3]).visibility(),
+            (None, None) => 0.0,
+        };
+        let fog_visibility = distance("ground_fog")?.unwrap_or(0.0);
+        let fog_height = match distance("fog_height")? {
+            Some(_) if fog_visibility <= 0.0 => {
+                return Err(
+                    "env: fog_height= is the ground fog's height; give ground_fog= (its visibility in metres) too"
+                        .into(),
+                )
+            }
+            Some(h) if h <= 0.0 => return Err("env: fog_height= must be above 0 (metres)".into()),
+            Some(h) => h,
+            None => 4.0,
+        };
+        let haze = (visibility > 0.0 || fog_visibility > 0.0).then(|| Haze {
+            visibility: visibility as f32,
+            height: neoblender_ir::sky::AEROSOL_HEIGHT as f32,
+            fog_visibility: fog_visibility as f32,
+            fog_height: fog_height as f32,
+        });
+        Ok((sky, haze))
+    }
+
+    /// `light_sun(lat=, lon=, date=, time=, utc=, north=)`: the sun where it is for that place and moment, or `None`
+    /// when no place/time argument is given. Errors name what is missing or out of range, and a sun below the horizon
+    /// (with that day's sunrise and sunset).
+    fn geo_sun(&mut self, a: &EvalArgs, id: &str) -> Result<Option<(GeoSun, [f64; 3])>, String> {
+        use neoblender_ir::sky::{format_clock, parse_date, parse_time, solar_position, sun_vector};
+        if !GEO_SUN_ARGS.iter().any(|k| a.kw.contains_key(*k)) {
+            return Ok(None);
+        }
+        let call = format!("light_sun(\"{id}\")");
+        let missing: Vec<String> = ["lat", "lon", "date", "time"]
+            .iter()
+            .filter(|k| !a.kw.contains_key(**k))
+            .map(|k| format!("{k}="))
+            .collect();
+        if !missing.is_empty() {
+            return Err(format!(
+                "{call}: placing the sun by place and time needs lat=, lon=, date=\"YYYY-MM-DD\" and time=\"HH:MM\" \
+                 (missing {})",
+                missing.join(", ")
+            ));
+        }
+        for k in ["dir", "highlight", "direct", "shadow"] {
+            if a.kw.contains_key(k) {
+                return Err(format!(
+                    "{call}: {k}= and lat=/lon=/date=/time= both place the sun; give one"
+                ));
+            }
+        }
+        let num = |k: &str| -> Result<f64, String> {
+            let v = a.kw[k].as_f64(k)?;
+            if v.is_finite() {
+                Ok(v)
+            } else {
+                Err(format!("{call}: {k}= must be a finite number"))
+            }
+        };
+        let (lat, lon) = (num("lat")?, num("lon")?);
+        if !(-90.0..=90.0).contains(&lat) || !(-180.0..=180.0).contains(&lon) {
+            return Err(format!(
+                "{call}: lat={lat} lon={lon}: latitude must be within -90..90 (north +) and longitude -180..180 (east +)"
+            ));
+        }
+        let date_s = a.kw["date"].as_str("date")?;
+        let (y, m, d) = parse_date(&date_s).map_err(|e| format!("{call}: {e}"))?;
+        let minutes = match &a.kw["time"] {
+            Value::Number(h) if (0.0..24.0).contains(h) => h * 60.0,
+            v => parse_time(&v.as_str("time")?).map_err(|e| format!("{call}: {e}"))?,
+        };
+        if a.kw.contains_key("utc") && a.kw.contains_key("tz") {
+            return Err(format!("{call}: utc= and tz= are the same offset; give one"));
+        }
+        let utc = match ["utc", "tz"].iter().find(|k| a.kw.contains_key(**k)) {
+            Some(k) => {
+                let v = num(k)?;
+                if !(-12.0..=14.0).contains(&v) {
+                    return Err(format!(
+                        "{call}: {k}={v}: the offset from UTC is in hours, -12..14 (e.g. utc=2, utc=9.5)"
+                    ));
+                }
+                v
+            }
+            None => {
+                let v = lon / 15.0;
+                self.warn(format!(
+                    "{call}: no utc= given, so time=\"{}\" is read as local mean solar time (UTC{v:+.2} at lon {lon}); \
+                     give utc= the place's clock offset from UTC (e.g. utc=2)",
+                    format_clock(minutes)
+                ));
+                v
+            }
+        };
+        let north = if a.kw.contains_key("north") { num("north")? } else { 0.0 };
+        let p = solar_position(lat, lon, y, m, d, minutes, utc);
+        // Down to the sun's centre a disc radius below the horizon (its upper limb still showing): the light and the
+        // sky then use the horizon. Further down is night, which this sun and sky do not render.
+        if p.elevation_deg < -0.27 {
+            let clock = |t: Option<f64>| t.map_or("-".to_string(), format_clock);
+            let day = match (p.sunrise_min, p.sunset_min) {
+                (Some(r), Some(s)) => format!(
+                    "sunrise {}, sunset {} that day (UTC{utc:+})",
+                    clock(Some(r)),
+                    clock(Some(s))
+                ),
+                _ => "the sun does not rise that day (polar night)".to_string(),
+            };
+            return Err(format!(
+                "{call}: at {} on {date_s} the sun is {:.1} deg below the horizon at lat {lat}, lon {lon}; {day}. \
+                 Pick a time while it is up",
+                format_clock(minutes),
+                -p.elevation_deg
+            ));
+        }
+        let elevation = p.elevation_deg.max(0.0);
+        let toward = sun_vector(elevation, p.azimuth_deg, north);
+        Ok(Some((
+            GeoSun {
+                elevation_deg: elevation,
+                auto_energy: !a.kw.contains_key("energy"),
+                auto_color: !a.kw.contains_key("color"),
+            },
+            toward,
+        )))
     }
 
     /// A light call reuses `id`: a managed light (or rig role) with that id stops being managed and its light is
@@ -992,6 +1279,7 @@ impl SceneSession {
     /// Adds a `light_*` light: plain, or placed by effect (resolved at the end of the script).
     fn push_light(&mut self, call: &'static str, light: Light, effect: Option<EffectPlacement>) {
         self.release_managed_light(&light.id);
+        self.geo_suns.remove(&light.id);
         if let Some(placement) = effect {
             self.managed_lights.push(ManagedLight::Effect {
                 id: light.id.clone(),
@@ -1756,6 +2044,7 @@ impl SceneSession {
                     "night" | "night_neon" | "neon" => EnvPreset::NightNeon,
                     "dark" | "dark_studio" => EnvPreset::DarkStudio,
                     "solid" => EnvPreset::Solid,
+                    "sky" => EnvPreset::Sky,
                     other => {
                         const KNOWN: &[&str] = &[
                             "studio_softbox",
@@ -1770,6 +2059,7 @@ impl SceneSession {
                             "dark_studio",
                             "dark",
                             "solid",
+                            "sky",
                         ];
                         return Err(unknown_with_hint("env preset", other, KNOWN));
                     }
@@ -1799,6 +2089,7 @@ impl SceneSession {
                         .unwrap_or([0.85, 0.90, 0.96]);
                 let fog_anisotropy =
                     (a.f64_or(99, "fog_anisotropy", a.f64_or(99, "anisotropy", 0.0)?)? as f32).clamp(-0.95, 0.95);
+                let (sky, haze) = self.env_sky_and_haze(&a, preset, hdri_path.is_some())?;
                 self.scene.environment = Environment {
                     preset,
                     strength,
@@ -1813,6 +2104,8 @@ impl SceneSession {
                     fog_density: fog_density.max(0.0),
                     fog_color,
                     fog_anisotropy,
+                    sky,
+                    haze,
                 };
                 Ok(Value::Unit)
             }
@@ -1985,14 +2278,21 @@ impl SceneSession {
             "light_sun" => {
                 self.light_counter += 1;
                 let id = a.str_or(0, "id", &format!("sun_{}", self.light_counter))?;
+                // By place and time (`lat=, lon=, date=, time=`): direction now, colour and energy after the script.
+                let geo = self.geo_sun(&a, &id)?;
                 let effect = self.effect_args(&a, "light_sun", &["dir"])?;
-                let dir =
-                    a.kw.get("dir")
-                        .map(|v| v.as_vec3("dir"))
-                        .transpose()?
-                        .unwrap_or([-0.6, -0.5, -1.0]);
+                let dir = match &geo {
+                    Some((_, toward)) => [-toward[0], -toward[1], -toward[2]],
+                    None => {
+                        a.kw.get("dir")
+                            .map(|v| v.as_vec3("dir"))
+                            .transpose()?
+                            .unwrap_or([-0.6, -0.5, -1.0])
+                    }
+                };
                 let energy = a.f64_or(99, "energy", 3.5)? as f32;
-                let angle_deg = a.f64_or(99, "angle", 1.5)?;
+                // The real sun is 0.53 deg across.
+                let angle_deg = a.f64_or(99, "angle", if geo.is_some() { 0.53 } else { 1.5 })?;
                 let color =
                     a.kw.get("color")
                         .map(|v| v.as_color("color"))
@@ -2001,7 +2301,7 @@ impl SceneSession {
                 self.push_light(
                     "light_sun",
                     Light {
-                        id,
+                        id: id.clone(),
                         kind: LightKind::Sun {
                             direction: dir,
                             angle_deg,
@@ -2011,6 +2311,9 @@ impl SceneSession {
                     },
                     effect,
                 );
+                if let Some((g, _)) = geo {
+                    self.geo_suns.insert(id, g);
+                }
                 Ok(Value::Unit)
             }
             "light_area" => {

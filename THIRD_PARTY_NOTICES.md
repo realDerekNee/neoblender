@@ -68,5 +68,17 @@ pages always refused), and the file written under a hidden temporary name, then 
 never overwrites, with nothing left behind on failure. Only the design was borrowed; no angelo source code was read
 or copied. NeoBlender's implementation is its own and drives the system `curl` for the transfer.
 
+The sun for a place and time, the physical sky and the haze (DSL `light_sun(lat=, lon=, date=, time=, utc=, north=)`,
+`env("sky", turbidity=, ground=, sun=)` and `env(..., visibility=, ground_fog=, fog_height=)`;
+`crates/neoblender-ir/src/sky.rs`, `crates/neoblender-render/src/haze.rs`, the `env("sky")` bake in
+`crates/neoblender-render/src/envmap.rs` and `settle_sun_and_sky` in `crates/neoblender-dsl/src/eval.rs`) follow the
+design of angelo's "Sky and Sun": the sun where it really is for a place, a date and a time, a physical
+multiple-scattering sky that matches it, and haze or fog over the ground, lighting every engine alike. Only the idea
+was borrowed; no angelo source code was looked at or copied. NeoBlender's implementation is its own, built from
+published work: NOAA's solar position equations (after Meeus, *Astronomical Algorithms*), Preetham et al.'s turbidity
+with the Angstrom aerosol relation, Bruneton's transmittance parameterisation, Hillaire's (EGSR 2020) isotropic
+multiple-scattering approximation, Wyman, Sloan and Shirley's analytic fit of the CIE 1931 colour matching functions,
+and Koschmieder's visibility law.
+
 angelo (<https://github.com/call-me-sensei-app/angelo>) is Copyright Hyperbond Studio Pte. Ltd. (Call Me Sensei)
 and, as a whole, licensed under the GNU General Public License, version 3 or later.
