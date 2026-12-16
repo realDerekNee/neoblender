@@ -13,8 +13,9 @@ fn meters(units: Units, m: f64) -> f64 {
 /// Run deterministic topology, assembly contact graph, camera framing, and temporal animation lint.
 ///
 /// Every tolerance is a physical length (contact within 2.5 mm, near gaps up to 25 mm, ...) converted into the
-/// scene's units, and reported lengths (`gap_m`, `depth_m`, `floating_gap_m`) are in meters.
-pub fn analyze_scene_lint(scene: &Scene, check_temporal: bool) -> LintReport {
+/// scene's units, and reported lengths (`gap_m`, `depth_m`, `floating_gap_m`) are in meters. Framing is judged
+/// for a picture of `aspect` (width / height) — the size the caller renders, e.g. 1280 x 720 -> 16 / 9.
+pub fn analyze_scene_lint(scene: &Scene, check_temporal: bool, aspect: f64) -> LintReport {
     let f0 = evaluate_frame(scene, scene.timeline.start_frame as f64);
     let u = scene.units;
     let to_m = u.to_meters_scale();
@@ -82,7 +83,7 @@ pub fn analyze_scene_lint(scene: &Scene, check_temporal: bool) -> LintReport {
 
     // 3. Camera Framing Analysis
     if !visible_ids.is_empty() {
-        report.framing = Some(analyze_camera_framing(scene, &f0));
+        report.framing = Some(analyze_camera_framing(scene, &f0, aspect));
     }
 
     // 4. Temporal Animation Lint (scan sampled frames for mid-motion clipping, ground penetration, or leaving frame)
@@ -122,7 +123,7 @@ pub fn analyze_scene_lint(scene: &Scene, check_temporal: bool) -> LintReport {
                 }
             }
 
-            let framing = analyze_camera_framing(scene, &ev);
+            let framing = analyze_camera_framing(scene, &ev, aspect);
             if !framing.behind_camera.is_empty() {
                 report.temporal_issues.push(TemporalIssue {
                     frame: fr,
@@ -267,12 +268,18 @@ fn rigid_world_vertices<'a>(
     )
 }
 
-pub fn analyze_camera_framing(scene: &Scene, frame: &EvaluatedFrame) -> CameraFramingReport {
+/// Which objects the active camera clips or has behind it at `frame`, for a picture of `aspect` (width / height;
+/// anything not positive and finite counts as 16 / 9).
+pub fn analyze_camera_framing(scene: &Scene, frame: &EvaluatedFrame, aspect: f64) -> CameraFramingReport {
     let cam = scene.active_camera();
     let eye = Vec3::from_array(frame.camera_pos);
     let target = Vec3::from_array(frame.camera_target);
     let up = Vec3::from_array(cam.up);
-    let aspect = 16.0 / 9.0;
+    let aspect = if aspect.is_finite() && aspect > 0.0 {
+        aspect
+    } else {
+        16.0 / 9.0
+    };
     let near = meters(scene.units, 0.05);
     let view = Mat4::look_at(eye, target, up);
     let proj = Mat4::perspective(cam.fov_y_rad(aspect), aspect, near, meters(scene.units, 500.0));
@@ -335,6 +342,7 @@ pub fn analyze_camera_framing(scene: &Scene, frame: &EvaluatedFrame) -> CameraFr
 
     CameraFramingReport {
         camera_id: cam.id,
+        aspect,
         coverage_x: cov_x,
         coverage_y: cov_y,
         clipped_objects: clipped,

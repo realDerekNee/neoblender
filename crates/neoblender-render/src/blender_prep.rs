@@ -54,9 +54,14 @@ pub fn baked_world_hdr(scene: &Scene) -> Option<PathBuf> {
     None
 }
 
-/// Clone of `scene` with auto-framed cameras resolved and the world baked, ready for the bridge.
+/// Clone of `scene` with auto-framed cameras resolved (a scene without a camera gets the auto-framed default) and
+/// the world baked, ready for the bridge.
 pub fn prepare_scene_for_blender(scene: &Scene, frame: &EvaluatedFrame, aspect: f64) -> Scene {
     let mut out = scene.clone();
+    if out.cameras.is_empty() {
+        // No `cam(...)`: Blender gets the auto-framed default camera the path tracer renders from.
+        out.cameras.push(scene.active_camera());
+    }
     if let Some(cam) = out.cameras.first_mut() {
         if cam.auto_frame.is_some() {
             let (eye, target, _up, _) = resolve_camera(scene, frame, aspect, None);
@@ -69,4 +74,21 @@ pub fn prepare_scene_for_blender(scene: &Scene, frame: &EvaluatedFrame, aspect: 
         out.environment.hdri_path = Some(p.to_string_lossy().to_string());
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_scene_without_a_camera_gets_the_auto_framed_default() {
+        let mut s = neoblender_dsl::SceneSession::new();
+        s.eval_script("part = box(1, 1, 1) | ground()", true).unwrap();
+        let ev = neoblender_kernel::evaluate_frame(&s.scene, 0.0);
+        let out = prepare_scene_for_blender(&s.scene, &ev, 16.0 / 9.0);
+        assert_eq!(out.cameras.len(), 1);
+        let c = &out.cameras[0];
+        assert!(c.auto_frame.is_none(), "resolved, not re-derived by the bridge");
+        assert_eq!((c.position, c.target), (ev.camera_pos, ev.camera_target));
+    }
 }

@@ -505,8 +505,9 @@ impl SceneSession {
     /// Scene lint (`neoblender_kernel::analyze_scene_lint`) plus session-level warnings: named objects that were consumed
     /// into another object (boolean / merge tools, or the base of a boolean / merge / array / mirror pipe
     /// assigned to a new name) but are still visible.
-    pub fn lint(&self, check_temporal: bool) -> LintReport {
-        let mut report = analyze_scene_lint(&self.scene, check_temporal);
+    /// `aspect`: width / height of the picture the framing is judged for (the caller's output size).
+    pub fn lint(&self, check_temporal: bool, aspect: f64) -> LintReport {
+        let mut report = analyze_scene_lint(&self.scene, check_temporal, aspect);
         let visible = |id: &str| self.scene.objects.get(id).is_some_and(|o| o.visible);
         for (id, used) in &self.helpers {
             if !visible(id) {
@@ -2144,12 +2145,13 @@ impl SceneSession {
                         Value::List(xs) => xs.iter().map(|x| x.as_str("frame")).collect::<Result<Vec<_>, _>>()?,
                         _ => Vec::new(),
                     };
+                    let all = AutoFrameSpec::all();
                     let ang =
                         a.kw.get("angle")
                             .map(|v| v.as_vec2("angle"))
                             .transpose()?
-                            .unwrap_or([38.0, 24.0]);
-                    let fill = a.f64_or(99, "fill", 0.72)?;
+                            .unwrap_or([all.azimuth_deg, all.elevation_deg]);
+                    let fill = a.f64_or(99, "fill", all.fill)?;
                     Some(AutoFrameSpec {
                         target_ids,
                         azimuth_deg: ang[0],

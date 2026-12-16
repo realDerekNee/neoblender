@@ -44,7 +44,7 @@ export interface LintResult {
   clean: boolean;
   /** Findings, one per line; empty when clean. */
   text: string;
-  /** Exactly what `neoblender eval --lint` prints (`LINT: CLEAN` or `LINT:\n...`). */
+  /** Exactly what `neoblender eval --lint` prints at the same size (`LINT: CLEAN` or `LINT:\n...`). */
   cliText: string;
   /** Full structured report (parts, contacts, framing, temporal issues, warnings). */
   report: Record<string, unknown>;
@@ -79,7 +79,8 @@ export class Scene {
   summary(): SceneSummary;
   summaryText(): string;
   materials(): Record<string, Record<string, unknown>>;
-  lint(): LintResult;
+  /** Framing is judged for a width x height picture (default 800 x 600, as the CLI). */
+  lint(opts?: { width?: number; height?: number }): LintResult;
   glb(): Uint8Array;
   renderStudio(opts?: { width?: number; height?: number; view?: StudioView; frame?: number }): Uint8Array;
   renderFilmstrip(opts?: { width?: number; height?: number }): Uint8Array;
