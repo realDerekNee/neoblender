@@ -117,8 +117,17 @@ def _hidden_collections():
 HIDDEN_COLLECTIONS = _hidden_collections()
 
 
+# An animation keeps what any frame shows: parts keyed visible later stay in the file, hidden until then.
+ever_shown = set()
+if ANIM and sc.frame_end > sc.frame_start:
+    for f in range(sc.frame_start, sc.frame_end + 1, 1):
+        sc.frame_set(f)
+        ever_shown.update(o.name for o in sc.objects if not o.hide_render)
+    sc.frame_set(FRAME)
+
+
 def renders(o):
-    if o.hide_render or o.name not in vl.objects:
+    if (o.hide_render and o.name not in ever_shown) or o.name not in vl.objects:
         return False
     return not any(c.name in HIDDEN_COLLECTIONS for c in o.users_collection)
 
@@ -219,6 +228,23 @@ if ANIM:
                 animated.add(o.name)
                 break
             p = p.parent
+
+# Parts the film shows and hides by keyframe (hide_render): glTF has no visibility track, so the
+# viewer gets the switches as [frame, visible] lists.
+visibility = {}
+if ANIM and sc.frame_end > sc.frame_start:
+    seen = {o.name: [] for o in meshes}
+    for f in range(sc.frame_start, sc.frame_end + 1):
+        sc.frame_set(f)
+        for o in meshes:
+            v = 0 if o.hide_render else 1
+            k = seen[o.name]
+            if not k or k[-1][1] != v:
+                k.append([f, v])
+    visibility = {n: k for n, k in seen.items() if len(k) > 1}
+    sc.frame_set(FRAME)
+    if visibility:
+        note(f"{len(visibility)} objects switch visibility during the film")
 
 
 # ------------------------------------------------------------------ material analysis
@@ -1295,7 +1321,9 @@ if sc.camera:
         for f in range(sc.frame_start, sc.frame_end + 1, PATH_STEP):
             sc.frame_set(f)
             r = cam_record(sc.camera)
-            path.append([f] + r["position"] + r["forward"] + r["up"] + [r["fov_y_deg"]])
+            # Focus distance and f-stop ride along: films pull focus as the camera moves.
+            path.append([f] + r["position"] + r["forward"] + r["up"] + [r["fov_y_deg"],
+                         round(r["focus"], 4) if r["focus"] else -1, r["fstop"] or 0])
         sc.frame_set(FRAME)
     if len(set(tuple(p[1:]) for p in path)) <= 1:
         path = []
@@ -1376,7 +1404,7 @@ info = {
     "view": {"transform": vs.view_transform, "look": vs.look, "exposure": vs.exposure, "gamma": vs.gamma},
     "camera": camera,
     "unit_scale": sc.unit_settings.scale_length,
-    "path": {"step": PATH_STEP, "fields": "frame,pos3,fwd3,up3,fov_y_deg", "keys": path},
+    "path": {"step": PATH_STEP, "fields": "frame,pos3,fwd3,up3,fov_y_deg,focus,fstop", "keys": path},
     "lights": lights,
     "world": {"color": world["color"], "strength": world["strength"], "file": "world.hdr",
               "hdri": bool(world["hdri"]), "rotation_deg": world["rotation_deg"], "sky": sky},
@@ -1392,6 +1420,10 @@ info = {
               "transparent_materials": sorted(alpha_mats)},
     "bounds": [list(lo), list(hi)],
     "animated": sorted(animated),
+    "visibility": visibility,
+    # The film's motion blur, for the viewer's still frame (shutter in frames).
+    "motion_blur": ({"shutter": sc.render.motion_blur_shutter, "position": sc.render.motion_blur_position}
+                    if ANIM and animated and sc.render.use_motion_blur else None),
     "stats": {"objects": len(meshes), "faces": sum(len(o.data.polygons) for o in meshes),
               "materials": {k: sum(1 for v in kinds.values() if v == k) for k in ("const", "image", "bake")}},
     "log": log,
