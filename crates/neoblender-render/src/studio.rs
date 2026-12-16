@@ -44,15 +44,16 @@ impl Default for StudioOptions {
 }
 
 #[derive(Clone, Copy)]
-struct ViewCamera {
-    eye: Vec3,
-    right: Vec3,
-    up: Vec3,
-    forward: Vec3,
+pub(crate) struct ViewCamera {
+    pub(crate) eye: Vec3,
+    pub(crate) right: Vec3,
+    pub(crate) up: Vec3,
+    pub(crate) forward: Vec3,
     view_proj: Mat4,
-    is_ortho: bool,
-    half_w: f64,
-    half_h: f64,
+    pub(crate) is_ortho: bool,
+    /// Half extent of the view: world units for an orthographic camera, tan(half angle) for a perspective one.
+    pub(crate) half_w: f64,
+    pub(crate) half_h: f64,
 }
 
 impl ViewCamera {
@@ -106,7 +107,7 @@ impl ViewCamera {
 
     /// World-space ray origin & unit direction for pixel `(px + 0.5, py + 0.5)`.
     #[inline]
-    fn pixel_ray(&self, ndc_x: f64, ndc_y: f64) -> (Vec3, Vec3) {
+    pub(crate) fn pixel_ray(&self, ndc_x: f64, ndc_y: f64) -> (Vec3, Vec3) {
         if self.is_ortho {
             let ro = self.eye + self.right * (ndc_x * self.half_w) + self.up * (ndc_y * self.half_h);
             (ro, self.forward)
@@ -187,7 +188,7 @@ fn build_iso_fit(aabb: &Aabb, aspect: f64) -> ViewCamera {
     ViewCamera::build_persp(eye, center, Vec3::Z, fov_y, aspect, near, far)
 }
 
-fn build_view_camera(
+pub(crate) fn build_view_camera(
     scene: &Scene,
     frame: &EvaluatedFrame,
     view: StudioView,
