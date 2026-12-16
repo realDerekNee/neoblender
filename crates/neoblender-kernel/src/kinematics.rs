@@ -1,7 +1,7 @@
 use crate::ik::{self, bone_rest_frame, Mat3};
 use neoblender_ir::{
-    Aabb, AnimChannel, AnimTrack, AutoFrameSpec, Camera, Constraint, Easing, EvaluatedFrame, Keyframe, Mat4, Quat, Rig,
-    Scene, TriMesh, Vec3,
+    Aabb, AnimChannel, AnimTrack, Camera, Constraint, Easing, EvaluatedFrame, Keyframe, Mat4, Quat, Rig, Scene,
+    TriMesh, Vec3,
 };
 use std::collections::{BTreeMap, HashMap, HashSet};
 
@@ -151,13 +151,7 @@ pub fn evaluate_frame(scene: &Scene, frame: f64) -> EvaluatedFrame {
         .iter()
         .any(|t| matches!(t.channel, AnimChannel::CameraPos) && (t.target_id == cam.id || t.target_id == "main"));
     if !has_anim_cam {
-        if let Some(af) = &cam.auto_frame {
-            let target_box = framing_box(scene, &object_aabb, scene_aabb, &af.target_ids);
-            if let Some((position, target)) = auto_frame_pose(&cam, af, target_box) {
-                cam.target = target;
-                cam.position = position;
-            }
-        }
+        auto_frame_camera(scene, &mut cam, &object_aabb, scene_aabb);
     }
 
     EvaluatedFrame {
@@ -204,10 +198,13 @@ pub fn framing_box(scene: &Scene, object_aabb: &BTreeMap<String, Aabb>, scene_aa
     target_box
 }
 
-/// Auto-framed `(position, target)` of `cam` around `target_box` (`None` for an invalid box).
-fn auto_frame_pose(cam: &Camera, af: &AutoFrameSpec, target_box: Aabb) -> Option<([f64; 3], [f64; 3])> {
+/// `cam(..., frame=...)`: aim the camera at its [`framing_box`] from its azimuth / elevation, at the distance that
+/// gives the requested fill. No change without auto-framing or when nothing framed is visible.
+fn auto_frame_camera(scene: &Scene, cam: &mut Camera, object_aabb: &BTreeMap<String, Aabb>, scene_aabb: Aabb) {
+    let Some(af) = &cam.auto_frame else { return };
+    let target_box = framing_box(scene, object_aabb, scene_aabb, &af.target_ids);
     if !target_box.is_valid() {
-        return None;
+        return;
     }
     let center = target_box.center();
     let radius = (target_box.diagonal() * 0.5).max(0.1);
@@ -217,50 +214,42 @@ fn auto_frame_pose(cam: &Camera, af: &AutoFrameSpec, target_box: Aabb) -> Option
     let az = af.azimuth_deg.to_radians();
     let el = af.elevation_deg.to_radians();
     let dir = Vec3::new(el.cos() * az.sin(), -el.cos() * az.cos(), el.sin());
-    Some(((center + dir * dist).to_array(), center.to_array()))
+    cam.target = center.to_array();
+    cam.position = (center + dir * dist).to_array();
 }
 
-/// Eye, look-at target and up vector of camera `cam_id` (the active camera when `None`) at an evaluated frame, as
-/// rendered: animated position / target tracks, else auto-framing, else the stored pose. `None` when the scene has
-/// no camera or none with that id.
-pub fn camera_pose(scene: &Scene, ev: &EvaluatedFrame, cam_id: Option<&str>) -> Option<(Vec3, Vec3, Vec3)> {
-    let active = scene.cameras.first()?;
-    let cam = match cam_id {
-        None => active,
-        Some(id) => scene.cameras.iter().find(|c| c.id == id)?,
-    };
-    let up = Vec3::from_array(cam.up_at(ev.frame));
-    if cam.id == active.id {
-        return Some((Vec3::from_array(ev.camera_pos), Vec3::from_array(ev.camera_target), up));
+/// Camera `id` (or the active camera for `None`) with its animated or auto-framed position and target at the
+/// evaluated frame. [`evaluate_frame`] resolves only the active camera; this does the same for any camera.
+pub fn camera_at(scene: &Scene, ev: &EvaluatedFrame, id: Option<&str>) -> Option<Camera> {
+    let active = scene.active_camera();
+    if id.is_none_or(|id| id == active.id) {
+        let mut cam = active;
+        cam.position = ev.camera_pos;
+        cam.target = ev.camera_target;
+        return Some(cam);
     }
-    // An inactive camera: the same rules as `evaluate_frame` applies to the active one (minus the "main" alias).
-    let (mut position, mut target) = (cam.position, cam.target);
+    let mut cam = scene.cameras.iter().find(|c| Some(c.id.as_str()) == id)?.clone();
     let mut animated = false;
     for track in scene.animations.iter().filter(|t| t.target_id == cam.id) {
         match track.channel {
             AnimChannel::CameraPos => {
                 animated = true;
                 if let Some(v) = track.sample(ev.frame) {
-                    position = v;
+                    cam.position = v;
                 }
             }
             AnimChannel::CameraTarget => {
                 if let Some(v) = track.sample(ev.frame) {
-                    target = v;
+                    cam.target = v;
                 }
             }
             _ => {}
         }
     }
     if !animated {
-        if let Some(af) = &cam.auto_frame {
-            let target_box = framing_box(scene, &ev.object_aabb, ev.scene_aabb, &af.target_ids);
-            if let Some((p, t)) = auto_frame_pose(cam, af, target_box) {
-                (position, target) = (p, t);
-            }
-        }
+        auto_frame_camera(scene, &mut cam, &ev.object_aabb, ev.scene_aabb);
     }
-    Some((Vec3::from_array(position), Vec3::from_array(target), up))
+    Some(cam)
 }
 
 fn resolve_object_world(

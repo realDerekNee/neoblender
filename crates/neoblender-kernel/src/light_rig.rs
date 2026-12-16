@@ -22,7 +22,7 @@
 //! requested value.
 
 use crate::bvh::{MeshBvh, RayHit};
-use crate::kinematics::{camera_pose, framing_box};
+use crate::kinematics::{camera_at, framing_box};
 use crate::measure::world_mesh;
 use neoblender_ir::{Aabb, EvaluatedFrame, Light, LightKind, Ray, Scene, TriMesh, Vec3};
 use std::f64::consts::PI;
@@ -240,10 +240,12 @@ fn camera_eye(scene: &Scene, ev: &EvaluatedFrame, cam: Option<&str>) -> Result<(
     if scene.cameras.is_empty() {
         return Err("no camera: add cam(...) (anywhere in the script; lights resolve after it)".into());
     }
-    camera_pose(scene, ev, cam).ok_or_else(|| {
+    let c = camera_at(scene, ev, cam).ok_or_else(|| {
         let ids: Vec<&str> = scene.cameras.iter().map(|c| c.id.as_str()).collect();
         format!("no camera '{}' (cameras: {})", cam.unwrap_or(""), ids.join(", "))
-    })
+    })?;
+    let up = Vec3::from_array(c.up_at(ev.frame));
+    Ok((Vec3::from_array(c.position), Vec3::from_array(c.target), up))
 }
 
 /// Horizontal unit vectors of the camera's view of `center`: `toward` (azimuth 0, from the subject toward the
@@ -1134,36 +1136,6 @@ mod tests {
         let e = place_by_effect(&s, &ev, &at([0.3, -0.9, -0.35])).unwrap_err();
         assert!(e.contains("where 'floor' blocks it"), "{e}");
         assert!(place_by_effect(&s, &ev, &at([0.3, -0.9, 0.35])).is_ok());
-    }
-
-    #[test]
-    fn camera_pose_matches_the_rendered_camera() {
-        let mut s = Scene::new();
-        add(&mut s, "s", make_box(1.0, 2.0, 1.0), [0.3, 0.0, 0.5]);
-        let af = AutoFrameSpec {
-            target_ids: Vec::new(),
-            azimuth_deg: 30.0,
-            elevation_deg: 25.0,
-            fill: 0.72,
-        };
-        for id in ["a", "b"] {
-            s.cameras.push(Camera {
-                id: id.into(),
-                auto_frame: Some(af.clone()),
-                ..Camera::default()
-            });
-        }
-        cam_at(&mut s, "c", [1.0, -5.0, 2.0], [0.0, 0.0, 0.5]);
-        let ev = evaluate_frame(&s, 0.0);
-        let (eye, target, up) = camera_pose(&s, &ev, None).unwrap();
-        assert_eq!((eye.to_array(), target.to_array()), (ev.camera_pos, ev.camera_target));
-        assert_eq!(up, Vec3::Z);
-        // An inactive camera with the same framing resolves to the same pose as the active one.
-        let (eb, tb, _) = camera_pose(&s, &ev, Some("b")).unwrap();
-        assert_eq!((eb.to_array(), tb.to_array()), (ev.camera_pos, ev.camera_target));
-        let (ec, tc, _) = camera_pose(&s, &ev, Some("c")).unwrap();
-        assert_eq!((ec.to_array(), tc.to_array()), ([1.0, -5.0, 2.0], [0.0, 0.0, 0.5]));
-        assert!(camera_pose(&s, &ev, Some("zz")).is_none());
     }
 
     #[test]

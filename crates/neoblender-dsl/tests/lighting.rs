@@ -357,3 +357,20 @@ fn plain_lights_are_unchanged() {
         }
     );
 }
+
+#[test]
+fn rig_and_expectations_in_one_script() {
+    // Lights resolve before expectations are settled; a failure in either rolls the whole script back.
+    let src = format!(
+        "light_rig(vase)\nexpect(\"in_frame\", vase)\n{SET}cam(\"hero\", pos=(0, -6, 1.5), target=(0, 0, 0.4))"
+    );
+    let s = eval(&src);
+    assert_eq!(ids(&s), ["rig_key", "rig_fill", "rig_rim"]);
+    assert!(s.verify_expectations(None).unwrap().all_passed());
+    let mut s = SceneSession::new();
+    let e = s
+        .eval_script(&format!("light_rig(vase)\nexpect(\"in_frame\", vase)\n{SET}"), true)
+        .unwrap_err();
+    assert!(e.contains("no camera"), "{e}");
+    assert!(s.expectations().is_empty() && s.scene.lights.is_empty());
+}

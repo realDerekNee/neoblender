@@ -13,7 +13,8 @@
 use crate::bvh::MeshBvh;
 use crate::kinematics::evaluate_frame;
 use neoblender_ir::{
-    Aabb, CheckProfile, CheckReport, Mat4, MeshAnalysis, ObjectCheck, Ray, Scene, TriMesh, UvStats, Vec3, WallThickness,
+    Aabb, CheckProfile, CheckReport, Mat4, MeshAnalysis, ObjectCheck, Ray, Scene, SceneObject, TriMesh, UvStats, Vec3,
+    WallThickness,
 };
 use rayon::prelude::*;
 use std::collections::{BTreeSet, HashMap};
@@ -501,6 +502,11 @@ fn linear_part(m: &Mat4) -> Mat4 {
 
 /// Check every visible mesh object of the scene for the given profile.
 pub fn check_scene(scene: &Scene, opts: &CheckOptions) -> CheckReport {
+    check_objects(scene, opts, |_| true)
+}
+
+/// [`check_scene`] restricted to the visible mesh objects `keep` accepts (`expect("check", a)`).
+pub fn check_objects(scene: &Scene, opts: &CheckOptions, keep: impl Fn(&SceneObject) -> bool) -> CheckReport {
     let frame = opts.frame.unwrap_or(scene.timeline.start_frame as f64);
     let ev = evaluate_frame(scene, frame);
     let profile = opts.profile;
@@ -511,7 +517,7 @@ pub fn check_scene(scene: &Scene, opts: &CheckOptions) -> CheckReport {
     let objects: Vec<_> = scene
         .objects
         .values()
-        .filter(|o| o.visible && scene.meshes.contains_key(&o.mesh_id))
+        .filter(|o| o.visible && scene.meshes.contains_key(&o.mesh_id) && keep(o))
         .collect();
     // Instances share a mesh: analyse each mesh once.
     let mesh_ids: BTreeSet<&str> = objects.iter().map(|o| o.mesh_id.as_str()).collect();
