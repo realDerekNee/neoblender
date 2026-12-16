@@ -7,6 +7,7 @@
 //!   orientation, UVs, print size) and device budgets.
 //! - `neoblender measure <scene> --between a b | --ray o d | --bounds a`: exact distance, overlap, ray cast, bounds.
 //! - `neoblender compare <scene> --ref picture.png`: how the silhouette at one view matches a reference picture.
+//! - `neoblender fetch <https-url> --kind ...`: the safe download step (see [`fetch`]).
 //! - `neoblender mcp`: start the 5-tool Model Context Protocol stdio server.
 //! - `neoblender serve [--port 8765]`: start the persistent HTTP worker.
 //! - `neoblender blender <status|shutdown>`: manage the persistent headless Blender bridge daemon.
@@ -17,6 +18,7 @@ mod check;
 mod compare;
 mod daemon;
 mod device;
+pub mod fetch;
 mod http;
 mod mcp;
 #[cfg(feature = "portable-math")]
@@ -114,6 +116,8 @@ fn startup_crash_details(e: &str) -> Option<serde_json::Value> {
 fn error_info(e: &str) -> (&'static str, &'static str) {
     if e.starts_with("DSL: ") {
         ("DSL", "Check the DSL function names and syntax in README.md and SKILL.md, or run neoblender skill; use neoblender eval --lint after correcting the script.")
+    } else if e.starts_with(fetch::REFUSED_PREFIX) {
+        ("FETCH", "Nothing was saved; error.details.refusal says why. scheme/url/userinfo: give a plain https:// URL. address_private: only public internet hosts. wrong_type/executable: the URL did not return the declared --kind (often a sign-in or error page). too_large: --max-mb (at most 512) or a smaller file. offline/tls/timeout/http_*: network or server side. no_curl: install curl 7.63+.")
     } else if e.contains("native bpy unsupported") && e.contains("factory objects retained") {
         ("BPY_FACTORY_OBJECTS", "For a new authored script, add bpy.ops.wm.read_factory_settings(use_empty=True) before creating objects; for an existing project, remove --native-only to preserve its contents and use Blender.")
     } else if e.contains("native bpy unsupported") {
@@ -188,6 +192,7 @@ pub(crate) fn run_main(mut args: Vec<String>) -> i32 {
             | "check"
             | "measure"
             | "compare"
+            | "fetch"
     ) && args.iter().any(|a| a == "--json");
     if wants_json {
         args.retain(|a| a != "--json");
@@ -206,7 +211,7 @@ pub(crate) fn run_main(mut args: Vec<String>) -> i32 {
         if let Err(ref e) = result {
             let (code, hint) = error_info(e);
             report["error"] = serde_json::json!({"code": code, "message": e, "hint": hint});
-            if let Some(details) = startup_crash_details(e) {
+            if let Some(details) = startup_crash_details(e).or_else(|| fetch::refusal_details(e)) {
                 report["error"]["details"] = details;
             }
         }
@@ -225,7 +230,17 @@ fn run(args: &[String]) -> Result<(), String> {
 
     if matches!(
         args[1].as_str(),
-        "eval" | "render" | "bpy" | "three" | "inspect" | "blender" | "daemon" | "check" | "measure" | "compare"
+        "eval"
+            | "render"
+            | "bpy"
+            | "three"
+            | "inspect"
+            | "blender"
+            | "daemon"
+            | "check"
+            | "measure"
+            | "compare"
+            | "fetch"
     ) && args[2..].iter().any(|a| a == "--help" || a == "-h")
     {
         print_usage();
@@ -254,6 +269,7 @@ fn run(args: &[String]) -> Result<(), String> {
         "check" => check::cmd_check(&args[2..]),
         "measure" => check::cmd_measure(&args[2..]),
         "compare" => compare::cmd_compare(&args[2..]),
+        "fetch" => fetch::cmd_fetch(&args[2..]),
         "mcp" => {
             neoblender_render::prepare_persistent();
             mcp::run_mcp_stdio()
@@ -1086,6 +1102,10 @@ USAGE:
                    [--frame F] [--out compare.png] [--json]
                            Silhouette vs a reference picture's subject: overlap (IoU), edge distances,
                            the farthest gaps as 3D moves; fit (default for front/right/top) ignores framing
+  neoblender fetch <https-url> --kind image|texture|hdri|model|other [--dir assets/downloads]
+                   [--name NAME] [--max-mb 512] [--json]
+                           Download one file safely: https, public hosts only, type checked from the
+                           bytes against --kind, saved under a new plain name; never opened or run
   neoblender mcp                   Start ultra-compact 5-tool MCP server on stdio
   neoblender serve [--port 8765]   Start lightweight HTTP worker daemon
   neoblender blender ping|shutdown Manage persistent headless Blender 5.x worker

@@ -58,5 +58,15 @@ role's GPU format with the full mip chain, bones, influences, morph targets, fil
 later profile replacing one with the same id, and no verdict without a budget. Only the design was borrowed; no
 angelo source code was looked at or copied. NeoBlender's implementation, formats and the shipped budgets are its own.
 
+The safe download step (`neoblender fetch`; `crates/neoblender-cli/src/fetch/`) follows the design of angelo's file
+download tool, which only saves a file and never opens, runs or imports it: https only with no user name or password,
+the host resolved once and every answer required to be a public address (loopback, private, link-local, shared,
+multicast, reserved and unique-local ranges refused, including IPv4 carried in IPv6), the connection pinned to the
+checked address, redirects re-checked the same way and limited in number and port, a size cap and time limits, the
+file type sniffed from the bytes and checked against the kind the caller asked for (executables, scripts and HTML
+pages always refused), and the file written under a hidden temporary name, then placed under a cleaned name that
+never overwrites, with nothing left behind on failure. Only the design was borrowed; no angelo source code was read
+or copied. NeoBlender's implementation is its own and drives the system `curl` for the transfer.
+
 angelo (<https://github.com/call-me-sensei-app/angelo>) is Copyright Hyperbond Studio Pte. Ltd. (Call Me Sensei)
 and, as a whole, licensed under the GNU General Public License, version 3 or later.
