@@ -844,7 +844,7 @@ impl SceneSession {
             let turbidity = num("turbidity")?.unwrap_or(Sky::default().turbidity as f64);
             if !(1.0..=10.0).contains(&turbidity) {
                 return Err(format!(
-                    "env(\"sky\", turbidity={turbidity}): turbidity is 1 (clean air) .. 10 (very hazy); 2-3 is a clear day"
+                    "env(\"sky\", turbidity={turbidity}): turbidity is 1 (clean air) .. 10 (very hazy); 1.2 is very clean, 2 clear, 3 light haze"
                 ));
             }
             let ground_albedo =

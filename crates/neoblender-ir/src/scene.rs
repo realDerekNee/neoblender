@@ -700,7 +700,8 @@ pub struct Environment {
 pub struct Sky {
     /// Unit vector toward the sun (Z up): the scene's sun light reversed. Set from that light by the DSL.
     pub sun_dir: [f64; 3],
-    /// Turbidity: 1 clean air (Rayleigh only), 2 very clear, 3 clear, 6 hazy, 10 very hazy.
+    /// Turbidity (Preetham's scale through the Angstrom relation): 1 clean air (Rayleigh only), 1.2 very clean (about
+    /// Blender's Sky Texture at `aerosol_density=1`), 2 clear, 3 light haze, 6 hazy, 10 very hazy.
     pub turbidity: f32,
     /// Lambert albedo (linear RGB) of the ground below the horizon; it also lights the sky from below.
     pub ground_albedo: [f32; 3],
@@ -711,7 +712,7 @@ impl Default for Sky {
         Self {
             // 45 deg up in the south-east.
             sun_dir: [0.5, -0.5, std::f64::consts::FRAC_1_SQRT_2],
-            turbidity: 2.2,
+            turbidity: 1.2,
             ground_albedo: [0.3, 0.3, 0.3],
         }
     }

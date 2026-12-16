@@ -43,14 +43,14 @@ fn sun_by_place_and_time() {
     );
     assert_eq!(angle, 0.53, "the real sun's angular size");
     // Colour and energy: the default sky's air at that elevation, red-heavy and dim (golden hour).
-    let e = Atmosphere::new(2.2, [0.3; 3]).sun_irradiance(p.elevation_deg);
+    let e = Atmosphere::new(1.2, [0.3; 3]).sun_irradiance(p.elevation_deg);
     assert!((l.energy as f64 - e[0]).abs() < 1e-5, "{} vs {e:?}", l.energy);
     assert!(
-        l.color[0] == 1.0 && l.color[1] < 0.6 && l.color[2] < 0.2,
+        l.color[0] == 1.0 && l.color[1] < 0.7 && l.color[2] < 0.2,
         "{:?}",
         l.color
     );
-    assert!(l.energy < 1.0);
+    assert!(l.energy < 2.0);
     assert!(s.warnings().is_empty(), "{:?}", s.warnings());
     // A high sun is brighter and whiter.
     let noon = eval("light_sun(\"sun\", lat=29.9792, lon=31.1342, date=\"2026-06-21\", time=\"12:30\", utc=3)");
@@ -103,10 +103,10 @@ fn sky_follows_the_sun_light() {
     let sky = a.scene.environment.sky.clone().unwrap();
     let (_, dir, _) = sun(&a, "sun");
     assert!(close(sky.sun_dir, dir.map(|v| -v), 1e-12));
-    assert_eq!(sky.turbidity, 2.2);
+    assert_eq!(sky.turbidity, 1.2);
     // The sky brings the haze of its own air.
     let haze = a.scene.environment.haze.clone().unwrap();
-    assert!((haze.visibility as f64 - Atmosphere::new(2.2, [0.3; 3]).visibility()).abs() < 1.0);
+    assert!((haze.visibility as f64 - Atmosphere::new(1.2, [0.3; 3]).visibility()).abs() < 1.0);
     assert_eq!(haze.fog_visibility, 0.0);
     // A plain sun works too, and later turns move the sky along.
     let mut s = eval("light_sun(\"key\", dir=(0, 1, -1))\nenv(\"sky\", turbidity=4, ground=#808080)");

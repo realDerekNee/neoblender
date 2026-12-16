@@ -1,4 +1,5 @@
-//! Aerial perspective for still renders: haze and ground fog, applied to the linear image before tone mapping.
+//! What camera rays see on top of the traced image, for still renders: haze and ground fog, and the sun disc of a
+//! physical sky. Applied to the linear image after the denoiser, before tone mapping.
 //!
 //! Per pixel, four camera rays (2 x 2 inside the pixel) find their first surface in the CPU BVH, built from the
 //! same triangles every backend traces. Each ray's optical depth through two exponential layers over the ground
@@ -7,8 +8,14 @@
 //! physical sky, a preset or an HDRI alike), so distant surfaces fade into the sky behind them. A ray that misses
 //! sees the world itself, whose sky already holds the haze: only the ground fog veils it.
 //!
-//! This runs on the CPU after the trace and the denoiser, so Metal, CUDA and CPU renders get the same fog from the
-//! same inputs, and the denoiser sees the clean image. Pinhole rays: depth of field is not followed.
+//! The sun disc of `env("sky")`: the sky map leaves the disc out and the sun light does all of the sun's lighting,
+//! so the disc is added here for camera rays only (nothing is lit twice). Pixels around the sun's image take 4 x 4
+//! rays; a ray that reaches the sky inside the disc adds the disc's radiance (the light's irradiance over its solid
+//! angle, with limb darkening), dimmed by the ground fog.
+//!
+//! This runs on the CPU after the trace and the denoiser, so Metal, CUDA and CPU renders get the same fog and the
+//! same sun from the same inputs, and the denoiser sees the clean image. Pinhole rays: depth of field is not
+//! followed.
 //!
 //! Aerial haze for a place and time follows the design of angelo's "Sky and Sun" (call-me-sensei-app/angelo,
 //! GPL-3.0); only the idea was borrowed, no angelo code. See THIRD_PARTY_NOTICES.md.
@@ -16,7 +23,7 @@
 use crate::bvh::Bvh;
 use crate::envmap::EnvMap;
 use neoblender_ir::sky::KOSCHMIEDER;
-use neoblender_ir::{Environment, Haze};
+use neoblender_ir::{EnvPreset, Environment, Haze, LightKind, Scene};
 use rayon::prelude::*;
 use std::f64::consts::TAU;
 
@@ -153,7 +160,7 @@ pub(crate) struct HazeField {
 }
 
 /// Does this world ask for haze or ground fog at all?
-pub(crate) fn wanted(env: &Environment) -> bool {
+pub(crate) fn haze_wanted(env: &Environment) -> bool {
     env.haze.as_ref().is_some_and(|h| {
         (h.visibility > 0.0 && h.visibility.is_finite()) || (h.fog_visibility > 0.0 && h.fog_visibility.is_finite())
     })
@@ -170,7 +177,7 @@ impl HazeField {
         w: u32,
         h: u32,
     ) -> Option<Self> {
-        let haze = env.haze.as_ref().filter(|_| wanted(env))?;
+        let haze = env.haze.as_ref().filter(|_| haze_wanted(env))?;
         let layers = Layers::new(haze);
         let eye = cam.eye.map(|v| v as f64);
         if layers.fog.0 <= 0.0 {
@@ -238,6 +245,154 @@ impl HazeField {
                     p[k] = p[k] * t + a[k];
                 }
             });
+    }
+}
+
+/// Limb darkening of the sun's disc, linear law `I(mu) / I(centre) = 1 - LIMB_U (1 - mu)` (about 0.6 in visible light).
+const LIMB_U: f32 = 0.6;
+
+#[inline]
+fn norm3(v: [f32; 3]) -> [f32; 3] {
+    let l = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt().max(1e-20);
+    v.map(|c| c / l)
+}
+
+#[inline]
+fn dot3(a: [f32; 3], b: [f32; 3]) -> f32 {
+    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+}
+
+/// The sun disc of an `env("sky")` world as camera rays see it.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct SunDisc {
+    dir: [f32; 3],
+    cos_r: f32,
+    sin_r: f32,
+    /// Radiance at the disc's centre: the sun light's irradiance over the disc's solid angle, scaled so the
+    /// limb-darkened disc integrates back to that irradiance.
+    centre: [f32; 3],
+}
+
+impl SunDisc {
+    /// The disc of the sun light the sky follows (the one whose direction is the sky's sun), its size from the
+    /// light's angle; `None` for other worlds or when that light is gone.
+    pub(crate) fn of(scene: &Scene) -> Option<Self> {
+        let env = &scene.environment;
+        if env.preset != EnvPreset::Sky || env.hdri_path.is_some() {
+            return None;
+        }
+        let s = env.sky.as_ref()?.sun_dir;
+        let dir = norm3([s[0] as f32, s[1] as f32, s[2] as f32]);
+        let (light, angle) = scene.lights.iter().find_map(|l| match l.kind {
+            LightKind::Sun { direction, angle_deg } => {
+                let d = norm3([-direction[0] as f32, -direction[1] as f32, -direction[2] as f32]);
+                (dot3(d, dir) > 0.99999).then_some((l, angle_deg))
+            }
+            _ => None,
+        })?;
+        let r = ((angle as f32).clamp(0.05, 10.0) * 0.5).to_radians();
+        let omega = std::f32::consts::TAU * (1.0 - r.cos());
+        let e = light.color.map(|c| c * light.energy.max(0.0));
+        if e.iter().all(|&c| c <= 0.0) || dir[2] < -r.sin() {
+            return None;
+        }
+        Some(Self {
+            dir,
+            cos_r: r.cos(),
+            sin_r: r.sin(),
+            centre: e.map(|c| c / (omega * (1.0 - LIMB_U / 3.0))),
+        })
+    }
+
+    /// The disc's centre in pixels and a radius that covers it, when any of it can be in the frame.
+    fn on_screen(&self, cam: &CameraRays, w: u32, h: u32) -> Option<(f32, f32, f32)> {
+        let k = dot3(self.dir, cam.fwd);
+        if k < 0.05 {
+            return None;
+        }
+        let sx = dot3(self.dir, cam.right) / (k * cam.half_w);
+        let sy = dot3(self.dir, cam.up) / (k * cam.half_h);
+        let (px, py) = ((sx + 1.0) * 0.5 * w as f32, (1.0 - sy) * 0.5 * h as f32);
+        let rad = self.sin_r / (k * k) / (2.0 * cam.half_w / w as f32) * 1.5 + 2.0;
+        let inside = px + rad >= 0.0 && px - rad <= w as f32 && py + rad >= 0.0 && py - rad <= h as f32;
+        inside.then_some((px, py, rad))
+    }
+
+    /// Radiance toward unit direction `d`, `None` outside the disc or below the horizon.
+    fn radiance(&self, d: [f32; 3]) -> Option<[f32; 3]> {
+        let c = dot3(d, self.dir);
+        if c < self.cos_r || d[2] < 0.0 {
+            return None;
+        }
+        let sin_t = (1.0 - c * c).max(0.0).sqrt();
+        let mu = (1.0 - (sin_t / self.sin_r).powi(2)).max(0.0).sqrt();
+        let limb = 1.0 - LIMB_U * (1.0 - mu);
+        Some(self.centre.map(|v| v * limb))
+    }
+}
+
+/// Is there anything for [`CameraPost`] to do: haze or ground fog, or a sky's sun disc in the frame?
+pub(crate) fn wanted(scene: &Scene, cam: &CameraRays, w: u32, h: u32) -> bool {
+    haze_wanted(&scene.environment) || SunDisc::of(scene).is_some_and(|s| s.on_screen(cam, w, h).is_some())
+}
+
+/// Haze / fog per pixel and the sun disc's additions, applied together after the denoiser.
+pub(crate) struct CameraPost {
+    haze: Option<HazeField>,
+    disc: Vec<(usize, [f32; 3])>,
+}
+
+impl CameraPost {
+    pub(crate) fn compute(scene: &Scene, map: &EnvMap, bvh: &Bvh, cam: &CameraRays, w: u32, h: u32) -> Option<Self> {
+        let env = &scene.environment;
+        let haze = HazeField::compute(env, map, bvh, cam, w, h);
+        let mut disc = Vec::new();
+        if let Some(sun) = SunDisc::of(scene) {
+            if let Some((cx, cy, rad)) = sun.on_screen(cam, w, h) {
+                let fog = env.haze.as_ref().filter(|_| haze_wanted(env)).map(Layers::new);
+                let (x0, x1) = ((cx - rad).floor().max(0.0) as u32, ((cx + rad).ceil() as u32).min(w));
+                let (y0, y1) = ((cy - rad).floor().max(0.0) as u32, ((cy + rad).ceil() as u32).min(h));
+                const N: u32 = 4;
+                for py in y0..y1 {
+                    for px in x0..x1 {
+                        let mut acc = [0.0f32; 3];
+                        for sy_i in 0..N {
+                            for sx_i in 0..N {
+                                let fx = px as f32 + (sx_i as f32 + 0.5) / N as f32;
+                                let fy = py as f32 + (sy_i as f32 + 0.5) / N as f32;
+                                let sx = (2.0 * fx / w as f32 - 1.0) * cam.half_w;
+                                let sy = (1.0 - 2.0 * fy / h as f32) * cam.half_h;
+                                let d = norm3(std::array::from_fn(|k| cam.fwd[k] + cam.right[k] * sx + cam.up[k] * sy));
+                                let Some(l) = sun.radiance(d) else { continue };
+                                if bvh.intersect(cam.eye, d, 1e-4, f32::INFINITY).is_some() {
+                                    continue;
+                                }
+                                let t = fog.map_or(1.0, |f| f.to_sky(cam.eye[2] as f64, d[2] as f64) as f32);
+                                for k in 0..3 {
+                                    acc[k] += l[k] * t / (N * N) as f32;
+                                }
+                            }
+                        }
+                        if acc.iter().any(|&v| v > 0.0) {
+                            disc.push(((py * w + px) as usize, acc));
+                        }
+                    }
+                }
+            }
+        }
+        (haze.is_some() || !disc.is_empty()).then_some(Self { haze, disc })
+    }
+
+    /// Haze (`L * T + in-scatter`), then the sun disc, in place on the linear (pre tone mapping) image.
+    pub(crate) fn apply(&self, img: &mut [[f32; 3]]) {
+        if let Some(h) = &self.haze {
+            h.apply(img);
+        }
+        for &(i, add) in &self.disc {
+            for k in 0..3 {
+                img[i][k] += add[k];
+            }
+        }
     }
 }
 
@@ -320,8 +475,10 @@ mod tests {
                 }
             }
         }
-        let cos = at[0] * toward[0] + at[1] * toward[1] + at[2] * toward[2];
-        assert!(cos.acos().to_degrees() < 6.0, "brightest sky {at:?} vs sun {toward:?}");
+        // In clean air the brightest sky is the horizon glow under the sun: compare azimuths.
+        let az = |v: [f32; 3]| v[1].atan2(v[0]).to_degrees();
+        let daz = (az(at) - az(toward) + 540.0).rem_euclid(360.0) - 180.0;
+        assert!(daz.abs() < 6.0, "brightest sky {at:?} vs sun {toward:?}");
         // And it is the direction the renderer's lookup uses: the map evaluated toward the sun beats the opposite.
         let back = [-toward[0], -toward[1], toward[2]];
         assert!(map.eval(toward)[0] > 5.0 * map.eval(back)[0]);
@@ -413,6 +570,72 @@ mod tests {
             px(&clear, 12, y_wall)
         );
         assert_eq!(px(&hazy, 12, y_sky), px(&clear, 12, y_sky));
+    }
+
+    /// The sky's sun disc for camera rays: it integrates back to the sun light's irradiance, hides behind geometry,
+    /// and is not in the world map that lights the scene (nothing is lit twice).
+    #[test]
+    fn sun_disc_is_for_camera_rays_only() {
+        let post = |extra: &str| {
+            let scene = scene_of(&format!(
+                "light_sun(\"sun\", dir=(0, -1, -0.2), energy=2, angle=2)\nenv(\"sky\")\n{extra}\
+                 cam(\"c\", pos=(0, 0, 1), target=(0, 10, 3), lens=50)"
+            ));
+            let ev = neoblender_kernel::evaluate_frame(&scene, 0.0);
+            let (bvh, _, _) = Bvh::from_scene(&scene, &ev);
+            let map = EnvMap::from_environment_sized(&scene.environment, 64, 32);
+            let f = [0.0f32, 10.0, 2.0];
+            let l = (f[0] * f[0] + f[1] * f[1] + f[2] * f[2]).sqrt();
+            let fwd = f.map(|v| v / l);
+            let right = norm3([fwd[1], -fwd[0], 0.0]);
+            let up = [
+                right[1] * fwd[2] - right[2] * fwd[1],
+                right[2] * fwd[0] - right[0] * fwd[2],
+                right[0] * fwd[1] - right[1] * fwd[0],
+            ];
+            let cam = CameraRays {
+                eye: [0.0, 0.0, 1.0],
+                fwd,
+                right,
+                up,
+                half_w: 0.36,
+                half_h: 0.36 * 180.0 / 320.0,
+            };
+            let disc = SunDisc::of(&scene).expect("sky sun");
+            (
+                CameraPost::compute(&scene, &map, &bvh, &cam, 320, 180),
+                disc,
+                map,
+                wanted(&scene, &cam, 320, 180),
+            )
+        };
+        let (p, disc, map, want) = post("");
+        let p = p.expect("the sun is in the frame");
+        assert!(want && p.haze.is_none());
+        // Sum of the disc over pixel solid angles (pixels near the image centre) = the light's irradiance.
+        let pix = (2.0 * 0.36 / 320.0) * (2.0 * 0.36 * 180.0 / 320.0 / 180.0);
+        let e: [f32; 3] = std::array::from_fn(|k| p.disc.iter().map(|(_, a)| a[k]).sum::<f32>() * pix);
+        assert!(
+            (e[0] - 2.0).abs() < 0.06 && (e[2] - 1.8).abs() < 0.06,
+            "disc integrates to {e:?}"
+        );
+        // The world map toward the sun holds only the sky's glow, thousands of times dimmer than the disc.
+        assert!(map.eval(disc.dir)[0] * 100.0 < disc.centre[0]);
+        // A wall in front hides it; looking away, there is nothing to add.
+        let (hidden, _, _, _) = post("w = box(40, 1, 40) | ground() | move(0, 30, 0)\n");
+        assert!(hidden.is_none_or(|p| p.disc.is_empty()));
+        let away = scene_of(
+            "light_sun(\"sun\", dir=(0, -1, -0.2))\nenv(\"sky\")\ncam(\"c\", pos=(0, 0, 1), target=(0, -10, 1))",
+        );
+        let cam = CameraRays {
+            eye: [0.0, 0.0, 1.0],
+            fwd: [0.0, -1.0, 0.0],
+            right: [-1.0, 0.0, 0.0],
+            up: [0.0, 0.0, 1.0],
+            half_w: 0.36,
+            half_h: 0.2,
+        };
+        assert!(SunDisc::of(&away).unwrap().on_screen(&cam, 320, 180).is_none());
     }
 
     #[test]

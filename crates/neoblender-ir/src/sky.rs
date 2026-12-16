@@ -241,10 +241,11 @@ pub fn format_clock(minutes: f64) -> String {
 // Atmosphere (spectral)
 // ---------------------------------------------------------------------------------------------------------------
 
-/// Irradiance of the sun above the atmosphere at `strength=1`, NeoBlender units (W/m2): 1361 W/m2 / 272.
+/// Irradiance (luminance-weighted) of the sun above the atmosphere at `strength=1`, NeoBlender units (W/m2):
+/// 1361 W/m2 / 272.
 pub const SUN_TOA: f64 = 5.0;
 /// Changes whenever the sky's radiance changes for the same settings (keys baked-map caches).
-pub const SKY_MODEL_VERSION: &str = "spectral8-v1";
+pub const SKY_MODEL_VERSION: &str = "spectral8-d65-v2";
 /// Planet radius (m).
 pub const EARTH_RADIUS: f64 = 6_360_000.0;
 /// Radius of the top of the atmosphere (m).
@@ -255,7 +256,7 @@ pub const AEROSOL_HEIGHT: f64 = 1200.0;
 pub const KOSCHMIEDER: f64 = 3.912;
 
 /// Spectral bands (centre wavelengths, nm, 40 nm wide) the light is carried in; converted to linear Rec.709 RGB
-/// through the CIE 1931 observer at the end, white-balanced on the sun above the atmosphere.
+/// (D65 white) through the CIE 1931 observer at the end.
 const NL: usize = 8;
 const BANDS_NM: [f64; NL] = [420.0, 460.0, 500.0, 540.0, 580.0, 620.0, 660.0, 700.0];
 const BAND_WIDTH_NM: f64 = 40.0;
@@ -301,16 +302,17 @@ fn cie_xyz(l: f64) -> [f64; 3] {
     ]
 }
 
-/// Per band, its share of linear Rec.709 R, G, B for sunlight above the atmosphere (each channel's shares sum
-/// to 1, so unattenuated sunlight is white): the band's integral of the colour matching functions weighted by
-/// the solar black body, through the XYZ -> Rec.709 (D65) matrix.
+/// Per band, its share of linear Rec.709 R, G, B (D65 white, as Blender's sky) for sunlight above the atmosphere:
+/// the band's integral of the colour matching functions weighted by the solar black body, through the
+/// XYZ -> Rec.709 matrix, scaled so that unattenuated sunlight has luminance 1. That sunlight is the 5778 K black
+/// body's slightly warm white, (1.11, 0.98, 0.91).
 fn band_weights() -> [Rgb; NL] {
     let planck = |l: f64| {
         let m = l * 1e-9;
         m.powi(-5) / ((1.438_777e-2 / (m * SUN_KELVIN)).exp() - 1.0)
     };
     let mut w = [[0.0; 3]; NL];
-    let mut total = [0.0; 3];
+    let mut luminance = 0.0;
     for (b, c) in BANDS_NM.iter().enumerate() {
         let mut xyz = [0.0; 3];
         for k in 0..40 {
@@ -325,13 +327,11 @@ fn band_weights() -> [Rgb; NL] {
             -0.9689 * xyz[0] + 1.8758 * xyz[1] + 0.0415 * xyz[2],
             0.0557 * xyz[0] - 0.2040 * xyz[1] + 1.0570 * xyz[2],
         ];
-        for i in 0..3 {
-            total[i] += w[b][i];
-        }
+        luminance += xyz[1];
     }
     for wb in &mut w {
-        for i in 0..3 {
-            wb[i] /= total[i];
+        for v in wb.iter_mut() {
+            *v /= luminance;
         }
     }
     w
@@ -988,9 +988,14 @@ mod tests {
             assert!((tau[k] - want).abs() < 2e-3 * want, "band {k}: {} vs {want}", tau[k]);
         }
         assert!((RAYLEIGH_550 * RAYLEIGH_HEIGHT - 0.108).abs() < 0.001);
-        // Sunlight above the atmosphere is white; the colour matching integrates to a neutral grey.
-        let white = clean.to_rgb(&[1.0; NL]);
-        assert!(white.iter().all(|c| (c - 1.0).abs() < 1e-12), "{white:?}");
+        // Sunlight above the atmosphere: luminance 1, the 5778 K black body's warm white in D65 Rec.709.
+        let sun = clean.to_rgb(&[1.0; NL]);
+        let lum = 0.2126 * sun[0] + 0.7152 * sun[1] + 0.0722 * sun[2];
+        assert!((lum - 1.0).abs() < 0.01, "{sun:?}");
+        assert!(
+            (sun[1] / sun[0] - 0.88).abs() < 0.02 && (sun[2] / sun[0] - 0.82).abs() < 0.03,
+            "{sun:?}"
+        );
         let clear = Atmosphere::new(3.0, [0.3; 3]);
         assert!((clear.visibility() - 21_600.0).abs() < 400.0, "{}", clear.visibility());
         assert!(Atmosphere::new(8.0, [0.3; 3]).visibility() < 8000.0);

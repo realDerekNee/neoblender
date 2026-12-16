@@ -3330,6 +3330,16 @@ pub fn render_pathtrace_with_stats(
         _ => (0.0, 1.0),
     };
 
+    // Camera-ray additions after the denoiser (crate::haze): haze / fog and the sky's sun disc.
+    let post_rays = crate::haze::CameraRays {
+        eye: eye_f,
+        fwd: fwd_f,
+        right: right_f,
+        up: up_f,
+        half_w,
+        half_h,
+    };
+    let post_wanted = crate::haze::wanted(scene, &post_rays, w, h);
     let mut ctx = Ctx {
         tris,
         cpu_bvh,
@@ -3434,10 +3444,8 @@ pub fn render_pathtrace_with_stats(
             gpu_denoise,
             // The display transform runs on the GPU too unless a CPU denoiser, the CPU bloom or the haze still has to
             // run.
-            ((!denoise || gpu_denoise)
-                && scene.environment.bloom.is_none()
-                && !crate::haze::wanted(&scene.environment))
-            .then_some((opts.view, opts.exposure)),
+            ((!denoise || gpu_denoise) && scene.environment.bloom.is_none() && !post_wanted)
+                .then_some((opts.view, opts.exposure)),
             adaptive,
         ) {
             Ok(g) => {
@@ -3492,9 +3500,10 @@ pub fn render_pathtrace_with_stats(
             )
         }
     };
-    // Aerial haze / ground fog (crate::haze): first hits from the CPU BVH of the same triangles, on every backend.
+    // Haze / ground fog and the sky's sun disc (crate::haze): first hits from the CPU BVH of the same triangles, on
+    // every backend.
     let tp = Instant::now();
-    let haze = if crate::haze::wanted(&scene.environment) {
+    let post = if post_wanted {
         let owned;
         let bvh = match ctx.cpu_bvh.get() {
             Some(b) => b,
@@ -3503,19 +3512,11 @@ pub fn render_pathtrace_with_stats(
                 &owned
             }
         };
-        let rays = crate::haze::CameraRays {
-            eye: eye_f,
-            fwd: fwd_f,
-            right: right_f,
-            up: up_f,
-            half_w,
-            half_h,
-        };
-        crate::haze::HazeField::compute(&scene.environment, &ctx.env, bvh, &rays, w, h)
+        crate::haze::CameraPost::compute(scene, &ctx.env, bvh, &post_rays, w, h)
     } else {
         None
     };
-    lap("haze", tp);
+    lap("haze+sun", tp);
     let trace_ms = t0.elapsed().as_secs_f64() * 1000.0 - pre_denoised.as_ref().map_or(0.0, |p| p.1);
     let (img, mut st) = finish_render(
         opts,
@@ -3530,7 +3531,7 @@ pub fn render_pathtrace_with_stats(
         used_device,
         transmissive,
         scene.environment.bloom.as_ref(),
-        haze.as_ref(),
+        post.as_ref(),
     );
     if used_device == "optix" && st.denoiser == "optix" {
         st.denoiser = cuda_denoiser;
@@ -4020,7 +4021,7 @@ fn finish_render(
     device: &'static str,
     transmissive: bool,
     bloom: Option<&neoblender_ir::BloomSettings>,
-    haze: Option<&crate::haze::HazeField>,
+    post: Option<&crate::haze::CameraPost>,
 ) -> (ImageBuffer, PathTraceStats) {
     let wu = w as usize;
     if let Some(p) = neoblender_ir::envvar::var_os("DUMP_AOV") {
@@ -4112,8 +4113,8 @@ fn finish_render(
         denoise_ms = t1.elapsed().as_secs_f64() * 1000.0;
     }
 
-    if let Some(haze) = haze {
-        haze.apply(&mut final_hdr);
+    if let Some(post) = post {
+        post.apply(&mut final_hdr);
     }
     if let Some(bloom) = bloom {
         crate::bloom::apply(&mut final_hdr, w as usize, h as usize, bloom);
