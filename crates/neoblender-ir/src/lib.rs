@@ -3,13 +3,14 @@
 //! Defines double-precision geometry (`TriMesh`), PBR and procedural materials (`Material`,
 //! `ProceduralTex`), lights, cameras, environments (including homogeneous world volumetrics),
 //! rigs/bones, keyframe animation tracks (`AnimTrack`, `Easing`, `Extrapolation`), object and
-//! rig constraints (`Constraint`), structural diffing, deterministic scene lint records, and export-check /
-//! measurement reports.
+//! rig constraints (`Constraint`), structural diffing, deterministic scene lint records, export-check /
+//! measurement reports, and declared expectations (`expect(...)`) with their report.
 
 pub mod anim;
 pub mod check;
 pub mod diff;
 pub mod envvar;
+pub mod expect;
 pub mod lint;
 pub mod math;
 pub mod mesh;
@@ -18,6 +19,7 @@ pub mod scene;
 pub use anim::*;
 pub use check::*;
 pub use diff::*;
+pub use expect::*;
 pub use lint::*;
 pub use math::*;
 pub use mesh::*;

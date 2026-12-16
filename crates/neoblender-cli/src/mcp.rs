@@ -137,7 +137,7 @@ pub fn tool_schemas() -> Value {
     json!([
         {
             "name": "nb_eval",
-            "description": "Evaluate NeoBlender DSL (modeling, materials, lights, rigs/IK, animation), run zero-noise lint, optionally preview and export (.glb/.blend/.usda/.3mf/.stl/.obj/.svg/.mp4) in 1 turn. All or nothing: if a statement fails, the scene is unchanged; fix and resend the whole script.",
+            "description": "Evaluate NeoBlender DSL (modeling, materials, lights, rigs/IK, animation), run zero-noise lint and expect() checks, optionally preview and export (.glb/.blend/.usda/.3mf/.stl/.obj/.svg/.mp4) in 1 turn. All or nothing: if a statement fails, the scene is unchanged; fix and resend the whole script.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -153,11 +153,11 @@ pub fn tool_schemas() -> Value {
         },
         {
             "name": "nb_observe",
-            "description": "Scene summary (delta/full), part, lint, export check before .stl/.3mf/.glb, measure: a+b distance/overlap, a bounds, ray hit, or compare: silhouette vs a reference picture (IoU, gaps as 3D moves, picture).",
+            "description": "Scene summary (delta/full), part, lint, export check before .stl/.3mf/.glb, measure: a+b distance/overlap, a bounds, ray hit, compare: silhouette vs a reference picture (IoU, gaps as 3D moves, picture), or expect: all expect() results.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
-                    "mode": { "type": "string", "enum": ["delta", "full", "part", "lint", "check", "measure", "compare"], "description": "Default delta" },
+                    "mode": { "type": "string", "enum": ["delta", "full", "part", "lint", "check", "measure", "compare", "expect"], "description": "Default delta" },
                     "part": { "type": "string", "description": "Object ID for mode=part" },
                     "frame": { "type": "number" },
                     "profile": { "type": "string", "enum": ["general", "game", "print"] },
@@ -268,6 +268,11 @@ fn dispatch_tool(
                     text.push_str(&ltxt);
                     text.push('\n');
                 }
+            }
+            // Every expect(...) declared so far: failing ones, then one totals line.
+            if let Some(rep) = session.verify_expectations(None) {
+                text.push_str(&rep.to_compact_text());
+                text.push('\n');
             }
 
             if let Some(outs) = args.get("out").and_then(|v| v.as_array()) {
@@ -415,6 +420,10 @@ fn dispatch_tool(
                         bb.size().x, bb.size().y, bb.size().z
                     )
                 }
+                "expect" => match session.verify_expectations(args.get("frame").and_then(|v| v.as_f64())) {
+                    Some(rep) => rep.to_full_text(),
+                    None => "EXPECT: none declared; add expect(...) lines to the script (see SKILL.md)".into(),
+                },
                 "check" => {
                     let profile = match args.get("profile").and_then(|v| v.as_str()) {
                         None => neoblender_ir::CheckProfile::General,
@@ -829,6 +838,45 @@ mod tests {
         assert!(t.starts_with("BOUNDS[b]: min (25.0000, -5.0000, 0.0000)"), "{t}");
         assert!(call(&mut s, "nb_observe", json!({"mode": "measure"})).is_err());
         assert!(call(&mut s, "nb_observe", json!({"mode": "check", "profile": "x"})).is_err());
+    }
+
+    #[test]
+    fn eval_and_observe_report_expectations() {
+        let mut s = SceneSession::new();
+        let text = |out: Vec<Value>| out[0]["text"].as_str().unwrap().to_string();
+        // Without expect(...) the reply is what it was.
+        let t = text(
+            call(
+                &mut s,
+                "nb_eval",
+                json!({"code": "a = box(1,1,1) | ground()", "reset": true}),
+            )
+            .unwrap(),
+        );
+        assert!(!t.contains("EXPECT"), "{t}");
+        let t = text(call(&mut s, "nb_observe", json!({"mode": "expect"})).unwrap());
+        assert!(t.starts_with("EXPECT: none declared"), "{t}");
+
+        let code = "a = box(1,1,1) | ground()\nb = box(0.5,0.5,0.5) | on(a)\nc = box(0.5,0.5,0.5) | move(0,0,1.3)\n\
+                    expect(\"touch\", b, a)\nexpect(\"touch\", c, a)";
+        let t = text(call(&mut s, "nb_eval", json!({"code": code, "reset": true})).unwrap());
+        assert!(
+            t.contains("EXPECT FAIL[c~a] L5 touch: 50.00 mm apart (want touch within 0.10 mm)"),
+            "{t}"
+        );
+        assert!(
+            t.contains("EXPECT: 1 of 2 failed\n") && !t.contains("EXPECT ok["),
+            "{t}"
+        );
+        // A failing expectation is not an error: the scene was applied.
+        assert!(s.scene.objects.contains_key("c"));
+        let t = text(call(&mut s, "nb_observe", json!({"mode": "expect"})).unwrap());
+        assert!(t.starts_with("EXPECT ok[b~a] L4 touch: touching"), "{t}");
+        // Declared once, re-verified after every later edit.
+        let t = text(call(&mut s, "nb_eval", json!({"code": "c = c | move(0,0,-0.05)"})).unwrap());
+        assert!(t.contains("EXPECT: all 2 passed"), "{t}");
+        let schema = tool_schemas().to_string();
+        assert!(schema.contains("\"compare\",\"expect\"]"), "{schema}");
     }
 
     #[test]

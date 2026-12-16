@@ -289,6 +289,9 @@ pub struct SceneSession {
     /// Scene objects consumed by name into another object (first use per object). Lint warns when one is still
     /// visible: a named cutter stays in the scene and fills its hole, a merged part doubles the result.
     helpers: BTreeMap<String, HelperUse>,
+    /// `expect(...)` declarations, verified on demand ([`Self::verify_expectations`]); kept across incremental
+    /// evaluations (an identical re-declaration replaces the earlier one) and cleared by a reset.
+    expectations: Vec<Expectation>,
     /// What the script asked for but did not fully get (e.g. `load()` parts of an asset that were not
     /// imported). Reported next to the summary; reset with the scene.
     warnings: Vec<String>,
@@ -336,6 +339,7 @@ impl SceneSession {
             inst_counter: 0,
             light_counter: 0,
             helpers: BTreeMap::new(),
+            expectations: Vec::new(),
             warnings: Vec::new(),
         }
     }
@@ -470,6 +474,7 @@ impl SceneSession {
         self.inst_counter = 0;
         self.light_counter = 0;
         self.helpers.clear();
+        self.expectations.clear();
         self.warnings.clear();
     }
 
@@ -574,16 +579,62 @@ impl SceneSession {
         } else {
             self.state_copy()
         };
+        let declared_before = self.expectations.len();
         for stmt in stmts {
             if let Err(e) = self.exec_stmt(&stmt) {
                 self.restore_state(before);
                 return Err(e);
             }
         }
+        if let Err(e) = self.settle_expectations(declared_before) {
+            self.restore_state(before);
+            return Err(e);
+        }
         let curr = SceneSummary::from_scene(&self.scene);
         let diff = SceneDiff::compute(&prev, &curr);
         self.last_summary = curr.clone();
         Ok((curr, diff))
+    }
+
+    /// Expectations declared with `expect(...)` so far.
+    pub fn expectations(&self) -> &[Expectation] {
+        &self.expectations
+    }
+
+    /// Verify every declared expectation on the current scene (each at its own `frame=`, else `frame`, else the
+    /// timeline start); `None` when none were declared, so scripts without `expect` report nothing new.
+    pub fn verify_expectations(&self, frame: Option<f64>) -> Option<ExpectReport> {
+        (!self.expectations.is_empty()).then(|| verify_expectations(&self.scene, &self.expectations, frame))
+    }
+
+    /// After a script ran: the objects and cameras its new expectations name must exist now (they may be defined
+    /// after the `expect` line); then an identical re-declaration replaces the earlier one. Expectations from
+    /// earlier calls are not re-checked here: if their object was deleted since, they fail when verified.
+    fn settle_expectations(&mut self, first_new: usize) -> Result<(), String> {
+        for e in &self.expectations[first_new..] {
+            let what = format!("L{}: expect(\"{}\")", e.line, e.kind().name());
+            let names_object = !matches!(e.spec, ExpectSpec::Count { .. });
+            for s in e.subjects() {
+                if names_object && !s.contains('*') && !self.scene.objects.contains_key(s) {
+                    let ids: Vec<&str> = self.scene.objects.keys().map(|k| k.as_str()).collect();
+                    return Err(format!("{what}: {}", unknown_with_hint("object", s, &ids)));
+                }
+            }
+            if let ExpectSpec::InFrame { cam: Some(c), .. } = &e.spec {
+                if !self.scene.cameras.iter().any(|x| x.id == *c) {
+                    let ids: Vec<&str> = self.scene.cameras.iter().map(|x| x.id.as_str()).collect();
+                    return Err(format!("{what}: {}", unknown_with_hint("camera", c, &ids)));
+                }
+            }
+        }
+        let all = std::mem::take(&mut self.expectations);
+        self.expectations = all
+            .iter()
+            .enumerate()
+            .filter(|(i, e)| !all[i + 1..].iter().any(|later| later.same_check(e)))
+            .map(|(_, e)| e.clone())
+            .collect();
+        Ok(())
     }
 
     /// Delta-first observation since the previous turn.
@@ -1006,6 +1057,229 @@ impl SceneSession {
         Ok(EvalArgs { pos, kw })
     }
 
+    /// An object named by `expect(...)`: a variable holding an object, an id or `*` pattern string, or a name the
+    /// script defines later (checked once the whole script has run).
+    fn expect_subject(&mut self, e: &Expr) -> Result<String, String> {
+        if let Expr::Ident(name) = e {
+            return match self.vars.get(name) {
+                Some(Value::ObjectRef(id) | Value::String(id)) => Ok(id.clone()),
+                Some(Value::Mesh(_)) => Err(format!(
+                    "expect: `{name}` is a hidden helper mesh, not a scene object; name an object (no leading `_`), an instance id, or a pattern such as \"bolt_*\""
+                )),
+                Some(other) => Err(format!("expect: `{name}` is a {}, not an object", other.kind_name())),
+                None => Ok(name.clone()),
+            };
+        }
+        match self.eval_expr(e)? {
+            Value::String(s) | Value::ObjectRef(s) => Ok(s),
+            Value::Mesh(_) => Err("expect: an inline mesh is not a scene object; assign it to a name first".into()),
+            other => Err(format!("expect: expected an object name, got {}", other.kind_name())),
+        }
+    }
+
+    /// `expect(kind, ...)`: records a declared check; it is verified after the whole script is built, so it may
+    /// name objects defined further down. See [`Self::verify_expectations`]. The design follows angelo's declared
+    /// expected checks (GPL-3.0-or-later; design only, no code; see `THIRD_PARTY_NOTICES.md`).
+    fn record_expect(&mut self, raw: &[Arg], line: usize) -> Result<Value, String> {
+        let kinds = ExpectKind::NAMES.join(", ");
+        let pos: Vec<&Expr> = raw.iter().filter(|a| a.name.is_none()).map(|a| &a.value).collect();
+        let Some(kind_expr) = pos.first() else {
+            return Err(format!(
+                "expect needs a kind first, e.g. expect(\"touch\", a, b); kinds: {kinds}"
+            ));
+        };
+        let kind_name = self.eval_expr(kind_expr)?.as_str("expect kind")?;
+        let kind = ExpectKind::parse(&kind_name).ok_or_else(|| {
+            format!(
+                "{}; kinds: {kinds}",
+                unknown_with_hint("expect kind", &kind_name, ExpectKind::NAMES)
+            )
+        })?;
+        let label = format!("expect(\"{}\")", kind.name());
+        let (usage, positional, allowed): (&str, std::ops::RangeInclusive<usize>, &[&str]) = match kind {
+            ExpectKind::Touch => ("expect(\"touch\", a, b, tol=)", 2..=2, &["tol", "frame"]),
+            ExpectKind::Gap => (
+                "expect(\"gap\", a, b, min=, max=, tol=)",
+                2..=2,
+                &["min", "max", "tol", "frame"],
+            ),
+            ExpectKind::Apart => ("expect(\"apart\", a, b, tol=)", 2..=2, &["tol", "frame"]),
+            ExpectKind::Inside => ("expect(\"inside\", a, b, tol=)", 2..=2, &["tol", "frame"]),
+            ExpectKind::Size => (
+                "expect(\"size\", a, x=, y=, z=, tol=)",
+                1..=1,
+                &["x", "y", "z", "tol", "frame"],
+            ),
+            ExpectKind::Pos => (
+                "expect(\"pos\", a, x=, y=, z=, anchor=\"center\"|\"bottom\"|\"top\", tol=)",
+                1..=1,
+                &["x", "y", "z", "anchor", "tol", "frame"],
+            ),
+            ExpectKind::Watertight => ("expect(\"watertight\", a)", 1..=1, &["frame"]),
+            ExpectKind::Check => (
+                "expect(\"check\", [a], profile=\"general\"|\"game\"|\"print\")",
+                0..=1,
+                &["profile", "frame"],
+            ),
+            ExpectKind::InFrame => (
+                "expect(\"in_frame\", a, cam=, aspect=)",
+                1..=1,
+                &["cam", "aspect", "frame"],
+            ),
+            ExpectKind::Count => ("expect(\"count\", n, [pattern], tag=)", 1..=2, &["tag", "frame"]),
+            ExpectKind::Material => ("expect(\"material\", a, \"name\")", 2..=2, &["frame"]),
+        };
+        let rest = &pos[1..];
+        if !positional.contains(&rest.len()) {
+            let (lo, hi) = (*positional.start(), *positional.end());
+            let want = if lo == hi {
+                lo.to_string()
+            } else {
+                format!("{lo} to {hi}")
+            };
+            return Err(format!(
+                "{label} takes {want} positional argument(s) after the kind, got {}; usage: {usage}",
+                rest.len()
+            ));
+        }
+        let mut kw: HashMap<&str, Value> = HashMap::new();
+        for a in raw {
+            if let Some(k) = a.name.as_deref() {
+                if !allowed.contains(&k) {
+                    return Err(format!(
+                        "{}; usage: {usage} (frame= works for every kind)",
+                        unknown_with_hint(&format!("{label} argument"), k, allowed)
+                    ));
+                }
+                let v = self.eval_expr(&a.value)?;
+                kw.insert(k, v);
+            }
+        }
+        let num = |k: &str| -> Result<Option<f64>, String> {
+            match kw.get(k) {
+                None => Ok(None),
+                Some(v) => {
+                    let x = v.as_f64(&format!("{label} {k}"))?;
+                    if x.is_finite() {
+                        Ok(Some(x))
+                    } else {
+                        Err(format!("{label}: {k} must be a finite number"))
+                    }
+                }
+            }
+        };
+        let frame = num("frame")?;
+        let tol = num("tol")?;
+        if tol.is_some_and(|t| t < 0.0) {
+            return Err(format!("{label}: tol must be >= 0"));
+        }
+        let xyz = [num("x")?, num("y")?, num("z")?];
+        if matches!(kind, ExpectKind::Size | ExpectKind::Pos) && xyz.iter().all(|v| v.is_none()) {
+            return Err(format!("{label} needs at least one of x=, y=, z=; usage: {usage}"));
+        }
+        if kind == ExpectKind::Size && xyz.iter().flatten().any(|v| *v < 0.0) {
+            return Err(format!("{label}: sizes must be >= 0"));
+        }
+        let spec = match kind {
+            ExpectKind::Touch | ExpectKind::Gap | ExpectKind::Apart | ExpectKind::Inside => {
+                let (a, b) = (self.expect_subject(rest[0])?, self.expect_subject(rest[1])?);
+                if a == b && !a.contains('*') {
+                    return Err(format!("{label} needs two different objects (got '{a}' twice)"));
+                }
+                match kind {
+                    ExpectKind::Touch => ExpectSpec::Touch { a, b, tol },
+                    ExpectKind::Apart => ExpectSpec::Apart { a, b, tol },
+                    ExpectKind::Inside => ExpectSpec::Inside { a, b, tol },
+                    _ => {
+                        let (min, max) = (num("min")?, num("max")?);
+                        match (min, max) {
+                            (None, None) => {
+                                return Err(format!("{label} needs min= and/or max= (scene units); usage: {usage}"))
+                            }
+                            (Some(lo), Some(hi)) if lo > hi => {
+                                return Err(format!("{label}: min ({lo}) is greater than max ({hi})"))
+                            }
+                            (None, Some(hi)) if hi < 0.0 => {
+                                return Err(format!(
+                                    "{label}: max ({hi}) is below the default min 0; give min= (negative = overlap) too"
+                                ))
+                            }
+                            _ => {}
+                        }
+                        ExpectSpec::Gap { a, b, min, max, tol }
+                    }
+                }
+            }
+            ExpectKind::Size => ExpectSpec::Size {
+                a: self.expect_subject(rest[0])?,
+                want: xyz,
+                tol,
+            },
+            ExpectKind::Pos => {
+                let anchor = match kw.get("anchor") {
+                    None => Anchor::default(),
+                    Some(v) => {
+                        let s = v.as_str("anchor")?;
+                        Anchor::parse(&s)
+                            .ok_or_else(|| format!("{label}: unknown anchor '{s}' (use center, bottom or top)"))?
+                    }
+                };
+                ExpectSpec::Pos {
+                    a: self.expect_subject(rest[0])?,
+                    want: xyz,
+                    anchor,
+                    tol,
+                }
+            }
+            ExpectKind::Watertight => ExpectSpec::Watertight {
+                a: self.expect_subject(rest[0])?,
+            },
+            ExpectKind::Check => {
+                let profile = match kw.get("profile") {
+                    None => CheckProfile::General,
+                    Some(v) => {
+                        let s = v.as_str("profile")?;
+                        CheckProfile::parse(&s)
+                            .ok_or_else(|| format!("{label}: unknown profile '{s}' (use general, game or print)"))?
+                    }
+                };
+                let a = rest.first().map(|e| self.expect_subject(e)).transpose()?;
+                ExpectSpec::Check { a, profile }
+            }
+            ExpectKind::InFrame => {
+                let aspect = num("aspect")?.unwrap_or(DEFAULT_FRAME_ASPECT);
+                if aspect <= 0.0 {
+                    return Err(format!("{label}: aspect must be > 0 (width / height)"));
+                }
+                let cam = kw.get("cam").map(|v| v.as_str("cam")).transpose()?;
+                ExpectSpec::InFrame {
+                    a: self.expect_subject(rest[0])?,
+                    cam,
+                    aspect,
+                }
+            }
+            ExpectKind::Count => {
+                let n = self.eval_expr(rest[0])?.as_f64(&format!("{label} n"))?;
+                if !(n >= 0.0 && n.fract() == 0.0) {
+                    return Err(format!("{label}: n must be a whole number >= 0, got {n}"));
+                }
+                let pattern = rest.get(1).map(|e| self.expect_subject(e)).transpose()?;
+                let tag = kw.get("tag").map(|v| v.as_str("tag")).transpose()?;
+                ExpectSpec::Count {
+                    n: n as usize,
+                    pattern,
+                    tag,
+                }
+            }
+            ExpectKind::Material => ExpectSpec::Material {
+                a: self.expect_subject(rest[0])?,
+                name: self.eval_expr(rest[1])?.as_str(&format!("{label} name"))?,
+            },
+        };
+        self.expectations.push(Expectation { line, frame, spec });
+        Ok(Value::Unit)
+    }
+
     fn eval_expr(&mut self, expr: &Expr) -> Result<Value, String> {
         match expr {
             Expr::Number(n) => Ok(Value::Number(*n)),
@@ -1069,6 +1343,7 @@ impl SceneSession {
                     }
                 }))
             }
+            Expr::Call { name, args, line } if name == "expect" => self.record_expect(args, *line),
             Expr::Call { name, args, .. } => self.eval_call(name, args),
             Expr::Pipe { lhs, op_name, args, .. } => {
                 let lhs_val = self.eval_expr(lhs)?;
@@ -1989,6 +2264,7 @@ impl SceneSession {
                     "parent",
                     "hide",
                     "delete",
+                    "expect",
                 ];
                 Err(unknown_with_hint("function", unknown, KNOWN))
             }

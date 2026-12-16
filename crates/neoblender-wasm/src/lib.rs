@@ -75,15 +75,20 @@ pub mod core {
         }
 
         /// Evaluate a script (`reset = true` is what `neoblender eval` does). Returns
-        /// `{"summary", "delta", "text", "delta_text"}` as JSON; `text` is what the CLI prints.
+        /// `{"summary", "delta", "text", "delta_text"}` as JSON; `text` is what the CLI prints. A script with
+        /// `expect(...)` lines adds `"expect"` (the report) and `"expect_text"` (the CLI's EXPECT lines).
         pub fn eval(&mut self, src: &str, reset: bool) -> Result<String, String> {
             let (summary, diff) = self.session.eval_script(src, reset)?;
-            let out = json!({
+            let mut out = json!({
                 "summary": summary,
                 "delta": diff,
                 "text": summary.to_compact_text(),
                 "delta_text": diff.to_compact_text(&summary),
             });
+            if let Some(rep) = self.session.verify_expectations(None) {
+                out["expect_text"] = json!(rep.to_compact_text());
+                out["expect"] = json!(rep);
+            }
             self.summary = summary;
             Ok(out.to_string())
         }
