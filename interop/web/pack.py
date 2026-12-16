@@ -1,0 +1,78 @@
+"""Pack a blend_to_web.py output folder for serving: meshopt-compressed glTF (gltfpack), WebP lightmaps
+(cwebp), and the loading stages a viewer walks through.
+
+    python3 interop/web/pack.py <blend_to_web --out folder> <dest folder> [--gltfpack path]
+
+scene.json gains `stages`: the first is what the viewer needs before it lets anyone touch the scene (the
+preview when there is one), the last is the full scene. Each lists its files and byte total.
+"""
+import json, os, shutil, subprocess, sys
+
+src, dest = os.path.abspath(sys.argv[1]), os.path.abspath(sys.argv[2])
+gltfpack = sys.argv[sys.argv.index("--gltfpack") + 1] if "--gltfpack" in sys.argv else "gltfpack"
+os.makedirs(dest, exist_ok=True)
+info = json.load(open(os.path.join(src, "scene.json")))
+
+
+def pack_glb(name_in, name_out):
+    # Quantized positions (16 bit) and normals, float UVs (quantized UVs move into per-texture transforms,
+    # which a separately loaded lightmap would miss); keep node names (the viewer matches animated objects
+    # by name), materials and extras. Textures stay WebP as Blender wrote them.
+    subprocess.run([gltfpack, "-i", os.path.join(src, name_in), "-o", os.path.join(dest, name_out),
+                    "-cc", "-kn", "-km", "-ke", "-vp", "16", "-vtf", "-vn", "10"], check=True,
+                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
+def webp(name_in, name_out, width=None):
+    args = ["cwebp", "-quiet", "-q", "86", "-m", "6", "-sharp_yuv"]
+    if width:
+        args += ["-resize", str(width), "0"]
+    subprocess.run(args + [os.path.join(src, name_in), "-o", os.path.join(dest, name_out)], check=True)
+
+
+pack_glb("scene.raw.glb", "scene.glb")
+full = {"glb": "scene.glb"}
+preview = None
+if os.path.exists(os.path.join(src, "preview.raw.glb")):
+    pack_glb("preview.raw.glb", "preview.glb")
+    preview = {"glb": "preview.glb"}
+lm = info.get("lightmap")
+if lm:
+    webp(lm["file"], "lightmap.webp")
+    full["lightmap"] = "lightmap.webp"
+    if preview:
+        webp(lm["file"], "lightmap.preview.webp", 1024)
+        preview["lightmap"] = "lightmap.preview.webp"
+    lm["file"] = "lightmap.webp"
+sky = info["world"].get("sky")
+if sky:
+    for f in (sky["file"], sky["preview"]):
+        shutil.copyfile(os.path.join(src, f), os.path.join(dest, f))
+    full["sky"] = sky["file"]
+    if preview:
+        preview["sky"] = sky["preview"]
+tri = info.get("triplanar") or {}
+if tri:
+    os.makedirs(os.path.join(dest, "tex"), exist_ok=True)
+for spec in tri.values():
+    shutil.copyfile(os.path.join(src, spec["file"]), os.path.join(dest, spec["file"]))
+for name in ("probe.hdr", "world.hdr"):
+    shutil.copyfile(os.path.join(src, name), os.path.join(dest, name))
+info.pop("log", None)
+
+size = lambda f: os.path.getsize(os.path.join(dest, f))  # noqa: E731
+common = ["probe.hdr"] + ([] if sky else ["world.hdr"])  # the background: sky image, else the world map
+stages = []
+tri_files = sorted({spec["file"] for spec in tri.values()})
+for st in ([preview] if preview else []) + [full]:
+    files = list(st.values()) + tri_files
+    stages.append({**st, "bytes": sum(size(f) for f in files)})
+info["stages"] = stages
+info["first_bytes"] = stages[0]["bytes"] + sum(size(f) for f in common)
+with open(os.path.join(dest, "scene.json"), "w") as f:
+    json.dump(info, f, separators=(",", ":"))
+info["first_bytes"] += size("scene.json")
+with open(os.path.join(dest, "scene.json"), "w") as f:
+    json.dump(info, f, separators=(",", ":"))
+total = sum(size(f) for f in os.listdir(dest) if not f.startswith("."))
+print(json.dumps({"dest": dest, "stages": stages, "first_bytes": info["first_bytes"], "total": total}))
