@@ -506,6 +506,20 @@ fn cmd_eval_scene(args: &[String], ir: Option<neoblender_ir::Scene>) -> Result<(
         }
     }
 
+    // Declared `expect(...)` checks: verified whenever the script has some (at the timeline start or their own
+    // frame=). Like lint findings, failures are facts about the scene: they do not change the exit status.
+    let t_expect = Instant::now();
+    if let Some(rep) = session.verify_expectations(None) {
+        let text = rep.to_compact_text();
+        let mut v = serde_json::json!(rep);
+        v["text"] = serde_json::json!(text);
+        v["ms"] = serde_json::json!(t_expect.elapsed().as_secs_f64() * 1000.0);
+        report_field("expect", v);
+        if !json_out {
+            println!("{text}");
+        }
+    }
+
     report_field("summary", serde_json::json!(&summary));
     report_field("eval_ms", serde_json::json!(eval_ms));
     for out_str in &outs {
@@ -953,6 +967,8 @@ USAGE:
     --cycles <out.png>     Render via persistent Blender 5.x Cycles (Metal GPU / OIDN)
     --eevee <out.png>      Render via persistent Blender 5.x EEVEE
     --width N --height N --samples N --frame F --lint --json
+    expect(...) lines in the script print EXPECT FAIL lines and a summary (--json: \"expect\");
+    like --lint findings they do not change the exit status
 
   neoblender bpy <script.py> [--native-only|--blender-only] [--ir scene.json] [eval options]
   neoblender render <scene.json|capture.json> [eval options]

@@ -3,8 +3,10 @@
 
 use crate::{json_mode, report_field};
 use neoblender_dsl::SceneSession;
-use neoblender_ir::{CheckProfile, Measurement, Scene, SceneObject, Transform, Units};
-use neoblender_kernel::{check_scene, evaluate_frame, measure_between, measure_bounds, measure_ray, CheckOptions};
+use neoblender_ir::{CheckProfile, Expectation, Measurement, Scene, SceneObject, Transform, Units};
+use neoblender_kernel::{
+    check_scene, evaluate_frame, measure_between, measure_bounds, measure_ray, verify_expectations, CheckOptions,
+};
 use std::io::Read;
 use std::path::Path;
 use std::time::Instant;
@@ -12,6 +14,12 @@ use std::time::Instant;
 /// Loads what `check` / `measure` work on. Mesh files become one object named after the file (geometry only;
 /// glTF node names and materials are not kept). `units` overrides the scene units (a mesh file has none: meters).
 pub(crate) fn load_scene(path: &str, units: Option<Units>) -> Result<Scene, String> {
+    load_input(path, units).map(|(scene, _)| scene)
+}
+
+/// [`load_scene`] plus the `expect(...)` declarations of a DSL script (none for other inputs).
+fn load_input(path: &str, units: Option<Units>) -> Result<(Scene, Vec<Expectation>), String> {
+    let mut expectations = Vec::new();
     let p = Path::new(path);
     let ext = p
         .extension()
@@ -56,13 +64,14 @@ pub(crate) fn load_scene(path: &str, units: Option<Units>) -> Result<Scene, Stri
             };
             let mut session = SceneSession::new();
             session.eval_script(&src, true).map_err(|e| format!("DSL: {e}"))?;
+            expectations = session.expectations().to_vec();
             session.scene
         }
     };
     if let Some(u) = units {
         scene.units = u;
     }
-    Ok(scene)
+    Ok((scene, expectations))
 }
 
 fn value<'a>(args: &'a [String], i: usize, flag: &str) -> Result<&'a str, String> {
@@ -148,19 +157,32 @@ pub(crate) fn cmd_check(args: &[String]) -> Result<(), String> {
     let input = input
         .ok_or("usage: neoblender check <scene.nb|scene.json|mesh.glb|.obj|.stl> [--profile general|game|print]")?;
     let t = Instant::now();
-    let scene = load_scene(input, units)?;
+    let (scene, expectations) = load_input(input, units)?;
     let load_ms = t.elapsed().as_secs_f64() * 1000.0;
     let t = Instant::now();
     let report = check_scene(&scene, &opts);
     let check_ms = t.elapsed().as_secs_f64() * 1000.0;
     let text = report.to_compact_text();
+    // A script's `expect(...)` lines, at --frame when given (else the timeline start or their own frame=).
+    let t = Instant::now();
+    let expect = (!expectations.is_empty()).then(|| verify_expectations(&scene, &expectations, opts.frame));
+    let expect_ms = t.elapsed().as_secs_f64() * 1000.0;
     if json_mode() {
         report_field("check", serde_json::json!(report));
         report_field("text", serde_json::json!(text));
         report_field("load_ms", serde_json::json!(load_ms));
         report_field("check_ms", serde_json::json!(check_ms));
+        if let Some(rep) = &expect {
+            let mut v = serde_json::json!(rep);
+            v["text"] = serde_json::json!(rep.to_compact_text());
+            v["ms"] = serde_json::json!(expect_ms);
+            report_field("expect", v);
+        }
     } else {
         println!("{text}");
+        if let Some(rep) = &expect {
+            println!("{}", rep.to_compact_text());
+        }
         println!("DONE: load={load_ms:.2}ms check={check_ms:.2}ms");
     }
     Ok(())

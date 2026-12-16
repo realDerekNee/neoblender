@@ -3,11 +3,13 @@
 //! Provides watertight primitives, semantic edge/face selectors, dual-BVH localized CSG booleans,
 //! multi-loop watertight bevels (including planar faces with CSG holes), even-thickness shelling,
 //! flat-sorted Loop subdivision, FK/IK (Blender legacy IK solver) and constraint evaluation, relational placement,
-//! deterministic topology/framing/temporal lint, export checks (general / game / print) and exact measurements.
+//! deterministic topology/framing/temporal lint, export checks (general / game / print), exact measurements, and
+//! verification of declared expectations (`expect(...)`).
 
 pub mod bvh;
 pub mod check;
 pub mod csg;
+pub mod expect;
 mod ik;
 pub mod kinematics;
 pub mod lint;
@@ -20,6 +22,7 @@ pub mod spatial;
 pub use bvh::*;
 pub use check::*;
 pub use csg::*;
+pub use expect::*;
 pub use kinematics::*;
 pub use lint::*;
 pub use measure::*;

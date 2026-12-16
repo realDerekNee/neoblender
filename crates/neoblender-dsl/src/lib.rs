@@ -99,6 +99,10 @@ mod tests {
                 );
                 assert_eq!(p.stats.non_manifold_edges, 0, "{} part '{}' non-manifold", name, p.id);
             }
+            // A showcase that declares expect(...) lines must meet them.
+            if let Some(r) = session.verify_expectations(None) {
+                assert!(r.all_passed(), "{}: {}", name, r.to_full_text());
+            }
         }
     }
 

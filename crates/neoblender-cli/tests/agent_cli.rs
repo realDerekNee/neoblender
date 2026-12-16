@@ -258,3 +258,74 @@ fn check_and_measure_json() {
     }
     let _ = std::fs::remove_dir_all(&d);
 }
+#[test]
+fn expect_results_in_json_and_text() {
+    let d = std::env::temp_dir().join(format!("nb-expect-{}", std::process::id()));
+    std::fs::create_dir_all(&d).unwrap();
+    let src = d.join("pin.nb");
+    // The pin floats 0.3 mm above the plate.
+    std::fs::write(
+        &src,
+        "units(\"mm\")\nplate = box(40, 40, 4) | ground()\npin = cyl(2, 10) | move(0, 0, 9.3)\n\
+         expect(\"touch\", pin, plate)\nexpect(\"size\", plate, x=40, z=4)\n",
+    )
+    .unwrap();
+    let s = src.to_str().unwrap();
+    // A failing expectation is a fact about the scene: ok and exit status 0, like lint findings.
+    let v = run(&["eval", s, "--json"], true);
+    let e = &v["expect"];
+    assert_eq!(
+        (e["total"].as_u64(), e["passed"].as_u64(), e["failed"].as_u64()),
+        (Some(2), Some(1), Some(1))
+    );
+    assert_eq!(e["units"], "millimeters");
+    let r = &e["results"][0];
+    assert_eq!(
+        (r["kind"].as_str(), r["line"].as_u64(), r["pass"].as_bool()),
+        (Some("touch"), Some(4), Some(false))
+    );
+    assert_eq!(r["subjects"], serde_json::json!(["pin", "plate"]));
+    assert!((r["measured"]["distance"].as_f64().unwrap() - 0.3).abs() < 1e-9, "{r}");
+    assert_eq!(r["observed"], "0.30 mm apart");
+    assert!(e["text"]
+        .as_str()
+        .unwrap()
+        .starts_with("EXPECT FAIL[pin~plate] L4 touch: 0.30 mm apart (want touch within 0.10 mm)"));
+    assert!(e["ms"].as_f64().unwrap() >= 0.0);
+
+    let out = Command::new(CLI).args(["eval", s]).output().unwrap();
+    assert!(out.status.success());
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        stdout.contains("\nEXPECT FAIL[pin~plate] L4 touch: 0.30 mm apart")
+            || stdout.starts_with("EXPECT FAIL[pin~plate]"),
+        "{stdout}"
+    );
+    assert!(stdout.contains("EXPECT: 1 of 2 failed\n"), "{stdout}");
+
+    // `check` on the script shows them as well.
+    assert_eq!(run(&["check", s, "--json"], true)["expect"]["failed"], 1);
+
+    // No expect lines: no expect field, no EXPECT text.
+    let plain = d.join("plain.nb");
+    std::fs::write(&plain, "plate = box(1,1,1) | ground()\n").unwrap();
+    assert!(run(&["eval", plain.to_str().unwrap(), "--json"], true)
+        .get("expect")
+        .is_none());
+    let out = Command::new(CLI)
+        .args(["eval", plain.to_str().unwrap()])
+        .output()
+        .unwrap();
+    assert!(!String::from_utf8_lossy(&out.stdout).contains("EXPECT"));
+
+    // Naming an object that does not exist is a DSL error, with a suggestion.
+    let typo = d.join("typo.nb");
+    std::fs::write(&typo, "plate = box(1,1,1)\nexpect(\"watertight\", plat)\n").unwrap();
+    let v = run(&["eval", typo.to_str().unwrap(), "--json"], false);
+    assert_eq!(v["error"]["code"], "DSL");
+    assert!(v["error"]["message"]
+        .as_str()
+        .unwrap()
+        .contains("unknown object 'plat' (did you mean 'plate'?)"));
+    let _ = std::fs::remove_dir_all(&d);
+}
