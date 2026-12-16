@@ -40,6 +40,12 @@ top); and single lights placed so their highlight, direct light or shadow lands 
 was borrowed, from angelo's public design description; no angelo source code was read or copied. NeoBlender's
 implementation is its own, written on NeoBlender's scene, BVH and kinematics types.
 
+The doc-drift tests (`crates/neoblender-cli/tests/doc_drift.rs`, with `bench/schema_tokens.py`) follow the idea of
+angelo's prompt audit and its coverage-document tests: check what the agent-facing text tells a model against what
+the code accepts (DSL names, listed values, MCP arguments and enum values, the stated schema token figure), so a change
+on either side fails a test. Only the idea was borrowed, from angelo's public design documents
+(`doc/angelo/prompt_audit.rst`, `doc/angelo/native_coverage.rst`); no angelo source code or text was copied.
+
 The safe download step (`neoblender fetch`; `crates/neoblender-cli/src/fetch/`) follows the design of angelo's file
 download tool, which only saves a file and never opens, runs or imports it: https only with no user name or password,
 the host resolved once and every answer required to be a public address (loopback, private, link-local, shared,

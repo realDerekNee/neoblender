@@ -310,10 +310,9 @@ fn placement_errors_leave_no_light() {
 
 #[test]
 fn plain_lights_are_unchanged() {
-    // The positional light calls build exactly the lights they always did (defaults included), and two plain
-    // lights with one id stay two lights.
-    let s = eval("light_area(\"k\")\nlight_area(\"k\", pos=(1, 2, 3), target=(0, 0, 1), size=(2, 1), energy=50)\nlight_sun()\nlight_point()\nlight_spot()");
-    assert_eq!(ids(&s), ["k", "k", "sun_3", "point_4", "spot_5"]);
+    // The positional light calls build exactly the lights they always did (defaults included).
+    let s = eval("light_area(\"k\")\nlight_area(\"m\", pos=(1, 2, 3), target=(0, 0, 1), size=(2, 1), energy=50)\nlight_sun()\nlight_point()\nlight_spot()");
+    assert_eq!(ids(&s), ["k", "m", "sun_3", "point_4", "spot_5"]);
     let l = &s.scene.lights;
     assert_eq!(
         l[0].kind,
@@ -356,6 +355,46 @@ fn plain_lights_are_unchanged() {
             blend: 0.2
         }
     );
+}
+
+#[test]
+fn a_light_declared_again_under_its_id_replaces_it() {
+    // Like objects and cameras: the later definition wins, placed where it stands; other lights keep their order.
+    let s = eval("light_area(\"k\", energy=10)\nlight_point(\"p\")\nlight_spot(\"k\", pos=(1, 2, 3), energy=50)");
+    assert_eq!(ids(&s), ["p", "k"]);
+    assert!(matches!(
+        light(&s, "k").kind,
+        LightKind::Spot {
+            position: [1.0, 2.0, 3.0],
+            ..
+        }
+    ));
+    assert_eq!(light(&s, "k").energy, 50.0);
+    // Again in a later turn (an agent re-sending its light lines): still one light per id.
+    let mut s = SceneSession::new();
+    for energy in [10, 20, 30] {
+        s.eval_script(
+            &format!("light_area(\"key\", energy={energy})\nlight_area(\"fill\")"),
+            false,
+        )
+        .unwrap();
+    }
+    assert_eq!(ids(&s), ["key", "fill"]);
+    assert_eq!(light(&s, "key").energy, 30.0);
+    // A rig role and a plain light share ids the same way, in either order.
+    let s = eval(&format!(
+        "light_area(\"rig_key\", energy=5)\nlight_rig(vase)\n{SET}cam(\"hero\", pos=(0, -6, 1.5), target=(0, 0, 0.4))"
+    ));
+    assert_eq!(ids(&s), ["rig_key", "rig_fill", "rig_rim"]);
+    assert!(
+        light(&s, "rig_key").energy > 5.0,
+        "the rig's key replaced the plain light"
+    );
+    let s = eval(&format!(
+        "light_rig(vase)\nlight_area(\"rig_key\", energy=5)\n{SET}cam(\"hero\", pos=(0, -6, 1.5), target=(0, 0, 0.4))"
+    ));
+    assert_eq!(ids(&s), ["rig_fill", "rig_rim", "rig_key"]);
+    assert_eq!(light(&s, "rig_key").energy, 5.0);
 }
 
 #[test]

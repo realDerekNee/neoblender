@@ -434,4 +434,74 @@ rig("arm") {
             .unwrap_err();
         assert!(e.contains("not a Radiance .hdr"), "{e}");
     }
+
+    #[test]
+    fn lint_tolerances_follow_units() {
+        use neoblender_ir::ContactRelation;
+        // The same assembly written in meters and in millimeters: a 1 mm gap is contact (within 2.5 mm), a 10 mm
+        // gap is a near gap, and a part 10 mm above the ground floats. Lengths in the report are in meters.
+        let lint = |unit: &str, k: f64| {
+            let src = format!(
+                "units(\"{unit}\")\na = box({s}, {s}, {s}) | ground()\nb = box({s}, {s}, {s}) | move({b}, 0, {h})\n\
+                 c = box({s}, {s}, {s}) | move({c}, 0, {h})\nd = box({s}, {s}, {s}) | move(0, {d}, {f})",
+                s = 0.1 * k,
+                b = 0.101 * k,
+                c = -0.11 * k,
+                d = 0.5 * k,
+                h = 0.05 * k,
+                f = 0.06 * k,
+            );
+            let mut s = SceneSession::new();
+            s.eval_script(&src, true).unwrap();
+            analyze_scene_lint(&s.scene, false)
+        };
+        for (unit, k) in [("m", 1.0), ("mm", 1000.0), ("cm", 100.0)] {
+            let mut r = lint(unit, k);
+            let rel = |x: &str, y: &str| {
+                r.contacts
+                    .iter()
+                    .find(|c| (c.a == x && c.b == y) || (c.a == y && c.b == x))
+                    .map(|c| c.relation.clone())
+            };
+            assert_eq!(
+                rel("a", "b"),
+                Some(ContactRelation::Contact),
+                "{unit}: {:?}",
+                r.contacts
+            );
+            match rel("a", "c") {
+                Some(ContactRelation::NearGap { gap_m }) => assert!((gap_m - 0.01).abs() < 1e-9, "{unit}: {gap_m}"),
+                other => panic!("{unit}: a-c {other:?}"),
+            }
+            let d = r.parts.iter().find(|p| p.id == "d").unwrap();
+            assert!(
+                (d.floating_gap_m.unwrap() - 0.01).abs() < 1e-9,
+                "{unit}: {:?}",
+                d.floating_gap_m
+            );
+            r.warnings.push("near gaps alone print nothing".into());
+            let text = r.to_compact_text();
+            let want = format!("NEAR_GAP[a <-> c]: gap={:.4}{unit}", 0.01 * k);
+            assert!(text.contains(&want), "{unit}: {text}");
+        }
+        // Meter scenes keep their JSON as it was (no `units` field).
+        assert!(!serde_json::to_string(&lint("m", 1.0)).unwrap().contains("\"units\""));
+    }
+
+    #[test]
+    fn lint_frame_check_uses_vertices_not_box_corners() {
+        // A wide drum just inside a 16:9 frame: the corners of its bounding box (nearer the camera than its rim)
+        // project outside, the drum itself does not. The box beside it really is cut off at the right edge.
+        let mut s = SceneSession::new();
+        s.eval_script(
+            "drum = cyl(1.6, 0.4, segs=48) | move(0, 0, 0.3)\ncam(\"c\", pos=(0, -5, 0.5), target=(0, 0, 0.5), lens=50)",
+            true,
+        )
+        .unwrap();
+        let f = analyze_scene_lint(&s.scene, false).framing.unwrap();
+        assert!(f.clipped_objects.is_empty() && f.behind_camera.is_empty(), "{f:?}");
+        s.eval_script("crate = box(1, 1, 1) | move(2.2, 0, 0)", true).unwrap();
+        let f = analyze_scene_lint(&s.scene, false).framing.unwrap();
+        assert_eq!(f.clipped_objects, vec!["crate".to_string()], "{f:?}");
+    }
 }

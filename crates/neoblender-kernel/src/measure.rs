@@ -6,7 +6,7 @@
 //! bound, including edge-edge cases, instead of sampled vertices), and one object inside another without touching
 //! is reported as containment (ray parity) instead of as a plain distance.
 
-use crate::bvh::MeshBvh;
+use crate::bvh::{point_triangle_dist_sq, MeshBvh};
 use crate::lint::{edge_pierces, floating_gap};
 use neoblender_ir::{
     BoundsMeasure, EvaluatedFrame, PairMeasure, PairRelation, Ray, RayHitMeasure, RayMeasure, Scene, TriMesh, Vec3,
@@ -162,6 +162,76 @@ pub fn triangle_closest_points(t: [Vec3; 3], u: [Vec3; 3]) -> (f64, Vec3, Vec3) 
     (best.0.sqrt(), best.1, best.2)
 }
 
+/// Per-triangle data for cheap lower bounds on the distance between two triangles.
+struct TriBounds {
+    /// Centroid and the farthest vertex's distance from it.
+    center: Vec3,
+    radius: f64,
+    /// Unit normal and plane offset (`normal = 0` for a degenerate triangle: no plane bound).
+    normal: Vec3,
+    offset: f64,
+}
+
+impl TriBounds {
+    fn of(m: &TriMesh) -> Vec<TriBounds> {
+        (0..m.indices.len())
+            .map(|t| {
+                let [a, b, c] = tri(m, t);
+                let center = (a + b + c) / 3.0;
+                let radius = [a, b, c].iter().map(|&p| (p - center).length()).fold(0.0, f64::max);
+                let n = (b - a).cross(c - a);
+                let len = n.length();
+                let normal = if len > 0.0 && len.is_finite() {
+                    n / len
+                } else {
+                    Vec3::ZERO
+                };
+                TriBounds {
+                    center,
+                    radius,
+                    normal,
+                    offset: normal.dot(a),
+                }
+            })
+            .collect()
+    }
+
+    /// Lower bound on the distance between this triangle (vertices `t`) and `other` (vertices `u`), cheapest
+    /// first: the gap between their bounding spheres; the distance of `u` from this triangle's plane when all of
+    /// it lies on one side (and of `t` from the other's plane); the distance from the smaller triangle's centroid
+    /// to the other triangle, less its radius. Stops as soon as the bound reaches `enough`.
+    #[inline]
+    fn lower(&self, t: &[Vec3; 3], other: &TriBounds, u: &[Vec3; 3], enough: f64) -> f64 {
+        let mut lower = (self.center - other.center).length() - self.radius - other.radius;
+        if lower >= enough {
+            return lower;
+        }
+        lower = lower.max(self.plane_gap(u)).max(other.plane_gap(t));
+        if lower >= enough {
+            return lower;
+        }
+        let (small, far) = if self.radius <= other.radius {
+            (self, u)
+        } else {
+            (other, t)
+        };
+        lower.max(point_triangle_dist_sq(small.center, far[0], far[1], far[2]).sqrt() - small.radius)
+    }
+
+    /// Distance of the nearest of `u`'s vertices from this triangle's plane when all three are on one side, else 0.
+    #[inline]
+    fn plane_gap(&self, u: &[Vec3; 3]) -> f64 {
+        let s = u.map(|p| self.normal.dot(p) - self.offset);
+        if s.iter().all(|&x| x > 0.0) {
+            s[0].min(s[1]).min(s[2])
+        } else if s.iter().all(|&x| x < 0.0) {
+            -s[0].max(s[1]).max(s[2])
+        } else {
+            0.0
+        }
+    }
+}
+
 /// Is `p` inside the closed mesh? Ray parity (with the generalized winding number on grazing hits).
 fn inside(bvh: &MeshBvh, mesh: &TriMesh, p: Vec3) -> bool {
     bvh.classify_inside_fast(mesh, p) > 0.5
@@ -210,9 +280,23 @@ pub fn measure_between(scene: &Scene, ev: &EvaluatedFrame, a: &str, b: &str) -> 
         ));
     }
     let (ba, bb) = (MeshBvh::build(&ma), MeshBvh::build(&mb));
+    let (fa, fb) = (TriBounds::of(&ma), TriBounds::of(&mb));
+    // Rounding slack for the bounds: a pair is skipped only when it cannot beat the best pair so far.
+    let reach = ba.bounds().merge(&bb.bounds());
+    let slack = 1e-12
+        * (0..3).fold(reach.diagonal(), |m, k| {
+            m.max(reach.min.axis(k).abs()).max(reach.max.axis(k).abs())
+        });
     let mut best = (f64::INFINITY, Vec3::ZERO, Vec3::ZERO);
     ba.nearest_pair_search(&bb, |ta, tb| {
-        let (d, pa, pb) = triangle_closest_points(tri(&ma, ta), tri(&mb, tb));
+        let (t, u) = (tri(&ma, ta), tri(&mb, tb));
+        // Cheap lower bounds reject most pairs before the exact test: around a part nested in a hollow one (or on
+        // a ring's axis) thousands of pairs sit at nearly the same distance, and their boxes cannot tell them apart.
+        let lower = fa[ta].lower(&t, &fb[tb], &u, best.0 + slack) - slack;
+        if lower >= best.0 {
+            return lower * lower;
+        }
+        let (d, pa, pb) = triangle_closest_points(t, u);
         if d < best.0 {
             best = (d, pa, pb);
         }
@@ -323,7 +407,7 @@ pub fn measure_bounds(scene: &Scene, ev: &EvaluatedFrame, id: &str) -> Result<Bo
         max: bb.max.to_array(),
         size: bb.size().to_array(),
         center: bb.center().to_array(),
-        floating_gap: floating_gap(&bb),
+        floating_gap: floating_gap(&bb, scene.units),
     })
 }
 
@@ -434,6 +518,72 @@ mod tests {
         let b = measure_bounds(&s, &evaluate_frame(&s, 0.0), "cup").unwrap();
         assert!(close(b.size, [1.0, 2.0, 1.0]) && close(b.center, [0.0, 0.0, 0.51]));
         assert!((b.floating_gap.unwrap() - 0.01).abs() < 1e-9);
+    }
+
+    #[test]
+    fn cheap_lower_bound_never_exceeds_the_exact_distance() {
+        // Deterministic pseudo-random triangle pairs at all scales, including touching and crossing ones.
+        let mut seed = 0x9e37_79b9_7f4a_7c15u64;
+        let mut rnd = || {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            (seed >> 11) as f64 / (1u64 << 53) as f64 * 2.0 - 1.0
+        };
+        for i in 0..20_000 {
+            let scale = [1e-3, 1.0, 1e3][i % 3];
+            let spread = [0.05, 0.5, 3.0][i / 3 % 3];
+            let mut pick = |c: f64| [0; 3].map(|_| Vec3::new(rnd() + c, rnd(), rnd()) * scale * spread);
+            let m = TriMesh {
+                positions: [pick(0.0), pick(1.0)].concat().iter().map(|p| p.to_array()).collect(),
+                indices: vec![[0, 1, 2], [3, 4, 5]],
+                ..TriMesh::default()
+            };
+            let b = TriBounds::of(&m);
+            let (t, u) = (tri(&m, 0), tri(&m, 1));
+            let exact = triangle_closest_points(t, u).0;
+            let lower = b[0].lower(&t, &b[1], &u, f64::INFINITY);
+            assert!(lower <= exact + 1e-13 * scale, "{i}: lower {lower} > exact {exact}");
+        }
+    }
+
+    #[test]
+    fn part_nested_in_a_hollow_part_matches_brute_force() {
+        // A ball in the cavity of a closed hollow box (outer walls out, inner walls in): every wall is about the
+        // same distance away, which is where box pruning alone stops working.
+        let mut hollow = make_box(1.0, 1.0, 1.0);
+        let mut inner = make_box(0.8, 0.8, 0.8);
+        for t in &mut inner.indices {
+            t.swap(1, 2);
+        }
+        let n = hollow.positions.len() as u32;
+        hollow.positions.extend(inner.positions);
+        hollow.indices.extend(inner.indices.iter().map(|t| t.map(|i| i + n)));
+        let s = scene_of(vec![
+            ("box", hollow, Transform::IDENTITY),
+            (
+                "ball",
+                crate::primitives::make_sphere(0.3, 48, 32),
+                moved(0.01, -0.02, 0.03),
+            ),
+        ]);
+        let m = between(&s, "ball", "box");
+        let ev = evaluate_frame(&s, 0.0);
+        let (ma, mb) = (
+            world_mesh(&s, &ev, "ball").unwrap(),
+            world_mesh(&s, &ev, "box").unwrap(),
+        );
+        let brute = (0..ma.indices.len())
+            .flat_map(|ta| (0..mb.indices.len()).map(move |tb| (ta, tb)))
+            .map(|(ta, tb)| triangle_closest_points(tri(&ma, ta), tri(&mb, tb)).0)
+            .fold(f64::INFINITY, f64::min);
+        assert_eq!(
+            m.relation,
+            PairRelation::Disjoint,
+            "a cavity is outside the material: {m:?}"
+        );
+        assert!((m.distance - brute).abs() < 1e-12, "{} vs {brute}", m.distance);
+        assert!((m.distance - (0.4 - 0.03 - 0.3)).abs() < 1e-3, "{}", m.distance);
     }
 
     #[test]
