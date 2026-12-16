@@ -20,7 +20,7 @@ import tempfile
 from PIL import Image, ImageDraw, ImageFont
 
 SCENE = "02_studio_product_turntable"
-CROP = (160, 72, 1120, 612)  # 960x540 of the 1280x720 frame (75%): plinth, vase, ball, capsule
+CROP = (64, 38, 1216, 686)  # 1152x648 of the 1280x720 frame (90%): plinth, vase, ball, capsule (35 mm camera)
 PANEL = (720, 405)
 STEP_MS = 50
 HOLD_FRAMES = 60  # 3 s on the final frame
