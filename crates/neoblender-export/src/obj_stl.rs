@@ -225,7 +225,8 @@ fn parse_obj(text: &str) -> Result<ObjParse, String> {
     let mut materials: Vec<String> = Vec::new();
     let mut mtllibs: Vec<String> = Vec::new();
     let mut tri_material: Vec<u32> = Vec::new();
-    let (mut current_obj, mut objects, mut tri_object, mut seen_o) = (u32::MAX, Vec::<String>::new(), Vec::new(), false);
+    let (mut current_obj, mut objects, mut tri_object, mut seen_o) =
+        (u32::MAX, Vec::<String>::new(), Vec::new(), false);
     let mut raw_pos: Vec<[f64; 3]> = Vec::new();
     let mut raw_uv: Vec<[f64; 2]> = Vec::new();
     let mut raw_norm: Vec<[f64; 3]> = Vec::new();
@@ -551,7 +552,9 @@ pub fn import_obj_asset(path: &Path) -> Result<crate::ImportedAsset, String> {
         let part = part_of_slot[&slot];
         let local = filled[part];
         filled[part] += 1;
-        let Some(segs) = node_tris.get_mut(obj.tri_object[t] as usize) else { continue };
+        let Some(segs) = node_tris.get_mut(obj.tri_object[t] as usize) else {
+            continue;
+        };
         match segs.last_mut() {
             Some((p, r)) if *p == part && r.end == local => r.end += 1,
             _ => segs.push((part, local..local + 1)),

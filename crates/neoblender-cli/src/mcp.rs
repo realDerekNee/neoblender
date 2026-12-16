@@ -816,6 +816,65 @@ mod tests {
     }
 
     #[test]
+    fn eval_reads_exports_back_and_check_measures_device_budgets() {
+        let dir = std::env::temp_dir().join(format!("nb-mcp-readback-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (glb, obj) = (dir.join("a.glb"), dir.join("a.obj"));
+        let mut s = SceneSession::new();
+        let code = "a = box(1, 1, 1) | mat(\"gold\")\nanim(a, 10..40, from_pos=(3, 0, 0), to_pos=(3, 2, 0))";
+        let out = call(
+            &mut s,
+            "nb_eval",
+            json!({"code": code, "reset": true, "out": [glb.to_str().unwrap(), obj.to_str().unwrap()]}),
+        )
+        .unwrap();
+        let t = out[0]["text"].as_str().unwrap();
+        // The .glb holds the frame-start pose (clean, silent); the .obj its rest transform (one line).
+        let lines: Vec<&str> = t.lines().filter(|l| l.starts_with("READBACK[")).collect();
+        assert_eq!(lines.len(), 1, "{t}");
+        assert!(
+            lines[0].starts_with(&format!("READBACK[{}]: a: bounds", obj.to_str().unwrap())),
+            "{t}"
+        );
+
+        let out = call(&mut s, "nb_observe", json!({"mode": "check", "device": "web"})).unwrap();
+        let t = out[0]["text"].as_str().unwrap();
+        assert!(t.starts_with("CHECK game: "), "{t}");
+        assert!(
+            t.lines()
+                .last()
+                .unwrap()
+                .starts_with("DEVICE web: PASS (8 budgets; triangles 12/500000"),
+            "{t}"
+        );
+        let team = dir.join("vr.json");
+        std::fs::write(
+            &team,
+            r#"{"id": "vr", "name": "VR", "texture_formats": {"color": "astc_8x8", "normal": "astc_4x4", "data": "astc_8x8"}, "budgets": {"triangles": 6}}"#,
+        )
+        .unwrap();
+        let out = call(
+            &mut s,
+            "nb_observe",
+            json!({"mode": "check", "device": team.to_str().unwrap()}),
+        )
+        .unwrap();
+        assert!(out[0]["text"]
+            .as_str()
+            .unwrap()
+            .contains("DEVICE[vr] triangles: 12 over the budget of 6 (2.00x)"));
+        for bad in [
+            json!({"mode": "check", "device": "fridge"}),
+            json!({"mode": "check", "device": "web", "profile": "print"}),
+        ] {
+            assert!(call(&mut s, "nb_observe", bad).is_err());
+        }
+        let schema = tool_schemas();
+        assert_eq!(schema[1]["inputSchema"]["properties"]["device"]["type"], "string");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
     fn eval_previews_every_view_and_rejects_unknown_ones() {
         let mut s = SceneSession::new();
         let code = "a = box(1,0.5,0.3) | ground()";

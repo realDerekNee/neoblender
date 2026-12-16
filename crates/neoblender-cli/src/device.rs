@@ -192,8 +192,7 @@ fn parse_profiles(text: &str, source: &str) -> Result<Vec<DeviceProfile>, String
     items
         .into_iter()
         .map(|x| {
-            let p: DeviceProfile =
-                serde_json::from_value(x).map_err(|e| format!("device profile {source}: {e}"))?;
+            let p: DeviceProfile = serde_json::from_value(x).map_err(|e| format!("device profile {source}: {e}"))?;
             p.validate(source)?;
             Ok(p)
         })
@@ -233,7 +232,9 @@ pub(crate) fn select(id: Option<&str>, user: Option<&Path>) -> Result<(DevicePro
             all.iter()
                 .find(|(p, _)| p.id.eq_ignore_ascii_case(id))
                 .cloned()
-                .ok_or_else(|| format!("unknown device '{id}' (use {list}, or add one with --device-profile file.json)"))
+                .ok_or_else(|| {
+                    format!("unknown device '{id}' (use {list}, or add one with --device-profile file.json)")
+                })
         }
         None => {
             let user = user.ok_or("missing argument: --device web|mobile|pc")?;
@@ -306,9 +307,8 @@ pub(crate) struct DeviceReport {
 
 /// Texture role of an image from the slots that sample it (color before normal before data).
 fn role(slots: &[String]) -> &'static str {
-    let is_color = |s: &str| {
-        matches!(s, "baseColorTexture" | "emissiveTexture" | "diffuseTexture") || s.ends_with("ColorTexture")
-    };
+    let is_color =
+        |s: &str| matches!(s, "baseColorTexture" | "emissiveTexture" | "diffuseTexture") || s.ends_with("ColorTexture");
     if slots.iter().any(|s| is_color(s)) {
         "color"
     } else if slots.iter().any(|s| s.contains("ormalTexture")) {
@@ -382,7 +382,15 @@ pub(crate) fn measure(
                 metric: m.0,
                 value,
                 budget,
-                ratio: budget.map(|b| if b > 0.0 { value / b } else if value > 0.0 { f64::INFINITY } else { 0.0 }),
+                ratio: budget.map(|b| {
+                    if b > 0.0 {
+                        value / b
+                    } else if value > 0.0 {
+                        f64::INFINITY
+                    } else {
+                        0.0
+                    }
+                }),
                 passed: budget.map(|b| value <= b),
             }
         })
@@ -463,7 +471,10 @@ impl DeviceReport {
         let unread = if self.unmeasured_images.is_empty() {
             String::new()
         } else {
-            format!("; {} image(s) of unknown size not counted", self.unmeasured_images.len())
+            format!(
+                "; {} image(s) of unknown size not counted",
+                self.unmeasured_images.len()
+            )
         };
         lines.push(format!("DEVICE {}: {head}{sep}{brief}{unread})", self.id));
         lines.join("\n")
@@ -596,7 +607,10 @@ mod tests {
         let (mobile, _) = select(Some("mobile"), None).unwrap();
         let r = measure(&facts, 5 << 20, &mobile, "shipped", "file");
         let roles: Vec<(&str, &str)> = r.textures.iter().map(|t| (t.role, t.format.as_str())).collect();
-        assert_eq!(roles, [("color", "astc_6x6"), ("normal", "astc_4x4"), ("data", "astc_6x6")]);
+        assert_eq!(
+            roles,
+            [("color", "astc_6x6"), ("normal", "astc_4x4"), ("data", "astc_6x6")]
+        );
         assert_eq!(r.unmeasured_images, ["webp"]);
         let get = |m: &str| r.rows.iter().find(|x| x.metric == m).unwrap().clone();
         assert_eq!(get("max_texture_px").value, 4096.0);
@@ -611,7 +625,10 @@ mod tests {
         assert_eq!((get("morph_targets").budget, get("morph_targets").passed), (None, None));
         assert_eq!(r.verdict, Some("fail"));
         let text = r.to_compact_text();
-        assert!(text.contains("DEVICE[mobile] bones: 90 over the budget of 75 (1.20x)"), "{text}");
+        assert!(
+            text.contains("DEVICE[mobile] bones: 90 over the budget of 75 (1.20x)"),
+            "{text}"
+        );
         assert!(text.ends_with("1 image(s) of unknown size not counted)"), "{text}");
         let expected_mb = (gpu_bytes(4096, 4096, (6, 6, 16))
             + gpu_bytes(1024, 1024, (4, 4, 16))
@@ -635,7 +652,10 @@ mod tests {
         let all = profiles(Some(&file)).unwrap();
         assert_eq!(all.iter().filter(|(p, _)| p.id == "web").count(), 1);
         let (web, src) = select(Some("web"), Some(&file)).unwrap();
-        assert_eq!((web.name.as_str(), web.budgets.triangles, src.ends_with("team.json")), ("Our web", Some(10.0), true));
+        assert_eq!(
+            (web.name.as_str(), web.budgets.triangles, src.ends_with("team.json")),
+            ("Our web", Some(10.0), true)
+        );
         assert_eq!(web.budgets.draw_calls, None);
         let facts = GltfFacts {
             instances: vec![GltfInstance {
@@ -648,17 +668,34 @@ mod tests {
         let (kiosk, _) = select(Some("kiosk"), Some(&file)).unwrap();
         let r = measure(&facts, 100, &kiosk, &src, "file");
         assert_eq!(r.verdict, None);
-        assert!(r.rows.iter().all(|x| x.budget.is_none() && x.passed.is_none() && x.ratio.is_none()));
-        assert!(r.to_compact_text().starts_with("DEVICE kiosk: measured, no verdict"), "{}", r.to_compact_text());
+        assert!(r
+            .rows
+            .iter()
+            .all(|x| x.budget.is_none() && x.passed.is_none() && x.ratio.is_none()));
+        assert!(
+            r.to_compact_text().starts_with("DEVICE kiosk: measured, no verdict"),
+            "{}",
+            r.to_compact_text()
+        );
         // Without --device a file with two profiles is ambiguous; with one it is selected.
-        assert!(select(None, Some(&file)).unwrap_err().contains("pick one with --device"));
+        assert!(select(None, Some(&file))
+            .unwrap_err()
+            .contains("pick one with --device"));
         let single = dir.join("one.json");
         std::fs::write(&single, r#"{"id": "vr", "name": "VR", "texture_formats": {"color": "astc_8x8", "normal": "astc_4x4", "data": "astc_8x8"}, "budgets": {"draw_calls": 50}}"#).unwrap();
         assert_eq!(select(None, Some(&single)).unwrap().0.id, "vr");
         // Unknown ids, formats and budget names are errors.
-        assert!(select(Some("watch"), None).unwrap_err().contains("unknown device 'watch' (use web, mobile, pc"));
-        std::fs::write(&single, r#"{"id": "x", "name": "X", "texture_formats": {"color": "astc_7x7", "normal": "rgba8", "data": "rgba8"}}"#).unwrap();
-        assert!(profiles(Some(&single)).unwrap_err().contains("unknown color texture format 'astc_7x7'"));
+        assert!(select(Some("watch"), None)
+            .unwrap_err()
+            .contains("unknown device 'watch' (use web, mobile, pc"));
+        std::fs::write(
+            &single,
+            r#"{"id": "x", "name": "X", "texture_formats": {"color": "astc_7x7", "normal": "rgba8", "data": "rgba8"}}"#,
+        )
+        .unwrap();
+        assert!(profiles(Some(&single))
+            .unwrap_err()
+            .contains("unknown color texture format 'astc_7x7'"));
         std::fs::write(&single, r#"{"id": "x", "name": "X", "texture_formats": {"color": "rgba8", "normal": "rgba8", "data": "rgba8"}, "budgets": {"tris": 5}}"#).unwrap();
         assert!(profiles(Some(&single)).unwrap_err().contains("unknown field `tris`"));
         let _ = std::fs::remove_dir_all(&dir);
@@ -672,7 +709,15 @@ mod tests {
         for (p, _) in &all {
             assert!(p.basis.contains("not a vendor rule"), "{}", p.id);
             let b = &p.budgets;
-            for x in [b.triangles, b.vertices, b.draw_calls, b.texture_mb, b.max_texture_px, b.bones, b.influences] {
+            for x in [
+                b.triangles,
+                b.vertices,
+                b.draw_calls,
+                b.texture_mb,
+                b.max_texture_px,
+                b.bones,
+                b.influences,
+            ] {
                 assert!(x.is_some(), "{}", p.id);
             }
             assert_eq!(b.file_mb.is_some(), p.id != "pc");

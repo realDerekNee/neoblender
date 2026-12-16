@@ -161,7 +161,6 @@ pub(crate) fn read_back(scene: &Scene, path: &Path) -> Option<Readback> {
     let format = Format::of(path)?;
     let t = Instant::now();
     let expected = describe_scene(scene, format);
-    let t_scene = t.elapsed().as_secs_f64() * 1000.0;
     let meters = scene.units.to_meters_scale();
     // glTF is written in meters; OBJ / STL in scene units.
     let to_scene = if format == Format::Glb { 1.0 / meters } else { 1.0 };
@@ -185,9 +184,6 @@ pub(crate) fn read_back(scene: &Scene, path: &Path) -> Option<Readback> {
             }],
         ),
     };
-    if neoblender_ir::envvar::var_os("DEBUG").is_some() {
-        eprintln!("readback: scene {t_scene:.3} ms, total {:.3} ms", t.elapsed().as_secs_f64() * 1000.0);
-    }
     let compared = match format {
         Format::Glb => vec!["objects", "tris", "bounds", "materials", "textures"],
         Format::Obj => vec!["objects", "tris", "bounds", "materials"],
@@ -273,7 +269,11 @@ fn scene_material(scene: &Scene, obj: &SceneObject, format: Format) -> Option<Ma
         textures.extend(slots.iter().filter(|s| s.0).map(|s| s.1));
     }
     Some(MatDesc {
-        name: if glb { m.name.clone() } else { obj_name(&obj.material_id) },
+        name: if glb {
+            m.name.clone()
+        } else {
+            obj_name(&obj.material_id)
+        },
         base_color: rgb.map(clamp01),
         metallic: clamp01(m.metallic),
         roughness: (!(glb && graph_roughness)).then(|| clamp01(m.roughness)),
@@ -375,7 +375,11 @@ fn motion_note(scene: &Scene, id: &str) -> Option<String> {
                 )
         });
         if animated {
-            return Some(if c == id { "animated".into() } else { format!("parent {c} is animated") });
+            return Some(if c == id {
+                "animated".into()
+            } else {
+                format!("parent {c} is animated")
+            });
         }
         cur = obj.parent.as_deref();
     }
@@ -413,7 +417,11 @@ pub(crate) fn describe_scene(scene: &Scene, format: Format) -> Desc {
         });
         let (min, max) = scene_bounds(mesh, &world, skin.as_deref());
         objects.push(ObjDesc {
-            name: if format == Format::Obj { obj_name(id) } else { id.clone() },
+            name: if format == Format::Obj {
+                obj_name(id)
+            } else {
+                id.clone()
+            },
             tris: mesh.indices.len(),
             min,
             max,
@@ -476,11 +484,7 @@ pub(crate) fn describe_file(path: &Path, format: Format, to_scene: f64) -> Resul
             empty_nodes: Vec::new(),
         });
     }
-    let ti = Instant::now();
     let asset = import_asset(path)?;
-    if neoblender_ir::envvar::var_os("DEBUG").is_some() {
-        eprintln!("readback: import {:.3} ms", ti.elapsed().as_secs_f64() * 1000.0);
-    }
     let mut desc = Desc::default();
     for node in &asset.nodes {
         if node.tris.is_empty() {
@@ -893,7 +897,11 @@ fn bounds_findings(matched: &[(&ObjDesc, &ObjDesc)], rules: &Rules, out: &mut Ve
             .filter(|m| fits.iter().all(|f| f.contains(m)))
             .collect();
         if let Some(m) = simplest(&common) {
-            let (kind, what) = if m.det() > 0.0 { ("up_axis", "up-axis") } else { ("mirrored", "mirrored") };
+            let (kind, what) = if m.det() > 0.0 {
+                ("up_axis", "up-axis")
+            } else {
+                ("mirrored", "mirrored")
+            };
             let all = if bad.len() == matched.len() {
                 format!("all {} objects", bad.len())
             } else {
@@ -945,5 +953,399 @@ fn bounds_findings(matched: &[(&ObjDesc, &ObjDesc)], rules: &Rules, out: &mut Ve
             )
         };
         out.push(finding);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use neoblender_dsl::SceneSession;
+    use serde_json::Value;
+
+    const RULES: Rules = Rules {
+        floor: 0.001,
+        materials: true,
+        textures: true,
+    };
+
+    fn mat(name: &str) -> MatDesc {
+        MatDesc {
+            name: name.into(),
+            base_color: [0.8, 0.2, 0.1],
+            metallic: 0.0,
+            roughness: Some(0.4),
+            transmission: Some(0.0),
+            textures: vec!["baseColorTexture"],
+        }
+    }
+
+    fn obj(name: &str, min: [f64; 3], max: [f64; 3]) -> ObjDesc {
+        ObjDesc {
+            name: name.into(),
+            tris: 12,
+            min,
+            max,
+            material: Some(mat("paint")),
+            note: None,
+        }
+    }
+
+    /// Three asymmetric boxes away from the origin.
+    fn scene() -> Desc {
+        Desc {
+            objects: vec![
+                obj("base", [-1.0, -0.5, 0.0], [1.0, 0.5, 0.2]),
+                obj("post", [0.6, 0.1, 0.2], [0.7, 0.3, 1.5]),
+                obj("lamp", [0.2, -0.4, 1.4], [0.9, 0.0, 1.6]),
+            ],
+            empty_nodes: Vec::new(),
+        }
+    }
+
+    fn file_with(f: impl Fn(&mut ObjDesc)) -> Desc {
+        let mut d = scene();
+        d.objects.iter_mut().for_each(f);
+        d
+    }
+
+    fn kinds(fs: &[Finding]) -> Vec<&str> {
+        fs.iter().map(|f| f.kind).collect()
+    }
+
+    #[test]
+    fn same_description_is_clean() {
+        assert!(compare(&scene(), &scene(), &RULES).is_empty());
+        // Within 1 % of the largest side (base: 2 m -> 20 mm) passes; the lamp's 1 mm floor too.
+        let nudged = file_with(|o| {
+            o.min[0] += 0.0009;
+            o.max[2] -= 0.0009;
+        });
+        assert!(compare(&scene(), &nudged, &RULES).is_empty());
+    }
+
+    #[test]
+    fn missing_extra_empty_duplicate_and_tris() {
+        let mut file = scene();
+        file.objects.remove(1); // post
+        file.empty_nodes.push("lamp".into());
+        file.objects.retain(|o| o.name != "lamp");
+        file.objects.push(obj("ghost", [0.0; 3], [1.0; 3]));
+        let mut dup = scene().objects[0].clone();
+        dup.tris = 3;
+        file.objects.push(dup);
+        let fs = compare(&scene(), &file, &RULES);
+        let lines: Vec<String> = fs
+            .iter()
+            .map(|f| format!("{} {:?} {}", f.kind, f.objects, f.text))
+            .collect();
+        assert_eq!(
+            lines,
+            [
+                "duplicate [\"base\"] 2 mesh nodes carry this name in the file",
+                "missing [\"post\"] missing from the file",
+                "empty [\"lamp\"] arrives without triangles (an empty node)",
+                "extra [\"ghost\"] in the file, not a scene object",
+                "tris [\"base\"] 12 tris in the scene, 15 in the file",
+            ]
+        );
+    }
+
+    #[test]
+    fn uniform_factor_is_one_units_finding() {
+        let file = file_with(|o| {
+            o.min = o.min.map(|x| x * 1000.0);
+            o.max = o.max.map(|x| x * 1000.0);
+        });
+        let fs = compare(&scene(), &file, &RULES);
+        assert_eq!(kinds(&fs), ["units"]);
+        assert_eq!(
+            fs[0].text,
+            "units: every object is 1000x larger in the file than in the scene (the factor between m and mm)"
+        );
+        assert_eq!(fs[0].objects.len(), 3);
+        let file = file_with(|o| {
+            o.min = o.min.map(|x| x * 0.0254);
+            o.max = o.max.map(|x| x * 0.0254);
+        });
+        let fs = compare(&scene(), &file, &RULES);
+        assert!(
+            fs[0].text.contains("39.37x smaller") && fs[0].text.contains("between m and in"),
+            "{fs:?}"
+        );
+    }
+
+    #[test]
+    fn swapped_axes_are_an_up_axis_finding() {
+        // A Y-up file read as Z-up: file (x, y, z) = scene (x, z, -y).
+        let file = file_with(|o| {
+            let (min, max) = (o.min, o.max);
+            o.min = [min[0], min[2], -max[1]];
+            o.max = [max[0], max[2], -min[1]];
+        });
+        let fs = compare(&scene(), &file, &RULES);
+        assert_eq!(kinds(&fs), ["up_axis"]);
+        assert_eq!(
+            fs[0].text,
+            "up-axis: all 3 objects arrive with Y and Z swapped (Z-up vs Y-up): file (x, y, z) = scene (x, z, -y)"
+        );
+        let r = Readback {
+            clean: false,
+            format: Format::Glb,
+            frame: 0.0,
+            objects: 3,
+            file_objects: 3,
+            tris: 36,
+            file_tris: 36,
+            compared: vec![],
+            findings: fs,
+            ms: 0.0,
+        };
+        assert_eq!(r.lines("x.glb")[0], format!("READBACK[x.glb]: {}", r.findings[0].text));
+    }
+
+    #[test]
+    fn one_object_mirrored_scaled_or_moved() {
+        let mut file = scene();
+        // post mirrored on X, lamp twice its size about its centre, base moved 5 cm.
+        let p = &mut file.objects[1];
+        (p.min[0], p.max[0]) = (-p.max[0], -p.min[0]);
+        let l = &mut file.objects[2];
+        let c = [0, 1, 2].map(|k| (l.min[k] + l.max[k]) / 2.0);
+        for k in 0..3 {
+            l.min[k] = c[k] + (l.min[k] - c[k]) * 2.0;
+            l.max[k] = c[k] + (l.max[k] - c[k]) * 2.0;
+        }
+        file.objects[0].min[1] += 0.05;
+        file.objects[0].max[1] += 0.05;
+        let mut sc = scene();
+        sc.objects[0].note = Some("follows bone arm.upper".into());
+        let fs = compare(&sc, &file, &RULES);
+        let lines = Readback {
+            clean: false,
+            format: Format::Glb,
+            frame: 0.0,
+            objects: 3,
+            file_objects: 3,
+            tris: 36,
+            file_tris: 36,
+            compared: vec![],
+            findings: fs,
+            ms: 0.0,
+        }
+        .lines("x.glb");
+        assert_eq!(
+            lines,
+            [
+                "READBACK[x.glb]: base: bounds (-1.0000, -0.5000, 0.0000)..(1.0000, 0.5000, 0.2000) in the scene, \
+                 (-1.0000, -0.4500, 0.0000)..(1.0000, 0.5500, 0.2000) in the file (off by 0.0500, tolerance 0.0200) \
+                 (follows bone arm.upper)",
+                "READBACK[x.glb]: post: arrives mirrored on X: file (x, y, z) = scene (-x, y, z)",
+                "READBACK[x.glb]: lamp: 2x the scene's size in the file",
+            ]
+        );
+    }
+
+    #[test]
+    fn materials_and_textures() {
+        let mut file = scene();
+        file.objects[0].material.as_mut().unwrap().roughness = Some(1.0);
+        file.objects[1].material = None;
+        let m = file.objects[2].material.as_mut().unwrap();
+        m.name = "paint_2".into(); // the importer's de-duplicated name: fine
+        m.textures.clear();
+        let fs = compare(&scene(), &file, &RULES);
+        let lines: Vec<String> = fs.iter().map(|f| format!("{:?} {}", f.objects, f.text)).collect();
+        assert_eq!(
+            lines,
+            [
+                "[\"base\"] material paint: roughness 0.400 in the scene, 1.000 in the file",
+                "[\"post\"] material paint missing from the file",
+                "[\"lamp\"] material paint: base color map missing from the file",
+            ]
+        );
+        // Instances with the same finding share one entry; another name is reported.
+        let file = file_with(|o| {
+            let m = o.material.as_mut().unwrap();
+            m.name = "clay".into();
+            m.base_color = [0.72, 0.74, 0.78];
+        });
+        let fs = compare(&scene(), &file, &RULES);
+        assert_eq!(fs.len(), 1);
+        assert_eq!(fs[0].objects, ["base", "post", "lamp"]);
+        assert_eq!(
+            fs[0].text,
+            "material paint: arrives as clay; base color (0.800, 0.200, 0.100) in the scene, (0.720, 0.740, 0.780) in the file"
+        );
+        // OBJ rules: no textures compared.
+        let rules = Rules {
+            textures: false,
+            ..RULES
+        };
+        let file = file_with(|o| o.material.as_mut().unwrap().textures.clear());
+        assert!(compare(&scene(), &file, &rules).is_empty());
+    }
+
+    fn eval(src: &str) -> Scene {
+        let mut s = SceneSession::new();
+        s.eval_script(src, true).unwrap();
+        s.scene
+    }
+
+    fn example(name: &str) -> Scene {
+        let p = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples").join(name);
+        eval(&std::fs::read_to_string(p).unwrap())
+    }
+
+    fn temp(name: &str) -> std::path::PathBuf {
+        let d = std::env::temp_dir().join(format!("nb-readback-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        d.join(name)
+    }
+
+    #[test]
+    fn examples_read_back_clean() {
+        for (i, name) in [
+            "01_precision_flange.nb",
+            "02_studio_product_turntable.nb",
+            "03_robot_arm_ik.nb",
+            "04_architectural_pavilion.nb",
+        ]
+        .iter()
+        .enumerate()
+        {
+            let scene = example(name);
+            let baked = neoblender_kernel::bake_ik_to_bone_tracks(&scene);
+            for ext in ["glb", "obj", "stl"] {
+                let p = temp(&format!("ex{i}.{ext}"));
+                let s = if ext == "glb" { &baked } else { &scene };
+                neoblender_export::export_by_extension(s, &p).unwrap();
+                let rb = read_back(s, &p).unwrap();
+                assert!(rb.clean, "{name} .{ext}: {:?}", rb.findings);
+                assert_eq!(rb.tris, rb.file_tris, "{name} .{ext}");
+                assert!(rb.objects > 0 && rb.objects == rb.file_objects, "{name} .{ext}");
+            }
+        }
+        assert!(read_back(&example("03_robot_arm_ik.nb"), &temp("x.usda")).is_none());
+    }
+
+    /// Rewrite a `.glb`'s JSON chunk (the binary chunk is kept).
+    fn tamper(bytes: &[u8], f: impl FnOnce(&mut Value)) -> Vec<u8> {
+        let json_len = u32::from_le_bytes(bytes[12..16].try_into().unwrap()) as usize;
+        let mut json: Value = serde_json::from_slice(&bytes[20..20 + json_len]).unwrap();
+        f(&mut json);
+        let mut j = serde_json::to_vec(&json).unwrap();
+        while j.len() % 4 != 0 {
+            j.push(b' ');
+        }
+        let rest = &bytes[20 + json_len..];
+        let mut out = Vec::new();
+        out.extend_from_slice(b"glTF");
+        out.extend_from_slice(&2u32.to_le_bytes());
+        out.extend_from_slice(&((12 + 8 + j.len() + rest.len()) as u32).to_le_bytes());
+        out.extend_from_slice(&(j.len() as u32).to_le_bytes());
+        out.extend_from_slice(b"JSON");
+        out.extend_from_slice(&j);
+        out.extend_from_slice(rest);
+        out
+    }
+
+    /// Faults written into a real export are caught: a root scale (units), a Y-up root rotation (up-axis), a
+    /// mirrored root, a node without its mesh, a changed material and a dropped node.
+    #[test]
+    fn injected_faults_are_caught() {
+        let scene = example("04_architectural_pavilion.nb");
+        let bytes = neoblender_export::export_glb_bytes(&scene).unwrap();
+        let node = |j: &Value, name: &str| {
+            j["nodes"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .position(|n| n["name"] == name)
+                .unwrap()
+        };
+        let wrap_roots = |j: &mut Value, extra: Value| {
+            let roots = j["scenes"][0]["nodes"].clone();
+            let mut root = serde_json::json!({"name": "wrapper", "children": roots});
+            for (k, v) in extra.as_object().unwrap() {
+                root[k] = v.clone();
+            }
+            let n = j["nodes"].as_array().unwrap().len();
+            j["nodes"].as_array_mut().unwrap().push(root);
+            j["scenes"][0]["nodes"] = serde_json::json!([n]);
+        };
+        let check = |name: &str, f: &dyn Fn(&mut Value)| -> Readback {
+            let p = temp(&format!("fault_{name}.glb"));
+            std::fs::write(&p, tamper(&bytes, f)).unwrap();
+            read_back(&scene, &p).unwrap()
+        };
+        let rb = check("units", &|j| {
+            wrap_roots(j, serde_json::json!({"scale": [1000, 1000, 1000]}))
+        });
+        assert_eq!(kinds(&rb.findings), ["units"], "{:?}", rb.findings);
+        // glTF Y-up -> rotated -90 degrees about X: what a Z-up file read as Y-up looks like.
+        let h = std::f64::consts::FRAC_1_SQRT_2;
+        let rb = check("upaxis", &|j| {
+            wrap_roots(j, serde_json::json!({"rotation": [-h, 0, 0, h]}))
+        });
+        assert_eq!(kinds(&rb.findings), ["up_axis"], "{:?}", rb.findings);
+        assert!(rb.findings[0].text.contains("Y and Z swapped"), "{:?}", rb.findings);
+        // A handedness slip mirrors the whole file; objects centred on x = 0 look the same, the columns do not.
+        let rb = check("mirror", &|j| wrap_roots(j, serde_json::json!({"scale": [-1, 1, 1]})));
+        assert_eq!(kinds(&rb.findings), ["mirrored"], "{:?}", rb.findings);
+        assert_eq!(
+            rb.findings[0].text,
+            "mirrored: 8 of 12 objects arrive mirrored on X: file (x, y, z) = scene (-x, y, z)"
+        );
+        let rb = check("nomesh", &|j| {
+            let i = node(j, "roof");
+            j["nodes"][i].as_object_mut().unwrap().remove("mesh");
+        });
+        assert_eq!(kinds(&rb.findings), ["empty"], "{:?}", rb.findings);
+        let rb = check("material", &|j| {
+            for m in j["materials"].as_array_mut().unwrap() {
+                if m["name"] == "walnut" {
+                    m["pbrMetallicRoughness"]["roughnessFactor"] = serde_json::json!(0.9);
+                }
+            }
+        });
+        assert_eq!(kinds(&rb.findings), ["material"], "{:?}", rb.findings);
+        assert!(rb.findings[0].text.contains("roughness") && rb.findings[0].objects == ["roof"]);
+        let rb = check("dropped", &|j| {
+            let i = node(j, "plaza");
+            let roots: Vec<Value> = j["scenes"][0]["nodes"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|n| n.as_u64() != Some(i as u64))
+                .cloned()
+                .collect();
+            j["scenes"][0]["nodes"] = Value::Array(roots);
+        });
+        assert_eq!(kinds(&rb.findings), ["missing"], "{:?}", rb.findings);
+        // An unreadable file is a finding, not an error.
+        let p = temp("broken.glb");
+        std::fs::write(&p, b"glTF\x02\0\0\0garbage").unwrap();
+        let rb = read_back(&scene, &p).unwrap();
+        assert_eq!(kinds(&rb.findings), ["unreadable"]);
+        assert!(rb.lines("b.glb")[0].starts_with("READBACK[b.glb]: cannot read the file back: "));
+    }
+
+    /// Scene units: an mm scene is written in meters and read back without findings; transmission and emission
+    /// materials, a hidden object and an instanced mesh too.
+    #[test]
+    fn units_materials_and_instances_read_back_clean() {
+        let scene = eval(
+            "units(\"mm\")\nplate = box(120, 80, 6) | move(0, 0, 3) | mat(\"brushed_steel\")\n\
+             pins = cyl(4, 30, segs=24) | array(3, offset=(20, 0, 0)) | move(-20, 10, 21) | mat(\"gold\")\n\
+             glass = sphere(10) | move(0, -20, 16) | mat(\"clear_glass\")\n\
+             neon = torus(30, 2) | move(0, 0, 40) | mat(\"emissive_cyan\")\n\
+             hidden = box(5, 5, 5) | move(100, 0, 0)\nhide(hidden)\n",
+        );
+        for ext in ["glb", "obj", "stl"] {
+            let p = temp(&format!("mm.{ext}"));
+            neoblender_export::export_by_extension(&scene, &p).unwrap();
+            let rb = read_back(&scene, &p).unwrap();
+            assert!(rb.clean, ".{ext}: {:?}", rb.findings);
+        }
     }
 }

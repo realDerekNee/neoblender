@@ -3,7 +3,8 @@
 //! Subcommands:
 //! - `neoblender eval <script.nb> ...`: evaluate a DSL script and export meshes, renders, `.blend`, or MP4.
 //! - `neoblender inspect <file.blend>`: summarize an existing `.blend` file into compact semantic JSON.
-//! - `neoblender check <scene> [--profile general|game|print]`: export checks (topology, orientation, UVs, print size).
+//! - `neoblender check <scene> [--profile general|game|print] [--device web|mobile|pc]`: export checks (topology,
+//!   orientation, UVs, print size) and device budgets.
 //! - `neoblender measure <scene> --between a b | --ray o d | --bounds a`: exact distance, overlap, ray cast, bounds.
 //! - `neoblender compare <scene> --ref picture.png`: how the silhouette at one view matches a reference picture.
 //! - `neoblender mcp`: start the 5-tool Model Context Protocol stdio server.
@@ -18,9 +19,9 @@ mod daemon;
 mod device;
 mod http;
 mod mcp;
-mod readback;
 #[cfg(feature = "portable-math")]
 mod portable_math;
+mod readback;
 mod three;
 
 use neoblender_bridge::{BlenderBridge, BlenderEngine};
@@ -1051,7 +1052,9 @@ fn print_usage() {
 
 USAGE:
   neoblender eval <script.nb | -> [options]
-    --out <file>           Export .glb / .obj / .stl / .3mf / .usda / .blend (repeatable)
+    --out <file>           Export .glb / .obj / .stl / .3mf / .usda / .blend (repeatable); a written
+                           .glb/.obj/.stl is read back and compared with the scene (READBACK lines only
+                           when they differ; --json: \"readback\" on the artifact)
     --render <out.png>     Ultra-fast CPU studio preview (--view quad|iso|cam|front|right|top)
     --filmstrip <out.png>  3x3 animation contact sheet with 3D motion trails
     --pathtrace <out.png>  Built-in Cycles-matched path tracer (Metal GPU or CPU) + Metal NN or OIDN denoiser
@@ -1072,8 +1075,10 @@ USAGE:
   neoblender inspect <file.blend> [--export-glb proxy.glb]
   neoblender check <scene.nb|scene.json|mesh.glb|.obj|.stl> [--profile general|game|print]
                    [--max-tris N] [--frame F] [--units mm] [--json]
+                   [--device web|mobile|pc] [--device-profile my.json]
                            Export checks: flipped/inside-out, open/non-manifold, duplicates, shells;
-                           game adds tri budget (100k), UVs, object scale; print adds mm size, cm3, walls
+                           game adds tri budget (100k), UVs, object scale; print adds mm size, cm3, walls;
+                           --device (game) measures the .glb against a device's budgets
   neoblender measure <scene> --between A B | --ray x,y,z dx,dy,dz | --bounds A [--frame F] [--json]
                            Exact closest points / overlap / containment, first hit of a ray, world bounds
   neoblender compare <scene> --ref <picture.png|.jpg> [--view cam|front|back|left|right|top|iso]

@@ -220,10 +220,12 @@ pub(crate) fn cmd_check(args: &[String]) -> Result<(), String> {
         if let Some(rep) = &expect {
             println!("{}", rep.to_compact_text());
         }
+        let mut done = format!("DONE: load={load_ms:.2}ms check={check_ms:.2}ms");
         if let Some(d) = &device {
             println!("{}", d.to_compact_text());
+            done.push_str(&format!(" device={device_ms:.2}ms"));
         }
-        println!("DONE: load={load_ms:.2}ms check={check_ms:.2}ms");
+        println!("{done}");
     }
     Ok(())
 }

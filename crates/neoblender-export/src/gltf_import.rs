@@ -1197,7 +1197,12 @@ impl<'a> Doc<'a> {
             for k in ["normalTexture", "occlusionTexture", "emissiveTexture"] {
                 infos.extend(m.get(k).map(|v| (k, v)));
             }
-            for e in m.get("extensions").and_then(Value::as_object).into_iter().flat_map(|e| e.values()) {
+            for e in m
+                .get("extensions")
+                .and_then(Value::as_object)
+                .into_iter()
+                .flat_map(|e| e.values())
+            {
                 for (k, v) in e.as_object().into_iter().flatten() {
                     if k.ends_with("Texture") && v.get("index").is_some() {
                         infos.push((k.as_str(), v));
@@ -1205,7 +1210,9 @@ impl<'a> Doc<'a> {
                 }
             }
             for (slot, info) in infos {
-                let Some(tex) = idx(info, "index").and_then(|t| textures.get(t)) else { continue };
+                let Some(tex) = idx(info, "index").and_then(|t| textures.get(t)) else {
+                    continue;
+                };
                 let source = idx(tex, "source").or_else(|| {
                     tex.get("extensions")
                         .and_then(Value::as_object)
@@ -1346,13 +1353,13 @@ impl<'a> Doc<'a> {
             };
             let start = part_tris[part];
             part_tris[part] += n_tris;
-            node_tris.entry(p.node_idx).or_default().push((part, start..start + n_tris));
+            node_tris
+                .entry(p.node_idx)
+                .or_default()
+                .push((part, start..start + n_tris));
         }
         for (i, rest) in more {
-            let first = std::mem::replace(
-                &mut asset.parts[i].mesh,
-                TriMesh::default(),
-            );
+            let first = std::mem::replace(&mut asset.parts[i].mesh, TriMesh::default());
             let mut parts = vec![ImportedPart {
                 name: String::new(),
                 mesh: first,
@@ -2257,5 +2264,151 @@ mod tests {
         assert!(close(p[1], [1.0, 0.0, 0.0]) && close(p[2], [0.0, -0.5, 1.0]), "{p:?}");
         let w = a.warnings.join("\n");
         assert!(w.contains("skin") && w.contains("animation"), "{w}");
+    }
+
+    /// Nodes record where each mesh instance's triangles went (instances of one mesh share a part), and
+    /// `gltf_facts` counts every instance, image and skin without decoding geometry.
+    #[test]
+    fn nodes_and_facts_of_an_instanced_textured_scene() {
+        use neoblender_ir::{Scene, SceneObject, Transform};
+        let dir = temp_dir("nodes");
+        let png_path = dir.join("albedo.png");
+        std::fs::write(&png_path, png(8, 4, &[200; 8 * 4 * 4])).unwrap();
+        let jpg_path = dir.join("normal.jpg");
+        std::fs::write(&jpg_path, JPEG).unwrap();
+        let map = |p: &Path| ImageMap {
+            path: p.to_string_lossy().into_owned(),
+            transform: [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0],
+            wrap_s: 1000,
+            wrap_t: 1000,
+            flip_y: false,
+            srgb: true,
+            channel: 0,
+            uv_set: 0,
+            nearest: false,
+        };
+        let mut tex = Material::preset("studio_clay");
+        tex.name = "tex".into();
+        tex.maps = Some(MaterialMaps {
+            base_color: Some(map(&png_path)),
+            normal: Some(map(&jpg_path)),
+            ..MaterialMaps::default()
+        });
+        let mut scene = Scene::new();
+        scene.materials.insert("tex".into(), tex);
+        let mut quad = TriMesh::new(
+            vec![[0., 0., 0.], [1., 0., 0.], [1., 1., 0.], [0., 1., 0.]],
+            vec![[0, 1, 2], [0, 2, 3]],
+        );
+        quad.uvs = vec![[0., 0.], [1., 0.], [1., 1.], [0., 1.]];
+        scene.meshes.insert("quad".into(), quad);
+        scene.meshes.insert(
+            "tri".into(),
+            TriMesh::new(vec![[0., 0., 0.], [1., 0., 0.], [0., 0., 1.]], vec![[0, 1, 2]]),
+        );
+        let obj = |id: &str, mesh: &str, mat: &str, x: f64, parent: Option<&str>, visible: bool| SceneObject {
+            id: id.into(),
+            mesh_id: mesh.into(),
+            material_id: mat.into(),
+            transform: Transform {
+                translation: [x, 0.0, 0.0],
+                ..Transform::IDENTITY
+            },
+            parent: parent.map(str::to_string),
+            rig_attach: None,
+            visible,
+            collection: "Scene".into(),
+            tags: vec![],
+        };
+        for (i, id) in ["a", "b", "c"].iter().enumerate() {
+            scene
+                .objects
+                .insert(id.to_string(), obj(id, "quad", "tex", i as f64 * 2.0, None, true));
+        }
+        scene
+            .objects
+            .insert("grp".into(), obj("grp", "quad", "studio_clay", 0.0, None, false));
+        scene
+            .objects
+            .insert("d".into(), obj("d", "tri", "studio_clay", 10.0, Some("grp"), true));
+        let bytes = crate::export_glb_bytes(&scene).unwrap();
+        let a = import_gltf_asset_bytes(&bytes, None).unwrap();
+        let names: Vec<&str> = a.nodes.iter().map(|n| n.name.as_str()).collect();
+        assert_eq!(names, ["a", "b", "c", "grp", "d"]);
+        // The three quads are one part (6 tris), each instance a range of it; the hidden parent is an empty node.
+        let quad_part = a.nodes[0].tris[0].0;
+        assert_eq!(a.parts[quad_part].mesh.indices.len(), 6);
+        let ranges: Vec<_> = a.nodes[..3].iter().map(|n| n.tris.clone()).collect();
+        assert_eq!(
+            ranges,
+            [
+                vec![(quad_part, 0..2)],
+                vec![(quad_part, 2..4)],
+                vec![(quad_part, 4..6)]
+            ]
+        );
+        assert!(a.nodes[3].tris.is_empty());
+        assert_eq!(a.nodes[4].tris.len(), 1);
+        // Each range holds its own instance's vertices (b sits 2 m along x).
+        let p = &a.parts[quad_part].mesh;
+        let xs: Vec<f64> = p.indices[2..4]
+            .iter()
+            .flatten()
+            .map(|&i| p.positions[i as usize][0])
+            .collect();
+        assert!(xs.iter().all(|&x| (2.0..=3.0 + 1e-9).contains(&x)), "{xs:?}");
+
+        let f = gltf_facts(&bytes, None).unwrap();
+        let inst: Vec<(&str, usize, usize)> = f
+            .instances
+            .iter()
+            .map(|i| (i.node.as_str(), i.primitives.len(), i.primitives[0].triangles))
+            .collect();
+        assert_eq!(inst, [("a", 1, 2), ("b", 1, 2), ("c", 1, 2), ("d", 1, 1)]);
+        assert_eq!(f.instances[0].primitives[0].vertices, 4);
+        assert_eq!(f.instances[0].primitives[0].influences, 0);
+        let imgs: Vec<(Option<(u32, u32)>, Vec<String>)> = f.images.iter().map(|i| (i.size, i.slots.clone())).collect();
+        assert_eq!(
+            imgs,
+            [
+                (Some((8, 4)), vec!["baseColorTexture".to_string()]),
+                (Some((8, 8)), vec!["normalTexture".to_string()])
+            ]
+        );
+        assert!(f.skin_joints.is_empty());
+        assert_eq!(
+            image_size(include_bytes!("../testdata/progressive_16x16.jpg")),
+            Some((16, 16))
+        );
+        assert_eq!(image_size(b"GIF89a"), None);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// OBJ objects (`o`) become nodes over the material parts.
+    #[test]
+    fn obj_objects_become_nodes() {
+        let dir = temp_dir("objnodes");
+        let p = dir.join("m.obj");
+        std::fs::write(&dir.join("m.mtl"), "newmtl red\nKd 1 0 0\nnewmtl blue\nKd 0 0 1\n").unwrap();
+        std::fs::write(
+            &p,
+            "mtllib m.mtl\nv 0 0 0\nv 1 0 0\nv 1 1 0\nv 0 1 0\n\
+             o first\nusemtl red\nf 1 2 3\nf 1 3 4\n\
+             o second\nusemtl blue\nf 1 2 3\n\
+             o third\nusemtl red\nf 1 2 4\n",
+        )
+        .unwrap();
+        let a = crate::import_asset(&p).unwrap();
+        let nodes: Vec<(&str, Vec<(usize, std::ops::Range<usize>)>)> =
+            a.nodes.iter().map(|n| (n.name.as_str(), n.tris.clone())).collect();
+        assert_eq!(
+            nodes,
+            [
+                ("first", vec![(0, 0..2)]),
+                ("second", vec![(1, 0..1)]),
+                ("third", vec![(0, 2..3)])
+            ]
+        );
+        let _ = std::fs::remove_dir_all(dir);
     }
 }
