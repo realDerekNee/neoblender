@@ -40,5 +40,11 @@ top); and single lights placed so their highlight, direct light or shadow lands 
 was borrowed, from angelo's public design description; no angelo source code was read or copied. NeoBlender's
 implementation is its own, written on NeoBlender's scene, BVH and kinematics types.
 
+The doc-drift tests (`crates/neoblender-cli/tests/doc_drift.rs`, with `bench/schema_tokens.py`) follow the idea of
+angelo's prompt audit and its coverage-document tests: check what the agent-facing text tells a model against what
+the code accepts (DSL names, listed values, MCP arguments and enum values, the stated schema token figure), so a change
+on either side fails a test. Only the idea was borrowed, from angelo's public design documents
+(`doc/angelo/prompt_audit.rst`, `doc/angelo/native_coverage.rst`); no angelo source code or text was copied.
+
 angelo (<https://github.com/call-me-sensei-app/angelo>) is Copyright Hyperbond Studio Pte. Ltd. (Call Me Sensei)
 and, as a whole, licensed under the GNU General Public License, version 3 or later.
