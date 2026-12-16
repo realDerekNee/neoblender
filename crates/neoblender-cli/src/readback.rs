@@ -1,0 +1,949 @@
+//! Export read-back: after `eval --out` (or MCP `nb_eval` `out`) writes a `.glb`, `.obj` or `.stl`, the file is
+//! imported again with NeoBlender's own importer and compared with the scene it was written from, as NeoBlender
+//! evaluates it at the timeline start (the pose a glTF file holds outside its animation).
+//!
+//! Compared per object (glTF node / OBJ object name = object id): presence (missing, extra, arriving without
+//! triangles), triangle count, world bounds (within 1 % of the object's largest side, at least 1 mm), material
+//! (name, base color, metallic, roughness; transmission for glTF) and, for glTF, which texture slots hold an image.
+//! Bounds off by one factor on every object are one *units* finding; bounds that match once axes are swapped or
+//! flipped are an *up-axis* finding (several objects alike) or a *facing* / *mirrored* finding (one object). A file
+//! the importer cannot read is a finding, never a failed export. `.stl` holds one merged mesh, so only its total
+//! triangle count and bounds are compared; `.usda`, `.3mf` and `.blend` have no importer and are not read back.
+//!
+//! The design follows angelo's engine preflight re-import comparison (call-me-sensei-app/angelo, Copyright
+//! Hyperbond Studio Pte. Ltd., GPL-3.0-or-later): describe the objects before export, import the written file,
+//! describe what arrived the same way, compare, and classify a uniform scale as units and swapped axes as up-axis.
+//! Only the design was borrowed; no angelo source code was looked at or copied.
+
+use neoblender_export::import_asset;
+use neoblender_ir::{AnimChannel, Mat4, Material, Scene, SceneObject, TriMesh, Units, Vec3};
+use neoblender_kernel::evaluate_frame;
+use serde::Serialize;
+use std::collections::{BTreeMap, HashSet};
+use std::path::Path;
+use std::time::Instant;
+
+/// A format NeoBlender can read back.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum Format {
+    Glb,
+    Obj,
+    Stl,
+}
+
+impl Format {
+    pub(crate) fn of(path: &Path) -> Option<Self> {
+        match path.extension()?.to_str()?.to_ascii_lowercase().as_str() {
+            "glb" => Some(Self::Glb),
+            "obj" => Some(Self::Obj),
+            "stl" => Some(Self::Stl),
+            _ => None,
+        }
+    }
+}
+
+/// One mesh object as one side describes it. Bounds are world space, scene units.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct ObjDesc {
+    pub name: String,
+    pub tris: usize,
+    pub min: [f64; 3],
+    pub max: [f64; 3],
+    pub material: Option<MatDesc>,
+    /// Scene side: what moves the object besides its own transform (`follows bone arm.upper`, `animated`), shown
+    /// with a bounds finding.
+    pub note: Option<String>,
+}
+
+/// The material factors a file carries.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub(crate) struct MatDesc {
+    pub name: String,
+    pub base_color: [f64; 3],
+    pub metallic: f64,
+    /// `None`: not compared (a procedural roughness graph exports glTF's default factor by design).
+    pub roughness: Option<f64>,
+    /// `None`: not compared (OBJ has no transmission).
+    pub transmission: Option<f64>,
+    /// Texture slots holding an image (glTF names).
+    pub textures: Vec<&'static str>,
+}
+
+/// One side of the comparison: its mesh objects, plus (file side) the names of nodes without triangles.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct Desc {
+    pub objects: Vec<ObjDesc>,
+    pub empty_nodes: Vec<String>,
+}
+
+/// What to compare, and the bounds tolerance floor.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Rules {
+    /// 1 mm in scene units.
+    pub floor: f64,
+    pub materials: bool,
+    pub textures: bool,
+}
+
+/// One difference between the scene and the file.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub(crate) struct Finding {
+    /// `missing`, `extra`, `duplicate`, `empty`, `tris`, `units`, `up_axis`, `facing`, `mirrored`, `scaled`, `bounds`,
+    /// `material`, `texture` or `unreadable`.
+    pub kind: &'static str,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub objects: Vec<String>,
+    pub text: String,
+    /// About the file as a whole (units, up-axis, unreadable): the text line names no objects.
+    #[serde(skip)]
+    pub global: bool,
+}
+
+impl Finding {
+    fn of(kind: &'static str, object: &str, text: String) -> Self {
+        Self {
+            kind,
+            objects: vec![object.to_string()],
+            text,
+            global: false,
+        }
+    }
+}
+
+/// The read-back of one written file.
+#[derive(Debug, Clone, Serialize)]
+pub(crate) struct Readback {
+    pub clean: bool,
+    pub format: Format,
+    /// The scene frame compared against (the timeline start).
+    pub frame: f64,
+    /// Mesh objects in the scene / in the file (`.stl`: 1 each, the merged mesh).
+    pub objects: usize,
+    pub file_objects: usize,
+    pub tris: usize,
+    pub file_tris: usize,
+    pub compared: Vec<&'static str>,
+    pub findings: Vec<Finding>,
+    pub ms: f64,
+}
+
+impl Readback {
+    /// `READBACK[label]: ...` lines, one per finding (none when clean).
+    pub(crate) fn lines(&self, label: &str) -> Vec<String> {
+        self.findings
+            .iter()
+            .map(|f| {
+                if f.global || f.objects.is_empty() {
+                    format!("READBACK[{label}]: {}", f.text)
+                } else {
+                    let mut who = f.objects.iter().take(3).cloned().collect::<Vec<_>>().join(", ");
+                    if f.objects.len() > 3 {
+                        who.push_str(&format!(", +{}", f.objects.len() - 3));
+                    }
+                    format!("READBACK[{label}]: {who}: {}", f.text)
+                }
+            })
+            .collect()
+    }
+
+    /// The JSON object put on the export's artifact entry (`text` = the lines, empty when clean).
+    pub(crate) fn to_json(&self, label: &str) -> serde_json::Value {
+        let mut v = serde_json::json!(self);
+        v["text"] = serde_json::json!(self.lines(label).join("\n"));
+        v
+    }
+}
+
+/// Read `path` back and compare it with `scene` (the scene handed to the exporter). `None` for formats without an
+/// importer (`.usda`, `.3mf`, `.blend`, ...).
+pub(crate) fn read_back(scene: &Scene, path: &Path) -> Option<Readback> {
+    let format = Format::of(path)?;
+    let t = Instant::now();
+    let expected = describe_scene(scene, format);
+    let t_scene = t.elapsed().as_secs_f64() * 1000.0;
+    let meters = scene.units.to_meters_scale();
+    // glTF is written in meters; OBJ / STL in scene units.
+    let to_scene = if format == Format::Glb { 1.0 / meters } else { 1.0 };
+    let rules = Rules {
+        floor: 0.001 / meters,
+        materials: format != Format::Stl,
+        textures: format == Format::Glb,
+    };
+    let (actual, findings) = match describe_file(path, format, to_scene) {
+        Ok(d) => {
+            let f = compare(&expected, &d, &rules);
+            (d, f)
+        }
+        Err(e) => (
+            Desc::default(),
+            vec![Finding {
+                kind: "unreadable",
+                objects: Vec::new(),
+                text: format!("cannot read the file back: {e}"),
+                global: true,
+            }],
+        ),
+    };
+    if neoblender_ir::envvar::var_os("DEBUG").is_some() {
+        eprintln!("readback: scene {t_scene:.3} ms, total {:.3} ms", t.elapsed().as_secs_f64() * 1000.0);
+    }
+    let compared = match format {
+        Format::Glb => vec!["objects", "tris", "bounds", "materials", "textures"],
+        Format::Obj => vec!["objects", "tris", "bounds", "materials"],
+        Format::Stl => vec!["tris", "bounds"],
+    };
+    Some(Readback {
+        clean: findings.is_empty(),
+        format,
+        frame: scene.timeline.start_frame as f64,
+        objects: expected.objects.len(),
+        file_objects: actual.objects.len(),
+        tris: expected.objects.iter().map(|o| o.tris).sum(),
+        file_tris: actual.objects.iter().map(|o| o.tris).sum(),
+        compared,
+        findings,
+        ms: t.elapsed().as_secs_f64() * 1000.0,
+    })
+}
+
+// ---------------------------------------------------------------------------------------------
+// Describing both sides
+// ---------------------------------------------------------------------------------------------
+
+/// How the OBJ exporter writes object and material names.
+fn obj_name(name: &str) -> String {
+    let s: String = name
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.') {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    if s.is_empty() {
+        "default_mat".into()
+    } else {
+        s
+    }
+}
+
+const STL_NAME: &str = "(all objects)";
+
+fn clamp01(x: f32) -> f64 {
+    (x as f64).clamp(0.0, 1.0)
+}
+
+/// The material an object exports with (a preset when the scene does not define its id, as the exporters do).
+fn scene_material(scene: &Scene, obj: &SceneObject, format: Format) -> Option<MatDesc> {
+    if obj.material_id.is_empty() {
+        return None;
+    }
+    let preset;
+    let m = match scene.materials.get(&obj.material_id) {
+        Some(m) => m,
+        None => {
+            preset = Material::preset(&obj.material_id);
+            &preset
+        }
+    };
+    let maps = m.maps.as_ref();
+    let unlit = maps.is_some_and(|mp| mp.unlit);
+    let glb = format == Format::Glb;
+    // glTF unlit: the base color factor carries the emission color.
+    let rgb = if glb && unlit { m.emission } else { m.base_color };
+    let graph_roughness = m
+        .graph
+        .as_ref()
+        .is_some_and(|g| g.roughness_map.is_some() || g.roughness_direct);
+    let mut textures = Vec::new();
+    if let (true, Some(mp)) = (glb, maps) {
+        let slots = [
+            (mp.base_color.is_some(), "baseColorTexture"),
+            (
+                mp.roughness.is_some() || mp.metallic.is_some(),
+                "metallicRoughnessTexture",
+            ),
+            (mp.normal.is_some(), "normalTexture"),
+            (mp.ao.is_some(), "occlusionTexture"),
+            (mp.emissive.is_some() && !unlit, "emissiveTexture"),
+        ];
+        textures.extend(slots.iter().filter(|s| s.0).map(|s| s.1));
+    }
+    Some(MatDesc {
+        name: if glb { m.name.clone() } else { obj_name(&obj.material_id) },
+        base_color: rgb.map(clamp01),
+        metallic: clamp01(m.metallic),
+        roughness: (!(glb && graph_roughness)).then(|| clamp01(m.roughness)),
+        transmission: glb.then(|| clamp01(m.transmission)),
+        textures,
+    })
+}
+
+/// An imported material, described like [`scene_material`].
+fn file_material(m: &Material, format: Format) -> MatDesc {
+    let glb = format == Format::Glb;
+    let mut textures = Vec::new();
+    if let (true, Some(mp)) = (glb, m.maps.as_ref()) {
+        let slots = [
+            (mp.base_color.is_some(), "baseColorTexture"),
+            (
+                mp.roughness.is_some() || mp.metallic.is_some(),
+                "metallicRoughnessTexture",
+            ),
+            (mp.normal.is_some(), "normalTexture"),
+            (mp.ao.is_some(), "occlusionTexture"),
+            (mp.emissive.is_some(), "emissiveTexture"),
+        ];
+        textures.extend(slots.iter().filter(|s| s.0).map(|s| s.1));
+    }
+    MatDesc {
+        name: m.name.clone(),
+        base_color: m.base_color.map(|c| c as f64),
+        metallic: m.metallic as f64,
+        roughness: Some(m.roughness as f64),
+        transmission: glb.then_some(m.transmission as f64),
+        textures,
+    }
+}
+
+fn empty_box() -> ([f64; 3], [f64; 3]) {
+    ([f64::INFINITY; 3], [f64::NEG_INFINITY; 3])
+}
+
+fn grow(b: &mut ([f64; 3], [f64; 3]), p: [f64; 3]) {
+    for k in 0..3 {
+        b.0[k] = b.0[k].min(p[k]);
+        b.1[k] = b.1[k].max(p[k]);
+    }
+}
+
+/// World bounds of the vertices a mesh's triangles use, posed as `evaluate_frame` poses it (object matrix, plus the
+/// skin's bone matrices for a smooth-skinned mesh with weights).
+fn scene_bounds(mesh: &TriMesh, world: &Mat4, skin: Option<&[Mat4]>) -> ([f64; 3], [f64; 3]) {
+    let mut used = vec![false; mesh.positions.len()];
+    for t in &mesh.indices {
+        for &i in t {
+            if let Some(u) = used.get_mut(i as usize) {
+                *u = true;
+            }
+        }
+    }
+    let mut b = empty_box();
+    for (i, p) in mesh.positions.iter().enumerate() {
+        if !used[i] {
+            continue;
+        }
+        let mut q = world.transform_point(Vec3::from_array(*p));
+        if let Some(mats) = skin {
+            let (mut posed, mut sum) = (Vec3::ZERO, 0.0);
+            for (&j, &w) in mesh.skin_joints[i].iter().zip(&mesh.skin_weights[i]) {
+                if let Some(m) = mats.get(j as usize).filter(|_| w > 0.0) {
+                    posed += m.transform_point(q) * w as f64;
+                    sum += w as f64;
+                }
+            }
+            if sum > 1e-6 {
+                q = posed / sum;
+            }
+        }
+        grow(&mut b, q.to_array());
+    }
+    b
+}
+
+/// What poses an object besides its own rest transform: a bone or skin of a rig, or transform tracks on it or a
+/// parent.
+fn motion_note(scene: &Scene, id: &str) -> Option<String> {
+    let mut cur = Some(id);
+    let mut seen = HashSet::new();
+    while let Some(c) = cur.filter(|c| seen.insert(*c)) {
+        let obj = scene.objects.get(c)?;
+        if let Some(ra) = &obj.rig_attach {
+            return Some(match &ra.bone_name {
+                Some(b) => format!("follows bone {}.{b}", ra.rig_id),
+                None => format!("skinned to rig {}", ra.rig_id),
+            });
+        }
+        let animated = scene.animations.iter().any(|t| {
+            t.target_id == c
+                && matches!(
+                    t.channel,
+                    AnimChannel::Translation | AnimChannel::RotationDeg | AnimChannel::Scale
+                )
+        });
+        if animated {
+            return Some(if c == id { "animated".into() } else { format!("parent {c} is animated") });
+        }
+        cur = obj.parent.as_deref();
+    }
+    None
+}
+
+/// The scene's visible mesh objects at the timeline start, named as `format` names them (`.stl`: one merged mesh).
+pub(crate) fn describe_scene(scene: &Scene, format: Format) -> Desc {
+    let ev = evaluate_frame(scene, scene.timeline.start_frame as f64);
+    let mut objects = Vec::new();
+    for (id, obj) in &scene.objects {
+        let Some(mesh) = scene.meshes.get(&obj.mesh_id).filter(|_| obj.visible) else {
+            continue;
+        };
+        if mesh.positions.is_empty() || mesh.indices.is_empty() {
+            continue;
+        }
+        let world = ev.object_world.get(id).copied().unwrap_or(Mat4::IDENTITY);
+        let skin: Option<Vec<Mat4>> = obj.rig_attach.as_ref().and_then(|ra| {
+            let n = mesh.positions.len();
+            if ra.bone_name.is_some() || mesh.skin_joints.len() != n || mesh.skin_weights.len() != n {
+                return None;
+            }
+            let rig = scene.rigs.get(&ra.rig_id)?;
+            Some(
+                rig.bones
+                    .iter()
+                    .map(|b| {
+                        ev.bone_world
+                            .get(&(rig.id.clone(), b.name.clone()))
+                            .map_or(Mat4::IDENTITY, |v| v.0)
+                    })
+                    .collect(),
+            )
+        });
+        let (min, max) = scene_bounds(mesh, &world, skin.as_deref());
+        objects.push(ObjDesc {
+            name: if format == Format::Obj { obj_name(id) } else { id.clone() },
+            tris: mesh.indices.len(),
+            min,
+            max,
+            material: scene_material(scene, obj, format),
+            note: motion_note(scene, id),
+        });
+    }
+    if format == Format::Stl && !objects.is_empty() {
+        let mut b = empty_box();
+        for o in &objects {
+            grow(&mut b, o.min);
+            grow(&mut b, o.max);
+        }
+        objects = vec![ObjDesc {
+            name: STL_NAME.into(),
+            tris: objects.iter().map(|o| o.tris).sum(),
+            min: b.0,
+            max: b.1,
+            material: None,
+            note: None,
+        }];
+    }
+    Desc {
+        objects,
+        empty_nodes: Vec::new(),
+    }
+}
+
+/// What the importer reads from `path`; coordinates times `to_scene` (glTF meters to scene units).
+pub(crate) fn describe_file(path: &Path, format: Format, to_scene: f64) -> Result<Desc, String> {
+    let scaled = |p: &[f64; 3]| [p[0] * to_scene, p[1] * to_scene, p[2] * to_scene];
+    if format == Format::Stl {
+        let bytes = std::fs::read(path).map_err(|e| format!("read {}: {e}", path.display()))?;
+        let mesh = neoblender_export::obj_stl::import_stl_bytes(&bytes)?;
+        // The importer welds and drops triangles that collapse; a binary file's header holds what was written.
+        let header = (bytes.len() >= 84)
+            .then(|| u32::from_le_bytes([bytes[80], bytes[81], bytes[82], bytes[83]]) as usize)
+            .filter(|n| n.checked_mul(50).and_then(|x| x.checked_add(84)) == Some(bytes.len()));
+        let mut b = empty_box();
+        for t in &mesh.indices {
+            for &i in t {
+                grow(&mut b, scaled(&mesh.positions[i as usize]));
+            }
+        }
+        let tris = header.unwrap_or(mesh.indices.len());
+        let objects = if tris == 0 {
+            Vec::new()
+        } else {
+            vec![ObjDesc {
+                name: STL_NAME.into(),
+                tris,
+                min: b.0,
+                max: b.1,
+                material: None,
+                note: None,
+            }]
+        };
+        return Ok(Desc {
+            objects,
+            empty_nodes: Vec::new(),
+        });
+    }
+    let ti = Instant::now();
+    let asset = import_asset(path)?;
+    if neoblender_ir::envvar::var_os("DEBUG").is_some() {
+        eprintln!("readback: import {:.3} ms", ti.elapsed().as_secs_f64() * 1000.0);
+    }
+    let mut desc = Desc::default();
+    for node in &asset.nodes {
+        if node.tris.is_empty() {
+            desc.empty_nodes.push(node.name.clone());
+            continue;
+        }
+        let mut b = empty_box();
+        let mut tris = 0;
+        for (part, range) in &node.tris {
+            let Some(p) = asset.parts.get(*part) else { continue };
+            for t in p.mesh.indices.get(range.clone()).unwrap_or_default() {
+                for &i in t {
+                    grow(&mut b, scaled(&p.mesh.positions[i as usize]));
+                }
+            }
+            tris += range.len();
+        }
+        let material = node
+            .tris
+            .first()
+            .and_then(|(part, _)| asset.parts.get(*part))
+            .and_then(|p| p.material)
+            .and_then(|m| asset.materials.get(m))
+            .map(|m| file_material(m, format));
+        desc.objects.push(ObjDesc {
+            name: node.name.clone(),
+            tris,
+            min: b.0,
+            max: b.1,
+            material,
+            note: None,
+        });
+    }
+    Ok(desc)
+}
+
+// ---------------------------------------------------------------------------------------------
+// Comparing
+// ---------------------------------------------------------------------------------------------
+
+fn largest_side(o: &ObjDesc) -> f64 {
+    (0..3).map(|k| o.max[k] - o.min[k]).fold(0.0, f64::max)
+}
+
+fn tolerance(o: &ObjDesc, rules: &Rules) -> f64 {
+    (0.01 * largest_side(o)).max(rules.floor)
+}
+
+/// Largest corner deviation between two boxes.
+fn box_gap(amin: [f64; 3], amax: [f64; 3], bmin: [f64; 3], bmax: [f64; 3]) -> f64 {
+    (0..3)
+        .map(|k| (amin[k] - bmin[k]).abs().max((amax[k] - bmax[k]).abs()))
+        .fold(0.0, f64::max)
+}
+
+/// A signed axis permutation: file axis `i` = `sign[i]` x scene axis `perm[i]`.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct AxisMap {
+    perm: [usize; 3],
+    sign: [f64; 3],
+}
+
+impl AxisMap {
+    fn all() -> Vec<Self> {
+        let perms = [[0, 1, 2], [0, 2, 1], [1, 0, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0]];
+        let mut out = Vec::with_capacity(48);
+        for perm in perms {
+            for s in 0..8 {
+                let sign = [0, 1, 2].map(|k| if s >> k & 1 == 1 { -1.0 } else { 1.0 });
+                out.push(Self { perm, sign });
+            }
+        }
+        out
+    }
+
+    /// Axes it changes.
+    fn changed(&self) -> usize {
+        (0..3).filter(|&i| self.perm[i] != i || self.sign[i] < 0.0).count()
+    }
+
+    fn det(&self) -> f64 {
+        let p = self.perm;
+        let inversions = u8::from(p[0] > p[1]) + u8::from(p[0] > p[2]) + u8::from(p[1] > p[2]);
+        let parity = if inversions % 2 == 1 { -1.0 } else { 1.0 };
+        parity * self.sign[0] * self.sign[1] * self.sign[2]
+    }
+
+    fn apply(&self, min: [f64; 3], max: [f64; 3]) -> ([f64; 3], [f64; 3]) {
+        let mut out = ([0.0; 3], [0.0; 3]);
+        for i in 0..3 {
+            let j = self.perm[i];
+            (out.0[i], out.1[i]) = if self.sign[i] > 0.0 {
+                (min[j], max[j])
+            } else {
+                (-max[j], -min[j])
+            };
+        }
+        out
+    }
+
+    fn fits(&self, e: &ObjDesc, a: &ObjDesc, tol: f64) -> bool {
+        let (min, max) = self.apply(e.min, e.max);
+        box_gap(min, max, a.min, a.max) <= tol
+    }
+
+    /// `file (x, y, z) = scene (x, z, -y)`, plus a plain reading when there is one.
+    fn describe(&self) -> String {
+        const AX: [&str; 3] = ["x", "y", "z"];
+        const UP: [&str; 3] = ["X", "Y", "Z"];
+        let terms: Vec<String> = (0..3)
+            .map(|i| format!("{}{}", if self.sign[i] < 0.0 { "-" } else { "" }, AX[self.perm[i]]))
+            .collect();
+        let map = format!("file (x, y, z) = scene ({})", terms.join(", "));
+        let moved: Vec<usize> = (0..3).filter(|&i| self.perm[i] != i).collect();
+        let flipped: Vec<usize> = (0..3).filter(|&i| self.sign[i] < 0.0).collect();
+        let plain = match (moved.as_slice(), flipped.len(), self.det() > 0.0) {
+            ([], 1, false) => format!("mirrored on {}", UP[flipped[0]]),
+            ([], 2, true) => {
+                let k = (0..3).find(|k| !flipped.contains(k)).unwrap_or(2);
+                format!("turned 180 degrees about {}", UP[k])
+            }
+            ([i, j], 1, true) => {
+                let what = match (UP[*i], UP[*j]) {
+                    ("Y", "Z") => " (Z-up vs Y-up)".to_string(),
+                    _ => format!(
+                        " (turned 90 degrees about {})",
+                        UP[(0..3).find(|k| k != i && k != j).unwrap_or(2)]
+                    ),
+                };
+                format!("with {} and {} swapped{what}", UP[*i], UP[*j])
+            }
+            ([i, j], 0, false) => format!("with {} and {} swapped (mirrored)", UP[*i], UP[*j]),
+            _ => String::new(),
+        };
+        if plain.is_empty() {
+            map
+        } else {
+            format!("{plain}: {map}")
+        }
+    }
+}
+
+/// The simplest map of a set: fewest changed axes, rotations before mirrors.
+fn simplest(maps: &[AxisMap]) -> Option<AxisMap> {
+    maps.iter()
+        .copied()
+        .min_by_key(|m| (m.changed(), if m.det() > 0.0 { 0 } else { 1 }))
+}
+
+fn fmt_factor(k: f64) -> String {
+    let s = if k >= 100.0 {
+        format!("{k:.0}")
+    } else if k >= 10.0 {
+        format!("{k:.2}")
+    } else {
+        format!("{k:.3}")
+    };
+    if s.contains('.') {
+        s.trim_end_matches('0').trim_end_matches('.').to_string()
+    } else {
+        s
+    }
+}
+
+/// `" (the factor between m and mm)"` when `k` (or 1/k) is one between two length units.
+fn unit_pair(k: f64) -> String {
+    let units = [
+        (Units::Meters, "m"),
+        (Units::Centimeters, "cm"),
+        (Units::Millimeters, "mm"),
+        (Units::Inches, "in"),
+        (Units::Feet, "ft"),
+    ];
+    let k = if k < 1.0 { 1.0 / k } else { k };
+    for (a, an) in units {
+        for (b, bn) in units {
+            let r = a.to_meters_scale() / b.to_meters_scale();
+            if r > 1.0 && (k / r - 1.0).abs() <= 0.01 {
+                return format!(" (the factor between {an} and {bn})");
+            }
+        }
+    }
+    String::new()
+}
+
+fn v3(v: [f64; 3]) -> String {
+    format!("({:.4}, {:.4}, {:.4})", v[0], v[1], v[2])
+}
+
+fn rgb(v: [f64; 3]) -> String {
+    format!("({:.3}, {:.3}, {:.3})", v[0], v[1], v[2])
+}
+
+/// `true` when `file` is the exporter's name for `scene`, or the importer's de-duplicated copy of it (`name_2`).
+fn same_material_name(scene: &str, file: &str) -> bool {
+    scene.is_empty()
+        || scene == file
+        || file
+            .strip_prefix(scene)
+            .and_then(|r| r.strip_prefix('_'))
+            .is_some_and(|d| !d.is_empty() && d.bytes().all(|b| b.is_ascii_digit()))
+}
+
+fn slot_label(slot: &str) -> &str {
+    match slot {
+        "baseColorTexture" => "base color map",
+        "metallicRoughnessTexture" => "metallic-roughness map",
+        "normalTexture" => "normal map",
+        "occlusionTexture" => "occlusion map",
+        "emissiveTexture" => "emissive map",
+        other => other,
+    }
+}
+
+/// Factor differences above 0.001 (glTF stores f32, OBJ six decimals).
+fn material_diffs(e: &MatDesc, a: &MatDesc) -> Vec<String> {
+    const EPS: f64 = 1e-3;
+    let mut d = Vec::new();
+    if (0..3).any(|k| (e.base_color[k] - a.base_color[k]).abs() > EPS) {
+        d.push(format!(
+            "base color {} in the scene, {} in the file",
+            rgb(e.base_color),
+            rgb(a.base_color)
+        ));
+    }
+    let mut num = |what: &str, x: Option<f64>, y: Option<f64>| {
+        if let (Some(x), Some(y)) = (x, y) {
+            if (x - y).abs() > EPS {
+                d.push(format!("{what} {x:.3} in the scene, {y:.3} in the file"));
+            }
+        }
+    };
+    num("metallic", Some(e.metallic), Some(a.metallic));
+    num("roughness", e.roughness, a.roughness);
+    num("transmission", e.transmission, a.transmission);
+    d
+}
+
+/// Compare the scene's description with the file's. Findings with the same text are merged (instances).
+pub(crate) fn compare(expected: &Desc, actual: &Desc, rules: &Rules) -> Vec<Finding> {
+    let mut out: Vec<Finding> = Vec::new();
+    // File objects by name; a name on several mesh nodes is merged (and reported).
+    let mut file: BTreeMap<&str, (ObjDesc, usize)> = BTreeMap::new();
+    for o in &actual.objects {
+        match file.get_mut(o.name.as_str()) {
+            Some((m, n)) => {
+                m.tris += o.tris;
+                for k in 0..3 {
+                    m.min[k] = m.min[k].min(o.min[k]);
+                    m.max[k] = m.max[k].max(o.max[k]);
+                }
+                *n += 1;
+            }
+            None => {
+                file.insert(o.name.as_str(), (o.clone(), 1));
+            }
+        }
+    }
+    let scene_names: HashSet<&str> = expected.objects.iter().map(|o| o.name.as_str()).collect();
+    let mut matched: Vec<(&ObjDesc, &ObjDesc)> = Vec::new();
+    for e in &expected.objects {
+        match file.get(e.name.as_str()) {
+            Some((a, n)) => {
+                if *n > 1 {
+                    out.push(Finding::of(
+                        "duplicate",
+                        &e.name,
+                        format!("{n} mesh nodes carry this name in the file"),
+                    ));
+                }
+                matched.push((e, a));
+            }
+            None if actual.empty_nodes.contains(&e.name) => out.push(Finding::of(
+                "empty",
+                &e.name,
+                "arrives without triangles (an empty node)".into(),
+            )),
+            None => out.push(Finding::of("missing", &e.name, "missing from the file".into())),
+        }
+    }
+    for name in file.keys().filter(|n| !scene_names.contains(*n)) {
+        out.push(Finding::of("extra", name, "in the file, not a scene object".into()));
+    }
+    for (e, a) in &matched {
+        if e.tris != a.tris {
+            out.push(Finding::of(
+                "tris",
+                &e.name,
+                format!("{} tris in the scene, {} in the file", e.tris, a.tris),
+            ));
+        }
+    }
+    bounds_findings(&matched, rules, &mut out);
+    if rules.materials {
+        for (e, a) in &matched {
+            let Some(em) = &e.material else { continue };
+            let Some(am) = &a.material else {
+                out.push(Finding::of(
+                    "material",
+                    &e.name,
+                    format!("material {} missing from the file", em.name),
+                ));
+                continue;
+            };
+            let mut parts = Vec::new();
+            if !same_material_name(&em.name, &am.name) {
+                parts.push(format!("arrives as {}", am.name));
+            }
+            parts.extend(material_diffs(em, am));
+            if !parts.is_empty() {
+                out.push(Finding::of(
+                    "material",
+                    &e.name,
+                    format!("material {}: {}", em.name, parts.join("; ")),
+                ));
+            }
+            if rules.textures {
+                let lost: Vec<&str> = em
+                    .textures
+                    .iter()
+                    .filter(|s| !am.textures.contains(s))
+                    .map(|s| slot_label(s))
+                    .collect();
+                if !lost.is_empty() {
+                    out.push(Finding::of(
+                        "texture",
+                        &e.name,
+                        format!("material {}: {} missing from the file", em.name, lost.join(", ")),
+                    ));
+                }
+            }
+        }
+    }
+    // Instances with the same finding share one entry.
+    let mut merged: Vec<Finding> = Vec::new();
+    for f in out {
+        match merged
+            .iter_mut()
+            .find(|g| g.kind == f.kind && g.text == f.text && g.global == f.global)
+        {
+            Some(g) => g.objects.extend(f.objects),
+            None => merged.push(f),
+        }
+    }
+    merged
+}
+
+/// Bounds: a factor shared by every object (units), one axis map shared by several (up-axis / mirrored), else
+/// per object (scaled, facing / mirrored, or the plain difference).
+fn bounds_findings(matched: &[(&ObjDesc, &ObjDesc)], rules: &Rules, out: &mut Vec<Finding>) {
+    let bad: Vec<(&ObjDesc, &ObjDesc)> = matched
+        .iter()
+        .copied()
+        .filter(|(e, a)| box_gap(e.min, e.max, a.min, a.max) > tolerance(e, rules))
+        .collect();
+    if bad.is_empty() {
+        return;
+    }
+    let names = |set: &[(&ObjDesc, &ObjDesc)]| set.iter().map(|(e, _)| e.name.clone()).collect::<Vec<_>>();
+    // Units: every object off, all by one factor about the origin.
+    if bad.len() == matched.len() {
+        let mut ks: Vec<f64> = matched
+            .iter()
+            .filter(|(e, _)| largest_side(e) > 0.0)
+            .map(|(e, a)| largest_side(a) / largest_side(e))
+            .collect();
+        ks.sort_by(f64::total_cmp);
+        if let Some(&k) = ks.get(ks.len() / 2) {
+            let uniform = k.is_finite()
+                && k > 0.0
+                && (k - 1.0).abs() > 0.01
+                && matched.iter().all(|(e, a)| {
+                    let (min, max) = (e.min.map(|x| x * k), e.max.map(|x| x * k));
+                    box_gap(min, max, a.min, a.max) <= tolerance(e, rules) * k
+                });
+            if uniform {
+                let how = if k > 1.0 {
+                    format!("{}x larger", fmt_factor(k))
+                } else {
+                    format!("{}x smaller", fmt_factor(1.0 / k))
+                };
+                out.push(Finding {
+                    kind: "units",
+                    objects: names(&bad),
+                    text: format!(
+                        "units: every object is {how} in the file than in the scene{}",
+                        unit_pair(k)
+                    ),
+                    global: true,
+                });
+                return;
+            }
+        }
+    }
+    let maps = AxisMap::all();
+    let fits: Vec<Vec<AxisMap>> = bad
+        .iter()
+        .map(|(e, a)| {
+            maps.iter()
+                .copied()
+                .filter(|m| m.changed() > 0 && m.fits(e, a, tolerance(e, rules)))
+                .collect()
+        })
+        .collect();
+    // Several objects that all fit one map: a file-wide axis convention.
+    if bad.len() >= 2 {
+        let common: Vec<AxisMap> = fits[0]
+            .iter()
+            .copied()
+            .filter(|m| fits.iter().all(|f| f.contains(m)))
+            .collect();
+        if let Some(m) = simplest(&common) {
+            let (kind, what) = if m.det() > 0.0 { ("up_axis", "up-axis") } else { ("mirrored", "mirrored") };
+            let all = if bad.len() == matched.len() {
+                format!("all {} objects", bad.len())
+            } else {
+                format!("{} of {} objects", bad.len(), matched.len())
+            };
+            out.push(Finding {
+                kind,
+                objects: names(&bad),
+                text: format!("{what}: {all} arrive {}", m.describe()),
+                global: true,
+            });
+            return;
+        }
+    }
+    for ((e, a), fit) in bad.iter().zip(&fits) {
+        let tol = tolerance(e, rules);
+        let note = e.note.as_ref().map(|n| format!(" ({n})")).unwrap_or_default();
+        let size = |o: &ObjDesc| [0, 1, 2].map(|k| o.max[k] - o.min[k]);
+        let (es, as_) = (size(e), size(a));
+        let big: Vec<usize> = (0..3).filter(|&k| es[k] > tol).collect();
+        let k = big.first().map(|&i| as_[i] / es[i]);
+        let scaled = k.filter(|&k| {
+            (k - 1.0).abs() > 0.01
+                && big.iter().all(|&i| (as_[i] / es[i] / k - 1.0).abs() <= 0.01)
+                && (0..3).all(|i| big.contains(&i) || as_[i] <= tol * k.max(1.0))
+        });
+        let finding = if let Some(k) = scaled {
+            Finding::of(
+                "scaled",
+                &e.name,
+                format!("{}x the scene's size in the file{}{note}", fmt_factor(k), unit_pair(k)),
+            )
+        } else if let Some(m) = simplest(fit) {
+            let kind = if m.det() > 0.0 { "facing" } else { "mirrored" };
+            Finding::of(kind, &e.name, format!("arrives {}{note}", m.describe()))
+        } else {
+            Finding::of(
+                "bounds",
+                &e.name,
+                format!(
+                    "bounds {}..{} in the scene, {}..{} in the file (off by {:.4}, tolerance {:.4}){note}",
+                    v3(e.min),
+                    v3(e.max),
+                    v3(a.min),
+                    v3(a.max),
+                    box_gap(e.min, e.max, a.min, a.max),
+                    tol
+                ),
+            )
+        };
+        out.push(finding);
+    }
+}

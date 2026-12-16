@@ -1,0 +1,16 @@
+{
+  "id": "mobile",
+  "name": "Mobile: mid-range phone, native engine",
+  "basis": "Starting point, not a vendor rule. About 100k triangles per model is the common guidance for phone AR viewers; ~100 draw calls, 64 MB of ASTC textures (6x6 color and data, 4x4 normals) at most 2048 px, 75 bones per skin and 4 influences per vertex are conservative mobile engine defaults; 20 MB keeps an app download or cache small.",
+  "texture_formats": { "color": "astc_6x6", "normal": "astc_4x4", "data": "astc_6x6" },
+  "budgets": {
+    "triangles": 100000,
+    "vertices": 150000,
+    "draw_calls": 100,
+    "texture_mb": 64,
+    "max_texture_px": 2048,
+    "bones": 75,
+    "influences": 4,
+    "file_mb": 20
+  }
+}

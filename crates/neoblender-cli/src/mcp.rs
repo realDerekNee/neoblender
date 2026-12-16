@@ -161,6 +161,7 @@ pub fn tool_schemas() -> Value {
                     "part": { "type": "string", "description": "Object ID for mode=part" },
                     "frame": { "type": "number" },
                     "profile": { "type": "string", "enum": ["general", "game", "print"] },
+                    "device": { "type": "string", "description": "web|mobile|pc|<file>.json budgets" },
                     "a": { "type": "string" },
                     "b": { "type": "string" },
                     "ray_origin": { "type": "array" },
@@ -315,6 +316,13 @@ fn dispatch_tool(
                             _ => {
                                 let info = export_by_extension(&session.scene, p)?;
                                 text.push_str(&format!("EXPORT[{}]: {}\n", p_str, info));
+                                // .glb / .obj / .stl read back: lines only when the file differs from the scene.
+                                if let Some(rb) = crate::readback::read_back(&session.scene, p) {
+                                    for line in rb.lines(p_str) {
+                                        text.push_str(&line);
+                                        text.push('\n');
+                                    }
+                                }
                             }
                         }
                     }
@@ -425,17 +433,34 @@ fn dispatch_tool(
                     None => "EXPECT: none declared; add expect(...) lines to the script (see SKILL.md)".into(),
                 },
                 "check" => {
+                    // `device`: a shipped profile id, or a profile .json file (its only profile).
+                    let device = args.get("device").and_then(|v| v.as_str());
                     let profile = match args.get("profile").and_then(|v| v.as_str()) {
+                        None if device.is_some() => neoblender_ir::CheckProfile::Game,
                         None => neoblender_ir::CheckProfile::General,
                         Some(p) => neoblender_ir::CheckProfile::parse(p)
                             .ok_or_else(|| format!("unknown profile '{p}'; use general|game|print"))?,
                     };
+                    if device.is_some() && profile != neoblender_ir::CheckProfile::Game {
+                        return Err("'device' budgets need profile game".into());
+                    }
                     let opts = neoblender_kernel::CheckOptions {
                         profile,
                         tri_budget: None,
                         frame: args.get("frame").and_then(|v| v.as_f64()),
                     };
-                    neoblender_kernel::check_scene(&session.scene, &opts).to_compact_text()
+                    let mut text = neoblender_kernel::check_scene(&session.scene, &opts).to_compact_text();
+                    if let Some(d) = device {
+                        let (p, source) = if d.to_ascii_lowercase().ends_with(".json") {
+                            crate::device::select(None, Some(Path::new(d)))?
+                        } else {
+                            crate::device::select(Some(d), None)?
+                        };
+                        let (facts, bytes) = crate::device::scene_facts(&session.scene, false)?;
+                        text.push('\n');
+                        text.push_str(&crate::device::measure(&facts, bytes, &p, &source, "scene").to_compact_text());
+                    }
+                    text
                 }
                 "measure" => {
                     let scene = &session.scene;

@@ -215,6 +215,9 @@ struct ObjParse {
     tri_material: Vec<u32>,
     materials: Vec<String>,
     mtllibs: Vec<String>,
+    /// Object (`o`, else `g` while no `o` was seen) of every triangle: index into `objects`, `u32::MAX` = none.
+    tri_object: Vec<u32>,
+    objects: Vec<String>,
 }
 
 fn parse_obj(text: &str) -> Result<ObjParse, String> {
@@ -222,6 +225,7 @@ fn parse_obj(text: &str) -> Result<ObjParse, String> {
     let mut materials: Vec<String> = Vec::new();
     let mut mtllibs: Vec<String> = Vec::new();
     let mut tri_material: Vec<u32> = Vec::new();
+    let (mut current_obj, mut objects, mut tri_object, mut seen_o) = (u32::MAX, Vec::<String>::new(), Vec::new(), false);
     let mut raw_pos: Vec<[f64; 3]> = Vec::new();
     let mut raw_uv: Vec<[f64; 2]> = Vec::new();
     let mut raw_norm: Vec<[f64; 3]> = Vec::new();
@@ -280,6 +284,17 @@ fn parse_obj(text: &str) -> Result<ObjParse, String> {
                 };
             }
             "mtllib" => mtllibs.push(line[cmd.len()..].trim().to_string()),
+            "o" | "g" if cmd == "o" || !seen_o => {
+                seen_o |= cmd == "o";
+                let name = line[cmd.len()..].trim().to_string();
+                current_obj = match objects.iter().position(|o| *o == name) {
+                    Some(i) => i as u32,
+                    None => {
+                        objects.push(name);
+                        (objects.len() - 1) as u32
+                    }
+                };
+            }
             "v" => {
                 let x: f64 = parts
                     .next()
@@ -393,6 +408,7 @@ fn parse_obj(text: &str) -> Result<ObjParse, String> {
                         if v0 != v1 && v1 != v2 && v2 != v0 {
                             out_indices.push([v0, v1, v2]);
                             tri_material.push(current_mat);
+                            tri_object.push(current_obj);
                         }
                     }
                 }
@@ -427,6 +443,8 @@ fn parse_obj(text: &str) -> Result<ObjParse, String> {
         tri_material,
         materials,
         mtllibs,
+        tri_object,
+        objects,
     })
 }
 
@@ -488,7 +506,7 @@ pub fn import_obj_asset(path: &Path) -> Result<crate::ImportedAsset, String> {
         }
     }
     let nv = mesh.positions.len();
-    for slot in order {
+    for &slot in &order {
         let mut remap: HashMap<u32, u32> = HashMap::new();
         let mut part = TriMesh {
             smooth_angle_deg: mesh.smooth_angle_deg,
@@ -525,6 +543,29 @@ pub fn import_obj_asset(path: &Path) -> Result<crate::ImportedAsset, String> {
             material,
         });
     }
+    // Objects: each triangle's part is its material slot's (parts follow `order`), in file order within it.
+    let part_of_slot: HashMap<u32, usize> = order.iter().enumerate().map(|(i, &s)| (s, i)).collect();
+    let mut filled = vec![0usize; asset.parts.len()];
+    let mut node_tris: Vec<Vec<(usize, std::ops::Range<usize>)>> = vec![Vec::new(); obj.objects.len()];
+    for (t, &slot) in obj.tri_material.iter().enumerate() {
+        let part = part_of_slot[&slot];
+        let local = filled[part];
+        filled[part] += 1;
+        let Some(segs) = node_tris.get_mut(obj.tri_object[t] as usize) else { continue };
+        match segs.last_mut() {
+            Some((p, r)) if *p == part && r.end == local => r.end += 1,
+            _ => segs.push((part, local..local + 1)),
+        }
+    }
+    asset.nodes = obj
+        .objects
+        .iter()
+        .zip(node_tris)
+        .map(|(name, tris)| crate::ImportedNode {
+            name: name.clone(),
+            tris,
+        })
+        .collect();
     if asset.parts.is_empty() {
         mesh.source_normals = false;
         asset.parts.push(crate::ImportedPart {

@@ -15,8 +15,10 @@ mod bpy;
 mod check;
 mod compare;
 mod daemon;
+mod device;
 mod http;
 mod mcp;
+mod readback;
 #[cfg(feature = "portable-math")]
 mod portable_math;
 mod three;
@@ -64,6 +66,23 @@ pub(crate) fn artifact(path: &Path, kind: &str, details: serde_json::Value) {
             }
         });
     }
+}
+/// Adds `key` to the artifact entry already reported for `path`.
+pub(crate) fn artifact_field(path: &Path, key: &str, value: serde_json::Value) {
+    if !json_mode() {
+        return;
+    }
+    let canonical = serde_json::json!(std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf()));
+    JSON_REPORT.with(|r| {
+        if let Some(report) = r.borrow_mut().as_mut() {
+            if let Some(a) = report["artifacts"]
+                .as_array_mut()
+                .and_then(|xs| xs.iter_mut().rev().find(|a| a["path"] == canonical))
+            {
+                a[key] = value;
+            }
+        }
+    });
 }
 /// Structured fields of a Blender startup crash (see `neoblender_bridge::startup_crash_message`):
 /// `{"kind": "blender_startup_crash", "signal", "signal_name", "mode", "runtime", "log", "crash_report"}`.
@@ -584,6 +603,8 @@ fn cmd_eval_scene(args: &[String], ir: Option<neoblender_ir::Scene>) -> Result<(
     }
     for out_str in &outs {
         let p = Path::new(out_str);
+        // The scene handed to a mesh exporter, read back against the written file below.
+        let mut exported: Option<std::borrow::Cow<neoblender_ir::Scene>> = None;
         if p.extension().and_then(|e| e.to_str()) == Some("blend") {
             let b = BlenderBridge::discover(None)?;
             b.ensure_running()?;
@@ -618,12 +639,17 @@ fn cmd_eval_scene(args: &[String], ir: Option<neoblender_ir::Scene>) -> Result<(
                     });
                 }
                 let size = neoblender_export::glb::export_glb_with_camera_specs(&mesh_scene, p, &glb_camera_specs)?;
+                exported = Some(std::borrow::Cow::Owned(mesh_scene));
                 format!("Exported GLB ({} bytes) to {}", size, p.display())
             } else if p.extension().and_then(|e| e.to_str()) == Some("glb") {
                 let baked = neoblender_kernel::bake_ik_to_bone_tracks(&session.scene);
-                export_by_extension(&baked, p)?
+                let info = export_by_extension(&baked, p)?;
+                exported = Some(std::borrow::Cow::Owned(baked));
+                info
             } else {
-                export_by_extension(&session.scene, p)?
+                let info = export_by_extension(&session.scene, p)?;
+                exported = Some(std::borrow::Cow::Borrowed(&session.scene));
+                info
             };
             if !json_out {
                 println!("EXPORT {}: {}", out_str, info);
@@ -634,6 +660,15 @@ fn cmd_eval_scene(args: &[String], ir: Option<neoblender_ir::Scene>) -> Result<(
             p.extension().and_then(|e| e.to_str()).unwrap_or("export"),
             serde_json::json!({}),
         );
+        // Read the written file back (.glb / .obj / .stl): silent when it matches the scene.
+        if let Some(rb) = exported.and_then(|s| readback::read_back(&s, p)) {
+            artifact_field(p, "readback", rb.to_json(out_str));
+            if !json_out {
+                for line in rb.lines(out_str) {
+                    println!("{line}");
+                }
+            }
+        }
     }
 
     if let Some(ref p) = studio_out {

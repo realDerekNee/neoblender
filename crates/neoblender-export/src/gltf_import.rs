@@ -70,6 +70,19 @@ pub struct ImportedAsset {
     pub parts: Vec<ImportedPart>,
     pub materials: Vec<Material>,
     pub warnings: Vec<String>,
+    /// The file's named nodes / objects and where their triangles went (instances of one mesh share a part).
+    pub nodes: Vec<ImportedNode>,
+}
+
+/// One node of the file (glTF: every node of the scene, in traversal order; OBJ: each `o` object, else each `g`
+/// group) and the triangles it contributed.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct ImportedNode {
+    /// Node name (`node<i>` when unnamed), or the OBJ object / group name.
+    pub name: String,
+    /// (index into [`ImportedAsset::parts`], triangle range in that part's mesh), in file order; empty for nodes
+    /// without triangles (glTF groups, joints, cameras, lights).
+    pub tris: Vec<(usize, std::ops::Range<usize>)>,
 }
 
 impl ImportedAsset {
@@ -131,6 +144,96 @@ pub fn import_gltf_asset_bytes(bytes: &[u8], base_dir: Option<&Path>) -> Result<
     doc.build_asset(prims)
 }
 
+/// What a renderer loads from a glTF file, for device budgets: every mesh instance with its primitives' vertex and
+/// triangle counts (accessor metadata only, no geometry is decoded), the images its materials sample (pixel size
+/// from the image header) and the skins it uses.
+#[derive(Debug, Clone, Default)]
+pub struct GltfFacts {
+    /// One entry per node with a mesh, in scene traversal order (a mesh drawn three times appears three times).
+    pub instances: Vec<GltfInstance>,
+    /// Images sampled by the materials of those instances, in first-use order.
+    pub images: Vec<GltfImage>,
+    /// Joint count of every skin those instances use.
+    pub skin_joints: Vec<usize>,
+}
+
+/// A node with a mesh.
+#[derive(Debug, Clone, Default)]
+pub struct GltfInstance {
+    /// Node name (`node<i>` when unnamed).
+    pub node: String,
+    pub primitives: Vec<GltfPrimitive>,
+}
+
+/// One primitive of a mesh instance.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct GltfPrimitive {
+    pub vertices: usize,
+    /// 0 for points and lines.
+    pub triangles: usize,
+    /// Joint influences per vertex as stored: 4 per `JOINTS_n` set.
+    pub influences: usize,
+    pub morph_targets: usize,
+    /// Its material blends (`alphaMode: BLEND`).
+    pub blend: bool,
+    pub double_sided: bool,
+}
+
+/// An image sampled by a material.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct GltfImage {
+    /// Image name, else its file name, else `image<i>`.
+    pub name: String,
+    /// Width and height from the PNG / JPEG header; `None` when the image cannot be read or is another format.
+    pub size: Option<(u32, u32)>,
+    /// Material texture slots that sample it (`baseColorTexture`, `normalTexture`, `clearcoatTexture`, ...).
+    pub slots: Vec<String>,
+}
+
+/// Read [`GltfFacts`] from a `.glb` / `.gltf` (bytes as in [`import_gltf_asset_bytes`]).
+pub fn gltf_facts(bytes: &[u8], base_dir: Option<&Path>) -> Result<GltfFacts, String> {
+    Doc::parse(bytes, base_dir)?.facts()
+}
+
+/// Pixel size from a PNG or JPEG header.
+pub(crate) fn image_size(b: &[u8]) -> Option<(u32, u32)> {
+    if b.starts_with(b"\x89PNG\r\n\x1a\n") && b.get(12..16) == Some(b"IHDR") {
+        return Some((u32_be(b, 16)?, u32_be(b, 20)?));
+    }
+    if !b.starts_with(&[0xFF, 0xD8]) {
+        return None;
+    }
+    let mut i = 2;
+    while i + 4 <= b.len() {
+        if b[i] != 0xFF {
+            return None;
+        }
+        let m = b[i + 1];
+        if m == 0xFF {
+            i += 1; // fill byte
+            continue;
+        }
+        if m == 0x01 || (0xD0..=0xD8).contains(&m) {
+            i += 2; // markers without a length
+            continue;
+        }
+        if matches!(m, 0xC0..=0xC3 | 0xC5..=0xC7 | 0xC9..=0xCB | 0xCD..=0xCF) {
+            let h = u16::from_be_bytes([*b.get(i + 5)?, *b.get(i + 6)?]) as u32;
+            let w = u16::from_be_bytes([*b.get(i + 7)?, *b.get(i + 8)?]) as u32;
+            return Some((w, h));
+        }
+        if m == 0xDA || m == 0xD9 {
+            return None; // scan data or end before a frame header
+        }
+        i += 2 + u16::from_be_bytes([b[i + 2], b[i + 3]]) as usize;
+    }
+    None
+}
+
+fn u32_be(b: &[u8], o: usize) -> Option<u32> {
+    Some(u32::from_be_bytes(b.get(o..o.checked_add(4)?)?.try_into().ok()?))
+}
+
 /// The legacy single-mesh import (`import_glb`): every primitive merged in node order, missing normals
 /// smoothed at 35 degrees and missing UVs box-projected; no materials.
 pub(crate) fn import_merged_mesh(bytes: &[u8], base_dir: Option<&Path>) -> Result<TriMesh, String> {
@@ -176,6 +279,16 @@ struct Doc<'a> {
     warned: HashSet<String>,
     /// Resolved image paths (`None`: unusable, already warned).
     images: HashMap<usize, Option<String>>,
+    /// Scene nodes in traversal order (set by `primitives`).
+    visited: Vec<usize>,
+}
+
+/// The default scene's node graph: node world matrices (glTF Y-up), mesh instances (node, mesh, skin, world) and
+/// the nodes in traversal order.
+struct Traversal {
+    worlds: Vec<Option<Mat4>>,
+    instances: Vec<(usize, usize, Option<usize>, Mat4)>,
+    visited: Vec<usize>,
 }
 
 /// One triangulated primitive instance in NeoBlender world space.
@@ -415,6 +528,7 @@ impl<'a> Doc<'a> {
             warnings: Vec::new(),
             warned: HashSet::new(),
             images: HashMap::new(),
+            visited: Vec::new(),
         };
         let buffers: Vec<Value> = arr(&doc.json, "buffers").to_vec();
         for (i, b) in buffers.iter().enumerate() {
@@ -700,12 +814,8 @@ impl<'a> Doc<'a> {
     // Geometry
     // -----------------------------------------------------------------------------------------
 
-    fn primitives(&mut self) -> Result<Vec<Prim>, String> {
-        let nodes: Vec<Value> = arr(&self.json, "nodes").to_vec();
-        let meshes: Vec<Value> = arr(&self.json, "meshes").to_vec();
-        if nodes.is_empty() || meshes.is_empty() {
-            return Ok(Vec::new());
-        }
+    fn traverse(&self) -> Traversal {
+        let nodes = arr(&self.json, "nodes");
         let roots: Vec<usize> = if let Some(scenes) = self.json.get("scenes").and_then(Value::as_array) {
             let si = idx(&self.json, "scene").unwrap_or(0);
             scenes
@@ -728,6 +838,7 @@ impl<'a> Doc<'a> {
         // Node world matrices (glTF Y-up) and mesh instances in traversal order.
         let mut worlds: Vec<Option<Mat4>> = vec![None; nodes.len()];
         let mut instances: Vec<(usize, usize, Option<usize>, Mat4)> = Vec::new();
+        let mut visited = Vec::new();
         let mut stack: Vec<(usize, Mat4, usize)> = roots.iter().rev().map(|&r| (r, Mat4::IDENTITY, 0)).collect();
         let mut visits = 0usize;
         while let Some((ni, parent, depth)) = stack.pop() {
@@ -738,12 +849,35 @@ impl<'a> Doc<'a> {
             let node = &nodes[ni];
             let world = parent.mul(&node_local_mat4(node));
             worlds[ni] = Some(world);
+            visited.push(ni);
             if let Some(mi) = idx(node, "mesh") {
                 instances.push((ni, mi, idx(node, "skin"), world));
             }
             for c in arr(node, "children").iter().rev().filter_map(|x| x.as_u64()) {
                 stack.push((c as usize, world, depth + 1));
             }
+        }
+        Traversal {
+            worlds,
+            instances,
+            visited,
+        }
+    }
+
+    fn primitives(&mut self) -> Result<Vec<Prim>, String> {
+        let nodes: Vec<Value> = arr(&self.json, "nodes").to_vec();
+        let meshes: Vec<Value> = arr(&self.json, "meshes").to_vec();
+        if nodes.is_empty() {
+            return Ok(Vec::new());
+        }
+        let Traversal {
+            worlds,
+            instances,
+            visited,
+        } = self.traverse();
+        self.visited = visited;
+        if meshes.is_empty() {
+            return Ok(Vec::new());
         }
         let skins: Vec<Value> = arr(&self.json, "skins").to_vec();
         let n_anim = arr(&self.json, "animations").len();
@@ -906,6 +1040,8 @@ impl<'a> Doc<'a> {
                 let mut out_pos = Vec::with_capacity(n_verts);
                 let mut out_nrm = Vec::with_capacity(n_verts);
                 let mut neg = 0usize;
+                // `world.transform_normal` per vertex, with the inverse-transpose computed once (same result).
+                let world_normal = world.inverse().map(|inv| inv.transpose());
                 for i in 0..n_verts {
                     let m = match (&joints, &skin_mats) {
                         (Some((j, w)), Some(mats)) => {
@@ -937,7 +1073,13 @@ impl<'a> Doc<'a> {
                     }
                     out_pos.push(y_to_z(m.transform_point(Vec3::from_array(pos[i])).to_array()));
                     if let Some(ns) = &nrm {
-                        out_nrm.push(y_to_z(m.transform_normal(Vec3::from_array(ns[i])).to_array()));
+                        let n = Vec3::from_array(ns[i]);
+                        let n = match (&joints, &world_normal) {
+                            (Some(_), _) => m.transform_normal(n),
+                            (None, Some(t)) => t.transform_vector(n).normalized(),
+                            (None, None) => world.transform_vector(n).normalized(),
+                        };
+                        out_nrm.push(y_to_z(n.to_array()));
                     }
                 }
                 if joints.is_some() {
@@ -978,6 +1120,134 @@ impl<'a> Doc<'a> {
         Ok(out)
     }
 
+    /// See [`GltfFacts`].
+    fn facts(&self) -> Result<GltfFacts, String> {
+        let nodes = arr(&self.json, "nodes");
+        let meshes = arr(&self.json, "meshes");
+        let accessors = arr(&self.json, "accessors");
+        let materials = arr(&self.json, "materials");
+        let count = |a: Option<usize>| {
+            a.and_then(|a| accessors.get(a))
+                .and_then(|a| idx(a, "count"))
+                .unwrap_or(0)
+        };
+        let mut out = GltfFacts::default();
+        let (mut used_materials, mut used_skins) = (Vec::new(), Vec::new());
+        for (ni, mi, skin, _) in self.traverse().instances {
+            let Some(mesh) = meshes.get(mi) else { continue };
+            if let Some(s) = skin.filter(|s| !used_skins.contains(s)) {
+                used_skins.push(s);
+            }
+            let mut primitives = Vec::new();
+            for prim in arr(mesh, "primitives") {
+                let attrs = prim.get("attributes");
+                let vertices = count(attrs.and_then(|a| idx(a, "POSITION")));
+                let n = idx(prim, "indices").map_or(vertices, |a| count(Some(a)));
+                let triangles = match idx(prim, "mode").unwrap_or(4) {
+                    4 => n / 3,
+                    5 | 6 => n.saturating_sub(2),
+                    _ => 0,
+                };
+                let sets = (0..8)
+                    .take_while(|k| attrs.and_then(|a| a.get(format!("JOINTS_{k}"))).is_some())
+                    .count();
+                let material = idx(prim, "material");
+                if let Some(m) = material.filter(|m| !used_materials.contains(m)) {
+                    used_materials.push(m);
+                }
+                let m = material.and_then(|m| materials.get(m));
+                primitives.push(GltfPrimitive {
+                    vertices,
+                    triangles,
+                    influences: 4 * sets,
+                    morph_targets: arr(prim, "targets").len(),
+                    blend: m.and_then(|m| m.get("alphaMode")).and_then(Value::as_str) == Some("BLEND"),
+                    double_sided: m
+                        .and_then(|m| m.get("doubleSided"))
+                        .and_then(Value::as_bool)
+                        .unwrap_or(false),
+                });
+            }
+            out.instances.push(GltfInstance {
+                node: nodes
+                    .get(ni)
+                    .and_then(|n| n.get("name"))
+                    .and_then(Value::as_str)
+                    .map_or_else(|| format!("node{ni}"), str::to_string),
+                primitives,
+            });
+        }
+        let skins = arr(&self.json, "skins");
+        out.skin_joints = used_skins
+            .iter()
+            .filter_map(|&s| skins.get(s))
+            .map(|s| arr(s, "joints").len())
+            .collect();
+        // Images by the slots that sample them (an image-format extension's source when there is no PNG / JPEG).
+        let textures = arr(&self.json, "textures");
+        let images = arr(&self.json, "images");
+        let mut seen: HashMap<usize, usize> = HashMap::new();
+        for m in used_materials.iter().filter_map(|&m| materials.get(m)) {
+            let mut infos: Vec<(&str, &Value)> = Vec::new();
+            if let Some(pbr) = m.get("pbrMetallicRoughness") {
+                for k in ["baseColorTexture", "metallicRoughnessTexture"] {
+                    infos.extend(pbr.get(k).map(|v| (k, v)));
+                }
+            }
+            for k in ["normalTexture", "occlusionTexture", "emissiveTexture"] {
+                infos.extend(m.get(k).map(|v| (k, v)));
+            }
+            for e in m.get("extensions").and_then(Value::as_object).into_iter().flat_map(|e| e.values()) {
+                for (k, v) in e.as_object().into_iter().flatten() {
+                    if k.ends_with("Texture") && v.get("index").is_some() {
+                        infos.push((k.as_str(), v));
+                    }
+                }
+            }
+            for (slot, info) in infos {
+                let Some(tex) = idx(info, "index").and_then(|t| textures.get(t)) else { continue };
+                let source = idx(tex, "source").or_else(|| {
+                    tex.get("extensions")
+                        .and_then(Value::as_object)
+                        .and_then(|e| e.values().find_map(|x| idx(x, "source")))
+                });
+                let Some(ii) = source else { continue };
+                if let Some(&k) = seen.get(&ii) {
+                    if !out.images[k].slots.iter().any(|s| s == slot) {
+                        out.images[k].slots.push(slot.to_string());
+                    }
+                    continue;
+                }
+                let img = images.get(ii).unwrap_or(&Value::Null);
+                let uri = img.get("uri").and_then(Value::as_str);
+                let size = if let Some(bv) = idx(img, "bufferView") {
+                    self.view(bv).ok().and_then(|(b, _)| image_size(b))
+                } else if let Some(u) = uri.filter(|u| u.starts_with("data:")) {
+                    decode_data_uri(u).ok().and_then(|b| image_size(&b))
+                } else if let Some(u) = uri {
+                    self.resolve_uri(u)
+                        .ok()
+                        .and_then(|p| std::fs::read(p).ok())
+                        .and_then(|b| image_size(&b))
+                } else {
+                    None
+                };
+                let name = img
+                    .get("name")
+                    .and_then(Value::as_str)
+                    .or_else(|| uri.filter(|u| !u.starts_with("data:")))
+                    .map_or_else(|| format!("image{ii}"), str::to_string);
+                seen.insert(ii, out.images.len());
+                out.images.push(GltfImage {
+                    name,
+                    size,
+                    slots: vec![slot.to_string()],
+                });
+            }
+        }
+        Ok(out)
+    }
+
     // -----------------------------------------------------------------------------------------
     // Asset: parts + materials
     // -----------------------------------------------------------------------------------------
@@ -1010,6 +1280,10 @@ impl<'a> Doc<'a> {
         let mut mat_map: HashMap<usize, usize> = HashMap::new();
         let mut part_of: HashMap<(usize, Option<usize>), usize> = HashMap::new();
         let mut part_names = HashSet::new();
+        // Further instances of a part's (mesh, material), merged once at the end.
+        let mut more: HashMap<usize, Vec<ImportedPart>> = HashMap::new();
+        let mut part_tris: Vec<usize> = Vec::new();
+        let mut node_tris: HashMap<usize, Vec<(usize, std::ops::Range<usize>)>> = HashMap::new();
         for p in prims {
             let mat = match p.material {
                 Some(m) if m < materials_json.len() => Some(match mat_map.get(&m) {
@@ -1030,21 +1304,15 @@ impl<'a> Doc<'a> {
                 None => None,
             };
             let mesh = prim_mesh(p.positions, p.normals, p.uv0, p.uv1, p.tris);
-            match part_of.get(&(p.mesh_idx, p.material)) {
+            let n_tris = mesh.indices.len();
+            let part = match part_of.get(&(p.mesh_idx, p.material)) {
                 Some(&i) => {
-                    let (merged, _) = ImportedAsset {
-                        parts: vec![
-                            asset.parts[i].clone(),
-                            ImportedPart {
-                                name: String::new(),
-                                mesh,
-                                material: mat,
-                            },
-                        ],
-                        ..Default::default()
-                    }
-                    .merged();
-                    asset.parts[i].mesh = merged;
+                    more.entry(i).or_default().push(ImportedPart {
+                        name: String::new(),
+                        mesh,
+                        material: mat,
+                    });
+                    i
                 }
                 None => {
                     let mesh_json = &meshes[p.mesh_idx];
@@ -1072,9 +1340,44 @@ impl<'a> Doc<'a> {
                         mesh,
                         material: mat,
                     });
+                    part_tris.push(0);
+                    asset.parts.len() - 1
                 }
-            }
+            };
+            let start = part_tris[part];
+            part_tris[part] += n_tris;
+            node_tris.entry(p.node_idx).or_default().push((part, start..start + n_tris));
         }
+        for (i, rest) in more {
+            let first = std::mem::replace(
+                &mut asset.parts[i].mesh,
+                TriMesh::default(),
+            );
+            let mut parts = vec![ImportedPart {
+                name: String::new(),
+                mesh: first,
+                material: None,
+            }];
+            parts.extend(rest);
+            asset.parts[i].mesh = ImportedAsset {
+                parts,
+                ..Default::default()
+            }
+            .merged()
+            .0;
+        }
+        asset.nodes = self
+            .visited
+            .iter()
+            .map(|&ni| ImportedNode {
+                name: nodes
+                    .get(ni)
+                    .and_then(|n| n.get("name"))
+                    .and_then(Value::as_str)
+                    .map_or_else(|| format!("node{ni}"), str::to_string),
+                tris: node_tris.remove(&ni).unwrap_or_default(),
+            })
+            .collect();
         asset.warnings = self.warnings;
         Ok(asset)
     }
