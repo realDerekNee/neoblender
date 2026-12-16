@@ -1173,6 +1173,8 @@ def cam_record(cam):
         "lens_mm": d.lens,
         "fstop": d.dof.aperture_fstop if d.dof.use_dof else None,
         "focus": focus,
+        # Orthographic cameras: the viewer and the path tracer stand far back with a long lens.
+        "ortho_scale": d.ortho_scale if d.type == "ORTHO" else None,
     }
 
 
