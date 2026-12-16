@@ -346,3 +346,327 @@ thread_local! {
 pub fn last_pathtrace_stats() -> String {
     PT_STATS.with(|s| s.borrow().clone())
 }
+
+// ---------------------------------------------------------------------------------------------
+// Progressive path tracing for interactive viewers
+// ---------------------------------------------------------------------------------------------
+
+/// A scene for progressive path tracing in a browser viewer. The viewer hands over what it already has in
+/// memory: world-space triangles (NeoBlender Z-up, meters), materials as `neoblender_ir::Material` JSON
+/// whose image maps name textures registered with `addImage`, and the world/lights as JSON. After
+/// `prepare`, every `render` call traces more samples for a band of rows from the current camera; run one
+/// tracer per Web Worker and give each a different band or sample range.
+#[cfg(feature = "pathtrace")]
+#[wasm_bindgen]
+pub struct Tracer {
+    scene: neoblender_ir::Scene,
+    prepared: Option<neoblender_render::Progressive>,
+}
+
+#[cfg(feature = "pathtrace")]
+impl Default for Tracer {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+#[cfg(feature = "pathtrace")]
+fn chunks3(v: &[f32]) -> Vec<[f64; 3]> {
+    v.chunks_exact(3)
+        .map(|c| [c[0] as f64, c[1] as f64, c[2] as f64])
+        .collect()
+}
+
+#[cfg(feature = "pathtrace")]
+#[wasm_bindgen]
+impl Tracer {
+    #[wasm_bindgen(constructor)]
+    pub fn new() -> Tracer {
+        let mut scene = neoblender_ir::Scene::default();
+        scene.environment.preset = neoblender_ir::EnvPreset::Solid;
+        scene.environment.bg_color = [0.0; 3];
+        Tracer { scene, prepared: None }
+    }
+
+    /// Add one mesh part in world space: `positions`/`normals` xyz triples, `uvs`/`uv1` uv pairs (empty when
+    /// absent), `indices` triangle corners, `material` an IR `Material` as JSON.
+    #[wasm_bindgen(js_name = addMesh)]
+    #[allow(clippy::too_many_arguments)]
+    pub fn add_mesh(
+        &mut self,
+        id: &str,
+        positions: &[f32],
+        normals: &[f32],
+        uvs: &[f32],
+        uv1: &[f32],
+        indices: &[u32],
+        material: &str,
+    ) -> Result<(), JsError> {
+        let n = positions.len() / 3;
+        if n == 0 || indices.len() % 3 != 0 || indices.iter().any(|&i| i as usize >= n) {
+            return Err(JsError::new(&format!(
+                "{id}: invalid mesh ({n} vertices, {} indices)",
+                indices.len()
+            )));
+        }
+        let mat: neoblender_ir::Material =
+            serde_json::from_str(material).map_err(|e| JsError::new(&format!("{id}: material: {e}")))?;
+        let pairs = |v: &[f32]| -> Vec<[f64; 2]> {
+            if v.len() == n * 2 {
+                v.chunks_exact(2).map(|c| [c[0] as f64, c[1] as f64]).collect()
+            } else {
+                Vec::new()
+            }
+        };
+        let mesh = neoblender_ir::TriMesh {
+            positions: chunks3(positions),
+            normals: if normals.len() == n * 3 {
+                chunks3(normals)
+            } else {
+                Vec::new()
+            },
+            uvs: pairs(uvs),
+            extra_uvs: pairs(uv1),
+            indices: indices.chunks_exact(3).map(|t| [t[0], t[1], t[2]]).collect(),
+            smooth_angle_deg: 180.0,
+            source_normals: normals.len() == n * 3,
+            ..Default::default()
+        };
+        self.scene.meshes.insert(id.to_string(), mesh);
+        self.scene.materials.insert(id.to_string(), mat);
+        self.scene.objects.insert(
+            id.to_string(),
+            neoblender_ir::SceneObject {
+                id: id.to_string(),
+                mesh_id: id.to_string(),
+                material_id: id.to_string(),
+                transform: neoblender_ir::Transform::IDENTITY,
+                parent: None,
+                rig_attach: None,
+                visible: true,
+                collection: "Viewer".to_string(),
+                tags: Vec::new(),
+            },
+        );
+        self.prepared = None;
+        Ok(())
+    }
+
+    /// Register a decoded texture (RGBA8, rows top to bottom) under the path material image maps use.
+    #[wasm_bindgen(js_name = addImage)]
+    pub fn add_image(&mut self, path: &str, width: u32, height: u32, rgba: Vec<u8>) -> Result<(), JsError> {
+        neoblender_render::register_image(path, width, height, rgba).map_err(|e| JsError::new(&e))
+    }
+
+    /// Register a linear equirectangular world map (RGB floats, rows top to bottom) under `path`; name it
+    /// as `environment.hdri_path` in `setWorld`.
+    #[wasm_bindgen(js_name = addHdr)]
+    pub fn add_hdr(&mut self, path: &str, width: u32, height: u32, rgb: &[f32]) -> Result<(), JsError> {
+        let px: Vec<[f32; 3]> = rgb.chunks_exact(3).map(|c| [c[0], c[1], c[2]]).collect();
+        neoblender_render::envmap::register_hdr(path, width as usize, height as usize, px).map_err(|e| JsError::new(&e))
+    }
+
+    /// World and lights: JSON `{ "environment": Environment, "lights": [Light] }` (IR types).
+    #[wasm_bindgen(js_name = setWorld)]
+    pub fn set_world(&mut self, json: &str) -> Result<(), JsError> {
+        let mut w: serde_json::Value = serde_json::from_str(json).map_err(|e| JsError::new(&format!("world: {e}")))?;
+        let environment: neoblender_ir::Environment = serde_json::from_value(w["environment"].take())
+            .map_err(|e| JsError::new(&format!("world.environment: {e}")))?;
+        let lights: Vec<neoblender_ir::Light> = match w["lights"].take() {
+            serde_json::Value::Null => Vec::new(),
+            l => serde_json::from_value(l).map_err(|e| JsError::new(&format!("world.lights: {e}")))?,
+        };
+        self.scene.environment = environment;
+        self.scene.lights = lights;
+        self.prepared = None;
+        Ok(())
+    }
+
+    /// Build the BVH, materials, lights and world map. Returns the triangle count.
+    pub fn prepare(&mut self, max_bounces: u32) -> u32 {
+        let frame = neoblender_kernel::evaluate_frame(&self.scene, self.scene.timeline.start_frame as f64);
+        let p = neoblender_render::Progressive::new(&self.scene, &frame, max_bounces);
+        let n = p.triangles() as u32;
+        self.prepared = Some(p);
+        n
+    }
+
+    /// Trace samples `sampleBase .. sampleBase + spp` for rows `y0 .. y1` of a `width` x `height` image.
+    /// `camera` is 16 floats: eye xyz, forward xyz, right xyz, up xyz, tan(half fov x), tan(half fov y),
+    /// lens radius, focus distance. Returns 9 floats per pixel (sums): radiance RGB, albedo RGB, normal.
+    #[allow(clippy::too_many_arguments)]
+    pub fn render(
+        &mut self,
+        camera: &[f32],
+        width: u32,
+        height: u32,
+        y0: u32,
+        y1: u32,
+        spp: u32,
+        seed: u32,
+        sample_base: u32,
+    ) -> Result<Vec<f32>, JsError> {
+        if camera.len() < 16 {
+            return Err(JsError::new("camera needs 16 floats"));
+        }
+        let p = self
+            .prepared
+            .as_mut()
+            .ok_or_else(|| JsError::new("call prepare() first"))?;
+        let v = |i: usize| [camera[i], camera[i + 1], camera[i + 2]];
+        let cam = neoblender_render::ProgressiveCamera {
+            eye: v(0),
+            fwd: v(3),
+            right: v(6),
+            up: v(9),
+            half_w: camera[12],
+            half_h: camera[13],
+            aperture: camera[14],
+            focus: camera[15],
+        };
+        Ok(p.render_rows(&cam, width, height, y0, y1, spp, seed, sample_base))
+    }
+}
+
+/// Edge-aware A-Trous denoise of an averaged image with its albedo and normal guides (RGB float triples,
+/// `width * height` each). Returns the denoised RGB.
+#[cfg(feature = "pathtrace")]
+#[wasm_bindgen(js_name = denoise)]
+pub fn denoise(color: &[f32], albedo: &[f32], normal: &[f32], width: u32, height: u32, passes: u32) -> Vec<f32> {
+    let n = (width * height) as usize;
+    let tri = |v: &[f32]| -> Vec<[f32; 3]> {
+        let mut o: Vec<[f32; 3]> = v.chunks_exact(3).map(|c| [c[0], c[1], c[2]]).collect();
+        o.resize(n, [0.0; 3]);
+        o
+    };
+    let buffers = neoblender_render::DenoiseBuffers {
+        width,
+        height,
+        color: tri(color),
+        albedo: tri(albedo),
+        normal: tri(normal),
+        depth: vec![0.0; n],
+    };
+    neoblender_render::denoise_atrous(&buffers, passes.max(1) as usize)
+        .into_iter()
+        .flatten()
+        .collect()
+}
+
+#[cfg(all(test, feature = "pathtrace"))]
+mod progressive_tests {
+    use neoblender_ir::{ImageMap, Light, LightKind, Material, MaterialMaps, Scene, SceneObject, Transform, TriMesh};
+    use neoblender_render::{Progressive, ProgressiveCamera};
+
+    /// A 4 m floor under an area light, seen from above, with an in-memory texture on the floor.
+    fn scene(textured: bool) -> Scene {
+        let mut s = Scene::default();
+        s.environment.preset = neoblender_ir::EnvPreset::Solid;
+        s.environment.bg_color = [0.0; 3];
+        let mut floor = TriMesh {
+            positions: vec![[-2., -2., 0.], [2., -2., 0.], [2., 2., 0.], [-2., 2., 0.]],
+            normals: vec![[0., 0., 1.]; 4],
+            uvs: vec![[0., 0.], [1., 0.], [1., 1.], [0., 1.]],
+            indices: vec![[0, 1, 2], [0, 2, 3]],
+            smooth_angle_deg: 180.0,
+            ..Default::default()
+        };
+        floor.source_normals = true;
+        let mut m = Material::preset("floor");
+        m.base_color = [1.0; 3];
+        m.metallic = 0.0;
+        m.roughness = 1.0;
+        if textured {
+            neoblender_render::register_image("mem:test-red", 2, 2, [255u8, 0, 0, 255].repeat(4)).unwrap();
+            m.maps = Some(MaterialMaps {
+                base_color: Some(ImageMap {
+                    path: "mem:test-red".into(),
+                    transform: [1., 0., 0., 0., 1., 0., 0., 0., 1.],
+                    wrap_s: 1000,
+                    wrap_t: 1000,
+                    flip_y: false,
+                    srgb: true,
+                    channel: 0,
+                    uv_set: 0,
+                    nearest: false,
+                }),
+                ..Default::default()
+            });
+        }
+        s.meshes.insert("floor".into(), floor);
+        s.materials.insert("floor".into(), m);
+        s.objects.insert(
+            "floor".into(),
+            SceneObject {
+                id: "floor".into(),
+                mesh_id: "floor".into(),
+                material_id: "floor".into(),
+                transform: Transform::IDENTITY,
+                parent: None,
+                rig_attach: None,
+                visible: true,
+                collection: "Scene".into(),
+                tags: Vec::new(),
+            },
+        );
+        s.lights.push(Light {
+            id: "key".into(),
+            kind: LightKind::Area {
+                position: [0., 0., 2.],
+                target: [0., 0., 0.],
+                size: [1., 1.],
+            },
+            color: [1.0; 3],
+            energy: 200.0,
+        });
+        s
+    }
+
+    fn top_view() -> ProgressiveCamera {
+        ProgressiveCamera {
+            eye: [0., 0., 6.],
+            fwd: [0., 0., -1.],
+            right: [1., 0., 0.],
+            up: [0., 1., 0.],
+            half_w: 0.3,
+            half_h: 0.3,
+            aperture: 0.0,
+            focus: 1.0,
+        }
+    }
+
+    fn mean(v: &[f32], offset: usize) -> [f32; 3] {
+        let n = (v.len() / 9) as f32;
+        std::array::from_fn(|c| v.chunks_exact(9).map(|p| p[offset + c]).sum::<f32>() / n)
+    }
+
+    #[test]
+    fn passes_refine_the_same_image_and_bands_tile_it() {
+        let s = scene(false);
+        let frame = neoblender_kernel::evaluate_frame(&s, 1.0);
+        let mut p = Progressive::new(&s, &frame, 4);
+        assert_eq!(p.triangles(), 2);
+        let cam = top_view();
+        let a = p.render_rows(&cam, 16, 16, 0, 16, 8, 7, 0);
+        let b = p.render_rows(&cam, 16, 16, 0, 16, 8, 7, 8);
+        assert_eq!(a.len(), 16 * 16 * 9);
+        let (ma, mb) = (mean(&a, 0)[0] / 8.0, mean(&b, 0)[0] / 8.0);
+        assert!(ma > 0.05, "lit floor: {ma}");
+        assert!(a != b, "new sample indices give new samples");
+        assert!((ma - mb).abs() < 0.25 * ma, "same image: {ma} vs {mb}");
+        // Two bands are the full frame, sample for sample.
+        let top = p.render_rows(&cam, 16, 16, 0, 8, 8, 7, 0);
+        let bottom = p.render_rows(&cam, 16, 16, 8, 16, 8, 7, 0);
+        assert_eq!([top, bottom].concat(), a);
+    }
+
+    #[test]
+    fn registered_texture_colours_the_albedo_guide() {
+        let s = scene(true);
+        let frame = neoblender_kernel::evaluate_frame(&s, 1.0);
+        let mut p = Progressive::new(&s, &frame, 4);
+        let px = p.render_rows(&top_view(), 8, 8, 0, 8, 4, 1, 0);
+        let alb = mean(&px, 3);
+        assert!(alb[0] > 3.0 && alb[1] < 0.1 && alb[2] < 0.1, "red albedo: {alb:?}");
+    }
+}

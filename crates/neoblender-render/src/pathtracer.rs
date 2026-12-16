@@ -3509,6 +3509,176 @@ pub fn render_pathtrace_with_stats(
     (img, st)
 }
 
+/// Camera of a [`Progressive`] pass: a pinhole or thin lens in NeoBlender's Z-up world. `half_w` and
+/// `half_h` are the tangents of half the horizontal and vertical field of view; `fwd`, `right` and `up`
+/// are unit vectors.
+#[derive(Debug, Clone, Copy)]
+pub struct ProgressiveCamera {
+    pub eye: [f32; 3],
+    pub fwd: [f32; 3],
+    pub right: [f32; 3],
+    pub up: [f32; 3],
+    pub half_w: f32,
+    pub half_h: f32,
+    /// Lens radius in scene units (0 = pinhole).
+    pub aperture: f32,
+    pub focus: f32,
+}
+
+/// A scene prepared once for progressive CPU rendering: the BVH, materials, lights and world map are
+/// built by [`Progressive::new`], then every [`Progressive::render_rows`] call traces `spp` more samples
+/// per pixel for a band of rows, from any camera. Interactive viewers (browsers, where WebAssembly has no
+/// threads) run one per worker, split the rows between them and keep the running sums, so the picture
+/// refines while the camera rests and starts over when it moves. Same kernel, materials and lights as
+/// [`render_pathtrace`] on the CPU, without adaptive sampling or the denoiser.
+pub struct Progressive {
+    ctx: Ctx<'static>,
+    tris: usize,
+}
+
+impl Progressive {
+    pub fn new(scene: &Scene, frame: &EvaluatedFrame, max_bounces: u32) -> Self {
+        let (bvh, materials, obj_ids) = Bvh::from_scene(scene, frame);
+        let radius = bvh
+            .nodes
+            .first()
+            .map_or(5.0, |root| 0.5 * len(sub(root.aabb_max, root.aabb_min)).max(1.0));
+        let mats: Vec<MatInfo> = materials
+            .into_iter()
+            .map(|m| {
+                let emission = scale(m.emission, m.emission_strength.max(0.0));
+                let transparency = (1.0 - m.alpha.clamp(0.0, 1.0)).clamp(0.0, 1.0);
+                let bump = bump_params(&m.procedural);
+                let has_proc = !matches!(m.procedural, ProceduralTex::None);
+                let maps = m.maps.as_ref().map(LoadedMaps::load);
+                MatInfo {
+                    m,
+                    maps,
+                    emission,
+                    transparency,
+                    bump,
+                    has_proc,
+                }
+            })
+            .collect();
+        let obj_inv = object_inverses(scene, frame, &obj_ids);
+        let obj_tex = object_texspaces(scene, &obj_ids);
+        let env = cached_env_map(&scene.environment);
+        let lights = build_lights(scene, &bvh.tris, radius, &mats, &env);
+        let _ = tables();
+        let tris = bvh.tris.len();
+        let cpu_bvh = OnceLock::new();
+        let _ = cpu_bvh.set(bvh);
+        let ctx = Ctx {
+            tris: Vec::new(),
+            cpu_bvh,
+            bvh4: OnceLock::new(),
+            contacts: OnceLock::new(),
+            mats,
+            obj_inv,
+            obj_tex,
+            env,
+            lights,
+            max_bounce: max_bounces.max(1),
+            pixel_spread: 0.002,
+            camera_background: scene.environment.camera_background,
+            camera_background_map: scene
+                .environment
+                .camera_background_map
+                .as_ref()
+                .and_then(crate::textures::LoadedMap::load),
+            camera_basis: None,
+            raster_fog: scene.environment.raster_fog.clone(),
+            raster_ambient: scene
+                .environment
+                .raster_lighting
+                .as_ref()
+                .map_or([0.; 3], |r| r.ambient),
+            raster_emission_visible: scene
+                .environment
+                .raster_lighting
+                .as_ref()
+                .is_some_and(|r| r.emission_visible_only),
+            raster_direct_rough: scene
+                .environment
+                .raster_lighting
+                .as_ref()
+                .is_some_and(|r| r.direct_rough),
+            fog_density: scene.environment.fog_density.max(0.0),
+            fog_color: scene.environment.fog_color,
+            fog_anisotropy: scene.environment.fog_anisotropy.clamp(-0.95, 0.95),
+            _p: std::marker::PhantomData,
+        };
+        // Build the 4-wide BVH and the contact pairs now, so the first pass is not the slow one.
+        let _ = ctx.contact_pairs();
+        Self { ctx, tris }
+    }
+
+    /// Triangles in the prepared scene.
+    pub fn triangles(&self) -> usize {
+        self.tris
+    }
+
+    /// Trace samples `sample_base .. sample_base + spp` of every pixel in rows `y0 .. y1` of a `w` x `h`
+    /// image. Returns the per-pixel sums (not averages), row-major from `y0`, 9 floats per pixel: linear
+    /// scene-referred radiance RGB, then the denoiser guides albedo RGB and normal XYZ. Equal `seed` and
+    /// sample indices give equal samples, so passes from different workers never repeat each other.
+    #[allow(clippy::too_many_arguments)]
+    pub fn render_rows(
+        &mut self,
+        cam: &ProgressiveCamera,
+        w: u32,
+        h: u32,
+        y0: u32,
+        y1: u32,
+        spp: u32,
+        seed: u32,
+        sample_base: u32,
+    ) -> Vec<f32> {
+        let (w, h) = (w.max(1), h.max(1));
+        self.ctx.pixel_spread = 2.0 * cam.half_h / h as f32;
+        self.ctx.camera_basis = Some((cam.fwd, cam.right, cam.up, cam.half_w, cam.half_h));
+        let c = CpuCam {
+            w,
+            h,
+            eye: cam.eye,
+            fwd: cam.fwd,
+            right: cam.right,
+            up: cam.up,
+            half_w: cam.half_w,
+            half_h: cam.half_h,
+            aperture: cam.aperture,
+            focus: cam.focus.max(1e-3),
+        };
+        let y1 = y1.min(h);
+        let rows = y1.saturating_sub(y0) as usize;
+        let wu = w as usize;
+        let mut out = vec![0.0f32; rows * wu * 9];
+        for (r, py) in (y0..y1).enumerate() {
+            for px in 0..wu {
+                let mut sc = [0.0f32; 3];
+                let mut sa = [0.0f32; 3];
+                let mut sn = [0.0f32; 3];
+                for si in sample_base..sample_base.saturating_add(spp) {
+                    let (mut s, o, d) = c.ray(px, py as usize, seed, si);
+                    let mut split = GlassSplitSample::default();
+                    let p = trace_path::<false>(&self.ctx, o, d, &mut s, &mut split);
+                    if p.l.iter().all(|v| v.is_finite()) {
+                        sc = add(sc, p.l);
+                    }
+                    sa = add(sa, p.albedo);
+                    sn = add(sn, p.normal);
+                }
+                let o = (r * wu + px) * 9;
+                out[o..o + 3].copy_from_slice(&sc);
+                out[o + 3..o + 6].copy_from_slice(&sa);
+                out[o + 6..o + 9].copy_from_slice(&sn);
+            }
+        }
+        out
+    }
+}
+
 fn wants_ideal_guide(m: &MatInfo) -> bool {
     m.m.roughness <= GUIDE_ROUGHNESS && (m.m.transmission > 0.5 || m.m.metallic > 0.5)
 }
