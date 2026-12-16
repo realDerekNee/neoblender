@@ -26,7 +26,10 @@ npm/scripts/build-wasm.sh            # -> npm/pkg/neoblender_wasm.js + _bg.wasm
 | Light | `--lightmap`: Cycles diffuse light, direct + indirect, without albedo, on the same atlas. The viewer multiplies albedo by it (three.js `lightMap`, intensity π × scale) and drops its own diffuse IBL, so diffuse GI is Cycles'. Baked in passes of about a billion samples (a longer GPU bake can come back black). |
 | Reflections | `probe.hdr`: a Cycles panorama from inside the scene (center), at the film camera for landscapes, or a studio probe (world + reflection cards, no object) for products. |
 | World | `world.hdr` (small, linear) for the path tracer; HDRI worlds also get `sky.jpg`, rendered through the scene's view transform. |
-| Camera | The film camera at `--frame` opens the view; the whole camera path is sampled for "fly the film camera". |
+| Camera | The film camera at `--frame` opens the view; the whole camera path (with focus distance and f-stop) is sampled for "fly the film camera". Motion blur (shutter) goes to `scene.json`. |
+| Colour | `tonemap.png` (`tonemap_lut.py`): the scene's view transform, look, exposure and gamma as a 33³ table over log2 linear, so the viewer shows exactly Blender's picture. |
+| Lights | Point, spot, area and sun lights for the path tracer; lights with `visible_glossy` off are marked `glossy: false` (they light surfaces but leave no highlights). |
+| Animation | `--anim`: keyframes, drivers and constraints sampled per frame; parts keyed hidden (`hide_render`) get `[frame, visible]` switches. |
 | Stages | `--preview` writes a decimated, low-texture first stage; the viewer swaps in the full scene when it arrives. |
 
 ## Measuring
