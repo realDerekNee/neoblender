@@ -391,3 +391,21 @@ fn frame_argument_verifies_at_that_frame() {
     assert!(s.verify_expectations(Some(15.0)).unwrap().all_passed());
     assert!(!s.verify_expectations(None).unwrap().all_passed());
 }
+
+/// The architectural pavilion (examples/04, a timing benchmark scene, so the lines are appended here rather than
+/// shipped in it): the intent its layout implies holds.
+#[test]
+fn pavilion_intent_holds() {
+    let src = std::fs::read_to_string(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/04_architectural_pavilion.nb"),
+    )
+    .unwrap();
+    let r = report(&format!(
+        "{src}\nexpect(\"touch\", \"col_*\", plaza)\nexpect(\"touch\", \"col_*\", roof)\nexpect(\"count\", 8, \"col_*\")\n\
+         expect(\"apart\", sculpture, \"col_*\")\nexpect(\"in_frame\", sculpture, frame=60)\n"
+    ));
+    assert_eq!((r.total, r.passed), (5, 5), "{}", r.to_full_text());
+    assert_eq!((r.results[0].checked, r.results[1].checked), (8, 8));
+    assert_eq!(r.results[4].frame, 60.0);
+    assert_eq!(r.to_compact_text(), "EXPECT: all 5 passed");
+}

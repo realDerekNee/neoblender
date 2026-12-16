@@ -329,3 +329,123 @@ fn expect_results_in_json_and_text() {
         .contains("unknown object 'plat' (did you mean 'plate'?)"));
     let _ = std::fs::remove_dir_all(&d);
 }
+
+/// A plain-background picture with a dark rectangle (x0..x1, y0..y1), or a busy one.
+fn reference_png(path: &Path, w: u32, h: u32, rect: Option<(u32, u32, u32, u32)>) {
+    let mut img = neoblender_render::ImageBuffer::new(w, h, [245, 243, 240, 255]);
+    for y in 0..h {
+        for x in 0..w {
+            let px = match rect {
+                Some((x0, x1, y0, y1)) if (x0..x1).contains(&x) && (y0..y1).contains(&y) => [40, 44, 52, 255],
+                Some(_) => continue,
+                None => {
+                    let v = ((x * 37 + y * 91) % 255) as u8;
+                    [v, 255 - v, v.wrapping_mul(3), 255]
+                }
+            };
+            img.set_pixel(x, y, px);
+        }
+    }
+    img.save_png(path).unwrap();
+}
+
+#[test]
+fn compare_json() {
+    let d = std::env::temp_dir().join(format!("nb-compare-{}", std::process::id()));
+    std::fs::create_dir_all(&d).unwrap();
+    let src = d.join("block.nb");
+    std::fs::write(
+        &src,
+        "units(\"mm\")\nblock = box(20, 20, 40) | ground()\nfloor = plane(200, 200)\n",
+    )
+    .unwrap();
+    let s = src.to_str().unwrap();
+    // A drawing of the same 1 x 2 block, at another scale and place: fit (the default for front) ignores that.
+    let same = d.join("same.png");
+    reference_png(&same, 300, 400, Some((30, 90, 150, 270)));
+    let out = d.join("cmp.png");
+    let v = run(
+        &[
+            "compare",
+            s,
+            "--ref",
+            same.to_str().unwrap(),
+            "--view",
+            "front",
+            "--out",
+            out.to_str().unwrap(),
+            "--json",
+        ],
+        true,
+    );
+    let c = &v["compare"];
+    assert_eq!(c["view"], "front");
+    assert_eq!(c["align"]["mode"], "fit");
+    assert_eq!(c["units"], "mm");
+    assert_eq!(c["targets"][0]["id"], "block", "the floor is left out: {c}");
+    assert_eq!(c["targets_total"], 1);
+    assert!(c["iou"].as_f64().unwrap() > 0.95, "{c}");
+    assert_eq!(c["passed"], true);
+    assert!(c["framing"]["iou"].as_f64().unwrap() < 0.6, "{c}");
+    assert_eq!(v["artifacts"][0]["kind"], "compare_png");
+    assert!(out.exists());
+    assert!(v["text"].as_str().unwrap().starts_with("COMPARE front"));
+    // Twice as wide in the drawing: proportions differ, so the block reaches past it at top and bottom (IN).
+    let wide = d.join("wide.png");
+    reference_png(&wide, 300, 400, Some((30, 150, 150, 270)));
+    let v = run(
+        &[
+            "compare",
+            s,
+            "--ref",
+            wide.to_str().unwrap(),
+            "--view",
+            "front",
+            "--json",
+        ],
+        true,
+    );
+    let c = &v["compare"];
+    assert_eq!(c["passed"], false);
+    assert_eq!(c["gaps"][0]["kind"], "IN", "{c}");
+    assert_eq!(c["gaps"][0]["object"], "block");
+    // Errors: a busy picture, a missing --ref, an unknown target, no camera for view cam.
+    let busy = d.join("busy.png");
+    reference_png(&busy, 120, 120, None);
+    let e = run(
+        &[
+            "compare",
+            s,
+            "--ref",
+            busy.to_str().unwrap(),
+            "--view",
+            "front",
+            "--json",
+        ],
+        false,
+    );
+    assert_eq!(e["error"]["code"], "REFERENCE", "{e}");
+    assert_eq!(run(&["compare", s, "--json"], false)["error"]["code"], "ARGUMENT");
+    let e = run(
+        &[
+            "compare",
+            s,
+            "--ref",
+            same.to_str().unwrap(),
+            "--targets",
+            "blok",
+            "--json",
+        ],
+        false,
+    );
+    assert!(
+        e["error"]["message"].as_str().unwrap().contains("did you mean 'block'"),
+        "{e}"
+    );
+    let e = run(
+        &["compare", s, "--ref", same.to_str().unwrap(), "--view", "cam", "--json"],
+        false,
+    );
+    assert!(e["error"]["message"].as_str().unwrap().contains("no camera"), "{e}");
+    std::fs::remove_dir_all(d).unwrap();
+}
