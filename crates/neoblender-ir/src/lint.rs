@@ -1,6 +1,9 @@
+use crate::check::unit_suffix;
 use crate::mesh::TopologyStats;
+use crate::scene::Units;
 use serde::{Deserialize, Serialize};
 
+/// Lengths are in meters whatever the scene's `units()`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "status", rename_all = "SCREAMING_SNAKE_CASE")]
 pub enum ContactRelation {
@@ -23,6 +26,7 @@ pub struct PartLint {
     pub stats: TopologyStats,
     pub aabb_min: [f64; 3],
     pub aabb_max: [f64; 3],
+    /// Meters, whatever the scene's `units()`.
     pub floating_gap_m: Option<f64>,
 }
 
@@ -45,11 +49,18 @@ pub struct TemporalIssue {
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct LintReport {
+    /// The scene's `units()`: the compact text gives lengths in these (the `_m` fields stay in meters).
+    #[serde(default, skip_serializing_if = "is_meters")]
+    pub units: Units,
     pub parts: Vec<PartLint>,
     pub contacts: Vec<ContactPair>,
     pub framing: Option<CameraFramingReport>,
     pub temporal_issues: Vec<TemporalIssue>,
     pub warnings: Vec<String>,
+}
+
+fn is_meters(u: &Units) -> bool {
+    *u == Units::Meters
 }
 
 impl LintReport {
@@ -76,6 +87,7 @@ impl LintReport {
             return String::new();
         }
         let mut lines = Vec::new();
+        let (scale, u) = (self.units.to_meters_scale(), unit_suffix(self.units));
         for p in &self.parts {
             if !p.stats.watertight || p.stats.non_manifold_edges > 0 {
                 lines.push(format!(
@@ -91,10 +103,15 @@ impl LintReport {
         for c in &self.contacts {
             match c.relation {
                 ContactRelation::Intersecting { depth_m } => {
-                    lines.push(format!("INTERSECT[{} <-> {}]: depth={:.4}m", c.a, c.b, depth_m));
+                    lines.push(format!(
+                        "INTERSECT[{} <-> {}]: depth={:.4}{u}",
+                        c.a,
+                        c.b,
+                        depth_m / scale
+                    ));
                 }
                 ContactRelation::NearGap { gap_m } => {
-                    lines.push(format!("NEAR_GAP[{} <-> {}]: gap={:.4}m", c.a, c.b, gap_m));
+                    lines.push(format!("NEAR_GAP[{} <-> {}]: gap={:.4}{u}", c.a, c.b, gap_m / scale));
                 }
                 _ => {}
             }
