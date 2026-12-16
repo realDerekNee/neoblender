@@ -27,11 +27,7 @@ pub fn analyze_scene_lint(scene: &Scene, check_temporal: bool) -> LintReport {
             stats,
             aabb_min: bb.min.to_array(),
             aabb_max: bb.max.to_array(),
-            floating_gap_m: if bb.min.z > 0.002 && bb.min.z < 0.05 {
-                Some(bb.min.z)
-            } else {
-                None
-            },
+            floating_gap_m: floating_gap(&bb),
         });
     }
 
@@ -122,6 +118,11 @@ pub fn analyze_scene_lint(scene: &Scene, check_temporal: bool) -> LintReport {
     report
 }
 
+/// Bottom of a box slightly above the ground plane (0.002..0.05): a part that probably should rest on it.
+pub fn floating_gap(bb: &Aabb) -> Option<f64> {
+    (bb.min.z > 0.002 && bb.min.z < 0.05).then_some(bb.min.z)
+}
+
 fn meshes_actually_intersect(scene: &Scene, frame: &EvaluatedFrame, ida: &str, idb: &str) -> bool {
     let (Some(oa), Some(ob)) = (scene.objects.get(ida), scene.objects.get(idb)) else {
         return false;
@@ -169,7 +170,7 @@ fn meshes_actually_intersect(scene: &Scene, frame: &EvaluatedFrame, ida: &str, i
 
 /// Does an edge of triangle `t` cross the plane of triangle `u` by more than `eps` on both sides, at a point
 /// inside `u` and more than `eps` from its edges? (Touching faces and edge contacts do not count.)
-fn edge_pierces(t: [Vec3; 3], u: [Vec3; 3], eps: f64) -> bool {
+pub(crate) fn edge_pierces(t: [Vec3; 3], u: [Vec3; 3], eps: f64) -> bool {
     let n = (u[1] - u[0]).cross(u[2] - u[0]);
     let len = n.length();
     if len < 1e-12 {
