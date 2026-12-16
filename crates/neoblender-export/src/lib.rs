@@ -11,7 +11,10 @@ pub mod threemf;
 pub mod usda;
 
 pub use glb::{export_glb, export_glb_bytes, import_glb};
-pub use gltf_import::{import_gltf_asset, import_gltf_asset_bytes, ImportedAsset, ImportedPart};
+pub use gltf_import::{
+    gltf_facts, import_gltf_asset, import_gltf_asset_bytes, GltfFacts, GltfImage, GltfInstance, GltfPrimitive,
+    ImportedAsset, ImportedNode, ImportedPart,
+};
 pub use obj_stl::{export_obj, export_stl, import_obj, import_stl};
 pub use threemf::export_3mf;
 pub use usda::export_usda;
@@ -79,9 +82,14 @@ pub fn import_asset(path: &Path) -> Result<ImportedAsset, String> {
         "obj" => obj_stl::import_obj_asset(path),
         "stl" => {
             let mesh = import_stl(path)?;
+            let name = path.file_stem().and_then(|s| s.to_str()).unwrap_or("mesh").to_string();
             Ok(ImportedAsset {
+                nodes: vec![ImportedNode {
+                    name: name.clone(),
+                    tris: vec![(0, 0..mesh.indices.len())],
+                }],
                 parts: vec![ImportedPart {
-                    name: path.file_stem().and_then(|s| s.to_str()).unwrap_or("mesh").to_string(),
+                    name,
                     mesh,
                     material: None,
                 }],

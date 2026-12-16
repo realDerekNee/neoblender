@@ -449,3 +449,224 @@ fn compare_json() {
     assert!(e["error"]["message"].as_str().unwrap().contains("no camera"), "{e}");
     std::fs::remove_dir_all(d).unwrap();
 }
+#[test]
+fn readback_and_device_budgets() {
+    let d = std::env::temp_dir().join(format!("nb-readback-cli-{}", std::process::id()));
+    std::fs::create_dir_all(&d).unwrap();
+    let src = d.join("lamp.nb");
+    std::fs::write(
+        &src,
+        "base = box(1, 1, 0.2) | ground() | mat(\"walnut\")\npost = cyl(0.05, 1) | move(0.3, 0, 0.7) | mat(\"chrome\")\n",
+    )
+    .unwrap();
+    let s = src.to_str().unwrap();
+    let (glb, obj, usda) = (d.join("lamp.glb"), d.join("lamp.obj"), d.join("lamp.usda"));
+    let r = run(
+        &[
+            "eval",
+            s,
+            "--out",
+            glb.to_str().unwrap(),
+            "--out",
+            obj.to_str().unwrap(),
+            "--out",
+            usda.to_str().unwrap(),
+            "--json",
+        ],
+        true,
+    );
+    let rb = &r["artifacts"][0]["readback"];
+    assert_eq!(rb["clean"], true, "{rb}");
+    assert_eq!(rb["format"], "glb");
+    assert_eq!(
+        (rb["objects"].as_u64(), rb["file_objects"].as_u64()),
+        (Some(2), Some(2))
+    );
+    assert_eq!(rb["tris"], rb["file_tris"]);
+    assert_eq!(rb["findings"].as_array().unwrap().len(), 0);
+    assert_eq!(rb["text"], "");
+    assert!(rb["ms"].as_f64().unwrap() >= 0.0);
+    assert_eq!(rb["compared"][4], "textures");
+    assert_eq!(r["artifacts"][1]["readback"]["format"], "obj");
+    // No importer for .usda: no read-back field.
+    assert_eq!(r["artifacts"][2]["kind"], "usda");
+    assert!(r["artifacts"][2].get("readback").is_none());
+    // Text mode: nothing extra when the file matches.
+    let out = std::process::Command::new(CLI)
+        .args(["eval", s, "--out", glb.to_str().unwrap()])
+        .output()
+        .unwrap();
+    assert!(!String::from_utf8_lossy(&out.stdout).contains("READBACK"));
+
+    // OBJ holds the rest transform, not the animated pose at the timeline start: a finding, exit status 0.
+    let anim = d.join("anim.nb");
+    std::fs::write(
+        &anim,
+        "a = box(1, 1, 1) | mat(\"gold\")\nanim(a, 10..40, from_pos=(3, 0, 0), to_pos=(3, 2, 0), ease=\"linear\")\n",
+    )
+    .unwrap();
+    let out = std::process::Command::new(CLI)
+        .args(["eval", anim.to_str().unwrap(), "--out", obj.to_str().unwrap()])
+        .output()
+        .unwrap();
+    assert!(out.status.success());
+    let text = String::from_utf8_lossy(&out.stdout);
+    let rb_lines: Vec<&str> = text.lines().filter(|l| l.starts_with("READBACK[")).collect();
+    assert_eq!(rb_lines.len(), 1, "{text}");
+    assert!(
+        rb_lines[0].ends_with(
+            "]: 1 animated object is at its rest transform in the file (.obj is written with rest transforms, \
+             not the pose at the start frame)"
+        ),
+        "{text}"
+    );
+    let r = run(
+        &["eval", anim.to_str().unwrap(), "--out", obj.to_str().unwrap(), "--json"],
+        true,
+    );
+    let rb = &r["artifacts"][0]["readback"];
+    assert_eq!(
+        (rb["clean"].as_bool(), rb["findings"][0]["kind"].as_str()),
+        (Some(false), Some("rest_pose"))
+    );
+    let f = &rb["findings"][0];
+    assert_eq!(
+        (f["objects"][0].as_str(), f["group"].as_str()),
+        (Some("a"), Some("animation"))
+    );
+    assert!(
+        f["text"].as_str().unwrap().contains("in the scene") && f["text"].as_str().unwrap().ends_with("(animated)")
+    );
+
+    // A rig posed by ik(): its parts are one line per rig in text, one finding per part in JSON.
+    let rig = d.join("rig.nb");
+    std::fs::write(
+        &rig,
+        "rig(\"arm\") {\n  bone(\"base\", head=(0,0,0), tail=(0,0,0.4))\n  bone(\"upper\", parent=\"base\", tail=(0,0.05,1.2))\n  \
+         bone(\"fore\", parent=\"upper\", tail=(0,0.7,1.2))\n}\n\
+         up = capsule(0.08, 0.8) | move(0,0,0.8) | attach(\"arm.upper\")\n\
+         fore = box(0.1, 0.7, 0.1) | move(0,0.35,1.2) | attach(\"arm.fore\")\n\
+         ik(\"arm\", tip=\"fore\", to=(0.4,0.5,0.6), chain=2)\n",
+    )
+    .unwrap();
+    let out = std::process::Command::new(CLI)
+        .args(["eval", rig.to_str().unwrap(), "--out", glb.to_str().unwrap()])
+        .output()
+        .unwrap();
+    let text = String::from_utf8_lossy(&out.stdout);
+    let rb_lines: Vec<&str> = text.lines().filter(|l| l.starts_with("READBACK[")).collect();
+    assert_eq!(
+        rb_lines,
+        [format!(
+            "READBACK[{}]: 2 parts on rig arm are in the rest pose in the file (the start pose comes from ik() and is \
+             only in the animation tracks; viewers that don't play animation show the rest pose)",
+            glb.to_str().unwrap()
+        )],
+        "{text}"
+    );
+    let r = run(
+        &["eval", rig.to_str().unwrap(), "--out", glb.to_str().unwrap(), "--json"],
+        true,
+    );
+    let rb = &r["artifacts"][0]["readback"];
+    let findings = rb["findings"].as_array().unwrap();
+    assert_eq!(findings.len(), 2);
+    assert!(findings
+        .iter()
+        .all(|f| f["kind"] == "rest_pose" && f["group"] == "rig arm"));
+    assert_eq!(rb["text"], rb_lines[0]);
+
+    // Device budgets: implied game profile, every row in JSON, one summary line when all pass.
+    let v = run(&["check", s, "--device", "mobile", "--json"], true);
+    assert_eq!(v["check"]["profile"], "game");
+    let dev = &v["device"];
+    assert_eq!(
+        (dev["id"].as_str(), dev["measured"].as_str()),
+        (Some("mobile"), Some("scene"))
+    );
+    assert_eq!(dev["verdict"], "pass");
+    let rows = dev["rows"].as_array().unwrap();
+    assert_eq!(rows.len(), 9);
+    assert_eq!(rows[0]["metric"], "triangles");
+    assert_eq!(rows[0]["value"], v["check"]["total_tris"].as_u64().unwrap() as f64);
+    assert_eq!(rows[7]["metric"], "morph_targets");
+    assert!(rows[7]["budget"].is_null() && rows[7]["passed"].is_null());
+    let t = dev["text"].as_str().unwrap();
+    assert!(
+        t.starts_with("DEVICE mobile: PASS (8 budgets; triangles ") && !t.contains('\n'),
+        "{t}"
+    );
+    // A .glb file is measured as written (its byte size is the file's).
+    let v = run(&["check", glb.to_str().unwrap(), "--device", "web", "--json"], true);
+    let file_mb = v["device"]["rows"][8]["value"].as_f64().unwrap();
+    assert_eq!(v["device"]["measured"], "file");
+    assert!((file_mb * 1048576.0 - std::fs::metadata(&glb).unwrap().len() as f64).abs() < 1e-6);
+    // A team profile without budgets: measured, no verdict. Over a budget: the failing row is printed.
+    let team = d.join("team.json");
+    std::fs::write(
+        &team,
+        r#"[{"id": "kiosk", "name": "Kiosk", "texture_formats": {"color": "rgba8", "normal": "rgba8", "data": "rgba8"}},
+            {"id": "watch", "name": "Watch", "texture_formats": {"color": "astc_8x8", "normal": "astc_4x4", "data": "astc_8x8"},
+             "budgets": {"triangles": 50, "draw_calls": 8}}]"#,
+    )
+    .unwrap();
+    let v = run(
+        &[
+            "check",
+            s,
+            "--device",
+            "kiosk",
+            "--device-profile",
+            team.to_str().unwrap(),
+            "--json",
+        ],
+        true,
+    );
+    assert!(v["device"]["verdict"].is_null());
+    assert!(v["device"]["source"].as_str().unwrap().ends_with("team.json"));
+    let out = std::process::Command::new(CLI)
+        .args([
+            "check",
+            s,
+            "--device",
+            "watch",
+            "--device-profile",
+            team.to_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(out.status.success());
+    assert!(text.contains("DEVICE[watch] triangles: "), "{text}");
+    assert!(text.contains("DEVICE watch: 1 of 2 budgets over (triangles "), "{text}");
+    for (args, code) in [
+        (vec!["check", s, "--device", "fridge", "--json"], "ARGUMENT"),
+        (
+            vec!["check", s, "--profile", "print", "--device", "web", "--json"],
+            "ARGUMENT",
+        ),
+        (
+            vec!["check", s, "--device-profile", team.to_str().unwrap(), "--json"],
+            "ARGUMENT",
+        ),
+        (
+            vec![
+                "check",
+                s,
+                "--device",
+                "web",
+                "--device-profile",
+                "/nonexistent/p.json",
+                "--json",
+            ],
+            "INPUT_OR_OUTPUT_PATH",
+        ),
+        (
+            vec!["check", obj.to_str().unwrap(), "--device", "web", "--json"],
+            "ARGUMENT",
+        ),
+    ] {
+        assert_eq!(run(&args, false)["error"]["code"], code, "{args:?}");
+    }
+    let _ = std::fs::remove_dir_all(&d);
+}

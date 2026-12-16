@@ -331,7 +331,7 @@ fn flange_bolts_do_not_touch_the_flange() {
     )
     .unwrap();
     let mut s = eval(&src);
-    assert!(s.lint(true).is_clean(), "lint does not see it");
+    assert!(s.lint(true, 16.0 / 9.0).is_clean(), "lint does not see it");
     s.eval_script(
         "expect(\"touch\", \"bolt_*\", flange)\nexpect(\"touch\", collar, flange)\nexpect(\"count\", 4, \"bolt_*\")\n\
          expect(\"size\", flange, x=1.2, y=0.72, z=0.14)\nexpect(\"in_frame\", flange)",
