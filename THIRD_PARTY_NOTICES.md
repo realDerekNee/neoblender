@@ -31,5 +31,14 @@ stated certify intent. Only the design was borrowed, from angelo's public design
 was copied or translated. NeoBlender's check kinds and measurements are its own, built on its existing
 `measure`, `check` and lint code.
 
+Lighting by role and by effect (DSL `light_rig(...)`, and `light_area` / `light_spot` / `light_point` / `light_sun`
+with `highlight=`, `direct=` or `shadow=` + `caster=`; `crates/neoblender-kernel/src/light_rig.rs`) follows the
+design of the "Light Rig" and "Place Light" tools of angelo: role lights placed around the subject as the camera
+sees it, at azimuths and elevations from the camera's side, at three subject radii, with power in photographic stops
+from a target irradiance and size from angular softness, including the role table values (key, fill, rim, back,
+top); and single lights placed so their highlight, direct light or shadow lands on a chosen point. Only the design
+was borrowed, from angelo's public design description; no angelo source code was read or copied. NeoBlender's
+implementation is its own, written on NeoBlender's scene, BVH and kinematics types.
+
 angelo (<https://github.com/call-me-sensei-app/angelo>) is Copyright Hyperbond Studio Pte. Ltd. (Call Me Sensei)
 and, as a whole, licensed under the GNU General Public License, version 3 or later.

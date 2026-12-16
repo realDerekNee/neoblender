@@ -165,12 +165,12 @@ pub fn evaluate_frame(scene: &Scene, frame: f64) -> EvaluatedFrame {
     }
 }
 
-/// `cam(..., frame=...)`: aim the camera at its framed objects (every visible non-floor object when the list is
-/// empty) from its azimuth / elevation, at the distance that gives the requested fill.
-fn auto_frame_camera(scene: &Scene, cam: &mut Camera, object_aabb: &BTreeMap<String, Aabb>, scene_aabb: Aabb) {
-    let Some(af) = &cam.auto_frame else { return };
+/// The box `cam(frame=...)` frames, from per-object world boxes of an evaluated frame: the listed objects, or with
+/// none listed every visible object except floors and backdrops (tag `floor` / `backdrop`, or `floor` / `ground` in
+/// the id), else the whole scene. Invalid when nothing listed is visible.
+pub fn framing_box(scene: &Scene, object_aabb: &BTreeMap<String, Aabb>, scene_aabb: Aabb, ids: &[String]) -> Aabb {
     let mut target_box = Aabb::EMPTY;
-    if af.target_ids.is_empty() {
+    if ids.is_empty() {
         for (id, bb) in object_aabb {
             let is_floor = scene
                 .objects
@@ -189,24 +189,33 @@ fn auto_frame_camera(scene: &Scene, cam: &mut Camera, object_aabb: &BTreeMap<Str
             target_box = scene_aabb;
         }
     } else {
-        for tid in &af.target_ids {
+        for tid in ids {
             if let Some(bb) = object_aabb.get(tid) {
                 target_box = target_box.merge(bb);
             }
         }
     }
-    if target_box.is_valid() {
-        let center = target_box.center();
-        let radius = (target_box.diagonal() * 0.5).max(0.1);
-        let fov_y = cam.fov_y_rad(16.0 / 9.0);
-        let fill = af.fill.clamp(0.2, 0.95);
-        let dist = (radius / ((fov_y * 0.5).sin() * fill)).max(radius * 1.6);
-        let az = af.azimuth_deg.to_radians();
-        let el = af.elevation_deg.to_radians();
-        let dir = Vec3::new(el.cos() * az.sin(), -el.cos() * az.cos(), el.sin());
-        cam.target = center.to_array();
-        cam.position = (center + dir * dist).to_array();
+    target_box
+}
+
+/// `cam(..., frame=...)`: aim the camera at its [`framing_box`] from its azimuth / elevation, at the distance that
+/// gives the requested fill. No change without auto-framing or when nothing framed is visible.
+fn auto_frame_camera(scene: &Scene, cam: &mut Camera, object_aabb: &BTreeMap<String, Aabb>, scene_aabb: Aabb) {
+    let Some(af) = &cam.auto_frame else { return };
+    let target_box = framing_box(scene, object_aabb, scene_aabb, &af.target_ids);
+    if !target_box.is_valid() {
+        return;
     }
+    let center = target_box.center();
+    let radius = (target_box.diagonal() * 0.5).max(0.1);
+    let fov_y = cam.fov_y_rad(16.0 / 9.0);
+    let fill = af.fill.clamp(0.2, 0.95);
+    let dist = (radius / ((fov_y * 0.5).sin() * fill)).max(radius * 1.6);
+    let az = af.azimuth_deg.to_radians();
+    let el = af.elevation_deg.to_radians();
+    let dir = Vec3::new(el.cos() * az.sin(), -el.cos() * az.cos(), el.sin());
+    cam.target = center.to_array();
+    cam.position = (center + dir * dist).to_array();
 }
 
 /// Camera `id` (or the active camera for `None`) with its animated or auto-framed position and target at the
