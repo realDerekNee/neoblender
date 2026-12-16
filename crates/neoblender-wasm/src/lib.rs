@@ -361,6 +361,8 @@ pub fn last_pathtrace_stats() -> String {
 pub struct Tracer {
     scene: neoblender_ir::Scene,
     prepared: Option<neoblender_render::Progressive>,
+    /// Lights kept out of glossy reflections (`setWorld` `hidden_in_glossy`).
+    hidden_in_glossy: Vec<String>,
 }
 
 #[cfg(feature = "pathtrace")]
@@ -385,7 +387,11 @@ impl Tracer {
         let mut scene = neoblender_ir::Scene::default();
         scene.environment.preset = neoblender_ir::EnvPreset::Solid;
         scene.environment.bg_color = [0.0; 3];
-        Tracer { scene, prepared: None }
+        Tracer {
+            scene,
+            prepared: None,
+            hidden_in_glossy: Vec::new(),
+        }
     }
 
     /// Add one mesh part in world space: `positions`/`normals` xyz triples, `uvs`/`uv1` uv pairs (empty when
@@ -466,7 +472,8 @@ impl Tracer {
         neoblender_render::envmap::register_hdr(path, width as usize, height as usize, px).map_err(|e| JsError::new(&e))
     }
 
-    /// World and lights: JSON `{ "environment": Environment, "lights": [Light] }` (IR types).
+    /// World and lights: JSON `{ "environment": Environment, "lights": [Light], "hidden_in_glossy": [id] }`
+    /// (IR types; `hidden_in_glossy` names lights Blender keeps out of glossy rays).
     #[wasm_bindgen(js_name = setWorld)]
     pub fn set_world(&mut self, json: &str) -> Result<(), JsError> {
         let mut w: serde_json::Value = serde_json::from_str(json).map_err(|e| JsError::new(&format!("world: {e}")))?;
@@ -475,6 +482,10 @@ impl Tracer {
         let lights: Vec<neoblender_ir::Light> = match w["lights"].take() {
             serde_json::Value::Null => Vec::new(),
             l => serde_json::from_value(l).map_err(|e| JsError::new(&format!("world.lights: {e}")))?,
+        };
+        self.hidden_in_glossy = match w["hidden_in_glossy"].take() {
+            serde_json::Value::Null => Vec::new(),
+            l => serde_json::from_value(l).map_err(|e| JsError::new(&format!("world.hidden_in_glossy: {e}")))?,
         };
         self.scene.environment = environment;
         self.scene.lights = lights;
@@ -485,7 +496,8 @@ impl Tracer {
     /// Build the BVH, materials, lights and world map. Returns the triangle count.
     pub fn prepare(&mut self, max_bounces: u32) -> u32 {
         let frame = neoblender_kernel::evaluate_frame(&self.scene, self.scene.timeline.start_frame as f64);
-        let p = neoblender_render::Progressive::new(&self.scene, &frame, max_bounces);
+        let mut p = neoblender_render::Progressive::new(&self.scene, &frame, max_bounces);
+        p.hide_in_glossy(&self.scene, &self.hidden_in_glossy);
         let n = p.triangles() as u32;
         self.prepared = Some(p);
         n
@@ -658,6 +670,33 @@ mod progressive_tests {
         let top = p.render_rows(&cam, 16, 16, 0, 8, 8, 7, 0);
         let bottom = p.render_rows(&cam, 16, 16, 8, 16, 8, 7, 0);
         assert_eq!([top, bottom].concat(), a);
+    }
+
+    #[test]
+    fn a_light_hidden_from_glossy_rays_lights_but_leaves_no_highlight() {
+        let render = |mirror: bool, hide: bool| {
+            let mut s = scene(false);
+            if mirror {
+                let m = s.materials.get_mut("floor").unwrap();
+                m.metallic = 1.0;
+                m.roughness = 0.05;
+            }
+            let frame = neoblender_kernel::evaluate_frame(&s, 1.0);
+            let mut p = Progressive::new(&s, &frame, 4);
+            if hide {
+                p.hide_in_glossy(&s, &["key".to_string()]);
+            }
+            mean(&p.render_rows(&top_view(), 16, 16, 0, 16, 32, 3, 0), 0)[0] / 32.0
+        };
+        // The mirror shows the light (it sits right above the floor), unless it is hidden from glossy rays.
+        let (shown, hidden) = (render(true, false), render(true, true));
+        assert!(
+            shown > 0.5 && hidden < 0.01 * shown,
+            "mirror: shown {shown}, hidden {hidden}"
+        );
+        // A diffuse floor is lit the same either way (next-event estimation alone carries it then).
+        let (lit, lit_hidden) = (render(false, false), render(false, true));
+        assert!((lit - lit_hidden).abs() < 0.1 * lit, "diffuse: {lit} vs {lit_hidden}");
     }
 
     #[test]

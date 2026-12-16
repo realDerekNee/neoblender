@@ -1235,7 +1235,10 @@ for o in sc.objects:
                 "blend": L.spot_blend}
     else:
         kind = {"type": "point", "position": pos, "radius": L.shadow_soft_size}
-    lights.append({"id": o.name, "kind": kind, "color": col, "energy": float(L.energy)})
+    rec = {"id": o.name, "kind": kind, "color": col, "energy": float(L.energy)}
+    if not o.visible_glossy:
+        rec["glossy"] = False  # lights surfaces, but no highlight or mirror image (Blender ray visibility)
+    lights.append(rec)
 
 
 def card_emission(o):
@@ -1392,6 +1395,10 @@ for name in ("_base.png", "_orm.png", "_normal.png", "_emission.png"):
         os.remove(p)
 
 vs = sc.view_settings
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from tonemap_lut import write_lut  # noqa: E402
+
+tonemap = write_lut(sc, os.path.join(OUT, "tonemap.png"))
 info = {
     "format": "neoblender-web-v1",
     "source": bpy.data.filepath and os.path.basename(bpy.data.filepath),
@@ -1402,6 +1409,8 @@ info = {
     "resolution": [sc.render.resolution_x, sc.render.resolution_y],
     "engine": "EEVEE" if "EEVEE" in str(bpy.data.scenes[0].get("nb_engine", "")) else None,
     "view": {"transform": vs.view_transform, "look": vs.look, "exposure": vs.exposure, "gamma": vs.gamma},
+    # The view as a lookup table (tonemap_lut.py): viewers show exactly Blender's colour management.
+    "tonemap": tonemap,
     "camera": camera,
     "unit_scale": sc.unit_settings.scale_length,
     "path": {"step": PATH_STEP, "fields": "frame,pos3,fwd3,up3,fov_y_deg,focus,fstop", "keys": path},

@@ -502,6 +502,9 @@ pub(crate) struct AnalyticLight {
     pub(crate) shape: LightShape,
     /// Radiance (rect / sphere) or irradiance (sun)
     pub(crate) le: [f32; 3],
+    /// Seen by glossy lobes (Blender ray visibility `visible_glossy`). Off: the light reaches only diffuse
+    /// lobes, through next-event estimation, and neither shows up in mirrors nor leaves highlights.
+    pub(crate) glossy: bool,
 }
 
 pub(crate) struct MeshLight {
@@ -698,6 +701,7 @@ fn build_lights(scene: &Scene, tris: &[PackedTri], radius: f32, mats: &[MatInfo]
                         n: fwd,
                     },
                     le: scale(col, rad),
+                    glossy: true,
                 });
                 powers.push(p * lum(col).max(1e-6));
             }
@@ -712,6 +716,7 @@ fn build_lights(scene: &Scene, tris: &[PackedTri], radius: f32, mats: &[MatInfo]
                         spot: None,
                     },
                     le: scale(col, le),
+                    glossy: true,
                 });
                 powers.push(p * lum(col).max(1e-6));
             }
@@ -736,6 +741,7 @@ fn build_lights(scene: &Scene, tris: &[PackedTri], radius: f32, mats: &[MatInfo]
                         spot: Some((axis, cos_half, smooth)),
                     },
                     le: scale(col, intensity),
+                    glossy: true,
                 });
                 powers.push(p * lum(col).max(1e-6) * (1.0 - cos_half).max(0.05));
             }
@@ -749,6 +755,7 @@ fn build_lights(scene: &Scene, tris: &[PackedTri], radius: f32, mats: &[MatInfo]
                         frame: make_frame(d),
                     },
                     le: scale(col, p),
+                    glossy: true,
                 });
                 powers.push(p * lum(col).max(1e-6) * disk);
             }
@@ -1039,6 +1046,8 @@ struct LightSample {
     /// whether BSDF-sampled rays can also hit this light (MIS applies)
     mis: bool,
     skip_tri: u32,
+    /// false: only diffuse lobes see this light (see `AnalyticLight::glossy`)
+    glossy: bool,
 }
 
 fn sample_light(ls: &LightSet, env: &EnvMap, tris: &[PackedTri], p: [f32; 3], u: [f32; 4]) -> Option<LightSample> {
@@ -1052,6 +1061,7 @@ fn sample_light(ls: &LightSet, env: &EnvMap, tris: &[PackedTri], p: [f32; 3], u:
             pdf: pdf * psel,
             mis: true,
             skip_tri: u32::MAX,
+            glossy: true,
         });
     }
     if Some(idx) == ls.mesh_entry {
@@ -1092,6 +1102,7 @@ fn sample_light(ls: &LightSet, env: &EnvMap, tris: &[PackedTri], p: [f32; 3], u:
             pdf,
             mis: true,
             skip_tri: ml.tri,
+            glossy: true,
         });
     }
     let l = &ls.analytic[idx];
@@ -1122,8 +1133,10 @@ fn sample_light(ls: &LightSet, env: &EnvMap, tris: &[PackedTri], p: [f32; 3], u:
                 dist,
                 le: l.le,
                 pdf: pdf * psel,
-                mis: true,
+                // BSDF-sampled rays never pick up a light hidden from glossy lobes: no MIS then.
+                mis: l.glossy,
                 skip_tri: u32::MAX,
+                glossy: l.glossy,
             })
         }
         LightShape::Point { p: lp, r, spot } => {
@@ -1173,6 +1186,7 @@ fn sample_light(ls: &LightSet, env: &EnvMap, tris: &[PackedTri], p: [f32; 3], u:
                 pdf: pdf * psel,
                 mis: false,
                 skip_tri: u32::MAX,
+                glossy: l.glossy,
             })
         }
         LightShape::Sun { d, cos_half, frame } => {
@@ -1192,6 +1206,7 @@ fn sample_light(ls: &LightSet, env: &EnvMap, tris: &[PackedTri], p: [f32; 3], u:
                 pdf: psel,
                 mis: false,
                 skip_tri: u32::MAX,
+                glossy: l.glossy,
             })
         }
     }
@@ -1609,6 +1624,19 @@ fn eval_closure(c: &Closure, wi: [f32; 3], wo: [f32; 3]) -> ([f32; 3], f32) {
     let mut f = [0.0f32; 3];
     let mut pdf = 0.0f32;
     for l in &c.lobes[..c.n] {
+        let (fl, pl) = eval_lobe(l, wi, wo, geo_trans);
+        f = add(f, fl);
+        pdf += l.sw * pl;
+    }
+    (f, if c.sw_sum > 0.0 { pdf / c.sw_sum } else { 0.0 })
+}
+
+/// `eval_closure` restricted to the diffuse lobes (lights hidden from glossy rays).
+fn eval_closure_diffuse(c: &Closure, wi: [f32; 3], wo: [f32; 3]) -> ([f32; 3], f32) {
+    let geo_trans = dot(c.ng, wo) < 0.0;
+    let mut f = [0.0f32; 3];
+    let mut pdf = 0.0f32;
+    for l in c.lobes[..c.n].iter().filter(|l| matches!(l.kind, LobeKind::Diffuse)) {
         let (fl, pl) = eval_lobe(l, wi, wo, geo_trans);
         f = add(f, fl);
         pdf += l.sw * pl;
@@ -2228,7 +2256,7 @@ fn specular_guide(
         if step > 0 {
             let mut t_lt = t_geo;
             let mut hit_le: Option<[f32; 3]> = None;
-            for l in &ctx.lights.analytic {
+            for l in ctx.lights.analytic.iter().filter(|l| l.glossy) {
                 if let LightShape::Rect { c, u, v, lu, lv, n } = &l.shape {
                     if let Some(tl) = rect_intersect(o, d, *c, *u, *v, *lu, *lv, *n) {
                         if tl < t_lt {
@@ -2742,6 +2770,9 @@ fn trace_path<const SPLIT: bool>(
         // Area lights are invisible to camera rays but visible to every other ray type.
         if !camera_ray {
             for (li, l) in ctx.lights.analytic.iter().enumerate() {
+                if !l.glossy {
+                    continue; // reaches surfaces only through next-event estimation
+                }
                 if let LightShape::Rect { c, u, v, lu, lv, n } = &l.shape {
                     if let Some(t) = rect_intersect(o, d, *c, *u, *v, *lu, *lv, *n) {
                         if t < t_geo {
@@ -3091,7 +3122,11 @@ fn trace_path<const SPLIT: bool>(
         // Next-event estimation
         if let Some(ls) = sample_light(&ctx.lights, &ctx.env, ctx.cpu_tris(), p, u_light) {
             if ls.pdf > 0.0 && !is_zero(ls.le) {
-                let (f, bpdf) = eval_closure(&cl, wi, ls.dir);
+                let (f, bpdf) = if ls.glossy {
+                    eval_closure(&cl, wi, ls.dir)
+                } else {
+                    eval_closure_diffuse(&cl, wi, ls.dir)
+                };
                 if !is_zero(f) {
                     let tmax = if ls.dist.is_finite() {
                         ls.dist * (1.0 - 1e-4)
@@ -3540,6 +3575,16 @@ pub struct Progressive {
 }
 
 impl Progressive {
+    /// Keep the named lights out of glossy reflections (Blender's `visible_glossy` off): they still light
+    /// surfaces, through their diffuse lobes only.
+    pub fn hide_in_glossy(&mut self, scene: &Scene, ids: &[String]) {
+        // `build_lights` makes one analytic light per scene light with energy, in order.
+        let lit = scene.lights.iter().filter(|l| l.energy > 0.0);
+        for (al, l) in self.ctx.lights.analytic.iter_mut().zip(lit) {
+            al.glossy = !ids.iter().any(|id| *id == l.id);
+        }
+    }
+
     pub fn new(scene: &Scene, frame: &EvaluatedFrame, max_bounces: u32) -> Self {
         let (bvh, materials, obj_ids) = Bvh::from_scene(scene, frame);
         let radius = bvh

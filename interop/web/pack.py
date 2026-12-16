@@ -57,13 +57,15 @@ if tri:
     os.makedirs(os.path.join(dest, "tex"), exist_ok=True)
 for spec in tri.values():
     shutil.copyfile(os.path.join(src, spec["file"]), os.path.join(dest, spec["file"]))
-for name in ("probe.hdr", "world.hdr", "world_light.hdr"):
+for name in ("probe.hdr", "world.hdr", "world_light.hdr", "tonemap.png"):
     if os.path.exists(os.path.join(src, name)):
         shutil.copyfile(os.path.join(src, name), os.path.join(dest, name))
 info.pop("log", None)
 
 size = lambda f: os.path.getsize(os.path.join(dest, f))  # noqa: E731
 common = ["probe.hdr"] + ([] if sky else ["world.hdr"])  # the background: sky image, else the world map
+if info.get("tonemap"):
+    common.append(info["tonemap"]["file"])  # Blender's colour management, before the first frame
 stages = []
 tri_files = sorted({spec["file"] for spec in tri.values()})
 for st in ([preview] if preview else []) + [full]:
