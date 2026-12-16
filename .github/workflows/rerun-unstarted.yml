@@ -1,0 +1,51 @@
+# GitHub sometimes never starts a job: "The job was not acquired by Runner of type hosted even after multiple
+# attempts" ("Due to capacity constraints, jobs targeting macOS arm64 runners may experience longer queue times").
+# The job is cancelled after about 15 minutes without running a single step, which turns the whole CI run red
+# for no reason in our code. When that is the ONLY thing wrong with a CI run, re-run it, at most twice.
+# A job that ran and failed is never re-run here: a flaky test must be fixed, not retried away.
+name: Re-run CI jobs GitHub never started
+
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+
+permissions:
+  actions: write
+  checks: read
+  contents: read
+
+jobs:
+  rerun:
+    name: Re-run jobs no runner picked up
+    if: github.event.workflow_run.conclusion != 'success' && github.event.workflow_run.run_attempt < 3
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REPO: ${{ github.repository }}
+      RUN_ID: ${{ github.event.workflow_run.id }}
+      ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+    steps:
+      - name: Re-run when every unsuccessful job was never started
+        run: |
+          set -euo pipefail
+          jobs=$(gh api "repos/$REPO/actions/runs/$RUN_ID/attempts/$ATTEMPT/jobs?per_page=100" \
+            --jq '.jobs[] | select(.conclusion != "success" and .conclusion != "skipped") | [.name, .conclusion, (.runner_name // ""), (.steps | length | tostring), (.id | tostring)] | join("|")')
+          if [ -z "$jobs" ]; then echo "nothing unsuccessful"; exit 0; fi
+          unstarted=0
+          # '|', not a tab: read collapses runs of whitespace separators, which would drop an empty runner name.
+          while IFS='|' read -r name conclusion runner steps id; do
+            # A job is a check run with the same id; its annotations say why GitHub cancelled it.
+            note=$(gh api "repos/$REPO/check-runs/$id/annotations" --jq '[.[].message] | join(" ")')
+            if [ "$conclusion" = cancelled ] && [ -z "$runner" ] && [ "$steps" = 0 ] \
+               && [[ "$note" == *"was not acquired by Runner"* ]]; then
+              echo "never started: $name"
+              unstarted=$((unstarted + 1))
+            else
+              echo "really $conclusion: $name (runner '${runner}', $steps steps): not re-running anything"
+              exit 0
+            fi
+          done <<< "$jobs"
+          echo "re-running $unstarted job(s) of run $RUN_ID (attempt $ATTEMPT)"
+          gh run rerun "$RUN_ID" --repo "$REPO" --failed
