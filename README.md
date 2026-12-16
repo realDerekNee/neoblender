@@ -66,7 +66,7 @@ Each image is one `neoblender eval` command; the time is the whole command (proc
 | **Render time at equal quality** | Cycles = 1× | 3.2–5.7× faster at high quality on RTX PRO 6000; 1.2–8.2× on a Mac depending on quality ([charts](#benchmarks)) |
 | **Start-up** | a Blender process per job, or a daemon you manage | a 4.5 MB binary; `neoblender daemon` keeps the GPU warm (flange render 73.1 → 46.2 ms) |
 | **Output for an agent** | text logs | one JSON document per command: artifacts with paths and sizes, lint, error code and repair hint |
-| **Agent interfaces** | your own wrapper around `blender -b --python` | CLI `--json`, MCP server (5 tools, about 1,100 schema tokens), HTTP worker, [SKILL.md](SKILL.md), [GBNF grammar](grammar/neoblender.gbnf) |
+| **Agent interfaces** | your own wrapper around `blender -b --python` | CLI `--json`, MCP server (5 tools, about 1,150 schema tokens), HTTP worker, [SKILL.md](SKILL.md), [GBNF grammar](grammar/neoblender.gbnf) |
 | **Code an agent writes** | bpy, 532–785 tokens per task | DSL, 177–244 tokens per task, 98.6–100% first-try pass |
 | **Existing bpy scripts** | run | run natively when supported (346/363), 1.04–4.63× faster than a warm Blender; anything else goes to real Blender automatically |
 | **Blender compatibility** | — | Cycles-matched shading (converged images agree to 52–58 dB), Blender's IK to < 0.001 mm, native `.blend` export for hand edits |
@@ -299,7 +299,7 @@ A fresh Claude Code agent that had only this README, [SKILL.md](SKILL.md) and th
 
 **Agent integration**
 - `--json` on every command: one stdout document (`schema: "neoblender-cli-v1"`), artifacts with real paths, byte counts and render statistics, error codes with a repair hint, partial artifacts kept when a later step fails.
-- MCP server (`neoblender mcp`, 5 fused tools, about 1,100 schema tokens), HTTP worker (`neoblender serve`: `/health`, `/eval`, `/observe`, `/render`), transactional snapshot and rollback.
+- MCP server (`neoblender mcp`, 5 fused tools, about 1,150 schema tokens), HTTP worker (`neoblender serve`: `/health`, `/eval`, `/observe`, `/render`), transactional snapshot and rollback.
 - [SKILL.md](SKILL.md) (agent guide, also `neoblender skill`), [llms.txt](llms.txt), [GBNF grammar](grammar/neoblender.gbnf) for constrained decoding, and a private WebAssembly / npm build in [npm/](npm/README.md).
 
 ## Limitations
