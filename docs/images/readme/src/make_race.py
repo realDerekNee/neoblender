@@ -139,7 +139,7 @@ def main():
             d.text((fx, foot_y), l1, font=f_label, fill=INK)
             d.text((fx, foot_y + 22), l2, font=f_small, fill=MUTED)
         else:
-            l1 = "Same Mac mini (M4 Pro), same 1280×720 scene (75% crop). Each side shows its best image"
+            l1 = "Same Mac mini (M4 Pro), same 1280×720 scene (90% crop). Each side shows its best image"
             l2 = "finished within the elapsed time. dB = PSNR against its own 16,384-spp image."
             d.text((fx, foot_y + 1), l1, font=f_small, fill=MUTED)
             d.text((fx, foot_y + 21), l2, font=f_small, fill=MUTED)

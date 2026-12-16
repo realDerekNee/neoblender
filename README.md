@@ -9,16 +9,16 @@ Model, animate and path-trace from code or from the `bpy` scripts you already ha
 
 <p align="center">
   <img src="docs/images/readme/race-turntable.gif" width="100%"
-       alt="NeoBlender and Blender Cycles render the same glass product scene on the same Mac. At every moment each side shows the best image it has finished. NeoBlender reaches high quality in 2.5 s; Cycles needs 7.6 s.">
+       alt="NeoBlender and Blender Cycles render the same glass product scene on the same Mac. At every moment each side shows the best image it has finished. NeoBlender reaches high quality in 2.0 s; Cycles needs 5.5 s.">
 </p>
 <p align="center"><sub>Same Mac mini (M4 Pro), same scene, same clock, played in real time. Each side shows the best image it
-has finished so far, from the measured round-16 sweep. Not a mock-up: <a href="docs/images/readme/src/make_race.py">how this GIF is built</a>.</sub></p>
+has finished so far, from the measured sweep (re-run 12-16 with the scene's current camera). Not a mock-up: <a href="docs/images/readme/src/make_race.py">how this GIF is built</a>.</sub></p>
 
 <picture>
   <source media="(max-width: 600px) and (prefers-color-scheme: dark)" srcset="docs/images/readme/stats-narrow-dark.svg">
   <source media="(max-width: 600px)" srcset="docs/images/readme/stats-narrow-light.svg">
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/stats-dark.svg">
-  <img src="docs/images/readme/stats-light.svg" width="100%" alt="3.2–5.7× faster than Cycles at high quality on an RTX PRO 6000; 5.1–8.2× at preview quality on an Apple M4 Pro (1.2–3.1× at high quality); 7.5× faster path-traced animation; 2.1 s first render on a fresh NVIDIA machine (was 10.5 s); 346 of 363 agent-written bpy scripts run natively; agents right on the first try 98.6–100% with the DSL vs 90.3–94.4% with bpy.">
+  <img src="docs/images/readme/stats-light.svg" width="100%" alt="3.2–5.7× faster than Cycles at high quality on an RTX PRO 6000; 5.3–7.4× at preview quality on an Apple M4 Pro (1.3–2.7× at high quality); 7.5× faster path-traced animation; 2.1 s first render on a fresh NVIDIA machine (was 10.5 s); 346 of 363 agent-written bpy scripts run natively; agents right on the first try 98.6–100% with the DSL vs 90.3–94.4% with bpy.">
 </picture>
 
 Every number on this page comes from a report you can rerun; see [How the timing is kept fair](#how-the-timing-is-kept-fair).
@@ -64,7 +64,7 @@ Each image is one `neoblender eval` command; the time is the whole command (proc
 | | Headless Blender | NeoBlender |
 |---|---|---|
 | **Render time at equal quality** | Cycles = 1× | 3.2–5.7× faster at high quality on RTX PRO 6000; 1.2–8.2× on a Mac depending on quality ([charts](#benchmarks)) |
-| **Start-up** | a Blender process per job, or a daemon you manage | a 4.5 MB binary; `neoblender daemon` keeps the GPU warm (flange render 73.1 → 46.2 ms) |
+| **Start-up** | a Blender process per job, or a daemon you manage | a 4.5 MB binary; `neoblender daemon` keeps the GPU warm (flange render 82.0 → 50.6 ms) |
 | **Output for an agent** | text logs | one JSON document per command: artifacts with paths and sizes, lint, error code and repair hint |
 | **Agent interfaces** | your own wrapper around `blender -b --python` | CLI `--json`, MCP server (5 tools, about 1,100 schema tokens), HTTP worker, [SKILL.md](SKILL.md), [GBNF grammar](grammar/neoblender.gbnf) |
 | **Code an agent writes** | bpy, 532–785 tokens per task | DSL, 177–244 tokens per task, 98.6–100% first-try pass |
@@ -183,7 +183,7 @@ The MCP server exposes five tools: `nb_eval` (build, lint, preview and export in
        alt="Bar chart of NeoBlender's speed-up over Cycles at equal quality for six scenes and three quality tiers, on an Apple M4 Pro and on an NVIDIA RTX PRO 6000.">
 </picture>
 
-On the RTX PRO 6000 NeoBlender is 3.2–5.7× faster than Cycles at high quality (4.1–6.2× medium, 4.6–7.1× preview). On the Mac it is 5.1–8.2× faster at preview quality and 2.4–4.8× at medium, but only **1.2–3.1×** at high quality. The reason is the denoiser: at 128-sample quality NeoBlender on the Mac needs the high-quality OIDN network, which runs on the CPU (about 0.6 s per 720p frame), while the GPU network it ships for Metal has only OIDN's "fast" weights. On NVIDIA the OptiX denoiser runs on the GPU. Running OIDN's high-quality weights on Metal is the next step.
+On the RTX PRO 6000 NeoBlender is 3.2–5.7× faster than Cycles at high quality (4.1–6.2× medium, 4.6–7.1× preview). On the Mac it is 5.3–7.4× faster at preview quality and 2.3–4.5× at medium, but only **1.3–2.7×** at high quality. The reason is the denoiser: at 128-sample quality NeoBlender on the Mac needs the high-quality OIDN network, which runs on the CPU (about 0.6 s per 720p frame), while the GPU network it ships for Metal has only OIDN's "fast" weights. On NVIDIA the OptiX denoiser runs on the GPU. Running OIDN's high-quality weights on Metal is the next step.
 
 <details>
 <summary>Data table</summary>
@@ -192,19 +192,19 @@ On the RTX PRO 6000 NeoBlender is 3.2–5.7× faster than Cycles at high quality
 |---|---:|---:|---:|---:|---:|---:|
 | Glass (`q01`) | 5.37× | 3.38× | 2.03× | 5.6× | 4.2× | 3.5× |
 | Caustics (`q02`) | 5.33× | 3.40× | 1.48× | 5.1× | 4.5× | 5.7× |
-| Product turntable | 5.08× | 4.34× | 3.08× | 4.6× | 5.0× | 4.3× |
-| Robot arm | 8.15× | 4.75× | 2.67× | 7.1× | 6.2× | 3.5× |
-| Precision flange | 6.91× | 3.73× | 1.98× | 5.5× | 4.1× | 3.2× |
-| Pavilion | 5.26× | 2.36× | 1.17× | 5.4× | 4.5× | 3.2× |
+| Product turntable | 6.05× | 4.49× | 2.71× | 4.6× | 5.0× | 4.3× |
+| Robot arm | 7.38× | 4.20× | 2.23× | 7.1× | 6.2× | 3.5× |
+| Precision flange | 7.09× | 3.82× | 2.08× | 5.5× | 4.1× | 3.2× |
+| Pavilion | 5.76× | 2.30× | 1.26× | 5.4× | 4.5× | 3.2× |
 
-Mac: Mac mini M4 Pro (14-core CPU, 20-core GPU), NeoBlender Metal vs Cycles Metal (Blender 5.3.0, MetalRT), round 16; glass, caustics and turntable re-run on the NeoBlender side after the NVIDIA round-5 merge. NVIDIA: RTX PRO 6000 Blackwell (96 GB), NeoBlender OptiX + CUDA vs Cycles OptiX, NVIDIA round 3 (commit 3527c95). Example high-tier times on the Mac: turntable 2.48 s vs 7.64 s, robot arm 0.73 s vs 1.94 s, pavilion 1.42 s vs 1.67 s.
+Mac: Mac mini M4 Pro (14-core CPU, 20-core GPU), NeoBlender Metal vs Cycles Metal (Blender 5.3.0, MetalRT). Glass and caustics: round 16, re-run on the NeoBlender side after the NVIDIA round-5 merge. Turntable, robot arm, flange and pavilion: re-run on 12-16 after their cameras were widened to keep every object in the 16:9 frame and the flange's bolts were seated in their holes (v0.2-dev e7f56da). NVIDIA: RTX PRO 6000 Blackwell (96 GB), NeoBlender OptiX + CUDA vs Cycles OptiX, NVIDIA round 3 (commit 3527c95), with those four scenes' earlier cameras and bolts (not re-run). Example high-tier times on the Mac: turntable 2.04 s vs 5.54 s, robot arm 0.87 s vs 1.93 s, pavilion 1.43 s vs 1.80 s.
 </details>
 
 ### How the timing is kept fair
 
 - **Equal quality, not equal samples.** Each renderer renders every scene to 16,384 samples per pixel, and each image is scored by its PSNR against the same renderer's own converged image. The three tiers are the PSNR NeoBlender's default settings reach at 4, 16 and 128 samples. For each tier, each renderer gets its fastest setting that reaches it: fixed or adaptive sampling, any of its denoisers (Cycles: OIDN or OptiX; NeoBlender: Metal NN, OIDN or OptiX), with time interpolated on a log scale between measured points.
-- **Same machine, both warm.** 1280×720 on both sides. NeoBlender renders in-process; Cycles renders with persistent data inside one Blender process, so neither pays start-up. Mac runs started only when no other process used more than 150% CPU and the load average was below 6.
-- **The two renderers converge to the same picture.** Converged images agree to 58.1 dB (flange), 56.4 (robot arm), 54.5 (pavilion), 53.1 (glass) and 52.2 dB (caustics). The turntable differs by design (33.0 dB): where the vase sits exactly on the plinth Cycles goes dark, and NeoBlender follows a 10 µm-gap reference instead ([PBR_PARITY.md](docs/PBR_PARITY.md)).
+- **Same machine, both warm.** 1280×720 on both sides. NeoBlender renders in-process; Cycles renders with persistent data inside one Blender process, so neither pays start-up. Mac runs started only when no other process used more than 150% CPU and the load average was below 6; the 12-16 re-run also sampled every 10 s while it ran and redid any run during which another process went above that.
+- **The two renderers converge to the same picture.** Converged images agree to 57.9 dB (flange), 56.4 (robot arm), 54.8 (pavilion), 53.1 (glass) and 52.2 dB (caustics). The turntable differs by design (36.6 dB): where the vase sits exactly on the plinth Cycles goes dark, and NeoBlender follows a 10 µm-gap reference instead ([PBR_PARITY.md](docs/PBR_PARITY.md)).
 - **The scenes are NeoBlender's own.** All six come from this repository (`bench/scenes/`, `examples/`) and use only what NeoBlender renders natively; complex shader node graphs, hair, particles and other features it hands to Blender are not in the comparison, and there are no third-party or Blender demo scenes yet.
 - **Two measurement problems that hurt Cycles were fixed first** (Mac round): Blender 5.x ignores `sample_offset` unless `use_sample_subset` is on, so chunked "16,384-sample" Cycles references were really about 1,024 samples; and Cycles' dithered output, scored against an undithered reference, capped its PSNR at about 53.6 dB. Both fixes raised Cycles' high-tier scores and lowered NeoBlender's speed-ups. The charts show the corrected numbers.
 
@@ -225,16 +225,16 @@ Left of the line Cycles, right of it NeoBlender, both converged. The rules NeoBl
 
 <p align="center"><img src="docs/images/readme/anim-nvidia.jpg" width="80%" alt="Frames 0, 30 and 60 of the turntable animation: NeoBlender at 8 samples, 24.3 ms per frame, next to Cycles at 32 samples, 290 ms per frame."></p>
 
-Animations reuse the scene on the GPU and only refit what moved. On the RTX PRO 6000 the turntable renders at 8 samples in **24.3 ms per frame**; Cycles needs 182 ms per frame for the same quality: **7.5×** (7.2× at 64-sample quality). On the robot arm, Cycles' lowest setting (16 samples) already overshoots NeoBlender's 8-sample quality, so the gain there is at most 9.4×; at 64-sample quality it is 3.9×. On the Mac the 61-frame 640×480 turntable renders in 1.9 s at 12 samples. (Cycles' column shows a darker vase base: that is the exact-contact difference described above.)
+Animations reuse the scene on the GPU and only refit what moved. On the RTX PRO 6000 the turntable renders at 8 samples in **24.3 ms per frame**; Cycles needs 182 ms per frame for the same quality: **7.5×** (7.2× at 64-sample quality). On the robot arm, Cycles' lowest setting (16 samples) already overshoots NeoBlender's 8-sample quality, so the gain there is at most 9.4×; at 64-sample quality it is 3.9×. On the Mac the 61-frame 640×480 turntable renders in 1.6 s at 12 samples. (The NVIDIA frames show the turntable's earlier, closer camera.) (Cycles' column shows a darker vase base: that is the exact-contact difference described above.)
 
 ### Latency
 
 | | Before | Now |
 |---|---:|---:|
 | First render on a fresh NVIDIA machine (no OptiX cache), turntable / glass / robot arm | 10.5 / 5.6 / 4.6 s | **2.1 / 2.0 / 2.0 s** |
-| Mac, one CLI render, cold process vs `neoblender daemon`: flange 640×480, 16 spp | 73.1 ms | **46.2 ms** |
-| Same, turntable | 144.2 ms | **92.0 ms** |
-| Same, `render` of a saved scene IR | 51.4 ms | **15.2 ms** |
+| Mac, one CLI render, cold process vs `neoblender daemon`: flange 640×480, 16 spp | 82.0 ms | **50.6 ms** |
+| Same, turntable | 125.7 ms | **73.3 ms** |
+| Same, `render` of a saved scene IR | 50.6 ms | **15.4 ms** |
 
 Agents often start in a fresh sandbox, so the cold path matters as much as the warm one. With the daemon running, `eval` and `render` are forwarded to it and produce byte-identical files and JSON.
 
@@ -308,7 +308,7 @@ What NeoBlender does not do, and where it is still behind:
 
 - **No GUI, and not a Blender replacement for artists.** Export `.blend` when a person needs to edit the scene.
 - **Not covered natively:** physics simulation, particles and hair, sculpting, geometry nodes, shape keys, UV editing and complex shader node graphs. bpy scripts that use them run in real Blender instead.
-- **Mac high quality is only 1.2–3.1× faster than Cycles** (pavilion 1.17×), because the high-quality denoiser runs on the CPU there (see [Benchmarks](#benchmarks)).
+- **Mac high quality is only 1.3–2.7× faster than Cycles** (pavilion 1.26×), because the high-quality denoiser runs on the CPU there (see [Benchmarks](#benchmarks)).
 - **Animated glass:** sparse bright pixels remain around the contact ring at the bottom of the turntable vase in animation; options that reduce them cost 9–13% more time and are off by default.
 - **IK:** Blender's legacy solver only. Joint limits, IK locks, stiffness, stretch and orientation goals are not in the scene IR yet; scripts that use them go to Blender.
 - **bpy approximations** (logged, geometry still exact): a 4-segment box bevel has 1.6% more area, flat non-planar polygons are shaded per triangle, smooth CSG seams have different normals. Booleans can produce more triangles than Blender (a radial gear: 9,394 vs 1,208, same volume).
