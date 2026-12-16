@@ -161,6 +161,7 @@ pub fn tool_schemas() -> Value {
                     "part": { "type": "string", "description": "Object ID for mode=part" },
                     "frame": { "type": "number" },
                     "profile": { "type": "string", "enum": ["general", "game", "print"] },
+                    "device": { "type": "string", "description": "web|mobile|pc|<file>.json budgets" },
                     "a": { "type": "string" },
                     "b": { "type": "string" },
                     "ray_origin": { "type": "array" },
@@ -315,6 +316,13 @@ fn dispatch_tool(
                             _ => {
                                 let info = export_by_extension(&session.scene, p)?;
                                 text.push_str(&format!("EXPORT[{}]: {}\n", p_str, info));
+                                // .glb / .obj / .stl read back: lines only when the file differs from the scene.
+                                if let Some(rb) = crate::readback::read_back(&session.scene, p) {
+                                    for line in rb.lines(p_str) {
+                                        text.push_str(&line);
+                                        text.push('\n');
+                                    }
+                                }
                             }
                         }
                     }
@@ -410,7 +418,7 @@ fn dispatch_tool(
                     let mesh = session.scene.meshes.get(&obj.mesh_id).ok_or("mesh missing")?;
                     let st = mesh.topology_stats();
                     let bb = ev.object_aabb.get(pid).copied().unwrap_or_else(|| mesh.aabb());
-                    let floating = neoblender_kernel::floating_gap(&bb)
+                    let floating = neoblender_kernel::floating_gap(&bb, session.scene.units)
                         .map(|g| format!(" floating={g:.3} (above ground)"))
                         .unwrap_or_default();
                     format!(
@@ -425,17 +433,34 @@ fn dispatch_tool(
                     None => "EXPECT: none declared; add expect(...) lines to the script (see SKILL.md)".into(),
                 },
                 "check" => {
+                    // `device`: a shipped profile id, or a profile .json file (its only profile).
+                    let device = args.get("device").and_then(|v| v.as_str());
                     let profile = match args.get("profile").and_then(|v| v.as_str()) {
+                        None if device.is_some() => neoblender_ir::CheckProfile::Game,
                         None => neoblender_ir::CheckProfile::General,
                         Some(p) => neoblender_ir::CheckProfile::parse(p)
                             .ok_or_else(|| format!("unknown profile '{p}'; use general|game|print"))?,
                     };
+                    if device.is_some() && profile != neoblender_ir::CheckProfile::Game {
+                        return Err("'device' budgets need profile game".into());
+                    }
                     let opts = neoblender_kernel::CheckOptions {
                         profile,
                         tri_budget: None,
                         frame: args.get("frame").and_then(|v| v.as_f64()),
                     };
-                    neoblender_kernel::check_scene(&session.scene, &opts).to_compact_text()
+                    let mut text = neoblender_kernel::check_scene(&session.scene, &opts).to_compact_text();
+                    if let Some(d) = device {
+                        let (p, source) = if d.to_ascii_lowercase().ends_with(".json") {
+                            crate::device::select(None, Some(Path::new(d)))?
+                        } else {
+                            crate::device::select(Some(d), None)?
+                        };
+                        let (facts, bytes) = crate::device::scene_facts(&session.scene, false)?;
+                        text.push('\n');
+                        text.push_str(&crate::device::measure(&facts, bytes, &p, &source, "scene").to_compact_text());
+                    }
+                    text
                 }
                 "measure" => {
                     let scene = &session.scene;
@@ -787,6 +812,91 @@ mod tests {
             json!({"mode": "compare", "reference": png.to_str().unwrap(), "view": "side"})
         )
         .is_err());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn eval_reads_exports_back_and_check_measures_device_budgets() {
+        let dir = std::env::temp_dir().join(format!("nb-mcp-readback-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (glb, obj) = (dir.join("a.glb"), dir.join("a.obj"));
+        let mut s = SceneSession::new();
+        let code = "a = box(1, 1, 1) | mat(\"gold\")\nanim(a, 10..40, from_pos=(3, 0, 0), to_pos=(3, 2, 0))";
+        let out = call(
+            &mut s,
+            "nb_eval",
+            json!({"code": code, "reset": true, "out": [glb.to_str().unwrap(), obj.to_str().unwrap()]}),
+        )
+        .unwrap();
+        let t = out[0]["text"].as_str().unwrap();
+        // The .glb holds the frame-start pose (clean, silent); the .obj its rest transform (one line).
+        let lines: Vec<&str> = t.lines().filter(|l| l.starts_with("READBACK[")).collect();
+        assert_eq!(lines.len(), 1, "{t}");
+        assert!(
+            lines[0].starts_with(&format!(
+                "READBACK[{}]: 1 animated object is at its rest transform",
+                obj.to_str().unwrap()
+            )),
+            "{t}"
+        );
+        // A rig posed by ik(): nb_eval does not bake IK into its .glb, and the line says so.
+        let rig = "rig(\"arm\") {\n bone(\"base\", head=(0,0,0), tail=(0,0,0.4))\n bone(\"upper\", parent=\"base\", \
+                   tail=(0,0.05,1.2))\n bone(\"fore\", parent=\"upper\", tail=(0,0.7,1.2))\n}\n\
+                   up = capsule(0.08, 0.8) | move(0,0,0.8) | attach(\"arm.upper\")\n\
+                   fore = box(0.1, 0.7, 0.1) | move(0,0.35,1.2) | attach(\"arm.fore\")\n\
+                   ik(\"arm\", tip=\"fore\", to=(0.4,0.5,0.6), chain=2)";
+        let out = call(
+            &mut s,
+            "nb_eval",
+            json!({"code": rig, "reset": true, "out": [glb.to_str().unwrap()]}),
+        )
+        .unwrap();
+        let t = out[0]["text"].as_str().unwrap();
+        let lines: Vec<&str> = t.lines().filter(|l| l.starts_with("READBACK[")).collect();
+        assert_eq!(lines.len(), 1, "{t}");
+        assert!(
+            lines[0].ends_with(
+                "2 parts on rig arm are in the rest pose in the file (the start pose comes from ik(), which this .glb \
+                 does not carry: its IK was not baked into bone tracks)"
+            ),
+            "{t}"
+        );
+        call(&mut s, "nb_eval", json!({"code": code, "reset": true})).unwrap();
+
+        let out = call(&mut s, "nb_observe", json!({"mode": "check", "device": "web"})).unwrap();
+        let t = out[0]["text"].as_str().unwrap();
+        assert!(t.starts_with("CHECK game: "), "{t}");
+        assert!(
+            t.lines()
+                .last()
+                .unwrap()
+                .starts_with("DEVICE web: PASS (8 budgets; triangles 12/500000"),
+            "{t}"
+        );
+        let team = dir.join("vr.json");
+        std::fs::write(
+            &team,
+            r#"{"id": "vr", "name": "VR", "texture_formats": {"color": "astc_8x8", "normal": "astc_4x4", "data": "astc_8x8"}, "budgets": {"triangles": 6}}"#,
+        )
+        .unwrap();
+        let out = call(
+            &mut s,
+            "nb_observe",
+            json!({"mode": "check", "device": team.to_str().unwrap()}),
+        )
+        .unwrap();
+        assert!(out[0]["text"]
+            .as_str()
+            .unwrap()
+            .contains("DEVICE[vr] triangles: 12 over the budget of 6 (2.00x)"));
+        for bad in [
+            json!({"mode": "check", "device": "fridge"}),
+            json!({"mode": "check", "device": "web", "profile": "print"}),
+        ] {
+            assert!(call(&mut s, "nb_observe", bad).is_err());
+        }
+        let schema = tool_schemas();
+        assert_eq!(schema[1]["inputSchema"]["properties"]["device"]["type"], "string");
         std::fs::remove_dir_all(dir).unwrap();
     }
 

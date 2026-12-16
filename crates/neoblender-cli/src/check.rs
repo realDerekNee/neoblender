@@ -119,11 +119,14 @@ fn common_option(
     Ok(true)
 }
 
-/// `neoblender check <scene> [--profile general|game|print] [--max-tris N] [--frame F] [--units U] [--json]`
+/// `neoblender check <scene> [--profile general|game|print] [--max-tris N] [--frame F] [--units U]
+/// [--device web|mobile|pc] [--device-profile file.json] [--json]`
 pub(crate) fn cmd_check(args: &[String]) -> Result<(), String> {
     let mut input: Option<&str> = None;
     let mut opts = CheckOptions::default();
     let mut units = None;
+    let mut profile_given = false;
+    let (mut device, mut device_file): (Option<&str>, Option<&str>) = (None, None);
     let mut i = 0;
     while i < args.len() {
         if common_option(args, &mut i, &mut opts.frame, &mut units)? {
@@ -134,6 +137,15 @@ pub(crate) fn cmd_check(args: &[String]) -> Result<(), String> {
                 let v = value(args, i, "--profile")?;
                 opts.profile = CheckProfile::parse(v)
                     .ok_or_else(|| format!("invalid value '{v}' for --profile (use general, game or print)"))?;
+                profile_given = true;
+                i += 2;
+            }
+            "--device" => {
+                device = Some(value(args, i, "--device")?);
+                i += 2;
+            }
+            "--device-profile" => {
+                device_file = Some(value(args, i, "--device-profile")?);
                 i += 2;
             }
             "--max-tris" => {
@@ -156,6 +168,19 @@ pub(crate) fn cmd_check(args: &[String]) -> Result<(), String> {
     }
     let input = input
         .ok_or("usage: neoblender check <scene.nb|scene.json|mesh.glb|.obj|.stl> [--profile general|game|print]")?;
+    // Device budgets belong to the game profile (implied by --device).
+    let device_profile = if device.is_some() || device_file.is_some() {
+        if profile_given && opts.profile != CheckProfile::Game {
+            return Err(format!(
+                "invalid value '{}' for --profile: --device budgets need --profile game",
+                opts.profile.name()
+            ));
+        }
+        opts.profile = CheckProfile::Game;
+        Some(crate::device::select(device, device_file.map(Path::new))?)
+    } else {
+        None
+    };
     let t = Instant::now();
     let (scene, expectations) = load_input(input, units)?;
     let load_ms = t.elapsed().as_secs_f64() * 1000.0;
@@ -167,6 +192,12 @@ pub(crate) fn cmd_check(args: &[String]) -> Result<(), String> {
     let t = Instant::now();
     let expect = (!expectations.is_empty()).then(|| verify_expectations(&scene, &expectations, opts.frame));
     let expect_ms = t.elapsed().as_secs_f64() * 1000.0;
+    let t = Instant::now();
+    let device = match &device_profile {
+        Some((profile, source)) => Some(device_report(input, &scene, profile, source)?),
+        None => None,
+    };
+    let device_ms = t.elapsed().as_secs_f64() * 1000.0;
     if json_mode() {
         report_field("check", serde_json::json!(report));
         report_field("text", serde_json::json!(text));
@@ -178,14 +209,55 @@ pub(crate) fn cmd_check(args: &[String]) -> Result<(), String> {
             v["ms"] = serde_json::json!(expect_ms);
             report_field("expect", v);
         }
+        if let Some(d) = &device {
+            let mut v = serde_json::json!(d);
+            v["text"] = serde_json::json!(d.to_compact_text());
+            v["ms"] = serde_json::json!(device_ms);
+            report_field("device", v);
+        }
     } else {
         println!("{text}");
         if let Some(rep) = &expect {
             println!("{}", rep.to_compact_text());
         }
-        println!("DONE: load={load_ms:.2}ms check={check_ms:.2}ms");
+        let mut done = format!("DONE: load={load_ms:.2}ms check={check_ms:.2}ms");
+        if let Some(d) = &device {
+            println!("{}", d.to_compact_text());
+            done.push_str(&format!(" device={device_ms:.2}ms"));
+        }
+        println!("{done}");
     }
     Ok(())
+}
+
+/// Device budgets of `input`: a `.glb` / `.gltf` as written, a scene as the `.glb` `eval --out` would write.
+fn device_report(
+    input: &str,
+    scene: &Scene,
+    profile: &crate::device::DeviceProfile,
+    source: &str,
+) -> Result<crate::device::DeviceReport, String> {
+    let ext = Path::new(input)
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|e| e.to_ascii_lowercase())
+        .unwrap_or_default();
+    let (facts, bytes, measured) = match ext.as_str() {
+        "glb" | "gltf" => {
+            let (f, b) = crate::device::file_facts(Path::new(input))?;
+            (f, b, "file")
+        }
+        "obj" | "stl" => {
+            return Err(format!(
+                "invalid value '{input}' for --device: device budgets measure glTF; pass the scene or a .glb"
+            ))
+        }
+        _ => {
+            let (f, b) = crate::device::scene_facts(scene, true)?;
+            (f, b, "scene")
+        }
+    };
+    Ok(crate::device::measure(&facts, bytes, profile, source, measured))
 }
 
 /// `neoblender measure <scene> --between A B | --ray x,y,z dx,dy,dz | --bounds A [...] [--frame F] [--json]`

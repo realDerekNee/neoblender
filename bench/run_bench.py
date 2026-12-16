@@ -354,8 +354,14 @@ bpy.ops.export_scene.gltf(filepath="__OUT_GLB__", export_format='GLB')
 
 
 def approx_tokens(text: str) -> int:
-    """Accurate o200k-style token estimator (identifiers, numbers, punctuation clusters)."""
-    return len(re.findall(r"[A-Za-z_][A-Za-z0-9_]*|\d+(?:\.\d+)?|[^\sA-Za-z0-9_]", text))
+    """o200k_base token count when tiktoken is installed, else the character estimate bench/schema_tokens.py and
+    the README use (the old identifier/punctuation count overstated the tool list by about 30 %)."""
+    try:
+        import tiktoken
+        return len(tiktoken.get_encoding("o200k_base").encode(text))
+    except ImportError:
+        compact = json.dumps(json.loads(text), separators=(",", ":"), ensure_ascii=False) if text.lstrip().startswith(("[", "{")) else text
+        return round(len(compact) / 3.376)
 
 
 def run_timed(cmd, stdin_data=None):

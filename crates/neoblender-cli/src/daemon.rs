@@ -652,6 +652,25 @@ mod imp {
                 let _ = writeln!(f, "neoblender daemon[{}]: {msg}", std::process::id());
             }
         }
+        /// Records a request's outcome and answers its caller in one step, under the state lock: whatever the
+        /// caller does next (`daemon status`, its next command) finds the daemon idle and the request counted.
+        /// Counting after the answer let a `status` sent the moment a command returned see the old count (CI saw
+        /// `served` 0 after a served command), and a next command find the daemon still busy.
+        fn settle(&self, sock: &UnixStream, ran: bool, quit: Option<&str>, answer: Value) {
+            let mut st = self.state.lock().unwrap();
+            st.busy = false;
+            if ran {
+                st.served += 1;
+            } else {
+                st.declined += 1;
+            }
+            st.last = Instant::now();
+            if quit.is_some() {
+                // New requests are declined from now on and run in-process; the main loop exits next.
+                st.stopping = true;
+            }
+            let _ = reply(sock, answer);
+        }
         /// Leaves for good: the socket goes first so new clients run in-process straight away.
         fn exit(&self, why: &str) -> ! {
             if std::fs::symlink_metadata(&self.sock).is_ok_and(|m| m.ino() == self.sock_ino) {
@@ -768,20 +787,12 @@ mod imp {
         // Requests run here, on the main thread, one at a time.
         let saved = [0, 1, 2].map(|fd| unsafe { libc::fcntl(fd, libc::F_DUPFD_CLOEXEC, 3) });
         while let Ok(job) = rx.recv() {
-            let (ran, quit) = run_job(job, &base_env, &saved, &shared);
-            let mut st = shared.state.lock().unwrap();
-            st.busy = false;
-            if ran {
-                st.served += 1;
-            } else {
-                st.declined += 1;
-            }
-            st.last = Instant::now();
+            // `run_job` has already counted the request and answered its caller (`Shared::settle`).
+            let quit = run_job(job, &base_env, &saved, &shared);
             if let Some(why) = quit {
-                st.stopping = true;
                 shared.exit(why);
             }
-            if st.stopping {
+            if shared.state.lock().unwrap().stopping {
                 shared.exit("stop requested");
             }
         }
@@ -1077,7 +1088,7 @@ mod imp {
         base_env: &[(OsString, OsString)],
         saved: &[RawFd; 3],
         shared: &Arc<Shared>,
-    ) -> (bool, Option<&'static str>) {
+    ) -> Option<&'static str> {
         let Job { sock, req, fds } = job;
         let argv: Option<Vec<String>> = req["argv"]
             .as_array()
@@ -1089,14 +1100,24 @@ mod imp {
         });
         let cwd = req["cwd"].as_str().map(PathBuf::from);
         let (Some(argv), Some(env), Some(cwd)) = (argv, env, cwd) else {
-            let _ = reply(&sock, json!({"t": "declined", "reason": "malformed request"}));
-            return (false, None);
+            shared.settle(
+                &sock,
+                false,
+                None,
+                json!({"t": "declined", "reason": "malformed request"}),
+            );
+            return None;
         };
         let valid = |k: &str, v: &str| !k.is_empty() && !k.contains(['=', '\0']) && !v.contains('\0');
         if argv.len() < 2 || !env.iter().all(|(k, v)| valid(k, v)) || std::env::set_current_dir(&cwd).is_err() {
             let _ = std::env::set_current_dir("/");
-            let _ = reply(&sock, json!({"t": "declined", "reason": "unusable cwd or environment"}));
-            return (false, None);
+            shared.settle(
+                &sock,
+                false,
+                None,
+                json!({"t": "declined", "reason": "unusable cwd or environment"}),
+            );
+            return None;
         }
         let base: HashMap<&std::ffi::OsStr, &std::ffi::OsStr> =
             base_env.iter().map(|(k, v)| (k.as_os_str(), v.as_os_str())).collect();
@@ -1167,8 +1188,8 @@ mod imp {
         if quit.is_some() {
             shared.log(quit.unwrap_or_default());
         }
-        let _ = reply(&sock, json!({"t": "exit", "code": code}));
-        (true, quit)
+        shared.settle(&sock, true, quit, json!({"t": "exit", "code": code}));
+        quit
     }
 
     #[cfg(test)]

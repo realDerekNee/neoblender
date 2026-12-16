@@ -471,22 +471,9 @@ pub fn shading_normal(m: &TriMesh, t: usize, u: f64, v: f64) -> Vec3 {
     }
 }
 
-/// First hit of `ray` on `m`. A ray through a shared vertex or edge can slip between its triangles in floating
-/// point (a camera on a sphere's axis aims right at a vertex), so a miss is retried with the direction tilted by
-/// 1e-7 rad four ways (moving the hit by 1e-7 of its distance).
-fn hit_mesh(m: &TriMesh, ray: &Ray, t_max: f64) -> Option<(RayHit, Ray)> {
-    let bvh = MeshBvh::build(m);
-    if let Some(h) = bvh.raycast(m, ray, 0.0, t_max) {
-        return Some((h, *ray));
-    }
-    let d = ray.dir;
-    let a = if d.x.abs() < 0.9 { Vec3::X } else { Vec3::Y };
-    let a = d.cross(a).normalized();
-    let b = d.cross(a);
-    [a, -a, b, -b].into_iter().find_map(|tilt| {
-        let r = Ray::new(ray.origin, d + tilt * 1e-7);
-        bvh.raycast(m, &r, 0.0, t_max).map(|h| (h, r))
-    })
+/// First hit of `ray` on `m`.
+fn hit_mesh(m: &TriMesh, ray: &Ray, t_max: f64) -> Option<RayHit> {
+    MeshBvh::build(m).raycast(m, ray, 0.0, t_max)
 }
 
 /// Turns a hit into a [`SurfaceHit`] facing the ray's origin (a surface seen from behind uses its seen side).
@@ -510,7 +497,9 @@ fn surface_hit(object: &str, m: &TriMesh, h: &RayHit, ray: &Ray) -> SurfaceHit {
 }
 
 fn fmt_point(p: Vec3) -> String {
-    format!("({:.4}, {:.4}, {:.4})", p.x, p.y, p.z)
+    // A coordinate that rounds to zero prints as 0.0000, not -0.0000 (a hit on the floor at z = -1e-17).
+    let c = |v: f64| if v.abs() < 5e-5 { 0.0 } else { v };
+    format!("({:.4}, {:.4}, {:.4})", c(p.x), c(p.y), c(p.z))
 }
 
 /// First surface of any visible object along `ray` before `t_max`.
@@ -532,9 +521,9 @@ fn first_hit(scene: &Scene, ev: &EvaluatedFrame, ray: &Ray, t_max: f64) -> Resul
             break;
         }
         let m = world_mesh(scene, ev, id)?;
-        if let Some((h, r)) = hit_mesh(&m, ray, t_max) {
+        if let Some(h) = hit_mesh(&m, ray, t_max) {
             t_max = h.t;
-            best = Some(surface_hit(id, &m, &h, &r));
+            best = Some(surface_hit(id, &m, &h, ray));
         }
     }
     Ok(best)
@@ -555,12 +544,12 @@ pub fn camera_surface_point(
             }
             let ray = Ray::new(eye, center - eye);
             let m = world_mesh(scene, ev, id).map_err(|e| e.trim_start_matches("measure: ").to_string())?;
-            let (h, r) = hit_mesh(&m, &ray, f64::INFINITY).ok_or_else(|| {
+            let h = hit_mesh(&m, &ray, f64::INFINITY).ok_or_else(|| {
                 format!(
                     "the camera's ray toward the center of '{id}' misses it (hollow or ring-shaped?); give a point (x,y,z) on its surface instead"
                 )
             })?;
-            Ok(surface_hit(id, &m, &h, &r))
+            Ok(surface_hit(id, &m, &h, &ray))
         }
         EffectTarget::Point(p) => {
             let p = Vec3::from_array(*p);

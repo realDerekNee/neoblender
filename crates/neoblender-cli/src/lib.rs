@@ -3,9 +3,11 @@
 //! Subcommands:
 //! - `neoblender eval <script.nb> ...`: evaluate a DSL script and export meshes, renders, `.blend`, or MP4.
 //! - `neoblender inspect <file.blend>`: summarize an existing `.blend` file into compact semantic JSON.
-//! - `neoblender check <scene> [--profile general|game|print]`: export checks (topology, orientation, UVs, print size).
+//! - `neoblender check <scene> [--profile general|game|print] [--device web|mobile|pc]`: export checks (topology,
+//!   orientation, UVs, print size) and device budgets.
 //! - `neoblender measure <scene> --between a b | --ray o d | --bounds a`: exact distance, overlap, ray cast, bounds.
 //! - `neoblender compare <scene> --ref picture.png`: how the silhouette at one view matches a reference picture.
+//! - `neoblender fetch <https-url> --kind ...`: the safe download step (see [`fetch`]).
 //! - `neoblender mcp`: start the 5-tool Model Context Protocol stdio server.
 //! - `neoblender serve [--port 8765]`: start the persistent HTTP worker.
 //! - `neoblender blender <status|shutdown>`: manage the persistent headless Blender bridge daemon.
@@ -15,10 +17,13 @@ mod bpy;
 mod check;
 mod compare;
 mod daemon;
+mod device;
+pub mod fetch;
 mod http;
 mod mcp;
 #[cfg(feature = "portable-math")]
 mod portable_math;
+mod readback;
 mod three;
 
 use neoblender_bridge::{BlenderBridge, BlenderEngine};
@@ -65,6 +70,23 @@ pub(crate) fn artifact(path: &Path, kind: &str, details: serde_json::Value) {
         });
     }
 }
+/// Adds `key` to the artifact entry already reported for `path`.
+pub(crate) fn artifact_field(path: &Path, key: &str, value: serde_json::Value) {
+    if !json_mode() {
+        return;
+    }
+    let canonical = serde_json::json!(std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf()));
+    JSON_REPORT.with(|r| {
+        if let Some(report) = r.borrow_mut().as_mut() {
+            if let Some(a) = report["artifacts"]
+                .as_array_mut()
+                .and_then(|xs| xs.iter_mut().rev().find(|a| a["path"] == canonical))
+            {
+                a[key] = value;
+            }
+        }
+    });
+}
 /// Structured fields of a Blender startup crash (see `neoblender_bridge::startup_crash_message`):
 /// `{"kind": "blender_startup_crash", "signal", "signal_name", "mode", "runtime", "log", "crash_report"}`.
 fn startup_crash_details(e: &str) -> Option<serde_json::Value> {
@@ -94,6 +116,8 @@ fn startup_crash_details(e: &str) -> Option<serde_json::Value> {
 fn error_info(e: &str) -> (&'static str, &'static str) {
     if e.starts_with("DSL: ") {
         ("DSL", "Check the DSL function names and syntax in README.md and SKILL.md, or run neoblender skill; use neoblender eval --lint after correcting the script.")
+    } else if e.starts_with(fetch::REFUSED_PREFIX) {
+        ("FETCH", "Nothing was saved; error.details.refusal says why. scheme/url/userinfo: give a plain https:// URL. address_private: only public internet hosts. wrong_type/executable: the URL did not return the declared --kind (often a sign-in or error page). too_large: --max-mb (at most 512) or a smaller file. offline/tls/timeout/http_*: network or server side. no_curl: install curl 7.63+.")
     } else if e.contains("native bpy unsupported") && e.contains("factory objects retained") {
         ("BPY_FACTORY_OBJECTS", "For a new authored script, add bpy.ops.wm.read_factory_settings(use_empty=True) before creating objects; for an existing project, remove --native-only to preserve its contents and use Blender.")
     } else if e.contains("native bpy unsupported") {
@@ -168,6 +192,7 @@ pub(crate) fn run_main(mut args: Vec<String>) -> i32 {
             | "check"
             | "measure"
             | "compare"
+            | "fetch"
     ) && args.iter().any(|a| a == "--json");
     if wants_json {
         args.retain(|a| a != "--json");
@@ -186,7 +211,7 @@ pub(crate) fn run_main(mut args: Vec<String>) -> i32 {
         if let Err(ref e) = result {
             let (code, hint) = error_info(e);
             report["error"] = serde_json::json!({"code": code, "message": e, "hint": hint});
-            if let Some(details) = startup_crash_details(e) {
+            if let Some(details) = startup_crash_details(e).or_else(|| fetch::refusal_details(e)) {
                 report["error"]["details"] = details;
             }
         }
@@ -205,7 +230,17 @@ fn run(args: &[String]) -> Result<(), String> {
 
     if matches!(
         args[1].as_str(),
-        "eval" | "render" | "bpy" | "three" | "inspect" | "blender" | "daemon" | "check" | "measure" | "compare"
+        "eval"
+            | "render"
+            | "bpy"
+            | "three"
+            | "inspect"
+            | "blender"
+            | "daemon"
+            | "check"
+            | "measure"
+            | "compare"
+            | "fetch"
     ) && args[2..].iter().any(|a| a == "--help" || a == "-h")
     {
         print_usage();
@@ -234,6 +269,7 @@ fn run(args: &[String]) -> Result<(), String> {
         "check" => check::cmd_check(&args[2..]),
         "measure" => check::cmd_measure(&args[2..]),
         "compare" => compare::cmd_compare(&args[2..]),
+        "fetch" => fetch::cmd_fetch(&args[2..]),
         "mcp" => {
             neoblender_render::prepare_persistent();
             mcp::run_mcp_stdio()
@@ -584,6 +620,8 @@ fn cmd_eval_scene(args: &[String], ir: Option<neoblender_ir::Scene>) -> Result<(
     }
     for out_str in &outs {
         let p = Path::new(out_str);
+        // The scene handed to a mesh exporter, read back against the written file below.
+        let mut exported: Option<std::borrow::Cow<neoblender_ir::Scene>> = None;
         if p.extension().and_then(|e| e.to_str()) == Some("blend") {
             let b = BlenderBridge::discover(None)?;
             b.ensure_running()?;
@@ -618,12 +656,17 @@ fn cmd_eval_scene(args: &[String], ir: Option<neoblender_ir::Scene>) -> Result<(
                     });
                 }
                 let size = neoblender_export::glb::export_glb_with_camera_specs(&mesh_scene, p, &glb_camera_specs)?;
+                exported = Some(std::borrow::Cow::Owned(mesh_scene));
                 format!("Exported GLB ({} bytes) to {}", size, p.display())
             } else if p.extension().and_then(|e| e.to_str()) == Some("glb") {
                 let baked = neoblender_kernel::bake_ik_to_bone_tracks(&session.scene);
-                export_by_extension(&baked, p)?
+                let info = export_by_extension(&baked, p)?;
+                exported = Some(std::borrow::Cow::Owned(baked));
+                info
             } else {
-                export_by_extension(&session.scene, p)?
+                let info = export_by_extension(&session.scene, p)?;
+                exported = Some(std::borrow::Cow::Borrowed(&session.scene));
+                info
             };
             if !json_out {
                 println!("EXPORT {}: {}", out_str, info);
@@ -634,6 +677,15 @@ fn cmd_eval_scene(args: &[String], ir: Option<neoblender_ir::Scene>) -> Result<(
             p.extension().and_then(|e| e.to_str()).unwrap_or("export"),
             serde_json::json!({}),
         );
+        // Read the written file back (.glb / .obj / .stl): silent when it matches the scene.
+        if let Some(rb) = exported.and_then(|s| readback::read_back_from(&s, &session.scene, p)) {
+            artifact_field(p, "readback", rb.to_json(out_str));
+            if !json_out {
+                for line in rb.lines(out_str) {
+                    println!("{line}");
+                }
+            }
+        }
     }
 
     if let Some(ref p) = studio_out {
@@ -1016,7 +1068,9 @@ fn print_usage() {
 
 USAGE:
   neoblender eval <script.nb | -> [options]
-    --out <file>           Export .glb / .obj / .stl / .3mf / .usda / .blend (repeatable)
+    --out <file>           Export .glb / .obj / .stl / .3mf / .usda / .blend (repeatable); a written
+                           .glb/.obj/.stl is read back and compared with the scene (READBACK lines only
+                           when they differ; --json: \"readback\" on the artifact)
     --render <out.png>     Ultra-fast CPU studio preview (--view quad|iso|cam|front|right|top)
     --filmstrip <out.png>  3x3 animation contact sheet with 3D motion trails
     --pathtrace <out.png>  Built-in Cycles-matched path tracer (Metal GPU or CPU) + Metal NN or OIDN denoiser
@@ -1037,8 +1091,10 @@ USAGE:
   neoblender inspect <file.blend> [--export-glb proxy.glb]
   neoblender check <scene.nb|scene.json|mesh.glb|.obj|.stl> [--profile general|game|print]
                    [--max-tris N] [--frame F] [--units mm] [--json]
+                   [--device web|mobile|pc] [--device-profile my.json]
                            Export checks: flipped/inside-out, open/non-manifold, duplicates, shells;
-                           game adds tri budget (100k), UVs, object scale; print adds mm size, cm3, walls
+                           game adds tri budget (100k), UVs, object scale; print adds mm size, cm3, walls;
+                           --device (game) measures the .glb against a device's budgets
   neoblender measure <scene> --between A B | --ray x,y,z dx,dy,dz | --bounds A [--frame F] [--json]
                            Exact closest points / overlap / containment, first hit of a ray, world bounds
   neoblender compare <scene> --ref <picture.png|.jpg> [--view cam|front|back|left|right|top|iso]
@@ -1046,6 +1102,10 @@ USAGE:
                    [--frame F] [--out compare.png] [--json]
                            Silhouette vs a reference picture's subject: overlap (IoU), edge distances,
                            the farthest gaps as 3D moves; fit (default for front/right/top) ignores framing
+  neoblender fetch <https-url> --kind image|texture|hdri|model|other [--dir assets/downloads]
+                   [--name NAME] [--max-mb 512] [--json]
+                           Download one file safely: https, public hosts only, type checked from the
+                           bytes against --kind, saved under a new plain name; never opened or run
   neoblender mcp                   Start ultra-compact 5-tool MCP server on stdio
   neoblender serve [--port 8765]   Start lightweight HTTP worker daemon
   neoblender blender ping|shutdown Manage persistent headless Blender 5.x worker

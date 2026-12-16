@@ -26,6 +26,8 @@ neoblender-bridge = { path = "../neoblender-bridge" }
 serde.workspace = true
 serde_json.workspace = true
 base64.workspace = true
+# `neoblender fetch`: checks that a gzip-compressed download is a .blend (already linked via neoblender-export).
+flate2.workspace = true
 # Opt-in: see src/portable_math.rs. Makes native output byte-identical to the WASM build.
 libm = { version = "0.2.16", optional = true }
 

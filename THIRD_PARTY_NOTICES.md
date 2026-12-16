@@ -40,5 +40,33 @@ top); and single lights placed so their highlight, direct light or shadow lands 
 was borrowed, from angelo's public design description; no angelo source code was read or copied. NeoBlender's
 implementation is its own, written on NeoBlender's scene, BVH and kinematics types.
 
+The doc-drift tests (`crates/neoblender-cli/tests/doc_drift.rs`, with `bench/schema_tokens.py`) follow the idea of
+angelo's prompt audit and its coverage-document tests: check what the agent-facing text tells a model against what
+the code accepts (DSL names, listed values, MCP arguments and enum values, the stated schema token figure), so a change
+on either side fails a test. Only the idea was borrowed, from angelo's public design documents
+(`doc/angelo/prompt_audit.rst`, `doc/angelo/native_coverage.rst`); no angelo source code or text was copied.
+
+The export read-back (`neoblender eval --out` / MCP `nb_eval` `out` with `.glb`, `.obj` or `.stl`;
+`crates/neoblender-cli/src/readback.rs`) follows the design of angelo's engine preflight re-import comparison:
+describe the objects before export, import the written file, describe what arrived the same way and compare (objects
+missing or extra, arriving as another kind, world bounds within 1 % of the largest side and 1 mm, a uniform factor
+reported as units and swapped axes as up-axis, materials, texture references), with an unreadable file reported as a
+finding rather than a failed export. Device budgets (`neoblender check --device`, MCP `nb_observe` `device`;
+`crates/neoblender-cli/src/device.rs`, `profiles/devices/`) follow the design of angelo's device budget: a `.glb`
+measured against a device profile kept as data (triangles, vertices, draw calls, GPU texture memory per image in its
+role's GPU format with the full mip chain, bones, influences, morph targets, file size), one row per set budget, a
+later profile replacing one with the same id, and no verdict without a budget. Only the design was borrowed; no
+angelo source code was looked at or copied. NeoBlender's implementation, formats and the shipped budgets are its own.
+
+The safe download step (`neoblender fetch`; `crates/neoblender-cli/src/fetch/`) follows the design of angelo's file
+download tool, which only saves a file and never opens, runs or imports it: https only with no user name or password,
+the host resolved once and every answer required to be a public address (loopback, private, link-local, shared,
+multicast, reserved and unique-local ranges refused, including IPv4 carried in IPv6), the connection pinned to the
+checked address, redirects re-checked the same way and limited in number and port, a size cap and time limits, the
+file type sniffed from the bytes and checked against the kind the caller asked for (executables, scripts and HTML
+pages always refused), and the file written under a hidden temporary name, then placed under a cleaned name that
+never overwrites, with nothing left behind on failure. Only the design was borrowed; no angelo source code was read
+or copied. NeoBlender's implementation is its own and drives the system `curl` for the transfer.
+
 angelo (<https://github.com/call-me-sensei-app/angelo>) is Copyright Hyperbond Studio Pte. Ltd. (Call Me Sensei)
 and, as a whole, licensed under the GNU General Public License, version 3 or later.
