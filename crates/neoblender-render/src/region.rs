@@ -503,6 +503,20 @@ pub fn render_over(
             warnings.push(format!("{msg}: a faint seam is possible"));
         }
     }
+    let checks = adaptive_checks(opts.samples.max(1), denoise);
+    if margin < margin_for(stats.denoiser, checks) {
+        // Only without a record: the denoiser was guessed and turned out to see further.
+        warnings.push(format!(
+            "the region was denoised by {}, which sees further than the {margin} px margin used: a faint seam is possible",
+            stats.denoiser
+        ));
+    } else if record.is_some() && !recorded && stats.denoise_scale.is_some() {
+        warnings.push(
+            "the last render's denoiser exposure is unknown (its region chain began without a record): measured on \
+             the region, which can leave a faint seam"
+                .into(),
+        );
+    }
     let inner = PixelRect {
         x: region.x - window.x,
         y: region.y - window.y,
