@@ -18,7 +18,7 @@ has finished so far, from the measured round-16 sweep. Not a mock-up: <a href="d
   <source media="(max-width: 600px) and (prefers-color-scheme: dark)" srcset="docs/images/readme/stats-narrow-dark.svg">
   <source media="(max-width: 600px)" srcset="docs/images/readme/stats-narrow-light.svg">
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/readme/stats-dark.svg">
-  <img src="docs/images/readme/stats-light.svg" width="100%" alt="3.2–5.7× faster than Cycles at high quality on an RTX PRO 6000; 5.1–8.2× at preview quality on an Apple M4 Pro (1.2–3.1× at high quality); 7.5× faster path-traced animation; 2.1 s first render on a fresh NVIDIA machine (was 10.5 s); 346 of 363 real bpy scripts run natively; agents right on the first try 98.6–100% with the DSL vs 90.3–94.4% with bpy.">
+  <img src="docs/images/readme/stats-light.svg" width="100%" alt="3.2–5.7× faster than Cycles at high quality on an RTX PRO 6000; 5.1–8.2× at preview quality on an Apple M4 Pro (1.2–3.1× at high quality); 7.5× faster path-traced animation; 2.1 s first render on a fresh NVIDIA machine (was 10.5 s); 346 of 363 agent-written bpy scripts run natively; agents right on the first try 98.6–100% with the DSL vs 90.3–94.4% with bpy.">
 </picture>
 
 Every number on this page comes from a report you can rerun; see [How the timing is kept fair](#how-the-timing-is-kept-fair).
@@ -66,7 +66,7 @@ Each image is one `neoblender eval` command; the time is the whole command (proc
 | **Render time at equal quality** | Cycles = 1× | 3.2–5.7× faster at high quality on RTX PRO 6000; 1.2–8.2× on a Mac depending on quality ([charts](#benchmarks)) |
 | **Start-up** | a Blender process per job, or a daemon you manage | a 4.5 MB binary; `neoblender daemon` keeps the GPU warm (flange render 73.1 → 46.2 ms) |
 | **Output for an agent** | text logs | one JSON document per command: artifacts with paths and sizes, lint, error code and repair hint |
-| **Agent interfaces** | your own wrapper around `blender -b --python` | CLI `--json`, MCP server (5 tools, about 950 schema tokens), HTTP worker, [SKILL.md](SKILL.md), [GBNF grammar](grammar/neoblender.gbnf) |
+| **Agent interfaces** | your own wrapper around `blender -b --python` | CLI `--json`, MCP server (5 tools, about 1,100 schema tokens), HTTP worker, [SKILL.md](SKILL.md), [GBNF grammar](grammar/neoblender.gbnf) |
 | **Code an agent writes** | bpy, 532–785 tokens per task | DSL, 177–244 tokens per task, 98.6–100% first-try pass |
 | **Existing bpy scripts** | run | run natively when supported (346/363), 1.04–4.63× faster than a warm Blender; anything else goes to real Blender automatically |
 | **Blender compatibility** | — | Cycles-matched shading (converged images agree to 52–58 dB), Blender's IK to < 0.001 mm, native `.blend` export for hand edits |
@@ -173,7 +173,7 @@ curl -s -X POST localhost:8765/render -d '{"mode":"pathtrace","width":640,"heigh
 neoblender daemon start
 ```
 
-The MCP server exposes five tools: `nb_eval` (build, lint, preview and export in one call), `nb_observe` (scene diff or one part's topology/contact/framing), `nb_render` (preview, filmstrip, path trace, Cycles/EEVEE, MP4), `nb_blend` (inspect or write `.blend`, guarded bpy) and `nb_tx` (snapshot / rollback). All the commands above were run on a Mac mini M4 Pro for this page.
+The MCP server exposes five tools: `nb_eval` (build, lint, preview and export in one call), `nb_observe` (scene diff, one part's topology/contact/framing, export checks, measurements, comparison with a reference picture), `nb_render` (preview, filmstrip, path trace, Cycles/EEVEE, MP4), `nb_blend` (inspect or write `.blend`, guarded bpy) and `nb_tx` (snapshot / rollback). All the commands above were run on a Mac mini M4 Pro for this page.
 
 ## Benchmarks
 
@@ -205,6 +205,7 @@ Mac: Mac mini M4 Pro (14-core CPU, 20-core GPU), NeoBlender Metal vs Cycles Meta
 - **Equal quality, not equal samples.** Each renderer renders every scene to 16,384 samples per pixel, and each image is scored by its PSNR against the same renderer's own converged image. The three tiers are the PSNR NeoBlender's default settings reach at 4, 16 and 128 samples. For each tier, each renderer gets its fastest setting that reaches it: fixed or adaptive sampling, any of its denoisers (Cycles: OIDN or OptiX; NeoBlender: Metal NN, OIDN or OptiX), with time interpolated on a log scale between measured points.
 - **Same machine, both warm.** 1280×720 on both sides. NeoBlender renders in-process; Cycles renders with persistent data inside one Blender process, so neither pays start-up. Mac runs started only when no other process used more than 150% CPU and the load average was below 6.
 - **The two renderers converge to the same picture.** Converged images agree to 58.1 dB (flange), 56.4 (robot arm), 54.5 (pavilion), 53.1 (glass) and 52.2 dB (caustics). The turntable differs by design (33.0 dB): where the vase sits exactly on the plinth Cycles goes dark, and NeoBlender follows a 10 µm-gap reference instead ([PBR_PARITY.md](docs/PBR_PARITY.md)).
+- **The scenes are NeoBlender's own.** All six come from this repository (`bench/scenes/`, `examples/`) and use only what NeoBlender renders natively; complex shader node graphs, hair, particles and other features it hands to Blender are not in the comparison, and there are no third-party or Blender demo scenes yet.
 - **Two measurement problems that hurt Cycles were fixed first** (Mac round): Blender 5.x ignores `sample_offset` unless `use_sample_subset` is on, so chunked "16,384-sample" Cycles references were really about 1,024 samples; and Cycles' dithered output, scored against an undithered reference, capped its PSNR at about 53.6 dB. Both fixes raised Cycles' high-tier scores and lowered NeoBlender's speed-ups. The charts show the corrected numbers.
 
 Rerun it: `python3 bench/mac_vs_cycles.py --out DIR` on a Mac, `python3 bench/nvidia_vs_cycles.py --out DIR` on an NVIDIA machine (build steps at the top of each script).
@@ -245,7 +246,7 @@ Agents often start in a fresh sandbox, so the cold path matters as much as the w
        alt="Bar chart of wall time per bpy script: NeoBlender native 66 to 82 ms, Blender resident 70 to 379 ms.">
 </picture>
 
-Six common scripts, whole command including process start and GLB export, against a Blender that is already warm in its resident daemon (round 15, MacBook, Blender 5.2.3): 1.04–4.63× faster, and the more geometry work, the bigger the gap (plate with holes: 82 vs 379 ms). Coverage over a corpus of 363 real scripts is **346 (95.3%)**. Of the 17 that do not run natively, 16 also fail in real Blender 5.3 (removed operators, the 4.0 `Specular` socket, `Action.fcurves`, broken API use); one is a real gap. Every native pass was audited against real Blender's GLB output. Details in [docs/BPY_COMPAT.md](docs/BPY_COMPAT.md).
+Six common scripts, whole command including process start and GLB export, against a Blender that is already warm in its resident daemon (round 15, MacBook, Blender 5.2.3): 1.04–4.63× faster, and the more geometry work, the bigger the gap (plate with holes: 82 vs 379 ms). Coverage over a corpus of 363 unique bpy scripts is **346 (95.3%)**. The corpus is not independent: it is four Claude models' bpy answers to the 24 agent-eval tasks below, plus reference answers and deliberately broken variants. Native support was built against it and there is no held-out set yet, so 95.3% is coverage of what agents write for these kinds of tasks, not of bpy in general. Of the 17 that do not run natively, 16 also fail in real Blender 5.3 (removed operators, the 4.0 `Specular` socket, `Action.fcurves`, broken API use); one is a real gap. Every native pass was audited against real Blender's GLB output. Details in [docs/BPY_COMPAT.md](docs/BPY_COMPAT.md).
 
 ### Agents
 
@@ -255,9 +256,9 @@ Six common scripts, whole command including process start and GLB export, agains
        alt="Dot plot of first-try pass rate per Claude model, DSL 98.6 to 100 percent vs bpy 90.3 to 94.4 percent; bar chart of code tokens per answer, DSL 177 to 244 vs bpy 532 to 785.">
 </picture>
 
-24 tasks (hard-surface modeling, scene assembly, materials/lights/camera, animation including IK), each written in the NeoBlender DSL and in bpy by four Claude models through Claude Code, 3 samples per task. A pass means the code ran, the solid geometry matches the reference (voxel IoU ≥ 0.85), and every probe and check passed (hole radius, fillet vs chamfer, materials, lights, camera, keyframes, IK reach). Harness and full results: [bench/eval](bench/eval/README.md), run `sub_v3`.
+24 tasks (hard-surface modeling, scene assembly, materials/lights/camera, animation including IK), each written in the NeoBlender DSL and in bpy by four Claude models through Claude Code, 3 samples per task. A pass means the code ran, the solid geometry matches the reference (voxel IoU ≥ 0.85), and every probe and check passed (hole radius, fillet vs chamfer, materials, lights, camera, keyframes, IK reach). Harness and full results: [bench/eval](bench/eval/README.md), run `sub_v3`. The tasks and reference answers were written for this project, and SKILL.md and lint were adjusted between runs on failures in these same tasks; the bpy prompt did not change, so its replies were not re-run. Read the DSL-vs-bpy gap as an in-distribution result, not a held-out one.
 
-A fresh Claude Code agent that had only this README, [SKILL.md](SKILL.md) and the binary finished 4 of 4 end-to-end tasks (watertight plate, recovering from a DSL typo, keyframed `.blend` export inspected curve by curve, native bpy), including the `.blend` step inside a sandbox that blocks local sockets.
+A fresh Claude Code agent that had only this README, [SKILL.md](SKILL.md) and the binary finished 4 of 4 end-to-end tasks (watertight plate, recovering from a DSL typo, keyframed `.blend` export inspected curve by curve, native bpy), including the `.blend` step inside a sandbox that blocks local sockets. These are the same four tasks whose `.blend` step failed in round 15, re-run once by one model after the fix.
 
 ## Features
 
@@ -298,7 +299,7 @@ A fresh Claude Code agent that had only this README, [SKILL.md](SKILL.md) and th
 
 **Agent integration**
 - `--json` on every command: one stdout document (`schema: "neoblender-cli-v1"`), artifacts with real paths, byte counts and render statistics, error codes with a repair hint, partial artifacts kept when a later step fails.
-- MCP server (`neoblender mcp`, 5 fused tools, about 950 schema tokens), HTTP worker (`neoblender serve`: `/health`, `/eval`, `/observe`, `/render`), transactional snapshot and rollback.
+- MCP server (`neoblender mcp`, 5 fused tools, about 1,100 schema tokens), HTTP worker (`neoblender serve`: `/health`, `/eval`, `/observe`, `/render`), transactional snapshot and rollback.
 - [SKILL.md](SKILL.md) (agent guide, also `neoblender skill`), [llms.txt](llms.txt), [GBNF grammar](grammar/neoblender.gbnf) for constrained decoding, and a private WebAssembly / npm build in [npm/](npm/README.md).
 
 ## Limitations

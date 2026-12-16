@@ -5,6 +5,7 @@
 //! - `neoblender inspect <file.blend>`: summarize an existing `.blend` file into compact semantic JSON.
 //! - `neoblender check <scene> [--profile general|game|print]`: export checks (topology, orientation, UVs, print size).
 //! - `neoblender measure <scene> --between a b | --ray o d | --bounds a`: exact distance, overlap, ray cast, bounds.
+//! - `neoblender compare <scene> --ref picture.png`: how the silhouette at one view matches a reference picture.
 //! - `neoblender mcp`: start the 5-tool Model Context Protocol stdio server.
 //! - `neoblender serve [--port 8765]`: start the persistent HTTP worker.
 //! - `neoblender blender <status|shutdown>`: manage the persistent headless Blender bridge daemon.
@@ -12,6 +13,7 @@
 
 mod bpy;
 mod check;
+mod compare;
 mod daemon;
 mod http;
 mod mcp;
@@ -63,6 +65,32 @@ pub(crate) fn artifact(path: &Path, kind: &str, details: serde_json::Value) {
         });
     }
 }
+/// Structured fields of a Blender startup crash (see `neoblender_bridge::startup_crash_message`):
+/// `{"kind": "blender_startup_crash", "signal", "signal_name", "mode", "runtime", "log", "crash_report"}`.
+fn startup_crash_details(e: &str) -> Option<serde_json::Value> {
+    let start = e.find("Blender crashed during startup (signal ")?;
+    let rest = &e[start + "Blender crashed during startup (signal ".len()..];
+    let (sig, rest) = rest.split_once(", ")?;
+    let (name, rest) = rest.split_once(") in ")?;
+    let mode = rest.split_once(" mode")?.0;
+    let field = |label: &str| {
+        e[start..]
+            .lines()
+            .find_map(|l| l.strip_prefix(label))
+            .map(|v| v.trim().to_string())
+    };
+    Some(serde_json::json!({
+        "kind": "blender_startup_crash",
+        "signal": sig.trim().parse::<i32>().ok(),
+        "signal_name": name,
+        "mode": mode,
+        "runtime": field("Runtime: "),
+        "log": field("Log: "),
+        "crash_report": field("Blender crash report: "),
+        "cause": field("Cause: ").map(|c| if c.contains("Metal GPU probe") { "metal_gpu_probe".to_string() } else { c }),
+        "sandbox": field("Sandbox: ").and_then(|s| s.split_whitespace().next().map(str::to_string)),
+    }))
+}
 fn error_info(e: &str) -> (&'static str, &'static str) {
     if e.starts_with("DSL: ") {
         ("DSL", "Check the DSL function names and syntax in README.md and SKILL.md, or run neoblender skill; use neoblender eval --lint after correcting the script.")
@@ -73,10 +101,19 @@ fn error_info(e: &str) -> (&'static str, &'static str) {
             "BPY_UNSUPPORTED",
             "Remove --native-only to use real Blender fallback, or replace the unsupported bpy operation.",
         )
+    } else if e.contains("Blender crashed during startup") && e.contains("Metal GPU probe") {
+        ("BLENDER_RUNTIME", "Blender crashed in its Metal GPU probe because this environment blocks GPU access (an Agent sandbox such as Codex's); Blender 5.2.x does this, and NeoBlender did not start it again. Run the command outside the sandbox (in Codex, rerun it with escalated permissions), or set NEOBLENDER_BLENDER to Blender 5.3 or newer, which starts inside the sandbox and uses the CPU. Commands that do not need Blender (eval, render, --out .glb/.usda/.obj) keep working.")
+    } else if e.contains("Blender crashed during startup") {
+        ("BLENDER_RUNTIME", "Blender itself crashed while starting (signal and logs in the message, see error.details), before NeoBlender could connect; NeoBlender did not start it again. This is not a socket or scene problem: run the command where Blender can start normally (outside the Agent sandbox, or where the sandbox allows GPU/Metal access), or set NEOBLENDER_BLENDER to another Blender build. Commands that do not need Blender (eval, render, --out .glb/.usda/.obj) keep working.")
     } else if e.contains("Blender daemon") || e.contains("Blender socket") || e.contains("locate headless bpy") {
         ("BLENDER_RUNTIME", "Run neoblender blender ping; select a working Blender with NEOBLENDER_BLENDER or bpy Python with NEOBLENDER_BPY_PYTHON. Check the daemon log. Blender needs permission to start a subprocess and use a local Unix socket.")
     } else if e.contains("three.js helper") || e.contains("Node") || e.contains("three.js runtime") {
         ("THREE_RUNTIME", "Run npm ci in interop/three; set NEOBLENDER_THREE_HOME if the helper is elsewhere and NEOBLENDER_CHROME for Chrome. Local pages require permission to bind a loopback port and launch Chrome.")
+    } else if e.starts_with("reference: ") {
+        (
+            "REFERENCE",
+            "Give a PNG or JPEG of the subject as a cut-out (transparent background) or on a plain background, cropped to it.",
+        )
     } else if e.starts_with("measure: no object") {
         (
             "OBJECT",
@@ -120,7 +157,17 @@ pub(crate) fn run_main(mut args: Vec<String>) -> i32 {
     let command = args.get(1).cloned().unwrap_or_default();
     let wants_json = matches!(
         command.as_str(),
-        "eval" | "render" | "bpy" | "three" | "inspect" | "blender" | "daemon" | "doctor" | "check" | "measure"
+        "eval"
+            | "render"
+            | "bpy"
+            | "three"
+            | "inspect"
+            | "blender"
+            | "daemon"
+            | "doctor"
+            | "check"
+            | "measure"
+            | "compare"
     ) && args.iter().any(|a| a == "--json");
     if wants_json {
         args.retain(|a| a != "--json");
@@ -139,6 +186,9 @@ pub(crate) fn run_main(mut args: Vec<String>) -> i32 {
         if let Err(ref e) = result {
             let (code, hint) = error_info(e);
             report["error"] = serde_json::json!({"code": code, "message": e, "hint": hint});
+            if let Some(details) = startup_crash_details(e) {
+                report["error"]["details"] = details;
+            }
         }
         println!("{}", report);
     } else if let Err(ref e) = result {
@@ -155,7 +205,7 @@ fn run(args: &[String]) -> Result<(), String> {
 
     if matches!(
         args[1].as_str(),
-        "eval" | "render" | "bpy" | "three" | "inspect" | "blender" | "daemon" | "check" | "measure"
+        "eval" | "render" | "bpy" | "three" | "inspect" | "blender" | "daemon" | "check" | "measure" | "compare"
     ) && args[2..].iter().any(|a| a == "--help" || a == "-h")
     {
         print_usage();
@@ -183,6 +233,7 @@ fn run(args: &[String]) -> Result<(), String> {
         "inspect" => cmd_inspect(&args[2..]),
         "check" => check::cmd_check(&args[2..]),
         "measure" => check::cmd_measure(&args[2..]),
+        "compare" => compare::cmd_compare(&args[2..]),
         "mcp" => {
             neoblender_render::prepare_persistent();
             mcp::run_mcp_stdio()
@@ -508,6 +559,15 @@ fn cmd_eval_scene(args: &[String], ir: Option<neoblender_ir::Scene>) -> Result<(
 
     report_field("summary", serde_json::json!(&summary));
     report_field("eval_ms", serde_json::json!(eval_ms));
+    // What the script asked for but did not fully get (e.g. textures / extensions `load()` could not import).
+    if !session.warnings().is_empty() {
+        report_field("warnings", serde_json::json!(session.warnings()));
+        if !json_out {
+            for w in session.warnings() {
+                eprintln!("WARN: {w}");
+            }
+        }
+    }
     for out_str in &outs {
         let p = Path::new(out_str);
         if p.extension().and_then(|e| e.to_str()) == Some("blend") {
@@ -965,6 +1025,11 @@ USAGE:
                            game adds tri budget (100k), UVs, object scale; print adds mm size, cm3, walls
   neoblender measure <scene> --between A B | --ray x,y,z dx,dy,dz | --bounds A [--frame F] [--json]
                            Exact closest points / overlap / containment, first hit of a ray, world bounds
+  neoblender compare <scene> --ref <picture.png|.jpg> [--view cam|front|back|left|right|top|iso]
+                   [--cam ID] [--targets a,b] [--align none|fit] [--size 512] [--pass-at 0.9]
+                   [--frame F] [--out compare.png] [--json]
+                           Silhouette vs a reference picture's subject: overlap (IoU), edge distances,
+                           the farthest gaps as 3D moves; fit (default for front/right/top) ignores framing
   neoblender mcp                   Start ultra-compact 5-tool MCP server on stdio
   neoblender serve [--port 8765]   Start lightweight HTTP worker daemon
   neoblender blender ping|shutdown Manage persistent headless Blender 5.x worker
@@ -979,5 +1044,49 @@ USAGE:
         report_field("help", serde_json::json!(usage));
     } else {
         println!("{usage}");
+    }
+}
+
+#[cfg(test)]
+mod startup_crash_tests {
+    #[test]
+    fn startup_crash_gets_its_own_hint_and_details() {
+        let e = "Blender crashed during startup (signal 11, SIGSEGV) in daemon mode, before NeoBlender could connect; \
+                 not retried. This is Blender failing to start in this environment, not a socket or scene problem.\n\
+                 Runtime: /Applications/Blender.app/Contents/MacOS/Blender\n\
+                 Log: /tmp/nb.sock.log\n\
+                 Blender crash report: /tmp/blender.crash.txt\n  # Blender 5.2.3";
+        let (code, hint) = super::error_info(e);
+        assert_eq!(code, "BLENDER_RUNTIME");
+        assert!(
+            hint.contains("did not start it again") && !hint.contains("Unix socket"),
+            "{hint}"
+        );
+        let d = super::startup_crash_details(e).unwrap();
+        assert_eq!(d["signal"], 11);
+        assert_eq!(d["signal_name"], "SIGSEGV");
+        assert_eq!(d["mode"], "daemon");
+        assert_eq!(d["log"], "/tmp/nb.sock.log");
+        assert_eq!(d["runtime"], "/Applications/Blender.app/Contents/MacOS/Blender");
+        assert_eq!(d["crash_report"], "/tmp/blender.crash.txt");
+        assert!(d["cause"].is_null() && d["sandbox"].is_null());
+        assert!(super::startup_crash_details("Blender daemon exited early with status exit status: 0").is_none());
+    }
+
+    #[test]
+    fn metal_probe_crash_in_codex_sandbox_says_what_to_do() {
+        let e = "Blender crashed during startup (signal 11, SIGSEGV) in daemon mode, before NeoBlender could connect; \
+                 not retried.\n\
+                 Runtime: /Applications/Blender.app/Contents/MacOS/Blender\n\
+                 Log: /tmp/nb.sock.log\n\
+                 Sandbox: CODEX_SANDBOX=seatbelt (this command runs inside the Codex sandbox)\n\
+                 Cause: Blender crashed in its Metal GPU probe (MTLBackend::metal_is_supported).\n\
+                 Blender crash report: /tmp/blender.crash.txt";
+        let (code, hint) = super::error_info(e);
+        assert_eq!(code, "BLENDER_RUNTIME");
+        assert!(hint.contains("escalated permissions") && hint.contains("5.3"), "{hint}");
+        let d = super::startup_crash_details(e).unwrap();
+        assert_eq!(d["cause"], "metal_gpu_probe");
+        assert_eq!(d["sandbox"], "CODEX_SANDBOX=seatbelt");
     }
 }

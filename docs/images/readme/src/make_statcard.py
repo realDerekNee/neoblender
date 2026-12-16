@@ -18,7 +18,7 @@ STATS = {
         ("5.1–8.2×", "faster than Cycles,\npreview quality", "Apple M4 Pro · high\nquality 1.2–3.1×"),
         ("7.5×", "faster path-traced\nanimation", "same quality as Cycles"),
         ("2.1 s", "first render on a\nfresh machine", "NVIDIA · was 10.5 s"),
-        ("346 / 363", "real bpy scripts\nrun natively", "16 of the other 17 fail\nin real Blender too"),
+        ("346 / 363", "agent-written bpy\nscripts run natively", "16 of the other 17 fail\nin real Blender too"),
         ("98.6–100%", "agents right on\nthe first try", "with the DSL · bpy\n90.3–94.4%"),
     ],
     "zh": [
@@ -26,7 +26,7 @@ STATS = {
         ("5.1–8.2 倍", "预览画质比 Cycles 快", "Apple M4 Pro · 高画质\n1.2–3.1 倍"),
         ("7.5 倍", "路径追踪动画更快", "和 Cycles 同画质"),
         ("2.1 秒", "全新机器上第一次出图", "NVIDIA · 原来 10.5 秒"),
-        ("346 / 363", "真实 bpy 脚本原生能跑", "其余 17 个里 16 个\n真 Blender 也报错"),
+        ("346 / 363", "Agent 写的 bpy 脚本原生能跑", "其余 17 个里 16 个\n真 Blender 也报错"),
         ("98.6–100%", "Agent 一次写对", "用 DSL · 用 bpy 是\n90.3–94.4%"),
     ],
 }

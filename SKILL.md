@@ -71,6 +71,10 @@ assuming fill is a screen-width percentage.
   can't start (sandbox without local sockets), each command runs its own
   Blender process automatically (`blender ping --json` shows
   `"bridge_mode": "oneshot"`); results are the same, just slower.
+- If Blender itself crashes at startup, the command starts it once and stops
+  with `error.details` (`kind: blender_startup_crash`, signal, log, crash
+  report). `cause: metal_gpu_probe` means Blender 5.2.x crashed because the
+  sandbox blocks the GPU; Blender 5.3+ (`NEOBLENDER_BLENDER`) starts there.
 - If Blender itself exits early or local three.js capture reports a loopback/Chrome
   launch permission error, request the normal execution permission for the
   specific local command. Don't bypass the execution sandbox. If it is still
@@ -145,11 +149,13 @@ For `.blend` inspection, each action includes `fcurves` with `data_path` and `ar
 4. **Iterate Incrementally**: Keep `reset: false` in `nb_eval` to modify only changed parts; a failing `nb_eval` changes nothing, so fix and resend that whole script; use `nb_tx` (`snapshot` / `rollback`) to go back further.
 5. **Fast Preview First, Path-Trace/Cycles Last**: Validate geometry with `quad` (~3ms) and motion with `filmstrip` (~25ms), then render final stills/MP4 with built-in `pathtrace` or GPU `cycles`.
 6. **Check Before Export, Measure Instead of Guessing**: before writing `.stl`/`.3mf` for printing call `nb_observe` with `mode: "check", profile: "print"` (open or non-manifold edges and inside-out shells are ERRORs; size in mm, volume in cm3, thinnest wall); before a game `.glb` use `profile: "game"` (100k tris per object, UVs under image textures, mirrored or non-uniform object scale); `"general"` (default) checks flipped/inside-out shells, open/non-manifold edges, degenerate tris and duplicate vertices. A clean check is one line. For clearances and fits use `mode: "measure"`: `a` + `b` gives the exact closest distance and points, or INTERSECTING / touching / `a INSIDE b`; `a` alone gives world bounds; `ray_origin` (+ `ray_dir`, default straight down) gives the first hit. CLI: `neoblender check scene.nb --profile print --json`, `neoblender measure scene.nb --between a b --ray 0,0,5 0,0,-1 --bounds a --json` (also `.json` scenes and `.glb`/`.obj`/`.stl` files with `--units mm`).
+7. **Match a Reference Picture by Numbers, Not by Eye**: when the brief comes with a photo or drawing, compare the model's silhouette with it instead of judging two pictures: `nb_observe` `{"mode": "compare", "reference": "photo.png", "view": "cam"}` (CLI `neoblender compare scene.nb --ref photo.png --view cam --out cmp.png --json`) returns overlap (IoU, passes at 0.90), edge distances in pixels and scene units, and up to six `GAP`s, each naming the object, the 3D surface point and the move that closes it (`OUT`: the picture reaches past the model, grow it there; `IN`: the model reaches past the picture), plus a picture with both outlines. Put a `cam(...)` at the picture's viewpoint (the comparison takes the picture's aspect). For orthographic drawings use `view: "front"|"right"|"top"`: there the drawing is scaled onto the model (`align: "fit"`), so only shape and proportion count. The reference must be a cut-out PNG (transparent background) or the subject on a plain background; floors and backdrops are left out unless named in `targets`. It measures outline only, not colour, material or light.
 
 ## Compact DSL Cheatsheet
 
 ### Primitives
-`box(w, d, h)` · `cube(s)` · `cyl(r, h, segs=32)` · `cone(r1, r2, h, segs=32)` · `prism(sides, r, h)` · `sphere(r, segs=32)` · `torus(major, minor, segs=32, minor_segs=16)` · `capsule(r, h)` · `plane(w, d)` · `extrude(pts=[(x,y),...], h=1)` · `revolve(profile=[(r,z),...], segs=36)` · `tube(path=[(x,y,z),...], r=0.1, segs=16)` · `loft(rings=[[...],...])` · `load("asset.glb"|"a.obj"|"a.stl")`
+`box(w, d, h)` · `cube(s)` · `cyl(r, h, segs=32)` · `cone(r1, r2, h, segs=32)` · `prism(sides, r, h)` · `sphere(r, segs=32)` · `torus(major, minor, segs=32, minor_segs=16)` · `capsule(r, h)` · `plane(w, d)` · `extrude(pts=[(x,y),...], h=1)` · `revolve(profile=[(r,z),...], segs=36)` · `tube(path=[(x,y,z),...], r=0.1, segs=16)` · `loft(rings=[[...],...])` · `load("asset.glb"|"asset.gltf"|"a.obj"|"a.stl")`
+- `load()` keeps glTF materials and textures (PNG/JPEG; base color, metallic-roughness, normal, emissive, alpha, `KHR_texture_transform`, `TEXCOORD_1`, transmission/IOR/clearcoat/volume). Materials are named `<file>/<material>` (reuse or tweak them: `mat("DamagedHelmet/Material_MR", roughness=0.3)`); `| mat(...)` replaces them. A multi-material asset becomes one object per part: `x` plus children `x_<part>` that follow `x` (move, animate, `hide(x)`). What was not imported (WebP/KTX2 textures, skins, animations, vertex colors, unknown extensions) is listed in `warnings`; Draco/meshopt-compressed files are an error (re-export uncompressed).
 - Primitives are centered on the origin (z from -h/2 to h/2, `extrude` too), except `revolve`, which keeps the profile's z. Add `| ground()` to stand them on z=0.
 - `from_pos=`/`to_pos=` place an object's bottom-center (the summary's `pos` is its box center): after `| ground() | move(1,0,0)` it sits at (1,0,0).
 
@@ -165,6 +171,7 @@ For `.blend` inspection, each action includes `fcurves` with `data_path` and `ar
 
 ### Lighting, Environment & Camera
 - `env("studio_softbox"|"overcast"|"sunset"|"night_neon"|"dark_studio"|"solid", strength=1.2)`
+- HDRI world: `env("studio_softbox", hdri="studio.hdr", strength=1.0, rotation=90)`: an equirectangular Radiance `.hdr` lights the scene and is the background (the preset is ignored); `rotation=` turns it about Z in degrees (Blender Mapping node `Rotation Z`). A missing or non-`.hdr` file (e.g. `.exr`) is an error: convert it to `.hdr`.
 - `light_area("key", pos=(3,-3,4), target=(0,0,0.5), size=(2,2), energy=200, color=#fff7ec)`
 - `light_sun("sun", dir=(-0.6,-0.5,-1), energy=3.5)` · `light_point(...)` · `light_spot(...)`
 - **Prefer `light_rig(subject)` to guessing positions and watts** for product / studio shots: `light_rig(vase, roles="key,fill,rim", side="right", type="area", key=3, temp=5600)` places role lights around the subject as the camera sees it (key 40° to camera-right and 35° up; fill and rim on the other side; `roles="all"` adds back and top) at `dist=3` subject radii, power from `key=` irradiance in W/m² (3 ≈ Blender's Sun at strength 3), softness from fixed angular sizes. It resolves after the whole script (final subject size, auto-framed camera), so it follows scale and camera changes; lights are `rig_key`, `rig_fill`, ...; calling it again replaces them (`id="other"` for a second rig). Metal subjects usually want `roles="all"` (the top light).

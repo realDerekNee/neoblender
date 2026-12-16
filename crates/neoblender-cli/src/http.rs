@@ -69,7 +69,7 @@ pub fn run_http_server(port: u16) -> Result<(), String> {
                 match guard.eval_script(code, reset) {
                     Ok((sum, diff)) => {
                         let lint = guard.lint(true);
-                        let resp = json!({"ok": true, "summary": sum, "diff": diff, "lint_clean": lint.is_clean(), "lint_text": lint.to_compact_text()});
+                        let resp = json!({"ok": true, "summary": sum, "diff": diff, "lint_clean": lint.is_clean(), "lint_text": lint.to_compact_text(), "warnings": guard.warnings()});
                         ("200 OK", "application/json", resp.to_string().into_bytes())
                     }
                     Err(e) => (

@@ -24,10 +24,47 @@ fn load_image(path: &str) -> Result<Arc<Image>, String> {
     if let Some(image) = cache.get(path).and_then(Weak::upgrade) {
         return Ok(image);
     }
-    let file = std::fs::File::open(path).map_err(|e| format!("{path}: {e}"))?;
-    let mut decoder = png::Decoder::new(file);
+    let bytes = std::fs::read(path).map_err(|e| format!("{path}: {e}"))?;
+    let img = Arc::new(decode_image(&bytes).map_err(|e| format!("{path}: {e}"))?);
+    cache.insert(path.to_owned(), Arc::downgrade(&img));
+    Ok(img)
+}
+
+/// Largest decoded texture accepted (16384 x 16384 RGBA8 = 1 GiB): imported assets are untrusted input.
+const MAX_TEXELS: u64 = 1 << 28;
+
+/// Decode a PNG or JPEG (sniffed from the bytes, not the file name) into 8-bit RGBA, rows top to bottom.
+pub(crate) fn decode_image(bytes: &[u8]) -> Result<Image, String> {
+    if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
+        decode_png(bytes)
+    } else if bytes.starts_with(&[0xFF, 0xD8, 0xFF]) {
+        decode_jpeg(bytes)
+    } else {
+        let kind = if bytes.len() >= 12 && &bytes[0..4] == b"RIFF" && &bytes[8..12] == b"WEBP" {
+            "WebP"
+        } else if bytes.starts_with(b"\xABKTX 20\xBB") {
+            "KTX2"
+        } else if bytes.starts_with(b"\x76\x2f\x31\x01") {
+            "OpenEXR"
+        } else {
+            "unknown"
+        };
+        Err(format!(
+            "unsupported image format ({kind}); textures must be PNG or JPEG"
+        ))
+    }
+}
+
+fn decode_png(bytes: &[u8]) -> Result<Image, String> {
+    let mut decoder = png::Decoder::new(std::io::Cursor::new(bytes));
     decoder.set_transformations(png::Transformations::EXPAND | png::Transformations::STRIP_16);
     let mut reader = decoder.read_info().map_err(|e| e.to_string())?;
+    {
+        let info = reader.info();
+        if info.width as u64 * info.height as u64 > MAX_TEXELS {
+            return Err(format!("PNG too large ({}x{})", info.width, info.height));
+        }
+    }
     let mut bytes = vec![0; reader.output_buffer_size()];
     let info = reader.next_frame(&mut bytes).map_err(|e| e.to_string())?;
     let n = info.width as usize * info.height as usize;
@@ -55,13 +92,59 @@ fn load_image(path: &str) -> Result<Arc<Image>, String> {
     if rgba.len() != n * 4 {
         return Err("invalid image size".into());
     }
-    let img = Arc::new(Image {
+    Ok(Image {
         width: info.width,
         height: info.height,
         rgba,
-    });
-    cache.insert(path.to_owned(), Arc::downgrade(&img));
-    Ok(img)
+    })
+}
+
+fn decode_jpeg(bytes: &[u8]) -> Result<Image, String> {
+    let mut decoder = jpeg_decoder::Decoder::new(std::io::Cursor::new(bytes));
+    decoder.read_info().map_err(|e| format!("JPEG: {e}"))?;
+    let info = decoder.info().ok_or("JPEG: missing header")?;
+    let (w, h) = (info.width as u32, info.height as u32);
+    if w as u64 * h as u64 > MAX_TEXELS {
+        return Err(format!("JPEG too large ({w}x{h})"));
+    }
+    decoder.set_max_decoding_buffer_size(usize::MAX);
+    let data = decoder.decode().map_err(|e| format!("JPEG: {e}"))?;
+    let n = w as usize * h as usize;
+    let mut rgba = Vec::with_capacity(n * 4);
+    match info.pixel_format {
+        jpeg_decoder::PixelFormat::RGB24 => {
+            for p in data.chunks_exact(3) {
+                rgba.extend_from_slice(&[p[0], p[1], p[2], 255])
+            }
+        }
+        jpeg_decoder::PixelFormat::L8 => {
+            for &v in &data {
+                rgba.extend_from_slice(&[v, v, v, 255])
+            }
+        }
+        // 16-bit grayscale (lossless JPEG), big-endian: keep the high byte like PNG STRIP_16.
+        jpeg_decoder::PixelFormat::L16 => {
+            for p in data.chunks_exact(2) {
+                rgba.extend_from_slice(&[p[0], p[0], p[0], 255])
+            }
+        }
+        // Adobe CMYK JPEGs store inverted ink values; jpeg-decoder returns them as decoded.
+        jpeg_decoder::PixelFormat::CMYK32 => {
+            for p in data.chunks_exact(4) {
+                let k = p[3] as u32;
+                let c = |x: u8| (x as u32 * k / 255) as u8;
+                rgba.extend_from_slice(&[c(p[0]), c(p[1]), c(p[2]), 255])
+            }
+        }
+    }
+    if rgba.len() != n * 4 {
+        return Err("JPEG: invalid image size".into());
+    }
+    Ok(Image {
+        width: w,
+        height: h,
+        rgba,
+    })
 }
 fn linear(v: u8, srgb: bool) -> f32 {
     if !srgb {
@@ -218,7 +301,8 @@ impl LoadedMaps {
             emission: l(&s.emissive),
             alpha: l(&s.alpha),
             normal: l(&s.normal),
-            ao: l(&s.ao),
+            // glTF occlusion only scales indirect light, which the path tracer computes itself.
+            ao: if s.ao_indirect_only { None } else { l(&s.ao) },
             scale: s.normal_scale,
             ao_strength: s.ao_strength,
             alpha_test: s.alpha_test,
@@ -310,6 +394,66 @@ mod tests {
             }),
         }
     }
+    fn fixture(name: &str) -> Vec<u8> {
+        std::fs::read(format!(
+            "{}/../neoblender-export/testdata/{name}",
+            env!("CARGO_MANIFEST_DIR")
+        ))
+        .unwrap()
+    }
+
+    #[test]
+    fn decodes_png_and_jpeg_by_content_not_name() {
+        let near = |img: &Image, c: [u8; 3]| {
+            img.rgba
+                .chunks_exact(4)
+                .all(|p| (0..3).all(|k| (p[k] as i32 - c[k] as i32).abs() <= 3) && p[3] == 255)
+        };
+        let img = decode_image(&fixture("solid_8x8.jpg")).unwrap();
+        assert_eq!((img.width, img.height), (8, 8));
+        assert!(near(&img, [200, 100, 50]));
+        assert!(near(&decode_image(&fixture("gray_8x8.jpg")).unwrap(), [128, 128, 128]));
+        let prog = decode_image(&fixture("progressive_16x16.jpg")).unwrap();
+        assert!(prog.width == 16 && near(&prog, [10, 220, 90]));
+        let mut png_bytes = Vec::new();
+        {
+            let mut enc = png::Encoder::new(&mut png_bytes, 2, 1);
+            enc.set_color(png::ColorType::Rgb);
+            enc.set_depth(png::BitDepth::Eight);
+            enc.write_header()
+                .unwrap()
+                .write_image_data(&[1, 2, 3, 4, 5, 6])
+                .unwrap();
+        }
+        assert_eq!(decode_image(&png_bytes).unwrap().rgba, [1, 2, 3, 255, 4, 5, 6, 255]);
+        let webp = decode_image(b"RIFF\x10\0\0\0WEBPVP8 ").unwrap_err();
+        assert!(webp.contains("WebP"), "{webp}");
+        assert!(decode_image(b"\xABKTX 20\xBB\r\n").unwrap_err().contains("KTX2"));
+        // The file name does not matter: a JPEG saved as .png still decodes.
+        let dir = std::env::temp_dir().join(format!("nb_tex_test_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let p = dir.join("really_a_jpeg.png");
+        std::fs::write(&p, fixture("solid_8x8.jpg")).unwrap();
+        assert!(near(&load_image(p.to_str().unwrap()).unwrap(), [200, 100, 50]));
+    }
+
+    #[test]
+    fn gltf_occlusion_is_kept_but_not_applied() {
+        let dir = std::env::temp_dir().join(format!("nb_ao_test_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let p = dir.join("ao.jpg");
+        std::fs::write(&p, fixture("gray_8x8.jpg")).unwrap();
+        let mut spec = map(false, false, false).spec;
+        spec.path = p.to_string_lossy().into_owned();
+        let mut maps = MaterialMaps {
+            ao: Some(spec),
+            ..MaterialMaps::default()
+        };
+        assert!(LoadedMaps::load(&maps).ao.is_some());
+        maps.ao_indirect_only = true;
+        assert!(LoadedMaps::load(&maps).ao.is_none());
+    }
+
     #[test]
     fn uv_wrap_orientation_and_color_space() {
         let a = map(true, false, true);

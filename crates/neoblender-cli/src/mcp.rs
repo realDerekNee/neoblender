@@ -153,18 +153,22 @@ pub fn tool_schemas() -> Value {
         },
         {
             "name": "nb_observe",
-            "description": "Scene summary (delta/full), part, lint, export check before .stl/.3mf/.glb, or measure: a+b distance/overlap, a bounds, ray hit.",
+            "description": "Scene summary (delta/full), part, lint, export check before .stl/.3mf/.glb, measure: a+b distance/overlap, a bounds, ray hit, or compare: silhouette vs a reference picture (IoU, gaps as 3D moves, picture).",
             "inputSchema": {
                 "type": "object",
                 "properties": {
-                    "mode": { "type": "string", "enum": ["delta", "full", "part", "lint", "check", "measure"], "description": "Default delta" },
+                    "mode": { "type": "string", "enum": ["delta", "full", "part", "lint", "check", "measure", "compare"], "description": "Default delta" },
                     "part": { "type": "string", "description": "Object ID for mode=part" },
                     "frame": { "type": "number" },
                     "profile": { "type": "string", "enum": ["general", "game", "print"] },
                     "a": { "type": "string" },
                     "b": { "type": "string" },
                     "ray_origin": { "type": "array" },
-                    "ray_dir": { "type": "array" }
+                    "ray_dir": { "type": "array" },
+                    "reference": { "type": "string", "description": "PNG/JPEG path (cut-out or plain background)" },
+                    "view": { "type": "string", "enum": ["cam", "front", "back", "left", "right", "top", "iso"] },
+                    "targets": { "type": "array" },
+                    "align": { "type": "string", "enum": ["none", "fit"] }
                 }
             }
         },
@@ -248,6 +252,14 @@ fn dispatch_tool(
                 diff.to_compact_text(&summary)
             };
 
+            if !session.warnings().is_empty() {
+                text.push_str("\nWARN:\n");
+                for w in session.warnings() {
+                    text.push_str(w);
+                    text.push('\n');
+                }
+            }
+
             if do_lint {
                 let lint = session.lint(true);
                 let ltxt = lint.to_compact_text();
@@ -323,6 +335,47 @@ fn dispatch_tool(
 
         "nb_observe" | "hb_observe" => {
             let mode = args.get("mode").and_then(|v| v.as_str()).unwrap_or("delta");
+            if mode == "compare" {
+                let reference = args
+                    .get("reference")
+                    .and_then(|v| v.as_str())
+                    .ok_or("mode=compare requires 'reference' (a PNG or JPEG path)")?;
+                let targets: Vec<String> = match args.get("targets") {
+                    Some(serde_json::Value::Array(xs)) => {
+                        xs.iter().filter_map(|x| x.as_str().map(str::to_string)).collect()
+                    }
+                    Some(serde_json::Value::String(t)) => t.split(',').map(|x| x.trim().to_string()).collect(),
+                    _ => Vec::new(),
+                };
+                let mut opts = neoblender_render::CompareOptions {
+                    targets,
+                    ..Default::default()
+                };
+                if let Some(a) = args.get("align").and_then(|v| v.as_str()) {
+                    opts.align = Some(crate::compare::parse_align(a)?);
+                }
+                if let Some(p) = args.get("pass_at").and_then(|v| v.as_f64()) {
+                    opts.pass_at = p;
+                }
+                if let Some(n) = args.get("size").and_then(|v| v.as_u64()) {
+                    opts.size = n.clamp(64, 2048) as u32;
+                }
+                let ask = crate::compare::CompareAsk {
+                    view: args
+                        .get("view")
+                        .and_then(|v| v.as_str())
+                        .map(crate::compare::parse_view)
+                        .transpose()?,
+                    cam: args.get("cam").and_then(|v| v.as_str()).map(str::to_string),
+                    opts,
+                    frame: args.get("frame").and_then(|v| v.as_f64()),
+                };
+                let (_, text, png, _) = crate::compare::run_compare(&session.scene, reference, &ask)?;
+                return Ok(vec![
+                    json!({ "type": "text", "text": text }),
+                    json!({ "type": "image", "data": base64::engine::general_purpose::STANDARD.encode(&png), "mimeType": "image/png" }),
+                ]);
+            }
             let text = match mode {
                 "full" => neoblender_ir::SceneSummary::from_scene(&session.scene).to_compact_text(),
                 "lint" => {
@@ -685,6 +738,47 @@ mod tests {
 
     fn call(session: &mut SceneSession, name: &str, args: Value) -> Result<Vec<Value>, String> {
         dispatch_tool(session, &mut None, name, &args)
+    }
+
+    #[test]
+    fn observe_compares_with_a_reference_picture() {
+        let dir = std::env::temp_dir().join(format!("nb-mcp-compare-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let png = dir.join("ref.png");
+        let mut img = neoblender_render::ImageBuffer::new(200, 200, [0, 0, 0, 0]);
+        for y in 40..160 {
+            for x in 70..130 {
+                img.set_pixel(x, y, [90, 90, 90, 255]);
+            }
+        }
+        img.save_png(&png).unwrap();
+        let mut s = SceneSession::new();
+        call(
+            &mut s,
+            "nb_eval",
+            json!({"code": "a = box(1, 1, 2) | ground()", "reset": true}),
+        )
+        .unwrap();
+        let out = call(
+            &mut s,
+            "nb_observe",
+            json!({"mode": "compare", "reference": png.to_str().unwrap(), "view": "front"}),
+        )
+        .unwrap();
+        let t = out[0]["text"].as_str().unwrap();
+        assert!(t.starts_with("COMPARE front") && t.contains("cut-out"), "{t}");
+        assert!(t.contains("PASS"), "{t}");
+        assert_eq!(out[1]["type"], "image");
+        assert!(call(&mut s, "nb_observe", json!({"mode": "compare"}))
+            .unwrap_err()
+            .contains("requires 'reference'"));
+        assert!(call(
+            &mut s,
+            "nb_observe",
+            json!({"mode": "compare", "reference": png.to_str().unwrap(), "view": "side"})
+        )
+        .is_err());
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

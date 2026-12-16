@@ -33,6 +33,7 @@ mod metal_post;
 mod metal_pt;
 #[cfg_attr(target_arch = "wasm32", path = "oidn_wasm.rs")]
 pub mod oidn;
+pub mod outline;
 pub mod pathtracer;
 pub mod procedural;
 pub mod studio;
@@ -46,6 +47,7 @@ pub use bvh::{Bvh, BvhNode, PackedTri, RayHit};
 pub use denoiser::{denoise_atrous, DenoiseBuffers};
 pub use diagnostics::diagnostics;
 pub use image::{aces_tonemap, hdr_to_rgba8, linear_to_srgb, linear_to_srgb_u8, ImageBuffer};
+pub use outline::{compare_reference, decode_reference, Align, CompareOptions, CompareReport, ReferenceImage};
 pub use pathtracer::{
     denoise_metal_nn, gpu_device_name, leave_persistent, prepare_persistent, prepare_resident, prewarm_gpu,
     render_pathtrace, render_pathtrace_with_stats, AnimRenderStats, AnimSequenceRenderer, PathTraceOptions,

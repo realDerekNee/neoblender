@@ -1,5 +1,5 @@
 use neoblender_ir::{
-    AnimChannel, AnimTrack, Easing, LightKind, Mat4, Material, Quat, Rig, Scene, Transform, TriMesh, Vec3,
+    AnimChannel, AnimTrack, Easing, ImageMap, LightKind, Mat4, Material, Quat, Rig, Scene, Transform, TriMesh, Vec3,
 };
 use serde_json::{json, Map, Value};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
@@ -12,7 +12,6 @@ const GLB_VERSION: u32 = 2;
 const CHUNK_JSON: u32 = 0x4E4F_534A; // "JSON"
 const CHUNK_BIN: u32 = 0x004E_4942; // "BIN\0"
 
-const COMP_U8: u32 = 5121;
 const COMP_U16: u32 = 5123;
 const COMP_U32: u32 = 5125;
 const COMP_F32: u32 = 5126;
@@ -61,7 +60,7 @@ fn z_to_y(p: [f64; 3]) -> [f64; 3] {
 
 /// glTF Y-up -> NeoBlender Z-up: (x, y, z) -> (x, -z, y) (det = +1).
 #[inline]
-fn y_to_z(p: [f64; 3]) -> [f64; 3] {
+pub(crate) fn y_to_z(p: [f64; 3]) -> [f64; 3] {
     [p[0], -p[2], p[1]]
 }
 
@@ -445,10 +444,131 @@ struct BaseGeomAccessors {
     position: usize,
     normal: usize,
     texcoord: Option<usize>,
+    texcoord1: Option<usize>,
     indices: usize,
 }
 
-fn build_material_json(mat: &Material, extensions_used: &mut BTreeSet<String>) -> Value {
+/// Images / samplers / textures written for material image maps, deduplicated (file, sampler).
+#[derive(Default)]
+struct TextureWriter {
+    images: Vec<Value>,
+    samplers: Vec<Value>,
+    textures: Vec<Value>,
+    image_of: HashMap<String, Option<usize>>,
+    sampler_of: HashMap<(u32, u32, bool), usize>,
+    texture_of: HashMap<(usize, usize), usize>,
+}
+
+impl TextureWriter {
+    /// glTF `textureInfo` for an image map (embedding the PNG / JPEG file into the BIN chunk once), or `None`
+    /// when the file cannot be read or is not PNG / JPEG (reported on stderr).
+    fn info(
+        &mut self,
+        bin: &mut BinBuilder,
+        map: &ImageMap,
+        extensions_used: &mut BTreeSet<String>,
+    ) -> Option<Map<String, Value>> {
+        let image = match self.image_of.get(&map.path) {
+            Some(i) => (*i)?,
+            None => {
+                let res = std::fs::read(&map.path)
+                    .map_err(|e| e.to_string())
+                    .and_then(|b| crate::gltf_import::image_kind(&b).map(|k| (b, k)));
+                let idx = match res {
+                    Ok((bytes, kind)) => {
+                        let bv = bin.push_view(&bytes, None);
+                        let mime = if kind == "png" { "image/png" } else { "image/jpeg" };
+                        let name = Path::new(&map.path)
+                            .file_stem()
+                            .and_then(|s| s.to_str())
+                            .unwrap_or("image")
+                            .to_string();
+                        self.images
+                            .push(json!({ "name": name, "bufferView": bv, "mimeType": mime }));
+                        Some(self.images.len() - 1)
+                    }
+                    Err(e) => {
+                        eprintln!("neoblender glb export: texture '{}' not embedded: {e}", map.path);
+                        None
+                    }
+                };
+                self.image_of.insert(map.path.clone(), idx);
+                idx?
+            }
+        };
+        let gl_wrap = |w: u32| match w {
+            1001 => 33071,
+            1002 => 33648,
+            _ => 10497,
+        };
+        let skey = (map.wrap_s, map.wrap_t, map.nearest);
+        let sampler = *self.sampler_of.entry(skey).or_insert_with(|| {
+            let (mag, min) = if map.nearest { (9728, 9728) } else { (9729, 9987) };
+            self.samplers.push(json!({
+                "magFilter": mag, "minFilter": min, "wrapS": gl_wrap(map.wrap_s), "wrapT": gl_wrap(map.wrap_t)
+            }));
+            self.samplers.len() - 1
+        });
+        let texture = *self.texture_of.entry((image, sampler)).or_insert_with(|| {
+            self.textures.push(json!({ "source": image, "sampler": sampler }));
+            self.textures.len() - 1
+        });
+        let mut info = Map::new();
+        info.insert("index".into(), json!(texture));
+        if map.uv_set == 1 {
+            info.insert("texCoord".into(), json!(1));
+        }
+        // glTF samples v downwards from the image's first row (NeoBlender's flip_y = false). A flip_y map
+        // (three.js convention) samples 1 - v: fold that flip into the UV transform.
+        let t = map.transform;
+        let (a, b, c, d, e, f) = if map.flip_y {
+            (t[0], -t[1], t[3], -t[4], t[6], 1.0 - t[7])
+        } else {
+            (t[0], t[1], t[3], t[4], t[6], t[7])
+        };
+        let identity = (a - 1.0).abs() < 1e-7
+            && b.abs() < 1e-7
+            && c.abs() < 1e-7
+            && (d - 1.0).abs() < 1e-7
+            && e.abs() < 1e-7
+            && f.abs() < 1e-7;
+        if !identity {
+            // KHR_texture_transform = T(offset) R(rotation) S(scale): columns (cos sx, -sin sx), (sin sy, cos sy).
+            let rot = (-b as f64).atan2(a as f64);
+            let (sin, cos) = rot.sin_cos();
+            let sx = (a as f64 * cos - b as f64 * sin) as f32;
+            let sy = (c as f64 * sin + d as f64 * cos) as f32;
+            if (a * c + b * d).abs() > 1e-4 * (a.abs() + b.abs() + c.abs() + d.abs()).max(1e-6) {
+                eprintln!(
+                    "neoblender glb export: texture '{}' has a sheared UV transform; KHR_texture_transform approximates it",
+                    map.path
+                );
+            }
+            let mut tt = Map::new();
+            tt.insert("offset".into(), json!([sanitize_f32(e), sanitize_f32(f)]));
+            if rot.abs() > 1e-9 {
+                tt.insert("rotation".into(), json!(sanitize_f64(rot)));
+            }
+            tt.insert("scale".into(), json!([sanitize_f32(sx), sanitize_f32(sy)]));
+            if map.uv_set == 1 {
+                tt.insert("texCoord".into(), json!(1));
+            }
+            info.insert(
+                "extensions".into(),
+                json!({ "KHR_texture_transform": Value::Object(tt) }),
+            );
+            extensions_used.insert("KHR_texture_transform".to_string());
+        }
+        Some(info)
+    }
+}
+
+fn build_material_json(
+    mat: &Material,
+    extensions_used: &mut BTreeSet<String>,
+    tex: &mut TextureWriter,
+    bin: &mut BinBuilder,
+) -> Value {
     let mut m = Map::new();
     m.insert("name".to_string(), json!(mat.name));
 
@@ -473,15 +593,101 @@ fn build_material_json(mat: &Material, extensions_used: &mut BTreeSet<String>) -
         }),
     );
 
-    if mat.alpha < 0.99 || mat.transmission > 0.0 {
+    let maps = mat.maps.as_ref();
+    if maps.is_some_and(|mp| mp.alpha_test > 0.0) {
+        m.insert("alphaMode".to_string(), json!("MASK"));
+        m.insert(
+            "alphaCutoff".to_string(),
+            json!(sanitize_f32(maps.map_or(0.5, |mp| mp.alpha_test))),
+        );
+    } else if mat.alpha < 0.99 || mat.transmission > 0.0 || maps.is_some_and(|mp| mp.transparent) {
         m.insert("alphaMode".to_string(), json!("BLEND"));
     }
 
     let mut exts = Map::new();
 
+    // Image maps: embedded PNG / JPEG textures.
+    if let Some(mp) = maps {
+        let pbr = m
+            .get_mut("pbrMetallicRoughness")
+            .and_then(Value::as_object_mut)
+            .unwrap();
+        if mp.unlit {
+            // KHR_materials_unlit: color = baseColorFactor * baseColorTexture (NeoBlender: emission * map).
+            pbr.insert(
+                "baseColorFactor".into(),
+                json!([
+                    sanitize_f32(mat.emission[0].clamp(0.0, 1.0)),
+                    sanitize_f32(mat.emission[1].clamp(0.0, 1.0)),
+                    sanitize_f32(mat.emission[2].clamp(0.0, 1.0)),
+                    sanitize_f32(mat.alpha.clamp(0.0, 1.0)),
+                ]),
+            );
+            exts.insert("KHR_materials_unlit".into(), json!({}));
+            extensions_used.insert("KHR_materials_unlit".into());
+        }
+        if let Some(info) = mp.base_color.as_ref().and_then(|t| tex.info(bin, t, extensions_used)) {
+            pbr.insert("baseColorTexture".into(), Value::Object(info));
+        }
+        // glTF has one metallicRoughness texture (G = roughness, B = metallic), NeoBlender's two slots read the
+        // same channels: the roughness map is written (they are the same image for glTF / three.js sources).
+        let mr = mp.roughness.as_ref().or(mp.metallic.as_ref());
+        if let (Some(r), Some(mt)) = (&mp.roughness, &mp.metallic) {
+            if r.path != mt.path || r.transform != mt.transform || r.uv_set != mt.uv_set {
+                eprintln!(
+                    "neoblender glb export: material '{}' has separate roughness and metallic images; glTF keeps one (roughness)",
+                    mat.name
+                );
+            }
+        }
+        if let Some(info) = mr.and_then(|t| tex.info(bin, t, extensions_used)) {
+            pbr.insert("metallicRoughnessTexture".into(), Value::Object(info));
+        }
+        if let Some(t) = &mp.normal {
+            if let Some(mut info) = tex.info(bin, t, extensions_used) {
+                // NeoBlender perturbs along +dP/dv of the (unflipped) map UV; glTF's green axis points up the
+                // image (-dP/dv of its v-down coordinate). See gltf_import for the inverse mapping.
+                let s = if t.flip_y {
+                    mp.normal_scale[1]
+                } else {
+                    -mp.normal_scale[1]
+                };
+                if (mp.normal_scale[0] - s).abs() > 1e-4 {
+                    eprintln!(
+                        "neoblender glb export: material '{}' normal scale {:?} has no exact glTF equivalent",
+                        mat.name, mp.normal_scale
+                    );
+                }
+                if (s - 1.0).abs() > 1e-6 {
+                    info.insert("scale".into(), json!(sanitize_f32(s)));
+                }
+                m.insert("normalTexture".into(), Value::Object(info));
+            }
+        }
+        if let Some(t) = &mp.ao {
+            if let Some(mut info) = tex.info(bin, t, extensions_used) {
+                if (mp.ao_strength - 1.0).abs() > 1e-6 {
+                    info.insert("strength".into(), json!(sanitize_f32(mp.ao_strength.clamp(0.0, 1.0))));
+                }
+                m.insert("occlusionTexture".into(), Value::Object(info));
+            }
+        }
+        if !mp.unlit {
+            if let Some(info) = mp.emissive.as_ref().and_then(|t| tex.info(bin, t, extensions_used)) {
+                m.insert("emissiveTexture".into(), Value::Object(info));
+            }
+        }
+        if mp.alpha.is_some() {
+            eprintln!(
+                "neoblender glb export: material '{}' alpha map not written (glTF reads alpha from the base color texture)",
+                mat.name
+            );
+        }
+    }
+
     // Emissive + KHR_materials_emissive_strength
     let em_max = mat.emission[0].max(mat.emission[1]).max(mat.emission[2]);
-    if mat.emission_strength > 0.0 && em_max > 0.0 {
+    if mat.emission_strength > 0.0 && em_max > 0.0 && !maps.is_some_and(|mp| mp.unlit) {
         let raw = [
             mat.emission[0] * mat.emission_strength,
             mat.emission[1] * mat.emission_strength,
@@ -698,13 +904,14 @@ fn export_glb_bytes_with_camera_specs(
     let unit_scale = scene.units.to_meters_scale();
     let mut bin = BinBuilder::new();
     let mut extensions_used = BTreeSet::<String>::new();
+    let mut textures = TextureWriter::default();
 
     // 1. Export materials
     let mut materials_json: Vec<Value> = Vec::new();
     let mut mat_id_to_idx: HashMap<String, usize> = HashMap::new();
     for (mat_id, mat) in &scene.materials {
         let idx = materials_json.len();
-        materials_json.push(build_material_json(mat, &mut extensions_used));
+        materials_json.push(build_material_json(mat, &mut extensions_used, &mut textures, &mut bin));
         mat_id_to_idx.insert(mat_id.clone(), idx);
     }
 
@@ -920,12 +1127,19 @@ fn export_glb_bytes_with_camera_specs(
         } else {
             None
         };
+        let uv1_acc = if mesh.extra_uvs.len() == mesh.positions.len() && !mesh.positions.is_empty() {
+            let uvs_f32: Vec<[f32; 2]> = mesh.extra_uvs.iter().map(|&uv| [uv[0] as f32, uv[1] as f32]).collect();
+            Some(bin.push_f32_vec2(&uvs_f32, Some(TARGET_ARRAY_BUFFER)))
+        } else {
+            None
+        };
         let idx_acc = bin.push_indices(&mesh.indices, mesh.positions.len());
 
         let accs = BaseGeomAccessors {
             position: pos_acc,
             normal: norm_acc,
             texcoord: uv_acc,
+            texcoord1: uv1_acc,
             indices: idx_acc,
         };
         base_geom_cache.insert(mesh_id.to_string(), accs);
@@ -963,7 +1177,12 @@ fn export_glb_bytes_with_camera_specs(
             } else if !obj.material_id.is_empty() {
                 let fallback = Material::preset(&obj.material_id);
                 let idx = materials_json.len();
-                materials_json.push(build_material_json(&fallback, &mut extensions_used));
+                materials_json.push(build_material_json(
+                    &fallback,
+                    &mut extensions_used,
+                    &mut textures,
+                    &mut bin,
+                ));
                 mat_id_to_idx.insert(obj.material_id.clone(), idx);
                 Some(idx)
             } else {
@@ -1113,6 +1332,9 @@ fn export_glb_bytes_with_camera_specs(
                     attrs.insert("NORMAL".to_string(), json!(base_accs.normal));
                     if let Some(uv) = base_accs.texcoord {
                         attrs.insert("TEXCOORD_0".to_string(), json!(uv));
+                    }
+                    if let Some(uv) = base_accs.texcoord1 {
+                        attrs.insert("TEXCOORD_1".to_string(), json!(uv));
                     }
                     if let Some((j_acc, w_acc)) = skin_attr_accs {
                         attrs.insert("JOINTS_0".to_string(), json!(j_acc));
@@ -1496,6 +1718,11 @@ fn export_glb_bytes_with_camera_specs(
     if !materials_json.is_empty() {
         gltf.insert("materials".to_string(), Value::Array(materials_json));
     }
+    if !textures.textures.is_empty() {
+        gltf.insert("images".to_string(), Value::Array(textures.images));
+        gltf.insert("samplers".to_string(), Value::Array(textures.samplers));
+        gltf.insert("textures".to_string(), Value::Array(textures.textures));
+    }
     if !skins_json.is_empty() {
         gltf.insert("skins".to_string(), Value::Array(skins_json));
     }
@@ -1570,291 +1797,10 @@ pub fn export_glb_with_camera_specs(
 }
 
 // ============================================================================
-// Pure-Rust glTF 2.0 Binary (.glb) Importer
+// glTF 2.0 import (see `gltf_import` for the full asset importer)
 // ============================================================================
 
-fn read_u32_le(data: &[u8], offset: usize) -> Result<u32, String> {
-    if offset + 4 > data.len() {
-        return Err("Unexpected EOF reading u32".to_string());
-    }
-    Ok(u32::from_le_bytes([
-        data[offset],
-        data[offset + 1],
-        data[offset + 2],
-        data[offset + 3],
-    ]))
-}
-
-fn read_u16_le(data: &[u8], offset: usize) -> Result<u16, String> {
-    if offset + 2 > data.len() {
-        return Err("Unexpected EOF reading u16".to_string());
-    }
-    Ok(u16::from_le_bytes([data[offset], data[offset + 1]]))
-}
-
-fn read_f32_le(data: &[u8], offset: usize) -> Result<f32, String> {
-    if offset + 4 > data.len() {
-        return Err("Unexpected EOF reading f32".to_string());
-    }
-    Ok(f32::from_le_bytes([
-        data[offset],
-        data[offset + 1],
-        data[offset + 2],
-        data[offset + 3],
-    ]))
-}
-
-struct AccessorLayout<'a> {
-    bin: &'a [u8],
-    base_offset: usize,
-    stride: usize,
-    count: usize,
-    component_type: u32,
-}
-
-fn component_size(comp_type: u32) -> Result<usize, String> {
-    match comp_type {
-        5120 | 5121 => Ok(1),
-        5122 | 5123 => Ok(2),
-        5125 | 5126 => Ok(4),
-        other => Err(format!("Unsupported glTF componentType: {}", other)),
-    }
-}
-
-fn type_components(ty: &str) -> Result<usize, String> {
-    match ty {
-        "SCALAR" => Ok(1),
-        "VEC2" => Ok(2),
-        "VEC3" => Ok(3),
-        "VEC4" => Ok(4),
-        "MAT2" => Ok(4),
-        "MAT3" => Ok(9),
-        "MAT4" => Ok(16),
-        other => Err(format!("Unsupported glTF accessor type: {}", other)),
-    }
-}
-
-fn resolve_accessor<'a>(gltf: &Value, bin: &'a [u8], acc_idx: usize) -> Result<AccessorLayout<'a>, String> {
-    let acc = gltf
-        .get("accessors")
-        .and_then(|v| v.as_array())
-        .and_then(|a| a.get(acc_idx))
-        .ok_or_else(|| format!("Invalid accessor index {}", acc_idx))?;
-
-    let bv_idx = acc
-        .get("bufferView")
-        .and_then(|v| v.as_u64())
-        .ok_or_else(|| format!("Accessor {} missing bufferView", acc_idx))? as usize;
-
-    let bv = gltf
-        .get("bufferViews")
-        .and_then(|v| v.as_array())
-        .and_then(|a| a.get(bv_idx))
-        .ok_or_else(|| format!("Invalid bufferView index {}", bv_idx))?;
-
-    let bv_offset = bv.get("byteOffset").and_then(|v| v.as_u64()).unwrap_or(0) as usize;
-    let bv_len = bv
-        .get("byteLength")
-        .and_then(|v| v.as_u64())
-        .ok_or_else(|| format!("bufferView {} missing byteLength", bv_idx))? as usize;
-    let acc_offset = acc.get("byteOffset").and_then(|v| v.as_u64()).unwrap_or(0) as usize;
-    let count = acc
-        .get("count")
-        .and_then(|v| v.as_u64())
-        .ok_or_else(|| format!("Accessor {} missing count", acc_idx))? as usize;
-    let comp_type = acc
-        .get("componentType")
-        .and_then(|v| v.as_u64())
-        .ok_or_else(|| format!("Accessor {} missing componentType", acc_idx))? as u32;
-    let ty = acc
-        .get("type")
-        .and_then(|v| v.as_str())
-        .ok_or_else(|| format!("Accessor {} missing type", acc_idx))?;
-
-    let elem_size = component_size(comp_type)? * type_components(ty)?;
-    let stride = bv
-        .get("byteStride")
-        .and_then(|v| v.as_u64())
-        .map(|s| s as usize)
-        .unwrap_or(elem_size)
-        .max(elem_size);
-
-    let base_offset = bv_offset + acc_offset;
-    if bv_offset + bv_len > bin.len() {
-        return Err(format!("bufferView {} exceeds BIN chunk size", bv_idx));
-    }
-    if count > 0 {
-        let last_end = base_offset + (count - 1) * stride + elem_size;
-        if last_end > bin.len() {
-            return Err(format!("Accessor {} exceeds BIN chunk bounds", acc_idx));
-        }
-    }
-
-    Ok(AccessorLayout {
-        bin,
-        base_offset,
-        stride,
-        count,
-        component_type: comp_type,
-    })
-}
-
-fn read_vec3_f32(gltf: &Value, bin: &[u8], acc_idx: usize) -> Result<Vec<[f64; 3]>, String> {
-    let lay = resolve_accessor(gltf, bin, acc_idx)?;
-    if lay.component_type != COMP_F32 {
-        return Err(format!(
-            "Expected FLOAT componentType for VEC3 accessor {}, got {}",
-            acc_idx, lay.component_type
-        ));
-    }
-    let mut out = Vec::with_capacity(lay.count);
-    for i in 0..lay.count {
-        let o = lay.base_offset + i * lay.stride;
-        let x = read_f32_le(lay.bin, o)? as f64;
-        let y = read_f32_le(lay.bin, o + 4)? as f64;
-        let z = read_f32_le(lay.bin, o + 8)? as f64;
-        out.push([x, y, z]);
-    }
-    Ok(out)
-}
-
-fn read_vec2_f32(gltf: &Value, bin: &[u8], acc_idx: usize) -> Result<Vec<[f64; 2]>, String> {
-    let lay = resolve_accessor(gltf, bin, acc_idx)?;
-    let mut out = Vec::with_capacity(lay.count);
-    for i in 0..lay.count {
-        let o = lay.base_offset + i * lay.stride;
-        match lay.component_type {
-            COMP_F32 => {
-                let u = read_f32_le(lay.bin, o)? as f64;
-                let v = read_f32_le(lay.bin, o + 4)? as f64;
-                out.push([u, v]);
-            }
-            COMP_U8 => {
-                let u = lay.bin[o] as f64 / 255.0;
-                let v = lay.bin[o + 1] as f64 / 255.0;
-                out.push([u, v]);
-            }
-            COMP_U16 => {
-                let u = read_u16_le(lay.bin, o)? as f64 / 65535.0;
-                let v = read_u16_le(lay.bin, o + 2)? as f64 / 65535.0;
-                out.push([u, v]);
-            }
-            other => {
-                return Err(format!(
-                    "Unsupported TEXCOORD_0 componentType {} on accessor {}",
-                    other, acc_idx
-                ))
-            }
-        }
-    }
-    Ok(out)
-}
-
-fn read_vec4_joints(gltf: &Value, bin: &[u8], acc_idx: usize) -> Result<Vec<[u16; 4]>, String> {
-    let lay = resolve_accessor(gltf, bin, acc_idx)?;
-    let mut out = Vec::with_capacity(lay.count);
-    for i in 0..lay.count {
-        let o = lay.base_offset + i * lay.stride;
-        match lay.component_type {
-            COMP_U8 => {
-                out.push([
-                    lay.bin[o] as u16,
-                    lay.bin[o + 1] as u16,
-                    lay.bin[o + 2] as u16,
-                    lay.bin[o + 3] as u16,
-                ]);
-            }
-            COMP_U16 => {
-                out.push([
-                    read_u16_le(lay.bin, o)?,
-                    read_u16_le(lay.bin, o + 2)?,
-                    read_u16_le(lay.bin, o + 4)?,
-                    read_u16_le(lay.bin, o + 6)?,
-                ]);
-            }
-            other => return Err(format!("Unsupported JOINTS_0 componentType {}", other)),
-        }
-    }
-    Ok(out)
-}
-
-fn read_vec4_weights(gltf: &Value, bin: &[u8], acc_idx: usize) -> Result<Vec<[f64; 4]>, String> {
-    let lay = resolve_accessor(gltf, bin, acc_idx)?;
-    let mut out = Vec::with_capacity(lay.count);
-    for i in 0..lay.count {
-        let o = lay.base_offset + i * lay.stride;
-        match lay.component_type {
-            COMP_F32 => {
-                out.push([
-                    read_f32_le(lay.bin, o)? as f64,
-                    read_f32_le(lay.bin, o + 4)? as f64,
-                    read_f32_le(lay.bin, o + 8)? as f64,
-                    read_f32_le(lay.bin, o + 12)? as f64,
-                ]);
-            }
-            COMP_U8 => {
-                out.push([
-                    lay.bin[o] as f64 / 255.0,
-                    lay.bin[o + 1] as f64 / 255.0,
-                    lay.bin[o + 2] as f64 / 255.0,
-                    lay.bin[o + 3] as f64 / 255.0,
-                ]);
-            }
-            COMP_U16 => {
-                out.push([
-                    read_u16_le(lay.bin, o)? as f64 / 65535.0,
-                    read_u16_le(lay.bin, o + 2)? as f64 / 65535.0,
-                    read_u16_le(lay.bin, o + 4)? as f64 / 65535.0,
-                    read_u16_le(lay.bin, o + 6)? as f64 / 65535.0,
-                ]);
-            }
-            other => return Err(format!("Unsupported WEIGHTS_0 componentType {}", other)),
-        }
-    }
-    Ok(out)
-}
-
-fn read_mat4_f32(gltf: &Value, bin: &[u8], acc_idx: usize) -> Result<Vec<Mat4>, String> {
-    let lay = resolve_accessor(gltf, bin, acc_idx)?;
-    if lay.component_type != COMP_F32 {
-        return Err(format!("Expected FLOAT componentType for MAT4 accessor {}", acc_idx));
-    }
-    let mut out = Vec::with_capacity(lay.count);
-    for i in 0..lay.count {
-        let o = lay.base_offset + i * lay.stride;
-        let mut cols = [[0.0f64; 4]; 4];
-        for c in 0..4 {
-            for r in 0..4 {
-                cols[c][r] = read_f32_le(lay.bin, o + (c * 4 + r) * 4)? as f64;
-            }
-        }
-        out.push(Mat4 { cols });
-    }
-    Ok(out)
-}
-
-fn read_indices(gltf: &Value, bin: &[u8], acc_idx: usize) -> Result<Vec<u32>, String> {
-    let lay = resolve_accessor(gltf, bin, acc_idx)?;
-    let mut out = Vec::with_capacity(lay.count);
-    for i in 0..lay.count {
-        let o = lay.base_offset + i * lay.stride;
-        let val = match lay.component_type {
-            COMP_U8 => lay.bin[o] as u32,
-            COMP_U16 => read_u16_le(lay.bin, o)? as u32,
-            COMP_U32 => read_u32_le(lay.bin, o)?,
-            other => {
-                return Err(format!(
-                    "Unsupported index componentType {} on accessor {}",
-                    other, acc_idx
-                ))
-            }
-        };
-        out.push(val);
-    }
-    Ok(out)
-}
-
-fn node_local_mat4(node: &Value) -> Mat4 {
+pub(crate) fn node_local_mat4(node: &Value) -> Mat4 {
     if let Some(arr) = node.get("matrix").and_then(|v| v.as_array()) {
         if arr.len() == 16 {
             let mut cols = [[0.0f64; 4]; 4];
@@ -1907,377 +1853,24 @@ fn node_local_mat4(node: &Value) -> Mat4 {
     trs_to_mat4(t, r, s)
 }
 
-fn mat4_det3(m: &Mat4) -> f64 {
+pub(crate) fn mat4_det3(m: &Mat4) -> f64 {
     let c0 = Vec3::new(m.cols[0][0], m.cols[0][1], m.cols[0][2]);
     let c1 = Vec3::new(m.cols[1][0], m.cols[1][1], m.cols[1][2]);
     let c2 = Vec3::new(m.cols[2][0], m.cols[2][1], m.cols[2][2]);
     c0.dot(c1.cross(c2))
 }
 
-fn add_scaled_mat4(acc: &mut Mat4, m: &Mat4, w: f64) {
-    for c in 0..4 {
-        for r in 0..4 {
-            acc.cols[c][r] += m.cols[c][r] * w;
-        }
-    }
-}
-
-/// Pure-Rust `.glb` parser from raw bytes into a NeoBlender Z-up `TriMesh`.
+/// Pure-Rust `.glb` parser from raw bytes into one merged NeoBlender Z-up `TriMesh` (geometry only; use
+/// [`crate::gltf_import::import_gltf_asset_bytes`] for parts with their materials and textures).
 pub fn import_glb_bytes(bytes: &[u8]) -> Result<TriMesh, String> {
-    if bytes.len() < 12 {
-        return Err("GLB file too short (< 12 bytes)".to_string());
-    }
-    let magic = read_u32_le(bytes, 0)?;
-    if magic != GLB_MAGIC {
-        return Err(format!("Invalid GLB magic: 0x{:08X}", magic));
-    }
-    let version = read_u32_le(bytes, 4)?;
-    if version != GLB_VERSION {
-        return Err(format!("Unsupported GLB version: {}", version));
-    }
-    let declared_len = read_u32_le(bytes, 8)? as usize;
-    let end_limit = declared_len.min(bytes.len());
-
-    let mut offset = 12usize;
-    let mut json_slice: Option<&[u8]> = None;
-    let mut bin_slice: &[u8] = &[];
-
-    while offset + 8 <= end_limit {
-        let chunk_len = read_u32_le(bytes, offset)? as usize;
-        let chunk_type = read_u32_le(bytes, offset + 4)?;
-        let data_start = offset + 8;
-        let data_end = data_start
-            .checked_add(chunk_len)
-            .ok_or_else(|| "GLB chunk length overflow".to_string())?;
-        if data_end > end_limit {
-            return Err("GLB chunk exceeds file length".to_string());
-        }
-        match chunk_type {
-            CHUNK_JSON if json_slice.is_none() => json_slice = Some(&bytes[data_start..data_end]),
-            CHUNK_BIN if bin_slice.is_empty() => bin_slice = &bytes[data_start..data_end],
-            _ => {}
-        }
-        offset = data_end;
-    }
-
-    let json_bytes = json_slice.ok_or_else(|| "GLB missing JSON chunk".to_string())?;
-    let gltf: Value =
-        serde_json::from_slice(json_bytes).map_err(|e| format!("Failed to parse glTF JSON chunk: {}", e))?;
-
-    let nodes = match gltf.get("nodes").and_then(|v| v.as_array()) {
-        Some(n) => n,
-        None => return Ok(TriMesh::default()),
-    };
-    let meshes = match gltf.get("meshes").and_then(|v| v.as_array()) {
-        Some(m) => m,
-        None => return Ok(TriMesh::default()),
-    };
-
-    // Determine root nodes
-    let roots: Vec<usize> = if let Some(scenes) = gltf.get("scenes").and_then(|v| v.as_array()) {
-        let scene_idx = gltf.get("scene").and_then(|v| v.as_u64()).unwrap_or(0) as usize;
-        scenes
-            .get(scene_idx)
-            .or_else(|| scenes.first())
-            .and_then(|s| s.get("nodes"))
-            .and_then(|v| v.as_array())
-            .map(|arr| arr.iter().filter_map(|x| x.as_u64().map(|u| u as usize)).collect())
-            .unwrap_or_default()
-    } else {
-        let mut child_set = HashSet::new();
-        for node in nodes {
-            if let Some(children) = node.get("children").and_then(|v| v.as_array()) {
-                for ch in children {
-                    if let Some(ci) = ch.as_u64() {
-                        child_set.insert(ci as usize);
-                    }
-                }
-            }
-        }
-        (0..nodes.len()).filter(|i| !child_set.contains(i)).collect()
-    };
-
-    // Pass 1: traverse scene graph and record world transforms for all reachable nodes
-    let mut node_worlds: Vec<Option<Mat4>> = vec![None; nodes.len()];
-    let mut mesh_instances: Vec<(usize, usize, Option<usize>, Mat4)> = Vec::new();
-
-    fn walk_nodes(
-        node_idx: usize,
-        parent_world: Mat4,
-        nodes: &[Value],
-        node_worlds: &mut [Option<Mat4>],
-        mesh_instances: &mut Vec<(usize, usize, Option<usize>, Mat4)>,
-        stack: &mut HashSet<usize>,
-    ) {
-        if node_idx >= nodes.len() || !stack.insert(node_idx) {
-            return;
-        }
-        let node = &nodes[node_idx];
-        let world = parent_world.mul(&node_local_mat4(node));
-        node_worlds[node_idx] = Some(world);
-
-        if let Some(mesh_idx) = node.get("mesh").and_then(|v| v.as_u64()) {
-            let skin_idx = node.get("skin").and_then(|v| v.as_u64()).map(|s| s as usize);
-            mesh_instances.push((node_idx, mesh_idx as usize, skin_idx, world));
-        }
-
-        if let Some(children) = node.get("children").and_then(|v| v.as_array()) {
-            for ch in children {
-                if let Some(ci) = ch.as_u64() {
-                    walk_nodes(ci as usize, world, nodes, node_worlds, mesh_instances, stack);
-                }
-            }
-        }
-        stack.remove(&node_idx);
-    }
-
-    let mut stack = HashSet::new();
-    for root in roots {
-        walk_nodes(
-            root,
-            Mat4::IDENTITY,
-            nodes,
-            &mut node_worlds,
-            &mut mesh_instances,
-            &mut stack,
-        );
-    }
-
-    // Also resolve worlds for any joint nodes referenced by skins if not yet visited
-    let skins = gltf.get("skins").and_then(|v| v.as_array());
-
-    // Pass 2: extract & merge all mesh primitives into a single NeoBlender Z-up TriMesh
-    let mut merged = TriMesh {
-        smooth_angle_deg: 35.0,
-        ..TriMesh::default()
-    };
-
-    for (_node_idx, mesh_idx, skin_idx_opt, world) in mesh_instances {
-        let mesh_val = meshes
-            .get(mesh_idx)
-            .ok_or_else(|| format!("Invalid mesh index {}", mesh_idx))?;
-        let primitives = match mesh_val.get("primitives").and_then(|v| v.as_array()) {
-            Some(p) => p,
-            None => continue,
-        };
-
-        // Precompute bind-pose joint skin matrices if skinned
-        let joint_skin_mats: Option<Vec<Mat4>> = if let (Some(s_idx), Some(skins_arr)) = (skin_idx_opt, skins) {
-            if let Some(skin_val) = skins_arr.get(s_idx) {
-                let joints: Vec<usize> = skin_val
-                    .get("joints")
-                    .and_then(|v| v.as_array())
-                    .map(|a| a.iter().filter_map(|x| x.as_u64().map(|u| u as usize)).collect())
-                    .unwrap_or_default();
-                let ibms: Vec<Mat4> = skin_val
-                    .get("inverseBindMatrices")
-                    .and_then(|v| v.as_u64())
-                    .map(|acc| read_mat4_f32(&gltf, bin_slice, acc as usize))
-                    .transpose()?
-                    .unwrap_or_else(|| vec![Mat4::IDENTITY; joints.len()]);
-                let mut mats = Vec::with_capacity(joints.len());
-                for (ji, &j_node) in joints.iter().enumerate() {
-                    let jw = node_worlds.get(j_node).and_then(|w| *w).unwrap_or(Mat4::IDENTITY);
-                    let ibm = ibms.get(ji).copied().unwrap_or(Mat4::IDENTITY);
-                    mats.push(jw.mul(&ibm));
-                }
-                Some(mats)
-            } else {
-                None
-            }
-        } else {
-            None
-        };
-
-        for prim in primitives {
-            let mode = prim.get("mode").and_then(|v| v.as_u64()).unwrap_or(4);
-            if mode != 4 && mode != 5 && mode != 6 {
-                continue;
-            }
-            let attrs = match prim.get("attributes") {
-                Some(a) => a,
-                None => continue,
-            };
-            let pos_acc = match attrs.get("POSITION").and_then(|v| v.as_u64()) {
-                Some(i) => i as usize,
-                None => continue,
-            };
-            let raw_pos = read_vec3_f32(&gltf, bin_slice, pos_acc)?;
-            if raw_pos.is_empty() {
-                continue;
-            }
-
-            let raw_norm = attrs
-                .get("NORMAL")
-                .and_then(|v| v.as_u64())
-                .map(|i| read_vec3_f32(&gltf, bin_slice, i as usize))
-                .transpose()?;
-            let raw_uv = attrs
-                .get("TEXCOORD_0")
-                .and_then(|v| v.as_u64())
-                .map(|i| read_vec2_f32(&gltf, bin_slice, i as usize))
-                .transpose()?;
-
-            let raw_joints = attrs
-                .get("JOINTS_0")
-                .and_then(|v| v.as_u64())
-                .map(|i| read_vec4_joints(&gltf, bin_slice, i as usize))
-                .transpose()?;
-            let raw_weights = attrs
-                .get("WEIGHTS_0")
-                .and_then(|v| v.as_u64())
-                .map(|i| read_vec4_weights(&gltf, bin_slice, i as usize))
-                .transpose()?;
-
-            let flat_indices: Vec<u32> = match prim.get("indices").and_then(|v| v.as_u64()) {
-                Some(i) => read_indices(&gltf, bin_slice, i as usize)?,
-                None => (0..raw_pos.len() as u32).collect(),
-            };
-
-            let mut tris: Vec<[u32; 3]> = Vec::new();
-            match mode {
-                4 => {
-                    for chunk in flat_indices.chunks_exact(3) {
-                        tris.push([chunk[0], chunk[1], chunk[2]]);
-                    }
-                }
-                5 => {
-                    if flat_indices.len() >= 3 {
-                        for i in 0..(flat_indices.len() - 2) {
-                            if i % 2 == 0 {
-                                tris.push([flat_indices[i], flat_indices[i + 1], flat_indices[i + 2]]);
-                            } else {
-                                tris.push([flat_indices[i], flat_indices[i + 2], flat_indices[i + 1]]);
-                            }
-                        }
-                    }
-                }
-                6 => {
-                    if flat_indices.len() >= 3 {
-                        for i in 1..(flat_indices.len() - 1) {
-                            tris.push([flat_indices[0], flat_indices[i], flat_indices[i + 1]]);
-                        }
-                    }
-                }
-                _ => {}
-            }
-
-            let max_v = raw_pos.len() as u32;
-            tris.retain(|t| t[0] < max_v && t[1] < max_v && t[2] < max_v);
-            if tris.is_empty() {
-                continue;
-            }
-
-            let use_skin = joint_skin_mats.is_some()
-                && raw_joints.as_ref().map(|j| j.len() == raw_pos.len()).unwrap_or(false)
-                && raw_weights.as_ref().map(|w| w.len() == raw_pos.len()).unwrap_or(false);
-
-            let mut positions = Vec::with_capacity(raw_pos.len());
-            let mut normals = Vec::with_capacity(raw_pos.len());
-            let mut flip_winding = false;
-
-            if use_skin {
-                let skin_mats = joint_skin_mats.as_ref().unwrap();
-                let j_arr = raw_joints.as_ref().unwrap();
-                let w_arr = raw_weights.as_ref().unwrap();
-                let mut neg_det_votes = 0usize;
-
-                for i in 0..raw_pos.len() {
-                    let mut m = Mat4 { cols: [[0.0; 4]; 4] };
-                    let mut w_sum = 0.0;
-                    for slot in 0..4 {
-                        let w = w_arr[i][slot];
-                        if w.abs() > 1e-12 {
-                            if let Some(jm) = skin_mats.get(j_arr[i][slot] as usize) {
-                                add_scaled_mat4(&mut m, jm, w);
-                                w_sum += w;
-                            }
-                        }
-                    }
-                    if w_sum.abs() < 1e-9 {
-                        m = world;
-                    }
-                    if mat4_det3(&m) < 0.0 {
-                        neg_det_votes += 1;
-                    }
-                    let p_gltf = m.transform_point(Vec3::from_array(raw_pos[i]));
-                    positions.push(y_to_z(p_gltf.to_array()));
-
-                    if let Some(ns) = &raw_norm {
-                        if i < ns.len() {
-                            let n_gltf = m.transform_normal(Vec3::from_array(ns[i]));
-                            normals.push(y_to_z(n_gltf.to_array()));
-                        }
-                    }
-                }
-                if neg_det_votes * 2 > raw_pos.len() {
-                    flip_winding = true;
-                }
-            } else {
-                if mat4_det3(&world) < 0.0 {
-                    flip_winding = true;
-                }
-                for (i, &p) in raw_pos.iter().enumerate() {
-                    let p_gltf = world.transform_point(Vec3::from_array(p));
-                    positions.push(y_to_z(p_gltf.to_array()));
-                    if let Some(ns) = &raw_norm {
-                        if i < ns.len() {
-                            let n_gltf = world.transform_normal(Vec3::from_array(ns[i]));
-                            let nz = Vec3::from_array(y_to_z(n_gltf.to_array())).normalized();
-                            normals.push(if nz.length_sq() > 1e-12 {
-                                nz.to_array()
-                            } else {
-                                [0.0, 0.0, 1.0]
-                            });
-                        }
-                    }
-                }
-            }
-
-            if flip_winding {
-                for t in &mut tris {
-                    t.swap(1, 2);
-                }
-            }
-
-            let mut prim_mesh = TriMesh {
-                positions,
-                normals: if normals.len() == raw_pos.len() {
-                    normals
-                } else {
-                    Vec::new()
-                },
-                uvs: match raw_uv {
-                    Some(u) if u.len() == raw_pos.len() => u,
-                    _ => Vec::new(),
-                },
-                indices: tris,
-                skin_joints: Vec::new(),
-                skin_weights: Vec::new(),
-                extra_uvs: Vec::new(),
-                smooth_angle_deg: 35.0,
-            };
-
-            if prim_mesh.normals.is_empty() {
-                prim_mesh.compute_normals(35.0);
-            }
-            if prim_mesh.uvs.is_empty() {
-                prim_mesh.compute_box_uvs();
-            }
-
-            if merged.positions.is_empty() {
-                merged = prim_mesh;
-            } else {
-                merged.merge(&prim_mesh);
-            }
-        }
-    }
-
-    Ok(merged)
+    crate::gltf_import::import_merged_mesh(bytes, None)
 }
 
-/// Pure-Rust `.glb` importer from a file path into a clean NeoBlender Z-up `TriMesh`.
+/// Pure-Rust `.glb` / `.gltf` importer from a file path into one merged NeoBlender Z-up `TriMesh`.
 pub fn import_glb(path: &Path) -> Result<TriMesh, String> {
     let bytes = std::fs::read(path).map_err(|e| format!("Failed to read GLB {}: {}", path.display(), e))?;
-    import_glb_bytes(&bytes)
+    let dir = path
+        .parent()
+        .map(|d| if d.as_os_str().is_empty() { Path::new(".") } else { d });
+    crate::gltf_import::import_merged_mesh(&bytes, dir)
 }
