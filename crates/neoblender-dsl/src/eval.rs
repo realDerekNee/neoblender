@@ -717,8 +717,8 @@ impl SceneSession {
         Ok(())
     }
 
-    /// A light call reuses `id`: a managed light (or rig role) with that id is dropped, so the new definition
-    /// replaces it. Unmanaged lights are left alone (two plain `light_area("k", ...)` calls still make two lights).
+    /// A light call reuses `id`: a managed light (or rig role) with that id stops being managed and its light is
+    /// dropped; [`Self::put_light`] then replaces any other light with that id.
     fn release_managed_light(&mut self, id: &str) {
         let mut owned = false;
         self.managed_lights.retain_mut(|m| match m {
@@ -903,7 +903,7 @@ impl SceneSession {
                     angle_deg: 1.0,
                 },
             };
-            self.scene.lights.push(Light {
+            self.put_light(Light {
                 id: spec.light_id(role),
                 kind,
                 color: [1.0; 3],
@@ -1000,6 +1000,13 @@ impl SceneSession {
                 line: self.line,
             });
         }
+        self.put_light(light);
+    }
+
+    /// Adds `light` where this call stands. A light with the same id is replaced, as an object or a camera
+    /// declared again under its id is: `light_area("key", ...)` twice (or again in a later turn) is one light.
+    fn put_light(&mut self, light: Light) {
+        self.scene.lights.retain(|l| l.id != light.id);
         self.scene.lights.push(light);
     }
 
