@@ -728,6 +728,11 @@ impl Aabb {
         out
     }
 
+    /// Entry distance of `ray` into the box within `[t_min, t_max]`, if it passes through it (slab test).
+    ///
+    /// Along an axis the ray does not move along, `inv_dir` is `+inf`: the slab is `(-inf, inf)` when the
+    /// origin is strictly inside it, empty when outside, and `0 * inf = NaN` on a face, which `max` / `min`
+    /// ignore, so a ray running in a face's plane counts as passing through the box.
     pub fn intersect_ray(&self, ray: &Ray, t_min: f64, t_max: f64) -> Option<f64> {
         let mut t0 = t_min;
         let mut t1 = t_max;
@@ -753,21 +758,22 @@ impl Aabb {
 pub struct Ray {
     pub origin: Vec3,
     pub dir: Vec3,
+    /// `1 / dir` per axis, `+inf` where `dir` is 0 (the slab test in [`Aabb::intersect_ray`] relies on it).
     pub inv_dir: Vec3,
 }
 
 impl Ray {
     #[inline]
     pub fn new(origin: Vec3, dir: Vec3) -> Self {
-        let d = dir.normalized();
+        // -0.0 becomes +0.0, so an axis the ray does not move along always has inv_dir = +inf.
+        let d = dir.normalized() + Vec3::ZERO;
         Self {
             origin,
             dir: d,
-            inv_dir: Vec3::new(
-                if d.x.abs() > 1e-15 { 1.0 / d.x } else { 1e15 },
-                if d.y.abs() > 1e-15 { 1.0 / d.y } else { 1e15 },
-                if d.z.abs() > 1e-15 { 1.0 / d.z } else { 1e15 },
-            ),
+            // Exact reciprocals, infinite for a zero component. A finite stand-in (it was 1e15) turns a box face
+            // that is a hair off the ray's line (a sphere vertex at cos(90°) = 6e-17) into a slab the ray "leaves"
+            // after t = 6e-17 * 1e15 = 0.06, so an axis-aligned ray skipped whole BVH nodes it passes through.
+            inv_dir: Vec3::new(1.0 / d.x, 1.0 / d.y, 1.0 / d.z),
         }
     }
 
@@ -776,32 +782,220 @@ impl Ray {
         self.origin + self.dir * t
     }
 
-    /// Moller-Trumbore ray-triangle intersection returning (t, u, v).
+    /// Watertight ray-triangle intersection (Woop, Benthin and Wald, "Watertight Ray/Triangle Intersection",
+    /// JCGT 2013) returning `(t, u, v)`: the hit is `v0 + u (v1 - v0) + v (v2 - v0)`, either side of the triangle.
+    ///
+    /// The vertices are moved into a frame where the ray runs along +z through the origin, and the three edge
+    /// functions are 2D cross products of those vertices. An edge shared by two triangles gets exactly opposite
+    /// values in both (the same products, subtracted the other way), so a ray through a shared edge or vertex
+    /// hits at least one of the triangles: it cannot slip between them, as Möller-Trumbore's per-triangle
+    /// barycentrics can in floating point (a camera on a sphere's axis aimed at its pole vertex). On an edge or
+    /// vertex every triangle that touches it reports the hit.
     #[inline]
     pub fn intersect_triangle(&self, v0: Vec3, v1: Vec3, v2: Vec3, t_min: f64, t_max: f64) -> Option<(f64, f64, f64)> {
-        let e1 = v1 - v0;
-        let e2 = v2 - v0;
-        let pvec = self.dir.cross(e2);
-        let det = e1.dot(pvec);
-        if det.abs() < 1e-12 {
+        let d = self.dir;
+        // Ray axis: the largest direction component (never 0 for a normalized direction, so inv_dir is exact).
+        let kz = if d.x.abs() >= d.y.abs() && d.x.abs() >= d.z.abs() {
+            0
+        } else if d.y.abs() >= d.z.abs() {
+            1
+        } else {
+            2
+        };
+        let (kx, ky) = ((kz + 1) % 3, (kz + 2) % 3);
+        let sz = self.inv_dir.axis(kz);
+        let (sx, sy) = (d.axis(kx) * sz, d.axis(ky) * sz);
+        let (a, b, c) = (v0 - self.origin, v1 - self.origin, v2 - self.origin);
+        let shear = |p: Vec3| (p.axis(kx) - sx * p.axis(kz), p.axis(ky) - sy * p.axis(kz));
+        let ((ax, ay), (bx, by), (cx, cy)) = (shear(a), shear(b), shear(c));
+        let e0 = cx * by - cy * bx;
+        let e1 = ax * cy - ay * cx;
+        let e2 = bx * ay - by * ax;
+        if (e0 < 0.0 || e1 < 0.0 || e2 < 0.0) && (e0 > 0.0 || e1 > 0.0 || e2 > 0.0) {
             return None;
+        }
+        let det = e0 + e1 + e2;
+        if det == 0.0 || !det.is_finite() {
+            return None; // the ray lies in the triangle's plane (or the triangle is degenerate)
         }
         let inv_det = 1.0 / det;
-        let tvec = self.origin - v0;
-        let u = tvec.dot(pvec) * inv_det;
-        if !(0.0..=1.0).contains(&u) {
-            return None;
-        }
-        let qvec = tvec.cross(e1);
-        let v = self.dir.dot(qvec) * inv_det;
-        if v < 0.0 || u + v > 1.0 {
-            return None;
-        }
-        let t = e2.dot(qvec) * inv_det;
+        let t = (e0 * a.axis(kz) + e1 * b.axis(kz) + e2 * c.axis(kz)) * sz * inv_det;
         if t >= t_min && t <= t_max {
-            Some((t, u, v))
+            Some((t, e1 * inv_det, e2 * inv_det))
         } else {
             None
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Möller-Trumbore, the test this replaced, without its inside test: `(t, u, v)` of the ray meeting the plane.
+    fn moller_trumbore(r: &Ray, v0: Vec3, v1: Vec3, v2: Vec3) -> Option<(f64, f64, f64)> {
+        let (e1, e2) = (v1 - v0, v2 - v0);
+        let p = r.dir.cross(e2);
+        let det = e1.dot(p);
+        if det.abs() < 1e-9 {
+            return None;
+        }
+        let tv = r.origin - v0;
+        let q = tv.cross(e1);
+        Some((e2.dot(q) / det, tv.dot(p) / det, r.dir.dot(q) / det))
+    }
+
+    #[test]
+    fn same_hits_as_moller_trumbore_away_from_edges() {
+        let mut seed = 0x2545_f491_4f6c_dd1du64;
+        let mut rnd = || {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            (seed >> 11) as f64 / (1u64 << 53) as f64 * 2.0 - 1.0
+        };
+        let (mut hits, mut misses) = (0, 0);
+        for _ in 0..50_000 {
+            let mut p = || Vec3::new(rnd(), rnd(), rnd());
+            let (v0, v1, v2) = (p(), p(), p());
+            let o = p() * 3.0;
+            let r = Ray::new(o, (v0 + v1 + v2) / 3.0 + p() * 0.6 - o);
+            let Some((t0, u0, w0)) = moller_trumbore(&r, v0, v1, v2) else {
+                continue;
+            };
+            let margin = u0.min(w0).min(1.0 - u0 - w0);
+            let got = r.intersect_triangle(v0, v1, v2, f64::MIN, f64::MAX);
+            if margin < -1e-9 {
+                assert!(got.is_none(), "hit outside the triangle: {got:?} (margin {margin})");
+                misses += 1;
+            } else if margin > 1e-9 {
+                let (t, u, v) = got.expect("hit inside the triangle");
+                assert!((t - t0).abs() < 1e-9 * (1.0 + t0.abs()), "t {t} vs {t0}");
+                assert!(
+                    (u - u0).abs() < 1e-9 && (v - w0).abs() < 1e-9,
+                    "uv {u},{v} vs {u0},{w0}"
+                );
+                hits += 1;
+            }
+        }
+        assert!(hits > 10_000 && misses > 10_000, "{hits} hits, {misses} misses");
+    }
+
+    #[test]
+    fn axis_aligned_ray_enters_a_box_a_hair_off_its_line() {
+        // A ray along +y on the line x = z = 0, and boxes whose faces are a hair (6e-17, a sphere vertex at
+        // cos(90°)) or exactly on that line: the ray passes through them all the way.
+        let ray = Ray::new(Vec3::new(0.0, -10.0, 0.0), Vec3::new(0.0, 1.0, 0.0));
+        assert_eq!(ray.inv_dir.x, f64::INFINITY);
+        for (lo, hi) in [
+            ([-0.1, -1.0, -0.1], [0.13, -0.9, 6.123e-17]),
+            ([-1.8e-16, -1.0, -0.1], [0.13, -0.9, 0.1]),
+            ([0.0, -1.0, -0.1], [0.13, -0.9, 0.0]),
+        ] {
+            let bb = Aabb {
+                min: Vec3::from_array(lo),
+                max: Vec3::from_array(hi),
+            };
+            let t = bb.intersect_ray(&ray, 0.0, f64::INFINITY);
+            assert_eq!(t, Some(9.0), "{lo:?}..{hi:?}");
+        }
+        let beside = Aabb {
+            min: Vec3::new(1e-16, -1.0, -0.1),
+            max: Vec3::new(0.13, -0.9, 0.1),
+        };
+        assert_eq!(beside.intersect_ray(&ray, 0.0, f64::INFINITY), None);
+        // -0.0 in the direction behaves like +0.0.
+        let neg = Ray::new(Vec3::new(0.0, -10.0, 0.0), Vec3::new(-0.0, 1.0, -0.0));
+        assert_eq!(neg.inv_dir.x, f64::INFINITY);
+    }
+
+    #[test]
+    fn rays_through_a_shared_edge_hit_one_of_its_triangles() {
+        // Two triangles sharing edge (a, b), seen so that they cover both sides of it, and a ray through a point
+        // on the edge (as close as floating point gets). Möller-Trumbore lets a few percent of these through.
+        let mut seed = 0xdead_beef_cafe_f00du64;
+        let mut rnd = || {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            (seed >> 11) as f64 / (1u64 << 53) as f64 * 2.0 - 1.0
+        };
+        let (mut rays, mut mt_missed) = (0, 0);
+        while rays < 20_000 {
+            let s = [1e-3, 1.0, 37.0][rays % 3];
+            let off = Vec3::new(rnd(), rnd(), rnd()) * s * 10.0;
+            let a = Vec3::new(rnd(), rnd(), rnd()) * s + off;
+            let b = Vec3::new(rnd(), rnd(), rnd()) * s + off;
+            let n = Vec3::new(rnd(), rnd(), rnd());
+            let side = (b - a).cross(n).normalized();
+            let c = (a + b) * 0.5 + side * s * (0.3 + rnd().abs()) + n * s * 0.2 * rnd();
+            let d = (a + b) * 0.5 - side * s * (0.3 + rnd().abs()) + n * s * 0.2 * rnd();
+            let p = a + (b - a) * (0.05 + 0.9 * rnd().abs());
+            let o = p + Vec3::new(rnd(), rnd(), rnd()).normalized() * s * 5.0;
+            let (sc, sd) = ((b - a).cross(c - a).dot(o - a), (b - a).cross(d - a).dot(o - a));
+            let k = 1e-6 * s * s * s;
+            if !(sc * sd < 0.0 && sc.abs() > k && sd.abs() > k) {
+                continue; // both triangles on one side of the edge as seen from o: a miss can be right
+            }
+            rays += 1;
+            let r = Ray::new(o, p - o);
+            let inside = |v0, v1, v2| {
+                moller_trumbore(&r, v0, v1, v2)
+                    .is_some_and(|(t, u, v)| t >= 0.0 && u >= 0.0 && v >= 0.0 && u + v <= 1.0)
+            };
+            mt_missed += (!inside(a, b, c) && !inside(b, a, d)) as usize;
+            let hit = r.intersect_triangle(a, b, c, 0.0, f64::INFINITY).is_some()
+                || r.intersect_triangle(b, a, d, 0.0, f64::INFINITY).is_some();
+            assert!(
+                hit,
+                "ray {r:?} slipped between ({a:?}, {b:?}, {c:?}) and ({b:?}, {a:?}, {d:?})"
+            );
+        }
+        assert!(
+            mt_missed > 100,
+            "the configuration must be one Möller-Trumbore gets wrong: {mt_missed}"
+        );
+    }
+
+    #[test]
+    fn rays_through_shared_vertices_and_edges_do_not_slip_through() {
+        // A fan of triangles around a vertex, at awkward coordinates, and rays aimed exactly at the vertex and
+        // through points on the shared edges, from many directions: every ray hits at least one triangle.
+        let c = Vec3::new(0.3141592653589793, -1.7320508075688772, 2.618033988749895);
+        let n = 7;
+        let rim: Vec<Vec3> = (0..n)
+            .map(|k| {
+                let a = k as f64 / n as f64 * std::f64::consts::TAU + 0.1;
+                c + Vec3::new(a.cos() * 0.37, a.sin() * 0.41, (a * 3.0).sin() * 0.05)
+            })
+            .collect();
+        let tris: Vec<[Vec3; 3]> = (0..n).map(|k| [c, rim[k], rim[(k + 1) % n]]).collect();
+        let mut seed = 0x9e37_79b9_7f4a_7c15u64;
+        let mut rnd = || {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            (seed >> 11) as f64 / (1u64 << 53) as f64 * 2.0 - 1.0
+        };
+        let mut aims = vec![c];
+        for k in 0..n {
+            for f in [0.25, 0.5, 0.9] {
+                aims.push(c + (rim[k] - c) * f);
+            }
+        }
+        for aim in aims {
+            for _ in 0..2_000 {
+                let dir = Vec3::new(rnd(), rnd(), rnd() + 1.5);
+                // Origin chosen so that origin + t * dir lands on `aim` in the ray's own frame: along an axis.
+                for axis_aligned in [false, true] {
+                    let d = if axis_aligned { Vec3::new(0.0, 0.0, -1.0) } else { -dir };
+                    let r = Ray::new(aim - d.normalized() * 4.0, d);
+                    let hit = tris
+                        .iter()
+                        .any(|t| r.intersect_triangle(t[0], t[1], t[2], 0.0, f64::INFINITY).is_some());
+                    assert!(hit, "ray {r:?} toward {aim:?} slipped through");
+                }
+            }
         }
     }
 }
