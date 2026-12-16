@@ -22,6 +22,8 @@ Unsupported operations are deliberately not silently emulated. The historical co
 
 For isolated local Blender sessions, set `NEOBLENDER_BLENDER_SOCKET=/tmp/neoblender-example.sock`. Unix-domain socket paths have a small platform-specific maximum length; the bridge rejects overlong paths before launching a daemon and reaps a newly launched daemon if startup fails.
 
+Corpus provenance: `bench/bpy_compat_bench.py` collects `bench/eval/results/*/responses/*/*/bpy/*.md`. Of the 889 files, 687 are bpy answers by four Claude models (Fable 5.2, Opus 5.5, Sonnet 5.5, Haiku 5.5) to the project's own 24 eval tasks (runs `sub_pilot_v1`, `sub_v2`, `sub_v3`; the bpy replies repeat across the last two) and 202 are replay files from `make_replay.py` (reference, near and deliberately broken variants). No script comes from outside the project and there is no held-out set, and native support was developed against this corpus: coverage numbers measure in-distribution agent output, not bpy in general.
+
 R13 offline inventory (889 files, 875 parseable, 363 unique scripts): 322 native kernel passes (88.71%), up from 304 (83.75%). 18 additional scripts received real resident-Blender geometry checks. Remaining largest blocker: armatures/IK (14 distinct scripts). Deprecated/nonexistent operators and invalid scripts remain rejected; do not change the denominator or claim their compatibility.
 
 ### R15 explicit armature weights

@@ -1043,3 +1043,32 @@ MIS renders agree. The difference is in what Cycles 5.3 evaluates:
   `metal_pt.metal` `eval_lobe` (glass branch; Metal also takes the light list and
   `env_entry` from Rust, so the constant-world rule needs no kernel change).
 
+
+## Imported assets: glTF / OBJ materials and textures (shared IR; no device code)
+
+`load()` imports glTF (`.glb`, `.gltf`) and OBJ + MTL materials into the existing `Material` /
+`MaterialMaps` IR (`crates/neoblender-export/src/gltf_import.rs`, `obj_stl.rs`), so CPU, Metal and CUDA
+render them through the image-map path they already share. The conventions that matter for parity with
+Blender's own importers + Cycles:
+
+- **UVs and orientation.** glTF UVs are stored as they are (v down from the image's first row,
+  `flip_y = false`); OBJ UVs are v up (`flip_y = true`). `KHR_texture_transform` becomes the column-major
+  `ImageMap.transform` `T(offset) R(rotation) S(scale)`; the GLB exporter folds a `flip_y` map back into it.
+- **Normal maps.** glTF's green axis points up the image. NeoBlender's tangent frame follows `+dP/dv` of the
+  map UV (image down for glTF UVs), so glTF maps get `normal_scale = [s, -s]` (three.js does the same for glTF
+  without tangents); OBJ maps keep `[s, s]`. Tangents are per triangle from the UVs (no MikkTSpace).
+- **Occlusion** is imported (`MaterialMaps.ao_indirect_only`) and written back on export, but not applied:
+  glTF occlusion scales indirect light only, which the path tracer computes, and Blender's importer leaves it
+  unconnected as well. three.js captures keep the old albedo modulation.
+- **Normals.** Authored vertex normals (`TriMesh::source_normals`) are the corner normals (CPU/GPU packing in
+  `bvh.rs`), custom split normals in the `.blend`, and the exported glTF normals; no angle rule.
+- **Image decoding.** PNG and JPEG (baseline / progressive), detected from the bytes. WebP, KTX2/Basis, DDS,
+  AVIF, TGA, EXR textures are reported and fall back to the material factors.
+- **Known difference.** Cycles interpolates 8-bit sRGB textures in sRGB and converts afterwards
+  (`svm_image_texture`, `NODE_IMAGE_COMPRESS_AS_SRGB`); NeoBlender converts texels to linear first (what
+  WebGL does). High-contrast texture edges are slightly brighter in NeoBlender; on the DamagedHelmet the
+  low-pass bias is ≤ 8/255 at the emissive HUD lines and ~0 elsewhere.
+
+Measured (800×600, 4096 spp, no denoiser, HDRI `studio_small_09`, Metal vs Cycles Metal): DamagedHelmet
+46.5 dB (Cycles seed-to-seed 52.3 dB), Poly Haven apple `.gltf` with a 90° HDRI rotation 52.1 dB (59.7 dB).
+Cycles on Blender's own glTF import vs Cycles on NeoBlender's `.blend` export: 67.3 / 78.4 dB at 1024 spp.
