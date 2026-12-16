@@ -1397,6 +1397,7 @@ for name in ("_base.png", "_orm.png", "_normal.png", "_emission.png"):
 vs = sc.view_settings
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from tonemap_lut import write_lut  # noqa: E402
+from planar import planar_materials  # noqa: E402
 
 tonemap = write_lut(sc, os.path.join(OUT, "tonemap.png"))
 info = {
@@ -1411,6 +1412,8 @@ info = {
     "view": {"transform": vs.view_transform, "look": vs.look, "exposure": vs.exposure, "gamma": vs.gamma},
     # The view as a lookup table (tonemap_lut.py): viewers show exactly Blender's colour management.
     "tonemap": tonemap,
+    # Wet ground and other flat, smooth materials the viewer mirrors the scene in (planar.py).
+    "planar": {"materials": [] if animated else planar_materials(sc, meshes)},
     "camera": camera,
     "unit_scale": sc.unit_settings.scale_length,
     "path": {"step": PATH_STEP, "fields": "frame,pos3,fwd3,up3,fov_y_deg,focus,fstop", "keys": path},
