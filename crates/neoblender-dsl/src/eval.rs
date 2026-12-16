@@ -289,9 +289,33 @@ pub struct SceneSession {
     /// Scene objects consumed by name into another object (first use per object). Lint warns when one is still
     /// visible: a named cutter stays in the scene and fills its hole, a merged part doubles the result.
     helpers: BTreeMap<String, HelperUse>,
+    /// `expect(...)` declarations, verified on demand ([`Self::verify_expectations`]); kept across incremental
+    /// evaluations (an identical re-declaration replaces the earlier one) and cleared by a reset.
+    expectations: Vec<Expectation>,
     /// What the script asked for but did not fully get (e.g. `load()` parts of an asset that were not
     /// imported). Reported next to the summary; reset with the scene.
     warnings: Vec<String>,
+    /// Lights placed by role (`light_rig`) or by effect (`light_*(highlight= | direct= | shadow=)`). Their lights
+    /// are in `scene.lights` from the call on and get their pose and power at the end of every `eval_script`, from
+    /// the finished scene (so later objects, cameras and auto-framing count, and later turns move them along).
+    managed_lights: Vec<ManagedLight>,
+    /// Line of the statement being evaluated, for errors raised when managed lights resolve after the script.
+    line: usize,
+}
+
+/// A light (or rig of lights) resolved from the finished scene; see [`SceneSession::resolve_managed_lights`].
+#[derive(Debug, Clone)]
+enum ManagedLight {
+    Rig {
+        spec: LightRigSpec,
+        line: usize,
+    },
+    Effect {
+        id: String,
+        call: &'static str,
+        placement: EffectPlacement,
+        line: usize,
+    },
 }
 
 /// How a named scene object was consumed.
@@ -336,7 +360,10 @@ impl SceneSession {
             inst_counter: 0,
             light_counter: 0,
             helpers: BTreeMap::new(),
+            expectations: Vec::new(),
             warnings: Vec::new(),
+            managed_lights: Vec::new(),
+            line: 0,
         }
     }
 
@@ -470,7 +497,9 @@ impl SceneSession {
         self.inst_counter = 0;
         self.light_counter = 0;
         self.helpers.clear();
+        self.expectations.clear();
         self.warnings.clear();
+        self.managed_lights.clear();
     }
 
     /// Scene lint (`neoblender_kernel::analyze_scene_lint`) plus session-level warnings: named objects that were consumed
@@ -574,16 +603,66 @@ impl SceneSession {
         } else {
             self.state_copy()
         };
+        let declared_before = self.expectations.len();
         for stmt in stmts {
             if let Err(e) = self.exec_stmt(&stmt) {
                 self.restore_state(before);
                 return Err(e);
             }
         }
+        // Lights placed by role / effect first, so expectations see (and are verified on) the finished scene.
+        if let Err(e) = self
+            .resolve_managed_lights()
+            .and_then(|()| self.settle_expectations(declared_before))
+        {
+            self.restore_state(before);
+            return Err(e);
+        }
         let curr = SceneSummary::from_scene(&self.scene);
         let diff = SceneDiff::compute(&prev, &curr);
         self.last_summary = curr.clone();
         Ok((curr, diff))
+    }
+
+    /// Expectations declared with `expect(...)` so far.
+    pub fn expectations(&self) -> &[Expectation] {
+        &self.expectations
+    }
+
+    /// Verify every declared expectation on the current scene (each at its own `frame=`, else `frame`, else the
+    /// timeline start); `None` when none were declared, so scripts without `expect` report nothing new.
+    pub fn verify_expectations(&self, frame: Option<f64>) -> Option<ExpectReport> {
+        (!self.expectations.is_empty()).then(|| verify_expectations(&self.scene, &self.expectations, frame))
+    }
+
+    /// After a script ran: the objects and cameras its new expectations name must exist now (they may be defined
+    /// after the `expect` line); then an identical re-declaration replaces the earlier one. Expectations from
+    /// earlier calls are not re-checked here: if their object was deleted since, they fail when verified.
+    fn settle_expectations(&mut self, first_new: usize) -> Result<(), String> {
+        for e in &self.expectations[first_new..] {
+            let what = format!("L{}: expect(\"{}\")", e.line, e.kind().name());
+            let names_object = !matches!(e.spec, ExpectSpec::Count { .. });
+            for s in e.subjects() {
+                if names_object && !s.contains('*') && !self.scene.objects.contains_key(s) {
+                    let ids: Vec<&str> = self.scene.objects.keys().map(|k| k.as_str()).collect();
+                    return Err(format!("{what}: {}", unknown_with_hint("object", s, &ids)));
+                }
+            }
+            if let ExpectSpec::InFrame { cam: Some(c), .. } = &e.spec {
+                if !self.scene.cameras.iter().any(|x| x.id == *c) {
+                    let ids: Vec<&str> = self.scene.cameras.iter().map(|x| x.id.as_str()).collect();
+                    return Err(format!("{what}: {}", unknown_with_hint("camera", c, &ids)));
+                }
+            }
+        }
+        let all = std::mem::take(&mut self.expectations);
+        self.expectations = all
+            .iter()
+            .enumerate()
+            .filter(|(i, e)| !all[i + 1..].iter().any(|later| later.same_check(e)))
+            .map(|(_, e)| e.clone())
+            .collect();
+        Ok(())
     }
 
     /// Delta-first observation since the previous turn.
@@ -594,7 +673,340 @@ impl SceneSession {
         (curr, diff)
     }
 
+    /// Poses (and with `irradiance=` / `key=`, powers) every managed light from the finished scene: subject boxes and
+    /// the camera at the timeline's start frame. Their lights already sit in `scene.lights` (placeholders from the
+    /// call); each is the last light with its id.
+    fn resolve_managed_lights(&mut self) -> Result<(), String> {
+        if self.managed_lights.is_empty() {
+            return Ok(());
+        }
+        let ev = evaluate_frame(&self.scene, self.scene.timeline.start_frame as f64);
+        let mut resolved: Vec<Light> = Vec::new();
+        for m in &self.managed_lights {
+            match m {
+                ManagedLight::Rig { spec, line } => resolved.extend(
+                    resolve_light_rig(&self.scene, &ev, spec)
+                        .map_err(|e| format!("L{line}: light_rig(id=\"{}\"): {e}", spec.id))?,
+                ),
+                ManagedLight::Effect {
+                    id,
+                    call,
+                    placement,
+                    line,
+                } => {
+                    let placed = place_by_effect(&self.scene, &ev, placement)
+                        .map_err(|e| format!("L{line}: {call}(\"{id}\"): {e}"))?;
+                    let mut light = self
+                        .scene
+                        .lights
+                        .iter()
+                        .rev()
+                        .find(|l| &l.id == id)
+                        .cloned()
+                        .ok_or_else(|| format!("L{line}: {call}(\"{id}\"): light missing"))?;
+                    apply_placement(&mut light, &placed, placement.irradiance);
+                    resolved.push(light);
+                }
+            }
+        }
+        for light in resolved {
+            if let Some(slot) = self.scene.lights.iter_mut().rev().find(|l| l.id == light.id) {
+                *slot = light;
+            }
+        }
+        Ok(())
+    }
+
+    /// A light call reuses `id`: a managed light (or rig role) with that id is dropped, so the new definition
+    /// replaces it. Unmanaged lights are left alone (two plain `light_area("k", ...)` calls still make two lights).
+    fn release_managed_light(&mut self, id: &str) {
+        let mut owned = false;
+        self.managed_lights.retain_mut(|m| match m {
+            ManagedLight::Rig { spec, .. } => {
+                let before = spec.roles.len();
+                let rig = spec.id.clone();
+                spec.roles.retain(|&r| format!("{rig}_{}", r.name()) != id);
+                owned |= spec.roles.len() != before;
+                !spec.roles.is_empty()
+            }
+            ManagedLight::Effect { id: own, .. } => {
+                let mine = own == id;
+                owned |= mine;
+                !mine
+            }
+        });
+        if owned {
+            if let Some(i) = self.scene.lights.iter().rposition(|l| l.id == id) {
+                self.scene.lights.remove(i);
+            }
+        }
+    }
+
+    /// `light_rig(subject, roles=, side=, type=, key=, temp=, cam=, dist=, id=)`: validates the call and adds
+    /// placeholder lights `<id>_<role>`, posed and powered by [`Self::resolve_managed_lights`].
+    fn light_rig(&mut self, a: &EvalArgs) -> Result<Value, String> {
+        const ARGS: &[&str] = &[
+            "subject",
+            "roles",
+            "side",
+            "type",
+            "key",
+            "irradiance",
+            "temp",
+            "cam",
+            "dist",
+            "id",
+        ];
+        let mut names: Vec<&String> = a.kw.keys().collect();
+        names.sort();
+        if let Some(bad) = names.into_iter().find(|k| !ARGS.contains(&k.as_str())) {
+            return Err(format!("light_rig: {}", unknown_with_hint("argument", bad, ARGS)));
+        }
+        if a.pos.len() > 1 {
+            return Err(
+                "light_rig takes one positional argument (the subject); name the others (roles=, side=, ...)".into(),
+            );
+        }
+        let as_name = |v: &Value| -> Result<String, String> {
+            match v {
+                Value::String(s) | Value::ObjectRef(s) => Ok(s.clone()),
+                Value::Mesh(_) => Err(
+                    "light_rig: subject must be a scene object (an unnamed or `_helper` mesh is not in the scene)"
+                        .into(),
+                ),
+                other => Err(format!(
+                    "light_rig: subject must be \"all\", an object or a list of objects, got {}",
+                    other.kind_name()
+                )),
+            }
+        };
+        let mut subject = match a.get(0, "subject") {
+            None => Vec::new(),
+            Some(Value::List(xs) | Value::Tuple(xs)) => xs.iter().map(as_name).collect::<Result<Vec<_>, _>>()?,
+            Some(v) => vec![as_name(v)?],
+        };
+        if subject.iter().any(|s| s == "all") {
+            subject.clear();
+        }
+        let role_names: Vec<String> = match a.kw.get("roles") {
+            None => vec!["key".into(), "fill".into(), "rim".into()],
+            Some(Value::List(xs) | Value::Tuple(xs)) => {
+                xs.iter().map(|x| x.as_str("roles")).collect::<Result<_, _>>()?
+            }
+            Some(v) => v
+                .as_str("roles")?
+                .split(|c: char| c == ',' || c.is_whitespace())
+                .filter(|s| !s.is_empty())
+                .map(String::from)
+                .collect(),
+        };
+        let mut roles = Vec::new();
+        for r in &role_names {
+            if r.eq_ignore_ascii_case("all") {
+                roles.extend(RigRole::ALL);
+                continue;
+            }
+            let names: Vec<&str> = RigRole::ALL.iter().map(|r| r.name()).collect();
+            roles
+                .push(RigRole::parse(r).ok_or_else(|| format!("light_rig: {}", unknown_with_hint("role", r, &names)))?);
+        }
+        roles.sort();
+        roles.dedup();
+        if roles.is_empty() {
+            return Err("light_rig: roles= is empty (use e.g. \"key,fill,rim\" or \"all\")".into());
+        }
+        let key_right = match a.str_or(99, "side", "right")?.to_ascii_lowercase().as_str() {
+            "right" => true,
+            "left" => false,
+            other => {
+                return Err(format!(
+                    "light_rig: side=\"{other}\": use \"right\" or \"left\" (the key's side as the camera sees it)"
+                ))
+            }
+        };
+        let ty = a.str_or(99, "type", "area")?;
+        let light_type = RigLightType::parse(&ty).ok_or_else(|| {
+            format!(
+                "light_rig: {}",
+                unknown_with_hint("light type", &ty, &["area", "spot", "point", "sun"])
+            )
+        })?;
+        let key_irradiance = match a.kw.get("key").or_else(|| a.kw.get("irradiance")) {
+            Some(v) => v.as_f64("key")?,
+            None => 3.0,
+        };
+        if !(key_irradiance > 0.0 && key_irradiance.is_finite()) {
+            return Err(format!("light_rig: key={key_irradiance}: the key irradiance must be positive (W/m^2; 3 is about Blender's Sun at strength 3)"));
+        }
+        let temperature_k = a.kw.get("temp").map(|v| v.as_f64("temp")).transpose()?;
+        if let Some(t) = temperature_k {
+            if !(1000.0..=40000.0).contains(&t) {
+                return Err(format!("light_rig: temp={t}: give a color temperature in Kelvin, 1000..40000 (e.g. 3200 tungsten, 5600 daylight)"));
+            }
+        }
+        let camera = a.kw.get("cam").map(|v| v.as_str("cam")).transpose()?;
+        let distance = a.f64_or(99, "dist", 3.0)?;
+        if !(distance > 1.0 && distance.is_finite()) {
+            return Err(format!("light_rig: dist={distance}: the distance is in subject radii and must be more than 1 (outside the subject)"));
+        }
+        let id = a.str_or(99, "id", "rig")?;
+        if id.is_empty() {
+            return Err("light_rig: id= must not be empty".into());
+        }
+        let spec = LightRigSpec {
+            id: id.clone(),
+            subject,
+            roles,
+            key_right,
+            light_type,
+            key_irradiance,
+            temperature_k,
+            camera,
+            distance,
+        };
+        // Re-applying a rig replaces it: its old lights go, its new ones are placed where this call stands.
+        let old: Vec<String> = self
+            .managed_lights
+            .iter()
+            .filter_map(|m| match m {
+                ManagedLight::Rig { spec, .. } if spec.id == id => {
+                    Some(spec.roles.iter().map(|&r| spec.light_id(r)).collect::<Vec<_>>())
+                }
+                _ => None,
+            })
+            .flatten()
+            .collect();
+        for lid in old
+            .iter()
+            .chain(spec.roles.iter().map(|&r| spec.light_id(r)).collect::<Vec<_>>().iter())
+        {
+            self.release_managed_light(lid);
+        }
+        for &role in &spec.roles {
+            // Placeholder: posed and powered at the end of the script.
+            let (position, target) = ([0.0, 0.0, 1.0], [0.0; 3]);
+            let kind = match light_type {
+                RigLightType::Area => LightKind::Area {
+                    position,
+                    target,
+                    size: [1.0, 1.0],
+                },
+                RigLightType::Spot => LightKind::Spot {
+                    position,
+                    target,
+                    spot_deg: 45.0,
+                    blend: RIG_SPOT_BLEND,
+                },
+                RigLightType::Point => LightKind::Point { position, radius: 0.1 },
+                RigLightType::Sun => LightKind::Sun {
+                    direction: [0.0, 0.0, -1.0],
+                    angle_deg: 1.0,
+                },
+            };
+            self.scene.lights.push(Light {
+                id: spec.light_id(role),
+                kind,
+                color: [1.0; 3],
+                energy: 0.0,
+            });
+        }
+        self.managed_lights.push(ManagedLight::Rig { spec, line: self.line });
+        Ok(Value::Unit)
+    }
+
+    /// The `highlight=` / `direct=` / `shadow=` (+ `caster=`, `dist=`, `irradiance=`, `cam=`) arguments of a
+    /// `light_*` call. `places` names the call's own placement arguments (`pos`, `target`, `dir`), which conflict.
+    fn effect_args(&self, a: &EvalArgs, call: &str, places: &[&str]) -> Result<Option<EffectPlacement>, String> {
+        let target = |key: &str| -> Result<EffectTarget, String> {
+            match &a.kw[key] {
+                Value::String(s) | Value::ObjectRef(s) => Ok(EffectTarget::Object(s.clone())),
+                v @ (Value::Tuple(_) | Value::List(_)) => Ok(EffectTarget::Point(v.as_vec3(key)?)),
+                Value::Mesh(_) => Err(format!(
+                    "{call}: {key}= needs a scene object or a point (x,y,z); an unnamed or `_helper` mesh is not in the scene"
+                )),
+                other => Err(format!(
+                    "{call}: {key}= needs a scene object or a point (x,y,z), got {}",
+                    other.kind_name()
+                )),
+            }
+        };
+        let given: Vec<&str> = ["highlight", "direct", "shadow"]
+            .into_iter()
+            .filter(|k| a.kw.contains_key(*k))
+            .collect();
+        let Some(&effect) = given.first() else {
+            if let Some(k) = ["caster", "dist", "irradiance", "cam"]
+                .iter()
+                .find(|k| a.kw.contains_key(**k))
+            {
+                return Err(format!(
+                    "{call}: {k}= only applies when the light is placed by effect (highlight=, direct= or shadow=)"
+                ));
+            }
+            return Ok(None);
+        };
+        if given.len() > 1 {
+            return Err(format!(
+                "{call}: give one of highlight=, direct=, shadow= (got {})",
+                given.join(" and ")
+            ));
+        }
+        if let Some(k) = places.iter().find(|k| a.kw.contains_key(**k)) {
+            return Err(format!("{call}: {k}= and {effect}= both place the light; give one"));
+        }
+        let effect = match effect {
+            "highlight" => LightEffect::Highlight(target("highlight")?),
+            "direct" => LightEffect::Direct(target("direct")?),
+            _ => {
+                if !a.kw.contains_key("caster") {
+                    return Err(format!(
+                        "{call}: shadow= needs caster=<object> (whose shadow falls on the point)"
+                    ));
+                }
+                LightEffect::Shadow {
+                    at: target("shadow")?,
+                    caster: target("caster")?,
+                }
+            }
+        };
+        if a.kw.contains_key("caster") && !matches!(effect, LightEffect::Shadow { .. }) {
+            return Err(format!("{call}: caster= only applies with shadow="));
+        }
+        let irradiance = a.kw.get("irradiance").map(|v| v.as_f64("irradiance")).transpose()?;
+        if let Some(e) = irradiance {
+            if !(e > 0.0 && e.is_finite()) {
+                return Err(format!("{call}: irradiance={e} must be positive (W/m^2 at the point)"));
+            }
+            if a.kw.contains_key("energy") {
+                return Err(format!("{call}: give energy= or irradiance=, not both"));
+            }
+        }
+        Ok(Some(EffectPlacement {
+            effect,
+            distance: a.kw.get("dist").map(|v| v.as_f64("dist")).transpose()?,
+            irradiance,
+            camera: a.kw.get("cam").map(|v| v.as_str("cam")).transpose()?,
+        }))
+    }
+
+    /// Adds a `light_*` light: plain, or placed by effect (resolved at the end of the script).
+    fn push_light(&mut self, call: &'static str, light: Light, effect: Option<EffectPlacement>) {
+        self.release_managed_light(&light.id);
+        if let Some(placement) = effect {
+            self.managed_lights.push(ManagedLight::Effect {
+                id: light.id.clone(),
+                call,
+                placement,
+                line: self.line,
+            });
+        }
+        self.scene.lights.push(light);
+    }
+
     fn exec_stmt(&mut self, stmt: &Stmt) -> Result<(), String> {
+        match stmt {
+            Stmt::Assign { line, .. } | Stmt::Expr { line, .. } | Stmt::RigBlock { line, .. } => self.line = *line,
+        }
         match stmt {
             Stmt::Assign { name, expr, line } => {
                 // `new = old | ... | merge(x) | ...`: remember `old` as consumed (lint: still visible?).
@@ -1006,6 +1418,229 @@ impl SceneSession {
         Ok(EvalArgs { pos, kw })
     }
 
+    /// An object named by `expect(...)`: a variable holding an object, an id or `*` pattern string, or a name the
+    /// script defines later (checked once the whole script has run).
+    fn expect_subject(&mut self, e: &Expr) -> Result<String, String> {
+        if let Expr::Ident(name) = e {
+            return match self.vars.get(name) {
+                Some(Value::ObjectRef(id) | Value::String(id)) => Ok(id.clone()),
+                Some(Value::Mesh(_)) => Err(format!(
+                    "expect: `{name}` is a hidden helper mesh, not a scene object; name an object (no leading `_`), an instance id, or a pattern such as \"bolt_*\""
+                )),
+                Some(other) => Err(format!("expect: `{name}` is a {}, not an object", other.kind_name())),
+                None => Ok(name.clone()),
+            };
+        }
+        match self.eval_expr(e)? {
+            Value::String(s) | Value::ObjectRef(s) => Ok(s),
+            Value::Mesh(_) => Err("expect: an inline mesh is not a scene object; assign it to a name first".into()),
+            other => Err(format!("expect: expected an object name, got {}", other.kind_name())),
+        }
+    }
+
+    /// `expect(kind, ...)`: records a declared check; it is verified after the whole script is built, so it may
+    /// name objects defined further down. See [`Self::verify_expectations`]. The design follows angelo's declared
+    /// expected checks (GPL-3.0-or-later; design only, no code; see `THIRD_PARTY_NOTICES.md`).
+    fn record_expect(&mut self, raw: &[Arg], line: usize) -> Result<Value, String> {
+        let kinds = ExpectKind::NAMES.join(", ");
+        let pos: Vec<&Expr> = raw.iter().filter(|a| a.name.is_none()).map(|a| &a.value).collect();
+        let Some(kind_expr) = pos.first() else {
+            return Err(format!(
+                "expect needs a kind first, e.g. expect(\"touch\", a, b); kinds: {kinds}"
+            ));
+        };
+        let kind_name = self.eval_expr(kind_expr)?.as_str("expect kind")?;
+        let kind = ExpectKind::parse(&kind_name).ok_or_else(|| {
+            format!(
+                "{}; kinds: {kinds}",
+                unknown_with_hint("expect kind", &kind_name, ExpectKind::NAMES)
+            )
+        })?;
+        let label = format!("expect(\"{}\")", kind.name());
+        let (usage, positional, allowed): (&str, std::ops::RangeInclusive<usize>, &[&str]) = match kind {
+            ExpectKind::Touch => ("expect(\"touch\", a, b, tol=)", 2..=2, &["tol", "frame"]),
+            ExpectKind::Gap => (
+                "expect(\"gap\", a, b, min=, max=, tol=)",
+                2..=2,
+                &["min", "max", "tol", "frame"],
+            ),
+            ExpectKind::Apart => ("expect(\"apart\", a, b, tol=)", 2..=2, &["tol", "frame"]),
+            ExpectKind::Inside => ("expect(\"inside\", a, b, tol=)", 2..=2, &["tol", "frame"]),
+            ExpectKind::Size => (
+                "expect(\"size\", a, x=, y=, z=, tol=)",
+                1..=1,
+                &["x", "y", "z", "tol", "frame"],
+            ),
+            ExpectKind::Pos => (
+                "expect(\"pos\", a, x=, y=, z=, anchor=\"center\"|\"bottom\"|\"top\", tol=)",
+                1..=1,
+                &["x", "y", "z", "anchor", "tol", "frame"],
+            ),
+            ExpectKind::Watertight => ("expect(\"watertight\", a)", 1..=1, &["frame"]),
+            ExpectKind::Check => (
+                "expect(\"check\", [a], profile=\"general\"|\"game\"|\"print\")",
+                0..=1,
+                &["profile", "frame"],
+            ),
+            ExpectKind::InFrame => (
+                "expect(\"in_frame\", a, cam=, aspect=)",
+                1..=1,
+                &["cam", "aspect", "frame"],
+            ),
+            ExpectKind::Count => ("expect(\"count\", n, [pattern], tag=)", 1..=2, &["tag", "frame"]),
+            ExpectKind::Material => ("expect(\"material\", a, \"name\")", 2..=2, &["frame"]),
+        };
+        let rest = &pos[1..];
+        if !positional.contains(&rest.len()) {
+            let (lo, hi) = (*positional.start(), *positional.end());
+            let want = if lo == hi {
+                lo.to_string()
+            } else {
+                format!("{lo} to {hi}")
+            };
+            return Err(format!(
+                "{label} takes {want} positional argument(s) after the kind, got {}; usage: {usage}",
+                rest.len()
+            ));
+        }
+        let mut kw: HashMap<&str, Value> = HashMap::new();
+        for a in raw {
+            if let Some(k) = a.name.as_deref() {
+                if !allowed.contains(&k) {
+                    return Err(format!(
+                        "{}; usage: {usage} (frame= works for every kind)",
+                        unknown_with_hint(&format!("{label} argument"), k, allowed)
+                    ));
+                }
+                let v = self.eval_expr(&a.value)?;
+                kw.insert(k, v);
+            }
+        }
+        let num = |k: &str| -> Result<Option<f64>, String> {
+            match kw.get(k) {
+                None => Ok(None),
+                Some(v) => {
+                    let x = v.as_f64(&format!("{label} {k}"))?;
+                    if x.is_finite() {
+                        Ok(Some(x))
+                    } else {
+                        Err(format!("{label}: {k} must be a finite number"))
+                    }
+                }
+            }
+        };
+        let frame = num("frame")?;
+        let tol = num("tol")?;
+        if tol.is_some_and(|t| t < 0.0) {
+            return Err(format!("{label}: tol must be >= 0"));
+        }
+        let xyz = [num("x")?, num("y")?, num("z")?];
+        if matches!(kind, ExpectKind::Size | ExpectKind::Pos) && xyz.iter().all(|v| v.is_none()) {
+            return Err(format!("{label} needs at least one of x=, y=, z=; usage: {usage}"));
+        }
+        if kind == ExpectKind::Size && xyz.iter().flatten().any(|v| *v < 0.0) {
+            return Err(format!("{label}: sizes must be >= 0"));
+        }
+        let spec = match kind {
+            ExpectKind::Touch | ExpectKind::Gap | ExpectKind::Apart | ExpectKind::Inside => {
+                let (a, b) = (self.expect_subject(rest[0])?, self.expect_subject(rest[1])?);
+                if a == b && !a.contains('*') {
+                    return Err(format!("{label} needs two different objects (got '{a}' twice)"));
+                }
+                match kind {
+                    ExpectKind::Touch => ExpectSpec::Touch { a, b, tol },
+                    ExpectKind::Apart => ExpectSpec::Apart { a, b, tol },
+                    ExpectKind::Inside => ExpectSpec::Inside { a, b, tol },
+                    _ => {
+                        let (min, max) = (num("min")?, num("max")?);
+                        match (min, max) {
+                            (None, None) => {
+                                return Err(format!("{label} needs min= and/or max= (scene units); usage: {usage}"))
+                            }
+                            (Some(lo), Some(hi)) if lo > hi => {
+                                return Err(format!("{label}: min ({lo}) is greater than max ({hi})"))
+                            }
+                            (None, Some(hi)) if hi < 0.0 => {
+                                return Err(format!(
+                                    "{label}: max ({hi}) is below the default min 0; give min= (negative = overlap) too"
+                                ))
+                            }
+                            _ => {}
+                        }
+                        ExpectSpec::Gap { a, b, min, max, tol }
+                    }
+                }
+            }
+            ExpectKind::Size => ExpectSpec::Size {
+                a: self.expect_subject(rest[0])?,
+                want: xyz,
+                tol,
+            },
+            ExpectKind::Pos => {
+                let anchor = match kw.get("anchor") {
+                    None => Anchor::default(),
+                    Some(v) => {
+                        let s = v.as_str("anchor")?;
+                        Anchor::parse(&s)
+                            .ok_or_else(|| format!("{label}: unknown anchor '{s}' (use center, bottom or top)"))?
+                    }
+                };
+                ExpectSpec::Pos {
+                    a: self.expect_subject(rest[0])?,
+                    want: xyz,
+                    anchor,
+                    tol,
+                }
+            }
+            ExpectKind::Watertight => ExpectSpec::Watertight {
+                a: self.expect_subject(rest[0])?,
+            },
+            ExpectKind::Check => {
+                let profile = match kw.get("profile") {
+                    None => CheckProfile::General,
+                    Some(v) => {
+                        let s = v.as_str("profile")?;
+                        CheckProfile::parse(&s)
+                            .ok_or_else(|| format!("{label}: unknown profile '{s}' (use general, game or print)"))?
+                    }
+                };
+                let a = rest.first().map(|e| self.expect_subject(e)).transpose()?;
+                ExpectSpec::Check { a, profile }
+            }
+            ExpectKind::InFrame => {
+                let aspect = num("aspect")?.unwrap_or(DEFAULT_FRAME_ASPECT);
+                if aspect <= 0.0 {
+                    return Err(format!("{label}: aspect must be > 0 (width / height)"));
+                }
+                let cam = kw.get("cam").map(|v| v.as_str("cam")).transpose()?;
+                ExpectSpec::InFrame {
+                    a: self.expect_subject(rest[0])?,
+                    cam,
+                    aspect,
+                }
+            }
+            ExpectKind::Count => {
+                let n = self.eval_expr(rest[0])?.as_f64(&format!("{label} n"))?;
+                if !(n >= 0.0 && n.fract() == 0.0) {
+                    return Err(format!("{label}: n must be a whole number >= 0, got {n}"));
+                }
+                let pattern = rest.get(1).map(|e| self.expect_subject(e)).transpose()?;
+                let tag = kw.get("tag").map(|v| v.as_str("tag")).transpose()?;
+                ExpectSpec::Count {
+                    n: n as usize,
+                    pattern,
+                    tag,
+                }
+            }
+            ExpectKind::Material => ExpectSpec::Material {
+                a: self.expect_subject(rest[0])?,
+                name: self.eval_expr(rest[1])?.as_str(&format!("{label} name"))?,
+            },
+        };
+        self.expectations.push(Expectation { line, frame, spec });
+        Ok(Value::Unit)
+    }
+
     fn eval_expr(&mut self, expr: &Expr) -> Result<Value, String> {
         match expr {
             Expr::Number(n) => Ok(Value::Number(*n)),
@@ -1069,6 +1704,7 @@ impl SceneSession {
                     }
                 }))
             }
+            Expr::Call { name, args, line } if name == "expect" => self.record_expect(args, *line),
             Expr::Call { name, args, .. } => self.eval_call(name, args),
             Expr::Pipe { lhs, op_name, args, .. } => {
                 let lhs_val = self.eval_expr(lhs)?;
@@ -1335,9 +1971,14 @@ impl SceneSession {
             }
 
             // === Lights ===
+            // Positional lights, optionally placed by effect (`highlight=` / `direct=` / `shadow=` + `caster=`), and
+            // `light_rig(...)` (role lights around the subject). Lighting by role / effect follows the design of
+            // angelo's Light Rig and Place Light tools (GPL-3.0; design only, no code): see
+            // `neoblender_kernel::light_rig` and THIRD_PARTY_NOTICES.md.
             "light_sun" => {
                 self.light_counter += 1;
                 let id = a.str_or(0, "id", &format!("sun_{}", self.light_counter))?;
+                let effect = self.effect_args(&a, "light_sun", &["dir"])?;
                 let dir =
                     a.kw.get("dir")
                         .map(|v| v.as_vec3("dir"))
@@ -1350,20 +1991,25 @@ impl SceneSession {
                         .map(|v| v.as_color("color"))
                         .transpose()?
                         .unwrap_or([1.0, 0.96, 0.90]);
-                self.scene.lights.push(Light {
-                    id,
-                    kind: LightKind::Sun {
-                        direction: dir,
-                        angle_deg,
+                self.push_light(
+                    "light_sun",
+                    Light {
+                        id,
+                        kind: LightKind::Sun {
+                            direction: dir,
+                            angle_deg,
+                        },
+                        color,
+                        energy,
                     },
-                    color,
-                    energy,
-                });
+                    effect,
+                );
                 Ok(Value::Unit)
             }
             "light_area" => {
                 self.light_counter += 1;
                 let id = a.str_or(0, "id", &format!("area_{}", self.light_counter))?;
+                let effect = self.effect_args(&a, "light_area", &["pos", "target"])?;
                 let position =
                     a.kw.get("pos")
                         .map(|v| v.as_vec3("pos"))
@@ -1385,17 +2031,22 @@ impl SceneSession {
                         .map(|v| v.as_color("color"))
                         .transpose()?
                         .unwrap_or([1.0, 0.97, 0.92]);
-                self.scene.lights.push(Light {
-                    id,
-                    kind: LightKind::Area { position, target, size },
-                    color,
-                    energy,
-                });
+                self.push_light(
+                    "light_area",
+                    Light {
+                        id,
+                        kind: LightKind::Area { position, target, size },
+                        color,
+                        energy,
+                    },
+                    effect,
+                );
                 Ok(Value::Unit)
             }
             "light_point" => {
                 self.light_counter += 1;
                 let id = a.str_or(0, "id", &format!("point_{}", self.light_counter))?;
+                let effect = self.effect_args(&a, "light_point", &["pos"])?;
                 let position =
                     a.kw.get("pos")
                         .map(|v| v.as_vec3("pos"))
@@ -1408,17 +2059,22 @@ impl SceneSession {
                         .map(|v| v.as_color("color"))
                         .transpose()?
                         .unwrap_or([1.0, 1.0, 1.0]);
-                self.scene.lights.push(Light {
-                    id,
-                    kind: LightKind::Point { position, radius },
-                    color,
-                    energy,
-                });
+                self.push_light(
+                    "light_point",
+                    Light {
+                        id,
+                        kind: LightKind::Point { position, radius },
+                        color,
+                        energy,
+                    },
+                    effect,
+                );
                 Ok(Value::Unit)
             }
             "light_spot" => {
                 self.light_counter += 1;
                 let id = a.str_or(0, "id", &format!("spot_{}", self.light_counter))?;
+                let effect = self.effect_args(&a, "light_spot", &["pos", "target"])?;
                 let position =
                     a.kw.get("pos")
                         .map(|v| v.as_vec3("pos"))
@@ -1437,19 +2093,24 @@ impl SceneSession {
                         .map(|v| v.as_color("color"))
                         .transpose()?
                         .unwrap_or([1.0, 0.98, 0.95]);
-                self.scene.lights.push(Light {
-                    id,
-                    kind: LightKind::Spot {
-                        position,
-                        target,
-                        spot_deg,
-                        blend,
+                self.push_light(
+                    "light_spot",
+                    Light {
+                        id,
+                        kind: LightKind::Spot {
+                            position,
+                            target,
+                            spot_deg,
+                            blend,
+                        },
+                        color,
+                        energy,
                     },
-                    color,
-                    energy,
-                });
+                    effect,
+                );
                 Ok(Value::Unit)
             }
+            "light_rig" => self.light_rig(&a),
 
             // === Cameras (with Smart Auto-Framing!) ===
             "cam" | "camera" => {
@@ -1971,6 +2632,7 @@ impl SceneSession {
                     "light_area",
                     "light_point",
                     "light_spot",
+                    "light_rig",
                     "cam",
                     "anim",
                     "turntable",
@@ -1989,6 +2651,7 @@ impl SceneSession {
                     "parent",
                     "hide",
                     "delete",
+                    "expect",
                 ];
                 Err(unknown_with_hint("function", unknown, KNOWN))
             }
