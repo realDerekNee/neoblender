@@ -10,9 +10,11 @@
 //! auto-framing included) into ordinary [`Light`]s, so exporters and render backends see plain lights.
 //!
 //! Light units follow Cycles, as NeoBlender's path tracer does (`neoblender-render` `build_lights`):
-//! * area light of power `P` [W]: a one-sided Lambertian rectangle (it emits toward its target only) of radiance
-//!   `P / (π A)`; on its axis at distance `d`, small against `d`: `E = P / (π d²)` [W/m²]
-//! * point and spot light of power `P`: intensity `P / (4π)` [W/sr] in every direction (a spot's cone only masks
+//! * area light of power `P` (W): a one-sided Lambertian rectangle (it emits toward its target only) of radiance
+//!   `P / (π A)`; on its axis at distance `d`, on a surface facing it, `E = P / (π d²)` (W/m²) while it is small
+//!   against `d`. Power is computed with the exact on-axis rectangle formula ([`area_axis_factor`]): a rig's 30° key
+//!   gets 9% more than the small-light formula, its 50° fill 29%, its 60° top 44%.
+//! * point and spot light of power `P`: intensity `P / (4π)` (W/sr) in every direction (a spot's cone only masks
 //!   it); `E = P / (4π d²)`
 //! * sun of strength `S`: the irradiance itself, `E = S` (Blender's Sun at strength 3 gives 3 W/m²)
 //!
@@ -129,7 +131,7 @@ pub struct LightRigSpec {
     /// Key on the camera's right (`true`, default) or left; fill and rim go to the other side.
     pub key_right: bool,
     pub light_type: RigLightType,
-    /// Key irradiance at the subject's center [W/m²] (luminance for colored light).
+    /// Key irradiance at the subject's center in W/m² (luminance for colored light).
     pub key_irradiance: f64,
     /// Color temperature in Kelvin (`None`: white).
     pub temperature_k: Option<f64>,
@@ -181,19 +183,35 @@ pub fn luminance(c: [f32; 3]) -> f64 {
     0.2126 * c[0] as f64 + 0.7152 * c[1] as f64 + 0.0722 * c[2] as f64
 }
 
-/// Power [W] (sun: strength [W/m²]) of a light of `kind` that gives irradiance `e` [W/m²] at distance `d` on its axis.
+/// `E / L` on the axis of a Lambertian `w` x `h` rectangle of radiance `L`, at distance `d` on a surface facing it
+/// (the rectangle's view factor x π, from four corner rectangles); tends to `w h / d²` for a small rectangle. Sides
+/// are clamped to 1e-4 like the renderer's.
+pub fn area_axis_factor(w: f64, h: f64, d: f64) -> f64 {
+    let (x, y) = (w.max(1e-4) * 0.5, h.max(1e-4) * 0.5);
+    let (rx, ry) = ((x * x + d * d).sqrt(), (y * y + d * d).sqrt());
+    2.0 * (x / rx * (y / rx).atan() + y / ry * (x / ry).atan())
+}
+
+/// Power in W (sun: strength in W/m²) of a light of `kind` that gives irradiance `e` (W/m²) at distance `d` on its
+/// axis, on a surface facing it.
 pub fn power_for_irradiance(kind: &LightKind, e: f64, d: f64) -> f64 {
     match kind {
-        LightKind::Area { .. } => e * PI * d * d,
+        LightKind::Area { size, .. } => {
+            let (w, h) = (size[0].max(1e-4), size[1].max(1e-4));
+            e * PI * w * h / area_axis_factor(w, h, d)
+        }
         LightKind::Point { .. } | LightKind::Spot { .. } => e * 4.0 * PI * d * d,
         LightKind::Sun { .. } => e,
     }
 }
 
-/// On-axis irradiance [W/m²] at distance `d` of a light of `kind` and power `p` (inverse of [`power_for_irradiance`]).
+/// On-axis irradiance (W/m²) at distance `d` of a light of `kind` and power `p` (inverse of [`power_for_irradiance`]).
 pub fn irradiance_from_power(kind: &LightKind, p: f64, d: f64) -> f64 {
     match kind {
-        LightKind::Area { .. } => p / (PI * d * d),
+        LightKind::Area { size, .. } => {
+            let (w, h) = (size[0].max(1e-4), size[1].max(1e-4));
+            p / (PI * w * h) * area_axis_factor(w, h, d)
+        }
         LightKind::Point { .. } | LightKind::Spot { .. } => p / (4.0 * PI * d * d),
         LightKind::Sun { .. } => p,
     }
@@ -353,7 +371,7 @@ pub struct EffectPlacement {
     /// Distance from the point to the light. Default: the camera's distance to the point (highlight / direct);
     /// three times the caster's distance, and at least two caster radii beyond it (shadow).
     pub distance: Option<f64>,
-    /// Irradiance at the point [W/m²]: sets the power from the distance (inverse square) instead of `energy=`.
+    /// Irradiance at the point in W/m²: sets the power from the distance (inverse square) instead of `energy=`.
     pub irradiance: Option<f64>,
     /// Camera seen from (`None`: the active camera).
     pub camera: Option<String>,
@@ -773,21 +791,26 @@ mod tests {
         let ev = evaluate_frame(&s, 0.0);
         let r = ev.object_aabb["s"].diagonal() * 0.5;
         let d = 3.0 * r;
-        for (ty, k) in [
-            (RigLightType::Area, PI),
-            (RigLightType::Spot, 4.0 * PI),
-            (RigLightType::Point, 4.0 * PI),
-            (RigLightType::Sun, 0.0),
+        for ty in [
+            RigLightType::Area,
+            RigLightType::Spot,
+            RigLightType::Point,
+            RigLightType::Sun,
         ] {
             let mut sp = spec(&RigRole::ALL);
             sp.light_type = ty;
             for l in resolve_light_rig(&s, &ev, &sp).unwrap() {
-                let stops = RigRole::parse(l.id.trim_start_matches("rig_"))
-                    .unwrap()
-                    .geometry()
-                    .stops;
-                let e = 3.0 * 2f64.powf(stops);
-                let want = if ty == RigLightType::Sun { e } else { e * k * d * d };
+                let g = RigRole::parse(l.id.trim_start_matches("rig_")).unwrap().geometry();
+                let e = 3.0 * 2f64.powf(g.stops);
+                let want = match ty {
+                    RigLightType::Sun => e,
+                    RigLightType::Spot | RigLightType::Point => e * 4.0 * PI * d * d,
+                    // Exact on-axis rectangle: E = P / (pi A) * F, with F -> A / d^2 for a small light.
+                    RigLightType::Area => {
+                        let side = 2.0 * d * (g.angular_size_deg * 0.5).to_radians().tan();
+                        e * PI * side * side / area_axis_factor(side, side, d)
+                    }
+                };
                 assert!(
                     (l.energy as f64 - want).abs() <= 1e-5 * want,
                     "{ty:?} {}: {} vs {want}",
@@ -804,6 +827,38 @@ mod tests {
             panic!()
         };
         assert!(((2.0 * (size[0] * 0.5 / d).atan()).to_degrees() - 30.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn area_axis_factor_is_the_exact_irradiance() {
+        // Midpoint-rule integral of cos * cos / r^2 over a w x h rectangle facing a point at distance d.
+        let numeric = |w: f64, h: f64, d: f64| {
+            let n = 400;
+            let (dx, dy) = (w / n as f64, h / n as f64);
+            let mut s = 0.0;
+            for i in 0..n {
+                for j in 0..n {
+                    let (x, y) = (-w / 2.0 + (i as f64 + 0.5) * dx, -h / 2.0 + (j as f64 + 0.5) * dy);
+                    let r2 = x * x + y * y + d * d;
+                    s += d * d / (r2 * r2) * dx * dy;
+                }
+            }
+            s
+        };
+        for (w, h, d) in [(1.0, 1.0, 1.0), (0.3, 1.2, 0.8), (2.0, 0.5, 3.0)] {
+            let (f, n) = (area_axis_factor(w, h, d), numeric(w, h, d));
+            assert!((f - n).abs() < 1e-5 * n, "{w}x{h} at {d}: {f} vs {n}");
+        }
+        // Small light: the familiar E = P / (pi d^2).
+        let tiny = LightKind::Area {
+            position: [0.0; 3],
+            target: [0.0, 0.0, -1.0],
+            size: [1e-3, 1e-3],
+        };
+        assert!((power_for_irradiance(&tiny, 3.0, 2.0) / (3.0 * PI * 4.0) - 1.0).abs() < 1e-6);
+        // A 50 degree softbox needs 1 / 0.777 of the small-light power for the same irradiance.
+        let t = (25f64).to_radians().tan() * 2.0;
+        assert!((t * t / area_axis_factor(t, t, 1.0) - 1.0 / 0.7771).abs() < 2e-3);
     }
 
     #[test]

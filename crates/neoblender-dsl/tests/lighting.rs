@@ -2,7 +2,7 @@
 
 use neoblender_dsl::SceneSession;
 use neoblender_ir::{Light, LightKind, Vec3};
-use neoblender_kernel::{camera_side_frame, evaluate_frame};
+use neoblender_kernel::{camera_side_frame, evaluate_frame, irradiance_from_power};
 use std::f64::consts::PI;
 
 fn eval(src: &str) -> SceneSession {
@@ -74,10 +74,17 @@ fn rig_resolves_after_the_script_from_the_final_camera() {
     let c = evaluate_frame(&s.scene, 0.0).object_aabb["vase"].center();
     assert!((Vec3::from_array(target) - c).length() < 1e-12);
     assert!(size[0] > 0.0 && size[0] == size[1]);
-    // Area power from the key irradiance (3 W/m^2) on the axis: E = P / (pi d^2).
+    // Area power from the key irradiance (3 W/m^2) on the axis (exact rectangle; ~P / (pi d^2) when small).
     let d = 3.0 * r;
-    assert!((light(&s, "rig_key").energy as f64 - 3.0 * PI * d * d).abs() < 1e-3);
-    assert!((light(&s, "rig_fill").energy as f64 - 3.0 * 2f64.powf(-1.5) * PI * d * d).abs() < 1e-3);
+    for (id, e) in [("rig_key", 3.0), ("rig_fill", 3.0 * 2f64.powf(-1.5))] {
+        let l = light(&s, id);
+        let got = irradiance_from_power(&l.kind, l.energy as f64, d);
+        assert!((got - e).abs() < 1e-5 * e, "{id}: {got}");
+        assert!(
+            l.energy as f64 > e * PI * d * d,
+            "a large softbox needs more than P = E pi d^2"
+        );
+    }
 }
 
 #[test]
@@ -215,9 +222,11 @@ fn highlight_direct_and_shadow_placement() {
     let (l, v) = ((pos - tgt).normalized(), (eye - tgt).normalized());
     assert!((-l).reflect(n).dot(v) > 0.9995, "{:?}", (-l).reflect(n));
     assert!(((pos - tgt).length() - 2.0).abs() < 1e-9);
+    let spec = light(&s, "spec");
+    assert!((irradiance_from_power(&spec.kind, spec.energy as f64, 2.0) - 4.0).abs() < 1e-5);
     assert!(
-        (light(&s, "spec").energy as f64 - 4.0 * PI * 4.0).abs() < 1e-4,
-        "white: E = P / (pi d^2)"
+        (spec.energy as f64 / (4.0 * PI * 4.0) - 1.0).abs() < 0.02,
+        "small light: ~E pi d^2"
     );
     // Direct: on the normal facing the camera's view of the ball's center.
     let s = eval(&format!("{base}light_spot(\"d\", direct=ball, dist=3)"));
