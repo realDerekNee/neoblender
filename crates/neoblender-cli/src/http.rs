@@ -68,7 +68,10 @@ pub fn run_http_server(port: u16) -> Result<(), String> {
                 let mut guard = session.lock().unwrap();
                 match guard.eval_script(code, reset) {
                     Ok((sum, diff)) => {
-                        let lint = guard.lint(true);
+                        // Framing for the picture /render makes: the body's width / height, default 512 x 512.
+                        let w = v.get("width").and_then(|x| x.as_u64()).unwrap_or(512).max(1);
+                        let h = v.get("height").and_then(|x| x.as_u64()).unwrap_or(512).max(1);
+                        let lint = guard.lint(true, w as f64 / h as f64);
                         let mut resp = json!({"ok": true, "summary": sum, "diff": diff, "lint_clean": lint.is_clean(), "lint_text": lint.to_compact_text(), "warnings": guard.warnings()});
                         if let Some(rep) = guard.verify_expectations(None) {
                             resp["expect_text"] = json!(rep.to_compact_text());

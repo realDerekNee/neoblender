@@ -16,7 +16,8 @@ tracks. `lint.report.parts[].stats` gives closed-mesh Euler characteristic,
 genus, boundary/non-manifold edges and volume. A single connected closed
 plate with four nonintersecting through-holes has genus 4; do not interpret
 genus this way for disconnected or open meshes. Inspect a top view as well.
-`lint.report.framing` gives projected coverage and clipping. Do not infer
+`lint.report.framing` gives projected coverage and clipping for the picture size
+being rendered (`-W`/`-H`, default 800x600; MCP 512x512). Do not infer
 success from a script alone: check the real artifacts.
 
 ```bash
@@ -184,7 +185,7 @@ Lint knows nothing about your brief (a bolt hanging 4 mm over its hole is lint-c
 - **Prefer `light_rig(subject)` to guessing positions and watts** for product / studio shots: `light_rig(vase, roles="key,fill,rim", side="right", type="area", key=3, temp=5600)` places role lights around the subject as the camera sees it (key 40° to camera-right and 35° up; fill and rim on the other side; `roles="all"` adds back and top) at `dist=3` subject radii, power from `key=` irradiance in W/m² (3 ≈ Blender's Sun at strength 3), softness from fixed angular sizes. It resolves after the whole script (final subject size, auto-framed camera), so it follows scale and camera changes; lights are `rig_key`, `rig_fill`, ...; calling it again replaces them (`id="other"` for a second rig). Metal subjects usually want `roles="all"` (the top light).
 - Place one light by what it does (resolved after the script, from the camera): `light_area("spec", highlight=ball, dist=2, irradiance=6)` puts the highlight where the camera's ray toward `ball` hits it (or on a point `(x,y,z)` as the camera sees it); `direct=obj` sits on the surface normal; `light_spot("s", shadow=(x,y,0), caster=ball)` drops the caster's shadow on the point. `irradiance=` sets the power from the distance; errors name the line (no camera, ray misses, light blocked by another object).
 - Units (as Cycles): area `energy` is watts from one face, irradiance on its axis `E = P/(π d²)` while small against `d` (`irradiance=` / `key=` use the exact rectangle formula); point/spot `E = P/(4π d²)`; sun `energy` is W/m². Area lights are invisible to camera rays (seen only in reflections).
-- `cam("hero", frame="all", angle=(38, 25), fill=0.72, lens=50, dof_fstop=2.8)` · exact placement: `cam("hero", pos=(4,-4,2), target=(0,0,0.5), lens=35)` (`target=` also takes an object: its box center)
+- `cam("hero", frame="all", angle=(38, 25), fill=0.72, lens=50, dof_fstop=2.8)` · exact placement: `cam("hero", pos=(4,-4,2), target=(0,0,0.5), lens=35)` (`target=` also takes an object: its box center); with no `cam(...)` at all the scene is shot as `cam("main", frame="all")`
 
 ### Animation & Articulated Rigs (FK + IK)
 - `timeline(fps=30, frames=90)`

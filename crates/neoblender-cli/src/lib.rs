@@ -560,7 +560,8 @@ fn cmd_eval_scene(args: &[String], ir: Option<neoblender_ir::Scene>) -> Result<(
     let eval_frame_num = frame.unwrap_or(session.scene.timeline.start_frame as f64);
 
     if do_lint {
-        let lint = session.lint(true);
+        // Framing for the picture this command renders (-W / -H, default 800 x 600).
+        let lint = session.lint(true, width as f64 / height.max(1) as f64);
         let ltxt = lint.to_compact_text();
         report_field(
             "lint",
