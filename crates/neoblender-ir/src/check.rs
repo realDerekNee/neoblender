@@ -281,7 +281,7 @@ pub struct BoundsMeasure {
     pub max: [f64; 3],
     pub size: [f64; 3],
     pub center: [f64; 3],
-    /// Bottom slightly above the ground plane (0.002..0.05), as computed by lint (`floating_gap_m`).
+    /// Bottom slightly above the ground plane (2 mm to 5 cm), in scene units, as computed by lint (`floating_gap_m`).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub floating_gap: Option<f64>,
 }

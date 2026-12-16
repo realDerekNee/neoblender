@@ -405,7 +405,7 @@ fn dispatch_tool(
                     let mesh = session.scene.meshes.get(&obj.mesh_id).ok_or("mesh missing")?;
                     let st = mesh.topology_stats();
                     let bb = ev.object_aabb.get(pid).copied().unwrap_or_else(|| mesh.aabb());
-                    let floating = neoblender_kernel::floating_gap(&bb)
+                    let floating = neoblender_kernel::floating_gap(&bb, session.scene.units)
                         .map(|g| format!(" floating={g:.3} (above ground)"))
                         .unwrap_or_default();
                     format!(

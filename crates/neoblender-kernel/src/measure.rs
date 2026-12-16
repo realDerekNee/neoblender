@@ -323,7 +323,7 @@ pub fn measure_bounds(scene: &Scene, ev: &EvaluatedFrame, id: &str) -> Result<Bo
         max: bb.max.to_array(),
         size: bb.size().to_array(),
         center: bb.center().to_array(),
-        floating_gap: floating_gap(&bb),
+        floating_gap: floating_gap(&bb, scene.units),
     })
 }
 
