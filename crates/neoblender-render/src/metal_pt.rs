@@ -451,28 +451,22 @@ struct Params {
 fn f32_to_f16(v: f32) -> u16 {
     let b = v.to_bits();
     let sign = ((b >> 16) & 0x8000) as u16;
-    let exp = ((b >> 23) & 0xff) as i32;
-    let mant = b & 0x007f_ffff;
-    if exp == 0xff {
-        return sign | 0x7c00 | if mant != 0 { 0x0200 } else { 0 };
+    let mag = b & 0x7fff_ffff;
+    // Rebias the exponent and round the entire significand in one add.
+    // A carry naturally increments the exponent (including overflow to
+    // infinity). Keep the original half-way rule, including for negatives.
+    if (0x3880_0000..0x4780_0000).contains(&mag) {
+        return sign | (((mag - 0x3800_0000 + 0x1000) >> 13) as u16);
     }
-    let e = exp - 127 + 15;
-    if e >= 31 {
-        return sign | 0x7c00;
+    if mag >= 0x4780_0000 {
+        return sign | if mag > 0x7f80_0000 { 0x7e00 } else { 0x7c00 };
     }
-    if e <= 0 {
-        if e < -10 {
-            return sign;
-        }
-        let m = (mant | 0x0080_0000) >> (1 - e);
-        return sign | ((m + 0x1000) >> 13) as u16;
+    if mag < 0x3300_0000 {
+        return sign;
     }
-    let m = mant + 0x1000;
-    if (m & 0x0080_0000) != 0 {
-        sign | (((e + 1) as u16) << 10)
-    } else {
-        sign | ((e as u16) << 10) | ((m >> 13) as u16)
-    }
+    let mantissa = (mag & 0x007f_ffff) | 0x0080_0000;
+    let shift = 113 - (mag >> 23);
+    sign | ((((mantissa >> shift) + 0x1000) >> 13) as u16)
 }
 
 #[inline]
@@ -2946,6 +2940,7 @@ pub(crate) struct GpuAnimSession {
     vbufs: Vec<Buffer>,
     b_tris: Buffer,
     b_triv: Buffer,
+    material_count: usize,
     b_mats: Buffer,
     b_objinv: Buffer,
     b_lights: Buffer,
@@ -3065,6 +3060,58 @@ fn profile_trace_commands(
 }
 
 unsafe impl Send for GpuAnimSession {}
+
+#[inline]
+fn pack_triangle(t: &crate::bvh::PackedTri, flag: f32, meta: [f32; 3]) -> (TriG, TriV, [[f32; 3]; 3]) {
+    let g = TriG {
+        gn: v4(t.geo_n, flag),
+        n0: h4(t.n0),
+        n1: h4(t.n1),
+        n2: h4(t.n2),
+        mat: t.mat_idx,
+        obj: t.obj_idx,
+    };
+    let v = TriV {
+        v0: v4(t.v0, meta[0]),
+        e1: v4(t.e1, meta[1]),
+        e2: v4(t.e2, meta[2]),
+    };
+    let v1 = std::array::from_fn(|i| t.v0[i] + t.e1[i]);
+    let v2 = std::array::from_fn(|i| t.v0[i] + t.e2[i]);
+    (g, v, [t.v0, v1, v2])
+}
+
+// With only opaque geometry, all three destination buffers use the original
+// triangle indices. Partition them together. No worker sees raw Metal pointers
+// or the shared session, and static gaps never need repacking.
+fn pack_opaque_ranges(
+    tris: &[crate::bvh::PackedTri],
+    dirty: &[std::ops::Range<usize>],
+    geom: &mut [TriG],
+    edges: &mut [TriV],
+    vertices: &mut [[[f32; 3]; 3]],
+    jobs: usize,
+) {
+    use rayon::prelude::*;
+    let stride = tris.len().div_ceil(jobs);
+    geom.par_chunks_mut(stride)
+        .zip_eq(edges.par_chunks_mut(stride))
+        .zip_eq(vertices.par_chunks_mut(stride))
+        .enumerate()
+        .for_each(|(job, ((g, v), xyz))| {
+            let base = job * stride;
+            let end = base + g.len();
+            for range in &dirty[dirty.partition_point(|r| r.end <= base)..] {
+                if range.start >= end {
+                    break;
+                }
+                for i in range.start.max(base)..range.end.min(end) {
+                    let j = i - base;
+                    (g[j], v[j], xyz[j]) = pack_triangle(&tris[i], 0., [0.; 3]);
+                }
+            }
+        });
+}
 
 impl GpuAnimSession {
     pub(crate) fn new(ctx: &Ctx) -> Result<Self, String> {
@@ -3202,6 +3249,7 @@ impl GpuAnimSession {
             vbufs,
             b_tris: buf_with(dev, &tri_g).ok_or("buffer")?,
             b_triv: buf_with(dev, &tri_v).ok_or("buffer")?,
+            material_count: mats.len(),
             b_mats: buf_with(dev, &mats).ok_or("buffer")?,
             b_objinv: buf_with(dev, &objinv).ok_or("buffer")?,
             b_lights: buf_with(dev, &lights).ok_or("buffer")?,
@@ -3323,24 +3371,16 @@ impl GpuAnimSession {
         obj_inv: &[[[f32; 4]; 3]],
         dirty_ranges: &[std::ops::Range<usize>],
     ) -> Result<(), String> {
-        // This slot can be reused only after its previous trace stopped
-        // reading shared scene/AS buffers. Other slots can already run.
-        if let Some(last) = self.last_trace.take() {
-            let start = std::time::Instant::now();
-            last.waitUntilCompleted();
-            self.profile.slot_wait_ms += start.elapsed().as_secs_f64() * 1e3;
-        }
+        // The preceding trace and this contact pass only read the old
+        // vertices and materials. Overlap them, then fence before writing
+        // any shared buffers (including on a frame without dirty geometry).
         self.moving_glass.swept.clear();
         self.moving_glass.overflow = false;
-        if dirty_ranges.is_empty() {
-            return Ok(());
-        }
-        let tri_g_ptr = self.b_tris.contents().as_ptr() as *mut TriG;
         let tri_v_ptr = self.b_triv.contents().as_ptr() as *mut TriV;
-        let flags = if self.has_transmission {
-            let max_mat = tris.iter().map(|t| t.mat_idx as usize).max().unwrap_or(0);
-            let mats =
-                unsafe { std::slice::from_raw_parts(self.b_mats.contents().as_ptr() as *const MatG, max_mat + 1) };
+        let flags = if self.has_transmission && !dirty_ranges.is_empty() {
+            let mats = unsafe {
+                std::slice::from_raw_parts(self.b_mats.contents().as_ptr() as *const MatG, self.material_count)
+            };
             let old = unsafe { std::slice::from_raw_parts(tri_v_ptr, tris.len()) };
             for ti in dirty_ranges.iter().cloned().flatten() {
                 let tri = &tris[ti];
@@ -3377,6 +3417,17 @@ impl GpuAnimSession {
         } else {
             None
         };
+        // This slot can be reused only after its previous trace stopped
+        // reading shared scene/AS buffers. Other slots can already run.
+        if let Some(last) = self.last_trace.take() {
+            let start = std::time::Instant::now();
+            last.waitUntilCompleted();
+            self.profile.slot_wait_ms += start.elapsed().as_secs_f64() * 1e3;
+        }
+        if dirty_ranges.is_empty() {
+            return Ok(());
+        }
+        let tri_g_ptr = self.b_tris.contents().as_ptr() as *mut TriG;
         let mut group_dirty = [false, false];
 
         // Resolve the Objective-C buffer pointers once per dirty group instead
@@ -3384,10 +3435,30 @@ impl GpuAnimSession {
         let vertices = self
             .group_slot
             .map(|slot| slot.map(|i| self.vbufs[i].contents().as_ptr() as *mut [f32; 3]));
+        let jobs = (dirty_ranges.iter().map(|r| r.len()).sum::<usize>() / 8192).min(8);
+        // SAFETY: last_trace completed above. The three distinct allocations
+        // are owned by this slot. The constructor appends one TriG and TriV
+        // per triangle and three packed vertices per group-local index. With
+        // no second group the vertex indices are identical to the triangle
+        // indices. All parallel borrows end before the AS refit is encoded.
         unsafe {
-            for r in dirty_ranges {
-                for ti in r.clone() {
-                    let t = &tris[ti];
+            let direct = vertices[0].filter(|_| {
+                vertices[1].is_none() && !self.has_transmission && jobs >= 2 && rayon::current_num_threads() > 1
+            });
+            if let Some(vptr) = direct {
+                let n = self.tri_to_slot.len();
+                assert_eq!(n, tris.len());
+                pack_opaque_ranges(
+                    tris,
+                    dirty_ranges,
+                    std::slice::from_raw_parts_mut(tri_g_ptr, n),
+                    std::slice::from_raw_parts_mut(tri_v_ptr, n),
+                    std::slice::from_raw_parts_mut(vptr.cast::<[[f32; 3]; 3]>(), n),
+                    jobs,
+                );
+                group_dirty[0] = true;
+            } else {
+                for ti in dirty_ranges.iter().cloned().flatten() {
                     let (flag, meta) = if self.has_transmission {
                         let g = *tri_g_ptr.add(ti);
                         let v = *tri_v_ptr.add(ti);
@@ -3395,27 +3466,14 @@ impl GpuAnimSession {
                     } else {
                         (0., [0.; 3])
                     };
-                    *tri_g_ptr.add(ti) = TriG {
-                        gn: v4(t.geo_n, flag),
-                        n0: h4(t.n0),
-                        n1: h4(t.n1),
-                        n2: h4(t.n2),
-                        mat: t.mat_idx,
-                        obj: t.obj_idx,
-                    };
-                    *tri_v_ptr.add(ti) = TriV {
-                        v0: v4(t.v0, meta[0]),
-                        e1: v4(t.e1, meta[1]),
-                        e2: v4(t.e2, meta[2]),
-                    };
+                    let (g, v, xyz) = pack_triangle(&tris[ti], flag, meta);
+                    *tri_g_ptr.add(ti) = g;
+                    *tri_v_ptr.add(ti) = v;
                     let (grp, local_idx) = self.tri_to_slot[ti];
                     let g_idx = grp as usize;
                     group_dirty[g_idx] = true;
                     if let Some(vptr) = vertices[g_idx] {
-                        let base = (local_idx as usize) * 3;
-                        *vptr.add(base) = t.v0;
-                        *vptr.add(base + 1) = [t.v0[0] + t.e1[0], t.v0[1] + t.e1[1], t.v0[2] + t.e1[2]];
-                        *vptr.add(base + 2) = [t.v0[0] + t.e2[0], t.v0[1] + t.e2[1], t.v0[2] + t.e2[2]];
+                        *vptr.cast::<[[f32; 3]; 3]>().add(local_idx as usize) = xyz;
                     }
                 }
             }
@@ -4215,7 +4273,7 @@ impl GpuAnimSession {
                         std::mem::size_of::<Params>(),
                         1,
                     );
-                    let bufs: [(&Buffer, usize); 21] = [
+                    let bufs: [(&Buffer, usize); 22] = [
                         (&self.b_tris, 2),
                         (&self.b_triv, 3),
                         (&self.b_mats, 4),
@@ -4237,6 +4295,7 @@ impl GpuAnimSession {
                         (&acc_n, 22),
                         (&hist.refine_q, 23),
                         (&hist.refine_ctrl, 24),
+                        (&hist.c, 25),
                     ];
                     for (b, i) in bufs {
                         enc2.setBuffer_offset_atIndex(Some(b), 0, i);
@@ -4257,27 +4316,31 @@ impl GpuAnimSession {
                             depth: 1,
                         },
                     );
-                    let upd_pso = g
-                        .history_update_pso
-                        .get_or_init(|| g.make_plain_pso("history_update_refined"))
-                        .as_ref()
-                        .map_err(|e| e.clone())?;
-                    enc2.setComputePipelineState(upd_pso);
-                    for (i, b) in [&acc_c, &acc_a, &hist.refine_q, &hist.refine_ctrl, &hist.c]
-                        .iter()
-                        .enumerate()
-                    {
-                        enc2.setBuffer_offset_atIndex(Some(b), 0, i);
+                    // Generic refinement uses atomic adds from multiple
+                    // lanes. Only that path needs a separate finalization.
+                    if params.pad_g[0] == 0 {
+                        let upd_pso = g
+                            .history_update_pso
+                            .get_or_init(|| g.make_plain_pso("history_update_refined"))
+                            .as_ref()
+                            .map_err(|e| e.clone())?;
+                        enc2.setComputePipelineState(upd_pso);
+                        for (i, b) in [&acc_c, &acc_a, &hist.refine_q, &hist.refine_ctrl, &hist.c]
+                            .iter()
+                            .enumerate()
+                        {
+                            enc2.setBuffer_offset_atIndex(Some(b), 0, i);
+                        }
+                        enc2.dispatchThreadgroupsWithIndirectBuffer_indirectBufferOffset_threadsPerThreadgroup(
+                            &hist.refine_ctrl,
+                            16,
+                            MTLSize {
+                                width: 64,
+                                height: 1,
+                                depth: 1,
+                            },
+                        );
                     }
-                    enc2.dispatchThreadgroupsWithIndirectBuffer_indirectBufferOffset_threadsPerThreadgroup(
-                        &hist.refine_ctrl,
-                        16,
-                        MTLSize {
-                            width: 64,
-                            height: 1,
-                            depth: 1,
-                        },
-                    );
                 }
                 enc2.endEncoding();
             }
@@ -4808,6 +4871,74 @@ mod moving_glass_tests {
             v0: [x, y, z, 0.],
             e1: [0.; 4],
             e2: [0.; 4],
+        }
+    }
+
+    #[test]
+    fn opaque_upload_keeps_group_indices_and_static_gaps() {
+        let mut tri = crate::bvh::PackedTri {
+            v0: [1., 2., 3.],
+            e1: [4., 0., 0.],
+            e2: [0., -1., 0.],
+            n0: [1., 0., 0.],
+            n1: [0., 1., 0.],
+            n2: [0., 0., 1.],
+            geo_n: [0., 0., -1.],
+            uv0: [0.; 2],
+            uv1: [0.; 2],
+            uv2: [0.; 2],
+            extra_uv: [[0.; 2]; 3],
+            mat_idx: 7,
+            obj_idx: 9,
+        };
+        let (g, v, xyz) = pack_triangle(&tri, 2., [1., 2., 3.]);
+        let mut geom = [g; 25];
+        let mut edges = [v; 25];
+        let mut vertices = [xyz; 25];
+        let tris = std::array::from_fn::<_, 25, _>(|i| {
+            tri.v0[0] = i as f32;
+            tri.obj_idx = i as u32;
+            tri
+        });
+        pack_opaque_ranges(&tris, &[3..10, 18..25], &mut geom, &mut edges, &mut vertices, 4);
+        for i in 0..25 {
+            if (3..10).contains(&i) || i >= 18 {
+                let x = i as f32;
+                assert_eq!(geom[i].obj, i as u32);
+                assert_eq!(geom[i].gn, [0., 0., -1., 0.]);
+                assert_eq!(edges[i].v0, [x, 2., 3., 0.]);
+                assert_eq!(vertices[i], [[x, 2., 3.], [x + 4., 2., 3.], [x, 1., 3.]]);
+            } else {
+                assert_eq!(geom[i].gn[3], 2.);
+                assert_eq!(edges[i].e2[3], 3.);
+                assert_eq!(vertices[i], xyz);
+            }
+        }
+    }
+
+    #[test]
+    fn packed_normals_round_halfway_outward_including_exponent_carry() {
+        for sign in [0u32, 0x8000_0000] {
+            let half_sign = (sign >> 16) as u16;
+            let half = |bits| f32_to_f16(f32::from_bits(bits | sign)) ^ half_sign;
+            for (bits, expected) in [
+                (0, 0),
+                (0x32ff_ffff, 0),
+                (0x3300_0000, 1),
+                (0x387f_ffff, 1024),
+                (0x477f_efff, 0x7bff),
+                (0x477f_f000, 0x7c00),
+                (0x7f80_0000, 0x7c00),
+                (0x7fc0_0001, 0x7e00),
+            ] {
+                assert_eq!(half(bits), expected);
+            }
+            for k in 0x0400u16..0x7c00 {
+                let bits = 0x3800_0000 + (u32::from(k) << 13);
+                assert_eq!(half(bits), k);
+                assert_eq!(half(bits + 0x0fff), k);
+                assert_eq!(half(bits + 0x1000), k + 1);
+            }
         }
     }
 

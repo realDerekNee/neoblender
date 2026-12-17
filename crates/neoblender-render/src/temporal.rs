@@ -149,6 +149,20 @@ fn detail_support(cur: [f32; 3], mean: [f32; 3], spread: f32, count: f32) -> f32
     support * ((contrast - 0.08) * 18.0).clamp(0.0, 1.0)
 }
 
+/// Reduce isolated peaks in linear light with one multiplier for all
+/// channels. At borders the missing neighbors might support the peak.
+/// Keep in sync with resolve_peak in metal_post.metal.
+#[inline]
+fn limit_peak(rgb: [f32; 3], top: f32, count: f32) -> [f32; 3] {
+    if count != 9.0 {
+        return rgb;
+    }
+    let lum = detail_energy(rgb);
+    let cap = 1.04 * top + 0.008;
+    let shrink = (0.75 * (lum - cap) / (lum + 0.004)).clamp(0.0, 0.24);
+    rgb.map(|v| v * (1.0 - shrink))
+}
+
 impl TemporalFilter {
     pub fn new(w: usize, h: usize) -> Self {
         Self {
@@ -301,26 +315,34 @@ impl TemporalFilter {
                     }
                 }
 
-                if valid {
-                    // 3x3 neighborhood mean & std-dev variance clamping (eliminates ghosting on moving reflections/shadows)
-                    let mut m1 = [0.0f32; 3];
-                    let mut m2 = [0.0f32; 3];
-                    let mut cnt = 0.0f32;
-                    let y_lo = y.saturating_sub(1);
-                    let y_hi = (y + 1).min(h - 1);
-                    let x_lo = x.saturating_sub(1);
-                    let x_hi = (x + 1).min(w - 1);
-                    for ny in y_lo..=y_hi {
-                        let base = ny * w;
-                        for nx in x_lo..=x_hi {
-                            let c = curr_hdr[base + nx];
-                            for k in 0..3 {
-                                m1[k] += c[k];
-                                m2[k] += c[k] * c[k];
-                            }
-                            cnt += 1.0;
+                // Disocclusions can still use spatial evidence. Accumulate
+                // the strongest neighbor in the existing variance window.
+                let mut top = 0.0f32;
+                let mut m1 = [0.0f32; 3];
+                let mut m2 = [0.0f32; 3];
+                let mut cnt = 0.0f32;
+                let y_lo = y.saturating_sub(1);
+                let y_hi = (y + 1).min(h - 1);
+                let x_lo = x.saturating_sub(1);
+                let x_hi = (x + 1).min(w - 1);
+                for ny in y_lo..=y_hi {
+                    let base = ny * w;
+                    for nx in x_lo..=x_hi {
+                        let c = curr_hdr[base + nx];
+                        if nx != x || ny != y {
+                            top = top.max(detail_energy(c));
                         }
+                        for k in 0..3 {
+                            m1[k] += c[k];
+                            m2[k] += c[k] * c[k];
+                        }
+                        cnt += 1.0;
                     }
+                }
+                if valid {
+                    let a = detail_energy(cur);
+                    let agreement = (1.0 - 6.0 * detail_residual(cur, hist) / (a + 0.004)).clamp(0.0, 1.0);
+                    top = top.max(agreement * a);
                     let inv_c = 1.0 / cnt;
                     let mean = m1.map(|v| v * inv_c);
                     let sigma = std::array::from_fn(|k| (m2[k] * inv_c - mean[k] * mean[k]).max(0.0).sqrt());
@@ -345,25 +367,34 @@ impl TemporalFilter {
                     // smoothly reject the old color at supported edges. Never sharpen
                     // beyond what the current frame actually contains.
                     let residual = detail_residual(cur, clipped);
-                    let mismatch = residual / (detail_energy(cur) + detail_energy(clipped) + 0.04);
+                    let b = detail_energy(clipped);
+                    let mismatch = residual / (a + b + 0.04);
                     // A subpixel shift or stochastic variation of a specular peak
                     // can be large relative to a dark pixel, yet tiny compared
                     // with its neighbors. Require both relative and local contrast
                     // evidence before dropping the reprojected sample.
                     let motion = ((mismatch - 0.04) * 12.5).clamp(0.0, 1.0);
-                    let separation = ((residual * inv_spread - 0.45) * 0.9).clamp(0.0, 1.0);
+                    // Let the dark trough behind a departing glint clear sooner.
+                    let trough = ((detail_energy(mean) - a) * inv_spread).clamp(0.0, 1.0);
+                    let separation = ((residual * inv_spread - 0.45 + 0.14 * trough) * 0.9).clamp(0.0, 1.0);
                     let weight = (1.0 - alpha) * (1.0 - support * motion * separation);
+                    // For large luminance changes, blend with weights normalized
+                    // by inverse brightness. Keep ordinary jitter averaging
+                    // on stable surfaces and preserve the zero/one endpoints.
+                    let gate = (((a - b).abs() / (a.max(b) + 0.02) - 0.12) * 2.0).clamp(0.0, 1.0);
                     let mut blended = [0.0f32; 3];
                     for k in 0..3 {
                         let clamped = clipped[k];
                         let relative = (cur[k] - clamped).abs() / (cur[k].abs() + clamped.abs() + 0.04);
                         let reaction = ((relative - 0.12) * 2.5).clamp(0.0, 1.0);
                         let hw = weight * (1.0 - 0.82 * reaction);
+                        let balanced = hw * (a + 0.04) / (b * (1.0 - hw) + a * hw + 0.04);
+                        let hw = hw + (balanced - hw) * (0.78 * gate);
                         blended[k] = clamped * hw + cur[k] * (1.0 - hw);
                     }
-                    row[x] = blended;
+                    row[x] = limit_peak(blended, top, cnt);
                 } else {
-                    row[x] = cur;
+                    row[x] = limit_peak(cur, top, cnt);
                 }
             }
         });
@@ -449,6 +480,40 @@ mod tests {
         }
         assert_eq!(detail_support([0.5; 3], [0.5; 3], 0.0, 9.0), 0.0);
         assert_eq!(detail_support([0.52; 3], [0.5; 3], 0.04, 9.0), 0.0);
+    }
+
+    #[test]
+    fn peak_limit_keeps_hue_neighbors_and_borders() {
+        let rgb = [4., 1., 0.25];
+        assert_eq!(limit_peak(rgb, 0., 6.), rgb);
+        assert_eq!(limit_peak(rgb, detail_energy(rgb), 9.), rgb);
+        assert_eq!(limit_peak([0.; 3], 0., 9.), [0.; 3]);
+        let [r, g, b] = limit_peak(rgb, 0., 9.);
+        assert!(r < 4. && r >= 2.8);
+        assert_eq!(r, 4. * g);
+        assert_eq!(g, 4. * b);
+    }
+
+    #[test]
+    fn invalid_history_cannot_vouch_for_an_isolated_flash() {
+        let mut filter = TemporalFilter::new(5, 5);
+        let mut pixels = [[0.1; 3]; 25];
+        pixels[12] = [4.; 3];
+        for depth in [3., 6.] {
+            let out = filter.filter_frame(
+                &line_camera(),
+                &pixels,
+                vec![[0.5; 3]; 25],
+                vec![[0., -1., 0.]; 25],
+                vec![depth; 25],
+            );
+            if depth == 3. {
+                assert_eq!(out[12], pixels[12]);
+            } else {
+                assert!((2.8..4.).contains(&out[12][0]));
+            }
+            assert_eq!(out[0], pixels[0]);
+        }
     }
 
     #[test]

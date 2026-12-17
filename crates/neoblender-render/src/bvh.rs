@@ -1186,6 +1186,50 @@ fn transform_local_tris_into(local: &[PackedTri], world: &Mat4, dst: &mut [Packe
     }
 }
 
+// Cap work submitted to the global pool while the denoiser and video
+// encoder are active. Small dirty sets never need to enter Rayon.
+const RIGID_TRIS_PER_JOB: usize = 8192;
+
+fn transform_dirty_rigid(slots: &[&ObjSlot], tris: &mut [PackedTri], dirty_len: usize) {
+    use rayon::prelude::*;
+
+    let jobs = (dirty_len / RIGID_TRIS_PER_JOB).min(8);
+    if jobs < 2 || rayon::current_num_threads() == 1 {
+        for slot in slots {
+            transform_local_tris_into(&slot.local_tris, &slot.last_world, &mut tris[slot.tri_range.clone()]);
+        }
+        return;
+    }
+
+    // The slots retain scene order. Split the destination, not the slot
+    // count, so even a single large mesh can span several independent jobs.
+    // Static objects and skinned ranges between dirty slots stay untouched.
+    let first = slots[0].tri_range.start;
+    let last = slots[slots.len() - 1].tri_range.end;
+    let stride = (last - first).div_ceil(jobs);
+    tris[first..last]
+        .par_chunks_mut(stride)
+        .enumerate()
+        .for_each(|(i, dst)| {
+            let begin = first + i * stride;
+            let end = begin + dst.len();
+            let index = slots.partition_point(|s| s.tri_range.end <= begin);
+            for slot in &slots[index..] {
+                let range = &slot.tri_range;
+                if range.start >= end {
+                    break;
+                }
+                let lo = range.start.max(begin);
+                let hi = range.end.min(end);
+                transform_local_tris_into(
+                    &slot.local_tris[lo - range.start..hi - range.start],
+                    &slot.last_world,
+                    &mut dst[lo - begin..hi - begin],
+                );
+            }
+        });
+}
+
 fn flatten_single_object(
     scene: &Scene,
     frame: &EvaluatedFrame,
@@ -1579,6 +1623,8 @@ impl IncrementalSceneTris {
         let mut moved_objects = 0usize;
         let mut moved_tris = 0usize;
         let total_tris = self.tris.len();
+        let mut rigid_slots = Vec::new();
+        let mut rigid_len = 0;
 
         for slot in &mut self.slots {
             let Some(obj) = scene.objects.get(&slot.id) else {
@@ -1594,12 +1640,13 @@ impl IncrementalSceneTris {
                 continue;
             }
 
+            let defer_rigid = !slot.is_skinned && total_tris >= 2 * RIGID_TRIS_PER_JOB && !slot.tri_range.is_empty();
             if slot.is_skinned {
                 let updated = flatten_single_object(scene, frame, &slot.id, slot.mat_idx, slot.obj_idx, None);
                 if updated.len() == slot.tri_range.len() {
                     self.tris[slot.tri_range.clone()].copy_from_slice(&updated);
                 }
-            } else {
+            } else if !defer_rigid {
                 transform_local_tris_into(&slot.local_tris, &new_world, &mut self.tris[slot.tri_range.clone()]);
             }
             self.obj_inv[slot.obj_idx as usize] = mat4_inv_3x4(&new_world);
@@ -1607,7 +1654,12 @@ impl IncrementalSceneTris {
             moved_objects += 1;
             moved_tris += slot.tri_range.len();
             dirty_ranges.push(slot.tri_range.clone());
+            if defer_rigid {
+                rigid_len += slot.tri_range.len();
+                rigid_slots.push(&*slot);
+            }
         }
+        transform_dirty_rigid(&rigid_slots, &mut self.tris, rigid_len);
 
         IncrementalUpdate {
             dirty_ranges,
@@ -1767,6 +1819,42 @@ mod source_normal_tests {
             },
         );
         s
+    }
+
+    #[test]
+    fn dirty_rigid_chunks_match_rebuilt_meshes_across_static_gaps() {
+        // Two jobs, with the boundary inside the mirrored object "c".
+        let n = RIGID_TRIS_PER_JOB / 2 + 1;
+        let mut mesh = TriMesh::new(vec![[0., 0., 0.], [1., 0., 0.], [0., 1., 0.]], vec![[0, 1, 2]; n]);
+        mesh.smooth_angle_deg = 0.;
+        mesh.uvs = vec![[0., 0.], [1., 0.], [0., 1.]];
+        let mut scene = scene_with(mesh, 0.);
+        for id in ["a", "b", "c", "d", "e"] {
+            let mut obj = scene.objects["o"].clone();
+            obj.id = id.into();
+            scene.objects.insert(id.into(), obj);
+        }
+        let mut frame = EvaluatedFrame::default();
+        let mut inc = IncrementalSceneTris::new(&scene, &frame);
+        for (i, id) in ["a", "c", "d", "e"].iter().enumerate() {
+            let mut world = Mat4::from_translation(Vec3::new(0.1, i as f64, 1.));
+            if *id == "c" {
+                world.cols[0][0] = -2.;
+            }
+            frame.object_world.insert((*id).into(), world);
+        }
+        let update = inc.update_frame(&scene, &frame);
+        assert_eq!(update.dirty_ranges, [0..n, 2 * n..3 * n, 3 * n..4 * n, 4 * n..5 * n]);
+        assert_eq!(update.moved_tris, 4 * n);
+        let rebuilt = IncrementalSceneTris::new(&scene, &frame);
+        assert_eq!(inc.obj_inv, rebuilt.obj_inv);
+        for (a, b) in inc.tris.iter().zip(&rebuilt.tris) {
+            assert_eq!((a.v0, a.e1, a.e2), (b.v0, b.e1, b.e2));
+            assert_eq!((a.n0, a.n1, a.n2, a.geo_n), (b.n0, b.n1, b.n2, b.geo_n));
+            assert_eq!((a.uv0, a.uv1, a.uv2, a.extra_uv), (b.uv0, b.uv1, b.uv2, b.extra_uv));
+            assert_eq!((a.mat_idx, a.obj_idx), (b.mat_idx, b.obj_idx));
+        }
+        assert!(inc.update_frame(&scene, &frame).dirty_ranges.is_empty());
     }
 
     #[test]
