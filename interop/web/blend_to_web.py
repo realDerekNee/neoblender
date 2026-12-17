@@ -1319,6 +1319,65 @@ for img in bpy.data.images:
         except Exception as e:
             note(f"resize {img.name}: {e}")
 
+def clear_clip_start():
+    """Interiors shot through a wall: the film camera stands behind it with a clip start of a metre or two, and
+    Cycles never sees what is nearer. The live view and the path tracer have no such clip, so after the bakes
+    (which keep the wall's light and shadow) the faces nearer than the clip start inside the camera's view go."""
+    cam = sc.camera
+    if cam is None or cam.data.type != "PERSP" or cam.data.clip_start < 0.3:
+        return
+    import bmesh
+
+    cs = cam.data.clip_start
+    inv = np.array(cam.matrix_world.inverted(), dtype=np.float64)
+    rx, ry = sc.render.resolution_x * sc.render.pixel_aspect_x, sc.render.resolution_y * sc.render.pixel_aspect_y
+    tx = math.tan(cam.data.angle_x / 2) if rx >= ry else math.tan(cam.data.angle_y / 2) * rx / ry
+    ty = tx * ry / rx
+    gone = 0
+    for o in meshes:
+        me = o.data
+        n = len(me.vertices)
+        if not n:
+            continue
+        co = np.empty(n * 3, dtype=np.float64)
+        me.vertices.foreach_get("co", co)
+        m = inv @ np.array(o.matrix_world, dtype=np.float64)
+        p = co.reshape(-1, 3) @ m[:3, :3].T + m[:3, 3]
+        depth = -p[:, 2]
+        if depth.min() >= cs:
+            continue
+        bm = bmesh.new()
+        bm.from_mesh(me)
+        bm.verts.ensure_lookup_table()
+        doomed = []
+        for f in bm.faces:
+            idx = [v.index for v in f.verts]
+            d = depth[idx]
+            if d.max() >= cs or d.max() <= 0:
+                continue
+            # Some part of the face inside the view: at its depth it covers the frame.
+            dd = np.maximum(d, 1e-3)
+            x, y = p[idx, 0] / dd, p[idx, 1] / dd
+            if x.max() < -tx or x.min() > tx or y.max() < -ty or y.min() > ty:
+                continue
+            doomed.append(f)
+        if doomed:
+            gone += len(doomed)
+            if me.users > 1:
+                o.data = me = me.copy()
+            bmesh.ops.delete(bm, geom=doomed, context="FACES")
+            bm.to_mesh(me)
+        bm.free()
+    if gone:
+        note(f"{gone} faces nearer than the film camera's clip start ({cs:g}) left out")
+
+
+try:
+    clear_clip_start()
+except Exception as e:  # noqa: BLE001
+    note(f"clip start not applied: {e}")
+
+
 if portals:
     try:
         _msg = apply_portals(sc, portals, meshes)
@@ -1588,6 +1647,7 @@ def cam_record(cam):
         "focus": focus,
         # Orthographic cameras: the viewer and the path tracer stand far back with a long lens.
         "ortho_scale": d.ortho_scale if d.type == "ORTHO" else None,
+        "clip_start": round(d.clip_start, 4),
     }
 
 
