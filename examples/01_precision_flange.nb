@@ -16,8 +16,12 @@ collar = cyl(0.28, 0.16, segs=36)
   | on(flange)
   | mat("brushed_aluminum")
 
-_bolt = prism(6, 0.055, 0.05) | bevel(0.008, sel="top_rim", segs=1) | mat("gold")
-inst(_bolt, at=[(-0.42,-0.20,0.14), (-0.42,0.20,0.14), (0.42,-0.20,0.14), (0.42,0.20,0.14)], prefix="bolt")
+# Hex head (inradius 65 mm) seated on the flange around each 60 mm hole; the shank (r 50 mm) runs down the hole.
+_bolt = prism(6, 0.075, 0.05) | bevel(0.008, sel="top_rim", segs=1) | move(0, 0, 0.085)
+  | union(cyl(0.05, 0.13, segs=20) | move(0, 0, 0.005))
+  | mat("gold")
+inst(_bolt, at=[(-0.42,-0.20,0.02), (-0.42,0.20,0.02), (0.42,-0.20,0.02), (0.42,0.20,0.02)], prefix="bolt")
+expect("touch", "bolt_*", flange)
 
 light_area("key", pos=(2.5, -2.5, 3.5), target=(0, 0, 0.15), size=(1.8, 1.8), energy=160, color=#fff7ec)
 light_area("rim", pos=(-2.2, 2.5, 2.5), target=(0, 0, 0.15), size=(1.5, 1.5), energy=90, color=#cfe4ff)
