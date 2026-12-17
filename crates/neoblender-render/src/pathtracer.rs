@@ -4538,7 +4538,10 @@ pub struct AnimRenderStats {
     pub builds: usize,
     pub refits: usize,
     pub used_gpu: bool,
+    /// Geometry slots allocated. The auto scheduler may keep the second idle.
     pub gpu_pipeline_slots: usize,
+    /// Online throughput estimates and counts, only for auto-tuned exports.
+    pub schedule: Option<crate::ScheduleStats>,
     pub nn_overlap_window_ms: f64,
     pub static_reuse_frames: usize,
     pub moving_glass_adaptive_frames: usize,
@@ -4791,6 +4794,8 @@ pub struct AnimSequenceRenderer {
     zero_copy_post: Option<crate::metal_post::MetalPost>,
     #[cfg(target_os = "macos")]
     metal_failed: bool,
+    #[cfg(target_os = "macos")]
+    alternate_slots: bool,
     /// NVIDIA session (`--features cuda`), used when there is no Metal session.
     #[cfg(feature = "cuda")]
     cuda: Option<crate::cuda_pt::GpuAnimSession>,
@@ -4995,6 +5000,8 @@ impl AnimSequenceRenderer {
             zero_copy_post,
             #[cfg(target_os = "macos")]
             metal_failed: false,
+            #[cfg(target_os = "macos")]
+            alternate_slots: true,
             #[cfg(feature = "cuda")]
             cuda,
             device,
@@ -5088,6 +5095,13 @@ impl AnimSequenceRenderer {
         }
     }
 
+    pub(crate) fn set_interleaving(&mut self, _enabled: bool) {
+        #[cfg(target_os = "macos")]
+        {
+            self.alternate_slots = _enabled;
+        }
+    }
+
     pub(crate) fn take_postprocess(&mut self) -> AnimPostprocess {
         self.postprocess.take().expect("postprocess already detached")
     }
@@ -5116,12 +5130,18 @@ impl AnimSequenceRenderer {
         #[cfg(target_os = "macos")]
         let defer = self.secondary.is_some() && shutter_subframes.is_empty() && next_frame_for_cam_blur.is_none();
         #[cfg(target_os = "macos")]
-        let (inc, gpu) = if defer && frame_index % 2 == 1 {
+        let rotate = defer && self.alternate_slots && frame_index > 0 && !self.metal_failed;
+        #[cfg(target_os = "macos")]
+        if rotate {
+            // Primary always denotes the most recently submitted slot. Staying
+            // on it after a decision cannot rewind the camera or the sequence.
             let (inc, gpu) = self.secondary.as_mut().unwrap();
-            (inc, Some(gpu))
-        } else {
-            (&mut self.inc, self.gpu.as_mut())
-        };
+            std::mem::swap(inc, &mut self.inc);
+            std::mem::swap(gpu, self.gpu.as_mut().unwrap());
+            self.gpu.as_mut().unwrap().advance_history_from(gpu);
+        }
+        #[cfg(target_os = "macos")]
+        let (inc, gpu) = (&mut self.inc, self.gpu.as_mut());
         #[cfg(target_os = "macos")]
         'incremental: {
             let Some(gpu) = gpu.filter(|_| !self.metal_failed) else {
@@ -5209,6 +5229,9 @@ impl AnimSequenceRenderer {
                 }
                 self.stats.update_ms += tu.elapsed().as_secs_f64() * 1e3;
                 self.stats.total_moved_tris += upd.moved_tris;
+                if rotate {
+                    gpu.adjacent_glass(inc, &self.secondary.as_ref().unwrap().0);
+                }
 
                 let pt_c0 = to_pt_cam(&cam_main, ap_main, foc_main);
                 let pt_c1 = next_frame_for_cam_blur.map(|f1| {

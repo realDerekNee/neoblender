@@ -36,6 +36,12 @@ inline float3 agx(device const packed_float3 *lut,constant PostParams &P,float3 
     float3 v=clamp(w.x*sample_lut(lut,P.size.z,i)+w.y*sample_lut(lut,P.size.z,i+a)+w.z*sample_lut(lut,P.size.z,i+z)+w.w*sample_lut(lut,P.size.z,i+1u),0.f,1.f);
     return select(1.055f*v-.055f,12.92f*pow(v,float3(2.4f)),v<=.09047385f);
 }
+// Match temporal.rs before both the viewport and tap-set tests. In particular,
+// lateral motion must not lose history to a slightly negative row-zero offset.
+inline float reprojected_center(float projected, uint extent) {
+    float p = projected - .5f, center = round(p);
+    return abs(p - center) <= min(8.f * 0x1p-23f * float(extent), .001f) ? center : p;
+}
 // Catmull-Rom (4x4) resampling of the reprojected history, clamped to the four nearest texels so it
 // cannot overshoot. Repeated bilinear resampling under a moving camera low-passes the history a little
 // more every frame (soft glass edges, smeared refracted texture); this kernel keeps it sharp.
@@ -63,11 +69,35 @@ inline float3 history_cr(device const packed_float3 *prev,uint w,uint h,float fx
     }
     return clamp(acc,lo,hi);
 }
-// Variance clipping alone still accepts the wrong side of a moving bright
-// line when *both* sides are in the 3x3 window. Reduce history only in
-// channels whose clipped signal strongly disagrees with the current one.
-// Small differences keep the full temporal noise reduction.
-inline float3 blend_history(float3 cur, float3 clipped, float weight) {
+// Match temporal.rs. A narrow ridge can legitimately lie outside mean +/- sigma.
+// The other pixels must show detail: an isolated impulse reaches the statistical
+// limit of sqrt(count - 1) sigma, giving zero support even at image borders.
+inline float detail_energy(float3 v) {
+    v = abs(v);
+    return .25f * (v.x + 2.f * v.y + v.z);
+}
+inline float3 blend_history(float3 cur, float3 hist, float3 m1, float3 m2, float count, float weight) {
+    float inv_c = 1.f / count;
+    float3 mean = m1 * inv_c, sigma = sqrt(max(m2 * inv_c - mean * mean, 0.f));
+    float spread = detail_energy(sigma), offset = detail_energy(cur - mean);
+    float limit = (count - 1.f) * spread * spread;
+    float support = clamp(2.f * (limit - offset * offset) / max(limit, 1e-12f), 0.f, 1.f);
+    float contrast = spread / (detail_energy(mean) + .04f);
+    support *= clamp((contrast - .08f) * 18.f, 0.f, 1.f);
+    float inv_spread = 1.f / (spread + .004f);
+    float excursion = detail_energy(cur - hist) * inv_spread;
+    float peak_support = support * (1.f - .3f * clamp((excursion - .3f) * 1.5f, 0.f, 1.f));
+    float3 margin = sigma + .02f * abs(mean) + .004f;
+    float3 peak = mean + peak_support * (cur - mean);
+    float3 clipped = clamp(hist, max(min(mean - margin, peak), 0.f), max(mean + margin, peak));
+    // Residual motion after reprojection also catches highlights moving across
+    // stationary surfaces. Use a common RGB gate to avoid colored fringes.
+    float residual = detail_energy(cur - clipped);
+    float mismatch = residual / (detail_energy(cur) + detail_energy(clipped) + .04f);
+    float motion = clamp((mismatch - .04f) * 12.5f, 0.f, 1.f);
+    // Retain temporal averaging for jitter small relative to the local spread.
+    float separation = clamp((residual * inv_spread - .45f) * .9f, 0.f, 1.f);
+    weight *= 1.f - support * motion * separation;
     float3 relative = abs(cur - clipped) / (abs(cur) + abs(clipped) + .04f);
     float3 reaction = clamp((relative - .12f) * 2.5f, 0.f, 1.f);
     float3 hw = weight * (1.f - .82f * reaction);
@@ -103,7 +133,7 @@ kernel void post_frame(constant PostParams &P [[buffer(0)]],
             if(z>1e-5f) {
                 float pu=(dot(rel,P.previous.right.xyz)/z/P.previous.right.w*.5f+.5f)*float(w);
                 float pv=(.5f-dot(rel,P.previous.up.xyz)/z/P.previous.up.w*.5f)*float(h);
-                float fx=pu-.5f,fy=pv-.5f;
+                float fx=reprojected_center(pu,w),fy=reprojected_center(pv,h);
                 if(fx>=0.f&&fy>=0.f&&fx<=float(w)-1.001f&&fy<=float(h)-1.001f) {
                     uint ix=min(uint(pu),w-1u),iy=min(uint(pv),h-1u),pi=iy*w+ix;
                     float p=pd[pi];bool psky=!isfinite(p)||p>60000.f;
@@ -125,10 +155,8 @@ kernel void post_frame(constant PostParams &P [[buffer(0)]],
                 for(uint xx=x>0u?x-1u:0u;xx<=min(x+1u,w-1u);xx++) {
                     float3 c=float3(curr[yy*w+xx]);m1+=c;m2+=c*c;cnt+=1.f;
                 }
-            float inv_c=1.f/cnt;
-            float3 mean=m1*inv_c,var=max(m2*inv_c-mean*mean,0.f),margin=1.f*sqrt(var)+.02f*abs(mean)+.004f;
             float hw = (P.logs.w > 0.f) ? P.logs.w : .75f;
-            cur=blend_history(cur,clamp(hist,max(mean-margin,0.f),mean+margin),hw);
+            cur=blend_history(cur,hist,m1,m2,cnt,hw);
         }
     }
     out[i]=packed_float3(cur);
@@ -198,7 +226,7 @@ kernel void post_frame_gpu(constant PostParams &P [[buffer(0)]],
             if(z>1e-5f) {
                 float pu=(dot(rel,P.previous.right.xyz)/z/P.previous.right.w*.5f+.5f)*float(w);
                 float pv=(.5f-dot(rel,P.previous.up.xyz)/z/P.previous.up.w*.5f)*float(h);
-                float fx=pu-.5f,fy=pv-.5f;
+                float fx=reprojected_center(pu,w),fy=reprojected_center(pv,h);
                 if(fx>=0.f&&fy>=0.f&&fx<=float(w)-1.001f&&fy<=float(h)-1.001f) {
                     uint ix=min(uint(pu),w-1u),iy=min(uint(pv),h-1u),pi=iy*w+ix;
                     float p=pd[pi];bool psky=!isfinite(p)||p>60000.f;
@@ -220,10 +248,8 @@ kernel void post_frame_gpu(constant PostParams &P [[buffer(0)]],
                 for(uint xx=x>0u?x-1u:0u;xx<=min(x+1u,w-1u);xx++) {
                     float3 c=load_curr_gpu(P,curr_nn,acc_c,acc_a,yy*w+xx);m1+=c;m2+=c*c;cnt+=1.f;
                 }
-            float inv_c=1.f/cnt;
-            float3 mean=m1*inv_c,var=max(m2*inv_c-mean*mean,0.f),margin=1.f*sqrt(var)+.02f*abs(mean)+.004f;
             float hw = (P.logs.w > 0.f) ? P.logs.w : .75f;
-            cur=blend_history(cur,clamp(hist,max(mean-margin,0.f),mean+margin),hw);
+            cur=blend_history(cur,hist,m1,m2,cnt,hw);
         }
     }
     out_c[i]=packed_float3(cur);

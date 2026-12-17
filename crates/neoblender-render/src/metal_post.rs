@@ -331,7 +331,14 @@ mod tests {
             let frame = AnimFrameGpu {
                 hdr_color: (0..n)
                     .map(|i| {
-                        let x = (i % w as usize) as f32;
+                        // One-pixel oblique highlights, both unchanged and in
+                        // motion, exercise the supported-peak history envelope.
+                        let x = i % w as usize;
+                        let y = i / w as usize;
+                        if x == 11 + y / 4 + t / 2 {
+                            return [2.0, 0.78, 0.12];
+                        }
+                        let x = x as f32;
                         [0.03 + x * 0.03 + t as f32 * 0.01, 0.16 + x * 0.007, 0.4]
                     })
                     .collect(),

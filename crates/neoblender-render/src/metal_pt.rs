@@ -251,9 +251,10 @@ pub(crate) struct Camera {
 // A moving lens can change indirect visibility anywhere. Even outside its
 // projection we never merge its previous radiance. For a few small, in-view
 // refractors the old frame may guide *sample allocation* on stable regions.
-// Swept AABBs are built against this slot's geometry, including frame N-2 for
-// double-buffered rendering. If tracking overflows, fall back to a full trace.
-const MAX_GLASS_GUARDS: usize = 8;
+// Swept AABBs for sampling are always measured against the preceding
+// displayed frame. Contact updates separately compare the slot being patched.
+// If tracking overflows, fall back to a full trace.
+const MAX_GLASS_GUARDS: usize = 16;
 #[derive(Default)]
 struct MovingGlass {
     swept: Vec<(u32, [f32; 3], [f32; 3])>,
@@ -289,7 +290,6 @@ impl MovingGlass {
             return None;
         }
         let mut guards = [[0.; 4]; MAX_GLASS_GUARDS];
-        let mut area = 0.;
         for (rect, &(_, lo, hi)) in guards.iter_mut().zip(&self.swept) {
             let mut min = [1.0_f32; 2];
             let mut max = [-1.0_f32; 2];
@@ -315,7 +315,7 @@ impl MovingGlass {
             let width = w as f32;
             let height = h as f32;
             let size = ((max[0] - min[0]) * width).max((max[1] - min[1]) * height) * 0.5;
-            if size > width.min(height) * 0.10 {
+            if size > width.min(height) * 0.20 {
                 return None;
             }
             let pad = 4. + size;
@@ -325,9 +325,23 @@ impl MovingGlass {
                 (1. + max[0]) * 0.5 * width + pad,
                 (1. + max[1]) * 0.5 * height + pad,
             ];
-            area += (rect[2] - rect[0]) * (rect[3] - rect[1]);
         }
-        (area <= (w as f32 * h as f32 * 0.15)).then_some(guards)
+        // Overlapping pendulums, lenses, etc. often have large overlapping
+        // halos. Count their union once, conservatively rounded to 32x32
+        // screen tiles. Every guarded pixel still receives the full budget.
+        let mut rows = [0u32; 32];
+        for rect in guards.iter().take(self.swept.len()) {
+            let tile = |x: f32, n: u32| (x * (32. / n as f32)).clamp(0., 32.);
+            let x0 = tile(rect[0], w) as u32;
+            let x1 = tile(rect[2], w).ceil() as u32;
+            let y0 = tile(rect[1], h) as usize;
+            let y1 = tile(rect[3], h).ceil() as usize;
+            let bits = ((1u64 << x1) - (1u64 << x0)) as u32;
+            for row in &mut rows[y0..y1] {
+                *row |= bits;
+            }
+        }
+        (rows.iter().map(|r| r.count_ones()).sum::<u32>() <= 640).then_some(guards)
     }
 }
 
@@ -338,6 +352,17 @@ fn moving_glass_budget(spp: u32) -> Option<(u32, u32)> {
         return None;
     }
     let base = spp.div_ceil(2).max(8);
+    Some((base, spp - base))
+}
+
+// Use a complete Sobol power-of-two prefix when it fits between one
+// third and one half (rounded up) of the budget. Retain the conservative
+// prefix otherwise. Higher uncertainty at a shorter prefix lowers the
+// variance threshold for early exit in glass_prefix_stable.
+fn adaptive_glass_budget(spp: u32) -> Option<(u32, u32)> {
+    let (half, _) = moving_glass_budget(spp)?;
+    let prefix = 1 << half.ilog2();
+    let base = if prefix * 3 >= spp { prefix } else { half };
     Some((base, spp - base))
 }
 
@@ -2971,7 +2996,7 @@ pub(crate) struct GpuAnimSession {
     last_trace: Option<Retained<ProtocolObject<dyn MTLCommandBuffer>>>,
     history: Option<AnimHistory>,
     moving_glass: MovingGlass,
-    contact_cache: ContactCache,
+    contact_cache: Option<ContactCache>,
     no_contact_pairs: bool,
     texture_data: Option<TextureBuffers>,
 }
@@ -3230,7 +3255,7 @@ impl GpuAnimSession {
             last_trace: None,
             history: None,
             moving_glass: MovingGlass::default(),
-            contact_cache: ContactCache::new(tris, &mats),
+            contact_cache: None,
             no_contact_pairs: flags.iter().all(|f| f.0 < 2.),
             texture_data: if ctx.mats.iter().any(|m| m.maps.is_some())
                 || ctx.camera_background_map.is_some()
@@ -3246,6 +3271,49 @@ impl GpuAnimSession {
                 ..Default::default()
             },
         })
+    }
+
+    /// Move the single presentation-order sampling history between slots.
+    /// All producers/consumers of these private buffers (including the
+    /// old_triv blit and refine queue reset) submit on the same trace queue.
+    /// The NN/display queue reads a distinct leased frame accumulator.
+    pub(crate) fn advance_history_from(&mut self, old: &mut Self) {
+        debug_assert!(std::ptr::eq(self.g, old.g));
+        debug_assert!(self.history.is_none());
+        self.history = old.history.take();
+    }
+
+    /// Geometry dirtiness belongs to a slot. Optical motion belongs to the
+    /// film. After changing slots, use the prior CPU snapshot for that test
+    /// without touching buffers that another command may still be reading.
+    pub(crate) fn adjacent_glass(
+        &mut self,
+        now: &crate::bvh::IncrementalSceneTris,
+        prior: &crate::bvh::IncrementalSceneTris,
+    ) {
+        if !self.has_transmission {
+            return;
+        }
+        self.moving_glass.swept.clear();
+        self.moving_glass.overflow = false;
+        for ti in now.changed_glass_ranges(prior).flatten() {
+            let tri = &now.tris[ti];
+            let old = &prior.tris[ti];
+            let (lo, hi) = tri.aabb();
+            self.moving_glass.include(
+                tri.obj_idx,
+                lo,
+                hi,
+                TriV {
+                    v0: v4(old.v0, 0.),
+                    e1: v4(old.e1, 0.),
+                    e2: v4(old.e2, 0.),
+                },
+            );
+            if self.moving_glass.overflow {
+                break;
+            }
+        }
     }
 
     /// Incrementally patch ONLY dirty triangle ranges into GPU shared buffers and refit affected ASes in-place.
@@ -3284,8 +3352,17 @@ impl GpuAnimSession {
                     }
                 }
             }
-            if !self.moving_glass.swept.is_empty() || self.contact_cache.invalidated(tris, old, mats, dirty_ranges) {
-                self.contact_cache = ContactCache::new(tris, mats);
+            let moving = !self.moving_glass.swept.is_empty();
+            if moving
+                || self
+                    .contact_cache
+                    .as_ref()
+                    .is_none_or(|c| c.invalidated(tris, old, mats, dirty_ranges))
+            {
+                // Rebuilding the stationary-glass spatial grid on every
+                // moving frame sorts thousands of bounds that never get
+                // queried. Lazily recreate it once the glass comes to rest.
+                self.contact_cache = (!moving).then(|| ContactCache::new(tris, mats));
                 let update = contact_update(tris, mats, self.no_contact_pairs);
                 if let Some((flags, _)) = &update {
                     self.no_contact_pairs = flags.iter().all(|f| f.0 < 2.);
@@ -3568,13 +3645,13 @@ impl GpuAnimSession {
             && npx <= (1 << 24)
             && self.texture_data.is_none()
             && total_spp >= 8;
-        let guarded = if moving
-            && eligible
-            && !self.has_transparent
-            && anim_adaptive == 0.
-            && neoblender_ir::envvar::var("ANIM_MOVING_GLASS").map_or(true, |v| v == "guarded")
-        {
-            moving_glass_budget(total_spp).zip(self.moving_glass.project(cam0, w, h))
+        let guarded = if moving && eligible && !self.has_transparent && anim_adaptive == 0. {
+            let budget = match neoblender_ir::envvar::var("ANIM_MOVING_GLASS").ok().as_deref() {
+                None | Some("auto") => adaptive_glass_budget(total_spp),
+                Some("guarded") => moving_glass_budget(total_spp),
+                _ => None,
+            };
+            budget.zip(self.moving_glass.project(cam0, w, h))
         } else {
             None
         };
@@ -4121,6 +4198,14 @@ impl GpuAnimSession {
                 let rpso = g.refine_pso(self.has_transparent, has_volume, self.has_transmission, raster)?;
                 params.sample_start = pass1_spp;
                 params.sample_count = refine_spp;
+                // All eight samples belong to one SIMD subgroup. Nonuniform
+                // glass counts retain the generic atomic reduction.
+                params.pad_g[0] = u32::from(
+                    refine_counts[0] == 8
+                        && refine_counts[1] == 8
+                        && rpso.threadExecutionWidth() % 8 == 0
+                        && neoblender_ir::envvar::var("ANIM_REFINE_SIMD").map_or(true, |v| v != "0"),
+                );
                 enc2.setComputePipelineState(rpso);
                 unsafe {
                     enc2.setAccelerationStructure_atBufferIndex(Some(as_opaque), 0);
@@ -4790,6 +4875,22 @@ mod moving_glass_tests {
                 }
             }
             assert!(samples.into_iter().eq(0..spp));
+        }
+    }
+
+    #[test]
+    fn adaptive_prefix_keeps_a_complete_sample_sequence() {
+        assert_eq!(adaptive_glass_budget(24), Some((8, 16)));
+        assert_eq!(adaptive_glass_budget(64), Some((32, 32)));
+        for spp in 0..=129 {
+            let Some((base, extra)) = adaptive_glass_budget(spp) else {
+                assert!(!(12..=128).contains(&spp));
+                continue;
+            };
+            assert!(base >= 8 && base * 3 >= spp);
+            assert!(base == spp.div_ceil(2) || base.is_power_of_two());
+            assert!(extra > 0 && extra <= 255);
+            assert_eq!(base + extra, spp);
         }
     }
 

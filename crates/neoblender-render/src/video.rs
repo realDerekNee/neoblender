@@ -19,11 +19,8 @@ fn same_radiance_state(a: &EvaluatedFrame, b: &EvaluatedFrame) -> bool {
         && a.scene_aabb == b.scene_aabb
 }
 
-// Each Metal slot owns a geometry snapshot and a sampling history. Reserve
-// automatic interleaving for shots where the same refractor is moving relative
-// to BOTH the adjacent frame and the previous use of that slot. Opaque shots
-// keep consecutive-frame sample reuse; a two-frame oscillation must not be
-// mistaken for a static refractor by alternating geometry slots.
+// Avoid calibrating on holds and two-frame glass oscillations. Slot changes
+// preserve the same adjacent-frame sampling history on the trace queue.
 pub(crate) fn continuous_refraction(scene: &Scene, frames: &[EvaluatedFrame]) -> bool {
     frames.len() >= 3
         && scene.objects.iter().any(|(name, obj)| {
@@ -43,6 +40,20 @@ pub(crate) fn continuous_refraction(scene: &Scene, frames: &[EvaluatedFrame]) ->
                     }
                 })
         })
+}
+
+pub(crate) fn can_probe_geometry(scene: &Scene, frames: &[EvaluatedFrame]) -> bool {
+    // A skin can change the flattened triangle count across poses.
+    // Do not resume a dormant geometry buffer with a different layout.
+    let skinned = scene
+        .objects
+        .values()
+        .any(|o| o.visible && o.rig_attach.as_ref().is_some_and(|r| r.bone_name.is_none()));
+    !skinned
+        && frames.len() >= 3
+        && (continuous_refraction(scene, frames)
+            || (!scene.materials.values().any(|m| m.transmission > 1e-5)
+                && frames.windows(2).all(|p| p[0].object_world != p[1].object_world)))
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -291,9 +302,10 @@ pub fn render_video_mp4_on_device(
                     || (mode == "auto"
                         && denoise
                         && samples >= 8
-                        && frames.len() >= 8
+                        && frames.len() >= crate::schedule::MIN_FRAMES
                         && pixels >= 65_536
-                        && continuous_refraction(scene, frames)));
+                        && neoblender_ir::envvar::var("ANIM_GPU_POST").map_or(true, |v| v != "0")
+                        && can_probe_geometry(scene, frames)));
             let gpu_pipeline = readback_batch || fused_batch;
             let mut renderer = AnimSequenceRenderer::new_for_video(
                 scene,
@@ -311,19 +323,33 @@ pub fn render_video_mp4_on_device(
             // slots can have GPU commands outstanding; the event-dependent NN
             // queue reads only an owned accumulation lease. The bounded channel
             // limits pending frames and prevents unbounded GPU allocations.
+            let tune = mode == "auto" && fused_batch && renderer.stats.gpu_pipeline_slots == 2;
+            let mut schedule = tune.then(|| crate::schedule::Scheduler::new(frames.len()));
             let mut post = pipeline.then(|| renderer.take_postprocess());
             let look = scene.environment.look;
             let res = std::thread::scope(|scope| {
                 let queue_capacity = if gpu_pipeline { 1 } else { 2 };
                 let (tx, rx) = std::sync::mpsc::sync_channel::<PendingAnimFrame>(queue_capacity);
+                // The bounded frame pipe also bounds unread timing messages.
+                // Never wait for a probe or an encoder acknowledgement.
+                let (feedback, completed) = std::sync::mpsc::channel::<(usize, f64)>();
                 let stdin = &mut stdin;
                 let writer = scope.spawn(move || -> Result<(f64, f64, f64), String> {
                     let mut write_ms = 0.0;
+                    let mut previous = std::time::Instant::now();
+                    let mut presented = |i| {
+                        if tune {
+                            let now = std::time::Instant::now();
+                            let _ = feedback.send((i, (now - previous).as_secs_f64() * 1000.));
+                            previous = now;
+                        }
+                    };
                     for (i, pending) in rx.into_iter().enumerate() {
                         #[cfg(target_os = "macos")]
                         if look.is_none() {
                             if let PendingAnimFrame::GpuRgba(mut frame) = pending {
                                 write_ms += frame.write_rgba_to(stdin)?;
+                                presented(i);
                                 continue;
                             }
                         }
@@ -355,6 +381,7 @@ pub fn render_video_mp4_on_device(
                             .write_all(&img.rgba)
                             .map_err(|e| format!("Failed writing frame {i} to ffmpeg stdin: {e}"))?;
                         write_ms += t.elapsed().as_secs_f64() * 1e3;
+                        presented(i);
                     }
                     let (temporal_ms, tone_ms) = post.as_ref().map_or((0.0, 0.0), |p| (p.temporal_ms, p.tone_ms));
                     Ok((write_ms, temporal_ms, tone_ms))
@@ -413,11 +440,28 @@ pub fn render_video_mp4_on_device(
                     } else {
                         (None, Vec::new())
                     };
+                    if tune {
+                        // Drain even after a mid-shot fallback. The writer can
+                        // still send timings for frames already in flight.
+                        for (frame, elapsed) in completed.try_iter() {
+                            if let Some(scheduler) = &mut schedule {
+                                scheduler.observe(frame, elapsed, i);
+                            }
+                        }
+                        if let Some(scheduler) = &mut schedule {
+                            renderer.set_interleaving(scheduler.submit());
+                        }
+                    }
                     let pending = if pipeline {
                         renderer.trace_frame(scene, fr, cam_end_owned.as_ref(), &subframes, i)
                     } else {
                         PendingAnimFrame::Ready(renderer.render_frame(scene, fr, cam_end_owned.as_ref(), &subframes, i))
                     };
+                    if tune && (renderer.stats.cpu_frames > 0 || renderer.stats.single_frame_gpu_frames > 0) {
+                        // The incremental Metal session cannot resume. Discard
+                        // partial counts so fallback frames never look dual.
+                        schedule = None;
+                    }
                     #[cfg(target_os = "macos")]
                     let pending = if use_cache {
                         match pending {
@@ -442,6 +486,7 @@ pub fn render_video_mp4_on_device(
                 writer.join().map_err(|_| "video writer thread panicked".to_string())?
             });
             renderer.sync_gpu_stats();
+            renderer.stats.schedule = schedule.map(|s| s.stats);
             anim_stats = renderer.stats;
             if let Ok((write_ms, temporal_ms, tone_ms)) = &res {
                 anim_stats.write_ms = *write_ms;

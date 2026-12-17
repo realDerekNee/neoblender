@@ -2948,7 +2948,12 @@ kernel void render_refine(primitive_acceleration_structure accel [[buffer(0)]],
                           device const uint *partners [[buffer(30)]],
                           uint2 gid [[thread_position_in_grid]]) {
     uint n_ref = refine_ctrl[0];
-    uint tid = gid.x, k = gid.y;
+    // The indirect grid is (ceil(n_ref/64)*64, 8). Transpose
+    // groups of eight samples so all contributions to a pixel live
+    // in the same SIMD group. Padding only drops whole subgroups.
+    bool packed8 = P.pad_g0 != 0u;
+    uint tid = packed8 ? (gid.x >> 3) + gid.y * (((n_ref + 63u) >> 6) * 8u) : gid.x;
+    uint k = packed8 ? (gid.x & 7u) : gid.y;
     if (tid >= n_ref || k >= P.sample_count) return;
     uint entry = refine_q[tid];
     uint idx = entry & 0xffffffu;
@@ -2986,6 +2991,22 @@ kernel void render_refine(primitive_acceleration_structure accel [[buffer(0)]],
     path_init(st, o, d);
     while (path_step(A, c, st, s)) {}
     float lum = 0.2126f * st.L.x + 0.7152f * st.L.y + 0.0722f * st.L.z;
+    if (packed8) {
+        float4 radiance = float4(st.L, lum * lum);
+        float4 albedo = float4(st.albedo, 1.f);
+        float4 normal = float4(st.normal, st.prim_depth);
+        for (uint delta = 4; delta > 0; delta >>= 1) {
+            radiance += simd_shuffle_xor(radiance, delta);
+            albedo += simd_shuffle_xor(albedo, delta);
+            normal += simd_shuffle_xor(normal, delta);
+        }
+        if (k == 0u) {
+            acc_c[idx] += radiance;
+            acc_a[idx] += albedo;
+            acc_n[idx] += normal;
+        }
+        return;
+    }
     device float *pc = (device float *)&acc_c[idx];
     device float *pa = (device float *)&acc_a[idx];
     device float *pn = (device float *)&acc_n[idx];
