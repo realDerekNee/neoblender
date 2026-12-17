@@ -6,6 +6,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
 
 mod placement;
+mod resources;
 use placement::Support;
 
 #[derive(Debug, Clone)]
@@ -30,6 +31,8 @@ pub struct MeshPart {
 
 /// Tag on the child objects of a multi-part asset object: `part_of:<owner>`.
 const PART_TAG: &str = "part_of:";
+
+const EMPTY_NODE_MESH: &str = "empty:transform";
 
 /// More parts than this are merged per material on `load` (keeps scene summaries short).
 const MAX_LOAD_PARTS: usize = 64;
@@ -291,6 +294,7 @@ pub struct SceneSession {
     /// Named copies of the whole session (scene, variables, counters, helper uses); their own `snapshots` are empty.
     snapshots: BTreeMap<String, Box<SceneSession>>,
     last_summary: SceneSummary,
+    resources: resources::Resources,
     mat_counter: u32,
     inst_counter: u32,
     light_counter: u32,
@@ -385,6 +389,7 @@ impl SceneSession {
             vars: HashMap::new(),
             snapshots: BTreeMap::new(),
             last_summary,
+            resources: resources::Resources::default(),
             mat_counter: 0,
             inst_counter: 0,
             light_counter: 0,
@@ -409,22 +414,6 @@ impl SceneSession {
         if !self.warnings.contains(&msg) {
             self.warnings.push(msg);
         }
-    }
-
-    /// World matrix of an object through its parent chain (cycle-safe).
-    fn object_world(&self, id: &str) -> Mat4 {
-        let mut chain = Vec::new();
-        let mut cur = Some(id.to_string());
-        let mut seen = std::collections::HashSet::new();
-        while let Some(c) = cur {
-            if !seen.insert(c.clone()) {
-                break;
-            }
-            let Some(o) = self.scene.objects.get(&c) else { break };
-            chain.push(o.transform.to_mat4());
-            cur = o.parent.clone();
-        }
-        chain.iter().rev().fold(Mat4::IDENTITY, |w, m| w.mul(m))
     }
 
     /// Child objects holding the other parts of a multi-part asset object `id`.
@@ -526,6 +515,7 @@ impl SceneSession {
         self.scene = Scene::new();
         self.vars.clear();
         self.last_summary = SceneSummary::from_scene(&self.scene);
+        self.resources = resources::Resources::default();
         self.mat_counter = 0;
         self.inst_counter = 0;
         self.light_counter = 0;
@@ -642,6 +632,7 @@ impl SceneSession {
         check: impl FnOnce(&Self) -> Result<(), String>,
     ) -> Result<(SceneSummary, SceneDiff), String> {
         let stmts = parse(src)?;
+        let appearance = !reset_scene && resources::appearance_only(&stmts);
         let prev = SceneSummary::from_scene(&self.scene);
         let before = if reset_scene {
             // Nothing to copy: move the old state out and start from an empty one.
@@ -649,13 +640,27 @@ impl SceneSession {
             fresh.snapshots = std::mem::take(&mut self.snapshots);
             fresh.last_summary = self.last_summary.clone();
             std::mem::replace(self, fresh)
+        } else if appearance {
+            // None of these operations can touch geometry or helper variables. Retain those
+            // allocations in the live scene instead of cloning them for rollback.
+            let mut state = Self::new();
+            self.swap_geometry(&mut state);
+            let before = self.state_copy();
+            self.swap_geometry(&mut state);
+            before
         } else {
             self.state_copy()
+        };
+        let rollback = |session: &mut Self, mut before: Self| {
+            if appearance {
+                session.swap_geometry(&mut before);
+            }
+            session.restore_state(before);
         };
         let declared_before = self.expectations.len();
         for stmt in stmts {
             if let Err(e) = self.exec_stmt(&stmt) {
-                self.restore_state(before);
+                rollback(self, before);
                 return Err(e);
             }
         }
@@ -666,13 +671,29 @@ impl SceneSession {
             .and_then(|()| self.settle_expectations(declared_before))
             .and_then(|()| check(self))
         {
-            self.restore_state(before);
+            rollback(self, before);
             return Err(e);
         }
-        let curr = SceneSummary::from_scene(&self.scene);
+        self.resources.finish();
+        let curr = if appearance {
+            // No geometry, transforms or animation channels were changed.
+            let mut summary = prev.clone();
+            for (id, obj) in &mut summary.objects {
+                obj.mat.clone_from(&self.scene.objects[id].material_id);
+            }
+            summary
+        } else {
+            SceneSummary::from_scene(&self.scene)
+        };
         let diff = SceneDiff::compute(&prev, &curr);
         self.last_summary = curr.clone();
         Ok((curr, diff))
+    }
+
+    fn swap_geometry(&mut self, other: &mut Self) {
+        std::mem::swap(&mut self.scene.meshes, &mut other.scene.meshes);
+        std::mem::swap(&mut self.scene.editable_booleans, &mut other.scene.editable_booleans);
+        std::mem::swap(&mut self.vars, &mut other.vars);
     }
 
     /// Expectations declared with `expect(...)` so far.
@@ -690,7 +711,10 @@ impl SceneSession {
     /// after the `expect` line); then an identical re-declaration replaces the earlier one. Expectations from
     /// earlier calls are not re-checked here: if their object was deleted since, they fail when verified.
     fn settle_expectations(&mut self, first_new: usize) -> Result<(), String> {
-        for e in &self.expectations[first_new..] {
+        for e in &mut self.expectations[first_new..] {
+            if let ExpectSpec::Material { name, .. } = &mut e.spec {
+                *name = self.resources.material(std::mem::take(name));
+            }
             let what = format!("L{}: expect(\"{}\")", e.line, e.kind().name());
             let names_object = !matches!(e.spec, ExpectSpec::Count { .. });
             for s in e.subjects() {
@@ -1370,6 +1394,14 @@ impl SceneSession {
         }
         match stmt {
             Stmt::Assign { name, expr, line } => {
+                if !name.starts_with('_')
+                    && self
+                        .register_primitive(name, expr)
+                        .map_err(|e| format!("L{line}: {e}"))?
+                {
+                    self.vars.insert(name.clone(), Value::ObjectRef(name.clone()));
+                    return Ok(());
+                }
                 // `new = old | ... | merge(x) | ...`: remember `old` as consumed (lint: still visible?).
                 let mut base_use = None;
                 let mut e = expr;
@@ -1378,6 +1410,13 @@ impl SceneSession {
                         base_use = Some(op); // innermost consuming step wins
                     }
                     e = lhs;
+                }
+                if let Expr::Call { name: op, args, .. } = e {
+                    if matches!(op.as_str(), "empty" | "pivot") {
+                        return self
+                            .register_empty(name, args, expr)
+                            .map_err(|e| format!("L{line}: {e}"));
+                    }
                 }
                 if let (Some(op), Expr::Ident(root)) = (base_use, e) {
                     if root != name
@@ -1522,16 +1561,77 @@ impl SceneSession {
         }
     }
 
-    fn register_mesh_object(&mut self, name: &str, part: &MeshPart) {
+    /// A hidden transform remains in the animation and export hierarchy. All such
+    /// nodes use the same zero-vertex mesh so the IR needs no schema change.
+    fn register_empty(&mut self, id: &str, args: &[Arg], mut expr: &Expr) -> Result<(), String> {
+        let a = self.eval_args(args)?;
+        if a.pos.len() > 1 || a.kw.keys().any(|k| !matches!(k.as_str(), "pos" | "rot" | "parent")) {
+            return Err("use name = empty(pos=(x,y,z), rot=(x,y,z), parent=...)".into());
+        }
+        let mut pos = a
+            .get(0, "pos")
+            .map(|v| v.as_vec3("pos"))
+            .transpose()?
+            .unwrap_or_default();
+        let rot =
+            a.kw.get("rot")
+                .map(|v| v.as_vec3("rot"))
+                .transpose()?
+                .unwrap_or_default();
+        let mut part = MeshPart::from_mesh(TriMesh::default());
+        part.parent = a.kw.get("parent").map(|v| v.as_str("parent")).transpose()?;
+        let mut steps = Vec::new();
+        while let Expr::Pipe { lhs, op_name, args, .. } = expr {
+            steps.push((op_name.as_str(), args));
+            expr = lhs;
+        }
+        for (op, args) in steps.into_iter().rev() {
+            match op {
+                "move" | "translate" => {
+                    let offset = self.eval_args(args)?.translation()?;
+                    pos = (Vec3::from_array(pos) + Vec3::from_array(offset)).to_array();
+                }
+                "parent" | "collection" | "tag" => {
+                    let Value::Mesh(p) = self.eval_pipe(Value::Mesh(part), op, args)? else {
+                        unreachable!()
+                    };
+                    part = p;
+                }
+                _ => {
+                    return Err(format!(
+                        "empty() does not support {op}(); use rot= for the initial rotation"
+                    ))
+                }
+            }
+        }
+        self.unlink_supports(id);
+        self.clear_object_parts(id);
+        self.scene.meshes.entry(EMPTY_NODE_MESH.to_owned()).or_default();
+        self.publish_object(id, &part, EMPTY_NODE_MESH.to_owned(), pos);
+        let obj = self.scene.objects.get_mut(id).unwrap();
+        obj.visible = false;
+        obj.transform.rotation_deg = rot;
+        self.vars.insert(id.to_owned(), Value::ObjectRef(id.to_owned()));
+        Ok(())
+    }
+
+    fn clear_object_parts(&mut self, name: &str) {
         self.scene.editable_booleans.remove(name);
         // Re-registering a multi-part asset object replaces its old part children.
         for child in self.part_children(name) {
             if let Some(o) = self.scene.objects.remove(&child) {
-                if o.mesh_id == format!("mesh_{child}") {
+                if o.mesh_id == format!("mesh_{child}")
+                    && !self.scene.objects.values().any(|peer| peer.mesh_id == o.mesh_id)
+                {
+                    self.resources.forget_mesh(&o.mesh_id);
                     self.scene.meshes.remove(&o.mesh_id);
                 }
             }
         }
+    }
+
+    fn register_mesh_object(&mut self, name: &str, part: &MeshPart) {
+        self.clear_object_parts(name);
         let mut mesh = part.mesh.clone();
         let translation = if part.keep_origin || part.rig_attach.is_some() {
             [0.0, 0.0, 0.0]
@@ -1567,8 +1667,11 @@ impl SceneSession {
             self.scene.editable_booleans.insert(name.to_string(), local);
         }
 
-        let mesh_id = format!("mesh_{}", name);
-        self.scene.meshes.insert(mesh_id.clone(), mesh);
+        let mesh_id = self.store_mesh(name, mesh);
+        self.publish_object(name, part, mesh_id, translation);
+    }
+
+    fn publish_object(&mut self, name: &str, part: &MeshPart, mesh_id: String, translation: [f64; 3]) {
         if !self.scene.materials.contains_key(&part.material_id) {
             self.scene
                 .materials
@@ -1619,8 +1722,7 @@ impl SceneSession {
             if !self.scene.materials.contains_key(mat) {
                 self.scene.materials.insert(mat.clone(), Material::preset(mat));
             }
-            let mesh_id = format!("mesh_{id}");
-            self.scene.meshes.insert(mesh_id.clone(), sub);
+            let mesh_id = self.store_mesh(&id, sub);
             let mut tags = part.tags.clone();
             if i > 0 {
                 tags.push(tag.clone());
@@ -1664,6 +1766,9 @@ impl SceneSession {
                     .meshes
                     .get(&obj.mesh_id)
                     .ok_or_else(|| format!("{}: mesh for '{}' missing", ctx, id))?;
+                if obj.mesh_id == EMPTY_NODE_MESH {
+                    return Err(format!("{ctx}: '{id}' is an empty transform, not a mesh"));
+                }
                 let mut world_mesh = mesh.transformed(&obj.transform.to_mat4());
                 if !mesh.source_normals {
                     world_mesh.compute_normals(mesh.smooth_angle_deg);
@@ -1751,7 +1856,7 @@ impl SceneSession {
                     for (oid, obj) in &self.scene.objects {
                         if obj.visible {
                             if let Some(m) = self.scene.meshes.get(&obj.mesh_id) {
-                                bb = bb.merge(&m.aabb().transform(&self.object_world(oid)));
+                                bb = bb.merge(&m.transformed_aabb(&self.scene.object_world(oid)));
                             }
                         }
                     }
@@ -1762,8 +1867,17 @@ impl SceneSession {
                     .objects
                     .get(id)
                     .ok_or_else(|| format!("{}: target object '{}' not found", ctx, id))?;
-                let mesh = self.scene.meshes.get(&obj.mesh_id).unwrap();
-                let mut bb = mesh.aabb().transform(&self.object_world(id));
+                let world = self.scene.object_world(id);
+                if obj.mesh_id == EMPTY_NODE_MESH {
+                    let point = world.transform_point(Vec3::ZERO);
+                    return Ok(Aabb { min: point, max: point });
+                }
+                let mesh = self
+                    .scene
+                    .meshes
+                    .get(&obj.mesh_id)
+                    .ok_or_else(|| format!("{ctx}: mesh for '{id}' missing"))?;
+                let mut bb = mesh.transformed_aabb(&world);
                 for child in self.part_children(id) {
                     if let Some(m) = self
                         .scene
@@ -1771,7 +1885,7 @@ impl SceneSession {
                         .get(&child)
                         .and_then(|o| self.scene.meshes.get(&o.mesh_id))
                     {
-                        bb = bb.merge(&m.aabb().transform(&self.object_world(&child)));
+                        bb = bb.merge(&m.transformed_aabb(&self.scene.object_world(&child)));
                     }
                 }
                 Ok(bb)
@@ -2092,6 +2206,8 @@ impl SceneSession {
     fn eval_call(&mut self, name: &str, raw_args: &[Arg]) -> Result<Value, String> {
         let a = self.eval_args(raw_args)?;
         match name {
+            "set_material" => self.set_material(a),
+            "empty" | "pivot" => Err(format!("assign a transform to a name: rig = {name}()")),
             // === Scene configuration ===
             "units" => {
                 let u = a.str_or(0, "unit", "m")?;
@@ -2313,23 +2429,41 @@ impl SceneSession {
                 let prefix = a.str_or(99, "prefix", "inst")?;
                 let mat_override = a.kw.get("mat").map(|v| v.as_str("mat")).transpose()?;
 
+                // Explicit names let downstream edits and tracks address the original
+                // design ids without relying on the order of inst() statements.
+                let names = self.instance_names(a.kw.get("names"), positions.len())?;
+                let pivot = a.str_or(99, "pivot", "bottom")?;
+                if !matches!(pivot.as_str(), "bottom" | "origin" | "center") {
+                    return Err("inst.pivot expects bottom, center or origin".into());
+                }
                 self.inst_counter += 1;
                 let shared_mesh_id = format!("inst_mesh_{}_{}", prefix, self.inst_counter);
-                let mut mesh = proto.mesh.clone();
-                let bb = mesh.aabb();
-                if bb.is_valid() {
-                    let piv = Vec3::new(bb.center().x, bb.center().y, bb.min.z);
-                    mesh.transform(&Mat4::from_translation(-piv));
+                let mut mesh = proto.mesh;
+                if pivot != "origin" {
+                    let bb = mesh.aabb();
+                    if bb.is_valid() {
+                        let mut piv = bb.center();
+                        if pivot == "bottom" {
+                            piv.z = bb.min.z;
+                        }
+                        mesh.transform(&Mat4::from_translation(-piv));
+                    }
                 }
                 self.scene.meshes.insert(shared_mesh_id.clone(), mesh);
 
-                let mat_id = mat_override.unwrap_or(proto.material_id);
+                let mat_id = self.resources.material(mat_override.unwrap_or(proto.material_id));
                 if !self.scene.materials.contains_key(&mat_id) {
                     self.scene.materials.insert(mat_id.clone(), Material::preset(&mat_id));
                 }
 
                 for (idx, pos) in positions.iter().enumerate() {
-                    let obj_id = format!("{}_{}_{}", prefix, self.inst_counter, idx);
+                    let obj_id = if let Some(ids) = &names {
+                        let id = ids[idx].clone();
+                        self.vars.insert(id.clone(), Value::ObjectRef(id.clone()));
+                        id
+                    } else {
+                        format!("{}_{}_{}", prefix, self.inst_counter, idx)
+                    };
                     let rot = rots.as_ref().and_then(|r| r.get(idx).copied()).unwrap_or([0.0; 3]);
                     let scale = scales.as_ref().and_then(|s| s.get(idx).copied()).unwrap_or([1.0; 3]);
                     if self.scene.objects.contains_key(&obj_id) {
@@ -3015,6 +3149,9 @@ impl SceneSession {
                     "timeline",
                     "env",
                     "load_blend",
+                    "set_material",
+                    "empty",
+                    "pivot",
                     "box",
                     "cube",
                     "cyl",
@@ -3133,17 +3270,7 @@ impl SceneSession {
                 part.mesh.merge(&tool.mesh);
             }
             "move" | "translate" => {
-                let v = if a.pos.len() == 3 {
-                    [a.f64_or(0, "x", 0.0)?, a.f64_or(1, "y", 0.0)?, a.f64_or(2, "z", 0.0)?]
-                } else if let Some(tv) = a.get(0, "offset").or_else(|| a.kw.get("pos")) {
-                    tv.as_vec3("move")?
-                } else {
-                    [
-                        a.f64_or(99, "x", 0.0)?,
-                        a.f64_or(99, "y", 0.0)?,
-                        a.f64_or(99, "z", 0.0)?,
-                    ]
-                };
+                let v = a.translation()?;
                 part.mesh.transform(&Mat4::from_translation(Vec3::from_array(v)));
             }
             "rot" | "rotate" => {
@@ -3246,125 +3373,7 @@ impl SceneSession {
                     part.support = None;
                 }
             }
-            "mat" | "material" => {
-                let preset_name = a.str_or(0, "name", "studio_clay")?;
-                let mut mat = self
-                    .scene
-                    .materials
-                    .get(&preset_name)
-                    .cloned()
-                    .unwrap_or_else(|| Material::preset(&preset_name));
-
-                let mut customized = false;
-                if let Some(v) = a.kw.get("base_color").or_else(|| a.kw.get("color")) {
-                    mat.base_color = v.as_color("color")?;
-                    customized = true;
-                }
-                if let Some(v) = a.kw.get("metallic") {
-                    mat.metallic = v.as_f64("metallic")? as f32;
-                    customized = true;
-                }
-                if let Some(v) = a.kw.get("roughness") {
-                    mat.roughness = v.as_f64("roughness")? as f32;
-                    customized = true;
-                }
-                if let Some(v) = a.kw.get("ior") {
-                    mat.ior = v.as_f64("ior")? as f32;
-                    customized = true;
-                }
-                if let Some(v) = a.kw.get("transmission_weight").or_else(|| a.kw.get("transmission")) {
-                    mat.transmission = v.as_f64("transmission")? as f32;
-                    customized = true;
-                }
-                if let Some(v) = a.kw.get("coat_weight").or_else(|| a.kw.get("clearcoat")) {
-                    mat.clearcoat = v.as_f64("clearcoat")? as f32;
-                    customized = true;
-                }
-                if let Some(v) = a.kw.get("coat_roughness").or_else(|| a.kw.get("clearcoat_roughness")) {
-                    mat.clearcoat_roughness = v.as_f64("coat_roughness")? as f32;
-                    customized = true;
-                }
-                if let Some(v) = a.kw.get("emission_color").or_else(|| a.kw.get("emission")) {
-                    mat.emission = v.as_color("emission")?;
-                    if mat.emission_strength == 0.0 {
-                        mat.emission_strength = 4.0;
-                    }
-                    customized = true;
-                }
-                if let Some(v) = a.kw.get("emission_strength") {
-                    mat.emission_strength = v.as_f64("emission_strength")? as f32;
-                    customized = true;
-                }
-                if let Some(v) = a.kw.get("alpha") {
-                    mat.alpha = v.as_f64("alpha")? as f32;
-                    customized = true;
-                }
-                if let Some(tv) = a.kw.get("tex") {
-                    let tname = tv.as_str("tex")?;
-                    let sc = a.f64_or(99, "scale", 4.0)? as f32;
-                    let c2 =
-                        a.kw.get("color2")
-                            .map(|v| v.as_color("color2"))
-                            .transpose()?
-                            .unwrap_or([
-                                mat.base_color[0] * 0.45,
-                                mat.base_color[1] * 0.45,
-                                mat.base_color[2] * 0.45,
-                            ]);
-                    mat.procedural = match tname.to_ascii_lowercase().as_str() {
-                        "noise" => ProceduralTex::Noise {
-                            scale: sc,
-                            detail: 4.0,
-                            color2: c2,
-                        },
-                        "checker" => ProceduralTex::Checker { scale: sc, color2: c2 },
-                        "wood" | "wood_grain" => ProceduralTex::WoodGrain {
-                            scale: sc,
-                            ring_scale: 12.0,
-                            color2: c2,
-                        },
-                        "marble" => ProceduralTex::Marble { scale: sc, color2: c2 },
-                        "brushed" | "brushed_metal" => ProceduralTex::BrushedMetal {
-                            scale: sc * 8.0,
-                            strength: 0.15,
-                        },
-                        _ => ProceduralTex::None,
-                    };
-                    customized = true;
-                } else if let Some(sc_v) = a.kw.get("scale") {
-                    let sc = sc_v.as_f64("scale")? as f32;
-                    match &mut mat.procedural {
-                        ProceduralTex::Noise { scale, .. }
-                        | ProceduralTex::Checker { scale, .. }
-                        | ProceduralTex::WoodGrain { scale, .. }
-                        | ProceduralTex::Marble { scale, .. }
-                        | ProceduralTex::BrushedMetal { scale, .. } => {
-                            *scale = sc;
-                            customized = true;
-                        }
-                        ProceduralTex::None => {}
-                    }
-                }
-
-                // An unknown name with no parameters used to fall back to clay silently.
-                if !customized && !self.scene.materials.contains_key(&preset_name) && !Material::is_preset(&preset_name)
-                {
-                    return Err(format!(
-                        "{}; use a preset from SKILL.md, or add base_color=/metallic=/roughness=... to define a custom material",
-                        unknown_with_hint("material preset", &preset_name, Material::PRESET_NAMES)
-                    ));
-                }
-                let final_name = if customized {
-                    self.mat_counter += 1;
-                    let n = format!("{}_{}", preset_name, self.mat_counter);
-                    mat.name = n.clone();
-                    n
-                } else {
-                    preset_name
-                };
-                self.scene.materials.insert(final_name.clone(), mat);
-                part.material_id = final_name;
-            }
+            "mat" | "material" => part.material_id = self.material_binding(&a, true)?,
             "attach" => {
                 let spec = a.str_or(0, "bone", "")?;
                 let (rig_id, bone_name) = if let Some((r, b)) = spec.split_once('.') {

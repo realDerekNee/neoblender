@@ -32,7 +32,8 @@ use neoblender_export::export_by_extension;
 use neoblender_kernel::evaluate_frame;
 use neoblender_render::{
     prepare_scene_for_blender, render_blueprint_svg, render_filmstrip, render_pathtrace_with_stats, render_studio,
-    render_video_mp4_with_options, PathTraceOptions, StudioOptions, StudioView, VideoMode, VideoOptions, ViewTransform,
+    render_video_mp4_on_device, AnimRenderStats, PathTraceOptions, StudioOptions, StudioView, VideoMode, VideoOptions,
+    ViewTransform,
 };
 use std::io::Read;
 use std::path::Path;
@@ -394,6 +395,47 @@ fn blend_details(st: &neoblender_bridge::CompileStats) -> serde_json::Value {
         "ms":st.compile_ms, "editable_booleans":st.editable_booleans,"boolean_fallbacks":st.boolean_fallbacks})
 }
 
+fn video_details(st: &AnimRenderStats, width: u32, height: u32, mode: VideoMode, wall_ms: f64) -> serde_json::Value {
+    let spp = match mode {
+        VideoMode::Studio => None,
+        VideoMode::PathTrace { samples, .. } => Some(samples),
+    };
+    // Only incremental GPU sessions return command timestamps. Zero on
+    // an unprofiled backend would incorrectly suggest the work was free.
+    let metal = st.gpu_pipeline_slots > 0;
+    let timing = serde_json::json!({
+        "wall_ms": wall_ms,
+        "stages_may_overlap": true,
+        "geometry_update_ms": st.geometry_update_ms(),
+        "slot_wait_ms": metal.then_some(st.slot_wait_ms),
+        "deferred_wait_ms": metal.then_some(st.deferred_wait_ms),
+        "trace_call_ms": st.trace_ms,
+        "trace_gpu_ms": st.used_gpu.then_some(st.trace_gpu_ms),
+        "denoise_post_gpu_ms": st.used_gpu.then_some(st.denoise_gpu_ms),
+        "as_build_gpu_ms": st.used_gpu.then_some(st.build_gpu_ms),
+        "as_refit_gpu_ms": st.used_gpu.then_some(st.refit_gpu_ms),
+        "nn_overlap_window_ms": metal.then_some(st.nn_overlap_window_ms),
+        "readback_cpu_ms": st.readback_cpu_ms,
+        "temporal_cpu_ms": st.temporal_ms,
+        "tone_post_host_ms": st.tone_ms,
+        "render_cpu_ms": st.render_cpu_ms,
+        "single_frame_gpu_host_ms": st.single_frame_gpu_ms,
+        "ffmpeg_pipe_ms": st.write_ms,
+        "ffmpeg_flush_ms": st.encoder_flush_ms,
+    });
+    serde_json::json!({
+        "width": width, "height": height, "frames": st.frames_rendered, "requested_spp": spp,
+        "gpu": st.used_gpu || st.single_frame_gpu_frames > 0,
+        // Retain the original host counters for neoblender-cli-v1 consumers.
+        "trace_ms": st.trace_ms, "temporal_ms": st.temporal_ms, "ms": wall_ms,
+        "timing": timing, "gpu_pipeline_slots": st.gpu_pipeline_slots,
+        "cpu_frames": st.cpu_frames, "single_frame_gpu_frames": st.single_frame_gpu_frames,
+        "static_reuse_frames": st.static_reuse_frames,
+        "moving_glass_adaptive_frames": st.moving_glass_adaptive_frames,
+        "moving_glass_full_frames": st.moving_glass_full_frames,
+    })
+}
+
 fn blend_notes(st: &neoblender_bridge::CompileStats) -> String {
     let mut notes = String::new();
     for (name, count) in &st.editable_booleans {
@@ -647,7 +689,7 @@ fn cmd_eval_scene(args: &[String], ir: Option<neoblender_ir::Scene>) -> Result<(
         .map(|r| neoblender_render::region::parse_region(r, width, height))
         .transpose()?;
     // Overlap Metal start-up (~17 ms) with script evaluation.
-    if mp4_out.is_some() && mp4_pathtrace {
+    if mp4_out.is_some() && mp4_pathtrace && device != neoblender_render::RenderDevice::Cpu {
         neoblender_render::prepare_persistent();
     } else if pathtrace_out.is_some() && device != neoblender_render::RenderDevice::Cpu {
         neoblender_render::prewarm_gpu();
@@ -969,7 +1011,7 @@ fn cmd_eval_scene(args: &[String], ir: Option<neoblender_ir::Scene>) -> Result<(
             temporal_stability: !no_temporal,
         };
         let eval_fn = |f: f64| evaluate_frame(&session.scene, f);
-        let st = render_video_mp4_with_options(
+        let st = render_video_mp4_on_device(
             &session.scene,
             &frames,
             Some(&eval_fn),
@@ -977,29 +1019,21 @@ fn cmd_eval_scene(args: &[String], ir: Option<neoblender_ir::Scene>) -> Result<(
             height,
             mode,
             vopts,
+            device,
             Path::new(p),
         )?;
-        artifact(
-            Path::new(p),
-            "mp4",
-            serde_json::json!({"width":width,"height":height,"frames":st.frames_rendered,"requested_spp": if mp4_pathtrace { Some(pt_samples.min(64)) } else { None },"gpu":st.used_gpu,"trace_ms":st.trace_ms,"temporal_ms":st.temporal_ms,"ms":t.elapsed().as_secs_f64()*1000.0}),
-        );
-        if !json_out {
-            if mp4_pathtrace && st.frames_rendered > 0 {
-                let total_possible = st.frames_rendered * st.total_tris.max(1);
-                let pct = 100.0 * st.total_moved_tris as f64 / total_possible.max(1) as f64;
+        let wall_ms = t.elapsed().as_secs_f64() * 1000.0;
+        if json_out {
+            artifact(Path::new(p), "mp4", video_details(&st, width, height, mode, wall_ms));
+        } else {
+            println!(
+                "VIDEO {p}: {} frames ({width}x{height}) in {wall_ms:.1}ms",
+                st.frames_rendered
+            );
+            if st.used_gpu {
                 println!(
-                    "VIDEO {}: {} frames ({}x{}) in {:.1}ms (incremental: {:.1}% tris updated, update {:.1}ms, trace {:.1}ms, temporal {:.1}ms)",
-                    p, frames.len(), width, height, t.elapsed().as_secs_f64() * 1000.0, pct, st.update_ms, st.trace_ms, st.temporal_ms
-                );
-            } else {
-                println!(
-                    "VIDEO {}: {} frames ({}x{}) in {:.1}ms",
-                    p,
-                    frames.len(),
-                    width,
-                    height,
-                    t.elapsed().as_secs_f64() * 1000.0
+                    "  GPU trace {:.1}ms, denoise/post {:.1}ms, host geometry {:.1}ms, slot wait {:.1}ms (stages may overlap)",
+                    st.trace_gpu_ms, st.denoise_gpu_ms, st.geometry_update_ms(), st.slot_wait_ms
                 );
             }
         }
@@ -1265,6 +1299,48 @@ USAGE:
         report_field("help", serde_json::json!(usage));
     } else {
         println!("{usage}");
+    }
+}
+
+#[cfg(test)]
+mod video_tests {
+    use super::*;
+
+    #[test]
+    fn video_timings_distinguish_command_timestamps_and_host_waits() {
+        let stats = AnimRenderStats {
+            frames_rendered: 10,
+            gpu_pipeline_slots: 2,
+            used_gpu: true,
+            trace_ms: 1.5,
+            trace_gpu_ms: 42.0,
+            denoise_gpu_ms: 7.0,
+            update_ms: 40.0,
+            slot_wait_ms: 37.0,
+            deferred_wait_ms: 28.0,
+            moving_glass_adaptive_frames: 8,
+            moving_glass_full_frames: 2,
+            ..Default::default()
+        };
+        let mode = VideoMode::PathTrace {
+            samples: 24,
+            denoise: true,
+        };
+        let details = video_details(&stats, 640, 480, mode, 55.0);
+        let t = &details["timing"];
+        assert_eq!(details["ms"], 55.0);
+        assert_eq!(details["ms"], t["wall_ms"]);
+        assert_eq!(details["trace_ms"], t["trace_call_ms"]);
+        assert_eq!(t["trace_call_ms"], 1.5);
+        assert_eq!(t["trace_gpu_ms"], 42.0);
+        assert_eq!(t["denoise_post_gpu_ms"], 7.0);
+        assert_eq!(t["geometry_update_ms"], 3.0);
+        assert_eq!(t["slot_wait_ms"], 37.0);
+        assert_eq!(t["deferred_wait_ms"], 28.0);
+        assert_eq!(t["stages_may_overlap"], true);
+        assert_eq!(details["gpu_pipeline_slots"], 2);
+        assert_eq!(details["moving_glass_adaptive_frames"], 8);
+        assert_eq!(details["moving_glass_full_frames"], 2);
     }
 }
 

@@ -84,20 +84,40 @@ Metal NN UNet denoiser (`800×600` GPU kernel time): **7.58 ms** (`NSG=1`) -> **
 | `shell_and_array` *(64-seg cup + 24× array, 24,576 tris)* | 5.24 ms | **3.46 ms** | **1.51×** | Watertight (nm=0) |
 | `bevel_after_csg` *(3-seg fillet on CSG-holed plate)* | 1.86 ms *(fallback, no fillet)* | **2.35 ms** *(native multi-loop fillet)* | Native support | Watertight (nm=0) |
 
-## 5. Animation experiments (Round 7)
+## 5. Metal animation
 
-The resident renderer still defaults to the established ordered CPU postprocess/encode pipeline. For small, sharp-shutter (`--shutter 0`) Metal animation workloads, two optional scheduling modes can be compared without changing resolution, samples, or the denoiser:
+Use identical frame ranges, camera tracks, samples, dimensions and encoding options. Capture the MP4 artifact's `details` from `eval --json` and verify the frame count. Report elapsed export time separately from DSL evaluation and process startup.
 
-- `NB_ANIM_GPU_PIPELINE=batch` queues up to two independently owned scene/accumulator slots before waiting on the older trace, using the regular Metal command queue.
-- `NB_ANIM_GPU_PIPELINE=overlap` additionally runs NN denoise on a second queue with an explicit event dependency on the completed trace. GPU timestamp-window intersection is reported as a diagnostic, **not** a guarantee of simultaneous GPU execution. Both modes are opt-in because queue/memory contention can outweigh any gain.
-- `NB_ANIM_GPU_PIPELINE=0` (the default) keeps synchronous GPU trace/denoise with concurrent ordered CPU postprocess and encode.
-- `NB_ANIM_STATIC_REUSE=0` disables exact cross-frame caching of a *fully unchanged* scene and camera. With temporal stability and a sharp shutter, the existing deterministic four-phase seed cycle permits reusing linear HDR/AOV results after the first four frames of an unchanged hold. This does not assume that a stationary surface in a changing scene has unchanged lighting; moving-scene partial-region reuse is not enabled.
-- `NB_DEBUG=1` prints per-stage accumulated GPU AS build/refit, trace, denoise, CPU readback, temporal, tone, encoder pipe/flush and static reuse frame counts. Timings overlap and should not be summed to infer wall time.
-
-Example:
+- The default `NB_ANIM_GPU_PIPELINE=auto` can alternate two geometry and acceleration structure slots with GPU denoising and ordered display history. Each slot protects its own previous trace and sampling state. This path requires a sharp shutter, denoising, at least eight frames and eight requested samples, 65,536 to 1,048,576 pixels, and at most 250,000 triangles. At least one visible refractor must move relative to both the preceding frame and the last use of its slot. Holds, two-frame oscillations, opaque scenes and larger workloads keep the single-slot default.
+- `NB_ANIM_GPU_PIPELINE=0` forces a single geometry slot. `fused` requests two with GPU postprocessing, subject to memory, shutter and static-run checks. `batch` uses two slots and the readback path. `overlap` also dispatches denoising on another queue with an event dependency. `NB_ANIM_GPU_POST=0` disables direct GPU postprocessing. Check the actual `gpu_pipeline_slots` and frame counters.
+- `NB_ANIM_MOVING_GLASS=strict` restores full sampling when a refractor moves. The default guarded mode is eligible at 12–128 requested samples on compatible temporal renders. It tests up to eight small, fully visible swept bounds. Bounds wider than 10% of the shorter image dimension, a combined padded area above 15%, depth of field, unsupported materials or missing history trigger full sampling. A stable pixel starts with half the budget rounded up, with a minimum of eight. Risky pixels, including specular surfaces, edges and disocclusions, receive the rest. The moving-glass estimator uses only current-frame radiance. The separate display filter can still mix reprojected colors. Check strict mode on scenes with indirect caustics.
+- `NB_ANIM_STATIC_REUSE=0` disables the four-phase cache for unchanged scenes and cameras. `NB_ANIM_TEMPORAL_REUSE=0` disables sample history. Keep `NB_HISTORY_STATS` unset for timing because its readback synchronizes the GPU.
+- To inspect fine detail without H.264 compression, set `NB_ANIM_STAGE_DIR` to a fresh directory and `NB_ANIM_STAGE_FRAMES` to comma-separated zero-based indices (default 0). The direct Metal post path writes AgX display PNGs for trace, denoise and temporal output before the optional scene look. This adds work only for selected frames. Run it separately from timed trials.
 
 ```bash
-NB_DEBUG=1 NB_ANIM_GPU_PIPELINE=batch ./target/release/neoblender eval \
-  examples/03_robot_arm_ik.nb --mp4 /tmp/robot.mp4 --mp4-pathtrace \
-  -W 640 -H 480 -s 12 --shutter 0
+NB_ANIM_STAGE_DIR="$(mktemp -d)" NB_ANIM_STAGE_FRAMES=0,6 \
+  ./target/release/neoblender eval examples/03_robot_arm_ik.nb \
+  --mp4 /tmp/robot.mp4 --mp4-pathtrace -W 640 -H 480 -s 12 --shutter 0 --json
 ```
+
+### Reading the JSON
+
+`details.ms` and `details.timing.wall_ms` measure the export including encoder flush. Legacy `trace_ms` is host call time. GPU timestamps are available under `timing.trace_gpu_ms`, `denoise_post_gpu_ms`, `as_build_gpu_ms` and `as_refit_gpu_ms` for profiled sessions. Unavailable backend timings are null. A fused command reports denoising and display post together. `geometry_update_ms` excludes the wait for the previous trace in that geometry slot. `slot_wait_ms` and `deferred_wait_ms` run on different host threads. `ffmpeg_pipe_ms` includes backpressure, and `ffmpeg_flush_ms` measures encoder shutdown. These intervals may overlap. Adding them overcounts elapsed time.
+
+`moving_glass_adaptive_frames` and `moving_glass_full_frames` count changed refractor geometry in each slot. The initial frame normally belongs to neither counter. Check `cpu_frames`, `single_frame_gpu_frames` and `static_reuse_frames` for fallback or cached output. Compare at the requested SPP budget and record the actual adaptive policy.
+
+### Reproduce the HELIOS shot
+
+`bench/helios.py` generates an eight-second mechanical orrery with 425 visible objects, five area lights, three moving glass beads and a moving camera. Python 3.10+ and the standard library are sufficient for generation. Use the same generated file for every binary, including older revisions. Keep the daemon and diagnostic readbacks disabled. Alternate run order to expose changes in system load.
+
+```bash
+run_dir=$(mktemp -d)
+python3 bench/helios.py "$run_dir/helios.nb"
+python3 bench/helios.py --compact "$run_dir/named.nb"
+python3 bench/helios.py --segment "$run_dir/segment.nb"
+NEOBLENDER_DAEMON=0 ./target/release/neoblender eval "$run_dir/helios.nb" \
+    --mp4 "$run_dir/helios.mp4" --mp4-pathtrace --device gpu \
+    -W 1280 -H 720 -s 24 --shutter 0 --json > "$run_dir/run.json"
+```
+
+Use `--compact` for a separate resource-sharing check. It retains the component IDs, replaces hidden placeholder cubes with empty parents and uses named instances for repeated parts. For a quick quality check, `--segment` regenerates frames 78–102 with a fresh temporal history. For the full shot, inspect the outer ring at frame 63 and thin meridians at frame 90 with `NB_ANIM_STAGE_DIR="$run_dir/stages" NB_ANIM_STAGE_FRAMES=63,90`. Compare the same processing stage and codec settings across runs.

@@ -211,7 +211,7 @@ impl MetalPost {
     }
 
     /// Encode zero-copy GPU temporal reprojection + exact AgX tonemapping directly onto `cb`
-    /// right after `metal_nn` (or tracer when `!denoise`), writing only `rgba_dst` (`w * h * 4`).
+    /// right after `metal_nn` (or tracer when `!denoise`), writing `rgba_dst` (one RGBA plane, or three for stage diagnostics).
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn encode_gpu(
         &mut self,
@@ -224,6 +224,7 @@ impl MetalPost {
         hist_weight: f32,
         cam: CameraFrame,
         temporal: bool,
+        stage_dump: bool,
         rgba_dst: &Buffer,
     ) -> Result<(), String> {
         let npx = self.width as usize * self.height as usize;
@@ -235,10 +236,18 @@ impl MetalPost {
             current: cam.into(),
             previous: prev.into(),
             size: [self.width, self.height, self.lut_size, self.prev_cam.is_some() as u32],
-            flags: [(prev == cam) as u32, temporal as u32, curr_nn.is_none() as u32, 0],
+            flags: [
+                (prev == cam) as u32,
+                temporal as u32,
+                curr_nn.is_none() as u32,
+                stage_dump as u32,
+            ],
             gamut: self.gamut,
             logs,
         };
+        if rgba_dst.length() < npx * if stage_dump { 12 } else { 4 } {
+            return Err("undersized animation post buffer".into());
+        }
         let curr_buf = curr_nn.unwrap_or(&self.out);
         let enc = cb.computeCommandEncoder().ok_or("post_gpu encoder")?;
         enc.setComputePipelineState(&self.pso_gpu);

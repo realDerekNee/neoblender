@@ -51,8 +51,12 @@ impl SceneSummary {
                             mesh.content_hash(),
                         )
                     });
-                let world = obj.transform.to_mat4();
-                let aabb = local_aabb.transform(&world);
+                let world = if obj.parent.is_some() {
+                    scene.object_world(id)
+                } else {
+                    obj.transform.to_mat4()
+                };
+                let aabb = mesh.transformed_bounds(&world, Some(local_aabb));
                 if aabb.is_valid() {
                     scene_box = scene_box.merge(&aabb);
                 }

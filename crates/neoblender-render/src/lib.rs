@@ -62,7 +62,7 @@ pub use procedural::{eval_environment, eval_material_albedo, eval_material_rough
 pub use studio::{render_filmstrip, render_studio, StudioOptions, StudioView};
 pub use svg::render_blueprint_svg;
 pub use tonemap::ViewTransform;
-pub use video::{render_video_mp4, render_video_mp4_with_options, VideoMode, VideoOptions};
+pub use video::{render_video_mp4, render_video_mp4_on_device, render_video_mp4_with_options, VideoMode, VideoOptions};
 
 #[cfg(test)]
 mod tests {
@@ -1217,6 +1217,123 @@ mod tests {
         assert!(psnr > 40., "adaptive diverges: {psnr:.2} dB");
     }
 
+    #[test]
+    fn refractor_must_move_between_both_geometry_slots() {
+        let mut scene = build_rich_test_scene();
+        let frames = |name: &str, positions: &[f64]| {
+            positions
+                .iter()
+                .enumerate()
+                .map(|(i, &x)| {
+                    let offsets = BTreeMap::from([(name.to_owned(), Vec3::new(x, 0., 0.))]);
+                    evaluate_static(&scene, i as f64, &offsets)
+                })
+                .collect::<Vec<_>>()
+        };
+        use crate::video::continuous_refraction;
+        let mut moving = frames("glass_sphere", &[0., 0.1, 0.2, 0.3]);
+        assert!(continuous_refraction(&scene, &moving));
+        assert!(!continuous_refraction(&scene, &moving[..2]));
+        assert!(!continuous_refraction(&scene, &frames("gold_sphere", &[0., 0.1, 0.2])));
+        assert!(!continuous_refraction(
+            &scene,
+            &frames("glass_sphere", &[0., 0.1, 0., 0.1])
+        ));
+        assert!(!continuous_refraction(
+            &scene,
+            &frames("glass_sphere", &[0., 0.1, 0.1, 0.2])
+        ));
+        scene.objects.get_mut("glass_sphere").unwrap().visible = false;
+        assert!(!continuous_refraction(&scene, &moving));
+        scene.objects.get_mut("glass_sphere").unwrap().visible = true;
+        moving[1].object_world.remove("glass_sphere");
+        assert!(!continuous_refraction(&scene, &moving));
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn gpu_matches_cpu_guarded_glass_animation() {
+        if crate::metal_pt::device_name().is_none() {
+            return;
+        }
+        let mut scene = build_rich_test_scene();
+        scene
+            .objects
+            .retain(|id, _| matches!(id.as_str(), "ground" | "glass_sphere"));
+        scene.materials.insert("floor_mat".into(), Material::default());
+        // Solid dielectric only. The glass preset also has alpha cutout, which
+        // deliberately disables guarded sampling.
+        scene.materials.get_mut("glass_mat").unwrap().alpha = 1.;
+        scene.meshes.insert("sphere".into(), make_uv_sphere(0.09, 12, 16));
+        scene.objects.get_mut("glass_sphere").unwrap().transform.translation = [0., 0., 1.];
+        scene.cameras[0].position = [0., -5., 1.];
+        scene.cameras[0].target = [0., 0., 1.];
+
+        // Warm up, move twice by ~2 pixels, stop (static history writeback),
+        // then sweep across ~25 pixels, forcing a full trace while still in view.
+        let frames: Vec<_> = [0., 0.06, 0.12, 0.12, 0.9]
+            .into_iter()
+            .enumerate()
+            .map(|(i, x)| {
+                let offsets = BTreeMap::from([("glass_sphere".to_owned(), Vec3::new(x, 0., 0.))]);
+                evaluate_static(&scene, i as f64, &offsets)
+            })
+            .collect();
+        let (w, h, spp) = (128, 96, 16);
+        let mut renderer = AnimSequenceRenderer::new_for_video(
+            &scene,
+            &frames[0],
+            w,
+            h,
+            spp,
+            true,
+            true,
+            false,
+            true,
+            RenderDevice::Gpu,
+        );
+        assert_eq!(renderer.stats.gpu_pipeline_slots, 1);
+        for (i, frame) in frames.iter().enumerate() {
+            let image = renderer.render_frame(&scene, frame, None, &[], i);
+            assert_eq!((image.width, image.height), (w, h));
+            let lit = image
+                .rgba
+                .chunks_exact(4)
+                .filter(|p| p[..3].iter().any(|&v| v > 16))
+                .count();
+            assert!(lit > (w * h / 4) as usize, "dark Metal frame {i}");
+            if i == 2 {
+                assert_eq!(renderer.stats.moving_glass_adaptive_frames, 2);
+                let cpu = render_pathtrace(
+                    &scene,
+                    frame,
+                    &PathTraceOptions {
+                        width: w,
+                        height: h,
+                        samples: spp,
+                        seed: 76, // same four-frame seed cycle as the animation
+                        denoise: false,
+                        device: RenderDevice::Cpu,
+                        ..PathTraceOptions::default()
+                    },
+                );
+                // Compare display RGB without letting the constant alpha channel
+                // hide a broken sample normalization or an empty refinement pass.
+                let error: u64 = image
+                    .rgba
+                    .chunks_exact(4)
+                    .zip(cpu.rgba.chunks_exact(4))
+                    .flat_map(|(a, b)| (0..3).map(move |k| u64::from(a[k].abs_diff(b[k]))))
+                    .sum();
+                let mae = error as f64 / f64::from(w * h * 3);
+                assert!(mae < 20., "guarded Metal vs. raw CPU RGB error {mae:.2}");
+            }
+        }
+        assert_eq!(renderer.stats.moving_glass_adaptive_frames, 2);
+        assert_eq!(renderer.stats.moving_glass_full_frames, 1);
+        assert_eq!(renderer.stats.cpu_frames + renderer.stats.single_frame_gpu_frames, 0);
+    }
+
     /// Two in-flight geometry/accumulation slots must not render an earlier
     /// mutable scene state into a later frame, nor change ordered history.
     #[cfg(target_os = "macos")]
@@ -1233,38 +1350,63 @@ mod tests {
                 evaluate_static(&scene, i as f64, &offsets)
             })
             .collect();
-        let mut sync = crate::pathtracer::AnimSequenceRenderer::new(&scene, &frames[0], 96, 64, 4, true, true);
-        let expected: Vec<_> = frames
-            .iter()
-            .enumerate()
-            .map(|(i, fr)| sync.render_frame(&scene, fr, None, &[], i))
-            .collect();
-        let mut batch = crate::pathtracer::AnimSequenceRenderer::new_for_video(
-            &scene, &frames[0], 96, 64, 4, true, true, true, false,
-        );
-        assert_eq!(batch.stats.gpu_pipeline_slots, 2);
-        let mut post = batch.take_postprocess();
-        let mut pending = std::collections::VecDeque::new();
-        let mut actual = Vec::new();
-        for (i, fr) in frames.iter().enumerate() {
-            pending.push_back(batch.trace_frame(&scene, fr, None, &[], i));
-            if pending.len() >= 2 {
-                actual.push(post.finish(pending.pop_front().unwrap()).unwrap());
-            }
-        }
-        while let Some(frame) = pending.pop_front() {
-            actual.push(post.finish(frame).unwrap());
-        }
-        for (a, b) in actual.iter().zip(&expected) {
-            let mse = a
-                .rgba
+        for zero_copy in [false, true] {
+            let mut sync = crate::pathtracer::AnimSequenceRenderer::new_for_video(
+                &scene,
+                &frames[0],
+                96,
+                64,
+                4,
+                true,
+                true,
+                false,
+                zero_copy,
+                RenderDevice::Auto,
+            );
+            let expected: Vec<_> = frames
                 .iter()
-                .zip(&b.rgba)
-                .map(|(x, y)| (*x as f64 - *y as f64).powi(2))
-                .sum::<f64>()
-                / a.rgba.len() as f64;
-            let psnr = 10.0 * (255.0f64 * 255.0 / mse.max(1e-12)).log10();
-            assert!(psnr > 55.0, "batched animation changed frame: {psnr:.1} dB");
+                .enumerate()
+                .map(|(i, fr)| sync.render_frame(&scene, fr, None, &[], i))
+                .collect();
+            let mut batch = crate::pathtracer::AnimSequenceRenderer::new_for_video(
+                &scene,
+                &frames[0],
+                96,
+                64,
+                4,
+                true,
+                true,
+                true,
+                zero_copy,
+                RenderDevice::Auto,
+            );
+            assert_eq!(batch.stats.gpu_pipeline_slots, 2);
+            let mut post = batch.take_postprocess();
+            let mut pending = std::collections::VecDeque::new();
+            let mut actual = Vec::new();
+            for (i, fr) in frames.iter().enumerate() {
+                pending.push_back(batch.trace_frame(&scene, fr, None, &[], i));
+                if pending.len() >= 2 {
+                    actual.push(post.finish(pending.pop_front().unwrap()).unwrap());
+                }
+            }
+            while let Some(frame) = pending.pop_front() {
+                actual.push(post.finish(frame).unwrap());
+            }
+            for (a, b) in actual.iter().zip(&expected) {
+                let mse = a
+                    .rgba
+                    .iter()
+                    .zip(&b.rgba)
+                    .map(|(x, y)| (*x as f64 - *y as f64).powi(2))
+                    .sum::<f64>()
+                    / a.rgba.len() as f64;
+                let psnr = 10.0 * (255.0f64 * 255.0 / mse.max(1e-12)).log10();
+                assert!(
+                    psnr > 55.0,
+                    "batched animation changed frame (zero_copy={zero_copy}): {psnr:.1} dB"
+                );
+            }
         }
     }
 

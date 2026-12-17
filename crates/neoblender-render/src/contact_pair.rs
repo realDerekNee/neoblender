@@ -64,6 +64,109 @@ pub(crate) fn build_metal(tris: &[PackedTri], transmissive: impl Fn(u32) -> bool
     build_impl(tris, transmissive, true, SWEEP_BLOCK)
 }
 
+/// Prove that Metal's no-contact policy applies without sorting every opaque
+/// triangle. Bound both memory and narrow-phase work; ambiguous or dense
+/// scenes fall back to the full sweep, including all partner metadata.
+#[cfg(any(target_os = "macos", test))]
+pub(crate) fn isolated_dielectrics(tris: &[PackedTri], transmissive: impl Fn(u32) -> bool) -> bool {
+    struct Cluster {
+        object: u32,
+        min: [f32; 3],
+        max: [f32; 3],
+        faces: Vec<usize>,
+    }
+    let mut clusters: Vec<Cluster> = Vec::new();
+    let mut scale = 1.0_f32;
+    for (i, t) in tris.iter().enumerate() {
+        let (a, b) = t.aabb();
+        for k in 0..3 {
+            scale = scale.max(a[k].abs()).max(b[k].abs());
+        }
+        if !transmissive(t.mat_idx) {
+            continue;
+        }
+        let c = match clusters.iter().position(|c| c.object == t.obj_idx) {
+            Some(index) => &mut clusters[index],
+            None if clusters.len() == 8 => return false,
+            None => {
+                clusters.push(Cluster {
+                    object: t.obj_idx,
+                    min: a,
+                    max: b,
+                    faces: Vec::new(),
+                });
+                clusters.last_mut().unwrap()
+            }
+        };
+        c.faces.push(i);
+        for k in 0..3 {
+            c.min[k] = c.min[k].min(a[k]);
+            c.max[k] = c.max[k].max(b[k]);
+        }
+    }
+    if !scale.is_finite() {
+        return false;
+    }
+    if clusters.is_empty() {
+        return true;
+    }
+    // Same expansion as build_impl. Reject only on a separating axis or
+    // a necessary condition of its exact-contact test, never on proximity.
+    let margin = contact_margin(scale);
+    let mut budget = 2_000_000usize;
+    for u in tris {
+        if transmissive(u.mat_idx) {
+            continue;
+        }
+        let (a, b) = u.aabb();
+        let disjoint = |lo: [f32; 3], hi: [f32; 3]| (0..3).any(|k| b[k] < lo[k] - margin || a[k] > hi[k] + margin);
+        for c in &clusters {
+            if c.object == u.obj_idx || disjoint(c.min, c.max) {
+                continue;
+            }
+            let Some(left) = budget.checked_sub(c.faces.len()) else {
+                return false;
+            };
+            budget = left;
+            for &i in &c.faces {
+                let t = &tris[i];
+                if dot(t.geo_n, u.geo_n) >= -0.9999 {
+                    continue;
+                }
+                let (lo, hi) = t.aabb();
+                if !disjoint(lo, hi) && coplanar(t, u, (lo, hi), (a, b)) {
+                    return false;
+                }
+            }
+        }
+    }
+    true
+}
+
+/// Shared by the small moving-object check and the global sweep. A single
+/// coincident vertex does not imply two triangles share a plane.
+fn coplanar(t: &PackedTri, u: &PackedTri, (lo, hi): ([f32; 3], [f32; 3]), (a, b): ([f32; 3], [f32; 3])) -> bool {
+    let scale = lo
+        .iter()
+        .chain(hi.iter())
+        .chain(a.iter())
+        .chain(b.iter())
+        .map(|x| x.abs())
+        .fold(0.0f32, f32::max);
+    let eps = 4. * f32::EPSILON * scale;
+    dot(std::array::from_fn(|k| t.v0[k] - u.v0[k]), t.geo_n).abs() <= eps
+        && vertices(u)
+            .iter()
+            .all(|p| dot(std::array::from_fn(|k| p[k] - t.v0[k]), t.geo_n).abs() <= eps)
+        && vertices(t)
+            .iter()
+            .all(|p| dot(std::array::from_fn(|k| p[k] - u.v0[k]), u.geo_n).abs() <= eps)
+}
+
+fn contact_margin(scale: f32) -> f32 {
+    scale * (512. * f32::EPSILON) + 1. / 65536.
+}
+
 fn build_impl(
     tris: &[PackedTri],
     transmissive: impl Fn(u32) -> bool,
@@ -112,7 +215,7 @@ fn build_impl(
         .fold(1.0f32, f32::max);
     // This bounds the existing robust *ray origin displacement*, not a
     // physical gap or an acceptance tolerance.
-    let margin = max_coord * (512. * f32::EPSILON) + 1. / 65536.;
+    let margin = contact_margin(max_coord);
     // Stage one: exact-pair candidates only. Reject transmissive and
     // same-object targets before loading vertices or checking planes.
     for (i, t) in tris.iter().enumerate() {
@@ -120,7 +223,6 @@ fn build_impl(
             continue;
         }
         let (lo, hi) = bounds[i];
-        let v = vertices(t);
         for j in sweep(lo[0] - margin, hi[0] + margin) {
             let (a, b) = bounds[j];
             let u = &tris[j];
@@ -131,21 +233,7 @@ fn build_impl(
             {
                 continue;
             }
-            let scale = lo
-                .iter()
-                .chain(hi.iter())
-                .chain(a.iter())
-                .chain(b.iter())
-                .map(|x| x.abs())
-                .fold(0.0f32, f32::max);
-            let eps = 4. * f32::EPSILON * scale;
-            if dot(std::array::from_fn(|k| t.v0[k] - u.v0[k]), t.geo_n).abs() <= eps
-                && vertices(u)
-                    .iter()
-                    .all(|p| dot(std::array::from_fn(|k| p[k] - t.v0[k]), t.geo_n).abs() <= eps)
-                && v.iter()
-                    .all(|p| dot(std::array::from_fn(|k| p[k] - u.v0[k]), u.geo_n).abs() <= eps)
-            {
+            if coplanar(t, u, (lo, hi), (a, b)) {
                 ret.flags[i] = 2.;
                 ret.flags[j] = 2.;
                 ret.partners[i].push(j as u32);
@@ -317,6 +405,29 @@ mod tests {
             obj_idx: object,
         }
     }
+    #[test]
+    fn isolated_glass_proof_never_skips_an_opposing_contact() {
+        let glass = |m| m == 1;
+        let mut scene = vec![tri(0.2, true, 1, 1), tri(0.2, false, 0, 1), tri(0.3, false, 0, 2)];
+        assert!(isolated_dielectrics(&scene, glass));
+        scene.push(tri(0.2, false, 0, 0));
+        assert!(!isolated_dielectrics(&scene, glass));
+        scene[3].e1[2] = 0.0005;
+        scene[3].geo_n = [-0.0005, 0., 0.9999999];
+        assert!(isolated_dielectrics(&scene, glass));
+        assert!(!build_impl(&scene, glass, true, SWEEP_BLOCK).flags.contains(&2.));
+        scene[3] = tri(0.2, false, 0, 0);
+        scene[3].v0[2] += 1e-5;
+        assert!(isolated_dielectrics(&scene, glass));
+        scene[3].v0[2] = 0.2;
+        scene[3].v0[0] = 1.5;
+        assert!(isolated_dielectrics(&scene, glass));
+        for i in 2..=9 {
+            scene.push(tri(i as f32, true, 1, i));
+        }
+        assert!(!isolated_dielectrics(&scene, glass));
+    }
+
     #[test]
     fn exact_partner_not_a_real_gap() {
         let a = tri(0.2, true, 1, 1);
