@@ -335,6 +335,11 @@ mod tests {
                         // motion, exercise the supported-peak history envelope.
                         let x = i % w as usize;
                         let y = i / w as usize;
+                        // A persistent pin light, a single-frame flash and a
+                        // disocclusion with no valid temporal evidence.
+                        if (x, y) == (21, 8) || (t, x, y) == (1, 18, 14) || (t, x, y) == (2, 4, 5) {
+                            return [4.0, 1.0, 0.25];
+                        }
                         if x == 11 + y / 4 + t / 2 {
                             return [2.0, 0.78, 0.12];
                         }

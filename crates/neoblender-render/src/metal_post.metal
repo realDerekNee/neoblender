@@ -96,12 +96,37 @@ inline float3 blend_history(float3 cur, float3 hist, float3 m1, float3 m2, float
     float mismatch = residual / (detail_energy(cur) + detail_energy(clipped) + .04f);
     float motion = clamp((mismatch - .04f) * 12.5f, 0.f, 1.f);
     // Retain temporal averaging for jitter small relative to the local spread.
-    float separation = clamp((residual * inv_spread - .45f) * .9f, 0.f, 1.f);
+    float trough = clamp((detail_energy(mean) - detail_energy(cur)) * inv_spread, 0.f, 1.f);
+    float separation = clamp((residual * inv_spread - .45f + .14f * trough) * .9f, 0.f, 1.f);
     weight *= 1.f - support * motion * separation;
     float3 relative = abs(cur - clipped) / (abs(cur) + abs(clipped) + .04f);
     float3 reaction = clamp((relative - .12f) * 2.5f, 0.f, 1.f);
     float3 hw = weight * (1.f - .82f * reaction);
+    // Normalize the weights in locally compressed luminance. This
+    // bounds the influence of a glint sliding over a dark background.
+    float a = detail_energy(cur), b = detail_energy(clipped);
+    float gate = clamp((abs(a - b) / (max(a, b) + .02f) - .12f) * 2.f, 0.f, 1.f);
+    float3 balanced = hw * (a + .04f) / (mix(float3(b), float3(a), hw) + .04f);
+    hw = mix(hw, balanced, .78f * gate);
     return clipped * hw + cur * (1.f - hw);
+}
+
+// Spatial neighbors and a consistent reprojected sample both support a
+// highlight. A disocclusion has only the spatial evidence. Keep the RGB
+// ratios intact and decline to limit a peak at an incomplete border.
+inline float3 resolve_peak(float3 cur, float3 hist, bool valid, float3 m1, float3 m2,
+                           float count, float top, float weight) {
+    float3 result = cur;
+    if (valid) {
+        float a = detail_energy(cur);
+        float agreement = clamp(1.f - 6.f * detail_energy(cur - hist) / (a + .004f), 0.f, 1.f);
+        top = max(top, agreement * a);
+        result = blend_history(cur, hist, m1, m2, count, weight);
+    }
+    float lum = detail_energy(result);
+    float cap = 1.04f * top + .008f;
+    float shrink = clamp(.75f * (lum - cap) / (lum + .004f), 0.f, .24f);
+    return result * (1.f - (count == 9.f ? shrink : 0.f));
 }
 
 kernel void post_frame(constant PostParams &P [[buffer(0)]],
@@ -149,15 +174,19 @@ kernel void post_frame(constant PostParams &P [[buffer(0)]],
                 }
             }
         }
-        if(valid) {
-            float3 m1=0.f,m2=0.f;float cnt=0.f;
-            for(uint yy=y>0u?y-1u:0u;yy<=min(y+1u,h-1u);yy++)
-                for(uint xx=x>0u?x-1u:0u;xx<=min(x+1u,w-1u);xx++) {
-                    float3 c=float3(curr[yy*w+xx]);m1+=c;m2+=c*c;cnt+=1.f;
-                }
-            float hw = (P.logs.w > 0.f) ? P.logs.w : .75f;
-            cur=blend_history(cur,hist,m1,m2,cnt,hw);
+        float3 m1 = 0.f, m2 = 0.f;
+        float cnt = 0.f, top = 0.f;
+        for (uint yy = y > 0u ? y-1u : 0u; yy <= min(y+1u,h-1u); yy++) {
+            for (uint xx = x > 0u ? x-1u : 0u; xx <= min(x+1u,w-1u); xx++) {
+                float3 c = float3(curr[yy*w+xx]);
+                m1 += c;
+                m2 += c*c;
+                cnt += 1.f;
+                if (xx != x || yy != y) top = max(top, detail_energy(c));
+            }
         }
+        float hw = (P.logs.w > 0.f) ? P.logs.w : .75f;
+        cur = resolve_peak(cur, hist, valid, m1, m2, cnt, top, hw);
     }
     out[i]=packed_float3(cur);
     float3 c=clamp(agx(lut,P,cur)*255.f+.5f,0.f,255.f);
@@ -242,15 +271,19 @@ kernel void post_frame_gpu(constant PostParams &P [[buffer(0)]],
                 }
             }
         }
-        if(valid) {
-            float3 m1=0.f,m2=0.f;float cnt=0.f;
-            for(uint yy=y>0u?y-1u:0u;yy<=min(y+1u,h-1u);yy++)
-                for(uint xx=x>0u?x-1u:0u;xx<=min(x+1u,w-1u);xx++) {
-                    float3 c=load_curr_gpu(P,curr_nn,acc_c,acc_a,yy*w+xx);m1+=c;m2+=c*c;cnt+=1.f;
-                }
-            float hw = (P.logs.w > 0.f) ? P.logs.w : .75f;
-            cur=blend_history(cur,hist,m1,m2,cnt,hw);
+        float3 m1 = 0.f, m2 = 0.f;
+        float cnt = 0.f, top = 0.f;
+        for (uint yy = y > 0u ? y-1u : 0u; yy <= min(y+1u,h-1u); yy++) {
+            for (uint xx = x > 0u ? x-1u : 0u; xx <= min(x+1u,w-1u); xx++) {
+                float3 c = load_curr_gpu(P,curr_nn,acc_c,acc_a,yy*w+xx);
+                m1 += c;
+                m2 += c*c;
+                cnt += 1.f;
+                if (xx != x || yy != y) top = max(top, detail_energy(c));
+            }
         }
+        float hw = (P.logs.w > 0.f) ? P.logs.w : .75f;
+        cur = resolve_peak(cur, hist, valid, m1, m2, cnt, top, hw);
     }
     out_c[i]=packed_float3(cur);
     out_a[i]=packed_float3(alb_i);

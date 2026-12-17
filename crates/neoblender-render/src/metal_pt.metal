@@ -2724,6 +2724,12 @@ kernel void history_merge(constant Params &P [[buffer(0)]], constant Params &Q [
             hist_c[idx] = float4(fresh_avg, fresh_n);
             need_refine = !glass_prefix_stable(P, Q, tris, triv, old_triv, mats, old_hits, old_hist_c,
                 acc_c, acc_a, acc_n, guards, config2.z, idx, h, d, fresh_avg, fresh_n);
+        } else if (h.hit && (any(P.eye.xyz != Q.eye.xyz) || any(P.fwd.xyz != Q.fwd.xyz)) &&
+                   mats[tris[h.tri].mat].base.w < .45f && is_zero(mats[tris[h.tri].mat].emis.xyz)) {
+            // The edge and non-edge cases both reject history on these
+            // view-dependent hits. Skip nine guide reads and reprojection.
+            hist_c[idx] = float4(fresh_avg, fresh_n);
+            need_refine = config.w != 0u;
         } else {
             // Single fused 3x3 neighborhood pass: detects depth/normal/silhouette edges AND
             // gathers same-surface radiance mean/std and albedo range in one memory pass.
@@ -2945,6 +2951,7 @@ kernel void render_refine(primitive_acceleration_structure accel [[buffer(0)]],
                           device float4 *acc_n [[buffer(22)]],
                           device const uint *refine_q [[buffer(23)]],
                           device const uint *refine_ctrl [[buffer(24)]],
+                          device float4 *hist_c [[buffer(25)]],
                           device const uint *partners [[buffer(30)]],
                           uint2 gid [[thread_position_in_grid]]) {
     uint n_ref = refine_ctrl[0];
@@ -3001,9 +3008,15 @@ kernel void render_refine(primitive_acceleration_structure accel [[buffer(0)]],
             normal += simd_shuffle_xor(normal, delta);
         }
         if (k == 0u) {
-            acc_c[idx] += radiance;
-            acc_a[idx] += albedo;
+            // This is the sole writer for the pixel, so the final history
+            // is known without another indirect dispatch and round trip.
+            float4 sum = acc_c[idx] + radiance;
+            float4 guide = acc_a[idx] + albedo;
+            acc_c[idx] = sum;
+            acc_a[idx] = guide;
             acc_n[idx] += normal;
+            float total = max(guide.w, 1.f);
+            hist_c[idx] = float4(sum.xyz / total, total);
         }
         return;
     }

@@ -328,7 +328,11 @@ pub fn render_video_mp4_on_device(
             let mut post = pipeline.then(|| renderer.take_postprocess());
             let look = scene.environment.look;
             let res = std::thread::scope(|scope| {
-                let queue_capacity = if gpu_pipeline { 1 } else { 2 };
+                let queue_capacity = if gpu_pipeline {
+                    crate::schedule::PIPE_CAPACITY
+                } else {
+                    2
+                };
                 let (tx, rx) = std::sync::mpsc::sync_channel::<PendingAnimFrame>(queue_capacity);
                 // The bounded frame pipe also bounds unread timing messages.
                 // Never wait for a probe or an encoder acknowledgement.

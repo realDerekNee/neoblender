@@ -451,28 +451,22 @@ struct Params {
 fn f32_to_f16(v: f32) -> u16 {
     let b = v.to_bits();
     let sign = ((b >> 16) & 0x8000) as u16;
-    let exp = ((b >> 23) & 0xff) as i32;
-    let mant = b & 0x007f_ffff;
-    if exp == 0xff {
-        return sign | 0x7c00 | if mant != 0 { 0x0200 } else { 0 };
+    let mag = b & 0x7fff_ffff;
+    // Rebias the exponent and round the entire significand in one add.
+    // A carry naturally increments the exponent (including overflow to
+    // infinity). Keep the original half-way rule, including for negatives.
+    if (0x3880_0000..0x4780_0000).contains(&mag) {
+        return sign | (((mag - 0x3800_0000 + 0x1000) >> 13) as u16);
     }
-    let e = exp - 127 + 15;
-    if e >= 31 {
-        return sign | 0x7c00;
+    if mag >= 0x4780_0000 {
+        return sign | if mag > 0x7f80_0000 { 0x7e00 } else { 0x7c00 };
     }
-    if e <= 0 {
-        if e < -10 {
-            return sign;
-        }
-        let m = (mant | 0x0080_0000) >> (1 - e);
-        return sign | ((m + 0x1000) >> 13) as u16;
+    if mag < 0x3300_0000 {
+        return sign;
     }
-    let m = mant + 0x1000;
-    if (m & 0x0080_0000) != 0 {
-        sign | (((e + 1) as u16) << 10)
-    } else {
-        sign | ((e as u16) << 10) | ((m >> 13) as u16)
-    }
+    let mantissa = (mag & 0x007f_ffff) | 0x0080_0000;
+    let shift = 113 - (mag >> 23);
+    sign | ((((mantissa >> shift) + 0x1000) >> 13) as u16)
 }
 
 #[inline]
@@ -2946,6 +2940,7 @@ pub(crate) struct GpuAnimSession {
     vbufs: Vec<Buffer>,
     b_tris: Buffer,
     b_triv: Buffer,
+    material_count: usize,
     b_mats: Buffer,
     b_objinv: Buffer,
     b_lights: Buffer,
@@ -3202,6 +3197,7 @@ impl GpuAnimSession {
             vbufs,
             b_tris: buf_with(dev, &tri_g).ok_or("buffer")?,
             b_triv: buf_with(dev, &tri_v).ok_or("buffer")?,
+            material_count: mats.len(),
             b_mats: buf_with(dev, &mats).ok_or("buffer")?,
             b_objinv: buf_with(dev, &objinv).ok_or("buffer")?,
             b_lights: buf_with(dev, &lights).ok_or("buffer")?,
@@ -3323,24 +3319,16 @@ impl GpuAnimSession {
         obj_inv: &[[[f32; 4]; 3]],
         dirty_ranges: &[std::ops::Range<usize>],
     ) -> Result<(), String> {
-        // This slot can be reused only after its previous trace stopped
-        // reading shared scene/AS buffers. Other slots can already run.
-        if let Some(last) = self.last_trace.take() {
-            let start = std::time::Instant::now();
-            last.waitUntilCompleted();
-            self.profile.slot_wait_ms += start.elapsed().as_secs_f64() * 1e3;
-        }
+        // The preceding trace and this contact pass only read the old
+        // vertices and materials. Overlap them, then fence before writing
+        // any shared buffers (including on a frame without dirty geometry).
         self.moving_glass.swept.clear();
         self.moving_glass.overflow = false;
-        if dirty_ranges.is_empty() {
-            return Ok(());
-        }
-        let tri_g_ptr = self.b_tris.contents().as_ptr() as *mut TriG;
         let tri_v_ptr = self.b_triv.contents().as_ptr() as *mut TriV;
-        let flags = if self.has_transmission {
-            let max_mat = tris.iter().map(|t| t.mat_idx as usize).max().unwrap_or(0);
-            let mats =
-                unsafe { std::slice::from_raw_parts(self.b_mats.contents().as_ptr() as *const MatG, max_mat + 1) };
+        let flags = if self.has_transmission && !dirty_ranges.is_empty() {
+            let mats = unsafe {
+                std::slice::from_raw_parts(self.b_mats.contents().as_ptr() as *const MatG, self.material_count)
+            };
             let old = unsafe { std::slice::from_raw_parts(tri_v_ptr, tris.len()) };
             for ti in dirty_ranges.iter().cloned().flatten() {
                 let tri = &tris[ti];
@@ -3377,6 +3365,17 @@ impl GpuAnimSession {
         } else {
             None
         };
+        // This slot can be reused only after its previous trace stopped
+        // reading shared scene/AS buffers. Other slots can already run.
+        if let Some(last) = self.last_trace.take() {
+            let start = std::time::Instant::now();
+            last.waitUntilCompleted();
+            self.profile.slot_wait_ms += start.elapsed().as_secs_f64() * 1e3;
+        }
+        if dirty_ranges.is_empty() {
+            return Ok(());
+        }
+        let tri_g_ptr = self.b_tris.contents().as_ptr() as *mut TriG;
         let mut group_dirty = [false, false];
 
         // Resolve the Objective-C buffer pointers once per dirty group instead
@@ -4215,7 +4214,7 @@ impl GpuAnimSession {
                         std::mem::size_of::<Params>(),
                         1,
                     );
-                    let bufs: [(&Buffer, usize); 21] = [
+                    let bufs: [(&Buffer, usize); 22] = [
                         (&self.b_tris, 2),
                         (&self.b_triv, 3),
                         (&self.b_mats, 4),
@@ -4237,6 +4236,7 @@ impl GpuAnimSession {
                         (&acc_n, 22),
                         (&hist.refine_q, 23),
                         (&hist.refine_ctrl, 24),
+                        (&hist.c, 25),
                     ];
                     for (b, i) in bufs {
                         enc2.setBuffer_offset_atIndex(Some(b), 0, i);
@@ -4257,27 +4257,31 @@ impl GpuAnimSession {
                             depth: 1,
                         },
                     );
-                    let upd_pso = g
-                        .history_update_pso
-                        .get_or_init(|| g.make_plain_pso("history_update_refined"))
-                        .as_ref()
-                        .map_err(|e| e.clone())?;
-                    enc2.setComputePipelineState(upd_pso);
-                    for (i, b) in [&acc_c, &acc_a, &hist.refine_q, &hist.refine_ctrl, &hist.c]
-                        .iter()
-                        .enumerate()
-                    {
-                        enc2.setBuffer_offset_atIndex(Some(b), 0, i);
+                    // Generic refinement uses atomic adds from multiple
+                    // lanes. Only that path needs a separate finalization.
+                    if params.pad_g[0] == 0 {
+                        let upd_pso = g
+                            .history_update_pso
+                            .get_or_init(|| g.make_plain_pso("history_update_refined"))
+                            .as_ref()
+                            .map_err(|e| e.clone())?;
+                        enc2.setComputePipelineState(upd_pso);
+                        for (i, b) in [&acc_c, &acc_a, &hist.refine_q, &hist.refine_ctrl, &hist.c]
+                            .iter()
+                            .enumerate()
+                        {
+                            enc2.setBuffer_offset_atIndex(Some(b), 0, i);
+                        }
+                        enc2.dispatchThreadgroupsWithIndirectBuffer_indirectBufferOffset_threadsPerThreadgroup(
+                            &hist.refine_ctrl,
+                            16,
+                            MTLSize {
+                                width: 64,
+                                height: 1,
+                                depth: 1,
+                            },
+                        );
                     }
-                    enc2.dispatchThreadgroupsWithIndirectBuffer_indirectBufferOffset_threadsPerThreadgroup(
-                        &hist.refine_ctrl,
-                        16,
-                        MTLSize {
-                            width: 64,
-                            height: 1,
-                            depth: 1,
-                        },
-                    );
                 }
                 enc2.endEncoding();
             }
@@ -4808,6 +4812,32 @@ mod moving_glass_tests {
             v0: [x, y, z, 0.],
             e1: [0.; 4],
             e2: [0.; 4],
+        }
+    }
+
+    #[test]
+    fn packed_normals_round_halfway_outward_including_exponent_carry() {
+        for sign in [0u32, 0x8000_0000] {
+            let half_sign = (sign >> 16) as u16;
+            let half = |bits| f32_to_f16(f32::from_bits(bits | sign)) ^ half_sign;
+            for (bits, expected) in [
+                (0, 0),
+                (0x32ff_ffff, 0),
+                (0x3300_0000, 1),
+                (0x387f_ffff, 1024),
+                (0x477f_efff, 0x7bff),
+                (0x477f_f000, 0x7c00),
+                (0x7f80_0000, 0x7c00),
+                (0x7fc0_0001, 0x7e00),
+            ] {
+                assert_eq!(half(bits), expected);
+            }
+            for k in 0x0400u16..0x7c00 {
+                let bits = 0x3800_0000 + (u32::from(k) << 13);
+                assert_eq!(half(bits), k);
+                assert_eq!(half(bits + 0x0fff), k);
+                assert_eq!(half(bits + 0x1000), k + 1);
+            }
         }
     }
 

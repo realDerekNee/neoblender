@@ -6,7 +6,15 @@ const WARMUP: usize = 2;
 const WINDOW: usize = 6;
 const HOLD: usize = 32;
 const MAX_RECHECKS: u32 = 2;
-pub(crate) const MIN_FRAMES: usize = 24;
+const MIN_GAIN: f64 = 0.04;
+
+// A completion can lag submission by one frame in the writer and another
+// in the bounded frame pipe. Leave a useful run after *both* modes have
+// been timed, even if neither measurement can finish early.
+pub(crate) const PIPE_CAPACITY: usize = 1;
+const PROBE_FRAMES: usize = WARMUP + WINDOW + PIPE_CAPACITY + 1;
+const MIN_TAIL: usize = 4;
+pub(crate) const MIN_FRAMES: usize = 2 * PROBE_FRAMES + MIN_TAIL;
 
 #[derive(Clone, Copy, Debug, Default)]
 pub struct ScheduleStats {
@@ -20,6 +28,46 @@ pub struct ScheduleStats {
     pub comparisons: u32,
 }
 
+#[derive(Clone, Copy, Debug)]
+struct Estimate {
+    ms: f64,
+    jitter: f64,
+}
+
+impl Estimate {
+    fn from_intervals(intervals: &[f64], short: bool) -> Option<Self> {
+        // One slot can finish quickly while its partner waits. Likewise a
+        // blocked pipe can drain two frames back to back. Measure complete
+        // pairs so removing a stall doesn't also bias the cadence.
+        if intervals.len() < 4 {
+            return None;
+        }
+        let a = (intervals[0] + intervals[1]) * 0.5;
+        let b = (intervals[2] + intervals[3]) * 0.5;
+        if intervals.len() == 4 && short {
+            let ms = (a + b) * 0.5;
+            if (a - b).abs() <= MIN_GAIN * ms {
+                return Some(Self {
+                    ms,
+                    jitter: (a - b).abs() * 0.5,
+                });
+            }
+        }
+        if intervals.len() < WINDOW {
+            return None;
+        }
+        let c = (intervals[4] + intervals[5]) * 0.5;
+        let mut pairs = [a, b, c];
+        pairs.sort_by(f64::total_cmp);
+        let ms = pairs[1];
+        // Median absolute deviation of the three pair means.
+        Some(Self {
+            ms,
+            jitter: (ms - pairs[0]).min(pairs[2] - ms),
+        })
+    }
+}
+
 #[derive(Debug)]
 pub(crate) struct Scheduler {
     pub(crate) stats: ScheduleStats,
@@ -27,8 +75,11 @@ pub(crate) struct Scheduler {
     since: usize,
     samples: [f64; WINDOW],
     count: usize,
-    testing: bool,
-    slow_windows: usize,
+    // The incumbent's estimate while the other mode is being tried.
+    probe: Option<Estimate>,
+    // Track drift separately from the two published decision estimates.
+    baseline: f64,
+    slow: Option<Estimate>,
 }
 
 impl Scheduler {
@@ -42,8 +93,9 @@ impl Scheduler {
             since: 0,
             samples: [0.; WINDOW],
             count: 0,
-            testing: false,
-            slow_windows: 0,
+            probe: None,
+            baseline: 0.,
+            slow: None,
         }
     }
 
@@ -53,60 +105,70 @@ impl Scheduler {
             self.stats.selected_slots = slots;
         }
         self.since = next;
-        self.slow_windows = 0;
+        self.count = 0;
+        self.slow = None;
     }
 
     // 'next' is the next frame to submit. Messages from an older interval
     // may still arrive after a decision because the encoder is asynchronous.
     pub(crate) fn observe(&mut self, frame: usize, ms: f64, next: usize) {
-        if frame < self.since + WARMUP || !ms.is_finite() || ms <= 0. {
+        let remaining = self.frames.saturating_sub(next);
+        let slots = self.stats.selected_slots;
+        if remaining < MIN_TAIL && self.probe.take().is_some() {
+            // Missing timings must not strand the film in the trial mode.
+            self.select(next, 3 - slots);
+            return;
+        }
+        if frame < self.since + WARMUP {
+            return;
+        }
+        if !ms.is_finite() || ms <= 0. {
+            self.count = 0;
+            self.slow = None;
             return;
         }
         self.samples[self.count] = ms;
         self.count += 1;
-        if self.count < WINDOW {
+        let Some(current) = Estimate::from_intervals(&self.samples[..self.count], self.frames <= HOLD) else {
             return;
-        }
-        self.count = 0;
-        self.samples.sort_by(f64::total_cmp);
-        // Discard one short burst and one encoder hiccup. Average the
-        // interior so that an alternating slot cadence is still represented.
-        let elapsed = self.samples[1..WINDOW - 1].iter().sum::<f64>() / (WINDOW - 2) as f64;
-        let slots = self.stats.selected_slots;
-        let current = if slots == 1 {
-            &mut self.stats.single_ms
-        } else {
-            &mut self.stats.dual_ms
         };
-        let enough = self.frames.saturating_sub(next) >= WARMUP + WINDOW + 4;
-        if self.testing {
-            *current = Some(elapsed);
+        self.count = 0;
+        if let Some(incumbent) = self.probe.take() {
+            let (single, dual) = if slots == 2 {
+                (incumbent, current)
+            } else {
+                (current, incumbent)
+            };
+            self.stats.single_ms = Some(single.ms);
+            self.stats.dual_ms = Some(dual.ms);
             self.stats.comparisons += 1;
-            self.testing = false;
-            // Keep the single slot on a tie. Parallelism must pay for the
-            // second working set and less frequent AS refits per slot.
-            let dual = self.stats.dual_ms.unwrap() < 0.96 * self.stats.single_ms.unwrap();
-            self.select(next, if dual { 2 } else { 1 });
-        } else if current.is_none() {
-            *current = Some(elapsed);
-            if enough {
-                self.testing = true;
+            // Prefer one slot unless the saving also clears the observed
+            // timing noise. A large isolated outlier cannot inflate the MAD.
+            let use_dual = dual.ms + dual.jitter.max(single.jitter) < (1. - MIN_GAIN) * single.ms;
+            self.baseline = if use_dual { dual.ms } else { single.ms };
+            self.select(next, if use_dual { 2 } else { 1 });
+        } else if self.stats.comparisons == 0 {
+            self.stats.single_ms = Some(current.ms);
+            if remaining >= PROBE_FRAMES + MIN_TAIL {
+                self.probe = Some(current);
                 self.select(next, 2);
             }
-        } else if self.stats.comparisons <= MAX_RECHECKS && enough {
-            let baseline = current.unwrap();
-            // A single long frame (e.g. an AS rebuild) cannot trigger
-            // recalibration. A persistent change can, in either direction.
-            if elapsed > baseline * 1.22 {
-                self.slow_windows += 1;
+        } else if self.stats.comparisons <= MAX_RECHECKS && remaining >= PROBE_FRAMES + 2 * WINDOW {
+            // Rechecks need two sustained slow windows and a longer payoff
+            // horizon. Compare with the current workload, not the old winner.
+            if current.ms - current.jitter > self.baseline * 1.22 {
+                if let Some(prev) = self.slow.replace(current) {
+                    if next - self.since >= HOLD {
+                        self.probe = Some(Estimate {
+                            ms: (prev.ms + current.ms) * 0.5,
+                            jitter: prev.jitter.max(current.jitter),
+                        });
+                        self.select(next, 3 - slots);
+                    }
+                }
             } else {
-                self.slow_windows = 0;
-                *current = Some(baseline * 0.8 + elapsed * 0.2);
-            }
-            if self.slow_windows >= 2 && next - self.since >= HOLD {
-                *current = Some(elapsed);
-                self.testing = true;
-                self.select(next, 3 - slots);
+                self.slow = None;
+                self.baseline = self.baseline * 0.8 + current.ms * 0.2;
             }
         }
     }
@@ -189,5 +251,111 @@ mod tests {
             s.observe(i, [f64::NAN, 0., -2., 100., 100., 100.][i % 6], i + 1);
             assert!(!s.submit());
         }
+    }
+
+    #[test]
+    fn short_clips_decide_early_with_a_full_pipe_and_alternating_cadence() {
+        for n in [MIN_FRAMES, 25, 32] {
+            for (slow, winner) in [(150., 2), (210., 1)] {
+                let mut s = Scheduler::new(n);
+                let mut timings = Vec::new();
+                for i in 0..n {
+                    // One in the writer, one pending, then the next submission.
+                    if let Some(j) = i.checked_sub(PIPE_CAPACITY + 2) {
+                        s.observe(j, timings[j], i);
+                    }
+                    let elapsed = match (s.submit(), i % 2) {
+                        (false, _) => 100.,
+                        (true, 0) => 10.,
+                        (true, _) => slow,
+                    };
+                    timings.push(elapsed);
+                    if i == 16 {
+                        assert_eq!(s.stats.comparisons, 1);
+                    }
+                }
+                assert_eq!(s.stats.selected_slots, winner);
+                assert_eq!(s.stats.single_frames + s.stats.dual_frames, n);
+                assert_eq!(s.stats.dual_ms, Some((10. + slow) * 0.5));
+            }
+        }
+    }
+
+    #[test]
+    fn a_single_delayed_pair_cannot_erase_a_real_speedup() {
+        let samples = [100., 100., 940., 200., 100., 100.];
+        assert!(Estimate::from_intervals(&samples[..4], true).is_none());
+        let timing = Estimate::from_intervals(&samples, true).unwrap();
+        assert_eq!(timing.ms, 100.);
+        assert_eq!(timing.jitter, 0.);
+    }
+
+    #[test]
+    fn uncertain_savings_favor_one_slot_and_the_report_keeps_the_compared_values() {
+        let mut s = Scheduler::new(96);
+        for i in 0..96 {
+            let t = if s.submit() {
+                [80., 90., 100.][i / 2 % 3]
+            } else if i < 8 {
+                100.
+            } else {
+                115.
+            };
+            s.observe(i, t, i + 1);
+        }
+        assert_eq!(s.stats.single_ms, Some(100.));
+        assert_eq!(s.stats.dual_ms, Some(90.));
+        assert_eq!(s.stats.selected_slots, 1);
+        assert_eq!(s.stats.comparisons, 1);
+    }
+
+    #[test]
+    fn delayed_feedback_and_invalid_intervals_cannot_leave_a_trailing_probe() {
+        let mut s = Scheduler::new(MIN_FRAMES);
+        for i in 0..8 {
+            s.observe(i, 100., 11);
+        }
+        // Thirteen frames remain. The trial plus the minimum useful tail
+        // must fit even with six measurements and two frames outstanding.
+        assert_eq!(s.stats.switches, 0);
+        let mut s = Scheduler::new(25);
+        for i in 0..25 {
+            let t = if s.submit() { f64::NAN } else { 100. };
+            s.observe(i, t, i + 1);
+        }
+        assert_eq!(s.stats.switches, 2);
+        assert_eq!(s.stats.comparisons, 0);
+        assert_eq!(s.stats.selected_slots, 1);
+        assert_eq!(s.stats.dual_ms, None);
+    }
+
+    #[test]
+    fn load_changes_near_the_end_do_not_start_a_recheck() {
+        let mut s = Scheduler::new(96);
+        for i in 0..96 {
+            let dual = s.submit();
+            let t = if i >= 66 {
+                150.
+            } else if dual {
+                70.
+            } else {
+                100.
+            };
+            s.observe(i, t, i + 1);
+        }
+        assert_eq!(s.stats.switches, 1);
+        assert_eq!(s.stats.comparisons, 1);
+        assert_eq!(s.stats.selected_slots, 2);
+    }
+
+    #[test]
+    fn repeated_sustained_slowdowns_trigger_at_most_two_rechecks() {
+        let mut s = Scheduler::new(400);
+        for i in 0..400 {
+            s.submit();
+            s.observe(i, 100. * 2f64.powi((i / 60) as i32), i + 1);
+        }
+        assert_eq!(s.stats.comparisons, 1 + MAX_RECHECKS);
+        assert_eq!(s.stats.switches, 2 * (1 + MAX_RECHECKS));
     }
 }
