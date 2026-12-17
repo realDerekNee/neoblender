@@ -973,7 +973,8 @@ def sss_of(m):
 
 # Subsurface materials: the raster multiplies albedo by irradiance and the path tracer has no subsurface, so
 # both would show the plain base colour where Cycles shows the scattered one. Their texels get an effective
-# albedo (Cycles' diffuse result over grey irradiance) and a grey lightmap instead.
+# albedo (Cycles' diffuse result over the irradiance's brightness in the scene's light colour) and that light as
+# their lightmap instead.
 sss_mats = {n for n, m in mats.items() if n in bake_mats and sss_of(m)} if LIGHTMAP else set()
 
 
@@ -1171,10 +1172,19 @@ if any(x is not None for x in page_lm):
             mask = page_maps[k]["sss"]
             irr = page_lm[k]
             grey = (0.2126 * irr[..., 0] + 0.7152 * irr[..., 1] + 0.0722 * irr[..., 2])[..., None]
-            eff = page_full[k] / np.maximum(grey, 1e-4)
+            # The light's colour, from the texels that scatter nothing: the lightmap keeps it and the albedo loses
+            # it, so Render (whose lights have that colour) doesn't tint the scattered colour a second time.
+            plain = (~mask) & (grey[..., 0] > 1e-3)
+            tint = np.ones(3, dtype=np.float32)
+            if plain.any():
+                tint = (irr[plain] / grey[plain]).mean(axis=0)
+                tint = tint / max(1e-4, float(0.2126 * tint[0] + 0.7152 * tint[1] + 0.0722 * tint[2]))
+            light = grey * tint
+            eff = page_full[k] / np.maximum(light, 1e-4)
             page_maps[k]["base"][..., :3][mask] = np.clip(eff[mask], 0, 1)
-            irr[mask] = np.repeat(grey, 3, axis=2)[mask]
-            note(f"page {k}: {int(mask.sum())} subsurface texels get their scattered colour as albedo")
+            irr[mask] = light[mask]
+            note(f"page {k}: {int(mask.sum())} subsurface texels get their scattered colour as albedo "
+                 f"(light tint {np.round(tint, 3).tolist()})")
     lit = np.concatenate([x[x.max(axis=2) > 1e-6] for x in page_lm if x is not None])
     p99 = float(np.percentile(lit.max(axis=1), 99.5)) if lit.size else 1.0
     top = max(float(x.max()) for x in page_lm if x is not None)
