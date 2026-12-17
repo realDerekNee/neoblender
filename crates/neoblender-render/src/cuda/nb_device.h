@@ -54,6 +54,11 @@
                                       PP().raster_lighting[2] != 0.0f || PP().raster_lighting[3] != 0.0f))
 
 NB_INLINE const NbParams &PP() { return params.P; }
+// Frame pixel of a buffer pixel, and the frame size the camera spans (NbParams win_xy / film_wh).
+NB_INLINE uint32_t film_x(const NbParams &P, uint32_t x) { return x + (P.win_xy & 0xffffu); }
+NB_INLINE uint32_t film_y(const NbParams &P, uint32_t y) { return y + (P.win_xy >> 16); }
+NB_INLINE float film_w(const NbParams &P) { return P.film_wh ? (float)(P.film_wh & 0xffffu) : (float)P.width; }
+NB_INLINE float film_h(const NbParams &P) { return P.film_wh ? (float)(P.film_wh >> 16) : (float)P.height; }
 NB_INLINE const NbTriG &TRI(uint32_t i) { return ((const NbTriG *)params.tris)[i]; }
 NB_INLINE const NbTriV &TRIV(uint32_t i) { return ((const NbTriV *)params.triv)[i]; }
 NB_INLINE const NbMatG &MAT(uint32_t i) { return ((const NbMatG *)params.mats)[i]; }
@@ -1686,10 +1691,10 @@ NB_INLINE float filter_offset(float u) {
     return FTAB(i) * (1.0f - f) + FTAB(i + 1) * f;
 }
 
-// Primary ray for (pixel, sample), identical to the Metal `render` kernel.
+// Primary ray for (frame pixel, sample), identical to the Metal `render` kernel.
 NB_INLINE void gen_camera_ray(uint32_t px, uint32_t py, uint32_t si, Sampler &s, float3 &o, float3 &d) {
     const NbParams &P = PP();
-    float W = (float)P.width, H = (float)P.height;
+    float W = film_w(P), H = film_h(P);
     float4 uc = next4(s);
     float fx = (float)px + 0.5f + filter_offset(uc.x);
     float fy = (float)py + 0.5f + filter_offset(uc.y);
@@ -2044,7 +2049,7 @@ NB_INLINE void wf_pack_state(const PathState &st, const Sampler &s, uint32_t pix
 NB_INLINE void wf_unpack_state(const WfRay &r, const WfState &w, PathState &st, Sampler &s, uint32_t &pixel_idx) {
     const NbParams &P = PP();
     pixel_idx = w.meta.x;
-    uint32_t px = pixel_idx % P.width, py = pixel_idx / P.width;
+    uint32_t px = film_x(P, pixel_idx % P.width), py = film_y(P, pixel_idx / P.width);
     s = sampler_new(px, py, P.seed, w.meta.y);
     uint32_t z = w.meta.z, fl = w.meta.w;
     s.group = z & 0x3ffu;
@@ -2083,7 +2088,7 @@ NB_INLINE void wf_camera_path(uint32_t pid, PathState &st, Sampler &s, uint32_t 
     const uint32_t slot = pid % nact;
     const uint32_t *act = (const uint32_t *)params.act_list;
     pixel_idx = act ? act[slot] : slot;
-    const uint32_t px = pixel_idx % P.width, py = pixel_idx / P.width;
+    const uint32_t px = film_x(P, pixel_idx % P.width), py = film_y(P, pixel_idx / P.width);
     const uint32_t si = P.sample_start + pid / nact;
     s = sampler_new(px, py, P.seed, si);
     float3 o, d;

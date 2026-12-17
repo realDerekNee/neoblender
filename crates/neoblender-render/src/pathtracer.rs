@@ -45,6 +45,69 @@ pub struct PathTraceOptions {
     pub exposure: f32,
     /// Where to trace: `Auto` uses the Metal GPU when available (override with `HB_DEVICE=cpu|gpu`).
     pub device: RenderDevice,
+    /// Trace only this rectangle of the `width` x `height` frame: same camera, same per-pixel samples, and the
+    /// image returned is the rectangle. `None` traces the whole frame. Region renders (`crate::region`) add a
+    /// margin for the denoiser and pass the full frame's [`Self::denoise_scale`]; post effects that spread light
+    /// over the frame (bloom) are not applied to a window.
+    pub window: Option<PixelRect>,
+    /// Denoiser input scale (the autoexposure of OIDN and of the Metal UNet) to use instead of measuring it on
+    /// the traced pixels. A window must denoise with its full frame's value ([`PathTraceStats::denoise_scale`]).
+    pub denoise_scale: Option<f32>,
+}
+
+/// A rectangle of the frame in pixels, origin at the top left.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PixelRect {
+    pub x: u32,
+    pub y: u32,
+    pub w: u32,
+    pub h: u32,
+}
+
+/// The traced part of the frame: pixels `[x, x + w) x [y, y + h)` of a `film_w x film_h` frame. Camera rays and
+/// per-pixel samplers use frame coordinates; buffers are `w x h`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Window {
+    pub x: u32,
+    pub y: u32,
+    pub w: u32,
+    pub h: u32,
+    pub film_w: u32,
+    pub film_h: u32,
+}
+
+impl Window {
+    pub(crate) fn full(w: u32, h: u32) -> Self {
+        Self {
+            x: 0,
+            y: 0,
+            w,
+            h,
+            film_w: w,
+            film_h: h,
+        }
+    }
+
+    /// `rect` clamped to a `film_w x film_h` frame (at least one pixel).
+    fn new(film_w: u32, film_h: u32, rect: Option<PixelRect>) -> Self {
+        let Some(r) = rect else {
+            return Self::full(film_w, film_h);
+        };
+        let x = r.x.min(film_w - 1);
+        let y = r.y.min(film_h - 1);
+        Self {
+            x,
+            y,
+            w: r.w.clamp(1, film_w - x),
+            h: r.h.clamp(1, film_h - y),
+            film_w,
+            film_h,
+        }
+    }
+
+    pub(crate) fn film_npx(&self) -> usize {
+        self.film_w as usize * self.film_h as usize
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -95,6 +158,8 @@ impl Default for PathTraceOptions {
             view: ViewTransform::AgX,
             exposure: 0.0,
             device: RenderDevice::Auto,
+            window: None,
+            denoise_scale: None,
         }
     }
 }
@@ -106,6 +171,9 @@ pub struct PathTraceStats {
     pub denoiser: &'static str,
     /// "metal", "optix" (NVIDIA, `--features cuda`) or "cpu"
     pub device: &'static str,
+    /// Input scale the denoiser ran with (OIDN / Metal UNet autoexposure, or the one passed in
+    /// [`PathTraceOptions::denoise_scale`]); `None` for A-Trous, OptiX or no denoiser.
+    pub denoise_scale: Option<f32>,
 }
 
 // Cycles defaults (Blender 5.x)
@@ -137,7 +205,7 @@ enum Denoiser {
     Atrous,
 }
 
-fn denoise_disabled_by_env() -> bool {
+pub(crate) fn denoise_disabled_by_env() -> bool {
     matches!(
         neoblender_ir::envvar::var("DENOISER")
             .unwrap_or_default()
@@ -3268,7 +3336,9 @@ pub fn render_pathtrace_with_stats(
 ) -> (ImageBuffer, PathTraceStats) {
     let (mut img, stats) = render_pathtrace_traced(scene, frame, opts);
     if let Some(look) = &scene.environment.look {
-        crate::look::apply_look(&mut img, look, opts.seed);
+        // A region render's window gets the frame's vignette, fringes and grain, pixel for pixel.
+        let win = Window::new(opts.width.max(1), opts.height.max(1), opts.window);
+        crate::look::apply_look_in_frame(&mut img, look, opts.seed, [win.x, win.y, win.film_w, win.film_h]);
     }
     (img, stats)
 }
@@ -3285,6 +3355,7 @@ fn render_pathtrace_traced(
     let h = opts.height.max(1);
     let spp = opts.samples.max(1);
     let aspect = w as f64 / h as f64;
+    let win = Window::new(w, h, opts.window);
 
     let dbg = neoblender_ir::envvar::var_os("DEBUG").is_some();
     let lap = |what: &str, t: Instant| {
@@ -3433,14 +3504,16 @@ fn render_pathtrace_traced(
     let transmissive = ctx.mats.iter().any(|m| m.m.transmission > 1e-4);
     let seed = (opts.seed as u32) ^ ((opts.seed >> 32) as u32);
 
+    // Decided on the whole frame, so a window samples exactly as the full render does.
+    let denoise_frame = opts.denoise && w >= 4 && h >= 4 && !denoise_disabled_by_env();
     #[cfg_attr(not(target_os = "macos"), allow(unused_variables))]
-    let denoise = opts.denoise && w >= 4 && h >= 4 && !denoise_disabled_by_env();
+    let denoise = denoise_frame && win.w >= 4 && win.h >= 4;
     // Shared Cycles-style criterion (crate::adaptive), used by every backend.
-    let adaptive = crate::adaptive::Adaptive::for_still(spp, denoise);
+    let adaptive = crate::adaptive::Adaptive::for_still(spp, denoise_frame);
     #[cfg_attr(not(target_os = "macos"), allow(unused_mut))]
     let mut gpu_out = None;
     #[cfg_attr(not(target_os = "macos"), allow(unused_mut))]
-    let mut pre_denoised: Option<(Vec<[f32; 3]>, f64)> = None;
+    let mut pre_denoised: Option<PreDenoised> = None;
     #[cfg(target_os = "macos")]
     if device != RenderDevice::Cpu {
         let cam = crate::metal_pt::Camera {
@@ -3453,10 +3526,14 @@ fn render_pathtrace_traced(
             aperture,
             focus,
         };
-        let nn = denoise && pick_denoiser(true, spp, (w * h) as usize, transmissive) == Denoiser::MetalNn;
-        match crate::metal_pt::render(&ctx, &cam, w, h, spp, seed, nn, adaptive) {
+        let nn = denoise && pick_denoiser(true, spp, win.film_npx(), transmissive) == Denoiser::MetalNn;
+        match crate::metal_pt::render(&ctx, &cam, win, spp, seed, nn, opts.denoise_scale, adaptive) {
             Ok(g) => {
-                pre_denoised = g.denoised.map(|v| (v, g.denoise_ms));
+                pre_denoised = g.denoised.map(|v| PreDenoised {
+                    hdr: v,
+                    ms: g.denoise_ms,
+                    scale: g.denoise_scale,
+                });
                 gpu_out = Some((g.color, g.albedo, g.normal));
             }
             Err(e) => {
@@ -3486,8 +3563,7 @@ fn render_pathtrace_traced(
         match crate::cuda_pt::render(
             &ctx,
             &cam,
-            w,
-            h,
+            win,
             spp,
             seed,
             gpu_denoise,
@@ -3500,7 +3576,7 @@ fn render_pathtrace_traced(
             Ok(g) => {
                 if let Some(rgba) = g.rgba {
                     // Denoised and display-transformed on the GPU: nothing left for the CPU.
-                    let mut img = ImageBuffer::new(w, h, [0, 0, 0, 255]);
+                    let mut img = ImageBuffer::new(win.w, win.h, [0, 0, 0, 255]);
                     img.rgba = rgba;
                     let trace_ms = t0.elapsed().as_secs_f64() * 1000.0 - g.denoise_ms;
                     return (
@@ -3510,13 +3586,18 @@ fn render_pathtrace_traced(
                             denoise_ms: g.denoise_ms,
                             denoiser: if gpu_denoise { g.denoiser } else { "none" },
                             device: "optix",
+                            denoise_scale: None,
                         },
                     );
                 }
                 if g.denoised.is_some() {
                     cuda_denoiser = g.denoiser;
                 }
-                pre_denoised = g.denoised.map(|v| (v, g.denoise_ms));
+                pre_denoised = g.denoised.map(|v| PreDenoised {
+                    hdr: v,
+                    ms: g.denoise_ms,
+                    scale: None,
+                });
                 gpu_out = Some((g.color, g.albedo, g.normal));
                 used_device = "optix";
             }
@@ -3545,7 +3626,7 @@ fn render_pathtrace_traced(
                 let _ = ctx.cpu_bvh.set(bvh);
             }
             render_cpu(
-                &ctx, w, h, spp, seed, eye_f, fwd_f, right_f, up_f, half_w, half_h, aperture, focus, adaptive,
+                &ctx, win, spp, seed, eye_f, fwd_f, right_f, up_f, half_w, half_h, aperture, focus, adaptive,
             )
         }
     };
@@ -3561,16 +3642,15 @@ fn render_pathtrace_traced(
                 &owned
             }
         };
-        crate::haze::CameraPost::compute(scene, &ctx.env, bvh, &post_rays, w, h)
+        crate::haze::CameraPost::compute(scene, &ctx.env, bvh, &post_rays, win)
     } else {
         None
     };
     lap("haze+sun", tp);
-    let trace_ms = t0.elapsed().as_secs_f64() * 1000.0 - pre_denoised.as_ref().map_or(0.0, |p| p.1);
+    let trace_ms = t0.elapsed().as_secs_f64() * 1000.0 - pre_denoised.as_ref().map_or(0.0, |p| p.ms);
     let (img, mut st) = finish_render(
         opts,
-        w,
-        h,
+        win,
         spp,
         color,
         albedo,
@@ -3738,6 +3818,7 @@ impl Progressive {
         let c = CpuCam {
             w,
             h,
+            win: Window::full(w, h),
             eye: cam.eye,
             fwd: cam.fwd,
             right: cam.right,
@@ -3780,10 +3861,12 @@ fn wants_ideal_guide(m: &MatInfo) -> bool {
     m.m.roughness <= GUIDE_ROUGHNESS && (m.m.transmission > 0.5 || m.m.metallic > 0.5)
 }
 
-/// Pinhole / thin-lens camera of the CPU still renderer.
+/// Pinhole / thin-lens camera of the CPU still renderer. `w x h` is the frame; the traced pixels are those of
+/// `win` (the whole frame unless a region is rendered), addressed by frame coordinates.
 struct CpuCam {
     w: u32,
     h: u32,
+    win: Window,
     eye: [f32; 3],
     fwd: [f32; 3],
     right: [f32; 3],
@@ -3884,8 +3967,8 @@ fn render_cpu_adaptive(
         n: [f32; 3],
         count: u32,
     }
-    let wu = cam.w as usize;
-    let hu = cam.h as usize;
+    let (wu, hu) = (cam.win.w as usize, cam.win.h as usize);
+    let (x0, y0) = (cam.win.x as usize, cam.win.y as usize);
     let mut px = vec![Px::default(); wu * hu];
     let mut active = vec![true; wu * hu];
     let mut done = 0u32;
@@ -3900,7 +3983,7 @@ fn render_cpu_adaptive(
                         continue;
                     }
                     for si in done..stop {
-                        let (mut s, o, d) = cam.ray(x, py, seed, si);
+                        let (mut s, o, d) = cam.ray(x0 + x, y0 + py, seed, si);
                         let r = trace_path::<false>(ctx, o, d, &mut s, &mut GlassSplitSample::default());
                         p.c = add(p.c, r.l);
                         if crate::adaptive::is_class_a(si) {
@@ -3949,7 +4032,7 @@ fn render_cpu_adaptive(
                 let n = p.count.max(1) as f32;
                 let (mut sa, mut sn) = (p.a, p.n);
                 if has_ideal_guide {
-                    if let Some((ga, gn)) = cpu_ideal_guide(ctx, cam, x, py, spp, n) {
+                    if let Some((ga, gn)) = cpu_ideal_guide(ctx, cam, x0 + x, y0 + py, spp, n) {
                         sa = ga;
                         sn = gn;
                     }
@@ -3965,8 +4048,7 @@ fn render_cpu_adaptive(
 #[allow(clippy::too_many_arguments)]
 fn render_cpu(
     ctx: &Ctx,
-    w: u32,
-    h: u32,
+    win: Window,
     spp: u32,
     seed: u32,
     eye_f: [f32; 3],
@@ -3982,8 +4064,9 @@ fn render_cpu(
     let split = neoblender_ir::envvar::var_os("GLASS_SPLIT");
     if let Some(a) = adaptive.filter(|_| split.is_none()) {
         let cam = CpuCam {
-            w,
-            h,
+            w: win.film_w,
+            h: win.film_h,
+            win,
             eye: eye_f,
             fwd: fwd_f,
             right: right_f,
@@ -3998,8 +4081,7 @@ fn render_cpu(
     if let Some(path) = split {
         render_cpu_impl::<true>(
             ctx,
-            w,
-            h,
+            win,
             spp,
             seed,
             eye_f,
@@ -4015,7 +4097,7 @@ fn render_cpu(
         )
     } else {
         render_cpu_impl::<false>(
-            ctx, w, h, spp, seed, eye_f, fwd_f, right_f, up_f, half_w, half_h, aperture, focus, None, adaptive,
+            ctx, win, spp, seed, eye_f, fwd_f, right_f, up_f, half_w, half_h, aperture, focus, None, adaptive,
         )
     }
 }
@@ -4023,8 +4105,7 @@ fn render_cpu(
 #[allow(clippy::too_many_arguments)]
 fn render_cpu_impl<const SPLIT: bool>(
     ctx: &Ctx,
-    w: u32,
-    h: u32,
+    win: Window,
     spp: u32,
     seed: u32,
     eye_f: [f32; 3],
@@ -4038,6 +4119,9 @@ fn render_cpu_impl<const SPLIT: bool>(
     split_path: Option<std::ffi::OsString>,
     adaptive: Option<crate::adaptive::Adaptive>,
 ) -> (Vec<[f32; 3]>, Vec<[f32; 3]>, Vec<[f32; 3]>) {
+    // Buffers cover the window; rays and samplers use frame coordinates (x0 + px, y0 + py).
+    let (w, h) = (win.w, win.h);
+    let (x0, y0) = (win.x as usize, win.y as usize);
     let wu = w as usize;
     let npx = wu * h as usize;
     let mut color = vec![[0.0f32; 3]; npx];
@@ -4053,8 +4137,9 @@ fn render_cpu_impl<const SPLIT: bool>(
     let inv_spp = 1.0 / spp as f32;
     let has_ideal_guide = ctx.mats.iter().any(wants_ideal_guide);
     let cam = CpuCam {
-        w,
-        h,
+        w: win.film_w,
+        h: win.film_h,
+        win,
         eye: eye_f,
         fwd: fwd_f,
         right: right_f,
@@ -4080,7 +4165,7 @@ fn render_cpu_impl<const SPLIT: bool>(
                 let mut sn = [0.0f32; 3];
                 let mut stats = GlassSplitPixel::default();
                 for si in 0..spp {
-                    let (mut s, o, d) = cam.ray(px, py, seed, si);
+                    let (mut s, o, d) = cam.ray(x0 + px, y0 + py, seed, si);
                     let mut path_split = GlassSplitSample::default();
                     let r = trace_path::<SPLIT>(ctx, o, d, &mut s, &mut path_split);
                     sc = add(sc, r.l);
@@ -4091,7 +4176,7 @@ fn render_cpu_impl<const SPLIT: bool>(
                     }
                 }
                 if has_ideal_guide {
-                    if let Some((ga, gn)) = cpu_ideal_guide(ctx, &cam, px, py, spp, spp as f32) {
+                    if let Some((ga, gn)) = cpu_ideal_guide(ctx, &cam, x0 + px, y0 + py, spp, spp as f32) {
                         sa = ga;
                         sn = gn;
                     }
@@ -4244,22 +4329,50 @@ fn cuda_gpu_denoise() -> bool {
     )
 }
 
+/// An image a GPU tracer already denoised: the HDR pixels, the wall time and the denoiser's input scale.
+struct PreDenoised {
+    hdr: Vec<[f32; 3]>,
+    ms: f64,
+    scale: Option<f32>,
+}
+
+/// The Metal UNet on CPU-side buffers with an optional fixed input scale; returns the image and the scale used.
+fn metal_nn_scaled(
+    w: usize,
+    h: usize,
+    color: &[[f32; 3]],
+    albedo: &[[f32; 3]],
+    normal: &[[f32; 3]],
+    scale: Option<f32>,
+) -> Result<(Vec<[f32; 3]>, f32), String> {
+    #[cfg(target_os = "macos")]
+    {
+        crate::metal_nn::denoise_scaled(w, h, color, albedo, normal, scale).map(|(v, _, s)| (v, s))
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = (w, h, color, albedo, normal, scale);
+        Err("the Metal denoiser needs macOS".into())
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn finish_render(
     opts: &PathTraceOptions,
-    w: u32,
-    h: u32,
+    win: Window,
     spp: u32,
     color: Vec<[f32; 3]>,
     albedo: Vec<[f32; 3]>,
     normal: Vec<[f32; 3]>,
-    pre_denoised: Option<(Vec<[f32; 3]>, f64)>,
+    pre_denoised: Option<PreDenoised>,
     trace_ms: f64,
     device: &'static str,
     transmissive: bool,
     bloom: Option<&neoblender_ir::BloomSettings>,
     post: Option<&crate::haze::CameraPost>,
 ) -> (ImageBuffer, PathTraceStats) {
+    // Buffers cover the window (the whole frame unless a region is rendered).
+    let (w, h) = (win.w, win.h);
     let wu = w as usize;
     if let Some(p) = neoblender_ir::envvar::var_os("DUMP_AOV") {
         // Debug: raw denoiser inputs (u32 w, u32 h, then color, albedo, normal as f32 RGB) for offline
@@ -4284,18 +4397,22 @@ fn finish_render(
     let t1 = Instant::now();
     let mut denoiser = "none";
     let mut denoise_ms = 0.0;
-    let mut final_hdr = if let Some((out, ms)) = pre_denoised {
+    let mut denoise_scale = None;
+    let mut final_hdr = if let Some(pre) = pre_denoised {
         // Denoised on the GPU right behind the trace (metal_pt::render / cuda_pt::render).
         denoiser = if device == "optix" { "optix" } else { "metal-nn" };
-        denoise_ms = ms;
-        out
+        denoise_ms = pre.ms;
+        denoise_scale = pre.scale;
+        pre.hdr
     } else if opts.denoise && w >= 4 && h >= 4 && !denoise_disabled_by_env() {
-        let choice = pick_denoiser(device == "metal", spp, wu * h as usize, transmissive);
+        // Chosen for the whole frame, so a window is denoised by the same network as its frame.
+        let choice = pick_denoiser(device == "metal", spp, win.film_npx(), transmissive);
         let mut out = None;
         if choice == Denoiser::MetalNn {
-            match denoise_metal_nn(wu, h as usize, &color, &albedo, &normal) {
-                Ok((v, _)) => {
+            match metal_nn_scaled(wu, h as usize, &color, &albedo, &normal, opts.denoise_scale) {
+                Ok((v, scale)) => {
                     denoiser = "metal-nn";
+                    denoise_scale = Some(scale);
                     out = Some(v);
                 }
                 Err(e) => {
@@ -4311,7 +4428,7 @@ fn finish_render(
             // GPU trace (up to 1.5x, GPU clock governor), so it only pays off for preview sample counts. A
             // fixed per-request rule (not a timing threshold, which flip-flops between devices).
             let gpu_ok = device != "metal" || spp <= GPU_DENOISE_MAX_SPP;
-            if let Some((v, on)) = crate::oidn::denoise_on_profile(
+            if let Some((v, on)) = crate::oidn::denoise_scaled(
                 wu,
                 h as usize,
                 &color,
@@ -4320,6 +4437,7 @@ fn finish_render(
                 spp,
                 gpu_ok,
                 choice == Denoiser::OidnQuality,
+                opts.denoise_scale,
             ) {
                 denoiser = if choice == Denoiser::OidnQuality {
                     "oidn-quality"
@@ -4328,6 +4446,11 @@ fn finish_render(
                 } else {
                     "oidn"
                 };
+                // OIDN does not report its autoexposure; the same measurement, for region renders to reuse.
+                denoise_scale = Some(
+                    opts.denoise_scale
+                        .unwrap_or_else(|| crate::denoiser::oidn_autoexposure(wu, h as usize, &color)),
+                );
                 out = Some(v);
             }
         }
@@ -4353,7 +4476,8 @@ fn finish_render(
     if let Some(post) = post {
         post.apply(&mut final_hdr);
     }
-    if let Some(bloom) = bloom {
+    // Bloom spreads light over the whole frame, so it cannot run on a window (region renders refuse it).
+    if let Some(bloom) = bloom.filter(|_| win == Window::full(win.film_w, win.film_h)) {
         crate::bloom::apply(&mut final_hdr, w as usize, h as usize, bloom);
     }
     let mut img = ImageBuffer::new(w, h, [0, 0, 0, 255]);
@@ -4372,6 +4496,7 @@ fn finish_render(
             denoise_ms,
             denoiser,
             device,
+            denoise_scale,
         },
     )
 }

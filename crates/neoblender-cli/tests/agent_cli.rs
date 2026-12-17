@@ -670,3 +670,84 @@ fn readback_and_device_budgets() {
     }
     let _ = std::fs::remove_dir_all(&d);
 }
+
+#[test]
+fn region_render_lays_into_the_last_render_and_reverts() {
+    let d = std::env::temp_dir().join(format!("nb-region-cli-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&d);
+    std::fs::create_dir_all(&d).unwrap();
+    let (src, out) = (d.join("scene.nb"), d.join("out.png"));
+    let scene = |color: &str| {
+        format!(
+            "env(\"studio_softbox\")\nfloor = plane(4, 4) | mat(\"concrete\")\n\
+             a = box(0.6, 0.6, 0.6) | ground() | move(-0.5, 0, 0) | mat(\"car_paint\", color={color})\n\
+             b = sphere(0.3) | ground() | move(0.6, 0, 0) | mat(\"gold\")\n\
+             cam(\"c\", pos=(0, -3, 1.4), target=(0, 0, 0.3), lens=40)\n"
+        )
+    };
+    std::fs::write(&src, scene("#d81c28")).unwrap();
+    let (s, o) = (src.to_str().unwrap(), out.to_str().unwrap());
+    let base = [
+        "eval",
+        s,
+        "--pathtrace",
+        o,
+        "-W",
+        "160",
+        "-H",
+        "120",
+        "-s",
+        "4",
+        "--device",
+        "cpu",
+        "--json",
+    ];
+    let with = |extra: &[&'static str]| [&base[..], extra].concat();
+    run(&base, true);
+    let full = std::fs::read(&out).unwrap();
+
+    // Refused without touching the last render.
+    for (extra, want) in [
+        (&["-s", "8"][..], "samples"),
+        (&["-W", "200", "--region", "0,0,10,10"][..], "is 160x120"),
+        (&["--region", "1,2,3"][..], "x,y,w,h"),
+    ] {
+        let args: Vec<&str> = if extra.contains(&"--region") {
+            with(extra)
+        } else {
+            with(&[extra, &["--region", "10,10,40,30"]].concat())
+        };
+        let e = run(&args, false);
+        let msg = e["error"]["message"].as_str().unwrap();
+        assert!(msg.contains(want), "{extra:?}: {msg}");
+        assert_eq!(std::fs::read(&out).unwrap(), full);
+    }
+    assert!(
+        run(&["eval", s, "--region", "1,1,4,4", "--json"], false)["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("--pathtrace")
+    );
+
+    // A changed material, re-rendered in the region only.
+    std::fs::write(&src, scene("#1c6cd8")).unwrap();
+    let v = run(&with(&["--region", "0.1,0.25,0.4,0.5"]), true);
+    let art = &v["artifacts"][0]["details"];
+    assert_eq!(art["region"], serde_json::json!([16, 30, 64, 60]));
+    assert!(art["changed_pixels"].as_u64().unwrap() > 0, "{art}");
+    let composite = std::fs::read(&out).unwrap();
+    assert_ne!(composite, full);
+    assert!(d.join("out.png.region-prev.png").exists());
+
+    // --revert swaps the region back (no scene needed), and again.
+    let r = run(&["eval", "--pathtrace", o, "--revert", "--json"], true);
+    assert_eq!(
+        r["artifacts"][0]["details"]["reverted"],
+        serde_json::json!([16, 30, 64, 60])
+    );
+    let px = |b: &[u8]| neoblender_render::decode_reference(b).unwrap().rgba;
+    assert_eq!(px(&std::fs::read(&out).unwrap()), px(&full));
+    run(&["eval", "--pathtrace", o, "--revert", "--json"], true);
+    assert_eq!(px(&std::fs::read(&out).unwrap()), px(&composite));
+    let _ = std::fs::remove_dir_all(&d);
+}

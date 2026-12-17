@@ -47,6 +47,14 @@ camera position/target or a named subject for tighter framing. Inspect the
 `--lint --json` projected coverage and iterate the camera or lens rather than
 assuming fill is a screen-width percentage.
 
+To iterate on one part of a still, add `--region x,y,w,h` (pixels, or fractions
+like `0.25,0.2,0.5,0.4`) to the same `--pathtrace` command: only that rectangle
+is traced again and laid into the last render at that path (or `--over last.png`);
+nothing outside it changes. Keep -W/-H/-s/--look/--exposure and the camera, or it
+is refused. Light the edit throws elsewhere appears only in a full render.
+`--revert` puts the replaced pixels back. MCP: `nb_render` `mode: "pathtrace"`
+with `out` and `region: [x, y, w, h]`.
+
 - Blender: `neoblender blender ping --json`, then
   `neoblender eval out/quick.nb --blend out/scene.blend --json`,
   `neoblender inspect out/scene.blend --json` and

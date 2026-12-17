@@ -50,7 +50,19 @@ struct Params {
     float4 raster_lighting;
     float4 mesh_sphere; // xyz = mesh light bounding center, w = radius
     float4 light_irrad; // x = env local selection weight (2 * 0.25*env.power(), R16), y = mesh_power
+    // Region renders: the width x height buffers hold the frame pixels from (win_x, win_y) of a film_w x film_h
+    // frame; cameras and samplers use frame coordinates. film_w == 0: the buffers are the whole frame.
+    uint win_x, win_y, film_w, film_h;
+    // Wavefront passes of a region render: samples are added to the accumulators in groups of this many (the full
+    // frame's pass size); 0 = the whole pass at once.
+    uint sample_group, pad_g0, pad_g1, pad_g2;
 };
+
+// Frame pixel of buffer pixel `p`, and the frame size the camera spans (see Params).
+inline uint2 film_px(constant Params &P, uint2 p) { return p + uint2(P.win_x, P.win_y); }
+inline float2 film_size(constant Params &P) {
+    return P.film_w != 0u ? float2(float(P.film_w), float(P.film_h)) : float2(float(P.width), float(P.height));
+}
 
 struct AliasEntry { float prob; uint alias; };
 struct TriG { float4 gn; half4 n0, n1, n2; uint mat, obj; };
@@ -2413,9 +2425,11 @@ kernel void ideal_guides(constant Params &P [[buffer(0)]],
     c.lights = lights; c.partners = partners;
     c.env_px = env_px; c.tab = tab; c.ftab = ftab; c.prim_to_tri = prim_to_tri;
     Accels A; A.opaque = accel; A.transp = taccel;
-    float W = float(P.width), H = float(P.height);
-    float sx = (2.0f * (float(gid.x) + 0.5f) / W - 1.0f) * P.half_w;
-    float sy = (1.0f - 2.0f * (float(gid.y) + 0.5f) / H) * P.half_h;
+    uint idx = gid.y * P.width + gid.x;
+    uint2 fp = film_px(P, gid);
+    float W = film_size(P).x, H = film_size(P).y;
+    float sx = (2.0f * (float(fp.x) + 0.5f) / W - 1.0f) * P.half_w;
+    float sy = (1.0f - 2.0f * (float(fp.y) + 0.5f) / H) * P.half_h;
     float3 o = P.eye.xyz;
     float3 d = safe_normalize(P.fwd.xyz + P.right.xyz * sx + P.up.xyz * sy);
     HitG center = closest_hit_fast(A, c, o, d, 0xffffffffu);
@@ -2425,17 +2439,17 @@ kernel void ideal_guides(constant Params &P [[buffer(0)]],
     // full coherent guide sequence for physical glass and opaque mirrors.
     uint count = P.sample_count;
     float4 pix_shift = fract(float4(
-        float(gid.x) * 0.754877666f + float(gid.y) * 0.569840291f,
-        float(gid.x) * 0.618033989f + float(gid.y) * 0.381966011f,
-        float(gid.x) * 0.324717957f + float(gid.y) * 0.220744085f,
-        float(gid.x) * 0.465571232f + float(gid.y) * 0.682327804f));
+        float(fp.x) * 0.754877666f + float(fp.y) * 0.569840291f,
+        float(fp.x) * 0.618033989f + float(fp.y) * 0.381966011f,
+        float(fp.x) * 0.324717957f + float(fp.y) * 0.220744085f,
+        float(fp.x) * 0.465571232f + float(fp.y) * 0.682327804f));
     for (uint si = 0u; si < count; ++si) {
         // Coherent low-discrepancy camera filter/lens samples also prevent
         // tiny subpixel jitter from becoming spurious high-frequency guide noise.
         constant const float4 *random = guide_random + si * 34u;
         float4 uc = random[0];
-        float fx = float(gid.x) + 0.5f + filter_offset(ftab, uc.x);
-        float fy = float(gid.y) + 0.5f + filter_offset(ftab, uc.y);
+        float fx = float(fp.x) + 0.5f + filter_offset(ftab, uc.x);
+        float fy = float(fp.y) + 0.5f + filter_offset(ftab, uc.y);
         sx = (2.0f * fx / W - 1.0f) * P.half_w;
         sy = (1.0f - 2.0f * fy / H) * P.half_h;
         float3 eye = P.eye.xyz, fwd = P.fwd.xyz, right = P.right.xyz, up = P.up.xyz;
@@ -2461,7 +2475,6 @@ kernel void ideal_guides(constant Params &P [[buffer(0)]],
         specular_guide(A, c, o, d, hit, alb, nrm);
         sa += alb; sn += nrm;
     }
-    uint idx = gid.y * P.width + gid.x;
     float scale = acc_a[idx].w / float(count);
     acc_a[idx].xyz = sa * scale;
     acc_n[idx].xyz = sn * scale;
@@ -2484,8 +2497,9 @@ kernel void mark_ideal_guides(constant Params &P [[buffer(0)]],
         idx = gid.y * P.width + gid.x;
         Ctx c; c.P = &P; c.tris = tris; c.mats = mats; c.prim_to_tri = prim_to_tri;
         Accels A; A.opaque = accel; A.transp = taccel;
-        float sx = (2.0f * (float(gid.x) + 0.5f) / float(P.width) - 1.0f) * P.half_w;
-        float sy = (1.0f - 2.0f * (float(gid.y) + 0.5f) / float(P.height)) * P.half_h;
+        uint2 fp = film_px(P, gid);
+        float sx = (2.0f * (float(fp.x) + 0.5f) / film_size(P).x - 1.0f) * P.half_w;
+        float sy = (1.0f - 2.0f * (float(fp.y) + 0.5f) / film_size(P).y) * P.half_h;
         float3 d = safe_normalize(P.fwd.xyz + P.right.xyz * sx + P.up.xyz * sy);
         HitG hit = closest_hit_fast(A,c,P.eye.xyz,d,0xffffffffu);
         if (hit.hit && wants_ideal_guide(mats[tris[hit.tri].mat])) {
@@ -2529,7 +2543,7 @@ kernel void compact_ideal_guides(constant Params &P [[buffer(0)]],
     uint packed = queue[qi];
     uint idx = packed & 0x7fffffffu;
     uint count = P.sample_count;
-    uint2 gid = uint2(idx % P.width, idx / P.width);
+    uint2 gid = film_px(P, uint2(idx % P.width, idx / P.width));
     float4 pix_shift = fract(float4(
         float(gid.x) * 0.754877666f + float(gid.y) * 0.569840291f,
         float(gid.x) * 0.618033989f + float(gid.y) * 0.381966011f,
@@ -2540,7 +2554,7 @@ kernel void compact_ideal_guides(constant Params &P [[buffer(0)]],
     c.lights = lights; c.partners = partners;
     c.env_px = env_px; c.tab = tab; c.ftab = ftab; c.prim_to_tri = prim_to_tri;
     Accels A; A.opaque = accel; A.transp = taccel;
-    float W = float(P.width), H = float(P.height);
+    float W = film_size(P).x, H = film_size(P).y;
     float sx, sy;
     float3 o, d;
     float3 sa = float3(0), sn = float3(0);
@@ -2963,14 +2977,14 @@ kernel void render(primitive_acceleration_structure accel [[buffer(0)]],
     Accels A;
     A.opaque = accel; A.transp = taccel;
 
-    uint px = gid.x, py = gid.y;
-    float W = float(P.width), H = float(P.height);
+    uint idx = gid.y * P.width + gid.x;
+    uint px = film_px(P, gid).x, py = film_px(P, gid).y;
+    float W = film_size(P).x, H = film_size(P).y;
     float3 eye = P.eye.xyz, fwd = P.fwd.xyz, right = P.right.xyz, up = P.up.xyz;
     float3 sc = float3(0), sa = float3(0), sn = float3(0);
     float sum_lum2 = 0.0f;
     float sum_depth = 0.0f;
     float n_done = 0.0f;
-    uint idx = py * P.width + px;
     bool skip_pixel = false;
     float3 class_a = float3(0.f);
     if (FC_ADAPTIVE) {skip_pixel = active[idx]==0u;}
@@ -3117,9 +3131,10 @@ kernel void wf_raygen(constant Params &P [[buffer(0)]],
         }
         if (valid) {
             uint si = P.sample_start + gid.z + (P.guide_mode >> 16);
+            px = film_px(P, gid.xy).x; py = film_px(P, gid.xy).y;
             Sampler s = sampler_new(px, py, P.seed, si);
             float4 uc = next4(s, sobol_t);
-            float W = float(P.width), H = float(P.height);
+            float W = film_size(P).x, H = film_size(P).y;
             float fx = float(px) + 0.5f + filter_offset(ftab, uc.x);
             float fy = float(py) + 0.5f + filter_offset(ftab, uc.y);
             float sx = (2.0f * fx / W - 1.0f) * P.half_w;
@@ -3483,9 +3498,8 @@ kernel void wf_shade(constant Params &P [[buffer(0)]],
         uint z = ws.meta.z;
         uint wbits = ws.meta.w;
 
-        uint px = pixel_idx % P.width;
-        uint py = pixel_idx / P.width;
-        Sampler s = sampler_new(px, py, P.seed, sample_index);
+        uint2 fp = film_px(P, uint2(pixel_idx % P.width, pixel_idx / P.width));
+        Sampler s = sampler_new(fp.x, fp.y, P.seed, sample_index);
         s.group = z & 0x3ffu;
         uint guard = (z >> 10) & 0xffu;
         uint bounce = (z >> 18) & 0xffu;
@@ -3868,22 +3882,16 @@ kernel void wf_shadow(primitive_acceleration_structure accel [[buffer(0)]],
     }
 }
 
-kernel void wf_resolve(constant Params &P [[buffer(0)]],
-                       device const WfOut *outs [[buffer(1)]],
-                       device float4 *acc_c [[buffer(2)]],
-                       device float4 *acc_a [[buffer(3)]],
-                       device float4 *acc_n [[buffer(4)]],
-                       device float4 *acc_h [[buffer(5)]],
-                       uint2 gid [[thread_position_in_grid]]) {
-    if (gid.x >= P.width || gid.y >= P.height) return;
-    uint npx = P.width * P.height;
-    uint idx = gid.y * P.width + gid.x;
+// Accumulate the batch samples k0..k1 of pixel idx into the accumulation buffers, exactly as one pass of that
+// many samples does (the first pass of a render stores instead of adding).
+inline void wf_resolve_range(constant Params &P, device const WfOut *outs, device float4 *acc_c, device float4 *acc_a,
+                             device float4 *acc_n, device float4 *acc_h, uint npx, uint idx, uint k0, uint k1) {
     float3 sc = float3(0.0f), sa = float3(0.0f), sn = float3(0.0f);
     float sum_lum2 = 0.0f;
     float sum_depth = 0.0f;
     float n_done = 0.0f;
     float3 class_a=float3(0.f);
-    for (uint k = 0u; k < P.sample_count; k++) {
+    for (uint k = k0; k < k1; k++) {
         WfOut o = outs[k * npx + idx];
         if (o.L.w > 0.5f) {
             float3 c = o.L.xyz;
@@ -3897,11 +3905,12 @@ kernel void wf_resolve(constant Params &P [[buffer(0)]],
             n_done += 1.0f;
         }
     }
+    bool first = P.sample_start + k0 == 0u;
     if(P.guide_mode&0x800u){
-        if(P.sample_start==0u) acc_h[idx]=float4(class_a,0.f);
+        if(first) acc_h[idx]=float4(class_a,0.f);
         else if(n_done>0.f) acc_h[idx]+=float4(class_a,0.f);
     }
-    if (P.sample_start == 0u && !(P.guide_mode & 0x100u)) {
+    if (first && !(P.guide_mode & 0x100u)) {
         acc_c[idx] = float4(sc, sum_lum2);
         acc_a[idx] = float4(sa, n_done);
         acc_n[idx] = float4(sn, sum_depth);
@@ -3910,6 +3919,23 @@ kernel void wf_resolve(constant Params &P [[buffer(0)]],
         acc_a[idx] += float4(sa, n_done);
         acc_n[idx] += float4(sn, sum_depth);
     }
+}
+
+kernel void wf_resolve(constant Params &P [[buffer(0)]],
+                       device const WfOut *outs [[buffer(1)]],
+                       device float4 *acc_c [[buffer(2)]],
+                       device float4 *acc_a [[buffer(3)]],
+                       device float4 *acc_n [[buffer(4)]],
+                       device float4 *acc_h [[buffer(5)]],
+                       uint2 gid [[thread_position_in_grid]]) {
+    if (gid.x >= P.width || gid.y >= P.height) return;
+    uint npx = P.width * P.height;
+    uint idx = gid.y * P.width + gid.x;
+    // Region renders trace several of the full frame's passes at once; their samples are still added in the full
+    // frame's groups (sample_group), so every pixel's sums are bit-identical to the full render's.
+    uint group = P.sample_group != 0u ? P.sample_group : P.sample_count;
+    for (uint k0 = 0u; k0 < P.sample_count; k0 += group)
+        wf_resolve_range(P, outs, acc_c, acc_a, acc_n, acc_h, npx, idx, k0, min(k0 + group, P.sample_count));
 }
 
 // Compact Pass-3 wavefront raygen & resolve over refine_q[0..n_refine].

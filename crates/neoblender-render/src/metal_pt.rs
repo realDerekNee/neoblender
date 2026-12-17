@@ -233,6 +233,8 @@ pub(crate) struct GpuImage {
     pub denoised: Option<Vec<[f32; 3]>>,
     /// Wall time from the end of the trace to the denoised image on the CPU (0 without the denoiser).
     pub denoise_ms: f64,
+    /// Input scale the Metal UNet used (its autoexposure, or the fixed scale asked for).
+    pub denoise_scale: Option<f32>,
 }
 
 #[repr(C)]
@@ -280,6 +282,16 @@ struct Params {
     raster_lighting: [f32; 4],
     mesh_sphere: [f32; 4],
     light_irrad: [f32; 4],
+    /// Region renders: the buffers (`width x height`) hold frame pixels from (win_x, win_y) of a film_w x film_h
+    /// frame, whose coordinates the camera and the samplers use. film_w = 0: the buffers are the whole frame.
+    win_x: u32,
+    win_y: u32,
+    film_w: u32,
+    film_h: u32,
+    /// Wavefront passes of a region render add their samples in groups of this many (the full frame's pass size);
+    /// 0 = the whole pass at once.
+    sample_group: u32,
+    pad_g: [u32; 3],
 }
 
 /// Convert f32 to IEEE 754 binary16 (half-precision float) for compact GPU vertex normals.
@@ -507,7 +519,7 @@ struct MeshL {
     le: [f32; 4],
 }
 
-const _: () = assert!(std::mem::size_of::<Params>() == 336);
+const _: () = assert!(std::mem::size_of::<Params>() == 368);
 const _: () = assert!(std::mem::size_of::<TriG>() == 48);
 const _: () = assert!(std::mem::size_of::<MatG>() == 96);
 const _: () = assert!(std::mem::size_of::<LightG>() == 96);
@@ -1529,16 +1541,23 @@ fn gpu_elapsed(cbs: &[Retained<ProtocolObject<dyn MTLCommandBuffer>>], mut prior
 /// Render `spp` samples per pixel on the GPU. Returns per-pixel averages of radiance, denoiser albedo
 /// and denoiser normal, laid out like the CPU path's buffers. With `nn`, the Metal UNet denoiser runs right
 /// behind the trace on the same queue, straight from the accumulation buffers.
+/// Path-trace the pixels of `win` (the whole frame, or a region of it) and optionally denoise them with the Metal
+/// UNet (`nn`), at the input scale `nn_scale` when given.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn render(
     ctx: &Ctx,
     cam: &Camera,
-    w: u32,
-    h: u32,
+    win: crate::pathtracer::Window,
     spp: u32,
     seed: u32,
     nn: bool,
+    nn_scale: Option<f32>,
     adaptive: Option<crate::adaptive::Adaptive>,
 ) -> Result<GpuImage, String> {
+    // Buffers, dispatches and the denoiser cover the window; batch sizes follow the whole frame, so every pixel
+    // accumulates its samples in the same groups as in a full render.
+    let (w, h) = (win.w, win.h);
+    let film_npx = win.film_npx();
     // Anisotropic GGX lobes are CPU-only for now; the caller falls back to the CPU tracer.
     if ctx.mats.iter().any(|m| m.m.anisotropic > 0.0 || m.m.graph.is_some()) {
         return Err("anisotropic / node-graph materials render on the CPU path tracer".into());
@@ -1769,6 +1788,10 @@ pub(crate) fn render(
     let mut params = Params {
         width: w,
         height: h,
+        win_x: win.x,
+        win_y: win.y,
+        film_w: win.film_w,
+        film_h: win.film_h,
         seed,
         max_bounce: ctx.max_bounce,
         n_lights: lights.len() as u32,
@@ -1841,8 +1864,13 @@ pub(crate) fn render(
         let wfs = g.wf_spec(has_transparent, has_volume, has_transmission, raster)?;
         let vram_paths = (dev.recommendedMaxWorkingSetSize() as usize / 32) / 204;
         let wf_cap = vram_paths.clamp(1_310_720, 3_700_000);
+        // A window fits several of the full frame's passes into one; wf_resolve still adds them pass by pass.
+        let film_batch = ((wf_cap / film_npx.max(1)) as u32).clamp(1, spp);
         let max_b = ((wf_cap / npx.max(1)) as u32).clamp(1, spp);
-        batch = max_b;
+        batch = film_batch.max(max_b / film_batch * film_batch);
+        if batch > film_batch {
+            params.sample_group = film_batch;
+        }
         let need_paths = npx * (batch as usize);
         let need_shadows = if has_volume { need_paths * 2 } else { need_paths };
         let mut wf_guard = g.wf_pool.lock().map_err(|_| "wf pool lock")?;
@@ -2157,7 +2185,7 @@ pub(crate) fn render(
             adaptive.is_some(),
         )?;
         // --- dispatch: a few samples per command buffer keeps each one far below the GPU watchdog ----
-        let max_b = ((PATHS_PER_DISPATCH / npx.max(1)) as u32).clamp(1, spp);
+        let max_b = ((PATHS_PER_DISPATCH / film_npx.max(1)) as u32).clamp(1, spp);
         batch = max_b;
         let tew = pso.threadExecutionWidth().max(1);
         if dbg {
@@ -2293,6 +2321,7 @@ pub(crate) fn render(
             normal: &acc_n,
             stride: 4,
             inv,
+            scale: nn_scale,
         };
         crate::metal_nn::submit(w as usize, h as usize, &inputs)
             .map_err(|e| crate::metal_nn::warn_once(&e))
@@ -2341,12 +2370,14 @@ pub(crate) fn render(
     lap("gpu render", tp);
     let tp = std::time::Instant::now();
     let trace_end = cbs.iter().map(|cb| cb.GPUEndTime()).fold(0.0, f64::max);
+    let mut denoise_scale = None;
     let denoised = pending.and_then(|p| match p.wait_profiled(trace_end) {
-        Ok((v, gpu_ms, read_ms)) => {
+        Ok((v, gpu_ms, read_ms, scale)) => {
             if dbg {
                 eprintln!("hb: metal-nn gpu  {gpu_ms:7.2} ms");
                 eprintln!("hb: nn readback   {read_ms:7.2} ms");
             }
+            denoise_scale = Some(scale);
             Some(v)
         }
         Err(e) => {
@@ -2387,6 +2418,7 @@ pub(crate) fn render(
             normal: read(&acc_n),
             denoised,
             denoise_ms,
+            denoise_scale,
         }
     } else {
         GpuImage {
@@ -2395,6 +2427,7 @@ pub(crate) fn render(
             normal: Vec::new(),
             denoised,
             denoise_ms,
+            denoise_scale,
         }
     };
     if need {
@@ -3333,6 +3366,13 @@ impl GpuAnimSession {
             raster_lighting: self.raster_lighting,
             mesh_sphere: self.mesh_sphere,
             light_irrad: self.light_irrad,
+            // Animation frames are whole frames.
+            win_x: 0,
+            win_y: 0,
+            film_w: 0,
+            film_h: 0,
+            sample_group: 0,
+            pad_g: [0; 3],
         };
 
         let raster = self.raster_lighting.iter().any(|x| *x != 0.);
@@ -4265,6 +4305,7 @@ impl GpuAnimSession {
                     normal: &acc_n,
                     stride: 4,
                     inv,
+                    scale: None,
                 };
                 let nn =
                     crate::metal_nn::submit_animation_post(w as usize, h as usize, &inputs, dependency, |cb, out| {
@@ -4355,6 +4396,7 @@ impl GpuAnimSession {
                     normal: &acc_n,
                     stride: 4,
                     inv,
+                    scale: None,
                 };
                 match crate::metal_nn::submit_animation(w as usize, h as usize, &inputs, dependency) {
                     Ok(nn) => pending.nn = Some(nn),
@@ -4366,7 +4408,7 @@ impl GpuAnimSession {
                         let nn = crate::metal_nn::submit(w as usize, h as usize, &inputs)?;
                         pending.wait_trace()?;
                         let trace_end = pending.cbs.last().map_or(0.0, |cb| cb.GPUEndTime());
-                        let (v, gpu_ms, read_ms) = nn.wait_profiled(trace_end)?;
+                        let (v, gpu_ms, read_ms, _) = nn.wait_profiled(trace_end)?;
                         let mut deferred = pending.finish()?;
                         deferred.hdr_color = v;
                         self.profile.denoise_gpu_ms += gpu_ms;
@@ -4384,6 +4426,7 @@ impl GpuAnimSession {
                 normal: &acc_n,
                 stride: 4,
                 inv,
+                scale: None,
             };
             crate::metal_nn::submit(w as usize, h as usize, &inputs)
                 .map_err(|e| crate::metal_nn::warn_once(&e))
@@ -4397,7 +4440,7 @@ impl GpuAnimSession {
         let trace_end = cbs.iter().map(|cb| cb.GPUEndTime()).fold(0.0, f64::max);
         self.profile_trace(&cbs);
         let denoised_opt = pending.and_then(|p| {
-            p.wait_profiled(trace_end).ok().map(|(v, gpu_ms, read_ms)| {
+            p.wait_profiled(trace_end).ok().map(|(v, gpu_ms, read_ms, _)| {
                 self.profile.denoise_gpu_ms += gpu_ms;
                 self.profile.readback_cpu_ms += read_ms;
                 v

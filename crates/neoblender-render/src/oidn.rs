@@ -69,6 +69,8 @@ struct Api {
     oidnSetFilterImage: unsafe extern "C" fn(Handle, *const c_char, Handle, i32, usize, usize, usize, usize, usize),
     oidnSetFilterBool: unsafe extern "C" fn(Handle, *const c_char, bool),
     oidnSetFilterInt: unsafe extern "C" fn(Handle, *const c_char, i32),
+    /// Optional: only a fixed `inputScale` (region renders) needs it.
+    oidnSetFilterFloat: Option<unsafe extern "C" fn(Handle, *const c_char, f32)>,
     oidnCommitFilter: unsafe extern "C" fn(Handle),
     oidnExecuteFilter: unsafe extern "C" fn(Handle),
     oidnReleaseFilter: unsafe extern "C" fn(Handle),
@@ -167,6 +169,13 @@ fn load_api() -> Option<Api> {
             oidnSetFilterImage: sym!(oidnSetFilterImage),
             oidnSetFilterBool: sym!(oidnSetFilterBool),
             oidnSetFilterInt: sym!(oidnSetFilterInt),
+            oidnSetFilterFloat: {
+                let n = CString::new("oidnSetFilterFloat").unwrap();
+                let p = unsafe { dlsym(h, n.as_ptr()) };
+                (!p.is_null()).then(|| unsafe {
+                    std::mem::transmute::<*mut c_void, unsafe extern "C" fn(Handle, *const c_char, f32)>(p)
+                })
+            },
             oidnCommitFilter: sym!(oidnCommitFilter),
             oidnExecuteFilter: sym!(oidnExecuteFilter),
             oidnReleaseFilter: sym!(oidnReleaseFilter),
@@ -269,7 +278,8 @@ fn gpu_device() -> Option<&'static Mutex<Device>> {
     .as_ref()
 }
 
-type Key = (usize, usize, i32, bool, bool, bool);
+/// (width, height, quality, accurate prefilter, albedo, normal, fixed input scale as f32 bits)
+type Key = (usize, usize, i32, bool, bool, bool, Option<u32>);
 static BUILDING: Mutex<Vec<Key>> = Mutex::new(Vec::new());
 
 /// Build + warm a Metal plan for `key` on a background thread (at most one per key).
@@ -330,7 +340,7 @@ impl Plan {
     }
 
     unsafe fn build(api: &Api, dev: Handle, key: Key) -> Option<Plan> {
-        let (w, h, quality, accurate, has_alb, has_nrm) = key;
+        let (w, h, quality, accurate, has_alb, has_nrm, input_scale) = key;
         let bytes = w * h * 12;
         let c = |s: &str| CString::new(s).unwrap();
         let (c_color, c_albedo, c_normal, c_output) = (c("color"), c("albedo"), c("normal"), c("output"));
@@ -389,6 +399,10 @@ impl Plan {
             (api.oidnSetFilterImage)(f, c_output.as_ptr(), plan.output, OIDN_FORMAT_FLOAT3, w, h, 0, 0, 0);
             (api.oidnSetFilterBool)(f, c_hdr.as_ptr(), true);
             (api.oidnSetFilterBool)(f, c_clean.as_ptr(), accurate && has_alb);
+            if let (Some(bits), Some(set_float)) = (input_scale, api.oidnSetFilterFloat) {
+                // A fixed scale replaces OIDN's autoexposure (a region denoised with its full frame's value).
+                set_float(f, c("inputScale").as_ptr(), f32::from_bits(bits));
+            }
             set_quality(f);
             (api.oidnCommitFilter)(f);
             Some(())
@@ -534,6 +548,23 @@ pub fn denoise_on_profile(
     gpu_ok: bool,
     quality: bool,
 ) -> Option<(Vec<[f32; 3]>, &'static str)> {
+    denoise_scaled(w, h, color, albedo, normal, spp, gpu_ok, quality, None)
+}
+
+/// [`denoise_on_profile`] with a fixed input scale (OIDN `inputScale`) instead of OIDN's autoexposure when
+/// `input_scale` is set: a region of a frame must be denoised with the frame's scale (`crate::region`).
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn denoise_scaled(
+    w: usize,
+    h: usize,
+    color: &[[f32; 3]],
+    albedo: Option<&[[f32; 3]]>,
+    normal: Option<&[[f32; 3]]>,
+    spp: u32,
+    gpu_ok: bool,
+    quality: bool,
+    input_scale: Option<f32>,
+) -> Option<(Vec<[f32; 3]>, &'static str)> {
     let n = w * h;
     if color.len() != n || n == 0 {
         return None;
@@ -555,6 +586,7 @@ pub fn denoise_on_profile(
         accurate,
         albedo.is_some(),
         normal.is_some(),
+        input_scale.map(f32::to_bits),
     );
     let primary = device()?;
 

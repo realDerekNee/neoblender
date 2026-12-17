@@ -22,6 +22,7 @@
 
 use crate::bvh::Bvh;
 use crate::envmap::EnvMap;
+use crate::pathtracer::Window;
 use neoblender_ir::sky::KOSCHMIEDER;
 use neoblender_ir::{EnvPreset, Environment, Haze, LightKind, Scene};
 use rayon::prelude::*;
@@ -169,14 +170,9 @@ pub(crate) fn haze_wanted(env: &Environment) -> bool {
 impl HazeField {
     /// `None` when the world has no haze, or when no surface of the scene is far enough for it to change a pixel
     /// by 1/1024 (and there is no ground fog, which also veils the sky).
-    pub(crate) fn compute(
-        env: &Environment,
-        map: &EnvMap,
-        bvh: &Bvh,
-        cam: &CameraRays,
-        w: u32,
-        h: u32,
-    ) -> Option<Self> {
+    pub(crate) fn compute(env: &Environment, map: &EnvMap, bvh: &Bvh, cam: &CameraRays, win: Window) -> Option<Self> {
+        // Rays through the frame's pixels (`film_w x film_h`), buffers for the window's (a region render's).
+        let (w, h) = (win.film_w, win.film_h);
         let haze = env.haze.as_ref().filter(|_| haze_wanted(env))?;
         let layers = Layers::new(haze);
         let eye = cam.eye.map(|v| v as f64);
@@ -200,15 +196,17 @@ impl HazeField {
             }
         }
         let table = horizon_colours(map);
-        let (wu, hu) = (w as usize, h as usize);
+        let (wu, hu) = (win.w as usize, win.h as usize);
         let mut trans = vec![1.0f32; wu * hu];
         let mut add = vec![[0.0f32; 3]; wu * hu];
         trans
             .par_chunks_mut(wu)
             .zip(add.par_chunks_mut(wu))
             .enumerate()
-            .for_each(|(py, (trow, arow))| {
-                for px in 0..wu {
+            .for_each(|(row, (trow, arow))| {
+                let py = row + win.y as usize;
+                for col in 0..wu {
+                    let px = col + win.x as usize;
                     let (mut t_sum, mut a_sum) = (0.0f64, [0.0f64; 3]);
                     for (ox, oy) in [(0.25f32, 0.25f32), (0.75, 0.25), (0.25, 0.75), (0.75, 0.75)] {
                         let sx = (2.0 * (px as f32 + ox) / w as f32 - 1.0) * cam.half_w;
@@ -229,8 +227,8 @@ impl HazeField {
                             a_sum[k] += (1.0 - t) * lh[k] as f64;
                         }
                     }
-                    trow[px] = (t_sum / 4.0) as f32;
-                    arow[px] = a_sum.map(|v| (v / 4.0) as f32);
+                    trow[col] = (t_sum / 4.0) as f32;
+                    arow[col] = a_sum.map(|v| (v / 4.0) as f32);
                 }
             });
         Some(Self { trans, add })
@@ -343,15 +341,23 @@ pub(crate) struct CameraPost {
 }
 
 impl CameraPost {
-    pub(crate) fn compute(scene: &Scene, map: &EnvMap, bvh: &Bvh, cam: &CameraRays, w: u32, h: u32) -> Option<Self> {
+    /// For the pixels of `win` (the whole frame, or a region render's window of it).
+    pub(crate) fn compute(scene: &Scene, map: &EnvMap, bvh: &Bvh, cam: &CameraRays, win: Window) -> Option<Self> {
         let env = &scene.environment;
-        let haze = HazeField::compute(env, map, bvh, cam, w, h);
+        let (w, h) = (win.film_w, win.film_h);
+        let haze = HazeField::compute(env, map, bvh, cam, win);
         let mut disc = Vec::new();
         if let Some(sun) = SunDisc::of(scene) {
             if let Some((cx, cy, rad)) = sun.on_screen(cam, w, h) {
                 let fog = env.haze.as_ref().filter(|_| haze_wanted(env)).map(Layers::new);
-                let (x0, x1) = ((cx - rad).floor().max(0.0) as u32, ((cx + rad).ceil() as u32).min(w));
-                let (y0, y1) = ((cy - rad).floor().max(0.0) as u32, ((cy + rad).ceil() as u32).min(h));
+                let (x0, x1) = (
+                    (cx - rad).floor().max(win.x as f32) as u32,
+                    ((cx + rad).ceil() as u32).min(win.x + win.w),
+                );
+                let (y0, y1) = (
+                    (cy - rad).floor().max(win.y as f32) as u32,
+                    ((cy + rad).ceil() as u32).min(win.y + win.h),
+                );
                 const N: u32 = 4;
                 for py in y0..y1 {
                     for px in x0..x1 {
@@ -374,7 +380,7 @@ impl CameraPost {
                             }
                         }
                         if acc.iter().any(|&v| v > 0.0) {
-                            disc.push(((py * w + px) as usize, acc));
+                            disc.push((((py - win.y) * win.w + (px - win.x)) as usize, acc));
                         }
                     }
                 }
@@ -505,7 +511,7 @@ mod tests {
             half_h: 0.2,
         };
         let (w, h) = (16u32, 16u32);
-        let f = HazeField::compute(&scene.environment, &map, &bvh, &cam, w, h).expect("haze applies");
+        let f = HazeField::compute(&scene.environment, &map, &bvh, &cam, Window::full(w, h)).expect("haze applies");
         let at = |x: usize, y: usize| f.trans[y * w as usize + x];
         // Row 7: just above level, through to the wall (heights ~2..35 m, so the haze is almost homogeneous).
         let wall = at(8, 7);
@@ -529,7 +535,7 @@ mod tests {
             scene_of("b = box(1,1,1)\nenv(\"overcast\", visibility=20000)\ncam(\"c\", pos=(3,-3,2), target=(0,0,0.5))");
         let ev = neoblender_kernel::evaluate_frame(&small, 0.0);
         let (bvh, _, _) = Bvh::from_scene(&small, &ev);
-        assert!(HazeField::compute(&small.environment, &map, &bvh, &cam, w, h).is_none());
+        assert!(HazeField::compute(&small.environment, &map, &bvh, &cam, Window::full(w, h)).is_none());
     }
 
     /// Through the still renderer (CPU): with haze the far wall brightens toward the overcast horizon, the sky does
@@ -603,7 +609,7 @@ mod tests {
             };
             let disc = SunDisc::of(&scene).expect("sky sun");
             (
-                CameraPost::compute(&scene, &map, &bvh, &cam, 320, 180),
+                CameraPost::compute(&scene, &map, &bvh, &cam, Window::full(320, 180)),
                 disc,
                 map,
                 wanted(&scene, &cam, 320, 180),

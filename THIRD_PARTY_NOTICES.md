@@ -68,6 +68,16 @@ pages always refused), and the file written under a hidden temporary name, then 
 never overwrites, with nothing left behind on failure. Only the design was borrowed; no angelo source code was read
 or copied. NeoBlender's implementation is its own and drives the system `curl` for the transfer.
 
+Region renders (`neoblender eval --pathtrace out.png --region x,y,w,h` and `--revert`, MCP `nb_render` `region`;
+`crates/neoblender-render/src/region.rs` and the pixel windows of the CPU, Metal and NVIDIA tracers in
+`pathtracer.rs`, `metal_pt.rs` / `metal_pt.metal`, `cuda_pt.rs` and `cuda/`) follow the design of angelo's "Render a
+region over the last render": only the region is rendered again, every pass changes only inside it while the image
+outside stays bit-identical, the last render stays as it was when the region render fails or is cancelled, and the
+region's previous pixels are kept so it can be reverted. Only the idea was borrowed; no angelo source code was looked
+at or copied. NeoBlender's implementation is its own: camera rays and per-pixel samples addressed by frame
+coordinates, a margin covering the denoiser's receptive field and adaptive sampling's neighbour rule, the full frame's
+denoiser input scale taken from a record of the last render, and writes through temporary files.
+
 The sun for a place and time, the physical sky and the haze (DSL `light_sun(lat=, lon=, date=, time=, utc=, north=)`,
 `env("sky", turbidity=, ground=, sun=)` and `env(..., visibility=, ground_fog=, fog_height=)`;
 `crates/neoblender-ir/src/sky.rs`, `crates/neoblender-render/src/haze.rs`, the `env("sky")` bake in

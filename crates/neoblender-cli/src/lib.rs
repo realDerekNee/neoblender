@@ -337,6 +337,8 @@ const VALUE_FLAGS: &[&str] = &[
     "--exposure",
     "--device",
     "--glb-camera-specs",
+    "--region",
+    "--over",
 ];
 fn parse_value<T: std::str::FromStr>(flag: &str, value: &str) -> Result<T, String> {
     value.parse().map_err(|_| format!("invalid value '{value}' for {flag}"))
@@ -357,7 +359,7 @@ fn eval_argument_error(flag: &str) -> String {
     }
     match VALUE_FLAGS
         .iter()
-        .chain(["--lint", "--no-denoise", "--mp4-pathtrace", "--no-temporal"].iter())
+        .chain(["--lint", "--no-denoise", "--mp4-pathtrace", "--no-temporal", "--revert"].iter())
         .min_by_key(|f| distance(flag, f))
     {
         Some(s) if distance(flag, s) <= 2 => format!("unknown eval option '{flag}'; did you mean {s}?"),
@@ -396,6 +398,9 @@ fn cmd_eval_scene(args: &[String], ir: Option<neoblender_ir::Scene>) -> Result<(
     let mut include_cameras_glb = false;
     let mut glb_bake_ik = false;
     let mut glb_camera_specs = std::collections::BTreeMap::new();
+    let mut region_arg: Option<String> = None;
+    let mut over: Option<String> = None;
+    let mut revert = false;
 
     let mut i = 0;
     while i < args.len() {
@@ -527,6 +532,18 @@ fn cmd_eval_scene(args: &[String], ir: Option<neoblender_ir::Scene>) -> Result<(
                 glb_camera_specs = serde_json::from_str(&args[i + 1]).map_err(|e| format!("camera specs: {e}"))?;
                 i += 2;
             }
+            "--region" if i + 1 < args.len() => {
+                region_arg = Some(args[i + 1].clone());
+                i += 2;
+            }
+            "--over" if i + 1 < args.len() => {
+                over = Some(args[i + 1].clone());
+                i += 2;
+            }
+            "--revert" => {
+                revert = true;
+                i += 1;
+            }
             "--json" => {
                 i += 1;
             }
@@ -550,6 +567,37 @@ fn cmd_eval_scene(args: &[String], ir: Option<neoblender_ir::Scene>) -> Result<(
     {
         return Err("invalid value: dimensions, samples, and motion steps must be positive; frame/exposure/shutter must be finite".into());
     }
+    if (region_arg.is_some() || revert) && pathtrace_out.is_none() {
+        return Err("--region and --revert work on a path-traced still: add --pathtrace <out.png>".into());
+    }
+    if over.is_some() && region_arg.is_none() {
+        return Err("--over names the last render a --region render is laid into; add --region x,y,w,h".into());
+    }
+    if revert {
+        // Put the pixels of the last region render back; the scene is not evaluated.
+        if region_arg.is_some() {
+            return Err("--revert undoes the last --region render; use one or the other".into());
+        }
+        let p = pathtrace_out.as_deref().unwrap_or_default();
+        let t = Instant::now();
+        let r = neoblender_render::region::revert(Path::new(p))?;
+        artifact(
+            Path::new(p),
+            "pathtrace",
+            serde_json::json!({"reverted":[r.x, r.y, r.w, r.h],"prev":neoblender_render::region::prev_path(Path::new(p)),"ms":t.elapsed().as_secs_f64()*1000.0}),
+        );
+        if !json_out {
+            println!(
+                "REVERT {p}: region {},{} {}x{} put back (--revert again lays the region in again)",
+                r.x, r.y, r.w, r.h
+            );
+        }
+        return Ok(());
+    }
+    let region = region_arg
+        .as_deref()
+        .map(|r| neoblender_render::region::parse_region(r, width, height))
+        .transpose()?;
     // Overlap Metal start-up (~17 ms) with script evaluation.
     if mp4_out.is_some() && mp4_pathtrace {
         neoblender_render::prepare_persistent();
@@ -750,26 +798,76 @@ fn cmd_eval_scene(args: &[String], ir: Option<neoblender_ir::Scene>) -> Result<(
 
     let pt_samples = samples.unwrap_or(neoblender_render::PREVIEW_SPP);
     let blender_samples = samples.unwrap_or(neoblender_render::BLENDER_SPP);
-    if let Some(ref p) = pathtrace_out {
+    if let (Some(p), Some(region)) = (&pathtrace_out, region) {
+        let t = Instant::now();
+        let ev = evaluate_frame(&session.scene, eval_frame_num);
+        let opts = PathTraceOptions {
+            width,
+            height,
+            samples: pt_samples,
+            denoise: !no_denoise,
+            view: look,
+            exposure,
+            device,
+            ..PathTraceOptions::default()
+        };
+        let r = neoblender_render::region::render_over(
+            &session.scene,
+            &ev,
+            &opts,
+            region,
+            Path::new(p),
+            over.as_deref().map(Path::new),
+        )?;
+        let (st, win) = (&r.stats, r.window);
+        artifact(
+            Path::new(p),
+            "pathtrace",
+            serde_json::json!({"width":width,"height":height,"requested_spp":pt_samples,"device":st.device,"trace_ms":st.trace_ms,"denoise_ms":st.denoise_ms,"denoiser":st.denoiser,"ms":t.elapsed().as_secs_f64()*1000.0,
+                "region":[region.x, region.y, region.w, region.h],"traced":[win.x, win.y, win.w, win.h],"margin":r.margin,"changed_pixels":r.changed,"over":r.base,"prev":r.prev,"denoise_scale_reused":r.recorded,"warnings":r.warnings}),
+        );
+        if !json_out {
+            for w in &r.warnings {
+                eprintln!("WARN: {w}");
+            }
+            println!(
+                "PATHTRACE {p}: region {},{} {}x{} of {width}x{height} laid over {} ({} px changed) in {:.1}ms (traced {}x{} with a {} px margin, trace {:.1}ms on {}, denoise {:.1}ms via {}); replaced pixels kept in {} (--revert puts them back)",
+                region.x,
+                region.y,
+                region.w,
+                region.h,
+                r.base.display(),
+                r.changed,
+                t.elapsed().as_secs_f64() * 1000.0,
+                win.w,
+                win.h,
+                r.margin,
+                st.trace_ms,
+                st.device,
+                st.denoise_ms,
+                st.denoiser,
+                r.prev.display()
+            );
+        }
+    } else if let Some(ref p) = pathtrace_out {
         let samples = pt_samples;
         let t = Instant::now();
         let ev = evaluate_frame(&session.scene, eval_frame_num);
-        let (img, st) = render_pathtrace_with_stats(
-            &session.scene,
-            &ev,
-            &PathTraceOptions {
-                width,
-                height,
-                samples,
-                denoise: !no_denoise,
-                view: look,
-                exposure,
-                device,
-                ..PathTraceOptions::default()
-            },
-        );
+        let opts = PathTraceOptions {
+            width,
+            height,
+            samples,
+            denoise: !no_denoise,
+            view: look,
+            exposure,
+            device,
+            ..PathTraceOptions::default()
+        };
+        let (img, st) = render_pathtrace_with_stats(&session.scene, &ev, &opts);
         let encode_start = Instant::now();
         img.save_png(Path::new(p))?;
+        // What a later `--region` render over this picture must match (a small file in the cache).
+        neoblender_render::region::remember(&img, &session.scene, &ev, &opts, &st);
         artifact(
             Path::new(p),
             "pathtrace",
@@ -1075,6 +1173,9 @@ USAGE:
     --render <out.png>     Ultra-fast CPU studio preview (--view quad|iso|cam|front|right|top)
     --filmstrip <out.png>  3x3 animation contact sheet with 3D motion trails
     --pathtrace <out.png>  Built-in Cycles-matched path tracer (Metal GPU or CPU) + Metal NN or OIDN denoiser
+      --region x,y,w,h       Re-render only this rectangle (pixels, or fractions like 0.25,0.2,0.5,0.4) and lay it
+                             into the last render (<out.png>, or --over <last.png>); same -W/-H/-s/--look/--exposure
+      --revert               Put back the pixels the last --region render replaced (again: lay them in again)
       --device auto|cpu|gpu  Path-tracer device (default auto: GPU when available; env HB_DEVICE)
     --draw <out.svg>       Dimensioned 4-view technical SVG blueprint
     --mp4 <out.mp4>        Render animation video (--mp4-pathtrace for path-traced video)

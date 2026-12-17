@@ -66,7 +66,7 @@ NeoBlender 是一个约 4.5 MB 的 Rust 程序：既是命令行工具，也是 
 | **同画质渲染时间** | Cycles = 1 倍 | RTX PRO 6000 上高画质快 3.2–5.7 倍；Mac 上按画质档快 1.2–8.2 倍（[见跑分](#跑分)）|
 | **启动** | 每个任务起一个 Blender 进程，或自己管一个常驻进程 | 一个 4.5 MB 的程序；`neoblender daemon` 让 GPU 保持热状态（法兰出图 82.0 → 50.6 毫秒）|
 | **给 Agent 的输出** | 文本日志 | 每条命令一个 JSON：产物路径和大小、检查结果、错误码和修复提示 |
-| **Agent 接入方式** | 自己包一层 `blender -b --python` | 命令行 `--json`、MCP 服务（5 个工具，约 1,100 个 schema token）、HTTP 服务、[SKILL.md](SKILL.md)、[GBNF 语法](grammar/neoblender.gbnf) |
+| **Agent 接入方式** | 自己包一层 `blender -b --python` | 命令行 `--json`、MCP 服务（5 个工具，约 1,150 个 schema token）、HTTP 服务、[SKILL.md](SKILL.md)、[GBNF 语法](grammar/neoblender.gbnf) |
 | **Agent 要写的代码** | bpy，每题 532–785 token | DSL，每题 177–244 token，一次写对 98.6–100% |
 | **现有 bpy 脚本** | 能跑 | 支持的部分原生跑（346/363），比常驻的 Blender 快 1.04–4.63 倍；其余自动交给真 Blender |
 | **和 Blender 的兼容** | — | 着色对齐 Cycles（两边收敛图相差 52–58 dB），IK 和 Blender 误差小于 0.001 毫米，可导出原生 `.blend` 给人手改 |
@@ -299,7 +299,7 @@ Agent 经常在全新的沙箱里启动，冷启动和热状态一样重要。�
 
 **接入 Agent**
 - 每条命令都有 `--json`：stdout 只有一个 JSON（`schema: "neoblender-cli-v1"`），产物带真实路径、字节数和渲染统计，出错有错误码和修复提示，后面的步骤失败时前面已经写好的产物照样列出。
-- MCP 服务（`neoblender mcp`，5 个合并工具，约 1,100 个 schema token）、HTTP 服务（`neoblender serve`：`/health`、`/eval`、`/observe`、`/render`）、事务式快照和回滚。
+- MCP 服务（`neoblender mcp`，5 个合并工具，约 1,150 个 schema token）、HTTP 服务（`neoblender serve`：`/health`、`/eval`、`/observe`、`/render`）、事务式快照和回滚。
 - [SKILL.md](SKILL.md)（Agent 用的说明，也可以 `neoblender skill`）、[llms.txt](llms.txt)、用于约束解码的 [GBNF 语法](grammar/neoblender.gbnf)，以及 [npm/](npm/README.md) 里的私有 WebAssembly / npm 包。
 
 ## 不做的事和已知短板

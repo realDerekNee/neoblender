@@ -4,7 +4,7 @@ use neoblender_dsl::SceneSession;
 use neoblender_export::export_by_extension;
 use neoblender_kernel::evaluate_frame;
 use neoblender_render::{
-    prepare_scene_for_blender, render_blueprint_svg, render_filmstrip, render_pathtrace, render_studio,
+    prepare_scene_for_blender, render_blueprint_svg, render_filmstrip, render_pathtrace_with_stats, render_studio,
     render_video_mp4, PathTraceOptions, StudioOptions, StudioView, VideoMode,
 };
 
@@ -189,7 +189,8 @@ pub fn tool_schemas() -> Value {
                     "height": { "type": "integer" },
                     "samples": { "type": "integer", "description": "Samples per pixel (default 12 for pathtrace, 32 for cycles/eevee)" },
                     "frame": { "type": "number" },
-                    "denoise": { "type": "boolean" }
+                    "denoise": { "type": "boolean" },
+                    "region": { "type": "array" }
                 },
                 "required": ["mode"]
             }
@@ -574,21 +575,46 @@ fn dispatch_tool(
                 }
                 "pathtrace" => {
                     let ev = evaluate_frame(&session.scene, frame);
-                    let img = render_pathtrace(
-                        &session.scene,
-                        &ev,
-                        &PathTraceOptions {
-                            width: w,
-                            height: h,
-                            samples,
-                            denoise,
-                            ..PathTraceOptions::default()
-                        },
-                    );
+                    let opts = PathTraceOptions {
+                        width: w,
+                        height: h,
+                        samples,
+                        denoise,
+                        ..PathTraceOptions::default()
+                    };
+                    if let Some(r) = args.get("region") {
+                        // [x, y, w, h]: re-render that part of the last render at `out` and lay it in.
+                        let p = out_path.ok_or("region re-renders part of the image at 'out': give 'out'")?;
+                        let v: Vec<String> = r
+                            .as_array()
+                            .map(|a| a.iter().map(|x| x.to_string()).collect())
+                            .unwrap_or_default();
+                        let region = neoblender_render::region::parse_region(&v.join(","), w, h)?;
+                        let rep = neoblender_render::region::render_over(
+                            &session.scene,
+                            &ev,
+                            &opts,
+                            region,
+                            Path::new(p),
+                            None,
+                        )?;
+                        let win = rep.window;
+                        let mut text = format!(
+                            "PathTrace region {},{} {}x{} of {}x{} laid into {} ({} px changed, traced {}x{}, {:.1}ms); replaced pixels kept in {}",
+                            region.x, region.y, region.w, region.h, w, h, p, rep.changed, win.w, win.h,
+                            t0.elapsed().as_secs_f64() * 1000.0, rep.prev.display()
+                        );
+                        for warning in &rep.warnings {
+                            text.push_str(&format!("\nWARN: {warning}"));
+                        }
+                        return Ok(vec![json!({"type":"text","text":text})]);
+                    }
+                    let (img, st) = render_pathtrace_with_stats(&session.scene, &ev, &opts);
                     let png = img.encode_png();
                     let ms = t0.elapsed().as_secs_f64() * 1000.0;
                     if let Some(p) = out_path {
                         std::fs::write(p, &png).map_err(|e| format!("write png: {}", e))?;
+                        neoblender_render::region::remember(&img, &session.scene, &ev, &opts, &st);
                         Ok(vec![
                             json!({"type":"text","text":format!("PathTrace rendered to {} ({}x{}, {} spp, denoise={}, {:.1}ms)", p, w, h, samples, denoise, ms)}),
                         ])
