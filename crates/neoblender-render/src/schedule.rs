@@ -35,7 +35,7 @@ struct Estimate {
 }
 
 impl Estimate {
-    fn from_intervals(intervals: &[f64], short: bool) -> Option<Self> {
+    fn from_intervals(intervals: &[f64], short: bool, single: Option<Self>) -> Option<Self> {
         // One slot can finish quickly while its partner waits. Likewise a
         // blocked pipe can drain two frames back to back. Measure complete
         // pairs so removing a stall doesn't also bias the cadence.
@@ -46,7 +46,11 @@ impl Estimate {
         let b = (intervals[2] + intervals[3]) * 0.5;
         if intervals.len() == 4 && short {
             let ms = (a + b) * 0.5;
-            if (a - b).abs() <= MIN_GAIN * ms {
+            // During a dual trial the third pair cannot lower the median
+            // below min(a, b), or the jitter penalty below the single-slot
+            // value. Stop if even that best case misses the strict cutoff.
+            let cannot_win = single.is_some_and(|s| a.min(b) + s.jitter >= (1. - MIN_GAIN) * s.ms);
+            if cannot_win || (a - b).abs() <= MIN_GAIN * ms {
                 return Some(Self {
                     ms,
                     jitter: (a - b).abs() * 0.5,
@@ -129,7 +133,8 @@ impl Scheduler {
         }
         self.samples[self.count] = ms;
         self.count += 1;
-        let Some(current) = Estimate::from_intervals(&self.samples[..self.count], self.frames <= HOLD) else {
+        let single = if slots == 2 { self.probe } else { None };
+        let Some(current) = Estimate::from_intervals(&self.samples[..self.count], self.frames <= HOLD, single) else {
             return;
         };
         self.count = 0;
@@ -284,8 +289,8 @@ mod tests {
     #[test]
     fn a_single_delayed_pair_cannot_erase_a_real_speedup() {
         let samples = [100., 100., 940., 200., 100., 100.];
-        assert!(Estimate::from_intervals(&samples[..4], true).is_none());
-        let timing = Estimate::from_intervals(&samples, true).unwrap();
+        assert!(Estimate::from_intervals(&samples[..4], true, None).is_none());
+        let timing = Estimate::from_intervals(&samples, true, None).unwrap();
         assert_eq!(timing.ms, 100.);
         assert_eq!(timing.jitter, 0.);
     }
@@ -357,5 +362,53 @@ mod tests {
         }
         assert_eq!(s.stats.comparisons, 1 + MAX_RECHECKS);
         assert_eq!(s.stats.switches, 2 * (1 + MAX_RECHECKS));
+    }
+
+    #[test]
+    fn short_dual_trial_stops_at_the_strict_cutoff_but_waits_if_it_can_win() {
+        for fast in [94., 93.] {
+            let mut s = Scheduler::new(32);
+            // Single pair means 98 and 102 give 100 ms with 2 ms jitter.
+            // The best possible dual result is fast + 2, against a strict 96.
+            for (i, t) in [100., 100., 98., 98., 102., 102., 100., 100., 180., 180., fast, fast]
+                .into_iter()
+                .enumerate()
+            {
+                s.submit();
+                s.observe(i, t, i + 1);
+            }
+            assert_eq!(s.stats.single_ms, Some(100.));
+            if fast == 94. {
+                assert_eq!(s.stats.comparisons, 1);
+                assert_eq!(s.stats.dual_ms, Some(137.));
+                assert_eq!(s.stats.selected_slots, 1);
+            } else {
+                assert_eq!(s.stats.comparisons, 0);
+                for i in 12..14 {
+                    assert!(s.submit());
+                    s.observe(i, fast, i + 1);
+                }
+                assert_eq!(s.stats.comparisons, 1);
+                assert_eq!(s.stats.dual_ms, Some(fast));
+                assert_eq!(s.stats.selected_slots, 2);
+            }
+        }
+    }
+
+    #[test]
+    fn long_dual_trials_keep_the_full_measurement_window() {
+        let mut s = Scheduler::new(33);
+        for i in 0..14 {
+            s.submit();
+            s.observe(i, if i >= 12 { 180. } else { 100. }, i + 1);
+        }
+        assert_eq!(s.stats.comparisons, 0);
+        for i in 14..16 {
+            assert!(s.submit());
+            s.observe(i, 100., i + 1);
+        }
+        assert_eq!(s.stats.comparisons, 1);
+        assert_eq!(s.stats.dual_ms, Some(100.));
+        assert_eq!(s.stats.selected_slots, 1);
     }
 }

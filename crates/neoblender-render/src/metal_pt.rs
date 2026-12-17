@@ -3061,6 +3061,58 @@ fn profile_trace_commands(
 
 unsafe impl Send for GpuAnimSession {}
 
+#[inline]
+fn pack_triangle(t: &crate::bvh::PackedTri, flag: f32, meta: [f32; 3]) -> (TriG, TriV, [[f32; 3]; 3]) {
+    let g = TriG {
+        gn: v4(t.geo_n, flag),
+        n0: h4(t.n0),
+        n1: h4(t.n1),
+        n2: h4(t.n2),
+        mat: t.mat_idx,
+        obj: t.obj_idx,
+    };
+    let v = TriV {
+        v0: v4(t.v0, meta[0]),
+        e1: v4(t.e1, meta[1]),
+        e2: v4(t.e2, meta[2]),
+    };
+    let v1 = std::array::from_fn(|i| t.v0[i] + t.e1[i]);
+    let v2 = std::array::from_fn(|i| t.v0[i] + t.e2[i]);
+    (g, v, [t.v0, v1, v2])
+}
+
+// With only opaque geometry, all three destination buffers use the original
+// triangle indices. Partition them together. No worker sees raw Metal pointers
+// or the shared session, and static gaps never need repacking.
+fn pack_opaque_ranges(
+    tris: &[crate::bvh::PackedTri],
+    dirty: &[std::ops::Range<usize>],
+    geom: &mut [TriG],
+    edges: &mut [TriV],
+    vertices: &mut [[[f32; 3]; 3]],
+    jobs: usize,
+) {
+    use rayon::prelude::*;
+    let stride = tris.len().div_ceil(jobs);
+    geom.par_chunks_mut(stride)
+        .zip_eq(edges.par_chunks_mut(stride))
+        .zip_eq(vertices.par_chunks_mut(stride))
+        .enumerate()
+        .for_each(|(job, ((g, v), xyz))| {
+            let base = job * stride;
+            let end = base + g.len();
+            for range in &dirty[dirty.partition_point(|r| r.end <= base)..] {
+                if range.start >= end {
+                    break;
+                }
+                for i in range.start.max(base)..range.end.min(end) {
+                    let j = i - base;
+                    (g[j], v[j], xyz[j]) = pack_triangle(&tris[i], 0., [0.; 3]);
+                }
+            }
+        });
+}
+
 impl GpuAnimSession {
     pub(crate) fn new(ctx: &Ctx) -> Result<Self, String> {
         if ctx.mats.iter().any(|m| m.m.anisotropic > 0.0 || m.m.graph.is_some()) {
@@ -3383,10 +3435,30 @@ impl GpuAnimSession {
         let vertices = self
             .group_slot
             .map(|slot| slot.map(|i| self.vbufs[i].contents().as_ptr() as *mut [f32; 3]));
+        let jobs = (dirty_ranges.iter().map(|r| r.len()).sum::<usize>() / 8192).min(8);
+        // SAFETY: last_trace completed above. The three distinct allocations
+        // are owned by this slot. The constructor appends one TriG and TriV
+        // per triangle and three packed vertices per group-local index. With
+        // no second group the vertex indices are identical to the triangle
+        // indices. All parallel borrows end before the AS refit is encoded.
         unsafe {
-            for r in dirty_ranges {
-                for ti in r.clone() {
-                    let t = &tris[ti];
+            let direct = vertices[0].filter(|_| {
+                vertices[1].is_none() && !self.has_transmission && jobs >= 2 && rayon::current_num_threads() > 1
+            });
+            if let Some(vptr) = direct {
+                let n = self.tri_to_slot.len();
+                assert_eq!(n, tris.len());
+                pack_opaque_ranges(
+                    tris,
+                    dirty_ranges,
+                    std::slice::from_raw_parts_mut(tri_g_ptr, n),
+                    std::slice::from_raw_parts_mut(tri_v_ptr, n),
+                    std::slice::from_raw_parts_mut(vptr.cast::<[[f32; 3]; 3]>(), n),
+                    jobs,
+                );
+                group_dirty[0] = true;
+            } else {
+                for ti in dirty_ranges.iter().cloned().flatten() {
                     let (flag, meta) = if self.has_transmission {
                         let g = *tri_g_ptr.add(ti);
                         let v = *tri_v_ptr.add(ti);
@@ -3394,27 +3466,14 @@ impl GpuAnimSession {
                     } else {
                         (0., [0.; 3])
                     };
-                    *tri_g_ptr.add(ti) = TriG {
-                        gn: v4(t.geo_n, flag),
-                        n0: h4(t.n0),
-                        n1: h4(t.n1),
-                        n2: h4(t.n2),
-                        mat: t.mat_idx,
-                        obj: t.obj_idx,
-                    };
-                    *tri_v_ptr.add(ti) = TriV {
-                        v0: v4(t.v0, meta[0]),
-                        e1: v4(t.e1, meta[1]),
-                        e2: v4(t.e2, meta[2]),
-                    };
+                    let (g, v, xyz) = pack_triangle(&tris[ti], flag, meta);
+                    *tri_g_ptr.add(ti) = g;
+                    *tri_v_ptr.add(ti) = v;
                     let (grp, local_idx) = self.tri_to_slot[ti];
                     let g_idx = grp as usize;
                     group_dirty[g_idx] = true;
                     if let Some(vptr) = vertices[g_idx] {
-                        let base = (local_idx as usize) * 3;
-                        *vptr.add(base) = t.v0;
-                        *vptr.add(base + 1) = [t.v0[0] + t.e1[0], t.v0[1] + t.e1[1], t.v0[2] + t.e1[2]];
-                        *vptr.add(base + 2) = [t.v0[0] + t.e2[0], t.v0[1] + t.e2[1], t.v0[2] + t.e2[2]];
+                        *vptr.cast::<[[f32; 3]; 3]>().add(local_idx as usize) = xyz;
                     }
                 }
             }
@@ -4812,6 +4871,48 @@ mod moving_glass_tests {
             v0: [x, y, z, 0.],
             e1: [0.; 4],
             e2: [0.; 4],
+        }
+    }
+
+    #[test]
+    fn opaque_upload_keeps_group_indices_and_static_gaps() {
+        let mut tri = crate::bvh::PackedTri {
+            v0: [1., 2., 3.],
+            e1: [4., 0., 0.],
+            e2: [0., -1., 0.],
+            n0: [1., 0., 0.],
+            n1: [0., 1., 0.],
+            n2: [0., 0., 1.],
+            geo_n: [0., 0., -1.],
+            uv0: [0.; 2],
+            uv1: [0.; 2],
+            uv2: [0.; 2],
+            extra_uv: [[0.; 2]; 3],
+            mat_idx: 7,
+            obj_idx: 9,
+        };
+        let (g, v, xyz) = pack_triangle(&tri, 2., [1., 2., 3.]);
+        let mut geom = [g; 25];
+        let mut edges = [v; 25];
+        let mut vertices = [xyz; 25];
+        let tris = std::array::from_fn::<_, 25, _>(|i| {
+            tri.v0[0] = i as f32;
+            tri.obj_idx = i as u32;
+            tri
+        });
+        pack_opaque_ranges(&tris, &[3..10, 18..25], &mut geom, &mut edges, &mut vertices, 4);
+        for i in 0..25 {
+            if (3..10).contains(&i) || i >= 18 {
+                let x = i as f32;
+                assert_eq!(geom[i].obj, i as u32);
+                assert_eq!(geom[i].gn, [0., 0., -1., 0.]);
+                assert_eq!(edges[i].v0, [x, 2., 3., 0.]);
+                assert_eq!(vertices[i], [[x, 2., 3.], [x + 4., 2., 3.], [x, 1., 3.]]);
+            } else {
+                assert_eq!(geom[i].gn[3], 2.);
+                assert_eq!(edges[i].e2[3], 3.);
+                assert_eq!(vertices[i], xyz);
+            }
         }
     }
 
