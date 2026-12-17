@@ -108,9 +108,10 @@ export class Scene {
     return JSON.parse(this._s.materialsJson());
   }
 
-  /** Lint: `{clean, text, cliText, report}`; `cliText` is exactly what `neoblender eval --lint` prints. */
-  lint() {
-    const l = JSON.parse(call(() => this._s.lintJson()));
+  /** Lint: `{clean, text, cliText, report}`; `cliText` is exactly what `neoblender eval --lint -W width -H height`
+   * prints. Framing is judged for a `width` x `height` picture. */
+  lint({ width = 800, height = 600 } = {}) {
+    const l = JSON.parse(call(() => this._s.lintJson(width >>> 0, height >>> 0)));
     return { clean: l.clean, text: l.text, cliText: l.cli_text, report: l.report };
   }
 
@@ -181,7 +182,7 @@ export async function evaluate(src, opts = {}) {
     const width = opts.width ?? 800;
     const height = opts.height ?? 600;
     const out = { summary: r.summary, text: r.text, materials: s.materials() };
-    if (opts.lint !== false) out.lint = s.lint();
+    if (opts.lint !== false) out.lint = s.lint({ width, height });
     if (opts.glb !== false) out.glb = s.glb();
     if (opts.render) {
       const view = opts.render === true ? 'quad' : opts.render;

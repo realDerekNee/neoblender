@@ -16,7 +16,8 @@ tracks. `lint.report.parts[].stats` gives closed-mesh Euler characteristic,
 genus, boundary/non-manifold edges and volume. A single connected closed
 plate with four nonintersecting through-holes has genus 4; do not interpret
 genus this way for disconnected or open meshes. Inspect a top view as well.
-`lint.report.framing` gives projected coverage and clipping. Do not infer
+`lint.report.framing` gives projected coverage and clipping for the picture size
+being rendered (`-W`/`-H`, default 800x600; MCP 512x512). Do not infer
 success from a script alone: check the real artifacts.
 
 ```bash
@@ -185,7 +186,7 @@ Lint knows nothing about your brief (a bolt hanging 4 mm over its hole is lint-c
 - Place one light by what it does (resolved after the script, from the camera): `light_area("spec", highlight=ball, dist=2, irradiance=6)` puts the highlight where the camera's ray toward `ball` hits it (or on a point `(x,y,z)` as the camera sees it); `direct=obj` sits on the surface normal; `light_spot("s", shadow=(x,y,0), caster=ball)` drops the caster's shadow on the point. `irradiance=` sets the power from the distance; errors name the line (no camera, ray misses, light blocked by another object).
 - Units (as Cycles): area `energy` is watts from one face, irradiance on its axis `E = P/(π d²)` while small against `d` (`irradiance=` / `key=` use the exact rectangle formula); point/spot `E = P/(4π d²)`; sun `energy` is W/m². Area lights are invisible to camera rays (seen only in reflections).
 - Lens and film look on path-traced stills and MP4: `look()` (restrained: a little vignetting, halation and grain) or `look("cinema", vignette=0.35, chromatic=0.3, halation=0.5, grain=0.3)` (each 0..1, 0 = off; `look("none")` turns it off). Lens first (chromatic aberration, vignetting), then film (warm halation around highlights, fine mid-tone grain that changes every frame); applied to the finished picture, so every renderer gives the same result. Studio previews, `--cycles` / `--eevee` and `.blend` don't carry it.
-- `cam("hero", frame="all", angle=(38, 25), fill=0.72, lens=50, dof_fstop=2.8)` · exact placement: `cam("hero", pos=(4,-4,2), target=(0,0,0.5), lens=35)` (`target=` also takes an object: its box center)
+- `cam("hero", frame="all", angle=(38, 25), fill=0.72, lens=50, dof_fstop=2.8)` · exact placement: `cam("hero", pos=(4,-4,2), target=(0,0,0.5), lens=35)` (`target=` also takes an object: its box center); with no `cam(...)` at all the scene is shot as `cam("main", frame="all")`
 
 ### Animation & Articulated Rigs (FK + IK)
 - `timeline(fps=30, frames=90)`
