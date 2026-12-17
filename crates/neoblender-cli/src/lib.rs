@@ -429,6 +429,11 @@ fn video_details(st: &AnimRenderStats, width: u32, height: u32, mode: VideoMode,
         // Retain the original host counters for neoblender-cli-v1 consumers.
         "trace_ms": st.trace_ms, "temporal_ms": st.temporal_ms, "ms": wall_ms,
         "timing": timing, "gpu_pipeline_slots": st.gpu_pipeline_slots,
+        "schedule": st.schedule.map(|s| serde_json::json!({
+            "selected_slots": s.selected_slots, "single_frames": s.single_frames,
+            "dual_frames": s.dual_frames, "switches": s.switches,
+            "comparisons": s.comparisons, "single_ms": s.single_ms, "dual_ms": s.dual_ms
+        })),
         "cpu_frames": st.cpu_frames, "single_frame_gpu_frames": st.single_frame_gpu_frames,
         "static_reuse_frames": st.static_reuse_frames,
         "moving_glass_adaptive_frames": st.moving_glass_adaptive_frames,
@@ -1320,6 +1325,15 @@ mod video_tests {
             deferred_wait_ms: 28.0,
             moving_glass_adaptive_frames: 8,
             moving_glass_full_frames: 2,
+            schedule: Some(neoblender_render::ScheduleStats {
+                selected_slots: 1,
+                single_frames: 7,
+                dual_frames: 3,
+                switches: 2,
+                comparisons: 1,
+                single_ms: Some(12.5),
+                dual_ms: Some(13.5),
+            }),
             ..Default::default()
         };
         let mode = VideoMode::PathTrace {
@@ -1341,6 +1355,11 @@ mod video_tests {
         assert_eq!(details["gpu_pipeline_slots"], 2);
         assert_eq!(details["moving_glass_adaptive_frames"], 8);
         assert_eq!(details["moving_glass_full_frames"], 2);
+        assert_eq!(details["schedule"]["selected_slots"], 1);
+        assert_eq!(details["schedule"]["single_ms"], 12.5);
+        assert_eq!(details["schedule"]["dual_frames"], 3);
+        let off = video_details(&AnimRenderStats::default(), 640, 480, mode, 25.);
+        assert!(off["schedule"].is_null());
     }
 }
 

@@ -69,11 +69,21 @@ pub(crate) fn build_metal(tris: &[PackedTri], transmissive: impl Fn(u32) -> bool
 /// scenes fall back to the full sweep, including all partner metadata.
 #[cfg(any(target_os = "macos", test))]
 pub(crate) fn isolated_dielectrics(tris: &[PackedTri], transmissive: impl Fn(u32) -> bool) -> bool {
+    // Contiguous patches keep the common lathe/UV-sphere case cheap.
+    // Spatial coherence is optional: an incoherent block can only admit
+    // more candidates. The work cap falls back to the exact sweep.
+    const PATCH: usize = 16;
+    const MAX_OBJECTS: usize = 32;
+    struct Patch {
+        min: [f32; 3],
+        max: [f32; 3],
+    }
     struct Cluster {
         object: u32,
         min: [f32; 3],
         max: [f32; 3],
         faces: Vec<usize>,
+        patches: Vec<Patch>,
     }
     let mut clusters: Vec<Cluster> = Vec::new();
     let mut scale = 1.0_f32;
@@ -87,19 +97,26 @@ pub(crate) fn isolated_dielectrics(tris: &[PackedTri], transmissive: impl Fn(u32
         }
         let c = match clusters.iter().position(|c| c.object == t.obj_idx) {
             Some(index) => &mut clusters[index],
-            None if clusters.len() == 8 => return false,
+            None if clusters.len() == MAX_OBJECTS => return false,
             None => {
                 clusters.push(Cluster {
                     object: t.obj_idx,
                     min: a,
                     max: b,
                     faces: Vec::new(),
+                    patches: Vec::new(),
                 });
                 clusters.last_mut().unwrap()
             }
         };
+        if c.faces.len() % PATCH == 0 {
+            c.patches.push(Patch { min: a, max: b });
+        }
+        let patch = c.patches.last_mut().unwrap();
         c.faces.push(i);
         for k in 0..3 {
+            patch.min[k] = patch.min[k].min(a[k]);
+            patch.max[k] = patch.max[k].max(b[k]);
             c.min[k] = c.min[k].min(a[k]);
             c.max[k] = c.max[k].max(b[k]);
         }
@@ -113,6 +130,10 @@ pub(crate) fn isolated_dielectrics(tris: &[PackedTri], transmissive: impl Fn(u32
     // Same expansion as build_impl. Reject only on a separating axis or
     // a necessary condition of its exact-contact test, never on proximity.
     let margin = contact_margin(scale);
+    // Bound the cheap patch and normal tests separately from the more
+    // expensive face bounds and coplanarity tests. A curved shell can
+    // reject nearly all candidates on the normal test alone.
+    let mut broad_budget = 12_000_000usize;
     let mut budget = 2_000_000usize;
     for u in tris {
         if transmissive(u.mat_idx) {
@@ -124,18 +145,31 @@ pub(crate) fn isolated_dielectrics(tris: &[PackedTri], transmissive: impl Fn(u32
             if c.object == u.obj_idx || disjoint(c.min, c.max) {
                 continue;
             }
-            let Some(left) = budget.checked_sub(c.faces.len()) else {
+            let Some(left) = broad_budget.checked_sub(c.patches.len()) else {
                 return false;
             };
-            budget = left;
-            for &i in &c.faces {
-                let t = &tris[i];
-                if dot(t.geo_n, u.geo_n) >= -0.9999 {
+            broad_budget = left;
+            for (patch, faces) in c.patches.iter().zip(c.faces.chunks(PATCH)) {
+                if disjoint(patch.min, patch.max) {
                     continue;
                 }
-                let (lo, hi) = t.aabb();
-                if !disjoint(lo, hi) && coplanar(t, u, (lo, hi), (a, b)) {
+                let Some(left) = broad_budget.checked_sub(faces.len()) else {
                     return false;
+                };
+                broad_budget = left;
+                for &i in faces {
+                    let t = &tris[i];
+                    if dot(t.geo_n, u.geo_n) >= -0.9999 {
+                        continue;
+                    }
+                    let Some(left) = budget.checked_sub(1) else {
+                        return false;
+                    };
+                    budget = left;
+                    let (lo, hi) = t.aabb();
+                    if !disjoint(lo, hi) && coplanar(t, u, (lo, hi), (a, b)) {
+                        return false;
+                    }
                 }
             }
         }
@@ -422,10 +456,38 @@ mod tests {
         scene[3].v0[2] = 0.2;
         scene[3].v0[0] = 1.5;
         assert!(isolated_dielectrics(&scene, glass));
-        for i in 2..=9 {
+        for i in 2..=32 {
             scene.push(tri(i as f32, true, 1, i));
         }
+        assert!(isolated_dielectrics(&scene, glass));
+        scene.push(tri(33., true, 1, 33));
         assert!(!isolated_dielectrics(&scene, glass));
+    }
+
+    #[test]
+    fn small_patch_proof_agrees_with_global_sweep_at_boundaries() {
+        let glass = |m| m == 1;
+        let mut scene = Vec::new();
+        // Interleave the triangles of different objects, including a partial
+        // last patch. One opaque face touches only the chosen patch.
+        for j in 0..35 {
+            for obj in 0..12 {
+                let mut t = tri(j as f32 * 0.25, true, 1, obj);
+                t.v0[0] = obj as f32 * 2.;
+                scene.push(t);
+            }
+        }
+        for face in [0, 15, 16, 31, 32, 34] {
+            for offset in [0., 0.002] {
+                let mut t = tri(face as f32 * 0.25 + offset, false, 0, 42);
+                t.v0[0] = 22.;
+                scene.push(t);
+                let paired = build_impl(&scene, glass, true, SWEEP_BLOCK).flags.contains(&2.);
+                assert_eq!(paired, offset == 0.);
+                assert_eq!(isolated_dielectrics(&scene, glass), !paired);
+                scene.pop();
+            }
+        }
     }
 
     #[test]

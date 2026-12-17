@@ -31,6 +31,8 @@ mod metal_post;
 mod metal_pt;
 pub mod microfacet;
 pub mod sampler;
+mod schedule;
+pub use schedule::ScheduleStats;
 pub mod tonemap;
 // No dlopen on wasm32: the stub always reports OIDN unavailable, so the A-Trous fallback is used.
 #[cfg_attr(target_arch = "wasm32", path = "oidn_wasm.rs")]
@@ -1218,6 +1220,30 @@ mod tests {
     }
 
     #[test]
+    fn opaque_calibration_requires_motion_and_stable_topology() {
+        use crate::video::can_probe_geometry;
+        let mut scene = build_rich_test_scene();
+        scene.objects.retain(|id, _| id == "gold_sphere" || id == "ground");
+        for mat in scene.materials.values_mut() {
+            mat.transmission = 0.;
+        }
+        let moving: Vec<_> = (0..4)
+            .map(|i| {
+                let offsets = BTreeMap::from([("gold_sphere".into(), Vec3::new(i as f64, 0., 0.))]);
+                evaluate_static(&scene, i as f64, &offsets)
+            })
+            .collect();
+        assert!(can_probe_geometry(&scene, &moving));
+        assert!(!can_probe_geometry(&scene, &[]));
+        assert!(!can_probe_geometry(&scene, &vec![moving[0].clone(); 4]));
+        scene.objects.get_mut("gold_sphere").unwrap().rig_attach = Some(neoblender_ir::RigAttachment {
+            rig_id: "rig".into(),
+            bone_name: None,
+        });
+        assert!(!can_probe_geometry(&scene, &moving));
+    }
+
+    #[test]
     fn refractor_must_move_between_both_geometry_slots() {
         let mut scene = build_rich_test_scene();
         let frames = |name: &str, positions: &[f64]| {
@@ -1332,6 +1358,96 @@ mod tests {
         assert_eq!(renderer.stats.moving_glass_adaptive_frames, 2);
         assert_eq!(renderer.stats.moving_glass_full_frames, 1);
         assert_eq!(renderer.stats.cpu_frames + renderer.stats.single_frame_gpu_frames, 0);
+    }
+
+    // Exercise real sample history (>=8 SPP), stale slots, A-B-A motion,
+    // and the non-multiple-of-64 tail of the compact refinement grid.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn gpu_matches_cpu_switching_slots_preserves_history() {
+        if crate::gpu_device_name().is_none() {
+            return;
+        }
+        for glass in [false, true] {
+            let mut scene = build_rich_test_scene();
+            let name = if glass { "glass_sphere" } else { "gold_sphere" };
+            scene.objects.retain(|id, _| id == "ground" || id == name);
+            scene.materials.insert("floor_mat".into(), Material::default());
+            if glass {
+                scene.materials.get_mut("glass_mat").unwrap().alpha = 1.;
+                scene.meshes.insert("sphere".into(), make_uv_sphere(0.09, 12, 16));
+            } else {
+                scene.materials.remove("glass_mat");
+            }
+            scene.objects.get_mut(name).unwrap().transform.translation = [0., 0., 1.];
+            scene.cameras[0].position = [0., -5., 1.];
+            scene.cameras[0].target = [0., 0., 1.];
+            let frames: Vec<_> = [0., 0.03, 0., 0.06, 0.1, 0.13, 0.13, 0.1, 0.13, 0.16]
+                .into_iter()
+                .enumerate()
+                .map(|(i, x)| {
+                    evaluate_static(
+                        &scene,
+                        i as f64,
+                        &BTreeMap::from([(name.to_owned(), Vec3::new(x, 0., 0.))]),
+                    )
+                })
+                .collect();
+            let make = |dual| {
+                AnimSequenceRenderer::new_for_video(
+                    &scene,
+                    &frames[0],
+                    131,
+                    97,
+                    16,
+                    true,
+                    true,
+                    dual,
+                    true,
+                    RenderDevice::Gpu,
+                )
+            };
+            let mut single = make(false);
+            let reference: Vec<_> = frames
+                .iter()
+                .enumerate()
+                .map(|(i, f)| single.render_frame(&scene, f, None, &[], i))
+                .collect();
+            let mut switching = make(true);
+            assert_eq!(switching.stats.gpu_pipeline_slots, 2);
+            let mut post = switching.take_postprocess();
+            let mut queue = std::collections::VecDeque::new();
+            let mut images = Vec::new();
+            for (i, fr) in frames.iter().enumerate() {
+                switching.set_interleaving(matches!(i, 1 | 2 | 6 | 7 | 8));
+                queue.push_back(switching.trace_frame(&scene, fr, None, &[], i));
+                if queue.len() == 2 {
+                    images.push(post.finish(queue.pop_front().unwrap()).unwrap());
+                }
+            }
+            for p in queue {
+                images.push(post.finish(p).unwrap());
+            }
+            switching.sync_gpu_stats();
+            assert_eq!(switching.stats.cpu_frames + switching.stats.single_frame_gpu_frames, 0);
+            assert_eq!(switching.stats.moving_glass_adaptive_frames, if glass { 8 } else { 0 });
+            assert_eq!(switching.stats.moving_glass_full_frames, 0);
+            assert_eq!(reference.len(), images.len());
+            for (i, (a, b)) in reference.iter().zip(&images).enumerate() {
+                let mse = a
+                    .rgba
+                    .chunks_exact(4)
+                    .zip(b.rgba.chunks_exact(4))
+                    .flat_map(|(a, b)| (0..3).map(move |k| (f64::from(a[k]) - f64::from(b[k])).powi(2)))
+                    .sum::<f64>()
+                    / (131. * 97. * 3.);
+                let psnr = 10. * (255.0f64.powi(2) / mse.max(1e-12)).log10();
+                assert!(
+                    psnr > 55.,
+                    "slot switch disagrees with single slot at {i} (glass={glass}, {psnr} dB)"
+                );
+            }
+        }
     }
 
     /// Two in-flight geometry/accumulation slots must not render an earlier

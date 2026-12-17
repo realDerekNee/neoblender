@@ -1557,6 +1557,22 @@ impl IncrementalSceneTris {
         }
     }
 
+    /// Adjacent output frames can live in different geometry slots. They
+    /// share canonical topology, even when a dormant slot skipped a long run.
+    #[cfg(target_os = "macos")]
+    pub(crate) fn changed_glass_ranges<'a>(
+        &'a self,
+        prior: &'a Self,
+    ) -> impl Iterator<Item = std::ops::Range<usize>> + 'a {
+        debug_assert_eq!(self.slots.len(), prior.slots.len());
+        self.slots.iter().zip(&prior.slots).filter_map(|(slot, old)| {
+            debug_assert_eq!(slot.tri_range, old.tri_range);
+            ((slot.is_skinned || slot.last_world != old.last_world)
+                && self.materials[slot.mat_idx as usize].transmission > 1e-5)
+                .then(|| slot.tri_range.clone())
+        })
+    }
+
     /// Incrementally update only objects whose world matrix changed (or are skinned) for `frame`.
     pub fn update_frame(&mut self, scene: &Scene, frame: &EvaluatedFrame) -> IncrementalUpdate {
         let mut dirty_ranges = Vec::new();
