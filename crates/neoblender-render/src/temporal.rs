@@ -287,7 +287,12 @@ impl TemporalFilter {
                         let lo = (mean - margin).max(0.0);
                         let hi = mean + margin;
                         let clamped = hist[k].clamp(lo, hi);
-                        blended[k] = clamped * (1.0 - alpha) + cur[k] * alpha;
+                        // Match blend_history in metal_post.metal. A bright wire crossing
+                        // a flat surface may still pass the depth and variance tests.
+                        let relative = (cur[k] - clamped).abs() / (cur[k].abs() + clamped.abs() + 0.04);
+                        let reaction = ((relative - 0.12) * 2.5).clamp(0.0, 1.0);
+                        let hw = (1.0 - alpha) * (1.0 - 0.82 * reaction);
+                        blended[k] = clamped * hw + cur[k] * (1.0 - hw);
                     }
                     row[x] = blended;
                 } else {
@@ -308,6 +313,28 @@ impl TemporalFilter {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn moving_emissive_line_does_not_leave_a_second_line() {
+        let mut filter = TemporalFilter::new(7, 5);
+        let cam = CameraFrame {
+            eye: [0., -3., 1.],
+            fwd: [0., 1., 0.],
+            right: [1., 0., 0.],
+            up: [0., 0., 1.],
+            half_w: 0.7,
+            half_h: 0.5,
+        };
+        for x in [2, 3] {
+            let mut line = vec![[0.02; 3]; 35];
+            for y in 0..5 {
+                line[y * 7 + x] = [2.0; 3];
+            }
+            let out = filter.filter_frame(&cam, &line, vec![[0.5; 3]; 35], vec![[0., -1., 0.]; 35], vec![3.; 35]);
+            assert!(out[14 + x][0] > 1.7);
+            assert!(out[14 + x - 1][0] < 0.25);
+        }
+    }
 
     #[test]
     fn temporal_filter_reduces_static_flicker_without_ghosting() {

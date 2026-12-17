@@ -2609,6 +2609,71 @@ kernel void compact_ideal_guides(constant Params &P [[buffer(0)]],
 // refine_q for coherent Pass-3 refinement.
 struct HistoryHit { float depth; uint tri; float u, v; };
 
+// Moving transparent objects can cast caustics, affect shadow rays or appear
+// in reflections outside their bounds. Use history only to validate the
+// current sample prefix. No previous RGB enters the resulting accumulator.
+// Reject specular receivers, disocclusions and geometric boundaries even
+// if their pilot samples happen to agree with the previous frame.
+inline bool glass_prefix_stable(constant Params &P, constant Params &Q,
+                                device const TriG *tris, device const TriV *triv,
+                                device const TriV *old_triv, device const MatG *mats,
+                                device const HistoryHit *old_hits, device const float4 *old_hist_c,
+                                device const float4 *acc_c, device const float4 *acc_a,
+                                device const float4 *acc_n, constant float4 *guards, uint count,
+                                uint idx, HitG h, float3 d, float3 avg, float n) {
+    uint px = idx % P.width, py = idx / P.width;
+    if (px == 0u || py == 0u || px + 1u >= P.width || py + 1u >= P.height) return false;
+    float2 uv = float2(px, py) + 0.5f;
+    for (uint i = 0u; i < count; ++i) {
+        float4 r = guards[i];
+        if (all(uv >= r.xy) && all(uv <= r.zw)) return false;
+    }
+    float3 to = d;
+    if (h.hit) {
+        device const MatG &m = mats[tris[h.tri].mat];
+        if (m.p1.z > 1.e-5f || m.p2.y > 0.f || m.p1.x > 0.25f || m.base.w < 0.35f ||
+            m.p1.w > 0.f || !is_zero(m.emis.xyz) || m.proc != 0u) return false;
+        TriV t = triv[h.tri], ot = old_triv[h.tri];
+        float3 p = t.v0.xyz + h.u * t.e1.xyz + h.v * t.e2.xyz;
+        float3 op = ot.v0.xyz + h.u * ot.e1.xyz + h.v * ot.e2.xyz;
+        if (dot(p - op, p - op) > 1.e-10f) return false;
+        to = op - Q.eye.xyz;
+    }
+    float z = dot(to, Q.fwd.xyz);
+    if (z <= 1.e-5f) return false;
+    float2 screen = float2(0.5f + 0.5f * dot(to, Q.right.xyz) / (z * Q.half_w),
+                           0.5f - 0.5f * dot(to, Q.up.xyz) / (z * Q.half_h)) * float2(Q.width, Q.height);
+    if (!all(screen >= 0.f) || !all(screen < float2(Q.width, Q.height))) return false;
+    uint pi = uint(screen.y) * Q.width + uint(screen.x);
+    HistoryHit ph = old_hits[pi];
+    if (ph.tri != (h.hit ? h.tri : 0xffffffffu)) return false;
+    if (h.hit) {
+        float pd = length(to);
+        if (fabs(ph.depth - pd) > max(0.005f, 0.015f * pd)) return false;
+    }
+    float4 prev = old_hist_c[pi];
+    if (prev.w < 1.f || !all(isfinite(prev))) return false;
+    float y = dot(avg, float3(0.2126f, 0.7152f, 0.0722f));
+    float variance = max(0.f, acc_c[idx].w / n - y * y);
+    float tol = 0.003f + 0.25f * y;
+    if (variance > n * tol * tol || maxc(abs(prev.xyz - avg)) > 2.0f * tol) return false;
+    // The full guarded pass only reads acc_c, so neighbours still have the
+    // same pilot sample count until the separate refinement dispatch.
+    float3 a = acc_a[idx].xyz / n;
+    float4 guide = acc_n[idx] / n;
+    for (int dy = -1; dy <= 1; ++dy) {
+        for (int dx = -1; dx <= 1; ++dx) {
+            uint j = uint(int(py) + dy) * P.width + uint(int(px) + dx);
+            float4 g = acc_n[j] / n;
+            if (abs(g.w - guide.w) > max(0.02f, 0.03f * guide.w) ||
+                maxc(abs(g.xyz - guide.xyz)) > 0.15f ||
+                maxc(abs(acc_a[j].xyz / n - a)) > 0.025f ||
+                maxc(abs(acc_c[j].xyz / n - avg)) > 3.0f * tol) return false;
+        }
+    }
+    return true;
+}
+
 kernel void history_init_ctrl(device uint *ctrl [[buffer(0)]], constant uint &grid_y [[buffer(1)]], uint tid [[thread_position_in_grid]]) {
     if (tid == 0u) {
         ctrl[0] = 0u;
@@ -2624,9 +2689,10 @@ kernel void history_merge(constant Params &P [[buffer(0)]], constant Params &Q [
     primitive_acceleration_structure accel [[buffer(7)]], primitive_acceleration_structure taccel [[buffer(8)]],
     device const HistoryHit *old_hits [[buffer(9)]], device HistoryHit *hits [[buffer(10)]],
     device const float4 *old_hist_c [[buffer(11)]], device float4 *hist_c [[buffer(12)]],
-    device float4 *acc_c [[buffer(13)]], device const float4 *acc_a [[buffer(14)]], device const float4 *acc_n [[buffer(15)]],
+    device const float4 *acc_c [[buffer(13)]], device const float4 *acc_a [[buffer(14)]], device const float4 *acc_n [[buffer(15)]],
     device uint *refine_q [[buffer(16)]], device atomic_uint *refine_ctrl [[buffer(17)]],
     constant uint4 &config [[buffer(18)]], constant uint4 &config2 [[buffer(19)]],
+    constant float4 *guards [[buffer(20)]],
     uint idx [[thread_position_in_grid]]) {
     uint npx = P.width * P.height;
     bool need_refine = false;
@@ -2654,6 +2720,10 @@ kernel void history_merge(constant Params &P [[buffer(0)]], constant Params &Q [
         float3 fresh_avg = acc_c[idx].xyz / fresh_n;
         if (config.x == 0u) {
             hist_c[idx] = float4(fresh_avg, fresh_n);
+        } else if (config2.z != 0u) {
+            hist_c[idx] = float4(fresh_avg, fresh_n);
+            need_refine = !glass_prefix_stable(P, Q, tris, triv, old_triv, mats, old_hits, old_hist_c,
+                acc_c, acc_a, acc_n, guards, config2.z, idx, h, d, fresh_avg, fresh_n);
         } else {
             // Single fused 3x3 neighborhood pass: detects depth/normal/silhouette edges AND
             // gathers same-surface radiance mean/std and albedo range in one memory pass.
@@ -2706,7 +2776,6 @@ kernel void history_merge(constant Params &P [[buffer(0)]], constant Params &Q [
                                 float w = min(old_hist_c[pi].w, float(config.y));
                                 float3 merged = (fresh_avg * fresh_n + oh * w) / (fresh_n + w);
                                 hist_c[idx] = float4(merged, min(fresh_n + w, float(config.z)));
-                                acc_c[idx].xyz = merged * fresh_n;
                                 accepted = true;
                             }
                         }
@@ -2796,7 +2865,6 @@ kernel void history_merge(constant Params &P [[buffer(0)]], constant Params &Q [
                             float w = min(hist_n, float(config.y));
                             float3 merged = (fresh_avg * fresh_n + clamped * w) / (fresh_n + w);
                             hist_c[idx] = float4(merged, min(fresh_n + w, float(config.z)));
-                            acc_c[idx].xyz = merged * fresh_n;
                             accepted = true;
                         }
                     }
@@ -2827,6 +2895,18 @@ kernel void history_merge(constant Params &P [[buffer(0)]], constant Params &Q [
     if (need_refine) {
         refine_q[base + off] = idx | (n_ref_px << 24);
     }
+}
+
+// All lanes must finish reading the 3x3 pilot neighborhood before any lane
+// replaces a pilot value with reprojected radiance. Only an accepted history
+// sample has more weight than the fresh prefix. Preserve rejected sums exactly.
+kernel void history_apply(device const float4 *hist_c [[buffer(0)]],
+                          device const float4 *acc_a [[buffer(1)]],
+                          device float4 *acc_c [[buffer(2)]],
+                          uint idx [[thread_position_in_grid]]) {
+    float fresh_n = max(acc_a[idx].w, 1.f);
+    float4 history = hist_c[idx];
+    if (history.w > fresh_n) acc_c[idx].xyz = history.xyz * fresh_n;
 }
 
 // Compact Pass-3 megakernel refinement parallelized across BOTH (pixel, sample)

@@ -67,6 +67,42 @@ impl TriMesh {
         b
     }
 
+    /// Tight bounds of the actual vertices, even when rotation or shear would
+    /// make the transformed corners of the local box overestimate the extent.
+    pub fn transformed_aabb(&self, world: &Mat4) -> Aabb {
+        self.transformed_bounds(world, None)
+    }
+
+    pub(crate) fn transformed_bounds(&self, world: &Mat4, local: Option<Aabb>) -> Aabb {
+        let m = &world.cols;
+        if m[0][1] == 0.0
+            && m[0][2] == 0.0
+            && m[1][0] == 0.0
+            && m[1][2] == 0.0
+            && m[2][0] == 0.0
+            && m[2][1] == 0.0
+            && m[0][3] == 0.0
+            && m[1][3] == 0.0
+            && m[2][3] == 0.0
+        {
+            let b = local.unwrap_or_else(|| self.aabb());
+            if !b.is_valid() {
+                return Aabb::EMPTY;
+            }
+            let a = world.transform_point(b.min);
+            let z = world.transform_point(b.max);
+            return Aabb {
+                min: a.min(z),
+                max: a.max(z),
+            };
+        }
+        let mut bounds = Aabb::EMPTY;
+        for &v in &self.positions {
+            bounds.expand_point(world.transform_point(Vec3::from_array(v)));
+        }
+        bounds
+    }
+
     pub fn transform(&mut self, m: &Mat4) {
         let det3 = {
             let c0 = Vec3::new(m.cols[0][0], m.cols[0][1], m.cols[0][2]);

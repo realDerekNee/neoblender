@@ -8,7 +8,7 @@ struct Camera { float4 eye, fwd, right, up; };
 struct PostParams {
     Camera current, previous;
     uint4 size; // w, h, AgX table size, previous frame valid
-    uint4 flags; // same camera, temporal enabled
+    uint4 flags; // same camera, temporal enabled, bypass NN, dump display stages
     float4 gamut[3];
     float4 logs;
 };
@@ -63,6 +63,17 @@ inline float3 history_cr(device const packed_float3 *prev,uint w,uint h,float fx
     }
     return clamp(acc,lo,hi);
 }
+// Variance clipping alone still accepts the wrong side of a moving bright
+// line when *both* sides are in the 3x3 window. Reduce history only in
+// channels whose clipped signal strongly disagrees with the current one.
+// Small differences keep the full temporal noise reduction.
+inline float3 blend_history(float3 cur, float3 clipped, float weight) {
+    float3 relative = abs(cur - clipped) / (abs(cur) + abs(clipped) + .04f);
+    float3 reaction = clamp((relative - .12f) * 2.5f, 0.f, 1.f);
+    float3 hw = weight * (1.f - .82f * reaction);
+    return clipped * hw + cur * (1.f - hw);
+}
+
 kernel void post_frame(constant PostParams &P [[buffer(0)]],
     device const packed_float3 *curr [[buffer(1)]],device const packed_float3 *alb [[buffer(2)]],
     device const packed_float3 *nrm [[buffer(3)]],device const float *dep [[buffer(4)]],
@@ -117,7 +128,7 @@ kernel void post_frame(constant PostParams &P [[buffer(0)]],
             float inv_c=1.f/cnt;
             float3 mean=m1*inv_c,var=max(m2*inv_c-mean*mean,0.f),margin=1.f*sqrt(var)+.02f*abs(mean)+.004f;
             float hw = (P.logs.w > 0.f) ? P.logs.w : .75f;
-            cur=clamp(hist,max(mean-margin,0.f),mean+margin)*hw+cur*(1.f-hw);
+            cur=blend_history(cur,clamp(hist,max(mean-margin,0.f),mean+margin),hw);
         }
     }
     out[i]=packed_float3(cur);
@@ -162,6 +173,10 @@ kernel void post_frame_gpu(constant PostParams &P [[buffer(0)]],
     float3 nrm_i=(nl>1e-6f)?(nv/nl):float3(0.f);
     float d=an_i.w*k;
     float3 cur=load_curr_gpu(P,curr_nn,acc_c,acc_a,i),hist=cur;
+    if (P.flags.w != 0u) {
+        rgba[w*h+i]=uchar4(uchar3(clamp(agx(lut,P,acc_c[i].xyz*k)*255.f+.5f,0.f,255.f)),255);
+        rgba[2u*w*h+i]=uchar4(uchar3(clamp(agx(lut,P,cur)*255.f+.5f,0.f,255.f)),255);
+    }
     bool valid=false;
     if(P.size.w!=0u && P.flags.y!=0u) {
         bool sky=!isfinite(d)||d>60000.f;
@@ -208,7 +223,7 @@ kernel void post_frame_gpu(constant PostParams &P [[buffer(0)]],
             float inv_c=1.f/cnt;
             float3 mean=m1*inv_c,var=max(m2*inv_c-mean*mean,0.f),margin=1.f*sqrt(var)+.02f*abs(mean)+.004f;
             float hw = (P.logs.w > 0.f) ? P.logs.w : .75f;
-            cur=clamp(hist,max(mean-margin,0.f),mean+margin)*hw+cur*(1.f-hw);
+            cur=blend_history(cur,clamp(hist,max(mean-margin,0.f),mean+margin),hw);
         }
     }
     out_c[i]=packed_float3(cur);

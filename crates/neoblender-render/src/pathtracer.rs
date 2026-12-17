@@ -4502,20 +4502,37 @@ fn finish_render(
 }
 
 /// Cumulative metrics from an incremental multi-frame animation sequence render.
+/// Host, device and encoder intervals can overlap. Use wall time around the
+/// whole render call for throughput, not the sum of the stage counters.
 #[derive(Debug, Clone, Default)]
 pub struct AnimRenderStats {
     pub frames_rendered: usize,
     pub total_tris: usize,
     pub total_moved_tris: usize,
+    /// Host update call, including waiting to reuse a geometry slot.
     pub update_ms: f64,
+    /// Time waiting to overwrite the previous trace's Metal geometry buffers.
+    pub slot_wait_ms: f64,
+    /// Host completion + validation of deferred Metal outputs, excluding readback.
+    pub deferred_wait_ms: f64,
+    /// Host trace calls, including any synchronous work. See trace_gpu_ms for device time.
     pub trace_ms: f64,
+    /// Wall time in CPU fallback rendering or parallel studio batches.
+    pub render_cpu_ms: f64,
+    pub cpu_frames: usize,
+    /// Non-incremental GPU frames lack the animation session's device timestamps.
+    pub single_frame_gpu_ms: f64,
+    pub single_frame_gpu_frames: usize,
+    /// CPU temporal filter only. GPU postprocessing can include temporal filtering.
     pub temporal_ms: f64,
+    /// Host-side tone mapping or standalone Metal postprocess call.
     pub tone_ms: f64,
     pub write_ms: f64,
     pub encoder_flush_ms: f64,
     pub build_gpu_ms: f64,
     pub refit_gpu_ms: f64,
     pub trace_gpu_ms: f64,
+    /// Includes postprocessing if fused into the denoiser submission.
     pub denoise_gpu_ms: f64,
     pub readback_cpu_ms: f64,
     pub builds: usize,
@@ -4524,6 +4541,16 @@ pub struct AnimRenderStats {
     pub gpu_pipeline_slots: usize,
     pub nn_overlap_window_ms: f64,
     pub static_reuse_frames: usize,
+    pub moving_glass_adaptive_frames: usize,
+    pub moving_glass_full_frames: usize,
+}
+
+impl AnimRenderStats {
+    /// Geometry transform, upload and AS preparation on the host, excluding
+    /// the explicit Metal slot fence. Keep update_ms inclusive for existing callers.
+    pub fn geometry_update_ms(&self) -> f64 {
+        (self.update_ms - self.slot_wait_ms).max(0.0)
+    }
 }
 
 #[cfg(any(target_os = "macos", feature = "cuda"))]
@@ -4603,13 +4630,15 @@ pub(crate) struct AnimPostprocess {
 }
 
 impl AnimPostprocess {
-    fn new(_width: u32, _height: u32, _temporal_stability: bool) -> Self {
+    fn new(_width: u32, _height: u32, _temporal_stability: bool, _metal_session: bool) -> Self {
         Self {
             #[cfg(any(target_os = "macos", feature = "cuda"))]
             temporal: _temporal_stability
                 .then(|| crate::temporal::TemporalFilter::new(_width as usize, _height as usize)),
             #[cfg(target_os = "macos")]
-            metal_post: if _temporal_stability && neoblender_ir::envvar::var("ANIM_GPU_POST").map_or(true, |s| s != "0")
+            metal_post: if _metal_session
+                && _temporal_stability
+                && neoblender_ir::envvar::var("ANIM_GPU_POST").map_or(true, |s| s != "0")
             {
                 crate::metal_post::MetalPost::new(_width, _height)
                     .map_err(|e| eprintln!("hb: GPU postprocess: {e}"))
@@ -4760,9 +4789,12 @@ pub struct AnimSequenceRenderer {
     secondary: Option<(crate::bvh::IncrementalSceneTris, crate::metal_pt::GpuAnimSession)>,
     #[cfg(target_os = "macos")]
     zero_copy_post: Option<crate::metal_post::MetalPost>,
+    #[cfg(target_os = "macos")]
+    metal_failed: bool,
     /// NVIDIA session (`--features cuda`), used when there is no Metal session.
     #[cfg(feature = "cuda")]
     cuda: Option<crate::cuda_pt::GpuAnimSession>,
+    device: RenderDevice,
     temporal_enabled: bool,
     postprocess: Option<AnimPostprocess>,
     width: u32,
@@ -4792,6 +4824,7 @@ impl AnimSequenceRenderer {
             temporal_stability,
             false,
             false,
+            RenderDevice::Auto,
         )
     }
 
@@ -4806,7 +4839,9 @@ impl AnimSequenceRenderer {
         temporal_stability: bool,
         _allow_gpu_pipeline: bool,
         _allow_zero_copy: bool,
+        device: RenderDevice,
     ) -> Self {
+        let device = device.resolve();
         let w = width.max(1);
         let h = height.max(1);
         #[cfg_attr(not(any(target_os = "macos", feature = "cuda")), allow(unused_variables))]
@@ -4814,7 +4849,7 @@ impl AnimSequenceRenderer {
         let total_tris = inc.tris.len();
 
         #[cfg(target_os = "macos")]
-        let (gpu, secondary) = if RenderDevice::Auto.resolve() != RenderDevice::Cpu
+        let (gpu, secondary) = if device != RenderDevice::Cpu
             && !inc.tris.is_empty()
             && !scene.materials.values().any(|m| m.thickness.is_some())
             && scene.environment.bloom.is_none()
@@ -4912,7 +4947,7 @@ impl AnimSequenceRenderer {
         let gpu_pipeline_slots = 0;
         #[cfg(feature = "cuda")]
         let cuda = if !metal_ok
-            && RenderDevice::Auto.resolve() != RenderDevice::Cpu
+            && device != RenderDevice::Cpu
             && !inc.tris.is_empty()
             && scene.environment.bloom.is_none()
             && crate::cuda_pt::available()
@@ -4935,7 +4970,6 @@ impl AnimSequenceRenderer {
 
         #[cfg(target_os = "macos")]
         let zero_copy_post = if used_gpu
-            && secondary.is_none()
             && _allow_zero_copy
             && neoblender_ir::envvar::var("ANIM_GPU_POST").map_or(true, |s| s != "0")
             && neoblender_ir::envvar::var_os("NN_PROFILE").is_none()
@@ -4945,13 +4979,10 @@ impl AnimSequenceRenderer {
             None
         };
         #[cfg(target_os = "macos")]
-        let postprocess = Some(if zero_copy_post.is_some() {
-            AnimPostprocess::new(w, h, false)
-        } else {
-            AnimPostprocess::new(w, h, temporal_stability)
-        });
+        let post_temporal = temporal_stability && zero_copy_post.is_none();
         #[cfg(not(target_os = "macos"))]
-        let postprocess = Some(AnimPostprocess::new(w, h, temporal_stability));
+        let post_temporal = temporal_stability;
+        let postprocess = Some(AnimPostprocess::new(w, h, post_temporal, metal_ok));
 
         Self {
             #[cfg(any(target_os = "macos", feature = "cuda"))]
@@ -4962,8 +4993,11 @@ impl AnimSequenceRenderer {
             secondary,
             #[cfg(target_os = "macos")]
             zero_copy_post,
+            #[cfg(target_os = "macos")]
+            metal_failed: false,
             #[cfg(feature = "cuda")]
             cuda,
+            device,
             temporal_enabled: temporal_stability,
             postprocess,
             width: w,
@@ -4997,7 +5031,8 @@ impl AnimSequenceRenderer {
         self.sync_gpu_stats();
         img.unwrap_or_else(|_| {
             // Without `look(...)`: callers of animation frames apply it per frame (see video.rs).
-            render_pathtrace_traced(
+            let start = Instant::now();
+            let (image, _) = render_pathtrace_traced(
                 scene,
                 frame,
                 &PathTraceOptions {
@@ -5008,8 +5043,10 @@ impl AnimSequenceRenderer {
                     device: RenderDevice::Cpu,
                     ..Default::default()
                 },
-            )
-            .0
+            );
+            self.stats.render_cpu_ms += start.elapsed().as_secs_f64() * 1e3;
+            self.stats.cpu_frames += 1;
+            image
         })
     }
 
@@ -5025,6 +5062,10 @@ impl AnimSequenceRenderer {
             self.stats.trace_gpu_ms = p.trace_gpu_ms;
             self.stats.denoise_gpu_ms = p.denoise_gpu_ms;
             self.stats.readback_cpu_ms = p.readback_cpu_ms;
+            self.stats.slot_wait_ms = p.slot_wait_ms;
+            self.stats.deferred_wait_ms = p.deferred_wait_ms;
+            self.stats.moving_glass_adaptive_frames = p.moving_glass_adaptive_frames;
+            self.stats.moving_glass_full_frames = p.moving_glass_full_frames;
             self.stats.builds = p.builds;
             self.stats.refits = p.refits;
             // Command-buffer timestamp windows from separate queues. Actual
@@ -5082,7 +5123,10 @@ impl AnimSequenceRenderer {
             (&mut self.inc, self.gpu.as_mut())
         };
         #[cfg(target_os = "macos")]
-        if let Some(gpu) = gpu {
+        'incremental: {
+            let Some(gpu) = gpu.filter(|_| !self.metal_failed) else {
+                break 'incremental;
+            };
             let (cam_main, ap_main, foc_main) = resolve_gpu_camera(scene, frame, aspect);
             let to_pt_cam = |cf: &crate::temporal::CameraFrame, ap: f32, foc: f32| crate::metal_pt::Camera {
                 eye: cf.eye,
@@ -5111,7 +5155,12 @@ impl AnimSequenceRenderer {
 
                     let tu = Instant::now();
                     let upd = inc.update_frame(scene, sf0);
-                    let _ = gpu.update_dirty(&inc.tris, &inc.obj_inv, &upd.dirty_ranges);
+                    if let Err(e) = gpu.update_dirty(&inc.tris, &inc.obj_inv, &upd.dirty_ranges) {
+                        // CPU transforms have already advanced. Never reuse a partially updated AS.
+                        eprintln!("nb: Metal geometry update failed ({e}), switching to individual frames");
+                        self.metal_failed = true;
+                        break 'incremental;
+                    }
                     self.stats.update_ms += tu.elapsed().as_secs_f64() * 1e3;
                     self.stats.total_moved_tris += upd.moved_tris;
 
@@ -5152,7 +5201,12 @@ impl AnimSequenceRenderer {
             } else {
                 let tu = Instant::now();
                 let upd = inc.update_frame(scene, frame);
-                let _ = gpu.update_dirty(&inc.tris, &inc.obj_inv, &upd.dirty_ranges);
+                if let Err(e) = gpu.update_dirty(&inc.tris, &inc.obj_inv, &upd.dirty_ranges) {
+                    // CPU transforms have already advanced. Never reuse a partially updated AS.
+                    eprintln!("nb: Metal geometry update failed ({e}), switching to individual frames");
+                    self.metal_failed = true;
+                    break 'incremental;
+                }
                 self.stats.update_ms += tu.elapsed().as_secs_f64() * 1e3;
                 self.stats.total_moved_tris += upd.moved_tris;
 
@@ -5162,10 +5216,12 @@ impl AnimSequenceRenderer {
                     to_pt_cam(&c1, ap1, foc1)
                 });
                 let tt = Instant::now();
-                let zc = if pt_c1.is_none() && !defer {
+                // Accumulator leases are unique even with two geometry slots. Post
+                // buffers ping-pong in presentation order on the same command queue.
+                let zc = if pt_c1.is_none() {
                     self.zero_copy_post
                         .as_mut()
-                        .map(|p| (p, cam_main, self.temporal_enabled))
+                        .map(|p| (p, cam_main, self.temporal_enabled, frame_index))
                 } else {
                     None
                 };
@@ -5196,6 +5252,8 @@ impl AnimSequenceRenderer {
                     other => PendingAnimFrame::Gpu(other, cam_main),
                 };
             }
+            // A failed submission may already have advanced the sample or display history.
+            self.metal_failed = true;
         }
 
         #[cfg(feature = "cuda")]
@@ -5205,7 +5263,8 @@ impl AnimSequenceRenderer {
             return pending;
         }
 
-        // CPU fallback
+        // The single-frame renderer can still use a GPU when the incremental
+        // session is unavailable (for example a scene with bloom).
         self.stats.frames_rendered += 1;
         let opts = PathTraceOptions {
             width: w,
@@ -5214,9 +5273,20 @@ impl AnimSequenceRenderer {
             max_bounces: 12,
             denoise: self.denoise,
             seed: seed as u64,
+            device: self.device,
             ..PathTraceOptions::default()
         };
-        PendingAnimFrame::Ready(render_pathtrace(scene, frame, &opts))
+        let start = Instant::now();
+        let (image, profile) = render_pathtrace_with_stats(scene, frame, &opts);
+        let ms = start.elapsed().as_secs_f64() * 1e3;
+        if profile.device == "cpu" {
+            self.stats.cpu_frames += 1;
+            self.stats.render_cpu_ms += ms;
+        } else {
+            self.stats.single_frame_gpu_frames += 1;
+            self.stats.single_frame_gpu_ms += ms;
+        }
+        PendingAnimFrame::Ready(image)
     }
     /// NVIDIA path of [`Self::trace_frame`] (same sub-step scheme as the Metal session). `None` when there is no
     /// NVIDIA session or it failed (the caller falls back to the CPU).

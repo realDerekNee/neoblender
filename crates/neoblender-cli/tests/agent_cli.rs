@@ -102,6 +102,52 @@ fn json_reports_real_geometry_and_artifacts() {
     std::fs::remove_dir_all(d).unwrap();
 }
 #[test]
+fn video_timings_cover_studio_and_explicit_cpu() {
+    let dir = std::env::temp_dir().join(format!("nb-video-timing-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let src = dir.join("shot.nb");
+    std::fs::write(&src, "timeline(fps=24,frames=2)\npart = cube(1)\n").unwrap();
+    for trace in [false, true] {
+        let dst = dir.join(if trace { "cpu.mp4" } else { "studio.mp4" });
+        let mut args = vec![
+            "eval",
+            src.to_str().unwrap(),
+            "--mp4",
+            dst.to_str().unwrap(),
+            "--device",
+            "cpu",
+            "-W",
+            "64",
+            "-H",
+            "48",
+            "-s",
+            "1",
+            "--json",
+        ];
+        if trace {
+            args.extend(["--mp4-pathtrace", "--no-denoise"]);
+        }
+        let mut cli = Command::new(CLI);
+        cli.env("NEOBLENDER_DAEMON", "0").env("NB_DEVICE", "gpu");
+        let r = run_cli(&mut cli, &args, true);
+        let d = &r["artifacts"][0]["details"];
+        let t = &d["timing"];
+        assert_eq!(d["frames"], 3);
+        assert_eq!(d["cpu_frames"], 3);
+        assert_eq!(d["gpu"], false);
+        assert_eq!(d["gpu_pipeline_slots"], 0);
+        assert_eq!(d["requested_spp"].as_u64(), trace.then_some(1));
+        assert_eq!(d["ms"], t["wall_ms"]);
+        assert!(t["trace_gpu_ms"].is_null());
+        assert!(t["slot_wait_ms"].is_null());
+        assert!(t["render_cpu_ms"].as_f64().unwrap() > 0.0);
+        assert!(t["ffmpeg_pipe_ms"].as_f64().unwrap() >= 0.0);
+        assert!(t["ffmpeg_flush_ms"].as_f64().unwrap() > 0.0);
+        assert!(std::fs::metadata(&dst).unwrap().len() > 0);
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+}
+#[test]
 fn bpy_native_check_is_json() {
     let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/05_bpy_compat.py");
     let r = run(&["bpy", src.to_str().unwrap(), "--check-native", "--json"], true);

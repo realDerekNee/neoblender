@@ -29,8 +29,32 @@ const PRECOMPILED_LIB: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/metal_p
 /// command buffer stays far below the GPU watchdog (~100 ms on the slowest showcase scene).
 const PATHS_PER_DISPATCH: usize = 8_000_000;
 
-fn paired_flags(tris: &[crate::bvh::PackedTri], mats: &[MatG]) -> (Vec<(f32, [f32; 3])>, Vec<u32>) {
-    let pairs = crate::contact_pair::build_metal(tris, |i| mats[i as usize].p1[2] > 1e-5);
+type ContactBuffers = (Vec<(f32, [f32; 3])>, Vec<u32>);
+
+fn paired_flags(tris: &[crate::bvh::PackedTri], mats: &[MatG]) -> ContactBuffers {
+    contact_update(tris, mats, false).expect("initial contact buffers")
+}
+
+// If neither snapshot has an exact partner, the flags depend only on the
+// material ids. An incremental session never changes the material table.
+fn contact_update(tris: &[crate::bvh::PackedTri], mats: &[MatG], was_isolated: bool) -> Option<ContactBuffers> {
+    let glass = |i: u32| mats[i as usize].p1[2] > 1e-5;
+    if crate::contact_pair::isolated_dielectrics(tris, glass) {
+        if was_isolated {
+            if neoblender_ir::envvar::var_os("CONTACT_STATS").is_some() {
+                eprintln!("nb: contact metadata reused (no opposing pair)");
+            }
+            return None;
+        }
+        // build_metal assigns 1 to every glass face when no exact pair exists.
+        // Skip allocating two partner vectors per face and a global x sweep.
+        let flags = tris
+            .iter()
+            .map(|t| (u8::from(glass(t.mat_idx)) as f32, [0.; 3]))
+            .collect();
+        return Some((flags, vec![0; tris.len().max(1)]));
+    }
+    let pairs = crate::contact_pair::build_metal(tris, glass);
     let flags = pairs.flags;
     if neoblender_ir::envvar::var_os("CONTACT_STATS").is_some() {
         eprintln!(
@@ -70,7 +94,7 @@ fn paired_flags(tris: &[crate::bvh::PackedTri], mats: &[MatG]) -> (Vec<(f32, [f3
     if flat_partners.is_empty() {
         flat_partners.push(0);
     }
-    (per_tri, flat_partners)
+    Some((per_tri, flat_partners))
 }
 
 /// Resident metadata is valid until the changed triangle bounds can reach a
@@ -222,6 +246,109 @@ pub(crate) struct Camera {
     pub half_h: f32,
     pub aperture: f32,
     pub focus: f32,
+}
+
+// A moving lens can change indirect visibility anywhere. Even outside its
+// projection we never merge its previous radiance. For a few small, in-view
+// refractors the old frame may guide *sample allocation* on stable regions.
+// Swept AABBs are built against this slot's geometry, including frame N-2 for
+// double-buffered rendering. If tracking overflows, fall back to a full trace.
+const MAX_GLASS_GUARDS: usize = 8;
+#[derive(Default)]
+struct MovingGlass {
+    swept: Vec<(u32, [f32; 3], [f32; 3])>,
+    overflow: bool,
+}
+impl MovingGlass {
+    fn include(&mut self, obj: u32, lo: [f32; 3], hi: [f32; 3], old: TriV) {
+        let entry = if let Some(i) = self.swept.iter().position(|t| t.0 == obj) {
+            &mut self.swept[i]
+        } else if self.swept.len() == MAX_GLASS_GUARDS {
+            self.overflow = true;
+            return;
+        } else {
+            self.swept.push((obj, lo, hi));
+            self.swept.last_mut().unwrap()
+        };
+        for k in 0..3 {
+            let a = old.v0[k];
+            let b = a + old.e1[k];
+            let c = a + old.e2[k];
+            if ![a, b, c, lo[k], hi[k]].into_iter().all(f32::is_finite) {
+                self.overflow = true;
+            }
+            entry.1[k] = entry.1[k].min(lo[k]).min(a).min(b).min(c);
+            entry.2[k] = entry.2[k].max(hi[k]).max(a).max(b).max(c);
+        }
+    }
+
+    // Project all 8 corners since a near crossing invalidates a 2D bound.
+    // Include a halo for subpixel filtering and indirect changes close to glass.
+    fn project(&self, camera: &Camera, w: u32, h: u32) -> Option<[[f32; 4]; MAX_GLASS_GUARDS]> {
+        if self.overflow || self.swept.is_empty() || camera.aperture != 0.0 {
+            return None;
+        }
+        let mut guards = [[0.; 4]; MAX_GLASS_GUARDS];
+        let mut area = 0.;
+        for (rect, &(_, lo, hi)) in guards.iter_mut().zip(&self.swept) {
+            let mut min = [1.0_f32; 2];
+            let mut max = [-1.0_f32; 2];
+            for i in 0..8 {
+                let d = [0, 1, 2].map(|k| (if i & (1 << k) == 0 { lo[k] } else { hi[k] }) - camera.eye[k]);
+                let dot = |v: [f32; 3]| v[0] * d[0] + v[1] * d[1] + v[2] * d[2];
+                let z = dot(camera.fwd);
+                if z <= 1e-5 {
+                    return None;
+                }
+                let xy = [
+                    dot(camera.right) / (z * camera.half_w),
+                    -dot(camera.up) / (z * camera.half_h),
+                ];
+                for k in 0..2 {
+                    if !(-1.0..=1.0).contains(&xy[k]) {
+                        return None;
+                    }
+                    min[k] = min[k].min(xy[k]);
+                    max[k] = max[k].max(xy[k]);
+                }
+            }
+            let width = w as f32;
+            let height = h as f32;
+            let size = ((max[0] - min[0]) * width).max((max[1] - min[1]) * height) * 0.5;
+            if size > width.min(height) * 0.10 {
+                return None;
+            }
+            let pad = 4. + size;
+            *rect = [
+                (1. + min[0]) * 0.5 * width - pad,
+                (1. + min[1]) * 0.5 * height - pad,
+                (1. + max[0]) * 0.5 * width + pad,
+                (1. + max[1]) * 0.5 * height + pad,
+            ];
+            area += (rect[2] - rect[0]) * (rect[3] - rect[1]);
+        }
+        (area <= (w as f32 * h as f32 * 0.15)).then_some(guards)
+    }
+}
+
+// Queue entries pack the sample count into the upper 8 bits. Retain at
+// least half the requested samples and never exceed the user's budget.
+fn moving_glass_budget(spp: u32) -> Option<(u32, u32)> {
+    if !(12..=128).contains(&spp) {
+        return None;
+    }
+    let base = spp.div_ceil(2).max(8);
+    Some((base, spp - base))
+}
+
+// Both wavefront dispatches index the same pool as sample * pixel_count + pixel.
+// Size once for the larger pass. History can disable adaptive sampling even
+// when the environment requested four-sample batches.
+fn anim_wf_batch(npx: usize, pass1: u32, refine: u32, adaptive_threshold: f32) -> u32 {
+    const WF_MAX_PATHS: usize = 1_310_720;
+    ((WF_MAX_PATHS / npx.max(1)) as u32)
+        .clamp(1, pass1.max(refine).max(1))
+        .min(if adaptive_threshold > 0. { 4 } else { u32::MAX })
 }
 
 pub(crate) struct GpuImage {
@@ -792,6 +919,7 @@ struct Gpu {
     prep_guide_pso: OnceLock<Result<Pso, String>>,
     history_init_pso: OnceLock<Result<Pso, String>>,
     history_merge_psos: [OnceLock<Result<Pso, String>>; 2],
+    history_apply_pso: OnceLock<Result<Pso, String>>,
     history_update_pso: OnceLock<Result<Pso, String>>,
     render_refine_psos: [OnceLock<Result<Pso, String>>; 16],
     guide_random: Buffer,
@@ -1147,6 +1275,7 @@ fn init() -> Result<Gpu, String> {
         prep_guide_pso: OnceLock::new(),
         history_init_pso: OnceLock::new(),
         history_merge_psos: [OnceLock::new(), OnceLock::new()],
+        history_apply_pso: OnceLock::new(),
         history_update_pso: OnceLock::new(),
         render_refine_psos: std::array::from_fn(|_| OnceLock::new()),
         guide_random,
@@ -2477,6 +2606,7 @@ pub(crate) struct DeferredRgbaFrame {
     post_cb: Option<Retained<ProtocolObject<dyn MTLCommandBuffer>>>,
     _acc: AnimAcc,
     rgba: Option<Buffer>,
+    stage_dump: Option<(std::path::PathBuf, usize)>,
     rgba_pool: Arc<Mutex<Vec<SendBuffer>>>,
     profile: Arc<Mutex<GpuAnimProfile>>,
     w: u32,
@@ -2487,6 +2617,7 @@ unsafe impl Send for DeferredRgbaFrame {}
 
 impl DeferredRgbaFrame {
     fn wait_all(&mut self) -> Result<&[u8], String> {
+        let start = std::time::Instant::now();
         if let Some(last) = self.cbs.last() {
             last.waitUntilCompleted();
         }
@@ -2516,11 +2647,31 @@ impl DeferredRgbaFrame {
             }
             local.denoise_gpu_ms += gpu_elapsed(std::slice::from_ref(&cb), trace_end);
         }
+        local.deferred_wait_ms = start.elapsed().as_secs_f64() * 1e3;
         if let Ok(mut all) = self.profile.lock() {
             all.add(&local);
         }
         let len = (self.w as usize) * (self.h as usize) * 4;
-        let ptr = self.rgba.as_ref().unwrap().contents().as_ptr() as *const u8;
+        let rgba = self.rgba.as_ref().unwrap();
+        let ptr = rgba.contents().as_ptr() as *const u8;
+        if let Some((dir, index)) = self.stage_dump.take() {
+            use std::io::Write;
+            std::fs::create_dir_all(&dir).map_err(|e| format!("animation stage directory: {e}"))?;
+            assert!(rgba.length() >= 3 * len);
+            // The selected post dispatch wrote three contiguous display-space planes.
+            let planes = unsafe { std::slice::from_raw_parts(ptr, 3 * len) };
+            for (name, plane) in ["temporal", "trace", "denoise"]
+                .into_iter()
+                .zip(planes.chunks_exact(len))
+            {
+                let path = dir.join(format!("{index:04}-{name}.png"));
+                let mut image = crate::ImageBuffer::new(self.w, self.h, [0; 4]);
+                image.rgba.copy_from_slice(plane);
+                std::fs::File::create_new(&path)
+                    .and_then(|mut f| f.write_all(&image.encode_png()))
+                    .map_err(|e| format!("animation stage {path:?}: {e}"))?;
+            }
+        }
         Ok(unsafe { std::slice::from_raw_parts(ptr, len) })
     }
 
@@ -2618,6 +2769,7 @@ impl DeferredGpuFrame {
     }
 
     fn finish(&mut self) -> Result<AnimFrameGpu, String> {
+        let start = std::time::Instant::now();
         self.wait_trace()?;
         let trace_end = self.cbs.last().map_or(0.0, |cb| cb.GPUEndTime());
         let mut local = GpuAnimProfile::default();
@@ -2639,6 +2791,9 @@ impl DeferredGpuFrame {
                 }
             }
         });
+        // wait_profiled also copied the denoised pixels. Account for those
+        // once under readback, separately from command completion.
+        local.deferred_wait_ms = (start.elapsed().as_secs_f64() * 1e3 - local.readback_cpu_ms).max(0.0);
         let read_start = std::time::Instant::now();
         let frame = read_anim_acc(
             self.acc.acc.as_ref().unwrap(),
@@ -2815,8 +2970,9 @@ pub(crate) struct GpuAnimSession {
     event_value: u64,
     last_trace: Option<Retained<ProtocolObject<dyn MTLCommandBuffer>>>,
     history: Option<AnimHistory>,
-    moving_transmission: bool,
+    moving_glass: MovingGlass,
     contact_cache: ContactCache,
+    no_contact_pairs: bool,
     texture_data: Option<TextureBuffers>,
 }
 
@@ -2827,6 +2983,10 @@ pub struct GpuAnimProfile {
     pub trace_gpu_ms: f64,
     pub denoise_gpu_ms: f64,
     pub readback_cpu_ms: f64,
+    pub slot_wait_ms: f64,
+    pub deferred_wait_ms: f64,
+    pub moving_glass_adaptive_frames: usize,
+    pub moving_glass_full_frames: usize,
     pub builds: usize,
     pub refits: usize,
     pub(crate) trace_intervals: Vec<(f64, f64)>,
@@ -2840,6 +3000,10 @@ impl GpuAnimProfile {
         self.trace_gpu_ms += other.trace_gpu_ms;
         self.denoise_gpu_ms += other.denoise_gpu_ms;
         self.readback_cpu_ms += other.readback_cpu_ms;
+        self.slot_wait_ms += other.slot_wait_ms;
+        self.deferred_wait_ms += other.deferred_wait_ms;
+        self.moving_glass_adaptive_frames += other.moving_glass_adaptive_frames;
+        self.moving_glass_full_frames += other.moving_glass_full_frames;
         self.builds += other.builds;
         self.refits += other.refits;
         self.trace_intervals.extend_from_slice(&other.trace_intervals);
@@ -3065,8 +3229,9 @@ impl GpuAnimSession {
             event_value: 0,
             last_trace: None,
             history: None,
-            moving_transmission: false,
+            moving_glass: MovingGlass::default(),
             contact_cache: ContactCache::new(tris, &mats),
+            no_contact_pairs: flags.iter().all(|f| f.0 < 2.),
             texture_data: if ctx.mats.iter().any(|m| m.maps.is_some())
                 || ctx.camera_background_map.is_some()
                 || ctx.raster_fog.is_some()
@@ -3093,29 +3258,12 @@ impl GpuAnimSession {
         // This slot can be reused only after its previous trace stopped
         // reading shared scene/AS buffers. Other slots can already run.
         if let Some(last) = self.last_trace.take() {
+            let start = std::time::Instant::now();
             last.waitUntilCompleted();
+            self.profile.slot_wait_ms += start.elapsed().as_secs_f64() * 1e3;
         }
-        // A moving refractor changes indirect visibility far beyond its own
-        // projected pixels (e.g. the floor caustic of a moving glass lens).
-        // Center-hit reprojection cannot certify that lighting. Discard this
-        // slot's entire history until the refractive geometry is stationary.
-        // The ordinary (history disabled) path does not scan dirty triangles.
-        self.moving_transmission = false;
-        if self.has_transmission && !dirty_ranges.is_empty() {
-            let mats = self.b_mats.contents().as_ptr() as *const MatG;
-            self.moving_transmission = dirty_ranges.iter().any(|r| {
-                r.clone()
-                    .any(|ti| unsafe { (*mats.add(tris[ti].mat_idx as usize)).p1[2] > 1e-5 })
-            });
-            if self.moving_transmission {
-                if let Some(h) = self.history.as_mut() {
-                    h.params = None;
-                }
-                if neoblender_ir::envvar::var_os("HISTORY_STATS").is_some() {
-                    eprintln!("nb: history invalidated: moving transmissive geometry");
-                }
-            }
-        }
+        self.moving_glass.swept.clear();
+        self.moving_glass.overflow = false;
         if dirty_ranges.is_empty() {
             return Ok(());
         }
@@ -3126,9 +3274,23 @@ impl GpuAnimSession {
             let mats =
                 unsafe { std::slice::from_raw_parts(self.b_mats.contents().as_ptr() as *const MatG, max_mat + 1) };
             let old = unsafe { std::slice::from_raw_parts(tri_v_ptr, tris.len()) };
-            if self.contact_cache.invalidated(tris, old, mats, dirty_ranges) {
+            for ti in dirty_ranges.iter().cloned().flatten() {
+                let tri = &tris[ti];
+                if mats[tri.mat_idx as usize].p1[2] > 1e-5 {
+                    let (lo, hi) = tri.aabb();
+                    self.moving_glass.include(tri.obj_idx, lo, hi, old[ti]);
+                    if self.moving_glass.overflow {
+                        break;
+                    }
+                }
+            }
+            if !self.moving_glass.swept.is_empty() || self.contact_cache.invalidated(tris, old, mats, dirty_ranges) {
                 self.contact_cache = ContactCache::new(tris, mats);
-                Some(paired_flags(tris, mats))
+                let update = contact_update(tris, mats, self.no_contact_pairs);
+                if let Some((flags, _)) = &update {
+                    self.no_contact_pairs = flags.iter().all(|f| f.0 < 2.);
+                }
+                update
             } else {
                 if neoblender_ir::envvar::var_os("CONTACT_STATS").is_some() {
                     eprintln!("nb: contact metadata reused (dirty bounds disjoint)");
@@ -3140,6 +3302,11 @@ impl GpuAnimSession {
         };
         let mut group_dirty = [false, false];
 
+        // Resolve the Objective-C buffer pointers once per dirty group instead
+        // of issuing one message send per moving triangle.
+        let vertices = self
+            .group_slot
+            .map(|slot| slot.map(|i| self.vbufs[i].contents().as_ptr() as *mut [f32; 3]));
         unsafe {
             for r in dirty_ranges {
                 for ti in r.clone() {
@@ -3167,8 +3334,7 @@ impl GpuAnimSession {
                     let (grp, local_idx) = self.tri_to_slot[ti];
                     let g_idx = grp as usize;
                     group_dirty[g_idx] = true;
-                    if let Some(slot) = self.group_slot[g_idx] {
-                        let vptr = self.vbufs[slot].contents().as_ptr() as *mut [f32; 3];
+                    if let Some(vptr) = vertices[g_idx] {
                         let base = (local_idx as usize) * 3;
                         *vptr.add(base) = t.v0;
                         *vptr.add(base + 1) = [t.v0[0] + t.e1[0], t.v0[1] + t.e1[1], t.v0[2] + t.e1[2]];
@@ -3262,7 +3428,12 @@ impl GpuAnimSession {
         finalize: bool,
         need_temporal_aovs: bool,
         defer: bool,
-        mut gpu_post: Option<(&mut crate::metal_post::MetalPost, crate::temporal::CameraFrame, bool)>,
+        mut gpu_post: Option<(
+            &mut crate::metal_post::MetalPost,
+            crate::temporal::CameraFrame,
+            bool,
+            usize,
+        )>,
     ) -> Result<Option<PendingGpuFrame>, String> {
         let g = self.g;
         let dev = &*g.dev;
@@ -3385,7 +3556,8 @@ impl GpuAnimSession {
 
         let mut cbs = TraceCommands::default();
         let temporal_reuse_enabled = neoblender_ir::envvar::var("ANIM_TEMPORAL_REUSE").map_or(true, |v| v != "0");
-        let history_on = temporal_reuse_enabled
+        let moving = !self.moving_glass.swept.is_empty();
+        let eligible = temporal_reuse_enabled
             && need_temporal_aovs
             && denoise
             && finalize
@@ -3393,9 +3565,20 @@ impl GpuAnimSession {
             && sample_count == total_spp
             && cam1.is_none()
             && !has_volume
-            && !self.moving_transmission
+            && npx <= (1 << 24)
             && self.texture_data.is_none()
             && total_spp >= 8;
+        let guarded = if moving
+            && eligible
+            && !self.has_transparent
+            && anim_adaptive == 0.
+            && neoblender_ir::envvar::var("ANIM_MOVING_GLASS").map_or(true, |v| v == "guarded")
+        {
+            moving_glass_budget(total_spp).zip(self.moving_glass.project(cam0, w, h))
+        } else {
+            None
+        };
+        let history_on = eligible && (!moving || guarded.is_some());
         let mut refine_counts = [0u32; 4];
         let (has_prev, pass1_spp, base_spp, refine_spp, hist_sobol_off) = if history_on {
             if self.history.as_ref().is_none_or(|x| x.cap != npx) {
@@ -3403,33 +3586,43 @@ impl GpuAnimSession {
             }
             let hist = self.history.as_ref().unwrap();
             let has_prev = hist.params.is_some();
-            let base = neoblender_ir::envvar::var("ANIM_BASE_SPP")
-                .ok()
-                .and_then(|v| v.parse::<u32>().ok())
-                .unwrap_or(if self.has_transmission { 3 } else { 2 })
-                .clamp(2, total_spp);
-            let refine = neoblender_ir::envvar::var("ANIM_REFINE_SPP")
-                .ok()
-                .and_then(|v| v.parse::<u32>().ok())
-                .unwrap_or(if self.has_transmission {
-                    1
-                } else {
-                    8u32.min(total_spp.saturating_sub(base))
-                })
-                .min(total_spp.saturating_sub(base));
-            // Primary-visible transmissive pixels may refine with a different count (queue entries carry it).
-            let refine_glass = neoblender_ir::envvar::var("ANIM_REFINE_GLASS")
-                .ok()
-                .and_then(|v| v.parse::<u32>().ok())
-                .unwrap_or(refine)
-                .min(total_spp.saturating_sub(base))
-                .min(255);
-            refine_counts = [refine.min(255), refine_glass, 0, 0];
+            let (base, refine, refine_glass) = if let Some(((base, extra), _)) = guarded {
+                (base, extra, extra)
+            } else {
+                let base = neoblender_ir::envvar::var("ANIM_BASE_SPP")
+                    .ok()
+                    .and_then(|v| v.parse::<u32>().ok())
+                    .unwrap_or(if self.has_transmission { 3 } else { 2 })
+                    .clamp(2, total_spp);
+                let refine = neoblender_ir::envvar::var("ANIM_REFINE_SPP")
+                    .ok()
+                    .and_then(|v| v.parse::<u32>().ok())
+                    .unwrap_or(if self.has_transmission {
+                        1
+                    } else {
+                        8u32.min(total_spp.saturating_sub(base))
+                    })
+                    .min(total_spp.saturating_sub(base));
+                // Primary-visible transmissive pixels may refine with a different count (queue entries carry it).
+                let refine_glass = neoblender_ir::envvar::var("ANIM_REFINE_GLASS")
+                    .ok()
+                    .and_then(|v| v.parse::<u32>().ok())
+                    .unwrap_or(refine)
+                    .min(total_spp.saturating_sub(base))
+                    .min(255);
+                (base, refine, refine_glass)
+            };
+            refine_counts = [refine.min(255), refine_glass, self.moving_glass.swept.len() as u32, 0];
             let refine = refine.max(refine_glass);
             let pass1 = if has_prev { base } else { total_spp };
             let stride = base.next_power_of_two();
-            let sobol_off = (hist.frame_seq.wrapping_mul(stride)) & 0x3fff;
-            params.seed = 42;
+            // Guarded frames keep the full-frame seed and ordered sample prefix.
+            let sobol_off = if moving {
+                0
+            } else {
+                params.seed = 42;
+                hist.frame_seq.wrapping_mul(stride) & 0x3fff
+            };
             params.adaptive_threshold = 0.;
             params.guide_mode = sobol_off << 16;
             (has_prev, pass1, base, refine, sobol_off)
@@ -3437,15 +3630,22 @@ impl GpuAnimSession {
             self.history = None;
             (false, sample_count, sample_count, 0, 0)
         };
+        if moving && finalize {
+            if has_prev {
+                self.profile.moving_glass_adaptive_frames += 1;
+            } else {
+                self.profile.moving_glass_full_frames += 1;
+            }
+            if neoblender_ir::envvar::var_os("HISTORY_STATS").is_some() {
+                eprintln!("nb: moving glass: fresh-only samples, base={pass1_spp}/{total_spp}, guarded={has_prev}");
+            }
+        }
         let mut _wf_guard_hold = None;
         let mut pending_mega_cb: Option<Retained<ProtocolObject<dyn MTLCommandBuffer>>> = None;
+        let batch = anim_wf_batch(npx, pass1_spp, refine_spp, params.adaptive_threshold);
         if use_wf {
             let wfc = g.wf_common()?;
             let wfs = g.wf_spec(self.has_transparent, has_volume, self.has_transmission, raster)?;
-            const WF_MAX_PATHS: usize = 1_310_720;
-            let batch = ((WF_MAX_PATHS / npx.max(1)) as u32)
-                .clamp(1, pass1_spp.max(refine_spp).max(1))
-                .min(if anim_adaptive > 0. { 4 } else { u32::MAX });
             let need_paths = npx * (batch as usize);
             let mut wf_guard = g.wf_pool.lock().map_err(|_| "wf pool lock")?;
             let need_alloc = wf_guard.as_ref().map_or(true, |p| p.cap_paths < need_paths);
@@ -3855,6 +4055,12 @@ impl GpuAnimSession {
                 enc.setAccelerationStructure_atBufferIndex(Some(as_transp), 8);
                 enc.setBytes_length_atIndex(NonNull::new(config.as_ptr() as *mut c_void).unwrap(), 16, 18);
                 enc.setBytes_length_atIndex(NonNull::new(refine_counts.as_ptr() as *mut c_void).unwrap(), 16, 19);
+                let guards = guarded.map_or([[0.; 4]; MAX_GLASS_GUARDS], |(_, rects)| rects);
+                enc.setBytes_length_atIndex(
+                    NonNull::new(guards.as_ptr() as *mut c_void).unwrap(),
+                    std::mem::size_of_val(&guards),
+                    20,
+                );
             }
             for a in &self.accels {
                 enc.useResource_usage(ProtocolObject::from_ref(&**a), MTLResourceUsage::Read);
@@ -3875,6 +4081,37 @@ impl GpuAnimSession {
                 },
             );
             enc.endEncoding();
+
+            // The merge shader samples the whole 3x3 neighborhood. Delay
+            // writeback until the read-only pass is complete across the grid.
+            // Guarded glass never reuses radiance and needs no writeback.
+            if has_prev && !moving && hist_cap > 0 {
+                let apply = g
+                    .history_apply_pso
+                    .get_or_init(|| g.make_plain_pso("history_apply"))
+                    .as_ref()
+                    .map_err(|e| e.clone())?;
+                let enc = cb_hist.computeCommandEncoder().ok_or("history apply encoder")?;
+                enc.setComputePipelineState(apply);
+                unsafe {
+                    enc.setBuffer_offset_atIndex(Some(&hist.c), 0, 0);
+                    enc.setBuffer_offset_atIndex(Some(&acc_a), 0, 1);
+                    enc.setBuffer_offset_atIndex(Some(&acc_c), 0, 2);
+                }
+                enc.dispatchThreads_threadsPerThreadgroup(
+                    MTLSize {
+                        width: npx,
+                        height: 1,
+                        depth: 1,
+                    },
+                    MTLSize {
+                        width: 128,
+                        height: 1,
+                        depth: 1,
+                    },
+                );
+                enc.endEncoding();
+            }
 
             // Pass 3: Compacted selective refinement ONLY on rejected / disoccluded / glass pixels.
             // Open a fresh compute encoder so Metal guarantees indirect-argument visibility of refine_ctrl.
@@ -3992,8 +4229,6 @@ impl GpuAnimSession {
                 let wfc = g.wf_common()?;
                 let wfs = g.wf_spec(self.has_transparent, has_volume, self.has_transmission, raster)?;
                 let wf = _wf_guard_hold.as_ref().unwrap().as_ref().unwrap();
-                const WF_MAX_PATHS: usize = 1_310_720;
-                let batch = ((WF_MAX_PATHS / npx.max(1)) as u32).clamp(1, refine_spp);
                 let max_steps = if self.has_transparent {
                     (self.max_bounce + 10) as usize
                 } else if self.has_transmission {
@@ -4261,8 +4496,17 @@ impl GpuAnimSession {
         } else {
             1.0 / total_spp.max(1) as f32
         };
-        if let (true, Some((post, cam_post, temporal_post))) = (zero_copy, gpu_post.take()) {
-            let rgba_bytes = (npx * 4).max(16);
+        if let (true, Some((post, cam_post, temporal_post, index))) = (zero_copy, gpu_post.take()) {
+            // Diagnostics are opt-in and frame-selective. Unselected frames keep the
+            // ordinary one-plane allocation even in a diagnostic run.
+            let stage_dump = neoblender_ir::envvar::var_os("ANIM_STAGE_DIR").and_then(|dir| {
+                let selected = neoblender_ir::envvar::var("ANIM_STAGE_FRAMES").unwrap_or_else(|_| "0".into());
+                selected
+                    .split(',')
+                    .any(|f| f.trim().parse::<usize>() == Ok(index))
+                    .then(|| (std::path::PathBuf::from(dir), index))
+            });
+            let rgba_bytes = (npx * if stage_dump.is_some() { 12 } else { 4 }).max(16);
             let rgba_buf = {
                 let mut pool = self.rgba_pool.lock().map_err(|_| "rgba pool lock")?;
                 pool.iter()
@@ -4297,7 +4541,7 @@ impl GpuAnimSession {
             let post_hw: f32 = neoblender_ir::envvar::var("POST_HIST_WEIGHT")
                 .ok()
                 .and_then(|v| v.parse::<f32>().ok())
-                .unwrap_or(if history_on { 0.50 } else { 0.75 });
+                .unwrap_or(if has_prev && !moving { 0.50 } else { 0.75 });
             let (nn_pending, post_cb) = if denoise && w >= 4 && h >= 4 {
                 let inputs = crate::metal_nn::Inputs {
                     color: &acc_c,
@@ -4319,6 +4563,7 @@ impl GpuAnimSession {
                             post_hw,
                             cam_post,
                             temporal_post,
+                            stage_dump.is_some(),
                             &rgba_buf,
                         )
                     })?;
@@ -4339,6 +4584,7 @@ impl GpuAnimSession {
                     post_hw,
                     cam_post,
                     temporal_post,
+                    stage_dump.is_some(),
                     &rgba_buf,
                 )?;
                 cb.commit();
@@ -4351,6 +4597,7 @@ impl GpuAnimSession {
                 post_cb,
                 _acc: deferred_acc.unwrap(),
                 rgba: Some(rgba_buf),
+                stage_dump,
                 rgba_pool: self.rgba_pool.clone(),
                 profile: self.deferred_profile.clone(),
                 w,
@@ -4451,5 +4698,111 @@ impl GpuAnimSession {
         let out = read_anim_acc(acc_ref, npx, inv, need_temporal_aovs, denoised_opt);
         self.profile.readback_cpu_ms += read_start.elapsed().as_secs_f64() * 1e3;
         Ok(Some(PendingGpuFrame::Ready(out)))
+    }
+}
+
+#[cfg(test)]
+mod moving_glass_tests {
+    use super::*;
+
+    fn camera() -> Camera {
+        Camera {
+            eye: [0.; 3],
+            fwd: [0., 0., 1.],
+            right: [1., 0., 0.],
+            up: [0., 1., 0.],
+            half_w: 1.,
+            half_h: 1.,
+            aperture: 0.,
+            focus: 1.,
+        }
+    }
+
+    fn point(x: f32, y: f32, z: f32) -> TriV {
+        TriV {
+            v0: [x, y, z, 0.],
+            e1: [0.; 4],
+            e2: [0.; 4],
+        }
+    }
+
+    #[test]
+    fn masks_both_endpoints_and_groups_by_object() {
+        let mut glass = MovingGlass::default();
+        let mut old = point(0., 0., 2.);
+        old.e1[0] = -0.1;
+        old.e2[1] = 0.04;
+        glass.include(8, [0.01, -0.02, 2.], [0.03, 0., 2.], old);
+        glass.include(1, [0.7, 0., 2.], [0.72, 0., 2.], point(0.7, 0., 2.));
+        glass.include(8, [0., 0., 2.], [0.1, 0., 2.], old);
+        let rects = glass.project(&camera(), 800, 800).unwrap();
+        // Old/new x = 380,420. Halo = 40 + 4. Old top = 392, new bottom = 404.
+        assert_eq!(glass.swept.len(), 2);
+        for (x, expected) in rects[0].iter().zip([336., 348., 464., 448.]) {
+            assert!((x - expected).abs() < 0.001);
+        }
+        assert!(rects[1][0] > rects[0][2]);
+    }
+
+    #[test]
+    fn full_trace_for_large_offscreen_or_ambiguous_refraction() {
+        for old in [
+            point(1., 0., 2.), // large swept extent
+            point(0., 0., 0.),
+            point(0., 0., -1.),
+            point(f32::NAN, 0., 2.),
+        ] {
+            let mut glass = MovingGlass::default();
+            glass.include(1, [0., 0., 2.], [0.01, 0., 2.], old);
+            assert!(glass.project(&camera(), 800, 800).is_none());
+        }
+        let mut glass = MovingGlass::default();
+        glass.include(0, [2.1, 0., 2.], [2.11, 0., 2.], point(2.1, 0., 2.));
+        assert!(glass.project(&camera(), 800, 800).is_none());
+        let mut glass = MovingGlass::default();
+        for i in 0..MAX_GLASS_GUARDS {
+            glass.include(i as u32, [0., 0., 2.], [0.01, 0., 2.], point(0., 0., 2.));
+        }
+        assert!(glass.project(&camera(), 800, 800).is_some());
+        let mut lens = camera();
+        lens.aperture = 0.05;
+        assert!(glass.project(&lens, 800, 800).is_none());
+        glass.include(20, [0., 0., 2.], [0.01, 0., 2.], point(0., 0., 2.));
+        assert!(glass.project(&camera(), 800, 800).is_none());
+    }
+
+    #[test]
+    fn wavefront_refine_and_prefix_share_the_allocated_batch() {
+        let pixels = 320 * 180;
+        // A small frame can refine all eight samples in one dispatch, even
+        // with a two-sample prefix. Only active adaptive sampling caps at four.
+        assert_eq!(anim_wf_batch(pixels, 2, 8, 0.), 8);
+        assert_eq!(anim_wf_batch(pixels, 24, 0, 0.02), 4);
+        assert_eq!(anim_wf_batch(1280 * 720, 12, 12, 0.), 1);
+        for spp in 12..=128 {
+            let (base, extra) = moving_glass_budget(spp).unwrap();
+            let batch = anim_wf_batch(pixels, base, extra, 0.);
+            let mut samples = Vec::new();
+            for (offset, count) in [(0, base), (base, extra)] {
+                for done in (0..count).step_by(batch as usize) {
+                    let start = offset + done;
+                    samples.extend(start..start + batch.min(count - done));
+                }
+            }
+            assert!(samples.into_iter().eq(0..spp));
+        }
+    }
+
+    #[test]
+    fn full_spp_on_rejected_pixels_even_for_odd_budgets() {
+        for spp in 12..=128 {
+            let (base, extra) = moving_glass_budget(spp).unwrap();
+            assert!(base >= 8 && base * 2 >= spp);
+            assert!(extra > 0 && extra <= 255);
+            assert_eq!(base + extra, spp);
+        }
+        for spp in [0, 8, 11, 129, u32::MAX] {
+            assert!(moving_glass_budget(spp).is_none());
+        }
     }
 }
