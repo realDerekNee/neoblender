@@ -791,6 +791,19 @@ pub struct AutoFrameSpec {
     pub fill: f64,
 }
 
+impl AutoFrameSpec {
+    /// `cam(..., frame="all")` with its default angle and fill: every visible object except floors and backdrops,
+    /// seen from 38° to the right and 24° up, filling 72% of the frame.
+    pub fn all() -> Self {
+        Self {
+            target_ids: Vec::new(),
+            azimuth_deg: 38.0,
+            elevation_deg: 24.0,
+            fill: 0.72,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Camera {
     pub id: String,
@@ -826,6 +839,15 @@ impl Default for Camera {
 }
 
 impl Camera {
+    /// The camera of a scene without `cam(...)`: `cam("main", frame="all")`, framed on the evaluated scene by
+    /// `evaluate_frame` (its stored position and target are only placeholders).
+    pub fn auto_framed_default() -> Self {
+        Self {
+            auto_frame: Some(AutoFrameSpec::all()),
+            ..Self::default()
+        }
+    }
+
     /// Camera up at `frame`: the sampled `up_keys` when present, else `up`.
     pub fn up_at(&self, frame: f64) -> [f64; 3] {
         let k = &self.up_keys;
@@ -925,7 +947,11 @@ impl Scene {
         }
     }
 
+    /// The first camera, or for a scene without one [`Camera::auto_framed_default`].
     pub fn active_camera(&self) -> Camera {
-        self.cameras.first().cloned().unwrap_or_default()
+        self.cameras
+            .first()
+            .cloned()
+            .unwrap_or_else(Camera::auto_framed_default)
     }
 }

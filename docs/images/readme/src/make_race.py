@@ -20,7 +20,7 @@ import tempfile
 from PIL import Image, ImageDraw, ImageFont
 
 SCENE = "02_studio_product_turntable"
-CROP = (160, 72, 1120, 612)  # 960x540 of the 1280x720 frame (75%): plinth, vase, ball, capsule
+CROP = (64, 38, 1216, 686)  # 1152x648 of the 1280x720 frame (90%): plinth, vase, ball, capsule (35 mm camera)
 PANEL = (720, 405)
 STEP_MS = 50
 HOLD_FRAMES = 60  # 3 s on the final frame
@@ -139,7 +139,7 @@ def main():
             d.text((fx, foot_y), l1, font=f_label, fill=INK)
             d.text((fx, foot_y + 22), l2, font=f_small, fill=MUTED)
         else:
-            l1 = "Same Mac mini (M4 Pro), same 1280×720 scene (75% crop). Each side shows its best image"
+            l1 = "Same Mac mini (M4 Pro), same 1280×720 scene (90% crop). Each side shows its best image"
             l2 = "finished within the elapsed time. dB = PSNR against its own 16,384-spp image."
             d.text((fx, foot_y + 1), l1, font=f_small, fill=MUTED)
             d.text((fx, foot_y + 21), l2, font=f_small, fill=MUTED)

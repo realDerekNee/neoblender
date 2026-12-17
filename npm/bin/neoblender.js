@@ -121,7 +121,7 @@ function cmdEval(args) {
   const evalMs = performance.now() - tEval;
 
   if (doLint) {
-    const l = scene.lint();
+    const l = scene.lint({ width, height });
     if (!l.clean) console.log(l.cliText);
     else if (!json) console.log(l.cliText);
   }

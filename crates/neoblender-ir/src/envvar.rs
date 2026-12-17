@@ -34,6 +34,11 @@ pub fn cache_dir() -> std::path::PathBuf {
     if let Some(profile) = std::env::var_os("USERPROFILE") {
         return PathBuf::from(profile).join(".cache").join("neoblender");
     }
+    // wasm32-unknown-unknown has no file system and `temp_dir()` panics there; a relative path makes every
+    // cache read and write fail quietly instead.
+    if cfg!(target_family = "wasm") {
+        return PathBuf::from("neoblender-cache");
+    }
     std::env::temp_dir().join("neoblender-cache")
 }
 
