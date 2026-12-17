@@ -29,6 +29,9 @@ pub fn baked_world_hdr(scene: &Scene) -> Option<PathBuf> {
     let mut h = DefaultHasher::new();
     key.hash(&mut h);
     "envmap-v1-1024x512".hash(&mut h);
+    if env.preset == EnvPreset::Sky {
+        neoblender_ir::sky::SKY_MODEL_VERSION.hash(&mut h);
+    }
     let name = format!("{:016x}.hdr", h.finish());
     // The cache, else the temp directory: a cache the user cannot write (e.g. created by another account) must not
     // silently leave the bridge with its approximate gradient world, which lights the .blend differently.

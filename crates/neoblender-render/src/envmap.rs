@@ -132,6 +132,9 @@ impl EnvMap {
                 ),
             }
         }
+        if env.preset == EnvPreset::Sky {
+            return Self::bake_sky(&env.sky.clone().unwrap_or_default(), w, h, strength);
+        }
         if let Some(cached) = Self::load_cached_preset(env.preset, w, h, strength) {
             return cached;
         }
@@ -153,9 +156,38 @@ impl EnvMap {
         Some(crate::cache_dir::neoblender_cache_dir().join(format!("env_{preset:?}_{w}x{h}_v2.bin")))
     }
 
+    /// `env("sky")`: the physical sky ([`neoblender_ir::sky::SkyModel`]) baked row-parallel, cached on disk by
+    /// its settings (a bake is a few hundred ms of CPU; agents re-render one sky many times). CPU, Metal and CUDA
+    /// all light with and show this one map, and the `.blend` packs it, so every engine sees the same sky.
+    /// (Design after angelo's "Sky and Sun", idea only; see THIRD_PARTY_NOTICES.md.)
+    fn bake_sky(sky: &neoblender_ir::Sky, w: usize, h: usize, strength: f32) -> Self {
+        use neoblender_ir::sky::SkyModel;
+        use std::hash::{Hash, Hasher};
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        format!("{sky:?}|{}", neoblender_ir::sky::SKY_MODEL_VERSION).hash(&mut hasher);
+        let path =
+            crate::cache_dir::neoblender_cache_dir().join(format!("env_sky_{:016x}_{w}x{h}.bin", hasher.finish()));
+        if let Some(cached) = Self::load_cached(&path, w, h, strength) {
+            return cached;
+        }
+        let model = SkyModel::new(sky);
+        let mut px = vec![[0.0f32; 3]; w * h];
+        px[..SkyModel::upper_rows(h) * w]
+            .par_chunks_mut(w)
+            .enumerate()
+            .for_each(|(j, row)| model.bake_row(w, h, j, row));
+        model.finish_equirect(w, h, &mut px);
+        let map = Self::finish(w, h, px, strength, None);
+        map.save_cached(&path);
+        map
+    }
+
     fn load_cached_preset(preset: EnvPreset, w: usize, h: usize, strength: f32) -> Option<Self> {
-        let path = Self::preset_cache_path(preset, w, h)?;
-        let bytes = std::fs::read(&path).ok()?;
+        Self::load_cached(&Self::preset_cache_path(preset, w, h)?, w, h, strength)
+    }
+
+    fn load_cached(path: &Path, w: usize, h: usize, strength: f32) -> Option<Self> {
+        let bytes = std::fs::read(path).ok()?;
         let npx = w * h;
         let expected = 4 + npx * 12 + npx * 8;
         if bytes.len() != expected {
@@ -197,20 +229,23 @@ impl EnvMap {
     }
 
     fn save_cached_preset(preset: EnvPreset, map: &Self) {
-        let Some(path) = Self::preset_cache_path(preset, map.width, map.height) else {
-            return;
-        };
+        if let Some(path) = Self::preset_cache_path(preset, map.width, map.height) {
+            map.save_cached(&path);
+        }
+    }
+
+    fn save_cached(&self, path: &Path) {
         if let Some(parent) = path.parent() {
             let _ = std::fs::create_dir_all(parent);
         }
-        let npx = map.pixels.len();
+        let npx = self.pixels.len();
         let mut bytes = vec![0u8; 4 + npx * 12 + npx * 8];
-        bytes[..4].copy_from_slice(&map.total.to_le_bytes());
+        bytes[..4].copy_from_slice(&self.total.to_le_bytes());
         #[cfg(target_endian = "little")]
         unsafe {
-            std::ptr::copy_nonoverlapping(map.pixels.as_ptr() as *const u8, bytes.as_mut_ptr().add(4), npx * 12);
+            std::ptr::copy_nonoverlapping(self.pixels.as_ptr() as *const u8, bytes.as_mut_ptr().add(4), npx * 12);
             std::ptr::copy_nonoverlapping(
-                map.alias.as_ptr() as *const u8,
+                self.alias.as_ptr() as *const u8,
                 bytes.as_mut_ptr().add(4 + npx * 12),
                 npx * 8,
             );
@@ -218,13 +253,13 @@ impl EnvMap {
         #[cfg(not(target_endian = "little"))]
         {
             let mut off = 4usize;
-            for p in &map.pixels {
+            for p in &self.pixels {
                 for &c in p {
                     bytes[off..off + 4].copy_from_slice(&c.to_le_bytes());
                     off += 4;
                 }
             }
-            for e in &map.alias {
+            for e in &self.alias {
                 bytes[off..off + 4].copy_from_slice(&e.prob.to_le_bytes());
                 off += 4;
                 bytes[off..off + 4].copy_from_slice(&e.alias.to_le_bytes());
@@ -233,7 +268,7 @@ impl EnvMap {
         }
         let tmp = path.with_extension("tmp");
         if std::fs::write(&tmp, &bytes).is_ok() {
-            let _ = std::fs::rename(&tmp, &path);
+            let _ = std::fs::rename(&tmp, path);
         }
     }
 
