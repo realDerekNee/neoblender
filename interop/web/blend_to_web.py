@@ -72,6 +72,9 @@ MARGIN = int(arg("--margin", "8"))
 PAGES = max(1, int(arg("--pages", "1")))
 # Sets built for one camera: the viewer keeps the orbit within this many degrees of the film's view.
 ORBIT_LIMIT = float(arg("--orbit-limit", "0"))
+# Lightmaps go through OIDN (Blender's compositor Denoise node): a few hundred samples per texel left dark scenes
+# lit by small lamps speckled.
+LM_DENOISE = not arg("--no-lm-denoise", flag=True)
 log = []
 
 
@@ -1068,6 +1071,60 @@ def bake_maps(proxy, proxy_mats, with_mask):
     return maps
 
 
+def denoise(arr, tag):
+    """OIDN on a float RGB atlas through a throwaway compositor scene; the array back, or as it was on failure."""
+    h, w = arr.shape[:2]
+    work = sc
+    try:
+        img = bpy.data.images.new(f"nb_dn_{tag}", w, h, alpha=True, float_buffer=True)
+        a = np.ones((h, w, 4), dtype=np.float32)
+        a[..., :3] = arr
+        img.pixels.foreach_set(np.ascontiguousarray(a[::-1]).ravel())
+        tmp = bpy.data.scenes.new(f"nb_dn_{tag}")
+        tmp.render.resolution_x, tmp.render.resolution_y, tmp.render.resolution_percentage = w, h, 100
+        tmp.render.image_settings.file_format = "OPEN_EXR"
+        tmp.render.image_settings.color_depth = "32"
+        tmp.view_settings.view_transform = "Standard"
+        tree = bpy.data.node_groups.new(f"nb_dn_{tag}", "CompositorNodeTree")
+        tmp.compositing_node_group = tree
+        n_img = tree.nodes.new("CompositorNodeImage")
+        n_img.image = img
+        n_dn = tree.nodes.new("CompositorNodeDenoise")
+        for k in ("use_hdr", "hdr"):
+            if hasattr(n_dn, k):
+                setattr(n_dn, k, True)
+        if "HDR" in n_dn.inputs:
+            n_dn.inputs["HDR"].default_value = True
+        tree.interface.new_socket(name="Image", in_out="OUTPUT", socket_type="NodeSocketColor")
+        n_out = tree.nodes.new("NodeGroupOutput")
+        tree.links.new(n_img.outputs["Image"], n_dn.inputs["Image"])
+        tree.links.new(n_dn.outputs["Image"], n_out.inputs[0])
+        tmp.render.use_compositing = True
+        path = os.path.join(OUT, f"_dn_{tag}.exr")
+        tmp.render.filepath = path
+        t = time.time()
+        bpy.ops.render.render(write_still=True, scene=tmp.name)
+        res = bpy.data.images.load(path, check_existing=False)
+        b = np.empty(w * h * 4, dtype=np.float32)
+        res.pixels.foreach_get(b)
+        out = b.reshape(h, w, 4)[::-1][..., :3].copy()
+        for x in (res, img):
+            bpy.data.images.remove(x)
+        bpy.data.scenes.remove(tmp)
+        bpy.data.node_groups.remove(tree)
+        os.remove(path)
+        if not np.isfinite(out).all() or out.max() <= 0:
+            raise ValueError("empty result")
+        note(f"lightmap {tag} denoised in {time.time() - t:.1f}s")
+        return np.maximum(out, 0)
+    except Exception as e:  # noqa: BLE001
+        note(f"lightmap {tag} not denoised ({e})")
+        return arr
+    finally:
+        if bpy.context.window is not None:
+            bpy.context.window.scene = work
+
+
 lm_set, bake_set = set(lm_objs), set(bake_objs)
 page_lm, page_full, page_maps = [None] * len(pages), [None] * len(pages), [{} for _ in pages]
 page_sss = [bool(sss_mats & {s.material.name for o in objs for s in o.material_slots if s.material}) for objs in pages]
@@ -1081,6 +1138,10 @@ for k, objs in enumerate(pages):
         page_lm[k], page_full[k] = bake_lightmap(proxy, f"_{k}", page_sss[k])
     finally:
         proxy_done()
+    if LM_DENOISE:
+        page_lm[k] = denoise(page_lm[k], f"irr{k}")
+        if page_full[k] is not None:
+            page_full[k] = denoise(page_full[k], f"full{k}")
 # Older shader trees (Diffuse, Glossy, ... joined by Mix shaders) as one Principled, so the bakes read their
 # colours and textures (legacy.py).
 modernized = [n for n in sorted(bake_mats) if modernize(mats[n])]
