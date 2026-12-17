@@ -317,6 +317,8 @@ Agent 经常在全新的沙箱里启动，冷启动和热状态一样重要。�
 
 ## 给 Agent 和脚本的参考
 
+**编辑和验收。** 同一个 DSL 会话里，`on(base)` 会跟随后续对底座的编辑。用 `follow=false` 可以只摆放一次。原生 CLI 的 `eval --require-expect` 和 MCP 的 `nb_eval`（`require_expect: true`）在没有验收条件或验收失败时跳过输出，MCP 同时回滚本次编辑。DSL 导出 GLB 时将 IK 烘焙为旋转轨道，回读时检查通道、时间与关键帧数值。符合条件的布尔操作经几何校验后会保留为可编辑的 Blender 修改器。详见[使用限制和复测步骤](docs/AGENT_DELIVERY.md)。
+
 **JSON 约定。** `eval`、`render`、`bpy`、`three`、`inspect`、`blender` 都支持 `--json`：stdout 只有一个 JSON 对象（`schema: "neoblender-cli-v1"`、`ok`、`artifacts`，失败时有 `error`）。退出码**和**产物列表都要检查。每个完成的产物都带实际路径、字节数和可用的渲染/导出统计；诊断信息走 stderr。`summary.objects.*.wt` 表示网格是否水密，`--lint` 会加上贴合和拓扑诊断。`requested_spp` 是请求的采样数，不代表自适应采样器在每个像素上实际采了多少。
 
 **Blender 桥。** 要导出可编辑的 Blender 文件，需要一个能用的 Blender 5.x，或兼容的无界面 bpy 环境。导出前先用 `neoblender blender ping --json` 检查。需要时设置 `NEOBLENDER_BLENDER=/path/to/blender`（macOS 上是 `/Applications/Blender.app/Contents/MacOS/Blender`）或 `NEOBLENDER_BPY_PYTHON=/path/to/python`（装了 bpy 的）。并行会话要各自用一个短而不同的 `NEOBLENDER_BLENDER_SOCKET=/tmp/nb-your-task.sock`，不要在同时进行的编辑任务之间共用一个常驻进程。常驻 Blender 起不来或连不上时（比如沙箱禁止本地 socket，或在 Windows 上），桥会改为每个请求单独起一个 Blender 进程（`blender ping --json` 里显示 `"bridge_mode": "oneshot"`）。

@@ -7,6 +7,25 @@ use std::path::Path;
 
 use crate::object_world_matrix;
 
+pub(crate) fn needed_objects(scene: &Scene) -> HashSet<String> {
+    let mut needed_objects: HashSet<String> = HashSet::new();
+    for (id, obj) in &scene.objects {
+        if obj.visible {
+            let mut cur = Some(id.as_str());
+            let mut visited = HashSet::new();
+            while let Some(cid) = cur {
+                if !visited.insert(cid) {
+                    break;
+                }
+                needed_objects.insert(cid.to_string());
+                cur = scene.objects.get(cid).and_then(|o| o.parent.as_deref());
+            }
+        }
+    }
+
+    needed_objects
+}
+
 const GLB_MAGIC: u32 = 0x4654_6C67; // "glTF"
 const GLB_VERSION: u32 = 2;
 const CHUNK_JSON: u32 = 0x4E4F_534A; // "JSON"
@@ -39,7 +58,7 @@ fn sanitize_f64(v: f64) -> f64 {
 
 // Camera/light local -Z points forward in glTF. Build the basis directly
 // in glTF world coordinates, rather than conjugating a Z-up object's axes.
-fn view_pose(position: [f64; 3], target: [f64; 3], up: [f64; 3]) -> [f64; 4] {
+pub(crate) fn view_pose(position: [f64; 3], target: [f64; 3], up: [f64; 3]) -> [f64; 4] {
     let p = Vec3::from_array(z_to_y(position));
     let t = Vec3::from_array(z_to_y(target));
     let z = (p - t).normalized();
@@ -54,7 +73,7 @@ fn view_pose(position: [f64; 3], target: [f64; 3], up: [f64; 3]) -> [f64; 4] {
 
 /// NeoBlender Z-up -> glTF Y-up: (x, y, z) -> (x, z, -y) (det = +1).
 #[inline]
-fn z_to_y(p: [f64; 3]) -> [f64; 3] {
+pub(crate) fn z_to_y(p: [f64; 3]) -> [f64; 3] {
     [p[0], p[2], -p[1]]
 }
 
@@ -66,14 +85,14 @@ pub(crate) fn y_to_z(p: [f64; 3]) -> [f64; 3] {
 
 /// Conjugates a Z-up quaternion into Y-up: C * R(q) * C^-1.
 #[inline]
-fn quat_z_to_y(q: Quat) -> [f64; 4] {
+pub(crate) fn quat_z_to_y(q: Quat) -> [f64; 4] {
     let qn = q.normalized();
     [qn.x, qn.z, -qn.y, qn.w]
 }
 
 /// Conjugates a Z-up scale vector into Y-up: C * S * C^-1.
 #[inline]
-fn scale_z_to_y(s: [f64; 3]) -> [f64; 3] {
+pub(crate) fn scale_z_to_y(s: [f64; 3]) -> [f64; 3] {
     [s[0], s[2], s[1]]
 }
 
@@ -916,20 +935,7 @@ fn export_glb_bytes_with_camera_specs(
     }
 
     // 2. Determine which objects need nodes (visible objects + their ancestor chain)
-    let mut needed_objects: HashSet<String> = HashSet::new();
-    for (id, obj) in &scene.objects {
-        if obj.visible {
-            let mut cur = Some(id.as_str());
-            let mut visited = HashSet::new();
-            while let Some(cid) = cur {
-                if !visited.insert(cid) {
-                    break;
-                }
-                needed_objects.insert(cid.to_string());
-                cur = scene.objects.get(cid).and_then(|o| o.parent.as_deref());
-            }
-        }
-    }
+    let needed_objects = needed_objects(scene);
 
     // 3. Build node array: first rigs + bones, then scene objects
     let mut nodes_json: Vec<Map<String, Value>> = Vec::new();

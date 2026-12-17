@@ -1,7 +1,6 @@
 use base64::Engine;
 use neoblender_bridge::{BlenderBridge, BlenderEngine};
 use neoblender_dsl::SceneSession;
-use neoblender_export::export_by_extension;
 use neoblender_kernel::evaluate_frame;
 use neoblender_render::{
     prepare_scene_for_blender, render_blueprint_svg, render_filmstrip, render_pathtrace_with_stats, render_studio,
@@ -146,6 +145,7 @@ pub fn tool_schemas() -> Value {
                 "properties": {
                     "code": { "type": "string", "description": "NeoBlender DSL source" },
                     "reset": { "type": "boolean", "description": "Clear scene before eval (default false)" },
+                    "require_expect": { "type": "boolean", "description": "Rollback and skip outputs if expect checks fail or are absent" },
                     "lint": { "type": "boolean", "description": "Run topology/contact/framing/temporal lint (default true; 0 tokens if clean)" },
                     "preview": { "type": "string", "enum": ["quad", "iso", "cam", "front", "right", "left", "back", "top", "filmstrip"], "description": "Return inline PNG preview (quad = labelled front/right/top/camera)" },
                     "wireframe": { "type": "boolean", "description": "Overlay edges on the preview (default false)" },
@@ -245,11 +245,24 @@ fn dispatch_tool(
             let code = args.get("code").and_then(|v| v.as_str()).ok_or("missing 'code'")?;
             let reset = args.get("reset").and_then(|v| v.as_bool()).unwrap_or(false);
             let do_lint = args.get("lint").and_then(|v| v.as_bool()).unwrap_or(true);
-            let (summary, diff) = session.eval_script(code, reset).map_err(|e| {
-                format!(
-                    "{e}\nSCENE UNCHANGED: nothing from this call was applied; fix it and send the whole script again."
-                )
-            })?;
+            let mut expectation = None;
+            let guard = match args.get("require_expect") {
+                None => false,
+                Some(v) => v.as_bool().ok_or("require_expect must be a boolean")?,
+            };
+            let (summary, diff) = session
+                .eval_script_checked(code, reset, |candidate| {
+                    expectation = candidate.verify_expectations(None);
+                    if guard {
+                        neoblender_dsl::require_expect(expectation.as_ref())?;
+                    }
+                    Ok(())
+                })
+                .map_err(|e| {
+                    format!(
+                        "{e}\nSCENE UNCHANGED: nothing from this call was applied; fix and resend the whole script."
+                    )
+                })?;
 
             let mut text = if reset {
                 summary.to_compact_text()
@@ -276,7 +289,7 @@ fn dispatch_tool(
                 }
             }
             // Every expect(...) declared so far: failing ones, then one totals line.
-            if let Some(rep) = session.verify_expectations(None) {
+            if let Some(rep) = expectation {
                 text.push_str(&rep.to_compact_text());
                 text.push('\n');
             }
@@ -300,6 +313,7 @@ fn dispatch_tool(
                                     "EXPORT[{}]: native .blend ({} objs, {:.1}ms)\n",
                                     p_str, st.objects, st.compile_ms
                                 ));
+                                text.push_str(&crate::blend_notes(&st));
                             }
                             "svg" => {
                                 let ev = evaluate_frame(&session.scene, session.scene.timeline.start_frame as f64);
@@ -319,10 +333,10 @@ fn dispatch_tool(
                                 text.push_str(&format!("EXPORT[{}]: {} frames video\n", p_str, frames.len()));
                             }
                             _ => {
-                                let info = export_by_extension(&session.scene, p)?;
+                                let (info, prepared) = crate::export_native(&session.scene, p)?;
                                 text.push_str(&format!("EXPORT[{}]: {}\n", p_str, info));
                                 // .glb / .obj / .stl read back: lines only when the file differs from the scene.
-                                if let Some(rb) = crate::readback::read_back(&session.scene, p) {
+                                if let Some(rb) = crate::readback::read_back_from(&prepared, &session.scene, p) {
                                     for line in rb.lines(p_str) {
                                         text.push_str(&line);
                                         text.push('\n');
@@ -423,11 +437,15 @@ fn dispatch_tool(
                     let mesh = session.scene.meshes.get(&obj.mesh_id).ok_or("mesh missing")?;
                     let st = mesh.topology_stats();
                     let bb = ev.object_aabb.get(pid).copied().unwrap_or_else(|| mesh.aabb());
-                    let floating = neoblender_kernel::floating_gap(&bb, session.scene.units)
-                        .map(|g| format!(" floating={g:.3} (above ground)"))
-                        .unwrap_or_default();
+                    let placement = if let Some((support, center)) = session.placement_support(pid) {
+                        format!(" follows={support} axes={}", if center { "xyz" } else { "z" })
+                    } else {
+                        neoblender_kernel::floating_gap(&bb, session.scene.units)
+                            .map(|g| format!(" above_ground={g:.4}"))
+                            .unwrap_or_default()
+                    };
                     format!(
-                        "PART[{}]: mat={} tris={} verts={} wt={} nm={} genus={} vol={:.5} area={:.5} min=({:.3},{:.3},{:.3}) max=({:.3},{:.3},{:.3}) size=({:.3},{:.3},{:.3}){floating}",
+                        "PART[{}]: mat={} tris={} verts={} wt={} nm={} genus={} vol={:.5} area={:.5} min=({:.3},{:.3},{:.3}) max=({:.3},{:.3},{:.3}) size=({:.3},{:.3},{:.3}){placement}",
                         pid, obj.material_id, st.triangles, st.vertices, st.watertight, st.non_manifold_edges, st.genus,
                         st.volume, st.surface_area, bb.min.x, bb.min.y, bb.min.z, bb.max.x, bb.max.y, bb.max.z,
                         bb.size().x, bb.size().y, bb.size().z
@@ -461,7 +479,7 @@ fn dispatch_tool(
                         } else {
                             crate::device::select(Some(d), None)?
                         };
-                        let (facts, bytes) = crate::device::scene_facts(&session.scene, false)?;
+                        let (facts, bytes) = crate::device::scene_facts(&session.scene)?;
                         text.push('\n');
                         text.push_str(&crate::device::measure(&facts, bytes, &p, &source, "scene").to_compact_text());
                     }
@@ -664,7 +682,7 @@ fn dispatch_tool(
                     let bs = blender_scene(&session.scene, session.scene.timeline.start_frame as f64, 4.0 / 3.0);
                     let st = b.compile_to_blend(&bs, Path::new(p))?;
                     Ok(vec![
-                        json!({"type":"text","text":format!("Compiled native .blend -> {} ({} objs, {} mats, {} rigs, {:.1}ms)", p, st.objects, st.materials, st.rigs, st.compile_ms)}),
+                        json!({"type":"text","text":format!("Compiled native .blend -> {} ({} objs, {} mats, {} rigs, {:.1}ms)\n{}", p, st.objects, st.materials, st.rigs, st.compile_ms, crate::blend_notes(&st))}),
                     ])
                 }
                 "inspect" => {
@@ -869,7 +887,7 @@ mod tests {
             )),
             "{t}"
         );
-        // A rig posed by ik(): nb_eval does not bake IK into its .glb, and the line says so.
+        // IK is baked for playback. A static viewer still shows the rest pose.
         let rig = "rig(\"arm\") {\n bone(\"base\", head=(0,0,0), tail=(0,0,0.4))\n bone(\"upper\", parent=\"base\", \
                    tail=(0,0.05,1.2))\n bone(\"fore\", parent=\"upper\", tail=(0,0.7,1.2))\n}\n\
                    up = capsule(0.08, 0.8) | move(0,0,0.8) | attach(\"arm.upper\")\n\
@@ -886,8 +904,8 @@ mod tests {
         assert_eq!(lines.len(), 1, "{t}");
         assert!(
             lines[0].ends_with(
-                "2 parts on rig arm are in the rest pose in the file (the start pose comes from ik(), which this .glb \
-                 does not carry: its IK was not baked into bone tracks)"
+                "2 parts on rig arm are in the rest pose in the file (the start pose comes from ik() and is \
+                 only in the animation tracks; viewers that don't play animation show the rest pose)"
             ),
             "{t}"
         );
@@ -1017,6 +1035,37 @@ mod tests {
         assert!(t.contains("EXPECT: all 2 passed"), "{t}");
         let schema = tool_schemas().to_string();
         assert!(schema.contains("\"compare\",\"expect\"]"), "{schema}");
+    }
+
+    #[test]
+    fn guarded_mcp_edit_rolls_back_before_any_export() {
+        let mut session = SceneSession::new();
+        let model = "plate = cube(1) | ground()\nknob = cube(0.2) | on(plate)\nexpect(\"touch\", knob, plate)";
+        call(&mut session, "nb_eval", json!({"code":model, "require_expect":true})).unwrap();
+        let path = std::env::temp_dir().join(format!("nb-guard-mcp-{}.glb", std::process::id()));
+        std::fs::write(&path, b"unchanged").unwrap();
+        for (code, reset) in [("base = cube(1)", true), ("knob = knob | move(0,0,0.002)", false)] {
+            let err = call(
+                &mut session,
+                "nb_eval",
+                json!({"code":code,"reset":reset,"require_expect":true,"out":[path]}),
+            )
+            .unwrap_err();
+            assert!(err.contains("EXPECT:") && err.contains("SCENE UNCHANGED"), "{err}");
+            assert_eq!(std::fs::read(&path).unwrap(), b"unchanged");
+        }
+        let edit = "plate = plate | scale(1,1,2)";
+        call(
+            &mut session,
+            "nb_eval",
+            json!({"code":edit,"require_expect":true,"out":[path]}),
+        )
+        .unwrap();
+        assert_eq!(session.scene.objects["knob"].transform.translation[2], 2.0);
+        let report = call(&mut session, "nb_observe", json!({"mode":"part","part":"knob"})).unwrap();
+        assert!(report[0]["text"].as_str().unwrap().contains("follows=plate axes=xyz"));
+        assert!(std::fs::read(&path).unwrap().starts_with(b"glTF"));
+        std::fs::remove_file(path).unwrap();
     }
 
     #[test]

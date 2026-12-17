@@ -254,7 +254,7 @@ fn triangulate_3d_polygon(pts: &[Vec3], normal: Vec3) -> Vec<[usize; 3]> {
 }
 
 /// Triangulate a 3D planar polygon with zero or more interior holes via Eberly's bridge-cut + ear-clipping.
-fn triangulate_3d_polygon_with_holes(
+pub(crate) fn triangulate_3d_polygon_with_holes(
     outer: &[Vec3],
     holes: &[Vec<Vec3>],
     normal: Vec3,

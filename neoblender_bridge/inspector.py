@@ -104,10 +104,16 @@ def _export_glb(
         bpy.context.view_layer.objects.active = target
         use_selection = True
 
+    # Editable .blends have hidden operands and the uncut base in obj.data.
+    # Flatten the modifiers for the proxy and keep its helpers out of the file.
+    kwargs = {}
+    if any(o.get("neoblender_boolean_tool") for o in bpy.context.scene.objects):
+        kwargs.update(export_apply=True, use_renderable=True)
     bpy.ops.export_scene.gltf(
         filepath=abs_glb,
         export_format="GLB",
         use_selection=use_selection,
+        **kwargs,
     )
     return abs_glb
 
@@ -132,6 +138,8 @@ def inspect_current_scene(
     armatures_out: List[Dict[str, Any]] = []
 
     for obj in scene.objects:
+        if obj.get("neoblender_boolean_tool") and obj.hide_render:
+            continue
         if obj.type == "CAMERA" and obj.data is not None:
             cam = obj.data
             entry: Dict[str, Any] = {
@@ -178,7 +186,7 @@ def inspect_current_scene(
             continue
 
         # Geometry / Empty scene objects (deduplicated from lights/cameras/armatures)
-        aabb_min, aabb_max, dims = _world_aabb(obj)
+        aabb_min, aabb_max, dims = _world_aabb(obj.evaluated_get(depsgraph))
         if obj.type == "MESH" and not obj.hide_render:
             has_bounds = True
             for i in range(3):

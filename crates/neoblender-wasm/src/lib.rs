@@ -17,6 +17,23 @@ pub mod core {
     use neoblender_render::{render_blueprint_svg, render_filmstrip, render_studio, StudioOptions, StudioView};
     use serde_json::json;
 
+    #[test]
+    fn glb_bakes_ik_without_replacing_the_live_tracks() {
+        let mut core = Core::new();
+        core.eval(include_str!("../../../examples/03_robot_arm_ik.nb"), true)
+            .unwrap();
+        let bytes = core.glb().unwrap();
+        let n = u32::from_le_bytes(bytes[12..16].try_into().unwrap()) as usize;
+        let doc: serde_json::Value = serde_json::from_slice(&bytes[20..20 + n]).unwrap();
+        assert_eq!(doc["animations"][0]["channels"].as_array().unwrap().len(), 3);
+        assert!(core
+            .session
+            .scene
+            .animations
+            .iter()
+            .any(|t| matches!(t.channel, neoblender_ir::AnimChannel::IkTarget { .. })));
+    }
+
     /// `--view` parsing, identical to `neoblender eval` (unknown names fall back to the quad sheet).
     pub fn parse_view(s: &str) -> StudioView {
         match s.to_ascii_lowercase().as_str() {
@@ -78,14 +95,25 @@ pub mod core {
         /// `{"summary", "delta", "text", "delta_text"}` as JSON; `text` is what the CLI prints. A script with
         /// `expect(...)` lines adds `"expect"` (the report) and `"expect_text"` (the CLI's EXPECT lines).
         pub fn eval(&mut self, src: &str, reset: bool) -> Result<String, String> {
-            let (summary, diff) = self.session.eval_script(src, reset)?;
+            self.eval_checked(src, reset, false)
+        }
+
+        pub fn eval_checked(&mut self, src: &str, reset: bool, guard: bool) -> Result<String, String> {
+            let mut expectation = None;
+            let (summary, diff) = self.session.eval_script_checked(src, reset, |pending| {
+                expectation = pending.verify_expectations(None);
+                if guard {
+                    neoblender_dsl::require_expect(expectation.as_ref())?;
+                }
+                Ok(())
+            })?;
             let mut out = json!({
                 "summary": summary,
                 "delta": diff,
                 "text": summary.to_compact_text(),
                 "delta_text": diff.to_compact_text(&summary),
             });
-            if let Some(rep) = self.session.verify_expectations(None) {
+            if let Some(rep) = expectation {
                 out["expect_text"] = json!(rep.to_compact_text());
                 out["expect"] = json!(rep);
             }
@@ -124,7 +152,7 @@ pub mod core {
         }
 
         pub fn glb(&self) -> Result<Vec<u8>, String> {
-            neoblender_export::export_glb_bytes(&self.session.scene)
+            neoblender_export::export_glb_bytes(&neoblender_kernel::scene_for_glb(&self.session.scene))
         }
 
         /// `neoblender eval --render out.png --view <view> -W <width> -H <height> [--frame f]`.
@@ -254,6 +282,12 @@ impl Session {
     /// Evaluate DSL. Returns JSON `{summary, delta, text, delta_text}`; throws with the CLI's error text.
     pub fn eval(&mut self, src: &str, reset: bool) -> Result<String, JsError> {
         self.core.eval(src, reset).map_err(|e| JsError::new(&e))
+    }
+
+    /// Require passing expect checks. Preserve the last accepted scene on failure.
+    #[wasm_bindgen(js_name = evalGuarded)]
+    pub fn eval_guarded(&mut self, src: &str, reset: bool) -> Result<String, JsError> {
+        self.core.eval_checked(src, reset, true).map_err(|e| JsError::new(&e))
     }
 
     #[wasm_bindgen(js_name = summaryJson)]

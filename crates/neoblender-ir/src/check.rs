@@ -348,7 +348,7 @@ impl Measurement {
                 v3(b.max),
                 v3(b.size),
                 b.floating_gap
-                    .map(|g| format!("; bottom {g:.4}{u} above ground (floating?)"))
+                    .map(|g| format!("; bottom {g:.4}{u} above ground"))
                     .unwrap_or_default()
             ),
         }

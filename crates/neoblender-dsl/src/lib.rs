@@ -4,12 +4,22 @@
 //! snapshot/rollback support and nearest-match error diagnostics.
 
 pub mod ast;
+mod editable;
 pub mod eval;
 pub mod lexer;
 pub mod parser;
 
 pub use eval::SceneSession;
 pub use parser::parse;
+
+/// Require a nonempty, successful set of scene checks before committing an edit or writing a file.
+pub fn require_expect(report: Option<&neoblender_ir::ExpectReport>) -> Result<(), String> {
+    match report {
+        Some(r) if r.all_passed() => Ok(()),
+        Some(r) => Err(r.to_compact_text()),
+        None => Err("EXPECT: no expect(...) checks declared".into()),
+    }
+}
 
 #[cfg(test)]
 mod tests {

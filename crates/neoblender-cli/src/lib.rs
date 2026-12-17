@@ -114,7 +114,12 @@ fn startup_crash_details(e: &str) -> Option<serde_json::Value> {
     }))
 }
 fn error_info(e: &str) -> (&'static str, &'static str) {
-    if e.starts_with("DSL: ") {
+    if e.starts_with("EXPECT:") || e.starts_with("EXPECT FAIL[") {
+        (
+            "EXPECT",
+            "Declare expect(...) checks and fix failing measurements before exporting. No outputs were written.",
+        )
+    } else if e.starts_with("DSL: ") {
         ("DSL", "Check the DSL function names and syntax in README.md and SKILL.md, or run neoblender skill; use neoblender eval --lint after correcting the script.")
     } else if e.starts_with(fetch::REFUSED_PREFIX) {
         ("FETCH", "Nothing was saved; error.details.refusal says why. scheme/url/userinfo: give a plain https:// URL. address_private: only public internet hosts. wrong_type/executable: the URL did not return the declared --kind (often a sign-in or error page). too_large: --max-mb (at most 512) or a smaller file. offline/tls/timeout/http_*: network or server side. no_curl: install curl 7.63+.")
@@ -246,6 +251,9 @@ fn run(args: &[String]) -> Result<(), String> {
         print_usage();
         return Ok(());
     }
+    if matches!(args[1].as_str(), "bpy" | "three" | "render") && args[2..].iter().any(|v| v == "--require-expect") {
+        return Err("--require-expect is only available for DSL scripts with eval".into());
+    }
     match args[1].as_str() {
         "eval" => cmd_eval_scene(&args[2..], None),
         "bpy" => bpy::run(&args[2..]),
@@ -367,6 +375,38 @@ fn eval_argument_error(flag: &str) -> String {
     }
 }
 
+/// Use one native export policy for CLI and MCP. Keep the prepared scene for read-back,
+/// without replacing the live session's IK targets with sampled rotations.
+fn export_native<'a>(
+    scene: &'a neoblender_ir::Scene,
+    path: &Path,
+) -> Result<(String, std::borrow::Cow<'a, neoblender_ir::Scene>), String> {
+    let prepared = if readback::Format::of(path) == Some(readback::Format::Glb) {
+        neoblender_kernel::scene_for_glb(scene)
+    } else {
+        std::borrow::Cow::Borrowed(scene)
+    };
+    Ok((export_by_extension(&prepared, path)?, prepared))
+}
+
+fn blend_details(st: &neoblender_bridge::CompileStats) -> serde_json::Value {
+    serde_json::json!({"objects":st.objects,"materials":st.materials,"rigs":st.rigs,"actions":st.actions,
+        "ms":st.compile_ms, "editable_booleans":st.editable_booleans,"boolean_fallbacks":st.boolean_fallbacks})
+}
+
+fn blend_notes(st: &neoblender_bridge::CompileStats) -> String {
+    let mut notes = String::new();
+    for (name, count) in &st.editable_booleans {
+        notes.push_str(&format!("EDITABLE[{name}]: {count} Boolean modifier(s)\n"));
+    }
+    for (name, reason) in &st.boolean_fallbacks {
+        notes.push_str(&format!(
+            "WARN[{name}]: saved evaluated mesh instead of Boolean stack ({reason})\n"
+        ));
+    }
+    notes
+}
+
 fn cmd_eval_scene(args: &[String], ir: Option<neoblender_ir::Scene>) -> Result<(), String> {
     let t_total = Instant::now();
     let mut script_path: Option<String> = None;
@@ -393,6 +433,7 @@ fn cmd_eval_scene(args: &[String], ir: Option<neoblender_ir::Scene>) -> Result<(
     let mut exposure = 0.0f32;
     let mut device = neoblender_render::RenderDevice::Auto;
     let mut do_lint = false;
+    let mut guard = false;
     let json_out = json_mode();
     let mut mesh_only_glb = false;
     let mut include_cameras_glb = false;
@@ -512,6 +553,10 @@ fn cmd_eval_scene(args: &[String], ir: Option<neoblender_ir::Scene>) -> Result<(
                     .ok_or_else(|| format!("--device expects auto|cpu|gpu, got `{}`", args[i + 1]))?;
                 i += 2;
             }
+            "--require-expect" => {
+                guard = true;
+                i += 1;
+            }
             "--lint" => {
                 do_lint = true;
                 i += 1;
@@ -572,6 +617,9 @@ fn cmd_eval_scene(args: &[String], ir: Option<neoblender_ir::Scene>) -> Result<(
     }
     if over.is_some() && region_arg.is_none() {
         return Err("--over names the last render a --region render is laid into; add --region x,y,w,h".into());
+    }
+    if guard && revert {
+        return Err("--require-expect requires a scene, incompatible with --revert".into());
     }
     if revert {
         // Put the pixels of the last region render back; the scene is not evaluated.
@@ -643,15 +691,16 @@ fn cmd_eval_scene(args: &[String], ir: Option<neoblender_ir::Scene>) -> Result<(
     }
 
     // Declared `expect(...)` checks: verified whenever the script has some (at the timeline start or their own
-    // frame=). Like lint findings, failures are facts about the scene: they do not change the exit status.
+    // frame=). With --require-expect, refuse all outputs before the first write.
     let t_expect = Instant::now();
-    if let Some(rep) = session.verify_expectations(None) {
+    let expectation = session.verify_expectations(None);
+    if let Some(rep) = &expectation {
         let text = rep.to_compact_text();
         let mut v = serde_json::json!(rep);
         v["text"] = serde_json::json!(text);
         v["ms"] = serde_json::json!(t_expect.elapsed().as_secs_f64() * 1000.0);
         report_field("expect", v);
-        if !json_out {
+        if !json_out && (!guard || rep.all_passed()) {
             println!("{text}");
         }
     }
@@ -667,24 +716,30 @@ fn cmd_eval_scene(args: &[String], ir: Option<neoblender_ir::Scene>) -> Result<(
             }
         }
     }
+    if guard {
+        neoblender_dsl::require_expect(expectation.as_ref())?;
+    }
     for out_str in &outs {
         let p = Path::new(out_str);
         // The scene handed to a mesh exporter, read back against the written file below.
         let mut exported: Option<std::borrow::Cow<neoblender_ir::Scene>> = None;
-        if p.extension().and_then(|e| e.to_str()) == Some("blend") {
+        let mut details = serde_json::json!({});
+        if p.extension().is_some_and(|e| e.eq_ignore_ascii_case("blend")) {
             let b = BlenderBridge::discover(None)?;
             b.ensure_running()?;
             let ev = evaluate_frame(&session.scene, eval_frame_num);
             let bscene = prepare_scene_for_blender(&session.scene, &ev, width as f64 / height.max(1) as f64);
             let st = b.compile_to_blend(&bscene, p)?;
+            details = blend_details(&st);
             if !json_out {
+                print!("{}", blend_notes(&st));
                 println!(
                     "EXPORT {}: native .blend ({} objs, {:.1}ms)",
                     out_str, st.objects, st.compile_ms
                 );
             }
         } else {
-            let info = if mesh_only_glb && p.extension().and_then(|e| e.to_str()) == Some("glb") {
+            let info = if mesh_only_glb && readback::Format::of(p) == Some(readback::Format::Glb) {
                 // Blender's bpy.ops.export_scene.gltf defaults to no cameras/lights.
                 // Keep them in the native IR and render, but preserve export semantics.
                 // Like Blender, an armature without an action exports at rest unless
@@ -707,25 +762,16 @@ fn cmd_eval_scene(args: &[String], ir: Option<neoblender_ir::Scene>) -> Result<(
                 let size = neoblender_export::glb::export_glb_with_camera_specs(&mesh_scene, p, &glb_camera_specs)?;
                 exported = Some(std::borrow::Cow::Owned(mesh_scene));
                 format!("Exported GLB ({} bytes) to {}", size, p.display())
-            } else if p.extension().and_then(|e| e.to_str()) == Some("glb") {
-                let baked = neoblender_kernel::bake_ik_to_bone_tracks(&session.scene);
-                let info = export_by_extension(&baked, p)?;
-                exported = Some(std::borrow::Cow::Owned(baked));
-                info
             } else {
-                let info = export_by_extension(&session.scene, p)?;
-                exported = Some(std::borrow::Cow::Borrowed(&session.scene));
+                let (info, prepared) = export_native(&session.scene, p)?;
+                exported = Some(prepared);
                 info
             };
             if !json_out {
                 println!("EXPORT {}: {}", out_str, info);
             }
         }
-        artifact(
-            p,
-            p.extension().and_then(|e| e.to_str()).unwrap_or("export"),
-            serde_json::json!({}),
-        );
+        artifact(p, p.extension().and_then(|e| e.to_str()).unwrap_or("export"), details);
         // Read the written file back (.glb / .obj / .stl): silent when it matches the scene.
         if let Some(rb) = exported.and_then(|s| readback::read_back_from(&s, &session.scene, p)) {
             artifact_field(p, "readback", rb.to_json(out_str));
@@ -966,12 +1012,9 @@ fn cmd_eval_scene(args: &[String], ir: Option<neoblender_ir::Scene>) -> Result<(
         let bscene = prepare_scene_for_blender(&session.scene, &ev, width as f64 / height.max(1) as f64);
         if let Some(ref p) = blend_out {
             let st = b.compile_to_blend(&bscene, Path::new(p))?;
-            artifact(
-                Path::new(p),
-                "blend",
-                serde_json::json!({"objects":st.objects,"materials":st.materials,"rigs":st.rigs,"actions":st.actions,"ms":st.compile_ms}),
-            );
+            artifact(Path::new(p), "blend", blend_details(&st));
             if !json_out {
+                print!("{}", blend_notes(&st));
                 println!(
                     "BLEND {}: {} objs, {} mats, {} rigs, {} actions in {:.1}ms",
                     p, st.objects, st.materials, st.rigs, st.actions, st.compile_ms
@@ -1184,7 +1227,7 @@ USAGE:
     --eevee <out.png>      Render via persistent Blender 5.x EEVEE
     --width N --height N --samples N --frame F --lint --json
     expect(...) lines in the script print EXPECT FAIL lines and a summary (--json: \"expect\");
-    like --lint findings they do not change the exit status
+    --require-expect       Refuse output if checks fail or none are declared (default: report only)
 
   neoblender bpy <script.py> [--native-only|--blender-only] [--ir scene.json] [eval options]
   neoblender render <scene.json|capture.json> [eval options]

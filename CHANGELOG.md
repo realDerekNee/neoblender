@@ -6,6 +6,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased] - v0.2-dev
 
+### Verified scene edits and asset delivery
+
+- Unified native IK baking for GLB export in CLI, MCP, WebAssembly and device estimates. Verified binary animation keys on read-back and fixed the wasm32 denoiser module selection.
+- Made `on` and `stack` follow support edits by default in the active DSL session. Added `follow=false` to opt out and `require_expect` to guard MCP edits.
+- Added a through-cut path for straight extrusions, with fallback to general CSG. Preserved eligible Boolean stacks in Blender after evaluating and checking them.
+- Added [end-to-end regression instructions](docs/AGENT_DELIVERY.md).
+
 ### Round 4 — Engine Parity, GPU Wavefront, Incremental Animation & Modeling Hardening
 - **Render Quality (Cycles Parity)**:
   - Fixed Blackman-Harris pixel filter window width (`FILTER_WIDTH = 3.0`) to match Cycles `filter_width=1.5` radius, lifting raw 512 spp PSNR by +4.3 to +8.3 dB on hard-surface and architectural scenes.

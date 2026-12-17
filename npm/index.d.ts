@@ -32,7 +32,12 @@ export interface SceneDiff {
   anim_changed: boolean;
 }
 
-export interface EvalInfo {
+export interface ExpectInfo {
+  expect?: { passed: number; failed: number; results: Record<string, unknown>[] };
+  expect_text?: string;
+}
+
+export interface EvalInfo extends ExpectInfo {
   summary: SceneSummary;
   delta: SceneDiff;
   /** The CLI's `SCENE:` block. */
@@ -75,7 +80,7 @@ export class NeoBlenderError extends Error {
 
 export class Scene {
   constructor();
-  eval(src: string, opts?: { reset?: boolean }): EvalInfo;
+  eval(src: string, opts?: { reset?: boolean; requireExpect?: boolean }): EvalInfo;
   summary(): SceneSummary;
   summaryText(): string;
   materials(): Record<string, Record<string, unknown>>;
@@ -92,6 +97,7 @@ export class Scene {
 }
 
 export interface EvaluateOptions {
+  requireExpect?: boolean;
   lint?: boolean;
   glb?: boolean;
   render?: boolean | StudioView;
@@ -103,7 +109,7 @@ export interface EvaluateOptions {
   frame?: number;
 }
 
-export interface EvaluateResult {
+export interface EvaluateResult extends ExpectInfo {
   summary: SceneSummary;
   text: string;
   materials: Record<string, Record<string, unknown>>;

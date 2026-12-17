@@ -7,26 +7,21 @@
 //! hidden-line SVG blueprints, and FFmpeg MP4/GIF export.
 
 mod adaptive;
-pub mod bvh;
-mod bvh4;
-mod clock;
-mod contact_pair;
-pub mod cycles_tex;
-pub mod envmap;
-pub mod microfacet;
-pub mod sampler;
-pub mod tonemap;
-// No dlopen on wasm32: the stub always reports OIDN unavailable, so the A-Trous fallback is used.
 pub mod blender_prep;
 mod bloom;
+pub mod bvh;
+mod bvh4;
 mod cache_dir;
+mod clock;
+mod contact_pair;
 #[cfg(feature = "cuda")]
 mod cuda_pt;
+pub mod cycles_tex;
 pub mod denoiser;
 mod diagnostics;
+pub mod envmap;
 mod haze;
 pub mod image;
-#[cfg_attr(target_arch = "wasm32", path = "oidn_wasm.rs")]
 pub mod look;
 #[cfg(target_os = "macos")]
 mod metal_nn;
@@ -34,6 +29,11 @@ mod metal_nn;
 mod metal_post;
 #[cfg(target_os = "macos")]
 mod metal_pt;
+pub mod microfacet;
+pub mod sampler;
+pub mod tonemap;
+// No dlopen on wasm32: the stub always reports OIDN unavailable, so the A-Trous fallback is used.
+#[cfg_attr(target_arch = "wasm32", path = "oidn_wasm.rs")]
 pub mod oidn;
 pub mod outline;
 pub mod pathtracer;
