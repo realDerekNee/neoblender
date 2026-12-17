@@ -1,3 +1,5 @@
+mod prism;
+
 use crate::bvh::{point_triangle_dist_sq, MeshBvh};
 use neoblender_ir::{Aabb, TriMesh, Vec3};
 use rayon::prelude::*;
@@ -935,6 +937,14 @@ pub fn csg_boolean(a: &TriMesh, b: &TriMesh, op: CsgOp) -> TriMesh {
             CsgOp::Difference => a.clone(),
             CsgOp::Intersect => TriMesh::default(),
         };
+    }
+
+    // Through cuts of straight extrusions have an exact 2D solution. Keeping the original
+    // corners also avoids feeding BSP seam fragments into each subsequent cut.
+    if op == CsgOp::Difference {
+        if let Some(result) = prism::through_cut(a, b, aabb_a, aabb_b) {
+            return result;
+        }
     }
 
     let (bvh_a, bvh_b) = rayon::join(|| MeshBvh::build(a), || MeshBvh::build(b));
