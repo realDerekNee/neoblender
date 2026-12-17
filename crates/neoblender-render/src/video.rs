@@ -83,6 +83,17 @@ impl Default for VideoOptions {
     }
 }
 
+// In a path-traced pipe, frames arrive slowly enough to encode while
+// tracing. A full encoder lookahead can hold an entire short film until
+// EOF. Budget a quarter of the shot, with two to four groups of up to
+// three B-frames plus a reference. Leave preview and GIF encoders alone.
+fn pathtrace_lookahead(mode: VideoMode, frames: usize) -> Option<usize> {
+    if !matches!(mode, VideoMode::PathTrace { .. }) || frames <= 8 {
+        return None;
+    }
+    Some(frames.div_ceil(4).clamp(8, 16))
+}
+
 fn find_ffmpeg() -> &'static str {
     if Path::new("/opt/homebrew/bin/ffmpeg").exists() {
         "/opt/homebrew/bin/ffmpeg"
@@ -226,6 +237,12 @@ pub fn render_video_mp4_on_device(
             "-movflags",
             "+faststart",
         ]);
+        if let Some(depth) = pathtrace_lookahead(mode, frames.len()) {
+            if neoblender_ir::envvar::var("ANIM_BOUNDED_LOOKAHEAD").map_or(true, |v| v != "0") {
+                cmd.arg("-x264-params")
+                    .arg(format!("rc-lookahead={depth}:sync-lookahead=0"));
+            }
+        }
     }
 
     cmd.arg(out_path)
@@ -554,4 +571,23 @@ pub fn render_video_mp4_on_device(
     }
 
     Ok(anim_stats)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn lookahead_is_bounded_only_for_pathtraced_movies() {
+        let path = VideoMode::PathTrace {
+            samples: 24,
+            denoise: true,
+        };
+        assert_eq!(pathtrace_lookahead(VideoMode::Studio, 96), None);
+        assert_eq!(pathtrace_lookahead(path, 8), None);
+        assert_eq!(pathtrace_lookahead(path, 9), Some(8));
+        assert_eq!(pathtrace_lookahead(path, 32), Some(8));
+        assert_eq!(pathtrace_lookahead(path, 33), Some(9));
+        assert_eq!(pathtrace_lookahead(path, 192), Some(16));
+    }
 }
