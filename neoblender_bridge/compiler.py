@@ -380,6 +380,107 @@ def _build_mesh(mesh_id: str, spec: Dict[str, Any]) -> bpy.types.Mesh:
     return mesh
 
 
+def _verify_boolean_mesh(reference: bpy.types.Mesh, result: bpy.types.Mesh) -> None:
+    """Compare local-space surfaces, independently of Blender's triangulation."""
+    import bmesh
+    from mathutils.bvhtree import BVHTree
+
+    def surface(mesh):
+        bm = bmesh.new()
+        try:
+            bm.from_mesh(mesh)
+            if not bm.faces or any(not e.is_contiguous for e in bm.edges):
+                raise ValueError("open or inconsistently oriented mesh")
+            euler = len(bm.verts) - len(bm.edges) + len(bm.faces)
+            area = sum(f.calc_area() for f in bm.faces)
+            volume = bm.calc_volume(signed=True)
+            tree = BVHTree.FromBMesh(bm)
+            return euler, area, volume, tree
+        finally:
+            bm.free()
+
+    euler, area, volume, native = surface(reference)
+    other_euler, other_area, other_volume, blender = surface(result)
+    if (other_euler != euler or not math.isclose(volume, other_volume, rel_tol=1e-4)
+            or not math.isclose(area, other_area, rel_tol=1e-4)):
+        raise ValueError("evaluated topology, volume or area differs from native mesh")
+
+    # A moved hole can preserve every global statistic. Compare vertices and face
+    # samples in BOTH directions, including faces absent from the other mesh.
+    tolerance = math.sqrt(area) * 1e-5
+    for mesh, tree in ((reference, blender), (result, native)):
+        mesh.calc_loop_triangles()
+        if any(tree.find_nearest(v.co, tolerance)[0] is None for v in mesh.vertices):
+            raise ValueError("evaluated surface differs from native mesh at a vertex")
+        for tri in mesh.loop_triangles:
+            p = tri.center
+            if tree.find_nearest(p, tolerance)[0] is not None:
+                continue
+            # Blender's single-precision closest-point calculation loses accuracy
+            # on long, thin cap triangles. Confirm a miss against the actual surface
+            # with a short normal ray, still bounded to the same tolerance.
+            n = tri.normal
+            hit = tree.ray_cast(p + n * tolerance, -n, 2 * tolerance)[0]
+            if hit is None or (hit - p).length > tolerance:
+                raise ValueError("evaluated surface differs from native mesh at a face")
+
+
+def _install_boolean_stack(obj: bpy.types.Object, recipe: Dict[str, Any]) -> int:
+    """Replace one baked mesh only if the complete live stack reproduces it."""
+    baked = obj.data
+    if obj.hide_viewport or obj.modifiers or baked.users != 1 or len(baked.polygons) > 32768:
+        raise ValueError("requires a visible, unshared mesh without other modifiers (up to 32768 faces)")
+    if not 0 < sum(len(s["offsets"]) for s in recipe["steps"]) <= 64:
+        raise ValueError("expected 1 to 64 operations")
+    base = _build_mesh(baked.name + ".Base", recipe["base"])
+    tools = []
+    try:
+        if obj.active_material:
+            base.materials.append(obj.active_material)
+        obj.data = base
+        for step in recipe["steps"]:
+            shape = step["tool"]
+            points = _flat_array(shape["positions"], np.float64, 3)
+            center = (points.min(axis=0) + points.max(axis=0)) * 0.5
+            # Center each tool at its own pivot so scaling X/Y changes a hole's
+            # radius without changing its location. Parenting keeps animation local.
+            local = dict(shape, positions=(points - center).tolist())
+            for offset in step["offsets"]:
+                name = f"{obj.name}.Tool.{len(tools) + 1:02d}"
+                tool = bpy.data.objects.new(name, _build_mesh(name, local))
+                tools.append(tool)
+                obj.users_collection[0].objects.link(tool)
+                tool["neoblender_boolean_tool"] = True
+                tool.parent = obj
+                tool.location = (center + offset).tolist()
+                tool.display_type = 'WIRE'
+                tool.hide_render = True
+                mod = obj.modifiers.new(f"{step['operation'].title()} {len(tools):02d}", "BOOLEAN")
+                mod.operation = step["operation"]
+                mod.solver = "MANIFOLD"
+                mod.object = tool
+
+        bpy.context.view_layer.update()
+        for tool in tools:
+            tool.hide_set(True)
+        depsgraph = bpy.context.evaluated_depsgraph_get()
+        evaluated = obj.evaluated_get(depsgraph)
+        _verify_boolean_mesh(baked, evaluated.data)
+    except Exception:
+        obj.modifiers.clear()
+        obj.data = baked
+        for tool in tools:
+            data = tool.data
+            bpy.data.objects.remove(tool, do_unlink=True)
+            bpy.data.meshes.remove(data)
+        bpy.data.meshes.remove(base)
+        raise
+    old_name = baked.name
+    bpy.data.meshes.remove(baked)
+    base.name = old_name
+    return len(tools)
+
+
 # ---------------------------------------------------------------------------
 # Materials & Procedural Shader Graphs
 # ---------------------------------------------------------------------------
@@ -1827,7 +1928,21 @@ def compile_scene(
     _lap("render_config")
     # 12. Save .blend if requested
     saved_blend: Optional[str] = None
+    editable_booleans, boolean_fallbacks = {}, {}
     if out_blend:
+        # Render-only bridge requests keep the evaluated native meshes. Save
+        # editable stacks only after camera framing and depsgraph initialization.
+        for obj_id, recipe in scene_dict.get("editable_booleans", {}).items():
+            try:
+                mat_id = objs_spec[obj_id].get("material_id", "")
+                if mats_spec.get(mat_id, {}).get("maps"):
+                    raise ValueError("image textures require baked UVs")
+                editable_booleans[obj_id] = _install_boolean_stack(bpy_objects[obj_id], recipe)
+            except (ValueError, RuntimeError, KeyError, TypeError, AttributeError) as exc:
+                boolean_fallbacks[obj_id] = str(exc)
+        if editable_booleans or boolean_fallbacks:
+            bpy.context.view_layer.update()
+            _lap("editable_booleans")
         abs_out = os.path.abspath(out_blend)
         parent_dir = os.path.dirname(abs_out)
         if parent_dir:
@@ -1847,6 +1962,8 @@ def compile_scene(
         "rigs": len(bpy.data.armatures),
         "actions": len(bpy.data.actions),
         "out_blend": saved_blend,
+        "editable_booleans": editable_booleans,
+        "boolean_fallbacks": boolean_fallbacks,
         "compile_ms": round(compile_ms, 2),
         "phases_ms": phases,
     }

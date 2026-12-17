@@ -76,6 +76,12 @@ pub struct BlenderInfo {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CompileStats {
+    /// Successful editable stacks by object id and number of modifiers.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub editable_booleans: BTreeMap<String, usize>,
+    /// Blender could not reproduce the native mesh. The evaluated mesh was saved instead.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub boolean_fallbacks: BTreeMap<String, String>,
     pub objects: usize,
     #[serde(default)]
     pub mesh_objects: usize,
