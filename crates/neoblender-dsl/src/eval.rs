@@ -743,6 +743,47 @@ impl SceneSession {
         }
     }
 
+    /// `look(preset="subtle", vignette=, chromatic=, halation=, grain=)`: lens and film stages on the finished
+    /// path-traced picture (`neoblender_render::look`). `look("none")` turns it off again.
+    fn look(&mut self, a: &EvalArgs) -> Result<Value, String> {
+        const ARGS: &[&str] = &["preset", "vignette", "chromatic", "halation", "grain"];
+        let mut names: Vec<&String> = a.kw.keys().collect();
+        names.sort();
+        if let Some(bad) = names.into_iter().find(|k| !ARGS.contains(&k.as_str())) {
+            return Err(format!("look: {}", unknown_with_hint("argument", bad, ARGS)));
+        }
+        if a.pos.len() > 1 {
+            return Err("look takes one positional argument (the preset); name the others (grain=, ...)".into());
+        }
+        let name = a.str_or(0, "preset", "subtle")?;
+        if matches!(name.to_ascii_lowercase().as_str(), "none" | "off") {
+            self.scene.environment.look = None;
+            return Ok(Value::Unit);
+        }
+        let mut look = neoblender_ir::LookSettings::preset(&name).ok_or_else(|| {
+            format!(
+                "look: {}",
+                unknown_with_hint("look preset", &name, neoblender_ir::LookSettings::PRESET_NAMES)
+            )
+        })?;
+        for (key, slot) in [
+            ("vignette", &mut look.vignette),
+            ("chromatic", &mut look.chromatic),
+            ("halation", &mut look.halation),
+            ("grain", &mut look.grain),
+        ] {
+            if let Some(v) = a.kw.get(key) {
+                let v = v.as_f64(key)?;
+                if !(0.0..=1.0).contains(&v) {
+                    return Err(format!("look: {key}={v} is out of range (0 to 1, 0 = off)"));
+                }
+                *slot = v as f32;
+            }
+        }
+        self.scene.environment.look = Some(look);
+        Ok(Value::Unit)
+    }
+
     /// `light_rig(subject, roles=, side=, type=, key=, temp=, cam=, dist=, id=)`: validates the call and adds
     /// placeholder lights `<id>_<role>`, posed and powered by [`Self::resolve_managed_lights`].
     fn light_rig(&mut self, a: &EvalArgs) -> Result<Value, String> {
@@ -1748,6 +1789,7 @@ impl SceneSession {
                 };
                 Ok(Value::Unit)
             }
+            "look" => self.look(&a),
             "env" => {
                 let preset_s = a.str_or(0, "preset", "studio_softbox")?;
                 let preset = match preset_s.to_ascii_lowercase().as_str() {
@@ -1814,6 +1856,8 @@ impl SceneSession {
                     fog_density: fog_density.max(0.0),
                     fog_color,
                     fog_anisotropy,
+                    // `look(...)` and `env(...)` are independent: either may come first.
+                    look: self.scene.environment.look,
                 };
                 Ok(Value::Unit)
             }
@@ -2642,6 +2686,7 @@ impl SceneSession {
                     "light_point",
                     "light_spot",
                     "light_rig",
+                    "look",
                     "cam",
                     "anim",
                     "turntable",

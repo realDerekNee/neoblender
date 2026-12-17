@@ -29,6 +29,32 @@ mod tests {
     }
 
     #[test]
+    fn look_presets_overrides_and_errors() {
+        let look = |src: &str| {
+            let mut s = SceneSession::new();
+            s.eval_script(src, true).map(|_| s.scene.environment.look)
+        };
+        let subtle = neoblender_ir::LookSettings::preset("subtle").unwrap();
+        assert_eq!(look("look()").unwrap(), Some(subtle));
+        let c = look("look(\"cinema\", grain=0.1)").unwrap().unwrap();
+        assert_eq!(c.grain, 0.1);
+        assert_eq!(
+            c.halation,
+            neoblender_ir::LookSettings::preset("cinema").unwrap().halation
+        );
+        assert_eq!(look("look(\"cinema\")\nlook(\"none\")").unwrap(), None);
+        // env() and look() are independent, in either order.
+        assert_eq!(look("look()\nenv(\"overcast\")").unwrap(), Some(subtle));
+        assert!(look("look(\"cinma\")").unwrap_err().contains("did you mean 'cinema'"));
+        assert!(look("look(grain=2)").unwrap_err().contains("out of range"));
+        assert!(look("look(grian=0.2)").unwrap_err().contains("did you mean 'grain'"));
+        // No look: nothing in the scene file.
+        let mut s = SceneSession::new();
+        s.eval_script("b = box(1, 1, 1)", true).unwrap();
+        assert!(!serde_json::to_string(&s.scene).unwrap().contains("\"look\""));
+    }
+
+    #[test]
     fn unknown_material_preset_is_an_error_with_a_suggestion() {
         let mut s = SceneSession::new();
         let e = s.eval_script("a = box(1,1,1) | mat(\"gld\")", true).unwrap_err();

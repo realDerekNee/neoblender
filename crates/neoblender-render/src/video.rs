@@ -244,6 +244,7 @@ pub fn render_video_mp4_with_options(
             // queue reads only an owned accumulation lease. The bounded channel
             // limits pending frames and prevents unbounded GPU allocations.
             let mut post = pipeline.then(|| renderer.take_postprocess());
+            let look = scene.environment.look;
             let res = std::thread::scope(|scope| {
                 let queue_capacity = if gpu_pipeline { 1 } else { 2 };
                 let (tx, rx) = std::sync::mpsc::sync_channel::<PendingAnimFrame>(queue_capacity);
@@ -252,11 +253,18 @@ pub fn render_video_mp4_with_options(
                     let mut write_ms = 0.0;
                     for (i, pending) in rx.into_iter().enumerate() {
                         #[cfg(target_os = "macos")]
-                        if let PendingAnimFrame::GpuRgba(mut frame) = pending {
-                            write_ms += frame.write_rgba_to(stdin)?;
-                            continue;
+                        if look.is_none() {
+                            if let PendingAnimFrame::GpuRgba(mut frame) = pending {
+                                write_ms += frame.write_rgba_to(stdin)?;
+                                continue;
+                            }
                         }
-                        let img = match &mut post {
+                        #[cfg(target_os = "macos")]
+                        let pending = match pending {
+                            PendingAnimFrame::GpuRgba(mut frame) => PendingAnimFrame::Ready(frame.finish_image()?),
+                            other => other,
+                        };
+                        let mut img = match &mut post {
                             Some(post) => post.finish(pending)?,
                             None => match pending {
                                 PendingAnimFrame::Ready(img) => img,
@@ -270,6 +278,10 @@ pub fn render_video_mp4_with_options(
                                 PendingAnimFrame::Cuda(..) => unreachable!("synchronous renderer returns RGBA"),
                             },
                         };
+                        if let Some(look) = &look {
+                            // Grain differs on every frame, as on film.
+                            crate::look::apply_look(&mut img, look, i as u64);
+                        }
                         let t = std::time::Instant::now();
                         stdin
                             .write_all(&img.rgba)
