@@ -925,12 +925,51 @@ pub struct CaptureDisplay {
     pub exposure: f32,
 }
 
+/// Optional .blend authoring data. The evaluated mesh in Scene::meshes remains authoritative.
+/// Operands are in the same local frame as that mesh. Repeated cuts share one tool, irrespective
+/// of the number of positions in `at`. Computed normals are not stored a second time.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct BooleanStack {
+    pub base: TriMesh,
+    pub steps: Vec<BooleanStep>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct BooleanStep {
+    pub operation: BooleanOperation,
+    pub tool: TriMesh,
+    pub offsets: Vec<[f64; 3]>,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+#[serde(rename_all = "UPPERCASE")]
+pub enum BooleanOperation {
+    Difference,
+    Union,
+    Intersect,
+}
+
+impl BooleanStack {
+    pub fn transform(&mut self, matrix: &Mat4) {
+        self.base.transform(matrix);
+        for step in &mut self.steps {
+            step.tool.transform(matrix);
+            for offset in &mut step.offsets {
+                *offset = matrix.transform_vector(Vec3::from_array(*offset)).to_array();
+            }
+        }
+    }
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct Scene {
     pub units: Units,
     pub meshes: BTreeMap<String, TriMesh>,
     pub materials: BTreeMap<String, Material>,
     pub objects: BTreeMap<String, SceneObject>,
+    /// Object id to the original operands, only for objects with editable Booleans.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub editable_booleans: BTreeMap<String, BooleanStack>,
     pub lights: Vec<Light>,
     pub cameras: Vec<Camera>,
     pub environment: Environment,

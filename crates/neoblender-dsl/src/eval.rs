@@ -5,9 +5,13 @@ use neoblender_kernel::*;
 use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
 
+mod placement;
+use placement::Support;
+
 #[derive(Debug, Clone)]
 pub struct MeshPart {
     pub mesh: TriMesh,
+    pub boolean_stack: Option<Box<BooleanStack>>,
     pub material_id: String,
     pub parent: Option<String>,
     pub rig_attach: Option<RigAttachment>,
@@ -20,6 +24,8 @@ pub struct MeshPart {
     /// named object, the others its children `<name>_<part>`. Empty for an ordinary single-material mesh.
     pub parts: Vec<(String, String)>,
     pub tri_part: Vec<u32>,
+    /// Top face followed by this mesh when it becomes a named scene object.
+    support: Option<Support>,
 }
 
 /// Tag on the child objects of a multi-part asset object: `part_of:<owner>`.
@@ -32,6 +38,7 @@ impl MeshPart {
     fn from_mesh(mesh: TriMesh) -> Self {
         Self {
             mesh,
+            boolean_stack: None,
             material_id: "studio_clay".to_string(),
             parent: None,
             rig_attach: None,
@@ -40,6 +47,7 @@ impl MeshPart {
             keep_origin: false,
             parts: Vec::new(),
             tri_part: Vec::new(),
+            support: None,
         }
     }
 }
@@ -289,6 +297,8 @@ pub struct SceneSession {
     /// Scene objects consumed by name into another object (first use per object). Lint warns when one is still
     /// visible: a named cutter stays in the scene and fills its hole, a merged part doubles the result.
     helpers: BTreeMap<String, HelperUse>,
+    /// One incoming on()/stack() placement per root object, kept with transaction snapshots.
+    supports: BTreeMap<String, Support>,
     /// `expect(...)` declarations, verified on demand ([`Self::verify_expectations`]); kept across incremental
     /// evaluations (an identical re-declaration replaces the earlier one) and cleared by a reset.
     expectations: Vec<Expectation>,
@@ -379,6 +389,7 @@ impl SceneSession {
             inst_counter: 0,
             light_counter: 0,
             helpers: BTreeMap::new(),
+            supports: BTreeMap::new(),
             expectations: Vec::new(),
             warnings: Vec::new(),
             managed_lights: Vec::new(),
@@ -519,6 +530,7 @@ impl SceneSession {
         self.inst_counter = 0;
         self.light_counter = 0;
         self.helpers.clear();
+        self.supports.clear();
         self.expectations.clear();
         self.warnings.clear();
         self.managed_lights.clear();
@@ -618,6 +630,17 @@ impl SceneSession {
     /// All or nothing: if any statement fails, the session (scene, variables, counters) is exactly as before the
     /// call, so a caller fixes the script and sends it again whole.
     pub fn eval_script(&mut self, src: &str, reset_scene: bool) -> Result<(SceneSummary, SceneDiff), String> {
+        self.eval_script_checked(src, reset_scene, |_| Ok(()))
+    }
+
+    /// Evaluate an edit and validate the resolved scene before committing it.
+    /// A rejected edit restores variables, placements and expectations along with geometry.
+    pub fn eval_script_checked(
+        &mut self,
+        src: &str,
+        reset_scene: bool,
+        check: impl FnOnce(&Self) -> Result<(), String>,
+    ) -> Result<(SceneSummary, SceneDiff), String> {
         let stmts = parse(src)?;
         let prev = SceneSummary::from_scene(&self.scene);
         let before = if reset_scene {
@@ -641,6 +664,7 @@ impl SceneSession {
             .resolve_managed_lights()
             .and_then(|()| self.settle_sun_and_sky())
             .and_then(|()| self.settle_expectations(declared_before))
+            .and_then(|()| check(self))
         {
             self.restore_state(before);
             return Err(e);
@@ -1367,12 +1391,14 @@ impl SceneSession {
                 }
                 let val = self.eval_expr(expr).map_err(|e| format!("L{}: {}", line, e))?;
                 match val {
-                    Value::Mesh(part) => {
+                    Value::Mesh(mut part) => {
                         let hidden_helper = name.starts_with('_');
                         if !hidden_helper {
-                            self.register_mesh_object(name, &part);
+                            self.register_placed(name, &part)?;
                             self.vars.insert(name.clone(), Value::ObjectRef(name.clone()));
                         } else {
+                            // A helper is a by-value mesh, not a node in the scene's placement graph.
+                            part.support = None;
                             self.vars.insert(name.clone(), Value::Mesh(part));
                         }
                     }
@@ -1401,7 +1427,7 @@ impl SceneSession {
                                 id = format!("{base}_{k}");
                                 k += 1;
                             }
-                            self.register_mesh_object(&id, &part);
+                            self.register_placed(&id, &part)?;
                             self.vars.insert(id.clone(), Value::ObjectRef(id));
                         }
                         Expr::Ident(var) => {
@@ -1497,6 +1523,7 @@ impl SceneSession {
     }
 
     fn register_mesh_object(&mut self, name: &str, part: &MeshPart) {
+        self.scene.editable_booleans.remove(name);
         // Re-registering a multi-part asset object replaces its old part children.
         for child in self.part_children(name) {
             if let Some(o) = self.scene.objects.remove(&child) {
@@ -1532,6 +1559,12 @@ impl SceneSession {
         if part.parts.len() > 1 && part.tri_part.len() == mesh.indices.len() {
             self.register_parts(name, part, mesh, translation);
             return;
+        }
+
+        if let Some(stack) = &part.boolean_stack {
+            let mut local = (**stack).clone();
+            local.transform(&Mat4::from_translation(-Vec3::from_array(translation)));
+            self.scene.editable_booleans.insert(name.to_string(), local);
         }
 
         let mesh_id = format!("mesh_{}", name);
@@ -1675,6 +1708,11 @@ impl SceneSession {
                 }
                 Ok(MeshPart {
                     mesh: world_mesh,
+                    boolean_stack: self.scene.editable_booleans.get(&id).map(|local| {
+                        let mut stack = Box::new(local.clone());
+                        stack.transform(&obj.transform.to_mat4());
+                        stack
+                    }),
                     material_id: obj.material_id.clone(),
                     parent: obj.parent.clone(),
                     rig_attach: obj.rig_attach.clone(),
@@ -1683,6 +1721,7 @@ impl SceneSession {
                     keep_origin: false,
                     parts,
                     tri_part,
+                    support: self.supports.get(&id).cloned(),
                 })
             }
             other => Err(format!(
@@ -2293,6 +2332,10 @@ impl SceneSession {
                     let obj_id = format!("{}_{}_{}", prefix, self.inst_counter, idx);
                     let rot = rots.as_ref().and_then(|r| r.get(idx).copied()).unwrap_or([0.0; 3]);
                     let scale = scales.as_ref().and_then(|s| s.get(idx).copied()).unwrap_or([1.0; 3]);
+                    if self.scene.objects.contains_key(&obj_id) {
+                        self.unlink_supports(&obj_id);
+                    }
+                    self.scene.editable_booleans.remove(&obj_id);
                     self.scene.objects.insert(
                         obj_id.clone(),
                         SceneObject {
@@ -2943,6 +2986,7 @@ impl SceneSession {
                 let par = a.str_or(1, "parent", "")?;
                 if let Some(o) = self.scene.objects.get_mut(&child) {
                     o.parent = Some(par);
+                    self.unlink_supports(&child);
                 }
                 Ok(Value::Unit)
             }
@@ -2960,7 +3004,9 @@ impl SceneSession {
                 for oid in self.part_children(&id) {
                     self.scene.objects.remove(&oid);
                 }
+                self.unlink_supports(&id);
                 self.scene.objects.remove(&id);
+                self.scene.editable_booleans.remove(&id);
                 Ok(Value::Unit)
             }
             unknown => {
@@ -3031,6 +3077,9 @@ impl SceneSession {
             }
         }
 
+        // Placement operators translate the mesh. Apply their actual displacement to its
+        // Boolean operands too without duplicating the placement rules.
+        let before_placement = part.prepare_boolean_step(op);
         match op {
             "bevel" => {
                 let amt = a.f64_or(0, "amount", 0.05)?;
@@ -3052,36 +3101,32 @@ impl SceneSession {
                 let ratio = a.f64_or(0, "ratio", 0.5)?;
                 part.mesh = decimate_mesh(&part.mesh, ratio);
             }
-            "cut" | "sub" | "diff" => {
-                let tool =
-                    self.resolve_mesh_part(a.get(0, "tool").ok_or("cut requires a tool mesh")?.clone(), "cut")?;
-                if let Some(at_val) = a.kw.get("at") {
-                    for p in parse_vec3_list(at_val, "cut.at")? {
+            "cut" | "sub" | "diff" | "union" | "add" | "intersect" => {
+                let (name, operation) = match op {
+                    "union" | "add" => ("union", CsgOp::Union),
+                    "intersect" => ("intersect", CsgOp::Intersect),
+                    _ => ("cut", CsgOp::Difference),
+                };
+                let value = a.get(0, "tool").ok_or_else(|| format!("{name} requires a tool mesh"))?;
+                let tool = self.resolve_mesh_part(value.clone(), name)?;
+                let at = a.kw.get("at").filter(|_| operation != CsgOp::Intersect);
+                let offsets = match at {
+                    Some(v) => parse_vec3_list(v, &format!("{name}.at"))?,
+                    None => vec![[0.0; 3]],
+                };
+                if a.bool_or(99, "editable", true)? {
+                    part.record_boolean(operation, &tool.mesh, &offsets);
+                } else {
+                    part.boolean_stack = None;
+                }
+                if at.is_some() {
+                    for p in offsets {
                         let moved = tool.mesh.transformed(&Mat4::from_translation(Vec3::from_array(p)));
-                        part.mesh = csg_boolean(&part.mesh, &moved, CsgOp::Difference);
+                        part.mesh = csg_boolean(&part.mesh, &moved, operation);
                     }
                 } else {
-                    part.mesh = csg_boolean(&part.mesh, &tool.mesh, CsgOp::Difference);
+                    part.mesh = csg_boolean(&part.mesh, &tool.mesh, operation);
                 }
-            }
-            "union" | "add" => {
-                let tool =
-                    self.resolve_mesh_part(a.get(0, "tool").ok_or("union requires a tool mesh")?.clone(), "union")?;
-                if let Some(at_val) = a.kw.get("at") {
-                    for p in parse_vec3_list(at_val, "union.at")? {
-                        let moved = tool.mesh.transformed(&Mat4::from_translation(Vec3::from_array(p)));
-                        part.mesh = csg_boolean(&part.mesh, &moved, CsgOp::Union);
-                    }
-                } else {
-                    part.mesh = csg_boolean(&part.mesh, &tool.mesh, CsgOp::Union);
-                }
-            }
-            "intersect" => {
-                let tool = self.resolve_mesh_part(
-                    a.get(0, "tool").ok_or("intersect requires a tool mesh")?.clone(),
-                    "intersect",
-                )?;
-                part.mesh = csg_boolean(&part.mesh, &tool.mesh, CsgOp::Intersect);
             }
             "merge" => {
                 let tool = self.resolve_mesh_part(a.get(0, "tool").ok_or("merge requires a mesh")?.clone(), "merge")?;
@@ -3118,7 +3163,7 @@ impl SceneSession {
                     ]
                 };
                 let q = Quat::from_euler_xyz_deg(v);
-                part.mesh.transform(&q.to_mat4());
+                part.transform_with_operands(&q.to_mat4());
             }
             "scale" => {
                 let s = if a.pos.len() == 3 {
@@ -3132,7 +3177,7 @@ impl SceneSession {
                 } else {
                     [1.0, 1.0, 1.0]
                 };
-                part.mesh.transform(&Mat4::from_scale(Vec3::from_array(s)));
+                part.transform_with_operands(&Mat4::from_scale(Vec3::from_array(s)));
             }
             "fit" => {
                 let target = a.f64_or(0, "size", 1.0)?;
@@ -3161,6 +3206,7 @@ impl SceneSession {
             }
             "ground" => {
                 snap_to_ground(&mut part.mesh);
+                part.support = None;
             }
             "on" | "stack" => {
                 let target_v = a.get(0, "target").ok_or("on() requires a target object")?;
@@ -3168,6 +3214,11 @@ impl SceneSession {
                 let gap = a.f64_or(1, "gap", 0.0)?;
                 let center = a.bool_or(2, "center", true)?;
                 place_on(&mut part.mesh, &target_bb, gap, center);
+                part.support = if a.bool_or(3, "follow", true)? && target_bb.is_valid() {
+                    self.support(target_v, center)
+                } else {
+                    None
+                };
             }
             "align" => {
                 let target_v = a.get(0, "target").ok_or("align() requires a target object")?;
@@ -3180,6 +3231,7 @@ impl SceneSession {
                 }
                 if let Some(v) = a.kw.get("z") {
                     align_axis(&mut part.mesh, &target_bb, 2, AlignMode::from_name(&v.as_str("z")?));
+                    part.support = None;
                 }
             }
             "beside" => {
@@ -3190,6 +3242,9 @@ impl SceneSession {
                 let sign = if dir_s.starts_with('-') { -1.0 } else { 1.0 };
                 let axis = parse_axis(dir_s.trim_start_matches(['+', '-']));
                 place_beside(&mut part.mesh, &target_bb, axis, sign, gap);
+                if axis == 2 {
+                    part.support = None;
+                }
             }
             "mat" | "material" => {
                 let preset_name = a.str_or(0, "name", "studio_clay")?;
@@ -3368,6 +3423,11 @@ impl SceneSession {
                 ];
                 return Err(unknown_with_hint("pipe operator", unknown, KNOWN));
             }
+        }
+
+        if let (Some(before), Some(stack)) = (before_placement, &mut part.boolean_stack) {
+            let delta = Vec3::from_array(part.mesh.positions[0]) - before;
+            stack.transform(&Mat4::from_translation(delta));
         }
 
         if part.parts.len() > 1 {
