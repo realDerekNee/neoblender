@@ -24,6 +24,12 @@ npx --offline neoblender skill        # DSL cheatsheet for agents
 Flags and printed lines match `neoblender eval` (`LINT:`, `EXPORT`, `STUDIO`, `SCENE:` ..., errors as
 `error: L3: ...` with exit code 1).
 
+Use `eval --require-expect` to write outputs only if at least one `expect(...)` was
+declared and every check passed. Both `evaluate` and `Scene.eval` support
+`{ requireExpect: true }`. A rejected change leaves the session intact, even on reset.
+The default returns `expect` and `expect_text` when checks exist. GLB export samples
+IK to joint rotations and leaves editable IK targets in the session.
+
 ## Library
 
 ```js

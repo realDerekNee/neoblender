@@ -28,7 +28,7 @@ USAGE:
     --samples N --no-denoise --look agx|standard --exposure EV`
         : ''
     }
-    --width N --height N --frame F --lint --json
+    --width N --height N --frame F --lint --require-expect --json
 
   neoblender skill         Print the agent DSL cheatsheet (SKILL.md)
   neoblender --version
@@ -57,7 +57,7 @@ function cmdEval(args) {
   const outs = [];
   let studioOut = null, view = 'quad', filmstripOut = null, svgOut = null, ptOut = null;
   let width = 800, height = 600, samples = 12, frame;
-  let noDenoise = false, look = 'agx', exposure = 0, doLint = false, json = false;
+  let noDenoise = false, look = 'agx', exposure = 0, doLint = false, requireExpect = false, json = false;
 
   const num = (v, d) => {
     const n = Number.parseInt(v, 10);
@@ -88,6 +88,7 @@ function cmdEval(args) {
         throw new NeoBlenderError(`unknown view transform '${look}' (agx|standard)`, 'eval');
       }
     } else if (a === '--exposure' && hasVal) exposure = Number.parseFloat(args[++i]) || 0;
+    else if (a === '--require-expect') requireExpect = true;
     else if (a === '--lint') doLint = true;
     else if (a === '--json') json = true;
     else if (scriptPath === null) scriptPath = a;
@@ -117,14 +118,12 @@ function cmdEval(args) {
 
   const scene = new Scene();
   const tEval = performance.now();
-  const r = scene.eval(src);
+  const r = scene.eval(src, { requireExpect });
   const evalMs = performance.now() - tEval;
 
-  if (doLint) {
-    const l = scene.lint({ width, height });
-    if (!l.clean) console.log(l.cliText);
-    else if (!json) console.log(l.cliText);
-  }
+  const lint = doLint ? scene.lint({ width, height }) : undefined;
+  if (!json && lint) console.log(lint.cliText);
+  if (!json && r.expect_text) console.log(r.expect_text);
   for (const o of outs) {
     const bytes = scene.glb();
     writeOut(o, bytes);
@@ -158,7 +157,7 @@ function cmdEval(args) {
   }
 
   if (json) {
-    console.log(JSON.stringify({ ok: true, eval_ms: evalMs, total_ms: performance.now() - t0, summary: r.summary }));
+    console.log(JSON.stringify({ ok: true, eval_ms: evalMs, total_ms: performance.now() - t0, summary: r.summary, expect: r.expect, lint }));
   } else {
     process.stdout.write(r.text);
     console.log(`DONE: eval=${evalMs.toFixed(2)}ms total=${(performance.now() - t0).toFixed(2)}ms`);
@@ -190,6 +189,8 @@ async function main() {
 }
 
 main().catch((e) => {
-  console.error(`error: ${e instanceof Error ? e.message : String(e)}`);
+  if (process.argv.includes('--json') && e instanceof Error && e.message.startsWith('EXPECT')) {
+    console.log(JSON.stringify({ ok: false, error: { code: 'EXPECT', message: e.message } }));
+  } else console.error(`error: ${e instanceof Error ? e.message : String(e)}`);
   process.exit(1);
 });

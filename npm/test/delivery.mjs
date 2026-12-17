@@ -1,0 +1,50 @@
+// Run with node test/delivery.mjs after building the WASM package.
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { evaluate, init, Scene } from '../index.js';
+
+const plate = 'plate = cube(1) | ground()\nknob = cube(0.1) | on(plate)\nexpect("touch", knob, plate)';
+const gap = 'knob = knob | move(0,0,0.002)';
+await init();
+const scene = new Scene();
+try {
+  assert.equal(scene.eval(plate, { requireExpect: true }).expect.passed, 1);
+  const edit = { reset: false, requireExpect: true };
+  assert.equal(scene.eval('plate = plate | scale(1,1,2)', edit).expect.passed, 1);
+  const accepted = scene.glb();
+  assert.throws(() => scene.eval(gap, edit), /2\.00 mm apart/);
+  assert.throws(() => scene.eval('x = cube(1)', { requireExpect: true }), /no expect/);
+  assert.deepEqual(scene.glb(), accepted);
+} finally {
+  scene.free();
+}
+const loose = await evaluate(plate + '\n' + gap);
+assert.equal(loose.expect.failed, 1);
+assert.match(loose.expect_text, /2\.00 mm apart/);
+await assert.rejects(evaluate(plate + '\n' + gap, { requireExpect: true }), /2\.00 mm apart/);
+
+const dir = mkdtempSync(join(tmpdir(), 'nb-delivery-'));
+try {
+  const out = join(dir, 'test.glb');
+  const cli = fileURLToPath(new URL('../bin/neoblender.js', import.meta.url));
+  const run = (input) => spawnSync(process.execPath,
+    [cli, 'eval', '-', '--require-expect', '--json', '--lint', '--out', out], { input, encoding: 'utf8' });
+  writeFileSync(out, 'kept');
+  for (const input of ['a = cube(1)', plate + '\n' + gap]) {
+    const r = run(input);
+    assert.equal(r.status, 1, r.stderr);
+    assert.equal(JSON.parse(r.stdout).error.code, 'EXPECT');
+    assert.equal(readFileSync(out, 'utf8'), 'kept');
+  }
+  const ok = run(plate);
+  assert.equal(ok.status, 0, ok.stderr);
+  assert.equal(JSON.parse(ok.stdout).expect.passed, 1);
+  assert.equal(readFileSync(out).subarray(0, 4).toString(), 'glTF');
+} finally {
+  rmSync(dir, { recursive: true, force: true });
+}
+console.log('Node/WASM delivery checks passed');

@@ -89,8 +89,10 @@ export class Scene {
   }
 
   /** Evaluate DSL. Returns `{summary, delta, text, delta_text}`; `text` is what the CLI prints. */
-  eval(src, { reset = true } = {}) {
-    return JSON.parse(call(() => this._s.eval(String(src), reset)));
+  eval(src, { reset = true, requireExpect = false } = {}) {
+    if (typeof requireExpect !== 'boolean') throw new TypeError('requireExpect must be a boolean');
+    return JSON.parse(call(() => requireExpect
+      ? this._s.evalGuarded(String(src), reset) : this._s.eval(String(src), reset)));
   }
 
   /** Scene summary (objects with material, triangle count, watertightness, bounds). */
@@ -178,10 +180,11 @@ export async function evaluate(src, opts = {}) {
   await init();
   const s = new Scene();
   try {
-    const r = s.eval(src);
+    const r = s.eval(src, { requireExpect: opts.requireExpect });
     const width = opts.width ?? 800;
     const height = opts.height ?? 600;
     const out = { summary: r.summary, text: r.text, materials: s.materials() };
+    if (r.expect) Object.assign(out, { expect: r.expect, expect_text: r.expect_text });
     if (opts.lint !== false) out.lint = s.lint({ width, height });
     if (opts.glb !== false) out.glb = s.glb();
     if (opts.render) {
