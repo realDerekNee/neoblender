@@ -23,6 +23,7 @@ import bpy, json, math, os, sys, time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from legacy import modernize  # noqa: E402
+from portal import apply as apply_portals, find as find_portals  # noqa: E402
 
 import numpy as np
 
@@ -480,6 +481,14 @@ alpha_mats = {n for n, m in mats.items() if uses_transparency(m)}
 for n in alpha_mats:
     kinds[n] = "bake"
 bake_mats = {n for n, k in kinds.items() if k == "bake"}
+# Sky portals (window cards lighting the room with the sky): found now, while the slots still hold the original
+# materials; they light the bakes and give way to the world afterwards (portal.py).
+try:
+    # Cards hidden from the camera (only lighting) count too.
+    portals = find_portals([o for o in sc.objects if o.type == "MESH" and renders(o) and o.data.polygons])
+except Exception as e:  # a check that fails leaves the scene as it was
+    portals = None
+    note(f"sky portal check skipped: {e}")
 note("materials: " + ", ".join(f"{k} {sum(1 for v in kinds.values() if v == k)}" for k in ("const", "image", "bake")))
 
 needs_atlas = []
@@ -1299,6 +1308,14 @@ for img in bpy.data.images:
             img.scale(max(1, int(img.size[0] * s)), max(1, int(img.size[1] * s)))
         except Exception as e:
             note(f"resize {img.name}: {e}")
+
+if portals:
+    try:
+        _msg = apply_portals(sc, portals, meshes)
+    except Exception as e:
+        _msg = f"sky portal left as baked: {e}"
+    if _msg:
+        note(_msg)
 
 # ------------------------------------------------------------------ world, probe
 w = sc.world
