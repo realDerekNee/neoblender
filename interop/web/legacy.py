@@ -100,11 +100,23 @@ def _feed(nt, src, dst, kind):
         dst.default_value = _value(src, kind)
 
 
+def _specular_only(node):
+    """A Glossy/Anisotropic layer that adds a highlight rather than a metal: white or grey colour, or a texture
+    (old files feed specular maps there). Saturated colours (gold, copper) stay metals."""
+    c = node.inputs.get("Color")
+    if c is None or c.links:
+        return True
+    r, g, b = tuple(c.default_value)[:3]
+    return max(r, g, b) - min(r, g, b) < 0.1
+
+
 class _Builder:
     def __init__(self, mat):
         self.mat = mat
         self.nt = mat.node_tree
         self.made = []
+        # Principled nodes standing for a dielectric highlight layer: they add specular, not colour.
+        self.spec = set()
 
     def principled(self, **values):
         p = self.nt.nodes.new("ShaderNodeBsdfPrincipled")
@@ -157,6 +169,22 @@ class _Builder:
             p = self.principled()
             add = k == "ShaderNodeAddShader"
             fac = None if add else node.inputs[0]
+            # Diffuse + a highlight layer (the classic old material): colour and metalness come from the diffuse
+            # side, roughness from the highlight; mixing a white "metal" in turned wood grey.
+            sa_spec, sb_spec = a.name in self.spec, b.name in self.spec
+            if sa_spec != sb_spec:
+                base, gloss = (b, a) if sa_spec else (a, b)
+                for name, kind in CARRIED:
+                    src = gloss if name == "Roughness" else base
+                    _feed(self.nt, src.inputs[name], p.inputs[name], kind)
+                p.inputs["Specular IOR Level"].default_value = 0.5
+                for s_ in (base, gloss):
+                    if s_.inputs["Normal"].links:
+                        self.nt.links.new(s_.inputs["Normal"].links[0].from_socket, p.inputs["Normal"])
+                        break
+                return p
+            if sa_spec and sb_spec:
+                self.spec.add(p.name)
             for name, kind in CARRIED:
                 sa, sb = a.inputs[name], b.inputs[name]
                 if not sa.links and not sb.links and not add and not (fac is not None and fac.links):
@@ -189,7 +217,12 @@ class _Builder:
             if "Roughness" not in ins or k == "ShaderNodeBsdfDiffuse":
                 p.inputs["Roughness"].default_value = 1.0
         elif kind == "glossy":
-            p.inputs["Metallic"].default_value = 1.0
+            if _specular_only(node):
+                p.inputs["Metallic"].default_value = 0.0
+                p.inputs["Specular IOR Level"].default_value = 0.5
+                self.spec.add(p.name)
+            else:
+                p.inputs["Metallic"].default_value = 1.0
         elif kind == "glass":
             p.inputs["Transmission Weight"].default_value = 1.0
             if "IOR" in ins:
