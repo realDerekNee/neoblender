@@ -65,6 +65,8 @@ jobs:
         run: cargo test --release --workspace --exclude neoblender-bridge
       - name: Build release CLI binary
         run: cargo build --release -p neoblender-cli --bin neoblender
+      - name: Verify incremental placement, protected outputs and GLB animation
+        run: python3 bench/agent_delivery.py --runs 1 --out /tmp/nb-delivery
       - name: Smoke test native bpy entry
         run: ./target/release/neoblender bpy examples/05_bpy_compat.py --native-only --out /tmp/native.glb
       - name: Smoke test CLI on showcase scenes

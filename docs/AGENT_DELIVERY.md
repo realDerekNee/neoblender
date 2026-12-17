@@ -1,0 +1,102 @@
+# Editing a scene and verifying the result
+
+## Keep a stack together
+
+```python
+units("m")
+plate = box(0.16,0.09,0.008) | cut(cyl(0.004,0.02,segs=32), at=[(-0.065,-0.03,0),(-0.065,0.03,0),(0.065,-0.03,0),(0.065,0.03,0)]) | ground()
+knob = cyl(0.018,0.016,segs=48) | on(plate)
+expect("touch", knob, plate)
+expect("watertight", plate)
+```
+
+Save this as `plate.nb` and run `neoblender eval plate.nb --require-expect --out plate.glb --json`.
+To keep editing, send the same code to MCP `nb_eval` with `reset: true`. Try these subsequent
+calls in order, each with `require_expect: true` and no reset.
+
+| Code | What to check |
+| --- | --- |
+| `plate = plate \| scale(1,1,2)` | The knob bottom moves from 8 mm to 16 mm. |
+| `knob = knob \| move(0,0,0.002)` | A 2 mm gap violates the contact check. The edit rolls back and leaves existing outputs alone. |
+| `plate = plate \| move(0.02,0,0)` | Both parts move 20 mm in X. The knob is still touching the plate. |
+
+Use `nb_observe` with `{"mode":"part","part":"knob"}` to see the support and axes.
+`on` and `stack` follow changes to the top center of a named support's world bounds.
+This preserves gaps, explicit displacements and translation key offsets through nested stacks.
+Setting `center=false` tracks Z only. Setting `follow=false` places once. Cycles reject the edit.
+Grounding a part detaches it. Deleting a support releases direct children.
+
+Links live in the DSL session and its snapshots. They apply to unparented, unrigged parts.
+Re-evaluate the source to reconstruct links. Exported meshes contain the resolved transforms.
+For motion during animation playback, use parenting or animation tracks. Sloped surfaces,
+overhangs and holes can make a bounding-box placement miss the intended contact. Check it with
+`expect("touch", ...)` or a specific clearance check.
+
+## Guard outputs
+
+| Interface | Require successful checks |
+| --- | --- |
+| Native or Node CLI | `eval --require-expect` |
+| MCP | `nb_eval` with `require_expect: true` |
+| JavaScript | `scene.eval(code, {reset: false, requireExpect: true})` or `evaluate(code, {requireExpect: true})` |
+
+By default, failed checks are diagnostic. With the guard, missing or failing expectations
+reject the script before export or rendering. Native CLI JSON reports `error.code = "EXPECT"`.
+The MCP and JavaScript sessions restore the previous state even when the call requested a reset.
+Checks run at the timeline start or at their declared frame. The guard covers only declared
+expectations. Lint, later I/O errors and post-export read-back are separate. Check the exit
+status, artifact list and `artifacts[].readback.clean` in native CLI JSON.
+
+## Deliver motion and editable geometry
+
+Native DSL, MCP and WASM bake IK into glTF joint rotations on a copy for export. Static scenes
+can be borrowed directly. The live session retains the original targets. Explicit bpy exports
+keep Blender's action and baking conventions. Native CLI and MCP inspect animation accessors
+in the written GLB. They compare targets, paths, start and end times, and the values at authored
+or baked sample times, accepting equivalent quaternion signs. Extra interpolation samples are
+allowed. The CLI's `readback.animation` lists channel counts, checked keys and end time.
+A viewer showing only the rest pose may still need playback enabled.
+
+Straight, axis-aligned solids with isolated through-cuts can reuse the exact rim vertices.
+Both native bpy and DSL use this path. Blind cuts, side exits, ambiguous profiles and failed
+topology checks use the general 3D Boolean path. There is no polygon reduction tolerance.
+
+With Blender 5.x available, add `--blend plate.blend`. Eligible DSL `cut`, `union` and
+`intersect` steps are recorded on closed, single-material solids. The bridge creates a hidden,
+parented cutter per modifier. For the example above, select the first cutter from the plate's
+modifier in the Outliner and scale its local X and Y by 1.25. The hole diameter becomes 10 mm.
+
+- Each recorded stack allows up to 64 modifiers and 16,384 stored operand triangles.
+  The bridge requires an unshared, visible mesh with up to 32,768 output faces.
+- Image textures, skinning, unsupported topology edits such as later bevels, or
+  `editable=false` can leave a baked mesh. A later eligible Boolean can start a new stack.
+- Before saving, the bridge checks manifold topology, Euler characteristic, area, volume and
+  sampled surfaces in both directions. If replay fails, the native mesh is retained.
+  See the artifact's `details.editable_booleans` and `details.boolean_fallbacks` for accepted stacks
+  and rejected attempts. Operations never recorded have no attempt entry.
+- Keep the source for procedural edits beyond these modifiers. Hidden tools are excluded
+  from the inspector's visible object list and GLB proxy.
+
+## Reproduce the comparison
+
+```sh
+cargo build --release --locked -p neoblender-cli --bin neoblender
+python3 bench/agent_delivery.py --runs 15 --out /tmp/nb-delivery
+```
+
+Add `--baseline /absolute/path/to/previous/neoblender` for an alternating binary comparison.
+Each case discards one warm-up, disables the daemon, and times the complete CLI process including
+file I/O and read-back. The checked case adds materials, camera, four checks, lint and a 640 × 360
+studio preview. Compare the medians and inspect the raw values in `delivery.json`. The expected
+four-hole fixture has 732 triangles including the knob, with 32 segments per hole.
+
+Add `--blender /absolute/path/to/blender` to export, reopen, resize one hole, save again, verify
+the resulting volume and diameters, re-import the GLB and proxy and sample the robot arm in
+a fresh Blender process. Add `--wasm` after [building the npm package](../npm/README.md) to
+include its GLB. The playback check measures the end effector across 61 frames and checks the
+three target waypoints from [the arm example](../examples/03_robot_arm_ik.nb). For an independent
+fallback test, run the following command.
+
+```sh
+blender --background --factory-startup --disable-autoexec --python-exit-code 1 --python neoblender_bridge/test_editable_booleans.py
+```
