@@ -33,6 +33,9 @@ pub struct PartLint {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CameraFramingReport {
     pub camera_id: String,
+    /// Width / height of the picture the framing was judged for (reports from before it existed: 16 / 9).
+    #[serde(default = "sixteen_nine")]
+    pub aspect: f64,
     pub coverage_x: f64,
     pub coverage_y: f64,
     pub clipped_objects: Vec<String>,
@@ -61,6 +64,21 @@ pub struct LintReport {
 
 fn is_meters(u: &Units) -> bool {
     *u == Units::Meters
+}
+
+fn sixteen_nine() -> f64 {
+    16.0 / 9.0
+}
+
+/// `16:9`, `4:3`, `1:1`, ... for a width / height ratio, else `2.39:1`.
+pub fn aspect_label(aspect: f64) -> String {
+    for h in 1..=32u32 {
+        let w = (aspect * h as f64).round();
+        if w >= 1.0 && (w / h as f64 - aspect).abs() <= 1e-3 * aspect {
+            return format!("{}:{}", w as u32, h);
+        }
+    }
+    format!("{aspect:.2}:1")
 }
 
 impl LintReport {
@@ -119,8 +137,9 @@ impl LintReport {
         if let Some(f) = &self.framing {
             if !f.clipped_objects.is_empty() || !f.behind_camera.is_empty() {
                 lines.push(format!(
-                    "FRAME[{}]: cov=({:.0}%x{:.0}%) clipped={:?} behind={:?}{}",
+                    "FRAME[{}, {}]: cov=({:.0}%x{:.0}%) clipped={:?} behind={:?}{}",
                     f.camera_id,
+                    aspect_label(f.aspect),
                     f.coverage_x * 100.0,
                     f.coverage_y * 100.0,
                     f.clipped_objects,

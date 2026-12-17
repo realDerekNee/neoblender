@@ -21,7 +21,7 @@ pub fn default_tolerance(units: Units) -> f64 {
     1e-4 / units.to_meters_scale()
 }
 
-/// Default aspect of `expect("in_frame")`: 16:9, as lint's framing and `cam(..., frame=...)` assume.
+/// Default aspect of `expect("in_frame")`: 16:9, the aspect `cam(..., frame=...)` frames for (`aspect=` to change it).
 pub const DEFAULT_FRAME_ASPECT: f64 = 16.0 / 9.0;
 
 /// Does object id `id` match `pattern`? `*` stands for any run of characters; without one it is the exact id.

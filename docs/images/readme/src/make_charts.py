@@ -21,15 +21,17 @@ SCENE_NAMES = {
            "robot": "机械臂", "flange": "精密法兰", "pavilion": "展亭"},
 }
 # Speed-up over Cycles at equal quality, tiers = NeoBlender's own-reference PSNR at 4 / 16 / 128 spp.
-# Mac: round 16 eq/REPORT.md (regenerated 12-06 after the nvidia-r5-metal merge re-ran glass, caustics and
-#      turntable on the NeoBlender side), Mac mini M4 Pro,
+# Mac: glass, caustics: round 16 eq/REPORT.md (regenerated 12-06 after the nvidia-r5-metal merge re-ran them on the
+#      NeoBlender side); turntable, robot, flange, pavilion: re-run 12-16 after their camera / bolt change
+#      (neoblender-reports/reframe-1216/eq/REPORT.md, v0.2-dev e7f56da + the new examples), Mac mini M4 Pro,
 #      NeoBlender Metal vs Cycles Metal (Blender 5.3.0), 1280x720.
 MAC = {
-    "glass": (5.37, 3.38, 2.03), "caustics": (5.33, 3.40, 1.48), "turntable": (5.08, 4.34, 3.08),
-    "robot": (8.15, 4.75, 2.67), "flange": (6.91, 3.73, 1.98), "pavilion": (5.26, 2.36, 1.17),
+    "glass": (5.37, 3.38, 2.03), "caustics": (5.33, 3.40, 1.48), "turntable": (6.05, 4.49, 2.71),
+    "robot": (7.38, 4.20, 2.23), "flange": (7.09, 3.82, 2.08), "pavilion": (5.76, 2.30, 1.26),
 }
 # NVIDIA: round 3 report (neoblender-nvidia/results/round3/REPORT_zh.md), RTX PRO 6000 Blackwell,
-#         NeoBlender OptiX+CUDA vs Cycles OptiX, 1280x720, commit 3527c95.
+#         NeoBlender OptiX+CUDA vs Cycles OptiX, 1280x720, commit 3527c95 (turntable, robot, flange and pavilion
+#         with their earlier cameras / bolts: not re-run on NVIDIA).
 NV = {
     "glass": (5.6, 4.2, 3.5), "caustics": (5.1, 4.5, 5.7), "turntable": (4.6, 5.0, 4.3),
     "robot": (7.1, 6.2, 3.5), "flange": (5.5, 4.1, 3.2), "pavilion": (5.4, 4.5, 3.2),

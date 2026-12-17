@@ -109,9 +109,11 @@ pub mod core {
             serde_json::to_string(&self.session.scene.materials).unwrap_or_default()
         }
 
-        /// `{"clean", "text", "cli_text", "report"}`; `cli_text` is the CLI's `--lint` line(s).
-        pub fn lint_json(&self) -> String {
-            let lint = self.session.lint(true);
+        /// `{"clean", "text", "cli_text", "report"}`; `cli_text` is the CLI's `--lint` line(s) for the same size.
+        pub fn lint_json(&self, width: Option<u32>, height: Option<u32>) -> String {
+            // Framing for a width x height picture; without one, the CLI's default 800 x 600 (as `cli_text`).
+            let (w, h) = (width.unwrap_or(800).max(1), height.unwrap_or(600).max(1));
+            let lint = self.session.lint(true, w as f64 / h as f64);
             let text = lint.to_compact_text();
             let cli_text = if text.is_empty() {
                 "LINT: CLEAN".to_string()
@@ -269,9 +271,10 @@ impl Session {
         self.core.materials_json()
     }
 
+    /// Lint JSON; framing is judged for a `width` x `height` picture (default 800 x 600, the CLI's).
     #[wasm_bindgen(js_name = lintJson)]
-    pub fn lint_json(&self) -> String {
-        self.core.lint_json()
+    pub fn lint_json(&self, width: Option<u32>, height: Option<u32>) -> String {
+        self.core.lint_json(width, height)
     }
 
     /// Binary glTF of the scene (byte-identical to `neoblender eval --out x.glb`).

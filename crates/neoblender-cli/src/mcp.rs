@@ -8,6 +8,9 @@ use neoblender_render::{
     render_video_mp4, PathTraceOptions, StudioOptions, StudioView, VideoMode,
 };
 
+/// Width / height of MCP's previews and renders when the call gives no size (512 x 512): what lint frames for.
+const MCP_PICTURE_ASPECT: f64 = 1.0;
+
 /// Scene as handed to Blender: cameras resolved and world baked so Cycles matches the path tracer.
 fn blender_scene(scene: &neoblender_ir::Scene, frame: f64, aspect: f64) -> neoblender_ir::Scene {
     let ev = evaluate_frame(scene, frame);
@@ -262,7 +265,8 @@ fn dispatch_tool(
             }
 
             if do_lint {
-                let lint = session.lint(true);
+                // Framing for MCP's own pictures (previews and renders default to 512 x 512).
+                let lint = session.lint(true, MCP_PICTURE_ASPECT);
                 let ltxt = lint.to_compact_text();
                 if !ltxt.is_empty() {
                     text.push_str("\nLINT:\n");
@@ -392,7 +396,7 @@ fn dispatch_tool(
             let text = match mode {
                 "full" => neoblender_ir::SceneSummary::from_scene(&session.scene).to_compact_text(),
                 "lint" => {
-                    let lint = session.lint(true);
+                    let lint = session.lint(true, MCP_PICTURE_ASPECT);
                     let t = lint.to_compact_text();
                     if t.is_empty() {
                         "LINT: CLEAN (0 issues)".into()
