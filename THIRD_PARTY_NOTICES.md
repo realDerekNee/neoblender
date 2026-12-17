@@ -80,5 +80,11 @@ with the Angstrom aerosol relation, Bruneton's transmittance parameterisation, H
 multiple-scattering approximation, Wyman, Sloan and Shirley's analytic fit of the CIE 1931 colour matching functions,
 and Koschmieder's visibility law.
 
+The lens and film look (`look(...)` in the DSL; `crates/neoblender-render/src/look.rs`) follows the idea of angelo's
+Camera Look: lens and film stages chained in physical order, lens first (chromatic aberration, vignetting), then film
+(halation, grain), working the same with every renderer. Only the idea was borrowed, from angelo's public design
+document (`doc/angelo/camera_look.rst`); the stages, their maths and the presets are NeoBlender's own, and no angelo
+source code or text was copied.
+
 angelo (<https://github.com/call-me-sensei-app/angelo>) is Copyright Hyperbond Studio Pte. Ltd. (Call Me Sensei)
 and, as a whole, licensed under the GNU General Public License, version 3 or later.

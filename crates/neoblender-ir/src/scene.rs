@@ -693,6 +693,9 @@ pub struct Environment {
     /// Aerial perspective of still renders: distant surfaces fade toward the world's horizon colour.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub haze: Option<Haze>,
+    /// `look(...)`: lens and film stages applied to the finished path-traced picture.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub look: Option<LookSettings>,
 }
 
 /// A clear sky lit by one sun (see [`crate::sky`]): Rayleigh air, Mie aerosol and ozone, with multiple scattering.
@@ -731,6 +734,43 @@ pub struct Haze {
     pub fog_visibility: f32,
     /// Scale height of the ground fog.
     pub fog_height: f32,
+}
+
+/// `look(...)`: lens (chromatic aberration, vignetting) then film (halation, grain) on the finished picture
+/// (`neoblender_render::look`). Every amount is 0..1, 0 = off.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct LookSettings {
+    pub vignette: f32,
+    pub chromatic: f32,
+    pub halation: f32,
+    pub grain: f32,
+}
+
+impl LookSettings {
+    /// Preset names `look(...)` accepts: `subtle` (also the default of `look()`) and `cinema`.
+    pub const PRESET_NAMES: &'static [&'static str] = &["subtle", "cinema"];
+
+    pub fn preset(name: &str) -> Option<Self> {
+        match name.to_ascii_lowercase().as_str() {
+            "subtle" | "default" => Some(Self {
+                vignette: 0.2,
+                chromatic: 0.0,
+                halation: 0.15,
+                grain: 0.15,
+            }),
+            "cinema" | "film" | "cinematic" => Some(Self {
+                vignette: 0.35,
+                chromatic: 0.3,
+                halation: 0.5,
+                grain: 0.3,
+            }),
+            _ => None,
+        }
+    }
+
+    pub fn is_off(&self) -> bool {
+        self.vignette <= 0.0 && self.chromatic <= 0.0 && self.halation <= 0.0 && self.grain <= 0.0
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -779,6 +819,7 @@ impl Default for Environment {
             fog_anisotropy: 0.0,
             sky: None,
             haze: None,
+            look: None,
         }
     }
 }

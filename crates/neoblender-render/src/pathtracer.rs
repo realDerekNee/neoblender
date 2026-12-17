@@ -3266,6 +3266,20 @@ pub fn render_pathtrace_with_stats(
     frame: &EvaluatedFrame,
     opts: &PathTraceOptions,
 ) -> (ImageBuffer, PathTraceStats) {
+    let (mut img, stats) = render_pathtrace_traced(scene, frame, opts);
+    if let Some(look) = &scene.environment.look {
+        crate::look::apply_look(&mut img, look, opts.seed);
+    }
+    (img, stats)
+}
+
+/// The path-traced picture before `look(...)` (applied by [`render_pathtrace_with_stats`] for stills and by the
+/// video writer per frame).
+fn render_pathtrace_traced(
+    scene: &Scene,
+    frame: &EvaluatedFrame,
+    opts: &PathTraceOptions,
+) -> (ImageBuffer, PathTraceStats) {
     let t0 = Instant::now();
     let w = opts.width.max(1);
     let h = opts.height.max(1);
@@ -4857,7 +4871,8 @@ impl AnimSequenceRenderer {
         self.stats.tone_ms = postprocess.tone_ms;
         self.sync_gpu_stats();
         img.unwrap_or_else(|_| {
-            render_pathtrace(
+            // Without `look(...)`: callers of animation frames apply it per frame (see video.rs).
+            render_pathtrace_traced(
                 scene,
                 frame,
                 &PathTraceOptions {
@@ -4869,6 +4884,7 @@ impl AnimSequenceRenderer {
                     ..Default::default()
                 },
             )
+            .0
         })
     }
 
