@@ -527,6 +527,27 @@ def pack_atlas(objs):
         # smart_project fills 0..1 per object: give every island the same texel density first.
         bpy.ops.uv.select_all(action="SELECT")
         bpy.ops.uv.average_islands_scale()
+        # average_islands_scale measures each mesh in its own space: objects shrunk by their transform (Cozy
+        # Kitchen's ropes at 0.003) took most of the page and the scaled-up ground and walls got under a texel.
+        # Each object's islands are scaled by its transform's size, so texels follow world area.
+        bpy.ops.object.mode_set(mode="OBJECT")
+        done_me = set()
+        for o in objs:
+            if o.data in done_me:
+                continue
+            done_me.add(o.data)
+            ws = abs(o.matrix_world.to_3x3().determinant()) ** (1 / 3)
+            if not np.isfinite(ws) or ws <= 0 or abs(ws - 1) < 1e-3:
+                continue
+            uv = o.data.uv_layers["nb_atlas"].data
+            a = np.empty(len(uv) * 2, dtype=np.float32)
+            uv.foreach_get("uv", a)
+            a = a.reshape(-1, 2)
+            c = a.mean(axis=0)
+            uv.foreach_set("uv", ((a - c) * ws + c).ravel())
+        bpy.ops.object.mode_set(mode="EDIT")
+        bpy.ops.mesh.select_all(action="SELECT")
+        bpy.ops.uv.select_all(action="SELECT")
         if DENSITY_PATH and sc.camera:
             # Spend texels where the film camera goes: near walls stay sharp, the far range takes few.
             bpy.ops.object.mode_set(mode="OBJECT")
@@ -543,9 +564,7 @@ def pack_atlas(objs):
             bpy.ops.mesh.select_all(action="SELECT")
             bpy.ops.uv.select_all(action="SELECT")
 
-    def pack(scaled):
-        kw = (dict(margin_method="SCALED", margin=0.003, shape_method="CONCAVE") if scaled else
-              dict(margin_method="FRACTION", margin=(MARGIN + 2) / ATLAS, shape_method="AABB"))
+    def pack(kw):
         try:
             bpy.ops.uv.pack_islands(udim_source="CLOSEST_UDIM", rotate=True, scale=True, **kw)
         except TypeError:
@@ -563,18 +582,36 @@ def pack_atlas(objs):
     def fits(lo, hi):
         return lo.min() >= -2e-3 and hi.max() <= 1 + 2e-3
 
-    # A fixed pixel margin around every island, unless there are too many islands for it: with hundreds of
-    # objects (chairs made real) it no longer fits one tile and the packer spills into others (islands up to
-    # u 2.9), which the 0..1 bakes wrap onto each other. Busy pages get margins that scale with each island.
-    busy = len(objs) > 150
+    # A fixed pixel margin around every island. With hundreds of objects (chairs made real) the default one no
+    # longer fits a tile and the packer spills into others (islands up to u 2.9), which the 0..1 bakes wrap
+    # onto each other: smaller pixel margins and convex island shapes next. Margins that scale with each
+    # island are the last resort: on Cozy Kitchen's 2,000 objects they left 96% of the page empty and walls
+    # under a texel.
+    tries = [dict(margin_method="FRACTION", margin=(MARGIN + 2) / ATLAS, shape_method="AABB")]
+    tries += [dict(margin_method="FRACTION", margin=px / ATLAS, shape_method="CONVEX") for px in (4, 2, 1)]
+    tries += [dict(margin_method="SCALED", margin=0.003, shape_method="CONCAVE")]
     unwrap()
-    uvs, lo, hi = pack(scaled=busy)
-    if not fits(lo, hi) and not busy:
-        unwrap()
-        uvs, lo, hi = pack(scaled=True)
-        busy = True
-    if busy:
-        note(f"atlas page of {len(objs)} objects packed with island-scaled margins")
+    bpy.ops.object.mode_set(mode="OBJECT")
+    start = []
+    for o in objs:
+        d = o.data.uv_layers["nb_atlas"].data
+        a = np.empty(len(d) * 2, dtype=np.float32)
+        d.foreach_get("uv", a)
+        start.append(a)
+    for i, kw in enumerate(tries):
+        if i:
+            for o, a in zip(objs, start):
+                o.data.uv_layers["nb_atlas"].data.foreach_set("uv", a)
+        bpy.ops.object.mode_set(mode="EDIT")
+        bpy.ops.mesh.select_all(action="SELECT")
+        bpy.ops.uv.select_all(action="SELECT")
+        uvs, lo, hi = pack(kw)
+        if fits(lo, hi):
+            break
+    if i:
+        note(f"atlas page of {len(objs)} objects packed with {kw['margin_method'].lower()} margins "
+             f"({kw['margin'] * ATLAS:.0f} px)" if kw["margin_method"] == "FRACTION" else
+             f"atlas page of {len(objs)} objects packed with island-scaled margins")
     if not fits(lo, hi):
         # Last resort: a uniform fit into 0..1 keeps islands apart.
         k = (1 - 2 * MARGIN / ATLAS) / float((hi - lo).max())
@@ -1135,6 +1172,32 @@ def denoise(arr, tag):
             bpy.context.window.scene = work
 
 
+def coord_attrs(objs):
+    """nb_obj / nb_gen on the objects' own meshes, as the bake proxy carries them: with CoordSwap on, everything
+    that lights or shades a lightmap bake reads its own Object and Generated coordinates. Returns the undo."""
+    added = []
+    for me in {o.data for o in objs if o.type == "MESH"}:
+        n = len(me.vertices)
+        if not n or "nb_obj" in me.attributes:
+            continue
+        co = np.empty(n * 3, dtype=np.float32)
+        me.vertices.foreach_get("co", co)
+        co = co.reshape(-1, 3)
+        lo, hi = co.min(axis=0), co.max(axis=0)
+        for name, arr in (("nb_obj", co), ("nb_gen", (co - lo) / np.maximum(hi - lo, 1e-6))):
+            a = me.attributes.new(name, "FLOAT_VECTOR", "POINT")
+            a.data.foreach_set("vector", np.ascontiguousarray(arr, dtype=np.float32).ravel())
+        added.append(me)
+
+    def undo():
+        for me in added:
+            for name in ("nb_obj", "nb_gen"):
+                if name in me.attributes:
+                    me.attributes.remove(me.attributes[name])
+
+    return undo
+
+
 lm_set, bake_set = set(lm_objs), set(bake_objs)
 page_lm, page_full, page_maps = [None] * len(pages), [None] * len(pages), [{} for _ in pages]
 page_sss = [bool(sss_mats & {s.material.name for o in objs for s in o.material_slots if s.material}) for objs in pages]
@@ -1144,9 +1207,18 @@ for k, objs in enumerate(pages):
     if not any(o in lm_set for o in objs):
         continue
     proxy, proxy_done = bake_proxy(objs)
+    # Joined into the proxy, a material's Object and Generated coordinates are the proxy's: the Monster's
+    # softboxes, whose strength follows an object-space gradient, gave off almost nothing and the room baked at
+    # a quarter of Cycles' light. The material bakes already read per-part coordinates (CoordSwap); the
+    # lightmap does too, and so does everything around the proxy that lights it.
+    around = [o for o in sc.objects if o.type == "MESH" and o is not proxy and not o.hide_render]
+    undo_attrs = coord_attrs(around)
+    coords = CoordSwap({sl.material for o in around + [proxy] for sl in o.material_slots if sl.material})
     try:
         page_lm[k], page_full[k] = bake_lightmap(proxy, f"_{k}", page_sss[k])
     finally:
+        coords.restore()
+        undo_attrs()
         proxy_done()
     if LM_DENOISE:
         page_lm[k] = denoise(page_lm[k], f"irr{k}")
