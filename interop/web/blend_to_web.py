@@ -21,6 +21,9 @@ for animated objects. Run with --disable-autoexec: scripts embedded in a downloa
 """
 import bpy, json, math, os, sys, time
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from legacy import modernize  # noqa: E402
+
 import numpy as np
 
 T0 = time.time()
@@ -64,6 +67,11 @@ SKY_W = int(arg("--sky-width", "4096"))
 DENSITY_NEAR = float(arg("--density-near", "5"))
 DENSITY_FLOOR = float(arg("--density-floor", "0.06"))
 MARGIN = int(arg("--margin", "8"))
+# Several atlas pages (material maps and lightmap each), objects split between them by surface area, for scenes
+# too big for one: each page gets the full --atlas resolution.
+PAGES = max(1, int(arg("--pages", "1")))
+# Sets built for one camera: the viewer keeps the orbit within this many degrees of the film's view.
+ORBIT_LIMIT = float(arg("--orbit-limit", "0"))
 log = []
 
 
@@ -479,6 +487,91 @@ for o in meshes:
         needs_atlas.append(o)
 
 # ------------------------------------------------------------------ atlas UVs
+def world_area(o):
+    me = o.data
+    n = len(me.polygons)
+    if not n:
+        return 0.0
+    a = np.empty(n, dtype=np.float32)
+    me.polygons.foreach_get("area", a)
+    sx, sy, sz = (abs(v) for v in o.matrix_world.to_scale())
+    return float(a.sum()) * (sx * sy + sy * sz + sx * sz) / 3.0
+
+
+def pack_atlas(objs):
+    """One atlas page: every island at the same texel density, packed into 0..1 of nb_atlas."""
+    bpy.ops.object.select_all(action="DESELECT")
+    for o in objs:
+        o.select_set(True)
+    vl.objects.active = objs[0]
+
+    def unwrap():
+        bpy.ops.object.mode_set(mode="EDIT")
+        # Faces hidden in edit mode are not selected, so they kept their own UVs on top of the packed ones.
+        bpy.ops.mesh.reveal(select=True)
+        bpy.ops.mesh.select_all(action="SELECT")
+        bpy.ops.uv.smart_project(angle_limit=math.radians(60), island_margin=0.0, area_weight=0.0,
+                                 correct_aspect=True, scale_to_bounds=False)
+        # smart_project fills 0..1 per object: give every island the same texel density first.
+        bpy.ops.uv.select_all(action="SELECT")
+        bpy.ops.uv.average_islands_scale()
+        if DENSITY_PATH and sc.camera:
+            # Spend texels where the film camera goes: near walls stay sharp, the far range takes few.
+            bpy.ops.object.mode_set(mode="OBJECT")
+            for o in objs:
+                d = distance_to(o, STOPS)
+                w = min(1.0, max(DENSITY_FLOOR, DENSITY_NEAR / max(d, DENSITY_NEAR)))
+                uv = o.data.uv_layers["nb_atlas"].data
+                a = np.empty(len(uv) * 2, dtype=np.float32)
+                uv.foreach_get("uv", a)
+                a = a.reshape(-1, 2)
+                c = a.mean(axis=0)
+                uv.foreach_set("uv", ((a - c) * w + c).ravel())
+            bpy.ops.object.mode_set(mode="EDIT")
+            bpy.ops.mesh.select_all(action="SELECT")
+            bpy.ops.uv.select_all(action="SELECT")
+
+    def pack(scaled):
+        kw = (dict(margin_method="SCALED", margin=0.003, shape_method="CONCAVE") if scaled else
+              dict(margin_method="FRACTION", margin=(MARGIN + 2) / ATLAS, shape_method="AABB"))
+        try:
+            bpy.ops.uv.pack_islands(udim_source="CLOSEST_UDIM", rotate=True, scale=True, **kw)
+        except TypeError:
+            bpy.ops.uv.pack_islands(rotate=True, margin=kw["margin"])
+        bpy.ops.object.mode_set(mode="OBJECT")
+        uvs = []
+        for o in objs:
+            d = o.data.uv_layers["nb_atlas"].data
+            a = np.empty(len(d) * 2, dtype=np.float32)
+            d.foreach_get("uv", a)
+            uvs.append(a.reshape(-1, 2))
+        allv = np.concatenate(uvs)
+        return uvs, allv.min(axis=0), allv.max(axis=0)
+
+    def fits(lo, hi):
+        return lo.min() >= -2e-3 and hi.max() <= 1 + 2e-3
+
+    # A fixed pixel margin around every island, unless there are too many islands for it: with hundreds of
+    # objects (chairs made real) it no longer fits one tile and the packer spills into others (islands up to
+    # u 2.9), which the 0..1 bakes wrap onto each other. Busy pages get margins that scale with each island.
+    busy = len(objs) > 150
+    unwrap()
+    uvs, lo, hi = pack(scaled=busy)
+    if not fits(lo, hi) and not busy:
+        unwrap()
+        uvs, lo, hi = pack(scaled=True)
+        busy = True
+    if busy:
+        note(f"atlas page of {len(objs)} objects packed with island-scaled margins")
+    if not fits(lo, hi):
+        # Last resort: a uniform fit into 0..1 keeps islands apart.
+        k = (1 - 2 * MARGIN / ATLAS) / float((hi - lo).max())
+        for o, a in zip(objs, uvs):
+            o.data.uv_layers["nb_atlas"].data.foreach_set("uv", ((a - lo) * k + MARGIN / ATLAS).ravel())
+        note(f"atlas page refit into 0..1 (was {lo.round(2).tolist()}..{hi.round(2).tolist()})")
+
+
+pages = []
 if needs_atlas:
     if LIGHTMAP:
         # Lightmaps differ per object: no shared mesh data among lightmapped objects.
@@ -500,41 +593,22 @@ if needs_atlas:
             me.uv_layers.new(name="nb_atlas")
         me.uv_layers["nb_atlas"].active = True
         me.uv_layers[0].active_render = True
-    bpy.ops.object.select_all(action="DESELECT")
-    for o in needs_atlas:
-        o.select_set(True)
-    vl.objects.active = needs_atlas[0]
-    bpy.ops.object.mode_set(mode="EDIT")
-    bpy.ops.mesh.select_all(action="SELECT")
-    bpy.ops.uv.smart_project(angle_limit=math.radians(60), island_margin=0.0, area_weight=0.0,
-                             correct_aspect=True, scale_to_bounds=False)
-    # smart_project fills 0..1 per object: give every island the same texel density first.
-    bpy.ops.uv.select_all(action="SELECT")
-    bpy.ops.uv.average_islands_scale()
+    # Pages: largest surfaces first, each to the page with the least area so far.
+    n_pages = min(PAGES, len(needs_atlas))
+    pages = [[] for _ in range(n_pages)]
+    load = [0.0] * n_pages
+    for o in sorted(needs_atlas, key=world_area, reverse=True):
+        k = load.index(min(load))
+        pages[k].append(o)
+        load[k] += world_area(o)
+    for k, objs in enumerate(pages):
+        pack_atlas(objs)
+        if n_pages > 1:
+            for o in objs:
+                o["nb_page"] = k
+    note(f"atlas UVs for {len(needs_atlas)} objects ({ATLAS}px" + (f", {n_pages} pages)" if n_pages > 1 else ")"))
     if DENSITY_PATH and sc.camera:
-        # Spend texels where the film camera goes: near walls stay sharp, the far range takes few.
-        bpy.ops.object.mode_set(mode="OBJECT")
-        for o in needs_atlas:
-            d = distance_to(o, STOPS)
-            w = min(1.0, max(DENSITY_FLOOR, DENSITY_NEAR / max(d, DENSITY_NEAR)))
-            uv = o.data.uv_layers["nb_atlas"].data
-            a = np.empty(len(uv) * 2, dtype=np.float32)
-            uv.foreach_get("uv", a)
-            a = a.reshape(-1, 2)
-            c = a.mean(axis=0)
-            uv.foreach_set("uv", ((a - c) * w + c).ravel())
-        bpy.ops.object.mode_set(mode="EDIT")
-        bpy.ops.mesh.select_all(action="SELECT")
-        bpy.ops.uv.select_all(action="SELECT")
         note("atlas density follows the camera path")
-    margin = (MARGIN + 2) / ATLAS
-    try:
-        bpy.ops.uv.pack_islands(udim_source="CLOSEST_UDIM", rotate=True, scale=True, margin_method="FRACTION",
-                                margin=margin, shape_method="AABB")
-    except TypeError:
-        bpy.ops.uv.pack_islands(rotate=True, margin=margin)
-    bpy.ops.object.mode_set(mode="OBJECT")
-    note(f"atlas UVs for {len(needs_atlas)} objects ({ATLAS}px)")
 
 
 # ------------------------------------------------------------------ baking helpers
@@ -870,30 +944,70 @@ def const_fallback(v):
 
 
 # ------------------------------------------------------------------ bake material maps
-baked_maps = {}
 lm_info = None
 bake_objs = [o for o in needs_atlas if any(s.material and s.material.name in bake_mats for s in o.material_slots)]
 lm_objs = [o for o in needs_atlas if o.name not in animated] if LIGHTMAP else []
-if needs_atlas:
-    proxy, proxy_done = bake_proxy(needs_atlas)
-    proxy_mats = [s.material for s in proxy.material_slots if s.material]
-    # The lightmap first, on the untouched materials (a diffuse bake after the emission swaps came back
-    # black on some scenes).
-    # ------------------------------------------------------------------ bake the lightmap
-    if lm_objs:
-        # One long GPU bake (a 4K atlas at hundreds of samples) can outlive the GPU watchdog and come back
-        # black: bake in passes of about 200 million samples with different seeds and average them.
-        passes = max(1, math.ceil(ATLAS * ATLAS * LM_SAMPLES / 2.0e8))
-        if BAKE_DEVICE:
-            sc.cycles.device = BAKE_DEVICE
-        lm = None
-        for i in range(passes):
-            sc.cycles.seed = LM_SEED + i
+
+
+def sss_of(m):
+    """Subsurface scattering sets the colour you see (Blender 4+ counts the scattered light as diffuse)."""
+    pr = principled_of(m)
+    if pr is not None:
+        w = pr.inputs.get("Subsurface Weight")
+        return w is not None and (bool(w.links) or w.default_value > 0.01)
+    r = out_surface(m)
+    return bool(r and r[1] and r[1].bl_idname == "ShaderNodeSubsurfaceScattering")
+
+
+# Subsurface materials: the raster multiplies albedo by irradiance and the path tracer has no subsurface, so
+# both would show the plain base colour where Cycles shows the scattered one. Their texels get an effective
+# albedo (Cycles' diffuse result over grey irradiance) and a grey lightmap instead.
+sss_mats = {n for n, m in mats.items() if n in bake_mats and sss_of(m)} if LIGHTMAP else set()
+
+
+class MaskSwap:
+    """White emission on the named materials, black elsewhere: which texels belong to them."""
+
+    def __init__(self, mats_, names):
+        self.saved = []
+        for m in mats_:
+            r = out_surface(m)
+            if not r:
+                continue
+            out, _ = r
+            nt = m.node_tree
+            em = nt.nodes.new("ShaderNodeEmission")
+            v = 1.0 if m.name in names else 0.0
+            em.inputs["Color"].default_value = (v, v, v, 1)
+            old = out.inputs["Surface"].links[0].from_socket if out.inputs["Surface"].links else None
+            nt.links.new(em.outputs["Emission"], out.inputs["Surface"])
+            self.saved.append((m, out, old, em))
+
+    def restore(self):
+        for m, out, old, em in self.saved:
+            if old is not None:
+                m.node_tree.links.new(old, out.inputs["Surface"])
+            m.node_tree.nodes.remove(em)
+
+
+def bake_lightmap(proxy, tag, with_color):
+    """Cycles' diffuse irradiance on one page (and, for subsurface pages, the coloured diffuse result)."""
+    # One long GPU bake (a 4K atlas at hundreds of samples) can outlive the GPU watchdog and come back
+    # black: bake in passes of about 200 million samples with different seeds and average them.
+    passes = max(1, math.ceil(ATLAS * ATLAS * LM_SAMPLES / 2.0e8))
+    if BAKE_DEVICE:
+        sc.cycles.device = BAKE_DEVICE
+    acc = {"irr": None, "full": None}
+    jobs = [("irr", {"DIRECT", "INDIRECT"})] + ([("full", {"COLOR", "DIRECT", "INDIRECT"})] if with_color else [])
+    for i in range(passes):
+        sc.cycles.seed = LM_SEED + i
+        for key, flt in jobs:
             for attempt in range(3):
                 # a fresh image every pass: re-baking into the same one sometimes reads back cleared
-                img = new_image(f"nb_lightmap_{i}_{attempt}", True)
-                bake("DIFFUSE", img, [proxy], max(1, LM_SAMPLES // passes), {"DIRECT", "INDIRECT"})
+                img = new_image(f"nb_{key}{tag}_{i}_{attempt}", True)
+                bake("DIFFUSE", img, [proxy], max(1, LM_SAMPLES // passes), flt)
                 part = pixels(img)[..., :3].copy()
+                bpy.data.images.remove(img)
                 if part.max() > 0:
                     break
                 # A discarded Metal command buffer comes back black: one more try on the GPU, then the CPU.
@@ -901,73 +1015,136 @@ if needs_atlas:
                 note(f"empty lightmap pass, baking it again on the {device}")
                 sc.cycles.device = device
             sc.cycles.device = BAKE_DEVICE or "GPU"  # one bad pass doesn't send the rest to the CPU
-            lm = part if lm is None else lm + part
-        lm /= passes
-        # A Metal command buffer lost to another process's GPU fault returns an all-black bake: retry,
-        # then fall back to the CPU.
-        lit = lm[lm.max(axis=2) > 1e-6]
-        p99 = float(np.percentile(lit.max(axis=1), 99.5)) if lit.size else 1.0
-        scale = max(1e-4, min(float(lm.max()), 1.5 * p99))
-        save_png(np.clip(lm / scale, 0, 1), os.path.join(OUT, "lightmap.png"), srgb_encode=True)
-        lm_info = {"file": "lightmap.png", "scale": scale, "uv": 1, "objects": len(lm_objs),
-                   "clipped": float((lm.max(axis=2) > scale).mean())}
-        note(f"lightmap scale {scale:.4g} (p99.5 {p99:.4g})")
+            acc[key] = part if acc[key] is None else acc[key] + part
+    return acc["irr"] / passes, (acc["full"] / passes if with_color else None)
+
+
+def bake_maps(proxy, proxy_mats, with_mask):
+    """Base colour, roughness/metal, transparency, normal and emission of one page's baked materials."""
+    maps = {}
     coords = CoordSwap(proxy_mats)
     try:
-        if bake_objs:
-            sw = EmitSwap(proxy_mats, "Base Color", fallback_color)
-            img = new_image("nb_base", True)
-            try:
-                bake("EMIT", img, [proxy], MAT_SAMPLES)
-            finally:
-                sw.restore()
-            baked_maps["base"] = pixels(img)
-            sw = EmitSwap(proxy_mats, ("Roughness", "Metallic"), (const_fallback(0.5), const_fallback(0.0)))
-            img = new_image("nb_rm", True)
-            try:
-                bake("EMIT", img, [proxy], MAT_SAMPLES)
-            finally:
-                sw.restore()
-            rm = pixels(img)
-            baked_maps["rough"], baked_maps["metal"] = rm[..., 0], rm[..., 1]
-            if alpha_mats:
-                sw = TransparencySwap(proxy_mats)
-                img = new_image("nb_transparency", True)
-                try:
-                    bake("EMIT", img, [proxy], MAT_SAMPLES)
-                finally:
-                    sw.restore()
-                baked_maps["alpha"] = 1.0 - np.clip(pixels(img)[..., 0], 0, 1)
-            else:
-                baked_maps["alpha"] = np.ones(baked_maps["base"].shape[:2], dtype=np.float32)
-            img = new_image("nb_normal", True, (0.5, 0.5, 1, 1))
-            bake("NORMAL", img, [proxy], MAT_SAMPLES)
-            baked_maps["normal"] = pixels(img)
-            img = new_image("nb_emission", True)
+        sw = EmitSwap(proxy_mats, "Base Color", fallback_color)
+        img = new_image("nb_base", True)
+        try:
             bake("EMIT", img, [proxy], MAT_SAMPLES)
-            baked_maps["emission"] = pixels(img)
-        coords.restore()
-        coords = None
+        finally:
+            sw.restore()
+        maps["base"] = pixels(img)
+        sw = EmitSwap(proxy_mats, ("Roughness", "Metallic"), (const_fallback(0.5), const_fallback(0.0)))
+        img = new_image("nb_rm", True)
+        try:
+            bake("EMIT", img, [proxy], MAT_SAMPLES)
+        finally:
+            sw.restore()
+        rm = pixels(img)
+        maps["rough"], maps["metal"] = rm[..., 0], rm[..., 1]
+        if alpha_mats:
+            sw = TransparencySwap(proxy_mats)
+            img = new_image("nb_transparency", True)
+            try:
+                bake("EMIT", img, [proxy], MAT_SAMPLES)
+            finally:
+                sw.restore()
+            maps["alpha"] = 1.0 - np.clip(pixels(img)[..., 0], 0, 1)
+        else:
+            maps["alpha"] = np.ones(maps["base"].shape[:2], dtype=np.float32)
+        img = new_image("nb_normal", True, (0.5, 0.5, 1, 1))
+        bake("NORMAL", img, [proxy], MAT_SAMPLES)
+        maps["normal"] = pixels(img)
+        img = new_image("nb_emission", True)
+        bake("EMIT", img, [proxy], MAT_SAMPLES)
+        maps["emission"] = pixels(img)
+        if with_mask:
+            sw = MaskSwap(proxy_mats, sss_mats)
+            img = new_image("nb_sss", True)
+            try:
+                bake("EMIT", img, [proxy], 1)
+            finally:
+                sw.restore()
+            maps["sss"] = pixels(img)[..., 0] > 0.5
     finally:
-        if coords is not None:
-            coords.restore()
+        coords.restore()
+    return maps
+
+
+lm_set, bake_set = set(lm_objs), set(bake_objs)
+page_lm, page_full, page_maps = [None] * len(pages), [None] * len(pages), [{} for _ in pages]
+page_sss = [bool(sss_mats & {s.material.name for o in objs for s in o.material_slots if s.material}) for objs in pages]
+# The lightmaps first, on the untouched materials (a diffuse bake after the emission swaps came back black on
+# some scenes, and the light should bounce off the materials Cycles renders).
+for k, objs in enumerate(pages):
+    if not any(o in lm_set for o in objs):
+        continue
+    proxy, proxy_done = bake_proxy(objs)
+    try:
+        page_lm[k], page_full[k] = bake_lightmap(proxy, f"_{k}", page_sss[k])
+    finally:
         proxy_done()
+# Older shader trees (Diffuse, Glossy, ... joined by Mix shaders) as one Principled, so the bakes read their
+# colours and textures (legacy.py).
+modernized = [n for n in sorted(bake_mats) if modernize(mats[n])]
+if modernized:
+    note(f"{len(modernized)} older shader trees baked through a Principled BSDF")
+for k, objs in enumerate(pages):
+    if not any(o in bake_set for o in objs):
+        continue
+    proxy, proxy_done = bake_proxy(objs)
+    try:
+        page_maps[k] = bake_maps(proxy, [s.material for s in proxy.material_slots if s.material], page_sss[k])
+    finally:
+        proxy_done()
+
+if any(x is not None for x in page_lm):
+    for k in range(len(pages)):
+        if page_full[k] is not None and "sss" in page_maps[k]:
+            mask = page_maps[k]["sss"]
+            irr = page_lm[k]
+            grey = (0.2126 * irr[..., 0] + 0.7152 * irr[..., 1] + 0.0722 * irr[..., 2])[..., None]
+            eff = page_full[k] / np.maximum(grey, 1e-4)
+            page_maps[k]["base"][..., :3][mask] = np.clip(eff[mask], 0, 1)
+            irr[mask] = np.repeat(grey, 3, axis=2)[mask]
+            note(f"page {k}: {int(mask.sum())} subsurface texels get their scattered colour as albedo")
+    lit = np.concatenate([x[x.max(axis=2) > 1e-6] for x in page_lm if x is not None])
+    p99 = float(np.percentile(lit.max(axis=1), 99.5)) if lit.size else 1.0
+    top = max(float(x.max()) for x in page_lm if x is not None)
+    scale = max(1e-4, min(top, 1.5 * p99))
+    files = []
+    for k, x in enumerate(page_lm):
+        name = "lightmap.png" if k == 0 else f"lightmap_{k}.png"
+        if x is None:
+            x = np.zeros((ATLAS, ATLAS, 3), dtype=np.float32)
+        save_png(np.clip(x / scale, 0, 1), os.path.join(OUT, name), srgb_encode=True)
+        files.append(name)
+    lm_info = {"file": files[0], "scale": scale, "uv": 1, "objects": len(lm_objs),
+               "clipped": float(np.mean([(x.max(axis=2) > scale).mean() for x in page_lm if x is not None]))}
+    if len(files) > 1:
+        lm_info["pages"] = files
+    note(f"lightmap scale {scale:.4g} (p99.5 {p99:.4g})" + (f", {len(files)} pages" if len(files) > 1 else ""))
 
 # ------------------------------------------------------------------ replace baked materials
 for m in mats.values():
     if m.node_tree and "nb_bake_target" in m.node_tree.nodes:
         m.node_tree.nodes.remove(m.node_tree.nodes["nb_bake_target"])
 
-if baked_maps:
-    base = baked_maps["base"][..., :3]
-    rough = baked_maps["rough"]
-    metal = baked_maps["metal"]
-    alpha = baked_maps["alpha"]
-    save_png(np.clip(base, 0, 1), os.path.join(OUT, "_base.png"), srgb_encode=True)
+
+def page_files(k):
+    sfx = "" if k == 0 else f"_{k}"
+    return [f"_base{sfx}.png", f"_orm{sfx}.png", f"_normal{sfx}.png", f"_emission{sfx}.png"]
+
+
+def baked_page_materials(k, maps, objs):
+    """Write one page's maps and give its objects materials that read them through nb_atlas."""
+    f_base, f_orm, f_nrm, f_emi = page_files(k)
+    base = maps["base"][..., :3]
+    rough = maps["rough"]
+    metal = maps["metal"]
+    alpha = maps["alpha"]
+    save_png(np.clip(base, 0, 1), os.path.join(OUT, f_base), srgb_encode=True)
     orm = np.stack([np.ones_like(rough), np.clip(rough, 0, 1), np.clip(metal, 0, 1)], axis=2)
-    save_png(orm, os.path.join(OUT, "_orm.png"))
-    save_png(np.clip(baked_maps["normal"][..., :3], 0, 1), os.path.join(OUT, "_normal.png"))
-    emi = baked_maps["emission"][..., :3]
+    save_png(orm, os.path.join(OUT, f_orm))
+    save_png(np.clip(maps["normal"][..., :3], 0, 1), os.path.join(OUT, f_nrm))
+    emi = maps["emission"][..., :3]
     # The bake weights emission by coverage; blending multiplies by alpha again, so undo it once here.
     emi = emi / np.maximum(alpha, 0.05)[..., None]
     # The brightest emitter sets the scale: neon and lamps keep their full strength (8-bit sRGB keeps the
@@ -975,7 +1152,7 @@ if baked_maps:
     emax = float(emi.max()) if (emi > 0).any() else 0.0
     has_emission = emax > 1e-4
     if has_emission:
-        save_png(np.clip(emi / emax, 0, 1), os.path.join(OUT, "_emission.png"), srgb_encode=True)
+        save_png(np.clip(emi / emax, 0, 1), os.path.join(OUT, f_emi), srgb_encode=True)
     has_alpha = bool(alpha_mats)
 
     def load(name, colorspace):
@@ -984,19 +1161,20 @@ if baked_maps:
         img.name = name
         return img
 
-    i_base = load("_base.png", "sRGB")
-    i_orm = load("_orm.png", "Non-Color")
-    i_nrm = load("_normal.png", "Non-Color")
-    i_emi = load("_emission.png", "sRGB") if has_emission else None
+    i_base = load(f_base, "sRGB")
+    i_orm = load(f_orm, "Non-Color")
+    i_nrm = load(f_nrm, "Non-Color")
+    i_emi = load(f_emi, "sRGB") if has_emission else None
     if has_alpha:
         a = np.concatenate([np.clip(base, 0, 1), np.clip(alpha, 0, 1)[..., None]], axis=2)
-        save_png(a, os.path.join(OUT, "_base.png"), srgb_encode=True)
+        save_png(a, os.path.join(OUT, f_base), srgb_encode=True)
         i_base.reload()
+    names = sorted({s.material.name for o in objs for s in o.material_slots if s.material} & bake_mats)
     replaced = {}
-    for name in sorted(bake_mats):
+    for name in names:
         old = mats[name]
         p = principled_of(old)
-        nm = bpy.data.materials.new(old.name + " (baked)")
+        nm = bpy.data.materials.new(old.name + (" (baked)" if len(pages) == 1 else f" (baked {k})"))
         nm.use_nodes = True
         nt = nm.node_tree
         bsdf = nt.nodes["Principled BSDF"]
@@ -1033,15 +1211,24 @@ if baked_maps:
             nt.links.new(te.outputs["Color"], bsdf.inputs["Emission Color"])
             bsdf.inputs["Emission Strength"].default_value = emax
         if p is not None:
-            for k in ("IOR", "Transmission Weight", "Coat Weight", "Coat Roughness", "Anisotropic", "Anisotropic Rotation"):
-                if k in p.inputs and k in bsdf.inputs and not p.inputs[k].links:
-                    bsdf.inputs[k].default_value = p.inputs[k].default_value
+            for kk in ("IOR", "Transmission Weight", "Coat Weight", "Coat Roughness", "Anisotropic",
+                       "Anisotropic Rotation"):
+                if kk in p.inputs and kk in bsdf.inputs and not p.inputs[kk].links:
+                    bsdf.inputs[kk].default_value = p.inputs[kk].default_value
         replaced[name] = nm
-    for o in bake_objs:
+    for o in objs:
+        if o not in bake_set:
+            continue
         for s in o.material_slots:
             if s.material and s.material.name in replaced:
                 s.material = replaced[s.material.name]
-    note(f"{len(replaced)} baked materials")
+    return len(replaced)
+
+
+baked_maps = any(page_maps)
+if baked_maps:
+    n_baked = sum(baked_page_materials(k, maps, pages[k]) for k, maps in enumerate(page_maps) if maps)
+    note(f"{n_baked} baked materials")
 
 # Big source textures are resized for the web.
 for img in bpy.data.images:
@@ -1355,7 +1542,9 @@ glb = os.path.join(OUT, "scene.raw.glb")
 kw = dict(filepath=glb, export_format="GLB", use_selection=True, export_apply=True, export_texcoords=True,
           export_normals=True, export_materials="EXPORT", export_cameras=False, export_lights=False,
           export_yup=True, export_animations=bool(ANIM and animated), export_image_format="WEBP",
-          export_image_quality=88)
+          export_image_quality=88,
+          # Pages: each object carries its atlas page (`nb_page`) for the viewer's lightmap.
+          export_extras=len(pages) > 1)
 if ANIM and animated:
     # SCENE mode samples everything that moves (actions, drivers, constraints) into one timeline.
     kw.update(export_animation_mode="SCENE", export_frame_range=True, export_force_sampling=True,
@@ -1389,7 +1578,7 @@ if PREVIEW > 0:
     bpy.ops.export_scene.gltf(**pkw)
     note(f"preview.raw.glb {os.path.getsize(pkw['filepath']) / 1e6:.1f} MB")
 
-for name in ("_base.png", "_orm.png", "_normal.png", "_emission.png"):
+for name in [f for k in range(max(1, len(pages))) for f in page_files(k)]:
     p = os.path.join(OUT, name)
     if os.path.exists(p):
         os.remove(p)
@@ -1428,7 +1617,10 @@ info = {
     # Materials the viewer textures in world space (box / object projections without UVs).
     "triplanar": triplanar,
     "lightmap": lm_info,
-    "atlas": {"size": ATLAS, "objects": len(needs_atlas), "baked_materials": sorted(bake_mats),
+    # Sets built for one camera: the orbit stays within this many degrees of the film's view.
+    "orbit_limit": ORBIT_LIMIT or None,
+    "atlas": {"size": ATLAS, "pages": max(1, len(pages)), "objects": len(needs_atlas),
+              "baked_materials": sorted(bake_mats),
               "transparent_materials": sorted(alpha_mats)},
     "bounds": [list(lo), list(hi)],
     "animated": sorted(animated),

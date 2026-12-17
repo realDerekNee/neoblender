@@ -32,6 +32,16 @@ npm/scripts/build-wasm.sh            # -> npm/pkg/neoblender_wasm.js + _bg.wasm
 | Animation | `--anim`: keyframes, drivers and constraints sampled per frame; parts keyed hidden (`hide_render`) get `[frame, visible]` switches. |
 | Stages | `--preview` writes a decimated, low-texture first stage; the viewer swaps in the full scene when it arrives. |
 
+## Big and older scenes
+
+| Option / behaviour | What it does |
+|---|---|
+| `--pages N` | Splits the atlas objects over N pages by surface area (largest first, to the emptiest page); each page gets its own material maps and lightmap at the full `--atlas` size. Objects carry their page in the glTF extras (`nb_page`); `scene.json` lists the lightmaps (`lightmap.pages`) and `pack.py` writes one WebP per page (`stages[].lightmaps`). |
+| `--orbit-limit DEG` | For sets built for one camera (a shop front, a diorama with painted backdrops): `scene.json` carries `orbit_limit` and the viewer keeps the orbit within that many degrees of the film's view. |
+| Older shader trees | Diffuse, Glossy, Anisotropic, Glass, Translucent, Sheen, Toon and Subsurface Scattering nodes joined by Mix/Add shaders are folded into one Principled BSDF before the material bakes (`legacy.py`), so their colours and textures bake instead of a flat default. The lightmap is still baked on the original materials. |
+| Subsurface materials | The raster multiplies albedo by irradiance and the path tracer has no subsurface, so both showed the plain base colour where Cycles shows the scattered one. Their texels now get an effective albedo (Cycles' coloured diffuse result over grey irradiance) and a grey lightmap. |
+| Atlas packing | Faces hidden in edit mode are revealed before unwrapping (they kept their own UVs on top of the packed ones). Pages with more than 150 objects pack with island-scaled margins: a fixed 10 px margin around thousands of islands (chairs made real) spilled them over several UDIM tiles, which the 0..1 bakes wrapped onto each other. Anything still outside 0..1 is fitted back uniformly. |
+
 ## Measuring
 
 ```sh
@@ -47,7 +57,9 @@ blender -b --python interop/web/score.py -- refs/scene/cycles.png web-raster.png
 - Python-driven animation (frame-change handlers) — the scene is shown at the converted frame.
   Keyframes, drivers and constraints are sampled (`--anim`).
 - Volumes (fog, smoke), hair/curves rendered as strands, displacement, shadow catchers, light linking.
-- Scenes with hundreds of thousands of small parts in view (one atlas is too small): `--materials simplify`
-  keeps photo textures (UV or world-space triplanar) and `--bake-near` bakes only what the film camera
-  sees close up; still experimental.
+- Scenes with hundreds of thousands of small parts in view: `--pages` spreads them over several atlases;
+  `--materials simplify` keeps photo textures (UV or world-space triplanar) and `--bake-near` bakes only what
+  the film camera sees close up (still experimental).
+- EEVEE-only looks (bloom, light probes, Specular BSDF, screen-space effects) and compositor work (masked
+  exposure, glare): the conversion shows what Cycles renders.
 - In the path tracer: triplanar textures (mean colour), screen-space effects, bloom.
