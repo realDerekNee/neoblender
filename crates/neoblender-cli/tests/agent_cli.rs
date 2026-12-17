@@ -5,7 +5,10 @@ use std::{path::Path, process::Command};
 
 const CLI: &str = env!("CARGO_BIN_EXE_neoblender");
 fn run(args: &[&str], should_succeed: bool) -> Value {
-    let out = Command::new(CLI).args(args).output().expect("launch CLI");
+    run_cli(&mut Command::new(CLI), args, should_succeed)
+}
+fn run_cli(cli: &mut Command, args: &[&str], should_succeed: bool) -> Value {
+    let out = cli.args(args).output().expect("launch CLI");
     assert_eq!(
         out.status.success(),
         should_succeed,
@@ -676,6 +679,9 @@ fn region_render_lays_into_the_last_render_and_reverts() {
     let d = std::env::temp_dir().join(format!("nb-region-cli-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&d);
     std::fs::create_dir_all(&d).unwrap();
+    // Matching the sample count requires a saved render record. Give these child processes
+    // their own writable cache even when the home directory is read-only.
+    let run = |args: &[&str], success| run_cli(Command::new(CLI).env("NB_CACHE_DIR", d.join("cache")), args, success);
     let (src, out) = (d.join("scene.nb"), d.join("out.png"));
     let scene = |color: &str| {
         format!(
@@ -750,4 +756,72 @@ fn region_render_lays_into_the_last_render_and_reverts() {
     run(&["eval", "--pathtrace", o, "--revert", "--json"], true);
     assert_eq!(px(&std::fs::read(&out).unwrap()), px(&composite));
     let _ = std::fs::remove_dir_all(&d);
+}
+
+#[test]
+fn require_expect_protects_existing_artifacts() {
+    let d = std::env::temp_dir().join(format!("nb-guard-{}", std::process::id()));
+    std::fs::create_dir_all(&d).unwrap();
+    let src = d.join("guard.nb");
+    let dst = d.join("out.glb");
+    let args = [
+        "eval",
+        src.to_str().unwrap(),
+        "--require-expect",
+        "--out",
+        dst.to_str().unwrap(),
+        "--json",
+    ];
+    std::fs::write(&dst, b"previous version").unwrap();
+    for code in ["a = cube(1)", "a = cube(1)\nexpect(\"size\", a, x=2)"] {
+        std::fs::write(&src, code).unwrap();
+        let report = run(&args, false);
+        assert_eq!(report["error"]["code"], "EXPECT");
+        assert_eq!(report["artifacts"], serde_json::json!([]));
+        if code.contains("expect") {
+            assert_eq!(report["expect"]["failed"], 1);
+        }
+        assert_eq!(std::fs::read(&dst).unwrap(), b"previous version");
+    }
+    std::fs::write(&src, "a = cube(1)\nexpect(\"size\", a, x=1)").unwrap();
+    let ok = run(&args, true);
+    assert_eq!(ok["expect"]["passed"], 1);
+    assert!(std::fs::read(&dst).unwrap().starts_with(b"glTF"));
+    std::fs::remove_dir_all(d).unwrap();
+}
+
+#[test]
+fn arm_motion_matches_between_cli_and_mcp() {
+    use std::io::Write;
+    use std::process::Stdio;
+    let d = std::env::temp_dir().join(format!("nb-ik-parity-{}", std::process::id()));
+    std::fs::create_dir_all(&d).unwrap();
+    let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/03_robot_arm_ik.nb");
+    let cli = d.join("cli.glb");
+    let mcp = d.join("mcp.GLB");
+    let r = run(
+        &["eval", src.to_str().unwrap(), "--out", cli.to_str().unwrap(), "--json"],
+        true,
+    );
+    let rb = &r["artifacts"][0]["readback"];
+    assert_eq!(rb["clean"], true, "{rb}");
+    let motion = &rb["animation"];
+    assert_eq!(motion["expected_channels"], 3);
+    assert_eq!(motion["file_channels"], 3);
+    assert_eq!(motion["checked_keys"], 183);
+    assert_eq!(motion["end_seconds"], 2.0);
+    let mut child = Command::new(CLI)
+        .arg("mcp")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let req = serde_json::json!({"jsonrpc":"2.0","id":42,"method":"tools/call","params":{"name":"nb_eval","arguments":{
+        "code":std::fs::read_to_string(src).unwrap(),"out":[mcp],"reset":true
+    }}});
+    writeln!(child.stdin.take().unwrap(), "{req}").unwrap();
+    let reply: Value = serde_json::from_slice(&child.wait_with_output().unwrap().stdout).unwrap();
+    assert!(reply["result"]["isError"].is_null(), "{reply}");
+    assert_eq!(std::fs::read(cli).unwrap(), std::fs::read(mcp).unwrap());
+    std::fs::remove_dir_all(d).unwrap();
 }

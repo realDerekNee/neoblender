@@ -482,12 +482,8 @@ impl DeviceReport {
 }
 
 /// Facts and byte size of the `.glb` NeoBlender writes for `scene` (in memory; IK baked as `eval --out` does).
-pub(crate) fn scene_facts(scene: &neoblender_ir::Scene, bake_ik: bool) -> Result<(GltfFacts, u64), String> {
-    let bytes = if bake_ik {
-        neoblender_export::export_glb_bytes(&neoblender_kernel::bake_ik_to_bone_tracks(scene))?
-    } else {
-        neoblender_export::export_glb_bytes(scene)?
-    };
+pub(crate) fn scene_facts(scene: &neoblender_ir::Scene) -> Result<(GltfFacts, u64), String> {
+    let bytes = neoblender_export::export_glb_bytes(&neoblender_kernel::scene_for_glb(scene))?;
     Ok((neoblender_export::gltf_facts(&bytes, None)?, bytes.len() as u64))
 }
 

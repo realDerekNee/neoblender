@@ -15,6 +15,7 @@
 //! describe what arrived the same way, compare, and classify a uniform scale as units and swapped axes as up-axis.
 //! Only the design was borrowed; no angelo source code was looked at or copied.
 
+use neoblender_export::gltf_import::{read_back_glb, MotionCheck};
 use neoblender_export::import_asset;
 use neoblender_ir::{AnimChannel, Mat4, Material, Scene, SceneObject, TriMesh, Units, Vec3};
 use neoblender_kernel::evaluate_frame;
@@ -188,6 +189,8 @@ pub(crate) struct Readback {
     pub file_objects: usize,
     pub tris: usize,
     pub file_tris: usize,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub animation: Option<MotionCheck>,
     pub compared: Vec<&'static str>,
     pub findings: Vec<Finding>,
     pub ms: f64,
@@ -233,11 +236,12 @@ impl Readback {
 
 /// Read `path` back and compare it with `scene` (the scene handed to the exporter). `None` for formats without an
 /// importer (`.usda`, `.3mf`, `.blend`, ...).
+#[cfg(test)]
 pub(crate) fn read_back(scene: &Scene, path: &Path) -> Option<Readback> {
     read_back_from(scene, scene, path)
 }
 
-/// [`read_back`] of a scene prepared for export from `source` (e.g. with its IK baked into bone tracks); `source`
+/// Read-back of a scene prepared for export from `source` (e.g. with its IK baked into bone tracks); `source`
 /// tells which rigs are posed by `ik()` for the explanation of rest-pose findings.
 pub(crate) fn read_back_from(scene: &Scene, source: &Scene, path: &Path) -> Option<Readback> {
     let format = Format::of(path)?;
@@ -257,7 +261,8 @@ pub(crate) fn read_back_from(scene: &Scene, source: &Scene, path: &Path) -> Opti
         materials: format != Format::Stl,
         textures: format == Format::Glb,
     };
-    let (actual, findings) = match describe_file(path, format, to_scene) {
+    let mut animation = None;
+    let (actual, mut findings) = match describe_file(path, format, to_scene, scene, &mut animation) {
         Ok(d) => {
             let f = compare(&expected, &d, &rules);
             (d, f)
@@ -274,8 +279,20 @@ pub(crate) fn read_back_from(scene: &Scene, source: &Scene, path: &Path) -> Opti
             }],
         ),
     };
+    if let Some(motion) = &animation {
+        for issue in &motion.issues {
+            findings.push(Finding {
+                kind: "animation",
+                objects: Vec::new(),
+                text: format!("animation: {issue}"),
+                global: true,
+                group: None,
+                cause: None,
+            });
+        }
+    }
     let compared = match format {
-        Format::Glb => vec!["objects", "tris", "bounds", "materials", "textures"],
+        Format::Glb => vec!["objects", "tris", "bounds", "materials", "textures", "animation"],
         Format::Obj => vec!["objects", "tris", "bounds", "materials"],
         Format::Stl => vec!["tris", "bounds"],
     };
@@ -287,6 +304,7 @@ pub(crate) fn read_back_from(scene: &Scene, source: &Scene, path: &Path) -> Opti
         file_objects: actual.objects.len(),
         tris: expected.objects.iter().map(|o| o.tris).sum(),
         file_tris: actual.objects.iter().map(|o| o.tris).sum(),
+        animation,
         compared,
         findings,
         ms: t.elapsed().as_secs_f64() * 1000.0,
@@ -575,7 +593,13 @@ pub(crate) fn describe_scene(scene: &Scene, format: Format, ik_rigs: &HashSet<&s
 }
 
 /// What the importer reads from `path`; coordinates times `to_scene` (glTF meters to scene units).
-pub(crate) fn describe_file(path: &Path, format: Format, to_scene: f64) -> Result<Desc, String> {
+fn describe_file(
+    path: &Path,
+    format: Format,
+    to_scene: f64,
+    scene: &Scene,
+    animation: &mut Option<MotionCheck>,
+) -> Result<Desc, String> {
     let scaled = |p: &[f64; 3]| [p[0] * to_scene, p[1] * to_scene, p[2] * to_scene];
     if format == Format::Stl {
         let bytes = std::fs::read(path).map_err(|e| format!("read {}: {e}", path.display()))?;
@@ -609,7 +633,13 @@ pub(crate) fn describe_file(path: &Path, format: Format, to_scene: f64) -> Resul
             empty_nodes: Vec::new(),
         });
     }
-    let asset = import_asset(path)?;
+    let asset = if format == Format::Glb {
+        let (asset, motion) = read_back_glb(path, scene)?;
+        *animation = Some(motion);
+        asset
+    } else {
+        import_asset(path)?
+    };
     let mut desc = Desc::default();
     for node in &asset.nodes {
         if node.tris.is_empty() {
@@ -1256,6 +1286,7 @@ mod tests {
             file_objects: 3,
             tris: 36,
             file_tris: 36,
+            animation: None,
             compared: vec![],
             findings: fs,
             ms: 0.0,
@@ -1288,6 +1319,7 @@ mod tests {
             file_objects: 3,
             tris: 36,
             file_tris: 36,
+            animation: None,
             compared: vec![],
             findings: fs,
             ms: 0.0,
@@ -1356,6 +1388,7 @@ mod tests {
             file_objects: 8,
             tris: 96,
             file_tris: 96,
+            animation: None,
             compared: vec![],
             findings: fs.clone(),
             ms: 0.0,
@@ -1526,6 +1559,44 @@ mod tests {
         out.extend_from_slice(&j);
         out.extend_from_slice(rest);
         out
+    }
+
+    #[test]
+    fn glb_motion_is_checked_when_the_static_pose_matches() {
+        let source = example("03_robot_arm_ik.nb");
+        let scene = neoblender_kernel::scene_for_glb(&source);
+        let path = temp("motion.glb");
+        let bytes = neoblender_export::export_glb_bytes(&scene).unwrap();
+        let verify = |bytes: &[u8], expected: &str| {
+            std::fs::write(&path, bytes).unwrap();
+            let rb = read_back_from(&scene, &source, &path).unwrap();
+            assert!(!rb.clean && rb.tris == rb.file_tris);
+            assert!(rb.findings.iter().all(|f| f.kind == "animation"));
+            assert!(rb.lines("arm").join(" ").contains(expected), "{rb:?}");
+        };
+        verify(
+            &tamper(&bytes, |j| {
+                j.as_object_mut().unwrap().remove("animations");
+            }),
+            "missing Joint",
+        );
+        verify(
+            &tamper(&bytes, |j| {
+                j["animations"][0]["channels"][1]["sampler"] = Value::from(0);
+            }),
+            "wrong value",
+        );
+        // Zero a timestamp in the middle of the clip, leaving JSON metadata intact.
+        let mut broken = bytes;
+        let n = u32::from_le_bytes(broken[12..16].try_into().unwrap()) as usize;
+        let json: Value = serde_json::from_slice(&broken[20..20 + n]).unwrap();
+        let input = json["animations"][0]["samplers"][0]["input"].as_u64().unwrap() as usize;
+        let acc = &json["accessors"][input];
+        let view = &json["bufferViews"][acc["bufferView"].as_u64().unwrap() as usize];
+        let off =
+            28 + n + (view["byteOffset"].as_u64().unwrap_or(0) + acc["byteOffset"].as_u64().unwrap_or(0)) as usize;
+        broken[off + 120..off + 124].fill(0);
+        verify(&broken, "invalid sampling times");
     }
 
     /// Faults written into a real export are caught: a root scale (units), a Y-up root rotation (up-axis), a

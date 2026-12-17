@@ -253,7 +253,7 @@ fn device_report(
             ))
         }
         _ => {
-            let (f, b) = crate::device::scene_facts(scene, true)?;
+            let (f, b) = crate::device::scene_facts(scene)?;
             (f, b, "scene")
         }
     };
