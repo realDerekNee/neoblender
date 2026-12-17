@@ -857,6 +857,20 @@ fn quat_to_euler_xyz_deg(q: Quat) -> [f64; 3] {
     [rx.to_degrees(), ry.to_degrees(), rz.to_degrees()]
 }
 
+/// Prepare native glTF exports and device estimates without copying static scenes.
+/// Explicit bpy exports have their own opt-in baking policy to match Blender.
+pub fn scene_for_glb(scene: &Scene) -> std::borrow::Cow<'_, Scene> {
+    if scene
+        .animations
+        .iter()
+        .any(|t| matches!(t.channel, AnimChannel::IkTarget { .. }))
+    {
+        std::borrow::Cow::Owned(bake_ik_to_bone_tracks(scene))
+    } else {
+        std::borrow::Cow::Borrowed(scene)
+    }
+}
+
 /// Bake `AnimChannel::IkTarget` rig tracks into per-frame `AnimChannel::BoneRotDeg` tracks
 /// so exporters that serialize skeletal joint rotations (such as glTF/GLB) preserve exact IK motion.
 pub fn bake_ik_to_bone_tracks(scene: &Scene) -> Scene {
