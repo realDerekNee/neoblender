@@ -479,7 +479,34 @@ pub fn rotate_equirect_z(w: usize, h: usize, px: Vec<[f32; 3]>, deg: f32) -> Vec
     out
 }
 
+type HdrRegistry = std::sync::Mutex<std::collections::HashMap<String, std::sync::Arc<(usize, usize, Vec<[f32; 3]>)>>>;
+static REGISTERED_HDR: std::sync::OnceLock<HdrRegistry> = std::sync::OnceLock::new();
+
+/// Register an in-memory linear equirectangular world map (rows top to bottom, +Z up as in a `.hdr`)
+/// under `path`, so an `Environment::hdri_path` equal to `path` reads it instead of a file. For
+/// WebAssembly viewers, which decode their HDRI themselves.
+pub fn register_hdr(path: &str, w: usize, h: usize, px: Vec<[f32; 3]>) -> Result<(), String> {
+    if w == 0 || h == 0 || px.len() != w * h {
+        return Err(format!("{path}: expected {}x{} pixels, got {}", w, h, px.len()));
+    }
+    REGISTERED_HDR
+        .get_or_init(Default::default)
+        .lock()
+        .map_err(|_| "hdr registry lock")?
+        .insert(path.to_owned(), std::sync::Arc::new((w, h, px)));
+    Ok(())
+}
+
 pub fn read_hdr(path: &Path) -> Result<(usize, usize, Vec<[f32; 3]>), String> {
+    if let Some(m) = REGISTERED_HDR.get() {
+        if let Some(e) = m
+            .lock()
+            .ok()
+            .and_then(|m| m.get(path.to_string_lossy().as_ref()).cloned())
+        {
+            return Ok((e.0, e.1, e.2.clone()));
+        }
+    }
     let data = std::fs::read(path).map_err(|e| e.to_string())?;
     let mut pos = 0usize;
     let mut line = || -> Option<String> {
