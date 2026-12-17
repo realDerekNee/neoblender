@@ -570,6 +570,9 @@ pub(crate) struct AnalyticLight {
     pub(crate) shape: LightShape,
     /// Radiance (rect / sphere) or irradiance (sun)
     pub(crate) le: [f32; 3],
+    /// Seen by glossy lobes (Blender ray visibility `visible_glossy`). Off: the light reaches only diffuse
+    /// lobes, through next-event estimation, and neither shows up in mirrors nor leaves highlights.
+    pub(crate) glossy: bool,
 }
 
 pub(crate) struct MeshLight {
@@ -766,6 +769,7 @@ fn build_lights(scene: &Scene, tris: &[PackedTri], radius: f32, mats: &[MatInfo]
                         n: fwd,
                     },
                     le: scale(col, rad),
+                    glossy: true,
                 });
                 powers.push(p * lum(col).max(1e-6));
             }
@@ -780,6 +784,7 @@ fn build_lights(scene: &Scene, tris: &[PackedTri], radius: f32, mats: &[MatInfo]
                         spot: None,
                     },
                     le: scale(col, le),
+                    glossy: true,
                 });
                 powers.push(p * lum(col).max(1e-6));
             }
@@ -804,6 +809,7 @@ fn build_lights(scene: &Scene, tris: &[PackedTri], radius: f32, mats: &[MatInfo]
                         spot: Some((axis, cos_half, smooth)),
                     },
                     le: scale(col, intensity),
+                    glossy: true,
                 });
                 powers.push(p * lum(col).max(1e-6) * (1.0 - cos_half).max(0.05));
             }
@@ -817,6 +823,7 @@ fn build_lights(scene: &Scene, tris: &[PackedTri], radius: f32, mats: &[MatInfo]
                         frame: make_frame(d),
                     },
                     le: scale(col, p),
+                    glossy: true,
                 });
                 powers.push(p * lum(col).max(1e-6) * disk);
             }
@@ -1107,6 +1114,8 @@ struct LightSample {
     /// whether BSDF-sampled rays can also hit this light (MIS applies)
     mis: bool,
     skip_tri: u32,
+    /// false: only diffuse lobes see this light (see `AnalyticLight::glossy`)
+    glossy: bool,
 }
 
 fn sample_light(ls: &LightSet, env: &EnvMap, tris: &[PackedTri], p: [f32; 3], u: [f32; 4]) -> Option<LightSample> {
@@ -1120,6 +1129,7 @@ fn sample_light(ls: &LightSet, env: &EnvMap, tris: &[PackedTri], p: [f32; 3], u:
             pdf: pdf * psel,
             mis: true,
             skip_tri: u32::MAX,
+            glossy: true,
         });
     }
     if Some(idx) == ls.mesh_entry {
@@ -1160,6 +1170,7 @@ fn sample_light(ls: &LightSet, env: &EnvMap, tris: &[PackedTri], p: [f32; 3], u:
             pdf,
             mis: true,
             skip_tri: ml.tri,
+            glossy: true,
         });
     }
     let l = &ls.analytic[idx];
@@ -1190,8 +1201,10 @@ fn sample_light(ls: &LightSet, env: &EnvMap, tris: &[PackedTri], p: [f32; 3], u:
                 dist,
                 le: l.le,
                 pdf: pdf * psel,
-                mis: true,
+                // BSDF-sampled rays never pick up a light hidden from glossy lobes: no MIS then.
+                mis: l.glossy,
                 skip_tri: u32::MAX,
+                glossy: l.glossy,
             })
         }
         LightShape::Point { p: lp, r, spot } => {
@@ -1241,6 +1254,7 @@ fn sample_light(ls: &LightSet, env: &EnvMap, tris: &[PackedTri], p: [f32; 3], u:
                 pdf: pdf * psel,
                 mis: false,
                 skip_tri: u32::MAX,
+                glossy: l.glossy,
             })
         }
         LightShape::Sun { d, cos_half, frame } => {
@@ -1260,6 +1274,7 @@ fn sample_light(ls: &LightSet, env: &EnvMap, tris: &[PackedTri], p: [f32; 3], u:
                 pdf: psel,
                 mis: false,
                 skip_tri: u32::MAX,
+                glossy: l.glossy,
             })
         }
     }
@@ -1677,6 +1692,19 @@ fn eval_closure(c: &Closure, wi: [f32; 3], wo: [f32; 3]) -> ([f32; 3], f32) {
     let mut f = [0.0f32; 3];
     let mut pdf = 0.0f32;
     for l in &c.lobes[..c.n] {
+        let (fl, pl) = eval_lobe(l, wi, wo, geo_trans);
+        f = add(f, fl);
+        pdf += l.sw * pl;
+    }
+    (f, if c.sw_sum > 0.0 { pdf / c.sw_sum } else { 0.0 })
+}
+
+/// `eval_closure` restricted to the diffuse lobes (lights hidden from glossy rays).
+fn eval_closure_diffuse(c: &Closure, wi: [f32; 3], wo: [f32; 3]) -> ([f32; 3], f32) {
+    let geo_trans = dot(c.ng, wo) < 0.0;
+    let mut f = [0.0f32; 3];
+    let mut pdf = 0.0f32;
+    for l in c.lobes[..c.n].iter().filter(|l| matches!(l.kind, LobeKind::Diffuse)) {
         let (fl, pl) = eval_lobe(l, wi, wo, geo_trans);
         f = add(f, fl);
         pdf += l.sw * pl;
@@ -2296,7 +2324,7 @@ fn specular_guide(
         if step > 0 {
             let mut t_lt = t_geo;
             let mut hit_le: Option<[f32; 3]> = None;
-            for l in &ctx.lights.analytic {
+            for l in ctx.lights.analytic.iter().filter(|l| l.glossy) {
                 if let LightShape::Rect { c, u, v, lu, lv, n } = &l.shape {
                     if let Some(tl) = rect_intersect(o, d, *c, *u, *v, *lu, *lv, *n) {
                         if tl < t_lt {
@@ -2810,6 +2838,9 @@ fn trace_path<const SPLIT: bool>(
         // Area lights are invisible to camera rays but visible to every other ray type.
         if !camera_ray {
             for (li, l) in ctx.lights.analytic.iter().enumerate() {
+                if !l.glossy {
+                    continue; // reaches surfaces only through next-event estimation
+                }
                 if let LightShape::Rect { c, u, v, lu, lv, n } = &l.shape {
                     if let Some(t) = rect_intersect(o, d, *c, *u, *v, *lu, *lv, *n) {
                         if t < t_geo {
@@ -3159,7 +3190,11 @@ fn trace_path<const SPLIT: bool>(
         // Next-event estimation
         if let Some(ls) = sample_light(&ctx.lights, &ctx.env, ctx.cpu_tris(), p, u_light) {
             if ls.pdf > 0.0 && !is_zero(ls.le) {
-                let (f, bpdf) = eval_closure(&cl, wi, ls.dir);
+                let (f, bpdf) = if ls.glossy {
+                    eval_closure(&cl, wi, ls.dir)
+                } else {
+                    eval_closure_diffuse(&cl, wi, ls.dir)
+                };
                 if !is_zero(f) {
                     let tmax = if ls.dist.is_finite() {
                         ls.dist * (1.0 - 1e-4)
@@ -3299,6 +3334,22 @@ pub fn render_pathtrace_with_stats(
     frame: &EvaluatedFrame,
     opts: &PathTraceOptions,
 ) -> (ImageBuffer, PathTraceStats) {
+    let (mut img, stats) = render_pathtrace_traced(scene, frame, opts);
+    if let Some(look) = &scene.environment.look {
+        // A region render's window gets the frame's vignette, fringes and grain, pixel for pixel.
+        let win = Window::new(opts.width.max(1), opts.height.max(1), opts.window);
+        crate::look::apply_look_in_frame(&mut img, look, opts.seed, [win.x, win.y, win.film_w, win.film_h]);
+    }
+    (img, stats)
+}
+
+/// The path-traced picture before `look(...)` (applied by [`render_pathtrace_with_stats`] for stills and by the
+/// video writer per frame).
+fn render_pathtrace_traced(
+    scene: &Scene,
+    frame: &EvaluatedFrame,
+    opts: &PathTraceOptions,
+) -> (ImageBuffer, PathTraceStats) {
     let t0 = Instant::now();
     let w = opts.width.max(1);
     let h = opts.height.max(1);
@@ -3399,6 +3450,16 @@ pub fn render_pathtrace_with_stats(
         _ => (0.0, 1.0),
     };
 
+    // Camera-ray additions after the denoiser (crate::haze): haze / fog and the sky's sun disc.
+    let post_rays = crate::haze::CameraRays {
+        eye: eye_f,
+        fwd: fwd_f,
+        right: right_f,
+        up: up_f,
+        half_w,
+        half_h,
+    };
+    let post_wanted = crate::haze::wanted(scene, &post_rays, w, h);
     let mut ctx = Ctx {
         tris,
         cpu_bvh,
@@ -3506,8 +3567,10 @@ pub fn render_pathtrace_with_stats(
             spp,
             seed,
             gpu_denoise,
-            // The display transform runs on the GPU too unless a CPU denoiser or the CPU bloom still has to run.
-            ((!denoise || gpu_denoise) && scene.environment.bloom.is_none()).then_some((opts.view, opts.exposure)),
+            // The display transform runs on the GPU too unless a CPU denoiser, the CPU bloom or the haze still has to
+            // run.
+            ((!denoise || gpu_denoise) && scene.environment.bloom.is_none() && !post_wanted)
+                .then_some((opts.view, opts.exposure)),
             adaptive,
         ) {
             Ok(g) => {
@@ -3567,6 +3630,23 @@ pub fn render_pathtrace_with_stats(
             )
         }
     };
+    // Haze / ground fog and the sky's sun disc (crate::haze): first hits from the CPU BVH of the same triangles, on
+    // every backend.
+    let tp = Instant::now();
+    let post = if post_wanted {
+        let owned;
+        let bvh = match ctx.cpu_bvh.get() {
+            Some(b) => b,
+            None => {
+                owned = Bvh::build(ctx.tris.clone());
+                &owned
+            }
+        };
+        crate::haze::CameraPost::compute(scene, &ctx.env, bvh, &post_rays, win)
+    } else {
+        None
+    };
+    lap("haze+sun", tp);
     let trace_ms = t0.elapsed().as_secs_f64() * 1000.0 - pre_denoised.as_ref().map_or(0.0, |p| p.ms);
     let (img, mut st) = finish_render(
         opts,
@@ -3580,11 +3660,201 @@ pub fn render_pathtrace_with_stats(
         used_device,
         transmissive,
         scene.environment.bloom.as_ref(),
+        post.as_ref(),
     );
     if used_device == "optix" && st.denoiser == "optix" {
         st.denoiser = cuda_denoiser;
     }
     (img, st)
+}
+
+/// Camera of a [`Progressive`] pass: a pinhole or thin lens in NeoBlender's Z-up world. `half_w` and
+/// `half_h` are the tangents of half the horizontal and vertical field of view; `fwd`, `right` and `up`
+/// are unit vectors.
+#[derive(Debug, Clone, Copy)]
+pub struct ProgressiveCamera {
+    pub eye: [f32; 3],
+    pub fwd: [f32; 3],
+    pub right: [f32; 3],
+    pub up: [f32; 3],
+    pub half_w: f32,
+    pub half_h: f32,
+    /// Lens radius in scene units (0 = pinhole).
+    pub aperture: f32,
+    pub focus: f32,
+}
+
+/// A scene prepared once for progressive CPU rendering: the BVH, materials, lights and world map are
+/// built by [`Progressive::new`], then every [`Progressive::render_rows`] call traces `spp` more samples
+/// per pixel for a band of rows, from any camera. Interactive viewers (browsers, where WebAssembly has no
+/// threads) run one per worker, split the rows between them and keep the running sums, so the picture
+/// refines while the camera rests and starts over when it moves. Same kernel, materials and lights as
+/// [`render_pathtrace`] on the CPU, without adaptive sampling or the denoiser.
+/// Above this many triangles [`Progressive`] skips coincident-contact pairing (see `contact_pair`).
+pub const PROGRESSIVE_CONTACT_LIMIT: usize = 150_000;
+
+pub struct Progressive {
+    ctx: Ctx<'static>,
+    tris: usize,
+}
+
+impl Progressive {
+    /// Keep the named lights out of glossy reflections (Blender's `visible_glossy` off): they still light
+    /// surfaces, through their diffuse lobes only.
+    pub fn hide_in_glossy(&mut self, scene: &Scene, ids: &[String]) {
+        // `build_lights` makes one analytic light per scene light with energy, in order.
+        let lit = scene.lights.iter().filter(|l| l.energy > 0.0);
+        for (al, l) in self.ctx.lights.analytic.iter_mut().zip(lit) {
+            al.glossy = !ids.iter().any(|id| *id == l.id);
+        }
+    }
+
+    pub fn new(scene: &Scene, frame: &EvaluatedFrame, max_bounces: u32) -> Self {
+        let (bvh, materials, obj_ids) = Bvh::from_scene(scene, frame);
+        let radius = bvh
+            .nodes
+            .first()
+            .map_or(5.0, |root| 0.5 * len(sub(root.aabb_max, root.aabb_min)).max(1.0));
+        let mats: Vec<MatInfo> = materials
+            .into_iter()
+            .map(|m| {
+                let emission = scale(m.emission, m.emission_strength.max(0.0));
+                let transparency = (1.0 - m.alpha.clamp(0.0, 1.0)).clamp(0.0, 1.0);
+                let bump = bump_params(&m.procedural);
+                let has_proc = !matches!(m.procedural, ProceduralTex::None);
+                let maps = m.maps.as_ref().map(LoadedMaps::load);
+                MatInfo {
+                    m,
+                    maps,
+                    emission,
+                    transparency,
+                    bump,
+                    has_proc,
+                }
+            })
+            .collect();
+        let obj_inv = object_inverses(scene, frame, &obj_ids);
+        let obj_tex = object_texspaces(scene, &obj_ids);
+        let env = cached_env_map(&scene.environment);
+        let lights = build_lights(scene, &bvh.tris, radius, &mats, &env);
+        let _ = tables();
+        let tris = bvh.tris.len();
+        let cpu_bvh = OnceLock::new();
+        let _ = cpu_bvh.set(bvh);
+        let ctx = Ctx {
+            tris: Vec::new(),
+            cpu_bvh,
+            bvh4: OnceLock::new(),
+            contacts: OnceLock::new(),
+            mats,
+            obj_inv,
+            obj_tex,
+            env,
+            lights,
+            max_bounce: max_bounces.max(1),
+            pixel_spread: 0.002,
+            camera_background: scene.environment.camera_background,
+            camera_background_map: scene
+                .environment
+                .camera_background_map
+                .as_ref()
+                .and_then(crate::textures::LoadedMap::load),
+            camera_basis: None,
+            raster_fog: scene.environment.raster_fog.clone(),
+            raster_ambient: scene
+                .environment
+                .raster_lighting
+                .as_ref()
+                .map_or([0.; 3], |r| r.ambient),
+            raster_emission_visible: scene
+                .environment
+                .raster_lighting
+                .as_ref()
+                .is_some_and(|r| r.emission_visible_only),
+            raster_direct_rough: scene
+                .environment
+                .raster_lighting
+                .as_ref()
+                .is_some_and(|r| r.direct_rough),
+            fog_density: scene.environment.fog_density.max(0.0),
+            fog_color: scene.environment.fog_color,
+            fog_anisotropy: scene.environment.fog_anisotropy.clamp(-0.95, 0.95),
+            _p: std::marker::PhantomData,
+        };
+        // Build the 4-wide BVH and the contact pairs now, so the first pass is not the slow one. Exact
+        // coincident-contact resolution costs seconds per worker on large scenes in WebAssembly (OGIVE,
+        // 375k triangles: ~20 s): past PROGRESSIVE_CONTACT_LIMIT triangles the viewer goes without it.
+        if tris > PROGRESSIVE_CONTACT_LIMIT {
+            let _ = ctx.contacts.set(crate::contact_pair::ContactPairs::none(tris));
+        }
+        let _ = ctx.contact_pairs();
+        Self { ctx, tris }
+    }
+
+    /// Triangles in the prepared scene.
+    pub fn triangles(&self) -> usize {
+        self.tris
+    }
+
+    /// Trace samples `sample_base .. sample_base + spp` of every pixel in rows `y0 .. y1` of a `w` x `h`
+    /// image. Returns the per-pixel sums (not averages), row-major from `y0`, 9 floats per pixel: linear
+    /// scene-referred radiance RGB, then the denoiser guides albedo RGB and normal XYZ. Equal `seed` and
+    /// sample indices give equal samples, so passes from different workers never repeat each other.
+    #[allow(clippy::too_many_arguments)]
+    pub fn render_rows(
+        &mut self,
+        cam: &ProgressiveCamera,
+        w: u32,
+        h: u32,
+        y0: u32,
+        y1: u32,
+        spp: u32,
+        seed: u32,
+        sample_base: u32,
+    ) -> Vec<f32> {
+        let (w, h) = (w.max(1), h.max(1));
+        self.ctx.pixel_spread = 2.0 * cam.half_h / h as f32;
+        self.ctx.camera_basis = Some((cam.fwd, cam.right, cam.up, cam.half_w, cam.half_h));
+        let c = CpuCam {
+            w,
+            h,
+            win: Window::full(w, h),
+            eye: cam.eye,
+            fwd: cam.fwd,
+            right: cam.right,
+            up: cam.up,
+            half_w: cam.half_w,
+            half_h: cam.half_h,
+            aperture: cam.aperture,
+            focus: cam.focus.max(1e-3),
+        };
+        let y1 = y1.min(h);
+        let rows = y1.saturating_sub(y0) as usize;
+        let wu = w as usize;
+        let mut out = vec![0.0f32; rows * wu * 9];
+        for (r, py) in (y0..y1).enumerate() {
+            for px in 0..wu {
+                let mut sc = [0.0f32; 3];
+                let mut sa = [0.0f32; 3];
+                let mut sn = [0.0f32; 3];
+                for si in sample_base..sample_base.saturating_add(spp) {
+                    let (mut s, o, d) = c.ray(px, py as usize, seed, si);
+                    let mut split = GlassSplitSample::default();
+                    let p = trace_path::<false>(&self.ctx, o, d, &mut s, &mut split);
+                    if p.l.iter().all(|v| v.is_finite()) {
+                        sc = add(sc, p.l);
+                    }
+                    sa = add(sa, p.albedo);
+                    sn = add(sn, p.normal);
+                }
+                let o = (r * wu + px) * 9;
+                out[o..o + 3].copy_from_slice(&sc);
+                out[o + 3..o + 6].copy_from_slice(&sa);
+                out[o + 6..o + 9].copy_from_slice(&sn);
+            }
+        }
+        out
+    }
 }
 
 fn wants_ideal_guide(m: &MatInfo) -> bool {
@@ -4099,6 +4369,7 @@ fn finish_render(
     device: &'static str,
     transmissive: bool,
     bloom: Option<&neoblender_ir::BloomSettings>,
+    post: Option<&crate::haze::CameraPost>,
 ) -> (ImageBuffer, PathTraceStats) {
     // Buffers cover the window (the whole frame unless a region is rendered).
     let (w, h) = (win.w, win.h);
@@ -4202,6 +4473,9 @@ fn finish_render(
         denoise_ms = t1.elapsed().as_secs_f64() * 1000.0;
     }
 
+    if let Some(post) = post {
+        post.apply(&mut final_hdr);
+    }
     // Bloom spreads light over the whole frame, so it cannot run on a window (region renders refuse it).
     if let Some(bloom) = bloom.filter(|_| win == Window::full(win.film_w, win.film_h)) {
         crate::bloom::apply(&mut final_hdr, w as usize, h as usize, bloom);
@@ -4722,7 +4996,8 @@ impl AnimSequenceRenderer {
         self.stats.tone_ms = postprocess.tone_ms;
         self.sync_gpu_stats();
         img.unwrap_or_else(|_| {
-            render_pathtrace(
+            // Without `look(...)`: callers of animation frames apply it per frame (see video.rs).
+            render_pathtrace_traced(
                 scene,
                 frame,
                 &PathTraceOptions {
@@ -4734,6 +5009,7 @@ impl AnimSequenceRenderer {
                     ..Default::default()
                 },
             )
+            .0
         })
     }
 

@@ -640,6 +640,8 @@ pub enum EnvPreset {
     NightNeon,
     DarkStudio,
     Solid,
+    /// Physical clear sky for the scene's sun ([`Environment::sky`]).
+    Sky,
 }
 
 impl Default for EnvPreset {
@@ -685,6 +687,90 @@ pub struct Environment {
     /// Henyey-Greenstein phase anisotropy in [-0.95, 0.95] (0 = isotropic, >0 = forward god-rays).
     #[serde(default)]
     pub fog_anisotropy: f32,
+    /// Physical sky settings for `preset: sky` (`env("sky")`); the renderer bakes them into the world map.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sky: Option<Sky>,
+    /// Aerial perspective of still renders: distant surfaces fade toward the world's horizon colour.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub haze: Option<Haze>,
+    /// `look(...)`: lens and film stages applied to the finished path-traced picture.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub look: Option<LookSettings>,
+}
+
+/// A clear sky lit by one sun (see [`crate::sky`]): Rayleigh air, Mie aerosol and ozone, with multiple scattering.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Sky {
+    /// Unit vector toward the sun (Z up): the scene's sun light reversed. Set from that light by the DSL.
+    pub sun_dir: [f64; 3],
+    /// Turbidity (Preetham's scale through the Angstrom relation): 1 clean air (Rayleigh only), 1.2 very clean (about
+    /// Blender's Sky Texture at `aerosol_density=1`), 2 clear, 3 light haze, 6 hazy, 10 very hazy.
+    pub turbidity: f32,
+    /// Lambert albedo (linear RGB) of the ground below the horizon; it also lights the sky from below.
+    pub ground_albedo: [f32; 3],
+}
+
+impl Default for Sky {
+    fn default() -> Self {
+        Self {
+            // 45 deg up in the south-east.
+            sun_dir: [0.5, -0.5, std::f64::consts::FRAC_1_SQRT_2],
+            turbidity: 1.2,
+            ground_albedo: [0.3, 0.3, 0.3],
+        }
+    }
+}
+
+/// Exponential haze and ground fog over the ground plane z = 0, in scene units (metres). Optical depth along a
+/// camera ray integrates `3.912 / visibility * exp(-z / height)` for each layer; a surface keeps `exp(-depth)` of
+/// its light and takes the rest from the world's horizon colour in that direction.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Haze {
+    /// Meteorological visibility of the haze at z = 0 (2 % contrast left at that distance); 0 = no haze.
+    pub visibility: f32,
+    /// Scale height of the haze.
+    pub height: f32,
+    /// Visibility inside the ground fog at z = 0; 0 = no ground fog.
+    pub fog_visibility: f32,
+    /// Scale height of the ground fog.
+    pub fog_height: f32,
+}
+
+/// `look(...)`: lens (chromatic aberration, vignetting) then film (halation, grain) on the finished picture
+/// (`neoblender_render::look`). Every amount is 0..1, 0 = off.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct LookSettings {
+    pub vignette: f32,
+    pub chromatic: f32,
+    pub halation: f32,
+    pub grain: f32,
+}
+
+impl LookSettings {
+    /// Preset names `look(...)` accepts: `subtle` (also the default of `look()`) and `cinema`.
+    pub const PRESET_NAMES: &'static [&'static str] = &["subtle", "cinema"];
+
+    pub fn preset(name: &str) -> Option<Self> {
+        match name.to_ascii_lowercase().as_str() {
+            "subtle" | "default" => Some(Self {
+                vignette: 0.2,
+                chromatic: 0.0,
+                halation: 0.15,
+                grain: 0.15,
+            }),
+            "cinema" | "film" | "cinematic" => Some(Self {
+                vignette: 0.35,
+                chromatic: 0.3,
+                halation: 0.5,
+                grain: 0.3,
+            }),
+            _ => None,
+        }
+    }
+
+    pub fn is_off(&self) -> bool {
+        self.vignette <= 0.0 && self.chromatic <= 0.0 && self.halation <= 0.0 && self.grain <= 0.0
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -731,6 +817,9 @@ impl Default for Environment {
             fog_density: 0.0,
             fog_color: default_fog_color(),
             fog_anisotropy: 0.0,
+            sky: None,
+            haze: None,
+            look: None,
         }
     }
 }
@@ -741,6 +830,19 @@ pub struct AutoFrameSpec {
     pub azimuth_deg: f64,
     pub elevation_deg: f64,
     pub fill: f64,
+}
+
+impl AutoFrameSpec {
+    /// `cam(..., frame="all")` with its default angle and fill: every visible object except floors and backdrops,
+    /// seen from 38° to the right and 24° up, filling 72% of the frame.
+    pub fn all() -> Self {
+        Self {
+            target_ids: Vec::new(),
+            azimuth_deg: 38.0,
+            elevation_deg: 24.0,
+            fill: 0.72,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -778,6 +880,15 @@ impl Default for Camera {
 }
 
 impl Camera {
+    /// The camera of a scene without `cam(...)`: `cam("main", frame="all")`, framed on the evaluated scene by
+    /// `evaluate_frame` (its stored position and target are only placeholders).
+    pub fn auto_framed_default() -> Self {
+        Self {
+            auto_frame: Some(AutoFrameSpec::all()),
+            ..Self::default()
+        }
+    }
+
     /// Camera up at `frame`: the sampled `up_keys` when present, else `up`.
     pub fn up_at(&self, frame: f64) -> [f64; 3] {
         let k = &self.up_keys;
@@ -877,7 +988,11 @@ impl Scene {
         }
     }
 
+    /// The first camera, or for a scene without one [`Camera::auto_framed_default`].
     pub fn active_camera(&self) -> Camera {
-        self.cameras.first().cloned().unwrap_or_default()
+        self.cameras
+            .first()
+            .cloned()
+            .unwrap_or_else(Camera::auto_framed_default)
     }
 }

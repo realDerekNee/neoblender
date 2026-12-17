@@ -16,7 +16,8 @@ tracks. `lint.report.parts[].stats` gives closed-mesh Euler characteristic,
 genus, boundary/non-manifold edges and volume. A single connected closed
 plate with four nonintersecting through-holes has genus 4; do not interpret
 genus this way for disconnected or open meshes. Inspect a top view as well.
-`lint.report.framing` gives projected coverage and clipping. Do not infer
+`lint.report.framing` gives projected coverage and clipping for the picture size
+being rendered (`-W`/`-H`, default 800x600; MCP 512x512). Do not infer
 success from a script alone: check the real artifacts.
 
 ```bash
@@ -185,14 +186,18 @@ Lint knows nothing about your brief (a bolt hanging 4 mm over its hole is lint-c
 - Instancing: `inst(proto, at=[(x,y,z),...], rot=[...], scale=[...], mat="gold", prefix="bolt")` (prefix helper prototypes with `_proto = ...` to keep them hidden!). Each `at` is a copy's bottom-center, like `from_pos`: `at=[(x,y,0)]` stands it on the ground.
 
 ### Lighting, Environment & Camera
-- `env("studio_softbox"|"overcast"|"sunset"|"night_neon"|"dark_studio"|"solid", strength=1.2)`
+- `env("studio_softbox"|"overcast"|"sunset"|"night_neon"|"dark_studio"|"solid"|"sky", strength=1.2)`
 - HDRI world: `env("studio_softbox", hdri="studio.hdr", strength=1.0, rotation=90)`: an equirectangular Radiance `.hdr` lights the scene and is the background (the preset is ignored); `rotation=` turns it about Z in degrees (Blender Mapping node `Rotation Z`). A missing or non-`.hdr` file (e.g. `.exr`) is an error: convert it to `.hdr`.
 - `light_area("key", pos=(3,-3,4), target=(0,0,0.5), size=(2,2), energy=200, color=#fff7ec)`
 - `light_sun("sun", dir=(-0.6,-0.5,-1), energy=3.5)` · `light_point(...)` · `light_spot(...)`; a light declared again under its id replaces it, as an object does
+- Real sun for a place and time: `light_sun("sun", lat=29.9792, lon=31.1342, date="2026-12-21", time="16:40", utc=2)` (NOAA solar position; scene +X is east, +Y north; `north=30` if geographic north is turned 30° counter-clockwise from +Y). Colour and energy come from the air unless you give them: a high sun ≈ 4.5 W/m², near sunset deep orange and 2-4 stops darker (expose for it: `--exposure` about -0.5 into the sun, +1..+2 for a lit subject). Without `utc=` the time is local mean solar time (warning); a sun below the horizon is an error that names that day's sunrise and sunset.
+- Physical sky: `env("sky", turbidity=1.2, ground=#8a7a66)` follows the scene's sun light (`sun="id"` if there are several), Rayleigh + Mie + ozone with multiple scattering (matches Blender's Multiple Scattering Sky Texture), baked into the world map for every engine; `turbidity` 1.2 very clean (default, ≈ Blender's `aerosol_density=1`) .. 2 clear .. 3 light haze .. 10 very hazy (more aerosol: bigger, brighter glow and a redder, dimmer sun); `strength=` scales sky and auto sun together. The sun disc shows to the camera (added after the trace; the sun light does all the sun's lighting).
+- Haze: `visibility=12000` (metres to 2 % contrast) fades distant surfaces into the horizon colour; `env("sky")` brings its own air's haze (`visibility=0`: none). `ground_fog=40, fog_height=4` adds low fog (visibility at the ground, height in m). Any `env(...)`, still renders; `fog=` is the slower path-traced volume.
 - **Prefer `light_rig(subject)` to guessing positions and watts** for product / studio shots: `light_rig(vase, roles="key,fill,rim", side="right", type="area", key=3, temp=5600)` places role lights around the subject as the camera sees it (key 40° to camera-right and 35° up; fill and rim on the other side; `roles="all"` adds back and top) at `dist=3` subject radii, power from `key=` irradiance in W/m² (3 ≈ Blender's Sun at strength 3), softness from fixed angular sizes. It resolves after the whole script (final subject size, auto-framed camera), so it follows scale and camera changes; lights are `rig_key`, `rig_fill`, ...; calling it again replaces them (`id="other"` for a second rig). Metal subjects usually want `roles="all"` (the top light).
 - Place one light by what it does (resolved after the script, from the camera): `light_area("spec", highlight=ball, dist=2, irradiance=6)` puts the highlight where the camera's ray toward `ball` hits it (or on a point `(x,y,z)` as the camera sees it); `direct=obj` sits on the surface normal; `light_spot("s", shadow=(x,y,0), caster=ball)` drops the caster's shadow on the point. `irradiance=` sets the power from the distance; errors name the line (no camera, ray misses, light blocked by another object).
 - Units (as Cycles): area `energy` is watts from one face, irradiance on its axis `E = P/(π d²)` while small against `d` (`irradiance=` / `key=` use the exact rectangle formula); point/spot `E = P/(4π d²)`; sun `energy` is W/m². Area lights are invisible to camera rays (seen only in reflections).
-- `cam("hero", frame="all", angle=(38, 25), fill=0.72, lens=50, dof_fstop=2.8)` · exact placement: `cam("hero", pos=(4,-4,2), target=(0,0,0.5), lens=35)` (`target=` also takes an object: its box center)
+- Lens and film look on path-traced stills and MP4: `look()` (restrained: a little vignetting, halation and grain) or `look("cinema", vignette=0.35, chromatic=0.3, halation=0.5, grain=0.3)` (each 0..1, 0 = off; `look("none")` turns it off). Lens first (chromatic aberration, vignetting), then film (warm halation around highlights, fine mid-tone grain that changes every frame); applied to the finished picture, so every renderer gives the same result. Studio previews, `--cycles` / `--eevee` and `.blend` don't carry it.
+- `cam("hero", frame="all", angle=(38, 25), fill=0.72, lens=50, dof_fstop=2.8)` · exact placement: `cam("hero", pos=(4,-4,2), target=(0,0,0.5), lens=35)` (`target=` also takes an object: its box center); with no `cam(...)` at all the scene is shot as `cam("main", frame="all")`
 
 ### Animation & Articulated Rigs (FK + IK)
 - `timeline(fps=30, frames=90)`

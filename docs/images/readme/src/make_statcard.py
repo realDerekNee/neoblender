@@ -15,7 +15,7 @@ FONT = ("-apple-system,BlinkMacSystemFont,'Segoe UI','Noto Sans',Helvetica,Arial
 STATS = {
     "en": [
         ("3.2–5.7×", "faster than Cycles,\nhigh quality", "NVIDIA RTX PRO 6000"),
-        ("5.1–8.2×", "faster than Cycles,\npreview quality", "Apple M4 Pro · high\nquality 1.2–3.1×"),
+        ("5.3–7.4×", "faster than Cycles,\npreview quality", "Apple M4 Pro · high\nquality 1.3–2.7×"),
         ("7.5×", "faster path-traced\nanimation", "same quality as Cycles"),
         ("2.1 s", "first render on a\nfresh machine", "NVIDIA · was 10.5 s"),
         ("346 / 363", "agent-written bpy\nscripts run natively", "16 of the other 17 fail\nin real Blender too"),
@@ -23,7 +23,7 @@ STATS = {
     ],
     "zh": [
         ("3.2–5.7 倍", "高画质比 Cycles 快", "NVIDIA RTX PRO 6000"),
-        ("5.1–8.2 倍", "预览画质比 Cycles 快", "Apple M4 Pro · 高画质\n1.2–3.1 倍"),
+        ("5.3–7.4 倍", "预览画质比 Cycles 快", "Apple M4 Pro · 高画质\n1.3–2.7 倍"),
         ("7.5 倍", "路径追踪动画更快", "和 Cycles 同画质"),
         ("2.1 秒", "全新机器上第一次出图", "NVIDIA · 原来 10.5 秒"),
         ("346 / 363", "Agent 写的 bpy 脚本原生能跑", "其余 17 个里 16 个\n真 Blender 也报错"),

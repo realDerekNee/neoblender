@@ -16,7 +16,49 @@ pub(crate) struct Image {
 }
 type ImageCache = Mutex<HashMap<String, Weak<Image>>>;
 static IMAGES: OnceLock<ImageCache> = OnceLock::new();
+/// Images handed over in memory (decoded RGBA8, rows top to bottom), looked up by the `ImageMap::path`
+/// they were registered under before any file is read. Browsers (WebAssembly) have no file system: a
+/// viewer decodes its textures itself and registers them here, e.g. as `mem:<key>`.
+static REGISTERED: OnceLock<Mutex<HashMap<String, Arc<Image>>>> = OnceLock::new();
+
+/// Register an in-memory texture under `path` (replacing an earlier one). `rgba` must hold
+/// `width * height * 4` bytes; returns an error otherwise.
+pub fn register_image(path: &str, width: u32, height: u32, rgba: Vec<u8>) -> Result<(), String> {
+    if width == 0 || height == 0 || width as u64 * height as u64 > MAX_TEXELS {
+        return Err(format!("{path}: invalid texture size {width}x{height}"));
+    }
+    if rgba.len() as u64 != width as u64 * height as u64 * 4 {
+        return Err(format!(
+            "{path}: expected {} RGBA bytes, got {}",
+            width as u64 * height as u64 * 4,
+            rgba.len()
+        ));
+    }
+    let image = Arc::new(Image { width, height, rgba });
+    REGISTERED
+        .get_or_init(|| Mutex::new(HashMap::new()))
+        .lock()
+        .map_err(|_| "texture registry lock")?
+        .insert(path.to_owned(), image);
+    Ok(())
+}
+
+/// Drop every registered in-memory texture.
+pub fn clear_registered_images() {
+    if let Some(m) = REGISTERED.get() {
+        if let Ok(mut m) = m.lock() {
+            m.clear();
+        }
+    }
+}
+
 fn load_image(path: &str) -> Result<Arc<Image>, String> {
+    if let Some(image) = REGISTERED
+        .get()
+        .and_then(|m| m.lock().ok().and_then(|m| m.get(path).cloned()))
+    {
+        return Ok(image);
+    }
     let mut cache = IMAGES
         .get_or_init(|| Mutex::new(HashMap::new()))
         .lock()

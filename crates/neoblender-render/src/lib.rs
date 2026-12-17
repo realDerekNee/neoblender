@@ -24,14 +24,16 @@ mod cache_dir;
 mod cuda_pt;
 pub mod denoiser;
 mod diagnostics;
+mod haze;
 pub mod image;
+#[cfg_attr(target_arch = "wasm32", path = "oidn_wasm.rs")]
+pub mod look;
 #[cfg(target_os = "macos")]
 mod metal_nn;
 #[cfg(target_os = "macos")]
 mod metal_post;
 #[cfg(target_os = "macos")]
 mod metal_pt;
-#[cfg_attr(target_arch = "wasm32", path = "oidn_wasm.rs")]
 pub mod oidn;
 pub mod outline;
 pub mod pathtracer;
@@ -41,6 +43,7 @@ pub mod studio;
 pub mod svg;
 pub mod temporal;
 mod textures;
+pub use textures::{clear_registered_images, register_image};
 pub mod video;
 
 pub use blender_prep::{baked_world_hdr, prepare_scene_for_blender};
@@ -48,11 +51,12 @@ pub use bvh::{Bvh, BvhNode, PackedTri, RayHit};
 pub use denoiser::{denoise_atrous, DenoiseBuffers};
 pub use diagnostics::diagnostics;
 pub use image::{aces_tonemap, hdr_to_rgba8, linear_to_srgb, linear_to_srgb_u8, ImageBuffer};
+pub use look::{apply_look, apply_look_in_frame};
 pub use outline::{compare_reference, decode_reference, Align, CompareOptions, CompareReport, ReferenceImage};
 pub use pathtracer::{
     denoise_metal_nn, gpu_device_name, leave_persistent, prepare_persistent, prepare_resident, prewarm_gpu,
     render_pathtrace, render_pathtrace_with_stats, AnimRenderStats, AnimSequenceRenderer, PathTraceOptions,
-    PathTraceStats, PixelRect, RenderDevice, BLENDER_SPP, PREVIEW_SPP,
+    PathTraceStats, PixelRect, Progressive, ProgressiveCamera, RenderDevice, BLENDER_SPP, PREVIEW_SPP,
 };
 pub use procedural::{eval_environment, eval_material_albedo, eval_material_roughness};
 pub use studio::{render_filmstrip, render_studio, StudioOptions, StudioView};
@@ -408,6 +412,7 @@ mod tests {
             EnvPreset::NightNeon,
             EnvPreset::DarkStudio,
             EnvPreset::Solid,
+            EnvPreset::Sky,
         ] {
             let env = neoblender_ir::Environment {
                 preset: ep,
@@ -748,6 +753,53 @@ mod tests {
             "{} without a margin: {n0} values differ by up to {max0}",
             st.denoiser
         );
+    }
+
+    /// A region of a scene with `look(...)` gets the frame's vignette, chromatic aberration and grain: laid over the
+    /// full render it matches it (halation's running sums may round a glow pixel differently by 1/255), and a
+    /// region with another look than the last render is refused.
+    #[test]
+    fn region_render_with_a_look_matches_the_frame() {
+        let dir = std::env::temp_dir().join(format!("nb-region-look-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let out = dir.join("out.png");
+        let mut scene = build_rich_test_scene();
+        scene.environment.look = neoblender_ir::LookSettings::preset("cinema");
+        let frame = evaluate_static(&scene, 0.0, &BTreeMap::new());
+        let opts = PathTraceOptions {
+            width: 256,
+            height: 192,
+            samples: 4,
+            seed: 7,
+            device: crate::RenderDevice::Cpu,
+            ..PathTraceOptions::default()
+        };
+        let (full, st) = render_pathtrace_with_stats(&scene, &frame, &opts);
+        full.save_png(&out).unwrap();
+        region::remember(&full, &scene, &frame, &opts, &st);
+        let full_px = decode_reference(&std::fs::read(&out).unwrap()).unwrap().rgba;
+        // Near a corner, where vignetting and fringes differ most from a window-centred look.
+        let region = PixelRect {
+            x: 10,
+            y: 12,
+            w: 60,
+            h: 40,
+        };
+        let r = region::render_over(&scene, &frame, &opts, region, &out, None).unwrap();
+        let px = decode_reference(&std::fs::read(&out).unwrap()).unwrap().rgba;
+        let max = px.iter().zip(&full_px).map(|(a, b)| a.abs_diff(*b)).max().unwrap();
+        assert!(
+            max <= 1 && r.changed * 50 < (region.w * region.h) as usize,
+            "max {max}, {r:?}"
+        );
+        // Another look than the last render: refused, the file untouched.
+        let mut plain = scene.clone();
+        plain.environment.look = None;
+        let e = region::render_over(&plain, &frame, &opts, region, &out, None).unwrap_err();
+        assert!(e.contains("look(...)"), "{e}");
+        assert_eq!(decode_reference(&std::fs::read(&out).unwrap()).unwrap().rgba, px);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// `neoblender eval --pathtrace out.png --region ...` end to end on the CPU: an unchanged scene lays in the same

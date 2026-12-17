@@ -219,6 +219,10 @@ fn settings(scene: &Scene, frame: &EvaluatedFrame, opts: &PathTraceOptions) -> V
         "adaptive": crate::adaptive::Adaptive::for_still(spp, denoise).map(|a| [a.threshold, a.min_samples as f32]),
         "camera": [eye.x, eye.y, eye.z, target.x, target.y, target.z, up.x, up.y, up.z,
                    cam.fov_y_rad(aspect), cam.dof_fstop.unwrap_or(0.0), cam.dof_focus_dist.unwrap_or(0.0)],
+        // Frame-wide looks: a region with another look, haze or sky than its surroundings would show a seam.
+        "look": scene.environment.look,
+        "haze": scene.environment.haze,
+        "sky": scene.environment.sky,
     })
 }
 
@@ -273,6 +277,11 @@ pub fn remember(
 
 /// Settings values equal up to the last digits a JSON round trip may change.
 fn same_value(a: Option<&Value>, b: Option<&Value>) -> bool {
+    // A key an older record does not have reads as unset.
+    let unset = |v: Option<&Value>| v.is_none() || v == Some(&Value::Null);
+    if unset(a) && unset(b) {
+        return true;
+    }
     match (a, b) {
         (Some(Value::Number(x)), Some(Value::Number(y))) => {
             let (x, y) = (x.as_f64().unwrap_or(f64::NAN), y.as_f64().unwrap_or(f64::NAN));
@@ -299,6 +308,9 @@ fn setting_mismatches(last: &Value, now: &Value) -> Vec<String> {
         ("seed", "seed"),
         ("adaptive", "adaptive sampling (NB_ADAPTIVE)"),
         ("camera", "camera"),
+        ("look", "look(...)"),
+        ("haze", "haze / ground fog"),
+        ("sky", "sky (its sun or turbidity)"),
     ] {
         if !same_value(last.get(key), now.get(key)) {
             let show = |v: Option<&Value>| match (key, v) {

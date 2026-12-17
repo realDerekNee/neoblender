@@ -29,6 +29,32 @@ mod tests {
     }
 
     #[test]
+    fn look_presets_overrides_and_errors() {
+        let look = |src: &str| {
+            let mut s = SceneSession::new();
+            s.eval_script(src, true).map(|_| s.scene.environment.look)
+        };
+        let subtle = neoblender_ir::LookSettings::preset("subtle").unwrap();
+        assert_eq!(look("look()").unwrap(), Some(subtle));
+        let c = look("look(\"cinema\", grain=0.1)").unwrap().unwrap();
+        assert_eq!(c.grain, 0.1);
+        assert_eq!(
+            c.halation,
+            neoblender_ir::LookSettings::preset("cinema").unwrap().halation
+        );
+        assert_eq!(look("look(\"cinema\")\nlook(\"none\")").unwrap(), None);
+        // env() and look() are independent, in either order.
+        assert_eq!(look("look()\nenv(\"overcast\")").unwrap(), Some(subtle));
+        assert!(look("look(\"cinma\")").unwrap_err().contains("did you mean 'cinema'"));
+        assert!(look("look(grain=2)").unwrap_err().contains("out of range"));
+        assert!(look("look(grian=0.2)").unwrap_err().contains("did you mean 'grain'"));
+        // No look: nothing in the scene file.
+        let mut s = SceneSession::new();
+        s.eval_script("b = box(1, 1, 1)", true).unwrap();
+        assert!(!serde_json::to_string(&s.scene).unwrap().contains("\"look\""));
+    }
+
+    #[test]
     fn unknown_material_preset_is_an_error_with_a_suggestion() {
         let mut s = SceneSession::new();
         let e = s.eval_script("a = box(1,1,1) | mat(\"gld\")", true).unwrap_err();
@@ -90,7 +116,7 @@ mod tests {
                 .unwrap_or_else(|e| panic!("{}: {}", name, e));
             assert!(summary.object_count >= 4, "{}: expected >=4 objs", name);
             assert!(summary.total_tris > 100, "{}: expected >100 tris", name);
-            let lint = analyze_scene_lint(&session.scene, true);
+            let lint = analyze_scene_lint(&session.scene, true, 16.0 / 9.0);
             for p in &lint.parts {
                 assert!(
                     p.stats.watertight,
@@ -107,7 +133,7 @@ mod tests {
         let helpers = |src: &str| -> Vec<String> {
             let mut s = SceneSession::new();
             s.eval_script(src, true).unwrap();
-            s.lint(false)
+            s.lint(false, 16.0 / 9.0)
                 .warnings
                 .into_iter()
                 .filter(|w| w.starts_with("HELPER["))
@@ -166,7 +192,7 @@ mod tests {
             true,
         )
         .unwrap();
-        let text = s.lint(false).to_compact_text();
+        let text = s.lint(false, 16.0 / 9.0).to_compact_text();
         assert!(text.contains("INTERSECT[leg <-> top]"), "{text}");
         // Resting on / touching is not an intersection.
         s.eval_script(
@@ -174,7 +200,7 @@ mod tests {
             true,
         )
         .unwrap();
-        assert!(!s.lint(false).to_compact_text().contains("INTERSECT"));
+        assert!(!s.lint(false, 16.0 / 9.0).to_compact_text().contains("INTERSECT"));
     }
 
     #[test]
@@ -453,7 +479,7 @@ rig("arm") {
             );
             let mut s = SceneSession::new();
             s.eval_script(&src, true).unwrap();
-            analyze_scene_lint(&s.scene, false)
+            analyze_scene_lint(&s.scene, false, 16.0 / 9.0)
         };
         for (unit, k) in [("m", 1.0), ("mm", 1000.0), ("cm", 100.0)] {
             let mut r = lint(unit, k);
@@ -498,10 +524,58 @@ rig("arm") {
             true,
         )
         .unwrap();
-        let f = analyze_scene_lint(&s.scene, false).framing.unwrap();
+        let f = analyze_scene_lint(&s.scene, false, 16.0 / 9.0).framing.unwrap();
         assert!(f.clipped_objects.is_empty() && f.behind_camera.is_empty(), "{f:?}");
-        s.eval_script("crate = box(1, 1, 1) | move(2.2, 0, 0)", true).unwrap();
-        let f = analyze_scene_lint(&s.scene, false).framing.unwrap();
+        s.eval_script("crate = box(1, 1, 1) | move(2.2, 0, 0)", false).unwrap();
+        let f = analyze_scene_lint(&s.scene, false, 16.0 / 9.0).framing.unwrap();
         assert_eq!(f.clipped_objects, vec!["crate".to_string()], "{f:?}");
+    }
+
+    #[test]
+    fn a_scene_without_a_camera_is_framed_like_cam_frame_all() {
+        let ev_of = |src: &str| {
+            let mut s = SceneSession::new();
+            s.eval_script(src, true).unwrap();
+            let ev = evaluate_frame(&s.scene, 0.0);
+            (ev.camera_pos, ev.camera_target, s)
+        };
+        let parts = "units(\"mm\")\nbase = box(120, 80, 20) | ground()\npin = cyl(6, 40) | move(30, 0, 40)\n";
+        let (pos, target, s) = ev_of(parts);
+        let (pos_all, target_all, _) = ev_of(&format!("{parts}cam(\"main\", frame=\"all\")"));
+        assert_eq!((pos, target), (pos_all, target_all));
+        // The old fixed default sat at (4, -4, 3) scene units: 4 mm away, inside the part.
+        let f = analyze_scene_lint(&s.scene, false, 16.0 / 9.0).framing.unwrap();
+        assert!(f.behind_camera.is_empty() && f.clipped_objects.is_empty(), "{f:?}");
+        assert!(s.scene.cameras.is_empty(), "nothing is added to the scene itself");
+    }
+
+    #[test]
+    fn lint_frames_for_the_output_aspect() {
+        // Tall enough to leave a 16:9 frame at the top and bottom, but inside 4:3 (same horizontal field).
+        let mut s = SceneSession::new();
+        s.eval_script(
+            "post = box(0.4, 0.4, 2.2) | move(0, 0, 0.5)\ncam(\"c\", pos=(0, -5, 0.5), target=(0, 0, 0.5), lens=50)",
+            true,
+        )
+        .unwrap();
+        let wide = s.lint(false, 1280.0 / 720.0);
+        assert_eq!(wide.framing.as_ref().unwrap().clipped_objects, vec!["post".to_string()]);
+        assert!(
+            wide.to_compact_text().starts_with("FRAME[c, 16:9]:"),
+            "{}",
+            wide.to_compact_text()
+        );
+        let classic = s.lint(false, 800.0 / 600.0);
+        assert!(classic.is_clean(), "{}", classic.to_compact_text());
+        assert_eq!(classic.framing.unwrap().aspect, 800.0 / 600.0);
+        for (a, label) in [
+            (16.0 / 9.0, "16:9"),
+            (4.0 / 3.0, "4:3"),
+            (1.0, "1:1"),
+            (1080.0 / 1920.0, "9:16"),
+            (2.39, "43:18"),
+        ] {
+            assert_eq!(neoblender_ir::aspect_label(a), label);
+        }
     }
 }
