@@ -89,6 +89,52 @@ def spikes(path, count):
     return {i + 1: int(a) for i, a in enumerate((d > 12**2).sum((1, 2))) if a > 0.006 * 480 * 270}
 
 
+def transition_frames(y):
+    """Same thresholds as production/segments.py; return suspect global frame indices."""
+    d = np.abs(np.diff(y.astype("f"), axis=0)).mean(axis=1)
+    usual = np.median(np.lib.stride_tricks.sliding_window_view(np.pad(d, (4, 4), mode="reflect"), 9), axis=1)
+    suspect = (d <= 0.06) | (d >= np.maximum(2.0 * usual, 1.5))
+    bad = set()
+    for j in np.flatnonzero(suspect):
+        # A pair of jumps straddles a single wrong frame. A lone jump
+        # leaves both neighbours ambiguous (they may share a segment).
+        if j + 1 < len(d) and suspect[j + 1]:
+            bad.add(int(j + 1))
+        elif not j or not suspect[j - 1]:
+            bad.update([int(j), int(j + 1)])
+    return bad
+
+
+def failed_frames(path, scene):
+    if check(path, 240):
+        return set(spikes(path, 240)) if scene == "duo" else set()
+    # The segments were individually valid. A failed concatenation with
+    # the wrong number of frames is an encoding/IO error, not a tile.
+    raw = sp.check_output(
+        [
+            "ffmpeg",
+            "-v",
+            "error",
+            "-xerror",
+            "-i",
+            path,
+            "-vf",
+            "scale=320:180",
+            "-pix_fmt",
+            "gray",
+            "-f",
+            "rawvideo",
+            "-",
+        ]
+    )
+    if len(raw) != 240 * 320 * 180:
+        raise RuntimeError("concatenated frame count mismatch")
+    suspect = transition_frames(np.frombuffer(raw, "uint8").reshape(240, -1))
+    if not suspect:
+        raise RuntimeError("cannot isolate an invalid transition")
+    return suspect
+
+
 def check(path, count):
     try:
         return path.exists() and quality_check(path, count)
@@ -127,13 +173,21 @@ def part(folder, scene, start, n, first, count, spp, params, content, attempt):
         saved=len(list(store.glob("*.hdr32"))),
     )
     if not proc.returncode:
-        facts.update(json.loads(proc.stdout))
+        try:
+            facts.update(json.loads(proc.stdout))
+        except (ValueError, TypeError):
+            errors.append("missing renderer statistics")
+            facts["message"] = errors[-1]
         for line in lines:
             if line.startswith("shot "):
                 facts.update(json.loads(line[5:]))
-        assert facts["anchors"] == params[""] and facts["frames"] == count
-        if scene == "duo":
-            assert facts["patch_pixels"] > 0 and facts["moved_tris"] > 0
+        if (
+            facts.get("anchors") != params[""]
+            or facts.get("frames") != count
+            or (scene == "duo" and (facts.get("patch_pixels", 0) <= 0 or facts.get("moved_tris", 0) <= 0))
+        ):
+            errors.append("inconsistent renderer statistics")
+            facts["message"] = errors[-1]
     facts["valid"] = bool(not proc.returncode and not errors and check(path, count))
     facts["content"] = content
     if facts["valid"] and scene == "duo" and count >= 3:
@@ -176,6 +230,8 @@ def join(folder, rows):
 
 def deliver(scene, name, variant="v3", exercise=None, overrides=None, resume=False):
     t = now()
+    if not name or name in (".", "..") or os.path.basename(name) != name or (tmp / name).is_symlink():
+        raise ValueError("use a new job name in the experiment directory")
     folder = tmp / name
     folder.mkdir(exist_ok=resume)
     spp, k, extent, block, params = settings(scene, variant)
@@ -187,7 +243,10 @@ def deliver(scene, name, variant="v3", exercise=None, overrides=None, resume=Fal
         block = int(overrides.pop("block", block))
         params.update(overrides)
         params = {k: v for k, v in params.items() if v is not None}
-    assert 240 % extent == 0 and extent % block == 0 and (exercise is None or exercise % block == 0)
+    if not (2 <= block <= extent <= 240 and not 240 % extent and not extent % block):
+        raise ValueError("use complete spans of at least two frames")
+    if exercise is not None and not (0 <= exercise < 240 and exercise % block == 0):
+        raise ValueError("reject a segment by its first frame")
     plan = dict(
         scene=scene,
         variant=variant,
@@ -215,8 +274,6 @@ def deliver(scene, name, variant="v3", exercise=None, overrides=None, resume=Fal
                 exercise = None
     else:
         manifest.write_text(json.dumps(plan, indent=2))
-    if exercise is not None and not 0 <= exercise < 240:
-        raise ValueError("exercise outside movie")
     accepted = []
     for start in range(0, 240, extent):
         content = signature(scene, start, extent, params, spp)
@@ -265,11 +322,7 @@ def deliver(scene, name, variant="v3", exercise=None, overrides=None, resume=Fal
     # reusing the exact same immutable job and its completed views.
     for cycle in range(7):
         dest = join(folder, accepted)
-        if not check(dest, 240):
-            raise RuntimeError("final global validation failed")
-        if scene != "duo":
-            break
-        bad = spikes(dest, 240)
+        bad = sorted(failed_frames(dest, scene))
         if not bad:
             break
         if cycle == 6:
@@ -299,7 +352,9 @@ def deliver(scene, name, variant="v3", exercise=None, overrides=None, resume=Fal
         render=sum(r["seconds"] for r in accepted),
         failed=sum(r["including_check"] for r in rows if r["file"] not in accepted_files),
         retries=len(rows) - len(accepted),
-        anchors_built=sum(r.get("anchors", 0) - r.get("reused", 0) for r in accepted),
+        views_stored=params[""] * (240 // extent),
+        rechecks=sum(r.get("retraced", 0) for r in rows),
+        views_built_in_accepted=sum(r.get("anchors", 0) - r.get("reused", 0) for r in accepted),
         hits=sum(r.get("reused", 0) for r in accepted),
         trace=sum(r["trace_ms"] for r in accepted) / 1e3,
         replay=sum(r["replay_gpu_ms"] for r in accepted) / 1e3,
