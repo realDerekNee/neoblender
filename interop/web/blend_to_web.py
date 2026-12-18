@@ -161,6 +161,26 @@ if bpy.context.selected_objects:
     except Exception as e:
         note(f"duplicates_make_real: {e}")
 
+# Collection instances from a linked library (Classroom's desks and lamps) bring linked meshes and materials.
+# Linked data is read-only: the older-shader fold and the material bakes never reached it, and the desks baked
+# grey. Everything that renders is made local.
+_linked = [o for o in sc.objects if renders(o) and (
+    o.library or getattr(o.data, "library", None) or any(s.material and s.material.library for s in o.material_slots))]
+if _linked:
+    bpy.ops.object.select_all(action="DESELECT")
+    for o in _linked:
+        try:
+            o.select_set(True)
+        except Exception:
+            pass
+    if bpy.context.selected_objects:
+        vl.objects.active = bpy.context.selected_objects[0]
+        try:
+            bpy.ops.object.make_local(type="ALL")
+            note(f"linked data made local ({len(_linked)} objects)")
+        except Exception as e:
+            note(f"make_local: {e}")
+
 # Everything that renders becomes a plain mesh object (modifiers, curves, text), keeping transforms,
 # parents and animation.
 keep = [o for o in sc.objects if o.type in GEOM and renders(o)]
