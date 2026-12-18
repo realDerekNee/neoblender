@@ -23,7 +23,9 @@ def take(path, n):
 
 def reference(scene, i):
     if scene == "blind":
-        return np.asarray(Image.open(tmp / f"blind-ref256/{i:03}.png").convert("RGB"))
+        folder = json.loads((here / "blind-audit.json").read_text())["ref_folders"].get(str(i))
+        src = tmp / "audit-stock" / folder if folder else tmp / "blind-ref256"
+        return np.asarray(Image.open(src / f"{i:03}.png").convert("RGB"))
     return old_reference(scene, i)
 
 
@@ -33,7 +35,7 @@ def movie(scene, kind):
     if kind == "prev":
         return prev / f"sources/{scene}-new.mp4"
     if scene == "blind":
-        return tmp / "blind-fine64.mp4"
+        return tmp / "audit-stock/movie.mp4"
     if scene == "duo":
         return prev / "sources/duo-64.mp4"
     return old / f"sources/{scene}-fine64.mp4"
@@ -83,17 +85,24 @@ def probes(job):
         m = {x: avg(p[x] for p in points) for x in list(data[0])[2:]}
         if k == "base":
             base = m
-        work = setup = area = total = ratio = first = last = patch = 0.0
+        work = setup = area = total = ratio = first = last = patch = observed = 0.0
         if k in budgets:
             views = [r for r in samples if r["probe"] == k]
             # Optimistic single-process approximation. All observed cold-start
             # overhead is charged once. Extra spans/encoding can only add cost.
-            setup = samples[0]["clock"] - samples[0]["frame_work"]
+            initial = records.index(samples[0])
+            setup = (
+                samples[0]["clock"] - samples[0]["frame_work"] + sum(r["clock"] for r in records[:initial])
+            )
             work = avg(r["frame_work"] for r in views)
             patch = avg(r["patch_ms"] / 1000 for r in views)
             area = avg(r["patch_pixels"] / (1920 * 1080) for r in views)
-            fails = sum(r["clock"] for r in records if r["errors"] and r["probe"] == k)
+            fails = sum(r["clock"] for r in records[initial:] if r["errors"] and r["probe"] == k)
             total = setup + 240 * work + fails
+            # Alternative: charge the discarded work just once instead of
+            # extrapolating the failure rate of three probes to 240 frames.
+            lost = sum(e["lost"] for r in views for e in r["recovered"])
+            observed = total - (240 / len(views) - 1) * lost
             first = setup + 240 * min(r["frame_work"] for r in views) + fails
             last = setup + 240 * max(r["frame_work"] for r in views) + fails
             ratio = stock("classroom")[1] / total
@@ -107,6 +116,7 @@ def probes(job):
             mean_patch_s=patch,
             area=area,
             estimate_s=total,
+            once_s=observed,
             low_s=first,
             high_s=last,
             estimate_ratio=ratio,
@@ -116,7 +126,15 @@ def probes(job):
             k,
             *[
                 round(result[f], 4)
-                for f in ["psnr", "front_mae", "right_mae", "area", "mean_s", "estimate_s", "estimate_ratio"]
+                for f in [
+                    "psnr",
+                    "front_mae",
+                    "right_mae",
+                    "area",
+                    "mean_s",
+                    "estimate_s",
+                    "estimate_ratio",
+                ]
             ],
             passed,
             flush=True,
@@ -132,10 +150,9 @@ def stock(scene):
     import csv
 
     if scene == "blind":
-        good = json.loads((tmp / "blind-fine64.json").read_text())
-        wall = json.loads((tmp / "stock-wall.json").read_text())["wall"]
+        good = json.loads((here / "blind-audit.json").read_text())
         assert good["sha256"] == sha(movie(scene, "base"))
-        return good["process_s"], wall
+        return good["success"], good["wall"]
     with (prev / "stock.csv").open() as f:
         (r,) = [r for r in csv.DictReader(f) if r["scene"] == scene]
     assert sha(movie(scene, "base")) == r["sha256"]

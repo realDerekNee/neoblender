@@ -217,14 +217,16 @@ pub(super) fn choose(
             }
         }
     }
-    let checked = !dynamic && budget != Budget::Surface && (gloss > 0.008 || risk > 0.008);
+    // For matte surfaces with little disocclusion, retain the wider
+    // 16-sample coverage filter instead of tracing noisy cropped edges.
+    let checked = !dynamic && budget != Budget::Surface && (gloss > 0.008 || coverage > 0.01 || risk > 0.035);
     let (max_area, spp, threshold, peak_min) = match budget {
         Budget::Standard => (76, 24, 0.026, 0.24),
         Budget::Surface | Budget::Reproject => (0, 0, 1., 1.),
         Budget::Medium => (250, 40, 0.008, 0.10),
         Budget::Dense => (650, 80, 0.0001, 0.015),
     };
-    if !dynamic {
+    if checked {
         // Reject isolated Monte Carlo outliers. Process high-risk tiles first;
         // merge neighbours only when doing so does not increase padded area.
         let mut ranked = Vec::new();
@@ -289,6 +291,10 @@ mod tests {
         let f = [1920, 1080];
         let mut map = vec![[0.; 4]; len(f[0], f[1])];
         let mut w = vec![];
+        assert!(!choose(&map, f, &mut w, false, Budget::Standard).unwrap().checked);
+        assert!(w.is_empty());
+        map.fill([0.02, 0.0, 0.005, 0.0]);
+        map[0][0] = 0.6;
         assert!(!choose(&map, f, &mut w, false, Budget::Standard).unwrap().checked);
         assert!(w.is_empty());
         for p in &mut map {
