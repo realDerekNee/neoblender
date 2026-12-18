@@ -46,7 +46,7 @@ kernel void integrate_paths(constant Batch &p [[buffer(0)]],
     float3 x=current.eye.xyz+z*d;
     float3 y=current.eye.xyz+reach*d;
     float3 gn=float3(center.geometry.xyz);
-    bool split=p.post.flags.x!=0u && reach>z*1.0001f;
+    bool split=(p.post.flags.x&1u)!=0u && reach>z*1.0001f;
     bool transmitted=center.geometry.w>0.h;
     for(uint j=p.span.x;j<p.span.y;j++){
         if(j==t)continue;
@@ -58,6 +58,7 @@ kernel void integrate_paths(constant Batch &p [[buffer(0)]],
         float2 where=path_project(c,v,sz);
         int2 corner=int2(floor(where));
         float2 f=fract(where);
+        if(p.post.flags.x&2u)f=round(f);
         if(all(corner>=0)&&all(corner+1<int2(sz))){
             for(uint k=0;k<4;k++){
                 uint2 uv=uint2(k&1u,k>>1u);
@@ -84,6 +85,7 @@ kernel void integrate_paths(constant Batch &p [[buffer(0)]],
         where=path_project(c,virtual_ray,sz);
         corner=int2(floor(where));
         f=fract(where);
+        if(p.post.flags.x&2u)f=round(f);
         if(any(corner<0)||any(corner+1>=int2(sz)))continue;
         for(uint k=0;k<4;k++){
             uint2 uv=uint2(k&1u,k>>1u);
@@ -125,6 +127,9 @@ kernel void develop_film(constant Batch &p [[buffer(0)]],
     float3 c=0.f,a=0.f,n=0.f;
     float mass=0.f;
     float width=p.post.flags.y>0?2.72f:3.f;
+    // Keep neighbouring pixels independent at the NN input. Correlated
+    // path noise otherwise looks like real high-frequency image detail.
+    if(p.post.flags.x&4u)width=1.5f;
     float w[6];
     for(int u=0;u<6;u++)w[u]=film_weight(.5f*(float(u)-2.5f),width);
     for(int v=0;v<6;v++)for(int u=0;u<6;u++){
@@ -144,6 +149,18 @@ kernel void output_film(constant Batch &p [[buffer(0)]],device const packed_floa
         device const packed_float3 *lut [[buffer(2)]],device uchar4 *rgba [[buffer(3)]],
         uint2 xy [[thread_position_in_grid]]){
     uint i=xy.y*p.post.size.x+xy.x;
-    float3 color=agx(lut,p.post,float3(film[i]));
+    float3 hdr=float3(film[i]);
+    if(p.post.flags.x&8u){
+        // Add the remaining footprint after the NN has seen independent
+        // Monte Carlo residuals, still before the display transform.
+        float3 sum=0.f;
+        for(int y=-1;y<=1;y++)for(int x=-1;x<=1;x++){
+            int2 ij=clamp(int2(xy)+int2(x,y),0,int2(p.post.size.xy)-1);
+            sum+=float3(film[uint(ij.y)*p.post.size.x+uint(ij.x)])*
+                 ((x==0?.88f:.06f)*(y==0?.88f:.06f));
+        }
+        hdr=sum;
+    }
+    float3 color=agx(lut,p.post,hdr);
     rgba[i]=uchar4(uchar3(clamp(color*255.f+.5f,0.f,255.f)),255);
 }

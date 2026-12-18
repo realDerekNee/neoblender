@@ -28,6 +28,10 @@ impl Options {
         let mode = match mode {
             "split" => 1,
             "surface" => 0,
+            "point" => 7,
+            "box" => 5,
+            "late" => 15,
+            "flat" => 14,
             _ => return Err("unknown path transport mode".into()),
         };
         Ok(Self { radius, mode })

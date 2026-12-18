@@ -45,7 +45,7 @@ def record(tag, scene, i, spp, radius, variant):
         lines = log.read_text().splitlines()
 
         def entries(prefix):
-            return [json.loads(l[len(prefix) :]) for l in lines if l.startswith(prefix)]
+            return [json.loads(line[len(prefix) :]) for line in lines if line.startswith(prefix)]
 
         result = json.loads(job.stdout) if job.returncode == 0 else {}
         events = entries("transport ")
