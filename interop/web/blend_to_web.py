@@ -24,6 +24,7 @@ import bpy, json, math, os, sys, time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from legacy import modernize  # noqa: E402
 from portal import apply as apply_portals, find as find_portals  # noqa: E402
+from light_nodes import blackbody, light_shader  # noqa: E402
 
 import numpy as np
 
@@ -1641,7 +1642,19 @@ for o in sc.objects:
                 "blend": L.spot_blend}
     else:
         kind = {"type": "point", "position": pos, "radius": L.shadow_soft_size}
-    rec = {"id": o.name, "kind": kind, "color": col, "energy": float(L.energy)}
+    # Cycles' light is its power and colour times what its node tree emits (light_nodes.py): Emission strength
+    # and colour (Blackbody), Light Falloff, a Ray Length fade. The lightmaps see all of it; the path tracer only
+    # what is written here.
+    shader = light_shader(L)
+    col = [c * t for c, t in zip(col, shader["tint"])]
+    if getattr(L, "use_temperature", False):
+        col = [c * t for c, t in zip(col, blackbody(L.temperature))]
+    energy = float(L.energy) * shader["strength"] * 2.0 ** float(getattr(L, "exposure", 0.0))
+    rec = {"id": o.name, "kind": kind, "color": col, "energy": energy}
+    if shader["falloff"]:
+        rec["falloff"] = shader["falloff"]
+    for n in shader["notes"]:
+        note(f"light {o.name}: {n}")
     if not o.visible_glossy:
         rec["glossy"] = False  # lights surfaces, but no highlight or mirror image (Blender ray visibility)
     lights.append(rec)
