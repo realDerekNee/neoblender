@@ -17,7 +17,7 @@ pub(super) struct Repairs {
     pub layers: bool,
     pub aa: bool,
     pub guide: bool,
-    pub mover: Option<String>,
+    pub movers: Vec<String>,
     pub windows: Vec<Vec<Patch>>,
 }
 
@@ -75,24 +75,24 @@ fn footprint(bounds: &Aabb, camera: CameraFrame, film: [u32; 2], [l, t, r, b, sp
     patch(film, [x, y, end(hi[0], r, w) - x, end(hi[1], b, h) - y, spp])
 }
 
-fn validate_mover(scene: &Scene, frames: &[EvaluatedFrame], id: &str) -> Result<(), String> {
-    if !scene.objects.get(id).is_some_and(|o| o.visible) {
+fn validate_mover(scene: &Scene, frames: &[EvaluatedFrame], ids: &[String]) -> Result<(), String> {
+    if ids.iter().any(|id| !scene.objects.get(id).is_some_and(|o| o.visible)) {
         return Err("unknown or invisible shot mover".into());
     }
     let first = &frames[0];
     for f in frames {
         if f.bone_world != first.bone_world
             || f.object_world.len() != first.object_world.len()
-            || !f.object_world.contains_key(id)
+            || ids.iter().any(|id| !f.object_world.contains_key(id))
             || f.object_aabb.len() != first.object_aabb.len()
             || f.object_world
                 .iter()
-                .any(|(key, v)| key != id && first.object_world.get(key) != Some(v))
+                .any(|(key, v)| !ids.contains(key) && first.object_world.get(key) != Some(v))
             || f.object_aabb
                 .iter()
-                .any(|(key, v)| key != id && first.object_aabb.get(key) != Some(v))
+                .any(|(key, v)| !ids.contains(key) && first.object_aabb.get(key) != Some(v))
         {
-            return Err("only the specified rigid shot object may move".into());
+            return Err("only the listed rigid shot objects may move".into());
         }
     }
     Ok(())
@@ -114,13 +114,16 @@ impl Repairs {
             }
         }
         let mut windows = vec![fixed; frames.len()];
-        let mut mover = None;
+        let mut movers = Vec::new();
         let moving = get("ANIM_SHOT_MOVER");
-        if !moving.is_empty() {
-            let (id, extent) = moving
+        for item in moving.split(';').filter(|v| !v.is_empty()) {
+            let (id, extent) = item
                 .split_once(',')
                 .ok_or("expected mover id,left,top,right,bottom,spp")?;
-            validate_mover(scene, frames, id)?;
+            if movers.iter().any(|x| x == id) {
+                return Err("duplicate shot mover".into());
+            }
+            movers.push(id.to_owned());
             let pad = numbers(extent)?;
             for ((row, f), cam) in windows.iter_mut().zip(frames).zip(cams) {
                 row.push(footprint(
@@ -130,7 +133,9 @@ impl Repairs {
                     pad,
                 )?);
             }
-            mover = Some(id.to_owned());
+        }
+        if !movers.is_empty() {
+            validate_mover(scene, frames, &movers)?;
         }
         if windows[0].len() > LIMIT {
             return Err("at most four shot patches (including mover and guide)".into());
@@ -140,7 +145,7 @@ impl Repairs {
             aa: get("ANIM_SHOT_AA") == "4",
             guide: !guide.is_empty(),
             windows,
-            mover,
+            movers,
         })
     }
 }

@@ -3148,6 +3148,16 @@ fn pack_opaque_ranges(
 }
 
 impl GpuAnimSession {
+    /// The shot kernel uses the exact triangle and vertex normals of the PT.
+    /// Opaque primitives precede the masked group in the shared primitive map.
+    pub(crate) fn bind_shot_normals(&self, enc: &ProtocolObject<dyn MTLComputeCommandEncoder>) -> u32 {
+        unsafe {
+            enc.setBuffer_offset_atIndex(Some(&self.b_tris), 0, 9);
+            enc.setBuffer_offset_atIndex(Some(&self.b_p2t), 0, 10);
+        }
+        self.n_opaque
+    }
+
     /// Replay uses the nearest geometric surface for projection only. Shading
     /// (including cutouts and refraction) comes from the full path tracer.
     pub(crate) fn bind_shot_geometry(
@@ -4866,6 +4876,9 @@ impl GpuAnimSession {
             }
             return Ok(Some(PendingGpuFrame::InFlight(Box::new(pending))));
         }
+        // A silently undenoised anchor contaminates every recovered segment.
+        // Ordinary film exports retain their usual fallback policy.
+        let strict = neoblender_ir::envvar::var_os("ANIM_SHOT_STORE").is_some();
         let pending = if denoise && w >= 4 && h >= 4 {
             let inputs = crate::metal_nn::Inputs {
                 color: &acc_c,
@@ -4875,22 +4888,29 @@ impl GpuAnimSession {
                 inv,
                 scale: None,
             };
-            crate::metal_nn::submit(w as usize, h as usize, &inputs)
-                .map_err(|e| crate::metal_nn::warn_once(&e))
-                .ok()
+            match crate::metal_nn::submit(w as usize, h as usize, &inputs) {
+                Ok(p) => Some(p),
+                Err(e) if strict => return Err(format!("shot denoiser submission failed: {e}")),
+                Err(e) => {
+                    crate::metal_nn::warn_once(&e);
+                    None
+                }
+            }
         } else {
             None
         };
         cbs.wait_checked()?;
         let trace_end = cbs.iter().map(|cb| cb.GPUEndTime()).fold(0.0, f64::max);
         self.profile_trace(&cbs);
-        let denoised_opt = pending.and_then(|p| {
-            p.wait_profiled(trace_end).ok().map(|(v, gpu_ms, read_ms, _)| {
+        let denoised_opt = match pending.map(|p| p.wait_profiled(trace_end)).transpose() {
+            Ok(Some((v, gpu_ms, read_ms, _))) => {
                 self.profile.denoise_gpu_ms += gpu_ms;
                 self.profile.readback_cpu_ms += read_ms;
-                v
-            })
-        });
+                Some(v)
+            }
+            Err(e) if strict => return Err(format!("shot denoiser failed: {e}")),
+            _ => None,
+        };
 
         let read_start = std::time::Instant::now();
         let out = read_anim_acc(acc_ref, npx, inv, need_temporal_aovs, denoised_opt);

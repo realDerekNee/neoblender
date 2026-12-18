@@ -8,6 +8,8 @@ struct ShotParams {
     float4 time;                // x = fractional anchor number, yzw = constant background
     uint4 regions[4];           // final-film x,y,width,height
     uint4 options;              // second AS, (4x visibility | wider pool), patch count, use guide
+    float4 mirror;              // world z limits, |normal.z|, reflection strength
+    uint4 tune;                 // number of opaque triangles, edge correction, reserved
 };
 
 inline float2 film_project(Camera c, float3 v, float2 extent) {
@@ -81,6 +83,81 @@ kernel void shot_depth(constant ShotParams &p [[buffer(0)]],
     depth[(xyz.z * a.y + xyz.y) * a.x + xyz.x] = closest(as, masks, p.options.x != 0, c.eye.xyz, d);
 }
 
+// An AA/denoised anchor is a pixel integral, but shot_depth only represents
+// its centre. In particular the far side of a silhouette contains a copy of
+// the foreground. Replace that copy with the interior of the same layer
+// BEFORE warping. The output camera integrates its own coverage exactly once.
+kernel void unmix_edges(constant ShotParams &p [[buffer(0)]],
+                        device const packed_float3 *source [[buffer(1)]],
+                        device const float *z [[buffer(2)]],
+                        device packed_float3 *dst [[buffer(3)]],
+                        uint3 q [[thread_position_in_grid]]) {
+    uint2 a=p.post.flags.xy;
+    uint id=(q.z*a.y+q.y)*a.x+q.x;
+    float3 orig=float3(source[id]);
+    if(q.x<3u||q.y<3u||q.x+3u>=a.x||q.y+3u>=a.y) {dst[id]=orig;return;}
+    float d=z[id];
+    float tol=.019f*max(1.e-4f,d);
+    int w=int(a.x);
+    float2 away=0.f;
+    float farSide=0.f;
+    for(int y=-1;y<=1;y++) for(int x=-1;x<=1;x++){
+        float b=z[int(id)+y*w+x];
+        if(abs(b-d)>tol) {
+            away-=float2(float(x),float(y));
+            if(b>0.f && (b<d || d==0.f)) farSide=1.f;
+        }
+    }
+    float3 color=orig;
+    if(dot(away,away)>0.f) {
+        float2 unit=normalize(away);
+        float3 sum=0.f;float mass=0.f;
+        for(int y=-2;y<=2;y++) for(int x=-2;x<=2;x++){
+            float2 v=float2(float(x),float(y));
+            float angle=dot(v,unit);
+            if(angle<.55f) continue;
+            int k=int(id)+y*w+x;
+            if(abs(z[k]-d)>tol) continue;
+            float weight=angle/(dot(v,v)+.1f);
+            sum+=weight*float3(source[k]);
+            mass+=weight;
+        }
+        if(mass>0.f) color=mix(orig,sum/mass,mix(.72f,1.f,farSide));
+    }
+    dst[id]=color;
+}
+
+struct ShotTri {float4 gn; half4 n0,n1,n2; uint mat,obj;};
+
+// For a planar mirror at P with unit normal N, the reflected hit R becomes
+// R'=R-2N dot(R-P,N). R' is on the continuation of the camera ray. For each
+// other eye, test visibility at its own intersection with the mirror plane,
+// never against the depth of the virtual object behind the reflector.
+inline float4 mirror_hit(primitive_acceleration_structure accel, primitive_acceleration_structure masks,
+                         constant ShotParams &p, device const ShotTri* tris, device const uint *indices,
+                         float3 d, thread float &t) {
+    float3 eye=p.post.current.eye.xyz;
+    intersector<triangle_data> it;
+    it.assume_geometry_type(geometry_type::triangle);
+    it.force_opacity(forced_opacity::opaque);
+    auto h=it.intersect(ray(eye,d,0.f,INFINITY),accel);
+    t=h.type==intersection_type::triangle ? h.distance:0.f;
+    if(p.options.x){
+        float m=primary(masks,eye,d);
+        if(m>0.f && (t==0.f||m<t)) {t=m;return 0.f;}
+    }
+    float3 pt=eye+d*t;
+    if(t==0.f || pt.z<p.mirror.x || pt.z>p.mirror.y || h.primitive_id>=p.tune.x) return 0.f;
+    ShotTri tri=tris[indices[h.primitive_id]];
+    float3 n=tri.gn.xyz;
+    if(abs(n.z)<p.mirror.z) return 0.f;
+    if(dot(d,n)>0.f)n=-n;
+    float3 r=reflect(d,n);
+    float reach=closest(accel,masks,p.options.x!=0u,pt+n*.0003f,r);
+    if(reach<=.001f) return 0.f;
+    return float4(n,reach);
+}
+
 // Only the optional current-view guide can override a prediction. Large
 // disagreement across anchors, depth rejection and new highlights lower
 // trust in the cache. Use bounded values for the decision but retain HDR.
@@ -90,7 +167,7 @@ inline float bounded_y(float3 c) {
 }
 
 inline float3 reconstruct(constant ShotParams &p, device const packed_float3 *rgb,
-                          device const float *depth, device atomic_uint *misses, float3 d, float t, thread float &risk) {
+                          device const float *depth, device atomic_uint *misses, float3 d, float t, float4 plane, thread float &risk) {
     uint2 a = p.post.flags.xy;
     Camera c = p.post.current;
     // A newly opened window can show a direction that no anchor saw.
@@ -99,6 +176,8 @@ inline float3 reconstruct(constant ShotParams &p, device const packed_float3 *rg
         return p.time.yzw;
     }
     float3 pos = c.eye.xyz + d * t;
+    bool reflected = plane.w>0.f;
+    float3 virtualPoint=pos+d*plane.w;
     float3 sum = 0.f, fallback = 0.f;
     float total = 0.f, best = INFINITY;
     float2 moments = 0.f;
@@ -108,6 +187,14 @@ inline float3 reconstruct(constant ShotParams &p, device const packed_float3 *rg
     for (uint j = 0; j < p.post.flags.z; ++j) {
         Camera q = p.anchors[j];
         float3 v = t == 0.f ? d : pos - q.eye.xyz;
+        if(reflected){
+            float3 path=virtualPoint-q.eye.xyz;
+            float denom=dot(plane.xyz,path);
+            if(denom>=-1.e-6f)continue;
+            float f=dot(plane.xyz,v)/denom;
+            if(f<=0.f||f>=1.f)continue;
+            v=path*f;
+        }
         float z = t == 0.f ? 0.f : length(v);
         float2 uv = film_project(q, v, float2(a));
         float2 clamped = clamp(uv, 0.f, float2(a) - 1.001f);
@@ -143,6 +230,7 @@ inline float3 reconstruct(constant ShotParams &p, device const packed_float3 *rg
         }
     }
     if (total < 1.e-5f) {
+        if(reflected) return float3(-1.f);
         // No valid view. Count these pixels; do not propagate them as history.
         atomic_fetch_add_explicit(misses, 1u, memory_order_relaxed);
         risk += 1.f;
@@ -173,7 +261,10 @@ kernel void surface_replay(constant ShotParams &p [[buffer(0)]],
                            device const float *depth [[buffer(5)]],
                            device atomic_uint *misses [[buffer(6)]],
                            primitive_acceleration_structure masks [[buffer(7)]],
-                           device const packed_float3 *patch [[buffer(8)]], uint2 xy [[thread_position_in_grid]]) {
+                           device const packed_float3 *patch [[buffer(8)]],
+                           device const ShotTri *tris [[buffer(9)]],
+                           device const uint *indices [[buffer(10)]],
+                           uint2 xy [[thread_position_in_grid]]) {
     uint2 film = p.post.size.xy;
     Camera c = p.post.current;
     uint count = (p.options.y & 1u) != 0u ? 4u : 1u;
@@ -184,8 +275,17 @@ kernel void surface_replay(constant ShotParams &p [[buffer(0)]],
     for (uint i=0; i<count; ++i) {
         float2 f = float2(xy) + (count == 1u ? float2(.5f) : offsets[i]);
         float3 d = ray_dir(c,f.x,f.y,film.x,film.y);
-        float t = closest(as,masks,p.options.x != 0,c.eye.xyz,d);
-        hdr += reconstruct(p,rgb,depth,misses,d,t,risk);
+        float t;
+        float4 plane=0.f;
+        if(p.mirror.w>0.f)plane=mirror_hit(as,masks,p,tris,indices,d,t);
+        else t=closest(as,masks,p.options.x!=0,c.eye.xyz,d);
+        float3 estimate=reconstruct(p,rgb,depth,misses,d,t,0.f,risk);
+        if(plane.w>0.f) {
+            float dummy=0.f;
+            float3 alt=reconstruct(p,rgb,depth,misses,d,t,plane,dummy);
+            if(alt.x>=0.f) estimate=mix(estimate,alt,p.mirror.w);
+        }
+        hdr+=estimate;
     }
     hdr /= float(count);
     if (p.options.w != 0u) {

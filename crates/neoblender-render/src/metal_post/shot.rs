@@ -2,6 +2,7 @@
 //! one angular atlas; 2..16 use a sampled light field with depth checks.
 //! The ordinary renderer and its history are never inputs to reconstruction.
 
+mod checkpoint;
 mod repair;
 use super::{copy, Buffer, Camera, Params};
 use crate::metal_pt::{self, GpuAnimSession};
@@ -69,7 +70,7 @@ pub(crate) fn plan(
     if repairs.guide && k == 1 {
         return Err("guide requires multiple views".into());
     }
-    if repairs.mover.is_none() {
+    if repairs.movers.is_empty() {
         require_static(frames)?;
     }
     if k > 1 && !repairs.layers && scene.materials.values().any(|m| m.transmission > 1e-5 || m.alpha < 1.) {
@@ -78,6 +79,20 @@ pub(crate) fn plan(
     let mut p = Plan::layout(cameras, k, [w, h], scale)?;
     p.repairs = repairs;
     Ok(Some(p))
+}
+
+fn mirror_params(arg: &str) -> Result<[f32; 4], String> {
+    let p: [f32; 4] = arg
+        .split(',')
+        .map(str::parse::<f32>)
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|_| "invalid mirror parameter")?
+        .try_into()
+        .map_err(|_| "expected z_min,z_max,min_normal_z,weight")?;
+    if !p.iter().all(|v| v.is_finite()) || p[0] > p[1] || !(0.0..=1.).contains(&p[2]) || !(0.0..=1.).contains(&p[3]) {
+        return Err("invalid mirror bounds".into());
+    }
+    Ok(p)
 }
 
 fn require_static(frames: &[EvaluatedFrame]) -> Result<(), String> {
@@ -184,7 +199,12 @@ impl Plan {
         };
         // Split long megakernel dispatches without changing Sobol indices.
         // Only finalize/denoise once. No temporal history between views.
-        let batch = (4_000_000 / (w * h)).max(1);
+        let limit = neoblender_ir::envvar::var("ANIM_SHOT_BATCH_PATHS")
+            .ok()
+            .and_then(|s| s.parse::<u32>().ok())
+            .unwrap_or(4_000_000)
+            .min(4_000_000);
+        let batch = (limit / (w * h)).max(1);
         let mut offset = 0;
         while offset < samples {
             let n = batch.min(samples - offset);
@@ -215,14 +235,21 @@ impl Plan {
         let [w, h] = self.film;
         let [aw, ah] = self.atlas;
         let k = self.views.len();
-        let first = &frames[0];
+        let span = checkpoint::span(
+            frames.len(),
+            neoblender_ir::envvar::var("ANIM_SHOT_SPAN").ok().as_deref(),
+        )?;
+        let first = &frames[span.start];
+        let store = checkpoint::Store::for_job(self, samples)?;
         let repairs = &self.repairs;
         // A separate background AS excludes the actor entirely. Never refit it
         // while replay commands are reading it. The second AS includes *all*
         // geometry so paths in the patch can hit the actor and the set.
-        let plate = repairs.mover.as_ref().map(|id| {
+        let plate = (!repairs.movers.is_empty()).then(|| {
             let mut bg = scene.clone();
-            bg.objects.get_mut(id).unwrap().visible = false;
+            for id in &repairs.movers {
+                bg.objects.get_mut(id).unwrap().visible = false;
+            }
             bg
         });
         let mut moving = plate.as_ref().map(|_| {
@@ -289,7 +316,14 @@ impl Plan {
         });
         let [r, g, b] = sky.unwrap_or_default();
         let pool = neoblender_ir::envvar::var("ANIM_SHOT_POOL").is_ok_and(|v| v == "1");
+        let mut mirror = [0.; 4];
+        if let Ok(arg) = neoblender_ir::envvar::var("ANIM_SHOT_MIRROR") {
+            mirror = mirror_params(&arg)?;
+        }
+        let clean = neoblender_ir::envvar::var("ANIM_SHOT_EDGE").is_ok_and(|v| v == "1");
         let mut params = ShotParams {
+            mirror,
+            tune: [0, clean as u32, 0, 0],
             post: Params {
                 current: cameras[0],
                 previous: cameras[0],
@@ -305,9 +339,19 @@ impl Plan {
         };
         let colors = make((aw * ah) as usize * k * 12)?;
         let mut anchor_ms = 0.;
+        let mut reused = 0usize;
         for (i, c) in self.views.iter().enumerate() {
             let t = Instant::now();
-            let buf = Self::trace(gpu, c, Window::full(aw, ah), samples, 71 + 7919 * i as u32)?;
+            let buf = if let Some(data) = store.as_ref().and_then(|s| s.read(i)) {
+                reused += 1;
+                data
+            } else {
+                let data = Self::trace(gpu, c, Window::full(aw, ah), samples, 71 + 7919 * i as u32)?;
+                if let Some(s) = store.as_ref() {
+                    s.write(i, &data)?;
+                }
+                data
+            };
             put(&colors, i * (aw * ah) as usize, &buf);
             anchor_ms += t.elapsed().as_secs_f64() * 1e3;
             eprintln!("anchor {}/{} at {:.2}s", i + 1, k, anchor_ms / 1e3);
@@ -326,6 +370,20 @@ impl Plan {
             cb.commit();
             replay_ms += finish(&cb)?;
         }
+        let colors = if k > 1 && clean {
+            let filtered = make(colors.length())?;
+            let pso = kernel("unmix_edges")?;
+            let cb = queue.commandBuffer().ok_or("edge command")?;
+            let enc = cb.computeCommandEncoder().ok_or("edge encoder")?;
+            enc.setComputePipelineState(&pso);
+            bind(&enc, &params, &[(&colors, 1), (&depth, 2), (&filtered, 3)]);
+            dispatch(&enc, aw, ah, k);
+            cb.commit();
+            replay_ms += finish(&cb)?;
+            filtered
+        } else {
+            colors
+        };
         // Bounded ring. The encoder reads only after completion, then that
         // slot may be reused. No previous output is fed back into the kernel.
         let bytes = (w * h) as usize * 4;
@@ -345,13 +403,14 @@ impl Plan {
         let regions = [alloc()?, alloc()?, alloc()?];
         let mut pending: [Option<Retained<ProtocolObject<dyn MTLCommandBuffer>>>; 3] = Default::default();
         // A final empty submission for each slot drains the ring in order.
-        for (i, frame) in frames
+        for (index, frame) in frames[span.clone()]
             .iter()
             .map(Some)
             .chain(std::iter::repeat_n(None, slots.len()))
             .enumerate()
         {
-            let s = i % slots.len();
+            let i = span.start + index;
+            let s = index % slots.len();
             if let Some(cb) = pending[s].take() {
                 replay_ms += finish(&cb)?;
                 let start = Instant::now();
@@ -393,6 +452,9 @@ impl Plan {
             let cb = queue.commandBuffer().ok_or("shot command")?;
             let enc = cb.computeCommandEncoder().ok_or("shot encoder")?;
             enc.setComputePipelineState(&replay);
+            if k > 1 {
+                params.tune[0] = gpu.bind_shot_normals(&enc);
+            }
             bind(
                 &enc,
                 &params,
@@ -427,7 +489,7 @@ impl Plan {
         }
         eprintln!(
             "shot {}",
-            serde_json::json!({"anchors":k,"atlas":[aw,ah],"replay_gpu_ms":replay_ms,"misses":holes,"anchor_ms":anchor_ms,"patch_ms":patch_ms,"patch_pixels":patch_pixels,"moved_tris":renderer.stats.total_moved_tris})
+            serde_json::json!({"anchors":k,"reused":reused,"atlas":[aw,ah],"replay_gpu_ms":replay_ms,"misses":holes,"anchor_ms":anchor_ms,"patch_ms":patch_ms,"patch_pixels":patch_pixels,"moved_tris":renderer.stats.total_moved_tris})
         );
         *stats = renderer.stats;
         Ok(())
@@ -441,6 +503,8 @@ struct ShotParams {
     time: [f32; 4],
     regions: [[u32; 4]; repair::LIMIT],
     options: [u32; 4],
+    mirror: [f32; 4],
+    tune: [u32; 4],
 }
 
 fn put(buffer: &Buffer, offset: usize, hdr: &[[f32; 3]]) {
@@ -498,6 +562,13 @@ fn finish(cb: &ProtocolObject<dyn MTLCommandBuffer>) -> Result<f64, String> {
 mod tests {
     use super::*;
 
+    #[test]
+    fn bounded_reflections() {
+        assert!(mirror_params("0.7,0.9,0.99,1").is_ok());
+        for bad in ["0,1,1", "1,0,1,1", "0,NaN,0,1", "0,1,2,1", "0,1,1,-1"] {
+            assert!(mirror_params(bad).is_err());
+        }
+    }
     pub(super) fn cam(yaw: f32) -> CameraFrame {
         let (s, c) = yaw.sin_cos();
         CameraFrame {
@@ -577,7 +648,7 @@ mod tests {
 
     #[test]
     fn shader_parameter_block_matches_metal() {
-        assert_eq!(std::mem::size_of::<ShotParams>(), 224 + 16 * 64 + 16 + 4 * 16 + 16);
+        assert_eq!(std::mem::size_of::<ShotParams>(), 224 + 16 * 64 + 16 + 4 * 16 + 16 + 32);
         assert_eq!(std::mem::align_of::<ShotParams>(), 16);
     }
 }

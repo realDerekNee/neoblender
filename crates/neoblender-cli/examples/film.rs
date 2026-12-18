@@ -81,8 +81,13 @@ fn import(dir: &Path) -> Scene {
     s
 }
 
-fn studio() -> Scene {
-    let src = std::fs::read_to_string("reports/video-10x/production/motion.nb").unwrap();
+fn studio(duo: bool) -> Scene {
+    let src = std::fs::read_to_string(if duo {
+        "reports/video-10x/round3/duo.nb"
+    } else {
+        "reports/video-10x/production/motion.nb"
+    })
+    .unwrap();
     let mut session = neoblender_dsl::SceneSession::new();
     session.eval_script(&src, true).unwrap();
     let mut s = session.scene;
@@ -96,6 +101,22 @@ fn studio() -> Scene {
     s.timeline.fps = 24.;
     s.timeline.start_frame = 0;
     s.timeline.end_frame = 239;
+    if duo {
+        s.animations.push(neoblender_ir::AnimTrack {
+            target_id: "teal".to_owned(),
+            channel: neoblender_ir::AnimChannel::Translation,
+            keyframes: (0..240)
+                .map(|i| {
+                    let a = std::f64::consts::TAU * (i as f64 / 239.);
+                    neoblender_ir::Keyframe {
+                        frame: i as f64,
+                        value: [0.85 * (a + 0.48).cos(), 0.67 + 0.13 * (2. * a).sin(), 0.],
+                        easing: neoblender_ir::Easing::Linear,
+                    }
+                })
+                .collect(),
+        });
+    }
     s.animations.push(neoblender_ir::AnimTrack {
         target_id: id,
         channel: neoblender_ir::AnimChannel::Translation,
@@ -140,18 +161,26 @@ fn main() {
     let (w, h, spp, begin, count) = (number(2), number(3), number(4), number(6) as usize, number(7) as usize);
     let out = Path::new(&args[8]);
     let dir = Path::new(&args[1]);
-    let s = if dir.ends_with("motion") { studio() } else { import(dir) };
+    let s = if dir.ends_with("motion") || dir.ends_with("duo") {
+        studio(dir.ends_with("duo"))
+    } else {
+        import(dir)
+    };
     let frames: Vec<_> = (begin..begin + count).map(|i| pose(&s, i)).collect();
     if args[5] == "check" {
         for f in [&frames[0], &frames[frames.len() / 2], frames.last().unwrap()] {
             for (id, a) in &f.object_aabb {
-                if id.starts_with("actor") || f.frame == 0. {
+                if id.starts_with("actor") || id == "teal" || f.frame == 0. {
                     eprintln!("frame {}: {id} {a:?}", f.frame);
                 }
             }
         }
         return;
     }
+    let output_count = std::env::var("NB_ANIM_SHOT_SPAN")
+        .ok()
+        .and_then(|s| s.split_once(',')?.1.parse().ok())
+        .unwrap_or(count);
     let load = start.elapsed().as_secs_f64();
     eprintln!(
         "loaded in {load:.3}s, camera {:?} -> {:?}, target {:?}",
@@ -257,10 +286,13 @@ fn main() {
         _ => panic!("unknown mode"),
     };
     assert!(
-        stats.used_gpu && stats.cpu_frames == 0 && stats.single_frame_gpu_frames == 0 && stats.frames_rendered == count
+        stats.used_gpu
+            && stats.cpu_frames == 0
+            && stats.single_frame_gpu_frames == 0
+            && stats.frames_rendered == output_count
     );
     println!(
         "{}",
-        serde_json::json!({"load_s":load,"total_s":start.elapsed().as_secs_f64(),"frames":count,"spp":spp,"triangles":stats.total_tris,"trace_ms":stats.trace_gpu_ms,"post_ms":stats.denoise_gpu_ms,"geometry_ms":stats.geometry_update_ms(),"pipe_ms":stats.write_ms,"flush_ms":stats.encoder_flush_ms})
+        serde_json::json!({"load_s":load,"total_s":start.elapsed().as_secs_f64(),"frames":output_count,"spp":spp,"triangles":stats.total_tris,"trace_ms":stats.trace_gpu_ms,"post_ms":stats.denoise_gpu_ms,"geometry_ms":stats.geometry_update_ms(),"pipe_ms":stats.write_ms,"flush_ms":stats.encoder_flush_ms})
     );
 }
