@@ -226,6 +226,10 @@ def fast(scene, keys):
             if i - 1 in starts:
                 times.append(mean(abs(e - prev)))
             prev = e
+        by_id = dict(zip(ids, scores, strict=True))
+        scores = [by_id[i + j] for i in starts for j in (0, 1)]
+        times_by_id = dict(zip(sorted(starts), times, strict=True))
+        times = [times_by_id[i] for i in starts]
         print(
             k,
             "PSNR",

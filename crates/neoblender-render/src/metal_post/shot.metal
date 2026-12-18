@@ -9,7 +9,7 @@ struct ShotParams {
     uint4 regions[4];           // final-film x,y,width,height
     uint4 options;              // second AS, (4x visibility | wider pool), patch count, use guide
     float4 mirror;              // world z limits, |normal.z|, reflection strength
-    uint4 tune;                 // number of opaque triangles, edge correction, film filter, reserved
+    uint4 tune;                 // number of opaque triangles, edge correction, film filter, compressed interpolation
 };
 
 inline float2 film_project(Camera c, float3 v, float2 extent) {
@@ -215,6 +215,9 @@ inline float3 reconstruct(constant ShotParams &p, device const packed_float3 *rg
             if (cost < best) { best = cost; fallback = color; }
             float visible = (1.f - smoothstep(.008f, .024f, error)) * saturate(1.f - margin);
             float w = weight * weight * bilinear * visible;
+            // Optional robust interpolation for the high contrast edge
+            // between an emissive highlight and a dark diffuse material.
+            if(p.tune.w) color=sqrt(max(color,0.f));
             sum += w * color;
             total += w;
             if (pool) {
@@ -250,7 +253,7 @@ inline float3 reconstruct(constant ShotParams &p, device const packed_float3 *rg
         float stable = 1.f-smoothstep(.0004f,.005f,var);
         estimate = mix(estimate, diffuse.xyz/diffuse.w, stable);
     }
-    return estimate;
+    return p.tune.w ? estimate*estimate : estimate;
 }
 
 kernel void surface_replay(constant ShotParams &p [[buffer(0)]],
@@ -266,6 +269,17 @@ kernel void surface_replay(constant ShotParams &p [[buffer(0)]],
                            device const uint *indices [[buffer(10)]],
                            uint2 xy [[thread_position_in_grid]]) {
     uint2 film = p.post.size.xy;
+    // No prediction is needed when at least one patch is fully opaque.
+    // shot_display still composites all overlaps in the original order.
+    for(uint j=p.options.w; j<p.options.z; ++j) {
+        uint4 r=p.regions[j];
+        uint2 pos=xy-r.xy;
+        if(all(pos<r.zw) && all((pos>=16u)|(r.xy==uint2(0))) &&
+           all((r.zw-1u-pos>=16u)|(r.xy+r.zw==film))) {
+            dst[xy.y*film.x+xy.x]=shot_display(p,lut,0.f,xy,patch);
+            return;
+        }
+    }
     Camera c = p.post.current;
     uint count = (p.options.y & 1u) != 0u ? 4u : 1u;
     float3 hdr = 0.f;

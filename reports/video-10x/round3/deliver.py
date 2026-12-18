@@ -7,6 +7,8 @@ import os
 import subprocess as sp
 import time
 
+import numpy as np
+
 from base import old, out, tmp
 from segments import quality_check
 
@@ -59,6 +61,34 @@ def settings(scene, variant):
     return spp, k, extent, block, opts
 
 
+def spikes(path, count):
+    # A local broken tile can hide behind a small global mean. A pixel
+    # must change strongly in both directions around the suspect frame.
+    # Only for this continuous studio shot (fast motion, but no cuts).
+    data = sp.check_output(
+        [
+            "ffmpeg",
+            "-v",
+            "error",
+            "-xerror",
+            "-threads",
+            "2",
+            "-i",
+            path,
+            "-vf",
+            "scale=480:270",
+            "-pix_fmt",
+            "gray",
+            "-f",
+            "rawvideo",
+            "-",
+        ]
+    )
+    y = np.frombuffer(data, "uint8").astype("f").reshape(count, 270, 480)
+    d = (y[1:-1] - y[:-2]) * (y[1:-1] - y[2:])
+    return {i + 1: int(a) for i, a in enumerate((d > 12**2).sum((1, 2))) if a > 0.006 * 480 * 270}
+
+
 def check(path, count):
     try:
         return path.exists() and quality_check(path, count)
@@ -106,6 +136,11 @@ def part(folder, scene, start, n, first, count, spp, params, content, attempt):
             assert facts["patch_pixels"] > 0 and facts["moved_tris"] > 0
     facts["valid"] = bool(not proc.returncode and not errors and check(path, count))
     facts["content"] = content
+    if facts["valid"] and scene == "duo" and count >= 3:
+        bad = spikes(path, count)
+        if bad:
+            facts["valid"] = False
+            facts["message"] = "local temporal impulse " + str(bad)
     if facts["valid"]:
         facts["sha256"] = sha(path)
     facts["including_check"] = now() - t
@@ -173,10 +208,15 @@ def deliver(scene, name, variant="v3", exercise=None, overrides=None, resume=Fal
             rows = [json.loads(line) for line in history.read_text().splitlines()]
         if rows:
             previous_time = rows[-1]["elapsed"]
+            prior_result = folder / "result.json"
+            if prior_result.exists():
+                previous_time = max(previous_time, json.loads(prior_result.read_text())["wall"])
             if any(r.get("injected") for r in rows):
                 exercise = None
     else:
         manifest.write_text(json.dumps(plan, indent=2))
+    if exercise is not None and not 0 <= exercise < 240:
+        raise ValueError("exercise outside movie")
     accepted = []
     for start in range(0, 240, extent):
         content = signature(scene, start, extent, params, spp)
@@ -188,7 +228,12 @@ def deliver(scene, name, variant="v3", exercise=None, overrides=None, resume=Fal
                 raise ValueError("inputs changed")
             if prior and prior[-1]["valid"]:
                 candidate = folder / prior[-1]["file"]
-                if candidate.exists() and sha(candidate) == prior[-1]["sha256"] and check(candidate, count):
+                if (
+                    candidate.exists()
+                    and sha(candidate) == prior[-1]["sha256"]
+                    and check(candidate, count)
+                    and (scene != "duo" or not spikes(candidate, count))
+                ):
                     accepted.append(prior[-1])
                     continue
             for attempt in range(len(prior), len(prior) + 6):
@@ -216,14 +261,43 @@ def deliver(scene, name, variant="v3", exercise=None, overrides=None, resume=Fal
                     break
             else:
                 raise RuntimeError(f"no accepted output at {first}")
-    dest = join(folder, accepted)
-    assert check(dest, 240)
+    # Check across block boundaries, too. Retry the owning block,
+    # reusing the exact same immutable job and its completed views.
+    for cycle in range(7):
+        dest = join(folder, accepted)
+        if not check(dest, 240):
+            raise RuntimeError("final global validation failed")
+        if scene != "duo":
+            break
+        bad = spikes(dest, 240)
+        if not bad:
+            break
+        if cycle == 6:
+            raise RuntimeError(f"repeated boundary failures {bad}")
+        for slot in sorted({i // block for i in bad}):
+            first = slot * block
+            start = first // extent * extent
+            content = accepted[slot]["content"]
+            for _ in range(6):
+                attempt = sum(r["frame"] == first for r in rows)
+                row = part(folder, scene, start, extent, first, block, spp, params, content, attempt)
+                row["boundary"] = bad
+                row["elapsed"] = previous_time + now() - t
+                rows.append(row)
+                with history.open("a") as log:
+                    print(json.dumps(row), file=log, flush=True)
+                if row["valid"]:
+                    accepted[slot] = row
+                    break
+            else:
+                raise RuntimeError("cannot recover boundary")
+    accepted_files = {r["file"] for r in accepted}
     elapsed = previous_time + (now() - t)
     result = dict(
         **plan,
         wall=elapsed,
         render=sum(r["seconds"] for r in accepted),
-        failed=sum(r["including_check"] for r in rows if not r["valid"]),
+        failed=sum(r["including_check"] for r in rows if r["file"] not in accepted_files),
         retries=len(rows) - len(accepted),
         anchors_built=sum(r.get("anchors", 0) - r.get("reused", 0) for r in accepted),
         hits=sum(r.get("reused", 0) for r in accepted),

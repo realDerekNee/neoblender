@@ -83,9 +83,57 @@ impl Store {
     }
 }
 
+// On a smooth dolly the mean energy of the static plate varies slowly.
+// A reversal is only a reason to re-trace, never a reason to interpolate
+// the suspect view or to discard a genuine view-dependent highlight.
+pub(super) fn suspect(m: &[f64], i: usize) -> bool {
+    if i == 0 || i + 1 >= m.len() {
+        return false;
+    }
+    let [a, b, c] = [m[i - 1], m[i], m[i + 1]];
+    let scale = (0.5 * (a + c)).abs().max(1e-4);
+    (b - a) * (b - c) > 0. && (b - a).abs().min((b - c).abs()) > 0.0075 * scale
+}
+
+pub(super) fn confirm(
+    first: &[[f32; 3]],
+    mut render: impl FnMut() -> Result<Vec<[f32; 3]>, String>,
+) -> Result<(Option<Vec<[f32; 3]>>, usize), String> {
+    let second = render()?;
+    if second == first {
+        return Ok((None, 1));
+    }
+    let third = render()?;
+    if third == first {
+        Ok((None, 2))
+    } else if third == second {
+        Ok((Some(third), 2))
+    } else {
+        Err("non-repeatable shot view".into())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn smooth_dolly_validation() {
+        assert!(!suspect(&[0.2, 0.3, 0.4], 1));
+        assert!(!suspect(&[1., 1.002, 1.], 1));
+        assert!(suspect(&[0.15356, 0.15150, 0.15438], 1));
+        let a = vec![[1.; 3]];
+        let b = vec![[2.; 3]];
+        assert_eq!(confirm(&a, || Ok(a.clone())).unwrap(), (None, 1));
+        assert_eq!(confirm(&a, || Ok(b.clone())).unwrap(), (Some(b.clone()), 2));
+        let mut choices = [a.clone(), b.clone()].into_iter().rev();
+        assert_eq!(confirm(&a, || Ok(choices.next().unwrap())).unwrap(), (None, 2));
+        let mut value = 2.;
+        assert!(confirm(&a, || {
+            value += 1.;
+            Ok(vec![[value; 3]])
+        })
+        .is_err());
+    }
     #[test]
     fn replay_bounds() {
         assert_eq!(span(9, None).unwrap(), 0..9);

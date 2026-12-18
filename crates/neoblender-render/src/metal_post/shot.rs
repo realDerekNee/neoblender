@@ -206,41 +206,12 @@ impl Plan {
             .min(4_000_000);
         let batch = (limit / (w * h)).max(1);
         let mut offset = 0;
-        let mut pilot = samples;
-        let mut threshold = None;
-        if w != win.film_w || h != win.film_h {
-            if let Ok(arg) = neoblender_ir::envvar::var("ANIM_SHOT_REFINE") {
-                let (a, b) = arg.split_once(',').ok_or("expected pilot,relative threshold")?;
-                pilot = a.parse::<u32>().ok().filter(|v| *v >= 2).ok_or("invalid pilot")?;
-                threshold = Some(
-                    b.parse::<f32>()
-                        .ok()
-                        .filter(|v| v.is_finite() && *v > 0.)
-                        .ok_or("invalid threshold")?,
-                );
-            }
-        }
         while offset < samples {
-            let mut n = batch.min(samples - offset);
-            if offset < pilot {
-                n = n.min(pilot - offset);
-            }
+            let n = batch.min(samples - offset);
             let last = offset + n == samples;
             let result = gpu
-                .trace_with_budget(
-                    &cam,
-                    None,
-                    win,
-                    offset,
-                    n,
-                    samples,
-                    seed,
-                    true,
-                    last,
-                    false,
-                    false,
-                    None,
-                    if offset >= pilot { threshold } else { None },
+                .trace_substep(
+                    &cam, None, win, offset, n, samples, seed, true, last, false, false, None,
                 )
                 .map_err(|error| {
                     format!(
@@ -358,9 +329,10 @@ impl Plan {
         }
         let clean = neoblender_ir::envvar::var("ANIM_SHOT_EDGE").is_ok_and(|v| v == "1");
         let filter = neoblender_ir::envvar::var("ANIM_SHOT_FILTER").is_ok_and(|v| v == "1");
+        let root = neoblender_ir::envvar::var("ANIM_SHOT_SQRT").is_ok_and(|v| v == "1");
         let mut params = ShotParams {
             mirror,
-            tune: [0, clean as u32, filter as u32, 0],
+            tune: [0, clean as u32, filter as u32, root as u32],
             post: Params {
                 current: cameras[0],
                 previous: cameras[0],
@@ -377,6 +349,10 @@ impl Plan {
         let colors = make((aw * ah) as usize * k * 12)?;
         let mut anchor_ms = 0.;
         let mut reused = 0usize;
+        let verify = neoblender_ir::envvar::var("ANIM_SHOT_VERIFY").is_ok_and(|v| v == "1");
+        let mut levels = Vec::new();
+        let mut retraced = 0;
+        let mut replaced = Vec::new();
         for (i, c) in self.views.iter().enumerate() {
             let t = Instant::now();
             let buf = if let Some(data) = store.as_ref().and_then(|s| s.read(i)) {
@@ -389,9 +365,42 @@ impl Plan {
                 }
                 data
             };
+            if verify {
+                let mean = buf
+                    .iter()
+                    .step_by(8)
+                    .map(|x| f64::from(x[0] + x[1] + x[2]))
+                    .sum::<f64>()
+                    / ((buf.len().div_ceil(8) * 3) as f64);
+                levels.push(mean);
+            }
             put(&colors, i * (aw * ah) as usize, &buf);
             anchor_ms += t.elapsed().as_secs_f64() * 1e3;
             eprintln!("anchor {}/{} at {:.2}s", i + 1, k, anchor_ms / 1e3);
+        }
+        for i in 0..levels.len() {
+            if !checkpoint::suspect(&levels, i) {
+                continue;
+            }
+            let t = Instant::now();
+            let pixels = (aw * ah) as usize;
+            // SAFETY: the atlas has k initialized views of this exact size.
+            // No encoder can read it until after verification has finished.
+            let first = unsafe {
+                std::slice::from_raw_parts(colors.contents().as_ptr().cast::<[f32; 3]>().add(i * pixels), pixels)
+            };
+            let (replacement, extra) = checkpoint::confirm(first, || {
+                Self::trace(gpu, &self.views[i], Window::full(aw, ah), samples, 71 + 7919 * i as u32)
+            })?;
+            retraced += extra;
+            if let Some(buf) = replacement {
+                if let Some(s) = store.as_ref() {
+                    s.write(i, &buf)?;
+                }
+                put(&colors, i * pixels, &buf);
+                replaced.push(i);
+            }
+            anchor_ms += t.elapsed().as_secs_f64() * 1e3;
         }
         let missed = make(4)?;
         copy(&missed, &[0u32]);
@@ -475,7 +484,8 @@ impl Plan {
                 for (j, p) in repairs.windows[i].iter().enumerate() {
                     let win = p.win;
                     let seed = if locked { 50177 } else { 50177 + i as u32 };
-                    let hdr = Self::trace(tracer, &self.frames[i], win, p.spp, seed)?;
+                    let hdr = Self::trace(tracer, &self.frames[i], win, p.spp, seed)
+                        .map_err(|e| format!("frame {i}, region {j}: {e}"))?;
                     params.regions[j] = [win.x, win.y, win.w, win.h];
                     put(&regions[s], offset, &hdr);
                     offset += hdr.len();
@@ -526,7 +536,7 @@ impl Plan {
         }
         eprintln!(
             "shot {}",
-            serde_json::json!({"anchors":k,"reused":reused,"atlas":[aw,ah],"replay_gpu_ms":replay_ms,"misses":holes,"anchor_ms":anchor_ms,"patch_ms":patch_ms,"patch_pixels":patch_pixels,"moved_tris":renderer.stats.total_moved_tris})
+            serde_json::json!({"anchors":k,"reused":reused,"retraced":retraced,"replaced":replaced,"atlas":[aw,ah],"replay_gpu_ms":replay_ms,"misses":holes,"anchor_ms":anchor_ms,"patch_ms":patch_ms,"patch_pixels":patch_pixels,"moved_tris":renderer.stats.total_moved_tris})
         );
         *stats = renderer.stats;
         Ok(())
