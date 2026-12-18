@@ -138,6 +138,15 @@ kernel void develop_film(constant Batch &p [[buffer(0)]],
     uint i=xy.y*sz.x+xy.x;
     float3 c=0.f,a=0.f,n=0.f;
     float mass=0.f;
+    if(p.post.flags.x&512u) {
+        uint k=p.post.flags.z;
+        uint2 sub=2u*xy+uint2(k&1u,k>>1u);
+        PathEstimate e=image[sub.y*sz.x*2u+sub.x];
+        rgb[i]=float4(float3(e.rgb.xyz),0.f);
+        alb[i]=float4(e.albedo);
+        nrm[i]=float4(e.normal);
+        return;
+    }
     float width=p.post.flags.y>0?2.72f:3.f;
     // Keep neighbouring pixels independent at the NN input. Correlated
     // path noise otherwise looks like real high-frequency image detail.
@@ -162,7 +171,19 @@ kernel void output_film(constant Batch &p [[buffer(0)]],device const packed_floa
         uint2 xy [[thread_position_in_grid]]){
     uint i=xy.y*p.post.size.x+xy.x;
     float3 hdr=float3(film[i]);
-    if(p.post.flags.x&8u){
+    if(p.post.flags.x&512u) {
+        float3 sum=0.f;
+        float mass=0.f;
+        uint2 size=p.post.size.xy;
+        for(int v=0;v<6;v++)for(int u=0;u<6;u++){
+            uint2 ij=uint2(clamp(int2(xy)*2+int2(u,v)-2,0,int2(size)*2-1));
+            uint k=(ij.x&1u)+2u*(ij.y&1u);
+            float w=film_weight(.5f*(float(u)-2.5f),3.f)*film_weight(.5f*(float(v)-2.5f),3.f);
+            sum+=w*float3(film[(k*size.y+ij.y/2u)*size.x+ij.x/2u]);
+            mass+=w;
+        }
+        hdr=sum/mass;
+    }else if(p.post.flags.x&8u){
         // Add the remaining footprint after the NN has seen independent
         // Monte Carlo residuals, still before the display transform.
         float3 sum=0.f;

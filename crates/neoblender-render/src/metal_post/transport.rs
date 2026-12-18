@@ -44,6 +44,10 @@ impl Options {
             "hold" => 119,
             "fresh" => 247,
             "unfold" => 311,
+            // Sample four spatial phases. Denoise each independently
+            // before integrating the continuous camera filter.
+            "phase" => 512 + 99,
+            "chain" => 512 + 291,
             _ => return Err("unknown path transport mode".into()),
         };
         Ok(Self { radius, mode })
@@ -190,6 +194,12 @@ pub(crate) fn render(
     let albedo = make(pixels * 16)?;
     let normal = make(pixels * 16)?;
     let display = make(pixels * 4)?;
+    let phases_enabled = options.mode & 512 != 0;
+    let filtered = if phases_enabled {
+        make(pixels * 4 * 12)?
+    } else {
+        color.clone()
+    };
     let (n, data, gamut, logs) = crate::tonemap::agx_gpu_lut().ok_or("transport requires AgX")?;
     let lut = make(std::mem::size_of_val(data))?;
     copy(&lut, data);
@@ -241,23 +251,34 @@ pub(crate) fn render(
             p.cameras[j % slots] = cams[j].into();
         }
         run(queue, &integrate, &p, &[&trace.ring, &recon], hi)?;
-        run(queue, &develop, &p, &[&recon, &color, &albedo, &normal], size)?;
-        let resolve = t.elapsed().as_secs_f64();
-        let inputs = crate::metal_nn::Inputs {
-            color: &color,
-            albedo: &albedo,
-            normal: &normal,
-            stride: 4,
-            inv: 1.,
-            scale: None,
-        };
-        let (rgb, elapsed, _, _) = crate::metal_nn::submit(w as usize, h as usize, &inputs)?.wait_profiled(0.)?;
-        nn_ms += elapsed;
-        if rgb.len() != pixels || rgb.iter().flatten().any(|v| !v.is_finite()) {
-            return Err("invalid path reconstruction".into());
+        let phases = if phases_enabled { 4 } else { 1 };
+        let mut resolve = t.elapsed().as_secs_f64();
+        for k in 0..phases {
+            p.post.flags[2] = k;
+            let prep = Instant::now();
+            run(queue, &develop, &p, &[&recon, &color, &albedo, &normal], size)?;
+            resolve += prep.elapsed().as_secs_f64();
+            let inputs = crate::metal_nn::Inputs {
+                color: &color,
+                albedo: &albedo,
+                normal: &normal,
+                stride: 4,
+                inv: 1.,
+                scale: None,
+            };
+            let (rgb, elapsed, _, _) = crate::metal_nn::submit(w as usize, h as usize, &inputs)?.wait_profiled(0.)?;
+            nn_ms += elapsed;
+            if rgb.len() != pixels || rgb.iter().flatten().any(|v| !v.is_finite()) {
+                return Err("invalid path reconstruction".into());
+            }
+            // SAFETY: exactly one native image per phase, with no GPU
+            // reads until every contiguous region has been initialized.
+            unsafe {
+                let dst = filtered.contents().as_ptr().cast::<[f32; 3]>().add(k as usize * pixels);
+                std::ptr::copy_nonoverlapping(rgb.as_ptr(), dst, pixels);
+            }
         }
-        copy(&color, &rgb);
-        run(queue, &output, &p, &[&color, &lut, &display], size)?;
+        run(queue, &output, &p, &[&filtered, &lut, &display], size)?;
         let ready = t.elapsed().as_secs_f64();
         // SAFETY: display is a complete w*h RGBA8 plane. The command has
         // retired and cannot be resubmitted until this write returns.
