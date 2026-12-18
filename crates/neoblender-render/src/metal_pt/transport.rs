@@ -9,10 +9,11 @@ pub(crate) struct Trace {
     pub(crate) ring: Buffer,
     size: [u32; 2],
     slots: usize,
+    mode: u32,
 }
 
 impl Trace {
-    pub(crate) fn new(session: &GpuAnimSession, size: [u32; 2], slots: usize) -> Result<Self, String> {
+    pub(crate) fn new(session: &GpuAnimSession, size: [u32; 2], slots: usize, mode: u32) -> Result<Self, String> {
         let g = session.g;
         let raster = session.raster_lighting.iter().any(|x| *x != 0.);
         let pso = g.make_spec_pso_features(
@@ -32,7 +33,13 @@ impl Trace {
             .dev
             .newBufferWithLength_options(bytes, MTLResourceOptions::StorageModePrivate)
             .ok_or("transport ring allocation")?;
-        Ok(Self { pso, ring, size, slots })
+        Ok(Self {
+            pso,
+            ring,
+            size,
+            slots,
+            mode,
+        })
     }
 
     pub(crate) fn sample(&self, s: &mut GpuAnimSession, cam: &Camera, time: usize, count: u32) -> Result<(), String> {
@@ -55,7 +62,11 @@ impl Trace {
                 film_h: h,
             };
             let seed = 15401u32.wrapping_add((time as u32).wrapping_mul(7919));
-            let params = s.animation_params(cam, None, win, 0, count, count, seed, 0.);
+            let mut params = s.animation_params(cam, None, win, 0, count, count, seed, 0.);
+            params.guide_mode = self.mode;
+            if self.mode & 16 != 0 {
+                params.pixel_spread *= 2.;
+            }
             let cb = g.queue.commandBuffer().ok_or("packet command")?;
             let enc = cb.computeCommandEncoder().ok_or("packet encoder")?;
             enc.setComputePipelineState(&self.pso);
@@ -80,6 +91,7 @@ impl Trace {
                     (&s.b_env_alias, 13),
                     (&g.tab, 15),
                     (&g.sobol, 16),
+                    (&g.ftab, 17),
                     (&s.b_p2t, 18),
                     (&s.b_partners, 30),
                 ] {

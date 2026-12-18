@@ -4226,6 +4226,7 @@ kernel void transport_paths(primitive_acceleration_structure accel [[buffer(0)]]
                    device const AliasEntry *env_alias [[buffer(13)]],
                    device const float *tab [[buffer(15)]],
                    constant uint *sobol_t [[buffer(16)]],
+                   device const float *ftab [[buffer(17)]],
                    device const uint *prim_to_tri [[buffer(18)]],
                    primitive_acceleration_structure taccel [[buffer(19)]],
                    device const uint *pixels [[buffer(23),function_constant(FC_HAS_TEXTURE)]],
@@ -4240,7 +4241,7 @@ kernel void transport_paths(primitive_acceleration_structure accel [[buffer(0)]]
     Ctx c;
     c.P = &P; c.tris = tris; c.triv = triv; c.mats = mats; c.objinv = objinv; c.lights = lights;
     c.sel_cdf = sel_cdf; c.sel_pdf = sel_pdf; c.meshl = meshl; c.mesh_alias = mesh_alias; c.tri_to_mesh = tri_to_mesh;
-    c.env_px = env_px; c.env_alias = env_alias; c.tab = tab; c.sobol = sobol_t; c.ftab = nullptr;
+    c.env_px = env_px; c.env_alias = env_alias; c.tab = tab; c.sobol = sobol_t; c.ftab = ftab;
     c.prim_to_tri = prim_to_tri;
     c.partners = partners;
     if(FC_HAS_TEXTURE){c.pixels=pixels;c.images=images;c.texmats=texmats;c.uvs=uvs;c.texscene=texscene;}
@@ -4256,10 +4257,28 @@ kernel void transport_paths(primitive_acceleration_structure accel [[buffer(0)]]
     float depth=65000.f, range=65000.f,rough=1.f;
     float3 n=0.f;
     uint material=0u;
-    bool glass=false;
+    bool glass=false, follow=false;
+    uint2 native=xy/2u;
+    uint stratum=(xy.x&1u)+2u*(xy.y&1u);
+    bool sensor=(P.guide_mode&16u)!=0u;
+    float2 native_size=.5f*film_size(P);
     for(uint k=0;k<P.sample_count;k++){
         Sampler s=sampler_new(xy.x,xy.y,P.seed,k);
-        next4(s,sobol_t); // same BSDF dimensions as the production tracer
+        float4 uc=next4(s,sobol_t);
+        if(sensor) {
+            // Sort each 4-sample native Sobol net into quadrants. The
+            // original sample index travels with the camera ray, so the
+            // path dimensions retain their digital stratification.
+            for(uint j=0;j<4;j++){
+                s=sampler_new(native.x,native.y,P.seed,k*4u+j);
+                uc=next4(s,sobol_t);
+                if((uint(uc.x>=.5f)+2u*uint(uc.y>=.5f))==stratum)break;
+            }
+            float2 offset=float2(filter_offset(ftab,uc.x),filter_offset(ftab,uc.y));
+            float2 pos=(float2(native)+.5f+offset)/native_size;
+            d=safe_normalize(P.fwd.xyz+P.right.xyz*((2.f*pos.x-1.f)*P.half_w)
+                            +P.up.xyz*((1.f-2.f*pos.y)*P.half_h));
+        }
         PathState st;
         path_init(st,eye,d);
         bool split=false, classified=false;
@@ -4268,6 +4287,7 @@ kernel void transport_paths(primitive_acceleration_structure accel [[buffer(0)]]
         while(path_step(A,c,st,s)){
             if(!classified && !st.camera_ray){
                 classified=true;
+                if(k==0u) follow=st.aov_open;
                 primary=st.L;
                 split=st.n_gloss>0u || st.n_trans>0u;
             }
@@ -4295,7 +4315,8 @@ kernel void transport_paths(primitive_acceleration_structure accel [[buffer(0)]]
     out.surface=half4(path_rgb(surface*inv),half(depth));
     out.secondary=half4(path_rgb(secondary*inv),half(clamp(range,0.f,65000.f)));
     out.albedo=half4(path_rgb(alb*inv),as_type<half>(ushort(material)));
-    out.normal=half4(path_rgb(nrm*inv),half(rough));
+    // A still-open AOV is supplied by a later surface.
+    out.normal=half4(path_rgb(nrm*inv),follow?-1.h:half(rough));
     out.geometry=half4(half3(n),glass?1.h:0.h);
     packets[xy.y*P.film_w+xy.x]=out;
 }

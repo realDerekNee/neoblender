@@ -32,6 +32,12 @@ impl Options {
             "box" => 5,
             "late" => 15,
             "flat" => 14,
+            // 16 uses the native Sobol camera filter. 32 transports
+            // guide AOVs along the same chains as specular radiance.
+            "sensor" => 23,
+            "coupled" => 55,
+            "control" => 54,
+            "follow" => 47,
             _ => return Err("unknown path transport mode".into()),
         };
         Ok(Self { radius, mode })
@@ -150,7 +156,7 @@ pub(crate) fn render(
     let gpu = renderer.gpu.as_mut().ok_or("transport needs a native Metal scene")?;
     let (dev, queue) = metal_pt::device_queue()?;
     let hi = [w * 2, h * 2];
-    let trace = Trace::new(gpu, hi, slots)?;
+    let trace = Trace::new(gpu, hi, slots, options.mode)?;
     let src = concat!(
         include_str!("../metal_post.metal"),
         "\n",

@@ -48,6 +48,7 @@ kernel void integrate_paths(constant Batch &p [[buffer(0)]],
     float3 gn=float3(center.geometry.xyz);
     bool split=(p.post.flags.x&1u)!=0u && reach>z*1.0001f;
     bool transmitted=center.geometry.w>0.h;
+    bool follow=split && (p.post.flags.x&32u)!=0u && center.normal.w<0.h;
     for(uint j=p.span.x;j<p.span.y;j++){
         if(j==t)continue;
         uint slot=j%p.span.w;
@@ -68,8 +69,10 @@ kernel void integrate_paths(constant Batch &p [[buffer(0)]],
                 float delta=abs(float(q.surface.w)-expected)/max(expected,1.e-6f);
                 float weight=tap_weight(f,uv)*(1.f-smoothstep(.002f,.014f,delta));
                 a+=weight*float3(q.surface.xyz);
-                alb+=weight*float3(q.albedo.xyz);
-                normal+=weight*float3(q.normal.xyz);
+                if(!follow){
+                    alb+=weight*float3(q.albedo.xyz);
+                    normal+=weight*float3(q.normal.xyz);
+                }
                 sum_a+=weight;
                 if(!split){ b+=weight*float3(q.secondary.xyz);sum_b+=weight; }
             }
@@ -100,14 +103,20 @@ kernel void integrate_paths(constant Batch &p [[buffer(0)]],
                 float gap=abs(float(q.secondary.w)-projected)/max(projected,1.e-6f);
                 weight*=1.f-smoothstep(.015f,.12f,gap);
             }
+            if(follow){
+                if(q.normal.w>=0.h)continue;
+                alb+=weight*float3(q.albedo.xyz);
+                normal+=weight*float3(q.normal.xyz);
+            }
             b+=weight*float3(q.secondary.xyz);
             sum_b+=weight;
         }
     }
     PathEstimate e;
     e.rgb=half4(half3(clamp(a/sum_a+b/sum_b,0.f,65000.f)),1.h);
-    e.albedo=half4(half3(alb/sum_a),1.h);
-    e.normal=half4(half3(normal/sum_a),0.h);
+    float guide_mass=follow?sum_b:sum_a;
+    e.albedo=half4(half3(alb/guide_mass),1.h);
+    e.normal=half4(half3(normal/guide_mass),0.h);
     out[i]=e;
 }
 
