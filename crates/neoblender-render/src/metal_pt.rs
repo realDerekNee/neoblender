@@ -366,6 +366,21 @@ fn adaptive_glass_budget(spp: u32) -> Option<(u32, u32)> {
     Some((base, spp - base))
 }
 
+// A noisy 2/3-sample pilot is a poor basis for both rejecting history
+// and deciding where to stop tracing. In dark indirect light it can
+// repeatedly clip the old estimate toward zero. Scale the pilot with the
+// requested budget, including at the 7 -> 8 spp history transition.
+fn history_budget(spp: u32, base_override: Option<u32>) -> (u32, u32, u32) {
+    debug_assert!(spp >= 8);
+    let base = base_override.unwrap_or_else(|| (spp - spp / 4).max(8)).clamp(2, spp);
+    // The indirect queue stores refinement counts in the high byte.
+    let refine = (spp - base).min(255);
+    // At most 20% of the linear radiance entering the denoiser is old.
+    // The remaining temporal smoothing happens after denoising.
+    let cap = (base / 4).min(refine);
+    (base, refine, cap)
+}
+
 // Both wavefront dispatches index the same pool as sample * pixel_count + pixel.
 // Size once for the larger pass. History can disable adaptive sampling even
 // when the environment requested four-sample batches.
@@ -3715,29 +3730,24 @@ impl GpuAnimSession {
         };
         let history_on = eligible && (!moving || guarded.is_some());
         let mut refine_counts = [0u32; 4];
-        let (has_prev, pass1_spp, base_spp, refine_spp, hist_sobol_off) = if history_on {
+        let (has_prev, pass1_spp, history_limit, refine_spp, hist_sobol_off) = if history_on {
             if self.history.as_ref().is_none_or(|x| x.cap != npx) {
                 self.history = Some(AnimHistory::new(dev, npx, self.b_triv.length())?);
             }
             let hist = self.history.as_ref().unwrap();
             let has_prev = hist.params.is_some();
-            let (base, refine, refine_glass) = if let Some(((base, extra), _)) = guarded {
-                (base, extra, extra)
+            let (base, refine, refine_glass, cap) = if let Some(((base, extra), _)) = guarded {
+                (base, extra, extra, 0)
             } else {
-                let base = neoblender_ir::envvar::var("ANIM_BASE_SPP")
+                let requested_base = neoblender_ir::envvar::var("ANIM_BASE_SPP")
                     .ok()
-                    .and_then(|v| v.parse::<u32>().ok())
-                    .unwrap_or(if self.has_transmission { 3 } else { 2 })
-                    .clamp(2, total_spp);
+                    .and_then(|v| v.parse::<u32>().ok());
+                let (base, remaining, cap) = history_budget(total_spp, requested_base);
                 let refine = neoblender_ir::envvar::var("ANIM_REFINE_SPP")
                     .ok()
                     .and_then(|v| v.parse::<u32>().ok())
-                    .unwrap_or(if self.has_transmission {
-                        1
-                    } else {
-                        8u32.min(total_spp.saturating_sub(base))
-                    })
-                    .min(total_spp.saturating_sub(base));
+                    .unwrap_or(remaining)
+                    .min(remaining);
                 // Primary-visible transmissive pixels may refine with a different count (queue entries carry it).
                 let refine_glass = neoblender_ir::envvar::var("ANIM_REFINE_GLASS")
                     .ok()
@@ -3745,12 +3755,14 @@ impl GpuAnimSession {
                     .unwrap_or(refine)
                     .min(total_spp.saturating_sub(base))
                     .min(255);
-                (base, refine, refine_glass)
+                (base, refine, refine_glass, cap)
             };
             refine_counts = [refine.min(255), refine_glass, self.moving_glass.swept.len() as u32, 0];
             let refine = refine.max(refine_glass);
             let pass1 = if has_prev { base } else { total_spp };
-            let stride = base.next_power_of_two();
+            // A rejected pixel consumes the suffix too. Do not reuse its
+            // Sobol indices in the next pilot.
+            let stride = total_spp.checked_next_power_of_two().unwrap_or(1 << 14);
             // Guarded frames keep the full-frame seed and ordered sample prefix.
             let sobol_off = if moving {
                 0
@@ -3760,10 +3772,10 @@ impl GpuAnimSession {
             };
             params.adaptive_threshold = 0.;
             params.guide_mode = sobol_off << 16;
-            (has_prev, pass1, base, refine, sobol_off)
+            (has_prev, pass1, cap, refine, sobol_off)
         } else {
             self.history = None;
-            (false, sample_count, sample_count, 0, 0)
+            (false, sample_count, 0, 0, 0)
         };
         if moving && finalize {
             if has_prev {
@@ -4129,7 +4141,7 @@ impl GpuAnimSession {
             let hist_cap = neoblender_ir::envvar::var("HIST_CAP")
                 .ok()
                 .and_then(|v| v.parse::<u32>().ok())
-                .unwrap_or(total_spp.saturating_sub(base_spp));
+                .unwrap_or(history_limit);
             let config = [
                 has_prev as u32,
                 hist_cap,
@@ -4689,7 +4701,7 @@ impl GpuAnimSession {
             let post_hw: f32 = neoblender_ir::envvar::var("POST_HIST_WEIGHT")
                 .ok()
                 .and_then(|v| v.parse::<f32>().ok())
-                .unwrap_or(if has_prev && !moving { 0.50 } else { 0.75 });
+                .unwrap_or(0.75);
             let (nn_pending, post_cb) = if denoise && w >= 4 && h >= 4 {
                 let inputs = crate::metal_nn::Inputs {
                     color: &acc_c,
@@ -4852,6 +4864,21 @@ impl GpuAnimSession {
 #[cfg(test)]
 mod moving_glass_tests {
     use super::*;
+
+    #[test]
+    fn history_budgets_preserve_the_threshold_and_bound_old_radiance() {
+        assert_eq!(history_budget(8, None), (8, 0, 0));
+        assert_eq!(history_budget(12, None), (9, 3, 2));
+        assert_eq!(history_budget(64, None), (48, 16, 12));
+        for spp in 8..=256 {
+            let (base, extra, cap) = history_budget(spp, None);
+            assert!(base >= 8 && base * 4 >= 3 * spp);
+            assert_eq!(base + extra, spp);
+            assert!(cap <= extra && cap * 4 <= base);
+        }
+        assert_eq!(history_budget(64, Some(64)), (64, 0, 0));
+        assert_eq!(history_budget(1024, Some(1)), (2, 255, 0));
+    }
 
     fn camera() -> Camera {
         Camera {
