@@ -1,0 +1,13 @@
+{
+  "commit": "ef10ea8852612517ba9dcd85458e9815272d13a8",
+  "binary": "c9abbf8371f912471267fe3b6e528d426e803cb276f3c7737daf3af7786784a7",
+  "capture": "a2061b7f98a708240734a43d54a6564513f44f9ba38be5153d4ea5a3857359ed",
+  "options": {
+    "": "auto",
+    "VERIFY": 1,
+    "BATCH_PATHS": 870000,
+    "LOCK": 1
+  },
+  "block": 60,
+  "held_out_input": "2e98b791908d8c177c686deb475d3c07a3b750d05b68c663e8d1f25a388cdf94"
+}

@@ -111,7 +111,9 @@ def classroom():
             color = [GOLD, TEAL, WHITE][j]
             text = ["原版 64 spp", "自动补样", "独立参考 256 spp"][j]
             if j < 2:
-                (info,) = [v for v in signals if v["method"] == ["base", "auto"][j] and int(v["frame"]) == i]
+                (info,) = [
+                    v for v in signals if v["method"] == ["base", "auto"][j] and int(v["frame"]) == i
+                ]
                 text += f"    /    {float(info['psnr']):.2f} dB"
             header(im, x, text, color)
             a = Image.fromarray(arr)
@@ -135,7 +137,7 @@ def classroom():
     finish(encoder)
 
 
-def annotate(scene, i, imgs, regions, spot):
+def annotate(scene, i, imgs, regions, spot, *, captions=None):
     page = panel(scene, i)
     d = ImageDraw.Draw(page)
     blind = scene == "blind"
@@ -144,7 +146,7 @@ def annotate(scene, i, imgs, regions, spot):
         x = 24 + j * (944 if blind else 632)
         color = GOLD if j == 0 else TEAL if j == len(imgs) - 1 else GREY
         text = "原版 64 spp" if j == 0 else "统一自动规则" if j == len(imgs) - 1 else "上轮手调"
-        header(page, x, text, color)
+        header(page, x, captions[j] if captions else text, color)
         page.paste(src.resize((w, h), Image.Resampling.LANCZOS), (x, 126))
         if scene == "monster":
             for key, desc, top in [("eye", "眼睛", 502), ("hand", "手指", 776)]:
@@ -223,9 +225,18 @@ def verify():
                 ]
             )
         )["streams"][0]
-        assert tuple(int(info[k]) for k in ["width", "height", "nb_frames"]) == (1920, 1080, 240)
-        assert float(info["duration"]) == 10 and info["avg_frame_rate"] == "24/1"
-        sp.run(["ffmpeg", "-v", "error", "-xerror", "-threads", "2", "-i", f, "-f", "null", "-"], check=True)
+        frames_expected = (
+            60 if f.relative_to(here).as_posix() in ("rapid/rejected.mp4", "rapid/repaired.mp4") else 240
+        )
+        assert tuple(int(info[k]) for k in ["width", "height", "nb_frames"]) == (
+            1920,
+            1080,
+            frames_expected,
+        )
+        assert float(info["duration"]) == frames_expected / 24 and info["avg_frame_rate"] == "24/1"
+        sp.run(
+            ["ffmpeg", "-v", "error", "-xerror", "-threads", "2", "-i", f, "-f", "null", "-"], check=True
+        )
         data.append(dict(path=str(f.relative_to(here)), **info, bytes=f.stat().st_size, sha256=sha(f)))
     csvout(here / "media.csv", data)
     print(len(data), "valid videos")
