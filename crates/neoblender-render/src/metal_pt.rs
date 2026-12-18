@@ -951,6 +951,7 @@ struct Gpu {
     compact_guide_psos: [OnceLock<Result<Pso, String>>; 2],
     mark_guide_psos: [OnceLock<Result<Pso, String>>; 2],
     prep_guide_pso: OnceLock<Result<Pso, String>>,
+    shot_queue_pso: OnceLock<Result<Pso, String>>,
     history_init_pso: OnceLock<Result<Pso, String>>,
     history_merge_psos: [OnceLock<Result<Pso, String>>; 2],
     history_apply_pso: OnceLock<Result<Pso, String>>,
@@ -1307,6 +1308,7 @@ fn init() -> Result<Gpu, String> {
         compact_guide_psos: [OnceLock::new(), OnceLock::new()],
         mark_guide_psos: [OnceLock::new(), OnceLock::new()],
         prep_guide_pso: OnceLock::new(),
+        shot_queue_pso: OnceLock::new(),
         history_init_pso: OnceLock::new(),
         history_merge_psos: [OnceLock::new(), OnceLock::new()],
         history_apply_pso: OnceLock::new(),
@@ -3630,12 +3632,51 @@ impl GpuAnimSession {
         finalize: bool,
         need_temporal_aovs: bool,
         defer: bool,
+        gpu_post: Option<(
+            &mut crate::metal_post::MetalPost,
+            crate::temporal::CameraFrame,
+            bool,
+            usize,
+        )>,
+    ) -> Result<Option<PendingGpuFrame>, String> {
+        self.trace_with_budget(
+            cam0,
+            cam1,
+            win,
+            sample_start,
+            sample_count,
+            total_spp,
+            seed,
+            denoise,
+            finalize,
+            need_temporal_aovs,
+            defer,
+            gpu_post,
+            None,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn trace_with_budget(
+        &mut self,
+        cam0: &Camera,
+        cam1: Option<&Camera>,
+        win: crate::pathtracer::Window,
+        sample_start: u32,
+        sample_count: u32,
+        total_spp: u32,
+        seed: u32,
+        denoise: bool,
+        finalize: bool,
+        need_temporal_aovs: bool,
+        defer: bool,
         mut gpu_post: Option<(
             &mut crate::metal_post::MetalPost,
             crate::temporal::CameraFrame,
             bool,
             usize,
         )>,
+        shot_threshold: Option<f32>,
     ) -> Result<Option<PendingGpuFrame>, String> {
         let (w, h) = (win.w, win.h);
         let g = self.g;
@@ -4086,13 +4127,62 @@ impl GpuAnimSession {
             }
             _wf_guard_hold = Some(wf_guard);
         } else {
+            // Only a shot repair after its dense pilot can opt into this
+            // queue. Ordinary animation and still adaptive sampling use
+            // the existing constant specialization with pad_g2 = 0.
+            let sparse = if let Some(limit) = shot_threshold {
+                if sample_start == 0 || history_on || defer || !(limit.is_finite() && limit > 0.) {
+                    return Err("invalid sparse shot substep".into());
+                }
+                params.pad_g[2] = 1;
+                let count = buf_with(dev, &[0u32; 4]).ok_or("shot count")?;
+                let ids = dev
+                    .newBufferWithLength_options(npx * 4, MTLResourceOptions::StorageModePrivate)
+                    .ok_or("shot pixel queue")?;
+                let mark = g
+                    .shot_queue_pso
+                    .get_or_init(|| g.make_plain_pso("shot_queue"))
+                    .as_ref()
+                    .map_err(|e| e.clone())?;
+                let cb = g.queue.commandBuffer().ok_or("shot pilot")?;
+                let enc = cb.computeCommandEncoder().ok_or("shot pilot encoder")?;
+                enc.setComputePipelineState(mark);
+                // SAFETY: all buffers span the full crop, except the single
+                // SIMD counter. setBytes copies the threshold synchronously.
+                unsafe {
+                    for (i, b) in [&acc_c, &acc_a, &count, &ids].into_iter().enumerate() {
+                        enc.setBuffer_offset_atIndex(Some(b), 0, i);
+                    }
+                    enc.setBytes_length_atIndex(NonNull::from(&limit).cast(), size_of::<f32>(), 4);
+                    let extent = [w, h];
+                    enc.setBytes_length_atIndex(NonNull::from(&extent).cast(), size_of::<[u32; 2]>(), 5);
+                }
+                enc.dispatchThreads_threadsPerThreadgroup(
+                    MTLSize {
+                        width: npx,
+                        height: 1,
+                        depth: 1,
+                    },
+                    MTLSize {
+                        width: 128,
+                        height: 1,
+                        depth: 1,
+                    },
+                );
+                enc.endEncoding();
+                cb.commit();
+                cbs.push(cb);
+                Some((count, ids))
+            } else {
+                None
+            };
             let pso = g.pso(
                 self.has_transparent,
                 has_volume,
                 self.has_transmission,
                 self.texture_data.is_some(),
                 raster,
-                false,
+                sparse.is_some(),
             )?;
             let mut done = 0;
             while done < pass1_spp {
@@ -4138,6 +4228,10 @@ impl GpuAnimSession {
                         for (i, b) in [&t.pixels, &t.desc, &t.mats, &t.uv, &t.scene].iter().enumerate() {
                             enc.setBuffer_offset_atIndex(Some(b), 0, 23 + i);
                         }
+                    }
+                    if let Some((count, ids)) = &sparse {
+                        enc.setBuffer_offset_atIndex(Some(count), 0, 28);
+                        enc.setBuffer_offset_atIndex(Some(ids), 0, 29);
                     }
                     enc.setBuffer_offset_atIndex(Some(&self.b_partners), 0, 30);
                 }
@@ -4701,7 +4795,7 @@ impl GpuAnimSession {
                 &acc_n,
             )?);
         }
-        let inv = if anim_adaptive > 0. || history_on {
+        let inv = if anim_adaptive > 0. || history_on || (shot_threshold.is_some() && !use_wf) {
             0.
         } else {
             1.0 / total_spp.max(1) as f32

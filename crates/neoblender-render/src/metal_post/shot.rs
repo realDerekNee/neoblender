@@ -206,12 +206,48 @@ impl Plan {
             .min(4_000_000);
         let batch = (limit / (w * h)).max(1);
         let mut offset = 0;
+        let mut pilot = samples;
+        let mut threshold = None;
+        if w != win.film_w || h != win.film_h {
+            if let Ok(arg) = neoblender_ir::envvar::var("ANIM_SHOT_REFINE") {
+                let (a, b) = arg.split_once(',').ok_or("expected pilot,relative threshold")?;
+                pilot = a.parse::<u32>().ok().filter(|v| *v >= 2).ok_or("invalid pilot")?;
+                threshold = Some(
+                    b.parse::<f32>()
+                        .ok()
+                        .filter(|v| v.is_finite() && *v > 0.)
+                        .ok_or("invalid threshold")?,
+                );
+            }
+        }
         while offset < samples {
-            let n = batch.min(samples - offset);
+            let mut n = batch.min(samples - offset);
+            if offset < pilot {
+                n = n.min(pilot - offset);
+            }
             let last = offset + n == samples;
-            let result = gpu.trace_substep(
-                &cam, None, win, offset, n, samples, seed, true, last, false, false, None,
-            )?;
+            let result = gpu
+                .trace_with_budget(
+                    &cam,
+                    None,
+                    win,
+                    offset,
+                    n,
+                    samples,
+                    seed,
+                    true,
+                    last,
+                    false,
+                    false,
+                    None,
+                    if offset >= pilot { threshold } else { None },
+                )
+                .map_err(|error| {
+                    format!(
+                        "{error} at crop ({},{},{w},{h}) samples {offset}+{n}/{samples}",
+                        win.x, win.y
+                    )
+                })?;
             if last {
                 let frame = result.ok_or("missing shot radiance")?.finish()?;
                 if frame.hdr_color.len() != (w * h) as usize {
@@ -321,9 +357,10 @@ impl Plan {
             mirror = mirror_params(&arg)?;
         }
         let clean = neoblender_ir::envvar::var("ANIM_SHOT_EDGE").is_ok_and(|v| v == "1");
+        let filter = neoblender_ir::envvar::var("ANIM_SHOT_FILTER").is_ok_and(|v| v == "1");
         let mut params = ShotParams {
             mirror,
-            tune: [0, clean as u32, 0, 0],
+            tune: [0, clean as u32, filter as u32, 0],
             post: Params {
                 current: cameras[0],
                 previous: cameras[0],

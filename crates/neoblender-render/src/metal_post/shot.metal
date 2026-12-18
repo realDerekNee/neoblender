@@ -9,7 +9,7 @@ struct ShotParams {
     uint4 regions[4];           // final-film x,y,width,height
     uint4 options;              // second AS, (4x visibility | wider pool), patch count, use guide
     float4 mirror;              // world z limits, |normal.z|, reflection strength
-    uint4 tune;                 // number of opaque triangles, edge correction, reserved
+    uint4 tune;                 // number of opaque triangles, edge correction, film filter, reserved
 };
 
 inline float2 film_project(Camera c, float3 v, float2 extent) {
@@ -272,8 +272,19 @@ kernel void surface_replay(constant ShotParams &p [[buffer(0)]],
     float risk = 0.f;
     const float2 offsets[4] = {float2(.375f,.125f),float2(.875f,.375f),
                                float2(.125f,.625f),float2(.625f,.875f)};
+    // Four equal-probability rings of a Gaussian approximation to the
+    // camera filter. Rotate each quartet so thin silhouettes do not all
+    // snap to the same subpixel grid. Coverage is integrated in HDR.
+    const float2 rings[4]={float2(.192f,.092f),float2(-.031f,.395f),
+                           float2(.426f,.387f),float2(.795f,-.265f)};
+    if (p.tune.z != 0u) count=16u;
     for (uint i=0; i<count; ++i) {
-        float2 f = float2(xy) + (count == 1u ? float2(.5f) : offsets[i]);
+        float2 f = float2(xy)+.5f;
+        if(count==16u) {
+            float2 q=rings[i>>2u];
+            if(i&1u) q=float2(-q.y,q.x);
+            f+=(i&2u)?-q:q;
+        } else if(count==4u) f+=offsets[i]-.5f;
         float3 d = ray_dir(c,f.x,f.y,film.x,film.y);
         float t;
         float4 plane=0.f;

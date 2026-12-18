@@ -253,10 +253,30 @@ pub fn render_video_mp4_on_device(
         }
     }
 
-    cmd.arg(out_path)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::null())
-        .stderr(Stdio::piped());
+    cmd.arg(out_path);
+    // A second encode from the same RGBA stream isolates the cost of
+    // compression in a shot experiment. Never change the stock output.
+    #[cfg(target_os = "macos")]
+    if shot.is_some() && neoblender_ir::envvar::var("ANIM_SHOT_MASTER").is_ok_and(|v| v == "1") {
+        cmd.args([
+            "-map",
+            "0:v",
+            "-vf",
+            "pad=ceil(iw/2)*2:ceil(ih/2)*2",
+            "-c:v",
+            "libx264",
+            "-pix_fmt",
+            "yuv420p",
+            "-crf",
+            "8",
+            "-preset",
+            "fast",
+            "-movflags",
+            "+faststart",
+        ])
+        .arg(out_path.with_extension("master.mp4"));
+    }
+    cmd.stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::piped());
 
     let mut child = cmd
         .spawn()

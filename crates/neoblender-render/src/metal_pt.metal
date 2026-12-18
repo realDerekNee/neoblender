@@ -3049,6 +3049,40 @@ kernel void history_update_refined(device const float4 *acc_c [[buffer(0)]],
     hist_c[idx] = float4(acc_c[idx].xyz / tot_n, tot_n);
 }
 
+
+// A shot patch starts with a dense pilot. Compact only uncertain pixels
+// for the next sample batch. No readback, no per-pixel atomic additions
+// to radiance, and the original pixel seed and Sobol range are retained.
+kernel void shot_queue(device const float4 *sum [[buffer(0)]],
+                       device const float4 *albedo [[buffer(1)]],
+                       device atomic_uint *counter [[buffer(2)]],
+                       device uint *ids [[buffer(3)]],
+                       constant float &threshold [[buffer(4)]],
+                       constant uint2 &extent [[buffer(5)]],
+                       uint id [[thread_position_in_grid]]) {
+    // Predict difficulty from neighbours. Using the pixel's own pilot
+    // variance biases rare light paths downwards: mostly black pilots
+    // stop early while bright pilots get averaged away.
+    uint w=extent.x, last=extent.x*extent.y-1;
+    uint x=id%w;
+    uint around[4]={x==0 ? id+1 : id-1,x==w-1 ? id-1 : id+1,
+                    id<w ? id+w : id-w,id>last-w ? id-w : id+w};
+    float high=0.f,low=INFINITY;
+    for(uint j=0;j<4;j++){
+        uint u=around[j];
+        float3 rgb=sum[u].xyz/max(1.f,albedo[u].w);
+        float y=dot(rgb,float3(.2126f,.7152f,.0722f));
+        high=max(high,y); low=min(low,y);
+    }
+    // Limit work on smooth diffuse patches and the unlit side of objects.
+    uint keep=uint(high-low>=threshold*(high+.04f));
+    uint off=simd_prefix_exclusive_sum(keep);
+    uint count=simd_sum(keep),base=0;
+    if(count!=0u && simd_is_first()) base=atomic_fetch_add_explicit(counter,count,memory_order_relaxed);
+    base=simd_broadcast_first(base);
+    if(keep) ids[base+off]=id;
+}
+
 kernel void render(primitive_acceleration_structure accel [[buffer(0)]],
                    constant Params &P [[buffer(1)]],
                    device const TriG *tris [[buffer(2)]],
@@ -3079,8 +3113,15 @@ kernel void render(primitive_acceleration_structure accel [[buffer(0)]],
                    device float4 *acc_h [[buffer(28),function_constant(FC_ADAPTIVE)]],
                    device const uint *active [[buffer(29),function_constant(FC_ADAPTIVE)]],
                    device const uint *partners [[buffer(30)]],
-                   uint2 gid [[thread_position_in_grid]]) {
+                   uint2 tid [[thread_position_in_grid]]) {
+    uint2 gid=tid;
     if (gid.x >= P.width || gid.y >= P.height) return;
+    if (FC_ADAPTIVE && P.pad_g2!=0u) {
+        uint rank=gid.y*P.width+gid.x;
+        if(rank>=as_type<uint>(acc_h[0].x)) return;
+        uint pixel=active[rank];
+        gid=uint2(pixel%P.width,pixel/P.width);
+    }
     Ctx c;
     c.P = &P; c.tris = tris; c.triv = triv; c.mats = mats; c.objinv = objinv; c.lights = lights;
     c.sel_cdf = sel_cdf; c.sel_pdf = sel_pdf; c.meshl = meshl; c.mesh_alias = mesh_alias; c.tri_to_mesh = tri_to_mesh;
@@ -3101,7 +3142,7 @@ kernel void render(primitive_acceleration_structure accel [[buffer(0)]],
     float n_done = 0.0f;
     bool skip_pixel = false;
     float3 class_a = float3(0.f);
-    if (FC_ADAPTIVE) {skip_pixel = active[idx]==0u;}
+    if (FC_ADAPTIVE && P.pad_g2==0u) {skip_pixel = active[idx]==0u;}
     else if (P.adaptive_threshold > 0.0f && P.sample_start >= P.adaptive_min_spp) {
         float4 ac = acc_c[idx];
         float n = max(acc_a[idx].w, 1.0f);
@@ -3150,14 +3191,14 @@ kernel void render(primitive_acceleration_structure accel [[buffer(0)]],
                 st.L=mix(st.L,c.texscene->fog_color.xyz,a);
             }
             sc += st.L; sa += st.albedo; sn += st.normal;
-            if (FC_ADAPTIVE && (popcount(si & 0xaaaaaaaau)&1u)) class_a+=st.L;
+            if (FC_ADAPTIVE && P.pad_g2==0u && (popcount(si & 0xaaaaaaaau)&1u)) class_a+=st.L;
             float lum = 0.2126f * st.L.x + 0.7152f * st.L.y + 0.0722f * st.L.z;
             sum_lum2 += lum * lum;
             sum_depth += st.prim_depth;
             n_done += 1.0f;
         }
     }
-    if (FC_ADAPTIVE) {
+    if (FC_ADAPTIVE && P.pad_g2==0u) {
         if(P.sample_start==0u) acc_h[idx]=float4(class_a,0.f);
         else if(n_done>0.f) acc_h[idx]+=float4(class_a,0.f);
     }
