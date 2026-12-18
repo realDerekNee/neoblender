@@ -39,12 +39,22 @@ if os.path.exists(os.path.join(src, "preview.raw.glb")):
     preview = {"glb": "preview.glb"}
 lm = info.get("lightmap")
 if lm:
-    webp(lm["file"], "lightmap.webp")
-    full["lightmap"] = "lightmap.webp"
+    # Several atlas pages: one lightmap each (objects name their page in the glTF extras, `nb_page`).
+    srcs = lm.get("pages") or [lm["file"]]
+    names = [os.path.splitext(f)[0] for f in srcs]
+    for f, n in zip(srcs, names):
+        webp(f, n + ".webp")
+        if preview:
+            webp(f, n + ".preview.webp", 1024)
+    full["lightmap"] = names[0] + ".webp"
     if preview:
-        webp(lm["file"], "lightmap.preview.webp", 1024)
-        preview["lightmap"] = "lightmap.preview.webp"
-    lm["file"] = "lightmap.webp"
+        preview["lightmap"] = names[0] + ".preview.webp"
+    if len(srcs) > 1:
+        full["lightmaps"] = [n + ".webp" for n in names]
+        if preview:
+            preview["lightmaps"] = [n + ".preview.webp" for n in names]
+        lm["pages"] = full["lightmaps"]
+    lm["file"] = names[0] + ".webp"
 sky = info["world"].get("sky")
 if sky:
     for f in (sky["file"], sky["preview"]):
@@ -69,7 +79,7 @@ if info.get("tonemap"):
 stages = []
 tri_files = sorted({spec["file"] for spec in tri.values()})
 for st in ([preview] if preview else []) + [full]:
-    files = list(st.values()) + tri_files
+    files = sorted({v for k, v in st.items() if k != "lightmaps"} | set(st.get("lightmaps", []))) + tri_files
     stages.append({**st, "bytes": sum(size(f) for f in files)})
 info["stages"] = stages
 info["first_bytes"] = stages[0]["bytes"] + sum(size(f) for f in common)
