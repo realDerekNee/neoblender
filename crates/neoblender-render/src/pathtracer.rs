@@ -4789,7 +4789,7 @@ impl AnimPostprocess {
 /// and applies screen-space temporal reprojection with variance clamping to eliminate denoiser flicker.
 pub struct AnimSequenceRenderer {
     #[cfg(any(target_os = "macos", feature = "cuda"))]
-    inc: crate::bvh::IncrementalSceneTris,
+    pub(crate) inc: crate::bvh::IncrementalSceneTris,
     #[cfg(target_os = "macos")]
     pub(crate) gpu: Option<crate::metal_pt::GpuAnimSession>,
     #[cfg(target_os = "macos")]
@@ -5200,8 +5200,7 @@ impl AnimSequenceRenderer {
                     match gpu.trace_substep(
                         &pt_c0,
                         pt_c1.as_ref(),
-                        w,
-                        h,
+                        Window::full(w, h),
                         s_cursor,
                         s_cnt,
                         self.samples,
@@ -5255,8 +5254,7 @@ impl AnimSequenceRenderer {
                 if let Ok(Some(out)) = gpu.trace_substep(
                     &pt_c0,
                     pt_c1.as_ref(),
-                    w,
-                    h,
+                    Window::full(w, h),
                     0,
                     self.samples,
                     self.samples,
@@ -5375,8 +5373,7 @@ impl AnimSequenceRenderer {
                 match gpu.trace_substep(
                     &pt_c0,
                     pt_c1.as_ref(),
-                    w,
-                    h,
+                    Window::full(w, h),
                     s_cursor,
                     s_cnt,
                     self.samples,
@@ -5415,8 +5412,7 @@ impl AnimSequenceRenderer {
                 match gpu.trace_substep(
                     &pt_c0,
                     pt_c1.as_ref(),
-                    w,
-                    h,
+                    Window::full(w, h),
                     0,
                     self.samples,
                     self.samples,

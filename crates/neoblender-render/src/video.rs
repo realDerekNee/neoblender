@@ -309,7 +309,7 @@ pub fn render_video_mp4_on_device(
         #[cfg(target_os = "macos")]
         VideoMode::PathTrace { samples, .. } if shot.is_some() => {
             let plan = shot.expect("checked shot plan");
-            plan.render(scene, &frames[0], samples.max(1), &mut stdin, &mut anim_stats)
+            plan.render(scene, frames, samples.max(1), &mut stdin, &mut anim_stats)
         }
         VideoMode::PathTrace { samples, denoise } => {
             let shutter = vopts.shutter.clamp(0.0, 1.0) as f64;

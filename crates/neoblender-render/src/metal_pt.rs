@@ -3148,23 +3148,28 @@ fn pack_opaque_ranges(
 }
 
 impl GpuAnimSession {
-    /// Single opaque AS for the optional shot cache. Refraction cannot
-    /// be reconstructed from the position of just the first surface.
+    /// Replay uses the nearest geometric surface for projection only. Shading
+    /// (including cutouts and refraction) comes from the full path tracer.
     pub(crate) fn bind_shot_geometry(
         &self,
         enc: &ProtocolObject<dyn MTLComputeCommandEncoder>,
         index: usize,
-    ) -> Result<(), String> {
-        if self.has_transparent || self.has_transmission {
+        layered: bool,
+    ) -> Result<bool, String> {
+        if !layered && (self.has_transparent || self.has_transmission) {
             return Err("shot cache requires opaque geometry for translation".into());
         }
-        let accel = self.accels.first().ok_or("empty shot AS")?;
-        unsafe { enc.setAccelerationStructure_atBufferIndex(Some(accel), index) };
-        enc.useResource_usage(ProtocolObject::from_ref(&**accel), MTLResourceUsage::Read);
+        let opaque = self.group_slot[0].ok_or("shot needs a solid background mesh")?;
+        let other = self.group_slot[1];
+        for (slot, binding) in [(opaque, index), (other.unwrap_or(opaque), 7)] {
+            let accel = &self.accels[slot];
+            unsafe { enc.setAccelerationStructure_atBufferIndex(Some(accel), binding) };
+            enc.useResource_usage(ProtocolObject::from_ref(&**accel), MTLResourceUsage::Read);
+        }
         for vb in &self.vbufs {
             enc.useResource_usage(ProtocolObject::from_ref(&**vb), MTLResourceUsage::Read);
         }
-        Ok(())
+        Ok(other.is_some())
     }
 
     pub(crate) fn new(ctx: &Ctx) -> Result<Self, String> {
@@ -3606,8 +3611,7 @@ impl GpuAnimSession {
         &mut self,
         cam0: &Camera,
         cam1: Option<&Camera>,
-        w: u32,
-        h: u32,
+        win: crate::pathtracer::Window,
         sample_start: u32,
         sample_count: u32,
         total_spp: u32,
@@ -3623,6 +3627,7 @@ impl GpuAnimSession {
             usize,
         )>,
     ) -> Result<Option<PendingGpuFrame>, String> {
+        let (w, h) = (win.w, win.h);
         let g = self.g;
         let dev = &*g.dev;
         let npx = (w as usize) * (h as usize);
@@ -3705,7 +3710,7 @@ impl GpuAnimSession {
             half_h: cam0.half_h,
             aperture: cam0.aperture,
             focus: cam0.focus,
-            pixel_spread: 2.0 * cam0.half_h / h as f32,
+            pixel_spread: 2.0 * cam0.half_h / win.film_h as f32,
             fog_anisotropy: self.fog_anisotropy,
             has_transparent: self.has_transparent as u32,
             n_opaque: self.n_opaque,
@@ -3725,11 +3730,10 @@ impl GpuAnimSession {
             raster_lighting: self.raster_lighting,
             mesh_sphere: self.mesh_sphere,
             light_irrad: self.light_irrad,
-            // Animation frames are whole frames.
-            win_x: 0,
-            win_y: 0,
-            film_w: 0,
-            film_h: 0,
+            win_x: win.x,
+            win_y: win.y,
+            film_w: win.film_w,
+            film_h: win.film_h,
             sample_group: 0,
             pad_g: [0; 3],
         };
