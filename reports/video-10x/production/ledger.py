@@ -70,7 +70,7 @@ def collect():
     save_csv("outputs.csv", proofs)
     save_csv("references.csv", references)
     for scene in scenes:
-        for group in ["fine64", "fine8", "cache64", "guide", "native64", "native8"]:
+        for group in sorted({r["key"].split("-")[0] for r in log if r["scene"] == scene}):
             rows = [row for row in log if row["scene"] == scene and row["key"].split("-")[0] == group]
             if rows:
                 print(

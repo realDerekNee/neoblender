@@ -69,10 +69,14 @@ def review(scene, baseline, key):
     description = f"{row['anchors']} 个视点 × {row['spp']} spp"
     if key == "pool":
         description += "   +   亮度一致区域融合"
+    if key == "desks":
+        description = "4 段 × 3 视点 × 20 spp    +    课桌 8 / 百叶窗 16 spp"
     if key == "guide":
         description += "   +   逐帧 2 spp 引导"
     if scene == "motion":
-        extra = 48 if key == "more" else 16
+        extra = {"cut32": 20, "more": 48, "cache8": 6}.get(key, 16)
+        if key.startswith("cut"):
+            description = f"4 段 × {int(row['anchors']) // 4} 视点 × {row['spp']} spp"
         description += f"   +   运动区 {extra} spp"
     template = Image.new("RGB", (1920, 1080), BG)
     d = ImageDraw.Draw(template)

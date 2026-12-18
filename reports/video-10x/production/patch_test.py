@@ -3,6 +3,7 @@
 import csv
 import hashlib
 import json
+import shutil
 import subprocess
 import sys
 import time
@@ -32,7 +33,17 @@ def locked(scene):
     return ("--lock" if scene == "interior" else "--lock-glass") in sys.argv
 
 
+def level(area, samples, table):
+    if area == "table":
+        return table
+    if area in ("base", "highlight"):
+        return next((int(a.split("=")[1]) for a in sys.argv if a.startswith("--glass-spp=")), samples)
+    return samples
+
+
 def suffix(scene, samples, table):
+    if scene == "perfume":
+        samples = level("base", samples, table)
     if locked(scene):
         return f"{samples}-table{table}-lock" if scene == "interior" else f"{samples}-lock"
     return f"{samples}-table{table}" if scene == "interior" and table != samples else str(samples)
@@ -43,7 +54,7 @@ def execute(scene, samples, table):
     k, spp, scale = key[1:].split("-")
     path = tmp / f"{scene}-patch{suffix(scene, samples, table)}.mp4"
     regions = ";".join(
-        f"{x - 32},{y - 32},112,{min(112, H - y + 32)},{table if area == 'table' else samples}"
+        f"{x - 32},{y - 32},112,{min(112, H - y + 32)},{level(area, samples, table)}"
         for area, x, y, _, _ in points
     )
     env = clean()
@@ -70,7 +81,7 @@ def execute(scene, samples, table):
         windows=regions,
         sha256=hashlib.sha256(path.read_bytes()).hexdigest(),
     )
-    print(scene, samples, wall, flush=True)
+    print(scene, regions, wall, flush=True)
     path.with_suffix(".json").write_text(json.dumps(record))
 
 
@@ -87,10 +98,16 @@ def evaluate(samples, table):
         zip(["原版 4 spp", "首轮缓存", "本轮补样", "独立参考 256 spp"], [GOLD, GREY, TEAL, WHITE])
     ):
         label(draw, (304 + 300 * j, 101), key, 22, color, bold=True)
-    records, maxima = [], []
+    records, maxima, timeline, budgets = [], [], [], []
     for s, (scene, (old, points)) in enumerate(cases.items()):
+        path = tmp / f"{scene}-patch{suffix(scene, samples, table)}.mp4"
+        row = json.loads(path.with_suffix(".json").read_text())
+        assert hashlib.sha256(path.read_bytes()).hexdigest() == row["sha256"]
+        budgets.append(
+            [scene, row["windows"], row["locked"], row["process_s"], row["patch_pixels"], row["sha256"]]
+        )
         seq = [decode(mp4(scene, key)) for key in ["d4", old]] + [
-            decode(tmp / f"{scene}-patch{suffix(scene, samples, table)}.mp4"),
+            decode(path),
             truth(scene),
         ]
         prev = None
@@ -111,6 +128,9 @@ def evaluate(samples, table):
         for n, (name, x, y, i, t) in enumerate(points):
             idx = s * 2 + n
             data = errors[:, t, :, y // 48, x // 48]
+            for j in range(t, N):
+                y_ref = luma(seq[-1][j, y : y + 48, x : x + 48].astype("f"))
+                timeline.append([scene, name, j, *data[j], data[j, 2] - data[j, 0], y_ref.std()])
             score = data[i]
             means = data[t:].mean(axis=0)
             row = [
@@ -130,7 +150,7 @@ def evaluate(samples, table):
             label(
                 draw,
                 (32, y0 + 56),
-                names[idx] + f"   {table if name == 'table' else samples} spp",
+                names[idx] + f"   {level(name, samples, table)} spp",
                 20,
                 WHITE,
                 bold=True,
@@ -155,6 +175,8 @@ def evaluate(samples, table):
             records,
         ),
         ("remaining", "scene,metric,frame,x,y,max_delta,d4,cache,patched,share_above_d4", maxima),
+        ("repairs-sequence", "scene,area,frame,d4,cache,patched,increase,reference_std", timeline),
+        ("repairs-cost", "scene,windows,locked,seconds,patch_pixels,sha256", budgets),
     ]:
         with (out / f"{name}.csv").open("w") as f:
             writer = csv.writer(f, lineterminator="\n")
@@ -167,8 +189,12 @@ def movie(samples, table):
     # Never use frame interpolation or the reference to change either image.
     clips = []
     for scene, (key, points) in cases.items():
+        native = out / "sources"
+        native.mkdir(exist_ok=True)
+        path = tmp / f"{scene}-patch{suffix(scene, samples, table)}.mp4"
+        shutil.copyfile(path, native / f"{scene}-patch.mp4")
         frame_sets = [decode(mp4(scene, k)) for k in ("d4", key)] + [
-            decode(tmp / f"{scene}-patch{suffix(scene, samples, table)}.mp4"),
+            decode(path),
             truth(scene),
         ]
         for area, x, y, i, t in points:
@@ -177,7 +203,7 @@ def movie(samples, table):
                     [f[:, y : y + 48, x : x + 48].copy() for f in frame_sets],
                     i,
                     t,
-                    table if area == "table" else samples,
+                    level(area, samples, table),
                 )
             )
     template = Image.new("RGB", (1280, 1024), BG)

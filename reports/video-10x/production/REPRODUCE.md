@@ -58,23 +58,27 @@ cp target/release/examples/film "$R"/experiment
 按[测量约定](PROTOCOL.md)顺序执行。`fine64` 使用公开的逐帧 API，`native64` 使用原生视频 API。`series.py` 的每个方法均单独启动进程。相同镜头的完整任务可分次执行。失败的分段会被单独保留，重新启动可从已验证的片段继续。
 
 ```sh
-"$PY" "$P"/series.py classroom fine64 fine8 cache8 cache64 guide ref
+"$PY" "$P"/series.py classroom fine64 fine8 cache8 cache64 guide desks ref
 "$PY" "$P"/series.py monster fine64 fine8 cache8 cache10 cache64 dense pool ref holdout
-"$PY" "$P"/series.py motion fine64 fine8 cache8 cache64 ref
+"$PY" "$P"/series.py motion fine64 fine8 cache8 cut64 cut32 cut16 ref holdout
 ```
 
 `score.py` 的第一个方法应为目标档。后面列出所有参加比较的档位。示例命令如下。
 
 ```sh
-"$PY" "$P"/score.py classroom fine64 fine8 cache8 cache64 guide
-"$PY" "$P"/review.py classroom fine64 guide
+"$PY" "$P"/score.py classroom fine64 fine8 cache8 cache64 guide desks
+"$PY" "$P"/review.py classroom fine64 desks
 "$PY" "$P"/score.py monster fine64 fine8 cache8 cache10 cache64 dense pool
 "$PY" "$P"/score.py monster fine64 fine8 cache8 cache10 cache64 dense pool --holdout
 "$PY" "$P"/review.py monster fine64 pool
-"$PY" "$P"/score.py motion fine64 fine8 cache8 cache64
-"$PY" "$P"/review.py motion fine64 cache64
+"$PY" "$P"/score.py motion fine64 fine8 cache8 cut64 cut32 cut16
+"$PY" "$P"/score.py motion fine64 fine8 cache8 cut64 cut32 cut16 --holdout
+"$PY" "$P"/review.py motion fine64 cut16
 "$PY" "$P"/ledger.py
+"$PY" "$P"/timeline.py desks
 ```
+
+`fine8` 与 `fine64` 都是每段 20 帧。为保留失败证据，`trials.csv` 还收录过期的试机配置、原版 `native64` 与未成功的连续动态 `cache64`。正常复现无需重跑这些失败项。`desks` 与 `cut*` 是四段各 60 帧。每段建新视点，视点次数求和。原片保存在 `.experiment/r2`，审阅脚本把选中的编码结果另存到 `sources`。
 
 补样验收复用首轮两个 4 spp 的基线 MP4、两个缓存 MP4 和两个 256 spp 参考序列。按[首轮步骤](../METHOD.md)准备好 `.experiment` 中的这些文件后执行。
 
@@ -83,6 +87,11 @@ cp target/release/examples/film "$R"/experiment
 "$PY" "$P"/patch_test.py run 64 256
 "$PY" "$P"/patch_test.py run 64 256 --lock
 "$PY" "$P"/patch_test.py run 64 256 --lock --lock-glass
-"$PY" "$P"/patch_test.py score 64 256 --lock --lock-glass
-"$PY" "$P"/patch_test.py movie 64 256 --lock --lock-glass
+"$PY" "$P"/patch_test.py run 64 256 --lock --lock-glass --glass-spp=256
+"$PY" "$P"/patch_test.py score 64 256 --lock --lock-glass --glass-spp=256
+"$PY" "$P"/patch_test.py movie 64 256 --lock --lock-glass --glass-spp=256
 ```
+
+要复核不同补样策略，可对每一行 `patch_test.py run` 用相同参数调用 `score`。未锁序列的两次评分分别对应 `repairs64.csv` 和 `repairs256.csv`，只锁室内对应 `repairs-interior-lock.csv`，两者都锁且玻璃 64 spp 对应 `repairs-both-lock.csv`。每次 `score` 更新 `repairs.csv`，可按需另存。最后运行玻璃 256 spp 的评分，图片、全片逐帧表和耗时表都取这一档。
+
+若还需保留引导方案的原始 MP4，可在评分后先执行 `"$PY" "$P"/review.py classroom fine64 guide`，再执行 `desks` 的审阅命令。两次审阅会复用同一个排版文件名，原始 MP4 按方案分别保存。

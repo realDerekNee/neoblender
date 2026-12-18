@@ -1,5 +1,6 @@
 """Sequential trials. Run only one renderer at a time on the Mac."""
 
+import hashlib
 import json
 import sys
 
@@ -10,7 +11,7 @@ from time_run import run, tmp
 
 # Set before reference generation. Includes a chunk boundary (59 -> 60).
 pairs = [16, 59, 103, 146, 187, 229]
-# Extra check on the borderline Monster result. No chunk boundaries.
+# Extra checks for Monster and the moving actor. No chunk boundaries.
 holdout = [30, 76, 134, 201]
 scenes = ["classroom", "monster", "motion"]
 
@@ -67,6 +68,9 @@ def single(scene, key):
         samples, params, mode = int(key[6:]), {}, "video"
     marker = tmp / f"{scene}-{key}.json"
     if marker.is_file():
+        row = json.loads(marker.read_text())
+        assert (row["spp"], row["mode"], row["settings"]) == (samples, mode, params)
+        assert hashlib.sha256(marker.with_suffix(".mp4").read_bytes()).hexdigest() == row["sha256"]
         return
     for attempt in range(6):
         name = key if attempt == 0 else key + f"-try{attempt}"
@@ -100,6 +104,27 @@ if __name__ == "__main__":
             reference(scene)
         elif key == "holdout":
             reference(scene, holdout)
+        elif key == "desks":
+            assert scene == "classroom"
+            _, params = settings(scene, "cache64")
+            params.update(
+                ANIM_SHOT=3,
+                ANIM_SHOT_SCALE=1.25,
+                ANIM_SHOT_POOL=1,
+                ANIM_SHOT_LOCK=1,
+                ANIM_SHOT_PATCH="0,576,1920,504,8;384,288,288,320,16",
+            )
+            export(scene, key, 20, 60, "shot", **params)
+        elif key in ("cut64", "cut32", "cut16"):
+            assert scene == "motion"
+            _, params = settings(scene, "cache64")
+            if key == "cut16":
+                params.update(ANIM_SHOT=7, ANIM_SHOT_SCALE=1.30, ANIM_SHOT_LOCK=1)
+            elif key == "cut32":
+                params.update(ANIM_SHOT=4, ANIM_SHOT_LOCK=1, ANIM_SHOT_MOVER="actor,88,48,128,244,20")
+            else:
+                params.update(ANIM_SHOT=2)
+            export(scene, key, int(key[3:]), 60, "shot", **params)
         elif key.startswith("fine"):
             export(scene, key, int(key[4:]), 20, "fine")
         else:

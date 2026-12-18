@@ -1,4 +1,4 @@
-"""Time independent stock exports, reject corrupt outputs, join by stream copy."""
+"""Time independent segments, reject corrupt outputs, join by stream copy."""
 
 import hashlib
 import json
@@ -38,7 +38,7 @@ def quality_check(path, count):
     return d.min() > 0.06 and np.all(d < np.maximum(2.0 * usual, 1.5))
 
 
-def export(scene, key, samples, length=20, mode="split"):
+def export(scene, key, samples, length=20, mode="split", **settings):
     assert 240 % length == 0
     label = f"{scene}-{key}"
     shots = []
@@ -48,7 +48,13 @@ def export(scene, key, samples, length=20, mode="split"):
         if record.exists():
             row = json.loads(record.read_text())
             assert row["start"] == a and row["count"] == length and row["spp"] == samples
-            if quality_check(tmp / f"{scene}-{row['key']}.mp4", length):
+            assert row["mode"] == mode and row["settings"] == settings
+            video = tmp / f"{scene}-{row['key']}.mp4"
+            if (
+                video.exists()
+                and hashlib.sha256(video.read_bytes()).hexdigest() == row["sha256"]
+                and quality_check(video, length)
+            ):
                 shots.append(row)
                 continue
             rejected.append(row)
@@ -57,7 +63,11 @@ def export(scene, key, samples, length=20, mode="split"):
             path = tmp / f"{scene}-{name}.mp4"
             if path.exists():
                 continue
-            row = run(scene, name, samples, mode, a, length)
+            row = run(scene, name, samples, mode, a, length, **settings)
+            if not row["code"] and mode == "shot":
+                assert row["anchors"] == settings["ANIM_SHOT"] and row["patch_pixels"] > 0
+                if "ANIM_SHOT_MOVER" in settings:
+                    assert row["moved_tris"] > 0
             if not row["code"] and not row["errors"] and quality_check(path, length):
                 record.write_text(json.dumps(row))
                 shots.append(row)
@@ -106,6 +116,18 @@ def export(scene, key, samples, length=20, mode="split"):
     )
     for field in ("trace_ms", "post_ms", "geometry_ms", "load_s", "pipe_ms", "flush_ms"):
         summary[field] = sum(x[field] for x in shots)
+    if mode == "shot":
+        summary["settings"] = settings
+        for field in (
+            "anchors",
+            "anchor_ms",
+            "replay_gpu_ms",
+            "patch_pixels",
+            "patch_ms",
+            "misses",
+            "moved_tris",
+        ):
+            summary[field] = sum(x[field] for x in shots)
     (tmp / f"{label}.json").write_text(json.dumps(summary))
     print(json.dumps(summary), flush=True)
 
