@@ -131,6 +131,13 @@ pub(crate) fn render(
         frames.len(),
         neoblender_ir::envvar::var("ANIM_SHOT_SPAN").ok().as_deref(),
     )?;
+    // Optional, untimed diagnostic reruns can capture the exact bytes
+    // passed to the encoder. A probe must never overwrite an earlier one.
+    let mut raw = match neoblender_ir::envvar::var("ANIM_TRANSPORT_RGBA") {
+        Ok(path) if span.len() == 1 => Some(std::fs::File::create_new(path).map_err(|e| e.to_string())?),
+        Ok(_) => return Err("a raw diagnostic requires a single output frame".into()),
+        Err(_) => None,
+    };
     let cams = frames
         .iter()
         .map(|f| {
@@ -283,6 +290,9 @@ pub(crate) fn render(
         // SAFETY: display is a complete w*h RGBA8 plane. The command has
         // retired and cannot be resubmitted until this write returns.
         let bytes = unsafe { std::slice::from_raw_parts(display.contents().as_ptr().cast::<u8>(), pixels * 4) };
+        if let Some(file) = raw.as_mut() {
+            file.write_all(bytes).map_err(|e| e.to_string())?;
+        }
         writer.write_all(bytes).map_err(|e| e.to_string())?;
         let written = t.elapsed().as_secs_f64();
         renderer.stats.write_ms += (written - ready) * 1e3;
