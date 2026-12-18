@@ -199,14 +199,15 @@ pub(super) fn choose(
         }
     }
     let [risk, gloss, coverage] = sums.map(|v| v / map.len() as f32);
-    // If a sharp receiver sees the swept volume, include its visible
-    // silhouette, even where the current reflection is occluded.
+    // Limit remote repairs to rays that actually see the swept bounds.
+    // Include a survey/filter guard, but do not redraw an entire material
+    // just because one of its islands can reflect the actor.
     if dynamic && !mirrors.is_empty() {
         for id in mirrors {
             let region = map
                 .iter()
                 .enumerate()
-                .filter(|(_, s)| s[3].abs() as u32 == id)
+                .filter(|(_, s)| -s[3] == id as f32)
                 .map(|(i, _)| Rect::cell(i as u32 % nx * STRIDE, i as u32 / nx * STRIDE, STRIDE))
                 .reduce(Rect::union);
             if let Some(rect) = region {
@@ -308,7 +309,7 @@ mod tests {
     }
 
     #[test]
-    fn mirror_uses_swept_intersection_and_visible_extent() {
+    fn mirror_repairs_swept_rays_and_ignores_unrelated_material_islands() {
         let mut map = vec![[0.; 4]; len(640, 480)];
         map[15 * 80 + 52][3] = 2.;
         map[18 * 80 + 71][3] = 2.;
@@ -316,10 +317,12 @@ mod tests {
         choose(&map, [640, 480], &mut windows, true, Budget::Standard).unwrap();
         assert!(windows.is_empty());
         map[17 * 80 + 55][3] = -2.;
+        map[18 * 80 + 60][3] = -2.;
         choose(&map, [640, 480], &mut windows, true, Budget::Standard).unwrap();
         assert_eq!(windows.len(), 1);
         let w = windows[0].win;
-        assert!(w.x <= 416 && w.x + w.w >= 576 && w.y <= 120 && w.y + w.h >= 152);
+        assert!(w.x <= 440 && w.x + w.w >= 488 && w.y <= 136 && w.y + w.h >= 152);
+        assert!(w.x + w.w < 568);
     }
     #[test]
     fn only_single_frames_allow_sensitivity_tests() {

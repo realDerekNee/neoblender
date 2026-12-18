@@ -385,11 +385,13 @@ impl Plan {
         } else {
             (pool, clean, filter, root, mirror)
         };
-        let (swept_lo, swept_hi) = auto::bounds(frames, &repairs.movers);
+        // Use a full view interval around the current frame. Use the
+        // original timeline across output spans to avoid seams at joins.
+        let sweep_radius = (frames.len() - 1).div_ceil(2 * (k - 1).max(1));
         let mut params = ShotParams {
             survey: [0, dynamic as u32, auto::STRIDE, 0],
-            swept_lo,
-            swept_hi,
+            swept_lo: [0.; 4],
+            swept_hi: [0.; 4],
             mirror,
             tune: [0, clean as u32, filter as u32, root as u32],
             post: Params {
@@ -563,6 +565,11 @@ impl Plan {
             let mut windows = repairs.windows[i].clone();
             if let Some((pso, _, map)) = &scan {
                 let start = Instant::now();
+                if dynamic {
+                    let from = i.saturating_sub(sweep_radius);
+                    let through = (i + sweep_radius).min(frames.len() - 1);
+                    (params.swept_lo, params.swept_hi) = auto::bounds(&frames[from..=through], &repairs.movers);
+                }
                 let cb = queue.commandBuffer().ok_or("survey command")?;
                 let enc = cb.computeCommandEncoder().ok_or("survey encoder")?;
                 enc.setComputePipelineState(pso);
