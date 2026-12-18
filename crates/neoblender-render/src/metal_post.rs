@@ -1,5 +1,7 @@
 //! Experimental animation postprocess: identical temporal reprojection and
 //! exact AgX LUT, but evaluated in one Metal dispatch on a dedicated queue.
+pub(crate) mod shot;
+
 use crate::metal_pt::{device_queue, AnimFrameGpu};
 use crate::{temporal::CameraFrame, ImageBuffer};
 use objc2::rc::Retained;

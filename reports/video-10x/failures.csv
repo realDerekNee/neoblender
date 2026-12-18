@@ -1,0 +1,5 @@
+scene,key,label,process_ms,error
+perfume,d12,trial2,2067.0354159999997,Metal animation render failed: Caused GPU Hang Error (00000003:kIOGPUCommandBufferCallbackErrorHang)
+perfume,d4,trial2,1657.252125,Metal animation render failed: Caused GPU Hang Error (00000003:kIOGPUCommandBufferCallbackErrorHang)
+interior,k3-10-1.3,trial3,711.977667,shot GPU submission failed
+perfume,d4,trial3,5321.998291,Metal animation render failed: Caused GPU Hang Error (00000003:kIOGPUCommandBufferCallbackErrorHang)

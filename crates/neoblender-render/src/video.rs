@@ -195,6 +195,14 @@ pub fn render_video_mp4_on_device(
         .map(|s| s.eq_ignore_ascii_case("gif"))
         .unwrap_or(false);
 
+    #[cfg(target_os = "macos")]
+    let shot = match mode {
+        VideoMode::PathTrace { denoise: true, .. } if !is_gif && vopts.temporal_stability => {
+            crate::metal_post::shot::plan(scene, frames, width, height, vopts.shutter, device)?
+        }
+        _ => None,
+    };
+
     let ffmpeg = find_ffmpeg();
     let size_arg = format!("{}x{}", width, height);
     let fps_arg = format!("{:.3}", fps);
@@ -297,6 +305,11 @@ pub fn render_video_mp4_on_device(
                 }
             }
             res
+        }
+        #[cfg(target_os = "macos")]
+        VideoMode::PathTrace { samples, .. } if shot.is_some() => {
+            let plan = shot.expect("checked shot plan");
+            plan.render(scene, &frames[0], samples.max(1), &mut stdin, &mut anim_stats)
         }
         VideoMode::PathTrace { samples, denoise } => {
             let shutter = vopts.shutter.clamp(0.0, 1.0) as f64;

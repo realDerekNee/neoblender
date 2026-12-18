@@ -4557,7 +4557,11 @@ impl AnimRenderStats {
 }
 
 #[cfg(any(target_os = "macos", feature = "cuda"))]
-fn resolve_gpu_camera(scene: &Scene, frame: &EvaluatedFrame, aspect: f64) -> (crate::temporal::CameraFrame, f32, f32) {
+pub(crate) fn resolve_gpu_camera(
+    scene: &Scene,
+    frame: &EvaluatedFrame,
+    aspect: f64,
+) -> (crate::temporal::CameraFrame, f32, f32) {
     let (eye, target, up, cam) = resolve_camera(scene, frame, aspect, None);
     let forward = (target - eye).normalized();
     let up_ref = if forward.dot(up).abs() > 0.999 {
@@ -4787,7 +4791,7 @@ pub struct AnimSequenceRenderer {
     #[cfg(any(target_os = "macos", feature = "cuda"))]
     inc: crate::bvh::IncrementalSceneTris,
     #[cfg(target_os = "macos")]
-    gpu: Option<crate::metal_pt::GpuAnimSession>,
+    pub(crate) gpu: Option<crate::metal_pt::GpuAnimSession>,
     #[cfg(target_os = "macos")]
     secondary: Option<(crate::bvh::IncrementalSceneTris, crate::metal_pt::GpuAnimSession)>,
     #[cfg(target_os = "macos")]

@@ -2735,6 +2735,25 @@ impl Drop for DeferredRgbaFrame {
 // shared buffers to the pool until those already-submitted commands finish.
 #[derive(Default)]
 struct TraceCommands(Vec<Retained<ProtocolObject<dyn MTLCommandBuffer>>>);
+impl TraceCommands {
+    // As with the deferred writer, never consume stale accumulator bytes
+    // after a device error. A failed anchor would affect the entire shot.
+    fn wait_checked(&self) -> Result<(), String> {
+        if let Some(last) = self.last() {
+            last.waitUntilCompleted();
+        }
+        for cb in self.iter() {
+            if cb.status() == MTLCommandBufferStatus::Error {
+                let msg = cb
+                    .error()
+                    .map(|e| e.localizedDescription().to_string())
+                    .unwrap_or_default();
+                return Err(format!("Metal animation render failed: {msg}"));
+            }
+        }
+        Ok(())
+    }
+}
 impl std::ops::Deref for TraceCommands {
     type Target = Vec<Retained<ProtocolObject<dyn MTLCommandBuffer>>>;
     fn deref(&self) -> &Self::Target {
@@ -3114,6 +3133,25 @@ fn pack_opaque_ranges(
 }
 
 impl GpuAnimSession {
+    /// Single opaque AS for the optional shot cache. Refraction cannot
+    /// be reconstructed from the position of just the first surface.
+    pub(crate) fn bind_shot_geometry(
+        &self,
+        enc: &ProtocolObject<dyn MTLComputeCommandEncoder>,
+        index: usize,
+    ) -> Result<(), String> {
+        if self.has_transparent || self.has_transmission {
+            return Err("shot cache requires opaque geometry for translation".into());
+        }
+        let accel = self.accels.first().ok_or("empty shot AS")?;
+        unsafe { enc.setAccelerationStructure_atBufferIndex(Some(accel), index) };
+        enc.useResource_usage(ProtocolObject::from_ref(&**accel), MTLResourceUsage::Read);
+        for vb in &self.vbufs {
+            enc.useResource_usage(ProtocolObject::from_ref(&**vb), MTLResourceUsage::Read);
+        }
+        Ok(())
+    }
+
     pub(crate) fn new(ctx: &Ctx) -> Result<Self, String> {
         if ctx.mats.iter().any(|m| m.m.anisotropic > 0.0 || m.m.graph.is_some()) {
             return Err("anisotropic / node-graph materials render on the CPU path tracer".into());
@@ -4107,9 +4145,7 @@ impl GpuAnimSession {
 
         if !finalize {
             // Let the GPU pipeline the next sub-step refit + trace on the same queue; wait before mutating shared buffers.
-            if let Some(last) = cbs.last() {
-                last.waitUntilCompleted();
-            }
+            cbs.wait_checked()?;
             self.profile_trace(&cbs);
             return Ok(None);
         }
@@ -4829,9 +4865,7 @@ impl GpuAnimSession {
         } else {
             None
         };
-        if let Some(last) = cbs.last() {
-            last.waitUntilCompleted();
-        }
+        cbs.wait_checked()?;
         let trace_end = cbs.iter().map(|cb| cb.GPUEndTime()).fold(0.0, f64::max);
         self.profile_trace(&cbs);
         let denoised_opt = pending.and_then(|p| {

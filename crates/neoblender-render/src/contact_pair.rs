@@ -250,12 +250,18 @@ fn build_impl(
     // This bounds the existing robust *ray origin displacement*, not a
     // physical gap or an acceptance tolerance.
     let margin = contact_margin(max_coord);
+    // The expensive fallback on dense glass used to serialize the entire
+    // shot setup. Workers own individual forward lists. Reverse edges are
+    // appended in original source order, so contact tie breaks don't change.
+    use rayon::prelude::*;
+    let parallel = legacy_if_no_pair && tris.len() >= 4096;
     // Stage one: exact-pair candidates only. Reject transmissive and
     // same-object targets before loading vertices or checking planes.
-    for (i, t) in tris.iter().enumerate() {
+    let exact = |(i, forward): (usize, &mut Vec<u32>)| {
         if !glass[i] {
-            continue;
+            return;
         }
+        let t = &tris[i];
         let (lo, hi) = bounds[i];
         for j in sweep(lo[0] - margin, hi[0] + margin) {
             let (a, b) = bounds[j];
@@ -268,9 +274,21 @@ fn build_impl(
                 continue;
             }
             if coplanar(t, u, (lo, hi), (a, b)) {
-                ret.flags[i] = 2.;
+                forward.push(j as u32);
+            }
+        }
+    };
+    if parallel {
+        ret.partners.par_iter_mut().enumerate().for_each(exact);
+    } else {
+        ret.partners.iter_mut().enumerate().for_each(exact);
+    }
+    for (i, &is_glass) in glass.iter().enumerate() {
+        if is_glass && !ret.partners[i].is_empty() {
+            ret.flags[i] = 2.;
+            for k in 0..ret.partners[i].len() {
+                let j = ret.partners[i][k] as usize;
                 ret.flags[j] = 2.;
-                ret.partners[i].push(j as u32);
                 ret.partners[j].push(i as u32);
             }
         }
@@ -281,12 +299,12 @@ fn build_impl(
         }
         return ret;
     }
-    // Stage two: classify only unpaired dielectric triangles. Once a
-    // possible near interface is found there is no need to test more.
-    for (i, t) in tris.iter().enumerate() {
-        if !glass[i] || ret.flags[i] != 0. {
-            continue;
+    // Keep all near partners for the conservative projected bounds.
+    let nearby = |(i, (flag, near)): (usize, (&mut f32, &mut Vec<u32>))| {
+        if !glass[i] || *flag != 0. {
+            return;
         }
+        let t = &tris[i];
         let (lo, hi) = bounds[i];
         let v = vertices(t);
         for j in sweep(lo[0] - margin, hi[0] + margin) {
@@ -336,10 +354,23 @@ fn build_impl(
                 }
             }
             if !away {
-                ret.flags[i] = 1.;
-                ret.near_partners[i].push(j as u32);
+                *flag = 1.;
+                near.push(j as u32);
             }
         }
+    };
+    if parallel {
+        ret.flags
+            .par_iter_mut()
+            .zip(&mut ret.near_partners)
+            .enumerate()
+            .for_each(nearby);
+    } else {
+        ret.flags
+            .iter_mut()
+            .zip(&mut ret.near_partners)
+            .enumerate()
+            .for_each(nearby);
     }
     ret
 }
@@ -551,6 +582,34 @@ mod tests {
         assert_eq!(a.near_partners, b.near_partners);
         assert!(a.flags.contains(&2.) && a.flags.contains(&1.));
     }
+    #[test]
+    fn parallel_contact_sweep_preserves_both_partner_orders() {
+        let mut tris = Vec::new();
+        for i in 0..1024 {
+            // Several exact contacts per group, including a reversed cross
+            // link and a near pair. Exercise both lists across chunk boundaries.
+            for (normal, mat, obj, z) in [
+                (false, 0, 0, 0.),
+                (true, 1, 1, 0.),
+                (true, 1, 2, 0.),
+                (false, 0, 3, 0.),
+                (true, 1, 4, 1e-5),
+            ] {
+                let mut t = tri(z, normal, mat, obj);
+                t.v0[0] = (i % 32) as f32 * 1.5;
+                t.v0[1] = (i / 32) as f32 * 1.5;
+                tris.push(t);
+            }
+        }
+        let glass = |m| m == 1;
+        let a = build_impl(&tris, glass, true, SWEEP_BLOCK);
+        let b = build_impl(&tris, glass, false, SWEEP_BLOCK);
+        assert!(a.flags.contains(&2.) && a.flags.contains(&1.));
+        assert_eq!(a.flags, b.flags);
+        assert_eq!(a.partners, b.partners);
+        assert_eq!(a.near_partners, b.near_partners);
+    }
+
     #[test]
     fn distant_surface_uses_regular_origin() {
         let tris = [tri(0.3, true, 1, 1), tri(0.2, false, 0, 0)];
