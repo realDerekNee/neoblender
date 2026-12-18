@@ -4,7 +4,7 @@ import csv
 from hashlib import sha256
 from io import BytesIO
 import json
-from math import isclose
+from math import isclose, log10
 from statistics import mean
 import subprocess as sp
 import sys
@@ -13,7 +13,58 @@ from zipfile import ZipFile
 import numpy as np
 from PIL import Image
 
-from score5 import here, cases, load, sha, metrics, take
+from capture5 import here, cases, sha
+
+# Keep the check read-only. Earlier render drivers create scratch folders
+# when imported and must not be needed on a clean copy of the report.
+sys.path.insert(0, str(here.parent))
+from bench import ssim, luma
+
+
+def load(tag):
+    return [json.loads(s) for s in (here / (tag + ".jsonl")).read_text().splitlines()]
+
+
+def take(path, index):
+    raw = sp.check_output(
+        [
+            "ffmpeg",
+            "-v",
+            "error",
+            "-xerror",
+            "-threads",
+            "2",
+            "-i",
+            path,
+            "-vf",
+            f"select=eq(n\\,{index})",
+            "-frames:v",
+            "1",
+            "-pix_fmt",
+            "rgb24",
+            "-f",
+            "rawvideo",
+            "-",
+        ]
+    )
+    return np.frombuffer(raw, dtype="uint8").reshape((1080, 1920, 3))
+
+
+def metrics(rgb, truth, scene):
+    a = rgb.astype(np.float32)
+    b = truth.astype(np.float32)
+    mse = np.square(a - b).mean(dtype="f8")
+    y0, y1 = luma(a), luma(b)
+    err = np.abs(y0 - y1)
+    v = dict(psnr=10 * log10(255**2 / mse), ssim=ssim(y0, y1), mae=err.mean(dtype="f8"))
+    if scene == "classroom":
+        v.update(front=err[640:].mean(dtype="f8"), window=err[:640, 1488:].mean(dtype="f8"))
+    else:
+        v.update(
+            metal=err[306:614, 836:1764].mean(dtype="f8"), hotspot=err[440:480, 1280:1320].mean(dtype="f8")
+        )
+    return v, err.reshape(27, 40, 48, 40).mean(axis=(1, 3), dtype="f8")
+
 
 r2 = here.parent / "production"
 r3 = here.parent / "round3"
