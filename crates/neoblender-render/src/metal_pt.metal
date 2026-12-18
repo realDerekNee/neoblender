@@ -2059,6 +2059,11 @@ struct PathState {
     float mis_pdf, min_ray_pdf, path_len, mis_distance, prim_depth, raster_depth;
     uint bounce, n_diff, n_gloss, n_trans, n_transp, n_vol, guard, skip_tri;
     bool camera_ray, terminate_next, aov_open;
+    // Only the experimental path sampler consumes these at the first real hit.
+    float3 surface_n;
+    float surface_rough;
+    uint surface_id;
+    bool dielectric;
 };
 
 inline void path_init(thread PathState &st, float3 o, float3 d) {
@@ -2068,6 +2073,7 @@ inline void path_init(thread PathState &st, float3 o, float3 d) {
     st.bounce = 0; st.n_diff = 0; st.n_gloss = 0; st.n_trans = 0; st.n_transp = 0; st.n_vol = 0; st.guard = 0;
     st.skip_tri = 0xffffffffu;
     st.camera_ray = true; st.terminate_next = false; st.aov_open = true;
+    st.surface_n=0.f; st.surface_id=0u; st.surface_rough=1.f; st.dielectric=false;
 }
 
 inline float vol_eq_pdf(float3 o, float3 d, float t_geo, float3 lp, float t) {
@@ -2297,6 +2303,12 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
 
         Aov aov;
         aov.diff_alb = float3(0); aov.spec_alb = float3(0); aov.nsum = float3(0); aov.sum_w = 0.0f; aov.nonspec_w = 0.0f;
+        if (st.camera_ray) {
+            st.surface_n=n;
+            st.surface_id=tri.mat+1u;
+            st.surface_rough=rough;
+            st.dielectric=m.p1.z>WEIGHT_CUTOFF;
+        }
         Closure cl = build_closure(m, c.tab, base, rough, n, ng, wi, backfacing, blur, st.aov_open, aov, metal, emission, unlit);
 
         if(FC_HAS_RASTER && st.camera_ray && !is_zero(P.raster_lighting.xyz) && !unlit)
@@ -4182,4 +4194,108 @@ kernel void adaptive_dilate(constant Params &P [[buffer(0)]],device const uint *
     }
     uint cnt=simd_sum(stay?1u:0u);
     if(simd_is_first()&&cnt)atomic_fetch_add_explicit(count,cnt,memory_order_relaxed);
+}
+
+
+// Pre-filter path samples for video. A packet represents one of four film
+// strata, not a rendered source pixel. Accumulate direct and diffuse light
+// separately from energy arriving *after* a first glossy/transmissive event.
+struct PathPacket {
+    half4 surface;    // xyz = first event + diffuse continuation, w = depth
+    half4 secondary;  // xyz = glossy/transmission continuation, w = effective range
+    half4 albedo;     // w = material code, bitcast
+    half4 normal;     // denoiser normal and first-hit roughness
+    half4 geometry;   // first-hit shading normal, dielectric flag
+};
+inline half3 path_rgb(float3 v) {
+    return half3(select(0.f,clamp(v,-65000.f,65000.f),isfinite(v)));
+}
+kernel void transport_paths(primitive_acceleration_structure accel [[buffer(0)]],
+                   constant Params &P [[buffer(1)]],
+                   device const TriG *tris [[buffer(2)]],
+                   device const TriV *triv [[buffer(3)]],
+                   device const MatG *mats [[buffer(4)]],
+                   device const float4 *objinv [[buffer(5)]],
+                   constant LightG *lights [[buffer(6)]],
+                   device const float *sel_cdf [[buffer(7)]],
+                   device const float *sel_pdf [[buffer(8)]],
+                   device const MeshL *meshl [[buffer(9)]],
+                   device const AliasEntry *mesh_alias [[buffer(10)]],
+                   device const uint *tri_to_mesh [[buffer(11)]],
+                   device const float4 *env_px [[buffer(12)]],
+                   device const AliasEntry *env_alias [[buffer(13)]],
+                   device const float *tab [[buffer(15)]],
+                   constant uint *sobol_t [[buffer(16)]],
+                   device const uint *prim_to_tri [[buffer(18)]],
+                   primitive_acceleration_structure taccel [[buffer(19)]],
+                   device const uint *pixels [[buffer(23),function_constant(FC_HAS_TEXTURE)]],
+                   device const ImageDescG *images [[buffer(24),function_constant(FC_HAS_TEXTURE)]],
+                   device const TexMatG *texmats [[buffer(25),function_constant(FC_HAS_TEXTURE)]],
+                   device const TexTriG *uvs [[buffer(26),function_constant(FC_HAS_TEXTURE)]],
+                   device const TexSceneG *texscene [[buffer(27),function_constant(FC_HAS_TEXTURE)]],
+                   device const uint *partners [[buffer(30)]],
+                   device PathPacket *packets [[buffer(14)]],
+                   uint2 gid [[thread_position_in_grid]]) {
+    if (gid.x >= P.width || gid.y >= P.height) return;
+    Ctx c;
+    c.P = &P; c.tris = tris; c.triv = triv; c.mats = mats; c.objinv = objinv; c.lights = lights;
+    c.sel_cdf = sel_cdf; c.sel_pdf = sel_pdf; c.meshl = meshl; c.mesh_alias = mesh_alias; c.tri_to_mesh = tri_to_mesh;
+    c.env_px = env_px; c.env_alias = env_alias; c.tab = tab; c.sobol = sobol_t; c.ftab = nullptr;
+    c.prim_to_tri = prim_to_tri;
+    c.partners = partners;
+    if(FC_HAS_TEXTURE){c.pixels=pixels;c.images=images;c.texmats=texmats;c.uvs=uvs;c.texscene=texscene;}
+    Accels A;
+    A.opaque = accel; A.transp = taccel;
+
+    uint2 xy=film_px(P,gid);
+    float2 uv=(float2(xy)+.5f)/film_size(P);
+    float3 eye=P.eye.xyz;
+    float3 d=safe_normalize(P.fwd.xyz+P.right.xyz*((2.f*uv.x-1.f)*P.half_w)
+                                   +P.up.xyz*((1.f-2.f*uv.y)*P.half_h));
+    float3 surface=0.f,secondary=0.f,alb=0.f,nrm=0.f;
+    float depth=65000.f, range=65000.f,rough=1.f;
+    float3 n=0.f;
+    uint material=0u;
+    bool glass=false;
+    for(uint k=0;k<P.sample_count;k++){
+        Sampler s=sampler_new(xy.x,xy.y,P.seed,k);
+        next4(s,sobol_t); // same BSDF dimensions as the production tracer
+        PathState st;
+        path_init(st,eye,d);
+        bool split=false, classified=false;
+        float3 primary=0.f;
+        float transmitted=0.f;
+        while(path_step(A,c,st,s)){
+            if(!classified && !st.camera_ray){
+                classified=true;
+                primary=st.L;
+                split=st.n_gloss>0u || st.n_trans>0u;
+            }
+            if(split && st.n_trans>0u && transmitted==0.f && st.n_diff>0u)
+                transmitted=st.path_len;
+        }
+        if(k==0u){
+            n=st.surface_n; material=st.surface_id; rough=st.surface_rough;
+            depth=st.prim_depth; range=depth; glass=st.dielectric;
+            if(glass){
+                // Straight-through approximation for a thin pane.
+                range=max(depth,transmitted);
+            } else if(material && rough<.4f) {
+                float3 o=offset_ray(eye+depth*d,n);
+                HitG hit=beauty_hit(A,c,o,reflect(d,n),0xffffffffu);
+                range=hit.hit ? min(depth+hit.t,65000.f) : 65000.f;
+            }
+        }
+        if(split) {surface+=primary; secondary+=st.L-primary;}
+        else surface+=st.L;
+        alb+=st.albedo; nrm+=st.normal;
+    }
+    float inv=1.f/float(P.sample_count);
+    PathPacket out;
+    out.surface=half4(path_rgb(surface*inv),half(depth));
+    out.secondary=half4(path_rgb(secondary*inv),half(clamp(range,0.f,65000.f)));
+    out.albedo=half4(path_rgb(alb*inv),as_type<half>(ushort(material)));
+    out.normal=half4(path_rgb(nrm*inv),half(rough));
+    out.geometry=half4(half3(n),glass?1.h:0.h);
+    packets[xy.y*P.film_w+xy.x]=out;
 }

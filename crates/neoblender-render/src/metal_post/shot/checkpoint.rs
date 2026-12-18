@@ -4,7 +4,7 @@
 use super::Plan;
 use std::{fs, io::Write, ops::Range, path::PathBuf};
 
-pub(super) fn span(n: usize, value: Option<&str>) -> Result<Range<usize>, String> {
+pub(in crate::metal_post) fn span(n: usize, value: Option<&str>) -> Result<Range<usize>, String> {
     let Some(value) = value else { return Ok(0..n) };
     let (a, b) = value.split_once(',').ok_or("expected start,count")?;
     let first = a.parse::<usize>().map_err(|_| "invalid replay start")?;

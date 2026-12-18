@@ -9,6 +9,8 @@
 //! material has alpha transparency (non-opaque, so shadow rays can see them as candidates and multiply
 //! their pass-through fraction, like `Bvh4::transmittance`).
 
+pub(crate) mod transport;
+
 use std::ffi::c_void;
 use std::ptr::NonNull;
 use std::sync::{Arc, Mutex, OnceLock};
@@ -3628,6 +3630,75 @@ impl GpuAnimSession {
         p
     }
 
+    #[allow(clippy::too_many_arguments)]
+    fn animation_params(
+        &self,
+        cam0: &Camera,
+        cam1: Option<&Camera>,
+        win: crate::pathtracer::Window,
+        sample_start: u32,
+        sample_count: u32,
+        total_spp: u32,
+        seed: u32,
+        anim_adaptive: f32,
+    ) -> Params {
+        let (w, h) = (win.w, win.h);
+        Params {
+            width: w,
+            height: h,
+            sample_start,
+            sample_count,
+            seed,
+            max_bounce: self.max_bounce,
+            n_lights: self.n_lights,
+            n_mesh: self.n_mesh,
+            env_entry: self.env_entry,
+            mesh_entry: self.mesh_entry,
+            env_w: self.env_w,
+            env_h: self.env_h,
+            env_strength: self.env_strength,
+            env_total: self.env_total,
+            env_solid: self.env_solid,
+            n_sel: self.n_sel,
+            env_solid_color: self.env_solid_color,
+            camera_bg: self.camera_bg,
+            eye: v4(cam0.eye, 0.0),
+            fwd: v4(cam0.fwd, 0.0),
+            right: v4(cam0.right, 0.0),
+            up: v4(cam0.up, 0.0),
+            half_w: cam0.half_w,
+            half_h: cam0.half_h,
+            aperture: cam0.aperture,
+            focus: cam0.focus,
+            pixel_spread: 2.0 * cam0.half_h / win.film_h as f32,
+            fog_anisotropy: self.fog_anisotropy,
+            has_transparent: self.has_transparent as u32,
+            n_opaque: self.n_opaque,
+            fog_color_density: v4(self.fog_color, self.fog_density),
+            adaptive_threshold: anim_adaptive,
+            adaptive_min_spp: if anim_adaptive > 0. {
+                4.min(total_spp)
+            } else {
+                total_spp
+            },
+            has_cam_motion: cam1.is_some() as u32,
+            guide_mode: 0,
+            eye1: cam1.map_or([0.0; 4], |c| v4(c.eye, 0.0)),
+            fwd1: cam1.map_or([0.0; 4], |c| v4(c.fwd, 0.0)),
+            right1: cam1.map_or([0.0; 4], |c| v4(c.right, 0.0)),
+            up1: cam1.map_or([0.0; 4], |c| v4(c.up, 0.0)),
+            raster_lighting: self.raster_lighting,
+            mesh_sphere: self.mesh_sphere,
+            light_irrad: self.light_irrad,
+            win_x: win.x,
+            win_y: win.y,
+            film_w: win.film_w,
+            film_h: win.film_h,
+            sample_group: 0,
+            pad_g: [0; 3],
+        }
+    }
+
     /// Trace `[sample_start .. sample_start + sample_count)` samples (optionally with continuous camera
     /// shutter blur between `cam0` and `cam1`). When `finalize` is true, optionally runs Metal NN denoise
     /// and returns `(hdr_color, albedo, normal, depth)`.
@@ -3708,61 +3779,16 @@ impl GpuAnimSession {
         } else {
             0.
         };
-        let mut params = Params {
-            width: w,
-            height: h,
+        let mut params = self.animation_params(
+            cam0,
+            cam1,
+            win,
             sample_start,
             sample_count,
+            total_spp,
             seed,
-            max_bounce: self.max_bounce,
-            n_lights: self.n_lights,
-            n_mesh: self.n_mesh,
-            env_entry: self.env_entry,
-            mesh_entry: self.mesh_entry,
-            env_w: self.env_w,
-            env_h: self.env_h,
-            env_strength: self.env_strength,
-            env_total: self.env_total,
-            env_solid: self.env_solid,
-            n_sel: self.n_sel,
-            env_solid_color: self.env_solid_color,
-            camera_bg: self.camera_bg,
-            eye: v4(cam0.eye, 0.0),
-            fwd: v4(cam0.fwd, 0.0),
-            right: v4(cam0.right, 0.0),
-            up: v4(cam0.up, 0.0),
-            half_w: cam0.half_w,
-            half_h: cam0.half_h,
-            aperture: cam0.aperture,
-            focus: cam0.focus,
-            pixel_spread: 2.0 * cam0.half_h / win.film_h as f32,
-            fog_anisotropy: self.fog_anisotropy,
-            has_transparent: self.has_transparent as u32,
-            n_opaque: self.n_opaque,
-            fog_color_density: v4(self.fog_color, self.fog_density),
-            adaptive_threshold: anim_adaptive,
-            adaptive_min_spp: if anim_adaptive > 0. {
-                4.min(total_spp)
-            } else {
-                total_spp
-            },
-            has_cam_motion: cam1.is_some() as u32,
-            guide_mode: 0,
-            eye1: cam1.map_or([0.0; 4], |c| v4(c.eye, 0.0)),
-            fwd1: cam1.map_or([0.0; 4], |c| v4(c.fwd, 0.0)),
-            right1: cam1.map_or([0.0; 4], |c| v4(c.right, 0.0)),
-            up1: cam1.map_or([0.0; 4], |c| v4(c.up, 0.0)),
-            raster_lighting: self.raster_lighting,
-            mesh_sphere: self.mesh_sphere,
-            light_irrad: self.light_irrad,
-            win_x: win.x,
-            win_y: win.y,
-            film_w: win.film_w,
-            film_h: win.film_h,
-            sample_group: 0,
-            pad_g: [0; 3],
-        };
-
+            anim_adaptive,
+        );
         let raster = self.raster_lighting.iter().any(|x| *x != 0.);
         let use_wf = self.texture_data.is_none()
             && match neoblender_ir::envvar::var("WAVEFRONT").ok().as_deref() {

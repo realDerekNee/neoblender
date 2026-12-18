@@ -1,0 +1,293 @@
+//! Bidirectional time integration of separate light paths before sensor filtering.
+//! No radiance atlas, spatial crop list or previous display image is involved.
+use super::{copy, Buffer, Camera, Params};
+use crate::metal_pt::{self, transport::Trace};
+use crate::pathtracer::{resolve_gpu_camera, AnimRenderStats, AnimSequenceRenderer, RenderDevice};
+use neoblender_ir::{EvaluatedFrame, Scene};
+use objc2::runtime::ProtocolObject;
+use objc2_foundation::NSString;
+use objc2_metal::*;
+use std::{io::Write, ops::Range, ptr::NonNull, time::Instant};
+
+const MAX: usize = 17;
+#[derive(Debug)]
+struct Options {
+    radius: usize,
+    mode: u32,
+}
+impl Options {
+    fn parse(spec: &str, samples: u32) -> Result<Self, String> {
+        if !matches!(samples, 4 | 8 | 12 | 16 | 24 | 32) {
+            return Err("expected 4,8,12,16,24,32 paths per pixel".into());
+        }
+        let (r, mode) = spec.split_once(',').ok_or("expected radius,mode")?;
+        let radius = r.parse::<usize>().map_err(|_| "invalid temporal radius")?;
+        if radius > MAX / 2 {
+            return Err("temporal radius exceeds eight".into());
+        }
+        let mode = match mode {
+            "split" => 1,
+            "surface" => 0,
+            _ => return Err("unknown path transport mode".into()),
+        };
+        Ok(Self { radius, mode })
+    }
+}
+
+fn taps(index: usize, count: usize, radius: usize) -> Range<usize> {
+    index.saturating_sub(radius)..(index + radius + 1).min(count)
+}
+
+#[repr(C, align(16))]
+struct Batch {
+    post: Params,
+    cameras: [Camera; MAX],
+    span: [u32; 4],
+}
+
+fn run(
+    queue: &ProtocolObject<dyn MTLCommandQueue>,
+    pso: &ProtocolObject<dyn MTLComputePipelineState>,
+    p: &Batch,
+    buffers: &[&Buffer],
+    size: [u32; 2],
+) -> Result<(), String> {
+    let cmd = queue.commandBuffer().ok_or("transport command")?;
+    let enc = cmd.computeCommandEncoder().ok_or("transport encoder")?;
+    enc.setComputePipelineState(pso);
+    // SAFETY: the constant block is copied and every buffer stays alive until completion.
+    unsafe {
+        enc.setBytes_length_atIndex(NonNull::from(p).cast(), std::mem::size_of::<Batch>(), 0);
+        for (i, b) in buffers.iter().enumerate() {
+            enc.setBuffer_offset_atIndex(Some(b), 0, i + 1);
+        }
+    }
+    enc.dispatchThreads_threadsPerThreadgroup(
+        MTLSize {
+            width: size[0] as usize,
+            height: size[1] as usize,
+            depth: 1,
+        },
+        MTLSize {
+            width: 8,
+            height: 8,
+            depth: 1,
+        },
+    );
+    enc.endEncoding();
+    cmd.commit();
+    cmd.waitUntilCompleted();
+    if cmd.status() != MTLCommandBufferStatus::Completed {
+        let msg = cmd
+            .error()
+            .map(|e| e.localizedDescription().to_string())
+            .unwrap_or_default();
+        return Err(format!("transport error: {msg}"));
+    }
+    Ok(())
+}
+
+pub(crate) fn render(
+    scene: &Scene,
+    frames: &[EvaluatedFrame],
+    size: [u32; 2],
+    samples: u32,
+    spec: &str,
+    writer: &mut impl Write,
+    stats: &mut AnimRenderStats,
+) -> Result<(), String> {
+    let clock = Instant::now();
+    let options = Options::parse(spec, samples)?;
+    let [w, h] = size;
+    let pixels = w as usize * h as usize;
+    if !(16..=4_194_304).contains(&pixels) || w < 4 || h < 4 || frames.is_empty() {
+        return Err("path transport needs 4x4 to 4M pixels".into());
+    }
+    let env = &scene.environment;
+    if env.fog_density > 0. || env.raster_fog.is_some() || env.bloom.is_some() || env.look.is_some() {
+        return Err("path transport does not yet support volumes or lens effects".into());
+    }
+    let span = super::shot::checkpoint::span(
+        frames.len(),
+        neoblender_ir::envvar::var("ANIM_SHOT_SPAN").ok().as_deref(),
+    )?;
+    let cams = frames
+        .iter()
+        .map(|f| {
+            let (cam, aperture, _) = resolve_gpu_camera(scene, f, w as f64 / h as f64);
+            if aperture != 0. {
+                return Err("transport requires pinhole cameras".to_string());
+            }
+            Ok(cam)
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    // Do not move object-space radiance as though it were stationary. For
+    // geometry animation, keep the new estimator at zero temporal radius.
+    let motion = frames.iter().any(|f| {
+        f.object_world != frames[0].object_world
+            || f.bone_world != frames[0].bone_world
+            || f.object_aabb != frames[0].object_aabb
+    });
+    let radius = if motion { 0 } else { options.radius };
+    let slots = radius * 2 + 1;
+    let first = span.start.saturating_sub(radius);
+    let mut renderer = AnimSequenceRenderer::new_for_video(
+        scene,
+        &frames[first],
+        w,
+        h,
+        samples,
+        true,
+        false,
+        false,
+        false,
+        RenderDevice::Gpu,
+    );
+    let gpu = renderer.gpu.as_mut().ok_or("transport needs a native Metal scene")?;
+    let (dev, queue) = metal_pt::device_queue()?;
+    let hi = [w * 2, h * 2];
+    let trace = Trace::new(gpu, hi, slots)?;
+    let src = concat!(
+        include_str!("../metal_post.metal"),
+        "\n",
+        include_str!("transport.metal")
+    );
+    let library = dev
+        .newLibraryWithSource_options_error(&NSString::from_str(src), None)
+        .map_err(|e| format!("transport error: {}", e.localizedDescription()))?;
+    let kernel = |name| {
+        let f = library
+            .newFunctionWithName(&NSString::from_str(name))
+            .ok_or("missing temporal path kernel")?;
+        dev.newComputePipelineStateWithFunction_error(&f)
+            .map_err(|e| e.localizedDescription().to_string())
+    };
+    let integrate = kernel("integrate_paths")?;
+    let develop = kernel("develop_film")?;
+    let output = kernel("output_film")?;
+    let make = |bytes| {
+        dev.newBufferWithLength_options(bytes, MTLResourceOptions::StorageModeShared)
+            .ok_or("transport buffer")
+    };
+    let recon = make(pixels * 4 * 24)?;
+    let color = make(pixels * 16)?;
+    let albedo = make(pixels * 16)?;
+    let normal = make(pixels * 16)?;
+    let display = make(pixels * 4)?;
+    let (n, data, gamut, logs) = crate::tonemap::agx_gpu_lut().ok_or("transport requires AgX")?;
+    let lut = make(std::mem::size_of_val(data))?;
+    copy(&lut, data);
+    let mut next = first;
+    let mut times = Vec::new();
+    let mut outputs = Vec::new();
+    let mut nn_ms = 0.;
+    let setup = clock.elapsed().as_secs_f64();
+    for i in span {
+        let range = taps(i, frames.len(), radius);
+        while next < range.end {
+            let t = Instant::now();
+            if motion && next > first {
+                let inc = &mut renderer.inc;
+                let upd = inc.update_frame(scene, &frames[next]);
+                gpu.update_dirty(&inc.tris, &inc.obj_inv, &upd.dirty_ranges)?;
+                renderer.stats.total_moved_tris += upd.moved_tris;
+            }
+            let c = cams[next];
+            let cam = metal_pt::Camera {
+                eye: c.eye,
+                fwd: c.fwd,
+                right: c.right,
+                up: c.up,
+                half_w: c.half_w,
+                half_h: c.half_h,
+                aperture: 0.,
+                focus: 1.,
+            };
+            trace.sample(gpu, &cam, next, samples / 4)?;
+            times.push(t.elapsed().as_secs_f64());
+            next += 1;
+        }
+        let t = Instant::now();
+        let current = Camera::from(cams[i]);
+        let mut p = Batch {
+            post: Params {
+                current,
+                previous: current,
+                size: [w, h, n, 0],
+                flags: [options.mode, radius as u32, 0, 0],
+                gamut,
+                logs,
+            },
+            cameras: [current; MAX],
+            span: [range.start as u32, range.end as u32, i as u32, slots as u32],
+        };
+        for j in range {
+            p.cameras[j % slots] = cams[j].into();
+        }
+        run(queue, &integrate, &p, &[&trace.ring, &recon], hi)?;
+        run(queue, &develop, &p, &[&recon, &color, &albedo, &normal], size)?;
+        let resolve = t.elapsed().as_secs_f64();
+        let inputs = crate::metal_nn::Inputs {
+            color: &color,
+            albedo: &albedo,
+            normal: &normal,
+            stride: 4,
+            inv: 1.,
+            scale: None,
+        };
+        let (rgb, elapsed, _, _) = crate::metal_nn::submit(w as usize, h as usize, &inputs)?.wait_profiled(0.)?;
+        nn_ms += elapsed;
+        if rgb.len() != pixels || rgb.iter().flatten().any(|v| !v.is_finite()) {
+            return Err("invalid path reconstruction".into());
+        }
+        copy(&color, &rgb);
+        run(queue, &output, &p, &[&color, &lut, &display], size)?;
+        let ready = t.elapsed().as_secs_f64();
+        // SAFETY: display is a complete w*h RGBA8 plane. The command has
+        // retired and cannot be resubmitted until this write returns.
+        let bytes = unsafe { std::slice::from_raw_parts(display.contents().as_ptr().cast::<u8>(), pixels * 4) };
+        writer.write_all(bytes).map_err(|e| e.to_string())?;
+        let written = t.elapsed().as_secs_f64();
+        renderer.stats.write_ms += (written - ready) * 1e3;
+        renderer.stats.frames_rendered += 1;
+        outputs
+            .push(serde_json::json!({"frame":i,"resolve":resolve,"ready":ready,"write":written-ready,"total":written}));
+    }
+    renderer.sync_gpu_stats();
+    renderer.stats.denoise_gpu_ms += nn_ms;
+    *stats = renderer.stats;
+    eprintln!(
+        "transport {}",
+        serde_json::json!({"start":first,"radius":radius,"setup":setup,"path_seconds":times,"outputs":outputs,"packet_bytes":trace.ring.length(),"motion":motion})
+    );
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn rolling_window_uses_each_time_once_and_never_reads_a_replaced_slot() {
+        for radius in 0..=8 {
+            let mut ring = [usize::MAX; MAX];
+            let mut next = 0;
+            for i in 0..240 {
+                let span = taps(i, 240, radius);
+                while next < span.end {
+                    ring[next % (radius * 2 + 1)] = next;
+                    next += 1;
+                }
+                assert!(span.clone().all(|j| ring[j % (radius * 2 + 1)] == j));
+                assert!(span.contains(&i));
+            }
+            assert_eq!(next, 240);
+        }
+    }
+    #[test]
+    fn validate_sample_strata_and_maximum_radius() {
+        assert!(Options::parse("4,split", 8).is_ok());
+        assert!(Options::parse("4,split", 10).is_err());
+        assert!(Options::parse("9,split", 8).is_err());
+        assert!(Options::parse("4,typo", 8).is_err());
+    }
+}

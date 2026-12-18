@@ -1,0 +1,149 @@
+// Included after metal_post.metal, using its camera and display transforms.
+// The first five half4 fields are shared with metal_pt.metal::PathPacket.
+struct PathPacket {
+    half4 surface,secondary,albedo,normal,geometry;
+};
+struct PathEstimate {
+    half4 rgb,albedo,normal;
+};
+struct Batch {
+    PostParams post;
+    Camera cameras[17];
+    uint4 span;
+};
+
+inline float2 path_project(Camera c,float3 v,uint2 size){
+    float k=dot(c.fwd.xyz,v);
+    if(k<=1.e-6f)return float2(-10.f);
+    float2 xy=float2(dot(v,c.right.xyz)/c.right.w,-dot(v,c.up.xyz)/c.up.w)/k;
+    return (.5f*xy+.5f)*float2(size)-.5f;
+}
+inline float tap_weight(float2 f,uint2 uv){
+    float2 q=mix(1.f-f,f,float2(uv));
+    return q.x*q.y;
+}
+inline bool same_surface(PathPacket a,PathPacket b){
+    return as_type<ushort>(a.albedo.w)==as_type<ushort>(b.albedo.w);
+}
+
+// Reconstruct each subpixel before the sensor footprint. The light-path
+// suffix is a separate Monte Carlo estimate, including zeros for paths
+// whose first event was diffuse. Never normalize by glossy successes only.
+kernel void integrate_paths(constant Batch &p [[buffer(0)]],
+        device const PathPacket *ring [[buffer(1)]],
+        device PathEstimate *out [[buffer(2)]], uint2 xy [[thread_position_in_grid]]){
+    uint2 sz=p.post.size.xy*2u;
+    uint n=sz.x*sz.y,i=xy.y*sz.x+xy.x;
+    uint t=p.span.z;
+    PathPacket center=ring[(t%p.span.w)*n+i];
+    float3 a=float3(center.surface.xyz),b=float3(center.secondary.xyz);
+    float3 alb=float3(center.albedo.xyz),normal=float3(center.normal.xyz);
+    float sum_a=1.f, sum_b=1.f;
+    Camera current=p.post.current;
+    float3 d=ray_dir(current,float(xy.x)+.5f,float(xy.y)+.5f,sz.x,sz.y);
+    float z=float(center.surface.w);
+    float reach=float(center.secondary.w);
+    float3 x=current.eye.xyz+z*d;
+    float3 y=current.eye.xyz+reach*d;
+    float3 gn=float3(center.geometry.xyz);
+    bool split=p.post.flags.x!=0u && reach>z*1.0001f;
+    bool transmitted=center.geometry.w>0.h;
+    for(uint j=p.span.x;j<p.span.y;j++){
+        if(j==t)continue;
+        uint slot=j%p.span.w;
+        device const PathPacket *buf=ring+n*slot;
+        Camera c=p.cameras[slot];
+        float3 v=x-c.eye.xyz;
+        float expected=length(v);
+        float2 where=path_project(c,v,sz);
+        int2 corner=int2(floor(where));
+        float2 f=fract(where);
+        if(all(corner>=0)&&all(corner+1<int2(sz))){
+            for(uint k=0;k<4;k++){
+                uint2 uv=uint2(k&1u,k>>1u);
+                uint2 pos=uint2(corner)+uv;
+                PathPacket q=buf[pos.y*sz.x+pos.x];
+                if(!same_surface(q,center))continue;
+                float delta=abs(float(q.surface.w)-expected)/max(expected,1.e-6f);
+                float weight=tap_weight(f,uv)*(1.f-smoothstep(.002f,.014f,delta));
+                a+=weight*float3(q.surface.xyz);
+                alb+=weight*float3(q.albedo.xyz);
+                normal+=weight*float3(q.normal.xyz);
+                sum_a+=weight;
+                if(!split){ b+=weight*float3(q.secondary.xyz);sum_b+=weight; }
+            }
+        }
+        if(!split)continue;
+        float3 virtual_ray=y-c.eye.xyz;
+        float projected=length(virtual_ray);
+        float denom=dot(gn,virtual_ray);
+        if(abs(denom)<1.e-6f)continue;
+        float fraction=dot(gn,v)/denom;
+        if(fraction<=0.f||fraction>1.f)continue;
+        float target=projected*fraction;
+        where=path_project(c,virtual_ray,sz);
+        corner=int2(floor(where));
+        f=fract(where);
+        if(any(corner<0)||any(corner+1>=int2(sz)))continue;
+        for(uint k=0;k<4;k++){
+            uint2 uv=uint2(k&1u,k>>1u);
+            uint2 pos=uint2(corner)+uv;
+            PathPacket q=buf[pos.y*sz.x+pos.x];
+            if(!same_surface(q,center))continue;
+            float delta=abs(float(q.surface.w)-target)/max(target,1.e-6f);
+            float agreement=dot(float3(q.geometry.xyz),gn);
+            float weight=tap_weight(f,uv)*(1.f-smoothstep(.003f,.018f,delta));
+            weight*=smoothstep(.99f,.9997f,agreement);
+            if(!transmitted){
+                float gap=abs(float(q.secondary.w)-projected)/max(projected,1.e-6f);
+                weight*=1.f-smoothstep(.015f,.12f,gap);
+            }
+            b+=weight*float3(q.secondary.xyz);
+            sum_b+=weight;
+        }
+    }
+    PathEstimate e;
+    e.rgb=half4(half3(clamp(a/sum_a+b/sum_b,0.f,65000.f)),1.h);
+    e.albedo=half4(half3(alb/sum_a),1.h);
+    e.normal=half4(half3(normal/sum_a),0.h);
+    out[i]=e;
+}
+
+// Blackman-Harris sensor. The slightly narrower support accounts for
+// subpixel interpolation in time. The one-frame control has no resampling.
+inline float film_weight(float x,float width){
+    if(abs(x)>=.5f*width)return 0.f;
+    float u=6.28318530718f*(x/width+.5f);
+    return max(0.f,.35875f-.48829f*cos(u)+.14128f*cos(2.f*u)-.01168f*cos(3.f*u));
+}
+kernel void develop_film(constant Batch &p [[buffer(0)]],
+        device const PathEstimate *image [[buffer(1)]],
+        device float4 *rgb [[buffer(2)]], device float4 *alb [[buffer(3)]],
+        device float4 *nrm [[buffer(4)]],uint2 xy [[thread_position_in_grid]]) {
+    uint2 sz=p.post.size.xy;
+    uint i=xy.y*sz.x+xy.x;
+    float3 c=0.f,a=0.f,n=0.f;
+    float mass=0.f;
+    float width=p.post.flags.y>0?2.72f:3.f;
+    float w[6];
+    for(int u=0;u<6;u++)w[u]=film_weight(.5f*(float(u)-2.5f),width);
+    for(int v=0;v<6;v++)for(int u=0;u<6;u++){
+        int2 ij=clamp(int2(xy)*2+int2(u,v)-2,0,int2(sz)*2-1);
+        PathEstimate px=image[uint(ij.y)*sz.x*2u+uint(ij.x)];
+        float weight=w[u]*w[v];
+        c+=weight*float3(px.rgb.xyz);
+        a+=weight*float3(px.albedo.xyz);
+        n+=weight*float3(px.normal.xyz);
+        mass+=weight;
+    }
+    rgb[i]=float4(c/mass,0.f);
+    alb[i]=float4(a/mass,1.f);
+    nrm[i]=float4(n/mass,0.f);
+}
+kernel void output_film(constant Batch &p [[buffer(0)]],device const packed_float3 *film [[buffer(1)]],
+        device const packed_float3 *lut [[buffer(2)]],device uchar4 *rgba [[buffer(3)]],
+        uint2 xy [[thread_position_in_grid]]){
+    uint i=xy.y*p.post.size.x+xy.x;
+    float3 color=agx(lut,p.post,float3(film[i]));
+    rgba[i]=uchar4(uchar3(clamp(color*255.f+.5f,0.f,255.f)),255);
+}

@@ -203,6 +203,20 @@ pub fn render_video_mp4_on_device(
         _ => None,
     };
 
+    #[cfg(target_os = "macos")]
+    let transport = match neoblender_ir::envvar::var("ANIM_TRANSPORT") {
+        Ok(spec)
+            if !is_gif
+                && shot.is_none()
+                && matches!(mode, VideoMode::PathTrace { denoise: true, .. })
+                && device.resolve() != RenderDevice::Cpu
+                && vopts.shutter == 0. =>
+        {
+            Some(spec)
+        }
+        Ok(_) => return Err("transport requires an isolated, denoised Metal video with zero shutter".into()),
+        Err(_) => None,
+    };
     let ffmpeg = find_ffmpeg();
     let size_arg = format!("{}x{}", width, height);
     let fps_arg = format!("{:.3}", fps);
@@ -306,6 +320,16 @@ pub fn render_video_mp4_on_device(
             }
             res
         }
+        #[cfg(target_os = "macos")]
+        VideoMode::PathTrace { samples, .. } if transport.is_some() => crate::metal_post::transport::render(
+            scene,
+            frames,
+            [width, height],
+            samples,
+            transport.as_deref().unwrap(),
+            &mut stdin,
+            &mut anim_stats,
+        ),
         #[cfg(target_os = "macos")]
         VideoMode::PathTrace { samples, .. } if shot.is_some() => {
             let plan = shot.expect("checked shot plan");

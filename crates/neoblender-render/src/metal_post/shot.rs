@@ -4,7 +4,7 @@
 //! The ordinary renderer and its history are never inputs to reconstruction.
 
 mod auto;
-mod checkpoint;
+pub(super) mod checkpoint;
 mod repair;
 use super::{copy, Buffer, Camera, Params};
 use crate::metal_pt::{self, GpuAnimSession};
