@@ -10,13 +10,15 @@ from time_run import run, tmp
 
 # Set before reference generation. Includes a chunk boundary (59 -> 60).
 pairs = [16, 59, 103, 146, 187, 229]
+# Extra check on the borderline Monster result. No chunk boundaries.
+holdout = [30, 76, 134, 201]
 scenes = ["classroom", "monster", "motion"]
 
 
-def reference(scene):
+def reference(scene, starts=pairs):
     folder = tmp / f"{scene}-ref256"
     folder.mkdir(exist_ok=True)
-    for start in pairs:
+    for start in starts:
         png = [folder / f"{i:03}.png" for i in (start, start + 1)]
         if all(p.is_file() for p in png):
             continue
@@ -47,6 +49,12 @@ def settings(scene, key):
         mode.update(ANIM_SHOT=5, ANIM_SHOT_SCALE=1.125)
         patch = {"cache8": 6, "cache64": 16, "more": 48}.get(key, 16)
         mode["ANIM_SHOT_MOVER"] = f"actor,88,48,128,244,{patch}"
+    if key == "cache10":
+        samples = 10
+    if key in ("dense", "pool"):
+        mode.update(ANIM_SHOT=12, ANIM_SHOT_SCALE=1.30)
+    if key == "pool":
+        mode["ANIM_SHOT_POOL"] = 1
     if key == "guide":
         mode["ANIM_SHOT_GUIDE"] = 2
     return samples, mode
@@ -60,7 +68,7 @@ def single(scene, key):
     marker = tmp / f"{scene}-{key}.json"
     if marker.is_file():
         return
-    for attempt in range(3):
+    for attempt in range(6):
         name = key if attempt == 0 else key + f"-try{attempt}"
         dest = tmp / f"{scene}-{name}.mp4"
         if dest.exists():
@@ -90,6 +98,8 @@ if __name__ == "__main__":
     for key in sys.argv[2:]:
         if key == "ref":
             reference(scene)
+        elif key == "holdout":
+            reference(scene, holdout)
         elif key.startswith("fine"):
             export(scene, key, int(key[4:]), 20, "fine")
         else:

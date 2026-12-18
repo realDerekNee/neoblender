@@ -1,5 +1,5 @@
 //! Opt-in shot-space rendering for static sets with optional tracked repairs. NB_ANIM_SHOT=1 uses
-//! one angular atlas; 2..8 use a sampled light field with depth checks.
+//! one angular atlas; 2..16 use a sampled light field with depth checks.
 //! The ordinary renderer and its history are never inputs to reconstruction.
 
 mod repair;
@@ -16,7 +16,7 @@ use objc2_metal::*;
 use repair::Repairs;
 use std::{ffi::c_void, io::Write, ptr::NonNull, time::Instant};
 
-const MAX_VIEWS: usize = 8;
+const MAX_VIEWS: usize = 16;
 
 pub(crate) struct Plan {
     film: [u32; 2],
@@ -40,7 +40,7 @@ pub(crate) fn plan(
     if v == "0" {
         return Ok(None);
     }
-    let k = v.parse::<usize>().map_err(|_| "NB_ANIM_SHOT expects 1..8 views")?;
+    let k = v.parse::<usize>().map_err(|_| "NB_ANIM_SHOT expects 1..16 views")?;
     let scale = neoblender_ir::envvar::var("ANIM_SHOT_SCALE")
         .unwrap_or_else(|_| "1.25".into())
         .parse::<f32>()
@@ -51,7 +51,7 @@ pub(crate) fn plan(
         || h < 4
         || u64::from(w) * u64::from(h) > 4_194_304
     {
-        return Err("shot cache expects 1..8 views, 1..2 scale and 4x4 to 4M pixels".into());
+        return Err("shot cache expects 1..16 views, 1..2 scale and 4x4 to 4M pixels".into());
     }
     let env = &scene.environment;
     if device.resolve() == RenderDevice::Cpu
@@ -288,6 +288,7 @@ impl Plan {
                 .then(|| env.bg_color.map(|x| x * env.strength.max(0.)))
         });
         let [r, g, b] = sky.unwrap_or_default();
+        let pool = neoblender_ir::envvar::var("ANIM_SHOT_POOL").is_ok_and(|v| v == "1");
         let mut params = ShotParams {
             post: Params {
                 current: cameras[0],
@@ -300,7 +301,7 @@ impl Plan {
             cameras,
             time: [0., r, g, b],
             regions: [[0; 4]; repair::LIMIT],
-            options: [0, repairs.aa as u32, 0, repairs.guide as u32],
+            options: [0, repairs.aa as u32 | ((pool as u32) << 1), 0, repairs.guide as u32],
         };
         let colors = make((aw * ah) as usize * k * 12)?;
         let mut anchor_ms = 0.;
@@ -329,6 +330,9 @@ impl Plan {
         // slot may be reused. No previous output is fed back into the kernel.
         let bytes = (w * h) as usize * 4;
         let slots = [make(bytes)?, make(bytes)?, make(bytes)?];
+        // Common random numbers reduce sampling flicker on fixed film
+        // regions. The paths still start at the current camera each frame.
+        let locked = neoblender_ir::envvar::var("ANIM_SHOT_LOCK").is_ok_and(|v| v == "1");
         let mut patch_ms = 0.;
         let mut patch_pixels = 0u64;
         let max_px = repairs
@@ -374,7 +378,8 @@ impl Plan {
                 let mut offset = 0;
                 for (j, p) in repairs.windows[i].iter().enumerate() {
                     let win = p.win;
-                    let hdr = Self::trace(tracer, &self.frames[i], win, p.spp, 50177 + i as u32)?;
+                    let seed = if locked { 50177 } else { 50177 + i as u32 };
+                    let hdr = Self::trace(tracer, &self.frames[i], win, p.spp, seed)?;
                     params.regions[j] = [win.x, win.y, win.w, win.h];
                     put(&regions[s], offset, &hdr);
                     offset += hdr.len();
@@ -538,6 +543,18 @@ mod tests {
     }
 
     #[test]
+    fn dense_dolly_fits_a_full_hd_atlas() {
+        let mut track = vec![cam(0.); 240];
+        for (i, c) in track.iter_mut().enumerate() {
+            c.eye[0] = i as f32 / 239.;
+        }
+        let p = Plan::layout(track, 12, [1920, 1080], 1.3).unwrap();
+        assert_eq!(p.views.len(), 12);
+        assert_eq!(p.views.last().unwrap().eye[0], 1.);
+        assert!(p.atlas[0] * p.atlas[1] <= 4_194_304);
+    }
+
+    #[test]
     fn rejects_motion_and_depth_of_field() {
         let mut s = Scene::new();
         let first = EvaluatedFrame {
@@ -560,7 +577,7 @@ mod tests {
 
     #[test]
     fn shader_parameter_block_matches_metal() {
-        assert_eq!(std::mem::size_of::<ShotParams>(), 224 + 8 * 64 + 16 + 4 * 16 + 16);
+        assert_eq!(std::mem::size_of::<ShotParams>(), 224 + 16 * 64 + 16 + 4 * 16 + 16);
         assert_eq!(std::mem::align_of::<ShotParams>(), 16);
     }
 }

@@ -39,7 +39,7 @@ cp target/release/examples/film "$R"/experiment
 
 ## 可选开关
 
-在现有时域、降噪开启的 Metal 路径追踪 MP4 输出上，`NB_ANIM_SHOT=1..8` 启用[上一轮机制](../METHOD.md)。多视点支持平移。新增开关仅在此模式下有效。
+在现有时域、降噪开启的 Metal 路径追踪 MP4 输出上，`NB_ANIM_SHOT=1..16` 启用[上一轮机制](../METHOD.md)。多视点支持平移。新增开关仅在此模式下有效。
 
 | 开关 | 含义 |
 |---|---|
@@ -49,6 +49,8 @@ cp target/release/examples/film "$R"/experiment
 | `NB_ANIM_SHOT_PATCH='112,352,112,80,64;400,304,112,112,64'` | 固定补样区，以分号分开。每组是左上角像素 x、y、宽、高、spp。窗口使用整幅图的坐标和像素张角，降噪后在距内部边缘 16 像素内渐变合成。 |
 | `NB_ANIM_SHOT_GUIDE=2` | 多视点下每帧附加一张当前机位的低样本全图。根据视点间亮度方差、有效投影权重和与引导图的亮度差降低缓存权重。引导图的全幅追踪成本计入总时长。 |
 
+`NB_ANIM_SHOT_LOCK=1` 让补样窗口使用相同的随机序列，每帧仍从该帧相机重新发射光线。`NB_ANIM_SHOT_POOL=1` 使用第二组角度权重。把各有效颜色亮度压至 0 到 1，邻近视点方差越小，允许参与辐射估计的视点越多。高方差处回到较窄的权重。该选项与增加视点数可以分开实测。
+
 固定窗口、运动窗口和引导合计最多四个。仅支持针孔、零快门、固定光照和刚体的有限情况。窗口边界是镜头设计参数，远处的反光仍有可能被漏掉。运动物体离开相机前方、其他物体或骨骼发生变化时需要重新切分或回到原版。
 
 ## 测量
@@ -57,8 +59,8 @@ cp target/release/examples/film "$R"/experiment
 
 ```sh
 "$PY" "$P"/series.py classroom fine64 fine8 cache8 cache64 guide ref
-"$PY" "$P"/series.py monster fine64 fine8 cache8 cache64 ref
-"$PY" "$P"/series.py motion native64 native8 cache8 cache64 ref
+"$PY" "$P"/series.py monster fine64 fine8 cache8 cache10 cache64 dense pool ref holdout
+"$PY" "$P"/series.py motion fine64 fine8 cache8 cache64 ref
 ```
 
 `score.py` 的第一个方法应为目标档。后面列出所有参加比较的档位。示例命令如下。
@@ -66,11 +68,21 @@ cp target/release/examples/film "$R"/experiment
 ```sh
 "$PY" "$P"/score.py classroom fine64 fine8 cache8 cache64 guide
 "$PY" "$P"/review.py classroom fine64 guide
+"$PY" "$P"/score.py monster fine64 fine8 cache8 cache10 cache64 dense pool
+"$PY" "$P"/score.py monster fine64 fine8 cache8 cache10 cache64 dense pool --holdout
+"$PY" "$P"/review.py monster fine64 pool
+"$PY" "$P"/score.py motion fine64 fine8 cache8 cache64
+"$PY" "$P"/review.py motion fine64 cache64
+"$PY" "$P"/ledger.py
 ```
 
 补样验收复用首轮两个 4 spp 的基线 MP4、两个缓存 MP4 和两个 256 spp 参考序列。按[首轮步骤](../METHOD.md)准备好 `.experiment` 中的这些文件后执行。
 
 ```sh
 "$PY" "$P"/patch_test.py run 64
-"$PY" "$P"/patch_test.py score 64
+"$PY" "$P"/patch_test.py run 64 256
+"$PY" "$P"/patch_test.py run 64 256 --lock
+"$PY" "$P"/patch_test.py run 64 256 --lock --lock-glass
+"$PY" "$P"/patch_test.py score 64 256 --lock --lock-glass
+"$PY" "$P"/patch_test.py movie 64 256 --lock --lock-glass
 ```

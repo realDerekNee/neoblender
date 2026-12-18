@@ -31,7 +31,11 @@ def quality_check(path, count):
         return False
     frames = np.frombuffer(raw, np.uint8).astype("f").reshape(count, -1)
     d = np.abs(np.diff(frames, axis=0)).mean(axis=1)
-    return d.min() > 0.06 and d.max() < max(4 * d.mean(), 4.0)
+    # Compare to the local median. Two jumps next to a corrupt frame can
+    # bias a short chunk mean enough to hide that same corruption.
+    neighbors = np.pad(d, (4, 4), mode="reflect")
+    usual = np.median(np.lib.stride_tricks.sliding_window_view(neighbors, 9), axis=1)
+    return d.min() > 0.06 and np.all(d < np.maximum(2.0 * usual, 1.5))
 
 
 def export(scene, key, samples, length=20, mode="split"):
@@ -44,9 +48,11 @@ def export(scene, key, samples, length=20, mode="split"):
         if record.exists():
             row = json.loads(record.read_text())
             assert row["start"] == a and row["count"] == length and row["spp"] == samples
-            shots.append(row)
-            continue
-        for trial in range(3):
+            if quality_check(tmp / f"{scene}-{row['key']}.mp4", length):
+                shots.append(row)
+                continue
+            rejected.append(row)
+        for trial in range(5):
             name = f"{key}-{a:03}-{trial}"
             path = tmp / f"{scene}-{name}.mp4"
             if path.exists():

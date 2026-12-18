@@ -10,14 +10,13 @@ from pathlib import Path
 
 import numpy as np
 from PIL import Image
-from series import pairs, tmp
+from series import holdout, pairs, tmp
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from bench import luma, ssim
 
 out = Path(__file__).resolve().parent
 W, H, N = 1920, 1080, 240
-selected = set(pairs) | {i + 1 for i in pairs}
 
 
 def source(scene, key):
@@ -94,7 +93,10 @@ def save_csv(name, rows):
         writer.writerows(rows)
 
 
-def evaluate(scene, keys):
+def evaluate(scene, keys, extra=False):
+    starts = holdout if extra else pairs
+    selected = set(starts) | {i + 1 for i in starts}
+    tag = scene + "-holdout" if extra else scene
     # The first key is always the 64 spp baseline.
     data = {k: [] for k in keys}
     truth, local = [], []
@@ -130,7 +132,7 @@ def evaluate(scene, keys):
             if i not in selected:
                 continue
             residual = y - ref_y
-            temp = residual - prev[k, "err"] if i - 1 in pairs else None
+            temp = residual - prev[k, "err"] if i - 1 in starts else None
             prev[k, "err"] = residual
             sp = tiles(residual)
             if n == 0:
@@ -182,7 +184,7 @@ def evaluate(scene, keys):
         assert hashlib.sha256(source(scene, k).read_bytes()).hexdigest() == row["sha256"]
         assert len(hashes[k]) == N and len(data[k]) == N, (scene, k, len(hashes[k]))
         q = [f for f in truth if f["method"] == k]
-        assert len(q) == 2 * len(pairs)
+        assert len(q) == 2 * len(starts)
         metrics = {}
         for field in ("psnr", "ssim", "mae", "tmae", "actor_mae", "receiver_mae", "top_mae"):
             v = [f[field] for f in q if f[field] is not None]
@@ -237,11 +239,12 @@ def evaluate(scene, keys):
             row.get("pass_8"),
             flush=True,
         )
-    save_csv(f"{scene}-truth.csv", truth)
-    save_csv(f"{scene}-sequence.csv", [r for k in keys for r in data[k]])
-    save_csv(f"{scene}-local.csv", local)
-    save_csv(f"{scene}-summary.csv", stats)
+    save_csv(f"{tag}-truth.csv", truth)
+    save_csv(f"{tag}-sequence.csv", [r for k in keys for r in data[k]])
+    save_csv(f"{tag}-local.csv", local)
+    save_csv(f"{tag}-summary.csv", stats)
 
 
 if __name__ == "__main__":
-    evaluate(sys.argv[1], sys.argv[2:])
+    extra = sys.argv[-1] == "--holdout"
+    evaluate(sys.argv[1], sys.argv[2:-1] if extra else sys.argv[2:], extra)

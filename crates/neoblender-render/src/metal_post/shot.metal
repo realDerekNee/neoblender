@@ -4,10 +4,10 @@ using namespace raytracing;
 
 struct ShotParams {
     PostParams post;            // flags = atlas width, height, view count, solid background
-    Camera anchors[8];
+    Camera anchors[16];
     float4 time;                // x = fractional anchor number, yzw = constant background
     uint4 regions[4];           // final-film x,y,width,height
-    uint4 options;              // second AS, 4x visibility, patch count, use guide
+    uint4 options;              // second AS, (4x visibility | wider pool), patch count, use guide
 };
 
 inline float2 film_project(Camera c, float3 v, float2 extent) {
@@ -102,6 +102,9 @@ inline float3 reconstruct(constant ShotParams &p, device const packed_float3 *rg
     float3 sum = 0.f, fallback = 0.f;
     float total = 0.f, best = INFINITY;
     float2 moments = 0.f;
+    bool pool = (p.options.y & 2u) != 0u;
+    float4 diffuse = 0.f;
+    float2 spread = 0.f;
     for (uint j = 0; j < p.post.flags.z; ++j) {
         Camera q = p.anchors[j];
         float3 v = t == 0.f ? d : pos - q.eye.xyz;
@@ -113,6 +116,7 @@ inline float3 reconstruct(constant ShotParams &p, device const packed_float3 *rg
         uint offset = (j * a.y + ij.y) * a.x + ij.x;
         float dt = abs(p.time.x - float(j));
         float weight = 1.f / (1.f + 3.f * dt * dt);
+        float wide = 1.f / (1.f + .38f * dt * dt);
         float margin = length(clamped - uv);
         for (uint k = 0; k < 4; ++k) {
             uint u = k & 1u, b = k >> 1u;
@@ -126,6 +130,12 @@ inline float3 reconstruct(constant ShotParams &p, device const packed_float3 *rg
             float w = weight * weight * bilinear * visible;
             sum += w * color;
             total += w;
+            if (pool) {
+                float w2 = wide * wide * bilinear * visible;
+                float y = bounded_y(color);
+                diffuse += w2 * float4(color,1.f);
+                spread += w2 * float2(y,y*y);
+            }
             if (p.options.w != 0u) {
                 float y=bounded_y(color);
                 moments += w*float2(y,y*y);
@@ -143,7 +153,16 @@ inline float3 reconstruct(constant ShotParams &p, device const packed_float3 *rg
         float variance=max(0.f,moments.y-moments.x*moments.x);
         risk += max(1.f-smoothstep(.02f,.22f,total),smoothstep(.0025f,.04f,variance));
     }
-    return sum / total;
+    float3 estimate = sum/total;
+    // Approximate a diffuse surface only if the *wider* set of visible
+    // observations agrees. Keep narrow angular support for glints/edges.
+    if (pool && diffuse.w > 1.e-5f) {
+        spread /= diffuse.w;
+        float var = max(0.f,spread.y-spread.x*spread.x);
+        float stable = 1.f-smoothstep(.0004f,.005f,var);
+        estimate = mix(estimate, diffuse.xyz/diffuse.w, stable);
+    }
+    return estimate;
 }
 
 kernel void surface_replay(constant ShotParams &p [[buffer(0)]],
@@ -157,7 +176,7 @@ kernel void surface_replay(constant ShotParams &p [[buffer(0)]],
                            device const packed_float3 *patch [[buffer(8)]], uint2 xy [[thread_position_in_grid]]) {
     uint2 film = p.post.size.xy;
     Camera c = p.post.current;
-    uint count = p.options.y != 0u ? 4u : 1u;
+    uint count = (p.options.y & 1u) != 0u ? 4u : 1u;
     float3 hdr = 0.f;
     float risk = 0.f;
     const float2 offsets[4] = {float2(.375f,.125f),float2(.875f,.375f),

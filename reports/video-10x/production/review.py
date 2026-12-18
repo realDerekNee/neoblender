@@ -67,6 +67,8 @@ def review(scene, baseline, key):
         shutil.copyfile(source(scene, k), native / source(scene, k).name)
     row = rows[key]
     description = f"{row['anchors']} 个视点 × {row['spp']} spp"
+    if key == "pool":
+        description += "   +   亮度一致区域融合"
     if key == "guide":
         description += "   +   逐帧 2 spp 引导"
     if scene == "motion":
