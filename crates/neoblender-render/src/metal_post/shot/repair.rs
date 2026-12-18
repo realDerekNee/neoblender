@@ -1,11 +1,10 @@
 //! Sparse path-traced regions. Coordinates are in the final film, not atlas space.
-//! The moving receiver footprint (shadow, reflection, denoiser margin) is an
-//! explicit shot-author decision. It is not inferred from primary visibility.
+//! Legacy shots allow explicit regions. Auto shots build their own footprints.
 use crate::pathtracer::Window;
 use crate::temporal::CameraFrame;
 use neoblender_ir::{Aabb, EvaluatedFrame, Scene};
 
-pub(super) const LIMIT: usize = 4;
+pub(super) const LIMIT: usize = 32;
 #[derive(Clone, Copy)]
 pub(super) struct Patch {
     pub win: Window,
@@ -29,7 +28,7 @@ fn numbers(text: &str) -> Result<[u32; 5], String> {
     Ok(fields.try_into().unwrap())
 }
 
-fn patch([film_w, film_h]: [u32; 2], [x, y, w, h, spp]: [u32; 5]) -> Result<Patch, String> {
+pub(super) fn patch([film_w, film_h]: [u32; 2], [x, y, w, h, spp]: [u32; 5]) -> Result<Patch, String> {
     if w < 16 || h < 16 || w > film_w || h > film_h || x > film_w - w || y > film_h - h {
         return Err("shot patch must fit in the film and be at least 16x16".into());
     }
@@ -46,7 +45,12 @@ fn patch([film_w, film_h]: [u32; 2], [x, y, w, h, spp]: [u32; 5]) -> Result<Patc
     })
 }
 
-fn footprint(bounds: &Aabb, camera: CameraFrame, film: [u32; 2], [l, t, r, b, spp]: [u32; 5]) -> Result<Patch, String> {
+pub(super) fn footprint(
+    bounds: &Aabb,
+    camera: CameraFrame,
+    film: [u32; 2],
+    [l, t, r, b, spp]: [u32; 5],
+) -> Result<Patch, String> {
     let [w, h] = film;
     let mut lo = [w, h];
     let mut hi = [0, 0];
@@ -75,7 +79,7 @@ fn footprint(bounds: &Aabb, camera: CameraFrame, film: [u32; 2], [l, t, r, b, sp
     patch(film, [x, y, end(hi[0], r, w) - x, end(hi[1], b, h) - y, spp])
 }
 
-fn validate_mover(scene: &Scene, frames: &[EvaluatedFrame], ids: &[String]) -> Result<(), String> {
+pub(super) fn validate_mover(scene: &Scene, frames: &[EvaluatedFrame], ids: &[String]) -> Result<(), String> {
     if ids.iter().any(|id| !scene.objects.get(id).is_some_and(|o| o.visible)) {
         return Err("unknown or invisible shot mover".into());
     }
@@ -137,7 +141,7 @@ impl Repairs {
         if !movers.is_empty() {
             validate_mover(scene, frames, &movers)?;
         }
-        if windows[0].len() > LIMIT {
+        if windows[0].len() > 4 {
             return Err("at most four shot patches (including mover and guide)".into());
         }
         Ok(Self {

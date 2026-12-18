@@ -3158,6 +3158,21 @@ impl GpuAnimSession {
         self.n_opaque
     }
 
+    /// Shared attribute buffers for the opt-in reflection survey. Keep the
+    /// texture slots bound even in procedural scenes (the kernel guards reads).
+    pub(crate) fn bind_shot_materials(&self, enc: &ProtocolObject<dyn MTLComputeCommandEncoder>) -> bool {
+        let t = self.texture_data.as_ref();
+        let fallback = &self.b_mats;
+        let buffers = t.map_or([fallback; 4], |t| [&t.pixels, &t.desc, &t.mats, &t.uv]);
+        unsafe {
+            enc.setBuffer_offset_atIndex(Some(fallback), 0, 11);
+            for (i, buf) in buffers.iter().enumerate() {
+                enc.setBuffer_offset_atIndex(Some(buf), 0, 12 + i);
+            }
+        }
+        t.is_some()
+    }
+
     /// Replay uses the nearest geometric surface for projection only. Shading
     /// (including cutouts and refraction) comes from the full path tracer.
     pub(crate) fn bind_shot_geometry(

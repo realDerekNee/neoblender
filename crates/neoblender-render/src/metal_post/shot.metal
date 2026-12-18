@@ -6,8 +6,10 @@ struct ShotParams {
     PostParams post;            // flags = atlas width, height, view count, solid background
     Camera anchors[16];
     float4 time;                // x = fractional anchor number, yzw = constant background
-    uint4 regions[4];           // final-film x,y,width,height
+    uint4 regions[32];           // final-film x,y,width,height
     uint4 options;              // second AS, (4x visibility | wider pool), patch count, use guide
+    uint4 survey;               // textured, dynamic, survey stride, use reflection checks
+    float4 sweptLo, sweptHi;    // swept world bounds for moving objects
     float4 mirror;              // world z limits, |normal.z|, reflection strength
     uint4 tune;                 // number of opaque triangles, edge correction, film filter, compressed interpolation
 };
@@ -167,7 +169,7 @@ inline float bounded_y(float3 c) {
 }
 
 inline float3 reconstruct(constant ShotParams &p, device const packed_float3 *rgb,
-                          device const float *depth, device atomic_uint *misses, float3 d, float t, float4 plane, thread float &risk) {
+                          device const float *depth, device atomic_uint *misses, float3 d, float t, float4 plane, thread float &risk, float2 agreement, device const float4 *layers) {
     uint2 a = p.post.flags.xy;
     Camera c = p.post.current;
     // A newly opened window can show a direction that no anchor saw.
@@ -186,6 +188,13 @@ inline float3 reconstruct(constant ShotParams &p, device const packed_float3 *rg
     float2 spread = 0.f;
     for (uint j = 0; j < p.post.flags.z; ++j) {
         Camera q = p.anchors[j];
+        float trust=1.f;
+        if (reflected && p.survey.w) {
+            uint left=min(uint(p.time.x),p.post.flags.z-2u);
+            if (j!=left && j!=left+1u) continue;
+            trust=agreement[j-left];
+            if(trust<=.001f) continue;
+        }
         float3 v = t == 0.f ? d : pos - q.eye.xyz;
         if(reflected){
             float3 path=virtualPoint-q.eye.xyz;
@@ -210,10 +219,25 @@ inline float3 reconstruct(constant ShotParams &p, device const packed_float3 *rg
             uint i = offset + b * a.x + u;
             float bilinear = (u ? f.x : 1.f-f.x) * (b ? f.y : 1.f-f.y);
             float error = abs(depth[i]-z) / max(z, 1.e-6f);
+            float coverage=1.f;
+            uint tap=i;
+            if (p.survey.w) {
+                // The original source colour is assigned to its centre
+                // layer. Only promote the other layer when its independent
+                // depths agree and a matching interior tap exists.
+                float4 sides=layers[i];
+                if(sides.z>0.f) {
+                    float alt=abs(sides.y-z)/max(z,1.e-6f);
+                    if(alt<error && sides.w!=0.f) {
+                        error=alt;coverage=sides.z;
+                        tap=uint(int(i)+int(sides.w));
+                    } else coverage=1.f-sides.z;
+                }
+            }
             float cost = error + .006f * (dt + margin + 1.f - bilinear);
-            float3 color = float3(rgb[i]);
+            float3 color = float3(rgb[tap]);
             if (cost < best) { best = cost; fallback = color; }
-            float visible = (1.f - smoothstep(.008f, .024f, error)) * saturate(1.f - margin);
+            float visible = (1.f - smoothstep(.008f, .024f, error)) * saturate(1.f - margin) * trust * coverage;
             float w = weight * weight * bilinear * visible;
             // Optional robust interpolation for the high contrast edge
             // between an emissive highlight and a dark diffuse material.
@@ -304,10 +328,10 @@ kernel void surface_replay(constant ShotParams &p [[buffer(0)]],
         float4 plane=0.f;
         if(p.mirror.w>0.f)plane=mirror_hit(as,masks,p,tris,indices,d,t);
         else t=closest(as,masks,p.options.x!=0,c.eye.xyz,d);
-        float3 estimate=reconstruct(p,rgb,depth,misses,d,t,0.f,risk);
+        float3 estimate=reconstruct(p,rgb,depth,misses,d,t,0.f,risk,float2(1),nullptr);
         if(plane.w>0.f) {
             float dummy=0.f;
-            float3 alt=reconstruct(p,rgb,depth,misses,d,t,plane,dummy);
+            float3 alt=reconstruct(p,rgb,depth,misses,d,t,plane,dummy,float2(1),nullptr);
             if(alt.x>=0.f) estimate=mix(estimate,alt,p.mirror.w);
         }
         hdr+=estimate;

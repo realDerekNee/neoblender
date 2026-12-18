@@ -1,7 +1,9 @@
 //! Opt-in shot-space rendering for static sets with optional tracked repairs. NB_ANIM_SHOT=1 uses
-//! one angular atlas; 2..16 use a sampled light field with depth checks.
+//! one angular atlas. 2..16 use a sampled light field with depth checks.
+//! NB_ANIM_SHOT=auto derives view counts, material tests and repairs from the shot.
 //! The ordinary renderer and its history are never inputs to reconstruction.
 
+mod auto;
 mod checkpoint;
 mod repair;
 use super::{copy, Buffer, Camera, Params};
@@ -25,6 +27,7 @@ pub(crate) struct Plan {
     frames: Vec<CameraFrame>,
     views: Vec<CameraFrame>,
     repairs: Repairs,
+    automatic: bool,
 }
 
 pub(crate) fn plan(
@@ -41,11 +44,31 @@ pub(crate) fn plan(
     if v == "0" {
         return Ok(None);
     }
-    let k = v.parse::<usize>().map_err(|_| "NB_ANIM_SHOT expects 1..16 views")?;
-    let scale = neoblender_ir::envvar::var("ANIM_SHOT_SCALE")
-        .unwrap_or_else(|_| "1.25".into())
-        .parse::<f32>()
-        .map_err(|_| "invalid shot scale")?;
+    let automatic = v == "auto";
+    let moving = if automatic { auto::detect(frames)? } else { Vec::new() };
+    let dynamic = !moving.is_empty();
+    let k = if automatic {
+        if dynamic {
+            16
+        } else {
+            12
+        }
+    } else {
+        v.parse::<usize>()
+            .map_err(|_| "NB_ANIM_SHOT expects auto or 1..16 views")?
+    };
+    let scale = if automatic {
+        if dynamic {
+            1.32
+        } else {
+            1.30
+        }
+    } else {
+        neoblender_ir::envvar::var("ANIM_SHOT_SCALE")
+            .unwrap_or_else(|_| "1.25".into())
+            .parse::<f32>()
+            .map_err(|_| "invalid shot scale")?
+    };
     if !(1..=MAX_VIEWS.min(frames.len())).contains(&k)
         || !(1.0..=2.0).contains(&scale)
         || w < 4
@@ -66,7 +89,11 @@ pub(crate) fn plan(
         return Err("shot cache requires Metal, zero shutter, no volume, screen background or lens effects".into());
     }
     let cameras = track(scene, frames, w as f64 / h as f64)?;
-    let repairs = Repairs::new(scene, frames, &cameras, [w, h])?;
+    let repairs = if automatic {
+        auto::motion(scene, frames, &cameras, [w, h], moving)?
+    } else {
+        Repairs::new(scene, frames, &cameras, [w, h])?
+    };
     if repairs.guide && k == 1 {
         return Err("guide requires multiple views".into());
     }
@@ -78,6 +105,7 @@ pub(crate) fn plan(
     }
     let mut p = Plan::layout(cameras, k, [w, h], scale)?;
     p.repairs = repairs;
+    p.automatic = automatic;
     Ok(Some(p))
 }
 
@@ -176,6 +204,7 @@ impl Plan {
             frames,
             views,
             repairs: Repairs::default(),
+            automatic: false,
         })
     }
 
@@ -246,9 +275,24 @@ impl Plan {
             frames.len(),
             neoblender_ir::envvar::var("ANIM_SHOT_SPAN").ok().as_deref(),
         )?;
+        let budget = auto::Budget::from_probe(
+            neoblender_ir::envvar::var("ANIM_SHOT_PROBE").ok().as_deref(),
+            span.len() == 1 && self.automatic,
+        )?;
         let first = &frames[span.start];
-        let store = checkpoint::Store::for_job(self, samples)?;
         let repairs = &self.repairs;
+        let auto = self.automatic;
+        let dynamic = !repairs.movers.is_empty();
+        let samples = if auto {
+            if dynamic {
+                12
+            } else {
+                56
+            }
+        } else {
+            samples
+        };
+        let store = checkpoint::Store::for_job(self, samples)?;
         // A separate background AS excludes the actor entirely. Never refit it
         // while replay commands are reading it. The second AS includes *all*
         // geometry so paths in the patch can hit the actor and the set.
@@ -299,7 +343,13 @@ impl Plan {
         copy(&lut, data);
         // Compile only on explicit opt-in. Reuse the existing camera math, AgX
         // and clamped cubic sampler without changing the stock shader library.
-        let src = concat!(include_str!("../metal_post.metal"), "\n", include_str!("shot.metal"));
+        let src = concat!(
+            include_str!("../metal_post.metal"),
+            "\n",
+            include_str!("shot.metal"),
+            "\n",
+            include_str!("shot/auto.metal")
+        );
         let lib = dev
             .newLibraryWithSource_options_error(&NSString::from_str(src), None)
             .map_err(|e| e.localizedDescription().to_string())?;
@@ -330,7 +380,16 @@ impl Plan {
         let clean = neoblender_ir::envvar::var("ANIM_SHOT_EDGE").is_ok_and(|v| v == "1");
         let filter = neoblender_ir::envvar::var("ANIM_SHOT_FILTER").is_ok_and(|v| v == "1");
         let root = neoblender_ir::envvar::var("ANIM_SHOT_SQRT").is_ok_and(|v| v == "1");
+        let (pool, clean, filter, root, mirror) = if auto {
+            (!dynamic, !dynamic, !dynamic, dynamic, [0.; 4])
+        } else {
+            (pool, clean, filter, root, mirror)
+        };
+        let (swept_lo, swept_hi) = auto::bounds(frames, &repairs.movers);
         let mut params = ShotParams {
+            survey: [0, dynamic as u32, auto::STRIDE, 0],
+            swept_lo,
+            swept_hi,
             mirror,
             tune: [0, clean as u32, filter as u32, root as u32],
             post: Params {
@@ -430,6 +489,21 @@ impl Plan {
         } else {
             colors
         };
+        let layers = if auto && !dynamic {
+            let plane = make((aw * ah) as usize * k * 16)?;
+            let cb = queue.commandBuffer().ok_or("coverage command")?;
+            let enc = cb.computeCommandEncoder().ok_or("coverage encoder")?;
+            let layers_pso = kernel("anchor_layers")?;
+            enc.setComputePipelineState(&layers_pso);
+            gpu.bind_shot_geometry(&enc, 1, true)?;
+            bind(&enc, &params, &[(&depth, 2), (&plane, 3)]);
+            dispatch(&enc, aw, ah, k);
+            cb.commit();
+            replay_ms += finish(&cb)?;
+            Some(plane)
+        } else {
+            None
+        };
         // Bounded ring. The encoder reads only after completion, then that
         // slot may be reused. No previous output is fed back into the kernel.
         let bytes = (w * h) as usize * 4;
@@ -445,9 +519,24 @@ impl Plan {
             .map(|row| row.iter().map(|p| (p.win.w * p.win.h) as usize).sum::<usize>())
             .max()
             .unwrap_or(0);
+        let pixels = (w * h) as usize;
+        let max_px = if auto { pixels * 2 } else { max_px };
+        let mut survey_ms = 0.;
+        let mut retries = Vec::new();
+        let rejection = neoblender_ir::envvar::var("ANIM_SHOT_TEST_REJECT").unwrap_or_default();
+        let scan = if auto {
+            Some((
+                kernel("shot_survey")?,
+                kernel("checked_replay")?,
+                make(auto::len(w, h) * 16)?,
+            ))
+        } else {
+            None
+        };
         let alloc = || make(max_px.max(1) * 12);
         let regions = [alloc()?, alloc()?, alloc()?];
         let mut pending: [Option<Retained<ProtocolObject<dyn MTLCommandBuffer>>>; 3] = Default::default();
+        let frames_start = Instant::now();
         // A final empty submission for each slot drains the ring in order.
         for (index, frame) in frames[span.clone()]
             .iter()
@@ -468,7 +557,39 @@ impl Plan {
                 renderer.stats.frames_rendered += 1;
             }
             let Some(frame) = frame else { continue };
-            if !repairs.windows[i].is_empty() {
+            params.post.current = self.frames[i].into();
+            params.time[0] = (i * (k - 1)) as f32 / (self.frames.len() - 1).max(1) as f32;
+            params.options[2] = 0;
+            let mut windows = repairs.windows[i].clone();
+            if let Some((pso, _, map)) = &scan {
+                let start = Instant::now();
+                let cb = queue.commandBuffer().ok_or("survey command")?;
+                let enc = cb.computeCommandEncoder().ok_or("survey encoder")?;
+                enc.setComputePipelineState(pso);
+                gpu.bind_shot_geometry(&enc, 4, true)?;
+                params.tune[0] = gpu.bind_shot_normals(&enc);
+                params.survey[0] = gpu.bind_shot_materials(&enc) as u32;
+                bind(&enc, &params, &[(&colors, 1), (&depth, 5), (map, 3)]);
+                dispatch(&enc, w.div_ceil(auto::STRIDE), h.div_ceil(auto::STRIDE), 1);
+                cb.commit();
+                finish(&cb)?;
+                // SAFETY: one float4 per dispatched lattice site. Reuse only
+                // after the synchronously completed survey, on the same queue.
+                let samples =
+                    unsafe { std::slice::from_raw_parts(map.contents().as_ptr().cast::<[f32; 4]>(), auto::len(w, h)) };
+                let decision = auto::choose(samples, [w, h], &mut windows, dynamic, budget)?;
+                params.survey[3] = decision.checked as u32;
+                let regions: Vec<_> = windows
+                    .iter()
+                    .map(|p| [p.win.x, p.win.y, p.win.w, p.win.h, p.spp])
+                    .collect();
+                eprintln!(
+                    "survey {}",
+                    serde_json::json!({"frame":i,"risk":decision.risk,"gloss":decision.gloss,"coverage":decision.coverage,"checked":decision.checked,"regions":regions})
+                );
+                survey_ms += start.elapsed().as_secs_f64() * 1e3;
+            }
+            if !windows.is_empty() {
                 let start = Instant::now();
                 let tracer = if let Some(actor) = moving.as_mut() {
                     let inc = &mut actor.inc;
@@ -481,24 +602,51 @@ impl Plan {
                     &mut *gpu
                 };
                 let mut offset = 0;
-                for (j, p) in repairs.windows[i].iter().enumerate() {
+                for (j, p) in windows.iter().enumerate() {
                     let win = p.win;
                     let seed = if locked { 50177 } else { 50177 + i as u32 };
-                    let hdr = Self::trace(tracer, &self.frames[i], win, p.spp, seed)
-                        .map_err(|e| format!("frame {i}, region {j}: {e}"))?;
+                    let mut trace = || Self::trace(tracer, &self.frames[i], win, p.spp, seed);
+                    let t = Instant::now();
+                    let injected = auto && j == 0 && rejection.split(',').any(|v| v.parse::<usize>() == Ok(i));
+                    let first = trace();
+                    let hdr = if auto && (first.is_err() || injected) {
+                        let reason = first.err().unwrap_or_else(|| "test rejection".to_string());
+                        if !auto::recoverable(&reason) {
+                            return Err(format!("frame {i}, region {j}: {reason}"));
+                        }
+                        let lost = t.elapsed().as_secs_f64();
+                        let retry = Instant::now();
+                        // A substep may have partially written the accumulation.
+                        // Restart the entire window with sample_start=0.
+                        let data =
+                            trace().map_err(|other| format!("frame {i}, region {j}: {reason}, retry: {other}"))?;
+                        let record = serde_json::json!({"frame":i,"region":j,"reason":reason,"lost":lost,"retry":retry.elapsed().as_secs_f64()});
+                        eprintln!("recovered {record}");
+                        retries.push(record);
+                        data
+                    } else {
+                        first.map_err(|e| format!("frame {i}, region {j}: {e}"))?
+                    };
                     params.regions[j] = [win.x, win.y, win.w, win.h];
                     put(&regions[s], offset, &hdr);
                     offset += hdr.len();
                 }
                 patch_pixels += offset as u64;
                 patch_ms += start.elapsed().as_secs_f64() * 1e3;
-                params.options[2] = repairs.windows[i].len() as u32;
+                params.options[2] = windows.len() as u32;
             }
-            params.post.current = self.frames[i].into();
-            params.time[0] = (i * (k - 1)) as f32 / (self.frames.len() - 1).max(1) as f32;
             let cb = queue.commandBuffer().ok_or("shot command")?;
             let enc = cb.computeCommandEncoder().ok_or("shot encoder")?;
-            enc.setComputePipelineState(&replay);
+            if let Some((_, checked, _)) = scan.as_ref().filter(|_| params.survey[3] != 0) {
+                enc.setComputePipelineState(checked);
+                let plane = layers.as_ref().ok_or("missing anchor layers")?;
+                unsafe {
+                    enc.setBuffer_offset_atIndex(Some(plane), 0, 16);
+                }
+                gpu.bind_shot_materials(&enc);
+            } else {
+                enc.setComputePipelineState(&replay);
+            }
             if k > 1 {
                 params.tune[0] = gpu.bind_shot_normals(&enc);
             }
@@ -518,6 +666,7 @@ impl Plan {
             cb.commit();
             pending[s] = Some(cb);
         }
+        let frame_work = frames_start.elapsed().as_secs_f64();
         // All writes to this shared counter have retired.
         let holes = unsafe { *missed.contents().as_ptr().cast::<u32>() };
         renderer.sync_gpu_stats();
@@ -536,7 +685,7 @@ impl Plan {
         }
         eprintln!(
             "shot {}",
-            serde_json::json!({"anchors":k,"reused":reused,"retraced":retraced,"replaced":replaced,"atlas":[aw,ah],"replay_gpu_ms":replay_ms,"misses":holes,"anchor_ms":anchor_ms,"patch_ms":patch_ms,"patch_pixels":patch_pixels,"moved_tris":renderer.stats.total_moved_tris})
+            serde_json::json!({"frame_work":frame_work,"spp_view":samples,"survey_ms":survey_ms,"recovered":retries,"anchors":k,"reused":reused,"retraced":retraced,"replaced":replaced,"atlas":[aw,ah],"replay_gpu_ms":replay_ms,"misses":holes,"anchor_ms":anchor_ms,"patch_ms":patch_ms,"patch_pixels":patch_pixels,"moved_tris":renderer.stats.total_moved_tris})
         );
         *stats = renderer.stats;
         Ok(())
@@ -550,6 +699,9 @@ struct ShotParams {
     time: [f32; 4],
     regions: [[u32; 4]; repair::LIMIT],
     options: [u32; 4],
+    survey: [u32; 4],
+    swept_lo: [f32; 4],
+    swept_hi: [f32; 4],
     mirror: [f32; 4],
     tune: [u32; 4],
 }
@@ -695,7 +847,10 @@ mod tests {
 
     #[test]
     fn shader_parameter_block_matches_metal() {
-        assert_eq!(std::mem::size_of::<ShotParams>(), 224 + 16 * 64 + 16 + 4 * 16 + 16 + 32);
+        assert_eq!(
+            std::mem::size_of::<ShotParams>(),
+            224 + 16 * 64 + 16 + repair::LIMIT * 16 + 16 + 32 + 48
+        );
         assert_eq!(std::mem::align_of::<ShotParams>(), 16);
     }
 }
