@@ -10,6 +10,25 @@ use objc2_metal::*;
 use std::{io::Write, ops::Range, ptr::NonNull, time::Instant};
 
 const MAX: usize = 17;
+
+// Shared with transport_paths in metal_pt.metal and the film kernels
+// in transport.metal. No production animation option sets these bits.
+const SPLIT: u32 = 1;
+const NEAREST: u32 = 2;
+const PIXEL_BOX: u32 = 4;
+const AFTER_NN: u32 = 8;
+const NATIVE_FILTER: u32 = 16;
+const GUIDE_MOTION: u32 = 32;
+const LOCAL_SHARP: u32 = 64;
+const LOCAL_SPECULAR: u32 = 128;
+const UNFOLD: u32 = 256;
+const PHASES: u32 = 512;
+
+const POINT: u32 = SPLIT | NEAREST | PIXEL_BOX;
+const SENSOR: u32 = POINT | NATIVE_FILTER;
+const COUPLED: u32 = SENSOR | GUIDE_MOTION;
+const HOLD: u32 = COUPLED | LOCAL_SHARP;
+
 #[derive(Debug)]
 struct Options {
     radius: usize,
@@ -26,28 +45,17 @@ impl Options {
             return Err("temporal radius exceeds eight".into());
         }
         let mode = match mode {
-            "split" => 1,
             "surface" => 0,
-            "point" => 7,
-            "box" => 5,
-            "late" => 15,
-            "flat" => 14,
-            // 16 uses the native Sobol camera filter. 32 transports
-            // guide AOVs along the same chains as specular radiance.
-            "sensor" => 23,
-            "coupled" => 55,
-            "control" => 54,
-            "follow" => 47,
-            // 64 keeps unresolved sharp chains at the current camera.
-            // 128 also keeps *all* specular suffixes local. 256 unfolds
-            // the chain up to the first denoiser guide surface.
-            "hold" => 119,
-            "fresh" => 247,
-            "unfold" => 311,
-            // Sample four spatial phases. Denoise each independently
-            // before integrating the continuous camera filter.
-            "phase" => 512 + 99,
-            "chain" => 512 + 291,
+            "split" => SPLIT,
+            "point" => POINT,
+            "late" => POINT | AFTER_NN,
+            "sensor" => SENSOR,
+            "control" => COUPLED & !SPLIT,
+            "coupled" => COUPLED,
+            "hold" => HOLD,
+            "fresh" => HOLD | LOCAL_SPECULAR,
+            "unfold" => COUPLED | UNFOLD,
+            "phase" => PHASES | SPLIT | NEAREST | GUIDE_MOTION | LOCAL_SHARP,
             _ => return Err("unknown path transport mode".into()),
         };
         Ok(Self { radius, mode })
@@ -201,7 +209,7 @@ pub(crate) fn render(
     let albedo = make(pixels * 16)?;
     let normal = make(pixels * 16)?;
     let display = make(pixels * 4)?;
-    let phases_enabled = options.mode & 512 != 0;
+    let phases_enabled = options.mode & PHASES != 0;
     let filtered = if phases_enabled {
         make(pixels * 4 * 12)?
     } else {
@@ -330,6 +338,27 @@ mod tests {
             assert_eq!(next, 240);
         }
     }
+    #[test]
+    fn shader_flags_match_the_recorded_variants() {
+        for (name, value) in [
+            ("surface", 0),
+            ("split", 1),
+            ("point", 7),
+            ("late", 15),
+            ("sensor", 23),
+            ("control", 54),
+            ("coupled", 55),
+            ("hold", 119),
+            ("fresh", 247),
+            ("unfold", 311),
+            ("phase", 611),
+        ] {
+            let options = Options::parse(&format!("8,{name}"), 8).unwrap();
+            assert_eq!(options.mode, value);
+            assert_eq!(options.radius, 8);
+        }
+    }
+
     #[test]
     fn validate_sample_strata_and_maximum_radius() {
         assert!(Options::parse("4,split", 8).is_ok());
