@@ -38,6 +38,12 @@ impl Options {
             "coupled" => 55,
             "control" => 54,
             "follow" => 47,
+            // 64 keeps unresolved sharp chains at the current camera.
+            // 128 also keeps *all* specular suffixes local. 256 unfolds
+            // the chain up to the first denoiser guide surface.
+            "hold" => 119,
+            "fresh" => 247,
+            "unfold" => 311,
             _ => return Err("unknown path transport mode".into()),
         };
         Ok(Self { radius, mode })

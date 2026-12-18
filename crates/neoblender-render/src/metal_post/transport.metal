@@ -49,7 +49,10 @@ kernel void integrate_paths(constant Batch &p [[buffer(0)]],
     bool split=(p.post.flags.x&1u)!=0u && reach>z*1.0001f;
     bool transmitted=center.geometry.w>0.h;
     bool follow=split && (p.post.flags.x&32u)!=0u && center.normal.w<0.h;
+    bool local=(p.post.flags.x&64u)!=0u && center.normal.w<0.h;
+    bool fresh=(p.post.flags.x&128u)!=0u;
     for(uint j=p.span.x;j<p.span.y;j++){
+        if(local)break;
         if(j==t)continue;
         uint slot=j%p.span.w;
         device const PathPacket *buf=ring+n*slot;
@@ -74,7 +77,7 @@ kernel void integrate_paths(constant Batch &p [[buffer(0)]],
                     normal+=weight*float3(q.normal.xyz);
                 }
                 sum_a+=weight;
-                if(!split){ b+=weight*float3(q.secondary.xyz);sum_b+=weight; }
+                if(!split&&!fresh){ b+=weight*float3(q.secondary.xyz);sum_b+=weight; }
             }
         }
         if(!split)continue;

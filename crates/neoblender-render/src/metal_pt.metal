@@ -2061,7 +2061,7 @@ struct PathState {
     bool camera_ray, terminate_next, aov_open;
     // Only the experimental path sampler consumes these at the first real hit.
     float3 surface_n;
-    float surface_rough;
+    float surface_rough, surface_distance, guide_distance;
     uint surface_id;
     bool dielectric;
 };
@@ -2073,6 +2073,7 @@ inline void path_init(thread PathState &st, float3 o, float3 d) {
     st.bounce = 0; st.n_diff = 0; st.n_gloss = 0; st.n_trans = 0; st.n_transp = 0; st.n_vol = 0; st.guard = 0;
     st.skip_tri = 0xffffffffu;
     st.camera_ray = true; st.terminate_next = false; st.aov_open = true;
+    st.surface_distance=65000.f; st.guide_distance=65000.f;
     st.surface_n=0.f; st.surface_id=0u; st.surface_rough=1.f; st.dielectric=false;
 }
 
@@ -2305,6 +2306,7 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
         aov.diff_alb = float3(0); aov.spec_alb = float3(0); aov.nsum = float3(0); aov.sum_w = 0.0f; aov.nonspec_w = 0.0f;
         if (st.camera_ray) {
             st.surface_n=n;
+            st.surface_distance=min(st.path_len,65000.f);
             st.surface_id=tri.mat+1u;
             st.surface_rough=rough;
             st.dielectric=m.p1.z>WEIGHT_CUTOFF;
@@ -2333,6 +2335,7 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
             if (aov.sum_w == 0.0f || aov.nonspec_w * 4.0f > aov.sum_w || maxc(cl.emission) > 0.0f) {
                 st.albedo = st.aov_tp * min(aov.diff_alb + cl.emission, float3(4.0f));
                 st.normal = safe_normalize(dot(aov.nsum, aov.nsum) > 0.0f ? aov.nsum : n);
+                st.guide_distance=min(st.path_len,65000.f);
                 st.aov_open = false;
             } else {
                 st.aov_tp *= aov.spec_alb;
@@ -4296,8 +4299,14 @@ kernel void transport_paths(primitive_acceleration_structure accel [[buffer(0)]]
         }
         if(k==0u){
             n=st.surface_n; material=st.surface_id; rough=st.surface_rough;
-            depth=st.prim_depth; range=depth; glass=st.dielectric;
-            if(glass){
+            depth=st.surface_distance; range=depth; glass=st.dielectric;
+            if((P.guide_mode&128u) || (follow && (P.guide_mode&64u))) {
+                // A current-only chain needs no correspondence ray.
+            } else if(follow && (P.guide_mode&256u)){
+                // Unfold the complete specular chain. A planar mirror
+                // preserves optical length but a lens generally does not.
+                range=max(depth,st.guide_distance);
+            } else if(glass){
                 // Straight-through approximation for a thin pane.
                 range=max(depth,transmitted);
             } else if(material && rough<.4f) {
