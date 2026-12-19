@@ -62,6 +62,7 @@ def analyze(k):
         totals[key] += curve
 
     stream = zip(g.frames(p / f"{k}-64.mp4"), g.frames(p / f"{k}-proposal.mp4"), strict=True)
+    stock0, raw0, previous = None, None, -100
     for i, (a, c) in enumerate(stream):
         if i not in truth:
             continue

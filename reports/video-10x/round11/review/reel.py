@@ -66,7 +66,7 @@ def caption(k, i, rate=1):
     return out, c
 
 
-def regular(k):
+def regular(k, fixed_origin=None, starts=(6, 93, 216)):
     src = info(k)
     diag = k + "-proposal" if (p / (k + "-proposal.mp4")).exists() else k
     rejected = diag != k
@@ -89,6 +89,9 @@ def regular(k):
     idx = np.unravel_index(np.argmax(sm[27:81, 48:144]), (54, 96))
     u = min(992, max(0, int(idx[1] + 48) * 10 - 464))
     v = min(772, max(0, int(idx[0] + 27) * 10 - 154))
+    if fixed_origin is not None:
+        u, v = fixed_origin
+        assert 0 <= u <= 992 and 0 <= v <= 772
     crop = (u, v, u + 928, v + 308)
     print(k, crop, flush=True)
     speed = float(src["speed"])
@@ -136,9 +139,9 @@ def regular(k):
                 right=True,
             )
             proc.stdin.write(sheet.tobytes())
-            if i in (16, 103, 229):
+            if i in (16, 103, 229) or (fixed_origin is not None and i == 201):
                 sheet.save(p / f"{k}-F{i:03}.png")
-            if not any(0 <= i - j < 24 for j in (6, 93, 216)):
+            if not any(0 <= i - j < 24 for j in starts):
                 continue
             sheet, d = caption(k, i, 0.25)
             top = max(0, min(v - 220, 1080 - 738))
