@@ -1,5 +1,7 @@
 # NeoBlender 能把 240 帧的光照只算一到三次吗？
 
+**[第八轮 · 飞船光路与教室细边回退](round8/README.md)**　[飞船并排](round8/spaceship.mp4)　·　[中断恢复慢放](round8/recovery.mp4)　·　[教室并排](round8/classroom.mp4)　·　[完整复核](round8/REPRODUCE.md)
+
 **[第七轮 · 飞船连续出片与教室反射裁剪](round7/README.md)**　[10 秒同步对照](round7/comparison.mp4)　·　[金属高光慢放](round7/slow.mp4)　·　[教室三机位](round7/classroom.mp4)　·　[复核说明](round7/REPRODUCE.md)
 
 **[第六轮 · 强反射覆盖率与金属高光](round6/README.md)**　[教室定格](round6/classroom.mp4)　·　[飞船定格](round6/ship.mp4)　·　[局部误差](round6/residuals.png)　·　[复核数据](round6/summary.csv)
