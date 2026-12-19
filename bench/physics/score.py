@@ -90,7 +90,7 @@ def width(a):
 def meanerr(a,b): return 100*(np.mean(a)/np.mean(b)-1)
 def nrmse(a,b): return 100*np.sqrt(np.mean((a-b)**2)/np.mean(b**2))
 
-def metrics(path):
+def metrics(path, *, selected=None, cornell_pair=None, port_control=None):
     d=json.loads((path/'inputs.json').read_text())
     logs=[json.loads(x) for x in (path/'data.jsonl').read_text().splitlines()]
     assert {x['name'] for x in logs if 'name' in x}==set(d['cases']), path
@@ -99,6 +99,7 @@ def metrics(path):
         out.append(dict(run=path.parent.name,branch=path.name,check=k,value=float(x),limit=lim,
                         unit=unit,passed=bool(abs(x)<=lim),note=note))
     for k,c in d['cases'].items():
+        if selected is not None and k not in selected: continue
         a=load(path/(k+'.f32'),c['h'],c['w'])
         bad+=(~np.isfinite(a)).sum()
         neg+=(a< -1e-6).sum()
@@ -115,6 +116,7 @@ def metrics(path):
     for m in sorted(set(t['brdf'] for t in logs if 'brdf' in t)):
         rows=[t for t in logs if t.get('brdf')==m]
         add('recip_'+m,max(np.max(200*np.abs(np.subtract(t['f'],t['rev']))/np.maximum(1e-8,np.add(t['f'],t['rev']))) for t in rows),.1)
+    if cornell_pair is not None: imgs['cornell']=cornell_pair[0]
     for key,a in imgs.items():
         k,_,suffix=key.partition('_')
         if k in ('bounce','tinybounce'):
@@ -122,8 +124,9 @@ def metrics(path):
             if other in imgs: add(key.replace('bounce','virtual'),meanerr(a-imgs[other],truth(k.replace('bounce','virtual'))),5)
         elif k in ('direct','tinydirect'): continue
         elif k=='port60':
-            assert sharp60 is not None, 'need three independent port60 controls'
-            add(key,meanerr(a,sharp60),5,note='sharp+delta 3x512, empirical')
+            ref60=sharp60 if port_control is None else port_control
+            assert ref60 is not None, 'need three independent port60 controls'
+            add(key,meanerr(a,ref60),5,note='sharp+delta 3x512, empirical')
         elif k.startswith('meter') or k.startswith('milli'):
             # Uniform disk edge spread, projected aperture radius in pixels.
             r=128*100/36*.05*abs(1/2-1/int(k[-1]))
@@ -131,7 +134,7 @@ def metrics(path):
             add(key,width(a)-2*r*u,1.5 if not r else .75,'px',f'width {width(a):.4f}, ideal {2*r*u:.4f}')
         elif k=='clearChannel': add(key,np.max(abs(a.mean((0,1))-truth(k))),.005,'linear')
         elif k=='cornell':
-            b=truth(k)
+            b=truth(k) if cornell_pair is None else cornell_pair[1]
             add(key,meanerr(a,b),2)
             add(key+'_nrmse',nrmse(a,b),6)
             add(key+'_channel',np.max(abs(a.mean((0,1))/b.mean((0,1))-1))*100,3)

@@ -1,0 +1,228 @@
+#!/usr/bin/env python3
+"""Compare committed Neo snapshots and Cycles under the same two transport presets."""
+import argparse, fcntl, hashlib, json, shutil, subprocess as sp
+from pathlib import Path
+START = Path.cwd()
+from build import build as compile_probe, here, work
+from fixtures import build
+from profiles import (SEEDS, PAIRS, FLAGS, PORT60, PILOT, cases, paired_cases,
+                      plan, needle_cases, dark_cases)
+from run import run
+from score import load, save, metrics, meanerr, nrmse, np, median_filter
+from scipy.ndimage import convolve
+
+REFS = [r.split()[0] for r in (here/'heads.txt').read_text().splitlines()]
+
+def cycles(profile, dest, blender):
+    job = plan(profile)
+    dest.mkdir(parents=True, exist_ok=True)
+    path = dest/'plan.json'
+    path.write_text(json.dumps(job, indent=2))
+    cmd = ['sh', str(here/'lock.sh'), blender, '--background','--factory-startup',
+           '--python-exit-code','2','--python',str(here/'paired_cycles.py'),'--',str(path.resolve())]
+    with (dest/'blender.log').open('w') as log:
+        sp.run(cmd, check=True, stdout=log, stderr=sp.STDOUT)
+    actual = json.loads((dest/'actual.json').read_text())
+    for k,c in job['cases'].items():
+        expected = dict(job['cycles'], samples=c['spp'], seed=c['seed'])
+        if actual[k]['settings'] != expected or (dest/(k+'.f32')).stat().st_size != c['w']*c['h']*12:
+            raise ValueError(f'Cycles mismatch for {k}')
+
+def execute(binary, dest, profiles, dark=False):
+    dest = dest.resolve()
+    for profile in profiles:
+        run(binary, str(dest/profile), settings=FLAGS[profile], custom=cases())
+    if dark:
+        for tag,denoise in [('raw',False),('beauty',True)]:
+            run(binary, str(dest/('pilot-'+tag)), settings=PILOT, custom=dark_cases(), denoise=denoise)
+
+def rgb(dir_, k, c):
+    a = load(dir_/(k+'.f32'), c['h'], c['w'])
+    if not np.isfinite(a).all():
+        raise ValueError(f'Nonfinite output {dir_}/{k}.f32')
+    return a
+
+def clipped(on, off):
+    # Signed ratio of integrals, never the average of pixel-wise ratios.
+    # No clamp in either run of the physical preset.
+    total = float(off.sum())
+    return 100*(1-float(on.sum())/total) if total > 0 else None
+
+def check_run(path):
+    js = json.loads((path/'inputs.json').read_text())
+    if js['cases'] != json.loads(json.dumps(cases())):
+        raise ValueError(f'Input changes in {path}')
+    rows = [json.loads(r) for r in (path/'data.jsonl').read_text().splitlines()]
+    records = {r['name']:r for r in rows if 'name' in r}
+    if len(records) != len(js['cases']) or len([r for r in rows if 'brdf' in r])!=24:
+        raise ValueError(f'Incomplete run in {path}')
+    for name,c in js['cases'].items():
+        r = records[name]
+        if (r['spp'],r['seed'],r['device'],r['denoiser']) != (c['spp'],c['seed'],'metal','none'):
+            raise ValueError(f'Unexpected settings for {name} in {path}')
+    return {k:rgb(path,k,c) for k,c in js['cases'].items()}
+
+def isolated(a):
+    y = a.mean(-1)
+    high = (y > 8*median_filter(y,size=3)) & (y > 2*y.mean()) & (y>1e-4)
+    return int((high & (convolve(high.astype(int),np.ones((3,3),int),mode='constant')==1)).sum())
+
+def report(root, rec):
+    name = rec['binary']
+    dest = root/name
+    profiles = rec['profiles']
+    paired = paired_cases()
+    rows, pairs, energy, stress, summary = [], [], [], [], []
+    for profile in profiles:
+        folder = dest/profile/name
+        def validated(mode):
+            directory = dest/mode/name
+            if (directory/'revision.txt').read_text().strip()!=rec['revision']:
+                raise ValueError(f'SHA mismatch in {directory}')
+            cfg = json.loads((directory/'settings.json').read_text())
+            cfg.pop('NB_BENCH_LOCK',None)
+            expected = {'NB_RENDER_CORE':'1','NB_WAVEFRONT':'1'}
+            expected.update({'NB_'+s.split('=')[0]:s.split('=')[1] for s in FLAGS[mode].split()})
+            if cfg!=expected: raise ValueError(f'Wrong transport flags in {directory}')
+            return check_run(directory)
+        a = validated(profile)
+        off = 'control' if profile=='product' else profile
+        ao = validated(off) if off != profile else a
+        b, bo = {}, {}
+        for key, images in [(profile,b),(off,bo)]:
+            ref = root/'cycles'/key
+            job = plan(key)
+            if json.loads((ref/'plan.json').read_text()) != json.loads(json.dumps(job)):
+                raise ValueError(f'Cycles input mismatch for {key}')
+            actual = json.loads((ref/'actual.json').read_text())
+            for k,c in paired.items():
+                if actual[k]['settings'] != dict(job['cycles'],samples=c['spp'],seed=c['seed']):
+                    raise ValueError(f'Cycles preset mismatch for {k}')
+                images[k] = rgb(ref,k,c)
+        def mean_img(images,k):
+            return np.mean([images[f'{k}_{seed}'] for seed in SEEDS],axis=0)
+        core = metrics(folder,selected=set(build()['cases'])-{'cornell'},
+                       cornell_pair=(mean_img(a,'cornell'),mean_img(b,'cornell')),port_control=PORT60)
+        if len(core)!=45: raise ValueError(f'Expected 45 common gates, got {len(core)}')
+        rows.extend(core)
+        for k in a:
+            energy.append(dict(profile=profile,case=k,neo_mean=a[k].mean(),neo_control=ao[k].mean(),
+                neo_clip_pct=clipped(a[k],ao[k]),cycles_mean=b[k].mean() if k in b else '',
+                cycles_control=bo[k].mean() if k in b else '',
+                cycles_clip_pct=clipped(b[k],bo[k]) if k in b else '',
+                negative=int((a[k]<-1e-6).sum()),isolated=isolated(a[k])))
+        for k in PAIRS:
+            x,y = mean_img(a,k),mean_img(b,k)
+            d = meanerr(x,y)
+            limit = 5 if k in ('port2','port60','bounce') else 2
+            ca,cb = clipped(x,mean_img(ao,k)),clipped(y,mean_img(bo,k))
+            diff = abs(ca-cb)
+            # Half-difference RMS estimates the noise in the two-seed mean.
+            def half_error(images):
+                delta = images[k+'_'+str(SEEDS[0])]-images[k+'_'+str(SEEDS[1])]
+                return 50*np.sqrt(np.mean(delta**2)/np.mean(y**2))
+            spatial = nrmse(x,y)
+            pairs.append(dict(profile=profile,case=k,spp_per_seed=paired[f'{k}_{SEEDS[0]}']['spp'],
+                neo=x.mean(),cycles=y.mean(),delta_pct=d,nrmse_pct=spatial,limit_pct=limit,
+                neo_half_error_pct=half_error(a),cycles_half_error_pct=half_error(b),
+                spatial_passed=bool(spatial<=6),
+                neo_clip_pct=ca,cycles_clip_pct=cb,clip_gap_pp=diff,
+                passed=bool(abs(d)<=limit and diff<=1)))
+        needle = [r for r in metrics(folder,selected=set(needle_cases()))
+                  if not r['check'].startswith('recip_')]
+        stress.extend(needle)
+        scored = [r for r in pairs if r['profile']==profile]
+        artifacts = [r for r in energy if r['profile']==profile]
+        clean = not any(r['negative'] or r['isolated'] for r in artifacts)
+        summary.append(dict(profile=profile, common=sum(r['passed'] for r in core),
+             spatial=sum(r['spatial_passed'] for r in scored),
+             compared=sum(r['passed'] for r in scored), stress=sum(r['passed'] for r in needle),
+             clean=clean, energy_passed=clean and all(r['passed'] for r in core+scored+needle),
+             image_passed=all(r['spatial_passed'] for r in scored)))
+    if rec['dark']:
+        pilot = []
+        for label in ('pilot-raw','pilot-beauty'):
+            directory = dest/label/name
+            expected = json.loads(json.dumps(dark_cases()))
+            for v in expected.values(): v['denoise'] = label=='pilot-beauty'
+            if json.loads((directory/'inputs.json').read_text())['cases'] != expected:
+                raise ValueError(f'Changed pilot cases in {directory}')
+            cfg = json.loads((directory/'settings.json').read_text())
+            if not all(cfg.get('NB_'+k)==v for k,v in (t.split('=') for t in PILOT.split())):
+                raise ValueError(f'Changed pilot flags in {directory}')
+            values = [r for r in metrics(directory) if r['check'].endswith('_channel')]
+            if len(values)!=6: raise ValueError('Expected six matched-luminance probes')
+            pilot.extend(values)
+            peak = [max(r['value'] for r in values if f'a{rho}_' in r['check']) for rho in (69,71)]
+            gap = abs(peak[0]-peak[1])
+            pilot.append(dict(run=label,branch=name,check='cliff',value=gap,limit=0.1,unit='pp',
+                              passed=gap<=0.1,note='gap in worst absolute channel bias'))
+        save(dest/'pilot.csv',pilot)
+        for r in summary: r['pilot_passed']=all(v['passed'] for v in pilot)
+    for r in summary:
+        r['passed'] = r['energy_passed'] and r['image_passed'] and r.get('pilot_passed',True)
+    for key, data in [('checks',rows),('cycles',pairs),('energy',energy),('needle',stress),('summary',summary)]:
+        save(dest/(key+'.csv'),data)
+    for r in summary:
+        print(name, r['profile'], f"{r['common']}/45 physical, {r['compared']}/9 Cycles mean, {r['spatial']}/9 spatial, {r['stress']}/6 needle",
+              'pilot='+str(r.get('pilot_passed','off')),flush=True)
+    return all(r['passed'] for r in summary)
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__)
+    ap.add_argument('--out',required=True, help='New output directory, or an existing output with --score')
+    ap.add_argument('--repo',default=str(START),help='Repository providing committed git objects')
+    ap.add_argument('--profile', choices=['physics','product','both'],default='both')
+    group = ap.add_mutually_exclusive_group()
+    group.add_argument('--ref',action='append',help='Git ref, repeatable. Defaults to HEAD.')
+    group.add_argument('--all',action='store_true',help='Use the seven local origin tracking refs')
+    ap.add_argument('--cycles-from',help='Reuse a completed run’s cycles/ folder, revalidate settings and inputs')
+    ap.add_argument('--blender',default='/Applications/Blender.app/Contents/MacOS/Blender')
+    ap.add_argument('--dark',action='store_true',help='Also run the core pilot raw and denoised stress checks')
+    ap.add_argument('--score',action='store_true',help='Read results from --out without compiling or rendering')
+    args = ap.parse_args()
+    dest = (START/args.out).resolve()
+    manifest = dest/'manifest.json'
+    if args.score:
+        records = json.loads(manifest.read_text())
+        if not records: raise ValueError('No targets')
+        return 0 if all([report(dest,r) for r in records]) else 1
+    if not __debug__:
+        raise RuntimeError('Run with assertions enabled')
+    repo = (START/args.repo).resolve()
+    targets = REFS if args.all else args.ref or ['HEAD']
+    profiles = ['physics','product'] if args.profile=='both' else [args.profile]
+    modes = profiles+(['control'] if 'product' in profiles else [])
+    dest.mkdir(parents=True,exist_ok=False)
+    records = []
+    for i,ref in enumerate(targets):
+        sha = sp.check_output(['git','-C',str(repo),'rev-parse','--verify','--end-of-options',
+                               ref+'^{commit}'],text=True).strip()
+        records.append(dict(ref=ref,revision=sha,binary=f'probe-{i}-{sha[:12]}',profiles=profiles,
+                            dark=args.dark))
+    manifest.write_text(json.dumps(records,indent=2))
+    # Never share an extraction directory between builds. Guard the shared
+    # target and binary until the last probe process has read it.
+    with (work/'accept.lock').open('a') as lock:
+        fcntl.flock(lock,fcntl.LOCK_EX)
+        for p in modes:
+            if args.cycles_from:
+                src = (START/args.cycles_from).resolve()/'cycles'/p
+                if json.loads((src/'plan.json').read_text()) != json.loads(json.dumps(plan(p))):
+                    raise ValueError(f'Cannot reuse incompatible Cycles inputs for {p}')
+                shutil.copytree(src,dest/'cycles'/p)
+            else:
+                cycles(p,dest/'cycles'/p,args.blender)
+        results = []
+        for r in records:
+            print(r['ref'],r['revision'],flush=True)
+            binary = r['binary']
+            r['adapter'] = compile_probe(binary,revision=r['revision'],source_repo=repo)
+            r['probe_sha256'] = hashlib.sha256((work/binary).read_bytes()).hexdigest()
+            manifest.write_text(json.dumps(records,indent=2))
+            execute(binary,dest/binary,modes,r['dark'])
+            results.append(report(dest,r))
+    return 0 if all(results) else 1
+
+if __name__=='__main__':
+    raise SystemExit(main())

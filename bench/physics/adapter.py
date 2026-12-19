@@ -1,0 +1,46 @@
+"""Expose only matched transport settings on source snapshots predating the switches."""
+
+def specialize(src):
+    shader = (src/'metal_pt.metal').read_text()
+    rust = (src/'metal_pt.rs').read_text()
+    cpu = (src/'pathtracer.rs').read_text()
+    required = ['MAX_DIFFUSE = 4;', 'MAX_GLOSSY = 4;', 'MAX_TRANSMISSION = 12;',
+                'MAX_TRANSPARENT = 8;', 'CLAMP_INDIRECT = 30.0f;', 'FILTER_GLOSSY = 1.0f;']
+    if not all(x in shader for x in required) or 'FILTER_WIDTH: f32 = 3.0;' not in cpu:
+        raise ValueError('Check the new renderer limits/filter before comparing to Cycles')
+    if 'fn physics_reference()' in cpu:
+        if not (shader.count('!NB_UNCLAMPED && s > CLAMP_INDIRECT') == 2
+                and shader.count('!NB_REF && blur_pdf') == 2
+                and shader.count('n_gloss > MAX_GLOSSY') == shader.count('!NB_REF && st.n_gloss') +
+                    shader.count('!NB_REF && n_gloss') == 2
+                and 'physics_reference()' in rust and 'physics_unclamped()' in rust):
+            raise ValueError('Partial native settings detected; review profile mapping')
+        return 'native'
+    # Only a configuration adapter. No material, lamp sampling, volumetric
+    # transport, or bug fixes from the audit branch may leak into a target.
+    if shader.count('if (s > CLAMP_INDIRECT)') != 2 or shader.count('blur_pdf < 1.0f ?') != 2:
+        raise ValueError('Unknown clamp or filter wiring, refusing silent fallback')
+    if not all(rust.count(k)==1 for k in ('if PRECOMPILED_LIB.is_empty()', '&NSString::from_str(SRC)')):
+        raise ValueError('Unknown source loader')
+    if 'PHYSICS_REFERENCE' in rust or 'NB_REF' in shader:
+        raise ValueError('Review partial reference implementation')
+    # The production branch also has per-layer controls in the prepared API.
+    # This driver uses the shared still API, but disable its secondary clamp too.
+    rust = rust.replace('if PRECOMPILED_LIB.is_empty()', '''if std::env::var_os("NB_PHYSICS_REFERENCE").is_some()
+        || std::env::var_os("NB_PHYSICS_UNCLAMPED").is_some() || PRECOMPILED_LIB.is_empty()''')
+    rust = rust.replace('&NSString::from_str(SRC)', '''&NSString::from_str(&{
+            let reference = std::env::var("NB_PHYSICS_REFERENCE").as_deref() == Ok("1");
+            let mut source = SRC.to_owned();
+            if reference || std::env::var("NB_PHYSICS_UNCLAMPED").as_deref() == Ok("1") {
+                source = source.replace("if (s > CLAMP_INDIRECT)", "if (false)")
+                    .replace("float limit = bounce>0 ? c.P->controls.y : c.P->controls.x;", "float limit = 0.f;")
+                    .replace("CLAMP_INDIRECT = 30.0f;", "CLAMP_INDIRECT = 1.e30f;");
+            }
+            if reference {
+                source = source.replace("blur_pdf < 1.0f ?", "false ?")
+                    .replace("MAX_GLOSSY = 4;", "MAX_GLOSSY = 12;");
+            }
+            source
+        })''')
+    (src/'metal_pt.rs').write_text(rust)
+    return 'settings-only'

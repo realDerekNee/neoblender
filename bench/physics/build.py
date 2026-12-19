@@ -8,14 +8,17 @@ work=Path('.audit')
 work.mkdir(exist_ok=True)
 refs={r.split('/')[-1]:s for r,s in (x.split() for x in (here/os.getenv('PHYS_REFS','heads.txt')).read_text().splitlines())}
 
-def build(name,custom=None):
-    sha={'candidate':'HEAD','fixed-core':'bb17d29','rebased-core':refs['renderer-core'],**refs}[name]
+def build(name,custom=None,revision=None,source_repo=None):
+    git = ["git", "-C", str(source_repo or ".")]
+    adapter = "legacy"
+    sha=revision or {'candidate':'HEAD','fixed-core':'bb17d29','rebased-core':refs['renderer-core'],**refs}[name]
+    sha=sp.check_output(git+['rev-parse','--verify','--end-of-options',sha+'^{commit}'],text=True).strip()
     out=work/'src'
     if out.exists(): shutil.rmtree(out)
-    ar=sp.check_output(['git','archive',sha+':crates'])
+    ar=sp.check_output(git+['archive',sha+':crates'])
     with tarfile.open(fileobj=io.BytesIO(ar)) as t: t.extractall(out/'crates',filter='data')
-    for f in ('Cargo.toml','Cargo.lock'): (out/f).write_bytes(sp.check_output(['git','show',sha+':'+f]))
-    if name=='rebased-core':
+    for f in ('Cargo.toml','Cargo.lock'): (out/f).write_bytes(sp.check_output(git+['show',sha+':'+f]))
+    if name=='rebased-core' and not revision:
         diff=sp.check_output(['git','diff','8e5dc4d','bb17d29','--','crates'])
         sp.run(['git','apply','--directory='+str(out),'-'],input=diff,check=True)
         assert 'L_STRAIGHT' in (out/'crates/neoblender-render/src/metal_pt.metal').read_text()
@@ -25,6 +28,9 @@ def build(name,custom=None):
     for f in (src/'lib.rs',src.parent/'build.rs',out/'crates/neoblender-ir/src/lib.rs'): f.touch()
     p=src/'pathtracer.rs'
     s=p.read_text()
+    if revision:
+        from adapter import specialize
+        adapter = specialize(src)
     # Capture final linear beauty immediately before the 8-bit transform.
     mark='let view = opts.view;'
     start=s.index('fn finish_render(')
@@ -38,7 +44,7 @@ def build(name,custom=None):
     (src/'bin').mkdir(exist_ok=True)
     manifest=src.parent/'Cargo.toml'
     manifest.write_text(manifest.read_text().replace('[dependencies]', '[dependencies]\nserde.workspace = true'))
-    if name=='render-studio':
+    if name=='render-studio' or revision:
         # The unused DSL SVG example pulls in resvg. Keep only the two crates under test.
         root=out/'Cargo.toml'
         root.write_text('[workspace]\nresolver="2"\nmembers=["crates/neoblender-ir","crates/neoblender-render"]\n[workspace.package]'+root.read_text().split('[workspace.package]')[1])
@@ -50,6 +56,7 @@ def build(name,custom=None):
              CARGO_PROFILE_RELEASE_OPT_LEVEL='2',CARGO_TARGET_DIR=str(work.resolve()/'target'))
     sp.run(['cargo','build','--release','--offline','-p','neoblender-render','--bin','physics_probe','-j','5'],cwd=out,env=env,check=True)
     shutil.copy(work/'target/release/physics_probe',work/name)
-    (work/(name+'.sha')).write_text(sp.check_output(['git','rev-parse',sha],text=True))
+    (work/(name+'.sha')).write_text(sha+'\n')
+    return adapter
 if __name__=='__main__':
     for name in sys.argv[1:] or refs: build(name)

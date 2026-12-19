@@ -1,3 +1,65 @@
+# NeoBlender 统一验收 · R2
+
+在任意待测分支的仓库根目录运行。脚本和被测代码可以分开放置。只取已提交的 Git 对象，原工作树、暂存区和未提交改动都不参与。标准入口是共享静帧 Metal 波前路径，互易性直接调用该提交的 CPU 闭包。使用 macOS、支持光追的 Metal、Xcode、Rust、Python 3.12+、NumPy、SciPy、Blender 5.x 和 shlock。先准备仓库锁定的 Cargo 依赖，编译时使用离线模式。可选暗部试验还需 OIDN。
+
+```sh
+git fetch origin refs/heads/explore/physics-audit:refs/remotes/origin/explore/physics-audit
+AUDIT=$(git rev-parse --show-toplevel)/.audit/tools
+mkdir -p "$AUDIT"
+git archive origin/explore/physics-audit bench/physics | tar -x -C "$AUDIT"
+python3 "$AUDIT/bench/physics/accept.py" --repo . --ref HEAD --profile both --out .audit/check-01
+```
+
+在审查分支可以直接执行下列命令。每次使用新的输出目录。单线默认测当前目录的 HEAD，换分支无需切换工作树。`--all` 使用七条本地远端跟踪引用，脚本不会自动 fetch。`--cycles-from .audit/core-01` 可从完整的前次输出复制同档参考，脚本会重新核对输入和参数。`--ref` 可重复指定。`--score` 用已保存的原始结果重新出表，不运行渲染或编译。
+
+```sh
+python3 bench/physics/accept.py --ref origin/explore/renderer-core --profile physics --out .audit/core-01
+python3 bench/physics/accept.py --ref HEAD --profile product --dark --out .audit/dark-01
+python3 bench/physics/accept.py --all --profile both --out .audit/all-01
+python3 bench/physics/accept.py --score --out .audit/all-01
+```
+
+在独立工具目录下也可通过绝对路径运行。脚本在工具目录的 `.audit` 里临时展开源码，复用 Cargo target。不要同时运行 R1 的 build.py。`--blender` 可指定可执行文件，默认 `/Applications/Blender.app/Contents/MacOS/Blender`。每组渲染自动执行 `lock.sh`。此机使用 `/Users/dereknee/Documents/flowith-space/.gpu-bench.lock`，其他机器可设置 `NB_BENCH_LOCK`。不要再套一层同一把锁。每次执行前清除环境中的 NB/HB 渲染开关，只保留锁位置。
+
+## 两档和能量对照
+
+| 配置 | 直接 / 间接钳制 | Filter Glossy | 总 / 漫反射 / 光泽 / 透射 | 用途 |
+|---|---|---|---|---|
+| `physics` | 0 / 0 | 0 | 12 / 4 / 12 / 12 | 物理参考，在审查补丁上另启用互易模型和灯端提议 |
+| `product` | 0 / 10 | 1 | 12 / 4 / 4 / 12 | 生产光路的原始线性输出 |
+| `control` | 0 / 0 | 1 | 12 / 4 / 4 / 12 | 只给产品档计量钳制损失，程序自动运行 |
+
+两边透明反弹 8，体积反弹 0，Blackman-Harris 宽 1.5。固定采样，关闭自适应和降噪。相机、三角形、灯、图幅、种子和每种子的样本预算共用同一份输入。Cornell 每边 2048 spp × 2，另八景每边 512 spp × 2。种子 233 与 9941。Cycles 使用 CPU、32 位线性 EXR，保存并回读实际设置。Neo 使用 Metal，拒绝 CPU 回退，取显示变换前的 RGB float32。相同种子编号不保证两个采样器产生相同光路。光滑镜面、玻璃及 Lambert 分别使用对应的 Cycles 着色节点，两个引擎的闭包、采样器和光源选择器实现仍有差别。这里不计时，不核发速度结论。
+
+钳制比例 = 100 × (1 − 全帧钳制后 RGB 总和 / 同种子关钳制 RGB 总和)。分母为零留空。按线性总量加权，保留符号。对比只改变钳制，光泽过滤与反弹数固定。物理档本身关闭钳制，该列按定义为零。比率是配对重放的净损失估计，不计被早退、过滤、有限反弹或降噪消去的能量。物理档和产品档直接相减混入其他变化，不能代替这个指标。
+
+`manifest.json` 冻结 SHA、探针摘要和适配方式。`native` 读取被测版本自己的开关。`settings-only` 只在临时副本接入上述钳制、光泽过滤和光泽深度设置，不移入任何修复或新采样逻辑。着色器结构变化、部分移植或未知上限会报错，更新 `adapter.py` 前先核对受影响的路径。只有共享静帧入口经过这套适配。各线私有的光子图、分层渲染、降噪和时域入口另做专项验收。
+
+## 如何判定
+
+每条线一个子目录，结果按档位分行。返回 0 表示所有所选检查通过，返回 1 需查看表或异常信息。输入、模式、样本、设备或参考不匹配会中止，不生成通过结论。
+
+| 文件 | 验收内容 |
+|---|---|
+| `checks.csv` | 45 项，阈值见 limit。白炉每项 ±1%，粗玻璃 ±2%，反射互易相对差 ≤0.1%。Cornell 总量 ±2%，全帧 NRMSE ≤6%，单通道 ≤3%，每个 16² 块 ≤6%。亮点、负数和非有限通道均为零 |
+| `cycles.csv` | 9 张图的双种子均值。相对能量偏差 ≤2%，含反射或折射焦散的 bounce、port2、port60 ≤5%，钳制比例差 ≤1 个百分点。空间误差单独要求全帧 NRMSE ≤6%。两种子差图 RMS 除二给出均值噪声的粗估 |
+| `energy.csv` | 逐输入的原值、关钳制对照、截去比例、负数和孤立像素数。只有共同九景有 Cycles 列 |
+| `needle.csv` | 128 spp，灯边长 0.04，功率保持不变。三种子的镜面项偏差各 ≤5%，孤立亮点、非有限、负值均为零 |
+| `pilot.csv` | 可选 `--dark`，单独跑内核 R48 参数。反照率 0.69 和 0.71 配平辐亮度，各跑三种子。原始 / 降噪的最差通道分别 ≤1.5%，两侧最差误差差距 ≤0.1 个百分点。仅在支持该内核参数的分支使用 |
+| `summary.csv` | 物理、均值、空间、亮点和可选暗部均通过才总通过。产品档仍显示所有物理损失。两边同样损失能量只能通过相对项 |
+
+`port2` 只积分首次穿透，是下界。`port60` 沿用 R1 焦散分支 2d02f92 三种子 512 spp 锐利参考的均值 0.10048889895，另列和 Cycles 的独立比较。直接调用的互易检查限同侧反射，未证明透射的伴随互易性。多次散射用双向对称的缺失能量乘积，粗玻璃将缺失量分到同侧反射。清漆在不透明介质上按顶层覆盖率分配能量，保留两侧透射和余弦加权归一化。这是能量模型近似。镜面灯端提议取最大理想金属三角形的平面和首个有效矩形灯，保留余弦半球分量，实际求交决定遮挡。曲面、多镜、多灯的降方差效果没有保证。
+
+## 移植和定位回归
+
+在 d940713 的内核上，依次移入 R1 的 `ff2dbc7 92781ca bb17d29`。P7 可单独 `git am "$AUDIT/bench/physics/ports/P7-d940713.patch"`。原始内核 8e5dc4d 用 `d432c1f`，两者选一。接着按顺序取 `dbae70a 805a829 905f918 9ae3446 5cfdbd6`。其他线先核对已有 delta、体积和生产控制路径。
+
+- `NB_PHYSICS_REFERENCE=1` 在 CPU 和 Metal 选择物理档。开关按进程读取，变更后启动新进程。
+- `NB_PHYSICS_UNCLAMPED=1` 只关闭间接钳制。`NB_PHYSICS_CONNECT=0` 可在物理档关闭镜面灯端提议做消融。
+- `NB_PHYSICS_REFERENCE=1 cargo test --offline -p neoblender-render --lib physics_ -- --include-ignored --nocapture` 执行专用 CPU 检查。脚本使用 Git 快照，不会把未提交的改动算成修复。
+
+---
+
 # Physics audit • R1
 
 The archive has three manifests. `start.txt` is the first build, `revisions.txt` updates two active branches, and `heads.txt` is the final seven-way snapshot. The last two changed heads have identical `crates` trees to the prior builds. R1 rebuilt and ran them anyway. `build.py` extracts each revision in a disposable directory. It adds a pre-display RGB float dump and calls the CPU closure from the same crate. The production and video probes use their branch APIs. No benchmark result is used as an input to the renderers.
