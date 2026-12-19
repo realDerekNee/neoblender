@@ -484,8 +484,7 @@ fn filter_offset(u: f32) -> f32 {
 
 #[inline]
 fn inv_dir(d: [f32; 3]) -> [f32; 3] {
-    let f = |x: f32| if x.abs() > 1e-12 { 1.0 / x } else { 1e12f32.copysign(x) };
-    [f(d[0]), f(d[1]), f(d[2])]
+    crate::bvh::ray_inverse(d)
 }
 
 struct Hit {
@@ -952,7 +951,7 @@ const LIGHT_MIX_FLOOR: f32 = 0.02;
 /// Returns 0.0 only when the light's contribution at `p` is guaranteed zero
 /// (behind a one-sided rect light or strictly outside a spotlight cone).
 #[inline]
-fn light_local_weight(ls: &LightSet, p: [f32; 3], idx: usize) -> f32 {
+pub(crate) fn light_local_weight(ls: &LightSet, p: [f32; 3], idx: usize) -> f32 {
     if Some(idx) == ls.env_entry {
         return ls.env_irrad;
     }
@@ -3343,37 +3342,15 @@ pub fn render_pathtrace_with_stats(
     (img, stats)
 }
 
-/// The path-traced picture before `look(...)` (applied by [`render_pathtrace_with_stats`] for stills and by the
-/// video writer per frame).
-fn render_pathtrace_traced(
+fn prepare_still(
     scene: &Scene,
     frame: &EvaluatedFrame,
     opts: &PathTraceOptions,
-) -> (ImageBuffer, PathTraceStats) {
-    let t0 = Instant::now();
-    let w = opts.width.max(1);
-    let h = opts.height.max(1);
-    let spp = opts.samples.max(1);
+    want_cpu_bvh: bool,
+    lap: impl Fn(&str, Instant),
+) -> (Ctx<'static>, crate::haze::CameraRays, f32, f32) {
+    let (w, h) = (opts.width.max(1), opts.height.max(1));
     let aspect = w as f64 / h as f64;
-    let win = Window::new(w, h, opts.window);
-
-    let dbg = neoblender_ir::envvar::var_os("DEBUG").is_some();
-    let lap = |what: &str, t: Instant| {
-        if dbg {
-            eprintln!("hb: {what:<14} {:7.2} ms", t.elapsed().as_secs_f64() * 1e3);
-        }
-    };
-    let mut device = opts.device.resolve();
-    // The NVIDIA kernels implement captured thickness; Metal does not yet.
-    #[cfg(feature = "cuda")]
-    let gpu_thin = crate::cuda_pt::available();
-    #[cfg(not(feature = "cuda"))]
-    let gpu_thin = false;
-    if scene.materials.values().any(|m| m.thickness.is_some()) && device != RenderDevice::Cpu && !gpu_thin {
-        eprintln!("neoblender: captured scene uses native CPU path (Metal thin transmission not implemented)");
-        device = RenderDevice::Cpu;
-    }
-    let want_cpu_bvh = device == RenderDevice::Cpu || !gpu_backend_available();
     let tp = Instant::now();
     let (tris, cpu_bvh, materials, obj_ids, scene_radius) = if want_cpu_bvh {
         let (bvh, materials, obj_ids) = Bvh::from_scene(scene, frame);
@@ -3459,8 +3436,8 @@ fn render_pathtrace_traced(
         half_w,
         half_h,
     };
-    let post_wanted = crate::haze::wanted(scene, &post_rays, w, h);
-    let mut ctx = Ctx {
+
+    let ctx = Ctx {
         tris,
         cpu_bvh,
         bvh4: OnceLock::new(),
@@ -3501,6 +3478,55 @@ fn render_pathtrace_traced(
         _p: std::marker::PhantomData,
     };
 
+    (ctx, post_rays, aperture, focus)
+}
+
+/// The path-traced picture before `look(...)` (applied by [`render_pathtrace_with_stats`] for stills and by the
+/// video writer per frame).
+fn render_pathtrace_traced(
+    scene: &Scene,
+    frame: &EvaluatedFrame,
+    opts: &PathTraceOptions,
+) -> (ImageBuffer, PathTraceStats) {
+    let t0 = Instant::now();
+    let w = opts.width.max(1);
+    let h = opts.height.max(1);
+    let spp = opts.samples.max(1);
+
+    let win = Window::new(w, h, opts.window);
+
+    let dbg = neoblender_ir::envvar::var_os("DEBUG").is_some();
+    let lap = |what: &str, t: Instant| {
+        if dbg {
+            eprintln!("hb: {what:<14} {:7.2} ms", t.elapsed().as_secs_f64() * 1e3);
+        }
+    };
+    let mut device = opts.device.resolve();
+    // The NVIDIA kernels implement captured thickness; Metal does not yet.
+    #[cfg(feature = "cuda")]
+    let gpu_thin = crate::cuda_pt::available();
+    #[cfg(not(feature = "cuda"))]
+    let gpu_thin = false;
+    if scene.materials.values().any(|m| m.thickness.is_some()) && device != RenderDevice::Cpu && !gpu_thin {
+        eprintln!("neoblender: captured scene uses native CPU path (Metal thin transmission not implemented)");
+        device = RenderDevice::Cpu;
+    }
+    let (mut ctx, post_rays, aperture, focus) = prepare_still(
+        scene,
+        frame,
+        opts,
+        device == RenderDevice::Cpu || !gpu_backend_available(),
+        lap,
+    );
+    let crate::haze::CameraRays {
+        eye: eye_f,
+        fwd: fwd_f,
+        right: right_f,
+        up: up_f,
+        half_w,
+        half_h,
+    } = post_rays;
+    let post_wanted = crate::haze::wanted(scene, &post_rays, w, h);
     let transmissive = ctx.mats.iter().any(|m| m.m.transmission > 1e-4);
     let seed = (opts.seed as u32) ^ ((opts.seed >> 32) as u32);
 
@@ -3527,7 +3553,7 @@ fn render_pathtrace_traced(
             focus,
         };
         let nn = denoise && pick_denoiser(true, spp, win.film_npx(), transmissive) == Denoiser::MetalNn;
-        match crate::metal_pt::render(&ctx, &cam, win, spp, seed, nn, opts.denoise_scale, adaptive) {
+        match crate::metal_pt::render(&ctx, &cam, win, spp, seed, nn, opts.denoise_scale, adaptive, None) {
             Ok(g) => {
                 pre_denoised = g.denoised.map(|v| PreDenoised {
                     hdr: v,
@@ -4357,20 +4383,18 @@ fn metal_nn_scaled(
 }
 
 #[allow(clippy::too_many_arguments)]
-fn finish_render(
+fn finish_hdr(
     opts: &PathTraceOptions,
     win: Window,
     spp: u32,
-    color: Vec<[f32; 3]>,
-    albedo: Vec<[f32; 3]>,
-    normal: Vec<[f32; 3]>,
+    color: std::borrow::Cow<'_, [[f32; 3]]>,
+    albedo: std::borrow::Cow<'_, [[f32; 3]]>,
+    normal: std::borrow::Cow<'_, [[f32; 3]]>,
     pre_denoised: Option<PreDenoised>,
     trace_ms: f64,
     device: &'static str,
     transmissive: bool,
-    bloom: Option<&neoblender_ir::BloomSettings>,
-    post: Option<&crate::haze::CameraPost>,
-) -> (ImageBuffer, PathTraceStats) {
+) -> (Vec<[f32; 3]>, PathTraceStats) {
     // Buffers cover the window (the whole frame unless a region is rendered).
     let (w, h) = (win.w, win.h);
     let wu = w as usize;
@@ -4398,7 +4422,7 @@ fn finish_render(
     let mut denoiser = "none";
     let mut denoise_ms = 0.0;
     let mut denoise_scale = None;
-    let mut final_hdr = if let Some(pre) = pre_denoised {
+    let final_hdr = if let Some(pre) = pre_denoised {
         // Denoised on the GPU right behind the trace (metal_pt::render / cuda_pt::render).
         denoiser = if device == "optix" { "optix" } else { "metal-nn" };
         denoise_ms = pre.ms;
@@ -4459,20 +4483,60 @@ fn finish_render(
             let bufs = DenoiseBuffers {
                 width: w,
                 height: h,
-                color,
-                albedo,
-                normal,
+                color: color.into_owned(),
+                albedo: albedo.into_owned(),
+                normal: normal.into_owned(),
                 depth: Vec::new(),
             };
             denoise_atrous(&bufs, 4)
         })
     } else {
-        color
+        color.into_owned()
     };
     if denoiser != "none" && denoise_ms == 0.0 {
         denoise_ms = t1.elapsed().as_secs_f64() * 1000.0;
     }
 
+    (
+        final_hdr,
+        PathTraceStats {
+            trace_ms,
+            denoise_ms,
+            denoiser,
+            device,
+            denoise_scale,
+        },
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn finish_render(
+    opts: &PathTraceOptions,
+    win: Window,
+    spp: u32,
+    color: Vec<[f32; 3]>,
+    albedo: Vec<[f32; 3]>,
+    normal: Vec<[f32; 3]>,
+    pre_denoised: Option<PreDenoised>,
+    trace_ms: f64,
+    device: &'static str,
+    transmissive: bool,
+    bloom: Option<&neoblender_ir::BloomSettings>,
+    post: Option<&crate::haze::CameraPost>,
+) -> (ImageBuffer, PathTraceStats) {
+    let (mut final_hdr, stats) = finish_hdr(
+        opts,
+        win,
+        spp,
+        color.into(),
+        albedo.into(),
+        normal.into(),
+        pre_denoised,
+        trace_ms,
+        device,
+        transmissive,
+    );
+    let (w, h) = (win.w, win.h);
     if let Some(post) = post {
         post.apply(&mut final_hdr);
     }
@@ -4480,6 +4544,26 @@ fn finish_render(
     if let Some(bloom) = bloom.filter(|_| win == Window::full(win.film_w, win.film_h)) {
         crate::bloom::apply(&mut final_hdr, w as usize, h as usize, bloom);
     }
+    (to_image(opts, w, h, &final_hdr), stats)
+}
+
+pub(crate) fn display_hdr(
+    opts: &PathTraceOptions,
+    hdr: &[[f32; 3]],
+    bloom: Option<&neoblender_ir::BloomSettings>,
+) -> ImageBuffer {
+    let (w, h) = (opts.width.max(1), opts.height.max(1));
+    if let Some(bloom) = bloom {
+        let mut tmp = hdr.to_vec();
+        crate::bloom::apply(&mut tmp, w as usize, h as usize, bloom);
+        to_image(opts, w, h, &tmp)
+    } else {
+        to_image(opts, w, h, hdr)
+    }
+}
+
+fn to_image(opts: &PathTraceOptions, w: u32, h: u32, final_hdr: &[[f32; 3]]) -> ImageBuffer {
+    let wu = w as usize;
     let mut img = ImageBuffer::new(w, h, [0, 0, 0, 255]);
     let view = opts.view;
     let exposure = opts.exposure;
@@ -4489,16 +4573,117 @@ fn finish_render(
             row[x * 4..x * 4 + 4].copy_from_slice(&p);
         }
     });
-    (
-        img,
-        PathTraceStats {
-            trace_ms,
-            denoise_ms,
-            denoiser,
-            device,
-            denoise_scale,
-        },
-    )
+    img
+}
+
+pub(crate) fn relight_hdr(
+    frame: &crate::HdrFrame,
+    mixed: Vec<[f32; 3]>,
+) -> Result<(Vec<[f32; 3]>, PathTraceStats), String> {
+    let opts = &frame.opts;
+    if mixed.iter().flatten().any(|v| !v.is_finite()) {
+        return Err("non-finite radiance after mixing".into());
+    }
+    Ok(finish_hdr(
+        opts,
+        Window::full(frame.width, frame.height),
+        opts.samples.max(1),
+        mixed.into(),
+        frame.albedo.as_slice().into(),
+        frame.normal.as_slice().into(),
+        None,
+        0.,
+        frame.stats.device,
+        frame.transmissive,
+    ))
+}
+
+#[cfg(not(target_os = "macos"))]
+pub(crate) fn capture_hdr(
+    _: &Scene,
+    _: &EvaluatedFrame,
+    _: &PathTraceOptions,
+    plan: crate::lightmix::GroupPlan,
+) -> Result<crate::HdrFrame, String> {
+    let _ = (plan.names, plan.indices);
+    Err("LightMix currently requires Metal".into())
+}
+
+#[cfg(target_os = "macos")]
+pub(crate) fn capture_hdr(
+    scene: &Scene,
+    frame: &EvaluatedFrame,
+    opts: &PathTraceOptions,
+    plan: crate::lightmix::GroupPlan,
+) -> Result<crate::HdrFrame, String> {
+    let t = Instant::now();
+    if opts.device.resolve() == RenderDevice::Cpu || scene.materials.values().any(|m| m.thickness.is_some()) {
+        return Err("LightMix requires a Metal-compatible scene and device".into());
+    }
+    let (ctx, cam, aperture, focus) = prepare_still(scene, frame, opts, false, |_, _| {});
+    let (width, height) = (opts.width.max(1), opts.height.max(1));
+    if crate::haze::wanted(scene, &cam, width, height) {
+        return Err("LightMix cannot separate camera-space haze or sun-disc post effects".into());
+    }
+    let transmissive = ctx.mats.iter().any(|m| m.m.transmission > 1e-4);
+    let win = Window::full(width, height);
+    let camera = crate::metal_pt::Camera {
+        eye: cam.eye,
+        fwd: cam.fwd,
+        right: cam.right,
+        up: cam.up,
+        half_w: cam.half_w,
+        half_h: cam.half_h,
+        aperture,
+        focus,
+    };
+    let seed = (opts.seed as u32) ^ ((opts.seed >> 32) as u32);
+    let spp = opts.samples.max(1);
+    let denoise = opts.denoise && width >= 4 && height >= 4 && !denoise_disabled_by_env();
+    let adaptive = crate::adaptive::Adaptive::for_still(spp, denoise);
+    let nn = denoise && pick_denoiser(true, spp, win.film_npx(), transmissive) == Denoiser::MetalNn;
+    let g = crate::metal_pt::render(
+        &ctx,
+        &camera,
+        win,
+        spp,
+        seed,
+        nn,
+        opts.denoise_scale,
+        adaptive,
+        Some(&plan),
+    )?;
+    let pre = g.denoised.map(|hdr| PreDenoised {
+        hdr,
+        ms: g.denoise_ms,
+        scale: g.denoise_scale,
+    });
+    let trace_ms = t.elapsed().as_secs_f64() * 1000. - g.denoise_ms;
+    let (beauty, stats) = finish_hdr(
+        opts,
+        win,
+        spp,
+        g.color.as_slice().into(),
+        g.albedo.as_slice().into(),
+        g.normal.as_slice().into(),
+        pre,
+        trace_ms,
+        "metal",
+        transmissive,
+    );
+    Ok(crate::HdrFrame {
+        width,
+        height,
+        beauty,
+        raw: g.color,
+        albedo: g.albedo,
+        normal: g.normal,
+        depth: g.depth,
+        groups: plan.names.into_iter().zip(g.groups).collect(),
+        stats,
+        opts: opts.clone(),
+        transmissive,
+    })
 }
 
 /// Cumulative metrics from an incremental multi-frame animation sequence render.
@@ -4617,6 +4802,8 @@ pub(crate) enum PendingAnimFrame {
 /// Moving this to a worker lets frame N+1 trace while frame N is temporally filtered and encoded.
 pub(crate) struct AnimPostprocess {
     #[cfg(any(target_os = "macos", feature = "cuda"))]
+    display: (ViewTransform, f32),
+    #[cfg(any(target_os = "macos", feature = "cuda"))]
     temporal: Option<crate::temporal::TemporalFilter>,
     #[cfg(target_os = "macos")]
     metal_post: Option<crate::metal_post::MetalPost>,
@@ -4635,6 +4822,8 @@ pub(crate) struct AnimPostprocess {
 impl AnimPostprocess {
     fn new(_width: u32, _height: u32, _temporal_stability: bool, _metal_session: bool) -> Self {
         Self {
+            #[cfg(any(target_os = "macos", feature = "cuda"))]
+            display: (ViewTransform::AgX, 0.),
             #[cfg(any(target_os = "macos", feature = "cuda"))]
             temporal: _temporal_stability
                 .then(|| crate::temporal::TemporalFilter::new(_width as usize, _height as usize)),
@@ -4730,7 +4919,7 @@ impl AnimPostprocess {
         let mut img = ImageBuffer::new(self.width, self.height, [0, 0, 0, 255]);
         img.rgba.par_chunks_mut(wu * 4).enumerate().for_each(|(y, row)| {
             for x in 0..wu {
-                let p = display_rgba8(final_hdr[y * wu + x], ViewTransform::AgX, 0.0);
+                let p = display_rgba8(final_hdr[y * wu + x], self.display.0, self.display.1);
                 row[x * 4..x * 4 + 4].copy_from_slice(&p);
             }
         });
@@ -4770,7 +4959,7 @@ impl AnimPostprocess {
         let mut img = ImageBuffer::new(self.width, self.height, [0, 0, 0, 255]);
         img.rgba.par_chunks_mut(wu * 4).enumerate().for_each(|(y, row)| {
             for x in 0..wu {
-                let p = display_rgba8(final_hdr[y * wu + x], ViewTransform::AgX, 0.0);
+                let p = display_rgba8(final_hdr[y * wu + x], self.display.0, self.display.1);
                 row[x * 4..x * 4 + 4].copy_from_slice(&p);
             }
         });
@@ -4801,6 +4990,7 @@ pub struct AnimSequenceRenderer {
     cuda: Option<crate::cuda_pt::GpuAnimSession>,
     device: RenderDevice,
     temporal_enabled: bool,
+    display: (ViewTransform, f32),
     postprocess: Option<AnimPostprocess>,
     width: u32,
     height: u32,
@@ -5006,6 +5196,7 @@ impl AnimSequenceRenderer {
             cuda,
             device,
             temporal_enabled: temporal_stability,
+            display: (ViewTransform::AgX, 0.),
             postprocess,
             width: w,
             height: h,
@@ -5018,6 +5209,35 @@ impl AnimSequenceRenderer {
                 ..Default::default()
             },
         }
+    }
+
+    /// Select the same display transform and exposure as a still. Apply before
+    /// the first frame. Temporal history remains in scene-linear space.
+    pub fn with_display(mut self, view: ViewTransform, exposure: f32) -> Self {
+        self.display = (view, exposure);
+        #[cfg(target_os = "macos")]
+        if self
+            .zero_copy_post
+            .as_mut()
+            .is_some_and(|p| !p.set_display(view, exposure))
+        {
+            self.zero_copy_post = None;
+            self.postprocess = Some(AnimPostprocess::new(
+                self.width,
+                self.height,
+                self.temporal_enabled,
+                false,
+            ));
+        }
+        #[cfg(any(target_os = "macos", feature = "cuda"))]
+        if let Some(post) = &mut self.postprocess {
+            post.display = self.display;
+            #[cfg(target_os = "macos")]
+            if post.metal_post.as_mut().is_some_and(|p| !p.set_display(view, exposure)) {
+                post.metal_post = None;
+            }
+        }
+        self
     }
 
     /// Render one frame of the sequence. Pass `shutter_subframes` (1..N frames spanning `[t, t + shutter]`)
@@ -5048,6 +5268,8 @@ impl AnimSequenceRenderer {
                     samples: self.samples,
                     denoise: self.denoise,
                     device: RenderDevice::Cpu,
+                    view: self.display.0,
+                    exposure: self.display.1,
                     ..Default::default()
                 },
             );
@@ -5297,6 +5519,8 @@ impl AnimSequenceRenderer {
             denoise: self.denoise,
             seed: seed as u64,
             device: self.device,
+            view: self.display.0,
+            exposure: self.display.1,
             ..PathTraceOptions::default()
         };
         let start = Instant::now();
@@ -5380,6 +5604,7 @@ impl AnimSequenceRenderer {
                     self.denoise,
                     is_last,
                     need_aovs,
+                    self.display == (ViewTransform::AgX, 0.),
                     &cam_main,
                 ) {
                     Ok(Some(out)) => result_gpu = Some(out),
@@ -5420,6 +5645,7 @@ impl AnimSequenceRenderer {
                     self.denoise,
                     true,
                     need_aovs,
+                    self.display == (ViewTransform::AgX, 0.),
                     &cam_main,
                 ) {
                     Ok(out) => result_gpu = out,
@@ -5515,5 +5741,78 @@ fn anim_ctx<'a>(scene: &Scene, inc: &crate::bvh::IncrementalSceneTris, h: u32) -
         fog_color: scene.environment.fog_color,
         fog_anisotropy: scene.environment.fog_anisotropy.clamp(-0.95, 0.95),
         _p: std::marker::PhantomData,
+    }
+}
+
+#[cfg(test)]
+mod core_di_tests {
+    use super::*;
+    #[test]
+    fn core_discrete_light_support_and_integral() {
+        assert_eq!(crate::light_grid::mode(16, true), 0);
+        let mut scene = Scene::new();
+        for i in 0..36 {
+            scene.lights.push(neoblender_ir::Light {
+                id: i.to_string(),
+                energy: if i == 4 { 1000. } else { 1. },
+                color: [1.; 3],
+                kind: LightKind::Point {
+                    position: [(i % 6) as f64, (i / 6) as f64, 1.],
+                    radius: 0.,
+                },
+            });
+        }
+        let env = cached_env_map(&scene.environment);
+        let ls = build_lights(&scene, &[], 4., &[], &env);
+        let grid = crate::light_grid::build(&ls);
+        let n = ls.sel_pdf.len();
+        let mut rows = 0;
+        for row in grid[8..].chunks_exact(n + 1) {
+            assert_eq!((row[0], row[n]), (0., 1.));
+            let mut integral = 0f64;
+            for (i, q) in row.windows(2).enumerate() {
+                let prob = q[1] - q[0];
+                assert!(prob > 0. && prob.is_finite());
+                let base = ls.sel_pdf[i];
+                integral += f64::from(prob * (base / prob) / base * (i + 1) as f32);
+            }
+            assert!((integral - (n * (n + 1) / 2) as f64).abs() < 0.0001);
+            rows += 1;
+        }
+        assert_eq!(rows, (grid[3] as usize).pow(3));
+        let row = &grid[8..8 + n + 1];
+        let mut freq = vec![0; n];
+        let mut estimate = 0.;
+        for k in 0..65536 {
+            let mut sampler = Sampler::new(3, 9, 17, k);
+            let u = sampler.next4()[0];
+            let mut total = 0.;
+            let mut picked = 0;
+            for j in 0..4 {
+                let uk = (((u * 16777216.) as u32) ^ (j << 22)) as f32 / 16777216.;
+                let i = find_cdf(row, uk);
+                if j == 0 {
+                    freq[i] += 1;
+                }
+                let w = 1. / (row[i + 1] - row[i]);
+                total += w;
+                if j == 0 || sampler.next1() * total < w {
+                    picked = i;
+                }
+            }
+            estimate += f64::from(total) * (picked + 1) as f64 / 4.;
+        }
+        // A prefix cuts at most one Sobol stratum. An interior interval cuts two.
+        let mut prefix = 0;
+        for (i, hits) in freq.into_iter().enumerate() {
+            prefix += hits;
+            assert!((prefix as f32 - 65536. * row[i + 1]).abs() <= 1.);
+        }
+        let exact = (n * (n + 1) / 2) as f64;
+        assert!(
+            (estimate / (65536. * exact) - 1.).abs() < 0.015,
+            "{}",
+            estimate / (65536. * exact)
+        );
     }
 }

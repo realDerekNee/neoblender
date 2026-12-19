@@ -161,6 +161,14 @@ fn half_area(bmin: [f32; 3], bmax: [f32; 3]) -> f32 {
 
 const SAH_BINS: usize = 12;
 
+// A 1e12 sentinel for parallel directions can truncate a long ray inside
+// a narrow slab. Saturate only reciprocals that would be infinite. This
+// preserves the sign of -0 and avoids zero times infinity at slab endpoints.
+#[inline]
+pub(crate) fn ray_inverse(d: [f32; 3]) -> [f32; 3] {
+    d.map(|x| x.recip().clamp(-f32::MAX, f32::MAX))
+}
+
 impl Bvh {
     pub fn empty() -> Self {
         Self {
@@ -170,6 +178,19 @@ impl Bvh {
     }
 
     pub fn build(raw_tris: Vec<PackedTri>) -> Self {
+        if crate::renderer_core_enabled() {
+            Self::build_core(raw_tris)
+        } else {
+            Self::build_impl::<false>(raw_tris)
+        }
+    }
+
+    /// Parallel triangle SAH and conservative bounds for the optional renderer.
+    pub fn build_core(raw_tris: Vec<PackedTri>) -> Self {
+        Self::build_impl::<true>(raw_tris)
+    }
+
+    fn build_impl<const CORE: bool>(raw_tris: Vec<PackedTri>) -> Self {
         if raw_tris.is_empty() {
             return Self::empty();
         }
@@ -196,7 +217,10 @@ impl Bvh {
             tri_count: n as u32,
         });
 
-        Self::subdivide(0, 0, n, &mut prims, &mut nodes);
+        // Modified from Rattle fast/src/plan.rt (Anthropic PBC, 2026, Apache-2.0).
+        // See THIRD_PARTY_NOTICES.md. A split owns disjoint slices, with one
+        // temporary node arena for the right child only when both jobs are large.
+        Self::subdivide::<CORE>(0, 0, &mut prims, &mut nodes, 0, n / 256 + 1000);
 
         // Reorder triangles into contiguous leaf order for cache locality
         let mut ordered = Vec::with_capacity(n);
@@ -207,13 +231,21 @@ impl Bvh {
         Self { nodes, tris: ordered }
     }
 
-    fn subdivide(node_idx: usize, start: usize, count: usize, prims: &mut [BuildPrim], nodes: &mut Vec<BvhNode>) {
+    fn subdivide<const CORE: bool>(
+        node_idx: usize,
+        start: usize,
+        prims: &mut [BuildPrim],
+        nodes: &mut Vec<BvhNode>,
+        depth: usize,
+        threshold: usize,
+    ) {
+        let count = prims.len();
         let mut bmin = [f32::INFINITY; 3];
         let mut bmax = [f32::NEG_INFINITY; 3];
         let mut cmin = [f32::INFINITY; 3];
         let mut cmax = [f32::NEG_INFINITY; 3];
 
-        for p in &prims[start..start + count] {
+        for p in prims.iter() {
             bmin = min3(bmin, p.bmin);
             bmax = max3(bmax, p.bmax);
             cmin = min3(cmin, p.centroid);
@@ -222,6 +254,16 @@ impl Bvh {
 
         nodes[node_idx].aabb_min = bmin;
         nodes[node_idx].aabb_max = bmax;
+        if CORE {
+            // A signed-zero component on a slab face would otherwise give
+            // t_far = 0 for rays entering the other axes at positive t.
+            // Pad the traversal bounds only, keeping SAH and leaf order stable.
+            for a in 0..3 {
+                let e = 4. * f32::EPSILON * bmin[a].abs().max(bmax[a].abs()).max(0.001);
+                nodes[node_idx].aabb_min[a] -= e;
+                nodes[node_idx].aabb_max[a] += e;
+            }
+        }
 
         if count <= 2 {
             nodes[node_idx].left_or_first = start as u32;
@@ -235,16 +277,31 @@ impl Bvh {
         let mut best_axis = 0usize;
         let mut best_split_pos = 0.0f32;
 
+        // Fuse the three binning passes on large nodes. Small nodes often
+        // have a degenerate axis, so keep the cheap scalar path for them.
+        let fused = CORE && count >= 128;
+        let mut all = [[Bin::EMPTY; SAH_BINS]; 3];
+        if fused {
+            let scales: [f32; 3] = std::array::from_fn(|a| SAH_BINS as f32 / (cmax[a] - cmin[a]).max(1e-6));
+            for p in prims.iter() {
+                for a in 0..3 {
+                    let b = (((p.centroid[a] - cmin[a]) * scales[a]) as usize).min(SAH_BINS - 1);
+                    all[a][b].grow(p.bmin, p.bmax);
+                }
+            }
+        }
         for axis in 0..3 {
             let extent = cmax[axis] - cmin[axis];
             if extent < 1e-6 {
                 continue;
             }
-            let mut bins = [Bin::EMPTY; SAH_BINS];
-            let scale = (SAH_BINS as f32) / extent;
-            for p in &prims[start..start + count] {
-                let b = (((p.centroid[axis] - cmin[axis]) * scale) as usize).min(SAH_BINS - 1);
-                bins[b].grow(p.bmin, p.bmax);
+            let bins = &mut all[axis];
+            if !fused {
+                let scale = (SAH_BINS as f32) / extent;
+                for p in prims.iter() {
+                    let b = (((p.centroid[axis] - cmin[axis]) * scale) as usize).min(SAH_BINS - 1);
+                    bins[b].grow(p.bmin, p.bmax);
+                }
             }
 
             let mut left_area = [0.0f32; SAH_BINS - 1];
@@ -283,8 +340,10 @@ impl Bvh {
             return;
         }
 
-        let mid = if best_cost.is_finite() {
-            let slice = &mut prims[start..start + count];
+        // After 28 arbitrary cuts force balanced halves. u32 triangle counts
+        // need at most 32 more levels, below the binary stack's 64 slots.
+        let mid = if best_cost.is_finite() && (!CORE || depth < 28) {
+            let slice = &mut *prims;
             let mut i = 0usize;
             let mut j = count;
             while i < j {
@@ -321,8 +380,28 @@ impl Bvh {
         nodes[node_idx].left_or_first = left_idx as u32;
         nodes[node_idx].tri_count = 0;
 
-        Self::subdivide(left_idx, start, left_count, prims, nodes);
-        Self::subdivide(left_idx + 1, mid, right_count, prims, nodes);
+        let (left, right) = prims.split_at_mut(left_count);
+        if CORE && left_count.min(right_count) > threshold {
+            let mut more = Vec::with_capacity(right_count * 2);
+            more.push(dummy);
+            rayon::join(
+                || Self::subdivide::<CORE>(left_idx, start, left, nodes, depth + 1, threshold),
+                || Self::subdivide::<CORE>(0, mid, right, &mut more, depth + 1, threshold),
+            );
+            // The right root's sibling slot is already reserved. Only interior
+            // pointers refer to the local arena. Leaf offsets are global.
+            let shift = (nodes.len() - 1) as u32;
+            for node in &mut more {
+                if node.tri_count == 0 {
+                    node.left_or_first += shift;
+                }
+            }
+            nodes[left_idx + 1] = more[0];
+            nodes.extend_from_slice(&more[1..]);
+        } else {
+            Self::subdivide::<CORE>(left_idx, start, left, nodes, depth + 1, threshold);
+            Self::subdivide::<CORE>(left_idx + 1, mid, right, nodes, depth + 1, threshold);
+        }
     }
 
     /// Build BVH, material palette, and object ID table from a `Scene` and `EvaluatedFrame`.
@@ -337,23 +416,7 @@ impl Bvh {
         if self.nodes.is_empty() {
             return None;
         }
-        let inv_dir = [
-            if dir[0].abs() > 1e-12 {
-                1.0 / dir[0]
-            } else {
-                1e12f32.copysign(dir[0])
-            },
-            if dir[1].abs() > 1e-12 {
-                1.0 / dir[1]
-            } else {
-                1e12f32.copysign(dir[1])
-            },
-            if dir[2].abs() > 1e-12 {
-                1.0 / dir[2]
-            } else {
-                1e12f32.copysign(dir[2])
-            },
-        ];
+        let inv_dir = ray_inverse(dir);
 
         if intersect_aabb_dist(&self.nodes[0], origin, inv_dir, t_min, t_max).is_none() {
             return None;
@@ -430,23 +493,7 @@ impl Bvh {
         if self.nodes.is_empty() {
             return false;
         }
-        let inv_dir = [
-            if dir[0].abs() > 1e-12 {
-                1.0 / dir[0]
-            } else {
-                1e12f32.copysign(dir[0])
-            },
-            if dir[1].abs() > 1e-12 {
-                1.0 / dir[1]
-            } else {
-                1e12f32.copysign(dir[1])
-            },
-            if dir[2].abs() > 1e-12 {
-                1.0 / dir[2]
-            } else {
-                1e12f32.copysign(dir[2])
-            },
-        ];
+        let inv_dir = ray_inverse(dir);
 
         if intersect_aabb_dist(&self.nodes[0], origin, inv_dir, t_min, t_max).is_none() {
             return false;
@@ -512,23 +559,7 @@ impl Bvh {
         if self.nodes.is_empty() {
             return [1.0, 1.0, 1.0];
         }
-        let inv_dir = [
-            if dir[0].abs() > 1e-12 {
-                1.0 / dir[0]
-            } else {
-                1e12f32.copysign(dir[0])
-            },
-            if dir[1].abs() > 1e-12 {
-                1.0 / dir[1]
-            } else {
-                1e12f32.copysign(dir[1])
-            },
-            if dir[2].abs() > 1e-12 {
-                1.0 / dir[2]
-            } else {
-                1e12f32.copysign(dir[2])
-            },
-        ];
+        let inv_dir = ray_inverse(dir);
 
         if intersect_aabb_dist(&self.nodes[0], origin, inv_dir, t_min, t_max).is_none() {
             return [1.0, 1.0, 1.0];

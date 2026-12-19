@@ -10,7 +10,8 @@ use crate::bvh::{Bvh, PackedTri};
 use std::mem::MaybeUninit;
 
 const EMPTY: u32 = u32::MAX;
-const STACK: usize = 128;
+// At most three pending siblings per level. Core builds cap binary depth at 60.
+const STACK: usize = 192;
 
 #[repr(C, align(64))]
 #[derive(Clone, Copy)]
@@ -95,22 +96,25 @@ impl Bvh4 {
         let me = nodes.len();
         nodes.push(Node4::empty());
         let l = b.nodes[bi].left_or_first as usize;
-        let mut kids: Vec<usize> = vec![l, l + 1];
+        let mut kids = [l, l + 1, 0, 0];
+        let mut used = 2;
         // open the largest inner child until there are four slots
-        while kids.len() < 4 {
-            let pick = kids
+        while used < 4 {
+            let pick = kids[..used]
                 .iter()
                 .enumerate()
                 .filter(|(_, &k)| b.nodes[k].tri_count == 0)
                 .max_by(|a, c| half_area(&b.nodes[*a.1]).total_cmp(&half_area(&b.nodes[*c.1])))
                 .map(|(i, _)| i);
             let Some(i) = pick else { break };
-            let k = kids.remove(i);
+            let k = kids[i];
             let kl = b.nodes[k].left_or_first as usize;
-            kids.insert(i, kl + 1);
-            kids.insert(i, kl);
+            kids.copy_within(i + 1..used, i + 2);
+            kids[i] = kl;
+            kids[i + 1] = kl + 1;
+            used += 1;
         }
-        for (slot, &k) in kids.iter().enumerate() {
+        for (slot, &k) in kids[..used].iter().enumerate() {
             let bn = b.nodes[k];
             if bn.tri_count > 0 {
                 Self::set_slot(&mut nodes[me], slot, &bn, bn.left_or_first, bn.tri_count);
@@ -443,5 +447,100 @@ mod tests {
             assert!((tr - want).abs() < 1e-6, "{tr} vs {want} ({cnt})");
         }
         assert!(hits > 500, "too few hits {hits}");
+    }
+
+    #[test]
+    fn core_parallel_partition_and_visibility() {
+        // The oracle is a full scan, independent of both BVH traversals.
+        for (count, seed) in [(0, 3), (1, 7), (121, 17), (16_384, 31)] {
+            let mut src = soup(count, seed);
+            for (i, t) in src.iter_mut().enumerate() {
+                t.obj_idx = i as u32;
+            }
+            let tree = Bvh::build_core(src);
+            let mut ids = tree.tris.iter().map(|t| t.obj_idx).collect::<Vec<_>>();
+            ids.sort_unstable();
+            assert!(ids.into_iter().eq(0..count as u32));
+            fn walk(b: &Bvh, i: usize, first: usize, depth: usize) -> usize {
+                assert!(depth < 64);
+                let n = &b.nodes[i];
+                if n.tri_count > 0 {
+                    assert_eq!(first, n.left_or_first as usize);
+                    let end = first + n.tri_count as usize;
+                    for t in &b.tris[first..end] {
+                        let (lo, hi) = t.aabb();
+                        for a in 0..3 {
+                            assert!(lo[a] >= n.aabb_min[a] && hi[a] <= n.aabb_max[a]);
+                        }
+                    }
+                    return end;
+                }
+                let l = n.left_or_first as usize;
+                assert!(l > i);
+                for child in &b.nodes[l..=l + 1] {
+                    for a in 0..3 {
+                        assert!(child.aabb_min[a] >= n.aabb_min[a] && child.aabb_max[a] <= n.aabb_max[a]);
+                    }
+                }
+                let mid = walk(b, l, first, depth + 1);
+                walk(b, l + 1, mid, depth + 1)
+            }
+            if count > 0 {
+                assert_eq!(walk(&tree, 0, 0, 0), count);
+            }
+            let wide = Bvh4::from_bvh(&tree);
+            for k in 0..512 {
+                let [x, y, z, r] = crate::sampler::Sampler::new(k, 9, seed, k).next4();
+                let o = [x * 12. - 6., y * 12. - 6., 6.];
+                let d = if k % 2 == 0 {
+                    [0., -0., -1.]
+                } else {
+                    [z - 0.5, r - 0.5, -1.]
+                };
+                let inv = crate::bvh::ray_inverse(d);
+                let limit = 1. + 11. * r;
+                let expected = tree
+                    .tris
+                    .iter()
+                    .filter_map(|t| intersect_tri(t, o, d, 1e-5, limit))
+                    .map(|p| p.0)
+                    .min_by(f32::total_cmp);
+                assert_eq!(tree.intersect(o, d, 1e-5, limit).map(|p| p.t), expected);
+                assert_eq!(tree.occluded(o, d, 1e-5, limit), expected.is_some());
+                assert_eq!(wide.intersect(o, d, inv, limit, u32::MAX).map(|p| p.0), expected);
+                let shadow = wide.transmittance(o, d, inv, limit, u32::MAX, u32::MAX, 8, |_, _| 0.);
+                assert_eq!(shadow == 0., expected.is_some());
+            }
+        }
+    }
+
+    #[test]
+    fn core_parallel_rays_on_slab_faces() {
+        let mut t = soup(1, 4)[0];
+        for scale in [0.001, 1., 1000.] {
+            t.v0 = [0., 0., 0.];
+            t.e1 = [scale, 0., 0.];
+            t.e2 = [0., scale, 0.];
+            let b = Bvh::build_core(vec![t; 4097]); // coincident centroids
+            let wide = Bvh4::from_bvh(&b);
+            for x in [0., scale] {
+                for zero in [0f32, -0.] {
+                    let d = [zero, 0., -1.];
+                    let o = [x, 0., scale];
+                    let inv = crate::bvh::ray_inverse(d);
+                    // At this range even the previous padded 1e12 slab runs out.
+                    let distant = [0., 0., 10_000_000.];
+                    assert!(b.occluded(distant, d, 1e-5, 2e7));
+                    assert!(wide.intersect(distant, d, inv, 2e7, u32::MAX).is_some());
+                    assert!(b.occluded(o, d, 1e-5, 2. * scale));
+                    assert!(wide.intersect(o, d, inv, 2. * scale, u32::MAX).is_some());
+                    assert_eq!(
+                        wide.transmittance(o, d, inv, 2. * scale, u32::MAX, u32::MAX, 8, |_, _| 0.),
+                        0.
+                    );
+                    assert!(!b.occluded(o, d, 1e-5, 0.5 * scale));
+                }
+            }
+        }
     }
 }

@@ -31,6 +31,8 @@ constant bool FC_HAS_TRANSMISSION [[function_constant(2)]];
 constant bool FC_HAS_TEXTURE [[function_constant(3)]];
 constant bool FC_HAS_RASTER [[function_constant(4)]];
 constant bool FC_ADAPTIVE [[function_constant(5)]];
+constant bool FC_LIGHTMIX [[function_constant(6)]];
+constant bool FC_GRID [[function_constant(7)]];
 
 struct Params {
     uint width, height, sample_start, sample_count;
@@ -55,7 +57,7 @@ struct Params {
     uint win_x, win_y, film_w, film_h;
     // Wavefront passes of a region render: samples are added to the accumulators in groups of this many (the full
     // frame's pass size); 0 = the whole pass at once.
-    uint sample_group, pad_g0, pad_g1, pad_g2;
+    uint sample_group, pad_g0, group_count, pad_g2;
 };
 
 // Frame pixel of buffer pixel `p`, and the frame size the camera spans (see Params).
@@ -70,7 +72,7 @@ struct TriV { float4 v0, e1, e2; };
 // base = (rgb, roughness); p1 = (metallic, ior, transmission, coat); p2 = (coat_rough, transparency, bump_strength, bump_distance)
 struct MatG { float4 base, p1, p2, emis, color2; uint proc; float pscale; float pa; uint flags; };
 // kind 0 rect: a=(c, lu) b=(u, lv) c=(v,0) d=(n,0); kind 1 point/spot: a=(p, r) b=(axis, cos_half) c=(smooth,..); kind 2 sun: a=(d, cos_half) b=(t,0) c=(bt,0)
-struct LightG { uint kind, has_spot, pad0, pad1; float4 a, b, c, d, le; };
+struct LightG { uint kind, has_spot, group, pad1; float4 a, b, c, d, le; };
 struct MeshL { uint tri; float area; float pm; uint pad1; float4 le; };
 
 struct ImageDescG { uint4 info; float4 row0,row1; };
@@ -101,6 +103,8 @@ struct Ctx {
     device const TexMatG *texmats;
     device const TexTriG *uvs;
     device const TexSceneG *texscene;
+    uint simd_width;
+    device float4 *layers; // this pixel of plane zero (world), only for FC_LIGHTMIX
 };
 
 // ------------------------------------------------------------------------------------------------
@@ -1101,7 +1105,7 @@ inline bool rect_intersect(float3 o, float3 d, float3 cc, float3 u, float3 v, fl
     return fabs(dot(q, u)) <= lu * 0.5f && fabs(dot(q, v)) <= lv * 0.5f;
 }
 
-struct LightSample { float3 dir; float dist; float3 le; float pdf; bool mis; };
+struct LightSample { float3 dir; float dist; float3 le; float pdf; bool mis; uint group; };
 
 constant uint MAX_LOCAL_LIGHTS = 16u;
 constant float LIGHT_MIX_FLOOR = 0.02f;
@@ -1221,10 +1225,81 @@ inline bool select_light(thread const Ctx &c, float3 p, float u, thread uint &ou
     return false;
 }
 
-inline bool sample_light(thread const Ctx &c, float3 p, float4 u, thread LightSample &out) {
-    uint idx = 0u;
-    float psel = 0.0f;
-    if (!select_light(c, p, u.x, idx, psel)) return false;
+// World-space light distribution shared by all paths in a cell. The original
+// selection PDF still defines a partition of unity with BSDF hits. We correct
+// the light sample's radiance separately, so a ray offset cannot change the
+// MIS weight at a cell boundary. See light_grid.rs for the CDF layout.
+inline uint rect_end(constant Params &p) {
+    return p.light_irrad.z > 0.f ? uint(p.light_irrad.z)-1u : p.n_lights;
+}
+
+// Positive even if the emitter's centre is behind the horizon. The proxy
+// only affects variance. The actual BSDF and visibility are evaluated once.
+inline float reservoir_target(thread const Ctx &c,float3 p,float3 normal,uint i) {
+    float g=light_local_weight(c,p,i);
+    if (i<c.P->n_lights && c.lights[i].kind!=2u) {
+        float3 to=c.lights[i].a.xyz-p;
+        g*=0.05f+fabs(dot(normal,to))*rsqrt(max(dot(to,to),1.e-12f));
+    }
+    return max(g,1.e-12f);
+}
+
+inline uint grid_light(thread const Ctx &c,float3 p,float3 normal,float u,uint seed,uint mode,bool primary,
+                       thread float &correction) {
+    uint count=mode&255u;
+    device const float *data=c.sel_cdf;
+    uint dim=uint(data[3]);
+    float3 lo=float3(data[0], data[1], data[2]), scale=float3(data[4], data[5], data[6]);
+    uint3 xyz=uint3(clamp((p-lo)*scale,0.f,float(dim-1u)));
+    uint cell=xyz.x+dim*(xyz.y+dim*xyz.z);
+    uint n=c.P->n_sel;
+    device const float *row=data+8+cell*(n+1u);
+    uint picked=find_cdf(row,n,u);
+    float q=row[picked+1u]-row[picked];
+    if (count==1u) {
+        correction=c.sel_pdf[picked]/q;
+        return picked;
+    }
+    // Streaming RIS over interleaved strata. Only one visibility query. Each
+    // candidate has the same marginal distribution. Given all candidates, the
+    // conditional expectation is their mean f/q even with correlated strata.
+    float total=0.f, selected=0.f;
+    for (uint k=0u;k<count;++k) {
+        float uk=to_unit((uint(u*16777216.f) ^ (k*(16777216u/count))) << 8);
+        uint i=k==0u ? picked : find_cdf(row,n,uk);
+        float prob=row[i+1u]-row[i];
+        float g=reservoir_target(c,p,normal,i);
+        float w=g/prob;
+        total+=w;
+        if (k==0u || to_unit(hash_u32(seed+k)) * total < w) {
+            picked=i;
+            selected=g;
+        }
+    }
+    float W=total/(float(count)*selected);
+    // One spatial ReSTIR DI merge at the primary surface. Reuse the light ID
+    // and normalized weight, never the neighbour's visibility or BSDF. No
+    // shuffles from inactive lanes, no framebuffer history and no extra pass.
+    // Both reservoirs have equal M and full support on the same discrete IDs.
+    if ((mode&256u)!=0u && primary && simd_sum(1u)==c.simd_width && (c.simd_width&1u)==0u) {
+        uint other=simd_shuffle_xor(picked,1u);
+        float other_W=simd_shuffle_xor(W,1u);
+        float proxy=reservoir_target(c,p,normal,other);
+        float incoming=proxy*other_W;
+        float sum=total/float(count)+incoming;
+        if (to_unit(hash_u32(seed^0x62d4c8f3u))*sum<incoming) {
+            picked=other;
+            selected=proxy;
+        }
+        W=0.5f*sum/selected;
+    }
+    correction=c.sel_pdf[picked]*W;
+    return picked;
+}
+
+inline bool sample_emitter(thread const Ctx &c, float3 p, float4 u, uint idx, float psel, thread LightSample &out) {
+    out.group = !FC_LIGHTMIX ? 0u : int(idx) == c.P->env_entry ? 0u :
+        (int(idx) == c.P->mesh_entry ? 1u : c.lights[idx].group);
     if (int(idx) == c.P->env_entry) {
         float3 d, le; float pdf;
         if (!env_sample(c, u.y, u.z, d, le, pdf)) return false;
@@ -1316,6 +1391,23 @@ inline bool sample_light(thread const Ctx &c, float3 p, float4 u, thread LightSa
         dir = safe_normalize(to_world(float3(r * cos(phi), r * sin(phi), z), l.b.xyz, l.c.xyz, sd));
     }
     out.dir = dir; out.dist = INFINITY; out.le = l.le.xyz; out.pdf = psel; out.mis = false;
+    return true;
+}
+
+inline bool sample_light(thread const Ctx &c, float3 p, float4 u, thread LightSample &out,
+                         float3 normal, thread const Sampler &s,bool primary) {
+    uint idx=0u;
+    float psel=0.f;
+    uint mode=uint(c.P->light_irrad.w);
+    if (!FC_GRID || mode==0u) {
+        if (!select_light(c,p,u.x,idx,psel)) return false;
+        return sample_emitter(c,p,u,idx,psel,out);
+    }
+    float correction;
+    uint seed=hash_u32(hash_combine(s.pixel_seed ^ 0xbf58476du,s.sample_index) ^ hash_u32(s.group));
+    idx=grid_light(c,p,normal,u.x,seed,mode,primary,correction);
+    if (!sample_emitter(c,p,u,idx,c.sel_pdf[idx],out)) return false;
+    out.le*=correction;
     return true;
 }
 
@@ -1667,13 +1759,20 @@ inline float shadow_tr(thread const Accels &A, thread const Ctx &c, float3 p, fl
     return trans;
 }
 
-inline void add_clamped(thread float3 &L, float3 cc, int bounce_for_clamp) {
-    if (!(isfinite(cc.x) && isfinite(cc.y) && isfinite(cc.z))) return;
+inline float3 add_clamped(thread float3 &L, float3 cc, int bounce_for_clamp) {
+    if (!(isfinite(cc.x) && isfinite(cc.y) && isfinite(cc.z))) return float3(0.f);
     if (bounce_for_clamp > 0) {
         float s = fabs(cc.x) + fabs(cc.y) + fabs(cc.z);
         if (s > CLAMP_INDIRECT) cc *= CLAMP_INDIRECT / s;
     }
     L += cc;
+    return cc;
+}
+
+// One thread owns a pixel for a whole pass. No atomics, no per-group paths.
+inline void accumulate(thread const Ctx &c, uint group, thread float3 &L, float3 cc, int bounce) {
+    float3 add = add_clamped(L, cc, bounce);
+    if (FC_LIGHTMIX) c.layers[group * c.P->width * c.P->height].xyz += add;
 }
 
 inline float3 xform_point(thread const Ctx &c, uint obj, float3 p) {
@@ -1891,7 +1990,7 @@ inline void specular_guide(thread const Accels &A, thread const Ctx &c,
         if (step > 0u) {
             float t_lt = t_geo;
             int hit_li = -1;
-            for (uint li = 0u; li < c.P->n_lights; ++li) {
+            for (uint li = 0u; li < rect_end(*c.P); ++li) {
                 LightG l = c.lights[li];
                 if (l.kind != 0u) continue;
                 float tl;
@@ -2169,7 +2268,7 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
         bool has_vol = FC_HAS_VOLUME && (maxc(sigma_t) > 1e-6f);
 
         if (!st.camera_ray) {
-            for (uint li = 0; li < P.n_lights; li++) {
+            for (uint li = 0; li < rect_end(P); li++) {
                 LightG l = c.lights[li];
                 if (l.kind != 0u) continue;
                 float t;
@@ -2183,7 +2282,7 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
                     if (has_vol) {
                         clt *= exp(-sigma_t * t);
                     }
-                    add_clamped(st.L, clt, int(st.bounce) - 1);
+                    accumulate(c, l.group, st.L, clt, int(st.bounce) - 1);
                     if (st.aov_open) {
                         st.albedo = st.aov_tp * min(l.le.xyz, float3(4.0f));
                         st.aov_open = false;
@@ -2201,7 +2300,7 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
                 if (sample_vol_distance(c, o, d, t_geo, u0, u1, t_vol, vol_w)) {
                     float3 pv = o + d * t_vol;
                     LightSample ls;
-                    if (sample_light(c, pv, u_light, ls)) {
+                    if (sample_light(c, pv, u_light, ls, float3(0.f), s,false)) {
                         if (ls.pdf > 0.0f && isfinite(ls.dist) && !is_zero(ls.le)) {
                             float3 tr_med = exp(-sigma_t * ls.dist);
                             if (maxc(tr_med) > 1e-6f) {
@@ -2209,7 +2308,7 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
                                 float vis = shadow_tr(accel, c, pv, pv, ls.dir, tmax, 0xffffffffu, MAX_TRANSPARENT-st.n_transp);
                                 if (vis > 0.0f) {
                                     float ph = hg_phase(dot(d, ls.dir), P.fog_anisotropy);
-                                    add_clamped(st.L, st.tp * vol_w * tr_med * ls.le * (ph * vis / ls.pdf), int(st.bounce));
+                                    accumulate(c, ls.group, st.L, st.tp * vol_w * tr_med * ls.le * (ph * vis / ls.pdf), int(st.bounce));
                                 }
                             }
                         }
@@ -2232,7 +2331,7 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
             if (!st.camera_ray && st.mis_pdf > 0.0f && P.env_entry >= 0) {
                 w = power_heuristic(st.mis_pdf, env_pdf(c, d) * light_sel_pdf(c, o - d * st.mis_distance, uint(P.env_entry)));
             }
-            add_clamped(st.L, st.tp * le * w, int(st.bounce) - 1);
+            accumulate(c, 0u, st.L, st.tp * le * w, int(st.bounce) - 1);
             if (st.aov_open) st.albedo = st.aov_tp * min(le, float3(4.0f));
             return false;
         }
@@ -2300,7 +2399,7 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
         Closure cl = build_closure(m, c.tab, base, rough, n, ng, wi, backfacing, blur, st.aov_open, aov, metal, emission, unlit);
 
         if(FC_HAS_RASTER && st.camera_ray && !is_zero(P.raster_lighting.xyz) && !unlit)
-            add_clamped(st.L,st.tp*P.raster_lighting.xyz*base*(1.f-metal)*(1.f-m.p1.z),int(st.bounce)-1);
+            accumulate(c, 0u, st.L, st.tp*P.raster_lighting.xyz*base*(1.f-metal)*(1.f-m.p1.z),int(st.bounce)-1);
         if (!is_zero(cl.emission) && (!FC_HAS_RASTER || (uint(P.raster_lighting.w)&1u)==0u || st.camera_ray)) {
             float w = 1.0f;
             if (!st.camera_ray && st.mis_pdf > 0.0f && P.mesh_entry >= 0) {
@@ -2314,7 +2413,7 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
                     w = power_heuristic(st.mis_pdf, lp);
                 }
             }
-            add_clamped(st.L, st.tp * cl.emission * w, int(st.bounce) - 1);
+            accumulate(c, 1u, st.L, st.tp * cl.emission * w, int(st.bounce) - 1);
         }
 
         if (st.aov_open) {
@@ -2345,7 +2444,7 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
         float4 u_bsdf = next4(s, c.sobol);
 
         LightSample ls;
-        if (sample_light(c, p, u_light, ls)) {
+        if (sample_light(c, p, u_light, ls, n, s,st.camera_ray)) {
             if (ls.pdf > 0.0f && !is_zero(ls.le)) {
                 float4 fe = eval_closure(cl, wi, ls.dir);
                 if (!is_zero(fe.xyz)) {
@@ -2356,7 +2455,7 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
                         float vis = shadow_tr(accel, c, p, so, ls.dir, tmax, h.tri, MAX_TRANSPARENT-st.n_transp);
                         if (vis > 0.0f) {
                             float w = ls.mis && !direct_only ? power_heuristic(ls.pdf, fe.w) : 1.0f;
-                            add_clamped(st.L, st.tp * tr_med * fe.xyz * ls.le * (vis * w / ls.pdf), int(st.bounce));
+                            accumulate(c, ls.group, st.L, st.tp * tr_med * fe.xyz * ls.le * (vis * w / ls.pdf), int(st.bounce));
                         }
                     }
                 }
@@ -3063,6 +3162,7 @@ kernel void render(primitive_acceleration_structure accel [[buffer(0)]],
                    device const uint *tri_to_mesh [[buffer(11)]],
                    device const float4 *env_px [[buffer(12)]],
                    device const AliasEntry *env_alias [[buffer(13)]],
+                   device float4 *groups [[buffer(14),function_constant(FC_LIGHTMIX)]],
                    device const float *tab [[buffer(15)]],
                    constant uint *sobol_t [[buffer(16)]],
                    device const float *ftab [[buffer(17)]],
@@ -3079,6 +3179,7 @@ kernel void render(primitive_acceleration_structure accel [[buffer(0)]],
                    device float4 *acc_h [[buffer(28),function_constant(FC_ADAPTIVE)]],
                    device const uint *active [[buffer(29),function_constant(FC_ADAPTIVE)]],
                    device const uint *partners [[buffer(30)]],
+                   uint simd_width [[threads_per_simdgroup]],
                    uint2 gid [[thread_position_in_grid]]) {
     if (gid.x >= P.width || gid.y >= P.height) return;
     Ctx c;
@@ -3087,11 +3188,18 @@ kernel void render(primitive_acceleration_structure accel [[buffer(0)]],
     c.env_px = env_px; c.env_alias = env_alias; c.tab = tab; c.sobol = sobol_t; c.ftab = ftab;
     c.prim_to_tri = prim_to_tri;
     c.partners = partners;
+    c.simd_width = simd_width;
     if(FC_HAS_TEXTURE){c.pixels=pixels;c.images=images;c.texmats=texmats;c.uvs=uvs;c.texscene=texscene;}
     Accels A;
     A.opaque = accel; A.transp = taccel;
 
     uint idx = gid.y * P.width + gid.x;
+    if (FC_LIGHTMIX) {
+        c.layers = groups + idx;
+        if (P.sample_start == 0u) {
+            for (uint i = 0; i < P.group_count; ++i) c.layers[i * P.width * P.height] = float4(0.f);
+        }
+    }
     uint px = film_px(P, gid).x, py = film_px(P, gid).y;
     float W = film_size(P).x, H = film_size(P).y;
     float3 eye = P.eye.xyz, fwd = P.fwd.xyz, right = P.right.xyz, up = P.up.xyz;
@@ -3590,6 +3698,7 @@ kernel void wf_shade(constant Params &P [[buffer(0)]],
                      device uint *q_out [[buffer(22)]],
                      device atomic_uint *ctrl [[buffer(23)]],
                      device float4 *shadows_p [[buffer(24)]],
+                     uint simd_width [[threads_per_simdgroup]],
                      uint tid [[thread_position_in_grid]]) {
     uint n_act = atomic_load_explicit(&ctrl[2], memory_order_relaxed);
     bool alive = false;
@@ -3639,6 +3748,7 @@ kernel void wf_shade(constant Params &P [[buffer(0)]],
         uint next_skip = 0xffffffffu;
 
         Ctx c;
+        c.simd_width = simd_width;
         c.P = &P; c.tris = tris; c.triv = triv; c.mats = mats; c.objinv = objinv; c.lights = lights;
         c.sel_cdf = sel_cdf; c.sel_pdf = sel_pdf; c.meshl = meshl; c.mesh_alias = mesh_alias; c.tri_to_mesh = tri_to_mesh;
         c.env_px = env_px; c.env_alias = env_alias; c.tab = tab; c.sobol = sobol_t;
@@ -3655,7 +3765,7 @@ kernel void wf_shade(constant Params &P [[buffer(0)]],
             bool has_vol = FC_HAS_VOLUME && (maxc(sigma_t) > 1e-6f);
 
             if (!camera_ray) {
-                for (uint li = 0u; li < P.n_lights; li++) {
+                for (uint li = 0u; li < rect_end(P); li++) {
                     LightG l = lights[li];
                     if (l.kind != 0u) continue;
                     float t;
@@ -3687,7 +3797,7 @@ kernel void wf_shade(constant Params &P [[buffer(0)]],
                     if (sample_vol_distance(c, o, d, t_geo, u0, u1, t_vol, vol_w)) {
                         float3 pv = o + d * t_vol;
                         LightSample ls;
-                        if (sample_light(c, pv, u_light, ls)) {
+                        if (sample_light(c, pv, u_light, ls, float3(0.f), s,false)) {
                             if (ls.pdf > 0.0f && isfinite(ls.dist) && !is_zero(ls.le)) {
                                 float3 tr_med = exp(-sigma_t * ls.dist);
                                 if (maxc(tr_med) > 1e-6f) {
@@ -3826,7 +3936,7 @@ kernel void wf_shade(constant Params &P [[buffer(0)]],
             float4 u_bsdf = next4(s, sobol_t);
 
             LightSample ls;
-            if (sample_light(c, p, u_light, ls)) {
+            if (sample_light(c, p, u_light, ls, n, s,camera_ray)) {
                 if (ls.pdf > 0.0f && !is_zero(ls.le)) {
                     float4 fe = eval_closure(cl, wi, ls.dir);
                     if (!is_zero(fe.xyz)) {

@@ -378,6 +378,8 @@ fn anim_wf_batch(npx: usize, pass1: u32, refine: u32, adaptive_threshold: f32) -
 
 pub(crate) struct GpuImage {
     /// Per-pixel averages (empty when the Metal denoiser ran and the raw AOVs are not needed).
+    pub groups: Vec<Vec<[f32; 3]>>,
+    pub depth: Vec<f32>,
     pub color: Vec<[f32; 3]>,
     pub albedo: Vec<[f32; 3]>,
     pub normal: Vec<[f32; 3]>,
@@ -869,17 +871,30 @@ struct WfSpecPsos {
 }
 
 struct EnvGpuCache {
-    ptr: usize,
+    env: Arc<crate::envmap::EnvMap>,
     env_px: Buffer,
     env_alias: Buffer,
 }
 
 struct SceneGpuCache {
     key: u128,
+    // None if the original build was not refittable.
+    refits: Option<u8>,
     accels: Vec<Retained<ProtocolObject<dyn MTLAccelerationStructure>>>,
     vbufs: Vec<Buffer>,
     b_tris: Buffer,
     b_triv: Buffer,
+    shading: ShadingBuffers,
+    b_p2t: Buffer,
+    b_partners: Buffer,
+    has_transparent: bool,
+    n_opaque: u32,
+    n_transp: usize,
+    has_transmission: bool,
+}
+
+struct ShadingBuffers {
+    key: u128,
     b_mats: Buffer,
     b_objinv: Buffer,
     b_lights: Buffer,
@@ -888,12 +903,6 @@ struct SceneGpuCache {
     b_meshl: Buffer,
     b_mesh_alias: Buffer,
     b_t2m: Buffer,
-    b_p2t: Buffer,
-    b_partners: Buffer,
-    has_transparent: bool,
-    n_opaque: u32,
-    n_transp: usize,
-    has_transmission: bool,
 }
 
 fn fnv1a_128(parts: &[&[u8]]) -> u128 {
@@ -928,7 +937,7 @@ struct Gpu {
     queue: Retained<ProtocolObject<dyn MTLCommandQueue>>,
     lib: Retained<ProtocolObject<dyn MTLLibrary>>,
     /// Specialized megakernel pipelines indexed by the alpha, volume and transmission feature bits.
-    psos: [OnceLock<Result<Pso, String>>; 64],
+    psos: [OnceLock<Result<Pso, String>>; 256],
     /// Wavefront unspecialized helper pipelines.
     wf_common: OnceLock<Result<WfCommonPsos, String>>,
     /// Auxiliary coherent ideal-specular guide pass, with/without alpha transparency.
@@ -943,7 +952,7 @@ struct Gpu {
     render_refine_psos: [OnceLock<Result<Pso, String>>; 16],
     guide_random: Buffer,
     /// Wavefront specialized `(intersect, shade, shadow)` pipelines.
-    wf_spec: [OnceLock<Result<WfSpecPsos, String>>; 16],
+    wf_spec: [OnceLock<Result<WfSpecPsos, String>>; 32],
     /// Static lookup tables (identical for every render).
     tab: Buffer,
     sobol: Buffer,
@@ -969,7 +978,17 @@ impl Gpu {
         has_volume: bool,
         has_transmission: bool,
     ) -> Result<Pso, String> {
-        self.make_spec_pso_features(name, has_transparent, has_volume, has_transmission, false, false, false)
+        self.make_spec_pso_features(
+            name,
+            has_transparent,
+            has_volume,
+            has_transmission,
+            false,
+            false,
+            false,
+            false,
+            false,
+        )
     }
     fn make_spec_pso_features(
         &self,
@@ -980,6 +999,8 @@ impl Gpu {
         textured: bool,
         raster: bool,
         adaptive: bool,
+        lightmix: bool,
+        grid: bool,
     ) -> Result<Pso, String> {
         let fc = MTLFunctionConstantValues::new();
         let ht = has_transparent;
@@ -1016,6 +1037,16 @@ impl Gpu {
                 MTLDataType::Bool,
                 5,
             );
+            fc.setConstantValue_type_atIndex(
+                NonNull::new(&lightmix as *const bool as *mut c_void).unwrap(),
+                MTLDataType::Bool,
+                6,
+            );
+            fc.setConstantValue_type_atIndex(
+                NonNull::new(&grid as *const bool as *mut c_void).unwrap(),
+                MTLDataType::Bool,
+                7,
+            );
         }
         let func = self
             .lib
@@ -1044,13 +1075,17 @@ impl Gpu {
         textured: bool,
         raster: bool,
         adaptive: bool,
+        lightmix: bool,
+        grid: bool,
     ) -> Result<&ProtocolObject<dyn MTLComputePipelineState>, String> {
         let idx = (has_transparent as usize)
             | ((has_volume as usize) << 1)
             | ((has_transmission as usize) << 2)
             | ((textured as usize) << 3)
             | ((raster as usize) << 4)
-            | ((adaptive as usize) << 5);
+            | ((adaptive as usize) << 5)
+            | ((lightmix as usize) << 6)
+            | ((grid as usize) << 7);
         self.psos[idx]
             .get_or_init(|| {
                 self.make_spec_pso_features(
@@ -1061,6 +1096,8 @@ impl Gpu {
                     textured,
                     raster,
                     adaptive,
+                    lightmix,
+                    grid,
                 )
             })
             .as_deref()
@@ -1087,6 +1124,8 @@ impl Gpu {
                     has_transmission,
                     false,
                     raster,
+                    false,
+                    false,
                     false,
                 )
             })
@@ -1116,11 +1155,13 @@ impl Gpu {
         has_volume: bool,
         has_transmission: bool,
         raster: bool,
+        grid: bool,
     ) -> Result<&WfSpecPsos, String> {
         let idx = (has_transparent as usize)
             | ((has_volume as usize) << 1)
             | ((has_transmission as usize) << 2)
-            | ((raster as usize) << 3);
+            | ((raster as usize) << 3)
+            | ((grid as usize) << 4);
         self.wf_spec[idx]
             .get_or_init(|| {
                 Ok(WfSpecPsos {
@@ -1139,6 +1180,8 @@ impl Gpu {
                         false,
                         raster,
                         false,
+                        false,
+                        grid,
                     )?,
                     shadow: self.make_spec_pso("wf_shadow", has_transparent, has_volume, has_transmission)?,
                 })
@@ -1701,6 +1744,7 @@ pub(crate) fn render(
     nn: bool,
     nn_scale: Option<f32>,
     adaptive: Option<crate::adaptive::Adaptive>,
+    plan: Option<&crate::lightmix::GroupPlan>,
 ) -> Result<GpuImage, String> {
     // Buffers, dispatches and the denoiser cover the window; batch sizes follow the whole frame, so every pixel
     // accumulates its samples in the same groups as in a full render.
@@ -1730,7 +1774,15 @@ pub(crate) fn render(
     let mats: Vec<MatG> = ctx.mats.iter().map(mat_g).collect();
     let objinv: Vec<[f32; 4]> = ctx.obj_inv.iter().flat_map(|m| m.iter().copied()).collect();
     let ls = &ctx.lights;
-    let lights: Vec<LightG> = ls.analytic.iter().map(light_g).collect();
+    let mut lights: Vec<LightG> = ls.analytic.iter().map(light_g).collect();
+    if let Some(plan) = plan {
+        if plan.indices.len() != lights.len() {
+            return Err("light group layout mismatch".into());
+        }
+        for (light, &id) in lights.iter_mut().zip(&plan.indices) {
+            light._pad[0] = id;
+        }
+    }
     let meshl: Vec<MeshL> = ls
         .mesh
         .iter()
@@ -1743,18 +1795,18 @@ pub(crate) fn render(
         })
         .collect();
     let env = &ctx.env;
-    let env_ptr = std::sync::Arc::as_ptr(env) as usize;
+
     let (b_env, b_env_alias) = {
         let mut cache = g.env_cache.lock().map_err(|_| "env cache lock")?;
         if let Some(c) = cache.as_ref() {
-            if c.ptr == env_ptr {
+            if Arc::ptr_eq(&c.env, env) {
                 (c.env_px.clone(), c.env_alias.clone())
             } else {
                 let env_px: Vec<[f32; 4]> = env.pixels.iter().map(|p| v4(*p, 0.0)).collect();
                 let b_env = buf_with(dev, &env_px).ok_or("buffer")?;
                 let b_env_alias = buf_with(dev, &env.alias).ok_or("buffer")?;
                 *cache = Some(EnvGpuCache {
-                    ptr: env_ptr,
+                    env: Arc::clone(env),
                     env_px: b_env.clone(),
                     env_alias: b_env_alias.clone(),
                 });
@@ -1765,7 +1817,7 @@ pub(crate) fn render(
             let b_env = buf_with(dev, &env_px).ok_or("buffer")?;
             let b_env_alias = buf_with(dev, &env.alias).ok_or("buffer")?;
             *cache = Some(EnvGpuCache {
-                ptr: env_ptr,
+                env: Arc::clone(env),
                 env_px: b_env.clone(),
                 env_alias: b_env_alias.clone(),
             });
@@ -1773,8 +1825,25 @@ pub(crate) fn render(
         }
     };
 
-    let scene_key = fnv1a_128(&[
-        slice_bytes(tris),
+    // Geometry and contact labels depend on the triangle stream and just two
+    // properties of the material palette. Do not reuse after an alpha-map or
+    // dielectric transition, even if the vertex positions are unchanged.
+    let classes: Vec<u8> = ctx
+        .mats
+        .iter()
+        .zip(&mats)
+        .map(|(mi, m)| {
+            u8::from(mi.transparency > 0. || mi.maps.as_ref().is_some_and(|a| a.has_alpha()))
+                | (u8::from(m.p1[2] > 1e-5) << 1)
+        })
+        .collect();
+    let scene_key = fnv1a_128(&[slice_bytes(tris), &classes]);
+    let core = plan.is_some() || crate::renderer_core_enabled();
+    let di = crate::light_grid::mode(ls.sel_pdf.len(), core);
+    let shading_key = fnv1a_128(&[
+        &[u8::from(di != 0)],
+        slice_bytes(&ls.mesh_center),
+        slice_bytes(&[ls.mesh_radius, ls.mesh_power, ls.env_irrad]),
         slice_bytes(&mats),
         slice_bytes(&objinv),
         slice_bytes(&lights),
@@ -1784,8 +1853,38 @@ pub(crate) fn render(
         slice_bytes(&ls.mesh_alias),
         slice_bytes(&ls.tri_to_mesh),
     ]);
+    let upload_shading = || -> Result<ShadingBuffers, String> {
+        Ok(ShadingBuffers {
+            key: shading_key,
+            b_mats: buf_with(dev, &mats).ok_or("buffer")?,
+            b_objinv: buf_with(dev, &objinv).ok_or("buffer")?,
+            b_lights: buf_with(dev, &lights).ok_or("buffer")?,
+            b_sel_cdf: if di != 0 {
+                buf_with(dev, &crate::light_grid::build(ls))
+            } else {
+                buf_with(dev, &ls.sel_cdf)
+            }
+            .ok_or("light distribution buffer")?,
+            b_sel_pdf: buf_with(dev, &ls.sel_pdf).ok_or("buffer")?,
+            b_meshl: buf_with(dev, &meshl).ok_or("buffer")?,
+            b_mesh_alias: buf_with(dev, &ls.mesh_alias).ok_or("buffer")?,
+            b_t2m: buf_with(dev, &ls.tri_to_mesh).ok_or("buffer")?,
+        })
+    };
     let mut sc_guard = g.scene_cache.lock().map_err(|_| "scene cache lock")?;
-    let cache_hit = sc_guard.as_ref().map_or(false, |sc| sc.key == scene_key);
+    let mut cache_hit = false;
+    if let Some(sc) = sc_guard.as_mut().filter(|sc| sc.key == scene_key) {
+        if sc.shading.key == shading_key {
+            cache_hit = true;
+        } else if core {
+            // Allocate first: a failed refresh must leave the previous snapshot intact.
+            sc.shading = upload_shading()?;
+            cache_hit = true;
+            if dbg {
+                eprintln!("nb: reused Metal AS, updated shading");
+            }
+        }
+    }
     let mut as_build_cb = None;
     if !cache_hit {
         let (flags, partners) = paired_flags(tris, &mats);
@@ -1813,8 +1912,7 @@ pub(crate) fn render(
         let mut verts: [Vec<f32>; 2] = [Vec::new(), Vec::new()];
         let mut ids: [Vec<u32>; 2] = [Vec::new(), Vec::new()];
         for (i, t) in tris.iter().enumerate() {
-            let mi = &ctx.mats[t.mat_idx as usize];
-            let k = (mi.transparency > 0.0 || mi.maps.as_ref().is_some_and(|m| m.has_alpha())) as usize;
+            let k = usize::from(classes[t.mat_idx as usize] & 1);
             let v1 = [t.v0[0] + t.e1[0], t.v0[1] + t.e1[1], t.v0[2] + t.e1[2]];
             let v2 = [t.v0[0] + t.e2[0], t.v0[1] + t.e2[1], t.v0[2] + t.e2[2]];
             verts[k].extend_from_slice(&t.v0);
@@ -1823,6 +1921,18 @@ pub(crate) fn render(
             ids[k].push(i as u32);
         }
         let prim_to_tri: Vec<u32> = ids[0].iter().chain(ids[1].iter()).copied().collect();
+        // Non-indexed, xyz, one geometry per opacity class. A source AS can
+        // be refitted iff both descriptors keep the same primitive counts.
+        // Rebuild periodically to bound tree degradation after large edits.
+        let source = sc_guard.as_ref().filter(|old| {
+            core && old.refits.is_some_and(|count| count < 8)
+                && old.n_opaque as usize == ids[0].len()
+                && old.n_transp == ids[1].len()
+        });
+        let refits = core.then(|| source.and_then(|old| old.refits).map_or(0, |n| n + 1));
+        if dbg && core {
+            eprintln!("nb: still AS refit generation {}", refits.unwrap_or(0));
+        }
         let mut accels: Vec<Retained<ProtocolObject<dyn MTLAccelerationStructure>>> = Vec::new();
         let mut vbufs: Vec<Buffer> = Vec::new();
         {
@@ -1842,6 +1952,9 @@ pub(crate) fn render(
                 geo.setOpaque(k == 0);
                 geo.setAllowDuplicateIntersectionFunctionInvocation(false);
                 let desc = MTLPrimitiveAccelerationStructureDescriptor::descriptor();
+                if core {
+                    desc.setUsage(MTLAccelerationStructureUsage::Refit);
+                }
                 let gd: Retained<MTLAccelerationStructureGeometryDescriptor> = Retained::into_super(geo);
                 desc.setGeometryDescriptors(Some(&NSArray::from_retained_slice(&[gd])));
                 let sizes = dev.accelerationStructureSizesWithDescriptor(&desc);
@@ -1850,11 +1963,31 @@ pub(crate) fn render(
                     .ok_or("acceleration structure alloc")?;
                 let scratch = dev
                     .newBufferWithLength_options(
-                        sizes.buildScratchBufferSize.max(16),
+                        if source.is_some() {
+                            sizes.refitScratchBufferSize.max(16)
+                        } else {
+                            sizes.buildScratchBufferSize.max(16)
+                        },
                         MTLResourceOptions::StorageModePrivate,
                     )
                     .ok_or("scratch alloc")?;
-                ae.buildAccelerationStructure_descriptor_scratchBuffer_scratchBufferOffset(&accel, &desc, &scratch, 0);
+                if let Some(old) = source {
+                    // SAFETY: same shape and usage, newly allocated destination.
+                    // Command buffer retains all resources until execution completes.
+                    unsafe {
+                        ae.refitAccelerationStructure_descriptor_destination_scratchBuffer_scratchBufferOffset(
+                            &old.accels[accels.len()],
+                            &desc,
+                            Some(&accel),
+                            Some(&scratch),
+                            0,
+                        );
+                    }
+                } else {
+                    ae.buildAccelerationStructure_descriptor_scratchBuffer_scratchBufferOffset(
+                        &accel, &desc, &scratch, 0,
+                    );
+                }
                 scratch_bufs.push(scratch);
                 accels.push(accel);
                 vbufs.push(vb);
@@ -1867,18 +2000,12 @@ pub(crate) fn render(
         let has_transmission = mats.iter().any(|m| m.p1[2] > 1e-5);
         *sc_guard = Some(SceneGpuCache {
             key: scene_key,
+            refits,
             accels,
             vbufs,
             b_tris: buf_with(dev, &tri_g).ok_or("buffer")?,
             b_triv: buf_with(dev, &tri_v).ok_or("buffer")?,
-            b_mats: buf_with(dev, &mats).ok_or("buffer")?,
-            b_objinv: buf_with(dev, &objinv).ok_or("buffer")?,
-            b_lights: buf_with(dev, &lights).ok_or("buffer")?,
-            b_sel_cdf: buf_with(dev, &ls.sel_cdf).ok_or("buffer")?,
-            b_sel_pdf: buf_with(dev, &ls.sel_pdf).ok_or("buffer")?,
-            b_meshl: buf_with(dev, &meshl).ok_or("buffer")?,
-            b_mesh_alias: buf_with(dev, &ls.mesh_alias).ok_or("buffer")?,
-            b_t2m: buf_with(dev, &ls.tri_to_mesh).ok_or("buffer")?,
+            shading: upload_shading()?,
             b_p2t: buf_with(dev, &prim_to_tri).ok_or("buffer")?,
             b_partners: buf_with(dev, &partners).ok_or("buffer")?,
             has_transparent,
@@ -1896,14 +2023,14 @@ pub(crate) fn render(
     let vbufs = &sc.vbufs;
     let b_tris = &sc.b_tris;
     let b_triv = &sc.b_triv;
-    let b_mats = &sc.b_mats;
-    let b_objinv = &sc.b_objinv;
-    let b_lights = &sc.b_lights;
-    let b_sel_cdf = &sc.b_sel_cdf;
-    let b_sel_pdf = &sc.b_sel_pdf;
-    let b_meshl = &sc.b_meshl;
-    let b_mesh_alias = &sc.b_mesh_alias;
-    let b_t2m = &sc.b_t2m;
+    let b_mats = &sc.shading.b_mats;
+    let b_objinv = &sc.shading.b_objinv;
+    let b_lights = &sc.shading.b_lights;
+    let b_sel_cdf = &sc.shading.b_sel_cdf;
+    let b_sel_pdf = &sc.shading.b_sel_pdf;
+    let b_meshl = &sc.shading.b_meshl;
+    let b_mesh_alias = &sc.shading.b_mesh_alias;
+    let b_t2m = &sc.shading.b_t2m;
     let b_p2t = &sc.b_p2t;
     let b_partners = &sc.b_partners;
     let has_transparent = sc.has_transparent;
@@ -1975,7 +2102,17 @@ pub(crate) fn render(
             ((ctx.raster_emission_visible as u32) | ((ctx.raster_direct_rough as u32) << 1)) as f32,
         ),
         mesh_sphere: v4(ls.mesh_center, ls.mesh_radius),
-        light_irrad: [ls.env_irrad, ls.mesh_power, 0.0, 0.0],
+        // z is one plus the last potentially visible rectangle range (0 = legacy).
+        light_irrad: [
+            ls.env_irrad,
+            ls.mesh_power,
+            if core {
+                (lights.iter().rposition(|l| l.kind == 0).map_or(0, |i| i + 1) + 1) as f32
+            } else {
+                0.
+            },
+            di as f32,
+        ],
         ..Default::default()
     };
 
@@ -1995,7 +2132,23 @@ pub(crate) fn render(
         None
     };
     let raster = params.raster_lighting.iter().any(|x| *x != 0.);
-    let use_wf = !textured
+    // Mega kernel owns the whole sample loop of each pixel, so layer accumulation
+    // needs no atomics and never races a wavefront shadow queue.
+    let groups = if let Some(plan) = plan {
+        let entries = npx
+            .checked_mul(plan.names.len())
+            .filter(|n| *n <= u32::MAX as usize)
+            .ok_or("too many AOV pixels")?;
+        params.pad_g[1] = plan.names.len() as u32;
+        Some(
+            dev.newBufferWithLength_options(entries * 16, MTLResourceOptions::StorageModeShared)
+                .ok_or("LightMix allocation failed")?,
+        )
+    } else {
+        None
+    };
+    let use_wf = plan.is_none()
+        && !textured
         && match neoblender_ir::envvar::var("WAVEFRONT").ok().as_deref() {
             Some("0") => false,
             Some("1") => true,
@@ -2009,7 +2162,7 @@ pub(crate) fn render(
     let batch;
     if use_wf {
         let wfc = g.wf_common()?;
-        let wfs = g.wf_spec(has_transparent, has_volume, has_transmission, raster)?;
+        let wfs = g.wf_spec(has_transparent, has_volume, has_transmission, raster, di != 0)?;
         let vram_paths = (dev.recommendedMaxWorkingSetSize() as usize / 32) / 204;
         let wf_cap = vram_paths.clamp(1_310_720, 3_700_000);
         // A window fits several of the full frame's passes into one; wf_resolve still adds them pass by pass.
@@ -2331,6 +2484,8 @@ pub(crate) fn render(
             textured,
             raster,
             adaptive.is_some(),
+            plan.is_some(),
+            di != 0,
         )?;
         // --- dispatch: a few samples per command buffer keeps each one far below the GPU watchdog ----
         let max_b = ((PATHS_PER_DISPATCH / film_npx.max(1)) as u32).clamp(1, spp);
@@ -2390,6 +2545,9 @@ pub(crate) fn render(
                 ];
                 for (b, i) in bufs {
                     enc.setBuffer_offset_atIndex(Some(b), 0, i);
+                }
+                if let Some(b) = &groups {
+                    enc.setBuffer_offset_atIndex(Some(b), 0, 14);
                 }
                 if let Some(a) = &adaptive_gpu {
                     enc.setBuffer_offset_atIndex(Some(&a.half_sum), 0, 28);
@@ -2478,6 +2636,13 @@ pub(crate) fn render(
         None
     };
     cbs.last().ok_or("no samples")?.waitUntilCompleted();
+    if as_build_cb
+        .as_ref()
+        .is_some_and(|cb| cb.status() == MTLCommandBufferStatus::Error)
+    {
+        *sc_guard = None;
+        return Err("Metal still AS build or refit failed".into());
+    }
     for cb in &cbs {
         if cb.status() == MTLCommandBufferStatus::Error {
             let msg = cb
@@ -2558,9 +2723,42 @@ pub(crate) fn render(
         }
     };
     // The raw AOVs are only needed without a denoised image (or to dump them).
-    let need = denoised.is_none() || neoblender_ir::envvar::var_os("DUMP_AOV").is_some();
+    let need = plan.is_some() || denoised.is_none() || neoblender_ir::envvar::var_os("DUMP_AOV").is_some();
     let out = if need {
         GpuImage {
+            groups: if let Some(buffer) = &groups {
+                // Completed, shared, allocated as group_count tightly packed float4 planes.
+                let values = unsafe {
+                    std::slice::from_raw_parts(
+                        buffer.contents().as_ptr().cast::<[f32; 4]>(),
+                        npx * params.pad_g[1] as usize,
+                    )
+                };
+                let counts = unsafe { std::slice::from_raw_parts(acc_a.contents().as_ptr().cast::<[f32; 4]>(), npx) };
+                use rayon::prelude::*;
+                values
+                    .par_chunks(npx)
+                    .map(|plane| {
+                        plane
+                            .iter()
+                            .zip(counts)
+                            .map(|(p, a)| {
+                                let k = 1. / a[3].max(1.);
+                                [p[0] * k, p[1] * k, p[2] * k]
+                            })
+                            .collect()
+                    })
+                    .collect()
+            } else {
+                vec![]
+            },
+            depth: if plan.is_some() {
+                let normals = unsafe { std::slice::from_raw_parts(acc_n.contents().as_ptr().cast::<[f32; 4]>(), npx) };
+                let counts = unsafe { std::slice::from_raw_parts(acc_a.contents().as_ptr().cast::<[f32; 4]>(), npx) };
+                normals.iter().zip(counts).map(|(p, a)| p[3] / a[3].max(1.)).collect()
+            } else {
+                vec![]
+            },
             color: read(&acc_c),
             albedo: read(&acc_a),
             normal: read(&acc_n),
@@ -2570,6 +2768,8 @@ pub(crate) fn render(
         }
     } else {
         GpuImage {
+            groups: vec![],
+            depth: vec![],
             color: Vec::new(),
             albedo: Vec::new(),
             normal: Vec::new(),
@@ -3780,7 +3980,7 @@ impl GpuAnimSession {
         let batch = anim_wf_batch(npx, pass1_spp, refine_spp, params.adaptive_threshold);
         if use_wf {
             let wfc = g.wf_common()?;
-            let wfs = g.wf_spec(self.has_transparent, has_volume, self.has_transmission, raster)?;
+            let wfs = g.wf_spec(self.has_transparent, has_volume, self.has_transmission, raster, false)?;
             let need_paths = npx * (batch as usize);
             let mut wf_guard = g.wf_pool.lock().map_err(|_| "wf pool lock")?;
             let need_alloc = wf_guard.as_ref().map_or(true, |p| p.cap_paths < need_paths);
@@ -4028,6 +4228,8 @@ impl GpuAnimSession {
                 self.has_transmission,
                 self.texture_data.is_some(),
                 raster,
+                false,
+                false,
                 false,
             )?;
             let mut done = 0;
@@ -4375,7 +4577,7 @@ impl GpuAnimSession {
             if has_prev && refine_spp > 0 && use_wf {
                 params.guide_mode = hist_sobol_off << 16;
                 let wfc = g.wf_common()?;
-                let wfs = g.wf_spec(self.has_transparent, has_volume, self.has_transmission, raster)?;
+                let wfs = g.wf_spec(self.has_transparent, has_volume, self.has_transmission, raster, false)?;
                 let wf = _wf_guard_hold.as_ref().unwrap().as_ref().unwrap();
                 let max_steps = if self.has_transparent {
                     (self.max_bounce + 10) as usize

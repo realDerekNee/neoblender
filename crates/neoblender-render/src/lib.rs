@@ -7,6 +7,14 @@
 //! hidden-line SVG blueprints, and FFmpeg MP4/GIF export.
 
 mod adaptive;
+
+/// Opt-in path shared by the CLI, MCP and HTTP hosts. No change to scene serialization.
+pub fn renderer_core_enabled() -> bool {
+    matches!(
+        neoblender_ir::envvar::var("RENDER_CORE").as_deref(),
+        Ok("1" | "on" | "true")
+    )
+}
 pub mod blender_prep;
 mod bloom;
 pub mod bvh;
@@ -22,6 +30,10 @@ mod diagnostics;
 pub mod envmap;
 mod haze;
 pub mod image;
+#[cfg(any(test, target_os = "macos"))]
+mod light_grid;
+mod lightmix;
+pub use lightmix::{render_hdr, render_hdr_grouped, HdrFrame};
 pub mod look;
 #[cfg(target_os = "macos")]
 mod metal_nn;
@@ -64,7 +76,10 @@ pub use procedural::{eval_environment, eval_material_albedo, eval_material_rough
 pub use studio::{render_filmstrip, render_studio, StudioOptions, StudioView};
 pub use svg::render_blueprint_svg;
 pub use tonemap::ViewTransform;
-pub use video::{render_video_mp4, render_video_mp4_on_device, render_video_mp4_with_options, VideoMode, VideoOptions};
+pub use video::{
+    render_video_mp4, render_video_mp4_on_device, render_video_mp4_with_display, render_video_mp4_with_options,
+    VideoMode, VideoOptions,
+};
 
 #[cfg(test)]
 mod tests {

@@ -36,6 +36,7 @@ struct Params {
     flags: [u32; 4],
     gamut: [[f32; 4]; 3],
     logs: [f32; 4],
+    display: [f32; 4],
 }
 
 pub(crate) struct MetalPost {
@@ -48,6 +49,7 @@ pub(crate) struct MetalPost {
     lut: Buffer,
     gamut: [[f32; 4]; 3],
     logs: [f32; 4],
+    display: [f32; 4],
     current: [Buffer; 4],
     previous: [Buffer; 4],
     out: Buffer,
@@ -128,12 +130,25 @@ impl MetalPost {
             lut,
             gamut,
             logs,
+            display: [1., 0., 0., 0.],
             current: frames()?,
             previous: frames()?,
             out: mk(npx * 12)?,
             rgba: mk(npx * 4)?,
             prev_cam: None,
         })
+    }
+    /// Unsupported transforms fall back to the shared CPU display function.
+    /// Punchy is registered by the optional studio look module.
+    pub(crate) fn set_display(&mut self, view: crate::ViewTransform, exposure: f32) -> bool {
+        let mode = match view {
+            crate::ViewTransform::AgX => 0.,
+            crate::ViewTransform::Neutral => 1.,
+            v if Some(v) == crate::ViewTransform::from_str_loose("agx-punchy") => 2.,
+            _ => return false,
+        };
+        self.display = [exposure.exp2(), mode, 0., 0.];
+        true
     }
     pub(crate) fn render(&mut self, frame: &AnimFrameGpu, cam: CameraFrame) -> Result<ImageBuffer, String> {
         let npx = self.width as usize * self.height as usize;
@@ -156,6 +171,7 @@ impl MetalPost {
             flags: [(prev == cam) as u32, 1, 0, 0],
             gamut: self.gamut,
             logs: self.logs,
+            display: self.display,
         };
         let cb = self.queue.commandBuffer().ok_or("post command buffer")?;
         let enc = cb.computeCommandEncoder().ok_or("post encoder")?;
@@ -244,6 +260,7 @@ impl MetalPost {
             ],
             gamut: self.gamut,
             logs,
+            display: self.display,
         };
         if rgba_dst.length() < npx * if stage_dump { 12 } else { 4 } {
             return Err("undersized animation post buffer".into());
@@ -376,9 +393,19 @@ mod tests {
                 frame.normal.clone(),
                 frame.depth.clone(),
             );
+            let (view, exposure) = match t {
+                1 => (ViewTransform::Neutral, 0.7),
+                2 => (ViewTransform::AgX, -1.5),
+                3 => (
+                    ViewTransform::from_str_loose("agx-punchy").unwrap_or(ViewTransform::Neutral),
+                    -0.4,
+                ),
+                _ => (ViewTransform::AgX, 0.),
+            };
+            assert!(gpu.set_display(view, exposure));
             let result = gpu.render(&frame, cam).expect("Metal postprocess dispatch");
             for (i, pixel) in result.rgba.chunks_exact(4).enumerate() {
-                let reference = display_rgba8(expected[i], ViewTransform::AgX, 0.);
+                let reference = display_rgba8(expected[i], view, exposure);
                 for (a, b) in pixel.iter().zip(reference) {
                     assert!(a.abs_diff(b) <= 1, "frame {t}, pixel {i}: {pixel:?} vs {reference:?}");
                 }

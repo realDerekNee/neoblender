@@ -169,6 +169,37 @@ pub fn render_video_mp4_on_device(
     device: RenderDevice,
     out_path: &Path,
 ) -> Result<AnimRenderStats, String> {
+    render_video_mp4_with_display(
+        scene,
+        frames,
+        eval_at,
+        width,
+        height,
+        mode,
+        vopts,
+        device,
+        crate::ViewTransform::AgX,
+        0.,
+        out_path,
+    )
+}
+
+/// Like [`render_video_mp4_on_device`] with an explicit still-compatible
+/// display transform and exposure in stops for path-traced frames.
+#[allow(clippy::too_many_arguments)]
+pub fn render_video_mp4_with_display(
+    scene: &Scene,
+    frames: &[EvaluatedFrame],
+    eval_at: Option<&dyn Fn(f64) -> EvaluatedFrame>,
+    width: u32,
+    height: u32,
+    mode: VideoMode,
+    vopts: VideoOptions,
+    device: RenderDevice,
+    view: crate::ViewTransform,
+    exposure: f32,
+    out_path: &Path,
+) -> Result<AnimRenderStats, String> {
     if frames.is_empty() {
         return Err("Cannot render video: frames slice is empty".to_string());
     }
@@ -335,7 +366,8 @@ pub fn render_video_mp4_on_device(
                 pipeline && gpu_pipeline && frames.len() >= 2 && shutter <= 1e-4,
                 allow_zero_copy,
                 device,
-            );
+            )
+            .with_display(view, exposure);
             // Display history stays ordered on one post queue (or the CPU consumer). Two scene
             // slots can have GPU commands outstanding; the event-dependent NN
             // queue reads only an owned accumulation lease. The bounded channel
