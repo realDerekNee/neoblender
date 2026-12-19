@@ -7,7 +7,7 @@ import numpy as np
 
 from blind import BUDGETS, FAMILIES, draw, freeze, generate, verify
 from blind_score import failures, frame_metrics, throughput
-from holdout import batch
+from holdout import batch, collect, config
 
 
 class BlindTests(unittest.TestCase):
@@ -34,6 +34,64 @@ class BlindTests(unittest.TestCase):
             (d/'freeze.json').write_text(json.dumps(p))
             with self.assertRaises(ValueError):
                 verify(d,receipt)
+
+    def test_collect_locked_evidence(self):
+        # Serialized fixture, no calls to Blender and no synthetic speed report.
+        p = dict(tier='full', budget=BUDGETS['full'], profile='product',
+                 candidates={'candidate':'abc'})
+        pack = dict(frames={'f00':dict(w=4,h=4)}, seeds=[1,2,3], reference_seeds=[4,5])
+        records = {'candidate':dict(binary='probe',revision='abc')}
+        identity = ('test',('gpu',))
+        def put(path, obj):
+            path.write_text(json.dumps(obj))
+        def film(path, name, value=1.):
+            np.full((4,4,3),value,dtype='<f4').tofile(path/(name+'.f32'))
+        with tempfile.TemporaryDirectory(dir='.audit') as tmp:
+            d = Path(tmp)
+            folder = d/'renders/f00'
+            for group in ('reference','target','off'):
+                cases = batch(pack,p,group,['f00'])
+                job = config(p,group,cases)
+                c = folder/group if group=='reference' else folder/group/'cycles'
+                c.mkdir(parents=True)
+                put(c/'plan.json',job)
+                actual = {}
+                for name,v in cases.items():
+                    film(c,name)
+                    settings = dict(job['cycles'],seed=v['seed'],samples=v['spp'])
+                    actual[name] = dict(blender='test',devices=['gpu'],settings=settings,mean=1.)
+                put(c/'actual.json',actual)
+                if group=='reference':
+                    continue
+                neo = folder/group/'probe'
+                neo.mkdir()
+                (neo/'revision.txt').write_text('abc')
+                put(neo/'inputs.json',dict(cases=cases))
+                flags = dict(NB_RENDER_CORE='1',NB_WAVEFRONT='1')
+                if group=='off':
+                    flags['NB_PHYSICS_UNCLAMPED']='1'
+                put(neo/'settings.json',flags)
+                with (neo/'data.jsonl').open('w') as f:
+                    for name,v in cases.items():
+                        film(neo,name)
+                        row = dict(name=name,spp=v['spp'],seed=v['seed'],device='metal',denoiser='none')
+                        print(json.dumps(row),file=f)
+            def read(platform):
+                return collect(d,p,pack,records,'f00',platform)
+            images,_,verified = read(None)
+            self.assertEqual(verified,identity)
+            self.assertEqual(len(images),14)
+            with self.assertRaisesRegex(ValueError,'version or device changed'):
+                read(('different version',('gpu',)))
+            with self.assertRaisesRegex(ValueError,'version or device changed'):
+                read(('test',('cpu',)))
+            film(c,'f00_1',.5)
+            with self.assertRaisesRegex(ValueError,'captured mean'):
+                read(identity)
+            film(c,'f00_1')
+            (neo/'revision.txt').write_text('changed')
+            with self.assertRaisesRegex(ValueError,'SHA'):
+                read(identity)
 
     def test_no_cherry_picking(self):
         p = dict(tier='full',budget=BUDGETS['full'],families=FAMILIES)

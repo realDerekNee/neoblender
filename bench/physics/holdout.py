@@ -88,7 +88,7 @@ def worker(d, receipt, folder, blender):
     lease()
 
 
-def collect(d, p, pack, records, folder):
+def collect(d, p, pack, records, folder, platform=None):
     dest = d/'renders'/folder
     frames = list(pack['frames']) if folder=='all' else [folder]
     images, times = {}, {}
@@ -106,6 +106,12 @@ def collect(d, p, pack, records, folder):
             if (row['settings']!=dict(expected['cycles'],samples=v['spp'],seed=v['seed'])
                     or len(row['devices'])!=int(expected['metal'])):
                 raise ValueError('Cycles device or settings mismatch')
+            identity = (row['blender'], tuple(row['devices']))
+            if not identity[0] or not all(identity[1]):
+                raise ValueError('Missing Cycles version or device name')
+            if platform is not None and identity != platform:
+                raise ValueError('Cycles version or device changed during the draw')
+            platform = identity
         locations = {'cycles':(c,actual)}
         if group!='reference':
             for ref,rec in records.items():
@@ -134,9 +140,11 @@ def collect(d, p, pack, records, folder):
                 image = np.fromfile(src/(name+'.f32'),dtype='<f4').reshape(v['h'],v['w'],3)
                 if not np.isfinite(image).all():
                     raise ValueError('Invalid film')
+                if who == 'cycles' and not np.isclose(image.mean(), meta[name]['mean'], rtol=1e-6, atol=0):
+                    raise ValueError('Cycles film does not match the captured mean')
                 images[group,who,name] = image.astype(float)
                 times[group,who,name] = meta[name].get('seconds',[])
-    return images,times
+    return images,times,platform
 
 
 def score(d,receipt):
@@ -147,10 +155,11 @@ def score(d,receipt):
         raise ValueError('Candidate roster changed')
     rows = {k:[] for k in records}
     prev = {}
+    platform = None
     off = 'off' if 'off' in groups(p) else 'target'
     for i,frame in enumerate(pack['frames']):
         if p['tier']=='full' or i==0:
-            images,times = collect(d,p,pack,records,frame if p['tier']=='full' else 'all')
+            images,times,platform = collect(d,p,pack,records,frame if p['tier']=='full' else 'all',platform)
         a,b = [images['reference','cycles',f'{frame}_{j}'] for j in (0,1)]
         for trial in range(p['budget']['trials']):
             name = f'{frame}_{trial}'
@@ -167,7 +176,9 @@ def score(d,receipt):
             for who in records:
                 rows[who].append(dict(frame=i,trial=trial,neo=measurements[who],
                                       cycles=measurements['cycles']))
+    version,devices = platform
     return {who:dict(revision=records[who]['revision'],draw=receipt,rows=r,
+                     blender=version,cycles_devices=list(devices),
                      **throughput(r,p)) for who,r in rows.items()}
 
 def measure(d, receipt, blender, smoke_probes):
