@@ -335,8 +335,15 @@ fn encode(mut job: Job, raw: bool) -> Vec<u8> {
         while blobs.len() % 4 != 0 {
             blobs.push(0);
         }
-        job.header["image"] = json!({"off": blobs.len(), "len": png.len(), "type": "image/png"});
-        blobs.extend_from_slice(png);
+        // Viewers get a progressive JPEG (about a tenth of the PNG; it also develops in as it arrives).
+        // The agent's own file stays PNG. Raw mode or a failed conversion sends the PNG unchanged.
+        let jpg = if raw { None } else { png_to_jpeg(png, 88) };
+        let (bytes, ty) = match &jpg {
+            Some(j) => (j.as_slice(), "image/jpeg"),
+            None => (png.as_slice(), "image/png"),
+        };
+        job.header["image"] = json!({"off": blobs.len(), "len": bytes.len(), "type": ty, "png": png.len()});
+        blobs.extend_from_slice(bytes);
     } else {
         job.header["image"] = Value::Null;
     }
@@ -459,4 +466,53 @@ fn post(addr: &str, body: &[u8]) -> std::io::Result<()> {
     let mut buf = [0u8; 64];
     let _ = s.read(&mut buf);
     Ok(())
+}
+
+/// Decode an 8-bit RGB/RGBA (or grey) PNG and re-encode it as a progressive JPEG.
+fn png_to_jpeg(png_bytes: &[u8], quality: u8) -> Option<Vec<u8>> {
+    let mut dec = png::Decoder::new(std::io::Cursor::new(png_bytes));
+    dec.set_transformations(png::Transformations::EXPAND | png::Transformations::STRIP_16);
+    let mut reader = dec.read_info().ok()?;
+    let mut buf = vec![0; reader.output_buffer_size()];
+    let info = reader.next_frame(&mut buf).ok()?;
+    let (w, h) = (u16::try_from(info.width).ok()?, u16::try_from(info.height).ok()?);
+    let px = &buf[..info.buffer_size()];
+    let rgb: Vec<u8> = match info.color_type {
+        png::ColorType::Rgb => px.to_vec(),
+        // Renders are opaque; any alpha is dropped (composited on black).
+        png::ColorType::Rgba => px.chunks_exact(4).flat_map(|p| {
+            let a = p[3] as u32;
+            [(p[0] as u32 * a / 255) as u8, (p[1] as u32 * a / 255) as u8, (p[2] as u32 * a / 255) as u8]
+        }).collect(),
+        png::ColorType::Grayscale => px.iter().flat_map(|&g| [g, g, g]).collect(),
+        png::ColorType::GrayscaleAlpha => px.chunks_exact(2).flat_map(|p| [p[0], p[0], p[0]]).collect(),
+        _ => return None,
+    };
+    let mut out = Vec::new();
+    let mut enc = jpeg_encoder::Encoder::new(&mut out, quality);
+    enc.set_progressive(true);
+    enc.encode(&rgb, w, h, jpeg_encoder::ColorType::Rgb).ok()?;
+    Some(out)
+}
+
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn png_render_becomes_progressive_jpeg() {
+        let (w, h) = (64u32, 32u32);
+        let mut png_bytes = Vec::new();
+        {
+            let mut enc = png::Encoder::new(&mut png_bytes, w, h);
+            enc.set_color(png::ColorType::Rgba);
+            enc.set_depth(png::BitDepth::Eight);
+            let mut wr = enc.write_header().unwrap();
+            let px: Vec<u8> = (0..w * h).flat_map(|i| [(i % 251) as u8, 90, 200, 255]).collect();
+            wr.write_image_data(&px).unwrap();
+        }
+        let jpg = super::png_to_jpeg(&png_bytes, 88).expect("converts");
+        assert_eq!(&jpg[..2], &[0xFF, 0xD8]); // SOI
+        assert!(jpg.windows(2).any(|m| m == [0xFF, 0xC2]), "progressive (SOF2)");
+        assert!(super::png_to_jpeg(b"not a png", 88).is_none());
+    }
 }

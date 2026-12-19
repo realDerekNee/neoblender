@@ -30,7 +30,7 @@ export type Look = {
   bloom: { strength: number; radius: number; threshold: number } | null;
   develop: {
     ms: number; // whole performance
-    points: { color: number; size: number; from: "scatter" | "focus" | "below" | "landing"; blend?: "add" | "normal" };
+    points: { color: number; size: number; from: "scatter" | "focus" | "below" | "landing" | "surface"; blend?: "add" | "normal" };
     delay?: number; // ms before a part starts (time for whoever made it to arrive)
     lines: { color: number; opacity: number; keep: number }; // keep: resting opacity after the reveal (0 = gone)
     edge: { color: number; width: number }; // dissolve rim
@@ -50,6 +50,8 @@ export type Look = {
   settle?: number; // hero looks: between steps the camera rests this close (share of the hero's radius); overview uses overviewR
   overviewR?: number;
   base?: { color: string; roughness: number }; // light looks: lift a dark base so the subject reads (the photo keeps the real one)
+  portraitPad?: number; // tall screens (phones): framePad times this
+  closeMax?: number; // hero looks: an operation frames at most this share of the hero
 };
 
 type Part = {
@@ -422,6 +424,10 @@ export class Theatre {
     mesh.receiveShadow = true;
     mesh.name = id;
     this.root.add(mesh);
+    // Parts can arrive before the first frame (a late join, a replay that skips ahead), when the root's
+    // z-up → y-up turn is not in its world matrix yet: update the root, then force the part's own (three only
+    // recomputes a world matrix it was told is stale, and a new mesh with a hand-set matrix never is).
+    this.root.updateWorldMatrix(true, false);
     mesh.updateMatrixWorld(true);
     return { id, key: "", engine: matrix, mesh, mat, uni, t0: 0, dur: 0, delay: 0, box: new THREE.Box3().setFromObject(mesh) };
   }
@@ -456,7 +462,9 @@ export class Theatre {
       pos.set([v.x, v.y, v.z], i * 3);
       const s = Math.random();
       seed[i] = s;
-      if (d.points.from === "landing") {
+      if (d.points.from === "surface") {
+        from.set([v.x, v.y, v.z], i * 3); // already where it belongs: it only fades in
+      } else if (d.points.from === "landing") {
         // Out of a splash on top of the part: where whoever made it touched down.
         const j = new THREE.Vector3().randomDirection().multiplyScalar(r * 0.12 * Math.cbrt(s));
         const top = p.mesh.geometry.boundingBox!;
@@ -505,7 +513,7 @@ export class Theatre {
     const lm = new THREE.ShaderMaterial({
       transparent: true,
       depthWrite: false,
-      uniforms: { uT: { value: 0 }, uA: { value: 0 }, uColor: { value: new THREE.Color(d.lines.color) } },
+      uniforms: { uT: { value: 0 }, uA: { value: 0 }, uColor: { value: new THREE.Color(this.performColor ?? d.lines.color) } }, // drawn in whoever makes it
       vertexShader: `attribute float aOrder; varying float vO; void main(){ vO = aOrder; gl_Position = projectionMatrix*modelViewMatrix*vec4(position,1.0); }`,
       fragmentShader: `uniform float uT; uniform float uA; uniform vec3 uColor; varying float vO; void main(){ if (vO > uT) discard; gl_FragColor = vec4(uColor, uA); }`,
     });
@@ -574,7 +582,7 @@ export class Theatre {
         if (lift && !base!.mat.userData.lifted) {
           base!.mat.color.set(lift.color);
           base!.mat.roughness = lift.roughness;
-          base!.mat.envMapIntensity = this.look.envIntensity;
+          base!.mat.envMapIntensity = this.look.envIntensity * (this.look.envDielectric ?? 1);
           base!.mat.userData.lifted = true;
         }
       }
@@ -619,6 +627,9 @@ export class Theatre {
     } else {
       sc.near = r * 0.5;
       sc.far = r * 14;
+      // Without this the first frame after a big change (the first part) used the old near/far: the whole floor
+      // came out in shadow-acne stripes for one frame. three only refreshes it when the spot's angle changes.
+      sc.updateProjectionMatrix();
     }
     const kd = new THREE.Vector3(0.55, 1.0, 0.35).normalize().multiplyScalar(r * 5);
     this.key.position.copy(c).add(kd);
@@ -716,7 +727,8 @@ export class Theatre {
       const p = this.parts.get(id);
       if (p) box.union(p.box);
     }
-    const whole = this.look.hero && !this.overview ? this.heroBox : this.look.frame === "scene" ? this.sceneBox : this.subjectBox;
+    // Hero looks frame the hero even for the quiet overview (just wider: overviewR); others the subject or scene.
+    const whole = this.look.hero ? this.heroBox : this.look.frame === "scene" ? this.sceneBox : this.subjectBox;
     const wr = whole.getSize(new THREE.Vector3()).length() / 2;
     const sr = (this.look.hero ? this.heroBox : this.subjectBox).getSize(new THREE.Vector3()).length() / 2;
     if (ids.length) {
@@ -730,14 +742,25 @@ export class Theatre {
     } else {
       c = box.getCenter(new THREE.Vector3());
       r = Math.max(box.getSize(new THREE.Vector3()).length() / 2, sr * this.closeMin);
-      // Keep context: lean the aim toward the whole subject.
-      c.lerp((this.look.hero ? this.heroBox : this.subjectBox).getCenter(new THREE.Vector3()), 0.25);
+      // Hero looks: a long part (a strap, its stitching) never pulls the camera past the hero; it shows the
+      // stretch of it next to the watch head instead.
+      if (this.look.hero) r = Math.min(r, sr * (this.look.closeMax ?? 1));
+      if (this.look.hero) {
+        // The aim stays on the hero and leans a third of the way toward the work (clamped to the hero, so a
+        // strap or the last few seconds' parts only tilt the view): the watch head never slides off screen.
+        const hb = this.heroBox.clone().expandByScalar(sr * 0.15);
+        c = this.heroBox.getCenter(new THREE.Vector3()).lerp(c.clamp(hb.min, hb.max), 0.35);
+      } else {
+        // Keep context: lean the aim toward the whole subject.
+        c.lerp(this.subjectBox.getCenter(new THREE.Vector3()), 0.25);
+      }
     }
     this.focusR = r;
     this.focusTight = box.isEmpty() ? sr : Math.max(box.getSize(new THREE.Vector3()).length() / 2, sr * 0.35);
     const fov = THREE.MathUtils.degToRad(this.camera.fov);
     const fovMin = Math.min(fov, 2 * Math.atan(Math.tan(fov / 2) * this.camera.aspect));
-    const dist = (r / Math.sin(fovMin / 2)) * this.framePad;
+    const pad = this.camera.aspect < 0.8 ? this.framePad * (this.look.portraitPad ?? 1) : this.framePad;
+    const dist = (r / Math.sin(fovMin / 2)) * pad;
     this.goal.tgt.copy(c);
     this.relaxed = box.isEmpty();
     if (!box.isEmpty()) this.relaxAt = performance.now() + this.look.develop.ms * 1.05 + (this.look.develop.fly ? this.look.develop.fly.hold + this.look.develop.fly.travel : 0);
@@ -1086,7 +1109,8 @@ function finishOf(m: Mat): { key: string; color: string; rough: string } {
     };
   }
   if (name.startsWith("brushed")) {
-    return { key: "brushed", color: ``, rough: `float bz = vObj.z * 9000.0; float bn = vnoise(vec3(vObj.x * 60.0, vObj.y * 60.0, bz)); roughnessFactor = clamp(roughnessFactor * (1.0 + 0.28 * clamp(1.0 - fwidth(bz) * 0.6, 0.0, 1.0) * (bn - 0.5)), 0.05, 1.0);` }; // grain runs around the case, fading out where it would alias
+    // Real brushing is finer than a pixel: it shows as a satin sheen, not lines. Noise here read as stripes.
+    return { key: "brushed", color: ``, rough: `` };
   }
   if (name.startsWith("car_paint")) {
     // Sunray: fine radial streaks on a dial.
@@ -1105,9 +1129,10 @@ function finishOf(m: Mat): { key: string; color: string; rough: string } {
 /** Image-based light for each look: softboxes around a studio, one hard source for the darkroom. */
 function environment(kind: Look["env"]) {
   const env = new THREE.Scene();
-  const wall = kind === "darkroom" ? 0x050505 : kind === "paper" ? 0x9a978f : 0x2f2f33;
+  // Paper: the room the steel reflects is darker than the page (a white page, a grey studio), so metal keeps contrast.
+  const wall = kind === "darkroom" ? 0x050505 : kind === "paper" ? 0x6a6761 : 0x2f2f33;
   env.add(new THREE.Mesh(new THREE.SphereGeometry(10, 32, 16), new THREE.MeshBasicMaterial({ color: wall, side: THREE.BackSide })));
-  const floor = new THREE.Mesh(new THREE.PlaneGeometry(20, 20), new THREE.MeshBasicMaterial({ color: kind === "paper" ? 0x8a877f : 0x101010 }));
+  const floor = new THREE.Mesh(new THREE.PlaneGeometry(20, 20), new THREE.MeshBasicMaterial({ color: kind === "paper" ? 0x504e4a : 0x101010 }));
   floor.rotation.x = -Math.PI / 2;
   floor.position.y = -1.2;
   env.add(floor);
@@ -1133,10 +1158,11 @@ function environment(kind: Look["env"]) {
     panel(3, 3, 2.2, [0, 6, 0]);
     panel(6, 1.6, kind === "paper" ? 2.4 : 1.2, [0.5, 0.3, 6]);
     if (kind === "paper") {
-      // Black flags low on both sides: polished steel in a white room needs something dark to reflect.
-      panel(4.5, 2.4, 0.03, [-4.8, 0.1, 3.4]);
-      panel(4.5, 2.4, 0.03, [4.6, 0.2, 3.8]);
-      panel(5, 1.4, 0.05, [0.4, -0.2, -5.6]);
+      // Black flags low on both sides and a second strip: polished steel needs dark and bright edges to read.
+      panel(6, 3, 0.02, [-4.2, 0.3, 3.2]);
+      panel(6, 3, 0.02, [4.0, 0.4, 3.6]);
+      panel(5, 1.4, 0.03, [0.4, -0.2, -5.6]);
+      panel(0.8, 6, 9, [5.0, 1.6, -1.4]);
     }
   }
   return env;

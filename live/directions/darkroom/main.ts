@@ -2,7 +2,7 @@
 // develops into steel, gold and sapphire under the spot, and the camera works like a watch commercial.
 import * as THREE from "three";
 import { direct, typeInto, dsl, opLine, titleOf, focusOf } from "../../client/director";
-import { Sprite, AGENTS } from "./sprites";
+import { Mark, AGENTS, type MarkStyle } from "./marks";
 import type { Look } from "../../client/theatre";
 import type { Step } from "../../client/live";
 
@@ -18,10 +18,10 @@ const dark: Look = {
   ao: 1,
   envDielectric: 0.07,
   dof: { aperture: 0.012, maxblur: 0.009 },
-  bloom: null, // the sprites carry their own glow; bloom only turned polished glints into blobs
+  bloom: null, // the marks carry their own glow; bloom only turned polished glints into blobs
   develop: {
     ms: 2300,
-    points: { color: 0xffd6ab, size: 3.2, from: "landing" },
+    points: { color: 0xffd6ab, size: 1.7, from: "surface" }, // fine, in place: the part's shape, not a burst
     delay: 170,
     lines: { color: 0xffe9d4, opacity: 0.6, keep: 0 },
     edge: { color: 0xffb27a, width: 0.025 },
@@ -30,12 +30,14 @@ const dark: Look = {
   dims: true,
   orbit: 0.07,
   hero: true,
-  closeMin: 0.42,
+  closeMin: 0.66, // the camera aims at the head and leans toward the work, so a close-up still holds the dial
+  closeMax: 0.9,
   framePad: 1.45,
   elev: { whole: 0.5, close: 0.66 },
   overviewAfter: 4200,
-  settle: 0.6, // between steps the watch stays big; only a quiet moment pulls back
-  overviewR: 0.85,
+  settle: 0.74, // between steps the watch stays big; only a quiet moment pulls back
+  overviewR: 1.3, // the quiet look: the head with the start of its straps, not the whole stone
+  portraitPad: 0.86, // phones: the watch head nearly edge to edge
 };
 const light: Look = {
   ...dark,
@@ -43,7 +45,7 @@ const light: Look = {
   tone: "neutral",
   framePad: 1.35,
   frame: "subject",
-  closeMin: 0.5,
+  closeMin: 0.7,
   elev: { whole: 0.3, close: 0.42 },
   base: { color: "#e2ded7", roughness: 0.3 }, // a pale stone in the white room; the photo keeps the real black one
   bg: 0xf3f2ef,
@@ -53,11 +55,11 @@ const light: Look = {
   key: { color: 0xffffff, intensity: 1.6, spot: true },
   shadow: 0.45,
   pool: undefined,
-  envDielectric: 1,
-  bloom: { strength: 0.12, radius: 0.4, threshold: 0.92 },
+  envDielectric: 1.5, // the image light got darker for the steel's sake; the leather and dial keep their brightness
+  bloom: null, // on white, bloom turned the key's glint into a white haze
   develop: {
     ...dark.develop,
-    points: { color: 0x2b2a28, size: 2.6, from: "landing", blend: "normal" },
+    points: { color: 0x2b2a28, size: 1.5, from: "surface", blend: "normal" },
     lines: { color: 0x1d1d1f, opacity: 0.55, keep: 0 },
     edge: { color: 0xff8f4a, width: 0.025 },
     clay: 0xe6e2db,
@@ -71,6 +73,15 @@ let check: { a: string; b: string; text: string; ok: boolean; t0: number } | nul
 
 const app = direct($("c") as HTMLCanvasElement, { light, dark }, {
   onLive: (s) => ($("live").lastChild!.textContent = s === "live" ? "Live" : s === "replay" ? "Replay" : "Offline"),
+  onPace(ratio, ms) {
+    // Time-lapse cue: while waiting is skipped, how much faster than real time.
+    const ff = $("ff");
+    if (ratio < 4) return;
+    ff.textContent = `» ${ratio >= 100 ? Math.round(ratio / 10) * 10 : Math.round(ratio)}×`;
+    ff.classList.add("on");
+    clearTimeout(ffTimer);
+    ffTimer = setTimeout(() => ff.classList.remove("on"), ms + 250);
+  },
   onTask(text) {
     $("no").textContent = "Brief";
     $("what").textContent = "";
@@ -80,12 +91,12 @@ const app = direct($("c") as HTMLCanvasElement, { light, dark }, {
     $("op").textContent = "";
   },
   onThought(text, next, agent) {
-    const sp = sprite(agent ?? "claude-code");
+    const sp = mark(agent ?? "claude-code");
     const sub = app.view.subjectBox;
     sp.think(sub.isEmpty() ? null : sub.getCenter(new THREE.Vector3()).setY(sub.max.y));
     if (!app.following) return;
     caption(agent ?? "claude-code", String(next).padStart(2, "0"), "thinking", text);
-    photo.classList.remove("on");
+    // The photo stays: what an agent says right after a render is about that picture. The next call clears it.
   },
   onStep(step) {
     $("c").classList.add("on");
@@ -106,26 +117,18 @@ const app = direct($("c") as HTMLCanvasElement, { light, dark }, {
     caption(step.agent, String(step.index).padStart(2, "0"), titleOf(h), step.thought ?? lastThought.get(step.agent) ?? titleOf(h));
     $("op").innerHTML = dsl(opLine(h));
     [...$("time").children].forEach((b, j) => (b.className = j === i ? "cur" : j < i ? "on" : ""));
-    // The agent flies to what it just made and touches down there; light, renders: above the whole thing.
-    const sp = sprite(step.agent);
+    // The agent's mark goes to what it just made; light, renders: above the whole thing.
+    const sp = mark(step.agent);
     const ids = focusOf(step);
-    // A hand-over after a pause: the two sprites circle each other once (not on every alternation).
-    const nowT = performance.now();
-    if (lastAgent && lastAgent !== step.agent && nowT - lastDance > 4500 && nowT - lastOpAt > 900 && sprites.size > 1) {
-      const other = sprites.get(lastAgent);
-      if (other) (sp.danceWith(other, nowT), (lastDance = nowT));
-    }
-    lastAgent = step.agent;
-    lastOpAt = nowT;
     const box = ids.length ? app.view.boxOf(ids) : app.view.subjectBox.clone();
     if (!box.isEmpty()) {
       const top = box.getCenter(new THREE.Vector3()).setY(box.max.y);
       if (!ids.length) top.y += Math.max(0.01, box.getSize(new THREE.Vector3()).y * 1.2);
       const held = app.view.hold !== null || new URLSearchParams(location.search).has("step");
       sp.op(top, performance.now(), 160, held ? 1e9 : 900, box.getSize(new THREE.Vector3()).length() / 2);
-      if (held) for (const [a, o] of sprites) if (a !== step.agent) o.busyUntil = 0;
+      if (held) for (const [a, o] of marks) if (a !== step.agent) o.busyUntil = 0;
       const sub = app.view.subjectBox;
-      for (const o of sprites.values()) if (!sub.isEmpty()) o.anchor.copy(sub.getCenter(new THREE.Vector3()).setY(sub.max.y));
+      for (const o of marks.values()) if (!sub.isEmpty()) o.anchor.copy(sub.getCenter(new THREE.Vector3()).setY(sub.max.y));
       const ms = h.t_emit - (h.t_call ?? h.t_emit);
       tagMs.set(step.agent, { text: ms < 1 ? `${ms.toFixed(1)} ms` : `${ms.toFixed(0)} ms`, until: performance.now() + 1100 });
     }
@@ -146,25 +149,26 @@ const app = direct($("c") as HTMLCanvasElement, { light, dark }, {
 
 // ---------- the agents ----------
 const params = new URLSearchParams(location.search);
-const sprites = new Map<string, Sprite>();
+const marks = new Map<string, Mark>();
+(window as any).__marks = marks; // for probes (tools/)
 const tags = new Map<string, HTMLElement>();
 const tagMs = new Map<string, { text: string; until: number }>();
 let calls: { t: number; at: number }[] = [];
 const lastThought = new Map<string, string>();
-let lastAgent = "";
-let lastDance = 0;
-let lastOpAt = 0;
+let ffTimer = 0 as unknown as ReturnType<typeof setTimeout>;
+document.documentElement.classList.toggle("lapse", !!new URLSearchParams(location.search).get("lapse"));
 const color = (agent: string) => (app.theme === "dark" ? AGENTS[agent]?.dark : AGENTS[agent]?.light) ?? 0xffcf9e;
 const css = (agent: string) => "#" + color(agent).toString(16).padStart(6, "0");
-function sprite(agent: string) {
-  let sp = sprites.get(agent);
+function mark(agent: string) {
+  let sp = marks.get(agent);
   if (!sp) {
-    sp = new Sprite(app.view.scene, agent, app.theme);
+    const style = (new URLSearchParams(location.search).get("mark") ?? "cursor") as MarkStyle;
+    sp = new Mark(app.view.scene, agent, app.theme, style);
     sp.station.set(agent === "codex" ? 0.85 : -0.8, agent === "codex" ? 0.45 : 0.6, agent === "codex" ? 0.45 : -0.25).normalize();
-    sprites.set(agent, sp);
+    marks.set(agent, sp);
     const sub = app.view.subjectBox;
     const c = sub.isEmpty() ? new THREE.Vector3(0, 0.03, 0) : sub.getCenter(new THREE.Vector3());
-    const side = sprites.size % 2 ? 1 : -1;
+    const side = marks.size % 2 ? 1 : -1;
     sp.appear(c.clone().add(new THREE.Vector3(side * 0.05, 0.04, 0.02)));
     const el = document.createElement("div");
     el.className = "tag";
@@ -193,15 +197,16 @@ function develop(step: Step) {
 photo.onclick = () => photo.classList.remove("on");
 $("theme").onclick = () => {
   app.setTheme(app.theme === "dark" ? "light" : "dark");
-  for (const sp of sprites.values()) sp.setTheme(app.theme);
+  for (const sp of marks.values()) sp.setTheme(app.theme);
   for (const [a, el] of tags) (el.querySelector(".gl") as HTMLElement).style.color = css(a);
   layout();
 };
 
 const mq = matchMedia("(max-width: 640px)");
-// Light: the subject sits right of centre so the words have their own space on the left.
+// Phone: the watch sits a little below centre, filling the space down to the words. Desktop: centred, a touch
+// high in the dark look (words below), a touch low in the light one (words above).
 const layout = () =>
-  mq.matches ? app.view.setShift(0, innerHeight * 0.1) : app.view.setShift(0, innerHeight * (app.theme === "light" ? -0.02 : 0.06));
+  mq.matches ? app.view.setShift(0, -innerHeight * 0.05) : app.view.setShift(0, innerHeight * (app.theme === "light" ? -0.02 : 0.03));
 mq.addEventListener("change", layout);
 layout();
 
@@ -214,18 +219,18 @@ app.view.onFrame.push(() => {
   last = now;
   const sub = app.view.subjectBox;
   const hero = app.view.heroBox;
-  // Sprites are sized to the hero (the watch head), which the camera frames.
+  // Marks are sized to the hero (the watch head), which the camera frames.
   const R = hero.isEmpty() ? 0.03 : Math.max(0.012, hero.getSize(new THREE.Vector3()).length() / 2) * 1.1;
   const subC = app.view.project(sub.isEmpty() ? new THREE.Vector3() : sub.getCenter(new THREE.Vector3()));
   const placed: { x0: number; y0: number; x1: number; y1: number }[] = [];
-  for (const [a, sp] of sprites) {
+  for (const [a, sp] of marks) {
     sp.scale = R;
     sp.update(dt, now, app.view.camera);
     // Its mark sits on the far side from the subject, so it never covers what is being made.
     const el = tags.get(a)!;
     const p = app.view.project(sp.pos);
     let dx = p.x - subC.x, dy = p.y - subC.y;
-    if (Math.hypot(dx, dy) < 40 || mq.matches) (dx = 1), (dy = -0.7); // on a phone, or over the subject: up and right of its sprite
+    if (Math.hypot(dx, dy) < 40 || mq.matches) (dx = 1), (dy = -0.7); // on a phone, or over the subject: up and right of its mark
     const L = Math.hypot(dx, dy) || 1;
     const left = dx < 0;
     el.classList.toggle("l", left);
@@ -236,7 +241,8 @@ app.view.onFrame.push(() => {
     for (const r of placed) if (x < r.x1 && x + w > r.x0 && y < r.y1 && y + hgt > r.y0) y = dy >= 0 ? r.y1 + 3 : r.y0 - hgt - 3;
     placed.push({ x0: x, y0: y, x1: x + w, y1: y + hgt });
     el.style.transform = `translate(${x}px, ${y}px)`;
-    el.style.opacity = sp.visible ? "1" : "0";
+    // Outline style: the name appears with the work, on the part, and goes when the work there is done.
+    el.style.opacity = sp.visible && (sp.style !== "outline" || now < sp.busyUntil + 500) ? "1" : "0";
     const m = tagMs.get(a);
     const ms = el.querySelector(".ms") as HTMLElement;
     if (m && now < m.until) ((ms.textContent = m.text), ms.classList.add("on"));
@@ -279,6 +285,7 @@ app.view.onFrame.push(() => {
         <text x="${right ? lx + 2 : ex + 2}" y="${ly - 8}">${check.text}</text></g>`;
     }
   }
+  for (const sp of marks.values()) html += sp.svg((v) => app.view.project(v), now);
   ov.innerHTML = html;
 });
 void NS;

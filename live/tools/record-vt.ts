@@ -67,6 +67,7 @@ async function take(): Promise<boolean> {
       }
     }
     if (i % 150 === 0) console.error(`frame ${i}/${total}`);
+    if (process.env.PROBE && i % 15 === 0) console.error(`probe ${i}`, await p.eval(process.env.PROBE)); // debugging: an expression to log
   }
   await p.close();
   return true;

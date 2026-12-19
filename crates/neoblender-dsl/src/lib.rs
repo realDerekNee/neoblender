@@ -588,4 +588,22 @@ rig("arm") {
             assert_eq!(neoblender_ir::aspect_label(a), label);
         }
     }
+
+    #[test]
+    fn revolve_ring_profile_warns_it_is_capped_solid() {
+        // A bezel-like cross-section whose ends sit on the inner wall: capped into a disc, so say so.
+        let mut s = SceneSession::new();
+        s.eval_script(
+            "bezel = revolve(profile=[(0.0166,0.0225),(0.0194,0.0225),(0.0194,0.0241),(0.0189,0.0246),(0.0172,0.0246),(0.0166,0.0240)], segs=64)",
+            true,
+        )
+        .unwrap();
+        assert!(s.warnings().iter().any(|w| w.contains("revolve()") && w.contains("solid disc")), "{:?}", s.warnings());
+
+        // A can (a straight wall, capped on purpose) and a profile from the axis stay quiet.
+        let mut s = SceneSession::new();
+        s.eval_script("can = revolve(profile=[(0.02,0),(0.02,0.01)], segs=32)\nknob = revolve(profile=[(0,0),(0.01,0),(0.012,0.005),(0,0.006)], segs=32)", true)
+            .unwrap();
+        assert!(s.warnings().is_empty(), "{:?}", s.warnings());
+    }
 }

@@ -39,6 +39,8 @@ for (const op of OPS) {
   const txt = op.path === "/render" ? `${(await r.arrayBuffer()).byteLength} B png` : await r.json().then((j: any) => (j.ok === false ? "FAILED " + String(j.error).slice(0, 140) : (j.expect_text ?? "ok").split("\n")[0].slice(0, 90)));
   console.log(`${op.at.toFixed(2)} ${op.agent.padEnd(11)} ${ms.toFixed(1).padStart(7)} ms ${txt}`);
 }
+// The engine's live tap encodes and sends in the background (a render becomes a JPEG first): let it finish.
+await new Promise((r) => setTimeout(r, 2500));
 await note({ role: "agent", type: "done", text: "Done.", agent: "claude-code" });
 nb.kill();
 process.exit(0);

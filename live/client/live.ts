@@ -1,6 +1,7 @@
 // Shared browser side of NeoBlender live: decode relay frames, rebuild the scene in three.js, keep the
 // step history (for scrubbing) and measure latency. The three design directions build their UI on this.
 import * as THREE from "three";
+import { lapseDelays } from "./lapse";
 import { inflateSync } from "fflate";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 
@@ -65,6 +66,14 @@ export function decode(buf: ArrayBuffer, tRecv = nowMs()): Frame {
   return f;
 }
 
+/** Just a frame's header (no mesh inflate, no image URL): for pacing a replay ahead of time. */
+export function peekHeader(buf: ArrayBuffer): Header {
+  const dv = new DataView(buf);
+  const hl = dv.getUint32(12, true);
+  const hb = new Uint8Array(buf, 16, hl);
+  return JSON.parse(dec.decode(dv.getUint8(8 + 3) === 0x32 ? inflateSync(hb) : hb)) as Header;
+}
+
 /** The header is padded with spaces (0x20) to 4 bytes; deflate data must not include them. */
 function trimPad(b: Uint8Array) {
   // A raw-deflate stream ends exactly; inflateSync tolerates trailing bytes, so passing the padded view is fine.
@@ -100,8 +109,13 @@ export function connectLive(url: string, onFrame: (f: Frame) => void, onState?: 
   };
 }
 
-/** Recording: u32 length + relay message, repeated. Played with its original gaps (capped), times `speed`. */
-export async function replay(url: string, onFrame: (f: Frame) => void, opts: { speed?: number; maxGap?: number; until?: number; skip?: () => boolean } = {}) {
+/** Recording: u32 length + relay message, repeated. Played with its original gaps (capped), times `speed`;
+ *  `lapse` paces it as a time-lapse instead. */
+export async function replay(
+  url: string,
+  onFrame: (f: Frame) => void,
+  opts: { speed?: number; maxGap?: number; until?: number; skip?: () => boolean; lapse?: boolean; onDelay?: (gap: number, ms: number) => void } = {},
+) {
   const buf = await (await fetch(url)).arrayBuffer();
   const msgs: ArrayBuffer[] = [];
   const dv = new DataView(buf);
@@ -112,6 +126,8 @@ export async function replay(url: string, onFrame: (f: Frame) => void, opts: { s
   }
   const speed = opts.speed ?? 1;
   const maxGap = opts.maxGap ?? 2600;
+  // Time-lapse: waiting fast-forwards, scene changes keep their beat (client/lapse.ts).
+  const lapse = opts.lapse ? lapseDelays(msgs.map(peekHeader), msgs.map((m) => new DataView(m).getFloat64(0, true))) : null;
   let stopped = false;
   (async () => {
     let prev: number | null = null;
@@ -119,7 +135,9 @@ export async function replay(url: string, onFrame: (f: Frame) => void, opts: { s
       if (stopped) return;
       const t = new DataView(m).getFloat64(0, true);
       if (prev !== null && (opts.until === undefined || i > opts.until) && !opts.skip?.()) {
-        await new Promise((r) => setTimeout(r, Math.min(maxGap, t - prev!) / speed));
+        const ms = (lapse ? lapse[i] : Math.min(maxGap, t - prev!)) / speed;
+        opts.onDelay?.(t - prev!, ms);
+        await new Promise((r) => setTimeout(r, ms));
       }
       prev = t;
       onFrame(decode(m));

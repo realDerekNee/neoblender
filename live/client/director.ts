@@ -1,6 +1,7 @@
 // Wires a session to a Theatre: sources (live relay or the recorded demo), what the agent is looking at,
 // checks made visible, time travel, stills. Pages add their own language on top through hooks.
 //   ?live=1  ?rec=<url>  ?step=N (hold there)  ?hold=0.55 (freeze performances mid-way)  ?speed=1  ?theme=light|dark
+//   ?lapse=1 (time-lapse a long real session)  ?room=<id>
 import { connectLive, replay, Session, params, type Frame, type Step, type Header } from "./live";
 import { Theatre, type Look } from "./theatre";
 import { connectRoom } from "./room";
@@ -15,12 +16,15 @@ export type Hooks = {
   onDone?(): void;
   onReset?(): void;
   onLive?(state: "live" | "replay" | "offline"): void;
+  /** Replay pacing: `ratio` = real time / shown time for the wait before the next frame (time-lapse cue). */
+  onPace?(ratio: number, ms: number): void;
 };
 
 /** What a step works on: the parts it made or changed; nothing (= the whole) for light, camera, renders. */
 export function focusOf(step: Step): string[] {
   const h = step.call.h;
-  if (h.tool !== "nb_eval" || h.args?.preview) return [];
+  // MCP names it nb_eval; the HTTP worker (and so the recordings of agents sharing one) names it eval.
+  if ((h.tool !== "nb_eval" && h.tool !== "eval") || h.args?.preview) return [];
   return [...step.added, ...step.changed];
 }
 
@@ -37,8 +41,8 @@ export function direct(canvas: HTMLCanvasElement, looks: { light: Look; dark: Lo
   let theme: "light" | "dark" = t === "light" || t === "dark" ? t : def;
   document.documentElement.dataset.theme = theme;
   const view = new Theatre(canvas, looks[theme]);
-  (window as any).__nb = { view, get recent() { return recent; } }; // for probes and measurements (tools/)
   const sess = new Session();
+  (window as any).__nb = { view, sess, get recent() { return recent; } }; // for probes and measurements (tools/)
   let shown = -1;
   let follow = true;
   let fast = false;
@@ -136,6 +140,8 @@ export function direct(canvas: HTMLCanvasElement, looks: { light: Look; dark: Lo
       }, {
         speed: holdAt !== null ? 1e6 : Number(params.get("speed") ?? 1),
         maxGap: 2400,
+        lapse: !!params.get("lapse") && holdAt === null,
+        onDelay: (gap, ms) => !fast && hooks.onPace?.(gap / Math.max(ms, 1), ms),
         skip: () => from !== null && sess.steps.length < from - 1,
       });
     };
