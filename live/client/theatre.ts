@@ -402,7 +402,15 @@ export class Theatre {
           float vnoise(vec3 x){ vec3 i=floor(x); vec3 f=fract(x); f=f*f*(3.0-2.0*f);
             return mix(mix(mix(h31(i),h31(i+vec3(1,0,0)),f.x),mix(h31(i+vec3(0,1,0)),h31(i+vec3(1,1,0)),f.x),f.y),
                        mix(mix(h31(i+vec3(0,0,1)),h31(i+vec3(1,0,1)),f.x),mix(h31(i+vec3(0,1,1)),h31(i+vec3(1,1,1)),f.x),f.y),f.z); }
-          float fbm(vec3 p){ float a=0.5, s=0.0; for(int i=0;i<4;i++){ s+=a*vnoise(p); p*=2.03; a*=0.5; } return s; }`,
+          float fbm(vec3 p){ float a=0.5, s=0.0; for(int i=0;i<4;i++){ s+=a*vnoise(p); p*=2.03; a*=0.5; } return s; }
+          // Gradient noise and a normalised fBM shaped like Cycles' (the engine's textures are Cycles-matched).
+          vec3 gh3(vec3 p){ p = fract(p * vec3(0.1031, 0.1030, 0.0973)); p += dot(p, p.yxz + 33.33); return fract((p.xxy + p.yxx) * p.zyx) * 2.0 - 1.0; }
+          float gnoise(vec3 p){ vec3 i = floor(p), f = fract(p), u = f*f*f*(f*(f*6.0-15.0)+10.0);
+            return mix(mix(mix(dot(gh3(i), f), dot(gh3(i+vec3(1,0,0)), f-vec3(1,0,0)), u.x), mix(dot(gh3(i+vec3(0,1,0)), f-vec3(0,1,0)), dot(gh3(i+vec3(1,1,0)), f-vec3(1,1,0)), u.x), u.y),
+                       mix(mix(dot(gh3(i+vec3(0,0,1)), f-vec3(0,0,1)), dot(gh3(i+vec3(1,0,1)), f-vec3(1,0,1)), u.x), mix(dot(gh3(i+vec3(0,1,1)), f-vec3(0,1,1)), dot(gh3(i+vec3(1,1,1)), f-vec3(1,1,1)), u.x), u.y), u.z); }
+          float cfbm(vec3 p, float rough){ float s = 0.0, a = 1.0, m = 0.0, fs = 1.0;
+            for (int i = 0; i < 5; i++) { s += gnoise(p * fs) * a; m += a; a *= rough; fs *= 2.0; }
+            float s2 = s + gnoise(p * fs) * a; return mix(0.5 * s / m + 0.5, 0.5 * s2 / (m + a) + 0.5, 0.5); }`,
         )
         .replace(
           "#include <clipping_planes_fragment>",
@@ -430,6 +438,7 @@ export class Theatre {
         .replace("#include <emissivemap_fragment>", "#include <emissivemap_fragment>\ntotalEmissiveRadiance += uEdge * rim * (uDissolve < 0.999 ? uRimGain : 0.0);");
     };
     mat.customProgramCacheKey = () => "theatre:" + finish.key;
+    mat.userData.finish = finish.key;
     const mesh = new THREE.Mesh(geo, mat);
     mesh.matrixAutoUpdate = false;
     mesh.matrix.fromArray(matrix);
@@ -597,8 +606,10 @@ export class Theatre {
           this.subjectBox.makeEmpty();
           for (const p of this.parts.values()) if (p !== base) this.subjectBox.union(p.box);
         }
+        // Only a plain base is lifted (the watch's black plinth); a textured one (a walnut desk) keeps its colours,
+        // or its grain would turn into cream and brown stripes.
         const lift = this.look.base;
-        if (lift && !base!.mat.userData.lifted) {
+        if (lift && !base!.mat.userData.lifted && base!.mat.userData.finish === "plain") {
           base!.mat.color.set(lift.color);
           base!.mat.roughness = lift.roughness;
           base!.mat.envMapIntensity = this.look.envIntensity * (this.look.envDielectric ?? 1);
@@ -1130,10 +1141,19 @@ function finishOf(m: Mat): { key: string; color: string; rough: string } {
   const name = (m.name ?? "").toLowerCase();
   const tex = (m as any).tex?.type as string | undefined;
   if (tex === "wood_grain") {
+    // The engine's wood (path tracer, Metal, Cycles): a Wave texture, rings around the object's Z on mapping
+    // (s, s, 0.22 s), distortion ring_scale × 0.45 over fBM (detail 4.5, roughness 0.55, scale 2); colour ramp
+    // color2 (≤ 0.2) → base colour (≥ 0.8); roughness ± 0.1. The same here, so the desk looks like the render.
+    const t = (m as any).tex as { scale?: number; ring_scale?: number; color2?: number[] };
+    const s = Math.max(t.scale ?? 5, 0.1), d = Math.max((t.ring_scale ?? 12) * 0.45, 1);
+    const c2 = (t.color2 ?? [0.3, 0.2, 0.1]).slice(0, 3);
+    const f = (x: number) => x.toFixed(5);
     return {
-      key: "wood",
-      color: `float w = vObj.z * 260.0 + fbm(vObj * vec3(40.0, 900.0, 40.0)) * 3.0; float g = smoothstep(0.1, 0.9, abs(fract(w) * 2.0 - 1.0)); diffuseColor.rgb *= 0.72 + 0.28 * g;`,
-      rough: ``,
+      key: `wood:${f(s)}:${f(d)}:${c2.map(f).join(",")}`,
+      color: `vec3 wm = vObj * vec3(${f(s)}, ${f(s)}, ${f(0.22 * s)});
+        float woodF = 0.5 + 0.5 * sin(length(wm.xy) * 20.0 + ${f(d)} * (cfbm(wm * 2.0, 0.55) * 2.0 - 1.0) - 1.5707963);
+        diffuseColor.rgb = mix(vec3(${c2.map(f).join(", ")}), diffuseColor.rgb, clamp((woodF - 0.2) / 0.6, 0.0, 1.0));`,
+      rough: `roughnessFactor = clamp(roughnessFactor - 0.1 + 0.2 * woodF, 0.05, 0.98);`,
     };
   }
   if (name.startsWith("marble") || name.startsWith("stone") || name.startsWith("concrete") || tex === "marble") {

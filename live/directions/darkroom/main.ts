@@ -1,7 +1,7 @@
 // Direction A · Darkroom. The agent's attention is a beam of light: each part is traced in light, then
 // develops into steel, gold and sapphire under the spot, and the camera works like a watch commercial.
 import * as THREE from "three";
-import { direct, typeInto, dsl, opLine, titleOf, sayOf, focusOf, lookedAt, isPhoto } from "../../client/director";
+import { direct, typeInto, dsl, opLine, titleOf, sayOf, focusOf, lookedAt, lookPoint, isPhoto } from "../../client/director";
 import { Mark, AGENTS } from "./marks";
 import type { Look } from "../../client/theatre";
 import type { Step } from "../../client/live";
@@ -134,11 +134,19 @@ const app = direct($("c") as HTMLCanvasElement, { light, dark }, {
     const made = focusOf(step);
     const ids = made.length ? made : lookedAt(h).filter((id) => app.view.parts.has(id));
     const box = ids.length ? app.view.boxOf(ids) : app.view.subjectBox.clone();
-    if (!box.isEmpty()) {
-      const top = box.getCenter(new THREE.Vector3()).setY(box.max.y);
-      if (!ids.length) top.y += Math.max(0.01, box.getSize(new THREE.Vector3()).y * 1.2);
+    // A measurement points at where it was taken (between the two parts) and stays there until the next call.
+    const lp = lookPoint(h);
+    let at: THREE.Vector3 | null = null;
+    if (lp) {
+      app.view.root.updateWorldMatrix(true, false);
+      at = app.view.root.localToWorld(new THREE.Vector3(...lp));
+    } else if (!box.isEmpty()) {
+      at = box.getCenter(new THREE.Vector3()).setY(box.max.y);
+      if (!ids.length) at.y += Math.max(0.01, box.getSize(new THREE.Vector3()).y * 1.2);
+    }
+    if (at) {
       const held = app.view.hold !== null || new URLSearchParams(location.search).has("step");
-      sp.op(top, performance.now(), held ? 1e9 : 900);
+      sp.op(at, performance.now(), held || lp ? 1e9 : 900);
       if (held) for (const [a, o] of marks) if (a !== step.agent) o.busyUntil = 0;
       const sub = app.view.subjectBox;
       for (const o of marks.values()) if (!sub.isEmpty()) o.anchor.copy(sub.getCenter(new THREE.Vector3()).setY(sub.max.y));
