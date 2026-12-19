@@ -95,6 +95,8 @@ def main():
             title = f"{dim} → {title}"
         if stable == 3:
             title = f"不透明 {dim} → {surround} → {pilot} → {opaque_mid or mid} → {cap}    透射 2 → {pilot} → {mid} → {cap}"
+        elif opaque_mid:
+            title = f"不透明中段 {opaque_mid}    透射中段 {mid}    上限 {cap}"
         for seed in reversed(seeds):
             compare(
                 stage,

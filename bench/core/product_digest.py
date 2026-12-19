@@ -58,12 +58,20 @@ def collect():
                 ok = choice["passed"] == "True"
                 ms = float(choice["ms"])
                 passed = int(ok)
+            sample = rows(idx, "shared.csv") if repeated else [choice]
+            sample = [v for v in sample if v["scene"] == name]
+            def equivalent(engine, control=control, name=name, sample=sample):
+                (target,) = [r for r in control if r["scene"] == name and r["engine"] == engine]
+                return sum(all(float(v[k]) >= float(target[k]) for k in ("psnr", "ssim", "edge_db")) for v in sample)
+
             entry = {
+                "legacy_passed": passed,
+                "classic_passed": equivalent("classic"),
                 "round": idx,
                 "experiment": strategy,
                 "scene": name,
                 "seeds": 3 if repeated else 1,
-                "passed": passed,
+                "passed": equivalent("cycles"),
                 "ms": ms,
                 "classic_ms": times["classic"],
                 "cycles_ms": times["cycles"],
@@ -72,7 +80,8 @@ def collect():
                 ratio = times[key] / ms
                 metric = "vs_" + key
                 assert (not choice[metric]) if not ok else abs(ratio - float(choice[metric])) < 0.00051
-                entry[metric] = round(ratio, 5) if ok else ""
+                allow = entry["passed"] == len(sample) and (key == "cycles" or entry["classic_passed"] == len(sample))
+                entry[metric] = round(ratio, 5) if allow else ""
             result.append(entry)
     with (out / "rounds22-32.csv").open("w", newline="") as f:
         writer = csv.DictWriter(f, fieldnames=result[0], lineterminator="\n")
@@ -146,12 +155,12 @@ box(0, 0, w, 141, navy)
 box(38, 23, 22, 4, mint)
 text(72, 31, "NEOBLENDER     /     METAL     /     22 - 32", 15, "B", mint)
 text(1042, 31, "M4 PRO      1280 × 720      2026.12.19", 14, "B", white, "right")
-text(36, 84, "单帧渲染同画质对比", 40, "CB", white)
-text(1042, 80, "第 32 轮  ·  3 个产品  ·  9 张全部达标", 20, "CB", mint, "right")
+text(36, 84, "单帧渲染画质复核", 40, "CB", white)
+text(1042, 80, "第 32 轮  ·  追平计时 Cycles 档  3 / 9", 20, "CB", mint, "right")
 text(
     38,
     119,
-    "手机对 Cycles 快 10.60 倍。三款产品对原路径快 2.93 至 5.71 倍，尚未同时达到 10 倍。",
+    "音箱三个种子均追平 Cycles，快 3.91 倍。手机和香水没有追平，原先手机的 10.60 倍不计入同画质成绩。",
     18,
     "CN",
     white,
@@ -170,17 +179,18 @@ for i, (scene, row) in enumerate(zip(subjects, records[-3:])):
     top = 228 + i * 145
     text(38, top + 29, names[i], 21, "CB")
     text(38, top + 60, f"{row['ms']:.1f} ms", 20, "B", teal)
-    text(38, top + 90, f"原路径  {row['vs_classic']:.2f}×", 14, "CN", muted)
-    text(38, top + 113, f"Cycles  {row['vs_cycles']:.2f}×", 14, "N", muted)
+    text(38, top + 90, f"过线  {row['passed']} / 3", 14, "CN", muted)
+    value = f"Cycles  {row['vs_cycles']:.2f}×" if row["vs_cycles"] else "未达标"
+    text(38, top + 113, value, 14, "CB", teal if row["vs_cycles"] else "#9C4418")
     for j, src in enumerate(sources(scene)):
         frame(src, left + j * step, top, span)
     if i < 2:
         box(38, top + 140, 112, 1, rule)
-text(38, 685, "各轮同画质对照", 22, "CB")
+text(38, 685, "实测时间与达标倍数", 22, "CB")
 text(
     1042,
     684,
-    "时间单位为毫秒，倍数越大越快。浅绿色为三种子统一设置，白色为单种子逐场景筛选。",
+    "时间为毫秒。浅绿色为三种子，白色为单种子。未达标处只保留时间。",
     14,
     "CN",
     muted,
@@ -206,12 +216,12 @@ for i, experiment in enumerate(rounds):
     text(101, top + 21, experiment, 14, "CB" if i == 10 else "CN", maxwidth=146)
     for j, value in enumerate(row):
         x = start + j * pitch
-        if value["vs_classic"] == "":
-            text(x + pitch / 2, top + 21, "未达标", 14, "CB", "#9C4418", "center")
-            continue
         text(x + 64, top + 21, f"{value['ms']:.1f}", 15, "B" if i == 10 else "N", ink, "right")
         for dx, k in [(156, "vs_classic"), (247, "vs_cycles")]:
             v = value[k]
+            if not v:
+                text(x + dx, top + 21, "未达标", 13, "CB", "#9C4418", "right")
+                continue
             text(
                 x + dx,
                 top + 21,
@@ -242,10 +252,10 @@ for i, b in enumerate(rows(32, "budget.csv")):
 text(38, 1321, "如何读这些数字", 18, "CB")
 for i, s in enumerate(
     [
-        "两款引擎各与自己的 8192 spp 参考图比较。整图 PSNR、SSIM 和细节区 PSNR 均达到原路径 128 spp 的门槛才计加速比。",
+        "各对自身 8192 spp 参考图。整图 PSNR、SSIM 和细节 PSNR 须追平计时 Cycles 档。对原路径还须追平计时原路径档。",
         "每组独立渲染四次，去掉首帧取中位数，含降噪，不含启动、场景求值和写图。三种子组须全过，追踪和降噪分别取中位数。",
         "22 至 25 轮使用第 13 轮同机对照。第 26 轮起重新测量原路径和 Blender 5.3 Cycles Metal，参数保持一致。第 30 轮弃样一次后补测。",
-        "第 24 轮展示原配置与试验中较快的达标结果。单种子筛选记录不能视作通用性能，所有实验均保持默认关闭。",
+        "复核保留旧表已选配置，未重选或插值。各自参考图不同，指标追平不代表物理等价。单种子筛选不代表通用性能。",
     ]
 ):
     text(38, 1351 + 23 * i, s, 14, "CN", muted, maxwidth=1004)
@@ -256,7 +266,7 @@ page.showPage()
 page.save()
 doc = PdfReader(str(pdf))
 assert len(doc.pages) == 1
-for token in ("单帧渲染同画质对比", "音箱", "未达标", "245.04", "8192", "Cycles"):
+for token in ("单帧渲染画质复核", "音箱", "未达标", "245.04", "8192", "Cycles"):
     assert token in doc.pages[0].extract_text(), token
 with pymupdf.open(str(pdf)) as check:
     assert len(check[0].get_images()) == 15
