@@ -238,12 +238,101 @@ fn taps(index: usize, count: usize, radius: usize) -> Range<usize> {
     index.saturating_sub(radius)..(index + radius + 1).min(count)
 }
 
+/// One translating island. The first-hit material tag is already in each
+/// packet. It identifies the island exactly only if no static face shares it.
+struct Island {
+    tags: [u32; 4],
+    offsets: Vec<[f32; 4]>,
+    lo: [f32; 4],
+    hi: [f32; 4],
+}
+
+fn island(frames: &[EvaluatedFrame], inc: &crate::bvh::IncrementalSceneTris) -> Option<Island> {
+    let start = frames.first()?;
+    if frames.iter().any(|f| {
+        f.bone_world != start.bone_world
+            || f.object_world.keys().ne(start.object_world.keys())
+            || f.object_aabb.keys().ne(start.object_aabb.keys())
+    }) {
+        return None;
+    }
+    let mut active = vec![false; inc.obj_ids.len()];
+    let mut offsets = Vec::new();
+    let mut lo = [f32::INFINITY; 4];
+    let mut hi = [f32::NEG_INFINITY; 4];
+    for (idx, id) in inc.obj_ids.iter().enumerate() {
+        let first = start.object_world.get(id)?;
+        let bounds = start.object_aabb.get(id)?;
+        if frames
+            .iter()
+            .all(|f| f.object_world.get(id) == Some(first) && f.object_aabb.get(id) == Some(bounds))
+        {
+            continue;
+        }
+        active[idx] = true;
+        let mut path = Vec::with_capacity(frames.len());
+        let point = |p: neoblender_ir::Vec3| [p.x, p.y, p.z];
+        for f in frames {
+            let world = f.object_world.get(id)?;
+            if first.cols[..3] != world.cols[..3] {
+                return None;
+            }
+            let b = f.object_aabb.get(id)?;
+            let mut shift = [0f32; 4];
+            for (k, v) in shift.iter_mut().take(3).enumerate() {
+                let d = world.cols[3][k] - first.cols[3][k];
+                if !d.is_finite()
+                    || (point(b.min)[k] - point(bounds.min)[k] - d).abs() > 1e-5
+                    || (point(b.max)[k] - point(bounds.max)[k] - d).abs() > 1e-5
+                {
+                    return None;
+                }
+                *v = d as f32;
+                lo[k] = lo[k].min(point(bounds.min)[k] as f32);
+                hi[k] = hi[k].max(point(bounds.max)[k] as f32);
+            }
+            path.push(shift);
+        }
+        if !offsets.is_empty() && offsets != path {
+            return None;
+        }
+        offsets = path;
+    }
+    lo[3] = 0.;
+    hi[3] = 0.;
+    let mut moving = [0u32; 4];
+    let mut stationary = [0u32; 4];
+    for tri in &inc.tris {
+        let tag = tri.mat_idx as usize + 1;
+        let mask = if *active.get(tri.obj_idx as usize)? {
+            &mut moving
+        } else {
+            &mut stationary
+        };
+        *mask.get_mut(tag / 32)? |= 1 << (tag % 32);
+    }
+    if moving == [0; 4] || (0..4).any(|k| moving[k] & stationary[k] != 0) {
+        return None;
+    }
+    Some(Island {
+        tags: moving,
+        offsets,
+        lo,
+        hi,
+    })
+}
+
 #[repr(C, align(16))]
 struct Batch {
     post: Params,
     cameras: [Camera; MAX],
     span: [u32; 4],
+    moving: [u32; 4],
+    offsets: [[f32; 4]; MAX],
+    lower: [f32; 4],
+    upper: [f32; 4],
 }
+const _: () = assert!(std::mem::size_of::<Batch>() <= 4096);
 
 fn encode(
     cmd: &ProtocolObject<dyn MTLCommandBuffer>,
@@ -363,7 +452,8 @@ pub fn render(
             || f.bone_world != frames[0].bone_world
             || f.object_aabb != frames[0].object_aabb
     });
-    let radius = if motion { 0 } else { options.radius };
+    let compensate = motion && neoblender_ir::envvar::var("ANIM_TRANSPORT_RIGID").as_deref() == Ok("1");
+    let radius = if motion && !compensate { 0 } else { options.radius };
     let slots = radius * 2 + 1;
     let first = span.start.saturating_sub(radius);
     let mut renderer = AnimSequenceRenderer::new_for_video(
@@ -378,6 +468,11 @@ pub fn render(
         false,
         RenderDevice::Gpu,
     );
+    let translate = if compensate {
+        Some(island(frames, &renderer.inc).ok_or("motion has no unambiguous translation tags")?)
+    } else {
+        None
+    };
     let gpu = renderer.gpu.as_mut().ok_or("transport needs a native Metal scene")?;
     let (dev, queue) = metal_pt::device_queue()?;
     let hi = [w * 2, h * 2];
@@ -576,13 +671,25 @@ pub fn render(
                 current,
                 previous: current,
                 size: [w, h, n, post_scheme],
-                flags: [options.mode, radius as u32, 0, 0],
+                flags: [options.mode, radius as u32, u32::from(compensate), 0],
                 gamut,
                 logs,
             },
             cameras: [current; MAX],
             span: [range.start as u32, range.end as u32, i as u32, slots as u32],
+            moving: [0; 4],
+            offsets: [[0.; 4]; MAX],
+            lower: [0.; 4],
+            upper: [0.; 4],
         };
+        if let Some(v) = &translate {
+            p.moving = v.tags;
+            p.lower = v.lo;
+            p.upper = v.hi;
+            for j in range.clone() {
+                p.offsets[j % slots] = v.offsets[j];
+            }
+        }
         for j in range {
             p.cameras[j % slots] = cams[j].into();
         }
@@ -696,7 +803,7 @@ pub fn render(
     *stats = renderer.stats;
     eprintln!(
         "transport {}",
-        serde_json::json!({"start":first,"radius":radius,"setup":setup,"bins":distribution,"visibility_seconds":geometry,"path_seconds":times,"outputs":outputs,"clips":trace.clips,"thirds":trace.thirds,"extras":trace.extras,"refresh":trace.refresh,"scratch_bytes":trace.scratch_bytes(),"packet_bytes":trace.retained_bytes(),"primary_bytes":trace.ring.length(),"secondary_bytes":trace.tails.iter().map(|t| t.as_ref().map_or(0,|v| v.length())).collect::<Vec<_>>(),"motion":motion})
+        serde_json::json!({"start":first,"radius":radius,"setup":setup,"bins":distribution,"visibility_seconds":geometry,"path_seconds":times,"outputs":outputs,"clips":trace.clips,"thirds":trace.thirds,"extras":trace.extras,"refresh":trace.refresh,"scratch_bytes":trace.scratch_bytes(),"packet_bytes":trace.retained_bytes(),"primary_bytes":trace.ring.length(),"secondary_bytes":trace.tails.iter().map(|t| t.as_ref().map_or(0,|v| v.length())).collect::<Vec<_>>(),"motion":motion,"compensated":compensate})
     );
     Ok(())
 }
@@ -704,6 +811,66 @@ pub fn render(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn reject_ambiguous_rigid_islands() {
+        use neoblender_ir::{Aabb, Mat4, SceneObject, Transform, TriMesh, Vec3};
+        let mut s = Scene::new();
+        s.meshes.insert(
+            "m".into(),
+            TriMesh::new(vec![[0., 0., 0.], [1., 0., 0.], [0., 1., 0.]], vec![[0, 1, 2]]),
+        );
+        let mut a = EvaluatedFrame::default();
+        for id in ["cart", "wall"] {
+            s.objects.insert(
+                id.into(),
+                SceneObject {
+                    id: id.into(),
+                    mesh_id: "m".into(),
+                    material_id: "studio_clay".into(),
+                    transform: Transform::IDENTITY,
+                    parent: None,
+                    rig_attach: None,
+                    visible: true,
+                    collection: "Scene".into(),
+                    tags: vec![],
+                },
+            );
+            a.object_world.insert(id.into(), Mat4::IDENTITY);
+            a.object_aabb.insert(
+                id.into(),
+                Aabb {
+                    min: Vec3::new(0., 0., 0.),
+                    max: Vec3::new(1., 1., 0.),
+                },
+            );
+        }
+        let mut inc = crate::bvh::IncrementalSceneTris::new(&s, &a);
+        let mut b = a.clone();
+        let shift = Vec3::new(2., 0., 0.);
+        b.object_world.insert("cart".into(), Mat4::from_translation(shift));
+        b.object_aabb.insert(
+            "cart".into(),
+            Aabb {
+                min: shift,
+                max: Vec3::new(3., 1., 0.),
+            },
+        );
+        let mut frames = [a, b];
+        assert!(island(&frames, &inc).is_none(), "shared material");
+        inc.tris[0].mat_idx = 34;
+        let ok = island(&frames, &inc).unwrap();
+        assert_eq!(ok.tags, [0, 8, 0, 0]);
+        assert_eq!(ok.offsets[1], [2., 0., 0., 0.]);
+        inc.tris[0].mat_idx = 127;
+        assert!(island(&frames, &inc).is_none(), "tag exceeds mask");
+        inc.tris[0].mat_idx = 34;
+        frames[1].object_world.get_mut("cart").unwrap().cols[1][1] = -1.;
+        assert!(island(&frames, &inc).is_none(), "not a translation");
+        frames[1].object_world.get_mut("cart").unwrap().cols[1][1] = 1.;
+        frames[1].object_aabb.get_mut("cart").unwrap().max.z = 0.25;
+        assert!(island(&frames, &inc).is_none(), "deformed bounds");
+    }
+
     #[test]
     fn rolling_window_uses_each_time_once_and_never_reads_a_replaced_slot() {
         assert!(std::mem::size_of::<Batch>() <= 4096);

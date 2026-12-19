@@ -10,6 +10,9 @@ struct Batch {
     PostParams post;
     Camera cameras[33];
     uint4 span;
+    uint4 moving;
+    float4 offsets[33];
+    float4 lower,upper;
 };
 
 inline bool alternating(uint scheme){
@@ -75,6 +78,22 @@ inline PathEstimate gather_sheet(constant Batch &p,device const PathPacket *ring
     bool split=(p.post.flags.x&1u)!=0u && reach>z*1.0001f;
     bool transmitted=center.geometry.w>0.h;
     bool directional=(p.post.flags.x&65536u) && center.normal.w>0.h && !transmitted;
+    // Project a primary hit in the coordinate frame of its rigid island.
+    // Never treat a hashed mirror-chain tag as a primary material. Shadows
+    // on nearby receivers and reflected positions have a shorter lifetime.
+    bool active=p.post.flags.z!=0u;
+    uint tag=as_type<ushort>(center.albedo.w);
+    bool moving=active && tag<128u && (p.moving[(tag>>5u)&3u]&(1u<<(tag&31u)))!=0u;
+    float3 origin=p.offsets[t%p.span.w].xyz;
+    uint life=p.post.flags.y;
+    if(active){
+        float3 v=x-origin;
+        float gap=length(v-clamp(v,p.lower.xyz,p.upper.xyz));
+        float diameter=max(.001f,length(p.upper.xyz-p.lower.xyz));
+        if(tag>=128u || transmitted || (moving && split && !directional))life=0u;
+        else if(!moving && gap<.33f*diameter)life=min(life,3u);
+        else if(moving || split || gap<diameter)life=min(life,8u);
+    }
     // For a finite-width lobe, compare actual reflection directions at
     // the two surface points instead of moving a single virtual image.
     if(directional)split=false;
@@ -91,10 +110,10 @@ inline PathEstimate gather_sheet(constant Batch &p,device const PathPacket *ring
         float alpha=max(float(center.normal.w)*float(center.normal.w),.015f);
         float3 r=reflect(d,gn);
         for(uint j=p.span.x;j<p.span.y;j++){
-            if(j==t)continue;
+            if(j==t || (active && abs(int(j)-int(t))>life))continue;
             uint slot=j%p.span.w;
             Camera c=p.cameras[slot];
-            float3 v=x-c.eye.xyz;
+            float3 v=x-c.eye.xyz+(moving ? p.offsets[slot].xyz-origin : float3(0.f));
             float2 uv=path_project(c,v,sz);
             int2 pos=int2(floor((uv+.5f)*.5f))*2;
             if(any(pos<0) || any(pos>=int2(sz)))continue;
@@ -118,7 +137,7 @@ inline PathEstimate gather_sheet(constant Batch &p,device const PathPacket *ring
     }
     for(uint j=p.span.x;j<p.span.y;j++){
         if(local)break;
-        if(j==t)continue;
+        if(j==t || (active && abs(int(j)-int(t))>life))continue;
         bool distant=abs(int(j)-int(t))>10;
         // No far endpoint borrowing at a mixed cell. Keep curved lobes
         // local in the rate tests and allow the broad footprint to integrate.
@@ -127,7 +146,7 @@ inline PathEstimate gather_sheet(constant Batch &p,device const PathPacket *ring
         uint slot=j%p.span.w;
         device const PathPacket *buf=ring+stride*slot;
         Camera c=p.cameras[slot];
-        float3 v=x-c.eye.xyz;
+        float3 v=x-c.eye.xyz+(moving ? p.offsets[slot].xyz-origin : float3(0.f));
         float expected=length(v);
         float2 where=path_project(c,v,sz);
         int2 corner=int2(floor(where));
