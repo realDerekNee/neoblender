@@ -1882,7 +1882,7 @@ inline float shadow_tr(thread const Accels &A, thread const Ctx &c, float3 p, fl
     return trans;
 }
 
-// After a null surface, Cycles uses transparent depth for survival.
+// After an alpha pass, Cycles uses transparent depth for survival.
 // mis_distance is carried across null hits and reset at real scatters.
 // Keep non-volume recipes on their previous random sequence.
 inline bool roulette_depth(uint bounce, uint transparent, float mis_distance) {
@@ -2423,9 +2423,10 @@ inline float3 gap_emitter(thread const Ctx &ctx, float3 o, float3 d, float end, 
     float limit = CLAMP_INDIRECT * sqrt(clamp(maxc(tp),0.f,1.f));
     float sum = dot(abs(c), float3(1.f));
     float3 result=sum > limit ? c * (limit / sum) : c;
-    // A camera outside the medium already crossed a null interface.
-    // Exiting glass increments transparent depth again. If the rest of
-    // the flight is fog up to the lamp, its forward hit must also survive.
+    // An implicit volume boundary preserves the incoming path flags.
+    // For an exterior camera and a single exit into fog, also average
+    // survival at the lamp with the compensated throughput. This is an
+    // approximation, not a replay of the full volume boundary history.
     if(exits && P.fog_color_density.w>0.f &&
        any(abs(P.eye.xyz-P.fog_center.xyz)>P.fog_extent.xyz) &&
        all(abs(o+d*end-P.fog_center.xyz)<P.fog_extent.xyz))

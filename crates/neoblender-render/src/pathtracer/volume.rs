@@ -82,7 +82,7 @@ pub(super) fn roulette_depth(after_alpha: bool, bounce: u32, transparent: u32) -
 /// medium. A forward light, unlike a shaded surface, does not subsequently
 /// divide out the probability. Average the *clamped* contributions.
 pub(super) fn volume_lamp(b: &FogBox, o: V, d: V, end: f32, tp: V, c: V) -> V {
-    if !matches!(segment(b,o,d,end),Some((0.,t)) if t==end) {
+    if !matches!(segment(b, o, d, end), Some((0., t)) if t == end) {
         return c;
     }
     let sum = c.iter().map(|x| x.abs()).sum::<f32>();
@@ -96,6 +96,8 @@ pub(super) fn volume_lamp(b: &FogBox, o: V, d: V, end: f32, tp: V, c: V) -> V {
 /// direct emitter hit integrate that survival decision instead of drawing
 /// another random number. E[pick * clamp(c / p, limit)] = clamp(c, p * limit).
 /// Throughput is constant up to the first boundary when starting in the gap.
+/// For an exterior camera and a single exit, approximate the remaining
+/// survival to a lamp in fog. Volume-only boundaries retain path flags.
 pub(super) fn gap_emitter(b: &FogBox, o: V, d: V, end: f32, tp: V, c: V, entered: bool) -> V {
     let Some(l) = b.liquid.as_ref() else {
         return c;
