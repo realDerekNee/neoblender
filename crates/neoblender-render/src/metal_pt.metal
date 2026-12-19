@@ -3306,6 +3306,13 @@ kernel void render(primitive_acceleration_structure accel [[buffer(0)]],
     // sample grouping instead and never enters this function.
     gid.y += P.sample_group;
     if (gid.x >= P.width || gid.y >= P.height) return;
+    bool packed = FC_ADAPTIVE && (P.guide_mode & 0x1000u) && P.pad_g0 != 0u;
+    if (FC_ADAPTIVE && packed) {
+        uint lane = gid.y * P.width + gid.x;
+        if (lane >= P.pad_g0) return;
+        uint pixel = active[lane];
+        gid = uint2(pixel % P.width, pixel / P.width);
+    }
     Ctx c;
     c.P = &P; c.tris = tris; c.triv = triv; c.mats = mats; c.objinv = objinv; c.lights = lights;
     c.sel_cdf = sel_cdf; c.sel_pdf = sel_pdf; c.meshl = meshl; c.mesh_alias = mesh_alias; c.tri_to_mesh = tri_to_mesh;
@@ -3333,7 +3340,7 @@ kernel void render(primitive_acceleration_structure accel [[buffer(0)]],
     float n_done = 0.0f;
     bool skip_pixel = false;
     float3 class_a = float3(0.f);
-    if (FC_ADAPTIVE) {skip_pixel = active[idx]==0u;}
+    if (FC_ADAPTIVE) {skip_pixel = !packed && active[idx]==0u;}
     else if (P.adaptive_threshold > 0.0f && P.sample_start >= P.adaptive_min_spp) {
         float4 ac = acc_c[idx];
         float n = max(acc_a[idx].w, 1.0f);
@@ -3970,8 +3977,11 @@ kernel void wf_shade(constant Params &P [[buffer(0)]],
             bool paired = FC_HAS_TRANSMISSION && tri.gn.w > 1.5f && is_paired_hit(c,as_type<uint>(wr.o_skip.w),htri,wh.x,p);
             if (camera_ray) {
                 outs[pid].nrm.w = half(min(wh.x, 65000.0f));
-                // L.w is the sample validity bit. A second positive value
-                // identifies a rough, opaque, non-emitting primary surface.
+                // Both modes keep L.w positive for valid samples. They
+                // are mutually exclusive. Count primary glass for focus,
+                // or matte primary receivers in the diffuse experiment.
+                if ((P.guide_mode & 0x8000u) && m.p1.z > WEIGHT_CUTOFF)
+                    outs[pid].L.w = 2.0f;
                 if ((P.guide_mode & 0x2000u) && m.base.w >= 0.3f && m.p1.z <= WEIGHT_CUTOFF &&
                     m.p1.x <= WEIGHT_CUTOFF && m.p1.w <= WEIGHT_CUTOFF && maxc(m.emis.xyz) == 0.0f)
                     outs[pid].L.w = 2.0f;
@@ -4256,12 +4266,12 @@ inline void wf_resolve_range(constant Params &P, device const WfOut *outs, devic
     float sum_depth = 0.0f;
     float n_done = 0.0f;
     float3 class_a=float3(0.f);
-    float primary_matte = 0.f;
+    float primary_class = 0.f;
     for (uint k = k0; k < k1; k++) {
         WfOut o = outs[k * npx + lane_idx];
         if (o.L.w > 0.5f) {
             float3 c = o.L.xyz;
-            primary_matte += o.L.w > 1.5f ? 1.f : 0.f;
+            primary_class += o.L.w > 1.5f ? 1.f : 0.f;
             sc += c;
             if ((P.guide_mode&0x800u) && (popcount((P.sample_start+k)&0xaaaaaaaau)&1u)) class_a+=c;
             sa += float3(o.alb.xyz);
@@ -4274,8 +4284,8 @@ inline void wf_resolve_range(constant Params &P, device const WfOut *outs, devic
     }
     bool first = P.sample_start + k0 == 0u;
     if(P.guide_mode&0x800u){
-        if(first) acc_h[idx]=float4(class_a,primary_matte);
-        else if(n_done>0.f) acc_h[idx]+=float4(class_a,primary_matte);
+        if(first) acc_h[idx]=float4(class_a,primary_class);
+        else if(n_done>0.f) acc_h[idx]+=float4(class_a,primary_class);
     }
     if (first && !(P.guide_mode & 0x100u)) {
         acc_c[idx] = float4(sc, sum_lum2);
@@ -4418,12 +4428,33 @@ kernel void wf_resolve_refine(constant Params &P [[buffer(0)]],
 // Host dispatches only at Adaptive::next_stop; stopped pixels never resume.
 kernel void adaptive_check(constant Params &P [[buffer(0)]], device const float4 *sum [[buffer(1)]],
     device const float4 *half_sum [[buffer(2)]], device const float4 *aov [[buffer(3)]],
-    device const uint *active [[buffer(4)]],device uint *own [[buffer(5)]],uint i [[thread_position_in_grid]]) {
+    device const uint *active [[buffer(4)]],device uint *own [[buffer(5)]],device const float4 *normals [[buffer(6)]], uint i [[thread_position_in_grid]]) {
     if(i>=P.width*P.height)return;
     if(!active[i]){own[i]=1u;return;}
     float n=max(aov[i].w,1.f);
     float3 c=sum[i].xyz,d=abs(c-2.f*half_sum[i].xyz);
     float err=(d.x+d.y+d.z)/n/(1e-4f+sqrt(max((c.x+c.y+c.z)/n,0.f)));
+    if (P.guide_mode & 0x4000u) {
+        // Classify the pilot once on the GPU. Retain the full budget on
+        // guide discontinuities. Dilate afterwards with the ordinary mask.
+        float3 a = aov[i].xyz / n;
+        float3 normal = normals[i].xyz / n;
+        float z = normals[i].w / n;
+        uint x=i % P.width, y=i / P.width;
+        bool detail=false;
+        for (uint k=0u;k<4u;++k){
+            uint j= k==0u ? (x>1?i-2u:i) : k==1u ? (x+2u<P.width?i+2u:i) :
+               k==2u ? (y>1?i-2u*P.width:i) : (y+2u<P.height?i+2u*P.width:i);
+            float3 dn=normals[j].xyz/n - normal;
+            float3 da=aov[j].xyz/n - a;
+            detail=detail || dot(dn,dn)>0.0025f || dot(da,da)>0.0049f
+                || abs(normals[j].w/n - z)>0.015f*max(abs(z),1e-6f);
+        }
+        if (P.guide_mode & 0x8000u)
+            detail = detail || half_sum[i].w>0.f || maxc(c)>0.003f*n;
+        own[i]=detail ? 0u : 1u;
+        return;
+    }
     float threshold=P.adaptive_threshold;
     if ((P.guide_mode & 0x2000u) && n >= 128.f && half_sum[i].w == n) {
         // Reject mixed-material footprints, very dark receivers and large

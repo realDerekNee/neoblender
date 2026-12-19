@@ -276,6 +276,44 @@ mod tests {
     #[cfg(target_os = "macos")]
     #[test]
     #[ignore = "requires an idle Metal ray-tracing GPU with NB_RENDER_CORE=1"]
+    fn core_metal_sparse_fused() {
+        use crate::adaptive::TEST_THRESHOLD;
+        use crate::metal_still::{TEST_DENSE, TEST_PACKED, TEST_PREFIX};
+        assert!(crate::renderer_core_enabled());
+        let s = scene(include_str!("../../../bench/core/dial.nb"));
+        let ev = neoblender_kernel::evaluate_frame(&s, 0.);
+        let opts = PathTraceOptions {
+            width: 385,
+            height: 217,
+            samples: 97,
+            seed: 909,
+            device: crate::RenderDevice::Gpu,
+            denoise: false,
+            ..Default::default()
+        };
+        let capture = |dense| {
+            TEST_THRESHOLD.set(Some(0.01));
+            TEST_PREFIX.set(Some(8));
+            TEST_PACKED.set(false);
+            TEST_DENSE.set(dense);
+            let result = crate::render_pathtrace_gpu_only(&s, &ev, &opts);
+            TEST_DENSE.set(false);
+            TEST_PREFIX.set(None);
+            TEST_THRESHOLD.set(None);
+            let (image, stats) = result.unwrap();
+            assert_eq!(stats.device, "metal");
+            assert_eq!(TEST_PACKED.get(), !dense);
+            image.rgba
+        };
+        let a = capture(true);
+        let b = capture(false);
+        assert!(a.chunks_exact(4).any(|x| x[0] > 64));
+        assert_eq!(a.iter().zip(&b).filter(|(x, y)| x != y).count(), 0);
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    #[ignore = "requires an idle Metal ray-tracing GPU with NB_RENDER_CORE=1"]
     fn core_metal_bands_odd_frame() {
         use crate::metal_still::TEST_BUDGET;
         assert!(crate::renderer_core_enabled());

@@ -797,6 +797,7 @@ impl AdaptiveGpu {
         p: &Params,
         c: &Buffer,
         a: &Buffer,
+        normals: &Buffer,
         attempt: &Attempt,
     ) -> Result<(Retained<ProtocolObject<dyn MTLCommandBuffer>>, usize), String> {
         let npx = p.width as usize * p.height as usize;
@@ -815,7 +816,10 @@ impl AdaptiveGpu {
         enc.setComputePipelineState(&self.check);
         bind(&enc);
         unsafe {
-            for (i, b) in [c, &self.half_sum, a, &self.active, &self.own].into_iter().enumerate() {
+            for (i, b) in [c, &self.half_sum, a, &self.active, &self.own, normals]
+                .into_iter()
+                .enumerate()
+            {
                 enc.setBuffer_offset_atIndex(Some(b), 0, i + 1);
             }
         }
@@ -2377,14 +2381,55 @@ fn render_attempt(
         };
 
     let mut _wf_guard_hold = None;
+    // Optional one-check adaptive schedule, only for single, complete stills.
+    // Do not override convergence minimums or combine the two experiments.
+    let prefix = if core
+        && adaptive.is_some()
+        && !textured
+        && plan.is_none()
+        && !has_volume
+        && !raster
+        && (!has_transmission || use_wf)
+        && !has_transparent
+        && npx == film_npx
+        && spp >= 64
+        && neoblender_ir::envvar::var_os("ADAPTIVE_MIN").is_none()
+        && neoblender_ir::envvar::var("CORE_DIFFUSE").as_deref() != Ok("1")
+    {
+        neoblender_ir::envvar::var("CORE_FOCUS")
+            .ok()
+            .and_then(|v| v.parse::<u32>().ok())
+            .filter(|x| (4..=96).contains(x) && x % 4 == 0 && *x < spp)
+    } else {
+        None
+    };
+    #[cfg(test)]
+    let prefix = crate::metal_still::TEST_PREFIX.get().or(prefix);
+    let next_stop = |start: u32| match prefix {
+        Some(n) if start < n => n,
+        Some(_) => spp,
+        None => adaptive.map_or(spp, |a| a.next_stop(start, spp)),
+    };
+    let check_now =
+        |done: u32| done < spp && prefix.map_or_else(|| adaptive.is_some_and(|a| a.is_check(done)), |n| n == done);
+    if let Some(n) = prefix {
+        params.guide_mode |= 0x4000;
+        if has_transmission {
+            params.guide_mode |= 0x8000;
+        }
+        params.adaptive_min_spp = n;
+    }
     let profile_passes = use_wf && neoblender_ir::envvar::var_os("PROFILE_PASSES").is_some();
-    // WfState carries the original pixel index even when the physical
-    // path array shrinks. Volume, animation and LightMix are unchanged.
+    // The wavefront queue stores pixel indices. The fused kernel can
+    // also consume those indices after the single pilot check. Both use
+    // the original film coordinate for random numbers and accumulation.
     let compact = core
-        && use_wf
+        && (use_wf || prefix.is_some())
         && !has_volume
         && adaptive.is_some()
         && neoblender_ir::envvar::var("CORE_PACK").as_deref() != Ok("0");
+    #[cfg(test)]
+    let compact = compact && !crate::metal_still::TEST_DENSE.get();
     let adaptive_gpu = adaptive.map(|_| AdaptiveGpu::new(g, npx, compact)).transpose()?;
     if adaptive_gpu.is_some() {
         params.guide_mode |= 0x800;
@@ -2510,7 +2555,7 @@ fn render_attempt(
             } else {
                 batch
             };
-            params.sample_count = samples.min(adaptive.map_or(spp, |a| a.next_stop(s0, spp)) - s0);
+            params.sample_count = samples.min(next_stop(s0) - s0);
             debug_assert!(params.sample_count > 0 && lanes * params.sample_count as usize <= need_paths);
             let mask =
                 adaptive_gpu
@@ -2766,15 +2811,18 @@ fn render_attempt(
             if profile_passes {
                 pass_labels.push(0usize);
             }
-            if let Some(a) = adaptive.filter(|a| s0 < spp && a.is_check(s0)) {
+            if let Some(a) = adaptive.filter(|_| check_now(s0)) {
                 debug_assert!(a.threshold > 0.);
                 let (cb, active_count) = adaptive_gpu
                     .as_ref()
                     .unwrap()
-                    .check(g, &params, &acc_c, &acc_a, attempt)?;
+                    .check(g, &params, &acc_c, &acc_a, &acc_n, attempt)?;
                 passes.submitted(cb)?;
                 if profile_passes {
                     pass_labels.push(0usize);
+                }
+                if dbg {
+                    eprintln!("nb: active {active_count}/{npx} after {s0}");
                 }
                 live = active_count;
                 if live == 0 {
@@ -2814,6 +2862,7 @@ fn render_attempt(
         // 8x8 pixel tiles: each 32-wide SIMD group covers a compact 8x4 block, so camera rays and first hits
         // stay coherent (6% faster than 32x8 rows on the showcase scenes).
         let (tg_w, tg_h) = (8usize, 8usize);
+        let mut live = npx;
         let budget = match neoblender_ir::envvar::var("CORE_BANDS").as_deref() {
             Ok("0") => 0,
             Ok("small") => 131_072,
@@ -2821,11 +2870,20 @@ fn render_attempt(
         };
         while s0 < stop {
             params.sample_start = s0;
-            params.sample_count = batch.min(adaptive.map_or(spp, |a| a.next_stop(s0, spp)) - s0);
+            params.sample_count = batch.min(next_stop(s0) - s0);
             s0 += params.sample_count;
-            let band = attempt.band_rows(w, h, params.sample_count, budget);
-            for first in (0..h).step_by(band as usize) {
-                let rows = band.min(h - first);
+            // The final row can be partial. The shader checks lane against
+            // live before reading the indirection list.
+            let packed = compact && live <= npx * 3 / 4;
+            #[cfg(test)]
+            if packed {
+                crate::metal_still::TEST_PACKED.set(true);
+            }
+            params.pad_g[0] = if packed { live as u32 } else { 0 };
+            let dispatch_rows = if packed { (live as u32).div_ceil(w) } else { h };
+            let band = attempt.band_rows(w, dispatch_rows, params.sample_count, budget);
+            for first in (0..dispatch_rows).step_by(band as usize) {
+                let rows = band.min(dispatch_rows - first);
                 params.sample_group = first;
                 let cb = trace_command()?;
                 if core {
@@ -2877,7 +2935,8 @@ fn render_attempt(
                     }
                     if let Some(a) = &adaptive_gpu {
                         enc.setBuffer_offset_atIndex(Some(&a.half_sum), 0, 28);
-                        enc.setBuffer_offset_atIndex(Some(&a.active), 0, 29);
+                        let mask = if packed { a.indices.as_ref().unwrap() } else { &a.active };
+                        enc.setBuffer_offset_atIndex(Some(mask), 0, 29);
                     }
                     if let Some(t) = &texture_data {
                         for (i, b) in [&t.pixels, &t.desc, &t.mats, &t.uv, &t.scene].iter().enumerate() {
@@ -2909,13 +2968,18 @@ fn render_attempt(
                 passes.submitted(cb)?;
             }
             params.sample_group = 0;
-            if adaptive.is_some_and(|a| s0 < spp && a.is_check(s0)) {
+            params.pad_g[0] = 0;
+            if check_now(s0) {
                 let (cb, active_count) = adaptive_gpu
                     .as_ref()
                     .unwrap()
-                    .check(g, &params, &acc_c, &acc_a, attempt)?;
+                    .check(g, &params, &acc_c, &acc_a, &acc_n, attempt)?;
                 passes.submitted(cb)?;
-                if active_count == 0 {
+                if dbg {
+                    eprintln!("nb: active {active_count}/{npx} after {s0}");
+                }
+                live = active_count;
+                if live == 0 {
                     break;
                 }
             }
@@ -5412,6 +5476,46 @@ impl GpuAnimSession {
 #[cfg(test)]
 #[test]
 #[ignore = "requires an idle Metal ray-tracing GPU"]
+fn core_metal_focus_guards() {
+    objc2::rc::autoreleasepool(|_| {
+        let g = gpu().unwrap();
+        // An otherwise uniform, dark strip. A primary glass sample or a
+        // guide edge must keep the corresponding neighbourhood alive.
+        let check = |glass: bool, centre: usize, normal_jump: f32, depth_jump: f32| {
+            let n = 8f32;
+            let params = Params {
+                width: 13,
+                height: 1,
+                guide_mode: 0x800 | 0x1000 | 0x4000 | if glass { 0x8000 } else { 0 },
+                adaptive_threshold: 0.05,
+                sample_count: n as u32,
+                ..Default::default()
+            };
+            let mut mask = AdaptiveGpu::new(g, 13, true).unwrap();
+            let mut sums = [[0f32; 4]; 13];
+            sums[centre][3] = 1.;
+            mask.half_sum = buf_with(&g.dev, &sums).unwrap();
+            let mut guides = [[0., 0., n, n]; 13];
+            guides[centre][0] = normal_jump * n;
+            guides[centre][3] += depth_jump * n;
+            let normals = buf_with(&g.dev, &guides).unwrap();
+            let color = buf_with(&g.dev, &[[0f32; 4]; 13]).unwrap();
+            let albedo = buf_with(&g.dev, &[[0f32, 0., 0., n]; 13]).unwrap();
+            let (_, count) =
+                crate::metal_still::run(true, 0, |a| mask.check(g, &params, &color, &albedo, &normals, a)).unwrap();
+            count
+        };
+        assert_eq!(check(false, 6, 0., 0.), 0);
+        assert_eq!(check(true, 6, 0., 0.), 3);
+        assert_eq!(check(true, 0, 0., 0.), 2);
+        assert_eq!(check(false, 6, 1., 0.), 7);
+        assert_eq!(check(false, 6, 0., 1.), 7);
+    });
+}
+
+#[cfg(test)]
+#[test]
+#[ignore = "requires an idle Metal ray-tracing GPU"]
 fn core_metal_diffuse_receivers() {
     // One synthetic seven-pixel strip. The half-buffer error lies between
     // the two thresholds. Verify actual MSL decisions and neighbour masks.
@@ -5436,8 +5540,10 @@ fn core_metal_diffuse_receivers() {
                 sums[3][3] -= 1.;
             }
             a.half_sum = buf_with(&g.dev, &sums).unwrap();
-            let (_, count) =
-                crate::metal_still::run(true, 0, |attempt| a.check(g, &params, &color, &guides, attempt)).unwrap();
+            let (_, count) = crate::metal_still::run(true, 0, |attempt| {
+                a.check(g, &params, &color, &guides, &guides, attempt)
+            })
+            .unwrap();
             count
         };
         // Low variance is eligible only with explicit opt-in at 128+ spp.
