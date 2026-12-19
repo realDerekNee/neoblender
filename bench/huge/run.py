@@ -30,7 +30,21 @@ def footprint(pid):
     return max(x[9], x[30])
 
 
-def guarded(cmd, folder):
+def compiler_bytes():
+    # XPC compilation runs outside Blender. Include even other MTLCompiler
+    # services conservatively, but never signal them or unrelated processes.
+    out = subprocess.check_output(["ps", "-ax", "-o", "pid=,rss=,comm="], text=True)
+    total = 0
+    for line in out.splitlines():
+        pid, rss, cmd = line.split(None, 2)
+        if Path(cmd).name == "MTLCompilerService":
+            x = (ct.c_uint64 * 64)()
+            lib.proc_pid_rusage(int(pid), 4, x)
+            total += max(x[9], int(rss) * 1024)
+    return total
+
+
+def guarded(cmd, folder, *, child_env=None, watch_compiler=False, timeout=390):
     with quiet.prepared_pid() as candidate:
         while True:
             with quiet.lease(candidate) as lock:
@@ -38,6 +52,7 @@ def guarded(cmd, folder):
                     pass
                 else:
                     peak, started = 0, time.monotonic()
+                    combined = 0
                     contention = set()
                     print(folder, "locked", os.getpid(), time.ctime(), flush=True)
                     with (
@@ -46,7 +61,10 @@ def guarded(cmd, folder):
                             cmd,
                             stdout=log,
                             stderr=subprocess.STDOUT,
-                            env=dict(os.environ, RAYON_NUM_THREADS="6"),
+                            env=dict(
+                                os.environ if child_env is None else child_env,
+                                RAYON_NUM_THREADS="6",
+                            ),
                         ) as child,
                     ):
                         nxt = started + 0.5
@@ -60,7 +78,15 @@ def guarded(cmd, folder):
                                     raise MemoryError("24 GiB guard")
                                 now = time.monotonic()
                                 if now > nxt:
-                                    if now - started > 390 or not quiet.owns(lock):
+                                    if watch_compiler:
+                                        combined = max(
+                                            combined, (n or 0) + compiler_bytes()
+                                        )
+                                        if combined > 29 * 2**30:
+                                            raise MemoryError(
+                                                "29 GiB including Metal compiler"
+                                            )
+                                    if now - started > timeout or not quiet.owns(lock):
                                         raise RuntimeError(
                                             "timeout or lock lost, discard"
                                         )
@@ -79,6 +105,9 @@ def guarded(cmd, folder):
                         )
                     return {
                         "footprint": peak,
+                        "compiler_inclusive_upper": combined
+                        if watch_compiler
+                        else None,
                         "pid": os.getpid(),
                         "lock": str(quiet.LOCK),
                         "start": time.time() - (time.monotonic() - started),

@@ -168,3 +168,126 @@ do
 done
 .venv-bpy/bin/python bench/huge/first_frames.py --output target/huge/first-frames.json
 ```
+
+## R3 • Studio projects
+
+A native film is eligible only when all the original material sockets, curve
+closures, lighting, camera and compositing can run. The current huge integrator
+cannot execute these projects. The flat input reader rejects unknown fields,
+including roughness and shader graphs, so a rough glass input cannot quietly
+become an ideal interface. `diffuse_preview` is ineligible.
+
+This round measures a narrower question. Does the fast-build preference used
+in `huge.rs` help when real Blender geometry is shaded by the original project?
+`cycles` runs stock Cycles. `hybrid` applies the Metal fast-build preference
+to top and bottom level descriptors before the size query in an isolated
+Blender invocation. The hook is process-local. Cycles still owns the buffers,
+build commands, compaction, traversal, BSDFs and sampling. A diagnostic probe
+on each side counts descriptor queries and submitted primitive counts, including
+repeated queries across view layers. No result of this experiment is a native
+speedup. The time ratios only compare two actual Cycles runs.
+
+### Pinned data
+
+Obtain the original files from [Blender](https://www.blender.org/download/demo-files/).
+Use a fresh `target/huge/r3/assets` directory. No third-party binary is committed.
+
+* [Junk Shop](https://download.blender.org/demo-files/archives/art-gallery/blender-splash-screens/blender-2-81/thejunkshopsplashscreen-35a35553b3dd4f8c8fb5a6ccc5065ff1.blend) goes in `junk.blend`.
+* [Spring](https://download.blender.org/demo-files/archives/art-gallery/blender-splash-screens/blender-2-80/blender-2-87fa4cd2c41b4fac82ea2780d98c105d.blend) goes in `spring.blend`.
+* [Sprite Fright](https://download.blender.org/demo-files/archives/art-gallery/blender-splash-screens/blender-3-0/blender-3-0-cd30f78645644eb1a5a27031eea2b7bd.zip) goes in `sprite.zip`. Extract under `sprite/` with the relative file structure intact.
+* [Barbershop interior](https://svn.blender.org/svnroot/bf-blender/trunk/lib/benchmarks/cycles/barbershop_interior/barbershop_interior.blend) goes in `barber.blend`. The same project in [Blender Benchmark 2.0](https://download.blender.org/release/BlenderBenchmark2.0/scenes/barbershop_interior.tar.bz2) has the same seven external references.
+* [Agent 327 shot 11_01_A](https://studio.blender.org/projects/agent-327/gallery/?asset=3145) goes in `shot.zip`. Use the Blender Studio download linked in `barber_maps.py`. For a separate shot test extract the directory containing `11_01_A.lighting.flamenco.blend` as `shot/`, retaining the linked libraries.
+
+`barber_maps.py` checks the pinned shot archive and installs only six exact
+relative-path PNGs. The bruise map is absent even there. Their vintage cannot
+be verified from names. Report the supplemented benchmark separately. The shot
+test reads the original Studio tree with no restored files. `official.py`
+pins the blends and the complete Sprite and shot trees. Inspection disables
+Python auto-execution. For rendering, only the pinned Sprite and barber benchmark
+assets run their embedded scripts, under a restricted local subprocess profile.
+The two legacy Sprite animation scripts see Blender's single channel bag via the
+old Action API. No material, action or script is rewritten on disk.
+
+### Recording and evaluation
+
+Use the R1 environment, observer build and shared lease. The optional prime step
+copies the existing Blender generic GPU cache into separate homes for both
+sandboxed renders. The Sprite specialization here is specific to Blender
+5.3.0 on this machine. A missing binary is compiled by Blender.
+Never reuse a failed or interrupted output directory.
+
+```sh
+export NB_BENCH_LOCK=/Users/derek/Documents/.gpu-bench.lock
+P=.venv-bpy/bin/python
+clang -fobjc-arc -fmodules-cache-path=target/clang -framework Metal -framework Foundation -O2 -dynamiclib bench/huge/metal_policy.m -o target/huge/r3/policy.dylib
+"$P" bench/huge/official.py look1 inspect junk spring barber sprite shot
+"$P" bench/huge/barber_maps.py
+"$P" bench/huge/official.py restore inspect barber
+"$P" bench/huge/official.py probe cycles junk spring --debug
+"$P" bench/huge/prime.py
+"$P" bench/huge/prime.py --sprite
+"$P" bench/huge/official.py probe cycles barber sprite --debug
+"$P" bench/huge/official.py probe hybrid junk spring barber sprite --debug
+sweep=32:17431:4,32:69061:1,32:91387:1,128:233:1,128:9941:1
+for mode in cycles hybrid
+do
+    "$P" bench/huge/official.py main "$mode" junk spring barber --sweep "$sweep"
+    "$P" bench/huge/official.py main "$mode" sprite --sweep "32:17431:2"
+done
+"$P" bench/huge/official.py proof cpu-proof shot
+out=target/huge/r3/results
+mkdir -p "$out"
+"$P" bench/huge/project_score.py "$out" junk spring barber sprite
+```
+
+The full shot can also run through `probe cycles shot --debug`. The motion-blur
+Metal shader compilation on the test machine exceeded the 29 GiB combined
+budget including compiler services. The separate CPU proof has no score.
+The Sprite run caps the number of concurrent Cycles states at 4,194,304 on
+each side. Four active layers each keep all 32 samples. Both sides release
+persistent data at the end of the frame to avoid a Blender 5.3 Metal crash.
+For this shot the two-render schedule measures a first frame and one repeat.
+It cannot earn the full quality gate. There is no independent high-sample
+reference for that pair. Use the long sweep on both sides for a full gate.
+
+Score only complete pairs. Time the first render from file open through
+compositing, excluding process launch and proof-file encoding. The median of
+three repeats of seed 17431 measures steady rendering. The other two seeds
+check generalization. Neither a high-sample time nor an interpolated sample
+rate enters a speed ratio. Use probes for memory and the union of the first
+frame's AS command intervals. Use uninstrumented timings without the probe.
+On unified memory, do not add Metal currentAllocatedSize to the process footprint.
+
+Check three timed seeds against each independent 128-spp display reference,
+on the whole frame and a fixed crop, using PSNR, SSIM, detail PSNR, and a
+split-reference cross error. Require no regression against the corresponding
+timed Cycles 32-spp image. Repeat against the candidate's own references.
+Also compare the linear means over seeds 233 and 9941, with the R2 energy,
+channel, NRMSE and block thresholds. A `.rgb` file is top-down little-endian
+linear float32 RGB from the project's final EXR. Values follow the project's
+compositor if active. The supplemental benchmark cannot pass asset integrity
+with a missing image.
+
+### Rechecking the frozen R2 night flags
+
+Use the original R2 inputs and captures. These diagnostics never alter a
+pixel in the image passed to the gate. The slab solver first checks all
+triangle indices and box corners, then integrates camera visibility independently
+of either ray tracer. Its direct radiance is only the emission contribution.
+
+```sh
+for mode in cycles neo
+do
+    /usr/bin/python3 bench/huge/run.py r3night0 "$mode" night --width 1920 --audit --sweep 1024:15107:1,1024:30259:1,1024:47623:1,1024:62053:1
+    /usr/bin/python3 bench/huge/run.py r3night1 "$mode" night --width 1920 --audit --sweep 1024:81233:1,1024:85381:1,1024:95603:1,1024:104729:1
+done
+OPENBLAS_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1 "$P" bench/huge/window_truth.py "$out/primary.csv" --side 256
+"$P" bench/huge/night_review.py "$out"
+for name in n c
+do
+    f=target/huge/r3/${name}8192
+    target/release/examples/huge --mean 1920 1080 "$f.rgb" "$f.rgb" "$f.png"
+done
+"$P" bench/huge/official_figures.py "$out" junk spring barber sprite
+"$P" -m unittest discover -s bench/huge
+```
