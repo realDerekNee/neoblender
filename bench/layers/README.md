@@ -35,3 +35,12 @@ python3 bench/layers/run.py target/layers.blend target/layers-smoke --height 108
 ## 已知限制
 
 阴影捕捉采用直接光可见度估计，缺间接光和环境配对。灯光链接覆盖至多 32 个独立链接的解析灯，不含网格发光及阻挡者链接。体积自发光计入 Emission。主光线上均匀介质的后续散射按工程的体积反弹预算最多再采 8 次，限于下一几何边界以内。尚无完整的表面和体积间接光互传、非均匀介质和嵌套介质栈。运动向量不含逐顶点变形。降噪特征分离、蒙版羽化、镜头色散和部分颜色运算仍是近似。旧粒子毛发、材质、光源形状、脚本驱动等差异须结合捕获日志和材质审计检查。未通过专项对照的工程不可用同输入分数替代。物理审查 R2 只覆盖共享静帧入口。
+
+## 从 Blender 核对输出
+
+用下列命令把 Neo 和 Cycles 两份 EXR 重新接到 Blender 合成器的 Image 节点。该步骤不渲染。检查每个启用层上真正可连接的插口名称、标识与数据类型，记录顺序是否一致。
+
+```sh
+d=target/layers-smoke
+"$BLENDER" -b --factory-startup -Y --python-exit-code 2 -P bench/layers/readback.py -- "$d/reference" "$d/neo.exr" "$d/readback.json"
+```
