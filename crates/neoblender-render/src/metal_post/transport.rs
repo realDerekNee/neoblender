@@ -57,6 +57,7 @@ const HOLD: u32 = COUPLED | LOCAL_SHARP;
 struct Options {
     radius: usize,
     mode: u32,
+    scheme: u32,
 }
 impl Options {
     fn parse(spec: &str, samples: u32) -> Result<Self, String> {
@@ -68,6 +69,14 @@ impl Options {
         if radius > MAX / 2 {
             return Err("temporal radius exceeds ten".into());
         }
+        let scheme = match mode {
+            "audit" => 1, // 2 is reserved for the independent reference launch
+            "diagonal" => 3,
+            "paired" => 4,
+            "cross" => 5,
+            "single" => 6,
+            _ => 0,
+        };
         let mode = match mode {
             "surface" => 0,
             "split" => SPLIT,
@@ -88,8 +97,8 @@ impl Options {
             "broad" => OPTICAL | DIRECTIONAL | RELAXED,
             "rays2" => OPTICAL | DIRECTIONAL | COARSE,
             "contact" => JOINED,
-            "cap2" => (SPARSE & !FINE) | TWO_PATHS,
-            "multi" => SPARSE | THIRD_LAYER,
+            "cap2" | "diagonal" | "paired" | "cross" | "single" => (SPARSE & !FINE) | TWO_PATHS,
+            "multi" | "audit" => SPARSE | THIRD_LAYER,
             "response" => SPARSE | THIRD_LAYER | MATERIAL_RESPONSE,
             "tangent" => SPARSE | CLIP_TRIANGLE | LOCAL_TANGENT,
             "clip" => SPARSE | CLIP_TRIANGLE,
@@ -112,7 +121,7 @@ impl Options {
         if mode & LAYERS != 0 && !matches!(samples, 4 | 8) {
             return Err("footprint integration requires four or eight paths".into());
         }
-        Ok(Self { radius, mode })
+        Ok(Self { radius, mode, scheme })
     }
 }
 
@@ -169,6 +178,12 @@ fn run(
     Ok(())
 }
 
+fn write_diagnostic(raw: &std::path::Path, ext: &str, data: &[u8]) -> Result<(), String> {
+    std::fs::File::create_new(raw.with_extension(ext))
+        .and_then(|mut f| f.write_all(data))
+        .map_err(|e| e.to_string())
+}
+
 pub fn render(
     scene: &Scene,
     frames: &[EvaluatedFrame],
@@ -185,6 +200,10 @@ pub fn render(
     if !(16..=4_194_304).contains(&pixels) || w < 4 || h < 4 || frames.is_empty() {
         return Err("path transport needs 4x4 to 4M pixels".into());
     }
+    let audit = options.scheme == 1;
+    if options.scheme > 0 && (samples != 4 || !w.is_multiple_of(8) || !h.is_multiple_of(8)) {
+        return Err("diagnostic and interleaved modes need 4 strata and dimensions divisible by 8".into());
+    }
     let env = &scene.environment;
     if env.fog_density > 0. || env.raster_fog.is_some() || env.bloom.is_some() || env.look.is_some() {
         return Err("path transport does not yet support volumes or lens effects".into());
@@ -199,6 +218,13 @@ pub fn render(
         Ok(path) if span.len() == 1 => Some(std::fs::File::create_new(path).map_err(|e| e.to_string())?),
         Ok(_) => return Err("a raw diagnostic requires a single output frame".into()),
         Err(_) => None,
+    };
+    let diagnostics = if audit {
+        Some(std::path::PathBuf::from(
+            neoblender_ir::envvar::var("ANIM_TRANSPORT_RGBA").map_err(|_| "audit requires a single raw export")?,
+        ))
+    } else {
+        None
     };
     let cams = frames
         .iter()
@@ -235,7 +261,7 @@ pub fn render(
     let gpu = renderer.gpu.as_mut().ok_or("transport needs a native Metal scene")?;
     let (dev, queue) = metal_pt::device_queue()?;
     let hi = [w * 2, h * 2];
-    let mut trace = Trace::new(gpu, hi, slots, options.mode)?;
+    let mut trace = Trace::new(gpu, hi, slots, options.mode, options.scheme)?;
     let src = concat!(
         include_str!("../metal_post.metal"),
         "\n",
@@ -258,7 +284,9 @@ pub fn render(
         dev.newBufferWithLength_options(bytes, MTLResourceOptions::StorageModeShared)
             .ok_or("transport buffer")
     };
-    let recon = make(pixels * 4 * 24)?;
+    // Diagnostic quadrants append three estimates per selected stratum.
+    let extra = if audit { pixels / 64 * 12 * 24 } else { 0 };
+    let recon = make(pixels * 4 * 24 + extra)?;
     let color = make(pixels * 16)?;
     let albedo = make(pixels * 16)?;
     let normal = make(pixels * 16)?;
@@ -300,7 +328,13 @@ pub fn render(
                 aperture: 0.,
                 focus: 1.,
             };
-            trace.sample(gpu, &cam, next, samples / 4)?;
+            trace.sample(
+                gpu,
+                &cam,
+                next,
+                samples / 4,
+                diagnostics.as_deref().filter(|_| next == i),
+            )?;
             times.push(t.elapsed().as_secs_f64());
             geometry.push(trace.visibility_seconds);
             distribution.push(trace.bins);
@@ -312,7 +346,7 @@ pub fn render(
             post: Params {
                 current,
                 previous: current,
-                size: [w, h, n, 0],
+                size: [w, h, n, options.scheme],
                 flags: [options.mode, radius as u32, 0, 0],
                 gamut,
                 logs,
@@ -327,55 +361,94 @@ pub fn render(
         for slot in 0..MAX {
             bindings.push(trace.tails.get(slot).and_then(|b| b.as_ref()).unwrap_or(&trace.ring));
         }
-        run(queue, &integrate, &p, &bindings, hi)?;
-        let phases = if phases_enabled { 4 } else { 1 };
-        let mut resolve = t.elapsed().as_secs_f64();
-        for k in 0..phases {
-            p.post.flags[2] = k;
-            let prep = Instant::now();
-            run(queue, &develop, &p, &[&recon, &color, &albedo, &normal], size)?;
-            resolve += prep.elapsed().as_secs_f64();
-            let inputs = crate::metal_nn::Inputs {
-                color: &color,
-                albedo: &albedo,
-                normal: &normal,
-                stride: 4,
-                inv: 1.,
-                scale: None,
+        // The two ablations see exactly the same current-frame packets.
+        // The normal 21-time result is evaluated last and goes to the encoder.
+        for local in (0..=u32::from(audit)).rev() {
+            p.span[0] = if local == 1 {
+                i as u32
+            } else {
+                i.saturating_sub(radius) as u32
             };
-            let (rgb, elapsed, _, _) = crate::metal_nn::submit(w as usize, h as usize, &inputs)?.wait_profiled(0.)?;
-            nn_ms += elapsed;
-            if rgb.len() != pixels || rgb.iter().flatten().any(|v| !v.is_finite()) {
-                return Err("invalid path reconstruction".into());
+            p.span[1] = if local == 1 {
+                i as u32 + 1
+            } else {
+                ((i + radius + 1).min(frames.len())) as u32
+            };
+            run(queue, &integrate, &p, &bindings, hi)?;
+            if let Some(path) = &diagnostics {
+                // SAFETY: all commands have retired. Each sampled location writes
+                // three complete PathEstimate records to the appended buffer.
+                let buf = unsafe {
+                    std::slice::from_raw_parts(recon.contents().as_ptr().cast::<u8>().add(pixels * 4 * 24), extra)
+                };
+                write_diagnostic(path, &format!("layers{local}"), buf)?;
             }
-            // SAFETY: exactly one native image per phase, with no GPU
-            // reads until every contiguous region has been initialized.
-            unsafe {
-                let dst = filtered.contents().as_ptr().cast::<[f32; 3]>().add(k as usize * pixels);
-                std::ptr::copy_nonoverlapping(rgb.as_ptr(), dst, pixels);
+            let phases = if phases_enabled { 4 } else { 1 };
+            let mut resolve = t.elapsed().as_secs_f64();
+            for k in 0..phases {
+                p.post.flags[2] = k;
+                let prep = Instant::now();
+                run(queue, &develop, &p, &[&recon, &color, &albedo, &normal], size)?;
+                resolve += prep.elapsed().as_secs_f64();
+                if let Some(path) = &diagnostics {
+                    p.post.flags[3] = 1;
+                    run(queue, &output, &p, &[&color, &lut, &display], size)?;
+                    p.post.flags[3] = 0;
+                    // SAFETY: output kernel completed on all pixels.
+                    let buf =
+                        unsafe { std::slice::from_raw_parts(display.contents().as_ptr().cast::<u8>(), pixels * 4) };
+                    write_diagnostic(path, &format!("unfiltered{local}"), buf)?;
+                }
+                let inputs = crate::metal_nn::Inputs {
+                    color: &color,
+                    albedo: &albedo,
+                    normal: &normal,
+                    stride: 4,
+                    inv: 1.,
+                    scale: None,
+                };
+                let (rgb, elapsed, _, _) =
+                    crate::metal_nn::submit(w as usize, h as usize, &inputs)?.wait_profiled(0.)?;
+                nn_ms += elapsed;
+                if rgb.len() != pixels || rgb.iter().flatten().any(|v| !v.is_finite()) {
+                    return Err("invalid path reconstruction".into());
+                }
+                // SAFETY: exactly one native image per phase, with no GPU
+                // reads until every contiguous region has been initialized.
+                unsafe {
+                    let dst = filtered.contents().as_ptr().cast::<[f32; 3]>().add(k as usize * pixels);
+                    std::ptr::copy_nonoverlapping(rgb.as_ptr(), dst, pixels);
+                }
             }
+            run(queue, &output, &p, &[&filtered, &lut, &display], size)?;
+            if local == 1 {
+                // SAFETY: the display buffer contains exactly w*h output pixels.
+                let buf = unsafe { std::slice::from_raw_parts(display.contents().as_ptr().cast::<u8>(), pixels * 4) };
+                write_diagnostic(diagnostics.as_ref().unwrap(), "local", buf)?;
+                continue;
+            }
+            let ready = t.elapsed().as_secs_f64();
+            // SAFETY: display is a complete w*h RGBA8 plane. The command has
+            // retired and cannot be resubmitted until this write returns.
+            let bytes = unsafe { std::slice::from_raw_parts(display.contents().as_ptr().cast::<u8>(), pixels * 4) };
+            if let Some(file) = raw.as_mut() {
+                file.write_all(bytes).map_err(|e| e.to_string())?;
+            }
+            writer.write_all(bytes).map_err(|e| e.to_string())?;
+            let written = t.elapsed().as_secs_f64();
+            renderer.stats.write_ms += (written - ready) * 1e3;
+            renderer.stats.frames_rendered += 1;
+            outputs.push(
+                serde_json::json!({"frame":i,"resolve":resolve,"ready":ready,"write":written-ready,"total":written}),
+            );
         }
-        run(queue, &output, &p, &[&filtered, &lut, &display], size)?;
-        let ready = t.elapsed().as_secs_f64();
-        // SAFETY: display is a complete w*h RGBA8 plane. The command has
-        // retired and cannot be resubmitted until this write returns.
-        let bytes = unsafe { std::slice::from_raw_parts(display.contents().as_ptr().cast::<u8>(), pixels * 4) };
-        if let Some(file) = raw.as_mut() {
-            file.write_all(bytes).map_err(|e| e.to_string())?;
-        }
-        writer.write_all(bytes).map_err(|e| e.to_string())?;
-        let written = t.elapsed().as_secs_f64();
-        renderer.stats.write_ms += (written - ready) * 1e3;
-        renderer.stats.frames_rendered += 1;
-        outputs
-            .push(serde_json::json!({"frame":i,"resolve":resolve,"ready":ready,"write":written-ready,"total":written}));
     }
     renderer.sync_gpu_stats();
     renderer.stats.denoise_gpu_ms += nn_ms;
     *stats = renderer.stats;
     eprintln!(
         "transport {}",
-        serde_json::json!({"start":first,"radius":radius,"setup":setup,"bins":distribution,"visibility_seconds":geometry,"path_seconds":times,"outputs":outputs,"clips":trace.clips,"thirds":trace.thirds,"scratch_bytes":trace.scratch_bytes(),"packet_bytes":trace.retained_bytes(),"primary_bytes":trace.ring.length(),"secondary_bytes":trace.tails.iter().map(|t| t.as_ref().map_or(0,|v| v.length())).collect::<Vec<_>>(),"motion":motion})
+        serde_json::json!({"start":first,"radius":radius,"setup":setup,"bins":distribution,"visibility_seconds":geometry,"path_seconds":times,"outputs":outputs,"clips":trace.clips,"thirds":trace.thirds,"extras":trace.extras,"scratch_bytes":trace.scratch_bytes(),"packet_bytes":trace.retained_bytes(),"primary_bytes":trace.ring.length(),"secondary_bytes":trace.tails.iter().map(|t| t.as_ref().map_or(0,|v| v.length())).collect::<Vec<_>>(),"motion":motion})
     );
     Ok(())
 }

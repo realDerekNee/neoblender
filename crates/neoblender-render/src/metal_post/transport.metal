@@ -98,6 +98,13 @@ inline PathEstimate gather_sheet(constant Batch &p,device const PathPacket *ring
                 uint2 uv=taps==1u?uint2(f):uint2(k&1u,k>>1u);
                 uint2 pos=uint2(corner)+uv;
                 PathPacket q=choose_sheet(buf,pos.y*sz.x+pos.x,n,layered,center,tails[slot],sparse);
+                if(p.post.size.w>=3u && p.post.size.w<=6u && q.normal.w< -2.h){
+                    // Choose the closest of four sites on the populated diagonal.
+                    float2 r=where-float2(pos);
+                    int2 shift=abs(r.x)>abs(r.y)?int2(r.x<0.f?-1:1,0):int2(0,r.y<0.f?-1:1);
+                    pos=uint2(clamp(int2(pos)+shift,0,int2(sz)-1));
+                    q=choose_sheet(buf,pos.y*sz.x+pos.x,n,layered,center,tails[slot],sparse);
+                }
                 if(!same_surface(q,center))continue;
                 float delta=abs(float(q.surface.w)-expected)/max(expected,1.e-6f);
                 float weight=tap_weight(f,uv)*(1.f-smoothstep(.002f,.014f,delta));
@@ -220,14 +227,36 @@ kernel void integrate_paths(constant Batch &p [[buffer(0)]],
     uint n=sz.x*sz.y,i=xy.y*sz.x+xy.x;
     ExtraPlanes tails={t0,t1,t2,t3,t4,t5,t6,t7,t8,t9,t10,t11,t12,t13,t14,t15,t16,t17,t18,t19,t20};
     uint stride=(p.post.flags.x&33554432u)?n:2u*n;
+    if(p.post.size.w>=3u && p.post.size.w<=6u && ring[(p.span.z%p.span.w)*stride+i].normal.w< -2.h){
+        PathEstimate skip={half4(0,0,0,-1),half4(0),half4(0)};
+        out[i]=skip;
+        return;
+    }
     PathEstimate e=gather_sheet(p,ring,xy,0u,tails);
+    bool audit=p.post.size.w==1u && all(((xy/2u)&7u)==uint2(3u,5u));
+    uint obs=(xy.y/16u)*(sz.x/16u)+xy.x/16u;
+    uint d=n+obs*12u+((xy.x&1u)+2u*(xy.y&1u))*3u;
+    if(audit){
+        out[d]=e;
+        out[d].rgb.w=abs(ring[(p.span.z%p.span.w)*stride+i].geometry.w);
+        PathEstimate empty={half4(0),half4(0),half4(0)};
+        out[d+1u]=out[d+2u]=empty;
+    }
     if((p.post.flags.x&8192u) && abs(ring[(p.span.z%p.span.w)*stride+i].geometry.w)<1.h){
         PathEstimate b=gather_sheet(p,ring,xy,1u,tails);
+        if(audit){
+            out[d+1u]=b;
+            out[d+1u].rgb.w=abs(complement(ring+(p.span.z%p.span.w)*stride,tails[p.span.z%p.span.w],i,n,true,1u).geometry.w);
+        }
         e.rgb.xyz+=b.rgb.xyz;
         e.albedo.xyz+=b.albedo.xyz;
         e.normal.xyz+=b.normal.xyz;
         if((p.post.flags.x&134217728u) && (tails[p.span.z%p.span.w][i]>>31u)){
             PathEstimate c=gather_sheet(p,ring,xy,2u,tails);
+        if(audit){
+            out[d+2u]=c;
+            out[d+2u].rgb.w=abs(complement(ring+(p.span.z%p.span.w)*stride,tails[p.span.z%p.span.w],i,n,true,2u).geometry.w);
+        }
             e.rgb.xyz+=c.rgb.xyz;
             e.albedo.xyz+=c.albedo.xyz;
             e.normal.xyz+=c.normal.xyz;
@@ -264,6 +293,19 @@ kernel void develop_film(constant Batch &p [[buffer(0)]],
     // Keep neighbouring pixels independent at the NN input. Correlated
     // path noise otherwise looks like real high-frequency image detail.
     if(p.post.flags.x&4u)width=1.5f;
+    if(p.post.size.w>=3u && p.post.size.w<=6u){
+        for(uint q=0;q<4u;q++){
+            uint2 ij=xy*2u+uint2(q&1u,q>>1u);
+            PathEstimate px=image[ij.y*sz.x*2u+ij.x];
+            if(px.rgb.w<0.h)continue;
+            c+=float3(px.rgb.xyz);a+=float3(px.albedo.xyz);n+=float3(px.normal.xyz);
+            mass+=1.f;
+        }
+        rgb[i]=float4(c/mass,0.f);
+        alb[i]=float4(a/mass,1.f);
+        nrm[i]=float4(n/mass,0.f);
+        return;
+    }
     float w[6];
     for(int u=0;u<6;u++)w[u]=film_weight(.5f*(float(u)-2.5f),width);
     for(int v=0;v<6;v++)for(int u=0;u<6;u++){
@@ -283,7 +325,7 @@ kernel void output_film(constant Batch &p [[buffer(0)]],device const packed_floa
         device const packed_float3 *lut [[buffer(2)]],device uchar4 *rgba [[buffer(3)]],
         uint2 xy [[thread_position_in_grid]]){
     uint i=xy.y*p.post.size.x+xy.x;
-    float3 hdr=float3(film[i]);
+    float3 hdr=p.post.flags.w!=0u?((device const float4*)film)[i].xyz:float3(film[i]);
     if(p.post.flags.x&512u) {
         float3 sum=0.f;
         float mass=0.f;

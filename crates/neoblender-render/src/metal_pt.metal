@@ -4559,6 +4559,7 @@ inline float clip_mass(constant Params &P,constant FootprintFilter &F,
 // integrals, not correction pixels. Binning equal path counts avoids making
 // each SIMD group wait for the longest specular chain.
 kernel void transport_bins(constant Params &P [[buffer(1)]],
+        device PathPacket *ring [[buffer(14)]],
         device const TriG *tris [[buffer(2)]],device const TriV *triv [[buffer(3)]],
         device const OpticalFace *faces [[buffer(13)]],
         device const uint *grid [[buffer(20)]],constant FootprintFilter &F [[buffer(21)]],
@@ -4600,6 +4601,24 @@ kernel void transport_bins(constant Params &P [[buffer(1)]],
             bool third=ratio>.8f || (mixed && ratio>.12f);
             bin=max(bin,third?2u:uint(second));
         }
+    }
+    // Sample opposing sensor quadrants on alternating frames. A discontinuity
+    // in primary IDs keeps the whole pixel, including any mixed quadrant.
+    if(F.reserved>=3u && F.reserved<=6u && !mixed){
+        uint2 origin=xy/2u*F.cells+F.cells/2u-1u;
+        uint pitch=P.film_w*(F.cells/2u);
+        uint index=origin.y*pitch+origin.x;
+        uint key=grid[index];
+        bool edge=key!=grid[index+1u] || key!=grid[index+pitch] || key!=grid[index+pitch+1u];
+        bool keep=edge || (sharp && F.reserved!=6u);
+        if(!keep && ((xy.x^xy.y^P.seed)&1u)){
+            // An invalid normal is a hole, distinct from a real black sample.
+            PathPacket empty={half4(0),half4(0),half4(0),half4(0,0,0,-3),half4(0,0,0,-1)};
+            ring[id]=empty;
+            return;
+        }
+        if(!keep && (F.reserved==6u || (F.reserved==3u && bin<2u)))bin=0u;
+        if(F.reserved==5u && !keep)bin=0u;
     }
     // For a weighted sum with comparable within-layer variances the
     // equal-cost optimum is proportional to coverage. Round each tier up
@@ -4660,7 +4679,7 @@ kernel void transport_paths(primitive_acceleration_structure accel [[buffer(0)]]
                    device const uint *partners [[buffer(30)]],
                    device const uint *grid [[buffer(20)]],
                    constant FootprintFilter &F [[buffer(21)]],
-                   device const uint *jobs [[buffer(22)]],
+                   device uint *jobs [[buffer(22)]],
                    device PathPacket *packets [[buffer(14)]],
                    device uint *tail [[buffer(28)]],
                    uint2 gid [[thread_position_in_grid]]) {
@@ -4676,6 +4695,24 @@ kernel void transport_paths(primitive_acceleration_structure accel [[buffer(0)]]
     A.opaque = accel; A.transp = taccel;
 
     uint2 xy=film_px(P,gid);
+    // A separate post-capture dispatch traces an independent Sobol net
+    // through the native Blackman-Harris filter at 1/64 of the sensors.
+    if(F.reserved==2u){
+        uint2 block=xy/16u, px=block*8u+uint2(3u,5u);
+        uint k=(xy.y&15u)*16u+(xy.x&15u);
+        Sampler s=sampler_new(px.x,px.y,P.seed^0x93c819a1u,k);
+        float4 a=next4(s,sobol_t);
+        float2 offset=float2(filter_offset(ftab,a.x),filter_offset(ftab,a.y));
+        float3 d=film_beam(P,(float2(px)+.5f+offset)/(.5f*film_size(P)));
+        PathState st;
+        path_init(st,P.eye.xyz,d);
+        while(path_step(A,c,st,s)){}
+        uint obs=block.y*(P.film_w/16u)+block.x;
+        uint j=12u*P.film_w*P.film_h+2u*(304u*obs+k);
+        jobs[j]=st.guide_tag;
+        jobs[j+1]=as_type<uint>(dot(st.L,float3(.2126f,.7152f,.0722f)));
+        return;
+    }
     bool separate=(P.guide_mode&8192u)!=0u;
     uint extra=0u,alt=0u;
     bool multi=(P.guide_mode&134217728u)!=0u;
@@ -4786,6 +4823,13 @@ kernel void transport_paths(primitive_acceleration_structure accel [[buffer(0)]]
                 HitG hit=beauty_hit(A,c,o,reflect(d,n),0xffffffffu);
                 range=hit.hit ? min(depth+hit.t,65000.f) : 65000.f;
             }
+        }
+        if(F.reserved==1u && all((native&7u)==uint2(3u,5u))){
+            uint obs=(native.y/8u)*(P.film_w/16u)+native.x/8u;
+            uint j=12u*P.film_w*P.film_h+2u*(304u*obs+256u+12u*stratum+4u*extra+k);
+            jobs[j]=st.guide_tag;
+            // Negative is absent, zero (including an environment miss) is valid.
+            jobs[j+1]=as_type<uint>(1.f+dot(st.L,float3(.2126f,.7152f,.0722f)));
         }
         if(join && follow){
             // Do not transfer a packet containing different guide surfaces.

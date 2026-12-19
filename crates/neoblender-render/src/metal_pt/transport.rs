@@ -49,6 +49,7 @@ pub(crate) struct Trace {
     faces: Buffer,
     pub(crate) clips: Vec<serde_json::Value>,
     pub(crate) thirds: Vec<usize>,
+    pub(crate) extras: Vec<usize>,
     angles: Buffer,
     pub(crate) visibility_seconds: f64,
     pso: Pso,
@@ -56,10 +57,17 @@ pub(crate) struct Trace {
     size: [u32; 2],
     slots: usize,
     mode: u32,
+    scheme: u32,
 }
 
 impl Trace {
-    pub(crate) fn new(session: &GpuAnimSession, size: [u32; 2], slots: usize, mode: u32) -> Result<Self, String> {
+    pub(crate) fn new(
+        session: &GpuAnimSession,
+        size: [u32; 2],
+        slots: usize,
+        mode: u32,
+        scheme: u32,
+    ) -> Result<Self, String> {
         let g = session.g;
         let raster = session.raster_lighting.iter().any(|x| *x != 0.);
         let pso = g.make_spec_pso_features(
@@ -106,9 +114,23 @@ impl Trace {
         } else {
             4
         };
+        // Reuse the unused end of the task buffer for a 256-ray endpoint
+        // reference plus 4 strata x 3 groups x up to 4 native paths.
+        let diagnostic = if scheme == 1 {
+            size[0] as usize * size[1] as usize / 256 * 304 * 8
+        } else {
+            0
+        };
         let queue = g
             .dev
-            .newBufferWithLength_options(job_bytes, MTLResourceOptions::StorageModePrivate)
+            .newBufferWithLength_options(
+                job_bytes + diagnostic,
+                if diagnostic > 0 {
+                    MTLResourceOptions::StorageModeShared
+                } else {
+                    MTLResourceOptions::StorageModePrivate
+                },
+            )
             .ok_or("optical queues")?;
         let counts = buf_with(&g.dev, &[0u32; 116]).ok_or("optical counts")?;
         let bytes = size[0] as usize * size[1] as usize * PACKET_BYTES * slots * planes;
@@ -153,6 +175,7 @@ impl Trace {
             faces,
             clips: Vec::new(),
             thirds: Vec::new(),
+            extras: Vec::new(),
             angles,
             visibility_seconds: 0.,
             pso,
@@ -160,6 +183,7 @@ impl Trace {
             size,
             slots,
             mode,
+            scheme,
         })
     }
 
@@ -177,6 +201,7 @@ impl Trace {
         cam: &Camera,
         time: usize,
         count: u32,
+        audit: Option<&std::path::Path>,
     ) -> Result<(), String> {
         let [full_w, full_h] = self.size;
         let pixels = full_w as usize * full_h as usize;
@@ -188,7 +213,39 @@ impl Trace {
         self.bins = [0; 4];
         let separate = self.classify.is_some();
         let capacity = if self.mode & (1 << 27) != 0 { 3 } else { 2 };
-        for pass in 0usize..if separate { 5 } else { 3 } {
+        let diagnostic = pixels / 256 * 304 * 8;
+        if audit.is_some() {
+            // SAFETY: the previous launch has retired. The diagnostic is
+            // restricted to 8-aligned sensors and a shared storage queue.
+            unsafe {
+                std::ptr::write_bytes(
+                    self.queue
+                        .contents()
+                        .as_ptr()
+                        .cast::<u8>()
+                        .add(self.queue.length() - diagnostic),
+                    0,
+                    diagnostic,
+                );
+            }
+        }
+        for pass in 0usize..if audit.is_some() {
+            6
+        } else if separate {
+            5
+        } else {
+            3
+        } {
+            let reference = pass == 5;
+            self.filter.reserved = if reference {
+                2
+            } else if audit.is_some() {
+                1
+            } else if self.scheme == 1 {
+                0
+            } else {
+                self.scheme
+            };
             let visibility = pass == 0;
             let classify = pass == 1;
             let b = pass.saturating_sub(2usize);
@@ -205,7 +262,7 @@ impl Trace {
             } else {
                 &self.pso
             };
-            let queued = separate && pass >= 2;
+            let queued = separate && pass >= 2 && !reference;
             let count = if queued {
                 let scale = if self.mode & (1 << 29) != 0 {
                     [1, 2, 2][b]
@@ -226,7 +283,7 @@ impl Trace {
             if entries == 0 {
                 continue;
             }
-            if pass >= 2 {
+            if pass >= 2 && !reference {
                 self.bins[3] += entries * count as usize;
             }
             let [w, h] = if queued {
@@ -362,14 +419,19 @@ impl Trace {
                 }
                 let total: usize = self.bins[..3].iter().sum();
                 self.thirds.push(result[114] as usize);
-                if !(pixels..=capacity * pixels).contains(&total) {
+                let interleaved = (3..=6).contains(&self.scheme);
+                let min_occupied = if interleaved { pixels / 2 } else { pixels };
+                let complements = if self.mode & (1 << 25) != 0 {
+                    result[3] as usize
+                } else {
+                    total.saturating_sub(pixels)
+                };
+                self.extras.push(complements);
+                if !(min_occupied..=pixels).contains(&total.saturating_sub(complements)) || total > capacity * pixels {
                     return Err("invalid optical occupancy".into());
                 }
                 if self.mode & (1 << 25) != 0 {
-                    let mixed = total - pixels;
-                    if result[3] as usize != mixed {
-                        return Err("invalid secondary queue".into());
-                    }
+                    let mixed = complements;
                     let capacity = tail_bytes(pixels, mixed);
                     let dst = &mut self.tails[time % self.slots];
                     if dst.as_ref().is_none_or(|b| b.length() < capacity) {
@@ -383,6 +445,24 @@ impl Trace {
                     }
                 }
             }
+        }
+        if let Some(path) = audit {
+            use std::io::Write;
+            // SAFETY: the diagnostic region is still owned by this trace and
+            // all writers have retired before copying its bytes to the file.
+            let buf = unsafe {
+                std::slice::from_raw_parts(
+                    self.queue
+                        .contents()
+                        .as_ptr()
+                        .cast::<u8>()
+                        .add(self.queue.length() - diagnostic),
+                    diagnostic,
+                )
+            };
+            std::fs::File::create_new(path.with_extension("rays"))
+                .and_then(|mut f| f.write_all(buf))
+                .map_err(|e| e.to_string())?;
         }
         Ok(())
     }
