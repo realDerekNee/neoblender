@@ -322,6 +322,57 @@ fn island(frames: &[EvaluatedFrame], inc: &crate::bvh::IncrementalSceneTris) -> 
     })
 }
 
+// Expand the receiver-to-light segment to a conservative cone containing the
+// entire emitter. Negative w denotes a distant light and encodes -(1+tan(theta)).
+const MAX_EMITTERS: usize = 16;
+fn emitter_cones(scene: &Scene) -> Result<([[f32; 4]; MAX_EMITTERS], usize), String> {
+    use neoblender_ir::LightKind;
+    let mut cones = [[0.; 4]; MAX_EMITTERS];
+    let mut n = 0;
+    for light in scene.lights.iter().filter(|l| l.energy > 0.) {
+        let (pos, radius) = match light.kind {
+            LightKind::Area { position, size, .. } => {
+                (position, 0.5 * size[0].abs().max(1e-4).hypot(size[1].abs().max(1e-4)))
+            }
+            LightKind::Point { position, radius } => (position, radius.abs()),
+            LightKind::Spot { position, .. } => (position, 0.),
+            LightKind::Sun { direction, angle_deg } => {
+                let len = direction[0].hypot(direction[1]).hypot(direction[2]);
+                if len < 1e-10 || angle_deg >= 179. {
+                    return Err("unsupported directional light for motion".into());
+                }
+                (
+                    direction.map(|x| -x / len),
+                    -1. - (0.5 * angle_deg.max(0.)).to_radians().tan(),
+                )
+            }
+        };
+        let cone = [pos[0] as f32, pos[1] as f32, pos[2] as f32, radius as f32];
+        if n == MAX_EMITTERS || !cone.iter().all(|v| v.is_finite()) {
+            return Err("invalid or too many motion emitters".into());
+        }
+        cones[n] = cone;
+        n += 1;
+    }
+    Ok((cones, n))
+}
+
+impl Island {
+    fn swept(&self, range: Range<usize>) -> [[f32; 4]; 2] {
+        let mut lo = [f32::INFINITY; 4];
+        let mut hi = [f32::NEG_INFINITY; 4];
+        for d in &self.offsets[range] {
+            for k in 0..3 {
+                lo[k] = lo[k].min(self.lo[k] + d[k]);
+                hi[k] = hi[k].max(self.hi[k] + d[k]);
+            }
+        }
+        lo[3] = 0.;
+        hi[3] = 0.;
+        [lo, hi]
+    }
+}
+
 #[repr(C, align(16))]
 struct Batch {
     post: Params,
@@ -331,6 +382,8 @@ struct Batch {
     offsets: [[f32; 4]; MAX],
     lower: [f32; 4],
     upper: [f32; 4],
+    swept: [[f32; 4]; 2],
+    emitters: [[f32; 4]; MAX_EMITTERS],
 }
 const _: () = assert!(std::mem::size_of::<Batch>() <= 4096);
 
@@ -473,6 +526,12 @@ pub fn render(
     } else {
         None
     };
+    let (emitters, n_emitters) = if compensate {
+        emitter_cones(scene)?
+    } else {
+        ([[0.; 4]; MAX_EMITTERS], 0)
+    };
+    let inspect_history = compensate && options.scheme == 83 && pixels <= 256 * 256;
     let gpu = renderer.gpu.as_mut().ok_or("transport needs a native Metal scene")?;
     let (dev, queue) = metal_pt::device_queue()?;
     let hi = [w * 2, h * 2];
@@ -681,11 +740,16 @@ pub fn render(
             offsets: [[0.; 4]; MAX],
             lower: [0.; 4],
             upper: [0.; 4],
+            swept: [[0.; 4]; 2],
+            emitters,
         };
         if let Some(v) = &translate {
             p.moving = v.tags;
             p.lower = v.lo;
             p.upper = v.hi;
+            p.swept = v.swept(range.clone());
+            p.swept[0][3] = n_emitters as f32;
+            p.swept[1][3] = if inspect_history { 1. } else { 0. };
             for j in range.clone() {
                 p.offsets[j % slots] = v.offsets[j];
             }
@@ -723,6 +787,24 @@ pub fn render(
                 };
                 write_diagnostic(path, &format!("layers{local}"), buf)?;
             }
+            // normal.w is unused in the four-quadrant diagnostic. Only inspect
+            // the primary layer after the GPU has retired the whole dispatch.
+            let diagnostic = if inspect_history {
+                // SAFETY: one 3*half4 record per site. The command completed above.
+                let sites =
+                    unsafe { std::slice::from_raw_parts(recon.contents().as_ptr().cast::<[u16; 12]>(), pixels * 4) };
+                let mut counts = [0usize; 3];
+                for site in sites.iter().filter(|x| x[3] != 0xbc00) {
+                    counts[match site[11] {
+                        0xbc00 => 0,
+                        0x3c00 => 1,
+                        _ => 2,
+                    }] += 1;
+                }
+                Some(counts)
+            } else {
+                None
+            };
             let phases = if phases_enabled { 4 } else { 1 };
             let mut resolve = t.elapsed().as_secs_f64();
             for k in 0..phases {
@@ -794,7 +876,7 @@ pub fn render(
             renderer.stats.write_ms += (written - ready) * 1e3;
             renderer.stats.frames_rendered += 1;
             outputs.push(
-                serde_json::json!({"frame":i,"resolve":resolve,"ready":ready,"write":written-ready,"total":written}),
+                serde_json::json!({"frame":i,"rejected_borrowed_unused":diagnostic,"resolve":resolve,"ready":ready,"write":written-ready,"total":written}),
             );
         }
     }
@@ -811,6 +893,18 @@ pub fn render(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn swept_volume_includes_interior_turns_only_in_range() {
+        let motion = Island {
+            tags: [0; 4],
+            lo: [-1., 0., 1., 0.],
+            hi: [1., 2., 4., 0.],
+            offsets: vec![[99., 0., 0., 0.], [0.; 4], [2., -3., 4., 0.], [0.; 4], [-90.; 4]],
+        };
+        assert_eq!(motion.swept(1..4), [[-1., -3., 1., 0.], [3., 2., 8., 0.]]);
+        assert_eq!(motion.swept(1..2), [motion.lo, motion.hi]);
+    }
+
     #[test]
     fn reject_ambiguous_rigid_islands() {
         use neoblender_ir::{Aabb, Mat4, SceneObject, Transform, TriMesh, Vec3};
