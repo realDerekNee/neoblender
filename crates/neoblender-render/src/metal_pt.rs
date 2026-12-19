@@ -367,6 +367,35 @@ fn adaptive_glass_budget(spp: u32) -> Option<(u32, u32)> {
     Some((base, spp - base))
 }
 
+// The last shaded vertex can spawn a terminate_next ray. It still has to
+// test for emission and environment. The product shader bounds opaque paths
+// by four diffuse + four glossy scatters. NB_REF lifts the glossy limit,
+// so applying that bound would discard legitimate high-order reflections.
+// Each alpha pass consumes another step. Match the shader's guard of 64.
+fn wavefront_steps(max_bounce: u32, alpha: bool, transmission: bool, physics: bool) -> usize {
+    let depth = if alpha || transmission || physics {
+        max_bounce
+    } else {
+        max_bounce.min(8)
+    };
+    depth.saturating_add(if alpha { 10 } else { 2 }).min(64) as usize
+}
+
+#[test]
+fn wavefront_allows_the_last_physical_specular_hit() {
+    for depth in 1..=48 {
+        for physics in [false, true] {
+            assert_eq!(wavefront_steps(depth, true, false, physics), depth as usize + 10);
+            assert_eq!(wavefront_steps(depth, true, true, physics), depth as usize + 10);
+            assert_eq!(wavefront_steps(depth, false, true, physics), depth as usize + 2);
+            let opaque = if physics { depth } else { depth.min(8) };
+            assert_eq!(wavefront_steps(depth, false, false, physics), opaque as usize + 2);
+        }
+    }
+    assert_eq!(wavefront_steps(12, false, false, true), 14);
+    assert_eq!(wavefront_steps(u32::MAX, true, true, true), 64);
+}
+
 // Both wavefront dispatches index the same pool as sample * pixel_count + pixel.
 // Size once for the larger pass. History can disable adaptive sampling even
 // when the environment requested four-sample batches.
@@ -2996,13 +3025,12 @@ fn render_attempt(
             });
         }
         let wf = wf_guard.as_ref().unwrap();
-        let max_steps = if has_transparent {
-            (ctx.max_bounce + 10) as usize
-        } else if has_transmission {
-            (ctx.max_bounce + 2) as usize
-        } else {
-            (ctx.max_bounce.min(8) + 2) as usize
-        };
+        let max_steps = wavefront_steps(
+            ctx.max_bounce,
+            has_transparent,
+            has_transmission,
+            crate::pathtracer::physics_reference(),
+        );
         if dbg {
             eprintln!(
                 "hb: metal wf    shade_tg {} tris {} (transparent {}, trans {}, vol {}, steps {}, batch {}, adapt {:.3}, cache_hit {})",
@@ -4939,13 +4967,12 @@ impl GpuAnimSession {
                 });
             }
             let wf = wf_guard.as_ref().unwrap();
-            let max_steps = if self.has_transparent {
-                (self.max_bounce + 10) as usize
-            } else if self.has_transmission {
-                (self.max_bounce + 2) as usize
-            } else {
-                (self.max_bounce.min(8) + 2) as usize
-            };
+            let max_steps = wavefront_steps(
+                self.max_bounce,
+                self.has_transparent,
+                self.has_transmission,
+                crate::pathtracer::physics_reference(),
+            );
             let mut done = 0u32;
             while done < pass1_spp {
                 params.sample_start = sample_start + done;
@@ -5522,13 +5549,12 @@ impl GpuAnimSession {
                     ShadeSpec::default(),
                 )?;
                 let wf = _wf_guard_hold.as_ref().unwrap().as_ref().unwrap();
-                let max_steps = if self.has_transparent {
-                    (self.max_bounce + 10) as usize
-                } else if self.has_transmission {
-                    (self.max_bounce + 2) as usize
-                } else {
-                    (self.max_bounce.min(8) + 2) as usize
-                };
+                let max_steps = wavefront_steps(
+                    self.max_bounce,
+                    self.has_transparent,
+                    self.has_transmission,
+                    crate::pathtracer::physics_reference(),
+                );
                 let wf_tg = MTLSize {
                     width: 64,
                     height: 1,
