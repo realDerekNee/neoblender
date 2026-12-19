@@ -3,11 +3,13 @@
 import hashlib
 import json
 import os
-from pathlib import Path
 import subprocess
 import sys
 import time
+from pathlib import Path
+
 import numpy as np
+from gates import assess
 from PIL import Image
 
 HERE = Path(__file__).resolve().parent
@@ -49,6 +51,8 @@ def score(d, tag="neo"):
 def render(d, leased=False):
     spec = json.loads((d / "scene.json").read_text())
     ref = json.loads((d / "reference.json").read_text())
+    if "view_layer" in ref and ref["view_layer"] != spec.get("view_layer"):
+        raise ValueError("reference and snapshot have different view layers")
     tiles(d, spec["tiles"])
     job = dict(
         out=str(d), spp=ref["spp"], seed=117, ref=True, probe=True, tag="neo", height=spec["height"], runs=1
@@ -74,8 +78,12 @@ def render(d, leased=False):
         with file.open("rb") as stream:
             digests[file.name] = hashlib.file_digest(stream, "sha256").hexdigest()
     (d / "run.json").write_text(json.dumps(dict(job=job, result=result, sha256=digests)))
-    _, (err, noise, other, bias) = score(d)
-    print(f"{d.name:18} {err:.6f} {noise:.6f} {err / noise:.3f} mean {bias:.6f}", flush=True)
+    images, _ = score(d)
+    result = assess(*images)
+    print(
+        f"{d.name:18} {result['ratio_42']:.5f} / {result['ratio_83']:.5f} mean {result['energy_pct']:+.3f}% RGB {result['channel_pct']:.3f}% pass {result['passed']}",
+        flush=True,
+    )
     time.sleep(0.3)
 
 

@@ -4,8 +4,10 @@ import csv
 import json
 import sys
 from pathlib import Path
+
+from gates import assess
 from PIL import Image, ImageDraw, ImageFont
-from render import score, ROOT, np
+from render import ROOT, np, score
 
 GROUPS = [
     (
@@ -66,7 +68,8 @@ def main(out):
             for key, rgb in [("cycles42", a), ("cycles83", b), ("neo117", x)]:
                 linear[f"{name}__{key}"] = rgb.astype("<f4")
             assert noise > 0
-            passed = err < noise
+            judgement = assess(a, b, x)
+            passed = judgement["passed"]
             path = (
                 next(iter(audit.values())).get("path", "legacy")
                 if name != "Monster"
@@ -79,10 +82,9 @@ def main(out):
                     path=path,
                     neo_A=err,
                     A_B=noise,
-                    ratio=err / noise,
+                    **judgement,
                     neo_B=other,
                     mean_rgb_error=bias,
-                    passed=passed,
                     notes=notes,
                 )
             )
@@ -91,7 +93,7 @@ def main(out):
             draw.text((margin, y + 15), name, font=font(20), fill="white")
             draw.text(
                 (margin, y + 48),
-                f"{err / noise:.3f} ×   {'PASS' if passed else 'FAIL'}",
+                f"{judgement['ratio']:.3f} ×   {'PASS' if passed else 'FAIL'}",
                 font=font(16),
                 fill=color,
             )
@@ -118,7 +120,7 @@ def main(out):
         "",
         "本机 Blender "
         + ref["version"]
-        + "，Cycles CPU 两种子 42 / 83，NeoBlender Metal 种子 117。全部 64 spp，关闭降噪和自适应。小场景 128 × 128，Monster 沿用原相机并缩到 180 × 180。用未曝光的线性浮点 RGB 全帧 RMSE，严格要求 Neo 相对 Cycles 42 小于 Cycles 42 相对 83。另一组交叉误差和均值偏差见 [完整数据](coverage.csv)。单次通过只代表当前场景和种子。",
+        + "，Cycles CPU 两种子 42 / 83，NeoBlender Metal 种子 117。全部 64 spp，关闭降噪和自适应。小场景 128 × 128，Monster 沿用原相机并缩到 180 × 180。用未曝光的线性浮点 RGB 全帧 RMSE，比值为 Neo 对两个 Cycles 种子中较大的误差除以两种子之间的误差。两侧比值都要 ≤ 1，全图均值偏差 ≤ 2%，最大通道均值偏差 ≤ 3%。局部诊断和均值偏差见 [完整数据](coverage.csv)。单次通过只代表当前场景和种子。",
         "",
         "拼图按 Cycles 42、Neo 117、Cycles 83、绝对差 × 5 排列。预览统一用 Reinhard 和 2.2 伽马，分数来自变换前数据。",
         "",

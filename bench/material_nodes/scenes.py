@@ -1,11 +1,11 @@
 """Blender fixtures. No renderer output or precomputed shading enters capture."""
 
-import sys
-from pathlib import Path
 import json
-import runpy
 import os
+import runpy
+import sys
 import time
+from pathlib import Path
 
 import bpy
 import numpy as np
@@ -228,7 +228,7 @@ def setup(name):
     return sc
 
 
-def references(sc, out, spp, size):
+def references(sc, out, spp, size, seeds=(42, 83)):
     r = sc.render
     r.engine = "CYCLES"
     r.resolution_x = round(size * r.resolution_x / r.resolution_y)
@@ -258,15 +258,24 @@ def references(sc, out, spp, size):
     c.time_limit = 0
     for layer in sc.view_layers:
         layer.samples = 0
+    enabled = [layer.name for layer in sc.view_layers if layer.use]
+    if not enabled:
+        raise RuntimeError("no enabled view layer")
     elapsed = []
-    for seed in (42, 83):
+    for seed in seeds:
         c.seed = seed
         path = out / "ref.exr"
         r.filepath = str(path)
         timed = os.environ.get("NB_UNTIMED_CPU") != "1"
         if timed:
             start = time.perf_counter()
-        bpy.ops.render.render(write_still=True)
+        try:
+            for name in enabled[1:]:
+                sc.view_layers[name].use = False
+            bpy.ops.render.render(write_still=True, layer=enabled[0])
+        finally:
+            for name in enabled[1:]:
+                sc.view_layers[name].use = True
         if timed:
             elapsed.append(time.perf_counter() - start)
         assert c.seed == seed and c.samples == spp
@@ -280,7 +289,14 @@ def references(sc, out, spp, size):
         path.unlink()
     (out / "reference.json").write_text(
         json.dumps(
-            dict(spp=spp, seeds=[42, 83], version=bpy.app.version_string, device=c.device, seconds=elapsed)
+            dict(
+                spp=spp,
+                seeds=list(seeds),
+                version=bpy.app.version_string,
+                device=c.device,
+                seconds=elapsed,
+                view_layer=enabled[0],
+            )
         )
     )
 

@@ -12,6 +12,7 @@ from pathlib import Path
 
 import demo
 import render
+from gates import assess
 
 CATALOG = Path(__file__).with_name("catalog.json")
 ROOT = Path("target/gallery")
@@ -123,13 +124,12 @@ def attempt(entry, target, name, height=128, samples=64, max_views=None, invento
                         row["objects"] = info["objects"]
                         continue
                     demo.run(key, blend, d, height, samples)
-                    _, (value, noise, alt, _) = render.score(d / key)
+                    images, (value, noise, alt, _) = render.score(d / key)
                     row.update(
                         error=value,
                         noise=noise,
-                        ratio=value / noise if noise > 0 else None,
+                        **assess(*images),
                         alternate=alt,
-                        passed=value < noise,
                     )
                 except Exception as e:
                     row["error_message"] = str(e)[-1000:]

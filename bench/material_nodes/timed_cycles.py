@@ -8,7 +8,7 @@ from pathlib import Path
 import bpy
 import numpy as np
 
-folder, spp, count = sys.argv[sys.argv.index("--") + 1 :]
+folder, spp, count, *height = sys.argv[sys.argv.index("--") + 1 :]
 out = Path(folder).resolve()
 prefs = bpy.context.preferences.addons["cycles"].preferences
 prefs.compute_device_type = "METAL"
@@ -22,6 +22,9 @@ sc.frame_set(1)
 r = sc.render
 r.engine = "CYCLES"
 r.use_persistent_data = True
+if height:
+    r.resolution_x = round(int(height[0]) * r.resolution_x / r.resolution_y)
+    r.resolution_y = int(height[0])
 r.resolution_percentage = 100
 r.use_compositing = r.use_sequencer = r.use_border = r.film_transparent = False
 c = sc.cycles
@@ -32,10 +35,13 @@ c.use_adaptive_sampling = c.use_denoising = c.use_animated_seed = False
 c.seed = 117
 for layer in sc.view_layers:
     layer.samples = 0
+view_layer = next(layer.name for layer in sc.view_layers if layer.use)
+for layer in sc.view_layers:
+    layer.use = layer.name == view_layer
 times = []
 for _ in range(int(count)):
     start = time.perf_counter()
-    bpy.ops.render.render()
+    bpy.ops.render.render(layer=view_layer)
     times.append(1000 * (time.perf_counter() - start))
 assert c.samples == int(spp) and c.seed == 117
 r.image_settings.file_format = "OPEN_EXR"

@@ -797,7 +797,13 @@ struct Lobe { uint kind; float alpha; float eta; float sw; float3 n; float3 tint
     float3 spec = float3(1);
 #endif
 };
-struct Closure { Lobe lobes[MAX_LOBES]; uint n; float sw_sum; float3 emission; float3 ng; };
+struct Closure {
+    Lobe lobes[MAX_LOBES]; uint n; float sw_sum; float3 emission; float3 ng;
+#ifdef NB_NODES
+    // Unperturbed shading frame. w = 0 on other paths, +/-1 for correction on/off.
+    float4 smooth_ref = float4(0);
+#endif
+};
 // Denoiser-guide accumulation (Cycles: diffuse-ish lobes' albedo, specular chains pass through).
 struct Aov { float3 diff_alb; float3 spec_alb; float3 nsum; float sum_w; float nonspec_w; };
 
@@ -1034,7 +1040,7 @@ inline float3 fiber_sample(thread const Lobe &l,float3 wi,float4 u, thread uint 
 inline float2 legacy_hair_bounds(thread const Lobe &l,float theta) {
     return atan((float2(-.25f,.25f)*PI_F + (.5f*theta-l.tint.x))/l.alpha);
 }
-inline float4 legacy_hair_eval(thread const Lobe &l,float3 wi,float3 wo) {
+inline float4 legacy_hair_eval(thread const Lobe &l,float3 wi,float3 wo,bool sampled=false) {
     float a=clamp(dot(l.n,wi),-1.f,1.f),b=clamp(dot(l.n,wo),-1.f,1.f);
     float ci=sqrt(max(0.f,1.f-b*b));
     if(ci<.001f)return 0.f;
@@ -1042,11 +1048,11 @@ inline float4 legacy_hair_eval(thread const Lobe &l,float3 wi,float3 wo) {
     float phi=acos(cosPhi),width=abs(l.eta);
     float azimuth;
     if(l.eta>0.f){
-        if(cosPhi<0.f || phi>=PI_F*width)return 0.f;
+        if((!sampled && cosPhi<0.f) || phi>=PI_F*width)return 0.f;
         azimuth=.25f*cos(.5f*phi/width)/width;
     }else{
         float p=PI_F-phi;
-        if(p>.5f*PI_F)return 0.f;
+        if(!sampled && p>.5f*PI_F)return 0.f;
         azimuth=width/(2.f*atan(.5f*PI_F/width)*(p*p+width*width));
     }
     float incoming=asin(a);
@@ -1070,7 +1076,11 @@ inline float3 legacy_hair_sample(thread const Lobe &l,float3 wi,float2 uv,thread
 // returns f*cos in xyz, pdf in w
 inline float4 eval_lobe(thread const Lobe &l, float3 wi, float3 wo, bool geo_trans) {
     float3 n = l.n;
-    if (l.kind == K_FIBER) return l.eta<=1.f ? legacy_hair_eval(l,wi,wo) : fiber_eval(l,wi,wo);
+    if (l.kind == K_FIBER) {
+        if (l.eta > 1.f) return fiber_eval(l,wi,wo);
+        if ((l.eta < 0.f) != geo_trans) return float4(0);
+        return legacy_hair_eval(l,wi,wo);
+    }
 #ifdef NB_NODES
     if(l.kind==K_TOON){
         float cutoff=cos(min(l.alpha+l.eta,.5f*PI_F));
@@ -1195,12 +1205,36 @@ inline float4 eval_lobe(thread const Lobe &l, float3 wi, float3 wo, bool geo_tra
     return float4(l.weight * (is_trans ? tr : refl) * g, pdf);
 }
 
+#ifdef NB_NODES
+// Cycles closure/bsdf.h, bump_shadowing_term. Unlike the geometric
+// hemisphere check this compares against the original smooth normal.
+// Smith G1 attenuates radiance, not the cosine sampling density.
+inline float node_bump_visibility(float4 frame, float3 n, float3 wo) {
+    float d = dot(frame.xyz, n);
+    float ci = dot(frame.xyz, wo);
+    if (ci * d * dot(n, wo) < 0.f) return 0.f;
+    ci = abs(ci);
+    if (frame.w < 0.f || abs(d) >= 1.f || ci >= 1.f) return 1.f;
+    if (ci < 1.e-6f) return 0.f;
+    float a2 = saturate(.125f * (1.f / max(d*d, 1.e-12f) - 1.f));
+    return 2.f * ci / (ci + sqrt(ci*ci + a2 * (1.f - ci*ci)));
+}
+#endif
+
 inline float4 eval_closure(thread const Closure &c, float3 wi, float3 wo) {
     bool geo_trans = dot(c.ng, wo) < 0.0f;
     float3 f = float3(0);
     float pdf = 0.0f;
     for (uint i = 0; i < c.n; i++) {
         float4 r = eval_lobe(c.lobes[i], wi, wo, geo_trans);
+#ifdef NB_NODES
+        if (c.smooth_ref.w != 0.f && c.lobes[i].kind == K_DIFFUSE && r.w > 0.f &&
+            any(c.smooth_ref.xyz != c.lobes[i].n)) {
+            float visibility = node_bump_visibility(c.smooth_ref, c.lobes[i].n, wo);
+            if (visibility == 0.f) continue;
+            r.xyz *= visibility;
+        }
+#endif
         f += r.xyz;
         pdf += c.lobes[i].sw * r.w;
     }
@@ -1221,7 +1255,17 @@ inline bool sample_closure(thread const Closure &c, float3 wi, float4 u, float3 
     float3 t, b;
     make_frame(l.n, t, b);
     if (l.kind == K_FIBER) {
-        wo=l.eta<=1.f ? legacy_hair_sample(l,wi,u.yz,label) : fiber_sample(l,wi,u,label);
+        if (l.eta <= 1.f) {
+            // A legacy strand has one closure. Cycles samples the entire
+            // reflection distribution, even for azimuthal widths > 0.5.
+            // The direct-light hemisphere test does not truncate that draw.
+            wo = legacy_hair_sample(l,wi,u.yz,label);
+            float4 e = legacy_hair_eval(l,wi,wo,true);
+            pdf = e.w;
+            f = e.xyz;
+            return pdf > 0.f && !is_zero(f);
+        }
+        wo = fiber_sample(l,wi,u,label);
 #ifdef NB_NODES
     } else if(l.kind==K_TOON){
         float z=mix(1.f,cos(min(l.alpha+l.eta,.5f*PI_F)),u.y);
@@ -3553,7 +3597,7 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
             if(m.color2.w!=0.f){
                 cl.sw_sum=1.f;
                 cl.lobes[0]=Lobe{K_FIBER,clamp(rough,.001f,1.f),m.color2.w*clamp(m.color2.x,.001f,1.f),1.f,
-                                 tangent,float3(m.pscale,0,0),base};
+                                 tangent,float3(-m.pscale,0,0),base};
             }
             if (st.aov_open) {
                 // Chiang's closure normal is transverse, independent of the
@@ -3661,6 +3705,9 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
                 st.tp *= gain * (fraction/prob) * diff.weight / max(base,float3(1.e-6f));
                 diff.n = n; diff.weight=float3(1); diff.sw=1.f;
                 cl.ng=ng; cl.n=1u; cl.sw_sum=1.f; cl.lobes[0]=diff;
+#ifdef NB_NODES
+                cl.smooth_ref = float4(0); // The subsurface exit has a new frame.
+#endif
                 cl.emission=float3(0);
             } else {
                 st.tp /= (1.f-prob);

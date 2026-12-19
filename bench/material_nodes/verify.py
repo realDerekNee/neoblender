@@ -2,9 +2,10 @@
 
 import csv
 import json
+import sys
 from math import isclose, sqrt
 from pathlib import Path
-import sys
+
 import numpy as np
 
 
@@ -21,6 +22,7 @@ def verify(root):
     assert len({v["sha256"]["production"] for v in runs.values()}) == 1
     primary = []
     alternate = []
+    symmetric = []
     with np.load(root / "raw-linear.npz", allow_pickle=False) as data:
         assert len(data.files) == 3 * len(rows)
         for row in rows:
@@ -35,9 +37,23 @@ def verify(root):
             gate = rmse(a, b)
             first = rmse(x, a)
             second = rmse(x, b)
-            for key, value in [("neo_A", first), ("A_B", gate), ("neo_B", second), ("ratio", first / gate)]:
+            rgb = (a.astype(float) + b).mean((0, 1)) / 2
+            delta = x.astype(float).mean((0, 1)) - rgb
+            mean = float(rgb.mean())
+            both = max(first, second) <= gate
+            energy = (
+                mean > 0
+                and abs(delta.mean()) <= 0.02 * mean
+                and all(abs(delta) <= 0.03 * np.maximum(rgb, 0.01 * mean))
+            )
+            passed = both and energy
+            if name != "Simple":
+                symmetric.append(passed)
+            legacy = "ratio_83" not in row
+            ratio = (first if legacy else max(first, second)) / gate
+            for key, value in [("neo_A", first), ("A_B", gate), ("neo_B", second), ("ratio", ratio)]:
                 assert isclose(float(row[key]), value, rel_tol=1e-11), (name, key)
-            assert str(first < gate) == row["passed"]
+            assert str(first < gate if legacy else passed) == row["passed"]
             if name not in ("Simple", "Monster"):
                 assert row["path"] == "nodes", name
                 primary.append(first / gate)
@@ -49,7 +65,8 @@ def verify(root):
         print(
             f"Graph cases against {seed}   {sum(x < 1 for x in values)}/{len(values)} passed   median {np.median(values):.6f}   max {max(values):.6f}"
         )
-    return all(float(r["ratio"]) < 1 for r in rows if r["case"] != "Simple")
+    print("Dual-seed and mean gate, graphs plus Monster", sum(symmetric), len(symmetric))
+    return all(symmetric)
 
 
 if __name__ == "__main__":

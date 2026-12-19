@@ -8,6 +8,14 @@ Round 4 adds a frame-sequence path through this same production reader.
 
 ## Round 4 integration
 
+A snapshot contains **one** render view layer. The exporter, Cycles
+reference and timing scripts select the first enabled layer. Snapshots
+and references record its name. The reader rejects inconsistent names.
+Disable other layers during rendering and restore their flags in the
+reusable scene. Reject repeated callbacks for the selected layer before
+reopening the geometry stream. Composited multi-layer images are outside
+this comparison.
+
 The additional features live in the evaluated Blender exporter and on
 prepared Metal. Rebuild the production example and recapture. The original
 public Scene ABI, CPU and CUDA integrators and temporal animation session
@@ -40,12 +48,25 @@ do not consume these programs.
   Emissive geometry with this mask still needs light sampling validation.
 * The evaluated curve exporter accepts reflected or transmitted legacy
   Hair and the existing direct-color Chiang fiber model. Legacy fibers
-  use separate longitudinal and azimuthal distributions. The test uses
+  use separate longitudinal and azimuthal distributions. Reflection draws
+  cover the full sampled support even for radial widths above 0.5. Direct
+  lighting still tests the strand hemisphere. The shader reverses the
+  Blender offset as in the Cycles hair closure setup. The test uses
   real curve primitives in front of an opaque mesh. The Chiang primary
   highlight uses a pair of correlated direct estimates with half weight
   on each estimate, costing up to one extra visibility ray per hit. Multiple curve
   materials, linked legacy inputs, Melanin, Huang and complex strand
   networks need separate coverage. Inspect the curve export audit.
+* Preserve the smooth, pre-node shading normal for diffuse evaluation.
+  Apply the Cycles hemisphere check and Smith G1 bump visibility to the
+  evaluated radiance for both direct and indirect diffuse paths. The
+  exporter stores an explicit disabled material switch as
+  `node_graph.bump_map_correction=false`. Missing means enabled, including
+  old snapshots. The reader uses the inverse-transpose padding in
+  `g[8].w` so the vertex and node strides do not change. Fibers, subsurface
+  exits and fixed materials have no correction frame. The unperturbed
+  tangent probe uses normal XYZ encoded as emission and a zero-strength
+  control. Glossy, translucent and mixed closures need further checks.
 * The new instructions include Light Path, Camera Data, a surface Light
   Falloff, AO, Bevel, Wireframe, Tangent, UV Map and Color Attribute.
   Named UV binding takes one layer. AO and Bevel share one query per
@@ -183,6 +204,22 @@ source manifest and reference pixels. Black Metal outputs with valid Cycles
 references are retained in the gallery as failures when the measured error
 exceeds the seed difference. Zero reference noise cannot establish a pass.
 
+For the official Monster benchmark, keep the unpacked archive and
+first generate a 64 spp comparison with the same storage flags as the
+timed run. The timing helper records the binary and verifies the file,
+first frame, camera, evaluated materials and triangle count. It checks
+replayed RGB equality only for the same build. When builds differ, it
+records the new AOV and evaluates that output against the references before
+comparing to Cycles Metal at the same height. Both engines use six
+calls at seed 117. Treat a competing process as diagnostic only. Report
+the snapshot process wall time separately from loading and rendering.
+
+```sh
+D=bench/material_nodes
+NB_PACK_IMAGES=1 NB_COMPRESS_GEOMETRY=1 python3 "$D/gallery.py" --ids 6 --max-views 1 --height 128 --samples 64
+NB_PACK_IMAGES=1 NB_COMPRESS_GEOMETRY=1 "$D/lock.sh" python3 "$D/demo_performance.py" target/perfmonster/monster/main.blend target/gallery/run/d006/view0 target/monster-timing4
+```
+
 `gallery.py --inventory --max-views 1` opens the top-level scene of each
 archive without rendering. This only establishes file availability,
 camera, object count and top-level node types. A record in the run
@@ -293,12 +330,40 @@ python3 -m unittest discover -s bench/production
 cargo test --locked -p neoblender-render --lib material_nodes
 ```
 
-Both renderers disable denoising and adaptive sampling. Compare unexposed,
-linear RGB over every pixel, before the display transform. Pass only when
-RMSE(Neo 117, Cycles 42) is strictly smaller than RMSE(Cycles 83, Cycles 42).
-The CSV also gives the other cross error and RMS of signed channel means.
-The contact sheets are display previews. The NPZ contains the float32
-frames with keys such as `Glass__cycles42`, `Glass__cycles83`, `Glass__neo117`.
+Both renderers disable denoising and adaptive sampling. The audit gate
+uses every unexposed linear RGB pixel. Require **both** RMSE(Neo 117,
+Cycles 42) and RMSE(Neo 117, Cycles 83) to be at most RMSE(Cycles 42,
+Cycles 83). Report the larger ratio. Relative to the mean of both
+references, the signed RGB mean must be within ±2%, and each channel
+within ±3%, with a denominator floor of 1% of that reference mean.
+The separate diagnostic compares 4 × 4 tile means for each channel,
+with a floor of 5% of the global reference mean. It flags magnitudes
+above 6%. Tile indices start at the upper left. Include remainder pixels
+in the first tiles for dimensions not divisible by four. Compare raw
+pixels before any display transform. The R3 archive keeps the original
+scores. To rescore and independently check its alignment with the audit,
+then reproduce the switch and lighting experiments, run from this tree:
+
+```sh
+D=bench/material_nodes
+R=../../neoblender-material-nodes
+B=/Applications/Blender.app/Contents/MacOS/Blender
+python3 "$D/recheck.py" "$R/r3" "$R/r4/r3-recheck.csv" --audit ../../neoblender-physics-audit/r3/node-measures.csv
+NB_UNTIMED_CPU=1 "$B" -b --factory-startup -Y -t 3 --python-exit-code 1 -P "$D/normal_probe.py" -- reference
+"$D/lock.sh" python3 "$D/normal_probe.py" target/prod4i
+python3 "$D/normal_report.py" "$R/r4"
+python3 "$D/check_report.py" "$R/r4"
+```
+
+Save the pre-correction release production example (commit `1d7b64f`)
+as `target/prod4i` before building the current renderer. The ablations
+use eight seeds per renderer. Only the original three seeds count for
+the gate. The other samples measure signed bias in the same 32 × 32
+tile and never replace an unfavorable seed. The archived float planes
+and results are in `normal-linear.npz` and `normal-measures.csv`.
+Use `round4.py --fixtures DIR` for a complete alternate 89-case root.
+`check_report.py` independently recomputes both ratios, channel,
+energy and local diagnostics for the lists of scored outputs.
 
 For speed, copy the release production example built on `eaef949` with the
 same toolchain to `target/baseline` before building the new example. Run

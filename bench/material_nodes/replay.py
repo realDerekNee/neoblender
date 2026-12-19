@@ -11,8 +11,9 @@ import shutil
 from pathlib import Path
 
 import animation
-import render
 import numpy as np
+import render
+from gates import assess
 
 
 def replay(source, dest, mode):
@@ -43,8 +44,8 @@ def replay(source, dest, mode):
     summary = []
     for i, frame in enumerate(frames):
         folder = dest / f"{frame:06d}"
-        (_, _, rgb), (e, n, alt, bias) = render.score(folder, "frame")
-        record = dict(frame=frame, ratio=e / n, alternate=alt / n, bias=bias)
+        (a, b, rgb), (_, _, _, bias) = render.score(folder, "frame")
+        record = dict(frame=frame, **assess(a, b, rgb), bias=bias)
         if i in (0, (len(frames) - 1) // 2, len(frames) - 1):
             render.render(folder, leased=True)
             standalone = render.score(folder)[0][2]

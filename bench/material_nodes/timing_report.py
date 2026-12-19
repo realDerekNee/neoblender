@@ -6,8 +6,9 @@ import shutil
 import statistics
 from collections import defaultdict
 from pathlib import Path
-import numpy as np
 
+import numpy as np
+from gates import assess
 from render import score
 
 
@@ -53,6 +54,7 @@ def main(source, output, general, compiled, quality=None):
         return float(np.mean((x - a) ** 2) ** 0.5)
 
     err = {}
+    gates = {}
     variants = {"specialized": compiled, "interpreted": general}
     if "quality" in times:
         if not quality:
@@ -68,8 +70,11 @@ def main(source, output, general, compiled, quality=None):
         (ref, other, x), _ = score(folder / "000001", "frame")
         assert np.array_equal(a, ref) and np.array_equal(b, other)
         err[name] = rmse(x)
+        gates[name] = assess(a, b, x)
     path = source / "000001" / "cycles-metal-64.npy"
-    err["Cycles Metal"] = rmse(np.load(path, allow_pickle=False))
+    y = np.load(path, allow_pickle=False)
+    err["Cycles Metal"] = rmse(y)
+    gates["Cycles Metal"] = assess(a, b, y)
     shutil.copyfile(path, output / path.name)
     labels = {
         "previous": "上一版 Simple",
@@ -88,8 +93,8 @@ def main(source, output, general, compiled, quality=None):
         "",
         "每次启动进程记录 6 次渲染，首轮和后 5 次分列。Neo 轮换执行顺序 3 轮。Cycles 使用一个启用持久数据的进程。所有计时持有共享 GPU 锁，关闭降噪和自适应采样。Neo 的耗时不含 Blender 求值、读取快照和编码。Cycles API 耗时包含场景同步。这组数据不能推算整个动画、其他场景或端到端加速比。",
         "",
-        "|路径|进程数|首轮中位 ms|热中位 ms|各进程热中位 ms|对 Cycles 42 的 RMSE|相对噪声|",
-        "|---|---:|---:|---:|---|---:|---:|",
+        "|路径|进程数|首轮中位 ms|热中位 ms|各进程热中位 ms|对 42 比值|对 83 比值|主判据|",
+        "|---|---:|---:|---:|---|---:|---:|---|",
     ]
     assert len(contested) == 1, "do not combine quiet and contested measurements"
     if True in contested:
@@ -108,7 +113,8 @@ def main(source, output, general, compiled, quality=None):
         cold = median(v[0] for v in values)
         warm[name] = median(t for v in values for t in v[1:])
         rounds = ", ".join(f"{median(v[1:]):.2f}" for v in values)
-        e = f"{err[name]:.7f}|{err[name] / noise:.4f}" if name in err else "—|—"
+        g = gates.get(name)
+        e = f"{g['ratio_42']:.5f}|{g['ratio_83']:.5f}|{'通过' if g['passed'] else '未过'}" if g else "—|—|—"
         lines.append(f"|{label}|{len(values)}|{cold:.2f}|{warm[name]:.2f}|{rounds}|{e}|")
     for x, y in (
         ("simple", "previous"),
@@ -130,6 +136,7 @@ def main(source, output, general, compiled, quality=None):
             dict(
                 noise=noise,
                 errors=err,
+                gates=gates,
                 warm_ms=warm,
                 rounds=groups,
                 contested=True in contested,

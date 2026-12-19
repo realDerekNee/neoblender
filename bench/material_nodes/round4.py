@@ -9,6 +9,7 @@ import zipfile
 from collections import Counter
 from pathlib import Path
 
+from gates import assess
 from PIL import Image, ImageDraw, ImageFont
 from render import ROOT, score
 from report import GROUPS, preview
@@ -79,14 +80,15 @@ def failure(d, fallback):
             s = log.read_text(errors="replace")
             if "np.isfinite(rgb).all()" in s and "AssertionError" in s:
                 return "Cycles 参考图全黑或有非有限值"
-            if "current: command not found" in s or "syntax error near unexpected token" in s:
-                if "Blender quit" not in s:
-                    return "排队脚本更新期间中止，待重跑"
+            if (
+                "current: command not found" in s or "syntax error near unexpected token" in s
+            ) and "Blender quit" not in s:
+                return "排队脚本更新期间中止，待重跑"
             if "Big Endian version of Blender" in s:
                 return "旧版大端格式，Blender 5 无法读取"
             if "only compatible with" in s or "requires at least Blender" in s:
                 return "Blender 版本不兼容"
-            rows = re.findall(r"^(?:\w*Error|Exception|panic\w*): (.+)", s, re.M)
+            rows = re.findall(r"^(?:\w*Error|Exception|panic\w*): (.+)", s, re.MULTILINE)
             for row in reversed(rows):
                 if "script failed" not in row and "Traceback" not in row and "Not freed memory" not in row:
                     return row[:135]
@@ -119,7 +121,7 @@ def measure(d, label, tag="neo"):
                 assert hashlib.sha256((d / name).read_bytes()).hexdigest() == value, (d, name)
     elif "spp" in record["result"]:
         assert record["result"]["spp"] == ref["spp"]
-    ratio = error / noise if noise else float("inf")
+    judgement = assess(a, b, x)
     n, approx, fallback, reasons = audit(d)
     row = dict(
         name=label,
@@ -128,9 +130,8 @@ def measure(d, label, tag="neo"):
         neo42=error,
         cycles4283=noise,
         neo83=other,
-        ratio=ratio,
+        **judgement,
         bias=bias,
-        passed=error < noise,
         materials=n,
         approximate=approx,
         fallback=fallback,
@@ -145,7 +146,7 @@ def measure(d, label, tag="neo"):
         ),
         limitations=reasons or NOTES.get(label, ""),
     )
-    return row, (a, x, b, abs(x - a) * 5)
+    return row, (a, x, b, abs(x - (a + b) * 0.5) * 5)
 
 
 def sheets(out, key, title, data):
@@ -160,9 +161,13 @@ def sheets(out, key, title, data):
 
         pen.text((22, 15), title, font=font(24), fill="#e8eef9")
         pen.text(
-            (width - 21, 22), "Linear RGB   /   RMSE ratio < 1", anchor="ra", font=font(15), fill="#96acc4"
+            (width - 21, 22),
+            "Max RMSE ratio ≤ 1    /    Mean ±2%    /    RGB ±3%",
+            anchor="ra",
+            font=font(15),
+            fill="#96acc4",
         )
-        for j, label in enumerate(["Cycles 42", "Neo 117", "Cycles 83", "|Neo − 42| × 5"]):
+        for j, label in enumerate(["Cycles 42", "Neo 117", "Cycles 83", "|Neo − mean| × 5"]):
             pen.text((320 + 222 * j, 56), label, anchor="ma", font=font(16), fill="#d1dded")
         for i, (row, buffers) in enumerate(rows):
             y = 84 + 150 * i
@@ -177,6 +182,12 @@ def sheets(out, key, title, data):
                 fill="#76d8b8" if row["passed"] else "#ff9677",
             )
             pen.text((17, y + 89), f"{row['spp']} spp    {row['size']}", font=font(13), fill="#9eafc4")
+            pen.text(
+                (17, y + 110),
+                f"Mean {row['energy_pct']:+.2f}%   RGB {row['channel_pct']:.2f}%",
+                font=font(12),
+                fill="#9eafc4" if row["energy_ok"] else "#ff9677",
+            )
             for j, x in enumerate(buffers):
                 im = preview(x)
                 scale = min(206 / im.width, 140 / im.height)
@@ -198,16 +209,20 @@ def table(rows, out, name):
     md = [
         f"# {name} · {sum(r['passed'] for r in rows)} / {len(rows)} 项图像过线",
         "",
-        "同一相机、同一分辨率和同一采样数。线性全画面 RGB 的均方根误差。比值为 Neo 117 对 Cycles 42 的误差除以 Cycles 83 对 42 的误差，严格小于 1 才通过。备用列用 Neo 117 对 Cycles 83。这里只判断图像，节点模式和回退另列。",
+        "相机、分辨率和采样数相同。线性 RGB 全帧 RMSE 分别除以 Cycles 42 与 83 之间的 RMSE，两侧都要 ≤ 1。相对两张参考的平均值，全图三通道均值偏差要在 ±2% 内，单通道偏差在 ±3% 内。单通道分母最低取全图均值的 1%。",
         "",
-        "|测试|spp|Neo 对 42|42 对 83|比值|Neo 对 83|图像|测试范围或限制|",
-        "|---|---:|---:|---:|---:|---:|---|---|",
+        "另把画面分成 4 × 4 块，列出绝对偏差最大的局部通道及其有符号偏差。分母下限为全图均值的 5%。超过 ±6% 标作警示，单列诊断，不改变主判据。原始 RMSE 和从左上角起算的零基分块坐标见同名 CSV。",
+        "",
+        "|测试|spp|对 42 比值|对 83 比值|全图均值|最大通道|最差分块|主判据|测试范围或限制|",
+        "|---|---:|---:|---:|---:|---:|---:|---|---|",
     ]
     for r in rows:
+        reasons = [msg for k, msg in [("both_seeds", "RMSE"), ("energy_ok", "均值")] if not r[k]]
         md.append(
-            "|{name}|{spp}|{neo42:.7f}|{cycles4283:.7f}|{ratio:.4f}|{neo83:.7f}|{status}|{note}|".format(
+            "|{name}|{spp}|{ratio_42:.5f}|{ratio_83:.5f}|{energy_pct:+.3f}%|{channel_pct:.3f}%|{tile_channel} {signed_tile_pct:+.3f}%{alert}|{status}|{note}|".format(
                 **r,
-                status="通过" if r["passed"] else "**未过**",
+                alert="" if r["local_diagnostic"] else " ⚠",
+                status="通过" if r["passed"] else "**未过 " + "、".join(reasons) + "**",
                 note=r["limitations"].replace("|", "/") or "受测配置",
             )
         )
@@ -232,7 +247,7 @@ def pack(z, name, d, tag="neo"):
             z.write(d / f, name + "/" + f)
 
 
-def main(out, frames, compiled=None, quality=None, large_atlas=None):
+def main(out, frames, compiled=None, quality=None, large_atlas=None, fixtures=None):
     out.mkdir(exist_ok=True, parents=True)
     full = []
     with zipfile.ZipFile(
@@ -241,7 +256,7 @@ def main(out, frames, compiled=None, quality=None, large_atlas=None):
         for i, (title, names) in enumerate(GROUPS4):
             rows = []
             for name in names.split():
-                d = ROOT / name if i < 6 else EXP / name
+                d = (fixtures or (ROOT if i < 6 else EXP)) / name
                 rows.append(measure(d, name))
                 pack(archive, name, d)
             sheets(out, f"nodes-{i + 1:02}", title, rows)
@@ -288,11 +303,12 @@ def animation(out, frames, prefix=""):
         out / (prefix + "frames.zip"), "w", compression=zipfile.ZIP_DEFLATED, compresslevel=2
     ) as archive:
         if (frames / "comparison.json").exists():
-            archive.write(frames / "comparison.json", "comparison.json")
+            archive.write(frames / "comparison.json", "capture-comparison.json")
         for d in sorted(frames.glob("[0-9]*")):
             if (d / "render.json").exists():
                 anim.append(measure(d, "Frame " + d.name, "frame"))
                 pack(archive, d.name, d, "frame")
+        archive.writestr("comparison.json", json.dumps([row for row, _ in anim], indent=2))
     sheets(out, prefix + "motion", "Animated sockets and displaced geometry", anim)
     table([r for r, _ in anim], out, prefix + "animation")
 
@@ -329,16 +345,16 @@ def gallery(out):
                         "'" + material if material.lstrip().startswith(("=", "+", "-", "@")) else material
                     )
                     materials.append(
-                        dict(
-                            archive=i,
-                            scene=name,
-                            material=name_safe,
-                            path=data.get("path", ""),
-                            nodes=" ".join(data.get("nodes", [])),
-                            fallback=data.get("reason", ""),
-                            approximations=" / ".join(data.get("approximations", [])),
-                            moved_vertices=sum(v["vertices"] for v in data.get("displacement", [])),
-                        )
+                        {
+                            "archive": i,
+                            "scene": name,
+                            "material": name_safe,
+                            "path": data.get("path", ""),
+                            "nodes": " ".join(data.get("nodes", [])),
+                            "fallback": data.get("reason", ""),
+                            "approximations": " / ".join(data.get("approximations", [])),
+                            "moved_vertices": sum(v["vertices"] for v in data.get("displacement", [])),
+                        }
                     )
                 if not reason and approx:
                     notes = Counter(
@@ -347,28 +363,28 @@ def gallery(out):
                         for s in v.get("approximations", [])
                     )
                     reason = " / ".join(f"{k} ×{v}" for k, v in notes.most_common(4))
-                row = dict(
-                    id=i,
-                    name=name,
-                    url=entry["url"],
-                    file=f.get("source", ""),
-                    archive_sha256=info.get("sha256", ""),
-                    blend_sha256=source.get("sha256", ""),
-                    camera=inventory.get("camera", ""),
-                    stage="预检"
+                row = {
+                    "id": i,
+                    "name": name,
+                    "url": entry["url"],
+                    "file": f.get("source", ""),
+                    "archive_sha256": info.get("sha256", ""),
+                    "blend_sha256": source.get("sha256", ""),
+                    "camera": inventory.get("camera", ""),
+                    "stage": "预检"
                     if info.get("inventory")
                     else ("渲染流程" if info or i in PRIMARY else "未开始"),
-                    objects=inventory.get("objects", ""),
-                    node_types=" ".join(sorted(inventory.get("nodes", {}))),
-                    materials=n,
-                    approximations=approx,
-                    fallback=missing,
-                    nodes=reason,
-                    spp="",
-                    ratio="",
-                    status="待运行",
-                    extra_files=max(0, len(info.get("candidates", [])) - len(files)),
-                )
+                    "objects": inventory.get("objects", ""),
+                    "node_types": " ".join(sorted(inventory.get("nodes", {}))),
+                    "materials": n,
+                    "approximations": approx,
+                    "fallback": missing,
+                    "nodes": reason,
+                    "spp": "",
+                    "ratio": "",
+                    "status": "待运行",
+                    "extra_files": max(0, len(info.get("candidates", [])) - len(files)),
+                }
                 if (
                     (d / "neo-0.aov").exists()
                     and (d / "run.json").exists()
@@ -439,5 +455,6 @@ if __name__ == "__main__":
     parser.add_argument("--compiled", type=Path)
     parser.add_argument("--quality", type=Path)
     parser.add_argument("--large-atlas", type=Path, help="Optional 2 GiB Junkshop experiment")
+    parser.add_argument("--fixtures", type=Path, help="Single snapshot root for all 89 static tests")
     args = parser.parse_args()
-    main(args.output, args.frames, args.compiled, args.quality, args.large_atlas)
+    main(args.output, args.frames, args.compiled, args.quality, args.large_atlas, args.fixtures)

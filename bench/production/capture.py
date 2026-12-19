@@ -358,6 +358,13 @@ class Capture(bpy.types.RenderEngine):
         try:
             self_clock = time.perf_counter()
             assert dg.mode == "RENDER"
+            # A snapshot has one geometry stream. Opening it twice would
+            # truncate the first layer but retain both sets of block counts.
+            if dg.view_layer.name != enabled[0]:
+                return
+            if "view_layer" in result:
+                raise RuntimeError("multiple render callbacks for a single-layer snapshot")
+            result["view_layer"] = dg.view_layer.name
             camera(dg.scene_eval.camera)
             shared = {"remaining": 128 << 20}
             path = out / "geometry.bin"
@@ -486,7 +493,20 @@ elif change:
 bpy.utils.register_class(Capture)
 r.engine = Capture.bl_idname
 before_geometry = time.perf_counter()
-bpy.ops.render.render(scene=sc.name)
+enabled = [layer.name for layer in sc.view_layers if layer.use]
+if not enabled:
+    raise RuntimeError("no enabled view layer")
+if len(enabled) > 1:
+    notes.append(["single view layer", enabled[0], "omitted", enabled[1:]])
+# Blender may still invoke a custom engine for other enabled layers
+# despite the operator's layer argument. Restore input state for replay.
+try:
+    for name in enabled[1:]:
+        sc.view_layers[name].use = False
+    bpy.ops.render.render(scene=sc.name, layer=enabled[0])
+finally:
+    for name in enabled[1:]:
+        sc.view_layers[name].use = True
 (out / "partial-audit.json").write_text(json.dumps(materials.audit, indent=2))
 if "error" in result or not result["triangles"]:
     raise RuntimeError(result.get("error", "empty capture"))
