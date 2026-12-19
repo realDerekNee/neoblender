@@ -477,6 +477,9 @@ class Compiler:
             a = [self.input(n.inputs["Height"], axis) for axis in range(3)]
             return self.emit("bump", [*a, normal(), get("Strength"), get("Distance")], int(n.invert))
         if t.startswith("TEX_"):
+            # Some migrated textures have no vector socket (e.g. 1-D inputs).
+            # Report them to the material audit instead of aborting every layer.
+            require(n.inputs.get("Vector") is not None, t + ": no Vector input")
             uv = (
                 get("Vector")
                 if n.inputs["Vector"].is_linked
@@ -496,6 +499,7 @@ class Compiler:
             if t == "TEX_WHITE_NOISE":
                 require(n.noise_dimensions == "3D", "white noise dimension")
                 return self.emit("white", [uv], color)
+            require(n.inputs.get("Scale") is not None, t + ": no Scale input")
             scale = get("Scale")
             if t == "TEX_CHECKER":
                 return self.emit("checker", [uv, scale, get(1), get(2)], color)

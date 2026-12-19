@@ -13,6 +13,13 @@ from node_graph import Compiler, Unsupported, pointiness
 
 
 class CompilerTests(unittest.TestCase):
+    def test_disabled_texture_coordinates_follow_unsupported_path(self):
+        c = Compiler(None, {})
+        # Blender hides Vector from get() on the one-dimensional White Noise node.
+        node = SimpleNamespace(type="TEX_WHITE_NOISE", mute=False, inputs={"W": object()})
+        with self.assertRaisesRegex(Unsupported, "no Vector input"):
+            c.output(SimpleNamespace(node=node), 0)
+
     def test_arithmetic_folds_before_cse(self):
         c = Compiler(None, {})
         a, b = c.literal(0.5), c.literal(0.125)
