@@ -1,0 +1,34 @@
+{
+  "grove": {
+    "source": "dogwalk3",
+    "original": "8767cfa57d94cc3ca7d5ea4141e49767f059d58252de98adcbfd8567ca4d8c7a",
+    "inputs": {
+      "atlas-0.png": "695496f8fab28020f50b90bc326bc43226a1bd45d1ccca65d16f8584d65b5fc2",
+      "atlas-1.png": "1fb9f2f425d894259da3b377bc0ef587a3a39bd4a3a05dd5169ff9c2024bc7a6",
+      "atlas-2.png": "165cb2a546f9d8db2ec581418a6d16d619840954db2f694d846a66975770ec7d",
+      "atlas-3.png": "6f9186e16dae5e64a0ab283a12eb3552a102f1aaaa84390759999af5a534da98",
+      "scene.json": "4b12b1a545552f0d0791376d2cb83ed0b1e481300e0993c4a3eb00961d614789",
+      "scene.raw.glb": "bb7f529c7a6108c66670354937d44cad2f9de09a817b2545cd6a696db2e2d5b5",
+      "track.json": "031ea7455135883253912174112a7e1cc4c7fe18762053ba5f0235478de85cf0"
+    }
+  },
+  "flacon": {
+    "source": "italian-flat2",
+    "original": "3c601c8839abe06bb47118d05c6d03cf5c18bbc0bd389f59a140207fea82e6f1",
+    "inputs": {
+      "scene.json": "2eb370f405f347a385594178c1f092e3dc24dfe87bfbed7f125976b42ffa1720",
+      "scene.raw.glb": "074a9f7bd9202c6eb9352eb64690abae46b1244412868bc154e686fe8ea016ce",
+      "track.json": "52585160d8eb9b8d1bec6e9860b5c1fb0b549333f50015022a448ec215dd75cc"
+    }
+  },
+  "carom": {
+    "source": "billiard-room3",
+    "original": "a204989d3cca63bf5c69a01af12c7719a86fecbc84dded424e376ae60964cf0b",
+    "inputs": {
+      "atlas-0.png": "5fb278295d350da1826cb4486e7f642f75980a43e5feeddd557130707cbfed29",
+      "scene.json": "fc9a35ba8086ae923da0d720d56032a8a5f3aa8158edecde4089e9a41fe69bf6",
+      "scene.raw.glb": "56390fa4147dc11cc7294054528242617a969e023c6ad6195d97768a0b9ba3e3",
+      "track.json": "472e01cc4215425876414b4e76f294b411b4ca1ed9d44d75e4afda37f43337c8"
+    }
+  }
+}

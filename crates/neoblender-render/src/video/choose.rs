@@ -2,8 +2,8 @@
 use super::*;
 use crate::pathtracer::resolve_gpu_camera;
 use neoblender_ir::Vec3;
-const W: usize = 160;
-const H: usize = 90;
+pub(super) const W: usize = 160;
+pub(super) const H: usize = 90;
 
 fn tier(moving: bool, sharp: usize, glossy: usize, samples: usize) -> &'static str {
     if moving {
@@ -19,7 +19,7 @@ fn tier(moving: bool, sharp: usize, glossy: usize, samples: usize) -> &'static s
 
 // View-space positions, homogeneous until the near plane has been clipped.
 type Point = [f32; 3];
-fn raster(p: [Point; 3], class: u8, depth: &mut [(f32, u8)]) {
+fn raster(p: [Point; 3], class: u32, depth: &mut [(f32, u32)]) {
     let [a, b, c] = p.map(|[x, y, z]| [(1. + x / z) * W as f32 * 0.5, (1. - y / z) * H as f32 * 0.5, z.recip()]);
     let edge = |a: Point, b: Point, x: f32, y: f32| (b[0] - a[0]) * (y - a[1]) - (b[1] - a[1]) * (x - a[0]);
     let det = edge(a, b, c[0], c[1]);
@@ -49,7 +49,7 @@ fn raster(p: [Point; 3], class: u8, depth: &mut [(f32, u8)]) {
     }
 }
 
-fn draw(p: [Point; 3], class: u8, depth: &mut [(f32, u8)]) {
+fn draw(p: [Point; 3], class: u32, depth: &mut [(f32, u32)]) {
     const NEAR: f32 = 1e-4;
     if p.iter().all(|a| a[2] >= NEAR) {
         return raster(p, class, depth);
@@ -74,10 +74,10 @@ fn draw(p: [Point; 3], class: u8, depth: &mut [(f32, u8)]) {
     }
 }
 
-fn survey(s: &Scene, f: &EvaluatedFrame) -> [usize; 4] {
+pub(super) fn depth_map(s: &Scene, f: &EvaluatedFrame) -> Vec<(f32, u32)> {
     let (cam, _, _) = resolve_gpu_camera(s, f, W as f64 / H as f64);
     let mut depth = vec![(0., 0); W * H];
-    for (id, obj) in &s.objects {
+    for (idx, (id, obj)) in s.objects.iter().enumerate() {
         if !obj.visible {
             continue;
         }
@@ -103,12 +103,20 @@ fn survey(s: &Scene, f: &EvaluatedFrame) -> [usize; 4] {
             })
             .collect();
         for tri in &mesh.indices {
-            draw(tri.map(|i| pts[i as usize]), class, &mut depth);
+            draw(
+                tri.map(|i| pts[i as usize]),
+                ((idx as u32 + 1) << 2) | class,
+                &mut depth,
+            );
         }
     }
+    depth
+}
+fn survey(s: &Scene, f: &EvaluatedFrame) -> [usize; 4] {
+    let depth = depth_map(s, f);
     let mut counts = [0; 4];
     for (_, c) in depth {
-        counts[c as usize] += 1;
+        counts[(c & 3) as usize] += 1;
     }
     counts
 }

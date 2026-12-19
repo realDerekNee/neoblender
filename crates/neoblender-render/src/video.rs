@@ -103,6 +103,10 @@ pub use crate::metal_post::transport::render as render_transport_rgba;
 mod choose;
 #[cfg(target_os = "macos")]
 pub use choose::render_auto_rgba;
+#[cfg(target_os = "macos")]
+mod coverage;
+#[cfg(target_os = "macos")]
+pub use coverage::shot_coverage;
 
 fn find_ffmpeg() -> &'static str {
     if Path::new("/opt/homebrew/bin/ffmpeg").exists() {

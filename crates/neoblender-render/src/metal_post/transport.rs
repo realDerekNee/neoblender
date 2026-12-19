@@ -470,6 +470,13 @@ pub fn render(
             focus: 1.,
         }
     };
+    // Only static, non-deferred passes reconstruct a complete slot without
+    // depending on mutable scene state or a prior pass of this slot.
+    let retry =
+        !motion && !deferred && !audit && neoblender_ir::envvar::var("ANIM_TRANSPORT_RETRY").as_deref() == Ok("1");
+    let reject = neoblender_ir::envvar::var("ANIM_TRANSPORT_REJECT")
+        .ok()
+        .and_then(|v| v.parse::<usize>().ok());
     for i in span {
         let range = taps(i, frames.len(), radius);
         while next < range.end {
@@ -480,19 +487,65 @@ pub fn render(
                 gpu.update_dirty(&inc.tris, &inc.obj_inv, &upd.dirty_ranges)?;
                 renderer.stats.total_moved_tris += upd.moved_tris;
             }
-            let result = trace.sample(
-                gpu,
-                &camera(next),
-                next,
-                samples / 4,
-                diagnostics.as_deref().filter(|_| next == i),
-                if deferred || !requested.contains(&next) {
-                    metal_pt::transport::Pass::Prefix
-                } else {
-                    metal_pt::transport::Pass::Full
-                },
+            // sample() drains all in-flight commands even on error. A slot
+            // isn't visible to the compositor until we advance next below.
+            let before = (
+                trace.clips.len(),
+                trace.thirds.len(),
+                trace.extras.len(),
+                trace.refresh.len(),
             );
-            times.push(report(next, "sample", result, t.elapsed().as_secs_f64())?);
+            let mut repeated = false;
+            let mut started = t;
+            loop {
+                let result = trace.sample(
+                    gpu,
+                    &camera(next),
+                    next,
+                    samples / 4,
+                    diagnostics.as_deref().filter(|_| next == i),
+                    if deferred || !requested.contains(&next) {
+                        metal_pt::transport::Pass::Prefix
+                    } else {
+                        metal_pt::transport::Pass::Full
+                    },
+                );
+                let result = if result.is_ok() && reject == Some(next) && !repeated {
+                    Err(String::from("test rejection after path generation"))
+                } else {
+                    result
+                };
+                let elapsed = started.elapsed().as_secs_f64();
+                match report(next, "sample", result, elapsed) {
+                    Ok(seconds) => {
+                        times.push(seconds);
+                        break;
+                    }
+                    Err(e)
+                        if retry
+                            && !repeated
+                            && [
+                                "kIOGPUCommandBufferCallbackErrorHang",
+                                "kIOGPUCommandBufferCallbackErrorInnocentVictim",
+                                "test rejection after path generation",
+                            ]
+                            .iter()
+                            .any(|s| e.contains(s)) =>
+                    {
+                        trace.clips.truncate(before.0);
+                        trace.thirds.truncate(before.1);
+                        trace.extras.truncate(before.2);
+                        trace.refresh.truncate(before.3);
+                        eprintln!(
+                            "slot_retry {}",
+                            serde_json::json!({"frame":next,"output":i,"seconds":elapsed,"error":e})
+                        );
+                        repeated = true;
+                        started = Instant::now();
+                    }
+                    Err(e) => return Err(e),
+                }
+            }
             geometry.push(trace.visibility_seconds);
             distribution.push(trace.bins);
             next += 1;

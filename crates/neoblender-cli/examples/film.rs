@@ -206,6 +206,11 @@ fn main() {
             }
         })
         .collect();
+    #[cfg(target_os = "macos")]
+    if args[5] == "coverage" {
+        println!("{}", neoblender_render::video::shot_coverage(&s, &frames).unwrap());
+        return;
+    }
     if args[5] == "check" {
         for f in [&frames[0], &frames[frames.len() / 2], frames.last().unwrap()] {
             for (id, a) in &f.object_aabb {
