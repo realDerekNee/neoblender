@@ -5,6 +5,7 @@ import fcntl
 import json
 import os
 import select
+import signal
 import subprocess
 import sys
 import tempfile
@@ -14,6 +15,8 @@ from pathlib import Path
 
 LOCK = Path(os.getenv("NB_BENCH_LOCK", "../../.gpu-bench.lock")).resolve()
 COOLDOWN_NS = 30_000_000_000
+# Leave time for stopping a child and releasing the public GPU lock.
+MAX_JOB_SECONDS = 570
 ALLOWED = {
     "gpu_bench",
     "core_bench",
@@ -26,56 +29,6 @@ ALLOWED = {
     "Blender",
     "bvh_core",
 }
-
-
-# Only execute a status command for a trusted CLI explicitly configured by
-# the operator. Never execute a path obtained from the process list.
-def idle_daemon(cmd, pid, counters, monitoring):
-    cli = os.environ.get("NB_BENCH_DAEMON")
-    if not cli or cmd != str(Path(cli).resolve()):
-        return False
-    try:
-        result = subprocess.check_output([cli, "daemon", "status", "--json"], timeout=1, text=True)
-        state = json.loads(result)["daemon"]
-        if (
-            not state["running"]
-            or not state["ready"]
-            or state["busy"]
-            or state["pid"] != int(pid)
-            or state["idle_s"] < 1
-        ):
-            return False
-        count = int(state["served"])
-        if monitoring:
-            return counters.get(pid) == count
-        counters[pid] = count
-        return True
-    except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError):
-        return False
-
-
-def competing(child=None, counters=None):
-    if counters is None:
-        counters = {}
-    checked = set()
-    # ps -o comm does not expose arguments or the caller's environment.
-    procs = subprocess.check_output(["ps", "-ax", "-o", "pid=,ppid=,comm="], text=True)
-    busy = []
-    for row in procs.splitlines():
-        pid, _ppid, cmd = row.split(None, 2)
-        if child and int(pid) == child.pid:
-            continue
-        exe = Path(cmd).name
-        if exe == "neoblender" and _ppid == "1" and idle_daemon(cmd, pid, counters, child is not None):
-            checked.add(pid)
-            continue
-        if exe in ALLOWED | {"ffmpeg", "hb", "hyperblend", "screencapture", "ScreenCapture", "blender"} or (
-            "/.worktrees/" in cmd and ("/target/" in cmd or "/neoblender-" in cmd)
-        ):
-            busy.append((pid, exe))
-    if child is not None:
-        busy.extend((p, "daemon status changed") for p in counters.keys() - checked)
-    return busy
 
 
 def wait_for_slot():
@@ -96,7 +49,7 @@ def wait_for_slot():
                     return bool(queue.control(None, 1, 1.0))
                 return True
         except FileNotFoundError:
-            # A process without the shared lock may still be using the GPU.
+            # A different core batch may still be in cooldown.
             time.sleep(0.25)
             return
         except OSError:
@@ -105,9 +58,7 @@ def wait_for_slot():
 
 
 def departed(busy):
-    # Recheck observed renderers when the previous holder releases its lock.
-    # A full second process scan always follows a successful claim. Doing it
-    # twice *after* the wakeup loses every hand-off to tight multi-job loops.
+    # Only check the PID in an unlocked, possibly stale shlock file.
     for pid, _ in busy:
         try:
             os.getpgid(int(pid))
@@ -244,14 +195,26 @@ def discard_reason(stderr, test_binary=False):
     return None
 
 
-def stop_child(job):
-    # Only our direct child. Never kill a process found by the preflight.
-    job.terminate()
+def stop_child(job, *, group=False):
+    # Only send group signals to jobs we launched as session leaders.
+    if not group:
+        job.terminate()
+    else:
+        try:
+            os.killpg(job.pid, signal.SIGTERM)
+        except ProcessLookupError:
+            pass
     try:
         return job.communicate(timeout=2)
     except subprocess.TimeoutExpired:
-        job.kill()
-        return job.communicate()
+        if group:
+            try:
+                os.killpg(job.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+        else:
+            job.kill()
+        return job.communicate(timeout=3)
 
 
 def main(args):
@@ -317,92 +280,90 @@ def main(args):
         return run_guarded(args, env, test_binary, stop_on_reset, deadline_s, candidate)
 
 
-def run_guarded(args, env, test_binary, stop_on_reset, deadline_s, candidate):
-    last = None
-    busy = competing()
+@contextmanager
+def wait_for_lease(candidate=None):
+    # The shared lock is the arbiter. Active processes from other lines
+    # (including encoders and resident servers) are not a reason to block.
     while True:
-        if not busy:
-            with lease(candidate) as holder:
-                counters = {}
-                if holder is not None and not competing(counters=counters) and owns(holder):
-                    print(
-                        "clear / flock + PID",
-                        os.getpid(),
-                        time.strftime("%FT%T"),
-                        file=sys.stderr,
-                        flush=True,
+        with lease(candidate) as holder:
+            if holder is not None and owns(holder):
+                yield holder
+                return
+        wait_for_slot()
+
+
+def run_guarded(args, env, test_binary, stop_on_reset, deadline_s, candidate):
+    with wait_for_lease(candidate) as holder:
+        deadline = time.monotonic() + min(MAX_JOB_SECONDS, max(1, deadline_s))
+        print(
+            "clear / flock + PID",
+            os.getpid(),
+            time.strftime("%FT%T"),
+            file=sys.stderr,
+            flush=True,
+        )
+        with subprocess.Popen(
+            args, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, start_new_session=True
+        ) as job:
+            while True:
+                try:
+                    data, diagnostics = job.communicate(timeout=0.45)
+                    break
+                except subprocess.TimeoutExpired as exc:
+                    reason = discard_reason(
+                        (exc.stderr or b"").decode(errors="replace"), test_binary
                     )
-                    with subprocess.Popen(
-                        args, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True
-                    ) as job:
-                        collisions = []
-                        deadline = time.monotonic() + deadline_s
-                        while True:
-                            try:
-                                data, diagnostics = job.communicate(timeout=0.45)
-                                break
-                            except subprocess.TimeoutExpired as exc:
-                                reason = discard_reason(
-                                    (exc.stderr or b"").decode(errors="replace"), test_binary
-                                )
-                                collisions.extend(competing(job, counters))
-                                if not owns(holder):
-                                    collisions.append(("lock", "changed"))
-                                expired = time.monotonic() >= deadline
-                                # A recovery run verifies the product path. Let it
-                                # finish, but never publish the timing.
-                                if stop_on_reset and reason:
-                                    _, diagnostics = stop_child(job)
-                                    print(
-                                        "DISCARD, stopping on fault",
-                                        reason,
-                                        diagnostics[-800:],
-                                        file=sys.stderr,
-                                    )
-                                    return 76
-                                if reason == "GPU fallback" or collisions or expired:
-                                    _, diagnostics = stop_child(job)
-                                    print(
-                                        "DISCARD",
-                                        reason or collisions[:4] or "child timeout",
-                                        diagnostics[-500:],
-                                        file=sys.stderr,
-                                    )
-                                    return 124 if expired else 75
-                        reason = discard_reason(diagnostics, test_binary) or discard_reason(data, test_binary)
-                        if reason:
-                            if reason == "Metal retry" and job.returncode == 0:
-                                for line in data.splitlines():
-                                    try:
-                                        result = json.loads(line)
-                                        print(
-                                            "recovery completed",
-                                            result.get("device"),
-                                            result.get("spp"),
-                                            file=sys.stderr,
-                                        )
-                                    except (ValueError, AttributeError):
-                                        pass
-                            if reason == "Metal retry":
-                                for line in diagnostics.splitlines():
-                                    if any(
-                                        key in line
-                                        for key in ("Metal retry", "Metal encoder status", "Metal failure")
-                                    ):
-                                        print(line[:1024], file=sys.stderr)
-                            print("DISCARD", reason, diagnostics[-500:], file=sys.stderr)
-                            return 76 if stop_on_reset else 75
-                        sys.stderr.write(diagnostics)
-                        collisions.extend(competing(job, counters))
-                        if collisions or not owns(holder):
-                            print("DISCARD collision or lost lock", collisions[:4], file=sys.stderr)
-                            return 75
-                        sys.stdout.write(data)
-                        return job.returncode
-        if last != busy:
-            print("waiting", busy, file=sys.stderr, flush=True)
-            last = busy
-        busy = [] if wait_for_slot() and departed(busy) else competing()
+                    lost = not owns(holder)
+                    expired = time.monotonic() >= deadline
+                    # A recovery run verifies the product path. Let it
+                    # finish, but never publish the timing.
+                    if stop_on_reset and reason:
+                        _, diagnostics = stop_child(job, group=True)
+                        print(
+                            "DISCARD, stopping on fault",
+                            reason,
+                            diagnostics[-800:],
+                            file=sys.stderr,
+                        )
+                        return 76
+                    if reason == "GPU fallback" or lost or expired:
+                        _, diagnostics = stop_child(job, group=True)
+                        print(
+                            "DISCARD",
+                            reason or ("lock changed" if lost else "child timeout"),
+                            diagnostics[-500:],
+                            file=sys.stderr,
+                        )
+                        return 124 if expired else 75
+            reason = discard_reason(diagnostics, test_binary) or discard_reason(data, test_binary)
+            if reason:
+                if reason == "Metal retry" and job.returncode == 0:
+                    for line in data.splitlines():
+                        try:
+                            result = json.loads(line)
+                            print(
+                                "recovery completed",
+                                result.get("device"),
+                                result.get("spp"),
+                                file=sys.stderr,
+                            )
+                        except (ValueError, AttributeError):
+                            pass
+                if reason == "Metal retry":
+                    for line in diagnostics.splitlines():
+                        if any(
+                            key in line
+                            for key in ("Metal retry", "Metal encoder status", "Metal failure")
+                        ):
+                            print(line[:1024], file=sys.stderr)
+                print("DISCARD", reason, diagnostics[-500:], file=sys.stderr)
+                return 76 if stop_on_reset else 75
+            sys.stderr.write(diagnostics)
+            if not owns(holder):
+                print("DISCARD lost lock", file=sys.stderr)
+                return 75
+            sys.stdout.write(data)
+            return job.returncode
 
 
 if __name__ == "__main__":

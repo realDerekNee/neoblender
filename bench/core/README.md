@@ -52,7 +52,7 @@ fn preview(
 
 ## 本机复现
 
-在工作树根目录运行。使用干净的 `11d87b0` 源码另行构建基线，将这里的 `crates/neoblender-render/examples/sweep_full.rs` 复制到基线源码的相同目录，作为独立的外部调用方编译。将原版 `neoblender`、`gpu_bench` 和此 `sweep_full` 放进 `target/core-baseline/`。Mac 需要可用的 Metal 光追设备和系统的 shlock。队列现在将持有 flock 的同一文件以完整 PID 原子发布，兼容遵守这两种协议的任务。锁路径默认相对本工作树根目录为 `../../.gpu-bench.lock`。其它放置方式需设置 `NB_BENCH_LOCK`，确保所有人共享同一条路径。每个计时进程运行前后及执行期间检查进程，遇竞争作废重跑。默认看到任何 NeoBlender 进程均等待。若有常驻服务，可手工指定已知可信的 CLI 绝对路径 `NB_BENCH_DAEMON`。只有 PID 一致、已就绪、闲置超过一秒、无请求在处理时才允许跑，计时期间请求计数有变化也算竞争。用 `python3 bench/core/test_quiet.py` 验证。
+在工作树根目录运行。使用干净的 `11d87b0` 源码另行构建基线，将这里的 `crates/neoblender-render/examples/sweep_full.rs` 复制到基线源码的相同目录，作为独立的外部调用方编译。将原版 `neoblender`、`gpu_bench` 和此 `sweep_full` 放进 `target/core-baseline/`。Mac 需要可用的 Metal 光追设备和系统的 shlock。队列现在将持有 flock 的同一文件以完整 PID 原子发布，兼容遵守这两种协议的任务。锁路径默认相对本工作树根目录为 `../../.gpu-bench.lock`。其它放置方式需设置 `NB_BENCH_LOCK`，确保所有人共享同一条路径。只根据公共锁排队。任务异常、重试或失锁时，计时作废。用 `python3 bench/core/test_quiet.py` 验证。
 
 ```sh
 cargo build --release -p neoblender-render --examples
@@ -188,11 +188,11 @@ python3 bench/core/diffuse.py "$out" score
 
 ## 统一物理验收和计时
 
-**Mac mini 排队**　所有内核测量和质量探针共用 `quiet.lease`。每次释放公共 GPU 锁后，整条内核线至少让出 30 秒。预检中止、弃样和另起进程也计入。冷却期间不占用公共锁。与公共锁同目录的 `.renderer-core-gpu-bench.lock.turn` 仅供内核线使用，记录单调时钟的取得和释放纳秒、释放时的系统时间纳秒及 PID。重新排队时先做进程检查。测试使用临时目录里的独立锁。
+**Mac mini 排队**　所有内核测量和质量探针共用 `quiet.lease`。每次释放公共 GPU 锁后，整条内核线至少让出 30 秒。预检中止、弃样和另起进程也计入。冷却期间不占用公共锁。与公共锁同目录的 `.renderer-core-gpu-bench.lock.turn` 仅供内核线使用，记录单调时钟的取得和释放纳秒、释放时的系统时间纳秒及 PID。单次最多运行 570 秒，超时终止本次进程组，留 30 秒清理和放锁。只检查锁的所有权，无需等待其他进程退出。测试使用临时目录里的独立锁。
 
 先运行物理审查线 `44e679e` 的统一脚本。物理档在启动新进程前设置 `NB_PHYSICS_REFERENCE=1`，关闭间接钳制和光泽过滤，光泽反弹上限随总深度变为 12，启用互易材质和镜面灯端采样。默认产品档维持钳制 10、过滤 1 和光泽反弹 4。`NB_PHYSICS_UNCLAMPED=1` 只关钳制，供配对计量。物理档的灯端提议可用 `NB_PHYSICS_CONNECT=0` 单独关闭。
 
-在此 Mac 的内核工作树执行。需要已获取的两条 Git 历史、离线 Cargo 依赖、Metal、OIDN、Blender 和 `.core-env/bin/python` 中的 Python 3.12+、NumPy 与 SciPy。工具在 `.audit/tools-r2` 展开，使用测试 SHA 的已提交源码。只替换锁启动器，沿用本机进程预检、共享锁和抢占检查。每个完整提交首次执行会创建新目录。重复评分不渲染。第二个可选参数为包含完整 `cycles/` 的旧验收目录，传递给官方 `--cycles-from` 核对设置再复用。
+在此 Mac 的内核工作树执行。需要已获取的两条 Git 历史、离线 Cargo 依赖、Metal、OIDN、Blender 和 `.core-env/bin/python` 中的 Python 3.12+、NumPy 与 SciPy。工具在 `.audit/tools-r2` 展开，使用测试 SHA 的已提交源码。只替换锁启动器，沿用本机共享锁和所有权检查。每个完整提交首次执行会创建新目录。重复评分不渲染。第二个可选参数为包含完整 `cycles/` 的旧验收目录，传递给官方 `--cycles-from` 核对设置再复用。
 
 ```sh
 rev=$(git rev-parse HEAD)
@@ -213,7 +213,7 @@ out=../../neoblender-renderer/core/physics-r2/$(git rev-parse --short=12 "$rev")
 
 第 22–32 轮的一页汇总按新门槛回算，保留原先选出的设置。第 34 至 36 轮的 `passed` 直接指计时 Cycles 档，`classic_passed` 和 `legacy_passed` 为对实际原路径和原版 128 spp 的独立通过数。旧轮次的原始分表保留其历史口径。
 
-从内核工作树根目录运行。这些对比使用 M4 Pro 上的本机 Studio 快照和 Blender 5.3.0，禁止与其他渲染或录制任务同时计时。需要 Python 3.11+、NumPy、SciPy、Pillow 和已安装的 Metal 开发工具。运行前清掉继承的 `NB_*` 与 `HB_*` 渲染设置，尤其是 `NB_ADAPTIVE_MIN`、`NB_OIDN_DEVICE`。脚本自行检查进程、取工作区的共享锁、释放锁并排除抢占。监听服务只有通过 `quiet.py` 的空闲检查才可与测试共存。启用 `NB_BENCH_STOP_ON_RESET` 后，基准首次发现 GPU 重试就停止。诊断开关 `NB_CORE_DIAGNOSTICS=1` 请求编码器状态，常规测速关闭。
+从内核工作树根目录运行。这些对比使用 M4 Pro 上的本机 Studio 快照和 Blender 5.3.0，同机计时统一取共享锁。需要 Python 3.11+、NumPy、SciPy、Pillow 和已安装的 Metal 开发工具。运行前清掉继承的 `NB_*` 与 `HB_*` 渲染设置，尤其是 `NB_ADAPTIVE_MIN`、`NB_OIDN_DEVICE`。脚本自行取工作区的共享锁并在结束后释放。启用 `NB_BENCH_STOP_ON_RESET` 后，基准首次发现 GPU 重试就停止。诊断开关 `NB_CORE_DIAGNOSTICS=1` 请求编码器状态，常规测速关闭。
 
 `out` 是工作区的内核报告目录。需要可读的同级 `round1/scenes`、`round1/eq5`、`round1/eq5c`，含原机上结果索引指向的原图、导出的三份 blend、以及 `$out/round10/scenes.sha256`。建议在独立副本中重跑，以免覆盖之前的结果。构建脚本把 Studio 的取景和着色快照 17f802c 放入本工作树的 target，逐文件叠加指定内核，拒绝重用已存在的源码副本。
 
@@ -336,7 +336,7 @@ do
 done
 ```
 
-- 每次测量前和持锁后都检查进程。使用 `quiet.py` 兼容 flock 与 shlock。遇到 GPU 重试、驱动重置、其他渲染进程或锁变化，该次计时作废。只对刚产生的本机结果运行 `mac_fault_windows.py`。它读取当前系统日志保留期内的 GPU 错误和恢复时间，以最后一次拿锁至原始回执落盘为保守区间，输出 `recoveries.csv`。外部复制或时间改变后的回执不适用。没有记录不能证明设备绝对空闲。
+- 每次测量都核对锁的所有权。使用 `quiet.py` 兼容 flock 与 shlock。遇到 GPU 重试、驱动重置或锁变化，该次计时作废。只对刚产生的本机结果运行 `mac_fault_windows.py`。它读取当前系统日志保留期内的 GPU 错误和恢复时间，以最后一次拿锁至原始回执落盘为保守区间，输出 `recoveries.csv`。外部复制或时间改变后的回执不适用。没有记录不能证明设备绝对空闲。
 - `NB_CORE_LOBES=1` 仅改变可选后端的静帧波前材质分量布局。不要与依赖原紧排数组的焦散实验同开。v26 只在临时目录测试提前终止、法线复用和小光源表，未纳入渲染器。
 - `NB_CORE_ROI=4|8|16` 为静帧高质量 Metal OIDN 选择外侧横向降采样。4 和 8 是固定步幅，16 是对齐后自动选择步幅的上限。全图采样、曝光计算、主区域分辨率和输出画幅保持不变。小图、分区、无法安全压缩或网络失败时走全幅处理。
 - `NB_CORE_REFINE` 是首轮与总采样上限之间的第二个可选判断点。只有波前静帧、已启动 `NB_CORE_FOCUS` 时才有作用。透射范围和其附近暗倒影保持高样本数。`NB_CORE_EARLY_SPAN=1` 在有第二次判断的透射场景提前使用该投影范围。`NB_CORE_SURROUND=2|4|8` 在旧版本仅对纯不透明场景的均匀区域提前停止。当前版本仅保留亮部判断。基于样本的停止规则可能带来偏差，关闭自适应可保留固定采样。

@@ -6,7 +6,6 @@ import json
 import os
 import subprocess
 import sys
-import time
 from pathlib import Path
 
 import quiet
@@ -19,21 +18,14 @@ if not blend.exists():
         os.environ, NEOBLENDER_DAEMON="0", NEOBLENDER_BLENDER_SOCKET=str(Path("target/core.sock").resolve())
     )
     nb = "target/core-baseline/neoblender"
-    while True:
-        if not quiet.competing():
-            with quiet.lease() as held:
-                if held is not None and not quiet.competing() and quiet.owns(held):
-                    try:
-                        subprocess.run(
-                            [nb, "eval", "target/lanterns.nb", "--blend", blend, "-W", "640", "-H", "360"],
-                            env=env,
-                            check=True,
-                            stdout=subprocess.DEVNULL,
-                        )
-                    finally:
-                        subprocess.run([nb, "blender", "shutdown"], env=env, check=True)
-                    break
-        time.sleep(1.3)
+    with quiet.wait_for_lease():
+        try:
+            subprocess.run(
+                [nb, "eval", "target/lanterns.nb", "--blend", blend, "-W", "640", "-H", "360"],
+                env=env, check=True, stdout=subprocess.DEVNULL, timeout=530,
+            )
+        finally:
+            subprocess.run([nb, "blender", "shutdown"], env=env, check=True, timeout=30)
 for name, spp in [("warm", [1, 2, 4, 8, 16, 32, 64]), ("ref", [2048])]:
     dest = out / (name + ".jsonl")
     if dest.exists():

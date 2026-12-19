@@ -1,18 +1,17 @@
 """Paired Metal shader ablation, using the audit's raw RGB capture. No cross-engine ratios."""
 
-import contextlib
-import io
 import json
 import os
 import sys
+import time
 from copy import deepcopy
 from pathlib import Path
 from statistics import median
 
+import metal_batch as mb
 import numpy as np
 from physics_check import build, work
 from PIL import Image
-from quiet import prepared_pid, run_guarded
 from score import csvout, records, sheet
 
 root = Path(sys.argv[1]).resolve()
@@ -57,8 +56,6 @@ def run(name):
     target = stage / name
     target.mkdir(exist_ok=True)
     receipt = stage / f"{name}.jsonl"
-    if receipt.exists():
-        return
     cache = name.startswith("on")
     env = {k: v for k, v in os.environ.items() if not k.startswith(("NB_", "HB_"))}
     env.update(
@@ -72,37 +69,29 @@ def run(name):
     binary = work / ("physics-" + rev) / "core_bench"
     cmd = [str(binary), str(stage / "inputs.json"), str(target), "metal"]
     log = stage / f"{name}.log"
-    for _ in range(8):
-        output = io.StringIO()
-        with (
-            log.open("a") as f,
-            contextlib.redirect_stderr(f),
-            contextlib.redirect_stdout(output),
-            prepared_pid() as pid,
-        ):
-            code = run_guarded(cmd, env, False, True, 180, pid)
-        if code == 75:
-            continue
-        if code:
-            raise SystemExit(f"Stopped on {code}, see {log}")
-        data = [json.loads(line) for line in output.getvalue().splitlines()]
-        assert len(data) == len(labels) * len(seeds)
-        assert all(
-            v["device"] == "metal" and v["denoiser"] == "none" and v["trace_ms"] > 0
-            for v in data
-        )
-        text = log.read_text().split("clear / flock")[-1]
-        preparations = text.count("prepared reference layer means")
-        assert (4 <= preparations <= 16 if cache else preparations == 0), text[-300:]
-        receipt.write_text("".join(json.dumps(x) + "\n" for x in data))
-        print(name, "complete", flush=True)
-        return
-    raise RuntimeError("GPU still contended")
+    mb.locked()
+    start = time.strftime("%FT%T")
+    output = mb.run_child(cmd, env, log)
+    log.write_text(f"clear / flock + PID {os.getppid()} {start}\n" + output)
+    data = [json.loads(line) for line in output.splitlines() if line.startswith("{")]
+    assert len(data) == len(labels) * len(seeds)
+    assert all(
+        v["device"] == "metal" and v["denoiser"] == "none" and v["trace_ms"] > 0
+        for v in data
+    )
+    preparations = output.count("prepared reference layer means")
+    assert 4 <= preparations <= 16 if cache else preparations == 0, (
+        preparations,
+        output[-300:],
+    )
+    receipt.write_text("".join(json.dumps(x) + "\n" for x in data))
+    print(name, "complete", flush=True)
 
 
 def score():
     from product_metrics import audit
 
+    assert 0 < json.loads((stage / "lease.json").read_text())["seconds"] < 600
     audit(stage)
     checks = records_by_group()
     assert set(checks) == set(groups)
@@ -216,6 +205,8 @@ if __name__ == "__main__":
         assert json.loads(config.read_text()) == json.loads(json.dumps(params))
         assert json.loads((stage / "inputs.json").read_text()) == inputs()
         if action == "run":
+            mb.batch(stage, str(root), "worker", rev)
+        elif action == "worker":
             for group in groups:
                 run(group)
         elif action == "score":
