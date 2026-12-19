@@ -176,6 +176,196 @@ def layer_fresnel(n):
                 return [blend, gain]
 
 
+def dielectric_pair(root):
+    """Static mix of a textured dielectric and a plain Fresnel-driven coating."""
+    if root.type != "MIX_SHADER" or root.inputs[0].is_linked:
+        return
+    a, b = (source(i) for i in list(root.inputs)[1:3])
+    if not (a and b and a.type == b.type == "BSDF_PRINCIPLED"):
+        return
+    if any(
+        n.distribution != "MULTI_GGX"
+        or any(value(n, k, None) != 0 for k in ("Metallic", "Transmission Weight", "Subsurface Weight"))
+        or value(n, "Alpha", None) != 1
+        or n.inputs["Emission Color"].is_linked
+        or any(color(n.inputs["Emission Color"]))
+        for n in (a, b)
+    ):
+        return
+    if (
+        value(a, "Sheen Weight", None) != 0
+        or (value(b, "Sheen Weight", 0) and value(b, "Coat Weight", 0))
+        or value(a, "Coat Weight", None) != 0
+        or value(a, "Specular IOR Level", None) != 0.5
+        or value(a, "IOR", None) is None
+        or value(a, "IOR", None) != value(b, "IOR", None)
+        or any(i.is_linked and i.name != "Specular IOR Level" for i in b.inputs)
+        or value(b, "Coat IOR", None) != 1.5
+        or min(color(b.inputs["Coat Tint"])) != 1
+    ):
+        return
+    layer = layer_fresnel(b)
+    if layer:
+        return [
+            *color(b.inputs["Base Color"]),
+            float(root.inputs[0].default_value),
+            *layer,
+            value(b, "Roughness", 0.5),
+            value(b, "Coat Weight", 0),
+            value(b, "Coat Roughness", 0.03),
+            *color(b.inputs["Sheen Tint"]),
+            value(b, "Sheen Weight", 0),
+            value(b, "Sheen Roughness", 0.5),
+        ]
+
+
+def object_box(nodes):
+    """Only fold a shared, static object-space mapping into the mesh."""
+    images = [n for n in nodes if n.type == "TEX_IMAGE"]
+    if not images or any(
+        n.type in ("ATTRIBUTE", "UVMAP", "GROUP", "NEW_GEOMETRY")
+        or n.type.startswith("TEX_")
+        and n.type not in ("TEX_IMAGE", "TEX_COORD")
+        for n in nodes
+    ):
+        return
+    mapping = source(images[0].inputs["Vector"])
+    if (
+        not mapping
+        or mapping.type != "MAPPING"
+        or mapping.vector_type != "POINT"
+        or any(mapping.inputs[k].is_linked for k in ("Scale", "Location", "Rotation"))
+        or any(
+            n.extension != "REPEAT" or n.projection != "BOX" or source(n.inputs["Vector"]) != mapping
+            for n in images
+        )
+    ):
+        return
+    coord = source(mapping.inputs["Vector"])
+    if (
+        not coord
+        or coord.type != "TEX_COORD"
+        or coord.object
+        or mapping.inputs["Vector"].links[0].from_socket.name != "Object"
+    ):
+        return
+    from mathutils import Euler, Matrix
+
+    scale, rotation, location = (mapping.inputs[k].default_value for k in ("Scale", "Rotation", "Location"))
+    transform = Euler(rotation).to_matrix() @ Matrix.Diagonal(scale)
+    return [list(row) + [x] for row, x in zip(transform, location)]
+
+
+def facing_ramp(node):
+    """Evaluate a direct Layer Weight.Facing -> ColorRamp as a function of |N.I|."""
+    ramp = source(node.inputs["Base Color"])
+    if not ramp or ramp.type != "VALTORGB" or node.inputs["Base Color"].links[0].from_socket.name != "Color":
+        return
+    f = ramp.inputs[0]
+    layer = source(f)
+    if (
+        not layer
+        or layer.type != "LAYER_WEIGHT"
+        or f.links[0].from_socket.name != "Facing"
+        or layer.inputs["Normal"].is_linked
+        or layer.inputs["Blend"].is_linked
+    ):
+        return
+    blend = min(0.99999, max(0.00001, value(layer, "Blend", 0.5)))
+    power = 2 * blend if blend <= 0.5 else 0.5 / (1 - blend)
+    return [list(ramp.color_ramp.evaluate(1 - (k / 256) ** power)) for k in range(257)]
+
+
+def ray_glass(group):
+    """Lower the active diffuse/shadow bypass plus a Facing-driven GGX reflection."""
+    if any(i.is_linked for i in group.inputs):
+        return
+
+    def node(n, i, kind):
+        if n:
+            v = source(n.inputs[i])
+            if v and v.type == kind:
+                return v
+
+    def linked(n, i, socket):
+        return n and n.inputs[i].is_linked and n.inputs[i].links[0].from_socket.name == socket
+
+    root = next(
+        (
+            source(o.inputs[0])
+            for o in group.node_tree.nodes
+            if o.type == "GROUP_OUTPUT" and o.is_active_output and o.inputs
+        ),
+        None,
+    )
+    if not root or root.type != "MIX_SHADER":
+        return
+    switch = node(root, 1, "MIX_SHADER")
+    gloss = node(root, 2, "BSDF_GLOSSY")
+    factor = node(root, 0, "MATH")
+    select = node(switch, 0, "MATH")
+    glass = node(switch, 1, "BSDF_GLASS")
+    tr = node(switch, 2, "BSDF_TRANSPARENT")
+    curve = node(factor, 0, "CURVE_RGB")
+    layer = node(curve, "Color", "LAYER_WEIGHT")
+    power = node(gloss, "Roughness", "MATH")
+    scale = node(power, 0, "MATH")
+    refract = node(glass, "Roughness", "MATH")
+    if (
+        not all((switch, gloss, factor, select, glass, tr, curve, layer, power, scale, refract))
+        or gloss.distribution != "GGX"
+        or glass.distribution != "GGX"
+        or any(v.inputs["Normal"].is_linked or value(v, "Anisotropy", None) != 0 for v in (gloss, glass))
+        or gloss.inputs["Color"].is_linked
+        or select.operation != "ADD"
+        or not all(node(select, i, "LIGHT_PATH") for i in (0, 1))
+        or {select.inputs[i].links[0].from_socket.name for i in (0, 1)} != {"Is Diffuse Ray", "Is Shadow Ray"}
+        or layer.inputs["Normal"].is_linked
+        or value(layer, "Blend", None) != 0.5
+        or not linked(curve, "Color", "Facing")
+        or value(curve, "Fac", value(curve, "Factor", None)) != 1
+        or factor.operation != "MULTIPLY"
+        or not linked(factor, 1, "Reflection_Strength")
+        or not linked(tr, "Color", "Color: Shadow")
+        or not linked(glass, "Color", "Color: Main")
+        or not linked(glass, "IOR", "Glass_IOR")
+        or not linked(refract, 0, "Glass_Glossiness")
+        or not linked(scale, 0, "Reflection_Glossiness")
+        or any(
+            v.operation != "POWER" or v.inputs[1].is_linked or v.inputs[1].default_value != 0.5
+            for v in (power, refract)
+        )
+        or scale.operation != "MULTIPLY"
+        or scale.inputs[1].is_linked
+        or scale.inputs[1].default_value < 0
+    ):
+        return
+    shadow = color(group.inputs["Color: Shadow"])
+    if max(shadow) - min(shadow) > 1.0e-6:
+        return
+    cm = curve.mapping
+    cm.initialize()
+    # This path only recognizes an unmodified RGB response with a master curve.
+    if (
+        any(
+            len(c.points) != 2
+            or tuple(c.points[0].location) != (0.0, 0.0)
+            or tuple(c.points[1].location) != (1.0, 1.0)
+            for c in list(cm.curves)[:3]
+        )
+        or any(cm.black_level)
+        or min(cm.white_level) != 1
+        or max(cm.white_level) != 1
+    ):
+        return
+    gain = value(group, "Reflection_Strength", 1)
+    tint = color(gloss.inputs["Color"])
+    rough = math.sqrt(max(0, value(group, "Reflection_Glossiness", 0) * scale.inputs[1].default_value))
+    return [shadow[0], rough], [
+        tint + [min(1.0, max(0.0, gain * cm.evaluate(cm.curves[3], 1 - k / 256)))] for k in range(257)
+    ]
+
+
 def blackbody(k):
     # Planckian locus in xyY, converted to linear Rec.709, Y=1.
     t = min(25000, max(1667, k))
@@ -281,7 +471,14 @@ class Materials:
         if not mix or mix.type != "MIX" or mix.blend_type != "OVERLAY" or mix.data_type != "RGBA":
             return
         f, a, b = [x for x in mix.inputs if x.enabled]
+        gamma = 1.0
         attr = source(b)
+        if attr and attr.type == "GAMMA":
+            gamma = value(attr, "Gamma", None)
+            if gamma is None or not 0 < gamma <= 10:
+                return
+            b = attr.inputs["Color"]
+            attr = source(b)
         if (
             f.is_linked
             or not a.is_linked
@@ -309,7 +506,7 @@ class Materials:
                 cuts.add(float(test.inputs[1].default_value))
         if len(cuts) > 4:
             return
-        record = (attr.attribute_name, float(f.default_value), a, sorted(cuts))
+        record = (attr.attribute_name, float(f.default_value), a, sorted(cuts), gamma)
         self.overlays[name] = record
         return record
 
@@ -374,9 +571,27 @@ class Materials:
                 ):
                     translucent = [*color(tint), max(0.0, min(1.0, n.inputs[0].default_value))]
                     rec["incoming_translucent"] = translucent
+        # An empty Mix Shader input is a zero closure, not white paint
+        # and not transmission. Keep the socket order even with a texture.
+        pair = dielectric_pair(n)
+        if pair:
+            rec["dielectric_pair"] = pair
+            n = source(n.inputs[1])
+            if mapping := object_box(nodes):
+                rec["object_box"] = mapping
+                issues.append("dominant box face per triangle, no seam blending")
+        diffuse_gain = None
         fixed_gloss = False
         if n.type == "MIX_SHADER" and not n.inputs[0].is_linked:
             diffuse, glossy = source(n.inputs[1]), source(n.inputs[2])
+            only = diffuse or glossy
+            if (
+                bool(diffuse) != bool(glossy)
+                and only.type == "BSDF_DIFFUSE"
+                and value(only, "Roughness", None) == 0
+            ):
+                factor = min(1.0, max(0.0, float(n.inputs[0].default_value)))
+                diffuse_gain = (1.0 - factor) if diffuse else factor
             if (
                 diffuse
                 and glossy
@@ -398,7 +613,7 @@ class Materials:
                     issues.append("constant Beckmann gloss approximated by GGX")
                 fixed_gloss = True
         if n.type in ("ADD_SHADER", "MIX_SHADER"):
-            if not translucent and not fixed_gloss:
+            if not translucent and not fixed_gloss and diffuse_gain is None:
                 issues.append("layered shader collapsed")
             closures = [a for a in reversed(nodes) if a.type.startswith("BSDF_")]
             order = [
@@ -442,8 +657,16 @@ class Materials:
                     roughness=rough,
                     ior=value(n, "Glass_IOR", value(n, "IOR", 1.45)),
                 )
-                issues.append("glass ray switches and absorption omitted")
+                if v := ray_glass(n):
+                    rec["ray_glass"], rec["facing_table"] = v
+                    issues.remove("group approximated")
+                    issues.append("interpolated Facing curve, GGX glass via dielectric transmission")
+                else:
+                    issues.append("glass ray switches and absorption omitted")
         if n.type == "BSDF_PRINCIPLED":
+            if ramp := facing_ramp(n):
+                rec["facing_table"] = ramp
+                issues.append("interpolated Facing ramp")
             weight = value(n, "Subsurface Weight", 0)
             if weight > 0:
                 scale = value(n, "Subsurface Scale", 0)
@@ -593,6 +816,8 @@ class Materials:
             rec.update(transmission=1.0, roughness=value(n, "Roughness", 0), ior=value(n, "IOR", 1.45))
         elif n.type == "BSDF_GLOSSY":
             rec.update(metallic=1.0, roughness=value(n, "Roughness", 0.25), glossy=True)
+            if n.distribution == "BECKMANN" and value(n, "Anisotropy", None) == 0:
+                rec["beckmann"] = True
             if n.inputs["Roughness"].is_linked:
                 rec.update(roughness=1.0, roughness_tile=self.tile(mat, n.inputs["Roughness"], "Roughness"))
         elif n.type == "BSDF_DIFFUSE" and not issues:
@@ -658,8 +883,15 @@ class Materials:
         s = n.inputs.get("Base Color") or n.inputs.get("Color")
         if s and s.type == "RGBA":
             rec["base_color"] = color(s)
-            if s.is_linked and "base_tile" not in rec and source(s).type not in ("RGB", "BLACKBODY"):
+            if (
+                s.is_linked
+                and "facing_table" not in rec
+                and "base_tile" not in rec
+                and source(s).type not in ("RGB", "BLACKBODY")
+            ):
                 rec["base_tile"] = self.tile(mat, s, "Color")
+        if diffuse_gain is not None:
+            rec["base_color"] = [v * diffuse_gain for v in rec["base_color"]]
         normal = source(n.inputs.get("Normal"))
         if normal and normal.type == "NORMAL_MAP" and normal.inputs["Color"].is_linked:
             rec["normal_tile"] = self.tile(mat, normal.inputs["Color"], "Normal")
@@ -695,7 +927,7 @@ class Materials:
             else:
                 issues.append("displacement omitted")
         for a in nodes:
-            if a.type == "LAYER_WEIGHT" and "layer_fresnel" in rec:
+            if a.type == "LAYER_WEIGHT" and ("layer_fresnel" in rec or "facing_table" in rec or pair):
                 continue
             if "voronoi" in rec and (
                 a.type == "TEX_COORD" or (a.type == "LAYER_WEIGHT" and rec["voronoi"][2][0])
@@ -714,7 +946,11 @@ class Materials:
                 "NEW_GEOMETRY",
             ):
                 issues.append(a.type + " on flat tile")
-            if a.type == "TEX_COORD" and any(o.is_linked for o in a.outputs if o.name != "UV"):
+            if (
+                a.type == "TEX_COORD"
+                and "object_box" not in rec
+                and any(o.is_linked for o in a.outputs if o.name != "UV")
+            ):
                 issues.append(
                     "planar object mapping" if key in self.planes else "non-UV coordinates approximated"
                 )
@@ -801,7 +1037,13 @@ class Materials:
                 # Preserve a static mix between two Principled base colors. Lighting
                 # is evaluated later by the target BSDF, never baked on this plane.
                 root = active(nt, "OUTPUT_MATERIAL")
-                if field == "Color" and root and root.type == "MIX_SHADER" and not root.inputs[0].is_linked:
+                if (
+                    field == "Color"
+                    and "dielectric_pair" not in self.table[mat.name_full]
+                    and root
+                    and root.type == "MIX_SHADER"
+                    and not root.inputs[0].is_linked
+                ):
                     pair = [source(sock) for sock in list(root.inputs)[1:]]
                     if all(a and a.type == "BSDF_PRINCIPLED" for a in pair):
                         mix = nt.nodes.new("ShaderNodeMixRGB")
@@ -819,6 +1061,11 @@ class Materials:
                 uv = nt.nodes.new("ShaderNodeTexCoord").outputs["UV"]
                 hair = mat.name_full in self.hair_grid
                 plane = self.planes.get(mat.name_full)
+                if "object_box" in self.table[mat.name_full]:
+                    for image in list(nt.nodes):
+                        if image.type == "TEX_IMAGE" and image.projection == "BOX":
+                            image.projection = "FLAT"
+                            nt.links.new(uv, image.inputs["Vector"])
                 for n in list(nt.nodes):
                     if n.type == "TEX_COORD" and plane is not None and not n.object:
                         obj_pos = nt.nodes.new("ShaderNodeAttribute")

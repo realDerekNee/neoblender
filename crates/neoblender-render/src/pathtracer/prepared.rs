@@ -352,6 +352,7 @@ impl<'a> PreparedMetalStill<'a> {
             has_proc: false,
         });
         self.buffers.attach_curves(crate::metal_pt::CurveSet {
+            cubic: false,
             ribbons,
             material: index as u32,
             roughness,
@@ -359,6 +360,13 @@ impl<'a> PreparedMetalStill<'a> {
             roots,
         });
 
+        Ok(self)
+    }
+
+    /// Interpolate control points along each ribbon, clamping endpoint tangents
+    /// to the strand's own keys. The logical segment numbering is unchanged.
+    pub fn with_cubic_ribbons(mut self) -> Result<Self, String> {
+        self.buffers.enable_cubic_ribbons()?;
         Ok(self)
     }
 
@@ -442,9 +450,75 @@ impl<'a> PreparedMetalStill<'a> {
         Ok(self)
     }
 
+    /// Linear RGB ramps indexed by abs(dot(normal, incoming)).
+    /// A glass group also has an achromatic transparent tint and GGX roughness.
+    pub fn with_facing_ramps(
+        mut self,
+        ramps: &std::collections::BTreeMap<String, Vec<[f32; 4]>>,
+        glass: &std::collections::BTreeMap<String, [f32; 2]>,
+    ) -> Result<Self, String> {
+        self.buffers.clear_ramps();
+        for (i, m) in self.ctx.mats.iter().enumerate() {
+            if let Some(table) = ramps.get(&m.m.name) {
+                let pane = glass.get(&m.m.name).copied();
+                if m.has_proc
+                    || table.len() != 257
+                    || table.iter().flatten().any(|x| !x.is_finite() || *x < 0.)
+                    || pane.is_some_and(|v| {
+                        m.m.transmission != 1.
+                            || v.iter().any(|x| !(0.0..=1.0).contains(x))
+                            || table.iter().any(|v| v[3] > 1.)
+                    })
+                {
+                    return Err("invalid Facing table".into());
+                }
+                self.buffers.ramps.push((i, table.clone(), pane));
+            } else if glass.contains_key(&m.m.name) {
+                return Err("glass requires a Facing table".into());
+            }
+        }
+        Ok(self)
+    }
+
+    /// Constant Mix Shader with a second Fresnel-modulated dielectric.
+    pub fn with_dielectric_pairs(
+        mut self,
+        pairs: &std::collections::BTreeMap<String, [f32; 14]>,
+    ) -> Result<Self, String> {
+        self.buffers.pairs.clear();
+        for (i, m) in self.ctx.mats.iter().enumerate() {
+            if let Some(&v) = pairs.get(&m.m.name) {
+                if m.has_proc
+                    || m.m.transmission > 0.
+                    || m.m.metallic > 0.
+                    || m.m.clearcoat > 0.
+                    || v.iter().any(|&x| !x.is_finite() || x < 0.)
+                    || (v[7] > 0. && v[12] > 0.)
+                    || [v[3], v[4], v[6], v[7], v[8], v[12], v[13]].iter().any(|&x| x > 1.)
+                {
+                    return Err("invalid dielectric mix".into());
+                }
+                self.buffers.pairs.push((i, v));
+            }
+        }
+        Ok(self)
+    }
+
     /// Plain Blender Glossy has a constant tint at grazing angles.
     pub fn with_glossy(mut self, names: &std::collections::BTreeSet<String>) -> Self {
         self.buffers.glossy = self
+            .ctx
+            .mats
+            .iter()
+            .enumerate()
+            .filter_map(|(i, m)| names.contains(&m.m.name).then_some(i))
+            .collect();
+        self
+    }
+
+    /// Isotropic single-scatter Beckmann Glossy closures.
+    pub fn with_beckmann(mut self, names: &std::collections::BTreeSet<String>) -> Self {
+        self.buffers.beckmann = self
             .ctx
             .mats
             .iter()

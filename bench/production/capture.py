@@ -259,7 +259,20 @@ def geometry(f, o, m, mesh, shared=None, attributes=None, rand=0.0):
         mat = o.material_slots[int(slot)].material if slot < len(o.material_slots) else None
         selected = ix if len(slots) == 1 else ix[ids == slot]
         corners3 = np.take(v, selected, axis=0)
+        # Prefer the dominant face for each triangle. Project before world
+        # transform, and keep coordinates unwrapped for interpolation at seams.
         plane = gradient_coords(mat, local) if len(tri) <= 16 else None
+        if plane is None and mat and (box := materials.table[materials.lookup(mat)].get("object_box")):
+            xf = np.asarray(box, dtype=np.float32)
+            xyz = local[corners[selected]] @ xf[:, :3].T + xf[:, 3]
+            normal = normals[selected].sum(axis=1)
+            face = np.argmax(abs(normal), axis=1)
+            for axis, (u, v) in enumerate(((1, 2), (0, 2), (1, 0))):
+                sel = face == axis
+                flip = (normal[sel, axis] < 0) if axis != 1 else (normal[sel, axis] > 0)
+                corners3[sel, :, 6] = np.where(flip[:, None], 1 - xyz[sel, :, u], xyz[sel, :, u])
+                corners3[sel, :, 7] = xyz[sel, :, v]
+
         if plane is not None:
             materials.planes[mat.name_full] = plane
             lo, hi = plane
@@ -275,14 +288,22 @@ def geometry(f, o, m, mesh, shared=None, attributes=None, rand=0.0):
         if attributes is not None and mat and mesh.color_attributes:
             overlay = materials.corner_overlay(mat)
             if overlay:
-                name, amount, socket, cuts = overlay
+                name, amount, socket, cuts, gamma = overlay
                 color_layer = mesh.color_attributes.get(name)
-                if color_layer and color_layer.domain == "CORNER":
+                if color_layer and color_layer.domain in ("POINT", "CORNER"):
                     rgb = data(color_layer.data, "color", 4)[:, :3]
+                    if color_layer.domain == "POINT":
+                        rgb = rgb[corners]
                     if np.max(np.ptp(rgb, axis=1)) < 1.0e-5:
                         variant = materials.overlay_variant(mat, socket, cuts, rand)
                         # Overlay(x,g)-x = (2g-1) * min(x,1-x), linear in g.
-                        shift = (2 * rgb[selected, 0] - 1) * amount
+                        g = rgb[selected, 0]
+                        if gamma != 1.0:
+                            # Interpolate gamma-corrected corner values. Exact
+                            # for constant colors, approximate on gradients.
+                            g = np.power(np.maximum(g, 0), gamma)
+                            materials.audit[variant]["corner_gamma"] = gamma
+                        shift = (2 * g - 1) * amount
                         shift.astype("<f4", copy=False).tofile(attributes)
                         result["corner_overlay"] = True
         emit(f, mat, corners3, matrix, pane, variant, o.visible_shadow)
