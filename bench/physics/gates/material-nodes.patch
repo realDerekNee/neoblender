@@ -1,0 +1,19 @@
+--- a/bench/material_nodes/round4.py
++++ b/bench/material_nodes/round4.py
+@@ -106,3 +106,10 @@
+         assert record["result"]["spp"] == ref["spp"]
+-    ratio = error / noise if noise else float("inf")
++    # Check both independent references and signed DC against their mean.
++    ref_rgb = (a.mean(axis=(0, 1)) + b.mean(axis=(0, 1))) / 2
++    ref_lum = float(ref_rgb.mean())
++    delta = x.mean(axis=(0, 1)) - ref_rgb
++    energy_ok = ref_lum > 0 and abs(float(delta.mean())) <= 0.02 * ref_lum and all(
++        abs(float(d)) <= 0.03 * max(float(v), 0.01 * ref_lum) for d, v in zip(delta, ref_rgb)
++    )
++    ratio = max(error, other) / noise if noise else (float("inf") if max(error, other) else 0.0)
+     n, approx, fallback, reasons = audit(d)
+@@ -117,3 +124,3 @@
+         bias=bias,
+-        passed=error < noise,
++        passed=bool(error <= noise and other <= noise and energy_ok),
+         materials=n,

@@ -10,7 +10,8 @@ def specialize(src):
         raise ValueError('Check the new renderer limits/filter before comparing to Cycles')
     if 'fn physics_reference()' in cpu:
         if not (shader.count('!NB_UNCLAMPED && s > CLAMP_INDIRECT') == 2
-                and shader.count('!NB_REF && blur_pdf') == 2
+                and shader.count('!NB_REF && blur_pdf') +
+                    shader.count('!NB_REF && !sharp_caustics(P) && blur_pdf') == 2
                 and shader.count('n_gloss > MAX_GLOSSY') +
                     shader.count('n_gloss > (P.limits.w ? P.limits.y : MAX_GLOSSY)') ==
                     shader.count('!NB_REF && st.n_gloss') +

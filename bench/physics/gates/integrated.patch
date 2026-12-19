@@ -1,0 +1,8 @@
+--- a/bench/integrated/summary.py
++++ b/bench/integrated/summary.py
+@@ -183,2 +183,5 @@
+                 return False
++            # Linear means must qualify independently of the display metrics.
++            if abs(float(x["mean_pct"])) > 2 or abs(float(x["worst_pct"])) > 3:
++                return False
+     return True
