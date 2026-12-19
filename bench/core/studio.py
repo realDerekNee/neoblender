@@ -242,7 +242,12 @@ def score_meter():
             for i in range(1, 4):
                 art = records(dest / f"{scene}_{variant}_{i}.jsonl")[0]["artifacts"][0]
                 d = art["details"]
-                assert (d["device"], d["requested_spp"], d["width"], d["height"]) == ("metal", 128, 1920, 1080)
+                assert (d["device"], d["requested_spp"], d["width"], d["height"]) == (
+                    "metal",
+                    128,
+                    1920,
+                    1080,
+                )
                 jobs.append({"scene": scene, "variant": variant, "run": i, **d})
                 all_runs.append(d)
                 if i == 1:
@@ -276,7 +281,12 @@ def score_meter():
         pics.append(sets)
     csvout(dest / "measurements.csv", jobs)
     csvout(dest / "speed.csv", rows)
-    sheet(dest / "meter.png", "米制产品   /   1080p  ·  128 spp  ·  中心原尺寸裁切", pics, view="Studio 镜头预设")
+    sheet(
+        dest / "meter.png",
+        "米制产品   /   1080p  ·  128 spp  ·  中心原尺寸裁切",
+        pics,
+        view="Studio 镜头预设",
+    )
 
 
 if __name__ == "__main__":

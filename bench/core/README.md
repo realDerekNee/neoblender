@@ -184,4 +184,4 @@ python3 bench/core/diffuse.py "$out" compare
 python3 bench/core/diffuse.py "$out" score
 ```
 
-评分复用第三轮原图和第九轮的默认 256 spp 对照。核对开关关闭的输出是否与第九轮一致。第十二轮分别报告全图、边缘和局部评分。实验对照均使用高质量 Metal OIDN。
+评分复用第三轮原图和第九轮的默认 256 spp 对照。核对开关关闭的输出是否与第九轮一致。第十二轮分别报告全图、边缘和局部评分。计时包含三个种子，汇总画质仅使用与参考图种子不重叠的 42 和 909。实验对照均使用高质量 Metal OIDN。

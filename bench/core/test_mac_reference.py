@@ -83,7 +83,17 @@ class ReferenceTest(unittest.TestCase):
                 "png": str(png),
             }
             run.return_value = json.dumps(expected)
-            argv = ["mac_vs_cycles.py", "--out", tmp, "--stages", "nbref", "--scenes", scene, "--ref-spp", "8192"]
+            argv = [
+                "mac_vs_cycles.py",
+                "--out",
+                tmp,
+                "--stages",
+                "nbref",
+                "--scenes",
+                scene,
+                "--ref-spp",
+                "8192",
+            ]
             with patch.object(sys, "argv", argv):
                 for change in [{"device": "cpu"}, {"png": None}, {"h": 480}, {"denoise": True}, {"spp": 512}]:
                     results = path / "results.json"

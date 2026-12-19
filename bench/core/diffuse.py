@@ -6,6 +6,7 @@ from pathlib import Path
 
 import numpy as np
 from phase2 import bins, root, still
+from PIL import Image
 from scipy.ndimage import uniform_filter
 from score import csvout, pixels, quality, records, sheet
 from transmission import regions
@@ -31,6 +32,39 @@ def compare():
                     f"NB_CORE_DIFFUSE={int(extra)}",
                     "NB_ADAPTIVE=0.01",
                 )
+
+
+def detail_sheet():
+    # Use the same 235 x 117 window size and display scale for both scenes.
+    # The smaller caustic measurement mask sits inside its window.
+    rows = []
+    for scene, (x, y, x1, y1) in regions.items():
+        left, top = (x + x1 - 235) // 2, (y + y1 - 117) // 2
+        filenames = [records(out / f"{scene}_{v}_42.jsonl")[0]["png"] for v in ("default", "diffuse")]
+        filenames.append(records(root / "round3" / f"{scene}_ref.jsonl")[0]["png"])
+        windows = [pixels(p)[top : top + 117, left : left + 235] for p in filenames]
+        original, trial, ref = windows
+        difference = np.abs(trial - original)
+        row = []
+        for i, (array, label) in enumerate(
+            [
+                (original, "默认   ·   256 spp"),
+                (trial, "漫反射提前收敛   ·   256 spp"),
+                (difference * 32, "两图逐通道绝对差 × 32   ·   黑色表示相同"),
+                (ref, "独立参考   ·   4096 spp"),
+            ]
+        ):
+            dest = out / f"zoom_{scene}_{i}.png"
+            im = Image.fromarray(np.rint(np.clip(array, 0, 1) * 255).astype(np.uint8))
+            im.resize((470, 234), Image.Resampling.NEAREST).save(dest)
+            row.append((dest, label))
+        rows.append(row)
+    sheet(
+        out / "detail.png",
+        "玻璃边缘与焦散   /   种子 42   ·   局部像素放大 2 倍",
+        rows,
+        view="AgX / RGB 8 bit",
+    )
 
 
 def score():
@@ -87,18 +121,34 @@ def score():
         sheets.append(row)
         for mode, spp in [("default", 256), ("diffuse", 256), ("diffuse", 320)]:
             match = [r for r in pairs if r["scene"] == scene and r["variant"] == mode and r["spp"] == spp]
-            assert len(match) == 3
+            assert sorted(r["seed"] for r in match) == seeds
+            # Round 3 uses seed 117 for glass and 117..124 for the caustic.
+            # Include all pairs for speed but only disjoint seeds for quality.
+            disjoint = [r for r in match if r["seed"] not in range(117, 125)]
+            assert len(disjoint) == 2
             summary.append(
                 {
                     "scene": scene,
                     "variant": mode,
                     "spp": spp,
-                    **{k: statistics.median(r[k] for r in match) for k in list(vals)[4:]},
+                    "timing_seeds": len(match),
+                    "quality_seeds": len(disjoint),
+                    **{
+                        k: statistics.median(r[k] for r in match)
+                        for k in ("ms", "trace_ms", "paired_speedup")
+                    },
+                    **{
+                        k: round(statistics.mean(r[k] for r in disjoint), 6)
+                        for k in ("psnr", "ssim", "edge_db", "roi_db", "bias_255")
+                    },
                 }
             )
+    detail_sheet()
     csvout(out / "measurements.csv", pairs)
     csvout(out / "speed.csv", summary)
-    sheet(out / "diffuse.png", "漫反射提前收敛实验   /   种子 42   ·   透射、金属、强波动像素保留原阈值", sheets)
+    sheet(
+        out / "diffuse.png", "漫反射提前收敛实验   /   种子 42   ·   透射、金属、强波动像素保留原阈值", sheets
+    )
 
 
 if __name__ == "__main__":

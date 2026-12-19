@@ -1,0 +1,20 @@
+Studio v4/render.log, PST (file created / last written)
+2026-12-19 02:43:05 / 2026-12-19 02:54:14
+lock after 635 s
+phone2.lineup 10294 ms metal
+phone2.lens_close 10300 ms metal
+buds.float 4876 ms metal
+perfume.glass_dark 8020 ms metal
+
+Concurrent process observations from core preflight (target/bounded.log)
+waiting [('72244', 'neoblender')]
+waiting [('72244', 'neoblender'), ('72267', 'probe')]
+waiting [('72267', 'probe'), ('72307', 'neoblender')]
+waiting [('72267', 'probe'), ('72349', 'neoblender')]
+waiting [('72267', 'probe'), ('72376', 'neoblender')]
+waiting [('72376', 'neoblender')]
+waiting [('72376', 'neoblender'), ('72408', 'probe')]
+waiting [('72408', 'probe')]
+clear / shlock 56755 2026-12-19T02:54:35
+
+All four runs excluded. The sample cannot identify the portion of the delay caused by contention.
