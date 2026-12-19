@@ -1,5 +1,5 @@
 //! Offline temporal denoising. Static geometry uses bracketing radiance
-//! observations and sparse repairs. Moving geometry uses five independent
+//! observations and sparse repairs. Moving geometry uses up to five
 //! times with object-space reprojection. Neither feeds filtered output back.
 use super::*;
 use crate::metal_pt::temporal::{Budget, Key, Neighbors, Resolve, Stratum};
@@ -110,6 +110,56 @@ fn update(renderer: &mut AnimSequenceRenderer, scene: &Scene, frame: &EvaluatedF
     Ok(())
 }
 
+// The shutter time need not be proportional to the distance travelled by
+// an emitter (or by an easing camera). Project the current translations
+// onto their endpoint displacement, weighting by squared travel. Geometry
+// still uses the exact evaluated camera at each time.
+fn lighting_phase(scene: &Scene, frames: &[EvaluatedFrame], start: usize, end: usize, index: usize) -> f32 {
+    let time = (index - start) as f64 / (end - start) as f64;
+    let (a, b, current) = (&frames[start], &frames[end], &frames[index]);
+    let mut projection = 0.;
+    let mut travel = 0.;
+    for (id, object) in &scene.objects {
+        if !scene
+            .materials
+            .get(&object.material_id)
+            .is_some_and(|m| m.emission_strength > 0.)
+        {
+            continue;
+        }
+        let (Some(left), Some(right), Some(now)) = (
+            a.object_world.get(id),
+            b.object_world.get(id),
+            current.object_world.get(id),
+        ) else {
+            continue;
+        };
+        for k in 0..3 {
+            let step = right.cols[3][k] - left.cols[3][k];
+            travel += step * step;
+            projection += (now.cols[3][k] - left.cols[3][k]) * step;
+        }
+    }
+    if travel <= 1e-12 {
+        projection = 0.;
+        travel = 0.;
+        for k in 0..3 {
+            let step = b.camera_pos[k] - a.camera_pos[k];
+            travel += step * step;
+            projection += (current.camera_pos[k] - a.camera_pos[k]) * step;
+        }
+    }
+    // Retain a time component for view-dependent highlights that do not
+    // travel at the same speed as the emitter. A held light cannot freeze
+    // the view, and a turnaround must not extrapolate past an observation.
+    if travel > 1e-12 {
+        let position = (projection / travel).clamp(0., 1.);
+        (time + 0.67 * (position - time)) as f32
+    } else {
+        time as f32
+    }
+}
+
 fn key(
     renderer: &mut AnimSequenceRenderer,
     scene: &Scene,
@@ -149,18 +199,38 @@ fn key(
         .collect();
     let transmission = scene.materials.values().any(|m| m.transmission > 1e-4);
     let pixels = opt.width as usize * opt.height as usize;
-    let custom = !matches!(
-        Output::Still.filter(true, opt.samples, pixels, transmission),
-        Denoiser::MetalNn
-    );
+    let output = if budget.stratum == Stratum::Static {
+        Output::TemporalKey
+    } else {
+        Output::Still
+    };
+    let custom = output.filter(true, opt.samples, pixels, transmission) != Denoiser::MetalNn;
     let seed = (opt.seed as u32).wrapping_add((index as u32).wrapping_mul(0x9e3779b9));
     let mut budget = budget;
-    // A moving object is always fresh. Stagger the static edge budget
-    // across the five-frame window and verify coverage before using it.
-    if budget.stratum == Stratum::Moving && index % 3 == 0 {
+    // For a locked-off camera the same low-resolution Sobol sequence
+    // measures changes in lighting with much less sampling noise. The
+    // full-resolution observations still use independent paths.
+    let stationary = budget.accumulates();
+    let guide_seed = if stationary { opt.seed as u32 } else { seed } ^ 0x71fa3f24;
+    if stationary && index == 0 {
+        budget.prefix = budget.prefix.max(budget.detail.div_ceil(8));
+    }
+    // The fine guide keeps the original staggered sampling of static
+    // contours. A coarser guide uses fresh curve samples on every frame.
+    if !stationary && budget.stratum == Stratum::Moving && index % 3 == 0 {
         budget.stratum = Stratum::MovingAndEdges;
     }
-    let (mut key, n, f) = resolve.observation(gpu, &cam, cf, &worlds, &renderer.inc.obj_inv, budget, seed, custom)?;
+    let (mut key, n, f) = resolve.observation(
+        gpu,
+        &cam,
+        cf,
+        &worlds,
+        &renderer.inc.obj_inv,
+        budget,
+        seed,
+        guide_seed,
+        custom,
+    )?;
     renderer.stats.trace_ms += t.elapsed().as_secs_f64() * 1000.;
     renderer.stats.temporal_focus_pixels += n;
     if neoblender_ir::envvar::var_os("DEBUG").is_some() {
@@ -168,7 +238,7 @@ fn key(
     }
     let hdr = if custom {
         let (hdr, st) = finish_hdr(
-            Output::Still,
+            output,
             opt,
             Window::new(opt.width, opt.height, None),
             opt.samples,
@@ -201,10 +271,10 @@ fn budgets(samples: u32, stratum: Stratum, pixels: u64) -> (Budget, u32) {
     let density = (1920 * 1080 / pixels.max(1)).clamp(1, 64) as u32;
     let motion = matches!(stratum, Stratum::Moving | Stratum::MovingAndEdges);
     let (base, focus, guide, divisor, repair) = match stratum {
-        Stratum::Static => (16, 168, 0, 1, 152),
+        Stratum::Static => (16, 168, 0, 1, 168),
         Stratum::Fine => (10, 116, 0, 1, 192),
         Stratum::Moving | Stratum::MovingAndEdges if density >= 16 => (density, 256, 30, 2, 0),
-        Stratum::Moving | Stratum::MovingAndEdges => (density, 64, 23, 7, 0),
+        Stratum::Moving | Stratum::MovingAndEdges => (density, 64, 20, 5, 0),
     };
     let scale = |n: u32| samples.saturating_mul(n).div_ceil(64).min(2048);
     (
@@ -383,7 +453,12 @@ pub(crate) fn render(
                     right: at(i + 1),
                     before: at(i.saturating_sub(2)),
                     after: at(i + 2),
-                    weights: [i as f32, (frames.len() - 1 - i) as f32, 0., 0.],
+                    weights: [
+                        i as f32,
+                        (frames.len() - 1 - i) as f32,
+                        u32::from(budget.accumulates()) as f32,
+                        0.,
+                    ],
                 },
                 at(i),
             )?;
@@ -417,7 +492,11 @@ pub(crate) fn render(
                     continue;
                 }
                 update(&mut renderer, scene, &frames[i])?;
-                let t = (i - start) as f32 / (end - start) as f32;
+                let t = if dense {
+                    (i - start) as f32 / (end - start) as f32
+                } else {
+                    lighting_phase(scene, frames, start, end, i)
+                };
                 let now = Instant::now();
                 let (image, n) = resolve.filter(
                     renderer.gpu.as_mut().unwrap(),
@@ -453,6 +532,9 @@ pub(crate) fn render(
     *stats = renderer.stats;
     stats.frames_rendered = measured.frames_rendered;
     stats.temporal_keys = keys.len();
+    stats.temporal_observation_paths = resolve.observation_paths;
+    stats.temporal_guide_paths = resolve.guide_paths;
+    stats.temporal_repair_paths = resolve.repair_paths;
     stats.temporal_min_history_pixels = min_history.unwrap_or_default();
     stats.temporal_base_spp = budget.prefix;
     stats.temporal_detail_spp = budget.detail;
@@ -510,6 +592,31 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn offscreen_emitter_phase_follows_motion_within_each_interval() {
+        let mut session = neoblender_dsl::SceneSession::new();
+        session
+            .eval_script(
+                r#"
+timeline(fps=24,frames=8)
+source = box(1,0.1,1) | move(0,-8,1) | material("emissive_warm", emission_color=#ffffff, emission_strength=25)
+anim(source, 3..8, move=(3,0,0), ease="ease_in_out")
+cam("run",pos=(0,-5.5,1.25),target=(0,0,0.41),lens=50)
+"#,
+                true,
+            )
+            .unwrap();
+        let scene = &session.scene;
+        let frames: Vec<_> = (0..=8)
+            .map(|i| neoblender_kernel::evaluate_frame(scene, i as f64))
+            .collect();
+        let t: Vec<_> = (0..=8).map(|i| lighting_phase(scene, &frames, 0, 8, i)).collect();
+        assert_eq!((t[0], t[8]), (0., 1.));
+        assert!(t.windows(2).all(|w| w[0] <= w[1]));
+        assert!(t[2] > 0. && t[2] < 0.25);
+        assert_eq!(lighting_phase(scene, &frames, 0, 2, 1), 0.5);
     }
 
     fn pose() -> Pose {

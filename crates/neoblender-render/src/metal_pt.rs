@@ -4454,10 +4454,10 @@ impl GpuAnimSession {
                 _ => self.has_transmission || self.has_transparent || has_volume,
             };
 
-        let lanes = repair.as_ref().map_or(npx, |r| r.live);
+        let lanes = repair.as_ref().map_or(npx, |r| r.plan.live());
         // A compact-only repair has no prefix. Adaptive observations first trace
         // the whole image, then continue the Sobol sequence on selected pixels.
-        let prefix = repair.as_ref().map_or(0, |r| r.prefix);
+        let prefix = repair.as_ref().map_or(0, |r| r.plan.prefix);
         if repair.is_some() {
             if self.texture_data.is_some()
                 || lanes == 0
@@ -4603,23 +4603,24 @@ impl GpuAnimSession {
             } else {
                 (self.max_bounce.min(8) + 2) as usize
             };
-            let compact_rows = lanes.div_ceil(w as usize);
             let indices = repair.as_ref().map_or(&acc_a, |r| r.indices);
-            let mut done = 0u32;
-            while done < pass1_spp {
-                params.sample_start = sample_start + done;
-                let rows = if done < prefix {
-                    params.sample_count = full_batch.min(prefix - done);
+            let plan = repair.as_ref().map(|r| &r.plan);
+            for step in temporal::batches(plan, npx, pass1_spp, batch, full_batch, need_paths) {
+                params.sample_start = sample_start + step.start;
+                params.sample_count = step.samples;
+                let rows = if step.live == 0 {
                     h as usize
                 } else {
-                    if repair.is_some() {
-                        params.guide_mode = if prefix == 0 { 0x1400 } else { 0x1000 };
-                        params.pad_g[0] = lanes as u32;
-                    }
-                    params.sample_count = batch.min(pass1_spp - done);
-                    compact_rows
+                    // Importance-sample the pixel filter only at silhouette
+                    // repairs. Smooth radiance probes need uniform paths.
+                    params.guide_mode = if prefix == 0 && step.offset == 0 {
+                        0x1400
+                    } else {
+                        0x1000
+                    };
+                    params.pad_g[0] = step.live as u32;
+                    step.live.div_ceil(w as usize)
                 };
-                done += params.sample_count;
                 let cb = g.queue.commandBuffer().ok_or("command buffer")?;
                 let enc = cb.computeCommandEncoder().ok_or("compute encoder")?;
                 for a in &self.accels {
@@ -4660,7 +4661,7 @@ impl GpuAnimSession {
                     enc.setBuffer_offset_atIndex(Some(&wf.ctrl), 0, 7);
                     enc.setBuffer_offset_atIndex(Some(&acc_c), 0, 8);
                     enc.setBuffer_offset_atIndex(Some(&acc_a), 0, 9);
-                    enc.setBuffer_offset_atIndex(Some(indices), 0, 10);
+                    enc.setBuffer_offset_atIndex(Some(indices), step.offset, 10);
                 }
                 let gx = (w as usize).div_ceil(8);
                 let gy = rows.div_ceil(8);
@@ -4807,7 +4808,7 @@ impl GpuAnimSession {
                     enc.setBuffer_offset_atIndex(Some(&acc_a), 0, 3);
                     enc.setBuffer_offset_atIndex(Some(&acc_n), 0, 4);
                     enc.setBuffer_offset_atIndex(Some(&acc_c), 0, 5);
-                    enc.setBuffer_offset_atIndex(Some(indices), 0, 6);
+                    enc.setBuffer_offset_atIndex(Some(indices), step.offset, 6);
                 }
                 enc.dispatchThreads_threadsPerThreadgroup(
                     MTLSize {
@@ -4922,7 +4923,7 @@ impl GpuAnimSession {
             wait_anim_trace(&cbs, &self.pending_as)?;
             self.profile_trace(&cbs);
             if let Some(pass) = repair {
-                pass.finish(&acc_c, total_spp);
+                pass.finish(&acc_c);
             }
             return Ok(None);
         }
@@ -5638,6 +5639,11 @@ impl GpuAnimSession {
                 }
             }
             return Ok(Some(PendingGpuFrame::InFlight(Box::new(pending))));
+        }
+        // Validate current coverage before any historical radiance enters
+        // the denoiser. This command shares the trace queue and fence.
+        if let Some(gather) = repair.as_ref().and_then(|r| r.gather.as_ref()) {
+            cbs.push(gather.encode(g, acc_ref)?);
         }
         wait_anim_trace(&cbs, &self.pending_as)?;
         let trace_end = cbs.iter().map(|cb| cb.GPUEndTime()).fold(0.0, f64::max);
