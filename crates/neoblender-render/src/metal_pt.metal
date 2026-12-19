@@ -2589,6 +2589,9 @@ __attribute__((noinline)) float3 forward_emitter(thread const Ctx &ctx, float3 o
     float mass=1.f, lamp=1.f;
     if(seg.x>0.f) forward_step(tp,mass,1.f,0.f,false,false,true);
     if(P.liquid_extent.w>0.f) {
+        // Reuse each physical interval for Beer attenuation and
+        // survival. Do not intersect the medium a second time.
+        float3 tr_path=1.f;
         float2 wall=medium_clip(P.shell_center.xyz,P.shell_extent.xyz,o,d,seg.y);
         float2 wet=medium_clip(P.liquid_center.xyz,P.liquid_extent.xyz,o,d,seg.y);
         float at=seg.x;
@@ -2614,12 +2617,15 @@ __attribute__((noinline)) float3 forward_emitter(thread const Ctx &ctx, float3 o
             float3 scatter=liquid ? P.liquid_s.xyz : (shell ? float3(0.f) : sigma);
             float3 ext=liquid ? scatter+P.liquid_a.xyz : scatter;
             float3 tr=exp(ext*(at-stop));
+            tr_path*=tr;
             lamp=forward_step(tp,mass,tr,scatter/max(ext,1e-30f),maxc(ext)>0.f,
                                flight && maxc(scatter)>0.f,stop<end);
             at=stop;
         }
+        c*=tr_path;
     } else {
-        float3 tr=flight ? fog_tr(ctx,sigma,o,d,end) : float3(1.f);
+        float3 tr=fog_tr(ctx,sigma,o,d,end);
+        c*=tr;
         lamp=forward_step(tp,mass,tr,1.f,maxc(sigma)>0.f,flight,seg.y<end);
     }
     return c*(lamp*min(1.f,CLAMP_INDIRECT*mass/max(dot(abs(c),float3(1.f)),1e-30f)));
@@ -2828,6 +2834,14 @@ inline bool volume_nee(thread const Ctx &c, float3 o, float3 d, float t_geo,
     // point-dependent selector for mesh emitters, environment and large rigs.
     bool paired = P.precise_hit != 0u && P.n_sel == P.n_lights && P.n_sel <= MAX_LOCAL_LIGHTS;
     uint idx = min(uint(u.x * float(P.n_sel)), P.n_sel-1u);
+    // In a uniform analytic rig the fractional part of the light selector
+    // is uniform conditional on the selected light. Use the same scrambled
+    // Sobol dimension for the angle or length. In particular, the samples
+    // for a narrow spot continue to stratify its entire clipped interval.
+    // Area shape coordinates still use independent y,z. Keep all other
+    // sample groups aligned, including fallback and mesh-light selection.
+    if (paired && (P.grid_steps>0u || P.liquid_extent.w>0.f))
+        u1=min(0.99999994f,u.x*float(P.n_sel)-float(idx));
     float2 seg = local_fog(P) ? fog_segment(P,o,d,t_geo) : float2(0.f,t_geo);
     if (seg.y <= seg.x) return false;
     float t = 0.f, inv_pdf = 0.f;
@@ -2956,13 +2970,12 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
                     float lp = pdf_sa * light_sel_pdf(c, mis_o, li);
                     float w = st.mis_pdf > 0.0f ? power_heuristic(st.mis_pdf, lp) : 1.0f;
                     float3 clt = st.tp * l.le.xyz * w;
-                    if (has_vol) {
-                        clt *= fog_tr(c,sigma_t,o,d,t);
-                    }
                     if (FC_HAS_VOLUME && local_fog(P) && st.bounce > 1u &&
                         roulette_depth(st.bounce, st.n_transp, st.mis_distance)) {
                         bool flight=!st.terminate_next && st.n_vol<P.volume_bounces && st.bounce<P.max_bounce;
                         clt = forward_emitter(c,o,d,t,st.tp,clt,sigma_t,flight);
+                    } else if (has_vol) {
+                        clt *= fog_tr(c,sigma_t,o,d,t);
                     }
                     accumulate(c, l.group, st.L, clt, int(st.bounce) - 1);
                     if (st.aov_open) {
@@ -4492,13 +4505,12 @@ kernel void wf_shade(constant Params &P [[buffer(0)]],
                         float lp = pdf_sa * light_sel_pdf(c, mis_o, li);
                         float w = mis_pdf > 0.0f ? power_heuristic(mis_pdf, lp) : 1.0f;
                         float3 clt = tp * l.le.xyz * w;
-                        if (has_vol) {
-                            clt *= fog_tr(c,sigma_t,o,d,t);
-                        }
                         if (FC_HAS_VOLUME && local_fog(P) && bounce > 1u &&
                             roulette_depth(bounce, n_transp, mis_distance)) {
                             bool flight=!terminate_next && n_vol<P.volume_bounces && bounce<P.max_bounce;
                             clt = forward_emitter(c,o,d,t,tp,clt,sigma_t,flight);
+                        } else if (has_vol) {
+                            clt *= fog_tr(c,sigma_t,o,d,t);
                         }
                         add_clamped(L_add, clt, int(bounce) - 1);
                         if (aov_open) {
@@ -4535,7 +4547,14 @@ kernel void wf_shade(constant Params &P [[buffer(0)]],
                     bool guided=FC_HAS_TRANSPARENT && bounce==0u && (P.guide_mode&FLIGHT_GUIDE);
                     float3 prior=PHYSICAL_FLIGHT; float tau=0.f;
                     if(guided) {
+                        // Only guide a segment touching the shell, and only if
+                        // this camera line can also reach the liquid bounds.
+                        // A transparent front face can end the segment early.
+                        // This broad phase affects sampling only. Mesh crossings
+                        // still decide all distances and participating media.
                         float2 slab=medium_clip(P.shell_center.xyz,P.shell_extent.xyz,o,d,t_geo);
+                        if(slab.y>slab.x)
+                            slab=medium_clip(P.liquid_center.xyz,P.liquid_extent.xyz,P.eye.xyz,d,INFINITY);
                         if(slab.y>slab.x) prior=flight_prior(P,flight_history,pixel_idx);
                     }
                     bool scattered=volume_flight(c,o,d,t_geo,sigma_t,next4(s,sobol_t),tr_geo,t,wo,tp,prior,tau);

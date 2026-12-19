@@ -633,9 +633,11 @@ mod tests {
         // compensated nulls, or five nulls and a terminal lamp in fog.
         let mut tp = 0.25f32;
         let mut prob = 1.;
-        for _ in 0..5 {
+        // Red remains the largest channel. The incoming throughput at
+        // later boundaries also includes the previous intervals' Beer loss.
+        for depth in [0_f32, 0.01 * 0.2, 0., (0.6 + 0.1) * 0.8, 0.] {
             let rr = tp.sqrt();
-            tp /= rr;
+            tp *= (-depth).exp() / rr;
             prob *= rr;
         }
         assert!((path(2.4, 1.)[0] - tp.sqrt()).abs() < 1e-5);
