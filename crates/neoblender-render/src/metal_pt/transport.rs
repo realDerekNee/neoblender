@@ -40,6 +40,9 @@ pub(crate) struct Trace {
     queue: Buffer,
     counts: Buffer,
     planes: usize,
+    /// Indexed only for mixed quadrants. The optional first n words are
+    /// a dense map, followed by exactly one packet per secondary layer.
+    pub(crate) tails: Vec<Option<Buffer>>,
     pub(crate) bins: [usize; 4],
     filter: FootprintFilter,
     grid: Buffer,
@@ -90,9 +93,10 @@ impl Trace {
         } else {
             None
         };
-        let planes = if classify.is_some() { 2 } else { 1 };
-        let job_bytes = if planes == 2 {
-            size[0] as usize * size[1] as usize * 2 * 3 * 4
+        let compact = mode & (1 << 25) != 0;
+        let planes = if classify.is_some() && !compact { 2 } else { 1 };
+        let job_bytes = if classify.is_some() {
+            size[0] as usize * size[1] as usize * (6 + usize::from(compact)) * 4
         } else {
             4
         };
@@ -100,7 +104,7 @@ impl Trace {
             .dev
             .newBufferWithLength_options(job_bytes, MTLResourceOptions::StorageModePrivate)
             .ok_or("optical queues")?;
-        let counts = buf_with(&g.dev, &[0u32; 3]).ok_or("optical counts")?;
+        let counts = buf_with(&g.dev, &[0u32; 4]).ok_or("optical counts")?;
         let bytes = size[0] as usize * size[1] as usize * PACKET_BYTES * slots * planes;
         if bytes > g.dev.maxBufferLength() {
             return Err("transport ring exceeds Metal buffer limit".into());
@@ -129,6 +133,7 @@ impl Trace {
             queue,
             counts,
             planes,
+            tails: vec![None; slots],
             bins: [0; 4],
             filter,
             grid,
@@ -140,6 +145,10 @@ impl Trace {
             slots,
             mode,
         })
+    }
+
+    pub(crate) fn retained_bytes(&self) -> usize {
+        self.ring.length() + self.tails.iter().flatten().map(|b| b.length()).sum::<usize>()
     }
 
     pub(crate) fn sample(
@@ -169,7 +178,7 @@ impl Trace {
                 let Some(ps) = self.classify.as_ref() else { continue };
                 // SAFETY: previous commands completed before this shared counter is cleared.
                 unsafe {
-                    std::ptr::write_bytes(self.counts.contents().as_ptr().cast::<u32>(), 0, 3);
+                    std::ptr::write_bytes(self.counts.contents().as_ptr().cast::<u32>(), 0, 4);
                 }
                 ps
             } else {
@@ -265,6 +274,9 @@ impl Trace {
                         enc.setBuffer_offset_atIndex(Some(&self.queue), 0, 22);
                         if classify {
                             enc.setBuffer_offset_atIndex(Some(&self.counts), 0, 28);
+                        } else {
+                            let tail = self.tails[time % self.slots].as_ref().unwrap_or(&self.counts);
+                            enc.setBuffer_offset_atIndex(Some(tail), 0, 28);
                         }
                         enc.setBuffer_offset_atIndex(Some(&self.ring), offset, 14);
                         enc.setBytes_length_atIndex(
@@ -307,15 +319,32 @@ impl Trace {
                 self.visibility_seconds += begin.elapsed().as_secs_f64();
             }
             if classify {
-                // SAFETY: all writes have completed. Three u32 counters, each
+                // SAFETY: all writes have completed. Four u32 counters, each
                 // queue can contain no more than two entries per quadrant.
-                let result = unsafe { std::slice::from_raw_parts(self.counts.contents().as_ptr().cast::<u32>(), 3) };
-                for (dst, &v) in self.bins.iter_mut().zip(result) {
+                let result = unsafe { std::slice::from_raw_parts(self.counts.contents().as_ptr().cast::<u32>(), 4) };
+                for (dst, &v) in self.bins[..3].iter_mut().zip(result) {
                     *dst = v as usize;
                 }
                 let total: usize = self.bins[..3].iter().sum();
                 if !(pixels..=2 * pixels).contains(&total) {
                     return Err("invalid optical occupancy".into());
+                }
+                if self.mode & (1 << 25) != 0 {
+                    let mixed = total - pixels;
+                    if result[3] as usize != mixed {
+                        return Err("invalid secondary queue".into());
+                    }
+                    let capacity = tail_bytes(pixels, mixed);
+                    let dst = &mut self.tails[time % self.slots];
+                    if dst.as_ref().is_none_or(|b| b.length() < capacity) {
+                        // The old slot is no longer inside the rolling window.
+                        *dst = None;
+                        *dst = Some(
+                            g.dev
+                                .newBufferWithLength_options(capacity, MTLResourceOptions::StorageModePrivate)
+                                .ok_or("secondary layer allocation")?,
+                        );
+                    }
                 }
             }
         }
@@ -323,9 +352,23 @@ impl Trace {
     }
 }
 
+fn tail_bytes(n: usize, mixed: usize) -> usize {
+    // Align to 1 MiB to avoid reallocations as silhouettes move.
+    let unit = 1 << 20;
+    (n * 4 + mixed * PACKET_BYTES).div_ceil(unit) * unit
+}
+
 #[cfg(test)]
 mod tests {
     use super::FootprintFilter;
+    #[test]
+    fn secondary_slot_covers_only_a_map_and_occupied_packets() {
+        let n = 1920 * 1080 * 4;
+        for count in [0, 1, 123456, n] {
+            let bytes = super::tail_bytes(n, count);
+            assert!(bytes >= n * 4 + count * 40 && bytes < n * 4 + count * 40 + (1 << 20));
+        }
+    }
     #[test]
     fn sensor_cell_mass_is_normalized_on_every_grid() {
         assert_eq!(std::mem::size_of::<FootprintFilter>(), 44);

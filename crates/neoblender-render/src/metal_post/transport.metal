@@ -29,20 +29,31 @@ inline bool same_surface(PathPacket a,PathPacket b){
 // Reconstruct each subpixel before the sensor footprint. The light-path
 // suffix is a separate Monte Carlo estimate, including zeros for paths
 // whose first event was diffuse. Never normalize by glossy successes only.
+// Explicitly bind the independent slots, with no raw GPU addresses.
+// Offset zero is the sentinel for a quadrant without a complement.
+typedef array<device const uint*,21> ExtraPlanes;
+inline PathPacket complement(device const PathPacket *buf,device const uint *map,uint idx,uint n,bool sparse){
+    if(!sparse)return buf[n+idx];
+    uint slot=map[idx];
+    if(!slot)return buf[idx];
+    return ((device const PathPacket *)(map+n))[slot-1u];
+}
 inline PathPacket choose_sheet(device const PathPacket *buf,uint idx,uint n,
-        bool layered,PathPacket center){
+        bool layered,PathPacket center,device const uint *map,bool sparse){
     PathPacket a=buf[idx];
-    if(layered && abs(a.geometry.w)<1.h && !same_surface(a,center) && buf[n+idx].geometry.w!=0.h)return buf[n+idx];
+    if(layered && abs(a.geometry.w)<1.h && !same_surface(a,center) )return complement(buf,map,idx,n,sparse);
     return a;
 }
 inline PathEstimate gather_sheet(constant Batch &p,device const PathPacket *ring,
-        uint2 xy,uint layer){
+        uint2 xy,uint layer,thread const ExtraPlanes &tails){
     uint2 sz=p.post.size.xy*2u;
     uint n=sz.x*sz.y,i=xy.y*sz.x+xy.x;
     uint t=p.span.z;
     bool layered=(p.post.flags.x&8192u)!=0u;
-    uint stride=layered?2u*n:n;
-    PathPacket center=ring[(t%p.span.w)*stride+i+layer*n];
+    bool sparse=(p.post.flags.x&33554432u)!=0u;
+    uint stride=layered&&!sparse?2u*n:n;
+    device const PathPacket *currentSlot=ring+(t%p.span.w)*stride;
+    PathPacket center=layer?complement(currentSlot,tails[t%p.span.w],i,n,sparse):currentSlot[i];
     float3 a=float3(center.surface.xyz),b=float3(center.secondary.xyz);
     float3 alb=float3(center.albedo.xyz),normal=float3(center.normal.xyz);
     float sum_a=1.f, sum_b=1.f;
@@ -82,7 +93,7 @@ inline PathEstimate gather_sheet(constant Batch &p,device const PathPacket *ring
             for(uint k=0;k<taps;k++){
                 uint2 uv=taps==1u?uint2(f):uint2(k&1u,k>>1u);
                 uint2 pos=uint2(corner)+uv;
-                PathPacket q=choose_sheet(buf,pos.y*sz.x+pos.x,n,layered,center);
+                PathPacket q=choose_sheet(buf,pos.y*sz.x+pos.x,n,layered,center,tails[slot],sparse);
                 if(!same_surface(q,center))continue;
                 float delta=abs(float(q.surface.w)-expected)/max(expected,1.e-6f);
                 float weight=tap_weight(f,uv)*(1.f-smoothstep(.002f,.014f,delta));
@@ -121,7 +132,7 @@ inline PathEstimate gather_sheet(constant Batch &p,device const PathPacket *ring
         for(uint k=0;k<taps;k++){
             uint2 uv=taps==1u?uint2(f):uint2(k&1u,k>>1u);
             uint2 pos=uint2(corner)+uv;
-            PathPacket q=choose_sheet(buf,pos.y*sz.x+pos.x,n,layered,center);
+            PathPacket q=choose_sheet(buf,pos.y*sz.x+pos.x,n,layered,center,tails[slot],sparse);
             if(!same_surface(q,center))continue;
             float delta=abs(float(q.surface.w)-target)/max(target,1.e-6f);
             float agreement=dot(float3(q.geometry.xyz),gn);
@@ -168,12 +179,36 @@ inline PathEstimate gather_sheet(constant Batch &p,device const PathPacket *ring
 }
 kernel void integrate_paths(constant Batch &p [[buffer(0)]],
         device const PathPacket *ring [[buffer(1)]],
-        device PathEstimate *out [[buffer(2)]], uint2 xy [[thread_position_in_grid]]){
+        device PathEstimate *out [[buffer(2)]],
+        device const uint *t0 [[buffer(3)]],
+        device const uint *t1 [[buffer(4)]],
+        device const uint *t2 [[buffer(5)]],
+        device const uint *t3 [[buffer(6)]],
+        device const uint *t4 [[buffer(7)]],
+        device const uint *t5 [[buffer(8)]],
+        device const uint *t6 [[buffer(9)]],
+        device const uint *t7 [[buffer(10)]],
+        device const uint *t8 [[buffer(11)]],
+        device const uint *t9 [[buffer(12)]],
+        device const uint *t10 [[buffer(13)]],
+        device const uint *t11 [[buffer(14)]],
+        device const uint *t12 [[buffer(15)]],
+        device const uint *t13 [[buffer(16)]],
+        device const uint *t14 [[buffer(17)]],
+        device const uint *t15 [[buffer(18)]],
+        device const uint *t16 [[buffer(19)]],
+        device const uint *t17 [[buffer(20)]],
+        device const uint *t18 [[buffer(21)]],
+        device const uint *t19 [[buffer(22)]],
+        device const uint *t20 [[buffer(23)]],
+        uint2 xy [[thread_position_in_grid]]){
     uint2 sz=p.post.size.xy*2u;
     uint n=sz.x*sz.y,i=xy.y*sz.x+xy.x;
-    PathEstimate e=gather_sheet(p,ring,xy,0u);
-    if((p.post.flags.x&8192u) && abs(ring[(p.span.z%p.span.w)*2u*n+i].geometry.w)<1.h){
-        PathEstimate b=gather_sheet(p,ring,xy,1u);
+    ExtraPlanes tails={t0,t1,t2,t3,t4,t5,t6,t7,t8,t9,t10,t11,t12,t13,t14,t15,t16,t17,t18,t19,t20};
+    uint stride=(p.post.flags.x&33554432u)?n:2u*n;
+    PathEstimate e=gather_sheet(p,ring,xy,0u,tails);
+    if((p.post.flags.x&8192u) && abs(ring[(p.span.z%p.span.w)*stride+i].geometry.w)<1.h){
+        PathEstimate b=gather_sheet(p,ring,xy,1u,tails);
         e.rgb.xyz+=b.rgb.xyz;
         e.albedo.xyz+=b.albedo.xyz;
         e.normal.xyz+=b.normal.xyz;

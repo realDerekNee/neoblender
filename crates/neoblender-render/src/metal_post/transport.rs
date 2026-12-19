@@ -34,6 +34,7 @@ const ENDPOINT: u32 = 1 << 18;
 const UNCONDITIONED: u32 = 1 << 19;
 const TIGHT: u32 = 1 << 20;
 const APPORTION: u32 = 1 << 22;
+const SPARSE: u32 = JOINED | APPORTION | STAGGER | FINE | (1 << 25);
 const STAGGER: u32 = 1 << 24;
 const FINE: u32 = 1 << 23;
 const LEAN: u32 = 1 << 21;
@@ -81,6 +82,8 @@ impl Options {
             "broad" => OPTICAL | DIRECTIONAL | RELAXED,
             "rays2" => OPTICAL | DIRECTIONAL | COARSE,
             "contact" => JOINED,
+            "sparse" => SPARSE,
+            "sparse3" => SPARSE | LEAN,
             "lean" => JOINED | LEAN,
             "mass" => JOINED | APPORTION,
             "fine" => JOINED | APPORTION | FINE,
@@ -309,7 +312,11 @@ pub fn render(
         for j in range {
             p.cameras[j % slots] = cams[j].into();
         }
-        run(queue, &integrate, &p, &[&trace.ring, &recon], hi)?;
+        let mut bindings = vec![&trace.ring, &recon];
+        for slot in 0..MAX {
+            bindings.push(trace.tails.get(slot).and_then(|b| b.as_ref()).unwrap_or(&trace.ring));
+        }
+        run(queue, &integrate, &p, &bindings, hi)?;
         let phases = if phases_enabled { 4 } else { 1 };
         let mut resolve = t.elapsed().as_secs_f64();
         for k in 0..phases {
@@ -357,7 +364,7 @@ pub fn render(
     *stats = renderer.stats;
     eprintln!(
         "transport {}",
-        serde_json::json!({"start":first,"radius":radius,"setup":setup,"bins":distribution,"visibility_seconds":geometry,"path_seconds":times,"outputs":outputs,"packet_bytes":trace.ring.length(),"motion":motion})
+        serde_json::json!({"start":first,"radius":radius,"setup":setup,"bins":distribution,"visibility_seconds":geometry,"path_seconds":times,"outputs":outputs,"packet_bytes":trace.retained_bytes(),"primary_bytes":trace.ring.length(),"secondary_bytes":trace.tails.iter().map(|t| t.as_ref().map_or(0,|v| v.length())).collect::<Vec<_>>(),"motion":motion})
     );
     Ok(())
 }
@@ -403,6 +410,8 @@ mod tests {
             ("stagger", 21341303),
             ("stagger6", 29729911),
             ("light6", 31827063),
+            ("sparse", 63284343),
+            ("sparse3", 65381495),
         ] {
             let options = Options::parse(&format!("8,{name}"), 8).unwrap();
             assert_eq!(options.mode, value);

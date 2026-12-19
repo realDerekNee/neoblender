@@ -4414,6 +4414,10 @@ kernel void transport_bins(constant Params &P [[buffer(1)]],
     if(apportion)bin=min(bin,uint(l.fraction>.25f)+uint(l.fraction>.5f));
     uint a=atomic_fetch_add_explicit(counts+bin,1u,memory_order_relaxed);
     jobs[bin*2u*n+a]=id;
+    if(P.guide_mode&33554432u) {
+        uint secondary=mixed?1u+atomic_fetch_add_explicit(counts+3,1u,memory_order_relaxed):0u;
+        jobs[6u*n+id]=secondary;
+    }
     if(mixed){
         uint k=sharp?2u:1u;
         if(apportion)k=min(k,uint(l.fraction<.75f)+uint(l.fraction<.5f));
@@ -4451,6 +4455,7 @@ kernel void transport_paths(primitive_acceleration_structure accel [[buffer(0)]]
                    constant FootprintFilter &F [[buffer(21)]],
                    device const uint *jobs [[buffer(22)]],
                    device PathPacket *packets [[buffer(14)]],
+                   device uint *tail [[buffer(28)]],
                    uint2 gid [[thread_position_in_grid]]) {
     if (gid.x >= P.width || gid.y >= P.height) return;
     Ctx c;
@@ -4583,6 +4588,16 @@ kernel void transport_paths(primitive_acceleration_structure accel [[buffer(0)]]
     out.geometry=half4(half3(n),cells?half(glass?amplitude:-amplitude):(glass?1.h:0.h));
     uint index=xy.y*P.film_w+xy.x;
     uint plane=P.film_w*P.film_h;
+    if(P.guide_mode&33554432u) {
+        uint idx=jobs[6u*plane+index];
+        if(extra){
+            if(idx) ((device PathPacket *)(tail+plane))[idx-1u]=out;
+        }else{
+            tail[index]=idx;
+            packets[index]=out;
+        }
+        return;
+    }
     packets[index+extra*plane]=out;
     if(separate && !mixed && !extra)packets[index+plane].geometry.w=0.h;
 }
