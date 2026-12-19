@@ -63,3 +63,24 @@ csvout(root / f"round{end}" / "exposure.csv", rows)
 for k in rows[0]:
     if k not in ("scene", "round"):
         print(k, (max if k.startswith("largest") else sum)(r[k] for r in rows))
+
+if end == 21:
+    leases = []
+    for log in sorted((root / "round21").glob("*.log")):
+        text = log.read_text()
+        clean = text.split("clear / flock")[-1]
+        assert "DISCARD" not in clean and "Metal retry" not in clean
+        (at,) = re.findall(r"clear / flock \+ PID \d+ (\S+)", text)
+        blocks = clean.count("hb: metal wf ")
+        assert blocks == 4
+        leases.append(
+            {
+                "case": log.stem,
+                "acquired_local": at,
+                "wavefront_calls": blocks,
+                "collisions": text.count("DISCARD"),
+                "retry_markers": text.count("Metal retry"),
+            }
+        )
+    assert len(leases) == 9
+    csvout(root / "round21" / "leases.csv", sorted(leases, key=lambda r: r["acquired_local"]))

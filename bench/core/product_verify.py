@@ -2,14 +2,16 @@
 
 import sys
 
-from product_final import seeds
+from product_final import seeds as initial_seeds
 from product_focus import sample
 from product_score import compare, root, rows_of
 from products import scenes
 from score import csvout
 
-tuned = len(sys.argv) > 3 and sys.argv[3] == "tuned"
-stage = "round20" if tuned else "round19"
+profile = sys.argv[3] if len(sys.argv) > 3 else "shared"
+stage = {"tuned": "round20", "shared": "round19", "holdout": "round21"}[profile]
+seeds = (365, 2027, 7919) if profile == "holdout" else initial_seeds
+tuned = profile == "tuned"
 tag = "tuned" if tuned else "shared"
 recipes = dict(zip(scenes, [(12, 112), (16, 144), (8, 80)])) if tuned else dict.fromkeys(scenes, (12, 144))
 title = "按场景设置采样预算" if tuned else "统一设置   /   12 → 144 spp"
@@ -21,7 +23,7 @@ def run():
             first, cap = recipes[scene]
             sample(
                 stage,
-                "v20" if tuned else "v19",
+                "v19" if stage == "round19" else "v20",
                 scene,
                 first,
                 cap,
@@ -35,7 +37,7 @@ def run():
 
 
 def score():
-    # Include all seeds, including misses. Keep seed 42 for the contact sheet.
+    # Include all seeds, including misses. Keep the first seed for the contact sheet.
     rows = []
     for seed in reversed(seeds):
         compare(stage, {s: [f"{tag}{seed}"] for s in scenes}, f"{title}   /   种子 {seed}")

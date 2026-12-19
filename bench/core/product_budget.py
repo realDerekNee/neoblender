@@ -12,7 +12,9 @@ data = list(rows_of(d / ("tuned.csv" if d.name == "round20" else "shared.csv")))
 rows = []
 for s in subjects:
     trials = [r for r in data if r["scene"] == s]
-    assert len(trials) == 3 and {int(r["seed"]) for r in trials} == {42, 909, 175}
+    assert len(trials) == 3 and {int(r["seed"]) for r in trials} == (
+        {365, 2027, 7919} if d.name == "round21" else {42, 909, 175}
+    )
     target, base = best_baselines(s)
     classic = float(base["classic"]["ms"])
     cycles = float(base["cycles"]["ms"])

@@ -241,20 +241,24 @@ do
   python3 bench/core/product_flat.py "$out" "$mode" || exit 1
   python3 bench/core/product_verify.py "$out" "$mode" || exit 1
   python3 bench/core/product_verify.py "$out" "$mode" tuned || exit 1
+  python3 bench/core/product_verify.py "$out" "$mode" holdout || exit 1
 done
 python3 bench/core/product_budget.py "$out" round16
 python3 bench/core/product_budget.py "$out" round19
 python3 bench/core/product_budget.py "$out" round20
-for stage in round19 round20
+python3 bench/core/product_budget.py "$out" round21
+python3 bench/core/product_exposure.py "$out" 20
+python3 bench/core/product_exposure.py "$out" 21
+for stage in round19 round20 round21
 do
   python3 bench/core/product_chart.py "$out" "$stage" || exit 1
 done
-for stage in round18 round19 round20
+for stage in round18 round19 round20 round21
 do
   python3 bench/core/product_overview.py "$out" "$stage" || exit 1
 done
 python3 bench/core/sample_cost.py "$out" dark
-for stage in round14 round15 round16 round17 round18 round19 round20
+for stage in round14 round15 round16 round17 round18 round19 round20 round21
 do
   python3 bench/core/sample_cost.py "$out" "$stage" || exit 1
 done
@@ -267,3 +271,4 @@ done
 - `NB_CORE_AUX=selective` 是第十九轮整帧实验。显式选择 OIDN 高质量、Metal、新内核且不指定 OIDN 设备或预滤时，非透射场景 64 spp 以上用原始辅助图，颜色网络之后对辅助图一致、局部明暗平滑的区域做一次小范围降噪。透射场景 128 spp 以上用平衡档预滤反照率与法线，保持高质量颜色网络。两种情况都不用于局部渲染，低采样按原策略处理。只有本次通过 GPU 生成的结果才应用平面处理，计算失败则保留 OIDN 原图。
 - 从 `cdc5ce4` 起，新后端对适用的长参考图自动选择波前。要求固定采样至少 1024 spp、无分层捕获、无纹理或体积等特殊要求，像素数与工作集预算都符合条件。既有 `NB_WAVEFRONT=0` 或 `1` 的优先级不变。诊断模式仅保留一条本地在途追踪命令，计时不要开。`product_split.py` 在小图验证波前和融合的差异，避免再触发全画幅 8192 spp 故障。
 - `b7a3477` 允许显式请求的短首批采样在常规收敛检查点超过上限时工作。需要 `NB_ADAPTIVE=auto` 或显式的正阈值。固定采样、关闭自适应、显式指定最小采样或未指定首批大小时不触发这个修正。
+- 第十九轮与第二十一轮使用相同的 12 → 144 spp 静帧设置。第二十一轮将构建更新到 `b7a3477` 并固定三个另选的种子 365、2027、7919，保留三张产品使用同一套配置的要求。第二十轮单独测场景特定预算。汇总规则是同一场景只要任一种子未达标，就隐藏对应加速比。用 `python3 bench/core/test_product_reports.py` 在干净检出直接核对已提交的门槛、计时和分派记录，无需 GPU。

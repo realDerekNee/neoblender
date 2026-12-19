@@ -38,6 +38,7 @@ def overview(stage):
     sheet(
         d / "overview.png",
         {
+            "round21": "三款产品完整画幅   /   统一 12 → 144 spp   /   新种子 365",
             "round19": "三款产品完整画幅   /   统一 12 → 144 spp",
             "round20": "三款产品完整画幅   /   按场景设置预算",
         }.get(stage, "三款产品完整画幅   /   逐场景选最快达标档"),

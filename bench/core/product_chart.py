@@ -23,7 +23,7 @@ def label(x, y, content, size=22, color=white, bold=False, anchor="lm"):
     paint.text((x, y), content, fill=color, font=font, anchor=anchor)
 
 
-mode = "统一设置    12 → 144 spp" if stage == "round19" else "按场景设置采样预算"
+mode = "统一设置    12 → 144 spp" if stage in ("round19", "round21") else "按场景设置采样预算"
 label(48, 55, "同画质单帧渲染", 42, white, True)
 label(1488, 56, mode, 26, mint, True, "rm")
 label(48, 115, "M4 PRO    /    METAL    /    1280 × 720    /    热渲染中位数    /    毫秒，越短越好", 22, dim)
@@ -34,8 +34,8 @@ for index, (r, subject) in enumerate(zip(scores, ("手机", "香水", "音箱"))
     passed = int(r["passed"]) == int(r["trials"])
     label(55, y + 104, f"{r['passed']} / {r['trials']}  达标", 23, mint if passed else gold)
     if passed:
-        label(55, y + 176, f"原路径  {float(r['vs_classic']):.2f}×", 22, dim)
-        label(55, y + 217, f"Cycles  {float(r['vs_cycles']):.2f}×", 22, dim)
+        label(55, y + 176, f"原路径  {float(r['classic_ms']) / float(r['median_total_ms']):.2f}×", 22, dim)
+        label(55, y + 217, f"Cycles  {float(r['cycles_ms']) / float(r['median_total_ms']):.2f}×", 22, dim)
     times = [float(r[k]) for k in ("median_total_ms", "classic_ms", "cycles_ms")]
     tick = 1040 / max(times)
     x = 332

@@ -13,6 +13,19 @@ import quiet
 
 
 class LeaseTest(unittest.TestCase):
+    def test_waiter_prepares_off_lock_and_can_retry_after_handoff(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(quiet, "LOCK", Path(tmp) / "test.lock"):
+            with quiet.prepared_pid() as candidate:
+                self.assertFalse(quiet.LOCK.exists())
+                with quiet.lease() as existing:
+                    with quiet.lease(candidate) as second:
+                        self.assertIsNone(second)
+                    self.assertTrue(quiet.owns(existing))
+                with quiet.lease(candidate) as acquired:
+                    self.assertTrue(quiet.owns(acquired))
+                self.assertFalse(quiet.LOCK.exists())
+            self.assertFalse(Path(candidate.name).exists())
+
     def test_flock_and_shlock_interop(self):
         with (
             tempfile.TemporaryDirectory(dir=".") as tmp,

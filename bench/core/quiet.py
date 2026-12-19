@@ -128,8 +128,8 @@ def owns(file):
 
 
 @contextmanager
-def lease():
-    """Publish a flock and a complete shlock PID atomically on the same inode."""
+def prepared_pid():
+    """Prepare a private locked inode. The shared name is untouched until lease()."""
     pid = str(os.getpid())
     # Publishing only after locking prevents a second process from ever
     # seeing an empty PID file. Never open an existing lock for writing.
@@ -138,40 +138,51 @@ def lease():
         file.write((pid + "\n").encode())
         file.flush()
         fcntl.flock(file, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        try:
-            os.link(file.name, LOCK)
-        except OSError as err:
-            if err.errno not in (errno.EEXIST, errno.EXDEV):
-                raise
-            # Across filesystems and for stale PID files use native shlock.
-            # Respect an advisory-only holder as well.
-            if LOCK.exists():
-                try:
-                    with LOCK.open("rb") as owner:
-                        fcntl.flock(owner, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                        value = owner.read().strip()
-                        if not value.isdigit() or not departed([(value, "")]):
-                            yield None
-                            return
-                except (BlockingIOError, FileNotFoundError):
-                    yield None
-                    return
-            if subprocess.run(["shlock", "-f", LOCK, "-p", pid], check=False).returncode:
+        yield file
+
+
+@contextmanager
+def lease(file=None):
+    """Publish the locked PID atomically. A waiter can reuse its private file between attempts."""
+    if file is None:
+        with prepared_pid() as candidate, lease(candidate) as holder:
+            yield holder
+        return
+    pid = str(os.getpid())
+    try:
+        os.link(file.name, LOCK)
+    except OSError as err:
+        if err.errno not in (errno.EEXIST, errno.EXDEV):
+            raise
+        # Across filesystems and for stale PID files use native shlock.
+        # Respect an advisory-only holder as well.
+        if LOCK.exists():
+            try:
+                with LOCK.open("rb") as owner:
+                    fcntl.flock(owner, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    value = owner.read().strip()
+                    if not value.isdigit() or not departed([(value, "")]):
+                        yield None
+                        return
+            except (BlockingIOError, FileNotFoundError):
                 yield None
                 return
-            with LOCK.open("rb") as new:
-                fcntl.flock(new, fcntl.LOCK_EX)
-                try:
-                    yield new if owns(new) else None
-                finally:
-                    if owns(new):
-                        LOCK.unlink()
+        if subprocess.run(["shlock", "-f", LOCK, "-p", pid], check=False).returncode:
+            yield None
             return
-        try:
-            yield file
-        finally:
-            if owns(file):
-                LOCK.unlink()
+        with LOCK.open("rb") as new:
+            fcntl.flock(new, fcntl.LOCK_EX)
+            try:
+                yield new if owns(new) else None
+            finally:
+                if owns(new):
+                    LOCK.unlink()
+        return
+    try:
+        yield file
+    finally:
+        if owns(file):
+            LOCK.unlink()
 
 
 def discard_reason(stderr, test_binary=False):
@@ -242,11 +253,16 @@ def main(args):
     # 76 is intentionally distinct from 75 (retry an uncontended job).
     stop_on_reset = env.get("NB_BENCH_STOP_ON_RESET") == "1"
     deadline_s = max(1, int(env.get("NB_BENCH_TIMEOUT_S", "300")))
+    with prepared_pid() as candidate:
+        return run_guarded(args, env, test_binary, stop_on_reset, deadline_s, candidate)
+
+
+def run_guarded(args, env, test_binary, stop_on_reset, deadline_s, candidate):
     last = None
     busy = competing()
     while True:
         if not busy:
-            with lease() as holder:
+            with lease(candidate) as holder:
                 counters = {}
                 if holder is not None and not competing(counters=counters) and owns(holder):
                     print(
