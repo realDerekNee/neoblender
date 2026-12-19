@@ -47,7 +47,7 @@ def table(k):
 
 
 def build():
-    text(48, 48, "NEOBLENDER    /    11      +      240 F", 23, v.teal, mono=True, bold=True)
+    text(48, 48, "NEOBLENDER    /    11      /      240 FRAMES", 23, v.teal, mono=True, bold=True)
     text(1744, 48, "候选相对 64 spp   /   两版分别与 256 spp 参考帧比较", 23, v.muted, right=True)
     text(48, 114, "复用画质沿镜头的变化", 44, v.white, bold=True)
     text(1744, 115, "上三行首轮被拦截     ·     下两行预检放行", 23, v.muted, right=True)
@@ -66,7 +66,7 @@ def build():
         vals, half, gate = table(k)
         cells(vals, 240, y, 119, -0.3, 2)
         cells(half, 1521, y, 119, -0.3, 2)
-    text(48, 633, "青色 ≥ −0.30 dB，红色低于此值。颜色只标出局部变化，验收使用未舍入数值。", 21, v.muted)
+    text(48, 633, "青色代表不低于 -0.30 dB，红色低于此值。颜色只标出局部变化，验收使用未舍入数值。", 21, v.muted)
     text(1744, 633, "金色帧号为追加组", 21, v.gold, right=True)
     d.line((48, 674, 1744, 674), "#334857", 2)
     text(48, 719, "中央亮度 MAE 增量", 28, v.white, bold=True)

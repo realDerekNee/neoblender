@@ -1,0 +1,18 @@
+50 parts, 10 materials, 0 warnings []
+loaded in 0.019s, camera [36.092104979079494, -7.7012094560669455, 1.6721267364016736] -> [36.199427154811715, -7.641586025104602, 1.694386150627615], target [31.725206999999997, -6.986034, 0.08874399999999971]
+frame 140 at 2.852s
+frame 141 at 5.516s
+frame 142 at 8.179s
+frame 143 at 10.844s
+frame 144 at 13.506s
+frame 145 at 16.167s
+nb: retrying Metal shutter from sample zero at sample 0 (Metal animation render failed: Caused GPU Hang Error (00000003:kIOGPUCommandBufferCallbackErrorHang))
+frame 146 at 18.930s
+nb: retrying Metal shutter from sample zero at sample 12 (Metal animation render failed: Caused GPU Hang Error (00000003:kIOGPUCommandBufferCallbackErrorHang))
+nb: Metal shutter failed (Metal animation render failed: Ignored (for causing prior/excessive GPU errors) (00000004:kIOGPUCommandBufferCallbackErrorSubmissionsIgnored)), switching to individual frames
+
+thread 'main' (33342239) panicked at crates/neoblender-cli/examples/film.rs:330:17:
+assertion `left == right` failed
+  left: 1
+ right: 0
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
