@@ -20,6 +20,7 @@ mod daemon;
 mod device;
 pub mod fetch;
 mod http;
+mod live;
 mod mcp;
 #[cfg(feature = "portable-math")]
 mod portable_math;
@@ -720,6 +721,28 @@ fn cmd_eval_scene(args: &[String], ir: Option<neoblender_ir::Scene>) -> Result<(
         session.eval_script(&src, true).map_err(|e| format!("DSL: {e}"))?
     };
     let eval_ms = t_eval.elapsed().as_secs_f64() * 1000.0;
+    if let Some(mut tap) = live::LiveTap::from_env() {
+        let code = match script_path.as_deref() {
+            Some(p) if p != "-" => std::fs::read_to_string(p).unwrap_or_default(),
+            _ => String::new(),
+        };
+        let args = serde_json::json!({"code": code, "argv": args});
+        let t_call = live::now_ms() - t_eval.elapsed().as_secs_f64() * 1000.0;
+        let text = summary.to_compact_text();
+        tap.emit(
+            live::Call {
+                iface: "cli",
+                tool: "eval",
+                args: &args,
+                ok: true,
+                text: &text,
+                t_call,
+                image: None,
+            },
+            &session.scene,
+        );
+        tap.finish(std::time::Duration::from_millis(300));
+    }
     let eval_frame_num = frame.unwrap_or(session.scene.timeline.start_frame as f64);
 
     if do_lint {

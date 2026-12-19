@@ -1,0 +1,138 @@
+<!doctype html>
+<html lang="en" data-theme="light">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" />
+<title>NeoBlender · Studio</title>
+<style>
+:root {
+  --bg: #ecebe8; --ink: #1d1d1f; --ink2: rgba(29,29,31,.58); --ink3: rgba(29,29,31,.32); --line: rgba(0,0,0,.06);
+  --glass: rgba(250,250,249,.72); --glass2: rgba(0,0,0,.035); --rim: rgba(255,255,255,.9); --edge: rgba(0,0,0,.08);
+  --shadow: 0 1px 1px rgba(0,0,0,.03), 0 12px 40px rgba(0,0,0,.08);
+  --accent: #f0532a; --code: rgba(0,0,0,.035);
+  --f: -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display", "PingFang SC", system-ui, sans-serif;
+  --mono: "SF Mono", ui-monospace, Menlo, monospace;
+}
+[data-theme="dark"] {
+  --bg: #161618; --ink: #f5f5f7; --ink2: rgba(245,245,247,.58); --ink3: rgba(245,245,247,.3); --line: rgba(255,255,255,.06);
+  --glass: rgba(38,38,42,.62); --glass2: rgba(255,255,255,.05); --rim: rgba(255,255,255,.08); --edge: rgba(0,0,0,.4);
+  --shadow: 0 1px 1px rgba(0,0,0,.2), 0 16px 50px rgba(0,0,0,.35);
+  --accent: #ff6a3d; --code: rgba(255,255,255,.04);
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; background: var(--bg); color: var(--ink); font-family: var(--f); -webkit-font-smoothing: antialiased; overflow: hidden; font-size: 13px; }
+canvas { position: fixed; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; }
+.glass { background: var(--glass); -webkit-backdrop-filter: blur(28px) saturate(180%); backdrop-filter: blur(28px) saturate(180%);
+  box-shadow: inset 0 0 0 .5px var(--rim), 0 0 0 .5px var(--edge), var(--shadow); }
+
+/* steps panel */
+.panel { position: fixed; left: 14px; top: 14px; bottom: 14px; width: 340px; border-radius: 22px; display: flex; flex-direction: column; overflow: hidden; z-index: 2; }
+.head { padding: 18px 20px 14px; }
+.who { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--ink2); font-weight: 500; }
+.av { width: 18px; height: 18px; border-radius: 6px; background: var(--accent); display: grid; place-items: center; }
+.av svg { width: 10px; height: 10px; }
+.live { margin-left: auto; display: inline-flex; gap: 6px; align-items: center; }
+.live i { width: 6px; height: 6px; border-radius: 50%; background: var(--accent); }
+.title { font-size: 19px; font-weight: 600; letter-spacing: -.02em; margin-top: 10px; line-height: 1.25; }
+.steps { flex: 1; overflow: auto; padding: 4px 10px 10px; scrollbar-width: none; }
+.steps::-webkit-scrollbar { display: none; }
+.step { border-radius: 14px; padding: 9px 10px; display: grid; grid-template-columns: 22px 1fr auto; column-gap: 8px; cursor: pointer; transition: background .2s; }
+.step:hover { background: var(--glass2); }
+.step .no { font: 500 11px/18px var(--mono); color: var(--ink3); }
+.step .nm { font-weight: 500; font-size: 13.5px; line-height: 18px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.step .tm { font: 400 11px/18px var(--mono); color: var(--ink3); }
+.step .more { grid-column: 2 / 4; display: none; }
+.step.cur { background: var(--glass2); }
+.step.cur .no { color: var(--accent); }
+.step.cur .more { display: block; }
+.thought { color: var(--ink2); line-height: 1.45; margin: 4px 0 8px; font-size: 13px; }
+.thought .w { opacity: 0; transition: opacity .4s; } .thought .w.in { opacity: 1; }
+pre { margin: 0; font: 11.5px/1.6 var(--mono); background: var(--code); border-radius: 10px; padding: 9px 11px; white-space: pre-wrap; word-break: break-word; color: var(--ink2); }
+pre .f { color: var(--ink); } pre .n { color: var(--accent); } pre .s { color: var(--ink2); } pre .p { color: var(--ink3); }
+pre .hx { display: inline-block; width: 9px; height: 9px; border-radius: 3px; background: var(--sw); vertical-align: -1px; margin-right: 4px; }
+.chips { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 8px; }
+.chip { font: 500 11px/1 var(--mono); padding: 5px 7px; border-radius: 7px; background: var(--code); color: var(--ink2); }
+.chip.warn { color: var(--accent); box-shadow: inset 0 0 0 .5px var(--accent); background: transparent; }
+.shot { width: 100%; border-radius: 10px; margin-top: 8px; display: block; }
+.pending { padding: 9px 10px 9px 40px; color: var(--ink2); display: none; align-items: center; gap: 8px; }
+.pending.on { display: flex; }
+.pending .dots { display: inline-flex; gap: 3px; }
+.dots b { width: 4px; height: 4px; border-radius: 50%; background: var(--accent); animation: dot 1.2s infinite; opacity: .4; }
+.dots b:nth-child(2) { animation-delay: .15s; } .dots b:nth-child(3) { animation-delay: .3s; }
+@keyframes dot { 0%, 60%, 100% { opacity: .3; } 30% { opacity: 1; } }
+
+.composer { margin: 0 12px 12px; border-radius: 16px; background: var(--code); display: flex; align-items: center; padding: 6px 6px 6px 12px; gap: 8px; }
+.composer .at { font: 500 11px/1 var(--mono); color: var(--accent); background: color-mix(in srgb, var(--accent) 12%, transparent); padding: 5px 6px; border-radius: 6px; display: none; }
+.composer .at.on { display: inline-block; }
+.composer input { all: unset; flex: 1; font-size: 13px; color: var(--ink); min-width: 0; }
+.composer input::placeholder { color: var(--ink3); }
+.send { all: unset; cursor: pointer; width: 28px; height: 28px; border-radius: 50%; background: var(--ink); color: var(--bg); display: grid; place-items: center; }
+.send svg { width: 12px; height: 12px; }
+
+/* toolbar */
+.tools { position: fixed; top: 14px; right: 14px; border-radius: 16px; display: flex; gap: 2px; padding: 4px; z-index: 2; }
+.tools button { all: unset; cursor: pointer; height: 32px; min-width: 32px; padding: 0 9px; border-radius: 12px; display: inline-flex; align-items: center; justify-content: center; gap: 7px; color: var(--ink); font-weight: 500; font-size: 12.5px; }
+.tools button:hover { background: var(--glass2); }
+.tools button.on { background: var(--glass2); }
+.tools button svg { width: 15px; height: 15px; }
+.tools .sep { width: .5px; background: var(--line); margin: 6px 3px; }
+.follow i { width: 6px; height: 6px; border-radius: 50%; background: var(--ink3); }
+.follow.on i { background: var(--accent); }
+
+/* inspector */
+.insp { position: fixed; right: 14px; top: 70px; width: 248px; border-radius: 20px; padding: 16px 18px; z-index: 2; opacity: 0; transform: translateY(-6px); transition: opacity .25s, transform .25s; pointer-events: none; }
+.insp.on { opacity: 1; transform: none; pointer-events: auto; }
+.insp h3 { margin: 0; font-size: 17px; font-weight: 600; letter-spacing: -.01em; }
+.insp .sub { color: var(--ink2); font-size: 12px; margin-top: 3px; }
+.insp dl { display: grid; grid-template-columns: auto 1fr; gap: 9px 12px; margin: 16px 0 0; font-size: 12.5px; }
+.insp dt { color: var(--ink2); }
+.insp dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; }
+.sw { display: inline-block; width: 12px; height: 12px; border-radius: 50%; vertical-align: -2px; margin-right: 6px; box-shadow: inset 0 0 0 .5px var(--edge); }
+
+/* the agent's selection, Figma-style */
+.sel { position: fixed; left: 0; top: 0; pointer-events: none; z-index: 1; opacity: 0; transition: opacity .3s; }
+.sel.on { opacity: 1; }
+.sel .c { position: absolute; width: 10px; height: 10px; border: 0 solid var(--accent); }
+.sel .c1 { left: -5px; top: -5px; border-left-width: 1.5px; border-top-width: 1.5px; border-top-left-radius: 3px; }
+.sel .c2 { right: -5px; top: -5px; border-right-width: 1.5px; border-top-width: 1.5px; border-top-right-radius: 3px; }
+.sel .c3 { left: -5px; bottom: -5px; border-left-width: 1.5px; border-bottom-width: 1.5px; border-bottom-left-radius: 3px; }
+.sel .c4 { right: -5px; bottom: -5px; border-right-width: 1.5px; border-bottom-width: 1.5px; border-bottom-right-radius: 3px; }
+.sel .tag { position: absolute; left: -5px; top: -28px; background: var(--accent); color: #fff; font-size: 11px; font-weight: 600; padding: 4px 7px; border-radius: 6px; white-space: nowrap; }
+.sel.mine .c { border-color: var(--ink); } .sel.mine .tag { background: var(--ink); color: var(--bg); top: auto; bottom: -28px; }
+
+@media (max-width: 640px) {
+  .panel { left: 8px; right: 8px; top: auto; bottom: 8px; width: auto; height: 47vh; border-radius: 24px; }
+  .head { padding: 14px 18px 8px; }
+  .title { font-size: 17px; margin-top: 6px; }
+  .tools { top: max(10px, env(safe-area-inset-top)); right: 10px; }
+  .tools .follow, .tools .sep { display: none; }
+  .insp { display: none; }
+  .title { font-size: 15px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .step.cur pre { display: none; }
+  .step .nm { font-size: 14px; }
+}
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div class="sel" id="sel"><i class="c c1"></i><i class="c c2"></i><i class="c c3"></i><i class="c c4"></i><span class="tag">Claude Code</span></div>
+<div class="sel mine" id="mine"><i class="c c1"></i><i class="c c2"></i><i class="c c3"></i><i class="c c4"></i><span class="tag">You</span></div>
+<aside class="panel glass">
+  <div class="head">
+    <div class="who"><span class="av"><svg viewBox="0 0 10 10"><path d="M5 .8l1.1 3.1 3.1 1.1-3.1 1.1L5 9.2 3.9 6.1.8 5l3.1-1.1z" fill="#fff"/></svg></span>Claude Code<span class="live" id="live"><i></i><span>Live</span></span></div>
+    <div class="title" id="task">&nbsp;</div>
+  </div>
+  <div class="steps" id="steps"><div class="pending" id="pending"><span class="dots"><b></b><b></b><b></b></span><span id="ptext">Thinking</span></div></div>
+  <form class="composer" id="composer"><span class="at" id="at"></span><input id="say" placeholder="Tell the agent…" autocomplete="off" /><button class="send" aria-label="Send"><svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M6 10V2M2.5 5.5 6 2l3.5 3.5"/></svg></button></form>
+</aside>
+<nav class="tools glass">
+  <button class="follow on" id="follow" title="Follow the agent"><i></i><span class="wide">Follow</span></button>
+  <span class="sep"></span>
+  <button id="frame" title="Frame all"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"><path d="M2 5.5V3a1 1 0 0 1 1-1h2.5M10.5 2H13a1 1 0 0 1 1 1v2.5M14 10.5V13a1 1 0 0 1-1 1h-2.5M5.5 14H3a1 1 0 0 1-1-1v-2.5"/></svg></button>
+  <button id="wire" title="Edges"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"><path d="M8 1.8 13.5 5v6L8 14.2 2.5 11V5z M8 8v6.2 M8 8l5.5-3 M8 8 2.5 5"/></svg></button>
+  <button id="theme" title="Appearance"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3"><circle cx="8" cy="8" r="5.6"/><path d="M8 2.4a5.6 5.6 0 0 0 0 11.2z" fill="currentColor"/></svg></button>
+</nav>
+<section class="insp glass" id="insp"></section>
+<script type="module" src="../../dist/directions/studio.js"></script>
+</body>
+</html>

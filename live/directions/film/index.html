@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="en" data-theme="light">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" />
+<title>NeoBlender · Film</title>
+<style>
+:root {
+  --bg: #f5f4f1; --ink: #1b1b1d; --ink2: rgba(27,27,29,.55); --ink3: rgba(27,27,29,.24); --line: rgba(27,27,29,.1);
+  --tile: #e9e8e4; --accent: #ec5229;
+  --f: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", "PingFang SC", system-ui, sans-serif;
+  --mono: "SF Mono", ui-monospace, Menlo, monospace;
+}
+[data-theme="dark"] { --bg: #131315; --ink: #f4f4f6; --ink2: rgba(244,244,246,.55); --ink3: rgba(244,244,246,.22); --line: rgba(255,255,255,.08); --tile: #1d1d20; --accent: #ff6a3d; }
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; background: var(--bg); color: var(--ink); font-family: var(--f); -webkit-font-smoothing: antialiased; overflow: hidden; }
+canvas { position: fixed; left: 0; top: 0; width: 62vw; height: calc(100vh - 150px); display: block; touch-action: none; }
+
+.bar { position: fixed; top: 26px; left: 34px; right: 34px; display: flex; justify-content: space-between; align-items: center; font-size: 13px; z-index: 2; pointer-events: none; }
+.brand { font-weight: 600; letter-spacing: -.01em; font-size: 15px; }
+.right { display: flex; gap: 18px; align-items: center; color: var(--ink2); font-weight: 500; pointer-events: auto; }
+.live { display: inline-flex; gap: 7px; align-items: center; }
+.live i { width: 6px; height: 6px; border-radius: 50%; background: var(--accent); }
+.right button { all: unset; cursor: pointer; color: var(--ink); font-weight: 500; display: inline-flex; gap: 7px; align-items: center; }
+.right button svg { width: 14px; height: 14px; }
+
+/* the page */
+.story { position: fixed; left: 62vw; right: 0; top: 0; bottom: 150px; padding: 0 56px 0 24px; display: flex; flex-direction: column; justify-content: center; }
+.num { font-weight: 200; font-size: 184px; line-height: .86; letter-spacing: -.055em; font-variant-numeric: tabular-nums; display: flex; align-items: flex-start; }
+.num small { font-size: 17px; font-weight: 500; letter-spacing: 0; color: var(--ink3); margin: 14px 0 0 14px; }
+.headline { font-size: 34px; line-height: 1.18; font-weight: 600; letter-spacing: -.028em; margin: 34px 0 22px; text-wrap: balance; min-height: 80px; }
+.headline .w { opacity: 0; transition: opacity .45s; } .headline .w.in { opacity: 1; }
+.op { font: 400 13px/1.65 var(--mono); color: var(--ink2); word-break: break-word; white-space: pre-wrap; }
+.op .f { color: var(--ink); } .op .n { color: var(--accent); } .op .p { color: var(--ink3); } .op .s { color: var(--ink2); }
+.op .hx { display: inline-block; width: 9px; height: 9px; border-radius: 3px; background: var(--sw); vertical-align: -1px; margin-right: 4px; }
+.meta { display: flex; gap: 22px; margin-top: 26px; font-size: 12px; color: var(--ink2); font-variant-numeric: tabular-nums; }
+.meta b { display: block; color: var(--ink); font-weight: 600; font-size: 15px; margin-top: 3px; }
+.next { margin-top: 34px; padding-top: 18px; border-top: .5px solid var(--line); font-size: 13px; color: var(--ink2); display: none; gap: 10px; align-items: baseline; }
+.next.on { display: flex; }
+.next > span:first-child { font: 500 11px var(--mono); color: var(--accent); }
+
+/* the strip */
+.strip { position: fixed; left: 0; right: 0; bottom: 0; height: 150px; padding: 18px 34px 26px; scroll-padding-inline: 34px; display: flex; gap: 10px; overflow-x: auto; scrollbar-width: none; align-items: flex-end; }
+.strip::-webkit-scrollbar { display: none; }
+.strip { -webkit-mask-image: linear-gradient(90deg, transparent 0, #000 34px, #000 calc(100% - 34px), transparent 100%); mask-image: linear-gradient(90deg, transparent 0, #000 34px, #000 calc(100% - 34px), transparent 100%); }
+.tile { all: unset; cursor: pointer; flex: 0 0 auto; width: 148px; display: flex; flex-direction: column; gap: 8px; opacity: .55; transition: opacity .3s; }
+.tile:hover { opacity: .85; }
+.tile.cur { opacity: 1; }
+.tile .im { width: 148px; height: 84px; border-radius: 10px; background: var(--tile) center / cover no-repeat; box-shadow: inset 0 0 0 .5px var(--line); position: relative; overflow: hidden; }
+.tile.cur .im { box-shadow: 0 0 0 1.5px var(--ink); }
+.tile .lb { font-size: 11.5px; font-weight: 500; display: flex; gap: 7px; white-space: nowrap; overflow: hidden; }
+.tile .lb span:first-child { font: 500 11px var(--mono); color: var(--ink3); }
+.tile.pt .lb span:first-child { color: var(--accent); }
+.tile.new .im { animation: drop .7s cubic-bezier(.2,.8,.2,1); }
+@keyframes drop { from { transform: translateY(14px) scale(.96); opacity: 0; } }
+
+.cover { position: fixed; left: 0; top: 0; width: 62vw; height: calc(100vh - 150px); display: grid; place-items: center; opacity: 0; transition: opacity 1.2s; pointer-events: none; padding: 80px 0 30px 34px; }
+.cover.on { opacity: 1; }
+.cover img { max-width: 100%; max-height: 100%; border-radius: 14px; box-shadow: 0 30px 80px rgba(0,0,0,.18); }
+
+@media (max-width: 760px) {
+  canvas, .cover { width: 100vw; height: 46vh; }
+  .cover { padding: 64px 16px 0; }
+  .bar { top: max(16px, env(safe-area-inset-top)); left: 20px; right: 20px; }
+  .story { left: 0; top: 46vh; bottom: 128px; padding: 4px 22px 0; justify-content: flex-start; }
+  .num { font-size: 92px; }
+  .num small { font-size: 13px; margin: 6px 0 0 8px; }
+  .headline { font-size: 22px; margin: 16px 0 12px; min-height: 52px; }
+  .op { font-size: 11.5px; max-height: 3.3em; overflow: hidden; }
+  .meta, .next { display: none !important; }
+  #lapse span { display: none; }
+  .strip { height: 128px; padding: 14px 20px max(20px, env(safe-area-inset-bottom)); }
+  .tile, .tile .im { width: 112px; } .tile .im { height: 64px; }
+}
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div class="cover" id="cover"><img alt="" /></div>
+<header class="bar">
+  <div class="brand">NeoBlender</div>
+  <div class="right">
+    <span class="live" id="live"><i></i><span>Live</span></span>
+    <button id="lapse"><svg viewBox="0 0 14 14" fill="currentColor"><path d="M3.5 2.2v9.6L11.4 7z"/></svg><span>Time-lapse</span></button>
+    <button id="theme" aria-label="Appearance"><svg viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.2"><circle cx="7" cy="7" r="5.2"/><path d="M7 1.8a5.2 5.2 0 0 0 0 10.4z" fill="currentColor"/></svg></button>
+  </div>
+</header>
+<section class="story">
+  <div class="num"><span id="num">00</span><small id="of"></small></div>
+  <div class="headline" id="headline"></div>
+  <div class="op" id="op"></div>
+  <div class="meta" id="meta"></div>
+  <div class="next" id="next"><span>NEXT</span><span id="nexttext"></span></div>
+</section>
+<nav class="strip" id="strip"></nav>
+<script type="module" src="../../dist/directions/film.js"></script>
+</body>
+</html>
