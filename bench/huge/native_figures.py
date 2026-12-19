@@ -52,14 +52,14 @@ def pair(dest, key, images, frame):
     canvas.save(dest / f"{key}-pair.png")
 
 
-def render(dest, stages):
+def render(dest, stages, cycles_prefix=""):
     main = Image.new("RGB", (2224, 1460), BG)
     d = ImageDraw.Draw(main)
     put(d, (40, 23), "官网工程    /    原生渲染对照", 44, FG, True)
     put(
         d,
         (1340, 36),
-        "R4     ·     Metal RT     ·     32 spp     ·     关闭降噪和自适应",
+        f"{cycles_prefix.upper() or 'R4'}     ·     Metal RT     ·     32 spp     ·     关闭降噪和自适应",
         24,
         MUTED,
     )
@@ -74,7 +74,7 @@ def render(dest, stages):
         MUTED,
     )
     for i, (key, tag) in enumerate(stages.items()):
-        ref = BASE / "main" / key / "cycles"
+        ref = BASE / (cycles_prefix + "main") / key / "cycles"
         images = [
             load_frame(ref / f"32-{SEEDS[0]}.png"),
             load_frame(ROOT / "r4" / tag / key / "0.png"),
@@ -153,5 +153,6 @@ if __name__ == "__main__":
     cli.add_argument("dest", type=Path)
     cli.add_argument("--spring", default="cfinal32")
     cli.add_argument("--junk", default="cfinal32")
+    cli.add_argument("--cycles-prefix", default="")
     opt = cli.parse_args()
-    render(opt.dest, {"spring": opt.spring, "junk": opt.junk})
+    render(opt.dest, {"spring": opt.spring, "junk": opt.junk}, opt.cycles_prefix)

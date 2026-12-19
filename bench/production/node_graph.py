@@ -219,6 +219,30 @@ class Compiler:
         require(len(self.channels) <= 8, "over eight vertex channels")
         return self.emit("channel_data", mode=8 * self.channels.index(pair) + mode)
 
+    def image_layout(self, im):
+        return (*im.size, im.is_float)
+
+    def store_image(self, im, space, w, h, packed, count, index):
+        pixels = w * h
+        rgba = np.empty(w * h * 4, np.float32)
+        im.pixels.foreach_get(rgba)
+        rgba = rgba.reshape(-1, 4)
+        # RNA exposes byte images as normalized file values, float images in scene space.
+        rgb = rgba[:, :3]
+        if im.alpha_mode == "NONE":
+            rgba[:, 3] = 1.0
+        if not im.is_float and space not in ("Non-Color", "Raw") and im.alpha_mode == "STRAIGHT":
+            rgb[:] = np.rint(rgb * rgba[:, 3:] * 255.0) / 255.0
+        require(np.isfinite(rgba).all(), "non-finite image")
+        if packed:
+            # Byte sources already live on the 1/255 lattice. Preserve
+            # resolution, filtering order and straight-alpha semantics.
+            raw = np.zeros((count * 4, 4), np.uint8)
+            raw[:pixels] = np.rint(rgba.clip(0, 1) * 255)
+        else:
+            raw = rgba.astype("<f4", copy=False)
+        raw.tofile(self.out / f"node{index}.rgba")
+
     def image(self, n, uv, alpha):
         im = n.image
         if self.instanced and not im:
@@ -230,9 +254,9 @@ class Compiler:
         )
         space = im.colorspace_settings.name
         require(space in ("sRGB", "Non-Color", "Linear Rec.709", "Raw"), "image space " + space)
-        w, h = im.size
+        w, h, floating = self.image_layout(im)
         require(0 < w * h <= 4096**2, "invalid image size")
-        packed = not im.is_float and os.environ.get("NB_PACK_IMAGES", "0") == "1"
+        packed = not floating and os.environ.get("NB_PACK_IMAGES", "0") == "1"
         pixels = w * h
         count = (pixels + 3) // 4 if packed else pixels
         padded = ((count + 255) // 256) * 256
@@ -245,25 +269,8 @@ class Compiler:
             )
             if shutil.disk_usage(self.out).free < count * 16 + 450 * 1024 * 1024:
                 raise RuntimeError("insufficient space for material atlas")
-            rgba = np.empty(w * h * 4, np.float32)
-            im.pixels.foreach_get(rgba)
-            rgba = rgba.reshape(-1, 4)
-            # RNA exposes byte images as normalized file values, float images in scene space.
-            rgb = rgba[:, :3]
-            if im.alpha_mode == "NONE":
-                rgba[:, 3] = 1.0
-            if not im.is_float and space not in ("Non-Color", "Raw") and im.alpha_mode == "STRAIGHT":
-                rgb[:] = np.rint(rgb * rgba[:, 3:] * 255.0) / 255.0
-            require(np.isfinite(rgba).all(), "non-finite image")
             index = len(self.images)
-            if packed:
-                # Byte sources already live on the 1/255 lattice. Preserve
-                # resolution, filtering order and straight-alpha semantics.
-                raw = np.zeros((count * 4, 4), np.uint8)
-                raw[:pixels] = np.rint(rgba.clip(0, 1) * 255)
-            else:
-                raw = rgba.astype("<f4", copy=False)
-            raw.tofile(self.out / f"node{index}.rgba")
+            self.store_image(im, space, w, h, packed, count, index)
             self.images[key] = index, padded
         flags = enum(n.extension, "REPEAT EXTEND MIRROR CLIP")
         flags += (
@@ -278,7 +285,7 @@ class Compiler:
             and im.alpha_mode not in ("NONE", "CHANNEL_PACKED")
             and space not in ("Non-Color", "Raw")
         )
-        flags += 64 * int(space == "sRGB" and not im.is_float)
+        flags += 64 * int(space == "sRGB" and not floating)
         return self.emit(
             "image8" if packed else "image", [uv], flags, [[self.images[key][0], w, h, n.projection_blend]]
         )

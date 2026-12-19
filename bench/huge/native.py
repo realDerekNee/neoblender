@@ -9,6 +9,7 @@ import hashlib
 import json
 import os
 import re
+import sysconfig
 
 from official import asset, scripts_allowed
 from run import BLENDER, ROOT, build_time, guarded
@@ -35,11 +36,31 @@ def run(args, key):
         "1",
         "-P",
     ]
-    job = dict(scene=key, blend=str(source), height=1080, out=str(scratch))
+    job = {"scene": key, "blend": str(source), "height": 1080, "out": str(scratch)}
+    if args.action in ("capture", "update"):
+        job["edits"] = getattr(args, "edits", None)
+        job["pillow"] = sysconfig.get_paths()["purelib"]
+        if args.action == "update" or args.source != "capture":
+            base = (BASE / args.source / key).resolve()
+            meta = json.loads((base / "result.json").read_text())
+            if meta["args"]["action"] != "capture" or meta["key"] != key:
+                raise ValueError("need completed source capture")
+            if args.action == "update" and (
+                meta["sha256"] != digest
+                or meta["args"].get("edits")
+                or not job["edits"]
+            ):
+                raise ValueError(
+                    "update requires an unchanged base blend and explicit edits"
+                )
+            job.update(base=str(base), incremental=args.action == "update")
     env = dict(
         os.environ, NB_MATERIAL_NODES="1", NB_PACK_IMAGES="1", NB_LARGE_ATLAS="1"
     )
+    env.pop("NB_INSTANCED_PROFILE", None)
     if args.action == "trace":
+        if args.replay:
+            env["NB_INSTANCED_PROFILE"] = "1"
         snapshot = (BASE / args.source / key).resolve()
         cmd = [
             "target/release/examples/instanced",
@@ -49,7 +70,7 @@ def run(args, key):
             str(args.repeat),
             args.tag,
         ]
-    elif args.action == "capture":
+    elif args.action in ("capture", "update"):
         cmd += ["bench/huge/instanced.py", "--", json.dumps(job)]
     else:
         src = (BASE / args.source / key).resolve()
@@ -81,7 +102,11 @@ def run(args, key):
         )
         print(
             key,
-            {k: v for k, v in info.items() if k not in ("intervals", "notes", "args")},
+            {
+                k: v
+                for k, v in info.items()
+                if k not in ("intervals", "notes", "args", "replay")
+            },
             flush=True,
         )
     except Exception:
@@ -92,15 +117,25 @@ def run(args, key):
 
 if __name__ == "__main__":
     ap = argparse.ArgumentParser()
-    ap.add_argument("action", choices=["capture", "trace", "compose"])
+    ap.add_argument("action", choices=["capture", "trace", "compose", "update"])
     ap.add_argument("tag")
     ap.add_argument("keys", nargs="+", choices=("spring", "junk"))
     ap.add_argument("--source", default="capture")
+    ap.add_argument(
+        "--edits",
+        type=json.loads,
+        help="JSON with lens, lights, static mesh locations or scalar material edits",
+    )
     ap.add_argument("--spp", type=int, default=32)
     ap.add_argument("--seed", type=int, default=17431)
     ap.add_argument("--repeat", type=int, default=1)
+    ap.add_argument("--replay", action="store_true", help="diagnostic only, no scoring")
     args = ap.parse_args()
     if not all(re.fullmatch("[a-zA-Z0-9-]+", x) for x in (args.tag, args.source)):
         ap.error("invalid tag")
+    if args.replay and (args.action != "trace" or args.spp != 1 or args.repeat != 1):
+        ap.error("ray replay needs trace --spp 1 --repeat 1")
+    if args.edits and args.action not in ("capture", "update"):
+        ap.error("apply changes to a capture first")
     for key in args.keys:
         run(args, key)

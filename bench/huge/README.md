@@ -384,3 +384,85 @@ volume and shadow on this machine using the archived cold interruption
 (`r4generic`), R3 CPU proof and both successful runs. On an already warm
 machine those cold records will be absent. Do not purge a shared cache to
 force a cold run.
+
+## R5 · Visibility, path queues and sparse changes
+
+Run the R3 Metal instrumentation build and the R4 example build first. Use
+a Python environment matching Blender's Python with Pillow for the packed
+PNG fast path. Fallback byte and float paths read through Blender RNA.
+The two image runs use the same pinned original projects and production
+compositors. Unedited full captures must have zero texture-cache hits.
+
+```sh
+P=.venv-bpy/bin/python
+out=target/huge/r5/results
+mkdir -p "$out"
+"$P" bench/huge/official.py r5probe cycles spring junk --debug
+"$P" bench/huge/official.py r5main cycles spring junk --sweep 32:17431:4,32:69061:1,32:91387:1,128:233:1,128:9941:1
+"$P" bench/huge/native.py capture full5 junk spring
+for scene in spring junk
+do
+    "$P" bench/huge/native.py trace run5 "$scene" --source full5 --repeat 4
+    "$P" bench/huge/native.py compose crun5 "$scene" --source run5
+    for entry in 32:69061 32:91387 128:233 128:9941
+    do
+        tag=rep5${entry#*:}
+        "$P" bench/huge/native.py trace "$tag" "$scene" --source full5 --spp "${entry%:*}" --seed "${entry#*:}"
+        "$P" bench/huge/native.py compose "c$tag" "$scene" --source "$tag"
+    done
+    "$P" bench/huge/native_gate.py "$scene" full5 run5 rep5 "$out/$scene.json" --cycles-prefix r5
+done
+"$P" bench/huge/native_figures.py "$out" --spring crun5 --junk crun5 --cycles-prefix r5
+"$P" bench/huge/native.py trace replay5 spring junk --source full5 --spp 1 --replay
+```
+
+Both 32-sample timings use the first call and the median of three subsequent
+calls with identical camera, frame and seed. Repeat time includes film handoff
+and composition. Keep GPU command times separate. Shadow resolve time is a
+subset of the GPU trace. No adaptive sampling or denoising is enabled.
+
+A standalone 1-sample replay uses the serial integrator with counters, six
+slots per pixel, no deferred light queue and no material bins. Camera replays
+take the first recorded non-volume camera segment. Mesh and single-placement
+masks change what the ray can hit. Segment replays exclude shadow, AO and
+BSSRDF probes. Their graph pass exercises representative node inputs, without
+reconstructing complete path state. The four cutoff experiments change path
+length and divergence, so their savings overlap. Never use the diagnostic
+film or its timers in a quality or speed claim.
+
+Surface-only visibility can multiply transmission in candidate order with
+duplicate callbacks disabled. Dynamic media keep ordered boundary queries.
+Unknown transparency keeps the original VM. The deferred visibility queue
+uses at most one ticket per real bounce. Scattering scenes can group surviving
+paths by shader before continuing. Each task carries pixel, RNG, depth,
+medium and MIS state. Both queues have memory and depth limits. The original
+integrator remains available for larger inputs.
+
+### Apply explicit edits to a frozen capture
+
+```sh
+changes='{"lens":25.5,"lights":{"Area.019":589},"materials":[{"name":"Table","node":"Principled BSDF","socket":3,"value":1.55}]}'
+"$P" bench/huge/native.py update inc5 junk --source full5 --edits "$changes"
+"$P" bench/huge/native.py capture reexport5 junk --source full5 --edits "$changes"
+"$P" bench/huge/native.py trace tinc5 junk --source inc5 --spp 3
+"$P" bench/huge/native.py trace treexport5 junk --source reexport5 --spp 3
+"$P" bench/huge/native.py update hat5 junk --source full5 --edits '{"locations":{"Hat":[0.24783603847,0.18806561828,3.96783008575]}}'
+"$P" bench/huge/native.py update inc5 spring --source full5 --edits '{"lens":51,"lights":{"Area.001":41},"materials":[{"name":"ground","node":"Principled BSDF","socket":2,"value":0.47}]}'
+```
+
+The source must be a completed unedited capture of the same pinned file,
+Blender version and frame. The optional controls in controls.json help pick
+scalar sockets. An update reopens the original file, evaluates the edits and
+writes sparse camera, light, static translation and material records into
+delta.json. Old streams and native.json are immutable hard links on the same
+volume. Never edit one in place. The loader applies translations to its own
+copy before uploading the TLAS. Each new invocation still loads the streams
+and builds acceleration structures.
+
+Only use this path when the edited controls have no indirect dependencies
+on geometry or other materials. Moving an object requires an independent
+unparented non-instanced mesh without modifiers, animation or dependent
+objects. New topology, hair changes, driven bindings, new images, node links
+or frame changes require a full capture. A full capture with a previous
+source can reuse clean packed textures by content digest and decoding
+parameters. The score rejects both edits and cache-primed captures.

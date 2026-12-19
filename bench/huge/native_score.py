@@ -49,10 +49,28 @@ def trace_costs(export, trace, post):
     }
 
 
-def compare(key, src, tag, composite):
-    base = BASE / "main" / key / "cycles"
+def require_original(folder, export, trace):
+    """Do not bill edited, replayed or cache-primed scenes as original cold frames."""
+    args = export["args"]
+    if (
+        args["action"] != "capture"
+        or args.get("edits")
+        or args.get("source") != "capture"
+        or (folder / "delta.json").exists()
+        or trace.get("replay") is not None
+        or export.get("atlas", {}).get("hits", 0)
+    ):
+        raise ValueError("timings require unedited full export and normal tracing")
+
+
+def compare(key, src, tag, composite, cycles_prefix=""):
+    if cycles_prefix and not (cycles_prefix.isascii() and cycles_prefix.isalnum()):
+        raise ValueError("invalid Cycles capture prefix")
+    base = BASE / (cycles_prefix + "main") / key / "cycles"
     c = capture(base, key, "cycles", False)
-    measured = capture(BASE / "probe" / key / "cycles", key, "cycles", True)
+    measured = capture(
+        BASE / (cycles_prefix + "probe") / key / "cycles", key, "cycles", True
+    )
     if c["transport"] != measured["transport"]:
         raise ValueError("different Cycles probe")
     settings = c["transport"]
@@ -67,6 +85,7 @@ def compare(key, src, tag, composite):
     }
     folders = [ROOT / "r4" / t / key for t in (src, tag, composite)]
     e, n, p = map(read, folders)
+    require_original(folders[0], e, n)
     for record in (e, n, p):
         if record["sha256"] != c["job"]["sha256"] or record["key"] != key:
             raise ValueError("different blend")
@@ -127,6 +146,7 @@ def compare(key, src, tag, composite):
     ref = sum(linear(base / f"128-{k}.rgb") for k in HALVES) / 2
     return {
         "scene": key,
+        "cycles_prefix": cycles_prefix,
         "source": src,
         "tag": tag,
         "post": composite,
@@ -159,8 +179,11 @@ if __name__ == "__main__":
     ap.add_argument("tag")
     ap.add_argument("composite")
     ap.add_argument("output", type=Path)
+    ap.add_argument("--cycles-prefix", default="")
     args = ap.parse_args()
-    result = compare(args.key, args.source, args.tag, args.composite)
+    result = compare(
+        args.key, args.source, args.tag, args.composite, args.cycles_prefix
+    )
     args.output.write_text(json.dumps(result, indent=2, allow_nan=False))
     print(
         result["scene"],

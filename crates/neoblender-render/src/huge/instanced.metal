@@ -8,6 +8,14 @@ struct ProjectPlacement{packed_float3 x,y,z,offset;float mesh,mask,random,pad;};
 struct Corner{packed_float3 p,n;float2 uv;};
 struct LampData{float4 center,x,y,z,power,weights;};
 struct Frame{float4 rgb,emit,ao;};
+#ifdef NB_REPLAY
+// One bounded record per pixel and path step, excluding visibility, AO and
+// subsurface probe rays. Replay never feeds the scored film.
+struct RayRecord {
+    float4 origin, direction;
+    uint mask, shape, kind, flags;
+};
+#endif
 struct SceneBuffers{
     constant float4 *cam;
     constant LampData *lights;
@@ -20,11 +28,48 @@ struct SceneBuffers{
     device const float4 *channels;
     device const float4 *programs;
     device const float *tables;
+#ifdef NB_REPLAY
+    uint variant;
+    device uint4 *counts;
+#endif
 };
-inline ProjectHit intersect_scene(SceneAS as,ray r,uint mask){
+// Reject self hits using the radius of the candidate strand, even for rays
+// leaving a different strand. A query makes progress through the BVH without
+// restarting an intersection at a rounded copy of the previous hit distance.
+inline bool accept_ribbon(thread const SceneBuffers &b,uint id,uint primitive,float t,float distance){
+    ProjectMesh geo=b.mesh[uint(b.places[id].mesh)];
+    uint k=geo.base+primitive+3u*(primitive/(geo.stride-3u))+1u;
+    float a=b.points[k].w,c=b.points[k+1].w;
+    float x=.5f*(c-b.points[k-1].w),y=.5f*(b.points[k+2].w-a);
+    float radius=a+t*(x+t*((3.f*(c-a)-2.f*x-y)+t*(2.f*(a-c)+x+y)));
+    return distance>2.f*radius;
+}
+inline ProjectHit intersect_scene(SceneAS as,thread const SceneBuffers &b,ray r,uint mask){
+#if NB_ROUND
+    intersection_query<triangle_data,instancing,curve_data> it;
+    it.reset(r,as,mask);
+    while(it.next()){
+        if(it.get_candidate_intersection_type()==intersection_type::curve &&
+           accept_ribbon(b,it.get_candidate_instance_id(),it.get_candidate_primitive_id(),
+                          it.get_candidate_curve_parameter(),it.get_candidate_curve_distance()))
+            it.commit_curve_intersection();
+    }
+    ProjectHit h={};
+    h.type=it.get_committed_intersection_type();
+    if(h.type!=intersection_type::none){
+        h.distance=it.get_committed_distance();
+        h.instance_id=it.get_committed_instance_id();
+        h.primitive_id=it.get_committed_primitive_id();
+        if(h.type==intersection_type::curve) h.curve_parameter=it.get_committed_curve_parameter();
+        else h.triangle_barycentric_coord=it.get_committed_triangle_barycentric_coord();
+    }
+    return h;
+#else
     intersector<triangle_data,instancing,curve_data> tr;
     return tr.intersect(r,as,mask);
+#endif
 }
+
 inline float3x3 covectors(float3x3 a){
     float3 x=cross(a[1],a[2]);
     float d=dot(x,a[0]);
@@ -70,7 +115,12 @@ __attribute__((always_inline)) inline NodePoint project_point(thread const Scene
         q.localPosition=point.xyz;
         float3 ribbonAxis=safe_normalize(cross(tangent,q.wi));
         q.ribbonHeight=clamp(dot(q.p-point.xyz,ribbonAxis)/max(point.w,1.e-8f),-1.f,1.f);
+#if NB_ROUND
+        q.ng=q.wi;
+        q.n=q.local_n=safe_normalize(q.n*sqrt(max(0.f,1.f-q.ribbonHeight*q.ribbonHeight))+ribbonAxis*q.ribbonHeight);
+#else
         q.p=q.localPosition;
+#endif
         q.b=cross(q.n,tangent);q.t=tangent;
         float4 root=b.roots[2u*(mesh.channel+strand)];
         q.uv=root.xy;
@@ -124,6 +174,7 @@ inline float4 transparency(device const float4 *g,device const float4 *leaf,thre
     }
     return float4(max(trans,0.f),other);
 }
+// SHADOW_GRAPH
 inline float3 extinction(device const float4 *l,thread const float4 *reg){
     float density=max(0.f,reg[uint(l[1].w)].x);
     float3 color=max(0.f,reg[uint(l[1].y)].xyz);
@@ -175,30 +226,84 @@ __attribute__((noinline)) MediumSpan medium_span(thread const SceneBuffers &b,ui
     return result;
 }
 __attribute__((noinline)) float3 transmit_scene(SceneAS as,thread const SceneBuffers &b,ray r,float2 window,uint medium){
+#ifdef NB_REPLAY
+    if(b.variant==6u)return 1.f;
+#endif
+#if NB_QUERY
+    // For a scene without absorbing/scattering media, transmission is a
+    // product. Evaluate each candidate once, in traversal order. A path
+    // crossing more boundaries than the transparent limit is fully blocked.
+    intersection_query<triangle_data,instancing,curve_data> it;
+    intersection_params ip;
+    ip.force_opacity(forced_opacity::non_opaque);
+    it.reset(r,as,16u,ip);
+    float3 vis=1;
+    uint crossed=0u;
+    while(it.next()){
+        ProjectHit h={};
+        h.type=it.get_candidate_intersection_type();
+        h.instance_id=it.get_candidate_instance_id();
+        h.primitive_id=it.get_candidate_primitive_id();
+        ProjectMesh mesh=shape(b,h);
+        if(h.type==intersection_type::curve){
+            h.curve_parameter=it.get_candidate_curve_parameter();
+            h.distance=it.get_candidate_curve_distance();
+#if NB_ROUND
+            if(!accept_ribbon(b,h.instance_id,h.primitive_id,h.curve_parameter,h.distance))continue;
+#endif
+        }else{
+            h.triangle_barycentric_coord=it.get_candidate_triangle_barycentric_coord();
+            h.distance=it.get_candidate_triangle_distance();
+        }
+        if((mesh.flags&4u)||++crossed>uint(b.cam[7].x))return 0.f;
+        if(mesh.flags&8u)continue;
+        NodeRay info={};info.flags=2u;
+        auto q=project_point(b,h,r,info,window);
+        vis*=shadow_graph(b.programs+mesh.program,q);
+        if(maxc(vis)<1.e-6f)return 0.f;
+    }
+    return vis;
+#else
     // A shadow spawned inside a scattering region must traverse the remaining
     // distance in that region even when its very first crossing is an exit.
     float3 vis=1;float at=0;
     for(uint j=0;j<=uint(b.cam[7].x);++j){
-        auto hit=intersect_scene(as,r,16u);
+#ifdef NB_REPLAY
+        b.counts[0].y++;
+#endif
+        auto hit=intersect_scene(as,b,r,16u);
+#if NB_SCATTERING
         if(medium!=0xffffffffu){
             float distance=(hit.type==intersection_type::none?min(1.e4f,r.max_distance):hit.distance)-at;
             vis*=medium_span(b,medium,r.origin+r.direction*at,r.direction,max(0.f,distance),INFINITY).T;
         }
+#endif
         if(hit.type==intersection_type::none)return vis;
         auto mesh=shape(b,hit);
         if(!mesh.flags||(mesh.flags&4u))return 0.f;
+        if(!(mesh.flags&8u)){
         NodeRay info={};info.flags=2u;
+#ifdef NB_REPLAY
+        b.counts[0].z++;
+#endif
         auto q=project_point(b,hit,r,info,window);
         device const float4 *g=b.programs+mesh.program;
-        float4 values[NB_PROJECT_REGS];
-        auto leaf=node_eval(g,q,values);
-        if(mesh.flags&2u)medium=q.back||maxc(extinction(leaf,values))==0.f?0xffffffffu:hit.instance_id;
-        else vis*=transparency(g,leaf,values).xyz;
+        if(mesh.flags&16u)vis*=shadow_graph(g,q);
+#if NB_SHADOW_VM || NB_SCATTERING
+        else{
+            float4 values[NB_PROJECT_REGS];
+            auto leaf=node_eval(g,q,values);
+            if(mesh.flags&2u)medium=q.back||maxc(extinction(leaf,values))==0.f?0xffffffffu:hit.instance_id;
+            else vis*=transparency(g,leaf,values).xyz;
+        }
+#endif
         if(maxc(vis)<1.e-6f)return 0.f;
+        }
         at=hit.distance;r.min_distance=at+max(1.e-6f,at*8.f*FLT_EPSILON);
         if(r.min_distance>=r.max_distance)return vis;
     }
     return 0.f;
+#endif
 }
 inline float light_importance(constant LampData &l,float3 p){
     uint kind=uint(l.center.w);
@@ -341,7 +446,7 @@ __attribute__((noinline)) bool scatter_disk(SceneAS as,thread const SceneBuffers
     if(pdf<=0.f)return false;
     float3 out_p=p,out_n=n,weight=0;
     for(uint step=0;step<48u&&test.min_distance<test.max_distance;step++){
-        auto h=intersect_scene(as,test,63u);
+        auto h=intersect_scene(as,b,test,63u);
         if(h.type==intersection_type::none)break;
         test.min_distance=h.distance+max(1.e-7f,h.distance*4.f*FLT_EPSILON);
         if(h.instance_id!=owner)continue;
@@ -361,16 +466,12 @@ inline float3 clipped(float3 value,float threshold){
     float intensity=avg3(abs(value));
     return threshold>0.f && intensity>threshold?value*(threshold/intensity):value;
 }
-inline float bh_offset(float u){
-    // Invert the Blackman-Harris pixel filter CDF.
-    float lo=0.f,hi=1.f;
-    for(int i=0;i<11;++i){
-        float t=(lo+hi)*.5f;
-        float a=t*TAU_F;
-        float cdf=t+(-.48829f*sin(a)+.07064f*sin(2.f*a)-(.01168f/3.f)*sin(3.f*a))/(.35875f*TAU_F);
-        if(cdf<u)lo=t;else hi=t;
-    }
-    return (lo+hi)*.5f-.5f;
+// Reuse the renderer-core inverse CDF. The UI width is the support
+// radius of the Blackman-Harris window, e.g. 1.5 covers [-1.5,+1.5].
+inline float bh_offset(device const float *filter,float u){
+    float x=u*1023.f;
+    uint i=min(uint(x),1022u);
+    return mix(filter[i],filter[i+1],x-float(i))*(1.f/1.5f);
 }
 inline float2 pupil(float2 u,float4 controls){
     float blades=controls.y;
@@ -385,6 +486,67 @@ inline float3 visibility(SceneAS as,thread const SceneBuffers &b,float3 p,float3
     ray shadow(surface_offset(p,n,light.dir),light.dir,0.f,light.dist*.99995f);
     return transmit_scene(as,b,shadow,film,0xffffffffu);
 }
+#if NB_DEFER
+// One ticket per non-null surface bounce at most. Resolve in the same
+// pixel and bounce order without atomics. Alpha and AO stay independent.
+struct PendingLight {
+    packed_float3 origin;
+    float distance;
+    packed_float3 direction;
+    float limit;
+    packed_float3 power;
+    uint more;
+    float2 window;
+    float2 pad;
+};
+kernel void resolve_instanced(SceneAS as [[buffer(0)]],constant Batch &batch [[buffer(1)]],
+        constant float4 *cam [[buffer(2)]],constant LampData *lamps [[buffer(3)]],
+        device const ProjectMesh *geo [[buffer(4)]],device const ProjectPlacement *instances [[buffer(5)]],
+        device const Corner *corners [[buffer(6)]],device const float4 *points [[buffer(7)]],
+        device const float4 *roots [[buffer(8)]],device const float *arcs [[buffer(9)]],
+        device const float4 *channels [[buffer(10)]],device const float4 *programs [[buffer(11)]],
+        device const float *tables [[buffer(12)]],device Frame *film [[buffer(13)]],
+        device const PendingLight *pending [[buffer(17)]],uint2 xy [[thread_position_in_grid]]){
+    SceneBuffers b={cam,lamps,geo,instances,corners,points,roots,arcs,channels,programs,tables};
+    uint index=xy.y*batch.w+xy.x;
+    Frame sum=film[index];
+    for(uint j=0;j<uint(sum.ao.w);j++){
+        PendingLight ticket=pending[index+j*(batch.w*batch.h)];
+        ray r(float3(ticket.origin),float3(ticket.direction),0.f,ticket.distance);
+        float3 vis=transmit_scene(as,b,r,ticket.window,0xffffffffu);
+        sum.rgb.xyz+=clipped(float3(ticket.power)*vis,ticket.limit);
+    }
+    sum.ao.w=float(batch.sample+1u);
+    film[index]=sum;
+}
+#endif
+#if NB_WAVE
+// Each surviving path has at most one continuation. Keep the pixel sampler
+// attached to it. Neither queue order nor dispatch size affects its sequence.
+struct Continuation {
+    packed_float3 origin; uint index;
+    packed_float3 direction; uint seed;
+    packed_float3 weight; float minpdf;
+    packed_float3 radiance; float alpha;
+    packed_float3 previous; float pdf;
+    packed_float3 glow; float total;
+    packed_float3 emission; uint group;
+    packed_float3 ao; uint queued;
+    float2 window; uint mask,step;
+    uint flags,transparent,medium,pad;
+    uint4 depth;
+    float2 limits,padding;
+};
+static_assert(sizeof(Continuation)==192,"continuation stride");
+// Bin by shader before resuming paths. The rank within a bin is unique.
+kernel void order_paths(constant Batch &batch [[buffer(1)]],device const uint *active [[buffer(19)]],
+        device const uint *rank_and_bin [[buffer(22)]],device uint *order [[buffer(23)]],uint tid [[thread_position_in_grid]]){
+    if(tid>=active[batch.pad1])return;
+    uint word=rank_and_bin[tid],slot=word>>6u;
+    for(uint j=0;j<(word&63u);j++)slot+=active[16u+batch.pad1*64u+j];
+    order[slot]=tid;
+}
+#endif
 kernel void trace_instanced(SceneAS as [[buffer(0)]],constant Batch &batch [[buffer(1)]],
         constant float4 *cam [[buffer(2)]],constant LampData *lamps [[buffer(3)]],
         device const ProjectMesh *geo [[buffer(4)]],device const ProjectPlacement *instances [[buffer(5)]],
@@ -392,17 +554,46 @@ kernel void trace_instanced(SceneAS as [[buffer(0)]],constant Batch &batch [[buf
         device const float4 *roots [[buffer(8)]],device const float *arcs [[buffer(9)]],
         device const float4 *channels [[buffer(10)]],device const float4 *programs [[buffer(11)]],
         device const float *tables [[buffer(12)]],device Frame *film [[buffer(13)]],
-        constant uint *net [[buffer(14)]], uint2 xy [[thread_position_in_grid]]){
+        constant uint *net [[buffer(14)]],device const float *filter [[buffer(18)]],
+#if NB_DEFER
+        device PendingLight *pending [[buffer(17)]],
+#endif
+#if NB_WAVE
+        device atomic_uint *active [[buffer(19)]],device const Continuation *prev [[buffer(20)]],device Continuation *next [[buffer(21)]],
+        device uint *rank_and_bin [[buffer(22)]],device const uint *order [[buffer(23)]],
+#endif
+#ifdef NB_REPLAY
+        device RayRecord *records [[buffer(15)]],device uint4 *counts [[buffer(16)]],
+#endif
+        uint2 xy [[thread_position_in_grid]]){
     SceneBuffers b={cam,lamps,geo,instances,corners,points,roots,arcs,channels,programs,tables};
     uint index=xy.y*batch.w+xy.x;
+#ifdef NB_REPLAY
+    b.variant=batch.pad0;
+    b.counts=counts+index;
+    b.counts[0]=0u;
+#endif
+    uint first=0;
+#if NB_WAVE
+    uint stage=batch.pad1,tid=index;
+    if(stage){
+        if(tid>=atomic_load_explicit(active+stage,memory_order_relaxed))return;
+        tid=order[tid];
+        index=prev[tid].index;
+        xy=uint2(index%batch.w,index/batch.w);
+    }
+#endif
     Frame sum={};
     if(batch.sample>0u)sum=film[index];
+#if NB_DEFER
+    uint queued=0;
+#endif
     uint pixel=hash_u32(index^hash_u32(batch.seed));
     uint seed=hash_u32(pixel^hash_u32(batch.sample+1u));
     Sampler stream=sampler_new(xy.x,xy.y,batch.seed,batch.sample);
     float4 cameraSample=next4(stream,net);
     float2 jitter=cameraSample.xy;
-    float2 window=(float2(xy)+.5f+cam[7].w*float2(bh_offset(jitter.x),bh_offset(jitter.y)))/float2(batch.w,batch.h);
+    float2 window=(float2(xy)+.5f+cam[7].w*float2(bh_offset(filter,jitter.x),bh_offset(filter,jitter.y)))/float2(batch.w,batch.h);
     window.y=1.f-window.y;
     float2 plane=mix(cam[4].xy,cam[4].zw,window);
     float2 lens=pupil(cameraSample.zw,cam[9])*cam[2].w;
@@ -419,11 +610,54 @@ kernel void trace_instanced(SceneAS as [[buffer(0)]],constant Batch &batch [[buf
     float3 glow=0,previousP=0;
     float previousTotal=0,previousPdf=0;
     uint medium=0xffffffffu;
+#if NB_WAVE
+    if(stage){
+        Continuation task=prev[tid];
+        r=ray(float3(task.origin),float3(task.direction),task.limits.x,task.limits.y);
+        seed=task.seed;tp=task.weight;min_pdf=task.minpdf;
+        L=task.radiance;alpha=task.alpha;previousP=task.previous;previousPdf=task.pdf;
+        glow=task.glow;previousTotal=task.total;emission=task.emission;stream.group=task.group;
+        ao=task.ao;window=task.window;mask=task.mask;first=task.step;
+        info.flags=task.flags;info.transparent=task.transparent;medium=task.medium;info.depth=task.depth;
+#if NB_DEFER
+        queued=task.queued;
+#endif
+    }
+#endif
     float4 regs[NB_PROJECT_REGS];
-    for(uint step=0;step<96u;++step){
+    for(uint step=first;step<96u;++step){
         bool camera=mask==1u;
         float limit=info.depth.x?cam[8].y:cam[8].x;
-        auto h=intersect_scene(as,r,mask);
+        auto h=intersect_scene(as,b,r,mask);
+#ifdef NB_REPLAY
+        b.counts[0].x++;
+        if(h.type==intersection_type::curve)b.counts[0].w++;
+        if(!batch.pad0&&step<NB_REPLAY){
+            records[index+batch.w*batch.h*step]=RayRecord{float4(r.origin,r.min_distance),
+                float4(r.direction,r.max_distance),mask,h.type==intersection_type::none?0xffffffffu:uint(instances[h.instance_id].mesh),
+                uint(h.type==intersection_type::curve),info.flags};
+        }
+#endif
+#if NB_WAVE
+        if(stage==info.depth.x && h.type!=intersection_type::none && !(shape(b,h).flags&34u)){
+        uint bin=hash_u32(shape(b,h).program)&63u;
+        uint lanes=simd_sum(1u),offset=simd_prefix_exclusive_sum(1u);
+        uint dest=0;
+        if(simd_is_first())dest=atomic_fetch_add_explicit(active+stage+1,lanes,memory_order_relaxed);
+        dest=simd_broadcast_first(dest)+offset;
+        uint pending_count=0;
+#if NB_DEFER
+        pending_count=queued;
+#endif
+        next[dest]=Continuation{packed_float3(r.origin),index,packed_float3(r.direction),seed,
+            packed_float3(tp),min_pdf,packed_float3(L),alpha,packed_float3(previousP),previousPdf,
+            packed_float3(glow),previousTotal,packed_float3(emission),stream.group,packed_float3(ao),pending_count,
+            window,mask,step,info.flags,info.transparent,medium,0,info.depth,float2(r.min_distance,r.max_distance),float2(0)};
+        uint rank=atomic_fetch_add_explicit(active+16u+(stage+1u)*64u+bin,1u,memory_order_relaxed);
+        rank_and_bin[dest]=(rank<<6u)|bin;
+        return;
+        }
+#endif
         if(!camera&&previousTotal>0.f){
             float offset=max(0.f,dot(r.origin-previousP,r.direction));
             float end=h.type==intersection_type::none?INFINITY:offset+h.distance;
@@ -435,9 +669,15 @@ kernel void trace_instanced(SceneAS as [[buffer(0)]],constant Batch &batch [[buf
             break;
         }
         auto mesh=shape(b,h);
+#ifdef NB_REPLAY
+        if(batch.pad0==7u&&info.depth.x>=1u)break;
+        if(batch.pad0==8u&&h.type==intersection_type::curve)break;
+        if(batch.pad0==9u&&mesh.stride==0u&&uint(programs[mesh.program+11].x)>90u)break;
+#endif
         auto q=project_point(b,h,r,info,window);
         q.allowCaustics=mask==2u?cam[8].zw:float2(1);
         if(any(glow!=0.f))L+=tp*glow*h.distance;
+#if NB_SCATTERING
         if(medium!=0xffffffffu){
             float target=cam[7].y>0.f?-log(max(1.e-8f,1.f-random_f(seed))):INFINITY;
             auto span=medium_span(b,medium,r.origin,r.direction,h.distance,target);
@@ -455,6 +695,7 @@ kernel void trace_instanced(SceneAS as [[buffer(0)]],constant Batch &batch [[buf
             }
             tp*=span.T;
         }
+#endif
         device const float4 *g=programs+mesh.program;
         device const float4 *leaf=node_eval(g,q,regs);
         if(mesh.flags&2u){
@@ -522,8 +763,16 @@ kernel void trace_instanced(SceneAS as [[buffer(0)]],constant Batch &batch [[buf
             float3 bsdf=eval.xyz;
             if(info.depth.x<uint(cam[6].x))bsdf*=pair_balance(lamp.pdf,eval.w);
             if(maxc(bsdf)>0.f){
+#if NB_DEFER
+                if(lamp.shadow){
+                    uint slot=index+(queued++)*(batch.w*batch.h);
+                    pending[slot]=PendingLight{packed_float3(surface_offset(p,ng,lamp.dir)),lamp.dist*.99995f,
+                        packed_float3(lamp.dir),limit,packed_float3(tp*bsdf*lamp.le),0u,window,float2(0)};
+                }else L+=clipped(tp*bsdf*lamp.le,limit);
+#else
                 float3 vis=visibility(as,b,p,ng,lamp,window);
                 L+=clipped(tp*bsdf*lamp.le*vis,limit);
+#endif
             }
         }
         if(info.depth.x>=uint(cam[6].x))break;
@@ -549,5 +798,48 @@ kernel void trace_instanced(SceneAS as [[buffer(0)]],constant Batch &batch [[buf
     if(all(isfinite(L)))sum.rgb+=float4(L,alpha);
     sum.emit+=float4(emission,1);
     sum.ao+=float4(ao,1);
+#if NB_DEFER
+    sum.ao.w=float(queued);
+#endif
+#ifdef NB_REPLAY
+    if(batch.pad0){b.counts[0]=as_type<uint4>(sum.rgb);return;}
+#endif
     film[index]=sum;
 }
+#ifdef NB_REPLAY
+// mode 1: camera, 2: camera meshes, 3: camera meshes with single placement,
+// 4: path intersections, 5: same plus surface inputs and graph evaluation.
+// Accumulate enough of every result to keep the operations observable.
+kernel void replay_instanced(SceneAS as [[buffer(0)]],constant Batch &batch [[buffer(1)]],
+        constant float4 *cam [[buffer(2)]],constant LampData *lamps [[buffer(3)]],
+        device const ProjectMesh *geo [[buffer(4)]],device const ProjectPlacement *instances [[buffer(5)]],
+        device const Corner *corners [[buffer(6)]],device const float4 *points [[buffer(7)]],
+        device const float4 *roots [[buffer(8)]],device const float *arcs [[buffer(9)]],
+        device const float4 *channels [[buffer(10)]],device const float4 *programs [[buffer(11)]],
+        device const float *tables [[buffer(12)]],device float4 *result [[buffer(16)]],
+        device const RayRecord *records [[buffer(15)]],uint2 xy [[thread_position_in_grid]]){
+    SceneBuffers b={cam,lamps,geo,instances,corners,points,roots,arcs,channels,programs,tables};
+    uint index=xy.y*batch.w+xy.x;
+    float4 sum=0;
+    uint mode=batch.pad0;
+    float4 regs[NB_PROJECT_REGS];
+    for(uint step=0;step<NB_REPLAY;step++){
+        RayRecord rec=records[index+batch.w*batch.h*step];
+        if(!rec.mask)break;
+        if(mode<=3u&&(rec.mask!=1u||(rec.shape!=0xffffffffu&&(geo[rec.shape].flags&2u))))continue;
+        ray r(rec.origin.xyz,rec.direction.xyz,rec.origin.w,rec.direction.w);
+        auto h=intersect_scene(as,b,r,mode==2u?64u:mode==3u?128u:rec.mask);
+        if(h.type==intersection_type::none){if(mode<=3u)break;continue;}
+        sum+=float4(h.distance,float(h.instance_id),float(h.type==intersection_type::curve),1);
+        if(mode<=3u)break;
+        if(mode==5u){
+            NodeRay info={};info.flags=rec.flags;
+            auto q=project_point(b,h,r,info,(float2(xy)+.5f)/float2(batch.w,batch.h));
+            device const float4 *g=programs+shape(b,h).program;
+            auto leaf=node_eval(g,q,regs);
+            sum.xy+=regs[uint(leaf[1].y)].xy;
+        }
+    }
+    result[index]=sum;
+}
+#endif

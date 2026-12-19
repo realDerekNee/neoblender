@@ -51,13 +51,13 @@ def accept(series, linear, equivalent_transport):
     }
 
 
-def sweep(key, snapshot, first, prefix):
-    result = compare(key, snapshot, first, "c" + first)
+def sweep(key, snapshot, first, prefix, cycles_prefix=""):
+    result = compare(key, snapshot, first, "c" + first, cycles_prefix)
     if result["geometry"] != result["cycles_geometry"]:
         raise ValueError("primitive count mismatch")
     settings = result["settings"]
     w, h = settings["res"]
-    cdir = BASE / "main" / key / "cycles"
+    cdir = BASE / (cycles_prefix + "main") / key / "cycles"
     base = ROOT / "r4"
     source = read(base / snapshot / key)
     graph = json.loads((base / snapshot / key / "native.json").read_text())
@@ -104,7 +104,8 @@ def sweep(key, snapshot, first, prefix):
             if rec["sha256"] != source["sha256"] or rec["key"] != key:
                 raise ValueError("asset mix")
         if (
-            n["args"]["source"] != snapshot
+            n.get("replay") is not None
+            or n["args"]["source"] != snapshot
             or p["args"]["source"] != tag
             or (n["spp"], n["seed"], n["width"], n["height"]) != (spp, seed, w, h)
         ):
@@ -229,8 +230,9 @@ if __name__ == "__main__":
     parser.add_argument("first")
     parser.add_argument("prefix")
     parser.add_argument("output", type=Path)
+    parser.add_argument("--cycles-prefix", default="")
     args = parser.parse_args()
-    info = sweep(args.key, args.snapshot, args.first, args.prefix)
+    info = sweep(args.key, args.snapshot, args.first, args.prefix, args.cycles_prefix)
     export(info, args.output)
     print(
         args.key,

@@ -20,13 +20,50 @@ if (
     raise RuntimeError("project load failed")
 opened = time.perf_counter()
 alpha = bpy.context.scene.render.film_transparent
-from node_graph import Compiler, pointiness
-from materials import active, source, color
 from config import out, sc
+from materials import active, color, source
+from node_graph import Compiler, pointiness
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+if req.get("pillow"):
+    sys.path.append(req["pillow"])
+from export_cache import AtlasWriter, link_snapshot, patch_scene, placement_edits
+
+base = Path(req["base"]) if req.get("base") else None
+atlas = AtlasWriter(out, bpy.app.build_hash.decode(), base)
+parts = {}
+
+
+def timed(fn):
+    def measured(*args):
+        t = time.perf_counter()
+        result = fn(*args)
+        parts[fn.__name__] = parts.get(fn.__name__, 0) + time.perf_counter() - t
+        return result
+
+    return measured
 
 
 class Surface(Compiler):
     instanced = True
+
+    def image_layout(self, im):
+        return atlas.layout(im)
+
+    def image(self, n, uv, alpha):
+        im = n.image
+        if im and incremental:
+            index, padded, packed = previous["images"][im.name_full]
+            images[im.as_pointer(), packed] = (index, padded)
+        result = super().image(n, uv, alpha)
+        if im:
+            packed = not self.image_layout(im)[2]
+            index, padded = images[im.as_pointer(), packed]
+            controls["images"][im.name_full] = (index, padded, packed)
+        return result
+
+    def store_image(self, *args):
+        atlas.store(*args)
 
 
 def data(items, field, n=1, dtype=np.float32):
@@ -52,17 +89,119 @@ materials = []
 assets = []
 lamps = []
 warnings = []
-stats = dict(
-    degenerate=0,
-    points=0,
-    corners=0,
-    extra=0,
-    strands=0,
-    triangles=0,
-    expanded=0,
-    placements=0,
-)
+stats = {
+    "degenerate": 0,
+    "points": 0,
+    "corners": 0,
+    "extra": 0,
+    "strands": 0,
+    "triangles": 0,
+    "expanded": 0,
+    "placements": 0,
+}
 seen = {}
+
+
+edits = req.get("edits") or {}
+incremental = req.get("incremental", False)
+controls = {
+    "images": {},
+    "lights": [],
+    "materials": {},
+    "lens": sc.camera.data.lens,
+    "version": bpy.app.build_hash.decode(),
+}
+if incremental:
+    previous = json.loads((base / "controls.json").read_text())
+    snapshot = json.loads((base / "native.json").read_text())
+    if (
+        previous["version"] != controls["version"]
+        or snapshot["frame"] != sc.frame_current
+    ):
+        raise ValueError("renderer or frame changed, capture again")
+    if any(
+        bpy.data.images.get(key) and bpy.data.images[key].is_dirty
+        for key in previous["images"]
+    ):
+        raise ValueError("dirty pixels")
+
+
+def set_controls():
+    if not isinstance(edits, dict) or set(edits) - {
+        "lens",
+        "lights",
+        "materials",
+        "locations",
+    }:
+        raise ValueError("unsupported incremental edit")
+    for name, xyz in edits.get("locations", {}).items():
+        o = bpy.data.objects[name]
+        if (
+            o.type != "MESH"
+            or o.parent
+            or o.children
+            or o.constraints
+            or o.particle_systems
+            or o.modifiers
+            or o.animation_data
+            or o.data.shape_keys
+            or o.library
+            or o.is_instancer
+            or any(
+                not isinstance(u, (bpy.types.Collection, bpy.types.Scene))
+                for u in bpy.data.user_map(subset=[o])[o]
+            )
+        ):
+            raise ValueError("dependent geometry requires full capture")
+        o.location = xyz
+    if "lens" in edits:
+        sc.camera.data.lens = float(edits["lens"])
+    for name, energy in edits.get("lights", {}).items():
+        bpy.data.lights[name].energy = float(energy)
+    for change in edits.get("materials", []):
+        m = bpy.data.materials[change["name"]]
+        socket = m.node_tree.nodes[change["node"]].inputs[change["socket"]]
+        if socket.is_linked or socket.type != "VALUE":
+            raise ValueError("expected an unlinked numeric socket")
+        socket.default_value = float(change["value"])
+
+
+def update_snapshot(dg, cam):
+    moved = edits.get("locations", {})
+    locations = {}
+    if edits.get("lights") or moved:
+        for item in dg.object_instances:
+            if not item.show_self:
+                continue
+            if edits.get("lights") and item.object.type == "LIGHT":
+                lamp(item.object, item.matrix_world)
+            name = item.object.name_full
+            if name in moved:
+                if item.is_instance or name in locations:
+                    raise ValueError("instanced geometry requires full capture")
+                locations[name] = list(item.matrix_world.translation)
+    if locations.keys() != moved.keys():
+        raise ValueError("missing moved object")
+    if edits.get("lights"):
+        if [a[0] for a in controls["lights"]] != [a[0] for a in previous["lights"]]:
+            raise ValueError("lamp order changed")
+    else:
+        lamps.extend(snapshot["lamps"])
+    for change in edits.get("materials", []):
+        program(bpy.data.materials[change["name"]].evaluated_get(dg))
+    if atlas.written or atlas.hits:
+        raise ValueError("changed texture set, capture again")
+    delta = patch_scene(snapshot, cam, lamps, programs)
+    if locations:
+        columns = placement_edits(base, snapshot["assets"], locations)
+        if columns:
+            delta["locations"] = columns
+    if not delta:
+        raise ValueError("edit had no effect")
+    parts["change"] = link_snapshot(base, out, delta)
+    stats.clear()
+    stats.update(snapshot["stats"])
+    warnings.extend(snapshot["notes"])
 
 
 def visibility(o):
@@ -74,11 +213,21 @@ def visibility(o):
     )
 
 
+@timed
 def program(mat):
     key = mat.name_full
     if key not in programs:
         c = Surface(out, images)
         s = c.compile(target(mat), mat)
+        controls["materials"][key] = [
+            [n.name, j, v.name, v.default_value]
+            for n in mat.node_tree.nodes
+            for j, v in enumerate(n.inputs)
+            if v.type == "VALUE"
+            and not v.is_linked
+            and v.enabled
+            and hasattr(v, "default_value")
+        ][:20]
         s.update(channels=c.channels, name=key)
         programs[key] = s
         print(
@@ -131,6 +280,35 @@ def channel(mesh, kind, name, corners, ix):
     return np.zeros((len(ix), 4), np.float32)
 
 
+def mikk_on_render_triangles(p, vertex_ids, normals, tex):
+    """Mikk on Blender's own evaluated loop triangles for ngons.
+    Only the tangent input is expanded. The exported geometry stays untouched.
+    """
+    temp = bpy.data.meshes.new("NB evaluated tangent inputs")
+    try:
+        n = len(vertex_ids)
+        temp.vertices.add(len(p))
+        temp.vertices.foreach_set("co", p.ravel())
+        temp.loops.add(n)
+        temp.loops.foreach_set(
+            "vertex_index", vertex_ids.astype(np.int32, copy=False).ravel()
+        )
+        temp.polygons.add(n // 3)
+        temp.polygons.foreach_set("loop_start", np.arange(0, n, 3, dtype=np.int32))
+        temp.polygons.foreach_set("use_smooth", np.ones(n // 3, dtype=bool))
+        temp.update(calc_edges=True)
+        layer = temp.uv_layers.new(name="render map", do_init=False)
+        layer.data.foreach_set("uv", tex.ravel())
+        temp.normals_split_custom_set(normals)
+        temp.calc_tangents(uvmap=layer.name)
+        return np.column_stack(
+            (data(temp.loops, "tangent", 3), data(temp.loops, "bitangent_sign"))
+        )
+    finally:
+        bpy.data.meshes.remove(temp)
+
+
+@timed
 def mesh_object(o, mesh):
     tris = mesh.loop_triangles
     if not tris:
@@ -185,9 +363,11 @@ def mesh_object(o, mesh):
                     )
                 )
                 m["node_instance"][10][3] = 1.0
-            except RuntimeError:
-                warnings.append([mesh.name, "UV derivative tangent"])
-                values = None
+            except RuntimeError as error:
+                print("TANGENT", mesh.name, str(error), flush=True)
+                values = mikk_on_render_triangles(p, cn[idx], normals[idx], tex)
+                m["node_instance"][10][3] = 1.0
+                parts["tangent_fallbacks"] = parts.get("tangent_fallbacks", 0) + 1
         else:
             values = None
         if values is not None:
@@ -206,14 +386,14 @@ def mesh_object(o, mesh):
         ).tofile(geom)
         ids.append(len(assets))
         assets.append(
-            dict(
-                name=o.name,
-                mat=len(materials) - 1,
-                base=stats["corners"],
-                count=n // 3,
-                stride=0,
-                channel=stats["extra"],
-            )
+            {
+                "name": o.name,
+                "mat": len(materials) - 1,
+                "base": stats["corners"],
+                "count": n // 3,
+                "stride": 0,
+                "channel": stats["extra"],
+            }
         )
         stats["extra"] += n * len(m["channels"])
         stats["corners"] += n
@@ -221,6 +401,7 @@ def mesh_object(o, mesh):
     return ids
 
 
+@timed
 def paths(o, ps):
     s = ps.settings
     md = next(
@@ -327,6 +508,13 @@ def paths(o, ps):
                             )
                             for i in ids
                         ]
+                        # Legacy emitter MCol RNA returns normalized sRGB bytes.
+                        # Attribute sockets consume scene-linear vertex colours.
+                        rgb = root[:, 4:7]
+                        rgb[:] = np.where(
+                            rgb <= 0.04045, rgb / 12.92, ((rgb + 0.055) / 1.055) ** 2.4
+                        )
+                        root[:, 7] = 1
                     elif begin == first:
                         warnings.append([o.name, "missing strand color", name])
         # Preserve the original strand indices, including empty cache paths.
@@ -344,20 +532,21 @@ def paths(o, ps):
     if total:
         index = len(assets)
         assets.append(
-            dict(
-                name=s.name,
-                mat=len(materials) - 1,
-                base=stats["points"],
-                count=total,
-                stride=stride,
-                channel=stats["strands"],
-            )
+            {
+                "name": s.name,
+                "mat": len(materials) - 1,
+                "base": stats["points"],
+                "count": total,
+                "stride": stride,
+                "channel": stats["strands"],
+            }
         )
         place([index], np.eye(4), o, 0)
         stats["strands"] += total
         stats["points"] += total * stride
 
 
+@timed
 def place(ids, matrix, o, rnd):
     if not ids:
         return
@@ -399,6 +588,7 @@ def lamp(o, m):
     if k == 0 and light.shape in ("DISK", "ELLIPSE"):
         k = 4
     if max(rgb) > 0:
+        controls["lights"].append([light.name_full, light.energy])
         lamps.append(
             [
                 [*m.translation, k],
@@ -476,9 +666,16 @@ class Export(bpy.types.RenderEngine):
     bl_label = "Native instance capture"
 
     def render(self, dg):
+        global complete
         try:
             assert dg.mode == "RENDER"
+            parts["depsgraph"] = time.perf_counter() - opened
             cam = camera(dg.scene_eval.camera)
+            if incremental:
+                update_snapshot(dg, cam)
+                self.end_result(self.begin_result(0, 0, 1, 1))
+                complete = True
+                return
             for i in dg.object_instances:
                 o = i.object
                 if i.show_particles:
@@ -509,51 +706,63 @@ class Export(bpy.types.RenderEngine):
                 elif o.type in ("VOLUME", "POINTCLOUD", "CURVES", "META"):
                     raise ValueError(o.type)
             flush()
-            scene = dict(
-                basis="catmull_rom",
-                assets=assets,
-                materials=materials,
-                lamps=lamps,
-                stats=stats,
-                camera=cam,
-                notes=warnings,
-                frame=sc.frame_current,
-                width=sc.render.resolution_x,
-                height=sc.render.resolution_y,
-                atlas_bytes=sum(size * 16 for _, size in images.values()),
-            )
+            scene = {
+                "basis": "catmull_rom",
+                "assets": assets,
+                "materials": materials,
+                "lamps": lamps,
+                "stats": stats,
+                "camera": cam,
+                "notes": warnings,
+                "frame": sc.frame_current,
+                "width": sc.render.resolution_x,
+                "height": sc.render.resolution_y,
+                "atlas_bytes": sum(size * 16 for _, size in images.values()),
+            }
+            (out / "controls.json").write_text(json.dumps(controls, allow_nan=False))
             (out / "native.json").write_text(json.dumps(scene, allow_nan=False))
             self.end_result(self.begin_result(0, 0, 1, 1))
-        except Exception:
+            complete = True
+        except Exception:  # noqa: BLE001 - bpy swallows callback errors. Check completion below.
             traceback.print_exc()
             print("failed", stats, flush=True)
 
 
+complete = False
 records = []
 sc.render.use_compositing = False
 sc.render.film_transparent = alpha
 bpy.utils.register_class(Export)
 sc.render.engine = Export.bl_idname
-with (
-    (out / "corners.bin").open("wb") as geom,
-    (out / "channels.bin").open("wb") as extra,
-    (out / "points.bin").open("wb") as points,
-    (out / "roots.bin").open("wb") as roots,
-    (out / "arcs.bin").open("wb") as intercept,
-    (out / "instances.bin").open("wb") as transforms,
-):
+set_controls()
+if incremental:
     bpy.ops.render.render()
-if not (out / "native.json").is_file():
+else:
+    with (
+        (out / "corners.bin").open("xb") as geom,
+        (out / "channels.bin").open("xb") as extra,
+        (out / "points.bin").open("xb") as points,
+        (out / "roots.bin").open("xb") as roots,
+        (out / "arcs.bin").open("xb") as intercept,
+        (out / "instances.bin").open("xb") as transforms,
+    ):
+        bpy.ops.render.render()
+if (
+    not complete
+    or not (out / ("delta.json" if incremental else "native.json")).is_file()
+):
     raise RuntimeError("incomplete export")
 print(
     "RESULT",
     json.dumps(
-        dict(
-            stats=stats,
-            seconds=time.perf_counter() - start,
-            open_ms=1000 * (opened - start),
-            notes=warnings,
-        )
+        {
+            "stats": stats,
+            "atlas": atlas.finish(),
+            "parts": parts,
+            "seconds": time.perf_counter() - start,
+            "open_ms": 1000 * (opened - start),
+            "notes": warnings,
+        }
     ),
     flush=True,
 )
