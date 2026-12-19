@@ -25,7 +25,7 @@ def trial(group, tag, cmd, params, image, ref):
     log = out / f"{tag}.log"
     env = {k: v for k, v in os.environ.items() if not k.startswith(("NB_", "BENCH_", "HB_"))}
     env.update({k: str(v) for k, v in params.items()})
-    env.update(PHYS_HDR=str(raw), NB_BENCH_MEASURE_LAUNCH="1")
+    env.update(NB_PHYSICS_REFERENCE="1", PHYS_HDR=str(raw), NB_BENCH_MEASURE_LAUNCH="1")
     if raw.exists():
         raw.unlink()
     job = locked(cmd, env=env, capture_output=True, text=True)
@@ -46,6 +46,7 @@ def trial(group, tag, cmd, params, image, ref):
     )
     records[tag] = {
         "scene": group,
+        "NB_PHYSICS_REFERENCE": 1,
         "trial": tag,
         "ref_mean": truth.mean(),
         "mean": avg.mean(),
@@ -120,17 +121,20 @@ def production():
         for k in range(meta["parts"]):
             a = np.fromfile(p / f"cycles_512r.{k}.linear", "<f8").reshape(*ref.shape[:2], 4)
             ref += a[::-1, :, :3] / meta["chunks"]
-        job = json.loads((p / "neo_128.json").read_text())
-        job.update(tag="integrated_energy", runs=1)
-        cmd = [PROBES / "production", json.dumps(job)]
-        trial(
-            name,
-            name + "128",
-            cmd,
-            {"NB_RENDER_CORE": 1, "NB_ADAPTIVE": 0, "RAYON_NUM_THREADS": 5},
-            [p / "neo_128.png", p / "integrated_energy.png"],
-            ref,
-        )
+        for path in sorted(p.glob("neo_[0-9]*.json")):
+            job = json.loads(path.read_text())
+            suffix = path.stem.removeprefix("neo_")
+            tag = "integrated_energy_" + suffix
+            job.update(tag=tag, runs=1)
+            cmd = [PROBES / "production", json.dumps(job)]
+            trial(
+                name,
+                name + suffix,
+                cmd,
+                {"NB_RENDER_CORE": 1, "NB_ADAPTIVE": 0, "RAYON_NUM_THREADS": 5},
+                [path.with_suffix(".png"), p / (tag + ".png")],
+                ref,
+            )
 
 
 if __name__ == "__main__":

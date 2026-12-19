@@ -71,7 +71,7 @@ def inside(args, owner=None):
         if busy:
             print("Discard: other processes", busy, file=sys.stderr)
             return 75
-        print(time.strftime("%FT%T"), "lock", owner, Path(args[0]).name, file=sys.stderr, flush=True)
+        print(time.strftime("%FT%T"), "lock", owner, Path(args[0]).name, "NB_PHYSICS_REFERENCE", os.getenv("NB_PHYSICS_REFERENCE", "0"), file=sys.stderr, flush=True)
         if os.environ.get("NB_BENCH_MEASURE_LAUNCH") == "1":
             os.environ["NB_BENCH_LAUNCH_NS"] = str(time.time_ns())
         with subprocess.Popen(args, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True) as job:
@@ -107,6 +107,7 @@ def production():
         print(result.stdout)
         return result.returncode
 
+    os.environ["NB_PHYSICS_REFERENCE"] = "1"
     quiet.main = guard
     del sys.argv[1]
     run.main()

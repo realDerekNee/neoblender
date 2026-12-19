@@ -16,6 +16,7 @@ BASE = REPORT / "round1/eq5"
 BIN = ROOT / "target/intbin/gpu_bench"
 SEEDS = [365, 2027, 7919]
 FLAGS = {
+    "NB_PHYSICS_REFERENCE": 1,
     "NB_WAVEFRONT": 1,
     "NB_RENDER_CORE": 1,
     "NB_DENOISER": "quality",

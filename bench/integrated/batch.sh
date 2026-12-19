@@ -14,7 +14,7 @@ echo "$(date) start $group lock=$PPID"
 case $group in
     linear) "$py" "$here/energy.py" "$round" stills ;;
     linear-rest) "$py" "$here/energy.py" "$round" volume production ;;
-    physics) "$py" "$here/physical.py" "$round" metal metal-sharp motion ;;
+    physics) "$py" "$here/physical.py" "$round" metal metal-sharp metal-reference motion ;;
     products) "$py" "$here/stills.py" "$round" core cycles fixed128 ;;
     actual) "$py" "$here/stills.py" "$round" actual ;;
     speaker) "$py" "$here/stills.py" "$round" fixed256 ;;

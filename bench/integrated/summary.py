@@ -155,14 +155,42 @@ def aggregate(rows, physics=None, stability=None):
     }
 
 
+def reference_checks(base, rows):
+    probes = read_csv(base / "physics/metal-reference.csv")
+    if len(probes) != 45 or len({r["check"] for r in probes}) != 45:
+        return None
+    if not all(r["passed"] == "True" and r["run"] == "metal-reference" for r in probes):
+        return False
+    # Require signed energy reports for every selected still. A missing
+    # probe or a replay made with a different setting cannot certify it.
+    energy = {x["trial"]: x for x in read_csv(base / "linear/energy.csv")}
+    for r in rows:
+        scene = r["scene"]
+        if scene == "film":
+            continue
+        if scene in SCENES or scene == "water":
+            seeds = (42, 171, 353) if scene == "water" else SEEDS
+            keys = [f"{scene}-{r['recipe']}-{seed}" for seed in seeds]
+        elif scene == "volume":
+            keys = ["volume"]
+        else:
+            keys = [scene + r["recipe"].removeprefix("neo_")]
+        for key in keys:
+            x = energy.get(key)
+            if not x or x.get("NB_PHYSICS_REFERENCE") != "1":
+                return None
+            if int(x["nonfinite"]) or not all(math.isfinite(float(x[k])) for k in ("mean_pct", "worst_pct")):
+                return False
+    return True
+
+
 def main(base):
     rows = list(score(base))
     with (base / "summary.csv").open("w") as f:
         w = csv.DictWriter(f, fieldnames=rows[0].keys())
         w.writeheader()
         w.writerows(rows)
-    checks = read_csv(base / "physics/metal.csv")
-    energy = all(c["passed"] == "True" for c in checks) if len(checks) == 45 else None
+    energy = reference_checks(base, rows)
     motion = read(base / "physics/motion/video-denoise/summary.json")
     film = read(base / "film/stability.json")
     diagnostic = read(base / "film/stability-native.json")

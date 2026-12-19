@@ -1,6 +1,7 @@
 """Replay the physics team's frozen probes on a disposable copy of this branch."""
 
 import argparse
+import importlib
 import io
 import json
 import os
@@ -84,13 +85,13 @@ def binary(name):
     return WORK / name
 
 
-def primary(dest, gpu, sharp=False):
+def primary(dest, gpu, sharp=False, reference=False):
     sys.path.insert(0, str(PKG))
     from fixtures import build
     from score import metrics, save
 
     device = "metal" if gpu else "cpu"
-    suite = device + ("-sharp" if sharp else "")
+    suite = device + ("-sharp" if sharp else "-reference" if reference else "")
     path = dest / suite / "candidate"
     path.mkdir(parents=True, exist_ok=True)
     inputs = build()
@@ -101,6 +102,8 @@ def primary(dest, gpu, sharp=False):
     env.update(RAYON_NUM_THREADS="5")
     if gpu:
         env.update(NB_RENDER_CORE="1", NB_WAVEFRONT="1")
+    if reference:
+        env.update(NB_PHYSICS_REFERENCE="1")
     if sharp:
         env.update(NB_CAUSTICS_SHARP="1", NB_CAUSTICS_DELTA="1")
     (path / "settings.json").write_text(json.dumps({k: v for k, v in env.items() if k.startswith("NB_")}))
@@ -125,6 +128,7 @@ def motion(dest):
         cmd = binary(("video-10x" if name == "radius0" else name) + "-motion")
         env = {k: v for k, v in os.environ.items() if not k.startswith(("NB_", "HB_"))}
         env.update(
+            NB_PHYSICS_REFERENCE="1",
             PHYS_SPEC=f"{radius},queue1",
             NB_VIDEO_DENOISE="temporal",
             NB_VIDEO_RGB="1",
@@ -194,7 +198,9 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("round")
     parser.add_argument(
-        "commands", nargs="+", choices=["build", "cpu", "metal", "motion", "cpu-sharp", "metal-sharp"]
+        "commands",
+        nargs="+",
+        choices=["build", "cpu", "metal", "motion", "cpu-sharp", "metal-sharp", "cpu-reference", "metal-reference"]
     )
     args = parser.parse_args()
     dest = REPORT / "integrated" / args.round / "physics"
@@ -203,7 +209,8 @@ if __name__ == "__main__":
     for action in args.commands:
         if action == "build":
             prepare()
+            importlib.invalidate_caches()
         elif action == "motion":
             motion(dest)
         else:
-            primary(dest, action.startswith("metal"), action.endswith("-sharp"))
+            primary(dest, action.startswith("metal"), action.endswith("-sharp"), action.endswith("-reference"))

@@ -35,6 +35,7 @@ def render(args, log, **extra):
     env = dict(
         os.environ,
         NB_RENDER_CORE="1",
+        NB_PHYSICS_REFERENCE="1",
         NB_WAVEFRONT="1",
         NB_ADAPTIVE="0",
         NB_DENOISER="quality",
@@ -65,6 +66,7 @@ def run():
     (dest / "native.json").write_text(
         json.dumps(
             {
+                "NB_PHYSICS_REFERENCE": 1,
                 "trace_ms": float(row[3]),
                 "denoise_ms": float(row[4]),
                 "ms": float(row[6]),

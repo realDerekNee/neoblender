@@ -18,6 +18,14 @@ class Integration(unittest.TestCase):
             {"FC_FIXED_LOBES": "9", "FC_RECT_ENTRIES": "10", "FC_MESH_VOLUME": "11", "FC_TABLE": "15"},
         )
 
+    def test_new_constants_and_history_have_independent_storage(self):
+        for feature, index in (("RECT_PROJECTED", 12), ("PATH_FEATURES", 13)):
+            self.assertIn(f"FC_{feature} [[function_constant({index})]]", metal)
+        self.assertIn("p.flight_guide != 0u", metal)
+        self.assertIn("params.flight_guide = 1;", host)
+        self.assertNotIn("guide_mode |= 0x200;", host)
+        self.assertIn("flight_guide", metal.split("struct Params {", 1)[1].split("};", 1)[0])
+
     def test_distinct_repair_and_caustic_bits(self):
         self.assertIn("0x1_1000", host)
         self.assertIn("0x400 | 0x8000", host)
@@ -35,6 +43,7 @@ class Integration(unittest.TestCase):
             "fast_gi",
             "packed_refine",
             "replay_offset",
+            "flight_guide",
         ]
         offsets = [params.index(key) for key in order]
         self.assertEqual(offsets, sorted(offsets))

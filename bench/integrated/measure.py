@@ -24,6 +24,8 @@ def load(file):
 
 def result(p, ref):
     record = load(p)
+    if record["flags"] and record["flags"].get("NB_PHYSICS_REFERENCE") != 1:
+        raise ValueError(f"mixed physical modes in {p}")
     row = record["row"]
     assert row["device"].lower() == "metal" and row["warm_ms"] > 0
     assert digest(row["png"]) == record["png_sha256"] and digest(ref) == record["ref_sha256"]

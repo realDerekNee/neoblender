@@ -39,6 +39,7 @@ def movie():
         os.environ,
         NEOBLENDER_DAEMON="0",
         NB_RENDER_CORE="1",
+        NB_PHYSICS_REFERENCE="1",
         NB_WAVEFRONT="1",
         NB_VIDEO_DENOISE="temporal",
         NB_VIDEO_RGB="1",
@@ -69,6 +70,7 @@ def movie():
     assert d["temporal_keys"] + d["temporal_interiors"] + d["static_reuse_frames"] == 181
     row["binary_sha256"] = digest(cli)
     row["movie_sha256"] = digest(dest)
+    row["NB_PHYSICS_REFERENCE"] = 1
     (out / "temporal.json").write_text(json.dumps(row, indent=2))
     print(d["ms"], flush=True)
 
