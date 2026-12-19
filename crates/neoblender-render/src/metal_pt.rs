@@ -3470,23 +3470,64 @@ fn render_attempt(
         } else {
             None
         };
-        let studio = transport_eligible && studio_scene;
+        // Mirror-only specialization of the fused walk. It has its own
+        // PSO and never shares a photon table or a guide with the glass paths.
+        let plane = if core
+            && ctx.sharp_caustics
+            && ctx.delta_glass
+            && !has_transmission
+            && !has_volume
+            && !has_transparent
+            && !train
+            && !raster
+            && !textured
+            && plan.is_none()
+            && npx == film_npx
+            && !profile_passes
+            && !needs_source_query(cam.eye)
+            && neoblender_ir::envvar::var("CAUSTICS_MIRROR").as_deref() != Ok("0")
+        {
+            caustics::mirror_plane(&params, tris, &mats, &lights, spp)
+        } else {
+            None
+        };
+        let mirror = plane.is_some();
+        let studio = mirror || (transport_eligible && studio_scene);
+        let directions = !mirror && studio && neoblender_ir::envvar::var("CAUSTICS_DIRECTIONS").as_deref() == Ok("1");
         let eye = if studio {
-            if neoblender_ir::envvar::var("CAUSTICS_FINE").as_deref() == Ok("1") {
+            if let Some(nh) = plane {
+                params.glass_guide = nh;
+            }
+            if !mirror && neoblender_ir::envvar::var("CAUSTICS_FINE").as_deref() == Ok("1") {
                 params.guide_mode |= 1;
             }
-            static STUDIO: OnceLock<Result<Pso, String>> = OnceLock::new();
-            if neoblender_ir::envvar::var("CAUSTICS_STRATIFY").as_deref() == Ok("1") {
+            static STUDIO: [OnceLock<Result<Pso, String>>; 3] = [const { OnceLock::new() }; 3];
+            if !mirror && neoblender_ir::envvar::var("CAUSTICS_STRATIFY").as_deref() == Ok("1") {
                 params.guide_mode |= 0x20;
             }
             eprintln!(
-                "caustic-eye: studio lights={} aperture={}",
+                "caustic-eye: {} lights={} aperture={}",
+                if mirror { "mirror" } else { "studio" },
                 lights.len(),
                 params.aperture
             );
             Some(
-                STUDIO
-                    .get_or_init(|| g.make_spec_pso("studio_eye", false, false, true))
+                STUDIO[if mirror { 2 } else { usize::from(directions) }]
+                    .get_or_init(|| {
+                        g.make_spec_pso_features(
+                            "studio_eye",
+                            false,
+                            false,
+                            !mirror,
+                            false,
+                            false,
+                            false,
+                            false,
+                            false,
+                            true,
+                            directions,
+                        )
+                    })
                     .as_ref()
                     .map_err(Clone::clone)?,
             )
@@ -3594,7 +3635,7 @@ fn render_attempt(
         }
         // wf_init resets only the first 20 words. The optional tail holds
         // one total, 32 row masses and a 32x32 conditional PMF per tile.
-        let guide = if studio && neoblender_ir::envvar::var("CAUSTICS_DIRECTIONS").as_deref() == Ok("1") {
+        let guide = if directions {
             caustics::direction_map(tris, &mats)
         } else {
             None
@@ -3717,54 +3758,57 @@ fn render_attempt(
             let params_ptr = NonNull::new(&params as *const Params as *mut c_void).unwrap();
             let params_len = std::mem::size_of::<Params>();
 
-            // 1. wf_init
-            enc.setComputePipelineState(&wfc.init);
-            unsafe {
-                enc.setBuffer_offset_atIndex(Some(&ctrl), 0, 0);
-            }
-            enc.dispatchThreads_threadsPerThreadgroup(
-                MTLSize {
-                    width: 1,
-                    height: 1,
-                    depth: 1,
-                },
-                MTLSize {
-                    width: 1,
-                    height: 1,
-                    depth: 1,
-                },
-            );
+            // The studio walk generates its own camera ray. Its only
+            // persistent per-path record is the ordinary WfOut.
+            if !studio {
+                // 1. wf_init
+                enc.setComputePipelineState(&wfc.init);
+                unsafe {
+                    enc.setBuffer_offset_atIndex(Some(&ctrl), 0, 0);
+                }
+                enc.dispatchThreads_threadsPerThreadgroup(
+                    MTLSize {
+                        width: 1,
+                        height: 1,
+                        depth: 1,
+                    },
+                    MTLSize {
+                        width: 1,
+                        height: 1,
+                        depth: 1,
+                    },
+                );
 
-            // 2. wf_raygen (8x8x1 coherent tiles, SIMD-compacted into q_a)
-            enc.setComputePipelineState(&wfc.raygen);
-            unsafe {
-                enc.setBytes_length_atIndex(params_ptr, params_len, 0);
-                enc.setBuffer_offset_atIndex(Some(&g.sobol), 0, 1);
-                enc.setBuffer_offset_atIndex(Some(&g.ftab), 0, 2);
-                enc.setBuffer_offset_atIndex(Some(&wf.rays), 0, 3);
-                enc.setBuffer_offset_atIndex(Some(&wf.states), 0, 4);
-                enc.setBuffer_offset_atIndex(Some(&wf.outs), 0, 5);
-                enc.setBuffer_offset_atIndex(Some(&wf.q_a), 0, 6);
-                enc.setBuffer_offset_atIndex(Some(&ctrl), 0, 7);
-                enc.setBuffer_offset_atIndex(Some(&acc_c), 0, 8);
-                enc.setBuffer_offset_atIndex(Some(&acc_a), 0, 9);
-                enc.setBuffer_offset_atIndex(Some(mask), 0, 10);
+                // 2. wf_raygen (8x8x1 coherent tiles, SIMD-compacted into q_a)
+                enc.setComputePipelineState(&wfc.raygen);
+                unsafe {
+                    enc.setBytes_length_atIndex(params_ptr, params_len, 0);
+                    enc.setBuffer_offset_atIndex(Some(&g.sobol), 0, 1);
+                    enc.setBuffer_offset_atIndex(Some(&g.ftab), 0, 2);
+                    enc.setBuffer_offset_atIndex(Some(&wf.rays), 0, 3);
+                    enc.setBuffer_offset_atIndex(Some(&wf.states), 0, 4);
+                    enc.setBuffer_offset_atIndex(Some(&wf.outs), 0, 5);
+                    enc.setBuffer_offset_atIndex(Some(&wf.q_a), 0, 6);
+                    enc.setBuffer_offset_atIndex(Some(&ctrl), 0, 7);
+                    enc.setBuffer_offset_atIndex(Some(&acc_c), 0, 8);
+                    enc.setBuffer_offset_atIndex(Some(&acc_a), 0, 9);
+                    enc.setBuffer_offset_atIndex(Some(mask), 0, 10);
+                }
+                let gx = (w as usize).div_ceil(8);
+                let gy = rows.div_ceil(8);
+                enc.dispatchThreadgroups_threadsPerThreadgroup(
+                    MTLSize {
+                        width: gx,
+                        height: gy,
+                        depth: params.sample_count as usize,
+                    },
+                    MTLSize {
+                        width: 8,
+                        height: 8,
+                        depth: 1,
+                    },
+                );
             }
-            let gx = (w as usize).div_ceil(8);
-            let gy = rows.div_ceil(8);
-            enc.dispatchThreadgroups_threadsPerThreadgroup(
-                MTLSize {
-                    width: gx,
-                    height: gy,
-                    depth: params.sample_count as usize,
-                },
-                MTLSize {
-                    width: 8,
-                    height: 8,
-                    depth: 1,
-                },
-            );
-
             // 3. Wavefront bounce loop (indirect dispatch, zero CPU sync)
             let wf_tg = MTLSize {
                 width: 64,
@@ -3778,12 +3822,24 @@ fn render_attempt(
                     enc.setBuffer_offset_atIndex(Some(&ctrl), 0, 1);
                     enc.setAccelerationStructure_atBufferIndex(Some(as_opaque), 2);
                     for (i, b) in [
-                        b_tris, b_triv, b_mats, b_p2t, b_lights, &g.sobol, &g.tab, &wf.rays, &wf.states, &wf.outs,
+                        b_tris,
+                        b_triv,
+                        b_mats,
+                        b_p2t,
+                        b_lights,
+                        &g.sobol,
+                        &g.tab,
+                        if studio { &g.ftab } else { &wf.rays },
+                        if studio { mask } else { &wf.states },
+                        &wf.outs,
                     ]
                     .iter()
                     .enumerate()
                     {
                         enc.setBuffer_offset_atIndex(Some(b), 0, i + 3);
+                    }
+                    if studio {
+                        enc.setBuffer_offset_atIndex(Some(&acc_a), 0, 13);
                     }
                 }
                 enc.dispatchThreads_threadsPerThreadgroup(

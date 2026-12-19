@@ -69,23 +69,24 @@ def cross(v, t, peak, sign):
     return k + sign * (v[k] - t) / (v[k] - v[k + sign])
 
 
-def run(linear):
-    frames, names = get_images(linear)
+def profile_samples(frames, names, linear, factor):
     rows = []
     profiles = {}
-    rad = 37
+    rad = 37 * factor
     scale = np.sqrt(1.25)
-    for x in range(354, 425):
-        cy = round(292 + (x - 378) * 0.47)
+    half = (7 * factor) // 2
+    for col in range(354, 425):
+        x = col * factor + factor // 2
+        cy = round(292 + (col - 378) * 0.47) * factor + factor // 2
         y = np.arange(cy - rad, cy + rad + 1)
         # Average along the streak, with the same footprint for each method.
-        raw = np.mean([frames[:, y + j, x + 2 * j] for j in range(-3, 4)], axis=0)
-        filt = uniform_filter1d(raw, size=3, axis=1, mode="nearest")
+        raw = np.mean([frames[:, y + j, x + 2 * j] for j in range(-half, half + 1)], axis=0)
+        filt = uniform_filter1d(raw, size=3 * factor, axis=1, mode="nearest")
         profiles[x] = filt
         for i, v in enumerate(filt):
             peak = np.argmax(v)
             for name, side in (("upper", -1), ("lower", 1)):
-                floor = (v[:5] if side < 0 else v[-5:]).mean()
+                floor = (v[: 5 * factor] if side < 0 else v[-5 * factor :]).mean()
                 signal = v[peak] - floor
                 u = (v - floor) / signal
                 a, b, c = [cross(u, t, peak, side) for t in (0.1, 0.5, 0.9)]
@@ -105,6 +106,52 @@ def run(linear):
                         "peak": v[peak],
                     }
                 )
+    return rows, profiles
+
+
+def check_hd():
+    """HD crossings use native pixels. Only the auxiliary physical-scale
+    contrast diagnostic projects a 3x3 area average onto independent B."""
+    from glass_report import candidate
+    from glass_sheets import get, read
+
+    path = root.parent / "1920/water"
+    if not (path / "scores.csv").is_file():
+        return
+    table = read(path)
+    ref = path / "cycles/full.png"
+    if not ref.exists():
+        ref = path / "cycles/ref.png"
+    if not ref.exists():
+        return
+    items = ["ref"]
+    arr = [load(ref) @ Y]
+    for tag in ("cycles-adaptive", "original-fdc-3072-5-42-1", candidate("water", 1920)):
+        if any(r["tag"] == tag for r in table):
+            items.append(tag)
+            arr.append(load(out / get(table, tag)["png"]) @ Y)
+    frames = np.asarray(arr)
+    assert frames.shape[1:] == (1080, 1920)
+    rows, _ = profile_samples(frames, items, False, 3)
+    csvfile(root / "hd-edges.csv", rows)
+    # The two HD images use distinct samples and are compared against
+    # the same independent lower-resolution template, never each other.
+    low = frames.reshape(len(arr), 360, 3, 640, 3).mean(axis=(2, 4))
+    b = load(root / "B.png") @ Y
+
+    def gradient(y):
+        return y[..., 271:351, 354:425] - y[..., 269:349, 354:425]
+
+    dot = (gradient(low) * gradient(b)).sum(axis=(1, 2))
+    stats = summarize(rows)
+    for z in stats:
+        z["projected_contrast_6px"] = dot[items.index(z["frame"])] / dot[0]
+    csvfile(root / "hd-summary.csv", stats)
+
+
+def run(linear):
+    frames, names = get_images(linear)
+    rows, profiles = profile_samples(frames, names, linear, 1)
     # The two independent gradient fields provide an estimate of the
     # noise-free gradient energy. Project each new frame onto the mean
     # reference. Noise shared with A or B precludes scoring those two here.
@@ -269,6 +316,7 @@ def draw_profiles(stats, contrast, profiles):
 
 
 if __name__ == "__main__":
+    check_hd()
     a, p, lp, ln = run(True)
     b, q, ap, an = run(False)
     csvfile(root / "contrast.csv", lp + ap)

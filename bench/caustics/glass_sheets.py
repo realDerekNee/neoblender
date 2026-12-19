@@ -30,9 +30,18 @@ def get(rows, k):
 def match(name, w, trials):
     p = base / str(w) / name
     src = folder(name, w)
-    cold = json.loads((p / "cycles/full.json").read_text())["ms"]
+    info = p / "cycles/full.json"
+    cold = json.loads(info.read_text())["ms"] if info.is_file() else None
     ref = src / "ref.png" if (src / "ref.png").is_file() else src / "full.png"
-    frames = [(ink, "Cycles   /   8192", f"整帧 {cold / 1000:.3f} s", openpng(ref), {})]
+    frames = [
+        (
+            ink,
+            "Cycles   /   8192",
+            f"整帧 {cold / 1000:.3f} s" if cold else "8 × 1024 线性平均，无连续计时",
+            openpng(ref),
+            {},
+        )
+    ]
     rows = read(p)
     for title, tag in trials:
         r = get(rows, tag)

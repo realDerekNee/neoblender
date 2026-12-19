@@ -3690,7 +3690,11 @@ fn trace_path<const SPLIT: bool>(
         let u_light = s.next4();
         let u_bsdf = s.next4();
 
-        let delta = ctx.delta_glass && cl.n == 1 && cl.lobes[0].kind == LobeKind::Glass && cl.lobes[0].alpha == 0.;
+        let delta = ctx.delta_glass
+            && cl.n == 1
+            && cl.lobes[0].kind == LobeKind::Glass
+            && cl.lobes[0].alpha == 0.
+            && cl.lobes[0].eta != 1.;
         // No continuous next-event sample at an ideal interface.
         let light = if delta {
             None
