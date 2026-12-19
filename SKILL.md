@@ -11,7 +11,8 @@ Prefer the compact DSL for fast native iteration. Existing trusted `import bpy` 
 
 For product, packshot, hero and cinematic stills write only the model and one `shot` line; do not
 place lights, floors, env or cameras yourself (shot hides a flat floor of yours and frames, lights,
-grades the subject from its real size; the top keeps headroom, crops happen at the bottom).
+grades the subject from its real size; the top keeps headroom, crops happen at the bottom). Model
+in metres (`units("m")`, a 45 mm case is 0.045): millimetre coordinates can streak floors on the GPU.
 
 ```bash
 cat > out/shot.nb <<'NB'
