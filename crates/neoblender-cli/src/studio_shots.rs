@@ -162,3 +162,11 @@ pub fn relight(
     let names = c.frame.groups.keys().cloned().collect();
     Ok((img, names, traced, t.elapsed().as_secs_f64() * 1000.0))
 }
+
+/// Studio shots render on the speed kernel (`NB_RENDER_CORE`) unless the caller chose either way: it fixes
+/// product-scale (millimetre) streaks on Metal and is faster on these scenes. `NB_RENDER_CORE=0` keeps the classic path.
+pub fn prefer_core_for(scene: &neoblender_ir::Scene) {
+    if scene.environment.grade.is_some() && neoblender_ir::envvar::var_os("RENDER_CORE").is_none() {
+        std::env::set_var("NB_RENDER_CORE", "1");
+    }
+}
