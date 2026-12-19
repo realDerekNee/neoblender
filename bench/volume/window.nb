@@ -1,0 +1,13 @@
+env("dark_studio",strength=0,fog=0.14,fog_size=(7.2,5.6,4.8),fog_center=(0,0,2),fog_color=#ffe1ac,fog_anisotropy=0.44)
+floor = plane(60,60) | mat("ceramic", color=#80634d,roughness=0.46)
+pier = cyl(0.44,0.86,segs=96) | bevel(0.02,segs=4) | move(0,0,0.43) | mat("ceramic",color=#d4ba99,roughness=0.38)
+orb = sphere(0.34,segs=64,rings=40) | move(0,0,1.2) | mat("gold",roughness=0.23)
+# Wall with an opening and two opaque mullions, behind the camera's field of view.
+left = box(0.12,20,12) | move(-2.9,-9.82,3) | mat("matte_black",color=#101010)
+right = box(0.12,20,12) | move(-2.9,12.23,3) | mat("matte_black",color=#101010)
+top = box(0.12,2.05,6) | move(-2.9,1.205,6.4) | mat("matte_black",color=#101010)
+bottom = box(0.12,2.05,2) | move(-2.9,1.205,1.05) | mat("matte_black",color=#101010)
+bar = box(0.1,0.15,1.35) | move(-2.9,1.205,2.725) | mat("matte_black",color=#101010)
+cross = box(0.1,2.05,0.15) | move(-2.9,1.205,2.725) | mat("matte_black",color=#101010)
+light_sun("daylight",dir=(1,-0.44,-0.62),angle=0.53,energy=11,color=#ffe2bd)
+cam("product",pos=(2.8,-6.25,1.67),target=(-0.1,0,1.07),lens=54)

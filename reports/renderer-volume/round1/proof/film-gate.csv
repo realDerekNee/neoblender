@@ -1,0 +1,7 @@
+scene,gate,cy_ms,nb,samples,nb_ms,ratio
+phone,16,358.996,cut,16,89.303,4.02
+phone,64,846.674,cutad,80,221.636,3.82
+perfume,16,773.47,cut,16,160.399,4.82
+perfume,64,2302.989,,,,
+stage,16,716.215,cut,64,349.403,2.05
+stage,64,2484.168,,,,

@@ -64,7 +64,12 @@ On macOS with a ray-tracing GPU, `metal_pt.rs` uploads the scene (cached across 
 - **Adaptive Sampling**: Variance-based early stopping (`HB_ADAPTIVE`, default threshold `0.015` at ≥ 12 spp
   with denoising) skips converged flat/background pixels while preserving full sample budgets on noisy regions.
 - **World Volumetrics**: Homogeneous world scattering (`env(..., fog=..., fog_color=..., fog_anisotropy=...)`)
-  uses 3-channel spectral MIS distance sampling, Henyey-Greenstein phase sampling, and volumetric NEE.
+  uses RGB extinction, a Henyey-Greenstein phase function and single-scattering direct light sampling.
+  The original distance sampler mixes exponential and equiangular proposals. Metal also samples the lit
+  interval of a delta spot directly for small analytic rigs. [Bounded media](../bench/volume/README.md)
+  on CPU and Metal use `fog_size`, optional `fog_center` and optional procedural `smoke_scale` / `smoke_phase`.
+  Optional `volume_bounces` (0–4) adds RGB free flight and phase-sampled continuation rays to the direct
+  estimate. The Blender bridge generates a volume material for the box. GPU and CPU distance proposals may differ.
 
 With `--features cuda`, `cuda_pt.rs` + `src/cuda/` add an NVIDIA device (Linux / Windows): OptiX (RT-core) intersection
 programs and CUDA shading kernels in the same wavefront structure (OptiX `wf_intersect` -> `wf_shade` -> OptiX

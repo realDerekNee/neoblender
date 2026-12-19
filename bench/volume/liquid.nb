@@ -1,0 +1,8 @@
+env("dark_studio",strength=0,fog=0.95,fog_size=(1.22,0.65,1.15),fog_center=(0,0,0.72),fog_color=#ffc088, fog_anisotropy=0.2)
+floor = plane(30,30) | mat("ceramic", color=#1a1620, roughness=0.22)
+flask = box(1.42,0.86,1.58) | bevel(0.075,segs=5) | move(0,0,0.79) | mat("clear_glass",color=#ffffff,ior=1.49,roughness=0.022,transmission=1)
+cap = cyl(0.28,0.34,segs=72) | bevel(0.015,segs=4) | move(0,0,1.75) | mat("gold",roughness=0.2)
+light_area("rim",pos=(-2.4,1,1.6),target=(0,0,0.8),size=(0.4,2.4),energy=85,color=#ffd499)
+light_area("edge",pos=(2.6,0.8,1.3),target=(0,0,0.8),size=(0.32,2.4),energy=80,color=#fff5eb)
+light_area("inside",pos=(0,0.38,0.8),target=(0,-1,0.8),size=(1.15,1.18),energy=6,color=#ffcb7a)
+cam("product",pos=(1.82,-6.3,1.67),target=(0,0,0.95),lens=58)

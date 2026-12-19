@@ -1,0 +1,39 @@
+hb: metal wf    shade_tg 1024 tris 10952 (transparent 0, trans false, vol false, steps 10, batch 25, adapt 0.000, cache_hit false)
+hb: gpu kernel     12.94 ms (82 command buffers, 25 spp each)
+hb: gpu WF isolated passes (diagnostic, 82 CBs): queue/raygen/resolve=1.45ms traversal=2.89ms (fast=0.00ms exact=2.89ms) shading=7.69ms shadow traversal=0.91ms
+hb: metal wf    shade_tg 1024 tris 10952 (transparent 0, trans false, vol false, steps 10, batch 25, adapt 0.000, cache_hit true)
+hb: gpu kernel     12.97 ms (82 command buffers, 25 spp each)
+hb: gpu WF isolated passes (diagnostic, 82 CBs): queue/raygen/resolve=1.49ms traversal=2.89ms (fast=0.00ms exact=2.89ms) shading=7.69ms shadow traversal=0.89ms
+hb: metal wf    shade_tg 1024 tris 10952 (transparent 0, trans false, vol false, steps 10, batch 25, adapt 0.000, cache_hit true)
+hb: gpu kernel     10.96 ms (82 command buffers, 25 spp each)
+hb: gpu WF isolated passes (diagnostic, 82 CBs): queue/raygen/resolve=1.18ms traversal=2.63ms (fast=0.00ms exact=2.63ms) shading=6.65ms shadow traversal=0.50ms
+hb: metal wf    shade_tg 1024 tris 10952 (transparent 0, trans false, vol false, steps 10, batch 25, adapt 0.000, cache_hit true)
+hb: gpu kernel      5.16 ms (82 command buffers, 25 spp each)
+hb: gpu WF isolated passes (diagnostic, 82 CBs): queue/raygen/resolve=0.84ms traversal=1.07ms (fast=0.00ms exact=1.07ms) shading=2.90ms shadow traversal=0.34ms
+{"denoise":false,"denoise_ms":0.0,"denoiser":"none","device":"metal","eval_ms":1.9958749999999998,"first_ms":559.9965,"h":216,"mode":"still","png":"target/profile/off_32spp.png","scene":"off","spp":32,"trace_ms":16.444416999999998,"w":384,"warm_ms":17.140249999999998}
+hb: metal wf    shade_tg 1024 tris 10952 (transparent 0, trans false, vol true, steps 10, batch 25, adapt 0.000, cache_hit false)
+hb: gpu kernel      9.14 ms (82 command buffers, 25 spp each)
+hb: gpu WF isolated passes (diagnostic, 82 CBs): queue/raygen/resolve=1.16ms traversal=1.78ms (fast=0.00ms exact=1.78ms) shading=5.70ms shadow traversal=0.50ms
+hb: metal wf    shade_tg 1024 tris 10952 (transparent 0, trans false, vol true, steps 10, batch 25, adapt 0.000, cache_hit true)
+hb: gpu kernel      5.08 ms (82 command buffers, 25 spp each)
+hb: gpu WF isolated passes (diagnostic, 82 CBs): queue/raygen/resolve=0.82ms traversal=0.95ms (fast=0.00ms exact=0.95ms) shading=2.98ms shadow traversal=0.34ms
+hb: metal wf    shade_tg 1024 tris 10952 (transparent 0, trans false, vol true, steps 10, batch 25, adapt 0.000, cache_hit true)
+hb: gpu kernel      4.07 ms (82 command buffers, 25 spp each)
+hb: gpu WF isolated passes (diagnostic, 82 CBs): queue/raygen/resolve=0.79ms traversal=0.71ms (fast=0.00ms exact=0.71ms) shading=2.27ms shadow traversal=0.30ms
+hb: metal wf    shade_tg 1024 tris 10952 (transparent 0, trans false, vol true, steps 10, batch 25, adapt 0.000, cache_hit true)
+hb: gpu kernel      4.09 ms (82 command buffers, 25 spp each)
+hb: gpu WF isolated passes (diagnostic, 82 CBs): queue/raygen/resolve=0.80ms traversal=0.71ms (fast=0.00ms exact=0.71ms) shading=2.28ms shadow traversal=0.30ms
+{"denoise":false,"denoise_ms":0.0,"denoiser":"none","device":"metal","eval_ms":1.7263330000000001,"first_ms":421.28700000000003,"h":216,"mode":"still","png":"target/profile/beam_32spp.png","scene":"beam","spp":32,"trace_ms":9.431625,"w":384,"warm_ms":10.163208}
+hb: metal wf    shade_tg 1024 tris 10952 (transparent 0, trans false, vol true, steps 10, batch 25, adapt 0.000, cache_hit false)
+hb: gpu kernel     10.80 ms (82 command buffers, 25 spp each)
+hb: gpu WF isolated passes (diagnostic, 82 CBs): queue/raygen/resolve=1.13ms traversal=1.65ms (fast=0.00ms exact=1.65ms) shading=6.21ms shadow traversal=1.80ms
+hb: metal wf    shade_tg 1024 tris 10952 (transparent 0, trans false, vol true, steps 10, batch 25, adapt 0.000, cache_hit true)
+hb: gpu kernel      5.52 ms (82 command buffers, 25 spp each)
+hb: gpu WF isolated passes (diagnostic, 82 CBs): queue/raygen/resolve=0.77ms traversal=0.75ms (fast=0.00ms exact=0.75ms) shading=2.86ms shadow traversal=1.13ms
+hb: metal wf    shade_tg 1024 tris 10952 (transparent 0, trans false, vol true, steps 10, batch 25, adapt 0.000, cache_hit true)
+hb: gpu kernel      5.39 ms (82 command buffers, 25 spp each)
+hb: gpu WF isolated passes (diagnostic, 82 CBs): queue/raygen/resolve=0.75ms traversal=0.73ms (fast=0.00ms exact=0.73ms) shading=2.77ms shadow traversal=1.14ms
+hb: metal wf    shade_tg 1024 tris 10952 (transparent 0, trans false, vol true, steps 10, batch 25, adapt 0.000, cache_hit true)
+hb: gpu kernel      5.43 ms (82 command buffers, 25 spp each)
+hb: gpu WF isolated passes (diagnostic, 82 CBs): queue/raygen/resolve=0.76ms traversal=0.73ms (fast=0.00ms exact=0.73ms) shading=2.81ms shadow traversal=1.14ms
+{"denoise":false,"denoise_ms":0.0,"denoiser":"none","device":"metal","eval_ms":1.7095,"first_ms":62.35725,"h":216,"mode":"still","png":"target/profile/haze_32spp.png","scene":"haze","spp":32,"trace_ms":10.746167,"w":384,"warm_ms":11.474625}
