@@ -32,7 +32,9 @@ def tile(frame, width, height):
 def run(root):
     stage = root / "round54"
     plan = load(stage / "cycles/plan.json")
-    assert plan == config(root)
+    neo = load(stage / "neo-plan.json")
+    assert neo == config(root)
+    assert all(plan[k] == neo[k] for k in ["cycles", "cases"])
     tool = Path(".audit/tools-r2/bench/physics").resolve()
     sys.path.insert(0, str(tool))
     import accept as a

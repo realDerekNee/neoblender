@@ -13,7 +13,7 @@ from pathlib import Path
 import metal_batch as mb
 
 work = Path("target/single").resolve()
-binary = work / "v54/gpu_bench"
+binary = work / "v55/gpu_bench"
 subjects = ("phone_dark", "perfume_glass", "speaker_light")
 seeds = (233, 9941, 365)
 spp = 128
@@ -43,6 +43,7 @@ common = {
     "BENCH_REQUIRE_GPU": "1",
     "DENOISE": "1",
     "NB_DEBUG": "1",
+    "NB_CORE_PACED": "1",
     "NB_OIDN_DEBUG": "1",
     "NB_DEVICE": "gpu",
     "NB_RENDER_CORE": "1",
@@ -153,7 +154,7 @@ def config(root):
         "cases": cases,
         "common": common,
         "switches": flags,
-        "rev": "2227d76",
+        "rev": "71b8f62",
         "binary_sha256": digest(binary),
     }
 
@@ -193,6 +194,8 @@ def run_neo(stage, scene, seed, label, *, switches=None):
     ), r
     assert r["warm_ms"] > 0 and len(r["ms"]) == 3 and raw.stat().st_size == w * h * 12
     assert "region denoise failed" not in data
+    assert data.count("backoff=true") >= 4 and "Metal retry" not in data
+    assert "batch 1, adapt" in data
     r.update(
         queued=data.count("oidn[metal]: queued"),
         precomputed=data.count("prepared reference layer means"),
@@ -254,9 +257,15 @@ def main():
         if not f.exists():
             f.write_text(json.dumps(cfg, indent=2))
             script.write_text(blender_script())
-        assert (
-            cfg == json.loads(f.read_text()) and script.read_text() == blender_script()
-        )
+        old = json.loads(f.read_text())
+        # Cycles measurements are independent of the Neo executable.
+        # Keep the original plan and validate the transport and scenes.
+        assert all(cfg[k] == old[k] for k in ["cycles", "cases"])
+        assert script.read_text() == blender_script()
+        neo = stage / "neo-plan.json"
+        if not neo.exists():
+            neo.write_text(json.dumps(cfg, indent=2))
+        assert json.loads(neo.read_text()) == cfg
         for label in sys.argv[3:]:
             assert label in groups
             if not (stage / label / "lease.json").exists():

@@ -439,7 +439,7 @@ out=../../neoblender-renderer/core
 # 从未编译过的快照开始。相同快照已有一次性归档时复用其二进制。
 "$P" bench/core/layer_means.py "$out" build 682170f
 "$P" bench/core/r2_timing.py "$out" build
-bash bench/core/build_products.sh "$out" 2227d76 v54
+bash bench/core/build_products.sh "$out" 71b8f62 v55
 "$P" bench/core/layer_means.py "$out" run 682170f
 "$P" bench/core/layer_means.py "$out" score 682170f
 "$P" bench/core/r2_timing.py "$out" run
@@ -453,9 +453,15 @@ bash bench/core/build_products.sh "$out" 2227d76 v54
 PYTHONPATH=bench/core "$P" -c 'from physics_check import build; build("2227d76",trace=True)' "$out"
 "$P" bench/core/reference_replay.py "$out" run
 "$P" bench/core/reference_replay.py "$out" score
+
+# 同一上限和显式噪声阈值的产品对照，同时测量九个微场景的内核关闭路径
+"$P" bench/core/adaptive_pair.py "$out" run
+"$P" bench/core/adaptive_pair.py "$out" score
 ```
 
 - `metal_groups.py` 将上述已备好输入的短任务放在同一把锁内依次运行，仍受 570 秒限制。示例为 `"$P" bench/core/metal_groups.py "$out" target/group-01 fixtures cycles layers`。如果某个子任务抛错，立即结束本批，只为本批中已经完整成功的任务写入收据。超时、失锁、重试、设备回退均不采用。
 - Cycles Metal 复用审查脚本和物理档 `plan.json`，只改变设备并增加持久化与计时。为确保后台每次都重渲，`write_still=True` 并从每次调用扣掉同一帧另存未压缩 EXR 的实测时间。保留原始两段时间。Neo 用 `render_pathtrace_with_stats`，把全精度写盘安排在预热，并核对三次热运行的 RGBA8。各自按同种子三次取中位数，再在两个种子间求平均。只列同时通过官方该场景与实际计时图均值、钳制和空间检查的单项耗时比。整套验收还有失败时禁止概括成整套同画质提速。
 - `NB_PHYSICS_REFERENCE=1 NB_RENDER_CORE=1 NB_WAVEFRONT=1 NB_CORE_LAYER_MEAN=1` 缓存常量层积分，若命中时粗糙度变化则重算。`NB_CORE_LOBES=2` 仅在这个组合下选择专门的物理槽位求值。未开层积分时不改变布局。`NB_CORE_OIDN_BATCH=1` 在 OIDN 的 Metal 高质量多滤波流程中顺序排队，读回前同步。缺少异步符号时保留原流程。上述实验默认关闭，整图计时从不跨帧复用已渲染的颜色。
 - 产品线性原图不能等同于九张标准场景。使用 128 spp、三个种子、物理传输参数、全分辨率和高质量 OIDN。额外的 `roi` 为分区降噪实验。相机、材质和场景取各自文件，参数和摘要见 `cycles/plan.json`。先检查线性偏差，再讨论能否按独立参考图追平各自的成片。旧产品参考与新物理参数不配对。
+- 第 54 轮在音箱的追踪阶段发生一次 Metal Hang。原任务的 Cycles 部分在此前已完成，保留设置和原图。Neo 整组作废。第 54、56 轮的有效产品计时用 `71b8f62` 的 `NB_CORE_PACED=1`，原路径与新内核均一次只允许一条追踪命令在途。1280×720 全活跃区每批一个样本。每当连续工作满 5 ms，就在队列排空后等待至少 3 ms，时间计入。错误直接返回，禁止自动重跑。该开关独立于底层实现的选择，默认关闭。只表示调整工作量和调度，未解决 GPU 卡死根因。
+- 原路径指同一提交及物理修复、相同波前追踪方式、`NB_RENDER_CORE=0`。第 56 轮自适应上限 128 spp、阈值 0.01、两端都启用高质量 OIDN。各自的实际收敛规则不同，前两种子平均和第三种子留出分别核对线性误差。普通物理微场景使用第 53 轮的二进制与固定采样设置。
