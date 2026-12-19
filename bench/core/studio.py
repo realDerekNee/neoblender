@@ -76,6 +76,61 @@ def score_high():
         sheet(out / "reference.png", "8192 spp   /   同种子、同灯光、关闭降噪", pics)
 
 
+def audit_studio():
+    """Cross-check a finished Studio sweep in place, without running a renderer."""
+    import json
+
+    import numpy as np
+    from PIL import Image
+    from score import pixels
+
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+    from mac_vs_cycles import validate_cached_metal
+
+    runs = json.loads((studio / "eq5" / "results.json").read_text())
+    rows = []
+    fixed = [1, 2, 4, 8, 16, 32, 64, 128, 256]
+    sweeps = {f"nb_{name}": fixed for name in ("auto", "metal-nn", "oidn", "quality")}
+    for threshold in ("0.01", "0.02", "0.05"):
+        sweeps[f"nb_auto_a{threshold}"] = [96, 128, 192, 256, 512]
+    for scene in subjects:
+        r = runs[scene]
+        validate_cached_metal(scene, r)
+        ref = r["nbref"]
+        assert (ref["w"], ref["h"], ref["spp"]) == (1280, 720, 8192)
+        samples = [ref]
+        for key, expected in sweeps.items():
+            assert [x["spp"] for x in r[key]] == expected, (scene, key)
+            samples.extend(r[key])
+        for x in samples:
+            assert x["scene"] == scene
+            with Image.open(x["png"]) as im:
+                assert im.size == (1280, 720)
+                im.verify()
+        other = Path(ref["png"])
+        local = out / "reference" / f"{scene}_8192spp.png"
+        row = {
+            "scene": scene,
+            "studio_eq5_device": ref["device"],
+            "spp": ref["spp"],
+            "studio_first_ms": round(ref["first_ms"], 3),
+            "metal_points": len(samples) - 1,
+            "psnr": "",
+            "ssim": "",
+            "max_delta": "",
+            "changed_pixels": "",
+            "same_png": "",
+        }
+        if local.is_file():
+            row["psnr"], row["ssim"] = quality(local, other)
+            delta = np.abs(pixels(local) - pixels(other)).max(-1)
+            row["max_delta"] = round(255 * delta.max())
+            row["changed_pixels"] = int((delta > 0).sum())
+            row["same_png"] = local.read_bytes() == other.read_bytes()
+        rows.append(row)
+    csvout(out / "studio.csv", rows)
+
+
 def score_recovery():
     # The benchmark guard never accepts a retry as timing. Keep a separate
     # copy of any recovered image and journal, without adding them to the sweep.
@@ -229,6 +284,7 @@ if __name__ == "__main__":
         "meter": meter,
         "high": high,
         "score_high": score_high,
+        "audit_studio": audit_studio,
         "score_recovery": score_recovery,
         "score_meter": score_meter,
     }[sys.argv[2]]()

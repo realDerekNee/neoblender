@@ -171,6 +171,8 @@ python3 bench/core/studio.py "$out" score_meter "$studio"
 
 要额外比较连续渲染与分段渲染，先用分段改动前的连续路径将同一组输入的 JSONL 和 PNG 保存至 `round10/initial/`。若一次真实恢复恰好发生在手机长图上，将重试图和诊断日志保存为 `round10/recovery/phone_dark_8192spp.png`、`round10/recovery/evidence.log`，再对另一次无恢复的输出运行 `python3 bench/core/studio.py "$out" score_recovery`。在共享 Mac 上避免为了测试而主动制造卡死。用 `core_metal_checkpoint` 即可在成功的命令后注入一次故障。
 
+画面线完成 eq5 后运行 `python3 bench/core/studio.py "$out" audit_studio "$studio"`。这项只读复核检查手机、香水、音箱三张参考图的设备、尺寸、采样和降噪状态，以及每个场景 4 组固定采样与 3 组自适应的完整性。它还会校验 PNG 数据并对照本地已有的独立参考图。输出 `round10/studio.csv`，表中缺少局部复核时保留空值。
+
 ### 高采样漫反射收敛实验
 
 `NB_CORE_DIFFUSE=1` 仅在已开启新内核、使用 Metal Wavefront 自适应采样、含透射材质、无体积或透明图层、采样上限至少 192 且原界面噪声阈值不超过 0.01 时生效。默认关闭。固定采样参考、分组捕获和动画均不走此策略。

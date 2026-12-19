@@ -51,6 +51,22 @@ class ReferenceTest(unittest.TestCase):
             run.return_value = "\n".join(rows)
             self.assertEqual(sweep.metal_run(cmd), run.return_value)
 
+    def test_report_alone_rejects_stale_cpu_images(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            png = Path(tmp) / "test.png"
+            png.touch()
+            ref = {"w": 64, "h": 36, "spp": 8192, "png": str(png)}
+            raw = dict(ref, device="metal", denoise=False)
+            point = dict(raw, spp=16, denoise=True)
+            record = {"ref": ref, "nbref": raw, "nb_auto": [point]}
+            sweep.validate_cached_metal("test", record)
+            for change in ({"device": "cpu"}, {"spp": 512}, {"denoise": None}):
+                with self.assertRaisesRegex(RuntimeError, "rerun nbref"):
+                    sweep.validate_cached_metal("test", dict(record, nbref=raw | change))
+            for change in ({"device": "cpu"}, {"h": 72}, {"png": ""}):
+                with self.assertRaisesRegex(RuntimeError, "nb_auto at 16"):
+                    sweep.validate_cached_metal("test", dict(record, nb_auto=[point | change]))
+
     def test_cached_reference(self):
         with tempfile.TemporaryDirectory() as tmp, patch.object(sweep.nv, "sh") as run:
             scene = next(iter(sweep.STILLS))

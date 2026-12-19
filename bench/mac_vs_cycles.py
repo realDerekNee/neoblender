@@ -82,6 +82,28 @@ def metal_run(cmd, env=None):
     return text
 
 
+def metal_image(row, w, h):
+    return (row.get("device") == "metal" and row.get("w") == w and row.get("h") == h
+            and isinstance(row.get("png"), str) and Path(row["png"]).is_file())
+
+
+def raw_reference(row, w, h, spp):
+    return row.get("spp") == spp and row.get("denoise") is False and metal_image(row, w, h)
+
+
+def validate_cached_metal(scene, record):
+    """A report-only invocation must not re-admit stale CPU fallbacks."""
+    ref = record["ref"]
+    w, h = ref["w"], ref["h"]
+    if not raw_reference(record["nbref"], w, h, ref["spp"]):
+        raise RuntimeError(f"{scene}: need a matching raw Metal reference, rerun nbref")
+    for key, rows in record.items():
+        if key.startswith("nb_") and isinstance(rows, list):
+            for row in rows:
+                if not metal_image(row, w, h):
+                    raise RuntimeError(f"{scene}: invalid cached Metal image in {key} at {row.get('spp')} spp")
+
+
 def nb_env(env, den, adaptive="0"):
     e = dict(env, NB_ADAPTIVE=adaptive, BENCH_DEVICE="gpu", BENCH_REQUIRE_GPU="1")
     e.pop("HB_DENOISER", None)
@@ -151,9 +173,7 @@ def main():
     if "nbref" in stages:
         for s in scenes:
             prior = res.get(s, {}).get("nbref", {})
-            if (prior.get("spp") == a.ref_spp and prior.get("device") == "metal" and
-                    prior.get("w") == W and prior.get("h") == H and not prior.get("denoise")
-                    and prior.get("png") and Path(prior["png"]).is_file() and "redo" not in stages):
+            if raw_reference(prior, W, H, a.ref_spp) and "redo" not in stages:
                 continue
             txt = retry(lambda: metal_run([GB, "still", STILLS[s], W, H, a.ref_spp, 1, out / "nbref"],
                                       dict(nb_env(env, "auto"), DENOISE="0")), f"nbref {s}")
@@ -222,6 +242,7 @@ def report(out, res, scenes, a):
         r = res.get(s, {})
         if "nbref" not in r or "ref" not in r:
             continue
+        validate_cached_metal(s, r)
         own_nb, own_cy = r["nbref"]["png"], r["ref"]["png"]
         nb_curves, cy_curves = {}, {}
         for k, v in r.items():
