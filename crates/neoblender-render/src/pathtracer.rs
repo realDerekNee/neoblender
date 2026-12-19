@@ -1812,13 +1812,17 @@ fn eval_lobe(l: &Lobe, wi: [f32; 3], wo: [f32; 3], geo_trans: bool) -> ([f32; 3]
             if hl <= 1e-12 {
                 return ([0.0; 3], 0.0);
             }
-            // As Cycles' bsdf_microfacet_eval: H is not flipped and refraction pairs no microfacet can produce are
-            // not rejected; the Fresnel term takes |cos| (fresnel_dielectric_polarized), D and the Smith terms only
-            // see squared cosines. BSDF sampling never yields such pairs, light sampling does: rejecting them made
-            // rough glass (roughness 0.7) 7.7% darker than Cycles.
+            // The product model retains Cycles' absolute-cosine evaluation.
+            // In the reference model another proposal (the multiple-scatter
+            // cosine) also samples transmission. It can reach directions no
+            // VNDF refraction can produce. They have zero single-scatter
+            // density and value. H can point either way when exiting.
             let h = scale(hu, 1.0 / hl);
             let chi = dot(h, wi);
             let cho = dot(h, wo);
+            if physics_reference() && is_trans && (chi * cho >= 0. || chi * dot(h, n) <= 0.) {
+                return ([0.; 3], 0.);
+            }
             let (fr, _) = fresnel_dielectric(chi.abs(), eta);
             let refl = [fr; 3];
             let tr = scale(l.tint_t, 1.0 - fr);
@@ -1898,27 +1902,49 @@ fn residual_energy(l: &Lobe, mu: f32) -> (f32, f32) {
     ((1. - e).max(0.), (1. - ea).max(0.))
 }
 
+// The missing energy of a dielectric can escape on either side. Integrate
+// (1-E) on each hemisphere in projected solid angle, weighting the far
+// side by eta^2. Reversing the ray then swaps the two masses and gives
+// the radiance transport Jacobian without breaking reflection symmetry.
+fn glass_escape(l: &Lobe, local_loss: f32) -> (f32, f32, f32) {
+    let far_eta = 1. / l.eta;
+    let far_loss = 1. - tables().glass_e(l.alpha, 1., far_eta).1;
+    let eta2 = l.eta * l.eta;
+    let total = local_loss + eta2 * far_loss;
+    let through = eta2 * far_loss / total.max(1e-8);
+    let fresnel = lerp(fresnel_dielectric_fss(l.eta), fresnel_dielectric_fss(far_eta), through);
+    (through, total / (1. + eta2), fresnel)
+}
+
 fn compensated_lobe(c: &Closure, l: &Lobe, wi: [f32; 3], wo: [f32; 3], trans: bool) -> ([f32; 3], f32) {
     let (mut f, mut pdf) = eval_lobe(l, wi, wo, trans);
     if !physics_reference() { return (f, pdf); }
     let (di, da) = residual_energy(l, dot(l.n, wi).max(0.));
-    // Mixture probability identical to sample_closure. On transmission
-    // only the VNDF part has support. For glass the loss is returned as
-    // reflection on the same side, preserving the bare transmission term.
     let p = di.min(0.9);
     pdf *= 1. - p;
-    let mu = dot(l.n, wo);
-    if !trans && mu > 0. && di > 0. {
-        pdf += p * mu * FRAC_1_PI;
-        let (out, _) = residual_energy(l, mu);
-        let factor = di * out * mu * FRAC_1_PI / da.max(1e-6);
-        let fresnel = fresnel_dielectric_fss(l.eta);
+    let mu = if trans { -dot(l.n, wo) } else { dot(l.n, wo) };
+    let glass = l.kind == LobeKind::Glass;
+    if (!trans || glass) && mu > 0. && di > 0. {
+        let (through, avg_loss, fresnel) = if glass {
+            glass_escape(l, da)
+        } else {
+            (0., da, fresnel_dielectric_fss(l.eta))
+        };
+        let chance = if trans { through } else { 1. - through };
+        pdf += p * chance * mu * FRAC_1_PI;
+        let (out, norm) = if trans {
+            let (e, ea) = tables().glass_e(l.alpha, mu, 1. / l.eta);
+            (1. - e, 1. - ea)
+        } else {
+            (residual_energy(l, mu).0, da)
+        };
+        let factor = di * chance * out * mu * FRAC_1_PI / norm.max(1e-8);
         let color = match l.kind {
             LobeKind::Metal => l.f0.map(|x| lerp(x, 1., 1. / 21.)),
             LobeKind::Glass => l.tint_t.map(|x| lerp(x, 1., fresnel)),
             _ => [fresnel; 3],
         };
-        let ms = color.map(|x| multi_tint(x, 1. - da));
+        let ms = color.map(|x| multi_tint(x, 1. - avg_loss));
         f = add(f, scale(mul(l.weight, ms), factor));
     }
     (scale(f, exit_layer(c, l.kind, wo)), pdf)
@@ -2069,11 +2095,19 @@ fn sample_closure(c: &Closure, wi: [f32; 3], u: [f32; 4], guide: Option<(&LightS
         None => make_frame(l.n),
     };
     let mut u = u;
-    let prob = if physics_reference() {
-        residual_energy(l, dot(l.n, wi).max(0.)).0.min(0.9)
-    } else { 0. };
+    let (loss, avg_loss) = if physics_reference() {
+        residual_energy(l, dot(l.n, wi).max(0.))
+    } else { (0., 0.) };
+    let prob = loss.min(0.9);
     let (wo, label) = match l.kind {
-        _ if u[1] < prob => (to_world(sample_cos_hemisphere(u[1] / prob, u[2]), t, b, l.n), Label::Glossy),
+        _ if u[1] < prob => {
+            let wo = to_world(sample_cos_hemisphere(u[1] / prob, u[2]), t, b, l.n);
+            if l.kind == LobeKind::Glass && u[3] < glass_escape(l, avg_loss).0 {
+                (neg(wo), Label::Transmit)
+            } else {
+                (wo, Label::Glossy)
+            }
+        }
         LobeKind::Diffuse => (to_world(sample_cos_hemisphere(u[1], u[2]), t, b, l.n), Label::Diffuse),
         LobeKind::Spec | LobeKind::Metal | LobeKind::Coat | LobeKind::Glass => {
             u[1] = (u[1] - prob) / (1. - prob);

@@ -100,6 +100,7 @@ fn physics_furnace_sample_measure() {
         (1., 0., 0., 0.68),
         (1., 0., 0., 1.),
         (0., 1., 0., 0.51),
+        (0., 1., 0., 0.94),
         (0., 0., 0., 0.63),
         (0., 0., 1., 0.42),
         (0., 0., 0.5, 0.54),
@@ -150,5 +151,31 @@ fn physics_additive_multiscatter_includes_two_encounters() {
             }
             assert!((super::multi_tint(tint, escape) - returned).abs() < 2e-6);
         }
+    }
+}
+
+#[test]
+#[ignore = "NB_PHYSICS_REFERENCE=1"]
+fn physics_rough_glass_splits_recovered_power() {
+    assert!(physics_reference());
+    for eta in [1.17, 1.5, 2.0] {
+        let m = Material {
+            ior: eta,
+            base_color: [0.2, 0.4, 0.8],
+            transmission: 1.,
+            roughness: 0.94,
+            ..Default::default()
+        };
+        let wi = direction(0.71, 0.);
+        let c = closure(&m, wi);
+        let l = c.lobes[0];
+        assert!(l.kind == LobeKind::Glass);
+        let reverse = Lobe { eta: 1. / eta, ..l };
+        let (x, ax, fx) = glass_escape(&l, residual_energy(&l, 1.).1);
+        let (y, ay, fy) = glass_escape(&reverse, residual_energy(&reverse, 1.).1);
+        assert!(x > 0. && y > 0.);
+        assert!((x + y - 1.).abs() < 2e-5);
+        assert!((ax - ay).abs() < 2e-5);
+        assert!((fx - fy).abs() < 2e-5);
     }
 }

@@ -936,10 +936,11 @@ inline float4 eval_lobe(thread const Lobe &l, float3 wi, float3 wo, bool geo_tra
     float3 hu = is_trans ? -(wo * eta + wi) : (wi + wo);
     float hl = length(hu);
     if (hl <= 1e-12f) return float4(0);
-    // As Cycles' bsdf_microfacet_eval (pathtracer.rs eval_lobe): no flip of H, no refraction-validity test, |cos|
-    // in the Fresnel term. Light sampling reaches pairs no microfacet produces; Cycles counts them.
+    // The reference cosine proposal also reaches directions for which
+    // the single-scatter transmission has no support (pathtracer.rs).
     float3 h = hu / hl;
     float chi = dot(h, wi), cho = dot(h, wo);
+    if (NB_REF && is_trans && (chi * cho >= 0.f || chi * dot(h, n) <= 0.f)) return float4(0);
     float fr = fresnel_dielectric(fabs(chi), eta).x;
     float3 refl = float3(fr);
     float3 tr = l.tint * (1.0f - fr);
@@ -986,22 +987,37 @@ inline float exit_layer(thread const Closure &c, uint kind, float3 wo) {
     return max(0.f, exit) / max(mean, 1e-6f);
 }
 
+// Probability of crossing the interface, mean loss, mean Fresnel.
+// Projected solid angle on the far side carries eta^2 in radiance mode.
+inline float3 glass_escape(device const float *tab, thread const Lobe &l, float local_loss) {
+    float far_eta = 1.f / l.eta;
+    float far_loss = 1.f - tab_glass_e(tab, l.alpha, 1.f, far_eta).y;
+    float eta2 = l.eta * l.eta;
+    float total = local_loss + eta2 * far_loss;
+    float through = eta2 * far_loss / max(total, 1.e-8f);
+    float fresnel = mix(fresnel_dielectric_fss(l.eta), fresnel_dielectric_fss(far_eta), through);
+    return float3(through, total / (1.f + eta2), fresnel);
+}
+
 inline float4 compensated_lobe(thread const Closure &c, thread const Lobe &l, float3 wi, float3 wo, bool trans) {
     float4 r = eval_lobe(l, wi, wo, trans);
     float2 loss = residual_energy(c.tab, l, max(dot(l.n, wi), 0.f));
     float p = min(loss.x, 0.9f);
     r.w *= 1.f - p;
-    float mu = dot(l.n, wo);
-    if (!trans && mu > 0.f && loss.x > 0.f) {
-        r.w += p * mu * INV_PI_F;
-        float out = residual_energy(c.tab, l, mu).x;
-        float factor = loss.x * out * mu * INV_PI_F / max(loss.y, 1.e-6f);
-        float fresnel = fresnel_dielectric_fss(l.eta);
-        float3 color = float3(fresnel);
+    float mu = trans ? -dot(l.n, wo) : dot(l.n, wo);
+    bool glass = l.kind == K_GLASS;
+    if ((!trans || glass) && mu > 0.f && loss.x > 0.f) {
+        float3 split = glass ? glass_escape(c.tab, l, loss.y)
+                             : float3(0.f, loss.y, fresnel_dielectric_fss(l.eta));
+        float chance = trans ? split.x : 1.f - split.x;
+        r.w += p * chance * mu * INV_PI_F;
+        float2 out = trans ? 1.f - tab_glass_e(c.tab, l.alpha, mu, 1.f / l.eta)
+                           : residual_energy(c.tab, l, mu);
+        float factor = loss.x * chance * out.x * mu * INV_PI_F / max(out.y, 1.e-8f);
+        float3 color = float3(split.z);
         if (l.kind == K_METAL) color = mix(l.tint, float3(1.f), 1.f / 21.f);
-        if (l.kind == K_GLASS) color = mix(l.tint, float3(1.f), fresnel);
-        float3 ms = multi_tint(color, loss.y);
-        r.xyz += l.weight * ms * factor;
+        if (glass) color = mix(l.tint, float3(1.f), split.z);
+        r.xyz += l.weight * multi_tint(color, split.y) * factor;
     }
     r.xyz *= exit_layer(c, l.kind, wo);
     return r;
@@ -1102,10 +1118,16 @@ inline bool sample_closure(thread const Ctx &ctx, thread const Closure &c, float
     float3 t, b;
     make_frame(l.n, t, b);
 #if NB_REF
-    float prob = min(residual_energy(c.tab, l, max(dot(l.n, wi), 0.f)).x, 0.9f);
+    float2 loss = residual_energy(c.tab, l, max(dot(l.n, wi), 0.f));
+    float prob = min(loss.x, 0.9f);
     if (u.y < prob) {
         wo = to_world(sample_cos_hemisphere(u.y / prob, u.z), t, b, l.n);
-        label = L_GLOSSY;
+        if (l.kind == K_GLASS && u.w < glass_escape(c.tab, l, loss.y).x) {
+            wo = -wo;
+            label = L_TRANSMIT;
+        } else {
+            label = L_GLOSSY;
+        }
     } else
 #endif
     if (l.kind == K_DIFFUSE) {
