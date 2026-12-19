@@ -141,10 +141,39 @@ fn main() {
         return replay::run(&job);
     }
     let direct = job["direct"] == true;
+    let mut early = None;
     if direct {
         neoblender_render::prepare_persistent();
         if job["await_capture"] == true {
             let mut ready = String::new();
+            if std::io::stdin().read_line(&mut ready).unwrap() == 0 {
+                return;
+            }
+            assert_eq!(ready.trim(), "geometry");
+            let root = Path::new(job["out"].as_str().unwrap());
+            let preview = read_json(&root.join("blocks.json"));
+            let palette = preview["materials"].as_object().unwrap();
+            let mut minimal = Scene::default();
+            minimal.materials.clear();
+            for key in palette.keys() {
+                minimal.materials.insert(key.clone(), Material::default());
+            }
+            let alpha = palette.values().any(|m| m["alpha"].as_f64().unwrap_or(1.) < 1.);
+            let glass = palette
+                .values()
+                .any(|m| m["transmission"].as_f64().unwrap_or(0.) > 1e-5);
+            let eye: [f32; 3] = serde_json::from_value(preview["camera"]["position"].clone()).unwrap();
+            let begin = Instant::now();
+            let geometry = first_frame::read(root, &minimal, preview["blocks"].as_array().unwrap(), 0, false);
+            let large = eye.iter().any(|x| x.abs() >= 16.)
+                || geometry.0.iter().any(|t| {
+                    let (lo, hi) = t.aabb();
+                    lo.into_iter().chain(hi).any(|v| v.abs() >= 16.)
+                });
+            eprintln!("NB_STAGE corners {:.6}", begin.elapsed().as_secs_f64() * 1000.);
+            early = Some((preview, geometry));
+            neoblender_render::pathtracer::PreparedMetalStill::prewarm_tiled(alpha, glass, large).unwrap();
+            ready.clear();
             if std::io::stdin().read_line(&mut ready).unwrap() == 0 {
                 return;
             }
@@ -168,7 +197,19 @@ fn main() {
     let scene = load(out, &spec, direct);
     let mut packed = if direct {
         let (geo, ()) = rayon::join(
-            || first_frame::read(out, &scene, spec["blocks"].as_array().unwrap(), 0, false),
+            || {
+                if let Some((preview, geometry)) = early {
+                    assert_eq!(preview["blocks"], spec["blocks"]);
+                    assert!(preview["materials"]
+                        .as_object()
+                        .unwrap()
+                        .keys()
+                        .eq(scene.materials.keys()));
+                    geometry
+                } else {
+                    first_frame::read(out, &scene, spec["blocks"].as_array().unwrap(), 0, false)
+                }
+            },
             || {
                 if let Some(side) = job["atlas"].as_u64() {
                     first_frame::register(out, side as usize, spec["tiles"].as_u64().unwrap() as usize);

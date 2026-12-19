@@ -43,7 +43,7 @@ def metric_totals(output):
 
 def inspect_log(log, rc):
     output = log.read_text()
-    if rc or any(s in output for s in ("ErrorHang", "InnocentVictim", "Metal retry", "ErrorTimeout")):
+    if rc or any(s in output for s in ("ErrorHang", "InnocentVictim", "Metal retry", "ErrorTimeout", "ImpactingInteractivity")):
         raise RuntimeError(f"{log}\n{output[-2000:]}")
     rows = [json.loads(line[7:]) for line in output.splitlines() if line.startswith("RESULT ")]
     if len(rows) != 1:
@@ -72,6 +72,7 @@ def pipeline(src, folder, job, start):
     """Start Metal alongside Blender, hand off as soon as scene.json and the last atlas are closed."""
     capture_log = folder / "capture.log"
     metal_log = folder / (job["tag"] + ".log")
+    job["pipeline"] = True
     payload = dict(job, direct=True, await_capture=True)
     env = dict(os.environ, NB_BENCH_LAUNCH_NS=str(start))
     with metal_log.open("w") as f, capture_log.open("w") as cap:
@@ -82,6 +83,9 @@ def pipeline(src, folder, job, start):
                                       env=env, text=True) as proc:
                     for line in proc.stdout:
                         cap.write(line)
+                        if line.strip() == "GEOMETRY_READY":
+                            worker.stdin.write("geometry\n")
+                            worker.stdin.flush()
                         if line.startswith("RESULT "):
                             ready = (time.time_ns() - start) / 1e6
                             side = json.loads(line[7:])["atlas_side"]

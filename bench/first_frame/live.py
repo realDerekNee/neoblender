@@ -66,7 +66,9 @@ def commands(sc, job):
         for change in job["sequence"]:
             previous = change.copy()
             if change["kind"] == "camera":
-                previous.update(name=sc.camera.name, lens=sc.camera.data.lens)
+                previous = dict(kind="camera", name=sc.camera.name)
+                if "lens" in change:
+                    previous["lens"] = sc.camera.data.lens
             elif change["kind"] == "material":
                 m = bpy.data.materials[change["name"]]
                 v = m.node_tree.nodes[change["node"]].inputs[change["input"]].default_value
@@ -83,6 +85,7 @@ def run(bridge, job):
     spec = json.loads((folder / "scene.json").read_text())
     # Blender may have skipped viewport evaluation on open. Resolve the
     # active camera once, outside edit timing. No operators in the hot loop.
+    edit.stage_cameras(bridge.sc, job["sequence"])
     bpy.context.view_layer.update()
     cmd = ["target/release/examples/production", json.dumps(dict(job, direct=True, live=True))]
     frames = []
@@ -91,7 +94,7 @@ def run(bridge, job):
             if child.stdout.readline().strip() != "READY":
                 raise RuntimeError("renderer did not initialize")
             print("LIVE_READY", flush=True)
-            for item in commands(bridge.sc,job):
+            for item in commands(bridge.sc, job):
                 t = time.perf_counter_ns()
                 change = json.loads(item) if isinstance(item, str) else item
                 payload = patch(bridge, spec, change)

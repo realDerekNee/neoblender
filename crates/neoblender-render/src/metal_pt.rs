@@ -1917,6 +1917,12 @@ fn needs_ideal_guides(mats: &[MatG]) -> bool {
         .any(|m| m.base[3] <= 0.075 && (m.p1[0] > 0.5 || m.p1[2] > 0.5))
 }
 
+/// A hint only. The real dispatch independently derives all feature bits.
+pub(crate) fn prewarm_tiled(alpha: bool, glass: bool, large: bool) -> Result<(), String> {
+    gpu()?.pso(alpha, false, glass, true, false, false, false, false, large)?;
+    Ok(())
+}
+
 fn gpu() -> Result<&'static Gpu, String> {
     static G: OnceLock<Result<Gpu, String>> = OnceLock::new();
     G.get_or_init(init).as_ref().map_err(|e| e.clone())
@@ -3238,7 +3244,12 @@ fn render_attempt(
             .ok_or("command buffer")
     };
     progress.backed_off |= attempt.recovering();
-    let mut passes = Passes::new(attempt, dbg || profile_passes, reference, progress.backed_off);
+    let mut passes = Passes::new(
+        attempt,
+        dbg || profile_passes || timing(),
+        reference,
+        progress.backed_off,
+    );
     if details.is_some() {
         passes.isolate();
     }

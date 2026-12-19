@@ -2,13 +2,13 @@
   "classroom": [
     {"kind":"material","name":"plaster","node":"Diffuse BSDF","input":"Color","value":[0.28,0.51,0.8,1]},
     {"kind":"light","name":"exterior_fillLight","axis":1,"value":0.6},
-    {"kind":"camera","lens":29},
+    {"kind":"camera","name":"NB alternate","setup":{"lens":29,"offset_x":0.08}},
     {"kind":"object","name":"blackBoard","axis":2,"value":1.12}
   ],
   "monster": [
     {"kind":"material","name":"red dark gloss high","node":"Principled BSDF","input":"Base Color","value":[0.35,0.055,0.02,1]},
     {"kind":"light","name":"Light controlled falloff","axis":0,"value":0.45},
-    {"kind":"camera","lens":78},
+    {"kind":"camera","name":"NB alternate","setup":{"lens":78,"offset_x":0.08}},
     {"kind":"object","name":"hand right","axis":0,"value":0.39}
   ]
 }

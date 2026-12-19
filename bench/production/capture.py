@@ -433,6 +433,7 @@ if job.get("live"):
 elif job.get("edits"):
     sys.path.insert(0, str(here.parent / "first_frame"))
     import edit
+    edit.stage_cameras(sc, job["edits"])
     for change in job["edits"]:
         edit.apply(sc, change)
 
@@ -472,6 +473,12 @@ if not job.get("live"):
     bpy.ops.render.render(scene=sc.name)
     if "error" in result or not result["triangles"]:
         raise RuntimeError(result.get("error", "empty capture"))
+    if job.get("pipeline"):
+        # The chart bake appends specular map indices but never renumbers
+        # material slots or moves triangles. Hand off immutable corner data.
+        early = dict(blocks=blocks, materials=materials.table, camera=result["camera"])
+        (out / "blocks.json").write_text(json.dumps(early))
+        print("GEOMETRY_READY", flush=True)
     before_tiles = time.perf_counter()
     atlas_side = materials.bake(source_scene=sc, threads=job.get("bake_threads", 3))
     profile["tile_render_ms"] = materials.render_ms

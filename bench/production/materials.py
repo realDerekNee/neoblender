@@ -6,7 +6,7 @@ import math
 import time
 
 import bpy
-from config import out
+from config import job, out
 
 
 def source(sock):
@@ -789,7 +789,7 @@ def blank(name):
     sc.cycles.use_adaptive_sampling = sc.cycles.use_denoising = False
     sc.cycles.pixel_filter_type = "BOX"
     sc.render.threads_mode = "FIXED"
-    sc.render.threads = 3
+    sc.render.threads = job.get("bake_threads", 3)
     sc.render.dither_intensity = 0
     sc.render.resolution_percentage = 100
     return sc

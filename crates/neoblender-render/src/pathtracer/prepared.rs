@@ -168,6 +168,12 @@ impl<'a> PreparedMetalStill<'a> {
         Self::from_input(scene, frame, opts, shift, clip_start, profiles, None)
     }
 
+    /// Precompile a likely textured preview specialization during UV chart
+    /// evaluation. A mismatch only causes a cache miss at actual dispatch.
+    pub fn prewarm_tiled(alpha: bool, glass: bool, large: bool) -> Result<(), String> {
+        crate::metal_pt::prewarm_tiled(alpha, glass, large)
+    }
+
     /// Already evaluated world-space, authored-normal geometry. The material
     /// slots are in Scene order starting at one, as in flatten_scene_tris.
     /// Objects are consecutive, zero based and sorted by slot.

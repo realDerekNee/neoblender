@@ -52,9 +52,11 @@ sampling and denoising.
   Always use a separate reference directory. No incremental state enters
   that process.
 * `fast` opens the original source again. Metal library and denoiser
-  initialization overlap Blender. The worker receives a ready line only
-  after Blender closes the last atlas and geometry. It reads authored world
-  corners directly and loads lossless TGA charts into memory. CPU chart
+  initialization overlap Blender. As soon as the exporter closes the
+  geometry files the renderer reads authored world corners directly and
+  requests a likely pipeline specialization while the atlas renders. The
+  actual dispatch selects its own specialization. A second handoff loads
+  lossless TGA charts into memory after the last file closes. CPU chart
   renders use eight threads by default (`--bake-threads 3` for baseline).
   This does not change atlas resolution, shader inputs or samples.
 * `--uncached-shaders` forces distinct source text using a numeric comment
@@ -89,7 +91,10 @@ both processes. On the shared computer use a finite batch and release the
 lock between sessions.
 
 The benchmark sends the four edits sequentially, then undoes them in reverse
-order through the same API. It times the Blender RNA change, delta creation,
+order through the same API. The demos each have a single camera. Both
+the reference and the bridge stage an independent second camera with
+different position and optics. The timed command switches the active
+camera. The driver times the Blender RNA change, delta creation,
 transport, renderer update, fresh tracing, denoise, display transform, PNG
 and reply. Initial Blender/renderer loading is excluded. Verify compares
 every decoded RGBA byte and rejects no-op edits. A second key check protects

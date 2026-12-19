@@ -2,6 +2,25 @@
 import bpy
 
 
+def stage_cameras(sc, sequence):
+    """Give the demo files a second camera before switching. Never save the file."""
+    for change in sequence:
+        if change["kind"] != "camera" or "setup" not in change:
+            continue
+        name = change["name"]
+        if name in bpy.data.objects:
+            raise ValueError("benchmark camera already exists")
+        bpy.context.view_layer.update()
+        config = change["setup"]
+        data = sc.camera.data.copy()
+        data.lens = config["lens"]
+        other = bpy.data.objects.new(name, data)
+        sc.collection.objects.link(other)
+        other.matrix_world = sc.camera.matrix_world.copy()
+        other.location.x += config["offset_x"]
+        bpy.context.view_layer.update()
+
+
 def apply(sc, edit):
     kind = edit["kind"]
     if kind == "material":
