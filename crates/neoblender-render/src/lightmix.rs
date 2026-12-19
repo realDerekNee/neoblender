@@ -84,10 +84,28 @@ pub fn render_hdr_grouped(
 }
 
 impl HdrFrame {
-    /// Change linear RGB gains, then run the same denoiser once on the composite.
+    /// Change linear RGB gains, then denoise the composite once. Interactive
+    /// Metal edits use the resident fast network through 64 spp by default.
     /// Omitted groups retain unit gain. This is a preview of a light edit: clamping,
     /// guide colors and the sampling distribution remain those of the original shot.
     pub fn relight(&self, gains: &BTreeMap<String, [f32; 3]>) -> Result<(Vec<[f32; 3]>, PathTraceStats), String> {
+        self.mix(gains, false)
+    }
+
+    /// Apply the same edit with OIDN's high quality network and accurate
+    /// guide prefilters when available. Explicit denoiser settings win.
+    pub fn relight_quality(
+        &self,
+        gains: &BTreeMap<String, [f32; 3]>,
+    ) -> Result<(Vec<[f32; 3]>, PathTraceStats), String> {
+        self.mix(gains, true)
+    }
+
+    fn mix(
+        &self,
+        gains: &BTreeMap<String, [f32; 3]>,
+        quality: bool,
+    ) -> Result<(Vec<[f32; 3]>, PathTraceStats), String> {
         let n = self.width as usize * self.height as usize;
         if self.raw.len() != n || self.albedo.len() != n || self.normal.len() != n {
             return Err("invalid HDR buffer dimensions".into());
@@ -151,7 +169,7 @@ impl HdrFrame {
                 },
             ));
         }
-        crate::pathtracer::relight_hdr(self, mixed)
+        crate::pathtracer::relight_hdr(self, mixed, quality)
     }
 
     /// Apply bloom, exposure, display transform and lens/film look without tracing or denoising.
