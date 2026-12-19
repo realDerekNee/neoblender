@@ -10,7 +10,7 @@ type Still = { theme: "light" | "dark"; q: string; phone?: boolean; wait?: numbe
 const DIRS: Record<string, { slug: string; stills: Record<string, Still>; video: { theme: "light" | "dark" } }> = {
   "A-darkroom": {
     slug: "darkroom",
-    stills: { dark: { theme: "dark", q: "step=31&hold=0.55" }, light: { theme: "light", q: "step=21&hold=0.45" }, phone: { theme: "dark", q: "step=31&hold=0.6", phone: true } },
+    stills: { dark: { theme: "dark", q: "step=31&hold=0.85" }, light: { theme: "light", q: "step=31&hold=0.85" }, phone: { theme: "dark", q: "step=21&hold=0.45", phone: true } },
     video: { theme: "dark" },
   },
   "B-drawing": {

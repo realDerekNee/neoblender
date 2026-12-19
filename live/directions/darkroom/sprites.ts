@@ -49,6 +49,23 @@ function glowTexture() {
   return t;
 }
 const GLOW = glowTexture();
+function starTexture() {
+  const c = document.createElement("canvas");
+  c.width = c.height = 128;
+  const g = c.getContext("2d")!;
+  for (const [w, h] of [[128, 3], [3, 128]]) {
+    const gr = w > h ? g.createLinearGradient(0, 0, 128, 0) : g.createLinearGradient(0, 0, 0, 128);
+    gr.addColorStop(0, "rgba(255,255,255,0)");
+    gr.addColorStop(0.5, "rgba(255,255,255,1)");
+    gr.addColorStop(1, "rgba(255,255,255,0)");
+    g.fillStyle = gr;
+    g.fillRect((128 - w) / 2, (128 - h) / 2, w, h);
+  }
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  return t;
+}
+const STAR = starTexture();
 
 type Ghost = { s: THREE.Sprite; t0: number };
 type Splash = { ring: THREE.Mesh; sparks: THREE.Points; vel: Float32Array; t0: number; at: THREE.Vector3; size: number };
@@ -73,6 +90,15 @@ export class Sprite {
   lastGhost = 0;
   thinking = false;
   seed = Math.random() * 100;
+  star: THREE.Sprite;
+  private nextTwinkle = 0;
+  private twinkle = 0;
+  dust: THREE.Points; // fine particles shed in flight
+  private dustLife: Float32Array;
+  private dustVel: Float32Array;
+  private dustNext = 0;
+  private loop: { t0: number; c: THREE.Vector3; r: number; dur: number; dir: number } | null = null;
+  private dance: { t0: number; mid: THREE.Vector3; r: number; phase: number; dur: number } | null = null;
   scale = 0.03; // world size of the subject; set by the page
   visible = false;
   /** Where it waits, as a direction from the top of the subject (each agent has its own side). */
@@ -96,7 +122,17 @@ export class Sprite {
     mg.setAttribute("aK", new THREE.BufferAttribute(new Float32Array([1, 0.8, 0.6]), 1));
     this.motes = new THREE.Points(mg, this.pointsMat(col, 0.7));
     this.motes.frustumCulled = false;
-    this.group.add(this.core, this.halo, this.light);
+    this.star = new THREE.Sprite(new THREE.SpriteMaterial({ map: STAR, color: col, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, toneMapped: false, opacity: 0 }));
+    const D = 140;
+    const dg = new THREE.BufferGeometry();
+    dg.setAttribute("position", new THREE.BufferAttribute(new Float32Array(D * 3), 3));
+    dg.setAttribute("aK", new THREE.BufferAttribute(new Float32Array(D), 1));
+    this.dust = new THREE.Points(dg, this.pointsMat(col, 0.5));
+    this.dust.frustumCulled = false;
+    this.dustLife = new Float32Array(D);
+    this.dustVel = new Float32Array(D * 3);
+    scene.add(this.dust);
+    this.group.add(this.core, this.halo, this.star, this.light);
     this.group.visible = false;
     scene.add(this.group, this.trail, this.motes);
     this.setTheme(theme);
@@ -130,7 +166,10 @@ export class Sprite {
     hm.blending = theme === "dark" ? THREE.AdditiveBlending : THREE.NormalBlending;
     hm.opacity = theme === "dark" ? 1 : 0.95;
     this.light.color.copy(col);
-    for (const pts of [this.trail, this.motes]) {
+    const sm = this.star.material as THREE.SpriteMaterial;
+    sm.color.copy(col);
+    sm.blending = theme === "dark" ? THREE.AdditiveBlending : THREE.NormalBlending;
+    for (const pts of [this.trail, this.motes, this.dust]) {
       const m = pts.material as THREE.ShaderMaterial;
       m.uniforms.uColor.value.copy(col);
       m.blending = theme === "dark" ? THREE.AdditiveBlending : THREE.NormalBlending;
@@ -156,7 +195,21 @@ export class Sprite {
     this.lastOp = now;
     this.thinking = false;
     const where = at.clone();
-    setTimeout(() => this.splash(where, size), ms);
+    setTimeout(() => {
+      this.splash(where, size);
+      // A small flourish once it has touched down: one quick loop over the spot.
+      const r = Math.max(this.scale * 0.03, Math.min(this.scale * 0.12, size * 0.7));
+      this.loop = { t0: performance.now(), c: this.target.clone(), r, dur: 520, dir: Math.random() < 0.5 ? 1 : -1 };
+    }, ms);
+  }
+
+  /** A hand-over: the two sprites circle each other once around their midpoint. */
+  danceWith(other: Sprite, now: number) {
+    const mid = this.pos.clone().add(other.pos).multiplyScalar(0.5);
+    const r = Math.min(this.scale * 0.14, Math.max(this.scale * 0.05, this.pos.distanceTo(other.pos) / 2));
+    const phase = Math.atan2(this.pos.z - mid.z, this.pos.x - mid.x);
+    this.dance = { t0: now, mid, r, phase, dur: 900 };
+    other.dance = { t0: now, mid: mid.clone(), r, phase: phase + Math.PI, dur: 900 };
   }
 
   /** Thinking: drift near where it works, a little brighter breath. */
@@ -168,8 +221,8 @@ export class Sprite {
   private splash(at: THREE.Vector3, size: number) {
     const col = this.color();
     const ring = new THREE.Mesh(
-      new THREE.RingGeometry(0.9, 1, 72),
-      new THREE.MeshBasicMaterial({ color: col.clone().multiplyScalar(this.theme === "dark" ? 3 : 1), transparent: true, depthWrite: false, side: THREE.DoubleSide, blending: this.theme === "dark" ? THREE.AdditiveBlending : THREE.NormalBlending, toneMapped: false }),
+      new THREE.RingGeometry(0.94, 1, 96),
+      new THREE.MeshBasicMaterial({ color: col.clone().multiplyScalar(this.theme === "dark" ? 1.6 : 1), transparent: true, depthWrite: false, side: THREE.DoubleSide, blending: this.theme === "dark" ? THREE.AdditiveBlending : THREE.NormalBlending, toneMapped: false }),
     );
     ring.position.copy(at);
     ring.userData.noPost = true;
@@ -202,13 +255,43 @@ export class Sprite {
     const t = now / 1000 + this.seed;
     const flutter = new THREE.Vector3(Math.sin(t * 2.3) + Math.sin(t * 5.1) * 0.3, Math.sin(t * 3.1) * 0.6, Math.cos(t * 1.9) + Math.cos(t * 4.7) * 0.3).multiplyScalar(this.scale * (busy ? 0.02 : this.thinking ? 0.16 : 0.1));
     this.home.copy(this.anchor).addScaledVector(this.station, this.scale * 0.62);
-    const goal = (busy ? this.target : this.home).clone().add(flutter);
+    let goal = (busy ? this.target : this.home).clone().add(flutter);
+    let stiff = busy;
+    if (this.loop) {
+      const k = (now - this.loop.t0) / this.loop.dur;
+      if (k >= 1) this.loop = null;
+      else {
+        const a = this.loop.dir * k * Math.PI * 2;
+        goal = this.loop.c.clone().add(new THREE.Vector3(Math.cos(a) - 1, Math.sin(k * Math.PI) * 0.35, Math.sin(a)).multiplyScalar(this.loop.r));
+        stiff = true;
+      }
+    }
+    if (this.dance) {
+      const k = (now - this.dance.t0) / this.dance.dur;
+      if (k >= 1) this.dance = null;
+      else {
+        const e = k * k * (3 - 2 * k);
+        const a = this.dance.phase + e * Math.PI * 2;
+        goal = this.dance.mid.clone().add(new THREE.Vector3(Math.cos(a), Math.sin(e * Math.PI) * 0.4, Math.sin(a)).multiplyScalar(this.dance.r));
+        stiff = true;
+      }
+    }
     // Critically damped spring: stiff while working (sharp, fast turns), soft when idle.
-    const w = busy ? 26 : 5;
+    const w = stiff ? 26 : 5;
     springExact(this.pos, this.vel, goal, w, dt);
     this.group.position.copy(this.pos);
     const R = this.scale;
-    const pulse = this.thinking ? 1 + 0.18 * Math.sin(now / 170) : 1;
+    // Alive: a slow breath always, faster while thinking; now and then a twinkle.
+    const pulse = (1 + 0.07 * Math.sin(now / 380 + this.seed)) * (this.thinking ? 1 + 0.14 * Math.sin(now / 150) : 1);
+    if (now > this.nextTwinkle) {
+      this.twinkle = 1;
+      this.nextTwinkle = now + 900 + Math.random() * 2600;
+    }
+    this.twinkle = Math.max(0, this.twinkle - dt * 5);
+    const sm = this.star.material as THREE.SpriteMaterial;
+    sm.opacity = Math.min(1, this.twinkle * 1.2 + this.flash * 0.8) * (this.theme === "dark" ? 1 : 0.8);
+    this.star.scale.setScalar(R * (0.09 + this.twinkle * 0.12 + this.flash * 0.15));
+    sm.rotation = now / 900;
     const lightK = this.theme === "dark" ? 1 : 1.6;
     this.core.scale.setScalar(R * 0.014 * lightK * pulse * (1 + this.flash * 0.6));
     this.halo.scale.setScalar(R * (0.2 + this.flash * 0.3) * pulse * (this.theme === "dark" ? 1 : 0.95));
@@ -235,6 +318,34 @@ export class Sprite {
     }
     mp.needsUpdate = true;
     (this.motes.material as THREE.ShaderMaterial).uniforms.uScale.value = R * 40;
+
+    // Dust: fine particles shed in flight, drifting and fading.
+    const dp = this.dust.geometry.getAttribute("position") as THREE.BufferAttribute;
+    const dk = this.dust.geometry.getAttribute("aK") as THREE.BufferAttribute;
+    const sp = this.vel.length() / R;
+    if (sp > 1.2) {
+      this.dustNext -= dt * Math.min(220, sp * 18);
+      while (this.dustNext < 0) {
+        this.dustNext += 1;
+        const i = Math.floor(Math.random() * this.dustLife.length);
+        this.dustLife[i] = 0.5 + Math.random() * 0.6;
+        dp.setXYZ(i, this.pos.x, this.pos.y, this.pos.z);
+        const v = new THREE.Vector3().randomDirection().multiplyScalar(R * 0.05).addScaledVector(this.vel, -0.08);
+        this.dustVel.set([v.x, v.y, v.z], i * 3);
+      }
+    }
+    for (let i = 0; i < this.dustLife.length; i++) {
+      if (this.dustLife[i] <= 0) {
+        dk.setX(i, 0);
+        continue;
+      }
+      this.dustLife[i] -= dt;
+      dp.setXYZ(i, dp.getX(i) + this.dustVel[i * 3] * dt, dp.getY(i) + this.dustVel[i * 3 + 1] * dt - R * 0.02 * dt, dp.getZ(i) + this.dustVel[i * 3 + 2] * dt);
+      dk.setX(i, Math.max(0, this.dustLife[i]) * 0.9);
+    }
+    dp.needsUpdate = true;
+    dk.needsUpdate = true;
+    (this.dust.material as THREE.ShaderMaterial).uniforms.uScale.value = R * 26;
 
     // Afterimages: when it is moving fast, leave copies of itself behind.
     const speed = this.vel.length() / R;

@@ -1,6 +1,16 @@
 // The demo build: a chronograph on a stone plinth, in the steps an agent would take (incremental nb_eval).
 // Units are metres. Dial plane faces +Z. Story beats: a size change (42 → 40 mm), a lint catch (the chrono
 // hand cuts into the crystal) and its fix.
+import { lug as lugRings, caseProfile } from "./watch-lugs";
+// Case centre height once it stands on the plinth (plinth top 0.014 + half the 8.5 mm case).
+const CASE_Z = 0.01825;
+const lugsCode = (r: number, cx: number) => {
+  const shift = (rings: string) => rings.replace(/\(([-\d.e]+),([-\d.e]+),([-\d.e]+)\)/g, (_m, x, y, z) => `(${x},${y},${(+z + CASE_Z).toFixed(5)})`);
+  let k = 0;
+  const out: string[] = [];
+  for (const sx of [1, -1]) for (const sy of [1, -1]) out.push(`lug_${k++} = loft(rings=${shift(lugRings(r, sx * cx, sy))}) | material("brushed_steel")`);
+  return out.join("\n");
+};
 export const TASK = "A 40 mm chronograph: steel, gold, sapphire and tan leather, on a stone plinth.";
 export type Step = { thought: string; tool: string; args: Record<string, unknown>; think?: number; after?: number };
 
@@ -91,10 +101,10 @@ export const STEPS: Step[] = [
     args: { reset: true, code: `units("m")\nplinth = cyl(0.085, 0.014, segs=160) | bevel(0.002, segs=3) | ground() | material("matte_black", base_color=#1d1c1b, roughness=0.24)` },
   },
   {
-    thought: "Case first: brushed steel, 42 mm, lugs that curve down to the wrist.",
+    thought: "Case first: brushed steel, 42 mm, a softly curved flank; lugs that curve down to the wrist.",
     tool: "nb_eval",
     args: {
-      code: `_lug = extrude(pts=${P(lugProfile)}, h=0.0042) | rot(90, 0, 90) | bevel(0.00045, segs=2)\n_lug_b = _lug | rot(0, 0, 180)\ncase = revolve(profile=[(0,-0.00425),(0.0204,-0.00425),(0.0210,-0.0037),(0.0210,0.0037),(0.0204,0.00425),(0,0.00425)], segs=144) | union(_lug, at=[(0.0119,0.0007,0)]) | union(_lug, at=[(-0.0119,0.0007,0)]) | union(_lug_b, at=[(0.0119,-0.0007,0)]) | union(_lug_b, at=[(-0.0119,-0.0007,0)]) | on(plinth) | material("brushed_steel")`,
+      code: `case = revolve(profile=${caseProfile(0.021)}, segs=144) | on(plinth) | material("brushed_steel")\n${lugsCode(0.021, 0.0119)}`,
     },
   },
   {
@@ -102,7 +112,7 @@ export const STEPS: Step[] = [
     tool: "nb_eval",
     think: 1700,
     args: {
-      code: `case = revolve(profile=[(0,-0.00425),(0.0194,-0.00425),(0.0200,-0.0037),(0.0200,0.0037),(0.0194,0.00425),(0,0.00425)], segs=144) | union(_lug, at=[(0.0112,0,0)]) | union(_lug, at=[(-0.0112,0,0)]) | union(_lug_b, at=[(0.0112,0,0)]) | union(_lug_b, at=[(-0.0112,0,0)]) | on(plinth) | material("brushed_steel")`,
+      code: `case = revolve(profile=${caseProfile(0.02)}, segs=144) | on(plinth) | material("brushed_steel")\n${lugsCode(0.02, 0.0112)}`,
     },
   },
   {
@@ -113,16 +123,16 @@ export const STEPS: Step[] = [
     },
   },
   {
-    thought: "Dial in deep forest green, three sub-dials at 3, 6 and 9.",
+    thought: "Dial in deep forest green; three sub-dials sunk into it at 3, 6 and 9.",
     tool: "nb_eval",
     args: {
-      code: `dial = cyl(0.0167, 0.0006, segs=160) | on(case) | material("car_paint", base_color=#0f4630, metallic=0.45, roughness=0.3, coat_weight=0.7)\nsubfaces = inst(cyl(0.0041, 0.00008, segs=96), at=${P(sub.map((s) => [s[0], s[1], Z.dialTop]))}, mat="matte_black", prefix="subface")`,
+      code: `dial_base = cyl(0.0167, 0.0003, segs=160) | on(case) | material("car_paint", base_color=#0f4630, metallic=0.45, roughness=0.3, coat_weight=0.7)\ndial = cyl(0.0167, 0.0003, segs=160) | cut(cyl(0.00405, 0.002, segs=96), at=${P(sub.map((s) => [s[0], s[1], 0]))}) | on(dial_base) | material("car_paint", base_color=#0f4630, metallic=0.45, roughness=0.3, coat_weight=0.7)\n_subface = cyl(0.004, 0.00006, segs=96) | material("car_paint", base_color=#121614, metallic=0.5, roughness=0.32, coat_weight=0.6)\nsubfaces = inst(_subface, at=${P(sub.map((s) => [s[0], s[1], Z.dialTop - 0.0003]))}, prefix="subface")`,
     },
   },
   {
     thought: "Polished rings around each sub-dial.",
     tool: "nb_eval",
-    args: { code: `_ring = torus(0.0043, 0.00018, segs=96, minor_segs=12)\nrings = inst(_ring, at=${P(sub.map((s) => [s[0], s[1], Z.dialTop - 0.0002]))}, mat="chrome", prefix="ring")` },
+    args: { code: `_ring = torus(0.0041, 0.00014, segs=96, minor_segs=12)\nrings = inst(_ring, at=${P(sub.map((s) => [s[0], s[1], Z.dialTop - 0.00014]))}, mat="chrome", prefix="ring")` },
   },
   {
     thought: "Twelve applied indices in yellow gold, double at twelve.",

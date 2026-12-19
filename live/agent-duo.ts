@@ -11,7 +11,7 @@ const arg = (k: string, d: string) => {
 const RELAY = arg("--relay", "http://127.0.0.1:7788");
 const PORT = arg("--port", "8765");
 const SPEED = Number(arg("--speed", "1"));
-const BIN = new URL("../target/release/neoblender", import.meta.url).pathname;
+const BIN = arg("--bin", new URL("../target/release/neoblender", import.meta.url).pathname);
 const nb = spawn(BIN, ["serve", "--port", PORT], { env: { ...process.env, NEOBLENDER_LIVE: RELAY }, stdio: ["ignore", "ignore", "inherit"] });
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 for (let i = 0; i < 50; i++) {

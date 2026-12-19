@@ -8,7 +8,7 @@
 //! The agent never waits on it: frames go to a background thread through a bounded queue and are dropped
 //! when the queue is full or the relay is down. The tool's own answer is never touched.
 //!
-//! Frame layout: `NBL1` | u32 LE header length | header JSON | blobs. Each blob starts on a 4-byte boundary;
+//! Frame layout: `NBL1` | u32 LE header length | header JSON | blobs (`NBL2`: the header is raw-deflated). Each blob starts on a 4-byte boundary;
 //! the header's `meshes` entries give its offset (from the start of the blob area) and counts:
 //! positions f32×3·nv, normals f32×3·nv (when `n` is true), indices u32×3·nt.
 
@@ -19,6 +19,7 @@ use std::collections::HashSet;
 use std::hash::{Hash, Hasher};
 use std::io::{Read, Write};
 use std::net::TcpStream;
+use std::collections::HashMap;
 use std::sync::mpsc::{sync_channel, Receiver, SyncSender, TrySendError};
 use std::thread::JoinHandle;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -33,8 +34,24 @@ pub fn now_ms() -> f64 {
         .unwrap_or(0.0)
 }
 
+/// What the worker thread turns into a frame: the header, the meshes the relay has not had, a picture.
+struct Job {
+    header: Value,
+    meshes: Vec<MeshJob>,
+    image: Option<Vec<u8>>,
+}
+struct MeshJob {
+    hash: u64,
+    positions: Vec<[f32; 3]>,
+    normals: Option<Vec<[f32; 3]>>,
+    indices: Vec<[u32; 3]>,
+    smooth: f64,
+}
+
 pub struct LiveTap {
-    tx: Option<SyncSender<Vec<u8>>>,
+    tx: Option<SyncSender<Job>>,
+    /// mesh id → (cheap fingerprint, content hash): unchanged meshes are not hashed again on every call.
+    hashes: HashMap<String, (u64, u64)>,
     worker: Option<JoinHandle<()>>,
     sent: HashSet<u64>,
     seq: u64,
@@ -75,7 +92,7 @@ impl LiveTap {
         if addr.is_empty() {
             return None;
         }
-        let (tx, rx) = sync_channel::<Vec<u8>>(QUEUE);
+        let (tx, rx) = sync_channel::<Job>(QUEUE);
         let worker = std::thread::Builder::new()
             .name("neoblender-live".into())
             .spawn(move || send_loop(addr, rx))
@@ -85,6 +102,7 @@ impl LiveTap {
             tx: Some(tx),
             worker: Some(worker),
             sent: HashSet::new(),
+            hashes: HashMap::new(),
             seq: 0,
             source,
         })
@@ -92,9 +110,9 @@ impl LiveTap {
 
     pub fn emit(&mut self, call: Call, scene: &Scene) {
         let t_built = now_ms();
-        let frame = self.frame(&call, scene, t_built);
+        let job = self.job(&call, scene, t_built);
         if let Some(tx) = &self.tx {
-            match tx.try_send(frame) {
+            match tx.try_send(job) {
                 Ok(()) => {}
                 // Never block the agent: drop the frame, and forget its meshes so the next one resends them.
                 Err(TrySendError::Full(_)) | Err(TrySendError::Disconnected(_)) => self.sent.clear(),
@@ -113,50 +131,39 @@ impl LiveTap {
         }
     }
 
-    fn frame(&mut self, call: &Call, scene: &Scene, t_built: f64) -> Vec<u8> {
+    fn job(&mut self, call: &Call, scene: &Scene, t_built: f64) -> Job {
         self.seq += 1;
         let ev = evaluate_frame(scene, scene.timeline.start_frame as f64);
-        let mut blobs: Vec<u8> = Vec::new();
         let mut mesh_hash = std::collections::BTreeMap::new();
         let mut meshes = Vec::new();
         for (id, m) in &scene.meshes {
-            let h = hash_mesh(m);
+            let fp = fingerprint(m);
+            let h = match self.hashes.get(id) {
+                Some((f, h)) if *f == fp => *h,
+                _ => {
+                    let h = hash_mesh(m);
+                    self.hashes.insert(id.clone(), (fp, h));
+                    h
+                }
+            };
             mesh_hash.insert(id.as_str(), h);
             if self.sent.contains(&h) {
                 continue;
             }
             self.sent.insert(h);
-            let off = blobs.len();
-            for p in &m.positions {
-                for c in p {
-                    blobs.extend_from_slice(&(*c as f32).to_le_bytes());
-                }
-            }
             let has_n = m.normals.len() == m.positions.len() && !m.normals.is_empty();
-            if has_n {
-                for p in &m.normals {
-                    for c in p {
-                        blobs.extend_from_slice(&(*c as f32).to_le_bytes());
-                    }
-                }
-            }
-            for t in &m.indices {
-                for i in t {
-                    blobs.extend_from_slice(&i.to_le_bytes());
-                }
-            }
-            meshes.push(json!({
-                "h": format!("{h:016x}"), "off": off, "nv": m.positions.len(), "nt": m.indices.len(),
-                "n": has_n, "smooth": m.smooth_angle_deg,
-            }));
-        }
-        let mut image = Value::Null;
-        if let Some(png) = call.image {
-            while blobs.len() % 4 != 0 {
-                blobs.push(0);
-            }
-            image = json!({"off": blobs.len(), "len": png.len(), "type": "image/png"});
-            blobs.extend_from_slice(png);
+            meshes.push(MeshJob {
+                hash: h,
+                positions: m.positions.iter().map(|p| [p[0] as f32, p[1] as f32, p[2] as f32]).collect(),
+                // Normals derived from the smooth-angle rule are rebuilt by the viewer; authored ones travel.
+                normals: if has_n && m.source_normals {
+                    Some(m.normals.iter().map(|p| [p[0] as f32, p[1] as f32, p[2] as f32]).collect())
+                } else {
+                    None
+                },
+                indices: m.indices.clone(),
+                smooth: m.smooth_angle_deg,
+            });
         }
         let objects: Vec<Value> = scene
             .objects
@@ -224,23 +231,156 @@ impl LiveTap {
                 },
                 "aabb": [ev.scene_aabb.min, ev.scene_aabb.max],
             },
-            "meshes": meshes,
-            "image": image,
         });
-        let hj = serde_json::to_vec(&header).unwrap_or_default();
-        let mut out = Vec::with_capacity(8 + hj.len() + 3 + blobs.len());
-        out.extend_from_slice(b"NBL1");
-        out.extend_from_slice(&(hj.len() as u32).to_le_bytes());
-        out.extend_from_slice(&hj);
-        while out.len() % 4 != 0 {
-            out.push(b' ');
-        }
-        // Header length is re-read up to the padding, so the blob area starts on a 4-byte boundary.
-        let pad = (out.len() - 8 - hj.len()) as u32;
-        out[4..8].copy_from_slice(&(hj.len() as u32 + pad).to_le_bytes());
-        out.extend_from_slice(&blobs);
-        out
+        Job { header, meshes, image: call.image.map(|p| p.to_vec()) }
     }
+}
+
+/// Mesh section, compressed: vertices welded and quantised to 16 bits in the mesh's box, triangles as
+/// zigzag-delta varints, the whole section deflated. Normals are rebuilt by the viewer from `smooth`
+/// (authored normals travel as f32). `NEOBLENDER_LIVE_RAW=1`: the plain f32/u32 layout instead.
+fn encode(mut job: Job, raw: bool) -> Vec<u8> {
+    let mut section: Vec<u8> = Vec::new();
+    let mut metas = Vec::new();
+    for m in &job.meshes {
+        let off = section.len();
+        if raw || m.normals.is_some() {
+            for p in &m.positions {
+                for c in p {
+                    section.extend_from_slice(&c.to_le_bytes());
+                }
+            }
+            if let Some(ns) = &m.normals {
+                for p in ns {
+                    for c in p {
+                        section.extend_from_slice(&c.to_le_bytes());
+                    }
+                }
+            }
+            for t in &m.indices {
+                for i in t {
+                    section.extend_from_slice(&i.to_le_bytes());
+                }
+            }
+            metas.push(json!({"h": format!("{:016x}", m.hash), "off": off, "nv": m.positions.len(), "nt": m.indices.len(), "n": m.normals.is_some(), "smooth": m.smooth}));
+            continue;
+        }
+        let mut lo = [f32::INFINITY; 3];
+        let mut hi = [f32::NEG_INFINITY; 3];
+        for p in &m.positions {
+            for k in 0..3 {
+                lo[k] = lo[k].min(p[k]);
+                hi[k] = hi[k].max(p[k]);
+            }
+        }
+        let q = |p: &[f32; 3]| -> [u16; 3] {
+            let mut o = [0u16; 3];
+            for k in 0..3 {
+                let e = hi[k] - lo[k];
+                o[k] = if e > 0.0 { (((p[k] - lo[k]) / e) * 65535.0).round().clamp(0.0, 65535.0) as u16 } else { 0 };
+            }
+            o
+        };
+        let mut index_of: HashMap<[u16; 3], u32> = HashMap::with_capacity(m.positions.len());
+        let mut verts: Vec<[u16; 3]> = Vec::with_capacity(m.positions.len());
+        let remap: Vec<u32> = m
+            .positions
+            .iter()
+            .map(|p| {
+                let k = q(p);
+                *index_of.entry(k).or_insert_with(|| {
+                    verts.push(k);
+                    (verts.len() - 1) as u32
+                })
+            })
+            .collect();
+        for v in &verts {
+            for c in v {
+                section.extend_from_slice(&c.to_le_bytes());
+            }
+        }
+        let mut prev: i64 = 0;
+        for t in &m.indices {
+            for &i in t {
+                let v = remap[i as usize] as i64;
+                let d = v - prev;
+                prev = v;
+                let mut z = ((d << 1) ^ (d >> 63)) as u64;
+                loop {
+                    let b = (z & 0x7f) as u8;
+                    z >>= 7;
+                    if z == 0 {
+                        section.push(b);
+                        break;
+                    }
+                    section.push(b | 0x80);
+                }
+            }
+        }
+        metas.push(json!({"h": format!("{:016x}", m.hash), "off": off, "len": section.len() - off, "nv": verts.len(), "nt": m.indices.len(),
+            "enc": "q16w", "min": lo, "max": hi, "smooth": m.smooth}));
+    }
+    let mut blobs: Vec<u8> = if raw {
+        job.header["z"] = Value::Null;
+        section
+    } else {
+        use std::io::Write as _;
+        let mut enc = flate2::write::DeflateEncoder::new(Vec::new(), flate2::Compression::new(6));
+        let _ = enc.write_all(&section);
+        let z = enc.finish().unwrap_or_default();
+        job.header["z"] = json!({"len": z.len(), "raw": section.len()});
+        z
+    };
+    if let Some(png) = &job.image {
+        while blobs.len() % 4 != 0 {
+            blobs.push(0);
+        }
+        job.header["image"] = json!({"off": blobs.len(), "len": png.len(), "type": "image/png"});
+        blobs.extend_from_slice(png);
+    } else {
+        job.header["image"] = Value::Null;
+    }
+    job.header["meshes"] = Value::Array(metas);
+    job.header["v"] = json!(if raw { 1 } else { 2 });
+    let mut hj = serde_json::to_vec(&job.header).unwrap_or_default();
+    // v2: the header (object list, matrices, materials) is deflated too; it is most of a small step.
+    if !raw {
+        use std::io::Write as _;
+        let mut enc = flate2::write::DeflateEncoder::new(Vec::new(), flate2::Compression::new(6));
+        let _ = enc.write_all(&hj);
+        hj = enc.finish().unwrap_or_default();
+    }
+    let mut out = Vec::with_capacity(8 + hj.len() + 3 + blobs.len());
+    out.extend_from_slice(if raw { b"NBL1" } else { b"NBL2" });
+    out.extend_from_slice(&(hj.len() as u32).to_le_bytes());
+    out.extend_from_slice(&hj);
+    while out.len() % 4 != 0 {
+        out.push(b' ');
+    }
+    // Header length is re-read up to the padding, so the blob area starts on a 4-byte boundary.
+    let pad = (out.len() - 8 - hj.len()) as u32;
+    out[4..8].copy_from_slice(&(hj.len() as u32 + pad).to_le_bytes());
+    out.extend_from_slice(&blobs);
+    out
+}
+
+/// Cheap: counts plus a spread of samples. Equal fingerprints reuse the cached content hash.
+fn fingerprint(m: &neoblender_ir::TriMesh) -> u64 {
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    m.positions.len().hash(&mut h);
+    m.indices.len().hash(&mut h);
+    m.normals.len().hash(&mut h);
+    let n = m.positions.len();
+    for k in 0..64.min(n) {
+        for c in &m.positions[k * n / 64.min(n).max(1)] {
+            c.to_bits().hash(&mut h);
+        }
+    }
+    let t = m.indices.len();
+    for k in 0..32.min(t) {
+        m.indices[k * t / 32.min(t).max(1)].hash(&mut h);
+    }
+    h.finish()
 }
 
 /// Long results keep their head and their tail: expect() results and timings come last.
@@ -291,8 +431,10 @@ fn hash_mesh(m: &neoblender_ir::TriMesh) -> u64 {
     h.finish()
 }
 
-fn send_loop(addr: String, rx: Receiver<Vec<u8>>) {
-    while let Ok(frame) = rx.recv() {
+fn send_loop(addr: String, rx: Receiver<Job>) {
+    let raw = std::env::var("NEOBLENDER_LIVE_RAW").is_ok_and(|v| v == "1");
+    while let Ok(job) = rx.recv() {
+        let frame = encode(job, raw);
         let _ = post(&addr, &frame);
     }
 }

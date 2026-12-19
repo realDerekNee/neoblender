@@ -18,3 +18,5 @@ __pycache__/
 /live/node_modules/
 /live/dist/
 /live/recordings/*.local.nbl
+/live/.tmp/
+/live/.agent-tmp/

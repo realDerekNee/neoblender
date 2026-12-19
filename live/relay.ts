@@ -7,6 +7,7 @@
 //   DELAY_MS=60 bun relay.ts               add one-way network delay to every frame (emulate a far viewer)
 //   RECORD=recordings/x.nbl bun relay.ts   also append every frame to a recording (replayable offline)
 //   NB_HTTP=http://127.0.0.1:8765          forward viewers' own edits to a NeoBlender HTTP worker
+//   UPSTREAM=ws://host/rooms/<id>/up       also forward every frame to a room (the hosted fan-out for remote viewers)
 import { appendFileSync, existsSync, mkdirSync, readFileSync, statSync } from "node:fs";
 import { dirname, extname, join, normalize } from "node:path";
 import type { ServerWebSocket } from "bun";
@@ -15,6 +16,7 @@ const PORT = Number(process.env.PORT ?? 7788);
 const DELAY = Number(process.env.DELAY_MS ?? 0);
 const RECORD = process.env.RECORD;
 const NB_HTTP = process.env.NB_HTTP;
+const UPSTREAM = process.env.UPSTREAM;
 const ROOT = import.meta.dir;
 
 const history: Uint8Array[] = [];
@@ -56,6 +58,59 @@ function publish(frame: Uint8Array) {
     for (const c of clients) c.send(msg);
   };
   DELAY > 0 ? setTimeout(send, DELAY) : send();
+  upstream.send(msg);
+}
+
+/**
+ * One persistent WebSocket to the room. While it is down nothing is queued: on (re)connect the relay says
+ * "resync" and sends its whole history, so the room rebuilds exactly. A stalled link (too much buffered) is
+ * closed and resynced rather than allowed to grow.
+ */
+const upstream = (() => {
+  if (!UPSTREAM) return { send(_m: Uint8Array) {} };
+  let ws: WebSocket | null = null;
+  let backoff = 500;
+  const LIMIT = 32 * 1024 * 1024;
+  const connect = () => {
+    const s = new WebSocket(UPSTREAM);
+    s.binaryType = "arraybuffer";
+    s.onopen = () => {
+      ws = s;
+      backoff = 500;
+      s.send(JSON.stringify({ op: "resync" }));
+      for (const m of history) s.send(m);
+      console.log(`upstream open (${history.length} frames resent)`);
+    };
+    s.onmessage = (e) => viewerEdit(typeof e.data === "string" ? e.data : "");
+    s.onclose = () => {
+      if (ws === s) ws = null;
+      setTimeout(connect, backoff);
+      backoff = Math.min(8000, backoff * 2);
+    };
+    s.onerror = () => {};
+  };
+  connect();
+  return {
+    send(m: Uint8Array) {
+      if (!ws || ws.readyState !== 1) return;
+      if (ws.bufferedAmount > LIMIT) return ws.close(); // resync on reconnect
+      ws.send(m);
+    },
+  };
+})();
+
+/** A viewer's own edit (from a local viewer or through the room): one DSL statement for the HTTP worker. */
+async function viewerEdit(raw: string) {
+  if (!NB_HTTP || !raw) return;
+  let msg: { op?: string; code?: unknown };
+  try {
+    msg = JSON.parse(raw);
+  } catch {
+    return;
+  }
+  if (msg.op !== "eval" || typeof msg.code !== "string") return;
+  publish(jsonFrame({ v: 1, kind: "note", role: "user", text: msg.code, t_emit: Date.now() }));
+  await fetch(`${NB_HTTP}/eval`, { method: "POST", body: JSON.stringify({ code: msg.code, reset: false }) }).catch(() => {});
 }
 
 const TYPES: Record<string, string> = {
@@ -113,18 +168,11 @@ Bun.serve({
     close(ws) {
       clients.delete(ws);
     },
-    async message(ws, raw) {
+    async message(_ws, raw) {
       // A viewer's own edit: one DSL statement, applied to the HTTP worker's session (the agent sees it in
       // its next nb_observe delta). Without NB_HTTP, viewers only watch.
-      if (!NB_HTTP || typeof raw !== "string") return;
-      const msg = JSON.parse(raw);
-      if (msg.op !== "eval" || typeof msg.code !== "string") return;
-      publish(jsonFrame({ v: 1, kind: "note", role: "user", text: msg.code, t_emit: Date.now() }));
-      await fetch(`${NB_HTTP}/eval`, {
-        method: "POST",
-        body: JSON.stringify({ code: msg.code, reset: false }),
-      }).catch(() => {});
+      if (typeof raw === "string") await viewerEdit(raw);
     },
   },
 });
-console.log(`relay on http://127.0.0.1:${PORT}  (delay ${DELAY} ms${RECORD ? `, recording ${RECORD}` : ""})`);
+console.log(`relay on http://127.0.0.1:${PORT}  (delay ${DELAY} ms${RECORD ? `, recording ${RECORD}` : ""}${UPSTREAM ? `, upstream ${UPSTREAM}` : ""})`);

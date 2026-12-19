@@ -44,6 +44,12 @@ export type Look = {
   framePad?: number;
   frame?: "subject" | "scene"; // what "the whole thing" is for the camera: without or with its base
   closeMin?: number; // close-ups never frame less than this share of the subject
+  elev?: { whole: number; close: number }; // camera elevation (radians) for the whole thing and close-ups
+  hero?: boolean; // "the whole thing" is the hero object (the watch head), not everything; overview only when idle
+  overviewAfter?: number; // ms of quiet before the camera pulls back to everything (hero looks)
+  settle?: number; // hero looks: between steps the camera rests this close (share of the hero's radius); overview uses overviewR
+  overviewR?: number;
+  base?: { color: string; roughness: number }; // light looks: lift a dark base so the subject reads (the photo keeps the real one)
 };
 
 type Part = {
@@ -100,6 +106,10 @@ export class Theatre {
   sceneBox = new THREE.Box3(new THREE.Vector3(-0.1, 0, -0.1), new THREE.Vector3(0.1, 0.05, 0.1));
   /** The subject without its base (a plinth, a floor): what "the whole thing" means for the camera. */
   subjectBox = this.sceneBox.clone();
+  /** The hero inside the subject: parts gathered round its middle (a watch head without its straps). */
+  heroBox = this.sceneBox.clone();
+  private lastActivity = 0;
+  private overview = false;
   userUntil = 0; // camera belongs to the viewer until then
   framePad = 1.7; // how much room around what the camera frames
   closeMin = 0.7; // a close-up never frames less than this share of the subject
@@ -283,6 +293,13 @@ export class Theatre {
     if (g) return g;
     const blob = sess.meshBlobs.get(hash)!;
     const { buf, off, m } = blob;
+    if (m.enc === "q16w") {
+      g = decodeQ16w(buf, off, m);
+      g.computeBoundingBox();
+      g.computeBoundingSphere();
+      this.geoms.set(hash, g);
+      return g;
+    }
     g = new THREE.BufferGeometry();
     g.setAttribute("position", new THREE.BufferAttribute(new Float32Array(buf, off, m.nv * 3), 3));
     let o = off + m.nv * 12;
@@ -424,7 +441,8 @@ export class Theatre {
       p.fly = { lift, t0: p.t0 + delay, hold: d.ms + d.fly.hold, travel: d.fly.travel, spin: d.fly.spin };
     }
     // Points sampled on the surface, arriving from somewhere.
-    const n = Math.round(Math.min(5000, Math.max(260, (p.mesh.geometry.index!.count / 3) * 1.3)));
+    const tris = (p.mesh.geometry.index ? p.mesh.geometry.index.count : p.mesh.geometry.getAttribute("position").count) / 3;
+    const n = Math.round(Math.min(5000, Math.max(260, tris * 1.3)));
     const sampler = new MeshSurfaceSampler(p.mesh).build();
     const pos = new Float32Array(n * 3);
     const from = new Float32Array(n * 3);
@@ -539,7 +557,7 @@ export class Theatre {
     for (const p of this.parts.values()) this.sceneBox.union(p.box);
     if (this.sceneBox.isEmpty()) this.sceneBox.set(new THREE.Vector3(-0.1, 0, -0.1), new THREE.Vector3(0.1, 0.05, 0.1));
     this.subjectBox.copy(this.sceneBox);
-    if (this.parts.size > 1) {
+    if (this.parts.size >= 1) {
       let base: Part | null = null;
       let area = 0;
       for (const p of this.parts.values()) {
@@ -548,10 +566,30 @@ export class Theatre {
       }
       const bs = base!.box.getSize(new THREE.Vector3());
       if (base!.box.min.y <= this.sceneBox.min.y + 1e-4 && bs.y < 0.35 * Math.max(bs.x, bs.z)) {
-        this.subjectBox.makeEmpty();
-        for (const p of this.parts.values()) if (p !== base) this.subjectBox.union(p.box);
+        if (this.parts.size > 1) {
+          this.subjectBox.makeEmpty();
+          for (const p of this.parts.values()) if (p !== base) this.subjectBox.union(p.box);
+        }
+        const lift = this.look.base;
+        if (lift && !base!.mat.userData.lifted) {
+          base!.mat.color.set(lift.color);
+          base!.mat.roughness = lift.roughness;
+          base!.mat.envMapIntensity = this.look.envIntensity;
+          base!.mat.userData.lifted = true;
+        }
       }
     }
+    // Hero: parts whose centres sit in the middle of the subject (horizontally); long outriders are left out.
+    this.heroBox.makeEmpty();
+    const sc = this.subjectBox.getCenter(new THREE.Vector3());
+    const ss = this.subjectBox.getSize(new THREE.Vector3());
+    const reach = Math.max(ss.x, ss.z) * 0.22;
+    for (const p of this.parts.values()) {
+      const c = p.box.getCenter(new THREE.Vector3());
+      const s3 = p.box.getSize(new THREE.Vector3());
+      if (Math.hypot(c.x - sc.x, c.z - sc.z) <= reach && Math.max(s3.x, s3.z) < Math.max(ss.x, ss.z) * 0.6 && this.subjectBox.containsPoint(c)) this.heroBox.union(p.box);
+    }
+    if (this.heroBox.isEmpty()) this.heroBox.copy(this.subjectBox);
     this.fitGround();
     this.attend(focusIds.length ? focusIds : [], animate);
   }
@@ -678,18 +716,22 @@ export class Theatre {
       const p = this.parts.get(id);
       if (p) box.union(p.box);
     }
-    const whole = this.look.frame === "scene" ? this.sceneBox : this.subjectBox;
+    const whole = this.look.hero && !this.overview ? this.heroBox : this.look.frame === "scene" ? this.sceneBox : this.subjectBox;
     const wr = whole.getSize(new THREE.Vector3()).length() / 2;
-    const sr = this.subjectBox.getSize(new THREE.Vector3()).length() / 2;
+    const sr = (this.look.hero ? this.heroBox : this.subjectBox).getSize(new THREE.Vector3()).length() / 2;
+    if (ids.length) {
+      this.lastActivity = performance.now();
+      this.overview = false;
+    }
     let c: THREE.Vector3, r: number;
     if (box.isEmpty()) {
       c = whole.getCenter(new THREE.Vector3());
-      r = wr;
+      r = wr * (this.look.hero ? (this.overview ? this.look.overviewR ?? 1 : this.look.settle ?? 1) : 1);
     } else {
       c = box.getCenter(new THREE.Vector3());
       r = Math.max(box.getSize(new THREE.Vector3()).length() / 2, sr * this.closeMin);
       // Keep context: lean the aim toward the whole subject.
-      c.lerp(this.subjectBox.getCenter(new THREE.Vector3()), 0.25);
+      c.lerp((this.look.hero ? this.heroBox : this.subjectBox).getCenter(new THREE.Vector3()), 0.25);
     }
     this.focusR = r;
     this.focusTight = box.isEmpty() ? sr : Math.max(box.getSize(new THREE.Vector3()).length() / 2, sr * 0.35);
@@ -699,7 +741,7 @@ export class Theatre {
     this.goal.tgt.copy(c);
     this.relaxed = box.isEmpty();
     if (!box.isEmpty()) this.relaxAt = performance.now() + this.look.develop.ms * 1.05 + (this.look.develop.fly ? this.look.develop.fly.hold + this.look.develop.fly.travel : 0);
-    const elev = box.isEmpty() ? 0.62 : 0.78;
+    const elev = box.isEmpty() ? this.look.elev?.whole ?? 0.62 : this.look.elev?.close ?? 0.78;
     this.goal.pos.copy(c).add(new THREE.Vector3(Math.cos(this.azimuth) * Math.cos(elev), Math.sin(elev), Math.sin(this.azimuth) * Math.cos(elev)).multiplyScalar(dist));
     if (!animate) {
       this.cam.pos.copy(this.goal.pos);
@@ -810,6 +852,10 @@ export class Theatre {
     this.dims = this.dims.filter((d) => now < d.until || hold !== null);
 
     if (!this.relaxed && now > this.relaxAt && hold === null) this.attend([], true); // push in, develop, pull back
+    if (this.look.hero && !this.overview && hold === null && this.lastActivity && now - this.lastActivity > (this.look.overviewAfter ?? 4200)) {
+      this.overview = true; // a quiet moment: step back and see all of it
+      this.attend([], true);
+    }
     // Camera: springs toward the goal; the viewer can take it for a while.
     if (now > this.userUntil) {
       this.azimuth += this.look.orbit * dt;
@@ -937,6 +983,78 @@ export class Theatre {
   }
 }
 
+/** v2 meshes: welded u16 vertices in the mesh's box, zigzag-delta varint triangles; normals rebuilt with the
+ * engine's own rule (smooth below `smooth` degrees, creased above), so the shading matches its renders. */
+function decodeQ16w(buf: ArrayBuffer, off: number, m: import("./live").MeshMsg) {
+  const lo = m.min!, hi = m.max!;
+  const q = new DataView(buf, off, m.len);
+  const pos = new Float32Array(m.nv * 3);
+  for (let i = 0; i < m.nv * 3; i++) {
+    const k = i % 3;
+    pos[i] = lo[k] + (q.getUint16(i * 2, true) / 65535) * (hi[k] - lo[k]);
+  }
+  const idx = new Uint32Array(m.nt * 3);
+  let p = m.nv * 6, prev = 0;
+  for (let i = 0; i < idx.length; i++) {
+    let z = 0, shift = 0, b = 0;
+    do {
+      b = q.getUint8(p++);
+      z += (b & 0x7f) * Math.pow(2, shift);
+      shift += 7;
+    } while (b & 0x80);
+    const d = z % 2 ? -(z + 1) / 2 : z / 2;
+    prev += d;
+    idx[i] = prev;
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute("position", new THREE.BufferAttribute(pos, 3));
+  g.setIndex(new THREE.BufferAttribute(idx, 1));
+  const crease = THREE.MathUtils.degToRad(m.smooth > 0 ? m.smooth : 1);
+  return creasedNormals(pos, idx, crease);
+}
+
+/** Smooth normals within the engine's crease angle, weighted by face area: a big flat cap stays flat instead of
+ *  bending toward its small chamfer (equal weights fan a disc into visible wedges). Returns non-indexed geometry. */
+function creasedNormals(P: Float32Array, idx: Uint32Array, crease: number) {
+  const nt = idx.length / 3, nv = P.length / 3;
+  const fn = new Float32Array(nt * 3), un = new Float32Array(nt * 3);
+  for (let t = 0; t < nt; t++) {
+    const a = idx[t * 3] * 3, b = idx[t * 3 + 1] * 3, c = idx[t * 3 + 2] * 3;
+    const ux = P[b] - P[a], uy = P[b + 1] - P[a + 1], uz = P[b + 2] - P[a + 2];
+    const vx = P[c] - P[a], vy = P[c + 1] - P[a + 1], vz = P[c + 2] - P[a + 2];
+    const x = uy * vz - uz * vy, y = uz * vx - ux * vz, z = ux * vy - uy * vx;
+    const l = Math.hypot(x, y, z);
+    fn.set([x, y, z], t * 3);
+    if (l > 0) un.set([x / l, y / l, z / l], t * 3);
+  }
+  const start = new Uint32Array(nv + 1);
+  for (let i = 0; i < idx.length; i++) start[idx[i] + 1]++;
+  for (let v = 0; v < nv; v++) start[v + 1] += start[v];
+  const fill = start.slice(0, nv), tris = new Uint32Array(idx.length);
+  for (let i = 0; i < idx.length; i++) tris[fill[idx[i]]++] = (i / 3) | 0;
+  const cos = Math.cos(crease);
+  const outP = new Float32Array(idx.length * 3), outN = new Float32Array(idx.length * 3);
+  for (let i = 0; i < idx.length; i++) {
+    const v = idx[i], t = (i / 3) | 0;
+    outP.set(P.subarray(v * 3, v * 3 + 3), i * 3);
+    let x = 0, y = 0, z = 0;
+    for (let j = start[v]; j < start[v + 1]; j++) {
+      const s = tris[j];
+      if (un[t * 3] * un[s * 3] + un[t * 3 + 1] * un[s * 3 + 1] + un[t * 3 + 2] * un[s * 3 + 2] < cos) continue;
+      x += fn[s * 3];
+      y += fn[s * 3 + 1];
+      z += fn[s * 3 + 2];
+    }
+    const l = Math.hypot(x, y, z);
+    if (l > 0) outN.set([x / l, y / l, z / l], i * 3);
+    else outN.set([un[t * 3], un[t * 3 + 1], un[t * 3 + 2] || 1], i * 3);
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute("position", new THREE.BufferAttribute(outP, 3));
+  g.setAttribute("normal", new THREE.BufferAttribute(outN, 3));
+  return g;
+}
+
 function spring(x: THREE.Vector3, v: THREE.Vector3, goal: THREE.Vector3, dt: number, w: number) {
   // Critically damped spring, solved exactly (stable for any frame time): smooth starts and stops.
   const y = x.clone().sub(goal);
@@ -968,7 +1086,7 @@ function finishOf(m: Mat): { key: string; color: string; rough: string } {
     };
   }
   if (name.startsWith("brushed")) {
-    return { key: "brushed", color: ``, rough: `roughnessFactor = clamp(roughnessFactor * (0.75 + 0.55 * vnoise(vec3(vObj.x * 6000.0, vObj.y * 60.0, vObj.z * 60.0))), 0.05, 1.0);` };
+    return { key: "brushed", color: ``, rough: `float bz = vObj.z * 9000.0; float bn = vnoise(vec3(vObj.x * 60.0, vObj.y * 60.0, bz)); roughnessFactor = clamp(roughnessFactor * (1.0 + 0.28 * clamp(1.0 - fwidth(bz) * 0.6, 0.0, 1.0) * (bn - 0.5)), 0.05, 1.0);` }; // grain runs around the case, fading out where it would alias
   }
   if (name.startsWith("car_paint")) {
     // Sunray: fine radial streaks on a dial.
@@ -1014,6 +1132,12 @@ function environment(kind: Look["env"]) {
     panel(4, 1.2, 4, [-1, 2.4, -5.4]);
     panel(3, 3, 2.2, [0, 6, 0]);
     panel(6, 1.6, kind === "paper" ? 2.4 : 1.2, [0.5, 0.3, 6]);
+    if (kind === "paper") {
+      // Black flags low on both sides: polished steel in a white room needs something dark to reflect.
+      panel(4.5, 2.4, 0.03, [-4.8, 0.1, 3.4]);
+      panel(4.5, 2.4, 0.03, [4.6, 0.2, 3.8]);
+      panel(5, 1.4, 0.05, [0.4, -0.2, -5.6]);
+    }
   }
   return env;
 }

@@ -3,6 +3,7 @@
 //   ?live=1  ?rec=<url>  ?step=N (hold there)  ?hold=0.55 (freeze performances mid-way)  ?speed=1  ?theme=light|dark
 import { connectLive, replay, Session, params, type Frame, type Step, type Header } from "./live";
 import { Theatre, type Look } from "./theatre";
+import { connectRoom } from "./room";
 
 export type Hooks = {
   onTask?(text: string): void;
@@ -36,6 +37,7 @@ export function direct(canvas: HTMLCanvasElement, looks: { light: Look; dark: Lo
   let theme: "light" | "dark" = t === "light" || t === "dark" ? t : def;
   document.documentElement.dataset.theme = theme;
   const view = new Theatre(canvas, looks[theme]);
+  (window as any).__nb = { view, get recent() { return recent; } }; // for probes and measurements (tools/)
   const sess = new Session();
   let shown = -1;
   let follow = true;
@@ -52,7 +54,7 @@ export function direct(canvas: HTMLCanvasElement, looks: { light: Look; dark: Lo
     hooks.beforeShow?.(st, animate);
     // With several agents at work, the camera holds everything touched in the last few seconds.
     const now = performance.now();
-    recent = recent.filter((r) => now - r.t < 2600 && animate);
+    recent = recent.filter((r) => now - r.t < 1200 && animate);
     for (const id of focusOf(st)) recent.push({ id, t: now });
     const ids = [...new Set(recent.map((r) => r.id))];
     view.show(sess, st.call.h.scene!, animate, ids.length ? ids : focusOf(st));
@@ -114,7 +116,11 @@ export function direct(canvas: HTMLCanvasElement, looks: { light: Look; dark: Lo
   };
 
   let send: (m: unknown) => void = () => {};
-  if (params.get("live")) {
+  if (params.get("room")) {
+    // A hosted room (one per agent session): ?room=<id>[&roomHost=host:port], default this page's host.
+    const c = connectRoom(params.get("room")!, params.get("roomHost") ?? location.host, push, (s) => hooks.onLive?.(s === "open" ? "live" : "offline"));
+    send = c.send;
+  } else if (params.get("live")) {
     const c = connectLive(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/ws`, push, (s) => hooks.onLive?.(s === "open" ? "live" : "offline"));
     send = c.send;
   } else {

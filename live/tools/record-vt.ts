@@ -7,6 +7,7 @@ import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { $ } from "bun";
 
 const [url, out, secs = "30", w = "1920", h = "1080", port = "9871"] = process.argv.slice(2);
+const keep = !!process.env.KEEP_FRAMES;
 const fps = 30;
 const dt = 1000 / fps;
 const SHIM = `(() => {
@@ -91,5 +92,5 @@ if (!ok) throw new Error("WebGL kept getting lost");
 await $`ffmpeg -loglevel error -y -framerate ${fps} -i ${dir}/%05d.jpg -vf format=yuv420p -c:v libx264 -preset slow -crf 18 -movflags +faststart ${out}.mp4`;
 const rows = Math.ceil(Number(secs) / 2 / 4);
 await $`ffmpeg -loglevel error -y -i ${out}.mp4 -vf fps=1/2,scale=640:-1,tile=4x${rows}:padding=8:margin=8:color=0x101012 -frames:v 1 -q:v 3 ${out}-sheet.jpg`;
-rmSync(dir, { recursive: true, force: true });
+if (!keep) rmSync(dir, { recursive: true, force: true });
 console.log(JSON.stringify({ out: `${out}.mp4`, frames: total, fps }));

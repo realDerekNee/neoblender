@@ -1,6 +1,7 @@
 // Shared browser side of NeoBlender live: decode relay frames, rebuild the scene in three.js, keep the
 // step history (for scrubbing) and measure latency. The three design directions build their UI on this.
 import * as THREE from "three";
+import { inflateSync } from "fflate";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 
 // ---------- frames ----------
@@ -20,6 +21,7 @@ export type Header = {
   scene?: SceneMsg;
   meshes?: MeshMsg[];
   image?: { off: number; len: number; type: string } | null;
+  z?: { len: number; raw: number } | null; // v2: the mesh section is deflated
   // notes
   role?: "agent" | "user";
   type?: "task" | "thought" | "done" | "status";
@@ -33,12 +35,13 @@ export type SceneMsg = {
   camera: { pos: number[]; target: number[]; lens: number | null; sensor: number | null };
   aabb: [{ x: number; y: number; z: number }, { x: number; y: number; z: number }];
 };
-export type MeshMsg = { h: string; off: number; nv: number; nt: number; n: boolean; smooth: number };
+export type MeshMsg = { h: string; off: number; nv: number; nt: number; n: boolean; smooth: number; enc?: "q16w"; len?: number; min?: number[]; max?: number[] };
 
 export type Frame = {
   h: Header;
   blobs: ArrayBuffer;
   blobOff: number;
+  section?: ArrayBuffer; // v2: the inflated mesh section (mesh offsets are into this)
   tRelay: number;
   tRecv: number;
   imageUrl?: string;
@@ -49,13 +52,23 @@ export function decode(buf: ArrayBuffer, tRecv = nowMs()): Frame {
   const dv = new DataView(buf);
   const tRelay = dv.getFloat64(0, true);
   const hl = dv.getUint32(12, true);
-  const h = JSON.parse(dec.decode(new Uint8Array(buf, 16, hl))) as Header;
+  // NBL2: the header is raw-deflated (engine frames); NBL1: plain JSON (notes, resets, older engines).
+  const v2 = dv.getUint8(8 + 3) === 0x32;
+  const hb = new Uint8Array(buf, 16, hl);
+  const h = JSON.parse(dec.decode(v2 ? inflateSync(trimPad(hb)) : hb)) as Header;
   const f: Frame = { h, blobs: buf, blobOff: 16 + hl, tRelay, tRecv };
+  if (h.z && h.z.len) f.section = inflateSync(new Uint8Array(buf, f.blobOff, h.z.len)).slice().buffer;
   if (h.image) {
     const bytes = new Uint8Array(buf, f.blobOff + h.image.off, h.image.len);
     f.imageUrl = URL.createObjectURL(new Blob([bytes], { type: h.image.type }));
   }
   return f;
+}
+
+/** The header is padded with spaces (0x20) to 4 bytes; deflate data must not include them. */
+function trimPad(b: Uint8Array) {
+  // A raw-deflate stream ends exactly; inflateSync tolerates trailing bytes, so passing the padded view is fine.
+  return b;
 }
 
 export const nowMs = () => performance.timeOrigin + performance.now();
@@ -173,7 +186,7 @@ export class Session {
       }
       return;
     }
-    for (const m of h.meshes ?? []) this.meshBlobs.set(m.h, { buf: f.blobs, off: f.blobOff + m.off, m });
+    for (const m of h.meshes ?? []) this.meshBlobs.set(m.h, f.section ? { buf: f.section, off: m.off, m } : { buf: f.blobs, off: f.blobOff + m.off, m });
     const prev = new Map((this.lastScene?.objects ?? []).map((o) => [o.id, o]));
     const next = h.scene!;
     const added: string[] = [];

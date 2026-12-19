@@ -29,20 +29,29 @@ const dark: Look = {
   },
   dims: true,
   orbit: 0.07,
+  hero: true,
+  closeMin: 0.42,
+  framePad: 1.45,
+  elev: { whole: 0.5, close: 0.66 },
+  overviewAfter: 4200,
+  settle: 0.6, // between steps the watch stays big; only a quiet moment pulls back
+  overviewR: 0.85,
 };
 const light: Look = {
   ...dark,
   name: "whiteroom",
   tone: "neutral",
-  framePad: 1.4,
-  frame: "scene",
-  closeMin: 1.2,
+  framePad: 1.35,
+  frame: "subject",
+  closeMin: 0.5,
+  elev: { whole: 0.3, close: 0.42 },
+  base: { color: "#e2ded7", roughness: 0.3 }, // a pale stone in the white room; the photo keeps the real black one
   bg: 0xf3f2ef,
   env: "paper",
   envIntensity: 0.9,
   exposure: 0.95,
   key: { color: 0xffffff, intensity: 1.6, spot: true },
-  shadow: 0.3,
+  shadow: 0.45,
   pool: undefined,
   envDielectric: 1,
   bloom: { strength: 0.12, radius: 0.4, threshold: 0.92 },
@@ -100,6 +109,14 @@ const app = direct($("c") as HTMLCanvasElement, { light, dark }, {
     // The agent flies to what it just made and touches down there; light, renders: above the whole thing.
     const sp = sprite(step.agent);
     const ids = focusOf(step);
+    // A hand-over after a pause: the two sprites circle each other once (not on every alternation).
+    const nowT = performance.now();
+    if (lastAgent && lastAgent !== step.agent && nowT - lastDance > 4500 && nowT - lastOpAt > 900 && sprites.size > 1) {
+      const other = sprites.get(lastAgent);
+      if (other) (sp.danceWith(other, nowT), (lastDance = nowT));
+    }
+    lastAgent = step.agent;
+    lastOpAt = nowT;
     const box = ids.length ? app.view.boxOf(ids) : app.view.subjectBox.clone();
     if (!box.isEmpty()) {
       const top = box.getCenter(new THREE.Vector3()).setY(box.max.y);
@@ -134,6 +151,9 @@ const tags = new Map<string, HTMLElement>();
 const tagMs = new Map<string, { text: string; until: number }>();
 let calls: { t: number; at: number }[] = [];
 const lastThought = new Map<string, string>();
+let lastAgent = "";
+let lastDance = 0;
+let lastOpAt = 0;
 const color = (agent: string) => (app.theme === "dark" ? AGENTS[agent]?.dark : AGENTS[agent]?.light) ?? 0xffcf9e;
 const css = (agent: string) => "#" + color(agent).toString(16).padStart(6, "0");
 function sprite(agent: string) {
@@ -148,7 +168,8 @@ function sprite(agent: string) {
     sp.appear(c.clone().add(new THREE.Vector3(side * 0.05, 0.04, 0.02)));
     const el = document.createElement("div");
     el.className = "tag";
-    el.innerHTML = `<span class="gl" style="color:${css(agent)}">${AGENTS[agent]?.glyph ?? ""}</span><span class="nm">${AGENTS[agent]?.name ?? agent}</span><span class="ms"></span>`;
+    const full = AGENTS[agent]?.name ?? agent;
+    el.innerHTML = `<span class="gl" style="color:${css(agent)}">${AGENTS[agent]?.glyph ?? ""}</span><span class="nm"><span class="full">${full}</span><span class="short">${full.split(" ")[0]}</span></span><span class="ms"></span>`;
     $("tags").appendChild(el);
     tags.set(agent, el);
   }
@@ -165,7 +186,8 @@ function caption(agent: string, no: string, what: string, text: string) {
 function develop(step: Step) {
   (photo.querySelector("img") as HTMLImageElement).src = step.call.imageUrl!;
   const h = step.call.h;
-  $("pm").textContent = `Path traced · ${h.args?.width}×${h.args?.height} · ${h.args?.samples} spp · ${((h.t_emit - h.t_call!) / 1000).toFixed(1)} s`;
+  const a = h.args ?? {};
+  $("pm").textContent = ["Path traced", a.width && a.height ? `${a.width}×${a.height}` : "", a.samples ? `${a.samples} spp` : "", h.t_call ? `${((h.t_emit - h.t_call) / 1000).toFixed(1)} s` : ""].filter(Boolean).join(" · ");
   setTimeout(() => photo.classList.add("on"), 400);
 }
 photo.onclick = () => photo.classList.remove("on");
@@ -179,7 +201,7 @@ $("theme").onclick = () => {
 const mq = matchMedia("(max-width: 640px)");
 // Light: the subject sits right of centre so the words have their own space on the left.
 const layout = () =>
-  mq.matches ? app.view.setShift(0, innerHeight * 0.1) : app.view.setShift(app.theme === "light" ? innerWidth * 0.15 : 0, innerHeight * 0.06);
+  mq.matches ? app.view.setShift(0, innerHeight * 0.1) : app.view.setShift(0, innerHeight * (app.theme === "light" ? -0.02 : 0.06));
 mq.addEventListener("change", layout);
 layout();
 
@@ -191,7 +213,9 @@ app.view.onFrame.push(() => {
   const dt = Math.min(0.05, (now - last) / 1000);
   last = now;
   const sub = app.view.subjectBox;
-  const R = sub.isEmpty() ? 0.03 : Math.max(0.012, sub.getSize(new THREE.Vector3()).length() / 2);
+  const hero = app.view.heroBox;
+  // Sprites are sized to the hero (the watch head), which the camera frames.
+  const R = hero.isEmpty() ? 0.03 : Math.max(0.012, hero.getSize(new THREE.Vector3()).length() / 2) * 1.1;
   const subC = app.view.project(sub.isEmpty() ? new THREE.Vector3() : sub.getCenter(new THREE.Vector3()));
   const placed: { x0: number; y0: number; x1: number; y1: number }[] = [];
   for (const [a, sp] of sprites) {
@@ -201,11 +225,11 @@ app.view.onFrame.push(() => {
     const el = tags.get(a)!;
     const p = app.view.project(sp.pos);
     let dx = p.x - subC.x, dy = p.y - subC.y;
-    if (Math.hypot(dx, dy) < 40) (dx = 1), (dy = -0.6); // right over the subject: go up and right
+    if (Math.hypot(dx, dy) < 40 || mq.matches) (dx = 1), (dy = -0.7); // on a phone, or over the subject: up and right of its sprite
     const L = Math.hypot(dx, dy) || 1;
     const left = dx < 0;
     el.classList.toggle("l", left);
-    const ox = (dx / L) * 18 + (dx >= 0 ? 6 : -6), oy = (dy / L) * 14 - 9;
+    const ox = mq.matches ? 7 : (dx / L) * 18 + (dx >= 0 ? 6 : -6), oy = mq.matches ? -18 : (dy / L) * 14 - 9;
     const w = el.offsetWidth, hgt = el.offsetHeight;
     let x = left ? p.x + ox - w : p.x + ox, y = p.y + oy;
     // Two agents close together: the second mark steps aside instead of covering the first.
