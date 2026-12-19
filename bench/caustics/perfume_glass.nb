@@ -1,0 +1,6 @@
+units("m")
+bottle = box(0.062, 0.036, 0.074) | bevel(0.0045, sel="all", segs=4) | ground() | material("optical_glass")
+juice = box(0.050, 0.024, 0.050) | bevel(0.003, sel="all", segs=3) | move(0, 0, 0.034) | material("optical_glass", color=#f0b46a, ior=1.36)
+neck = cyl(0.0085, 0.008, segs=48) | move(0, 0, 0.078) | material("polished_gold")
+cap = box(0.030, 0.030, 0.030) | bevel(0.0025, sel="all", segs=3) | move(0, 0, 0.097) | material("polished_gold", roughness=0.12)
+shot("glass_dark", subject=["bottle","juice","neck","cap"])

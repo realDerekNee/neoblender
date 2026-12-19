@@ -1,0 +1,175 @@
+"""Checked local measurements for dielectric, metal and liquid stills."""
+
+import hashlib
+import json
+import os
+import sys
+
+import run
+from PIL import Image
+
+base = run.out / "glass"
+
+
+def cy(name, w, stage, arg="0"):
+    dest = base / str(w) / name / "cycles"
+    if stage == "average":
+        stage = "combine"
+        dest = base / "edge"
+        arg = ",".join(
+            str(i)
+            for d in ("reference/water", "transport/independent/water")
+            for i in sorted((run.out / d).glob("chunk_*.exr"))
+        )
+    elif stage == "combine":
+        parts = [json.loads((dest / f"part{i}.json").read_text()) for i in range(8)]
+        assert all(
+            p["offset"] == i * 1024 and p["count"] == 1024 and p["seed"] == 117 and p["w"] == w
+            for i, p in enumerate(parts)
+        )
+        arg = ",".join(str(dest / f"part{i}.exr") for i in range(8))
+    out = dest / (stage + ".json")
+    if out.exists():
+        return
+    blend = (run.studio / "blend" if name == "perfume_glass" else run.work) / (name + ".blend")
+    log = out.with_suffix(".log")
+    lines = run.guarded(
+        log,
+        [
+            run.blender,
+            "-b",
+            blend,
+            "--python-exit-code",
+            "1",
+            "--python",
+            run.here / "glass_cycles.py",
+            "--",
+            name,
+            dest,
+            w,
+            stage,
+            arg,
+        ],
+        NB_BENCH_TIMEOUT_S=1000,
+    )
+    diag = log.read_text().split("clear / flock + PID")[-1] + "\n".join(lines)
+    if any(
+        v in diag
+        for v in (
+            "InnocentVictim",
+            "GPU Hang",
+            "GPU rendering failed",
+            "Metal error",
+            "Error: Command buffer",
+            "DISCARD",
+        )
+    ):
+        raise RuntimeError(log)
+    (rec,) = [json.loads(s[7:]) for s in lines if s.startswith("RECORD ")]
+    if not stage.startswith("part"):
+        img = Image.open(dest / (("ref" if stage == "combine" else stage) + ".png"))
+        assert img.size == (w, w * 9 // 16)
+        img.verify()
+    out.write_text(json.dumps(rec, indent=2))
+    print(name, w, stage, round(rec.get("ms", 0)), flush=True)
+
+
+def neo(name, w, method, version, grid, threshold, seed="42", runs="3"):
+    den = ".u" not in method
+    tag = f"{method}-{version}-{grid}-{threshold}-{seed}-{runs}"
+    dest = base / str(w) / name / tag
+    result = dest / "results.json"
+    if result.exists():
+        return
+    opts = {
+        "SEED": seed,
+        "NB_RENDER_CORE": int(method != "original"),
+        "DENOISE": int(den),
+        "NB_CORE_DIFFUSE": 0,
+        "NB_WAVEFRONT": 1,
+        "NB_CORE_AUX": "selective",
+        "NB_DENOISER": "quality",
+        "NB_ADAPTIVE": float(threshold) / 1000,
+    }
+    if name == "water":
+        opts["NB_CAUSTICS_SHARP"] = 1
+    if not den and w == 640 and "_" not in grid:
+        opts["NB_DUMP_AOV"] = str(dest / "frame")
+    mode, *flags = method.split(".")
+    if mode in ("studio", "cascade", "single"):
+        opts.update(NB_CAUSTICS_TRANSPORT=mode, NB_CAUSTICS_FUSED=1, NB_CAUSTICS_ADAPT=2, NB_CAUSTICS_DELTA=1)
+        for f in flags:
+            if f == "t":
+                opts.update(NB_CAUSTICS_STRATIFY=1)
+            elif f == "d":
+                opts["NB_CAUSTICS_DENSE"] = 1
+            elif f == "g":
+                opts["NB_CAUSTICS_DIRECTIONS"] = 1
+            elif f == "p":
+                opts["NB_CAUSTICS_FINE"] = 1
+            elif f == "u":
+                pass
+            else:
+                opts["NB_CAUSTICS_" + {"k": "K", "n": "GRID", "s": "SIGMA"}[f[0]]] = int(f[1:])
+    if mode == "core":
+        opts.update(NB_CAUSTICS_DELTA=1, NB_CAUSTICS_ADAPT=1)
+    # Keep historical output names when intentionally replaying these
+    # settings with a new binary. Never silently replace the original control.
+    replay = os.getenv("GLASS_REPLAY_CURRENT") == "1" and version in ("st2", "st7")
+    exe = (run.work if replay else run.work / version) / "gpu_bench"
+    assert exe.is_file()
+    log = dest / "render.log"
+    spp = [int(k) for k in grid.split("_")]
+    assert max(spp) <= 3072
+    lines = run.guarded(
+        log,
+        [exe, "still", run.here / (name + ".nb"), w, w * 9 // 16, grid.replace("_", ","), runs, dest],
+        **opts,
+    )
+    rec = [json.loads(line) for line in lines]
+    diag = log.read_text().split("clear / flock + PID")[-1]
+    if mode in ("studio", "cascade", "single"):
+        marker = "caustic-eye: " + ("studio" if mode == "studio" else "fused")
+        if diag.count(marker) < len(spp) * int(runs):
+            raise RuntimeError(f"specialization missing {log}")
+    if "g" in flags and "caustic-map mode=8" not in diag:
+        raise RuntimeError(log)
+    if mode == "cascade" and "caustic-map mode=7" not in diag:
+        raise RuntimeError(log)
+    if any(k in diag for k in ("Metal retry", "InnocentVictim", "GPU Hang", "DISCARD")):
+        raise RuntimeError(log)
+    assert [v["spp"] for v in rec] == spp
+    for r in rec:
+        assert (r["scene"], r["device"], r["w"], r["h"]) == (name, "metal", w, w * 9 // 16)
+        assert Image.open(r["png"]).size == (w, w * 9 // 16)
+        r.update(
+            tag=tag,
+            seed=int(seed),
+            flags=opts,
+            runs=int(runs),
+            binary=str(exe),
+            sha256=hashlib.sha256(exe.read_bytes()).hexdigest(),
+        )
+        print(name, w, tag, r["spp"], round(r["first_ms"]), round(r.get("warm_ms") or 0), flush=True)
+    result.write_text(json.dumps(rec, indent=2))
+
+
+def task(spec):
+    stage, what, width, *opts = spec.split(":")
+    name = "perfume_glass" if what == "perfume" else what
+    w = int(width)
+    if stage == "nb":
+        neo(name, w, *opts)
+    elif stage == "tests":
+        run.main("tests", [name])
+    elif stage == "hd":
+        for i in range(8):
+            cy(name, w, f"part{i}", str(1024 * i))
+        cy(name, w, "combine")
+    else:
+        cy(name, w, stage, *opts)
+
+
+if __name__ == "__main__":
+    for spec in sys.argv[1:]:
+        task(spec)

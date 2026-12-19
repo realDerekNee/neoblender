@@ -42,6 +42,7 @@ constant bool FC_FIXED_LOBES [[function_constant(9)]];
 // Nonzero only when every analytic light is rectangular. Local entries
 // include environment and mesh, which must be checked before lights[idx].
 constant uint FC_RECT_ENTRIES [[function_constant(10)]];
+constant bool FC_TABLE [[function_constant(15)]];
 
 struct Params {
     uint width, height, sample_start, sample_count;
@@ -940,6 +941,35 @@ inline float4 eval_closure(thread const Closure &c, float3 wi, float3 wo) {
         pdf += c.lobes[i].sw * r.w;
     }
     return float4(f, c.sw_sum > 0.0f ? pdf / c.sw_sum : 0.0f);
+}
+
+// A zero-width single glass lobe samples a discrete mass, not a GGX
+// density. Keep the random dimension and the Fresnel probability unchanged.
+inline bool delta_glass(constant Params &P, thread const Closure &c) {
+    return FC_HAS_TRANSMISSION && (P.guide_mode & 0x40u) && c.n == 1u &&
+           c.lobes[0].kind == K_GLASS && c.lobes[0].alpha == 0.f;
+}
+inline bool sample_delta_glass(thread const Closure &c, float3 wi, float u,
+                              thread float3 &wo, thread float3 &f, thread float &mass, thread uint &label) {
+    Lobe l = c.lobes[0];
+    float chi = dot(wi, l.n);
+    if (chi <= 0.f) return false;
+    float2 fc = fresnel_dielectric(chi, l.eta);
+    float3 tr = l.tint * (1.f - fc.x);
+    float pr = fc.x / max(fc.x + avg3(tr), 1e-12f);
+    if (u < pr) {
+        wo = l.n * (2.f * chi) - wi;
+        f = l.weight * fc.x;
+        mass = pr;
+        label = L_GLOSSY;
+    } else {
+        float inv = 1.f / l.eta;
+        wo = safe_normalize(l.n * (chi * inv - fc.y) - wi * inv);
+        f = l.weight * tr;
+        mass = 1.f - pr;
+        label = L_TRANSMIT;
+    }
+    return mass > 0.f && ((label == L_TRANSMIT) == (dot(c.ng, wo) < 0.f));
 }
 
 inline Lobe pick_lobe(thread const Closure &c, float target) {
@@ -1931,9 +1961,11 @@ inline float shadow_tr(thread const Accels &A, thread const Ctx &c, float3 p, fl
     return trans;
 }
 
-inline float3 add_clamped(thread float3 &L, float3 cc, int bounce_for_clamp) {
+// Bit 9 in stills only. Match Cycles blur_glossy = sample_clamp_indirect = 0.
+inline bool sharp_caustics(constant Params &P) { return (P.guide_mode & 0x200u) != 0u; }
+inline float3 add_clamped(constant Params &P, thread float3 &L, float3 cc, int bounce_for_clamp) {
     if (!(isfinite(cc.x) && isfinite(cc.y) && isfinite(cc.z))) return float3(0.f);
-    if (bounce_for_clamp > 0) {
+    if (bounce_for_clamp > 0 && !sharp_caustics(P)) {
         float s = fabs(cc.x) + fabs(cc.y) + fabs(cc.z);
         if (s > CLAMP_INDIRECT) cc *= CLAMP_INDIRECT / s;
     }
@@ -1943,7 +1975,7 @@ inline float3 add_clamped(thread float3 &L, float3 cc, int bounce_for_clamp) {
 
 // One thread owns a pixel for a whole pass. No atomics, no per-group paths.
 inline void accumulate(thread const Ctx &c, uint group, thread float3 &L, float3 cc, int bounce) {
-    float3 add = add_clamped(L, cc, bounce);
+    float3 add = add_clamped(*c.P, L, cc, bounce);
     if (FC_LIGHTMIX) c.layers[group * c.P->width * c.P->height].xyz += add;
 }
 
@@ -2564,7 +2596,7 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
         if (backfacing) n = -n;
 
         float blur_pdf = FILTER_GLOSSY * st.min_ray_pdf;
-        float blur = blur_pdf < 1.0f ? sqrt(1.0f - blur_pdf) * 0.5f : 0.0f;
+        float blur = !sharp_caustics(P) && blur_pdf < 1.0f ? sqrt(1.0f - blur_pdf) * 0.5f : 0.0f;
 
         Aov aov;
         aov.diff_alb = float3(0); aov.spec_alb = float3(0); aov.nsum = float3(0); aov.sum_w = 0.0f; aov.nonspec_w = 0.0f;
@@ -2612,11 +2644,12 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
         if (cl.n == 0) return false;
 
         bool direct_only=FC_HAS_RASTER && (uint(P.raster_lighting.w)&2u) && rough>0.075f && m.p1.z<=WEIGHT_CUTOFF;
+        bool delta = delta_glass(P, cl);
         float4 u_light = next4(s, c.sobol);
         float4 u_bsdf = next4(s, c.sobol);
 
         LightSample ls;
-        if (sample_light(c, p, u_light, ls, n, s,st.camera_ray,GuideLobe{wi,rough,metal})) {
+        if (!delta && sample_light(c, p, u_light, ls, n, s,st.camera_ray,GuideLobe{wi,rough,metal})) {
             if (ls.pdf > 0.0f && !is_zero(ls.le)) {
                 float4 fe = eval_closure(cl, wi, ls.dir);
                 if (!is_zero(fe.xyz)) {
@@ -2636,7 +2669,9 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
 
         if (direct_only)return false;
         float3 wo, f; float pdf; uint label;
-        if (!sample_closure(cl, wi, u_bsdf, p, P.glass_guide, wo, f, pdf, label)) return false;
+        if (delta) {
+            if (!sample_delta_glass(cl, wi, u_bsdf.w, wo, f, pdf, label)) return false;
+        } else if (!sample_closure(cl, wi, u_bsdf, p, P.glass_guide, wo, f, pdf, label)) return false;
         st.tp *= f * (1.0f / pdf);
         if (maxc(st.tp) <= 0.0f || !isfinite(st.tp.x)) return false;
         st.bounce += 1;
@@ -2644,9 +2679,9 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
         if (label == L_DIFFUSE) { st.n_diff += 1; if (st.n_diff > MAX_DIFFUSE) st.terminate_next = true; }
         else if (label == L_GLOSSY) { st.n_gloss += 1; if (st.n_gloss > MAX_GLOSSY) st.terminate_next = true; }
         else { st.n_trans += 1; if (st.n_trans > MAX_TRANSMISSION) st.terminate_next = true; }
-        st.mis_pdf = pdf;
+        st.mis_pdf = delta ? 0.f : pdf;
         st.mis_distance = 0.0f;
-        st.min_ray_pdf = min(st.min_ray_pdf, pdf);
+        if (!delta) st.min_ray_pdf = min(st.min_ray_pdf, pdf);
         st.camera_ray = false;
         // At edges keep the existing numerical offset to avoid hitting a
         // neighboring triangle of the same surface due to rounding.
@@ -3869,6 +3904,845 @@ kernel void wf_intersect_exact(primitive_acceleration_structure accel [[buffer(0
     }
 }
 
+// Narrow GGX on a pure dielectric. Sample the same visible normals, but
+// use only the BSDF strategy. All emitters in this specialization subtend
+// nonzero solid angle. The microfacet D, refraction Jacobian and incidence
+// factors cancel in f*cos/pdf. No delta approximation or glossy filtering.
+template<bool want_pdf>
+inline bool transport_glass(thread const Closure &cl,float3 wi,float4 u,thread float3 &wo,thread float3 &ratio,thread uint &label,thread float &residual,thread float &pdf) {
+    Lobe l=cl.lobes[0];
+    float ci=dot(l.n,wi);
+    if(ci<=0.f)return false;
+    float3 x,y;
+    make_frame(l.n,x,y);
+    float alpha=ggx_alpha(l.alpha);
+    float3 h=to_world(sample_vndf(to_local(wi,x,y,l.n),alpha,u.y,u.z),x,y,l.n);
+    float chi=dot(wi,h);
+    if(chi<=0.f)return false;
+    float2 fc=fresnel_dielectric(chi,l.eta);
+    float3 tr=l.tint*(1.f-fc.x);
+    float pr=fc.x/max(fc.x+avg3(tr),1.e-12f);
+    if(u.w<pr) {
+        wo=h*(2.f*chi)-wi;
+        ratio=l.weight*(fc.x/pr);
+        label=L_GLOSSY;
+    } else {
+        float inv=1.f/l.eta;
+        wo=safe_normalize(h*(chi*inv-fc.y)-wi*inv);
+        ratio=l.weight*tr/(1.f-pr);
+        label=L_TRANSMIT;
+    }
+    // Partition the branch dimension, not the independent VNDF sample.
+    residual=clamp(label==L_GLOSSY ? u.w/pr : (u.w-pr)/(1.f-pr),0.f,0.99999994f);
+    float co=dot(l.n,wo);
+    if((label==L_TRANSMIT)!=(dot(cl.ng,wo)<0.f) || (label==L_TRANSMIT)!=(co<0.f))return false;
+    float gi=1.f+ggx_lambda(ci,alpha*alpha);
+    if(want_pdf) {
+        // Keep the sampled half vector. Reconstructing it by subtracting
+        // near-identical directions loses precision near the delta limit.
+        float factor=.25f*pr;
+        if(label==L_TRANSMIT) {
+            float denom=chi-l.eta*fc.y;
+            factor=(1.f-pr)*l.eta*l.eta*chi*fc.y/max(1.e-20f,denom*denom);
+        }
+        pdf=ggx_d_at(l.n,h,alpha*alpha)*factor/(ci*gi);
+    }
+    ratio*=gi/(gi+ggx_lambda(co,alpha*alpha));
+    return true;
+}
+
+inline bool table_glass(thread const Closure &cl,float3 wi,float4 u,thread float3 &wo,thread float3 &ratio,thread uint &label,thread float &residual) {
+    float unused;
+    return transport_glass<false>(cl,wi,u,wo,ratio,label,residual,unused);
+}
+
+// Table transport. Camera visibility is tested by the primary ray at gather
+// time, before any contribution is added. This avoids filtering the boundary
+// of the glass into the visible table. Only L S+ D E is replaced.
+constant float CAUSTIC_UNIT = 16384.f;
+inline float2 table_uv(constant Params &P, device const uint *m, float3 p, thread float &inv_area) {
+    if (m[29] == 1u || m[29]==4u || m[29]>=6u) {
+        float scale = as_type<float>(m[26]);
+        inv_area = scale * scale;
+        return (p.xy - as_type<float2>(uint2(m[24],m[25]))) * scale + 0.5f * float(m[27]);
+    }
+    float3 v = p - P.eye.xyz;
+    float z = dot(v, P.fwd.xyz);
+    if (z <= 0.f) return float2(-1.f);
+    float2 film = float2(P.width, P.height);
+    // d(pixel x,y)/d(table area) for a pinhole; the cosine is in v.z.
+    inv_area = film.x*film.y*fabs(v.z)/(4.f*P.half_w*P.half_h*z*z*z);
+    float2 q = float2(dot(v,P.right.xyz)/P.half_w,-dot(v,P.up.xyz)/P.half_h);
+    return (0.5f + 0.5f * q/z)*film;
+}
+
+kernel void caustic_emit(constant Params &P [[buffer(0)]], device uint *m [[buffer(1)]],
+    primitive_acceleration_structure accel [[buffer(2)]], device const TriG *tris [[buffer(3)]],
+    device const TriV *triv [[buffer(4)]], device const MatG *mats [[buffer(5)]],
+    device const uint *p2t [[buffer(6)]], constant LightG *lights [[buffer(7)]],
+    constant uint *sobol_t [[buffer(8)]],device const float *tab [[buffer(9)]], uint tid [[thread_position_in_grid]]) {
+    uint i = tid + P.sample_start;
+    Sampler s = sampler_new(0u,0u,P.seed^0x8e5ec4d1u,i);
+    float4 u = next4(s,sobol_t);
+    // Sample the power mixture with a nonzero floor for dim fill lights.
+    float sum = 0.f;
+    for (uint j=0u;j<P.n_lights;j++) sum += lights[j].le.w;
+    float sel = to_unit(hash_u32(i^P.seed));
+    uint li=0u;
+    float prob=0.f;
+    for (;li<P.n_lights;li++) {
+        prob=0.9f*lights[li].le.w/sum+0.1f/float(P.n_lights);
+        if (sel<prob || li+1u==P.n_lights) break;
+        sel-=prob;
+    }
+    LightG l=lights[li];
+    float3 o=l.a.xyz+(u.x-.5f)*l.a.w*l.b.xyz+(u.y-.5f)*l.b.w*l.c.xyz;
+    float3 v=P.glass_guide.xyz-o;
+    float r2=P.glass_guide.w*P.glass_guide.w, dist2=dot(v,v);
+    float inv=dist2<=r2 ? 2.f : 1.f-sqrt(max(0.f,1.f-r2/dist2));
+    float3 axis=dist2<=r2 ? l.d.xyz : normalize(v), ax,ay;
+    make_frame(axis,ax,ay);
+    float z=1.f-inv*u.z, rr=sqrt(max(0.f,1.f-z*z)), phi=6.28318530718f*u.w;
+    float3 d=to_world(float3(rr*cos(phi),rr*sin(phi),z),ax,ay,axis);
+    float ce=dot(d,l.d.xyz);
+    if (ce<=0.f) return;
+    // Cone solid angle / pi, area PDF and light choice PDF. A hit histogram
+    // already includes the receiver cosine, so it must not be applied twice.
+    float3 power=l.le.xyz*(l.a.w*l.b.w*ce*2.f*inv/(float(P.sample_count)*prob));
+    intersector<triangle_data> it;
+    it.assume_geometry_type(geometry_type::triangle);
+    it.force_opacity(forced_opacity::opaque);
+    uint refl=0u, trans=0u;
+    uint limit=m[29]==4u ? min(6u,P.max_bounce) : P.max_bounce;
+    for (uint b=0u;b<=limit;b++) {
+        auto h=it.intersect(ray(o,d,0.000002f,INFINITY),accel);
+        if (h.type!=intersection_type::triangle) return;
+        uint k=p2t[h.primitive_id];
+        TriG t=tris[k];
+        TriV tv=triv[k];
+        float2 uv=h.triangle_barycentric_coord;
+        o=tv.v0.xyz+uv.x*tv.e1.xyz+uv.y*tv.e2.xyz;
+        device const MatG &mat=mats[t.mat];
+        if (mat.p1.z==0.f) {
+            if (b==0u || d.z>=0.f || t.gn.z<0.99999f || (m[29]!=8u && fabs(o.z-P.focus)>0.00002f)) return;
+            float inv_area=0.f;
+            float2 q=table_uv(P,m,o,inv_area);
+            if (!all(q>=0.f) || !all(q<float2(m[27],m[28]))) return;
+            uint at=32u+4u*(uint(q.x)+uint(q.y)*m[27]);
+            device atomic_uint *a=reinterpret_cast<device atomic_uint *>(m);
+            if(m[29]==8u) {
+                // Four independent winner slots. A noisy proposal only
+                // changes variance, since no photon energy is gathered.
+                float2 oct=-d.xy/(fabs(d.x)+fabs(d.y)+fabs(d.z));
+                uint2 bits=uint2(clamp((oct+1.f)*1023.5f+0.5f,0.f,2047.f));
+                uint rank=hash_u32(i^0x21367c45u);
+                uint entry=bits.x|(bits.y<<11u)|(rank&0xffc00000u);
+                atomic_fetch_max_explicit(a+at+(rank&3u),entry,memory_order_relaxed);
+                atomic_fetch_add_explicit(a+30,1u,memory_order_relaxed);
+                return;
+            }
+            if (m[29]==3u) {
+                if (refl!=0u || trans<2u) return;
+                // One deterministic, randomly prioritised seed per pixel.
+                float2 oct=-d.xy/(fabs(d.x)+fabs(d.y)+fabs(d.z));
+                uint2 bits=uint2(clamp((oct+1.f)*1023.5f+0.5f,0.f,2047.f));
+                uint seed=bits.x|(bits.y<<11u)|(li<<22u)|(hash_u32(i^0x26c5a91bu)&0xfc000000u);
+                atomic_fetch_max_explicit(a+at+3+4u*m[27]*m[28],seed,memory_order_relaxed);
+                atomic_fetch_add_explicit(a+30,1u,memory_order_relaxed);
+                return;
+            }
+            // Disjoint bins for camera paths with different remaining depths.
+            // Sum suffixes after the separable filters, never duplicate flux.
+            if(m[29]==6u) {
+                uint bin=(b>8u || refl>3u) ? 0u : b>6u ? 1u : b>4u ? 2u : 3u;
+                at+=4u*m[27]*m[28]*bin;
+            }
+            if(m[29]==7u) {
+                // Nested (bounce, glossy) budgets: 12/4, 10/4, 8/4, 8/3,
+                // 6/2, 4/2, 2/1, 2/0. Each photon is deposited only once.
+                uint by_depth=b>10u?0u:b>8u?1u:b>6u?3u:b>4u?4u:b>2u?5u:7u;
+                uint by_refl=refl==4u?2u:refl==3u?3u:refl==2u?5u:refl==1u?6u:7u;
+                at+=4u*m[27]*m[28]*min(by_depth,by_refl);
+            }
+            float3 value=power*(inv_area*CAUSTIC_UNIT);
+            if (!all(value>=0.f) || maxc(value)>4.e9f) {
+                atomic_store_explicit(a+31,1u,memory_order_relaxed);
+                return;
+            }
+            for(uint j=0u;j<3u;j++) {
+                uint inc=uint(value[j]+0.5f);
+                uint was=atomic_fetch_add_explicit(a+at+j,inc,memory_order_relaxed);
+                if (was+inc<was) atomic_store_explicit(a+31,1u,memory_order_relaxed);
+            }
+            atomic_fetch_add_explicit(a+at+3,1u,memory_order_relaxed);
+            atomic_fetch_add_explicit(a+30,1u,memory_order_relaxed);
+            return;
+        }
+        bool back=dot(t.gn.xyz,d)>0.f;
+        float3 ng=back ? -t.gn.xyz : t.gn.xyz;
+        float3 ns=(1.f-uv.x-uv.y)*float3(t.n0.xyz)+uv.x*float3(t.n1.xyz)+uv.y*float3(t.n2.xyz);
+        ns=dot(ns,ns)>1.e-10f ? normalize(back ? -ns : ns) : ng;
+        ns=ensure_valid_specular_reflection(ng,-d,ns);
+        float eta=back ? 1.f/mat.p1.y : mat.p1.y;
+        // Sample the same visible-normal distribution as the eye path.
+        float alpha=mat.base.w*mat.base.w;
+        float3 smooth_n=ns, incoming=-d;
+        float4 ub=next4(s,sobol_t);
+        if((m[21]&2u)!=0u){
+            uint h0=hash_u32(hash_combine(i,P.seed^b));
+            ub=float4(0.f,to_unit(h0),to_unit(hash_u32(h0+1u)),to_unit(hash_u32(h0+2u)));
+        }
+        if (alpha>0.f) {
+            make_frame(ns,ax,ay);
+            float3 wil=to_local(-d,ax,ay,ns);
+            ns=to_world(sample_vndf(wil,ggx_alpha(alpha),ub.y,ub.z),ax,ay,ns);
+        }
+        float ci=-dot(d,ns);
+        if(ci<=0.f) return;
+        float2 fc=fresnel_dielectric(ci,eta);
+        if(ub.w<fc.x) {
+            d=normalize(d+ns*(2.f*ci));
+            if(dot(d,ng)<=0.f || ++refl>MAX_GLOSSY) return;
+        } else {
+            d=normalize((d+ns*ci)/eta-ns*fc.y);
+            if(dot(d,ng)>=0.f || ++trans>MAX_TRANSMISSION) return;
+            power*=sqrt(max(mat.base.xyz,float3(0.f)));
+        }
+        if ((m[21]&1u)!=0u) {
+            // Convert importance transport from geometric to shading normals.
+            // Use the exit cosine for the reciprocal (eye) energy multiplier.
+            float si=dot(smooth_n,incoming),so=fabs(dot(smooth_n,d));
+            float gi=dot(ng,incoming),go=fabs(dot(ng,d));
+            if(min(si*go,gi*so)<=0.f) return;
+            float a=ggx_alpha(alpha);
+            float lambda=1.f+ggx_lambda(si,a*a);
+            float rev_eta=dot(d,ng)<0.f ? 1.f/eta : eta;
+            power*=glass_energy_multiplier(tab,alpha,so,rev_eta,sqrt(max(mat.base.xyz,float3(0.f))));
+            power*=(si*go)/(gi*so)*(lambda/(lambda+ggx_lambda(so,a*a)));
+        }
+    }
+}
+
+// Separable kernel density estimate in world or sensor coordinates. Never
+// filter the camera image, material or direct shadow. All weights sum to one.
+kernel void caustic_filter(constant Params &P [[buffer(0)]],device uint *m [[buffer(1)]],
+                           uint i [[thread_position_in_grid]]) {
+    uint w=m[27],h=m[28],n=w*h;
+    device float4 *planes=reinterpret_cast<device float4 *>(m+32);
+    if(P.sample_start==2u) {
+        float4 sum=planes[i+(m[20]-1u)*n];
+        for(int k=int(m[20])-2;k>=0;k--) {
+            uint j=i+uint(k)*n;
+            sum+=planes[j];
+            planes[j]=sum;
+        }
+        return;
+    }
+    uint slice=i/n;
+    i%=n;
+    bool first=P.sample_start==0u;
+    int delta=first ? 1 : int(w);
+    int pos=int(first ? i%w : i/w);
+    float sigma=P.adaptive_threshold;
+    int radius=int(ceil(3.f*sigma));
+    float3 sum=0.f;float den=0.f;
+    device uint4 *cells=reinterpret_cast<device uint4 *>(m+32)+slice*n;
+    n*=m[20];
+    for(int j=max(-radius,-pos);j<=min(radius,int(first?w:h)-1-pos);j++) {
+        float wt=exp(-0.5f*float(j*j)/(sigma*sigma));
+        uint k=uint(int(i)+j*delta);
+        sum+=wt*(first ? float3(cells[k].xyz)/CAUSTIC_UNIT : as_type<float3>(cells[k+n].xyz));
+        den+=wt;
+    }
+    cells[i+(first?n:0u)]=as_type<uint4>(float4(sum/den,0.f));
+}
+inline bool table_lookup(constant Params &P,device atomic_uint *ctrl,float3 p,uint slice,thread float3 &out) {
+    device const uint *m=reinterpret_cast<device const uint *>(ctrl);
+    float unused=0.f;
+    float2 q=table_uv(P,m,p,unused)-.5f;
+    uint w=m[27],h=m[28];
+    if(!all(q>=0.f) || !all(q<float2(w-1u,h-1u))) return false;
+    uint i=uint(q.x)+uint(q.y)*w+slice*w*h;
+    float2 f=fract(q);
+    device const float4 *c=reinterpret_cast<device const float4 *>(m+32);
+    out=mix(mix(c[i].xyz,c[i+1].xyz,f.x),mix(c[i+w].xyz,c[i+w+1].xyz,f.x),f.y);
+    return true;
+}
+
+// All-transmission specular manifold. A successful Newton solve provides an
+// importance proposal only. No determinant weights or missing-branch bias
+// from treating a single root as the entire integral.
+inline bool manifold_residual(primitive_acceleration_structure accel,
+    device const TriG *tris, device const TriV *triv, device const MatG *mats,
+    device const uint *p2t, thread const LightG &l,float3 o,float3 d,
+    thread float2 &e, thread uint &chain) {
+    intersector<triangle_data> it;
+    it.assume_geometry_type(geometry_type::triangle);
+    it.force_opacity(forced_opacity::opaque);
+    chain=0u;
+    for(uint b=0u;b<=8u;b++) {
+        auto h=it.intersect(ray(o,d,2.e-6f,INFINITY),accel);
+        if (h.type!=intersection_type::triangle) {
+            float den=dot(d,l.d.xyz);
+            if (b<2u || den>=-1.e-5f) return false;
+            float dist=dot(l.a.xyz-o,l.d.xyz)/den;
+            float3 delta=(o-l.a.xyz)+d*dist;
+            e=float2(dot(delta,l.b.xyz),dot(delta,l.c.xyz));
+            return dist>0.f && all(abs(e)<float2(l.a.w,l.b.w)*1.5f);
+        }
+        uint k=p2t[h.primitive_id];
+        TriG t=tris[k];
+        device const MatG &mat=mats[t.mat];
+        if(mat.p1.z==0.f)return false;
+        bool back=dot(t.gn.xyz,d)>0.f;
+        chain=hash_combine(chain,2u*t.obj+uint(back));
+        float2 uv=h.triangle_barycentric_coord;
+        TriV tv=triv[k];
+        o=tv.v0.xyz+uv.x*tv.e1.xyz+uv.y*tv.e2.xyz;
+        float3 ng=back ? -t.gn.xyz : t.gn.xyz;
+        float3 ns=(1.f-uv.x-uv.y)*float3(t.n0.xyz)+uv.x*float3(t.n1.xyz)+uv.y*float3(t.n2.xyz);
+        if (dot(ns,ns)<=1.e-10f) return false;
+        ns=ensure_valid_specular_reflection(ng,-d,normalize(back ? -ns : ns));
+        float ci=-dot(ns,d);
+        float eta=back ? 1.f/mat.p1.y : mat.p1.y;
+        float ct=fresnel_dielectric(ci,eta).y;
+        if(ct<=0.f || ci<=0.f)return false;
+        d=normalize((d+ns*ci)/eta-ns*ct);
+        if(dot(d,ng)>=0.f)return false;
+    }
+    return false;
+}
+
+kernel void caustic_solve(constant Params &P [[buffer(0)]],device uint *m [[buffer(1)]],
+    primitive_acceleration_structure accel [[buffer(2)]],device const TriG *tris [[buffer(3)]],
+    device const TriV *triv [[buffer(4)]],device const MatG *mats [[buffer(5)]],
+    device const uint *p2t [[buffer(6)]],constant LightG *lights [[buffer(7)]],
+    uint i [[thread_position_in_grid]]) {
+    uint seed=m[32u+4u*(i+P.width*P.height)+3u];
+    if (!seed) return;
+    device atomic_uint *a=reinterpret_cast<device atomic_uint *>(m);
+    atomic_fetch_add_explicit(a+22,1u,memory_order_relaxed);
+    float2 uv=(float2(i%P.width,i/P.width)+0.5f)/float2(P.width,P.height);
+    float3 view=P.fwd.xyz+(2.f*uv.x-1.f)*P.half_w*P.right.xyz+(1.f-2.f*uv.y)*P.half_h*P.up.xyz;
+    if(view.z>=-1.e-6f) return;
+    float3 p=P.eye.xyz+view*((P.focus-P.eye.z)/view.z);
+    float2 xy=float2(seed&2047u,(seed>>11u)&2047u)*(2.f/2047.f)-1.f;
+    float3 d=normalize(float3(xy,max(0.f,1.f-fabs(xy.x)-fabs(xy.y))));
+    LightG l=lights[(seed>>22u)&15u];
+    float2 wh=float2(l.a.w,l.b.w);
+    float last=INFINITY;
+    uint prev=0u;
+    // Differentiate in the tangent plane. A branch change or noncontracting
+    // step means ordinary cosine sampling for this pixel.
+    for (uint step=0u;step<5u;step++) {
+        float3 x,y;
+        make_frame(d,x,y);
+        const float h=0.00025f;
+        float2 e,ex,ey; uint c,cx,cy;
+        if(!manifold_residual(accel,tris,triv,mats,p2t,l,p,d,e,c) ||
+            (step && prev!=c) || length(e)>=last ||
+            !manifold_residual(accel,tris,triv,mats,p2t,l,p,normalize(d+h*x),ex,cx) ||
+            !manifold_residual(accel,tris,triv,mats,p2t,l,p,normalize(d+h*y),ey,cy) ||
+            c!=cx || c!=cy) return;
+        float2 dx=(ex-e)/h,dy=(ey-e)/h;
+        float det=dx.x*dy.y-dx.y*dy.x;
+        if(fabs(det)<1.e-3f) return;
+        if(all(abs(e)<wh*0.01f)) {
+            float radius=clamp(sqrt(l.a.w*l.b.w/(PI_F*fabs(det)))*1.45f,0.02f,0.22f);
+            device float4 *map=reinterpret_cast<device float4 *>(m+32);
+            map[i]=float4(d,cos(radius));
+            atomic_fetch_add_explicit(a+23,1u,memory_order_relaxed);
+            return;
+        }
+        last=length(e);
+        prev=c;
+        float2 delta=float2(dy.y*e.x-dy.x*e.y,dx.x*e.y-dx.y*e.x)/det;
+        if(length(delta)>.35f)return;
+        d=normalize(d-x*delta.x-y*delta.y);
+        if(d.z<0.01f) return;
+    }
+}
+inline bool manifold_sample(device atomic_uint *ctrl,uint i,float4 u, thread float3 &wo,thread float &pdf,thread float &ratio) {
+    device const float4 *map=reinterpret_cast<device const float4 *>(ctrl+32);
+    float4 q=map[i];
+    if(!(q.w>0.95f && q.w<1.f))return true;
+    const float mix_p=0.38f;
+    if(u.w<mix_p) {
+        float3 x,y;make_frame(q.xyz,x,y);
+        float z=1.f-u.y*(1.f-q.w),phi=2.f*PI_F*u.z;
+        float r=sqrt(max(0.f,1.f-z*z));
+        wo=to_world(float3(r*cos(phi),r*sin(phi),z),x,y,q.xyz);
+        if(wo.z<=0.f)return false;
+    }
+    float cone=dot(q.xyz,wo)>=q.w ? .5f/(1.f-q.w) : 0.f;
+    ratio=wo.z/((1.f-mix_p)*wo.z+mix_p*cone);
+    pdf=wo.z/PI_F;
+    return true;
+}
+
+// Nested path families in both directions. The committed layer is the
+// largest one that respects the remaining path and glossy limits.
+inline uint cascade_layer(uint remaining,uint glossy) {
+    uint depth=remaining>=10u?1u:remaining>=8u?2u:remaining>=6u?4u:remaining>=4u?5u:6u;
+    uint refl=glossy==0u?1u:glossy==1u?3u:glossy==2u?4u:glossy==3u?6u:7u;
+    return max(depth,refl);
+}
+inline uint cascade_depth(uint layer) {
+    return layer==1u?10u:layer<4u?8u:layer==4u?6u:layer==5u?4u:2u;
+}
+inline uint cascade_gloss(uint layer) {
+    return layer<=2u?4u:layer==3u?3u:layer<=5u?2u:layer==6u?1u:0u;
+}
+
+// A bounded eye walk for the same small, static dielectric + Lambertian
+// scenes. Preserve wavefront ray generation, sample order, accumulation,
+// adaptive mask, guide pass and denoiser. At diffuse hits sample each finite
+// rectangle once, use the BSDF for the world and the map for L S+ D.
+// A specular chain outside map support continues all the way to emitters.
+kernel void caustic_eye(constant Params &P [[buffer(0)]],device atomic_uint *ctrl [[buffer(1)]],
+    primitive_acceleration_structure accel [[buffer(2)]],device const TriG *tris [[buffer(3)]],
+    device const TriV *triv [[buffer(4)]],device const MatG *mats [[buffer(5)]],
+    device const uint *p2t [[buffer(6)]],constant LightG *lights [[buffer(7)]],
+    constant uint *sobol_t [[buffer(8)]],device const float *tab [[buffer(9)]],
+    device const WfRay *rays [[buffer(10)]], device const WfState *states [[buffer(11)]],
+    device WfOut *outs [[buffer(12)]],uint pid [[thread_position_in_grid]]) {
+    if(outs[pid].L.w==0.f)return;
+    uint4 meta=states[pid].meta;
+    Sampler sampler=sampler_new(meta.x%P.width,meta.x/P.width,P.seed,meta.y);
+    sampler.group=meta.z;
+    float3 o=rays[pid].o_skip.xyz,d=rays[pid].d_len.xyz;
+    float3 tp=1.f,L=0.f,env=P.env_solid_color.xyz*P.env_strength;
+    uint trans=0u,gloss=0u,diff=0u;
+    uint accounted_until=0u,accounted_gloss=0u;
+    bool last_diffuse=false;
+    float residual=-1.f;
+    intersector<triangle_data> it;
+    it.assume_geometry_type(geometry_type::triangle);
+    it.force_opacity(forced_opacity::opaque);
+    for(uint b=0u;b<=P.max_bounce+1u;b++) {
+        auto h=it.intersect(ray(o,d,2.e-6f,INFINITY),accel);
+        bool hit=h.type==intersection_type::triangle;
+        if (b>0u && !last_diffuse && (b>accounted_until || gloss>accounted_gloss)) {
+            for(uint j=0u;j<P.n_lights;j++){
+                LightG l=lights[j];
+                float t;
+                if(rect_intersect(o,d,l.a.xyz,l.b.xyz,l.c.xyz,l.a.w,l.b.w,l.d.xyz,t) &&
+                    (!hit || t<h.distance)) L+=tp*l.le.xyz;
+            }
+        }
+        if (!hit) {
+            L+=tp*((b==0u && P.camera_bg.w>0.f)? P.camera_bg.xyz : env);
+            if(!diff)outs[pid].alb.xyz=half3(tp*min(env,4.f));
+            break;
+        }
+        if(b>P.max_bounce || trans>MAX_TRANSMISSION || gloss>MAX_GLOSSY || diff>MAX_DIFFUSE)break;
+        uint k=p2t[h.primitive_id];
+        TriG t=tris[k];
+        TriV tv=triv[k];
+        float2 uv=h.triangle_barycentric_coord;
+        float3 p=tv.v0.xyz+uv.x*tv.e1.xyz+uv.y*tv.e2.xyz;
+        device const MatG &m=mats[t.mat];
+        if(!b) {
+            outs[pid].nrm.w=half(min(h.distance,65000.f));
+            if((P.guide_mode&0x8000u) && m.p1.z>0.f)outs[pid].L.w=2.f;
+        }
+        bool back=dot(t.gn.xyz,d)>0.f;
+        float3 ng=back ? -t.gn.xyz : t.gn.xyz;
+        if(m.p1.z>0.f){
+            last_diffuse=false;
+            float3 ns=(1.f-uv.x-uv.y)*float3(t.n0.xyz)+uv.x*float3(t.n1.xyz)+uv.y*float3(t.n2.xyz);
+            ns=dot(ns,ns)>1.e-10f?normalize(back ? -ns : ns):ng;
+            ns=ensure_valid_specular_reflection(ng,-d,ns);
+            float alpha=m.base.w*m.base.w,eta=back?1.f/m.p1.y:m.p1.y;
+            Closure cl;
+            cl.ng=ng;
+            cl.lobes[0].alpha=alpha;
+            cl.lobes[0].eta=eta;
+            cl.lobes[0].n=ns;
+            cl.lobes[0].tint=sqrt(m.base.xyz);
+            cl.lobes[0].weight=glass_energy_multiplier(tab,alpha,max(dot(ns,-d),0.f),eta,cl.lobes[0].tint);
+            sampler.group++;
+            float4 u=next4(sampler,sobol_t);
+            if ((P.guide_mode&0x20u) && residual>=0.f)u.w=residual;
+            uint label;
+            float3 wo,ratio;
+            if(!table_glass(cl,-d,u,wo,ratio,label,residual))break;
+            if(label==L_GLOSSY)gloss++;else trans++;
+            tp*=ratio;
+            // Keep the geometric normal offset consistent with wf_shade.
+            // Grazing rays can otherwise re-enter their source triangle.
+            o=offset_ray(o+d*h.distance,dot(ng,wo)>=0.f ? ng : -ng);
+            d=wo;
+        }else{
+            if(!diff) {
+                outs[pid].alb.xyz=half3(min(tp*m.base.xyz,4.f));
+                outs[pid].nrm.xyz=half3(ng);
+            }
+            diff++;
+            tp*=m.base.xyz;
+            uint remaining=min(P.max_bounce-b,MAX_TRANSMISSION-trans);
+            uint layer=b==0u?0u:cascade_layer(remaining,gloss);
+            float3 indirect;
+            accounted_until=0u;
+            // In the paired BSDF-only control, ctrl has no map storage.
+            if((P.guide_mode&16u) && ng.z>0.99999f && !back && remaining>=2u &&
+               table_lookup(P,ctrl,p,layer,indirect)){
+                L+=tp*indirect;
+                accounted_until=b+1u+(b==0u?P.max_bounce:cascade_depth(layer));
+                accounted_gloss=gloss+cascade_gloss(layer);
+            }
+            // Large horizontal triangles self-occlude with an origin on
+            // the plane even at positive tmin. Apply the same normal offset
+            // as the reference shadow ray, only at the diffuse receiver.
+            float3 so=offset_ray(p,ng);
+            // Stratify over lights. The BSDF continuation is deliberately
+            // excluded from a direct rectangle hit, even on map misses.
+            float4 ul=next4(sampler,sobol_t);
+            for(uint j=0u;j<P.n_lights;j++) {
+                LightG l=lights[j];
+                float2 a=j==0u ? ul.xy : ul.zw;
+                float3 q=l.a.xyz+(a.x-0.5f)*l.a.w*l.b.xyz+(a.y-0.5f)*l.b.w*l.c.xyz;
+                float3 r=q-p;
+                float r2=dot(r,r);
+                float3 dir=r*rsqrt(max(r2,1.e-16f));
+                float ce=dot(l.d.xyz,-dir),cs=dot(ng,dir);
+                if(ce<=0.f || cs<=0.f || r2<=1.e-10f)continue;
+                auto occ=it.intersect(ray(so,dir,2.e-6f,sqrt(r2)*(1.f-1.e-4f)),accel);
+                if(occ.type==intersection_type::none)
+                    L+=tp*l.le.xyz*(ce*cs*l.a.w*l.b.w/(PI_F*r2));
+            }
+            float4 ub=next4(sampler,sobol_t);
+            float3 x,y;
+            make_frame(ng,x,y);
+            d=to_world(sample_cos_hemisphere(ub.y,ub.z),x,y,ng);
+            last_diffuse=true;
+            residual=-1.f;
+            o=so;
+        }
+    }
+    outs[pid].L.xyz=L;
+}
+
+// A conductor and a dielectric sharing roughness and normal have the same
+// VNDF. Sample that distribution once, retaining both Fresnel functions
+// in the numerator and the diffuse probability in the denominator.
+struct StudioSurface {
+    float3 n,metal,spec,tint,diffuse;
+    float alpha,eta,pr;
+};
+inline float4 studio_reflect(thread const StudioSurface &m,float3 wi,float3 wo,float3 ng) {
+    if(dot(ng,wo)<=0.f)return 0.f;
+    float ci=dot(m.n,wi),co=dot(m.n,wo);
+    if(min(ci,co)<=0.f)return 0.f;
+    float3 h=safe_normalize(wi+wo);
+    float chi=clamp(dot(wi,h),0.f,1.f);
+    float3 f=m.metal*mix(m.tint,float3(1.f),pow(1.f-chi,5.f))+m.spec*fresnel_dielectric(chi,m.eta).x;
+    float a=ggx_alpha(m.alpha),a2=a*a;
+    float li=1.f+ggx_lambda(ci,a2);
+    float common=ggx_d_at(m.n,h,a2)*(.25f/ci);
+    float nd=co*INV_PI_F;
+    return float4(m.diffuse*nd+f*(common/(li+ggx_lambda(co,a2))),mix(nd,common/li,m.pr));
+}
+// Product variant of the fused camera walk. Glossy receivers need the
+// conditional PDFs of both lobes: a Lambertian irradiance lookup would
+// double-count the specular image and defeat Filter Glossy and clamping.
+// Use BSDF sampling on smooth interfaces. At wider lobes combine one
+// uniform-area rectangle proposal with the BSDF sample using MIS.
+kernel void studio_eye(constant Params &P [[buffer(0)]],device atomic_uint *ctrl [[buffer(1)]],
+    primitive_acceleration_structure accel [[buffer(2)]],device const TriG *tris [[buffer(3)]],
+    device const TriV *triv [[buffer(4)]],device const MatG *mats [[buffer(5)]],
+    device const uint *p2t [[buffer(6)]],constant LightG *lights [[buffer(7)]],
+    constant uint *sobol_t [[buffer(8)]],device const float *tab [[buffer(9)]],
+    device const WfRay *rays [[buffer(10)]], device const WfState *states [[buffer(11)]],
+    device WfOut *outs [[buffer(12)]],uint pid [[thread_position_in_grid]]) {
+    if(outs[pid].L.w==0.f)return;
+    uint4 meta=states[pid].meta;
+    Sampler s=sampler_new(meta.x%P.width,meta.x/P.width,P.seed,meta.y);
+    s.group=meta.z;
+    float3 o=rays[pid].o_skip.xyz,d=rays[pid].d_len.xyz;
+    float3 tp=1.f,L=0.f,env=P.env_solid_color.xyz*P.env_strength;
+    uint trans=0u,gloss=0u,diff=0u;
+    float mis=0.f,min_pdf=FLT_MAX,carry=-1.f;
+    bool aov_open=true, guided=false;
+    float correction=1.f;
+    float3 prefix=0.f;
+    float3 alb=1.f;
+    intersector<triangle_data> it;
+    it.assume_geometry_type(geometry_type::triangle);
+    it.force_opacity(forced_opacity::opaque);
+    for(uint b=0u;b<=P.max_bounce+1u;b++) {
+        auto h=it.intersect(ray(o,d,1.e-7f,INFINITY),accel);
+        bool hit=h.type==intersection_type::triangle;
+        if(b>0u) {
+            for(uint j=0u;j<P.n_lights;j++){
+                LightG l=lights[j];
+                float t;
+                if(rect_intersect(o,d,l.a.xyz,l.b.xyz,l.c.xyz,l.a.w,l.b.w,l.d.xyz,t) &&
+                    (!hit || t<h.distance)) {
+                    float lp=t*t/(max(1.e-10f,-dot(d,l.d.xyz))*l.a.w*l.b.w*float(P.n_lights));
+                    float wt=mis>0.f?power_heuristic(mis,lp):1.f;
+                    add_clamped(P,L,tp*l.le.xyz*wt,int(b)-1);
+                    if(aov_open){outs[pid].alb.xyz=half3(alb*min(l.le.xyz,4.f));aov_open=false;}
+                }
+            }
+        }
+        if (!hit) {
+            float3 e=b==0u && P.camera_bg.w>0.f?P.camera_bg.xyz:env;
+            add_clamped(P,L,tp*e,int(b)-1);
+            if(aov_open)outs[pid].alb.xyz=half3(alb*min(e,4.f));
+            break;
+        }
+        uint k=p2t[h.primitive_id];
+        TriG t=tris[k];
+        float2 uv=h.triangle_barycentric_coord;
+        device const MatG &m=mats[t.mat];
+        bool glass=m.p1.z>0.f;
+        if(!b)outs[pid].nrm.w=half(min(h.distance,65000.f));
+        if((P.guide_mode&0x8000u) && diff==0u && glass)outs[pid].L.w=2.f;
+        if(b>P.max_bounce || trans>MAX_TRANSMISSION || gloss>MAX_GLOSSY || diff>MAX_DIFFUSE)break;
+        bool back=dot(t.gn.xyz,d)>0.f;
+        float3 ng=back ? -t.gn.xyz : t.gn.xyz;
+        float3 wi=-d;
+        float3 n=(1.f-uv.x-uv.y)*float3(t.n0.xyz)+uv.x*float3(t.n1.xyz)+uv.y*float3(t.n2.xyz);
+        n=dot(n,n)>1.e-12f?normalize(back?-n:n):ng;
+        float3 p=o+d*h.distance;
+        // A small origin offset only helps on closely spaced interfaces.
+        // Keep the full offset on large receivers to avoid self-shadowing.
+        bool fine=glass && (P.guide_mode&1u);
+        if((!glass && abs(ng.z)>.99999f) || fine){
+            TriV tv=triv[k];
+            p=tv.v0.xyz+uv.x*tv.e1.xyz+uv.y*tv.e2.xyz;
+        }
+        float blur=!sharp_caustics(P) && min_pdf<1.f ? .5f*sqrt(1.f-min_pdf):0.f;
+        bool metal=m.p1.x==1.f;
+        float a0=m.base.w*m.base.w;
+        float alpha=max(blur,a0);
+        float3 ns=ensure_valid_specular_reflection(ng,wi,n);
+        float mu=max(dot(ns,wi),0.f);
+        float eta=glass && back?1.f/m.p1.y:m.p1.y;
+        float3 cb=clamp(m.base.xyz,0.f,1.f);
+        Closure cl;
+        StudioSurface surface;
+        if(glass) {
+            cl.n=1u; cl.ng=ng;
+            Lobe l;
+            l.kind=K_GLASS;l.eta=eta;l.alpha=alpha;l.n=ns;
+            l.tint=sqrt(cb);
+            l.weight=glass_energy_multiplier(tab,a0,mu,eta,l.tint);
+            cl.lobes[0]=l;
+            if(aov_open){
+                float fr=mix(f0_from_ior(m.p1.y),1.f,tab_s_ior(tab,a0,mu,m.p1.y));
+                alb*=fr+(1.f-fr)*avg3(l.tint);
+                if(a0>GUIDE_ROUGHNESS*GUIDE_ROUGHNESS){
+                    outs[pid].alb.xyz=half3(alb);
+                    outs[pid].nrm.xyz=half3(ns);
+                    aov_open=false;
+                }
+            }
+        }else{
+            surface.n=ns;surface.alpha=alpha;surface.eta=eta;surface.tint=cb;
+            surface.metal=surface.spec=surface.diffuse=0.f;
+            float3 ma=0.f;
+            if(m.p1.x>0.f) {
+                ma=m.p1.x*mix(cb,float3(1.f),pow(1.f-mu,5.f));
+                surface.metal=m.p1.x*energy_multiplier(tab,a0,mu,mix(cb,float3(1.f),1.f/21.f));
+            }
+            float sw=0.f,dw=0.f;
+            if(!metal){
+                float f0=f0_from_ior(eta);
+                float fr=mix(f0,1.f,tab_s_ior(tab,a0,mu,max(eta,1.f/eta)));
+                float remain=1.f-m.p1.x;
+                surface.spec=remain*energy_multiplier(tab,a0,mu,float3(fresnel_dielectric_fss(eta)));
+                sw=fr*surface.spec.x*tab_e(tab,a0,mu).x;
+                surface.diffuse=cb*max(0.f,remain-sw);
+                dw=avg3(surface.diffuse);
+            }
+            float sum=avg3(ma)+sw+dw;
+            if(sum<=0.f)break;
+            surface.pr=1.f-dw/sum;
+            if(aov_open){
+                bool wide=a0>GUIDE_ROUGHNESS*GUIDE_ROUGHNESS;
+                float3 a=ma+sw;
+                if(wide || dw*4.f>sum) {
+                    outs[pid].alb.xyz=half3(alb*(wide?a+surface.diffuse:surface.diffuse));
+                    outs[pid].nrm.xyz=half3(ns);
+                    aov_open=false;
+                }else alb*=a;
+            }
+        }
+        if (b>1u) {
+            float survive=min(sqrt(maxc(tp)),1.f);
+            if(survive<=0.f)break;
+            if(survive<1.f) {
+                if(next1(s)>=survive) break;
+                tp/=survive;
+            }
+        }
+        bool delta=glass && alpha==0.f && (P.guide_mode&0x40u);
+        // Even a narrow conductor has a dim tail. Without a light
+        // proposal the adaptive pilot can observe only zeros in the
+        // reflection and permanently erase that tail.
+        bool nee=!glass || alpha>=0.035f;
+        // Keep the same random dimension after skipping a light draw.
+        if (nee) {
+            float4 ul=next4(s,sobol_t);
+            uint j=min(uint(ul.x*P.n_lights), P.n_lights-1u);
+            LightG l=lights[j];
+            float3 q=l.a.xyz+(ul.y-.5f)*l.a.w*l.b.xyz+(ul.z-.5f)*l.b.w*l.c.xyz;
+            float3 r=q-p;
+            float t2=dot(r,r);
+            float3 ld=r*rsqrt(max(t2,1.e-16f));
+            float ce=-dot(ld,l.d.xyz);
+            if(ce>0.f && t2>1.e-12f) {
+                float lp=t2/(ce*l.a.w*l.b.w*float(P.n_lights));
+                float4 e=glass?eval_lobe(cl.lobes[0],wi,ld,dot(ng,ld)<0.f):studio_reflect(surface,wi,ld,ng);
+                if(maxc(e.xyz)>0.f) {
+                    float3 so=offset_ray(p,dot(ng,ld)>0.f?ng:-ng);
+                    auto shadow=it.intersect(ray(so,ld,1.e-7f,sqrt(t2)*.9999f),accel);
+                    if(shadow.type==intersection_type::none)
+                        add_clamped(P,L,tp*l.le.xyz*e.xyz*(power_heuristic(lp,e.w)/lp),int(b));
+                }
+            }
+        }
+        else s.group++;
+        uint label;
+        float3 f,wo;
+        float pdf;
+        bool strata=(P.guide_mode&0x20u) && glass;
+        float4 ub;
+        if(delta && strata && carry>=0.f) s.group++;
+        else ub=next4(s,sobol_t);
+        if(strata && carry>=0.f)ub.w=carry;
+        carry=-1.f;
+        if(delta){
+            if(!sample_delta_glass(cl,wi,ub.w,wo,f,pdf,label))break;
+            if(strata)carry=clamp(label==L_GLOSSY?ub.w/pdf:1.f-(1.f-ub.w)/pdf,0.f,0.99999994f);
+            tp*=f/pdf;
+        }else if(glass){
+            if(!transport_glass<true>(cl,wi,ub,wo,f,label,carry,pdf))break;
+            tp*=f;
+        }else{
+            // Select one directional proposal independently of the
+            // sample that chooses the lobe. Preserve the original density
+            // for path termination, BSDF/light MIS and glossy filtering.
+            float3 axis=0.f;
+            float mix_p=0.f;
+            constexpr float cap=0.012f; // 1 - cos(theta)
+            if((P.guide_mode&2u) && !guided && ng.z>.99999f) {
+                device const uint *m0=reinterpret_cast<device const uint *>(ctrl);
+                float inv_area;
+                float2 q=table_uv(P,m0,p,inv_area);
+                if(all(q>=0.f) && all(q<float2(m0[27],m0[28]))) {
+                    uint pos=32u+4u*(uint(q.x)+uint(q.y)*m0[27])+min(3u,uint(4.f*ub.w));
+                    uint seed=m0[pos];
+                    if(seed){
+                        float2 xy=float2(seed&2047u,(seed>>11u)&2047u)*(2.f/2047.f)-1.f;
+                        axis=normalize(float3(xy,max(0.f,1.f-fabs(xy.x)-fabs(xy.y))));
+                        mix_p=0.12f;
+                    }
+                }
+            }
+            bool cone=ub.x<mix_p;
+            float3 tx,ty;
+            if(cone){
+                make_frame(axis,tx,ty);
+                float c=1.f-cap*ub.y;
+                float r=sqrt(max(0.f,1.f-c*c)),phi=TAU_F*ub.z;
+                wo=to_world(float3(r*cos(phi),r*sin(phi),c),tx,ty,axis);
+            }else{
+                make_frame(ns,tx,ty);
+                if(ub.x<mix(mix_p,1.f,surface.pr)){
+                    float3 hl=sample_vndf(to_local(wi,tx,ty,ns),ggx_alpha(alpha),ub.y,ub.z);
+                    float3 h=to_world(hl,tx,ty,ns);
+                    float chi=dot(wi,h);
+                    if(chi<=0.f)break;
+                    wo=h*(2.f*chi)-wi;
+                    label=L_GLOSSY;
+                }else{
+                    wo=to_world(sample_cos_hemisphere(ub.y,ub.z),tx,ty,ns);
+                    label=L_DIFFUSE;
+                }
+            }
+            float4 fe=studio_reflect(surface,wi,wo,ng);
+            if(fe.w<=0.f || is_zero(fe.xyz))break;
+            pdf=fe.w;
+            if(mix_p>0.f) {
+                if(cone) {
+                    // Sample the conditional lobe as in the original
+                    // BSDF mixture, so per-lobe bounce limits still apply.
+                    float diffuse_pdf=(1.f-surface.pr)*max(dot(ns,wo),0.f)*INV_PI_F;
+                    label=ub.x*pdf<mix_p*diffuse_pdf?L_DIFFUSE:L_GLOSSY;
+                }
+                float q=dot(wo,axis)>=1.f-cap?1.f/(TAU_F*cap):0.f;
+                correction=pdf/mix(pdf,q,mix_p);
+                prefix=L;
+                guided=true;
+            }
+            tp*=fe.xyz/pdf;
+        }
+        if(!delta)min_pdf=min(min_pdf,pdf);
+        mis=nee?pdf:0.f;
+        if(label==L_GLOSSY)gloss++;else if(label==L_DIFFUSE)diff++;else trans++;
+        float3 side=dot(ng,wo)>=0.f?ng:-ng;
+        o=fine?p+side*max(1.e-7f,8.f*FLT_EPSILON*maxc(abs(p))):offset_ray(p,side);
+        d=wo;
+    }
+    // Apply the density ratio to the suffix after clamping each
+    // contribution, leaving direct illumination at the receiver intact.
+    outs[pid].L.xyz=guided?prefix+correction*(L-prefix):L;
+}
+
+// Pure Lambertian camera hits use a uniform square mapped to a cosine
+// hemisphere. Histogram in that square so that its Jacobian cancels.
+// Pilot paths deposit only their first transmitted area-light contribution.
+// 16*16 pixels * 32 pilot paths * 512 max weight fits in 22 bits.
+inline device atomic_uint *caustic_tile(device atomic_uint *ctrl, uint2 fp, uint width) {
+    return ctrl + 24u + ((fp.y >> 4) * ((width + 15u) >> 4) + (fp.x >> 4)) * 1057u;
+}
+inline uint caustic_bin(float2 u) {
+    uint2 b = min(uint2(u * 32.f), uint2(31u));
+    return b.y * 32u + b.x;
+}
+inline void caustic_record(device atomic_uint *tile, uint bin, float3 value) {
+    if (!all(isfinite(value))) return;
+    uint mass = uint(clamp(maxc(value) * 16.f, 0.f, 512.f));
+    if (!mass) return;
+    atomic_fetch_add_explicit(tile, mass, memory_order_relaxed);
+    atomic_fetch_add_explicit(tile + 1 + (bin >> 5), mass, memory_order_relaxed);
+    atomic_fetch_add_explicit(tile + 33 + bin, mass, memory_order_relaxed);
+}
+inline uint caustic_select(device atomic_uint *line, uint total, thread float &u) {
+    float x = u * float(total);
+    uint prefix = 0u;
+    for (uint i = 0; i < 32u; ++i) {
+        uint w = atomic_load_explicit(line + i, memory_order_relaxed);
+        if (x < float(prefix + w)) {
+            u = clamp((x - float(prefix)) / float(w), 0.f, 0.99999994f);
+            return i;
+        }
+        prefix += w;
+    }
+    return 31u;
+}
+inline float caustic_sample(device atomic_uint *tile, thread float4 &u) {
+    uint total = atomic_load_explicit(tile, memory_order_relaxed);
+    if (total == 0u) return 1.f;
+    // Defensive mixture. Every direction remains reachable, even after
+    // very sparse training. Weight *both* techniques by the same density.
+    float mix_p = 0.55f * min(1.f, float(total) * (1.f / 2048.f));
+    uint bin = caustic_bin(u.yz);
+    if (u.w < mix_p) {
+        float rx = u.y, ry = u.z;
+        uint row = caustic_select(tile + 1, total, ry);
+        uint count = atomic_load_explicit(tile + 1 + row, memory_order_relaxed);
+        uint col = caustic_select(tile + 33 + row * 32u, count, rx);
+        bin = row * 32u + col;
+        u.yz = min((float2(col, row) + float2(rx, ry)) / 32.f, float2(0.99999994f));
+    }
+    uint w = atomic_load_explicit(tile + 33 + bin, memory_order_relaxed);
+    return 1.f / ((1.f - mix_p) + mix_p * (1024.f * float(w) / float(total)));
+}
+
 kernel void wf_shade(constant Params &P [[buffer(0)]],
                      device const TriG *tris [[buffer(1)]],
                      device const TriV *triv [[buffer(2)]],
@@ -3933,7 +4807,15 @@ kernel void wf_shade(constant Params &P [[buffer(0)]],
 
         float3 o = wr.o_skip.xyz;
         float3 d = wr.d_len.xyz;
-        float mis_distance = wr.d_len.w;
+        // No alpha passthrough in this mode: the otherwise zero distance
+        // transports the proposal ratio independently of roulette and MIS.
+        bool learned = (P.guide_mode & 0x80u) != 0u;
+        bool chain = (P.guide_mode & 0x20u) != 0u;
+        bool manifold = FC_TABLE && (P.guide_mode & 8u) != 0u;
+        float mis_distance = learned || manifold || chain ? 0.f : wr.d_len.w;
+        float weight = (learned || manifold) && !camera_ray ? wr.d_len.w : 1.f;
+        float next_weight = weight;
+        float carry = -1.f;
         float3 tp = ws.tp_mis.xyz;
         float mis_pdf = ws.tp_mis.w;
         float3 aov_tp = ws.aov_minpdf.xyz;
@@ -3959,7 +4841,23 @@ kernel void wf_shade(constant Params &P [[buffer(0)]],
             float3 sigma_t = FC_HAS_VOLUME ? (P.fog_color_density.xyz * P.fog_color_density.w) : float3(0.0f);
             bool has_vol = FC_HAS_VOLUME && (maxc(sigma_t) > 1e-6f);
 
-            if (!camera_ray) {
+            // albedo.w records the bounce AFTER scattering at the receiver.
+            // Keep the direct light at that bounce and any indirect paths
+            // beyond the prepass depth. Never suppress a second diffuse hit.
+            bool layered=FC_TABLE && (P.guide_mode & 1u);
+            bool cascade=layered && (P.guide_mode&4u);
+            bool deep=FC_TABLE && !layered && (P.guide_mode&4u);
+            uint marker=uint(outs[pid].alb.w);
+            uint start=marker&31u;
+            uint layer=(marker>>5u)&7u;
+            bool mapped=FC_TABLE && (P.guide_mode&0x10u) && !camera_ray && (cascade||n_diff==1u) && start>0u;
+            uint cap=deep ? min(6u,P.max_bounce) : P.max_bounce;
+            if(layered && layer>0u) {
+                cap=cascade ? cascade_depth(layer) : (10u-layer*2u);
+                uint max_refl=cascade ? cascade_gloss(layer) : 3u;
+                mapped=mapped && n_gloss<=(marker>>8u)+max_refl;
+            }
+            if (!camera_ray && !(mapped && bounce>start && bounce-start<=cap)) {
                 for (uint li = 0u; li < rect_end(P); li++) {
                     LightG l = lights[li];
                     if (FC_RECT_ENTRIES == 0u && l.kind != 0u) continue;
@@ -3974,7 +4872,13 @@ kernel void wf_shade(constant Params &P [[buffer(0)]],
                         if (has_vol) {
                             clt *= exp(-sigma_t * t);
                         }
-                        add_clamped(L_add, clt, int(bounce) - 1);
+                        add_clamped(P, L_add, clt, int(bounce) - 1);
+                        if (learned && P.sample_start < 32u && n_trans > 0u && n_diff == 1u &&
+                            outs[pid].alb.w > 0.h) {
+                            uint bin = uint(outs[pid].alb.w) - 1u;
+                            caustic_record(caustic_tile(ctrl, fp, P.width), bin, clt);
+                            outs[pid].alb.w = 0.h;
+                        }
                         if (aov_open) {
                             outs[pid].alb = half4(half3(aov_tp * min(l.le.xyz, float3(4.0f))), 0.0h);
                             aov_open = false;
@@ -4019,7 +4923,7 @@ kernel void wf_shade(constant Params &P [[buffer(0)]],
                 if (!camera_ray && mis_pdf > 0.0f && P.env_entry >= 0) {
                     w = power_heuristic(mis_pdf, env_pdf(c, d) * light_sel_pdf(c, o - d * mis_distance, uint(P.env_entry)));
                 }
-                add_clamped(L_add, tp * le * w, int(bounce) - 1);
+                add_clamped(P, L_add, tp * le * w, int(bounce) - 1);
                 if (aov_open) {
                     outs[pid].alb = half4(half3(aov_tp * min(le, float3(4.0f))), 0.0h);
                 }
@@ -4030,6 +4934,11 @@ kernel void wf_shade(constant Params &P [[buffer(0)]],
             device const MatG &m = mats[tri.mat];
             float3 p = surface_point(c, o, d, wh.x, htri, wh.y, wh.z);
             bool paired = FC_HAS_TRANSMISSION && tri.gn.w > 1.5f && is_paired_hit(c,as_type<uint>(wr.o_skip.w),htri,wh.x,p);
+            // A glossy floor can be nearly black for the whole pilot even
+            // when its reflected glass has high variance. Mark the actual
+            // reflected interface, not every pixel on the floor.
+            if ((P.guide_mode & 0x400u) && !camera_ray && n_diff == 0u && m.p1.z > WEIGHT_CUTOFF)
+                outs[pid].L.w = 2.0f;
             if (camera_ray) {
                 outs[pid].nrm.w = half(min(wh.x, 65000.0f));
                 // Both modes keep L.w positive for valid samples. They
@@ -4089,14 +4998,14 @@ kernel void wf_shade(constant Params &P [[buffer(0)]],
             if (backfacing) n = -n;
 
             float blur_pdf = FILTER_GLOSSY * min_ray_pdf;
-            float blur = blur_pdf < 1.0f ? sqrt(1.0f - blur_pdf) * 0.5f : 0.0f;
+            float blur = !sharp_caustics(P) && blur_pdf < 1.0f ? sqrt(1.0f - blur_pdf) * 0.5f : 0.0f;
 
             Aov aov;
             aov.diff_alb = float3(0); aov.spec_alb = float3(0); aov.nsum = float3(0); aov.sum_w = 0.0f; aov.nonspec_w = 0.0f;
             Closure cl = build_closure(m, tab, base, rough, n, ng, wi, backfacing, blur, aov_open, aov, m.p1.x, m.emis.xyz, false);
 
             if(FC_HAS_RASTER && camera_ray && !is_zero(P.raster_lighting.xyz))
-                add_clamped(L_add,tp*P.raster_lighting.xyz*base*(1.f-m.p1.x)*(1.f-m.p1.z),int(bounce)-1);
+                add_clamped(P, L_add,tp*P.raster_lighting.xyz*base*(1.f-m.p1.x)*(1.f-m.p1.z),int(bounce)-1);
             if (!is_zero(cl.emission) && (!FC_HAS_RASTER || (uint(P.raster_lighting.w)&1u)==0u || camera_ray)) {
                 float w = 1.0f;
                 if (!camera_ray && mis_pdf > 0.0f && P.mesh_entry >= 0) {
@@ -4110,7 +5019,7 @@ kernel void wf_shade(constant Params &P [[buffer(0)]],
                         w = power_heuristic(mis_pdf, lp);
                     }
                 }
-                add_clamped(L_add, tp * cl.emission * w, int(bounce) - 1);
+                add_clamped(P, L_add, tp * cl.emission * w, int(bounce) - 1);
             }
 
             if (aov_open) {
@@ -4137,11 +5046,14 @@ kernel void wf_shade(constant Params &P [[buffer(0)]],
             if (cl.n == 0) break;
 
             bool direct_only=FC_HAS_RASTER && (uint(P.raster_lighting.w)&2u) && rough>0.075f && m.p1.z<=WEIGHT_CUTOFF;
+            bool delta = delta_glass(P, cl);
+            bool single = FC_TABLE && (P.guide_mode&2u) && !delta && cl.n==1u && cl.lobes[0].kind==K_GLASS;
             float4 u_light = next4(s, sobol_t);
             float4 u_bsdf = next4(s, sobol_t);
 
             LightSample ls;
-            if (sample_light(c, p, u_light, ls, n, s,camera_ray,GuideLobe{wi,rough,m.p1.x})) {
+            if (!single && !delta && sample_light(c, p, u_light, ls, n, s,camera_ray,GuideLobe{wi,rough,m.p1.x}) &&
+                !(mapped && bounce-start<cap && m.p1.z>0.f && isfinite(ls.dist))) {
                 if (ls.pdf > 0.0f && !is_zero(ls.le)) {
                     float4 fe = eval_closure(cl, wi, ls.dir);
                     if (!is_zero(fe.xyz)) {
@@ -4165,7 +5077,52 @@ kernel void wf_shade(constant Params &P [[buffer(0)]],
 
             if (direct_only)break;
             float3 wo, f; float pdf; uint label;
-            if (!sample_closure(cl, wi, u_bsdf, p, P.glass_guide, wo, f, pdf, label)) break;
+            if (FC_TABLE && (P.guide_mode & 0x10u) && cl.n==1u && cl.lobes[0].kind==K_DIFFUSE) {
+                // Only the most recent receiver owns the light prefix. A
+                // second diffuse hit terminates the previous replacement.
+                outs[pid].alb.w=0.h;
+                uint remaining=min(P.max_bounce-min(bounce,P.max_bounce),MAX_TRANSMISSION-min(n_trans,MAX_TRANSMISSION));
+                bool behind=layered && !camera_ray && remaining>=4u && n_diff==0u && n_gloss<=1u;
+                bool eligible=camera_ray || behind || (deep && n_diff==0u && n_gloss==0u && remaining>=cap);
+                uint slice=behind ? (remaining>=8u ? 1u : remaining>=6u ? 2u : 3u) : 0u;
+                if(cascade && !camera_ray) {
+                    eligible=remaining>=2u && n_gloss<=4u;
+                    slice=cascade_layer(remaining,n_gloss);
+                }
+                float3 indirect;
+                if(eligible && gn.z>0.99999f && !backfacing && table_lookup(P,ctrl,p,slice,indirect)) {
+                    L_add+=tp*cl.lobes[0].weight*indirect;
+                    outs[pid].alb.w=half((bounce+1u)|(slice<<5u)|(n_gloss<<8u));
+                }
+            }
+            if (learned && camera_ray && cl.n == 1u && cl.lobes[0].kind == K_DIFFUSE) {
+                if (P.sample_start < 32u) {
+                    // albedo.w is unused, and exactly represents 1..1024.
+                    outs[pid].alb.w = half(1u + caustic_bin(u_bsdf.yz));
+                } else {
+                    // Independent scramble for directions sampled against
+                    // the learned proposal. Keep the original cosine MIS PDF.
+                    Sampler independent = sampler_new(fp.x, fp.y, P.seed ^ 0x49861b35u, sample_index - 32u);
+                    u_bsdf = next4(independent, sobol_t);
+                    next_weight = caustic_sample(caustic_tile(ctrl, fp, P.width), u_bsdf);
+                }
+            }
+            if (single) {
+                if(chain && !camera_ray && wr.d_len.w>=0.f) u_bsdf.w=wr.d_len.w;
+                if(!table_glass(cl,wi,u_bsdf,wo,f,label,carry))break;
+                pdf=1.f;
+            } else if (delta) {
+                // Successive ideal interfaces partition one stratified
+                // variate. Its conditional residual stays uniform in [0,1).
+                float u = chain && !camera_ray && wr.d_len.w >= 0.f ? wr.d_len.w : u_bsdf.w;
+                if (!sample_delta_glass(cl, wi, u, wo, f, pdf, label)) break;
+                if (chain) carry = clamp(label == L_GLOSSY ? u/pdf : 1.f-(1.f-u)/pdf, 0.f, 0.99999994f);
+            } else if (!sample_closure(cl, wi, u_bsdf, p, P.glass_guide, wo, f, pdf, label)) break;
+            if (manifold && camera_ray && gn.z>0.99999f && !backfacing && label==L_DIFFUSE && cl.n==1u) {
+                float original=pdf;
+                if(!manifold_sample(ctrl,fp.x+P.width*fp.y,u_bsdf,wo,pdf,next_weight)) break;
+                f*=pdf/original;
+            }
             tp *= f * (1.0f / pdf);
             if (maxc(tp) <= 0.0f || !isfinite(tp.x)) break;
             bounce += 1u;
@@ -4173,9 +5130,9 @@ kernel void wf_shade(constant Params &P [[buffer(0)]],
             if (label == L_DIFFUSE) { n_diff += 1u; if (n_diff > MAX_DIFFUSE) terminate_next = true; }
             else if (label == L_GLOSSY) { n_gloss += 1u; if (n_gloss > MAX_GLOSSY) terminate_next = true; }
             else { n_trans += 1u; if (n_trans > MAX_TRANSMISSION) terminate_next = true; }
-            mis_pdf = pdf;
+            mis_pdf = (single || delta) ? 0.f : pdf;
             mis_distance = 0.0f;
-            min_ray_pdf = min(min_ray_pdf, pdf);
+            if (!delta) min_ray_pdf = min(min_ray_pdf, pdf);
             camera_ray = false;
             // Use the same exact interior-face/self-exclusion rule as path_step.
             // For near (flag == 1) triangles, cull hits outside the conservative
@@ -4197,11 +5154,12 @@ kernel void wf_shade(constant Params &P [[buffer(0)]],
         } while (false);
 
         if (!is_zero(L_add)) {
-            outs[pid].L.xyz += L_add;
+            outs[pid].L.xyz += L_add * weight;
         }
+        if (emit_shadow) sh.c_bclamp.xyz *= weight;
         if (alive) {
             rays[pid].o_skip = float4(o, as_type<float>(next_skip));
-            rays[pid].d_len = float4(d, mis_distance);
+            rays[pid].d_len = float4(d, (learned || manifold) ? next_weight : (chain ? carry : mis_distance));
             states[pid].tp_mis = float4(tp, mis_pdf);
             states[pid].aov_minpdf = float4(aov_tp, min_ray_pdf);
             uint nz = (s.group & 0x3ffu) | ((guard & 0xffu) << 10) | ((bounce & 0xffu) << 18) | ((n_vol & 0x3fu) << 26);
@@ -4296,7 +5254,7 @@ kernel void wf_shadow(primitive_acceleration_structure accel [[buffer(0)]],
         float3 cc = sh.c_bclamp.xyz * vis;
         if (isfinite(cc.x) && isfinite(cc.y) && isfinite(cc.z)) {
             int bclamp = int(counts & 0xffu);
-            if (bclamp > 0) {
+            if (bclamp > 0 && !sharp_caustics(P)) {
                 float s = fabs(cc.x) + fabs(cc.y) + fabs(cc.z);
                 if (s > CLAMP_INDIRECT) cc *= CLAMP_INDIRECT / s;
             }
@@ -4490,6 +5448,23 @@ kernel void adaptive_check(constant Params &P [[buffer(0)]], device const float4
     float n=max(aov[i].w,1.f);
     float3 c=sum[i].xyz,d=abs(c-2.f*half_sum[i].xyz);
     float err=(d.x+d.y+d.z)/n/(1e-4f+sqrt(max((c.x+c.y+c.z)/n,0.f)));
+    if (P.guide_mode & 0x400u) {
+        // Noisy dark reflections and specular chains on matte receivers
+        // can have the *same* class-A/B sums. Use both the second moment
+        // and an RGB half-buffer guard (including chromatic edges).
+        float y = dot(c,float3(0.2126f,0.7152f,0.0722f)) / n;
+        float var = max(0.f, sum[i].w / n - y*y);
+        float tol = P.adaptive_threshold * (y + 0.006f);
+        bool glass = half_sum[i].w > 0.f;
+        // Prevent selection of false zeroes on dark specular paths. A
+        // guided receiver must get samples from the post-pilot proposal.
+        bool protect = (glass && n < 128.f) ||
+                       (glass && y < 0.002f && n < 256.f) ||
+                       (sharp_caustics(P) && n < 64.f);
+        bool stable = var <= (n-1.f)*tol*tol && maxc(d)/n <= 2.5f*tol;
+        own[i] = !protect && stable ? 1u : 0u;
+        return;
+    }
     if (P.guide_mode & 0x4000u) {
         // Classify the active pixels on the GPU. Retain the full budget on
         // guide discontinuities. Dilate afterwards with the ordinary mask.

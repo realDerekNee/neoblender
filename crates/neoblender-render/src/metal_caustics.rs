@@ -1,0 +1,573 @@
+//! Still-only experiments. The map is rebuilt on each render, never keyed by a scene name.
+use super::*;
+use crate::bvh::PackedTri;
+
+const HEADER: usize = 32; // keep wavefront's first 20 words untouched
+const PHOTON: u32 = 1;
+const SENSOR: u32 = 2;
+const MANIFOLD: u32 = 3;
+const THROUGH: u32 = 4;
+const SINGLE: u32 = 5;
+const LAYERED: u32 = 6;
+const CASCADE: u32 = 7;
+const DIRECTIONS: u32 = 8;
+
+pub(super) struct Map {
+    sphere: [f32; 4],
+    floor: f32,
+    header: [u32; HEADER],
+    photons: u32,
+    sigma: f32,
+}
+
+fn setting(name: &str, default: u32) -> u32 {
+    neoblender_ir::envvar::var(name)
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(default)
+}
+
+pub(super) fn studio_requested() -> bool {
+    neoblender_ir::envvar::var("CAUSTICS_TRANSPORT").as_deref() == Ok("studio")
+        && neoblender_ir::envvar::var("CAUSTICS_FUSED").as_deref() == Ok("1")
+}
+
+// No Lambertian assumption for the mixed-lobe variant. Use the actual
+// finite-aperture rays and preserve a separate BSDF for each receiver.
+pub(super) fn studio_supported(p: &Params, mats: &[MatG], lights: &[LightG], spp: u32) -> bool {
+    spp <= 3072
+        && p.max_bounce <= 12
+        && p.env_solid != 0
+        && p.n_mesh == 0
+        && p.has_cam_motion == 0
+        && !lights.is_empty()
+        && lights.len() <= 8
+        && lights.iter().all(|l| l.kind == 0 && l.a[3] > 0. && l.b[3] > 0.)
+        && mats.iter().all(|m| {
+            m.proc_ == 0
+                && m.p1[3] == 0.
+                && m.p1[1] > 1.
+                && m.p2[1] == 0.
+                && m.emis[..3].iter().all(|v| *v == 0.)
+                && (m.p1[2] == 0. || (m.p1[2] == 1. && m.p1[0] == 0.))
+        })
+}
+
+/// For glossy surfaces a photon is a *proposal*, never the final
+/// radiance. A hit on any upward face can use the same directional guide
+/// because the eye walk always recomputes visibility and path weights.
+pub(super) fn direction_map(tris: &[PackedTri], mats: &[MatG]) -> Option<Map> {
+    let mut lo = [f32::INFINITY; 3];
+    let mut hi = [f32::NEG_INFINITY; 3];
+    for t in tris {
+        if mats[t.mat_idx as usize].p1[2] != 1. {
+            continue;
+        }
+        let (a, b) = t.aabb();
+        for i in 0..3 {
+            lo[i] = lo[i].min(a[i]);
+            hi[i] = hi[i].max(b[i]);
+        }
+    }
+    let center: [f32; 3] = std::array::from_fn(|i| 0.5 * (lo[i] + hi[i]));
+    let r = (0..3).map(|i| (hi[i] - center[i]).powi(2)).sum::<f32>().sqrt() * 1.0001;
+    if !r.is_finite() || !(0.001..=50.).contains(&r) {
+        return None;
+    }
+    let n = setting("CAUSTICS_GRID", 192).clamp(32, 1024);
+    let mut header = [0; HEADER];
+    header[20] = 1;
+    header[21] = 1;
+    header[24..30].copy_from_slice(&[
+        center[0].to_bits(),
+        center[1].to_bits(),
+        (n as f32 / (5. * r)).to_bits(),
+        n,
+        n,
+        DIRECTIONS,
+    ]);
+    Some(Map {
+        sphere: v4(center, r),
+        floor: 0.,
+        header,
+        photons: setting("CAUSTICS_K", 4096).clamp(64, 65536) * 1024,
+        sigma: 0.,
+    })
+}
+
+pub(super) fn plan(p: &Params, tris: &[PackedTri], mats: &[MatG], lights: &[LightG]) -> Option<Map> {
+    let mode = match neoblender_ir::envvar::var("CAUSTICS_TRANSPORT").as_deref() {
+        Ok("photon") => PHOTON,
+        Ok("bidir") => SENSOR,
+        Ok("manifold") => MANIFOLD,
+        Ok("through") => THROUGH,
+        Ok("single") => SINGLE,
+        Ok("layered") => LAYERED,
+        Ok("cascade") => CASCADE,
+        _ => return None,
+    };
+    plan_mode(mode, p, tris, mats, lights)
+}
+
+fn plan_mode(mode: u32, p: &Params, tris: &[PackedTri], mats: &[MatG], lights: &[LightG]) -> Option<Map> {
+    if lights.is_empty()
+        || lights.len() > 16
+        || lights
+            .iter()
+            .any(|l| l.kind != 0 || l.a[3] <= 0. || l.b[3] <= 0. || !(l.le[3] > 0. && l.le[3].is_finite()))
+        || p.n_mesh > 0
+        || p.aperture != 0.
+        || p.has_cam_motion != 0
+        || p.max_bounce < 2
+        || p.max_bounce > 24
+    {
+        return None;
+    }
+    // This implementation represents one Lambertian plane and pure smooth dielectrics.
+    // The enclosing sphere must cover ALL vertices, including diagonal extremities.
+    let mut lo = [f32::INFINITY; 3];
+    let mut hi = [f32::NEG_INFINITY; 3];
+    let mut floor = None;
+    let mut top = f32::NEG_INFINITY;
+    for t in tris {
+        let m = &mats[t.mat_idx as usize];
+        if m.proc_ != 0 || m.p2[1] != 0. || m.p1[0] != 0. || m.p1[3] != 0. || m.emis[..3].iter().any(|&x| x != 0.) {
+            return None;
+        }
+        let (a, b) = t.aabb();
+        if m.p1[2] == 1. && m.base[3] <= 0.025 && m.p1[1] > 1. {
+            for i in 0..3 {
+                lo[i] = lo[i].min(a[i]);
+                hi[i] = hi[i].max(b[i]);
+            }
+        } else if m.p1[2] == 0. && m.p1[1] == 1. {
+            // DSL planes are finite-thickness slabs. Only their upward-facing
+            // surface is a receiver. Keep sides and underside on the eye path.
+            top = top.max(b[2]);
+            if t.geo_n[2] <= 0. {
+                continue;
+            }
+            if t.geo_n[2] <= 0.99999 || [t.n0, t.n1, t.n2].iter().any(|v| v[2] <= 0.99999) {
+                return None;
+            }
+            let z = *floor.get_or_insert(t.v0[2]);
+            if (a[2] - z).abs().max((b[2] - z).abs()) > 1e-5 {
+                return None;
+            }
+        } else {
+            return None;
+        }
+    }
+    let z = floor?;
+    if p.eye[2] <= z || lo[2] < z || top > z + 1e-5 {
+        return None;
+    }
+    let center: [f32; 3] = std::array::from_fn(|i| 0.5 * (lo[i] + hi[i]));
+    let r = (0..3).map(|i| (hi[i] - center[i]).powi(2)).sum::<f32>().sqrt() * 1.0001;
+    if !r.is_finite() || !(0.01..=50.).contains(&r) {
+        return None;
+    }
+    let n = setting("CAUSTICS_GRID", 640).clamp(128, 2048);
+    let (w, h) = if matches!(mode, PHOTON | THROUGH | LAYERED | CASCADE) {
+        (n, n)
+    } else {
+        (p.width, p.height)
+    };
+    let layers = match mode {
+        CASCADE => 8,
+        LAYERED => 4,
+        _ => 1,
+    };
+    // Opt-in high-density world grid. Keep the default scratch bound
+    // unchanged and cap both grids together at 512 MiB even when opted in.
+    let high = mode == CASCADE && setting("CAUSTICS_DENSE", 0) == 1;
+    let max_cells = if high { 16_777_216 } else { 4_194_304 };
+    if w.checked_mul(h)?.checked_mul(layers)? > max_cells || w < 32 || h < 32 {
+        return None;
+    }
+    let mut header = [0; HEADER];
+    header[20] = layers;
+    header[21] = setting("CAUSTICS_ADJOINT", 1).min(3);
+    header[24..30].copy_from_slice(&[
+        center[0].to_bits(),
+        center[1].to_bits(),
+        (n as f32 / (5. * r)).to_bits(),
+        w,
+        h,
+        mode,
+    ]);
+    let photons = setting("CAUSTICS_K", 4096).clamp(64, if high { 262144 } else { 65536 }) * 1024;
+    let sigma = setting("CAUSTICS_SIGMA", 20).clamp(3, 40) as f32 * 0.1;
+    Some(Map {
+        floor: z,
+        sphere: v4(center, r),
+        header,
+        photons,
+        sigma,
+    })
+}
+
+impl Map {
+    pub(super) fn flag(&self) -> u32 {
+        match self.header[29] {
+            MANIFOLD => 8,
+            THROUGH => 16 | 4,
+            SINGLE => 2,
+            LAYERED => 16 | 2 | 1,
+            CASCADE => 16 | 4 | 2 | 1,
+            _ => 16,
+        }
+    }
+
+    pub(super) fn fused(&self, p: &Params, spp: u32) -> bool {
+        self.can_fuse(p, spp) && neoblender_ir::envvar::var("CAUSTICS_FUSED").as_deref() == Ok("1")
+    }
+    // A separate 4096-spp experiment hit a command-buffer Hang. Bound
+    // this opt-in path to the tested range, without truncating caller spp.
+    fn can_fuse(&self, p: &Params, spp: u32) -> bool {
+        spp <= 3072
+            && matches!(self.header[29], CASCADE | SINGLE)
+            && self.sphere[..3].iter().all(|v| v.abs() + self.sphere[3] < 16.)
+            && p.env_solid != 0
+            && p.n_lights <= 2
+            && p.max_bounce <= 12
+    }
+
+    pub(super) fn build(&self, g: &Gpu, sc: &SceneGpuCache, mut p: Params) -> Result<Buffer, String> {
+        static SOLVE: OnceLock<Result<Pso, String>> = OnceLock::new();
+        static EMIT: OnceLock<Result<Pso, String>> = OnceLock::new();
+        static FILTER: OnceLock<Result<Pso, String>> = OnceLock::new();
+        let start = std::time::Instant::now();
+        let emit = EMIT
+            .get_or_init(|| g.make_plain_pso("caustic_emit"))
+            .as_ref()
+            .map_err(Clone::clone)?;
+        let manifold = self.header[29] == MANIFOLD;
+        let filter = if manifold {
+            SOLVE.get_or_init(|| g.make_plain_pso("caustic_solve"))
+        } else {
+            FILTER.get_or_init(|| g.make_plain_pso("caustic_filter"))
+        }
+        .as_ref()
+        .map_err(Clone::clone)?;
+        let cells = (self.header[27] * self.header[28]) as usize;
+        let layers = self.header[20] as usize;
+        let directions = self.header[29] == DIRECTIONS;
+        let words = HEADER + cells * if directions { 4 } else { 8 * layers };
+        let ctrl = g
+            .dev
+            .newBufferWithLength_options(words * 4, MTLResourceOptions::StorageModeShared)
+            .ok_or("caustic allocation")?;
+        // The raw bins are updated atomically. Vertical-filter scratch is
+        // fully overwritten before use. Newton seed bins use the second half.
+        unsafe {
+            let data = ctrl.contents().as_ptr().cast::<u32>();
+            std::ptr::copy_nonoverlapping(self.header.as_ptr(), data, HEADER);
+            std::ptr::write_bytes(data.add(HEADER), 0, cells * layers * if manifold { 8 } else { 4 });
+        }
+        p.glass_guide = self.sphere;
+        p.focus = self.floor;
+        p.sample_count = self.photons;
+        p.adaptive_threshold = self.sigma;
+        let line = |width| MTLSize {
+            width,
+            height: 1,
+            depth: 1,
+        };
+        let mut gpu_ms = 0.;
+        // Bound work per submission. Avoid retaining the main trace queue on prepass failure.
+        const CHUNK: u32 = 262144;
+        for block in 0..self.photons.div_ceil(CHUNK) + u32::from(!directions) {
+            let cb = g.queue.commandBuffer().ok_or("caustic command buffer")?;
+            let enc = cb.computeCommandEncoder().ok_or("caustic encoder")?;
+            let send = |p: &Params| unsafe {
+                enc.setBytes_length_atIndex(NonNull::from(p).cast(), std::mem::size_of::<Params>(), 0)
+            };
+            unsafe {
+                enc.setBuffer_offset_atIndex(Some(&ctrl), 0, 1);
+            }
+            let offset = block * CHUNK;
+            if offset < self.photons || manifold {
+                enc.setComputePipelineState(if offset < self.photons { emit } else { filter });
+                p.sample_start = offset;
+                send(&p);
+                for vb in &sc.vbufs {
+                    enc.useResource_usage(ProtocolObject::from_ref(&**vb), MTLResourceUsage::Read);
+                }
+                unsafe {
+                    enc.setAccelerationStructure_atBufferIndex(Some(&sc.accels[0]), 2);
+                    for (i, b) in [
+                        &sc.b_tris,
+                        &sc.b_triv,
+                        &sc.shading.b_mats,
+                        &sc.b_p2t,
+                        &sc.shading.b_lights,
+                        &g.sobol,
+                        &g.tab,
+                    ]
+                    .iter()
+                    .enumerate()
+                    {
+                        enc.setBuffer_offset_atIndex(Some(b), 0, 3 + i);
+                    }
+                }
+                enc.dispatchThreads_threadsPerThreadgroup(
+                    line(if offset < self.photons {
+                        (self.photons - offset).min(CHUNK) as usize
+                    } else {
+                        cells
+                    }),
+                    line(64),
+                );
+            } else {
+                enc.setComputePipelineState(filter);
+                for pass in 0..if layers > 1 { 3 } else { 2 } {
+                    p.sample_start = pass;
+                    send(&p);
+                    enc.dispatchThreads_threadsPerThreadgroup(
+                        line(if pass == 2 { cells } else { cells * layers }),
+                        line(64),
+                    );
+                }
+            }
+            enc.endEncoding();
+            cb.commit();
+            cb.waitUntilCompleted();
+            if cb.status() != MTLCommandBufferStatus::Completed {
+                return Err(format!("Metal failure caustic block {block}: {:?}", cb.error()));
+            }
+            gpu_ms += (cb.GPUEndTime() - cb.GPUStartTime()) * 1000.;
+        }
+        // CPU reads the two counters only after the final command has completed.
+        let header = unsafe { std::slice::from_raw_parts(ctrl.contents().as_ptr().cast::<u32>(), HEADER) };
+        if header[31] != 0 {
+            return Err("caustic flux overflow".into());
+        }
+        eprintln!("caustic-map mode={} paths={} hits={} grid={}x{} sigma={} attempted={} solved={} gpu_ms={gpu_ms:.3} pre_ms={:.3}",
+            self.header[29],self.photons,header[30],self.header[27],self.header[28],self.sigma,header[22],header[23],start.elapsed().as_secs_f64()*1000.);
+        Ok(ctrl)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn fixture() -> (Params, [PackedTri; 3], [MatG; 2], LightG) {
+        let p = Params {
+            width: 640,
+            height: 360,
+            max_bounce: 12,
+            eye: [1., -3., 2., 0.],
+            ..Default::default()
+        };
+        let plane = PackedTri {
+            v0: [-1., -1., 0.],
+            e1: [2., 0., 0.],
+            e2: [0., 2., 0.],
+            geo_n: [0., 0., 1.],
+            n0: [0., 0., 1.],
+            n1: [0., 0., 1.],
+            n2: [0., 0., 1.],
+            uv0: [0.; 2],
+            uv1: [0.; 2],
+            uv2: [0.; 2],
+            extra_uv: [[0.; 2]; 3],
+            mat_idx: 0,
+            obj_idx: 0,
+        };
+        let wall = PackedTri {
+            v0: [-0.8, -0.4, 0.1],
+            mat_idx: 1,
+            obj_idx: 1,
+            ..plane
+        };
+        let lid = PackedTri {
+            v0: [1., -0.1, 2.],
+            obj_idx: 2,
+            ..wall
+        };
+        let mat = MatG {
+            base: [1., 1., 1., 0.6],
+            p1: [0., 1., 0., 0.],
+            p2: [0.; 4],
+            emis: [0.; 4],
+            color2: [0.; 4],
+            proc_: 0,
+            pscale: 0.,
+            pa: 0.,
+            flags: 0,
+        };
+        let glass = MatG {
+            base: [1., 1., 1., 0.01],
+            p1: [0., 1.5, 1., 0.],
+            ..mat
+        };
+        let l = LightG {
+            a: [0., 0., 3., 1.],
+            b: [1., 0., 0., 1.],
+            le: [1.; 4],
+            ..Default::default()
+        };
+        (p, [plane, wall, lid], [mat, glass], l)
+    }
+
+    #[test]
+    fn cone_encloses_all_transmitting_objects_and_header_is_disjoint() {
+        let (p, t, m, l) = fixture();
+        let map = plan_mode(PHOTON, &p, &t, &m, &[l]).unwrap();
+        assert_eq!(map.header[..20], [0; 20]);
+        for tri in &t[1..] {
+            for point in [tri.aabb().0, tri.aabb().1] {
+                let r2 = (0..3).map(|d| (point[d] - map.sphere[d]).powi(2)).sum::<f32>();
+                assert!(r2 < map.sphere[3].powi(2));
+            }
+        }
+        assert_eq!(map.flag(), 16);
+        assert_eq!(plan_mode(THROUGH, &p, &t, &m, &[l]).unwrap().flag(), 20);
+        for mode in [SENSOR, MANIFOLD] {
+            let q = plan_mode(mode, &p, &t, &m, &[l]).unwrap();
+            assert_eq!(q.header[27..30], [p.width, p.height, mode]);
+            assert_eq!(q.flag(), if mode == MANIFOLD { 8 } else { 16 });
+        }
+    }
+
+    #[test]
+    fn fused_control_and_cascade_have_identical_eligibility() {
+        let (mut p, t, m, l) = fixture();
+        p.n_lights = 1;
+        p.env_solid = 1;
+        let check = |mode, p: &Params| plan_mode(mode, p, &t, &m, &[l]).unwrap().can_fuse(p, 3072);
+        for mode in [CASCADE, SINGLE] {
+            assert!(check(mode, &p));
+            assert!(!plan_mode(mode, &p, &t, &m, &[l]).unwrap().can_fuse(&p, 3073));
+            assert!(!check(mode, &Params { n_lights: 3, ..p }));
+            assert!(!check(mode, &Params { max_bounce: 13, ..p }));
+            assert!(!check(mode, &Params { env_solid: 0, ..p }));
+        }
+        for mode in [PHOTON, THROUGH, MANIFOLD, SENSOR, LAYERED] {
+            assert!(!check(mode, &p));
+        }
+    }
+
+    #[test]
+    fn directional_proposals_have_no_flux_planes() {
+        let (mut p, t, mut m, l) = fixture();
+        p.n_lights = 1;
+        p.env_solid = 1;
+        m[0].p1 = [0.75, 1.45, 0., 0.];
+        assert!(direction_map(&t[..1], &m).is_none());
+        let q = direction_map(&t, &m).unwrap();
+        assert_eq!(q.header[29], DIRECTIONS);
+        assert_eq!(q.header[20], 1);
+        assert_eq!(q.header[..20], [0; 20]);
+        assert_eq!(q.sigma, 0.);
+        assert!(studio_supported(&p, &m, &[l], 3072));
+        assert!(!studio_supported(&p, &m, &[l], 3073));
+        assert!(!studio_supported(&p, &m, &[l; 9], 128));
+        assert!(!studio_supported(&p, &m, &[LightG { kind: 1, ..l }], 128));
+        assert!(!studio_supported(&Params { has_cam_motion: 1, ..p }, &m, &[l], 128));
+        assert!(!studio_supported(&Params { env_solid: 0, ..p }, &m, &[l], 128));
+        for invalid in [
+            [0., 1.5, 0.5, 0.],
+            [0., 1.5, 1., 0.25],
+            [0.1, 1.5, 1., 0.],
+            [0., 1., 1., 0.],
+        ] {
+            m[1].p1 = invalid;
+            assert!(!studio_supported(&p, &m, &[l], 128));
+        }
+    }
+
+    #[test]
+    fn unsupported_receivers_and_oversize_sensor_images_use_eye_tracer() {
+        let (p, t, m, l) = fixture();
+        let check = |p: &Params, t: &[PackedTri], m: &[MatG], l: LightG| plan_mode(SENSOR, p, t, m, &[l]).is_none();
+        assert!(check(&p, &t[1..], &m, l));
+        assert!(check(&p, &t[..1], &m, l));
+        assert!(check(&p, &t, &m, LightG { kind: 1, ..l }));
+        assert!(check(&Params { width: u32::MAX, ..p }, &t, &m, l));
+        assert!(check(&Params { aperture: 0.5, ..p }, &t, &m, l));
+        let bottom = PackedTri {
+            geo_n: [0., 0., -1.],
+            v0: [-1., -1., -0.02],
+            ..t[0]
+        };
+        assert!(!check(&p, &[bottom, t[0], t[1]], &m, l));
+        assert!(check(&p, &[bottom, t[1]], &m, l));
+        let mut tilted = t;
+        tilted[0].e1[2] = 0.1;
+        assert!(check(&p, &tilted, &m, l));
+        let mut various = m;
+        various[0].p1[1] = 1.45;
+        assert!(check(&p, &t, &various, l));
+        let mut fogged = m;
+        fogged[1].base[3] = 0.09;
+        assert!(check(&p, &t, &fogged, l));
+    }
+    #[test]
+    #[ignore = "requires an idle Metal ray-tracing GPU"]
+    fn core_metal_caustic_mask_density() {
+        // Layer-specific DC catches both accidental wrapping at a row
+        // boundary and a second contribution from a light-prefix bucket.
+        objc2::rc::autoreleasepool(|_| {
+            let g = gpu().unwrap();
+            let pso = g.make_plain_pso("caustic_filter").unwrap();
+            let n = 37 * 19;
+            for layers in [1, 4, 8] {
+                let mut v = vec![0u32; HEADER + n * 8 * layers];
+                v[20] = layers as u32;
+                v[27] = 37;
+                v[28] = 19;
+                for i in 0..layers {
+                    for pixel in 0..n {
+                        let j = HEADER + 4 * (i * n + pixel);
+                        v[j] = 16384 * (i + 1) as u32;
+                        v[j + 2] = 8192;
+                    }
+                }
+                let data = buf_with(&g.dev, &v).unwrap();
+                let cb = g.queue.commandBuffer().unwrap();
+                let enc = cb.computeCommandEncoder().unwrap();
+                enc.setComputePipelineState(&pso);
+                for pass in 0..if layers == 1 { 2 } else { 3 } {
+                    let params = Params {
+                        sample_start: pass,
+                        adaptive_threshold: 1.3,
+                        ..Default::default()
+                    };
+                    unsafe {
+                        enc.setBytes_length_atIndex(NonNull::from(&params).cast(), std::mem::size_of::<Params>(), 0);
+                        enc.setBuffer_offset_atIndex(Some(&data), 0, 1);
+                    }
+                    enc.dispatchThreads_threadsPerThreadgroup(
+                        MTLSize {
+                            width: if pass == 2 { n } else { n * layers },
+                            height: 1,
+                            depth: 1,
+                        },
+                        MTLSize {
+                            width: 64,
+                            height: 1,
+                            depth: 1,
+                        },
+                    );
+                }
+                enc.endEncoding();
+                cb.commit();
+                cb.waitUntilCompleted();
+                assert_eq!(cb.status(), MTLCommandBufferStatus::Completed);
+                let result = unsafe { std::slice::from_raw_parts(data.contents().as_ptr().cast::<f32>(), v.len()) };
+                for i in 0..layers {
+                    let sum = ((i + 1)..=layers).sum::<usize>() as f32;
+                    for pixel in 0..n {
+                        let k = HEADER + 4 * (i * n + pixel);
+                        assert!((result[k] - sum).abs() < 0.0001);
+                        assert_eq!(result[k + 1], 0.);
+                        assert!((result[k + 2] - 0.5 * (layers - i) as f32).abs() < 0.0001);
+                    }
+                }
+            }
+        });
+    }
+}

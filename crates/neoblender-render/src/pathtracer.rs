@@ -1739,6 +1739,98 @@ enum Label {
     Transmit,
 }
 
+// Conditional CDF inversion leaves a uniform variate for the next
+// discrete choice without reusing the original, unconditioned uniform.
+fn glass_residual(u: f32, mass: f32, label: Label) -> f32 {
+    let v = if label == Label::Glossy {
+        u / mass
+    } else {
+        1. - (1. - u) / mass
+    };
+    v.clamp(0., 1. - 0.5 * f32::EPSILON)
+}
+
+// A single perfectly smooth interface has discrete reflection/refraction
+// masses. This is not a finite-width GGX PDF and must not enter light MIS.
+fn sample_delta_glass(c: &Closure, wi: [f32; 3], u: f32) -> Option<([f32; 3], [f32; 3], f32, Label)> {
+    let l = &c.lobes[0];
+    let chi = dot(wi, l.n);
+    if chi <= 0.0 {
+        return None;
+    }
+    let (fr, ct) = fresnel_dielectric(chi, l.eta);
+    let tr = scale(l.tint_t, 1.0 - fr);
+    let pr = fr / (fr + avg(tr)).max(1e-12);
+    let (wo, f, mass, label) = if u < pr {
+        (sub(scale(l.n, 2.0 * chi), wi), scale(l.weight, fr), pr, Label::Glossy)
+    } else {
+        let inv = l.eta.recip();
+        let d = normalize(sub(scale(l.n, chi * inv - ct), scale(wi, inv)));
+        (d, mul(l.weight, tr), 1.0 - pr, Label::Transmit)
+    };
+    (mass > 0.0 && (label == Label::Transmit) == (dot(c.ng, wo) < 0.)).then_some((wo, f, mass, label))
+}
+
+#[test]
+fn delta_glass_fresnel_mass_tir_and_tint() {
+    let n = [0., 0., 1.];
+    let mut c = Closure {
+        lobes: [EMPTY_LOBE; MAX_LOBES],
+        n: 0,
+        sw_sum: 0.,
+        emission: [0.; 3],
+        ng: n,
+    };
+    c.push(Lobe {
+        kind: LobeKind::Glass,
+        n,
+        eta: 1.5,
+        tint_t: [1.; 3],
+        weight: [1.; 3],
+        sw: 1.,
+        ..EMPTY_LOBE
+    });
+    let (r, fr, pr, label) = sample_delta_glass(&c, n, 0.).unwrap();
+    assert!(label == Label::Glossy);
+    assert_eq!(r, n);
+    assert!((pr - 0.04).abs() < 1e-6);
+    let (t, ft, pt, label) = sample_delta_glass(&c, n, 0.5).unwrap();
+    assert!(label == Label::Transmit);
+    assert_eq!(t, [0., 0., -1.]);
+    assert_eq!(add(fr, ft), [1.; 3]);
+    assert_eq!(pr + pt, 1.);
+    c.lobes[0].tint_t = [1., 0.5, 0.25];
+    let (_, fr, pr, _) = sample_delta_glass(&c, n, 0.).unwrap();
+    let (_, ft, pt, _) = sample_delta_glass(&c, n, 0.9999).unwrap();
+    assert_eq!(pr + pt, 1.);
+    for (got, want) in add(fr, ft).into_iter().zip([1., 0.52, 0.28]) {
+        assert!((got - want).abs() < 1e-6);
+    }
+    c.lobes[0].eta = 1. / 1.5;
+    let (_, f, mass, label) = sample_delta_glass(&c, [0.8, 0., 0.6], 0.99999).unwrap();
+    assert!(label == Label::Glossy);
+    assert_eq!((f, mass), ([1.; 3], 1.));
+}
+
+#[test]
+fn delta_glass_conditional_sample_frequencies() {
+    let a = 0.04f32;
+    let b = 0.18f32;
+    let mut counts = [0; 4];
+    for i in 0..100000 {
+        let u = (i as f32 + 0.5) / 100000.;
+        let (label, mass, bin) = if u < a {
+            (Label::Glossy, a, 0)
+        } else {
+            (Label::Transmit, 1. - a, 2)
+        };
+        let v = glass_residual(u, mass, label);
+        assert!((0.0..1.).contains(&v));
+        counts[bin + usize::from(v >= b)] += 1;
+    }
+    assert_eq!(counts, [720, 3280, 17280, 78720]);
+}
+
 /// Sample the closure. Returns (wo, f*cos, pdf, label).
 fn sample_closure(c: &Closure, wi: [f32; 3], u: [f32; 4]) -> Option<([f32; 3], [f32; 3], f32, Label)> {
     if c.n == 0 || c.sw_sum <= 0.0 {
@@ -1822,6 +1914,10 @@ pub(crate) struct Ctx<'a> {
     pub(crate) env: std::sync::Arc<EnvMap>,
     pub(crate) lights: LightSet,
     pub(crate) max_bounce: u32,
+    // Still-only calibration switch. Keep the legacy Cycles defaults everywhere else.
+    pub(crate) sharp_caustics: bool,
+    pub(crate) delta_glass: bool,
+    pub(crate) stratify_glass: bool,
     pub(crate) pixel_spread: f32,
     pub(crate) camera_background: Option<[f32; 3]>,
     pub(crate) camera_background_map: Option<crate::textures::LoadedMap>,
@@ -2066,6 +2162,7 @@ fn add_clamped(l: &mut [f32; 3], c: [f32; 3], bounce_for_clamp: i32) {
 }
 
 struct PathOut {
+    sharp_caustics: bool,
     l: [f32; 3],
     albedo: [f32; 3],
     normal: [f32; 3],
@@ -2114,6 +2211,7 @@ fn add_path_contribution<const SPLIT: bool>(
     c: [f32; 3],
     bounce: i32,
 ) {
+    let bounce = if out.sharp_caustics { 0 } else { bounce };
     add_clamped(&mut out.l, c, bounce);
     if SPLIT {
         add_clamped(&mut split.color[branch as usize], c, bounce);
@@ -2165,6 +2263,7 @@ fn glass_split_routes_first_interface_and_preserves_clamped_sum() {
     assert_eq!(Transmission.at_hit(false, true, false), Transmission);
     assert_eq!(Reflection.at_hit(false, true, true), Reflection);
     let mut out = PathOut {
+        sharp_caustics: false,
         l: [0.0; 3],
         albedo: [0.0; 3],
         normal: [0.0; 3],
@@ -2682,6 +2781,9 @@ mod guide_tests {
                 env,
                 lights,
                 max_bounce: 4,
+                delta_glass: false,
+                stratify_glass: false,
+                sharp_caustics: false,
                 pixel_spread: 0.001,
                 camera_background: None,
                 camera_background_map: None,
@@ -2784,6 +2886,9 @@ mod guide_tests {
                 env,
                 lights,
                 max_bounce: 12,
+                delta_glass: false,
+                stratify_glass: false,
+                sharp_caustics: false,
                 pixel_spread: 0.001,
                 camera_background: None,
                 camera_background_map: None,
@@ -2823,6 +2928,7 @@ fn trace_path<const SPLIT: bool>(
     split: &mut GlassSplitSample,
 ) -> PathOut {
     let mut out = PathOut {
+        sharp_caustics: ctx.sharp_caustics,
         l: [0.0; 3],
         albedo: [0.0; 3],
         normal: [0.0; 3],
@@ -2833,6 +2939,7 @@ fn trace_path<const SPLIT: bool>(
     let mut camera_ray = true;
     // Previous BSDF pdf (0 => camera / no MIS). Null/alpha events keep the
     // original scattering point for light MIS.
+    let mut residual = None;
     let mut mis_pdf = 0.0f32;
     let mut mis_origin = o;
     let mut min_ray_pdf = f32::MAX;
@@ -3085,7 +3192,7 @@ fn trace_path<const SPLIT: bool>(
 
         // Filter glossy
         let blur_pdf = FILTER_GLOSSY * min_ray_pdf;
-        let blur = if blur_pdf < 1.0 {
+        let blur = if !ctx.sharp_caustics && blur_pdf < 1.0 {
             (1.0 - blur_pdf).sqrt() * 0.5
         } else {
             0.0
@@ -3207,8 +3314,14 @@ fn trace_path<const SPLIT: bool>(
         let u_light = s.next4();
         let u_bsdf = s.next4();
 
-        // Next-event estimation
-        if let Some(ls) = sample_light(&ctx.lights, &ctx.env, ctx.cpu_tris(), p, u_light) {
+        let delta = ctx.delta_glass && cl.n == 1 && cl.lobes[0].kind == LobeKind::Glass && cl.lobes[0].alpha == 0.;
+        // No continuous next-event sample at an ideal interface.
+        let light = if delta {
+            None
+        } else {
+            sample_light(&ctx.lights, &ctx.env, ctx.cpu_tris(), p, u_light)
+        };
+        if let Some(ls) = light {
             if ls.pdf > 0.0 && !is_zero(ls.le) {
                 let (f, bpdf) = if ls.glossy {
                     eval_closure(&cl, wi, ls.dir)
@@ -3275,7 +3388,13 @@ fn trace_path<const SPLIT: bool>(
             break;
         }
         // BSDF sampling
-        let Some((wo, f, pdf, label)) = sample_closure(&cl, wi, u_bsdf) else {
+        let u = residual.take().unwrap_or(u_bsdf[3]);
+        let event = if delta {
+            sample_delta_glass(&cl, wi, u)
+        } else {
+            sample_closure(&cl, wi, u_bsdf)
+        };
+        let Some((wo, f, pdf, label)) = event else {
             break;
         };
         if SPLIT {
@@ -3311,8 +3430,13 @@ fn trace_path<const SPLIT: bool>(
                 }
             }
         }
-        mis_pdf = pdf;
-        min_ray_pdf = min_ray_pdf.min(pdf);
+        if delta && ctx.stratify_glass {
+            residual = Some(glass_residual(u, pdf, label));
+        }
+        mis_pdf = if delta { 0. } else { pdf };
+        if !delta {
+            min_ray_pdf = min_ray_pdf.min(pdf);
+        }
         camera_ray = false;
         if contact_flag > 1.5
             && dot(tri.geo_n, wo) > 0.
@@ -3487,6 +3611,9 @@ fn prepare_still(
         env,
         lights,
         max_bounce: opts.max_bounces.max(1),
+        delta_glass: neoblender_ir::envvar::var("CAUSTICS_DELTA").as_deref() == Ok("1"),
+        stratify_glass: neoblender_ir::envvar::var("CAUSTICS_CHAIN").as_deref() == Ok("1"),
+        sharp_caustics: neoblender_ir::envvar::var("CAUSTICS_SHARP").as_deref() == Ok("1"),
         pixel_spread: 2.0 * half_h / h as f32,
         camera_background: scene.environment.camera_background,
         camera_background_map: scene
@@ -3836,6 +3963,9 @@ impl Progressive {
             env,
             lights,
             max_bounce: max_bounces.max(1),
+            delta_glass: false,
+            stratify_glass: false,
+            sharp_caustics: false,
             pixel_spread: 0.002,
             camera_background: scene.environment.camera_background,
             camera_background_map: scene
@@ -5279,6 +5409,9 @@ impl AnimSequenceRenderer {
                 env,
                 lights,
                 max_bounce: 12,
+                delta_glass: false,
+                stratify_glass: false,
+                sharp_caustics: false,
                 pixel_spread: 1.0 / h as f32,
                 camera_background: scene.environment.camera_background,
                 camera_background_map: scene
@@ -5955,6 +6088,9 @@ fn anim_ctx<'a>(scene: &Scene, inc: &crate::bvh::IncrementalSceneTris, h: u32) -
         env,
         lights,
         max_bounce: 12,
+        delta_glass: false,
+        stratify_glass: false,
+        sharp_caustics: false,
         pixel_spread: 1.0 / h as f32,
         camera_background: scene.environment.camera_background,
         camera_background_map: scene

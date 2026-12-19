@@ -29,6 +29,22 @@ pub(super) fn short_pilot(spp: u32, ui: Option<&str>) -> Option<crate::adaptive:
     crate::adaptive::Adaptive::new(spp, threshold, 4)
 }
 
+// Fewer readbacks than checking every 16 samples. The last step is
+// always capped, including non-power-of-two requests.
+pub(super) fn glass_stop(start: u32, spp: u32) -> u32 {
+    (start + 1).next_power_of_two().max(16).min(spp)
+}
+
+#[test]
+fn glass_schedule_never_skips_or_overshoots_a_check() {
+    for cap in [64, 96, 128, 144, 255, 512, 1023] {
+        for i in 0..cap {
+            let expected = [16, 32, 64, 128, 256, 512, 1024].into_iter().find(|k| *k > i).unwrap();
+            assert_eq!(glass_stop(i, cap), cap.min(expected));
+        }
+    }
+}
+
 pub(super) struct Attempt {
     pub core: bool,
     serial: bool,
