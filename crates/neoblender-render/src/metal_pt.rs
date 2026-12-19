@@ -1017,7 +1017,7 @@ struct Gpu {
     render_refine_psos: [OnceLock<Result<Pso, String>>; 16],
     guide_random: Buffer,
     /// Wavefront specialized `(intersect, shade, shadow)` pipelines.
-    wf_spec: [OnceLock<Result<WfSpecPsos, String>>; 64],
+    wf_spec: [OnceLock<Result<WfSpecPsos, String>>; 128],
     /// Static lookup tables (identical for every render).
     tab: Buffer,
     sobol: Buffer,
@@ -1054,6 +1054,7 @@ impl Gpu {
             false,
             false,
             true,
+            false,
         )
     }
     fn make_spec_pso_features(
@@ -1068,6 +1069,7 @@ impl Gpu {
         lightmix: bool,
         grid: bool,
         source_query: bool,
+        fixed_lobes: bool,
     ) -> Result<Pso, String> {
         let fc = MTLFunctionConstantValues::new();
         let ht = has_transparent;
@@ -1118,6 +1120,11 @@ impl Gpu {
                 NonNull::new(&source_query as *const bool as *mut c_void).unwrap(),
                 MTLDataType::Bool,
                 8,
+            );
+            fc.setConstantValue_type_atIndex(
+                NonNull::new(&fixed_lobes as *const bool as *mut c_void).unwrap(),
+                MTLDataType::Bool,
+                9,
             );
         }
         let func = self
@@ -1173,6 +1180,7 @@ impl Gpu {
                     lightmix,
                     grid,
                     source_query,
+                    false,
                 )
             })
             .as_deref()
@@ -1203,6 +1211,7 @@ impl Gpu {
                     false,
                     false,
                     true,
+                    false,
                 )
             })
             .as_deref()
@@ -1233,13 +1242,15 @@ impl Gpu {
         raster: bool,
         grid: bool,
         source_query: bool,
+        fixed_lobes: bool,
     ) -> Result<&WfSpecPsos, String> {
         let idx = (has_transparent as usize)
             | ((has_volume as usize) << 1)
             | ((has_transmission as usize) << 2)
             | ((raster as usize) << 3)
             | ((grid as usize) << 4)
-            | ((source_query as usize) << 5);
+            | ((source_query as usize) << 5)
+            | ((fixed_lobes as usize) << 6);
         self.wf_spec[idx]
             .get_or_init(|| {
                 let specialize = |name| {
@@ -1254,6 +1265,7 @@ impl Gpu {
                         false,
                         false,
                         source_query,
+                        false,
                     )
                 };
                 Ok(WfSpecPsos {
@@ -1270,6 +1282,7 @@ impl Gpu {
                         false,
                         grid,
                         source_query,
+                        fixed_lobes,
                     )?,
                     shadow: specialize("wf_shadow")?,
                 })
@@ -2612,6 +2625,7 @@ fn render_attempt(
             raster,
             di != 0,
             source_query,
+            core && neoblender_ir::envvar::var("CORE_LOBES").as_deref() == Ok("1"),
         )?;
         let wf_cap = attempt.wavefront_capacity(dev.recommendedMaxWorkingSetSize() as usize);
         // A window fits several of the full frame's passes into one; wf_resolve still adds them pass by pass.
@@ -4533,6 +4547,7 @@ impl GpuAnimSession {
                 raster,
                 false,
                 params.precise_hit != 0,
+                false,
             )?;
             let need_paths = npx * (batch as usize);
             let mut wf_guard = g.wf_pool.lock().map_err(|_| "wf pool lock")?;
@@ -5137,6 +5152,7 @@ impl GpuAnimSession {
                     raster,
                     false,
                     params.precise_hit != 0,
+                    false,
                 )?;
                 let wf = _wf_guard_hold.as_ref().unwrap().as_ref().unwrap();
                 let max_steps = if self.has_transparent {

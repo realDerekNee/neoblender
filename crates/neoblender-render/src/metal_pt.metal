@@ -35,6 +35,10 @@ constant bool FC_LIGHTMIX [[function_constant(6)]];
 constant bool FC_GRID [[function_constant(7)]];
 // Keep intersection_query out of ordinary small-scene specializations.
 constant bool FC_SOURCE_QUERY [[function_constant(8)]];
+// Only specialized for opt-in still wavefront shading. Principled has
+// one lobe per kind. Fixed indices let the compiler eliminate unused
+// fields and specialize each evaluation, without changing the mixture.
+constant bool FC_FIXED_LOBES [[function_constant(9)]];
 
 struct Params {
     uint width, height, sample_start, sample_count;
@@ -745,7 +749,8 @@ struct Aov { float3 diff_alb; float3 spec_alb; float3 nsum; float sum_w; float n
 
 inline void push_lobe(thread Closure &c, Lobe l, float3 albedo, float guide_alpha, bool want_aov, thread Aov &aov) {
     if (c.n < MAX_LOBES && l.sw > 0.0f) {
-        c.lobes[c.n] = l;
+        if (FC_FIXED_LOBES) c.lobes[l.kind] = l;
+        else c.lobes[c.n] = l;
         c.n += 1;
         c.sw_sum += l.sw;
         if (want_aov) {
@@ -767,6 +772,7 @@ inline void push_lobe(thread Closure &c, Lobe l, float3 albedo, float guide_alph
 inline Closure build_closure(device const MatG &m, device const float *tab, float3 base, float rough_in, float3 n, float3 ng,
                              float3 wi, bool backfacing, float blur, bool want_aov, thread Aov &aov, float metal, float3 emission, bool unlit) {
     Closure c;
+    if (FC_FIXED_LOBES) c = Closure{};
     c.n = 0; c.sw_sum = 0.0f; c.emission = float3(0); c.ng = ng;
     if (FC_HAS_TEXTURE && unlit) {c.emission=emission;return c;}
     float3 w = float3(1.0f);
@@ -905,11 +911,27 @@ inline float4 eval_lobe(thread const Lobe &l, float3 wi, float3 wo, bool geo_tra
     return float4(l.weight * (is_trans ? tr : refl) * g, pdf);
 }
 
+inline void add_lobe(thread const Lobe &l, float3 wi, float3 wo, bool trans,
+                     thread float3 &f, thread float &pdf) {
+    if (l.sw > 0.f) {
+        float4 r = eval_lobe(l, wi, wo, trans);
+        f += r.xyz;
+        pdf += l.sw * r.w;
+    }
+}
+
 inline float4 eval_closure(thread const Closure &c, float3 wi, float3 wo) {
     bool geo_trans = dot(c.ng, wo) < 0.0f;
     float3 f = float3(0);
     float pdf = 0.0f;
-    for (uint i = 0; i < c.n; i++) {
+    if (FC_FIXED_LOBES) {
+        // Preserve both evaluation and CDF order from build_closure.
+        add_lobe(c.lobes[K_COAT], wi, wo, geo_trans, f, pdf);
+        add_lobe(c.lobes[K_METAL], wi, wo, geo_trans, f, pdf);
+        if (FC_HAS_TRANSMISSION) add_lobe(c.lobes[K_GLASS], wi, wo, geo_trans, f, pdf);
+        add_lobe(c.lobes[K_SPEC], wi, wo, geo_trans, f, pdf);
+        add_lobe(c.lobes[K_DIFFUSE], wi, wo, geo_trans, f, pdf);
+    } else for (uint i = 0; i < c.n; i++) {
         float4 r = eval_lobe(c.lobes[i], wi, wo, geo_trans);
         f += r.xyz;
         pdf += c.lobes[i].sw * r.w;
@@ -917,16 +939,44 @@ inline float4 eval_closure(thread const Closure &c, float3 wi, float3 wo) {
     return float4(f, c.sw_sum > 0.0f ? pdf / c.sw_sum : 0.0f);
 }
 
-inline bool sample_closure(thread const Closure &c, float3 wi, float4 u, float3 p, float4 guide, thread float3 &wo, thread float3 &f, thread float &pdf, thread uint &label) {
-    if (c.n == 0 || c.sw_sum <= 0.0f) return false;
-    float target = u.x * c.sw_sum;
+inline Lobe pick_lobe(thread const Closure &c, float target) {
+    if (FC_FIXED_LOBES) {
+        // A rounded target can equal sw_sum. Fall back to the last
+        // non-empty lobe, just as in the packed array.
+        float acc = 0.f;
+        Lobe l = c.lobes[K_COAT];
+        acc += l.sw;
+        if (target < acc) return l;
+        if (c.lobes[K_METAL].sw > 0.f) {
+            l = c.lobes[K_METAL];
+            acc += l.sw;
+            if (target < acc) return l;
+        }
+        if (FC_HAS_TRANSMISSION && c.lobes[K_GLASS].sw > 0.f) {
+            l = c.lobes[K_GLASS];
+            acc += l.sw;
+            if (target < acc) return l;
+        }
+        if (c.lobes[K_SPEC].sw > 0.f) {
+            l = c.lobes[K_SPEC];
+            acc += l.sw;
+            if (target < acc) return l;
+        }
+        return c.lobes[K_DIFFUSE].sw > 0.f ? c.lobes[K_DIFFUSE] : l;
+    }
     float acc = 0.0f;
     uint li = c.n - 1;
     for (uint i = 0; i < c.n; i++) {
         acc += c.lobes[i].sw;
         if (target < acc) { li = i; break; }
     }
-    Lobe l = c.lobes[li];
+    return c.lobes[li];
+}
+
+inline bool sample_closure(thread const Closure &c, float3 wi, float4 u, float3 p, float4 guide, thread float3 &wo, thread float3 &f, thread float &pdf, thread uint &label) {
+    if (c.n == 0 || c.sw_sum <= 0.0f) return false;
+    float target = u.x * c.sw_sum;
+    Lobe l = pick_lobe(c, target);
     float correction = 1.f;
     float3 t, b;
     make_frame(l.n, t, b);

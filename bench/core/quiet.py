@@ -232,6 +232,7 @@ def main(args):
             "NB_REPLAY_OFFSET",
             "NB_CORE_FOCUS",
             "NB_CORE_AUX",
+            "NB_CORE_LOBES",
             "NB_BENCH_FILTER",
             "DENOISE",
             "REFERENCE",
