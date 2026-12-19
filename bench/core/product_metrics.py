@@ -46,7 +46,9 @@ def audit(d):
         log = clean(f)
         original = f.read_text()
         meta = json.loads(
-            (d / "cycles_check" / (f.stem.removesuffix("_cyclecontrol") + ".json")).read_text()
+            (
+                d / "cycles_check" / (f.stem.removesuffix("_cyclecontrol") + ".json")
+            ).read_text()
         )
         assert meta["device"] == "METAL" and meta["gpus"] and meta["warm_ms"] > 0
         leases.append(
@@ -64,8 +66,14 @@ def audit(d):
 
 def profile(d):
     out = []
+    rect = d.name == "round39"
+    variants = ("local", "rect") if rect else ("packed", "fixed")
+    if rect:
+        prev = json.loads((d.parent / "round38/recipe.json").read_text())
+        new = json.loads((d / "recipe.json").read_text())
+        assert new == {**prev, "binary": "v39", "rect": 1}
     for scene in subjects:
-        for name in ("packed", "fixed"):
+        for name in variants:
             tag = d / f"{scene}_pass_{name}"
             log = clean(tag.with_suffix(".log"))
             times = re.findall(
@@ -75,16 +83,34 @@ def profile(d):
             assert len(times) == 4
             q, t, s, h = [round(median(map(float, v)), 4) for v in zip(*times[1:])]
             img = pixels(records(tag.with_suffix(".jsonl"))[0]["png"])
-            if name == "packed":
+            if rect:
+                counts = re.findall(r"nb: fixed local entries (\d+)", log)
+                if name == "rect":
+                    assert len(counts) == 4 and len(set(counts)) == 1
+                else:
+                    assert not counts
+            if name == variants[0]:
                 other = img
             delta = abs(img - other) * 255
-            full = pixels(records(d / f"{scene}_{name}.jsonl")[0]["png"])
-            if name == "packed":
+            if rect:
+                folder = d if name == "rect" else d.parent / "round38"
+                full = np.stack(
+                    [
+                        pixels(
+                            records(folder / f"{scene}_shared{seed}.jsonl")[0]["png"]
+                        )
+                        for seed in new["seeds"]
+                    ]
+                )
+            else:
+                full = pixels(records(d / f"{scene}_{name}.jsonl")[0]["png"])
+            if name == variants[0]:
                 baseline = full
             out.append(
                 {
                     "scene": scene,
                     "variant": name,
+                    **({"entries": counts[0] if counts else ""} if rect else {}),
                     "camera_queues_ms": q,
                     "intersect_ms": t,
                     "shade_ms": s,
@@ -115,7 +141,8 @@ def allocation(d):
         widths = []
         for b in selected:
             checks = [
-                (int(t), int(n)) for n, t in re.findall(r"nb: active (\d+)/921600 after (\d+)", b)
+                (int(t), int(n))
+                for n, t in re.findall(r"nb: active (\d+)/921600 after (\d+)", b)
             ]
             prev, total, live = 0, 0, 921600
             for stop, after in checks + [(cap, 0)]:
@@ -123,7 +150,9 @@ def allocation(d):
                 total += (stop - prev) * live
                 prev, live = stop, after
             counts.append(total)
-            network = re.findall(r"left: (\d+), right: (\d+), step: (\d+) .*?network (\d+)x720", b)
+            network = re.findall(
+                r"left: (\d+), right: (\d+), step: (\d+) .*?network (\d+)x720", b
+            )
             if "oidn region" in b:
                 assert len(network) == 1
             widths.append(tuple(map(int, network[0])) if network else (0, 0, 1, 1280))
@@ -137,11 +166,17 @@ def allocation(d):
                 "setting": name,
                 "cap": cap,
                 "dim": checks[0][0] if len(checks) == 4 else "",
-                "dim_live_pct": round(checks[0][1] / 9216, 3) if len(checks) == 4 else "",
+                "dim_live_pct": round(checks[0][1] / 9216, 3)
+                if len(checks) == 4
+                else "",
                 "surround": checks[-3][0] if len(checks) >= 3 else "",
-                "surround_live_pct": round(checks[-3][1] / 9216, 3) if len(checks) >= 3 else "",
+                "surround_live_pct": round(checks[-3][1] / 9216, 3)
+                if len(checks) >= 3
+                else "",
                 "pilot": checks[-2 if len(checks) >= 3 else 0][0],
-                "after_pilot_pct": round(checks[-2 if len(checks) >= 3 else 0][1] / 9216, 3),
+                "after_pilot_pct": round(
+                    checks[-2 if len(checks) >= 3 else 0][1] / 9216, 3
+                ),
                 "middle": checks[-1][0] if len(checks) > 1 else "",
                 "to_cap_pct": round(checks[-1][1] / 9216, 3),
                 "avg_spp": round(counts[0] / 921600, 3),
@@ -163,7 +198,13 @@ def allocation(d):
                 if seam <= 0 or seam >= 1280:
                     continue
                 delta = x[:, seam - 8 : seam + 8] - ref[:, seam - 8 : seam + 8]
-                slope = abs((x[:, seam] - x[:, seam - 1]) - (ref[:, seam] - ref[:, seam - 1])) * 255
+                slope = (
+                    abs(
+                        (x[:, seam] - x[:, seam - 1])
+                        - (ref[:, seam] - ref[:, seam - 1])
+                    )
+                    * 255
+                )
                 seams.append(
                     {
                         "scene": scene,
@@ -183,6 +224,6 @@ if __name__ == "__main__":
     for stage in sys.argv[2:]:
         d = root / stage
         audit(d)
-        if stage == "round22":
+        if stage in ("round22", "round39"):
             profile(d)
         allocation(d)
