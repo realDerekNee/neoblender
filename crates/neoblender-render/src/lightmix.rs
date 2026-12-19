@@ -277,7 +277,7 @@ mod tests {
     #[test]
     #[ignore = "requires an idle Metal ray-tracing GPU with NB_RENDER_CORE=1"]
     fn core_metal_checkpoint() {
-        use crate::metal_still::{FAIL_AT, REPLAY_FROM};
+        use crate::metal_still::{FAIL_AT, REPLAY_FROM, UNINTERRUPTED};
         assert!(crate::renderer_core_enabled());
         let s = scene(include_str!("../../../bench/core/dial.nb"));
         let ev = neoblender_kernel::evaluate_frame(&s, 0.);
@@ -296,7 +296,11 @@ mod tests {
             assert!(image.rgba.chunks_exact(4).any(|p| p[0] > 64));
             image.rgba
         };
+        UNINTERRUPTED.set(true);
+        let continuous = render();
+        UNINTERRUPTED.set(false);
         let clean = render();
+        assert_eq!(continuous.iter().zip(&clean).filter(|(a, b)| a != b).count(), 0);
         REPLAY_FROM.set(None);
         // Two 256-spp snapshots completed before a failed trace.
         FAIL_AT.set(Some(512));

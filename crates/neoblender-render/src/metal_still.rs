@@ -33,6 +33,7 @@ fn recoverable(code: isize, message: &str) -> bool {
 thread_local! {
     // Test-only. Never stall a GPU or put invalid commands on its queue.
     static FAILURES: Cell<u32> = const { Cell::new(0) };
+    pub(crate) static UNINTERRUPTED: Cell<bool> = const { Cell::new(false) };
     pub(crate) static FAIL_AT: Cell<Option<u32>> = const { Cell::new(None) };
     pub(crate) static REPLAY_FROM: Cell<Option<u32>> = const { Cell::new(None) };
     pub(crate) static SERIAL: Cell<bool> = const { Cell::new(false) };

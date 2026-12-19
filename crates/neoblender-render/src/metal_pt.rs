@@ -1826,6 +1826,10 @@ struct ReferenceProgress {
 impl ReferenceProgress {
     fn new(enabled: bool, npx: usize) -> Self {
         let mut p = Self::default();
+        #[cfg(test)]
+        if crate::metal_still::UNINTERRUPTED.get() {
+            return p;
+        }
         // Cap host snapshots at 128 MiB. Leave adaptive, grouped and
         // oversized stills on the ordinary replay path.
         if enabled && (1..=(128 << 20) / 48).contains(&npx) && p.sums.try_reserve_exact(npx * 3).is_ok() {
@@ -1848,7 +1852,20 @@ impl ReferenceProgress {
         }
     }
 
+    #[cfg(test)]
+    fn check_counts(&self, acc: &AccPool, npx: usize, next: u32) {
+        // SAFETY: called only after validating every command while holding
+        // the lease for all three accumulators. Guides preserve acc_a.w.
+        let counts = unsafe { std::slice::from_raw_parts(acc.acc_a.contents().as_ptr().cast::<[f32; 4]>(), npx) };
+        assert!(
+            counts.iter().all(|p| p[3] == next as f32),
+            "incomplete sample interval ending at {next}"
+        );
+    }
+
     fn save(&mut self, acc: &AccPool, npx: usize, next: u32) {
+        #[cfg(test)]
+        self.check_counts(acc, npx, next);
         self.sums.clear();
         for buf in [&acc.acc_c, &acc.acc_a, &acc.acc_n] {
             // SAFETY: all producing commands have completed successfully.
@@ -2885,6 +2902,10 @@ fn render_attempt(
     };
     // Reject a failed trace before downstream work acquires the shared NN plan.
     passes.finish()?;
+    #[cfg(test)]
+    if progress.stride != 0 {
+        progress.check_counts(acc_ref, npx, spp);
+    }
     let cbs = &passes.commands;
     let pending = if nn {
         // Same scaling as the CPU readback below (`sum * (1 / spp)` or per-pixel `1 / acc_a.w` when adaptive).
