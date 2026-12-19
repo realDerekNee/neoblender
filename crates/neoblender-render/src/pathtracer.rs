@@ -3298,7 +3298,6 @@ fn trace_path<const SPLIT: bool>(
     let mut residual = None;
     let mut mis_pdf = 0.0f32;
     let mut mis_origin = o;
-    let camera_origin = o;
     let mut min_ray_pdf = f32::MAX;
     let mut skip = u32::MAX;
     let mut contact_source = None;
@@ -3343,20 +3342,11 @@ fn trace_path<const SPLIT: bool>(
                             }
                             #[cfg(test)]
                             let before = c_lt;
-                            if bounce > 1 && volume::roulette_depth(prev_alpha, bounce, n_transp) {
-                                if let Some(b) = medium.filter(|b| b.liquid.is_some()) {
-                                    c_lt = volume::gap_emitter(
-                                        b,
-                                        o,
-                                        d,
-                                        t,
-                                        tp,
-                                        c_lt,
-                                        maxc(sigma_t) > 0. && !volume::inside(camera_origin, b.center, b.size),
-                                        sigma_t,
-                                    );
-                                } else if let Some(b) = medium {
-                                    c_lt = volume::volume_lamp(b, o, d, t, tp, c_lt);
+                            if !physics_unclamped() && !ctx.sharp_caustics && bounce > 1 && volume::roulette_depth(prev_alpha, bounce, n_transp) {
+                                if let Some(b) = medium {
+                                    let sample =
+                                        !terminate_next && n_vol < ctx.volume_bounces && bounce < ctx.max_bounce;
+                                    c_lt = volume::forward_emitter(b, o, d, t, tp, c_lt, sigma_t, sample);
                                 }
                             }
                             #[cfg(test)]

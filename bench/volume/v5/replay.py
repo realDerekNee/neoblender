@@ -8,12 +8,19 @@ zero contribution to *this* direct emitter term. Reuse exactly the transport
 of the captured path in the counterfactuals to isolate changes to survival.
 """
 
-import json, sys
+import csv, json, sys
 from pathlib import Path
 import numpy as np
-from events import folder
-from references import root
-from evidence import table
+
+folder = Path("target/vol5/rays")
+root = Path("target/vol2")
+
+
+def table(p, rows):
+    with p.open("w") as f:
+        out = csv.DictWriter(f, fieldnames=list(rows[0]), lineterminator="\n")
+        out.writeheader()
+        out.writerows(rows)
 
 
 def dot(x, y):
@@ -164,13 +171,21 @@ def replay(name, details, totals):
         for lst in zip(*(sweep(rows[i : i + 8192], env) for i in range(0, len(rows), 8192)))
     ]
     n, route, off, on, full, transport, survival = arrays
-    changed = abs(on - off).max(1) > 1e-7
+    changed = abs(on - off).max(1) > 1e-5
 
     def diff(a, b):
         return abs(a - b).sum(1)
 
     geom = diff(transport, rows[:, 13:16])
     mismatch = geom > 1e-4 * (1 + abs(rows[:, 13:16]).sum(1))
+
+    post = folder / (name + ".new")
+    if post.exists():
+        measured = np.fromfile(post, "<f4").reshape(-1, 3).astype(np.float64)
+        assert len(measured) == hits and np.isfinite(measured).all()
+        new = measured[eligible]
+    else:
+        new = None
 
     def sample(mask):
         rec = dict(
@@ -180,7 +195,7 @@ def replay(name, details, totals):
             events=int(n[mask].sum()),
             multi=int((n[mask] >= 2).sum()),
             geometry_check=int(mismatch[mask].sum()),
-            changed_vs_explicit=int((diff(on, full)[mask] > 1e-6).sum()),
+            changed_vs_explicit=int((abs(on - full)[mask].max(1) > 1e-5).sum()),
         )
         for k, a in [
             ("physical", rows[:, 13:16]),
@@ -192,6 +207,14 @@ def replay(name, details, totals):
         ]:
             for ch, x in zip("rgb", a[mask].sum(0)):
                 rec[k + "_" + ch] = float(x)
+        if new is not None:
+            delta = abs(new[mask] - full[mask])
+            rec["new_vs_replay_max"] = float(delta.max())
+            rec["new_vs_replay_bad"] = int((delta.max(1) > 1.0e-5).sum())
+            rec["new_vs_off_changed"] = int((abs(new - off)[mask].max(1) > 1e-5).sum())
+            for i, ch in enumerate("rgb"):
+                rec["new_" + ch] = float(new[mask, i].sum())
+                rec["abs_new_minus_replay_" + ch] = float(delta[:, i].sum())
         return rec
 
     rec = sample(n >= 0)
@@ -235,6 +258,7 @@ def replay(name, details, totals):
 
 if __name__ == "__main__":
     out = Path(sys.argv[1])
+    out.mkdir(exist_ok=True, parents=True)
     totals, details, samples = [], [], []
     for name in sorted(folder.glob("*.aov")):
         samples += replay(name.stem, details, totals)

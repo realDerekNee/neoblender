@@ -1,11 +1,10 @@
 """Reuse R4's ROI and threshold verbatim. Check gradient position as well as width."""
 
 from pathlib import Path
-import json, sys, shutil, hashlib
+import sys, shutil, hashlib
 from PIL import Image
 import numpy as np
 from scipy.ndimage import gaussian_filter
-from audit import crops
 from evidence import plate, table
 from references import base, root, v
 

@@ -104,68 +104,104 @@ pub(super) fn roulette_depth(after_alpha: bool, bounce: u32, transparent: u32) -
     (if after_alpha { transparent } else { bounce }) > 1
 }
 
-/// Cycles 5.3 runs roulette at a lamp intersection in a participating
-/// medium. A forward light, unlike a shaded surface, does not subsequently
-/// divide out the probability. Average the *clamped* contributions.
-pub(super) fn volume_lamp(b: &FogBox, o: V, d: V, end: f32, tp: V, c: V) -> V {
-    if !matches!(segment(b, o, d, end), Some((0., t)) if t == end) {
-        return c;
+/// State on the branch which reaches the emitter without scattering.
+/// 'mass' is a probability, not transmittance. At every null surface the
+/// surviving throughput is compensated. At the final lamp there is no
+/// surface shader to divide out roulette. Clamp *before* marginalizing.
+struct Forward {
+    tp: V,
+    mass: f32,
+}
+impl Forward {
+    fn roulette(&self) -> f32 {
+        super::maxc(self.tp).clamp(0., 1.).sqrt()
     }
-    let sum = c.iter().map(|x| x.abs()).sum::<f32>();
-    scale(
-        c,
-        super::maxc(tp).clamp(0., 1.).sqrt() * (super::CLAMP_INDIRECT / sum.max(1e-30)).min(1.),
-    )
+    fn advance(&mut self, tr: V, albedo: V, active: bool, sample: bool, boundary: bool) -> f32 {
+        let rr = self.roulette();
+        let mut q = 1.;
+        if active && sample {
+            let prior: V = std::array::from_fn(|i| self.tp[i].abs() * (tr[i] + albedo[i] * (1. - tr[i]) * self.tp[i]));
+            let sum = prior.iter().sum::<f32>();
+            if sum > 0. {
+                q = (dot(prior, tr) / sum).clamp(0., 1.);
+            }
+        }
+        if boundary {
+            q *= rr;
+        }
+        self.mass *= q;
+        self.tp = scale(super::mul(self.tp, tr), 1. / q.max(1e-30));
+        if active && !boundary {
+            rr
+        } else {
+            1.
+        }
+    }
 }
 
-/// Cycles shades a null surface at the end of a clear interval. For a
-/// direct emitter hit integrate that survival decision instead of drawing
-/// another random number. E[pick * clamp(c / p, limit)] = clamp(c, p * limit).
-/// Throughput is constant up to the first boundary when starting in the gap.
-/// For an exterior camera and a single exit, approximate the remaining
-/// survival to a lamp in fog. Volume-only boundaries retain path flags.
-pub(super) fn gap_emitter(b: &FogBox, o: V, d: V, end: f32, tp: V, c: V, entered: bool, sigma: V) -> V {
-    let Some(l) = b.liquid.as_ref() else {
+fn next_box(hit: Option<(f32, f32)>, at: f32, hi: f32) -> (bool, f32) {
+    match hit {
+        Some((a, _)) if at < a => (false, a),
+        Some((_, b)) if at < b => (true, b),
+        _ => (false, hi),
+    }
+}
+
+/// Replay the terminal segment only. Null volume boundaries preserve the
+/// incoming flags. This is a Cycles compatibility estimator for its capped
+/// indirect lighting, not an extra absorption coefficient.
+pub(super) fn forward_emitter(b: &FogBox, o: V, d: V, end: f32, tp: V, c: V, sigma: V, sample: bool) -> V {
+    let Some((lo, hi)) = segment(b, o, d, end) else {
         return c;
     };
-    let exits;
-    let exit_distance;
-    if let Some(m) = &l.interfaces {
-        let wall = m.shell.crossings(o, d, 0., end);
-        let wet = m.liquid.crossings(o, d, 0., end);
-        if !wall.inside || wet.inside || wall.next.min(wet.next) >= end {
-            return c;
+    let mut state = Forward { tp, mass: 1. };
+    if lo > 0. {
+        state.advance([1.; 3], [0.; 3], false, false, true);
+    }
+    let mut lamp = 1.;
+    if let Some(l) = &b.liquid {
+        let wall = bounds(l.shell_center, l.shell_size, o, d, hi);
+        let wet = bounds(l.center, l.size, o, d, hi);
+        let mut at = lo;
+        while at < hi {
+            let ((shell, a), (liquid, z)) = if let Some(mesh) = l.interfaces.as_ref().filter(|_| wall.is_some()) {
+                let s = mesh.shell.crossings(o, d, at, hi);
+                let w = mesh.liquid.crossings(o, d, at, hi);
+                ((s.inside, s.next.min(hi)), (w.inside, w.next.min(hi)))
+            } else {
+                (next_box(wall, at, hi), next_box(wet, at, hi))
+            };
+            let stop = a.min(z);
+            let scatter = if liquid {
+                l.scatter
+            } else if shell {
+                [0.; 3]
+            } else {
+                sigma
+            };
+            let ext = if liquid { add(scatter, l.absorb) } else { scatter };
+            let tr = scale(ext, at - stop).map(f32::exp);
+            let albedo = std::array::from_fn(|i| scatter[i] / ext[i].max(1e-30));
+            lamp = state.advance(
+                tr,
+                albedo,
+                super::maxc(ext) > 0.,
+                sample && super::maxc(scatter) > 0.,
+                stop < end,
+            );
+            at = stop;
         }
-        exit_distance = wall.next;
-        exits = wall.next < wet.next && wall.distance <= wall.next + 1e-6;
     } else {
-        let Some((0., exit)) = bounds(l.shell_center, l.shell_size, o, d, end) else {
-            return c;
+        // No second density march for the single-scatter plume.
+        let tr = if sample {
+            transmit(Some(b), sigma, o, d, end)
+        } else {
+            [1.; 3]
         };
-        let wet = bounds(l.center, l.size, o, d, end);
-        if matches!(wet, Some((0., _))) || (exit >= end && wet.is_none()) {
-            return c;
-        }
-        exit_distance = exit;
-        exits = wet.is_none();
+        lamp = state.advance(tr, [1.; 3], super::maxc(sigma) > 0., sample, hi < end);
     }
-    let sum = c[0].abs() + c[1].abs() + c[2].abs();
-    let survival = super::maxc(tp).clamp(0., 1.).sqrt();
-    let mut limit = super::CLAMP_INDIRECT * survival;
-    let lamp_in_fog = exits && inside(add(o, scale(d, end)), b.center, b.size);
-    // Clamp a surviving event, then take its expectation. The contribution
-    // already includes Beer attenuation. Only the cap needs the escape PDF.
-    if lamp_in_fog && super::maxc(sigma) > 0. {
-        let tr = scale(sigma, exit_distance - end).map(f32::exp);
-        let prior: V = std::array::from_fn(|i| tp[i].abs() * (tr[i] + (1. - tr[i]) * tp[i] / survival.max(1e-12)));
-        limit *= dot(prior, tr) / prior.iter().sum::<f32>().max(1e-12);
-    }
-    let result = if sum > limit { scale(c, limit / sum) } else { c };
-    if entered && lamp_in_fog {
-        scale(result, survival.sqrt())
-    } else {
-        result
-    }
+    let sum = c.iter().map(|v| v.abs()).sum::<f32>();
+    scale(c, lamp * (super::CLAMP_INDIRECT * state.mass / sum.max(1e-30)).min(1.))
 }
 
 pub(super) fn segment(b: &FogBox, o: V, d: V, end: f32) -> Option<(f32, f32)> {
@@ -491,7 +527,7 @@ mod tests {
     #[test]
     fn forward_lamp_inside_volume_applies_survival_after_clamp() {
         let b = slab();
-        let hit = |t, c| volume_lamp(&b, [0.; 3], [1., 0., 0.], t, [0.25; 3], [c; 3]);
+        let hit = |t, c| forward_emitter(&b, [0.; 3], [1., 0., 0.], t, [0.25; 3], [c; 3], [1.; 3], false);
         assert_eq!(hit(0.5, 1.), [0.5; 3]);
         assert_eq!(hit(0.5, 20.), [5.; 3]);
         assert_eq!(hit(2., 1.), [1.; 3]);
@@ -517,6 +553,11 @@ mod tests {
                     for t in [0.15, 1.1, 4.] {
                         let tr = |z| transmit(Some(z), sigma, p, d, t);
                         assert!(super::super::maxc(sub(tr(&b), tr(&m)).map(f32::abs)) < 1e-5);
+                        for sample in [false, true] {
+                            let lamp =
+                                |z| forward_emitter(z, p, d, t, [0.25, 0.5, 0.17], [14., 27., 5.], sigma, sample);
+                            assert!(super::super::maxc(sub(lamp(&b), lamp(&m)).map(f32::abs)) < 1e-5);
+                        }
                         for j in 0..30 {
                             let u = [0.24, (j as f32 + 0.5) / 30., 0.65, 0.83];
                             let path = |z| flight(Some(z), sigma, p, d, t, 0.2, u);
@@ -536,34 +577,65 @@ mod tests {
     }
 
     #[test]
-    fn null_surface_integrates_clamped_radiance_without_attenuating_dim_light() {
+    fn forward_event_order_and_compensation() {
         let b = bottle();
-        let forward = [1., 0., 0.];
-        let sample = |x, end, c| gap_emitter(&b, [x, 0., 0.], forward, end, [0.25; 3], c, false, [0.; 3]);
-        let in_fog = gap_emitter(&b, [0.6, 0., 0.], forward, 0.3, [0.25; 3], [9.; 3], true, [0.; 3]);
-        assert_eq!(in_fog, [5. * 0.5_f32.sqrt(); 3]);
-        assert_eq!(sample(0.6, 0.4, [9.; 3]), [5.; 3]);
-        assert_eq!(sample(-0.6, 0.3, [9.; 3]), [5.; 3]);
-        assert_eq!(sample(0.6, 0.1, [9.; 3]), [9.; 3]);
-        assert_eq!(sample(0.6, 0.4, [1.; 3]), [1.; 3]);
-        assert_eq!(sample(0., 0.9, [9.; 3]), [9.; 3]);
-        assert_eq!(sample(-1., 1.2, [9.; 3]), [9.; 3]);
+        let ray = [1., 0., 0.];
+        let path = |x, t, c| forward_emitter(&b, [x, 0., 0.], ray, t, [0.25; 3], [c; 3], [0.001; 3], false)[0];
+        // No crossing in clear glass, or in fog, despite a liquid elsewhere.
+        assert_eq!(path(0.6, 0.1, 9.), 9.);
+        assert_eq!(path(0.85, 0.1, 1.), 0.5);
+        // Into fog or liquid. First compensate roulette at the null surface,
+        // then apply the terminal probability after clamping.
+        assert!((path(0.6, 0.3, 9.) - 5. * 0.5_f32.sqrt()).abs() < 1e-5);
+        assert!((path(-0.6, 0.3, 1.) - 0.5_f32.sqrt()).abs() < 1e-5);
+        // After crossing back to air, a dim hit stays dim and unscaled.
+        assert_eq!(path(0.6, 0.5, 1.), 1.);
+        assert!((path(0.6, 0.5, 20.) - 5. * 0.5_f32.sqrt()).abs() < 1e-5);
+        let mut homogeneous = slab();
+        homogeneous.center = [2., 0., 0.];
+        let cross = forward_emitter(&homogeneous, [0.; 3], ray, 4., [0.25; 3], [20.; 3], [0.001; 3], false);
+        assert!((cross[0] - 5. * 0.5_f32.sqrt()).abs() < 1e-5);
     }
 
     #[test]
-    fn fog_escape_probability_is_applied_once_to_saturated_indirect_hits() {
+    fn forward_crossing_both_walls_and_liquid() {
         let b = bottle();
-        let surface = [0.6, 0., 0.];
-        let ray = [1., 0., 0.];
-        let light = |energy: f32| gap_emitter(&b, surface, ray, 0.3, [1.; 3], [energy; 3], true, [2.; 3]);
-        assert_eq!(light(0.5), [0.5; 3]);
-        let expected = 10. * (-0.2_f32).exp();
-        assert!((light(80.)[0] - expected).abs() < 1e-5);
-        // The last leg exits the fog before reaching this lamp.
-        assert_eq!(
-            gap_emitter(&b, surface, ray, 1., [1.; 3], [20.; 3], true, [2.; 3]),
-            [10.; 3]
-        );
+        let path = |t, light| {
+            forward_emitter(
+                &b,
+                [-1.5, 0., 0.],
+                [1., 0., 0.],
+                t,
+                [0.25; 3],
+                [light; 3],
+                [0.01; 3],
+                false,
+            )
+        };
+        // Air, fog, gap, liquid, gap, fog, then back to air. Six
+        // compensated nulls, or five nulls and a terminal lamp in fog.
+        let mut tp = 0.25f32;
+        let mut prob = 1.;
+        // Red remains the largest channel. The incoming throughput at
+        // later boundaries also includes the previous intervals' Beer loss.
+        for depth in [0_f32, 0.01 * 0.2, 0., (0.6 + 0.1) * 0.8, 0.] {
+            let rr = tp.sqrt();
+            tp *= (-depth).exp() / rr;
+            prob *= rr;
+        }
+        assert!((path(2.4, 1.)[0] - tp.sqrt()).abs() < 1e-5);
+        assert_eq!(path(3., 1.), [1.; 3]);
+        for t in [2.4, 3.] {
+            assert!((path(t, 30.)[0] - 10. * prob * tp.sqrt()).abs() < 1e-5);
+        }
+    }
+
+    #[test]
+    fn forward_clamp_uses_escape_mass_only_when_flight_is_sampled() {
+        let b = bottle();
+        let light = |sample| forward_emitter(&b, [0.6, 0., 0.], [1., 0., 0.], 0.3, [1.; 3], [80.; 3], [2.; 3], sample);
+        assert!((light(true)[0] - 10. * (-0.2_f32).exp()).abs() < 1e-5);
+        assert_eq!(light(false), [10.; 3]);
     }
 
     #[test]

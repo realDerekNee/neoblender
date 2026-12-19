@@ -2,7 +2,7 @@
 
 import unittest
 import numpy as np
-from replay import sweep, intervals, box
+from replay import sweep
 
 
 def data(x, end, light=1, tp=0.25):

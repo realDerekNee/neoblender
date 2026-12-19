@@ -3175,60 +3175,6 @@ inline bool contains_medium(thread const Ctx &c,float3 p,bool liquid) {
     if(!FC_MESH_VOLUME)return true;
     return crossings(c.env_px+(liquid?P.liquid_offset:P.grid_offset),p,float3(1.f,.32117f,.16349f),0.f,INFINITY).inside;
 }
-// Cycles 5.3 performs roulette at intersect_closest when a lamp is
-// reached from inside an active volume. On non-scattered paths only a
-// surface shader divides by the continuation probability. Integrate the
-// surviving, clamped forward-light contribution without an extra RNG draw.
-// This applies only to a whole flight with no intervening null boundary.
-inline float3 volume_lamp(constant Params &P,float3 o,float3 d,float t,float3 tp,float3 c) {
-    float2 span=fog_segment(P,o,d,t);
-    if (span.x>0.f || span.y<t) return c;
-    float lum=dot(abs(c),float3(1.f));
-    return c*(sqrt(clamp(maxc(tp),0.f,1.f))*min(1.f,CLAMP_INDIRECT/max(lum,1e-30f)));
-}
-
-// The analytical shell has no surface shader. Average the roulette
-// decision at the first clear-to-medium boundary for a clamped light hit.
-// No change to dim contributions or to paths without such a crossing.
-inline float3 gap_emitter(thread const Ctx &ctx, float3 o, float3 d, float end, float3 tp, float3 c) {
-    constant Params &P=*ctx.P;
-    bool exits;
-    float exit_distance;
-    if(FC_MESH_VOLUME){
-        if(any(abs(o-P.shell_center.xyz)>P.shell_extent.xyz)) return c;
-        CrossingsG wall=crossings(ctx.env_px+P.grid_offset,o,d,0.f,end);
-        CrossingsG wet=crossings(ctx.env_px+P.liquid_offset,o,d,0.f,end);
-        if(!wall.inside || wet.inside || min(wall.next,wet.next)>=end)return c;
-        exit_distance=wall.next;
-        exits=wall.next<wet.next && wall.len<=wall.next+1e-6f;
-    }else{
-        float2 wall = medium_clip(P.shell_center.xyz, P.shell_extent.xyz, o, d, end);
-        if (wall.x > 0.f || wall.y <= 0.f) return c;
-        float2 wet = medium_clip(P.liquid_center.xyz, P.liquid_extent.xyz, o, d, end);
-        if (span_length(wet) > 0.f ? wet.x == 0.f : wall.y >= end) return c;
-        exit_distance=wall.y;
-        exits=span_length(wet)==0.f;
-    }
-    float limit = CLAMP_INDIRECT * sqrt(clamp(maxc(tp),0.f,1.f));
-    float survival=limit/CLAMP_INDIRECT;
-    if(exits && P.fog_color_density.w>0.f && all(abs(o+d*end-P.fog_center.xyz)<P.fog_extent.xyz)) {
-        float3 tr=exp(-P.fog_color_density.xyz*P.fog_color_density.w*(end-exit_distance));
-        float3 prior=abs(tp)*(tr+(1.f-tr)*tp/max(survival,1e-12f));
-        limit*=dot(prior,tr)/max(1e-12f,prior.x+prior.y+prior.z);
-    }
-    float sum = dot(abs(c), float3(1.f));
-    float3 result=sum > limit ? c * (limit / sum) : c;
-    // An implicit volume boundary preserves the incoming path flags.
-    // For an exterior camera and a single exit into fog, also average
-    // survival at the lamp with the compensated throughput. This is an
-    // approximation, not a replay of the full volume boundary history.
-    if(exits && P.fog_color_density.w>0.f &&
-       any(abs(P.eye.xyz-P.fog_center.xyz)>P.fog_extent.xyz) &&
-       all(abs(o+d*end-P.fog_center.xyz)<P.fog_extent.xyz))
-        result*=sqrt(survival);
-    return result;
-}
-
 inline float fog_g(thread const Ctx &c,float3 p) {
     constant Params &P=*c.P;
     return P.liquid_extent.w>0.f && contains_medium(c,p,true) ? P.liquid_center.w : P.fog_anisotropy;
@@ -3390,6 +3336,80 @@ inline void advance_boundary(device const float4 *tree,float3 o,float3 d,float c
         hit.next=end;
     }
 }
+// Terminal path to a forward emitter. Track probability and throughput
+// separately through every volume boundary, including concave re-entry.
+// An accepted null surface divides out roulette. A lamp in the medium
+// does not. See the independent two-mirror Cycles test in bench/volume/v5.
+inline float forward_step(thread float3 &tp,thread float &mass,float3 tr,float3 albedo,
+                          bool active,bool flight,bool boundary) {
+    float rr=sqrt(clamp(maxc(tp),0.f,1.f));
+    float q=1.f;
+    if(active && flight) {
+        float3 prior=abs(tp)*(tr+albedo*(1.f-tr)*tp);
+        float sum=prior.x+prior.y+prior.z;
+        if(sum>0.f) q=clamp(dot(prior,tr)/sum,0.f,1.f);
+    }
+    if(boundary) q*=rr;
+    mass*=q;
+    tp*=tr/max(q,1e-30f);
+    return active && !boundary ? rr : 1.f;
+}
+inline bool forward_box(float2 hit,float cursor,thread float &stop) {
+    if(hit.y<=hit.x || cursor>=hit.y)return false;
+    bool inside=cursor>=hit.x;
+    stop=min(stop,inside?hit.y:hit.x);
+    return inside;
+}
+__attribute__((noinline)) float3 forward_emitter(thread const Ctx &ctx, float3 o, float3 d,
+        float end,float3 tp,float3 c,float3 sigma,bool flight) {
+    constant Params &P=*ctx.P;
+    float2 seg=fog_segment(P,o,d,end);
+    if(seg.y<=seg.x)return c;
+    float mass=1.f, lamp=1.f;
+    if(seg.x>0.f) forward_step(tp,mass,1.f,0.f,false,false,true);
+    if(P.liquid_extent.w>0.f) {
+        // Reuse each physical interval for Beer attenuation and
+        // survival. Do not intersect the medium a second time.
+        float3 tr_path=1.f;
+        float2 wall=medium_clip(P.shell_center.xyz,P.shell_extent.xyz,o,d,seg.y);
+        float2 wet=medium_clip(P.liquid_center.xyz,P.liquid_extent.xyz,o,d,seg.y);
+        float at=seg.x;
+        CrossingsG skin={0.f,seg.y,false,0u},fluid=skin;
+        bool mesh=FC_MESH_VOLUME && wall.y>wall.x;
+        if(mesh){
+            skin=crossings(ctx.env_px+P.grid_offset,o,d,at,seg.y);
+            if(wet.y>wet.x)fluid=crossings(ctx.env_px+P.liquid_offset,o,d,at,seg.y);
+        }
+        while(at<seg.y){
+            float stop=seg.y;
+            bool shell,liquid;
+            if(mesh) {
+                advance_boundary(ctx.env_px+P.grid_offset,o,d,at,seg.y,skin);
+                advance_boundary(ctx.env_px+P.liquid_offset,o,d,at,seg.y,fluid);
+                shell=skin.inside;
+                liquid=fluid.inside;
+                stop=min(seg.y,min(skin.next,fluid.next));
+            } else {
+                shell=forward_box(wall,at,stop);
+                liquid=forward_box(wet,at,stop);
+            }
+            float3 scatter=liquid ? P.liquid_s.xyz : (shell ? float3(0.f) : sigma);
+            float3 ext=liquid ? scatter+P.liquid_a.xyz : scatter;
+            float3 tr=exp(ext*(at-stop));
+            tr_path*=tr;
+            lamp=forward_step(tp,mass,tr,scatter/max(ext,1e-30f),maxc(ext)>0.f,
+                               flight && maxc(scatter)>0.f,stop<end);
+            at=stop;
+        }
+        c*=tr_path;
+    } else {
+        float3 tr=fog_tr(ctx,sigma,o,d,end);
+        c*=tr;
+        lamp=forward_step(tp,mass,tr,1.f,maxc(sigma)>0.f,flight,seg.y<end);
+    }
+    return c*(lamp*min(1.f,CLAMP_INDIRECT*mass/max(dot(abs(c),float3(1.f)),1e-30f)));
+}
+
 inline bool nested_flight(thread const Ctx &c,float3 o,float3 d,float end,float2 seg,float2 wall,float3 sigma,
                            float4 u,thread float3 &weight,thread float &t,thread float3 &wo,
                            float3 tp,float3 prior,thread float &tau){
@@ -3581,6 +3601,38 @@ inline bool sample_vol_distance(thread const Ctx &c, float3 o, float3 d, float t
     return true;
 }
 
+// A finite rectangle can subtend almost a hemisphere as the scattering
+// point approaches its face. Cosine to the centre goes to zero here.
+// On near passes sample the strip-like falloff 1/(distance + radius)
+// across the entire front interval. The change of variables has unit
+// Jacobian for the signed ray distance z = side * (t - plane).
+// A zero inverse PDF asks the caller for its general distance proposal.
+inline bool near_panel_distance(LightG l, float3 q, float3 d, float2 seg, float u,
+                                thread float &t, thread float &inv_pdf) {
+    float nd = dot(l.d.xyz, d);
+    if (abs(nd) <= 0.125f) return true;
+    float plane = dot(l.d.xyz, q) / nd;
+    float side = nd < 0.f ? -1.f : 1.f;
+    float2 along = side * (seg - plane);
+    float lo = max(min(along.x, along.y), 0.f), hi = max(along.x, along.y);
+    if (hi <= lo) return false;
+    float3 local = d * plane - q;
+    float2 span = float2(l.a.w, l.b.w);
+    float2 gap = abs(float2(dot(local, l.b.xyz), dot(local, l.c.xyz))) - 0.5f * span;
+    float edge = length(max(gap, 0.f));
+    float width = min(span.x, span.y);
+    if (edge < width && lo < max(span.x, span.y) && width > 1e-5f) {
+        float a = 0.5f * width + edge;
+        float k = log((a + hi) / (a + lo));
+        if (k > 1e-5f) {
+            float shifted = (a + lo) * exp(k * u);
+            t = clamp(plane + side * (shifted - a), seg.x, seg.y);
+            inv_pdf = shifted * k;
+        }
+    }
+    return true;
+}
+
 // A delta spot illuminates a single angular interval on a line. From the
 // emitter, the normalized direction to the line is e*cos(theta)+d*sin(theta).
 // Intersect A*cos(theta)+B*sin(theta) > cos_half before tracing the shadow.
@@ -3596,6 +3648,14 @@ inline bool volume_nee(thread const Ctx &c, float3 o, float3 d, float t_geo,
     // point-dependent selector for mesh emitters, environment and large rigs.
     bool paired = P.precise_hit != 0u && P.n_sel == P.n_lights && P.n_sel <= MAX_LOCAL_LIGHTS;
     uint idx = min(uint(u.x * float(P.n_sel)), P.n_sel-1u);
+    // In a uniform analytic rig the fractional part of the light selector
+    // is uniform conditional on the selected light. Use the same scrambled
+    // Sobol dimension for the angle or length. In particular, the samples
+    // for a narrow spot continue to stratify its entire clipped interval.
+    // Area shape coordinates still use independent y,z. Keep all other
+    // sample groups aligned, including fallback and mesh-light selection.
+    if (paired && (P.grid_steps>0u || P.liquid_extent.w>0.f))
+        u1=min(0.99999994f,u.x*float(P.n_sel)-float(idx));
     float2 seg = local_fog(P) ? fog_segment(P,o,d,t_geo) : float2(0.f,t_geo);
     if (seg.y <= seg.x) return false;
     float t = 0.f, inv_pdf = 0.f;
@@ -3625,24 +3685,30 @@ inline bool volume_nee(thread const Ctx &c, float3 o, float3 d, float t_geo,
     // Front half-space of a one-sided panel. Account for its finite size
     // in the distance proposal only. sample_emitter evaluates the exact solid
     // angle and visibility at the selected position.
-    if (paired && c.lights[idx].kind == 0u && (!local_fog(P) || FC_GRID || (P.liquid_extent.w>0.f && u0<0.5f))) {
+    // FC_GRID controls selection among 17+ lights. The density field
+    // of a participating medium is independently present in small rigs.
+    if (paired && c.lights[idx].kind == 0u &&
+        (!local_fog(P) || P.grid_steps > 0u || (P.liquid_extent.w>0.f && u0<0.5f))) {
         LightG l = c.lights[idx];
         float3 q = l.a.xyz - o;
-        float delta = dot(q,d);
-        float3 perp = delta*d-q;
-        float r = sqrt(dot(perp,perp) + (l.a.w*l.a.w+l.b.w*l.b.w)/12.f);
-        float A = dot(l.d.xyz,perp)/r, B = dot(l.d.xyz,d);
-        float center = atan2(B,A);
-        float lo = max(atan2(seg.x-delta,r)-center, -0.5f*PI_F);
-        float hi = min((isfinite(seg.y) ? atan2(seg.y-delta,r) : 0.5f*PI_F)-center, 0.5f*PI_F);
-        // Projected area multiplies the angular density by cos(theta-center).
-        // The sine is its CDF up to normalization.
-        float a = sin(lo), b = sin(hi);
-        if (hi > lo && b-a > 1e-5f) {
-            float v = mix(a,b,u1);
-            float h = r*tan(center+asin(v));
-            t = clamp(delta+h,seg.x,seg.y);
-            inv_pdf = (b-a)*(r*r+h*h)/(r*sqrt(max(1.f-v*v,1e-12f)));
+        if (P.grid_steps > 0u && !near_panel_distance(l,q,d,seg,u1,t,inv_pdf)) return false;
+        if (inv_pdf <= 0.f) {
+            float delta = dot(q,d);
+            float3 perp = delta*d-q;
+            float r = sqrt(dot(perp,perp) + (l.a.w*l.a.w+l.b.w*l.b.w)/12.f);
+            float A = dot(l.d.xyz,perp)/r, B = dot(l.d.xyz,d);
+            float center = atan2(B,A);
+            float lo = max(atan2(seg.x-delta,r)-center, -0.5f*PI_F);
+            float hi = min((isfinite(seg.y) ? atan2(seg.y-delta,r) : 0.5f*PI_F)-center, 0.5f*PI_F);
+            // Projected area multiplies the angular density by cos(theta-center).
+            // The sine is its CDF up to normalization.
+            float a = sin(lo), b = sin(hi);
+            if (hi > lo && b-a > 1e-5f) {
+                float v = mix(a,b,u1);
+                float h = r*tan(center+asin(v));
+                t = clamp(delta+h,seg.x,seg.y);
+                inv_pdf = (b-a)*(r*r+h*h)/(r*sqrt(max(1.f-v*v,1e-12f)));
+            }
         }
     }
     if (inv_pdf <= 0.f && local_fog(P)) {
@@ -3925,15 +3991,12 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
                     float lp = pdf_sa * light_sel_pdf(c, mis_o, li,st.mis_n);
                     float w = st.mis_pdf > 0.0f ? still_mis(P,st.mis_pdf,lp,false) : 1.0f;
                     float3 clt = st.tp * rect_radiance(l, t) * w;
-                    if (has_vol) {
+                    if (!NB_UNCLAMPED && !sharp_caustics(P) && FC_HAS_VOLUME && local_fog(P) && st.bounce > 1u &&
+                        roulette_depth(st.bounce, st.n_transp, st.mis_distance)) {
+                        bool flight=!st.terminate_next && st.n_vol<P.volume_bounces && st.bounce<P.max_bounce;
+                        clt = forward_emitter(c,o,d,t,st.tp,clt,sigma_t,flight);
+                    } else if (has_vol) {
                         clt *= fog_tr(c,sigma_t,o,d,t);
-                    }
-                    if (FC_HAS_VOLUME && P.liquid_extent.w > 0.f && st.bounce > 1u &&
-                        roulette_depth(st.bounce, st.n_transp, st.mis_distance)) {
-                        clt = gap_emitter(c,o,d,t,st.tp,clt);
-                    } else if (FC_HAS_VOLUME && local_fog(P) && P.liquid_extent.w == 0.f && st.bounce > 1u &&
-                        roulette_depth(st.bounce, st.n_transp, st.mis_distance)) {
-                        clt = volume_lamp(P,o,d,t,st.tp,clt);
                     }
                     accumulate(c, l.group, st.L, clt, int(st.bounce) - 1);
                     if (st.aov_open) {
@@ -6670,15 +6733,12 @@ kernel void wf_shade(constant Params &P [[buffer(0)]],
                         float lp = pdf_sa * light_sel_pdf(c, mis_o, li);
                         float w = mis_pdf > 0.0f ? power_heuristic(mis_pdf, lp) : 1.0f;
                         float3 clt = tp * rect_radiance(l, t) * w;
-                        if (has_vol) {
+                        if (!NB_UNCLAMPED && !sharp_caustics(P) && FC_HAS_VOLUME && local_fog(P) && bounce > 1u &&
+                            roulette_depth(bounce, n_transp, mis_distance)) {
+                            bool flight=!terminate_next && n_vol<P.volume_bounces && bounce<P.max_bounce;
+                            clt = forward_emitter(c,o,d,t,tp,clt,sigma_t,flight);
+                        } else if (has_vol) {
                             clt *= fog_tr(c,sigma_t,o,d,t);
-                        }
-                        if (FC_HAS_VOLUME && P.liquid_extent.w > 0.f && bounce > 1u &&
-                            roulette_depth(bounce, n_transp, mis_distance)) {
-                            clt = gap_emitter(c,o,d,t,tp,clt);
-                        } else if (FC_HAS_VOLUME && local_fog(P) && P.liquid_extent.w == 0.f && bounce > 1u &&
-                            roulette_depth(bounce, n_transp, mis_distance)) {
-                            clt = volume_lamp(P,o,d,t,tp,clt);
                         }
                         add_clamped(P, L_add, clt, int(bounce) - 1);
                         if (learned && P.sample_start < 32u && n_trans > 0u && n_diff == 1u &&
@@ -6721,7 +6781,14 @@ kernel void wf_shade(constant Params &P [[buffer(0)]],
                     bool guided=FC_HAS_TRANSPARENT && bounce==0u && (P.flight_guide != 0u);
                     float3 prior=PHYSICAL_FLIGHT; float tau=0.f;
                     if(guided) {
+                        // Only guide a segment touching the shell, and only if
+                        // this camera line can also reach the liquid bounds.
+                        // A transparent front face can end the segment early.
+                        // This broad phase affects sampling only. Mesh crossings
+                        // still decide all distances and participating media.
                         float2 slab=medium_clip(P.shell_center.xyz,P.shell_extent.xyz,o,d,t_geo);
+                        if(slab.y>slab.x)
+                            slab=medium_clip(P.liquid_center.xyz,P.liquid_extent.xyz,P.eye.xyz,d,INFINITY);
                         if(slab.y>slab.x) prior=flight_prior(P,flight_history,pixel_idx);
                     }
                     bool scattered=volume_flight(c,o,d,t_geo,sigma_t,next4(s,sobol_t),tr_geo,t,wo,tp,prior,tau);

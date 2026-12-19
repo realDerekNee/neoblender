@@ -1,7 +1,6 @@
 """Change one property at a time on the archived Cycles IR, *only* in the controls."""
 
-from pathlib import Path
-import json, sys
+import json
 from lease import run, root, blender
 from references import base, v
 
