@@ -766,6 +766,7 @@ impl Drop for AnimAcc {
 }
 
 struct AdaptiveGpu {
+    early_span: bool,
     indices: Option<Buffer>,
     half_sum: Buffer,
     active: Buffer,
@@ -782,11 +783,12 @@ impl AdaptiveGpu {
                 .ok_or("adaptive buffer")
         };
         Ok(Self {
+            early_span: false,
             indices: compact.then(|| private(npx * 4)).transpose()?,
             half_sum: private(npx * 16)?,
             own: private(npx * 4)?,
             active: buf_with(&g.dev, &vec![1u32; npx]).ok_or("adaptive mask")?,
-            // [live, reverse leftmost, one past rightmost, reserved]
+            // [live, reverse leftmost, one past rightmost, early span]
             count: buf_with(&g.dev, &[0u32; 4]).ok_or("adaptive count")?,
             check: g.make_plain_pso("adaptive_check")?,
             dilate: g.make_plain_pso("adaptive_dilate")?,
@@ -804,7 +806,11 @@ impl AdaptiveGpu {
         let npx = p.width as usize * p.height as usize;
         unsafe {
             // Shared storage. The previous adaptive command has completed.
-            self.count.contents().as_ptr().cast::<[u32; 4]>().write([0; 4]);
+            self.count
+                .contents()
+                .as_ptr()
+                .cast::<[u32; 4]>()
+                .write([0, 0, 0, u32::from(self.early_span)]);
         }
         let cb = g.queue.commandBuffer().ok_or("adaptive command buffer")?;
         let enc = cb.computeCommandEncoder().ok_or("adaptive encoder")?;
@@ -2590,7 +2596,14 @@ fn render_attempt(
         && neoblender_ir::envvar::var("CORE_PACK").as_deref() != Ok("0");
     #[cfg(test)]
     let compact = compact && !crate::metal_still::TEST_DENSE.get();
-    let adaptive_gpu = adaptive.map(|_| AdaptiveGpu::new(g, npx, compact)).transpose()?;
+    let mut adaptive_gpu = adaptive.map(|_| AdaptiveGpu::new(g, npx, compact)).transpose()?;
+    // Keep this local to a two-decision, transmissive still. Upper guide
+    // bits are the Sobol offset and low bits belong to other samplers.
+    if refine.is_some() && has_transmission && neoblender_ir::envvar::var("CORE_EARLY_SPAN").as_deref() == Ok("1") {
+        if let Some(mask) = adaptive_gpu.as_mut() {
+            mask.early_span = true;
+        }
+    }
     if adaptive_gpu.is_some() {
         params.guide_mode |= 0x800;
         if compact {
@@ -5776,8 +5789,14 @@ fn core_metal_reflected_detail_mask() {
             ..Default::default()
         };
         let guides = buf_with(&g.dev, &[[0f32, 0., 64., 64.]; 129]).unwrap();
-        let check = |transmitted: &[usize], dim: &[usize]| {
+        let run = |transmitted: &[usize], dim: &[usize], pilot: bool, early: bool| {
+            let mut p = p;
+            if pilot {
+                p.sample_start = 0;
+                p.sample_count = 8;
+            }
             let mut mask = AdaptiveGpu::new(g, 129, false).unwrap();
+            mask.early_span = early;
             let mut sums = [[0f32; 4]; 129];
             for &index in transmitted {
                 sums[index][3] = 1.;
@@ -5791,6 +5810,10 @@ fn core_metal_reflected_detail_mask() {
             let (_, n) = crate::metal_still::run(true, 0, |a| mask.check(g, &p, &color, &guides, &guides, a)).unwrap();
             n
         };
+        assert_eq!(run(&[64], &[8, 120], true, false), 9);
+        assert_eq!(run(&[64], &[8, 120], true, true), 3);
+        assert_eq!(run(&[], &[8, 120], true, true), 6);
+        let check = |t: &[usize], d: &[usize]| run(t, d, false, false);
         assert_eq!(check(&[20, 100], &[1, 64, 127]), 9); // quiet centre protected, distant margins stop
         assert_eq!(check(&[], &[1, 64, 127]), 9); // no span, conservative fallback
         assert_eq!(check(&[0, 128], &[64]), 7); // edge of film, only two neighbours each

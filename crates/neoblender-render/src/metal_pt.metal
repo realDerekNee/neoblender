@@ -4528,8 +4528,12 @@ kernel void adaptive_check(constant Params &P [[buffer(0)]], device const float4
         uint weak=1u;
         if (P.guide_mode & 0x8000u) {
             bool through=half_sum[i].w>0.f;
-            detail = detail || through || maxc(c)>(second ? 0.004f : 0.00010f)*n;
-            if (second) {
+            // At the optional first decision use the same span, but a
+            // lower threshold outside it. Keep the stricter pilot guides.
+            bool span=second || atomic_load_explicit(&limits[3],memory_order_relaxed)!=0u;
+            float limit=second ? 0.004f : (span ? 0.002f : 0.00010f);
+            detail = detail || through || maxc(c)>limit*n;
+            if (span) {
                 uint l=simd_max(through ? P.width-x : 0u);
                 uint r=simd_max(through ? x+1u : 0u);
                 if(simd_is_first() && r){
@@ -4560,7 +4564,8 @@ kernel void adaptive_dilate(constant Params &P [[buffer(0)]],device const uint *
         bool conv=true;
         bool protect=false;
         if ((P.guide_mode&0xc000u)==0xc000u && P.adaptive_min_spp>0u &&
-            P.sample_start+P.sample_count>P.adaptive_min_spp) {
+            (P.sample_start+P.sample_count>P.adaptive_min_spp ||
+             atomic_load_explicit(&count[3],memory_order_relaxed)!=0u)) {
             uint l=P.width-atomic_load_explicit(&count[1],memory_order_relaxed);
             uint r=atomic_load_explicit(&count[2],memory_order_relaxed);
             uint pad=max(8u,P.width/40u);
