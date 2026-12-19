@@ -1,5 +1,7 @@
 # First frame and live changes on Apple Silicon
 
+[Round 1 measurements](RESULTS.md)
+
 This is an experimental bridge for the two production demos. The public CLI,
 MCP and the normal path tracer keep their defaults. Use a trusted local work
 directory, one writer and one renderer per scene. Source .blend files are
@@ -25,7 +27,7 @@ measure_frame() {
 scene=classroom  # repeat with monster
 run=target/first/$scene
 ref=target/check/$scene
-measure_frame "$scene" cold "$run"
+measure_frame "$scene" cold "$run" --uncached-shaders
 measure_frame "$scene" cycles "$run"
 measure_frame "$scene" warm "$run"
 measure_frame "$scene" live "$run" --repeat 3
