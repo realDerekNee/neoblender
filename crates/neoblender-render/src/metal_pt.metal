@@ -4621,13 +4621,33 @@ kernel void adaptive_dilate(constant Params &P [[buffer(0)]],device const uint *
 kernel void still_smooth_plane(device const packed_float3 *color [[buffer(0)]],
                                device const packed_float3 *albedo [[buffer(1)]],
                                device const packed_float3 *normal [[buffer(2)]],
-                               constant uint2 &size [[buffer(3)]],
+                               constant uint4 &args [[buffer(3)]],
                                device packed_float3 *dst [[buffer(4)]],
                                uint2 p [[thread_position_in_grid]]) {
+    uint2 size=args.xy;
     uint i = p.y * size.x + p.x;
     float3 c = color[i], a = albedo[i], n = normal[i];
     dst[i] = packed_float3(c);
     if (any(p < 4u) || any(p + 4u >= size)) return;
+    // Packed margins already average several columns, but retain one
+    // noisy estimate per scanline. A separate, symmetric vertical mean
+    // preserves a linear gradient. Test every row so a thin reflection
+    // or guide boundary cannot hide between subsampled taps.
+    if (args.z && maxc(abs(c))<0.012f && maxc(a)<0.75f && p.y>=16u && p.y+16u<size.y) {
+        float3 delta = 0.f;
+        float limit = maxc(abs(c))*0.15f + 0.00018f;
+        for(uint dy=1u;dy<=16u;dy++) {
+            uint j=i-dy*size.x, k=i+dy*size.x;
+            float3 lo=float3(albedo[j])-a, hi=float3(albedo[k])-a;
+            if (maxc(max(abs(lo),abs(hi)))>0.03f || maxc(abs(lo+hi))>0.009f ||
+                maxc(abs(float3(normal[j])-n))>0.003f || maxc(abs(float3(normal[k])-n))>0.003f) return;
+            float3 low=float3(color[j])-c, high=float3(color[k])-c;
+            if(maxc(abs(low+high))>limit || maxc(max(abs(low),abs(high)))>5.f*limit) return;
+            delta += low + high;
+        }
+        dst[i] = packed_float3(c + delta * (1.f/33.f));
+        return;
+    }
     float3 sum = 0.f, sq = 0.f;
     for (uint y = p.y - 4u; y <= p.y + 4u; y += 2u) {
         for (uint x = p.x - 4u; x <= p.x + 4u; x += 2u) {

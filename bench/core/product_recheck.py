@@ -19,6 +19,8 @@ def main():
     dim = int(sys.argv[15]) if len(sys.argv) > 15 else 0
     rect = int(sys.argv[16]) if len(sys.argv) > 16 else 0
     stable = int(sys.argv[17]) if len(sys.argv) > 17 else 0
+    dark = int(sys.argv[18]) if len(sys.argv) > 18 else 0
+    assert dark in (0, 1)
     assert stable in (0, 1)
     assert rect in (0, 1)
     assert dim == 0 or (dim == 4 and surround == 8 and int(pilot) > 8)
@@ -45,6 +47,8 @@ def main():
         shot["glass"] = glass
     if color != "default":
         shot["color"] = color
+    if dark:
+        shot["dark"] = dark
     if stable:
         shot["stable"] = stable
     if rect:
@@ -77,6 +81,7 @@ def main():
                     NB_CORE_DIM=dim,
                     NB_CORE_RECT=rect,
                     NB_CORE_STABLE=stable,
+                    NB_CORE_DARK=dark,
                 )
     elif action == "score":
         rows = []

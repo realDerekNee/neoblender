@@ -1817,6 +1817,18 @@ pub(crate) fn smooth_plane(
     albedo: &[[f32; 3]],
     normal: &[[f32; 3]],
 ) -> Result<(), String> {
+    let dark = neoblender_ir::envvar::var("CORE_DARK").as_deref() == Ok("1");
+    filter_plane(w, h, color, albedo, normal, dark)
+}
+
+fn filter_plane(
+    w: u32,
+    h: u32,
+    color: &mut [[f32; 3]],
+    albedo: &[[f32; 3]],
+    normal: &[[f32; 3]],
+    dark: bool,
+) -> Result<(), String> {
     let len = w.checked_mul(h).ok_or("invalid film size")? as usize;
     if len == 0 || len != color.len() || len != albedo.len() || len != normal.len() {
         return Err("invalid guide dimensions".into());
@@ -1834,7 +1846,7 @@ pub(crate) fn smooth_plane(
         let src = buf_with(&g.dev, color).ok_or("residual input")?;
         let a = buf_with(&g.dev, albedo).ok_or("residual albedo")?;
         let n = buf_with(&g.dev, normal).ok_or("residual normals")?;
-        let dim = buf_with(&g.dev, &[w, h]).ok_or("residual size")?;
+        let dim = buf_with(&g.dev, &[w, h, u32::from(dark), 0]).ok_or("residual size")?;
         let dst = g
             .dev
             .newBufferWithLength_options(std::mem::size_of_val(color), MTLResourceOptions::StorageModeShared)
@@ -1874,6 +1886,39 @@ pub(crate) fn smooth_plane(
         color.copy_from_slice(result);
         Ok(())
     })
+}
+
+#[test]
+#[ignore = "requires an idle Metal ray-tracing GPU"]
+fn core_metal_plane_filter_gradients() {
+    let (w, h) = (17usize, 49usize);
+    let i = 24 * w + 8;
+    let guides = vec![[0., 0., 1.]; w * h];
+    let ramp = |step: f32| (0..w * h).map(|k| [step * (k / w) as f32; 3]).collect::<Vec<_>>();
+    let a = ramp(0.001);
+    let c = ramp(0.00005);
+    let run = |mut v: Vec<[f32; 3]>, a: &[[f32; 3]], n: &[[f32; 3]]| {
+        filter_plane(w as u32, h as u32, &mut v, a, n, true).unwrap();
+        v
+    };
+    let clean = run(c.clone(), &a, &guides);
+    assert!((clean[i][0] - c[i][0]).abs() < 1e-7);
+    assert_eq!(clean[8], c[8]);
+    let mut rows = c;
+    for j in i - 8..=i + 8 {
+        rows[j][0] += 0.00009;
+    }
+    let filtered = run(rows.clone(), &a, &guides);
+    assert!(filtered[i][0] < rows[i][0] - 0.00006);
+    let mut normal = guides.clone();
+    normal[i + w][0] = 1.;
+    let mut edge = a.clone();
+    edge[i - w][1] += 0.05;
+    assert_eq!(run(rows.clone(), &edge, &guides)[i], rows[i]);
+    assert_eq!(run(rows.clone(), &a, &normal)[i], rows[i]);
+    let mut hot = rows.clone();
+    hot[i + w] = [0.5; 3];
+    assert_eq!(run(hot, &a, &guides)[i], rows[i]);
 }
 
 #[test]
