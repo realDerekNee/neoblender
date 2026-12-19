@@ -74,3 +74,9 @@
   match of both original floating point inputs and the filter configuration.
   Mutate the same allocation in place, restore it, and verify both outputs.
   Never reuse the colour output or skip the main filter for a changed gain.
+* An optional diffuse stop requires every primary sample so far to be
+  eligible. In a synthetic GPU strip, verify the original threshold on
+  early samples, a single ineligible sample and its two neighbours,
+  dark receivers and high second moments. Compare opt-out results to the
+  previously measured default for every paired seed. Keep the adaptive
+  experiment out of fixed-sample reference renders.

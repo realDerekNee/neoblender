@@ -1,0 +1,5 @@
+method,ms,trace_ms,denoise_ms,denoiser
+classic,3095.061,1600.245,1471.707,oidn-quality
+prior,3462.863,1651.799,1792.295,oidn-quality
+updated,2293.94,1576.933,698.744,oidn-quality-metal
+cpu_filter,3253.319,1531.184,1705.01,oidn-quality

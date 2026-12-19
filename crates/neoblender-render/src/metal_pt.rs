@@ -444,7 +444,7 @@ struct Params {
     film_w: u32,
     film_h: u32,
     /// Wavefront passes of a region render add their samples in groups of this many (the full frame's pass size);
-    /// 0 = the whole pass at once.
+    /// 0 = the whole pass at once. In the fused kernel this is the first row.
     sample_group: u32,
     pad_g: [u32; 2],
     precise_hit: u32,
@@ -797,6 +797,7 @@ impl AdaptiveGpu {
         p: &Params,
         c: &Buffer,
         a: &Buffer,
+        normals: &Buffer,
         attempt: &Attempt,
     ) -> Result<(Retained<ProtocolObject<dyn MTLCommandBuffer>>, usize), String> {
         let npx = p.width as usize * p.height as usize;
@@ -815,7 +816,10 @@ impl AdaptiveGpu {
         enc.setComputePipelineState(&self.check);
         bind(&enc);
         unsafe {
-            for (i, b) in [c, &self.half_sum, a, &self.active, &self.own].into_iter().enumerate() {
+            for (i, b) in [c, &self.half_sum, a, &self.active, &self.own, normals]
+                .into_iter()
+                .enumerate()
+            {
                 enc.setBuffer_offset_atIndex(Some(b), 0, i + 1);
             }
         }
@@ -1280,11 +1284,25 @@ impl Gpu {
 unsafe impl Send for Gpu {}
 unsafe impl Sync for Gpu {}
 
+fn empty_binding_size<T>() -> usize {
+    std::mem::size_of::<T>().max(16)
+}
+
+#[test]
+fn typed_empty_buffers_fit_the_metal_argument() {
+    assert_eq!(empty_binding_size::<u32>(), 16);
+    assert_eq!(empty_binding_size::<MeshL>(), 32);
+    assert_eq!(empty_binding_size::<MatG>(), std::mem::size_of::<MatG>());
+    assert_eq!(empty_binding_size::<LightG>(), std::mem::size_of::<LightG>());
+}
+
 fn buf_with<T: Copy>(dev: &ProtocolObject<dyn MTLDevice>, data: &[T]) -> Option<Buffer> {
     let len = std::mem::size_of_val(data);
     if len == 0 {
-        // Metal rejects zero-length buffers; bind a small dummy that is never indexed.
-        return dev.newBufferWithLength_options(16, MTLResourceOptions::StorageModeShared);
+        // Zero-count arrays still need a complete element for the typed
+        // shader argument. In particular MeshL is 32 bytes even in a
+        // scene without emissive triangles. The shader count stays zero.
+        return dev.newBufferWithLength_options(empty_binding_size::<T>(), MTLResourceOptions::StorageModeShared);
     }
     unsafe {
         dev.newBufferWithBytes_length_options(
@@ -1711,6 +1729,103 @@ fn gpu() -> Result<&'static Gpu, String> {
     G.get_or_init(init).as_ref().map_err(|e| e.clone())
 }
 
+/// Apply the optional residual filter after OIDN. Keep the denoised
+/// buffer intact until the command succeeds, including on device errors.
+pub(crate) fn smooth_plane(
+    w: u32,
+    h: u32,
+    color: &mut [[f32; 3]],
+    albedo: &[[f32; 3]],
+    normal: &[[f32; 3]],
+) -> Result<(), String> {
+    let len = w.checked_mul(h).ok_or("invalid film size")? as usize;
+    if len == 0 || len != color.len() || len != albedo.len() || len != normal.len() {
+        return Err("invalid guide dimensions".into());
+    }
+    if w < 9 || h < 9 {
+        return Ok(());
+    }
+    objc2::rc::autoreleasepool(|_| {
+        let g = gpu()?;
+        static FILTER: OnceLock<Result<Pso, String>> = OnceLock::new();
+        let pso = FILTER
+            .get_or_init(|| g.make_plain_pso("still_smooth_plane"))
+            .as_ref()
+            .map_err(|e| e.clone())?;
+        let src = buf_with(&g.dev, color).ok_or("residual input")?;
+        let a = buf_with(&g.dev, albedo).ok_or("residual albedo")?;
+        let n = buf_with(&g.dev, normal).ok_or("residual normals")?;
+        let dim = buf_with(&g.dev, &[w, h]).ok_or("residual size")?;
+        let dst = g
+            .dev
+            .newBufferWithLength_options(std::mem::size_of_val(color), MTLResourceOptions::StorageModeShared)
+            .ok_or("residual output")?;
+        let cb = g.queue.commandBuffer().ok_or("residual command")?;
+        cb.setLabel(Some(&NSString::from_str("still smooth plane")));
+        let enc = cb.computeCommandEncoder().ok_or("residual encoder")?;
+        enc.setComputePipelineState(pso);
+        for (i, b) in [&src, &a, &n, &dim, &dst].into_iter().enumerate() {
+            // SAFETY: each buffer has the layout of the argument at this
+            // index. packed_float3 has the same 12-byte stride as [f32; 3].
+            unsafe {
+                enc.setBuffer_offset_atIndex(Some(b), 0, i);
+            }
+        }
+        enc.dispatchThreads_threadsPerThreadgroup(
+            MTLSize {
+                width: w as usize,
+                height: h as usize,
+                depth: 1,
+            },
+            MTLSize {
+                width: 16,
+                height: 8,
+                depth: 1,
+            },
+        );
+        enc.endEncoding();
+        cb.commit();
+        cb.waitUntilCompleted();
+        if cb.status() != MTLCommandBufferStatus::Completed {
+            return Err(format!("residual filter failed: {:?}", cb.error()));
+        }
+        // SAFETY: one write per dispatched pixel, including borders and
+        // rejected patches. The command completed and the allocation is shared.
+        let result = unsafe { std::slice::from_raw_parts(dst.contents().as_ptr() as *const [f32; 3], len) };
+        color.copy_from_slice(result);
+        Ok(())
+    })
+}
+
+#[test]
+#[ignore = "requires an idle Metal ray-tracing GPU"]
+fn core_metal_plane_filter() {
+    let (w, h) = (23, 17);
+    let n = (w * h) as usize;
+    let i = 8 * w as usize + 11;
+    let guides = vec![[0.; 3]; n];
+    let mut src = vec![[0.25; 3]; n];
+    smooth_plane(w, h, &mut src, &guides, &guides).unwrap();
+    assert_eq!(src, vec![[0.25; 3]; n]);
+    src[i][0] += 0.001;
+    src[2][2] = 1.;
+    let mut clean = src.clone();
+    smooth_plane(w, h, &mut clean, &guides, &guides).unwrap();
+    assert!(clean[i][0] < 0.2501 && clean[i][0] >= 0.25);
+    assert_eq!(clean[2], src[2]);
+    let mut edge = guides.clone();
+    edge[i - 2] = [1., 0., 0.];
+    for (a, b) in [(&edge, &guides), (&guides, &edge)] {
+        let mut test = src.clone();
+        smooth_plane(w, h, &mut test, a, b).unwrap();
+        assert_eq!(test[i], src[i]);
+    }
+    assert!(smooth_plane(w, h, &mut src, &guides[1..], &guides).is_err());
+    src[i][0] = 25.;
+    smooth_plane(w, h, &mut src, &guides, &guides).unwrap();
+    assert!(src[i][0] > 24.);
+}
+
 /// The tracer's device and command queue, shared with the Metal denoiser (`metal_nn`).
 pub(crate) fn device_queue() -> Result<
     (
@@ -1818,6 +1933,7 @@ fn gpu_elapsed(cbs: &[Retained<ProtocolObject<dyn MTLCommandBuffer>>], mut prior
 /// private to this invocation, so an intervening render may use the pool.
 #[derive(Default)]
 struct ReferenceProgress {
+    backed_off: bool,
     start: u32,
     stride: u32,
     sums: Vec<[f32; 4]>,
@@ -1826,6 +1942,10 @@ struct ReferenceProgress {
 impl ReferenceProgress {
     fn new(enabled: bool, npx: usize) -> Self {
         let mut p = Self::default();
+        #[cfg(test)]
+        if crate::metal_still::UNINTERRUPTED.get() {
+            return p;
+        }
         // Cap host snapshots at 128 MiB. Leave adaptive, grouped and
         // oversized stills on the ordinary replay path.
         if enabled && (1..=(128 << 20) / 48).contains(&npx) && p.sums.try_reserve_exact(npx * 3).is_ok() {
@@ -1848,7 +1968,20 @@ impl ReferenceProgress {
         }
     }
 
+    #[cfg(test)]
+    fn check_counts(&self, acc: &AccPool, npx: usize, next: u32) {
+        // SAFETY: called only after validating every command while holding
+        // the lease for all three accumulators. Guides preserve acc_a.w.
+        let counts = unsafe { std::slice::from_raw_parts(acc.acc_a.contents().as_ptr().cast::<[f32; 4]>(), npx) };
+        assert!(
+            counts.iter().all(|p| p[3] == next as f32),
+            "incomplete sample interval ending at {next}"
+        );
+    }
+
     fn save(&mut self, acc: &AccPool, npx: usize, next: u32) {
+        #[cfg(test)]
+        self.check_counts(acc, npx, next);
         self.sums.clear();
         for buf in [&acc.acc_c, &acc.acc_a, &acc.acc_n] {
             // SAFETY: all producing commands have completed successfully.
@@ -2325,9 +2458,6 @@ fn render_attempt(
     };
 
     let has_volume = ctx.fog_density > 0.0 && ctx.fog_color.iter().copied().fold(0.0f32, f32::max) > 1e-6;
-    let adaptive_threshold = adaptive.map_or(0., |a| a.threshold);
-    params.adaptive_threshold = adaptive_threshold;
-    params.adaptive_min_spp = adaptive.map_or(0, |a| a.first_check());
     let textured =
         ctx.mats.iter().any(|m| m.maps.is_some()) || ctx.camera_background_map.is_some() || ctx.raster_fog.is_some();
     let texture_data = if textured {
@@ -2351,31 +2481,118 @@ fn render_attempt(
     } else {
         None
     };
+    let reference = core && spp >= 1024 && adaptive.is_none() && plan.is_none();
     let use_wf = plan.is_none()
         && !textured
         && match neoblender_ir::envvar::var("WAVEFRONT").ok().as_deref() {
             Some("0") => false,
             Some("1") => true,
-            _ => has_transmission || has_transparent,
+            _ => {
+                has_transmission
+                    || has_transparent
+                    || attempt.split_reference(
+                        reference && !has_volume && !raster && !nn,
+                        film_npx,
+                        dev.recommendedMaxWorkingSetSize() as usize,
+                    )
+            }
         };
 
     let mut _wf_guard_hold = None;
+    // Optional one-check adaptive schedule, only for single, complete stills.
+    // Do not override convergence minimums or combine the two experiments.
+    let prefix = if core
+        && !textured
+        && plan.is_none()
+        && !has_volume
+        && !raster
+        && (!has_transmission || use_wf)
+        && !has_transparent
+        && npx == film_npx
+        && spp >= 64
+        && neoblender_ir::envvar::var_os("ADAPTIVE_MIN").is_none()
+        && neoblender_ir::envvar::var("CORE_DIFFUSE").as_deref() != Ok("1")
+    {
+        neoblender_ir::envvar::var("CORE_FOCUS")
+            .ok()
+            .and_then(|v| v.parse::<u32>().ok())
+            .filter(|x| (4..=96).contains(x) && x % 4 == 0 && *x < spp)
+    } else {
+        None
+    };
+    let adaptive = adaptive.or_else(|| {
+        prefix?;
+        crate::metal_still::short_pilot(spp, neoblender_ir::envvar::var("ADAPTIVE").as_deref().ok())
+    });
+    let prefix = prefix.filter(|_| adaptive.is_some());
+    let adaptive_threshold = adaptive.map_or(0., |a| a.threshold);
+    params.adaptive_threshold = adaptive_threshold;
+    params.adaptive_min_spp = adaptive.map_or(0, |a| a.first_check());
+    #[cfg(test)]
+    let prefix = crate::metal_still::TEST_PREFIX.get().or(prefix);
+    let next_stop = |start: u32| match prefix {
+        Some(n) if start < n => n,
+        Some(_) => spp,
+        None => adaptive.map_or(spp, |a| a.next_stop(start, spp)),
+    };
+    let check_now =
+        |done: u32| done < spp && prefix.map_or_else(|| adaptive.is_some_and(|a| a.is_check(done)), |n| n == done);
+    if let Some(n) = prefix {
+        params.guide_mode |= 0x4000;
+        if has_transmission {
+            params.guide_mode |= 0x8000;
+        }
+        params.adaptive_min_spp = n;
+    }
     let profile_passes = use_wf && neoblender_ir::envvar::var_os("PROFILE_PASSES").is_some();
-    // WfState carries the original pixel index even when the physical
-    // path array shrinks. Volume, animation and LightMix are unchanged.
+    // The wavefront queue stores pixel indices. The fused kernel can
+    // also consume those indices after the single pilot check. Both use
+    // the original film coordinate for random numbers and accumulation.
     let compact = core
-        && use_wf
+        && (use_wf || prefix.is_some())
         && !has_volume
         && adaptive.is_some()
         && neoblender_ir::envvar::var("CORE_PACK").as_deref() != Ok("0");
+    #[cfg(test)]
+    let compact = compact && !crate::metal_still::TEST_DENSE.get();
     let adaptive_gpu = adaptive.map(|_| AdaptiveGpu::new(g, npx, compact)).transpose()?;
     if adaptive_gpu.is_some() {
         params.guide_mode |= 0x800;
         if compact {
             params.guide_mode |= 0x1000;
         }
+        // Opt-in experiment. Transparent primary layers, volumes, grouped
+        // renders and non-wavefront kernels retain the ordinary criterion.
+        if core
+            && use_wf
+            && has_transmission
+            && !has_volume
+            && !has_transparent
+            && spp >= 192
+            && adaptive_threshold <= 0.05 + f32::EPSILON
+            && neoblender_ir::envvar::var("CORE_DIFFUSE").as_deref() == Ok("1")
+        {
+            params.guide_mode |= 0x2000;
+        }
     }
-    let mut passes = Passes::new(attempt, dbg || profile_passes);
+    // Encoder status is opt-in. Metal can add instrumentation overhead,
+    // so ordinary runs and GPU timers use ordinary command buffers.
+    let details = (core && neoblender_ir::envvar::var("CORE_DIAGNOSTICS").as_deref() == Ok("1")).then(|| {
+        let d = MTLCommandBufferDescriptor::new();
+        d.setErrorOptions(MTLCommandBufferErrorOption::EncoderExecutionStatus);
+        d
+    });
+    let trace_command = || {
+        details
+            .as_ref()
+            .map_or_else(|| g.queue.commandBuffer(), |d| g.queue.commandBufferWithDescriptor(d))
+            .ok_or("command buffer")
+    };
+    progress.backed_off |= attempt.recovering();
+    let mut passes = Passes::new(attempt, dbg || profile_passes, reference, progress.backed_off);
+    if details.is_some() {
+        passes.isolate();
+    }
     let mut pass_labels = Vec::new();
     let batch;
     let mut s0 = progress.start;
@@ -2396,8 +2613,7 @@ fn render_attempt(
             di != 0,
             source_query,
         )?;
-        let vram_paths = (dev.recommendedMaxWorkingSetSize() as usize / 32) / 204;
-        let wf_cap = attempt.paths(vram_paths.clamp(1_310_720, 3_700_000));
+        let wf_cap = attempt.wavefront_capacity(dev.recommendedMaxWorkingSetSize() as usize);
         // A window fits several of the full frame's passes into one; wf_resolve still adds them pass by pass.
         let film_batch = attempt.batch(wf_cap, film_npx, spp);
         let max_b = attempt.batch(wf_cap, npx, spp);
@@ -2467,7 +2683,7 @@ fn render_attempt(
             } else {
                 batch
             };
-            params.sample_count = samples.min(adaptive.map_or(spp, |a| a.next_stop(s0, spp)) - s0);
+            params.sample_count = samples.min(next_stop(s0) - s0);
             debug_assert!(params.sample_count > 0 && lanes * params.sample_count as usize <= need_paths);
             let mask =
                 adaptive_gpu
@@ -2475,8 +2691,17 @@ fn render_attempt(
                     .map_or(&acc_a, |a| if packed { a.indices.as_ref().unwrap() } else { &a.active });
             s0 += params.sample_count;
             let new_pass = || -> Result<_, String> {
-                let cb = g.queue.commandBuffer().ok_or("command buffer")?;
+                let cb = trace_command()?;
+                if core {
+                    cb.setLabel(Some(&NSString::from_str(&format!(
+                        "wf spp {}..{s0} lanes {lanes}",
+                        params.sample_start
+                    ))));
+                }
                 let enc = cb.computeCommandEncoder().ok_or("compute encoder")?;
+                if details.is_some() {
+                    enc.setLabel(cb.label().as_deref());
+                }
                 for a in accels {
                     enc.useResource_usage(ProtocolObject::from_ref(&**a), MTLResourceUsage::Read);
                 }
@@ -2714,15 +2939,18 @@ fn render_attempt(
             if profile_passes {
                 pass_labels.push(0usize);
             }
-            if let Some(a) = adaptive.filter(|a| s0 < spp && a.is_check(s0)) {
+            if let Some(a) = adaptive.filter(|_| check_now(s0)) {
                 debug_assert!(a.threshold > 0.);
                 let (cb, active_count) = adaptive_gpu
                     .as_ref()
                     .unwrap()
-                    .check(g, &params, &acc_c, &acc_a, attempt)?;
+                    .check(g, &params, &acc_c, &acc_a, &acc_n, attempt)?;
                 passes.submitted(cb)?;
                 if profile_passes {
                     pass_labels.push(0usize);
+                }
+                if dbg {
+                    eprintln!("nb: active {active_count}/{npx} after {s0}");
                 }
                 live = active_count;
                 if live == 0 {
@@ -2762,90 +2990,156 @@ fn render_attempt(
         // 8x8 pixel tiles: each 32-wide SIMD group covers a compact 8x4 block, so camera rays and first hits
         // stay coherent (6% faster than 32x8 rows on the showcase scenes).
         let (tg_w, tg_h) = (8usize, 8usize);
+        let mut live = npx;
+        let budget = match neoblender_ir::envvar::var("CORE_BANDS").as_deref() {
+            Ok("0") => 0,
+            Ok("small") => 131_072,
+            _ if progress.backed_off => 131_072,
+            _ => 393_216,
+        };
         while s0 < stop {
             params.sample_start = s0;
-            params.sample_count = batch.min(adaptive.map_or(spp, |a| a.next_stop(s0, spp)) - s0);
+            params.sample_count = batch.min(next_stop(s0) - s0);
             s0 += params.sample_count;
-            let cb = g.queue.commandBuffer().ok_or("command buffer")?;
-            let enc = cb.computeCommandEncoder().ok_or("compute encoder")?;
-            enc.setComputePipelineState(pso);
-            unsafe {
-                enc.setAccelerationStructure_atBufferIndex(Some(as_opaque), 0);
-                enc.setAccelerationStructure_atBufferIndex(Some(as_transp), 19);
-                enc.setBytes_length_atIndex(
-                    NonNull::new(&params as *const Params as *mut c_void).unwrap(),
-                    std::mem::size_of::<Params>(),
-                    1,
-                );
-                let bufs: [(&Buffer, usize); 19] = [
-                    (&b_tris, 2),
-                    (&b_triv, 3),
-                    (&b_mats, 4),
-                    (&b_objinv, 5),
-                    (&b_lights, 6),
-                    (&b_sel_cdf, 7),
-                    (&b_sel_pdf, 8),
-                    (&b_meshl, 9),
-                    (&b_mesh_alias, 10),
-                    (&b_t2m, 11),
-                    (&b_env, 12),
-                    (&b_env_alias, 13),
-                    (&g.tab, 15),
-                    (&g.sobol, 16),
-                    (&g.ftab, 17),
-                    (&b_p2t, 18),
-                    (&acc_c, 20),
-                    (&acc_a, 21),
-                    (&acc_n, 22),
-                ];
-                for (b, i) in bufs {
-                    enc.setBuffer_offset_atIndex(Some(b), 0, i);
+            // The final row can be partial. The shader checks lane against
+            // live before reading the indirection list.
+            let packed = compact && live <= npx * 3 / 4;
+            #[cfg(test)]
+            if packed {
+                crate::metal_still::TEST_PACKED.set(true);
+            }
+            params.pad_g[0] = if packed { live as u32 } else { 0 };
+            let dispatch_rows = if packed { (live as u32).div_ceil(w) } else { h };
+            let band = attempt.band_rows(w, dispatch_rows, params.sample_count, budget);
+            for first in (0..dispatch_rows).step_by(band as usize) {
+                let rows = band.min(dispatch_rows - first);
+                params.sample_group = first;
+                let cb = trace_command()?;
+                if core {
+                    cb.setLabel(Some(&NSString::from_str(&format!(
+                        "fused spp {}..{s0} rows {first}..{}",
+                        params.sample_start,
+                        first + rows
+                    ))));
                 }
-                if let Some(b) = &groups {
-                    enc.setBuffer_offset_atIndex(Some(b), 0, 14);
+                let enc = cb.computeCommandEncoder().ok_or("compute encoder")?;
+                if details.is_some() {
+                    enc.setLabel(cb.label().as_deref());
                 }
-                if let Some(a) = &adaptive_gpu {
-                    enc.setBuffer_offset_atIndex(Some(&a.half_sum), 0, 28);
-                    enc.setBuffer_offset_atIndex(Some(&a.active), 0, 29);
-                }
-                if let Some(t) = &texture_data {
-                    for (i, b) in [&t.pixels, &t.desc, &t.mats, &t.uv, &t.scene].iter().enumerate() {
-                        enc.setBuffer_offset_atIndex(Some(b), 0, 23 + i);
+                enc.setComputePipelineState(pso);
+                unsafe {
+                    enc.setAccelerationStructure_atBufferIndex(Some(as_opaque), 0);
+                    enc.setAccelerationStructure_atBufferIndex(Some(as_transp), 19);
+                    enc.setBytes_length_atIndex(
+                        NonNull::new(&params as *const Params as *mut c_void).unwrap(),
+                        std::mem::size_of::<Params>(),
+                        1,
+                    );
+                    let bufs: [(&Buffer, usize); 19] = [
+                        (&b_tris, 2),
+                        (&b_triv, 3),
+                        (&b_mats, 4),
+                        (&b_objinv, 5),
+                        (&b_lights, 6),
+                        (&b_sel_cdf, 7),
+                        (&b_sel_pdf, 8),
+                        (&b_meshl, 9),
+                        (&b_mesh_alias, 10),
+                        (&b_t2m, 11),
+                        (&b_env, 12),
+                        (&b_env_alias, 13),
+                        (&g.tab, 15),
+                        (&g.sobol, 16),
+                        (&g.ftab, 17),
+                        (&b_p2t, 18),
+                        (&acc_c, 20),
+                        (&acc_a, 21),
+                        (&acc_n, 22),
+                    ];
+                    for (b, i) in bufs {
+                        enc.setBuffer_offset_atIndex(Some(b), 0, i);
                     }
+                    if let Some(b) = &groups {
+                        enc.setBuffer_offset_atIndex(Some(b), 0, 14);
+                    }
+                    if let Some(a) = &adaptive_gpu {
+                        enc.setBuffer_offset_atIndex(Some(&a.half_sum), 0, 28);
+                        let mask = if packed { a.indices.as_ref().unwrap() } else { &a.active };
+                        enc.setBuffer_offset_atIndex(Some(mask), 0, 29);
+                    }
+                    if let Some(t) = &texture_data {
+                        for (i, b) in [&t.pixels, &t.desc, &t.mats, &t.uv, &t.scene].iter().enumerate() {
+                            enc.setBuffer_offset_atIndex(Some(b), 0, 23 + i);
+                        }
+                    }
+                    enc.setBuffer_offset_atIndex(Some(&b_partners), 0, 30);
                 }
-                enc.setBuffer_offset_atIndex(Some(&b_partners), 0, 30);
+                for a in accels {
+                    enc.useResource_usage(ProtocolObject::from_ref(&**a), MTLResourceUsage::Read);
+                }
+                for vb in vbufs {
+                    enc.useResource_usage(ProtocolObject::from_ref(&**vb), MTLResourceUsage::Read);
+                }
+                enc.dispatchThreads_threadsPerThreadgroup(
+                    MTLSize {
+                        width: w as usize,
+                        height: rows as usize,
+                        depth: 1,
+                    },
+                    MTLSize {
+                        width: tg_w,
+                        height: tg_h,
+                        depth: 1,
+                    },
+                );
+                enc.endEncoding();
+                cb.commit();
+                passes.submitted(cb)?;
             }
-            for a in accels {
-                enc.useResource_usage(ProtocolObject::from_ref(&**a), MTLResourceUsage::Read);
-            }
-            for vb in vbufs {
-                enc.useResource_usage(ProtocolObject::from_ref(&**vb), MTLResourceUsage::Read);
-            }
-            enc.dispatchThreads_threadsPerThreadgroup(
-                MTLSize {
-                    width: w as usize,
-                    height: h as usize,
-                    depth: 1,
-                },
-                MTLSize {
-                    width: tg_w,
-                    height: tg_h,
-                    depth: 1,
-                },
-            );
-            enc.endEncoding();
-            cb.commit();
-            passes.submitted(cb)?;
-            if adaptive.is_some_and(|a| s0 < spp && a.is_check(s0)) {
+            params.sample_group = 0;
+            params.pad_g[0] = 0;
+            if check_now(s0) {
                 let (cb, active_count) = adaptive_gpu
                     .as_ref()
                     .unwrap()
-                    .check(g, &params, &acc_c, &acc_a, attempt)?;
+                    .check(g, &params, &acc_c, &acc_a, &acc_n, attempt)?;
                 passes.submitted(cb)?;
-                if active_count == 0 {
+                if dbg {
+                    eprintln!("nb: active {active_count}/{npx} after {s0}");
+                }
+                live = active_count;
+                if live == 0 {
                     break;
                 }
             }
+        }
+    }
+    if dbg {
+        passes.finish()?;
+        if reference || progress.backed_off {
+            eprintln!(
+                "nb: trace idle gaps={} checkpoint={} backoff={}",
+                passes.yields, progress.start, progress.backed_off
+            );
+        }
+        let mut end = 0.0_f64;
+        let mut elapsed = Vec::new();
+        let mut interval = 0.0_f64;
+        for cmd in &passes.commands {
+            let start = cmd.GPUStartTime();
+            let finish = cmd.GPUEndTime();
+            interval = interval.max((finish - start) * 1000.0);
+            elapsed.push(((finish - start.max(end)) * 1000.).max(0.));
+            end = end.max(finish);
+        }
+        elapsed.sort_by(f64::total_cmp);
+        if let Some(max) = elapsed.last() {
+            eprintln!(
+                "nb: commands n={} p50={:.4} p99={:.4} max={max:.4} span={interval:.4} ms",
+                elapsed.len(),
+                elapsed[elapsed.len() / 2],
+                elapsed[(elapsed.len() - 1) * 99 / 100]
+            );
         }
     }
     if progress.stride != 0 && s0 < spp {
@@ -2885,6 +3179,10 @@ fn render_attempt(
     };
     // Reject a failed trace before downstream work acquires the shared NN plan.
     passes.finish()?;
+    #[cfg(test)]
+    if progress.stride != 0 {
+        progress.check_counts(acc_ref, npx, spp);
+    }
     let cbs = &passes.commands;
     let pending = if nn {
         // Same scaling as the CPU readback below (`sum * (1 / spp)` or per-pixel `1 / acc_a.w` when adaptive).
@@ -5308,6 +5606,91 @@ impl GpuAnimSession {
         self.profile.readback_cpu_ms += read_start.elapsed().as_secs_f64() * 1e3;
         Ok(Some(PendingGpuFrame::Ready(out)))
     }
+}
+
+#[cfg(test)]
+#[test]
+#[ignore = "requires an idle Metal ray-tracing GPU"]
+fn core_metal_focus_guards() {
+    objc2::rc::autoreleasepool(|_| {
+        let g = gpu().unwrap();
+        // An otherwise uniform, dark strip. A primary glass sample or a
+        // guide edge must keep the corresponding neighbourhood alive.
+        let check = |glass: bool, centre: usize, normal_jump: f32, depth_jump: f32| {
+            let n = 8f32;
+            let params = Params {
+                width: 13,
+                height: 1,
+                guide_mode: 0x800 | 0x1000 | 0x4000 | if glass { 0x8000 } else { 0 },
+                adaptive_threshold: 0.05,
+                sample_count: n as u32,
+                ..Default::default()
+            };
+            let mut mask = AdaptiveGpu::new(g, 13, true).unwrap();
+            let mut sums = [[0f32; 4]; 13];
+            sums[centre][3] = 1.;
+            mask.half_sum = buf_with(&g.dev, &sums).unwrap();
+            let mut guides = [[0., 0., n, n]; 13];
+            guides[centre][0] = normal_jump * n;
+            guides[centre][3] += depth_jump * n;
+            let normals = buf_with(&g.dev, &guides).unwrap();
+            let color = buf_with(&g.dev, &[[0f32; 4]; 13]).unwrap();
+            let albedo = buf_with(&g.dev, &[[0f32, 0., 0., n]; 13]).unwrap();
+            let (_, count) =
+                crate::metal_still::run(true, 0, |a| mask.check(g, &params, &color, &albedo, &normals, a)).unwrap();
+            count
+        };
+        assert_eq!(check(false, 6, 0., 0.), 0);
+        assert_eq!(check(true, 6, 0., 0.), 3);
+        assert_eq!(check(true, 0, 0., 0.), 2);
+        assert_eq!(check(false, 6, 1., 0.), 7);
+        assert_eq!(check(false, 6, 0., 1.), 7);
+    });
+}
+
+#[cfg(test)]
+#[test]
+#[ignore = "requires an idle Metal ray-tracing GPU"]
+fn core_metal_diffuse_receivers() {
+    // One synthetic seven-pixel strip. The half-buffer error lies between
+    // the two thresholds. Verify actual MSL decisions and neighbour masks.
+    objc2::rc::autoreleasepool(|_| {
+        let g = gpu().unwrap();
+        let remaining = |opt_in: bool, n: f32, mean: f32, moment: f32, mixed: bool| {
+            let params = Params {
+                width: 7,
+                height: 1,
+                guide_mode: 0x800 | 0x1000 | if opt_in { 0x2000 } else { 0 },
+                adaptive_threshold: 0.05,
+                sample_count: n as u32,
+                ..Default::default()
+            };
+            let c = n * mean;
+            let half = (c - n * 0.07 * (3. * mean).sqrt() / 3.) * 0.5;
+            let color = buf_with(&g.dev, &[[c, c, c, n * moment]; 7]).unwrap();
+            let guides = buf_with(&g.dev, &[[0f32, 0., 0., n]; 7]).unwrap();
+            let mut a = AdaptiveGpu::new(g, 7, true).unwrap();
+            let mut sums = [[half, half, half, n]; 7];
+            if mixed {
+                sums[3][3] -= 1.;
+            }
+            a.half_sum = buf_with(&g.dev, &sums).unwrap();
+            let (_, count) = crate::metal_still::run(true, 0, |attempt| {
+                a.check(g, &params, &color, &guides, &guides, attempt)
+            })
+            .unwrap();
+            count
+        };
+        // Low variance is eligible only with explicit opt-in at 128+ spp.
+        assert_eq!(remaining(false, 128., 0.36, 0.14, false), 7);
+        assert_eq!(remaining(true, 112., 0.36, 0.14, false), 7);
+        assert_eq!(remaining(true, 128., 0.36, 0.14, false), 0);
+        // A single non-matte sample preserves its pixel and both neighbours.
+        assert_eq!(remaining(true, 128., 0.36, 0.14, true), 3);
+        // Bright spikes and dark areas must use the original convergence rule.
+        assert_eq!(remaining(true, 128., 0.36, 0.7, false), 7);
+        assert_eq!(remaining(true, 128., 0.005, 0.00004, false), 7);
+    });
 }
 
 #[cfg(test)]

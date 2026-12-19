@@ -1,0 +1,13 @@
+scene,setting,pilot,cap,live_pct,avg_spp,trace_ms,denoise_ms,pass
+phone_dark,shared42,32,160,4.88,38.246,215.609,73.506,True
+phone_dark,targeted,24,96,4.877,27.512,173.707,73.274,True
+phone_dark,targeted,24,112,4.877,28.292,183.597,73.36,True
+phone_dark,targeted,24,128,4.877,29.072,193.635,72.883,True
+perfume_glass,shared42,32,160,38.291,81.013,747.043,205.504,True
+perfume_glass,targeted,16,128,38.872,59.537,579.233,204.81,False
+perfume_glass,targeted,16,144,38.872,65.756,643.892,204.714,True
+perfume_glass,targeted,16,160,38.872,71.976,709.759,205.24,True
+speaker_light,shared42,32,160,23.477,62.051,532.977,73.599,True
+speaker_light,targeted,8,64,23.446,21.129,185.42,73.197,False
+speaker_light,targeted,8,80,23.446,24.881,216.64,73.306,True
+speaker_light,targeted,8,96,23.446,28.632,248.107,73.422,True

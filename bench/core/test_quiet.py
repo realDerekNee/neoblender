@@ -1,12 +1,68 @@
 """Lock preflight tests. Never query or launch a real renderer."""
 
+import fcntl
 import json
 import os
+import tempfile
 import unittest
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
 import quiet
+
+
+class LeaseTest(unittest.TestCase):
+    def test_waiter_prepares_off_lock_and_can_retry_after_handoff(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(quiet, "LOCK", Path(tmp) / "test.lock"):
+            with quiet.prepared_pid() as candidate:
+                self.assertFalse(quiet.LOCK.exists())
+                with quiet.lease() as existing:
+                    with quiet.lease(candidate) as second:
+                        self.assertIsNone(second)
+                    self.assertTrue(quiet.owns(existing))
+                with quiet.lease(candidate) as acquired:
+                    self.assertTrue(quiet.owns(acquired))
+                self.assertFalse(quiet.LOCK.exists())
+            self.assertFalse(Path(candidate.name).exists())
+
+    def test_flock_and_shlock_interop(self):
+        with (
+            tempfile.TemporaryDirectory(dir=".") as tmp,
+            patch.object(quiet, "LOCK", Path(tmp) / "test.lock"),
+        ):
+            with quiet.lease() as holder:
+                self.assertTrue(quiet.owns(holder))
+                with quiet.LOCK.open("rb") as other, self.assertRaises(BlockingIOError):
+                    fcntl.flock(other, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                with quiet.lease() as second:
+                    self.assertIsNone(second)
+                check = quiet.subprocess.run(
+                    ["shlock", "-p", str(os.getpid()), "-f", quiet.LOCK], check=False
+                )
+                self.assertNotEqual(check.returncode, 0)
+            self.assertFalse(quiet.LOCK.exists())
+
+    def test_do_not_unlink_replacement(self):
+        with (
+            tempfile.TemporaryDirectory(dir=".") as tmp,
+            patch.object(quiet, "LOCK", Path(tmp) / "test.lock"),
+        ):
+            with quiet.lease() as holder:
+                quiet.LOCK.rename(Path(tmp) / "old")
+                quiet.LOCK.write_text(str(os.getpid()))
+                self.assertFalse(quiet.owns(holder))
+            self.assertTrue(quiet.LOCK.exists())
+
+    def test_leave_foreign_pid_alone(self):
+        with (
+            tempfile.TemporaryDirectory(dir=".") as tmp,
+            patch.object(quiet, "LOCK", Path(tmp) / "test.lock"),
+        ):
+            quiet.LOCK.write_text(str(os.getpid()))
+            with quiet.lease() as holder:
+                self.assertIsNone(holder)
+            self.assertEqual(quiet.LOCK.read_text(), str(os.getpid()))
 
 
 class GuardTest(unittest.TestCase):
@@ -29,11 +85,40 @@ class GuardTest(unittest.TestCase):
         self.assertEqual(args, [self.exe, "daemon", "status", "--json"])
         return json.dumps({"daemon": self.status})
 
+    def test_lock_handoff_requires_exit(self):
+        with patch.object(quiet.os, "getpgid", side_effect=[ProcessLookupError(), 11, PermissionError()]):
+            self.assertTrue(quiet.departed([("42", "Blender")]))
+            self.assertFalse(quiet.departed([("43", "Blender")]))
+            self.assertFalse(quiet.departed([("44", "Blender")]))
+
     def test_recovery_is_not_a_benchmark(self):
         diagnostics = "nb: Metal retry 1/1, restarting at sample 0"
         self.assertEqual(quiet.discard_reason(diagnostics), "Metal retry")
         self.assertIsNone(quiet.discard_reason(diagnostics, test_binary=True))
         self.assertEqual(quiet.discard_reason("GPU path tracer unavailable", True), "GPU fallback")
+
+    def test_unsmoothed_fallback_is_not_a_valid_timing(self):
+        self.assertEqual(
+            quiet.discard_reason("nb: residual filter failed, preserving original OIDN output"),
+            "residual filter fallback",
+        )
+
+    def test_strict_reset_is_not_requeued(self):
+        from contextlib import nullcontext
+        from unittest.mock import MagicMock
+
+        with (
+            patch.dict(quiet.os.environ, {"NB_BENCH_STOP_ON_RESET": "1"}),
+            patch.object(quiet, "competing", return_value=[]),
+            patch.object(quiet, "lease", return_value=nullcontext(object())),
+            patch.object(quiet, "owns", return_value=True),
+            patch.object(quiet.subprocess, "Popen") as launch,
+        ):
+            job = MagicMock()
+            job.communicate.return_value = ("", "nb: Metal retry 1/1, restarting at sample 13")
+            launch.return_value.__enter__.return_value = job
+            self.assertEqual(quiet.main(["gpu_bench"]), 76)
+            launch.assert_called_once()
 
     def test_timeout_only_stops_the_benchmark_child(self):
         from unittest.mock import Mock

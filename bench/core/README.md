@@ -52,7 +52,7 @@ fn preview(
 
 ## 本机复现
 
-在工作树根目录运行。使用干净的 `11d87b0` 源码另行构建基线，将这里的 `crates/neoblender-render/examples/sweep_full.rs` 复制到基线源码的相同目录，作为独立的外部调用方编译。将原版 `neoblender`、`gpu_bench` 和此 `sweep_full` 放进 `target/core-baseline/`。Mac 需要可用的 Metal 光追设备和系统的 shlock。锁路径默认相对本工作树根目录为 `../../.gpu-bench.lock`。其它放置方式需设置 `NB_BENCH_LOCK`，确保所有人共享同一条路径。每个计时进程运行前后及执行期间检查进程，遇竞争作废重跑。默认看到任何 NeoBlender 进程均等待。若有常驻服务，可手工指定已知可信的 CLI 绝对路径 `NB_BENCH_DAEMON`。只有 PID 一致、已就绪、闲置超过一秒、无请求在处理时才允许跑，计时期间请求计数有变化也算竞争。用 `python3 bench/core/test_quiet.py` 验证。
+在工作树根目录运行。使用干净的 `11d87b0` 源码另行构建基线，将这里的 `crates/neoblender-render/examples/sweep_full.rs` 复制到基线源码的相同目录，作为独立的外部调用方编译。将原版 `neoblender`、`gpu_bench` 和此 `sweep_full` 放进 `target/core-baseline/`。Mac 需要可用的 Metal 光追设备和系统的 shlock。队列现在将持有 flock 的同一文件以完整 PID 原子发布，兼容遵守这两种协议的任务。锁路径默认相对本工作树根目录为 `../../.gpu-bench.lock`。其它放置方式需设置 `NB_BENCH_LOCK`，确保所有人共享同一条路径。每个计时进程运行前后及执行期间检查进程，遇竞争作废重跑。默认看到任何 NeoBlender 进程均等待。若有常驻服务，可手工指定已知可信的 CLI 绝对路径 `NB_BENCH_DAEMON`。只有 PID 一致、已就绪、闲置超过一秒、无请求在处理时才允许跑，计时期间请求计数有变化也算竞争。用 `python3 bench/core/test_quiet.py` 验证。
 
 ```sh
 cargo build --release -p neoblender-render --examples
@@ -106,3 +106,169 @@ cargo build --release --manifest-path "$scratch/Cargo.toml" --target-dir "$scrat
 python3 bench/core/precision.py "$out" studio "$scratch/target/release/examples/gpu_bench" "$scene"
 python3 bench/core/precision.py "$out" score
 ```
+
+## 长图、改灯和动画的检查
+
+- 普通渲染仍可回退。需要真实 GPU 参考图时用 `render_pathtrace_gpu_only`，或对 `gpu_bench still` 设 `BENCH_REQUIRE_GPU=1` 并请求 GPU。macOS 上 `NB_RENDER_CORE=1` 的 GPU 评测在 1024 spp 起自动严格检查。必须核对每条记录的 `device`。遇 `nb: Metal retry` 的图片可以验收，耗时作废。Mac 对比脚本拒绝复用 CPU 参考记录。灯光、材质、相机或种子变化后仍应另开输出目录。
+- 固定采样、非分组、没有集成神经网络后处理的长图从 1024 spp 起，每约 1.2 亿条主路径保存一次本次调用内的浮点累加和，间隔限制在 32–256 spp 并对齐完整提交。快照上限 128 MiB，超限或分配失败则沿用整帧重试。进程退出后没有磁盘检查点。
+- `frame.relight(&gains)` 用于频繁编辑，`frame.relight_quality(&gains)` 用于高质量预览。示例在每条编辑 JSON 中接受 `"quality":true`。可设 `NB_CORE_RELIGHT=quality` 或 `capture`。显式降噪配置优先。恒等编辑返回原始结果。Metal 高质量改灯最多保留一对总计 24 MiB 的原始引导输入，每次逐位比较。普通静帧不依赖此缓存。显式 `NB_OIDN_DEVICE=cpu` 可用于对照。
+- 自适应 Wavefront 仅在剩余像素不超过 75% 时按密集队列追踪，保留完整采样组、收敛检查边界和原始像素坐标。`NB_CORE_PACK=0` 可禁用。体积、动画和分组捕获不走这条队列。
+- 对动画保留 55 dB 门槛。必须真正运行 GPU 及双槽输出。检查直接 RGBA 和读回两条路径，出现信号、依赖或命令错误即让本批次失败。
+
+### 第六至十一轮复现
+
+用 `4affb04` 的普通构建作为 `target/phase2-base/gpu_bench`。第六轮的测试构建为 `3c0013e`，其它轮用此分支最新构建。选定 `CARGO_TARGET_DIR`，将 `test_bin` 指向同一构建的测试文件，`out` 指向报告父目录的绝对路径。第九轮的评分需要第三轮同机位高采样原图。Python 依赖 NumPy、SciPy、Pillow。Mac 对比脚本的单元测试还需 scikit-image。
+
+```sh
+python3 bench/core/test_quiet.py
+python3 bench/core/test_mac_reference.py
+python3 bench/core/quiet.py NB_RENDER_CORE=1 "$test_bin" --ignored core_metal --nocapture --test-threads=1
+python3 bench/core/phase2.py "$out" bounded
+python3 bench/core/phase2.py "$out" score_bounded
+python3 bench/core/audit_anim.py "$out" "$test_bin"
+for stage in pack sparse probe score_probe final score; do
+    python3 bench/core/transmission.py "$out" "$stage"
+done
+```
+
+第七、十、十一轮需要 Studio 的 CLI 和 DSL。使用两个独立源码快照，避免改动 Studio 工作树。两边均从 `641e3c0` 开始。测试侧保留其调色和采样约定，对共同改过的两个文件用 `4affb04` 做三方合成，遇到冲突时停止。下面脚本在工作树根目录以 Bash 执行。先将 `studio` 指向含 scenes 子目录的画面线 round1 快照。核对 `round10/scenes.sha256` 后再比较图片。
+
+```bash
+set -euo pipefail
+r=crates/neoblender-render
+for mode in base test; do
+    dest="$PWD/target/phase2-$mode/studio"
+    mkdir -p "$dest"
+    tmp=$(mktemp -d "$PWD/target/staging.XXXXXX")
+    git archive 641e3c0 | tar -x -C "$tmp"
+    if [[ "$mode" == test ]]; then
+        git diff --name-only 4affb04 HEAD -- "$r" | while read -r file; do
+            case "$file" in
+                "$r/src/lib.rs"|"$r/src/pathtracer.rs")
+                    git show "4affb04:$file" >"$tmp/base.rs"
+                    git merge-file "$tmp/$file" "$tmp/base.rs" "$file" ;;
+                *) cp "$file" "$tmp/$file" ;;
+            esac
+        done
+    fi
+    cargo build --release --manifest-path "$tmp/Cargo.toml" --target-dir "$tmp/target" -p neoblender-render --example gpu_bench --example relight_batch
+    cargo build --release --manifest-path "$tmp/Cargo.toml" --target-dir "$tmp/target" -p neoblender-cli
+    cp "$tmp/target/release/examples/"{gpu_bench,relight_batch} "$tmp/target/release/neoblender" "$dest/"
+done
+python3 bench/core/phase2.py "$out" phone "$studio/scenes/phone2.hero_dark.nb"
+python3 bench/core/phase2.py "$out" score_phone
+python3 bench/core/studio.py "$out" high "$studio" phone_dark perfume_glass
+orders=(classic,prior,updated prior,updated,classic updated,classic,prior)
+for i in 0 1 2; do
+    j=0
+    for scene in perfume.glass_dark phone2.lineup phone2.lens_close buds.float; do
+        python3 bench/core/studio.py "$out" meter "$studio" "$scene:${orders[$(((i+j)%3))]}:$((i+1))"
+        j=$((j+1))
+    done
+done
+python3 bench/core/studio.py "$out" score_meter "$studio"
+```
+
+要额外比较连续渲染与分段渲染，先用分段改动前的连续路径将同一组输入的 JSONL 和 PNG 保存至 `round10/initial/`。若一次真实恢复恰好发生在手机长图上，将重试图和诊断日志保存为 `round10/recovery/phone_dark_8192spp.png`、`round10/recovery/evidence.log`，再对另一次无恢复的输出运行 `python3 bench/core/studio.py "$out" score_recovery`。在共享 Mac 上避免为了测试而主动制造卡死。用 `core_metal_checkpoint` 即可在成功的命令后注入一次故障。
+
+画面线完成 eq5 后运行 `python3 bench/core/studio.py "$out" audit_studio "$studio"`。这项只读复核检查手机、香水、音箱三张参考图的设备、尺寸、采样和降噪状态，以及每个场景 4 组固定采样与 3 组自适应的完整性。它还会校验 PNG 数据并对照本地已有的独立参考图。输出 `round10/studio.csv`，表中缺少局部复核时保留空值。
+
+### 高采样漫反射收敛实验
+
+`NB_CORE_DIFFUSE=1` 仅在已开启新内核、使用 Metal Wavefront 自适应采样、含透射材质、无体积或透明图层、采样上限至少 192 且原界面噪声阈值不超过 0.01 时生效。默认关闭。固定采样参考、分组捕获和动画均不走此策略。
+
+在一次检查中，只有累计至少 128 个样本、全部相机射线首先撞到粗糙不透明的非金属非发光表面、平均亮度大于 0.01 且亮度变异系数不超过 1.5 的像素，才会把收敛阈值乘三。仍需周围 3 × 3 所有像素通过检查。该实验能改变样本数，存在数据相关停止偏差。极少出现的焦散路径在有限样本内可能仍未被观察到。不要用于收敛参考图。
+
+```sh
+python3 bench/core/diffuse.py "$out" compare
+python3 bench/core/diffuse.py "$out" score
+```
+
+评分复用第三轮原图和第九轮的默认 256 spp 对照。核对开关关闭的输出是否与第九轮一致。第十二轮分别报告全图、边缘和局部评分。计时包含三个种子，汇总画质仅使用与参考图种子不重叠的 42 和 909。实验对照均使用高质量 Metal OIDN。
+
+## 单帧产品场景对照
+
+从内核工作树根目录运行。这些对比使用 M4 Pro 上的本机 Studio 快照和 Blender 5.3.0，禁止与其他渲染或录制任务同时计时。需要 Python 3.11+、NumPy、SciPy、Pillow 和已安装的 Metal 开发工具。运行前清掉继承的 `NB_*` 与 `HB_*` 渲染设置，尤其是 `NB_ADAPTIVE_MIN`、`NB_OIDN_DEVICE`。脚本自行检查进程、取工作区的共享锁、释放锁并排除抢占。监听服务只有通过 `quiet.py` 的空闲检查才可与测试共存。启用 `NB_BENCH_STOP_ON_RESET` 后，基准首次发现 GPU 重试就停止。诊断开关 `NB_CORE_DIAGNOSTICS=1` 请求编码器状态，常规测速关闭。
+
+`out` 是工作区的内核报告目录。需要可读的同级 `round1/scenes`、`round1/eq5`、`round1/eq5c`，含原机上结果索引指向的原图、导出的三份 blend、以及 `$out/round10/scenes.sha256`。建议在独立副本中重跑，以免覆盖之前的结果。构建脚本把 Studio 的取景和着色快照 17f802c 放入本工作树的 target，逐文件叠加指定内核，拒绝重用已存在的源码副本。
+
+```sh
+out=../../neoblender-renderer/core
+for name in prev bands diag no_nee replay windows packed focus final v15 verify guarded v16 v17 raycheck v18 v19 split v20
+do
+  case "$name" in
+    prev) rev=6ad6d40 ;;
+    bands|diag|no_nee|replay|windows) rev=3a48599 ;;
+    packed|focus|final|v15) rev=2c12a1a ;;
+    verify|guarded) rev=2665ccf ;;
+    v16|v17|v18|raycheck) rev=a53afef ;;
+    v19) rev=9f90820 ;;
+    split) rev=cdc5ce4 ;;
+    v20) rev=b7a3477 ;;
+  esac
+  bench/core/build_products.sh "$out" "$rev" "$name" || exit 1
+done
+mkdir -p "$out/round13"
+python3 bench/core/product_score.py "$out" baseline
+python3 bench/core/product_control.py "$out"
+python3 bench/core/metal_validate.py "$out" verify
+for mode in profile bands match adjacent replay short
+do
+  python3 bench/core/products.py "$out" "$mode" || exit 1
+done
+python3 bench/core/product_audit.py "$out" concentration
+python3 bench/core/product_score.py "$out" profile
+python3 bench/core/products.py "$out" pilot
+for mode in screen deepen score aux
+do
+  python3 bench/core/product_focus.py "$out" "$mode" || exit 1
+done
+for mode in score15 sweep check shared
+do
+  python3 bench/core/product_final.py "$out" "$mode" || exit 1
+done
+python3 bench/core/product_filters.py "$out" sweep
+python3 bench/core/product_filters.py "$out" score
+python3 bench/core/product_overview.py "$out" round16
+for mode in replay score
+do
+  python3 bench/core/product_raycheck.py "$out" "$mode" || exit 1
+done
+for mode in run score
+do
+  python3 bench/core/product_routes.py "$out" "$mode" || exit 1
+  python3 bench/core/product_split.py "$out" "$mode" || exit 1
+  python3 bench/core/product_flat.py "$out" "$mode" || exit 1
+  python3 bench/core/product_verify.py "$out" "$mode" || exit 1
+  python3 bench/core/product_verify.py "$out" "$mode" tuned || exit 1
+  python3 bench/core/product_verify.py "$out" "$mode" holdout || exit 1
+done
+python3 bench/core/product_budget.py "$out" round16
+python3 bench/core/product_budget.py "$out" round19
+python3 bench/core/product_budget.py "$out" round20
+python3 bench/core/product_budget.py "$out" round21
+python3 bench/core/product_exposure.py "$out" 20
+python3 bench/core/product_exposure.py "$out" 21
+for stage in round19 round20 round21
+do
+  python3 bench/core/product_chart.py "$out" "$stage" || exit 1
+done
+for stage in round18 round19 round20 round21
+do
+  python3 bench/core/product_overview.py "$out" "$stage" || exit 1
+done
+python3 bench/core/sample_cost.py "$out" dark
+for stage in round14 round15 round16 round17 round18 round19 round20 round21
+do
+  python3 bench/core/sample_cost.py "$out" "$stage" || exit 1
+done
+```
+
+- 编译和读取历史数据不占用 GPU。历史基线先选出同时达到原路径 128 spp 三项质量门槛的最快档，再用原路径和 Cycles 在本机重测。热耗时不包括首次管线编译。
+- `no_nee` 只用于测量表面直接光增量。`replay` 与 `windows` 用于重放指定的 Sobol 窗口，`v15` 只测试移除预滤的影响。第十七轮的 v17 只测 OIDN 质量档和单独的辅助通道。上述诊断代码均不进入交付的渲染器。不要从消融图推断成片质量。重放不故意构造越界命令。故障日志和恢复图来自自然发生的故障，不需要再次诱发故障。
+- `NB_CORE_FOCUS` 指定 4 至 96 之间、4 的倍数的首批样本数。需要允许自适应且有足够的总样本数。关闭自适应即可得到固定样本数的参考图。选择掩码依赖已有的样本，不能承诺无偏。`NB_CORE_AUX=clean` 只在新后端、非透射、至少 64 spp、静帧高质量 Metal OIDN 时允许跳过辅助图预滤。手工指定 OIDN 设备或预滤时沿用原规则。这两个选项和旧的玻璃提前收敛实验均默认关闭。
+- 第十三轮 raycheck 在隔离副本里用两个辅助缓冲区记录计数，只重放七组各 2 spp 的样本。不能取这些辅助图做画质对照。`product_pacing.py` 只对已有的长任务记录做离线统计。发现 Hang 后不再重跑原来会触发重置的 8192 spp 压测。第十八轮 v18 在临时源码测试低成本预滤与平面残差。
+- `NB_CORE_AUX=selective` 是第十九轮整帧实验。显式选择 OIDN 高质量、Metal、新内核且不指定 OIDN 设备或预滤时，非透射场景 64 spp 以上用原始辅助图，颜色网络之后对辅助图一致、局部明暗平滑的区域做一次小范围降噪。透射场景 128 spp 以上用平衡档预滤反照率与法线，保持高质量颜色网络。两种情况都不用于局部渲染，低采样按原策略处理。只有本次通过 GPU 生成的结果才应用平面处理，计算失败则保留 OIDN 原图。
+- 从 `cdc5ce4` 起，新后端对适用的长参考图自动选择波前。要求固定采样至少 1024 spp、无分层捕获、无纹理或体积等特殊要求，像素数与工作集预算都符合条件。既有 `NB_WAVEFRONT=0` 或 `1` 的优先级不变。诊断模式仅保留一条本地在途追踪命令，计时不要开。`product_split.py` 在小图验证波前和融合的差异，避免再触发全画幅 8192 spp 故障。
+- `b7a3477` 允许显式请求的短首批采样在常规收敛检查点超过上限时工作。需要 `NB_ADAPTIVE=auto` 或显式的正阈值。固定采样、关闭自适应、显式指定最小采样或未指定首批大小时不触发这个修正。
+- 第十九轮与第二十一轮使用相同的 12 → 144 spp 静帧设置。第二十一轮将构建更新到 `b7a3477` 并固定三个另选的种子 365、2027、7919，保留三张产品使用同一套配置的要求。第二十轮单独测场景特定预算。汇总规则是同一场景只要任一种子未达标，就隐藏对应加速比。用 `python3 bench/core/test_product_reports.py` 在干净检出直接核对已提交的门槛、计时和分派记录，无需 GPU。

@@ -1,0 +1,4 @@
+mode,actual,size,spp,checkpoints,commands,max_ms,changed_pixels,peak
+auto,wavefront,320x180,1024,4,29,11.0433,0,0
+wave,wavefront,320x180,1024,4,29,11.1255,0,0
+fused,fused,320x180,1024,4,171,4.2486,1,1

@@ -1,0 +1,3 @@
+scene,device,spp,seconds,unsegmented_s,same_png,psnr,ssim
+phone_dark,metal,8192,38.381,36.444,False,73.3384,0.999955
+perfume_glass,metal,8192,55.13,53.759,True,160.0,1.0

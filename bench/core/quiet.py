@@ -1,12 +1,15 @@
 """Mac-only benchmark guard. Run from this worktree or set NB_BENCH_LOCK."""
 
+import errno
+import fcntl
 import json
 import os
 import select
 import subprocess
 import sys
+import tempfile
 import time
-from contextlib import closing
+from contextlib import closing, contextmanager
 from pathlib import Path
 
 LOCK = Path(os.getenv("NB_BENCH_LOCK", "../../.gpu-bench.lock")).resolve()
@@ -89,8 +92,8 @@ def wait_for_slot():
                 )
                 queue.control([event], 0, 0)
                 if os.fstat(current.fileno()).st_nlink:
-                    queue.control(None, 1, 5.0)
-                return
+                    return bool(queue.control(None, 1, 1.0))
+                return True
         except FileNotFoundError:
             # A process without the shared lock may still be using the GPU.
             time.sleep(0.25)
@@ -100,9 +103,93 @@ def wait_for_slot():
     time.sleep(1.5)
 
 
+def departed(busy):
+    # Recheck observed renderers when the previous holder releases its lock.
+    # A full second process scan always follows a successful claim. Doing it
+    # twice *after* the wakeup loses every hand-off to tight multi-job loops.
+    for pid, _ in busy:
+        try:
+            os.getpgid(int(pid))
+        except ProcessLookupError:
+            continue
+        except (OSError, ValueError, OverflowError):
+            return False
+        return False
+    return True
+
+
+def owns(file):
+    try:
+        return os.path.samestat(os.fstat(file.fileno()), LOCK.stat()) and LOCK.read_text().strip() == str(
+            os.getpid()
+        )
+    except FileNotFoundError:
+        return False
+
+
+@contextmanager
+def prepared_pid():
+    """Prepare a private locked inode. The shared name is untouched until lease()."""
+    pid = str(os.getpid())
+    # Publishing only after locking prevents a second process from ever
+    # seeing an empty PID file. Never open an existing lock for writing.
+    local = Path("target") if Path("target").is_dir() else Path(".")
+    with tempfile.NamedTemporaryFile(prefix=".bench-", dir=local) as file:
+        file.write((pid + "\n").encode())
+        file.flush()
+        fcntl.flock(file, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        yield file
+
+
+@contextmanager
+def lease(file=None):
+    """Publish the locked PID atomically. A waiter can reuse its private file between attempts."""
+    if file is None:
+        with prepared_pid() as candidate, lease(candidate) as holder:
+            yield holder
+        return
+    pid = str(os.getpid())
+    try:
+        os.link(file.name, LOCK)
+    except OSError as err:
+        if err.errno not in (errno.EEXIST, errno.EXDEV):
+            raise
+        # Across filesystems and for stale PID files use native shlock.
+        # Respect an advisory-only holder as well.
+        if LOCK.exists():
+            try:
+                with LOCK.open("rb") as owner:
+                    fcntl.flock(owner, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    value = owner.read().strip()
+                    if not value.isdigit() or not departed([(value, "")]):
+                        yield None
+                        return
+            except (BlockingIOError, FileNotFoundError):
+                yield None
+                return
+        if subprocess.run(["shlock", "-f", LOCK, "-p", pid], check=False).returncode:
+            yield None
+            return
+        with LOCK.open("rb") as new:
+            fcntl.flock(new, fcntl.LOCK_EX)
+            try:
+                yield new if owns(new) else None
+            finally:
+                if owns(new):
+                    LOCK.unlink()
+        return
+    try:
+        yield file
+    finally:
+        if owns(file):
+            LOCK.unlink()
+
+
 def discard_reason(stderr, test_binary=False):
     if "GPU path tracer unavailable" in stderr:
         return "GPU fallback"
+    if "preserving original OIDN output" in stderr:
+        return "residual filter fallback"
     if "nb: Metal retry " in stderr and not test_binary:
         return "Metal retry"
     return None
@@ -128,6 +215,8 @@ def main(args):
             "NB_CORE_DI",
             "NB_CORE_GRID",
             "NB_CORE_GI",
+            "NB_CORE_PACK",
+            "NB_CORE_DIFFUSE",
             "NB_CORE_RELIGHT",
             "NB_CORE_AUDIT_DIR",
             "NB_ANIM_GPU_PIPELINE",
@@ -137,6 +226,13 @@ def main(args):
             "NB_ADAPTIVE_MIN",
             "NB_DENOISER",
             "NB_WAVEFRONT",
+            "NB_PROFILE_PASSES",
+            "NB_CORE_DIAGNOSTICS",
+            "NB_CORE_BANDS",
+            "NB_REPLAY_OFFSET",
+            "NB_CORE_FOCUS",
+            "NB_CORE_AUX",
+            "NB_BENCH_FILTER",
             "DENOISE",
             "REFERENCE",
             "REF_INDEX",
@@ -153,18 +249,29 @@ def main(args):
     if Path(args[0]).name not in ALLOWED and not Path(args[0]).name.startswith("neoblender_render-"):
         raise ValueError("expected a benchmark binary")
     test_binary = Path(args[0]).name.startswith("neoblender_render-")
+    # Safety investigations must not repeat an incident to get a valid time.
+    # 76 is intentionally distinct from 75 (retry an uncontended job).
+    stop_on_reset = env.get("NB_BENCH_STOP_ON_RESET") == "1"
     deadline_s = max(1, int(env.get("NB_BENCH_TIMEOUT_S", "300")))
+    with prepared_pid() as candidate:
+        return run_guarded(args, env, test_binary, stop_on_reset, deadline_s, candidate)
+
+
+def run_guarded(args, env, test_binary, stop_on_reset, deadline_s, candidate):
     last = None
+    busy = competing()
     while True:
-        busy = competing()
-        if (
-            not busy
-            and subprocess.run(["shlock", "-f", LOCK, "-p", str(os.getpid())], check=False).returncode == 0
-        ):
-            try:
+        if not busy:
+            with lease(candidate) as holder:
                 counters = {}
-                if not competing(counters=counters):
-                    print("clear / shlock", os.getpid(), time.strftime("%FT%T"), file=sys.stderr, flush=True)
+                if holder is not None and not competing(counters=counters) and owns(holder):
+                    print(
+                        "clear / flock + PID",
+                        os.getpid(),
+                        time.strftime("%FT%T"),
+                        file=sys.stderr,
+                        flush=True,
+                    )
                     with subprocess.Popen(
                         args, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True
                     ) as job:
@@ -175,10 +282,25 @@ def main(args):
                                 data, diagnostics = job.communicate(timeout=0.45)
                                 break
                             except subprocess.TimeoutExpired as exc:
-                                reason = discard_reason((exc.stderr or b"").decode(errors="replace"), test_binary)
+                                reason = discard_reason(
+                                    (exc.stderr or b"").decode(errors="replace"), test_binary
+                                )
                                 collisions.extend(competing(job, counters))
+                                if not owns(holder):
+                                    collisions.append(("lock", "changed"))
                                 expired = time.monotonic() >= deadline
-                                if reason or collisions or expired:
+                                # A recovery run verifies the product path. Let it
+                                # finish, but never publish the timing.
+                                if stop_on_reset and reason:
+                                    _, diagnostics = stop_child(job)
+                                    print(
+                                        "DISCARD, stopping on fault",
+                                        reason,
+                                        diagnostics[-800:],
+                                        file=sys.stderr,
+                                    )
+                                    return 76
+                                if reason == "GPU fallback" or collisions or expired:
                                     _, diagnostics = stop_child(job)
                                     print(
                                         "DISCARD",
@@ -189,22 +311,38 @@ def main(args):
                                     return 124 if expired else 75
                         reason = discard_reason(diagnostics, test_binary)
                         if reason:
+                            if reason == "Metal retry" and job.returncode == 0:
+                                for line in data.splitlines():
+                                    try:
+                                        result = json.loads(line)
+                                        print(
+                                            "recovery completed",
+                                            result.get("device"),
+                                            result.get("spp"),
+                                            file=sys.stderr,
+                                        )
+                                    except (ValueError, AttributeError):
+                                        pass
+                            if reason == "Metal retry":
+                                for line in diagnostics.splitlines():
+                                    if any(
+                                        key in line
+                                        for key in ("Metal retry", "Metal encoder status", "Metal failure")
+                                    ):
+                                        print(line[:1024], file=sys.stderr)
                             print("DISCARD", reason, diagnostics[-500:], file=sys.stderr)
-                            return 75
+                            return 76 if stop_on_reset else 75
                         sys.stderr.write(diagnostics)
                         collisions.extend(competing(job, counters))
-                        if collisions:
-                            print("DISCARD collision", collisions[:4], file=sys.stderr)
+                        if collisions or not owns(holder):
+                            print("DISCARD collision or lost lock", collisions[:4], file=sys.stderr)
                             return 75
                         sys.stdout.write(data)
                         return job.returncode
-            finally:
-                if LOCK.read_text().strip() == str(os.getpid()):
-                    LOCK.unlink()
         if last != busy:
             print("waiting", busy, file=sys.stderr, flush=True)
             last = busy
-        wait_for_slot()
+        busy = [] if wait_for_slot() and departed(busy) else competing()
 
 
 if __name__ == "__main__":

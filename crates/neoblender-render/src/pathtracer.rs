@@ -4468,12 +4468,55 @@ impl Output {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum OidnDevice {
     Primary,
     Assist,
     PreferMetal,
+    PreferMetalCleanGuides,
+    PreferMetalPlane,
+    PreferMetalBalancedGuides,
     Edit,
+}
+
+// Only opt-in, high-quality Metal stills select these guide policies.
+// Let explicit controls and low sample counts keep the existing plan.
+fn still_guide_policy(transmission: bool, spp: u32, mode: Option<&str>, explicit: bool, full: bool) -> OidnDevice {
+    if explicit || spp < 64 {
+        return OidnDevice::PreferMetal;
+    }
+    match (mode, transmission) {
+        (Some("clean"), false) => OidnDevice::PreferMetalCleanGuides,
+        (Some("selective"), false) if full => OidnDevice::PreferMetalPlane,
+        (Some("selective"), true) if full && spp >= 128 => OidnDevice::PreferMetalBalancedGuides,
+        _ => OidnDevice::PreferMetal,
+    }
+}
+
+#[test]
+fn still_guides_require_opt_in_and_respect_explicit_controls() {
+    use OidnDevice::*;
+    for glass in [true, false] {
+        for n in [1, 63, 64, 127, 128, 8192] {
+            for mode in [None, Some("full"), Some("clean"), Some("selective"), Some("unknown")] {
+                for full in [true, false] {
+                    assert_eq!(still_guide_policy(glass, n, mode, true, full), PreferMetal);
+                    let policy = still_guide_policy(glass, n, mode, false, full);
+                    let eligible = mode == Some("selective") && n >= 64 && full;
+                    assert_eq!(
+                        policy == PreferMetalCleanGuides,
+                        mode == Some("clean") && !glass && n >= 64
+                    );
+                    assert_eq!(policy == PreferMetalBalancedGuides, eligible && glass && n >= 128);
+                    assert_eq!(policy == PreferMetalPlane, eligible && !glass);
+                    assert!(matches!(
+                        policy,
+                        PreferMetal | PreferMetalCleanGuides | PreferMetalPlane | PreferMetalBalancedGuides
+                    ));
+                }
+            }
+        }
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -4549,7 +4592,14 @@ fn finish_hdr(
             let policy = if output != Output::Still && device == "metal" {
                 OidnDevice::Edit
             } else if device == "metal" && choice == Denoiser::OidnQuality && crate::renderer_core_enabled() {
-                OidnDevice::PreferMetal
+                still_guide_policy(
+                    transmissive,
+                    spp,
+                    neoblender_ir::envvar::var("CORE_AUX").as_deref().ok(),
+                    neoblender_ir::envvar::var_os("OIDN_PREFILTER").is_some()
+                        || neoblender_ir::envvar::var_os("OIDN_DEVICE").is_some(),
+                    win.w == win.film_w && win.h == win.film_h,
+                )
             } else if device != "metal" || spp <= GPU_DENOISE_MAX_SPP {
                 OidnDevice::Assist
             } else {
@@ -4580,6 +4630,16 @@ fn finish_hdr(
                     opts.denoise_scale
                         .unwrap_or_else(|| crate::denoiser::oidn_autoexposure(wu, h as usize, &color)),
                 );
+                #[cfg(target_os = "macos")]
+                let v = if policy == OidnDevice::PreferMetalPlane && on == "metal" {
+                    let mut v = v;
+                    if let Err(e) = crate::metal_pt::smooth_plane(w, h, &mut v, &albedo, &normal) {
+                        eprintln!("nb: {e}, preserving original OIDN output");
+                    }
+                    v
+                } else {
+                    v
+                };
                 out = Some(v);
             }
         }

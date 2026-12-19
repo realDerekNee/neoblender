@@ -1,0 +1,3 @@
+scene,compared_to,restart_spp,device,psnr,ssim,peak,pixels_changed,speed_valid
+phone_dark_8192spp.png,same_build,5200,metal,100.7865,1.0,1,14,False
+phone_dark_8192spp.png,unsegmented,5200,metal,73.3368,0.999955,1,8190,False

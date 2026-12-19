@@ -1,0 +1,11 @@
+stage,setting,cap,linear_max_gt,linear_max_le,pixels,ssim_delta_ppm
+round14,p8_quality,192,-1,0,402586,93.237
+round14,p8_quality,192,0,0.0001,246186,478.971
+round14,p8_quality,192,0.0001,0.001,165798,-2819.337
+round14,p8_quality,192,0.001,0.003,24275,-314.91
+round14,p8_quality,192,0.003,inf,70791,43.64
+round14,s16_quality,192,-1,0,402586,97.582
+round14,s16_quality,192,0,0.0001,246186,550.734
+round14,s16_quality,192,0.0001,0.001,165798,-1922.215
+round14,s16_quality,192,0.001,0.003,24275,-153.276
+round14,s16_quality,192,0.003,inf,70791,100.489

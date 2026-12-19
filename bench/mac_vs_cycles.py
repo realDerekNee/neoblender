@@ -47,12 +47,38 @@ def retry(fn, what, tries=3):
             time.sleep(10)
 
 
-def metal_run(*args):
-    """Reject a fallback, a recovered timing or a stale benchmark executable."""
-    text = nv.sh(*args)
-    rows = nv.jsonl(text)
-    if not rows or any(r.get("device") != "metal" for r in rows) or "nb: Metal retry " in text:
-        raise RuntimeError("unclean Metal sample, retrying " + text[-220:])
+def metal_run(cmd, env=None):
+    """Report the actual fault first: retry() prints only the first line."""
+    def fault(text):
+        for line in text.splitlines():
+            if "nb: Metal retry " in line or "GPU benchmark failed before CPU fallback" in line:
+                return line.strip()
+        return None
+
+    try:
+        text = nv.sh(cmd, env)
+    except RuntimeError as exc:
+        reason = fault(str(exc))
+        if reason:
+            raise RuntimeError(reason) from exc
+        raise
+    reason = fault(text)
+    if reason:
+        raise RuntimeError(reason)
+    try:
+        rows = nv.jsonl(text)
+    except json.JSONDecodeError as exc:
+        raise RuntimeError("malformed Metal benchmark result") from exc
+    if not rows:
+        raise RuntimeError("empty Metal benchmark result")
+    for row in rows:
+        if row.get("device") != "metal":
+            raise RuntimeError(f"expected Metal, got {row.get('device')} at {row.get('spp')} spp")
+    if len(cmd) >= 6 and cmd[1] == "still":
+        expected = [(int(cmd[3]), int(cmd[4]), int(n)) for n in str(cmd[5]).split(",")]
+        actual = [(r.get("w"), r.get("h"), r.get("spp")) for r in rows]
+        if actual != expected:
+            raise RuntimeError(f"wrong Metal sweep rows: {actual}, wanted {expected}")
     return text
 
 
@@ -64,6 +90,28 @@ def cycles_rows(cmd):
     if not rows:
         raise RuntimeError("no CYCLESJSON from Blender: " + "\n".join(text.splitlines()[-8:]))
     return rows
+
+
+def metal_image(row, w, h):
+    return (row.get("device") == "metal" and row.get("w") == w and row.get("h") == h
+            and isinstance(row.get("png"), str) and Path(row["png"]).is_file())
+
+
+def raw_reference(row, w, h, spp):
+    return row.get("spp") == spp and row.get("denoise") is False and metal_image(row, w, h)
+
+
+def validate_cached_metal(scene, record):
+    """A report-only invocation must not re-admit stale CPU fallbacks."""
+    ref = record["ref"]
+    w, h = ref["w"], ref["h"]
+    if not raw_reference(record["nbref"], w, h, ref["spp"]):
+        raise RuntimeError(f"{scene}: need a matching raw Metal reference, rerun nbref")
+    for key, rows in record.items():
+        if key.startswith("nb_") and isinstance(rows, list):
+            for row in rows:
+                if not metal_image(row, w, h):
+                    raise RuntimeError(f"{scene}: invalid cached Metal image in {key} at {row.get('spp')} spp")
 
 
 def nb_env(env, den, adaptive="0"):
@@ -135,9 +183,7 @@ def main():
     if "nbref" in stages:
         for s in scenes:
             prior = res.get(s, {}).get("nbref", {})
-            if (prior.get("spp") == a.ref_spp and prior.get("device") == "metal" and
-                    prior.get("w") == W and prior.get("h") == H and not prior.get("denoise")
-                    and prior.get("png") and Path(prior["png"]).is_file() and "redo" not in stages):
+            if raw_reference(prior, W, H, a.ref_spp) and "redo" not in stages:
                 continue
             txt = retry(lambda: metal_run([GB, "still", STILLS[s], W, H, a.ref_spp, 1, out / "nbref"],
                                       dict(nb_env(env, "auto"), DENOISE="0")), f"nbref {s}")
@@ -206,6 +252,7 @@ def report(out, res, scenes, a):
         r = res.get(s, {})
         if "nbref" not in r or "ref" not in r:
             continue
+        validate_cached_metal(s, r)
         own_nb, own_cy = r["nbref"]["png"], r["ref"]["png"]
         nb_curves, cy_curves = {}, {}
         for k, v in r.items():

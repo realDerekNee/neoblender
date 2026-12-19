@@ -1,0 +1,3 @@
+baseline,spp,device,seconds,unequal_pixels,max_code,psnr,ssim,edge_db,outliers
+round10,8192,metal,,5,1,104.76593,1.0,95.55774,0
+eq5,8192,metal,,6,1,104.76593,1.0,95.55873,0

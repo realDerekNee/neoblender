@@ -1,0 +1,10 @@
+edit,variant,psnr,ssim
+0,previous,45.9146,0.99764
+0,preview,43.8971,0.996824
+0,quality,45.9061,0.99761
+1,previous,46.1621,0.997702
+1,preview,43.9486,0.996752
+1,quality,46.1595,0.997681
+2,previous,46.2295,0.997883
+2,preview,43.7262,0.997013
+2,quality,46.2222,0.997867

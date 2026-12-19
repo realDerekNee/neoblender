@@ -41,7 +41,7 @@ def quality(a, b):
     return (round(-10 * math.log10(max(err, 1e-16)), 4), round(float(sim[3:-3, 3:-3].mean()), 6))
 
 
-def sheet(dest, header, rows):
+def sheet(dest, header, rows, *, view="AgX"):
     first = Image.open(rows[0][0][0])
     w, h = first.size
     cols = len(rows[0])
@@ -58,7 +58,8 @@ def sheet(dest, header, rows):
         + str(w)
         + " × "
         + str(h)
-        + "     ·     AgX",
+        + "     ·     "
+        + view,
         font=font(16),
         fill="#97adc3",
     )
