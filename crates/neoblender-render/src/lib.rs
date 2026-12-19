@@ -73,8 +73,9 @@ pub use outline::{compare_reference, decode_reference, Align, CompareOptions, Co
 pub use pathtracer::render_pathtrace_gpu_only;
 pub use pathtracer::{
     denoise_metal_nn, gpu_device_name, leave_persistent, prepare_persistent, prepare_resident, prewarm_gpu,
-    render_pathtrace, render_pathtrace_with_stats, AnimRenderStats, AnimSequenceRenderer, PathTraceOptions,
-    PathTraceStats, PixelRect, Progressive, ProgressiveCamera, RenderDevice, BLENDER_SPP, PREVIEW_SPP,
+    quality_samples, render_pathtrace, render_pathtrace_with_stats, AnimRenderStats, AnimSequenceRenderer,
+    PathTraceOptions, PathTraceStats, PixelRect, Progressive, ProgressiveCamera, RenderDevice, BLENDER_SPP, FINAL_SPP,
+    PREVIEW_SPP,
 };
 pub use procedural::{eval_environment, eval_material_albedo, eval_material_roughness};
 pub use studio::{render_filmstrip, render_studio, StudioOptions, StudioView};

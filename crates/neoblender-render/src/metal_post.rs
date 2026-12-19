@@ -163,15 +163,37 @@ impl MetalPost {
         copy(&self.current[1], &frame.albedo);
         copy(&self.current[2], &frame.normal);
         copy(&self.current[3], &frame.depth);
+        self.submit_frame(cam, true, 0.)
+    }
+
+    /// The bidirectional filter already resolved the HDR frame. Avoid a
+    /// second temporal blend, uploading guides or another history rotation.
+    pub(crate) fn display_only(
+        &mut self,
+        hdr: &[[f32; 3]],
+        cam: CameraFrame,
+        vignette: f32,
+    ) -> Result<ImageBuffer, String> {
+        if hdr.len() != self.width as usize * self.height as usize {
+            return Err("invalid display size".into());
+        }
+        copy(&self.current[0], hdr);
+        self.submit_frame(cam, false, vignette)
+    }
+
+    fn submit_frame(&mut self, cam: CameraFrame, temporal: bool, vignette: f32) -> Result<ImageBuffer, String> {
+        let npx = self.width as usize * self.height as usize;
         let prev = self.prev_cam.unwrap_or(cam);
+        let mut display = self.display;
+        display[2] = vignette;
         let p = Params {
             current: cam.into(),
             previous: prev.into(),
             size: [self.width, self.height, self.lut_size, self.prev_cam.is_some() as u32],
-            flags: [(prev == cam) as u32, 1, 0, 0],
+            flags: [(prev == cam) as u32, temporal as u32, 0, 0],
             gamut: self.gamut,
             logs: self.logs,
-            display: self.display,
+            display,
         };
         let cb = self.queue.commandBuffer().ok_or("post command buffer")?;
         let enc = cb.computeCommandEncoder().ok_or("post encoder")?;
@@ -218,6 +240,9 @@ impl MetalPost {
                 npx * 4,
             )
         };
+        if !temporal {
+            return Ok(image);
+        }
         std::mem::swap(&mut self.out, &mut self.previous[0]);
         for i in 1..4 {
             std::mem::swap(&mut self.current[i], &mut self.previous[i]);

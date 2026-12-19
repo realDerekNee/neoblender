@@ -99,6 +99,15 @@ source code or text was copied.
 angelo (<https://github.com/call-me-sensei-app/angelo>) is Copyright Hyperbond Studio Pte. Ltd. (Call Me Sensei)
 and, as a whole, licensed under the GNU General Public License, version 3 or later.
 
+## Rattle ordinary-scene checker
+
+Copyright 2026 Anthropic PBC, Apache License 2.0 (https://github.com/anthropics/rattle).
+Lint's `Z_FIGHT` (flush, same-facing faces of two objects with different materials) and `CAMERA_INSIDE` (the camera
+inside a closed solid) in `crates/neoblender-kernel/src/lint.rs` follow the design of the conditions Rattle's verified
+ray tracer requires of an "ordinary" scene (`rattle/examples/ray_tracer/equation/specs/Ordinary.antt` and the checker
+in `rattle/examples/ray_tracer/ordinary/src/lib.rt`): shapes that share an exposed face must have one material, and
+the camera must be outside every shape. Only the design was borrowed; NeoBlender's implementation is its own, built on
+its existing BVH, winding-number and contact-graph code, and no Rattle source code was copied or translated.
 ## Rattle ray tracer
 
 Copyright 2026 Anthropic PBC. This product includes software developed at Anthropic PBC.

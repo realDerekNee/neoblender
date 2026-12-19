@@ -66,8 +66,13 @@ def jsonl(txt, prefix=""):
 
 
 def cycles(blend, args):
-    txt = sh([BLENDER, "-b", blend, "--python", CYC, "--", json.dumps(args)])
-    return jsonl(txt, "CYCLESJSON ")
+    # A script error exits non-zero (Blender's default is 0), and no result row is an error too: both raise with
+    # Blender's last lines, so a caller's retry runs it again.
+    txt = sh([BLENDER, "-b", "--python-exit-code", "1", blend, "--python", CYC, "--", json.dumps(args)])
+    rows = jsonl(txt, "CYCLESJSON ")
+    if not rows:
+        raise RuntimeError("no CYCLESJSON from Blender: " + "\n".join(txt.splitlines()[-8:]))
+    return rows
 
 
 def load(p):

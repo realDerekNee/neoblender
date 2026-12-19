@@ -2996,10 +2996,12 @@ kernel void history_merge(constant Params &P [[buffer(0)]], constant Params &Q [
             hist_c[idx] = float4(fresh_avg, fresh_n);
             need_refine = !glass_prefix_stable(P, Q, tris, triv, old_triv, mats, old_hits, old_hist_c,
                 acc_c, acc_a, acc_n, guards, config2.z, idx, h, d, fresh_avg, fresh_n);
-        } else if (h.hit && (any(P.eye.xyz != Q.eye.xyz) || any(P.fwd.xyz != Q.fwd.xyz)) &&
+        } else if (h.hit && (any(P.eye.xyz != Q.eye.xyz) || any(P.fwd.xyz != Q.fwd.xyz)
+                             || (fresh_n == 3.f && config.w != 0u && config2.x == 1u)) &&
                    mats[tris[h.tri].mat].base.w < .45f && is_zero(mats[tris[h.tri].mat].emis.xyz)) {
-            // The edge and non-edge cases both reject history on these
-            // view-dependent hits. Skip nine guide reads and reprojection.
+            // Keep the complete sampling block on low-roughness surfaces
+            // when a moving camera settles. Letting individual pixels skip
+            // the fourth path on a new stationary frame causes visible speckle.
             hist_c[idx] = float4(fresh_avg, fresh_n);
             need_refine = config.w != 0u;
         } else {

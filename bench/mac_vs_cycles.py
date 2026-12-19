@@ -82,6 +82,16 @@ def metal_run(cmd, env=None):
     return text
 
 
+def cycles_rows(cmd):
+    """A Blender run's CYCLESJSON rows; none (a script error, e.g. rejected chunks after a GPU reset) raises with
+    Blender's last lines, so `retry` runs it again (finished chunks are kept)."""
+    text = nv.sh(cmd)
+    rows = nv.jsonl(text, "CYCLESJSON ")
+    if not rows:
+        raise RuntimeError("no CYCLESJSON from Blender: " + "\n".join(text.splitlines()[-8:]))
+    return rows
+
+
 def metal_image(row, w, h):
     return (row.get("device") == "metal" and row.get("w") == w and row.get("h") == h
             and isinstance(row.get("png"), str) and Path(row["png"]).is_file())
@@ -164,9 +174,9 @@ def main():
             png = out / "ref" / f"{s}_cycles_{a.ref_spp}spp.png"
             job = dict(out=str(png), w=W, h=H, spp=a.ref_spp, chunk=a.ref_chunk, device=a.cyc_device,
                        work=str(out / "ref_chunks" / s), pause_file=str(out / "PAUSE"))
-            r = retry(lambda: nv.jsonl(nv.sh([nv.BLENDER, "-b", out / "blend" / f"{s}.blend", "--python",
-                                              ROOT / "bench" / "cycles_ref_chunked.py", "--", json.dumps(job)]),
-                                       "CYCLESJSON "), f"ref {s}", tries=6)
+            r = retry(lambda: cycles_rows([nv.BLENDER, "-b", "--python-exit-code", "1", out / "blend" / f"{s}.blend",
+                                           "--python", ROOT / "bench" / "cycles_ref_chunked.py", "--",
+                                           json.dumps(job)]), f"ref {s}", tries=6)
             res.setdefault(s, {})["ref"] = r[0]
             print("ref", s, round(r[0]["first_ms"]), flush=True)
             save()

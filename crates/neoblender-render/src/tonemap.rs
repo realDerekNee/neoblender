@@ -15,6 +15,9 @@ use std::sync::OnceLock;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ViewTransform {
     AgX,
+    /// AgX with the "punchy" look: more contrast and saturation on AgX's display-encoded output (CDL power 1.35,
+    /// saturation 1.4, the look of the widely used AgX reference shaders), for product and advertising stills.
+    AgXPunchy,
     Standard,
     AcesThree,
     Neutral,
@@ -33,6 +36,7 @@ impl ViewTransform {
     pub fn from_str_loose(s: &str) -> Option<Self> {
         match s.to_ascii_lowercase().as_str() {
             "agx" => Some(Self::AgX),
+            "agx-punchy" | "agx_punchy" | "punchy" => Some(Self::AgXPunchy),
             "standard" | "srgb" | "none" => Some(Self::Standard),
             "aces-three" => Some(Self::AcesThree),
             "neutral" => Some(Self::Neutral),
@@ -449,19 +453,43 @@ pub fn display_encode(c: [f32; 3], view: ViewTransform, exposure_stops: f32) -> 
         }),
         ViewTransform::AgX => match LUT.get_or_init(load_lut) {
             Some(lut) => {
-                let e = mat3(&REC709_TO_EGAMUT, c);
-                let floor = LOG2_MIN.exp2();
-                let l = [
-                    ((e[0].max(floor)).log2() - LOG2_MIN) / (LOG2_MAX - LOG2_MIN),
-                    ((e[1].max(floor)).log2() - LOG2_MIN) / (LOG2_MAX - LOG2_MIN),
-                    ((e[2].max(floor)).log2() - LOG2_MIN) / (LOG2_MAX - LOG2_MIN),
-                ];
-                let o = lut.tetra(l);
+                let o = agx_base_encoded(lut, c);
                 [rec1886_to_srgb(o[0]), rec1886_to_srgb(o[1]), rec1886_to_srgb(o[2])]
             }
             None => agx_analytic(c),
         },
+        ViewTransform::AgXPunchy => match LUT.get_or_init(load_lut) {
+            Some(lut) => {
+                let o = punchy(agx_base_encoded(lut, c));
+                [rec1886_to_srgb(o[0]), rec1886_to_srgb(o[1]), rec1886_to_srgb(o[2])]
+            }
+            // The analytic fit returns sRGB-encoded values: close enough to Rec.1886 for the look.
+            None => punchy(agx_analytic(c)),
+        },
     }
+}
+
+/// AgX Base output (Rec.1886-encoded, 0..1) of scene-linear Rec.709 `c`.
+#[inline]
+fn agx_base_encoded(lut: &AgxLut, c: [f32; 3]) -> [f32; 3] {
+    let e = mat3(&REC709_TO_EGAMUT, c);
+    let floor = LOG2_MIN.exp2();
+    let l = [
+        ((e[0].max(floor)).log2() - LOG2_MIN) / (LOG2_MAX - LOG2_MIN),
+        ((e[1].max(floor)).log2() - LOG2_MIN) / (LOG2_MAX - LOG2_MIN),
+        ((e[2].max(floor)).log2() - LOG2_MIN) / (LOG2_MAX - LOG2_MIN),
+    ];
+    lut.tetra(l)
+}
+
+/// The "punchy" AgX look on display-encoded values: ASC CDL power 1.35, then saturation 1.4 about Rec.709 luma.
+#[inline]
+fn punchy(o: [f32; 3]) -> [f32; 3] {
+    const POWER: f32 = 1.35;
+    const SAT: f32 = 1.4;
+    let p = o.map(|v| v.clamp(0.0, 1.0).powf(POWER));
+    let luma = 0.2126 * p[0] + 0.7152 * p[1] + 0.0722 * p[2];
+    p.map(|v| (luma + SAT * (v - luma)).clamp(0.0, 1.0))
 }
 
 #[inline]

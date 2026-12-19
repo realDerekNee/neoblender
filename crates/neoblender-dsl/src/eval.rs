@@ -5,8 +5,10 @@ use neoblender_kernel::*;
 use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
 
+mod images;
 mod placement;
 mod resources;
+mod shot;
 use placement::Support;
 
 #[derive(Debug, Clone)]
@@ -322,6 +324,9 @@ pub struct SceneSession {
     /// line of that `env` call, for errors raised after the script.
     sky_sun: Option<String>,
     sky_line: usize,
+    /// Shots put every light of their preset in at its own power, dormant ones included and `balance=` ignored: the
+    /// capture a light sheet relights into each balance ([`Self::set_shot_capture`]).
+    shot_capture: bool,
 }
 
 /// A `light_sun` placed by place and time; see [`SceneSession::settle_sun_and_sky`].
@@ -348,6 +353,13 @@ enum ManagedLight {
         call: &'static str,
         placement: EffectPlacement,
         line: usize,
+    },
+    /// `shot(...)`: lights, backdrop and depth of field of a designed shot; `hidden` are the script's own floors it
+    /// hid at the last resolution (shown again before the next one).
+    Shot {
+        spec: Box<neoblender_kernel::shot::ShotSpec>,
+        line: usize,
+        hidden: Vec<String>,
     },
 }
 
@@ -402,7 +414,26 @@ impl SceneSession {
             geo_suns: BTreeMap::new(),
             sky_sun: None,
             sky_line: 0,
+            shot_capture: false,
         }
+    }
+
+    /// Light-sheet capture: shots evaluated after this put every preset light in at its own power (dormant ones
+    /// included, `balance=` ignored); [`Self::shot_specs`] with `neoblender_kernel::shot::balance_gains` gives each
+    /// balance's gains on that capture.
+    pub fn set_shot_capture(&mut self, on: bool) {
+        self.shot_capture = on;
+    }
+
+    /// The shots of the scene, in call order.
+    pub fn shot_specs(&self) -> Vec<neoblender_kernel::shot::ShotSpec> {
+        self.managed_lights
+            .iter()
+            .filter_map(|m| match m {
+                ManagedLight::Shot { spec, .. } => Some((**spec).clone()),
+                _ => None,
+            })
+            .collect()
     }
 
     /// Warnings collected since the last reset (e.g. what `load()` could not import), in order.
@@ -639,6 +670,7 @@ impl SceneSession {
             let mut fresh = SceneSession::new();
             fresh.snapshots = std::mem::take(&mut self.snapshots);
             fresh.last_summary = self.last_summary.clone();
+            fresh.shot_capture = self.shot_capture;
             std::mem::replace(self, fresh)
         } else if appearance {
             // None of these operations can touch geometry or helper variables. Retain those
@@ -755,10 +787,32 @@ impl SceneSession {
         if self.managed_lights.is_empty() {
             return Ok(());
         }
-        let ev = evaluate_frame(&self.scene, self.scene.timeline.start_frame as f64);
+        let mut ev = evaluate_frame(&self.scene, self.scene.timeline.start_frame as f64);
+        // Shots first: their camera depth of field and backdrop are part of the scene the other lights see.
+        let shots: Vec<(usize, neoblender_kernel::shot::ShotSpec, usize, Vec<String>)> = self
+            .managed_lights
+            .iter()
+            .enumerate()
+            .filter_map(|(i, m)| match m {
+                ManagedLight::Shot { spec, line, hidden } => Some((i, (**spec).clone(), *line, hidden.clone())),
+                _ => None,
+            })
+            .collect();
+        if !shots.is_empty() {
+            for (i, spec, line, hidden) in shots {
+                let now = self
+                    .resolve_one_shot(&ev, &spec, &hidden)
+                    .map_err(|e| format!("L{line}: shot(\"{}\"): {e}", spec.preset.name))?;
+                if let ManagedLight::Shot { hidden, .. } = &mut self.managed_lights[i] {
+                    *hidden = now;
+                }
+            }
+            ev = evaluate_frame(&self.scene, self.scene.timeline.start_frame as f64);
+        }
         let mut resolved: Vec<Light> = Vec::new();
         for m in &self.managed_lights {
             match m {
+                ManagedLight::Shot { .. } => {}
                 ManagedLight::Rig { spec, line } => resolved.extend(
                     resolve_light_rig(&self.scene, &ev, spec)
                         .map_err(|e| format!("L{line}: light_rig(id=\"{}\"): {e}", spec.id))?,
@@ -1069,6 +1123,15 @@ impl SceneSession {
                 let mine = own == id;
                 owned |= mine;
                 !mine
+            }
+            ManagedLight::Shot { spec, .. } => {
+                if let Some(l) = spec.preset.lights.iter().find(|l| spec.light_id(l.role) == id) {
+                    if !spec.dropped.iter().any(|d| d == l.role) {
+                        spec.dropped.push(l.role.to_string());
+                        owned = true;
+                    }
+                }
+                true
             }
         });
         if owned {
@@ -2298,7 +2361,8 @@ impl SceneSession {
                     camera_background_map: None,
                     raster_fog: None,
                     raster_lighting: None,
-                    bloom: None,
+                    // A shot's grade (bloom, view, exposure) is not part of the world: `env(...)` keeps it.
+                    bloom: self.scene.environment.bloom.clone(),
                     fog_density: fog_density.max(0.0),
                     fog_color,
                     fog_anisotropy,
@@ -2306,6 +2370,7 @@ impl SceneSession {
                     haze,
                     // `look(...)` and `env(...)` are independent: either may come first.
                     look: self.scene.environment.look,
+                    grade: self.scene.environment.grade.clone(),
                 };
                 Ok(Value::Unit)
             }
@@ -2643,6 +2708,7 @@ impl SceneSession {
                 Ok(Value::Unit)
             }
             "light_rig" => self.light_rig(&a),
+            "shot" => self.shot(&a),
 
             // === Cameras (with Smart Auto-Framing!) ===
             "cam" | "camera" => {
@@ -3172,6 +3238,7 @@ impl SceneSession {
                     "light_point",
                     "light_spot",
                     "light_rig",
+                    "shot",
                     "look",
                     "cam",
                     "anim",
@@ -3373,7 +3440,18 @@ impl SceneSession {
                     part.support = None;
                 }
             }
-            "mat" | "material" => part.material_id = self.material_binding(&a, true)?,
+            "mat" | "material" => {
+                part.material_id = self.material_binding(&a, true)?;
+                // A picture on the part (image=): UVs from the part's shape, unless a named textured material comes
+                // back onto a mesh that already has them.
+                let textured = self.scene.materials.get(&part.material_id).is_some_and(|m| {
+                    m.maps.as_ref().is_some_and(|mp| mp.base_color.is_some() || mp.emissive.is_some())
+                });
+                if a.kw.contains_key("image") || (textured && part.mesh.uvs.len() != part.mesh.positions.len()) {
+                    let mode = a.str_or(99, "project", "auto")?;
+                    images::project_uvs(&mut part.mesh, &mode)?;
+                }
+            }
             "attach" => {
                 let spec = a.str_or(0, "bone", "")?;
                 let (rig_id, bone_name) = if let Some((r, b)) = spec.split_once('.') {

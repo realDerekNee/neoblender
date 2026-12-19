@@ -302,6 +302,10 @@ impl SceneSession {
             mat.alpha = v.as_f64("alpha")? as f32;
             customized = true;
         }
+        if let Some(v) = a.kw.get("image") {
+            super::images::attach_image(&mut mat, &v.as_str("image")?)?;
+            customized = true;
+        }
         if let Some(tv) = a.kw.get("tex") {
             let tname = tv.as_str("tex")?;
             let sc = a.f64_or(99, "scale", 4.0)? as f32;

@@ -178,11 +178,13 @@ pub fn tool_schemas() -> Value {
         },
         {
             "name": "nb_render",
-            "description": "Render studio preview, 3x3 animation filmstrip w/ trails, pure-Rust PBR path trace + denoiser, Blender Cycles/EEVEE GPU render, SVG blueprint, or MP4 video.",
+            "description": "Render studio preview, 3x3 animation filmstrip w/ trails, pure-Rust PBR path trace + denoiser, shot() preset sheet, Blender Cycles/EEVEE GPU render, SVG blueprint, or MP4 video.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
-                    "mode": { "type": "string", "enum": ["quad", "iso", "cam", "front", "right", "left", "back", "top", "filmstrip", "pathtrace", "cycles", "eevee", "mp4", "svg"] },
+                    "mode": { "type": "string", "enum": ["quad", "iso", "cam", "front", "right", "left", "back", "top", "filmstrip", "pathtrace", "shots", "relight", "cycles", "eevee", "mp4", "svg"] },
+                    "gains": { "type": "object", "description": "relight: light id -> gain or [r,g,b]" },
+                    "quality": { "type": "string", "enum": ["draft", "preview", "final"] },
                     "wireframe": { "type": "boolean", "description": "Edge overlay for studio views (default false)" },
                     "out": { "type": "string", "description": "Output file path (omitted -> inline PNG)" },
                     "width": { "type": "integer" },
@@ -531,12 +533,29 @@ fn dispatch_tool(
             let mode = args.get("mode").and_then(|v| v.as_str()).unwrap_or("quad");
             let w = args.get("width").and_then(|v| v.as_u64()).unwrap_or(512) as u32;
             let h = args.get("height").and_then(|v| v.as_u64()).unwrap_or(512) as u32;
-            let samples_arg = args.get("samples").and_then(|v| v.as_u64()).map(|v| v as u32);
+            let quality = args.get("quality").and_then(|v| v.as_str());
+            let quality_spp = match quality {
+                Some(q) => Some(
+                    neoblender_render::quality_samples(q)
+                        .ok_or_else(|| format!("quality '{q}': use draft, preview or final"))?,
+                ),
+                None => None,
+            };
+            let samples_arg = args
+                .get("samples")
+                .and_then(|v| v.as_u64())
+                .map(|v| v as u32)
+                .or(quality_spp);
             let samples = samples_arg.unwrap_or(if mode == "pathtrace" {
                 neoblender_render::PREVIEW_SPP
+            } else if mode == "shots" {
+                neoblender_render::quality_samples("draft").unwrap_or(4)
             } else {
                 neoblender_render::BLENDER_SPP
             });
+            // The scene's grade (from shot(...)) unless the call names a view transform or an exposure.
+            let (view, exposure) = crate::studio_shots::display_settings(&session.scene, None, None)?;
+            crate::studio_shots::prefer_core();
             let frame = args
                 .get("frame")
                 .and_then(|v| v.as_f64())
@@ -591,6 +610,82 @@ fn dispatch_tool(
                     }
                     Ok(content)
                 }
+                "relight" => {
+                    // Light gains on the session's last light-grouped capture: one trace, then milliseconds per edit.
+                    let mut gains = std::collections::BTreeMap::new();
+                    if let Some(g) = args.get("gains").and_then(|v| v.as_object()) {
+                        for (k, v) in g {
+                            let rgb = match v {
+                                Value::Number(n) => {
+                                    let x = n.as_f64().unwrap_or(1.0) as f32;
+                                    [x, x, x]
+                                }
+                                Value::Array(a) if a.len() == 3 => {
+                                    let f = |i: usize| a[i].as_f64().unwrap_or(1.0) as f32;
+                                    [f(0), f(1), f(2)]
+                                }
+                                _ => return Err(format!("gains.{k}: a number or [r, g, b]")),
+                            };
+                            gains.insert(k.clone(), rgb);
+                        }
+                    }
+                    let opts = PathTraceOptions {
+                        width: w,
+                        height: h,
+                        samples,
+                        denoise,
+                        view,
+                        exposure,
+                        ..PathTraceOptions::default()
+                    };
+                    let (img, groups, traced, ms) = crate::studio_shots::relight(&session.scene, frame, &opts, &gains)?;
+                    let png = img.encode_png();
+                    let text = format!(
+                        "Relit in {:.0} ms{} ({}x{}, {} spp). Light groups: {}. Gains multiply each group's light (0 = off); a preview of the edit — keep it with shot(..., key=) or the lights' energy.",
+                        ms,
+                        if traced { format!(" after a {:.0} ms capture", t0.elapsed().as_secs_f64() * 1000.0 - ms) } else { String::new() },
+                        w, h, samples,
+                        groups.join(", ")
+                    );
+                    if let Some(p) = out_path {
+                        std::fs::write(p, &png).map_err(|e| format!("write png: {}", e))?;
+                        Ok(vec![json!({"type":"text","text":format!("{text}\nSaved to {p}")})])
+                    } else {
+                        let b64 = base64::engine::general_purpose::STANDARD.encode(png);
+                        Ok(vec![
+                            json!({"type":"text","text":text}),
+                            json!({"type":"image","data":b64,"mimeType":"image/png"}),
+                        ])
+                    }
+                }
+                "shots" => {
+                    let presets = crate::studio_shots::parse_presets(
+                        args.get("presets").and_then(|v| v.as_str()).unwrap_or("all"),
+                    )?;
+                    let cols = if presets.len() > 4 { 3 } else { 2 };
+                    let (cw, ch) = (
+                        args.get("width").and_then(|v| v.as_u64()).unwrap_or(480) as u32,
+                        args.get("height").and_then(|v| v.as_u64()).unwrap_or(270) as u32,
+                    );
+                    let (sheet, cells) = crate::studio_shots::contact_sheet(session, &presets, cw, ch, samples, cols)?;
+                    let png = sheet.encode_png();
+                    let ms = t0.elapsed().as_secs_f64() * 1000.0;
+                    let order: Vec<String> = cells.iter().map(|c| format!("{} ({:.0} ms)", c.preset, c.ms)).collect();
+                    let text = format!(
+                        "Shot presets, left to right, top to bottom: {} ({}x{} each, {} spp, {:.0} ms). Pick one and add `shot(\"<preset>\", subject=...)` to the scene.",
+                        order.join(", "), cw, ch, samples, ms
+                    );
+                    if let Some(p) = out_path {
+                        std::fs::write(p, &png).map_err(|e| format!("write png: {}", e))?;
+                        Ok(vec![json!({"type":"text","text":format!("{text}\nSaved to {p}")})])
+                    } else {
+                        let b64 = base64::engine::general_purpose::STANDARD.encode(png);
+                        Ok(vec![
+                            json!({"type":"text","text":text}),
+                            json!({"type":"image","data":b64,"mimeType":"image/png"}),
+                        ])
+                    }
+                }
                 "pathtrace" => {
                     let ev = evaluate_frame(&session.scene, frame);
                     let opts = PathTraceOptions {
@@ -598,6 +693,8 @@ fn dispatch_tool(
                         height: h,
                         samples,
                         denoise,
+                        view,
+                        exposure,
                         ..PathTraceOptions::default()
                     };
                     if let Some(r) = args.get("region") {
