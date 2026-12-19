@@ -140,11 +140,17 @@ impl Options {
             "rate3" => 68,
             "rate4" => 69,
             "rate5" => 70,
+            "compact1" => 71,
+            "compact2" => 72,
+            "compact3" => 73,
+            "compact4" => 74,
+            "compact5" => 75,
+            "compact6" => 76,
             "protect" => 26,
             "guard" => 27,
             _ => 0,
         };
-        if radius > MIXED_SLOTS / 2 && !(60..=70).contains(&scheme) {
+        if radius > MIXED_SLOTS / 2 && !(60..=76).contains(&scheme) {
             return Err("extended radius requires single-site routing".into());
         }
         let mode = match mode {
@@ -177,9 +183,11 @@ impl Options {
             "facet" | "mesh" | "tile" | "span" => (SPARSE & !FINE) | TWO_PATHS | ANGULAR_EXTENT,
             "span3" => (SPARSE & !FINE) | LEAN | ANGULAR_EXTENT,
             "steady" | "bank" => (SPARSE & !FINE) | LEAN,
-            "rate1" | "rate2" | "rate3" | "rate4" | "rate5" | "pivot1" | "pivot2" | "pivot3" | "pivot4" | "pivot5"
-            | "pivot6" | "sail" | "keel" | "foil" | "wake" | "broadside" | "cycle" | "net" | "quasi" | "braid"
-            | "anchor" => (SPARSE & !FINE) | TWO_PATHS,
+            "compact1" | "compact2" | "compact3" | "compact4" | "compact5" | "compact6" | "rate1" | "rate2"
+            | "rate3" | "rate4" | "rate5" | "pivot1" | "pivot2" | "pivot3" | "pivot4" | "pivot5" | "pivot6"
+            | "sail" | "keel" | "foil" | "wake" | "broadside" | "cycle" | "net" | "quasi" | "braid" | "anchor" => {
+                (SPARSE & !FINE) | TWO_PATHS
+            }
             "multi" | "audit" => SPARSE | THIRD_LAYER,
             "response" => SPARSE | THIRD_LAYER | MATERIAL_RESPONSE,
             "tangent" => SPARSE | CLIP_TRIANGLE | LOCAL_TANGENT,
@@ -218,14 +226,13 @@ struct Batch {
     span: [u32; 4],
 }
 
-fn run(
-    queue: &ProtocolObject<dyn MTLCommandQueue>,
+fn encode(
+    cmd: &ProtocolObject<dyn MTLCommandBuffer>,
     pso: &ProtocolObject<dyn MTLComputePipelineState>,
     p: &Batch,
     buffers: &[&Buffer],
     size: [u32; 2],
 ) -> Result<(), String> {
-    let cmd = queue.commandBuffer().ok_or("transport command")?;
     let enc = cmd.computeCommandEncoder().ok_or("transport encoder")?;
     enc.setComputePipelineState(pso);
     // SAFETY: the constant block is copied and every buffer stays alive until completion.
@@ -248,6 +255,18 @@ fn run(
         },
     );
     enc.endEncoding();
+    Ok(())
+}
+
+fn run(
+    queue: &ProtocolObject<dyn MTLCommandQueue>,
+    pso: &ProtocolObject<dyn MTLComputePipelineState>,
+    p: &Batch,
+    buffers: &[&Buffer],
+    size: [u32; 2],
+) -> Result<(), String> {
+    let cmd = queue.commandBuffer().ok_or("transport command")?;
+    encode(&cmd, pso, p, buffers, size)?;
     cmd.commit();
     cmd.waitUntilCompleted();
     if cmd.status() != MTLCommandBufferStatus::Completed {
@@ -549,6 +568,16 @@ pub fn render(
                     inv: 1.,
                     scale: None,
                 };
+                if options.scheme >= 71 {
+                    // The display kernel reads the packed float3 result before
+                    // the NN plan is returned to the pool. No CPU staging.
+                    let ticket =
+                        crate::metal_nn::submit_animation_post(w as usize, h as usize, &inputs, None, |cb, linear| {
+                            encode(cb, &output, &p, &[linear, &lut, &display], size)
+                        })?;
+                    nn_ms += ticket.wait_done(0.)?.0;
+                    continue;
+                }
                 let (rgb, elapsed, _, _) =
                     crate::metal_nn::submit(w as usize, h as usize, &inputs)?.wait_profiled(0.)?;
                 nn_ms += elapsed;
@@ -562,7 +591,9 @@ pub fn render(
                     std::ptr::copy_nonoverlapping(rgb.as_ptr(), dst, pixels);
                 }
             }
-            run(queue, &output, &p, &[&filtered, &lut, &display], size)?;
+            if options.scheme < 71 {
+                run(queue, &output, &p, &[&filtered, &lut, &display], size)?;
+            }
             if local == 1 {
                 // SAFETY: the display buffer contains exactly w*h output pixels.
                 let buf = unsafe { std::slice::from_raw_parts(display.contents().as_ptr().cast::<u8>(), pixels * 4) };
@@ -573,6 +604,9 @@ pub fn render(
             // SAFETY: display is a complete w*h RGBA8 plane. The command has
             // retired and cannot be resubmitted until this write returns.
             let bytes = unsafe { std::slice::from_raw_parts(display.contents().as_ptr().cast::<u8>(), pixels * 4) };
+            if options.scheme >= 71 && bytes.chunks_exact(4).any(|px| px[3] != 255) {
+                return Err("non-finite path reconstruction".into());
+            }
             if let Some(file) = raw.as_mut() {
                 file.write_all(bytes).map_err(|e| e.to_string())?;
             }
@@ -674,6 +708,7 @@ mod tests {
             ("pivot1", 60),
             ("pivot6", 65),
             ("rate5", 70),
+            ("compact6", 76),
             ("even128", 58),
         ] {
             let options = Options::parse(&format!("10,{name}"), 4).unwrap();

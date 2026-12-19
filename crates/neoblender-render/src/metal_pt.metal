@@ -4705,7 +4705,19 @@ kernel void transport_bins(constant Params &P [[buffer(1)]],
         if(F.reserved>=60u){
             // Preserve two strata when the lobe changes rapidly. The full
             // width and four corner IDs are shared by the four decisions.
-            if(F.reserved>=66u){
+            if(F.reserved>=71u){
+                // Four-corner disagreement always keeps full coverage.
+                uint angular=bin;
+                if(!edge && bin==1u)bin=0u;
+                bool reduce=F.reserved==72u || F.reserved==74u || F.reserved==76u;
+                if(!edge && angular==2u && reduce && phase && (sid&1u)==(P.sample_group>>1u&1u))bin=0u;
+                if(angular==2u)broad=false;
+                if(!edge && !broad && angular<2u && extent>=4u && (F.reserved==73u || F.reserved==74u || F.reserved==76u) && phase){
+                    PathPacket hole={half4(0),half4(0),half4(0),half4(0,0,0,-3),half4(0,0,0,-1)};
+                    ring[id]=hole;
+                    return;
+                }
+            }else if(F.reserved>=66u){
                 // Preserve both paths on discontinuities. Only the extra
                 // sample on a smooth but narrow angular lobe is optional.
                 uint ratio_bin=bin;
@@ -4951,7 +4963,7 @@ kernel void transport_paths(primitive_acceleration_structure accel [[buffer(0)]]
         Sampler s=sampler_new(xy.x,xy.y,P.seed,k);
         float4 uc=next4(s,sobol_t);
         if(single_site){
-            if(F.reserved>=68u){
+            if((F.reserved>=68u && F.reserved<=70u) || F.reserved>=75u){
                 // Accumulate the sensor dimensions in the same world grid
                 // as the light dimensions, retaining the complete filter.
                 uint key=keys[native.y*(P.film_w/2u)+native.x]&0xffffffu;
@@ -4981,6 +4993,12 @@ kernel void transport_paths(primitive_acceleration_structure accel [[buffer(0)]]
                 displacement=float2(filter_offset(ftab,.5f+.5f*a.x),filter_offset(ftab,.5f+.5f*a.y));
             }
             d=film_beam(P,(float2(native)+.5f+signs*displacement)/native_size);
+        }else if(F.reserved>=75u && !mixed){
+            // Conditional jitter from a direct half-filter draw instead of
+            // searching a four-element net. Light dimensions are independent.
+            float2 a=(float2(stratum&1u,stratum>>1u)+uc.xy)*.5f;
+            float2 offset=float2(filter_offset(ftab,a.x),filter_offset(ftab,a.y));
+            d=film_beam(P,(float2(native)+.5f+offset)/native_size);
         }else if(sensor) {
             // Sort each 4-sample native Sobol net into quadrants. The
             // original sample index travels with the camera ray, so the

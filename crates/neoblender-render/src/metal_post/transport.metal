@@ -85,6 +85,37 @@ inline PathEstimate gather_sheet(constant Batch &p,device const PathPacket *ring
     // A nearest lookup has exactly one nonzero tap. Avoid fetching the
     // other three packets, especially when the slot spans two planes.
     uint taps=(p.post.flags.x&2u)?1u:4u;
+    // A broad donor has one valid packet in the upper-left slot. Go
+    // there directly, without reading up to three empty quadrants.
+    if(p.post.size.w>=71u && abs(center.geometry.w)>1.h && !split && !follow && !transmitted && center.normal.w>=0.h){
+        float alpha=max(float(center.normal.w)*float(center.normal.w),.015f);
+        float3 r=reflect(d,gn);
+        for(uint j=p.span.x;j<p.span.y;j++){
+            if(j==t)continue;
+            uint slot=j%p.span.w;
+            Camera c=p.cameras[slot];
+            float3 v=x-c.eye.xyz;
+            float2 uv=path_project(c,v,sz);
+            int2 pos=int2(floor((uv+.5f)*.5f))*2;
+            if(any(pos<0) || any(pos>=int2(sz)))continue;
+            PathPacket q=ring[stride*slot+uint(pos.y)*sz.x+uint(pos.x)];
+            if(q.geometry.w!= -2.h || !same_surface(q,center))continue;
+            float expected=length(v);
+            float delta=abs(float(q.surface.w)-expected)/max(expected,1.e-6f);
+            float w=1.f-smoothstep(.002f,.014f,delta);
+            a+=w*float3(q.surface.xyz);alb+=w*float3(q.albedo.xyz);
+            normal+=w*float3(q.normal.xyz);sum_a+=w;
+            if(directional){
+                float3 incoming=ray_dir(c,float(pos.x)+1.f,float(pos.y)+1.f,sz.x,sz.y);
+                float3 gap=r-reflect(incoming,float3(q.geometry.xyz));
+                w/=1.f+dot(gap,gap)/(4.f*alpha*alpha);
+            }
+            b+=w*float3(q.secondary.xyz);
+            sum_b+=w;
+        }
+        return PathEstimate{half4(half3(clamp(a/sum_a+b/sum_b,0.f,65000.f)),1.h),
+                 half4(half3(alb/sum_a),1.h),half4(half3(normal/sum_a),0.h)};
+    }
     for(uint j=p.span.x;j<p.span.y;j++){
         if(local)break;
         if(j==t)continue;
@@ -92,7 +123,7 @@ inline PathEstimate gather_sheet(constant Batch &p,device const PathPacket *ring
         // No far endpoint borrowing at a mixed cell. Keep curved lobes
         // local in the rate tests and allow the broad footprint to integrate.
         if(distant && (abs(center.geometry.w)<1.h || follow || split ||
-            (p.post.size.w>=66u && p.post.size.w!=69u && abs(center.geometry.w)<2.h)))continue;
+            (p.post.size.w>=66u && p.post.size.w<=70u && p.post.size.w!=69u && abs(center.geometry.w)<2.h)))continue;
         uint slot=j%p.span.w;
         device const PathPacket *buf=ring+stride*slot;
         Camera c=p.cameras[slot];
@@ -240,6 +271,11 @@ kernel void integrate_paths(constant Batch &p [[buffer(0)]],
         device const uint *t19 [[buffer(22)]],
         device const uint *t20 [[buffer(23)]],
         uint2 xy [[thread_position_in_grid]]){
+    // Two-by-two interleaving would leave most SIMD lanes masked on
+    // one-site surfaces. Each 8x8 workgroup now owns a common stratum.
+    if(p.post.size.w>=71u){
+        xy=(xy&~15u)+2u*(xy&7u)+((xy>>3u)&1u);
+    }
     uint2 sz=p.post.size.xy*2u;
     uint n=sz.x*sz.y,i=xy.y*sz.x+xy.x;
     ExtraPlanes tails={t0,t1,t2,t3,t4,t5,t6,t7,t8,t9,t10,t11,t12,t13,t14,t15,t16,t17,t18,t19,t20};
@@ -373,6 +409,11 @@ kernel void output_film(constant Batch &p [[buffer(0)]],device const packed_floa
                  ((x==0?.88f:.06f)*(y==0?.88f:.06f));
         }
         hdr=sum;
+    }
+    // Inspect the exponent bits before tonemapping, including when the
+    // compiler has enabled fast math. Alpha is tested before output.
+    if(p.post.size.w>=71u && any((as_type<uint3>(hdr)&0x7f800000u)==0x7f800000u)){
+        rgba[i]=uchar4(0);return;
     }
     float3 color=agx(lut,p.post,hdr);
     rgba[i]=uchar4(uchar3(clamp(color*255.f+.5f,0.f,255.f)),255);
