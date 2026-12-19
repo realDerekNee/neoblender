@@ -1460,8 +1460,12 @@ fn build_closure(
         let ca = cr * cr;
         let mu = dot(wi, cn).max(0.0);
         let f0 = f0_from_ior(COAT_IOR);
-        let albedo = lerp(f0, 1.0, t.s_ior(ca, mu, COAT_IOR));
-        let em = energy_multiplier(ca, mu, [fresnel_dielectric_fss(COAT_IOR); 3]);
+        let albedo = if physics_reference() {
+            layer_reflection(ca, mu, COAT_IOR)
+        } else {
+            lerp(f0, 1.0, t.s_ior(ca, mu, COAT_IOR))
+        };
+        let em = if physics_reference() { [1.; 3] } else { energy_multiplier(ca, mu, [fresnel_dielectric_fss(COAT_IOR); 3]) };
         let cw = scale(w, coat_w);
         c.push(Lobe {
             kind: LobeKind::Coat,
@@ -1505,7 +1509,7 @@ fn build_closure(
             lerp(clamped_base[1], 1.0, 1.0 / 21.0),
             lerp(clamped_base[2], 1.0, 1.0 / 21.0),
         ];
-        let em = energy_multiplier(alpha0, mu, fss);
+        let em = if physics_reference() { [1.; 3] } else { energy_multiplier(alpha0, mu, fss) };
         let mw = scale(w, metallic);
         let s = (1.0 - mu).powi(5);
         let alb = [
@@ -1543,7 +1547,7 @@ fn build_closure(
             tint_t = mul(tint_t, m.nominal_transmittance());
         }
         let eta = if backfacing { 1.0 / ior } else { ior };
-        let em = if eta == 1.0 {
+        let em = if physics_reference() || eta == 1.0 {
             [1.; 3]
         } else {
             glass_energy_multiplier(alpha0, mu, eta, tint_t)
@@ -1571,11 +1575,15 @@ fn build_closure(
         let f0 = f0_from_ior(ior);
         let s = t.s_ior(alpha0, mu, ior.max(1.0 / ior));
         let albedo = lerp(f0, 1.0, s);
-        let em = energy_multiplier(alpha0, mu, [fresnel_dielectric_fss(ior); 3]);
+        let em = if physics_reference() { [1.; 3] } else { energy_multiplier(alpha0, mu, [fresnel_dielectric_fss(ior); 3]) };
         // Cycles (Multiscatter GGX) folds the multi-bounce Fresnel darkening em / energy_scale = em * E into the
         // specular closure's weight, so its sample weight, albedo and the layer taken off the base carry it too
         // (closure_layer_albedo); the bare single-scatter estimate over-darkened rough bases (roughness 1: -2.4%).
-        let layer = albedo * em[0] * t.e(alpha0, mu).0;
+        let layer = if physics_reference() {
+            layer_reflection(alpha0, mu, ior)
+        } else {
+            albedo * em[0] * t.e(alpha0, mu).0
+        };
         c.push(Lobe {
             kind: LobeKind::Spec,
             n: sn,
@@ -1729,13 +1737,84 @@ fn eval_lobe(l: &Lobe, wi: [f32; 3], wo: [f32; 3], geo_trans: bool) -> ([f32; 3]
     }
 }
 
-/// Full closure evaluation with one-sample MIS over lobes (Cycles `_shader_bsdf_multi_eval`).
+// Separable multiple scattering. The cosine-weighted hemispherical
+// average of (1-Eo) is 1-Eavg. Integrating the added lobe therefore
+// restores exactly Fms*(1-Ei) in the continuous table model.
+fn multi_tint(f: f32, e_avg: f32) -> f32 {
+    f * e_avg / (1. - f * (1. - e_avg)).max(1e-6)
+}
+
+fn layer_reflection(alpha: f32, mu: f32, eta: f32) -> f32 {
+    let (e, ea) = tables().e(alpha, mu);
+    let s = tables().s_ior(alpha, mu, eta.max(1. / eta));
+    let single = lerp(f0_from_ior(eta), 1., s);
+    let multi = multi_tint(fresnel_dielectric_fss(eta), ea);
+    lerp(multi, single, e).clamp(0., 1.)
+}
+
+// build_closure already removed the incident layer. Apply T(wo)/<T>
+// once to every covered lobe. Integrate in mu^2, the cosine measure.
+fn exit_layer(c: &Closure, kind: LobeKind, wo: [f32; 3]) -> f32 {
+    let mut exit = 1.;
+    for cover in &c.lobes[..c.n] {
+        let w = match cover.kind {
+            LobeKind::Coat if kind != LobeKind::Coat => cover.weight[0],
+            LobeKind::Spec if kind == LobeKind::Diffuse => 1.,
+            _ => continue,
+        };
+        let t = |mu| (1. - w * layer_reflection(cover.alpha, mu, cover.eta)).max(0.);
+        let mean = (0..16).map(|i| t(((i as f32 + 0.5) / 16.).sqrt())).sum::<f32>() / 16.;
+        exit *= t(dot(wo, cover.n).abs()) / mean.max(1e-6);
+    }
+    exit
+}
+
+fn residual_energy(l: &Lobe, mu: f32) -> (f32, f32) {
+    if l.kind == LobeKind::Diffuse || l.alpha <= 1e-4 {
+        return (0., 0.);
+    }
+    let (e, ea) = if l.kind == LobeKind::Glass {
+        if l.eta == 1. { return (0., 0.); }
+        tables().glass_e(l.alpha, mu, l.eta)
+    } else {
+        tables().e(l.alpha, mu)
+    };
+    ((1. - e).max(0.), (1. - ea).max(0.))
+}
+
+fn compensated_lobe(c: &Closure, l: &Lobe, wi: [f32; 3], wo: [f32; 3], trans: bool) -> ([f32; 3], f32) {
+    let (mut f, mut pdf) = eval_lobe(l, wi, wo, trans);
+    if !physics_reference() { return (f, pdf); }
+    let (di, da) = residual_energy(l, dot(l.n, wi).max(0.));
+    // Mixture probability identical to sample_closure. On transmission
+    // only the VNDF part has support. For glass the loss is returned as
+    // reflection on the same side, preserving the bare transmission term.
+    let p = di.min(0.9);
+    pdf *= 1. - p;
+    let mu = dot(l.n, wo);
+    if !trans && mu > 0. && di > 0. {
+        pdf += p * mu * FRAC_1_PI;
+        let (out, _) = residual_energy(l, mu);
+        let factor = di * out * mu * FRAC_1_PI / da.max(1e-6);
+        let fresnel = fresnel_dielectric_fss(l.eta);
+        let color = match l.kind {
+            LobeKind::Metal => l.f0.map(|x| lerp(x, 1., 1. / 21.)),
+            LobeKind::Glass => l.tint_t.map(|x| lerp(x, 1., fresnel)),
+            _ => [fresnel; 3],
+        };
+        let ms = color.map(|x| multi_tint(x, 1. - da));
+        f = add(f, scale(mul(l.weight, ms), factor));
+    }
+    (scale(f, exit_layer(c, l.kind, wo)), pdf)
+}
+
+/// Full closure evaluation with one-sample MIS over lobes.
 fn eval_closure(c: &Closure, wi: [f32; 3], wo: [f32; 3]) -> ([f32; 3], f32) {
     let geo_trans = dot(c.ng, wo) < 0.0;
     let mut f = [0.0f32; 3];
     let mut pdf = 0.0f32;
     for l in &c.lobes[..c.n] {
-        let (fl, pl) = eval_lobe(l, wi, wo, geo_trans);
+        let (fl, pl) = compensated_lobe(c, l, wi, wo, geo_trans);
         f = add(f, fl);
         pdf += l.sw * pl;
     }
@@ -1748,7 +1827,7 @@ fn eval_closure_diffuse(c: &Closure, wi: [f32; 3], wo: [f32; 3]) -> ([f32; 3], f
     let mut f = [0.0f32; 3];
     let mut pdf = 0.0f32;
     for l in c.lobes[..c.n].iter().filter(|l| matches!(l.kind, LobeKind::Diffuse)) {
-        let (fl, pl) = eval_lobe(l, wi, wo, geo_trans);
+        let (fl, pl) = compensated_lobe(c, l, wi, wo, geo_trans);
         f = add(f, fl);
         pdf += l.sw * pl;
     }
@@ -1873,9 +1952,15 @@ fn sample_closure(c: &Closure, wi: [f32; 3], u: [f32; 4], guide: Option<(&LightS
         Some((tan, _, _)) => tangent_frame(l.n, tan),
         None => make_frame(l.n),
     };
+    let mut u = u;
+    let prob = if physics_reference() {
+        residual_energy(l, dot(l.n, wi).max(0.)).0.min(0.9)
+    } else { 0. };
     let (wo, label) = match l.kind {
+        _ if u[1] < prob => (to_world(sample_cos_hemisphere(u[1] / prob, u[2]), t, b, l.n), Label::Glossy),
         LobeKind::Diffuse => (to_world(sample_cos_hemisphere(u[1], u[2]), t, b, l.n), Label::Diffuse),
         LobeKind::Spec | LobeKind::Metal | LobeKind::Coat | LobeKind::Glass => {
+            u[1] = (u[1] - prob) / (1. - prob);
             let wil = to_local(wi, t, b, l.n);
             if wil[2] <= 0.0 {
                 return None;
