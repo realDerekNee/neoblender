@@ -26,7 +26,7 @@ header b { color: var(--ink); font-weight: 600; letter-spacing: .02em; text-tran
 .lapse .photo { transition: opacity .6s ease; } .lapse .photo img { transition: filter 1.1s cubic-bezier(.2,.7,.2,1); }
 .who button { all: unset; cursor: pointer; width: 14px; height: 14px; border-radius: 50%; border: 1px solid var(--ink2); background: linear-gradient(90deg, var(--ink) 50%, transparent 50%); }
 
-.cap { position: fixed; left: 34px; bottom: 44px; max-width: min(720px, calc(100vw - 68px - 30vw - 260px)); pointer-events: none; } /* clear of the transport */
+.cap { position: fixed; left: 34px; bottom: 44px; max-width: min(720px, calc(100vw - 68px - 26vw - 380px)); pointer-events: none; } /* clear of the transport */
 [data-theme="light"] .cap { max-width: min(460px, calc(100vw - 68px)); }
 .cap .k { font: 500 11px/1 var(--mono); letter-spacing: .12em; color: var(--warm); text-transform: uppercase; margin-bottom: 14px; display: flex; gap: 12px; }
 .cap .k span + span { color: var(--ink2); }
@@ -50,12 +50,12 @@ header b { color: var(--ink); font-weight: 600; letter-spacing: .02em; text-tran
 .tp .pl:hover { border-color: var(--ink2); background: var(--ink3); }
 .tp .pl svg { width: 11px; height: 11px; display: none; }
 .tp .pl[data-mode="play"] .i-play, .tp .pl[data-mode="pause"] .i-pause, .tp .pl[data-mode="replay"] .i-replay { display: block; }
-.time { position: relative; display: flex; align-items: center; gap: 3px; height: 30px; max-width: 30vw; cursor: pointer; touch-action: none; }
-.time i { flex: 0 1 4px; min-width: 1px; height: 12px; border-radius: 2px; background: var(--ink3); transition: background .25s, height .25s; }
+.time { position: relative; display: flex; align-items: center; gap: 3px; height: 30px; max-width: 26vw; cursor: pointer; touch-action: none; }
+.time i { flex: 1 1 0; min-width: 0; max-width: 4px; height: 12px; border-radius: 2px; background: var(--ink3); transition: background .25s, height .25s; }
 .time i.on { background: var(--ink2); }
 .time i.cur { background: var(--ag, var(--warm)); height: 22px; box-shadow: 0 0 8px var(--ag, var(--warm)); }
 .time:hover i.hv { background: var(--ink); height: 18px; }
-.tp .ct { min-width: 58px; text-align: right; font-variant-numeric: tabular-nums; }
+.tp .ct { min-width: 58px; text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
 /* A fixed width: the track left of it must not move when "Live" turns into "Live → +3". */
 .tp .lv { flex: none; width: 136px; justify-content: center; display: flex; align-items: center; gap: 7px; height: 28px; border-radius: 14px; border: 1px solid var(--ink2); color: var(--ink); text-transform: uppercase; transition: background .2s, border-color .2s, color .2s; }
 .tp .lv:hover { background: var(--ink3); }
@@ -118,8 +118,8 @@ header b { color: var(--ink); font-weight: 600; letter-spacing: .02em; text-tran
   .cap .op { font-size: 10.5px; }
   .tp { left: 22px; right: 20px; bottom: 20px; gap: 10px; }
   .nt { left: 22px; right: 20px; top: max(70px, calc(env(safe-area-inset-top) + 52px)); max-width: none; font-size: 11.5px; }
-  .time { flex: 1; max-width: none; gap: 2px; }
-  .time i { flex: 1 1 4px; max-width: 6px; height: 10px; } .time i.cur { height: 18px; }
+  .time { flex: 1; min-width: 0; max-width: none; gap: 2px; }
+  .time i { max-width: 6px; height: 10px; } .time i.cur { height: 18px; }
   .tp .ct { min-width: 0; font-size: 10px; letter-spacing: .04em; }
   .tp .pl { width: 28px; padding: 0; justify-content: center; } .tp .pl .pt { display: none; }
   .tp .lv { width: 104px; font-size: 10px; letter-spacing: .06em; gap: 5px; }
