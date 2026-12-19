@@ -197,6 +197,12 @@ pub(super) fn run<T>(
     start: u32,
     mut render: impl FnMut(&Attempt) -> Result<T, String>,
 ) -> Result<T, String> {
+    // A shared display can request the conservative path up front.
+    // This is explicit for *both* sides of a benchmark. No replay on
+    // failure, no second workload, and no change to the requested spp.
+    if neoblender_ir::envvar::var("CORE_PACED").as_deref() == Ok("1") {
+        return render(&Attempt::new(core, true));
+    }
     #[cfg(test)]
     if core && SERIAL.get() {
         return render(&Attempt::new(true, true));
@@ -390,6 +396,16 @@ fn second_decision_is_bounded_and_opt_in() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn serial_720p_limits_group_size_for_both_paths() {
+        for core in [false, true] {
+            let a = Attempt::new(core, true);
+            let cap = a.wavefront_capacity(16usize << 30);
+            assert_eq!(a.batch(cap, 1280 * 720, 128), 1);
+            assert_eq!(Pacing::new(false, a.recovering()).unwrap().inflight, 1);
+        }
+    }
 
     #[test]
     fn short_pilot_respects_fixed_samples_and_only_restores_explicit_requests() {
