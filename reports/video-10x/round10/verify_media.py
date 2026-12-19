@@ -82,7 +82,8 @@ if __name__ == "__main__":
             )
         print(key, "ok", flush=True)
     movie(p / "edges-slow.mp4")
-    print("edges-slow ok")
+    movie(p / "flashes.mp4")
+    print("edges-slow and flashes ok")
     frozen = read("freeze.json")
     for name, h in frozen["sources"].items():
         assert sha(p / name) == h

@@ -9,6 +9,8 @@ p=reports/video-10x/round10
 python3 "$p/test_guard.py"
 python3 "$p/grade10.py" --verify
 python3 "$p/receipts.py" --verify
+python3 "$p/residuals.py" --verify
+python3 "$p/flashes.py" --verify
 python3 "$p/verify_media.py"
 (cd "$p" && shasum -a 256 -c SHA256SUMS)
 ```
@@ -22,7 +24,7 @@ python3 "$p/verify_media.py"
 
 ## 从空的本机实验目录重建
 
-使用预注册提交 `b429bf3`，附带后续只用于独立试验日志和复核的 `fault_log.py`、`receipts.py`、`review10.py`、`verify_media.py`。使用无历史产物的独立副本，避免覆盖本轮证据。输入路径为本机 OpenUniverse 已转换的 `work` 目录。原始 .blend 转换不属于本轮速度。令 `python3` 指向上述环境。开发分支与 PR 都不需要切换。
+使用预注册提交 `b429bf3`，附带后续只用于独立试验日志和复核的 `fault_log.py`、`receipts.py`、`review10.py`、`residuals.py`、`flashes.py`、`verify_media.py`。使用无历史产物的独立副本，避免覆盖本轮证据。输入路径为本机 OpenUniverse 已转换的 `work` 目录。原始 .blend 转换不属于本轮速度。令 `python3` 指向上述环境。开发分支与 PR 都不需要切换。
 
 ```sh
 p=reports/video-10x/round10
@@ -44,6 +46,9 @@ python3 "$p/guard.py" washer pavilion traffic
 python3 "$p/grade10.py"
 python3 "$p/receipts.py"
 python3 "$p/review10.py"
+python3 "$p/residuals.py"
+python3 "$p/flashes.py"
+python3 "$p/flashes.py" --clip
 ```
 
 每条片有 12 个按帧号顺排的独立编码组。已完成组以 `done.json` 原子提交，恢复时核对输入、程序和编码组摘要。原版 64 spp 使用修复采样的 `01534e0`，在归档副本给共同的 [film.rs](../../../crates/neoblender-cli/examples/film.rs) 驱动加 [裸帧输出](sink.py)，不改原版渲染器。计分参考种子为绝对帧号加 10007。两个程序的原始 RGBA 均独立写入后编码，编码完成后移除临时流。原版和回退分别执行，不复制对照流。
