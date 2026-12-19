@@ -10,6 +10,7 @@ const THROUGH: u32 = 4;
 const SINGLE: u32 = 5;
 const LAYERED: u32 = 6;
 const CASCADE: u32 = 7;
+const DIRECTIONS: u32 = 8;
 
 pub(super) struct Map {
     sphere: [f32; 4],
@@ -24,6 +25,74 @@ fn setting(name: &str, default: u32) -> u32 {
         .ok()
         .and_then(|v| v.parse().ok())
         .unwrap_or(default)
+}
+
+pub(super) fn studio_requested() -> bool {
+    neoblender_ir::envvar::var("CAUSTICS_TRANSPORT").as_deref() == Ok("studio")
+        && neoblender_ir::envvar::var("CAUSTICS_FUSED").as_deref() == Ok("1")
+}
+
+// No Lambertian assumption for the mixed-lobe variant. Use the actual
+// finite-aperture rays and preserve a separate BSDF for each receiver.
+pub(super) fn studio_supported(p: &Params, mats: &[MatG], lights: &[LightG], spp: u32) -> bool {
+    spp <= 3072
+        && p.max_bounce <= 12
+        && p.env_solid != 0
+        && p.n_mesh == 0
+        && p.has_cam_motion == 0
+        && !lights.is_empty()
+        && lights.len() <= 8
+        && lights.iter().all(|l| l.kind == 0 && l.a[3] > 0. && l.b[3] > 0.)
+        && mats.iter().all(|m| {
+            m.proc_ == 0
+                && m.p1[3] == 0.
+                && m.p1[1] > 1.
+                && m.p2[1] == 0.
+                && m.emis[..3].iter().all(|v| *v == 0.)
+                && (m.p1[2] == 0. || (m.p1[2] == 1. && m.p1[0] == 0.))
+        })
+}
+
+/// For glossy surfaces a photon is a *proposal*, never the final
+/// radiance. A hit on any upward face can use the same directional guide
+/// because the eye walk always recomputes visibility and path weights.
+pub(super) fn direction_map(tris: &[PackedTri], mats: &[MatG]) -> Option<Map> {
+    let mut lo = [f32::INFINITY; 3];
+    let mut hi = [f32::NEG_INFINITY; 3];
+    for t in tris {
+        if mats[t.mat_idx as usize].p1[2] != 1. {
+            continue;
+        }
+        let (a, b) = t.aabb();
+        for i in 0..3 {
+            lo[i] = lo[i].min(a[i]);
+            hi[i] = hi[i].max(b[i]);
+        }
+    }
+    let center: [f32; 3] = std::array::from_fn(|i| 0.5 * (lo[i] + hi[i]));
+    let r = (0..3).map(|i| (hi[i] - center[i]).powi(2)).sum::<f32>().sqrt() * 1.0001;
+    if !r.is_finite() || !(0.001..=50.).contains(&r) {
+        return None;
+    }
+    let n = setting("CAUSTICS_GRID", 192).clamp(32, 1024);
+    let mut header = [0; HEADER];
+    header[20] = 1;
+    header[21] = 1;
+    header[24..30].copy_from_slice(&[
+        center[0].to_bits(),
+        center[1].to_bits(),
+        (n as f32 / (5. * r)).to_bits(),
+        n,
+        n,
+        DIRECTIONS,
+    ]);
+    Some(Map {
+        sphere: v4(center, r),
+        floor: 0.,
+        header,
+        photons: setting("CAUSTICS_K", 4096).clamp(64, 65536) * 1024,
+        sigma: 0.,
+    })
 }
 
 pub(super) fn plan(p: &Params, tris: &[PackedTri], mats: &[MatG], lights: &[LightG]) -> Option<Map> {
@@ -109,7 +178,11 @@ fn plan_mode(mode: u32, p: &Params, tris: &[PackedTri], mats: &[MatG], lights: &
         LAYERED => 4,
         _ => 1,
     };
-    if w.checked_mul(h)?.checked_mul(layers)? > 4_194_304 || w < 32 || h < 32 {
+    // Opt-in high-density world grid. Keep the default scratch bound
+    // unchanged and cap both grids together at 512 MiB even when opted in.
+    let high = mode == CASCADE && setting("CAUSTICS_DENSE", 0) == 1;
+    let max_cells = if high { 16_777_216 } else { 4_194_304 };
+    if w.checked_mul(h)?.checked_mul(layers)? > max_cells || w < 32 || h < 32 {
         return None;
     }
     let mut header = [0; HEADER];
@@ -123,7 +196,7 @@ fn plan_mode(mode: u32, p: &Params, tris: &[PackedTri], mats: &[MatG], lights: &
         h,
         mode,
     ]);
-    let photons = setting("CAUSTICS_K", 4096).clamp(64, 65536) * 1024;
+    let photons = setting("CAUSTICS_K", 4096).clamp(64, if high { 262144 } else { 65536 }) * 1024;
     let sigma = setting("CAUSTICS_SIGMA", 20).clamp(3, 40) as f32 * 0.1;
     Some(Map {
         floor: z,
@@ -179,7 +252,8 @@ impl Map {
         .map_err(Clone::clone)?;
         let cells = (self.header[27] * self.header[28]) as usize;
         let layers = self.header[20] as usize;
-        let words = HEADER + cells * 8 * layers;
+        let directions = self.header[29] == DIRECTIONS;
+        let words = HEADER + cells * if directions { 4 } else { 8 * layers };
         let ctrl = g
             .dev
             .newBufferWithLength_options(words * 4, MTLResourceOptions::StorageModeShared)
@@ -203,7 +277,7 @@ impl Map {
         let mut gpu_ms = 0.;
         // Bound work per submission. Avoid retaining the main trace queue on prepass failure.
         const CHUNK: u32 = 262144;
-        for block in 0..=self.photons.div_ceil(CHUNK) {
+        for block in 0..self.photons.div_ceil(CHUNK) + u32::from(!directions) {
             let cb = g.queue.commandBuffer().ok_or("caustic command buffer")?;
             let enc = cb.computeCommandEncoder().ok_or("caustic encoder")?;
             let send = |p: &Params| unsafe {
@@ -373,6 +447,35 @@ mod tests {
         }
         for mode in [PHOTON, THROUGH, MANIFOLD, SENSOR, LAYERED] {
             assert!(!check(mode, &p));
+        }
+    }
+
+    #[test]
+    fn directional_proposals_have_no_flux_planes() {
+        let (mut p, t, mut m, l) = fixture();
+        p.n_lights = 1;
+        p.env_solid = 1;
+        m[0].p1 = [0.75, 1.45, 0., 0.];
+        assert!(direction_map(&t[..1], &m).is_none());
+        let q = direction_map(&t, &m).unwrap();
+        assert_eq!(q.header[29], DIRECTIONS);
+        assert_eq!(q.header[20], 1);
+        assert_eq!(q.header[..20], [0; 20]);
+        assert_eq!(q.sigma, 0.);
+        assert!(studio_supported(&p, &m, &[l], 3072));
+        assert!(!studio_supported(&p, &m, &[l], 3073));
+        assert!(!studio_supported(&p, &m, &[l; 9], 128));
+        assert!(!studio_supported(&p, &m, &[LightG { kind: 1, ..l }], 128));
+        assert!(!studio_supported(&Params { has_cam_motion: 1, ..p }, &m, &[l], 128));
+        assert!(!studio_supported(&Params { env_solid: 0, ..p }, &m, &[l], 128));
+        for invalid in [
+            [0., 1.5, 0.5, 0.],
+            [0., 1.5, 1., 0.25],
+            [0.1, 1.5, 1., 0.],
+            [0., 1., 1., 0.],
+        ] {
+            m[1].p1 = invalid;
+            assert!(!studio_supported(&p, &m, &[l], 128));
         }
     }
 

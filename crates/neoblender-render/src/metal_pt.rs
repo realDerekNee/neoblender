@@ -2533,6 +2533,23 @@ fn render_attempt(
     } else {
         None
     };
+    // Keep the product scheduler and the fused eye kernel on the same
+    // eligibility path, including unsupported materials and cameras.
+    let studio_scene = core
+        && use_wf
+        && has_transmission
+        && !has_volume
+        && !has_transparent
+        && !textured
+        && !raster
+        && plan.is_none()
+        && npx == film_npx
+        && glass_guide[3] == 0.
+        && caustics::studio_requested()
+        && !needs_source_query(cam.eye)
+        && !(ctx.delta_glass && ctx.stratify_glass)
+        && neoblender_ir::envvar::var_os("PROFILE_PASSES").is_none()
+        && caustics::studio_supported(&params, &mats, &lights, spp);
     // The glass scheduler reuses the existing class-A sum, second moment
     // and compacted queue. Never shorten an explicit minimum or a reference.
     let caustic =
@@ -2551,7 +2568,7 @@ fn render_attempt(
                 Ok("1") => crate::metal_still::short_pilot(spp, neoblender_ir::envvar::var("ADAPTIVE").as_deref().ok())
                     .is_some(),
                 Ok("2") => {
-                    ctx.sharp_caustics
+                    (ctx.sharp_caustics || studio_scene)
                         && (64..=3072).contains(&spp)
                         && adaptive.is_some()
                         && neoblender_ir::envvar::var("ADAPTIVE")
@@ -2679,9 +2696,8 @@ fn render_attempt(
         spp.min(s0.saturating_add(progress.stride))
     };
     if use_wf {
-        let transport = if core
+        let transport_eligible = core
             && use_wf
-            && ctx.sharp_caustics
             && !train
             && params.guide_mode & 0x20 == 0
             && has_transmission
@@ -2691,13 +2707,33 @@ fn render_attempt(
             && !textured
             && plan.is_none()
             && npx == film_npx
-            && glass_guide[3] == 0.
-        {
+            && glass_guide[3] == 0.;
+        let transport = if transport_eligible && ctx.sharp_caustics {
             caustics::plan(&params, tris, &mats, &lights)
         } else {
             None
         };
-        let eye = if !needs_source_query(cam.eye)
+        let studio = transport_eligible && studio_scene;
+        let eye = if studio {
+            if neoblender_ir::envvar::var("CAUSTICS_FINE").as_deref() == Ok("1") {
+                params.guide_mode |= 1;
+            }
+            static STUDIO: OnceLock<Result<Pso, String>> = OnceLock::new();
+            if neoblender_ir::envvar::var("CAUSTICS_STRATIFY").as_deref() == Ok("1") {
+                params.guide_mode |= 0x20;
+            }
+            eprintln!(
+                "caustic-eye: studio lights={} aperture={}",
+                lights.len(),
+                params.aperture
+            );
+            Some(
+                STUDIO
+                    .get_or_init(|| g.make_spec_pso("studio_eye", false, false, true))
+                    .as_ref()
+                    .map_err(Clone::clone)?,
+            )
+        } else if !needs_source_query(cam.eye)
             && !profile_passes
             && transport.as_ref().is_some_and(|map| map.fused(&params, spp))
         {
@@ -2778,7 +2814,15 @@ fn render_attempt(
         }
         // wf_init resets only the first 20 words. The optional tail holds
         // one total, 32 row masses and a 32x32 conditional PMF per tile.
-        let ctrl = if let Some(transport) = transport {
+        let guide = if studio && neoblender_ir::envvar::var("CAUSTICS_DIRECTIONS").as_deref() == Ok("1") {
+            caustics::direction_map(tris, &mats)
+        } else {
+            None
+        };
+        let ctrl = if let Some(map) = guide {
+            params.guide_mode |= 2;
+            map.build(g, sc, params)?
+        } else if let Some(transport) = transport {
             let flags = transport.flag();
             params.guide_mode |= flags;
             if flags & 2 != 0 && neoblender_ir::envvar::var("CAUSTICS_STRATIFY").as_deref() == Ok("1") {

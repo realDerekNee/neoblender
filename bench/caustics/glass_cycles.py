@@ -1,0 +1,135 @@
+"""Blender subprocess. Render native or HD without a sample-count switch, or combine equal linear EXRs."""
+
+import json
+import sys
+import time
+from pathlib import Path
+
+import bpy
+import numpy as np
+
+name, dest, width, stage, arg = sys.argv[sys.argv.index("--") + 1 :]
+dest = Path(dest)
+dest.mkdir(parents=True, exist_ok=True)
+w = int(width)
+h = w * 9 // 16
+scene = bpy.context.scene
+r = scene.render
+r.resolution_x = w
+r.resolution_y = h
+r.resolution_percentage = 100
+r.use_persistent_data = True
+r.dither_intensity = 0
+r.engine = "CYCLES"
+c = scene.cycles
+if name == "water":
+    c.blur_glossy = 0
+    c.sample_clamp_indirect = 0
+assert scene.view_settings.view_transform == "AgX"
+meta = {
+    "scene": name,
+    "w": w,
+    "h": h,
+    "stage": stage,
+    "version": bpy.app.version_string,
+    "clamp": c.sample_clamp_indirect,
+    "glossy": c.blur_glossy,
+    "exposure": scene.view_settings.exposure,
+    "look": scene.view_settings.look,
+}
+
+
+def png(path):
+    r.image_settings.file_format = "PNG"
+    r.image_settings.color_depth = "8"
+    r.image_settings.compression = 15
+    return str(path)
+
+
+if stage == "combine":
+    paths = [Path(x) for x in arg.split(",")]
+    n = len(paths)
+    assert n == 8
+    sums = np.zeros((2, w * h * 4), np.float64)
+    means = []
+    for j, path in enumerate(paths):
+        img = bpy.data.images.load(str(path), check_existing=False)
+        assert tuple(img.size) == (w, h)
+        v = np.empty(w * h * 4, np.float32)
+        img.pixels.foreach_get(v)
+        assert np.isfinite(v).all()
+        sums[j // (n // 2)] += v * (2 / n)
+        means.append(float(v.reshape(-1, 4)[:, :3].mean()))
+        bpy.data.images.remove(img)
+    assert abs(np.asarray(means) / np.median(means) - 1).max() < 0.004
+    assert not np.array_equal(sums[0], sums[1])
+    img = bpy.data.images.new("linear", w, h, alpha=True, float_buffer=True)
+    for key, raw in (("A", sums[0]), ("B", sums[1]), ("ref", sums.mean(0))):
+        img.pixels.foreach_set(raw.astype(np.float32))
+        img.save_render(png(dest / (key + ".png")), scene=scene)
+        if w == 640:
+            np.save(dest / (key + ".npy"), raw.reshape(h, w, 4)[::-1, :, :3].astype(np.float32))
+    meta.update(means=means, sources=list(map(str, paths)), spp=16384 if w == 640 else 8192)
+else:
+    pref = bpy.context.preferences.addons["cycles"].preferences
+    pref.compute_device_type = "METAL"
+    pref.get_devices()
+    for d in pref.devices:
+        d.use = d.type == "METAL"
+    gpus = [d.name for d in pref.devices if d.use]
+    assert gpus
+    if hasattr(pref, "metalrt"):
+        pref.metalrt = "ON"
+    c.device = "GPU"
+    c.seed = 117
+    c.use_sample_subset = False
+    c.use_adaptive_sampling = False
+    c.use_denoising = False
+    # Render a new sample subset in a fresh process. Do not reuse the
+    # persistent 32-spp dependency graph across a change of sample count.
+    c.time_limit = 0
+    c.samples = 8192
+    if stage.startswith("part"):
+        c.use_sample_subset = True
+        c.sample_offset = int(arg)
+        c.sample_subset_length = 1024
+    elif stage == "adaptive":
+        c.use_adaptive_sampling = True
+        c.adaptive_threshold = float(arg)
+        c.adaptive_min_samples = 0
+        c.use_denoising = True
+        c.denoiser = "OPENIMAGEDENOISE"
+        if hasattr(c, "denoising_use_gpu"):
+            c.denoising_use_gpu = True
+    else:
+        assert stage == "full"
+    r.filepath = str(dest / stage)
+    scene.update_tag()
+    bpy.context.view_layer.update()
+    meta["persistent_warmup"] = False
+    start = time.perf_counter()
+    result = bpy.ops.render.render(write_still=False)
+    ms = (time.perf_counter() - start) * 1000
+    if "FINISHED" not in result or c.samples != 8192:
+        raise RuntimeError("incomplete Cycles reference")
+    if stage != "adaptive" and ms < (1500 if stage.startswith("part") else 3000):
+        raise RuntimeError("Unexpectedly short reference")
+    img = bpy.data.images["Render Result"]
+    if stage.startswith("part"):
+        r.image_settings.file_format = "OPEN_EXR"
+        r.image_settings.color_depth = "32"
+        img.save_render(str(dest / (stage + ".exr")), scene=scene)
+    else:
+        img.save_render(png(dest / (stage + ".png")), scene=scene)
+    meta.update(
+        device="metal",
+        gpus=gpus,
+        spp=c.samples,
+        offset=int(arg) if stage.startswith("part") else 0,
+        count=1024 if c.use_sample_subset else c.samples,
+        ms=ms,
+        seed=c.seed,
+        threshold=c.adaptive_threshold if c.use_adaptive_sampling else 0,
+        denoise=c.use_denoising,
+    )
+print("RECORD", json.dumps(meta), flush=True)

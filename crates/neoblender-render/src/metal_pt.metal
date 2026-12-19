@@ -3853,7 +3853,8 @@ kernel void wf_intersect_exact(primitive_acceleration_structure accel [[buffer(0
 // use only the BSDF strategy. All emitters in this specialization subtend
 // nonzero solid angle. The microfacet D, refraction Jacobian and incidence
 // factors cancel in f*cos/pdf. No delta approximation or glossy filtering.
-inline bool table_glass(thread const Closure &cl,float3 wi,float4 u,thread float3 &wo,thread float3 &ratio,thread uint &label,thread float &residual) {
+template<bool want_pdf>
+inline bool transport_glass(thread const Closure &cl,float3 wi,float4 u,thread float3 &wo,thread float3 &ratio,thread uint &label,thread float &residual,thread float &pdf) {
     Lobe l=cl.lobes[0];
     float ci=dot(l.n,wi);
     if(ci<=0.f)return false;
@@ -3881,8 +3882,23 @@ inline bool table_glass(thread const Closure &cl,float3 wi,float4 u,thread float
     float co=dot(l.n,wo);
     if((label==L_TRANSMIT)!=(dot(cl.ng,wo)<0.f) || (label==L_TRANSMIT)!=(co<0.f))return false;
     float gi=1.f+ggx_lambda(ci,alpha*alpha);
+    if(want_pdf) {
+        // Keep the sampled half vector. Reconstructing it by subtracting
+        // near-identical directions loses precision near the delta limit.
+        float factor=.25f*pr;
+        if(label==L_TRANSMIT) {
+            float denom=chi-l.eta*fc.y;
+            factor=(1.f-pr)*l.eta*l.eta*chi*fc.y/max(1.e-20f,denom*denom);
+        }
+        pdf=ggx_d_at(l.n,h,alpha*alpha)*factor/(ci*gi);
+    }
     ratio*=gi/(gi+ggx_lambda(co,alpha*alpha));
     return true;
+}
+
+inline bool table_glass(thread const Closure &cl,float3 wi,float4 u,thread float3 &wo,thread float3 &ratio,thread uint &label,thread float &residual) {
+    float unused;
+    return transport_glass<false>(cl,wi,u,wo,ratio,label,residual,unused);
 }
 
 // Table transport. Camera visibility is tested by the primary ray at gather
@@ -3953,12 +3969,23 @@ kernel void caustic_emit(constant Params &P [[buffer(0)]], device uint *m [[buff
         o=tv.v0.xyz+uv.x*tv.e1.xyz+uv.y*tv.e2.xyz;
         device const MatG &mat=mats[t.mat];
         if (mat.p1.z==0.f) {
-            if (b==0u || d.z>=0.f || t.gn.z<0.99999f || fabs(o.z-P.focus)>0.00002f) return;
+            if (b==0u || d.z>=0.f || t.gn.z<0.99999f || (m[29]!=8u && fabs(o.z-P.focus)>0.00002f)) return;
             float inv_area=0.f;
             float2 q=table_uv(P,m,o,inv_area);
             if (!all(q>=0.f) || !all(q<float2(m[27],m[28]))) return;
             uint at=32u+4u*(uint(q.x)+uint(q.y)*m[27]);
             device atomic_uint *a=reinterpret_cast<device atomic_uint *>(m);
+            if(m[29]==8u) {
+                // Four independent winner slots. A noisy proposal only
+                // changes variance, since no photon energy is gathered.
+                float2 oct=-d.xy/(fabs(d.x)+fabs(d.y)+fabs(d.z));
+                uint2 bits=uint2(clamp((oct+1.f)*1023.5f+0.5f,0.f,2047.f));
+                uint rank=hash_u32(i^0x21367c45u);
+                uint entry=bits.x|(bits.y<<11u)|(rank&0xffc00000u);
+                atomic_fetch_max_explicit(a+at+(rank&3u),entry,memory_order_relaxed);
+                atomic_fetch_add_explicit(a+30,1u,memory_order_relaxed);
+                return;
+            }
             if (m[29]==3u) {
                 if (refl!=0u || trans<2u) return;
                 // One deterministic, randomly prioritised seed per pixel.
@@ -4339,6 +4366,272 @@ kernel void caustic_eye(constant Params &P [[buffer(0)]],device atomic_uint *ctr
         }
     }
     outs[pid].L.xyz=L;
+}
+
+// A conductor and a dielectric sharing roughness and normal have the same
+// VNDF. Sample that distribution once, retaining both Fresnel functions
+// in the numerator and the diffuse probability in the denominator.
+struct StudioSurface {
+    float3 n,metal,spec,tint,diffuse;
+    float alpha,eta,pr;
+};
+inline float4 studio_reflect(thread const StudioSurface &m,float3 wi,float3 wo,float3 ng) {
+    if(dot(ng,wo)<=0.f)return 0.f;
+    float ci=dot(m.n,wi),co=dot(m.n,wo);
+    if(min(ci,co)<=0.f)return 0.f;
+    float3 h=safe_normalize(wi+wo);
+    float chi=clamp(dot(wi,h),0.f,1.f);
+    float3 f=m.metal*mix(m.tint,float3(1.f),pow(1.f-chi,5.f))+m.spec*fresnel_dielectric(chi,m.eta).x;
+    float a=ggx_alpha(m.alpha),a2=a*a;
+    float li=1.f+ggx_lambda(ci,a2);
+    float common=ggx_d_at(m.n,h,a2)*(.25f/ci);
+    float nd=co*INV_PI_F;
+    return float4(m.diffuse*nd+f*(common/(li+ggx_lambda(co,a2))),mix(nd,common/li,m.pr));
+}
+// Product variant of the fused camera walk. Glossy receivers need the
+// conditional PDFs of both lobes: a Lambertian irradiance lookup would
+// double-count the specular image and defeat Filter Glossy and clamping.
+// Use BSDF sampling on smooth interfaces. At wider lobes combine one
+// uniform-area rectangle proposal with the BSDF sample using MIS.
+kernel void studio_eye(constant Params &P [[buffer(0)]],device atomic_uint *ctrl [[buffer(1)]],
+    primitive_acceleration_structure accel [[buffer(2)]],device const TriG *tris [[buffer(3)]],
+    device const TriV *triv [[buffer(4)]],device const MatG *mats [[buffer(5)]],
+    device const uint *p2t [[buffer(6)]],constant LightG *lights [[buffer(7)]],
+    constant uint *sobol_t [[buffer(8)]],device const float *tab [[buffer(9)]],
+    device const WfRay *rays [[buffer(10)]], device const WfState *states [[buffer(11)]],
+    device WfOut *outs [[buffer(12)]],uint pid [[thread_position_in_grid]]) {
+    if(outs[pid].L.w==0.f)return;
+    uint4 meta=states[pid].meta;
+    Sampler s=sampler_new(meta.x%P.width,meta.x/P.width,P.seed,meta.y);
+    s.group=meta.z;
+    float3 o=rays[pid].o_skip.xyz,d=rays[pid].d_len.xyz;
+    float3 tp=1.f,L=0.f,env=P.env_solid_color.xyz*P.env_strength;
+    uint trans=0u,gloss=0u,diff=0u;
+    float mis=0.f,min_pdf=FLT_MAX,carry=-1.f;
+    bool aov_open=true, guided=false;
+    float correction=1.f;
+    float3 prefix=0.f;
+    float3 alb=1.f;
+    intersector<triangle_data> it;
+    it.assume_geometry_type(geometry_type::triangle);
+    it.force_opacity(forced_opacity::opaque);
+    for(uint b=0u;b<=P.max_bounce+1u;b++) {
+        auto h=it.intersect(ray(o,d,1.e-7f,INFINITY),accel);
+        bool hit=h.type==intersection_type::triangle;
+        if(b>0u) {
+            for(uint j=0u;j<P.n_lights;j++){
+                LightG l=lights[j];
+                float t;
+                if(rect_intersect(o,d,l.a.xyz,l.b.xyz,l.c.xyz,l.a.w,l.b.w,l.d.xyz,t) &&
+                    (!hit || t<h.distance)) {
+                    float lp=t*t/(max(1.e-10f,-dot(d,l.d.xyz))*l.a.w*l.b.w*float(P.n_lights));
+                    float wt=mis>0.f?power_heuristic(mis,lp):1.f;
+                    add_clamped(P,L,tp*l.le.xyz*wt,int(b)-1);
+                    if(aov_open){outs[pid].alb.xyz=half3(alb*min(l.le.xyz,4.f));aov_open=false;}
+                }
+            }
+        }
+        if (!hit) {
+            float3 e=b==0u && P.camera_bg.w>0.f?P.camera_bg.xyz:env;
+            add_clamped(P,L,tp*e,int(b)-1);
+            if(aov_open)outs[pid].alb.xyz=half3(alb*min(e,4.f));
+            break;
+        }
+        uint k=p2t[h.primitive_id];
+        TriG t=tris[k];
+        float2 uv=h.triangle_barycentric_coord;
+        device const MatG &m=mats[t.mat];
+        bool glass=m.p1.z>0.f;
+        if(!b)outs[pid].nrm.w=half(min(h.distance,65000.f));
+        if((P.guide_mode&0x8000u) && diff==0u && glass)outs[pid].L.w=2.f;
+        if(b>P.max_bounce || trans>MAX_TRANSMISSION || gloss>MAX_GLOSSY || diff>MAX_DIFFUSE)break;
+        bool back=dot(t.gn.xyz,d)>0.f;
+        float3 ng=back ? -t.gn.xyz : t.gn.xyz;
+        float3 wi=-d;
+        float3 n=(1.f-uv.x-uv.y)*float3(t.n0.xyz)+uv.x*float3(t.n1.xyz)+uv.y*float3(t.n2.xyz);
+        n=dot(n,n)>1.e-12f?normalize(back?-n:n):ng;
+        float3 p=o+d*h.distance;
+        if((!glass && abs(ng.z)>.99999f) || (P.guide_mode&1u)){
+            TriV tv=triv[k];
+            p=tv.v0.xyz+uv.x*tv.e1.xyz+uv.y*tv.e2.xyz;
+        }
+        float blur=!sharp_caustics(P) && min_pdf<1.f ? .5f*sqrt(1.f-min_pdf):0.f;
+        bool metal=m.p1.x==1.f;
+        float a0=m.base.w*m.base.w;
+        float alpha=max(blur,a0);
+        float3 ns=ensure_valid_specular_reflection(ng,wi,n);
+        float mu=max(dot(ns,wi),0.f);
+        float eta=glass && back?1.f/m.p1.y:m.p1.y;
+        float3 cb=clamp(m.base.xyz,0.f,1.f);
+        Closure cl;
+        StudioSurface surface;
+        if(glass) {
+            cl.n=1u; cl.ng=ng;
+            Lobe l;
+            l.kind=K_GLASS;l.eta=eta;l.alpha=alpha;l.n=ns;
+            l.tint=sqrt(cb);
+            l.weight=glass_energy_multiplier(tab,a0,mu,eta,l.tint);
+            cl.lobes[0]=l;
+            if(aov_open){
+                float fr=mix(f0_from_ior(m.p1.y),1.f,tab_s_ior(tab,a0,mu,m.p1.y));
+                alb*=fr+(1.f-fr)*avg3(l.tint);
+                if(a0>GUIDE_ROUGHNESS*GUIDE_ROUGHNESS){
+                    outs[pid].alb.xyz=half3(alb);
+                    outs[pid].nrm.xyz=half3(ns);
+                    aov_open=false;
+                }
+            }
+        }else{
+            surface.n=ns;surface.alpha=alpha;surface.eta=eta;surface.tint=cb;
+            surface.metal=surface.spec=surface.diffuse=0.f;
+            float3 ma=0.f;
+            if(m.p1.x>0.f) {
+                ma=m.p1.x*mix(cb,float3(1.f),pow(1.f-mu,5.f));
+                surface.metal=m.p1.x*energy_multiplier(tab,a0,mu,mix(cb,float3(1.f),1.f/21.f));
+            }
+            float sw=0.f,dw=0.f;
+            if(!metal){
+                float f0=f0_from_ior(eta);
+                float fr=mix(f0,1.f,tab_s_ior(tab,a0,mu,max(eta,1.f/eta)));
+                float remain=1.f-m.p1.x;
+                surface.spec=remain*energy_multiplier(tab,a0,mu,float3(fresnel_dielectric_fss(eta)));
+                sw=fr*surface.spec.x*tab_e(tab,a0,mu).x;
+                surface.diffuse=cb*max(0.f,remain-sw);
+                dw=avg3(surface.diffuse);
+            }
+            float sum=avg3(ma)+sw+dw;
+            if(sum<=0.f)break;
+            surface.pr=1.f-dw/sum;
+            if(aov_open){
+                bool wide=a0>GUIDE_ROUGHNESS*GUIDE_ROUGHNESS;
+                float3 a=ma+sw;
+                if(wide || dw*4.f>sum) {
+                    outs[pid].alb.xyz=half3(alb*(wide?a+surface.diffuse:surface.diffuse));
+                    outs[pid].nrm.xyz=half3(ns);
+                    aov_open=false;
+                }else alb*=a;
+            }
+        }
+        if (b>1u) {
+            float survive=min(sqrt(maxc(tp)),1.f);
+            if(survive<=0.f)break;
+            if(survive<1.f) {
+                if(next1(s)>=survive) break;
+                tp/=survive;
+            }
+        }
+        bool delta=glass && alpha==0.f && (P.guide_mode&0x40u);
+        // Even a narrow conductor has a dim tail. Without a light
+        // proposal the adaptive pilot can observe only zeros in the
+        // reflection and permanently erase that tail.
+        bool nee=!glass || alpha>=0.035f;
+        // Keep the same random dimension after skipping a light draw.
+        if (nee) {
+            float4 ul=next4(s,sobol_t);
+            uint j=min(uint(ul.x*P.n_lights), P.n_lights-1u);
+            LightG l=lights[j];
+            float3 q=l.a.xyz+(ul.y-.5f)*l.a.w*l.b.xyz+(ul.z-.5f)*l.b.w*l.c.xyz;
+            float3 r=q-p;
+            float t2=dot(r,r);
+            float3 ld=r*rsqrt(max(t2,1.e-16f));
+            float ce=-dot(ld,l.d.xyz);
+            if(ce>0.f && t2>1.e-12f) {
+                float lp=t2/(ce*l.a.w*l.b.w*float(P.n_lights));
+                float4 e=glass?eval_lobe(cl.lobes[0],wi,ld,dot(ng,ld)<0.f):studio_reflect(surface,wi,ld,ng);
+                if(maxc(e.xyz)>0.f) {
+                    float3 so=offset_ray(p,dot(ng,ld)>0.f?ng:-ng);
+                    auto shadow=it.intersect(ray(so,ld,1.e-7f,sqrt(t2)*.9999f),accel);
+                    if(shadow.type==intersection_type::none)
+                        add_clamped(P,L,tp*l.le.xyz*e.xyz*(power_heuristic(lp,e.w)/lp),int(b));
+                }
+            }
+        }
+        else s.group++;
+        uint label;
+        float3 f,wo;
+        float pdf;
+        bool strata=(P.guide_mode&0x20u) && glass;
+        float4 ub;
+        if(delta && strata && carry>=0.f) s.group++;
+        else ub=next4(s,sobol_t);
+        if(strata && carry>=0.f)ub.w=carry;
+        carry=-1.f;
+        if(delta){
+            if(!sample_delta_glass(cl,wi,ub.w,wo,f,pdf,label))break;
+            if(strata)carry=clamp(label==L_GLOSSY?ub.w/pdf:1.f-(1.f-ub.w)/pdf,0.f,0.99999994f);
+            tp*=f/pdf;
+        }else if(glass){
+            if(!transport_glass<true>(cl,wi,ub,wo,f,label,carry,pdf))break;
+            tp*=f;
+        }else{
+            // Select one directional proposal independently of the
+            // sample that chooses the lobe. Preserve the original density
+            // for path termination, BSDF/light MIS and glossy filtering.
+            float3 axis=0.f;
+            float mix_p=0.f;
+            constexpr float cap=0.012f; // 1 - cos(theta)
+            if((P.guide_mode&2u) && !guided && ng.z>.99999f) {
+                device const uint *m0=reinterpret_cast<device const uint *>(ctrl);
+                float inv_area;
+                float2 q=table_uv(P,m0,p,inv_area);
+                if(all(q>=0.f) && all(q<float2(m0[27],m0[28]))) {
+                    uint pos=32u+4u*(uint(q.x)+uint(q.y)*m0[27])+min(3u,uint(4.f*ub.w));
+                    uint seed=m0[pos];
+                    if(seed){
+                        float2 xy=float2(seed&2047u,(seed>>11u)&2047u)*(2.f/2047.f)-1.f;
+                        axis=normalize(float3(xy,max(0.f,1.f-fabs(xy.x)-fabs(xy.y))));
+                        mix_p=0.12f;
+                    }
+                }
+            }
+            bool cone=ub.x<mix_p;
+            float3 tx,ty;
+            if(cone){
+                make_frame(axis,tx,ty);
+                float c=1.f-cap*ub.y;
+                float r=sqrt(max(0.f,1.f-c*c)),phi=TAU_F*ub.z;
+                wo=to_world(float3(r*cos(phi),r*sin(phi),c),tx,ty,axis);
+            }else{
+                make_frame(ns,tx,ty);
+                if(ub.x<mix(mix_p,1.f,surface.pr)){
+                    float3 hl=sample_vndf(to_local(wi,tx,ty,ns),ggx_alpha(alpha),ub.y,ub.z);
+                    float3 h=to_world(hl,tx,ty,ns);
+                    float chi=dot(wi,h);
+                    if(chi<=0.f)break;
+                    wo=h*(2.f*chi)-wi;
+                    label=L_GLOSSY;
+                }else{
+                    wo=to_world(sample_cos_hemisphere(ub.y,ub.z),tx,ty,ns);
+                    label=L_DIFFUSE;
+                }
+            }
+            float4 fe=studio_reflect(surface,wi,wo,ng);
+            if(fe.w<=0.f || is_zero(fe.xyz))break;
+            pdf=fe.w;
+            if(mix_p>0.f) {
+                if(cone) {
+                    // Sample the conditional lobe as in the original
+                    // BSDF mixture, so per-lobe bounce limits still apply.
+                    float diffuse_pdf=(1.f-surface.pr)*max(dot(ns,wo),0.f)*INV_PI_F;
+                    label=ub.x*pdf<mix_p*diffuse_pdf?L_DIFFUSE:L_GLOSSY;
+                }
+                float q=dot(wo,axis)>=1.f-cap?1.f/(TAU_F*cap):0.f;
+                correction=pdf/mix(pdf,q,mix_p);
+                prefix=L;
+                guided=true;
+            }
+            tp*=fe.xyz/pdf;
+        }
+        if(!delta)min_pdf=min(min_pdf,pdf);
+        mis=nee?pdf:0.f;
+        if(label==L_GLOSSY)gloss++;else if(label==L_DIFFUSE)diff++;else trans++;
+        float3 side=dot(ng,wo)>=0.f?ng:-ng;
+        o=(P.guide_mode&1u)?p+side*max(1.e-7f,8.f*FLT_EPSILON*maxc(abs(p))):offset_ray(p,side);
+        d=wo;
+    }
+    // Apply the density ratio to the suffix after clamping each
+    // contribution, leaving direct illumination at the receiver intact.
+    outs[pid].L.xyz=guided?prefix+correction*(L-prefix):L;
 }
 
 // Pure Lambertian camera hits use a uniform square mapped to a cosine
