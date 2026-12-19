@@ -61,6 +61,10 @@ pub struct ShotLight {
     pub stops: f64,
     /// Colour temperature; `None` is neutral white.
     pub kelvin: Option<f64>,
+    /// Aim: `None` at the subject's center; `Some(h)` at the backdrop behind the subject, `h` radii above the
+    /// subject's center (a wash that lifts a soft pool of light behind the subject; its power is then the
+    /// irradiance at that point).
+    pub wall_aim: Option<f64>,
 }
 
 /// A designed set: camera, backdrop, lights, world and grade.
@@ -116,6 +120,14 @@ const fn light(
         size,
         stops,
         kelvin: None,
+        wall_aim: None,
+    }
+}
+
+const fn wash(l: ShotLight, height: f64) -> ShotLight {
+    ShotLight {
+        wall_aim: Some(height),
+        ..l
     }
 }
 
@@ -131,47 +143,70 @@ const NO_LOOK: LookSettings = LookSettings {
 };
 
 /// Every preset `shot(...)` knows.
+///
+/// Values follow product-photography practice (round 0 research, `neoblender-renderer/round0`): big scrims placed
+/// where flat faces mirror them (soft gradients that show the light's direction and the material), tall strips just
+/// outside the frame for edge highlights, a top light for the sheen and the contact shadow, flags by omission (black
+/// world), no glow on highlights. Product presets frame the subject's projected box edge to edge (`fill`).
 pub fn presets() -> &'static [ShotPreset] {
     const HERO_DARK: &[ShotLight] = &[
-        // A large scrim low on the far side of the camera: flat faces turned to the camera mirror it as a gradient.
-        light("key", -30.0, 20.0, 4.5, (5.0, 3.5), 0.0),
-        // Tall strips just outside the frame: edge highlights on the sides, no reflection on the floor in shot.
-        light("strip_l", -100.0, 28.0, 4.0, (0.6, 5.0), 0.3),
-        light("strip_r", 100.0, 28.0, 4.0, (0.6, 5.0), 0.0),
-        // Top light behind: sheen on the top edges and a soft pool on the floor.
-        light("top", 160.0, 70.0, 4.0, (5.0, 3.0), -0.5),
+        // A large scrim low on the far side: faces turned to the camera mirror it as a top-to-bottom gradient.
+        light("key", -40.0, 14.0, 4.0, (5.0, 2.2), 0.0),
+        light("top", 170.0, 65.0, 4.0, (5.0, 3.0), -0.3),
+        light("strip_l", -105.0, 25.0, 4.0, (0.6, 6.0), 0.5),
+        light("strip_r", 110.0, 25.0, 4.0, (0.6, 6.0), 0.2),
+        // A small soft kicker from the camera side so the face toward us reads.
+        light("kicker", 25.0, 40.0, 5.0, (2.0, 2.0), -1.6),
     ];
     const HERO_LIGHT: &[ShotLight] = &[
-        light("top", 15.0, 70.0, 4.0, (6.0, 4.5), 0.0),
-        light("key", -25.0, 22.0, 4.5, (5.0, 3.5), -0.6),
-        light("strip_l", -110.0, 25.0, 4.0, (0.6, 5.0), -0.6),
-        light("strip_r", 110.0, 25.0, 4.0, (0.6, 5.0), -0.9),
+        // Top light almost straight down: the soft contact shadow under the subject.
+        light("top", 0.0, 84.0, 3.5, (4.0, 3.5), 0.0),
+        light("key", -35.0, 20.0, 4.0, (5.0, 3.5), -0.5),
+        light("strip_l", -115.0, 25.0, 4.0, (0.6, 5.0), -0.8),
+        light("strip_r", 115.0, 25.0, 4.0, (0.6, 5.0), -1.0),
+    ];
+    const FLOAT_LIGHT: &[ShotLight] = &[
+        // Directly overhead so the shadow lands under the floating subject.
+        light("top", 0.0, 88.0, 3.5, (3.0, 3.0), 0.0),
+        light("key", -35.0, 18.0, 4.0, (5.0, 3.5), -0.4),
+        light("strip_l", -115.0, 22.0, 4.0, (0.6, 5.0), -0.8),
+        light("strip_r", 115.0, 22.0, 4.0, (0.6, 5.0), -1.0),
     ];
     const GLASS_DARK: &[ShotLight] = &[
-        // Dark-field: tall strips just outside the silhouette behind the glass draw every edge white.
-        light("strip_l", -150.0, 6.0, 3.0, (0.7, 6.0), 1.0),
-        light("strip_r", 150.0, 6.0, 3.0, (0.7, 6.0), 0.8),
-        light("top", 180.0, 72.0, 4.0, (4.0, 3.0), -0.4),
-        light("key", 62.0, 28.0, 4.5, (1.6, 2.4), -0.8),
+        // Dark-field: strips behind the glass, just outside its silhouette, draw every edge white.
+        light("strip_l", -150.0, 10.0, 2.6, (0.5, 4.0), 0.6),
+        light("strip_r", 150.0, 10.0, 2.6, (0.5, 4.0), 0.4),
+        // A panel straight behind, smaller than the silhouette: seen only through the glass, it lights the liquid.
+        light("back", 180.0, 0.0, 2.2, (0.7, 1.0), 0.8),
+        light("top", 180.0, 72.0, 4.0, (4.0, 3.0), -0.6),
+        light("key", 55.0, 22.0, 4.5, (2.5, 3.0), -0.2),
     ];
     const CINEMATIC: &[ShotLight] = &[
-        warm(light("key", 72.0, 30.0, 4.5, (1.1, 1.1), 0.0), 3400.0),
-        warm(light("rim", -150.0, 30.0, 3.6, (0.6, 3.5), 1.1), 9000.0),
-        warm(light("fill", 10.0, 12.0, 5.0, (4.0, 3.0), -3.5), 5200.0),
+        warm(light("key", 70.0, 30.0, 4.5, (1.2, 1.2), 0.0), 3400.0),
+        warm(light("rim", -150.0, 30.0, 3.6, (0.6, 3.5), 1.0), 9000.0),
+        warm(light("fill", 10.0, 12.0, 5.0, (4.0, 3.0), -2.2), 5200.0),
+        // A pool on the floor behind the subject: separation from the dark.
+        warm(light("pool", 180.0, 60.0, 3.5, (3.0, 3.0), -1.4), 4200.0),
     ];
+    const PRODUCT_LOOK: LookSettings = LookSettings {
+        vignette: 0.1,
+        chromatic: 0.0,
+        halation: 0.0,
+        grain: 0.0,
+    };
     static PRESETS: std::sync::OnceLock<Vec<ShotPreset>> = std::sync::OnceLock::new();
     PRESETS.get_or_init(|| {
         vec![
             ShotPreset {
                 name: "hero_dark",
-                summary: "product on black: glossy black floor, strip-light edges, top sheen, 85 mm low angle",
-                angle: (28.0, 9.0),
+                summary: "product on black: glossy black floor, scrim gradients on faces, strip-lit edges, 85 mm",
+                angle: (30.0, 6.0),
                 lens_mm: 85.0,
-                fill: 0.74,
+                fill: 0.92,
                 dof_blur_px: 1.0,
                 backdrop: Backdrop::Floor,
                 backdrop_color: [0.004, 0.004, 0.0045],
-                backdrop_roughness: 0.28,
+                backdrop_roughness: 0.12,
                 backdrop_coat: 0.0,
                 backdrop_ior: 1.5,
                 wall_dist: 3.0,
@@ -182,33 +217,28 @@ pub fn presets() -> &'static [ShotPreset] {
                 env_strength: 1.0,
                 env_color: [0.0, 0.0, 0.0],
                 view: "agx-punchy",
-                exposure: 0.4,
-                bloom: 0.1,
-                look: LookSettings {
-                    vignette: 0.18,
-                    chromatic: 0.0,
-                    halation: 0.06,
-                    grain: 0.0,
-                },
+                exposure: 0.6,
+                bloom: 0.0,
+                look: PRODUCT_LOOK,
             },
             ShotPreset {
                 name: "hero_light",
-                summary: "product on white: seamless white sweep, big top softbox, soft contact shadow, neutral colour",
-                angle: (26.0, 14.0),
+                summary: "product on white: seamless sweep, top light with a soft contact shadow, true colour, 85 mm",
+                angle: (25.0, 14.0),
                 lens_mm: 85.0,
-                fill: 0.72,
+                fill: 0.88,
                 dof_blur_px: 1.0,
                 backdrop: Backdrop::Cyc,
-                backdrop_color: [0.82, 0.82, 0.82],
+                backdrop_color: [0.85, 0.85, 0.85],
                 backdrop_roughness: 0.9,
                 backdrop_coat: 0.0,
                 backdrop_ior: 1.5,
                 wall_dist: 3.5,
                 floor_drop: 0.0,
-                key_irradiance: 2.0,
+                key_irradiance: 3.0,
                 lights: HERO_LIGHT,
                 env: EnvPreset::Solid,
-                env_strength: 1.0,
+                env_strength: 0.18,
                 env_color: [1.0, 1.0, 1.0],
                 view: "neutral",
                 exposure: 0.0,
@@ -217,22 +247,22 @@ pub fn presets() -> &'static [ShotPreset] {
             },
             ShotPreset {
                 name: "float_light",
-                summary: "product floating over a white sweep: its soft shadow below, 85 mm near eye level",
-                angle: (24.0, 7.0),
+                summary: "product floating over a white sweep, its soft shadow right below, 85 mm near eye level",
+                angle: (24.0, 6.0),
                 lens_mm: 85.0,
-                fill: 0.58,
+                fill: 0.8,
                 dof_blur_px: 1.0,
                 backdrop: Backdrop::Cyc,
-                backdrop_color: [0.82, 0.82, 0.82],
+                backdrop_color: [0.85, 0.85, 0.85],
                 backdrop_roughness: 0.9,
                 backdrop_coat: 0.0,
                 backdrop_ior: 1.5,
                 wall_dist: 3.5,
-                floor_drop: 0.35,
-                key_irradiance: 2.0,
-                lights: HERO_LIGHT,
+                floor_drop: 0.25,
+                key_irradiance: 3.0,
+                lights: FLOAT_LIGHT,
                 env: EnvPreset::Solid,
-                env_strength: 1.0,
+                env_strength: 0.18,
                 env_color: [1.0, 1.0, 1.0],
                 view: "neutral",
                 exposure: 0.0,
@@ -241,43 +271,38 @@ pub fn presets() -> &'static [ShotPreset] {
             },
             ShotPreset {
                 name: "glass_dark",
-                summary: "glass and liquids: black sweep, tall back strips that draw every edge (dark-field), 100 mm",
-                angle: (18.0, 6.0),
+                summary: "glass and liquids on black velvet: back strips draw every edge, a panel behind lights the liquid, 100 mm",
+                angle: (18.0, 5.0),
                 lens_mm: 100.0,
-                fill: 0.7,
+                fill: 0.9,
                 dof_blur_px: 1.0,
                 backdrop: Backdrop::Cyc,
-                backdrop_color: [0.002, 0.002, 0.0022],
+                backdrop_color: [0.003, 0.003, 0.0032],
                 backdrop_roughness: 1.0,
                 backdrop_coat: 0.0,
                 backdrop_ior: 1.0,
-                wall_dist: 3.2,
+                wall_dist: 3.5,
                 floor_drop: 0.0,
                 key_irradiance: 3.0,
                 lights: GLASS_DARK,
                 env: EnvPreset::Solid,
                 env_strength: 1.0,
                 env_color: [0.0, 0.0, 0.0],
-                view: "agx-punchy",
-                exposure: 0.5,
-                bloom: 0.08,
-                look: LookSettings {
-                    vignette: 0.15,
-                    chromatic: 0.0,
-                    halation: 0.08,
-                    grain: 0.0,
-                },
+                view: "agx",
+                exposure: 0.4,
+                bloom: 0.0,
+                look: PRODUCT_LOOK,
             },
             ShotPreset {
                 name: "cinematic",
-                summary: "moody film still: warm hard key, cold rim, dark floor, 50 mm with depth of field",
-                angle: (34.0, 6.0),
+                summary: "film still: warm hard key, cold rim, a pool of light behind, dark floor, 50 mm",
+                angle: (34.0, 4.0),
                 lens_mm: 50.0,
-                fill: 0.56,
+                fill: 0.75,
                 dof_blur_px: 2.5,
                 backdrop: Backdrop::Floor,
-                backdrop_color: [0.02, 0.02, 0.022],
-                backdrop_roughness: 0.72,
+                backdrop_color: [0.03, 0.03, 0.032],
+                backdrop_roughness: 0.7,
                 backdrop_coat: 0.0,
                 backdrop_ior: 1.5,
                 wall_dist: 3.0,
@@ -288,13 +313,13 @@ pub fn presets() -> &'static [ShotPreset] {
                 env_strength: 1.0,
                 env_color: [0.002, 0.0025, 0.0035],
                 view: "agx-punchy",
-                exposure: -0.2,
-                bloom: 0.35,
+                exposure: 0.4,
+                bloom: 0.0,
                 look: LookSettings {
-                    vignette: 0.32,
-                    chromatic: 0.12,
-                    halation: 0.3,
-                    grain: 0.12,
+                    vignette: 0.3,
+                    chromatic: 0.08,
+                    halation: 0.08,
+                    grain: 0.1,
                 },
             },
         ]
@@ -339,6 +364,81 @@ pub struct ShotSpec {
     pub fstop: Option<f64>,
     /// Roles whose light the script declared again under the same id: the script's light stays, the shot's goes.
     pub dropped: Vec<String>,
+    /// Framing of the shot's own camera (`None` with `cam=`).
+    pub framing: Option<ShotFraming>,
+}
+
+/// How the shot's own camera frames the subject: from `angle` (azimuth / elevation, degrees, `cam(angle=)`
+/// convention) with a `lens_mm` lens, at the distance where the subject's projected box spans `fill` of the frame
+/// in its limiting direction (1 = edge to edge; above 1 crops it, as product heroes often do) for a picture of
+/// `aspect` (width / height).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ShotFraming {
+    pub azimuth_deg: f64,
+    pub elevation_deg: f64,
+    pub lens_mm: f64,
+    pub fill: f64,
+    pub aspect: f64,
+}
+
+/// Eye and target that frame `subject` as `f` asks (projected box, not a bounding sphere: a tall phone fills a
+/// 16:9 frame's height instead of floating in a sphere's worth of empty space).
+pub fn fit_camera(subject: Aabb, f: &ShotFraming) -> (Vec3, Vec3) {
+    let c = subject.center();
+    let (az, el) = (f.azimuth_deg.to_radians(), f.elevation_deg.to_radians());
+    let dir = Vec3::new(el.cos() * az.sin(), -el.cos() * az.cos(), el.sin()).normalized();
+    let fwd = -dir;
+    let right = {
+        let r = fwd.cross(Vec3::Z);
+        if r.length() < 1e-9 {
+            Vec3::new(1.0, 0.0, 0.0)
+        } else {
+            r.normalized()
+        }
+    };
+    let up = right.cross(fwd);
+    let tx = 36.0 / (2.0 * f.lens_mm.max(1.0));
+    let ty = tx / f.aspect.max(0.1);
+    let corners: Vec<Vec3> = (0..8)
+        .map(|i| {
+            Vec3::new(
+                if i & 1 == 0 { subject.min.x } else { subject.max.x },
+                if i & 2 == 0 { subject.min.y } else { subject.max.y },
+                if i & 4 == 0 { subject.min.z } else { subject.max.z },
+            )
+        })
+        .collect();
+    let extent = |d: f64| {
+        let eye = c + dir * d;
+        corners
+            .iter()
+            .map(|&p| {
+                let v = p - eye;
+                let z = v.dot(fwd);
+                if z <= 1e-9 {
+                    f64::INFINITY
+                } else {
+                    (v.dot(right).abs() / (z * tx)).max(v.dot(up).abs() / (z * ty))
+                }
+            })
+            .fold(0.0, f64::max)
+    };
+    let radius = (subject.diagonal() * 0.5).max(1e-6);
+    let fill = f.fill.clamp(0.2, 2.0);
+    // Extent falls as the camera backs off: bisect between "inside the box" and "far enough".
+    let (mut lo, mut hi) = (radius * 1.001, radius * 2.0);
+    while extent(hi) > fill && hi < radius * 1e6 {
+        hi *= 2.0;
+    }
+    for _ in 0..60 {
+        let mid = 0.5 * (lo + hi);
+        if extent(mid) > fill {
+            lo = mid;
+        } else {
+            hi = mid;
+        }
+    }
+    (c + dir * hi, c)
 }
 
 impl ShotSpec {
@@ -403,12 +503,30 @@ pub fn resolve_shot(scene: &Scene, ev: &EvaluatedFrame, spec: &ShotSpec) -> Resu
         let dir = rig_direction(toward, right, l.azimuth_deg * key_sign, l.elevation_deg);
         let d = l.dist * radius;
         let position = center + dir * d;
-        let (w, h) = (l.size.0 * radius, l.size.1 * radius);
+        let target = match l.wall_aim {
+            None => center,
+            Some(h) => center + (-toward) * (p.wall_dist * radius) + Vec3::Z * (h * radius),
+        };
+        let d = (target - position).length();
+        let (w, mut h) = (l.size.0 * radius, l.size.1 * radius);
+        // A light must not reach through the floor: below it, it would graze the floor with a bright streak. Keep
+        // its lower edge a little above the floor (shrinking the rectangle's height, its power follows).
+        let floor_z = sb.min.z - p.floor_drop * (sb.max.z - sb.min.z);
+        let fwd = (target - position).normalized();
+        let xa = fwd.cross(Vec3::Z);
+        if xa.length() > 1e-6 {
+            let ya = (-fwd).cross(xa.normalized());
+            let reach = 0.5 * h * ya.z.abs();
+            let room = position.z - floor_z - 0.05 * radius;
+            if reach > room && ya.z.abs() > 1e-6 {
+                h = (2.0 * room / ya.z.abs()).max(0.2 * radius);
+            }
+        }
         let color = l.kelvin.map(blackbody_rgb).unwrap_or([1.0; 3]);
         let e = p.key_irradiance * 2f64.powf(l.stops + spec.key_stops) / luminance(color).max(1e-6);
         let kind = LightKind::Area {
             position: position.to_array(),
-            target: center.to_array(),
+            target: target.to_array(),
             size: [w, h],
         };
         let energy = power_for_irradiance(&kind, e, d);
@@ -503,23 +621,51 @@ fn cyc_mesh(
     }
     prof.push((wall, height));
     let origin = Vec3::new(center.x, center.y, floor_z);
-    let mut positions = Vec::with_capacity(prof.len() * 2);
-    for &(s, z) in &prof {
-        for side in [-1.0, 1.0] {
-            let p = origin + back * s + right * (side * half_w) + Vec3::Z * z;
-            positions.push(p.to_array());
-        }
+    let to3 = |(ps, pz): (f64, f64), side: f64| (origin + back * ps + right * (side * half_w) + Vec3::Z * pz).to_array();
+    // A closed slab: the profile, and the same profile pushed `thick` away from the subject (down under the floor,
+    // back behind the wall), swept across the width and capped at both ends, so lint and export checks see a solid.
+    let thick = 0.02 * radius;
+    let n = prof.len();
+    let mut off = Vec::with_capacity(n);
+    for i in 0..n {
+        let (a, b) = (prof[i.saturating_sub(1)], prof[(i + 1).min(n - 1)]);
+        let (ts, tz) = (b.0 - a.0, b.1 - a.1);
+        let l = (ts * ts + tz * tz).sqrt().max(1e-12);
+        off.push((prof[i].0 + tz / l * thick, prof[i].1 - ts / l * thick));
     }
-    let mut indices = Vec::with_capacity((prof.len() - 1) * 2);
-    for i in 0..prof.len() as u32 - 1 {
-        let (a, b, c, d) = (2 * i, 2 * i + 1, 2 * i + 2, 2 * i + 3);
-        // Facing the subject (up on the floor, toward the camera on the wall).
-        if right.cross(back).z > 0.0 {
-            indices.push([a, b, d]);
-            indices.push([a, d, c]);
-        } else {
-            indices.push([a, d, b]);
-            indices.push([a, c, d]);
+    slab_mesh(&prof, &off, &to3, right.cross(back).z < 0.0)
+}
+
+/// Closed slab from a front polyline `f` and its offset `o` (same length), swept between sides -1 and +1 by `to3`.
+/// `flip` swaps the winding so the front faces the subject.
+fn slab_mesh(f: &[(f64, f64)], o: &[(f64, f64)], to3: &dyn Fn((f64, f64), f64) -> [f64; 3], flip: bool) -> TriMesh {
+    let n = f.len() as u32;
+    let mut positions = Vec::with_capacity(4 * f.len());
+    for side in [-1.0, 1.0] {
+        positions.extend(f.iter().map(|&p| to3(p, side)));
+        positions.extend(o.iter().map(|&p| to3(p, side)));
+    }
+    // Vertex index: side s (0 left, 1 right), layer l (0 front, 1 offset), profile point i.
+    let v = |s: u32, l: u32, i: u32| s * 2 * n + l * n + i;
+    let mut indices: Vec<[u32; 3]> = Vec::new();
+    let mut quad = |a: u32, b: u32, c: u32, d: u32| {
+        indices.push([a, b, c]);
+        indices.push([a, c, d]);
+    };
+    for i in 0..n - 1 {
+        // Front and offset surfaces across the width.
+        quad(v(0, 0, i), v(1, 0, i), v(1, 0, i + 1), v(0, 0, i + 1));
+        quad(v(0, 1, i), v(0, 1, i + 1), v(1, 1, i + 1), v(1, 1, i));
+        // End caps: the band between front and offset at each side.
+        quad(v(0, 0, i), v(0, 0, i + 1), v(0, 1, i + 1), v(0, 1, i));
+        quad(v(1, 0, i), v(1, 1, i), v(1, 1, i + 1), v(1, 0, i + 1));
+    }
+    // The two open ends of the band (front edge of the floor, top edge of the wall).
+    quad(v(0, 0, 0), v(0, 1, 0), v(1, 1, 0), v(1, 0, 0));
+    quad(v(0, 0, n - 1), v(1, 0, n - 1), v(1, 1, n - 1), v(0, 1, n - 1));
+    if flip {
+        for t in &mut indices {
+            t.swap(1, 2);
         }
     }
     let mut m = TriMesh::new(positions, indices);
@@ -527,17 +673,34 @@ fn cyc_mesh(
     m
 }
 
-/// A large round floor (48-gon) under the subject, facing up, wide enough to reach past the frame's edges.
+/// A large round floor (a thin 48-gon disc, closed), top face at `floor_z`, wide enough to reach past the frame.
 fn floor_mesh(center: Vec3, floor_z: f64, radius: f64, dist_cam: f64, half_fov: f64) -> TriMesh {
     let r = (dist_cam * (1.0 + 3.0 * half_fov.tan()) * 4.0).max(40.0 * radius);
+    let thick = 0.02 * radius;
     let n = 48u32;
+    // 0: top centre, 1..=n top rim, n+1: bottom centre, n+2..=2n+1 bottom rim.
     let mut positions = vec![[center.x, center.y, floor_z]];
     for i in 0..n {
         let a = i as f64 / n as f64 * 2.0 * PI;
         positions.push([center.x + r * a.cos(), center.y + r * a.sin(), floor_z]);
     }
-    let indices = (0..n).map(|i| [0, 1 + i, 1 + (i + 1) % n]).collect();
-    TriMesh::new(positions, indices)
+    positions.push([center.x, center.y, floor_z - thick]);
+    for i in 0..n {
+        let a = i as f64 / n as f64 * 2.0 * PI;
+        positions.push([center.x + r * a.cos(), center.y + r * a.sin(), floor_z - thick]);
+    }
+    let mut indices = Vec::new();
+    for i in 0..n {
+        let (t0, t1) = (1 + i, 1 + (i + 1) % n);
+        let (b0, b1) = (n + 2 + i, n + 2 + (i + 1) % n);
+        indices.push([0, t0, t1]);
+        indices.push([n + 1, b1, b0]);
+        indices.push([t0, b0, b1]);
+        indices.push([t0, b1, t1]);
+    }
+    let mut m = TriMesh::new(positions, indices);
+    m.compute_normals(30.0);
+    m
 }
 
 /// The preset's bloom as the renderer's linear-HDR bloom settings (`None` when off).
@@ -576,24 +739,43 @@ mod tests {
     }
 
     #[test]
+    fn fit_camera_fills_the_limiting_side() {
+        // A phone standing up, seen from the front with a 16:9 frame: its height is the limit.
+        let b = Aabb {
+            min: Vec3::new(-0.036, -0.004, 0.0),
+            max: Vec3::new(0.036, 0.004, 0.147),
+        };
+        let f = ShotFraming {
+            azimuth_deg: 0.0,
+            elevation_deg: 0.0,
+            lens_mm: 85.0,
+            fill: 0.9,
+            aspect: 16.0 / 9.0,
+        };
+        let (eye, target) = fit_camera(b, &f);
+        let d = (eye - target).length();
+        // Half height 0.0735 at the near face (d - 0.004) spans 0.9 of the half frame height.
+        let ty = 36.0 / (2.0 * 85.0) / (16.0 / 9.0);
+        let got = 0.0735 / ((d - 0.004) * ty);
+        assert!((got - 0.9).abs() < 1e-6, "{got}");
+    }
+
+    #[test]
     fn cyc_faces_the_camera_and_floor_faces_up() {
-        let m = cyc_mesh(
-            Vec3::ZERO,
-            Vec3::new(0.0, -1.0, 0.0),
-            Vec3::new(1.0, 0.0, 0.0),
-            0.0,
-            1.0,
-            3.0,
-            8.0,
-            0.2,
-        );
-        // First quad is floor: its normal points up.
-        let n = m.normals[0];
-        assert!(n[2] > 0.9, "{n:?}");
-        // Last ring is wall (behind the subject at +Y): normal points toward the camera (-Y).
-        let k = m.normals.len() - 1;
-        assert!(m.normals[k][1] < -0.9, "{:?}", m.normals[k]);
+        let m = cyc_mesh(Vec3::ZERO, Vec3::new(0.0, -1.0, 0.0), Vec3::new(1.0, 0.0, 0.0), 0.0, 1.0, 3.0, 8.0, 0.2);
+        let face = |t: usize| {
+            let [a, b, c] = m.indices[t].map(|i| Vec3::from_array(m.positions[i as usize]));
+            (b - a).cross(c - a).normalized()
+        };
+        // The first triangle is the front of the floor: up. Each profile segment adds 8 triangles; the front of the
+        // last segment is the wall, facing the camera (at -Y).
+        assert!(face(0).z > 0.9, "{:?}", face(0));
+        let segments = m.indices.len() / 8;
+        let wall = face(8 * (segments - 1));
+        assert!(wall.y < -0.9, "{wall:?}");
         let f = floor_mesh(Vec3::ZERO, 0.0, 1.0, 8.0, 0.2);
         assert!(f.normals[0][2] > 0.99);
+        assert!(f.topology_stats().watertight, "floor is closed");
+        assert!(m.topology_stats().watertight, "cyc is closed");
     }
 }

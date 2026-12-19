@@ -627,7 +627,7 @@ impl Material {
             // Etched (matte) glass back of a phone: opaque, coloured through color=, soft satin highlight.
             "matte_glass" => Self {
                 base_color: [0.62, 0.63, 0.64],
-                roughness: 0.42,
+                roughness: 0.34,
                 ior: 1.5,
                 clearcoat: 0.25,
                 clearcoat_roughness: 0.35,
@@ -672,9 +672,9 @@ impl Material {
                 base_color: [0.30, 0.30, 0.31],
                 roughness: 0.96,
                 procedural: ProceduralTex::Noise {
-                    scale: 220.0,
-                    detail: 2.0,
-                    color2: [0.22, 0.22, 0.23],
+                    scale: 1400.0,
+                    detail: 1.0,
+                    color2: [0.255, 0.255, 0.265],
                 },
                 ..base
             },

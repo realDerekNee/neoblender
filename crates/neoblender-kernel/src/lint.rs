@@ -81,6 +81,27 @@ pub fn analyze_scene_lint(scene: &Scene, check_temporal: bool, aspect: f64) -> L
         }
     }
 
+    // 2b. Ordinary-scene checks (after Rattle's `ordinary` scene checker, design only; see THIRD_PARTY_NOTICES.md):
+    // flush, same-facing faces of two objects with different materials (the picture flickers between them), and a
+    // camera inside a closed solid.
+    for c in &report.contacts {
+        if matches!(c.relation, ContactRelation::NearGap { .. }) {
+            continue;
+        }
+        if let Some(area) = z_fight_area(scene, &f0, &c.a, &c.b, meters(u, 0.0001)) {
+            let a2 = area * to_m * to_m;
+            report.warnings.push(format!(
+                "Z_FIGHT[{} ~ {}]: {:.1} mm2 of flush, same-facing faces with different materials (renders as speckle); offset one by ~0.2 mm or give both one material",
+                c.a,
+                c.b,
+                a2 * 1e6
+            ));
+        }
+    }
+    if let Some(w) = camera_inside(scene, &f0) {
+        report.warnings.push(w);
+    }
+
     // 3. Camera Framing Analysis
     if !visible_ids.is_empty() {
         report.framing = Some(analyze_camera_framing(scene, &f0, aspect));
@@ -144,6 +165,115 @@ pub fn floating_gap(bb: &Aabb, units: Units) -> Option<f64> {
 }
 
 /// `eps` (scene units): how deep a vertex must be inside the other mesh, or an edge across its face, to count.
+/// Area (scene units squared) where `ida` and `idb` have flush, same-facing coplanar faces, when their materials
+/// differ; `None` when there is none (or the materials are the same, which renders the same either way).
+fn z_fight_area(scene: &Scene, frame: &EvaluatedFrame, ida: &str, idb: &str, tol: f64) -> Option<f64> {
+    let (oa, ob) = (scene.objects.get(ida)?, scene.objects.get(idb)?);
+    if oa.material_id == ob.material_id {
+        return None;
+    }
+    let (ma, mb) = (scene.meshes.get(&oa.mesh_id)?, scene.meshes.get(&ob.mesh_id)?);
+    let (wa, wb) = (frame.object_world.get(ida)?, frame.object_world.get(idb)?);
+    let tma = ma.transformed(wa);
+    let tmb = mb.transformed(wb);
+    let bvh_a = MeshBvh::build(&tma);
+    let bvh_b = MeshBvh::build(&tmb);
+    let tri = |m: &TriMesh, t: usize| m.indices[t].map(|i| Vec3::from_array(m.positions[i as usize]));
+    let mut area = 0.0;
+    for (ta, tb) in bvh_a.overlapping_pairs(&bvh_b) {
+        let (pa, pb) = (tri(&tma, ta), tri(&tmb, tb));
+        let na = (pa[1] - pa[0]).cross(pa[2] - pa[0]);
+        let nb = (pb[1] - pb[0]).cross(pb[2] - pb[0]);
+        let (la, lb) = (na.length(), nb.length());
+        if la < 1e-18 || lb < 1e-18 {
+            continue;
+        }
+        let (na, nb) = (na / la, nb / lb);
+        // Same facing (opposite = a box resting on a floor, harmless), same plane.
+        if na.dot(nb) < 0.9999 || pb.iter().any(|q| na.dot(*q - pa[0]).abs() > tol) {
+            continue;
+        }
+        area += coplanar_overlap(&pa, &pb, na);
+    }
+    (area > 0.0).then_some(area)
+}
+
+/// Overlap area of two coplanar triangles with unit normal `n` (Sutherland-Hodgman in the plane).
+fn coplanar_overlap(a: &[Vec3; 3], b: &[Vec3; 3], n: Vec3) -> f64 {
+    let ref_axis = if n.x.abs() < 0.9 { Vec3::new(1.0, 0.0, 0.0) } else { Vec3::new(0.0, 1.0, 0.0) };
+    let u = n.cross(ref_axis).normalized();
+    let v = n.cross(u);
+    let to2 = |p: Vec3| ((p - a[0]).dot(u), (p - a[0]).dot(v));
+    let mut poly: Vec<(f64, f64)> = b.iter().map(|&p| to2(p)).collect();
+    let mut clip: Vec<(f64, f64)> = a.iter().map(|&p| to2(p)).collect();
+    let signed = |p: &[(f64, f64)]| {
+        let mut s = 0.0;
+        for i in 0..p.len() {
+            let (x0, y0) = p[i];
+            let (x1, y1) = p[(i + 1) % p.len()];
+            s += x0 * y1 - x1 * y0;
+        }
+        0.5 * s
+    };
+    if signed(&clip) < 0.0 {
+        clip.reverse();
+    }
+    if signed(&poly) < 0.0 {
+        poly.reverse();
+    }
+    for i in 0..3 {
+        let (e0, e1) = (clip[i], clip[(i + 1) % 3]);
+        let inside = |p: (f64, f64)| (e1.0 - e0.0) * (p.1 - e0.1) - (e1.1 - e0.1) * (p.0 - e0.0) >= -1e-15;
+        let mut out = Vec::with_capacity(poly.len() + 2);
+        for k in 0..poly.len() {
+            let (p, q) = (poly[k], poly[(k + 1) % poly.len()]);
+            let (ip, iq) = (inside(p), inside(q));
+            if ip {
+                out.push(p);
+            }
+            if ip != iq {
+                let dp = (e1.0 - e0.0) * (p.1 - e0.1) - (e1.1 - e0.1) * (p.0 - e0.0);
+                let dq = (e1.0 - e0.0) * (q.1 - e0.1) - (e1.1 - e0.1) * (q.0 - e0.0);
+                let t = dp / (dp - dq);
+                out.push((p.0 + (q.0 - p.0) * t, p.1 + (q.1 - p.1) * t));
+            }
+        }
+        poly = out;
+        if poly.len() < 3 {
+            return 0.0;
+        }
+    }
+    signed(&poly).abs()
+}
+
+/// A warning when the active camera's eye is inside a closed, outward-facing object (its winding number there is
+/// about 1; an inward-facing room shell gives about -1 and passes).
+fn camera_inside(scene: &Scene, frame: &EvaluatedFrame) -> Option<String> {
+    let eye = Vec3::from_array(frame.camera_pos);
+    for (id, bb) in &frame.object_aabb {
+        if !(eye.x >= bb.min.x && eye.x <= bb.max.x && eye.y >= bb.min.y && eye.y <= bb.max.y && eye.z >= bb.min.z && eye.z <= bb.max.z) {
+            continue;
+        }
+        let obj = scene.objects.get(id)?;
+        if !obj.visible {
+            continue;
+        }
+        let (Some(m), Some(w)) = (scene.meshes.get(&obj.mesh_id), frame.object_world.get(id)) else {
+            continue;
+        };
+        if !m.topology_stats().watertight {
+            continue;
+        }
+        if MeshBvh::winding_number(&m.transformed(w), eye) > 0.5 {
+            return Some(format!(
+                "CAMERA_INSIDE[{id}]: camera '{}' is inside '{id}' (the picture shows its inside or black); move the camera out or frame with cam(frame=...)",
+                scene.active_camera().id
+            ));
+        }
+    }
+    None
+}
+
 fn meshes_actually_intersect(scene: &Scene, frame: &EvaluatedFrame, ida: &str, idb: &str, eps: f64) -> bool {
     let (Some(oa), Some(ob)) = (scene.objects.get(ida), scene.objects.get(idb)) else {
         return false;
@@ -362,4 +492,25 @@ fn aabb_corners(bb: &Aabb) -> [Vec3; 8] {
         Vec3::new(bb.min.x, bb.max.y, bb.max.z),
         Vec3::new(bb.max.x, bb.max.y, bb.max.z),
     ]
+}
+
+#[cfg(test)]
+mod ordinary_scene_tests {
+    use super::*;
+
+    fn tri(p: [[f64; 3]; 3]) -> [Vec3; 3] {
+        p.map(Vec3::from_array)
+    }
+
+    #[test]
+    fn coplanar_overlap_of_identical_and_half_overlapping_triangles() {
+        let a = tri([[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]]);
+        let n = Vec3::new(0.0, 0.0, 1.0);
+        assert!((coplanar_overlap(&a, &a, n) - 0.5).abs() < 1e-12);
+        let b = tri([[0.5, 0.0, 0.0], [1.5, 0.0, 0.0], [0.5, 1.0, 0.0]]);
+        // Overlap is the triangle (0.5,0)-(1,0)-(0.5,0.5): area 0.125.
+        assert!((coplanar_overlap(&a, &b, n) - 0.125).abs() < 1e-12);
+        let far = tri([[5.0, 5.0, 0.0], [6.0, 5.0, 0.0], [5.0, 6.0, 0.0]]);
+        assert_eq!(coplanar_overlap(&a, &far, n), 0.0);
+    }
 }

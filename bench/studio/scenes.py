@@ -97,6 +97,26 @@ def speaker():
 
 SCENES = {"phone": phone, "perfume": perfume, "speaker": speaker}
 
+# What the same model looks like with the material presets that existed before the studio library (the "before"
+# scene an agent writes today): nearest old preset per studio material.
+OLD_MATERIALS = {
+    "satin_titanium": "titanium",
+    "matte_glass": "matte_plastic",
+    "black_glass": "matte_black",
+    "stainless_steel": "brushed_steel",
+    "gloss_plastic": "glossy_ceramic",
+    "optical_glass": "clear_glass",
+    "polished_gold": "gold",
+    "knit_fabric": "fabric",
+    "soft_touch": "rubber",
+}
+
+
+def old_materials(body):
+    for new, old in OLD_MATERIALS.items():
+        body = body.replace(f'material("{new}"', f'material("{old}"')
+    return body
+
 
 def bare_tail(subject):
     # What an agent writes without shot(): a floor, the default studio world, an auto-framed camera.
@@ -107,6 +127,18 @@ def bare_tail(subject):
     ])
 
 
+def turntable(body, subject, frames=120):
+    """The subject's parts parented to an empty at the origin that turns once over `frames` frames (seamless loop),
+    under fixed lights and backdrop: a product turntable."""
+    parts = [p.strip('" ') for p in subject.strip("[]").split(",")]
+    out = []
+    for line in body.splitlines():
+        name = line.split("=", 1)[0].strip()
+        out.append(line + " | parent(rig)" if name in parts else line)
+    head = out[:1] + ['rig = empty(pos=(0,0,0))'] + out[1:]
+    return "\n".join(head + [f"timeline(fps=30, frames={frames - 1})", f'turntable(rig, 0..{frames}, deg=360, ease="linear")'])
+
+
 def main():
     out = Path(sys.argv[1] if len(sys.argv) > 1 else "out/studio")
     out.mkdir(parents=True, exist_ok=True)
@@ -114,7 +146,9 @@ def main():
         body, subject = fn()
         (out / f"{name}.base.nb").write_text(body + "\n")
         (out / f"{name}.bare.nb").write_text(body + "\n" + bare_tail(subject) + "\n")
+        (out / f"{name}.before.nb").write_text(old_materials(body) + "\n" + bare_tail(subject) + "\n")
         (out / f"{name}.subject").write_text(subject + "\n")
+        (out / f"{name}.turntable.nb").write_text(turntable(body, subject) + "\n")
         print(out / f"{name}.base.nb")
 
 

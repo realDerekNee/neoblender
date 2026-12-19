@@ -3,11 +3,11 @@
 //! backdrop are placeholders posed from the finished scene at the end of every script, like `light_rig`.
 use super::{unknown_with_hint, EvalArgs, ManagedLight, SceneSession, Value};
 use neoblender_ir::{AutoFrameSpec, Camera, Grade, Light, LightKind, SceneObject, Transform, TriMesh};
-use neoblender_kernel::shot::{self, Backdrop, ShotSpec};
+use neoblender_kernel::shot::{self, Backdrop, ShotFraming, ShotSpec};
 
 const ARGS: &[&str] = &[
     "preset", "subject", "angle", "lens", "fill", "backdrop", "color", "key", "side", "dof", "fstop", "cam", "id",
-    "look", "bloom", "exposure", "view",
+    "look", "bloom", "exposure", "view", "aspect",
 ];
 
 impl SceneSession {
@@ -108,6 +108,7 @@ impl SceneSession {
         // Re-shooting replaces the previous shot with this id (its lights, backdrop and hidden floors).
         self.drop_shot(&id);
 
+        let mut framing = None;
         if own_camera {
             let ang =
                 a.kw.get("angle")
@@ -119,6 +120,25 @@ impl SceneSession {
                 return Err(format!("shot: lens={lens}: focal length in mm (full frame), 8..600"));
             }
             let fill = a.f64_or(99, "fill", preset.fill)?;
+            if !(0.2..=2.0).contains(&fill) {
+                return Err(format!(
+                    "shot: fill={fill}: how much of the frame the subject spans, 0.2..2 (1 = edge to edge, above 1 crops)"
+                ));
+            }
+            let aspect = match a.kw.get("aspect") {
+                None => 16.0 / 9.0,
+                Some(Value::String(s)) => parse_aspect(s).ok_or_else(|| {
+                    format!("shot: aspect=\"{s}\": use a ratio such as \"16:9\", \"4:5\", \"1:1\" or \"2.39:1\"")
+                })?,
+                Some(v) => v.as_f64("aspect")?,
+            };
+            framing = Some(ShotFraming {
+                azimuth_deg: ang[0],
+                elevation_deg: ang[1],
+                lens_mm: lens,
+                fill,
+                aspect,
+            });
             let cam = Camera {
                 id: id.clone(),
                 position: [4.0, -4.0, 3.0],
@@ -132,7 +152,7 @@ impl SceneSession {
                     target_ids: subject.clone(),
                     azimuth_deg: ang[0],
                     elevation_deg: ang[1],
-                    fill,
+                    fill: fill.min(0.95),
                 }),
                 up_keys: Vec::new(),
             };
@@ -189,6 +209,7 @@ impl SceneSession {
             dof_blur_px,
             fstop,
             dropped: Vec::new(),
+            framing,
         };
         // Placeholder lights and backdrop: posed at the end of the script.
         for lid in spec.light_ids() {
@@ -270,6 +291,25 @@ impl SceneSession {
                 o.visible = true;
             }
         }
+        // The shot's own camera: framed on the subject's projected box (then the lights follow it).
+        let refit;
+        let ev = if let Some(f) = &spec.framing {
+            let mut sb = shot::subject_box(&self.scene, ev, &spec.subject)?;
+            // A floating subject's shadow is part of the picture: frame down to the floor under it.
+            if spec.preset.floor_drop > 0.0 && spec.backdrop != Backdrop::None {
+                sb.min.z -= spec.preset.floor_drop * (sb.max.z - sb.min.z) * 1.15;
+            }
+            let (eye, target) = shot::fit_camera(sb, f);
+            if let Some(c) = self.scene.cameras.iter_mut().find(|c| c.id == spec.camera) {
+                c.position = eye.to_array();
+                c.target = target.to_array();
+                c.auto_frame = None;
+            }
+            refit = neoblender_kernel::evaluate_frame(&self.scene, ev.frame);
+            &refit
+        } else {
+            ev
+        };
         let r = shot::resolve_shot(&self.scene, ev, spec)?;
         for light in r.lights {
             if let Some(slot) = self.scene.lights.iter_mut().rev().find(|l| l.id == light.id) {
@@ -342,4 +382,13 @@ impl SceneSession {
             _ => None,
         })
     }
+}
+
+/// "16:9", "4:5", "2.39:1" or "1.5" as width / height.
+fn parse_aspect(s: &str) -> Option<f64> {
+    let v = match s.split_once(':') {
+        Some((w, h)) => w.trim().parse::<f64>().ok()? / h.trim().parse::<f64>().ok()?,
+        None => s.trim().parse().ok()?,
+    };
+    (v.is_finite() && (0.2..=5.0).contains(&v)).then_some(v)
 }
