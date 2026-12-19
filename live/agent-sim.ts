@@ -5,7 +5,8 @@
 //   bun agent-sim.ts [--speed 1] [--relay http://127.0.0.1:7788] [--bin ../target/release/neoblender]
 import { spawn } from "node:child_process";
 import { createInterface } from "node:readline";
-import { STEPS } from "./scenes/turntable";
+const SCENE = (() => { const i = process.argv.indexOf("--scene"); return i > 0 ? process.argv[i + 1] : "watch"; })();
+const { STEPS, TASK } = await import(`./scenes/${SCENE}.ts`);
 
 const arg = (k: string, d: string) => {
   const i = process.argv.indexOf(k);
@@ -37,7 +38,7 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms / SPEED));
 
 await rpc("initialize", { protocolVersion: "2024-11-05", capabilities: {}, clientInfo: { name: "agent-sim", version: "0" } });
 await fetch(`${RELAY}/reset`, { method: "POST" }).catch(() => {});
-await note({ role: "agent", type: "task", text: "A record player in walnut and brushed aluminium, studio-lit." });
+await note({ role: "agent", type: "task", text: TASK ?? "A record player in walnut and brushed aluminium, studio-lit." });
 await sleep(900);
 
 const timings: { step: number; tool: string; ms: number }[] = [];

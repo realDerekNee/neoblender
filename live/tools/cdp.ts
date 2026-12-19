@@ -7,8 +7,10 @@ export async function openPage(port = 9871) {
   let id = 0;
   const waits = new Map<number, (v: any) => void>();
   const errors: string[] = [];
+  const handlers = new Map<string, ((p: any) => void)[]>();
   ws.onmessage = (e) => {
     const m = JSON.parse(String(e.data));
+    if (m.method) for (const h of handlers.get(m.method) ?? []) h(m.params);
     if (m.method === "Runtime.exceptionThrown") errors.push(m.params.exceptionDetails?.exception?.description ?? m.params.exceptionDetails?.text);
     if (m.method === "Runtime.consoleAPICalled" && m.params.type === "error") errors.push(m.params.args.map((a: any) => a.value ?? a.description).join(" "));
     if (m.id && waits.has(m.id)) {
@@ -27,6 +29,9 @@ export async function openPage(port = 9871) {
   return {
     errors,
     send,
+    on(method: string, fn: (p: any) => void) {
+      handlers.set(method, [...(handlers.get(method) ?? []), fn]);
+    },
     async go(url: string, v: { w: number; h: number; dpr?: number; mobile?: boolean; dark?: boolean }) {
       await send("Emulation.setDeviceMetricsOverride", { width: v.w, height: v.h, deviceScaleFactor: v.dpr ?? 2, mobile: !!v.mobile });
       await send("Emulation.setTouchEmulationEnabled", { enabled: !!v.mobile });

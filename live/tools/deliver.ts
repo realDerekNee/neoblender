@@ -1,0 +1,45 @@
+// Stills (light, dark, phone), a 30 s build video and a contact sheet for each direction.
+//   bun tools/deliver.ts <outdir> [only]
+import { openPage, sleep } from "./cdp";
+import { $ } from "bun";
+
+const out = process.argv[2];
+const only = process.argv[3];
+const B = "http://127.0.0.1:7788/directions";
+type Still = { theme: "light" | "dark"; q: string; phone?: boolean; wait?: number };
+const DIRS: Record<string, { slug: string; stills: Record<string, Still>; video: { theme: "light" | "dark" } }> = {
+  "A-darkroom": {
+    slug: "darkroom",
+    stills: { dark: { theme: "dark", q: "step=11&hold=0.62" }, light: { theme: "light", q: "step=12&hold=0.9" }, phone: { theme: "dark", q: "step=11&hold=0.7", phone: true } },
+    video: { theme: "dark" },
+  },
+  "B-drawing": {
+    slug: "drawing",
+    stills: { light: { theme: "light", q: "step=11&hold=0.8" }, dark: { theme: "dark", q: "step=3&hold=0.7" }, phone: { theme: "light", q: "step=11&hold=0.8", phone: true } },
+    video: { theme: "light" },
+  },
+  "C-assembly": {
+    slug: "assembly",
+    stills: { light: { theme: "light", q: "step=7&hold=0.55" }, dark: { theme: "dark", q: "step=10&hold=0.55" }, phone: { theme: "dark", q: "step=8&hold=0.55", phone: true } },
+    video: { theme: "dark" },
+  },
+};
+await $`mkdir -p ${out}`;
+for (const [name, d] of Object.entries(DIRS)) {
+  if (only && !name.includes(only)) continue;
+  for (const [kind, s] of Object.entries(d.stills)) {
+    const p = await openPage();
+    await p.go(`${B}/${d.slug}/?theme=${s.theme}&${s.q}`, s.phone ? { w: 390, h: 844, dpr: 3, mobile: true } : { w: 1440, h: 900, dpr: 2 });
+    await sleep(s.wait ?? 4500);
+    await p.shot(`${out}/${name}-${kind}.png`);
+    if (p.errors.length) console.log(name, kind, "errors:", p.errors.slice(0, 2).join(" | ").slice(0, 300));
+    await p.close();
+    await $`sips -s format jpeg -s formatOptions 90 ${out}/${name}-${kind}.png --out ${out}/${name}-${kind}.jpg`.quiet();
+    await $`rm ${out}/${name}-${kind}.png`;
+    console.log("still", name, kind);
+  }
+  if (!process.env.NO_VIDEO) {
+    await $`bun ${import.meta.dir}/record.ts ${`${B}/${d.slug}/?theme=${d.video.theme}&speed=1.3&once=1`} ${out}/${name}-video 30`;
+    await $`mv ${out}/${name}-video-sheet.jpg ${out}/${name}-sheet.jpg`;
+  }
+}

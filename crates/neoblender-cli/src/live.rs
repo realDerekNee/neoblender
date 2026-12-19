@@ -24,7 +24,7 @@ use std::thread::JoinHandle;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 const QUEUE: usize = 32;
-const TEXT_LIMIT: usize = 4000;
+const TEXT_LIMIT: usize = 6000;
 
 pub fn now_ms() -> f64 {
     SystemTime::now()
@@ -179,7 +179,8 @@ impl LiveTap {
                     json!({
                         "c": m.base_color, "met": m.metallic, "r": m.roughness, "t": m.transmission, "ior": m.ior,
                         "e": [m.emission[0] * m.emission_strength, m.emission[1] * m.emission_strength, m.emission[2] * m.emission_strength],
-                        "a": m.alpha, "cc": m.clearcoat,
+                        "a": m.alpha, "cc": m.clearcoat, "ccr": m.clearcoat_roughness, "an": m.anisotropic,
+                        "th": m.thickness, "ad": m.attenuation_distance, "ac": m.attenuation_color, "name": m.name,
                         "tex": serde_json::to_value(&m.procedural).unwrap_or(Value::Null),
                     }),
                 )
@@ -231,20 +232,29 @@ impl LiveTap {
     }
 }
 
+/// Long results keep their head and their tail: expect() results and timings come last.
 fn clip(s: &str) -> String {
     if s.len() <= TEXT_LIMIT {
         return s.to_string();
     }
-    let mut end = TEXT_LIMIT;
-    while !s.is_char_boundary(end) {
-        end -= 1;
+    let mut head = TEXT_LIMIT / 3;
+    while !s.is_char_boundary(head) {
+        head -= 1;
     }
-    format!("{}…", &s[..end])
+    let mut tail = s.len() - (TEXT_LIMIT - TEXT_LIMIT / 3);
+    while !s.is_char_boundary(tail) {
+        tail += 1;
+    }
+    format!("{}\n…\n{}", &s[..head], &s[tail..])
 }
 
 fn clip_args(v: &Value) -> Value {
     match v {
-        Value::String(s) => Value::String(if s.len() > 20000 { clip(s) } else { s.clone() }),
+        Value::String(s) => Value::String(if s.len() > 20000 {
+            s[..s.floor_char_boundary(20000)].to_string()
+        } else {
+            s.clone()
+        }),
         Value::Object(m) => Value::Object(m.iter().map(|(k, v)| (k.clone(), clip_args(v))).collect()),
         Value::Array(a) => Value::Array(a.iter().map(clip_args).collect()),
         other => other.clone(),
