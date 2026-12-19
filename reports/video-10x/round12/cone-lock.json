@@ -1,0 +1,1 @@
+{"task": "R12-cone", "inode": 149210800, "wait": 20.281012166989967, "begin": 1797715704.9324422, "pid": 46534, "exclusive": true, "shlock": true, "method": "PID hard link + fcntl.flock LOCK_EX, second fd verified", "end": 1797716412.042345, "wall": 707.1099028587341}

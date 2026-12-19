@@ -1245,6 +1245,7 @@ struct Gpu {
     lib: Retained<ProtocolObject<dyn MTLLibrary>>,
     /// Lazy fused pipelines keyed by all function constants, including prepared path features.
     psos: Box<[OnceLock<Result<Pso, String>>]>,
+    uniform_psos: [OnceLock<Result<Pso, String>>; 16],
     /// Wavefront unspecialized helper pipelines.
     wf_common: OnceLock<Result<WfCommonPsos, String>>,
     /// Auxiliary coherent ideal-specular guide pass, with/without alpha transparency.
@@ -1318,6 +1319,35 @@ impl Gpu {
         transport: bool,
         mesh_volume: bool,
         path_features: u32,
+    ) -> Result<Pso, String> {
+        self.specialize(
+            name,
+            has_transparent,
+            has_volume,
+            has_transmission,
+            textured,
+            raster,
+            adaptive, lightmix, grid, source_query, shade, transport, mesh_volume, path_features, 0,
+        )
+    }
+    #[allow(clippy::too_many_arguments)]
+    fn specialize(
+        &self,
+        name: &str,
+        has_transparent: bool,
+        has_volume: bool,
+        has_transmission: bool,
+        textured: bool,
+        raster: bool,
+        adaptive: bool,
+        lightmix: bool,
+        grid: bool,
+        source_query: bool,
+        shade: ShadeSpec,
+        transport: bool,
+        mesh_volume: bool,
+        path_features: u32,
+        mask: u32,
     ) -> Result<Pso, String> {
         let fc = MTLFunctionConstantValues::new();
         let ht = has_transparent;
@@ -1395,6 +1425,7 @@ impl Gpu {
                 MTLDataType::UInt,
                 13,
             );
+            fc.setConstantValue_type_atIndex(NonNull::from(&mask).cast(), MTLDataType::UInt, 14);
         }
         let func = self
             .lib
@@ -1753,6 +1784,7 @@ fn init() -> Result<Gpu, String> {
         lib,
         // Three prepared-only shader features. Allocate lazy slots off the stack.
         psos: (0..(1024 * 8)).map(|_| OnceLock::new()).collect(),
+        uniform_psos: std::array::from_fn(|_| OnceLock::new()),
         wf_common: OnceLock::new(),
         guide_psos: [OnceLock::new(), OnceLock::new()],
         compact_guide_psos: [OnceLock::new(), OnceLock::new()],
@@ -5256,6 +5288,27 @@ impl AnimHistory {
     }
 }
 
+// No scene IDs. These are compile-time proofs about immutable buffers, not
+// heuristics about the visible portion of the image. Zero selects the generic shader.
+fn material_program(mats: &[MatG], lights: &[LightG], no_mesh_lights: bool, solid: bool) -> u32 {
+    if !no_mesh_lights
+        || !solid
+        || !mats
+            .iter()
+            .all(|m| m.flags & !3u32 == 0 && m.proc_ == 0 && m.p1[2] == 0.0 && m.p1[3] == 0.0 && m.p2[1] == 0.0 && m.emis == [0.0; 4])
+    {
+        return 0;
+    }
+    1 | if mats.iter().all(|m| m.p1[0] == 0.0) { 2 } else { 0 }
+        | if lights.iter().all(|l| l.kind == 0) {
+            4
+        } else if lights.iter().all(|l| l.kind == 2) {
+            8
+        } else {
+            0
+        }
+}
+
 /// Persistent Metal animation session: builds hardware acceleration structures (with `Refit` usage)
 /// and uploads static buffers ONCE, then incrementally patches only dirty object triangle ranges
 /// and refits the AS in-place per frame / motion-blur sub-step.
@@ -5268,6 +5321,7 @@ pub(crate) struct GpuAnimSession {
     b_tris: Buffer,
     b_triv: Buffer,
     material_count: usize,
+    material_program: u32,
     b_mats: Buffer,
     b_objinv: Buffer,
     b_lights: Buffer,
@@ -5503,6 +5557,19 @@ fn spatial_indices(vertices: &[f32], ids: &mut [u32]) -> Option<Vec<[u32; 3]>> {
 }
 
 impl GpuAnimSession {
+    pub(crate) fn packet_program(&self) -> Option<u32> {
+        if self.texture_data.is_some()
+            || self.has_transparent
+            || self.has_transmission
+            || self.fog_density > 0.0
+            || self.raster_lighting.iter().any(|x| *x != 0.0)
+            || neoblender_ir::envvar::var("WAVEFRONT").as_deref() == Ok("1")
+        {
+            return None;
+        }
+        Some(self.material_program)
+    }
+
     /// The shot kernel uses the exact triangle and vertex normals of the PT.
     /// Opaque primitives precede the masked group in the shared primitive map.
     pub(crate) fn bind_shot_normals(&self, enc: &ProtocolObject<dyn MTLComputeCommandEncoder>) -> u32 {
@@ -5706,6 +5773,12 @@ impl GpuAnimSession {
             b_tris: buf_with(dev, &tri_g).ok_or("buffer")?,
             b_triv: buf_with(dev, &tri_v).ok_or("buffer")?,
             material_count: mats.len(),
+            material_program: material_program(
+                &mats,
+                &lights,
+                meshl.is_empty() && ls.mesh_entry.is_none(),
+                env.solid.is_some(),
+            ),
             b_mats: buf_with(dev, &mats).ok_or("buffer")?,
             b_objinv: buf_with(dev, &objinv).ok_or("buffer")?,
             b_lights: buf_with(dev, &lights).ok_or("buffer")?,
@@ -6128,6 +6201,7 @@ impl GpuAnimSession {
         finalize: bool,
         need_temporal_aovs: bool,
         defer: bool,
+        ordered: bool,
         mut gpu_post: Option<(
             &mut crate::metal_post::MetalPost,
             crate::temporal::CameraFrame,
@@ -6194,6 +6268,11 @@ impl GpuAnimSession {
             seed,
             anim_adaptive,
         );
+        // The non-wavefront kernel does not otherwise use sample_group.
+        // Keep the existing sequential rounding instead of summing two blocks.
+        if ordered && !use_wf && sample_count < total_spp {
+            params.sample_group = u32::MAX;
+        }
         let raster = self.raster_lighting.iter().any(|x| *x != 0.);
         let lanes = repair.as_ref().map_or(npx, |r| r.live);
         // A compact-only repair has no prefix. Adaptive observations first trace
@@ -6570,7 +6649,15 @@ impl GpuAnimSession {
             }
             _wf_guard_hold = Some(wf_guard);
         } else {
-            let pso = g.pso(
+            let mask = if ordered && params.precise_hit == 0 && params.medium.liquid_offset == 0 && !has_volume && !raster { self.material_program } else { 0 };
+            let pso = if mask != 0 {
+                debug_assert_eq!(self.packet_program(), Some(mask));
+                g.uniform_psos[mask as usize]
+                    .get_or_init(|| g.specialize("render", false, false, false, false, false, false, false, false, false, ShadeSpec::default(), false, false, 0, mask))
+                    .as_deref()
+                    .map_err(|e| e.clone())?
+            } else {
+            g.pso(
                 self.has_transparent,
                 has_volume,
                 self.has_transmission,
@@ -6582,7 +6669,8 @@ impl GpuAnimSession {
                 params.precise_hit != 0,
                 params.medium.liquid_offset != 0,
                 0,
-            )?;
+            )?
+            };
             let mut done = 0;
             while done < pass1_spp {
                 params.sample_start = sample_start + done;
@@ -7884,6 +7972,55 @@ fn core_metal_diffuse_receivers() {
 #[cfg(test)]
 mod shutter_tests {
     use super::*;
+
+    #[test]
+    fn fixed_shutter_specializes_only_proven_features() {
+        let plain = MatG {
+            base: [0.; 4],
+            p1: [0.; 4],
+            p2: [0.; 4],
+            emis: [0.; 4],
+            color2: [0.; 4],
+            proc_: 0,
+            pscale: 0.,
+            pa: 0.,
+            flags: 0,
+        };
+        let rect = LightG::default();
+        let sun = LightG {
+            kind: 2,
+            ..LightG::default()
+        };
+        assert_eq!(material_program(&[plain], &[rect], true, true), 7);
+        assert_eq!(material_program(&[plain], &[sun], true, true), 11);
+        assert_eq!(material_program(&[plain], &[sun, rect], true, true), 3);
+        let mut metal = plain;
+        metal.p1[0] = 0.2;
+        assert_eq!(material_program(&[plain, metal], &[rect], true, true), 5);
+        assert_eq!(material_program(&[plain], &[rect], true, false), 0);
+        assert_eq!(material_program(&[plain], &[rect], false, true), 0);
+        for extra in [
+            MatG { proc_: 1, ..plain },
+            MatG {
+                emis: [0., 0., 0.2, 0.],
+                ..plain
+            },
+            MatG {
+                p1: [0., 1., 0., 0.01],
+                ..plain
+            },
+            MatG {
+                p1: [0., 1., 0.01, 0.],
+                ..plain
+            },
+            MatG {
+                p2: [0., 0.1, 0., 0.],
+                ..plain
+            },
+        ] {
+            assert_eq!(material_program(&[plain, extra], &[rect], true, true), 0);
+        }
+    }
 
     #[test]
     fn gpu_matches_cpu_shutter_keeps_indexed_refits_in_scene_order() {

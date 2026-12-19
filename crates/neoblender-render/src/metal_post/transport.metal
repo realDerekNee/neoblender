@@ -13,6 +13,7 @@ struct Batch {
     uint4 moving;
     float4 offsets[33];
     float4 lower,upper;
+    float4 swept[2],emitters[16];
 };
 
 inline bool alternating(uint scheme){
@@ -54,6 +55,42 @@ inline PathPacket choose_sheet(device const PathPacket *buf,uint idx,uint n,
     }
     return a;
 }
+// A light sample at fraction t is within radius*t of the centre ray.
+// Clip affine inequalities per axis, including rays parallel to a slab.
+// Track the swept occluder, since a static receiver's material and depth
+// are identical on both sides of a moving shadow edge.
+inline bool cone_hits(float3 o,float3 delta,float radius,float limit,float3 lo,float3 hi){
+    float start=0.f, end=limit;
+    for(uint k=0;k<3;k++){
+        float a=delta[k]+radius, b=delta[k]-radius;
+        float u=lo[k]-o[k], v=hi[k]-o[k];
+        if(a>0.f) start=max(start,u/a);
+        else if(a<0.f) end=min(end,u/a);
+        else if(u>0.f) return false;
+        if(b>0.f) end=min(end,v/b);
+        else if(b<0.f) start=max(start,v/b);
+        else if(v<0.f) return false;
+    }
+    return start<=end;
+}
+inline bool changed_visibility(constant Batch &p,float3 x,float z){
+    float pixel=max(abs(p.post.current.right.w)/float(p.post.size.x),
+                    abs(p.post.current.up.w)/float(p.post.size.y));
+    // Half-depth rounding plus the pixel filter and a one-pixel guard.
+    float pad=.0001f+abs(z)*(.001f+5.f*pixel);
+    float3 lo=p.swept[0].xyz-pad, hi=p.swept[1].xyz+pad;
+    if(cone_hits(x,p.post.current.eye.xyz-x,0.f,1.f,lo,hi))return true;
+    for(uint l=0;l<uint(p.swept[0].w);l++){
+        float4 e=p.emitters[l];
+        if(e.w<0.f){
+            if(cone_hits(x,e.xyz,-1.f-e.w,1.e16f,lo,hi))return true;
+        }else if(cone_hits(x,e.xyz-x,e.w,1.f,lo,hi))return true;
+    }
+    return false;
+}
+inline half history_code(constant Batch &p,uint life,float sum){
+    return p.swept[1].w==0.f ? 0.h : (life==0u ? -1.h : (sum>1.f ? 1.h : 0.h));
+}
 inline PathEstimate gather_sheet(constant Batch &p,device const PathPacket *ring,
         uint2 xy,uint layer,thread const ExtraPlanes &tails){
     uint2 sz=p.post.size.xy*2u;
@@ -90,9 +127,11 @@ inline PathEstimate gather_sheet(constant Batch &p,device const PathPacket *ring
         float3 v=x-origin;
         float gap=length(v-clamp(v,p.lower.xyz,p.upper.xyz));
         float diameter=max(.001f,length(p.upper.xyz-p.lower.xyz));
-        if(tag>=128u || transmitted || (moving && split && !directional))life=0u;
+        // A changing blocker invalidates both radiance terms, not just the
+        // diffuse guide. A moving primary has no stationary incident field.
+        if(moving || tag>=128u || transmitted || changed_visibility(p,x,z))life=0u;
         else if(!moving && gap<.33f*diameter)life=min(life,3u);
-        else if(moving || split || gap<diameter)life=min(life,8u);
+        else if(split || gap<diameter)life=min(life,8u);
     }
     // For a finite-width lobe, compare actual reflection directions at
     // the two surface points instead of moving a single virtual image.
@@ -109,7 +148,7 @@ inline PathEstimate gather_sheet(constant Batch &p,device const PathPacket *ring
     if(p.post.size.w>=71u && abs(center.geometry.w)>1.h && !split && !follow && !transmitted && center.normal.w>=0.h){
         float alpha=max(float(center.normal.w)*float(center.normal.w),.015f);
         float3 r=reflect(d,gn);
-        for(uint j=p.span.x;j<p.span.y;j++){
+        for(uint j=p.span.x;life>0u && j<p.span.y;j++){
             if(j==t || (active && abs(int(j)-int(t))>life))continue;
             uint slot=j%p.span.w;
             Camera c=p.cameras[slot];
@@ -119,6 +158,7 @@ inline PathEstimate gather_sheet(constant Batch &p,device const PathPacket *ring
             if(any(pos<0) || any(pos>=int2(sz)))continue;
             PathPacket q=ring[stride*slot+uint(pos.y)*sz.x+uint(pos.x)];
             if(q.geometry.w!= -2.h || !same_surface(q,center))continue;
+            if(active && dot(gn,float3(q.geometry.xyz))<.99f)continue;
             float expected=length(v);
             float delta=abs(float(q.surface.w)-expected)/max(expected,1.e-6f);
             float w=1.f-smoothstep(.002f,.014f,delta);
@@ -133,9 +173,9 @@ inline PathEstimate gather_sheet(constant Batch &p,device const PathPacket *ring
             sum_b+=w;
         }
         return PathEstimate{half4(half3(clamp(a/sum_a+b/sum_b,0.f,65000.f)),1.h),
-                 half4(half3(alb/sum_a),1.h),half4(half3(normal/sum_a),0.h)};
+                 half4(half3(alb/sum_a),1.h),half4(half3(normal/sum_a),history_code(p,life,sum_a))};
     }
-    for(uint j=p.span.x;j<p.span.y;j++){
+    for(uint j=p.span.x;life>0u && j<p.span.y;j++){
         if(local)break;
         if(j==t || (active && abs(int(j)-int(t))>life))continue;
         bool distant=abs(int(j)-int(t))>10;
@@ -172,6 +212,7 @@ inline PathEstimate gather_sheet(constant Batch &p,device const PathPacket *ring
                     q=choose_sheet(buf,pos.y*sz.x+pos.x,n,layered&&!distant,center,tails[j%21u],sparse);
                 }
                 if(!same_surface(q,center) || (distant && abs(q.geometry.w)<1.h))continue;
+                if(active && dot(gn,float3(q.geometry.xyz))<.99f)continue;
                 float delta=abs(float(q.surface.w)-expected)/max(expected,1.e-6f);
                 float weight=tap_weight(f,uv)*(1.f-smoothstep(.002f,.014f,delta));
                 a+=weight*float3(q.surface.xyz);
@@ -212,6 +253,7 @@ inline PathEstimate gather_sheet(constant Batch &p,device const PathPacket *ring
             uint2 pos=uint2(corner)+uv;
             PathPacket q=choose_sheet(buf,pos.y*sz.x+pos.x,n,layered&&!distant,center,tails[j%21u],sparse);
             if(!same_surface(q,center) || (distant && abs(q.geometry.w)<1.h))continue;
+                if(active && dot(gn,float3(q.geometry.xyz))<.99f)continue;
             float delta=abs(float(q.surface.w)-target)/max(target,1.e-6f);
             float agreement=dot(float3(q.geometry.xyz),gn);
             float weight=tap_weight(f,uv)*(1.f-smoothstep(.003f,.018f,delta));
@@ -254,7 +296,7 @@ inline PathEstimate gather_sheet(constant Batch &p,device const PathPacket *ring
     e.rgb=half4(half3(clamp(a/sum_a+b/sum_b,0.f,65000.f)),1.h);
     float guide_mass=follow?sum_b:sum_a;
     e.albedo=half4(half3(alb/guide_mass),1.h);
-    e.normal=half4(half3(normal/guide_mass),0.h);
+    e.normal=half4(half3(normal/guide_mass),history_code(p,life,max(sum_a,sum_b)));
     // The two representatives in a mixed half pixel have unequal mass.
     // Weigh their estimates after time integration, before the denoiser.
     if(p.post.flags.x&1024u){

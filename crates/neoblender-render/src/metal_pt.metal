@@ -56,6 +56,14 @@ constant bool FC_RECT_PROJECTED [[function_constant(12)]];
 // Bit 0: random walk, 1: native fibers, 2: object-space Voronoi fields.
 // Remove the unused loops and their live traversal state from fused kernels.
 constant uint FC_PATH_FEATURES [[function_constant(13)]];
+// Opt-in fixed-shutter specialization: plain materials and solid sky, no
+// metals, exclusively rectangular emitters, exclusively distant emitters.
+constant uint FC_SHUTTER [[function_constant(14)]];
+constant uint FEATURES = is_function_constant_defined(FC_SHUTTER) ? FC_SHUTTER : 0u;
+constant bool SIMPLE_SURFACES = (FEATURES & 1u) != 0u;
+constant bool NO_METAL = (FEATURES & 2u) != 0u;
+constant bool ONLY_RECT = (FEATURES & 4u) != 0u;
+constant bool ONLY_SUN = (FEATURES & 8u) != 0u;
 
 struct Params {
     uint width, height, sample_start, sample_count;
@@ -835,7 +843,14 @@ struct Aov { float3 diff_alb; float3 spec_alb; float3 nsum; float sum_w; float n
 inline void push_lobe(thread Closure &c, Lobe l, float3 albedo, float guide_alpha, bool want_aov, thread Aov &aov) {
     if (c.n < MAX_LOBES && l.sw > 0.0f) {
         if (FC_FIXED_LOBES) c.lobes[l.kind] = l;
-        else c.lobes[c.n] = l;
+        // Plain opaque surfaces have at most metallic, specular and diffuse
+        // lobes in that order. Statically address each instead of storing an
+        // indexed array of five lobes for the lifetime of the path step.
+        else if (SIMPLE_SURFACES) {
+            if (c.n == 0u) c.lobes[0] = l;
+            else if (c.n == 1u) c.lobes[1] = l;
+            else if (!NO_METAL) c.lobes[2] = l;
+        } else c.lobes[c.n] = l;
         c.n += 1;
         c.sw_sum += l.sw;
         if (want_aov) {
@@ -951,7 +966,7 @@ inline Closure build_closure(device const MatG &m, device const float *tab, floa
         }
     }
     float coat_w = NB_REF ? saturate(coat_in) : max(coat_in, 0.0f);
-    if (coat_w > WEIGHT_CUTOFF) {
+    if (!SIMPLE_SURFACES && coat_w > WEIGHT_CUTOFF) {
         float3 cn = ensure_valid_specular_reflection(ng, wi, coat_n);
         float cr = clamp(coat_roughness, 0.0f, 1.0f);
         float ca = cr * cr;
@@ -970,7 +985,7 @@ inline Closure build_closure(device const MatG &m, device const float *tab, floa
         float a = coat_w * albedo;
         w = max(w - a * w, float3(0));
     }
-    if (!is_zero(emission)) c.emission = emission * w;
+    if (!SIMPLE_SURFACES && !is_zero(emission)) c.emission = emission * w;
 
     if (m.flags & 512u) {
         // Emission was already scaled at extraction for the mesh-light CDF.
@@ -991,7 +1006,7 @@ inline Closure build_closure(device const MatG &m, device const float *tab, floa
         ior_in=1.f;
     }
     float metallic = clamp(metallic_in, 0.0f, 1.0f);
-    if (metallic > WEIGHT_CUTOFF) {
+    if (!NO_METAL && metallic > WEIGHT_CUTOFF) {
         float3 fss = mix(cb, float3(1.0f), 1.0f / 21.0f);
         float3 em = NB_REF ? float3(1.f) : energy_multiplier(tab, alpha0, mu, fss);
         float3 mw = w * metallic;
@@ -1194,7 +1209,7 @@ inline float4 eval_lobe(thread const Lobe &l, float3 wi, float3 wo, bool geo_tra
         float3 h = safe_normalize(wi + wo);
         float chi = max(dot(h, wi), 0.0f);
         float3 f;
-        if (l.kind == K_METAL) {
+        if (!NO_METAL && l.kind == K_METAL) {
             float s = pow(1.0f - chi, 5.0f);
             f = l.eta<0.f ? l.tint : mix(l.tint, float3(1.0f), s);
         } else {
@@ -1333,6 +1348,22 @@ inline float4 eval_closure(thread const Closure &c, float3 wi, float3 wo) {
         if (FC_HAS_TRANSMISSION) add_lobe(c.lobes[K_GLASS], wi, wo, geo_trans, f, pdf);
         add_lobe(c.lobes[K_SPEC], wi, wo, geo_trans, f, pdf);
         add_lobe(c.lobes[K_DIFFUSE], wi, wo, geo_trans, f, pdf);
+    } else if (SIMPLE_SURFACES) {
+        if(c.n > 0u) {
+            float4 r = eval_lobe(c.lobes[0],wi,wo,geo_trans);
+            f += r.xyz;
+            pdf += c.lobes[0].sw * r.w;
+        }
+        if(c.n > 1u) {
+            float4 r = eval_lobe(c.lobes[1],wi,wo,geo_trans);
+            f += r.xyz;
+            pdf += c.lobes[1].sw * r.w;
+        }
+        if(!NO_METAL && c.n > 2u) {
+            float4 r = eval_lobe(c.lobes[2],wi,wo,geo_trans);
+            f += r.xyz;
+            pdf += c.lobes[2].sw * r.w;
+        }
     } else for (uint i = 0; i < c.n; i++) {
         float4 r = eval_lobe(c.lobes[i], wi, wo, geo_trans);
         f += r.xyz;
@@ -1401,12 +1432,24 @@ inline Lobe pick_lobe(thread const Closure &c, float target) {
         return c.lobes[K_DIFFUSE].sw > 0.f ? c.lobes[K_DIFFUSE] : l;
     }
     float acc = 0.0f;
-    uint li = c.n - 1;
-    for (uint i = 0; i < c.n; i++) {
-        acc += c.lobes[i].sw;
-        if (target < acc) { li = i; break; }
+    Lobe l;
+    if (SIMPLE_SURFACES) {
+        l = c.lobes[0];
+        acc += l.sw;
+        if (c.n > 1u && !(target < acc)) {
+            l = c.lobes[1];
+            acc += l.sw;
+            if (!NO_METAL && c.n > 2u && !(target < acc)) l = c.lobes[2];
+        }
+    } else {
+        uint li = c.n - 1;
+        for (uint i = 0; i < c.n; i++) {
+            acc += c.lobes[i].sw;
+            if (target < acc) { li = i; break; }
+        }
+        l = c.lobes[li];
     }
-    return c.lobes[li];
+    return l;
 }
 
 inline bool sample_closure(thread const Ctx &ctx, thread const Closure &c, float3 wi, float4 u, float3 p, float4 guide, thread float3 &wo, thread float3 &f, thread float &pdf, thread uint &label) {
@@ -1606,7 +1649,7 @@ inline float3 env_texture(thread const Ctx &c, float3 d) {
     return (top + (bot - top) * fy) * c.P->env_strength;
 }
 inline float3 env_eval(thread const Ctx &c,float3 d) {
-    if (c.P->env_solid != 0u) return c.P->env_solid_color.xyz * c.P->env_strength;
+    if (SIMPLE_SURFACES || c.P->env_solid != 0u) return c.P->env_solid_color.xyz * c.P->env_strength;
     return env_texture(c,d);
 }
 inline uint find_cdf(device const float *cdf, uint n, float u) {
@@ -1630,7 +1673,7 @@ inline float env_pdf_texel(thread const Ctx &c, uint i, uint j) {
 }
 inline float env_pdf(thread const Ctx &c, float3 d) {
     if (env_black(c)) return 0.0f;
-    if (c.P->env_solid != 0u) return 1.0f / (4.0f * PI_F);
+    if (SIMPLE_SURFACES || c.P->env_solid != 0u) return 1.0f / (4.0f * PI_F);
     float2 uv = dir_to_uv(d);
     uint i = min(uint(uv.x * float(c.P->env_w)), c.P->env_w - 1);
     uint j = min(uint((1.0f - uv.y) * float(c.P->env_h)), c.P->env_h - 1);
@@ -1638,7 +1681,7 @@ inline float env_pdf(thread const Ctx &c, float3 d) {
 }
 inline bool env_sample(thread const Ctx &c, float u1, float u2, thread float3 &d, thread float3 &le, thread float &pdf) {
     if (env_black(c)) return false;
-    if (c.P->env_solid != 0u) {
+    if (SIMPLE_SURFACES || c.P->env_solid != 0u) {
         float z = 1.0f - 2.0f * u1;
         float r = sqrt(max(1.0f - z * z, 0.0f));
         float phi = TAU_F * u2;
@@ -1843,13 +1886,13 @@ inline float light_local_weight(thread const Ctx &c, float3 p, uint idx) {
     if (int(idx) == c.P->env_entry) {
         return c.P->light_irrad.x;
     }
-    if (int(idx) == c.P->mesh_entry) {
+    if (!SIMPLE_SURFACES && int(idx) == c.P->mesh_entry) {
         float mr = c.P->mesh_sphere.w;
         float d = max(length(c.P->mesh_sphere.xyz - p) - mr, max(mr, 0.25f));
         return c.P->light_irrad.y / (4.0f * PI_F * d * d);
     }
     LightG l = c.lights[idx];
-    if (FC_RECT_ENTRIES != 0u || l.kind == 0u) {
+    if (FC_RECT_ENTRIES != 0u || ONLY_RECT || (!ONLY_SUN && l.kind == 0u)) {
         float3 to = l.a.xyz - p;
         float dot_front = -dot(to, l.d.xyz);
         if (dot_front <= 0.0f) return 0.0f;
@@ -1860,7 +1903,7 @@ inline float light_local_weight(thread const Ctx &c, float3 p, uint idx) {
         float fade = max(.02f,lamp_factor(l.c.w,sqrt(dist2)));
         return l.le.w * cos_e / d2 * fade;
     }
-    if (l.kind == 1u) {
+    if (!ONLY_SUN && l.kind == 1u) {
         float3 to = l.a.xyz - p;
         float dist2 = dot(to, to);
         float d2 = max(dist2, l.d.w);
@@ -2119,7 +2162,7 @@ inline bool sample_emitter(thread const Ctx &c, float3 p, float4 u, uint idx, fl
         out.dir = d; out.dist = dist; out.le = le; out.pdf = pdf * psel; out.mis = true;
         return true;
     }
-    if (int(idx) == c.P->mesh_entry) {
+    if (!SIMPLE_SURFACES && int(idx) == c.P->mesh_entry) {
         uint nm = c.P->n_mesh;
         if (nm == 0u) return false;
         float scaled = u.w * float(nm);
@@ -2149,7 +2192,7 @@ inline bool sample_emitter(thread const Ctx &c, float3 p, float4 u, uint idx, fl
         return true;
     }
     LightG l = c.lights[idx];
-    if (FC_RECT_ENTRIES != 0u || l.kind == 0u) {
+    if (FC_RECT_ENTRIES != 0u || ONLY_RECT || (!ONLY_SUN && l.kind == 0u)) {
         float3 cc = l.a.xyz, au = l.b.xyz, av = l.c.xyz, ln = l.d.xyz;
         float lu = l.a.w, lv = l.b.w;
         if (dot(p - cc, ln) <= 0.0f) return false;
@@ -2163,7 +2206,7 @@ inline bool sample_emitter(thread const Ctx &c, float3 p, float4 u, uint idx, fl
         out.mis = !(l.has_spot&4u) && !(c.P->limits.w && (c.P->guide_mode&16u));
         return true;
     }
-    if (l.kind == 1u) {
+    if (!ONLY_SUN && l.kind == 1u) {
         float3 lp = l.a.xyz;
         float r = l.a.w;
         float3 q = lp;
@@ -2803,7 +2846,7 @@ inline GuideClosure build_guide_closure(device const MatG &m, device const float
     g.spec_n = sn;
     float mu = max(dot(wi, sn), 0.0f);
     float coat_w = max(m.p1.w, 0.0f);
-    if (coat_w > WEIGHT_CUTOFF) {
+    if (!SIMPLE_SURFACES && coat_w > WEIGHT_CUTOFF) {
         float cr = clamp(m.p2.x, 0.0f, 1.0f);
         float ca = cr * cr;
         float f0 = f0_from_ior(COAT_IOR);
@@ -2816,7 +2859,7 @@ inline GuideClosure build_guide_closure(device const MatG &m, device const float
     }
     float3 cb = clamp(base, 0.0f, 1.0f);
     float metallic = clamp(m.p1.x, 0.0f, 1.0f);
-    if (metallic > WEIGHT_CUTOFF) {
+    if (!NO_METAL && metallic > WEIGHT_CUTOFF) {
         float3 mw = w * metallic;
         float s = pow(1.0f - mu, 5.0f);
         float3 alb = mix(cb, float3(1.0f), s);
@@ -2965,7 +3008,7 @@ inline void specular_guide(thread const Accels &A, thread const Ctx &c,
             int hit_li = -1;
             for (uint li = 0u; li < rect_end(*c.P); ++li) {
                 LightG l = c.lights[li];
-                if (l.kind != 0u) continue;
+                if (ONLY_SUN || (!ONLY_RECT && l.kind != 0u)) continue;
                 float tl;
                 if (rect_intersect(o, d, l.a.xyz, l.b.xyz, l.c.xyz, l.a.w, l.b.w, l.d.xyz, tl) && tl < t_lt) {
                     t_lt = tl;
@@ -3019,7 +3062,7 @@ inline void specular_guide(thread const Accels &A, thread const Ctx &c,
                 float3 n = nl > 1e-7f ? nraw / nl : gn;
                 float3 base = m.base.xyz;
                 float rough = m.base.w;
-                if (m.proc != 0u) {
+                if (!SIMPLE_SURFACES && m.proc != 0u) {
                     float3 co = xform_point(c, tri.obj, p);
                     if ((m.flags & 1u) != 0u) {
                         float4 hg = eval_height_grad(m, co);
@@ -4052,7 +4095,7 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
         if (!st.camera_ray && st.mis_pdf >= 0.f) {
             for (uint li = 0; li < rect_end(P); li++) {
                 LightG l = c.lights[li];
-                if (l.kind != 0u || (l.has_spot&4u) || (P.limits.w && (P.guide_mode&16u))) continue;
+                if (ONLY_SUN || (!ONLY_RECT && l.kind != 0u) || (l.has_spot&4u) || (P.limits.w && (P.guide_mode&16u))) continue;
                 float t;
                 if (rect_intersect(o, d, l.a.xyz, l.b.xyz, l.c.xyz, l.a.w, l.b.w, l.d.xyz, t) && t < t_geo) {
                     float3 dummy;
@@ -4228,7 +4271,7 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
         float3 smooth_n = n;
         float3 base = (m.flags&262144u) ? angle.xyz : m.base.xyz;
         float rough = m.base.w;
-        if (m.proc != 0u) {
+        if (!SIMPLE_SURFACES && m.proc != 0u) {
             float3 co = xform_point(c, tri.obj, p);
             if ((m.flags & 1u) != 0u && st.min_ray_pdf >= 1.0f) {
                 float4 hg = eval_height_grad(m, co);
@@ -5320,6 +5363,14 @@ kernel void render(primitive_acceleration_structure accel [[buffer(0)]],
     float sum_depth = 0.0f;
     float n_done = 0.0f;
     bool skip_pixel = false;
+    // Continue the running sum in registers, in the same order as the
+    // one-sample shutter. Never let a failed command become a new prefix.
+    bool ordered = !FC_ADAPTIVE && P.sample_group==0xffffffffu;
+    if(ordered && P.sample_start!=0u) {
+        float4 c0=acc_c[idx],a0=acc_a[idx],n0=acc_n[idx];
+        sc=c0.xyz;sa=a0.xyz;sn=n0.xyz;
+        sum_lum2=c0.w;sum_depth=n0.w;n_done=a0.w;
+    }
     float3 class_a = float3(0.f);
     if (FC_ADAPTIVE) {skip_pixel = !packed && active[idx]==0u;}
     else if (P.adaptive_threshold > 0.0f && P.sample_start >= P.adaptive_min_spp) {
@@ -5411,7 +5462,7 @@ kernel void render(primitive_acceleration_structure accel [[buffer(0)]],
         if(P.sample_start==0u) acc_h[idx]=float4(class_a,0.f);
         else if(n_done>0.f) acc_h[idx]+=float4(class_a,0.f);
     }
-    if (P.sample_start == 0u && !(P.guide_mode & 0x100u)) {
+    if (ordered || (P.sample_start == 0u && !(P.guide_mode & 0x100u))) {
         acc_c[idx] = float4(sc, sum_lum2);
         acc_a[idx] = float4(sa, n_done);
         acc_n[idx] = float4(sn, sum_depth);
@@ -6902,7 +6953,7 @@ kernel void wf_shade(constant Params &P [[buffer(0)]],
             if (!camera_ray && mis_pdf >= 0.f && !(mapped && bounce>start && bounce-start<=cap)) {
                 for (uint li = 0u; li < rect_end(P); li++) {
                     LightG l = lights[li];
-                    if (FC_RECT_ENTRIES == 0u && l.kind != 0u) continue;
+                    if (ONLY_SUN || (!ONLY_RECT && FC_RECT_ENTRIES == 0u && l.kind != 0u)) continue;
                     float t;
                     if (rect_intersect(o, d, l.a.xyz, l.b.xyz, l.c.xyz, l.a.w, l.b.w, l.d.xyz, t) && t < t_geo) {
                         float3 dummy;
@@ -7056,7 +7107,7 @@ kernel void wf_shade(constant Params &P [[buffer(0)]],
 
             float3 base = m.base.xyz;
             float rough = m.base.w;
-            if (m.proc != 0u) {
+            if (!SIMPLE_SURFACES && m.proc != 0u) {
                 float3 co = xform_point(c, tri.obj, p);
                 if ((m.flags & 1u) != 0u && min_ray_pdf >= 1.0f) {
                     float4 hg = eval_height_grad(m, co);
