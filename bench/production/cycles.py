@@ -66,6 +66,28 @@ if probe:
                     changed.append(mat.name)
                     weight.default_value = 0
         print("NO_WALK", changed, flush=True)
+    if job.get("pattern", "scene") != "scene":
+        if job["pattern"] == "SOBOL_BURLEY":
+            # Expose the debug enum only in this factory-startup background process.
+            bpy.context.preferences.view.show_developer_ui = True
+            bpy.context.preferences.experimental.use_cycles_debug = True
+        c.sampling_pattern = job["pattern"]
+        assert c.sampling_pattern == job["pattern"]
+    if job.get("mute_light"):
+        for lamp in bpy.data.lights:
+            if lamp.type == job["mute_light"]:
+                lamp.energy = 0
+    if job.get("no_lamp_mis"):
+        for lamp in bpy.data.lights:
+            lamp.cycles.use_multiple_importance_sampling = False
+    print(
+        "DIRECT",
+        c.direct_light_sampling_type,
+        "LAMP_MIS",
+        [(light.name, light.cycles.use_multiple_importance_sampling) for light in bpy.data.lights],
+        flush=True,
+    )
+    print("SEQUENCE", c.sampling_pattern, flush=True)
     if job.get("tree") != "scene":
         c.use_light_tree = job["tree"] == "on"
     if job["diffuse"] is not None:

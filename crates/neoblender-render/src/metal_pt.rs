@@ -2095,18 +2095,25 @@ pub(crate) struct StillBuffers {
     pub(crate) film: [f32; 3],
     pub(crate) limits: Option<crate::pathtracer::StillLimits>,
     pub(crate) camera_glossy: Vec<usize>,
+    no_shadow: Vec<usize>,
+    pub(crate) lamp_flags: Vec<(bool, bool)>,
     pub(crate) glossy: Vec<usize>,
     pub(crate) sheen: Vec<(usize, [f32; 5])>,
     pub(crate) spec_levels: std::collections::BTreeMap<usize, crate::textures::LoadedMap>,
     pub(crate) filtered: Vec<(usize, f32)>,
     pub(crate) voronoi: Vec<(usize, [[f32; 4]; 6])>,
     pub(crate) card_visibility: Vec<u32>,
+    pub(crate) gloss_mix: Vec<(usize, [f32; 4])>,
     pub(crate) translucent: Vec<(usize, [f32; 4])>,
     pub(crate) overlay: Vec<usize>,
     pub(crate) portals: Vec<[[f32; 3]; 3]>,
     pub(crate) scatter: Vec<(usize, crate::pathtracer::ScatterProfile)>,
 }
 impl StillBuffers {
+    pub(crate) fn set_no_shadow(&mut self, indices: Vec<usize>) {
+        self.no_shadow = indices;
+        self.geometry = None;
+    }
     pub(crate) fn reset_maps(&mut self) {
         self.textures = None;
     }
@@ -2216,6 +2223,15 @@ fn render_attempt(
         .is_some_and(|b| !b.scatter.is_empty() || b.curves.is_some());
     if let Some(state) = &still {
         use crate::pathtracer::ScatterProfile;
+        // The secondary acceleration structure is already used for curves.
+        // SSS boundary queries currently use the opaque structure exclusively.
+        if !state.no_shadow.is_empty()
+            && (state.curves.is_some() || state.scatter.iter().any(|(i, _)| state.no_shadow.contains(i)))
+        {
+            return Err(
+                "non-shadow surfaces need a separate triangle AS and cannot themselves be walk boundaries".into(),
+            );
+        }
         if let Some(curves) = &state.curves {
             mats[curves.material as usize].color2 = [
                 curves.roughness[0],
@@ -2236,8 +2252,18 @@ fn render_attempt(
             mats[index].color2 = [r, g, b, weight];
             mats[index].pa = roughness;
         }
-        for &(index, tint) in &state.translucent {
+        for &(index, mix) in &state.gloss_mix {
             if mats[index].flags & (1 | 256) != 0
+                || state.scatter.iter().any(|(i, _)| *i == index)
+                || state.curves.as_ref().is_some_and(|c| c.material as usize == index)
+            {
+                return Err("incompatible gloss mix".into());
+            }
+            mats[index].flags |= 4096;
+            mats[index].color2 = mix;
+        }
+        for &(index, tint) in &state.translucent {
+            if mats[index].flags & (1 | 256 | 4096) != 0
                 || state.scatter.iter().any(|(i, _)| *i == index)
                 || state.curves.as_ref().is_some_and(|c| c.material as usize == index)
             {
@@ -2255,6 +2281,9 @@ fn render_attempt(
         }
         for &index in &state.glossy {
             mats[index].flags |= 32;
+        }
+        for &index in &state.no_shadow {
+            mats[index].flags |= 8192;
         }
         for &index in &state.camera_glossy {
             mats[index].flags |= 16;
@@ -2289,6 +2318,10 @@ fn render_attempt(
     let ls = &ctx.lights;
     let mut lights: Vec<LightG> = ls.analytic.iter().map(light_g).collect();
     if let Some(state) = &still {
+        // Keep bit zero for the spot cone. The card mask is stored separately.
+        for (light, &(no_shadow, no_mis)) in lights.iter_mut().zip(&state.lamp_flags) {
+            light.has_spot |= (u32::from(no_shadow) << 1) | (u32::from(no_mis) << 2);
+        }
         for (light, &[reach, smooth]) in lights.iter_mut().zip(&state.falloff) {
             light.falloff_smooth = smooth;
             if light.kind == 0 {
@@ -2329,7 +2362,7 @@ fn render_attempt(
             });
         }
     }
-    let meshl: Vec<MeshL> = ls
+    let mut meshl: Vec<MeshL> = ls
         .mesh
         .iter()
         .map(|m| MeshL {
@@ -2371,15 +2404,14 @@ fn render_attempt(
         }
     };
 
-    // Geometry and contact labels depend on the triangle stream and just two
-    // properties of the material palette. Do not reuse after an alpha-map or
-    // dielectric transition, even if the vertex positions are unchanged.
+    // Contact labels and AS membership depend on the triangle stream,
+    // alpha, shadow visibility, and dielectric transitions.
     let classes: Vec<u8> = ctx
         .mats
         .iter()
         .zip(&mats)
         .map(|(mi, m)| {
-            u8::from(mi.transparency > 0. || mi.maps.as_ref().is_some_and(|a| a.has_alpha()))
+            u8::from(m.flags & 8192 != 0 || mi.transparency > 0. || mi.maps.as_ref().is_some_and(|a| a.has_alpha()))
                 | (u8::from(m.p1[2] > 1e-5) << 1)
         })
         .collect();
@@ -2398,6 +2430,33 @@ fn render_attempt(
     } else {
         crate::light_grid::Distribution::Local
     };
+    // Match the non-tree lamp/triangle split for finite emissive cards.
+    // Within the card group we still sample windows in solid angle.
+    let sampling = neoblender_ir::envvar::var("STILL_GLOBAL_LIGHTS");
+    let card_mode = matches!(sampling.as_deref().unwrap_or("auto"), "auto" | "area")
+        && still.as_ref().is_some_and(|s| s.limits.is_some())
+        && di == 0
+        && source_count > 0
+        && ls.env_entry.is_some()
+        && ls.mesh_entry.is_some()
+        && !meshl.is_empty()
+        && lights.len() > source_count
+        && lights[source_count..].iter().all(|l| l.has_spot & 1 != 0);
+    let mut card_prob = 0.;
+    let area_alias;
+    let alias = if card_mode {
+        let areas: Vec<_> = meshl.iter().map(|m| m.area).collect();
+        let total: f32 = areas.iter().sum();
+        let cards: f32 = lights[source_count..].iter().map(|l| l.a[3] * l.b[3]).sum();
+        card_prob = (0.5 * cards / (total + cards)).clamp(1e-6, 0.5 - 1e-6);
+        for m in &mut meshl {
+            m.pm = m.area / total;
+        }
+        area_alias = crate::envmap::build_alias_table(&areas);
+        &area_alias
+    } else {
+        &ls.mesh_alias
+    };
     let shading_key = fnv1a_128(&[
         &[u8::from(di != 0), distribution as u8],
         slice_bytes(&ls.mesh_center),
@@ -2408,7 +2467,7 @@ fn render_attempt(
         slice_bytes(&meshl),
         slice_bytes(&ls.sel_cdf),
         slice_bytes(&ls.sel_pdf),
-        slice_bytes(&ls.mesh_alias),
+        slice_bytes(alias),
         slice_bytes(&ls.tri_to_mesh),
     ]);
     let upload_shading = || -> Result<ShadingBuffers, String> {
@@ -2425,7 +2484,7 @@ fn render_attempt(
             .ok_or("light distribution buffer")?,
             b_sel_pdf: buf_with(dev, &ls.sel_pdf).ok_or("buffer")?,
             b_meshl: buf_with(dev, &meshl).ok_or("buffer")?,
-            b_mesh_alias: buf_with(dev, &ls.mesh_alias).ok_or("buffer")?,
+            b_mesh_alias: buf_with(dev, alias).ok_or("buffer")?,
             b_t2m: buf_with(dev, &ls.tri_to_mesh).ok_or("buffer")?,
         })
     };
@@ -2684,7 +2743,6 @@ fn render_attempt(
     let mut acc_guard = g.acc_pool.lock().map_err(|_| "acc pool lock")?;
     // Only guided stills need a second float4 plane. It has the same
     // pixel ownership as accumulation, including across small dispatches.
-    let sampling = neoblender_ir::envvar::var("STILL_GLOBAL_LIGHTS");
     let guide = sampling.as_deref() == Ok("guided") && still.as_ref().is_some_and(|s| s.limits.is_some());
     if guide && (progress.stride != 0 || adaptive.is_some()) {
         return Err("indirect guiding requires fixed samples without checkpoints".into());
@@ -2788,6 +2846,21 @@ fn render_attempt(
     if let Some(config) = limits {
         let [a, b, d] = config.bounces;
         params.limits = [a, b, d, 1 + (lights.len() - source_count) as u32];
+        // Low bits are available in the fixed-sample still kernel.
+        params.guide_mode |= match neoblender_ir::envvar::var("STILL_PROBE").as_deref() {
+            Ok("nee") => 1,
+            Ok("balance") => 2,
+            Ok("independent") => 4,
+            Ok("rr") => 8,
+            Ok("lamp") => 16,
+            Ok("full") => 32,
+            Ok("legacy") => 64,
+            Ok("walk-qmc") => 128,
+            Ok("dwivedi") => 512,
+            Ok("walk-both") => 640,
+            Ok("walk-cap") => 1024,
+            _ => 0,
+        };
         let mode = match sampling.as_deref() {
             Ok("1") => 1.,
             Ok("uniform") => 2.,
@@ -2795,6 +2868,10 @@ fn render_attempt(
             Ok("mesh") => 5.,
             Ok("paired") => 6.,
             Ok("guided") => 7.,
+            _ if card_mode => {
+                params.light_irrad[0] = card_prob;
+                8.
+            }
             Ok("0") => 0.,
             // Outside luminance is a poor predictor of irradiance behind
             // walls and blinds. Stratify sky portals and lamps as peers.

@@ -37,6 +37,50 @@ def descendants(n):
             stack.extend(source(i) for i in a.inputs if i.is_linked and i.enabled)
 
 
+def tiled_uv_scale(tree):
+    """Factor out one uniform UV repeat shared by the whole displacement material."""
+    nodes = set()
+    for output in tree.nodes:
+        if output.type == "OUTPUT_MATERIAL" and output.is_active_output:
+            nodes.update(descendants(output))
+    maps = [n for n in nodes if n.type == "MAPPING"]
+    images = [n for n in nodes if n.type == "TEX_IMAGE"]
+    if len(maps) != 1 or not images:
+        return
+    mapping = maps[0]
+    vector = mapping.inputs["Vector"]
+    uv = source(vector)
+    if (
+        not uv
+        or uv.type != "TEX_COORD"
+        or vector.links[0].from_socket.name != "UV"
+        or mapping.vector_type not in {"POINT", "VECTOR"}
+        or any(mapping.inputs[k].is_linked for k in ("Location", "Rotation", "Scale"))
+        or any(any(mapping.inputs[k].default_value) for k in ("Location", "Rotation"))
+        or any(
+            n.type in {"GROUP", "UVMAP", "ATTRIBUTE", "NEW_GEOMETRY"}
+            or (n.type.startswith("TEX_") and n.type not in {"TEX_IMAGE", "TEX_COORD"})
+            for n in nodes
+        )
+        or any(
+            link.to_node != mapping
+            for n in nodes
+            if n.type == "TEX_COORD"
+            for o in n.outputs
+            for link in o.links
+        )
+        or any(link.to_node not in images for link in mapping.outputs[0].links)
+        or any(
+            source(n.inputs["Vector"]) != mapping or n.extension != "REPEAT" or n.projection != "FLAT"
+            for n in images
+        )
+    ):
+        return
+    x, y, _ = mapping.inputs["Scale"].default_value
+    if x == y and 2 <= x <= 64 and x == int(x):
+        return int(x)
+
+
 def voronoi_bump(n):
     """Recognize an F1 height field driving both Principled roughness inputs."""
     bump = source(n.inputs.get("Normal"))
@@ -324,8 +368,31 @@ class Materials:
                 ):
                     translucent = [*color(tint), max(0.0, min(1.0, n.inputs[0].default_value))]
                     rec["incoming_translucent"] = translucent
+        fixed_gloss = False
+        if n.type == "MIX_SHADER" and not n.inputs[0].is_linked:
+            diffuse, glossy = source(n.inputs[1]), source(n.inputs[2])
+            if (
+                diffuse
+                and glossy
+                and diffuse.type == "BSDF_DIFFUSE"
+                and glossy.type == "BSDF_GLOSSY"
+                and glossy.distribution in {"GGX", "BECKMANN"}
+                and not glossy.inputs["Color"].is_linked
+                and value(glossy, "Anisotropy", None) == 0
+                and not glossy.inputs["Roughness"].is_linked
+                and value(diffuse, "Roughness", None) == 0
+                and source(diffuse.inputs["Normal"]) == source(glossy.inputs["Normal"])
+            ):
+                rec["fixed_gloss"] = [
+                    *color(glossy.inputs["Color"]),
+                    min(1.0, max(0.0, float(n.inputs[0].default_value))),
+                ]
+                rec["ior"] = 1.0
+                if glossy.distribution == "BECKMANN":
+                    issues.append("constant Beckmann gloss approximated by GGX")
+                fixed_gloss = True
         if n.type in ("ADD_SHADER", "MIX_SHADER"):
-            if not translucent:
+            if not translucent and not fixed_gloss:
                 issues.append("layered shader collapsed")
             closures = [a for a in reversed(nodes) if a.type.startswith("BSDF_")]
             order = [
@@ -396,7 +463,7 @@ class Materials:
             cell = voronoi_bump(n)
             if cell:
                 rec["voronoi"] = cell
-                issues.append("object F1 with analytic bump gradient")
+                issues.append("object F1 with primary footprint bump")
             elif n.inputs["Coat Roughness"].is_linked:
                 issues.append("linked coat roughness omitted")
             # A flat chart cannot reconstruct the displaced tangent frame.
@@ -610,6 +677,8 @@ class Materials:
             ):
                 issues.append("combined shader bump and displacement via UV plane")
                 rec["displacement_bump"] = True
+                if repeat := tiled_uv_scale(mat.node_tree):
+                    rec["uv_repeat"] = repeat
             else:
                 issues.append("displacement omitted")
         for a in nodes:
@@ -642,6 +711,10 @@ class Materials:
         for key, tile in self.specular_tiles:
             self.table[key]["specular_tile"] = len(self.tiles)
             self.tiles.append(tile)
+        for rec in self.table.values():
+            if parent := rec.pop("shadow_source", None):
+                if "specular_tile" in self.table[parent]:
+                    rec["specular_tile"] = self.table[parent]["specular_tile"]
         # Small batches limit texture residency even for 4K libraries.
         # Box-integrate high-frequency color charts. A single jittered
         # lookup over a large weave aliases individual threads into blotches.
@@ -675,6 +748,11 @@ class Materials:
                 m = mat.copy()
                 mats.append(m)
                 nt = m.node_tree
+                if self.table[mat.name_full].get("uv_repeat"):
+                    # One tile per repeat preserves texel density. Geometry carries the scale.
+                    for mapping in nt.nodes:
+                        if mapping.type == "MAPPING":
+                            mapping.inputs["Scale"].default_value = (1, 1, 1)
                 sock = nt.nodes[name].inputs[index]
                 if field.startswith("Overlay/"):
                     for obj in list(nt.nodes):

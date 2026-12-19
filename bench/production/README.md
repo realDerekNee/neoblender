@@ -155,11 +155,11 @@ Classroom has three optional light-selection tests. Set
 environment, `mesh` for half the draws on the mesh group, or `paired`
 for two antithetic light samples after the first surface. The other
 emitters retain support. The paired estimates use the same single-draw
-MIS density as emitter hits and average after clamping. Add
-`--smooth-falloff` on Neo to evaluate captured constant Quadratic Light
-Falloff smoothing for finite lamps. Use separate captures per experiment
-and the same settings on trial and reference. Smoothing increased the
-reference gap in this room. None of these options replaces the default.
+MIS density as emitter hits and average after clamping. Use separate
+captures per experiment and the same settings on trial and reference.
+As of round 19 captured constant Quadratic Light Falloff smoothing is on
+by default. Use `--no-smooth-falloff` for the previous control. Smoothing
+on its own gave the wrong conclusion while we ignored lamp shade visibility.
 
 Flat exports static image-based Specular IOR Level and constant Principled
 sheen on compatible dielectrics. The Metal closure uses the interpolated
@@ -197,8 +197,8 @@ references with verified halves. It requires identical Cycles pixels and
 reports signed signal MSE even in the diagnostic crops. The targeted
 regression checks compare with the pre-fix capture from round 17.
 
-The optional guided mode uses the same light selection and solid-angle
-window proposal as default Classroom. It learns an indirect direction
+The optional guided mode retains the round 18 uniform group selection and
+solid-angle window proposal. It learns an indirect direction
 moment from other pixels in the SIMD group after each completed sample,
 only for this render. At the first diffuse camera surface, a linear tilt
 on the projected disk changes the conditional proposal. Its reciprocal
@@ -216,3 +216,115 @@ NB_STILL_GLOBAL_LIGHTS=guided python3 bench/production/run.py neo classroom --he
 NB_STILL_GLOBAL_LIGHTS=guided python3 bench/production/run.py neo classroom --height 1080 --round tilt18 --passes 32r --chunks 4 --parts 4 --raw-seed 181
 python3 bench/core/quiet.py /Applications/Blender.app/Contents/MacOS/Blender -b --factory-startup -Y -t 3 --python-exit-code 2 -P bench/production/verify_display.py -- target/production/classroom/tilt18/neo_512r.json
 ```
+
+### Material and sampling controls, round 19
+
+Recapture inputs before this comparison. Shadow visibility is per object,
+so a material used by both kinds of object gets a second palette entry.
+The no-shadow geometry stays in the secondary AS. It cannot also define
+a scatter boundary or coexist with the native curve AS. Finite lights
+retain their own shadow flags. A rectangular light with MIS off only
+participates in next-event estimation. Point and spot emitters retain
+the earlier finite-source approximation.
+
+A constant Diffuse/Glossy Mix with a shared normal and a constant isotropic
+gloss weight now keeps that weight and tint. Beckmann uses the GGX
+distribution and is marked in the audit. Linked mix factors and arbitrary
+nested closures remain unsupported. For matching displaced image graphs,
+integer uniform repeats are applied to the geometry UVs so the atlas can
+store one repeat. Normal cones still approximate the footprint of complex
+cloth. The 3D F1 bump uses integer cell jitter and primary pixel secants.
+The bounded subsurface walk still has a 128-collision budget. Its internal
+roulette no longer forces at least 5% termination in high-albedo channels.
+The outer surface roulette and all scene bounce limits are unchanged.
+
+With finite cards, analytic lamps and mesh emitters present, automatic
+selection reserves half the mass for lamps, divided evenly. The remaining
+mass is proportional to area, with a conditional solid-angle proposal on
+the sky cards. Direct sampling and the reverse hit density use the same
+probabilities. This reproduces one part of the non-tree Cycles distribution. `NB_STILL_GLOBAL_LIGHTS=area` requests this
+mode when eligible. `uniform` also switches the conditional window proposal
+to uniform area. Do not attribute that control to light selection alone.
+
+The probe-only values of `NB_STILL_PROBE` isolate individual changes.
+
+| Value | Change from the current default |
+| --- | --- |
+| independent | Scramble the sequence separately for each sample |
+| lamp | Disable direct BSDF hits on analytic rectangles and use unit NEE weight on them |
+| nee | Drop the BSDF contribution where a competing direct-light proposal has support |
+| balance | Substitute the balance heuristic for the power heuristic on both sides of MIS |
+| rr / full | Start outer roulette earlier / disable outer roulette |
+| legacy | Replace camera-space continuous denoising guides with the older binary policy |
+| walk-cap | Restore the 0.95 internal survival ceiling |
+| walk-qmc | Draw collision samples from a separate scrambled stream |
+| dwivedi / walk-both | Test a directional and free-flight mixture with joint MIS, alone / with that stream |
+
+A probe stores two raw linear RGB, albedo and normal triplets at seeds
+S and S+41. The runner rejects these diagnostic variants for normal
+trials and references. Inspect the means alongside dispersion. Disabling
+MIS or changing light selection with clamped paths can change the signal.
+The top-ten and top-0.1% fractions rank **pixels** by squared RGB norm.
+No outliers are removed. For Cycles probes also test `--tree on`,
+`--pattern SOBOL_BURLEY`, `--no-lamp-mis` and `--diffuse 0 --mute-light POINT`
+in separate rounds. For example, after preparing the original files and
+building the example, from the repository root run
+
+```sh
+for t in test19 cap19 feature19; do
+    python3 bench/production/run.py capture classroom monster --height 1080 --round "$t"
+done
+for e in cycles neo; do
+    python3 bench/production/run.py "$e" classroom monster --height 1080 --round test19 --passes 32 --probe
+done
+python3 bench/production/run.py cycles classroom monster --height 1080 --round feature19 --passes 32 --probe
+NB_STILL_PROBE=legacy python3 bench/production/run.py neo classroom monster --height 1080 --round feature19 --passes 32 --probe
+NB_STILL_PROBE=walk-cap python3 bench/production/run.py neo monster --height 1080 --round cap19 --passes 32 --probe
+python3 bench/production/check_sampling.py cap19 test19
+python3 bench/production/replay.py --seeds 2 target/production/{classroom,monster}/{feature19,test19}
+python3 bench/production/compare_guides.py feature19 test19 target/paired.csv
+python3 bench/production/compare_probes.py target/probes.csv target/production/{classroom,monster}/test19 target/production/monster/cap19
+```
+
+Repeat the walk comparison with `--seed 7` in fresh rounds. For the
+skin comparison, also pass `--skin-before OLD --cycles test19` to
+check_sampling.py with a pre-lattice probe whose normals are already in
+camera space. The replay accepts `--engine neo` to skip regenerating
+unchanged Cycles developments. compare_guides.py requires byte-equivalent
+radiance on **each** seed. Paired variance measures stability, not accuracy.
+Run guide_scores.py against the corresponding high samples for accuracy.
+
+If the raw RGB differs, preserve the failed control. Isolate the guide
+policy in a new offline round by combining the **entire** current Neo
+radiance plane with the legacy Neo albedo and normal planes for the same
+scene, settings and seed. The stage records the count of different pixels
+before this combination and omits timing. Use it only on identical scene
+inputs. The regular comparison still requires identical RGB on each seed.
+
+```sh
+python3 bench/production/compare_guides.py feature19 test19 fixed19 --isolate --scenes classroom
+python3 bench/production/replay.py --engine neo --seeds 2 target/production/classroom/fixed19
+python3 bench/production/compare_guides.py fixed19 test19 target/paired-fixed.csv --scenes classroom
+```
+
+Once independent references, verified halves and trials exist for all
+four scenes, run the following commands. noise_bands.py keeps the signed
+split estimate, the reference noise and the nonlinear display residual
+separate. The masks chosen by the other engine are a sensitivity check.
+They do not replace the existing self-reference gate. check_regions.py
+returns a nonzero status for any target without a strict improvement,
+and still writes every row.
+
+```sh
+python3 bench/production/noise_bands.py r19 target/noise-bands.csv
+python3 bench/production/check_regions.py r18 r19 target/details.csv --details
+```
+
+The implementation was checked against Blender's public source for
+[light selection](https://github.com/blender/blender/blob/main/intern/cycles/scene/light.cpp),
+[light PDFs](https://github.com/blender/blender/blob/main/intern/cycles/kernel/light/sample.h),
+[feature passes](https://github.com/blender/blender/blob/main/intern/cycles/kernel/film/denoising_passes.h),
+[Voronoi](https://github.com/blender/blender/blob/main/intern/cycles/kernel/svm/voronoi.h),
+[hash functions](https://github.com/blender/blender/blob/main/intern/cycles/util/hash.h)
+and [subsurface sampling](https://github.com/blender/blender/blob/main/intern/cycles/kernel/integrator/subsurface_random_walk.h).
+These links track main. Measurements use the local Blender executable.

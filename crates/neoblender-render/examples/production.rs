@@ -172,9 +172,10 @@ fn main() {
             axis: Some(serde_json::from_value(v["axis"].clone()).unwrap()),
             reach: v["reach"].as_f64().unwrap() as f32,
             smootherstep: v["smooth"] == true,
-            // Retain the previous baseline until the sky-card conversion
-            // and room irradiance agree with the evaluated source scene.
-            falloff_smooth: if job["smooth_falloff"] == true {
+            no_shadow: v["cast_shadow"] == false,
+            no_mis: v["mis"] == false,
+            // Only populated for a constant Smooth input on the Quadratic socket.
+            falloff_smooth: if job["smooth_falloff"] != false {
                 v["falloff_smooth"].as_f64().unwrap_or_default() as f32
             } else {
                 0.
@@ -183,6 +184,7 @@ fn main() {
         .collect();
     let shift = serde_json::from_value(spec["shift"].clone()).unwrap();
     use neoblender_render::pathtracer::ScatterProfile;
+    let mut gloss_mix = std::collections::BTreeMap::new();
     let mut translucent = std::collections::BTreeMap::new();
     let mut overlay = std::collections::BTreeSet::new();
     let mut scattering = std::collections::BTreeMap::new();
@@ -190,6 +192,9 @@ fn main() {
     let mut levels = std::collections::BTreeMap::new();
     let mut fields = std::collections::BTreeMap::new();
     for (name, mat) in spec["materials"].as_object().unwrap() {
+        if let Some(mix) = mat.get("fixed_gloss") {
+            gloss_mix.insert(name.clone(), serde_json::from_value(mix.clone()).unwrap());
+        }
         if let Some(mix) = mat.get("incoming_translucent") {
             translucent.insert(name.clone(), serde_json::from_value(mix.clone()).unwrap());
         }
@@ -246,6 +251,13 @@ fn main() {
         .unwrap()
         .iter()
         .filter(|(_, d)| d["glossy"] == true)
+        .map(|(k, _)| k.clone())
+        .collect();
+    let no_shadow = spec["materials"]
+        .as_object()
+        .unwrap()
+        .iter()
+        .filter(|(_, d)| d["no_shadow"] == true)
         .map(|(k, _)| k.clone())
         .collect();
     let pane_names = spec["materials"]
@@ -349,10 +361,13 @@ fn main() {
                     _ => neoblender_render::pathtracer::StillFilter::BlackmanHarris,
                 })
                 .with_glossy(&glossy)
+                .without_shadows(&no_shadow)
                 .with_filtered_bump(&filtered)
                 .with_voronoi(&fields)
                 .unwrap()
                 .with_scattering(&scattering)
+                .unwrap()
+                .with_fixed_gloss(&gloss_mix)
                 .unwrap()
                 .with_surface_inputs(&translucent, &overlay)
                 .unwrap()

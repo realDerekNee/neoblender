@@ -39,8 +39,8 @@ def main():
     )
     p.add_argument(
         "--smooth-falloff",
-        action="store_true",
-        help="Neo experiment: apply captured quadratic Light Falloff smoothing",
+        action=argparse.BooleanOptionalAction,
+        help="apply captured quadratic Light Falloff smoothing in Neo (default on)",
     )
     p.add_argument("--probe", action="store_true", help="dump raw radiance, albedo and normals at two seeds")
     p.add_argument(
@@ -49,10 +49,41 @@ def main():
     p.add_argument(
         "--diffuse", type=int, choices=range(0, 13), help="override diffuse bounce limit for a probe"
     )
+    p.add_argument(
+        "--mute-light", choices=("POINT", "AREA", "SUN"), help="mute one light type in a Cycles probe"
+    )
+    p.add_argument(
+        "--no-lamp-mis", action="store_true", help="disable MIS on Cycles analytic lamps in a probe"
+    )
+    p.add_argument(
+        "--pattern",
+        choices=["scene", "SOBOL_BURLEY", "TABULATED_SOBOL", "BLUE_NOISE"],
+        default="scene",
+        help="override the Cycles sequence on probe runs",
+    )
     p.add_argument("--fresh", action="store_true", help="bypass scene cache lookup on capture")
     args = p.parse_args()
-    if args.smooth_falloff and args.mode != "neo":
+    if (args.pattern != "scene" or args.no_lamp_mis or args.mute_light) and not (
+        args.mode == "cycles" and args.probe
+    ):
+        p.error("--pattern, --mute-light and --no-lamp-mis require a Cycles probe")
+    if args.smooth_falloff is not None and args.mode != "neo":
         p.error("--smooth-falloff requires Neo")
+    if args.mode == "neo" and os.getenv("NB_STILL_PROBE") not in (
+        None,
+        "nee",
+        "lamp",
+        "balance",
+        "rr",
+        "full",
+        "independent",
+        "legacy",
+        "walk-qmc",
+        "dwivedi",
+        "walk-both",
+        "walk-cap",
+    ):
+        p.error("unrecognized NB_STILL_PROBE")
     if args.no_walk and not args.probe:
         p.error("--no-walk is a diagnostic only")
     if args.probe and (
@@ -119,9 +150,17 @@ def main():
                 tag=args.mode + "_" + band,
             )
             if args.mode == "neo":
-                job["smooth_falloff"] = args.smooth_falloff
+                if "NB_STILL_PROBE" in os.environ:
+                    if not args.probe:
+                        p.error("NB_STILL_PROBE requires a raw probe")
+                    job["experiment"] = os.environ["NB_STILL_PROBE"]
+                job["smooth_falloff"] = args.smooth_falloff is not False
                 job["light_sampling"] = os.environ.get("NB_STILL_GLOBAL_LIGHTS", "auto")
             if args.probe:
+                if args.mode == "cycles":
+                    job["pattern"] = args.pattern
+                    job["no_lamp_mis"] = args.no_lamp_mis
+                    job["mute_light"] = args.mute_light
                 job.update(
                     probe=True,
                     no_walk=args.no_walk,

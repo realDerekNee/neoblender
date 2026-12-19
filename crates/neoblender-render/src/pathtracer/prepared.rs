@@ -13,6 +13,10 @@ pub struct AreaProfile {
     pub smootherstep: bool,
     /// Constant Smooth input to Light Falloff -> Quadratic, in distance squared.
     pub falloff_smooth: f32,
+    /// Disable occlusion for direct illumination from this light.
+    pub no_shadow: bool,
+    /// Exclude this rectangle from BSDF hits, sampling it only via NEE.
+    pub no_mis: bool,
 }
 
 /// Optional scattering models on an evaluated mesh. Names must
@@ -122,6 +126,7 @@ impl<'a> PreparedMetalStill<'a> {
                     *v = normalize(cross(neg(n), *u));
                 }
             }
+            buffers.lamp_flags.push((profile.no_shadow, profile.no_mis));
             buffers.falloff.push([
                 if profile.smootherstep {
                     -profile.reach
@@ -152,6 +157,41 @@ impl<'a> PreparedMetalStill<'a> {
             camera,
             buffers,
         })
+    }
+
+    /// Keep surfaces on camera and scattering rays, but skip their
+    /// intersections when querying shadow visibility.
+    pub fn without_shadows(mut self, names: &std::collections::BTreeSet<String>) -> Self {
+        self.buffers.set_no_shadow(
+            self.ctx
+                .mats
+                .iter()
+                .enumerate()
+                .filter_map(|(i, mi)| names.contains(&mi.m.name).then_some(i))
+                .collect(),
+        );
+        self
+    }
+
+    /// Mix a Lambertian base with a constant-tint single-scatter GGX
+    /// reflection using the same normal and an explicit layer fraction.
+    pub fn with_fixed_gloss(mut self, mixes: &std::collections::BTreeMap<String, [f32; 4]>) -> Result<Self, String> {
+        self.buffers.gloss_mix.clear();
+        for (i, mi) in self.ctx.mats.iter().enumerate() {
+            if let Some(&mix) = mixes.get(&mi.m.name) {
+                if mi.has_proc
+                    || mi.m.transmission > 0.
+                    || mi.m.metallic > 0.
+                    || mi.m.clearcoat > 0.
+                    || !mix.iter().all(|x| x.is_finite() && *x >= 0.)
+                    || mix[3] > 1.
+                {
+                    return Err("invalid constant gloss mix".into());
+                }
+                self.buffers.gloss_mix.push((i, mix));
+            }
+        }
+        Ok(self)
     }
 
     /// Incoming-normal translucent mix and monochrome corner overlays on
@@ -674,6 +714,58 @@ mod tests {
         let clear = curves(3., 0.1).unwrap().render(2, opts.seed, false).unwrap().0;
         assert_eq!(clear.rgba, red.rgba);
         assert_eq!(occluded.rgba, opaque.render(2, opts.seed, false).unwrap().0.rgba);
+        // The near plane hides this blocker from the primary ray. The
+        // point lamp and camera are on the same side of the blocker.
+        let mut fixture = scene.clone();
+        fixture.lights = vec![neoblender_ir::Light {
+            id: "lamp".into(),
+            kind: neoblender_ir::LightKind::Point {
+                position: [0., 0., 0.],
+                radius: 0.,
+            },
+            energy: 80.,
+            color: [1.; 3],
+        }];
+        for (name, mat) in &mut fixture.materials {
+            mat.emission_strength = 0.;
+            mat.maps = None;
+            mat.base_color = if name == "green" { [0., 1., 0.] } else { [0.; 3] };
+        }
+        let setup = |skip| {
+            PreparedMetalStill::new(
+                &fixture,
+                &ev,
+                &opts,
+                [0.; 2],
+                2.,
+                &[AreaProfile {
+                    no_shadow: skip,
+                    ..Default::default()
+                }],
+            )
+            .unwrap()
+            .with_limits(limits, &Default::default())
+            .unwrap()
+        };
+        let mut block = setup(false);
+        let dark = block.render(2, opts.seed, false).unwrap().0;
+        assert!(dark.rgba[center + 1] < 5);
+        let mut pass = block.without_shadows(&std::collections::BTreeSet::from(["red".into()]));
+        let visible = pass.render(2, opts.seed, false).unwrap().0;
+        assert!(visible.rgba[center + 1] > 30);
+        let light_only = setup(true).render(2, opts.seed, false).unwrap().0;
+        assert_eq!(visible.rgba, light_only.rgba);
+        assert_eq!(
+            dark.rgba,
+            pass.without_shadows(&Default::default())
+                .render(2, opts.seed, false)
+                .unwrap()
+                .0
+                .rgba
+        );
+        assert!(setup(false)
+            .with_fixed_gloss(&std::collections::BTreeMap::from([("green".into(), [1., 1., 1., 1.2])]))
+            .is_err());
         let mut other = scene.clone();
         other.objects.remove("red");
         let _ = crate::render_pathtrace_gpu_only(&other, &ev, &opts).unwrap();
