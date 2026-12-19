@@ -4,6 +4,7 @@ from completion import verify, summary, motion, windows
 from variants import film
 from references import base, names
 from formats import counts, glass
+from edition import current as output_folder
 from pathlib import Path
 from evidence import table
 import sys
@@ -14,7 +15,7 @@ def verify_all(out):
     costs = []
     hp = []
     for name in names:
-        r = verify(name, film, base / "film", {**counts, "perfume": glass})
+        r = verify(name, film, base / output_folder, {**counts, "perfume": glass})
         costs.extend(summary(r))
         hp.append(motion(r))
         if name in windows:

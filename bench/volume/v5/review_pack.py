@@ -1,5 +1,6 @@
 """Provide matched, metadata-free full frames and a separate answer key."""
 
+from edition import current as output_folder
 from pathlib import Path
 from io import BytesIO
 import zipfile, secrets, hashlib, sys
@@ -21,7 +22,7 @@ def pack(out):
             "39 组同场景、同相机的 1080p 静帧。每组 A、B 的顺序单独随机。每组含全幅和同一位置的 200% 最近邻局部，未改色。局部位置在同一镜头各帧上固定，产品会移动。建议先在同一显示器 100% 查看全幅，再以 100% 显示已放大的局部，记录哪张是 Cycles、理由与信心，最后查看独立答案表。\n",
         )
         for j, (n, i) in enumerate(by_frame, 1):
-            native = base / "film" / n / f"{i-1:03d}.png"
+            native = base / output_folder / n / f"{i-1:03d}.png"
             ref = root / "hero" / key(n, i) / "reference-2048.png"
             choices = [("native", native), ("cycles", ref)]
             if secrets.randbelow(2):

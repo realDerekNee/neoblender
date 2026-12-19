@@ -1,5 +1,6 @@
 """Check the archived Cycles export against the frozen production exporter."""
 
+from edition import current as output_folder
 from pathlib import Path
 import sys, os, subprocess, json, hashlib
 from references import base, root, names, key, frames
@@ -14,13 +15,17 @@ def collect():
     for n in names + studies + ("flask-old",):
         for i in (frames if n in names else [36]):
             k = key(n, i)
-            p = base / "film" / n / f"{i-1:03d}.nb" if n != "flask-old" else Path("bench/volume/v3/flask.nb")
+            p = (
+                base / output_folder / n / f"{i-1:03d}.nb"
+                if n != "flask-old"
+                else Path("bench/volume/v3/flask.nb")
+            )
             d = root / "hero" / k
             script = d / (k + ".nb")
             assert canonical(p) == canonical(script)
             a = json.loads(
                 subprocess.check_output(
-                    [base / "film/volume_ir", p], env=dict(os.environ, RAYON_NUM_THREADS="2")
+                    [base / output_folder / "volume_ir", p], env=dict(os.environ, RAYON_NUM_THREADS="2")
                 )
             )
             b = json.loads((d / "scene.json").read_text())

@@ -3,6 +3,7 @@ No unmeasured times and no extrapolation. Compare each side against the
 other independently, retaining both results, plus signed 12px residuals.
 """
 
+from edition import current as output_folder
 from pathlib import Path
 import hashlib, json, sys
 import numpy as np
@@ -203,4 +204,4 @@ def report(out, scenes, current, partial=False):
 
 
 if __name__ == "__main__":
-    report(Path(sys.argv[1]), names + studies, "film", "partial" in sys.argv)
+    report(Path(sys.argv[1]), names + studies, output_folder, "partial" in sys.argv)

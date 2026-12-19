@@ -2819,6 +2819,38 @@ inline bool sample_vol_distance(thread const Ctx &c, float3 o, float3 d, float t
     return true;
 }
 
+// A finite rectangle can subtend almost a hemisphere as the scattering
+// point approaches its face. Cosine to the centre goes to zero here.
+// On near passes sample the strip-like falloff 1/(distance + radius)
+// across the entire front interval. The change of variables has unit
+// Jacobian for the signed ray distance z = side * (t - plane).
+// A zero inverse PDF asks the caller for its general distance proposal.
+inline bool near_panel_distance(LightG l, float3 q, float3 d, float2 seg, float u,
+                                thread float &t, thread float &inv_pdf) {
+    float nd = dot(l.d.xyz, d);
+    if (abs(nd) <= 0.125f) return true;
+    float plane = dot(l.d.xyz, q) / nd;
+    float side = nd < 0.f ? -1.f : 1.f;
+    float2 along = side * (seg - plane);
+    float lo = max(min(along.x, along.y), 0.f), hi = max(along.x, along.y);
+    if (hi <= lo) return false;
+    float3 local = d * plane - q;
+    float2 span = float2(l.a.w, l.b.w);
+    float2 gap = abs(float2(dot(local, l.b.xyz), dot(local, l.c.xyz))) - 0.5f * span;
+    float edge = length(max(gap, 0.f));
+    float width = min(span.x, span.y);
+    if (edge < width && lo < max(span.x, span.y) && width > 1e-5f) {
+        float a = 0.5f * width + edge;
+        float k = log((a + hi) / (a + lo));
+        if (k > 1e-5f) {
+            float shifted = (a + lo) * exp(k * u);
+            t = clamp(plane + side * (shifted - a), seg.x, seg.y);
+            inv_pdf = shifted * k;
+        }
+    }
+    return true;
+}
+
 // A delta spot illuminates a single angular interval on a line. From the
 // emitter, the normalized direction to the line is e*cos(theta)+d*sin(theta).
 // Intersect A*cos(theta)+B*sin(theta) > cos_half before tracing the shadow.
@@ -2871,24 +2903,30 @@ inline bool volume_nee(thread const Ctx &c, float3 o, float3 d, float t_geo,
     // Front half-space of a one-sided panel. Account for its finite size
     // in the distance proposal only. sample_emitter evaluates the exact solid
     // angle and visibility at the selected position.
-    if (paired && c.lights[idx].kind == 0u && (!local_fog(P) || FC_GRID || (P.liquid_extent.w>0.f && u0<0.5f))) {
+    // FC_GRID controls selection among 17+ lights. The density field
+    // of a participating medium is independently present in small rigs.
+    if (paired && c.lights[idx].kind == 0u &&
+        (!local_fog(P) || P.grid_steps > 0u || (P.liquid_extent.w>0.f && u0<0.5f))) {
         LightG l = c.lights[idx];
         float3 q = l.a.xyz - o;
-        float delta = dot(q,d);
-        float3 perp = delta*d-q;
-        float r = sqrt(dot(perp,perp) + (l.a.w*l.a.w+l.b.w*l.b.w)/12.f);
-        float A = dot(l.d.xyz,perp)/r, B = dot(l.d.xyz,d);
-        float center = atan2(B,A);
-        float lo = max(atan2(seg.x-delta,r)-center, -0.5f*PI_F);
-        float hi = min((isfinite(seg.y) ? atan2(seg.y-delta,r) : 0.5f*PI_F)-center, 0.5f*PI_F);
-        // Projected area multiplies the angular density by cos(theta-center).
-        // The sine is its CDF up to normalization.
-        float a = sin(lo), b = sin(hi);
-        if (hi > lo && b-a > 1e-5f) {
-            float v = mix(a,b,u1);
-            float h = r*tan(center+asin(v));
-            t = clamp(delta+h,seg.x,seg.y);
-            inv_pdf = (b-a)*(r*r+h*h)/(r*sqrt(max(1.f-v*v,1e-12f)));
+        if (P.grid_steps > 0u && !near_panel_distance(l,q,d,seg,u1,t,inv_pdf)) return false;
+        if (inv_pdf <= 0.f) {
+            float delta = dot(q,d);
+            float3 perp = delta*d-q;
+            float r = sqrt(dot(perp,perp) + (l.a.w*l.a.w+l.b.w*l.b.w)/12.f);
+            float A = dot(l.d.xyz,perp)/r, B = dot(l.d.xyz,d);
+            float center = atan2(B,A);
+            float lo = max(atan2(seg.x-delta,r)-center, -0.5f*PI_F);
+            float hi = min((isfinite(seg.y) ? atan2(seg.y-delta,r) : 0.5f*PI_F)-center, 0.5f*PI_F);
+            // Projected area multiplies the angular density by cos(theta-center).
+            // The sine is its CDF up to normalization.
+            float a = sin(lo), b = sin(hi);
+            if (hi > lo && b-a > 1e-5f) {
+                float v = mix(a,b,u1);
+                float h = r*tan(center+asin(v));
+                t = clamp(delta+h,seg.x,seg.y);
+                inv_pdf = (b-a)*(r*r+h*h)/(r*sqrt(max(1.f-v*v,1e-12f)));
+            }
         }
     }
     if (inv_pdf <= 0.f && local_fog(P)) {

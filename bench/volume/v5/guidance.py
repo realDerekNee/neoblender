@@ -39,7 +39,7 @@ def render(tag, variant, scenes):
 
 
 def source(choice):
-    final = src.read_text()
+    final = subprocess.check_output(["git", "show", "4d6597d:" + src.as_posix()], text=True)
     old = subprocess.check_output(["git", "show", "8454368:" + src.as_posix()], text=True)
     if choice == "fwd":
         return old

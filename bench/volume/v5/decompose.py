@@ -30,7 +30,7 @@ def build(tag):
             "pathtracer/volume.rs",
         ]:
             shutil.copy2(src.parent / rel, lab / src.parent / rel)
-        text = src.read_text()
+        text = subprocess.check_output(["git", "show", "4d6597d:" + src.as_posix()], text=True)
         if tag == "uncapped":
             text = text.replace(
                 "constant float CLAMP_INDIRECT = 30.0f;", "constant float CLAMP_INDIRECT = 1.0e18f;"
@@ -48,7 +48,7 @@ def build(tag):
             )
         else:
             raise ValueError(tag)
-        assert text != src.read_text()
+        assert text != subprocess.check_output(["git", "show", "4d6597d:" + src.as_posix()], text=True)
         (lab / src).write_text(text)
         proc = subprocess.run(
             [

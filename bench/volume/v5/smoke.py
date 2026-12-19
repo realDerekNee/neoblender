@@ -11,7 +11,7 @@ d.mkdir(exist_ok=True)
 steps = (12, 24, 32, 48, 64)
 
 
-def render():
+def render(update=False):
     from lease import run
 
     exe = Path((base / "fastbin").read_text())
@@ -19,8 +19,8 @@ def render():
     shutil.copy2(exe, runner)
     src = (base / "film/stage/035.nb").read_text()
     assert src.count("smoke_steps=24") == 1
-    for count in steps:
-        folder = d / str(count)
+    for count in ([24] if update else steps):
+        folder = d / ("edition" if update else str(count))
         folder.mkdir(exist_ok=True)
         f = folder / "stage.nb"
         f.write_text(src.replace("smoke_steps=24", f"smoke_steps={count}"))
@@ -84,6 +84,11 @@ def report(out):
             batches=len(a),
             r_mean=vals.mean(),
             r_se=vals.std(ddof=1) / np.sqrt(len(a)) if len(a) > 1 else None,
+            raw_pixel_sd=(
+                float(np.sqrt(a[:, :, :, 0].var(axis=0, ddof=1, dtype=np.float64).mean()))
+                if len(a) > 1
+                else None
+            ),
             paired_delta=None,
             paired_se=None,
             display_r=display(a.mean(0))[0],
@@ -111,8 +116,15 @@ def report(out):
         if count != 24:
             add("native", count, 512, load(count), ck)
     film = load(24, "film")
-    add("native", 24, 112, film)
+    ck112 = add("native", 24, 112, film)
     add("film_seed_window", 24, 112, film[:1])
+    if (d / "edition/film-15.aov").is_file():
+        add("edition", 24, 512, load("edition"), ck)
+        add("edition", 24, 112, load("edition", "film"), ck112)
+        add("edition_seed_window", 24, 112, load("edition", "film")[:1])
+        path = base / "edition/stage/035.png"
+        if path.exists():
+            rows.append(dict(variant="edition_full", display_r=read(path)[132:144, 240:252, 0].mean()))
     for name, p in [
         ("native_full", base / "film/stage/035.png"),
         ("cycles_full", Path("target/vol2/hero/stage/reference-2048.png")),
@@ -128,6 +140,8 @@ if __name__ == "__main__":
     for arg in sys.argv[1:]:
         if arg == "cycles":
             cycles()
+        elif arg == "update":
+            render(True)
         elif arg == "render":
             render()
         else:

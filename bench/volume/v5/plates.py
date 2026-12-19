@@ -1,5 +1,6 @@
 """Display the actual RGB codes with matched nearest-neighbour crops."""
 
+from edition import current as output_folder
 from pathlib import Path
 import sys, csv
 from references import names, root, base, key
@@ -83,7 +84,7 @@ def locate(out, n, quality):
         f = int(rec["frame"])
         x = max(0, min(1600, int(rec["x"]) - 154))
         y = max(0, min(902, int(rec["y"]) - 83))
-        p = base / "film" / n / f"{f-1:03d}.png"
+        p = base / output_folder / n / f"{f-1:03d}.png"
         text = f"最差 12 px  块   {rec['channel']}   {float(rec['worst']):+.2f}"
         picks.append(row(n, p, root / "hero" / key(n, f) / "reference-2048.png", (x, y, text)))
     plate(
@@ -128,7 +129,7 @@ def highlights(out):
         "1920 × 1080 原始输出，200% 最近邻   ·   光位、材质和几何不变",
         ["上一轮", "当前成片配方", "Cycles 高采样"],
         [
-            row(n, base / "film" / n / "035.png", root / "hero" / n / "reference-2048.png", r)
+            row(n, base / output_folder / n / "035.png", root / "hero" / n / "reference-2048.png", r)
             for n, r in shots
         ],
         (640, 356),
@@ -147,4 +148,4 @@ if __name__ == "__main__":
             for n in names:
                 locate(out, n, data)
         else:
-            proof(out, arg, "film")
+            proof(out, arg, output_folder)

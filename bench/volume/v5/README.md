@@ -94,3 +94,22 @@ python3 "$v/smoke.py" render cycles
 ```
 
 convergence 的 render 和 control 各为独立命令。窗口保留全幅坐标，原生为 128×128，Cycles 为 96×96。pass_report 在每个像素把光泽与透射乘回各自颜色，再求 12×12 均值。decompose 中的关闭直采、去掉灯面命中和取消钳制只存在于实验副本。烟雾诊断在同一组种子上改变积分步数。窗口和独立诊断均不用于成片速度。
+
+## 舞台的追加实验与出片
+
+第一版原生基线、终段重放、旧瓶、曾经的留出图与试验消融先用 `4d6597d` 内核及本目录最终测试代码完成。基线的烟雾、灯面和采样消融只与第一版对比。构建第一版应使用该提交的 metal_pt.metal，测试代码、窗口读回和出表脚本可直接使用本目录版本。保留第一版文件，另建下列目录。不能混用两版 timing.csv 与 quality.csv。
+
+```sh
+python3 "$v/panel_check.py" "$proof"
+NB_TEST_PANEL=panel python3 "$v/panel.py" build sample "$proof"
+NB_TEST_PANEL=contact python3 "$v/panel.py" build sample "$proof"
+NB_TEST_PANEL=projected python3 "$v/panel.py" build sample "$proof"
+python3 "$v/edition.py" build frames all
+python3 "$v/probe.py" edition-infinity
+python3 "$v/smoke.py" update
+"$bp" "$v/smoke.py" "$proof"
+```
+
+在切换至追加版内核后运行 edition.py，生产用二进制与第一版分开，子目录仅舞台实际重渲，其余镜头链接到第一版。原有实验二进制从不读取输出图或参考。设定 `export NB_VOLUME_EDITION=edition` 后，在新的输出目录重复 inputs、sequence_report、uncertainty、plates、continuity、encode_checked、review_pack。参考无需重渲。panel 的三个开发实验在参考尚未齐全时可使用已完成的 1024 spp 图，逐行都有 ref 列，实际出片的验收仅使用两组齐全的 2048 spp 数据。
+
+归档的复算使用 `python3 bench/volume/v5/verify.py reports/renderer-volume/round5/proof`。这个脚本仅依赖 Python 标准库，核对抽样与全片记录、输入输出摘要、耗时算术、双向判定、边界统计和视频解码行数。它不对像素重新打分。

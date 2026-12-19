@@ -1,5 +1,6 @@
 """Serialize CPU-only ffmpeg jobs with the render queue and verify every ProRes frame."""
 
+from edition import current as output_folder
 from pathlib import Path
 import subprocess, sys
 from lease import local_slot
@@ -22,7 +23,7 @@ def guarded(fn):
 
 if __name__ == "__main__":
     out = Path(sys.argv[1])
-    verification.film = base / "film"
+    verification.film = base / output_folder
     guarded(
         lambda: subprocess.run(
             [sys.executable, v.parent / "encode.py", verification.film, out / "shots"], check=True

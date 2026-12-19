@@ -1,5 +1,6 @@
 """Blender's Python. Tile uncertainty from all 35 balanced reference splits."""
 
+from edition import current as output_folder
 from pathlib import Path
 import sys, csv, itertools
 import numpy as np
@@ -24,7 +25,10 @@ for record in csv.DictReader((out / "quality.csv").open()):
     i = int(record["frame"])
     prefix = n if i == 36 else f"v5-{n}-{i:02d}"
     path = Path("target/vol2/hero") / prefix
-    prev, cur = [read(Path("target") / base / "film" / n / f"{i-1:03d}.png") for base in ("vol4", "vol5")]
+    prev, cur = [
+        read(Path("target") / base / ("film" if base == "vol4" else output_folder) / n / f"{i-1:03d}.png")
+        for base in ("vol4", "vol5")
+    ]
     ref = read(path / "reference-2048.png")
     tests = [("post_selected", int(record["x"]), int(record["y"]), "RGB".index(record["channel"]))]
     if i == 36:
