@@ -2945,21 +2945,35 @@ pub(crate) struct DeferredRgbaFrame {
 
 unsafe impl Send for DeferredRgbaFrame {}
 
+fn wait_anim_command(cb: &ProtocolObject<dyn MTLCommandBuffer>, stage: &str) -> Result<(), String> {
+    cb.waitUntilCompleted();
+    if cb.status() != MTLCommandBufferStatus::Completed {
+        let msg = cb
+            .error()
+            .map(|e| e.localizedDescription().to_string())
+            .unwrap_or_default();
+        return Err(format!("Metal animation {stage} failed: {msg}"));
+    }
+    Ok(())
+}
+
+fn wait_anim_trace(
+    cbs: &[Retained<ProtocolObject<dyn MTLCommandBuffer>>],
+    pending_as: &Option<(Retained<ProtocolObject<dyn MTLCommandBuffer>>, bool)>,
+) -> Result<(), String> {
+    if let Some((cb, _)) = pending_as {
+        wait_anim_command(cb, "build/refit")?;
+    }
+    for cb in cbs {
+        wait_anim_command(cb, "trace")?;
+    }
+    Ok(())
+}
+
 impl DeferredRgbaFrame {
     fn wait_all(&mut self) -> Result<&[u8], String> {
         let start = std::time::Instant::now();
-        if let Some(last) = self.cbs.last() {
-            last.waitUntilCompleted();
-        }
-        for cb in self.cbs.iter().chain(self.pending_as.iter().map(|p| &p.0)) {
-            if cb.status() == MTLCommandBufferStatus::Error {
-                let msg = cb
-                    .error()
-                    .map(|e| e.localizedDescription().to_string())
-                    .unwrap_or_default();
-                return Err(format!("Metal animation render failed: {msg}"));
-            }
-        }
+        wait_anim_trace(&self.cbs, &self.pending_as)?;
         let trace_end = self.cbs.last().map_or(0.0, |cb| cb.GPUEndTime());
         let mut local = GpuAnimProfile::default();
         profile_trace_commands(&mut local, &self.cbs, self.pending_as.take());
@@ -2971,10 +2985,7 @@ impl DeferredRgbaFrame {
                 local.denoise_intervals.push(interval);
             }
         } else if let Some(cb) = self.post_cb.take() {
-            cb.waitUntilCompleted();
-            if cb.status() == MTLCommandBufferStatus::Error {
-                return Err("Metal zero-copy postprocess failed".into());
-            }
+            wait_anim_command(&cb, "zero-copy postprocess")?;
             local.denoise_gpu_ms += gpu_elapsed(std::slice::from_ref(&cb), trace_end);
         }
         local.deferred_wait_ms = start.elapsed().as_secs_f64() * 1e3;
@@ -3029,8 +3040,8 @@ impl Drop for DeferredRgbaFrame {
         if let Some(cb) = self.post_cb.take() {
             cb.waitUntilCompleted();
         }
-        if let Some(last) = self.cbs.last() {
-            last.waitUntilCompleted();
+        for cb in &self.cbs {
+            cb.waitUntilCompleted();
         }
         if let Some(buf) = self.rgba.take() {
             if let Ok(mut pool) = self.rgba_pool.lock() {
@@ -3059,8 +3070,8 @@ impl std::ops::DerefMut for TraceCommands {
 }
 impl Drop for TraceCommands {
     fn drop(&mut self) {
-        if let Some(last) = self.0.last() {
-            last.waitUntilCompleted();
+        for cb in &self.0 {
+            cb.waitUntilCompleted();
         }
     }
 }
@@ -3083,18 +3094,7 @@ unsafe impl Send for DeferredGpuFrame {}
 
 impl DeferredGpuFrame {
     fn wait_trace(&self) -> Result<(), String> {
-        if let Some(last) = self.cbs.last() {
-            last.waitUntilCompleted();
-        }
-        for cb in self.cbs.iter().chain(self.pending_as.iter().map(|p| &p.0)) {
-            if cb.status() == MTLCommandBufferStatus::Error {
-                let msg = cb
-                    .error()
-                    .map(|e| e.localizedDescription().to_string())
-                    .unwrap_or_default();
-                return Err(format!("Metal animation render failed: {msg}"));
-            }
-        }
+        wait_anim_trace(&self.cbs, &self.pending_as)?;
         Ok(())
     }
 
@@ -3104,23 +3104,18 @@ impl DeferredGpuFrame {
         let trace_end = self.cbs.last().map_or(0.0, |cb| cb.GPUEndTime());
         let mut local = GpuAnimProfile::default();
         profile_trace_commands(&mut local, &self.cbs, self.pending_as.take());
-        let denoised = self.nn.take().and_then(|p| {
+        let denoised = if let Some(p) = self.nn.take() {
             let separate = p.separate_queue;
-            match p.wait_profiled(trace_end) {
-                Ok((v, gpu, read, interval)) => {
-                    local.denoise_gpu_ms += gpu;
-                    local.readback_cpu_ms += read;
-                    if separate {
-                        local.denoise_intervals.push(interval);
-                    }
-                    Some(v)
-                }
-                Err(e) => {
-                    crate::metal_nn::warn_once(&e);
-                    None
-                }
+            let (v, gpu, read, interval) = p.wait_profiled(trace_end)?;
+            local.denoise_gpu_ms += gpu;
+            local.readback_cpu_ms += read;
+            if separate {
+                local.denoise_intervals.push(interval);
             }
-        });
+            Some(v)
+        } else {
+            None
+        };
         // wait_profiled also copied the denoised pixels. Account for those
         // once under readback, separately from command completion.
         local.deferred_wait_ms = (start.elapsed().as_secs_f64() * 1e3 - local.readback_cpu_ms).max(0.0);
@@ -3145,8 +3140,8 @@ impl Drop for DeferredGpuFrame {
         // An early video error may drop an unread frame. Wait before returning
         // buffers to the caches (explicit cross-queue lifetime boundary).
         drop(self.nn.take());
-        if let Some(last) = self.cbs.last() {
-            last.waitUntilCompleted();
+        for cb in &self.cbs {
+            cb.waitUntilCompleted();
         }
     }
 }
@@ -3548,7 +3543,7 @@ impl GpuAnimSession {
             }
             ae.endEncoding();
             cb.commit();
-            cb.waitUntilCompleted();
+            wait_anim_command(&cb, "initial build")?;
             initial_build_ms = gpu_elapsed(std::slice::from_ref(&cb), 0.0);
         }
 
@@ -3732,7 +3727,7 @@ impl GpuAnimSession {
         // reading shared scene/AS buffers. Other slots can already run.
         if let Some(last) = self.last_trace.take() {
             let start = std::time::Instant::now();
-            last.waitUntilCompleted();
+            wait_anim_command(&last, "previous slot")?;
             self.profile.slot_wait_ms += start.elapsed().as_secs_f64() * 1e3;
         }
         if dirty_ranges.is_empty() {
@@ -4430,9 +4425,7 @@ impl GpuAnimSession {
 
         if !finalize {
             // Let the GPU pipeline the next sub-step refit + trace on the same queue; wait before mutating shared buffers.
-            if let Some(last) = cbs.last() {
-                last.waitUntilCompleted();
-            }
+            wait_anim_trace(&cbs, &self.pending_as)?;
             self.profile_trace(&cbs);
             return Ok(None);
         }
@@ -4682,7 +4675,7 @@ impl GpuAnimSession {
             }
             cb_hist.commit();
             if neoblender_ir::envvar::var_os("HISTORY_STATS").is_some() {
-                cb_hist.waitUntilCompleted();
+                wait_anim_command(&cb_hist, "history")?;
                 let n_ref = unsafe { *(hist.refine_ctrl.contents().as_ptr() as *const u32) };
                 eprintln!(
                     "nb: history_merge frame={} has_prev={} refine={}/{} ({:.1}%)",
@@ -5010,12 +5003,15 @@ impl GpuAnimSession {
                 let signal = g.queue.commandBuffer().ok_or("animation signal command")?;
                 signal.encodeSignalEvent_value(event, self.event_value);
                 signal.commit();
+                // A failed signal must never leave a consumer blocked in a
+                // different queue. The next trace can still overlap this NN.
+                wait_anim_command(&signal, "signal")?;
                 Some((&**event, self.event_value))
             } else {
                 None
             };
-            let raw_cbs = std::mem::take(&mut cbs.0);
-            self.last_trace = raw_cbs.last().cloned();
+            // Keep the trace guard alive through all fallible post encoding.
+            self.last_trace = cbs.last().cloned();
             let post_hw: f32 = neoblender_ir::envvar::var("POST_HIST_WEIGHT")
                 .ok()
                 .and_then(|v| v.parse::<f32>().ok())
@@ -5069,7 +5065,7 @@ impl GpuAnimSession {
                 (None, Some(cb))
             };
             return Ok(Some(PendingGpuFrame::Rgba(Box::new(DeferredRgbaFrame {
-                cbs: raw_cbs,
+                cbs: std::mem::take(&mut cbs.0),
                 pending_as: self.pending_as.take(),
                 nn: nn_pending,
                 post_cb,
@@ -5111,6 +5107,7 @@ impl GpuAnimSession {
                     let signal = g.queue.commandBuffer().ok_or("animation signal command")?;
                     signal.encodeSignalEvent_value(event, self.event_value);
                     signal.commit();
+                    wait_anim_command(&signal, "signal")?;
                     Some((&**event, self.event_value))
                 } else {
                     None
@@ -5130,8 +5127,8 @@ impl GpuAnimSession {
                         // allocate a second queue/event or private NN plan.
                         // The regular queue submission is behind the trace.
                         crate::metal_nn::warn_once(&e);
-                        let nn = crate::metal_nn::submit(w as usize, h as usize, &inputs)?;
                         pending.wait_trace()?;
+                        let nn = crate::metal_nn::submit(w as usize, h as usize, &inputs)?;
                         let trace_end = pending.cbs.last().map_or(0.0, |cb| cb.GPUEndTime());
                         let (v, gpu_ms, read_ms, _) = nn.wait_profiled(trace_end)?;
                         let mut deferred = pending.finish()?;
@@ -5144,7 +5141,10 @@ impl GpuAnimSession {
             }
             return Ok(Some(PendingGpuFrame::InFlight(Box::new(pending))));
         }
-        let pending = if denoise && w >= 4 && h >= 4 {
+        wait_anim_trace(&cbs, &self.pending_as)?;
+        let trace_end = cbs.iter().map(|cb| cb.GPUEndTime()).fold(0.0, f64::max);
+        self.profile_trace(&cbs);
+        let denoised_opt = if denoise && w >= 4 && h >= 4 {
             let inputs = crate::metal_nn::Inputs {
                 color: &acc_c,
                 albedo: &acc_a,
@@ -5153,24 +5153,14 @@ impl GpuAnimSession {
                 inv,
                 scale: None,
             };
-            crate::metal_nn::submit(w as usize, h as usize, &inputs)
-                .map_err(|e| crate::metal_nn::warn_once(&e))
-                .ok()
+            let pending = crate::metal_nn::submit(w as usize, h as usize, &inputs)?;
+            let (v, gpu_ms, read_ms, _) = pending.wait_profiled(trace_end)?;
+            self.profile.denoise_gpu_ms += gpu_ms;
+            self.profile.readback_cpu_ms += read_ms;
+            Some(v)
         } else {
             None
         };
-        if let Some(last) = cbs.last() {
-            last.waitUntilCompleted();
-        }
-        let trace_end = cbs.iter().map(|cb| cb.GPUEndTime()).fold(0.0, f64::max);
-        self.profile_trace(&cbs);
-        let denoised_opt = pending.and_then(|p| {
-            p.wait_profiled(trace_end).ok().map(|(v, gpu_ms, read_ms, _)| {
-                self.profile.denoise_gpu_ms += gpu_ms;
-                self.profile.readback_cpu_ms += read_ms;
-                v
-            })
-        });
 
         let read_start = std::time::Instant::now();
         let out = read_anim_acc(acc_ref, npx, inv, need_temporal_aovs, denoised_opt);

@@ -5311,7 +5311,12 @@ impl AnimSequenceRenderer {
         self.stats.temporal_ms = postprocess.temporal_ms;
         self.stats.tone_ms = postprocess.tone_ms;
         self.sync_gpu_stats();
-        img.unwrap_or_else(|_| {
+        img.unwrap_or_else(|error| {
+            eprintln!("nb: animation frame {frame_index} failed ({error}), invalidating temporal history");
+            #[cfg(target_os = "macos")]
+            {
+                self.metal_failed = true;
+            }
             // Without `look(...)`: callers of animation frames apply it per frame (see video.rs).
             let start = Instant::now();
             let (image, _) = render_pathtrace_traced(
@@ -5487,7 +5492,8 @@ impl AnimSequenceRenderer {
                     ) {
                         Ok(Some(out)) => result_gpu = Some(out),
                         Ok(None) => {}
-                        Err(_) => {
+                        Err(error) => {
+                            eprintln!("nb: Metal subframe {sub_i} failed ({error})");
                             result_gpu = None;
                             break;
                         }
@@ -5525,7 +5531,7 @@ impl AnimSequenceRenderer {
                 } else {
                     None
                 };
-                if let Ok(Some(out)) = gpu.trace_substep(
+                match gpu.trace_substep(
                     &pt_c0,
                     pt_c1.as_ref(),
                     w,
@@ -5540,7 +5546,8 @@ impl AnimSequenceRenderer {
                     defer,
                     zc,
                 ) {
-                    result_gpu = Some(out);
+                    Ok(out) => result_gpu = out,
+                    Err(error) => eprintln!("nb: Metal animation trace failed ({error})"),
                 }
                 self.stats.trace_ms += tt.elapsed().as_secs_f64() * 1e3;
             }
