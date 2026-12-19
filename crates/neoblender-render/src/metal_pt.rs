@@ -24,6 +24,9 @@ use crate::microfacet::tables;
 use crate::pathtracer::{filter_table, Ctx, LightShape};
 use crate::sampler::SOBOL_BYTES;
 
+#[path = "metal_caustics.rs"]
+mod caustics;
+
 const SRC: &str = include_str!("metal_pt.metal");
 const PRECOMPILED_LIB: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/metal_pt.metallib"));
 /// Paths per command buffer: big enough that path regeneration keeps SIMD lanes busy, small enough that a
@@ -1017,7 +1020,7 @@ struct Gpu {
     render_refine_psos: [OnceLock<Result<Pso, String>>; 16],
     guide_random: Buffer,
     /// Wavefront specialized `(intersect, shade, shadow)` pipelines.
-    wf_spec: [OnceLock<Result<WfSpecPsos, String>>; 64],
+    wf_spec: [OnceLock<Result<WfSpecPsos, String>>; 128],
     /// Static lookup tables (identical for every render).
     tab: Buffer,
     sobol: Buffer,
@@ -1054,6 +1057,7 @@ impl Gpu {
             false,
             false,
             true,
+            false,
         )
     }
     fn make_spec_pso_features(
@@ -1068,6 +1072,7 @@ impl Gpu {
         lightmix: bool,
         grid: bool,
         source_query: bool,
+        transport: bool,
     ) -> Result<Pso, String> {
         let fc = MTLFunctionConstantValues::new();
         let ht = has_transparent;
@@ -1119,6 +1124,7 @@ impl Gpu {
                 MTLDataType::Bool,
                 8,
             );
+            fc.setConstantValue_type_atIndex(NonNull::from(&transport).cast(), MTLDataType::Bool, 9);
         }
         let func = self
             .lib
@@ -1173,6 +1179,7 @@ impl Gpu {
                     lightmix,
                     grid,
                     source_query,
+                    false,
                 )
             })
             .as_deref()
@@ -1203,6 +1210,7 @@ impl Gpu {
                     false,
                     false,
                     true,
+                    false,
                 )
             })
             .as_deref()
@@ -1233,13 +1241,15 @@ impl Gpu {
         raster: bool,
         grid: bool,
         source_query: bool,
+        transport: bool,
     ) -> Result<&WfSpecPsos, String> {
         let idx = (has_transparent as usize)
             | ((has_volume as usize) << 1)
             | ((has_transmission as usize) << 2)
             | ((raster as usize) << 3)
             | ((grid as usize) << 4)
-            | ((source_query as usize) << 5);
+            | ((source_query as usize) << 5)
+            | ((transport as usize) << 6);
         self.wf_spec[idx]
             .get_or_init(|| {
                 let specialize = |name| {
@@ -1254,6 +1264,7 @@ impl Gpu {
                         false,
                         false,
                         source_query,
+                        false,
                     )
                 };
                 Ok(WfSpecPsos {
@@ -1270,6 +1281,7 @@ impl Gpu {
                         false,
                         grid,
                         source_query,
+                        transport,
                     )?,
                     shadow: specialize("wf_shadow")?,
                 })
@@ -2655,6 +2667,24 @@ fn render_attempt(
         spp.min(s0.saturating_add(progress.stride))
     };
     if use_wf {
+        let transport = if core
+            && use_wf
+            && ctx.sharp_caustics
+            && !train
+            && params.guide_mode & 0x20 == 0
+            && has_transmission
+            && !has_volume
+            && !has_transparent
+            && !raster
+            && !textured
+            && plan.is_none()
+            && npx == film_npx
+            && glass_guide[3] == 0.
+        {
+            caustics::plan(&params, tris, &mats, &lights)
+        } else {
+            None
+        };
         let wfc = g.wf_common()?;
         let wfs = g.wf_spec(
             has_transparent,
@@ -2663,6 +2693,7 @@ fn render_attempt(
             raster,
             di != 0,
             source_query,
+            transport.is_some(),
         )?;
         let wf_cap = attempt.wavefront_capacity(dev.recommendedMaxWorkingSetSize() as usize);
         // A window fits several of the full frame's passes into one; wf_resolve still adds them pass by pass.
@@ -2721,7 +2752,19 @@ fn render_attempt(
         }
         // wf_init resets only the first 20 words. The optional tail holds
         // one total, 32 row masses and a 32x32 conditional PMF per tile.
-        let ctrl = if train {
+        let ctrl = if let Some(transport) = transport {
+            let flags = transport.flag();
+            params.guide_mode |= flags;
+            if flags == 2 {
+                eprintln!("caustic-single: BSDF only");
+                wf.ctrl.clone()
+            } else {
+                if neoblender_ir::envvar::var("CAUSTICS_SINGLE").as_deref() == Ok("1") {
+                    params.guide_mode |= 2;
+                }
+                transport.build(g, sc, params)?
+            }
+        } else if train {
             params.guide_mode |= 0x80;
             buf_with(dev, &vec![0u32; guide_words]).ok_or("caustic guide allocation")?
         } else {
@@ -4597,6 +4640,7 @@ impl GpuAnimSession {
                 raster,
                 false,
                 params.precise_hit != 0,
+                false,
             )?;
             let need_paths = npx * (batch as usize);
             let mut wf_guard = g.wf_pool.lock().map_err(|_| "wf pool lock")?;
@@ -5201,6 +5245,7 @@ impl GpuAnimSession {
                     raster,
                     false,
                     params.precise_hit != 0,
+                    false,
                 )?;
                 let wf = _wf_guard_hold.as_ref().unwrap().as_ref().unwrap();
                 let max_steps = if self.has_transparent {

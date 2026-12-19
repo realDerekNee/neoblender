@@ -37,7 +37,7 @@ s.render.image_settings.compression = 0
 c.use_adaptive_sampling = False
 c.use_denoising = False
 if name != "perfume_glass":
-    c.seed = 117
+    c.seed = int(os.environ.get("CAUSTICS_REFERENCE_SEED", "117"))
 if name == "water":
     c.blur_glossy = 0
     c.sample_clamp_indirect = 0
@@ -99,11 +99,16 @@ elif stage == "combine":
     med = np.median(means)
     assert max(abs(med - np.asarray(means))) < 0.002 * med + 1e-4
     assert not np.array_equal(acc[0], acc[1])
+    if "CAUSTICS_REFERENCE_SEED" in os.environ:
+        # Blender stores pixels bottom-up. Keep linear light for energy validation only.
+        np.save(dest / "linear.npy", acc.mean(axis=0).reshape(h, w, 4)[::-1, :, :3].astype("f4"))
     img = bpy.data.images.new("reference", w, h, alpha=True, float_buffer=True)
     for key, v in (("A", acc[0]), ("B", acc[1]), ("ref", acc.mean(axis=0))):
         img.pixels.foreach_set(v.astype(np.float32))
         img.save_render(str(dest / (key + ".png")), scene=s)
-    output(spp=8192, means=means, denoise=False, adaptive=False, seed_source="eq5" if n == 1024 else "117")
+    output(
+        spp=8192, means=means, denoise=False, adaptive=False, seed_source="eq5" if n == 1024 else str(c.seed)
+    )
 else:
     c.seed = int(os.environ.get("BENCH_CYCLES_SEED", "42"))
     c.use_denoising = True
