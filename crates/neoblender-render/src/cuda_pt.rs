@@ -1505,8 +1505,8 @@ pub(crate) fn render(
     display: Option<(crate::tonemap::ViewTransform, f32)>,
     adaptive: Option<crate::adaptive::Adaptive>,
 ) -> Result<GpuImage, String> {
-    if ctx.fog_box.is_some() {
-        return Err("local volumes require CPU or Metal".into());
+    if ctx.fog_box.is_some() || (ctx.volume_bounces > 0 && ctx.fog_density > 0.) {
+        return Err("local volumes and volume bounces require CPU or Metal".into());
     }
     static CACHE: Mutex<Option<CachedScene>> = Mutex::new(None);
     // Buffers and launches cover the window (the whole frame unless a region is rendered); batch sizes follow
@@ -1778,8 +1778,8 @@ pub(crate) struct GpuAnimSession {
 
 impl GpuAnimSession {
     pub(crate) fn new(ctx: &Ctx) -> Result<Self, String> {
-        if ctx.fog_box.is_some() {
-            return Err("local volumes require CPU or Metal".into());
+        if ctx.fog_box.is_some() || (ctx.volume_bounces > 0 && ctx.fog_density > 0.) {
+            return Err("local volumes and volume bounces require CPU or Metal".into());
         }
         gpu()?;
         if ctx.tris.is_empty() {

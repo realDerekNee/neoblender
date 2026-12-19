@@ -1812,6 +1812,7 @@ pub(crate) struct Ctx<'a> {
     pub(crate) raster_ambient: [f32; 3],
     pub(crate) raster_emission_visible: bool,
     pub(crate) raster_direct_rough: bool,
+    pub(crate) volume_bounces: u32,
     pub(crate) fog_box: Option<neoblender_ir::FogBox>,
     pub(crate) fog_density: f32,
     pub(crate) fog_color: [f32; 3],
@@ -2678,6 +2679,7 @@ mod guide_tests {
                 raster_ambient: [0.; 3],
                 raster_emission_visible: false,
                 raster_direct_rough: false,
+                volume_bounces: 0,
                 fog_box: None,
                 fog_density: 0.,
                 fog_color: [0.; 3],
@@ -2781,6 +2783,7 @@ mod guide_tests {
                 raster_ambient: [0.; 3],
                 raster_emission_visible: false,
                 raster_direct_rough: false,
+                volume_bounces: 0,
                 fog_box: None,
                 fog_density: 0.0,
                 fog_color: [0.0; 3],
@@ -2821,7 +2824,8 @@ fn trace_path<const SPLIT: bool>(
     let mut bounce: u32 = 0;
     let (mut n_diff, mut n_gloss, mut n_trans, mut n_transp) = (0u32, 0u32, 0u32, 0u32);
     let mut camera_ray = true;
-    // Previous BSDF pdf (0 => camera / no MIS). Null/alpha events keep the
+    let mut n_vol = 0;
+    // Previous BSDF pdf (0 => camera, -1 => phase, direct emitters handled by NEE). Null/alpha events keep the
     // original scattering point for light MIS.
     let mut mis_pdf = 0.0f32;
     let mut mis_origin = o;
@@ -2846,8 +2850,8 @@ fn trace_path<const SPLIT: bool>(
         let has_vol = maxc(sigma_t) > 1e-6;
         let medium = ctx.fog_box.as_ref();
 
-        // Area lights are invisible to camera rays but visible to every other ray type.
-        if !camera_ray {
+        // The volume direct estimator already includes directly visible emitters.
+        if !camera_ray && mis_pdf >= 0. {
             for (li, l) in ctx.lights.analytic.iter().enumerate() {
                 if !l.glossy {
                     continue; // reaches surfaces only through next-event estimation
@@ -2878,7 +2882,7 @@ fn trace_path<const SPLIT: bool>(
             }
         }
 
-        // Single-scattering volumetric in-scattering along `[0, t_geo]` (Cycles `volume_bounces = 0`).
+        // Integrate direct in-scattering over the whole segment, independent of free flight.
         if has_vol {
             if !terminate_next {
                 let u0 = s.next1();
@@ -2904,7 +2908,7 @@ fn trace_path<const SPLIT: bool>(
                                 );
                                 if vis > 0.0 {
                                     let ph = hg_phase(dot(d, ls.dir), ctx.fog_anisotropy);
-                                    // Single-scattering only (`volume_bounces == 0`): no continuation ray can hit lights.
+                                    // Phase continuations suppress emitter hits already covered here.
                                     let c = scale(mul(mul(mul(tp, vol_w), tr_med), ls.le), ph * vis / ls.pdf);
                                     add_path_contribution::<SPLIT>(&mut out, split.branch, split, c, bounce as i32);
                                 }
@@ -2913,10 +2917,26 @@ fn trace_path<const SPLIT: bool>(
                     }
                 }
             }
-            if medium.is_none() && !t_geo.is_finite() {
-                break;
-            }
-            let tr_geo = volume::transmit(medium, sigma_t, o, d, t_geo);
+            let tr_geo = if !terminate_next && n_vol < ctx.volume_bounces && bounce < ctx.max_bounce {
+                let (weight, scatter) = volume::flight(medium, sigma_t, o, d, t_geo, ctx.fog_anisotropy, s.next4());
+                if let Some((t, wo)) = scatter {
+                    tp = mul(tp, weight);
+                    o = add(o, scale(d, t));
+                    d = wo;
+                    n_vol += 1;
+                    bounce += 1;
+                    path_len += t;
+                    mis_pdf = -1.;
+                    mis_origin = o;
+                    skip = u32::MAX;
+                    camera_ray = false;
+                    aov_open = false;
+                    continue;
+                }
+                weight
+            } else {
+                volume::transmit(medium, sigma_t, o, d, t_geo)
+            };
             if maxc(tr_geo) <= 1e-8 {
                 break;
             }
@@ -2935,7 +2955,9 @@ fn trace_path<const SPLIT: bool>(
             } else {
                 ctx.env.eval(d)
             };
-            let w = if camera_ray || mis_pdf <= 0.0 {
+            let w = if mis_pdf < 0. && ctx.lights.env_entry.is_some() {
+                0.
+            } else if camera_ray || mis_pdf <= 0.0 {
                 1.0
             } else if let Some(e) = ctx.lights.env_entry {
                 power_heuristic(mis_pdf, ctx.env.pdf(d) * light_sel_pdf(&ctx.lights, mis_origin, e))
@@ -3105,10 +3127,12 @@ fn trace_path<const SPLIT: bool>(
         }
         // Emission (surface hit)
         if !is_zero(cl.emission) && (!ctx.raster_emission_visible || camera_ray) {
-            let w = if camera_ray || mis_pdf <= 0.0 {
+            let w = if camera_ray || mis_pdf == 0.0 {
                 1.0
             } else if let (Some(me), Some(&mli)) = (ctx.lights.mesh_entry, ctx.lights.tri_to_mesh.get(h.tri as usize)) {
-                if mli != u32::MAX {
+                if mli != u32::MAX && mis_pdf < 0.0 {
+                    0.
+                } else if mli != u32::MAX {
                     let ml = &ctx.lights.mesh[mli as usize];
                     let pm = ml.pm;
                     let cos_l = dot(tri.geo_n, d).abs().max(1e-6);
@@ -3482,6 +3506,7 @@ fn prepare_still(
             .raster_lighting
             .as_ref()
             .is_some_and(|r| r.direct_rough),
+        volume_bounces: scene.environment.volume_bounces.min(4),
         fog_box: scene.environment.fog_box.clone(),
         fog_density: scene.environment.fog_density.max(0.0),
         fog_color: scene.environment.fog_color,
@@ -3832,6 +3857,7 @@ impl Progressive {
                 .raster_lighting
                 .as_ref()
                 .is_some_and(|r| r.direct_rough),
+            volume_bounces: scene.environment.volume_bounces.min(4),
             fog_box: scene.environment.fog_box.clone(),
             fog_density: scene.environment.fog_density.max(0.0),
             fog_color: scene.environment.fog_color,
@@ -5256,6 +5282,7 @@ impl AnimSequenceRenderer {
                     .raster_lighting
                     .as_ref()
                     .is_some_and(|r| r.direct_rough),
+                volume_bounces: scene.environment.volume_bounces.min(4),
                 fog_box: scene.environment.fog_box.clone(),
                 fog_density: scene.environment.fog_density.max(0.0),
                 fog_color: scene.environment.fog_color,
@@ -5895,6 +5922,7 @@ fn anim_ctx<'a>(scene: &Scene, inc: &crate::bvh::IncrementalSceneTris, h: u32) -
             .raster_lighting
             .as_ref()
             .is_some_and(|r| r.direct_rough),
+        volume_bounces: scene.environment.volume_bounces.min(4),
         fog_box: scene.environment.fog_box.clone(),
         fog_density: scene.environment.fog_density.max(0.0),
         fog_color: scene.environment.fog_color,

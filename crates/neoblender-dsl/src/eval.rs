@@ -2288,6 +2288,10 @@ impl SceneSession {
                 let fog_anisotropy =
                     (a.f64_or(99, "fog_anisotropy", a.f64_or(99, "anisotropy", 0.0)?)? as f32).clamp(-0.95, 0.95);
                 let (sky, haze) = self.env_sky_and_haze(&a, preset, hdri_path.is_some())?;
+                let volume_bounces = a.f64_or(99, "volume_bounces", 0.)?;
+                if !(0.0..=4.0).contains(&volume_bounces) || volume_bounces.fract() != 0. {
+                    return Err("env: volume_bounces needs an integer from 0 to 4".into());
+                }
                 let fog_box = if let Some(v) = a.kw.get("fog_size") {
                     let size = v.as_vec3("fog_size")?.map(|v| v as f32);
                     let center =
@@ -2324,6 +2328,7 @@ impl SceneSession {
                     None
                 };
                 self.scene.environment = Environment {
+                    volume_bounces: volume_bounces as u32,
                     fog_box,
                     preset,
                     strength,

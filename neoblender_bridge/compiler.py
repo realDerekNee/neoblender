@@ -1980,6 +1980,9 @@ def compile_scene(
     # 11. Auto-configure Cycles GPU + OIDN denoiser, pin light paths and colour management
     configure_cycles_device(scene, prefer_gpu=True)
     configure_render_look(scene)
+    env = scene_dict.get("environment") or {}
+    if getattr(scene, "cycles", None) is not None:
+        scene.cycles.volume_bounces = int(env.get("volume_bounces", 0))
     captured=scene_dict.get("capture_display")
     if captured:
         # Current Blender OCIO includes Khronos PBR Neutral; ACES variants

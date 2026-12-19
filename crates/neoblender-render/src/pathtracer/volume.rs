@@ -65,6 +65,63 @@ pub(super) fn transmit(b: Option<&FogBox>, sigma: V, o: V, d: V, end: f32) -> V 
     sigma.map(|s| (-s * depth).exp())
 }
 
+/// Sample an indirect continuation. The RGB mixture is normalized separately
+/// for a real scatter (density) and for a ray reaching the surface (mass).
+/// Smoke has piecewise-constant extinction in the same 16 cells as transmit.
+pub(super) fn flight(b: Option<&FogBox>, sigma: V, o: V, d: V, end: f32, g: f32, u: [f32; 4]) -> (V, Option<(f32, V)>) {
+    let (lo, hi) = match b {
+        Some(b) => match segment(b, o, d, end) {
+            Some(seg) => seg,
+            None => return ([1.; 3], None),
+        },
+        None => (0., end),
+    };
+    let rate = sigma[((u[0] * 3.) as usize).min(2)];
+    let target = if rate > 0. {
+        -(1. - u[1]).max(1e-8).ln() / rate
+    } else {
+        f32::INFINITY
+    };
+    let mut mass = hi - lo;
+    let mut t = lo + target;
+    if let Some(b) = b.filter(|b| b.smoke_scale > 0.) {
+        let dt = mass / 16.;
+        mass = 0.;
+        for i in 0..16 {
+            let start = lo + i as f32 * dt;
+            let rho = density(b, add(o, scale(d, start + 0.5 * dt)));
+            let after = mass + dt * rho;
+            if target < after {
+                t = start + (target - mass) / rho;
+                mass = after;
+                break;
+            }
+            mass = after;
+        }
+    }
+    let norm = |w: V| scale(w, 3. / (w[0] + w[1] + w[2]).max(1e-30));
+    if target >= mass {
+        let tr = if mass.is_finite() {
+            sigma.map(|s| (-s * mass).exp())
+        } else {
+            [0.; 3]
+        };
+        return (norm(tr), None);
+    }
+    let w = norm(sigma.map(|s| s * (-s * target).exp()));
+    let cos_theta = if g.abs() < 1e-3 {
+        1. - 2. * u[2]
+    } else {
+        let s = (1. - g * g) / (1. - g + 2. * g * u[2]);
+        ((1. + g * g - s * s) / (2. * g)).clamp(-1., 1.)
+    };
+    let sin_theta = (1. - cos_theta * cos_theta).max(0.).sqrt();
+    let (sp, cp) = (std::f32::consts::TAU * u[3]).sin_cos();
+    let (a, b) = super::make_frame(d);
+    let wo = super::normalize(super::to_world([sin_theta * cp, sin_theta * sp, cos_theta], a, b, d));
+    (w, Some((t, wo)))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -99,5 +156,55 @@ mod tests {
         b.phase = 0.75;
         assert!((f(&b, 1.) - t).abs() > 0.01);
         assert_eq!(density(&b, [1., 0., 0.]), 0.);
+    }
+
+    // The two outcomes should integrate to 1 even when one channel is clear.
+    #[test]
+    fn free_flight_conserves_rgb() {
+        for freq in [0., 2.8] {
+            let mut b = slab();
+            b.smoke_scale = freq;
+            let o = [-3., 0., 0.];
+            let d = [1., 0., 0.];
+            let sigma = [1.6, 0.32, 0.];
+            let tr = transmit(Some(&b), sigma, o, d, f32::INFINITY);
+            let mut escape = [0.; 3];
+            let mut total = [0.; 3];
+            let n = 8192;
+            for c in 0..3 {
+                for i in 0..n {
+                    let u = [(c as f32 + 0.5) / 3., (i as f32 + 0.5) / n as f32, 0.7, 0.33];
+                    let (w, event) = flight(Some(&b), sigma, o, d, f32::INFINITY, 0.42, u);
+                    total = add(total, w);
+                    if let Some((t, v)) = event {
+                        assert!((2.0..4.0).contains(&t));
+                        assert!((dot(v, v) - 1.).abs() < 1e-5);
+                    } else {
+                        escape = add(escape, w);
+                    }
+                }
+            }
+            for i in 0..3 {
+                assert!((total[i] / (3 * n) as f32 - 1.).abs() < 0.001);
+                assert!((escape[i] / (3 * n) as f32 - tr[i]).abs() < 0.001);
+            }
+        }
+    }
+
+    // Isolate angular quadrature from selection of a subset of distance samples.
+    #[test]
+    fn phase_mean_is_anisotropy() {
+        let d = super::super::normalize([1., 2., -3.]);
+        for g in [-0.95, -0.4, 0., 0.42, 0.95] {
+            let mut moment = 0.;
+            let n = 8192;
+            for i in 0..n {
+                let u = [0.5, 0.3, (i as f32 + 0.5) / n as f32, 0.33];
+                let (_, event) = flight(None, [0.3; 3], [0.; 3], d, f32::INFINITY, g, u);
+                let (_, v) = event.unwrap();
+                moment += dot(v, d);
+            }
+            assert!((moment / n as f32 - g).abs() < 0.0001, "g={g}");
+        }
     }
 }

@@ -15,7 +15,6 @@ constant uint MAX_DIFFUSE = 4;
 constant uint MAX_GLOSSY = 4;
 constant uint MAX_TRANSMISSION = 12;
 constant uint MAX_TRANSPARENT = 8;
-constant uint MAX_VOLUME = 0;
 constant float CLAMP_INDIRECT = 30.0f;
 constant float FILTER_GLOSSY = 1.0f;
 constant float COAT_IOR = 1.5f;
@@ -62,6 +61,7 @@ struct Params {
     uint sample_group, pad_g0, group_count, precise_hit;
     float4 glass_guide;
     float4 fog_center, fog_extent; // w = smoke frequency, phase respectively
+    uint volume_bounces, pad_v0, pad_v1, pad_v2;
 };
 
 // Frame pixel of buffer pixel `p`, and the frame size the camera spans (see Params).
@@ -2330,6 +2330,50 @@ inline float3 fog_tr(constant Params &P, float3 sigma, float3 o, float3 d, float
     return exp(-sigma*depth);
 }
 
+// RGB free flight for indirect transport only. Draw one uniformly chosen
+// extinction channel, divide by the mixture's event density or survival
+// probability. In smoke, invert the same 16 piecewise-constant cells as fog_tr.
+// One continuing ray per lane. A long or optically thick ray cannot extend the loop.
+inline bool volume_flight(constant Params &P, float3 o, float3 d, float end, float3 sigma,
+                          float4 u, thread float3 &weight, thread float &t, thread float3 &wo) {
+    float2 seg = local_fog(P) ? fog_segment(P,o,d,end) : float2(0.f,end);
+    weight = float3(1.f);
+    if (seg.y <= seg.x) return false;
+    float rate = sigma[min(uint(3.f*u.x),2u)];
+    float target = rate > 0.f ? -log(max(1.f-u.y,1e-8f))/rate : INFINITY;
+    float mass = seg.y-seg.x;
+    t = seg.x+target;
+    if (P.fog_center.w > 0.f) {
+        float dt = mass/16.f;
+        mass = 0.f;
+        #pragma clang loop unroll(disable)
+        for (uint i=0; i<16u; ++i) {
+            float start = seg.x+float(i)*dt;
+            float rho = fog_field(P,o+d*(start+0.5f*dt));
+            float after = mass + dt*rho;
+            if (target < after) {
+                t = start + (target-mass)/rho;
+                mass = after;
+                break;
+            }
+            mass = after;
+        }
+    }
+    bool scatter = target < mass;
+    if (!scatter && !isfinite(mass)) {
+        // A zero-extinction channel escaped the legacy infinite world.
+        weight = float3(0.f);
+        return false;
+    }
+    float3 w = scatter ? sigma*exp(-sigma*target) : exp(-sigma*mass);
+    weight = w * (3.f/max(w.x+w.y+w.z,1e-30f));
+    if (scatter) {
+        float pdf;
+        wo = sample_hg(d,P.fog_anisotropy,u.z,u.w,pdf);
+    }
+    return scatter;
+}
+
 inline float vol_eq_pdf(float3 o, float3 d, float t_geo, float3 lp, float t) {
     float3 to_l = lp - o;
     float delta = dot(to_l, d);
@@ -2502,7 +2546,7 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
         float3 sigma_t = FC_HAS_VOLUME ? (P.fog_color_density.xyz * P.fog_color_density.w) : float3(0.0f);
         bool has_vol = FC_HAS_VOLUME && (maxc(sigma_t) > 1e-6f);
 
-        if (!st.camera_ray) {
+        if (!st.camera_ray && st.mis_pdf >= 0.f) {
             for (uint li = 0; li < rect_end(P); li++) {
                 LightG l = c.lights[li];
                 if (l.kind != 0u) continue;
@@ -2546,8 +2590,23 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
                     }
                 }
             }
-            if (!local_fog(P) && !isfinite(t_geo)) return false;
-            float3 tr_geo = fog_tr(P,sigma_t,o,d,t_geo);
+            float3 tr_geo;
+            if (!st.terminate_next && st.n_vol < P.volume_bounces && st.bounce < P.max_bounce) {
+                float t; float3 wo;
+                if (volume_flight(P,o,d,t_geo,sigma_t,next4(s,c.sobol),tr_geo,t,wo)) {
+                    st.tp *= tr_geo;
+                    st.o = o+d*t; st.d = wo;
+                    st.n_vol++; st.bounce++;
+                    // Direct light was integrated independently along the segment.
+                    // Suppress only the next hit on a light covered by that estimator.
+                    st.mis_pdf = -1.f; st.mis_distance = 0.f;
+                    st.camera_ray = false; st.aov_open = false;
+                    st.path_len += t; return true;
+                }
+            } else {
+                if (!local_fog(P) && !isfinite(t_geo)) return false;
+                tr_geo = fog_tr(P,sigma_t,o,d,t_geo);
+            }
             if (maxc(tr_geo) <= 1e-8f) return false;
             st.tp *= tr_geo;
         }
@@ -2559,6 +2618,7 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
                 le=sample_image(c,c.texscene->bg.x,float2(.5f+.5f*dot(d,P.right.xyz)/(k*P.half_w),.5f-.5f*dot(d,P.up.xyz)/(k*P.half_h))).xyz;
             }
             float w = 1.0f;
+            if (st.mis_pdf < 0.f && P.env_entry >= 0) w = 0.f;
             if (!st.camera_ray && st.mis_pdf > 0.0f && P.env_entry >= 0) {
                 w = power_heuristic(st.mis_pdf, env_pdf(c, d) * light_sel_pdf(c, o - d * st.mis_distance, uint(P.env_entry)));
             }
@@ -2633,7 +2693,7 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
             accumulate(c, 0u, st.L, st.tp*P.raster_lighting.xyz*base*(1.f-metal)*(1.f-m.p1.z),int(st.bounce)-1);
         if (!is_zero(cl.emission) && (!FC_HAS_RASTER || (uint(P.raster_lighting.w)&1u)==0u || st.camera_ray)) {
             float w = 1.0f;
-            if (!st.camera_ray && st.mis_pdf > 0.0f && P.mesh_entry >= 0) {
+            if (!st.camera_ray && st.mis_pdf != 0.0f && P.mesh_entry >= 0) {
                 uint mli = c.tri_to_mesh[h.tri];
                 if (mli != 0xffffffffu) {
                     MeshL ml = c.meshl[mli];
@@ -2641,7 +2701,7 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
                     float cos_l = max(fabs(dot(gn, d)), 1e-6f);
                     float dist = h.t + st.mis_distance;
                     float lp = light_sel_pdf(c, o - d * st.mis_distance, uint(P.mesh_entry)) * pm / ml.area * dist * dist / cos_l;
-                    w = power_heuristic(st.mis_pdf, lp);
+                    w = st.mis_pdf < 0.f ? 0.f : power_heuristic(st.mis_pdf, lp);
                 }
             }
             accumulate(c, 1u, st.L, st.tp * cl.emission * w, int(st.bounce) - 1);
@@ -4016,7 +4076,7 @@ kernel void wf_shade(constant Params &P [[buffer(0)]],
             float3 sigma_t = FC_HAS_VOLUME ? (P.fog_color_density.xyz * P.fog_color_density.w) : float3(0.0f);
             bool has_vol = FC_HAS_VOLUME && (maxc(sigma_t) > 1e-6f);
 
-            if (!camera_ray) {
+            if (!camera_ray && mis_pdf >= 0.f) {
                 for (uint li = 0u; li < rect_end(P); li++) {
                     LightG l = lights[li];
                     if (l.kind != 0u) continue;
@@ -4060,8 +4120,23 @@ kernel void wf_shade(constant Params &P [[buffer(0)]],
                         }
                     }
                 }
-                if (!local_fog(P) && !isfinite(t_geo)) break;
-                float3 tr_geo = fog_tr(P,sigma_t,o,d,t_geo);
+                float3 tr_geo;
+                if (!terminate_next && n_vol < P.volume_bounces && bounce < P.max_bounce) {
+                    float t; float3 wo;
+                    if (volume_flight(P,o,d,t_geo,sigma_t,next4(s,sobol_t),tr_geo,t,wo)) {
+                        tp *= tr_geo;
+                        o = o+d*t; d = wo;
+                        n_vol++; bounce++;
+                        // Direct light was integrated independently along the segment.
+                        // Suppress only the next hit on a light covered by that estimator.
+                        mis_pdf = -1.f; mis_distance = 0.f;
+                        camera_ray = false; aov_open = false;
+                        alive = true; break;
+                    }
+                } else {
+                    if (!local_fog(P) && !isfinite(t_geo)) break;
+                    tr_geo = fog_tr(P,sigma_t,o,d,t_geo);
+                }
                 if (maxc(tr_geo) <= 1e-8f) break;
                 tp *= tr_geo;
             }
@@ -4069,6 +4144,7 @@ kernel void wf_shade(constant Params &P [[buffer(0)]],
             if (!hhit) {
                 float3 le = camera_ray && P.camera_bg.w > 0.0f ? P.camera_bg.xyz : env_eval(c, d);
                 float w = 1.0f;
+                if (mis_pdf < 0.f && P.env_entry >= 0) w = 0.f;
                 if (!camera_ray && mis_pdf > 0.0f && P.env_entry >= 0) {
                     w = power_heuristic(mis_pdf, env_pdf(c, d) * light_sel_pdf(c, o - d * mis_distance, uint(P.env_entry)));
                 }
@@ -4152,7 +4228,7 @@ kernel void wf_shade(constant Params &P [[buffer(0)]],
                 add_clamped(L_add,tp*P.raster_lighting.xyz*base*(1.f-m.p1.x)*(1.f-m.p1.z),int(bounce)-1);
             if (!is_zero(cl.emission) && (!FC_HAS_RASTER || (uint(P.raster_lighting.w)&1u)==0u || camera_ray)) {
                 float w = 1.0f;
-                if (!camera_ray && mis_pdf > 0.0f && P.mesh_entry >= 0) {
+                if (!camera_ray && mis_pdf != 0.0f && P.mesh_entry >= 0) {
                     uint mli = tri_to_mesh[htri];
                     if (mli != 0xffffffffu) {
                         MeshL ml = meshl[mli];
@@ -4160,7 +4236,7 @@ kernel void wf_shade(constant Params &P [[buffer(0)]],
                         float cos_l = max(fabs(dot(gn, d)), 1e-6f);
                         float dist = wh.x + mis_distance;
                         float lp = light_sel_pdf(c, o - d * mis_distance, uint(P.mesh_entry)) * pm / ml.area * dist * dist / cos_l;
-                        w = power_heuristic(mis_pdf, lp);
+                        w = mis_pdf < 0.f ? 0.f : power_heuristic(mis_pdf, lp);
                     }
                 }
                 add_clamped(L_add, tp * cl.emission * w, int(bounce) - 1);

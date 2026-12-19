@@ -222,6 +222,10 @@ pub struct NoiseBump {
     pub filter_width: f32,
 }
 
+fn is_zero_u32(v: &u32) -> bool {
+    *v == 0
+}
+
 fn is_zero_f32(v: &f32) -> bool {
     *v == 0.0
 }
@@ -688,6 +692,9 @@ pub struct Environment {
     pub raster_lighting: Option<RasterLighting>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub bloom: Option<BloomSettings>,
+    /// Additional phase-sampled volume continuations, on top of direct single scattering.
+    #[serde(default, skip_serializing_if = "is_zero_u32")]
+    pub volume_bounces: u32,
     /// Without a box, fog fills the world as before.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fog_box: Option<FogBox>,
@@ -827,6 +834,7 @@ impl Default for Environment {
             raster_fog: None,
             raster_lighting: None,
             bloom: None,
+            volume_bounces: 0,
             fog_box: None,
             fog_density: 0.0,
             fog_color: default_fog_color(),

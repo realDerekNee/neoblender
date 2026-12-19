@@ -450,6 +450,8 @@ struct Params {
     precise_hit: u32,
     glass_guide: [f32; 4],
     fog_box: [[f32; 4]; 2],
+    volume_bounces: u32,
+    _pad_vol: [u32; 3],
 }
 
 // Prefer a large polished refractor. The sphere is a proposal, never a
@@ -697,7 +699,7 @@ struct MeshL {
     le: [f32; 4],
 }
 
-const _: () = assert!(std::mem::size_of::<Params>() == 416);
+const _: () = assert!(std::mem::size_of::<Params>() == 432);
 const _: () = assert!(std::mem::size_of::<TriG>() == 48);
 const _: () = assert!(std::mem::size_of::<MatG>() == 96);
 const _: () = assert!(std::mem::size_of::<LightG>() == 96);
@@ -2410,6 +2412,7 @@ fn render_attempt(
         precise_hit: u32::from(core),
         glass_guide,
         fog_box: fog_params(ctx),
+        volume_bounces: ctx.volume_bounces,
         width: w,
         height: h,
         win_x: win.x,
@@ -2657,7 +2660,7 @@ fn render_attempt(
         let wf = wf_guard.as_ref().unwrap();
         let max_steps = if has_transparent {
             (ctx.max_bounce + 10) as usize
-        } else if has_transmission {
+        } else if has_transmission || (has_volume && ctx.volume_bounces > 0) {
             (ctx.max_bounce + 2) as usize
         } else {
             (ctx.max_bounce.min(8) + 2) as usize
@@ -3732,6 +3735,7 @@ pub(crate) struct GpuAnimSession {
     fog_color: [f32; 3],
     fog_density: f32,
     fog_box: [[f32; 4]; 2],
+    volume_bounces: u32,
     fog_anisotropy: f32,
     refit_count: u32,
     pending_as: Option<(Retained<ProtocolObject<dyn MTLCommandBuffer>>, bool)>,
@@ -4046,6 +4050,7 @@ impl GpuAnimSession {
             fog_color: ctx.fog_color,
             fog_density: ctx.fog_density,
             fog_box: fog_params(ctx),
+            volume_bounces: ctx.volume_bounces,
             fog_anisotropy: ctx.fog_anisotropy,
             refit_count: 0,
             pending_as: None,
@@ -4436,6 +4441,8 @@ impl GpuAnimSession {
             precise_hit: u32::from(crate::renderer_core_enabled()),
             glass_guide: [0.; 4],
             fog_box: self.fog_box,
+            volume_bounces: self.volume_bounces,
+            _pad_vol: [0; 3],
         };
 
         let raster = self.raster_lighting.iter().any(|x| *x != 0.);
@@ -4570,7 +4577,7 @@ impl GpuAnimSession {
             let wf = wf_guard.as_ref().unwrap();
             let max_steps = if self.has_transparent {
                 (self.max_bounce + 10) as usize
-            } else if self.has_transmission {
+            } else if self.has_transmission || (has_volume && self.volume_bounces > 0) {
                 (self.max_bounce + 2) as usize
             } else {
                 (self.max_bounce.min(8) + 2) as usize
@@ -5152,7 +5159,7 @@ impl GpuAnimSession {
                 let wf = _wf_guard_hold.as_ref().unwrap().as_ref().unwrap();
                 let max_steps = if self.has_transparent {
                     (self.max_bounce + 10) as usize
-                } else if self.has_transmission {
+                } else if self.has_transmission || (has_volume && self.volume_bounces > 0) {
                     (self.max_bounce + 2) as usize
                 } else {
                     (self.max_bounce.min(8) + 2) as usize

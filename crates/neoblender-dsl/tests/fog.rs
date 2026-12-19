@@ -33,3 +33,16 @@ fn invalid_domain_is_not_silently_rendered_as_world_fog() {
         assert!(e.contains("local fog"), "{e}");
     }
 }
+
+#[test]
+fn multi_scattering_is_opt_in_and_bounded() {
+    let mut s = SceneSession::new();
+    s.eval_script(r#"env("solid",fog=0.1,volume_bounces=2)"#, true).unwrap();
+    assert_eq!(s.scene.environment.volume_bounces, 2);
+    s.eval_script(r#"env("solid",fog=0.1)"#, false).unwrap();
+    assert_eq!(s.scene.environment.volume_bounces, 0);
+    for value in ["-1", "1.5", "5"] {
+        let input = format!(r#"env("solid",fog=0.1,volume_bounces={value})"#);
+        assert!(s.eval_script(&input, true).unwrap_err().contains("volume_bounces"));
+    }
+}
