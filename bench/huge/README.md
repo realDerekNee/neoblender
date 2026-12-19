@@ -2,16 +2,16 @@
 
 This experiment measures geometry capacity, build cost and time to a fixed image quality on Apple Silicon. It lives in `neoblender_render::huge`. Other render backends, CLI defaults and the public path-tracing entry point are unchanged.
 
-## What is exercised
+## First round geometry
 
 - The city has 32,025 buildings. The facades and structural parts use 64,050 placements of 32 reusable assets. Including the ground, this gives 100,116 stored and 200,220,924 expanded triangles.
 - Lucy is one real scan with 14,027,872 vertices and 28,055,742 faces. Only a translation and uniform scale are applied. The camera frames the upper body.
 - The rabbit has 10 million distinct two-control-point tapered hairs and 172,812 triangles. Both engines trace thick linear curves. There is no strand thinning or triangular replacement.
 - Twelve vases use twelve different 8192 × 8192 BGRA8 images, totaling 3 GiB before headers. All textures are resident at full resolution. This does not exercise streaming, mipmapping or a working set larger than system memory.
 
-`Renderer::load(dir, width, height)` reads local-space assets straight into shared buffers and builds one Metal BLAS per asset plus a TLAS of 64-byte instance descriptors. One scratch allocation per BLAS permits concurrent builds. `Renderer::render` returns linear RGB and resamples every frame. The optional `render_filtered` path is a biased estimator for dense fibers. It traces two indirect samples per pixel, fits local irradiance against depth and orientation, and reduces primary sampling after four matching, non-curve pilot samples. Thin occluders can be missed and shadow texture can look soft. Only hair uses this mode here. No image or converged reference enters the integrator.
+`Renderer::load(dir, width, height)` reads local-space assets straight into shared buffers and builds one Metal BLAS per asset plus a TLAS of 64-byte instance descriptors. Independent BLAS builds use disjoint offsets in a shared scratch buffer. Large oriented curve sets submit work in batches. `Renderer::render` returns linear RGB and resamples every frame. The optional `render_filtered` path is a biased estimator for dense fibers. It traces two indirect samples per pixel, fits local irradiance against depth and orientation, and reduces primary sampling after four matching, non-curve pilot samples. Thin occluders can be missed and shadow texture can look soft. Only the first round hair benchmark uses this mode. No image or converged reference enters the integrator.
 
-`Renderer::diffuse_preview(scene, frame, width, height)` also accepts opaque untextured static IR geometry and shares storage across affine placements with the same mesh and material. It uses flat normals and the diffuse base color. Both paths assume a perspective pinhole camera, sharp white sun, solid world and one diffuse bounce. This is a restricted geometry renderer. No arbitrary Blender material graph, Principled hair, depth of field, deformation, motion blur or full .blend importer is included.
+`Renderer::diffuse_preview(scene, frame, width, height)` also accepts opaque untextured static IR geometry and shares storage across affine placements with the same mesh and material. It uses flat normals and the diffuse base color. Both first round paths assume a perspective pinhole camera, sharp white sun, solid world and one diffuse bounce. This is a restricted geometry renderer. No arbitrary Blender material graph, Principled hair, depth of field, deformation, motion blur or full .blend importer is included.
 
 ### Binary assets
 
@@ -68,7 +68,7 @@ cargo test --release -p neoblender-render --lib huge::tests --no-run
 # /usr/bin/python3 bench/core/quiet.py <test-executable> huge::tests --include-ignored
 ```
 
-## Interpreting the data
+## Interpreting the first round
 
 For each 1280 × 720 frame, score AgX RGB8 PSNR, mean channel SSIM with a 7 × 7 window and PSNR at the upper decile of local residual energy in the reference. Each candidate must match or exceed the same-seed Cycles baseline against both its own raw 512-sample reference and the shared Cycles 512-sample reference. Repeat on the face crop for hair. Numerical agreement does not guarantee visual identity. The 9 × 9 smoothed face error in code values is a further visual diagnostic. The OIDN sweep is a separate single-seed pilot against a 128-sample reference.
 
@@ -91,3 +91,54 @@ All three seeds cleared the numerical quality checks in both tiers. Columns show
 | Textures | 19.55 / 84.94 · 4.35× | 38.97 / 162.08 · 4.16× | 360.54 / 13779.46 · 38.22× |
 
 At the higher tier, the fine hair needs 98.54 ms against a 78.43 ms budget. The filtered side still shows low-frequency mottling in shadow. The throughput result is specific to static, opaque, single-bounce diffuse scenes and warmed persistent sessions.
+
+## Round 2 on Metal RT
+
+The manifest renderer also accepts the following optional fields. The static IR preview keeps the older restrictions.
+
+* `limits` gives total and diffuse bounce counts. `near` moves the pinhole ray origin to the near plane in both engines. `lamps` gives positions, RGB colors and radiant power of zero-radius points. Each diffuse vertex draws a light in proportion to its unoccluded RGB energy, tests visibility and divides by the proposal probability.
+* The asset `kind` can be diffuse, mirror, glass (with `ior`) or burley (three positive `radius` values). Glass and metal are sharp. Burley uses a projected disk along one of three axes, intersects the original instance and samples among crossings. A diffuse history switches the next event to diffuse. `veins` enables position-dependent albedo. Additive `emission` and the constant environment are hit by BSDF paths in both engines.
+* With `orient_curves`, long groups of hairs are partitioned by tangent direction and expressed in rigid local frames on load. Optional `bundles` are disjoint positive segment counts from an exporter, in stream order. The primary hair test passes unsorted controls. No visibility or BVH data comes from the generator.
+* The geometry type, materials and placements select the traversal kernel. A lone identity triangle mesh can use its BLAS directly. With only non-emissive diffuse surfaces the last escape test takes any hit. A conservative stage bound accelerates provable misses in the single-sun case. On compatible hardware one SIMD group reduces 32 paths for a pixel in eligible dense fiber and diffusion scenes. The raw mode always evaluates the full requested sample count.
+
+### Reproduce
+
+Use the first round asset creation, compiler and observer steps above in a clean build tree. The scripts assume the common GPU lock and the same Blender installation. `studio` and `bundles` are additional controls. Result folders must be new. The first two render commands split uninstrumented timings from Metal allocation and build observations.
+
+```sh
+set -e
+set -- groom marble night gallery studio bundles
+for scene in "$@"
+do
+    .venv-bpy/bin/python bench/huge/studies.py "$scene"
+done
+
+sweep=32:17431:4,32:69061:4,32:91387:4
+refs=256:233:1,256:9941:1
+/usr/bin/python3 bench/huge/run.py r2raw cycles "$@" --width 1920 --audit --clean --sweep "$sweep"
+/usr/bin/python3 bench/huge/run.py r2ref cycles "$@" --width 1920 --audit --sweep "32:17431:1,$refs"
+/usr/bin/python3 bench/huge/run.py r2check neo "$@" --width 1920 --audit --sweep "$sweep,$refs"
+
+for scene in "$@"
+do
+    c="target/huge/r2ref/$scene/cycles/c"
+    n="target/huge/r2check/$scene/neo/n"
+    for p in "$c" "$n"
+    do
+        target/release/examples/huge --mean 1920 1080 "${p}256-233.rgb" "${p}256-9941.rgb" "${p}512.png"
+    done
+    .venv-bpy/bin/python bench/huge/audit.py "$scene" --native r2check
+done
+.venv-bpy/bin/python bench/huge/figures.py target/huge/r2-report groom=r2check marble=r2check night=r2check gallery=r2check studio=r2check bundles=r2check
+.venv-bpy/bin/python -m unittest discover -s bench/huge
+```
+
+The optional residual panel also reads a historical filtered capture and its matched Cycles reference from the evidence archive. The other panels use only current results. Use the guarded Rust test procedure above to exercise the GPU paths. Each `.rgb` file is a 1920 × 1080 × 3 top-down array of little-endian scene-linear float32 values. The CPU-only `--mean` command resolves the average of the two linear frames through the Blender AgX LUT.
+
+### Reading audit.json
+
+For each of three seeds, both engines have four real 32 spp timings. The saved image is the fourth render with that seed. First frame includes scene loading and setup plus the very first render in a new process. File and pipeline caches are left in their normal state. Blender builds editable data through bpy and its first render includes device synchronization and BVH work. The native path reads packed data and builds its acceleration structures before the first invocation. Generation, process launch and writing images are outside both timers.
+
+`matched` requires the three displayed-image metrics to be at least as good as the timed Cycles image for every seed, against both independent per-engine references and the common Cycles reference. The face ROI must also pass for hair. The mean product of residuals against disjoint 256 spp halves must be positive and no larger than Cycles. In linear RGB the two 512 spp means must agree to 2% globally, 3% in each channel, 6% relative RMS and 6% in each cell of a 4 × 4 grid. These checks use the high-sample averages to screen for systematic errors. The 32 spp linear errors are separate diagnostics.
+
+`equivalent_speed` requires a quality match, no resource regression and at least 3× as fast in the indicated timer. `verified` additionally requires no negative channels below −1e−6, nonfinite values or isolated bright pixels in the native 32 spp frames and native 512 spp mean. Flags on real emitters remain in that count. Compare the masks and coordinates with `repeat` and `isolated.png`. A failed check remains in the JSON with its measured ratio. This benchmark does not run the full renderer-wide physics suite.

@@ -42,3 +42,70 @@ class GateTests(unittest.TestCase):
         self.assertTrue(r["resources"])
         self.assertFalse(resources(native, other, 5)["resources"])
         self.assertFalse(resources(other, native, 10)["resources"])
+
+
+class AuditTests(unittest.TestCase):
+    def test_signed_energy_and_local_blocks(self):
+        from audit import linear
+
+        ref = np.ones((16, 16, 3))
+        sample = ref.copy()
+        sample[:4, :4] *= 0.9
+        stats = linear(sample, ref)
+        self.assertLess(abs(stats["signed"]), 1)
+        self.assertAlmostEqual(stats["worst_block"], 10)
+        self.assertFalse(stats["passed"])
+        self.assertTrue(linear(ref, ref)["passed"])
+        sample[9, 3, 2] = np.nan
+        with self.assertRaises(ValueError):
+            linear(sample, ref)
+
+    def test_watch_spikes_without_suppressing_light_sources(self):
+        from audit import anomalies, recurring
+
+        img = np.ones((16, 16, 3))
+        img[4, 4] = 50
+        img[10, 10:12] = 100
+        img[7, 8, 0] = -0.5
+        self.assertEqual(anomalies(img), {"isolated": 1, "negative": 1, "nonfinite": 0})
+        self.assertEqual(
+            recurring(img, img), {"count": 1, "same_pixel": 1, "supported": 1}
+        )
+
+    def test_cross_and_recorded_gate(self):
+        from audit import cross, gate
+
+        q = np.array([33.0, 0.94, 28.0])
+        self.assertFalse(gate(q, q + [0.0, 0.00001, 0.0], 1.0, 2.0))
+        self.assertTrue(gate(q, q, 2.0, 2.0))
+        self.assertFalse(gate(q, q, 2.01, 2.0))
+        a = np.ones((15, 15, 3))
+        self.assertFalse(gate(q, q, cross(a, a * 0.95, a * 1.05), 2.0))
+
+    def test_first_frame_is_not_a_warm_median(self):
+        import json
+        import tempfile
+        from pathlib import Path
+
+        from audit import SEEDS, measurements
+
+        with tempfile.TemporaryDirectory() as folder:
+            f = Path(folder)
+
+            def set_runs(reps):
+                data = {
+                    "audit": True,
+                    "w": 1920,
+                    "h": 1080,
+                    "prep_ms": 55,
+                    "rows": [{"samples": 32, "seed": k, "ms": reps} for k in SEEDS],
+                }
+                (f / "result.json").write_text(json.dumps(data))
+
+            set_runs([130.0, 17.0, 21.0, 19.0])
+            stats = measurements(f)
+            self.assertEqual(stats["first"], 185)
+            self.assertEqual(stats["steady"], 19)
+            set_runs([17.0, 21.0, 19.0])
+            with self.assertRaises(ValueError):
+                measurements(f)

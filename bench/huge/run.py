@@ -61,7 +61,9 @@ def guarded(cmd, folder):
                                 now = time.monotonic()
                                 if now > nxt:
                                     if now - started > 390 or not quiet.owns(lock):
-                                        raise RuntimeError("timeout or lock lost, discard")
+                                        raise RuntimeError(
+                                            "timeout or lock lost, discard"
+                                        )
                                     # Preserve progress on the first Metal compilation even
                                     # when another process starts. Discard contested times.
                                     contention.update(quiet.competing(child))
@@ -72,7 +74,9 @@ def guarded(cmd, folder):
                                 quiet.stop_child(child)
                     contention.update(quiet.competing())
                     if child.returncode or not quiet.owns(lock) or contention:
-                        raise RuntimeError(f"discard {child.returncode} {contention}, see {folder}/run.log")
+                        raise RuntimeError(
+                            f"discard {child.returncode} {contention}, see {folder}/run.log"
+                        )
                     return {
                         "footprint": peak,
                         "pid": os.getpid(),
@@ -102,8 +106,12 @@ def collect(job, metrics):
     failure = quiet.discard_reason(text)
     if failure:
         raise RuntimeError(failure)
-    result = json.loads(next(line[7:] for line in text.splitlines() if line.startswith("RESULT ")))
-    if [(r["samples"], r["seed"], len(r["ms"])) for r in result["rows"]] != [tuple(e) for e in job["sweep"]]:
+    result = json.loads(
+        next(line[7:] for line in text.splitlines() if line.startswith("RESULT "))
+    )
+    if [(r["samples"], r["seed"], len(r["ms"])) for r in result["rows"]] != [
+        tuple(e) for e in job["sweep"]
+    ]:
         raise RuntimeError("incomplete render")
     if job.get("clean"):
         result.update(metrics, **job)
@@ -113,16 +121,26 @@ def collect(job, metrics):
     if job["backend"] == "cycles":
         if "Hardware Ray-Tracing: On" not in text or "Metal" not in text:
             raise RuntimeError("expected Metal RT")
-        actual = list(map(int, re.findall(r"\| Rendered (\d+) samples in [\d.]+ seconds\s*\n", text)))
+        actual = list(
+            map(
+                int,
+                re.findall(r"\| Rendered (\d+) samples in [\d.]+ seconds\s*\n", text),
+            )
+        )
         expected = [s for s, seed, runs in job["sweep"] for _ in range(runs)]
         if actual != expected:
             raise RuntimeError(f"wrong Cycles samples {actual} vs {expected}")
         intervals = []
-        for a, b, status in re.findall(r"AS_INTERVAL ([\d.]+) ([\d.]+) (\d+)", text.split("RENDER ", 1)[0]):
+        for a, b, status in re.findall(
+            r"AS_INTERVAL ([\d.]+) ([\d.]+) (\d+)", text.split("RENDER ", 1)[0]
+        ):
             assert status == "4" and float(b) > float(a) > 0
             intervals.append([float(a), float(b)])
         result["intervals"] = intervals
-        result["trace_ms"] = [1000 * float(x) for x in re.findall(r"\|\s+Path Tracing\s+([\d.]+)\s+", text)]
+        result["trace_ms"] = [
+            1000 * float(x)
+            for x in re.findall(r"\|\s+Path Tracing\s+([\d.]+)\s+", text)
+        ]
     result.update(build_time(result["intervals"]))
     if len(result["trace_ms"]) != sum(runs for _, _, runs in job["sweep"]):
         raise RuntimeError("missing build or trace measurement")
@@ -145,12 +163,32 @@ def main():
     p = argparse.ArgumentParser()
     p.add_argument("tag")
     p.add_argument("backend", choices=["cycles", "neo"])
-    p.add_argument("scenes", nargs="+", choices=["city", "scan", "texture", "hair"])
+    p.add_argument(
+        "scenes",
+        nargs="+",
+        choices=[
+            "city",
+            "scan",
+            "texture",
+            "hair",
+            "groom",
+            "bundles",
+            "studio",
+            "night",
+            "gallery",
+            "marble",
+        ],
+    )
     p.add_argument("--sweep", default="16:41:4,128:8731:1", help="spp:seed:runs,...")
     p.add_argument("--width", type=int, default=1280)
+    p.add_argument("--audit", action="store_true")
     p.add_argument("--filtered", action="store_true")
     p.add_argument("--oidn", action="store_true")
-    p.add_argument("--clean", action="store_true", help="timing only, no Blender debugging or probe")
+    p.add_argument(
+        "--clean",
+        action="store_true",
+        help="timing only, no Blender debugging or probe",
+    )
     args = p.parse_args()
     if (args.clean or args.oidn) and args.backend != "cycles":
         p.error("--clean and --oidn require cycles")
@@ -164,6 +202,7 @@ def main():
             "filtered": args.filtered,
             "oidn": args.oidn,
             "clean": args.clean,
+            "audit": args.audit,
             "scene": scene,
             "backend": args.backend,
             "w": args.width,
@@ -179,7 +218,11 @@ def main():
                 "-Y",
                 "-t",
                 "8",
-                *([] if args.clean else ["--debug-cycles", "--log-level", "trace", "--log", "cycles"]),
+                *(
+                    []
+                    if args.clean
+                    else ["--debug-cycles", "--log-level", "trace", "--log", "cycles"]
+                ),
                 "--python-exit-code",
                 "1",
                 "-P",

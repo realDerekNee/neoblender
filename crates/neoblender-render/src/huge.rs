@@ -1,8 +1,8 @@
 //! Experimental macOS 14+ path for assets that would be prohibitive as a Vec<PackedTri>.
 //! A manifest describes shared assets in local space. Binary streams go straight
 //! into shared Metal buffers; neither the CPU BVH nor an expanded mesh is built.
-//! Only opaque Lambert shading, static instances, linear round hairs and a pinhole
-//! camera are supported. See bench/huge for the complete file format.
+//! Static instances, linear round hairs and a pinhole camera. See bench/huge
+//! for supported closures and the packed benchmark format.
 
 use crate::metal_pt::{buf_with, system_default_device};
 use neoblender_ir::{EvaluatedFrame, Scene, TriMesh};
@@ -38,6 +38,70 @@ struct Manifest {
     sky: V,
     sun: V,
     energy: f32,
+    limits: Option<[u32; 2]>,
+    near: Option<f32>,
+    #[serde(default)]
+    orient_curves: bool,
+    #[serde(default)]
+    lamps: Vec<Lamp>,
+}
+
+#[derive(Deserialize)]
+struct Lamp {
+    position: V,
+    color: V,
+    power: f32,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+enum Kind {
+    #[default]
+    Diffuse,
+    Mirror,
+    Glass,
+    Burley,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Shading {
+    kind: Kind,
+    emission: V,
+    radius: V,
+    ior: f32,
+    veins: bool,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct Closure {
+    emission: [f32; 4],
+    radius: [f32; 4],
+    kind: u32,
+    veins: u32,
+    pad: [u32; 2],
+}
+impl Shading {
+    fn pack(&self) -> Result<Closure> {
+        let kind = match self.kind {
+            Kind::Diffuse => 0,
+            Kind::Mirror => 1,
+            Kind::Glass if (1.0..=4.).contains(&self.ior) => 2,
+            Kind::Burley if self.radius.iter().all(|r| (1e-4..=10.).contains(r)) => 3,
+            _ => return Err("invalid glass IOR or BSSRDF radius".into()),
+        };
+        if !finite(self.emission) || self.emission.iter().any(|&e| e < 0.) {
+            return Err("invalid radiance".into());
+        }
+        Ok(Closure {
+            emission: vec4(self.emission, self.ior),
+            radius: vec4(self.radius.map(|v| v / (4. * std::f32::consts::PI)), 0.),
+            kind,
+            veins: self.veins as u32,
+            pad: [0; 2],
+        })
+    }
 }
 
 #[derive(Deserialize)]
@@ -47,6 +111,10 @@ struct Asset {
     size: u32,
     color: V,
     offsets: Vec<V>,
+    #[serde(flatten)]
+    shading: Shading,
+    #[serde(default)]
+    bundles: Vec<u32>,
     #[serde(skip)]
     bases: Vec<[V; 3]>,
 }
@@ -60,7 +128,9 @@ struct Geometry {
     uv: u32,
     texture: u32,
     size: u32,
-    pad: [u32; 3],
+    affine: u32,
+    radii: u32,
+    material: u32,
 }
 
 #[derive(Default, Copy, Clone)]
@@ -81,6 +151,14 @@ impl Layout {
         if a.verts == 0 || a.offsets.is_empty() || !finite(a.color) || a.offsets.iter().any(|&o| !finite(o)) {
             return Err("invalid geometry or translation".into());
         }
+        if !a.bundles.is_empty()
+            && (a.faces != 0
+                || a.bundles.len() > 65535
+                || a.bundles.contains(&0)
+                || a.bundles.iter().map(|&n| u64::from(n)).sum::<u64>() * 2 != u64::from(a.verts))
+        {
+            return Err("invalid curve bundle lengths".into());
+        }
         let g = Geometry {
             color: vec4(a.color, 1.),
             vertex: self.vertices,
@@ -88,7 +166,9 @@ impl Layout {
             uv: self.uvs,
             texture: self.texels,
             size: a.size,
-            pad: [u32::from(!a.bases.is_empty()), 0, 0],
+            affine: u32::from(!a.bases.is_empty()),
+            radii: 0,
+            material: 0,
         };
         self.vertices = add(self.vertices, a.verts)?;
         if a.faces == 0 {
@@ -138,6 +218,10 @@ struct Params {
     sky: [f32; 4],
     frame: [u32; 4],
     batch: [u32; 4],
+    limits: [u32; 4],
+    lo: [f32; 4],
+    hi: [f32; 4],
+    stage: [f32; 4],
 }
 
 impl Params {
@@ -145,18 +229,35 @@ impl Params {
         let d = unit(std::array::from_fn(|i| s.target[i] - s.eye[i]))?;
         let x = unit(cross(d, s.up.unwrap_or([0., 0., 1.])))?;
         let y = cross(x, d);
-        if !(1.0..=5000.).contains(&s.lens) || !finite(s.sky) || !s.energy.is_finite() {
+        if !(1.0..=5000.).contains(&s.lens)
+            || !finite(s.sky)
+            || !s.energy.is_finite()
+            || s.energy < 0.
+            || s.sky.iter().any(|&c| c < 0.)
+        {
             return Err("invalid light or lens".into());
         }
+        let [total, diffuse] = s.limits.unwrap_or([1, 1]);
+        let near = s.near.unwrap_or(0.1);
+        if !(0.0..10000.).contains(&near) {
+            return Err("invalid clipping distance".into());
+        }
+        if total > 32 || diffuse > total || s.lamps.len() > 512 {
+            return Err("unsupported path or lamp budget".into());
+        }
         Ok(Self {
-            eye: vec4(s.eye, 0.),
-            forward: vec4(d.map(|v| v * s.lens / 36.), 0.),
+            eye: vec4(s.eye, near),
+            forward: vec4(d.map(|v| v * s.lens / 36.), s.lens / 36.),
             right: vec4(x, 0.),
             up: vec4(y, 0.),
             sun: vec4(unit(s.sun)?, s.energy / std::f32::consts::PI),
             sky: vec4(s.sky, 0.),
             frame: [w, h, 0, 0],
             batch: [0; 4],
+            limits: [total, diffuse, s.lamps.len() as u32, 0],
+            lo: [0.; 4],
+            hi: [0.; 4],
+            stage: [0.; 4],
         })
     }
 }
@@ -205,6 +306,258 @@ fn validate_indices(bytes: &[u8], n: u32) -> Result<()> {
         return Err("invalid local vertex index".into());
     }
     Ok(())
+}
+
+// Each point pair stays attached to its own two radii. Group similar
+// directions on a cube map and rotate each group rigidly so that its
+// long axis is close to local Z. The TLAS applies the inverse transform.
+struct Patch {
+    start: u32,
+    count: u32,
+    axes: [V; 3],
+    center: V,
+}
+
+fn difference(a: V, b: V) -> V {
+    std::array::from_fn(|i| a[i] - b[i])
+}
+fn dot(a: V, b: V) -> f32 {
+    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+}
+
+// Strand bundles supplied by an exporter need neither an additional
+// permutation nor a second copy of the control points. Coordinates in the
+// file remain in the original world frame, including for the Cycles run.
+fn orient_block(start: u32, points: &mut [[V; 2]], indices: &mut [u32]) -> Patch {
+    let center = points[0][0];
+    let mut dir = [0.; 3];
+    for pair in points.iter().step_by((points.len() / 128).max(1)) {
+        for (a, d) in dir.iter_mut().zip(difference(pair[1], pair[0])) {
+            *a += d;
+        }
+    }
+    let axes = frame_for(dir);
+    for (j, pair) in points.iter_mut().enumerate() {
+        indices[j] = (j * 2) as u32;
+        for pt in pair {
+            let local = difference(*pt, center);
+            *pt = axes.map(|axis| dot(axis, local));
+        }
+    }
+    Patch {
+        start,
+        count: points.len() as u32,
+        axes,
+        center,
+    }
+}
+
+fn frame_for(dir: V) -> [V; 3] {
+    let z = unit(dir).unwrap_or(IDENTITY[2]);
+    let x = unit(cross(if z[2].abs() < 0.9 { IDENTITY[2] } else { IDENTITY[1] }, z)).unwrap_or(IDENTITY[0]);
+    [x, cross(z, x), z]
+}
+fn partition(points: &mut [[V; 2]], radius: &mut [[f32; 2]], index: &mut [u32]) -> Vec<Patch> {
+    const SIDE: usize = 5;
+    const CELLS: usize = 6 * SIDE * SIDE;
+    let mut hist = [0usize; CELLS];
+    let mut sum = [[0.0f32; 3]; CELLS];
+    let mut buckets = Vec::with_capacity(points.len());
+    for &[a, b] in points.iter() {
+        let v = difference(b, a);
+        let i = if v[0].abs() >= v[1].abs() { 0 } else { 1 };
+        let j = if v[2].abs() > v[i].abs() { 2 } else { i };
+        let scale = (SIDE as f32 * 0.5) / v[j].abs().max(1e-20);
+        let quant = |x: f32| ((x * scale + SIDE as f32 * 0.5) as usize).min(SIDE - 1);
+        let face = j * 2 + usize::from(v[j] < 0.);
+        let bin = face * SIDE * SIDE + quant(v[(j + 1) % 3]) * SIDE + quant(v[(j + 2) % 3]);
+        buckets.push(bin as u16);
+        hist[bin] += 1;
+        for (x, y) in sum[bin].iter_mut().zip(v) {
+            *x += y;
+        }
+    }
+    let mut cursor = [0usize; CELLS];
+    let mut frames = [IDENTITY; CELLS];
+    let mut seen = [false; CELLS];
+    let mut origin = [[0.0f32; 3]; CELLS];
+    let mut patches = Vec::with_capacity(CELLS);
+    let mut base = 0;
+    for k in 0..CELLS {
+        if hist[k] == 0 {
+            continue;
+        }
+        frames[k] = frame_for(sum[k]);
+        cursor[k] = base;
+        base += hist[k];
+    }
+    let mut p = vec![[[0.; 3]; 2]; points.len()];
+    let mut r = vec![[0.; 2]; points.len()];
+    for (i, bin) in buckets.into_iter().enumerate() {
+        let k = bin as usize;
+        let slot = cursor[k];
+        cursor[k] += 1;
+        if !seen[k] {
+            origin[k] = points[i][0];
+            seen[k] = true;
+        }
+        p[slot] = points[i].map(|v| {
+            let local = difference(v, origin[k]);
+            frames[k].map(|axis| dot(axis, local))
+        });
+        r[slot] = radius[i];
+    }
+    for k in 0..CELLS {
+        if hist[k] == 0 {
+            continue;
+        }
+        let start = cursor[k] - hist[k];
+        patches.push(Patch {
+            start: start as u32,
+            count: hist[k] as u32,
+            axes: frames[k],
+            center: origin[k],
+        });
+        for (i, v) in index[start..cursor[k]].iter_mut().enumerate() {
+            *v = (2 * i) as u32;
+        }
+    }
+    points.copy_from_slice(&p);
+    radius.copy_from_slice(&r);
+    patches
+}
+
+impl Streams {
+    // Recognize a centered horizontal box under a single-placement set.
+    // A conservative bound only accelerates misses. All ambiguous samples
+    // fall through to the original full acceleration structure.
+    fn stage(&mut self, assets: &[Asset], layout: Layout, params: &mut Params) -> Result<()> {
+        let base = &assets[0];
+        if base.verts != 8
+            || base.faces != 12
+            || base.size != 0
+            || assets.len() < 2
+            || assets.iter().any(|a| a.offsets != [[0.; 3]] || !a.bases.is_empty())
+        {
+            return Ok(());
+        }
+        let xyz = region(&mut self.xyz, 0, layout.vertices, 12)?;
+        // Packed native float3, in bounds and four-byte aligned.
+        let points = unsafe { std::slice::from_raw_parts(xyz.as_ptr().cast::<V>(), layout.vertices as usize) };
+        let [x, y, z] = points[6];
+        if x <= 0. || y <= 0. || params.eye[2] <= z || z <= points[0][2] {
+            return Ok(());
+        }
+        let corners = [[-x, -y, z], [x, -y, z], [x, y, z], [-x, y, z]];
+        let idx = region(&mut self.idx, 0, 12, 4)?;
+        if points[4..8] != corners
+            || idx[24..]
+                .chunks_exact(4)
+                .map(|b| u32::from_le_bytes(b.try_into().unwrap()))
+                .ne([4, 5, 6, 4, 6, 7])
+            || points[..4]
+                .iter()
+                .any(|v| v[2] >= z || v[0].abs() > x || v[1].abs() > y)
+        {
+            return Ok(());
+        }
+        let init = || ([f32::INFINITY; 3], [f32::NEG_INFINITY; 3]);
+        let union = |(a, b): (V, V), (c, d): (V, V)| {
+            (
+                std::array::from_fn(|j| a[j].min(c[j])),
+                std::array::from_fn(|j| b[j].max(d[j])),
+            )
+        };
+        let (lo, hi) = points[8..]
+            .par_chunks(65536)
+            .map(|chunk| chunk.iter().fold(init(), |bounds, &p| union(bounds, (p, p))))
+            .reduce(init, union);
+        let inflation = region(&mut self.radius, 0, layout.radii, 4)?
+            .par_chunks(1 << 20)
+            .map(|chunk| {
+                chunk
+                    .chunks_exact(4)
+                    .map(|b| f32::from_le_bytes(b.try_into().unwrap()))
+                    .fold(0., f32::max)
+            })
+            .reduce(|| 0., f32::max)
+            + 1.0e-4_f32;
+        params.lo = vec4(lo.map(|a| a - inflation), 1.);
+        params.hi = vec4(hi.map(|a| a + inflation), 0.);
+        params.stage = [x, y, z, 4. * f32::EPSILON * x.max(y)];
+        Ok(())
+    }
+    fn orient(
+        &mut self,
+        assets: &[Asset],
+        geometry: &[Geometry],
+        offsets: &[u32],
+        layout: Layout,
+    ) -> Result<Vec<Vec<Patch>>> {
+        let xyz = region(&mut self.xyz, 0, layout.vertices, 12)?;
+        let radii = region(&mut self.radius, 0, layout.radii, 4)?;
+        let idx = region(&mut self.idx, 0, layout.indices, 4)?;
+        let mut jobs = Vec::new();
+        let (mut p, mut r, mut i) = (xyz, radii, idx);
+        let (mut p0, mut r0, mut i0) = (0, 0, 0);
+        for (k, a) in assets.iter().enumerate() {
+            if a.faces != 0 || a.verts < 65536 || !a.bases.is_empty() {
+                continue;
+            }
+            let n = a.verts as usize / 2;
+            let g = geometry[k];
+            let (points, tail) = p[((g.vertex - p0) as usize) * 12..].split_at_mut(n * 24);
+            p = tail;
+            p0 = g.vertex + a.verts;
+            let (widths, tail) = r[((offsets[k] - r0) as usize) * 4..].split_at_mut(n * 8);
+            r = tail;
+            r0 = offsets[k] + a.verts;
+            let (indices, tail) = i[((g.index - i0) as usize) * 4..].split_at_mut(n * 4);
+            i = tail;
+            i0 = g.index + a.verts / 2;
+            // All offsets have four-byte alignment, data was validated on
+            // upload and split_at_mut gives each parallel job disjoint ranges.
+            unsafe {
+                jobs.push((
+                    k,
+                    std::slice::from_raw_parts_mut(points.as_mut_ptr().cast::<[V; 2]>(), n),
+                    std::slice::from_raw_parts_mut(widths.as_mut_ptr().cast::<[f32; 2]>(), n),
+                    std::slice::from_raw_parts_mut(indices.as_mut_ptr().cast::<u32>(), n),
+                ));
+            }
+        }
+        let mut results: Vec<_> = (0..assets.len()).map(|_| Vec::new()).collect();
+        for (k, parts) in jobs
+            .into_par_iter()
+            .map(|(k, mut p, r, mut i)| {
+                let counts = &assets[k].bundles;
+                if counts.is_empty() {
+                    return (k, partition(p, r, i));
+                }
+                let mut parts = Vec::with_capacity(counts.len());
+                let mut start = 0;
+                for &count in counts {
+                    let (part, tail) = p.split_at_mut(count as usize);
+                    p = tail;
+                    let (indices, tail) = i.split_at_mut(count as usize);
+                    i = tail;
+                    parts.push((start, part, indices));
+                    start += count;
+                }
+                (
+                    k,
+                    parts
+                        .into_par_iter()
+                        .map(|(start, part, indices)| orient_block(start, part, indices))
+                        .collect(),
+                )
+            })
+            .collect::<Vec<_>>()
+        {
+            results[k] = parts;
+        }
+        Ok(results)
+    }
 }
 
 struct Streams {
@@ -275,6 +628,7 @@ impl Streams {
         a: &Asset,
         g: &Geometry,
         radius: u32,
+        controls: u32,
     ) -> Retained<MTLPrimitiveAccelerationStructureDescriptor> {
         let geo: Retained<MTLAccelerationStructureGeometryDescriptor> = if a.faces == 0 {
             let curve = MTLAccelerationStructureCurveGeometryDescriptor::descriptor();
@@ -287,8 +641,8 @@ impl Streams {
             // Layout checked when reading. One segment per two controls, no cross-strand joins.
             unsafe {
                 curve.setSegmentControlPointCount(2);
-                curve.setSegmentCount(a.verts as usize / 2);
-                curve.setControlPointCount(a.verts as usize);
+                curve.setSegmentCount(controls as usize / 2);
+                curve.setControlPointCount(controls as usize);
                 curve.setControlPointBuffer(Some(&self.xyz));
                 curve.setControlPointBufferOffset(g.vertex as usize * 12);
                 curve.setControlPointStride(12);
@@ -391,6 +745,8 @@ fn ir_assets<'a>(scene: &'a Scene, frame: &EvaluatedFrame) -> Result<(Manifest, 
                     color: a.base_color,
                     offsets: Vec::new(),
                     bases: Vec::new(),
+                    bundles: Vec::new(),
+                    shading: Shading::default(),
                     size: 0,
                 });
                 k
@@ -408,6 +764,10 @@ fn ir_assets<'a>(scene: &'a Scene, frame: &EvaluatedFrame) -> Result<(Manifest, 
         sky: env.bg_color.map(|v| v * env.strength),
         sun: direction.map(|d| -d as f32),
         energy: source.energy,
+        limits: None,
+        lamps: vec![],
+        near: None,
+        orient_curves: false,
     };
     Ok((manifest, meshes))
 }
@@ -436,11 +796,17 @@ pub struct Renderer {
     top: As,
     params: Params,
     meshes: Buffer,
+    closures: Buffer,
+    lights: Buffer,
+    extended: bool,
+    group_samples: bool,
+    single_mesh: bool,
     instances: Buffer,
     output: Buffer,
-    filter: Obj<dyn MTLComputePipelineState>,
+    filter: Option<Obj<dyn MTLComputePipelineState>>,
     guides: Buffer,
     pub build_interval: [f64; 2],
+    pub build_intervals: Vec<[f64; 2]>,
     pub build_ms: f64,
     pub peak_metal: usize,
     pub precompiled: bool,
@@ -449,6 +815,10 @@ pub struct Renderer {
 
 fn complete(cb: &ProtocolObject<dyn MTLCommandBuffer>) -> Result<[f64; 2]> {
     cb.commit();
+    completed_times(cb)
+}
+
+fn completed_times(cb: &ProtocolObject<dyn MTLCommandBuffer>) -> Result<[f64; 2]> {
     cb.waitUntilCompleted();
     if cb.status() != MTLCommandBufferStatus::Completed {
         return Err(format!("huge Metal command failed: {:?}", cb.error()));
@@ -483,7 +853,17 @@ impl Renderer {
             .checked_mul(h)
             .filter(|n| (1..=64_000_000).contains(n))
             .ok_or("invalid image size")?;
-        let params = Params::new(&scene, w, h)?;
+        if scene.assets.is_empty() || scene.assets.len() > 65535 {
+            return Err("invalid asset count".into());
+        }
+        if scene
+            .assets
+            .iter()
+            .any(|a| a.faces == 0 && matches!(a.shading.kind, Kind::Burley))
+        {
+            return Err("disk diffusion requires a triangle surface".into());
+        }
+        let mut params = Params::new(&scene, w, h)?;
         let dev = system_default_device().ok_or("Metal device required")?;
         if !dev.supportsRaytracing() {
             return Err("hardware ray tracing unavailable".into());
@@ -503,38 +883,78 @@ impl Renderer {
                 .newLibraryWithSource_options_error(&NSString::from_str(include_str!("huge.metal")), None)
                 .map_err(|e| e.localizedDescription().to_string())?,
         };
+        let materials = scene
+            .assets
+            .iter()
+            .map(|a| a.shading.pack())
+            .collect::<Result<Vec<_>>>()?;
+        let extended = scene.limits.is_some()
+            || !scene.lamps.is_empty()
+            || materials
+                .iter()
+                .any(|m| m.kind != 0 || m.veins != 0 || m.emission[..3] != [0.; 3]);
+        let mut lamp_data = Vec::new();
+        for l in &scene.lamps {
+            if !finite(l.position)
+                || !finite(l.color)
+                || l.color.iter().any(|&x| x < 0.)
+                || !(0.0..=1e18).contains(&l.power)
+            {
+                return Err("invalid point lamp".into());
+            }
+            let flux = l.color.map(|c| c * l.power / (4. * std::f32::consts::PI.powi(2)));
+            lamp_data.push([vec4(l.position, 1.), vec4(flux, flux.iter().sum())]);
+        }
+        if lamp_data.is_empty() {
+            lamp_data.push([[0.; 4]; 2]);
+        }
+        let closures = buf_with(&dev, &materials).ok_or("materials")?;
+        let lights = buf_with(&dev, &lamp_data).ok_or("lamps")?;
+        let single_mesh = extended
+            && scene.assets.len() == 1
+            && scene.assets[0].faces > 0
+            && scene.assets[0].offsets == [[0.; 3]]
+            && scene.assets[0].bases.is_empty();
+        let matte = materials
+            .iter()
+            .all(|m| m.kind == 0 && m.veins == 0 && m.emission[..3] == [0.; 3]);
+        let entry = if single_mesh {
+            "huge_mesh"
+        } else if extended && matte {
+            "huge_matte"
+        } else if extended {
+            "huge_path"
+        } else {
+            "huge_trace"
+        };
         let kernel = lib
-            .newFunctionWithName(&NSString::from_str("huge_trace"))
-            .ok_or("huge_trace missing")?;
+            .newFunctionWithName(&NSString::from_str(entry))
+            .ok_or("missing Metal entry point")?;
         let pipeline = dev
             .newComputePipelineStateWithFunction_error(&kernel)
             .map_err(|e| e.localizedDescription().to_string())?;
-        let filter = dev
-            .newComputePipelineStateWithFunction_error(
-                &*lib
-                    .newFunctionWithName(&NSString::from_str("reconstruct"))
-                    .ok_or("reconstruct missing")?,
+        let group_samples =
+            pipeline.threadExecutionWidth() == 32 && (scene.orient_curves || materials.iter().any(|m| m.kind == 3));
+        // Only the legacy split-sample preview needs a reconstruction pipeline.
+        let filter = if extended {
+            None
+        } else {
+            let reconstruct = lib
+                .newFunctionWithName(&NSString::from_str("reconstruct"))
+                .ok_or("reconstruct missing")?;
+            Some(
+                dev.newComputePipelineStateWithFunction_error(&reconstruct)
+                    .map_err(|e| e.localizedDescription().to_string())?,
             )
-            .map_err(|e| e.localizedDescription().to_string())?;
-        if scene.assets.is_empty() || scene.assets.len() > 65535 {
-            return Err("invalid asset count".into());
-        }
+        };
         let mut layout = Layout::default();
         let mut metadata = Vec::new();
         let mut offsets = Vec::new();
         let mut placements = Vec::new();
-        for (k, a) in scene.assets.iter().enumerate() {
+        let mut builds = Vec::new();
+        for a in &scene.assets {
             offsets.push(layout.radii);
             metadata.push(layout.append(a)?);
-            placements.extend(
-                a.offsets
-                    .iter()
-                    .enumerate()
-                    .map(|(i, &p)| instance(k as u32, p, a.bases.get(i).copied().unwrap_or(IDENTITY))),
-            );
-        }
-        if placements.len() > 0xffffff {
-            return Err("too many instances".into());
         }
         let alloc = |count: u32, stride: usize| {
             dev.newBufferWithLength_options((count as usize * stride).max(16), MTLResourceOptions::StorageModeShared)
@@ -550,13 +970,57 @@ impl Renderer {
         for (k, a) in scene.assets.iter().enumerate() {
             upload(&mut streams, k, a, &metadata[k], offsets[k])?;
         }
-        let meshes = buf_with(&dev, &metadata).ok_or("geometry metadata")?;
+        if !extended && scene.orient_curves {
+            streams.stage(&scene.assets, layout, &mut params)?;
+        }
+        let patches = if scene.orient_curves {
+            streams.orient(&scene.assets, &metadata, &offsets, layout)?
+        } else {
+            (0..scene.assets.len()).map(|_| Vec::new()).collect()
+        };
+        let mut geometry = Vec::new();
+        for (k, a) in scene.assets.iter().enumerate() {
+            let mut g = metadata[k];
+            g.radii = offsets[k];
+            g.material = k as u32;
+            if !patches[k].is_empty() {
+                for patch in &patches[k] {
+                    let mut sub = g;
+                    sub.affine = 1;
+                    sub.radii += 2 * patch.start;
+                    sub.vertex += patch.start * 2;
+                    sub.index += patch.start;
+                    let mesh = geometry.len() as u32;
+                    geometry.push(sub);
+                    builds.push((k, offsets[k] + 2 * patch.start, 2 * patch.count));
+                    for pos in &a.offsets {
+                        let origin = std::array::from_fn(|j| pos[j] + patch.center[j]);
+                        placements.push(instance(mesh, origin, patch.axes));
+                    }
+                }
+            } else {
+                let mesh = geometry.len() as u32;
+                geometry.push(g);
+                builds.push((k, offsets[k], a.verts));
+                placements.extend(
+                    a.offsets
+                        .iter()
+                        .enumerate()
+                        .map(|(i, &p)| instance(mesh, p, a.bases.get(i).copied().unwrap_or(IDENTITY))),
+                );
+            }
+            if geometry.len() > 65535 || placements.len() > 0xffffff {
+                return Err("too many instances or patches".into());
+            }
+        }
+        let meshes = buf_with(&dev, &geometry).ok_or("geometry metadata")?;
         let instances = buf_with(&dev, &placements).ok_or("instance data")?;
         let output = alloc(pixels, 16)?;
         let guides = alloc(1, 64)?;
         let start = Instant::now();
-        let cb = queue.commandBuffer().ok_or("build buffer")?;
-        let ae = cb.accelerationStructureCommandEncoder().ok_or("build encoder")?;
+        let mut cb = queue.commandBuffer().ok_or("build buffer")?;
+        let mut ae = cb.accelerationStructureCommandEncoder().ok_or("build encoder")?;
+        let mut submitted = Vec::new();
         let build = |ae: &ProtocolObject<dyn MTLAccelerationStructureCommandEncoder>,
                      d: &MTLAccelerationStructureDescriptor|
          -> Result<As> {
@@ -574,12 +1038,43 @@ impl Renderer {
             Ok(accel)
         };
         let mut bottom = Vec::new();
-        for (k, a) in scene.assets.iter().enumerate() {
-            let desc = streams.descriptor(a, &metadata[k], offsets[k]);
-            if a.faces != 0 {
+        let mut pending = Vec::new();
+        let mut needed = 0usize;
+        for (g, (k, start, controls)) in geometry.iter().zip(builds) {
+            let a = &scene.assets[k];
+            let desc = streams.descriptor(a, g, start, controls);
+            if a.faces != 0 || scene.orient_curves {
                 desc.setUsage(MTLAccelerationStructureUsage::PreferFastBuild);
             }
-            bottom.push(build(&ae, &desc)?);
+            // Suballocate disjoint scratch space for concurrent BLAS
+            // builds. Thousands of independent private buffer allocations
+            // can cost more than encoding the actual builds.
+            let sizes = dev.accelerationStructureSizesWithDescriptor(&desc);
+            pending.push((desc, sizes.accelerationStructureSize, needed));
+            needed = needed
+                .checked_add(sizes.buildScratchBufferSize.max(16))
+                .and_then(|v| v.checked_next_multiple_of(256))
+                .ok_or("scratch overflow")?;
+        }
+        let scratch = dev
+            .newBufferWithLength_options(needed, MTLResourceOptions::StorageModePrivate)
+            .ok_or("BLAS scratch")?;
+        let mut scheduled = 0usize;
+        for (desc, size, offset) in pending {
+            // Submit independent BLAS batches in queue order, allowing GPU
+            // builds to overlap allocation and encoding for the next group.
+            if scheduled >= 192 * 1024 * 1024 && scene.orient_curves {
+                ae.endEncoding();
+                cb.commit();
+                submitted.push(cb);
+                cb = queue.commandBuffer().ok_or("continuation buffer")?;
+                ae = cb.accelerationStructureCommandEncoder().ok_or("continuation encoder")?;
+                scheduled = 0;
+            }
+            scheduled += size;
+            let accel = dev.newAccelerationStructureWithSize(size).ok_or("BLAS allocation")?;
+            ae.buildAccelerationStructure_descriptor_scratchBuffer_scratchBufferOffset(&accel, &desc, &scratch, offset);
+            bottom.push(accel);
         }
         let top_desc = MTLInstanceAccelerationStructureDescriptor::descriptor();
         top_desc.setInstancedAccelerationStructures(Some(&NSArray::from_retained_slice(&bottom)));
@@ -592,7 +1087,13 @@ impl Renderer {
         let top = build(&second, &top_desc)?;
         second.endEncoding();
         let peak_metal = dev.currentAllocatedSize();
-        let build_interval = complete(&cb)?;
+        let last = complete(&cb)?;
+        let mut build_intervals = submitted
+            .iter()
+            .map(|prior| completed_times(prior))
+            .collect::<Result<Vec<_>>>()?;
+        build_intervals.push(last);
+        let build_interval = [build_intervals[0][0], last[1]];
         let peak_metal = peak_metal.max(dev.currentAllocatedSize());
         let build_ms = start.elapsed().as_secs_f64() * 1000.;
         Ok(Self {
@@ -604,11 +1105,17 @@ impl Renderer {
             top,
             params,
             meshes,
+            closures,
+            lights,
+            extended,
+            group_samples,
+            single_mesh,
             instances,
             output,
             filter,
             guides,
             build_interval,
+            build_intervals,
             build_ms,
             peak_metal,
             precompiled,
@@ -641,16 +1148,31 @@ impl Renderer {
     }
 
     fn trace(&mut self, spp: u32, seed: u32, split: bool) -> Result<Vec<[f32; 3]>> {
+        if split && self.extended {
+            return Err("filtered preview only supports simple diffuse scenes".into());
+        }
         if !(1..=65536).contains(&spp) {
             return Err("invalid samples".into());
         }
         let [w, h, ..] = self.params.frame;
         self.params.frame = [w, h, seed, spp];
-        let budget = if split { 8_000_000 } else { 4_000_000 };
-        let step = (budget / (w * h)).clamp(1, 16);
+        let budget = if split { 8_000_000 } else { 6_500_000 };
+        // One whole SIMD group per pixel for dense, short-coherence paths.
+        // Keep submission size bounded for large films and use the scalar
+        // loop for a partial group, a preview, or another execution width.
+        let lanes = if self.group_samples && !split && h % 2 == 0 && w * h <= 2_200_000 && spp % 32 == 0 {
+            32
+        } else {
+            1
+        };
+        let step = if lanes > 1 {
+            lanes
+        } else {
+            (budget / (w * h)).clamp(1, 16)
+        };
         self.trace_ms = 0.;
         for first in (0..spp).step_by(step as usize) {
-            self.params.batch = [first, step.min(spp - first), split as u32, 0];
+            self.params.batch = [first, step.min(spp - first), split as u32, lanes];
             let interval = autoreleasepool(|_| self.dispatch())?;
             self.trace_ms += (interval[1] - interval[0]) * 1000.;
             self.peak_metal = self.peak_metal.max(self.dev.currentAllocatedSize());
@@ -672,7 +1194,8 @@ impl Renderer {
         enc.useResource_usage(ProtocolObject::from_ref(&*self.streams.radius), MTLResourceUsage::Read);
         // Bound buffers outlive the encoder and are kept alive through completion.
         unsafe {
-            enc.setAccelerationStructure_atBufferIndex(Some(&self.top), 0);
+            let world = if self.single_mesh { &self.bottom[0] } else { &self.top };
+            enc.setAccelerationStructure_atBufferIndex(Some(world), 0);
             enc.setBytes_length_atIndex(NonNull::from(&self.params).cast(), std::mem::size_of::<Params>(), 1);
             for (i, b) in [
                 &self.meshes,
@@ -683,6 +1206,9 @@ impl Renderer {
                 &self.streams.atlas,
                 &self.output,
                 &self.guides,
+                &self.closures,
+                &self.lights,
+                &self.streams.radius,
             ]
             .into_iter()
             .enumerate()
@@ -693,13 +1219,13 @@ impl Renderer {
         let [w, h, ..] = self.params.frame;
         enc.dispatchThreads_threadsPerThreadgroup(
             MTLSize {
-                width: w as usize,
+                width: (w * self.params.batch[3]) as usize,
                 height: h as usize,
                 depth: 1,
             },
             MTLSize {
-                width: 8,
-                height: 8,
+                width: if self.params.batch[3] > 1 { 32 } else { 8 },
+                height: if self.params.batch[3] > 1 { 2 } else { 8 },
                 depth: 1,
             },
         );
@@ -707,7 +1233,7 @@ impl Renderer {
         let [first, n, split, _] = self.params.batch;
         if split != 0 && first + n == self.params.frame[3] {
             let filter = cb.computeCommandEncoder().ok_or("filter encoder")?;
-            filter.setComputePipelineState(&self.filter);
+            filter.setComputePipelineState(self.filter.as_deref().ok_or("missing preview filter")?);
             unsafe {
                 filter.setBytes_length_atIndex(NonNull::from(&self.params).cast(), std::mem::size_of::<Params>(), 0);
                 filter.setBuffer_offset_atIndex(Some(&self.guides), 0, 1);
@@ -740,8 +1266,118 @@ mod tests {
             faces,
             size,
             bases: vec![],
+            bundles: vec![],
+            shading: Shading::default(),
             color: [1.; 3],
             offsets: vec![[0.; 3]],
+        }
+    }
+    #[test]
+    fn patches_preserve_world_segments_and_taper() {
+        let mut points = vec![
+            [[1., 2., 3.], [1.01, 2.02, 3.3]],
+            [[2., 1., 3.], [2., 0., 3.]],
+            [[-2., 1., -3.], [-2., 1., -4.]],
+            [[0., 2., 3.], [0.1, 2.17, 4.]],
+            [[3.; 3]; 2],
+        ];
+        let mut radii = vec![[1., 0.7], [2., 0.8], [3., 0.9], [4., 0.1], [5., 0.3]];
+        let source = points.clone();
+        let taper = radii.clone();
+        let mut indices = vec![999; points.len()];
+        let mut covered = vec![false; points.len()];
+        let patches = partition(&mut points, &mut radii, &mut indices);
+        assert!(patches.len() > 1);
+        for patch in patches {
+            let [x, y, z] = patch.axes;
+            assert!((dot(cross(x, y), z) - 1.).abs() < 1e-5);
+            for i in 0..patch.count {
+                let slot = (patch.start + i) as usize;
+                let original = radii[slot][0] as usize - 1;
+                assert_eq!(radii[slot], taper[original]);
+                assert!(!covered[original]);
+                covered[original] = true;
+                assert_eq!(indices[slot], 2 * i);
+                for end in 0..2 {
+                    for j in 0..3 {
+                        let p = patch.center[j] + dot(points[slot][end], [x[j], y[j], z[j]]);
+                        assert!((source[original][end][j] - p).abs() < 1e-5);
+                    }
+                }
+            }
+        }
+        assert!(covered.iter().all(|&x| x));
+    }
+
+    #[test]
+    fn closure_tags_and_invalid_parameters() {
+        for (s, tag) in [
+            (r#"{"kind":"glass","ior":1}"#, 2),
+            (r#"{"kind":"burley","radius":[0.1,0.06,0.04]}"#, 3),
+            (r#"{"kind":"mirror"}"#, 1),
+            (r#"{}"#, 0),
+        ] {
+            let mat: Shading = serde_json::from_str(s).unwrap();
+            assert_eq!(mat.pack().unwrap().kind, tag);
+        }
+        for s in [
+            r#"{"kind":"glass","ior":0.1}"#,
+            r#"{"kind":"burley"}"#,
+            r#"{"emission":[1,0,-1]}"#,
+        ] {
+            let mat: Shading = serde_json::from_str(s).unwrap();
+            assert!(mat.pack().is_err());
+        }
+    }
+    #[test]
+    fn malformed_bundles_are_rejected_before_splitting_buffers() {
+        let mut a = asset(1_000_000, 0, 0);
+        for bad in [vec![1, 2], vec![500_000, 0], vec![500_000, 1]] {
+            a.bundles = bad;
+            assert!(Layout::default().append(&a).is_err());
+        }
+        a.bundles = vec![1, 499_999];
+        assert!(Layout::default().append(&a).is_ok());
+    }
+    #[test]
+    #[ignore = "requires Metal RT and the shared GPU lease"]
+    fn flat_furnace_and_point_power() {
+        let (s, frame) = translated_scene();
+        for kind in [Kind::Glass, Kind::Mirror, Kind::Burley, Kind::Diffuse] {
+            let (mut m, meshes) = ir_assets(&s, &frame).unwrap();
+            let base = [0.8, 0.55, 0.32];
+            let a = &mut m.assets[0];
+            a.bases.clear();
+            a.offsets = vec![[0.; 3]];
+            a.color = base;
+            let point = matches!(kind, Kind::Diffuse);
+            a.shading = Shading {
+                kind,
+                ior: 1.,
+                radius: [0.03; 3],
+                ..Default::default()
+            };
+            m.lens = 1000.;
+            m.sky = if point { [0.; 3] } else { [1.; 3] };
+            m.energy = 0.;
+            m.limits = Some([1, 1]);
+            if point {
+                // Exercise the instanced, non-emissive multi-light kernel.
+                m.assets[0].offsets.push([30., 0., 0.]);
+                m.lamps = vec![Lamp {
+                    position: [0., -2., 0.],
+                    color: [1.; 3],
+                    power: 16. * std::f32::consts::PI.powi(2),
+                }];
+            }
+            let mut renderer =
+                autoreleasepool(|_| Renderer::prepare(m, 32, 8, |b, k, a, g, _| b.upload_mesh(meshes[k], a, g)))
+                    .unwrap();
+            let rgb = renderer.render(64, 17431).unwrap();
+            for ch in 0..3 {
+                let avg = rgb.iter().map(|p| p[ch]).sum::<f32>() / (rgb.len() as f32);
+                assert!((avg - base[ch]).abs() < 0.005, "unexpected energy {avg}");
+            }
         }
     }
     #[test]
@@ -749,7 +1385,8 @@ mod tests {
         use std::mem::{offset_of, size_of};
         assert_eq!(size_of::<Geometry>(), 48);
         assert_eq!(offset_of!(Geometry, vertex), 16);
-        assert_eq!(size_of::<Params>(), 128);
+        assert_eq!(size_of::<Params>(), 192);
+        assert_eq!(size_of::<Closure>(), 48);
         assert_eq!(size_of::<MTLAccelerationStructureInstanceDescriptor>(), 64);
         let inst = instance(9, [1., 3., 7.], IDENTITY);
         assert_eq!(inst.transformationMatrix.columns[3].z, 7.);
