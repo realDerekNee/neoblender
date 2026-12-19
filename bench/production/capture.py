@@ -243,12 +243,15 @@ def geometry(f, o, m, mesh, shared=None, attributes=None, rand=0.0):
         mat = o.material_slots[int(slot)].material if slot < len(o.material_slots) else None
         selected = ix if len(slots) == 1 else ix[ids == slot]
         corners3 = np.take(v, selected, axis=0)
-        key = materials.lookup(mat)
-        if "node_graph" in materials.table[key]:
-            key = bind_instance(materials,key,o,matrix,local,mesh,selected,corners,rand,out,data)
-        plane = gradient_coords(mat, local) if len(tri) <= 16 and "node_graph" not in materials.table[key] else None
+        plane = gradient_coords(mat, local) if len(tri) <= 16 else None
         if plane is not None:
             materials.planes[mat.name_full] = plane
+        key = materials.lookup(mat)
+        if "node_graph" in materials.table[key]:
+            key = bind_instance(
+                materials, key, o, mat, matrix, local, mesh, selected, corners, rand, out, data
+            )
+        if plane is not None and "node_graph" not in materials.table[key]:
             lo, hi = plane
             corners3[:, :, 6:] = (local[corners[selected], :2] - lo[:2]) / (hi - lo)[:2]
         pane = (

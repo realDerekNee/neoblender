@@ -323,17 +323,25 @@ impl<'a> PreparedMetalStill<'a> {
     }
 
     /// Attach validated Blender surface programs to a prepared production still.
-    pub fn with_material_nodes(mut self, root:&std::path::Path, descriptions:&serde_json::Value)->Result<Self,String>{
+    pub fn with_material_nodes(
+        mut self,
+        root: &std::path::Path,
+        descriptions: &serde_json::Value,
+    ) -> Result<Self, String> {
         self.buffers.nodes.clear();
-        self.buffers.node_images=Default::default();
-        for (index,mi) in self.ctx.mats.iter().enumerate(){
-            let desc=&descriptions[&mi.m.name];
-            if desc.get("node_graph").is_some(){
-                if mi.has_proc || self.buffers.voronoi.iter().any(|(j,_)| *j==index) || self.buffers.sheen.iter().any(|(j,_)| *j==index){
-                    return Err("conflicting surface programs".into())
+        self.buffers.node_images = Default::default();
+        for (index, mi) in self.ctx.mats.iter().enumerate() {
+            let desc = &descriptions[&mi.m.name];
+            if desc.get("node_graph").is_some() {
+                if mi.has_proc
+                    || self.buffers.voronoi.iter().any(|(j, _)| *j == index)
+                    || self.buffers.sheen.iter().any(|(j, _)| *j == index)
+                {
+                    return Err("conflicting surface programs".into());
                 }
-                let node=crate::material_nodes::Program::read(root,desc,&mut self.buffers.node_images).map_err(|e|format!("{}: {e}",mi.m.name))?;
-                self.buffers.nodes.push((index,node));
+                let node = crate::material_nodes::Program::read(root, desc, &mut self.buffers.node_images)
+                    .map_err(|e| format!("{}: {e}", mi.m.name))?;
+                self.buffers.nodes.push((index, node));
             }
         }
         Ok(self)

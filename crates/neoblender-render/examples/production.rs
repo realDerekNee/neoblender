@@ -71,7 +71,7 @@ fn load(out: &Path, spec: &Value) -> Scene {
         let mat = block[0].as_str().unwrap();
         assert!(scene.materials.contains_key(mat));
         let mut left = block[1].as_u64().unwrap();
-        let mut attr_start=0u32;
+        let mut attr_start = 0u32;
         while left > 0 {
             let n = left.min(65536) as usize;
             left -= n as u64;
@@ -91,9 +91,11 @@ fn load(out: &Path, spec: &Value) -> Scene {
                 mesh.normals.push([f(3), f(4), f(5)]);
                 mesh.uvs.push([f(6), f(7)]);
             }
-            if spec["materials"][mat]["node_attr"].is_u64(){
-                mesh.extra_uvs=(attr_start..attr_start+3*n as u32).map(|i|[i as f64,0.]).collect();
-                attr_start+=3*n as u32;
+            if spec["materials"][mat]["node_attr"].is_u64() {
+                mesh.extra_uvs = (attr_start..attr_start + 3 * n as u32)
+                    .map(|i| [i as f64, 0.])
+                    .collect();
+                attr_start += 3 * n as u32;
             }
             if block.get(2).and_then(Value::as_bool).unwrap_or(false) {
                 let data = corner_data.get_or_insert_with(|| fs::File::open(out.join("overlay.bin")).unwrap());
@@ -363,7 +365,7 @@ fn main() {
                 .unwrap()
                 .with_fabric(&layers, &levels)
                 .unwrap()
-                .with_material_nodes(out,&spec["materials"])
+                .with_material_nodes(out, &spec["materials"])
                 .unwrap();
                 let configured = if let Some((name, points, roots)) = curves.take() {
                     let m = &spec["materials"][name];

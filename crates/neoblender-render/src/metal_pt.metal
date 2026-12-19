@@ -1595,7 +1595,19 @@ inline float group_mass(thread const Ctx &c, thread int &index) {
     index = mode == 5.f ? c.P->mesh_entry : c.P->env_entry;
     return (index >= 0 && c.P->n_sel > 1u) ? (mode == 5.f ? .5f : .33333333f) : 0.f;
 }
+#ifdef NB_NODES
+// Integrate the discrete light choice for small analytic rigs. Each light
+// has conditional density 1 in both directions of MIS. One BSDF path per
+// scattering branch, up to four direct visibility queries per vertex.
+inline bool node_all_lights(thread const Ctx &c){
+    return FC_HAS_TEXTURE && !FC_HAS_VOLUME && !FC_GRID && c.P->n_sel<=4u &&
+           c.P->mesh_entry<0 && c.P->env_entry<0;
+}
+#endif
 inline float light_sel_pdf(thread const Ctx &c, float3 p, uint target) {
+#ifdef NB_NODES
+    if(node_all_lights(c))return c.P->n_sel<=2u?2.f:1.f;
+#endif
     uint n = c.P->n_sel;
     if (n == 0u) return 0.0f;
     if (c.P->fast_gi.z >= 4.f && c.P->fast_gi.z < 6.f) {
@@ -1819,7 +1831,7 @@ inline bool sample_emitter(thread const Ctx &c, float3 p, float4 u, uint idx, fl
             out.le *= sample_map(c,tm.ids0.w,ml.tri,a,b).xyz;
 #ifdef NB_NODES
             if(c.mats[c.tris[ml.tri].mat].flags&4096u)
-                out.le=node_radiance_or_pass(c,ml.tri,a,b,-dir,false);
+                out.le=node_radiance_or_pass(c,ml.tri,a,b,-dir,false).xyz;
 #endif
         }
         return true;
@@ -2308,7 +2320,7 @@ inline ShadowWeight shadow_tr(thread const Accels &A, thread const Ctx &c, float
             ShadowWeight pass = texture_alpha(c,tri,uv.x,uv.y);
 #ifdef NB_NODES
             if(FC_HAS_TEXTURE && (c.mats[c.tris[tri].mat].flags&8192u))
-                pass=node_radiance_or_pass(c,tri,uv.x,uv.y,-d,true);
+                pass=node_radiance_or_pass(c,tri,uv.x,uv.y,-d,true).xyz;
 #endif
             trans *= pass;
             crossings += 1;
@@ -2726,6 +2738,12 @@ inline bool wants_ideal_guide(device const MatG &m) {
 
 // Per-lane path state; path_step advances one segment (exactly the CPU tracer's loop body).
 struct PathState {
+#ifdef NB_NODES
+    float alpha_draw;
+    float3 pass_origin, pass_tp;
+    uint pass_tri;
+    bool surface_only, repeat_surface;
+#endif
     float3 o, d, tp, L, albedo, normal, aov_tp;
     // Distance from the last real scatter survives null/alpha intersections.
     float mis_pdf, min_ray_pdf, path_len, mis_distance, prim_depth, raster_depth;
@@ -2734,6 +2752,11 @@ struct PathState {
 };
 
 inline void path_init(thread PathState &st, float3 o, float3 d) {
+#ifdef NB_NODES
+    st.alpha_draw=-1.f;
+    st.pass_tri=0xffffffffu;
+    st.surface_only=false; st.repeat_surface=false;
+#endif
     st.o = o; st.d = d;
     st.tp = float3(1); st.L = float3(0); st.albedo = float3(0); st.normal = float3(0); st.aov_tp = float3(1);
     st.mis_pdf = 0.0f; st.min_ray_pdf = FLT_MAX; st.path_len = 0.0f; st.mis_distance = 0.0f; st.prim_depth = 65000.0f; st.raster_depth=-1.f;
@@ -2850,6 +2873,14 @@ inline bool random_walk(thread const Accels &a, thread const Ctx &c, uint materi
     intersection_params flags;
     flags.assume_geometry_type(geometry_type::triangle);
     flags.force_opacity(forced_opacity::non_opaque);
+#ifdef NB_NODES
+    // Dwivedi mixture for isotropic scattering. Both proposals have full support.
+    float amax=max(1.e-5f,maxc(alpha));
+    float L=max(1.00001f,rsqrt(1.f-pow(amax,2.44294f-.0215813f*amax+.578637f/amax)));
+    float norm=log((L+1.f)/(L-1.f));
+    float stretch=1.f, phase=1.f;
+    bool guided=false;
+#endif
     // The safety bound applies per invocation, independent of path depth.
     for(uint k=0; k<128u; ++k) {
         float3 w = weight * alpha;
@@ -2858,6 +2889,9 @@ inline bool random_walk(thread const Accels &a, thread const Ctx &c, uint materi
         w /= total;
         float choose = k ? walk_uniform(rng) : u.w;
         float rate = choose<w.x ? sigma.x : (choose<w.x+w.y ? sigma.y : sigma.z);
+#ifdef NB_NODES
+        if(guided)rate*=stretch;
+#endif
         float distance = -log(1.f-walk_uniform(rng)) / rate;
         intersection_query<triangle_data> q;
         q.reset(ray(origin,dir,0.f,distance),a.opaque,flags);
@@ -2872,6 +2906,13 @@ inline bool random_walk(thread const Accels &a, thread const Ctx &c, uint materi
         float3 mass = exp(-t*sigma);
         if (!exit) mass *= sigma;
         float pdf = dot(w,mass);
+#ifdef NB_NODES
+        if(k){
+            float3 alt=exp((-t*stretch)*sigma);
+            if(!exit)alt*=sigma*stretch;
+            pdf=.5f*(pdf+phase*dot(w,alt));
+        }
+#endif
         if (!(pdf>0.f)) return false;
         weight *= mass / pdf;
         if (exit) {
@@ -2882,6 +2923,18 @@ inline bool random_walk(thread const Accels &a, thread const Ctx &c, uint materi
             return true;
         }
         weight *= alpha;
+#ifdef NB_NODES
+        if(maxc(weight)<1.e-6f)return false;
+        origin+=t*dir;
+        guided=walk_uniform(rng)<.5f;
+        float u1=walk_uniform(rng), phi=TAU_F*walk_uniform(rng);
+        float z=guided ? clamp(L-(L+1.f)*exp(-u1*norm),-1.f,1.f) : 2.f*u1-1.f;
+        stretch=1.f-z/L;
+        phase=2.f/((L-z)*norm);
+        float3 tx,ty;make_frame(n,tx,ty);
+        float r=sqrt(max(0.f,1.f-z*z));
+        dir=to_world(float3(r*cos(phi),r*sin(phi),z),tx,ty,n);
+#else
         // Roulette bounds the expected cost even for nearly white scattering.
         if (k>=3u) {
             float keep = min(maxc(weight),.95f);
@@ -2892,6 +2945,7 @@ inline bool random_walk(thread const Accels &a, thread const Ctx &c, uint materi
         float z = 2.f*walk_uniform(rng)-1.f, phi=2.f*PI_F*walk_uniform(rng);
         float r = sqrt(max(0.f,1.f-z*z));
         dir = float3(r*cos(phi),r*sin(phi),z);
+#endif
     }
     return false;
 }
@@ -3057,14 +3111,30 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
 #ifdef NB_NODES
             float3 pass=float3(transparency);
             if(FC_HAS_TEXTURE && (m.flags&8192u) && !skip_pane){
-                pass=node_radiance_or_pass(c,h.tri,h.u,h.v,wi,true);
-                transparency=saturate(avg3(pass));
-                // Preserve an interacting proposal for additive shader branches.
-                if(transparency==1.f && c.objinv[uint(m.pscale)+11u].y>1.f)transparency=.95f;
+                float4 transmission=node_radiance_or_pass(c,h.tri,h.u,h.v,wi,true);
+                pass=transmission.xyz;
+                // Split additive branches by mass. Pure coloured transparency always passes.
+                float f=avg3(pass);
+                transparency=transmission.w>0.f ? f/(f+transmission.w) : 1.f;
+                // Composite the first two partially covered camera surfaces explicitly.
+                // The scattering branch is already weighted in node_surface.
+                if(st.camera_ray && st.n_transp<2u && transparency>0.f && transparency<1.f){
+                    st.pass_tri=h.tri;
+                    st.pass_origin=p;
+                    st.pass_tp=st.tp*pass;
+                    transparency=0.f;
+                }
             }
 #endif
             if (transparency > 0.0f) {
+#ifdef NB_NODES
+                // Remap one stratified variate across successive null intersections.
+                if(st.alpha_draw<0.f)st.alpha_draw=next4(s,c.sobol).w;
+                float ua=st.alpha_draw;
+                st.alpha_draw=ua<transparency?min(ua/transparency,.99999994f):-1.f;
+#else
                 float ua = next1(s);
+#endif
 #ifdef NB_NODES
                 if((m.flags&8192u) && !skip_pane)
                     st.tp*=ua<transparency?pass/transparency:float3(1.f/max(1.f-transparency,1.e-7f));
@@ -3216,6 +3286,16 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
             float fraction = m.color2.w;
             float prob = saturate(fraction * diff.sw / cl.sw_sum);
             float4 u = next4(s,c.sobol);
+#ifdef NB_NODES
+            // Separate first-hit interface lighting from the subsurface walk.
+            // Reuse the same primary ray. Do not branch recursively under coverage.
+            bool split=st.camera_ray && st.n_transp==0u && st.pass_tri==0xffffffffu && !(m.flags&8192u) && !has_vol;
+            if(split && !st.surface_only && prob>0.f){
+                st.pass_tri=h.tri;st.pass_origin=o;st.pass_tp=st.tp;
+                st.repeat_surface=true;
+                prob=1.f;
+            }else if(st.surface_only)prob=0.f;
+#endif
             if (u.x<prob) {
                 uint seed = hash_combine(s.pixel_seed,hash_combine(s.sample_index,s.group));
                 float3 gain;
@@ -3302,10 +3382,29 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
         // Two antithetic estimates of the same conditional integral.
         // Both retain the single-proposal PDF used on emitter hits.
         bool paired_nee = P.fast_gi.z == 6.f && !st.camera_ray;
-        for (uint k = 0; k < (paired_nee ? 2u : 1u); ++k) {
+        uint candidates=paired_nee?2u:1u;
+#ifdef NB_NODES
+        bool all_lights=node_all_lights(c);
+        // Stratify the discrete light and, for at most two lamps, pair the
+        // two area coordinates. Both directions of MIS use the sample count.
+        bool pair_area=all_lights && P.n_sel<=2u;
+        if(all_lights){candidates=P.n_sel*(pair_area?2u:1u);paired_nee=pair_area;}
+#endif
+        for (uint k = 0; k < candidates; ++k) {
             float4 draw = k ? fract(u_light + float4(.5f,.5f,.5f,.5f)) : u_light;
             LightSample ls;
-            if (sample_light(c, p, draw, ls, n, s,st.camera_ray,GuideLobe{wi,rough,metal})) {
+            bool sampled;
+#ifdef NB_NODES
+            if(all_lights){
+                uint lamp=pair_area?k/2u:k;
+                if(lamp>=2u)draw=next4(s,c.sobol);
+                else draw.yz=lamp==0u?u_light.xy:u_light.zw;
+                if(pair_area && (k&1u))draw.yz=fract(draw.yz+.5f);
+                sampled=sample_emitter(c,p,draw,lamp,1.f,ls);
+            }else
+#endif
+            sampled=sample_light(c, p, draw, ls, n, s,st.camera_ray,GuideLobe{wi,rough,metal});
+            if(sampled){
                 if (ls.pdf > 0.0f && !is_zero(ls.le)) {
                     float4 fe = eval_closure(cl, wi, ls.dir);
                     if (!is_zero(fe.xyz)) {
@@ -3316,7 +3415,11 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
                         if (maxc(tr_med) > 1e-6f) {
                             ShadowWeight vis = shadow_tr(accel, c, p, so, ls.dir, tmax, h.tri, MAX_TRANSPARENT-st.n_transp);
                             if (shadow_max(vis) > 0.0f) {
-                                float w = ls.mis && !direct_only ? power_heuristic(ls.pdf, fe.w) : 1.0f;
+                                float mis_pdf=ls.pdf;
+#ifdef NB_NODES
+                                if(pair_area)mis_pdf*=2.f;
+#endif
+                                float w = ls.mis && !direct_only ? power_heuristic(mis_pdf, fe.w) : 1.0f;
                                 accumulate(c, ls.group, st.L, st.tp * tr_med * fe.xyz * ls.le * (vis * w / ls.pdf), int(st.bounce), paired_nee ? .5f : 1.f);
                             }
                         }
@@ -3331,6 +3434,9 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
         if (!sample_closure(cl, wi, u_bsdf, p, proposal, wo, f, pdf, label)) return false;
         st.tp *= f * (1.0f / pdf);
         if (maxc(st.tp) <= 0.0f || !isfinite(st.tp.x)) return false;
+#ifdef NB_NODES
+        st.alpha_draw=-1.f; st.surface_only=false;
+#endif
         st.bounce += 1;
         if (st.bounce > P.max_bounce) st.terminate_next = true;
         st.glossy_ray = label == L_GLOSSY;
@@ -4112,6 +4218,12 @@ kernel void render(primitive_acceleration_structure accel [[buffer(0)]],
             if ((P.guide_mode & 0x100u) && si < uint(acc_a[idx].w)) continue;
             Sampler s = sampler_new(px, py, P.seed, si);
             float4 uc = next4(s, sobol_t);
+#ifdef NB_NODES
+            // Extensible rank-1 lattice with per-pixel Cranley-Patterson rotation.
+            uint2 offset=uint2(hash_u32(s.pixel_seed),hash_u32(~s.pixel_seed));
+            uint2 jitter=offset+reverse_bits(si)*uint2(1u,12664745u);
+            uc.xy=float2(jitter>>8)*(1.f/16777216.f);
+#endif
             float fx = float(px) + 0.5f + filter_offset(ftab, P, uc.x) * (P.limits.w ? P.controls.w : 1.f);
             float fy = float(py) + 0.5f + filter_offset(ftab, P, uc.y) * (P.limits.w ? P.controls.w : 1.f);
             float sx = (2.0f * fx / W - 1.0f) * P.half_w + P.right.w;
@@ -4143,12 +4255,32 @@ kernel void render(primitive_acceleration_structure accel [[buffer(0)]],
                 incident=float4(guide_moment.xyz/guide_moment.w,-1.f);
             }
             float3 outgoing=float3(0), direct=float3(0);
+#ifdef NB_NODES
+            for(;;){
+                uint layers=st.n_transp;
+                float3 camera_d=st.d;
+#endif
             while (path_step(A, c, st, s, incident)) {
                 if (guiding && st.bounce==1u && st.n_diff==1u) {
                     outgoing=st.d;
                     direct=st.L;
                 }
             }
+#ifdef NB_NODES
+                if(st.pass_tri==0xffffffffu)break;
+                float3 saved=st.L, origin=st.pass_origin, through=st.pass_tp;
+                float3 albedo=st.albedo, normal=st.normal;
+                float depth=st.prim_depth, raster=st.raster_depth;
+                uint skip=st.pass_tri;
+                bool repeat_surface=st.repeat_surface;
+                path_init(st,origin,camera_d);
+                if(repeat_surface) st.surface_only=true;
+                else {st.n_transp=layers+1u; st.skip_tri=skip;}
+                st.L=saved; st.tp=through;
+                st.albedo=albedo; st.normal=normal; st.aov_open=false;
+                st.prim_depth=depth; st.raster_depth=raster;
+            }
+#endif
             if (guiding) {
                 float weight=dot(outgoing,outgoing)>.5f ? max(0.f,avg3(st.L-direct)) : 0.f;
                 float4 observed=float4(outgoing,1.f)*weight;

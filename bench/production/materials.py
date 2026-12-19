@@ -304,14 +304,14 @@ class Materials:
         if not n:
             issues.append("viewport fallback")
             return key
-        if os.environ.get("NB_MATERIAL_NODES","1") != "0" and n.type!="BSDF_HAIR_PRINCIPLED":
+        if os.environ.get("NB_MATERIAL_NODES", "1") != "0" and n.type != "BSDF_HAIR_PRINCIPLED":
             if node_graph.fixed_surface(n):
-                self.audit[key]["path"]="fixed"
+                self.audit[key]["path"] = "fixed"
             else:
-                compiler=node_graph.Compiler(out,self.node_images)
+                compiler = node_graph.Compiler(out, self.node_images)
                 try:
-                    self.table[key]=compiler.compile(n,mat)
-                    self.audit[key].update(path="nodes",approximations=compiler.issues)
+                    self.table[key] = compiler.compile(n, mat)
+                    self.audit[key].update(path="nodes", approximations=compiler.issues)
                     return key
                 except node_graph.Unsupported as e:
                     self.audit[key].update(path="fallback", reason=str(e))

@@ -83,6 +83,22 @@ class TestSnapshot(unittest.TestCase):
         self.assertEqual(self.new().restore(self.second), self.stats)
         self.assertEqual((self.second / "overlay.bin").read_bytes(), b"corner")
 
+    def test_material_node_sidecars(self):
+        path = self.first / "scene.json"
+        scene = json.loads(path.read_text())
+        path.write_text(json.dumps(dict(scene, node_images=1, node_attributes=1)))
+        files = [self.first / name for name in ("node0.rgba", "attr0.rgba")]
+        for f in files:
+            f.write_bytes(bytes(16))
+        self.assertTrue(self.cache.save(self.first, self.stats))
+        for f in files:
+            f.write_bytes(bytes(15))
+            self.miss(self.new())
+            f.write_bytes(bytes(16))
+        self.assertEqual(self.new().restore(self.second), self.stats)
+        for f in files:
+            self.assertEqual((self.second / f.name).read_bytes(), bytes(16))
+
     def test_missing_capture(self):
         (self.first / "world.hdr").unlink()
         self.miss(self.new())

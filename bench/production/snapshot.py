@@ -25,9 +25,9 @@ def assets(path):
         raise ValueError("invalid tile count")
     names = ["scene.json", "dependencies.json", "audit.json", "geometry.bin"]
     names.extend(f"map{i}.png" for i in range(count))
-    for kind, field in (("node","node_images"), ("attr","node_attributes")):
-        total=scene.get(field,0)
-        if not isinstance(total,int) or not 0<=total<=16384:
+    for kind, field in (("node", "node_images"), ("attr", "node_attributes")):
+        total = scene.get(field, 0)
+        if not isinstance(total, int) or not 0 <= total <= 16384:
             raise ValueError("invalid node asset count")
         names.extend(f"{kind}{i}.rgba" for i in range(total))
     if scene.get("corner_overlay"):
@@ -59,7 +59,7 @@ class Snapshot:
             binary.st_size,
             binary.st_mtime_ns,
             self.height,
-            os.environ.get("NB_MATERIAL_NODES","1"),
+            os.environ.get("NB_MATERIAL_NODES", "1"),
             str(self.source),
             digest(self.source),
         ]
