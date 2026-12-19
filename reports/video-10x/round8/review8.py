@@ -176,8 +176,34 @@ def contact(tag, frame):
     card.save(p / f"{tag}-front-F{frame:03}.png")
 
 
+def corrections(tag):
+    import numpy as np
+
+    points = json.loads((p / (tag + "-video.json")).read_text())["scan"][0]
+    with np.load(p / (tag + "-checks.npz")) as z:
+        stack = z["inputs"]
+    assert len(points) == 3
+    card = Image.new("RGB", (1920, 1080), BG)
+    d = ImageDraw.Draw(card)
+    label(d, (36, 41), "CLASSROOM    /    编码前的局部亮度突变", 27, WHITE, bold=True)
+    label(d, (1884, 41), "320 × 180 灰度检查图    ·    同一位置", 22, GREY, right=True)
+    for j, name in enumerate(("前一帧", "首次输出", "重新追踪后", "后一帧")):
+        label(d, (36 + j * 467, 104), name, 21, (WHITE, GOLD, TEAL, WHITE)[j], bold=True)
+    for k, i in enumerate(points):
+        y = 130 + 300 * k
+        for col, (idx, t) in enumerate(((0, i - 1), (0, i), (-1, i), (0, i + 1))):
+            v = Image.fromarray(stack[idx, t]).convert("RGB").resize((448, 252), Image.Resampling.BILINEAR)
+            x = 36 + 467 * col
+            card.paste(v, (x, y))
+            label(d, (x, y + 270), f"F{t:03}", 19, GREY, mono=True)
+    label(d, (1884, 1045), "Classroom    /    Christophe Seux    /    CC0", 20, GREY, right=True)
+    card.save(p / (tag + "-repair.png"))
+
+
 if __name__ == "__main__":
-    if sys.argv[1] == "--contact":
+    if sys.argv[1] == "--repair":
+        corrections(sys.argv[2])
+    elif sys.argv[1] == "--contact":
         for frame in (16, 103, 229):
             contact(sys.argv[2], frame)
     elif sys.argv[1] == "--diagnose":
