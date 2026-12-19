@@ -276,6 +276,40 @@ mod tests {
     #[cfg(target_os = "macos")]
     #[test]
     #[ignore = "requires an idle Metal ray-tracing GPU with NB_RENDER_CORE=1"]
+    fn core_metal_bands_odd_frame() {
+        use crate::metal_still::TEST_BUDGET;
+        assert!(crate::renderer_core_enabled());
+        let s = scene(include_str!("../../../bench/core/dial.nb"));
+        let ev = neoblender_kernel::evaluate_frame(&s, 0.);
+        let opts = PathTraceOptions {
+            width: 321,
+            height: 181,
+            samples: 17,
+            seed: 211,
+            device: crate::RenderDevice::Gpu,
+            denoise: false,
+            ..Default::default()
+        };
+        let capture = |budget| {
+            TEST_BUDGET.set(Some(budget));
+            let x = render_hdr(&s, &ev, &opts);
+            TEST_BUDGET.set(None);
+            x.unwrap()
+        };
+        let whole = capture(0);
+        let sliced = capture(65_536);
+        assert_eq!(whole.stats.device, "metal");
+        assert!(whole.raw.iter().flatten().any(|v| *v > 0.1));
+        assert!(whole.raw == sliced.raw);
+        assert!(whole.albedo == sliced.albedo);
+        assert!(whole.normal == sliced.normal);
+        assert!(whole.depth == sliced.depth);
+        assert!(whole.groups == sliced.groups);
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    #[ignore = "requires an idle Metal ray-tracing GPU with NB_RENDER_CORE=1"]
     fn core_metal_checkpoint() {
         use crate::metal_still::{FAIL_AT, REPLAY_FROM, UNINTERRUPTED};
         assert!(crate::renderer_core_enabled());

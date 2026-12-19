@@ -444,7 +444,7 @@ struct Params {
     film_w: u32,
     film_h: u32,
     /// Wavefront passes of a region render add their samples in groups of this many (the full frame's pass size);
-    /// 0 = the whole pass at once.
+    /// 0 = the whole pass at once. In the fused kernel this is the first row.
     sample_group: u32,
     pad_g: [u32; 2],
     precise_hit: u32,
@@ -2405,6 +2405,19 @@ fn render_attempt(
             params.guide_mode |= 0x2000;
         }
     }
+    // Encoder status is opt-in. Metal can add instrumentation overhead,
+    // so ordinary runs and GPU timers use ordinary command buffers.
+    let details = (core && neoblender_ir::envvar::var("CORE_DIAGNOSTICS").as_deref() == Ok("1")).then(|| {
+        let d = MTLCommandBufferDescriptor::new();
+        d.setErrorOptions(MTLCommandBufferErrorOption::EncoderExecutionStatus);
+        d
+    });
+    let trace_command = || {
+        details
+            .as_ref()
+            .map_or_else(|| g.queue.commandBuffer(), |d| g.queue.commandBufferWithDescriptor(d))
+            .ok_or("command buffer")
+    };
     let mut passes = Passes::new(attempt, dbg || profile_passes);
     let mut pass_labels = Vec::new();
     let batch;
@@ -2505,8 +2518,17 @@ fn render_attempt(
                     .map_or(&acc_a, |a| if packed { a.indices.as_ref().unwrap() } else { &a.active });
             s0 += params.sample_count;
             let new_pass = || -> Result<_, String> {
-                let cb = g.queue.commandBuffer().ok_or("command buffer")?;
+                let cb = trace_command()?;
+                if core {
+                    cb.setLabel(Some(&NSString::from_str(&format!(
+                        "wf spp {}..{s0} lanes {lanes}",
+                        params.sample_start
+                    ))));
+                }
                 let enc = cb.computeCommandEncoder().ok_or("compute encoder")?;
+                if details.is_some() {
+                    enc.setLabel(cb.label().as_deref());
+                }
                 for a in accels {
                     enc.useResource_usage(ProtocolObject::from_ref(&**a), MTLResourceUsage::Read);
                 }
@@ -2792,80 +2814,101 @@ fn render_attempt(
         // 8x8 pixel tiles: each 32-wide SIMD group covers a compact 8x4 block, so camera rays and first hits
         // stay coherent (6% faster than 32x8 rows on the showcase scenes).
         let (tg_w, tg_h) = (8usize, 8usize);
+        let budget = match neoblender_ir::envvar::var("CORE_BANDS").as_deref() {
+            Ok("0") => 0,
+            Ok("small") => 131_072,
+            _ => 393_216,
+        };
         while s0 < stop {
             params.sample_start = s0;
             params.sample_count = batch.min(adaptive.map_or(spp, |a| a.next_stop(s0, spp)) - s0);
             s0 += params.sample_count;
-            let cb = g.queue.commandBuffer().ok_or("command buffer")?;
-            let enc = cb.computeCommandEncoder().ok_or("compute encoder")?;
-            enc.setComputePipelineState(pso);
-            unsafe {
-                enc.setAccelerationStructure_atBufferIndex(Some(as_opaque), 0);
-                enc.setAccelerationStructure_atBufferIndex(Some(as_transp), 19);
-                enc.setBytes_length_atIndex(
-                    NonNull::new(&params as *const Params as *mut c_void).unwrap(),
-                    std::mem::size_of::<Params>(),
-                    1,
-                );
-                let bufs: [(&Buffer, usize); 19] = [
-                    (&b_tris, 2),
-                    (&b_triv, 3),
-                    (&b_mats, 4),
-                    (&b_objinv, 5),
-                    (&b_lights, 6),
-                    (&b_sel_cdf, 7),
-                    (&b_sel_pdf, 8),
-                    (&b_meshl, 9),
-                    (&b_mesh_alias, 10),
-                    (&b_t2m, 11),
-                    (&b_env, 12),
-                    (&b_env_alias, 13),
-                    (&g.tab, 15),
-                    (&g.sobol, 16),
-                    (&g.ftab, 17),
-                    (&b_p2t, 18),
-                    (&acc_c, 20),
-                    (&acc_a, 21),
-                    (&acc_n, 22),
-                ];
-                for (b, i) in bufs {
-                    enc.setBuffer_offset_atIndex(Some(b), 0, i);
+            let band = attempt.band_rows(w, h, params.sample_count, budget);
+            for first in (0..h).step_by(band as usize) {
+                let rows = band.min(h - first);
+                params.sample_group = first;
+                let cb = trace_command()?;
+                if core {
+                    cb.setLabel(Some(&NSString::from_str(&format!(
+                        "fused spp {}..{s0} rows {first}..{}",
+                        params.sample_start,
+                        first + rows
+                    ))));
                 }
-                if let Some(b) = &groups {
-                    enc.setBuffer_offset_atIndex(Some(b), 0, 14);
+                let enc = cb.computeCommandEncoder().ok_or("compute encoder")?;
+                if details.is_some() {
+                    enc.setLabel(cb.label().as_deref());
                 }
-                if let Some(a) = &adaptive_gpu {
-                    enc.setBuffer_offset_atIndex(Some(&a.half_sum), 0, 28);
-                    enc.setBuffer_offset_atIndex(Some(&a.active), 0, 29);
-                }
-                if let Some(t) = &texture_data {
-                    for (i, b) in [&t.pixels, &t.desc, &t.mats, &t.uv, &t.scene].iter().enumerate() {
-                        enc.setBuffer_offset_atIndex(Some(b), 0, 23 + i);
+                enc.setComputePipelineState(pso);
+                unsafe {
+                    enc.setAccelerationStructure_atBufferIndex(Some(as_opaque), 0);
+                    enc.setAccelerationStructure_atBufferIndex(Some(as_transp), 19);
+                    enc.setBytes_length_atIndex(
+                        NonNull::new(&params as *const Params as *mut c_void).unwrap(),
+                        std::mem::size_of::<Params>(),
+                        1,
+                    );
+                    let bufs: [(&Buffer, usize); 19] = [
+                        (&b_tris, 2),
+                        (&b_triv, 3),
+                        (&b_mats, 4),
+                        (&b_objinv, 5),
+                        (&b_lights, 6),
+                        (&b_sel_cdf, 7),
+                        (&b_sel_pdf, 8),
+                        (&b_meshl, 9),
+                        (&b_mesh_alias, 10),
+                        (&b_t2m, 11),
+                        (&b_env, 12),
+                        (&b_env_alias, 13),
+                        (&g.tab, 15),
+                        (&g.sobol, 16),
+                        (&g.ftab, 17),
+                        (&b_p2t, 18),
+                        (&acc_c, 20),
+                        (&acc_a, 21),
+                        (&acc_n, 22),
+                    ];
+                    for (b, i) in bufs {
+                        enc.setBuffer_offset_atIndex(Some(b), 0, i);
                     }
+                    if let Some(b) = &groups {
+                        enc.setBuffer_offset_atIndex(Some(b), 0, 14);
+                    }
+                    if let Some(a) = &adaptive_gpu {
+                        enc.setBuffer_offset_atIndex(Some(&a.half_sum), 0, 28);
+                        enc.setBuffer_offset_atIndex(Some(&a.active), 0, 29);
+                    }
+                    if let Some(t) = &texture_data {
+                        for (i, b) in [&t.pixels, &t.desc, &t.mats, &t.uv, &t.scene].iter().enumerate() {
+                            enc.setBuffer_offset_atIndex(Some(b), 0, 23 + i);
+                        }
+                    }
+                    enc.setBuffer_offset_atIndex(Some(&b_partners), 0, 30);
                 }
-                enc.setBuffer_offset_atIndex(Some(&b_partners), 0, 30);
+                for a in accels {
+                    enc.useResource_usage(ProtocolObject::from_ref(&**a), MTLResourceUsage::Read);
+                }
+                for vb in vbufs {
+                    enc.useResource_usage(ProtocolObject::from_ref(&**vb), MTLResourceUsage::Read);
+                }
+                enc.dispatchThreads_threadsPerThreadgroup(
+                    MTLSize {
+                        width: w as usize,
+                        height: rows as usize,
+                        depth: 1,
+                    },
+                    MTLSize {
+                        width: tg_w,
+                        height: tg_h,
+                        depth: 1,
+                    },
+                );
+                enc.endEncoding();
+                cb.commit();
+                passes.submitted(cb)?;
             }
-            for a in accels {
-                enc.useResource_usage(ProtocolObject::from_ref(&**a), MTLResourceUsage::Read);
-            }
-            for vb in vbufs {
-                enc.useResource_usage(ProtocolObject::from_ref(&**vb), MTLResourceUsage::Read);
-            }
-            enc.dispatchThreads_threadsPerThreadgroup(
-                MTLSize {
-                    width: w as usize,
-                    height: h as usize,
-                    depth: 1,
-                },
-                MTLSize {
-                    width: tg_w,
-                    height: tg_h,
-                    depth: 1,
-                },
-            );
-            enc.endEncoding();
-            cb.commit();
-            passes.submitted(cb)?;
+            params.sample_group = 0;
             if adaptive.is_some_and(|a| s0 < spp && a.is_check(s0)) {
                 let (cb, active_count) = adaptive_gpu
                     .as_ref()
@@ -2876,6 +2919,28 @@ fn render_attempt(
                     break;
                 }
             }
+        }
+    }
+    if dbg {
+        passes.finish()?;
+        let mut end = 0.0_f64;
+        let mut elapsed = Vec::new();
+        let mut interval = 0.0_f64;
+        for cmd in &passes.commands {
+            let start = cmd.GPUStartTime();
+            let finish = cmd.GPUEndTime();
+            interval = interval.max((finish - start) * 1000.0);
+            elapsed.push(((finish - start.max(end)) * 1000.).max(0.));
+            end = end.max(finish);
+        }
+        elapsed.sort_by(f64::total_cmp);
+        if let Some(max) = elapsed.last() {
+            eprintln!(
+                "nb: commands n={} p50={:.4} p99={:.4} max={max:.4} span={interval:.4} ms",
+                elapsed.len(),
+                elapsed[elapsed.len() / 2],
+                elapsed[(elapsed.len() - 1) * 99 / 100]
+            );
         }
     }
     if progress.stride != 0 && s0 < spp {

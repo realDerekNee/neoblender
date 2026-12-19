@@ -3301,6 +3301,10 @@ kernel void render(primitive_acceleration_structure accel [[buffer(0)]],
                    device const uint *partners [[buffer(30)]],
                    uint simd_width [[threads_per_simdgroup]],
                    uint2 gid [[thread_position_in_grid]]) {
+    // Single-kernel stills dispatch horizontal bands, in film order.
+    // Animation sets this field to zero. A wavefront kernel uses it for
+    // sample grouping instead and never enters this function.
+    gid.y += P.sample_group;
     if (gid.x >= P.width || gid.y >= P.height) return;
     Ctx c;
     c.P = &P; c.tris = tris; c.triv = triv; c.mats = mats; c.objinv = objinv; c.lights = lights;

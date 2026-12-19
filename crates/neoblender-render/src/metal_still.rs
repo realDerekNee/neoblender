@@ -33,6 +33,7 @@ fn recoverable(code: isize, message: &str) -> bool {
 thread_local! {
     // Test-only. Never stall a GPU or put invalid commands on its queue.
     static FAILURES: Cell<u32> = const { Cell::new(0) };
+    pub(crate) static TEST_BUDGET: Cell<Option<u32>> = const { Cell::new(None) };
     pub(crate) static UNINTERRUPTED: Cell<bool> = const { Cell::new(false) };
     pub(crate) static FAIL_AT: Cell<Option<u32>> = const { Cell::new(None) };
     pub(crate) static REPLAY_FROM: Cell<Option<u32>> = const { Cell::new(None) };
@@ -76,6 +77,19 @@ impl Attempt {
         ((capacity / pixels.max(1)) as u32).clamp(1, spp.min(limit))
     }
 
+    // Keep sample reduction and the 8x8 threadgroup shape unchanged. A
+    // dispatch covers contiguous complete rows, including for window renders.
+    pub fn band_rows(&self, width: u32, height: u32, samples: u32, budget: u32) -> u32 {
+        #[cfg(test)]
+        let budget = TEST_BUDGET.get().unwrap_or(budget);
+        if !self.core || budget == 0 {
+            return height;
+        }
+        let limit = if self.serial { budget.min(131_072) } else { budget };
+        let rows = limit / width.max(1) / samples.max(1);
+        height.min((rows / 8 * 8).max(8))
+    }
+
     // Only combine complete film groups. A final partial group is handled
     // by the caller at the original convergence boundary.
     pub fn packed_batch(&self, capacity: usize, live: usize, spp: u32, group: u32) -> u32 {
@@ -85,12 +99,26 @@ impl Attempt {
     pub fn wait(&self, cb: &Command, stage: &str, index: usize) -> Result<(), String> {
         cb.waitUntilCompleted();
         if cb.status() != Status::Completed {
-            let (code, msg) = cb
-                .error()
+            let error = cb.error();
+            if let Some(e) = &error {
+                // Only print Metal's encoder report, never arbitrary userInfo.
+                // SAFETY: this framework constant is a process-lifetime NSString.
+                let key = unsafe { objc2_metal::MTLCommandBufferEncoderInfoErrorKey };
+                if let Some(info) = e.userInfo().objectForKey(key) {
+                    // SAFETY: Metal documents this entry as an NSArray. Its
+                    // NSObject description has NSString return type.
+                    let detail: Retained<objc2_foundation::NSString> = unsafe { objc2::msg_send![&*info, description] };
+                    eprintln!("nb: Metal encoder status: {detail}");
+                }
+            }
+            let (code, msg) = error
                 .map(|e| (e.code(), e.localizedDescription().to_string()))
                 .unwrap_or((-1, "unknown command error".into()));
             self.transient.set(recoverable(code, &msg));
-            return Err(format!("Metal {stage} command {index} failed ({code}): {msg}"));
+            let location = cb.label().map_or(String::new(), |s| format!(" [{s}]"));
+            return Err(format!(
+                "Metal {stage} command {index} failed ({code}){location}: {msg}"
+            ));
         }
         #[cfg(test)]
         if stage == "trace" && FAILURES.get() > 0 {
@@ -196,6 +224,32 @@ impl Drop for Passes<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn bands_cover_the_film_without_crossing_a_row() {
+        for (width, height) in [(1, 1), (321, 181), (1280, 720), (3840, 2160), (8192, 113)] {
+            for n in [1, 2, 8, 32, 64] {
+                for serial in [false, true] {
+                    let a = Attempt::new(true, serial);
+                    let limit = if serial { 131_072 } else { 393_216 };
+                    let rows = a.band_rows(width, height, n, 393_216);
+                    assert!(rows > 0 && rows <= height);
+                    assert!(rows == height || rows % 8 == 0);
+                    let mut visited = vec![0; height as usize];
+                    for first in (0..height).step_by(rows as usize) {
+                        let end = (first + rows).min(height);
+                        assert!((end - first) * width * n <= limit.max(8 * width * n));
+                        for x in &mut visited[first as usize..end as usize] {
+                            *x += 1;
+                        }
+                    }
+                    assert!(visited.iter().all(|x| *x == 1));
+                    assert_eq!(a.band_rows(width, height, n, 0), height);
+                    assert_eq!(Attempt::new(false, false).band_rows(width, height, n, 393_216), height);
+                }
+            }
+        }
+    }
 
     #[test]
     fn only_transient_failures_replay_once() {
