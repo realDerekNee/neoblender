@@ -5356,6 +5356,7 @@ pub(crate) struct GpuAnimSession {
     raster_lighting: [f32; 4],
     mesh_sphere: [f32; 4],
     light_irrad: [f32; 4],
+    mirror_plane: [f32; 4],
     n_sel: u32,
     max_bounce: u32,
     fog_color: [f32; 3],
@@ -5817,6 +5818,7 @@ impl GpuAnimSession {
             ),
             mesh_sphere: v4(ls.mesh_center, ls.mesh_radius),
             light_irrad: [ls.env_irrad, ls.mesh_power, 0.0, 0.0],
+            mirror_plane: ls.mirror_plane,
             n_sel: ls.sel_pdf.len() as u32,
             max_bounce: ctx.max_bounce,
             fog_color: ctx.fog_color,
@@ -6167,7 +6169,6 @@ impl GpuAnimSession {
             sample_group: 0,
             pad_g: [0; 2],
             precise_hit: u32::from(crate::renderer_core_enabled()),
-            glass_guide: [0.; 4],
             fog_box: self.fog_box,
             volume_bounces: self.volume_bounces,
             medium: self.medium,
@@ -6179,6 +6180,7 @@ impl GpuAnimSession {
             packed_refine: 0,
             replay_stride_minus_one: 0,
             replay_offset: 0,
+            glass_guide: if crate::pathtracer::physics_reference() { self.mirror_plane } else { [0.; 4] },
         }
     }
 
