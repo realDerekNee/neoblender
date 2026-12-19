@@ -33,7 +33,7 @@ use neoblender_export::export_by_extension;
 use neoblender_kernel::evaluate_frame;
 use neoblender_render::{
     prepare_scene_for_blender, render_blueprint_svg, render_filmstrip, render_pathtrace_with_stats, render_studio,
-    render_video_mp4_on_device, AnimRenderStats, PathTraceOptions, StudioOptions, StudioView, VideoMode, VideoOptions,
+    AnimRenderStats, PathTraceOptions, StudioOptions, StudioView, VideoMode, VideoOptions,
     ViewTransform,
 };
 use std::io::Read;
@@ -1154,7 +1154,8 @@ fn cmd_eval_scene(args: &[String], ir: Option<neoblender_ir::Scene>) -> Result<(
             temporal_stability: !no_temporal,
         };
         let eval_fn = |f: f64| evaluate_frame(&session.scene, f);
-        let st = render_video_mp4_on_device(
+        // Path-traced frames use the same view transform and exposure as a still of the scene (a shot's grade).
+        let st = neoblender_render::render_video_mp4_with_display(
             &session.scene,
             &frames,
             Some(&eval_fn),
@@ -1163,6 +1164,8 @@ fn cmd_eval_scene(args: &[String], ir: Option<neoblender_ir::Scene>) -> Result<(
             mode,
             vopts,
             device,
+            look,
+            exposure,
             Path::new(p),
         )?;
         let wall_ms = t.elapsed().as_secs_f64() * 1000.0;

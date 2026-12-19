@@ -37,14 +37,16 @@ neoblender eval out/shot.nb --pathtrace out/final.png --quality final -W 1920 -H
    `glass_dark` (glass and liquids: black velvet, edges drawn white, liquid backlit), `lineup`
    (`copies=4, colors=[#1d1d1f, #e3e4e5, #9bb5ce]`: a colour row seen from above, cropped at the
    bottom; colors go on the copies' main material), `cinematic` (warm key, cold rim, film look).
-3. Arguments: `angle=(az, elev)` (raise elev to look into open products), `fill=` (subject size in the
+3. Arguments: `angle=(az, elev)` (az 0 = camera in front on -y, positive swings it toward +x: model the
+   product facing -y; raise elev to look into open products), `fill=` (subject size in the
    frame; above 1 crops the bottom), `aspect="4:5"`, `lens=`, `side="left"`, `key=` (stops),
    `color=` (backdrop), `backdrop="cyc"|"floor"|"none"`, `fstop=`, `look="cinema"|"none"`, `view=`,
    `exposure=`, `cam="mine"`, `subject=[a, b]`, `balance=` (see `--lights`).
 4. Studio materials (measured metals): `anodized_aluminum`, `space_black`, `polished_aluminum`,
    `stainless_steel`, `satin_titanium`, `polished_gold`, `rose_gold`, `polished_silver`, `sapphire`,
-   `optical_glass`, `matte_glass` (etched phone back), `black_glass` (screen, piano black),
-   `white_ceramic`, `soft_touch`, `gloss_plastic`, `silicone`, `knit_fabric`, `leather`; any takes `color=`.
+   `optical_glass`, `matte_glass` (etched phone back, opaque), `opal_glass` (frosted white bottle),
+   `black_glass` (screen, piano black), `white_ceramic`, `soft_touch`, `gloss_plastic`, `silicone`,
+   `knit_fabric`, `leather`; any takes `color=`.
 5. GPU: check `details.device` in the JSON. `cpu` means a sandbox blocked Metal (Codex's default
    workspace-write sandbox does; a final then takes ~1 min instead of ~3 s). Run the render commands
    outside the sandbox: in Codex request escalated permission for them (approved once), or have the

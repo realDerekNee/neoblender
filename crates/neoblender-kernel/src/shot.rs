@@ -105,6 +105,13 @@ pub struct ShotPreset {
     pub look: LookSettings,
 }
 
+impl ShotPreset {
+    /// A light backdrop (white or pale sweep): the overhead light carries both the subject and the background.
+    pub fn is_light_set(&self) -> bool {
+        luminance(self.backdrop_color) > 0.5
+    }
+}
+
 const fn light(
     role: &'static str,
     azimuth_deg: f64,
@@ -171,6 +178,8 @@ pub fn presets() -> &'static [ShotPreset] {
         light("key", -35.0, 20.0, 4.0, (5.0, 3.5), -0.5),
         light("strip_l", -115.0, 25.0, 4.0, (0.6, 5.0), -0.8),
         light("strip_r", 115.0, 25.0, 4.0, (0.6, 5.0), -1.0),
+        OVER,
+        SIDE,
     ];
     const FLOAT_LIGHT: &[ShotLight] = &[
         // Directly overhead so the shadow lands under the floating subject.
@@ -178,6 +187,8 @@ pub fn presets() -> &'static [ShotPreset] {
         light("key", -35.0, 18.0, 4.0, (5.0, 3.5), -0.4),
         light("strip_l", -115.0, 22.0, 4.0, (0.6, 5.0), -0.8),
         light("strip_r", 115.0, 22.0, 4.0, (0.6, 5.0), -1.0),
+        OVER,
+        SIDE,
     ];
     const GLASS_DARK: &[ShotLight] = &[
         // Dark-field: strips behind the glass, just outside its silhouette, draw every edge white; high enough that the
@@ -562,7 +573,7 @@ impl ShotSpec {
                 [1.0; 3]
             } else {
                 match self.balance {
-                    Some(b) => b.gain(l),
+                    Some(b) => b.gain(self.preset, l),
                     None if l.dormant => [0.0; 3],
                     None => [1.0; 3],
                 }
@@ -581,11 +592,15 @@ pub struct LightBalance {
     /// Caption on the light sheet.
     pub label: &'static str,
     pub gains: &'static [(&'static str, [f32; 3])],
+    /// Gains on a light set (`hero_light`, `float_light`), when they differ: there the big overhead `top` is the main
+    /// light and also lights the sweep, so turning it off greys everything (empty = `gains`).
+    pub light_set: &'static [(&'static str, [f32; 3])],
 }
 
 impl LightBalance {
-    pub fn gain(&self, l: &ShotLight) -> [f32; 3] {
-        self.gains
+    pub fn gain(&self, p: &ShotPreset, l: &ShotLight) -> [f32; 3] {
+        let table = if !self.light_set.is_empty() && p.is_light_set() { self.light_set } else { self.gains };
+        table
             .iter()
             .find(|(r, _)| *r == l.role)
             .map(|(_, g)| *g)
@@ -607,6 +622,7 @@ pub fn balances() -> &'static [LightBalance] {
             name: "as_lit",
             label: "as lit",
             gains: &[],
+            light_set: &[],
         },
         LightBalance {
             name: "low_key",
@@ -621,6 +637,14 @@ pub fn balances() -> &'static [LightBalance] {
                 ("top", g(0.0)),
                 ("kicker", g(0.0)),
                 ("fill", g(0.0)),
+            ],
+            light_set: &[
+                // Only the close side light on the subject: it falls off before the sweep, which drops to grey.
+                ("side", g(0.8)),
+                ("key", g(0.0)),
+                ("top", g(0.22)),
+                ("strip_l", g(0.0)),
+                ("strip_r", g(0.0)),
             ],
         },
         LightBalance {
@@ -637,6 +661,7 @@ pub fn balances() -> &'static [LightBalance] {
                 ("kicker", g(0.0)),
                 ("fill", g(0.2)),
             ],
+            light_set: &[("strip_l", g(1.6)), ("strip_r", g(1.6)), ("key", g(0.25)), ("top", g(0.5))],
         },
         LightBalance {
             name: "top",
@@ -652,6 +677,13 @@ pub fn balances() -> &'static [LightBalance] {
                 ("edge_l", g(0.15)),
                 ("edge_r", g(0.15)),
             ],
+            light_set: &[
+                ("over", g(1.2)),
+                ("top", g(0.35)),
+                ("key", g(0.1)),
+                ("strip_l", g(0.2)),
+                ("strip_r", g(0.2)),
+            ],
         },
         LightBalance {
             name: "warm",
@@ -661,6 +693,7 @@ pub fn balances() -> &'static [LightBalance] {
                 ("top", [1.1, 0.9, 0.72]),
                 ("fill", [1.1, 0.92, 0.75]),
             ],
+            light_set: &[],
         },
         LightBalance {
             name: "cool",
@@ -671,6 +704,7 @@ pub fn balances() -> &'static [LightBalance] {
                 ("strip_l", [0.8, 0.95, 1.2]),
                 ("strip_r", [0.8, 0.95, 1.2]),
             ],
+            light_set: &[],
         },
     ];
     B
@@ -700,7 +734,7 @@ pub fn balance_gains(spec: &ShotSpec, b: &LightBalance) -> std::collections::BTr
         .lights
         .iter()
         .filter(|l| !spec.dropped.iter().any(|d| d == l.role))
-        .map(|l| (spec.light_id(l.role), b.gain(l)))
+        .map(|l| (spec.light_id(l.role), b.gain(spec.preset, l)))
         .collect()
 }
 

@@ -334,6 +334,7 @@ impl Material {
         "sapphire",
         "optical_glass",
         "matte_glass",
+        "opal_glass",
         "black_glass",
         "white_ceramic",
         "soft_touch",
@@ -631,6 +632,17 @@ impl Material {
                 ior: 1.5,
                 clearcoat: 0.25,
                 clearcoat_roughness: 0.35,
+                ..base
+            },
+            // Frosted white (opal) bottle glass, as skincare bottles: milky, part of the light passes through softly
+            // so edges and thin parts glow; a light satin sheen. `matte_glass` is the opaque phone back.
+            "opal_glass" => Self {
+                base_color: [0.93, 0.93, 0.92],
+                roughness: 0.4,
+                ior: 1.5,
+                transmission: 0.35,
+                clearcoat: 0.2,
+                clearcoat_roughness: 0.3,
                 ..base
             },
             // Glossy black glass (a screen that is off, piano black): almost no diffuse, a perfect coat.
