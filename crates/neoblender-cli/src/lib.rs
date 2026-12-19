@@ -422,6 +422,8 @@ fn video_details(st: &AnimRenderStats, width: u32, height: u32, mode: VideoMode,
         "nn_overlap_window_ms": metal.then_some(st.nn_overlap_window_ms),
         "readback_cpu_ms": st.readback_cpu_ms,
         "temporal_cpu_ms": st.temporal_ms,
+        "filter_host_ms": st.filter_host_ms,
+        "reproject_host_ms": st.reproject_host_ms,
         "tone_post_host_ms": st.tone_ms,
         "render_cpu_ms": st.render_cpu_ms,
         "single_frame_gpu_host_ms": st.single_frame_gpu_ms,
@@ -430,6 +432,8 @@ fn video_details(st: &AnimRenderStats, width: u32, height: u32, mode: VideoMode,
     });
     serde_json::json!({
         "width": width, "height": height, "frames": st.frames_rendered, "requested_spp": spp,
+        "denoiser": st.denoiser, "temporal_keys": st.temporal_keys, "temporal_interiors": st.temporal_interiors,
+        "temporal_repaired_pixels": st.temporal_repaired_pixels, "temporal_repair_spp": st.temporal_repair_spp,
         "gpu": st.used_gpu || st.single_frame_gpu_frames > 0,
         // Retain the original host counters for neoblender-cli-v1 consumers.
         "trace_ms": st.trace_ms, "temporal_ms": st.temporal_ms, "ms": wall_ms,

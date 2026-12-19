@@ -228,6 +228,14 @@ pub(crate) fn denoise_disabled_by_env() -> bool {
     )
 }
 
+#[cfg(any(test, target_os = "macos"))]
+pub(crate) fn explicit_video_filter(name: Option<&str>) -> bool {
+    matches!(
+        name.unwrap_or_default().to_ascii_lowercase().as_str(),
+        "oidn" | "quality" | "atrous" | "a-trous"
+    )
+}
+
 fn pick_denoiser(gpu_trace: bool, spp: u32, pixels: usize, transmissive: bool) -> Denoiser {
     match neoblender_ir::envvar::var("DENOISER")
         .unwrap_or_default()
@@ -4860,6 +4868,19 @@ pub(crate) fn capture_hdr(
 /// whole render call for throughput, not the sum of the stage counters.
 #[derive(Debug, Clone, Default)]
 pub struct AnimRenderStats {
+    /// Last resolved image filter, including OIDN device and fallbacks.
+    pub denoiser: &'static str,
+    /// Full sample-budget observations and reprojected interior frames
+    /// of an offline bidirectional sequence, zero on other routes.
+    pub temporal_keys: usize,
+    pub temporal_interiors: usize,
+    pub temporal_repaired_pixels: usize,
+    /// Actual path count per sparse pixel, zero for a normal video.
+    pub temporal_repair_spp: u32,
+    /// Synchronous HDR filter wall time outside the fused GPU path.
+    pub filter_host_ms: f64,
+    /// Wall time for bidirectional reconstruction including sparse tracing.
+    pub reproject_host_ms: f64,
     pub frames_rendered: usize,
     pub total_tris: usize,
     pub total_moved_tris: usize,
@@ -5153,6 +5174,8 @@ pub struct AnimSequenceRenderer {
     #[cfg(target_os = "macos")]
     metal_failed: bool,
     #[cfg(target_os = "macos")]
+    separate_filter: bool,
+    #[cfg(target_os = "macos")]
     alternate_slots: bool,
     /// NVIDIA session (`--features cuda`), used when there is no Metal session.
     #[cfg(feature = "cuda")]
@@ -5210,6 +5233,11 @@ impl AnimSequenceRenderer {
         let h = height.max(1);
         #[cfg_attr(not(any(target_os = "macos", feature = "cuda")), allow(unused_variables))]
         let inc = crate::bvh::IncrementalSceneTris::new(scene, first_frame);
+        let denoise = denoise && !denoise_disabled_by_env() && w >= 4 && h >= 4;
+        // The resident fast network is the normal animation filter. A requested
+        // OIDN or wavelet pass needs linear colour and guides, even without TAA.
+        #[cfg(target_os = "macos")]
+        let separate_filter = denoise && explicit_video_filter(neoblender_ir::envvar::var("DENOISER").as_deref().ok());
         let total_tris = inc.tris.len();
 
         #[cfg(target_os = "macos")]
@@ -5285,6 +5313,7 @@ impl AnimSequenceRenderer {
             // NN activations. Large scenes and shutter substeps retain the
             // synchronous path. This can be disabled for exact A/B tests.
             let secondary = if gpu.is_some()
+                && !separate_filter
                 && _allow_gpu_pipeline
                 && (w as usize) * (h as usize) <= 1_048_576
                 && total_tris <= 250_000
@@ -5334,6 +5363,7 @@ impl AnimSequenceRenderer {
 
         #[cfg(target_os = "macos")]
         let zero_copy_post = if used_gpu
+            && !separate_filter
             && _allow_zero_copy
             && neoblender_ir::envvar::var("ANIM_GPU_POST").map_or(true, |s| s != "0")
             && neoblender_ir::envvar::var_os("NN_PROFILE").is_none()
@@ -5360,6 +5390,8 @@ impl AnimSequenceRenderer {
             #[cfg(target_os = "macos")]
             metal_failed: false,
             #[cfg(target_os = "macos")]
+            separate_filter,
+            #[cfg(target_os = "macos")]
             alternate_slots: true,
             #[cfg(feature = "cuda")]
             cuda,
@@ -5373,6 +5405,7 @@ impl AnimSequenceRenderer {
             denoise,
             stats: AnimRenderStats {
                 total_tris,
+                denoiser: if denoise && metal_ok { "metal-nn" } else { "none" },
                 used_gpu,
                 gpu_pipeline_slots,
                 ..Default::default()
@@ -5555,7 +5588,7 @@ impl AnimSequenceRenderer {
                 focus: foc,
             };
 
-            let need_aovs = self.temporal_enabled;
+            let need_aovs = self.temporal_enabled || self.separate_filter;
             let mut result_gpu = None;
 
             if shutter_subframes.len() >= 2 && self.samples >= 2 {
@@ -5599,6 +5632,8 @@ impl AnimSequenceRenderer {
                         self.samples,
                         seed,
                         self.denoise,
+                        self.separate_filter,
+                        None,
                         is_last,
                         need_aovs,
                         false,
@@ -5655,6 +5690,8 @@ impl AnimSequenceRenderer {
                     self.samples,
                     seed,
                     self.denoise,
+                    self.separate_filter,
+                    None,
                     true,
                     need_aovs,
                     defer,
@@ -5666,6 +5703,34 @@ impl AnimSequenceRenderer {
                 self.stats.trace_ms += tt.elapsed().as_secs_f64() * 1e3;
             }
 
+            if self.separate_filter {
+                // Only synchronous HDR readback is selected here. This also
+                // handles the last substep of a multi-sample camera shutter.
+                if let Some(crate::metal_pt::PendingGpuFrame::Ready(f)) = &mut result_gpu {
+                    let opt = PathTraceOptions {
+                        width: w,
+                        height: h,
+                        samples: self.samples,
+                        ..Default::default()
+                    };
+                    let (color, stats) = finish_hdr(
+                        Output::Still,
+                        &opt,
+                        Window::new(w, h, None),
+                        self.samples,
+                        std::mem::take(&mut f.hdr_color).into(),
+                        f.albedo.as_slice().into(),
+                        f.normal.as_slice().into(),
+                        None,
+                        0.,
+                        "metal",
+                        scene.materials.values().any(|m| m.transmission > 1e-4),
+                    );
+                    self.stats.denoiser = stats.denoiser;
+                    self.stats.filter_host_ms += stats.denoise_ms;
+                    f.hdr_color = color;
+                }
+            }
             if let Some(frame_out) = result_gpu {
                 self.stats.frames_rendered += 1;
                 return match frame_out {
@@ -5700,7 +5765,9 @@ impl AnimSequenceRenderer {
             ..PathTraceOptions::default()
         };
         let start = Instant::now();
-        let (image, profile) = render_pathtrace_with_stats(scene, frame, &opts);
+        // The video writer applies the look once, including per-frame grain.
+        let (image, profile) = render_pathtrace_traced(scene, frame, &opts);
+        self.stats.denoiser = profile.denoiser;
         let ms = start.elapsed().as_secs_f64() * 1e3;
         if profile.device == "cpu" {
             self.stats.cpu_frames += 1;
@@ -5999,3 +6066,7 @@ mod core_di_tests {
         );
     }
 }
+
+#[cfg(target_os = "macos")]
+#[path = "video_temporal.rs"]
+pub(crate) mod video_temporal;

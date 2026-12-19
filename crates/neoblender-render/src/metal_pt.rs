@@ -4047,7 +4047,13 @@ impl GpuAnimSession {
             last_trace: None,
             history: None,
             moving_glass: MovingGlass::default(),
-            contact_cache: None,
+            // The initial partner flags already describe these triangles.
+            // Seed the broad phase here so that the first off-camera light
+            // update need not repeat a full dielectric contact sweep.
+            contact_cache: mats
+                .iter()
+                .any(|m| m.p1[2] > 1e-5)
+                .then(|| ContactCache::new(tris, &mats)),
             no_contact_pairs: flags.iter().all(|f| f.0 < 2.),
             texture_data: if ctx.mats.iter().any(|m| m.maps.is_some())
                 || ctx.camera_background_map.is_some()
@@ -4304,6 +4310,8 @@ impl GpuAnimSession {
         total_spp: u32,
         seed: u32,
         denoise: bool,
+        separate_filter: bool,
+        repair: Option<temporal::Repair<'_>>,
         finalize: bool,
         need_temporal_aovs: bool,
         defer: bool,
@@ -4319,6 +4327,7 @@ impl GpuAnimSession {
         let npx = (w as usize) * (h as usize);
         // Only complete, crisp frames use the independently owned async
         // accumulation. Substeps retain the original shared accumulation.
+        debug_assert!(!separate_filter || (!defer && gpu_post.is_none()));
         let zero_copy = gpu_post.is_some() && finalize && sample_start == 0 && sample_count == total_spp;
         let defer = (defer || zero_copy) && finalize && sample_start == 0 && sample_count == total_spp;
         let deferred_acc = if defer {
@@ -4435,6 +4444,14 @@ impl GpuAnimSession {
                 _ => self.has_transmission || self.has_transparent || has_volume,
             };
 
+        let lanes = repair.as_ref().map_or(npx, |r| r.live);
+        if repair.is_some() {
+            if self.texture_data.is_some() || finalize || denoise || lanes == 0 || lanes > npx {
+                return Err("invalid temporal repair pass".into());
+            }
+            params.guide_mode = 0x1000; // wf_raygen and wf_resolve compact queue
+            params.pad_g[0] = lanes as u32;
+        }
         let mut cbs = TraceCommands::default();
         let temporal_reuse_enabled = neoblender_ir::envvar::var("ANIM_TEMPORAL_REUSE").map_or(true, |v| v != "0");
         let moving = !self.moving_glass.swept.is_empty();
@@ -4459,7 +4476,7 @@ impl GpuAnimSession {
         } else {
             None
         };
-        let history_on = eligible && (!moving || guarded.is_some());
+        let history_on = eligible && !separate_filter && (!moving || guarded.is_some());
         let mut refine_counts = [0u32; 4];
         let (has_prev, pass1_spp, base_spp, refine_spp, hist_sobol_off) = if history_on {
             if self.history.as_ref().is_none_or(|x| x.cap != npx) {
@@ -4523,8 +4540,8 @@ impl GpuAnimSession {
         }
         let mut _wf_guard_hold = None;
         let mut pending_mega_cb: Option<Retained<ProtocolObject<dyn MTLCommandBuffer>>> = None;
-        let batch = anim_wf_batch(npx, pass1_spp, refine_spp, params.adaptive_threshold);
-        if use_wf {
+        let batch = anim_wf_batch(lanes, pass1_spp, refine_spp, params.adaptive_threshold);
+        if use_wf || repair.is_some() {
             let wfc = g.wf_common()?;
             let wfs = g.wf_spec(
                 self.has_transparent,
@@ -4534,7 +4551,7 @@ impl GpuAnimSession {
                 false,
                 params.precise_hit != 0,
             )?;
-            let need_paths = npx * (batch as usize);
+            let need_paths = lanes * (batch as usize);
             let mut wf_guard = g.wf_pool.lock().map_err(|_| "wf pool lock")?;
             let need_alloc = wf_guard.as_ref().map_or(true, |p| p.cap_paths < need_paths);
             if need_alloc {
@@ -4564,6 +4581,8 @@ impl GpuAnimSession {
             } else {
                 (self.max_bounce.min(8) + 2) as usize
             };
+            let rows = lanes.div_ceil(w as usize);
+            let indices = repair.as_ref().map_or(&acc_a, |r| r.indices);
             let mut done = 0u32;
             while done < pass1_spp {
                 params.sample_start = sample_start + done;
@@ -4609,10 +4628,10 @@ impl GpuAnimSession {
                     enc.setBuffer_offset_atIndex(Some(&wf.ctrl), 0, 7);
                     enc.setBuffer_offset_atIndex(Some(&acc_c), 0, 8);
                     enc.setBuffer_offset_atIndex(Some(&acc_a), 0, 9);
-                    enc.setBuffer_offset_atIndex(Some(&acc_a), 0, 10);
+                    enc.setBuffer_offset_atIndex(Some(indices), 0, 10);
                 }
                 let gx = (w as usize).div_ceil(8);
-                let gy = (h as usize).div_ceil(8);
+                let gy = rows.div_ceil(8);
                 enc.dispatchThreadgroups_threadsPerThreadgroup(
                     MTLSize {
                         width: gx,
@@ -4756,12 +4775,12 @@ impl GpuAnimSession {
                     enc.setBuffer_offset_atIndex(Some(&acc_a), 0, 3);
                     enc.setBuffer_offset_atIndex(Some(&acc_n), 0, 4);
                     enc.setBuffer_offset_atIndex(Some(&acc_c), 0, 5);
-                    enc.setBuffer_offset_atIndex(Some(&acc_a), 0, 6);
+                    enc.setBuffer_offset_atIndex(Some(indices), 0, 6);
                 }
                 enc.dispatchThreads_threadsPerThreadgroup(
                     MTLSize {
                         width: w as usize,
-                        height: h as usize,
+                        height: rows,
                         depth: 1,
                     },
                     MTLSize {
@@ -4866,6 +4885,9 @@ impl GpuAnimSession {
             // Let the GPU pipeline the next sub-step refit + trace on the same queue; wait before mutating shared buffers.
             wait_anim_trace(&cbs, &self.pending_as)?;
             self.profile_trace(&cbs);
+            if let Some(pass) = repair {
+                pass.finish(&acc_c, total_spp);
+            }
             return Ok(None);
         }
 
@@ -5583,7 +5605,7 @@ impl GpuAnimSession {
         wait_anim_trace(&cbs, &self.pending_as)?;
         let trace_end = cbs.iter().map(|cb| cb.GPUEndTime()).fold(0.0, f64::max);
         self.profile_trace(&cbs);
-        let denoised_opt = if denoise && w >= 4 && h >= 4 {
+        let denoised_opt = if denoise && !separate_filter && w >= 4 && h >= 4 {
             let inputs = crate::metal_nn::Inputs {
                 color: &acc_c,
                 albedo: &acc_a,
@@ -5882,3 +5904,6 @@ mod moving_glass_tests {
         }
     }
 }
+
+#[path = "metal_temporal.rs"]
+pub(crate) mod temporal;
