@@ -7,7 +7,7 @@ from pathlib import Path
 
 import numpy as np
 import OpenEXR
-from compare import channel_scores
+from compare import channel_scores, composite_scores
 from composite import (
     Unsupported,
     blur,
@@ -186,6 +186,17 @@ class Layers(unittest.TestCase):
         self.assertEqual(rows[1]["n"], 1)
         self.assertEqual(rows[1]["mae"], 0.5)
         self.assertEqual(rows[0]["mae"], 0.5)
+
+    def test_composite_prefix_and_dark_rgb(self):
+        base = np.array([[[0.01, 0.01, 0.01, 1.0]]])
+        black = np.array([[[0.0, 0.0, 0.0, 1.0]]])
+        key = "Composite A.Combined"
+        rows = list(channel_scores({key: black}, {key: base, "Composite.Combined": base}))
+        self.assertEqual([r["pass_name"] for r in rows], [key, key + ".RGB", key + ".A"])
+        rgba, rgb, alpha = composite_scores("Composite.native", black, base)
+        self.assertLess(rgba["nrmse"], 0.02)
+        self.assertEqual(rgb["nrmse"], 1.0)
+        self.assertEqual(alpha["nrmse"], 0.0)
 
     def test_neutral_color_filters(self):
         rgb = np.array([[[0.001, 0.24, 3.0]]])

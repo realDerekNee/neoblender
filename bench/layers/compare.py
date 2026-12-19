@@ -32,7 +32,7 @@ def metrics(actual, ref):
 
 def channel_scores(native, cycles):
     for name, b in sorted(cycles.items()):
-        if name.startswith("Composite") or name == "":
+        if name in ("Composite.Combined", ""):
             continue
         if name not in native:
             yield {"pass_name": name, "status": "missing"}
@@ -67,6 +67,14 @@ def channel_scores(native, cycles):
                 yield row(".A", a[..., 3:], b[..., 3:])
 
 
+def composite_scores(name, actual, ref):
+    # A large constant alpha can conceal an error in dark RGB.
+    for suffix, axes in [("", slice(None)), (".RGB", slice(3)), (".A", slice(3, 4))]:
+        if suffix == ".A" and ref.shape[-1] != 4:
+            continue
+        yield dict(pass_name=name + suffix, status="compared", **metrics(actual[..., axes], ref[..., axes]))
+
+
 def sheet(path, items):
     images = []
     for title, x in items:
@@ -92,18 +100,35 @@ def score(folder, native=None):
     seen = Counter()
     replay = composite(g, cycles, seen)
     write_exr(folder / "replay.exr", {"Composite.Combined": replay})
-    rows = [dict(pass_name="Composite.same-input", status="compared", **metrics(replay, ref))]
+    rows = list(composite_scores("Composite.same-input", replay, ref))
     items = [
         ("Blender composite", ref),
         ("Neo graph / Cycles inputs", replay),
-        ("Absolute error x4", abs(ref - replay) * 4),
+        ("Graph-only error x4", abs(ref - replay) * 4),
     ]
     if native:
         out = read_exr(native)
         rows.extend(channel_scores(out, cycles))
         full = out["Composite.Combined"]
-        rows.append(dict(pass_name="Composite.native", status="compared", **metrics(full, ref)))
+        rows.extend(composite_scores("Composite.native", full, ref))
         items.insert(0, ("Neo Metal + Neo graph", full))
+        items.insert(2, ("End-to-end error x4", abs(ref - full) * 4))
+        names = [l["name"] + ".Combined" for l in g["layers"] if l["enabled"]]
+        if all(n in cycles and n in out and cycles[n].shape == out[n].shape for n in names) and names:
+
+            def column(images):
+                return np.concatenate([images[n] for n in names], axis=0)
+
+            neo, base = column(out), column(cycles)
+            sheet(
+                folder / "layers.png",
+                [
+                    ("Neo Metal", neo),
+                    ("Blender Cycles", base),
+                    ("RGB error x4", abs(neo - base) * 4),
+                    ("Alpha error x4", np.repeat(abs(neo[..., 3:] - base[..., 3:]) * 4, 3, axis=-1)),
+                ],
+            )
     sheet(folder / "compare.png", items)
     with (folder / "scores.csv").open("w", newline="") as f:
         writer = csv.DictWriter(
