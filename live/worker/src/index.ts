@@ -32,6 +32,8 @@ async function same(a: string, b: string) {
 const ID = /^[A-Za-z0-9]{12,40}$/;
 const MAX_FRAME = 16 * 1024 * 1024; // one engine frame (a path-traced render is ~0.2–2 MB)
 const MAX_HISTORY = 64 * 1024 * 1024; // what a late joiner is sent; a Durable Object has 128 MB
+const ROW = 1_900_000; // stored frames are cut into rows under SQLite's 2 MB limit
+const KEEP = 30 * 24 * 3600_000; // a room (link and session) is deleted 30 days after its last frame
 
 const token = (n: number) => {
   const abc = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789";
@@ -83,13 +85,20 @@ export class Room {
   bytes = 0;
   up: WebSocket | null = null;
   viewers = new Set<WebSocket>();
+  next = 0; // the next frame's number in storage
+  alarmAt = 0;
 
-  constructor(private state: DurableObjectState) {}
+  // The session also lives in the room's own storage (SQLite), so it outlasts the object being evicted from
+  // memory: an agent that pauses with nobody watching, or a link opened after the agent has finished.
+  constructor(private state: DurableObjectState) {
+    state.blockConcurrencyWhile(async () => this.load());
+  }
 
   async fetch(req: Request): Promise<Response> {
     const url = new URL(req.url);
     if (url.pathname === "/init") {
       await this.state.storage.put("key", await req.text());
+      this.keep();
       return new Response("ok");
     }
     const key = (await this.state.storage.get<string>("key")) ?? null;
@@ -143,6 +152,7 @@ export class Room {
     if (this.bytes + data.byteLength <= MAX_HISTORY) {
       this.history.push(data);
       this.bytes += data.byteLength;
+      this.store(data);
     }
     for (const v of this.viewers) send(v, data);
   }
@@ -150,6 +160,56 @@ export class Room {
   private clear() {
     this.history = [];
     this.bytes = 0;
+    this.state.storage.sql.exec("DELETE FROM frames");
+  }
+
+  private load() {
+    const sql = this.state.storage.sql;
+    sql.exec("CREATE TABLE IF NOT EXISTS frames (n INTEGER NOT NULL, part INTEGER NOT NULL, data BLOB NOT NULL, PRIMARY KEY (n, part))");
+    let n = -1;
+    let parts: Uint8Array[] = [];
+    const done = () => {
+      if (n < 0) return;
+      const m = new Uint8Array(parts.reduce((a, p) => a + p.byteLength, 0));
+      parts.reduce((o, p) => (m.set(p, o), o + p.byteLength), 0);
+      this.history.push(m.buffer);
+      this.bytes += m.byteLength;
+    };
+    for (const row of sql.exec("SELECT n, part, data FROM frames ORDER BY n, part")) {
+      if (row.n !== n) {
+        done();
+        n = row.n as number;
+        parts = [];
+      }
+      parts.push(new Uint8Array(row.data as ArrayBuffer));
+    }
+    done();
+    this.next = n + 1;
+  }
+
+  /** One frame into storage, in pieces under SQLite's 2 MB row limit. */
+  private store(data: ArrayBuffer) {
+    const n = this.next++;
+    for (let o = 0, part = 0; o < data.byteLength; o += ROW, part++) {
+      this.state.storage.sql.exec("INSERT INTO frames (n, part, data) VALUES (?, ?, ?)", n, part, data.slice(o, o + ROW));
+    }
+    this.keep();
+  }
+
+  /** A room (its link and session) is deleted KEEP after its last frame. */
+  private keep() {
+    const now = Date.now();
+    if (now - this.alarmAt < 3600_000) return;
+    this.alarmAt = now;
+    this.state.storage.setAlarm(now + KEEP);
+  }
+
+  async alarm() {
+    for (const v of this.viewers) v.close(4004, "this room has expired");
+    this.up?.close(4004, "this room has expired");
+    this.history = [];
+    this.bytes = 0;
+    await this.state.storage.deleteAll();
   }
 
   private admit(ws: WebSocket) {

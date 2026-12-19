@@ -22,6 +22,7 @@ use std::collections::HashSet;
 use std::hash::{Hash, Hasher};
 use std::io::{Read, Write};
 use std::net::TcpStream;
+use std::path::Path;
 use std::sync::mpsc::{sync_channel, Receiver, SyncSender, TrySendError};
 use std::thread::JoinHandle;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -32,6 +33,8 @@ const SHARE_HOST: &str = "https://neoblender.flowith.io";
 /// A one-shot CLI call reuses its folder's room this long, so one link follows a whole task.
 const ROOM_REUSE: Duration = Duration::from_secs(12 * 3600);
 const TEXT_LIMIT: usize = 6000;
+/// A saved still larger than this is not sent (the room refuses frames over 16 MB).
+const MAX_PHOTO: u64 = 12 * 1024 * 1024;
 
 pub fn now_ms() -> f64 {
     SystemTime::now()
@@ -170,7 +173,12 @@ impl LiveTap {
     }
 
     /// One-shot commands (CLI eval) exit right after the call: wait up to `limit` for the frame to leave.
+    /// Dropping the tap does the same with 300 ms, so frames already queued still leave on an early return.
     pub fn finish(mut self, limit: Duration) {
+        self.flush(limit);
+    }
+
+    fn flush(&mut self, limit: Duration) {
         // A shared room is across the internet: give the last frame time to arrive.
         let limit = if self.view.is_some() {
             limit.max(Duration::from_secs(10))
@@ -304,6 +312,31 @@ impl LiveTap {
     }
 }
 
+impl Drop for LiveTap {
+    fn drop(&mut self) {
+        self.flush(Duration::from_millis(300));
+    }
+}
+
+/// The picture a render call wrote to its `out` file, for watchers: path-traced, Cycles and EEVEE stills only
+/// (viewport previews stay the agent's own glances). Read after the call; `None` when there is none.
+pub fn photo_file(args: &Value) -> Option<Vec<u8>> {
+    let mode = args.get("mode").and_then(|m| m.as_str())?;
+    if !matches!(mode, "pathtrace" | "cycles" | "eevee") {
+        return None;
+    }
+    photo_at(Path::new(args.get("out").and_then(|o| o.as_str())?))
+}
+
+/// A PNG or JPEG still on disk, if it is one and not huge.
+pub fn photo_at(path: &Path) -> Option<Vec<u8>> {
+    let ext = path.extension()?.to_str()?.to_ascii_lowercase();
+    if !matches!(ext.as_str(), "png" | "jpg" | "jpeg") || std::fs::metadata(path).ok()?.len() > MAX_PHOTO {
+        return None;
+    }
+    std::fs::read(path).ok()
+}
+
 /// Mesh section, compressed: vertices welded and quantised to 16 bits in the mesh's box, triangles as
 /// zigzag-delta varints, the whole section deflated. Normals are rebuilt by the viewer from `smooth`
 /// (authored normals travel as f32). `NEOBLENDER_LIVE_RAW=1`: the plain f32/u32 layout instead.
@@ -409,9 +442,12 @@ fn encode(mut job: Job, raw: bool) -> Vec<u8> {
         }
         // Viewers get a progressive JPEG (about a tenth of the PNG; it also develops in as it arrives).
         // The agent's own file stays PNG. Raw mode or a failed conversion sends the PNG unchanged.
-        let jpg = if raw { None } else { png_to_jpeg(png, 88) };
+        // A JPEG the agent saved itself goes as it is.
+        let is_jpeg = png.starts_with(&[0xFF, 0xD8, 0xFF]);
+        let jpg = if raw || is_jpeg { None } else { png_to_jpeg(png, 88) };
         let (bytes, ty) = match &jpg {
             Some(j) => (j.as_slice(), "image/jpeg"),
+            None if is_jpeg => (png.as_slice(), "image/jpeg"),
             None => (png.as_slice(), "image/png"),
         };
         job.header["image"] = json!({"off": blobs.len(), "len": bytes.len(), "type": ty, "png": png.len()});

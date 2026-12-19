@@ -606,17 +606,25 @@ export class Theatre {
         }
       }
     }
-    // Hero: parts whose centres sit in the middle of the subject (horizontally); long outriders are left out.
+    // Hero: the parts in the middle of the subject (horizontally), plus compact parts further out (a lamp's
+    // base and shade, a chair's legs); long thin outriders (a strap, its stitching, a cable) and specks are
+    // left out. With nothing in the middle yet, the whole subject.
     this.heroBox.makeEmpty();
     const sc = this.subjectBox.getCenter(new THREE.Vector3());
     const ss = this.subjectBox.getSize(new THREE.Vector3());
-    const reach = Math.max(ss.x, ss.z) * 0.22;
+    const span = Math.max(ss.x, ss.z);
+    const reach = span * 0.22;
+    const outer = new THREE.Box3();
     for (const p of this.parts.values()) {
       const c = p.box.getCenter(new THREE.Vector3());
       const s3 = p.box.getSize(new THREE.Vector3());
-      if (Math.hypot(c.x - sc.x, c.z - sc.z) <= reach && Math.max(s3.x, s3.z) < Math.max(ss.x, ss.z) * 0.6 && this.subjectBox.containsPoint(c)) this.heroBox.union(p.box);
+      const long = Math.max(s3.x, s3.z);
+      if (long >= span * 0.6 || !this.subjectBox.containsPoint(c)) continue;
+      if (Math.hypot(c.x - sc.x, c.z - sc.z) <= reach) this.heroBox.union(p.box);
+      else if (long <= Math.min(s3.x, s3.z) * 2.5 && long >= span * 0.08) outer.union(p.box);
     }
     if (this.heroBox.isEmpty()) this.heroBox.copy(this.subjectBox);
+    else this.heroBox.union(outer);
     this.fitGround();
     this.attend(focusIds.length ? focusIds : [], animate);
   }

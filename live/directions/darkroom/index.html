@@ -64,6 +64,9 @@ header b { color: var(--ink); font-weight: 600; letter-spacing: .02em; text-tran
 .photo img { width: 100%; height: 100%; object-fit: cover; filter: brightness(.2) contrast(1.4) blur(6px); transition: filter 3.2s cubic-bezier(.2,.7,.2,1); }
 .photo.on img { filter: none; }
 .photo .m { position: absolute; left: 34px; top: 64px; font: 500 11px var(--mono); letter-spacing: .12em; color: rgba(255,255,255,.6); text-transform: uppercase; }
+/* Tall screens: the whole picture across the width, not a crop of its middle; the line under the ops counter. */
+@media (max-aspect-ratio: 4/5) { .photo img { object-fit: contain; } }
+@media (max-width: 640px) { .photo .m { left: 22px; right: 20px; top: max(86px, calc(env(safe-area-inset-top) + 68px)); font-size: 10px; } }
 
 @media (max-width: 640px) {
   header { top: max(18px, env(safe-area-inset-top)); left: 22px; right: 20px; }

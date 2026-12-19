@@ -721,7 +721,10 @@ fn cmd_eval_scene(args: &[String], ir: Option<neoblender_ir::Scene>) -> Result<(
         session.eval_script(&src, true).map_err(|e| format!("DSL: {e}"))?
     };
     let eval_ms = t_eval.elapsed().as_secs_f64() * 1000.0;
-    if let Some(mut tap) = live::LiveTap::from_env_cli() {
+    // Watchers get the scene as soon as it is built, then each path-traced / Cycles / EEVEE still once it is
+    // written (at the end of this command).
+    let mut live_tap = live::LiveTap::from_env_cli();
+    if let Some(tap) = live_tap.as_mut() {
         let code = match script_path.as_deref() {
             Some(p) if p != "-" => std::fs::read_to_string(p).unwrap_or_default(),
             _ => String::new(),
@@ -741,8 +744,9 @@ fn cmd_eval_scene(args: &[String], ir: Option<neoblender_ir::Scene>) -> Result<(
             },
             &session.scene,
         );
-        tap.finish(std::time::Duration::from_millis(300));
     }
+    // When the outputs (and so any still) started: a still's frame says how long it took.
+    let t_outputs = live::now_ms();
     let eval_frame_num = frame.unwrap_or(session.scene.timeline.start_frame as f64);
 
     if do_lint {
@@ -1126,6 +1130,33 @@ fn cmd_eval_scene(args: &[String], ir: Option<neoblender_ir::Scene>) -> Result<(
         }
     }
 
+    if let Some(mut tap) = live_tap {
+        let stills = [
+            ("pathtrace", &pathtrace_out, pt_samples),
+            ("cycles", &cycles_out, blender_samples),
+            ("eevee", &eevee_out, blender_samples),
+        ];
+        for (mode, out, spp) in stills {
+            let Some(p) = out.as_deref() else { continue };
+            let Some(photo) = live::photo_at(Path::new(p)) else {
+                continue;
+            };
+            let args = serde_json::json!({"mode": mode, "width": width, "height": height, "samples": spp, "out": p});
+            tap.emit(
+                live::Call {
+                    iface: "cli",
+                    tool: "render",
+                    args: &args,
+                    ok: true,
+                    text: "",
+                    t_call: t_outputs,
+                    image: Some(&photo),
+                },
+                &session.scene,
+            );
+        }
+        tap.finish(std::time::Duration::from_millis(300));
+    }
     if json_out {
         report_field("total_ms", serde_json::json!(t_total.elapsed().as_secs_f64() * 1000.0));
     } else {

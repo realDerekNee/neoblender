@@ -11,7 +11,8 @@ export function connectRoom(id: string, host: string, onFrame: (f: Frame) => voi
   let closed = false;
   let queue: Promise<void> = Promise.resolve();
   const joins: RoomJoin[] = ((globalThis as any).__roomJoins = (globalThis as any).__roomJoins ?? []);
-  const proto = location.protocol === "https:" ? "wss" : "ws";
+  // A room on another host (?roomHost=neoblender.flowith.io from a local page) is still behind TLS.
+  const proto = location.protocol === "https:" || !/^(localhost|127\.|\[::1\])/.test(host) ? "wss" : "ws";
   const open = () => {
     const join: RoomJoin = { openAt: performance.now(), frames: 0, bytes: 0 };
     let inHistory = true;

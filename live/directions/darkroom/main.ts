@@ -1,7 +1,7 @@
 // Direction A · Darkroom. The agent's attention is a beam of light: each part is traced in light, then
 // develops into steel, gold and sapphire under the spot, and the camera works like a watch commercial.
 import * as THREE from "three";
-import { direct, typeInto, dsl, opLine, titleOf, focusOf } from "../../client/director";
+import { direct, typeInto, dsl, opLine, titleOf, sayOf, focusOf, lookedAt, isPhoto } from "../../client/director";
 import { Mark, AGENTS } from "./marks";
 import type { Look } from "../../client/theatre";
 import type { Step } from "../../client/live";
@@ -126,12 +126,13 @@ const app = direct($("c") as HTMLCanvasElement, { light, dark }, {
       camNote = { ...cam, name, agent: step.agent, t0: performance.now() };
     }
     if (step.thought) lastThought.set(step.agent, step.thought);
-    caption(step.agent, String(step.index).padStart(2, "0"), titleOf(h), step.thought ?? lastThought.get(step.agent) ?? titleOf(h));
+    caption(step.agent, String(step.index).padStart(2, "0"), titleOf(h), step.thought ?? lastThought.get(step.agent) ?? sayOf(h));
     $("op").innerHTML = dsl(opLine(h));
     [...$("time").children].forEach((b, j) => (b.className = j === i ? "cur" : j < i ? "on" : ""));
-    // The agent's mark goes to what it just made; light, renders: above the whole thing.
+    // The agent's mark goes to what it just made or is measuring; light, renders: above the whole thing.
     const sp = mark(step.agent);
-    const ids = focusOf(step);
+    const made = focusOf(step);
+    const ids = made.length ? made : lookedAt(h).filter((id) => app.view.parts.has(id));
     const box = ids.length ? app.view.boxOf(ids) : app.view.subjectBox.clone();
     if (!box.isEmpty()) {
       const top = box.getCenter(new THREE.Vector3()).setY(box.max.y);
@@ -145,9 +146,9 @@ const app = direct($("c") as HTMLCanvasElement, { light, dark }, {
       tagMs.set(step.agent, { text: ms < 1 ? `${ms.toFixed(1)} ms` : `${ms.toFixed(0)} ms`, until: performance.now() + 1100 });
     }
     if (h.tool === "nb_render" || h.tool === "render") {
-      // Only a path-traced picture develops on screen; the engine's viewport previews (grids, axes, CAM/QUAD
-      // labels) are the agent's own glances and stay off stage.
-      if (step.call.imageUrl && (h.args?.mode ?? "pathtrace") === "pathtrace") develop(step);
+      // Only a finished picture (path trace, Cycles, EEVEE) develops on screen; the engine's viewport previews
+      // (grids, axes, CAM/QUAD labels) are the agent's own glances and stay off stage.
+      if (step.call.imageUrl && isPhoto(h)) develop(step);
     } else photo.classList.remove("on");
   },
   onCheck(kind, a, b, text) {
@@ -204,7 +205,8 @@ function develop(step: Step) {
   (photo.querySelector("img") as HTMLImageElement).src = step.call.imageUrl!;
   const h = step.call.h;
   const a = h.args ?? {};
-  $("pm").textContent = ["Path traced", a.width && a.height ? `${a.width}×${a.height}` : "", a.samples ? `${a.samples} spp` : "", h.t_call ? `${((h.t_emit - h.t_call) / 1000).toFixed(1)} s` : ""].filter(Boolean).join(" · ");
+  const how = a.mode === "cycles" ? "Cycles" : a.mode === "eevee" ? "EEVEE" : "Path traced";
+  $("pm").textContent = [how, a.width && a.height ? `${a.width}×${a.height}` : "", a.samples ? `${a.samples} spp` : "", h.t_call ? `${((h.t_emit - h.t_call) / 1000).toFixed(1)} s` : ""].filter(Boolean).join(" · ");
   setTimeout(() => photo.classList.add("on"), 400);
 }
 photo.onclick = () => photo.classList.remove("on");

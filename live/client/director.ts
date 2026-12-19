@@ -101,10 +101,13 @@ export function direct(canvas: HTMLCanvasElement, looks: { light: Look; dark: Lo
     }
   });
 
+  let thoughts = false; // sessions without a thought channel (MCP, CLI) hold on the call itself
   const push = (f: Frame) => {
     if (frozen) return;
     sess.push(f);
-    if (holdAt !== null && f.h.kind === "note" && (f.h.type === "thought" ? sess.steps.length >= holdAt : f.h.type === "done")) {
+    if (f.h.type === "thought") thoughts = true;
+    const atStep = f.h.kind === "note" ? (f.h.type === "thought" ? sess.steps.length >= holdAt! : f.h.type === "done") : f.h.kind === "call" && !thoughts && sess.steps.length >= holdAt!;
+    if (holdAt !== null && atStep) {
       frozen = true;
       fast = false;
       const hold = params.get("hold");
@@ -212,22 +215,53 @@ export function dsl(src: string): string {
     .replace(/\|/g, '<span class="p">|</span>');
 }
 
+const isRender = (h: Header) => h.tool === "nb_render" || h.tool === "render";
+const isObserve = (h: Header) => h.tool === "nb_observe" || h.tool === "observe";
+/** A finished picture (path trace, Cycles, EEVEE), not one of the engine's viewport glances. */
+export const isPhoto = (h: Header) => isRender(h) && ["pathtrace", "cycles", "eevee"].includes(h.args?.mode ?? "pathtrace");
+const OBSERVE: Record<string, string> = { measure: "Measure", part: "Inspect", lint: "Lint", check: "Export check", expect: "Checks", compare: "Compare" };
+
 /** One readable line for a call: `case = cyl(0.02, 0.0085, …)`. Long point lists collapse to `[…]`. */
 export function opLine(h: Header, max = 140): string {
-  if (h.tool === "nb_render") return `nb_render(pathtrace, ${h.args?.width}×${h.args?.height}, ${h.args?.samples} spp)`;
-  if (h.args?.preview) return `nb_eval(preview="${h.args.preview}")`;
-  const code: string = (h.args?.code ?? "").replace(/^units\("m"\)\n/, "");
+  const a = h.args ?? {};
+  if (isRender(h)) {
+    const size = a.width && a.height ? `${a.width}×${a.height}` : "";
+    return `${h.tool}(${[a.mode ?? "pathtrace", size, a.samples ? `${a.samples} spp` : ""].filter(Boolean).join(", ")})`;
+  }
+  if (isObserve(h)) return `${h.tool}(${[a.mode ?? "delta", a.part, a.a, a.b].filter(Boolean).join(", ")})`;
+  if (a.preview) return `nb_eval(preview="${a.preview}")`;
+  const code: string = (a.code ?? "").replace(/^units\("m"\)\n/, "");
   const first = code.split("\n").find((l) => l.trim() && !l.startsWith("_")) ?? code.split("\n")[0] ?? "";
   const short = first.replace(/\[\([^\]]{40,}\]/g, "[…]");
   return short.length > max ? short.slice(0, max - 1) + "…" : short;
 }
 
+/** The parts a look names (a measurement's two parts, an inspected part): where the agent's cursor goes. */
+export function lookedAt(h: Header): string[] {
+  if (!isObserve(h)) return [];
+  const a = h.args ?? {};
+  return [a.part, a.a, a.b].filter((x): x is string => typeof x === "string" && !!x);
+}
+
+/** What a call does, in a few words, for the caption when the agent's own words are not streamed. */
+export function sayOf(h: Header): string {
+  if (isObserve(h)) {
+    const [x, y] = lookedAt(h);
+    const what = OBSERVE[h.args?.mode ?? ""] ?? "Look over the scene";
+    if (h.args?.mode === "measure") return x && y ? `Measure ${x} ↔ ${y}` : x ? `Measure ${x}` : "Cast a ray";
+    return x ? `${what} ${x}` : what;
+  }
+  if (isRender(h)) return isPhoto(h) ? "Render" : "Check the framing";
+  return titleOf(h);
+}
+
 export function titleOf(h: Header): string {
-  if (h.tool === "nb_render") return "Render";
+  if (isRender(h)) return isPhoto(h) ? "Render" : "Review";
+  if (isObserve(h)) return OBSERVE[h.args?.mode ?? ""] ?? "Look";
   if (h.args?.preview) return "Review";
   const code: string = h.args?.code ?? "";
   const names = [...code.matchAll(/^\s*([A-Za-z]\w*)\s*=/gm)].map((m) => m[1]);
   if (names.length) return [...new Set(names)].slice(0, 3).join(" · ");
   const fn = code.match(/^\s*([a-z_]+)\(/m);
-  return fn ? (fn[1] === "env" ? "Light" : fn[1]) : "call";
+  return fn ? (fn[1] === "env" ? "Light" : fn[1]) : (h.tool ?? "call").replace(/^nb_/, "");
 }

@@ -59,4 +59,4 @@ export function lapseDelays(hs: Header[], ts: number[]): number[] {
 }
 
 const isRender = (h: Header) => h.tool === "render" || h.tool === "nb_render";
-const isPhoto = (h: Header) => (h.args?.mode ?? "pathtrace") === "pathtrace";
+const isPhoto = (h: Header) => ["pathtrace", "cycles", "eevee"].includes(h.args?.mode ?? "pathtrace");

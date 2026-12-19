@@ -33,7 +33,7 @@ pub fn run_mcp_stdio() -> Result<(), String> {
     let mut announce = live
         .as_ref()
         .and_then(|t| t.view())
-        .map(|v| format!("Live view: anyone with this link can watch this NeoBlender session as it is built: {v}"));
+        .map(|v| format!("Live view: sharing is on (NEOBLENDER_LIVE=share), so anyone with this link can watch this NeoBlender session as it is built: {v} . Give the user this link."));
 
     for line_res in stdin.lock().lines() {
         let line = line_res.map_err(|e| format!("stdin read: {}", e))?;
@@ -197,6 +197,8 @@ fn live_call<'a>(name: &'a str, args: &'a Value, result: &Result<Vec<Value>, Str
                 .iter()
                 .find_map(|c| c.get("data").and_then(|d| d.as_str()))
                 .and_then(|b| base64::engine::general_purpose::STANDARD.decode(b).ok());
+            // A render saved to a file (`out`) shows nothing inline: watchers get the still from the file.
+            let image = image.or_else(|| (name == "nb_render").then(|| crate::live::photo_file(args)).flatten());
             (true, text, image)
         }
         Err(e) => (false, e.clone(), None),
