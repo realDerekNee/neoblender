@@ -4528,19 +4528,17 @@ kernel void adaptive_check(constant Params &P [[buffer(0)]], device const float4
                 || abs(normals[j].w/nj - z)>0.04f*max(abs(z),1e-6f);
         }
         if (P.sample_start+P.sample_count<P.adaptive_min_spp) {
-            // Avoid repeated shading in smooth dark or bright surrounds.
-            // Never infer a background from screen coordinates. Retain the
-            // pilot on midtones, bright highlights on dark surfaces, dark
-            // shadows on light receivers and all guide discontinuities.
-            // The extra early pass is too noisy to classify a bright
-            // surround. Reserve it for very dim, flat receivers. The
-            // existing dilation vetoes neighbours of highlights and edges.
+            // A low albedo or a nearly black pilot is not evidence of convergence.
+            // Test the two interleaved estimates and the second moment in relative
+            // units. A four-sample minimum avoids retiring an all-black two-ray
+            // pilot that simply missed a rare light path.
             bool dim_only=P.sample_start+P.sample_count==2u ||
                 (atomic_load_explicit(&limits[3],memory_order_relaxed)&2u)!=0u;
-            bool dark=dim_only ? maxc(a)<0.70f && maxc(c)<0.012f*n
-                               : maxc(a)<0.025f && maxc(c)<0.016f*n;
+            float lum=dot(c,float3(0.2126f,0.7152f,0.0722f));
+            bool consistent=n>=4.f && lum>0.f && all(d<=0.01f*c)
+                && sum[i].w*n<=1.0025f*lum*lum;
             bool bright=!dim_only && min(a.x,min(a.y,a.z))>0.7f && min(c.x,min(c.y,c.z))>0.50f*n;
-            own[i]=!detail && (dark || bright) ? 1u : 0u;
+            own[i]=!detail && (consistent || bright) ? 1u : 0u;
             return;
         }
         // A smooth dark receiver can carry a reflected image of a
