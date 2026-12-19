@@ -75,7 +75,10 @@ def sheet(path, rows, title, heads):
             x = 24 + j * (w + 14)
             assert im.height == h * scale
             board.paste(im, (x * scale + (w * scale - im.width) // 2, (y + 28) * scale))
-            text(x, y + h + 32, label, 15)
+            size = 15
+            while size > 8 and ImageFont.truetype(font, size * scale).getlength(label) > (w - 4) * scale:
+                size -= 1
+            text(x, y + h + 32, label, size)
     text(
         24,
         board.height // scale - 32,
@@ -117,6 +120,8 @@ def score(tag, ref, dest):
                 q = quality(img, refs[e])
                 m = stats.median(data["ms"][1:])
                 scores[e, data["spp"]] = (img, q, m, data)
+        if any((e, 32) not in scores for e in homes):
+            raise ValueError(f"missing 32-sample measurements for {name}")
         gate = scores["cycles", 32][1]
         best = {}
         for (e, spp), (img, q, m, data) in scores.items():
@@ -156,7 +161,7 @@ def score(tag, ref, dest):
                 n = max(s for engine, s in scores if engine == e)
             im, q, ms, _ = scores[e, n]
             flag = "" if e in best else "  未达标"
-            chosen.append((im, f"{n} spp   ·   {ms:.1f} ms   ·   {q[0]:.2f} dB{flag}"))
+            chosen.append((im, f"{n} spp · {ms:.1f} ms · {q[0]:.2f} dB{flag}"))
         a, b = [np.asarray(x.convert("RGB"), np.int16) for x in (refs["neo"], refs["cycles"])]
         delta = Image.fromarray(np.minimum(255, np.abs(a - b) * 3).astype("uint8"))
         chosen.append((delta, "两引擎参考图 RGB 绝对差 ×3"))

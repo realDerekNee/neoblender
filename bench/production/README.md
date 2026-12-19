@@ -30,12 +30,15 @@ python3 bench/production/run.py capture classroom monster flat fur --round r5 --
 python3 bench/production/run.py cycles classroom monster flat fur --round r5 --height 360 --passes 32
 python3 bench/production/run.py cycles classroom monster flat fur --round r5 --height 360 --passes 64r --chunks 16
 python3 bench/production/run.py neo classroom monster flat fur --round r5 --height 360 --passes 32,16
+python3 bench/production/run.py neo fur --round r5 --height 360 --passes 20
 python3 bench/production/run.py neo classroom flat monster --round r5 --height 360 --passes 64
 python3 bench/production/run.py neo classroom monster flat fur --round r5 --height 360 --passes 64r --chunks 16
 python3 bench/production/score.py r5 1024 target/reports
 ```
 
 Use fresh alphanumeric round names for different setups. If a round has no Cycles data, score.py uses the r1 Cycles set at the same dimensions. For the smaller comparison, omit --height (180 px), use 8,32,64 for the Cycles trials and 16,32,64 for NeoBlender. Rounds 2 through 4 used 8 × 256 raw samples for Cycles and 16 × 128 for NeoBlender. Round 4 additionally measured 20 samples for fur and 128,256 for both interiors. Round 1 used 256 raw samples and predates preparation and camera fixes. NB_PRODUCTION_ONESHOT=1 selects the legacy call path for diagnosis. It omits all prepared-only controls. Reproducing historical timings needs the corresponding historical code and capture.
+
+For an independent seed check, capture monster and fur into rounds check7 and check83 at height 360 and pass --seed 7 and --seed 83 respectively to both trial launchers. Keep the 1024-sample r5 references fixed. The extra runs use 32 samples for both Cycles scenes and for the NeoBlender monster, and 16 samples for NeoBlender fur. Run python3 bench/production/check_seeds.py target/reports to compare the three quality coordinates for each matched seed.
 
 Release tests include an ignored 16 × 16 Metal regression for clipping, retained textures, limits and cache eviction. Obtain the test binary from the cargo test output and run it with python3 bench/core/quiet.py NB_RENDER_CORE=1 followed by that path and --ignored prepared_textures_survive_eviction --test-threads=1.
 
