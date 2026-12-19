@@ -739,6 +739,7 @@ fn cmd_eval_scene(args: &[String], ir: Option<neoblender_ir::Scene>) -> Result<(
 
     let t_eval = Instant::now();
     let mut session = SceneSession::new();
+    let mut script_src: Option<String> = None;
     let (summary, _) = if let Some(scene) = ir {
         session.scene = scene;
         session.observe_delta()
@@ -754,7 +755,9 @@ fn cmd_eval_scene(args: &[String], ir: Option<neoblender_ir::Scene>) -> Result<(
             Some(p) => std::fs::read_to_string(p).map_err(|e| format!("read {}: {}", p, e))?,
         };
 
-        session.eval_script(&src, true).map_err(|e| format!("DSL: {e}"))?
+        let r = session.eval_script(&src, true).map_err(|e| format!("DSL: {e}"))?;
+        script_src = Some(src);
+        r
     };
     let eval_ms = t_eval.elapsed().as_secs_f64() * 1000.0;
     let eval_frame_num = frame.unwrap_or(session.scene.timeline.start_frame as f64);
@@ -1086,11 +1089,23 @@ fn cmd_eval_scene(args: &[String], ir: Option<neoblender_ir::Scene>) -> Result<(
             device,
             ..PathTraceOptions::default()
         };
-        let (sheet, cells, capture_ms) = studio_shots::light_sheet(&session.scene, eval_frame_num, &opts, 3)?;
+        // The capture: the script again with every light of each shot on (dormant ones too, such as the top-lit
+        // balance's overhead), so every balance relights from the one trace.
+        let (capture, specs) = match &script_src {
+            Some(src) => {
+                let mut cap = SceneSession::new();
+                cap.set_shot_capture(true);
+                cap.eval_script(src, true).map_err(|e| format!("DSL: {e}"))?;
+                let specs = cap.shot_specs();
+                (cap.scene, specs)
+            }
+            None => (session.scene.clone(), Vec::new()),
+        };
+        let (sheet, cells, capture_ms) = studio_shots::light_sheet(&capture, &specs, eval_frame_num, &opts, 3)?;
         sheet.save_png(Path::new(p))?;
         let list: Vec<serde_json::Value> = cells
             .iter()
-            .map(|(label, gains)| serde_json::json!({"label": label, "gains": gains}))
+            .map(|c| serde_json::json!({"label": c.label, "balance": c.balance, "gains": c.gains}))
             .collect();
         artifact(
             Path::new(p),
@@ -1098,9 +1113,9 @@ fn cmd_eval_scene(args: &[String], ir: Option<neoblender_ir::Scene>) -> Result<(
             serde_json::json!({"cells": list, "cell": [cw, ch], "spp": spp, "capture_ms": capture_ms, "ms": t.elapsed().as_secs_f64() * 1000.0}),
         );
         if !json_out {
-            let names: Vec<&str> = cells.iter().map(|(l, _)| l.as_str()).collect();
+            let names: Vec<&str> = cells.iter().map(|c| c.balance).collect();
             println!(
-                "LIGHTS {p}: {} from one trace ({}x{} each, {} spp) in {:.0}ms (capture {:.0}ms); keep one with MCP nb_render mode relight gains, or shot(..., key=)",
+                "LIGHTS {p}: {} from one trace ({}x{} each, {} spp) in {:.0}ms (capture {:.0}ms); keep one with shot(..., balance=\"<name>\")",
                 names.join(", "),
                 cw,
                 ch,

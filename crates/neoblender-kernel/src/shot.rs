@@ -61,6 +61,9 @@ pub struct ShotLight {
     pub stops: f64,
     /// Colour temperature; `None` is neutral white.
     pub kelvin: Option<f64>,
+    /// Off unless a light balance (`balance=`) turns it on: a light the preset's own look does not use, such as the
+    /// overhead `over` of the top-lit balance.
+    pub dormant: bool,
 }
 
 /// A designed set: camera, backdrop, lights, world and grade.
@@ -118,12 +121,24 @@ const fn light(
         size,
         stops,
         kelvin: None,
+        dormant: false,
     }
 }
 
 const fn warm(l: ShotLight, k: f64) -> ShotLight {
     ShotLight { kelvin: Some(k), ..l }
 }
+
+const fn dormant(l: ShotLight) -> ShotLight {
+    ShotLight { dormant: true, ..l }
+}
+
+/// A softbox over the subject on the camera side, close: faces toward the camera fall off from top to bottom (the
+/// top-lit balance). Off in the presets' own look.
+const OVER: ShotLight = dormant(light("over", 0.0, 78.0, 1.7, (1.0, 0.8), 2.0));
+/// A narrow softbox close on the key's side, a little above: faces fall off from one upper corner across to the
+/// other side (the low-key balance). Off in the presets' own look.
+const SIDE: ShotLight = dormant(light("side", -80.0, 20.0, 1.8, (0.5, 2.5), 1.0));
 
 const NO_LOOK: LookSettings = LookSettings {
     vignette: 0.0,
@@ -147,6 +162,8 @@ pub fn presets() -> &'static [ShotPreset] {
         light("strip_r", 110.0, 25.0, 4.0, (0.6, 6.0), 0.2),
         // A small soft kicker from the camera side so the face toward us reads.
         light("kicker", 25.0, 40.0, 5.0, (2.0, 2.0), -1.6),
+        OVER,
+        SIDE,
     ];
     const HERO_LIGHT: &[ShotLight] = &[
         // Top light almost straight down: the soft contact shadow under the subject.
@@ -171,6 +188,8 @@ pub fn presets() -> &'static [ShotPreset] {
         light("back", 180.0, 0.0, 2.2, (0.7, 1.0), 0.8),
         light("top", 180.0, 72.0, 4.0, (4.0, 3.0), -0.6),
         light("key", 55.0, 22.0, 4.5, (2.5, 3.0), -0.2),
+        OVER,
+        SIDE,
     ];
     const CINEMATIC: &[ShotLight] = &[
         warm(light("key", 55.0, 30.0, 4.5, (1.2, 1.2), 0.0), 3400.0),
@@ -178,6 +197,8 @@ pub fn presets() -> &'static [ShotPreset] {
         warm(light("fill", 5.0, 12.0, 5.0, (4.0, 3.0), -1.7), 5200.0),
         // A pool on the floor behind the subject: separation from the dark.
         warm(light("pool", 180.0, 60.0, 3.5, (3.0, 3.0), -1.4), 4200.0),
+        OVER,
+        SIDE,
     ];
     const LINEUP: &[ShotLight] = &[
         // A row seen from slightly above: a wide scrim on the far side for the gradient on every back, a top light for
@@ -189,6 +210,8 @@ pub fn presets() -> &'static [ShotPreset] {
         light("edge_r", 150.0, 18.0, 3.5, (0.6, 5.0), 1.0),
         light("strip_l", -100.0, 25.0, 4.5, (0.7, 5.0), 0.3),
         light("kicker", 25.0, 45.0, 5.0, (3.0, 2.0), -1.2),
+        OVER,
+        SIDE,
     ];
     const PRODUCT_LOOK: LookSettings = LookSettings {
         vignette: 0.1,
@@ -402,6 +425,11 @@ pub struct ShotSpec {
     /// `copies=`: the subject repeated side by side (a product line-up), `colors=` for each copy's main material.
     pub copies: u32,
     pub colors: Vec<[f32; 3]>,
+    /// `balance=`: a light balance over the preset's lights (`None` = the preset's own).
+    pub balance: Option<&'static LightBalance>,
+    /// Every light on at its preset power, dormant ones included and `balance=` ignored: the capture a light sheet
+    /// relights into every balance (`balance_gains`).
+    pub capture: bool,
 }
 
 /// How the shot's own camera frames the subject: from `angle` (azimuth / elevation, degrees, `cam(angle=)`
@@ -524,13 +552,156 @@ impl ShotSpec {
         format!("{}_backdrop", self.id)
     }
     pub fn light_ids(&self) -> Vec<String> {
-        self.preset
-            .lights
-            .iter()
-            .filter(|l| !self.dropped.iter().any(|d| d == l.role))
-            .map(|l| self.light_id(l.role))
-            .collect()
+        self.active_lights().map(|(l, _)| self.light_id(l.role)).collect()
     }
+    /// The preset's lights this shot puts in the scene, with each one's gain (linear RGB on its preset power): the
+    /// script's own same-id lights and lights the balance turns off are left out.
+    pub fn active_lights(&self) -> impl Iterator<Item = (&'static ShotLight, [f32; 3])> + '_ {
+        self.preset.lights.iter().filter(|l| !self.dropped.iter().any(|d| d == l.role)).filter_map(|l| {
+            let g = if self.capture {
+                [1.0; 3]
+            } else {
+                match self.balance {
+                    Some(b) => b.gain(l),
+                    None if l.dormant => [0.0; 3],
+                    None => [1.0; 3],
+                }
+            };
+            (g.iter().copied().fold(0.0f32, f32::max) > 0.0).then_some((l, g))
+        })
+    }
+}
+
+/// A light balance: gains on a preset's lights by role. Lights not listed keep their power; dormant lights not
+/// listed stay off. The same table drives `shot(..., balance=)` and the light sheet (`--lights`), so a cell picked
+/// on the sheet is one word in the script.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct LightBalance {
+    pub name: &'static str,
+    /// Caption on the light sheet.
+    pub label: &'static str,
+    pub gains: &'static [(&'static str, [f32; 3])],
+}
+
+impl LightBalance {
+    pub fn gain(&self, l: &ShotLight) -> [f32; 3] {
+        self.gains
+            .iter()
+            .find(|(r, _)| *r == l.role)
+            .map(|(_, g)| *g)
+            .unwrap_or(if l.dormant { [0.0; 3] } else { [1.0; 3] })
+    }
+}
+
+const fn g(v: f32) -> [f32; 3] {
+    [v, v, v]
+}
+
+/// Every light balance, in light-sheet order. Each reads as a different light at a glance, not a brighter or darker
+/// copy of the preset: low key turns the front lights off and keeps a soft light from one upper side and the edges
+/// (mostly dark, the product still readable), edges turns the faces down and the strips up (a rim-lit silhouette),
+/// top lights from close overhead so faces fall off from top to bottom.
+pub fn balances() -> &'static [LightBalance] {
+    const B: &[LightBalance] = &[
+        LightBalance {
+            name: "as_lit",
+            label: "as lit",
+            gains: &[],
+        },
+        LightBalance {
+            name: "low_key",
+            label: "low key",
+            gains: &[
+                ("side", g(0.25)),
+                ("strip_l", g(0.8)),
+                ("edge_l", g(0.8)),
+                ("strip_r", g(0.3)),
+                ("edge_r", g(0.3)),
+                ("key", g(0.0)),
+                ("top", g(0.0)),
+                ("kicker", g(0.0)),
+                ("fill", g(0.0)),
+            ],
+        },
+        LightBalance {
+            name: "edges",
+            label: "edges",
+            gains: &[
+                ("strip_l", g(3.0)),
+                ("strip_r", g(3.0)),
+                ("edge_l", g(3.0)),
+                ("edge_r", g(3.0)),
+                ("rim", g(2.5)),
+                ("key", g(0.12)),
+                ("top", g(0.2)),
+                ("kicker", g(0.0)),
+                ("fill", g(0.2)),
+            ],
+        },
+        LightBalance {
+            name: "top",
+            label: "top lit",
+            gains: &[
+                ("over", g(1.5)),
+                ("top", g(0.3)),
+                ("key", g(0.0)),
+                ("kicker", g(0.0)),
+                ("fill", g(0.0)),
+                ("strip_l", g(0.15)),
+                ("strip_r", g(0.15)),
+                ("edge_l", g(0.15)),
+                ("edge_r", g(0.15)),
+            ],
+        },
+        LightBalance {
+            name: "warm",
+            label: "warm",
+            gains: &[
+                ("key", [1.15, 0.92, 0.7]),
+                ("top", [1.1, 0.9, 0.72]),
+                ("fill", [1.1, 0.92, 0.75]),
+            ],
+        },
+        LightBalance {
+            name: "cool",
+            label: "cool",
+            gains: &[
+                ("key", [0.8, 0.92, 1.15]),
+                ("top", [0.82, 0.93, 1.12]),
+                ("strip_l", [0.8, 0.95, 1.2]),
+                ("strip_r", [0.8, 0.95, 1.2]),
+            ],
+        },
+    ];
+    B
+}
+
+/// A balance by name; spaces, hyphens and a few synonyms are accepted ("top lit", "low-key", "rim", "default").
+pub fn balance(name: &str) -> Option<&'static LightBalance> {
+    let n = name.trim().to_ascii_lowercase().replace([' ', '-'], "_");
+    let n = match n.as_str() {
+        "default" | "preset" | "none" | "aslit" => "as_lit",
+        "lowkey" | "dark" | "moody" => "low_key",
+        "rim" | "outline" | "silhouette" | "edge" => "edges",
+        "top_lit" | "toplit" | "overhead" => "top",
+        other => other,
+    };
+    balances().iter().find(|b| b.name == n)
+}
+
+pub fn balance_names() -> Vec<&'static str> {
+    balances().iter().map(|b| b.name).collect()
+}
+
+/// Gains that turn a light-sheet capture (`ShotSpec::capture`: every light of the preset at its own power) into
+/// `b`, keyed by the scene's light ids (`<shot id>_<role>`).
+pub fn balance_gains(spec: &ShotSpec, b: &LightBalance) -> std::collections::BTreeMap<String, [f32; 3]> {
+    spec.preset
+        .lights
+        .iter()
+        .filter(|l| !spec.dropped.iter().any(|d| d == l.role))
+        .map(|l| (spec.light_id(l.role), b.gain(l)))
+        .collect()
 }
 
 /// What a shot puts into the scene once the subject and camera are known.
@@ -613,7 +784,7 @@ pub fn resolve_shot(scene: &Scene, ev: &EvaluatedFrame, spec: &ShotSpec) -> Resu
     let key_sign = if spec.key_right { 1.0 } else { -1.0 };
 
     let mut lights = Vec::with_capacity(p.lights.len());
-    for l in p.lights.iter().filter(|l| !spec.dropped.iter().any(|d| d == l.role)) {
+    for (l, gain) in spec.active_lights() {
         let dir = rig_direction(toward, right, l.azimuth_deg * key_sign, l.elevation_deg);
         let d = l.dist * radius;
         let position = center + dir * d;
@@ -634,6 +805,10 @@ pub fn resolve_shot(scene: &Scene, ev: &EvaluatedFrame, spec: &ShotSpec) -> Resu
         }
         let color = l.kelvin.map(blackbody_rgb).unwrap_or([1.0; 3]);
         let e = p.key_irradiance * 2f64.powf(l.stops + spec.key_stops) / luminance(color).max(1e-6);
+        // The balance's gain: its largest channel scales the power, the rest tints the colour (colours stay <= 1).
+        let gmax = gain.iter().copied().fold(0.0f32, f32::max);
+        let color = [0, 1, 2].map(|i| color[i] * gain[i] / gmax);
+        let e = e * gmax as f64;
         let kind = LightKind::Area {
             position: position.to_array(),
             target: target.to_array(),

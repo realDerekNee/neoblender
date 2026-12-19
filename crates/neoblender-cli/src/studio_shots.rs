@@ -184,94 +184,62 @@ pub fn prefer_core_for(scene: &neoblender_ir::Scene) {
     }
 }
 
-/// Light balances shown by `--lights`: (label, group-name prefix -> RGB gain). A prefix matches every group whose
-/// name ends with it (`key` matches `shot_key`), so the same table works for any shot id; groups a scene lacks are
-/// skipped.
-const BALANCES: &[(&str, &[(&str, [f32; 3])])] = &[
-    ("as lit", &[]),
-    (
-        "low key",
-        &[
-            ("key", [0.45, 0.45, 0.45]),
-            ("top", [0.5, 0.5, 0.5]),
-            ("kicker", [0.3, 0.3, 0.3]),
-        ],
-    ),
-    (
-        "edges",
-        // Edge light carries the picture: the face lights almost off so the faces fall dark, the strips up, so only
-        // the outline and the frame stay bright (a rim-lit silhouette).
-        &[
-            ("strip_l", [3.0, 3.0, 3.0]),
-            ("strip_r", [3.0, 3.0, 3.0]),
-            ("edge_l", [3.0, 3.0, 3.0]),
-            ("edge_r", [3.0, 3.0, 3.0]),
-            ("rim", [2.5, 2.5, 2.5]),
-            ("key", [0.12, 0.12, 0.12]),
-            ("top", [0.2, 0.2, 0.2]),
-            ("kicker", [0.0, 0.0, 0.0]),
-            ("fill", [0.2, 0.2, 0.2]),
-        ],
-    ),
-    ("top lit", &[("top", [2.2, 2.2, 2.2]), ("key", [0.55, 0.55, 0.55])]),
-    (
-        "warm",
-        &[
-            ("key", [1.15, 0.92, 0.7]),
-            ("top", [1.1, 0.9, 0.72]),
-            ("fill", [1.1, 0.92, 0.75]),
-        ],
-    ),
-    (
-        "cool",
-        &[
-            ("key", [0.8, 0.92, 1.15]),
-            ("top", [0.82, 0.93, 1.12]),
-            ("strip_l", [0.8, 0.95, 1.2]),
-            ("strip_r", [0.8, 0.95, 1.2]),
-        ],
-    ),
-];
-
-/// One trace, several light balances: the scene captured once by light group, then relit per balance and laid out
-/// in a grid with the labels under each picture. Returns the sheet and, per cell, its label and the gains used.
+/// One trace, every light balance (`neoblender_kernel::shot::balances`): the scene captured once by light group,
+/// then relit per balance and laid out in a grid with the labels under each picture. `capture` is the script
+/// evaluated with [`SceneSession::set_shot_capture`] (every light of each shot on at its preset power, dormant ones
+/// included) and `specs` its shots; without shots, a balance's roles match lights whose id ends with `_<role>`.
+/// Returns the sheet and, per cell, its label, balance name and the gains used.
 pub fn light_sheet(
-    scene: &neoblender_ir::Scene,
+    capture: &neoblender_ir::Scene,
+    specs: &[neoblender_kernel::shot::ShotSpec],
     frame: f64,
     opts: &PathTraceOptions,
     cols: u32,
-) -> Result<
-    (
-        ImageBuffer,
-        Vec<(String, std::collections::BTreeMap<String, [f32; 3]>)>,
-        f64,
-    ),
-    String,
-> {
+) -> Result<(ImageBuffer, Vec<SheetCell>, f64), String> {
+    use neoblender_kernel::shot;
     let t = std::time::Instant::now();
-    let ev = evaluate_frame(scene, frame);
-    let f = neoblender_render::render_hdr(scene, &ev, opts)?;
+    let ev = evaluate_frame(capture, frame);
+    let f = neoblender_render::render_hdr(capture, &ev, opts)?;
     let capture_ms = t.elapsed().as_secs_f64() * 1000.0;
-    let groups: Vec<String> = f.groups.keys().cloned().collect();
     let (cw, ch) = (opts.width, opts.height);
-    let cols = cols.clamp(1, BALANCES.len() as u32);
-    let rows = (BALANCES.len() as u32).div_ceil(cols);
+    let all = shot::balances();
+    let cols = cols.clamp(1, all.len() as u32);
+    let rows = (all.len() as u32).div_ceil(cols);
     const LABEL: u32 = 22;
     let mut sheet = ImageBuffer::new(cols * cw, rows * (ch + LABEL), [18, 18, 20, 255]);
     let mut cells = Vec::new();
-    for (i, (label, table)) in BALANCES.iter().enumerate() {
+    for (i, b) in all.iter().enumerate() {
         let mut gains = std::collections::BTreeMap::new();
-        for (suffix, g) in table.iter() {
-            for name in groups.iter().filter(|n| n.ends_with(suffix)) {
-                gains.insert(name.clone(), *g);
+        if specs.is_empty() {
+            for (role, g) in b.gains {
+                let suffix = format!("_{role}");
+                for name in f.groups.keys().filter(|n| n.ends_with(&suffix)) {
+                    gains.insert(name.clone(), *g);
+                }
+            }
+        } else {
+            for spec in specs {
+                gains.extend(shot::balance_gains(spec, b));
             }
         }
+        gains.retain(|k, _| f.groups.contains_key(k));
         let (hdr, _) = f.relight(&gains)?;
-        let img = f.display(&hdr, scene, opts.view, opts.exposure)?;
+        let img = f.display(&hdr, capture, opts.view, opts.exposure)?;
         let (cx, cy) = ((i as u32 % cols) * cw, (i as u32 / cols) * (ch + LABEL));
         sheet.blit(&img, cx, cy);
-        sheet.draw_text_5x7(cx as i32 + 8, (cy + ch + 6) as i32, label, [230, 230, 235, 255], 2);
-        cells.push((label.to_string(), gains));
+        sheet.draw_text_5x7(cx as i32 + 8, (cy + ch + 6) as i32, b.label, [230, 230, 235, 255], 2);
+        cells.push(SheetCell {
+            label: b.label,
+            balance: b.name,
+            gains,
+        });
     }
     Ok((sheet, cells, capture_ms))
+}
+
+/// One cell of a light sheet: `balance` is what `shot(..., balance=)` takes for the same light.
+pub struct SheetCell {
+    pub label: &'static str,
+    pub balance: &'static str,
+    pub gains: std::collections::BTreeMap<String, [f32; 3]>,
 }

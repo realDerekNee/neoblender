@@ -323,6 +323,9 @@ pub struct SceneSession {
     /// line of that `env` call, for errors raised after the script.
     sky_sun: Option<String>,
     sky_line: usize,
+    /// Shots put every light of their preset in at its own power, dormant ones included and `balance=` ignored: the
+    /// capture a light sheet relights into each balance ([`Self::set_shot_capture`]).
+    shot_capture: bool,
 }
 
 /// A `light_sun` placed by place and time; see [`SceneSession::settle_sun_and_sky`].
@@ -410,7 +413,26 @@ impl SceneSession {
             geo_suns: BTreeMap::new(),
             sky_sun: None,
             sky_line: 0,
+            shot_capture: false,
         }
+    }
+
+    /// Light-sheet capture: shots evaluated after this put every preset light in at its own power (dormant ones
+    /// included, `balance=` ignored); [`Self::shot_specs`] with `neoblender_kernel::shot::balance_gains` gives each
+    /// balance's gains on that capture.
+    pub fn set_shot_capture(&mut self, on: bool) {
+        self.shot_capture = on;
+    }
+
+    /// The shots of the scene, in call order.
+    pub fn shot_specs(&self) -> Vec<neoblender_kernel::shot::ShotSpec> {
+        self.managed_lights
+            .iter()
+            .filter_map(|m| match m {
+                ManagedLight::Shot { spec, .. } => Some((**spec).clone()),
+                _ => None,
+            })
+            .collect()
     }
 
     /// Warnings collected since the last reset (e.g. what `load()` could not import), in order.
@@ -647,6 +669,7 @@ impl SceneSession {
             let mut fresh = SceneSession::new();
             fresh.snapshots = std::mem::take(&mut self.snapshots);
             fresh.last_summary = self.last_summary.clone();
+            fresh.shot_capture = self.shot_capture;
             std::mem::replace(self, fresh)
         } else if appearance {
             // None of these operations can touch geometry or helper variables. Retain those

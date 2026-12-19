@@ -7,12 +7,12 @@ use neoblender_kernel::shot::{self, Backdrop, ShotFraming, ShotSpec};
 
 const ARGS: &[&str] = &[
     "preset", "subject", "angle", "lens", "fill", "backdrop", "color", "key", "side", "dof", "fstop", "cam", "id",
-    "look", "bloom", "exposure", "view", "aspect", "copies", "colors",
+    "look", "bloom", "exposure", "view", "aspect", "copies", "colors", "balance",
 ];
 
 impl SceneSession {
     /// `shot("hero_dark", subject=phone, angle=, lens=, fill=, backdrop=, color=, key=, side=, dof=, fstop=, cam=,
-    /// look=, exposure=, view=, id=)`.
+    /// look=, exposure=, view=, id=, balance=)`.
     pub(super) fn shot(&mut self, a: &EvalArgs) -> Result<Value, String> {
         let mut names: Vec<&String> = a.kw.keys().collect();
         names.sort();
@@ -210,6 +210,18 @@ impl SceneSession {
             }
             Some(v) => vec![v.as_color("colors")?],
         };
+        let balance = match a.kw.get("balance") {
+            None => None,
+            Some(v) => {
+                let s = v.as_str("balance")?;
+                Some(shot::balance(&s).ok_or_else(|| {
+                    format!(
+                        "shot: balance=\"{s}\": use one of {} (the cells of the --lights sheet)",
+                        shot::balance_names().join(", ")
+                    )
+                })?)
+            }
+        };
         let spec = ShotSpec {
             id: id.clone(),
             preset,
@@ -226,6 +238,8 @@ impl SceneSession {
             framing,
             copies: copies as u32,
             colors,
+            balance,
+            capture: self.shot_capture,
         };
         // Placeholder lights and backdrop: posed at the end of the script.
         for lid in spec.light_ids() {

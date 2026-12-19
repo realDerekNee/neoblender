@@ -27,14 +27,11 @@ neoblender eval out/shot.nb --pathtrace out/final.png --quality final -W 1920 -H
 1. One call gives lint, a sheet of every preset on your model (`--shots`, about 0.3 s; MCP
    `nb_render` `mode: "shots"`) and a draft of your shot. Look once, change the preset name or an
    argument, then render the final (128 spp; MCP `quality: "final"`). One draft is usually enough.
-   MCP light balance without re-tracing: `nb_render` `mode: "relight"` with `gains` mapping light ids
-   (shot_key, shot_top, ..., plus world and emissive) to a gain or [r, g, b]: the first call traces
-   once, later ones take well under a second; then bake it with `shot(..., key=)` or the lights' energy.
-   CLI: `--lights sheet.png` shows six light balances of the shot from one trace (gains in the JSON).
-5. GPU: check `details.device` in the JSON. `cpu` means a sandbox blocked Metal (Codex's default
-   workspace-write sandbox does; a final then takes ~1 min instead of ~3 s). Run the render commands
-   outside the sandbox: in Codex request escalated permission for them (approved once), or have the
-   user start Codex with `--sandbox danger-full-access`. The daemon refuses sandboxed callers by design.
+   MCP relight without re-tracing: `nb_render` `mode: "relight"`, `gains` = light id (shot_key, world,
+   emissive, ...) to a gain or [r, g, b]; later calls < 1 s. Bake the result into the lights' energy.
+   CLI: `--lights sheet.png` shows the light balances of `shot(..., balance=)` from one trace (~1 s):
+   `as_lit`, `low_key` (side-lit, mostly black), `edges` (rim-lit outline), `top` (falls off top to
+   bottom), `warm`, `cool`. Keep one by adding `balance="top"` to the shot.
 2. Presets: `hero_dark` (black, glossy floor, gradients, edge strips), `hero_light` (white sweep, soft
    contact shadow; pale subjects get a light grey sweep), `float_light` (floating over its shadow),
    `glass_dark` (glass and liquids: black velvet, edges drawn white, liquid backlit), `lineup`
@@ -43,11 +40,15 @@ neoblender eval out/shot.nb --pathtrace out/final.png --quality final -W 1920 -H
 3. Arguments: `angle=(az, elev)` (raise elev to look into open products), `fill=` (subject size in the
    frame; above 1 crops the bottom), `aspect="4:5"`, `lens=`, `side="left"`, `key=` (stops),
    `color=` (backdrop), `backdrop="cyc"|"floor"|"none"`, `fstop=`, `look="cinema"|"none"`, `view=`,
-   `exposure=`, `cam="mine"`, `subject=[a, b]`.
+   `exposure=`, `cam="mine"`, `subject=[a, b]`, `balance=` (see `--lights`).
 4. Studio materials (measured metals): `anodized_aluminum`, `space_black`, `polished_aluminum`,
    `stainless_steel`, `satin_titanium`, `polished_gold`, `rose_gold`, `polished_silver`, `sapphire`,
    `optical_glass`, `matte_glass` (etched phone back), `black_glass` (screen, piano black),
    `white_ceramic`, `soft_touch`, `gloss_plastic`, `silicone`, `knit_fabric`, `leather`; any takes `color=`.
+5. GPU: check `details.device` in the JSON. `cpu` means a sandbox blocked Metal (Codex's default
+   workspace-write sandbox does; a final then takes ~1 min instead of ~3 s). Run the render commands
+   outside the sandbox: in Codex request escalated permission for them (approved once), or have the
+   user start Codex with `--sandbox danger-full-access`. The daemon refuses sandboxed callers by design.
 
 ## CLI quick reference (no MCP setup required)
 
