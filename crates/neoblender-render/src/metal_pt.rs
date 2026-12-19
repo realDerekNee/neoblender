@@ -932,6 +932,18 @@ fn slice_bytes<T>(s: &[T]) -> &[u8] {
     unsafe { std::slice::from_raw_parts(s.as_ptr() as *const u8, std::mem::size_of_val(s)) }
 }
 
+/// Hash independent blocks in index order. Light edits still verify the
+/// geometry contents, even if a mutable mesh keeps the same allocation.
+fn geometry_key(tris: &[crate::bvh::PackedTri], classes: &[u8], core: bool) -> u128 {
+    use rayon::prelude::*;
+    let data = slice_bytes(tris);
+    if !core || data.len() < 1024 * 1024 {
+        return fnv1a_128(&[data, classes]);
+    }
+    let chunks: Vec<u128> = data.par_chunks(256 * 1024).map(|block| fnv1a_128(&[block])).collect();
+    fnv1a_128(&[b"geometry-blocks-v1", slice_bytes(&chunks), classes])
+}
+
 struct Gpu {
     dev: Device,
     queue: Retained<ProtocolObject<dyn MTLCommandQueue>>,
@@ -1837,8 +1849,8 @@ pub(crate) fn render(
                 | (u8::from(m.p1[2] > 1e-5) << 1)
         })
         .collect();
-    let scene_key = fnv1a_128(&[slice_bytes(tris), &classes]);
     let core = plan.is_some() || crate::renderer_core_enabled();
+    let scene_key = geometry_key(tris, &classes, core);
     let di = crate::light_grid::mode(ls.sel_pdf.len(), core);
     let shading_key = fnv1a_128(&[
         &[u8::from(di != 0)],

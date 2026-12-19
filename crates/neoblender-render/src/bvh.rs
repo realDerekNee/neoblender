@@ -2,6 +2,7 @@ use neoblender_ir::{Aabb, Camera, EvaluatedFrame, Mat4, Material, Scene, Vec3};
 use std::collections::HashMap;
 
 #[derive(Debug, Clone, Copy)]
+#[cfg_attr(test, derive(PartialEq))]
 pub struct PackedTri {
     pub v0: [f32; 3],
     pub e1: [f32; 3],
@@ -702,6 +703,10 @@ pub(crate) fn intersect_tri(
 
 /// Flatten all visible meshes in `scene` transformed by `frame.object_world` (plus optional LBS skinning).
 pub fn flatten_scene_tris(scene: &Scene, frame: &EvaluatedFrame) -> (Vec<PackedTri>, Vec<Material>, Vec<String>) {
+    flatten_still(scene, frame, crate::renderer_core_enabled())
+}
+
+fn flatten_still(scene: &Scene, frame: &EvaluatedFrame, core: bool) -> (Vec<PackedTri>, Vec<Material>, Vec<String>) {
     let mut materials = Vec::with_capacity(scene.materials.len() + 1);
     let mut mat_map: HashMap<&str, u32> = HashMap::with_capacity(scene.materials.len() + 1);
     materials.push(Material::default());
@@ -712,16 +717,61 @@ pub fn flatten_scene_tris(scene: &Scene, frame: &EvaluatedFrame) -> (Vec<PackedT
     }
 
     let mut total_tris = 0usize;
+    let mut max_tris = 0usize;
     for obj in scene.objects.values() {
         if obj.visible {
             if let Some(mesh) = scene.meshes.get(&obj.mesh_id) {
                 total_tris += mesh.indices.len();
+                max_tris = max_tris.max(mesh.indices.len());
             }
         }
     }
 
     let mut tris = Vec::with_capacity(total_tris);
     let mut obj_ids = Vec::with_capacity(scene.objects.len());
+
+    // Use the incremental renderer's object-local extractor on independent
+    // meshes. Preserve the BTreeMap order even when a worker removes degenerate
+    // faces: mesh-light and texture lookup tables depend on primitive indices.
+    // Bound temporary triangle vectors to ~18 MiB in addition to the final film
+    // geometry. Avoid a copy for scenes dominated by a single large mesh.
+    const BATCH: usize = 131_072;
+    if core && total_tris >= 8192 && max_tris <= BATCH && max_tris <= total_tris / 2 {
+        use rayon::prelude::*;
+        let mut batch = Vec::new();
+        let emit = |batch: &[(usize, &str, u32)], tris: &mut Vec<PackedTri>| {
+            let groups: Vec<_> = batch
+                .par_iter()
+                .map(|&(i, id, mat)| flatten_single_object(scene, frame, id, mat, i as u32, None))
+                .collect();
+            for part in groups {
+                tris.extend_from_slice(&part);
+            }
+        };
+        let mut count = 0;
+        for (id, obj) in &scene.objects {
+            if !obj.visible {
+                continue;
+            }
+            let Some(mesh) = scene.meshes.get(&obj.mesh_id) else {
+                continue;
+            };
+            if count + mesh.indices.len() > BATCH || batch.len() >= 4096 {
+                emit(&batch, &mut tris);
+                batch.clear();
+                count = 0;
+            }
+            count += mesh.indices.len();
+            batch.push((
+                obj_ids.len(),
+                id.as_str(),
+                mat_map.get(obj.material_id.as_str()).copied().unwrap_or(0),
+            ));
+            obj_ids.push(id.clone());
+        }
+        emit(&batch, &mut tris);
+        return (tris, materials, obj_ids);
+    }
 
     for (id, obj) in &scene.objects {
         if !obj.visible {
@@ -1914,5 +1964,51 @@ mod source_normal_tests {
         mesh.normals[1] = [0.0; 3];
         let (tris, _, _) = flatten_scene_tris(&scene_with(mesh, 0.0), &frame);
         assert!((tris[0].n1[2] - 1.0).abs() < 1e-6);
+    }
+}
+
+#[cfg(test)]
+mod core_flatten_tests {
+    use super::*;
+
+    #[test]
+    fn core_flatten_order_normals_and_degenerate_faces() {
+        let mut session = neoblender_dsl::SceneSession::new();
+        session
+            .eval_script("a = sphere(0.4,segs=32,rings=24) | mat(\"gold\")", true)
+            .unwrap();
+        let scene = &mut session.scene;
+        let a = scene.objects["a"].clone();
+        let mesh = scene.meshes.get_mut(&a.mesh_id).unwrap();
+        mesh.indices.push([0; 3]);
+        mesh.indices.push([u32::MAX; 3]);
+        for i in 0..110 {
+            let mut copy = a.clone();
+            copy.id = format!("replica_{i}");
+            if i % 3 == 0 {
+                copy.transform.scale[0] = -1.;
+            }
+            if i % 11 == 0 {
+                copy.visible = false;
+            }
+            if i % 15 == 0 {
+                copy.mesh_id = "missing".into();
+            }
+            copy.transform.translation[0] = i as f64 * 0.25;
+            scene.objects.insert(copy.id.clone(), copy);
+        }
+        for authored in [false, true] {
+            scene.meshes.get_mut(&a.mesh_id).unwrap().source_normals = authored;
+            let frame = neoblender_kernel::evaluate_frame(scene, 0.);
+            let (t, m, ids) = flatten_still(scene, &frame, false);
+            let (p, materials, objects) = flatten_still(scene, &frame, true);
+            assert!(t.len() > 131072);
+            assert_eq!(ids, objects);
+            assert_eq!(m.len(), materials.len());
+            assert_eq!(t.len(), p.len());
+            for (i, (x, y)) in t.iter().zip(&p).enumerate() {
+                assert_eq!(x, y, "triangle {i}");
+            }
+        }
     }
 }
