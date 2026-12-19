@@ -16,6 +16,12 @@ constant uint MAX_GLOSSY = 4;
 constant uint MAX_TRANSMISSION = 12;
 constant uint MAX_TRANSPARENT = 8;
 constant uint MAX_VOLUME = 0;
+#ifndef NB_REF
+#define NB_REF 0
+#endif
+#ifndef NB_UNCLAMPED
+#define NB_UNCLAMPED 0
+#endif
 constant float CLAMP_INDIRECT = 30.0f;
 constant float FILTER_GLOSSY = 1.0f;
 constant float COAT_IOR = 1.5f;
@@ -1944,7 +1950,7 @@ inline float3 add_clamped(thread float3 &L, float3 cc, int bounce_for_clamp) {
     if (!(isfinite(cc.x) && isfinite(cc.y) && isfinite(cc.z))) return float3(0.f);
     if (bounce_for_clamp > 0) {
         float s = fabs(cc.x) + fabs(cc.y) + fabs(cc.z);
-        if (s > CLAMP_INDIRECT) cc *= CLAMP_INDIRECT / s;
+        if (!NB_UNCLAMPED && s > CLAMP_INDIRECT) cc *= CLAMP_INDIRECT / s;
     }
     L += cc;
     return cc;
@@ -2578,7 +2584,7 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
         if (backfacing) n = -n;
 
         float blur_pdf = FILTER_GLOSSY * st.min_ray_pdf;
-        float blur = blur_pdf < 1.0f ? sqrt(1.0f - blur_pdf) * 0.5f : 0.0f;
+        float blur = !NB_REF && blur_pdf < 1.0f ? sqrt(1.0f - blur_pdf) * 0.5f : 0.0f;
 
         Aov aov;
         aov.diff_alb = float3(0); aov.spec_alb = float3(0); aov.nsum = float3(0); aov.sum_w = 0.0f; aov.nonspec_w = 0.0f;
@@ -4100,7 +4106,7 @@ kernel void wf_shade(constant Params &P [[buffer(0)]],
             if (backfacing) n = -n;
 
             float blur_pdf = FILTER_GLOSSY * min_ray_pdf;
-            float blur = blur_pdf < 1.0f ? sqrt(1.0f - blur_pdf) * 0.5f : 0.0f;
+            float blur = !NB_REF && blur_pdf < 1.0f ? sqrt(1.0f - blur_pdf) * 0.5f : 0.0f;
 
             Aov aov;
             aov.diff_alb = float3(0); aov.spec_alb = float3(0); aov.nsum = float3(0); aov.sum_w = 0.0f; aov.nonspec_w = 0.0f;
@@ -4309,7 +4315,7 @@ kernel void wf_shadow(primitive_acceleration_structure accel [[buffer(0)]],
             int bclamp = int(counts & 0xffu);
             if (bclamp > 0) {
                 float s = fabs(cc.x) + fabs(cc.y) + fabs(cc.z);
-                if (s > CLAMP_INDIRECT) cc *= CLAMP_INDIRECT / s;
+                if (!NB_UNCLAMPED && s > CLAMP_INDIRECT) cc *= CLAMP_INDIRECT / s;
             }
             if (FC_HAS_VOLUME) {
                 device float *Lp = (device float *)&outs[pid].L;

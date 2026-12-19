@@ -1430,7 +1430,7 @@ fn system_default_device() -> Option<Retained<ProtocolObject<dyn MTLDevice>>> {
 
 #[allow(clippy::const_is_empty)] // Build script emits an empty sentinel when the Metal CLI is unavailable.
 fn load_precompiled_library(dev: &ProtocolObject<dyn MTLDevice>) -> Option<Retained<ProtocolObject<dyn MTLLibrary>>> {
-    if PRECOMPILED_LIB.is_empty() || neoblender_ir::envvar::var_os("METAL_SAFE_MATH").is_some() {
+    if crate::pathtracer::physics_unclamped() || PRECOMPILED_LIB.is_empty() || neoblender_ir::envvar::var_os("METAL_SAFE_MATH").is_some() {
         return None;
     }
     let home = std::env::var("HOME").ok()?;
@@ -1463,7 +1463,12 @@ fn init() -> Result<Gpu, String> {
         } else {
             opts.setMathMode(MTLMathMode::Fast);
         }
-        dev.newLibraryWithSource_options_error(&NSString::from_str(SRC), Some(&opts))
+        let src = format!(
+            "#define NB_REF {}\n#define NB_UNCLAMPED {}\n{SRC}",
+            u8::from(crate::pathtracer::physics_reference()),
+            u8::from(crate::pathtracer::physics_unclamped()),
+        );
+        dev.newLibraryWithSource_options_error(&NSString::from_str(&src), Some(&opts))
             .map_err(|e| format!("Metal compile failed: {}", e.localizedDescription()))?
     };
     let queue = dev.newCommandQueue().ok_or("no command queue")?;
