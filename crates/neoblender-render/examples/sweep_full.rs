@@ -38,8 +38,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let (_, stats) = render_pathtrace_with_stats(&scene, &ev, &opts);
         assert_eq!(stats.device, "metal");
     }
+    let single = std::env::var("REF_INDEX")
+        .ok()
+        .map(|s| s.parse::<usize>())
+        .transpose()?;
+    assert!(single.is_none() || reference);
     let batch = Instant::now();
     for (i, line) in std::iter::once(r#"{"gains":{}}"#).chain(input.lines()).enumerate() {
+        if single.is_some_and(|j| j != i) {
+            continue;
+        }
         let v = serde_json::from_str::<serde_json::Value>(line)?;
         let gains = serde_json::from_value::<BTreeMap<String, [f32; 3]>>(v["gains"].clone())?;
         assert!(gains.keys().all(|k| lights.iter().any(|l| *k == l.id)));

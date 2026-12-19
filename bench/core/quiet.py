@@ -2,9 +2,11 @@
 
 import json
 import os
+import select
 import subprocess
 import sys
 import time
+from contextlib import closing
 from pathlib import Path
 
 LOCK = Path(os.getenv("NB_BENCH_LOCK", "../../.gpu-bench.lock")).resolve()
@@ -72,6 +74,32 @@ def competing(child=None, counters=None):
     return busy
 
 
+def wait_for_slot():
+    # A render job can hand the lock to the next job within milliseconds.
+    # Follow unlink/rename on the current inode rather than polling shlock
+    # continuously. A timeout permits shlock's stale-owner recovery.
+    if hasattr(select, "kqueue"):
+        try:
+            with LOCK.open("rb") as current, closing(select.kqueue()) as queue:
+                event = select.kevent(
+                    current.fileno(),
+                    filter=select.KQ_FILTER_VNODE,
+                    flags=select.KQ_EV_ADD | select.KQ_EV_ONESHOT,
+                    fflags=select.KQ_NOTE_DELETE | select.KQ_NOTE_RENAME,
+                )
+                queue.control([event], 0, 0)
+                if os.fstat(current.fileno()).st_nlink:
+                    queue.control(None, 1, 5.0)
+                return
+        except FileNotFoundError:
+            # A process without the shared lock may still be using the GPU.
+            time.sleep(0.25)
+            return
+        except OSError:
+            pass
+    time.sleep(1.5)
+
+
 def main(args):
     env = os.environ.copy()
     while "=" in args[0]:
@@ -80,6 +108,7 @@ def main(args):
             "NB_DEBUG",
             "NB_RENDER_CORE",
             "NB_CORE_DI",
+            "NB_CORE_GRID",
             "NB_CORE_GI",
             "NB_ADAPTIVE",
             "NB_ADAPTIVE_MIN",
@@ -87,6 +116,7 @@ def main(args):
             "NB_WAVEFRONT",
             "DENOISE",
             "REFERENCE",
+            "REF_INDEX",
             "SEED",
             "BENCH_DEVICE",
             "NB_OIDN_DEVICE",
@@ -110,14 +140,25 @@ def main(args):
                 counters = {}
                 if not competing(counters=counters):
                     print("clear / shlock", os.getpid(), time.strftime("%FT%T"), file=sys.stderr, flush=True)
-                    with subprocess.Popen(args, env=env, stdout=subprocess.PIPE, text=True) as job:
+                    with subprocess.Popen(
+                        args, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True
+                    ) as job:
                         collisions = []
                         while True:
                             try:
-                                data = job.communicate(timeout=0.45)[0]
+                                data, diagnostics = job.communicate(timeout=0.45)
                                 break
-                            except subprocess.TimeoutExpired:
+                            except subprocess.TimeoutExpired as exc:
+                                if b"GPU path tracer unavailable" in (exc.stderr or b""):
+                                    job.terminate()
+                                    _, diagnostics = job.communicate()
+                                    print("DISCARD GPU fallback", diagnostics[-500:], file=sys.stderr)
+                                    return 75
                                 collisions.extend(competing(job, counters))
+                        if "GPU path tracer unavailable" in diagnostics:
+                            print("DISCARD GPU fallback", diagnostics[-500:], file=sys.stderr)
+                            return 75
+                        sys.stderr.write(diagnostics)
                         collisions.extend(competing(job, counters))
                         if collisions:
                             print("DISCARD collision", collisions[:4], file=sys.stderr)
@@ -130,7 +171,7 @@ def main(args):
         if last != busy:
             print("waiting", busy, file=sys.stderr, flush=True)
             last = busy
-        time.sleep(1.5)
+        wait_for_slot()
 
 
 if __name__ == "__main__":

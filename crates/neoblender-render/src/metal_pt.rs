@@ -1768,6 +1768,23 @@ fn gpu_elapsed(cbs: &[Retained<ProtocolObject<dyn MTLCommandBuffer>>], mut prior
     ms
 }
 
+/// Finish a group of passes in submission order. The same accumulation
+/// buffers and Sobol indices continue across fences. No averaging of partial
+/// images, no reseeding, and no independent stopping per group.
+fn finish_still_passes(cbs: &[Retained<ProtocolObject<dyn MTLCommandBuffer>>]) -> Result<(), String> {
+    cbs.last().ok_or("no samples")?.waitUntilCompleted();
+    for cb in cbs {
+        if cb.status() == MTLCommandBufferStatus::Error {
+            let msg = cb
+                .error()
+                .map(|e| e.localizedDescription().to_string())
+                .unwrap_or_default();
+            return Err(format!("Metal render failed: {msg}"));
+        }
+    }
+    Ok(())
+}
+
 /// Render `spp` samples per pixel on the GPU. Returns per-pixel averages of radiance, denoiser albedo
 /// and denoiser normal, laid out like the CPU path's buffers. With `nn`, the Metal UNet denoiser runs right
 /// behind the trace on the same queue, straight from the accumulation buffers.
@@ -1878,9 +1895,14 @@ pub(crate) fn render(
         .collect();
     let core = plan.is_some() || crate::renderer_core_enabled();
     let scene_key = geometry_key(tris, &classes, core);
-    let di = crate::light_grid::mode(ls.sel_pdf.len(), core);
+    let di = crate::light_grid::mode(ls, core);
+    let distribution = if di != 0 {
+        crate::light_grid::Distribution::configured()
+    } else {
+        crate::light_grid::Distribution::Local
+    };
     let shading_key = fnv1a_128(&[
-        &[u8::from(di != 0)],
+        &[u8::from(di != 0), distribution as u8],
         slice_bytes(&ls.mesh_center),
         slice_bytes(&[ls.mesh_radius, ls.mesh_power, ls.env_irrad]),
         slice_bytes(&mats),
@@ -1899,7 +1921,7 @@ pub(crate) fn render(
             b_objinv: buf_with(dev, &objinv).ok_or("buffer")?,
             b_lights: buf_with(dev, &lights).ok_or("buffer")?,
             b_sel_cdf: if di != 0 {
-                buf_with(dev, &crate::light_grid::build(ls))
+                buf_with(dev, &crate::light_grid::build(ls, distribution))
             } else {
                 buf_with(dev, &ls.sel_cdf)
             }
@@ -2203,6 +2225,20 @@ pub(crate) fn render(
     let mut cbs = Vec::new();
     let mut _wf_guard_hold = None;
     let profile_passes = use_wf && neoblender_ir::envvar::var_os("PROFILE_PASSES").is_some();
+    // Limit in-flight work on long stills. Retain completed timestamps only
+    // when diagnostics need them. A failed batch invalidates the resident AS.
+    let mut checked = 0;
+    let checkpoint =
+        |cbs: &mut Vec<Retained<ProtocolObject<dyn MTLCommandBuffer>>>, checked: &mut usize| -> Result<(), String> {
+            if core && !profile_passes && cbs.len() - *checked >= 8 {
+                finish_still_passes(&cbs[*checked..])?;
+                if !dbg {
+                    cbs.clear();
+                }
+                *checked = cbs.len();
+            }
+            Ok(())
+        };
     let mut pass_labels = Vec::new();
     let batch;
     if use_wf {
@@ -2266,6 +2302,10 @@ pub(crate) fn render(
         }
         let mut s0 = 0u32;
         while s0 < spp {
+            if let Err(e) = checkpoint(&mut cbs, &mut checked) {
+                *sc_guard = None;
+                return Err(e);
+            }
             params.sample_start = s0;
             params.sample_count = batch.min(adaptive.map_or(spp, |a| a.next_stop(s0, spp)) - s0);
             s0 += params.sample_count;
@@ -2553,6 +2593,10 @@ pub(crate) fn render(
         let (tg_w, tg_h) = (8usize, 8usize);
         let mut s0 = 0u32;
         while s0 < spp {
+            if let Err(e) = checkpoint(&mut cbs, &mut checked) {
+                *sc_guard = None;
+                return Err(e);
+            }
             params.sample_start = s0;
             params.sample_count = batch.min(adaptive.map_or(spp, |a| a.next_stop(s0, spp)) - s0);
             s0 += params.sample_count;
@@ -2680,22 +2724,16 @@ pub(crate) fn render(
     } else {
         None
     };
-    cbs.last().ok_or("no samples")?.waitUntilCompleted();
+    if let Err(e) = finish_still_passes(&cbs[checked..]) {
+        *sc_guard = None;
+        return Err(e);
+    }
     if as_build_cb
         .as_ref()
         .is_some_and(|cb| cb.status() == MTLCommandBufferStatus::Error)
     {
         *sc_guard = None;
         return Err("Metal still AS build or refit failed".into());
-    }
-    for cb in &cbs {
-        if cb.status() == MTLCommandBufferStatus::Error {
-            let msg = cb
-                .error()
-                .map(|e| e.localizedDescription().to_string())
-                .unwrap_or_default();
-            return Err(format!("Metal render failed: {msg}"));
-        }
     }
     if dbg {
         let as_end = as_build_cb.as_ref().map_or(0.0, |cb| cb.GPUEndTime());

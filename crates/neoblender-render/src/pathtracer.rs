@@ -5749,7 +5749,6 @@ mod core_di_tests {
     use super::*;
     #[test]
     fn core_discrete_light_support_and_integral() {
-        assert_eq!(crate::light_grid::mode(16, true), 0);
         let mut scene = Scene::new();
         for i in 0..36 {
             scene.lights.push(neoblender_ir::Light {
@@ -5764,7 +5763,15 @@ mod core_di_tests {
         }
         let env = cached_env_map(&scene.environment);
         let ls = build_lights(&scene, &[], 4., &[], &env);
-        let grid = crate::light_grid::build(&ls);
+        assert_eq!(crate::light_grid::mode(&ls, false), 0);
+        use crate::light_grid::{build, Distribution::*};
+        for kind in [Soft, Fine, FineSoft, Balanced] {
+            let data = build(&ls, kind);
+            assert!(data[8..]
+                .chunks_exact(ls.sel_pdf.len() + 1)
+                .all(|row| row[0] == 0. && row.last() == Some(&1.) && row.windows(2).all(|pair| pair[0] < pair[1])));
+        }
+        let grid = build(&ls, Local);
         let n = ls.sel_pdf.len();
         let mut rows = 0;
         for row in grid[8..].chunks_exact(n + 1) {

@@ -28,11 +28,58 @@ def job(stage, label, *args):
         if result:
             raise RuntimeError((label, result))
         for line in data.getvalue().splitlines():
-            if json.loads(line).get("device", "metal") not in {"metal", "cpu"}:
+            if json.loads(line).get("device", "metal") != ("cpu" if label == "trace_cpu" else "metal"):
                 raise ValueError(line)
         (out / (label + ".jsonl")).write_text(data.getvalue())
         return
     raise RuntimeError("GPU contention during " + label)
+
+
+def pooled(stage, label, scene, dest, spp, edited=False):
+    """Merge independent stock 512-spp renders. Never average display PNGs."""
+    import subprocess
+
+    out = root / stage
+    parts = []
+    logs = []
+    assert spp % 512 == 0
+    slug = Path(scene).stem
+    for i in range(spp // 512):
+        seed = 117 + i
+        tag = f"{label}_part{i}"
+        part = out / "passes" / tag
+        prefix = part / "raw"
+        path = prefix.with_suffix(".aov")
+        info = out / (tag + ".jsonl")
+        part.mkdir(parents=True, exist_ok=True)
+        # Only a verified job publishes its metadata. Resume interrupted sets.
+        if not (info.exists() and info.stat().st_size and path.exists()):
+            args = (
+                ["REFERENCE=1", bins / "lightmix", scene, part, 640, 360, 512, 1]
+                if edited
+                else [baseline, "still", scene, 640, 360, 512, 1, part]
+            )
+            job(
+                stage,
+                tag,
+                "DENOISE=0",
+                f"SEED={seed}",
+                "NB_ADAPTIVE=0",
+                "NB_RENDER_CORE=0",
+                f"NB_DUMP_AOV={prefix}",
+                *args,
+            )
+        row = json.loads(info.read_text())
+        assert row["device"] == "metal" and row["spp"] == 512
+        parts.append(path)
+        logs.append({"seed": seed, "spp": 512, "device": row["device"]})
+    folder = out / dest
+    folder.mkdir(exist_ok=True)
+    png = folder / ("reference.png" if edited else f"{slug}_{spp}spp.png")
+    subprocess.run([bins / "pool_reference", out / (dest + ".aov"), png, *parts], check=True)
+    (out / (label + ".jsonl")).write_text(
+        json.dumps({"device": "metal", "spp": spp, "png": str(png), "passes": logs}) + "\n"
+    )
 
 
 def mix(scene, label, spp, w=640, h=360, runs=5):
@@ -68,19 +115,7 @@ if __name__ == "__main__":
                 ("bench/scenes/q01_glass_transmission.nb", "glass"),
                 ("bench/scenes/q02_caustics.nb", "caustic"),
             ]:
-                job(
-                    "round1",
-                    label + "_ref",
-                    "REFERENCE=1",
-                    "NB_ADAPTIVE=0",
-                    bins / "lightmix",
-                    scene,
-                    "@/" + label + "_ref",
-                    640,
-                    360,
-                    2048,
-                    1,
-                )
+                pooled("round1", label + "_ref", scene, label + "_ref", 2048, True)
         if stage == "di":
             for mode in ["base", "off", "grid", "ris2", "ris4", "ris8"]:
                 job(
@@ -117,22 +152,7 @@ if __name__ == "__main__":
                     "@/" + mode + "_raw",
                 )
         if stage == "ref":
-            job(
-                "round2",
-                "ref8192",
-                "DENOISE=0",
-                "SEED=117",
-                "NB_ADAPTIVE=0",
-                "NB_DUMP_AOV=@/ref",
-                baseline,
-                "still",
-                "target/lanterns.nb",
-                640,
-                360,
-                8192,
-                1,
-                "@/ref",
-            )
+            pooled("round2", "ref8192", "target/lanterns.nb", "ref", 8192)
         if stage in {"as", "trace_gpu"}:
             for mode in ["default", "core"] if stage == "as" else []:
                 job(
@@ -168,6 +188,7 @@ if __name__ == "__main__":
                     "round2",
                     "den_" + mode,
                     "NB_RENDER_CORE=1",
+                    "NB_CORE_DI=grid",
                     "NB_DENOISER=" + mode,
                     bins / "gpu_bench",
                     "still",
@@ -244,7 +265,10 @@ if __name__ == "__main__":
                     ("high", ["NB_DENOISER=quality"], "4,16,32,64"),
                     ("adaptive", ["NB_ADAPTIVE=0.015", "NB_ADAPTIVE_MIN=30"], "64,128"),
                 ]:
-                    core = mode not in {"ref", "base"}
+                    if mode == "ref":
+                        pooled("round3", name + "_ref", scene, name + "_ref", 4096)
+                        continue
+                    core = mode != "base"
                     label = name + "_" + mode
                     job(
                         "round3",
@@ -384,7 +408,7 @@ if __name__ == "__main__":
                         "@/" + label,
                         "post_1_6",
                     )
-        if stage in {"sweep", "sweep_ref"}:
+        if stage in {"sweep", "sweep_ref", "sweep80"}:
             from itertools import product
 
             # Three RGB choices per lamp. Capture counts as the neutral position.
@@ -404,21 +428,55 @@ if __name__ == "__main__":
                     for rgb in combos
                 )
             )
-            if stage == "sweep_ref":
-                job(
-                    "round4",
-                    "ref",
-                    "NB_ADAPTIVE=0",
-                    "NB_RENDER_CORE=0",
-                    baseline.parent / "sweep_full",
-                    "bench/core/dial.nb",
-                    "@/ref",
-                    640,
-                    360,
-                    1024,
-                    commands,
-                    "--reference",
-                )
+            if stage == "sweep80":
+                # Same 27 inputs. Retain the preview denoiser, spend some of
+                # the saved time on the common capture, check every variant.
+                for i in range(1, 4):
+                    for is_core in [i % 2 == 1, i % 2 == 0]:
+                        label = ("quality_core" if is_core else "quality_base") + str(i)
+                        job(
+                            "round4",
+                            label,
+                            "NB_DENOISER=metal-nn",
+                            "NB_RENDER_CORE=" + str(int(is_core)),
+                            bins / "relight_batch" if is_core else baseline.parent / "sweep_full",
+                            "bench/core/dial.nb",
+                            "@/" + label,
+                            640,
+                            360,
+                            80 if is_core else 64,
+                            commands,
+                            "--warm",
+                        )
+            elif stage == "sweep_ref":
+                merged = []
+                for i in range(27):
+                    tag = f"ref{i:02d}"
+                    info = dest / (tag + ".jsonl")
+                    if (
+                        not info.exists()
+                        or not info.stat().st_size
+                        or not Path(json.loads(info.read_text())["path"]).exists()
+                    ):
+                        job(
+                            "round4",
+                            tag,
+                            "NB_ADAPTIVE=0",
+                            "NB_RENDER_CORE=0",
+                            f"REF_INDEX={i}",
+                            baseline.parent / "sweep_full",
+                            "bench/core/dial.nb",
+                            "@/ref",
+                            640,
+                            360,
+                            1024,
+                            commands,
+                            "--reference",
+                        )
+                    data = json.loads(info.read_text())
+                    assert data["index"] == i and data["device"] == "metal" and data["spp"] == 1024
+                    merged.append(info.read_text())
+                (dest / "ref.jsonl").write_text("".join(merged))
             else:
                 for trial in range(4):
                     for side in ["core", "base"] if trial % 2 == 0 else ["base", "core"]:
@@ -436,3 +494,154 @@ if __name__ == "__main__":
                             commands,
                             *(["--warm"] if trial else []),
                         )
+        if stage == "bounded":
+            for count in [512, 8192]:
+                label = f"bounded{count}"
+                job(
+                    "round2",
+                    label,
+                    "NB_CORE_DI=off",
+                    "NB_RENDER_CORE=1",
+                    "DENOISE=0",
+                    "NB_ADAPTIVE=0",
+                    "NB_DUMP_AOV=@/" + label,
+                    "SEED=117",
+                    bins / "gpu_bench",
+                    "still",
+                    "target/lanterns.nb",
+                    640,
+                    360,
+                    count,
+                    1,
+                    "@/" + label,
+                )
+        if stage in {"variants", "wide"}:
+            kinds = (
+                [("grid", k, k) for k in ["soft", "fine", "fine_soft", "balanced"]]
+                if stage == "variants"
+                else [
+                    ("guided16", "local", "guided16"),
+                    ("guided32", "local", "guided32"),
+                    ("guided64", "local", "guided64"),
+                    ("guided8", "soft", "guided8_soft"),
+                    ("guided16", "soft", "guided16_soft"),
+                ]
+            )
+            for di, distribution, label in kinds:
+                job(
+                    "round2",
+                    label,
+                    "NB_RENDER_CORE=1",
+                    "NB_CORE_DI=" + di,
+                    "NB_CORE_GRID=" + distribution,
+                    bins / "gpu_bench",
+                    "still",
+                    "target/lanterns.nb",
+                    640,
+                    360,
+                    "4,8,16,32,64",
+                    4,
+                    "@/" + label,
+                )
+        if stage == "seeds":
+            for seed in [23, 59, 83]:
+                for mode in ["base", "core"] if seed != 59 else ["core", "base"]:
+                    label = f"seed_{mode}_{seed}"
+                    job(
+                        "round2",
+                        label,
+                        f"SEED={seed}",
+                        "NB_CORE_DI=guided8",
+                        "NB_RENDER_CORE=" + str(int(mode == "core")),
+                        bins / "gpu_bench" if mode == "core" else baseline,
+                        "still",
+                        "target/lanterns.nb",
+                        640,
+                        360,
+                        "4,8,16,32" if mode == "core" else "16,32,64",
+                        4,
+                        "@/" + label,
+                    )
+        if stage == "panels":
+            scene = "bench/core/panels.nb"
+            pooled("round2", "panels_ref", scene, "panels_ref", 2048)
+            for name in ["base", "grid", "guided8", "off"]:
+                label = "panels_" + name
+                job(
+                    "round2",
+                    label,
+                    "NB_RENDER_CORE=" + str(int(name != "base")),
+                    "NB_CORE_DI=" + name,
+                    baseline if name == "base" else bins / "gpu_bench",
+                    "still",
+                    scene,
+                    640,
+                    360,
+                    "4,8,16,32,64",
+                    4,
+                    "@/" + label,
+                )
+        if stage == "auto":
+            for seed in [23, 59, 83, 193]:
+                if seed == 193:
+                    job(
+                        "round2",
+                        "seed_base_193",
+                        "NB_RENDER_CORE=0",
+                        "SEED=193",
+                        baseline,
+                        "still",
+                        "target/lanterns.nb",
+                        640,
+                        360,
+                        "16,32,64",
+                        4,
+                        "@/seed_base_193",
+                    )
+                label = f"seed_auto_{seed}"
+                job(
+                    "round2",
+                    label,
+                    "NB_RENDER_CORE=1",
+                    "NB_CORE_DI=auto",
+                    f"SEED={seed}",
+                    bins / "gpu_bench",
+                    "still",
+                    "target/lanterns.nb",
+                    640,
+                    360,
+                    "4,8,16,32",
+                    4,
+                    "@/" + label,
+                )
+            job(
+                "round2",
+                "panels_auto",
+                "NB_RENDER_CORE=1",
+                "NB_CORE_DI=auto",
+                bins / "gpu_bench",
+                "still",
+                "bench/core/panels.nb",
+                640,
+                360,
+                "4,8,16,32,64",
+                4,
+                "@/panels_auto",
+            )
+            job(
+                "round2",
+                "guided32_raw",
+                "NB_RENDER_CORE=1",
+                "NB_CORE_DI=auto",
+                "NB_DUMP_AOV=@/guided32",
+                "DENOISE=0",
+                "NB_ADAPTIVE=0",
+                bins / "gpu_bench",
+                "still",
+                "target/lanterns.nb",
+                640,
+                360,
+                "16,64,256",
+                2,
+                "@/guided32_raw",
+            )

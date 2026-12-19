@@ -146,12 +146,16 @@ def mix():
 def multi():
     ref = two / "ref/lanterns_8192spp.png"
     rows = []
-    if not ref.exists():
+    if not ref.exists() or not (two / "ref8192.jsonl").exists():
         return
     for method in [
         "base",
         "off",
         "grid",
+        "fine",
+        "soft",
+        "fine_soft",
+        "balanced",
         "ris2",
         "ris4",
         "ris8",
@@ -169,8 +173,14 @@ def multi():
         "spatial_raw",
         "guided",
         "guided8",
+        "guided16",
+        "guided32",
+        "guided64",
+        "guided8_soft",
+        "guided16_soft",
         "guided_raw",
         "guided8_raw",
+        "guided32_raw",
     ]:
         data = two / (method + ".jsonl")
         if not data.exists():
@@ -209,7 +219,7 @@ def multi():
     csvout(two / "speed.csv", rows)
     if (two / "ref.aov").exists():
         hdr = []
-        for mode in ["ref", "base", "grid", "ris4", "spatial", "guided", "guided8"]:
+        for mode in ["ref", "base", "grid", "ris4", "spatial", "guided", "guided8", "guided32"]:
             path = two / (mode + ".aov")
             if not path.exists():
                 continue
@@ -328,13 +338,39 @@ def summary():
                 for k in [4, 16, 64]
             ],
         )
-    if all((m, 16) in bykey for m in ["base", "grid", "cycles"]):
+    if all((m, 16) in bykey for m in ["base", "guided8", "cycles"]):
         sheet(
             two / "engines.png",
             "同一场景   /   各自对照本引擎的收敛图",
             [
-                [tile("base", k, "原版"), tile("grid", k, "空间选灯"), tile("cycles", k, "Cycles")]
+                [tile("base", k, "原版"), tile("guided8", k, "高光引导"), tile("cycles", k, "Cycles")]
                 for k in [4, 16, 64]
+            ],
+        )
+    if all((m, k) in bykey for m in ["base", "guided8"] for k in [4, 8, 16, 32, 64]):
+        sheet(
+            two / "guided.png",
+            "65 盏点光源   /   对照原版与高采样参考",
+            [
+                [
+                    tile("base", k, "原版"),
+                    tile("guided8", q, "高光引导"),
+                    (two / "ref/lanterns_8192spp.png", "独立追踪    /    8192 spp"),
+                ]
+                for k, q in [(16, 4), (32, 8), (64, 32)]
+            ],
+        )
+    if all((m, k) in bykey for m in ["base", "guided32"] for k in [4, 8, 16, 32, 64]):
+        sheet(
+            two / "auto.png",
+            "65 盏点光源   /   自动选灯与独立参考",
+            [
+                [
+                    tile("base", k, "原版"),
+                    tile("guided32", q, "新内核"),
+                    (two / "ref/lanterns_8192spp.png", "独立追踪    /    8192 spp"),
+                ]
+                for k, q in [(32, 4), (64, 16), (64, 64)]
             ],
         )
     # Discrete, measured settings only. Both metrics must clear the baseline.
@@ -348,12 +384,21 @@ def summary():
                 [
                     "off",
                     "grid",
+                    "fine",
+                    "soft",
+                    "fine_soft",
+                    "balanced",
                     "ris2",
                     "ris4",
                     "ris8",
                     "spatial",
                     "guided",
                     "guided8",
+                    "guided16",
+                    "guided32",
+                    "guided64",
+                    "guided8_soft",
+                    "guided16_soft",
                     "den_metal-nn",
                     "den_quality",
                     "den_atrous",
@@ -392,6 +437,131 @@ def summary():
                 }
             )
     csvout(two / "matched.csv", paired)
+
+
+def verify_two():
+    ref = two / "ref/lanterns_8192spp.png"
+    cycles = two / "cycles/cycles_2048.png"
+    if not (two / "ref8192.jsonl").exists():
+        return
+
+    def evaluate(line, target):
+        assert line["device"] == "metal"
+        return quality(line["png"], target)
+
+    # Freeze the primary-light rule before evaluating on unseen seeds.
+    def seed_checks(tag, method, seed_list, samples, dest):
+        seeds = []
+        for seed in seed_list:
+            files = [two / f"seed_{mode}_{seed}.jsonl" for mode in ["base", tag]]
+            if not all(f.exists() for f in files):
+                continue
+            b, c = ({r["spp"]: r for r in records(f)} for f in files)
+            for target, trial in samples:
+                bp, bs = evaluate(b[target], ref)
+                cp, cs = evaluate(c[trial], ref)
+                t0, t1 = b[target]["warm_ms"], c[trial]["warm_ms"]
+                seeds.append(
+                    {
+                        "seed": seed,
+                        "base_spp": target,
+                        f"{method}_spp": trial,
+                        "base_ms": round(t0, 3),
+                        f"{method}_ms": round(t1, 3),
+                        "ratio": round(t0 / t1, 3),
+                        "base_db": bp,
+                        f"{method}_db": cp,
+                        "base_ssim": bs,
+                        f"{method}_ssim": cs,
+                        "pass": int(cp >= bp and cs >= bs),
+                    }
+                )
+        csvout(two / dest, seeds)
+
+    seed_checks("core", "guided8", [23, 59, 83], [(16, 4), (32, 8), (64, 32)], "seeds.csv")
+    seed_checks(
+        "auto", "guided32", [23, 59, 83, 193], [(16, 4), (32, 4), (32, 8), (64, 16), (64, 32)], "seeds_auto.csv"
+    )
+    if (two / "panels_ref.jsonl").exists():
+        hold = records(two / "panels_ref.jsonl")[0]["png"]
+        values = {}
+        for method in ["base", "grid", "guided8", "off", "auto"]:
+            file = two / f"panels_{method}.jsonl"
+            if not file.exists():
+                continue
+            for r in records(file):
+                p, s = evaluate(r, hold)
+                values[method, r["spp"]] = {
+                    "method": method,
+                    "spp": r["spp"],
+                    "warm_ms": round(r["warm_ms"], 3),
+                    "db": p,
+                    "ssim": s,
+                    "denoiser": r["denoiser"],
+                }
+        csvout(two / "panels.csv", list(values.values()))
+        if len(values) == 25:
+            for k in [4, 8, 16, 32, 64]:
+                a, b = [pixels(two / f"panels_{m}/panels_{k}spp.png") for m in ["base", "auto"]]
+                assert np.array_equal(a, b), f"area fallback at {k} samples"
+        if len(values) >= 20:
+            samples = []
+            for k in [4, 16, 64]:
+                row = []
+                for m, name in [("base", "原版"), ("guided8", "高光引导")]:
+                    r = values[m, k]
+                    row.append(
+                        (
+                            two / f"panels_{m}/panels_{k}spp.png",
+                            f"{name}   ·   {k} spp    {r['warm_ms']:.1f} ms    {r['db']:.2f} dB    SSIM {r['ssim']:.3f}",
+                        )
+                    )
+                samples.append([*row, (hold, "20 盏面光源    /    2048 spp 参考图")])
+            sheet(two / "panels.png", "面光源、磨砂表面和玻璃   /   独立场景", samples)
+    if not cycles.exists():
+        return
+    rows = []
+    for method in ["base", "guided8", "guided32", "cycles"]:
+        if method == "guided32" and not (two / "guided32.jsonl").exists():
+            continue
+        for r in records(two / ("cycles/warm.jsonl" if method == "cycles" else method + ".jsonl")):
+            a, b = quality(r["png"], ref)
+            c, d = quality(r["png"], cycles)
+            rows.append(
+                {
+                    "method": method,
+                    "spp": r["spp"],
+                    "ms": round(r["warm_ms"], 3),
+                    "neo_db": a,
+                    "neo_ssim": b,
+                    "cycles_db": c,
+                    "cycles_ssim": d,
+                }
+            )
+    csvout(two / "cross.csv", rows)
+    for method, filename in [("guided8", "cross_matched.csv"), ("guided32", "cross_auto.csv")]:
+        gates = []
+        for row in rows:
+            if row["method"].startswith("guided"):
+                continue
+            ok = [
+                alt
+                for alt in rows
+                if alt["method"] == method
+                and all(alt[k] >= row[k] for k in ["neo_db", "neo_ssim", "cycles_db", "cycles_ssim"])
+            ]
+            best = min(ok, key=lambda x: x["ms"]) if ok else None
+            gates.append(
+                {
+                    "target": row["method"],
+                    "spp": row["spp"],
+                    "ms": row["ms"],
+                    "core_spp": best["spp"] if best else "",
+                    "core_ms": best["ms"] if best else "",
+                    "ratio": round(row["ms"] / best["ms"], 3) if best else "",
+                }
+            )
+        csvout(two / filename, gates)
 
 
 def detail():
@@ -514,13 +684,17 @@ def batch():
         sheet(one / "batch.png", "一次采集，连续试五次灯光和曝光", tiles)
 
 
-def sweep():
+def sweep(extra=False):
+    prefix = "quality_" if extra else ""
+    suffix = "80" if extra else ""
+    spp = 80 if extra else 64
     stage = root / "round4"
     rows = []
-    for trial in range(4):
-        if not all((stage / f"{side}{trial}.jsonl").exists() for side in ["core", "base"]):
+    for trial in range(int(extra), 4):
+        if not all((stage / f"{prefix}{side}{trial}.jsonl").exists() for side in ["core", "base"]):
             continue
-        new, base = (records(stage / f"{side}{trial}.jsonl") for side in ["core", "base"])
+        new, base = (records(stage / f"{prefix}{side}{trial}.jsonl") for side in ["core", "base"])
+        assert base[0]["spp"] == 64 and new[0]["spp"] == spp
         assert len(new) == len(base) == 27
         assert all(r["trace_ms"] == 0 for r in new[1:])
         total = new[0]["first_ms"] + sum(r["edit_ms"] for r in new[1:])
@@ -541,8 +715,8 @@ def sweep():
                 "wall_gain": round(base[-1]["elapsed_ms"] / new[-1]["elapsed_ms"], 3),
             }
         )
-    csvout(stage / "speed.csv", rows)
-    if len(rows) != 4 or not (stage / "ref.jsonl").exists():
+    csvout(stage / f"speed{suffix}.csv", rows)
+    if len(rows) != 4 - int(extra) or not (stage / "ref.jsonl").exists():
         return
     ref = records(stage / "ref.jsonl")
     data = []
@@ -563,7 +737,7 @@ def sweep():
                 "pair_ssim": ps,
             }
         )
-    csvout(stage / "quality.csv", data)
+    csvout(stage / f"quality{suffix}.csv", data)
     # Include both the biggest gain and the biggest drop.
     order = sorted(range(len(data)), key=lambda i: data[i]["delta_db"])
     tiles = []
@@ -571,12 +745,12 @@ def sweep():
         q = data[i]
         tiles.append(
             [
-                (base[i]["path"], f"灯光 {i:02d}    原版   /   {q['base_db']:.2f} dB"),
-                (new[i]["path"], f"分组重打光    /   {q['core_db']:.2f} dB"),
+                (base[i]["path"], f"灯光 {i:02d}    原版 64 spp   /   {q['base_db']:.2f} dB"),
+                (new[i]["path"], f"分组重打光 {spp} spp    /   {q['core_db']:.2f} dB"),
                 (ref[i]["path"], "独立追踪    /    1024 spp"),
             ]
         )
-    sheet(stage / "compare.png", "27 组灯光   /   初始、分差最小、中位和最大", tiles)
+    sheet(stage / f"compare{suffix}.png", "27 组灯光   /   初始、分差最小、中位和最大", tiles)
 
 
 if __name__ == "__main__":
@@ -588,7 +762,9 @@ if __name__ == "__main__":
     if len(sys.argv) == 2 or "two" in sys.argv:
         multi()
         summary()
+        verify_two()
     if len(sys.argv) == 2 or "three" in sys.argv:
         detail()
     if len(sys.argv) == 2 or "four" in sys.argv:
         sweep()
+        sweep(True)

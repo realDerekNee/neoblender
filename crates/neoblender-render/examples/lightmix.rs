@@ -52,11 +52,16 @@ fn main() {
     let editonly = std::env::var_os("REFERENCE").is_some();
     if editonly {
         let mut opts = opts.clone();
-        opts.seed = 117;
+        opts.seed = std::env::var("SEED").ok().map(|s| s.parse().unwrap()).unwrap_or(117);
         opts.denoise = false;
         let (im, st) = render_pathtrace_with_stats(&edited, &ev, &opts);
         assert_eq!(st.device, "metal");
-        im.save_png(&out.join("reference.png")).unwrap();
+        let path = out.join("reference.png");
+        im.save_png(&path).unwrap();
+        println!(
+            "{}",
+            serde_json::json!({"device": st.device,"spp":opts.samples,"seed":opts.seed,"png":path})
+        );
         return;
     }
     let mut capture = vec![];

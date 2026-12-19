@@ -5,30 +5,81 @@
 use crate::pathtracer::{light_local_weight, LightSet, LightShape};
 use rayon::prelude::*;
 
-pub(crate) fn mode(n: usize, enabled: bool) -> u32 {
+// Large panels tend to fill much of the hemisphere. The point-source
+// gloss proxy is useful for isolated local emitters, but can over-focus on
+// panel centers. For mixed rigs require at least half the entries to be
+// point sources, and enough distinct ones to populate the reservoir.
+fn auto_mode(n: usize, points: usize) -> u32 {
+    if !(17..=4096).contains(&n) || 2 * points < n || points < 17 {
+        0
+    } else if points >= 32 {
+        0x220
+    } else {
+        0x208
+    }
+}
+
+pub(crate) fn mode(ls: &LightSet, enabled: bool) -> u32 {
+    let n = ls.sel_pdf.len();
     if !enabled || !(17..=4096).contains(&n) {
         return 0;
     }
     match neoblender_ir::envvar::var("CORE_DI").as_deref() {
         Ok("off") => 0,
+        Ok("grid") => 1,
         Ok("ris2") => 2,
         Ok("ris4") => 4,
         Ok("ris8") => 8,
         Ok("guided") => 0x204,
         Ok("guided8") => 0x208,
+        Ok("guided16") => 0x210,
+        Ok("guided32") => 0x220,
+        Ok("guided64") => 0x240,
         Ok("spatial") => 0x102, // Two local candidates plus a neighbouring reservoir.
-        _ => 1,
+        _ => auto_mode(
+            n,
+            ls.analytic
+                .iter()
+                .filter(|l| matches!(l.shape, LightShape::Point { .. }))
+                .count(),
+        ),
+    }
+}
+
+/// Proposal texture variants. This affects the cached buffer, independently
+/// of the reservoir size which can be changed without a buffer upload.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u8)]
+pub(crate) enum Distribution {
+    Local,
+    Soft,
+    Fine,
+    FineSoft,
+    Balanced,
+}
+impl Distribution {
+    pub(crate) fn configured() -> Self {
+        match neoblender_ir::envvar::var("CORE_GRID").as_deref() {
+            Ok("soft") => Self::Soft,
+            Ok("fine") => Self::Fine,
+            Ok("fine_soft") => Self::FineSoft,
+            Ok("balanced") => Self::Balanced,
+            _ => Self::Local,
+        }
     }
 }
 
 // Prefix sums rounded to the actual 24-bit uniform variates. A defensive
 // component (1/16 global) keeps off-cell lamps, thin spots, and the world
 // reachable. Quantize ONCE, recover probabilities by neighbouring differences.
-fn row(dst: &mut [f32], ls: &LightSet, p: [f32; 3]) {
+fn row(dst: &mut [f32], ls: &LightSet, p: [f32; 3], kind: Distribution) {
     dst[0] = 0.;
     let mut total = 0f64;
     for (i, v) in dst[1..].iter_mut().enumerate() {
-        let w = light_local_weight(ls, p, i);
+        let mut w = light_local_weight(ls, p, i);
+        if matches!(kind, Distribution::Soft | Distribution::FineSoft) {
+            w = (w * ls.sel_pdf[i]).sqrt();
+        }
         *v = if w.is_finite() && w > 0. { w } else { 0. };
         total += *v as f64;
     }
@@ -39,19 +90,24 @@ fn row(dst: &mut [f32], ls: &LightSet, p: [f32; 3]) {
     for (v, &q) in dst[1..].iter_mut().zip(&ls.sel_pdf) {
         let g = q as f64 / mass;
         let local = if total > 0. { *v as f64 / total } else { g };
-        prefix += (15. * local + g) / 16.;
+        prefix += if kind == Distribution::Balanced {
+            (local + g) * 0.5
+        } else {
+            (15. * local + g) / 16.
+        };
         *v = ((prefix * 16777216.).round() / 16777216.) as f32;
     }
     *dst.last_mut().unwrap() = 1.;
 }
 
 /// Upload layout: lower corner, resolution, xyz scales, reserved, then CDFs.
-/// Cap at ~4 MiB, independent of frame size. The fringe covers lights
+/// Cap at ~4 MiB (fine mode ~9 MiB), independent of frame size. The fringe covers lights
 /// co-planar on a ceiling and points slightly outside their footprint.
-pub(crate) fn build(ls: &LightSet) -> Vec<f32> {
+pub(crate) fn build(ls: &LightSet, kind: Distribution) -> Vec<f32> {
     let n = ls.sel_pdf.len();
-    let mut dim = 16usize;
-    while dim > 4 && dim.pow(3) * n > 1_048_576 {
+    let fine = matches!(kind, Distribution::Fine | Distribution::FineSoft);
+    let (mut dim, max_entries) = if fine { (32usize, 2_300_000) } else { (16, 1_048_576) };
+    while dim > 4 && dim.pow(3) * n > max_entries {
         dim /= 2;
     }
     let mut lo = [f32::INFINITY; 3];
@@ -85,7 +141,7 @@ pub(crate) fn build(ls: &LightSet) -> Vec<f32> {
     data[8..].par_chunks_mut(n + 1).enumerate().for_each(|(id, dst)| {
         let cell = [id % dim, id / dim % dim, id / (dim * dim)];
         let p = std::array::from_fn(|i| lo[i] + (cell[i] as f32 + 0.5) * size[i]);
-        row(dst, ls, p);
+        row(dst, ls, p, kind);
     });
     data
 }
@@ -136,6 +192,21 @@ mod tests {
 #[cfg(test)]
 mod glass_tests {
     use crate::sampler::Sampler;
+
+    #[test]
+    fn core_light_auto_routes() {
+        use super::auto_mode;
+        for (n, points, mode) in [
+            (16, 16, 0),
+            (21, 0, 0),
+            (78, 31, 0),
+            (32, 17, 0x208),
+            (66, 65, 0x220),
+            (4097, 4097, 0),
+        ] {
+            assert_eq!(auto_mode(n, points), mode);
+        }
+    }
 
     // Conditional diffuse estimator used in metal_pt.metal. The uniform
     // cone is not clipped at the horizon, rejected samples carry zero.
