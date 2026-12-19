@@ -491,8 +491,7 @@ impl Trace {
                 cb.commit();
                 commands.push(cb);
             }
-            commands.wait_checked()?;
-            s.profile_trace(&commands);
+            s.finish_trace(&commands).map_err(|e| e.to_string())?;
             if native && !completing {
                 *self.refresh.last_mut().unwrap() = begin.elapsed().as_secs_f64();
             }

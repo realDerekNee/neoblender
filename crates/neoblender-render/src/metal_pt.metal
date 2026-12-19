@@ -55,7 +55,7 @@ struct Params {
     uint win_x, win_y, film_w, film_h;
     // Wavefront passes of a region render: samples are added to the accumulators in groups of this many (the full
     // frame's pass size); 0 = the whole pass at once.
-    uint sample_group, pad_g0, pad_g1, pad_g2;
+    uint sample_group, packed_refine, replay_stride_minus_one, replay_offset;
 };
 
 // Frame pixel of buffer pixel `p`, and the frame size the camera spans (see Params).
@@ -2974,7 +2974,7 @@ kernel void render_refine(primitive_acceleration_structure accel [[buffer(0)]],
     // The indirect grid is (ceil(n_ref/64)*64, 8). Transpose
     // groups of eight samples so all contributions to a pixel live
     // in the same SIMD group. Padding only drops whole subgroups.
-    bool packed8 = P.pad_g0 != 0u;
+    bool packed8 = P.packed_refine != 0u;
     uint tid = packed8 ? (gid.x >> 3) + gid.y * (((n_ref + 63u) >> 6) * 8u) : gid.x;
     uint k = packed8 ? (gid.x & 7u) : gid.y;
     if (tid >= n_ref || k >= P.sample_count) return;
@@ -3107,8 +3107,11 @@ kernel void render(primitive_acceleration_structure accel [[buffer(0)]],
     Accels A;
     A.opaque = accel; A.transp = taccel;
 
-    uint idx = gid.y * P.width + gid.x;
-    uint px = film_px(P, gid).x, py = film_px(P, gid).y;
+    // A second, sparse dispatch can replay exactly the same film pixels in
+    // the tail of each accumulation buffer. Ordinary renders set both to 0.
+    uint idx = gid.y * P.width + gid.x + P.replay_offset;
+    uint2 pixel = film_px(P, gid * (1u + P.replay_stride_minus_one));
+    uint px = pixel.x, py = pixel.y;
     float W = film_size(P).x, H = film_size(P).y;
     float3 eye = P.eye.xyz, fwd = P.fwd.xyz, right = P.right.xyz, up = P.up.xyz;
     float3 sc = float3(0), sa = float3(0), sn = float3(0);

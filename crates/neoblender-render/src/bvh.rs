@@ -1090,6 +1090,8 @@ pub struct IncrementalSceneTris {
     pub obj_ids: Vec<String>,
     pub obj_inv: Vec<[[f32; 4]; 3]>,
     slots: Vec<ObjSlot>,
+    #[cfg(any(target_os = "macos", test))]
+    pub(crate) had_opaque_ties: bool,
 }
 
 #[inline]
@@ -1523,8 +1525,56 @@ fn flatten_single_object(
     out
 }
 
+// An opaque ray may hit either of two exactly coincident triangles, even
+// with identical ray seeds and geometry buffers. Metal can choose a different
+// primitive after rebuilding its acceleration structure. Preserve the first
+// authored face (including its normals and UVs) in stable mesh order.
+//
+// Called per rigid, single-material object, before any world transform. Never
+// merge across objects, skinning, alpha, transmission or light sampling.
+fn unique_opaque_faces(mut faces: Vec<PackedTri>, mat: &Material) -> Vec<PackedTri> {
+    if faces.len() < 2
+        || mat.alpha < 1.
+        || mat.transmission > 0.
+        || mat.graph.is_some()
+        || (mat.emission_strength > 0. && mat.emission.iter().any(|c| *c > 0.))
+        || mat
+            .maps
+            .as_ref()
+            .is_some_and(|m| m.transparent || m.alpha_test > 0. || m.alpha.is_some() || m.emissive.is_some() || m.unlit)
+    {
+        return faces;
+    }
+    let mut seen = std::collections::HashSet::with_capacity(faces.len());
+    faces.retain(|t| {
+        let point = |edge: [f32; 3]| -> [u32; 3] {
+            std::array::from_fn(|i| {
+                let v = t.v0[i] + edge[i];
+                if v == 0. {
+                    0
+                } else {
+                    v.to_bits()
+                }
+            })
+        };
+        let mut corners = [point([0.; 3]), point(t.e1), point(t.e2)];
+        corners.sort_unstable();
+        seen.insert(corners)
+    });
+    faces
+}
+
 impl IncrementalSceneTris {
     pub fn new(scene: &Scene, frame: &EvaluatedFrame) -> Self {
+        Self::build(scene, frame, false)
+    }
+
+    #[cfg(any(target_os = "macos", test))]
+    pub(crate) fn for_metal(scene: &Scene, frame: &EvaluatedFrame) -> Self {
+        Self::build(scene, frame, true)
+    }
+
+    fn build(scene: &Scene, frame: &EvaluatedFrame, resolve_ties: bool) -> Self {
         let mut materials: Vec<Material> = Vec::new();
         let mut mat_map: HashMap<&str, u32> = HashMap::new();
         if scene.materials.is_empty() {
@@ -1541,6 +1591,8 @@ impl IncrementalSceneTris {
         let mut tris = Vec::new();
         let mut obj_ids = Vec::new();
         let mut obj_inv = Vec::new();
+        #[cfg(any(target_os = "macos", test))]
+        let mut had_opaque_ties = false;
         let mut slots = Vec::new();
 
         for (id, obj) in &scene.objects {
@@ -1575,6 +1627,18 @@ impl IncrementalSceneTris {
             } else {
                 // Compute crease-aware normals once in local space, then transform to frame 0 world space.
                 let local = flatten_single_object(scene, frame, id, mat_idx, obj_idx, Some(Mat4::IDENTITY));
+                let local = if resolve_ties {
+                    #[cfg(any(target_os = "macos", test))]
+                    let before = local.len();
+                    let unique = unique_opaque_faces(local, &materials[mat_idx as usize]);
+                    #[cfg(any(target_os = "macos", test))]
+                    {
+                        had_opaque_ties |= unique.len() < before;
+                    }
+                    unique
+                } else {
+                    local
+                };
                 let mut world_t = local.clone();
                 transform_local_tris_into(&local, &world, &mut world_t);
                 tris.extend_from_slice(&world_t);
@@ -1598,6 +1662,8 @@ impl IncrementalSceneTris {
             obj_ids,
             obj_inv,
             slots,
+            #[cfg(any(target_os = "macos", test))]
+            had_opaque_ties,
         }
     }
 
@@ -1819,6 +1885,52 @@ mod source_normal_tests {
             },
         );
         s
+    }
+
+    #[test]
+    fn metal_resolves_exact_opaque_ties_before_rigid_updates() {
+        let mesh = TriMesh::new(
+            vec![[0., 0., 0.], [1., 0., 0.], [0., 1., 0.], [0., 1., 0.00001]],
+            vec![[0, 1, 2], [1, 0, 2], [2, 0, 1], [0, 1, 3]],
+        );
+        let mut scene = scene_with(mesh, 0.);
+        let mut other = scene.objects["o"].clone();
+        other.id = "p".into();
+        scene.objects.insert(other.id.clone(), other);
+        let mut frame = EvaluatedFrame::default();
+        let input = IncrementalSceneTris::new(&scene, &frame);
+        let mut gpu = IncrementalSceneTris::for_metal(&scene, &frame);
+        assert_eq!(input.tris.len(), 8);
+        assert_eq!(gpu.tris.len(), 4);
+        assert!(gpu.had_opaque_ties);
+        assert!(!input.had_opaque_ties);
+        assert_eq!(gpu.tris[0].geo_n, input.tris[0].geo_n);
+        assert_eq!(gpu.tris[1].e2, input.tris[3].e2);
+        frame
+            .object_world
+            .insert("p".into(), Mat4::from_translation(Vec3::new(1., 2., 3.)));
+        assert_eq!(gpu.update_frame(&scene, &frame).dirty_ranges, vec![2..4]);
+        assert_eq!(gpu.tris[2].v0, [1., 2., 3.]);
+        for mat in [
+            Material {
+                alpha: 0.5,
+                ..Default::default()
+            },
+            Material {
+                transmission: 1.,
+                ..Default::default()
+            },
+            Material {
+                emission: [1.; 3],
+                emission_strength: 1.,
+                ..Default::default()
+            },
+        ] {
+            scene.materials.insert("studio_clay".into(), mat);
+            let preserved = IncrementalSceneTris::for_metal(&scene, &frame);
+            assert_eq!(preserved.tris.len(), 8);
+            assert!(!preserved.had_opaque_ties);
+        }
     }
 
     #[test]
