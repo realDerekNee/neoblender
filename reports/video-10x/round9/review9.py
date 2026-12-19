@@ -42,17 +42,23 @@ tiers = {
 }
 
 
-def render_card(scene, index, images, version, elapsed, result):
+def render_card(scene, index, images, version, elapsed, result, recovery=False):
     num, title, cn, by, caption, u, v = shots[scene]
+    if scene == "flight":
+        by = "Alessandro Chiffi   /   ONdata Studio   ·   CC BY   ·   改编"
     sheet = Image.new("RGB", (1920, 1080), ink)
     d = ImageDraw.Draw(sheet)
     label(d, (24, 37), f"NEOBLENDER   /   09     {num}   {title}", 24, white, mono=True, bold=True)
     label(
         d, (1338, 36), cn + "    ·    " + result, 22, teal if result == "通过画质验收" else gold, right=True
     )
-    label(d, (1896, 38), f"24 fps     F{index:03} / 239", 22, white, mono=True, right=True)
+    clock = f"24 fps     F{index:03} / 239"
+    if recovery:
+        clock = f"0.25x     F{index:03} / 060"
+    label(d, (1896, 38), clock, 22, white, mono=True, right=True)
     d.line((24, 70, 1896, 70), "#384148", 3)
-    d.line((24, 70, 24 + round(1872 * index / 239), 70), teal, 3)
+    progress = (index - 1) / 59 if recovery else index / 239
+    d.line((24, 70, 24 + round(1872 * progress), 70), teal, 3)
     for col, rgb in enumerate(images):
         x = 24 + 944 * col
         frame = Image.fromarray(rgb)
@@ -73,6 +79,7 @@ def render_card(scene, index, images, version, elapsed, result):
 
 
 def export(tag):
+    recovery = tag == "queue1b"
     shot = tag if tag in shots else "flight"
     if shot == "flight":
         source = old
@@ -89,9 +96,24 @@ def export(tag):
     if shot == "pavilion":
         status = "开头被遮挡，仅作诊断"
     path = p / (shot + "-comparison.mp4")
+    if recovery:
+        data = read("queue1b-video.json")
+        assert [x["first"] for x in data["attempts"]] == [0, 31]
+        version[1] = "同配置复测    /    F031 续渲"
+        path = p / "flight-recovery.mp4"
     with encoder(path) as ff:
         for i, images in enumerate(zip(frames(source), frames(p / (tag + ".mp4")), strict=True)):
-            card = render_card(shot, i, images, version, elapsed, status)
+            if recovery:
+                if not 1 <= i <= 60:
+                    continue
+                status = "中断前" if i < 31 else ("恢复首帧" if i == 31 else "恢复后")
+                status += "    /    四分之一速"
+            card = render_card(shot, i, images, version, elapsed, status, recovery)
+            if recovery:
+                ff.stdin.write(card.tobytes() * 4)
+                if i == 31:
+                    card.save(p / "flight-recovery-F031.png")
+                continue
             ff.stdin.write(card.tobytes())
             if i in ((16, 201) if shot == "flight" else (103, 229)):
                 card.save(p / f"{shot}-F{i:03}.png")

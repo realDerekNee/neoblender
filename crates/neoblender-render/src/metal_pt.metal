@@ -5081,6 +5081,9 @@ kernel void transport_paths(primitive_acceleration_structure accel [[buffer(0)]]
         bool split=false, classified=false;
         float3 primary=0.f;
         float transmitted=0.f;
+        float3 prefix=0.f;
+        float expand=1.f;
+        bool allocated=false;
         while(path_step(A,c,st,s)){
             if(!classified && !st.camera_ray){
                 classified=true;
@@ -5090,7 +5093,22 @@ kernel void transport_paths(primitive_acceleration_structure accel [[buffer(0)]]
             }
             if(split && st.n_trans>0u && transmitted==0.f && st.n_diff>0u)
                 transmitted=st.path_len;
+            if(F.reserved>=89u && F.reserved<=94u && !allocated && !st.aov_open &&
+               st.bounce>=(F.reserved>=92u?2u:3u)){
+                // Instead of truncating all dim indirect paths, share
+                // the continuation budget across a short coprime cycle.
+                // All lanes agree on the phase. Scale the suffix, never
+                // throughput, so path probabilities and clamping are intact.
+                uint mode=(F.reserved-89u)%3u;
+                uint period=mode==2u?5u:3u;
+                uint live=mode==0u?2u:(mode==1u?1u:2u);
+                if((2u*P.sample_group)%period>=live)break;
+                allocated=true;
+                prefix=st.L;
+                expand=float(period)/float(live);
+            }
         }
+        if(allocated)st.L=prefix+(st.L-prefix)*expand;
         if(k==0u){
             guide_tag=st.guide_tag;
             n=st.surface_n; material=st.surface_id; rough=st.surface_rough;
