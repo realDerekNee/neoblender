@@ -3244,6 +3244,64 @@ fn pack_opaque_ranges(
         });
 }
 
+// Give the opaque AS builder a stable spatial ordering even when nearby
+// faces of a folded mesh are far apart in the source. Hardware may choose
+// either primitive at equal distance. Keep neighboring faces together, with
+// the source slot breaking ties. This reduces dependence on parallel build
+// order; it is not an ordering guarantee from the Metal intersector.
+//
+// Change only the index stream. The parallel refit writer still updates
+// vertices in scene order, and primitive IDs still map to original materials.
+fn spatial_indices(vertices: &[f32], ids: &mut [u32]) -> Option<Vec<[u32; 3]>> {
+    if ids.len() < 2 || ids.len() > u32::MAX as usize / 3 {
+        return None;
+    }
+    debug_assert_eq!(vertices.len(), ids.len() * 9);
+    let center = |v: &[f32]| -> [f32; 3] { std::array::from_fn(|k| (v[k] + v[k + 3] + v[k + 6]) / 3.0) };
+    let mut lo = [f32::MAX; 3];
+    let mut hi = [-f32::MAX; 3];
+    for tri in vertices.chunks_exact(9) {
+        let c = center(tri);
+        for k in 0..3 {
+            lo[k] = lo[k].min(c[k]);
+            hi[k] = hi[k].max(c[k]);
+        }
+    }
+    // Separate the 16 bits of one Morton coordinate by two zero bits.
+    fn spread(v: u16) -> u64 {
+        let mut x = u64::from(v);
+        x = (x | (x << 16)) & 0x0000_0000_ff00_00ff;
+        x = (x | (x << 8)) & 0x0000_00f0_0f00_f00f;
+        x = (x | (x << 4)) & 0x0000_0c30_c30c_30c3;
+        (x | (x << 2)) & 0x0000_2492_4924_9249
+    }
+    let mut order: Vec<_> = vertices
+        .chunks_exact(9)
+        .enumerate()
+        .map(|(i, tri)| {
+            let c = center(tri);
+            let mut code = 0;
+            for k in 0..3 {
+                let u = (c[k] - lo[k]) / (hi[k] - lo[k]).max(f32::MIN_POSITIVE);
+                code |= spread((u * 65535.) as u16) << k;
+            }
+            (code, i as u32, ids[i])
+        })
+        .collect();
+    order.sort_unstable();
+    Some(
+        order
+            .into_iter()
+            .zip(ids)
+            .map(|((_, slot, source), id)| {
+                *id = source;
+                let base = slot * 3;
+                [base, base + 1, base + 2]
+            })
+            .collect(),
+    )
+}
+
 impl GpuAnimSession {
     pub(crate) fn new(ctx: &Ctx) -> Result<Self, String> {
         if ctx.mats.iter().any(|m| m.m.anisotropic > 0.0 || m.m.graph.is_some()) {
@@ -3313,6 +3371,12 @@ impl GpuAnimSession {
             verts[k].extend_from_slice(&v2);
             ids[k].push(i as u32);
         }
+        let has_transmission = mats.iter().any(|m| m.p1[2] > 1e-5);
+        let opaque_indices = if ids[1].is_empty() && !has_transmission {
+            spatial_indices(&verts[0], &mut ids[0])
+        } else {
+            None
+        };
         let prim_to_tri: Vec<u32> = ids[0].iter().chain(ids[1].iter()).copied().collect();
 
         let mut accels = Vec::new();
@@ -3337,7 +3401,16 @@ impl GpuAnimSession {
                 geo.setOpaque(k == 0);
                 geo.setAllowDuplicateIntersectionFunctionInvocation(false);
                 let desc = MTLPrimitiveAccelerationStructureDescriptor::descriptor();
-                desc.setUsage(MTLAccelerationStructureUsage::Refit);
+                let mut usage = MTLAccelerationStructureUsage::Refit;
+                if let Some(indices) = &opaque_indices {
+                    let ib = buf_with(dev, indices).ok_or("triangle index buffer")?;
+                    geo.setIndexType(MTLIndexType::UInt32);
+                    geo.setIndexBuffer(Some(&ib));
+                    if objc2::available!(macos = 26.0) {
+                        usage |= MTLAccelerationStructureUsage::PreferFastIntersection;
+                    }
+                }
+                desc.setUsage(usage);
                 let gd: Retained<MTLAccelerationStructureGeometryDescriptor> = Retained::into_super(geo);
                 desc.setGeometryDescriptors(Some(&NSArray::from_retained_slice(&[gd])));
                 let sizes = dev.accelerationStructureSizesWithDescriptor(&desc);
@@ -3397,7 +3470,7 @@ impl GpuAnimSession {
             tri_to_slot,
             group_slot,
             has_transparent: !ids[1].is_empty(),
-            has_transmission: mats.iter().any(|m| m.p1[2] > 1e-5),
+            has_transmission,
             has_ideal_guide: needs_ideal_guides(&mats),
             n_opaque: ids[0].len() as u32,
             n_lights: lights.len() as u32,
@@ -5013,6 +5086,24 @@ impl GpuAnimSession {
 #[cfg(test)]
 mod shutter_tests {
     use super::*;
+
+    #[test]
+    fn gpu_matches_cpu_shutter_keeps_indexed_refits_in_scene_order() {
+        let mut ids = [50, 31, 17, 2, 0];
+        let mut vertices = Vec::new();
+        for point in [[0., 0., 1.], [0., 1., 0.], [1., 0., 0.], [0.; 3], [1., 0., 0.]] {
+            for _ in 0..3 {
+                vertices.extend_from_slice(&point);
+            }
+        }
+        let indices = spatial_indices(&vertices, &mut ids).unwrap();
+        assert_eq!(ids, [2, 17, 0, 31, 50]);
+        assert_eq!(indices, [[9, 10, 11], [6, 7, 8], [12, 13, 14], [3, 4, 5], [0, 1, 2]]);
+        // A scene-order edit still targets the same rendered primitive.
+        vertices[0] = -5.;
+        assert_eq!(vertices[indices[4][0] as usize * 3], -5.);
+        assert!(spatial_indices(&[], &mut []).is_none());
+    }
 
     #[test]
     fn gpu_matches_cpu_shutter_checks_rays_even_when_counts_are_complete() {
