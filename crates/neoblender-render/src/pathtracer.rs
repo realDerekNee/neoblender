@@ -1453,7 +1453,7 @@ fn build_closure(
     };
 
     // Coat
-    let coat_w = m.clearcoat.max(0.0);
+    let coat_w = if physics_reference() { m.clearcoat.clamp(0., 1.) } else { m.clearcoat.max(0.) };
     if coat_w > WEIGHT_CUTOFF {
         let cn = ensure_valid_specular_reflection(ng, wi, n);
         let cr = m.clearcoat_roughness.clamp(0.0, 1.0);
@@ -1570,6 +1570,18 @@ fn build_closure(
         w = scale(w, 1.0 - trans);
     }
 
+    // For the opaque dielectric fraction, treat coat as top-interface
+    // coverage. A covered patch has one dielectric boundary. Multiplying
+    // two directional layer losses would double-charge its grazing rays.
+    // The covered substrate receives coat transmission, the rest receives
+    // uncoated specular transmission. The exit factor uses the same mix.
+    let mut covered = [0.; 3];
+    if physics_reference() && coat_w > WEIGHT_CUTOFF {
+        let exposed = (1. - metallic) * (1. - trans) * (1. - coat_w);
+        covered = w.map(|v| (v - exposed).max(0.));
+        w = [exposed; 3];
+    }
+
     // Dielectric specular (specular IOR level 0.5, white tint)
     if (ior - 1.0).abs() > 1e-6 && maxc(w) > 0.0 {
         let f0 = f0_from_ior(ior);
@@ -1605,7 +1617,7 @@ fn build_closure(
     }
 
     // Diffuse
-    let dw = mul([base[0].max(0.0), base[1].max(0.0), base[2].max(0.0)], w);
+    let dw = mul([base[0].max(0.0), base[1].max(0.0), base[2].max(0.0)], add(w, covered));
     if maxc(dw) > 0.0 {
         c.push(Lobe {
             kind: LobeKind::Diffuse,
@@ -1752,21 +1764,29 @@ fn layer_reflection(alpha: f32, mu: f32, eta: f32) -> f32 {
     lerp(multi, single, e).clamp(0., 1.)
 }
 
-// build_closure already removed the incident layer. Apply T(wo)/<T>
-// once to every covered lobe. Integrate in mu^2, the cosine measure.
+// T(wo)/<T> for a base whose incident transmission has been removed.
+// Integrate in mu^2. For opaque surfaces T = 1 - c*Rcoat - (1-c)*Rspec.
 fn exit_layer(c: &Closure, kind: LobeKind, wo: [f32; 3]) -> f32 {
-    let mut exit = 1.;
+    if matches!(kind, LobeKind::Coat | LobeKind::Spec) {
+        return 1.;
+    }
+    let (mut exit, mut mean, mut uncovered) = (1., 1., 1.);
+    // Packed order is coat before specular.
     for cover in &c.lobes[..c.n] {
         let w = match cover.kind {
-            LobeKind::Coat if kind != LobeKind::Coat => cover.weight[0],
-            LobeKind::Spec if kind == LobeKind::Diffuse => 1.,
+            LobeKind::Coat => {
+                uncovered = 1. - cover.weight[0];
+                cover.weight[0]
+            }
+            LobeKind::Spec if kind == LobeKind::Diffuse => uncovered,
             _ => continue,
         };
-        let t = |mu| (1. - w * layer_reflection(cover.alpha, mu, cover.eta)).max(0.);
-        let mean = (0..16).map(|i| t(((i as f32 + 0.5) / 16.).sqrt())).sum::<f32>() / 16.;
-        exit *= t(dot(wo, cover.n).abs()) / mean.max(1e-6);
+        let r = |mu| layer_reflection(cover.alpha, mu, cover.eta);
+        let avg = (0..16).map(|i| r(((i as f32 + 0.5) / 16.).sqrt())).sum::<f32>() / 16.;
+        exit -= w * r(dot(wo, cover.n).abs());
+        mean -= w * avg;
     }
-    exit
+    exit.max(0.) / mean.max(1e-6)
 }
 
 fn residual_energy(l: &Lobe, mu: f32) -> (f32, f32) {
@@ -6228,3 +6248,7 @@ mod core_di_tests {
         );
     }
 }
+
+#[cfg(test)]
+#[path = "physics_reference_tests.rs"]
+mod physics_reference_tests;
