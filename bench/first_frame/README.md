@@ -58,12 +58,15 @@ sampling and denoising.
   geometry files the renderer reads authored world corners directly and
   requests a likely pipeline specialization while the atlas renders. The
   actual dispatch selects its own specialization. A second handoff loads
-  lossless TGA charts into memory after the last file closes. CPU chart
-  renders use eight threads by default (`--bake-threads 3` for baseline).
+  lossless TGA charts into memory after the last file closes.
   This does not change atlas resolution, shader inputs or samples.
 * `fast --stream-charts` opens a second CPU-only Blender in parallel.
-  As pages fill, that process evaluates them from the same .blend while
-  the first finishes geometry and the world. It preserves 4×4 page order
+  It evaluates the world in parallel with geometry, then processes pages
+  as they fill, using eight threads by default (`--bake-threads`).
+  The geometry process uses `-t 1` to avoid a one-ULP Blender subdivision
+  UV difference between exports, with no quantization. This setting
+  also limits in-process serial baking for cold and non-streaming fast
+  controls. Cycles uses five host threads. The worker preserves 4×4 page order
   and geometry-specific mappings. It rejects a changed plane or hair grid,
   edited sources and simplified scenes using a render texture limit. Use
   serial baking for those cases. Cold launches also get an early shader
@@ -92,7 +95,8 @@ sampling and denoising.
   times. The reported render trace statistic also includes setup.
   Archive capture.json after each fresh request before reusing the same
   directory. In stream mode material_ms sums CPU bake calls in the second
-  Blender. It overlaps geometry and world evaluation in the first.
+  Blender. World time includes portal preparation and the panorama
+  in that worker. Both can overlap geometry in the first Blender.
 
 ## Agent loop
 

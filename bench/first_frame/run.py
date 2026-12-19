@@ -55,7 +55,10 @@ def inspect_log(log, rc):
 def blender(src, script, job):
     charts = script == "chart_stream"
     file = Path(__file__).with_name("chart_stream.py") if charts else PROD / (script + ".py")
-    threads = job["bake_threads"] if charts else 5
+    # OpenSubdiv on the render graph can evaluate a face-varying UV one
+    # float apart across parallel exports. Keep full and live geometry on
+    # the same deterministic schedule. The unlit worker remains parallel.
+    threads = job["bake_threads"] if charts else (1 if script == "capture" else 5)
     return [BLENDER, "-b", "--factory-startup", "-Y", "--disable-depsgraph-on-file-load",
             "-t", str(threads), str(src), "--python-exit-code", "2", "-P", str(file), "--",
             json.dumps(job)]
@@ -111,6 +114,10 @@ def pipeline(src, folder, job, start):
                                 charts, _ = inspect_log(chart_log, baker.wait())
                                 if charts["tiles"] != result["tiles"]:
                                     raise ValueError("incomplete material stream")
+                                scene_file = folder / "scene.json"
+                                scene = json.loads(scene_file.read_text())
+                                scene["environment"].update(charts.pop("environment"))
+                                scene_file.write_text(json.dumps(scene))
                             ready = (time.time_ns() - start) / 1e6
                             side = result["atlas_side"]
                             worker.stdin.write(f"{side}\n")
@@ -121,6 +128,7 @@ def pipeline(src, folder, job, start):
     row, metrics = inspect_log(metal_log, worker.returncode)
     if charts is not None:
         capture["stages"]["tile_render_ms"] = charts.pop("tile_render_ms")
+        capture["world_ms"] += charts["world_worker_ms"]
         capture.update(charts)
     capture.update(capture_ms=ready, split_ms=0.)
     row.update(stages=metrics, direct=True, file_to_png_ms=row["launch_to_png_ms"])

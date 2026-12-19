@@ -61,10 +61,21 @@ def worker():
     import bpy
     sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "production"))
     from config import job, sc
-    from materials import Materials
+    from materials import Materials, world
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "interop/web"))
+    import portal
 
     if sc.render.use_simplify and sc.cycles.texture_limit_render != "OFF":
         raise ValueError("only CPU 4x4 charts are supported")
+    # The render graph needs serial subdivision, but the independent
+    # panorama can use the full chart pool while geometry is evaluated.
+    begin = time.perf_counter()
+    meshes = [obj for obj in sc.objects if obj.type == "MESH"]
+    if any(portal.emission_of(m) is not None for m in bpy.data.materials):
+        bpy.context.view_layer.update()
+    portal.apply(sc, portal.find(meshes), meshes)
+    environment = world(sc.world)
+    world_worker_ms = 1000 * (time.perf_counter() - begin)
     by_name = {m.name_full: m for m in bpy.data.materials}
     if len(by_name) != len(bpy.data.materials):
         raise ValueError("ambiguous linked material")
@@ -93,6 +104,7 @@ def worker():
         render_ms += mats.render_ms
         bake_ms += (time.perf_counter() - before) * 1000
     print("RESULT " + json.dumps(dict(tiles=tiles, tile_render_ms=render_ms, material_ms=bake_ms,
+                                     environment=environment, world_worker_ms=world_worker_ms,
                                      first_chart_ms=first, charts_done_ms=(time.time_ns()-start)/1e6)),
           flush=True)
 

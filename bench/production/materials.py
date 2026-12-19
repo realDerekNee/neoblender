@@ -832,8 +832,6 @@ def world(w):
 
 def panorama(w, filename, width):
     sc = blank("world")
-    if job.get("stream_charts"):
-        sc.render.threads = 3
     sc.world = w
     sc.camera.data.type = "PANO"
     sc.camera.data.panorama_type = "EQUIRECTANGULAR"

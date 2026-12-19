@@ -495,9 +495,6 @@ if not job.get("live"):
     if pages is not None:
         pages.flush(final=True)
         atlas_side = 4
-        before_world = time.perf_counter()
-        result["environment"].update(world(sc.world))
-        world_ms += (time.perf_counter() - before_world) * 1000
     else:
         atlas_side = materials.bake(source_scene=sc, threads=job.get("bake_threads", 3))
         profile["tile_render_ms"] = materials.render_ms
