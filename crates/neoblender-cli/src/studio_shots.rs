@@ -199,7 +199,35 @@ pub fn light_sheet(
     use neoblender_kernel::shot;
     let t = std::time::Instant::now();
     let ev = evaluate_frame(capture, frame);
-    let f = neoblender_render::render_hdr(capture, &ev, opts)?;
+    // The capture holds at most eight light groups: the shots' lights each get their own (the balances act on
+    // them), the script's other lights share one. A line-up's eight lights fill the budget on their own; with more,
+    // two traces (the shots' lights; the rest with world and emissive off) are added per cell.
+    let shot_ids: std::collections::BTreeSet<String> = specs.iter().flat_map(|s| s.light_ids()).collect();
+    let aliases: std::collections::BTreeMap<String, String> = if specs.is_empty() {
+        Default::default()
+    } else {
+        capture
+            .lights
+            .iter()
+            .filter(|l| !shot_ids.contains(&l.id))
+            .map(|l| (l.id.clone(), "scene_lights".to_string()))
+            .collect()
+    };
+    let (f, rest) = match neoblender_render::render_hdr_grouped(capture, &ev, opts, &aliases) {
+        Ok(f) => (f, None),
+        Err(e) if e.contains("8 analytic groups") && !aliases.is_empty() => {
+            let mut shots = capture.clone();
+            shots.lights.retain(|l| shot_ids.contains(&l.id));
+            let mut others = capture.clone();
+            others.lights.retain(|l| !shot_ids.contains(&l.id));
+            let f = neoblender_render::render_hdr(&shots, &evaluate_frame(&shots, frame), opts)?;
+            let o = neoblender_render::render_hdr_grouped(&others, &evaluate_frame(&others, frame), opts, &aliases)?;
+            let off = [("world", [0.0f32; 3]), ("emissive", [0.0; 3])].map(|(k, v)| (k.to_string(), v));
+            let (rest, _) = o.relight(&off.into_iter().collect())?;
+            (f, Some(rest))
+        }
+        Err(e) => return Err(e),
+    };
     let capture_ms = t.elapsed().as_secs_f64() * 1000.0;
     let (cw, ch) = (opts.width, opts.height);
     let all = shot::balances();
@@ -223,7 +251,14 @@ pub fn light_sheet(
             }
         }
         gains.retain(|k, _| f.groups.contains_key(k));
-        let (hdr, _) = f.relight(&gains)?;
+        let (mut hdr, _) = f.relight(&gains)?;
+        if let Some(rest) = &rest {
+            for (h, r) in hdr.iter_mut().zip(rest) {
+                for c in 0..3 {
+                    h[c] += r[c];
+                }
+            }
+        }
         let img = f.display(&hdr, capture, opts.view, opts.exposure)?;
         let (cx, cy) = ((i as u32 % cols) * cw, (i as u32 / cols) * (ch + LABEL));
         sheet.blit(&img, cx, cy);
