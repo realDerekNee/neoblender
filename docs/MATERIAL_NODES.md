@@ -378,6 +378,13 @@ use eight seeds per renderer. Only the original three seeds count for
 the gate. The other samples measure signed bias in the same 32 × 32
 tile and never replace an unfavorable seed. The archived float planes
 and results are in `normal-linear.npz` and `normal-measures.csv`.
+For a sensitivity check, keep 42 and 83 fixed and score all eight
+Metal images and the six other Cycles images. Report the two counts,
+the RMSE of the two eight-image means, and the ratio of pooled
+per-pixel standard deviations. The offline verifier recomputes these
+from the linear planes, separately from the gate. The original
+Normal Map setup passes for all eight Metal seeds. The two additional
+world-only setups miss for all eight despite small tile mean errors.
 Use `round4.py --fixtures DIR` for a complete alternate 89-case root.
 `check_report.py` independently recomputes both ratios, channel,
 energy and local diagnostics for the lists of scored outputs.

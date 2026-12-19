@@ -52,6 +52,11 @@ def grid(x):
     return x.reshape(4, 32, 4, 32, 3).mean((1, 3))[:, :, 0]
 
 
+def pass_count(ref, stack):
+    # Diagnostic only. Hold the two reference seeds fixed across trials.
+    return sum(assess(ref[0], ref[1], x)["passed"] for x in stack)
+
+
 def diagram(out, images):
     a, b = images["cycles"][:2]
     target = (a + b) * 0.5
@@ -102,6 +107,7 @@ def main(out, after="after"):
         if name == "mapped":
             diagram(out, data)
         ref = data["cycles"]
+        controls = pass_count(ref, ref[2:])
         for tag in ["before", "after"]:
             v = data[tag]
             C, N = block(ref), block(v)
@@ -118,6 +124,10 @@ def main(out, after="after"):
                     red_eight_pct=100 * (N.mean() / C.mean() - 1),
                     cycles_sd=C.std(ddof=1),
                     neo_sd=N.std(ddof=1),
+                    neo_pass_count=pass_count(ref, v),
+                    cycles_control_count=controls,
+                    image_sd_ratio=np.sqrt(v.var(0, ddof=1).mean() / ref.var(0, ddof=1).mean()),
+                    mean_image_rmse=np.sqrt(((v.mean(0) - ref.mean(0)) ** 2).mean()),
                     **assess(ref[0], ref[1], v[0]),
                 )
             )
@@ -154,6 +164,20 @@ def main(out, after="after"):
     lines += [
         "",
         f"法线编码为 0.5 × XYZ + 0.5，接入发光颜色以隔离材质照明。该输出和零强度对照均无超过 6% 的分块。修正后仍未过主判据的对照为 {failed}。这些额外消融只用于归因，不计入原 89 项。",
+        "",
+        "## 换种子后的稳定性",
+        "",
+        "固定 Cycles 42 和 83，分别把 8 张修正后的 Neo 输出和另 6 张 Cycles 输出作为待测图。表中统计同时通过两侧 RMSE 和均值条件的次数。正式结果仍只取 Neo 117。波动比取每个像素与通道在 8 张图上的样本方差，全图平均后开方，再用 Neo 除以 Cycles。均值图 RMSE 比较两组各自的 8 张平均图，仍含有限样本噪声。",
+        "",
+        "|对照|Neo 通过次数|Cycles 自测通过次数|波动比|均值图 RMSE|",
+        "|---|---:|---:|---:|---:|",
+    ]
+    for row in rows[1::2]:
+        lines.append(
+            f"|{LABELS[row['case']]}|{row['neo_pass_count']} / 8|{row['cycles_control_count']} / 6|"
+            f"{row['image_sd_ratio']:.4f}|{row['mean_image_rmse']:.6f}|"
+        )
+    lines += [
         "",
         "Cycles 种子为 42、83、149、211、307、433、547、641。Metal 种子为 117、158、199、240、281、322、363、404。每一项使用相同相机和采样预算。关闭降噪和自适应。",
         "",

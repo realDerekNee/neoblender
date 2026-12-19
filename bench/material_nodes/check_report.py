@@ -85,6 +85,19 @@ def check(root, filename, table, tag):
     return count
 
 
+def count_controls(refs, outputs):
+    a, b = refs[:2]
+    spread = np.sum((a - b) ** 2)
+    expected = (a + b).mean((0, 1)) / 2
+    scale = expected.mean()
+    residual = outputs.mean((1, 2)) - expected
+    mask = np.abs(residual.mean(1)) <= 0.02 * scale
+    mask &= (np.abs(residual) <= 0.03 * np.maximum(expected, 0.01 * scale)).all(axis=1)
+    for image in (a, b):
+        mask &= ((outputs - image) ** 2).sum((1, 2, 3)) <= spread
+    return int(mask.sum())
+
+
 def verify_normals(root):
     meta = json.loads((root / "normal-runs.json").read_text())
     checked = set()
@@ -106,6 +119,14 @@ def verify_normals(root):
             assert refs.shape == neo.shape == (8, 128, 128, 3)
             assert np.isfinite(refs).all() and np.isfinite(neo).all()
             verify_planes(key, row, refs[0], refs[1], neo[0])
+            if "neo_pass_count" in row:
+                assert int(row["neo_pass_count"]) == count_controls(refs, neo)
+                assert int(row["cycles_control_count"]) == count_controls(refs, refs[2:])
+                centers = [v.sum(axis=0) / len(v) for v in (neo, refs)]
+                sums = [((v - m) ** 2).sum() for v, m in zip((neo, refs), centers)]
+                assert np.isclose(float(row["image_sd_ratio"]), np.sqrt(sums[0] / sums[1]))
+                error = np.sqrt(np.mean(np.subtract(*centers) ** 2))
+                assert np.isclose(float(row["mean_image_rmse"]), error)
             ref, output = (f[:, 64:96, 64:96, 0].mean((1, 2)) for f in (refs, neo))
             for col, value in {
                 "red42": ref[0],
