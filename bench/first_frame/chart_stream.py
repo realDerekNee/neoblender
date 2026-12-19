@@ -69,13 +69,17 @@ def worker():
         raise ValueError("only CPU 4x4 charts are supported")
     # The render graph needs serial subdivision, but the independent
     # panorama can use the full chart pool while geometry is evaluated.
-    begin = time.perf_counter()
-    meshes = [obj for obj in sc.objects if obj.type == "MESH"]
-    if any(portal.emission_of(m) is not None for m in bpy.data.materials):
-        bpy.context.view_layer.update()
-    portal.apply(sc, portal.find(meshes), meshes)
-    environment = world(sc.world)
-    world_worker_ms = 1000 * (time.perf_counter() - begin)
+    count, slot = job["chart_workers"], job["chart_slot"]
+    world_worker_ms, environment = 0., None
+    # Let the first page start during the panorama on the other worker.
+    if slot == count - 1:
+        begin = time.perf_counter()
+        meshes = [obj for obj in sc.objects if obj.type == "MESH"]
+        if any(portal.emission_of(m) is not None for m in bpy.data.materials):
+            bpy.context.view_layer.update()
+        portal.apply(sc, portal.find(meshes), meshes)
+        environment = world(sc.world)
+        world_worker_ms = 1000 * (time.perf_counter() - begin)
     by_name = {m.name_full: m for m in bpy.data.materials}
     if len(by_name) != len(bpy.data.materials):
         raise ValueError("ambiguous linked material")
@@ -88,7 +92,8 @@ def worker():
         if first is None:
             first = (time.time_ns() - start) / 1e6
         data = json.loads(line)
-        if data["page"] != i or tiles != PAGE * i or not 1 <= len(data["rows"]) <= PAGE:
+        page = i * count + slot
+        if data["page"] != page or tiles != PAGE * i or not 1 <= len(data["rows"]) <= PAGE:
             raise ValueError("out-of-order or short interior page")
         mats = Materials()
         for name, node, index, field in data["rows"]:
@@ -98,7 +103,7 @@ def worker():
             import numpy as np
             mats.planes = {name: np.array(plane, dtype=np.float32) for name, plane in data["planes"].items()}
         mats.hair_grid.update(data["hair"])
-        if mats.bake(sc, threads=job["bake_threads"], first_page=i) != 4:
+        if mats.bake(sc, threads=job["bake_threads"], first_page=page) != 4:
             raise ValueError("incompatible chart layout")
         tiles += len(mats.tiles)
         render_ms += mats.render_ms

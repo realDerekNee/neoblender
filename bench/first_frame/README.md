@@ -37,6 +37,8 @@ measure_frame "$scene" fast "target/fresh/$scene" --uncached-shaders
 measure_frame "$scene" fast "target/shader-hot/$scene"
 measure_frame "$scene" fast "target/stream/$scene" --stream-charts --uncached-shaders --tag cold0
 measure_frame "$scene" fast "target/stream/$scene" --stream-charts --tag hot0
+measure_frame "$scene" fast "target/dual/$scene" --stream-charts --chart-workers 2 --bake-threads 5 --uncached-shaders
+measure_frame "$scene" fast "target/dual/$scene" --stream-charts --chart-workers 2 --bake-threads 5 --tag hot
 ```
 
 Use one height, sample budget and seed for every command in a comparison
@@ -63,7 +65,9 @@ sampling and denoising.
 * `fast --stream-charts` opens a second CPU-only Blender in parallel.
   It evaluates the world in parallel with geometry, then processes pages
   as they fill, using eight threads by default (`--bake-threads`).
-  The geometry process uses `-t 1` to avoid a one-ULP Blender subdivision
+  With `--chart-workers 2 --bake-threads 5`, two CPU Blender workers
+  split alternating pages. The second also evaluates the environment.
+  Both read the source afresh. The geometry process uses `-t 1` to avoid a one-ULP Blender subdivision
   UV difference between exports, with no quantization. This setting
   also limits in-process serial baking for cold and non-streaming fast
   controls. Cycles uses five host threads. The worker preserves 4×4 page order
@@ -94,9 +98,10 @@ sampling and denoising.
   are command-buffer GPU times, while library and pipeline are host API
   times. The reported render trace statistic also includes setup.
   Archive capture.json after each fresh request before reusing the same
-  directory. In stream mode material_ms sums CPU bake calls in the second
-  Blender. World time includes portal preparation and the panorama
-  in that worker. Both can overlap geometry in the first Blender.
+  directory. In stream mode material_ms sums CPU bake calls across workers.
+  Use charts_done_ms minus first_chart_ms for wall time including stalls.
+  World time includes portal preparation and the panorama in the worker.
+  Both can overlap geometry in the first Blender.
 
 ## Agent loop
 

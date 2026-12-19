@@ -75,6 +75,43 @@ def launch(cmd, log, start, interactive=False):
     return inspect_log(log, proc.returncode)
 
 
+class ChartWorkers:
+    """Independent CPU workers. Original page numbers determine filenames."""
+
+    def __init__(self, stack, folder, job, src, env):
+        self.workers = []
+        self.next_page = 0
+        for slot in range(job["chart_workers"]):
+            log = folder / (job["tag"] + f"-charts{slot}.log")
+            output = stack.enter_context(log.open("w"))
+            proc = stack.enter_context(subprocess.Popen(
+                blender(src, "chart_stream", dict(job, chart_slot=slot)),
+                stdin=subprocess.PIPE, stdout=output, stderr=subprocess.STDOUT, text=True, env=env))
+            self.workers.append((proc, log))
+
+    def submit(self, line):
+        if json.loads(line)["page"] != self.next_page:
+            raise ValueError("missing or duplicate chart page")
+        proc, _ = self.workers[self.next_page % len(self.workers)]
+        self.next_page += 1
+        proc.stdin.write(line)
+        proc.stdin.flush()
+
+    def finish(self, expected):
+        for proc, _ in self.workers:
+            proc.stdin.close()
+        rows = [inspect_log(log, proc.wait())[0] for proc, log in self.workers]
+        if sum(r["tiles"] for r in rows) != expected:
+            raise ValueError("incomplete material stream")
+        first = [r["first_chart_ms"] for r in rows if r["first_chart_ms"] is not None]
+        return dict(world_worker_ms=rows[-1]["world_worker_ms"], environment=rows[-1]["environment"],
+                    tile_render_ms=sum(r["tile_render_ms"] for r in rows),
+                    material_ms=sum(r["material_ms"] for r in rows),
+                    charts_done_ms=max(r["charts_done_ms"] for r in rows),
+                    first_chart_ms=min(first, default=None),
+                    worker_bake_ms=[r["material_ms"] for r in rows])
+
+
 def pipeline(src, folder, job, start):
     """Start Metal alongside Blender, hand off as soon as scene.json and the last atlas are closed."""
     capture_log = folder / "capture.log"
@@ -82,15 +119,9 @@ def pipeline(src, folder, job, start):
     job["pipeline"] = True
     payload = dict(job, direct=True, await_capture=True)
     env = dict(os.environ, NB_BENCH_LAUNCH_NS=str(start))
-    chart_log = folder / (job["tag"] + "-charts.log")
     charts = None
     with ExitStack() as stack, metal_log.open("w") as f, capture_log.open("w") as cap:
-        baker = None
-        if job.get("stream_charts"):
-            log = stack.enter_context(chart_log.open("w"))
-            baker = stack.enter_context(subprocess.Popen(
-                blender(src, "chart_stream", job), stdin=subprocess.PIPE, stdout=log,
-                stderr=subprocess.STDOUT, text=True, env=env))
+        baker = ChartWorkers(stack, folder, job, src, env) if job.get("stream_charts") else None
         with subprocess.Popen([BINARY, json.dumps(payload)], stdin=subprocess.PIPE, stdout=f,
                               stderr=subprocess.STDOUT, env=env, text=True) as worker:
             try:
@@ -99,8 +130,7 @@ def pipeline(src, folder, job, start):
                     for line in proc.stdout:
                         cap.write(line)
                         if baker and line.startswith("CHART "):
-                            baker.stdin.write(line[6:])
-                            baker.stdin.flush()
+                            baker.submit(line[6:])
                         if baker and line.startswith("PREWARM "):
                             worker.stdin.write(line[8:])
                             worker.stdin.flush()
@@ -110,10 +140,7 @@ def pipeline(src, folder, job, start):
                         if line.startswith("RESULT "):
                             result = json.loads(line[7:])
                             if baker:
-                                baker.stdin.close()
-                                charts, _ = inspect_log(chart_log, baker.wait())
-                                if charts["tiles"] != result["tiles"]:
-                                    raise ValueError("incomplete material stream")
+                                charts = baker.finish(result["tiles"])
                                 scene_file = folder / "scene.json"
                                 scene = json.loads(scene_file.read_text())
                                 scene["environment"].update(charts.pop("environment"))
@@ -156,6 +183,7 @@ def main():
     p.add_argument("--bake-threads", type=int, choices=range(1, 13), default=8)
     p.add_argument("--interactive", action="store_true")
     p.add_argument("--stream-charts", action="store_true")
+    p.add_argument("--chart-workers", type=int, choices=(1, 2), default=1)
     p.add_argument("--uncached-shaders", action="store_true")
     a = p.parse_args()
     if not 1 <= a.spp <= 32 or not 8 <= a.height <= 1080 or a.seed < 0:
@@ -166,6 +194,8 @@ def main():
         p.error("--through applies to a fresh export only")
     if a.stream_charts and (a.mode != "fast" or a.through):
         p.error("--stream-charts requires fast and the original scene")
+    if a.chart_workers > 1 and (not a.stream_charts or a.chart_workers * a.bake_threads > 12):
+        p.error("use --stream-charts with at most 12 total bake threads")
     if a.interactive and a.mode != "live":
         p.error("--interactive requires live")
     src = Path("target/scenes", SCENES[a.scene] + ".blend").resolve(strict=True)
@@ -203,7 +233,7 @@ def main():
     if a.mode == "cycles":
         row, _ = launch(blender(src, "cycles", job), log, total)
     elif a.mode == "fast" or (a.mode == "warm" and not side):
-        job.update(bake_threads=a.bake_threads, stream_charts=a.stream_charts)
+        job.update(bake_threads=a.bake_threads, stream_charts=a.stream_charts, chart_workers=a.chart_workers)
         captured, row = pipeline(src, folder, job, total)
         save_capture(captured)
     else:

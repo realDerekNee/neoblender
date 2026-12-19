@@ -120,3 +120,19 @@ class ChartStream(unittest.TestCase):
             self.baker.planes[self.material.name_full] = (np.zeros(3), np.ones(3))
             with self.assertRaises(ValueError):
                 self.pages.flush(final=True)
+
+    def test_worker_assignment_keeps_global_page_numbers(self):
+        import runpy
+        import sys
+        saved = sys.path[:]
+        self.addCleanup(setattr, sys, "path", saved)
+        launcher = runpy.run_path(str(Path(__file__).with_name("run.py")))
+        pool = launcher["ChartWorkers"].__new__(launcher["ChartWorkers"])
+        pool.next_page = 0
+        pool.workers = [(SimpleNamespace(stdin=io.StringIO()), None) for _ in range(2)]
+        for i in range(7):
+            pool.submit(json.dumps({"page": i}) + "\n")
+        with self.assertRaises(ValueError):
+            pool.submit('{"page": 6}\n')
+        self.assertEqual([[json.loads(line)["page"] for line in p.stdin.getvalue().splitlines()]
+                          for p, _ in pool.workers], [[0, 2, 4, 6], [1, 3, 5]])
