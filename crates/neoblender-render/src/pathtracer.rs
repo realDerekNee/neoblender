@@ -32,6 +32,18 @@ use rayon::prelude::*;
 use std::f32::consts::{FRAC_1_PI, PI, TAU};
 use std::sync::OnceLock;
 
+// Read once per process, just like Metal pipeline specialization. Controls
+// deliberately stay separate so a clamp ablation keeps identical filtering.
+pub(crate) fn physics_reference() -> bool {
+    static OPT: OnceLock<bool> = OnceLock::new();
+    *OPT.get_or_init(|| neoblender_ir::envvar::var("PHYSICS_REFERENCE").as_deref() == Ok("1"))
+}
+
+pub(crate) fn physics_unclamped() -> bool {
+    static OPT: OnceLock<bool> = OnceLock::new();
+    *OPT.get_or_init(|| physics_reference() || neoblender_ir::envvar::var("PHYSICS_UNCLAMPED").as_deref() == Ok("1"))
+}
+
 #[derive(Debug, Clone)]
 pub struct PathTraceOptions {
     pub width: u32,
@@ -2086,7 +2098,7 @@ fn add_clamped(l: &mut [f32; 3], c: [f32; 3], bounce_for_clamp: i32) {
         return;
     }
     let mut c = c;
-    if bounce_for_clamp > 0 {
+    if bounce_for_clamp > 0 && !physics_unclamped() {
         let s = c[0].abs() + c[1].abs() + c[2].abs();
         if s > CLAMP_INDIRECT {
             c = scale(c, CLAMP_INDIRECT / s);
@@ -3125,7 +3137,7 @@ fn trace_path<const SPLIT: bool>(
 
         // Filter glossy
         let blur_pdf = FILTER_GLOSSY * min_ray_pdf;
-        let blur = if blur_pdf < 1.0 {
+        let blur = if !physics_reference() && blur_pdf < 1.0 {
             (1.0 - blur_pdf).sqrt() * 0.5
         } else {
             0.0
