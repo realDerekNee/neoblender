@@ -2569,7 +2569,7 @@ fn render_attempt(
         env_h: env.height as u32,
         env_strength: env.strength,
         env_total: env.sampling_integral(),
-        env_solid: env.solid.is_some() as u32,
+        env_solid: env.device_kind(),
         n_sel: ls.sel_pdf.len() as u32,
         env_solid_color: v4(env.solid.unwrap_or([0.0; 3]), env.rotation_turns),
         camera_bg: v4(
@@ -4270,7 +4270,7 @@ impl GpuAnimSession {
             env_h: env.height as u32,
             env_strength: env.strength,
             env_total: env.sampling_integral(),
-            env_solid: env.solid.is_some() as u32,
+            env_solid: env.device_kind(),
             env_solid_color: v4(env.solid.unwrap_or([0.0; 3]), env.rotation_turns),
             camera_bg: v4(
                 ctx.camera_background.unwrap_or([0.; 3]),

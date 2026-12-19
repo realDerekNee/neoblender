@@ -1209,7 +1209,7 @@ inline bool env_black(thread const Ctx &c) { return c.P->env_strength <= 0.0f ||
 inline float3 env_texel(thread const Ctx &c, int i, int j) {
     int w = int(c.P->env_w), h = int(c.P->env_h);
     int ii = ((i % w) + w) % w;
-    int jj = clamp(j, 0, h - 1);
+    int jj = c.P->env_solid == 2u ? ((j % h) + h) % h : clamp(j, 0, h - 1);
     return c.env_px[jj * w + ii].xyz;
 }
 inline float3 env_eval_uv(thread const Ctx &c, float2 uv) {
@@ -1224,7 +1224,7 @@ inline float3 env_eval_uv(thread const Ctx &c, float2 uv) {
     return (top + (bot - top) * fy) * c.P->env_strength;
 }
 inline float3 env_eval(thread const Ctx &c, float3 d) {
-    if (c.P->env_solid != 0u) return c.P->env_solid_color.xyz * c.P->env_strength;
+    if (c.P->env_solid == 1u) return c.P->env_solid_color.xyz * c.P->env_strength;
     return env_eval_uv(c, env_uv(c, d));
 }
 inline uint find_cdf(device const float *cdf, uint n, float u) {
@@ -1246,12 +1246,12 @@ inline float env_pdf_uv(thread const Ctx &c, float2 uv) {
 }
 inline float env_pdf(thread const Ctx &c, float3 d) {
     if (env_black(c)) return 0.0f;
-    if (c.P->env_solid != 0u) return 1.0f / (4.0f * PI_F);
+    if (c.P->env_solid == 1u) return 1.0f / (4.0f * PI_F);
     return env_pdf_uv(c, env_uv(c, d));
 }
 inline bool env_sample(thread const Ctx &c, float u1, float u2, thread float3 &d, thread float3 &le, thread float &pdf) {
     if (env_black(c)) return false;
-    if (c.P->env_solid != 0u) {
+    if (c.P->env_solid == 1u) {
         float z = 1.0f - 2.0f * u1;
         float r = sqrt(max(1.0f - z * z, 0.0f));
         float phi = TAU_F * u2;

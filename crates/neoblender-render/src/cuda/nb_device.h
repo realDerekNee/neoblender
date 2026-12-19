@@ -1174,7 +1174,7 @@ NB_INLINE bool env_black() { return PP().env_strength <= 0.0f || PP().env_total 
 NB_INLINE float3 env_texel(int i, int j) {
     int w = (int)PP().env_w, h = (int)PP().env_h;
     int ii = ((i % w) + w) % w;
-    int jj = min(max(j, 0), h - 1);
+    int jj = PP().env_solid == 2u ? ((j % h) + h) % h : min(max(j, 0), h - 1);
     return ENV_PX((uint32_t)(jj * w + ii));
 }
 NB_INLINE float3 env_eval_uv(float2 uv) {
@@ -1189,7 +1189,7 @@ NB_INLINE float3 env_eval_uv(float2 uv) {
     return (top + (bot - top) * fy) * PP().env_strength;
 }
 NB_INLINE float3 env_eval(float3 d) {
-    if (PP().env_solid != 0u) return v3(PP().env_solid_color) * PP().env_strength;
+    if (PP().env_solid == 1u) return v3(PP().env_solid_color) * PP().env_strength;
     return env_eval_uv(env_uv(d));
 }
 NB_INLINE uint32_t find_cdf(uint32_t n, float u) {
@@ -1211,12 +1211,12 @@ NB_INLINE float env_pdf_uv(float2 uv) {
 }
 NB_INLINE float env_pdf(float3 d) {
     if (env_black()) return 0.0f;
-    if (PP().env_solid != 0u) return 1.0f / (4.0f * PI_F);
+    if (PP().env_solid == 1u) return 1.0f / (4.0f * PI_F);
     return env_pdf_uv(env_uv(d));
 }
 NB_INLINE bool env_sample(float u1, float u2, float3 &d, float3 &le, float &pdf) {
     if (env_black()) return false;
-    if (PP().env_solid != 0u) {
+    if (PP().env_solid == 1u) {
         float z = 1.0f - 2.0f * u1;
         float r = sqrtf(fmaxf(1.0f - z * z, 0.0f));
         float phi = TAU_F * u2;

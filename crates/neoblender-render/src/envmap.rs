@@ -84,6 +84,9 @@ pub struct EnvMap {
     pub strength: f32,
     /// Blender Mapping Z rotation in turns. Keep the alias table in the source image's coordinates.
     pub(crate) rotation_turns: f32,
+    // Cycles Environment Texture with linear interpolation repeats in both
+    // axes. Baked analytic presets still clamp at the poles.
+    repeat_v: bool,
     /// Solid colour (no texture) when the preset is `Solid`.
     pub solid: Option<[f32; 3]>,
     /// Flat 2D Vose alias table of length `width * height` for O(1) importance sampling.
@@ -126,6 +129,7 @@ impl EnvMap {
                 Ok((iw, ih, px)) => {
                     // Rotating texels here would filter twice for non-integral column shifts.
                     let mut map = Self::finish(iw, ih, px, strength, None);
+                    map.repeat_v = true;
                     if env.hdri_rotation_deg.is_finite() {
                         map.rotation_turns = (env.hdri_rotation_deg % 360.0) / 360.0;
                     }
@@ -229,6 +233,7 @@ impl EnvMap {
             pixels,
             strength,
             rotation_turns: 0.0,
+            repeat_v: false,
             solid: None,
             alias,
             total,
@@ -300,9 +305,21 @@ impl EnvMap {
             pixels,
             strength,
             rotation_turns: 0.0,
+            repeat_v: false,
             solid,
             alias,
             total: total as f32,
+        }
+    }
+
+    // Preserve the device parameter layout (0 baked, 1 constant, 2 HDR texture).
+    pub(crate) fn device_kind(&self) -> u32 {
+        if self.solid.is_some() {
+            1
+        } else if self.repeat_v {
+            2
+        } else {
+            0
         }
     }
 
@@ -316,7 +333,11 @@ impl EnvMap {
         let w = self.width as isize;
         let h = self.height as isize;
         let ii = i.rem_euclid(w) as usize;
-        let jj = j.clamp(0, h - 1) as usize;
+        let jj = if self.repeat_v {
+            j.rem_euclid(h)
+        } else {
+            j.clamp(0, h - 1)
+        } as usize;
         self.pixels[jj * self.width + ii]
     }
 
@@ -650,19 +671,20 @@ pub fn read_hdr(path: &Path) -> Result<(usize, usize, Vec<[f32; 3]>), String> {
         }
         for i in 0..w {
             let p = scan[i];
-            px[j * w + i] = if p[3] == 0 {
-                [0.0; 3]
-            } else {
-                let f = (2.0f32).powi(p[3] as i32 - 136);
-                [
-                    (p[0] as f32 + 0.5) * f,
-                    (p[1] as f32 + 0.5) * f,
-                    (p[2] as f32 + 0.5) * f,
-                ]
-            };
+            px[j * w + i] = decode_rgbe(p);
         }
     }
     Ok((w, h, px))
+}
+
+// Blender expands the stored mantissa directly. A half-step offset
+// introduced nonzero energy in zero channels of saturated HDR lights.
+fn decode_rgbe(p: [u8; 4]) -> [f32; 3] {
+    if p[3] == 0 {
+        return [0.; 3];
+    }
+    let f = 2.0f32.powi(i32::from(p[3]) - 136);
+    [p[0] as f32 * f, p[1] as f32 * f, p[2] as f32 * f]
 }
 
 #[cfg(test)]
@@ -724,6 +746,31 @@ mod tests {
                 assert!((pdf - rot.pdf(d)).abs() < 1e-6);
             }
         }
+    }
+
+    #[test]
+    fn hdri_rgbe_keeps_black_channels_black() {
+        assert_eq!(decode_rgbe([128, 0, 64, 130]), [2., 0., 1.]);
+        assert_eq!(decode_rgbe([128, 128, 128, 129]), [1.; 3]);
+        assert_eq!(decode_rgbe([255, 255, 255, 0]), [0.; 3]);
+    }
+
+    #[test]
+    fn hdri_poles_use_the_opposite_row_but_baked_sky_clamps() {
+        let mut map = EnvMap::finish(1, 2, vec![[1.; 3], [0.; 3]], 1., None);
+        assert_eq!(map.eval([0., 0., 1.]), [1.; 3]);
+        map.repeat_v = true;
+        assert_eq!(map.eval([0., 0., 1.]), [0.5; 3]);
+        assert_eq!(map.eval([0., 0., -1.]), [0.5; 3]);
+        let n = 4096;
+        let integral: f32 = (0..n)
+            .map(|i| {
+                let z = (i as f32 + 0.5) / n as f32;
+                let d = [(1. - z * z).sqrt(), 0., z];
+                1.6 * z * map.eval(d)[0] / n as f32
+            })
+            .sum();
+        assert!((integral - 0.654648).abs() < 1e-5);
     }
 
     #[test]
