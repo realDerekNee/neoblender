@@ -4,6 +4,9 @@ Usage: python3 trail.py fast-before.mp4 fast-rgb.mp4 fast-still gt-256-fast outp
 The red mask is defined on the independent stills only. A two-pixel margin
 excludes antialiased silhouettes. Project the RGB residual against the
 vacated colour step. A value of one corresponds to a whole frame of lag.
+The lower-frame diagnostic includes changing floor reflections outside the
+red mask. Use the same signed projection on all RGB jumps above 40 in
+rows 710 onward. It also includes the base of the ball and the rails.
 The 256 spp images are independent of the masks and of all three estimates.
 """
 import csv
@@ -39,8 +42,11 @@ def audit(before, video, still_dir, raw_dir, out):
             still = read(still_dir / f'{index:03}.png')
             if prev is not None:
                 ref = read(raw_dir / f'{index:03}.png')
+                lower = np.max(np.abs(prev - still), axis=2) > 40
+                lower[:710] = False
                 for mode, mask in [('reveal', inside(red(prev) & ~red(still))),
-                                   ('cover', inside(red(still) & ~red(prev)))]:
+                                   ('cover', inside(red(still) & ~red(prev))),
+                                   ('lower', lower)]:
                     if not mask.any():
                         continue
                     delta = prev[mask] - still[mask]
@@ -59,7 +65,9 @@ def audit(before, video, still_dir, raw_dir, out):
         writer = csv.DictWriter(f, fieldnames=rows[0])
         writer.writeheader()
         writer.writerows(rows)
-    for region in ('reveal', 'cover'):
+    for region in ('reveal', 'cover', 'lower'):
+        if region == 'lower' and not any(r['region'] == region for r in rows):
+            continue
         for stage in ('before', 'temporal', 'still'):
             subset = [r for r in rows if r['stage'] == stage and r['region'] == region]
             lag = np.average([r['lag'] for r in subset], weights=[r['step_energy'] for r in subset])

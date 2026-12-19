@@ -24,12 +24,13 @@ colour never enters the raw path sums.
   normal and count together. The 3×3 footprint must retain object IDs and
   depth. Moving objects always start fresh. Use a shared sample sequence for
   the guide, independent sequences at full resolution, and reduce history
-  weight as the illumination changes. At most 42 effective paths come from
+  weight as the illumination changes. For sparse, smooth receivers, bound the change in the historical RGB
+  estimate by the ratio of the two guides. At most 64 effective paths come from
   earlier sums. Clear this state on any skipped accumulation pass.
-  At a 64 spp request and 1080p the guide gets 20 spp at 1/5 resolution.
+  At a 64 spp request and 1080p the guide gets 22 spp at 1/6 resolution.
   Start the first frame at 8 spp and later observations at 1 spp. Trace
   moving silhouettes, revealed contours and detected planar shadow edges to
-  64 spp, moving interiors to 38, static curved detail to 18 and changing
+  64 spp, moving interiors to 38, static curved detail to 17 and changing
   reflections to at least 5. A moving camera disables same-pixel accumulation.
   At or below 1/16 of 1080p, keep the half-resolution guide and tight history
   rejection. P8 uses 48/256 spp and a 30 spp guide.
@@ -42,7 +43,13 @@ colour never enters the raw path sums.
   the residual locally. At boundaries, match retraced edges along the
   contour. A single occluded view can trigger more paths on a bright
   receiver. For faster travel, use a wider mask and Lanczos reconstruction.
-  The timing includes all extra paths and the denoising of the guides.
+  At 1080p and a request of 64 spp, start with 16 paths, extend contour
+  pixels to 168 and bright planar detail to 164. Repairs get 168 paths
+  at edges and glints, 136 at lighting probes. For this sparse-observation
+  route, at 64 spp or more and with transmission, renderer-core uses the
+  balanced albedo and normal prefilter ahead of the quality OIDN colour
+  network. Explicit filter, device and guide options retain priority.
+  Timing includes all extra paths and guide denoising.
 
 Depth of field, skeletal deformation, unsupported materials, textures and
 volumes still use the independent path. The CLI exposes `temporal_keys`
@@ -248,3 +255,9 @@ when all three clips share that baseline. After scoring both runs, use
 still minus video error. The script checks frame order, still metrics and
 the number of masked pixels. Use the same source frames and references
 for both runs. The release decision stays in `verify.py`.
+
+Use `locked python3 "$B/loss_maps.py" "$PREVIOUS_ROUND" "$R" "$D"`
+for maps of the signed local MSE difference on the 512 spp phone sweep
+and selected fast frames. These diagnostics measure the same decoded RGB
+values as the per-frame comparisons. The maps use fixed colour limits
+so the two runs can be compared directly.

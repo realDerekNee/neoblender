@@ -673,7 +673,7 @@ impl Budget {
         let scale = |n: u32, base: u32| (self.detail * n).div_ceil(base).clamp(self.prefix, self.detail);
         match self.stratum {
             Stratum::Static => [self.detail, scale(164, 168), self.detail, self.detail],
-            Stratum::Moving if self.accumulates() => [self.detail, scale(38, 64), scale(18, 64), scale(5, 64)],
+            Stratum::Moving if self.accumulates() => [self.detail, scale(38, 64), scale(17, 64), scale(5, 64)],
             _ => [self.detail; TIERS],
         }
     }
@@ -715,13 +715,13 @@ mod temporal_queue_tests {
             prefix: 1,
             detail: 64,
             stratum: Stratum::Moving,
-            coarse: 20,
-            divisor: 5,
+            coarse: 22,
+            divisor: 6,
         };
         assert!(b.accumulates());
-        assert_eq!(b.limits(), [64, 38, 18, 5]);
+        assert_eq!(b.limits(), [64, 38, 17, 5]);
         let start = Budget { prefix: 8, ..b };
-        assert_eq!(start.limits(), [64, 38, 18, 8]);
+        assert_eq!(start.limits(), [64, 38, 17, 8]);
         for other in [
             Budget { divisor: 2, ..b },
             Budget {

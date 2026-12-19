@@ -40,7 +40,7 @@ for name, source, mode, w, h in [
     base_spp, maximum = meta['temporal_base_spp'], meta['temporal_detail_spp']
     paths = meta['temporal_observation_paths']
     if name in ('coarse', 'relight'):
-        assert divisor == 5 and base_spp == 1 and maximum == 16
+        assert divisor == 6 and base_spp == 1 and maximum == 16
         # First observation uses a two-path prefix here.
         assert n + w*h <= paths < maximum*n, meta
     else:

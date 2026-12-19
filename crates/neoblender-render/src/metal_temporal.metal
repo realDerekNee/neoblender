@@ -60,7 +60,7 @@ kernel void primary_depth(constant Inputs &p [[buffer(0)]],device Surface *depth
             uint k=uint(uv.y)*dim.x+uint(uv.x);
             float3 light=guide[k],old=oldGuide[k];
             float3 delta=(light-old)/(light+old+.018f);
-            if(dot(delta,delta)>.005f)v.normal.w=3.h;
+            if(dot(delta,delta)>0.003f)v.normal.w=3.h;
             else if(abs(dot(float3(v.normal.xyz),ray_for(p,xy)))<.43f)v.normal.w=4.h;
         }
     }
@@ -476,9 +476,27 @@ kernel void motion_filter(constant Inputs &p [[buffer(0)]],
         blend=.94f*smoothstep(2.f,8.f,nearest)*(1.f-smoothstep(.12f,.47f,length(change)));
         // The raw path history already contributes to the full-resolution
         // estimate. Limit the lower-resolution guide to broad reflections.
-        if(stationary)blend*=a.normal.w==3.h?.34f:(a.normal.w==4.h?.27f:.02f);
+        if(stationary)blend*=.48f*(a.normal.w==3.h?.34f:(a.normal.w==4.h?.27f:.02f));
         sum.rgb=mix(sum.rgb,smooth*sum.w,blend);
         light_reuse=light.w>1.001f&&blend>.001f;
+    }
+    if(stationary && a.normal.w==1.h) {
+        // A smooth moving surface can use its own current-time neighbours.
+        // Reject the far side of an occlusion and preserve sharp highlights.
+        float3 base=sqrt(max(0.f,sum.xyz/sum.w));
+        float4 local=0;
+        for(int j=-2;j<=2;j++)for(int i=-2;i<=2;i++){
+            uint at=index_clamped(int2(xy)+int2(i,j),size);
+            Surface d=depth[at];
+            if(a.obj!=d.obj || abs(a.z-d.z)>.01f*a.z ||
+               dot(float3(a.normal.xyz),float3(d.normal.xyz))<.998f)continue;
+            float3 v=sqrt(max(0.f,float3(now[at])));
+            float3 e=(v-base)/(v+base+.035f);
+            float w=exp2(-120.f*dot(e,e)-.16f*float(i*i+j*j));
+            local+=w*float4(v,1.f);
+        }
+        float3 res=mix(base,local.xyz/max(local.w,.01f),.71f*smoothstep(4.f,10.f,local.w));
+        sum.xyz=res*res*sum.w;
     }
     if(protected_pixel){
         sum=float4(c,1.f);
@@ -675,12 +693,17 @@ kernel void gather_radiance(constant uint4 &dims [[buffer(0)]],constant uint &re
         uint k=uv.y*dims.z+uv.x;
         float3 l=gl[k],q=old[k];
         float3 delta=(l-q)/(l+q+.012f);
-        float confidence=1.f-smoothstep(.00018f,.003f,dot(delta,delta));
-
-        // A larger current contribution can tolerate a wider gate.
-        if(a.w>=12.f)confidence=1.f-smoothstep(.003f,.018f,dot(delta,delta));
-        float factor=confidence*min(1.f,42.f/max(1.f,ha[idx].w));
-        c+=factor*hc[idx];
+        // Only compensate changes on smooth, sparsely sampled receivers.
+        // Common guide paths cancel much of the Monte Carlo noise in this
+        // ratio. Near black, stabilize the denominator and bound the gain.
+        bool receiver=a.w<12.f && depth[idx].normal.w!=2.h;
+        float change=dot(delta,delta);
+        float confidence=receiver ? 1.f-smoothstep(0.0012f,0.016f,change)
+                                  : 1.f-smoothstep(.003f,.018f,change);
+        float factor=confidence*min(1.f,64.f/max(1.f,ha[idx].w));
+        float3 ratio=receiver ? 1.f+0.85f*clamp((l-q)/(q+.009f),-.5f,1.f) : float3(1.f);
+        float lum=dot(ratio,float3(.2126f,.7152f,.0722f));
+        c+=factor*hc[idx]*float4(ratio,lum*lum);
         a+=factor*ha[idx];
         n+=factor*hn[idx];
     }
