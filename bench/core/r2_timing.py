@@ -165,6 +165,17 @@ def score(root, dest):
                 "metal": ",".join(y[k]["devices"]),
             }
         )
+    # The paired Cornell image is also used by the common channel and
+    # tile gates. Re-run those with actual Metal frames in addition to
+    # checking the untouched official CPU-reference report.
+    common = a.metrics(
+        folder,
+        selected=set(a.build()["cases"]) - {"cornell"},
+        cornell_pair=(a.mean_img(left, "cornell"), a.mean_img(right, "cornell")),
+        port_control=a.PORT60,
+    )
+    assert len(common) == 45 and all(r["passed"] for r in common)
+    a.save(dest / "metal-checks.csv", common)
     a.save(dest / "times.csv", times)
     titles = [
         "康奈尔盒",
