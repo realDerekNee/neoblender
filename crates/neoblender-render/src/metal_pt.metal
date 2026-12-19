@@ -1151,6 +1151,16 @@ inline bool rect_intersect(float3 o, float3 d, float3 cc, float3 u, float3 v, fl
     return fabs(dot(q, u)) <= lu * 0.5f && fabs(dot(q, v)) <= lv * 0.5f;
 }
 
+// Optional Emission -> Mix with an empty socket, factor = clamp(ray length / reach).
+// Apply to both MIS strategies, in both the fused and wavefront kernels.
+inline float3 rect_radiance(LightG l, float distance) {
+    return l.c.w > 0.f ? l.le.xyz * saturate(1.f - distance / l.c.w) : l.le.xyz;
+}
+// Off-axis film shift changes the ray slope, not the thin-lens focal plane.
+// Blender's near clip applies only to primary rays, after sampling the lens.
+inline float3 clip_primary(constant Params &P, float3 o, float3 d) {
+    return P.eye.w>0.f ? o + d*(P.eye.w/max(dot(P.fwd.xyz,d),1.e-6f)) : o;
+}
 struct LightSample { float3 dir; float dist; float3 le; float pdf; bool mis; uint group; };
 
 constant uint MAX_LOCAL_LIGHTS = 16u;
@@ -1411,7 +1421,7 @@ inline bool sample_emitter(thread const Ctx &c, float3 p, float4 u, uint idx, fl
         float3 to = q - p;
         float dist = length(to);
         if (dist <= 1e-7f) return false;
-        out.dir = to / dist; out.dist = dist; out.le = l.le.xyz; out.pdf = pdf * psel; out.mis = true;
+        out.dir = to / dist; out.dist = dist; out.le = rect_radiance(l, dist); out.pdf = pdf * psel; out.mis = true;
         return true;
     }
     if (l.kind == 1u) {
@@ -2397,13 +2407,13 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
                     float pdf_sa = rect_sample(mis_o, l.a.xyz, l.b.xyz, l.a.w, l.c.xyz, l.b.w, false, 0.0f, 0.0f, dummy);
                     float lp = pdf_sa * light_sel_pdf(c, mis_o, li);
                     float w = st.mis_pdf > 0.0f ? power_heuristic(st.mis_pdf, lp) : 1.0f;
-                    float3 clt = st.tp * l.le.xyz * w;
+                    float3 clt = st.tp * rect_radiance(l, t) * w;
                     if (has_vol) {
                         clt *= exp(-sigma_t * t);
                     }
                     accumulate(c, l.group, st.L, clt, int(st.bounce) - 1);
                     if (st.aov_open) {
-                        st.albedo = st.aov_tp * min(l.le.xyz, float3(4.0f));
+                        st.albedo = st.aov_tp * min(rect_radiance(l, t), float3(4.0f));
                         st.aov_open = false;
                     }
                 }
@@ -2647,11 +2657,11 @@ kernel void ideal_guides(constant Params &P [[buffer(0)]],
     uint idx = gid.y * P.width + gid.x;
     uint2 fp = film_px(P, gid);
     float W = film_size(P).x, H = film_size(P).y;
-    float sx = (2.0f * (float(fp.x) + 0.5f) / W - 1.0f) * P.half_w;
-    float sy = (1.0f - 2.0f * (float(fp.y) + 0.5f) / H) * P.half_h;
+    float sx = (2.0f * (float(fp.x) + 0.5f) / W - 1.0f) * P.half_w + P.right.w;
+    float sy = (1.0f - 2.0f * (float(fp.y) + 0.5f) / H) * P.half_h + P.up.w;
     float3 o = P.eye.xyz;
     float3 d = safe_normalize(P.fwd.xyz + P.right.xyz * sx + P.up.xyz * sy);
-    HitG center = closest_hit_fast(A, c, o, d, 0xffffffffu);
+    HitG center = closest_hit_fast(A, c, clip_primary(P,o,d), d, 0xffffffffu);
     if (!center.hit || !wants_ideal_guide(mats[tris[center.tri].mat])) return;
     float3 sa = float3(0), sn = float3(0);
     // High-alpha blended interfaces are mostly straight-through. Keep the
@@ -2669,8 +2679,8 @@ kernel void ideal_guides(constant Params &P [[buffer(0)]],
         float4 uc = random[0];
         float fx = float(fp.x) + 0.5f + filter_offset(ftab, uc.x);
         float fy = float(fp.y) + 0.5f + filter_offset(ftab, uc.y);
-        sx = (2.0f * fx / W - 1.0f) * P.half_w;
-        sy = (1.0f - 2.0f * fy / H) * P.half_h;
+        sx = (2.0f * fx / W - 1.0f) * P.half_w + P.right.w;
+        sy = (1.0f - 2.0f * fy / H) * P.half_h + P.up.w;
         float3 eye = P.eye.xyz, fwd = P.fwd.xyz, right = P.right.xyz, up = P.up.xyz;
         if (P.has_cam_motion != 0u) {
             float rt = random[1].x;
@@ -2689,6 +2699,7 @@ kernel void ideal_guides(constant Params &P [[buffer(0)]],
             o = eye + lens;
             d = safe_normalize(pf - o);
         }
+        o = clip_primary(P,o,d);
         HitG hit = guide_hit(A, c, o, d, 0xffffffffu);
         float3 alb, nrm;
         specular_guide(A, c, o, d, hit, alb, nrm);
@@ -2717,10 +2728,10 @@ kernel void mark_ideal_guides(constant Params &P [[buffer(0)]],
         Ctx c; c.P = &P; c.tris = tris; c.mats = mats; c.prim_to_tri = prim_to_tri;
         Accels A; A.opaque = accel; A.transp = taccel;
         uint2 fp = film_px(P, gid);
-        float sx = (2.0f * (float(fp.x) + 0.5f) / film_size(P).x - 1.0f) * P.half_w;
-        float sy = (1.0f - 2.0f * (float(fp.y) + 0.5f) / film_size(P).y) * P.half_h;
+        float sx = (2.0f * (float(fp.x) + 0.5f) / film_size(P).x - 1.0f) * P.half_w + P.right.w;
+        float sy = (1.0f - 2.0f * (float(fp.y) + 0.5f) / film_size(P).y) * P.half_h + P.up.w;
         float3 d = safe_normalize(P.fwd.xyz + P.right.xyz * sx + P.up.xyz * sy);
-        HitG hit = closest_hit_fast(A,c,P.eye.xyz,d,0xffffffffu);
+        HitG hit = closest_hit_fast(A,c,clip_primary(P,P.eye.xyz,d),d,0xffffffffu);
         if (hit.hit && wants_ideal_guide(mats[tris[hit.tri].mat])) {
             active = true;
             if (P.guide_mode == 0u && mats[tris[hit.tri].mat].p2.y >= 0.5f) idx |= 0x80000000u;
@@ -2784,8 +2795,8 @@ kernel void compact_ideal_guides(constant Params &P [[buffer(0)]],
         float4 uc = random[0];
         float fx = float(gid.x) + 0.5f + filter_offset(ftab, uc.x);
         float fy = float(gid.y) + 0.5f + filter_offset(ftab, uc.y);
-        sx = (2.0f * fx / W - 1.0f) * P.half_w;
-        sy = (1.0f - 2.0f * fy / H) * P.half_h;
+        sx = (2.0f * fx / W - 1.0f) * P.half_w + P.right.w;
+        sy = (1.0f - 2.0f * fy / H) * P.half_h + P.up.w;
         float3 eye = P.eye.xyz, fwd = P.fwd.xyz, right = P.right.xyz, up = P.up.xyz;
         if (P.has_cam_motion != 0u) {
             float rt = random[1].x;
@@ -2804,6 +2815,7 @@ kernel void compact_ideal_guides(constant Params &P [[buffer(0)]],
             o = eye + lens;
             d = safe_normalize(pf - o);
         }
+        o = clip_primary(P,o,d);
         HitG hit = guide_hit(A, c, o, d, 0xffffffffu);
         float3 alb, nrm;
         specular_guide(A, c, o, d, hit, alb, nrm);
@@ -2920,8 +2932,8 @@ kernel void history_merge(constant Params &P [[buffer(0)]], constant Params &Q [
         Ctx c; c.P = &P; c.tris = tris; c.triv = triv; c.mats = mats; c.prim_to_tri = p2t;
         Accels A; A.opaque = accel; A.transp = taccel;
         uint px = idx % P.width, py = idx / P.width;
-        float sx = (2.f * (float(px) + 0.5f) / float(P.width) - 1.f) * P.half_w;
-        float sy = (1.f - 2.f * (float(py) + 0.5f) / float(P.height)) * P.half_h;
+        float sx = (2.f * (float(px) + 0.5f) / float(P.width) - 1.f) * P.half_w + P.right.w;
+        float sy = (1.f - 2.f * (float(py) + 0.5f) / float(P.height)) * P.half_h + P.up.w;
         float3 d = safe_normalize(P.fwd.xyz + P.right.xyz * sx + P.up.xyz * sy);
         HitG h = closest_hit_fast(A, c, P.eye.xyz, d, 0xffffffffu);
         if (h.hit) {
@@ -3201,8 +3213,8 @@ kernel void render_refine(primitive_acceleration_structure accel [[buffer(0)]],
     float4 uc = next4(s, sobol_t);
     float fx = float(px) + 0.5f + filter_offset(ftab, uc.x);
     float fy = float(py) + 0.5f + filter_offset(ftab, uc.y);
-    float sx = (2.0f * fx / W - 1.0f) * P.half_w;
-    float sy = (1.0f - 2.0f * fy / H) * P.half_h;
+    float sx = (2.0f * fx / W - 1.0f) * P.half_w + P.right.w;
+    float sy = (1.0f - 2.0f * fy / H) * P.half_h + P.up.w;
     float3 dir = safe_normalize(fwd + right * sx + up * sy);
     float3 o = eye, d = dir;
     if (P.aperture > 0.0f) {
@@ -3214,7 +3226,7 @@ kernel void render_refine(primitive_acceleration_structure accel [[buffer(0)]],
         d = safe_normalize(pf - o);
     }
     PathState st;
-    path_init(st, o, d);
+    path_init(st, clip_primary(P,o,d), d);
     while (path_step(A, c, st, s)) {}
     float lum = 0.2126f * st.L.x + 0.7152f * st.L.y + 0.0722f * st.L.z;
     if (packed8) {
@@ -3359,8 +3371,8 @@ kernel void render(primitive_acceleration_structure accel [[buffer(0)]],
             float4 uc = next4(s, sobol_t);
             float fx = float(px) + 0.5f + filter_offset(ftab, uc.x);
             float fy = float(py) + 0.5f + filter_offset(ftab, uc.y);
-            float sx = (2.0f * fx / W - 1.0f) * P.half_w;
-            float sy = (1.0f - 2.0f * fy / H) * P.half_h;
+            float sx = (2.0f * fx / W - 1.0f) * P.half_w + P.right.w;
+            float sy = (1.0f - 2.0f * fy / H) * P.half_h + P.up.w;
             float3 c_eye = eye, c_fwd = fwd, c_right = right, c_up = up;
             if (P.has_cam_motion != 0u) {
                 float rt = to_unit(hash_u32(hash_combine(s.pixel_seed ^ 0x517cc1b7u, si)));
@@ -3380,7 +3392,7 @@ kernel void render(primitive_acceleration_structure accel [[buffer(0)]],
                 d = safe_normalize(pf - o);
             }
             PathState st;
-            path_init(st, o, d);
+            path_init(st, clip_primary(P,o,d), d);
             while (path_step(A, c, st, s)) {}
             if(FC_HAS_TEXTURE && st.raster_depth>=0.f){
                 float4 f=c.texscene->fog;float z=st.raster_depth;float a;
@@ -3494,8 +3506,8 @@ kernel void wf_raygen(constant Params &P [[buffer(0)]],
             float W = film_size(P).x, H = film_size(P).y;
             float fx = float(px) + 0.5f + filter_offset(ftab, uc.x);
             float fy = float(py) + 0.5f + filter_offset(ftab, uc.y);
-            float sx = (2.0f * fx / W - 1.0f) * P.half_w;
-            float sy = (1.0f - 2.0f * fy / H) * P.half_h;
+            float sx = (2.0f * fx / W - 1.0f) * P.half_w + P.right.w;
+            float sy = (1.0f - 2.0f * fy / H) * P.half_h + P.up.w;
             float3 eye = P.eye.xyz, fwd = P.fwd.xyz, right = P.right.xyz, up = P.up.xyz;
             if (P.has_cam_motion != 0u) {
                 float rt = to_unit(hash_u32(hash_combine(s.pixel_seed ^ 0x517cc1b7u, si)));
@@ -3514,7 +3526,7 @@ kernel void wf_raygen(constant Params &P [[buffer(0)]],
                 o = eye + lens;
                 d = safe_normalize(pf - o);
             }
-            rays[pid].o_skip = float4(o, as_type<float>(0xffffffffu));
+            rays[pid].o_skip = float4(clip_primary(P,o,d), as_type<float>(0xffffffffu));
             rays[pid].d_len = float4(d, 0.0f);
             states[pid].tp_mis = float4(1.0f, 1.0f, 1.0f, 0.0f);
             states[pid].aov_minpdf = float4(1.0f, 1.0f, 1.0f, FLT_MAX);
@@ -3915,13 +3927,13 @@ kernel void wf_shade(constant Params &P [[buffer(0)]],
                         float pdf_sa = rect_sample(mis_o, l.a.xyz, l.b.xyz, l.a.w, l.c.xyz, l.b.w, false, 0.0f, 0.0f, dummy);
                         float lp = pdf_sa * light_sel_pdf(c, mis_o, li);
                         float w = mis_pdf > 0.0f ? power_heuristic(mis_pdf, lp) : 1.0f;
-                        float3 clt = tp * l.le.xyz * w;
+                        float3 clt = tp * rect_radiance(l, t) * w;
                         if (has_vol) {
                             clt *= exp(-sigma_t * t);
                         }
                         add_clamped(L_add, clt, int(bounce) - 1);
                         if (aov_open) {
-                            outs[pid].alb = half4(half3(aov_tp * min(l.le.xyz, float3(4.0f))), 0.0h);
+                            outs[pid].alb = half4(half3(aov_tp * min(rect_radiance(l, t), float3(4.0f))), 0.0h);
                             aov_open = false;
                         }
                     }
@@ -4353,8 +4365,8 @@ kernel void wf_raygen_refine(constant Params &P [[buffer(0)]],
             float4 uc = next4(s, sobol_t);
             float fx = float(px) + 0.5f + filter_offset(ftab, uc.x);
             float fy = float(py) + 0.5f + filter_offset(ftab, uc.y);
-            float sx = (2.0f * fx / W - 1.0f) * P.half_w;
-            float sy = (1.0f - 2.0f * fy / H) * P.half_h;
+            float sx = (2.0f * fx / W - 1.0f) * P.half_w + P.right.w;
+            float sy = (1.0f - 2.0f * fy / H) * P.half_h + P.up.w;
             float3 dir = safe_normalize(fwd + right * sx + up * sy);
             float3 o = eye, d = dir;
             if (P.aperture > 0.0f) {
@@ -4365,7 +4377,7 @@ kernel void wf_raygen_refine(constant Params &P [[buffer(0)]],
                 o = eye + lens;
                 d = safe_normalize(pf - o);
             }
-            rays[pid].o_skip = float4(o, as_type<float>(0xffffffffu));
+            rays[pid].o_skip = float4(clip_primary(P,o,d), as_type<float>(0xffffffffu));
             rays[pid].d_len = float4(d, 0.0f);
             states[pid].tp_mis = float4(1.0f, 1.0f, 1.0f, 0.0f);
             states[pid].aov_minpdf = float4(1.0f, 1.0f, 1.0f, FLT_MAX);

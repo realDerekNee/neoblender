@@ -1,0 +1,230 @@
+//! Reuse a frozen still's geometry, decoded images and Metal buffers across sample budgets.
+//! This deliberately stores no accumulated radiance or denoised frame.
+use super::*;
+
+/// Optional rectangle roll and Emission -> Mix Shader linear ray-length falloff.
+#[derive(Default, Clone, Copy)]
+pub struct AreaProfile {
+    /// Blender light's local X in world space, projected onto the plane of the emitter.
+    pub axis: Option<[f32; 3]>,
+    /// Distance where intensity reaches zero. Zero gives constant radiance.
+    pub reach: f32,
+}
+
+/// Prepared Metal-only still. All scene inputs, including image pixels, are frozen at
+/// construction. Recreate after any edit. Each call starts again from sample zero.
+pub struct PreparedMetalStill<'a> {
+    scene: &'a Scene,
+    opts: PathTraceOptions,
+    ctx: Ctx<'static>,
+    camera: crate::metal_pt::Camera,
+    buffers: crate::metal_pt::StillBuffers,
+}
+
+impl<'a> PreparedMetalStill<'a> {
+    /// `shift` is the film center offset at unit distance (right/up).
+    /// Pass one profile per source light, or an empty slice for ordinary IR lighting.
+    pub fn new(
+        scene: &'a Scene,
+        frame: &EvaluatedFrame,
+        opts: &PathTraceOptions,
+        shift: [f32; 2],
+        clip_start: f32,
+        profiles: &[AreaProfile],
+    ) -> Result<Self, String> {
+        if opts.device.resolve() == RenderDevice::Cpu
+            || opts.window.is_some()
+            || scene.materials.values().any(|m| m.thickness.is_some())
+        {
+            return Err("prepared still requires a Metal-compatible full frame".into());
+        }
+        if !(profiles.is_empty() || profiles.len() == scene.lights.len()) || !shift.iter().all(|v| v.is_finite()) {
+            return Err("invalid light profile count or lens shift".into());
+        }
+        let (mut ctx, cam, aperture, focus) = prepare_still(scene, frame, opts, false, |_, _| {});
+        if crate::haze::wanted(scene, &cam, opts.width, opts.height) {
+            return Err("camera-space haze or sun disc needs the ordinary renderer".into());
+        }
+        let mut buffers = crate::metal_pt::StillBuffers::default();
+        let enabled = scene.lights.iter().zip(profiles).filter(|(l, _)| l.energy > 0.);
+        for (light, (_, profile)) in ctx.lights.analytic.iter_mut().zip(enabled) {
+            if !profile.reach.is_finite() || profile.reach < 0. {
+                return Err("invalid lamp range".into());
+            }
+            if let LightShape::Rect {
+                ref mut u,
+                ref mut v,
+                n,
+                ..
+            } = light.shape
+            {
+                if let Some(x) = profile.axis {
+                    let tangent = sub(x, scale(n, dot(x, n)));
+                    if !len(tangent).is_finite() || len(tangent) < 1e-6 {
+                        return Err("invalid area light axis".into());
+                    }
+                    *u = normalize(tangent);
+                    *v = normalize(cross(neg(n), *u));
+                }
+            }
+            buffers.falloff.push(profile.reach);
+        }
+        if !clip_start.is_finite() || clip_start < 0. {
+            return Err("invalid clip plane".into());
+        }
+        buffers.film = [shift[0], shift[1], clip_start];
+        let camera = crate::metal_pt::Camera {
+            eye: cam.eye,
+            fwd: cam.fwd,
+            right: cam.right,
+            up: cam.up,
+            half_w: cam.half_w,
+            half_h: cam.half_h,
+            aperture,
+            focus,
+        };
+        Ok(Self {
+            scene,
+            opts: opts.clone(),
+            ctx,
+            camera,
+            buffers,
+        })
+    }
+
+    pub fn render(&mut self, samples: u32, seed: u64, denoise: bool) -> Result<(ImageBuffer, PathTraceStats), String> {
+        let start = Instant::now();
+        let opts = PathTraceOptions {
+            samples,
+            seed,
+            denoise,
+            ..self.opts.clone()
+        };
+        let win = Window::full(opts.width.max(1), opts.height.max(1));
+        let spp = samples.max(1);
+        let denoise = denoise && win.w >= 4 && win.h >= 4 && !denoise_disabled_by_env();
+        let transmissive = self.ctx.mats.iter().any(|m| m.m.transmission > 1e-4);
+        let nn = denoise && pick_denoiser(true, spp, win.film_npx(), transmissive) == Denoiser::MetalNn;
+        let g = crate::metal_pt::render(
+            &self.ctx,
+            &self.camera,
+            win,
+            spp,
+            seed as u32 ^ (seed >> 32) as u32,
+            nn,
+            opts.denoise_scale,
+            crate::adaptive::Adaptive::for_still(spp, denoise),
+            None,
+            Some(&mut self.buffers),
+        )?;
+        let pre = g.denoised.map(|hdr| PreDenoised {
+            hdr,
+            ms: g.denoise_ms,
+            scale: g.denoise_scale,
+        });
+        let trace = start.elapsed().as_secs_f64() * 1000. - g.denoise_ms;
+        let result = finish_render(
+            &opts,
+            win,
+            spp,
+            g.color,
+            g.albedo,
+            g.normal,
+            pre,
+            trace,
+            "metal",
+            transmissive,
+            self.scene.environment.bloom.as_ref(),
+            None,
+        );
+        Ok(apply_still_look(self.scene, &opts, result))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use neoblender_ir::{Camera, EnvPreset, ImageMap, MaterialMaps, SceneObject, TriMesh};
+
+    #[test]
+    #[ignore = "run via bench/core/quiet.py on a Metal device"]
+    fn prepared_textures_survive_eviction_and_clip_only_primary_rays() {
+        let mut scene = Scene::new();
+        scene.environment.preset = EnvPreset::Solid;
+        scene.environment.strength = 0.;
+        scene.cameras = vec![Camera {
+            position: [0., 0., 0.],
+            target: [0., 0., -1.],
+            up: [0., 1., 0.],
+            ..Default::default()
+        }];
+        for (name, depth, rgba) in [("red", -1., vec![255, 0, 0, 255]), ("green", -3., vec![0, 255, 0, 255])] {
+            let id = name.to_string();
+            let path = format!("mem:prepared-{id}");
+            crate::register_image(&path, 1, 1, rgba).unwrap();
+            let mut mat = Material::default();
+            mat.emission = [1.; 3];
+            mat.emission_strength = 1.;
+            mat.ior = 1.;
+            mat.base_color = [0.; 3];
+            mat.maps = Some(MaterialMaps {
+                emissive: Some(ImageMap {
+                    path,
+                    transform: [1., 0., 0., 0., 1., 0., 0., 0., 1.],
+                    wrap_s: 1000,
+                    wrap_t: 1000,
+                    srgb: true,
+                    flip_y: false,
+                    channel: 0,
+                    uv_set: 0,
+                    nearest: false,
+                }),
+                ..Default::default()
+            });
+            scene.materials.insert(id.clone(), mat);
+            scene.meshes.insert(
+                id.clone(),
+                TriMesh::new(
+                    vec![[-10., -10., depth], [10., -10., depth], [0., 10., depth]],
+                    vec![[0, 1, 2]],
+                ),
+            );
+            scene.objects.insert(
+                id.clone(),
+                SceneObject {
+                    id: id.clone(),
+                    mesh_id: id.clone(),
+                    material_id: id,
+                    transform: Default::default(),
+                    parent: None,
+                    rig_attach: None,
+                    visible: true,
+                    collection: "test".into(),
+                    tags: vec![],
+                },
+            );
+        }
+        let ev = EvaluatedFrame::default();
+        let opts = PathTraceOptions {
+            width: 16,
+            view: crate::ViewTransform::Standard,
+            height: 16,
+            samples: 2,
+            device: RenderDevice::Gpu,
+            denoise: false,
+            ..Default::default()
+        };
+        let mut front = PreparedMetalStill::new(&scene, &ev, &opts, [0.; 2], 0., &[]).unwrap();
+        let mut back = PreparedMetalStill::new(&scene, &ev, &opts, [0.; 2], 2., &[]).unwrap();
+        let regular = crate::render_pathtrace_gpu_only(&scene, &ev, &opts).unwrap().0;
+        let red = front.render(2, opts.seed, false).unwrap().0;
+        assert_eq!(red.rgba, regular.rgba);
+        assert!(red.rgba[0] > 100 && red.rgba[1] < 5);
+        let green = back.render(2, opts.seed, false).unwrap().0;
+        assert!(green.rgba[1] > 100 && green.rgba[0] < 5);
+        let mut other = scene.clone();
+        other.objects.remove("red");
+        let _ = crate::render_pathtrace_gpu_only(&other, &ev, &opts).unwrap();
+        assert_eq!(red.rgba, front.render(2, opts.seed, false).unwrap().0.rgba);
+    }
+}

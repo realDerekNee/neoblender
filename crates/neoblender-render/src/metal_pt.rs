@@ -1994,6 +1994,17 @@ impl ReferenceProgress {
     }
 }
 
+/// Bound to one immutable prepared scene. Never keyed by addresses or file names.
+/// Only CPU-derived data and immutable texture buffers are retained here. AS
+/// ownership and invalidation stay in the ordinary shared renderer cache.
+#[derive(Default)]
+pub(crate) struct StillBuffers {
+    geometry: Option<u128>,
+    textures: Option<TextureBuffers>,
+    pub(crate) falloff: Vec<f32>,
+    pub(crate) film: [f32; 3],
+}
+
 /// Render `spp` samples per pixel on the GPU. Returns per-pixel averages of radiance, denoiser albedo
 /// and denoiser normal, laid out like the CPU path's buffers. With `nn`, the Metal UNet denoiser runs right
 /// behind the trace on the same queue, straight from the accumulation buffers.
@@ -2010,6 +2021,7 @@ pub(crate) fn render(
     nn_scale: Option<f32>,
     adaptive: Option<crate::adaptive::Adaptive>,
     plan: Option<&crate::lightmix::GroupPlan>,
+    mut still: Option<&mut StillBuffers>,
 ) -> Result<GpuImage, String> {
     let core = plan.is_some() || crate::renderer_core_enabled();
     let mut progress = ReferenceProgress::new(
@@ -2030,6 +2042,7 @@ pub(crate) fn render(
                     nn_scale,
                     adaptive,
                     plan,
+                    still.as_deref_mut(),
                     attempt,
                     &mut progress,
                 )
@@ -2056,6 +2069,7 @@ fn render_attempt(
     nn_scale: Option<f32>,
     adaptive: Option<crate::adaptive::Adaptive>,
     plan: Option<&crate::lightmix::GroupPlan>,
+    mut still: Option<&mut StillBuffers>,
     attempt: &Attempt,
     progress: &mut ReferenceProgress,
 ) -> Result<Option<GpuImage>, String> {
@@ -2088,6 +2102,13 @@ fn render_attempt(
     let objinv: Vec<[f32; 4]> = ctx.obj_inv.iter().flat_map(|m| m.iter().copied()).collect();
     let ls = &ctx.lights;
     let mut lights: Vec<LightG> = ls.analytic.iter().map(light_g).collect();
+    if let Some(state) = &still {
+        for (light, &reach) in lights.iter_mut().zip(&state.falloff) {
+            if light.kind == 0 {
+                light.c[3] = reach;
+            }
+        }
+    }
     if let Some(plan) = plan {
         if plan.indices.len() != lights.len() {
             return Err("light group layout mismatch".into());
@@ -2151,7 +2172,10 @@ fn render_attempt(
         })
         .collect();
     let core = attempt.core;
-    let scene_key = geometry_key(tris, &classes, core);
+    let scene_key = match still.as_deref_mut() {
+        Some(state) if core => *state.geometry.get_or_insert_with(|| geometry_key(tris, &classes, true)),
+        _ => geometry_key(tris, &classes, core),
+    };
     let di = crate::light_grid::mode(ls, core);
     let distribution = if di != 0 {
         crate::light_grid::Distribution::configured()
@@ -2425,10 +2449,10 @@ fn render_attempt(
             ctx.camera_background.unwrap_or([0.; 3]),
             ctx.camera_background.is_some() as u32 as f32,
         ),
-        eye: v4(cam.eye, 0.0),
+        eye: v4(cam.eye, still.as_ref().map_or(0., |s| s.film[2])),
         fwd: v4(cam.fwd, 0.0),
-        right: v4(cam.right, 0.0),
-        up: v4(cam.up, 0.0),
+        right: v4(cam.right, still.as_ref().map_or(0., |s| s.film[0])),
+        up: v4(cam.up, still.as_ref().map_or(0., |s| s.film[1])),
         half_w: cam.half_w,
         half_h: cam.half_h,
         aperture: cam.aperture,
@@ -2460,10 +2484,17 @@ fn render_attempt(
     let has_volume = ctx.fog_density > 0.0 && ctx.fog_color.iter().copied().fold(0.0f32, f32::max) > 1e-6;
     let textured =
         ctx.mats.iter().any(|m| m.maps.is_some()) || ctx.camera_background_map.is_some() || ctx.raster_fog.is_some();
-    let texture_data = if textured {
-        Some(texture_buffers(dev, ctx)?)
-    } else {
+    let transient;
+    let texture_data = if !textured {
         None
+    } else if let Some(state) = still {
+        if state.textures.is_none() {
+            state.textures = Some(texture_buffers(dev, ctx)?);
+        }
+        state.textures.as_ref()
+    } else {
+        transient = texture_buffers(dev, ctx)?;
+        Some(&transient)
     };
     let raster = params.raster_lighting.iter().any(|x| *x != 0.);
     // Mega kernel owns the whole sample loop of each pixel, so layer accumulation

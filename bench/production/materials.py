@@ -1,0 +1,303 @@
+"""Translate active Cycles closures. Evaluate connected appearance inputs on unlit UV tiles.
+No camera-space shading, irradiance, shadow or beauty pass enters this conversion.
+"""
+
+import math
+
+import bpy
+from config import out
+
+
+def source(sock):
+    return sock.links[0].from_node if sock and sock.is_linked else None
+
+
+def active(tree, kind):
+    if tree:
+        outputs = [n for n in tree.nodes if n.type == kind and n.is_active_output]
+        for n in sorted(outputs, key=lambda x: x.target != "CYCLES"):
+            if n.target in ("ALL", "CYCLES"):
+                return source(n.inputs[0])
+
+
+def value(n, key, default):
+    socket = n.inputs.get(key)
+    return default if socket is None or socket.is_linked else float(socket.default_value)
+
+
+def descendants(n):
+    seen = set()
+    stack = [n] if n else []
+    while stack:
+        a = stack.pop()
+        if a not in seen:
+            seen.add(a)
+            yield a
+            stack.extend(source(i) for i in a.inputs if i.is_linked and i.enabled)
+
+
+def blackbody(k):
+    # Planckian locus in xyY, converted to linear Rec.709, Y=1.
+    t = min(25000, max(1667, k))
+    if t < 4000:
+        x = -0.2661239e9 / t**3 - 0.234358e6 / t**2 + 0.8776956e3 / t + 0.17991
+        y = -0.9549476 * x**3 - 1.37418593 * x**2 + 2.09137015 * x - 0.16748867
+    else:
+        x = -3.0258469e9 / t**3 + 2.1070379e6 / t**2 + 0.2226347e3 / t + 0.24039
+        y = 3.081758 * x**3 - 5.8733867 * x**2 + 3.75112997 * x - 0.37001483
+    X, Z = x / y, (1 - x - y) / y
+    return [
+        max(0, v)
+        for v in (
+            3.2406 * X - 1.5372 - 0.4986 * Z,
+            -0.9689 * X + 1.8758 + 0.0415 * Z,
+            0.0557 * X - 0.204 + 1.057 * Z,
+        )
+    ]
+
+
+def color(sock):
+    n = source(sock)
+    if not n:
+        return list(sock.default_value)[:3]
+    if n.type == "RGB":
+        return list(n.outputs[0].default_value)[:3]
+    if n.type == "BLACKBODY":
+        return blackbody(n.inputs[0].default_value)
+    return [1.0, 1.0, 1.0]
+
+
+class Materials:
+    def __init__(self):
+        self.table = {}
+        self.tiles = []
+        self.audit = {}
+
+    def tile(self, mat, sock, field):
+        i = len(self.tiles)
+        self.tiles.append((mat.original, sock.node.name, list(sock.node.inputs).index(sock), field))
+        return i
+
+    def lookup(self, mat):
+        if not mat:
+            self.table.setdefault("default", dict(base_color=[0.8] * 3, roughness=0.5))
+            return "default"
+        key = mat.name_full
+        if key in self.table:
+            return key
+        n = active(mat.node_tree, "OUTPUT_MATERIAL")
+        nodes = list(descendants(n))
+        issues = []
+        rec = self.table[key] = dict(
+            base_color=list(mat.diffuse_color[:3]),
+            roughness=mat.roughness,
+            metallic=mat.metallic,
+            ior=1.5,
+            alpha=1.0,
+        )
+        self.audit[key] = dict(nodes=sorted({a.type for a in nodes}), approximations=issues)
+        if not n:
+            issues.append("viewport fallback")
+            return key
+        if n.type in ("ADD_SHADER", "MIX_SHADER"):
+            issues.append("layered shader collapsed")
+            closures = [a for a in reversed(nodes) if a.type.startswith("BSDF_")]
+            order = [
+                "BSDF_PRINCIPLED",
+                "BSDF_DIFFUSE",
+                "BSDF_GLASS",
+                "BSDF_GLOSSY",
+                "BSDF_TRANSLUCENT",
+                "BSDF_TRANSPARENT",
+            ]
+            n = min(closures, key=lambda a: order.index(a.type) if a.type in order else 99, default=n)
+            gloss = next((a for a in closures if a.type == "BSDF_GLOSSY"), None)
+            if gloss and n.type == "BSDF_DIFFUSE":
+                rec.update(roughness=value(gloss, "Roughness", 0.35))
+        if n.type == "GROUP":
+            issues.append("group approximated")
+            if any(a.type in ("BSDF_GLASS", "BSDF_TRANSPARENT") for a in n.node_tree.nodes):
+                rec.update(transmission=1.0, roughness=0.02)
+        if n.type == "BSDF_PRINCIPLED":
+            if value(n, "Subsurface Weight", 0) > 0:
+                issues.append("subsurface replaced with diffuse")
+            rec.update(
+                roughness=value(n, "Roughness", 0.5),
+                metallic=value(n, "Metallic", 0),
+                transmission=value(n, "Transmission Weight", 0),
+                clearcoat=value(n, "Coat Weight", 0),
+                clearcoat_roughness=value(n, "Coat Roughness", 0.03),
+                ior=value(n, "IOR", 1.5),
+                alpha=value(n, "Alpha", 1),
+            )
+            if value(n, "Emission Strength", 0) > 0 and not n.inputs["Emission Color"].is_linked:
+                rec.update(
+                    emission=color(n.inputs["Emission Color"]),
+                    emission_strength=value(n, "Emission Strength", 0),
+                )
+            for field in ("Roughness", "Metallic"):
+                if n.inputs[field].is_linked:
+                    rec[field.lower()] = 1.0
+                    rec[field.lower() + "_tile"] = self.tile(mat, n.inputs[field], field)
+        elif n.type == "BSDF_GLASS":
+            rec.update(transmission=1.0, roughness=value(n, "Roughness", 0), ior=value(n, "IOR", 1.45))
+        elif n.type == "BSDF_GLOSSY":
+            rec.update(metallic=1.0, roughness=value(n, "Roughness", 0.25))
+        elif n.type == "BSDF_DIFFUSE" and not issues:
+            rec.update(ior=1.0, metallic=0.0)
+        elif n.type == "BSDF_TRANSPARENT":
+            rec.update(alpha=0.0)
+        elif n.type == "EMISSION":
+            rec.update(
+                emission=color(n.inputs[0]),
+                emission_strength=value(n, "Strength", 1),
+                base_color=[0.0] * 3,
+                ior=1.0,
+            )
+            if n.inputs["Strength"].is_linked:
+                issues.append("spatial emission")
+            return key
+        elif n.type == "BSDF_HAIR_PRINCIPLED":
+            rec.update(roughness=value(n, "Roughness", 0.4), ior=value(n, "IOR", 1.55))
+            issues.append("hair closure replaced with ribbon BSDF")
+        elif n.type not in ("GROUP", "BSDF_DIFFUSE"):
+            issues.append("unsupported closure " + n.type)
+        s = n.inputs.get("Base Color") or n.inputs.get("Color")
+        if s and s.type == "RGBA":
+            rec["base_color"] = color(s)
+            if s.is_linked and source(s).type not in ("RGB", "BLACKBODY"):
+                rec["base_tile"] = self.tile(mat, s, "Color")
+        normal = source(n.inputs.get("Normal"))
+        if normal and normal.type == "NORMAL_MAP" and normal.inputs["Color"].is_linked:
+            rec["normal_tile"] = self.tile(mat, normal.inputs["Color"], "Normal")
+            rec["normal_strength"] = value(normal, "Strength", 1)
+        if "BUMP" in self.audit[key]["nodes"]:
+            issues.append("bump omitted")
+        for a in nodes:
+            if a.type in (
+                "OBJECT_INFO",
+                "ATTRIBUTE",
+                "LAYER_WEIGHT",
+                "HAIR_INFO",
+                "TEX_NOISE",
+                "NEW_GEOMETRY",
+            ):
+                issues.append(a.type + " on flat tile")
+            if a.type == "TEX_COORD" and any(o.is_linked for o in a.outputs if o.name != "UV"):
+                issues.append("non-UV coordinates approximated")
+        self.audit[key]["approximations"] = sorted(set(issues))
+        return key
+
+    def bake(self, size=384):
+        # Small batches limit texture residency even for 4K libraries.
+        for start in range(0, len(self.tiles), 16):
+            batch = self.tiles[start : start + 16]
+            sc = blank("parameter")
+            sc.render.resolution_x = size * 4
+            sc.render.resolution_y = size * 4
+            sc.camera.data.type = "ORTHO"
+            sc.camera.data.ortho_scale = 4.0
+            sc.camera.location = (2.0, 2.0, 2.0)
+            mats = []
+            for i, (mat, name, index, field) in enumerate(batch):
+                m = mat.copy()
+                mats.append(m)
+                nt = m.node_tree
+                sock = nt.nodes[name].inputs[index]
+                src = sock.links[0].from_socket
+                # Preserve a static mix between two Principled base colors. Lighting
+                # is evaluated later by the target BSDF, never baked on this plane.
+                root = active(nt, "OUTPUT_MATERIAL")
+                if field == "Color" and root and root.type == "MIX_SHADER" and not root.inputs[0].is_linked:
+                    pair = [source(sock) for sock in list(root.inputs)[1:]]
+                    if all(a and a.type == "BSDF_PRINCIPLED" for a in pair):
+                        mix = nt.nodes.new("ShaderNodeMixRGB")
+                        mix.inputs[0].default_value = root.inputs[0].default_value
+                        for j, closure in enumerate(pair):
+                            col = closure.inputs["Base Color"]
+                            if col.is_linked:
+                                nt.links.new(col.links[0].from_socket, mix.inputs[j + 1])
+                            else:
+                                mix.inputs[j + 1].default_value = col.default_value
+                        src = mix.outputs[0]
+                for n in list(nt.nodes):
+                    if n.type == "OUTPUT_MATERIAL":
+                        nt.nodes.remove(n)
+                uv = nt.nodes.new("ShaderNodeTexCoord").outputs["UV"]
+                for n in list(nt.nodes):
+                    if n.type == "HAIR_INFO":
+                        sep = nt.nodes.new("ShaderNodeSeparateXYZ")
+                        nt.links.new(uv, sep.inputs[0])
+                        for link in list(n.outputs["Intercept"].links):
+                            nt.links.new(sep.outputs["X"], link.to_socket)
+                emit = nt.nodes.new("ShaderNodeEmission")
+                nt.links.new(src, emit.inputs[0])
+                nt.links.new(emit.outputs[0], nt.nodes.new("ShaderNodeOutputMaterial").inputs[0])
+                mesh = bpy.data.meshes.new("tile")
+                mesh.from_pydata([(0, 0, 0), (1, 0, 0), (1, 1, 0), (0, 1, 0)], [], [(0, 1, 2, 3)])
+                layer = mesh.uv_layers.new(name="UVMap")
+                for k, v in enumerate(mesh.vertices):
+                    layer.data[k].uv = v.co.xy
+                mesh.materials.append(m)
+                obj = bpy.data.objects.new("tile", mesh)
+                sc.collection.objects.link(obj)
+                obj.location = (i % 4, i // 4, 0.0)
+            sc.view_settings.view_transform = "Standard"
+            sc.render.image_settings.file_format = "PNG"
+            sc.render.image_settings.color_mode = "RGB"
+            sc.render.filepath = str(out / f"tiles{start // 16}.png")
+            bpy.ops.render.render(scene=sc.name, write_still=True)
+            destroy(sc)
+            for m in mats:
+                bpy.data.materials.remove(m)
+
+
+def blank(name):
+    sc = bpy.data.scenes.new("NB " + name)
+    sc.camera = bpy.data.objects.new(name, bpy.data.cameras.new(name))
+    sc.collection.objects.link(sc.camera)
+    sc.render.engine = "CYCLES"
+    sc.cycles.device = "CPU"
+    sc.cycles.samples = 1
+    sc.cycles.use_adaptive_sampling = sc.cycles.use_denoising = False
+    sc.cycles.pixel_filter_type = "BOX"
+    sc.render.threads_mode = "FIXED"
+    sc.render.threads = 3
+    sc.render.dither_intensity = 0
+    sc.render.resolution_percentage = 100
+    return sc
+
+
+def destroy(sc):
+    for o in list(sc.objects):
+        if o.type == "MESH":
+            bpy.data.meshes.remove(o.data)
+        else:
+            bpy.data.objects.remove(o, do_unlink=True)
+    bpy.data.scenes.remove(sc)
+
+
+def world(w):
+    bg = active(w.node_tree, "OUTPUT_WORLD") if w else None
+    if not bg:
+        return dict(bg_color=list(w.color) if w else [0.0] * 3, strength=1.0)
+    if bg.type == "MIX_SHADER" and source(bg.inputs[0]) and source(bg.inputs[0]).type == "LIGHT_PATH":
+        if bg.inputs[0].links[0].from_socket.name == "Is Camera Ray":
+            bg = source(bg.inputs[1])
+    if (
+        bg.type == "BACKGROUND"
+        and not bg.inputs[1].is_linked
+        and (not bg.inputs[0].is_linked or source(bg.inputs[0]).type in ("RGB", "BLACKBODY"))
+    ):
+        return dict(bg_color=color(bg.inputs[0]), strength=bg.inputs[1].default_value)
+    sc = blank("world")
+    sc.world = w
+    sc.camera.data.type = "PANO"
+    sc.camera.data.panorama_type = "EQUIRECTANGULAR"
+    sc.camera.rotation_euler = (math.pi / 2, 0, -math.pi / 2)
+    sc.render.resolution_x, sc.render.resolution_y = 1024, 512
+    sc.render.image_settings.file_format = "HDR"
+    sc.render.filepath = str(out / "world.hdr")
+    bpy.ops.render.render(scene=sc.name, write_still=True)
+    destroy(sc)
+    return dict(hdri_path=str(out / "world.hdr"), strength=1.0, bg_color=[0.0] * 3)
