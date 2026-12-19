@@ -5,12 +5,12 @@ Only the evaluated input (never beauty, radiance, guides or times) is copied.
 Missing captures, modified dependencies, or damaged assets cause a rebuild.
 """
 
-from pathlib import Path
 import hashlib
 import json
 import os
 import shutil
 import tempfile
+from pathlib import Path
 
 
 def digest(path):
@@ -25,6 +25,8 @@ def assets(path):
         raise ValueError("invalid tile count")
     names = ["scene.json", "dependencies.json", "audit.json", "geometry.bin"]
     names.extend(f"map{i}.png" for i in range(count))
+    if scene.get("corner_overlay"):
+        names.append("overlay.bin")
     if scene["curves"]:
         names.append("curves.bin")
     if scene["environment"].get("hdri_path"):

@@ -68,6 +68,21 @@ class TestSnapshot(unittest.TestCase):
         self.assertIsNone(self.new().restore(self.second))
         self.assertEqual(path.read_bytes(), b"keep")
 
+    def test_corner_attribute_is_required_and_verified(self):
+        path = self.first / "scene.json"
+        data = json.loads(path.read_text())
+        path.write_text(json.dumps(dict(data, corner_overlay=True)))
+        attr = self.first / "overlay.bin"
+        attr.write_bytes(b"corner")
+        self.assertTrue(self.cache.save(self.first, self.stats))
+        attr.write_bytes(b"broken")
+        self.miss(self.new())
+        attr.unlink()
+        self.miss(self.new())
+        attr.write_bytes(b"corner")
+        self.assertEqual(self.new().restore(self.second), self.stats)
+        self.assertEqual((self.second / "overlay.bin").read_bytes(), b"corner")
+
     def test_missing_capture(self):
         (self.first / "world.hdr").unlink()
         self.miss(self.new())

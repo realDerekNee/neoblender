@@ -173,7 +173,7 @@ def lamp(o, m):
     lights.append(dict(id=str(len(lights)) + o.name, kind=k, energy=power, color=rgb))
 
 
-def emit(f, mat, arr, matrix, pane=False):
+def emit(f, mat, arr, matrix, pane=False, overlay_key=None):
     if not arr.size:
         return
     if not np.isfinite(arr).all():
@@ -182,7 +182,7 @@ def emit(f, mat, arr, matrix, pane=False):
     result["triangles"] += n
     if result["triangles"] > 6000000:
         raise RuntimeError("shared machine triangle budget exceeded")
-    key = materials.lookup(mat)
+    key = overlay_key or materials.lookup(mat)
     # An object-coordinate field follows each instance even when its material is shared.
     if "voronoi" in materials.table[key]:
         inv = np.linalg.inv(matrix)[:3].tolist()
@@ -198,11 +198,11 @@ def emit(f, mat, arr, matrix, pane=False):
             materials.table[variant] = dict(materials.table[key], camera_glossy=True)
             materials.audit[variant] = dict(materials.audit[key])
         key = variant
-    blocks.append([key, n])
+    blocks.append([key, n, True] if overlay_key else [key, n])
     arr.astype("<f4", copy=False).tofile(f)
 
 
-def geometry(f, o, m, mesh, shared=None):
+def geometry(f, o, m, mesh, shared=None, attributes=None, rand=0.0):
     tri = mesh.loop_triangles
     if not len(tri):
         return
@@ -254,7 +254,21 @@ def geometry(f, o, m, mesh, shared=None):
             and o.visible_camera
             and o.visible_glossy
         )
-        emit(f, mat, corners3, matrix, pane)
+        variant = None
+        if attributes is not None and mat and mesh.color_attributes:
+            overlay = materials.corner_overlay(mat)
+            if overlay:
+                name, amount, socket, cuts = overlay
+                color_layer = mesh.color_attributes.get(name)
+                if color_layer and color_layer.domain == "CORNER":
+                    rgb = data(color_layer.data, "color", 4)[:, :3]
+                    if np.max(np.ptp(rgb, axis=1)) < 1.0e-5:
+                        variant = materials.overlay_variant(mat, socket, cuts, rand)
+                        # Overlay(x,g)-x = (2g-1) * min(x,1-x), linear in g.
+                        shift = (2 * rgb[selected, 0] - 1) * amount
+                        shift.astype("<f4", copy=False).tofile(attributes)
+                        result["corner_overlay"] = True
+        emit(f, mat, corners3, matrix, pane, variant)
 
 
 def curves(o, m):
@@ -304,7 +318,7 @@ class Capture(bpy.types.RenderEngine):
             assert dg.mode == "RENDER"
             camera(dg.scene_eval.camera)
             shared = {"remaining": 128 << 20}
-            with (out / "geometry.bin").open("wb") as f:
+            with (out / "geometry.bin").open("wb") as f, (out / "overlay.bin").open("wb") as attributes:
                 for i in dg.object_instances:
                     if not i.show_self:
                         continue
@@ -326,7 +340,9 @@ class Capture(bpy.types.RenderEngine):
                                 notes.append([o.name, "ray-selective pane omitted"])
                                 continue
                         if o.type == "MESH":
-                            geometry(f, o, m, o.data, shared)
+                            geometry(
+                                f, o, m, o.data, shared, attributes, (i.random_id & 0xFFFFFFFF) / 4294967295.0
+                            )
                         else:
                             try:
                                 mesh = o.to_mesh()
@@ -342,6 +358,55 @@ class Capture(bpy.types.RenderEngine):
             result["error"] = traceback.format_exc()
 
 
+def sky_panels(info):
+    """Exact rectangular sky emitters with transparent fronts and a dark world."""
+    if not info:
+        return
+    panels, visibility = [], []
+    for obj, _slots, whole in info["faces"]:
+        if (
+            not whole
+            or obj.modifiers
+            or not (obj.visible_diffuse and obj.visible_glossy and obj.visible_transmission)
+        ):
+            return
+        for face in obj.data.polygons:
+            mat = obj.material_slots[face.material_index].material
+            mix = active(mat.node_tree, "OUTPUT_MATERIAL") if mat else None
+            if (
+                not mix
+                or mix.type != "MIX_SHADER"
+                or len(face.vertices) != 4
+                or portal.emission_of(mat) != info["emission"]
+                or source(mix.inputs[2]) != info["emission"]
+                or not mix.inputs[0].is_linked
+                or mix.inputs[0].links[0].from_socket.name != "Backfacing"
+                or source(mix.inputs[0]).type != "NEW_GEOMETRY"
+                or not source(mix.inputs[1])
+                or source(mix.inputs[1]).type != "BSDF_TRANSPARENT"
+                or source(mix.inputs[1]).inputs[0].is_linked
+                or info["emission"].inputs["Strength"].is_linked
+                or color(source(mix.inputs[1]).inputs[0]) != [1.0, 1.0, 1.0]
+            ):
+                return
+            a, b, c, d = [obj.matrix_world @ obj.data.vertices[i].co for i in face.vertices]
+            u, v = b - a, d - a
+            normal = (obj.matrix_world.inverted().transposed().to_3x3() @ face.normal).normalized()
+            if (
+                (c - b - v).length > 1.0e-4
+                or min(u.length, v.length) < 1.0e-5
+                or abs(u.normalized().dot(v.normalized())) > 1.0e-5
+                or abs(normal.dot(info["normal"])) < 0.99999
+            ):
+                return
+            if u.cross(v).dot(normal) < 0:
+                u = -u
+            panels.append([list((a + c) * 0.5), list(u), list(v)])
+            visibility.append(1 | int(obj.visible_camera) << 1 | int(obj.visible_shadow) << 2)
+    if 0 < len(panels) <= 16:
+        return panels, visibility
+
+
 meshes = [o for o in sc.objects if o.type == "MESH"]
 # With lazy file loading, matrix_world may still be identity. Resolve the
 # sky-card plane before using it to mirror a world or capture its extents.
@@ -353,11 +418,15 @@ sky_cards = portal.find(meshes)
 # executing. Keep it empty while rendering the actual scene by name.
 if sc.render.use_simplify and sc.cycles.texture_limit_render != "OFF":
     bpy.context.window.scene = bpy.data.scenes.new("NB staging")
+cards = sky_panels(sky_cards)
 change = portal.apply(sc, sky_cards, meshes)
 if change:
     notes.append(change)
 result["environment"] = world(sc.world)
-if change:
+if change and cards:
+    result["portals"], result["sky_visibility"] = cards
+    notes[-1] = "backface sky emission on finite quads, reflected sky stored as directional radiance"
+elif change:
     for obj, _slots, whole in sky_cards["faces"]:
         if not whole:
             continue

@@ -206,6 +206,8 @@ class Materials:
         self.table = {}
         self.tiles = []
         self.specular_tiles = []
+        self.overlays = {}
+        self.instance_tiles = {}
         self.audit = {}
         self.planes = {}
         self.hair_grid = set()
@@ -214,6 +216,67 @@ class Materials:
         i = len(self.tiles)
         self.tiles.append((mat.original, sock.node.name, list(sock.node.inputs).index(sock), field))
         return i
+
+    def corner_overlay(self, mat):
+        """Hold out a final constant-strength Overlay for per-corner evaluation."""
+        if mat.name_full in self.overlays:
+            return self.overlays[mat.name_full]
+        self.overlays[mat.name_full] = None
+        name = self.lookup(mat)
+        rec = self.table[name]
+        if "base_tile" not in rec:
+            return
+        _, node, index, _ = self.tiles[rec["base_tile"]]
+        mix = source(mat.node_tree.nodes[node].inputs[index])
+        if not mix or mix.type != "MIX" or mix.blend_type != "OVERLAY" or mix.data_type != "RGBA":
+            return
+        f, a, b = [x for x in mix.inputs if x.enabled]
+        attr = source(b)
+        if (
+            f.is_linked
+            or not a.is_linked
+            or not attr
+            or attr.type != "ATTRIBUTE"
+            or attr.attribute_type != "GEOMETRY"
+            or b.links[0].from_socket.name != "Color"
+        ):
+            return
+        # A threshold graph has a finite number of charts. Disallow
+        # continuous random inputs instead of quantizing general shaders.
+        cuts = set()
+        for obj in descendants(source(a)):
+            if obj.type != "OBJECT_INFO":
+                continue
+            for link in obj.outputs["Random"].links:
+                test = link.to_node
+                if (
+                    test.type != "MATH"
+                    or test.operation not in ("GREATER_THAN", "LESS_THAN")
+                    or link.to_socket != test.inputs[0]
+                    or test.inputs[1].is_linked
+                ):
+                    return
+                cuts.add(float(test.inputs[1].default_value))
+        if len(cuts) > 4:
+            return
+        record = (attr.attribute_name, float(f.default_value), a, sorted(cuts))
+        self.overlays[name] = record
+        return record
+
+    def overlay_variant(self, mat, socket, cuts, random):
+        key = mat.name_full
+        chart = sum(random > v for v in cuts)
+        if (key, chart) not in self.instance_tiles:
+            levels = [0.0, *cuts, 1.0]
+            test = (levels[chart] + levels[chart + 1]) * 0.5
+            name = f"{key} [corner chart {chart}]"
+            tile = self.tile(mat, socket, "Overlay/" + repr(test))
+            self.table[name] = dict(self.table[key], base_tile=tile, overlay=True)
+            self.audit[name] = dict(
+                self.audit[key], corner_overlay=True, instance_interval=levels[chart : chart + 2]
+            )
+            self.instance_tiles[key, chart] = name
+        return self.instance_tiles[key, chart]
 
     def lookup(self, mat):
         if not mat:
@@ -237,8 +300,33 @@ class Materials:
         if not n:
             issues.append("viewport fallback")
             return key
+        translucent = None
+        if n.type == "MIX_SHADER" and not n.inputs[0].is_linked:
+            first, second = (source(n.inputs[i]) for i in (1, 2))
+            if first and second and first.type == "BSDF_PRINCIPLED" and second.type == "BSDF_TRANSLUCENT":
+                axis = second.inputs["Normal"]
+                tint = second.inputs["Color"]
+                if (
+                    axis.is_linked
+                    and source(axis).type == "NEW_GEOMETRY"
+                    and axis.links[0].from_socket.name == "Incoming"
+                    and (not tint.is_linked or source(tint).type in ("RGB", "BLACKBODY"))
+                    and all(
+                        not first.inputs[k].is_linked and value(first, k, 0) == 0
+                        for k in (
+                            "Metallic",
+                            "Transmission Weight",
+                            "Coat Weight",
+                            "Sheen Weight",
+                            "Subsurface Weight",
+                        )
+                    )
+                ):
+                    translucent = [*color(tint), max(0.0, min(1.0, n.inputs[0].default_value))]
+                    rec["incoming_translucent"] = translucent
         if n.type in ("ADD_SHADER", "MIX_SHADER"):
-            issues.append("layered shader collapsed")
+            if not translucent:
+                issues.append("layered shader collapsed")
             closures = [a for a in reversed(nodes) if a.type.startswith("BSDF_")]
             order = [
                 "BSDF_PRINCIPLED",
@@ -290,6 +378,7 @@ class Materials:
                     rec.update(
                         subsurface_radius=[v * scale for v in n.inputs["Subsurface Radius"].default_value],
                         subsurface_weight=weight,
+                        refract_entry=n.subsurface_method == "RANDOM_WALK_LEGACY",
                     )
                     if n.subsurface_method != "RANDOM_WALK_LEGACY" or value(n, "Subsurface Anisotropy", 0):
                         issues.append("using isotropic legacy random walk")
@@ -389,11 +478,33 @@ class Materials:
                     ]
                 else:
                     issues.append("sheen omitted")
-            if value(n, "Emission Strength", 0) > 0 and not n.inputs["Emission Color"].is_linked:
+            emission = n.inputs["Emission Color"]
+            if value(n, "Emission Strength", 0) > 0 and (
+                not emission.is_linked or source(emission).type in ("RGB", "BLACKBODY")
+            ):
                 rec.update(
                     emission=color(n.inputs["Emission Color"]),
-                    emission_strength=value(n, "Emission Strength", 0),
+                    emission_strength=value(n, "Emission Strength", 0)
+                    * (1 - translucent[3] if translucent else 1),
                 )
+            elif (
+                value(n, "Emission Strength", 0) > 0
+                and source(emission).type == "TEX_IMAGE"
+                and emission.links[0].from_socket.name == "Color"
+            ):
+                base = n.inputs["Base Color"]
+                rec.update(
+                    emission=[1.0] * 3,
+                    emission_strength=value(n, "Emission Strength", 0)
+                    * (1 - translucent[3] if translucent else 1),
+                )
+                if base.is_linked and emission.links[0].from_socket == base.links[0].from_socket:
+                    rec["emission_tile"] = self.tile(mat, base, "Color")
+                    rec["base_tile"] = rec["emission_tile"]
+                else:
+                    rec["emission_tile"] = self.tile(mat, emission, "Color")
+            elif value(n, "Emission Strength", 0) > 0:
+                issues.append("unresolved emission graph")
             for field in ("Roughness", "Metallic"):
                 if n.inputs[field].is_linked and not (cell and field == "Roughness"):
                     rec[field.lower()] = 1.0
@@ -467,7 +578,7 @@ class Materials:
         s = n.inputs.get("Base Color") or n.inputs.get("Color")
         if s and s.type == "RGBA":
             rec["base_color"] = color(s)
-            if s.is_linked and source(s).type not in ("RGB", "BLACKBODY"):
+            if s.is_linked and "base_tile" not in rec and source(s).type not in ("RGB", "BLACKBODY"):
                 rec["base_tile"] = self.tile(mat, s, "Color")
         normal = source(n.inputs.get("Normal"))
         if normal and normal.type == "NORMAL_MAP" and normal.inputs["Color"].is_linked:
@@ -565,6 +676,12 @@ class Materials:
                 mats.append(m)
                 nt = m.node_tree
                 sock = nt.nodes[name].inputs[index]
+                if field.startswith("Overlay/"):
+                    for obj in list(nt.nodes):
+                        if obj.type == "OBJECT_INFO" and obj.outputs["Random"].is_linked:
+                            val = nt.nodes.new("ShaderNodeValue").outputs[0]
+                            val.default_value = float(field.split("/")[1])
+                            replace_output(nt, obj.outputs["Random"], val)
                 src = sock.links[0].from_socket
                 displacement = None
                 if field == "Bump" and self.table[mat.name_full].get("displacement_bump"):

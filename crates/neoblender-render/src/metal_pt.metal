@@ -776,6 +776,7 @@ inline float3 glass_energy_multiplier(device const float *tab, float alpha, floa
 #define K_FIBER 5u
 #define K_CONE 6u
 #define K_SHEEN 7u
+#define K_TRANSLUCENT 8u
 #define L_DIFFUSE 0u
 #define L_GLOSSY 1u
 #define L_TRANSMIT 2u
@@ -861,6 +862,13 @@ inline Closure build_closure(device const MatG &m, device const float *tab, floa
     }
     if (!is_zero(emission)) c.emission = emission * w;
 
+    if (m.flags & 512u) {
+        // Emission was already scaled at extraction for the mesh-light CDF.
+        float3 wt = m.color2.xyz * m.color2.w;
+        Lobe lt = Lobe{K_TRANSLUCENT,1.f,1.f,avg3(wt),wi,float3(0),wt};
+        push_lobe(c, lt, wt, 1.f, want_aov, aov);
+        w *= 1.f-m.color2.w;
+    }
     float3 sn = ensure_valid_specular_reflection(ng, wi, n);
     float mu = max(dot(wi, sn), 0.0f);
     float3 cb = clamp(base, 0.0f, 1.0f);
@@ -1008,6 +1016,10 @@ inline float3 fiber_sample(thread const Lobe &l,float3 wi,float4 u, thread uint 
 inline float4 eval_lobe(thread const Lobe &l, float3 wi, float3 wo, bool geo_trans) {
     float3 n = l.n;
     if (l.kind == K_FIBER) return fiber_eval(l,wi,wo);
+    if (l.kind == K_TRANSLUCENT) {
+        float pdf = geo_trans ? max(0.f,-dot(n,wo))*INV_PI_F : 0.f;
+        return float4(l.weight*pdf,pdf);
+    }
     if (l.kind == K_SHEEN) {
         float z = dot(n,wo);
         if (geo_trans || z <= 0.f) return float4(0);
@@ -1117,6 +1129,9 @@ inline bool sample_closure(thread const Closure &c, float3 wi, float4 u, float3 
     make_frame(l.n, t, b);
     if (l.kind == K_FIBER) {
         wo=fiber_sample(l,wi,u,label);
+    } else if (l.kind == K_TRANSLUCENT) {
+        wo = -to_world(sample_cos_hemisphere(u.y,u.z),t,b,l.n);
+        label = L_TRANSMIT;
     } else if (l.kind == K_SHEEN) {
         float3 axis = wi - l.n*dot(l.n,wi);
         if (dot(axis,axis) > 1.e-9f) { t = normalize(axis); b = cross(l.n,t); }
@@ -1134,7 +1149,26 @@ inline bool sample_closure(thread const Closure &c, float3 wi, float4 u, float3 
         // Change only the conditional proposal of the diffuse lobe. The
         // original mixture PDF is still used by MIS and the glossy filter.
         // u.w was unused for diffuse, independent of the lobe choice.
-        if (FC_HAS_TRANSMISSION && guide.w>0.f) {
+        if (guide.w<0.f && dot(l.n,guide.xyz)>0.f) {
+            // Tilt the projected disk using the tangential part of the
+            // incident moment. With x along the tilt, p = cos/pi * (1+k*x).
+            // Invert the linear density along each disk chord. This
+            // preserves Sobol order, never aims below the shading horizon
+            // and retains at least 35% of the cosine density everywhere.
+            float3 tilt = guide.xyz - dot(l.n,guide.xyz)*l.n;
+            float len = length(tilt);
+            if (len>1.e-5f) {
+                float k = min(1.5f*len,.65f);
+                float3 axis = tilt/len;
+                float x = dot(axis,wo), z = dot(l.n,wo);
+                float half_chord_sq = x*x+z*z;
+                float q = 2.f*x+k*half_chord_sq;
+                float xp = q/(1.f+sqrt(max(0.f,1.f+k*q)));
+                float zp = sqrt(max(0.f,half_chord_sq-xp*xp));
+                wo += axis*(xp-x)+l.n*(zp-z);
+                correction = 1.f/(1.f+k*xp);
+            }
+        } else if (FC_HAS_TRANSMISSION && guide.w>0.f) {
             float3 delta=guide.xyz-p;
             float d2=max(dot(delta,delta),1.e-12f);
             float3 axis=delta*rsqrt(d2);
@@ -1353,6 +1387,22 @@ inline bool rect_intersect(float3 o, float3 d, float3 cc, float3 u, float3 v, fl
     return fabs(dot(q, u)) <= lu * 0.5f && fabs(dot(q, v)) <= lv * 0.5f;
 }
 
+// A finite back-facing sky emitter is transparent from outside. Ordinary
+// world portals have zero flags and never clip the environment.
+inline bool finite_sky(thread const Ctx &c) {
+    return c.P->limits.w>1u && (c.lights[c.P->n_lights].has_spot&1u);
+}
+inline float sky_distance(thread const Ctx &c,float3 origin,float3 dir,uint mask) {
+    float dist=INFINITY;
+    for(uint k=1u;k<c.P->limits.w;++k){
+        LightG l=c.lights[c.P->n_lights+k-1u];
+        float t;
+        if ((l.has_spot&mask) && rect_intersect(origin,dir,l.a.xyz,l.b.xyz,l.c.xyz,l.a.w,l.b.w,-l.d.xyz,t))
+            dist=min(dist,t);
+    }
+    return dist;
+}
+
 // A mixture of complete-sphere environment sampling and portal sampling
 // through all portals. Recompute the same density at the previous vertex
 // for rays that escape, including overlap between openings.
@@ -1360,6 +1410,7 @@ inline float portal_weight(LightG l,float3 p) {
     float3 delta=l.a.xyz-p;
     float den=dot(delta,delta);
     float area=l.a.w*l.b.w;
+    if ((l.has_spot&1u) && dot(delta,l.d.xyz)<=0.f) return 0.f;
     float z=abs(dot(delta,l.d.xyz));
     return z<1.e-5f ? 0.f : area*z*rsqrt(max(den,1.e-10f))/max(den,area*.2f);
 }
@@ -1688,7 +1739,12 @@ inline bool sample_emitter(thread const Ctx &c, float3 p, float4 u, uint idx, fl
     if (int(idx) == c.P->env_entry) {
         float3 d, le; float pdf;
         if (!window_sample(c,p,u,d,le,pdf)) return false;
-        out.dir = d; out.dist = INFINITY; out.le = le; out.pdf = pdf * psel; out.mis = true;
+        float dist=INFINITY;
+        if (finite_sky(c)) {
+            dist=sky_distance(c,p,d,1u);
+            if (!isfinite(dist)) return false;
+        }
+        out.dir = d; out.dist = dist; out.le = le; out.pdf = pdf * psel; out.mis = true;
         return true;
     }
     if (int(idx) == c.P->mesh_entry) {
@@ -1713,6 +1769,11 @@ inline bool sample_emitter(thread const Ctx &c, float3 p, float4 u, uint idx, fl
         float cos_l = fabs(dot(c.tris[ml.tri].gn.xyz, dir));
         if (cos_l <= 1e-6f) return false;
         out.dir = dir; out.dist = dist; out.le = ml.le.xyz; out.pdf = psel * pm / ml.area * d2 / cos_l; out.mis = true;
+        // Use the same UV emission at a sampled light point and a BSDF hit.
+        if (FC_HAS_TEXTURE) {
+            TexMatG tm=c.texmats[c.tris[ml.tri].mat];
+            out.le *= sample_map(c,tm.ids0.w,ml.tri,a,b).xyz;
+        }
         return true;
     }
     LightG l = c.lights[idx];
@@ -2153,6 +2214,7 @@ inline HitG beauty_hit(thread const Accels &A, thread const Ctx &c, float3 o, fl
 // Opaque blockers use `so` (offset from surface); transparent surfaces trace from `p - d*1e-6` skipping
 // `skip_tri` so coplanar glass resting on opaque geometry still attenuates shadows cleanly.
 inline float shadow_tr(thread const Accels &A, thread const Ctx &c, float3 p, float3 so, float3 d, float tmax, uint skip_tri, uint max_crossings) {
+    if (finite_sky(c) && sky_distance(c,p,d,4u)<tmax) return 0.f;
     if (c.P->curves.x) {
         intersector<curve_data> it;
         it.assume_geometry_type(geometry_type::curve);
@@ -2714,7 +2776,7 @@ inline float walk_uniform(thread uint &rng) {
 }
 
 inline bool random_walk(thread const Accels &a, thread const Ctx &c, uint material,
-                        float3 radius, float3 albedo, float3 n, float4 u,
+                        float3 radius, float3 albedo, float3 n, float4 u, float3 dir,
                         thread float3 &p, thread HitG &hit, thread float3 &weight,
                         uint rng) {
     float3 color = saturate(albedo);
@@ -2723,9 +2785,6 @@ inline bool random_walk(thread const Accels &a, thread const Ctx &c, uint materi
     float3 alpha = clamp(mix(1.8260524f * pow(atan(5.112468f * color), float3(1.096861f)),
                               .4963102f * pow(atan(4.235009f * color), float3(2.40603f)),
                               sqrt(sqrt(color))), 0.f, .999999f);
-    float3 x,y;
-    make_frame(-n,x,y);
-    float3 dir = to_world(sample_cos_hemisphere(u.y,u.z),x,y,-n);
     float3 origin = offset_ray(p,-n);
     uint entry = hit.tri;
     weight = float3(1);
@@ -2785,7 +2844,7 @@ inline float3 fiber_origin(float3 center,float3 axis,float radius,float3 dir) {
     return center+radial*(radius*1.002f+1.e-7f);
 }
 
-inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread PathState &st, thread Sampler &s) {
+inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread PathState &st, thread Sampler &s, float4 incident=float4(0)) {
     if (st.guard >= 64) return false;
     st.guard += 1;
     constant Params &P = *c.P;
@@ -2815,6 +2874,11 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
             if(h.hit && P.fast_gi.y>0.f && h.t>P.fast_gi.y) h.hit=false;
         }
         float t_geo = h.hit ? h.t : INFINITY;
+        bool cards=finite_sky(c);
+        if(cards) {
+            float t=sky_distance(c,o,d,st.camera_ray ? 2u : 1u);
+            if (t<t_geo) { t_geo=t; h.hit=false; }
+        }
 
         float3 sigma_t = FC_HAS_VOLUME ? (P.fog_color_density.xyz * P.fog_color_density.w) : float3(0.0f);
         bool has_vol = FC_HAS_VOLUME && (maxc(sigma_t) > 1e-6f);
@@ -2875,6 +2939,7 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
 
         if (!h.hit) {
             float3 le = st.camera_ray && P.camera_bg.w > 0.0f ? P.camera_bg.xyz : env_eval(c, d);
+            if (cards && !isfinite(t_geo)) le=float3(0);
             if (st.camera_ray && P.env_solid==2u) le=env_texture(c,d);
             if (FC_HAS_TEXTURE && st.camera_ray && c.texscene->bg.x!=0xffffffffu) {
                 float k=max(dot(d,P.fwd.xyz),1e-6f);
@@ -2973,6 +3038,11 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
             float2 uv2=(root+float2(b%4u,b/4u))/float2(4,2);
             base*=mix(sample_image(c,id,uv1).xyz,sample_image(c,id,uv2).xyz,fract(length_index));
         } else if(FC_HAS_TEXTURE)sample_surface(c,h.tri,h.u,h.v,base,rough,metal,emission,n,unlit);
+        if (FC_HAS_TEXTURE && (m.flags&1024u)) {
+            TexTriG corners=c.uvs[h.tri];
+            float shift=(1.f-h.u-h.v)*corners.a.z+h.u*corners.b.z+h.v*corners.c.z;
+            base += shift*min(base,1.f-base);
+        }
         float coat_roughness=m.p2.x, surface_ior=m.p1.y;
         if (FC_HAS_TEXTURE && !fiber) {
             uint id = c.texmats[tri.mat].ids1.w >> 8u;
@@ -3071,9 +3141,38 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
             if (u.x<prob) {
                 uint seed = hash_combine(s.pixel_seed,hash_combine(s.sample_index,s.group));
                 float3 gain;
-                if (!random_walk(accel,c,tri.mat,m.color2.xyz,base,ng,u,p,h,gain,seed)) return false;
+                bool refract_entry = (m.flags & 2048u) != 0u;
+                float3 t,b,entry;
+                if (refract_entry) {
+                    // Principled legacy SSS uses the refracted visible-normal
+                    // distribution. Surface Fresnel is already in diff.weight.
+                    float3 axis = ensure_valid_specular_reflection(ng,wi,n);
+                    float3 local_wi;
+                    make_frame(axis,t,b);
+                    local_wi = to_local(wi,t,b,axis);
+                    if (local_wi.z<=0.f) return false;
+                    float3 micro = to_world(sample_vndf(local_wi,ggx_alpha(rough*rough),u.y,u.z),t,b,axis);
+                    entry = refract(-wi,micro,1.f/clamp(surface_ior,1.01f,3.8f));
+                    if (dot(ng,entry)>=0.f) return false;
+                } else {
+                    make_frame(-ng,t,b);
+                    entry = to_world(sample_cos_hemisphere(u.y,u.z),t,b,-ng);
+                }
+                if (!random_walk(accel,c,tri.mat,m.color2.xyz,base,ng,u,entry,p,h,gain,seed)) return false;
                 tri = c.tris[h.tri];
                 n = ng = gn = wi = tri.gn.xyz;
+                if (refract_entry) {
+                    float3 smooth = (1.f-h.u-h.v)*float3(tri.n0.xyz)+h.u*float3(tri.n1.xyz)+h.v*float3(tri.n2.xyz);
+                    if (dot(smooth,ng)>1.e-6f) n=normalize(smooth);
+                    if (m.flags&128u) {
+                        uint slot=uint(m.pa);
+                        float4 params=c.objinv[3u*slot+3u];
+                        float4 field=cell_f1(xform_point(c,slot,p)*params.x);
+                        float3 grad=xform_grad(c,slot,field.yzw*params.x);
+                        grad-=n*dot(n,grad);
+                        n=safe_normalize(mix(n,safe_normalize(n-params.z*grad),saturate(params.y)));
+                    }
+                }
                 paired = false;
                 st.tp *= gain * (fraction/prob) * diff.weight / max(base,float3(1.e-6f));
                 diff.n = n; diff.weight=float3(1); diff.sw=1.f;
@@ -3150,7 +3249,8 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
 
         if (direct_only)return false;
         float3 wo, f; float pdf; uint label;
-        if (!sample_closure(cl, wi, u_bsdf, p, P.glass_guide, wo, f, pdf, label)) return false;
+        float4 proposal = st.camera_ray && incident.w<0.f ? incident : P.glass_guide;
+        if (!sample_closure(cl, wi, u_bsdf, p, proposal, wo, f, pdf, label)) return false;
         st.tp *= f * (1.0f / pdf);
         if (maxc(st.tp) <= 0.0f || !isfinite(st.tp.x)) return false;
         st.bounce += 1;
@@ -3926,6 +4026,9 @@ kernel void render(primitive_acceleration_structure accel [[buffer(0)]],
     // One sample at a time for the whole SIMD group: lanes start camera rays together, which keeps rays and
     // shading coherent (measured faster than regenerating finished lanes with new samples).
     if (!skip_pixel) {
+        bool guiding = P.fast_gi.z==7.f;
+        uint moment_idx=P.width*P.height+idx;
+        float4 guide_moment=guiding && P.sample_start>0u ? acc_c[moment_idx] : float4(0);
         for (uint k = 0; k < P.sample_count; k++) {
             uint si = P.sample_start + k + (P.guide_mode >> 16);
             if ((P.guide_mode & 0x100u) && si < uint(acc_a[idx].w)) continue;
@@ -3955,7 +4058,24 @@ kernel void render(primitive_acceleration_structure accel [[buffer(0)]],
             }
             PathState st;
             path_init(st, clip_primary(P,o,d), d);
-            while (path_step(A, c, st, s)) {}
+            // Learn only from already completed neighboring paths in this render.
+            // No camera image, cache, target, or extra pilot pass is read.
+            float4 incident=float4(0);
+            if (guiding && guide_moment.w>1.e-6f) {
+                incident=float4(guide_moment.xyz/guide_moment.w,-1.f);
+            }
+            float3 outgoing=float3(0), direct=float3(0);
+            while (path_step(A, c, st, s, incident)) {
+                if (guiding && st.bounce==1u && st.n_diff==1u) {
+                    outgoing=st.d;
+                    direct=st.L;
+                }
+            }
+            if (guiding) {
+                float weight=dot(outgoing,outgoing)>.5f ? max(0.f,avg3(st.L-direct)) : 0.f;
+                float4 observed=float4(outgoing,1.f)*weight;
+                guide_moment+=simd_sum(observed)-observed;
+            }
             if(FC_HAS_TEXTURE && st.raster_depth>=0.f){
                 float4 f=c.texscene->fog;float z=st.raster_depth;float a;
                 if(f.z>0.f)a=1.f-exp(-pow(f.z*z,2.f));
@@ -3969,6 +4089,7 @@ kernel void render(primitive_acceleration_structure accel [[buffer(0)]],
             sum_depth += st.prim_depth;
             n_done += 1.0f;
         }
+        if (guiding) acc_c[moment_idx]=guide_moment;
     }
     if (FC_ADAPTIVE) {
         if(P.sample_start==0u) acc_h[idx]=float4(class_a,0.f);

@@ -51,6 +51,7 @@ fn load(out: &Path, spec: &Value) -> Scene {
         mat.name = id.clone();
         let maps = MaterialMaps {
             base_color: tile(out, &desc["base_tile"]),
+            emissive: tile(out, &desc["emission_tile"]),
             roughness: tile(out, &desc["roughness_tile"]),
             metallic: tile(out, &desc["metallic_tile"]),
             normal: tile(out, &desc["normal_tile"]),
@@ -65,6 +66,7 @@ fn load(out: &Path, spec: &Value) -> Scene {
     let mut file = fs::File::open(out.join("geometry.bin")).unwrap();
     assert!(file.metadata().unwrap().len() <= 6_000_000 * 96);
     let mut buf = vec![0; 96 * 65536];
+    let mut corner_data = None;
     for block in spec["blocks"].as_array().unwrap() {
         let mat = block[0].as_str().unwrap();
         assert!(scene.materials.contains_key(mat));
@@ -88,6 +90,15 @@ fn load(out: &Path, spec: &Value) -> Scene {
                 mesh.normals.push([f(3), f(4), f(5)]);
                 mesh.uvs.push([f(6), f(7)]);
             }
+            if block.get(2).and_then(Value::as_bool).unwrap_or(false) {
+                let data = corner_data.get_or_insert_with(|| fs::File::open(out.join("overlay.bin")).unwrap());
+                let values = &mut buf[..n * 3 * 4];
+                data.read_exact(values).unwrap();
+                mesh.extra_uvs = values
+                    .chunks_exact(4)
+                    .map(|x| [f32::from_le_bytes(x.try_into().unwrap()) as f64, 0.])
+                    .collect();
+            }
             let id = format!("block{:06}", scene.objects.len());
             scene.meshes.insert(id.clone(), mesh);
             scene.objects.insert(
@@ -107,6 +118,9 @@ fn load(out: &Path, spec: &Value) -> Scene {
         }
     }
     assert_eq!(file.read(&mut [0]).unwrap(), 0);
+    if let Some(mut attr) = corner_data {
+        assert_eq!(attr.read(&mut [0]).unwrap(), 0, "trailing overlay data");
+    }
     scene
 }
 
@@ -169,11 +183,19 @@ fn main() {
         .collect();
     let shift = serde_json::from_value(spec["shift"].clone()).unwrap();
     use neoblender_render::pathtracer::ScatterProfile;
+    let mut translucent = std::collections::BTreeMap::new();
+    let mut overlay = std::collections::BTreeSet::new();
     let mut scattering = std::collections::BTreeMap::new();
     let mut layers = std::collections::BTreeMap::new();
     let mut levels = std::collections::BTreeMap::new();
     let mut fields = std::collections::BTreeMap::new();
     for (name, mat) in spec["materials"].as_object().unwrap() {
+        if let Some(mix) = mat.get("incoming_translucent") {
+            translucent.insert(name.clone(), serde_json::from_value(mix.clone()).unwrap());
+        }
+        if mat["overlay"] == true {
+            overlay.insert(name.clone());
+        }
         if let Some(layer) = mat.get("sheen") {
             layers.insert(name.clone(), serde_json::from_value(layer.clone()).unwrap());
         }
@@ -199,14 +221,15 @@ fn main() {
             .as_f64()
             .or_else(|| mat["chord_weight"].as_f64())
         {
+            let radius =
+                serde_json::from_value(mat.get("subsurface_radius").unwrap_or(&mat["chord_radius"]).clone()).unwrap();
+            let weight = weight as f32;
             scattering.insert(
                 name.clone(),
-                ScatterProfile::RandomWalk {
-                    weight: weight as f32,
-                    radius: serde_json::from_value(
-                        mat.get("subsurface_radius").unwrap_or(&mat["chord_radius"]).clone(),
-                    )
-                    .unwrap(),
+                if mat["refract_entry"] == true {
+                    ScatterProfile::RefractiveWalk { radius, weight }
+                } else {
+                    ScatterProfile::RandomWalk { radius, weight }
                 },
             );
         }
@@ -243,6 +266,10 @@ fn main() {
             filter_scale: l["width"].as_f64().unwrap() as f32 / 1.5,
         });
     assert_eq!(opts.height as u64, job["height"].as_u64().unwrap());
+    let visibility: Vec<u32> = spec
+        .get("sky_visibility")
+        .map(|v| serde_json::from_value(v.clone()).unwrap())
+        .unwrap_or_default();
     let windows: Vec<[[f32; 3]; 3]> = if spec["portals"].is_array() && std::env::var_os("NB_NO_WINDOWS").is_none() {
         serde_json::from_value(spec["portals"].clone()).unwrap()
     } else {
@@ -327,6 +354,8 @@ fn main() {
                 .unwrap()
                 .with_scattering(&scattering)
                 .unwrap()
+                .with_surface_inputs(&translucent, &overlay)
+                .unwrap()
                 .with_fabric(&layers, &levels)
                 .unwrap();
                 let configured = if let Some((name, points, roots)) = curves.take() {
@@ -345,6 +374,8 @@ fn main() {
                         .with_limits(settings, &pane_names)
                         .unwrap()
                         .with_windows(&windows, camera_hdr.as_ref().and_then(|p| p.to_str()))
+                        .unwrap()
+                        .with_sky_cards(if windows.is_empty() { &[] } else { &visibility })
                         .unwrap()
                 } else {
                     configured

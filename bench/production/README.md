@@ -168,3 +168,51 @@ See src/sheen_ltc.in in the renderer crate for attribution and conversion.
 Unresolved displaced height fields sample the azimuth of the existing
 normal cone for sheen. Tangent normal maps combined with displacement
 still lack a reliable frame. Check the capture audit for omissions.
+
+### Finite sky cards, appearance and indirect guiding, round 18
+
+For compatible parallel quads with a dark world and a Backfacing switch
+between transparent and emission, keep every rectangle and its visibility
+flags. The captured sky map still supplies directional radiance. Direct
+sampling and escaping paths intersect the rectangles before accepting it.
+Other portal graphs retain the earlier approximation. NB_NO_WINDOWS also
+disables that finite support, so it changes the scene in this case.
+
+For compatible final Overlay nodes, the capture stores the monochrome
+corner shift for interpolation in the second UV channel. Each marked
+triangle contributes three little-endian floats to overlay.bin in block
+order. Thresholds on Object Info Random select a finite set of base
+charts per material. Continuous random variation and arbitrary color
+attributes remain unsupported. Flat includes constant Blackbody inputs,
+an incoming-normal translucent mix and a shared color/emission texture.
+Both direct mesh-light samples and BSDF hits read the emission map.
+For legacy Principled random walks, sample rough dielectric entry and
+reconstruct the exit shading normal. Compare Blender's
+[entry selection](https://github.com/blender/blender/blob/main/intern/cycles/kernel/integrator/subsurface.h)
+and [Principled closure](https://github.com/blender/blender/blob/main/intern/cycles/kernel/svm/closure.h).
+The isotropic walk still uses a bounded number of collisions.
+
+Run check_regions.py on two rounds containing Cycles and Neo 512-sample
+references with verified halves. It requires identical Cycles pixels and
+reports signed signal MSE even in the diagnostic crops. The targeted
+regression checks compare with the pre-fix capture from round 17.
+
+The optional guided mode uses the same light selection and solid-angle
+window proposal as default Classroom. It learns an indirect direction
+moment from other pixels in the SIMD group after each completed sample,
+only for this render. At the first diffuse camera surface, a linear tilt
+on the projected disk changes the conditional proposal. Its reciprocal
+density ratio corrects throughput. The original MIS weights and glossy
+filter are retained. Clamping and finite reference noise can affect the
+observed mean. The extra float4 per pixel lives beyond the color plane.
+Use fixed samples below the checkpoint threshold. Evaluate a separate
+reference and keep both modes' controls and raw seed probes.
+
+```sh
+python3 bench/production/check_regions.py r17c r18 target/reports/regions.csv
+python3 bench/production/run.py capture classroom --height 1080 --round tilt18
+NB_STILL_GLOBAL_LIGHTS=guided python3 bench/production/run.py neo classroom --height 1080 --round tilt18 --passes 32 --probe
+NB_STILL_GLOBAL_LIGHTS=guided python3 bench/production/run.py neo classroom --height 1080 --round tilt18 --passes 32,128 --runs 3
+NB_STILL_GLOBAL_LIGHTS=guided python3 bench/production/run.py neo classroom --height 1080 --round tilt18 --passes 32r --chunks 4 --parts 4 --raw-seed 181
+python3 bench/core/quiet.py /Applications/Blender.app/Contents/MacOS/Blender -b --factory-startup -Y -t 3 --python-exit-code 2 -P bench/production/verify_display.py -- target/production/classroom/tilt18/neo_512r.json
+```

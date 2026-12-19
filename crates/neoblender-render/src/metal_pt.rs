@@ -2100,6 +2100,9 @@ pub(crate) struct StillBuffers {
     pub(crate) spec_levels: std::collections::BTreeMap<usize, crate::textures::LoadedMap>,
     pub(crate) filtered: Vec<(usize, f32)>,
     pub(crate) voronoi: Vec<(usize, [[f32; 4]; 6])>,
+    pub(crate) card_visibility: Vec<u32>,
+    pub(crate) translucent: Vec<(usize, [f32; 4])>,
+    pub(crate) overlay: Vec<usize>,
     pub(crate) portals: Vec<[[f32; 3]; 3]>,
     pub(crate) scatter: Vec<(usize, crate::pathtracer::ScatterProfile)>,
 }
@@ -2233,6 +2236,19 @@ fn render_attempt(
             mats[index].color2 = [r, g, b, weight];
             mats[index].pa = roughness;
         }
+        for &(index, tint) in &state.translucent {
+            if mats[index].flags & (1 | 256) != 0
+                || state.scatter.iter().any(|(i, _)| *i == index)
+                || state.curves.as_ref().is_some_and(|c| c.material as usize == index)
+            {
+                return Err("incompatible translucent material".into());
+            }
+            mats[index].flags |= 512;
+            mats[index].color2 = tint;
+        }
+        for &index in &state.overlay {
+            mats[index].flags |= 1024;
+        }
         for &(index, cosine) in &state.filtered {
             mats[index].flags |= 64;
             mats[index].pscale = cosine;
@@ -2245,7 +2261,10 @@ fn render_attempt(
         }
         for &(index, profile) in &state.scatter {
             match profile {
-                ScatterProfile::RandomWalk { radius, weight } => {
+                ScatterProfile::RandomWalk { radius, weight } | ScatterProfile::RefractiveWalk { radius, weight } => {
+                    if matches!(profile, ScatterProfile::RefractiveWalk { .. }) {
+                        mats[index].flags |= 2048;
+                    }
                     mats[index].flags |= 4;
                     // Shared with procedural color 2, mutually exclusive by construction.
                     mats[index].color2 = v4(radius, weight);
@@ -2285,11 +2304,12 @@ fn render_attempt(
             light.group = id;
         }
     }
-    // Portals are proposal data only. Never include them in the number of
-    // emitters, their distribution, or the visible rectangle range.
+    // Ordinary portals guide the environment proposal. Finite cards
+    // additionally bound its radiance. Both share the environment slot
+    // and stay outside the analytic emitter range and selection table.
     let source_count = lights.len();
     if let Some(state) = &still {
-        for &[point, u, v] in &state.portals {
+        for (slot, &[point, u, v]) in state.portals.iter().enumerate() {
             let length = |a: [f32; 3]| (a[0] * a[0] + a[1] * a[1] + a[2] * a[2]).sqrt();
             let x = u.map(|q| q / length(u));
             let y = v.map(|q| q / length(v));
@@ -2300,6 +2320,7 @@ fn render_attempt(
             ];
             lights.push(LightG {
                 kind: 3,
+                has_spot: state.card_visibility.get(slot).copied().unwrap_or_default(),
                 a: v4(point, length(u)),
                 b: v4(x, length(v)),
                 c: v4(y, 0.),
@@ -2661,7 +2682,17 @@ fn render_attempt(
     let npx = (w as usize) * (h as usize);
     // Reuse pooled accumulation buffers (overwritten when sample_start == 0, so zero CPU clearing cost).
     let mut acc_guard = g.acc_pool.lock().map_err(|_| "acc pool lock")?;
-    let need_alloc = acc_guard.as_ref().map_or(true, |p| p.cap_px < npx);
+    // Only guided stills need a second float4 plane. It has the same
+    // pixel ownership as accumulation, including across small dispatches.
+    let sampling = neoblender_ir::envvar::var("STILL_GLOBAL_LIGHTS");
+    let guide = sampling.as_deref() == Ok("guided") && still.as_ref().is_some_and(|s| s.limits.is_some());
+    if guide && (progress.stride != 0 || adaptive.is_some()) {
+        return Err("indirect guiding requires fixed samples without checkpoints".into());
+    }
+    let color_bytes = (npx * if guide { 32 } else { 16 }).max(16);
+    let need_alloc = acc_guard
+        .as_ref()
+        .map_or(true, |p| p.cap_px < npx || p.acc_c.length() < color_bytes);
     if need_alloc {
         let bytes = (npx * 16).max(16);
         let mk = || {
@@ -2670,7 +2701,9 @@ fn render_attempt(
         };
         *acc_guard = Some(AccPool {
             cap_px: npx,
-            acc_c: mk()?,
+            acc_c: dev
+                .newBufferWithLength_options(color_bytes, MTLResourceOptions::StorageModeShared)
+                .ok_or("color buffer")?,
             acc_a: mk()?,
             acc_n: mk()?,
         });
@@ -2755,12 +2788,13 @@ fn render_attempt(
     if let Some(config) = limits {
         let [a, b, d] = config.bounces;
         params.limits = [a, b, d, 1 + (lights.len() - source_count) as u32];
-        let mode = match neoblender_ir::envvar::var("STILL_GLOBAL_LIGHTS").as_deref() {
+        let mode = match sampling.as_deref() {
             Ok("1") => 1.,
             Ok("uniform") => 2.,
             Ok("sky") => 4.,
             Ok("mesh") => 5.,
             Ok("paired") => 6.,
+            Ok("guided") => 7.,
             Ok("0") => 0.,
             // Outside luminance is a poor predictor of irradiance behind
             // walls and blinds. Stratify sky portals and lamps as peers.

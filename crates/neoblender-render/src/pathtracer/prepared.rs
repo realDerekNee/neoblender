@@ -21,6 +21,8 @@ pub struct AreaProfile {
 pub enum ScatterProfile {
     /// RGB legacy radii in scene units and a [0,1] subsurface weight.
     RandomWalk { radius: [f32; 3], weight: f32 },
+    /// Principled legacy walk with rough dielectric entry, smooth exit.
+    RefractiveWalk { radius: [f32; 3], weight: f32 },
 }
 
 /// F1 Euclidean 3D distance in unscaled object coordinates.
@@ -152,6 +154,47 @@ impl<'a> PreparedMetalStill<'a> {
         })
     }
 
+    /// Incoming-normal translucent mix and monochrome corner overlays on
+    /// captured UV charts. The overlay factor occupies the second UV set.
+    pub fn with_surface_inputs(
+        mut self,
+        mixes: &std::collections::BTreeMap<String, [f32; 4]>,
+        overlay: &std::collections::BTreeSet<String>,
+    ) -> Result<Self, String> {
+        self.buffers.translucent.clear();
+        self.buffers.overlay.clear();
+        for (i, mi) in self.ctx.mats.iter().enumerate() {
+            if overlay.contains(&mi.m.name) {
+                self.buffers.overlay.push(i);
+            }
+            if let Some(&tint) = mixes.get(&mi.m.name) {
+                if mi.has_proc
+                    || mi.m.transmission > 0.
+                    || mi.m.clearcoat > 0.
+                    || mi.m.metallic > 0.
+                    || !tint.iter().all(|x| x.is_finite() && *x >= 0.)
+                    || tint[3] > 1.
+                {
+                    return Err("invalid translucent mix".into());
+                }
+                self.buffers.translucent.push((i, tint));
+            }
+        }
+        Ok(self)
+    }
+
+    /// Bit zero marks a finite backface emitter, bits one and two
+    /// enable camera visibility and shadow blocking respectively.
+    pub fn with_sky_cards(mut self, visibility: &[u32]) -> Result<Self, String> {
+        if !visibility.is_empty()
+            && (visibility.len() != self.buffers.portals.len() || visibility.iter().any(|v| v & 1 == 0 || *v > 7))
+        {
+            return Err("invalid finite sky visibility".into());
+        }
+        self.buffers.card_visibility = visibility.to_vec();
+        Ok(self)
+    }
+
     /// Constant Principled sheen (linear tint, weight, roughness) on plain
     /// dielectrics, plus optional baked Specular IOR Level textures.
     pub fn with_fabric(
@@ -197,7 +240,8 @@ impl<'a> PreparedMetalStill<'a> {
                 if mi.has_proc || mi.m.transmission > 0. || mi.m.metallic > 0. {
                     return Err("scattering requires a nonprocedural dielectric".into());
                 }
-                let ScatterProfile::RandomWalk { radius, weight } = profile;
+                let (ScatterProfile::RandomWalk { radius, weight } | ScatterProfile::RefractiveWalk { radius, weight }) =
+                    profile;
                 if !(0.0..=1.).contains(&weight) || radius.iter().any(|x| !x.is_finite() || *x < 0.) {
                     return Err("invalid scattering profile".into());
                 }
@@ -382,6 +426,7 @@ impl<'a> PreparedMetalStill<'a> {
                 return Err("degenerate window".into());
             }
         }
+        self.buffers.card_visibility.clear();
         self.buffers.portals = portals.to_vec();
         // Solid worlds ordinarily have no NEE entry. Give the portal estimator
         // a selectable slot, including a normalized large-light-count fallback.
