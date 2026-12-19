@@ -4461,7 +4461,10 @@ kernel void studio_eye(constant Params &P [[buffer(0)]],device atomic_uint *ctrl
     for(uint b=0u;b<=P.max_bounce+1u;b++) {
         auto h=it.intersect(ray(o,d,1.e-7f,INFINITY),accel);
         bool hit=h.type==intersection_type::triangle;
-        if(b>0u) {
+        // In the planar variant every rectangle connection following a
+        // diffuse event is integrated at that event, including one
+        // mirror bounce. Keep the camera's view of the mirror itself.
+        if(b>0u && (FC_HAS_TRANSMISSION || diff==0u)) {
             for(uint j=0u;j<P.n_lights;j++){
                 LightG l=lights[j];
                 float t;
@@ -4500,6 +4503,79 @@ kernel void studio_eye(constant Params &P [[buffer(0)]],device atomic_uint *ctrl
         if((!glass && abs(ng.z)>.99999f) || fine){
             TriV tv=triv[k];
             p=tv.v0.xyz+uv.x*tv.e1.xyz+uv.y*tv.e2.xyz;
+        }
+        // With a single plane, a reflected segment unfolds into a
+        // straight segment to the virtual emitter. Reflection preserves
+        // area, so its Jacobian is cos(emitter) / total_distance^2.
+        // No flux clamp, radius or screen-space outlier rejection.
+        if(!FC_HAS_TRANSMISSION) {
+            float3 color=clamp(m.base.xyz,0.f,1.f);
+            float3 so=offset_ray(p,ng);
+            if(m.p1.x==1.f) {
+                float3 fr=mix(color,float3(1.f),pow(1.f-saturate(dot(ng,wi)),5.f));
+                tp*=fr;
+                if(aov_open)alb*=fr;
+                d=reflect(d,ng);
+                o=so;
+                gloss++;
+                continue;
+            }
+            if(aov_open) {
+                result.alb.xyz=half3(alb*color);
+                result.nrm.xyz=half3(ng);
+                aov_open=false;
+            }
+            tp*=color;
+            if(maxc(tp)<=0.f)break;
+            float4 u=next4(s,sobol_t);
+            uint j=min(uint(u.x*P.n_lights),P.n_lights-1u);
+            LightG light=lights[j];
+            float3 q=light.a.xyz+(u.y-.5f)*light.a.w*light.b.xyz+(u.z-.5f)*light.b.w*light.c.xyz;
+            float3 flux=tp*light.le.xyz*(INV_PI_F*light.a.w*light.b.w*float(P.n_lights));
+            float3 N=P.glass_guide.xyz;
+            float a=dot(p,N)-P.glass_guide.w;
+            float z=dot(q,N)-P.glass_guide.w;
+            for(uint via=0u;via<2u;via++) {
+                if(via && (a*z<=0.f || b>=P.max_bounce || diff>=MAX_DIFFUSE))continue;
+                float3 v=(via?q-2.f*z*N:q)-p;
+                float r2=dot(v,v);
+                if(r2<=1.e-12f)continue;
+                float3 ds=v*rsqrt(r2);
+                float3 de=via?reflect(ds,N):ds;
+                float cs=dot(ng,ds),ce=-dot(light.d.xyz,de);
+                if(cs<=0.f || ce<=0.f)continue;
+                float3 value=flux*(ce*cs/r2);
+                if(!via) {
+                    auto blocker=it.intersect(ray(so,ds,1.e-7f,sqrt(r2)*.9999f),accel);
+                    if(blocker.type==intersection_type::none)L+=value;
+                    continue;
+                }
+                // Query the finite mirror itself, not just its infinite
+                // support plane. Check both legs including other blockers.
+                float3 x=p+v*(a/(a+z));
+                float3 u1=x-so;
+                float l1=length(u1);
+                if(l1<2.e-6f)continue;
+                auto first=it.intersect(ray(so,u1/l1,1.e-7f,l1*1.0001f+1.e-6f),accel);
+                if(first.type!=intersection_type::triangle)continue;
+                uint mat=tris[p2t[first.primitive_id]].mat;
+                if(mats[mat].p1.x!=1.f)continue;
+                float3 xs=offset_ray(x,a>0.f?N:-N);
+                float3 u2=q-xs;
+                float l2=length(u2);
+                if(l2<2.e-6f)continue;
+                auto second=it.intersect(ray(xs,u2/l2,1.e-7f,l2*.9999f),accel);
+                if(second.type!=intersection_type::none)continue;
+                float3 tint=clamp(mats[mat].base.xyz,0.f,1.f);
+                L+=value*mix(tint,float3(1.f),pow(1.f-saturate(abs(dot(ds,N))),5.f));
+            }
+            float4 ub=next4(s,sobol_t);
+            float3 tx,ty;
+            make_frame(ng,tx,ty);
+            d=to_world(sample_cos_hemisphere(ub.y,ub.z),tx,ty,ng);
+            o=so;
+            diff++;
+            continue;
         }
         float blur=!sharp_caustics(P) && min_pdf<1.f ? .5f*sqrt(1.f-min_pdf):0.f;
         bool metal=m.p1.x==1.f;

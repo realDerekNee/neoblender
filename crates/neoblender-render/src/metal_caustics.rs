@@ -53,6 +53,63 @@ pub(super) fn studio_supported(p: &Params, mats: &[MatG], lights: &[LightG], spp
         })
 }
 
+/// A single specular plane has an exact reflected-light construction.
+/// Restrict the other vertices to Lambertian receivers. Reject warped
+/// surfaces and shading normals which would bend the reflected segment.
+pub(super) fn mirror_plane(
+    p: &Params,
+    tris: &[PackedTri],
+    mats: &[MatG],
+    lights: &[LightG],
+    spp: u32,
+) -> Option<[f32; 4]> {
+    if spp > 3072
+        || p.max_bounce > 12
+        || p.n_mesh != 0
+        || p.env_solid == 0
+        || p.has_cam_motion != 0
+        || lights.is_empty()
+        || lights.len() > 8
+        || lights.iter().any(|l| l.kind != 0 || l.a[3] <= 0. || l.b[3] <= 0.)
+    {
+        return None;
+    }
+    let dot = |a: [f32; 3], b: [f32; 3]| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+    let mut plane: Option<([f32; 3], f32)> = None;
+    let mut receiver = false;
+    for t in tris {
+        let m = mats.get(t.mat_idx as usize)?;
+        if m.proc_ != 0
+            || m.p1[2] != 0.
+            || m.p1[3] != 0.
+            || m.p2[1] != 0.
+            || m.emis[..3].iter().any(|&x| x != 0.)
+            || [t.n0, t.n1, t.n2]
+                .iter()
+                .any(|&n| (0..3).any(|k| (n[k] - t.geo_n[k]).abs() > 2e-6))
+        {
+            return None;
+        }
+        if m.p1[0] == 0. && m.p1[1] == 1. {
+            receiver = true;
+            continue;
+        }
+        if m.p1[0] != 1. || m.base[3] != 0. {
+            return None;
+        }
+        let (n, h) = *plane.get_or_insert((t.geo_n, dot(t.geo_n, t.v0)));
+        if (dot(n, t.geo_n).abs() - 1.).abs() > 2e-6
+            || (dot(n, t.v0) - h).abs() > 2e-6
+            || dot(n, t.e1).abs() > 2e-6
+            || dot(n, t.e2).abs() > 2e-6
+        {
+            return None;
+        }
+    }
+    let (n, h) = plane?;
+    receiver.then(|| v4(n, h))
+}
+
 /// For glossy surfaces a photon is a *proposal*, never the final
 /// radiance. A hit on any upward face can use the same directional guide
 /// because the eye walk always recomputes visibility and path weights.
@@ -448,6 +505,30 @@ mod tests {
         for mode in [PHOTON, THROUGH, MANIFOLD, SENSOR, LAYERED] {
             assert!(!check(mode, &p));
         }
+    }
+
+    #[test]
+    fn virtual_emitters_require_one_flat_mirror_and_diffuse_receivers() {
+        let (mut p, mut t, mut m, mut l) = fixture();
+        p.env_solid = 1;
+        m[1].p1 = [1., 1.5, 0., 0.];
+        m[1].base[3] = 0.;
+        assert_eq!(mirror_plane(&p, &t[..2], &m, &[l], 128), Some([0., 0., 1., 0.1]));
+        assert!(mirror_plane(&p, &t, &m, &[l], 128).is_none());
+        assert!(mirror_plane(&p, &t[..1], &m, &[l], 128).is_none());
+        assert!(mirror_plane(&p, &t[..2], &m, &[l], 3073).is_none());
+        t[2].v0[2] = 0.1;
+        assert!(mirror_plane(&p, &t, &m, &[l], 128).is_some());
+        t[2].n0[1] = 0.01;
+        assert!(mirror_plane(&p, &t, &m, &[l], 128).is_none());
+        m[1].base[3] = 0.01;
+        assert!(mirror_plane(&p, &t[..2], &m, &[l], 128).is_none());
+        m[1].base[3] = 0.;
+        m[0].p1[1] = 1.33;
+        assert!(mirror_plane(&p, &t[..2], &m, &[l], 128).is_none());
+        m[0].p1[1] = 1.;
+        l.kind = 1;
+        assert!(mirror_plane(&p, &t[..2], &m, &[l], 128).is_none());
     }
 
     #[test]

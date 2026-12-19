@@ -2713,29 +2713,55 @@ fn render_attempt(
         } else {
             None
         };
-        let studio = transport_eligible && studio_scene;
-        let directions = studio && neoblender_ir::envvar::var("CAUSTICS_DIRECTIONS").as_deref() == Ok("1");
+        // Mirror-only specialization of the fused walk. It has its own
+        // PSO and never shares a photon table or a guide with the glass paths.
+        let plane = if core
+            && ctx.sharp_caustics
+            && ctx.delta_glass
+            && !has_transmission
+            && !has_volume
+            && !has_transparent
+            && !train
+            && !raster
+            && !textured
+            && plan.is_none()
+            && npx == film_npx
+            && !profile_passes
+            && !needs_source_query(cam.eye)
+            && neoblender_ir::envvar::var("CAUSTICS_MIRROR").as_deref() != Ok("0")
+        {
+            caustics::mirror_plane(&params, tris, &mats, &lights, spp)
+        } else {
+            None
+        };
+        let mirror = plane.is_some();
+        let studio = mirror || (transport_eligible && studio_scene);
+        let directions = !mirror && studio && neoblender_ir::envvar::var("CAUSTICS_DIRECTIONS").as_deref() == Ok("1");
         let eye = if studio {
-            if neoblender_ir::envvar::var("CAUSTICS_FINE").as_deref() == Ok("1") {
+            if let Some(nh) = plane {
+                params.glass_guide = nh;
+            }
+            if !mirror && neoblender_ir::envvar::var("CAUSTICS_FINE").as_deref() == Ok("1") {
                 params.guide_mode |= 1;
             }
-            static STUDIO: [OnceLock<Result<Pso, String>>; 2] = [const { OnceLock::new() }; 2];
-            if neoblender_ir::envvar::var("CAUSTICS_STRATIFY").as_deref() == Ok("1") {
+            static STUDIO: [OnceLock<Result<Pso, String>>; 3] = [const { OnceLock::new() }; 3];
+            if !mirror && neoblender_ir::envvar::var("CAUSTICS_STRATIFY").as_deref() == Ok("1") {
                 params.guide_mode |= 0x20;
             }
             eprintln!(
-                "caustic-eye: studio lights={} aperture={}",
+                "caustic-eye: {} lights={} aperture={}",
+                if mirror { "mirror" } else { "studio" },
                 lights.len(),
                 params.aperture
             );
             Some(
-                STUDIO[usize::from(directions)]
+                STUDIO[if mirror { 2 } else { usize::from(directions) }]
                     .get_or_init(|| {
                         g.make_spec_pso_features(
                             "studio_eye",
                             false,
                             false,
-                            true,
+                            !mirror,
                             false,
                             false,
                             false,
