@@ -245,6 +245,10 @@ done
 python3 bench/core/product_budget.py "$out" round16
 python3 bench/core/product_budget.py "$out" round19
 python3 bench/core/product_budget.py "$out" round20
+for stage in round19 round20
+do
+  python3 bench/core/product_chart.py "$out" "$stage" || exit 1
+done
 for stage in round18 round19 round20
 do
   python3 bench/core/product_overview.py "$out" "$stage" || exit 1
