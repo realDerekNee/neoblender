@@ -129,9 +129,12 @@ for s in fast detail; do
   locked env DENOISE=0 "$BIN/examples/video_frames" "$O/$s.nb" 1920 1080 512 12 12 1 587 "$D/$s-ref"
   locked blender -b "$D/$s.blend" --python-exit-code 1 -P "$B/cycles.py" -- \
     "$D/cy-$s" 12 4,16,32,64,96,r512 >"$D/cy-$s.log" 2>&1
-  if [[ "$s" == detail ]]; then
+  if [[ "$s" == fast ]]; then
     locked blender -b "$D/$s.blend" --python-exit-code 1 -P "$B/cycles.py" -- \
-      "$D/cy-$s" 12 48,52,56 >>"$D/cy-$s.log" 2>&1
+      "$D/cy-$s" 12 5,6,7,8,9,10,11,12,14 >>"$D/cy-$s.log" 2>&1
+  else
+    locked blender -b "$D/$s.blend" --python-exit-code 1 -P "$B/cycles.py" -- \
+      "$D/cy-$s" 12 48,52,56,80,84,88 >>"$D/cy-$s.log" 2>&1
   fi
   locked python3 "$B/compare.py" "$s" "$D/$s-old.mp4" "$D/$s.mp4" "$D/$s-still" "$O"
 done
@@ -261,3 +264,36 @@ for maps of the signed local MSE difference on the 512 spp phone sweep
 and selected fast frames. These diagnostics measure the same decoded RGB
 values as the per-frame comparisons. The maps use fixed colour limits
 so the two runs can be compared directly.
+
+## Physics reference control
+
+The audit port exposes `NB_PHYSICS_REFERENCE=1` as a separate transport mode.
+Use new processes, a different output directory and matched references.
+For this extra phone check, use independent stills throughout. The standard
+product run above retains its existing resident control and timing ceiling.
+To run a full check with the definitions from Reproduction:
+
+```bash
+(
+  export NB_PHYSICS_REFERENCE=1 NB_VIDEO_RGB=1
+  unset NB_PHYSICS_UNCLAMPED NB_DENOISER DENOISE RESIDENT
+  D="$D/physics"
+  R="$D/results"
+  mkdir -p "$R"
+  movie temporal "$BIN/neoblender" "$F/film.nb" phone
+  cp "$D/phone.json" "$R/"
+  for seg in 80:120 40:79 121:150 0:39 151:180; do
+    locked env NB_DENOISER=quality "$BIN/examples/video_frames" "$F/film.nb" \
+      1920 1080 64 "${seg%:*}" "${seg#*:}" 1 42 "$D/still" agx-punchy 0.6
+    locked env DENOISE=0 "$BIN/examples/video_frames" "$F/film.nb" \
+      1920 1080 256 "${seg%:*}" "${seg#*:}" 1 587 "$D/ref" agx-punchy 0.6
+  done
+  locked env DENOISE=0 "$BIN/examples/video_frames" "$F/film.nb" \
+    1920 1080 512 105 109 1 587 "$D/band" agx-punchy 0.6
+  locked python3 "$B/score_sweep.py" "$D/phone.mp4" "$D/still" "$D/band" "$R"
+  locked python3 "$B/parity.py" phone "$D/phone.mp4" "$D/still" "$D/ref" "$R"
+)
+```
+
+A negative margin still fails. The 45 audit checks and the 181-frame
+movie measure different things. Keep the reports separate.
