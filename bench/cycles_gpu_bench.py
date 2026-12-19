@@ -56,7 +56,7 @@ info = {"device": prefs.compute_device_type, "gpus": [d.name for d in gpus], "bl
 
 
 def render(path=None):
-    path = path or "/tmp/_cycles_bench_discard.png"
+    path = path or os.path.join(args["out"], "_cycles_bench_discard.png")
     scene.render.filepath = path
     t = time.perf_counter()
     bpy.ops.render.render(write_still=True)

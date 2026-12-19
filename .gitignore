@@ -15,3 +15,5 @@ __pycache__/
 
 /interop/three/node_modules/
 .neoblender-volumes/
+
+/.integrate/
