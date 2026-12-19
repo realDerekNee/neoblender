@@ -4243,6 +4243,7 @@ kernel void transport_visibility(primitive_acceleration_structure accel [[buffer
                    device const TexTriG *uvs [[buffer(26),function_constant(FC_HAS_TEXTURE)]],
                    device const TexSceneG *texscene [[buffer(27),function_constant(FC_HAS_TEXTURE)]],
                    device uint *grid [[buffer(20)]],
+                   device uchar4 *angles [[buffer(29)]],
                    uint2 gid [[thread_position_in_grid]]) {
     Ctx c;
     c.P=&P; c.tris=tris; c.triv=triv; c.mats=mats; c.prim_to_tri=prim_to_tri;
@@ -4254,6 +4255,7 @@ kernel void transport_visibility(primitive_acceleration_structure accel [[buffer
     HitG first=closest_hit_hw(A,c,P.eye.xyz,d);
     uint id=sheet_id(c,first);
     bool polished=false;
+    uchar4 cone=uchar4(127,127,127,255);
     if(first.hit && !(P.guide_mode&2048u)){
         TriG g=tris[first.tri];
         device const MatG &m=mats[g.mat];
@@ -4262,23 +4264,32 @@ kernel void transport_visibility(primitive_acceleration_structure accel [[buffer
             TexMatG tm=texmats[g.mat];
             if(tm.ids1.w&1u)rough*=sample_map(c,tm.ids0.y,first.tri,first.u,first.v).y;
         }
-        if(rough<=GUIDE_ROUGHNESS){
+        if(rough<=GUIDE_ROUGHNESS || ((P.guide_mode&32768u) && rough<.7f)){
             float3 wi=-d, ng=dot(g.gn.xyz,wi)>0.f?g.gn.xyz:-g.gn.xyz;
             float3 n=safe_normalize((1.f-first.u-first.v)*float3(g.n0.xyz)
                      +first.u*float3(g.n1.xyz)+first.v*float3(g.n2.xyz));
             float3 base=m.base.xyz,emission=m.emis.xyz;
             float metal=m.p1.x;
             bool unlit=false;
+            rough=m.base.w;
             if(FC_HAS_TEXTURE)sample_surface(c,first.tri,first.u,first.v,base,rough,metal,emission,n,unlit);
             n=ensure_valid_specular_reflection(ng,wi,dot(wi,n)>=0.f?n:-n);
-            float3 point=P.eye.xyz+first.t*d;
-            HitG other=closest_hit_hw(A,c,offset_ray(point,ng),reflect(d,n));
-            id=hash_combine(id,sheet_id(c,other));
-            polished=true;
+            float3 r=reflect(d,n);
+            if(rough<=GUIDE_ROUGHNESS){
+                float3 point=P.eye.xyz+first.t*d;
+                HitG other=closest_hit_hw(A,c,offset_ray(point,ng),r);
+                id=hash_combine(id,sheet_id(c,other));
+                polished=true;
+            }else if(metal>.3f || rough<.35f){
+                // Direction in [-1,1], and the width of the GGX lobe.
+                cone=uchar4(uchar3(clamp(127.5f*(r+1.f)+.5f,0.f,255.f)),
+                            uchar(clamp(255.f*rough*rough+.5f,1.f,254.f)));
+            }
         }
     }
     if(P.guide_mode&8192u)id=(id&0x7fffffffu)|(uint(polished)<<31u);
     grid[pixel.y*P.film_w+pixel.x]=id;
+    if(P.guide_mode&32768u)angles[pixel.y*P.film_w+pixel.x]=cone;
 }
 
 // Split a half pixel (4 spp) or quadrant (8 spp) into a central sheet and
@@ -4346,6 +4357,7 @@ inline Layers optical_layers(constant Params &P,constant FootprintFilter &F,
 kernel void transport_bins(constant Params &P [[buffer(1)]],
         device const uint *grid [[buffer(20)]],constant FootprintFilter &F [[buffer(21)]],
         device uint *jobs [[buffer(22)]],device atomic_uint *counts [[buffer(28)]],
+        device const uchar4 *angles [[buffer(29)]],
         uint2 gid [[thread_position_in_grid]]){
     uint2 xy=film_px(P,gid);
     uint n=P.film_w*P.film_h;
@@ -4355,6 +4367,30 @@ kernel void transport_bins(constant Params &P [[buffer(1)]],
     bool mixed=l.fraction<1.f;
     bool sharp=l.sharp;
     uint bin=uint(sharp)+uint(mixed);
+    if(P.guide_mode&32768u){
+        // Difference of reflected directions across one pixel, relative
+        // to the width of the microfacet distribution. No image gradients.
+        uint step=F.cells/2u;
+        uint2 dim=uint2(P.film_w,P.film_h)*step;
+        uint2 uv=xy*step+step/2u;
+        uchar4 central=angles[uv.y*dim.x+uv.x];
+        if(central.w<255u){
+            float radius=max(float(central.w)/255.f,.012f);
+            float spread=0.f;
+            for(uint k=0;k<4;k++){
+                int2 delta=k<2u?int2(k?1:-1,0):int2(0,k==2u?1:-1);
+                uint2 t=uint2(clamp(int2(uv)+delta*int(step),0,int2(dim)-1));
+                uchar4 neighbour=angles[t.y*dim.x+t.x];
+                if(neighbour.w<255u)spread=max(spread,length(float3(central.xyz)-float3(neighbour.xyz))/127.5f);
+                else spread=max(spread,radius);
+            }
+            float ratio=spread/radius;
+            bool wide=(P.guide_mode&131072u)!=0u;
+            bool second=ratio>.12f || radius<(wide?.025f:.075f);
+            bool third=ratio>.8f || (mixed && ratio>.12f);
+            bin=max(bin,third?2u:uint(second));
+        }
+    }
     uint a=atomic_fetch_add_explicit(counts+bin,1u,memory_order_relaxed);
     jobs[bin*2u*n+a]=id;
     if(mixed){

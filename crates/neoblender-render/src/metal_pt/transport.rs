@@ -42,6 +42,7 @@ pub(crate) struct Trace {
     pub(crate) bins: [usize; 4],
     filter: FootprintFilter,
     grid: Buffer,
+    angles: Buffer,
     pub(crate) visibility_seconds: f64,
     pso: Pso,
     pub(crate) ring: Buffer,
@@ -106,6 +107,11 @@ impl Trace {
         } else {
             1
         };
+        let angle_bytes = if mode & 32768 != 0 { words * 4 } else { 4 };
+        let angles = g
+            .dev
+            .newBufferWithLength_options(angle_bytes, MTLResourceOptions::StorageModePrivate)
+            .ok_or("angular grid allocation")?;
         let grid = g
             .dev
             .newBufferWithLength_options(words * 4, MTLResourceOptions::StorageModePrivate)
@@ -119,6 +125,7 @@ impl Trace {
             bins: [0; 4],
             filter,
             grid,
+            angles,
             visibility_seconds: 0.,
             pso,
             ring,
@@ -244,6 +251,7 @@ impl Trace {
                         enc.setBuffer_offset_atIndex(Some(b), 0, i);
                     }
                     enc.setBuffer_offset_atIndex(Some(&self.grid), 0, 20);
+                    enc.setBuffer_offset_atIndex(Some(&self.angles), 0, 29);
                     if !visibility {
                         enc.setBuffer_offset_atIndex(Some(&self.queue), 0, 22);
                         if classify {

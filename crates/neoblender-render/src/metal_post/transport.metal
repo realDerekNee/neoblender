@@ -55,6 +55,10 @@ inline PathEstimate gather_sheet(constant Batch &p,device const PathPacket *ring
     float3 gn=float3(center.geometry.xyz);
     bool split=(p.post.flags.x&1u)!=0u && reach>z*1.0001f;
     bool transmitted=center.geometry.w>0.h;
+    bool directional=(p.post.flags.x&65536u) && center.normal.w>0.h && !transmitted;
+    // For a finite-width lobe, compare actual reflection directions at
+    // the two surface points instead of moving a single virtual image.
+    if(directional)split=false;
     bool follow=split && (p.post.flags.x&32u)!=0u && center.normal.w<0.h;
     bool local=(p.post.flags.x&64u)!=0u && center.normal.w<0.h;
     bool fresh=(p.post.flags.x&128u)!=0u;
@@ -84,7 +88,17 @@ inline PathEstimate gather_sheet(constant Batch &p,device const PathPacket *ring
                     normal+=weight*float3(q.normal.xyz);
                 }
                 sum_a+=weight;
-                if(!split&&!fresh){ b+=weight*float3(q.secondary.xyz);sum_b+=weight; }
+                if(!split&&!fresh){
+                    float glossy=weight;
+                    if(directional && weight>0.f){
+                        float3 incoming=ray_dir(c,float(pos.x)+.5f,float(pos.y)+.5f,sz.x,sz.y);
+                        float3 diff=reflect(d,gn)-reflect(incoming,float3(q.geometry.xyz));
+                        float alpha=max(float(center.normal.w)*float(center.normal.w),.015f);
+                        float width=(p.post.flags.x&131072u)?4.f:2.f;
+                        glossy/=1.f+dot(diff,diff)/(width*width*alpha*alpha);
+                    }
+                    b+=glossy*float3(q.secondary.xyz);sum_b+=glossy;
+                }
             }
         }
         if(!split)continue;

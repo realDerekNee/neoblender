@@ -26,6 +26,10 @@ const PHASES: u32 = 512;
 const LAYERS: u32 = 1024;
 const SEPARATE: u32 = 8192;
 const DENSE: u32 = 16384;
+const ANGLES: u32 = 32768;
+const DIRECTIONAL: u32 = 65536;
+const RELAXED: u32 = 131072;
+const OPTICAL: u32 = HOLD | LAYERS | SEPARATE | ANGLES;
 const PRIMARY_ONLY: u32 = 2048;
 const COARSE: u32 = 4096;
 
@@ -64,6 +68,10 @@ impl Options {
             "sheets" => HOLD | LAYERS | SEPARATE,
             "dense" => HOLD | LAYERS | SEPARATE | DENSE,
             "planes" => HOLD | LAYERS | SEPARATE | PRIMARY_ONLY,
+            "slope" => OPTICAL,
+            "rays" => OPTICAL | DIRECTIONAL,
+            "broad" => OPTICAL | DIRECTIONAL | RELAXED,
+            "rays2" => OPTICAL | DIRECTIONAL | COARSE,
             "fresh" => HOLD | LOCAL_SPECULAR,
             "unfold" => COUPLED | UNFOLD,
             "phase" => PHASES | SPLIT | NEAREST | GUIDE_MOTION | LOCAL_SHARP,
