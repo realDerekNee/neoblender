@@ -1,6 +1,6 @@
 """Show full shots plus the critical pixels at native scale or higher.
 
-python3 review.py phone before.mp4 temporal.mp4 still_dir results [phone_reference_workdir]
+python3 review.py phone before.mp4 temporal.mp4 still_dir results [phone_reference_workdir] [--previous-round]
 For phone, before is the first temporal version. For the two other shots
 it is the original pipeline, because version one was equal to still rendering.
 """
@@ -29,13 +29,13 @@ CAPTIONS = {
 }
 
 
-def panel(name, index, images):
+def panel(name, index, images, previous=False):
     title,count,_,_=SPECS[name]
     im=Image.new('RGB',(W,H),BG)
     d=ImageDraw.Draw(im)
     label(d,27,36,'NEOBLENDER    /    '+title,26)
     label(d,1890,36,f'F{index:03}  /  {count-1:03}       ·       1/4 速',25,DIM,'rm')
-    baseline='上轮时序' if name=='phone' else '修前视频'
+    baseline='上轮成片' if previous else ('上轮时序' if name=='phone' else '修前视频')
     for j,(src,legend,color) in enumerate(zip(images,[baseline,'本轮时序','64 spp 静帧'],[OLD,NEW,TEXT])):
         x=640*j
         label(d,x+23,92,legend,25,color)
@@ -62,7 +62,7 @@ def sweep(index, images, work):
         yield index, stage, score(err), score(err[y0:y1,x0:x1])
 
 
-def render(name,before,video,stills,out,work=None):
+def render(name,before,video,stills,out,work=None,*,previous=False):
     _,count,fps,_=SPECS[name]
     out.mkdir(exist_ok=True,parents=True)
     rows=[]
@@ -80,7 +80,7 @@ def render(name,before,video,stills,out,work=None):
                 images.append(still.convert('RGB'))
             if name=='phone' and work and 105 <= index <= 109:
                 rows.extend(sweep(index, images, work))
-            pair=panel(name,index,images)
+            pair=panel(name,index,images,previous)
             if index==focus:
                 pair.save(out/f'{name}-focus.png')
             if index==count//2:
@@ -101,4 +101,6 @@ def render(name,before,video,stills,out,work=None):
 
 
 if __name__=='__main__':
-    render(sys.argv[1],*map(Path,sys.argv[2:]))
+    args = sys.argv[2:]
+    previous = args[-1:] == ['--previous-round']
+    render(sys.argv[1], *map(Path, args[:-1] if previous else args), previous=previous)

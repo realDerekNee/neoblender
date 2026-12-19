@@ -57,6 +57,7 @@ impl GpuAnimSession {
 pub(crate) struct Resolve {
     w: u32,
     h: u32,
+    flags: Buffer,
     previous: Option<Buffer>,
     visibility: Pso,
     reconstruct: Pso,
@@ -77,7 +78,7 @@ fn alloc(g: &Gpu, bytes: usize) -> Result<Buffer, String> {
 }
 
 impl Resolve {
-    pub(crate) fn new(session: &GpuAnimSession, w: u32, h: u32) -> Result<Self, String> {
+    pub(crate) fn new(session: &GpuAnimSession, w: u32, h: u32, flags: &[u32]) -> Result<Self, String> {
         let g = session.g;
         let n = w as usize * h as usize;
         let opts = MTLCompileOptions::new();
@@ -97,6 +98,7 @@ impl Resolve {
         Ok(Self {
             w,
             h,
+            flags: buf_with(&g.dev, flags).ok_or("temporal object flags")?,
             previous: None,
             visibility: pipeline("primary_depth")?,
             reconstruct: pipeline("resolve_frame")?,
@@ -126,49 +128,13 @@ impl Resolve {
         cam: CameraFrame,
         worlds: &[[[f32; 4]; 3]],
         inverse: &[[[f32; 4]; 3]],
-        moving: &[u32],
         budget: Budget,
         seed: u32,
         custom: bool,
     ) -> Result<(Key, usize, AnimFrameGpu), String> {
         let d = alloc(s.g, self.w as usize * self.h as usize * 16)?;
-        let flags = buf_with(&s.g.dev, moving).ok_or("temporal object flags")?;
         let inverse = buf_with(&s.g.dev, inverse).ok_or("temporal inverses")?;
         let worlds = buf_with(&s.g.dev, worlds).ok_or("temporal transforms")?;
-        self.run(s, cam, &d, None, Some((&flags, budget.stratum as u32)))?;
-        if matches!(budget.stratum, Stratum::Moving | Stratum::MovingAndEdges) {
-            self.previous = Some(d.clone());
-        }
-        let live = self.count()?;
-        let samples = if live == 0 { budget.prefix } else { budget.detail };
-        let pass = (live > 0 && samples > budget.prefix).then_some(Repair {
-            indices: &self.indices,
-            live,
-            image: None,
-            prefix: budget.prefix,
-        });
-        // With inv=0 the resident network normalises each pixel by its own
-        // path count. Only explicit external denoisers read back the guides.
-        let f = s
-            .trace_substep(
-                camera,
-                None,
-                crate::pathtracer::Window::full(self.w, self.h),
-                0,
-                samples,
-                samples,
-                seed,
-                true,
-                custom,
-                pass,
-                true,
-                custom,
-                false,
-                None,
-            )
-            .map_err(|e| e.to_string())?
-            .ok_or("no temporal observation")?
-            .finish()?;
         let smooth = if budget.coarse > 0 {
             let width = (self.w / budget.divisor).max(4);
             let height = (self.h / budget.divisor).max(4);
@@ -200,6 +166,26 @@ impl Resolve {
         } else {
             None
         };
+        self.run(s, cam, &d, None, Some(budget.stratum), smooth.as_ref())?;
+        if matches!(budget.stratum, Stratum::Moving | Stratum::MovingAndEdges) {
+            self.previous = Some(d.clone());
+        }
+        let live = self.count()?;
+        let samples = if live == 0 { budget.prefix } else { budget.detail };
+        let pass = (live > 0 && samples > budget.prefix).then_some(Repair {
+            indices: &self.indices,
+            live,
+            image: None,
+            prefix: budget.prefix,
+        });
+        // With inv=0 the resident network normalises each pixel by its own
+        // path count. Only explicit external denoisers read back the guides.
+        let f = s
+            .trace_substep(
+                camera, None, self.w, self.h, 0, samples, samples, seed, true, custom, pass, true, custom, false, None,
+            )?
+            .ok_or("no temporal observation")?
+            .finish()?;
         let key = Key {
             view: cam.into(),
             smooth,
@@ -302,7 +288,7 @@ impl Resolve {
         let n = self.w as usize * self.h as usize;
         // Only one thread can own this pass. Both GPU commands complete
         // before CPU access; the image borrow expires before the next pass.
-        self.run(session, cam, &self.work, Some(neighbors), None)?;
+        self.run(session, cam, &self.work, Some(neighbors), None, None)?;
         let live = self.count()?;
         let image = unsafe { std::slice::from_raw_parts_mut(self.result.contents().as_ptr().cast::<[f32; 3]>(), n) };
         if live > 0 {
@@ -407,12 +393,19 @@ impl Resolve {
         cam: CameraFrame,
         depth: &Buffer,
         pair: Option<Neighbors<'_>>,
-        classify: Option<(&Buffer, u32)>,
+        classify: Option<Stratum>,
+        guide: Option<&(Buffer, u32, u32)>,
     ) -> Result<(), String> {
         let slot = s.group_slot[0].ok_or("temporal depth requires opaque geometry")?;
         unsafe { self.count.contents().as_ptr().cast::<u32>().write(0) };
         let mut p = self.params(cam, pair);
-        p.size[2] = classify.map_or(0, |(_, b)| b);
+        // Observation and reconstruction use separate passes. A guide is only
+        // bound while finding high-variance pixels in the current observation.
+        if let Some((_, w, h)) = guide {
+            p.weights[0] = *w as f32;
+            p.weights[1] = *h as f32;
+        }
+        p.size[2] = classify.map_or(0, |b| b as u32);
         p.size[3] = u32::from(classify.is_some() && self.previous.is_some());
         let cb = s.g.queue.commandBuffer().ok_or("temporal command")?;
         let enc = cb.computeCommandEncoder().ok_or("temporal encoder")?;
@@ -433,12 +426,14 @@ impl Resolve {
             enc.setAccelerationStructure_atBufferIndex(Some(&s.accels[slot]), 2);
             enc.setBuffer_offset_atIndex(Some(&s.b_p2t), 0, 3);
             enc.setBuffer_offset_atIndex(Some(&s.b_tris), 0, 4);
+            enc.setBuffer_offset_atIndex(Some(guide.map_or(&s.b_tris, |g| &g.0)), 0, 6);
+            enc.setBuffer_offset_atIndex(Some(&self.flags), 0, 5);
         }
         enc.dispatchThreads_threadsPerThreadgroup(grid, group);
-        if let Some((flags, _)) = classify {
+        if classify.is_some() {
             enc.setComputePipelineState(&self.classify);
             unsafe {
-                enc.setBuffer_offset_atIndex(Some(flags), 0, 2);
+                enc.setBuffer_offset_atIndex(Some(&self.flags), 0, 2);
                 enc.setBuffer_offset_atIndex(Some(&self.count), 0, 3);
                 enc.setBuffer_offset_atIndex(Some(&self.indices), 0, 4);
                 enc.setBuffer_offset_atIndex(Some(self.previous.as_ref().unwrap_or(depth)), 0, 5);

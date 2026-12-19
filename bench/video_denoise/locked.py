@@ -54,8 +54,13 @@ def renderers(exclude=None):
     rows = subprocess.check_output(['ps','-ax','-o','pid=,ppid=,comm='],text=True)
     processes = [line.split(None,2) for line in rows.splitlines()]
     children = {str(exclude)}
-    for _ in range(3):
+    # A batch can call sub-scripts before the renderer spawns its own
+    # encoder. Exclude the complete child tree, no unrelated ffmpeg jobs.
+    while True:
+        size = len(children)
         children.update(pid for pid, parent, _ in processes if parent in children)
+        if len(children) == size:
+            break
     names = {'neoblender','hb','hyperblend','blender','Blender','gpu_bench','core_bench','ffmpeg'}
     return {(pid,Path(command).name) for pid, _,command in processes if pid not in children and
             (Path(command).name in names or '/target/' in command and '/.worktrees/' in command)}

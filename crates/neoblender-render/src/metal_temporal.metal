@@ -4,6 +4,9 @@ using namespace metal;
 using namespace raytracing;
 
 struct TriG { float4 gn; half4 n0, n1, n2; uint mat, obj; };
+// normal.w carries a pass-specific tag. On a moving set 1 is a moving
+// primary and 2 a steep illumination gradient. Static views instead use
+// material flags to detect specular highlights and bright receivers.
 struct Surface { float z; uint obj; half4 normal; };
 struct View { float4 eye, fwd, right, up; };
 struct Inputs { View camera, left, right, before, after; uint4 size; float4 weights; };
@@ -15,7 +18,9 @@ inline float3 ray_for(constant Inputs &p, uint2 xy) {
 // Single unjittered primary: never reproject a depth averaged across silhouettes.
 kernel void primary_depth(constant Inputs &p [[buffer(0)]],device Surface *depth [[buffer(1)]],
     primitive_acceleration_structure as [[buffer(2)]],
-    device const uint *map [[buffer(3)]],device const TriG *tris [[buffer(4)]],uint2 xy [[thread_position_in_grid]]) {
+    device const uint *map [[buffer(3)]],device const TriG *tris [[buffer(4)]],
+    device const uint *flags [[buffer(5)]],device const packed_float3 *guide [[buffer(6)]],
+    uint2 xy [[thread_position_in_grid]]) {
     intersector<triangle_data> query;
     query.assume_geometry_type(geometry_type::triangle);
     query.force_opacity(forced_opacity::opaque);
@@ -27,7 +32,25 @@ kernel void primary_depth(constant Inputs &p [[buffer(0)]],device Surface *depth
         float3 n=float3(tri.n0.xyz)*(1.f-uv.x-uv.y)+float3(tri.n1.xyz)*uv.x+float3(tri.n2.xyz)*uv.y;
         v.z=hit.distance;
         v.obj=tri.obj;
-        v.normal=half4(half3(normalize(n)),0.h);
+        v.normal=half4(half3(dot(n,n)>1.e-12f?normalize(n):tri.gn.xyz),(flags[tri.obj]&2u)?-1.h:half((flags[tri.obj]>>2)&1u));
+    }
+    // Measure current-time penumbrae before assigning samples. A shadow
+    // changes radiance even on a receiver with constant depth and normal.
+    if((p.size.z==1u || p.size.z==2u) && v.obj!=0xffffffffu && p.weights.x>=4.f){
+        uint2 dim=uint2(p.weights.xy);
+        int2 uv=int2((float2(xy)+.5f)*float2(dim)/float2(p.size.xy));
+        float lo=INFINITY,hi=0.f;
+        for(int k=0;k<5;k++){
+            int2 d=k==0?int2(0):(k<3?int2(1,0):int2(0,1))*(k%2?1:-1);
+            int2 pos=clamp(uv+d,int2(0),int2(dim)-1);
+            float l=dot(float3(guide[uint(pos.y)*dim.x+uint(pos.x)]),float3(.25,.65,.1));
+            lo=min(lo,l); hi=max(hi,l);
+        }
+        bool fineGuide=dim.x>=p.size.x/3u;
+        bool caster=(flags[v.obj]&1u)!=0u;
+        float threshold=fineGuide ? .085f : .58f;
+        bool shadow=(hi-lo)>threshold*(lo+hi+.045f);
+        v.normal.w=caster?1.h:(shadow?2.h:0.h);
     }
     depth[xy.y*p.size.x+xy.x]=v;
 }
@@ -48,7 +71,7 @@ kernel void find_detail(constant Inputs &p [[buffer(0)]], device const Surface *
     uint idx=xy.y*p.size.x+xy.x;
     Surface a=depth[idx];
     uint flags = a.obj==0xffffffffu ? 0 : moving[a.obj];
-    bool focus=(flags&1u)!=0;
+    bool focus=(flags&1u)!=0u;
     bool complex=false;
     int radius=p.size.z==3 ? 3 : (p.size.z>0 ? 1 : 2);
     for(int y=-radius;y<=radius;y++) for(int x=-radius;x<=radius;x++){
@@ -61,6 +84,7 @@ kernel void find_detail(constant Inputs &p [[buffer(0)]], device const Surface *
     // Smooth, revealed planes have a fresh illumination guide every frame.
     bool reveal=p.size.w!=0 && previous[idx].obj!=a.obj;
     if(p.size.z!=1 || reveal) focus|=complex;
+    if(a.normal.w==2.h && (!complex || p.weights.x>=float(p.size.x/3u)))focus=true;
     // A bright planar receiver beside a bevel may have a much higher
     // indirect variance than its zero normal gradient suggests.
     if((flags&2u)!=0 && !focus) {
@@ -91,6 +115,20 @@ inline float4 project_color(constant View &v, float3 world, uint2 size,
     int2 xy=int2(floor(uv));
     float2 t=uv-float2(xy);
     if(fine){
+        // Constant-radiance interiors do not require the 36-tap footprint.
+        uint4 taps=uint4(index_clamped(xy,size),index_clamped(xy+int2(1,0),size),
+            index_clamped(xy+int2(0,1),size),index_clamped(xy+1,size));
+        float3 a=color[taps.x],b=color[taps.y],u=color[taps.z],v2=color[taps.w];
+        float3 span=(max(max(a,b),max(u,v2))-min(min(a,b),min(u,v2)))/(a+.016f);
+        if(dot(span,span)<.004f &&
+           max(max(abs(depth[taps.x].z-z),abs(depth[taps.y].z-z)),
+               max(abs(depth[taps.z].z-z),abs(depth[taps.w].z-z)))<.003f*z){
+            float nearest=INFINITY;
+            for(int j=-1;j<3;j++)for(int i=-1;i<3;i++)
+                nearest=min(nearest,depth[index_clamped(xy+int2(i,j),size)].z);
+            return float4(sqrt(max(0.f,mix(mix(a,b,t.x),mix(u,v2,t.x),t.y))),
+                          1.f-smoothstep(.004f,.025f,(z-nearest)/z));
+        }
         float3 ax=lanczos3(float3(2,1,0)+t.x),bx=lanczos3(float3(1,2,3)-t.x);
         float3 ay=lanczos3(float3(2,1,0)+t.y),by=lanczos3(float3(1,2,3)-t.y);
         float3 c=0.f,lo=INFINITY,hi=0.f;
@@ -160,9 +198,15 @@ kernel void resolve_frame(constant Inputs &p [[buffer(0)]], device const Surface
         if(abs(x)<=1&&abs(y)<=1) edge |= abs(d-depth[idx].z)>.022f*depth[idx].z;
         z=min(z,d);
     }
-    if(!edge && p.weights.w>0.f) z=depth[idx].z;
+    bool bright=depth[idx].normal.w<0.h;
+    if(!edge && (p.weights.w>0.f || bright)) z=depth[idx].z;
     float3 world=p.camera.eye.xyz+z*ray_for(p,xy);
     float4 a=project_color(p.left,world,size,left,ld,true), b=project_color(p.right,world,size,right,rd,true);
+    if(bright && !edge && min(a.w,b.w)<.90f) {
+        // At a bright receiver a large conservative footprint can touch a
+        // foreground silhouette in only one view. Re-trace that narrow edge.
+        edge=length(a.rgb-b.rgb)>.08f;
+    }
     float t=p.weights.x;
     float2 w=float2((1.f-t)*a.w,t*b.w);
     float3 c=(a.rgb*w.x+b.rgb*w.y)/max(1.e-6f,w.x+w.y);
@@ -192,10 +236,14 @@ kernel void resolve_frame(constant Inputs &p [[buffer(0)]], device const Surface
     // A moving reflection can be wrong even when both depths agree. Probe
     // the residual on a coarse lattice, never mix it across object seams.
     float change=length((a.rgb-b.rgb)/(a.rgb+b.rgb+.12f));
-    float gain=(rejected || p.weights.w>0 || min(a.w,b.w)<.97f) ? 0.f : smoothstep(.115f,.26f,change);
+    float gain=(rejected || p.weights.w>0 || min(a.w,b.w)<.97f) ? 0.f : smoothstep(.12f,.28f,change);
     bool glint=gain>0.f && change>.46f && length(a.rgb-b.rgb)>.18f && depth[idx].z<1.e9f &&
         length(float3(depth[idx].normal.xyz-depth[index_clamped(int2(xy)+int2(1,1),size)].normal.xyz))>.035f;
-    if(p.weights.w==0.f) forecast[idx]=rejected?float4(z,0.f,0.f,-2.f):float4(c,glint?-gain:gain);
+    // A reflected emitter sweeps across a smooth lens independently of
+    // its primary hit. The normal gradient can be almost zero here.
+    bool mirror=gain>0.f && depth[idx].normal.w>0.h && change>.60f && length(a.rgb-b.rgb)>.20f;
+    glint |= mirror;
+    if(p.weights.w==0.f) forecast[idx]=rejected?float4(z,0.f,0.f,-2.f):float4(c,mirror?-1.25f:(glint?-gain:gain));
     if (rejected || glint || (gain>0.f && all(xy%5u==2u))) {
         uint k=atomic_fetch_add_explicit(count,1u,memory_order_relaxed);
         indices[k]=idx;
@@ -230,7 +278,7 @@ inline float4 history(constant View &v, device const float4 *worlds, float3 q, u
     // Translated objects can have a moving specular lobe even when the
     // surface itself reprojects perfectly.
     float displacement=distance(world,centre)/z;
-    float a=exp2(-(24.f+440.f*smoothstep(.001f,.012f,displacement))*dot(delta,delta));
+    float a=exp2(-(24.f+800.f*smoothstep(.001f,.012f,displacement))*dot(delta,delta));
     return float4(c*a,a);
 }
 inline bool same_view(constant View &a,constant View &b) {
@@ -238,8 +286,16 @@ inline bool same_view(constant View &a,constant View &b) {
 }
 inline float4 plane_light(float3 current, float3 prior, float distance) {
     float3 delta=(prior-current)/(prior+current+.009f);
-    float w=exp2(-distance*140.f*dot(delta,delta));
+    float w=exp2(-distance*125.f*dot(delta,delta));
     return w*float4(max(0.f,prior),1.f);
+}
+// Both inputs are high-sample contours. Compare them with one another.
+// A single jittered primary is too noisy to validate subpixel coverage.
+inline float4 add_contour(float4 nearer, float3 farther) {
+    if(nearer.w==0.f) return float4(farther,1.f);
+    float3 a=nearer.rgb/nearer.w;
+    float3 diff=(a-farther)/(a+farther+.05f);
+    return nearer+float4(farther,1.f)*(1.f-smoothstep(.04f,.25f,dot(diff,diff)));
 }
 kernel void motion_filter(constant Inputs &p [[buffer(0)]],
     device const Surface *depth [[buffer(1)]],device const packed_float3 *now [[buffer(2)]],
@@ -272,7 +328,9 @@ kernel void motion_filter(constant Inputs &p [[buffer(0)]],
     // surface. Test identity and coverage in the 3x3 footprint before reuse.
     bool fixed=same_view(p.camera,p.left)&&same_view(p.camera,p.right)
         && same_view(p.camera,p.before)&&same_view(p.camera,p.after);
-    if(fixed && a.obj!=0xffffffffu){
+    bool fineGuide=p.size.z>=p.size.x/3u;
+    bool protected_pixel=fineGuide&&a.normal.w>=1.h;
+    if(fixed && !protected_pixel && a.normal.w!=1.h && !fineGuide && a.obj!=0xffffffffu){
         bool feature=false;
         uint valid=31;
         for(int y=-1;y<=1;y++)for(int x=-1;x<=1;x++){
@@ -291,20 +349,13 @@ kernel void motion_filter(constant Inputs &p [[buffer(0)]],
             if(k==0)v=float4(c,1);
             if(k==1){
                 if((valid&1u)&&p.weights.x>=1)v+=float4(l[idx],1)*2.f;
-                if((valid&8u)&&p.weights.y>=2)v+=float4(next[idx],1);
+                if((valid&8u)&&p.weights.y>=2)v=add_contour(v,next[idx]);
             }
             if(k==2){
                 if((valid&2u)&&p.weights.y>=1)v+=float4(r[idx],1)*2.f;
-                if((valid&4u)&&p.weights.x>=2)v+=float4(prior[idx],1);
+                if((valid&4u)&&p.weights.x>=2)v=add_contour(v,prior[idx]);
             }
-            if(v.w>0) {
-                // Static visibility alone cannot establish that a specular
-                // reflection stayed still. On a discontinuity in lighting
-                // retain the colour-tested reprojected estimate instead.
-                float3 old=v.rgb/v.w;
-                float3 diff=(old-c)/(old+c+.05f);
-                if(dot(diff,diff)<.18f) sum=v;
-            }
+            if(v.w>0)sum=v;
         }
     }
     // Rough reflections can move in screen space while the primary
@@ -312,7 +363,7 @@ kernel void motion_filter(constant Inputs &p [[buffer(0)]],
     float blend=0.f;
     bool light_reuse=false;
     float3 smooth=0.f;
-    if(p.size.z>0u && a.obj!=0xffffffffu){
+    if(p.size.z>0u && !protected_pixel && a.normal.w==0.h && !fineGuide && a.obj!=0xffffffffu){
         uint2 dim=p.size.zw;
         float2 uv=(float2(xy)+.5f)*float2(dim)/float2(size)-.5f;
         int2 origin=int2(floor(uv));
@@ -357,6 +408,14 @@ kernel void motion_filter(constant Inputs &p [[buffer(0)]],
         blend=.94f*smoothstep(2.f,8.f,nearest)*(1.f-smoothstep(.12f,.47f,length(change)));
         sum.rgb=mix(sum.rgb,smooth*sum.w,blend);
         light_reuse=light.w>1.001f&&blend>.001f;
+    }
+    if(protected_pixel){
+        sum=float4(c,1.f);
+        light_reuse=false;
+    }else if(fineGuide){
+        float3 drift=(sum.xyz/sum.w-c)/(c+.035f);
+        float trust=1.f-smoothstep(.000002f,.000045f,dot(drift,drift));
+        sum=mix(float4(c,1.f),sum,trust);
     }
     uint n=simd_sum((light_reuse||(sum.w>1.001f&&blend<.999f))?1u:0u);
     if(simd_is_first()&&n)atomic_fetch_add_explicit(count,n,memory_order_relaxed);
@@ -414,15 +473,52 @@ kernel void light_residual(constant Inputs &p [[buffer(0)]], device const Surfac
         for(int i=0;i<9;i++)taps[i]=tone(values[index_clamped(int2(xy)+int2(i%3-1,i/3-1),size)]);
         float4 sum=float4(sqrt(max(c,0.f)),1.f)*.55f;
         float3 q=p.camera.eye.xyz+f.x*ray_for(p,xy);
-        sum+=estimate(values,float2(xy),size,taps,5,true);
+        sum+=estimate(values,float2(xy),size,taps,3,true);
         sum+=(1.f-p.weights.x)*estimate(left,screen(p.left,q,size),size,taps,3,false);
         sum+=p.weights.x*estimate(right,screen(p.right,q,size),size,taps,3,false);
         c=sum.rgb/sum.w;
+        if(depth[idx].normal.w<0.h) {
+            // A narrow vertical reveal has little horizontal support. No colour
+            // from the neighbouring silhouette enters a newly exposed edge.
+            float4 patch=0;
+            for(int y=-5;y<=5;y++){
+                uint j=index_clamped(int2(xy)+int2(0,y),size);
+                if(depth[j].obj!=depth[idx].obj||forecast[j].w> -1.5f)continue;
+                float3 v=values[j];
+                float3 d=(v-c*c)/(v+c*c+.05f);
+                patch+=float4(v,1.f)*exp2(-.07f*float(y*y)-.7f*dot(d,d));
+            }
+            c=mix(c,sqrt(max(0.f,patch.xyz/max(.001f,patch.w))),.83f*smoothstep(1.f,4.f,patch.w));
+        }
+        result[idx]=c*c;
+        return;
+    }
+    if(f.w< -1.f) {
+        float3 point=p.camera.eye.xyz+depth[idx].z*ray_for(p,xy);
+        float3 a=project_color(p.left,point,size,left,depth,false).rgb;
+        float3 b=project_color(p.right,point,size,right,depth,false).rgb;
+        float3 fresh=clamp(sqrt(max(0.f,float3(values[idx]))),min(a,b),max(a,b));
+        float3 c=mix(f.rgb,fresh,.88f);
         result[idx]=c*c;
         return;
     }
     if(f.w<0.f){
-        float3 c=mix(f.rgb,sqrt(max(0.f,float3(values[idx]))),.68f);
+        // A curved, glossy surface can contain a strip of high-variance
+        // samples. Filter current radiance within an agreement region in
+        // the already denoised prediction, without mixing primary IDs.
+        float4 sum=0;
+        for(int y=-3;y<=3;y++)for(int x=-3;x<=3;x++){
+            uint k=index_clamped(int2(xy)+int2(x,y),size);
+            float4 pred=forecast[k];
+            if(pred.w>=0.f || pred.w< -1.f || depth[k].obj!=depth[idx].obj) continue;
+            float3 delta=(pred.rgb-f.rgb)/(pred.rgb+f.rgb+.02f);
+            float w=exp2(-.11f*float(x*x+y*y)-82.f*dot(delta,delta));
+            float3 raw=clamp(float3(values[k]),0.f,(pred.rgb*1.85f+.01f)*(pred.rgb*1.85f+.01f));
+            sum+=float4(raw,1)*w;
+        }
+        float3 fresh=sqrt(sum.xyz/max(sum.w,1.f));
+        float strength=.60f*min(1.f,5.f*p.weights.x*(1.f-p.weights.x))*smoothstep(.8f,6.f,sum.w);
+        float3 c=mix(f.rgb,fresh,strength);
         result[idx]=c*c;
         return;
     }

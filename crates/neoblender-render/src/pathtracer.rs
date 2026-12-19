@@ -1938,46 +1938,6 @@ fn physics_matched_glass_uses_discrete_mass() {
     assert_eq!(eval_closure(&c, wi, wo), ([0.; 3], 0.));
 }
 
-// Propose an area sample at the lamp end of a diffuse -> mirror -> light path.
-// Fold the ray across the plane to evaluate the solid-angle density even
-// when the cosine technique won the coin flip. Both techniques retain support
-// through the cosine half. Correct the conditional proposal only, leaving
-// the complementary NEE weights unchanged.
-fn mirror_proposal(
-    lights: &LightSet, p: [f32; 3], n: [f32; 3], u: [f32; 4], mut wo: [f32; 3],
-) -> Option<([f32; 3], f32)> {
-    let [x, y, z, h] = lights.mirror_plane;
-    let m = [x, y, z];
-    if dot(m, m) < 0.5 {
-        return Some((wo, 1.));
-    }
-    let fold = |d| sub(d, scale(m, 2. * dot(m, d)));
-    let origin = add(p, scale(m, 2. * (h - dot(m, p))));
-    for light in &lights.analytic {
-        let LightShape::Rect { c, u: a, v: b, lu, lv, n: normal } = light.shape else { continue };
-        let v = sub(c, origin);
-        let height = dot(v, normal);
-        if lu * lv <= 0. || height.abs() < 1e-6 {
-            continue;
-        }
-        let lamp = u[3] < 0.5;
-        if lamp {
-            let q = add(scale(a, lu * (u[1] - 0.5)), scale(b, lv * (u[2] - 0.5)));
-            wo = normalize(fold(add(v, q)));
-        }
-        let cos = dot(n, wo) * FRAC_1_PI;
-        if cos <= 0. { return None; }
-        let dir = fold(wo);
-        let d = dot(dir, normal);
-        let t = if d != 0. { height / d } else { 0. };
-        let off = sub(scale(dir, t), v);
-        let inside = dot(off, a).abs() <= lu * 0.5 && dot(off, b).abs() <= lv * 0.5;
-        let q = if t > 0. && (lamp || inside) { t * t / (lu * lv * d.abs()) } else { 0. };
-        return Some((wo, 2. * cos / (cos + q)));
-    }
-    Some((wo, 1.))
-}
-
 // Conditional CDF inversion leaves a uniform variate for the next
 // discrete choice without reusing the original, unconditioned uniform.
 fn glass_residual(u: f32, mass: f32, label: Label) -> f32 {
