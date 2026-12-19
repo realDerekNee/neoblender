@@ -1,0 +1,1 @@
+{"task": "round11-pendant", "inode": 147315105, "wait": 0.5184506250079721, "begin": 1797705600.528527, "pid": 32770, "exclusive": true, "shlock": true, "method": "PID hard link + fcntl.flock LOCK_EX, second fd verified", "end": 1797706332.174945, "wall": 731.646418094635}

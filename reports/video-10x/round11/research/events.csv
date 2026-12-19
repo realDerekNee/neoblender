@@ -1,0 +1,16 @@
+scene,side,file,after_count,event
+flacon,stock,deliver-flacon-64/native/220/stock-220-0.log,17,"nb: retrying Metal shutter from sample zero at sample 39 (shutter replay mismatch at (63, 55))"
+flacon,reference,flacon-ref256/truth-103-0.log,1,nb: retrying Metal shutter from sample zero at sample 102 (Metal animation render failed: Caused GPU Hang Error (00000003:kIOGPUCommandBufferCallbackErrorHang))
+ship,stock,deliver-ship-64/native/060/stock-060-0.log,14,"nb: retrying Metal shutter from sample zero at sample 46 (shutter replay mismatch at (63, 55))"
+ship,stock,deliver-ship-64/native/140/stock-140-0.log,6,nb: retrying Metal shutter from sample zero at sample 0 (Metal animation render failed: Caused GPU Hang Error (00000003:kIOGPUCommandBufferCallbackErrorHang))
+ship,stock,deliver-ship-64/native/140/stock-140-0.log,7,nb: retrying Metal shutter from sample zero at sample 12 (Metal animation render failed: Caused GPU Hang Error (00000003:kIOGPUCommandBufferCallbackErrorHang))
+ship,stock,deliver-ship-64/native/140/stock-140-0.log,7,"nb: Metal shutter failed (Metal animation render failed: Ignored (for causing prior/excessive GPU errors) (00000004:kIOGPUCommandBufferCallbackErrorSubmissionsIgnored)), switching to individual frames"
+ship,stock,deliver-ship-64/native/140/stock-140-0.log,7,thread 'main' (33342239) panicked at crates/neoblender-cli/examples/film.rs:330:17:
+ship,stock,deliver-ship-64/native/180/stock-180-0.log,18,"nb: retrying Metal shutter from sample zero at sample 34 (shutter replay mismatch at (63, 55))"
+ship,stock,deliver-ship-64/native/200/stock-200-0.log,1,"nb: retrying Metal shutter from sample zero at sample 13 (shutter replay mismatch at (63, 55))"
+ship,stock,deliver-ship-64/native/220/stock-220-0.log,10,"nb: retrying Metal shutter from sample zero at sample 49 (shutter replay mismatch at (63, 55))"
+ship,reference,ship-ref256/truth-016-0.log,1,nb: retrying Metal shutter from sample zero at sample 253 (Metal animation render failed: Caused GPU Hang Error (00000003:kIOGPUCommandBufferCallbackErrorHang))
+ship,reference,ship-ref256/truth-030-0.log,1,nb: retrying Metal shutter from sample zero at sample 4 (Metal animation render failed: Caused GPU Hang Error (00000003:kIOGPUCommandBufferCallbackErrorHang))
+ship,reference,ship-ref256/truth-103-0.log,0,"nb: retrying Metal shutter from sample zero at sample 9 (shutter replay mismatch at (63, 55))"
+ship,reference,ship-ref256/truth-103-0.log,1,"nb: retrying Metal shutter from sample zero at sample 59 (shutter replay mismatch at (63, 55))"
+ship,reference,ship-ref256/truth-201-0.log,0,"nb: retrying Metal shutter from sample zero at sample 186 (shutter replay mismatch at (63, 55))"

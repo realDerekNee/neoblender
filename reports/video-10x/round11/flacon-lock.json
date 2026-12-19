@@ -1,0 +1,1 @@
+{"task": "round11-positive-flacon", "inode": 148240382, "wait": 249.77288891584612, "begin": 1797710616.515511, "pid": 69401, "exclusive": true, "shlock": true, "method": "PID hard link + fcntl.flock LOCK_EX, second fd verified", "end": 1797711123.979548, "wall": 507.4640369415283}
