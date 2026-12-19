@@ -29,3 +29,34 @@ done
 - 对旋转 90°、中号和大号矩形灯作相同检查。两种挡板分别封闭反射路径的第一段或第二段，泄漏以无遮挡的小灯解析反射能量为分母。黑墙基线和镜面帧的直接光估计策略可不同。
 - 等折射率平板检查粗糙度 0、0.3、0.8。无限雾 σ 为 (0,0.5,1)，预期通道为 (1,0,0)。薄透镜用米和毫米重复，比较 10%–90% 边宽与圆盘解析值。所有检查分别跑 CPU、Metal，普通模式和 sharp+delta 各一次。
 - 水杯用 `transport_score.score` 对原种子 117 的 Cycles 8192 评分，种子 8107 的 8192 给出 11 个门槛。逐项沿用原始舍入方式。杯壁 P99 及亮带 P99 越低越好，其余越高越好。保留三个原种子的分数与未通过项，不把新旧网格混算。
+
+## R3 合并后的复核
+
+`5096a7a` 的第二父提交就是 `06f948c`。保留旧结果时，给定向测试传入本地探针对应的提交号，输出单列到 `glass/physics/<提交>/`。渲染库默认测试、Metal 的五个小型测试和两个物理参考测试在不同进程运行，每组取得共享锁。此处不运行高采样实验。
+
+```sh
+PY=../.nb-venv/bin/python3
+export NB_BENCH_LOCK="$PWD/../../.gpu-bench.lock"
+cargo test --release --offline -p neoblender-render --lib --no-run
+"$PY" bench/caustics/glass.py regression:water:640
+bash bench/caustics/physics_build.sh
+rev=$(cut -c1-7 target/audit/physics_probe.sha)
+for device in cpu metal
+do
+    for kind in general delta
+    do
+        "$PY" bench/caustics/physics_run.py "$kind" "$device" "$rev"
+    done
+done
+for kind in off on
+do
+    "$PY" bench/caustics/physics_run.py "$kind" metal "$rev"
+done
+"$PY" bench/caustics/physics_score.py "$rev"
+for stage in prepare physics product control score
+do
+    "$PY" bench/caustics/physics_port.py "$stage" "$rev"
+done
+```
+
+`physics_port.py` 从审查线 `90dd5dd` 提取夹具、设置和原判分函数。它先核对 R1 探针、材质采样钩子和夹具与此次审查逐字节相同。三组各 52 张 Metal 线性图、24 条互易性记录，配对用同设置的 Cycles CPU 参考，每组 9 场景各两种子。不启用光子图、专用锐利路径或降噪，不含暗场试点。物理档和产品档分开计分，第三组只关闭产品档的间接钳制，用于对照。只报告这轮实际重跑的项目，CPU 参考不计入产品速度。产品小灯、等折射率、景深和雾的定向测试单列。

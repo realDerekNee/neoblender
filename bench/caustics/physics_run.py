@@ -67,9 +67,18 @@ def cases(kind):
     return records
 
 
-def measure(kind, device="metal"):
+def results(version=""):
+    if version:
+        revision = (directory / "physics_probe.sha").read_text().strip()
+        if len(version) < 7 or not revision.startswith(version):
+            raise ValueError("Identify the probe with its build commit")
+        return base / version
+    return base
+
+
+def measure(kind, device="metal", version=""):
     data = json.loads(json.dumps(cases(kind)))
-    path = base / (kind + "-" + device)
+    path = results(version) / (kind + "-" + device)
     path.mkdir(parents=True, exist_ok=True)
     inputs = path / "inputs.json"
     record = path / "record.json"

@@ -163,7 +163,31 @@ def task(spec):
     elif stage == "physics":
         from physics_run import measure
 
-        measure(name)
+        measure(name, "metal", *opts)
+    elif stage == "port":
+        from physics_port import measure
+
+        measure(name, *opts)
+    elif stage == "regression":
+        # Run each set in its own process. The integrator reads the profile once.
+        binary = max(
+            (
+                x
+                for x in run.work.parent.glob("release/deps/neoblender_render-*")
+                if os.access(x, os.X_OK) and x.is_file()
+            ),
+            key=lambda x: x.stat().st_mtime,
+        )
+        for key, filters, ref in [
+            ("lib", [], 0),
+            ("metal", ["--ignored", "metal_pt::"], 0),
+            ("reference", ["--ignored", "physics_reference_tests::"], 1),
+        ]:
+            run.guarded(
+                run.work / f"regression-{key}.log",
+                [binary, *filters, "--test-threads=1"],
+                NB_PHYSICS_REFERENCE=ref,
+            )
     elif stage == "tests":
         run.main("tests", [name])
     elif stage == "hd":
