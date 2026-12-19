@@ -1284,11 +1284,25 @@ impl Gpu {
 unsafe impl Send for Gpu {}
 unsafe impl Sync for Gpu {}
 
+fn empty_binding_size<T>() -> usize {
+    std::mem::size_of::<T>().max(16)
+}
+
+#[test]
+fn typed_empty_buffers_fit_the_metal_argument() {
+    assert_eq!(empty_binding_size::<u32>(), 16);
+    assert_eq!(empty_binding_size::<MeshL>(), 32);
+    assert_eq!(empty_binding_size::<MatG>(), std::mem::size_of::<MatG>());
+    assert_eq!(empty_binding_size::<LightG>(), std::mem::size_of::<LightG>());
+}
+
 fn buf_with<T: Copy>(dev: &ProtocolObject<dyn MTLDevice>, data: &[T]) -> Option<Buffer> {
     let len = std::mem::size_of_val(data);
     if len == 0 {
-        // Metal rejects zero-length buffers; bind a small dummy that is never indexed.
-        return dev.newBufferWithLength_options(16, MTLResourceOptions::StorageModeShared);
+        // Zero-count arrays still need a complete element for the typed
+        // shader argument. In particular MeshL is 32 bytes even in a
+        // scene without emissive triangles. The shader count stays zero.
+        return dev.newBufferWithLength_options(empty_binding_size::<T>(), MTLResourceOptions::StorageModeShared);
     }
     unsafe {
         dev.newBufferWithBytes_length_options(
@@ -1822,6 +1836,7 @@ fn gpu_elapsed(cbs: &[Retained<ProtocolObject<dyn MTLCommandBuffer>>], mut prior
 /// private to this invocation, so an intervening render may use the pool.
 #[derive(Default)]
 struct ReferenceProgress {
+    backed_off: bool,
     start: u32,
     stride: u32,
     sums: Vec<[f32; 4]>,
@@ -2463,7 +2478,9 @@ fn render_attempt(
             .map_or_else(|| g.queue.commandBuffer(), |d| g.queue.commandBufferWithDescriptor(d))
             .ok_or("command buffer")
     };
-    let mut passes = Passes::new(attempt, dbg || profile_passes);
+    progress.backed_off |= attempt.recovering();
+    let reference = core && spp >= 1024 && adaptive.is_none() && plan.is_none();
+    let mut passes = Passes::new(attempt, dbg || profile_passes, reference, progress.backed_off);
     let mut pass_labels = Vec::new();
     let batch;
     let mut s0 = progress.start;
@@ -2866,6 +2883,7 @@ fn render_attempt(
         let budget = match neoblender_ir::envvar::var("CORE_BANDS").as_deref() {
             Ok("0") => 0,
             Ok("small") => 131_072,
+            _ if progress.backed_off => 131_072,
             _ => 393_216,
         };
         while s0 < stop {
@@ -2987,6 +3005,12 @@ fn render_attempt(
     }
     if dbg {
         passes.finish()?;
+        if reference || progress.backed_off {
+            eprintln!(
+                "nb: trace idle gaps={} checkpoint={} backoff={}",
+                passes.yields, progress.start, progress.backed_off
+            );
+        }
         let mut end = 0.0_f64;
         let mut elapsed = Vec::new();
         let mut interval = 0.0_f64;

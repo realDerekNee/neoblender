@@ -4,9 +4,7 @@ use objc2::rc::Retained;
 use objc2::runtime::ProtocolObject;
 use objc2_metal::{MTLCommandBuffer, MTLCommandBufferError as Error, MTLCommandBufferStatus as Status};
 use std::cell::Cell;
-use std::time::Duration;
-#[cfg(not(test))]
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 type Command = Retained<ProtocolObject<dyn MTLCommandBuffer>>;
 
@@ -55,6 +53,10 @@ impl Attempt {
             serial,
             transient: Cell::new(false),
         }
+    }
+
+    pub fn recovering(&self) -> bool {
+        self.serial
     }
 
     // One sample per pixel is the indivisible unit, including for very large
@@ -170,19 +172,55 @@ pub(super) fn run<T>(
     render(&Attempt::new(true, true)).map_err(|e| format!("{original}, Metal retry failed ({e})"))
 }
 
+// Limit continuous GPU occupancy on a shared display device. A short
+// individual command need not leave any idle interval between commands.
+// Only pause after the entire local queue has been drained. During recovery
+// keep the reduced queue depth for all remaining reference checkpoints.
+#[derive(Clone, Copy)]
+struct Pacing {
+    inflight: usize,
+    burst: Duration,
+    gap: Duration,
+}
+
+impl Pacing {
+    fn new(reference: bool, recovering: bool) -> Option<Self> {
+        let (inflight, burst, gap) = match (reference, recovering) {
+            (_, true) => (1, 5, 3),
+            (true, false) => (2, 12, 2),
+            _ => return None,
+        };
+        Some(Self {
+            inflight,
+            burst: Duration::from_millis(burst),
+            gap: Duration::from_millis(gap),
+        })
+    }
+
+    fn pause(self, elapsed: Duration) -> Option<Duration> {
+        (elapsed >= self.burst).then_some(self.gap)
+    }
+}
+
 pub(super) struct Passes<'a> {
     attempt: &'a Attempt,
     keep: bool,
+    pacing: Option<Pacing>,
+    last_yield: Instant,
+    pub yields: usize,
     checked: usize,
     total: usize,
     pub commands: Vec<Command>,
 }
 
 impl<'a> Passes<'a> {
-    pub fn new(attempt: &'a Attempt, keep: bool) -> Self {
+    pub fn new(attempt: &'a Attempt, keep: bool, reference: bool, recovering: bool) -> Self {
         Self {
             attempt,
             keep,
+            pacing: Pacing::new(reference, recovering || attempt.serial),
+            last_yield: Instant::now(),
+            yields: 0,
             checked: 0,
             total: 0,
             commands: Vec::new(),
@@ -191,9 +229,14 @@ impl<'a> Passes<'a> {
 
     pub fn submitted(&mut self, cb: Command) -> Result<(), String> {
         self.commands.push(cb);
-        let limit = if self.attempt.serial { 1 } else { 3 };
+        let limit = self.pacing.map_or(3, |p| p.inflight);
         if self.attempt.core && self.commands.len() - self.checked >= limit {
             self.finish()?;
+            if let Some(gap) = self.pacing.and_then(|p| p.pause(self.last_yield.elapsed())) {
+                std::thread::sleep(gap);
+                self.last_yield = Instant::now();
+                self.yields += 1;
+            }
         }
         Ok(())
     }
@@ -227,6 +270,19 @@ impl Drop for Passes<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reference_backoff_needs_an_idle_interval() {
+        assert!(Pacing::new(false, false).is_none());
+        let normal = Pacing::new(true, false).unwrap();
+        let retry = Pacing::new(true, true).unwrap();
+        assert_eq!(normal.inflight, 2);
+        assert_eq!(retry.inflight, 1);
+        assert!(retry.gap > normal.gap && retry.burst < normal.burst);
+        assert_eq!(normal.pause(Duration::from_millis(11)), None);
+        assert_eq!(normal.pause(Duration::from_millis(12)), Some(Duration::from_millis(2)));
+        assert_eq!(retry.pause(Duration::from_millis(5)), Some(Duration::from_millis(3)));
+    }
 
     #[test]
     fn bands_cover_the_film_without_crossing_a_row() {

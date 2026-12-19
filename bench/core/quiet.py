@@ -213,6 +213,12 @@ def main(args):
             "NB_ADAPTIVE_MIN",
             "NB_DENOISER",
             "NB_WAVEFRONT",
+            "NB_PROFILE_PASSES",
+            "NB_CORE_DIAGNOSTICS",
+            "NB_CORE_BANDS",
+            "NB_REPLAY_OFFSET",
+            "NB_CORE_FOCUS",
+            "NB_CORE_AUX",
             "DENOISE",
             "REFERENCE",
             "REF_INDEX",
@@ -229,6 +235,9 @@ def main(args):
     if Path(args[0]).name not in ALLOWED and not Path(args[0]).name.startswith("neoblender_render-"):
         raise ValueError("expected a benchmark binary")
     test_binary = Path(args[0]).name.startswith("neoblender_render-")
+    # Safety investigations must not repeat an incident to get a valid time.
+    # 76 is intentionally distinct from 75 (retry an uncontended job).
+    stop_on_reset = env.get("NB_BENCH_STOP_ON_RESET") == "1"
     deadline_s = max(1, int(env.get("NB_BENCH_TIMEOUT_S", "300")))
     last = None
     busy = competing()
@@ -237,7 +246,13 @@ def main(args):
             with lease() as holder:
                 counters = {}
                 if holder is not None and not competing(counters=counters) and owns(holder):
-                    print("clear / flock + PID", os.getpid(), time.strftime("%FT%T"), file=sys.stderr, flush=True)
+                    print(
+                        "clear / flock + PID",
+                        os.getpid(),
+                        time.strftime("%FT%T"),
+                        file=sys.stderr,
+                        flush=True,
+                    )
                     with subprocess.Popen(
                         args, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True
                     ) as job:
@@ -248,13 +263,24 @@ def main(args):
                                 data, diagnostics = job.communicate(timeout=0.45)
                                 break
                             except subprocess.TimeoutExpired as exc:
-                                reason = discard_reason((exc.stderr or b"").decode(errors="replace"), test_binary)
+                                reason = discard_reason(
+                                    (exc.stderr or b"").decode(errors="replace"), test_binary
+                                )
                                 collisions.extend(competing(job, counters))
                                 if not owns(holder):
                                     collisions.append(("lock", "changed"))
                                 expired = time.monotonic() >= deadline
                                 # A recovery run verifies the product path. Let it
                                 # finish, but never publish the timing.
+                                if stop_on_reset and reason:
+                                    _, diagnostics = stop_child(job)
+                                    print(
+                                        "DISCARD, stopping on fault",
+                                        reason,
+                                        diagnostics[-800:],
+                                        file=sys.stderr,
+                                    )
+                                    return 76
                                 if reason == "GPU fallback" or collisions or expired:
                                     _, diagnostics = stop_child(job)
                                     print(
@@ -278,8 +304,12 @@ def main(args):
                                         )
                                     except (ValueError, AttributeError):
                                         pass
+                            if reason == "Metal retry":
+                                for line in diagnostics.splitlines():
+                                    if "Metal retry" in line or "Metal encoder status" in line:
+                                        print(line[:1024], file=sys.stderr)
                             print("DISCARD", reason, diagnostics[-500:], file=sys.stderr)
-                            return 75
+                            return 76 if stop_on_reset else 75
                         sys.stderr.write(diagnostics)
                         collisions.extend(competing(job, counters))
                         if collisions or not owns(holder):
