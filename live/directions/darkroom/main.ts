@@ -168,12 +168,19 @@ const app = direct($("c") as HTMLCanvasElement, { light, dark }, {
       if (step.call.imageUrl && isPhoto(h)) develop(step);
     } else showPhoto(false);
   },
+  onNotice(kind, n) {
+    if (kind === "truncated")
+      notice("history", `<b>Only the start of this session is kept here</b> (the room holds ${Math.round(n / 1048576)} MB); later steps reached only people watching live. For the whole build, ask for the agent's export (.glb) or watch through a local relay.`, 0);
+    else notice("outline", `<b>A part of ${(n / 1e6).toFixed(1)} M triangles is too large to stream</b> and is shown as its outline. For full detail, open the agent's export (.glb) or watch on its computer through a local relay.`, 0);
+  },
   onCheck(kind, a, b, text) {
     check = { a, b, text: kind === "fail" ? `${a} inside ${b}` : text, ok: kind === "pass", t0: performance.now() };
   },
   onReset() {
     $("time").innerHTML = "";
     stopPlay();
+    notices.delete("outline");
+    notices.delete("history");
     check = null;
     calls = [];
     showPhoto(false);
@@ -251,6 +258,28 @@ function develop(step: Step) {
   setTimeout(() => showPhoto(true), 400);
 }
 photo.onclick = () => showPhoto(false);
+
+// ---------- notices: what cannot be shown in full, why, and what to use instead ----------
+const notices = new Map<string, { html: string; until: number }>();
+function notice(key: string, html: string, ms: number) {
+  notices.set(key, { html, until: ms ? performance.now() + ms : Infinity });
+  showNotice();
+}
+function showNotice() {
+  const now = performance.now();
+  for (const [k, n] of notices) if (n.until < now) notices.delete(k);
+  // The most important first: lost history, then outlines, then a heavy scene.
+  const n = notices.get("history") ?? notices.get("outline") ?? notices.get("heavy") ?? notices.get("lighter");
+  $("nt").classList.toggle("on", !!n);
+  if (n) $("ntx").innerHTML = n.html;
+}
+setInterval(showNotice, 1000);
+const fmt = (tris: number, parts: number) => `${tris >= 1e6 ? (tris / 1e6).toFixed(1) + " M" : Math.round(tris / 1e3) + " k"} triangles · ${parts} parts`;
+app.view.onQuality = (level, load) => {
+  if (load.heavy)
+    notice("heavy", `<b>This scene is heavy for this device</b> (${fmt(load.tris, load.parts)}). It plays at the lightest quality; a computer shows it more smoothly.`, 0);
+  else if (level >= 2) notice("lighter", `Large scene (${fmt(load.tris, load.parts)}): lighter rendering is on to keep it smooth.`, 9000);
+};
 
 // ---------- transport: play / replay, scrub the steps, back to live ----------
 // Following = showing each step as it arrives (live, or the newest of a recording). Leaving it (scrubbing back,

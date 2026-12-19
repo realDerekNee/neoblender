@@ -23,7 +23,9 @@ use std::hash::{Hash, Hasher};
 use std::io::{Read, Write};
 use std::net::TcpStream;
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{sync_channel, Receiver, SyncSender, TrySendError};
+use std::sync::Arc;
 use std::thread::JoinHandle;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -33,8 +35,14 @@ const SHARE_HOST: &str = "https://neoblender.flowith.io";
 /// A one-shot CLI call reuses its folder's room this long, so one link follows a whole task.
 const ROOM_REUSE: Duration = Duration::from_secs(12 * 3600);
 const TEXT_LIMIT: usize = 6000;
-/// A saved still larger than this is not sent (the room refuses frames over 16 MB).
+/// A saved still larger than this is not sent (the room refuses frames over 30 MB).
 const MAX_PHOTO: u64 = 12 * 1024 * 1024;
+/// A call's new meshes beyond this (estimated encoded size) go ahead in frames of their own, so no frame nears the
+/// room's limit; one mesh beyond OMIT_EST is not sent at all (watchers get its outline, and a notice says why).
+const SPLIT_EST: usize = 12 << 20;
+const OMIT_EST: usize = 72 << 20;
+/// How many meshes a CLI room remembers having (in its cache file), so later calls do not send them again.
+const SENT_KEEP: usize = 200_000;
 
 pub fn now_ms() -> f64 {
     SystemTime::now()
@@ -65,6 +73,12 @@ enum Sink {
 
 pub struct LiveTap {
     tx: Option<SyncSender<Job>>,
+    /// A CLI room's cache file and its room, rewritten with the meshes the room has once a call has fully left.
+    persist: Option<RoomCache>,
+    /// False once any frame failed to leave: then nothing is remembered as sent.
+    ok: Arc<AtomicBool>,
+    /// Meshes too large to stream that the user has been told about.
+    told: HashSet<u64>,
     /// The page anyone can watch this session on, when it streams to a shared room.
     view: Option<String>,
     /// mesh id → (cheap fingerprint, content hash): unchanged meshes are not hashed again on every call.
@@ -110,6 +124,8 @@ impl LiveTap {
     fn open(reuse: bool) -> Option<LiveTap> {
         let value = std::env::var("NEOBLENDER_LIVE").ok()?;
         let value = value.trim();
+        let mut persist = None;
+        let mut sent = HashSet::new();
         let (sink, view) = if value == "share" || value.starts_with("https://") {
             let host = if value == "share" {
                 SHARE_HOST
@@ -117,9 +133,15 @@ impl LiveTap {
                 value.trim_end_matches('/')
             };
             match room(host, reuse) {
-                Ok((view, ingest)) => {
-                    eprintln!("NeoBlender live: anyone with this link can watch: {view}");
-                    (Sink::Room { ingest }, Some(view))
+                Ok(r) => {
+                    eprintln!("NeoBlender live: anyone with this link can watch: {}", r.view);
+                    persist = r.cache.map(|path| RoomCache {
+                        path,
+                        view: r.view.clone(),
+                        ingest: r.ingest.clone(),
+                    });
+                    sent = r.sent;
+                    (Sink::Room { ingest: r.ingest }, Some(r.view))
                 }
                 Err(e) => {
                     eprintln!("NeoBlender live: could not open a room on {host}: {e}");
@@ -139,16 +161,21 @@ impl LiveTap {
             (Sink::Relay(addr), None)
         };
         let (tx, rx) = sync_channel::<Job>(QUEUE);
+        let ok = Arc::new(AtomicBool::new(true));
+        let ok2 = ok.clone();
         let worker = std::thread::Builder::new()
             .name("neoblender-live".into())
-            .spawn(move || send_loop(sink, rx))
+            .spawn(move || send_loop(sink, rx, ok2))
             .ok()?;
         let source = std::env::var("NEOBLENDER_LIVE_SOURCE").unwrap_or_else(|_| agent_from_env().to_string());
         Some(LiveTap {
             tx: Some(tx),
+            persist,
+            ok,
+            told: HashSet::new(),
             view,
             worker: Some(worker),
-            sent: HashSet::new(),
+            sent,
             hashes: HashMap::new(),
             seq: 0,
             source,
@@ -163,11 +190,16 @@ impl LiveTap {
     pub fn emit(&mut self, call: Call, scene: &Scene) {
         let t_built = now_ms();
         let job = self.job(&call, scene, t_built);
-        if let Some(tx) = &self.tx {
+        let Some(tx) = &self.tx else { return };
+        for job in split(job) {
             match tx.try_send(job) {
                 Ok(()) => {}
-                // Never block the agent: drop the frame, and forget its meshes so the next one resends them.
-                Err(TrySendError::Full(_)) | Err(TrySendError::Disconnected(_)) => self.sent.clear(),
+                // Never block the agent: drop the frame (and the rest of this call), and forget the meshes sent so
+                // far so the next call resends them.
+                Err(TrySendError::Full(_)) | Err(TrySendError::Disconnected(_)) => {
+                    self.sent.clear();
+                    break;
+                }
             }
         }
     }
@@ -179,17 +211,31 @@ impl LiveTap {
     }
 
     fn flush(&mut self, limit: Duration) {
-        // A shared room is across the internet: give the last frame time to arrive.
+        // A shared room is across the internet: give the last frame time to arrive. A local relay is quick, but a
+        // big call leaves as several frames that each take a moment to encode.
         let limit = if self.view.is_some() {
             limit.max(Duration::from_secs(10))
         } else {
-            limit
+            limit.max(Duration::from_secs(3))
         };
         drop(self.tx.take());
+        let mut left = self.worker.is_none();
         if let Some(w) = self.worker.take() {
             let start = std::time::Instant::now();
             while !w.is_finished() && start.elapsed() < limit {
                 std::thread::sleep(Duration::from_millis(2));
+            }
+            left = w.is_finished();
+        }
+        // A CLI room remembers which meshes it now has, once everything this call sent has arrived.
+        if let Some(c) = self.persist.take() {
+            if left && self.ok.load(Ordering::Relaxed) && self.sent.len() <= SENT_KEEP {
+                let sent: Vec<String> = self.sent.iter().map(|h| format!("{h:016x}")).collect();
+                let _ = write_private(
+                    &c.path,
+                    &serde_json::to_vec(&json!({ "view": c.view, "ingest": c.ingest, "sent": sent }))
+                        .unwrap_or_default(),
+                );
             }
         }
     }
@@ -199,6 +245,7 @@ impl LiveTap {
         let ev = evaluate_frame(scene, scene.timeline.start_frame as f64);
         let mut mesh_hash = std::collections::BTreeMap::new();
         let mut meshes = Vec::new();
+        let mut omitted: Vec<Value> = Vec::new();
         for (id, m) in &scene.meshes {
             let fp = fingerprint(m);
             let h = match self.hashes.get(id) {
@@ -211,6 +258,20 @@ impl LiveTap {
             };
             mesh_hash.insert(id.as_str(), h);
             if self.sent.contains(&h) {
+                continue;
+            }
+            // Only a shared room has a frame limit; a local relay takes any size.
+            if self.view.is_some() && est_bytes(m.positions.len(), m.indices.len()) > OMIT_EST {
+                // Too large for any frame: watchers get its box and size instead, and the user is told why.
+                let (lo, hi) = bounds(&m.positions);
+                omitted.push(json!({"h": format!("{h:016x}"), "nt": m.indices.len(), "min": lo, "max": hi}));
+                if self.told.insert(h) {
+                    eprintln!(
+                        "NeoBlender live: mesh {id} ({:.1} M triangles) is too large to stream; watchers see its outline. \
+                         To share it in full, export the scene (--out scene.glb) or watch on this computer through a local relay (live/relay.ts).",
+                        m.indices.len() as f64 / 1e6
+                    );
+                }
                 continue;
             }
             self.sent.insert(h);
@@ -304,12 +365,77 @@ impl LiveTap {
                 "aabb": [ev.scene_aabb.min, ev.scene_aabb.max],
             },
         });
+        let mut header = header;
+        if !omitted.is_empty() {
+            header["omitted"] = Value::Array(omitted);
+        }
         Job {
             header,
             meshes,
             image: call.image.map(|p| p.to_vec()),
         }
     }
+}
+
+/// A rough upper bound on a mesh's encoded size (16-bit vertices, varint triangles, before deflate).
+fn est_bytes(vertices: usize, triangles: usize) -> usize {
+    vertices * 6 + triangles * 6
+}
+
+fn bounds(p: &[[f64; 3]]) -> ([f64; 3], [f64; 3]) {
+    let mut lo = [f64::INFINITY; 3];
+    let mut hi = [f64::NEG_INFINITY; 3];
+    for v in p {
+        for k in 0..3 {
+            lo[k] = lo[k].min(v[k]);
+            hi[k] = hi[k].max(v[k]);
+        }
+    }
+    (lo, hi)
+}
+
+/// A call whose new meshes are large goes out as several frames: the meshes first, in frames of their own
+/// (`kind: "meshes"`, no step), then the call with the rest. Viewers keep meshes by hash, so the order is all
+/// that matters.
+fn split(mut job: Job) -> Vec<Job> {
+    let est = |m: &MeshJob| est_bytes(m.positions.len(), m.indices.len());
+    if job.meshes.iter().map(est).sum::<usize>() <= SPLIT_EST {
+        return vec![job];
+    }
+    let mut out = Vec::new();
+    let mut chunk = Vec::new();
+    let mut size = 0;
+    let mut rest = Vec::new();
+    let meshes = std::mem::take(&mut job.meshes);
+    let last = meshes.len();
+    for (i, m) in meshes.into_iter().enumerate() {
+        let e = est(&m);
+        if i + 1 == last && out.is_empty() && chunk.is_empty() {
+            rest.push(m);
+            break;
+        }
+        if size + e > SPLIT_EST && !chunk.is_empty() {
+            out.push(std::mem::take(&mut chunk));
+            size = 0;
+        }
+        size += e;
+        chunk.push(m);
+    }
+    // The last chunk travels with the call itself.
+    rest.extend(chunk);
+    let seq = job.header["seq"].clone();
+    let source = job.header["source"].clone();
+    let mut jobs: Vec<Job> = out
+        .into_iter()
+        .map(|meshes| Job {
+            header: json!({"v": 1, "kind": "meshes", "seq": seq, "source": source, "t_emit": now_ms()}),
+            meshes,
+            image: None,
+        })
+        .collect();
+    job.meshes = rest;
+    jobs.push(job);
+    jobs
 }
 
 impl Drop for LiveTap {
@@ -546,12 +672,15 @@ fn hash_mesh(m: &neoblender_ir::TriMesh) -> u64 {
     h.finish()
 }
 
-fn send_loop(sink: Sink, rx: Receiver<Job>) {
+fn send_loop(sink: Sink, rx: Receiver<Job>, ok: Arc<AtomicBool>) {
     let raw = std::env::var("NEOBLENDER_LIVE_RAW").is_ok_and(|v| v == "1");
+    let mut told = false;
     while let Ok(job) = rx.recv() {
         match &sink {
             Sink::Relay(addr) => {
-                let _ = post(addr, &encode(job, raw));
+                if post(addr, &encode(job, raw)).is_err() {
+                    ok.store(false, Ordering::Relaxed);
+                }
             }
             Sink::Room { ingest } => {
                 // Whatever queued up meanwhile goes in the same request (u32 LE length + frame each): a burst of
@@ -564,7 +693,21 @@ fn send_loop(sink: Sink, rx: Receiver<Job>) {
                         Err(_) => break,
                     }
                 }
-                let _ = curl_post(ingest, &body);
+                match curl_post(ingest, &body) {
+                    // The room may say something the user should know (its history is full, say), once.
+                    Ok(answer) => {
+                        if let Some(n) = serde_json::from_slice::<Value>(&answer)
+                            .ok()
+                            .and_then(|v| v["notice"].as_str().map(str::to_string))
+                        {
+                            if !told {
+                                eprintln!("NeoBlender live: {n}");
+                                told = true;
+                            }
+                        }
+                    }
+                    Err(_) => ok.store(false, Ordering::Relaxed),
+                }
             }
         }
     }
@@ -619,9 +762,24 @@ fn curl_post(url: &str, body: &[u8]) -> Result<Vec<u8>, String> {
     }
 }
 
-/// A room on `host`: (the page to watch, where to post frames). With `reuse`, the room this folder opened in the
-/// last 12 hours (kept in the user's temp folder; it holds the room's key, so only the user may read it).
-fn room(host: &str, reuse: bool) -> Result<(String, String), String> {
+struct Room {
+    view: String,
+    ingest: String,
+    /// The CLI cache file (reuse only), and the meshes this room already has according to it.
+    cache: Option<std::path::PathBuf>,
+    sent: HashSet<u64>,
+}
+
+struct RoomCache {
+    path: std::path::PathBuf,
+    view: String,
+    ingest: String,
+}
+
+/// A room on `host`: the page to watch and where to post frames. With `reuse`, the room this folder opened in the
+/// last 12 hours (kept in the user's temp folder; it holds the room's key, so only the user may read it), and the
+/// meshes earlier calls already sent it.
+fn room(host: &str, reuse: bool) -> Result<Room, String> {
     let mut h = std::collections::hash_map::DefaultHasher::new();
     host.hash(&mut h);
     std::env::current_dir().unwrap_or_default().hash(&mut h);
@@ -636,7 +794,20 @@ fn room(host: &str, reuse: bool) -> Result<(String, String), String> {
                 .and_then(|b| serde_json::from_slice::<Value>(&b).map_err(|e| e.to_string()))
             {
                 if let (Some(view), Some(ingest)) = (v["view"].as_str(), v["ingest"].as_str()) {
-                    return Ok((view.to_string(), ingest.to_string()));
+                    let sent = v["sent"]
+                        .as_array()
+                        .map(|a| {
+                            a.iter()
+                                .filter_map(|h| u64::from_str_radix(h.as_str()?, 16).ok())
+                                .collect()
+                        })
+                        .unwrap_or_default();
+                    return Ok(Room {
+                        view: view.to_string(),
+                        ingest: ingest.to_string(),
+                        cache: Some(cache),
+                        sent,
+                    });
                 }
             }
         }
@@ -652,7 +823,12 @@ fn room(host: &str, reuse: bool) -> Result<(String, String), String> {
             &serde_json::to_vec(&json!({ "view": view, "ingest": ingest })).unwrap_or_default(),
         );
     }
-    Ok((view.to_string(), ingest.to_string()))
+    Ok(Room {
+        view: view.to_string(),
+        ingest: ingest.to_string(),
+        cache: reuse.then_some(cache),
+        sent: HashSet::new(),
+    })
 }
 
 fn write_private(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
@@ -721,6 +897,58 @@ fn png_to_jpeg(png_bytes: &[u8], quality: u8) -> Option<Vec<u8>> {
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+
+    fn mesh(hash: u64, verts: usize, tris: usize) -> MeshJob {
+        MeshJob {
+            hash,
+            positions: vec![[0.0; 3]; verts],
+            normals: None,
+            indices: vec![[0, 0, 0]; tris],
+            smooth: 30.0,
+        }
+    }
+
+    #[test]
+    fn a_big_call_goes_out_as_mesh_frames_then_the_call() {
+        // 40 meshes of ~1.5 MB (estimated) each: well over one frame's share.
+        let job = Job {
+            header: json!({"kind": "call", "seq": 7, "source": "agent"}),
+            meshes: (0..40).map(|i| mesh(i, 74_000, 147_000)).collect(),
+            image: None,
+        };
+        let jobs = split(job);
+        assert!(jobs.len() > 2, "split into {} frames", jobs.len());
+        let (ahead, call) = jobs.split_at(jobs.len() - 1);
+        assert!(ahead
+            .iter()
+            .all(|j| j.header["kind"] == "meshes" && j.header["seq"] == 7));
+        assert_eq!(call[0].header["kind"], "call");
+        // Every mesh exactly once, in order; no frame over its share (but one mesh may stand alone).
+        let order: Vec<u64> = jobs.iter().flat_map(|j| j.meshes.iter().map(|m| m.hash)).collect();
+        assert_eq!(order, (0..40).collect::<Vec<_>>());
+        for j in &jobs {
+            let est: usize = j
+                .meshes
+                .iter()
+                .map(|m| est_bytes(m.positions.len(), m.indices.len()))
+                .sum();
+            assert!(est <= SPLIT_EST || j.meshes.len() == 1);
+        }
+    }
+
+    #[test]
+    fn a_small_call_stays_one_frame() {
+        let job = Job {
+            header: json!({"kind": "call", "seq": 1}),
+            meshes: vec![mesh(1, 100, 200), mesh(2, 100, 200)],
+            image: None,
+        };
+        let jobs = split(job);
+        assert_eq!(jobs.len(), 1);
+        assert_eq!(jobs[0].meshes.len(), 2);
+    }
+
     #[test]
     fn png_render_becomes_progressive_jpeg() {
         let (w, h) = (64u32, 32u32);
