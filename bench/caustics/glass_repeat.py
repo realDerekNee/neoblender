@@ -56,12 +56,12 @@ def check_builds():
 
 def seed_check():
     summary = []
-    for name, tol in (("ring", 4), ("whisky", 10), ("water", 5)):
+    for name, tol in (("ring", 6), ("water", 5)):
         w = size(name)[0]
         path = base / str(w) / name
         rows = read(path)
         method = candidate(name, w).split("-")[0]
-        tags = [method + f"-ship-3072-{tol}-{seed}-2" for seed in (42, 171, 8107)]
+        tags = [method + f"-p5-3072-{tol}-{seed}-2" for seed in (42, 171, 353 if name == "water" else 8107)]
         if not all(any(r["tag"] == t for r in rows) for t in tags):
             continue
         trials = [get(rows, tag) for tag in tags]

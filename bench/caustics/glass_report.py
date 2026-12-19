@@ -39,11 +39,16 @@ def candidate(name, w):
     return f"{method}-st9-3072-{tol}-42-{2 if name == 'ring' else 3}"
 
 
-def collect(name, w):
+def collect(name, w, revised=False):
     path = base / str(w) / name
     rows = read(path)
     tag = candidate(name, w)
-    ctrl = f"original-fdc-3072-{configs[name][1]}-42-1"
+    tol = configs[name][1]
+    updated = revised and name == "ring"
+    if updated:
+        tol = 6
+        tag = f"studio.t-p5-3072-{tol}-42-{1 if w == 1920 else 2}"
+    ctrl = f"original-fdc-3072-{tol}-42-1"
     timed = path / "cycles/full.json"
     if timed.exists():
         c = json.loads(timed.read_text())
@@ -59,13 +64,13 @@ def collect(name, w):
     panel = {
         "name": name,
         "w": w,
-        "stamp": "compare",
+        "stamp": "revised" if updated else "compare",
         "trials": [("原路径", ctrl), ("八层光子图" if name == "water" else "透射合并核", tag)],
     }
     second = {
         "name": name,
         "w": w,
-        "stamp": "adaptive",
+        "stamp": "revised-adaptive" if updated else "adaptive",
         "trials": [("Cycles 自适应", "cycles-adaptive"), *panel["trials"]],
         "full": False,
     }
@@ -74,6 +79,9 @@ def collect(name, w):
         "scene": name,
         "w": w,
         "tag": tag,
+        "control_tag": ctrl,
+        "adaptive_tile": a.get("auto_tile", ""),
+        "fixed_tile": c.get("auto_tile", ""),
         "cycles_ms": round(c["ms"], 2) if c else "",
         "adaptive_ms": adaptive["first"],
         "adaptive_seed": a["seed"],
@@ -102,12 +110,14 @@ def collect(name, w):
     return row, [panel, second]
 
 
-def grid(rows, hd):
+def grid(rows, hd, revised=False):
     # Native pixel excerpts. Width, height and ROI positions are fixed for both columns.
     tile = 512 if hd else 300
     h = 242 if hd else 170
     board, dr = sheet(64 + 3 * (tile + 12), 252 + 4 * (h + 64))
-    text(dr, (28, 20), ("1920 × 1080" if hd else "原始分辨率") + "     /     透射与焦散", 28, bold=True)
+    scan = "1920 × 1080" if hd else "原始分辨率"
+    caption = "钻戒另测 0.006" if revised else "原定采样档"
+    text(dr, (28, 20), f"{scan}     /     透射与焦散      ·      {caption}", 28, bold=True)
     text(
         dr,
         (28, 73),
@@ -120,7 +130,7 @@ def grid(rows, hd):
     for i, row in enumerate(rows):
         n, w = row["scene"], row["w"]
         path = base / str(w) / n
-        ctrl = f"original-fdc-3072-{configs[n][1]}-42-1"
+        ctrl = row["control_tag"]
         r = read(path)
         src = folder(n, w) / "ref.png"
         if not src.exists():
@@ -142,16 +152,18 @@ def grid(rows, hd):
     text(
         dr,
         (28, 190 + 4 * (h + 64)),
-        "秒数为整帧首张，含建图与所选降噪。自适应 Cycles 的上限为 8192，阈值 0.010。",
+        "秒数为整帧首张，含建图与所选降噪。自适应 Cycles 上限 8192，阈值 0.010。"
+        + ("钻戒启用 768 像素分块。" if hd else ""),
         16,
         muted,
     )
-    board.save(base / ("hd.png" if hd else "native.png"))
+    board.save(base / (("revised-" if revised else "") + ("hd.png" if hd else "native.png")))
 
 
 def main():
     measured = []
     manifest = []
+    revised = []
     for hd in (False, True):
         selection = []
         for name in configs:
@@ -163,6 +175,17 @@ def main():
             manifest.extend(panels)
             selection.append(row)
         grid(selection, hd)
+        width = 1920 if hd else size("ring")[0]
+        path = base / str(width) / "ring"
+        if any(row["tag"] == "original-fdc-3072-6-42-1" for row in read(path)):
+            row, panels = collect("ring", width, True)
+            for panel in panels:
+                render(**panel)
+            manifest.extend(panels)
+            followup = [row, *[r for r in selection if r["scene"] != "ring"]]
+            grid(followup, hd, True)
+            revised.extend(followup)
+    csvfile(base / "revised.csv", revised)
     csvfile(base / "summary.csv", measured)
     (base / "selection.json").write_text(json.dumps(manifest, indent=2, ensure_ascii=False))
 

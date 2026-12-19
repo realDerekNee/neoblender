@@ -115,7 +115,7 @@ def neo(name, w, method, version, grid, threshold, seed="42", runs="3"):
         opts.update(NB_CAUSTICS_DELTA=1, NB_CAUSTICS_ADAPT=1)
     # Keep historical output names when intentionally replaying these
     # settings with a new binary. Never silently replace the original control.
-    replay = os.getenv("GLASS_REPLAY_CURRENT") == "1" and version in ("st2", "st7", "st9")
+    replay = os.getenv("GLASS_REPLAY_CURRENT") == "1" and version in ("st2", "st7", "st9", "p5")
     exe = (run.work if replay else run.work / version) / "gpu_bench"
     assert exe.is_file()
     log = dest / "render.log"
