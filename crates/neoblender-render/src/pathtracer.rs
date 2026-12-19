@@ -4788,7 +4788,7 @@ fn preserve_receiver_mean(
     normal: &[[f32; 3]],
 ) -> bool {
     let len = raw.len();
-    if len < 4096 || [filtered.len(), albedo.len(), normal.len()] != [len; 3] {
+    if len == 0 || [filtered.len(), albedo.len(), normal.len()] != [len; 3] {
         return false;
     }
     let fade = |x: f32, lo: f32, hi: f32| ((hi - x) / (hi - lo)).clamp(0., 1.);
@@ -4845,6 +4845,10 @@ fn preserve_receiver_mean(
     if weight <= 0. {
         return false;
     }
+    // Keep the full correction for well-sampled frames. Fade its influence
+    // on small films without switching at one pixel of extra coverage.
+    let t = (len as f32 / 4096.).min(1.);
+    weight *= t * t * (3. - 2. * t);
     let scale = gain.map(|x| 1. + (x - 1.) * weight);
     for v in filtered {
         for k in 0..3 {
@@ -4879,6 +4883,27 @@ fn mean_check_keeps_linear_dc_and_rejects_unsafe_frames() {
     src.fill([2., 0.5, 0.]);
     assert!(!preserve_receiver_mean(&src, &mut v, &guide, &normals));
     assert_eq!(original, v);
+}
+
+#[test]
+fn mean_check_varies_continuously_with_frame_size() {
+    fn result(len: usize) -> f32 {
+        let guide = vec![[0.43; 3]; len];
+        let raw = vec![[1.; 3]; len];
+        let mut filtered = vec![[0.98; 3]; len];
+        let changed = preserve_receiver_mean(&raw, &mut filtered, &guide, &guide);
+        if len == 0 {
+            assert!(!changed);
+            return 0.;
+        }
+        filtered[0][0]
+    }
+    assert_eq!(result(0), 0.);
+    assert_eq!(result(1), 0.98);
+    assert!((result(2048) - 0.99).abs() < 1e-6);
+    assert!((result(4095) - result(4096)).abs() < 1e-6);
+    assert!((result(4096) - 1.).abs() < 1e-6);
+    assert_eq!(result(4096), result(4097));
 }
 
 #[allow(clippy::too_many_arguments)]
