@@ -2899,6 +2899,7 @@ fn trace_path<const SPLIT: bool>(
                                         tp,
                                         c_lt,
                                         maxc(sigma_t) > 0. && !volume::inside(camera_origin, b.center, b.size),
+                                        sigma_t,
                                     );
                                 } else if let Some(b) = medium {
                                     c_lt = volume::volume_lamp(b, o, d, t, tp, c_lt);
