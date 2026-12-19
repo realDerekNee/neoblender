@@ -121,6 +121,8 @@ def setup(s, v):
         kind = q["type"]
         light = bpy.data.lights.new(item["id"], kind.upper())
         obj = add(light)
+        if hasattr(light, "normalize"):
+            light.normalize = True
         light.color = item["color"]
         light.energy = item["energy"] * (1 if kind == "sun" else unit**2)
         if kind == "sun":
@@ -129,6 +131,7 @@ def setup(s, v):
         else:
             obj.location = Vector(q["position"]) * unit
             if kind == "point":
+                light.use_soft_falloff = True
                 light.shadow_soft_size = q["radius"] * unit
             elif kind == "area":
                 light.shape = "RECTANGLE"

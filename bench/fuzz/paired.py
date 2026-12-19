@@ -21,6 +21,9 @@ from scenes import frames, generate, hdr, FAMILIES
 import numpy as np
 
 LOCK = Path(os.environ.get("NB_BENCH_LOCK", "/Users/dereknee/Documents/flowith-space/.gpu-bench.lock"))
+sys.path.insert(0, str(HERE.parent / "core"))
+import quiet
+quiet.LOCK = LOCK
 BLENDER = os.environ.get("BLENDER", "/Applications/Blender.app/Contents/MacOS/Blender")
 PROFILE = dict(**BASE, **PROFILES["physics"])
 
@@ -41,7 +44,8 @@ def lease():
         print("queued", time.ctime(), flush=True)
         pid = str(os.getpid())
         while sp.call(["shlock", "-f", str(LOCK), "-p", pid]):
-            time.sleep(.25)
+            if LOCK.exists():
+                quiet.wait_for_slot()
         try:
             print("leased", time.ctime(), flush=True)
             yield
@@ -80,8 +84,18 @@ def run(out, binaries, *, device="metal", cycles=True):
         env.update(NB_RENDER_CORE="1", NB_WAVEFRONT="1")
     cmd = [BLENDER, "-b", "--factory-startup", "--python-exit-code", "2", "-P",
            str(HERE/"reference.py"), "--", str(out/"plan.json")]
+    sss = any(o.get("node") == "sss" for v in json.loads((out/"recipes.json").read_text()).values()
+              for o in v["objects"].values())
+    for b in binaries:
+        if not b.isidentifier() or not b.isascii():
+            raise ValueError(b)
+        if sss and (device != "metal" or not (AUDIT/(b+".sss")).exists()
+                    or (AUDIT/(b+".sss")).read_text() != (AUDIT/(b+".sha")).read_text()):
+            raise ValueError("SSS requires an extended Metal probe")
     if cycles:
         (out/"reference.sha").write_text(digest(HERE/"reference.py"))
+    elif (out/"reference.sha").read_text() != digest(HERE/"reference.py"):
+        raise ValueError("Cycles source changed")
     for b in binaries:
         dest = out/b
         dest.mkdir()
@@ -90,6 +104,10 @@ def run(out, binaries, *, device="metal", cycles=True):
     with lease(), contextlib.ExitStack() as stack:
         def stream(path):
             return stack.enter_context(path.open("w"))
+        if any(digest(AUDIT/b) != json.loads((out/b/"source.json").read_text())["binary"] for b in binaries):
+            raise ValueError("probe changed in queue")
+        if digest(HERE/"reference.py") != (out/"reference.sha").read_text():
+            raise ValueError("reference changed in queue")
         proc = sp.Popen(cmd, stdout=stream(out/"cycles.log"), stderr=sp.STDOUT, env=env) if cycles else None
         try:
             for b in binaries:

@@ -150,7 +150,7 @@ def generate(index, seed=61743, family=None, minimal=False):
     else:
         obs = dict(floor=plane(0., mat(color(rng)), -4, 4, -4, 4))
         shape = rng.choice(("box", "slab", "diamond"))
-        z = rng.uniform(.12, .45) if shape == "slab" else rng.uniform(.65, 1.35)
+        z = rng.uniform(.12, .45) if shape == "slab" else rng.uniform(.72, 1.35)
         main = block(-.58, -.47, .005, .58, .47, z, mat())
         if shape == "diamond":
             main = dict(vertices=[[0,0,z], [0,0,.005], [.72,0,z/2], [0,.72,z/2], [-.72,0,z/2], [0,-.72,z/2]],
