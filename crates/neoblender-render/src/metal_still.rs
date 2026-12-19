@@ -103,7 +103,22 @@ impl Attempt {
 
     pub fn wait(&self, cb: &Command, stage: &str, index: usize) -> Result<(), String> {
         cb.waitUntilCompleted();
+        self.check_result(cb, stage, index)
+    }
+
+    fn check_result(&self, cb: &Command, stage: &str, index: usize) -> Result<(), String> {
         if cb.status() != Status::Completed {
+            // Failed submissions need not have all four timestamps. A
+            // zero means unavailable. Do not infer GPU time from CPU wait.
+            if self.core {
+                eprintln!(
+                    "nb: Metal failure {stage} command {index}, host seconds kernel [{:.6},{:.6}] gpu [{:.6},{:.6}]",
+                    cb.kernelStartTime(),
+                    cb.kernelEndTime(),
+                    cb.GPUStartTime(),
+                    cb.GPUEndTime()
+                );
+            }
             let error = cb.error();
             if let Some(e) = &error {
                 // Only print Metal's encoder report, never arbitrary userInfo.
@@ -206,6 +221,7 @@ pub(super) struct Passes<'a> {
     attempt: &'a Attempt,
     keep: bool,
     pacing: Option<Pacing>,
+    limit: usize,
     last_yield: Instant,
     pub yields: usize,
     checked: usize,
@@ -215,10 +231,12 @@ pub(super) struct Passes<'a> {
 
 impl<'a> Passes<'a> {
     pub fn new(attempt: &'a Attempt, keep: bool, reference: bool, recovering: bool) -> Self {
+        let pacing = Pacing::new(reference, recovering || attempt.serial);
         Self {
             attempt,
             keep,
-            pacing: Pacing::new(reference, recovering || attempt.serial),
+            pacing,
+            limit: pacing.map_or(3, |p| p.inflight),
             last_yield: Instant::now(),
             yields: 0,
             checked: 0,
@@ -227,10 +245,16 @@ impl<'a> Passes<'a> {
         }
     }
 
+    // Keep at most one outstanding trace in a diagnostic run. Metal may
+    // label the first reported encoder Affected even when a different
+    // command is responsible. Remove that ambiguity within this render.
+    pub fn isolate(&mut self) {
+        self.limit = 1;
+    }
+
     pub fn submitted(&mut self, cb: Command) -> Result<(), String> {
         self.commands.push(cb);
-        let limit = self.pacing.map_or(3, |p| p.inflight);
-        if self.attempt.core && self.commands.len() - self.checked >= limit {
+        if self.attempt.core && self.commands.len() - self.checked >= self.limit {
             self.finish()?;
             if let Some(gap) = self.pacing.and_then(|p| p.pause(self.last_yield.elapsed())) {
                 std::thread::sleep(gap);
@@ -245,9 +269,28 @@ impl<'a> Passes<'a> {
         if self.commands.is_empty() && self.total == 0 {
             return Err("no samples".into());
         }
+        // The first failure can be a victim. Report every failed
+        // command before releasing the leases. A permanent second
+        // failure must not be masked by a transient first one.
+        let mut errors = Vec::new();
+        let mut transient = true;
         for cb in &self.commands[self.checked..] {
             self.total += 1;
-            self.attempt.wait(cb, "trace", self.total)?;
+            cb.waitUntilCompleted();
+            // Keep injected failures scoped to one per attempt.
+            #[cfg(test)]
+            if !errors.is_empty() && cb.status() == Status::Completed {
+                continue;
+            }
+            if let Err(message) = self.attempt.check_result(cb, "trace", self.total) {
+                transient &= self.attempt.transient.get();
+                errors.push(message);
+            }
+        }
+        if !errors.is_empty() {
+            self.checked = self.commands.len();
+            self.attempt.transient.set(transient);
+            return Err(errors.join(" | "));
         }
         if !self.keep {
             self.commands.clear();

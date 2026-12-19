@@ -309,7 +309,10 @@ def main(args):
                                         pass
                             if reason == "Metal retry":
                                 for line in diagnostics.splitlines():
-                                    if "Metal retry" in line or "Metal encoder status" in line:
+                                    if any(
+                                        key in line
+                                        for key in ("Metal retry", "Metal encoder status", "Metal failure")
+                                    ):
                                         print(line[:1024], file=sys.stderr)
                             print("DISCARD", reason, diagnostics[-500:], file=sys.stderr)
                             return 76 if stop_on_reset else 75

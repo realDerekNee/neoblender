@@ -2578,6 +2578,9 @@ fn render_attempt(
     progress.backed_off |= attempt.recovering();
     let reference = core && spp >= 1024 && adaptive.is_none() && plan.is_none();
     let mut passes = Passes::new(attempt, dbg || profile_passes, reference, progress.backed_off);
+    if details.is_some() {
+        passes.isolate();
+    }
     let mut pass_labels = Vec::new();
     let batch;
     let mut s0 = progress.start;
