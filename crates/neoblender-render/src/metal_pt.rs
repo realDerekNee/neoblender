@@ -463,6 +463,7 @@ struct Params {
     packed_refine: u32,
     replay_stride_minus_one: u32,
     replay_offset: u32,
+    glass_guide: [f32; 4],
 }
 
 /// Convert f32 to IEEE 754 binary16 (half-precision float) for compact GPU vertex normals.
@@ -684,7 +685,7 @@ struct MeshL {
     le: [f32; 4],
 }
 
-const _: () = assert!(std::mem::size_of::<Params>() == 368);
+const _: () = assert!(std::mem::size_of::<Params>() == 384);
 const _: () = assert!(std::mem::size_of::<TriG>() == 48);
 const _: () = assert!(std::mem::size_of::<MatG>() == 96);
 const _: () = assert!(std::mem::size_of::<LightG>() == 96);
@@ -1225,7 +1226,7 @@ fn system_default_device() -> Option<Retained<ProtocolObject<dyn MTLDevice>>> {
 
 #[allow(clippy::const_is_empty)] // Build script emits an empty sentinel when the Metal CLI is unavailable.
 fn load_precompiled_library(dev: &ProtocolObject<dyn MTLDevice>) -> Option<Retained<ProtocolObject<dyn MTLLibrary>>> {
-    if PRECOMPILED_LIB.is_empty() || neoblender_ir::envvar::var_os("METAL_SAFE_MATH").is_some() {
+    if crate::pathtracer::physics_unclamped() || PRECOMPILED_LIB.is_empty() || neoblender_ir::envvar::var_os("METAL_SAFE_MATH").is_some() {
         return None;
     }
     let home = std::env::var("HOME").ok()?;
@@ -1258,7 +1259,12 @@ fn init() -> Result<Gpu, String> {
         } else {
             opts.setMathMode(MTLMathMode::Fast);
         }
-        dev.newLibraryWithSource_options_error(&NSString::from_str(SRC), Some(&opts))
+        let src = format!(
+            "#define NB_REF {}\n#define NB_UNCLAMPED {}\n{SRC}",
+            u8::from(crate::pathtracer::physics_reference()),
+            u8::from(crate::pathtracer::physics_unclamped()),
+        );
+        dev.newLibraryWithSource_options_error(&NSString::from_str(&src), Some(&opts))
             .map_err(|e| format!("Metal compile failed: {}", e.localizedDescription()))?
     };
     let queue = dev.newCommandQueue().ok_or("no command queue")?;
@@ -1952,6 +1958,7 @@ pub(crate) fn render(
 
     lap("upload", tp);
     let tp = std::time::Instant::now();
+    let glass_guide = if crate::pathtracer::physics_reference() { ls.mirror_plane } else { [0.; 4] };
     let mut params = Params {
         width: w,
         height: h,
@@ -1995,6 +2002,7 @@ pub(crate) fn render(
         ),
         mesh_sphere: v4(ls.mesh_center, ls.mesh_radius),
         light_irrad: [ls.env_irrad, ls.mesh_power, 0.0, 0.0],
+        glass_guide,
         ..Default::default()
     };
 
@@ -3114,6 +3122,7 @@ pub(crate) struct GpuAnimSession {
     raster_lighting: [f32; 4],
     mesh_sphere: [f32; 4],
     light_irrad: [f32; 4],
+    mirror_plane: [f32; 4],
     n_sel: u32,
     max_bounce: u32,
     fog_color: [f32; 3],
@@ -3554,6 +3563,7 @@ impl GpuAnimSession {
             ),
             mesh_sphere: v4(ls.mesh_center, ls.mesh_radius),
             light_irrad: [ls.env_irrad, ls.mesh_power, 0.0, 0.0],
+            mirror_plane: ls.mirror_plane,
             n_sel: ls.sel_pdf.len() as u32,
             max_bounce: ctx.max_bounce,
             fog_color: ctx.fog_color,
@@ -3892,6 +3902,7 @@ impl GpuAnimSession {
             packed_refine: 0,
             replay_stride_minus_one: 0,
             replay_offset: 0,
+            glass_guide: if crate::pathtracer::physics_reference() { self.mirror_plane } else { [0.; 4] },
         }
     }
 
