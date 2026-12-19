@@ -29,13 +29,20 @@ inline bool same_surface(PathPacket a,PathPacket b){
 // Reconstruct each subpixel before the sensor footprint. The light-path
 // suffix is a separate Monte Carlo estimate, including zeros for paths
 // whose first event was diffuse. Never normalize by glossy successes only.
-kernel void integrate_paths(constant Batch &p [[buffer(0)]],
-        device const PathPacket *ring [[buffer(1)]],
-        device PathEstimate *out [[buffer(2)]], uint2 xy [[thread_position_in_grid]]){
+inline PathPacket choose_sheet(device const PathPacket *buf,uint idx,uint n,
+        bool layered,PathPacket center){
+    PathPacket a=buf[idx];
+    if(layered && !same_surface(a,center) && buf[n+idx].geometry.w!=0.h)return buf[n+idx];
+    return a;
+}
+inline PathEstimate gather_sheet(constant Batch &p,device const PathPacket *ring,
+        uint2 xy,uint layer){
     uint2 sz=p.post.size.xy*2u;
     uint n=sz.x*sz.y,i=xy.y*sz.x+xy.x;
     uint t=p.span.z;
-    PathPacket center=ring[(t%p.span.w)*n+i];
+    bool layered=(p.post.flags.x&8192u)!=0u;
+    uint stride=layered?2u*n:n;
+    PathPacket center=ring[(t%p.span.w)*stride+i+layer*n];
     float3 a=float3(center.surface.xyz),b=float3(center.secondary.xyz);
     float3 alb=float3(center.albedo.xyz),normal=float3(center.normal.xyz);
     float sum_a=1.f, sum_b=1.f;
@@ -55,7 +62,7 @@ kernel void integrate_paths(constant Batch &p [[buffer(0)]],
         if(local)break;
         if(j==t)continue;
         uint slot=j%p.span.w;
-        device const PathPacket *buf=ring+n*slot;
+        device const PathPacket *buf=ring+stride*slot;
         Camera c=p.cameras[slot];
         float3 v=x-c.eye.xyz;
         float expected=length(v);
@@ -67,7 +74,7 @@ kernel void integrate_paths(constant Batch &p [[buffer(0)]],
             for(uint k=0;k<4;k++){
                 uint2 uv=uint2(k&1u,k>>1u);
                 uint2 pos=uint2(corner)+uv;
-                PathPacket q=buf[pos.y*sz.x+pos.x];
+                PathPacket q=choose_sheet(buf,pos.y*sz.x+pos.x,n,layered,center);
                 if(!same_surface(q,center))continue;
                 float delta=abs(float(q.surface.w)-expected)/max(expected,1.e-6f);
                 float weight=tap_weight(f,uv)*(1.f-smoothstep(.002f,.014f,delta));
@@ -96,7 +103,7 @@ kernel void integrate_paths(constant Batch &p [[buffer(0)]],
         for(uint k=0;k<4;k++){
             uint2 uv=uint2(k&1u,k>>1u);
             uint2 pos=uint2(corner)+uv;
-            PathPacket q=buf[pos.y*sz.x+pos.x];
+            PathPacket q=choose_sheet(buf,pos.y*sz.x+pos.x,n,layered,center);
             if(!same_surface(q,center))continue;
             float delta=abs(float(q.surface.w)-target)/max(target,1.e-6f);
             float agreement=dot(float3(q.geometry.xyz),gn);
@@ -127,6 +134,20 @@ kernel void integrate_paths(constant Batch &p [[buffer(0)]],
         e.rgb.xyz*=scale;
         e.albedo.xyz*=scale;
         e.normal.xyz*=scale;
+    }
+    return e;
+}
+kernel void integrate_paths(constant Batch &p [[buffer(0)]],
+        device const PathPacket *ring [[buffer(1)]],
+        device PathEstimate *out [[buffer(2)]], uint2 xy [[thread_position_in_grid]]){
+    uint2 sz=p.post.size.xy*2u;
+    uint n=sz.x*sz.y,i=xy.y*sz.x+xy.x;
+    PathEstimate e=gather_sheet(p,ring,xy,0u);
+    if((p.post.flags.x&8192u) && ring[(p.span.z%p.span.w)*2u*n+i+n].geometry.w!=0.h){
+        PathEstimate b=gather_sheet(p,ring,xy,1u);
+        e.rgb.xyz+=b.rgb.xyz;
+        e.albedo.xyz+=b.albedo.xyz;
+        e.normal.xyz+=b.normal.xyz;
     }
     out[i]=e;
 }

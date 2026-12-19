@@ -4253,6 +4253,7 @@ kernel void transport_visibility(primitive_acceleration_structure accel [[buffer
     float3 d=film_beam(P,(float2(pixel)+.5f)/film_size(P));
     HitG first=closest_hit_hw(A,c,P.eye.xyz,d);
     uint id=sheet_id(c,first);
+    bool polished=false;
     if(first.hit && !(P.guide_mode&2048u)){
         TriG g=tris[first.tri];
         device const MatG &m=mats[g.mat];
@@ -4273,8 +4274,10 @@ kernel void transport_visibility(primitive_acceleration_structure accel [[buffer
             float3 point=P.eye.xyz+first.t*d;
             HitG other=closest_hit_hw(A,c,offset_ray(point,ng),reflect(d,n));
             id=hash_combine(id,sheet_id(c,other));
+            polished=true;
         }
     }
+    if(P.guide_mode&8192u)id=(id&0x7fffffffu)|(uint(polished)<<31u);
     grid[pixel.y*P.film_w+pixel.x]=id;
 }
 
@@ -4284,10 +4287,11 @@ kernel void transport_visibility(primitive_acceleration_structure accel [[buffer
 struct Layers {
     float2 pos[2];
     float fraction;
+    bool sharp;
 };
 inline Layers optical_layers(constant Params &P,constant FootprintFilter &F,
-        device const uint *grid,uint2 px,uint lane) {
-    bool pair=P.sample_count==1u;
+        device const uint *grid,uint2 px,uint lane,uint salt,bool count_only) {
+    bool pair=P.sample_count==1u && !(P.guide_mode&8192u);
     uint side=lane&1u, row=pair?0u:(lane>>1u);
     int axis=int(F.cells), span=axis*3/2;
     int2 dims=int2(P.film_w,P.film_h)*(axis/2);
@@ -4299,6 +4303,7 @@ inline Layers optical_layers(constant Params &P,constant FootprintFilter &F,
     Layers result;
     result.pos[0]=result.pos[1]=float2(0.f);
     result.fraction=1.f;
+    result.sharp=(key>>31u)!=0u;
     for(int y=0;y<(pair?2*span:span);y++){
         int iy=pair?(y<span?y:2*span-1-y):y;
         int py=pair?mid.y+y-span:start.y+y*step.y;
@@ -4307,12 +4312,17 @@ inline Layers optical_layers(constant Params &P,constant FootprintFilter &F,
         for(int x=0;x<span;x++){
             int dx=start.x+x*step.x;
             uint k=grid[scan+clamp(dx,0,dims.x-1)];
-            if(k!=key)other+=F.mass[x]*wy;
+            float part=F.mass[x]*wy;
+            if(k!=key)other+=part;
+            if(part>.01f && (k>>31u))result.sharp=true;
         }
     }
-    if(other<.0005f||other>.9995f)return result;
+    float epsilon=(P.guide_mode&8192u)?.004f:.0005f;
+    if(other<epsilon||other>1.f-epsilon)return result;
     result.fraction=1.f-other;
+    if(count_only)return result;
     uint seed=hash_combine(px.y*P.film_w+px.x,hash_combine(P.seed,pair?side:lane));
+    if(salt)seed=hash_combine(seed,salt);
     float2 target=float2(1.f-other,other)*float2(to_unit(hash_u32(seed)),to_unit(hash_u32(seed+1u)));
     for(int y=0;y<(pair?2*span:span);y++){
         int iy=pair?(y<span?y:2*span-1-y):y;
@@ -4328,6 +4338,30 @@ inline Layers optical_layers(constant Params &P,constant FootprintFilter &F,
         }
     }
     return result;
+}
+
+// At most two entries per quadrant. The queues contain disjoint light-path
+// integrals, not correction pixels. Binning equal path counts avoids making
+// each SIMD group wait for the longest specular chain.
+kernel void transport_bins(constant Params &P [[buffer(1)]],
+        device const uint *grid [[buffer(20)]],constant FootprintFilter &F [[buffer(21)]],
+        device uint *jobs [[buffer(22)]],device atomic_uint *counts [[buffer(28)]],
+        uint2 gid [[thread_position_in_grid]]){
+    uint2 xy=film_px(P,gid);
+    uint n=P.film_w*P.film_h;
+    uint sid=(xy.x&1u)+2u*(xy.y&1u);
+    uint id=xy.y*P.film_w+xy.x;
+    Layers l=optical_layers(P,F,grid,xy/2u,sid,0u,true);
+    bool mixed=l.fraction<1.f;
+    bool sharp=l.sharp;
+    uint bin=uint(sharp)+uint(mixed);
+    uint a=atomic_fetch_add_explicit(counts+bin,1u,memory_order_relaxed);
+    jobs[bin*2u*n+a]=id;
+    if(mixed){
+        uint k=sharp?2u:1u;
+        uint b=atomic_fetch_add_explicit(counts+k,1u,memory_order_relaxed);
+        jobs[k*2u*n+b]=id|0x80000000u;
+    }
 }
 
 kernel void transport_paths(primitive_acceleration_structure accel [[buffer(0)]],
@@ -4357,6 +4391,7 @@ kernel void transport_paths(primitive_acceleration_structure accel [[buffer(0)]]
                    device const uint *partners [[buffer(30)]],
                    device const uint *grid [[buffer(20)]],
                    constant FootprintFilter &F [[buffer(21)]],
+                   device const uint *jobs [[buffer(22)]],
                    device PathPacket *packets [[buffer(14)]],
                    uint2 gid [[thread_position_in_grid]]) {
     if (gid.x >= P.width || gid.y >= P.height) return;
@@ -4371,6 +4406,14 @@ kernel void transport_paths(primitive_acceleration_structure accel [[buffer(0)]]
     A.opaque = accel; A.transp = taccel;
 
     uint2 xy=film_px(P,gid);
+    bool separate=(P.guide_mode&8192u)!=0u;
+    uint extra=0u;
+    if(separate){
+        uint job=jobs[P.sample_start+gid.y*P.width+gid.x];
+        extra=job>>31u;
+        uint index=job&0x7fffffffu;
+        xy=uint2(index%P.film_w,index/P.film_w);
+    }
     float2 uv=(float2(xy)+.5f)/film_size(P);
     float3 eye=P.eye.xyz;
     float3 d=safe_normalize(P.fwd.xyz+P.right.xyz*((2.f*uv.x-1.f)*P.half_w)
@@ -4387,7 +4430,7 @@ kernel void transport_paths(primitive_acceleration_structure accel [[buffer(0)]]
     bool cells=P.guide_mode&1024u;
     Layers layers;
     layers.fraction=1.f;
-    if(cells)layers=optical_layers(P,F,grid,native,stratum);
+    if(cells)layers=optical_layers(P,F,grid,native,stratum,0u,false);
     bool mixed=layers.fraction<1.f;
     float amplitude=1.f;
     for(uint k=0;k<P.sample_count;k++){
@@ -4398,7 +4441,7 @@ kernel void transport_paths(primitive_acceleration_structure accel [[buffer(0)]]
             // original sample index travels with the camera ray, so the
             // path dimensions retain their digital stratification.
             for(uint j=0;j<4;j++){
-                s=sampler_new(native.x,native.y,P.seed,k*4u+j);
+                s=sampler_new(native.x,native.y,P.seed+extra*0x6d2b79f5u,k*4u+j);
                 uc=next4(s,sobol_t);
                 if((uint(uc.x>=.5f)+2u*uint(uc.y>=.5f))==stratum)break;
             }
@@ -4409,10 +4452,12 @@ kernel void transport_paths(primitive_acceleration_structure accel [[buffer(0)]]
         }
         float weight=1.f;
         if(mixed) {
-            uint index=P.sample_count==1u?stratum/2u:k;
+            if(separate && k>0u)layers=optical_layers(P,F,grid,native,stratum,k,false);
+            uint index=separate?extra:(P.sample_count==1u?stratum/2u:k);
             d=film_beam(P,layers.pos[index]/native_size);
             weight=2.f*(index==0u?layers.fraction:1.f-layers.fraction);
-            if(P.sample_count==1u){amplitude=weight;weight=1.f;}
+            if(separate){amplitude=weight*.5f;weight=1.f;}
+            else if(P.sample_count==1u){amplitude=weight;weight=1.f;}
         }
         PathState st;
         path_init(st,eye,d);
@@ -4458,7 +4503,10 @@ kernel void transport_paths(primitive_acceleration_structure accel [[buffer(0)]]
     out.albedo=half4(path_rgb(alb*inv),as_type<half>(ushort(material)));
     // A still-open AOV is supplied by a later surface.
     out.normal=half4(path_rgb(nrm*inv),follow?-1.h:half(rough));
-    if(mixed)out.normal.w=-2.h;
+    if(mixed && !separate)out.normal.w=-2.h;
     out.geometry=half4(half3(n),cells?half(glass?amplitude:-amplitude):(glass?1.h:0.h));
-    packets[xy.y*P.film_w+xy.x]=out;
+    uint index=xy.y*P.film_w+xy.x;
+    uint plane=P.film_w*P.film_h;
+    packets[index+extra*plane]=out;
+    if(separate && !mixed && !extra)packets[index+plane].geometry.w=0.h;
 }

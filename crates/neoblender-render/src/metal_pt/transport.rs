@@ -35,6 +35,11 @@ impl FootprintFilter {
 
 pub(crate) struct Trace {
     visibility: Option<Pso>,
+    classify: Option<Pso>,
+    queue: Buffer,
+    counts: Buffer,
+    planes: usize,
+    pub(crate) bins: [usize; 4],
     filter: FootprintFilter,
     grid: Buffer,
     pub(crate) visibility_seconds: f64,
@@ -72,7 +77,23 @@ impl Trace {
             None
         };
         let filter = FootprintFilter::new(if mode & 4096 != 0 { 2 } else { 4 });
-        let bytes = size[0] as usize * size[1] as usize * PACKET_BYTES * slots;
+        let classify = if mode & 8192 != 0 {
+            Some(g.make_plain_pso("transport_bins")?)
+        } else {
+            None
+        };
+        let planes = if classify.is_some() { 2 } else { 1 };
+        let job_bytes = if planes == 2 {
+            size[0] as usize * size[1] as usize * 2 * 3 * 4
+        } else {
+            4
+        };
+        let queue = g
+            .dev
+            .newBufferWithLength_options(job_bytes, MTLResourceOptions::StorageModePrivate)
+            .ok_or("optical queues")?;
+        let counts = buf_with(&g.dev, &[0u32; 3]).ok_or("optical counts")?;
+        let bytes = size[0] as usize * size[1] as usize * PACKET_BYTES * slots * planes;
         if bytes > g.dev.maxBufferLength() {
             return Err("transport ring exceeds Metal buffer limit".into());
         }
@@ -91,6 +112,11 @@ impl Trace {
             .ok_or("optical grid allocation")?;
         Ok(Self {
             visibility,
+            classify,
+            queue,
+            counts,
+            planes,
+            bins: [0; 4],
             filter,
             grid,
             visibility_seconds: 0.,
@@ -110,21 +136,56 @@ impl Trace {
         count: u32,
     ) -> Result<(), String> {
         let [full_w, full_h] = self.size;
-        let offset = time % self.slots * (full_w as usize * full_h as usize * PACKET_BYTES);
+        let pixels = full_w as usize * full_h as usize;
+        let offset = time % self.slots * pixels * PACKET_BYTES * self.planes;
         let g = s.g;
         let opaque = s.group_slot[0].or(s.group_slot[1]).ok_or("empty transport scene")?;
         let mask = s.group_slot[1].unwrap_or(opaque);
         self.visibility_seconds = 0.;
-        for visibility in [true, false] {
+        self.bins = [0; 4];
+        let separate = self.classify.is_some();
+        for pass in 0usize..if separate { 5 } else { 3 } {
+            let visibility = pass == 0;
+            let classify = pass == 1;
+            let b = pass.saturating_sub(2usize);
             let pso = if visibility {
                 let Some(ps) = self.visibility.as_ref() else { continue };
+                ps
+            } else if classify {
+                let Some(ps) = self.classify.as_ref() else { continue };
+                // SAFETY: previous commands completed before this shared counter is cleared.
+                unsafe {
+                    std::ptr::write_bytes(self.counts.contents().as_ptr().cast::<u32>(), 0, 3);
+                }
                 ps
             } else {
                 &self.pso
             };
+            let queued = separate && pass >= 2;
+            let count = if queued {
+                let scale = if self.mode & 16384 != 0 {
+                    [1, 4, 8][b]
+                } else {
+                    [1, 2, 4][b]
+                };
+                count * scale
+            } else {
+                count
+            };
             let begin = std::time::Instant::now();
             let scale = if visibility { self.filter.cells / 2 } else { 1 };
-            let [w, h] = [full_w * scale, full_h * scale];
+            let entries = if queued { self.bins[b] } else { pixels };
+            if entries == 0 {
+                continue;
+            }
+            if pass >= 2 {
+                self.bins[3] += entries * count as usize;
+            }
+            let [w, h] = if queued {
+                [entries as u32, 1]
+            } else {
+                [full_w * scale, full_h * scale]
+            };
             let mut commands = TraceCommands::default();
             // Split scanlines to keep the maximum number of paths in a command
             // bounded. Every command sees the original film coordinates.
@@ -133,18 +194,22 @@ impl Trace {
             } else {
                 (1_600_000 / (count * w)).max(1)
             };
-            for y in (0..h).step_by(rows as usize) {
+            let (span, step) = if queued { (w, 1_600_000 / count) } else { (h, rows) };
+            for start in (0..span).step_by(step as usize) {
                 let win = Window {
                     x: 0,
-                    y,
-                    w,
-                    h: rows.min(h - y),
-                    film_w: w,
-                    film_h: h,
+                    y: if queued { 0 } else { start },
+                    w: if queued { step.min(w - start) } else { w },
+                    h: if queued { 1 } else { rows.min(h - start) },
+                    film_w: if queued { full_w } else { w },
+                    film_h: if queued { full_h } else { h },
                 };
                 let seed = 15401u32.wrapping_add((time as u32).wrapping_mul(7919));
                 let mut params = s.animation_params(cam, None, win, 0, count, count, seed, 0.);
                 params.guide_mode = self.mode;
+                if queued {
+                    params.sample_start = (2 * b * pixels) as u32 + start;
+                }
                 if self.mode & 16 != 0 {
                     params.pixel_spread *= 2.;
                 }
@@ -180,6 +245,10 @@ impl Trace {
                     }
                     enc.setBuffer_offset_atIndex(Some(&self.grid), 0, 20);
                     if !visibility {
+                        enc.setBuffer_offset_atIndex(Some(&self.queue), 0, 22);
+                        if classify {
+                            enc.setBuffer_offset_atIndex(Some(&self.counts), 0, 28);
+                        }
                         enc.setBuffer_offset_atIndex(Some(&self.ring), offset, 14);
                         enc.setBytes_length_atIndex(
                             NonNull::from(&self.filter).cast(),
@@ -201,13 +270,13 @@ impl Trace {
                 }
                 enc.dispatchThreads_threadsPerThreadgroup(
                     MTLSize {
-                        width: w as usize,
+                        width: win.w as usize,
                         height: win.h as usize,
                         depth: 1,
                     },
                     MTLSize {
-                        width: 8,
-                        height: 8,
+                        width: if queued { 64 } else { 8 },
+                        height: if queued { 1 } else { 8 },
                         depth: 1,
                     },
                 );
@@ -217,8 +286,20 @@ impl Trace {
             }
             commands.wait_checked()?;
             s.profile_trace(&commands);
-            if visibility {
-                self.visibility_seconds = begin.elapsed().as_secs_f64();
+            if visibility || classify {
+                self.visibility_seconds += begin.elapsed().as_secs_f64();
+            }
+            if classify {
+                // SAFETY: all writes have completed. Three u32 counters, each
+                // queue can contain no more than two entries per quadrant.
+                let result = unsafe { std::slice::from_raw_parts(self.counts.contents().as_ptr().cast::<u32>(), 3) };
+                for (dst, &v) in self.bins.iter_mut().zip(result) {
+                    *dst = v as usize;
+                }
+                let total: usize = self.bins[..3].iter().sum();
+                if !(pixels..=2 * pixels).contains(&total) {
+                    return Err("invalid optical occupancy".into());
+                }
             }
         }
         Ok(())

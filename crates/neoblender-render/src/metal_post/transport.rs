@@ -24,6 +24,8 @@ const LOCAL_SPECULAR: u32 = 128;
 const UNFOLD: u32 = 256;
 const PHASES: u32 = 512;
 const LAYERS: u32 = 1024;
+const SEPARATE: u32 = 8192;
+const DENSE: u32 = 16384;
 const PRIMARY_ONLY: u32 = 2048;
 const COARSE: u32 = 4096;
 
@@ -59,6 +61,9 @@ impl Options {
             "layers" => HOLD | LAYERS,
             "direct" => HOLD | LAYERS | PRIMARY_ONLY,
             "coarse" => HOLD | LAYERS | COARSE,
+            "sheets" => HOLD | LAYERS | SEPARATE,
+            "dense" => HOLD | LAYERS | SEPARATE | DENSE,
+            "planes" => HOLD | LAYERS | SEPARATE | PRIMARY_ONLY,
             "fresh" => HOLD | LOCAL_SPECULAR,
             "unfold" => COUPLED | UNFOLD,
             "phase" => PHASES | SPLIT | NEAREST | GUIDE_MOTION | LOCAL_SHARP,
@@ -230,6 +235,7 @@ pub(crate) fn render(
     let mut next = first;
     let mut times = Vec::new();
     let mut geometry = Vec::new();
+    let mut distribution = Vec::new();
     let mut outputs = Vec::new();
     let mut nn_ms = 0.;
     let setup = clock.elapsed().as_secs_f64();
@@ -257,6 +263,7 @@ pub(crate) fn render(
             trace.sample(gpu, &cam, next, samples / 4)?;
             times.push(t.elapsed().as_secs_f64());
             geometry.push(trace.visibility_seconds);
+            distribution.push(trace.bins);
             next += 1;
         }
         let t = Instant::now();
@@ -324,7 +331,7 @@ pub(crate) fn render(
     *stats = renderer.stats;
     eprintln!(
         "transport {}",
-        serde_json::json!({"start":first,"radius":radius,"setup":setup,"visibility_seconds":geometry,"path_seconds":times,"outputs":outputs,"packet_bytes":trace.ring.length(),"motion":motion})
+        serde_json::json!({"start":first,"radius":radius,"setup":setup,"bins":distribution,"visibility_seconds":geometry,"path_seconds":times,"outputs":outputs,"packet_bytes":trace.ring.length(),"motion":motion})
     );
     Ok(())
 }
