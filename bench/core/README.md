@@ -272,3 +272,64 @@ done
 - 从 `cdc5ce4` 起，新后端对适用的长参考图自动选择波前。要求固定采样至少 1024 spp、无分层捕获、无纹理或体积等特殊要求，像素数与工作集预算都符合条件。既有 `NB_WAVEFRONT=0` 或 `1` 的优先级不变。诊断模式仅保留一条本地在途追踪命令，计时不要开。`product_split.py` 在小图验证波前和融合的差异，避免再触发全画幅 8192 spp 故障。
 - `b7a3477` 允许显式请求的短首批采样在常规收敛检查点超过上限时工作。需要 `NB_ADAPTIVE=auto` 或显式的正阈值。固定采样、关闭自适应、显式指定最小采样或未指定首批大小时不触发这个修正。
 - 第十九轮与第二十一轮使用相同的 12 → 144 spp 静帧设置。第二十一轮将构建更新到 `b7a3477` 并固定三个另选的种子 365、2027、7919，保留三张产品使用同一套配置的要求。第二十轮单独测场景特定预算。汇总规则是同一场景只要任一种子未达标，就隐藏对应加速比。用 `python3 bench/core/test_product_reports.py` 在干净检出直接核对已提交的门槛、计时和分派记录，无需 GPU。
+
+### 单帧着色、分区降噪和暗反射保护
+
+沿用上文的工作树、原始场景和参考图。所有实验默认关闭。使用与第 13 轮相同的 Studio 基准。现有的 `prev`、`round13/classic.csv` 和 `round13/cycles.csv` 用于选择对照参数。第 26 轮开始，两组对照均按原有设置重测。请保留原始回执和文件时间，避免在已有结果目录混入新配置。
+
+```sh
+set -e
+out=../../neoblender-renderer/core
+export NB_BENCH_STOP_ON_RESET=1
+for pair in fc9f485/v22 96c734e/v23 f962da5/v25 f962da5/v26 7dae0ff/v27 f2d5bd3/v28 c326be5/v29 90ad776/v31
+do
+  bash bench/core/build_products.sh "$out" "${pair%/*}" "${pair#*/}"
+done
+for mode in run score
+do
+  python3 bench/core/product_shading.py "$out" "$mode"
+  python3 bench/core/product_band.py "$out" "$mode" 1
+  python3 bench/core/product_ablate.py "$out" "$mode" 1 8
+  python3 bench/core/product_refine.py "$out" "$mode" v25 1 8 8_64_144 12_64_144 8_40_144 4_48_160 8_80_160 12_80_160
+done
+python3 bench/core/product_control.py "$out" round26
+export NB_BENCH_CONTROLS=round26
+for mode in run score
+do
+  python3 bench/core/product_recheck.py "$out" "$mode" round26 v27 1 8 12 0 144 365,2027,7919
+  python3 bench/core/product_refine.py "$out" "$mode" v27 1 8 8_64_144 8_80_144 12_64_144 8_80_160 12_80_160 12_0_144
+  python3 bench/core/product_refine.py "$out" "$mode" v28 1 16 8_64_144 8_80_160 12_80_160 12_0_144
+  python3 bench/core/product_recheck.py "$out" "$mode" round29 v29 1 16 12 80 160 365,2027,7919 4
+done
+python3 bench/core/product_dark.py "$out"
+python3 bench/core/product_metrics.py "$out" round22 round23 round24 round25 round26 round27 round28 round29
+python3 bench/core/mac_fault_windows.py "$out" round22 round23 round24 round25 round26 round27 round28 round29
+for stage in round26 round29
+do
+  python3 bench/core/product_budget.py "$out" "$stage"
+  python3 bench/core/product_chart.py "$out" "$stage"
+done
+```
+
+- 每次测量前和持锁后都检查进程。使用 `quiet.py` 兼容 flock 与 shlock。遇到 GPU 重试、驱动重置、其他渲染进程或锁变化，该次计时作废。只对刚产生的本机结果运行 `mac_fault_windows.py`。它读取当前系统日志保留期内的 GPU 错误和恢复时间，以最后一次拿锁至原始回执落盘为保守区间，输出 `recoveries.csv`。外部复制或时间改变后的回执不适用。没有记录不能证明设备绝对空闲。
+- `NB_CORE_LOBES=1` 仅改变可选后端的静帧波前材质分量布局。不要与依赖原紧排数组的焦散实验同开。v26 只在临时目录测试提前终止、法线复用和小光源表，未纳入渲染器。
+- `NB_CORE_ROI=4|8|16` 为静帧高质量 Metal OIDN 选择外侧横向降采样。4 和 8 是固定步幅，16 是对齐后自动选择步幅的上限。全图采样、曝光计算、主区域分辨率和输出画幅保持不变。小图、分区、无法安全压缩或网络失败时走全幅处理。
+- `NB_CORE_REFINE` 是首轮与总采样上限之间的第二个可选判断点。只有波前静帧、已启动 `NB_CORE_FOCUS` 时才有作用。透射范围和其附近暗倒影保持高样本数。`NB_CORE_EARLY_SPAN=1` 在有第二次判断的透射场景提前使用该投影范围。`NB_CORE_SURROUND=2|4|8` 只在纯不透明场景提前停止平坦、颜色与受光一致的暗部和亮部。基于样本的停止规则可能带来偏差，关闭自适应可保留固定采样。
+- `product_recheck.py` 固定三种子和设置，`shared.csv` 含全部单图，`budget.csv` 取种子中位数并拒绝为有失败样本的一组计算加速比。对比图和 `speed.csv` 展示首种子。通过时可额外运行 `python3 bench/core/product_overview.py "$out" round26` 生成整幅对比。第 22 至 25 轮需先取消 `NB_BENCH_CONTROLS`。离线局部分析用第 13 轮的 16 spp 原始线性颜色，仅用于定位，未输入任何一轮渲染。
+
+### 低风险 Metal 排查
+
+只回放已知的样本窗口。不要在共享桌面上反复跑触发过超时的整段高采样。
+
+```sh
+set -e
+out=../../neoblender-renderer/core
+bash bench/core/build_ring.sh
+python3 bench/core/ring_windows.py "$out"
+bash bench/core/build_products.sh "$out" 6a38360 encoders
+python3 bench/core/short_stage.py "$out"
+```
+
+- 钻戒只取 `fdc556b` 源码归档和 `17f802c` 场景接口。脚本只提交每批 3 或 7 spp 的 12 个小任务。高采样量的原测试及他人工作树均不在执行路径上。
+- 诊断仅供短任务。静帧波前使用 `NB_CORE_DIAGNOSTICS=encoders` 时，每批保留一个追踪命令，每一跳给求交、精确求交、着色、阴影和队列单独命名并申请编码器状态。`NB_CORE_DIAGNOSTICS=stages` 进一步在各阶段间等待 GPU 完成。两档都在故障后停止，不能用于测速。系统可能只返回 Affected，不能据此指认具体指令。
+- 只对原始本机回执运行 `python3 bench/core/mac_fault_windows.py "$out" round22`。额外的 320×180 诊断在 `round22/checks` 内，验证命令数量和 RGB 差异，不进入渲染速度统计。
