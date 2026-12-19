@@ -75,6 +75,57 @@ class ProductChecks(unittest.TestCase):
                     else:
                         self.assertEqual(float(value), round(control[s, engine] / t, 3))
 
+    def test_one_page_summary_has_all_subjects_and_no_speed_credit_for_misses(self):
+        summary = rows(32, "rounds22-32")
+        self.assertEqual(len(summary), 33)
+        self.assertEqual(
+            {(int(r["round"]), r["scene"]) for r in summary},
+            {(i, scene) for i in range(22, 33) for scene in targets},
+        )
+        for r in summary:
+            i, name = int(r["round"]), r["scene"]
+            repeated = (base / f"round{i}/budget.csv").exists()
+            source = rows(i, "shared" if repeated else "speed")
+            items = [v for v in source if v["scene"] == name and v["engine"] == "prototype"]
+            self.assertEqual(len(items), int(r["seeds"]))
+            self.assertEqual(sum(map(accepted, items)), int(r["passed"]))
+            ms = median(float(x["ms"]) for x in items)
+            self.assertEqual(ms, float(r["ms"]))
+            control = rows(26 if i >= 26 else 13, "controls")
+            for key in ("classic", "cycles"):
+                (c,) = [v for v in control if v["engine"] == key and v["scene"] == name]
+                self.assertEqual(float(c["ms"]), float(r[key + "_ms"]))
+                if all(map(accepted, items)):
+                    self.assertAlmostEqual(float(r["vs_" + key]), float(c["ms"]) / ms, places=5)
+                else:
+                    self.assertEqual(r["vs_" + key], "")
+
+    def test_split_decisions_match_actual_camera_path_counts(self):
+        for i in stages:
+            folder = base / f"round{i}"
+            if i < 33 or not (folder / "recipe.json").exists():
+                continue
+            settings = json.loads((folder / "recipe.json").read_text())
+            for a in rows(i, "allocation"):
+                prev, live, total = 0, 921600, 0
+                for field, percent in (
+                    ("dim", "dim_live_pct"),
+                    ("surround", "surround_live_pct"),
+                    ("pilot", "after_pilot_pct"),
+                    ("middle", "to_cap_pct"),
+                ):
+                    stop = settings.get("mid" if field == "middle" else field, 0)
+                    if field in ("dim", "surround") and a["scene"] == "perfume_glass":
+                        stop = 0
+                    self.assertEqual(int(a.get(field) or 0), stop)
+                    if stop:
+                        self.assertGreater(stop, prev)
+                        total += (stop - prev) * live
+                        live, prev = float(a[percent]) * 9216, stop
+                total += (settings["cap"] - prev) * live
+                # Percentages in allocation.csv are rounded to 0.001%.
+                self.assertAlmostEqual(total, int(a["paths"]), delta=4.609 * settings["cap"])
+
     def test_lease_and_recovery_windows(self):
         for stage in stages:
             if stage < 22:

@@ -29,7 +29,7 @@ if (d / "recipe.json").exists():
     recipe = json.loads((d / "recipe.json").read_text())
     mode = (
         "统一设置    "
-        + " → ".join(str(recipe[k]) for k in ("surround", "pilot", "mid", "cap") if recipe.get(k))
+        + " → ".join(str(recipe[k]) for k in ("dim", "surround", "pilot", "mid", "cap") if recipe.get(k))
         + " spp"
     )
 label(48, 55, "同画质单帧渲染", 42, white, True)

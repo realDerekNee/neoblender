@@ -38,7 +38,7 @@ def overview(stage):
     default = "三款产品完整画幅   /   逐场景选最快达标档"
     if (d / "recipe.json").exists():
         recipe = json.loads((d / "recipe.json").read_text())
-        steps = " → ".join(str(recipe[k]) for k in ("surround", "pilot", "mid", "cap") if recipe.get(k))
+        steps = " → ".join(str(recipe[k]) for k in ("dim", "surround", "pilot", "mid", "cap") if recipe.get(k))
         seed = recipe["seeds"][0]
         assert all(r["setting"] == f"shared{seed}" for r in best.values())
         default = f"三款产品完整画幅   /   统一 {steps} spp   /   种子 {seed}"
