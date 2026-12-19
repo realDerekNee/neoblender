@@ -9,7 +9,7 @@ static EVENTS: OnceLock<Mutex<BufWriter<std::fs::File>>> = OnceLock::new();
 pub(super) fn record(data: [f32; 24]) {
     if let Some(f) = EVENTS.get() {
         let mut out = f.lock().unwrap();
-        out.write_all(&data.map(f32::to_le_bytes).as_flattened()).unwrap();
+        out.write_all(data.map(f32::to_le_bytes).as_flattened()).unwrap();
     }
 }
 
@@ -41,4 +41,55 @@ fn forward_boundaries() {
     let n = std::fs::metadata(format!("{prefix}.rays")).unwrap().len();
     assert!(n > 0 && n % 96 == 0);
     println!("FORWARD {} {} {}", src, n / 96, opts.width * opts.height * opts.samples);
+}
+
+/// Replay a frozen stream from the previous commit, without resampling
+/// geometry or paths. Compare the per-ray results to replay.py separately.
+#[test]
+#[ignore = "requires CPU rays from the pre-change capture"]
+fn consume_forward_rays() {
+    let root = std::path::PathBuf::from(std::env::var("NB_EVENT_FOLDER").unwrap());
+    for file in std::fs::read_dir(&root).unwrap() {
+        let path = file.unwrap().path();
+        if path.extension().and_then(|s| s.to_str()) != Some("rays") {
+            continue;
+        }
+        let name = path.file_stem().unwrap();
+        let mut session = neoblender_dsl::SceneSession::new();
+        let src = std::path::Path::new("target/vol2/hero")
+            .join(name)
+            .join(name)
+            .with_extension("nb");
+        session
+            .eval_script(&std::fs::read_to_string(src).unwrap(), true)
+            .unwrap();
+        let env = &session.scene.environment;
+        let b = env.fog_box.as_ref().unwrap();
+        let mut writer = BufWriter::new(std::fs::File::create(path.with_extension("new")).unwrap());
+        let data = std::fs::read(&path).unwrap();
+        for row in data.chunks_exact(96) {
+            let vals: [f32; 24] =
+                std::array::from_fn(|j| f32::from_le_bytes(row[j * 4..j * 4 + 4].try_into().unwrap()));
+            let v = |j: usize| [vals[j], vals[j + 1], vals[j + 2]];
+            let bounce = vals[19] as u32;
+            let mut c = v(13);
+            if bounce > 1 && volume::roulette_depth(vals[20] > 0., bounce, vals[21] as u32) {
+                let sample = vals[23] == 0. && vals[22] < env.volume_bounces as f32 && bounce < 12;
+                c = volume::forward_emitter(
+                    b,
+                    v(0),
+                    v(3),
+                    vals[6],
+                    v(7),
+                    c,
+                    scale(env.fog_color, env.fog_density),
+                    sample,
+                );
+            }
+            let mut rgb = [0.; 3];
+            add_clamped(&mut rgb, c, bounce as i32 - 1);
+            writer.write_all(rgb.map(f32::to_le_bytes).as_flattened()).unwrap();
+        }
+        println!("FROZEN {name:?} {}", data.len() / 96);
+    }
 }

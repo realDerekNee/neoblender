@@ -50,7 +50,8 @@ cam("hero",pos=(0,-0.01,2),target=(0,0,0),lens=80)
             render_pathtrace_gpu_only(scene, &ev, &opts).unwrap()
         };
         assert_eq!(st.device, if cpu { "cpu" } else { "metal" });
-        img.save_png(std::path::Path::new(&format!("{prefix}-{name}.png"))).unwrap();
+        img.save_png(std::path::Path::new(&format!("{prefix}-{name}.png")))
+            .unwrap();
         let bytes = std::fs::read(format!("{prefix}.aov")).unwrap();
         assert_eq!(bytes.len(), 8 + 36 * 24 * 24);
         let mut mean = [0f64; 3];

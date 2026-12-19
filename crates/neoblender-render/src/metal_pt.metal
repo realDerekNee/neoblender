@@ -2395,60 +2395,6 @@ inline bool contains_medium(thread const Ctx &c,float3 p,bool liquid) {
     if(!FC_MESH_VOLUME)return true;
     return crossings(c.env_px+(liquid?P.liquid_offset:P.grid_offset),p,float3(1.f,.32117f,.16349f),0.f,INFINITY).inside;
 }
-// Cycles 5.3 performs roulette at intersect_closest when a lamp is
-// reached from inside an active volume. On non-scattered paths only a
-// surface shader divides by the continuation probability. Integrate the
-// surviving, clamped forward-light contribution without an extra RNG draw.
-// This applies only to a whole flight with no intervening null boundary.
-inline float3 volume_lamp(constant Params &P,float3 o,float3 d,float t,float3 tp,float3 c) {
-    float2 span=fog_segment(P,o,d,t);
-    if (span.x>0.f || span.y<t) return c;
-    float lum=dot(abs(c),float3(1.f));
-    return c*(sqrt(clamp(maxc(tp),0.f,1.f))*min(1.f,CLAMP_INDIRECT/max(lum,1e-30f)));
-}
-
-// The analytical shell has no surface shader. Average the roulette
-// decision at the first clear-to-medium boundary for a clamped light hit.
-// No change to dim contributions or to paths without such a crossing.
-inline float3 gap_emitter(thread const Ctx &ctx, float3 o, float3 d, float end, float3 tp, float3 c) {
-    constant Params &P=*ctx.P;
-    bool exits;
-    float exit_distance;
-    if(FC_MESH_VOLUME){
-        if(any(abs(o-P.shell_center.xyz)>P.shell_extent.xyz)) return c;
-        CrossingsG wall=crossings(ctx.env_px+P.grid_offset,o,d,0.f,end);
-        CrossingsG wet=crossings(ctx.env_px+P.liquid_offset,o,d,0.f,end);
-        if(!wall.inside || wet.inside || min(wall.next,wet.next)>=end)return c;
-        exit_distance=wall.next;
-        exits=wall.next<wet.next && wall.len<=wall.next+1e-6f;
-    }else{
-        float2 wall = medium_clip(P.shell_center.xyz, P.shell_extent.xyz, o, d, end);
-        if (wall.x > 0.f || wall.y <= 0.f) return c;
-        float2 wet = medium_clip(P.liquid_center.xyz, P.liquid_extent.xyz, o, d, end);
-        if (span_length(wet) > 0.f ? wet.x == 0.f : wall.y >= end) return c;
-        exit_distance=wall.y;
-        exits=span_length(wet)==0.f;
-    }
-    float limit = CLAMP_INDIRECT * sqrt(clamp(maxc(tp),0.f,1.f));
-    float survival=limit/CLAMP_INDIRECT;
-    if(exits && P.fog_color_density.w>0.f && all(abs(o+d*end-P.fog_center.xyz)<P.fog_extent.xyz)) {
-        float3 tr=exp(-P.fog_color_density.xyz*P.fog_color_density.w*(end-exit_distance));
-        float3 prior=abs(tp)*(tr+(1.f-tr)*tp/max(survival,1e-12f));
-        limit*=dot(prior,tr)/max(1e-12f,prior.x+prior.y+prior.z);
-    }
-    float sum = dot(abs(c), float3(1.f));
-    float3 result=sum > limit ? c * (limit / sum) : c;
-    // An implicit volume boundary preserves the incoming path flags.
-    // For an exterior camera and a single exit into fog, also average
-    // survival at the lamp with the compensated throughput. This is an
-    // approximation, not a replay of the full volume boundary history.
-    if(exits && P.fog_color_density.w>0.f &&
-       any(abs(P.eye.xyz-P.fog_center.xyz)>P.fog_extent.xyz) &&
-       all(abs(o+d*end-P.fog_center.xyz)<P.fog_extent.xyz))
-        result*=sqrt(survival);
-    return result;
-}
-
 inline float fog_g(thread const Ctx &c,float3 p) {
     constant Params &P=*c.P;
     return P.liquid_extent.w>0.f && contains_medium(c,p,true) ? P.liquid_center.w : P.fog_anisotropy;
@@ -2611,6 +2557,74 @@ inline void advance_boundary(device const float4 *tree,float3 o,float3 d,float c
         hit.next=end;
     }
 }
+// Terminal path to a forward emitter. Track probability and throughput
+// separately through every volume boundary, including concave re-entry.
+// An accepted null surface divides out roulette. A lamp in the medium
+// does not. See the independent two-mirror Cycles test in bench/volume/v5.
+inline float forward_step(thread float3 &tp,thread float &mass,float3 tr,float3 albedo,
+                          bool active,bool flight,bool boundary) {
+    float rr=sqrt(clamp(maxc(tp),0.f,1.f));
+    float q=1.f;
+    if(active && flight) {
+        float3 prior=abs(tp)*(tr+albedo*(1.f-tr)*tp);
+        float sum=prior.x+prior.y+prior.z;
+        if(sum>0.f) q=clamp(dot(prior,tr)/sum,0.f,1.f);
+    }
+    if(boundary) q*=rr;
+    mass*=q;
+    tp*=tr/max(q,1e-30f);
+    return active && !boundary ? rr : 1.f;
+}
+inline bool forward_box(float2 hit,float cursor,thread float &stop) {
+    if(hit.y<=hit.x || cursor>=hit.y)return false;
+    bool inside=cursor>=hit.x;
+    stop=min(stop,inside?hit.y:hit.x);
+    return inside;
+}
+__attribute__((noinline)) float3 forward_emitter(thread const Ctx &ctx, float3 o, float3 d,
+        float end,float3 tp,float3 c,float3 sigma,bool flight) {
+    constant Params &P=*ctx.P;
+    float2 seg=fog_segment(P,o,d,end);
+    if(seg.y<=seg.x)return c;
+    float mass=1.f, lamp=1.f;
+    if(seg.x>0.f) forward_step(tp,mass,1.f,0.f,false,false,true);
+    if(P.liquid_extent.w>0.f) {
+        float2 wall=medium_clip(P.shell_center.xyz,P.shell_extent.xyz,o,d,seg.y);
+        float2 wet=medium_clip(P.liquid_center.xyz,P.liquid_extent.xyz,o,d,seg.y);
+        float at=seg.x;
+        CrossingsG skin={0.f,seg.y,false,0u},fluid=skin;
+        bool mesh=FC_MESH_VOLUME && wall.y>wall.x;
+        if(mesh){
+            skin=crossings(ctx.env_px+P.grid_offset,o,d,at,seg.y);
+            if(wet.y>wet.x)fluid=crossings(ctx.env_px+P.liquid_offset,o,d,at,seg.y);
+        }
+        while(at<seg.y){
+            float stop=seg.y;
+            bool shell,liquid;
+            if(mesh) {
+                advance_boundary(ctx.env_px+P.grid_offset,o,d,at,seg.y,skin);
+                advance_boundary(ctx.env_px+P.liquid_offset,o,d,at,seg.y,fluid);
+                shell=skin.inside;
+                liquid=fluid.inside;
+                stop=min(seg.y,min(skin.next,fluid.next));
+            } else {
+                shell=forward_box(wall,at,stop);
+                liquid=forward_box(wet,at,stop);
+            }
+            float3 scatter=liquid ? P.liquid_s.xyz : (shell ? float3(0.f) : sigma);
+            float3 ext=liquid ? scatter+P.liquid_a.xyz : scatter;
+            float3 tr=exp(ext*(at-stop));
+            lamp=forward_step(tp,mass,tr,scatter/max(ext,1e-30f),maxc(ext)>0.f,
+                               flight && maxc(scatter)>0.f,stop<end);
+            at=stop;
+        }
+    } else {
+        float3 tr=flight ? fog_tr(ctx,sigma,o,d,end) : float3(1.f);
+        lamp=forward_step(tp,mass,tr,1.f,maxc(sigma)>0.f,flight,seg.y<end);
+    }
+    return c*(lamp*min(1.f,CLAMP_INDIRECT*mass/max(dot(abs(c),float3(1.f)),1e-30f)));
+}
+
 inline bool nested_flight(thread const Ctx &c,float3 o,float3 d,float end,float2 seg,float2 wall,float3 sigma,
                            float4 u,thread float3 &weight,thread float &t,thread float3 &wo,
                            float3 tp,float3 prior,thread float &tau){
@@ -2945,12 +2959,10 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
                     if (has_vol) {
                         clt *= fog_tr(c,sigma_t,o,d,t);
                     }
-                    if (FC_HAS_VOLUME && P.liquid_extent.w > 0.f && st.bounce > 1u &&
+                    if (FC_HAS_VOLUME && local_fog(P) && st.bounce > 1u &&
                         roulette_depth(st.bounce, st.n_transp, st.mis_distance)) {
-                        clt = gap_emitter(c,o,d,t,st.tp,clt);
-                    } else if (FC_HAS_VOLUME && local_fog(P) && P.liquid_extent.w == 0.f && st.bounce > 1u &&
-                        roulette_depth(st.bounce, st.n_transp, st.mis_distance)) {
-                        clt = volume_lamp(P,o,d,t,st.tp,clt);
+                        bool flight=!st.terminate_next && st.n_vol<P.volume_bounces && st.bounce<P.max_bounce;
+                        clt = forward_emitter(c,o,d,t,st.tp,clt,sigma_t,flight);
                     }
                     accumulate(c, l.group, st.L, clt, int(st.bounce) - 1);
                     if (st.aov_open) {
@@ -4483,12 +4495,10 @@ kernel void wf_shade(constant Params &P [[buffer(0)]],
                         if (has_vol) {
                             clt *= fog_tr(c,sigma_t,o,d,t);
                         }
-                        if (FC_HAS_VOLUME && P.liquid_extent.w > 0.f && bounce > 1u &&
+                        if (FC_HAS_VOLUME && local_fog(P) && bounce > 1u &&
                             roulette_depth(bounce, n_transp, mis_distance)) {
-                            clt = gap_emitter(c,o,d,t,tp,clt);
-                        } else if (FC_HAS_VOLUME && local_fog(P) && P.liquid_extent.w == 0.f && bounce > 1u &&
-                            roulette_depth(bounce, n_transp, mis_distance)) {
-                            clt = volume_lamp(P,o,d,t,tp,clt);
+                            bool flight=!terminate_next && n_vol<P.volume_bounces && bounce<P.max_bounce;
+                            clt = forward_emitter(c,o,d,t,tp,clt,sigma_t,flight);
                         }
                         add_clamped(L_add, clt, int(bounce) - 1);
                         if (aov_open) {
