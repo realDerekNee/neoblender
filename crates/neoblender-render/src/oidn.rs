@@ -548,7 +548,13 @@ pub fn denoise_on_profile(
     gpu_ok: bool,
     quality: bool,
 ) -> Option<(Vec<[f32; 3]>, &'static str)> {
-    denoise_scaled(w, h, color, albedo, normal, spp, gpu_ok, quality, None)
+    use crate::pathtracer::OidnDevice;
+    let policy = if gpu_ok {
+        OidnDevice::Assist
+    } else {
+        OidnDevice::Primary
+    };
+    denoise_scaled(w, h, color, albedo, normal, spp, policy, quality, None)
 }
 
 /// [`denoise_on_profile`] with a fixed input scale (OIDN `inputScale`) instead of OIDN's autoexposure when
@@ -561,7 +567,7 @@ pub(crate) fn denoise_scaled(
     albedo: Option<&[[f32; 3]]>,
     normal: Option<&[[f32; 3]]>,
     spp: u32,
-    gpu_ok: bool,
+    policy: crate::pathtracer::OidnDevice,
     quality: bool,
     input_scale: Option<f32>,
 ) -> Option<(Vec<[f32; 3]>, &'static str)> {
@@ -590,7 +596,21 @@ pub(crate) fn denoise_scaled(
     );
     let primary = device()?;
 
-    if gpu_ok && GPU_ASSIST.load(Ordering::Relaxed) && primary.lock().map(|d| d.kind == "cpu").unwrap_or(false) {
+    use crate::pathtracer::OidnDevice;
+    // Interactive sessions reuse a fixed-size image. Compile its quality
+    // filter once, without changing the device of any other request.
+    if policy == OidnDevice::PreferMetal && neoblender_ir::envvar::var_os("OIDN_DEVICE").is_none() {
+        if let Some(gd) = gpu_device() {
+            if let Ok(mut g) = gd.lock() {
+                if let Some(out) = unsafe { run(&mut g, key, color, albedo, normal) } {
+                    return Some((out, "metal"));
+                }
+            }
+        }
+    } else if policy == OidnDevice::Assist
+        && GPU_ASSIST.load(Ordering::Relaxed)
+        && primary.lock().map(|d| d.kind == "cpu").unwrap_or(false)
+    {
         if let Some(gd) = gpu_device() {
             // Busy = a background build is running: do not wait for it.
             if let Ok(mut g) = gd.try_lock() {

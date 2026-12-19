@@ -4395,8 +4395,51 @@ fn metal_nn_scaled(
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Output {
+    Still,
+    Interactive,
+    Quality,
+}
+
+impl Output {
+    fn edit(quality: bool) -> Self {
+        if quality {
+            return Self::Quality;
+        }
+        match neoblender_ir::envvar::var("CORE_RELIGHT").as_deref() {
+            Ok("quality") => Self::Quality,
+            Ok("capture") => Self::Still,
+            _ => Self::Interactive,
+        }
+    }
+
+    fn filter(self, metal: bool, spp: u32, pixels: usize, transmissive: bool) -> Denoiser {
+        if self != Self::Still
+            && metal
+            && ["DENOISER", "OIDN_DEVICE", "OIDN_QUALITY", "OIDN_PREFILTER"]
+                .iter()
+                .all(|key| neoblender_ir::envvar::var_os(key).is_none())
+        {
+            if self == Self::Interactive && spp <= NN_MAX_SPP && pixels <= NN_MAX_PIXELS {
+                return Denoiser::MetalNn;
+            }
+            return Denoiser::OidnQuality;
+        }
+        pick_denoiser(metal, spp, pixels, transmissive)
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum OidnDevice {
+    Primary,
+    Assist,
+    PreferMetal,
+}
+
 #[allow(clippy::too_many_arguments)]
 fn finish_hdr(
+    output: Output,
     opts: &PathTraceOptions,
     win: Window,
     spp: u32,
@@ -4443,7 +4486,7 @@ fn finish_hdr(
         pre.hdr
     } else if opts.denoise && w >= 4 && h >= 4 && !denoise_disabled_by_env() {
         // Chosen for the whole frame, so a window is denoised by the same network as its frame.
-        let choice = pick_denoiser(device == "metal", spp, win.film_npx(), transmissive);
+        let choice = output.filter(device == "metal", spp, win.film_npx(), transmissive);
         let mut out = None;
         if choice == Denoiser::MetalNn {
             match metal_nn_scaled(wu, h as usize, &color, &albedo, &normal, opts.denoise_scale) {
@@ -4464,7 +4507,13 @@ fn finish_hdr(
             // OIDN on Metal saves ~50 ms per 640x480 frame, but measured on Apple M6 it also slows the next
             // GPU trace (up to 1.5x, GPU clock governor), so it only pays off for preview sample counts. A
             // fixed per-request rule (not a timing threshold, which flip-flops between devices).
-            let gpu_ok = device != "metal" || spp <= GPU_DENOISE_MAX_SPP;
+            let policy = if output != Output::Still && device == "metal" {
+                OidnDevice::PreferMetal
+            } else if device != "metal" || spp <= GPU_DENOISE_MAX_SPP {
+                OidnDevice::Assist
+            } else {
+                OidnDevice::Primary
+            };
             if let Some((v, on)) = crate::oidn::denoise_scaled(
                 wu,
                 h as usize,
@@ -4472,11 +4521,13 @@ fn finish_hdr(
                 Some(&albedo),
                 Some(&normal),
                 spp,
-                gpu_ok,
+                policy,
                 choice == Denoiser::OidnQuality,
                 opts.denoise_scale,
             ) {
-                denoiser = if choice == Denoiser::OidnQuality {
+                denoiser = if choice == Denoiser::OidnQuality && on == "metal" {
+                    "oidn-quality-metal"
+                } else if choice == Denoiser::OidnQuality {
                     "oidn-quality"
                 } else if on == "metal" {
                     "oidn-metal"
@@ -4538,6 +4589,7 @@ fn finish_render(
     post: Option<&crate::haze::CameraPost>,
 ) -> (ImageBuffer, PathTraceStats) {
     let (mut final_hdr, stats) = finish_hdr(
+        Output::Still,
         opts,
         win,
         spp,
@@ -4592,12 +4644,14 @@ fn to_image(opts: &PathTraceOptions, w: u32, h: u32, final_hdr: &[[f32; 3]]) -> 
 pub(crate) fn relight_hdr(
     frame: &crate::HdrFrame,
     mixed: Vec<[f32; 3]>,
+    quality: bool,
 ) -> Result<(Vec<[f32; 3]>, PathTraceStats), String> {
     let opts = &frame.opts;
     if mixed.iter().flatten().any(|v| !v.is_finite()) {
         return Err("non-finite radiance after mixing".into());
     }
     Ok(finish_hdr(
+        Output::edit(quality),
         opts,
         Window::full(frame.width, frame.height),
         opts.samples.max(1),
@@ -4673,6 +4727,7 @@ pub(crate) fn capture_hdr(
     });
     let trace_ms = t.elapsed().as_secs_f64() * 1000. - g.denoise_ms;
     let (beauty, stats) = finish_hdr(
+        Output::Still,
         opts,
         win,
         spp,

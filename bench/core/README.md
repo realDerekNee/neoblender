@@ -90,6 +90,7 @@ python3 bench/core/simd.py target/paired.log "$out"
 ```sh
 python3 bench/core/confirm.py "$out" run
 python3 bench/core/confirm.py "$out" score
+python3 bench/core/confirm.py "$out" repeat
 python3 bench/core/quiet.py "$test_bin" --ignored core_metal_scale_invariance
 python3 bench/core/precision.py "$out" flat
 python3 bench/core/precision.py "$out" score

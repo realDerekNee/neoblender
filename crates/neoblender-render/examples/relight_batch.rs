@@ -15,11 +15,13 @@ fn ms(t: Instant) -> f64 {
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let args: Vec<_> = std::env::args().collect();
     if args.len() < 6 {
-        return Err("usage: relight_batch scene.nb DIR W H SPP [edits.jsonl|-] [--check|--warm]".into());
+        return Err("usage: relight_batch scene.nb DIR W H SPP [edits.jsonl|-] [--check|--warm|--reference]".into());
     }
     let out = Path::new(&args[2]);
     std::fs::create_dir_all(out)?;
     let check = args.get(7).is_some_and(|v| v == "--check");
+    // A high-spp correctness reference needs a single fresh trace per edit.
+    let reference = args.get(7).is_some_and(|v| v == "--reference");
     let reader: Box<dyn BufRead> = match args.get(6).map(String::as_str) {
         None | Some("-") => Box::new(io::stdin().lock()),
         Some(p) => Box::new(io::BufReader::new(std::fs::File::open(p)?)),
@@ -35,8 +37,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         width: args[3].parse()?,
         height: args[4].parse()?,
         samples: args[5].parse()?,
-        seed: 42,
-        denoise: true,
+        seed: std::env::var("SEED").map_or(Ok(42), |v| v.parse())?,
+        denoise: std::env::var("DENOISE").as_deref() != Ok("0"),
         device: RenderDevice::Gpu,
         ..Default::default()
     };
@@ -81,6 +83,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     println!(
         "{}",
         json!({"device":frame.stats.device,"eval_ms":eval_ms,"first_ms":first_ms,
+        "denoiser":frame.stats.denoiser,"denoise_ms":frame.stats.denoise_ms,"trace_ms":frame.stats.trace_ms,
         "exr":exr,"write_ms":write_ms,"capture_ms":warm,"full_ms":full,"groups":frame.groups.keys().collect::<Vec<_>>(),"spp":opts.samples,"path":out.join("capture.png")})
     );
     io::stdout().flush()?;
@@ -104,18 +107,22 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 None => opts.exposure,
                 Some(v) => v.as_f64().ok_or("exposure must be a number")? as f32,
             };
-            if check && gains.keys().any(|k| !scene.lights.iter().any(|l| l.id == *k)) {
+            if (check || reference) && gains.keys().any(|k| !scene.lights.iter().any(|l| l.id == *k)) {
                 return Err("--check requires analytic lights".into());
             }
             let t = Instant::now();
-            let (hdr, stats) = frame.relight(&gains)?;
+            let (hdr, stats) = if map.get("quality").and_then(Value::as_bool).unwrap_or(false) {
+                frame.relight_quality(&gains)?
+            } else {
+                frame.relight(&gains)?
+            };
             let image = frame.display(&hdr, scene, view, exposure)?;
             let duration = ms(t);
             let path = out.join(format!("edit_{i}.png"));
             image.save_png(&path)?;
             let write_ms = ms(t) - duration;
             let mut fresh_ms = None;
-            if check {
+            if check || reference {
                 let mut edited = scene.clone();
                 for l in &mut edited.lights {
                     if let Some(rgb) = gains.get(&l.id) {
@@ -139,7 +146,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 fresh.save_png(&out.join(format!("full_{i}.png")))?;
             }
             Ok(
-                json!({"index":i,"elapsed_ms":ms(batch),"path":path,"edit_ms":duration,"write_ms":write_ms,"fresh_ms":fresh_ms,"denoiser":stats.denoiser,"trace_ms":stats.trace_ms}),
+                json!({"index":i,"elapsed_ms":ms(batch),"path":path,"edit_ms":duration,"write_ms":write_ms,"fresh_ms":fresh_ms,"denoiser":stats.denoiser,"denoise_ms":stats.denoise_ms,"trace_ms":stats.trace_ms}),
             )
         };
         match process() {

@@ -40,3 +40,22 @@
   or change partner detection for touching transparent surfaces. Inspect
   both ordinary and wavefront shading, and compare the contact, gap and
   microgap fixtures against the old engine.
+* Every submitted still command must complete before reusing its buffers,
+  including on errors. A failed build, convergence check, guide or trace
+  invalidates the candidate acceleration structure. Replay only recognised
+  transient Metal failures once, with a smaller serial budget, starting at
+  sample zero with the original seed. Compare all HDR planes and per-pixel
+  counts against a clean capture. Fault tests inject only after real GPU
+  commands have completed. An interrupted or retried job is never a speed
+  sample.
+* Relighting keeps immutable linear planes and honours explicit filter and
+  device overrides. Identity edits must return the capture unchanged.
+  Measure edit latency, display and file writing separately against a
+  higher-sample reference with the same gains.
+* Deferred animation must publish frames in order. Keep the 55 dB check,
+  compare each frame to a serial render, and cover both postprocess paths,
+  slot reuse and consecutive sequences. A failed producer must not leave a
+  consumer waiting for an unsignalled GPU event.
+* Measure glass highlights and the caustic separately from whole-image
+  quality. Report fixed samples and adaptive results separately. Never
+  count CPU fallback or compare an unconverged ROI as a quality match.
