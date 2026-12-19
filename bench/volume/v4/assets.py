@@ -85,6 +85,10 @@ def package(out):
     )
     for name in names:
         assert "Verified " + name in result
+    archive(out, folder)
+
+
+def archive(out, folder):
     (folder / "README.txt").write_text(
         "NeoBlender  ·  玻璃与体积光  /  第四轮\n\n"
         "rose_feet    切面瓶与粉色液体\ncrescent     凹形玻璃折面\n"
@@ -92,6 +96,7 @@ def package(out):
         "每组包括 NeoBlender .nb 源码和 Blender 5.3 的单帧 .blend 工程。\n"
         "工程已内嵌对应脚本，使用 1920 × 1080、AgX 和 Cycles。工程预设 256 spp，未开启降噪和自适应。\n"
         "报告里的参考图使用 8 组 256 spp，在线性空间取平均后统一转为 AgX。\n"
+        "玻璃或液体网格改形后，请用 .nb 重新编译体积边界，Blender 内的体积网格不会自动随表面形变。\n"
         "复现实验请使用 explore/volume-light 的 bench/volume/v4 说明。\n"
     )
     with zipfile.ZipFile(out / "Glass-Studies.zip", "w", zipfile.ZIP_DEFLATED) as z:

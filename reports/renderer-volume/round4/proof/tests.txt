@@ -1,0 +1,11 @@
+expanded.log:    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.86s
+expanded.log:    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.10s
+expanded.log:test result: ok. 15 passed; 0 failed; 0 ignored; 0 measured; 158 filtered out; finished in 0.06s
+expanded.log:    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.03s
+expanded.log:test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 166 filtered out; finished in 0.06s
+expanded.log:    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.02s
+expanded.log:test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 59 filtered out; finished in 0.03s
+expanded.log:    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.02s
+expanded.log:test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+ir.log:    Finished `test` profile [unoptimized + debuginfo] target(s) in 1.28s
+ir.log:test result: ok. 18 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 5.81s

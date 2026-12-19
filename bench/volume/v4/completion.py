@@ -8,7 +8,7 @@ from audit import blocks, rgb
 from capture import film
 from compare import products, digest
 from evidence import load, table
-from noise import weights
+from noise import weights, windows
 from regions import old
 from takes import samples
 
@@ -49,6 +49,9 @@ def verify(n):
             tiles=0,
             prev_hp=None,
             current_hp=None,
+            region_tiles=0,
+            region_prev_hp=None,
+            region_current_hp=None,
         )
         # Use the same mask on both versions. Keep only lit, slow-changing
         # areas, without tracking motion. This is a flicker proxy, not noise.
@@ -61,10 +64,20 @@ def verify(n):
                 mask &= blocks(abs(gaussian_filter(d, 2))) < 1.8
             assert mask.any()
 
-            def band(d):
-                return float(np.sqrt(blocks((d - gaussian_filter(d, 0.94)) ** 2)[mask].mean() * 0.5))
+            power = [blocks((d - gaussian_filter(d, 0.94)) ** 2) * 0.5 for d in delta]
 
-            row.update(tiles=int(mask.sum()), prev_hp=band(delta[0]), current_hp=band(delta[1]))
+            def measure(m, prefix):
+                if m.any():
+                    row[prefix + "tiles"] = int(m.sum())
+                    for key, values in zip(("prev_hp", "current_hp"), power):
+                        row[prefix + key] = float(np.sqrt(values[m].mean()))
+
+            measure(mask, "")
+            if n in windows:
+                _, x, y, width, height = windows[n][0]
+                # Same fixed wall/bright plume windows as the static seed pair.
+                v, u = np.mgrid[6:1080:12, 6:1920:12]
+                measure(mask & (u >= x) & (u < x + width) & (v >= y) & (v < y + height), "region_")
         last = lum
         result.append(row)
     assert len(set(r["sha256"] for r in result)) == 60
@@ -102,13 +115,14 @@ def summary(rows):
     return result
 
 
-def motion(rows):
-    frames = rows[1:]
-    count = [r["tiles"] for r in frames]
-    values = np.array([[r[k] for r in frames] for k in ["prev_hp", "current_hp"]])
+def motion(rows, prefix=""):
+    frames = [r for r in rows[1:] if r[prefix + "tiles"]]
+    count = [r[prefix + "tiles"] for r in frames]
+    values = np.array([[r[prefix + k] for r in frames] for k in ["prev_hp", "current_hp"]])
     rms = np.sqrt(np.average(values**2, axis=1, weights=count))
     return dict(
         scene=rows[0]["scene"],
+        region=windows[rows[0]["scene"]][0][0] if prefix else "frame",
         pairs=len(frames),
         tiles=sum(count),
         prev_rms=rms[0],
@@ -135,6 +149,8 @@ if __name__ == "__main__":
             frames = verify(name)
             timings.extend(summary(frames))
             hp.append(motion(frames))
+            if name in windows:
+                hp.append(motion(frames, "region_"))
             all_rows.extend(frames)
             print(name, timings[-2]["mean_change_pct"], timings[-1]["mean_change_pct"], hp[-1], flush=True)
         for k, rows in [("sequence", all_rows), ("cost", timings), ("temporal", hp)]:

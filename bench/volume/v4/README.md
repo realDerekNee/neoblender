@@ -65,13 +65,16 @@ python3 "$v/pictures.py" "$out"
 python3 "$v/locations.py" "$out/proof"
 python3 "$v/pictures.py" "$out" pack
 python3 "$v/assets.py" "$out"
+# 已生成第二轮可编辑动画和逐帧烟雾缓存时，可同步打包产品工程。
+python3 bench/volume/v2/package.py "$out"
 python3 "$v/completion.py" "$out"
+python3 "$v/curve.py" "$out/proof"
 python3 bench/volume/encode.py "$d/film" "$out/shots"
 python3 "$v/completion.py" "$out" decode
 ```
 
 - 全帧指标使用 8 位 AgX RGB。细节 PSNR 的区域由每张目标图的 7 × 7 局部方差最高的十分之一像素定义。outliers 对整数码值严格计数，任一通道绝对差大于 24 计一个像素。outliers_legacy 保留上一轮浮点换算时刚好差 24 的舍入影响。两者均不用于三项数值门槛。
 - 每张 2048 spp 参考由 8 份 32 位线性 EXR 读取后求均值。A 与 B 组不重合。spread.csv 使用所有 35 种四对四划分及逐组留一法，记录最差小块的参考波动，选点后只作描述。独立样本实测不消除材质实现差异。
-- 颗粒用不同种子之差除以 √2，再取高频亮度 RMS。structure.csv 用两次采样高频的乘积均值估计稳定细节功率，负数时无法开方。temporal.csv 统计相邻帧中平均亮度在 20 至 230 之间且两版低频变化均小于 1.8 的 12 × 12 区域，未做运动补偿。低通标准差为 2 像素，高通为 0.94 像素。
+- 颗粒用不同种子之差除以 √2，再取高频亮度 RMS。structure.csv 用两次采样高频的乘积均值估计稳定细节功率，负数时无法开方。temporal.csv 统计相邻帧中平均亮度在 20 至 230 之间且两版低频变化均小于 1.8 的 12 × 12 区域，未做运动补偿。局部表使用与双种子实验相同的固定亮烟与右瓶壁区域，按块中心选取。低通标准差为 2 像素，高通为 0.94 像素。
 - 时间按记录的 total 计算，含准备、追踪、重建、显示变换，不含写盘、排队和休息。Cycles 每批从实际用时中扣除同批 2 spp 基础耗时。记录两者的采样和设备。速度与画质分项报告。
 - ablation.csv 中的试验中间版本是开发时的观测记录，只有旧版和冻结版留有完整版本。AB 包的整帧和局部各自随机交换顺序，答案分开保存。所有 200% 放大使用最近邻并按像素检查。

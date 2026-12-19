@@ -229,6 +229,31 @@ def pictures(out, items):
             rows,
             (640, 356),
         )
+        rows = []
+        for i in [0, 35, 59]:
+            reference = refs(n) if i == 35 else root / f"check/perfume-{i+1:02d}/reference-1024.png"
+            row = []
+            for k, path in enumerate([old / n / f"{i:03d}.png", film / n / f"{i:03d}.png", reference]):
+                samples = 208 if k < 2 else (2048 if i == 35 else 1024)
+                row.append(
+                    block(
+                        path,
+                        (840, 812, ""),
+                        f"base-{i}-{k}",
+                        f"第 {i+1} 帧    ·    {samples} spp",
+                        320,
+                        140,
+                    )
+                )
+            rows.append(row)
+        plate(
+            out / "bottom-200.png",
+            "香水液体底部    /    极细的亮边  ·  200%",
+            "各列取相同坐标。第一帧的亮线左端和上方较弱的反射在放大后仍有差别。",
+            ["第三轮", "第四轮", "Cycles"],
+            rows,
+            (640, 280),
+        )
     if "stage" in items and "perfume" in items:
         rows = []
         for k, (n, part) in enumerate(
