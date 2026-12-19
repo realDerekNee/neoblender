@@ -1,0 +1,37 @@
+# Prototype acceptance checks
+
+* For representable finite geometry, building keeps a permutation of the input. Every
+  leaf interval is valid, every parent contains its children, and traversal cannot
+  overflow the pending stack. Compare hit distance, any-hit and shadow transmittance
+  with exhaustive triangle tests, including signed-zero directions on box faces.
+* A direct-light proposal must have support wherever the previous one did. Its
+  selected probability and the reciprocal MIS query must agree. Test normalization,
+  stratified frequency and the expected integral of a fixed vector of contributions.
+  Use independent seeds and raw images to check sampling changes separately from
+  denoising. No unbiasedness claim for clamping or adaptive stopping.
+* With no absorption a white diffuse surface in a white furnace returns unit
+  radiance in expectation. An empty black world cannot produce radiance.
+* A light contribution belongs to exactly one layer. For the same sample sequence
+  the maximum per-channel |sum(groups) - raw| / (1 + |raw|) must be below 1e-4.
+  Unit gain preserves beauty, turning off every group leaves black raw light.
+* Report first capture, repeated edit, and complete sequence costs separately.
+  Compare the displayed edits with a fresh path trace and with an independent
+  reference. An edit speedup is not a general path tracing speedup.
+* For grid selection, write p for the original discrete probability, q for the
+  quantized proposal and f for the integrand. E_q[(f/p) (p/q)] = sum f.
+  Keep both legacy MIS weights paired. The 1/16 defensive component includes
+  1/(32n) from uniform selection, at least 128 units of the 24-bit grid at
+  n = 4096. The tests check actual CDF differences as well as frequencies.
+* For a reservoir with M candidates from q and positive proxy g, select i in
+  proportion to g_i/q_i. Return weight sum(g/q)/(M g_i). Conditioning on the
+  candidates gives the usual average of f/q. For two equal-size reservoirs
+  with weights W, repeat using g_i W_i and divide by two. The target pixel
+  must evaluate visibility and integrand for the selected light itself.
+* Diffuse guiding changes only a conditional proposal. At a fixed lobe,
+  q = 0.75 cos+/pi + 0.25 /(2 pi (1 - cos(theta))) inside the cone and the
+  cosine term alone outside. Multiply by (cos+/pi)/q. Cone directions below
+  the horizon contribute zero. The test integrates constant and directional
+  functions, including grazing cones. Clamping can still introduce bias.
+* Verify a written EXR with a separate library. Raw RGB equals the sum of the
+  original pre-denoise layers within the same scaled tolerance. At minimum
+  signed normals, bright values and Unicode group ids must survive storage.

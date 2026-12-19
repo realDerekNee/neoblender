@@ -1960,12 +1960,14 @@ impl GpuAnimSession {
         denoise: bool,
         finalize: bool,
         need_temporal_aovs: bool,
+        default_display: bool,
         frame_cam: &crate::temporal::CameraFrame,
     ) -> Result<Option<AnimFrameGpu>, String> {
         let npx = (w as usize) * (h as usize);
         // Finish the frame on the GPU (temporal filter + AgX display transform) unless HB_GPU_DISPLAY=0 or the AgX
         // LUT is unavailable; then the HDR frame and AOVs go to the CPU post-process as before.
-        let gpu_finish = finalize
+        let gpu_finish = default_display
+            && finalize
             && !neoblender_ir::envvar::var("GPU_DISPLAY")
                 .map(|v| v == "0")
                 .unwrap_or(false)
