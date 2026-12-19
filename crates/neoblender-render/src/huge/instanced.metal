@@ -124,17 +124,65 @@ inline float4 transparency(device const float4 *g,device const float4 *leaf,thre
 }
 inline float3 extinction(device const float4 *l,thread const float4 *reg){
     float density=max(0.f,reg[uint(l[1].w)].x);
-    float3 color=saturate(reg[uint(l[1].y)].xyz);
+    float3 color=max(0.f,reg[uint(l[1].y)].xyz);
     uint kind=uint(l[0].x);
-    if(kind==11u)return (1.f-color)*density;
+    if(kind==11u)return max(0.f,1.f-color)*density;
     if(kind==12u)return color*density;
-    return density*(1.f-(1.f-color)*sqrt(saturate(reg[uint(l[2].y)].xyz)));
+    float3 absorption=max(0.f,1.f-color)*(1.f-sqrt(saturate(reg[uint(l[2].y)].xyz)));
+    return density*(color+absorption);
 }
-__attribute__((noinline)) float3 transmit_scene(SceneAS as,thread const SceneBuffers &b,ray r,float2 window){
-    float3 vis=1,loss=0;float at=0;
+struct MediumSpan{
+    float3 T,weight;
+    float t,g;
+};
+// Integrate heterogeneous extinction on the same intervals used to sample
+// a collision. The exponential target is in optical depth, not world units.
+// Both incident and light paths evaluate Generated in local space.
+__attribute__((noinline)) MediumSpan medium_span(thread const SceneBuffers &b,uint id,
+       float3 origin,float3 dir,float dist,float target){
+    MediumSpan result={};result.T=1;
+    ProjectPlacement place=b.places[id];
+    ProjectMesh shell=b.mesh[uint(place.mesh)];
+    device const float4 *g=b.programs+shell.program;
+    float3x3 inv=transpose(covectors(float3x3(float3(place.x),float3(place.y),float3(place.z))));
+    float3 scale=abs((inv*dir)*g[4].xyz);
+    uint n=uint(clamp(ceil(maxc(scale)*dist*64.f),1.f,128.f));
+    float step=dist/float(n);
+    float4 regs[NB_PROJECT_REGS];
+    float3 depth=0.f;
+    float proposal=0.f;
+    for(uint i=0;i<n;i++){
+        NodePoint q={};
+        q.p=origin+dir*((float(i)+.5f)*step);
+        q.localPosition=inv*(q.p-float3(place.offset));
+        auto leaf=node_eval(g,q,regs);
+        float3 loss=extinction(leaf,regs);
+        float sigma=maxc(loss);
+        if(target<proposal+sigma*step && target>=proposal && sigma>0.f){
+            float local=(target-proposal)/sigma;
+            result.t=float(i)*step+local;
+            float3 color=max(0.f,regs[uint(leaf[1].y)].xyz);
+            float3 scatter=uint(leaf[0].x)==11u?float3(0):color*max(0.f,regs[uint(leaf[1].w)].x);
+            result.weight=scatter*exp(target-depth-loss*local)/sigma;
+            result.g=clamp(regs[uint(leaf[2].x)].x,-.999f,.999f);
+        }
+        depth+=loss*step;
+        proposal+=sigma*step;
+    }
+    result.T=exp(-depth);
+    return result;
+}
+__attribute__((noinline)) float3 transmit_scene(SceneAS as,thread const SceneBuffers &b,ray r,float2 window,uint medium){
+    // A shadow spawned inside a scattering region must traverse the remaining
+    // distance in that region even when its very first crossing is an exit.
+    float3 vis=1;float at=0;
     for(uint j=0;j<=uint(b.cam[7].x);++j){
         auto hit=intersect_scene(as,r,16u);
-        if(hit.type==intersection_type::none)return vis*exp(-loss*min(1.e4f,r.max_distance-at));
+        if(medium!=0xffffffffu){
+            float distance=(hit.type==intersection_type::none?min(1.e4f,r.max_distance):hit.distance)-at;
+            vis*=medium_span(b,medium,r.origin+r.direction*at,r.direction,max(0.f,distance),INFINITY).T;
+        }
+        if(hit.type==intersection_type::none)return vis;
         auto mesh=shape(b,hit);
         if(!mesh.flags||(mesh.flags&4u))return 0.f;
         NodeRay info={};info.flags=2u;
@@ -142,8 +190,7 @@ __attribute__((noinline)) float3 transmit_scene(SceneAS as,thread const SceneBuf
         device const float4 *g=b.programs+mesh.program;
         float4 values[NB_PROJECT_REGS];
         auto leaf=node_eval(g,q,values);
-        vis*=exp(-loss*(hit.distance-at));
-        if(mesh.flags&2u)loss=q.back?float3(0):extinction(leaf,values);
+        if(mesh.flags&2u)medium=q.back||maxc(extinction(leaf,values))==0.f?0xffffffffu:hit.instance_id;
         else vis*=transparency(g,leaf,values).xyz;
         if(maxc(vis)<1.e-6f)return 0.f;
         at=hit.distance;r.min_distance=at+max(1.e-6f,at*8.f*FLT_EPSILON);
@@ -334,7 +381,7 @@ inline float2 pupil(float2 u,float4 controls){
 inline float3 visibility(SceneAS as,thread const SceneBuffers &b,float3 p,float3 n,SampledLamp light,float2 film){
     if(!light.shadow)return float3(1);
     ray shadow(surface_offset(p,n,light.dir),light.dir,0.f,light.dist*.99995f);
-    return transmit_scene(as,b,shadow,film);
+    return transmit_scene(as,b,shadow,film,0xffffffffu);
 }
 kernel void trace_instanced(SceneAS as [[buffer(0)]],constant Batch &batch [[buffer(1)]],
         constant float4 *cam [[buffer(2)]],constant LampData *lamps [[buffer(3)]],
@@ -370,7 +417,6 @@ kernel void trace_instanced(SceneAS as [[buffer(0)]],constant Batch &batch [[buf
     float3 glow=0,previousP=0;
     float previousTotal=0,previousPdf=0;
     uint medium=0xffffffffu;
-    float3 loss=0;
     float4 regs[NB_PROJECT_REGS];
     for(uint step=0;step<96u;++step){
         bool camera=mask==1u;
@@ -391,28 +437,21 @@ kernel void trace_instanced(SceneAS as [[buffer(0)]],constant Batch &batch [[buf
         q.allowCaustics=mask==2u?cam[8].zw:float2(1);
         if(any(glow!=0.f))L+=tp*glow*h.distance;
         if(medium!=0xffffffffu){
-            // Sample a distance in a medium with constant extinction but a
-            // varying albedo, evaluated at the collision rather than the entry.
-            float3 transmission=exp(-h.distance*loss);
-            if(cam[7].y>0.f&&maxc(loss)>1.e-6f){
-                float sigma=maxc(loss);
-                float t=-log(max(1.e-8f,1.f-random_f(seed)))/sigma;
-                if(t<h.distance){
-                    float3 p=r.origin+t*r.direction;
-                    ProjectPlacement place=instances[medium];
-                    ProjectMesh shell=geo[uint(place.mesh)];
-                    NodePoint vol={};vol.p=p;
-                    vol.localPosition=transpose(covectors(float3x3(float3(place.x),float3(place.y),float3(place.z))))*(p-float3(place.offset));
-                    device const float4 *leaf=node_eval(programs+shell.program,vol,regs);
-                    float3 albedo=max(0.f,regs[uint(leaf[1].y)].xyz);
-                    SampledLamp lamp=draw_lamp(b,batch.lights,p,next4(stream,net).xyz);
-                    if(maxc(lamp.le)>0){
-                        float3 vis=visibility(as,b,p,lamp.dir,lamp,window);
-                        L+=clipped(tp*albedo*lamp.le*vis*(.25f*INV_PI_F),limit);
-                    }
+            float target=cam[7].y>0.f?-log(max(1.e-8f,1.f-random_f(seed))):INFINITY;
+            auto span=medium_span(b,medium,r.origin,r.direction,h.distance,target);
+            if(maxc(span.weight)>0.f){
+                float3 p=r.origin+span.t*r.direction;
+                SampledLamp lamp=draw_lamp(b,batch.lights,p,next4(stream,net).xyz);
+                if((lamp.mask&32u)&&maxc(lamp.le)>0.f){
+                    float g=span.g;
+                    float den=max(1.e-7f,1.f+g*g-2.f*g*dot(r.direction,lamp.dir));
+                    float phase=.25f*INV_PI_F*(1.f-g*g)/(den*sqrt(den));
+                    ray shadow(p,lamp.dir,0.f,lamp.dist*.99995f);
+                    float3 vis=lamp.shadow?transmit_scene(as,b,shadow,window,medium):float3(1);
+                    L+=clipped(tp*span.weight*lamp.le*vis*phase,limit);
                 }
             }
-            tp*=transmission;
+            tp*=span.T;
         }
         device const float4 *g=programs+mesh.program;
         device const float4 *leaf=node_eval(g,q,regs);
@@ -422,7 +461,6 @@ kernel void trace_instanced(SceneAS as [[buffer(0)]],constant Batch &batch [[buf
             float3 sigma=extinction(leaf,regs);
             if(maxc(sigma)>0.f){
                 medium=q.back?0xffffffffu:h.instance_id;
-                loss=q.back?float3(0):sigma;
             }
             r=ray(surface_offset(q.p,q.ng,r.direction),r.direction,0.f,INFINITY);
             continue;
@@ -450,7 +488,7 @@ kernel void trace_instanced(SceneAS as [[buffer(0)]],constant Batch &batch [[buf
                 float3 x,y;make_frame(n,x,y);
                 float2 v=next4(stream,net).xy;
                 float3 dir=to_world(sample_cos_hemisphere(v.x,v.y),x,y,n);
-                float3 visible=transmit_scene(as,b,ray(surface_offset(p,ng,dir),dir,0.f,cam[9].x),window);
+                float3 visible=transmit_scene(as,b,ray(surface_offset(p,ng,dir),dir,0.f,cam[9].x),window,0xffffffffu);
                 ao=visible;
             }
         }
