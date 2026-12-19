@@ -4451,7 +4451,10 @@ kernel void studio_eye(constant Params &P [[buffer(0)]],device atomic_uint *ctrl
         float3 n=(1.f-uv.x-uv.y)*float3(t.n0.xyz)+uv.x*float3(t.n1.xyz)+uv.y*float3(t.n2.xyz);
         n=dot(n,n)>1.e-12f?normalize(back?-n:n):ng;
         float3 p=o+d*h.distance;
-        if((!glass && abs(ng.z)>.99999f) || (P.guide_mode&1u)){
+        // A small origin offset only helps on closely spaced interfaces.
+        // Keep the full offset on large receivers to avoid self-shadowing.
+        bool fine=glass && (P.guide_mode&1u);
+        if((!glass && abs(ng.z)>.99999f) || fine){
             TriV tv=triv[k];
             p=tv.v0.xyz+uv.x*tv.e1.xyz+uv.y*tv.e2.xyz;
         }
@@ -4626,7 +4629,7 @@ kernel void studio_eye(constant Params &P [[buffer(0)]],device atomic_uint *ctrl
         mis=nee?pdf:0.f;
         if(label==L_GLOSSY)gloss++;else if(label==L_DIFFUSE)diff++;else trans++;
         float3 side=dot(ng,wo)>=0.f?ng:-ng;
-        o=(P.guide_mode&1u)?p+side*max(1.e-7f,8.f*FLT_EPSILON*maxc(abs(p))):offset_ray(p,side);
+        o=fine?p+side*max(1.e-7f,8.f*FLT_EPSILON*maxc(abs(p))):offset_ray(p,side);
         d=wo;
     }
     // Apply the density ratio to the suffix after clamping each
