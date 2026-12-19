@@ -11,6 +11,7 @@ from score import csvout
 
 def main():
     action, stage, version, fixed, roi, pilot, mid, cap, raw_seeds = sys.argv[2:11]
+    surround = int(sys.argv[11]) if len(sys.argv) > 11 else 0
     d = root / stage
     d.mkdir(exist_ok=True)
     seeds = [int(v) for v in raw_seeds.split(",")]
@@ -24,6 +25,8 @@ def main():
         "cap": int(cap),
         "seeds": seeds,
     }
+    if surround:
+        shot["surround"] = surround
     file = d / "recipe.json"
     if file.exists():
         assert json.loads(file.read_text()) == shot
@@ -43,6 +46,7 @@ def main():
                     int(roi),
                     int(fixed),
                     seed=seed,
+                    NB_CORE_SURROUND=surround,
                 )
     elif action == "score":
         rows = []

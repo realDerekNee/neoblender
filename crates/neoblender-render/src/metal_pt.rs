@@ -2551,8 +2551,17 @@ fn render_attempt(
         use_wf,
         neoblender_ir::envvar::var("CORE_REFINE").ok().as_deref(),
     );
+    // An optional earlier decision only on opaque films. Keep the
+    // original guide pilot for nonuniform or moderately lit receivers.
+    let surround = prefix.and_then(|n| {
+        neoblender_ir::envvar::var("CORE_SURROUND")
+            .ok()?
+            .parse::<u32>()
+            .ok()
+            .filter(|&k| use_wf && !has_transmission && matches!(k, 2 | 4 | 8) && k < n)
+    });
     let next_stop = |start: u32| match prefix {
-        Some(n) if start < n => n,
+        Some(n) if start < n => surround.filter(|&k| start < k).unwrap_or(n),
         Some(_) => refine.filter(|&n| start < n).unwrap_or(spp),
         None => adaptive.map_or(spp, |a| a.next_stop(start, spp)),
     };
@@ -2560,7 +2569,7 @@ fn render_attempt(
         done < spp
             && prefix.map_or_else(
                 || adaptive.is_some_and(|a| a.is_check(done)),
-                |n| n == done || Some(done) == refine,
+                |n| n == done || Some(done) == refine || Some(done) == surround,
             )
     };
     if let Some(n) = prefix {
@@ -5786,6 +5795,39 @@ fn core_metal_reflected_detail_mask() {
         assert_eq!(check(&[], &[1, 64, 127]), 9); // no span, conservative fallback
         assert_eq!(check(&[0, 128], &[64]), 7); // edge of film, only two neighbours each
         assert_eq!(check(&[64], &[8, 120]), 3);
+    });
+}
+
+#[cfg(test)]
+#[test]
+#[ignore = "requires an idle Metal ray-tracing GPU"]
+fn core_metal_surround_requires_consistent_illumination() {
+    objc2::rc::autoreleasepool(|_| {
+        let g = gpu().unwrap();
+        let p = Params {
+            width: 15,
+            height: 1,
+            sample_count: 4,
+            adaptive_min_spp: 12,
+            guide_mode: 0x4800,
+            ..Default::default()
+        };
+        let n = buf_with(&g.dev, &[[0f32, 0., 4., 4.]; 15]).unwrap();
+        let check = |a: f32, c: f32, centre: f32| {
+            let mut mask = AdaptiveGpu::new(g, 15, false).unwrap();
+            mask.half_sum = buf_with(&g.dev, &[[0f32; 4]; 15]).unwrap();
+            let a = buf_with(&g.dev, &[[4. * a, 4. * a, 4. * a, 4.]; 15]).unwrap();
+            let mut rgb = [[4. * c; 4]; 15];
+            rgb[7] = [4. * centre; 4];
+            let c = buf_with(&g.dev, &rgb).unwrap();
+            let (_, count) = crate::metal_still::run(true, 0, |t| mask.check(g, &p, &c, &a, &n, t)).unwrap();
+            count
+        };
+        assert_eq!(check(0.01, 0.005, 0.005), 0);
+        assert_eq!(check(0.01, 0.005, 0.25), 3);
+        assert_eq!(check(0.8, 1., 1.), 0);
+        assert_eq!(check(0.8, 1., 0.001), 3);
+        assert_eq!(check(0.1, 0.01, 0.01), 15);
     });
 }
 

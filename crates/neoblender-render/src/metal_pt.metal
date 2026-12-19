@@ -4486,7 +4486,7 @@ kernel void adaptive_check(constant Params &P [[buffer(0)]], device const float4
     float3 c=sum[i].xyz,d=abs(c-2.f*half_sum[i].xyz);
     float err=(d.x+d.y+d.z)/n/(1e-4f+sqrt(max((c.x+c.y+c.z)/n,0.f)));
     if (P.guide_mode & 0x4000u) {
-        // Classify the pilot once on the GPU. Retain the full budget on
+        // Classify the active pixels on the GPU. Retain the full budget on
         // guide discontinuities. Dilate afterwards with the ordinary mask.
         float3 a = aov[i].xyz / n;
         float3 normal = normals[i].xyz / n;
@@ -4495,7 +4495,7 @@ kernel void adaptive_check(constant Params &P [[buffer(0)]], device const float4
         // The optional second pass keeps silhouette, depth and sharp
         // material boundaries. A smooth variation of normals across a
         // textured surface no longer forces the entire object to the cap.
-        // Inactive neighbours have only the pilot's samples.
+        // Inactive neighbours can have fewer samples.
         // adaptive_min_spp is the explicit first stop in this mode. No
         // guide bits are borrowed from caustic or temporal experiments.
         bool second=P.adaptive_min_spp>0u && P.sample_start+P.sample_count>P.adaptive_min_spp;
@@ -4505,11 +4505,21 @@ kernel void adaptive_check(constant Params &P [[buffer(0)]], device const float4
         for (uint k=0u;k<4u;++k){
             uint j= k==0u ? (x>1?i-2u:i) : k==1u ? (x+2u<P.width?i+2u:i) :
                k==2u ? (y>1?i-2u*P.width:i) : (y+2u<P.height?i+2u*P.width:i);
-            float nj=second ? max(aov[j].w,1.f) : n;
+            float nj=max(aov[j].w,1.f);
             float3 dn=normals[j].xyz/nj - normal;
             float3 da=aov[j].xyz/nj - a;
             detail=detail || dot(dn,dn)>normal2 || dot(da,da)>albedo2
                 || abs(normals[j].w/nj - z)>0.04f*max(abs(z),1e-6f);
+        }
+        if (P.sample_start+P.sample_count<P.adaptive_min_spp) {
+            // Avoid repeated shading in smooth dark or bright surrounds.
+            // Never infer a background from screen coordinates. Retain the
+            // pilot on midtones, bright highlights on dark surfaces, dark
+            // shadows on light receivers and all guide discontinuities.
+            bool dark=maxc(a)<0.025f && maxc(c)<0.016f*n;
+            bool bright=min(a.x,min(a.y,a.z))>0.7f && min(c.x,min(c.y,c.z))>0.50f*n;
+            own[i]=!detail && (dark || bright) ? 1u : 0u;
+            return;
         }
         // A smooth dark receiver can carry a reflected image of a
         // transmissive object. Record the span of direct transmission,

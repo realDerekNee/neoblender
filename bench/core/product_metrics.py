@@ -108,7 +108,7 @@ def allocation(d):
             if "oidn region" in b:
                 assert len(network) == 1
             widths.append(tuple(map(int, network[0])) if network else (0, 0, 1, 1280))
-        assert checks and len(checks) <= 2
+        assert checks and len(checks) <= 3
         assert len(set(widths)) == 1 and len(set(counts)) == 1, (widths, counts)
         l, rgt, step, net = widths[0]
         assert 1280 - l - rgt + (l + rgt) // step == net
@@ -117,8 +117,10 @@ def allocation(d):
                 "scene": scene,
                 "setting": name,
                 "cap": cap,
-                "pilot": checks[0][0],
-                "after_pilot_pct": round(checks[0][1] / 9216, 3),
+                "surround": checks[0][0] if len(checks) == 3 else "",
+                "surround_live_pct": round(checks[0][1] / 9216, 3) if len(checks) == 3 else "",
+                "pilot": checks[-2 if len(checks) == 3 else 0][0],
+                "after_pilot_pct": round(checks[-2 if len(checks) == 3 else 0][1] / 9216, 3),
                 "middle": checks[1][0] if len(checks) > 1 else "",
                 "to_cap_pct": round(checks[-1][1] / 9216, 3),
                 "avg_spp": round(counts[0] / 921600, 3),
