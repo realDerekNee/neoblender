@@ -2613,7 +2613,7 @@ fn render_attempt(
         ..Default::default()
     };
 
-    let has_volume = ctx.fog_density > 0.0 && ctx.fog_color.iter().copied().fold(0.0f32, f32::max) > 1e-6;
+    let has_volume = ctx.fog_density > 0.0 && ctx.fog_color.iter().any(|&v| v > 0.0);
     let textured =
         ctx.mats.iter().any(|m| m.maps.is_some()) || ctx.camera_background_map.is_some() || ctx.raster_fog.is_some();
     let texture_data = if textured {
@@ -4609,7 +4609,7 @@ impl GpuAnimSession {
             (None, None) => return Err("empty AS".into()),
         };
 
-        let has_volume = self.fog_density > 0.0 && self.fog_color.iter().copied().fold(0.0f32, f32::max) > 1e-6;
+        let has_volume = self.fog_density > 0.0 && self.fog_color.iter().any(|&v| v > 0.0);
         let anim_adaptive = if sample_start == 0 && sample_count == total_spp && finalize && denoise && cam1.is_none() {
             neoblender_ir::envvar::var("ANIM_ADAPTIVE")
                 .ok()

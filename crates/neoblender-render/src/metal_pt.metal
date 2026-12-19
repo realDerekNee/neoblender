@@ -2563,7 +2563,7 @@ inline bool sample_vol_distance(thread const Ctx &c, float3 o, float3 d, float t
     constant Params &P = *c.P;
     float3 sigma_t = P.fog_color_density.xyz * P.fog_color_density.w;
     float d_guide = avg3(sigma_t);
-    if (d_guide <= 1e-6f) return false;
+    if (d_guide <= 0.f) return false;
     float tr_guide = isfinite(t_geo) ? exp(-d_guide * t_geo) : 0.0f;
     float c_exp = 1.0f - tr_guide;
     if (c_exp <= 1e-7f) return false;
@@ -2576,7 +2576,7 @@ inline bool sample_vol_distance(thread const Ctx &c, float3 o, float3 d, float t
     float t_cap = isfinite(t_geo) ? (t_geo * (1.0f - 1e-5f)) : 1e9f;
     float t;
     if (n_fin == 0u || u0 < 0.5f) {
-        t = clamp(-log(max(1.0f - u1 * c_exp, 1e-7f)) / d_guide, 1e-6f, t_cap);
+        t = clamp(-log(max(1.0f - u1 * c_exp, 1e-7f)) / d_guide, min(1e-6f, t_cap), t_cap);
     } else {
         uint pick = min(uint(((u0 - 0.5f) * 2.0f) * float(n_fin)), n_fin - 1u);
         uint idx = 0u;
@@ -2594,7 +2594,7 @@ inline bool sample_vol_distance(thread const Ctx &c, float3 o, float3 d, float t
         float big_d = sqrt(d_sq);
         float ta = atan2(-delta, big_d);
         float tb = isfinite(t_geo) ? atan2(t_geo - delta, big_d) : (0.5f * PI_F);
-        t = clamp(delta + big_d * tan(ta + u1 * (tb - ta)), 1e-6f, t_cap);
+        t = clamp(delta + big_d * tan(ta + u1 * (tb - ta)), min(1e-6f, t_cap), t_cap);
     }
     float p_exp = d_guide * exp(-d_guide * t) / c_exp;
     float pdf_t;
@@ -2716,7 +2716,7 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
         float t_geo = h.hit ? h.t : INFINITY;
 
         float3 sigma_t = FC_HAS_VOLUME ? (P.fog_color_density.xyz * P.fog_color_density.w) : float3(0.0f);
-        bool has_vol = FC_HAS_VOLUME && (maxc(sigma_t) > 1e-6f);
+        bool has_vol = FC_HAS_VOLUME && (maxc(sigma_t) > 0.0f);
 
         if (!st.camera_ray) {
             float3 mis_o = o - d * st.mis_distance;
@@ -4274,7 +4274,7 @@ kernel void wf_shade(constant Params &P [[buffer(0)]],
             float t_geo = hhit ? wh.x : INFINITY;
 
             float3 sigma_t = FC_HAS_VOLUME ? (P.fog_color_density.xyz * P.fog_color_density.w) : float3(0.0f);
-            bool has_vol = FC_HAS_VOLUME && (maxc(sigma_t) > 1e-6f);
+            bool has_vol = FC_HAS_VOLUME && (maxc(sigma_t) > 0.0f);
 
             if (!camera_ray) {
                 float3 mis_o = o - d * mis_distance;

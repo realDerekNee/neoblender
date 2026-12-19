@@ -2521,6 +2521,25 @@ fn vol_eq_pdf(o: [f32; 3], d: [f32; 3], t_geo: f32, lp: [f32; 3], t: f32) -> f32
     big_d / (dt * dist_sq)
 }
 
+// Extinction is per *scene unit*. A fixed threshold changes a non-empty
+// infinite medium into vacuum when a metre scene is expressed in mm.
+#[inline]
+fn has_extinction(sigma: [f32; 3]) -> bool {
+    maxc(sigma) > 0.0
+}
+
+#[test]
+fn physics_mist_is_unit_independent() {
+    assert!(!has_extinction([0.; 3]));
+    for k in [1.0, 0.01, 0.001] {
+        let sigma = scale([0., 0.8, 1.], 0.0005 * k);
+        assert!(has_extinction(sigma));
+        assert_eq!(fog_transmittance(sigma, f32::INFINITY), [1., 0., 0.]);
+        let tr = fog_transmittance(sigma, 2000. / k);
+        assert!((tr[2] - (-1.0f32).exp()).abs() < 1e-6);
+    }
+}
+
 // Beer-Lambert at infinity is a channel-wise limit. Avoid 0 * infinity.
 #[inline]
 fn fog_transmittance(sigma: [f32; 3], distance: f32) -> [f32; 3] {
@@ -2546,7 +2565,7 @@ fn physics_fog_infinite_clear_channel() {
 fn sample_vol_distance(ctx: &Ctx, o: [f32; 3], d: [f32; 3], t_geo: f32, u0: f32, u1: f32) -> Option<(f32, [f32; 3])> {
     let sigma_t = scale(ctx.fog_color, ctx.fog_density);
     let d_guide = avg(sigma_t);
-    if d_guide <= 1e-6 {
+    if d_guide <= 0.0 {
         return None;
     }
     let tr_guide = if t_geo.is_finite() {
@@ -2568,7 +2587,7 @@ fn sample_vol_distance(ctx: &Ctx, o: [f32; 3], d: [f32; 3], t_geo: f32, u0: f32,
     let t_cap = if t_geo.is_finite() { t_geo * (1.0 - 1e-5) } else { 1e9 };
     let t = if n_fin == 0 || u0 < 0.5 {
         let ts = -((1.0 - u1 * c_exp).max(1e-7).ln()) / d_guide;
-        ts.clamp(1e-6, t_cap)
+        ts.clamp(1e-6_f32.min(t_cap), t_cap)
     } else {
         let pick = (((u0 - 0.5) * 2.0) * n_fin as f32).min((n_fin - 1) as f32) as usize;
         let mut idx = 0usize;
@@ -2603,7 +2622,7 @@ fn sample_vol_distance(ctx: &Ctx, o: [f32; 3], d: [f32; 3], t_geo: f32, u0: f32,
             std::f32::consts::FRAC_PI_2
         };
         let ts = delta + big_d * (ta + u1 * (tb - ta)).tan();
-        ts.clamp(1e-6, t_cap)
+        ts.clamp(1e-6_f32.min(t_cap), t_cap)
     };
     let p_exp = d_guide * (-d_guide * t).exp() / c_exp;
     let pdf_t = if n_fin == 0 {
@@ -3232,7 +3251,7 @@ fn trace_path<const SPLIT: bool>(
         // Deterministic per-channel transmittance + 50/50 truncated-exp / equiangular MIS for single
         // scattering (`volume_bounces = 0`) eliminates Bernoulli coin-flip noise and 1/r^2 spot singularities.
         let sigma_t = scale(ctx.fog_color, ctx.fog_density);
-        let has_vol = maxc(sigma_t) > 1e-6;
+        let has_vol = has_extinction(sigma_t);
 
         // Analytic lights are invisible to the camera, but finite emitters also
         // contribute via BSDF paths (including ideal mirrors, where NEE is zero).

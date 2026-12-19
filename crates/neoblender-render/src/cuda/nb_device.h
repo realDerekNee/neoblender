@@ -1630,7 +1630,7 @@ NB_INLINE bool sample_vol_distance(float3 o, float3 d, float t_geo, float u0, fl
     const NbParams &P = PP();
     float3 sigma_t = v3(P.fog_color_density) * P.fog_color_density[3];
     float d_guide = avg3(sigma_t);
-    if (d_guide <= 1e-6f) return false;
+    if (d_guide <= 0.f) return false;
     float tr_guide = isfinite(t_geo) ? expf(-d_guide * t_geo) : 0.0f;
     float c_exp = 1.0f - tr_guide;
     if (c_exp <= 1e-7f) return false;
@@ -1643,7 +1643,7 @@ NB_INLINE bool sample_vol_distance(float3 o, float3 d, float t_geo, float u0, fl
     float t_cap = isfinite(t_geo) ? (t_geo * (1.0f - 1e-5f)) : 1e9f;
     float t;
     if (n_fin == 0u || u0 < 0.5f) {
-        t = clampf(-logf(fmaxf(1.0f - u1 * c_exp, 1e-7f)) / d_guide, 1e-6f, t_cap);
+        t = clampf(-logf(fmaxf(1.0f - u1 * c_exp, 1e-7f)) / d_guide, fminf(1e-6f, t_cap), t_cap);
     } else {
         uint32_t pick = min((uint32_t)(((u0 - 0.5f) * 2.0f) * (float)n_fin), n_fin - 1u);
         uint32_t idx = 0u;
@@ -1661,7 +1661,7 @@ NB_INLINE bool sample_vol_distance(float3 o, float3 d, float t_geo, float u0, fl
         float big_d = sqrtf(d_sq);
         float ta = atan2f(-delta, big_d);
         float tb = isfinite(t_geo) ? atan2f(t_geo - delta, big_d) : (0.5f * PI_F);
-        t = clampf(delta + big_d * tanf(ta + u1 * (tb - ta)), 1e-6f, t_cap);
+        t = clampf(delta + big_d * tanf(ta + u1 * (tb - ta)), fminf(1e-6f, t_cap), t_cap);
     }
     float p_exp = d_guide * expf(-d_guide * t) / c_exp;
     float pdf_t;
@@ -1735,7 +1735,7 @@ NB_INLINE bool shade_step(PathState &st, Sampler &s, const HitG &h, ShadowReq &s
     float t_geo = h.hit ? h.t : NB_INF;
 
     float3 sigma_t = FC_HAS_VOLUME ? (v3(P.fog_color_density) * P.fog_color_density[3]) : f3(0.0f);
-    bool has_vol = FC_HAS_VOLUME && (maxc(sigma_t) > 1e-6f);
+    bool has_vol = FC_HAS_VOLUME && (maxc(sigma_t) > 0.0f);
 
     if (!st.camera_ray) {
         for (uint32_t li = 0; li < P.n_lights; li++) {

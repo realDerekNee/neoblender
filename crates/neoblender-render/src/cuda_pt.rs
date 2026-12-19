@@ -1574,7 +1574,7 @@ pub(crate) fn render(
     }
 
     let npx = (w as usize) * (h as usize);
-    let has_volume = ctx.fog_density > 0.0 && ctx.fog_color.iter().copied().fold(0.0f32, f32::max) > 1e-6;
+    let has_volume = ctx.fog_density > 0.0 && ctx.fog_color.iter().any(|&v| v > 0.0);
     let mut p = base_params(
         ctx,
         cam,
@@ -1972,7 +1972,7 @@ impl GpuAnimSession {
                 .map(|v| v == "0")
                 .unwrap_or(false)
             && gpu_display(crate::tonemap::ViewTransform::AgX).is_some();
-        let has_volume = self.fog_density > 0.0 && self.fog_color.iter().copied().fold(0.0f32, f32::max) > 1e-6;
+        let has_volume = self.fog_density > 0.0 && self.fog_color.iter().any(|&v| v > 0.0);
         let p = Params {
             width: w,
             height: h,
