@@ -4,7 +4,7 @@ import json
 import sys
 from statistics import mean
 import numpy as np
-from gate8 import p, assess6, table, save
+from gate8 import p, assess6, table, save, count_paths
 
 N = 1920 * 1080
 
@@ -35,7 +35,7 @@ def check_file(path):
     attempts = log["attempts"]
     enc = log["parts"]
     assert [v["start"] for v in enc] == list(range(0, 240, 20))
-    assert 0 <= wall - log["trace_wall"] - sum(s["seconds"] for s in enc) < 2
+    assert 0 <= wall - log.get("pre_encode", log["trace_wall"]) - sum(s["seconds"] for s in enc) < 2
     assert sum(a["wall"] for a in attempts) <= log["trace_wall"]
     expected = []
     joins = []
@@ -70,6 +70,24 @@ def check_file(path):
                     )
                 )
     assert len(expected) == 240
+    if log.get("scan"):
+        from repair8 import flagged
+
+        with np.load(p / (tag + "-checks.npz")) as data:
+            decisions = [flagged(x) for x in data["inputs"]]
+            assert [x[0] for x in decisions] == log["scan"] and not decisions[-1][0]
+        fixed = []
+        for entry in log["repairs"]:
+            if entry["code"]:
+                continue
+            (e,) = entry["stats"]
+            i = entry["frame"]
+            assert e["start"] == max(0, i - e["radius"]) and [o["frame"] for o in e["outputs"]] == [i]
+            fixed.append(i)
+            expected[i] = [entry["name"], 0]
+        assert fixed == [i for group in log["scan"] for i in group]
+        assert sum(x["wall"] for x in log["repairs"]) <= log["pre_encode"] - log["trace_wall"]
+
     assert expected == [row for part in enc for row in part["inputs"]]
     latest = attempts[-1]
     (event,) = latest["stats"]
@@ -79,6 +97,8 @@ def check_file(path):
     assert len(event["path_seconds"]) == len(event["bins"]) == 240 - event["start"]
     assert event["packet_bytes"] == sum(event["secondary_bytes"]) + event["primary_bytes"]
     emitted = latest["first"] - event["start"]
+    for k, counts in enumerate(event["bins"]):
+        count_paths(log["variant"].split(",")[1], counts, k >= emitted)
     bins = event["bins"][emitted:]
     assert len(bins) == 240 - latest["first"]
     quality = table(p / (tag + "-quality.csv"))
@@ -93,13 +113,17 @@ def check_file(path):
         both=float(stock["wall"]) / wall,
         attempts=len(attempts),
         trace=log["trace_wall"],
-        encode=wall - log["trace_wall"],
+        encode=wall - log.get("pre_encode", log["trace_wall"]),
+        checks_and_repairs=log.get("pre_encode", log["trace_wall"]) - log["trace_wall"],
+        interventions=len(log.get("repairs", [])),
         last_first=latest["first"],
         last_n=len(bins),
         last_path=mean(event["path_seconds"][emitted:]),
         last_spp=mean(x[3] / N for x in bins),
         last_repair=mean(x[2] / (4 * N) for x in bins) if scene == "classroom" else 0.0,
         last_refresh=mean(event["refresh"][emitted:]),
+        path_sum=sum(event["path_seconds"]),
+        last_geometry=mean(event["visibility_seconds"][emitted:]),
         last_resolve=mean(row["resolve"] for row in event["outputs"]),
         last_nn_write=mean(row["total"] - row["resolve"] for row in event["outputs"]),
         mean_delta=mean(float(v["delta"]) for v in movement),

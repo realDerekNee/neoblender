@@ -40,6 +40,7 @@ const THIRD_LAYER: u32 = 1 << 27;
 const MATERIAL_RESPONSE: u32 = 1 << 28;
 const TWO_PATHS: u32 = 1 << 29;
 const LOCAL_TANGENT: u32 = 1 << 30;
+const ANGULAR_EXTENT: u32 = 1 << 31;
 const SPARSE: u32 = JOINED | APPORTION | STAGGER | FINE | COMPACT;
 const STAGGER: u32 = 1 << 24;
 const FINE: u32 = 1 << 23;
@@ -84,12 +85,35 @@ impl Options {
             "trim" => 13,
             "brass" => 14,
             "polish" => 15,
+            "stream" => 16,
+            "duet" => 17,
+            "arc" => 18,
+            "weave" => 19,
+            "fan" => 30,
+            "swing" => 31,
+            "pivot" => 32,
+            "stride" => 33,
+            "facet" => 34,
+            "mesh" => 35,
+            "tile" => 36,
+            "span" => 37,
+            "span3" => 38,
+            "steady" => 28,
+            "bank" => 29,
+            "cycle" => 40,
+            "net" => 41,
+            "quasi" => 42,
+            "braid" => 43,
+            "anchor" => 44,
             "native64" => 20,
             "native96" => 21,
             "native128" => 22,
             "inset96" => 23,
             "wide128" => 24,
             "wide160" => 25,
+            "defer160" => 45,
+            "defer192" => 46,
+            "defer224" => 47,
             "protect" => 26,
             "guard" => 27,
             _ => 0,
@@ -116,9 +140,13 @@ impl Options {
             "contact" => JOINED,
             "cap2" | "diagonal" | "paired" | "cross" | "single" | "fullone" | "edge" | "lobe" | "bend" | "shell"
             | "quiet" | "trim" | "brass" | "polish" => (SPARSE & !FINE) | TWO_PATHS,
-            "native64" | "native96" | "native128" | "inset96" | "wide128" | "wide160" | "protect" | "guard" => {
-                (SPARSE & !FINE) | TWO_PATHS
-            }
+            "native64" | "native96" | "native128" | "inset96" | "wide128" | "wide160" | "defer160" | "defer192"
+            | "defer224" | "protect" | "guard" => (SPARSE & !FINE) | TWO_PATHS,
+            "stream" | "duet" | "arc" | "weave" | "fan" | "swing" | "pivot" | "stride" => (SPARSE & !FINE) | TWO_PATHS,
+            "facet" | "mesh" | "tile" | "span" => (SPARSE & !FINE) | TWO_PATHS | ANGULAR_EXTENT,
+            "span3" => (SPARSE & !FINE) | LEAN | ANGULAR_EXTENT,
+            "steady" | "bank" => (SPARSE & !FINE) | LEAN,
+            "cycle" | "net" | "quasi" | "braid" | "anchor" => (SPARSE & !FINE) | TWO_PATHS,
             "multi" | "audit" => SPARSE | THIRD_LAYER,
             "response" => SPARSE | THIRD_LAYER | MATERIAL_RESPONSE,
             "tangent" => SPARSE | CLIP_TRIANGLE | LOCAL_TANGENT,
@@ -282,7 +310,24 @@ pub fn render(
     let gpu = renderer.gpu.as_mut().ok_or("transport needs a native Metal scene")?;
     let (dev, queue) = metal_pt::device_queue()?;
     let hi = [w * 2, h * 2];
+    // Preserve the original queue layout and classification while delaying
+    // only the independent paths. No filtered future pixel can be a donor.
+    let deferred = matches!(options.scheme, 45..=47);
+    let post_scheme = if deferred { 25 } else { options.scheme };
     let mut trace = Trace::new(gpu, hi, slots, options.mode, options.scheme)?;
+    // The digital sequence must have the same coordinates after a restart.
+    // The centre of the original shot is independent of the requested span.
+    let anchor = cams[cams.len() / 2];
+    trace.anchor = Some(metal_pt::Camera {
+        eye: anchor.eye,
+        fwd: anchor.fwd,
+        right: anchor.right,
+        up: anchor.up,
+        half_w: anchor.half_w,
+        half_h: anchor.half_h,
+        aperture: 0.,
+        focus: 1.,
+    });
     let src = concat!(
         include_str!("../metal_post.metal"),
         "\n",
@@ -329,6 +374,19 @@ pub fn render(
     let mut nn_ms = 0.;
     let setup = clock.elapsed().as_secs_f64();
     let requested = span.clone();
+    let camera = |index: usize| {
+        let c = cams[index];
+        metal_pt::Camera {
+            eye: c.eye,
+            fwd: c.fwd,
+            right: c.right,
+            up: c.up,
+            half_w: c.half_w,
+            half_h: c.half_h,
+            aperture: 0.,
+            focus: 1.,
+        }
+    };
     for i in span {
         let range = taps(i, frames.len(), radius);
         while next < range.end {
@@ -339,29 +397,41 @@ pub fn render(
                 gpu.update_dirty(&inc.tris, &inc.obj_inv, &upd.dirty_ranges)?;
                 renderer.stats.total_moved_tris += upd.moved_tris;
             }
-            let c = cams[next];
-            let cam = metal_pt::Camera {
-                eye: c.eye,
-                fwd: c.fwd,
-                right: c.right,
-                up: c.up,
-                half_w: c.half_w,
-                half_h: c.half_h,
-                aperture: 0.,
-                focus: 1.,
-            };
             trace.sample(
                 gpu,
-                &cam,
+                &camera(next),
                 next,
                 samples / 4,
                 diagnostics.as_deref().filter(|_| next == i),
-                requested.contains(&next),
+                if deferred || !requested.contains(&next) {
+                    metal_pt::transport::Pass::Prefix
+                } else {
+                    metal_pt::transport::Pass::Full
+                },
             )?;
             times.push(t.elapsed().as_secs_f64());
             geometry.push(trace.visibility_seconds);
             distribution.push(trace.bins);
             next += 1;
+        }
+        if deferred {
+            let t = Instant::now();
+            trace.sample(
+                gpu,
+                &camera(i),
+                i,
+                samples / 4,
+                None,
+                metal_pt::transport::Pass::Complete,
+            )?;
+            let j = i - first;
+            if distribution[j][2] != trace.bins[2] {
+                return Err("deferred queue does not match the classified mask".into());
+            }
+            distribution[j][3] += trace.bins[3];
+            let elapsed = t.elapsed().as_secs_f64();
+            times[j] += elapsed;
+            trace.refresh[j] = elapsed;
         }
         let t = Instant::now();
         let current = Camera::from(cams[i]);
@@ -369,7 +439,7 @@ pub fn render(
             post: Params {
                 current,
                 previous: current,
-                size: [w, h, n, options.scheme],
+                size: [w, h, n, post_scheme],
                 flags: [options.mode, radius as u32, 0, 0],
                 gamut,
                 logs,
@@ -528,6 +598,29 @@ mod tests {
             let options = Options::parse(&format!("8,{name}"), 8).unwrap();
             assert_eq!(options.mode, value);
             assert_eq!(options.radius, 8);
+        }
+    }
+
+    #[test]
+    fn experimental_rates_do_not_alias_the_fallback_or_clip_buffers() {
+        for (name, scheme) in [
+            ("audit", 1),
+            ("stream", 16),
+            ("wide160", 25),
+            ("steady", 28),
+            ("mesh", 35),
+            ("span3", 38),
+            ("cycle", 40),
+            ("anchor", 44),
+            ("defer160", 45),
+            ("defer192", 46),
+        ] {
+            let options = Options::parse(&format!("10,{name}"), 4).unwrap();
+            assert_eq!(options.scheme, scheme);
+            assert_eq!(options.mode & ANGULAR_EXTENT != 0, (34..=38).contains(&scheme));
+            assert_eq!(options.mode & CLIP_TRIANGLE, 0);
+            assert!(options.mode & COMPACT != 0);
+            assert_eq!(options.mode & FINE != 0, scheme == 1);
         }
     }
 

@@ -4266,6 +4266,33 @@ kernel void transport_visibility(primitive_acceleration_structure accel [[buffer
     float3 d=film_beam(P,probe_location(int2(pixel),P.guide_mode)/film_size(P));
     HitG first=closest_hit_hw(A,c,P.eye.xyz,d);
     uint id=sheet_id(c,first);
+    if(P.right1.w>0.f && all((pixel&3u)==uint2(2u))){
+        // Fix the light and closure dimensions to a reference film lattice,
+        // but retain an independent jitter for the current camera ray.
+        uint2 p=pixel/4u;
+        float3 v=first.hit?(P.eye.xyz-P.eye1.xyz)+first.t*d:d;
+        float z=dot(v,P.fwd1.xyz);
+        float2 pos=float2(p);
+        if(z>1.e-6f){
+            float2 a=float2(dot(v,P.right1.xyz)/P.right1.w,-dot(v,P.up1.xyz)/P.up1.w);
+            pos=(.5f+.5f*a/z)*film_size(P)*.25f;
+        }
+        uint2 tile=as_type<uint2>(int2(floor(clamp(pos,-1.e7f,1.e7f))));
+        ((device uint*)faces)[p.y*(P.film_w/4u)+p.x]=hash_combine(tile.x,tile.y);
+    }
+    if((P.guide_mode&0x80000000u) && all((pixel&3u)==uint2(2u))){
+        // Pixels across the shortest projected altitude. One cheap estimate
+        // for all strata; it depends on the view, not on a scene identifier.
+        float span=255.f;
+        if(first.hit){
+            TriV tri=triv[first.tri];
+            float3 e=tri.e1.xyz,f=tri.e2.xyz;
+            float longest=max(max(length(e),length(f)),length(e-f));
+            float footprint=first.t*8.f*P.half_w/float(P.film_w);
+            span=abs(dot(cross(e,f),d))/max(longest*footprint,1.e-12f);
+        }
+        ((device uchar*)faces)[(pixel.y/4u)*(P.film_w/4u)+pixel.x/4u]=uchar(clamp(span,0.f,255.f));
+    }
     OpticalFace face={0u,0u,0.f,packed_float3(0.f)};
     bool polished=false;
     uchar4 cone=uchar4(127,127,127,255);
@@ -4570,6 +4597,15 @@ kernel void transport_bins(constant Params &P [[buffer(1)]],
     uint n=P.film_w*P.film_h;
     uint sid=(xy.x&1u)+2u*(xy.y&1u);
     uint id=xy.y*P.film_w+xy.x;
+    if(F.reserved==99u) {
+        // Protected regions were classified when this slot entered the
+        // ring. Rebuild only their task list, without retaining past jobs.
+        if(ring[id].normal.w== -4.h) {
+            uint q=atomic_fetch_add_explicit(counts+2,1u,memory_order_relaxed);
+            jobs[4u*n+q]=id;
+        }
+        return;
+    }
     Layers l=optical_layers(P,F,grid,xy/2u,sid,0u,true);
     bool mixed=l.fraction<1.f;
     bool sharp=l.sharp;
@@ -4602,7 +4638,7 @@ kernel void transport_bins(constant Params &P [[buffer(1)]],
             bin=max(bin,third?2u:uint(second));
         }
     }
-    if(F.reserved>=20u){
+    if(F.reserved>=20u && F.reserved<=27u){
         // All four quadrants make the same decision. Probe IDs contain the
         // first object/material plus a reflected endpoint for polished hits.
         uint2 center=xy/2u*F.cells+F.cells/2u;
@@ -4630,16 +4666,53 @@ kernel void transport_bins(constant Params &P [[buffer(1)]],
         if(F.reserved==14u && bin==1u && (sid!=0u))bin=0u;
         if(F.reserved==15u && bin==1u && ((xy.x^xy.y^P.seed)&1u))bin=0u;
     }
+    if((F.reserved==17u || F.reserved==32u) && !sharp && !mixed && bin==1u){
+        if(F.reserved==17u || ((xy.x^xy.y^P.seed)&1u))bin=0u;
+    }
+    if(!mixed && !sharp && bin==1u){
+        if(F.reserved==42u || ((F.reserved==43u || F.reserved==29u) && ((xy.x^xy.y^P.seed)&1u)))bin=0u;
+    }
+    if(F.reserved>=34u && F.reserved<=38u && !mixed && !sharp){
+        uint2 p=xy/2u;
+        uint span=((device const uchar*)faces)[p.y*(P.film_w/2u)+p.x];
+        uint pitch=P.film_w*2u;
+        uint origin=p.y*4u*pitch+p.x*4u;
+        uint key=grid[origin];
+        bool edge=key!=grid[origin+3u] || key!=grid[origin+3u*pitch] || key!=grid[origin+3u*pitch+3u];
+        // Wide planes have enough support to make a quarter-rate lattice
+        // useful. The dense and coarse sets always share one stratum.
+        uint turn=P.seed&3u;
+        uint strata=4u;
+        if(!edge){
+            uint detail=F.reserved==34u?8u:(F.reserved==35u?16u:32u);
+            if(span>=detail && bin!=2u)strata=2u;
+            if(span>=detail*2u && bin<2u && F.reserved!=37u)strata=1u;
+            if(F.reserved==36u && span>=16u)strata=bin==2u?2u:1u;
+        }
+        if(strata<4u){
+            if(sid!=turn && (strata==1u || (sid^turn)!=3u)){
+                PathPacket blank={half4(0),half4(0),half4(0),half4(0,0,0,-3),half4(0,0,0,-1)};
+                ring[id]=blank;
+                return;
+            }
+            bin=0u;
+        }
+    }
     // Sample opposing sensor quadrants on alternating frames. A discontinuity
     // in primary IDs keeps the whole pixel, including any mixed quadrant.
-    if(F.reserved>=3u && F.reserved<=12u && !mixed){
+    bool thinner=F.reserved==19u || F.reserved==30u || F.reserved==31u || F.reserved==33u || F.reserved==40u || F.reserved==41u;
+    if(((F.reserved>=3u && F.reserved<=12u) || thinner) && !mixed){
         uint2 origin=xy/2u*F.cells+F.cells/2u-1u;
         uint pitch=P.film_w*(F.cells/2u);
         uint index=origin.y*pitch+origin.x;
         uint key=grid[index];
         bool edge=key!=grid[index+1u] || key!=grid[index+pitch] || key!=grid[index+pitch+1u];
         bool keep=edge || (sharp && F.reserved!=6u);
-        if(F.reserved>=7u){
+        if(thinner){
+            if(F.reserved==19u || F.reserved==31u || F.reserved==41u)keep|=bin==2u;
+            if(F.reserved==33u)keep|=bin!=0u;
+            if(!keep && F.reserved!=31u)bin=0u;
+        }else if(F.reserved>=7u){
             // Separate a low-cost single sample from a doubled, narrow-lobe sample.
             if(F.reserved==7u){keep=true;bin=0;}
             else if(F.reserved==8u){keep=true;if(bin<2u && !sharp && !edge)bin=0;}
@@ -4717,6 +4790,7 @@ kernel void transport_paths(primitive_acceleration_structure accel [[buffer(0)]]
                    device uint *jobs [[buffer(22)]],
                    device PathPacket *packets [[buffer(14)]],
                    device uint *tail [[buffer(28)]],
+                   device const uint *keys [[buffer(29)]],
                    uint2 gid [[thread_position_in_grid]]) {
     if (gid.x >= P.width || gid.y >= P.height) return;
     Ctx c;
@@ -4776,7 +4850,7 @@ kernel void transport_paths(primitive_acceleration_structure accel [[buffer(0)]]
     bool glass=false, follow=false;
     uint2 native=xy/2u;
     uint stratum=(xy.x&1u)+2u*(xy.y&1u);
-    if(F.reserved>=20u && P.sample_count>=16u){
+    if(F.reserved>=20u && F.reserved<=27u && P.sample_count>=16u){
         // Deterministic current-frame Sobol paths with the production film
         // filter. Partition by index, without conditioning on a grid cell.
         for(uint k=0;k<P.sample_count;k++){
@@ -4800,7 +4874,12 @@ kernel void transport_paths(primitive_acceleration_structure accel [[buffer(0)]]
     bool cells=P.guide_mode&1024u;
     Layers layers;
     layers.fraction=1.f;
-    if(cells)layers=optical_layers(P,F,grid,native,stratum,0u,false,alt,assigned);
+    bool economic=(F.reserved>=16u && F.reserved<=19u)||F.reserved>=28u;
+    bool symmetric=(F.reserved>=17u && F.reserved<=19u) || (F.reserved>=30u && F.reserved<=33u);
+    // The classifier has already determined that a zero-offset cell is
+    // single-layer. Consulting its job word avoids a second footprint scan.
+    if(cells && (!economic || jobs[6u*P.film_w*P.film_h+xy.y*P.film_w+xy.x]!=0u))
+        layers=optical_layers(P,F,grid,native,stratum,0u,false,alt,assigned);
     bool mixed=layers.fraction<1.f;
     float amplitude=1.f;
     uint guide_tag=0u;
@@ -4810,7 +4889,28 @@ kernel void transport_paths(primitive_acceleration_structure accel [[buffer(0)]]
     for(uint k=0;k<P.sample_count;k++){
         Sampler s=sampler_new(xy.x,xy.y,P.seed,k);
         float4 uc=next4(s,sobol_t);
-        if(sensor) {
+        if(symmetric && !mixed){
+            // Consecutive Sobol indices on each diagonal. A random variable
+            // and its antithetic copy have zero first moment as a pair.
+            uint side=stratum&1u;
+            uint which=(stratum^(stratum>>1u)^P.seed)&1u;
+            uint si=4u*k+2u*which+side;
+            s=sampler_new(native.x,native.y,P.seed,si);
+            uc=next4(s,sobol_t);
+            float2 signs=2.f*float2(side,stratum>>1u)-1.f;
+            float2 displacement=.33517954f; // conditional mean of the half filter
+            if(P.sample_count==2u){
+                displacement=(k==0u)?float2(.08966f):float2(.58070f);
+            }
+            if(F.reserved==31u||F.reserved==32u){
+                // Preserve the full sensor distribution, using the same
+                // offset magnitudes for opposite quadrants.
+                Sampler sensor_s=sampler_new(native.x,native.y,P.seed^0x967a4b1du,2u*k+which);
+                float2 a=next4(sensor_s,sobol_t).xy;
+                displacement=float2(filter_offset(ftab,.5f+.5f*a.x),filter_offset(ftab,.5f+.5f*a.y));
+            }
+            d=film_beam(P,(float2(native)+.5f+signs*displacement)/native_size);
+        }else if(sensor) {
             // Sort each 4-sample native Sobol net into quadrants. The
             // original sample index travels with the camera ray, so the
             // path dimensions retain their digital stratification.
@@ -4842,6 +4942,17 @@ kernel void transport_paths(primitive_acceleration_structure accel [[buffer(0)]]
             }
             else if(P.sample_count==1u){amplitude=weight;weight=1.f;}
         }
+        if(F.reserved>=40u && F.reserved<=44u && !mixed) {
+            uint clock=P.sample_group;
+            uint key=keys[native.y*(P.film_w/2u)+native.x];
+            uint pair=(stratum^(stratum>>1u)^P.seed)&1u;
+            uint index=(F.reserved<=41u)?2u*clock+(stratum&1u):4u*clock+stratum;
+            // Extra paths and the rarer off-diagonal samples have their
+            // own scrambled sequences. Avoid counting a sample twice.
+            uint domain=k*2u+(F.reserved<=41u?pair:0u);
+            s=sampler_new(key,domain,0xdad54315u,index);
+            s.group=1u;
+        }
         PathState st;
         path_init(st,eye,d);
         bool split=false, classified=false;
@@ -4872,7 +4983,9 @@ kernel void transport_paths(primitive_acceleration_structure accel [[buffer(0)]]
             } else if(glass){
                 // Straight-through approximation for a thin pane.
                 range=max(depth,transmitted);
-            } else if(material && rough<.4f) {
+            } else if(material && rough<.4f && !(economic && rough>=.001f && !follow)){
+                // A finite GGX lobe uses directional agreement, not the
+                // distance to a perfect-mirror hit. Avoid the discarded hit.
                 float3 o=offset_ray(eye+depth*d,n);
                 HitG hit=beauty_hit(A,c,o,reflect(d,n),0xffffffffu);
                 range=hit.hit ? min(depth+hit.t,65000.f) : 65000.f;

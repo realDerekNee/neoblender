@@ -157,6 +157,16 @@ def roll(scene, label, fault="no"):
             break
     assert len(chunks) == 240 and faulted == inject
     record["trace_wall"] = perf_counter() - start
+    if scene == "classroom":
+        from repair8 import check_frames
+
+        check_frames(binary, source, directory, record, chunks, variant)
+    finish(record, directory, chunks, dest, start)
+
+
+def finish(record, directory, chunks, dest, start):
+    label = record["tag"]
+    record["pre_encode"] = perf_counter() - start
     for first in range(0, 240, groups):
         t = perf_counter()
         movie = directory / f"{first:03}.mp4"

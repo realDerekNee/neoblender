@@ -12,6 +12,9 @@ struct Batch {
     uint4 span;
 };
 
+inline bool alternating(uint scheme){
+    return (scheme>=3u && scheme<=12u)||scheme==19u||scheme==30u||scheme==31u||(scheme>=33u && scheme<=38u)||scheme==40u||scheme==41u;
+}
 inline float2 path_project(Camera c,float3 v,uint2 size){
     float k=dot(c.fwd.xyz,v);
     if(k<=1.e-6f)return float2(-10.f);
@@ -98,11 +101,16 @@ inline PathEstimate gather_sheet(constant Batch &p,device const PathPacket *ring
                 uint2 uv=taps==1u?uint2(f):uint2(k&1u,k>>1u);
                 uint2 pos=uint2(corner)+uv;
                 PathPacket q=choose_sheet(buf,pos.y*sz.x+pos.x,n,layered,center,tails[slot],sparse);
-                if(p.post.size.w>=3u && p.post.size.w<=12u && q.normal.w< -2.h){
+                if(alternating(p.post.size.w) && q.normal.w< -2.h){
                     // Choose the closest of four sites on the populated diagonal.
-                    float2 r=where-float2(pos);
-                    int2 shift=abs(r.x)>abs(r.y)?int2(r.x<0.f?-1:1,0):int2(0,r.y<0.f?-1:1);
-                    pos=uint2(clamp(int2(pos)+shift,0,int2(sz)-1));
+                    if(p.post.size.w>=34u && p.post.size.w<=38u){
+                        uint turn=(1u+3u*j)&3u;
+                        pos=(pos&~1u)+uint2(turn&1u,turn>>1u);
+                    }else{
+                        float2 r=where-float2(pos);
+                        int2 shift=abs(r.x)>abs(r.y)?int2(r.x<0.f?-1:1,0):int2(0,r.y<0.f?-1:1);
+                        pos=uint2(clamp(int2(pos)+shift,0,int2(sz)-1));
+                    }
                     q=choose_sheet(buf,pos.y*sz.x+pos.x,n,layered,center,tails[slot],sparse);
                 }
                 if(!same_surface(q,center))continue;
@@ -227,12 +235,12 @@ kernel void integrate_paths(constant Batch &p [[buffer(0)]],
     uint n=sz.x*sz.y,i=xy.y*sz.x+xy.x;
     ExtraPlanes tails={t0,t1,t2,t3,t4,t5,t6,t7,t8,t9,t10,t11,t12,t13,t14,t15,t16,t17,t18,t19,t20};
     uint stride=(p.post.flags.x&33554432u)?n:2u*n;
-    if(p.post.size.w>=3u && p.post.size.w<=12u && ring[(p.span.z%p.span.w)*stride+i].normal.w< -2.h){
+    if(alternating(p.post.size.w) && ring[(p.span.z%p.span.w)*stride+i].normal.w< -2.h){
         PathEstimate skip={half4(0,0,0,-1),half4(0),half4(0)};
         out[i]=skip;
         return;
     }
-    if(p.post.size.w>=20u){
+    if(p.post.size.w>=20u && p.post.size.w<=27u){
         PathPacket central=ring[(p.span.z%p.span.w)*stride+i];
         if(central.normal.w== -4.h){
             PathEstimate native={central.surface,central.albedo,central.normal};
@@ -301,7 +309,7 @@ kernel void develop_film(constant Batch &p [[buffer(0)]],
     // Keep neighbouring pixels independent at the NN input. Correlated
     // path noise otherwise looks like real high-frequency image detail.
     if(p.post.flags.x&4u)width=1.5f;
-    if(p.post.size.w>=3u && p.post.size.w<=12u){
+    if(alternating(p.post.size.w)){
         for(uint q=0;q<4u;q++){
             uint2 ij=xy*2u+uint2(q&1u,q>>1u);
             PathEstimate px=image[ij.y*sz.x*2u+ij.x];

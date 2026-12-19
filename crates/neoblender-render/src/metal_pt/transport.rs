@@ -34,7 +34,15 @@ impl FootprintFilter {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Pass {
+    Full,
+    Prefix,
+    Complete,
+}
+
 pub(crate) struct Trace {
+    pub(crate) anchor: Option<Camera>,
     visibility: Option<Pso>,
     classify: Option<Pso>,
     queue: Buffer,
@@ -150,7 +158,16 @@ impl Trace {
         let faces = g
             .dev
             .newBufferWithLength_options(
-                if clip { words * 24 } else { 4 },
+                if clip {
+                    words * 24
+                } else if (40..=44).contains(&scheme) {
+                    // One 32-bit Sobol key per native sensor.
+                    words / 4
+                } else if mode & (1 << 31) != 0 {
+                    words / 16
+                } else {
+                    4
+                },
                 MTLResourceOptions::StorageModePrivate,
             )
             .ok_or("reflection faces")?;
@@ -164,6 +181,7 @@ impl Trace {
             .newBufferWithLength_options(words * 4, MTLResourceOptions::StorageModePrivate)
             .ok_or("optical grid allocation")?;
         Ok(Self {
+            anchor: None,
             visibility,
             classify,
             queue,
@@ -204,7 +222,7 @@ impl Trace {
         time: usize,
         count: u32,
         audit: Option<&std::path::Path>,
-        emit: bool,
+        phase: Pass,
     ) -> Result<(), String> {
         let [full_w, full_h] = self.size;
         let pixels = full_w as usize * full_h as usize;
@@ -217,8 +235,11 @@ impl Trace {
         let separate = self.classify.is_some();
         let capacity = if self.mode & (1 << 27) != 0 { 3 } else { 2 };
         let diagnostic = pixels / 256 * 304 * 8;
-        let fallback = self.scheme >= 20;
-        self.refresh.push(0.);
+        let fallback = matches!(self.scheme,20..=27|45..=47);
+        let completing = phase == Pass::Complete;
+        if !completing {
+            self.refresh.push(0.);
+        }
         if audit.is_some() {
             // SAFETY: the previous launch has retired. The diagnostic is
             // restricted to 8-aligned sensors and a shared storage queue.
@@ -241,8 +262,15 @@ impl Trace {
         } else {
             3
         } {
+            if completing && !matches!(pass, 1 | 4) {
+                continue;
+            }
             let reference = pass == 5;
-            self.filter.reserved = if reference {
+            self.filter.reserved = if completing && pass == 1 {
+                99 // collect the already marked quadrants
+            } else if matches!(self.scheme, 45..=47) {
+                25 // use the same footprint as wide160
+            } else if reference {
                 2
             } else if audit.is_some() {
                 1
@@ -271,15 +299,16 @@ impl Trace {
             let native = fallback && queued && b == 2;
             // A protected pixel can never be a temporal donor. A warm-up
             // slot needs only its invalid marker; it has no output of its own.
-            if native && !emit {
+            if native && phase == Pass::Prefix {
                 continue;
             }
             let count = if native {
                 match self.scheme {
                     20 => 16,
                     21 | 23 => 24,
-                    25 => 40,
-                    26 => 48,
+                    25 | 45 => 40,
+                    26 | 46 => 48,
+                    47 => 56,
                     _ => 32,
                 }
             } else if queued {
@@ -329,10 +358,26 @@ impl Trace {
                     film_h: if queued { full_h } else { h },
                 };
                 let seed = 15401u32.wrapping_add((time as u32).wrapping_mul(7919));
-                let mut params = s.animation_params(cam, None, win, 0, count, count, seed, 0.);
+                let anchor = (40..=44).contains(&self.scheme);
+                let reference_cam = if visibility && anchor {
+                    self.anchor.as_ref()
+                } else {
+                    None
+                };
+                let mut params = s.animation_params(cam, reference_cam, win, 0, count, count, seed, 0.);
+                // Use the secondary camera only to address sample dimensions.
+                params.has_cam_motion = 0;
+                if let Some(c) = reference_cam {
+                    params.right1[3] = c.half_w;
+                    params.up1[3] = c.half_h;
+                }
+                params.sample_group = time as u32;
                 params.guide_mode = self.mode;
                 if native {
                     params.seed = 42u32.wrapping_add((time as u32).wrapping_mul(1009));
+                }
+                if matches!(self.scheme, 30..=33) {
+                    params.max_bounce = params.max_bounce.min(3);
                 }
                 if self.scheme == 11 {
                     params.max_bounce = params.max_bounce.min(2);
@@ -380,7 +425,8 @@ impl Trace {
                         enc.setBuffer_offset_atIndex(Some(&self.faces), 0, 13);
                     }
                     enc.setBuffer_offset_atIndex(Some(&self.grid), 0, 20);
-                    enc.setBuffer_offset_atIndex(Some(&self.angles), 0, 29);
+                    let metadata = if anchor && queued { &self.faces } else { &self.angles };
+                    enc.setBuffer_offset_atIndex(Some(metadata), 0, 29);
                     if !visibility {
                         enc.setBuffer_offset_atIndex(Some(&self.queue), 0, 22);
                         if classify {
@@ -426,7 +472,7 @@ impl Trace {
             }
             commands.wait_checked()?;
             s.profile_trace(&commands);
-            if native {
+            if native && !completing {
                 *self.refresh.last_mut().unwrap() = begin.elapsed().as_secs_f64();
             }
             if visibility || classify {
@@ -439,6 +485,12 @@ impl Trace {
                 for (dst, &v) in self.bins[..3].iter_mut().zip(result) {
                     *dst = v as usize;
                 }
+                if completing {
+                    if self.bins[2] > pixels || self.bins[0] + self.bins[1] != 0 {
+                        return Err("invalid deferred path queue".into());
+                    }
+                    continue;
+                }
                 if self.mode & (1 << 26) != 0 {
                     let witnesses: Vec<Vec<f32>> = result[8..104]
                         .chunks_exact(8)
@@ -450,8 +502,14 @@ impl Trace {
                 }
                 let total: usize = self.bins[..3].iter().sum();
                 self.thirds.push(result[114] as usize);
-                let interleaved = (3..=12).contains(&self.scheme);
-                let min_occupied = if interleaved { pixels / 2 } else { pixels };
+                let interleaved = (3..=12).contains(&self.scheme) || matches!(self.scheme, 19 | 30 | 31 | 33 | 40 | 41);
+                let min_occupied = if (34..=38).contains(&self.scheme) {
+                    pixels / 4
+                } else if interleaved {
+                    pixels / 2
+                } else {
+                    pixels
+                };
                 let complements = if self.mode & (1 << 25) != 0 {
                     result[3] as usize
                 } else {

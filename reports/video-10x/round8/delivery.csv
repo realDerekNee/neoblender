@@ -1,2 +1,2 @@
-tag,scene,wall,speed,both,attempts,trace,encode,last_first,last_n,last_path,last_spp,last_repair,last_refresh,last_resolve,last_nn_write,mean_delta,main,extra,gate
-trim_retry,blind,123.09974037506618,5.214075552379805,9.845130300895294,3,119.57541770802345,3.524322667042725,120,120,0.348704228025,5.152915119438014,0.0,0.0,0.042228371216666664,0.04540473503333333,1.2383230303992412,True,True,False
+tag,scene,wall,speed,both,attempts,trace,encode,checks_and_repairs,interventions,last_first,last_n,last_path,last_spp,last_repair,last_refresh,path_sum,last_geometry,last_resolve,last_nn_write,mean_delta,main,extra,gate
+trim_retry,blind,123.09974037506618,5.214075552379805,9.845130300895294,3,119.57541770802345,3.524322667042725,0.0,0,120,120,0.348704228025,5.152915119438014,0.0,0.0,45.38819840400002,0.020077193058333335,0.042228371216666664,0.04540473503333333,1.2383230303992412,True,True,False
