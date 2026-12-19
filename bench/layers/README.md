@@ -44,6 +44,8 @@ python3 bench/layers/run.py target/layers.blend target/layers-smoke --height 108
 
 ## 从 Blender 核对输出
 
+在第一轮算例的输出根目录内，`two-layer`、`effects`、`volume` 各有 `neo.exr` 和 `cycles.exr`。运行 `python3 bench/layers/atlas.py 输出根目录 pass-atlas.png` 可生成 24 组通道预览。左右两组各自展示 Neo、Cycles、显示映射后差值 ×4。每个颜色通道组共用标出的线性白点，深度近白远暗，运动向量以红绿表示前两项的绝对值、蓝色表示后两项的长度。Cryptomatte 显示首位 ID 的伪彩色乘以覆盖率。签名、方向、所有 ID 和原始误差需要查看浮点 EXR 和逐通道表。
+
 用下列命令把 Neo 和 Cycles 两份 EXR 重新接到 Blender 合成器的 Image 节点。该步骤不渲染。检查每个启用层上真正可连接的插口名称、标识与数据类型，记录顺序是否一致。
 
 ```sh
