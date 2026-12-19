@@ -98,7 +98,7 @@ def score():
             )
     csvout(out / "measurements.csv", pairs)
     csvout(out / "speed.csv", summary)
-    sheet(out / "diffuse.png", "漫反射提前收敛实验   /   透明、金属、强波动像素保留原阈值", sheets)
+    sheet(out / "diffuse.png", "漫反射提前收敛实验   /   种子 42   ·   透射、金属、强波动像素保留原阈值", sheets)
 
 
 if __name__ == "__main__":

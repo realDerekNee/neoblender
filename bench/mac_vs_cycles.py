@@ -47,12 +47,38 @@ def retry(fn, what, tries=3):
             time.sleep(10)
 
 
-def metal_run(*args):
-    """Reject a fallback, a recovered timing or a stale benchmark executable."""
-    text = nv.sh(*args)
-    rows = nv.jsonl(text)
-    if not rows or any(r.get("device") != "metal" for r in rows) or "nb: Metal retry " in text:
-        raise RuntimeError("unclean Metal sample, retrying " + text[-220:])
+def metal_run(cmd, env=None):
+    """Report the actual fault first: retry() prints only the first line."""
+    def fault(text):
+        for line in text.splitlines():
+            if "nb: Metal retry " in line or "GPU benchmark failed before CPU fallback" in line:
+                return line.strip()
+        return None
+
+    try:
+        text = nv.sh(cmd, env)
+    except RuntimeError as exc:
+        reason = fault(str(exc))
+        if reason:
+            raise RuntimeError(reason) from exc
+        raise
+    reason = fault(text)
+    if reason:
+        raise RuntimeError(reason)
+    try:
+        rows = nv.jsonl(text)
+    except json.JSONDecodeError as exc:
+        raise RuntimeError("malformed Metal benchmark result") from exc
+    if not rows:
+        raise RuntimeError("empty Metal benchmark result")
+    for row in rows:
+        if row.get("device") != "metal":
+            raise RuntimeError(f"expected Metal, got {row.get('device')} at {row.get('spp')} spp")
+    if len(cmd) >= 6 and cmd[1] == "still":
+        expected = [(int(cmd[3]), int(cmd[4]), int(n)) for n in str(cmd[5]).split(",")]
+        actual = [(r.get("w"), r.get("h"), r.get("spp")) for r in rows]
+        if actual != expected:
+            raise RuntimeError(f"wrong Metal sweep rows: {actual}, wanted {expected}")
     return text
 
 

@@ -22,6 +22,35 @@ class ReferenceTest(unittest.TestCase):
             run.return_value = valid
             self.assertEqual(sweep.metal_run([]), valid)
 
+    def test_why_a_row_was_discarded(self):
+        with patch.object(sweep.nv, "sh") as run:
+            line = "nb: Metal retry 1/1, restarting at sample 5200 (Metal trace command 24 failed)"
+            run.return_value = '{"device":"metal"}\n' + line + "\n" + "x" * 1000
+            with self.assertRaisesRegex(RuntimeError, "sample 5200"):
+                sweep.metal_run([])
+            run.return_value = '{"device":"cpu","spp":8192}'
+            with self.assertRaisesRegex(RuntimeError, "cpu at 8192"):
+                sweep.metal_run([])
+            run.return_value = '{"device":'
+            with self.assertRaisesRegex(RuntimeError, "malformed"):
+                sweep.metal_run([])
+            run.side_effect = RuntimeError(
+                "gpu_bench still ...\nGPU benchmark failed before CPU fallback (timeout)"
+            )
+            with self.assertRaisesRegex(RuntimeError, "^GPU benchmark failed"):
+                sweep.metal_run([])
+
+    def test_partial_sweeps_are_never_accepted(self):
+        cmd = ["gpu_bench", "still", "scene.nb", 100, 60, "16,128"]
+        rows = [json.dumps({"device": "metal", "w": 100, "h": 60, "spp": s}) for s in (16, 128)]
+        with patch.object(sweep.nv, "sh") as run:
+            for invalid in [rows[:1], rows[::-1], rows + rows]:
+                run.return_value = "\n".join(invalid)
+                with self.assertRaisesRegex(RuntimeError, "wrong Metal sweep"):
+                    sweep.metal_run(cmd)
+            run.return_value = "\n".join(rows)
+            self.assertEqual(sweep.metal_run(cmd), run.return_value)
+
     def test_cached_reference(self):
         with tempfile.TemporaryDirectory() as tmp, patch.object(sweep.nv, "sh") as run:
             scene = next(iter(sweep.STILLS))

@@ -225,7 +225,7 @@ def score(experiment):
                 }
             )
     csvout(out / "speed.csv", summary)
-    sheet(out / "glass.png", "折射与焦散   /   相同采样上限，保留高质量引导过滤", pictures)
+    sheet(out / "glass.png", "折射与焦散   /   种子 42   ·   同一采样上限和高质量引导过滤", pictures)
 
 
 if __name__ == "__main__":
