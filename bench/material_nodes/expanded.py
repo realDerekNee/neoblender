@@ -10,7 +10,7 @@ import bpy
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from scenes import BLUE, TINT, capture, references, setup
 
-TESTS = """Hair PrincipledHair PrincipledVolume Absorption Scatter Toon SheenBSDF Holdout
+TESTS = """Hair PrincipledHair PrincipledVolume Absorption Scatter VolumeEmission Toon SheenBSDF Holdout
 LightPath AO Bevel Wireframe Tangent UVMap ColorAttribute CameraData LightFalloff
 RGBCurves HueSaturation BrightContrast Gamma Invert MapRange Clamp Blackbody Wavelength
 Sky Environment Gabor IES NestedGroup Displacement ConstantGraph""".split()
@@ -115,6 +115,15 @@ def build(name):
                 else "REFLECTION"
             )
         link(shader.outputs[0], output.inputs[0])
+    elif name == "VolumeEmission":
+        tree.links.remove(output.inputs[0].links[0])
+        ray = add("LightPath")
+        times = add("Math")
+        times.operation = "MULTIPLY"
+        link(ray.outputs["Is Camera Ray"], times.inputs[0])
+        times.inputs[1].default_value = 0.15
+        emission = add("Emission", Color=TINT, Strength=times.outputs[0])
+        link(emission.outputs[0], output.inputs["Volume"])
     elif name in ("PrincipledVolume", "Absorption", "Scatter"):
         tree.links.remove(output.inputs[0].links[0])
         kind = {

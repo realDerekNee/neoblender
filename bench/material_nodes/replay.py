@@ -15,10 +15,10 @@ import render
 import numpy as np
 
 
-def replay(source, dest, compiled):
+def replay(source, dest, mode):
     if animation.lease():
         raise RuntimeError("run inside lock.sh")
-    os.environ["NB_COMPILE_NODES"] = "1" if compiled else "0"
+    os.environ["NB_COMPILE_NODES"] = mode
     frames = []
     samples = set()
     for snapshot in sorted(source.glob("[0-9]*/scene.json")):
@@ -59,6 +59,8 @@ if __name__ == "__main__":
     p = argparse.ArgumentParser()
     p.add_argument("source", type=Path)
     p.add_argument("dest", type=Path)
-    p.add_argument("--compiled", action="store_true")
+    opts = p.add_mutually_exclusive_group()
+    opts.add_argument("--compiled", action="store_true")
+    opts.add_argument("--quality", action="store_true")
     args = p.parse_args()
-    replay(args.source, args.dest, args.compiled)
+    replay(args.source, args.dest, "quality" if args.quality else "1" if args.compiled else "0")

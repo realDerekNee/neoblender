@@ -4,6 +4,7 @@ The sequence directory may also be used for independent Cycles comparisons.
 """
 
 import argparse
+import hashlib
 import json
 import os
 import shutil
@@ -74,12 +75,28 @@ def render_frames(root, frames, samples, seed, probe=False):
     env.setdefault("NB_COMPILE_NODES", "0")
     if probe:
         env["NB_DUMP_AOV"] = str((root / "probe").resolve())
-    log = subprocess.check_output([*lease(), BINARY, json.dumps(job)], env=env, text=True)
+    with BINARY.open("rb") as stream:
+        binary_hash = hashlib.file_digest(stream, "sha256").hexdigest()
+    result = subprocess.run(
+        [*lease(), BINARY, json.dumps(job)],
+        env=env,
+        text=True,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+    )
+    log = result.stdout
+    diagnostics = result.stderr
+    if result.returncode or "Metal retry" in log + diagnostics:
+        raise RuntimeError(f"frame batch failed ({result.returncode}) " + (log + diagnostics)[-2500:])
+    if env.get("NB_DEBUG"):
+        print(diagnostics, end="", flush=True)
     results = [json.loads(line[7:]) for line in log.splitlines() if line.startswith("RESULT ")]
-    if len(results) != len(frames) or any(r["device"] != "metal" or r["seeds"] != [seed] for r in results):
+    if len(results) != len(frames) or any(
+        r["device"] != "metal" or r["seeds"] != [seed] or r["denoiser"] != "none" for r in results
+    ):
         raise RuntimeError("missing frame, wrong seed or device")
     for frame, r in zip(frames, results):
-        r.update(spp=samples, specialization_requested=env["NB_COMPILE_NODES"] == "1")
+        r.update(spp=samples, compilation=env["NB_COMPILE_NODES"], binary_sha256=binary_hash)
         (root / f"{frame:06d}" / "render.json").write_text(json.dumps(r))
 
 

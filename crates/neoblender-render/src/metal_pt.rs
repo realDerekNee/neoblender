@@ -1760,16 +1760,16 @@ fn needs_ideal_guides(mats: &[MatG]) -> bool {
 
 // A single bounded slot for the most recent structure. Each active render
 // keeps an Arc even if a second scene replaces the slot mid-flight.
-fn specialized_gpu(still: &StillBuffers) -> Option<Arc<Gpu>> {
+fn specialized_gpu(still: &StillBuffers, single_light: bool) -> Option<Arc<Gpu>> {
     type Specialization = Option<(String, Arc<Gpu>)>;
     static CACHE: Mutex<Specialization> = Mutex::new(None);
     let (_, first) = still.nodes.first()?;
-    let body = first.specialize()?;
+    let body = first.specialize(single_light)?;
     if still
         .nodes
         .iter()
         .skip(1)
-        .any(|(_, p)| p.specialize().as_ref() != Some(&body))
+        .any(|(_, p)| p.specialize(single_light).as_ref() != Some(&body))
     {
         return None;
     }
@@ -2255,8 +2255,12 @@ fn render_attempt(
     };
     let tp = std::time::Instant::now();
     let nodes = still.as_ref().is_some_and(|s| !s.nodes.is_empty());
-    let specialized = if nodes && std::env::var("NB_COMPILE_NODES").as_deref() == Ok("1") {
-        still.as_deref().and_then(specialized_gpu)
+    let specialized = if nodes {
+        match std::env::var("NB_COMPILE_NODES").as_deref() {
+            Ok("1") => still.as_deref().and_then(|s| specialized_gpu(s, true)),
+            Ok("quality") => still.as_deref().and_then(|s| specialized_gpu(s, false)),
+            _ => None,
+        }
     } else {
         None
     };

@@ -34,6 +34,9 @@ def check(root, filename, table, tag):
             x = np.frombuffer(buf, "<f4", count=w * h * 3, offset=8).reshape(a.shape).astype(float)
             for key, err in (("neo42", x - a), ("neo83", x - b), ("cycles4283", a - b)):
                 assert np.isclose(np.sqrt(np.mean(err * err)), float(row[key]), atol=1e-10, rtol=0), name
+            assert np.isclose(
+                float(row["ratio"]), float(row["neo42"]) / float(row["cycles4283"]), atol=1e-10, rtol=0
+            )
             assert (row["passed"] == "True") == (float(row["neo42"]) < float(row["cycles4283"]))
             count += 1
     return count
@@ -46,7 +49,9 @@ if __name__ == "__main__":
         ("frames.zip", "animation.csv", "frame"),
         ("demo-data.zip", "demo-scores.csv", "neo"),
         ("compiled-frames.zip", "compiled-animation.csv", "frame"),
+        ("packed.zip", "packed.csv", "neo"),
+        ("quality-frames.zip", "quality-animation.csv", "frame"),
     ]:
-        if args[0].startswith("compiled") and not (root / args[0]).exists():
+        if args[0].startswith(("compiled", "packed", "quality")) and not (root / args[0]).exists():
             continue
         print(args[1], check(root, *args))

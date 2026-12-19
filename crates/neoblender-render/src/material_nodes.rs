@@ -40,10 +40,14 @@ fn refs(v: &Value, count: usize, limit: usize, rows: &mut [Row]) -> Result<(), S
 fn asset(root: &Path, name: String, count: Option<usize>, packed: bool, rows: &mut Vec<Row>) -> Result<usize, String> {
     let path = root.join(name);
     let len = fs::metadata(&path).map_err(|e| e.to_string())?.len();
+    // The atlas uses 256-row page indices, distinct from the 24-bit
+    // program offsets. Opt in to a second GiB only on larger machines.
+    let large_atlas = count.is_some() && std::env::var("NB_LARGE_ATLAS").as_deref() == Ok("1");
+    let max_rows = if large_atlas { 1 << 27 } else { 1 << 26 };
     if len == 0
         || len % 16 != 0
         || count.is_some_and(|n| n as u64 * 16 != len)
-        || len / 16 + rows.len() as u64 >= 1 << 26
+        || len / 16 + rows.len() as u64 >= max_rows
     {
         return Err(format!("invalid or excessive node asset {}", path.display()));
     }
@@ -67,13 +71,18 @@ impl Program {
     // Only structural integers validated by read() may enter this text.
     // Literal values, image offsets and instance attributes remain buffer
     // reads. The same source can therefore serve different animation frames.
-    pub(crate) fn specialize(&self) -> Option<String> {
+    pub(crate) fn specialize(&self, single_light: bool) -> Option<String> {
         use std::fmt::Write;
         let count = self.rows[11][0] as usize;
         if count > 40 {
             return None;
         }
-        let mut out = String::from("#define NB_SPECIALIZED 1\n");
+        // The unrolled evaluator is independent of the lighting estimator.
+        // Single-proposal rendering additionally enables fixed sockets.
+        let mut out = String::from("#define NB_UNROLLED 1\n");
+        if single_light {
+            out.push_str("#define NB_SPECIALIZED 1\n");
+        }
         let mut offset = 12;
         let mut literals = Vec::with_capacity(count);
         let mut ray_input = false;
@@ -97,7 +106,8 @@ impl Program {
         // exporter hints cannot erase a layer or silently drop a normal.
         let index = |i: usize| self.rows[offset + 1 + i / 4][i % 4] as usize;
         let constant = |i: usize, v: f32| literals[index(i)].is_some_and(|row| row[..3] == [v; 3]);
-        if self.rows[11][1] == 1.
+        if single_light
+            && self.rows[11][1] == 1.
             && self.rows[offset][..2] == [0., 1.]
             && !self.transparent
             && !ray_input
@@ -207,7 +217,11 @@ impl Program {
             }
         }
         if leaves.iter().any(|l| l[0].as_u64().is_some_and(|v| v >= 11))
-            && (leaves.len() != 1 || desc["node_transparent"] != true || ops.iter().any(|op| op[0] != "constant"))
+            && (leaves.len() != 1
+                || desc["node_transparent"] != true
+                || ops.iter().any(|op| {
+                    !matches!(op[0].as_str(), Some("constant" | "scalar" | "math")) && !(op[0] == "path" && op[1] == 0)
+                }))
         {
             return Err("a medium must be the only closure on a null boundary".into());
         }
@@ -278,11 +292,17 @@ mod tests {
         let load = |d: &Value| {
             Program::read(Path::new("."), d, &mut Atlas::default())
                 .unwrap()
-                .specialize()
+                .specialize(true)
                 .unwrap()
         };
         let a = load(&d);
         assert!(a.contains("NB_FIXED_SOCKETS"));
+        let quality = Program::read(Path::new("."), &d, &mut Atlas::default())
+            .unwrap()
+            .specialize(false)
+            .unwrap();
+        assert!(quality.contains("NB_UNROLLED"));
+        assert!(!quality.contains("NB_SPECIALIZED") && !quality.contains("NB_FIXED_SOCKETS"));
         assert!(!a.contains("23456"));
         d["node_graph"]["ops"][3][3][0][0] = json!(0.8);
         assert_eq!(a, load(&d));

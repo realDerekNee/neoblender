@@ -62,6 +62,7 @@ class Snapshot:
             os.environ.get("NB_MATERIAL_NODES", "1"),
             os.environ.get("NB_COMPRESS_GEOMETRY", "0"),
             os.environ.get("NB_PACK_IMAGES", "0"),
+            os.environ.get("NB_LARGE_ATLAS", "0"),
             str(self.source),
             digest(self.source),
         ]

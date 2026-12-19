@@ -15,7 +15,10 @@ from report import GROUPS, preview
 
 EXP = Path("target/expanded")
 GROUPS4 = GROUPS[:-1] + [
-    ("Additional closures", "Hair PrincipledHair PrincipledVolume Absorption Scatter Toon SheenBSDF Holdout"),
+    (
+        "Additional closures",
+        "Hair PrincipledHair PrincipledVolume Absorption Scatter VolumeEmission Toon SheenBSDF Holdout",
+    ),
     (
         "Ray and geometry inputs",
         "LightPath AO Bevel Wireframe Tangent UVMap ColorAttribute CameraData LightFalloff",
@@ -32,6 +35,7 @@ NOTES = {
     "Absorption": "均匀封闭介质",
     "Scatter": "均匀介质，单次散射",
     "PrincipledVolume": "均匀介质，吸收、散射和发光",
+    "VolumeEmission": "仅 Volume 接口，按相机光线调制",
     "Holdout": "仅检验非透明底的 RGB",
     "Sky": "Blender 世界环境全景导出",
     "Environment": "Blender 世界环境全景导出",
@@ -73,6 +77,10 @@ def failure(d, fallback):
         log = d / name
         if log.is_file():
             s = log.read_text(errors="replace")
+            if "Big Endian version of Blender" in s:
+                return "旧版大端格式，Blender 5 无法读取"
+            if "only compatible with" in s or "requires at least Blender" in s:
+                return "Blender 版本不兼容"
             rows = re.findall(r"^(?:\w*Error|Exception|panic\w*): (.+)", s, re.M)
             for row in reversed(rows):
                 if "script failed" not in row and "Traceback" not in row and "Not freed memory" not in row:
@@ -85,10 +93,10 @@ def failure(d, fallback):
         return "无活动相机"
     if "insufficient scratch space" in fallback:
         return "临时磁盘空间不足"
-    if "timed out" in fallback:
-        return "参考渲染超时"
     if "curl" in fallback:
         return "下载未完成"
+    if "timed out" in fallback:
+        return "参考渲染超时"
     return (fallback.splitlines()[0] if fallback else "待运行")[:100]
 
 
@@ -119,6 +127,15 @@ def measure(d, label, tag="neo"):
         materials=n,
         approximate=approx,
         fallback=fallback,
+        binary_sha256=record["result"].get("binary_sha256")
+        or next(
+            (
+                v
+                for k, v in record.get("sha256", {}).items()
+                if k not in ("neo-0.aov", "cycles42.npy", "cycles83.npy", "scene.json")
+            ),
+            "",
+        ),
         limitations=reasons or NOTES.get(label, ""),
     )
     return row, (a, x, b, abs(x - a) * 5)
@@ -208,7 +225,7 @@ def pack(z, name, d, tag="neo"):
             z.write(d / f, name + "/" + f)
 
 
-def main(out, frames, compiled=None):
+def main(out, frames, compiled=None, quality=None):
     out.mkdir(exist_ok=True, parents=True)
     full = []
     with zipfile.ZipFile(
@@ -226,6 +243,20 @@ def main(out, frames, compiled=None):
     animation(out, frames)
     if compiled:
         animation(out, compiled, "compiled-")
+    if quality:
+        animation(out, quality, "quality-")
+    packed = Path("target/packed4")
+    if packed.is_dir():
+        cases = []
+        with zipfile.ZipFile(
+            out / "packed.zip", "w", compression=zipfile.ZIP_DEFLATED, compresslevel=2
+        ) as archive:
+            for d in sorted(packed.glob("Image*")):
+                if (d / "run.json").is_file():
+                    cases.append(measure(d, d.name))
+                    pack(archive, d.name, d)
+        sheets(out, "packed", "RGBA8 texture storage", cases)
+        table([r for r, _ in cases], out, "packed")
     gallery(out)
 
 
@@ -234,6 +265,8 @@ def animation(out, frames, prefix=""):
     with zipfile.ZipFile(
         out / (prefix + "frames.zip"), "w", compression=zipfile.ZIP_DEFLATED, compresslevel=2
     ) as archive:
+        if (frames / "comparison.json").exists():
+            archive.write(frames / "comparison.json", "comparison.json")
         for d in sorted(frames.glob("[0-9]*")):
             if (d / "render.json").exists():
                 anim.append(measure(d, "Frame " + d.name, "frame"))
@@ -246,6 +279,7 @@ def gallery(out):
     catalog = read(Path(__file__).with_name("catalog.json"))
     rows = []
     summary = []
+    materials = []
     with zipfile.ZipFile(
         out / "demo-data.zip", "w", compression=zipfile.ZIP_DEFLATED, compresslevel=2
     ) as archive:
@@ -265,6 +299,25 @@ def gallery(out):
                 n, approx, missing, reason = audit(d)
                 inventory = read(d / "inventory.json")
                 source = read(d / "source.json")
+                records = read(d / "audit.json") or read(d / "partial-audit.json")
+                for material, data in records.items():
+                    # Blender names can begin with a formula marker. Keep
+                    # exported text inert in spreadsheet applications.
+                    name_safe = (
+                        "'" + material if material.lstrip().startswith(("=", "+", "-", "@")) else material
+                    )
+                    materials.append(
+                        dict(
+                            archive=i,
+                            scene=name,
+                            material=name_safe,
+                            path=data.get("path", ""),
+                            nodes=" ".join(data.get("nodes", [])),
+                            fallback=data.get("reason", ""),
+                            approximations=" / ".join(data.get("approximations", [])),
+                            moved_vertices=sum(v["vertices"] for v in data.get("displacement", [])),
+                        )
+                    )
                 if not reason and approx:
                     notes = Counter(
                         str(s)
@@ -303,6 +356,9 @@ def gallery(out):
                     row.update(
                         spp=r["spp"], ratio=r["ratio"], status="图像过线" if r["passed"] else "图像未过"
                     )
+                    r["limitations"] = reason or (
+                        "无记录回退，场景级成因未确认" if not r["passed"] else "受测场景"
+                    )
                     rows.append((r, v))
                 elif info or i in PRIMARY:
                     e = f.get("error_message") or info.get("error_message", "")
@@ -315,6 +371,12 @@ def gallery(out):
                 if (d / "inventory.json").is_file() or i in PRIMARY:
                     pack(archive, name, d)
                 summary.append(row)
+    if materials:
+        with (out / "materials.csv").open("w", newline="") as stream:
+            writer = csv.DictWriter(stream, fieldnames=materials[0].keys())
+            writer.writeheader()
+            writer.writerows(materials)
+    rows.sort(key=lambda pair: pair[0]["name"] not in PRIMARY.values())
     sheets(out, "demo", "Official Blender scenes", rows)
     table([r for r, _ in rows], out, "demo-scores")
     with (out / "catalog.csv").open("w", newline="") as f:
@@ -350,5 +412,6 @@ if __name__ == "__main__":
     parser.add_argument("output", type=Path)
     parser.add_argument("--frames", type=Path, default=Path("target/wave"))
     parser.add_argument("--compiled", type=Path)
+    parser.add_argument("--quality", type=Path)
     args = parser.parse_args()
-    main(args.output, args.frames, args.compiled)
+    main(args.output, args.frames, args.compiled, args.quality)

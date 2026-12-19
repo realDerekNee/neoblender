@@ -3224,7 +3224,7 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
 
 #ifdef NB_NODES
         if(st.medium!=0xffffffffu && isfinite(t_geo)){
-            NodeMedium med=node_medium(c.objinv+st.medium);
+            NodeMedium med=node_medium(c.objinv+st.medium,st.camera_ray);
             float3 sigma=med.extinction,tr=exp(-sigma*t_geo);
             float3 integral=select((1.f-tr)/max(sigma,1.e-8f),float3(t_geo),sigma<1.e-6f);
             float3 contrib=med.emission*integral;
@@ -4559,9 +4559,13 @@ kernel void render(primitive_acceleration_structure accel [[buffer(0)]],
             float4 uc = next4(s, sobol_t);
             // Extensible rank-1 lattice with per-pixel Cranley-Patterson rotation.
             uint2 offset=uint2(hash_u32(s.pixel_seed),hash_u32(~s.pixel_seed));
-            // Maximize the minimum normalized squared spacing of the rank-1
-            // lattice on dyadic prefixes from 8 through 8192 samples.
-            uint2 jitter=offset+reverse_bits(si)*uint2(1u,18892307u);
+            // Keep the surface lattice stable. The folded medium lattice
+            // uses a generator with good spacing across dyadic prefixes.
+            uint generator = 12664745u;
+#ifdef NB_NODES
+            if(P.env_solid_color.w!=0.f) generator=18892307u;
+#endif
+            uint2 jitter=offset+reverse_bits(si)*uint2(1u,generator);
             uc.xy=float2(jitter>>8)*(1.f/16777216.f);
 #ifdef NB_NODES
             // A tent transform keeps both marginals uniform and joins the

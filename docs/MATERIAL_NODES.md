@@ -23,7 +23,10 @@ do not consume these programs.
   Holdout and single, homogeneous volume closures. Uniform absorption uses
   analytic attenuation. Bounded single scattering uses exponential free
   flight and directional light and environment integration. The reader
-  rejects nonconstant volume programs and mixed boundary closures. Nested
+  rejects spatially varying volume programs and mixed boundary closures.
+  An Emission shader connected to Volume integrates radiance over the
+  travelled distance with zero extinction. Is Camera Ray can modulate
+  this emission through scalar math. It does not create a mesh emitter. Nested
   media, multiple scattering, temperature grids, heterogeneous fields,
   simultaneous surface and volume and a camera inside a medium need more
   work. Holdout tests use RGB over an opaque film. They do not check a
@@ -66,7 +69,10 @@ do not consume these programs.
   row, padded at the end. The validated reader reserves bit 7 of the
   internal sampler mode for byte storage. Float images and attributes
   retain the finite float32 requirement. Byte and float arrays share a
-  1 GiB bound. Use the same build on both sides of this optional format.
+  1 GiB bound by default. Set `NB_LARGE_ATLAS=1` on both capture and
+  render to raise the limit for images to 2 GiB when memory and scratch
+  storage permit. This does not relax the checked program offsets.
+  Use the same build on both sides of this optional format.
   The tests include all-one bytes, partial rows and malformed lengths.
 * Sky and Environment use Blender's world-only linear panorama export.
   Gabor is evaluated in the hit program. IES currently reads an embedded,
@@ -117,6 +123,12 @@ Animation also defaults to the general path to retain the full light
 sampling policy. Use `NB_COMPILE_NODES=1` to request specialization. The
 one-light version can have more variance on a moving surface, even
 when the shader math and sample count are unchanged.
+`NB_COMPILE_NODES=quality` specializes the evaluator while preserving
+the general path's light proposals, reverse PDFs and closure dispatch.
+This lets the same snapshots test the compiler separately from light
+selection. Each variant has its own source key. Unsupported structures
+still take the interpreter path. With `NB_DEBUG=1`, check for the
+specialized message on every submitted frame.
 
 The production example accepts a `frames` array of 1–16 strictly increasing
 nonnegative frame numbers. Each numbered directory contains its own
@@ -138,8 +150,10 @@ python3 "$D/suite.py"
 "$D/lock.sh" "$B" -b --factory-startup -Y --python-exit-code 1 -P "$D/animated_fixture.py" -- target/Sequence.blend
 python3 "$D/animation.py" target/Sequence.blend target/wave.mp4 --first 1 --last 12 --fps 12 --batch 6 --height 192 --samples 64 --keep target/wave --reference
 "$D/lock.sh" python3 "$D/replay.py" target/wave target/compiled4 --compiled
+"$D/lock.sh" python3 "$D/replay.py" target/wave target/quality4 --quality
 python3 "$D/performance.py" target/Sequence.blend target/wave --baseline target/release/r3-production
-python3 "$D/round4.py" target/report4 --frames target/wave --compiled target/compiled4
+python3 "$D/timing_report.py" target/wave target/report4 target/wave target/compiled4
+python3 "$D/round4.py" target/report4 --frames target/wave --compiled target/compiled4 --quality target/quality4
 python3 "$D/check_report.py" target/report4
 ```
 
@@ -156,7 +170,9 @@ midpoint performance control uses the first evaluated frame of this
 particular fixture with the same displaced geometry, lights, roughness,
 metallic and IOR and a single color halfway between the two ramp stops.
 It measures the cost of a dynamic color. Only Simple and ConstantGraph
-are expected to have identical RGB values.
+are expected to have identical RGB values. For diagnostics only,
+`--under-load` records competing processes before and after a locked group.
+Keep those timings in a separate directory from uncontested runs.
 
 `gallery.py --inventory --max-views 1` opens the top-level scene of each
 archive without rendering. This only establishes file availability,

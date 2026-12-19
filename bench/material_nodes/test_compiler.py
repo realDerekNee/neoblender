@@ -3,6 +3,7 @@
 import sys
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 
 import numpy as np
 
@@ -66,6 +67,48 @@ class CompilerTests(unittest.TestCase):
             args[socket] = old
         c.leaves[0][1] = 0
         self.assertIsNone(c.lower_fixed())
+
+    def test_volume_emission_routes_by_output_socket(self):
+        class Sockets(list):
+            def __getitem__(self, key):
+                if key == "Displacement":
+                    return SimpleNamespace(is_linked=False)
+                return super().__getitem__(key)
+
+        def build(surface, volume, spatial=False):
+            c = Compiler(None, {})
+            shader = object()
+            sockets = Sockets(
+                SimpleNamespace(is_linked=linked, links=[SimpleNamespace(from_node=shader)])
+                for linked in [surface, volume]
+            )
+            output = SimpleNamespace(
+                type="OUTPUT_MATERIAL", is_active_output=True, target="CYCLES", inputs=sockets
+            )
+            color = c.literal((0.2, 0.3, 0.7, 1))
+            strength = c.coord("Position") if spatial else c.emit("path", [], 0)
+            args = [c.zero] * 28
+            args[0], args[1], args[24] = c.one, color, strength
+            c.meta.update(emission=[0.2, 0.3, 0.7], emission_strength=1)
+            c.shader_link = lambda *_: c.leaves.append([7, 0, args])
+            result = c.compile(shader, SimpleNamespace(node_tree=SimpleNamespace(nodes=[output])))
+            return c, result, args, color, strength
+
+        c, result, args, color, strength = build(False, True)
+        self.assertEqual(c.leaves[0][0], 13)
+        self.assertEqual((args[23], args[24]), (color, strength))
+        self.assertEqual((args[1], args[3]), (c.zero, c.zero))
+        self.assertTrue(result["node_transparent"])
+        self.assertNotIn("emission", result)
+        self.assertNotIn("emission_strength", result)
+        c, result, args, color, strength = build(True, False)
+        self.assertEqual(c.leaves[0][0], 7)
+        self.assertEqual((args[1], args[24]), (color, strength))
+        self.assertIn("emission", result)
+        with self.assertRaisesRegex(Unsupported, "mixed volume"):
+            build(True, True)
+        with self.assertRaisesRegex(Unsupported, "nonuniform volume emission"):
+            build(False, True, True)
 
     def test_pointiness_welds_duplicate_edges(self):
         xyz = np.array([[0.0, 0, 0], [0, 1, 0], [1, 0, 0], [0, 0, 0], [2, 2, 2]])

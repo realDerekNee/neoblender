@@ -220,9 +220,10 @@ class Compiler:
         padded = ((count + 255) // 256) * 256
         key = im.as_pointer(), packed
         if key not in self.images:
+            capacity = 2 if os.environ.get("NB_LARGE_ATLAS") == "1" else 1
             require(
-                sum(length for _, length in self.images.values()) + padded < 1 << 26,
-                "image atlas exceeds 1 GiB",
+                sum(length for _, length in self.images.values()) + padded < capacity * (1 << 26),
+                f"image atlas exceeds {capacity} GiB",
             )
             if shutil.disk_usage(self.out).free < count * 16 + 450 * 1024 * 1024:
                 raise RuntimeError("insufficient space for material atlas")
@@ -753,6 +754,28 @@ class Compiler:
         require(output, "missing active material output")
         require(not (output.inputs[0].is_linked and output.inputs[1].is_linked), "mixed volume and surface")
         self.shader_link(output.inputs[0] if output.inputs[0].is_linked else output.inputs[1], self.one, 0)
+        if output.inputs[1].is_linked:
+            require(len(self.leaves) == 1, "mixed volume")
+            kind, _, args = self.leaves[0]
+            if kind == 7:
+                # The same Emission closure connected to Volume radiates
+                # along the segment, not on the boundary. Keep camera-ray
+                # modulation, e.g. the fog in the official barbershop file.
+                require(
+                    all(
+                        code in ("constant", "math", "scalar") or (code == "path" and mode == 0)
+                        for code, mode, _, _ in self.ops
+                    ),
+                    "nonuniform volume emission",
+                )
+                self.leaves[0][0] = 13
+                args[23] = args[1]
+                args[1] = args[3] = args[4] = args[5] = self.zero
+                self.meta.pop("emission", None)
+                self.meta.pop("emission_strength", None)
+                self.meta["node_transparent"] = True
+            else:
+                require(kind >= 11, "surface shader on volume socket")
         disp = next(
             (
                 o.inputs["Displacement"].links[0].from_node

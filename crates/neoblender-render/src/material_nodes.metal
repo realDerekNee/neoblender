@@ -826,7 +826,7 @@ __attribute__((noinline))
 device const float4 *node_eval(device const float4 *g, thread const NodePoint &q,
                                                          thread float4 *r) {
     // NB_COMPILED_GRAPH
-#ifndef NB_SPECIALIZED
+#ifndef NB_UNROLLED
     device const float4 *op = g + 12;
     for (uint i = 0; i < uint(g[11].x); i++) {
         uint len=uint(op[0].z);
@@ -1125,8 +1125,9 @@ struct NodeMedium {
     float3 extinction, scattering, emission;
     float anisotropy;
 };
-inline NodeMedium node_medium(device const float4 *g){
+inline NodeMedium node_medium(device const float4 *g, bool camera=false){
     NodePoint q={};
+    q.ray.flags=uint(camera);
     float4 reg[64];
     device const float4 *leaf=node_eval(g,q,reg);
     uint kind=uint(leaf->x);

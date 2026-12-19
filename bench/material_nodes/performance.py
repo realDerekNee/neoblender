@@ -65,7 +65,9 @@ def measure(a):
     if quiet.LOCK.read_text().strip() != str(os.getppid()):
         raise RuntimeError("missing lock")
     pre = observation()
-    if any(exe != "ffmpeg" or not state.startswith("S") for exe, state, _ in pre.values()):
+    if not a.under_load and any(
+        exe != "ffmpeg" or not state.startswith("S") for exe, state, _ in pre.values()
+    ):
         return 75
     frame = a.frames / "000001"
     simple = Path("target/cases/Simple")
@@ -116,9 +118,11 @@ def measure(a):
         if a.group == "fixed":
             assert len({r["sha256"] for r in records if r["name"] != "previous"}) == 1
     post = observation()
-    if pre != post:
+    if not a.under_load and pre != post:
         return 75
-    (a.frames / f"{a.group}-{a.index}.json").write_text(json.dumps(dict(idle=pre, measurements=records)))
+    (a.frames / f"{a.group}-{a.index}.json").write_text(
+        json.dumps(dict(before=pre, after=post, under_load=a.under_load, measurements=records))
+    )
     print(a.group, a.index, [(r["name"], r["ms"]) for r in records], flush=True)
     return 0
 
@@ -130,6 +134,9 @@ if __name__ == "__main__":
     p.add_argument("--baseline", type=Path, required=True)
     p.add_argument("--group")
     p.add_argument("--index", type=int)
+    p.add_argument(
+        "--under-load", action="store_true", help="Label a separate exploratory run under contention"
+    )
     a = p.parse_args()
     if a.group:
         sys.exit(measure(a))

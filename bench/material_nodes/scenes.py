@@ -236,6 +236,9 @@ def references(sc, out, spp, size):
     r.resolution_percentage = 100
     r.use_border = r.use_compositing = r.use_sequencer = r.film_transparent = False
     r.dither_intensity = 0
+    # Blender 5 retains movie-only formats on scenes saved for FFmpeg.
+    if hasattr(r.image_settings, "media_type"):
+        r.image_settings.media_type = "IMAGE"
     r.image_settings.file_format = "OPEN_EXR"
     r.image_settings.color_depth = "32"
     r.image_settings.color_mode = "RGBA"
@@ -288,6 +291,8 @@ def capture(out, size):
     sys.argv = ["blender", "--", json.dumps(dict(out=str(out), height=int(size)))]
     os.environ["NB_BENCH_LAUNCH_NS"] = str(time.time_ns())
     original = bpy.context.scene
+    if hasattr(original.render.image_settings, "media_type"):
+        original.render.image_settings.media_type = "IMAGE"
     engine = original.render.engine
     try:
         state = runpy.run_path(str(Path(__file__).resolve().parents[1] / "production/capture.py"))
