@@ -445,7 +445,8 @@ struct Params {
     /// Wavefront passes of a region render add their samples in groups of this many (the full frame's pass size);
     /// 0 = the whole pass at once.
     sample_group: u32,
-    pad_g: [u32; 3],
+    pad_g: [u32; 2],
+    precise_hit: u32,
     glass_guide: [f32; 4],
 }
 
@@ -903,7 +904,16 @@ struct EnvGpuCache {
     env_alias: Buffer,
 }
 
+// If all vertex coordinates fit strictly inside (-16,16), each edge
+// spans <32 along any axis. Four epsilon times this span is below the
+// near-origin step of 1/65536. Keep barycentric reconstruction for long
+// segments independently. Moving geometry is reclassified at refit.
+fn needs_source_query(xyz: [f32; 3]) -> bool {
+    xyz.into_iter().any(|v| v.abs() >= 16.)
+}
+
 struct SceneGpuCache {
+    large_geometry: bool,
     key: u128,
     // None if the original build was not refittable.
     refits: Option<u8>,
@@ -976,7 +986,7 @@ struct Gpu {
     queue: Retained<ProtocolObject<dyn MTLCommandQueue>>,
     lib: Retained<ProtocolObject<dyn MTLLibrary>>,
     /// Specialized megakernel pipelines indexed by the alpha, volume and transmission feature bits.
-    psos: [OnceLock<Result<Pso, String>>; 256],
+    psos: [OnceLock<Result<Pso, String>>; 512],
     /// Wavefront unspecialized helper pipelines.
     wf_common: OnceLock<Result<WfCommonPsos, String>>,
     /// Auxiliary coherent ideal-specular guide pass, with/without alpha transparency.
@@ -991,7 +1001,7 @@ struct Gpu {
     render_refine_psos: [OnceLock<Result<Pso, String>>; 16],
     guide_random: Buffer,
     /// Wavefront specialized `(intersect, shade, shadow)` pipelines.
-    wf_spec: [OnceLock<Result<WfSpecPsos, String>>; 32],
+    wf_spec: [OnceLock<Result<WfSpecPsos, String>>; 64],
     /// Static lookup tables (identical for every render).
     tab: Buffer,
     sobol: Buffer,
@@ -1027,6 +1037,7 @@ impl Gpu {
             false,
             false,
             false,
+            true,
         )
     }
     fn make_spec_pso_features(
@@ -1040,6 +1051,7 @@ impl Gpu {
         adaptive: bool,
         lightmix: bool,
         grid: bool,
+        source_query: bool,
     ) -> Result<Pso, String> {
         let fc = MTLFunctionConstantValues::new();
         let ht = has_transparent;
@@ -1086,6 +1098,11 @@ impl Gpu {
                 MTLDataType::Bool,
                 7,
             );
+            fc.setConstantValue_type_atIndex(
+                NonNull::new(&source_query as *const bool as *mut c_void).unwrap(),
+                MTLDataType::Bool,
+                8,
+            );
         }
         let func = self
             .lib
@@ -1116,6 +1133,7 @@ impl Gpu {
         adaptive: bool,
         lightmix: bool,
         grid: bool,
+        source_query: bool,
     ) -> Result<&ProtocolObject<dyn MTLComputePipelineState>, String> {
         let idx = (has_transparent as usize)
             | ((has_volume as usize) << 1)
@@ -1124,7 +1142,8 @@ impl Gpu {
             | ((raster as usize) << 4)
             | ((adaptive as usize) << 5)
             | ((lightmix as usize) << 6)
-            | ((grid as usize) << 7);
+            | ((grid as usize) << 7)
+            | ((source_query as usize) << 8);
         self.psos[idx]
             .get_or_init(|| {
                 self.make_spec_pso_features(
@@ -1137,6 +1156,7 @@ impl Gpu {
                     adaptive,
                     lightmix,
                     grid,
+                    source_query,
                 )
             })
             .as_deref()
@@ -1166,6 +1186,7 @@ impl Gpu {
                     false,
                     false,
                     false,
+                    true,
                 )
             })
             .as_deref()
@@ -1195,22 +1216,33 @@ impl Gpu {
         has_transmission: bool,
         raster: bool,
         grid: bool,
+        source_query: bool,
     ) -> Result<&WfSpecPsos, String> {
         let idx = (has_transparent as usize)
             | ((has_volume as usize) << 1)
             | ((has_transmission as usize) << 2)
             | ((raster as usize) << 3)
-            | ((grid as usize) << 4);
+            | ((grid as usize) << 4)
+            | ((source_query as usize) << 5);
         self.wf_spec[idx]
             .get_or_init(|| {
-                Ok(WfSpecPsos {
-                    intersect: self.make_spec_pso("wf_intersect", has_transparent, has_volume, has_transmission)?,
-                    intersect_exact: self.make_spec_pso(
-                        "wf_intersect_exact",
+                let specialize = |name| {
+                    self.make_spec_pso_features(
+                        name,
                         has_transparent,
                         has_volume,
                         has_transmission,
-                    )?,
+                        false,
+                        false,
+                        false,
+                        false,
+                        false,
+                        source_query,
+                    )
+                };
+                Ok(WfSpecPsos {
+                    intersect: specialize("wf_intersect")?,
+                    intersect_exact: specialize("wf_intersect_exact")?,
                     shade: self.make_spec_pso_features(
                         "wf_shade",
                         has_transparent,
@@ -1221,8 +1253,9 @@ impl Gpu {
                         false,
                         false,
                         grid,
+                        source_query,
                     )?,
-                    shadow: self.make_spec_pso("wf_shadow", has_transparent, has_volume, has_transmission)?,
+                    shadow: specialize("wf_shadow")?,
                 })
             })
             .as_ref()
@@ -1970,12 +2003,15 @@ pub(crate) fn render(
                 e2: v4(t.e2, flag.1[2]),
             })
             .collect();
+        let mut large_geometry = false;
         let mut verts: [Vec<f32>; 2] = [Vec::new(), Vec::new()];
         let mut ids: [Vec<u32>; 2] = [Vec::new(), Vec::new()];
         for (i, t) in tris.iter().enumerate() {
             let k = usize::from(classes[t.mat_idx as usize] & 1);
             let v1 = [t.v0[0] + t.e1[0], t.v0[1] + t.e1[1], t.v0[2] + t.e1[2]];
             let v2 = [t.v0[0] + t.e2[0], t.v0[1] + t.e2[1], t.v0[2] + t.e2[2]];
+            large_geometry =
+                large_geometry || needs_source_query(t.v0) || needs_source_query(v1) || needs_source_query(v2);
             verts[k].extend_from_slice(&t.v0);
             verts[k].extend_from_slice(&v1);
             verts[k].extend_from_slice(&v2);
@@ -2060,6 +2096,7 @@ pub(crate) fn render(
         let has_transparent = !ids[1].is_empty();
         let has_transmission = mats.iter().any(|m| m.p1[2] > 1e-5);
         *sc_guard = Some(SceneGpuCache {
+            large_geometry,
             key: scene_key,
             refits,
             accels,
@@ -2076,6 +2113,7 @@ pub(crate) fn render(
         });
     }
     let sc = sc_guard.as_ref().unwrap();
+    let source_query = core && (sc.large_geometry || needs_source_query(cam.eye));
     let (as_opaque, as_transp) = match (sc.n_opaque == 0, !sc.has_transparent) {
         (false, false) => (&sc.accels[0], &sc.accels[1]),
         _ => (&sc.accels[0], &sc.accels[0]),
@@ -2127,6 +2165,7 @@ pub(crate) fn render(
         [0.; 4]
     };
     let mut params = Params {
+        precise_hit: u32::from(core),
         glass_guide,
         width: w,
         height: h,
@@ -2243,7 +2282,14 @@ pub(crate) fn render(
     let batch;
     if use_wf {
         let wfc = g.wf_common()?;
-        let wfs = g.wf_spec(has_transparent, has_volume, has_transmission, raster, di != 0)?;
+        let wfs = g.wf_spec(
+            has_transparent,
+            has_volume,
+            has_transmission,
+            raster,
+            di != 0,
+            source_query,
+        )?;
         let vram_paths = (dev.recommendedMaxWorkingSetSize() as usize / 32) / 204;
         let wf_cap = vram_paths.clamp(1_310_720, 3_700_000);
         // A window fits several of the full frame's passes into one; wf_resolve still adds them pass by pass.
@@ -2571,6 +2617,7 @@ pub(crate) fn render(
             adaptive.is_some(),
             plan.is_some(),
             di != 0,
+            source_query,
         )?;
         // --- dispatch: a few samples per command buffer keeps each one far below the GPU watchdog ----
         let max_b = ((PATHS_PER_DISPATCH / film_npx.max(1)) as u32).clamp(1, spp);
@@ -3961,7 +4008,8 @@ impl GpuAnimSession {
             film_w: 0,
             film_h: 0,
             sample_group: 0,
-            pad_g: [0; 3],
+            pad_g: [0; 2],
+            precise_hit: u32::from(crate::renderer_core_enabled()),
             glass_guide: [0.; 4],
         };
 
@@ -4064,7 +4112,14 @@ impl GpuAnimSession {
         let batch = anim_wf_batch(npx, pass1_spp, refine_spp, params.adaptive_threshold);
         if use_wf {
             let wfc = g.wf_common()?;
-            let wfs = g.wf_spec(self.has_transparent, has_volume, self.has_transmission, raster, false)?;
+            let wfs = g.wf_spec(
+                self.has_transparent,
+                has_volume,
+                self.has_transmission,
+                raster,
+                false,
+                params.precise_hit != 0,
+            )?;
             let need_paths = npx * (batch as usize);
             let mut wf_guard = g.wf_pool.lock().map_err(|_| "wf pool lock")?;
             let need_alloc = wf_guard.as_ref().map_or(true, |p| p.cap_paths < need_paths);
@@ -4315,6 +4370,7 @@ impl GpuAnimSession {
                 false,
                 false,
                 false,
+                params.precise_hit != 0,
             )?;
             let mut done = 0;
             while done < pass1_spp {
@@ -4661,7 +4717,14 @@ impl GpuAnimSession {
             if has_prev && refine_spp > 0 && use_wf {
                 params.guide_mode = hist_sobol_off << 16;
                 let wfc = g.wf_common()?;
-                let wfs = g.wf_spec(self.has_transparent, has_volume, self.has_transmission, raster, false)?;
+                let wfs = g.wf_spec(
+                    self.has_transparent,
+                    has_volume,
+                    self.has_transmission,
+                    raster,
+                    false,
+                    params.precise_hit != 0,
+                )?;
                 let wf = _wf_guard_hold.as_ref().unwrap().as_ref().unwrap();
                 let max_steps = if self.has_transparent {
                     (self.max_bounce + 10) as usize

@@ -35,3 +35,8 @@
 * Verify a written EXR with a separate library. Raw RGB equals the sum of the
   original pre-denoise layers within the same scaled tolerance. At minimum
   signed normals, bright values and Unicode group ids must survive storage.
+* Scaling a ground plane, camera and target together by 1000 under a
+  directional sun must preserve its illumination. Do not increase ray bias
+  or change partner detection for touching transparent surfaces. Inspect
+  both ordinary and wavefront shading, and compare the contact, gap and
+  microgap fixtures against the old engine.

@@ -18,7 +18,7 @@ one, two = root / "round1", root / "round2"
 def csvout(dest, rows):
     if rows:
         with dest.open("w", newline="") as f:
-            w = csv.DictWriter(f, fieldnames=rows[0].keys())
+            w = csv.DictWriter(f, fieldnames=rows[0].keys(), lineterminator="\n")
             w.writeheader()
             w.writerows(rows)
 
@@ -539,6 +539,30 @@ def verify_two():
                 }
             )
     csvout(two / "cross.csv", rows)
+    both = {(r["method"], r["spp"]): r for r in rows}
+    comparisons = [(8, 4), (16, 16), (32, 32), (64, 64)]
+    if all(("cycles", k) in both and ("guided32", s) in both for k, s in comparisons):
+
+        def vs_cycles(method, spp, label):
+            r = both[method, spp]
+            image = f"cycles_{spp}.png" if method == "cycles" else f"lanterns_{spp}spp.png"
+            return (
+                two / method / image,
+                f"{label}   ·   {spp} spp     {r['ms']:.1f} ms     {r['cycles_db']:.2f} dB     SSIM {r['cycles_ssim']:.4f}",
+            )
+
+        sheet(
+            two / "cycles_auto.png",
+            "65 盏点光源    /    同一份 Cycles 参考图    ·    最后一组 SSIM 未达标",
+            [
+                [
+                    vs_cycles("cycles", k, "Cycles"),
+                    vs_cycles("guided32", s, "新内核"),
+                    (cycles, "Cycles   /   2048 spp"),
+                ]
+                for k, s in comparisons
+            ],
+        )
     for method, filename in [("guided8", "cross_matched.csv"), ("guided32", "cross_auto.csv")]:
         gates = []
         for row in rows:
