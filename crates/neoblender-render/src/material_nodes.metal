@@ -393,7 +393,7 @@ struct NodePoint {
     float3 view;
     float edge, pixel;
     float3 p, n, ng, wi, du, dv, t, b, axis, local_n;
-    float2 uv;
+    float2 uv, window;
     float3 bary;
     uint3 attributes;
     bool back;
@@ -408,6 +408,11 @@ inline NodePoint node_point(thread const Ctx &ctx, uint tri, float u, float v, f
     q.wi = wi;
     float3 view=q.p-ctx.P->eye.xyz;
     q.view=float3(dot(view,ctx.P->right.xyz),dot(view,ctx.P->up.xyz),dot(view,ctx.P->fwd.xyz));
+    // Blender's Window texture coordinate projects the shading point onto
+    // the entire camera frame, including shift. Do not use a tile-local pixel.
+    float2 shift=float2(ctx.P->right.w,ctx.P->up.w);
+    float2 half_frame=float2(ctx.P->half_w,ctx.P->half_h);
+    q.window=.5f+.5f*(q.view.xy/(abs(q.view.z)>1.e-8f?q.view.z:1.e-8f)-shift)/half_frame;
     q.pixel=abs(2.f*q.view.z*ctx.P->half_w/film_size(*ctx.P).x);
     float3 lengths=float3(length(geo.e1.xyz-geo.e2.xyz),length(geo.e2.xyz),length(geo.e1.xyz));
     float3 edge=q.bary*length(cross(geo.e1.xyz,geo.e2.xyz))/max(lengths,1.e-20f);
@@ -475,6 +480,8 @@ inline float3 node_coordinate(thread const NodePoint &q, device const float4 *g,
         return float3(g[7].x);
     case 15:
         return float3(g[7].y);
+    case 17:
+        return float3(q.window,0.f);
     default:
         return q.local_n;
     }

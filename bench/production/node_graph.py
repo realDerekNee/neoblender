@@ -204,7 +204,7 @@ class Compiler:
 
     def coord(self, name, shift=0):
         self.needs.add(name)
-        names = "Generated Object UV Position Normal TrueNormal Incoming Backfacing Tangent Reflection Location Color Alpha Index Material Random ObjectNormal"
+        names = "Generated Object UV Position Normal TrueNormal Incoming Backfacing Tangent Reflection Location Color Alpha Index Material Random ObjectNormal Window"
         return self.emit("coord", mode=enum(name, names) + 32 * shift)
 
     def image(self, n, uv, alpha):

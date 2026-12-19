@@ -13,6 +13,12 @@ from node_graph import Compiler, Unsupported, pointiness
 
 
 class CompilerTests(unittest.TestCase):
+    def test_window_keeps_existing_coordinate_indices(self):
+        c = Compiler(None, {})
+        for name, index in (("UV", 2), ("ObjectNormal", 16), ("Window", 17)):
+            reg = c.coord(name)
+            self.assertEqual(c.ops[reg][1], index)
+
     def test_disabled_texture_coordinates_follow_unsupported_path(self):
         c = Compiler(None, {})
         # Blender hides Vector from get() on the one-dimensional White Noise node.
