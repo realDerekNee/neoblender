@@ -160,6 +160,10 @@ def task(spec):
     w = int(width)
     if stage == "nb":
         neo(name, w, *opts)
+    elif stage == "physics":
+        from physics_run import measure
+
+        measure(name)
     elif stage == "tests":
         run.main("tests", [name])
     elif stage == "hd":
