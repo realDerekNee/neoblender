@@ -4586,19 +4586,11 @@ kernel void adaptive_check(constant Params &P [[buffer(0)]], device const float4
         }
         bool early=P.sample_start+P.sample_count<P.adaptive_min_spp;
         if (early && !(P.guide_mode&0x8000u)) {
-            // Avoid repeated shading in smooth dark or bright surrounds.
-            // Never infer a background from screen coordinates. Retain the
-            // pilot on midtones, bright highlights on dark surfaces, dark
-            // shadows on light receivers and all guide discontinuities.
-            // The extra early pass is too noisy to classify a bright
-            // surround. Reserve it for very dim, flat receivers. The
-            // existing dilation vetoes neighbours of highlights and edges.
-            bool dim_only=P.sample_start+P.sample_count==2u ||
-                (flags&2u)!=0u;
-            bool dark=dim_only ? maxc(a)<0.70f && maxc(c)<0.012f*n
-                               : maxc(a)<0.025f && maxc(c)<0.016f*n;
-            bool lit=!dim_only && min(a.x,min(a.y,a.z))>0.7f && min(c.x,min(c.y,c.z))>0.50f*n;
-            own[i]=!detail && (dark || lit) ? 1u : 0u;
+            // A low pilot estimate is not evidence of a dark material.
+            // Keep all dim receivers through the pilot regardless of
+            // albedo. Only the separate bright surround can retire here.
+            bool lit=n>=4.f && min(a.x,min(a.y,a.z))>0.7f && min(c.x,min(c.y,c.z))>0.50f*n;
+            own[i]=!detail && lit ? 1u : 0u;
             return;
         }
         // A smooth dark receiver can carry a reflected image of a
