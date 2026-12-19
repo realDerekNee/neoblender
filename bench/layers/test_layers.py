@@ -6,13 +6,37 @@ import unittest
 from pathlib import Path
 
 import numpy as np
+import OpenEXR
 from compare import channel_scores
-from composite import Unsupported, blur, composite, histogram
-from film import crypto, develop, matte_bits, murmur, read_exr, vectors, write_exr
+from composite import (
+    Unsupported,
+    blur,
+    bright_contrast,
+    composite,
+    histogram,
+    horizontal_lens,
+    lift_gamma_gain,
+)
+from film import (
+    crypto,
+    develop,
+    matte_bits,
+    murmur,
+    read_exr,
+    requested_passes,
+    vectors,
+    write_exr,
+)
 
 
 def socket(name, kind, default, link=None):
-    return {"identifier": name, "name": name, "type": kind, "value": default, "link": link}
+    return {
+        "identifier": name,
+        "name": name,
+        "type": kind,
+        "value": default,
+        "link": link,
+    }
 
 
 def node(op, *inputs, props=None, **kw):
@@ -23,7 +47,9 @@ def graph():
     nodes = {}
     for l in ["Fore", "Back"]:
         nodes[l] = node(
-            "CompositorNodeRLayers", props={"layer": l}, outputs={"Image": ["Image", "RGBA", None]}
+            "CompositorNodeRLayers",
+            props={"layer": l},
+            outputs={"Image": ["Image", "RGBA", None]},
         )
     nodes["over"] = node(
         "CompositorNodeAlphaOver",
@@ -34,7 +60,9 @@ def graph():
         socket("Straight", "BOOLEAN", False),
     )
     nodes["sink"] = node(
-        "NodeGroupOutput", socket("Image", "RGBA", None, ["over", "Image"]), props={"is_active_output": True}
+        "NodeGroupOutput",
+        socket("Image", "RGBA", None, ["over", "Image"]),
+        props={"is_active_output": True},
     )
     return {
         "scene": "Test",
@@ -95,7 +123,9 @@ class Layers(unittest.TestCase):
             ),
         }
         g["graph"]["group"] = node(
-            "CompositorNodeGroup", socket("source", "RGBA", None, ["over", "Image"]), group=sub
+            "CompositorNodeGroup",
+            socket("source", "RGBA", None, ["over", "Image"]),
+            group=sub,
         )
         g["graph"]["sink"]["inputs"][0]["link"] = ["group", "result"]
         g["graph"]["over"].update(mute=True, bypass={"Image": 1})
@@ -112,6 +142,68 @@ class Layers(unittest.TestCase):
         m[:, 0, 3] = [0, -0.5, 0.75]
         v = vectors(p, np.full((2, 4), 2), [["key", 65537]], [{"projection": m}])
         np.testing.assert_allclose(v[0, 0], [-1, 0, -1.5, 0])
+
+    def test_multipart_exr_reads_every_view_layer(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d) / "layers.exr"
+            parts = [
+                OpenEXR.Part({"name": l}, {l + ".Depth.Z": np.full((4, 7), i, dtype=np.float32)})
+                for i, l in enumerate(["First", "Second"])
+            ]
+            OpenEXR.File(parts).write(str(path))
+            out = read_exr(path)
+            self.assertEqual(set(out), {"First.Depth", "Second.Depth"})
+            self.assertTrue((out["Second.Depth"] == 1).all())
+
+    def test_mattes_respect_material_only_layer_and_dots(self):
+        row = {"name": "Set.One", "passes": ["cryptomatte_material", "emit", "z"], "denoising_data": False}
+        p = {
+            "Set.One." + k: 0
+            for k in [
+                "Combined",
+                "CryptoMaterial01",
+                "CryptoAsset00",
+                "Emission",
+                "Depth",
+                "Denoising Albedo",
+            ]
+        }
+        m = {
+            "cryptomatte/0000000/name": "Set.One.CryptoMaterial",
+            "cryptomatte/0000000/hash": "foo",
+            "cryptomatte/0000001/name": "Set.One.CryptoAsset",
+        }
+        values, headers = requested_passes(row, p, m)
+        self.assertEqual(
+            set(values), {"Set.One.Combined", "Set.One.Emission", "Set.One.Depth", "Set.One.CryptoMaterial01"}
+        )
+        self.assertEqual(len(headers), 2)
+
+    def test_depth_comparison_ignores_nonoverlap(self):
+        a = np.array([[[1.0], [1.0e10]]])
+        b = np.array([[[1.5], [5.0]]])
+        rows = list(channel_scores({"A.Depth": a}, {"A.Depth": b}))
+        self.assertEqual(rows[1]["n"], 1)
+        self.assertEqual(rows[1]["mae"], 0.5)
+        self.assertEqual(rows[0]["mae"], 0.5)
+
+    def test_neutral_color_filters(self):
+        rgb = np.array([[[0.001, 0.24, 3.0]]])
+        np.testing.assert_allclose(bright_contrast(rgb, 0, 0), rgb)
+        np.testing.assert_allclose(lift_gamma_gain(rgb, 1, 1, 1), rgb, rtol=1.0e-6)
+        image = np.concatenate([rgb, np.ones_like(rgb[..., :1])], axis=-1)
+        np.testing.assert_allclose(horizontal_lens(image, np.array([0.0])), image)
+
+    def test_vector_missing_transform_keeps_other_tracks(self):
+        m = np.stack([np.eye(4)] * 3)
+        m[1, 0, 3] = -1.0
+        rows = [["a", 1], ["b", 1]]
+        stacks = [{}, {"projection": m}]
+        p = np.zeros((1, 2, 3))
+        v = vectors(p, np.array([[1, 2]]), rows, stacks)
+        np.testing.assert_array_equal(v[0, :, 0], [0, -1])
+        with self.assertRaises(ValueError):
+            vectors(p, np.array([[0, 3]]), rows, stacks)
 
     def test_truncated_film_fails(self):
         with tempfile.TemporaryDirectory() as d:

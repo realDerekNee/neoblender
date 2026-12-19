@@ -3,7 +3,7 @@
 use super::*;
 #[path = "layers.rs"]
 mod layers;
-pub use layers::{LayerFilm, LayerObject};
+pub use layers::{LayerFilm, LayerInstance, LayerObject, LayerSettings};
 
 /// Optional rectangle roll and Emission -> Mix Shader ray-length falloff.
 #[derive(Default, Clone, Copy)]

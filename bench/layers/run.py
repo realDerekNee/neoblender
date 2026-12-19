@@ -12,7 +12,7 @@ from collections import Counter
 from pathlib import Path
 
 from composite import composite, histogram
-from film import develop, write_exr
+from film import develop, requested_passes, write_exr
 
 HERE = Path(__file__).resolve().parent
 PROD = HERE.parent / "production"
@@ -80,14 +80,23 @@ def render(folder, spp, seed):
         tiles(folder, spec["tiles"])
     env = {k: v for k, v in os.environ.items() if not k.startswith(("NB_", "HB_")) or k == "NB_BENCH_LOCK"}
     env.update(NB_RENDER_CORE="1", NB_ADAPTIVE="0", NB_PACK_IMAGES="1")
-    job = {"out": str(folder), "spp": spp, "seed": seed, "ref": True, "runs": 1, "tag": "neo", "layer": True}
+    job = {
+        "out": str(folder),
+        "height": spec["height"],
+        "spp": spp,
+        "seed": seed,
+        "ref": True,
+        "runs": 1,
+        "tag": "neo",
+        "layer": True,
+    }
     log = checked([BINARY, json.dumps(job)], folder / "metal.log", True, env)
     (result,) = [json.loads(line[7:]) for line in log.splitlines() if line.startswith("RESULT ")]
     if result != {"device": "metal", "view_layer": spec["view_layer"], "samples": spp}:
         raise RuntimeError(f"unexpected render {result}")
 
 
-def assemble(folder, graph, layers):
+def assemble(folder, graph, layers, all_passes=False):
     images, headers, records = {}, {}, []
     for row, d in zip([l for l in graph["layers"] if l["enabled"]], layers, strict=True):
         spec = json.loads((d / "scene.json").read_text())
@@ -101,6 +110,9 @@ def assemble(folder, graph, layers):
             notes=spec["notes"],
             baked_tiles=spec["tiles"],
         )
+        if not all_passes:
+            values, meta = requested_passes(row, values, meta)
+        record["channels"] = list(values)
         images.update(values)
         headers.update(meta)
         records.append(record)
@@ -131,7 +143,19 @@ def main():
     p.add_argument("--reference", action="store_true")
     p.add_argument("--inspect", action="store_true")
     p.add_argument(
-        "--discard-geometry", action="store_true", help="free snapshot storage after each successful layer"
+        "--all-passes",
+        action="store_true",
+        help="keep diagnostic planes in addition to project passes",
+    )
+    p.add_argument(
+        "--expand-instances",
+        action="store_true",
+        help="use the ordinary flat mesh path even for repeated instances",
+    )
+    p.add_argument(
+        "--discard-geometry",
+        action="store_true",
+        help="free snapshot storage after each successful layer",
     )
     a = p.parse_args()
     src = a.blend.resolve(strict=True)
@@ -157,12 +181,19 @@ def main():
         d.mkdir()
         layers.append(d)
         print("Capturing", row["name"], flush=True)
-        job = {"height": height, "out": str(d), "view_layer": row["name"]}
+        job = {
+            "height": height,
+            "out": str(d),
+            "view_layer": row["name"],
+            "instances": not a.expand_instances,
+        }
         blender(src, PROD / "capture.py", json.dumps(job), d / "capture.log", True)
         render(d, a.spp, a.seed)
         if a.discard_geometry:
             for pattern in (
                 "geometry.bin",
+                "instances.bin",
+                "attr*.rgba",
                 "overlay.bin",
                 "curves.bin",
                 "node*.rgba",
@@ -172,7 +203,7 @@ def main():
             ):
                 for path in d.glob(pattern):
                     path.unlink()
-    assemble(folder, graph, layers)
+    assemble(folder, graph, layers, a.all_passes)
     if a.reference:
         from compare import score
 

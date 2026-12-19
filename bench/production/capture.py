@@ -34,6 +34,7 @@ start = time.perf_counter()
 dependencies = sorted(set(bpy.utils.blend_paths(absolute=True, packed=False)))
 load_ms = (time.time_ns() - int(os.environ["NB_BENCH_LAUNCH_NS"])) / 1.0e6
 materials = Materials()
+height_queue = []
 blocks, lights, profiles, notes = [], [], [], []
 result = dict(
     width=r.resolution_x,
@@ -279,9 +280,21 @@ def geometry(f, o, m, mesh, shared=None, attributes=None, rand=0.0):
                 if change:
                     materials.audit[key].setdefault("displacement", []).append(change)
             except Unsupported as exc:
-                reason = "geometry displacement unsupported: " + str(exc)
-                materials.audit[key]["approximations"].append(reason)
-                raise RuntimeError(f"{key} requires actual geometry: {reason}") from exc
+                if layer_capture:
+                    # Geometry fields run on detached render corners after the
+                    # engine callback releases Blender's dependency graph.
+                    import height_fields
+
+                    sample = height_fields.snapshot(
+                        o, mat, mesh, local, normals, corners, selected, matrix, data
+                    )
+                    record = {"source": "geometry field", "trigger": str(exc)}
+                    materials.audit[key].setdefault("displacement", []).append(record)
+                    height_queue.append((f.tell(), mat.original, sample, record))
+                else:
+                    reason = "geometry displacement unsupported: " + str(exc)
+                    materials.audit[key]["approximations"].append(reason)
+                    raise RuntimeError(f"{key} requires actual geometry: {reason}") from exc
         if "node_graph" in materials.table[key]:
             name = materials.table[key]["node_graph"].get("uv_name")
             if name:
@@ -380,7 +393,18 @@ class Capture(bpy.types.RenderEngine):
             if compressed:
                 result["geometry_gzip"] = True
             stream = gzip.open(path, "wb", compresslevel=1) if compressed else path.open("wb")
-            with stream as f, (out / "overlay.bin").open("wb") as attributes:
+            from contextlib import nullcontext
+
+            use_instances = layer_capture and job.get("instances", True)
+            with (
+                stream as f,
+                (out / "overlay.bin").open("wb") as attributes,
+                ((out / "instances.bin").open("wb") if use_instances else nullcontext()) as placements,
+            ):
+                if use_instances:
+                    from layer_capture import Instances
+
+                    pooled = Instances(result, placements)
                 for i in dg.object_instances:
                     if not i.show_self:
                         continue
@@ -401,6 +425,9 @@ class Capture(bpy.types.RenderEngine):
                             else:
                                 notes.append([o.name, "ray-selective pane omitted"])
                                 continue
+                        reusable = use_instances and i.is_instance and o.type in ("MESH", "CURVE")
+                        if reusable and pooled.repeated(o, m):
+                            continue
                         if o.type == "MESH":
                             geometry(
                                 f, o, m, o.data, shared, attributes, (i.random_id & 0xFFFFFFFF) / 4294967295.0
@@ -412,8 +439,12 @@ class Capture(bpy.types.RenderEngine):
                                     geometry(f, o, m, mesh)
                             finally:
                                 o.to_mesh_clear()
+                        if reusable:
+                            pooled.finish_base(o)
                     elif o.type in ("VOLUME", "POINTCLOUD"):
                         notes.append([o.name, "unsupported " + o.type])
+                if use_instances:
+                    pooled.finish()
             print("MESH_EXPORT_SECONDS", time.perf_counter() - self_clock)
             self.end_result(self.begin_result(0, 0, 1, 1))
         except Exception:
@@ -507,6 +538,12 @@ if "error" in result or not result["triangles"]:
     raise RuntimeError(result.get("error", "empty capture"))
 if layer_capture:
     layer_capture.finish()
+    if height_queue:
+        import height_fields
+
+        height_fields.patch(out, result.get("geometry_gzip"), height_queue)
+        result["displacement_fields"] = len(height_queue)
+        height_queue.clear()
 before_tiles = time.perf_counter()
 atlas_side = materials.bake(source_scene=sc)
 after_tiles = time.perf_counter()

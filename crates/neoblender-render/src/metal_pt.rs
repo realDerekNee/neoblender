@@ -9,6 +9,7 @@
 //! material has alpha transparency (non-opaque, so shadow rays can see them as candidates and multiply
 //! their pass-through fraction, like `Bvh4::transmittance`).
 
+mod placements;
 use std::ffi::c_void;
 use std::ptr::NonNull;
 use std::sync::{Arc, Mutex, OnceLock};
@@ -1016,7 +1017,7 @@ struct Gpu {
     queue: Retained<ProtocolObject<dyn MTLCommandQueue>>,
     lib: Retained<ProtocolObject<dyn MTLLibrary>>,
     /// Specialized megakernel pipelines indexed by the alpha, volume and transmission feature bits.
-    psos: [OnceLock<Result<Pso, String>>; 512],
+    psos: [OnceLock<Result<Pso, String>>; 1024],
     /// Wavefront unspecialized helper pipelines.
     wf_common: OnceLock<Result<WfCommonPsos, String>>,
     /// Auxiliary coherent ideal-specular guide pass, with/without alpha transparency.
@@ -1068,6 +1069,7 @@ impl Gpu {
             false,
             false,
             true,
+            false,
         )
     }
     fn make_spec_pso_features(
@@ -1082,12 +1084,16 @@ impl Gpu {
         lightmix: bool,
         grid: bool,
         source_query: bool,
+        instanced: bool,
     ) -> Result<Pso, String> {
         let fc = MTLFunctionConstantValues::new();
         let ht = has_transparent;
         let hv = has_volume;
         let hs = has_transmission;
         unsafe {
+            fc.setConstantValue_type_atIndex(
+                NonNull::new(&instanced as *const bool as *mut c_void).unwrap(), MTLDataType::Bool, 9,
+            );
             fc.setConstantValue_type_atIndex(
                 NonNull::new(&ht as *const bool as *mut c_void).unwrap(),
                 MTLDataType::Bool,
@@ -1164,6 +1170,7 @@ impl Gpu {
         lightmix: bool,
         grid: bool,
         source_query: bool,
+        instanced: bool,
     ) -> Result<&ProtocolObject<dyn MTLComputePipelineState>, String> {
         let idx = (has_transparent as usize)
             | ((has_volume as usize) << 1)
@@ -1173,7 +1180,8 @@ impl Gpu {
             | ((adaptive as usize) << 5)
             | ((lightmix as usize) << 6)
             | ((grid as usize) << 7)
-            | ((source_query as usize) << 8);
+            | ((source_query as usize) << 8)
+            | ((instanced as usize)<<9);
         self.psos[idx]
             .get_or_init(|| {
                 self.make_spec_pso_features(
@@ -1187,6 +1195,7 @@ impl Gpu {
                     lightmix,
                     grid,
                     source_query,
+                    instanced,
                 )
             })
             .as_deref()
@@ -1217,6 +1226,7 @@ impl Gpu {
                     false,
                     false,
                     true,
+                    false,
                 )
             })
             .as_deref()
@@ -1268,6 +1278,7 @@ impl Gpu {
                         false,
                         false,
                         source_query,
+                        false,
                     )
                 };
                 Ok(WfSpecPsos {
@@ -1284,6 +1295,7 @@ impl Gpu {
                         false,
                         grid,
                         source_query,
+                        false,
                     )?,
                     shadow: specialize("wf_shadow")?,
                 })
@@ -2938,6 +2950,11 @@ fn render_attempt(
     let raster = params.raster_lighting.iter().any(|x| *x != 0.);
     // Mega kernel owns the whole sample loop of each pixel, so layer accumulation
     // needs no atomics and never races a wavefront shadow queue.
+    let placements = plan.filter(|p|!p.instance_ranges.is_empty())
+        .map(|p| placements::Placements::build(g,p,tris)).transpose()?;
+    if placements.is_some() && adaptive.is_some() {
+        return Err("instance film requires fixed sampling".into());
+    }
     let groups = if let Some(plan) = plan {
         let entries = npx
             .checked_mul(plan.names.len())
@@ -3454,6 +3471,7 @@ fn render_attempt(
             plan.is_some(),
             di != 0,
             source_query,
+            placements.is_some(),
         )?;
         // --- dispatch: a few samples per command buffer keeps each one far below the GPU watchdog ----
         let max_b = if scattering {
@@ -3547,6 +3565,7 @@ fn render_attempt(
                     for (b, i) in bufs {
                         enc.setBuffer_offset_atIndex(Some(b), 0, i);
                     }
+                    if let Some(tlas) = &placements {tlas.bind(&enc);}
                     if let Some(b) = &groups {
                         enc.setBuffer_offset_atIndex(Some(b), 0, 14);
                     }
@@ -3777,7 +3796,7 @@ fn render_attempt(
                     .enumerate()
                     .map(|(index, plane)| {
                         // Index, first-sample depth and ranked matte tuples are discrete.
-                        if matches!(index, 16 | 17 | 18 | 20..) {
+                        if matches!(index, 16 | 17 | 18 | 21..) {
                             return plane.iter().map(|p| [p[0], p[1], p[2]]).collect();
                         }
                         plane
@@ -5283,6 +5302,7 @@ impl GpuAnimSession {
                 false,
                 false,
                 params.precise_hit != 0,
+                false,
             )?;
             let mut done = 0;
             while done < pass1_spp {

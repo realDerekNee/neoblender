@@ -14,6 +14,7 @@ pub(crate) struct GroupPlan {
     pub names: Vec<String>,
     pub indices: Vec<u32>,
     pub film_rows: Vec<[f32; 4]>,
+    pub instance_ranges: Vec<[u32;2]>,
 }
 
 impl GroupPlan {
@@ -47,6 +48,7 @@ impl GroupPlan {
             names,
             indices,
             film_rows: Vec::new(),
+            instance_ranges: Vec::new(),
         })
     }
 }

@@ -102,7 +102,8 @@ def offsets(node, positions, normals, uv, matrix, lo, hi, attribute=None):
         require(depth < 48, "recursive displacement")
         if not socket.is_linked:
             return np.broadcast_to(
-                np.atleast_1d(socket.default_value), (npoints, np.size(socket.default_value))
+                np.atleast_1d(socket.default_value),
+                (npoints, np.size(socket.default_value)),
             )
         out = socket.links[0].from_socket
         n = out.node
@@ -114,7 +115,8 @@ def offsets(node, positions, normals, uv, matrix, lo, hi, attribute=None):
         if n.type == "GROUP":
             require(n.node_tree and len(groups) < 8, "displacement group depth")
             end = next(
-                (e for e in n.node_tree.nodes if e.type == "GROUP_OUTPUT" and e.is_active_output), None
+                (e for e in n.node_tree.nodes if e.type == "GROUP_OUTPUT" and e.is_active_output),
+                None,
             )
             require(end, "displacement group output")
             groups.append(n)
@@ -129,7 +131,10 @@ def offsets(node, positions, normals, uv, matrix, lo, hi, attribute=None):
             finally:
                 groups.append(group)
         if n.type == "ATTRIBUTE":
-            require(attribute and n.attribute_type == "GEOMETRY", "displacement attribute type")
+            require(
+                attribute and n.attribute_type == "GEOMETRY",
+                "displacement attribute type",
+            )
             return attribute(n.attribute_name, out.name)
         if n.type == "INVERT":
             return get(1) + get(0) * (1 - 2 * get(1))
@@ -142,10 +147,9 @@ def offsets(node, positions, normals, uv, matrix, lo, hi, attribute=None):
             fac, rgb = get(0), get(1)
             grid = np.linspace(0, 1, 1025)
             combined = [m.evaluate(m.curves[3], x) for x in grid]
-            corrected = np.column_stack([
-                np.interp(rgb[:, k], grid, [m.evaluate(m.curves[k], x) for x in combined])
-                for k in range(3)
-            ])
+            corrected = np.column_stack(
+                [np.interp(rgb[:, k], grid, [m.evaluate(m.curves[k], x) for x in combined]) for k in range(3)]
+            )
             return rgb + fac * (corrected - rgb)
         if n.type == "GAMMA":
             a, g = get(0), get(1)
@@ -170,7 +174,10 @@ def offsets(node, positions, normals, uv, matrix, lo, hi, attribute=None):
             clamp = n.use_clamp if n.type == "MIX_RGB" else n.clamp_result
             return mixed.clip(0, 1) if clamp else mixed
         if n.type == "TEX_COORD":
-            require(not n.object and out.name in ("Generated", "Object", "UV"), "displacement coordinates")
+            require(
+                not n.object and out.name in ("Generated", "Object", "UV"),
+                "displacement coordinates",
+            )
             return {"Generated": generated, "Object": positions, "UV": tex}[out.name]
         if n.type == "UVMAP" and not n.uv_map:
             return tex
@@ -179,7 +186,10 @@ def offsets(node, positions, normals, uv, matrix, lo, hi, attribute=None):
         if n.type == "VALUE":
             return np.full((npoints, 1), out.default_value)
         if n.type == "MAPPING":
-            require(n.vector_type == "POINT" and not n.inputs[2].is_linked, "displacement mapping")
+            require(
+                n.vector_type == "POINT" and not n.inputs[2].is_linked,
+                "displacement mapping",
+            )
             return (get(0) * get(3)) @ np.array(Euler(n.inputs[2].default_value).to_matrix()).T + get(1)
         if n.type == "TEX_IMAGE":
             rgb, alpha = image(n, get(0) if n.inputs[0].is_linked else tex, normals)
@@ -212,7 +222,10 @@ def offsets(node, positions, normals, uv, matrix, lo, hi, attribute=None):
             return get(0)[:, i : i + 1]
         raise Unsupported("displacement source " + n.type)
 
-    require(node.type == "DISPLACEMENT" and not node.inputs["Normal"].is_linked, "displacement normal")
+    require(
+        node.type == "DISPLACEMENT" and not node.inputs["Normal"].is_linked,
+        "displacement normal",
+    )
     h = eval_socket(node.inputs["Height"])
     if h.shape[1] > 1:
         h = h[:, :3] @ np.array([[0.2126], [0.7152], [0.0722]])
@@ -229,7 +242,8 @@ def move(tris, indices, delta, keep_smooth=False):
 
     def weighted(vec):
         return np.stack(
-            [np.bincount(indices.ravel(), v, minlength=size) for v in vec.reshape(-1, 3).T], axis=-1
+            [np.bincount(indices.ravel(), v, minlength=size) for v in vec.reshape(-1, 3).T],
+            axis=-1,
         )
 
     def normal(x):

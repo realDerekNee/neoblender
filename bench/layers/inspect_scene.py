@@ -101,7 +101,12 @@ def graph(tree):
                             {
                                 "cyclic": s.use_cyclic,
                                 "points": [
-                                    [list(p.handle_left), list(p.co), list(p.handle_right), p.weight]
+                                    [
+                                        list(p.handle_left),
+                                        list(p.co),
+                                        list(p.handle_right),
+                                        p.weight,
+                                    ]
                                     for p in s.points
                                 ],
                             }

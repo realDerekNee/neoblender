@@ -19,7 +19,7 @@ if "view_layer" in job:
         v.use = v == layer
     bpy.context.window.view_layer = layer
     r.use_single_layer = False
-    r.image_settings.media_type = 'IMAGE'
+    r.image_settings.media_type = "IMAGE"
 else:
     r.film_transparent = False
 r.dither_intensity = 0

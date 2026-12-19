@@ -1,5 +1,7 @@
 """Layer-specific data attached to evaluated geometry blocks, never material slots."""
 
+import struct
+
 import bpy
 import numpy as np
 
@@ -9,20 +11,24 @@ def motion(scene, layer):
     frame, sub = scene.frame_current, scene.frame_subframe
     samples = []
     try:
-        for delta in (0, -1, 1):
+        for delta in (-1, 1, 0):
             scene.frame_set(frame + delta, subframe=sub)
             layer.update()
             dg = bpy.context.evaluated_depsgraph_get()
             camera = scene.camera.evaluated_get(dg)
             r = scene.render
             proj = camera.calc_matrix_camera(
-                dg, x=r.resolution_x, y=r.resolution_y, scale_x=r.pixel_aspect_x, scale_y=r.pixel_aspect_y
+                dg,
+                x=r.resolution_x,
+                y=r.resolution_y,
+                scale_x=r.pixel_aspect_x,
+                scale_y=r.pixel_aspect_y,
             )
             clip = proj @ camera.matrix_world.normalized().inverted()
-            samples.append({o.name: np.array(clip @ o.matrix_world) for o in layer.objects})
+            samples.append({o.name: np.array(clip @ o.evaluated_get(dg).matrix_world) for o in layer.objects})
     finally:
         scene.frame_set(frame, subframe=sub)
-    return samples
+    return [samples[2], samples[0], samples[1]]
 
 
 def receivers(collection):
@@ -30,8 +36,16 @@ def receivers(collection):
     # membership makes all unlisted objects ineligible for this emitter.
     if not collection:
         return None
-    entries = [(e.object, e.light_linking.link_state) for e in collection.collection_objects]
-    child = [(e.collection, e.light_linking.link_state) for e in collection.collection_children]
+    # CollectionObject and CollectionChild expose link settings only.
+    # The corresponding IDs live in parallel, identically ordered collections.
+    entries = [
+        (o, e.light_linking.link_state)
+        for o, e in zip(collection.objects, collection.collection_objects, strict=True)
+    ]
+    child = [
+        (c, e.light_linking.link_state)
+        for c, e in zip(collection.children, collection.collection_children, strict=True)
+    ]
     default = not any(state == "INCLUDE" for _, state in entries + child)
     table = {o.name: state == "INCLUDE" for c, state in child for o in c.all_objects}
     table.update({o.name: state == "INCLUDE" for o, state in entries})
@@ -53,6 +67,12 @@ class LayerCapture:
             else 0,
             view_layer=layer.name,
             film_transparent=scene.render.film_transparent,
+            separate_catcher=layer.cycles.use_pass_shadow_catcher,
+            ao_distance=(
+                getattr(getattr(scene.world, "light_settings", None), "distance", 10.0)
+                if layer.use_pass_ambient_occlusion
+                else 0
+            ),
             identities=self.ids,
             layer_blocks=self.metadata,
         )
@@ -103,3 +123,53 @@ class LayerCapture:
             record["deny"] = sum(
                 1 << k for k, i in enumerate(slots) if not lights[i][1].get(name, lights[i][0])
             )
+
+
+class Instances:
+    """Keep the first occurrence in the regular BLAS. Remap later placements
+    to that exact evaluated surface, including all of its material splits.
+    """
+
+    def __init__(self, result, stream):
+        self.seen = {}
+        self.assets = []
+        self.result, self.stream = result, stream
+        self.count = 0
+        self.triangles = 0
+
+    def repeated(self, o, m):
+        key = (o.original.as_pointer(), o.data.as_pointer())
+        if key not in self.seen:
+            # Do not use a singular placement as the basis for the rest.
+            if abs(m.to_3x3().determinant()) > 1.0e-20:
+                self.seen[key] = (len(self.result["blocks"]), m.inverted_safe())
+            return False
+        entry = self.seen[key]
+        if len(entry) == 2:
+            # Filled by finish_base on successful export.
+            raise ValueError("incomplete instance base")
+        first, inv, end = entry[:3]
+        if first == end:
+            return True
+        if len(entry) == 3:
+            count = sum(b[1] for b in self.result["blocks"][first:end])
+            self.seen[key] = (*entry, len(self.assets), count)
+            self.assets.append([first, end])
+        _, inv, _, index, count = self.seen[key]
+        transform = m @ inv
+        self.stream.write(struct.pack("<I12f", index, *transform[0], *transform[1], *transform[2]))
+        self.count += 1
+        self.triangles += count
+        return True
+
+    def finish_base(self, o):
+        key = (o.original.as_pointer(), o.data.as_pointer())
+        if key in self.seen:
+            self.seen[key] = (*self.seen[key], len(self.result["blocks"]))
+
+    def finish(self):
+        self.result.update(
+            instance_assets=self.assets,
+            extra_instances=self.count,
+            expanded_triangles=self.triangles + self.result["triangles"],
+        )

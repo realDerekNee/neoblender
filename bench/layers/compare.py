@@ -55,7 +55,7 @@ def channel_scores(native, cycles):
                 "n": int(visible.sum()),
                 "mismatch": float(1 - match[visible].mean()) if visible.any() else 0,
             }
-        elif name.endswith(".Depth"):
+        elif name.endswith((".Depth", ".Denoising Depth")):
             ma, mb = a < 1.0e9, b < 1.0e9
             yield row(".foreground", ma, mb)
             if (ma & mb).any():

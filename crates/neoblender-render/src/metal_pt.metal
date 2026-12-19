@@ -35,6 +35,7 @@ constant bool FC_LIGHTMIX [[function_constant(6)]];
 constant bool FC_GRID [[function_constant(7)]];
 // Keep intersection_query out of ordinary small-scene specializations.
 constant bool FC_SOURCE_QUERY [[function_constant(8)]];
+constant bool FC_PLACEMENTS [[function_constant(9)]];
 
 struct Params {
     uint width, height, sample_start, sample_count;
@@ -800,7 +801,7 @@ struct Lobe { uint kind; float alpha; float eta; float sw; float3 n; float3 tint
 };
 struct Closure { Lobe lobes[MAX_LOBES]; uint n; float sw_sum; float3 emission; float3 ng; };
 // Denoiser-guide accumulation (Cycles: diffuse-ish lobes' albedo, specular chains pass through).
-struct Aov { float3 diff_alb; float3 spec_alb; float3 nsum; float sum_w; float nonspec_w; };
+struct Aov { float3 layer_spec; float3 diff_alb; float3 spec_alb; float3 nsum; float sum_w; float nonspec_w; };
 
 inline void push_lobe(thread Closure &c, Lobe l, float3 albedo, float guide_alpha, bool want_aov, thread Aov &aov) {
     if (c.n < MAX_LOBES && l.sw > 0.0f) {
@@ -813,6 +814,10 @@ inline void push_lobe(thread Closure &c, Lobe l, float3 albedo, float guide_alph
             // their albedo and normal instead of noisy reflected scenery.
             if (l.kind == K_DIFFUSE || guide_alpha > GUIDE_ROUGHNESS * GUIDE_ROUGHNESS) {
                 aov.diff_alb += albedo;
+                // Continuous gloss split for the separate denoising feature.
+                // Preserve the existing beauty denoiser and delta-chain logic.
+                if (FC_LIGHTMIX && l.kind!=K_DIFFUSE)
+                    aov.layer_spec+=albedo*exp2(-10.f*saturate(guide_alpha));
                 aov.nonspec_w += l.sw;
             } else {
                 aov.spec_alb += albedo;
@@ -2036,7 +2041,7 @@ inline bool sample_light(thread const Ctx &c, float3 p, float4 u, thread LightSa
 
 // Two acceleration structures: `accel` holds opaque triangles, `taccel` the alpha-transparent ones (only
 // valid when has_transparent). prim_to_tri = [opaque ids..., transparent ids...].
-struct Accels { primitive_acceleration_structure opaque; primitive_acceleration_structure transp; };
+struct Accels { primitive_acceleration_structure opaque; primitive_acceleration_structure transp; instance_acceleration_structure placements; };
 
 struct HitG { bool hit; float t; float u; float v; uint tri; };
 
@@ -2395,6 +2400,11 @@ inline float shadow_max(float3 v){return maxc(v);}
 #endif
 inline ShadowWeight shadow_tr(thread const Accels &A, thread const Ctx &c, float3 p, float3 so, float3 d, float tmax, uint skip_tri, uint max_crossings) {
     if (finite_sky(c) && sky_distance(c,p,d,4u)<tmax) return 0.f;
+    if (FC_PLACEMENTS) {
+        intersector<instancing> shadow;
+        shadow.accept_any_intersection(true);
+        if (shadow.intersect(ray(so,d,0.f,tmax),A.placements,2u).type!=intersection_type::none) return 0.f;
+    }
     if (c.P->curves.x) {
         intersector<curve_data> it;
         it.assume_geometry_type(geometry_type::curve);
@@ -2901,10 +2911,10 @@ inline void path_init(thread PathState &st, float3 o, float3 d) {
     st.camera_ray = true; st.glossy_ray=false; st.terminate_next = false; st.aov_open = true;
 }
 
-// The prepared layer path reserves at least 20 planes. Ordinary LightMix
+// The prepared layer path reserves at least 21 planes. Ordinary LightMix
 // has at most 10. Neither variant changes path sampling or uses atomics.
 inline bool layer_film(thread const Ctx &c) {
-    return FC_LIGHTMIX && c.P->group_count >= 20u;
+    return FC_LIGHTMIX && c.P->group_count >= 21u;
 }
 
 inline device float4 &plane(thread const Ctx &c, uint i) {
@@ -2951,13 +2961,13 @@ inline void direct_passes(thread const Ctx &c, thread const Closure &cl, float3 
 // Bounded ID histograms. Keep integer-valued IDs, including any float hash
 // NaN payloads, out of fast-math operations. Hash names only when writing EXR.
 inline void film_crypto(thread const Ctx &c, float3 ids, float weight) {
-    uint depth=(c.P->group_count-20u)/3u;
+    uint depth=(c.P->group_count-21u)/3u;
     if (!depth) return;
     for (uint kind=0; kind<3; ++kind) {
         if (ids[kind]==0.f) continue;
         bool found=false;
         for (uint j=0;j<depth;++j) {
-            device float4 &bin=plane(c,20u+kind*depth+j);
+            device float4 &bin=plane(c,21u+kind*depth+j);
             if (bin.x==ids[kind] || bin.x==0.f) {
                 bin.x=ids[kind]; bin.y+=weight;
                 found=true;
@@ -2974,6 +2984,7 @@ inline void film_surface(thread const Ctx &c, thread const PathState &st, thread
     plane(c,13).xyz+=n*weight;
     plane(c,14).xyz+=p*weight;
     plane(c,15).x+=weight;
+    plane(c,18).y+=weight*length(p-c.P->eye.xyz);
     if (uint(id.w)&4u) plane(c,15).y+=weight;
     if (si==0u && plane(c,16).x==0.f) {
         plane(c,16).xyz=float3(dot(p-c.P->eye.xyz,c.P->fwd.xyz),info.zw);
@@ -2981,9 +2992,12 @@ inline void film_surface(thread const Ctx &c, thread const PathState &st, thread
         plane(c,18).x=float(obj+1u);
     }
     film_crypto(c,id.xyz,weight);
+    float rough=0.f;
     for(uint i=0;i<cl.n;i++) {
         thread const Lobe &l=cl.lobes[i];
         float3 color=st.tp*l.weight;
+        float r=diffuse_kind(l)?1.f:sqrt(saturate(l.alpha));
+        rough+=l.sw*r;
         if (diffuse_kind(l)) plane(c,10).xyz+=color;
         else if(l.kind==K_GLASS) {
             float fr=fresnel_dielectric(abs(dot(l.n,st.d)),l.eta).x;
@@ -2994,6 +3008,7 @@ inline void film_surface(thread const Ctx &c, thread const PathState &st, thread
         } else if(l.kind==K_METAL) plane(c,11).xyz+=color*l.tint;
         else plane(c,11).xyz+=color;
     }
+    if (cl.sw_sum>0.f) plane(c,18).z+=weight*rough/cl.sw_sum;
 }
 
 inline float vol_eq_pdf(float3 o, float3 d, float t_geo, float3 lp, float t) {
@@ -3294,6 +3309,19 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
     {
         uint incoming_skip = st.skip_tri;
         HitG h = beauty_hit(accel, c, o, d, incoming_skip);
+        uint placement=0u;
+        if (FC_PLACEMENTS) {
+            intersector<triangle_data,instancing> query;
+            query.assume_geometry_type(geometry_type::triangle);
+            query.force_opacity(forced_opacity::opaque);
+            auto other=query.intersect(ray(o,d,0.f,h.hit?h.t:INFINITY),accel.placements,st.camera_ray?1u:2u);
+            if (other.type==intersection_type::triangle) {
+                placement=uint(c.film_rows[0].z)+4u*other.instance_id;
+                uint id=uint(c.film_rows[placement].x)+other.primitive_id;
+                float2 uv=other.triangle_barycentric_coord;
+                h=HitG{true,other.distance,uv.x,uv.y,id};
+            }
+        }
         bool fiber=false;
         uint seg=0;
         if (P.curves.x) {
@@ -3305,7 +3333,7 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
                 // All subsequent triangle-only accesses are masked or use
                 // the first valid triangle as a temporary register value.
                 h=HitG{true,cr.distance,cr.curve_parameter,0.f,0u};
-                fiber=true; seg=cr.primitive_id;
+                fiber=true; placement=0u; seg=cr.primitive_id;
             }
         }
         st.skip_tri = 0xffffffffu;
@@ -3452,6 +3480,20 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
         TriG tri = c.tris[h.tri];
         device const MatG &m = c.mats[fiber?P.curves.y:tri.mat];
         float3 p = surface_point(c, o, d, h.t, h.tri, h.u, h.v);
+        if (FC_PLACEMENTS && placement) {
+            // Rows transform a base triangle to the hit occurrence. The
+            // cofactor matrix is det(M) * inverse(transpose(M)).
+            float3 a=c.film_rows[placement+1].xyz;
+            float3 b=c.film_rows[placement+2].xyz;
+            float3 z=c.film_rows[placement+3].xyz;
+            float3x3 nm=transpose(float3x3(cross(b,z),cross(z,a),cross(a,b)));
+            if (dot(a,cross(b,z))<0.f) nm=nm*(-1.f);
+            tri.gn.xyz=safe_normalize(nm*tri.gn.xyz);
+            tri.n0.xyz=half3(safe_normalize(nm*float3(tri.n0.xyz)));
+            tri.n1.xyz=half3(safe_normalize(nm*float3(tri.n1.xyz)));
+            tri.n2.xyz=half3(safe_normalize(nm*float3(tri.n2.xyz)));
+            p=o+d*h.t;
+        }
         float4 identity=0.f, metadata=0.f;
         if (layer_film(c) && !fiber) {
             identity=c.film_rows[1u+2u*tri.obj];
@@ -3462,7 +3504,7 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
             }
             if (st.camera_ray && (uint(identity.w)&1u) && c.film_rows[0].x>0.f) return false;
         }
-        bool paired = FC_HAS_TRANSMISSION && is_paired_hit(c,incoming_skip,h.tri,h.t,p);
+        bool paired = !placement && FC_HAS_TRANSMISSION && is_paired_hit(c,incoming_skip,h.tri,h.t,p);
         if (st.camera_ray) st.prim_depth = min(h.t, 65000.0f);
         st.path_len += h.t;
         float3 wi = -d;
@@ -3620,7 +3662,7 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
         float blur = blur_pdf < 1.0f ? sqrt(1.0f - blur_pdf) * 0.5f : 0.0f;
 
         Aov aov;
-        aov.diff_alb = float3(0); aov.spec_alb = float3(0); aov.nsum = float3(0); aov.sum_w = 0.0f; aov.nonspec_w = 0.0f;
+        aov.layer_spec=float3(0); aov.diff_alb = float3(0); aov.spec_alb = float3(0); aov.nsum = float3(0); aov.sum_w = 0.0f; aov.nonspec_w = 0.0f;
         float3 sheen_n = n;
         if ((m.flags & (64u|256u)) == (64u|256u)) {
             // Keep the azimuth distribution of unresolved displacement in
@@ -3685,13 +3727,29 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
         }
         if (layer_film(c)) {
             st.receiver_mask=uint(metadata.x)|(uint(metadata.y)<<16);
-            if(st.camera_ray) film_surface(c,st,cl,identity,metadata,n,p,tri.obj,s.sample_index);
+            if (st.camera_ray) {
+                film_surface(c,st,cl,identity,metadata,n,p,tri.obj,s.sample_index);
+                float ao_distance=c.film_rows[0].y;
+                if (ao_distance>0.f && !fiber) {
+                    // A separate stream keeps every beauty path invariant when AO is toggled.
+                    Sampler aux=s;
+                    aux.pixel_seed^=0x6e2d48bbu;
+                    float u=next1(aux);
+                    float v=next1(aux);
+                    float3 t,b;
+                    make_frame(n,t,b);
+                    float3 dir=to_world(sample_cos_hemisphere(u,v),t,b,n);
+                    float3 vis=shadow_tr(accel,c,p,offset_ray(p,ng),dir,ao_distance,h.tri,MAX_TRANSPARENT);
+                    plane(c,15).z+=saturate(avg3(st.tp*vis));
+                }
+            }
         }
         // Commit entry guides even when absorption or roulette kills the
         // walk. Its throughput must not affect the surface features.
         if (st.aov_open) {
             if (aov.sum_w == 0.0f || aov.nonspec_w * 4.0f > aov.sum_w || maxc(cl.emission) > 0.0f) {
                 st.albedo = st.aov_tp * min(aov.diff_alb + cl.emission, float3(4.0f));
+                if (layer_film(c)) plane(c,20).xyz += st.aov_tp*aov.layer_spec;
                 st.normal = safe_normalize(dot(aov.nsum, aov.nsum) > 0.0f ? aov.nsum : n);
                 st.aov_open = false;
                 if (P.curves.x && !fiber) {
@@ -3919,6 +3977,9 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
         // neighboring triangle of the same surface due to rounding.
         if (fiber) {
             st.o=fiber_origin(center,tangent,radius,wo);
+            st.skip_tri=0xffffffffu;
+        } else if (placement) {
+            st.o=offset_ray(p,dot(ng,wo)>=0.f?ng:-ng);
             st.skip_tri=0xffffffffu;
         } else if (FC_HAS_TRANSMISSION && ((m.p1.z > WEIGHT_CUTOFF && tri.gn.w>0.5f) || paired) && h.tri < SURFACE_TRI_MASK &&
             min(1.0f - h.u - h.v, min(h.u, h.v)) > 2e-7f) {
@@ -4624,6 +4685,7 @@ kernel void render(primitive_acceleration_structure accel [[buffer(0)]],
                    device const TexSceneG *texscene [[buffer(27),function_constant(FC_HAS_TEXTURE)]],
                    device float4 *acc_h [[buffer(28),function_constant(FC_ADAPTIVE)]],
                    device const uint *active [[buffer(29),function_constant(FC_ADAPTIVE)]],
+                   instance_acceleration_structure extra [[buffer(29),function_constant(FC_PLACEMENTS)]],
                    device const uint *partners [[buffer(30)]],
                    uint simd_width [[threads_per_simdgroup]],
                    uint2 gid [[thread_position_in_grid]]) {
@@ -4649,6 +4711,7 @@ kernel void render(primitive_acceleration_structure accel [[buffer(0)]],
     if(FC_HAS_TEXTURE){c.pixels=pixels;c.images=images;c.texmats=texmats;c.uvs=uvs;c.texscene=texscene;}
     Accels A;
     A.opaque = accel; A.transp = taccel;
+    if (FC_PLACEMENTS) A.placements=extra;
 
     uint idx = gid.y * P.width + gid.x;
     if (FC_LIGHTMIX) {
@@ -5420,7 +5483,7 @@ kernel void wf_shade(constant Params &P [[buffer(0)]],
             float blur = blur_pdf < 1.0f ? sqrt(1.0f - blur_pdf) * 0.5f : 0.0f;
 
             Aov aov;
-            aov.diff_alb = float3(0); aov.spec_alb = float3(0); aov.nsum = float3(0); aov.sum_w = 0.0f; aov.nonspec_w = 0.0f;
+            aov.layer_spec=float3(0); aov.diff_alb = float3(0); aov.spec_alb = float3(0); aov.nsum = float3(0); aov.sum_w = 0.0f; aov.nonspec_w = 0.0f;
             Closure cl = build_closure(m, tab, base, rough, m.p2.x, m.p1.y, n, ng, wi, backfacing, blur, aov_open, aov, m.p1.x, m.emis.xyz, false, n);
 
             if(FC_HAS_RASTER && camera_ray && !is_zero(P.raster_lighting.xyz))

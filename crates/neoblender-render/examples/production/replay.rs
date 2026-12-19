@@ -1,6 +1,6 @@
 //! Develop both engines' raw RGB on the same OIDN device. A guide always
 //! comes from the same engine, seed and sample budget as its corresponding RGB.
-use neoblender_render::{oidn, tonemap, ImageBuffer, PathTraceOptions};
+use neoblender_render::{ImageBuffer, PathTraceOptions, oidn, tonemap};
 use serde_json::Value;
 use std::{fs, path::Path, time::Duration};
 
@@ -62,12 +62,14 @@ pub fn layer(
     spec: &Value,
     out: &Path,
 ) {
-    use neoblender_render::pathtracer::LayerObject;
+    use neoblender_render::pathtracer::{LayerInstance, LayerObject, LayerSettings};
+    use std::io::{BufReader, Read};
     use std::io::{BufWriter, Write};
     let mut objects = vec![];
     let blocks = spec["blocks"].as_array().unwrap();
     let data = spec["layer_blocks"].as_array().unwrap();
     assert_eq!(data.len(), blocks.len());
+    let mut offsets = vec![0u32];
     for (block, row) in blocks.iter().zip(data) {
         let flags = row["flags"].as_u64().unwrap();
         let object = LayerObject {
@@ -80,21 +82,51 @@ pub fn layer(
         };
         let count = block[1].as_u64().unwrap().div_ceil(65536);
         objects.extend(std::iter::repeat_n(object, count as usize));
+        offsets.push(objects.len() as u32);
     }
     let links: Vec<u32> = serde_json::from_value(spec["link_bits"].clone()).unwrap();
+    let mut assets = Vec::new();
+    let mut instances = Vec::new();
+    let n = spec["extra_instances"].as_u64().unwrap_or(0);
+    if n != 0 {
+        assert!(n <= 8_000_000);
+        for range in spec["instance_assets"].as_array().unwrap() {
+            let [a, b]: [usize; 2] = serde_json::from_value(range.clone()).unwrap();
+            assets.push([offsets[a], offsets[b]]);
+        }
+        let file = fs::File::open(out.join("instances.bin")).unwrap();
+        assert_eq!(file.metadata().unwrap().len(), n * 52);
+        let mut reader = BufReader::new(file);
+        instances.reserve(n as usize);
+        for _ in 0..n {
+            let mut bytes = [0; 52];
+            reader.read_exact(&mut bytes).unwrap();
+            let asset = u32::from_le_bytes(bytes[..4].try_into().unwrap());
+            let mut transform = [[0.; 4]; 3];
+            for (v, chunk) in transform.iter_mut().flatten().zip(bytes[4..].chunks_exact(4)) {
+                *v = f32::from_le_bytes(chunk.try_into().unwrap());
+            }
+            instances.push(LayerInstance { asset, transform });
+        }
+    }
     let film = still
         .render_layer(
             opts.samples,
             opts.seed,
             &objects,
             &links,
-            spec["crypto_depth"].as_u64().unwrap_or(0) as usize,
-            spec["film_transparent"] == true,
+            LayerSettings {
+                crypto_depth: spec["crypto_depth"].as_u64().unwrap_or(0) as usize,
+                transparent: spec["film_transparent"] == true,
+                assets,
+                instances,
+                ao_distance: spec["ao_distance"].as_f64().unwrap_or(0.) as f32,
+            },
         )
         .unwrap();
     let tmp = out.join("layer.part");
     let mut f = BufWriter::new(fs::File::create(&tmp).unwrap());
-    f.write_all(b"NBF1").unwrap();
+    f.write_all(b"NBF2").unwrap();
     for v in [opts.width, opts.height, opts.samples, film.passes.len() as u32 + 3] {
         f.write_all(&v.to_le_bytes()).unwrap();
     }
