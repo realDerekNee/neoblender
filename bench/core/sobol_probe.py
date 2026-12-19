@@ -9,7 +9,7 @@ import sys
 from pathlib import Path
 
 root = Path(sys.argv[1]).resolve()
-assert root.parent == Path("target/single").resolve() and root.name == "source-v50"
+assert root.parent == Path("target/single").resolve() and root.name in ("source-v50", "source-v52")
 host, shader = [root / f"crates/neoblender-render/src/metal_pt.{ext}" for ext in ["rs", "metal"]]
 assert not host.is_symlink() and not shader.is_symlink()
 

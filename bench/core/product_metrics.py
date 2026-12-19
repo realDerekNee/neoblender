@@ -73,7 +73,7 @@ def profile(d):
         variants = ("scalar", "vector")
         prev = json.loads((d.parent / "round49/recipe.json").read_text())
         new = json.loads((d / "recipe.json").read_text())
-        assert prev["binary"] == "v48" and new == {**prev, "binary": "v50"}
+        assert prev["binary"] == "v51" and new == {**prev, "binary": "v52"}
     if rect:
         prev = json.loads((d.parent / "round38/recipe.json").read_text())
         new = json.loads((d / "recipe.json").read_text())

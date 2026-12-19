@@ -50,7 +50,7 @@ def paired_profiles(vector=False):
             version = "v39"
             if vector:
                 label = "pass_vector" if choice else "pass_scalar"
-                version = "v50" if choice else "v48"
+                version = "v52" if choice else "v51"
             if (root / stage / f"{scene}_{label}.jsonl").exists():
                 continue
             render(
