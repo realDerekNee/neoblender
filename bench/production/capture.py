@@ -32,6 +32,14 @@ load_ms = (time.time_ns() - int(os.environ["NB_BENCH_LAUNCH_NS"])) / 1.0e6
 materials = Materials()
 profile = dict(triangulate_ms=0., translate_ms=0., write_ms=0.)
 owners = []
+pages = None
+if job.get("stream_charts"):
+    if job.get("edits") or (sc.render.use_simplify and sc.cycles.texture_limit_render != "OFF"):
+        raise ValueError("streaming requires unedited CPU chart inputs")
+    sys.path.insert(0, str(here.parent / "first_frame"))
+    from chart_stream import Pages, has_glass
+    pages = Pages(materials)
+    print("PREWARM " + ("glass" if has_glass(bpy.data.materials) else "solid"), flush=True)
 
 
 def measured(stage, call, *args):
@@ -210,6 +218,8 @@ def emit(f, mat, arr, matrix, pane=False, overlay_key=None):
             materials.audit[variant] = dict(materials.audit[key])
         key = variant
     blocks.append([key, n, True] if overlay_key else [key, n])
+    if pages is not None:
+        pages.flush()
     measured("write_ms", arr.astype("<f4", copy=False).tofile, f)
 
 
@@ -453,7 +463,8 @@ if not job.get("live"):
     change = portal.apply(sc, sky_cards, meshes)
     if change:
         notes.append(change)
-    result["environment"] = world(sc.world)
+    # Independent unlit charts can start during geometry evaluation.
+    result["environment"] = {} if pages is not None else world(sc.world)
     if change and cards:
         result["portals"], result["sky_visibility"] = cards
         notes[-1] = "backface sky emission on finite quads, reflected sky stored as directional radiance"
@@ -480,8 +491,16 @@ if not job.get("live"):
         (out / "blocks.json").write_text(json.dumps(early))
         print("GEOMETRY_READY", flush=True)
     before_tiles = time.perf_counter()
-    atlas_side = materials.bake(source_scene=sc, threads=job.get("bake_threads", 3))
-    profile["tile_render_ms"] = materials.render_ms
+    world_ms = 1000 * (before_geometry - start)
+    if pages is not None:
+        pages.flush(final=True)
+        atlas_side = 4
+        before_world = time.perf_counter()
+        result["environment"].update(world(sc.world))
+        world_ms += (time.perf_counter() - before_world) * 1000
+    else:
+        atlas_side = materials.bake(source_scene=sc, threads=job.get("bake_threads", 3))
+        profile["tile_render_ms"] = materials.render_ms
     after_tiles = time.perf_counter()
     (out / "dependencies.json").write_text(json.dumps(dependencies))
     result["tiles"] = len(materials.tiles)
@@ -497,9 +516,9 @@ if not job.get("live"):
                 stages=profile,
                 atlas_side=atlas_side,
                 startup_ms=load_ms,
-                world_ms=1000 * (before_geometry - start),
+                world_ms=world_ms,
                 geometry_ms=1000 * (before_tiles - before_geometry),
-                material_ms=1000 * (after_tiles - before_tiles),
+                material_ms=None if pages is not None else 1000 * (after_tiles - before_tiles),
                 triangles=result["triangles"],
                 curves=result["curves"],
                 lights=len(lights),

@@ -1,5 +1,6 @@
 """Run from the worktree root under the shared gpu-lock.sh lease."""
 import argparse
+from contextlib import ExitStack
 import json
 import os
 import subprocess
@@ -52,8 +53,11 @@ def inspect_log(log, rc):
 
 
 def blender(src, script, job):
+    charts = script == "chart_stream"
+    file = Path(__file__).with_name("chart_stream.py") if charts else PROD / (script + ".py")
+    threads = job["bake_threads"] if charts else 5
     return [BLENDER, "-b", "--factory-startup", "-Y", "--disable-depsgraph-on-file-load",
-            "-t", "5", str(src), "--python-exit-code", "2", "-P", str(PROD / (script + ".py")), "--",
+            "-t", str(threads), str(src), "--python-exit-code", "2", "-P", str(file), "--",
             json.dumps(job)]
 
 
@@ -75,7 +79,15 @@ def pipeline(src, folder, job, start):
     job["pipeline"] = True
     payload = dict(job, direct=True, await_capture=True)
     env = dict(os.environ, NB_BENCH_LAUNCH_NS=str(start))
-    with metal_log.open("w") as f, capture_log.open("w") as cap:
+    chart_log = folder / (job["tag"] + "-charts.log")
+    charts = None
+    with ExitStack() as stack, metal_log.open("w") as f, capture_log.open("w") as cap:
+        baker = None
+        if job.get("stream_charts"):
+            log = stack.enter_context(chart_log.open("w"))
+            baker = stack.enter_context(subprocess.Popen(
+                blender(src, "chart_stream", job), stdin=subprocess.PIPE, stdout=log,
+                stderr=subprocess.STDOUT, text=True, env=env))
         with subprocess.Popen([BINARY, json.dumps(payload)], stdin=subprocess.PIPE, stdout=f,
                               stderr=subprocess.STDOUT, env=env, text=True) as worker:
             try:
@@ -83,18 +95,33 @@ def pipeline(src, folder, job, start):
                                       env=env, text=True) as proc:
                     for line in proc.stdout:
                         cap.write(line)
+                        if baker and line.startswith("CHART "):
+                            baker.stdin.write(line[6:])
+                            baker.stdin.flush()
+                        if baker and line.startswith("PREWARM "):
+                            worker.stdin.write(line[8:])
+                            worker.stdin.flush()
                         if line.strip() == "GEOMETRY_READY":
                             worker.stdin.write("geometry\n")
                             worker.stdin.flush()
                         if line.startswith("RESULT "):
+                            result = json.loads(line[7:])
+                            if baker:
+                                baker.stdin.close()
+                                charts, _ = inspect_log(chart_log, baker.wait())
+                                if charts["tiles"] != result["tiles"]:
+                                    raise ValueError("incomplete material stream")
                             ready = (time.time_ns() - start) / 1e6
-                            side = json.loads(line[7:])["atlas_side"]
+                            side = result["atlas_side"]
                             worker.stdin.write(f"{side}\n")
                             worker.stdin.flush()
             finally:
                 worker.stdin.close()
     capture, _ = inspect_log(capture_log, proc.returncode)
     row, metrics = inspect_log(metal_log, worker.returncode)
+    if charts is not None:
+        capture["stages"]["tile_render_ms"] = charts.pop("tile_render_ms")
+        capture.update(charts)
     capture.update(capture_ms=ready, split_ms=0.)
     row.update(stages=metrics, direct=True, file_to_png_ms=row["launch_to_png_ms"])
     return capture, row
@@ -120,6 +147,7 @@ def main():
     p.add_argument("--repeat", type=int, choices=range(1, 11), default=1)
     p.add_argument("--bake-threads", type=int, choices=range(1, 13), default=8)
     p.add_argument("--interactive", action="store_true")
+    p.add_argument("--stream-charts", action="store_true")
     p.add_argument("--uncached-shaders", action="store_true")
     a = p.parse_args()
     if not 1 <= a.spp <= 32 or not 8 <= a.height <= 1080 or a.seed < 0:
@@ -128,6 +156,8 @@ def main():
         p.error("invalid output tag")
     if a.through and a.mode not in ("capture", "cold", "fast"):
         p.error("--through applies to a fresh export only")
+    if a.stream_charts and (a.mode != "fast" or a.through):
+        p.error("--stream-charts requires fast and the original scene")
     if a.interactive and a.mode != "live":
         p.error("--interactive requires live")
     src = Path("target/scenes", SCENES[a.scene] + ".blend").resolve(strict=True)
@@ -165,7 +195,7 @@ def main():
     if a.mode == "cycles":
         row, _ = launch(blender(src, "cycles", job), log, total)
     elif a.mode == "fast" or (a.mode == "warm" and not side):
-        job.update(bake_threads=a.bake_threads)
+        job.update(bake_threads=a.bake_threads, stream_charts=a.stream_charts)
         captured, row = pipeline(src, folder, job, total)
         save_capture(captured)
     else:

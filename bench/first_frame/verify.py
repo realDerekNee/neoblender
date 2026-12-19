@@ -24,17 +24,25 @@ def difference(a, b):
 def compare(root, refs, dest, scene):
     base = json.loads((root / "neo.json").read_text())
     live = json.loads((root / "live.json").read_text())
+    if (base.get("direct") or base["edits"] or base["name"] != scene or base["device"] != "metal"
+            or not base["agx_exact"] or base["seeds"] != [base["seed"]]):
+        raise ValueError("expected ordinary full export and exact AgX")
+
+    def compatible(row):
+        return all(row[k] == base[k] for k in ("seeds", "width", "agx_exact", "denoiser", "device"))
+
     if not live["frames"] or len(live["frames"]) % 8:
         raise ValueError("expected complete edit and reverse sweeps")
     versions = [pixels(root / "neo.png")] + [pixels(refs / f"full{i}.png") for i in range(1, 5)]
     for i in range(1, 5):
         full = json.loads((refs / f"full{i}.json").read_text())
         if (full["edits"] != live["sequence"][:i] or full.get("direct")
-                or any(full[k] != base[k] for k in ("seed", "spp", "height", "denoiser", "device"))):
+                or not compatible(full) or any(full[k] != base[k] for k in ("name", "seed", "spp", "height"))):
             raise ValueError("wrong reference or settings")
     for tag in ("warm", "live"):
         run = json.loads((root / f"{tag}.json").read_text())
-        if any(run[k] != base[k] for k in ("seed", "spp", "height")):
+        if (not run["cache_hit"] or not compatible(run["first"] if tag == "live" else run)
+                or any(run[k] != base[k] for k in ("name", "seed", "spp", "height"))):
             raise ValueError("changed sample budget")
         if difference(versions[0], pixels(root / f"{tag}.png"))[0]:
             raise ValueError(f"{tag} first frame differs from full capture")
@@ -48,6 +56,10 @@ def compare(root, refs, dest, scene):
         _, touched, _ = difference(previous, actual)
         previous = actual
         kind = row["edit"]["kind"]
+        op = (0, 1, 2, 3, 3, 2, 1, 0)[i % 8]
+        if (i != row["index"] or kind != live["sequence"][op]["kind"]
+                or (i % 8 < 4 and row["edit"] != live["sequence"][op])):
+            raise ValueError("wrong ordered edit sequence")
         if row["device"] != "metal" or row["denoiser"] != base["denoiser"]:
             raise ValueError("different rendering path")
         results.append(dict(row, reference=target, max_error=peak, different=changed,

@@ -1171,6 +1171,8 @@ fn patch_still(
 }
 
 struct Gpu {
+    // Only cold compilation diagnostics use a distinct kernel entry point.
+    preview_entry: Option<String>,
     dev: Device,
     queue: Retained<ProtocolObject<dyn MTLCommandQueue>>,
     lib: Retained<ProtocolObject<dyn MTLLibrary>>,
@@ -1338,7 +1340,7 @@ impl Gpu {
         self.psos[idx]
             .get_or_init(|| {
                 self.make_spec_pso_features(
-                    "render",
+                    self.preview_entry.as_deref().unwrap_or("render"),
                     has_transparent,
                     has_volume,
                     has_transmission,
@@ -1556,6 +1558,7 @@ fn init() -> Result<Gpu, String> {
     let variant = std::env::var("NB_FIRST_FRAME_VARIANT")
         .ok()
         .and_then(|v| v.parse::<u64>().ok());
+    let preview_entry = variant.map(|n| format!("render_cold_{n}"));
     let cached = if variant.is_none() {
         load_precompiled_library(&dev)
     } else {
@@ -1571,7 +1574,9 @@ fn init() -> Result<Gpu, String> {
         } else {
             opts.setMathMode(MTLMathMode::Fast);
         }
-        let source = variant.map(|n| format!("// first-frame {n}\n{SRC}"));
+        let source = preview_entry
+            .as_ref()
+            .map(|entry| SRC.replacen("kernel void render(", &format!("kernel void {entry}("), 1));
         dev.newLibraryWithSource_options_error(&NSString::from_str(source.as_deref().unwrap_or(SRC)), Some(&opts))
             .map_err(|e| format!("Metal compile failed: {}", e.localizedDescription()))?
     };
@@ -1621,6 +1626,7 @@ fn init() -> Result<Gpu, String> {
     let name = dev.name().to_string();
     // Compile PSOs lazily on first use so opaque CLI runs never pay for 8 unused wavefront pipelines.
     Ok(Gpu {
+        preview_entry,
         dev,
         queue,
         lib,

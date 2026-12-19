@@ -1,13 +1,17 @@
+import contextlib
+import io
 import json
 import os
 from pathlib import Path
 import tempfile
 import time
 import unittest
+from types import SimpleNamespace
 
 import numpy as np
 
 import cache
+from chart_stream import Pages
 from verify import difference
 
 
@@ -82,3 +86,37 @@ class Inputs(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ChartStream(unittest.TestCase):
+    def setUp(self):
+        self.material = SimpleNamespace(name_full="linked [lib.001]")
+        self.tile = (self.material, "Diffuse", 0, "Color")
+        self.baker = SimpleNamespace(tiles=[self.tile]*15, table={self.material.name_full: {}},
+                                     planes={}, hair_grid=set(), append_specular=lambda: None)
+        self.pages = Pages(self.baker)
+
+    def test_complete_pages_and_specular_tail(self):
+        def append():
+            self.baker.tiles.append((*self.tile[:3], "Specular"))
+        self.baker.append_specular = append
+        stream = io.StringIO()
+        with contextlib.redirect_stdout(stream):
+            self.pages.flush()
+            self.assertFalse(self.pages.pages)
+            self.baker.tiles.append(self.tile)
+            self.pages.flush()
+            self.pages.flush()
+            self.pages.flush(final=True)
+        pages = [json.loads(s.removeprefix("CHART ")) for s in stream.getvalue().splitlines()]
+        self.assertEqual([p["page"] for p in pages], [0, 1])
+        self.assertEqual([len(p["rows"]) for p in pages], [16, 1])
+        self.assertEqual(pages[1]["rows"][0][3], "Specular")
+
+    def test_late_chart_dependencies_reject_early_page(self):
+        self.baker.tiles.append(self.tile)
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.pages.flush()
+            self.baker.planes[self.material.name_full] = (np.zeros(3), np.ones(3))
+            with self.assertRaises(ValueError):
+                self.pages.flush(final=True)

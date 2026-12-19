@@ -35,6 +35,8 @@ done
 python3 bench/first_frame/verify.py "$scene" "$run" "$ref" target/report
 measure_frame "$scene" fast "target/fresh/$scene" --uncached-shaders
 measure_frame "$scene" fast "target/shader-hot/$scene"
+measure_frame "$scene" fast "target/stream/$scene" --stream-charts --uncached-shaders --tag cold0
+measure_frame "$scene" fast "target/stream/$scene" --stream-charts --tag hot0
 ```
 
 Use one height, sample budget and seed for every command in a comparison
@@ -59,8 +61,16 @@ sampling and denoising.
   lossless TGA charts into memory after the last file closes. CPU chart
   renders use eight threads by default (`--bake-threads 3` for baseline).
   This does not change atlas resolution, shader inputs or samples.
-* `--uncached-shaders` forces distinct source text using a numeric comment
-  in both Metal libraries. This exercises the source compiler without
+* `fast --stream-charts` opens a second CPU-only Blender in parallel.
+  As pages fill, that process evaluates them from the same .blend while
+  the first finishes geometry and the world. It preserves 4×4 page order
+  and geometry-specific mappings. It rejects a changed plane or hair grid,
+  edited sources and simplified scenes using a render texture limit. Use
+  serial baking for those cases. Cold launches also get an early shader
+  hint from the source graph. The timing includes both process launches.
+* `--uncached-shaders` gives the main render kernel a unique entry name
+  and adds a numeric comment to the denoiser's source. This exercises
+  the source compiler without
   deleting system caches. The driver may still share compiled functions.
   File pages, Blender and OS caches are never flushed. Without this flag
   the usual driver shader caches are allowed.
@@ -80,6 +90,9 @@ sampling and denoising.
   shared buffer allocation and copying. `build`, `refit` and `trace_gpu`
   are command-buffer GPU times, while library and pipeline are host API
   times. The reported render trace statistic also includes setup.
+  Archive capture.json after each fresh request before reusing the same
+  directory. In stream mode material_ms sums CPU bake calls in the second
+  Blender. It overlaps geometry and world evaluation in the first.
 
 ## Agent loop
 

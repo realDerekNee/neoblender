@@ -149,6 +149,22 @@ fn main() {
             if std::io::stdin().read_line(&mut ready).unwrap() == 0 {
                 return;
             }
+            if job["stream_charts"] == true {
+                let glass = match ready.trim() {
+                    "glass" => true,
+                    "solid" => false,
+                    _ => panic!("missing shader hint"),
+                };
+                // The input material graph can suggest a likely variant
+                // before evaluated corner data resolves all feature bits.
+                std::thread::spawn(move || {
+                    let _ = neoblender_render::pathtracer::PreparedMetalStill::prewarm_tiled(false, glass, false);
+                });
+                ready.clear();
+                if std::io::stdin().read_line(&mut ready).unwrap() == 0 {
+                    return;
+                }
+            }
             assert_eq!(ready.trim(), "geometry");
             let root = Path::new(job["out"].as_str().unwrap());
             let preview = read_json(&root.join("blocks.json"));

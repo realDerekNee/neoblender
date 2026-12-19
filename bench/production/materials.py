@@ -637,12 +637,16 @@ class Materials:
         self.audit[key]["approximations"] = sorted(set(issues))
         return key
 
-    def bake(self, source_scene, size=384, *, threads=3):
-        self.render_ms = 0.
+    def append_specular(self):
         # Append extra scalar inputs last to keep existing atlas slots stable.
         for key, tile in self.specular_tiles:
             self.table[key]["specular_tile"] = len(self.tiles)
             self.tiles.append(tile)
+        self.specular_tiles.clear()
+
+    def bake(self, source_scene, size=384, *, threads=3, first_page=0):
+        self.render_ms = 0.
+        self.append_specular()
         # Small batches limit texture residency even for 4K libraries.
         # Box-integrate high-frequency color charts. A single jittered
         # lookup over a large weave aliases individual threads into blotches.
@@ -765,7 +769,7 @@ class Materials:
             # Raw RGB avoids compressing each chart twice.
             sc.render.image_settings.file_format = "TARGA_RAW"
             sc.render.image_settings.color_mode = "RGB"
-            sc.render.filepath = str(out / f"tiles{start // batch_size}.tga")
+            sc.render.filepath = str(out / f"tiles{first_page + start // batch_size}.tga")
             before = time.perf_counter()
             bpy.ops.render.render(scene=sc.name, write_still=True)
             elapsed = time.perf_counter() - before
@@ -828,6 +832,8 @@ def world(w):
 
 def panorama(w, filename, width):
     sc = blank("world")
+    if job.get("stream_charts"):
+        sc.render.threads = 3
     sc.world = w
     sc.camera.data.type = "PANO"
     sc.camera.data.panorama_type = "EQUIRECTANGULAR"

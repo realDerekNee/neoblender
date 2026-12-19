@@ -1,0 +1,101 @@
+"""Issue complete 4x4 UV pages in production slot order as the render graph walks.
+
+No Blender object or pointer crosses the process boundary. Each page carries
+the source identity, socket and all geometry-dependent inputs used by bake().
+"""
+import json
+import os
+import sys
+import time
+from pathlib import Path
+
+PAGE = 16
+
+
+def has_glass(materials):
+    """An early compilation hint. Dispatch still derives the real flags."""
+    for mat in materials:
+        if not mat.node_tree:
+            continue
+        for node in mat.node_tree.nodes:
+            if node.type in ("BSDF_GLASS", "BSDF_REFRACTION"):
+                return True
+            if node.type == "BSDF_PRINCIPLED":
+                socket = node.inputs.get("Transmission Weight")
+                if socket and (socket.is_linked or socket.default_value > 1.e-5):
+                    return True
+    return False
+
+
+def manifest(materials, page):
+    rows = materials.tiles[page * PAGE:(page + 1) * PAGE]
+    names = [m.name_full for m, *_ in rows]
+    planes = {name: [lo.tolist(), hi.tolist()] for name, (lo, hi) in materials.planes.items()
+              if name in names}
+    return dict(page=page, rows=[[m.name_full, n, i, k] for m, n, i, k in rows], planes=planes,
+                hair=sorted(set(names) & materials.hair_grid),
+                bump=sorted({n for n in names if materials.table[n].get("displacement_bump")}))
+
+
+class Pages:
+    def __init__(self, materials):
+        self.materials = materials
+        self.pages = []
+
+    def flush(self, final=False):
+        mats = self.materials
+        if final:
+            mats.append_specular()
+            # Instances later in a graph can supply a different plane. Do
+            # not render or cache a scene assembled from inconsistent pages.
+            if any(data != manifest(mats, i) for i, data in enumerate(self.pages)):
+                raise ValueError("chart inputs changed, use serial baking")
+        limit = (len(mats.tiles) + (PAGE - 1 if final else 0)) // PAGE
+        for page in range(len(self.pages), limit):
+            data = manifest(mats, page)
+            print("CHART " + json.dumps(data, allow_nan=False), flush=True)
+            self.pages.append(data)
+
+
+def worker():
+    import bpy
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "production"))
+    from config import job, sc
+    from materials import Materials
+
+    if sc.render.use_simplify and sc.cycles.texture_limit_render != "OFF":
+        raise ValueError("only CPU 4x4 charts are supported")
+    by_name = {m.name_full: m for m in bpy.data.materials}
+    if len(by_name) != len(bpy.data.materials):
+        raise ValueError("ambiguous linked material")
+    render_ms = bake_ms = 0.
+    start = int(os.environ["NB_BENCH_LAUNCH_NS"])
+    first = None
+    tiles = 0
+    for i, line in enumerate(sys.stdin):
+        before = time.perf_counter()
+        if first is None:
+            first = (time.time_ns() - start) / 1e6
+        data = json.loads(line)
+        if data["page"] != i or tiles != PAGE * i or not 1 <= len(data["rows"]) <= PAGE:
+            raise ValueError("out-of-order or short interior page")
+        mats = Materials()
+        for name, node, index, field in data["rows"]:
+            mats.tiles.append((by_name[name], node, index, field))
+            mats.table[name] = dict(displacement_bump=name in data["bump"])
+        if data["planes"]:
+            import numpy as np
+            mats.planes = {name: np.array(plane, dtype=np.float32) for name, plane in data["planes"].items()}
+        mats.hair_grid.update(data["hair"])
+        if mats.bake(sc, threads=job["bake_threads"], first_page=i) != 4:
+            raise ValueError("incompatible chart layout")
+        tiles += len(mats.tiles)
+        render_ms += mats.render_ms
+        bake_ms += (time.perf_counter() - before) * 1000
+    print("RESULT " + json.dumps(dict(tiles=tiles, tile_render_ms=render_ms, material_ms=bake_ms,
+                                     first_chart_ms=first, charts_done_ms=(time.time_ns()-start)/1e6)),
+          flush=True)
+
+
+if __name__ == "__main__":
+    worker()
