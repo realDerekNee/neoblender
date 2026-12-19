@@ -1,0 +1,86 @@
+{
+  "Composite.same-input": {
+    "pixels": 9216,
+    "pixels_above_one_either": 0,
+    "actual_max": 0.45331454277038574,
+    "reference_max": 0.45331454277038574,
+    "worst_xy_from_top_left": [
+      0,
+      0
+    ],
+    "worst_actual": [
+      0.0,
+      0.0,
+      0.0
+    ],
+    "worst_reference": [
+      0.0,
+      0.0,
+      0.0
+    ],
+    "pixel_rmse_p50_p90_p99": [
+      0.0,
+      0.0,
+      0.0
+    ],
+    "top_1pct_count": 93,
+    "top_1pct_squared_error_share": null,
+    "above_one_squared_error_share": null
+  },
+  "Composite.native": {
+    "pixels": 9216,
+    "pixels_above_one_either": 0,
+    "actual_max": 0.43967384099960327,
+    "reference_max": 0.45331454277038574,
+    "worst_xy_from_top_left": [
+      58,
+      23
+    ],
+    "worst_actual": [
+      0.22969824075698853,
+      0.23813432455062866,
+      0.26645949482917786
+    ],
+    "worst_reference": [
+      0.2721764147281647,
+      0.2698734700679779,
+      0.30448710918426514
+    ],
+    "pixel_rmse_p50_p90_p99": [
+      1.1670255243042483e-05,
+      0.010051136832076268,
+      0.02179532347743285
+    ],
+    "top_1pct_count": 93,
+    "top_1pct_squared_error_share": 0.20729396274074285,
+    "above_one_squared_error_share": 0.0
+  },
+  "Fog.Combined": {
+    "pixels": 9216,
+    "pixels_above_one_either": 0,
+    "actual_max": 0.43967384099960327,
+    "reference_max": 0.45331454277038574,
+    "worst_xy_from_top_left": [
+      58,
+      23
+    ],
+    "worst_actual": [
+      0.22969824075698853,
+      0.23813432455062866,
+      0.26645949482917786
+    ],
+    "worst_reference": [
+      0.2721764147281647,
+      0.2698734700679779,
+      0.30448710918426514
+    ],
+    "pixel_rmse_p50_p90_p99": [
+      1.1670255243042483e-05,
+      0.010051136832076268,
+      0.02179532347743285
+    ],
+    "top_1pct_count": 93,
+    "top_1pct_squared_error_share": 0.20729396274074285,
+    "above_one_squared_error_share": 0.0
+  }
+}

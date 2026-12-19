@@ -32,6 +32,8 @@ python3 bench/layers/run.py target/layers.blend target/layers-smoke --height 108
 4. `--reference` 在新图像落盘之后另开 Cycles CPU 渲染，同样的图幅与采样预算，关闭自适应、降噪、序列编辑器与文件写出节点。保存原始多层 EXR、最终单图和配置。可单独运行 `python3 bench/layers/compare.py 输出/reference 输出/neo.exr`。省略第二个路径时只测同输入合成。支持 Blender 单部分及多部分 EXR。
 5. `Composite.native` 比较原生完整图链与 Blender 最终结果。`Composite.same-input` 只把 Cycles 各原始层给独立合成器，隔离合成误差。NRMSE 为线性通道 RMSE 除以参考 RMS，参考全黑时留空。单列 alpha、RGB、深度覆盖和相交前景。Cryptomatte 以权重和按位 ID 分开计分，另按 ID 校齐后计算每像素遮罩权重差绝对值之和。比较图从左至右为原生、Blender、全链路差异、相同输入的独立合成、合成差异。两张差异图在线性域放大 4 倍。`layers.png` 按启用顺序展示各层的 Combined、RGB 和 Alpha 差异。相同编号种子不保证不同引擎的采样位置相同。比较图仅作观察，按 sRGB 显示，数字直接从浮点图算出。
 
+`rgb-errors.json` 按像素统计未裁剪的线性 RGB 误差。先对每个像素的三个颜色分量求均方误差，再汇总误差最高 1%（像素数向上取整）和任一侧颜色分量大于 1 的像素各占总平方误差的比例。两组可以重叠，零误差时比例留空。坐标从左上角起算，记录最大误差位置两边的原始 RGB。所有像素都保留在正式评分中。
+
 ## 已知限制
 
 旧版固定材质路径的次表面随机游走要求非金属且无透射。遇到同时含透射或金属的旧材质，图层适配器保留透射和金属参数，省去次表面项，在对应图层的 `notes` 逐材质记下原权重。编译过的节点程序保持原状。Sprite Fright 的 `plants_leaf.bracken.stem` 会触发此项。

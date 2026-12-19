@@ -1,0 +1,1 @@
+{"frame": 1, "device": "CPU", "samples": 128, "seed": 42, "size": [128, 72], "denoise": false, "adaptive": false, "layers": ["Fog"], "compositor": false}

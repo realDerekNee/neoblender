@@ -1,0 +1,86 @@
+{
+  "Composite.same-input": {
+    "pixels": 9216,
+    "pixels_above_one_either": 567,
+    "actual_max": 3.4599175453186035,
+    "reference_max": 3.4599175453186035,
+    "worst_xy_from_top_left": [
+      0,
+      0
+    ],
+    "worst_actual": [
+      0.0,
+      0.0,
+      0.0
+    ],
+    "worst_reference": [
+      0.0,
+      0.0,
+      0.0
+    ],
+    "pixel_rmse_p50_p90_p99": [
+      0.0,
+      0.0,
+      0.0
+    ],
+    "top_1pct_count": 93,
+    "top_1pct_squared_error_share": null,
+    "above_one_squared_error_share": null
+  },
+  "Composite.native": {
+    "pixels": 9216,
+    "pixels_above_one_either": 568,
+    "actual_max": 3.418408155441284,
+    "reference_max": 3.4599175453186035,
+    "worst_xy_from_top_left": [
+      46,
+      32
+    ],
+    "worst_actual": [
+      1.1321074962615967,
+      1.1443434953689575,
+      1.3291634321212769
+    ],
+    "worst_reference": [
+      0.3994368314743042,
+      0.41168975830078125,
+      0.4917343556880951
+    ],
+    "pixel_rmse_p50_p90_p99": [
+      0.0,
+      0.014965783107258934,
+      0.19897734745849405
+    ],
+    "top_1pct_count": 93,
+    "top_1pct_squared_error_share": 0.7328697178740992,
+    "above_one_squared_error_share": 0.42057466241990193
+  },
+  "Hero.Combined": {
+    "pixels": 9216,
+    "pixels_above_one_either": 568,
+    "actual_max": 3.418408155441284,
+    "reference_max": 3.4599175453186035,
+    "worst_xy_from_top_left": [
+      46,
+      32
+    ],
+    "worst_actual": [
+      1.1321074962615967,
+      1.1443434953689575,
+      1.3291634321212769
+    ],
+    "worst_reference": [
+      0.3994368314743042,
+      0.41168975830078125,
+      0.4917343556880951
+    ],
+    "pixel_rmse_p50_p90_p99": [
+      0.0,
+      0.014965783107258934,
+      0.19897734745849405
+    ],
+    "top_1pct_count": 93,
+    "top_1pct_squared_error_share": 0.7328697178740992,
+    "above_one_squared_error_share": 0.42057466241990193
+  }
+}

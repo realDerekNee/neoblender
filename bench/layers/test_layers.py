@@ -10,7 +10,7 @@ from unittest.mock import patch
 import numpy as np
 import OpenEXR
 import run
-from compare import channel_scores, composite_scores, matte_scores
+from compare import channel_scores, composite_scores, matte_scores, rgb_distribution
 from composite import (
     Unsupported,
     blur,
@@ -76,6 +76,20 @@ def graph():
 
 
 class Layers(unittest.TestCase):
+    def test_hdr_spikes_count_without_clipping_or_changing_alpha(self):
+        ref = np.zeros((10, 10, 4), np.float32)
+        image = ref.copy()
+        image[..., 3] = 3
+        self.assertIsNone(rgb_distribution(image, ref)["top_1pct_squared_error_share"])
+        image[2, 8, 0] = 7
+        ref[5, 1, 2] = 1
+        result = rgb_distribution(image, ref)
+        self.assertEqual(result["worst_xy_from_top_left"], [8, 2])
+        self.assertEqual(result["pixels_above_one_either"], 1)
+        self.assertAlmostEqual(result["top_1pct_squared_error_share"], 49 / 50)
+        self.assertAlmostEqual(result["above_one_squared_error_share"], 49 / 50)
+        self.assertEqual(image[2, 8].tolist(), [7, 0, 0, 3])
+
     def test_legacy_mixed_subsurface_fallback_is_explicit(self):
         scene = {
             "materials": {

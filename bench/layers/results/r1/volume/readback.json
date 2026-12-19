@@ -1,0 +1,35 @@
+{
+  "Fog": {
+    "count": 5,
+    "same_order": true,
+    "missing": [],
+    "extra": [],
+    "sockets": [
+      [
+        "Combined",
+        "RGBA",
+        "Combined"
+      ],
+      [
+        "Alpha",
+        "VALUE",
+        "Alpha"
+      ],
+      [
+        "Emission",
+        "RGBA",
+        "Emission"
+      ],
+      [
+        "Volume Direct",
+        "RGBA",
+        "Volume Direct"
+      ],
+      [
+        "Volume Indirect",
+        "RGBA",
+        "Volume Indirect"
+      ]
+    ]
+  }
+}

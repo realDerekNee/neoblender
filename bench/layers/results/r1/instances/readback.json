@@ -1,0 +1,185 @@
+{
+  "Hero": {
+    "count": 35,
+    "same_order": true,
+    "missing": [],
+    "extra": [],
+    "sockets": [
+      [
+        "Combined",
+        "RGBA",
+        "Combined"
+      ],
+      [
+        "Alpha",
+        "VALUE",
+        "Alpha"
+      ],
+      [
+        "Depth",
+        "VALUE",
+        "Depth"
+      ],
+      [
+        "Ambient Occlusion",
+        "RGBA",
+        "Ambient Occlusion"
+      ],
+      [
+        "Normal",
+        "VECTOR",
+        "Normal"
+      ],
+      [
+        "Object Index",
+        "VALUE",
+        "Object Index"
+      ],
+      [
+        "Emission",
+        "RGBA",
+        "Emission"
+      ],
+      [
+        "Environment",
+        "RGBA",
+        "Environment"
+      ],
+      [
+        "Material Index",
+        "VALUE",
+        "Material Index"
+      ],
+      [
+        "Diffuse Direct",
+        "RGBA",
+        "Diffuse Direct"
+      ],
+      [
+        "Diffuse Indirect",
+        "RGBA",
+        "Diffuse Indirect"
+      ],
+      [
+        "Diffuse Color",
+        "RGBA",
+        "Diffuse Color"
+      ],
+      [
+        "Glossy Direct",
+        "RGBA",
+        "Glossy Direct"
+      ],
+      [
+        "Glossy Indirect",
+        "RGBA",
+        "Glossy Indirect"
+      ],
+      [
+        "Glossy Color",
+        "RGBA",
+        "Glossy Color"
+      ],
+      [
+        "Transmission Direct",
+        "RGBA",
+        "Transmission Direct"
+      ],
+      [
+        "Transmission Indirect",
+        "RGBA",
+        "Transmission Indirect"
+      ],
+      [
+        "Transmission Color",
+        "RGBA",
+        "Transmission Color"
+      ],
+      [
+        "CryptoAsset00",
+        "RGBA",
+        "CryptoAsset00"
+      ],
+      [
+        "CryptoAsset01",
+        "RGBA",
+        "CryptoAsset01"
+      ],
+      [
+        "CryptoAsset02",
+        "RGBA",
+        "CryptoAsset02"
+      ],
+      [
+        "CryptoMaterial00",
+        "RGBA",
+        "CryptoMaterial00"
+      ],
+      [
+        "CryptoMaterial01",
+        "RGBA",
+        "CryptoMaterial01"
+      ],
+      [
+        "CryptoMaterial02",
+        "RGBA",
+        "CryptoMaterial02"
+      ],
+      [
+        "CryptoObject00",
+        "RGBA",
+        "CryptoObject00"
+      ],
+      [
+        "CryptoObject01",
+        "RGBA",
+        "CryptoObject01"
+      ],
+      [
+        "CryptoObject02",
+        "RGBA",
+        "CryptoObject02"
+      ],
+      [
+        "Denoising Albedo",
+        "RGBA",
+        "Denoising Albedo"
+      ],
+      [
+        "Denoising Depth",
+        "VALUE",
+        "Denoising Depth"
+      ],
+      [
+        "Denoising Normal",
+        "VECTOR",
+        "Denoising Normal"
+      ],
+      [
+        "Denoising Roughness",
+        "VALUE",
+        "Denoising Roughness"
+      ],
+      [
+        "Denoising Specular Albedo",
+        "RGBA",
+        "Denoising Specular Albedo"
+      ],
+      [
+        "Position",
+        "VECTOR",
+        "Position"
+      ],
+      [
+        "Volume Direct",
+        "RGBA",
+        "Volume Direct"
+      ],
+      [
+        "Volume Indirect",
+        "RGBA",
+        "Volume Indirect"
+      ]
+    ]
+  }
+}

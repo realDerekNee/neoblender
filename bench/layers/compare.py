@@ -75,6 +75,32 @@ def composite_scores(name, actual, ref):
         yield dict(pass_name=name + suffix, status="compared", **metrics(actual[..., axes], ref[..., axes]))
 
 
+def rgb_distribution(actual, ref):
+    """Locate sparse HDR errors without removing them from the score."""
+    a, b = actual[..., :3].astype(float), ref[..., :3].astype(float)
+    if a.ndim != 3 or a.shape != b.shape or a.shape[-1] != 3:
+        raise ValueError("expected a matching RGB image pair")
+    mse = np.mean((a - b) ** 2, axis=-1)
+    total = mse.sum()
+    count = (mse.size + 99) // 100
+    largest = np.partition(mse.ravel(), -count)[-count:]
+    y, x = np.unravel_index(mse.argmax(), mse.shape)
+    hdr = np.maximum(a.max(axis=-1), b.max(axis=-1)) > 1.0
+    return {
+        "pixels": int(mse.size),
+        "pixels_above_one_either": int(hdr.sum()),
+        "actual_max": float(a.max()),
+        "reference_max": float(b.max()),
+        "worst_xy_from_top_left": [int(x), int(y)],
+        "worst_actual": a[y, x].tolist(),
+        "worst_reference": b[y, x].tolist(),
+        "pixel_rmse_p50_p90_p99": np.percentile(np.sqrt(mse), [50, 90, 99]).tolist(),
+        "top_1pct_count": count,
+        "top_1pct_squared_error_share": float(largest.sum() / total) if total else None,
+        "above_one_squared_error_share": float(mse[hdr].sum() / total) if total else None,
+    }
+
+
 def matte_scores(native, cycles):
     """Compare extraction by ID, even when two IDs exchange their coverage ranks."""
     groups = sorted({n[:-2] for n in cycles if ".Crypto" in n and n[-2:].isdigit()})
@@ -133,6 +159,7 @@ def score(folder, native=None):
     replay = composite(g, cycles, seen)
     write_exr(folder / "replay.exr", {"Composite.Combined": replay})
     rows = list(composite_scores("Composite.same-input", replay, ref))
+    diagnostics = {"Composite.same-input": rgb_distribution(replay, ref)}
     items = [
         ("Blender composite", ref),
         ("Neo graph / Cycles inputs", replay),
@@ -144,10 +171,12 @@ def score(folder, native=None):
         rows.extend(matte_scores(out, cycles))
         full = out["Composite.Combined"]
         rows.extend(composite_scores("Composite.native", full, ref))
+        diagnostics["Composite.native"] = rgb_distribution(full, ref)
         items.insert(0, ("Neo Metal + Neo graph", full))
         items.insert(2, ("End-to-end error x4", abs(ref - full) * 4))
         names = [l["name"] + ".Combined" for l in g["layers"] if l["enabled"]]
         if all(n in cycles and n in out and cycles[n].shape == out[n].shape for n in names) and names:
+            diagnostics.update({n: rgb_distribution(out[n], cycles[n]) for n in names})
 
             def column(images):
                 return np.concatenate([images[n] for n in names], axis=0)
@@ -182,6 +211,7 @@ def score(folder, native=None):
         writer.writeheader()
         writer.writerows(rows)
     (folder / "visited.json").write_text(json.dumps(seen, indent=2))
+    (folder / "rgb-errors.json").write_text(json.dumps(diagnostics, indent=2, allow_nan=False))
     print(rows[0], flush=True)
     return rows
 

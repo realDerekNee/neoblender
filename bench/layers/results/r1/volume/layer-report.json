@@ -1,0 +1,42 @@
+{
+  "frame": 1,
+  "enabled": [
+    {
+      "spp": 128,
+      "width": 128,
+      "height": 72,
+      "triangles": 12,
+      "expanded_triangles": 12,
+      "extra_instances": 0,
+      "layer": "Fog",
+      "max_abs_residual": 2.086162567138672e-07,
+      "max_abs_remodulated": 2.086162567138672e-07,
+      "crypto_overflow": 0.0,
+      "material_paths": {
+        "nodes": 1
+      },
+      "approximated": 0,
+      "notes": [],
+      "baked_tiles": 0,
+      "emission_fields": [
+        {
+          "name": "Emission",
+          "side": 0,
+          "mask": 3
+        }
+      ],
+      "displacement_fields": 0,
+      "channels": [
+        "Fog.Combined",
+        "Fog.Emission",
+        "Fog.Volume Direct",
+        "Fog.Volume Indirect"
+      ]
+    }
+  ],
+  "nodes": {},
+  "evaluated": {},
+  "transport": "Metal",
+  "compositor": "NumPy/SciPy",
+  "autoexec": false
+}
