@@ -495,3 +495,16 @@ B=/Applications/Blender.app/Contents/MacOS/Blender
 "$P" bench/core/phone_metrics.py "$out/round54"
 "$P" bench/core/phone_metrics.py "$out/round56"
 ```
+
+### 第 60 轮小画幅批次
+
+`NB_RENDER_CORE=1 NB_CORE_BUNDLE=1` 允许固定采样的 Metal 波前静帧在同一批内计算多个完整的 64 样本组。仍逐组累加。只在单批最多 524288 条路径、512 spp、能对齐检查点时生效。分组重打光、体积、自适应、诊断、恢复和保守调度不会开启。第 60 轮沿用第 58 轮的原生审查和计时流程，先以原开关作统一验收，再以优化档重放 52 张物理输入，四组正反序验证合批是否改变图像。
+
+```sh
+PYTHONPATH=bench/core "$P" -c 'from physics_check import build; build("c64f907",timed=True)' "$out"
+"$P" bench/core/physical_depth.py "$out" prepare 60
+"$P" bench/core/physical_depth.py "$out" run 60
+"$P" bench/core/physical_depth.py "$out" score 60
+```
+
+手机清漆的 CPU 诊断使用上文 Studio v56 源码归档。执行 `coat_test.py "$out" build`、`coat_test.py "$out" run` 和 `coat_test.py "$out" score`，需要第 56 轮材质分区文件。两组都关闭降噪，不计时。仅对一次性归档添加一个开关，考查清漆对基底镜面反射的覆盖判断。临时关闭这个判断会破坏互易模型，不能作为正式画质或性能配置。

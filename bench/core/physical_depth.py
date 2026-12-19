@@ -18,10 +18,12 @@ import metal_batch as mb
 import r2_resume as native
 import r2_timing as timed
 
-FIX = "2c3152e"
+BUNDLE = sys.argv[3:] == ["60"]
+FIX = "c64f907" if BUNDLE else "2c3152e"
 BIN = Path(f"target/single/paired-{FIX}/core_bench").resolve()
 REPO = Path.cwd()
-EXTRA = {"NB_CORE_LAYER_MEAN": "1", "NB_CORE_LOBES": "2"}
+SHADING = {"NB_CORE_LAYER_MEAN": "1", "NB_CORE_LOBES": "2"}
+EXTRA = {**SHADING, "NB_CORE_BUNDLE": "1"} if BUNDLE else SHADING
 BASE = {"NB_PHYSICS_REFERENCE": "1", "NB_WAVEFRONT": "1", "NB_RENDER_CORE": "1"}
 
 
@@ -107,7 +109,8 @@ def prepare(root, d, raw, rev):
 
 def main():
     root = Path(sys.argv[1]).resolve()
-    d = root / "round58"
+    assert sys.argv[3:] in ([], ["60"])
+    d = root / ("round60" if BUNDLE else "round58")
     rev = subprocess.check_output(["git", "rev-parse", FIX], text=True).strip()
     raw = root / "physics-r2" / rev[:12]
     sys.path.insert(0, str(native.tool))
@@ -122,7 +125,7 @@ def main():
     if mode == "run":
         with (native.work / "accept.lock").open("a") as lock:
             fcntl.flock(lock, fcntl.LOCK_EX)
-            mb.batch(d, str(root), "worker")
+            mb.batch(d, str(root), "worker", *sys.argv[3:])
         for folder in ("neo", "cycles", "old", "fast", "before", "after"):
             shutil.copyfile(d / "lease.json", d / folder / "lease.json")
     elif mode == "worker":
@@ -163,7 +166,14 @@ def worker(raw, d):
     timed.worker(d, "cycles")
     for name, source in [("before", timed.BINARY), ("after", BIN)]:
         capture(d / name, source, d / "corridor.json", dict(BASE, NB_DEBUG="1"))
-    for name, extra in [("old", {"NB_RENDER_CORE": "0"}), ("neo", {}), ("fast", EXTRA)]:
+    jobs = [("old", {"NB_RENDER_CORE": "0"}), ("neo", {})]
+    if BUNDLE:
+        jobs.extend(
+            [("shade", SHADING), ("fast", EXTRA), ("fast2", EXTRA), ("shade2", SHADING)]
+        )
+    else:
+        jobs.append(("fast", EXTRA))
+    for name, extra in jobs:
         capture(d / name, BIN, d / "cycles/plan.json", {**BASE, **extra})
     import accept as a
 
@@ -172,7 +182,8 @@ def worker(raw, d):
         probe["binary"],
         str(d / "replay"),
         custom=a.cases(),
-        settings="PHYSICS_REFERENCE=1 CORE_LAYER_MEAN=1 CORE_LOBES=2",
+        settings="PHYSICS_REFERENCE=1 "
+        + " ".join(k[3:] + "=" + v for k, v in EXTRA.items()),
         parent_lease=True,
     )
     mb.locked()
@@ -241,6 +252,41 @@ def score(root, raw, d):
     a.save(d / "optimized-replay.csv", raw_diff)
     plan = timed.load(d / "cycles/plan.json")["cases"]
     cy = {k: a.rgb(d / "cycles", k, v) for k, v in plan.items()}
+    if BUNDLE:
+        # Use the first optimized pass for the public table, a second
+        # in reverse order to expose order effects and output drift.
+        repeats = []
+        labels = ["shade", "fast", "fast2", "shade2"]
+        records = {k: timed.load(d / k / "actual.json") for k in labels}
+        for label in labels:
+            assert timed.load(d / label / "settings.json") == {
+                **BASE,
+                **(SHADING if label.startswith("shade") else EXTRA),
+            }
+        for scene in a.PAIRS:
+            keys = [f"{scene}_{seed}" for seed in a.SEEDS]
+            changed = 0
+            for k in keys:
+                control = a.rgb(d / "shade", k, plan[k])
+                for tag in labels:
+                    changed += int(
+                        np.count_nonzero(control != a.rgb(d / tag, k, plan[k]))
+                    )
+            assert changed == 0, (scene, changed)
+            ts = {
+                label: sum(median(records[label][k]["ms"]) for k in keys) / 2
+                for label in labels
+            }
+            repeats.append(
+                {
+                    "scene": scene,
+                    "changed": changed,
+                    **ts,
+                    "saved_pct": 100
+                    * (1 - (ts["fast"] + ts["fast2"]) / (ts["shade"] + ts["shade2"])),
+                }
+            )
+        a.save(d / "bundle.csv", repeats)
     base = read(d / "speed.csv")
     summary = []
     alt = {}
@@ -298,7 +344,12 @@ def score(root, raw, d):
     text(
         46,
         116,
-        "内核开启材质预计算和固定槽位。每行同曝光，最后两列为通过逐图门槛的渲染调用耗时比。小图包含调用开销。",
+        (
+            "内核使用合批、材质预计算和固定槽位。"
+            if BUNDLE
+            else "内核开启材质预计算和固定槽位。"
+        )
+        + "每行同曝光，最后两列为通过逐图门槛的渲染调用耗时比。小图包含调用开销。",
         24,
         SOFT,
     )

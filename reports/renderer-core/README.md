@@ -1,6 +1,8 @@
 # NeoBlender 渲染内核原型
 
-**同设置 Cycles Metal**　[第 53 轮逐图计时](round53/REPORT.md)和[九场景并排图](round53/compare.png)。七个通过场景为 1.04× 至 7.14×，两项未达标，不能外推到成片。[第 52 轮着色拆分](round52/REPORT.md)的混合材质追踪节省 19.9%，其余四组无收益。
+**完整光泽深度**　[第 58 轮实测](round58/REPORT.md) · [并排图](round58/summary.png)。物理档 45/45，与实测 Cycles Metal 达到逐图门槛 7/9。七项中有三项快过原路径。两项玻璃接收面仍超线。
+
+**历史记录**　[第 53 轮](round53/REPORT.md)的不透明场景受旧的调度上限影响，撤回同设置倍数。[第 52 轮着色拆分](round52/REPORT.md)的混合材质追踪节省 19.9%，其余四组无收益。
 
 **R2 统一验收**　[第 51 轮](round51/REPORT.md) 物理档共同项 45/45，同参数 Cycles 均值 9/9、空间 7/9。玻璃接收面两项超线，整套未通过。[并排图](round51/compare.png) · [玻璃噪声](round51/noise.png) · [尺寸复核](round51/size.png)。早期产品档速度不能转作物理档结论。
 
