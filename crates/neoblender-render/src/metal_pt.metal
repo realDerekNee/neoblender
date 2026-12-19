@@ -735,6 +735,7 @@ inline float3 glass_energy_multiplier(device const float *tab, float alpha, floa
 #define L_DIFFUSE 0u
 #define L_GLOSSY 1u
 #define L_TRANSMIT 2u
+#define L_STRAIGHT 3u
 #define MAX_LOBES 5
 #define GUIDE_ROUGHNESS 0.075f
 
@@ -816,7 +817,7 @@ inline Closure build_closure(device const MatG &m, device const float *tab, floa
         float3 tw = w * trans;
         float3 tint_t = sqrt(cb);
         float eta = backfacing ? 1.0f / ior : ior;
-        float3 em = glass_energy_multiplier(tab, alpha0, mu, eta, tint_t);
+        float3 em = eta == 1.f ? float3(1.f) : glass_energy_multiplier(tab, alpha0, mu, eta, tint_t);
         float refl = mix(f0_from_ior(ior), 1.0f, tab_s_ior(tab, alpha0, mu, max(ior, 1.0f / ior)));
         float alb = refl + (1.0f - refl) * avg3(tint_t);
         Lobe l; l.kind = K_GLASS; l.n = sn; l.alpha = max(alpha0, blur); l.eta = eta; l.tint = tint_t;
@@ -884,6 +885,7 @@ inline float4 eval_lobe(thread const Lobe &l, float3 wi, float3 wo, bool geo_tra
     bool is_trans = cno < 0.0f;
     if (is_trans != geo_trans) return float4(0);
     float eta = l.eta;
+    if (eta == 1.f) return float4(0); // discrete straight-through only
     float3 hu = is_trans ? -(wo * eta + wi) : (wi + wo);
     float hl = length(hu);
     if (hl <= 1e-12f) return float4(0);
@@ -922,7 +924,7 @@ inline float4 eval_closure(thread const Closure &c, float3 wi, float3 wo) {
 // density. Keep the random dimension and the Fresnel probability unchanged.
 inline bool delta_glass(constant Params &P, thread const Closure &c) {
     return FC_HAS_TRANSMISSION && (P.guide_mode & 0x40u) && c.n == 1u &&
-           c.lobes[0].kind == K_GLASS && c.lobes[0].alpha == 0.f;
+           c.lobes[0].kind == K_GLASS && c.lobes[0].alpha == 0.f && c.lobes[0].eta != 1.f;
 }
 inline bool sample_delta_glass(thread const Closure &c, float3 wi, float u,
                               thread float3 &wo, thread float3 &f, thread float &mass, thread uint &label) {
@@ -957,6 +959,14 @@ inline bool sample_closure(thread const Closure &c, float3 wi, float4 u, float3 
         if (target < acc) { li = i; break; }
     }
     Lobe l = c.lobes[li];
+    // Equal indices have a discrete mass even inside a rough, mixed BSDF.
+    if (FC_HAS_TRANSMISSION && l.kind == K_GLASS && l.eta == 1.f) {
+        wo = -wi;
+        f = l.weight * l.tint;
+        pdf = l.sw / c.sw_sum;
+        label = L_STRAIGHT;
+        return true;
+    }
     float correction = 1.f;
     float3 t, b;
     make_frame(l.n, t, b);
@@ -2631,9 +2641,10 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
         if (label == L_DIFFUSE) { st.n_diff += 1; if (st.n_diff > MAX_DIFFUSE) st.terminate_next = true; }
         else if (label == L_GLOSSY) { st.n_gloss += 1; if (st.n_gloss > MAX_GLOSSY) st.terminate_next = true; }
         else { st.n_trans += 1; if (st.n_trans > MAX_TRANSMISSION) st.terminate_next = true; }
-        st.mis_pdf = delta ? 0.f : pdf;
+        bool discrete = delta || label == L_STRAIGHT;
+        st.mis_pdf = discrete ? 0.f : pdf;
         st.mis_distance = 0.0f;
-        if (!delta) st.min_ray_pdf = min(st.min_ray_pdf, pdf);
+        if (!discrete) st.min_ray_pdf = min(st.min_ray_pdf, pdf);
         st.camera_ray = false;
         // At edges keep the existing numerical offset to avoid hitting a
         // neighboring triangle of the same surface due to rounding.
@@ -5107,9 +5118,10 @@ kernel void wf_shade(constant Params &P [[buffer(0)]],
             if (label == L_DIFFUSE) { n_diff += 1u; if (n_diff > MAX_DIFFUSE) terminate_next = true; }
             else if (label == L_GLOSSY) { n_gloss += 1u; if (n_gloss > MAX_GLOSSY) terminate_next = true; }
             else { n_trans += 1u; if (n_trans > MAX_TRANSMISSION) terminate_next = true; }
-            mis_pdf = (single || delta) ? 0.f : pdf;
+            bool discrete = delta || label == L_STRAIGHT;
+            mis_pdf = (single || discrete) ? 0.f : pdf;
             mis_distance = 0.0f;
-            if (!delta) min_ray_pdf = min(min_ray_pdf, pdf);
+            if (!discrete) min_ray_pdf = min(min_ray_pdf, pdf);
             camera_ray = false;
             // Use the same exact interior-face/self-exclusion rule as path_step.
             // For near (flag == 1) triangles, cull hits outside the conservative

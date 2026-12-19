@@ -1511,7 +1511,11 @@ fn build_closure(
             tint_t = mul(tint_t, m.nominal_transmittance());
         }
         let eta = if backfacing { 1.0 / ior } else { ior };
-        let em = glass_energy_multiplier(alpha0, mu, eta, tint_t);
+        let em = if eta == 1.0 {
+            [1.; 3]
+        } else {
+            glass_energy_multiplier(alpha0, mu, eta, tint_t)
+        };
         let refl = lerp(f0_from_ior(ior), 1.0, t.s_ior(alpha0, mu, ior.max(1.0 / ior)));
         let alb = refl + (1.0 - refl) * avg(tint_t);
         c.push(Lobe {
@@ -1646,6 +1650,11 @@ fn eval_lobe(l: &Lobe, wi: [f32; 3], wo: [f32; 3], geo_trans: bool) -> ([f32; 3]
                 return ([0.0; 3], 0.0);
             }
             let eta = l.eta;
+            // At equal indices the outgoing direction is independent of the facet.
+            // There is no continuous component for NEE or mixture evaluation.
+            if eta == 1.0 {
+                return ([0.; 3], 0.);
+            }
             let hu = if is_trans {
                 neg(add(scale(wo, eta), wi))
             } else {
@@ -1716,6 +1725,38 @@ enum Label {
     Diffuse,
     Glossy,
     Transmit,
+    StraightThrough,
+}
+
+#[test]
+fn physics_matched_glass_uses_discrete_mass() {
+    let n = [0., 0., 1.];
+    let wi = [0.6, 0., 0.8];
+    let mut c = Closure {
+        lobes: [EMPTY_LOBE; MAX_LOBES],
+        n: 0,
+        ng: n,
+        sw_sum: 0.,
+        emission: [0.; 3],
+    };
+    c.push(Lobe {
+        kind: LobeKind::Glass,
+        sw: 0.25,
+        weight: [0.25; 3],
+        tint_t: [1., 0.5, 0.],
+        ..EMPTY_LOBE
+    });
+    c.push(Lobe {
+        sw: 0.75,
+        weight: [0.75; 3],
+        ..EMPTY_LOBE
+    });
+    let (wo, f, mass, label) = sample_closure(&c, wi, [0.1; 4]).unwrap();
+    assert!(label == Label::StraightThrough);
+    assert_eq!(wo, neg(wi));
+    assert_eq!(mass, 0.25);
+    assert_eq!(f, [0.25, 0.125, 0.]);
+    assert_eq!(eval_closure(&c, wi, wo), ([0.; 3], 0.));
 }
 
 // Conditional CDF inversion leaves a uniform variate for the next
@@ -1827,6 +1868,16 @@ fn sample_closure(c: &Closure, wi: [f32; 3], u: [f32; 4]) -> Option<([f32; 3], [
         }
     }
     let l = &c.lobes[li];
+    if l.kind == LobeKind::Glass && l.eta == 1.0 {
+        // Only the lobe-selection mass enters throughput. H = -(wi + wo)
+        // would be zero, or dominated by normalization roundoff.
+        return Some((
+            neg(wi),
+            mul(l.weight, l.tint_t),
+            l.sw / c.sw_sum,
+            Label::StraightThrough,
+        ));
+    }
     let (t, b) = match l.aniso {
         Some((tan, _, _)) => tangent_frame(l.n, tan),
         None => make_frame(l.n),
@@ -3303,7 +3354,11 @@ fn trace_path<const SPLIT: bool>(
         let u_light = s.next4();
         let u_bsdf = s.next4();
 
-        let delta = ctx.delta_glass && cl.n == 1 && cl.lobes[0].kind == LobeKind::Glass && cl.lobes[0].alpha == 0.;
+        let delta = ctx.delta_glass
+            && cl.n == 1
+            && cl.lobes[0].kind == LobeKind::Glass
+            && cl.lobes[0].alpha == 0.
+            && cl.lobes[0].eta != 1.;
         // No continuous next-event sample at an ideal interface.
         let light = if delta {
             None
@@ -3325,7 +3380,11 @@ fn trace_path<const SPLIT: bool>(
                     };
                     // Start at `p` (un-offset): `bvh4::transmittance` skips `h.tri` and uses tmin=-1e-6 for
                     // transparent surfaces (catching coplanar glass resting on opaque geometry) and tmin=1e-5 for opaque.
-                    let tr_med = if has_vol { fog_transmittance(sigma_t, ls.dist) } else { [1.; 3] };
+                    let tr_med = if has_vol {
+                        fog_transmittance(sigma_t, ls.dist)
+                    } else {
+                        [1.; 3]
+                    };
                     if maxc(tr_med) > 1e-6 {
                         let vis = shadow(
                             ctx.bvh4(),
@@ -3375,9 +3434,11 @@ fn trace_path<const SPLIT: bool>(
             break;
         };
         if SPLIT {
-            split.branch = split
-                .branch
-                .at_hit(camera_ray, mi.m.transmission > WEIGHT_CUTOFF, label == Label::Transmit);
+            split.branch = split.branch.at_hit(
+                camera_ray,
+                mi.m.transmission > WEIGHT_CUTOFF,
+                matches!(label, Label::Transmit | Label::StraightThrough),
+            );
         }
         tp = mul(tp, scale(f, 1.0 / pdf));
         if maxc(tp) <= 0.0 || !tp[0].is_finite() {
@@ -3400,7 +3461,7 @@ fn trace_path<const SPLIT: bool>(
                     terminate_next = true;
                 }
             }
-            Label::Transmit => {
+            Label::Transmit | Label::StraightThrough => {
                 n_trans += 1;
                 if n_trans > MAX_TRANSMISSION {
                     terminate_next = true;
@@ -3410,8 +3471,9 @@ fn trace_path<const SPLIT: bool>(
         if delta && ctx.stratify_glass {
             residual = Some(glass_residual(u, pdf, label));
         }
-        mis_pdf = if delta { 0. } else { pdf };
-        if !delta {
+        let discrete = delta || label == Label::StraightThrough;
+        mis_pdf = if discrete { 0. } else { pdf };
+        if !discrete {
             min_ray_pdf = min_ray_pdf.min(pdf);
         }
         camera_ray = false;
@@ -3498,8 +3560,18 @@ fn lens_in_scene_units(cam: &neoblender_ir::Camera, units: neoblender_ir::Units,
 #[test]
 fn physics_lens_scale_is_invariant() {
     use neoblender_ir::{Camera, Units};
-    let mut cam = Camera { lens_mm: 100., dof_fstop: Some(2.), ..Default::default() };
-    for units in [Units::Meters, Units::Millimeters, Units::Centimeters, Units::Feet, Units::Inches] {
+    let mut cam = Camera {
+        lens_mm: 100.,
+        dof_fstop: Some(2.),
+        ..Default::default()
+    };
+    for units in [
+        Units::Meters,
+        Units::Millimeters,
+        Units::Centimeters,
+        Units::Feet,
+        Units::Inches,
+    ] {
         let m = units.to_meters_scale() as f32;
         let (r, f) = lens_in_scene_units(&cam, units, 2. / units.to_meters_scale());
         assert!((r * m - 0.025).abs() < 1e-6);
