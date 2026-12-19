@@ -2169,9 +2169,11 @@ fn glass_split_routes_first_interface_and_preserves_clamped_sum() {
     assert_eq!(px.guide_n, [0.0, 0.0, 1.0]);
 }
 
-mod volume;
 #[cfg(test)]
 mod infinity_test;
+#[cfg(test)]
+mod replay_test;
+mod volume;
 
 /// Evaluate equiangular sampling PDF on `[0, t_geo]` for a light centered at `lp`.
 #[inline]
@@ -2891,6 +2893,8 @@ fn trace_path<const SPLIT: bool>(
                                 let tr = volume::transmit(medium, sigma_t, o, d, t);
                                 c_lt = mul(c_lt, tr);
                             }
+                            #[cfg(test)]
+                            let before = c_lt;
                             if bounce > 1 && volume::roulette_depth(prev_alpha, bounce, n_transp) {
                                 if let Some(b) = medium.filter(|b| b.liquid.is_some()) {
                                     c_lt = volume::gap_emitter(
@@ -2907,6 +2911,33 @@ fn trace_path<const SPLIT: bool>(
                                     c_lt = volume::volume_lamp(b, o, d, t, tp, c_lt);
                                 }
                             }
+                            #[cfg(test)]
+                            replay_test::record([
+                                o[0],
+                                o[1],
+                                o[2],
+                                d[0],
+                                d[1],
+                                d[2],
+                                t,
+                                tp[0],
+                                tp[1],
+                                tp[2],
+                                w * l.le[0],
+                                w * l.le[1],
+                                w * l.le[2],
+                                before[0],
+                                before[1],
+                                before[2],
+                                c_lt[0],
+                                c_lt[1],
+                                c_lt[2],
+                                bounce as f32,
+                                u32::from(prev_alpha) as f32,
+                                n_transp as f32,
+                                n_vol as f32,
+                                u32::from(terminate_next) as f32,
+                            ]);
                             add_path_contribution::<SPLIT>(&mut out, split.branch, split, c_lt, bounce as i32 - 1);
                             if aov_open {
                                 out.albedo = mul(aov_tp, l.le.map(|v| v.min(4.0)));
