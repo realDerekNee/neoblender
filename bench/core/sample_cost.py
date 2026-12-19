@@ -17,16 +17,24 @@ def allocation(stage):
         tag = r["scene"] + "_" + r["setting"]
         log = (d / (tag + ".log")).read_text().split("clear / flock")[-1]
         data = records(d / (tag + ".jsonl"))
-        matches = re.findall(r"nb: active (\d+)/921600 after (\d+)", log)
-        if not matches:
-            continue
-        assert len(matches) % len(data) == 0, (tag, len(matches), len(data))
-        times = len(matches) // len(data)
+        # A low cap can disable the ordinary adaptive schedule before
+        # focus is considered. Associate each check with its render, not
+        # a fixed count of checks divided by the number of settings.
+        blocks = re.split(r"hb: metal (?:pso|wf) +", log)[1:]
+        assert blocks and len(blocks) % len(data) == 0, (tag, len(blocks), len(data))
+        times = len(blocks) // len(data)
         idx = next(i for i, v in enumerate(data) if v["spp"] == int(r["spp"]))
-        part = matches[idx * times : (idx + 1) * times]
-        prefix = int(part[0][1])
-        assert all(int(q[1]) == prefix for q in part)
-        live = median(int(q[0]) for q in part[1:])
+        selected = blocks[idx * times : (idx + 1) * times]
+        part = [re.findall(r"nb: active (\d+)/921600 after (\d+)", b) for b in selected]
+        if not any(part):
+            assert all("adapt 0.000" in b for b in selected), tag
+            prefix = int(r["spp"])
+            live = 0
+        else:
+            assert all(len(m) == 1 for m in part), tag
+            prefix = int(part[0][0][1])
+            assert all(int(q[0][1]) == prefix for q in part)
+            live = median(int(q[0][0]) for q in part[1:])
         rows.append(
             {
                 "scene": r["scene"],

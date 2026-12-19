@@ -37,7 +37,10 @@ def overview(stage):
         rows.append(row)
     sheet(
         d / "overview.png",
-        "三款产品完整画幅   /   逐场景选最快达标档",
+        {
+            "round19": "三款产品完整画幅   /   统一 12 → 144 spp",
+            "round20": "三款产品完整画幅   /   按场景设置预算",
+        }.get(stage, "三款产品完整画幅   /   逐场景选最快达标档"),
         rows,
         view="原图 1280 × 720   /   热运行   /   两款引擎分别对照自身参考图",
     )

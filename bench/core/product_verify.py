@@ -8,20 +8,25 @@ from product_score import compare, root, rows_of
 from products import scenes
 from score import csvout
 
-stage = "round19"
+tuned = len(sys.argv) > 3 and sys.argv[3] == "tuned"
+stage = "round20" if tuned else "round19"
+tag = "tuned" if tuned else "shared"
+recipes = dict(zip(scenes, [(12, 112), (16, 144), (8, 80)])) if tuned else dict.fromkeys(scenes, (12, 144))
+title = "按场景设置采样预算" if tuned else "统一设置   /   12 → 144 spp"
 
 
 def run():
     for seed in seeds:
         for scene in scenes:
+            first, cap = recipes[scene]
             sample(
                 stage,
-                "v19",
+                "v20" if tuned else "v19",
                 scene,
-                12,
-                144,
+                first,
+                cap,
                 "quality",
-                f"shared{seed}",
+                f"{tag}{seed}",
                 seed=seed,
                 NB_CORE_AUX="selective",
                 NB_WAVEFRONT=1,
@@ -33,17 +38,16 @@ def score():
     # Include all seeds, including misses. Keep seed 42 for the contact sheet.
     rows = []
     for seed in reversed(seeds):
-        compare(
-            stage, {s: [f"shared{seed}"] for s in scenes}, f"统一设置   /   12 → 144 spp   /   种子 {seed}"
-        )
+        compare(stage, {s: [f"{tag}{seed}"] for s in scenes}, f"{title}   /   种子 {seed}")
         for s in scenes:
-            log = (root / stage / f"{s}_shared{seed}.log").read_text().split("clear / flock")[-1]
+            log = (root / stage / f"{s}_{tag}{seed}.log").read_text().split("clear / flock")[-1]
+            assert f"/921600 after {recipes[s][0]}" in log, (s, seed)
             assert "preserving original OIDN output" not in log and "DISCARD" not in log
         rows.extend(
             dict(r, seed=seed) for r in rows_of(root / stage / "speed.csv") if r["engine"] == "prototype"
         )
     rows.sort(key=lambda r: seeds.index(r["seed"]))
-    csvout(root / stage / "shared.csv", rows)
+    csvout(root / stage / (tag + ".csv"), rows)
     csvout(
         root / stage / "measurements.csv",
         [{k: v for k, v in r.items() if k not in ("vs_classic", "vs_cycles", "seed")} for r in rows],

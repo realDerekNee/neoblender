@@ -8,7 +8,7 @@ from product_score import best_baselines, root, rows_of, subjects
 from score import csvout, records
 
 d = root / sys.argv[2]
-data = list(rows_of(d / "shared.csv"))
+data = list(rows_of(d / ("tuned.csv" if d.name == "round20" else "shared.csv")))
 rows = []
 for s in subjects:
     trials = [r for r in data if r["scene"] == s]

@@ -194,7 +194,7 @@ python3 bench/core/diffuse.py "$out" score
 
 ```sh
 out=../../neoblender-renderer/core
-for name in prev bands diag no_nee replay windows packed focus final v15 verify guarded v16 v17 raycheck v18 v19
+for name in prev bands diag no_nee replay windows packed focus final v15 verify guarded v16 v17 raycheck v18 v19 split v20
 do
   case "$name" in
     prev) rev=6ad6d40 ;;
@@ -203,6 +203,8 @@ do
     verify|guarded) rev=2665ccf ;;
     v16|v17|v18|raycheck) rev=a53afef ;;
     v19) rev=9f90820 ;;
+    split) rev=cdc5ce4 ;;
+    v20) rev=b7a3477 ;;
   esac
   bench/core/build_products.sh "$out" "$rev" "$name" || exit 1
 done
@@ -235,13 +237,20 @@ done
 for mode in run score
 do
   python3 bench/core/product_routes.py "$out" "$mode" || exit 1
+  python3 bench/core/product_split.py "$out" "$mode" || exit 1
   python3 bench/core/product_flat.py "$out" "$mode" || exit 1
   python3 bench/core/product_verify.py "$out" "$mode" || exit 1
+  python3 bench/core/product_verify.py "$out" "$mode" tuned || exit 1
 done
 python3 bench/core/product_budget.py "$out" round16
 python3 bench/core/product_budget.py "$out" round19
+python3 bench/core/product_budget.py "$out" round20
+for stage in round18 round19 round20
+do
+  python3 bench/core/product_overview.py "$out" "$stage" || exit 1
+done
 python3 bench/core/sample_cost.py "$out" dark
-for stage in round14 round15 round16 round17 round18 round19
+for stage in round14 round15 round16 round17 round18 round19 round20
 do
   python3 bench/core/sample_cost.py "$out" "$stage" || exit 1
 done
@@ -252,3 +261,5 @@ done
 - `NB_CORE_FOCUS` 指定 4 至 96 之间、4 的倍数的首批样本数。需要允许自适应且有足够的总样本数。关闭自适应即可得到固定样本数的参考图。选择掩码依赖已有的样本，不能承诺无偏。`NB_CORE_AUX=clean` 只在新后端、非透射、至少 64 spp、静帧高质量 Metal OIDN 时允许跳过辅助图预滤。手工指定 OIDN 设备或预滤时沿用原规则。这两个选项和旧的玻璃提前收敛实验均默认关闭。
 - 第十三轮 raycheck 在隔离副本里用两个辅助缓冲区记录计数，只重放七组各 2 spp 的样本。不能取这些辅助图做画质对照。`product_pacing.py` 只对已有的长任务记录做离线统计。发现 Hang 后不再重跑原来会触发重置的 8192 spp 压测。第十八轮 v18 在临时源码测试低成本预滤与平面残差。
 - `NB_CORE_AUX=selective` 是第十九轮整帧实验。显式选择 OIDN 高质量、Metal、新内核且不指定 OIDN 设备或预滤时，非透射场景 64 spp 以上用原始辅助图，颜色网络之后对辅助图一致、局部明暗平滑的区域做一次小范围降噪。透射场景 128 spp 以上用平衡档预滤反照率与法线，保持高质量颜色网络。两种情况都不用于局部渲染，低采样按原策略处理。只有本次通过 GPU 生成的结果才应用平面处理，计算失败则保留 OIDN 原图。
+- 从 `cdc5ce4` 起，新后端对适用的长参考图自动选择波前。要求固定采样至少 1024 spp、无分层捕获、无纹理或体积等特殊要求，像素数与工作集预算都符合条件。既有 `NB_WAVEFRONT=0` 或 `1` 的优先级不变。诊断模式仅保留一条本地在途追踪命令，计时不要开。`product_split.py` 在小图验证波前和融合的差异，避免再触发全画幅 8192 spp 故障。
+- `b7a3477` 允许显式请求的短首批采样在常规收敛检查点超过上限时工作。需要 `NB_ADAPTIVE=auto` 或显式的正阈值。固定采样、关闭自适应、显式指定最小采样或未指定首批大小时不触发这个修正。

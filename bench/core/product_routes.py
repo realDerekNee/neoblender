@@ -48,6 +48,8 @@ def score():
                 ref = a
                 base = x
             d = np.abs(x - base) * 255
+            delta = (ref - a).reshape(3, -1)
+            rms = np.sqrt(np.mean(delta**2, axis=1))
             rows.append(
                 {
                     "scene": s,
@@ -59,6 +61,9 @@ def score():
                     "max_code": round(float(d.max())),
                     "changed_pixels": int(np.any(d > 0, -1).sum()),
                     "different_floats": int(np.count_nonzero(ref != a)),
+                    "rgb_rms": float(rms[0]),
+                    "albedo_rms": float(rms[1]),
+                    "normal_rms": float(rms[2]),
                     "max_abs": float(np.max(np.abs(ref - a))),
                 }
             )

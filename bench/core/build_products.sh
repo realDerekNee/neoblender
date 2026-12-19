@@ -4,7 +4,7 @@ set -euo pipefail
 out=${1:-../../neoblender-renderer/core}
 snapshot=${2:-HEAD}
 case "${3:-bands}" in
-    bands|packed|focus|diag|prev|final|guarded|verify|finalcheck|v16|v17|v18|v19) name="${3:-bands}" ;;
+    bands|packed|focus|diag|prev|final|guarded|verify|finalcheck|v16|v17|v18|v19|split|v20) name="${3:-bands}" ;;
     no_nee|replay|windows|v15|raycheck) name="$3" ;;
     *) echo "unknown binary name" >&2; exit 1 ;;
 esac
@@ -26,7 +26,7 @@ for file in metal_pt.metal metal_pt.rs metal_still.rs lightmix.rs; do
     git show "$snapshot:$file" > "$src/$file"
 done
 case "$name" in
-    v16|finalcheck|v17|v18|v19)
+    v16|finalcheck|v17|v18|v19|split|v20)
         git diff 2665ccf "$snapshot" -- crates/neoblender-render/src/pathtracer.rs crates/neoblender-render/src/oidn.rs \
             | git apply --directory="$src" -
         if [[ $name == v18 ]]; then python3 bench/core/filter_probe.py "$src"; python3 bench/core/flat_probe.py "$src"; fi
