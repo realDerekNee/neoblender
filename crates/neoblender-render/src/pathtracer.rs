@@ -3333,7 +3333,25 @@ pub fn render_pathtrace_with_stats(
     frame: &EvaluatedFrame,
     opts: &PathTraceOptions,
 ) -> (ImageBuffer, PathTraceStats) {
-    let (mut img, stats) = render_pathtrace_traced(scene, frame, opts);
+    let result = render_pathtrace_traced(scene, frame, opts);
+    apply_still_look(scene, opts, result)
+}
+
+/// Like render_pathtrace_with_stats, but fail before a CPU trace when no
+/// GPU can complete the job. Useful for benchmarks and long references.
+pub fn render_pathtrace_gpu_only(
+    scene: &Scene,
+    frame: &EvaluatedFrame,
+    opts: &PathTraceOptions,
+) -> Result<(ImageBuffer, PathTraceStats), String> {
+    try_trace(scene, frame, opts, true).map(|result| apply_still_look(scene, opts, result))
+}
+
+fn apply_still_look(
+    scene: &Scene,
+    opts: &PathTraceOptions,
+    (mut img, stats): (ImageBuffer, PathTraceStats),
+) -> (ImageBuffer, PathTraceStats) {
     if let Some(look) = &scene.environment.look {
         // A region render's window gets the frame's vignette, fringes and grain, pixel for pixel.
         let win = Window::new(opts.width.max(1), opts.height.max(1), opts.window);
@@ -3488,6 +3506,15 @@ fn render_pathtrace_traced(
     frame: &EvaluatedFrame,
     opts: &PathTraceOptions,
 ) -> (ImageBuffer, PathTraceStats) {
+    try_trace(scene, frame, opts, false).expect("CPU fallback always enabled")
+}
+
+fn try_trace(
+    scene: &Scene,
+    frame: &EvaluatedFrame,
+    opts: &PathTraceOptions,
+    require_gpu: bool,
+) -> Result<(ImageBuffer, PathTraceStats), String> {
     let t0 = Instant::now();
     let w = opts.width.max(1);
     let h = opts.height.max(1);
@@ -3510,6 +3537,9 @@ fn render_pathtrace_traced(
     if scene.materials.values().any(|m| m.thickness.is_some()) && device != RenderDevice::Cpu && !gpu_thin {
         eprintln!("neoblender: captured scene uses native CPU path (Metal thin transmission not implemented)");
         device = RenderDevice::Cpu;
+    }
+    if require_gpu && (device == RenderDevice::Cpu || !gpu_backend_available()) {
+        return Err("no compatible GPU path tracer for this scene".into());
     }
     let (mut ctx, post_rays, aperture, focus) = prepare_still(
         scene,
@@ -3563,6 +3593,9 @@ fn render_pathtrace_traced(
                 gpu_out = Some((g.color, g.albedo, g.normal));
             }
             Err(e) => {
+                if require_gpu {
+                    return Err(e);
+                }
                 if device == RenderDevice::Gpu || neoblender_ir::envvar::var_os("DEBUG").is_some() {
                     eprintln!("hb: GPU path tracer unavailable ({e}); using CPU");
                 }
@@ -3605,7 +3638,7 @@ fn render_pathtrace_traced(
                     let mut img = ImageBuffer::new(win.w, win.h, [0, 0, 0, 255]);
                     img.rgba = rgba;
                     let trace_ms = t0.elapsed().as_secs_f64() * 1000.0 - g.denoise_ms;
-                    return (
+                    return Ok((
                         img,
                         PathTraceStats {
                             trace_ms,
@@ -3614,7 +3647,7 @@ fn render_pathtrace_traced(
                             device: "optix",
                             denoise_scale: None,
                         },
-                    );
+                    ));
                 }
                 if g.denoised.is_some() {
                     cuda_denoiser = g.denoiser;
@@ -3628,6 +3661,9 @@ fn render_pathtrace_traced(
                 used_device = "optix";
             }
             Err(e) => {
+                if require_gpu {
+                    return Err(e);
+                }
                 if device == RenderDevice::Gpu || neoblender_ir::envvar::var_os("DEBUG").is_some() {
                     eprintln!("hb: NVIDIA path tracer unavailable ({e}); using CPU");
                 }
@@ -3640,6 +3676,7 @@ fn render_pathtrace_traced(
     }
     let (color, albedo, normal) = match gpu_out {
         Some(g) => g,
+        None if require_gpu => return Err("GPU tracing failed".into()),
         None => {
             // If GPU fallback occurred after skipping CPU BVH, build the CPU BVH and rebuild mesh light indices.
             if ctx.cpu_bvh.get().is_none() {
@@ -3691,7 +3728,7 @@ fn render_pathtrace_traced(
     if used_device == "optix" && st.denoiser == "optix" {
         st.denoiser = cuda_denoiser;
     }
-    (img, st)
+    Ok((img, st))
 }
 
 /// Camera of a [`Progressive`] pass: a pinhole or thin lens in NeoBlender's Z-up world. `half_w` and
@@ -4385,6 +4422,7 @@ fn metal_nn_scaled(
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Output {
     Still,
+    Capture,
     Interactive,
     Quality,
 }
@@ -4402,7 +4440,7 @@ impl Output {
     }
 
     fn filter(self, metal: bool, spp: u32, pixels: usize, transmissive: bool) -> Denoiser {
-        if self != Self::Still
+        if matches!(self, Self::Interactive | Self::Quality)
             && metal
             && ["DENOISER", "OIDN_DEVICE", "OIDN_QUALITY", "OIDN_PREFILTER"]
                 .iter()
@@ -4422,6 +4460,7 @@ pub(crate) enum OidnDevice {
     Primary,
     Assist,
     PreferMetal,
+    Edit,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -4495,6 +4534,8 @@ fn finish_hdr(
             // GPU trace (up to 1.5x, GPU clock governor), so it only pays off for preview sample counts. A
             // fixed per-request rule (not a timing threshold, which flip-flops between devices).
             let policy = if output != Output::Still && device == "metal" {
+                OidnDevice::Edit
+            } else if device == "metal" && choice == Denoiser::OidnQuality && crate::renderer_core_enabled() {
                 OidnDevice::PreferMetal
             } else if device != "metal" || spp <= GPU_DENOISE_MAX_SPP {
                 OidnDevice::Assist
@@ -4714,7 +4755,7 @@ pub(crate) fn capture_hdr(
     });
     let trace_ms = t.elapsed().as_secs_f64() * 1000. - g.denoise_ms;
     let (beauty, stats) = finish_hdr(
-        Output::Still,
+        Output::Capture,
         opts,
         win,
         spp,

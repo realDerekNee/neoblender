@@ -44,7 +44,12 @@
   including on errors. A failed build, convergence check, guide or trace
   invalidates the candidate acceleration structure. Replay only recognised
   transient Metal failures once, with a smaller serial budget, starting at
-  sample zero with the original seed. Compare all HDR planes and per-pixel
+  sample zero or the last completed fixed-sample snapshot with the original
+  seed. Only publish a checkpoint after all producers have succeeded.
+  Snapshot all three accumulated sums. Change neither sample indices nor
+  reduction order in an uninterrupted trace. Reference benchmarks require
+  an actual GPU device and must reject old CPU rows. A strict render must
+  return an error before launching the CPU tracer. Compare HDR planes and per-pixel
   counts against a clean capture. Fault tests inject only after real GPU
   commands have completed. An interrupted or retried job is never a speed
   sample.
@@ -59,3 +64,13 @@
 * Measure glass highlights and the caustic separately from whole-image
   quality. Report fixed samples and adaptive results separately. Never
   count CPU fallback or compare an unconverged ROI as a quality match.
+* A dense wavefront after convergence owns one lane per surviving pixel and
+  sample. Its permutation may vary. Preserve the original pixel id in
+  WfState, recover its film coordinates for sampling, and scatter each sum
+  into its original accumulator. Do not move a sample across a convergence
+  test or change the grouping of sums. Test odd widths with a partial tail
+  SIMD group and compare every raw RGB, albedo and normal bit.
+* An accurate OIDN edit may reuse in-place guide filters only on an exact
+  match of both original floating point inputs and the filter configuration.
+  Mutate the same allocation in place, restore it, and verify both outputs.
+  Never reuse the colour output or skip the main filter for a changed gain.

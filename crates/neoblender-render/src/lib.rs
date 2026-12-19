@@ -70,6 +70,7 @@ pub use diagnostics::diagnostics;
 pub use image::{aces_tonemap, hdr_to_rgba8, linear_to_srgb, linear_to_srgb_u8, ImageBuffer};
 pub use look::{apply_look, apply_look_in_frame};
 pub use outline::{compare_reference, decode_reference, Align, CompareOptions, CompareReport, ReferenceImage};
+pub use pathtracer::render_pathtrace_gpu_only;
 pub use pathtracer::{
     denoise_metal_nn, gpu_device_name, leave_persistent, prepare_persistent, prepare_resident, prewarm_gpu,
     render_pathtrace, render_pathtrace_with_stats, AnimRenderStats, AnimSequenceRenderer, PathTraceOptions,

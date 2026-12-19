@@ -256,6 +256,58 @@ mod tests {
         assert!(GroupPlan::new(&s, &aliases).is_err());
     }
 
+    #[test]
+    fn strict_trace_refuses_cpu() {
+        let s = scene(include_str!("../../../bench/core/dial.nb"));
+        let ev = neoblender_kernel::evaluate_frame(&s, 0.);
+        let opts = PathTraceOptions {
+            width: 8,
+            height: 8,
+            samples: 1,
+            device: crate::RenderDevice::Cpu,
+            ..Default::default()
+        };
+        assert!(crate::render_pathtrace_gpu_only(&s, &ev, &opts)
+            .err()
+            .unwrap()
+            .contains("no compatible GPU"));
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    #[ignore = "requires an idle Metal ray-tracing GPU with NB_RENDER_CORE=1"]
+    fn core_metal_checkpoint() {
+        use crate::metal_still::{FAIL_AT, REPLAY_FROM};
+        assert!(crate::renderer_core_enabled());
+        let s = scene(include_str!("../../../bench/core/dial.nb"));
+        let ev = neoblender_kernel::evaluate_frame(&s, 0.);
+        let opts = PathTraceOptions {
+            width: 96,
+            height: 64,
+            samples: 1024,
+            seed: 757,
+            device: crate::RenderDevice::Gpu,
+            denoise: false,
+            ..Default::default()
+        };
+        let render = || {
+            let (image, stats) = crate::render_pathtrace_gpu_only(&s, &ev, &opts).unwrap();
+            assert_eq!(stats.device, "metal");
+            assert!(image.rgba.chunks_exact(4).any(|p| p[0] > 64));
+            image.rgba
+        };
+        let clean = render();
+        REPLAY_FROM.set(None);
+        // Two 256-spp snapshots completed before a failed trace.
+        FAIL_AT.set(Some(512));
+        let recovered = render();
+        assert_eq!(REPLAY_FROM.get(), Some(512));
+        let peak = clean.iter().zip(&recovered).map(|(a, b)| a.abs_diff(*b)).max().unwrap();
+        eprintln!("checkpoint replay maximum channel error {peak}/255");
+        assert!(peak <= 1);
+        assert_eq!(render().iter().zip(&clean).filter(|(a, b)| a != b).count(), 0);
+    }
+
     #[cfg(target_os = "macos")]
     #[test]
     #[ignore = "requires an idle Metal ray-tracing GPU"]
@@ -299,6 +351,78 @@ mod tests {
             .fold(0f32, f32::max);
         eprintln!("clean vs serial max scaled raw error {error}");
         assert!(error < 0.001);
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    #[ignore = "requires an idle Metal ray-tracing GPU with NB_RENDER_CORE=1"]
+    fn core_metal_replay_adaptive_glass() {
+        use crate::adaptive::TEST_THRESHOLD;
+        use crate::metal_still::{fail_next_traces, SERIAL};
+        assert!(crate::renderer_core_enabled());
+        let s = scene(include_str!("../../../bench/scenes/q02_caustics.nb"));
+        let ev = neoblender_kernel::evaluate_frame(&s, 0.);
+        let opts = PathTraceOptions {
+            width: 185,
+            height: 107,
+            samples: 129,
+            seed: 919,
+            device: crate::RenderDevice::Gpu,
+            denoise: false,
+            ..Default::default()
+        };
+        let render = || {
+            let (image, stats) = crate::render_pathtrace_with_stats(&s, &ev, &opts);
+            assert_eq!(stats.device, "metal");
+            assert!(image.rgba.chunks_exact(4).any(|p| p[0] > 64));
+            image.rgba
+        };
+        TEST_THRESHOLD.set(Some(0.04));
+        SERIAL.set(true);
+        let clean = render();
+        SERIAL.set(false);
+        fail_next_traces(1);
+        let replay = render();
+        TEST_THRESHOLD.set(None);
+        assert_eq!(clean.iter().zip(&replay).filter(|(a, b)| a != b).count(), 0);
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    #[ignore = "requires an idle Metal ray-tracing GPU and Metal OIDN"]
+    fn core_metal_quality_guide_reuse() {
+        let s = scene(include_str!("../../../bench/core/dial.nb"));
+        let ev = neoblender_kernel::evaluate_frame(&s, 0.);
+        let opts = PathTraceOptions {
+            width: 192,
+            height: 108,
+            samples: 8,
+            seed: 613,
+            device: crate::RenderDevice::Gpu,
+            denoise: true,
+            ..Default::default()
+        };
+        let mut frame = render_hdr(&s, &ev, &opts).unwrap();
+        let a = BTreeMap::from([("key".into(), [1.3, 0.55, 0.3])]);
+        let b = BTreeMap::from([("fill".into(), [0.5, 1.3, 0.8])]);
+        let edit = |f: &HdrFrame, g| {
+            let (image, stats) = f.relight_quality(g).unwrap();
+            assert_eq!(stats.trace_ms, 0.);
+            assert_eq!(stats.denoiser, "oidn-quality-metal");
+            image
+        };
+        let original = edit(&frame, &a);
+        let changed = edit(&frame, &b);
+        let repeat = edit(&frame, &a);
+        assert!(original != changed && original == repeat);
+        assert_eq!(frame.relight(&b).unwrap().1.denoiser, "metal-nn");
+        assert_eq!(frame.relight(&BTreeMap::new()).unwrap().0, frame.beauty);
+        // Alter the public guide contents in place, preserving their addresses.
+        let normal = frame.normal.clone();
+        frame.normal.fill([0., 0., 0.]);
+        assert!(original != edit(&frame, &a));
+        frame.normal.copy_from_slice(&normal);
+        assert!(original == edit(&frame, &a));
     }
 
     // An unoccluded sun and a black world. Scaling the scene and camera
