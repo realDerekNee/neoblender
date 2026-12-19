@@ -93,3 +93,53 @@ fn consume_forward_rays() {
         println!("FROZEN {name:?} {}", data.len() / 96);
     }
 }
+
+/// Reference-only convergence study. Use a true film window, original
+/// pixel coordinates and independent streams. Never feed a reference to
+/// the renderer. Larger windows include the whole guide neighbourhood.
+#[test]
+#[ignore = "small GPU windows under bench/volume/v5/convergence.py"]
+fn volume_window_series() {
+    let prefix = std::env::var("NB_DUMP_AOV").unwrap();
+    let mut session = neoblender_dsl::SceneSession::new();
+    session
+        .eval_script(
+            &std::fs::read_to_string(std::env::var("NB_EVENT_SCENE").unwrap()).unwrap(),
+            true,
+        )
+        .unwrap();
+    let scene = &session.scene;
+    let ev = neoblender_kernel::evaluate_frame(scene, scene.timeline.start_frame as f64);
+    let pair = std::env::var("NB_CROP_XY").unwrap();
+    let (x, y) = pair.split_once(',').unwrap();
+    let window = PixelRect {
+        x: x.parse().unwrap(),
+        y: y.parse().unwrap(),
+        w: 128,
+        h: 128,
+    };
+    let stratified = std::env::var("NB_SMOKE_SERIES").ok();
+    let (samples, repeats, initial) = match stratified.as_deref() {
+        Some("deep") => (512, 32, 1237),
+        Some("film") => (112, 16, 42),
+        None => (512, 4, 1237),
+        _ => panic!("unexpected convergence mode"),
+    };
+    for k in 0..repeats {
+        let opts = PathTraceOptions {
+            width: 1920,
+            height: 1080,
+            window: Some(window),
+            samples,
+            seed: initial + k * 3343,
+            denoise: false,
+            device: RenderDevice::Gpu,
+            ..Default::default()
+        };
+        let (_, st) = render_pathtrace_gpu_only(scene, &ev, &opts).unwrap();
+        assert_eq!(st.device, "metal");
+        let file = format!("{prefix}.aov");
+        assert_eq!(std::fs::metadata(&file).unwrap().len(), 8 + 128 * 128 * 36);
+        std::fs::rename(file, format!("{prefix}-{k}.aov")).unwrap();
+    }
+}

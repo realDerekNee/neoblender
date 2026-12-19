@@ -4,7 +4,7 @@ from evidence import table, plate
 from pathlib import Path
 from PIL import Image
 from references import base
-import sys, re, numpy as np
+import sys, numpy as np
 
 
 def measurements(out):

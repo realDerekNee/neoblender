@@ -13,16 +13,16 @@ from regions import old
 from takes import samples
 
 
-def verify(n):
+def verify(n, previous=old, current=film, current_samples=samples):
     result = []
-    sources = [old / n, film / n]
+    sources = [previous / n, current / n]
     stats = [load(p / "cost.jsonl") for p in sources]
     records = [{int(r["name"]): r for r in rows} for rows in stats]
     assert all(len(rows) == 60 and set(r) == set(range(60)) for rows, r in zip(stats, records))
     last = None
     for i in range(60):
         q, t = [r[i] for r in records]
-        assert q["spp"] == t["spp"] == samples[n] and q["total"] > 0 and t["total"] > 0
+        assert q["spp"] == samples[n] and t["spp"] == current_samples[n] and q["total"] > 0 and t["total"] > 0
         if n == "phone":
             assert q["minimum"] == t["minimum"] == 80
             assert q["effective"] == t["effective"]
