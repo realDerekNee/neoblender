@@ -193,7 +193,8 @@ python3 bench/first_frame/gate.py "$anchors" "$fast" cold0 sweep8 sweep16 sweep3
   stable single slot of at most 65,536 triangles are required. The `node`
   operation inserts a hue/saturation node and a multiply node on a linked
   BSDF color socket. During resident startup an empty CPU render initializes
-  Cycles on a staging scene. This keeps viewport updates off the edit path.
+  Cycles, the Standard transform and the TGA writer on an empty 8×8 film.
+  The staging scene keeps viewport updates off the edit path.
   Only the affected chart is evaluated, cropped at its original atlas
   position. Undoing a rewire restores that chart from the immutable page.
   The two operations have matching `"undo": true` commands.

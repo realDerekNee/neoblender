@@ -2,6 +2,7 @@
 import json
 import subprocess
 import sys
+import tempfile
 import time
 from pathlib import Path
 
@@ -136,7 +137,14 @@ def run(bridge, job):
                 staging = blank("live")
                 staging.render.resolution_x = staging.render.resolution_y = 8
                 bpy.context.window.scene = staging
-                bpy.ops.render.render(scene=staging.name)
+                # Initialize the chart writer and Standard color transform
+                # on the same empty film. This touches no scene textures.
+                staging.view_settings.view_transform = "Standard"
+                staging.render.image_settings.file_format = "TARGA_RAW"
+                staging.render.image_settings.color_mode = "RGB"
+                with tempfile.TemporaryDirectory(dir=folder) as tmp:
+                    staging.render.filepath = str(Path(tmp, "empty.tga"))
+                    bpy.ops.render.render(scene=staging.name, write_still=True)
             if child.stdout.readline().strip() != "READY":
                 raise RuntimeError("renderer did not initialize")
             print("LIVE_READY", flush=True)
