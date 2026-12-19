@@ -1444,7 +1444,7 @@ pub(crate) fn system_default_device() -> Option<Retained<ProtocolObject<dyn MTLD
 
 #[allow(clippy::const_is_empty)] // Build script emits an empty sentinel when the Metal CLI is unavailable.
 fn load_precompiled_library(dev: &ProtocolObject<dyn MTLDevice>) -> Option<Retained<ProtocolObject<dyn MTLLibrary>>> {
-    if PRECOMPILED_LIB.is_empty() || neoblender_ir::envvar::var_os("METAL_SAFE_MATH").is_some() {
+    if crate::pathtracer::physics_unclamped() || PRECOMPILED_LIB.is_empty() || neoblender_ir::envvar::var_os("METAL_SAFE_MATH").is_some() {
         return None;
     }
     let home = std::env::var("HOME").ok()?;
@@ -1493,7 +1493,12 @@ fn init(nodes: bool, specialization: &str) -> Result<Gpu, String> {
         } else {
             SRC
         };
-        dev.newLibraryWithSource_options_error(&NSString::from_str(src), Some(&opts))
+        let src = format!(
+            "#define NB_REF {}\n#define NB_UNCLAMPED {}\n{src}",
+            u8::from(crate::pathtracer::physics_reference()),
+            u8::from(crate::pathtracer::physics_unclamped()),
+        );
+        dev.newLibraryWithSource_options_error(&NSString::from_str(&src), Some(&opts))
             .map_err(|e| format!("Metal compile failed: {}", e.localizedDescription()))?
     };
     let queue = dev.newCommandQueue().ok_or("no command queue")?;
@@ -2936,7 +2941,9 @@ fn render_attempt(
 
     lap("upload", tp);
     let tp = std::time::Instant::now();
-    let glass_guide = if core && has_transmission && neoblender_ir::envvar::var("CORE_GI").as_deref() == Ok("glass") {
+    let glass_guide = if crate::pathtracer::physics_reference() {
+        ls.mirror_plane
+    } else if core && has_transmission && neoblender_ir::envvar::var("CORE_GI").as_deref() == Ok("glass") {
         glass_proposal(tris, &mats)
     } else {
         [0.; 4]

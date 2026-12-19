@@ -966,6 +966,9 @@ inline Closure node_surface(thread const Ctx &ctx, uint tri, float u, float v, f
     float4 reg[64];
     device const float4 *leaf = node_eval(g, q, reg);
     Closure cl;
+#if NB_REF
+    cl.tab = ctx.tab;
+#endif
     cl.n = 0;
     cl.sw_sum = 0.f;
     cl.ng = q.ng;
@@ -1056,7 +1059,7 @@ inline Closure node_surface(thread const Ctx &ctx, uint tri, float u, float v, f
         float metal = kind == 2u ? 1.f : saturate(NODE_F(5));
         if (metal > WEIGHT_CUTOFF) {
             float3 fss = kind == 2u ? cb : mix(cb, float3(1), 1.f / 21.f);
-            float3 em = multi ? energy_multiplier(tab, alpha, mu, fss) : float3(1);
+            float3 em = multi && !NB_REF ? energy_multiplier(tab, alpha, mu, fss) : float3(1);
             float3 alb = kind == 2u ? cb : mix(cb, float3(1), pow(1.f - mu, 5.f));
             node_push(cl, aov, want, K_METAL, sn, w * metal * em, w * metal * alb, ax, kind == 2u ? -1.f : 1.f, cb,
                       axis, film, spec);
@@ -1085,8 +1088,8 @@ inline Closure node_surface(thread const Ctx &ctx, uint tri, float u, float v, f
             float eta = q.back ? 1.f / ior : ior;
             float3 tr = kind == 0u ? sqrt(cb) : float3(1);
             float3 tw = w * trans * (kind == 0u ? float3(1) : base);
-            float3 em = multi ? glass_energy_multiplier(tab, alpha, mu, eta, tr) : float3(1);
-            if (kind == 0u && multi && alpha > 1.e-4f) {
+            float3 em = multi && !NB_REF && eta != 1.f ? glass_energy_multiplier(tab, alpha, mu, eta, tr) : float3(1);
+            if (kind == 0u && multi && !NB_REF && alpha > 1.e-4f) {
                 float2 energy = tab_glass_e(tab, alpha, mu, eta);
                 float3 mult = tr * energy.y / max(1.f - tr * (1.f - energy.y), 1.e-6f);
                 em = 1.f + mult * ((1.f - energy.x) / energy.x);
@@ -1105,7 +1108,7 @@ inline Closure node_surface(thread const Ctx &ctx, uint tri, float u, float v, f
             float s = tab_s_ior(tab, alpha, mu, max(eta, 1.f / eta));
             float3 alb = film.x > .1f ? node_film(mu, eta, film) : mix(f0 * spec, float3(1), s);
             float3 em =
-                multi ? energy_multiplier(tab, alpha, mu, float3(fresnel_dielectric_fss(eta)) * spec) : float3(1);
+                multi && !NB_REF ? energy_multiplier(tab, alpha, mu, float3(fresnel_dielectric_fss(eta)) * spec) : float3(1);
             float3 layer = alb * em * tab_e(tab, alpha, mu).x;
             node_push(cl, aov, want, K_SPEC, sn, w * em, w * layer, ax, eta, 1.f, axis, film, spec);
             w *= max(1.f - maxc(layer), 0.f);
