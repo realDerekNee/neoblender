@@ -277,9 +277,12 @@ def report(out, res, scenes, a):
         for name, pts in sorted(cy_curves.items()):
             lines.append(f"| Cycles {name} | " + " · ".join(f"{sp}: {t:.0f} / {p:.2f}" for t, p, sp in pts) + " |")
         fixed = {q["spp"]: q for q in r.get(f"nb_{a.tier_config}", [])}
-        lines.append("\n| tier | target PSNR | NeoBlender ms (config, spp) | Cycles ms (config, spp) | speed-up | "
-                     "NB outlier px (fixed / chosen) |")
-        lines.append("|---|---:|---:|---:|---:|---:|")
+        lines.append("\nSpeed-ups below use only measured points that reach the target (no interpolation): ≤ / ≥ mark "
+                     "a bound where a side's cheapest measured point is already over the target or none reaches it. "
+                     "The log-time interpolated estimate is shown for reference.\n")
+        lines.append("| tier | target PSNR | NeoBlender ms (config, spp) | Cycles ms (config, spp) | speed-up (measured) | "
+                     "interpolated | NB outlier px (fixed / chosen) |")
+        lines.append("|---|---:|---:|---:|---:|---:|---:|")
         rows = []
         for tier in [int(x) for x in a.tiers.split(",")]:
             q = fixed.get(tier)
@@ -289,13 +292,20 @@ def report(out, res, scenes, a):
             tn, en, cn, sn = nv.time_for(target, nb_curves)
             tc, ec, cc, sc = nv.time_for(target, cy_curves)
             x = tc / tn if tn > 0 else 0
+            mtn, men, mcn, msn = nv.time_measured(target, nb_curves)
+            mtc, mec, mcc, msc = nv.time_measured(target, cy_curves)
+            mx = mtc / mtn if mtn > 0 else 0
+            mk = nv.mark_ratio(men, mec)
             chosen = next((qq for qq in r.get(f"nb_{cn}", []) if str(qq["spp"]) == sn.split("-")[-1]), q)
             o_fixed, o_chosen = nv.outliers(q["png"], own_nb), nv.outliers(chosen["png"], own_nb)
             rows.append(dict(tier=tier, target=round(target, 3), nb_ms=round(tn, 1), nb_cfg=cn, nb_spp=sn,
                              cyc_ms=round(tc, 1), cyc_cfg=cc, cyc_spp=sc, speedup=round(x, 2), cyc_exact=ec,
+                             measured=dict(nb_ms=round(mtn, 1), nb_cfg=mcn, nb_spp=msn, nb_status=men,
+                                           cyc_ms=round(mtc, 1), cyc_cfg=mcc, cyc_spp=msc, cyc_status=mec,
+                                           speedup=round(mx, 2), mark=mk.strip()),
                              outliers_fixed=o_fixed, outliers_chosen=o_chosen))
-            lines.append(f"| {tier} spp | {target:.2f} | {tn:.1f} ({cn}, {sn}) | {nv.mark_t(ec)}{tc:.0f} ({cc}, {sc}) | "
-                         f"{nv.mark_x(ec)}{x:.2f}× | {o_fixed} / {o_chosen} |")
+            lines.append(f"| {tier} spp | {target:.2f} | {mtn:.1f} ({mcn}, {msn}) | {mtc:.0f} ({mcc}, {msc}) | "
+                         f"{mk}{mx:.2f}× | {nv.mark_x(ec)}{x:.2f}× | {o_fixed} / {o_chosen} |")
         r["tiers"] = rows
         summary[s] = rows
         # Contact sheet: references + look difference; NB at the 16-spp tier vs Cycles same quality / same time.
@@ -322,11 +332,13 @@ def report(out, res, scenes, a):
                 nv.err_tile(cy_t["png"], own_cy, "Cycles (same time) error vs own ref", tw),
             ]
             nv.sheet(tiles, 3, out / "sheets" / f"{s}_compare.png")
-    lines.append("\n## Summary (speed-up at equal quality)\n")
+    lines.append("\n## Summary (speed-up at equal quality, measured points only; interpolated in brackets)\n")
     lines.append("| scene | " + " | ".join(f"{t} spp tier" for t in a.tiers.split(",")) + " |")
     lines.append("|---|" + "---:|" * len(a.tiers.split(",")) + "")
     for s, rows in summary.items():
-        lines.append(f"| {s} | " + " | ".join(f"{nv.mark_x(q['cyc_exact'])}{q['speedup']:.2f}×" for q in rows) + " |")
+        lines.append(f"| {s} | " + " | ".join(
+            f"{q['measured']['mark'] + ' ' if q['measured']['mark'] else ''}{q['measured']['speedup']:.2f}× "
+            f"({nv.mark_x(q['cyc_exact'])}{q['speedup']:.2f}×)" for q in rows) + " |")
     (out / "REPORT.md").write_text("\n".join(lines) + "\n")
     (out / "summary.json").write_text(json.dumps(summary, indent=1))
     print("\n".join(lines[-(len(summary) + 3):]))
