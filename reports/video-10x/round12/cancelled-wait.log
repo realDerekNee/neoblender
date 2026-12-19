@@ -1,0 +1,33 @@
+14:34:03 waiting R12-cloister-truth-030 25131
+Traceback (most recent call last):
+  File "<checkout>/reports/video-10x/round11/gpu_guard.py", line 28, in master
+    os.link(private, path)
+FileExistsError: [Errno 17] File exists: '<checkout>/.experiment/r12/.gpu-bench-25131.pid' -> '/Users/dereknee/Documents/flowith/.gpu-bench.lock'
+
+During handling of the above exception, another exception occurred:
+
+Traceback (most recent call last):
+  File "<checkout>/reports/video-10x/round12/resume12.py", line 183, in <module>
+    if not (p / (k + "-lock.json")).exists():
+        ^^^^^^^^^^^^^^^^^^
+  File "<checkout>/reports/video-10x/round12/resume12.py", line 150, in refs
+    runs = []
+  File "<python>/contextlib.py", line 137, in __enter__
+    return next(self.gen)
+           ^^^^^^^^^^^^^^
+  File "<checkout>/reports/video-10x/round12/single12.py", line 14, in measure
+    @contextmanager
+        ^^^^^^^^^^^
+  File "<python>/contextlib.py", line 137, in __enter__
+    return next(self.gen)
+           ^^^^^^^^^^^^^^
+  File "<checkout>/reports/video-10x/round12/common12.py", line 42, in fair_master
+    with gpu_guard.master(task) as (fd, meter):
+  File "<python>/contextlib.py", line 137, in __enter__
+    return next(self.gen)
+           ^^^^^^^^^^^^^^
+  File "<checkout>/reports/video-10x/round11/gpu_guard.py", line 31, in master
+    locknotify.released(1)
+  File "<checkout>/reports/video-10x/round11/locknotify.py", line 22, in released
+    q.control(None, 1, min(delay, 1.0))
+KeyboardInterrupt

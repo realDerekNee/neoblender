@@ -11,6 +11,33 @@ import run12 as trial
 
 
 class TrialChecks(unittest.TestCase):
+    def test_one_event_waiter_respects_an_existing_peer(self):
+        import threading
+        import event12
+
+        if not (event12.r / "link12.dylib").exists():
+            self.skipTest("optional native wait helper not built")
+        with (
+            tempfile.TemporaryDirectory(dir=trial.r) as work,
+            patch.object(event12.b, "lock_path", Path(work) / "dummy"),
+        ):
+            path = event12.b.lock_path
+            path.write_text("another-owner")
+
+            def peer():
+                self.assertEqual(path.read_text(), "another-owner")
+                path.unlink()
+
+            release = threading.Timer(0.08, peer)
+            release.start()
+            try:
+                with event12.event_master("dummy") as (fd, meter):
+                    self.assertEqual(path.stat().st_ino, meter["inode"])
+                    self.assertTrue(meter["exclusive"])
+            finally:
+                release.join()
+            self.assertFalse(path.exists())
+
     def test_unannounced_single_dispatch_is_detected(self):
         self.assertFalse(trial.configuration(dict(finished=2, config=[[4, 5], [1, 5]]), 4))
         self.assertFalse(trial.configuration(dict(finished=1, config=[[4, 0]]), 4))

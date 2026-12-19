@@ -145,7 +145,8 @@ def refs(sessions):
         receipt = folder / (phase + ".json")
         if not receipt.exists():
             chunk = folder / f"{i:03}"
-            chunk.mkdir()
+            chunk.mkdir(exist_ok=True)
+            assert not any(chunk.iterdir()), "never replace a started reference measurement"
             runs = []
             with measure(phase) as (fd, m):
                 imgs = b.exact(fd, d, chunk, i, 2, runs, "truth", True)
