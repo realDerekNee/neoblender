@@ -260,8 +260,8 @@ function develop(step: Step) {
 photo.onclick = () => showPhoto(false);
 
 // ---------- notices: what cannot be shown in full, why, and what to use instead ----------
-const notices = new Map<string, { html: string; until: number }>();
-function notice(key: string, html: string, ms: number) {
+const notices = new Map<string, { html: string | (() => string); until: number }>();
+function notice(key: string, html: string | (() => string), ms: number) {
   notices.set(key, { html, until: ms ? performance.now() + ms : Infinity });
   showNotice();
 }
@@ -271,14 +271,17 @@ function showNotice() {
   // The most important first: lost history, then outlines, then a heavy scene.
   const n = notices.get("history") ?? notices.get("outline") ?? notices.get("heavy") ?? notices.get("lighter");
   $("nt").classList.toggle("on", !!n);
-  if (n) $("ntx").innerHTML = n.html;
+  if (n) $("ntx").innerHTML = typeof n.html === "function" ? n.html() : n.html;
 }
 setInterval(showNotice, 1000);
 const fmt = (tris: number, parts: number) => `${tris >= 1e6 ? (tris / 1e6).toFixed(1) + " M" : Math.round(tris / 1e3) + " k"} triangles · ${parts} parts`;
+// Counts read when shown (a late join is still filling in when the level first drops).
+const big = () => app.view.load.tris > 8e5 || app.view.load.parts > 600;
 app.view.onQuality = (level, load) => {
   if (load.heavy)
-    notice("heavy", `<b>This scene is heavy for this device</b> (${fmt(load.tris, load.parts)}). It plays at the lightest quality; a computer shows it more smoothly.`, 0);
-  else if (level >= 2) notice("lighter", `Large scene (${fmt(load.tris, load.parts)}): lighter rendering is on to keep it smooth.`, 9000);
+    notice("heavy", () => `<b>This scene is heavy for this device</b> (${fmt(app.view.load.tris, app.view.load.parts)}). It plays at the lightest quality; a computer shows it more smoothly.`, 0);
+  // Only a big scene is worth a word; a small one stepping down on a busy device does so quietly.
+  else if (level >= 2 && big()) notice("lighter", () => `Large scene (${fmt(app.view.load.tris, app.view.load.parts)}): lighter rendering is on to keep it smooth.`, 9000);
 };
 
 // ---------- transport: play / replay, scrub the steps, back to live ----------
@@ -305,6 +308,10 @@ function updateTransport() {
   pl.title = pl.getAttribute("aria-label")!;
   $("pt").textContent = mode === "pause" ? "Pause" : mode === "replay" ? "Replay" : "Play";
   const tr = $("time");
+  // Many steps: the ticks share the track's width, their gaps shrink and finally close (a phone never overflows).
+  if (!matchMedia("(max-width: 640px)").matches) tr.style.width = `${Math.min(n * 7, innerWidth * 0.26)}px`;
+  const per = (tr.clientWidth || 1) / Math.max(1, n);
+  tr.style.gap = `${per >= 6 ? 3 : per >= 3.5 ? 2 : per >= 2 ? 1 : 0}px`;
   tr.setAttribute("aria-valuemin", "1");
   tr.setAttribute("aria-valuemax", String(n));
   tr.setAttribute("aria-valuenow", String(i + 1));
