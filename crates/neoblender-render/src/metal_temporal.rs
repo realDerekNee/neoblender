@@ -151,8 +151,22 @@ impl Resolve {
         // path count. Only explicit external denoisers read back the guides.
         let f = s
             .trace_substep(
-                camera, None, self.w, self.h, 0, samples, samples, seed, true, custom, pass, true, custom, false, None,
-            )?
+                camera,
+                None,
+                crate::pathtracer::Window::full(self.w, self.h),
+                0,
+                samples,
+                samples,
+                seed,
+                true,
+                custom,
+                pass,
+                true,
+                custom,
+                false,
+                None,
+            )
+            .map_err(|e| e.to_string())?
             .ok_or("no temporal observation")?
             .finish()?;
         let smooth = if budget.coarse > 0 {
@@ -162,8 +176,7 @@ impl Resolve {
                 .trace_substep(
                     camera,
                     None,
-                    width,
-                    height,
+                    crate::pathtracer::Window::full(width, height),
                     0,
                     budget.coarse,
                     budget.coarse,
@@ -175,7 +188,8 @@ impl Resolve {
                     false,
                     false,
                     None,
-                )?
+                )
+                .map_err(|e| e.to_string())?
                 .ok_or("missing radiance guide")?
                 .finish()?;
             Some((
@@ -308,23 +322,24 @@ impl Resolve {
                 image: Some(image),
                 prefix: 0,
             };
-            session.trace_substep(
-                &camera,
-                None,
-                self.w,
-                self.h,
-                0,
-                samples,
-                samples,
-                seed,
-                false,
-                true,
-                Some(repair),
-                false,
-                false,
-                false,
-                None,
-            )?;
+            session
+                .trace_substep(
+                    &camera,
+                    None,
+                    crate::pathtracer::Window::full(self.w, self.h),
+                    0,
+                    samples,
+                    samples,
+                    seed,
+                    false,
+                    true,
+                    Some(repair),
+                    false,
+                    false,
+                    false,
+                    None,
+                )
+                .map_err(|e| e.to_string())?;
         }
         if neighbors.weights[3] > 0. || live == 0 {
             return Ok((image, live));

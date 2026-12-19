@@ -1,0 +1,45 @@
+{
+  "scene": "duo",
+  "settings": {
+    "": "auto",
+    "VERIFY": 1,
+    "BATCH_PATHS": 870000,
+    "LOCK": 1
+  },
+  "sha256": "b5d457ace6a46febe27d9efa5ddd1522b1761828ea2a715e6265a034bd891579",
+  "content": "3da2a8d6a04a97c6e56cb1c6325b2124b3f0c5a94ff4690e4997eba270cf5b5e",
+  "segments": [
+    "auto-000-0.mp4",
+    "auto-060-0.mp4",
+    "auto-120-1.mp4",
+    "auto-180-0.mp4"
+  ],
+  "seams": [],
+  "wall": 48.163783540949225,
+  "stock_success": 431.9586805818835,
+  "stock_total": 432.77796441700775,
+  "ratio": 8.985547492319753,
+  "clean": 8.968537121146824,
+  "failed_blocks": 1,
+  "patch_s": 23.403887750000003,
+  "view_s": 11.495433038000003,
+  "survey_s": 3.1713876759999993,
+  "replay_s": 3.5128800400998443,
+  "coverage": 0.20031918724279835,
+  "recovered": [
+    {
+      "frame": 60,
+      "lost": 0.041240542,
+      "reason": "test rejection",
+      "region": 0,
+      "retry": 0.03957125
+    },
+    {
+      "frame": 180,
+      "lost": 0.049391708,
+      "reason": "test rejection",
+      "region": 0,
+      "retry": 0.048291167
+    }
+  ]
+}

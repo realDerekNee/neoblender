@@ -1,0 +1,30 @@
+{
+  "scene": "monster",
+  "settings": {
+    "": "auto",
+    "VERIFY": 1,
+    "BATCH_PATHS": 870000,
+    "LOCK": 1
+  },
+  "sha256": "733f715a4c5358bbd0b6a3a81fd567127d16e55ad63a2e33731a41d1eae63598",
+  "content": "859d8193d1bf0be6949679cbf956a80e21bb7028068141d1b8e71ce70c5d1b61",
+  "segments": [
+    "auto-000-1.mp4",
+    "auto-060-0.mp4",
+    "auto-120-0.mp4",
+    "auto-180-0.mp4"
+  ],
+  "seams": [],
+  "wall": 83.99636308394838,
+  "stock_success": 814.0731699590106,
+  "stock_total": 916.376216707984,
+  "ratio": 10.909713028790678,
+  "clean": 9.691766882161343,
+  "failed_blocks": 1,
+  "patch_s": 0.0,
+  "view_s": 22.341386710000002,
+  "survey_s": 12.822929754000002,
+  "replay_s": 13.360486083314754,
+  "coverage": 0.0,
+  "recovered": []
+}

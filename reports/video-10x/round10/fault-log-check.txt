@@ -1,0 +1,23 @@
+22:43:15 waiting fault-clean
+22:57:30 locked fault-clean
+22:57:30 paths-060.log
+22:57:40 released fault-clean 9.714
+clean 9.71421820903197 40 0 0.0
+22:57:40 waiting fault-restart
+22:57:46 locked fault-restart
+22:57:46 paths-060.log
+22:57:53 ["thread 'main' (20819097) panicked at crates/neoblender-cli/examples/film.rs:279:14:"]
+Traceback (most recent call last):
+  File "reports/video-10x/round10/recovery.py", line 31, in <module>
+    sha=[sha256(pixels(q)).hexdigest() for q in frames],
+               ^^^^^^^^^^^^^
+  File "reports/video-10x/round10/recovery.py", line 15, in measure
+    jobs = [a]
+
+AssertionError
+path_tick {"frame":79,"ok":true,"phase":"sample","seconds":0.169036375}
+path_tick {"frame":80,"ok":false,"phase":"sample","seconds":0.172404583}
+
+thread 'main' (20819097) panicked at crates/neoblender-cli/examples/film.rs:279:14:
+called `Result::unwrap()` on an `Err` value: "test rejection after path generation"
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace

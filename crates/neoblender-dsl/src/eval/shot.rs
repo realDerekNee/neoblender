@@ -212,7 +212,9 @@ impl SceneSession {
         };
         let fan_deg = a.f64_or(99, "fan", 0.0)?;
         if !(-45.0..=45.0).contains(&fan_deg) {
-            return Err(format!("shot: fan={fan_deg}: degrees each copy turns more than the one before, -45..45"));
+            return Err(format!(
+                "shot: fan={fan_deg}: degrees each copy turns more than the one before, -45..45"
+            ));
         }
         let balance = match a.kw.get("balance") {
             None => None,

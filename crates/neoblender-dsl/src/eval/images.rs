@@ -36,7 +36,11 @@ pub(super) fn attach_image(mat: &mut Material, path: &str) -> Result<String, Str
 fn image_file(path: &str) -> Result<String, String> {
     let p = Path::new(path);
     let bytes = std::fs::read(p).map_err(|e| format!("material(image=\"{path}\"): cannot read the file ({e})"))?;
-    let ext = p.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
+    let ext = p
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
     match ext.as_str() {
         "png" | "jpg" | "jpeg" => Ok(std::fs::canonicalize(p)
             .unwrap_or_else(|_| p.to_path_buf())
@@ -79,10 +83,18 @@ fn rasterize_svg(path: &str, bytes: &[u8]) -> Result<String, String> {
     );
     let mut pixmap =
         resvg::tiny_skia::Pixmap::new(w, h).ok_or_else(|| format!("material(image=\"{path}\"): empty SVG"))?;
-    resvg::render(&tree, resvg::tiny_skia::Transform::from_scale(scale, scale), &mut pixmap.as_mut());
+    resvg::render(
+        &tree,
+        resvg::tiny_skia::Transform::from_scale(scale, scale),
+        &mut pixmap.as_mut(),
+    );
     std::fs::create_dir_all(&dir).map_err(|e| format!("material(image=): {e}"))?;
     // A private temp name, then a rename: two evaluations rasterising the same SVG never see half a file.
-    let tmp = out.with_extension(format!("{}.{:?}.tmp.png", std::process::id(), std::thread::current().id()));
+    let tmp = out.with_extension(format!(
+        "{}.{:?}.tmp.png",
+        std::process::id(),
+        std::thread::current().id()
+    ));
     pixmap
         .save_png(&tmp)
         .map_err(|e| format!("material(image=\"{path}\"): cannot write the rasterised PNG ({e})"))?;
@@ -141,18 +153,18 @@ pub(super) fn project_uvs(mesh: &mut TriMesh, mode: &str) -> Result<(), String> 
             .iter()
             .map(|p| {
                 let u = (p[ua] - lo[ua]) / span(ua);
-                let v = if v_down_from_hi { (hi[va] - p[va]) / span(va) } else { (p[va] - lo[va]) / span(va) };
+                let v = if v_down_from_hi {
+                    (hi[va] - p[va]) / span(va)
+                } else {
+                    (p[va] - lo[va]) / span(va)
+                };
                 [u, v]
             })
             .collect()
     } else {
         let (cx, cy) = (0.5 * (lo[0] + hi[0]), 0.5 * (lo[1] + hi[1]));
         // Angle from the front (-y), positive toward +x (to the right as the camera at -y sees it).
-        let phi: Vec<f64> = mesh
-            .positions
-            .iter()
-            .map(|p| (p[0] - cx).atan2(-(p[1] - cy)))
-            .collect();
+        let phi: Vec<f64> = mesh.positions.iter().map(|p| (p[0] - cx).atan2(-(p[1] - cy))).collect();
         let (pmin, pmax) = phi.iter().fold((f64::MAX, f64::MIN), |(a, b), &x| (a.min(x), b.max(x)));
         let full = pmax - pmin > 340f64.to_radians();
         mesh.positions

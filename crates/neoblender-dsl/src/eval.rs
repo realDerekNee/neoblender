@@ -3636,7 +3636,9 @@ impl SceneSession {
                 // A picture on the part (image=): UVs from the part's shape, unless a named textured material comes
                 // back onto a mesh that already has them.
                 let textured = self.scene.materials.get(&part.material_id).is_some_and(|m| {
-                    m.maps.as_ref().is_some_and(|mp| mp.base_color.is_some() || mp.emissive.is_some())
+                    m.maps
+                        .as_ref()
+                        .is_some_and(|mp| mp.base_color.is_some() || mp.emissive.is_some())
                 });
                 if a.kw.contains_key("image") || (textured && part.mesh.uvs.len() != part.mesh.positions.len()) {
                     let mode = a.str_or(99, "project", "auto")?;

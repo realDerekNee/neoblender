@@ -384,7 +384,7 @@ fn build_impl(
         }
         matches
     };
-    let links: Vec<_> = if index.is_some() {
+    let links: Vec<_> = if index.is_some() || (legacy_if_no_pair && tris.len() >= 4096) {
         sources.par_iter().map_init(Vec::new, exact).collect()
     } else {
         let mut hits = Vec::new();
@@ -410,11 +410,11 @@ fn build_impl(
     // Near contacts are directional. Write only to the source list,
     // avoiding shared mutation while preserving the sequential scan order.
     let near = |hits: &mut Vec<usize>, &i: &usize| {
-        let t = &tris[i];
         let mut adjacent = Vec::new();
         if ret.flags[i] != 0. {
             return adjacent;
         }
+        let t = &tris[i];
         let (lo, hi) = bounds[i];
         let v = vertices(t);
         if let Some(index) = &index {
@@ -473,7 +473,7 @@ fn build_impl(
         }
         adjacent
     };
-    let neighbors: Vec<_> = if index.is_some() {
+    let neighbors: Vec<_> = if index.is_some() || (legacy_if_no_pair && tris.len() >= 4096) {
         sources.par_iter().map_init(Vec::new, near).collect()
     } else {
         let mut hits = Vec::new();
@@ -716,6 +716,34 @@ mod tests {
         let a = build_impl(&tris, glass, true, SWEEP_BLOCK);
         let b = build_impl(&tris, glass, true, SWEEP_BLOCK + 1);
         assert!(a.flags.contains(&2.));
+        assert_eq!(a.flags, b.flags);
+        assert_eq!(a.partners, b.partners);
+        assert_eq!(a.near_partners, b.near_partners);
+    }
+
+    #[test]
+    fn parallel_contact_sweep_preserves_both_partner_orders() {
+        let mut tris = Vec::new();
+        for i in 0..1024 {
+            // Several exact contacts per group, including a reversed cross
+            // link and a near pair. Exercise both lists across chunk boundaries.
+            for (normal, mat, obj, z) in [
+                (false, 0, 0, 0.),
+                (true, 1, 1, 0.),
+                (true, 1, 2, 0.),
+                (false, 0, 3, 0.),
+                (true, 1, 4, 1e-5),
+            ] {
+                let mut t = tri(z, normal, mat, obj);
+                t.v0[0] = (i % 32) as f32 * 1.5;
+                t.v0[1] = (i / 32) as f32 * 1.5;
+                tris.push(t);
+            }
+        }
+        let glass = |m| m == 1;
+        let a = build_impl(&tris, glass, true, SWEEP_BLOCK);
+        let b = build_impl(&tris, glass, false, SWEEP_BLOCK);
+        assert!(a.flags.contains(&2.) && a.flags.contains(&1.));
         assert_eq!(a.flags, b.flags);
         assert_eq!(a.partners, b.partners);
         assert_eq!(a.near_partners, b.near_partners);

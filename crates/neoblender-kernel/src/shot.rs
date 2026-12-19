@@ -647,18 +647,22 @@ impl ShotSpec {
     /// The preset's lights this shot puts in the scene, with each one's gain (linear RGB on its preset power): the
     /// script's own same-id lights and lights the balance turns off are left out.
     pub fn active_lights(&self) -> impl Iterator<Item = (&'static ShotLight, [f32; 3])> + '_ {
-        self.preset.lights.iter().filter(|l| !self.dropped.iter().any(|d| d == l.role)).filter_map(|l| {
-            let g = if self.capture {
-                [1.0; 3]
-            } else {
-                match self.balance {
-                    Some(b) => b.gain(self.preset, l),
-                    None if l.dormant => [0.0; 3],
-                    None => [1.0; 3],
-                }
-            };
-            (g.iter().copied().fold(0.0f32, f32::max) > 0.0).then_some((l, g))
-        })
+        self.preset
+            .lights
+            .iter()
+            .filter(|l| !self.dropped.iter().any(|d| d == l.role))
+            .filter_map(|l| {
+                let g = if self.capture {
+                    [1.0; 3]
+                } else {
+                    match self.balance {
+                        Some(b) => b.gain(self.preset, l),
+                        None if l.dormant => [0.0; 3],
+                        None => [1.0; 3],
+                    }
+                };
+                (g.iter().copied().fold(0.0f32, f32::max) > 0.0).then_some((l, g))
+            })
     }
 }
 
@@ -678,7 +682,11 @@ pub struct LightBalance {
 
 impl LightBalance {
     pub fn gain(&self, p: &ShotPreset, l: &ShotLight) -> [f32; 3] {
-        let table = if !self.light_set.is_empty() && p.is_light_set() { self.light_set } else { self.gains };
+        let table = if !self.light_set.is_empty() && p.is_light_set() {
+            self.light_set
+        } else {
+            self.gains
+        };
         table
             .iter()
             .find(|(r, _)| *r == l.role)
@@ -740,7 +748,12 @@ pub fn balances() -> &'static [LightBalance] {
                 ("kicker", g(0.0)),
                 ("fill", g(0.2)),
             ],
-            light_set: &[("strip_l", g(1.6)), ("strip_r", g(1.6)), ("key", g(0.25)), ("top", g(0.5))],
+            light_set: &[
+                ("strip_l", g(1.6)),
+                ("strip_r", g(1.6)),
+                ("key", g(0.25)),
+                ("top", g(0.5)),
+            ],
         },
         LightBalance {
             name: "top",

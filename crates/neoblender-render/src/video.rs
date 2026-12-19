@@ -123,6 +123,19 @@ pub(crate) fn render_stills(
         Ok(())
     })
 }
+// The film benchmark can keep one rolling window while the downstream
+// encoder uses exactly the same independent GOPs as the reference.
+#[cfg(target_os = "macos")]
+#[doc(hidden)]
+pub use crate::metal_post::transport::render as render_transport_rgba;
+#[cfg(target_os = "macos")]
+mod choose;
+#[cfg(target_os = "macos")]
+pub use choose::render_auto_rgba;
+#[cfg(target_os = "macos")]
+mod coverage;
+#[cfg(target_os = "macos")]
+pub use coverage::shot_coverage;
 
 fn find_ffmpeg() -> &'static str {
     if Path::new("/opt/homebrew/bin/ffmpeg").exists() {
@@ -273,6 +286,33 @@ pub fn render_video_mp4_with_display(
         && !crate::pathtracer::denoise_disabled_by_env()
         && neoblender_ir::envvar::var("VIDEO_DENOISE").as_deref() == Ok("temporal");
     let rgb = path_traced && neoblender_ir::envvar::var("VIDEO_RGB").map_or(stills || temporal, |v| v == "1");
+
+    #[cfg(target_os = "macos")]
+    let shot = match mode {
+        VideoMode::PathTrace { denoise: true, .. } if !is_gif && vopts.temporal_stability => {
+            crate::metal_post::shot::plan(scene, frames, width, height, vopts.shutter, device)?
+        }
+        _ => None,
+    };
+
+    #[cfg(target_os = "macos")]
+    let transport = match neoblender_ir::envvar::var("ANIM_TRANSPORT") {
+        Ok(spec)
+            if !is_gif
+                && shot.is_none()
+                && matches!(mode, VideoMode::PathTrace { denoise: true, .. })
+                && device.resolve() != RenderDevice::Cpu
+                && vopts.shutter == 0. =>
+        {
+            Some(spec)
+        }
+        Ok(_) => return Err("transport requires an isolated, denoised Metal video with zero shutter".into()),
+        Err(_) => None,
+    };
+    #[cfg(target_os = "macos")]
+    if (stills || temporal) && (shot.is_some() || transport.is_some()) {
+        return Err("select only one of NB_VIDEO_DENOISE, NB_ANIM_SHOT or NB_ANIM_TRANSPORT".into());
+    }
     let ffmpeg = find_ffmpeg();
     let size_arg = format!("{}x{}", width, height);
     let fps_arg = format!("{:.3}", fps);
@@ -419,6 +459,21 @@ pub fn render_video_mp4_with_display(
                 ..Default::default()
             };
             render_stills(scene, frames, &opts, &mut stdin, &mut anim_stats)
+        }
+        #[cfg(target_os = "macos")]
+        VideoMode::PathTrace { samples, .. } if transport.is_some() => crate::metal_post::transport::render(
+            scene,
+            frames,
+            [width, height],
+            samples,
+            transport.as_deref().unwrap(),
+            &mut stdin,
+            &mut anim_stats,
+        ),
+        #[cfg(target_os = "macos")]
+        VideoMode::PathTrace { samples, .. } if shot.is_some() => {
+            let plan = shot.expect("checked shot plan");
+            plan.render(scene, frames, samples.max(1), &mut stdin, &mut anim_stats)
         }
         VideoMode::PathTrace { samples, denoise } => {
             let shutter = vopts.shutter.clamp(0.0, 1.0) as f64;

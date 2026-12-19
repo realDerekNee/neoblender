@@ -35,9 +35,16 @@ fn a_screen_lights_up_and_a_label_is_printed() {
     let maps = screen.maps.as_ref().expect("screen maps");
     let em = maps.emissive.as_ref().expect("emission map on an emitting material");
     assert!(maps.base_color.is_none());
-    assert!(em.path.ends_with(".png") && std::path::Path::new(&em.path).is_file(), "{}", em.path);
+    assert!(
+        em.path.ends_with(".png") && std::path::Path::new(&em.path).is_file(),
+        "{}",
+        em.path
+    );
     let label = mat("label");
-    assert!(label.maps.as_ref().and_then(|m| m.base_color.as_ref()).is_some(), "printed on the base colour");
+    assert!(
+        label.maps.as_ref().and_then(|m| m.base_color.as_ref()).is_some(),
+        "printed on the base colour"
+    );
 
     // Flat projection across the thin (y) axis: u runs with +x, v runs down from the top.
     let mesh = &s.scene.meshes[&s.scene.objects["screen"].mesh_id];
@@ -84,7 +91,10 @@ fn a_label_wraps_around_z_centred_on_the_front() {
 fn an_unknown_picture_format_is_explained() {
     let mut s = SceneSession::new();
     let e = s
-        .eval_script("units(\"m\")\na = box(1, 1, 1) | material(\"paper\", base_color=#ffffff, image=\"art.gif\")\n", true)
+        .eval_script(
+            "units(\"m\")\na = box(1, 1, 1) | material(\"paper\", base_color=#ffffff, image=\"art.gif\")\n",
+            true,
+        )
         .unwrap_err();
     assert!(e.contains("image="), "{e}");
 }

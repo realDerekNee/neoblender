@@ -33,8 +33,7 @@ use neoblender_export::export_by_extension;
 use neoblender_kernel::evaluate_frame;
 use neoblender_render::{
     prepare_scene_for_blender, render_blueprint_svg, render_filmstrip, render_pathtrace_with_stats, render_studio,
-    AnimRenderStats, PathTraceOptions, StudioOptions, StudioView, VideoMode, VideoOptions,
-    ViewTransform,
+    AnimRenderStats, PathTraceOptions, StudioOptions, StudioView, VideoMode, VideoOptions, ViewTransform,
 };
 use std::io::Read;
 use std::path::Path;

@@ -77,6 +77,7 @@ struct Params {
     float4 controls;  // RGB sum clamp direct / indirect, glossy blur, filter width ratio
     uint4 curves; // points per strand (0 disables), material, triangle count, point count
     float4 fast_gi; // AO bounces, AO distance, emitter selection mode, filter bank
+    uint packed_refine, replay_stride_minus_one, replay_offset, replay_pad;
 };
 
 // Frame pixel of buffer pixel `p`, and the frame size the camera spans (see Params).
@@ -2778,6 +2779,11 @@ struct PathState {
     float mis_pdf, min_ray_pdf, path_len, mis_distance, prim_depth, raster_depth;
     uint bounce, n_diff, n_gloss, n_trans, n_transp, n_vol, guard, skip_tri;
     bool camera_ray, terminate_next, aov_open, glossy_ray;
+    // Only the experimental path sampler consumes these at the first real hit.
+    float3 surface_n;
+    float surface_rough, surface_distance, guide_distance;
+    uint surface_id, guide_tag;
+    bool dielectric;
 };
 
 inline void path_init(thread PathState &st, float3 o, float3 d) {
@@ -2787,6 +2793,8 @@ inline void path_init(thread PathState &st, float3 o, float3 d) {
     st.bounce = 0; st.n_diff = 0; st.n_gloss = 0; st.n_trans = 0; st.n_transp = 0; st.n_vol = 0; st.guard = 0;
     st.skip_tri = 0xffffffffu;
     st.camera_ray = true; st.glossy_ray=false; st.terminate_next = false; st.aov_open = true;
+    st.surface_distance=65000.f; st.guide_distance=65000.f;
+    st.guide_tag=0u; st.surface_n=0.f; st.surface_id=0u; st.surface_rough=1.f; st.dielectric=false;
 }
 
 // World, or one axis-aligned local volume. x == 0 denotes the legacy world.
@@ -3601,6 +3609,13 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
 
         Aov aov;
         aov.diff_alb = float3(0); aov.spec_alb = float3(0); aov.nsum = float3(0); aov.sum_w = 0.0f; aov.nonspec_w = 0.0f;
+        if (st.camera_ray) {
+            st.surface_n=n;
+            st.surface_distance=min(st.path_len,65000.f);
+            st.surface_id=tri.mat+1u;
+            st.surface_rough=rough;
+            st.dielectric=m.p1.z>WEIGHT_CUTOFF;
+        }
         float3 sheen_n = n;
         if ((m.flags & (64u|256u)) == (64u|256u)) {
             // Keep the azimuth distribution of unresolved displacement in
@@ -3641,6 +3656,8 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
             if (aov.sum_w == 0.0f || aov.nonspec_w * 4.0f > aov.sum_w || maxc(cl.emission) > 0.0f) {
                 st.albedo = st.aov_tp * min(aov.diff_alb + cl.emission, float3(4.0f));
                 st.normal = safe_normalize(dot(aov.nsum, aov.nsum) > 0.0f ? aov.nsum : n);
+                st.guide_distance=min(st.path_len,65000.f);
+                st.guide_tag=1u+hash_combine(tri.obj,tri.mat);
                 st.aov_open = false;
                 if (P.curves.x && !fiber) {
                     float3 g=st.normal;
@@ -4371,7 +4388,7 @@ kernel void render_refine(primitive_acceleration_structure accel [[buffer(0)]],
     // The indirect grid is (ceil(n_ref/64)*64, 8). Transpose
     // groups of eight samples so all contributions to a pixel live
     // in the same SIMD group. Padding only drops whole subgroups.
-    bool packed8 = P.pad_g0 != 0u;
+    bool packed8 = P.packed_refine != 0u;
     uint tid = packed8 ? (gid.x >> 3) + gid.y * (((n_ref + 63u) >> 6) * 8u) : gid.x;
     uint k = packed8 ? (gid.x & 7u) : gid.y;
     if (tid >= n_ref || k >= P.sample_count) return;
@@ -4518,14 +4535,17 @@ kernel void render(primitive_acceleration_structure accel [[buffer(0)]],
     Accels A;
     A.opaque = accel; A.transp = taccel;
 
-    uint idx = gid.y * P.width + gid.x;
+    // A second, sparse dispatch can replay exactly the same film pixels in
+    // the tail of each accumulation buffer. Ordinary renders set both to 0.
+    uint idx = gid.y * P.width + gid.x + P.replay_offset;
+    uint2 pixel = film_px(P, gid * (1u + P.replay_stride_minus_one));
+    uint px = pixel.x, py = pixel.y;
     if (FC_LIGHTMIX) {
         c.layers = groups + idx;
         if (P.sample_start == 0u) {
             for (uint i = 0; i < P.group_count; ++i) c.layers[i * P.width * P.height] = float4(0.f);
         }
     }
-    uint px = film_px(P, gid).x, py = film_px(P, gid).y;
     float W = film_size(P).x, H = film_size(P).y;
     float3 eye = P.eye.xyz, fwd = P.fwd.xyz, right = P.right.xyz, up = P.up.xyz;
     float3 sc = float3(0), sa = float3(0), sn = float3(0);
@@ -6790,4 +6810,986 @@ kernel void still_smooth_plane(device const packed_float3 *color [[buffer(0)]],
     float sigma = maxc(abs(c)) * 0.065f + 0.0003f;
     float r = maxc(max(sq * 0.04f - mean * mean, 0.f)) / (sigma * sigma);
     dst[i] = packed_float3(c + mean / (1.f + r*r));
+}
+
+
+// Pre-filter path samples for video. A packet represents one of four film
+// strata, not a rendered source pixel. Accumulate direct and diffuse light
+// separately from energy arriving *after* a first glossy/transmissive event.
+struct PathPacket {
+    half4 surface;    // xyz = first event + diffuse continuation, w = depth
+    half4 secondary;  // xyz = glossy/transmission continuation, w = effective range
+    half4 albedo;     // w = material code, bitcast
+    half4 normal;     // denoiser normal and first-hit roughness
+    half4 geometry;   // first-hit shading normal, dielectric flag
+};
+inline half3 path_rgb(float3 v) {
+    return half3(select(0.f,clamp(v,-65000.f,65000.f),isfinite(v)));
+}
+// A uniform set of optical probes is shared by neighbouring pixels.
+// The ID describes a path prefix, not its measured brightness.
+struct FootprintFilter {
+    float mass[9];  // integrated Blackman-Harris mass on one side, sums to one
+    uint cells;     // samples per native film pixel on each axis
+    uint reserved;
+};
+inline float3 film_beam(constant Params &P,float2 uv) {
+    return safe_normalize(P.fwd.xyz+P.right.xyz*((2.f*uv.x-1.f)*P.half_w)
+                           +P.up.xyz*((1.f-2.f*uv.y)*P.half_h));
+}
+// Thin horizontal and vertical boundaries alias when every row has the
+// same abscissas. Stagger rows and columns with a mirrored 4-point pattern.
+// The classifier and the actual light path must hit the identical subcell.
+inline float2 probe_location(int2 pixel,uint mode){
+    float2 center=float2(pixel)+.5f;
+    if(!(mode&16777216u))return center;
+    const float rank[4]={-.125f,.375f,-.375f,.125f};
+    return center+float2(rank[pixel.y&3],-rank[pixel.x&3]);
+}
+inline uint sheet_id(thread const Ctx &c,HitG h){
+    if(!h.hit)return 0u;
+    TriG tri=c.tris[h.tri];
+    // Keep a triangle split on a plane invisible to the estimator.
+    return 1u+hash_combine(tri.obj,tri.mat);
+}
+struct OpticalFace { uint plane,tri; float distance; packed_float3 shading; };
+kernel void transport_visibility(primitive_acceleration_structure accel [[buffer(0)]],
+                   constant Params &P [[buffer(1)]],
+                   device const TriG *tris [[buffer(2)]],
+                   device const TriV *triv [[buffer(3)]],
+                   device const MatG *mats [[buffer(4)]],
+                   device const uint *prim_to_tri [[buffer(18)]],
+                   primitive_acceleration_structure taccel [[buffer(19)]],
+                   device const uint *pixels [[buffer(23),function_constant(FC_HAS_TEXTURE)]],
+                   device const ImageDescG *images [[buffer(24),function_constant(FC_HAS_TEXTURE)]],
+                   device const TexMatG *texmats [[buffer(25),function_constant(FC_HAS_TEXTURE)]],
+                   device const TexTriG *uvs [[buffer(26),function_constant(FC_HAS_TEXTURE)]],
+                   device const TexSceneG *texscene [[buffer(27),function_constant(FC_HAS_TEXTURE)]],
+                   device uint *grid [[buffer(20)]],
+                   device uchar4 *angles [[buffer(29)]],
+                   device OpticalFace *faces [[buffer(13)]],
+                   uint2 gid [[thread_position_in_grid]]) {
+    Ctx c;
+    c.P=&P; c.tris=tris; c.triv=triv; c.mats=mats; c.prim_to_tri=prim_to_tri;
+    if(FC_HAS_TEXTURE){c.pixels=pixels;c.images=images;c.texmats=texmats;c.uvs=uvs;c.texscene=texscene;}
+    Accels A;
+    A.opaque=accel; A.transp=taccel;
+    uint2 pixel=film_px(P,gid);
+    float3 d=film_beam(P,probe_location(int2(pixel),P.guide_mode)/film_size(P));
+    HitG first=closest_hit_hw(A,c,P.eye.xyz,d);
+    uint id=sheet_id(c,first);
+    if(P.right1.w>0.f && all((pixel&3u)==uint2(2u))){
+        // Fix the light and closure dimensions to a reference film lattice,
+        // but retain an independent jitter for the current camera ray.
+        uint2 p=pixel/4u;
+        float3 v=first.hit?(P.eye.xyz-P.eye1.xyz)+first.t*d:d;
+        float z=dot(v,P.fwd1.xyz);
+        float2 pos=float2(p);
+        if(z>1.e-6f){
+            float2 a=float2(dot(v,P.right1.xyz)/P.right1.w,-dot(v,P.up1.xyz)/P.up1.w);
+            pos=(.5f+.5f*a/z)*film_size(P)*.25f;
+        }
+        uint2 tile=as_type<uint2>(int2(floor(clamp(pos,-1.e7f,1.e7f))));
+        uint key=hash_combine(tile.x,tile.y);
+        if(P.fwd1.w>0.f){
+            uint width=255u;
+            if(first.hit){
+                TriV tri=triv[first.tri];
+                float3 e=tri.e1.xyz,f=tri.e2.xyz;
+                float longest=max(max(length(e),length(f)),length(e-f));
+                float footprint=first.t*8.f*P.half_w/float(P.film_w);
+                float span=abs(dot(cross(e,f),d))/max(longest*footprint,1.e-12f);
+                width=uint(clamp(span,0.f,255.f));
+            }
+            key=(key&0xffffffu)|(width<<24u);
+        }
+        ((device uint*)faces)[p.y*(P.film_w/4u)+p.x]=key;
+    }
+    if((P.guide_mode&0x80000000u) && all((pixel&3u)==uint2(2u))){
+        // Pixels across the shortest projected altitude. One cheap estimate
+        // for all strata; it depends on the view, not on a scene identifier.
+        float span=255.f;
+        if(first.hit){
+            TriV tri=triv[first.tri];
+            float3 e=tri.e1.xyz,f=tri.e2.xyz;
+            float longest=max(max(length(e),length(f)),length(e-f));
+            float footprint=first.t*8.f*P.half_w/float(P.film_w);
+            span=abs(dot(cross(e,f),d))/max(longest*footprint,1.e-12f);
+        }
+        ((device uchar*)faces)[(pixel.y/4u)*(P.film_w/4u)+pixel.x/4u]=uchar(clamp(span,0.f,255.f));
+    }
+    OpticalFace face={0u,0u,0.f,packed_float3(0.f)};
+    bool polished=false;
+    uchar4 cone=uchar4(127,127,127,255);
+    if(first.hit && !(P.guide_mode&2048u)){
+        TriG g=tris[first.tri];
+        device const MatG &m=mats[g.mat];
+        float rough=m.base.w;
+        if(FC_HAS_TEXTURE) {
+            TexMatG tm=texmats[g.mat];
+            if(tm.ids1.w&1u)rough*=sample_map(c,tm.ids0.y,first.tri,first.u,first.v).y;
+        }
+        // Only odd/odd sites (or the low clamped border) supply a
+        // cone at 4x4. Always trace the complete polished visibility grid.
+        bool needs_cone=P.fwd1.w<1.5f || all(((pixel&1u)!=0u) | (pixel==0u));
+        if(rough<=GUIDE_ROUGHNESS || ((P.guide_mode&32768u) && needs_cone && rough<.7f)){
+            float3 wi=-d, ng=dot(g.gn.xyz,wi)>0.f?g.gn.xyz:-g.gn.xyz;
+            float3 n=safe_normalize((1.f-first.u-first.v)*float3(g.n0.xyz)
+                     +first.u*float3(g.n1.xyz)+first.v*float3(g.n2.xyz));
+            float3 base=m.base.xyz,emission=m.emis.xyz;
+            float metal=m.p1.x;
+            bool unlit=false;
+            rough=m.base.w;
+            if(FC_HAS_TEXTURE)sample_surface(c,first.tri,first.u,first.v,base,rough,metal,emission,n,unlit);
+            n=ensure_valid_specular_reflection(ng,wi,dot(wi,n)>=0.f?n:-n);
+            float3 r=reflect(d,n);
+            if(rough<=GUIDE_ROUGHNESS){
+                float3 point=P.eye.xyz+first.t*d;
+                HitG other=closest_hit_hw(A,c,offset_ray(point,ng),r);
+                if((P.guide_mode&67108864u) && m.p1.z<=WEIGHT_CUTOFF &&
+                   dot(n,safe_normalize(ng))>((P.guide_mode&1073741824u)?.995f:.999999f)) {
+                    face.shading=packed_float3(n);
+                    face.plane=first.tri+1u;
+                    face.tri=other.hit?other.tri+1u:0u;
+                    face.distance=other.hit?first.t+other.t:65000.f;
+                }
+                id=hash_combine(id,sheet_id(c,other));
+                if((P.guide_mode&268435456u) && other.hit){
+                    TriG t=tris[other.tri];
+                    device const MatG &mat=mats[t.mat];
+                    float3 sn=safe_normalize((1.f-other.u-other.v)*float3(t.n0.xyz)
+                                      +other.u*float3(t.n1.xyz)+other.v*float3(t.n2.xyz));
+                    float3 al=mat.base.xyz,le=mat.emis.xyz;
+                    float w=mat.base.w,metallic=mat.p1.x;
+                    bool flat=false;
+                    if(FC_HAS_TEXTURE)sample_surface(c,other.tri,other.u,other.v,al,w,metallic,le,sn,flat);
+                    if(w<=GUIDE_ROUGHNESS && mat.p1.z<=WEIGHT_CUTOFF){
+                        float3 point2=offset_ray(point,ng)+other.t*r;
+                        float3 normal2=dot(r,t.gn.xyz)<0.f?t.gn.xyz:-t.gn.xyz;
+                        sn=ensure_valid_specular_reflection(normal2,-r,dot(-r,sn)>0.f?sn:-sn);
+                        HitG tail=closest_hit_hw(A,c,offset_ray(point2,normal2),reflect(r,sn));
+                        id=hash_combine(id,sheet_id(c,tail));
+                    }
+                }
+                polished=true;
+            }else if(metal>.3f || rough<.35f){
+                // Direction in [-1,1], and the width of the GGX lobe.
+                cone=uchar4(uchar3(clamp(127.5f*(r+1.f)+.5f,0.f,255.f)),
+                            uchar(clamp(255.f*rough*rough+.5f,1.f,254.f)));
+            }
+        }
+    }
+    if(P.guide_mode&8192u)id=(id&0x7fffffffu)|(uint(polished)<<31u);
+    if(P.guide_mode&67108864u)faces[pixel.y*P.film_w+pixel.x]=face;
+    grid[pixel.y*P.film_w+pixel.x]=id;
+    if(P.guide_mode&32768u)angles[pixel.y*P.film_w+pixel.x]=cone;
+}
+
+// Split a half pixel (4 spp) or quadrant (8 spp) into a central sheet and
+// the complement. Draw a representative from each conditional distribution.
+// Each nontrivial layer gets a representative. Equal IDs use the native sampler.
+struct Layers {
+    float2 pos[3];
+    float fraction;
+    uint alternate;
+    float second;
+    bool sharp;
+};
+inline Layers optical_layers(constant Params &P,constant FootprintFilter &F,
+        device const uint *grid,uint2 px,uint lane,uint salt,bool count_only,
+        uint alt=0u,float assigned=0.f) {
+    bool pair=P.sample_count==1u && !(P.guide_mode&8192u);
+    uint side=lane&1u, row=pair?0u:(lane>>1u);
+    int axis=int(F.cells), span=axis*3/2;
+    int2 dims=int2(P.film_w,P.film_h)*(axis/2);
+    int2 mid=int2(px)*axis+axis/2;
+    int2 step=int2(side?1:-1,row?1:-1);
+    int2 start=mid-int2(side?0:1,row?0:1);
+    uint key=grid[start.y*dims.x+start.x];
+    float other=0.f;
+    Layers result;
+    result.pos[0]=result.pos[1]=float2(0.f);
+    result.fraction=1.f;
+    result.second=assigned;
+    result.alternate=alt;
+    result.pos[2]=float2(0.f);
+    float largest=0.f;
+    result.sharp=(key>>31u)!=0u;
+    for(int y=0;y<(pair?2*span:span);y++){
+        int iy=pair?(y<span?y:2*span-1-y):y;
+        int py=pair?mid.y+y-span:start.y+y*step.y;
+        int scan=clamp(py,0,dims.y-1)*dims.x;
+        float wy=F.mass[iy]*(pair?.5f:1.f);
+        for(int x=0;x<span;x++){
+            int dx=start.x+x*step.x;
+            uint k=grid[scan+clamp(dx,0,dims.x-1)];
+            float part=F.mass[x]*wy;
+            if(k!=key){
+                other+=part;
+                if(count_only && part>largest){largest=part;result.alternate=k;}
+            }
+            if(part>.01f && (k>>31u))result.sharp=true;
+        }
+    }
+    float epsilon=(P.guide_mode&8192u)?.004f:.0005f;
+    if(other<epsilon||other>1.f-epsilon)return result;
+    result.fraction=1.f-other;
+    if(count_only){
+        // The central endpoint, the strongest noncentral cell's endpoint,
+        // and the remainder. Keep a third integral only where both of the
+        // latter have nontrivial sensor mass. No competing colour history.
+        if((P.guide_mode&134217728u) && result.sharp && other>.016f){
+            float subset=0.f;
+            for(int v=0;v<span;v++){
+                int scan=clamp(start.y+v*step.y,0,dims.y-1)*dims.x;
+                for(int u=0;u<span;u++){
+                    int col=clamp(start.x+u*step.x,0,dims.x-1);
+                    if(grid[scan+col]==result.alternate)subset+=F.mass[v]*F.mass[u];
+                }
+            }
+            if(subset>.008f && other-subset>.008f)result.second=subset;
+        }
+        return result;
+    }
+    uint seed=hash_combine(px.y*P.film_w+px.x,hash_combine(P.seed,pair?side:lane));
+    // Systematic resampling of each conditional CDF. A shared random phase
+    // retains the marginal law of each draw. With several paths per layer,
+    // avoid choosing the same tiny bright cell over and over.
+    bool apportion=(P.guide_mode&4194304u)!=0u;
+    if(salt && !apportion)seed=hash_combine(seed,salt);
+    float2 u=float2(to_unit(hash_u32(seed)),to_unit(hash_u32(seed+1u)));
+    if(apportion)u=fract(u+float(salt)/float(P.sample_count));
+    float3 target=float3(float2(1.f-other,other)*u,-1.f);
+    if(assigned>0.f){
+        target.y=assigned*u.y;
+        target.z=(other-assigned)*fract(to_unit(hash_u32(seed+2u))+float(salt)/float(P.sample_count));
+    }
+    for(int y=0;y<(pair?2*span:span);y++){
+        int iy=pair?(y<span?y:2*span-1-y):y;
+        int py=pair?mid.y+y-span:start.y+y*step.y;
+        int scan=clamp(py,0,dims.y-1)*dims.x;
+        float wy=F.mass[iy]*(pair?.5f:1.f);
+        for(int x=0;x<span;x++){
+            int dx=start.x+x*step.x;
+            uint value=grid[scan+clamp(dx,0,dims.x-1)];
+            uint region=value==key?0u:(assigned>0.f && value!=alt?2u:1u);
+            if(target[region]<0.f)continue;
+            result.pos[region]=probe_location(int2(dx,py),P.guide_mode)/float(axis);
+            target[region]-=F.mass[x]*wy;
+        }
+    }
+    return result;
+}
+
+// Signed area of a projected triangle clipped to the unit sensor cell.
+// Integrate clamp(x,0,1) dy along each edge after y clipping. This is
+// Green's theorem on the intersection, without per-thread polygon arrays.
+inline float area_primitive(float x){
+    float u=saturate(x);
+    return .5f*u*u+max(0.f,x-1.f);
+}
+inline float clipped_edge(float2 a,float2 b){
+    float lo=saturate(a.y),hi=saturate(b.y);
+    if(lo==hi)return 0.f;
+    float2 x=a.x+(float2(lo,hi)-a.y)*((b.x-a.x)/(b.y-a.y));
+    float dx=x.y-x.x;
+    float mean=abs(dx)<1.e-4f?saturate(.5f*(x.x+x.y)):
+        (area_primitive(x.y)-area_primitive(x.x))/dx;
+    return (hi-lo)*mean;
+}
+inline float2 unfold_vertex(constant Params &P,float3 v,float3 origin,float3 normal,
+                          float2 cell,float2 size,thread bool &valid){
+    float3 r=v-2.f*normal*dot(normal,v-origin)-P.eye.xyz;
+    float z=dot(r,P.fwd.xyz);
+    if(z<=1.e-4f){valid=false;return float2(0);}
+    float2 screen=float2(dot(r,P.right.xyz)/P.half_w,-dot(r,P.up.xyz)/P.half_h);
+    return (.5f+.5f*screen/z)*size-cell;
+}
+inline float orient2d(float2 a,float2 b,float2 q){
+    float2 u=b-a,v=q-a;
+    return u.x*v.y-u.y*v.x;
+}
+inline bool interior(float2 a,float2 b,float2 c,float2 q){
+    float3 e=float3(orient2d(a,b,q),orient2d(b,c,q),orient2d(c,a,q));
+    return all(e>=0.f)||all(e<=0.f);
+}
+// Only one planar reflector, one near silhouette, one adjacent background.
+// No change of light paths, sampler seeds, bins, or reference data.
+inline float clip_mass(constant Params &P,constant FootprintFilter &F,
+        device const TriG *tris,device const TriV *triv,device const OpticalFace *faces,
+        device const uint *grid,device atomic_uint *counts,uint2 xy,float original){
+    int2 dims=int2(P.film_w,P.film_h)*int(F.cells/2u);
+    int2 mid=int2(xy/2u)*int(F.cells)+int(F.cells/2u);
+    int2 step=2*int2(xy%2u)-1;
+    int2 start=mid+(step-1)/2;
+    uint key=grid[start.y*dims.x+start.x];
+    float diff=0.f;
+    bool witness=(hash_u32(xy.y*P.film_w+xy.x)&127u)==0u;
+    uint intersections=0u;
+    for(int iy=0;iy<9;iy++)for(int ix=0;ix<9;ix++){
+        float mass=F.mass[ix]*F.mass[iy];
+        if(mass<.0001f)continue;
+        int2 uv=start+step*int2(ix,iy);
+        if(any(uv<1)||any(uv+1>=dims))continue;
+        int id=uv.y*dims.x+uv.x;
+        uint own=grid[id];
+        if(witness)atomic_fetch_add_explicit(counts+104,1u,memory_order_relaxed);
+        if(!(own>>31u))continue;
+        if(witness)atomic_fetch_add_explicit(counts+105,1u,memory_order_relaxed);
+        int other=-1;
+        bool unsupported=false;
+        for(int k=0;k<4;k++){
+            int peer=id+(k==0?-1:k==1?1:k==2?-dims.x:dims.x);
+            if(grid[peer]==own)continue;
+            if(other>=0 && grid[peer]!=grid[other])unsupported=true;
+            other=peer;
+        }
+        if(unsupported||other<0||(own!=key && grid[other]!=key))continue;
+        if(witness)atomic_fetch_add_explicit(counts+106,1u,memory_order_relaxed);
+        OpticalFace l=faces[id],r=faces[other];
+        if(witness && l.plane && r.plane)atomic_fetch_add_explicit(counts+112,1u,memory_order_relaxed);
+        if(witness && l.plane && l.plane==r.plane)atomic_fetch_add_explicit(counts+113,1u,memory_order_relaxed);
+        if(!l.plane||l.plane!=r.plane||abs(l.distance-r.distance)<.001f*min(l.distance,r.distance))continue;
+        if(witness)atomic_fetch_add_explicit(counts+107,1u,memory_order_relaxed);
+        bool front=l.distance<r.distance;
+        uint object=front?l.tri:r.tri;
+        if(!object)continue;
+        if(witness)atomic_fetch_add_explicit(counts+108,1u,memory_order_relaxed);
+        uint t=l.plane-1u;
+        float3 normal=safe_normalize(tris[t].gn.xyz);
+        float3 origin=triv[t].v0.xyz;
+        TriV v=triv[object-1u];
+        if(P.guide_mode&1073741824u) {
+            // A planar receiver may have a nearly constant shading normal
+            // displaced from its geometric normal by a baked texture.
+            // Hold the reflected direction fixed around the current sample.
+            // This is a local approximation, not a second global mirror.
+            float3 nl=float3(l.shading),nr=float3(r.shading);
+            if(length(nl-nr)>.00003f)continue;
+            float3 beam=film_beam(P,probe_location(uv,P.guide_mode)/float2(dims));
+            float den=dot(normal,beam);
+            if(abs(den)<.0001f)continue;
+            float rayT=dot(normal,origin-P.eye.xyz)/den;
+            if(rayT<=0.f)continue;
+            origin=P.eye.xyz+rayT*beam;
+            v.v0.xyz-=offset_ray(origin,den>0.f?-normal:normal)-origin;
+            normal=nl;
+        }
+        bool valid=true;
+        float2 cell=float2(uv),size=float2(dims);
+        float2 a=unfold_vertex(P,v.v0.xyz,origin,normal,cell,size,valid);
+        float2 b=unfold_vertex(P,v.v0.xyz+v.e1.xyz,origin,normal,cell,size,valid);
+        float2 c=unfold_vertex(P,v.v0.xyz+v.e2.xyz,origin,normal,cell,size,valid);
+        if(!valid)continue;
+        if(witness)atomic_fetch_add_explicit(counts+109,1u,memory_order_relaxed);
+        int2 pos=int2(other%dims.x,other/dims.x);
+        if(interior(a,b,c,probe_location(uv,P.guide_mode)-cell)!=front ||
+           interior(a,b,c,probe_location(pos,P.guide_mode)-cell)==front)continue;
+        if(witness)atomic_fetch_add_explicit(counts+110,1u,memory_order_relaxed);
+        float clipped=saturate(abs(clipped_edge(a,b)+clipped_edge(b,c)+clipped_edge(c,a)));
+        if(!isfinite(clipped)||clipped<=1.e-5f||clipped>=.99999f)continue;
+        if(witness)atomic_fetch_add_explicit(counts+111,1u,memory_order_relaxed);
+        float exchanged=front?1.f-clipped:clipped;
+        diff+=(own==key?-1.f:1.f)*exchanged*mass;
+        intersections++;
+        // A small, geometry-only witness set for a second, independent
+        // polygon implementation in the offline audit. Never feeds back.
+        if((hash_u32(uint(id))&7u)==0u){
+            uint k=atomic_fetch_add_explicit(counts+6,1u,memory_order_relaxed);
+            if(k<12u) {
+                float data[8]={a.x,a.y,b.x,b.y,c.x,c.y,clipped,float(front)};
+                for(uint i=0;i<8;i++)atomic_store_explicit(counts+8+8*k+i,as_type<uint>(data[i]),memory_order_relaxed);
+            }
+        }
+    }
+    float value=clamp(original+diff,.004f,.996f);
+    if(intersections){
+        atomic_fetch_add_explicit(counts+4,1u,memory_order_relaxed);
+        atomic_fetch_add_explicit(counts+5,uint(abs(value-original)*128.f+.5f),memory_order_relaxed);
+    }
+    return value;
+}
+
+// At most three entries per quadrant. The queues contain disjoint light-path
+// integrals, not correction pixels. Binning equal path counts avoids making
+// each SIMD group wait for the longest specular chain.
+kernel void transport_bins(constant Params &P [[buffer(1)]],
+        device PathPacket *ring [[buffer(14)]],
+        device const TriG *tris [[buffer(2)]],device const TriV *triv [[buffer(3)]],
+        device const OpticalFace *faces [[buffer(13)]],
+        device const uint *grid [[buffer(20)]],constant FootprintFilter &F [[buffer(21)]],
+        device uint *jobs [[buffer(22)]],device atomic_uint *counts [[buffer(28)]],
+        device const uchar4 *angles [[buffer(29)]],
+        uint2 gid [[thread_position_in_grid]]){
+    uint2 xy=film_px(P,gid);
+    uint n=P.film_w*P.film_h;
+    uint sid=(xy.x&1u)+2u*(xy.y&1u);
+    uint id=xy.y*P.film_w+xy.x;
+    if(F.reserved==99u) {
+        // Protected regions were classified when this slot entered the
+        // ring. Rebuild only their task list, without retaining past jobs.
+        if(ring[id].normal.w== -4.h) {
+            uint q=atomic_fetch_add_explicit(counts+2,1u,memory_order_relaxed);
+            jobs[4u*n+q]=id;
+        }
+        return;
+    }
+    Layers l=optical_layers(P,F,grid,xy/2u,sid,0u,true);
+    bool mixed=l.fraction<1.f;
+    bool sharp=l.sharp;
+    if((P.guide_mode&67108864u)&&mixed){
+        float clipped=sharp?clip_mass(P,F,tris,triv,faces,grid,counts,xy,l.fraction):l.fraction;
+        jobs[7u*n+id]=as_type<uint>(clipped);
+    }
+    uint bin=uint(sharp)+uint(mixed);
+    if(P.guide_mode&32768u){
+        // Difference of reflected directions across one pixel, relative
+        // to the width of the microfacet distribution. No image gradients.
+        uint step=F.cells/2u;
+        uint2 dim=uint2(P.film_w,P.film_h)*step;
+        uint2 uv=xy*step+step/2u;
+        uchar4 central=angles[uv.y*dim.x+uv.x];
+        if(central.w<255u){
+            float radius=max(float(central.w)/255.f,.012f);
+            float spread=0.f;
+            for(uint k=0;k<4;k++){
+                int2 delta=k<2u?int2(k?1:-1,0):int2(0,k==2u?1:-1);
+                uint2 t=uint2(clamp(int2(uv)+delta*int(step),0,int2(dim)-1));
+                uchar4 neighbour=angles[t.y*dim.x+t.x];
+                if(neighbour.w<255u)spread=max(spread,length(float3(central.xyz)-float3(neighbour.xyz))/127.5f);
+                else spread=max(spread,radius);
+            }
+            float ratio=spread/radius;
+            bool wide=(P.guide_mode&131072u)!=0u;
+            bool second=ratio>.12f || radius<(wide?.025f:.075f);
+            bool third=ratio>.8f || (mixed && ratio>.12f);
+            bin=max(bin,third?2u:uint(second));
+        }
+    }
+    if(F.reserved>=20u && F.reserved<=27u){
+        // All four quadrants make the same decision. Probe IDs contain the
+        // first object/material plus a reflected endpoint for polished hits.
+        uint2 center=xy/2u*F.cells+F.cells/2u;
+        uint2 shape=uint2(P.film_w,P.film_h)*(F.cells/2u);
+        uint key=grid[center.y*shape.x+center.x];
+        bool risk=false;
+        int radius=F.reserved==23u?2:(F.reserved==27u?5:(F.reserved>=24u?4:3));
+        for(int v=-radius;v<radius;v++)for(int u=-radius;u<radius;u++){
+            uint2 pt=uint2(clamp(int2(center)+int2(u,v),0,int2(shape)-1));
+            uint other=grid[pt.y*shape.x+pt.x];
+            risk|=key!=other;
+        }
+        if(risk){
+            uint q=atomic_fetch_add_explicit(counts+2,1u,memory_order_relaxed);
+            jobs[4u*n+q]=id;
+            // No past or future frame may borrow one of these samples.
+            PathPacket nullp={half4(0),half4(0),half4(0),half4(0,0,0,-4),half4(0,0,0,-1)};
+            ring[id]=nullp;
+            return;
+        }
+        // With a protected contour the remaining noise can be spatially
+        // broad. Use a second stratum even on diffuse surfaces in this ablation.
+        bin=F.reserved==26u?1u:min(bin,1u);
+    }
+    if(F.reserved>=13u && F.reserved<=15u && !mixed && !sharp){
+        if(F.reserved==13u && bin==1u && (sid==0u || sid==3u))bin=0u;
+        if(F.reserved==14u && bin==1u && (sid!=0u))bin=0u;
+        if(F.reserved==15u && bin==1u && ((xy.x^xy.y^P.seed)&1u))bin=0u;
+    }
+    if((F.reserved==17u || F.reserved==32u) && !sharp && !mixed && bin==1u){
+        if(F.reserved==17u || ((xy.x^xy.y^P.seed)&1u))bin=0u;
+    }
+    if(!mixed && !sharp && bin==1u){
+        if(F.reserved==42u || ((F.reserved==43u || F.reserved==29u) && ((xy.x^xy.y^P.seed)&1u)))bin=0u;
+    }
+    // On a broad, uninterrupted footprint a single full-filter sample
+    // represents the pixel. Never rotate it among four off-centre sites:
+    // the ray used for reprojection must also be the pixel-centre ray.
+    bool single_site=false;
+    if(F.reserved>=53u && !mixed && !sharp && (bin<2u || F.reserved>=66u)){
+        uint2 p=xy/2u;
+        uint extent=((device const uint*)faces)[p.y*(P.film_w/2u)+p.x]>>24u;
+        uint pitch=P.film_w*2u;
+        uint origin=p.y*4u*pitch+p.x*4u;
+        uint key=grid[origin];
+        bool edge=key!=grid[origin+3u] || key!=grid[origin+3u*pitch] || key!=grid[origin+3u*pitch+3u];
+        uint threshold=F.reserved==53u?32u:(F.reserved==54u?64u:(F.reserved==55u?128u:16u));
+        if(F.reserved>=60u)threshold=(F.reserved==62u || F.reserved>=66u)?16u:32u;
+        bool broad=!edge && extent>=threshold;
+        uint phase=(xy.x^xy.y^P.seed)&1u;
+        if(F.reserved>=60u){
+            // Preserve two strata when the lobe changes rapidly. The full
+            // width and four corner IDs are shared by the four decisions.
+            if(F.reserved>=71u){
+                // Four-corner disagreement always keeps full coverage.
+                uint angular=bin;
+                if(!edge && bin==1u)bin=0u;
+                bool reduce=F.reserved==72u || F.reserved==74u || F.reserved==76u || F.reserved==77u || F.reserved==85u;
+                // Leave 7 of 8 angular extras, stagger the omission over
+                // independent cells of the reference film and over time.
+                if(F.reserved==84u){
+                    uint key24=((device const uint*)faces)[p.y*(P.film_w/2u)+p.x];
+                    reduce=((P.sample_group>>2u)^key24)&1u;
+                }
+                if(!edge && angular==2u && reduce && phase && (sid&1u)==(P.sample_group>>1u&1u))bin=0u;
+                if(angular==2u)broad=false;
+                bool diagonal=F.reserved==73u || F.reserved==74u || F.reserved==76u ||
+                              (F.reserved==86u && (P.sample_group&2u));
+                if(!edge && !broad && angular<2u && extent>=4u && diagonal && phase){
+                    PathPacket hole={half4(0),half4(0),half4(0),half4(0,0,0,-3),half4(0,0,0,-1)};
+                    ring[id]=hole;
+                    return;
+                }
+            }else if(F.reserved>=66u){
+                // Preserve both paths on discontinuities. Only the extra
+                // sample on a smooth but narrow angular lobe is optional.
+                uint ratio_bin=bin;
+                if(!edge && bin==1u && (F.reserved!=70u || phase))bin=0u;
+                if(!edge && bin==2u && F.reserved!=70u && (phase || F.reserved==67u))bin=0u;
+                if(ratio_bin==2u)broad=false;
+            }
+            single_site=broad && F.reserved!=65u && (F.reserved!=63u || extent>=64u);
+            if(single_site && sid!=0u){
+                PathPacket blank={half4(0),half4(0),half4(0),half4(0,0,0,-5),half4(0,0,0,-1)};
+                ring[id]=blank;
+                return;
+            }
+            if((F.reserved==61u || F.reserved==62u || F.reserved==65u) && !edge)bin=0u;
+            if(F.reserved==64u && phase && !edge)bin=0u;
+        }
+        if(broad && phase && !single_site && (F.reserved!=57u || bin==0u)){
+            PathPacket blank={half4(0),half4(0),half4(0),half4(0,0,0,-3),half4(0,0,0,-1)};
+            ring[id]=blank;
+            return;
+        }
+        if(broad || F.reserved==56u || (F.reserved==57u && phase))bin=0u;
+    }
+    if(F.reserved>=34u && F.reserved<=38u && !mixed && !sharp){
+        uint2 p=xy/2u;
+        uint span=((device const uchar*)faces)[p.y*(P.film_w/2u)+p.x];
+        uint pitch=P.film_w*2u;
+        uint origin=p.y*4u*pitch+p.x*4u;
+        uint key=grid[origin];
+        bool edge=key!=grid[origin+3u] || key!=grid[origin+3u*pitch] || key!=grid[origin+3u*pitch+3u];
+        // Wide planes have enough support to make a quarter-rate lattice
+        // useful. The dense and coarse sets always share one stratum.
+        uint turn=P.seed&3u;
+        uint strata=4u;
+        if(!edge){
+            uint detail=F.reserved==34u?8u:(F.reserved==35u?16u:32u);
+            if(span>=detail && bin!=2u)strata=2u;
+            if(span>=detail*2u && bin<2u && F.reserved!=37u)strata=1u;
+            if(F.reserved==36u && span>=16u)strata=bin==2u?2u:1u;
+        }
+        if(strata<4u){
+            if(sid!=turn && (strata==1u || (sid^turn)!=3u)){
+                PathPacket blank={half4(0),half4(0),half4(0),half4(0,0,0,-3),half4(0,0,0,-1)};
+                ring[id]=blank;
+                return;
+            }
+            bin=0u;
+        }
+    }
+    // Sample opposing sensor quadrants on alternating frames. A discontinuity
+    // in primary IDs keeps the whole pixel, including any mixed quadrant.
+    bool thinner=F.reserved==19u || F.reserved==30u || F.reserved==31u || F.reserved==33u || F.reserved==40u || F.reserved==41u;
+    if(((F.reserved>=3u && F.reserved<=12u) || thinner) && !mixed){
+        uint2 origin=xy/2u*F.cells+F.cells/2u-1u;
+        uint pitch=P.film_w*(F.cells/2u);
+        uint index=origin.y*pitch+origin.x;
+        uint key=grid[index];
+        bool edge=key!=grid[index+1u] || key!=grid[index+pitch] || key!=grid[index+pitch+1u];
+        bool keep=edge || (sharp && F.reserved!=6u);
+        if(thinner){
+            if(F.reserved==19u || F.reserved==31u || F.reserved==41u)keep|=bin==2u;
+            if(F.reserved==33u)keep|=bin!=0u;
+            if(!keep && F.reserved!=31u)bin=0u;
+        }else if(F.reserved>=7u){
+            // Separate a low-cost single sample from a doubled, narrow-lobe sample.
+            if(F.reserved==7u){keep=true;bin=0;}
+            else if(F.reserved==8u){keep=true;if(bin<2u && !sharp && !edge)bin=0;}
+            else if(F.reserved==10u){keep|=bin==2u;}
+            else keep|=bin>0u;
+        }
+        if(!keep && ((xy.x^xy.y^P.seed)&1u)){
+            // An invalid normal is a hole, distinct from a real black sample.
+            PathPacket empty={half4(0),half4(0),half4(0),half4(0,0,0,-3),half4(0,0,0,-1)};
+            ring[id]=empty;
+            return;
+        }
+        if(!keep && (F.reserved==6u || (F.reserved==3u && bin<2u)))bin=0u;
+        if(F.reserved==5u && !keep)bin=0u;
+    }
+    // For a weighted sum with comparable within-layer variances the
+    // equal-cost optimum is proportional to coverage. Round each tier up
+    // independently so that even a thin complement has at least one path.
+    bool apportion=mixed && (P.guide_mode&4194304u);
+    if(apportion)bin=min(bin,uint(l.fraction>.25f)+uint(l.fraction>.5f));
+    bool multi=(P.guide_mode&134217728u)!=0u;
+    bool three=l.second>0.f;
+    uint capacity=multi?3u:2u;
+    // Keep adjacent jobs in a SIMD group in the same spatial order.
+    // Every active lane participates in the three scans, regardless of bin.
+    // The returned block of indices is disjoint from all complements.
+    uint a=0u;
+    if(F.reserved>=83u){
+        for(uint batch=0u;batch<3u;batch++){
+            uint add=uint(bin==batch);
+            uint idx=simd_prefix_exclusive_sum(add);
+            uint total=simd_sum(add), offset=0u;
+            if(simd_is_first() && total>0u)
+                offset=atomic_fetch_add_explicit(counts+batch,total,memory_order_relaxed);
+            offset=simd_broadcast_first(offset);
+            if(add)a=offset+idx;
+        }
+    }else{
+        a=atomic_fetch_add_explicit(counts+bin,1u,memory_order_relaxed);
+    }
+    jobs[bin*capacity*n+a]=id|(single_site?0x20000000u:0u);
+    if(P.guide_mode&33554432u) {
+        uint secondary=mixed?1u+atomic_fetch_add_explicit(counts+3,1u+uint(three),memory_order_relaxed):0u;
+        jobs[3u*capacity*n+id]=secondary|(uint(three)<<31u);
+        if(three){
+            jobs[10u*n+id]=l.alternate;
+            jobs[11u*n+id]=as_type<uint>(l.second);
+            atomic_fetch_add_explicit(counts+114,1u,memory_order_relaxed);
+        }
+    }
+    if(mixed){
+        uint k=(sharp && F.reserved<20u)?2u:1u;
+        if(apportion)k=min(k,uint(l.fraction<.75f)+uint(l.fraction<.5f));
+        uint b=atomic_fetch_add_explicit(counts+k,1u,memory_order_relaxed);
+        jobs[k*capacity*n+b]=id|0x80000000u;
+        if(three){
+            uint bin3=uint(1.f-l.fraction-l.second>.25f);
+            uint offset=atomic_fetch_add_explicit(counts+bin3,1u,memory_order_relaxed);
+            jobs[bin3*capacity*n+offset]=id|0x40000000u;
+        }
+    }
+}
+
+kernel void transport_paths(primitive_acceleration_structure accel [[buffer(0)]],
+                   constant Params &P [[buffer(1)]],
+                   device const TriG *tris [[buffer(2)]],
+                   device const TriV *triv [[buffer(3)]],
+                   device const MatG *mats [[buffer(4)]],
+                   device const float4 *objinv [[buffer(5)]],
+                   constant LightG *lights [[buffer(6)]],
+                   device const float *sel_cdf [[buffer(7)]],
+                   device const float *sel_pdf [[buffer(8)]],
+                   device const MeshL *meshl [[buffer(9)]],
+                   device const AliasEntry *mesh_alias [[buffer(10)]],
+                   device const uint *tri_to_mesh [[buffer(11)]],
+                   device const float4 *env_px [[buffer(12)]],
+                   device const AliasEntry *env_alias [[buffer(13)]],
+                   device const float *tab [[buffer(15)]],
+                   constant uint *sobol_t [[buffer(16)]],
+                   device const float *ftab [[buffer(17)]],
+                   device const uint *prim_to_tri [[buffer(18)]],
+                   primitive_acceleration_structure taccel [[buffer(19)]],
+                   device const uint *pixels [[buffer(23),function_constant(FC_HAS_TEXTURE)]],
+                   device const ImageDescG *images [[buffer(24),function_constant(FC_HAS_TEXTURE)]],
+                   device const TexMatG *texmats [[buffer(25),function_constant(FC_HAS_TEXTURE)]],
+                   device const TexTriG *uvs [[buffer(26),function_constant(FC_HAS_TEXTURE)]],
+                   device const TexSceneG *texscene [[buffer(27),function_constant(FC_HAS_TEXTURE)]],
+                   device const uint *partners [[buffer(30)]],
+                   device const uint *grid [[buffer(20)]],
+                   constant FootprintFilter &F [[buffer(21)]],
+                   device uint *jobs [[buffer(22)]],
+                   device PathPacket *packets [[buffer(14)]],
+                   device uint *tail [[buffer(28)]],
+                   device const uint *keys [[buffer(29)]],
+                   uint2 gid [[thread_position_in_grid]]) {
+    if (gid.x >= P.width || gid.y >= P.height) return;
+    Ctx c;
+    c.P = &P; c.tris = tris; c.triv = triv; c.mats = mats; c.objinv = objinv; c.lights = lights;
+    c.sel_cdf = sel_cdf; c.sel_pdf = sel_pdf; c.meshl = meshl; c.mesh_alias = mesh_alias; c.tri_to_mesh = tri_to_mesh;
+    c.env_px = env_px; c.env_alias = env_alias; c.tab = tab; c.sobol = sobol_t; c.ftab = ftab;
+    c.prim_to_tri = prim_to_tri;
+    c.partners = partners;
+    if(FC_HAS_TEXTURE){c.pixels=pixels;c.images=images;c.texmats=texmats;c.uvs=uvs;c.texscene=texscene;}
+    Accels A;
+    A.opaque = accel; A.transp = taccel;
+
+    uint2 xy=film_px(P,gid);
+    // A separate post-capture dispatch traces an independent Sobol net
+    // through the native Blackman-Harris filter at 1/64 of the sensors.
+    if(F.reserved==2u){
+        uint2 block=xy/16u, px=block*8u+uint2(3u,5u);
+        uint k=(xy.y&15u)*16u+(xy.x&15u);
+        Sampler s=sampler_new(px.x,px.y,P.seed^0x93c819a1u,k);
+        float4 a=next4(s,sobol_t);
+        float2 offset=float2(filter_offset(ftab,P,a.x),filter_offset(ftab,P,a.y));
+        float3 d=film_beam(P,(float2(px)+.5f+offset)/(.5f*film_size(P)));
+        PathState st;
+        path_init(st,P.eye.xyz,d);
+        while(path_step(A,c,st,s)){}
+        uint obs=block.y*(P.film_w/16u)+block.x;
+        uint j=12u*P.film_w*P.film_h+2u*(304u*obs+k);
+        jobs[j]=st.guide_tag;
+        jobs[j+1]=as_type<uint>(dot(st.L,float3(.2126f,.7152f,.0722f)));
+        return;
+    }
+    bool separate=(P.guide_mode&8192u)!=0u;
+    bool single_site=false;
+    uint extra=0u,alt=0u;
+    bool multi=(P.guide_mode&134217728u)!=0u;
+    float assigned=0.f;
+    if(separate){
+        uint job=jobs[P.sample_start+gid.y*P.width+gid.x];
+        extra=(job>>31u)?1u:((job>>30u)?2u:0u);
+        // The 2x sensor is limited to 2^24 sites. Bit 29 is independent of
+        // both endpoint flags, which occupy the two high bits.
+        single_site=(job&0x20000000u)!=0u;
+        uint index=job&0x1fffffffu;
+        if(multi){
+            uint size=P.film_w*P.film_h;
+            if(jobs[9u*size+index]>>31u){
+                alt=jobs[10u*size+index];
+                assigned=as_type<float>(jobs[11u*size+index]);
+            }
+        }
+        xy=uint2(index%P.film_w,index/P.film_w);
+    }
+    float2 uv=(float2(xy)+.5f)/film_size(P);
+    float3 eye=P.eye.xyz;
+    float3 d=safe_normalize(P.fwd.xyz+P.right.xyz*((2.f*uv.x-1.f)*P.half_w)
+                                   +P.up.xyz*((1.f-2.f*uv.y)*P.half_h));
+    float3 surface=0.f,secondary=0.f,alb=0.f,nrm=0.f;
+    float depth=65000.f, range=65000.f,rough=1.f;
+    float3 n=0.f;
+    uint material=0u;
+    bool glass=false, follow=false;
+    uint2 native=xy/2u;
+    uint stratum=(xy.x&1u)+2u*(xy.y&1u);
+    if(F.reserved>=20u && F.reserved<=27u && P.sample_count>=16u){
+        // Deterministic current-frame Sobol paths with the production film
+        // filter. Partition by index, without conditioning on a grid cell.
+        for(uint k=0;k<P.sample_count;k++){
+            Sampler s=sampler_new(native.x,native.y,P.seed,k*4u+stratum);
+            float4 uc=next4(s,sobol_t);
+            float2 delta=float2(filter_offset(ftab,P,uc.x),filter_offset(ftab,P,uc.y));
+            float3 dir=film_beam(P,(float2(native)+.5f+delta)/(.5f*film_size(P)));
+            PathState st;
+            path_init(st,eye,dir);
+            while(path_step(A,c,st,s)){}
+            surface+=st.L;alb+=st.albedo;nrm+=st.normal;
+        }
+        float norm=1.f/float(P.sample_count);
+        PathPacket exact={half4(path_rgb(surface*norm),0.h),half4(0),half4(path_rgb(alb*norm),0.h),
+                          half4(path_rgb(nrm*norm),-4.h),half4(0,0,0,-1)};
+        packets[xy.y*P.film_w+xy.x]=exact;
+        return;
+    }
+    bool sensor=(P.guide_mode&16u)!=0u;
+    float2 native_size=.5f*film_size(P);
+    bool cells=P.guide_mode&1024u;
+    Layers layers;
+    layers.fraction=1.f;
+    bool economic=(F.reserved>=16u && F.reserved<=19u)||F.reserved>=28u;
+    bool symmetric=(F.reserved>=17u && F.reserved<=19u) || (F.reserved>=30u && F.reserved<=33u);
+    // The classifier has already determined that a zero-offset cell is
+    // single-layer. Consulting its job word avoids a second footprint scan.
+    if(cells && (!economic || jobs[6u*P.film_w*P.film_h+xy.y*P.film_w+xy.x]!=0u))
+        layers=optical_layers(P,F,grid,native,stratum,0u,false,alt,assigned);
+    bool mixed=layers.fraction<1.f;
+    float amplitude=1.f;
+    uint guide_tag=0u;
+    bool one_endpoint=true;
+    bool join=(P.guide_mode&262144u)!=0u;
+    bool control=(P.guide_mode&524288u)!=0u;
+    for(uint k=0;k<P.sample_count;k++){
+        Sampler s=sampler_new(xy.x,xy.y,P.seed,k);
+        float4 uc=next4(s,sobol_t);
+        if(single_site){
+            if((F.reserved>=68u && F.reserved<=70u) || F.reserved>=75u){
+                // Accumulate the sensor dimensions in the same world grid
+                // as the light dimensions, retaining the complete filter.
+                uint key=keys[native.y*(P.film_w/2u)+native.x]&0xffffffu;
+                Sampler camera_s=sampler_new(key,0u,0xdad54315u,P.sample_group);
+                uc=next4(camera_s,sobol_t);
+            }
+            float2 offset=float2(filter_offset(ftab,P,uc.x),filter_offset(ftab,P,uc.y));
+            d=film_beam(P,(float2(native)+.5f+offset)/native_size);
+        }else if(symmetric && !mixed){
+            // Consecutive Sobol indices on each diagonal. A random variable
+            // and its antithetic copy have zero first moment as a pair.
+            uint side=stratum&1u;
+            uint which=(stratum^(stratum>>1u)^P.seed)&1u;
+            uint si=4u*k+2u*which+side;
+            s=sampler_new(native.x,native.y,P.seed,si);
+            uc=next4(s,sobol_t);
+            float2 signs=2.f*float2(side,stratum>>1u)-1.f;
+            float2 displacement=.33517954f; // conditional mean of the half filter
+            if(P.sample_count==2u){
+                displacement=(k==0u)?float2(.08966f):float2(.58070f);
+            }
+            if(F.reserved==31u||F.reserved==32u){
+                // Preserve the full sensor distribution, using the same
+                // offset magnitudes for opposite quadrants.
+                Sampler sensor_s=sampler_new(native.x,native.y,P.seed^0x967a4b1du,2u*k+which);
+                float2 a=next4(sensor_s,sobol_t).xy;
+                displacement=float2(filter_offset(ftab,P,.5f+.5f*a.x),filter_offset(ftab,P,.5f+.5f*a.y));
+            }
+            d=film_beam(P,(float2(native)+.5f+signs*displacement)/native_size);
+        }else if(F.reserved>=75u && !mixed){
+            // Conditional jitter from a direct half-filter draw instead of
+            // searching a four-element net. Light dimensions are independent.
+            float2 a=(float2(stratum&1u,stratum>>1u)+uc.xy)*.5f;
+            float2 offset=float2(filter_offset(ftab,P,a.x),filter_offset(ftab,P,a.y));
+            d=film_beam(P,(float2(native)+.5f+offset)/native_size);
+        }else if(sensor) {
+            // Sort each 4-sample native Sobol net into quadrants. The
+            // original sample index travels with the camera ray, so the
+            // path dimensions retain their digital stratification.
+            for(uint j=0;j<4;j++){
+                s=sampler_new(native.x,native.y,P.seed+extra*0x6d2b79f5u,k*4u+j);
+                uc=next4(s,sobol_t);
+                if((uint(uc.x>=.5f)+2u*uint(uc.y>=.5f))==stratum)break;
+            }
+            float2 offset=float2(filter_offset(ftab,P,uc.x),filter_offset(ftab,P,uc.y));
+            float2 pos=(float2(native)+.5f+offset)/native_size;
+            d=safe_normalize(P.fwd.xyz+P.right.xyz*((2.f*pos.x-1.f)*P.half_w)
+                            +P.up.xyz*((1.f-2.f*pos.y)*P.half_h));
+        }
+        float weight=1.f;
+        if(mixed && control)amplitude=.5f;
+        if(mixed && !control) {
+            if(separate && k>0u)layers=optical_layers(P,F,grid,native,stratum,k,false,alt,assigned);
+            uint index=separate?extra:(P.sample_count==1u?stratum/2u:k);
+            d=film_beam(P,layers.pos[index]/native_size);
+            weight=2.f*(index==0u?layers.fraction:1.f-layers.fraction);
+            if(separate) {
+                amplitude=weight*.5f;
+                if(assigned>0.f && extra)amplitude=extra==1u?assigned:1.f-layers.fraction-assigned;
+                if(P.guide_mode&67108864u){
+                    float fraction=as_type<float>(jobs[7u*P.film_w*P.film_h+xy.y*P.film_w+xy.x]);
+                    amplitude=extra?1.f-fraction:fraction;
+                }
+                weight=1.f;
+            }
+            else if(P.sample_count==1u){amplitude=weight;weight=1.f;}
+        }
+        if(((F.reserved>=40u && F.reserved<=44u) || F.reserved>=53u) && !mixed) {
+            uint clock=P.sample_group;
+            uint key=keys[native.y*(P.film_w/2u)+native.x];
+            uint pair=(stratum^(stratum>>1u)^P.seed)&1u;
+            uint index=(F.reserved<=41u)?2u*clock+(stratum&1u):4u*clock+stratum;
+            // Extra paths and the rarer off-diagonal samples have their
+            // own scrambled sequences. Avoid counting a sample twice.
+            uint domain=k*2u+(F.reserved<=41u?pair:0u);
+            if(F.reserved>=53u){
+                key&=0xffffffu;
+                // New paths on a dense diagonal supplement the common pair.
+                domain=2u*k+pair;
+                index=2u*clock+(stratum&1u);
+                if(single_site){domain=0u;index=clock;}
+            }
+            s=sampler_new(key,domain,0xdad54315u,index);
+            s.group=1u;
+        }
+        PathState st;
+        path_init(st,eye,d);
+        bool split=false, classified=false;
+        float3 primary=0.f;
+        float transmitted=0.f;
+        float3 prefix=0.f;
+        float expand=1.f;
+        bool allocated=false;
+        while(path_step(A,c,st,s)){
+            if(!classified && !st.camera_ray){
+                classified=true;
+                if(k==0u) follow=st.aov_open;
+                primary=st.L;
+                split=st.n_gloss>0u || st.n_trans>0u;
+            }
+            if(split && st.n_trans>0u && transmitted==0.f && st.n_diff>0u)
+                transmitted=st.path_len;
+            if(F.reserved>=89u && F.reserved<=94u && !allocated && !st.aov_open &&
+               st.bounce>=(F.reserved>=92u?2u:3u)){
+                // Instead of truncating all dim indirect paths, share
+                // the continuation budget across a short coprime cycle.
+                // All lanes agree on the phase. Scale the suffix, never
+                // throughput, so path probabilities and clamping are intact.
+                uint mode=(F.reserved-89u)%3u;
+                uint period=mode==2u?5u:3u;
+                uint live=mode==0u?2u:(mode==1u?1u:2u);
+                if((2u*P.sample_group)%period>=live)break;
+                allocated=true;
+                prefix=st.L;
+                expand=float(period)/float(live);
+            }
+        }
+        if(allocated)st.L=prefix+(st.L-prefix)*expand;
+        if(k==0u){
+            guide_tag=st.guide_tag;
+            n=st.surface_n; material=st.surface_id; rough=st.surface_rough;
+            depth=st.surface_distance; range=depth; glass=st.dielectric;
+            if(join && follow && !glass && guide_tag!=0u){
+                range=max(depth,st.guide_distance);
+            }else if((P.guide_mode&128u) || (follow && (P.guide_mode&64u))) {
+                // A current-only chain needs no correspondence ray.
+            } else if(follow && (P.guide_mode&256u)){
+                // Unfold the complete specular chain. A planar mirror
+                // preserves optical length but a lens generally does not.
+                range=max(depth,st.guide_distance);
+            } else if(glass){
+                // Straight-through approximation for a thin pane.
+                range=max(depth,transmitted);
+            } else if(material && rough<.4f && !(economic && rough>=.001f && !follow)){
+                // A finite GGX lobe uses directional agreement, not the
+                // distance to a perfect-mirror hit. Avoid the discarded hit.
+                float3 o=offset_ray(eye+depth*d,n);
+                HitG hit=beauty_hit(A,c,o,reflect(d,n),0xffffffffu);
+                range=hit.hit ? min(depth+hit.t,65000.f) : 65000.f;
+            }
+        }
+        if(F.reserved==1u && all((native&7u)==uint2(3u,5u))){
+            uint obs=(native.y/8u)*(P.film_w/16u)+native.x/8u;
+            uint j=12u*P.film_w*P.film_h+2u*(304u*obs+256u+12u*stratum+4u*extra+k);
+            jobs[j]=st.guide_tag;
+            // Negative is absent, zero (including an environment miss) is valid.
+            jobs[j+1]=as_type<uint>(1.f+dot(st.L,float3(.2126f,.7152f,.0722f)));
+        }
+        if(join && follow){
+            // Do not transfer a packet containing different guide surfaces.
+            one_endpoint &= st.guide_tag==guide_tag && st.n_trans==0u;
+            if(P.guide_mode&1048576u)
+                one_endpoint &= abs(st.guide_distance-range)<.004f*max(range,1.e-5f);
+        }
+        if(split) {surface+=weight*primary; secondary+=weight*(st.L-primary);}
+        else surface+=weight*st.L;
+        alb+=weight*st.albedo; nrm+=weight*st.normal;
+    }
+    float inv=1.f/float(P.sample_count);
+    if(join && follow){
+        if(!one_endpoint || glass || guide_tag==0u)range=depth;
+        else material=0x8000u|(hash_combine(material,guide_tag)&0x77ffu);
+    }
+    PathPacket out;
+    out.surface=half4(path_rgb(surface*inv),half(depth));
+    out.secondary=half4(path_rgb(secondary*inv),half(clamp(range,0.f,65000.f)));
+    out.albedo=half4(path_rgb(alb*inv),as_type<half>(ushort(material)));
+    // A still-open AOV is supplied by a later surface.
+    out.normal=half4(path_rgb(nrm*inv),follow?-1.h:half(rough));
+    if(mixed && !separate)out.normal.w=-2.h;
+    // Coverage is at most one. A magnitude of two is an unambiguous
+    // full-pixel sample marker, retaining the original transmission sign.
+    if(single_site)amplitude=2.f;
+    out.geometry=half4(half3(n),cells?half(glass?amplitude:-amplitude):(glass?1.h:0.h));
+    uint index=xy.y*P.film_w+xy.x;
+    uint plane=P.film_w*P.film_h;
+    if(P.guide_mode&33554432u) {
+        uint idx=jobs[(multi?9u:6u)*plane+index];
+        if(extra){
+            uint offset=idx&0x7fffffffu;
+            if(offset) ((device PathPacket *)(tail+plane))[offset+extra-2u]=out;
+        }else{
+            tail[index]=idx;
+            packets[index]=out;
+        }
+        return;
+    }
+    packets[index+extra*plane]=out;
+    if(separate && !mixed && !extra)packets[index+plane].geometry.w=0.h;
 }

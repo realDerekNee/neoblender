@@ -508,6 +508,7 @@ impl<'a> PreparedMetalStill<'a> {
             trace,
             "metal",
             transmissive,
+            self.scene.environment.fog_box.as_ref(),
             self.scene.environment.bloom.as_ref(),
             None,
         );

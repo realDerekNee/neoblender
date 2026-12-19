@@ -11,7 +11,12 @@ fn lights(src: &str, capture: bool) -> (SceneSession, Vec<(String, f32, [f32; 3]
     let mut s = SceneSession::new();
     s.set_shot_capture(capture);
     s.eval_script(src, true).unwrap();
-    let l = s.scene.lights.iter().map(|l| (l.id.clone(), l.energy, l.color)).collect();
+    let l = s
+        .scene
+        .lights
+        .iter()
+        .map(|l| (l.id.clone(), l.energy, l.color))
+        .collect();
     (s, l)
 }
 
@@ -25,17 +30,35 @@ fn the_overhead_light_is_only_there_when_a_balance_or_a_capture_asks() {
     assert!(energy(&own, "shot_over").is_none(), "{own:?}");
     let key = energy(&own, "shot_key").unwrap();
 
-    let (_, top) = lights(&format!("{PHONE}shot(\"hero_dark\", subject=body, balance=\"top lit\")\n"), false);
+    let (_, top) = lights(
+        &format!("{PHONE}shot(\"hero_dark\", subject=body, balance=\"top lit\")\n"),
+        false,
+    );
     assert!(energy(&top, "shot_over").unwrap() > 0.0, "{top:?}");
     let strip = energy(&own, "shot_strip_l").unwrap();
-    assert!((energy(&top, "shot_strip_l").unwrap() - 0.15 * strip).abs() < 1e-3 * strip, "{top:?}");
+    assert!(
+        (energy(&top, "shot_strip_l").unwrap() - 0.15 * strip).abs() < 1e-3 * strip,
+        "{top:?}"
+    );
     // Lights the balance turns off are not in the scene at all.
-    assert!(energy(&top, "shot_kicker").is_none() && energy(&top, "shot_key").is_none(), "{top:?}");
-    let (_, low) = lights(&format!("{PHONE}shot(\"hero_dark\", subject=body, balance=\"low key\")\n"), false);
-    assert!(energy(&low, "shot_side").unwrap() > 0.0 && energy(&low, "shot_over").is_none(), "{low:?}");
+    assert!(
+        energy(&top, "shot_kicker").is_none() && energy(&top, "shot_key").is_none(),
+        "{top:?}"
+    );
+    let (_, low) = lights(
+        &format!("{PHONE}shot(\"hero_dark\", subject=body, balance=\"low key\")\n"),
+        false,
+    );
+    assert!(
+        energy(&low, "shot_side").unwrap() > 0.0 && energy(&low, "shot_over").is_none(),
+        "{low:?}"
+    );
 
     // The capture has every light at its preset power and ignores balance=.
-    let (s, cap) = lights(&format!("{PHONE}shot(\"hero_dark\", subject=body, balance=\"top\")\n"), true);
+    let (s, cap) = lights(
+        &format!("{PHONE}shot(\"hero_dark\", subject=body, balance=\"top\")\n"),
+        true,
+    );
     assert!((energy(&cap, "shot_key").unwrap() - key).abs() < 1e-3 * key, "{cap:?}");
     assert!(
         energy(&cap, "shot_over").unwrap() > 0.0
@@ -55,7 +78,10 @@ fn the_overhead_light_is_only_there_when_a_balance_or_a_capture_asks() {
 
 #[test]
 fn a_warm_balance_tints_without_colours_above_one() {
-    let (_, warm) = lights(&format!("{PHONE}shot(\"hero_dark\", subject=body, balance=\"warm\")\n"), false);
+    let (_, warm) = lights(
+        &format!("{PHONE}shot(\"hero_dark\", subject=body, balance=\"warm\")\n"),
+        false,
+    );
     let key = warm.iter().find(|x| x.0 == "shot_key").unwrap();
     assert!(key.2[0] > key.2[2] && key.2.iter().all(|c| *c <= 1.0), "{key:?}");
 }
@@ -66,7 +92,10 @@ fn balance_names_are_forgiving_and_unknown_ones_list_the_rest() {
     assert_eq!(shot::balance("rim").unwrap().name, "edges");
     let mut s = SceneSession::new();
     let e = s
-        .eval_script(&format!("{PHONE}shot(\"hero_dark\", subject=body, balance=\"sunset\")\n"), true)
+        .eval_script(
+            &format!("{PHONE}shot(\"hero_dark\", subject=body, balance=\"sunset\")\n"),
+            true,
+        )
         .unwrap_err();
     assert!(e.contains("balance") && e.contains("top"), "{e}");
 }
