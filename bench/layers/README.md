@@ -13,7 +13,7 @@ python3 -m unittest discover -s bench/layers
 python3 bench/layers/run.py target/layers.blend target/layers-smoke --height 108 --spp 64 --reference
 ```
 
-`run.py` 在每次实际捕获、追踪、基准渲染前获取共享锁，结束后释放。同一工作树的两次获取之间至少间隔 30 秒。默认分阶段取锁。很短的单场景回归可以直接用同一工作树的 `bench/layers/lock.sh python3 bench/layers/run.py ...` 包住整组，入口会检查父进程是否同时持有本地和共享锁。只读检查和离线评分不需要渲染锁。为单个工作树保留可用空间，渲染每层后可用 `--discard-geometry` 删除这次捕获的几何和纹理输入，保留原始浮点通道、描述和日志。默认读取项目的当前帧、当前场景、启用的所有图层和分辨率。缩小分辨率、样本预算和种子须与对照一致。
+`run.py` 对单个渲染层的捕获和追踪使用一次共享锁，追踪完成立即释放。Cycles 基准单独取锁。同一工作树的两次获取之间至少间隔 30 秒。默认逐层取锁。很短的单场景回归可以直接用同一工作树的 `bench/layers/lock.sh python3 bench/layers/run.py ...` 包住整组，入口会检查父进程是否同时持有本地和共享锁。只读检查和离线评分不需要渲染锁。为单个工作树保留可用空间，渲染每层后可用 `--discard-geometry` 删除这次捕获的几何和纹理输入，保留原始浮点通道、描述和日志。默认读取项目的当前帧、当前场景、启用的所有图层和分辨率。缩小分辨率、样本预算和种子须与对照一致。
 
 - `--inspect` 只输出图层、集合、通道、合成节点、连线及组内参数。把多个 `项目名=graph.json路径` 参数交给 `inventory.py --out frequency.csv`，按节点实例数排序。组按出现次数展开，忽略 Frame，关闭合成的工程记零。随机图只用于检查节点连接能否执行。
 - `--all-passes` 额外导出内部诊断通道。运动向量、AO 和 Cryptomatte 仍依赖项目开关。默认只写实际请求的通道及 Combined。
@@ -26,6 +26,8 @@ python3 bench/layers/run.py target/layers.blend target/layers-smoke --height 108
 
 1. Blender 负责反序列化及 RENDER 求值。每层独立快照，按层级排除、材质覆盖、holdout、indirect only 和接收者链接生成元数据。原材质线保留节点编译、未照明材质贴片和环境图捕获。超出现有 NumPy 求值范围的对象空间位移在脱离渲染回调后用几何节点计算高度，再更新实际顶点及法线。参考渲染不参与这些步骤。
 2. Rust 的 `PreparedMetalStill::render_layer` 输出固定采样、未降噪的线性 NBF2。每个光照贡献在钳制后记录，直接光按 BSDF 分量拆分。首个采样保存深度、索引和刚体运动投影。Cryptomatte 先在 Metal 累积有限个 ID 与覆盖率，再在 EXR 写出时做哈希和 manifest。溢出量见 `layer-report.json`。物体和材质跟随几何块，独立于光源分组。
+
+   对六面凸盒中的纯自发光体积，捕获物体空间 XY 的标量强度和世界坐标裁剪平面。常数强度解析积分，二维纹理从 256 × 256 个材质取样点插值，沿每段光线最多 64 次中点积分。相机和间接光分别决定可见性，允许多盒重叠。此路径没有读取任何参考图。镜头前的贴图若使用 Window，则由当前受光点坐标、透视相机和画幅偏移计算。
 3. `film.py` 解调颜色、展开通道并写 EXR。`composite.py` 用 NumPy、SciPy 和 Pillow 在 CPU 上计算预乘线性 RGBA。只请求通往活动输出的节点，遇到不支持的运算报错。没有调用 Blender 合成器求取新图像。当前入口不在公用 CLI、交互式视口或动画队列中。
 4. `--reference` 在新图像落盘之后另开 Cycles CPU 渲染，同样的图幅与采样预算，关闭自适应、降噪、序列编辑器与文件写出节点。保存原始多层 EXR、最终单图和配置。可单独运行 `python3 bench/layers/compare.py 输出/reference 输出/neo.exr`。省略第二个路径时只测同输入合成。支持 Blender 单部分及多部分 EXR。
 5. `Composite.native` 比较原生完整图链与 Blender 最终结果。`Composite.same-input` 只把 Cycles 各原始层给独立合成器，隔离合成误差。NRMSE 为线性通道 RMSE 除以参考 RMS，参考全黑时留空。单列 alpha、RGB、深度覆盖和相交前景。Cryptomatte 以权重和按位 ID 分开计分，另按 ID 校齐后计算每像素遮罩权重差绝对值之和。比较图从左至右为原生、Blender、全链路差异、相同输入的独立合成、合成差异。两张差异图在线性域放大 4 倍。`layers.png` 按启用顺序展示各层的 Combined、RGB 和 Alpha 差异。相同编号种子不保证不同引擎的采样位置相同。比较图仅作观察，按 sRGB 显示，数字直接从浮点图算出。

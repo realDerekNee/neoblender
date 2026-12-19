@@ -98,6 +98,10 @@ class LayerCapture:
                     holdout |= any(l.from_node.type == "HOLDOUT" for l in node.inputs["Surface"].links)
         hidden = not o.visible_camera or original.indirect_only_get(view_layer=self.layer)
         flags = int(holdout) | (int(hidden) << 1) | (int(original.is_shadow_catcher) << 2)
+        if o.visible_camera and not (
+            o.visible_diffuse or o.visible_glossy or o.visible_transmission or o.visible_shadow
+        ):
+            flags |= 8
         record = {
             "ids": [
                 self.identity(0, name),

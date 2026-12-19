@@ -104,8 +104,25 @@ def render(folder, spp, seed):
     }
     log = checked([BINARY, json.dumps(job)], folder / "metal.log", True, env)
     (result,) = [json.loads(line[7:]) for line in log.splitlines() if line.startswith("RESULT ")]
-    if result != {"device": "metal", "view_layer": spec["view_layer"], "samples": spp}:
+    expected = {"device": "metal", "view_layer": spec["view_layer"], "samples": spp}
+    if spec.get("emissive_fields"):
+        expected["emissive_fields"] = len(spec["emissive_fields"])
+    if result != expected:
         raise RuntimeError(f"unexpected render {result}")
+
+
+def render_one(src, job, spp, seed):
+    """Do capture and tracing under a single lease, before CPU assembly."""
+    d = Path(job["out"])
+    if parent_has_lease():
+        blender(src, PROD / "capture.py", json.dumps(job), d / "capture.log", True)
+        render(d, spp, seed)
+    else:
+        checked(
+            [sys.executable, HERE / "one_layer.py", src, json.dumps(job), str(spp), str(seed)],
+            d / "worker.log",
+            True,
+        )
 
 
 def assemble(folder, graph, layers, all_passes=False):
@@ -121,6 +138,10 @@ def assemble(folder, graph, layers, all_passes=False):
             approximated=sum(bool(a.get("approximations")) for a in audit.values()),
             notes=spec["notes"],
             baked_tiles=spec["tiles"],
+            emission_fields=[
+                {k: x[k] for k in ("name", "side", "mask")} for x in spec.get("emissive_fields", [])
+            ],
+            displacement_fields=spec.get("displacement_fields", 0),
         )
         if not all_passes:
             values, meta = requested_passes(row, values, meta)
@@ -199,9 +220,12 @@ def main():
             "view_layer": row["name"],
             "instances": not a.expand_instances,
         }
-        blender(src, PROD / "capture.py", json.dumps(job), d / "capture.log", True)
-        render(d, a.spp, a.seed)
+        render_one(src, job, a.spp, a.seed)
         if a.discard_geometry:
+            # Keep scratch until the film has been validated and can be reopened.
+            _, _, verified = develop(d)
+            if verified["spp"] != a.spp:
+                raise ValueError("wrong sample count")
             for pattern in (
                 "geometry.bin",
                 "instances.bin",
@@ -210,6 +234,7 @@ def main():
                 "curves.bin",
                 "node*.rgba",
                 "attr*.bin",
+                "emission*.bin",
                 "tiles*.tga",
                 "map*.png",
             ):

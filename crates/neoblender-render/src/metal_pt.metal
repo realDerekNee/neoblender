@@ -3326,6 +3326,56 @@ inline float3 medium_light(thread const Accels &accel, thread const Ctx &c, thre
 }
 #endif
 
+// The field is defined in local XY. Only the two-dimensional strength
+// texture is tabulated. Extents and path integration stay in world space.
+inline float emission_lookup(device const float4 *values, uint n, float2 uv) {
+    float2 xy=saturate(uv)*float(n-1u);
+    uint2 p=min(uint2(xy),uint2(n-2u));
+    float2 f=xy-float2(p);
+    uint i=p.x+n*p.y, j=i+n;
+    return mix(mix(values[i/4u][i%4u],values[(i+1u)/4u][(i+1u)%4u],f.x),
+               mix(values[j/4u][j%4u],values[(j+1u)/4u][(j+1u)%4u],f.x),f.y);
+}
+
+inline float3 integrate_emission(thread const Ctx &c, uint table, float3 o, float3 d, float end, bool camera) {
+    float3 result=0.f;
+    uint count=uint(c.film_rows[table].x);
+    device const float4 *record=c.film_rows+table+1u;
+    for(uint i=0;i<count;++i) {
+        uint flags=uint(record[0].w), side=flags>>2;
+        if (flags & (camera?1u:2u)) {
+            float lo=0.f, hi=end;
+            for (uint k=1u;k<=6u;++k) {
+                float4 boundary=record[k];
+                float b=dot(boundary.xyz,o)+boundary.w;
+                float a=dot(boundary.xyz,d);
+                if (abs(a)<1.e-10f) {
+                    if (b>0.f) hi=-1.f;
+                } else if (a>0.f) hi=min(hi,-b/a);
+                else lo=max(lo,-b/a);
+            }
+            if (hi>lo && isfinite(hi)) {
+                float strength=1.f;
+                if(side) {
+                    float2 start=float2(dot(record[7],float4(o,1.f)),dot(record[8],float4(o,1.f)));
+                    float2 step=float2(dot(record[7].xyz,d),dot(record[8].xyz,d));
+                    uint samples=clamp(uint(ceil(length(step)*(hi-lo)*float(side))),1u,64u);
+                    strength=0.f;
+                    for(uint k=0;k<samples;++k) {
+                        float t=mix(lo,hi,(float(k)+.5f)/float(samples));
+                        strength+=emission_lookup(record+9u,side,start+t*step);
+                    }
+                    strength/=float(samples);
+                }
+                result+=record[0].xyz*(strength*(hi-lo));
+            }
+        }
+        record+=9u+side*side/4u;
+    }
+    return result;
+}
+
+
 inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread PathState &st, thread Sampler &s, float4 incident=float4(0)) {
     if (st.guard >= 64) return false;
     st.guard += 1;
@@ -3375,6 +3425,16 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
             if (t<t_geo) { t_geo=t; h.hit=false; }
         }
 
+        if(layer_film(c)) {
+            uint fields=uint(c.film_rows[0].w)>>4;
+            if(fields) {
+                float3 emitted=integrate_emission(c,fields,o,d,t_geo,st.camera_ray);
+                if(!is_zero(emitted)) {
+                    float3 add=accumulate(c,1u,st.L,st.tp*emitted,int(st.bounce)-1);
+                    path_add(c,st,add,1u);
+                }
+            }
+        }
 #ifdef NB_NODES
         if(st.medium!=0xffffffffu && isfinite(t_geo)){
             NodeMedium med=node_medium(c.objinv+st.medium,st.camera_ray);
@@ -3395,7 +3455,7 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
                     // A phase-sampled direction has phase/pdf = 1. Each new
                     // distance is a truncated exponential on the segment before
                     // the next boundary. Only homogeneous medium paths here.
-                    uint extra=min(P.max_bounce,uint(c.film_rows[0].w));
+                    uint extra=min(P.max_bounce,uint(c.film_rows[0].w)&15u);
                     float3 dir=d;
                     for(uint event=0;event<extra;++event){
                         float4 turn=next4(s,c.sobol);
@@ -3535,7 +3595,7 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
         if (layer_film(c) && !fiber) {
             identity=c.film_rows[1u+2u*tri.obj];
             metadata=c.film_rows[2u+2u*tri.obj];
-            if (st.camera_ray && (uint(identity.w)&2u)) {
+            if (uint(identity.w)&(st.camera_ray?2u:8u)) {
                 st.o=p; st.skip_tri=h.tri; st.path_len+=h.t;
                 return true;
             }

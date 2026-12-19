@@ -35,6 +35,7 @@ dependencies = sorted(set(bpy.utils.blend_paths(absolute=True, packed=False)))
 load_ms = (time.time_ns() - int(os.environ["NB_BENCH_LAUNCH_NS"])) / 1.0e6
 materials = Materials()
 height_queue = []
+emission_queue = []
 blocks, lights, profiles, notes = [], [], [], []
 result = dict(
     width=r.resolution_x,
@@ -315,7 +316,7 @@ def geometry(f, o, m, mesh, shared=None, attributes=None, rand=0.0):
             and not o.visible_diffuse
             and not o.visible_transmission
             and o.visible_camera
-            and o.visible_glossy
+            and (o.visible_glossy or layer_capture is not None)
         )
         variant = None
         if (
@@ -414,14 +415,23 @@ class Capture(bpy.types.RenderEngine):
                     elif o.type == "CURVES":
                         curves(o, m)
                     elif o.type in ("MESH", "CURVE", "SURFACE", "FONT", "META"):
+                        if layer_capture and not i.is_instance and o.type == "MESH" and len(o.data.vertices) == 8:
+                            import emissive_fields
+
+                            if emissive_fields.capture(o, m, layer_capture.layer, emission_queue):
+                                continue
                         if not o.visible_shadow and (not o.visible_camera or not o.visible_diffuse):
                             if (
                                 not o.visible_diffuse
                                 and not o.visible_transmission
                                 and o.visible_camera
-                                and o.visible_glossy
+                                and (o.visible_glossy or layer_capture is not None)
                             ):
-                                notes.append([o.name, "camera + glossy pane"])
+                                if layer_capture and not o.visible_glossy and o.original.indirect_only_get(
+                                    view_layer=layer_capture.layer
+                                ):
+                                    continue
+                                notes.append([o.name, "camera + glossy pane" if o.visible_glossy else "camera only"])
                             else:
                                 notes.append([o.name, "ray-selective pane omitted"])
                                 continue
@@ -538,6 +548,10 @@ if "error" in result or not result["triangles"]:
     raise RuntimeError(result.get("error", "empty capture"))
 if layer_capture:
     layer_capture.finish()
+    if emission_queue:
+        import emissive_fields
+
+        emissive_fields.finish(emission_queue, result, out)
     if height_queue:
         import height_fields
 

@@ -11,6 +11,7 @@ pub struct LayerObject {
     pub holdout: bool,
     pub indirect_only: bool,
     pub catcher: bool,
+    pub camera_only: bool,
     pub excluded_lights: u32,
 }
 
@@ -22,9 +23,20 @@ pub struct LayerSettings {
     pub ao_distance: f32,
     /// Additional homogeneous medium events after the first sampled point.
     pub volume_bounces: u32,
+    pub emissive_fields: Vec<EmissionField>,
     /// Half-open ranges of mesh indices in the prepared scene.
     pub assets: Vec<[u32; 2]>,
     pub instances: Vec<LayerInstance>,
+}
+
+/// Emission per unit world distance inside a convex, zero-extinction medium.
+pub struct EmissionField {
+    pub planes: [[f32; 4]; 6],
+    pub uv: [[f32; 4]; 2],
+    pub rgb: [f32; 3],
+    pub mask: u32,
+    pub side: usize,
+    pub strength: Vec<f32>,
 }
 
 pub struct LayerInstance {
@@ -66,7 +78,10 @@ impl crate::lightmix::GroupPlan {
                 return Err("identity not representable in float32".into());
             }
             let [a, b, c] = o.ids.map(|id| id as f32);
-            let flags = o.holdout as u32 | ((o.indirect_only as u32) << 1) | ((o.catcher as u32) << 2);
+            let flags = o.holdout as u32
+                | ((o.indirect_only as u32) << 1)
+                | ((o.catcher as u32) << 2)
+                | ((o.camera_only as u32) << 3);
             rows.push([a, b, c, flags as f32]);
             rows.push([
                 (o.excluded_lights & 65535) as f32,
@@ -74,6 +89,35 @@ impl crate::lightmix::GroupPlan {
                 o.indices[0] as f32,
                 o.indices[1] as f32,
             ]);
+        }
+        if !settings.emissive_fields.is_empty() {
+            // Low four bits still hold the multiple scattering budget.
+            if rows.len() >= (1 << 20) || settings.emissive_fields.len() > 64 {
+                return Err("emissive field table too large".into());
+            }
+            rows[0][3] += (rows.len() * 16) as f32;
+            rows.push([settings.emissive_fields.len() as f32, 0., 0., 0.]);
+            for f in &settings.emissive_fields {
+                if f.side > 512
+                    || f.side % 2 != 0
+                    || f.side * f.side != f.strength.len()
+                    || !(1..=3).contains(&f.mask)
+                    || !f
+                        .planes
+                        .iter()
+                        .chain(&f.uv)
+                        .flatten()
+                        .chain(&f.rgb)
+                        .chain(&f.strength)
+                        .all(|v| v.is_finite())
+                {
+                    return Err("invalid emission volume".into());
+                }
+                rows.push([f.rgb[0], f.rgb[1], f.rgb[2], (f.side * 4 + f.mask as usize) as f32]);
+                rows.extend(f.planes);
+                rows.extend(f.uv);
+                rows.extend(f.strength.chunks_exact(4).map(|v| [v[0], v[1], v[2], v[3]]));
+            }
         }
         Ok(Self {
             names: vec![String::new(); BASE_PLANES + 3 * crypto_depth],
@@ -173,6 +217,38 @@ impl PreparedMetalStill<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn emission_fields_reject_incompatible_grids() {
+        let o = LayerObject {
+            camera_only: true,
+            ..Default::default()
+        };
+        let mut settings = LayerSettings {
+            volume_bounces: 2,
+            emissive_fields: vec![EmissionField {
+                planes: [[1., 0., 0., 1.]; 6],
+                uv: [[0.; 4]; 2],
+                rgb: [1., 0.5, 0.25],
+                mask: 1,
+                side: 2,
+                strength: vec![0., 1., 2., 3.],
+            }],
+            ..Default::default()
+        };
+        let build = |s| crate::lightmix::GroupPlan::film(&[o], &[], s);
+        let p = build(&settings).unwrap();
+        assert_eq!(p.film_rows[0][3], 50.);
+        assert_eq!(p.film_rows[1][3], 8.);
+        assert_eq!(p.film_rows[3][0], 1.);
+        assert_eq!(p.film_rows[4], [1., 0.5, 0.25, 9.]);
+        assert_eq!(p.film_rows[13], [0., 1., 2., 3.]);
+        settings.emissive_fields[0].side = 3;
+        assert!(build(&settings).is_err());
+        settings.emissive_fields[0].side = 2;
+        settings.emissive_fields[0].strength[2] = f32::NAN;
+        assert!(build(&settings).is_err());
+    }
+
     #[test]
     fn layer_layout_and_high_bit_are_exact() {
         let o = LayerObject {

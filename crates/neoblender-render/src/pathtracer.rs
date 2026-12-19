@@ -3364,7 +3364,7 @@ fn apply_still_look(
 mod prepared;
 #[cfg(target_os = "macos")]
 pub use prepared::{
-    AreaProfile, LayerFilm, LayerInstance, LayerObject, LayerSettings, PreparedMetalStill, ScatterProfile, StillFilter, StillLimits, VoronoiSurface,
+    AreaProfile, EmissionField, LayerFilm, LayerInstance, LayerObject, LayerSettings, PreparedMetalStill, ScatterProfile, StillFilter, StillLimits, VoronoiSurface,
 };
 
 fn prepare_still(

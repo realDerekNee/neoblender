@@ -62,7 +62,7 @@ pub fn layer(
     spec: &Value,
     out: &Path,
 ) {
-    use neoblender_render::pathtracer::{LayerInstance, LayerObject, LayerSettings};
+    use neoblender_render::pathtracer::{EmissionField, LayerInstance, LayerObject, LayerSettings};
     use std::io::{BufReader, Read};
     use std::io::{BufWriter, Write};
     let mut objects = vec![];
@@ -78,6 +78,7 @@ pub fn layer(
             holdout: flags & 1 != 0,
             indirect_only: flags & 2 != 0,
             catcher: flags & 4 != 0,
+            camera_only: flags & 8 != 0,
             excluded_lights: serde_json::from_value(row["deny"].clone()).unwrap(),
         };
         let count = block[1].as_u64().unwrap().div_ceil(65536);
@@ -85,6 +86,28 @@ pub fn layer(
         offsets.push(objects.len() as u32);
     }
     let links: Vec<u32> = serde_json::from_value(spec["link_bits"].clone()).unwrap();
+    let mut emissive_fields = Vec::new();
+    if let Some(fields) = spec["emissive_fields"].as_array() {
+        assert!(fields.len() <= 64);
+        for (i, field) in fields.iter().enumerate() {
+            let side = field["side"].as_u64().unwrap() as usize;
+            assert!(side <= 512);
+            let mut strength = Vec::new();
+            if side != 0 {
+                let data = fs::read(out.join(format!("emission{i}.bin"))).unwrap();
+                assert_eq!(data.len(), side * side * 4);
+                strength.extend(data.chunks_exact(4).map(|b| f32::from_le_bytes(b.try_into().unwrap())));
+            }
+            emissive_fields.push(EmissionField {
+                planes: serde_json::from_value(field["planes"].clone()).unwrap(),
+                uv: serde_json::from_value(field["uv"].clone()).unwrap(),
+                rgb: serde_json::from_value(field["rgb"].clone()).unwrap(),
+                mask: serde_json::from_value(field["mask"].clone()).unwrap(),
+                side,
+                strength,
+            });
+        }
+    }
     let mut assets = Vec::new();
     let mut instances = Vec::new();
     let n = spec["extra_instances"].as_u64().unwrap_or(0);
@@ -109,6 +132,7 @@ pub fn layer(
             instances.push(LayerInstance { asset, transform });
         }
     }
+    let field_count = emissive_fields.len();
     let film = still
         .render_layer(
             opts.samples,
@@ -119,6 +143,7 @@ pub fn layer(
                 crypto_depth: spec["crypto_depth"].as_u64().unwrap_or(0) as usize,
                 transparent: spec["film_transparent"] == true,
                 volume_bounces: spec["volume_bounces"].as_u64().unwrap_or(0).min(8) as u32,
+                emissive_fields,
                 assets,
                 instances,
                 ao_distance: spec["ao_distance"].as_f64().unwrap_or(0.) as f32,
@@ -143,8 +168,9 @@ pub fn layer(
     }
     f.flush().unwrap();
     fs::rename(tmp, out.join("layer.nbf")).unwrap();
-    println!(
-        "RESULT {}",
-        serde_json::json!({"device":"metal","view_layer": spec["view_layer"], "samples":opts.samples})
-    );
+    let mut result = serde_json::json!({"device":"metal","view_layer": spec["view_layer"], "samples":opts.samples});
+    if field_count != 0 {
+        result["emissive_fields"] = serde_json::json!(field_count);
+    }
+    println!("RESULT {result}");
 }

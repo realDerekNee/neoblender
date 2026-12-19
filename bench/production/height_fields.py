@@ -117,7 +117,7 @@ def leaves(node):
     return sorted(found)
 
 
-def geometry_field(mat, fields):
+def geometry_field(mat, fields, strength=None):
     tree = bpy.data.node_groups.new("Displacement capture", "GeometryNodeTree")
     nodes = tree.nodes
     tree.interface.new_socket(name="Geometry", in_out="INPUT", socket_type="NodeSocketGeometry")
@@ -168,6 +168,19 @@ def geometry_field(mat, fields):
         if n.type == "REROUTE":
             wire(n.inputs[0], dst, groups)
             return
+        if n.type == "MAPPING":
+            require(
+                n.vector_type == "POINT"
+                and not n.inputs["Rotation"].is_linked
+                and not any(n.inputs["Rotation"].default_value),
+                "rotated field mapping",
+            )
+            x = nodes.new("ShaderNodeVectorMath")
+            x.operation = "MULTIPLY_ADD"
+            for i, key in enumerate(("Vector", "Scale", "Location")):
+                wire(n.inputs[key], x.inputs[i], groups)
+            tree.links.new(x.outputs[0], dst)
+            return
         key = (groups, n)
         if key not in memo:
             require(n.bl_idname.startswith("ShaderNode"), "invalid field operator")
@@ -191,6 +204,7 @@ def geometry_field(mat, fields):
                 "invert",
                 "noise_dimensions",
                 "noise_type",
+                "vector_type",
                 "normalize",
                 "voronoi_dimensions",
                 "feature",
@@ -215,6 +229,10 @@ def geometry_field(mat, fields):
                 if s.enabled:
                     wire(s, x.inputs[i], groups)
         tree.links.new(memo[key].outputs[index], dst)
+
+    if strength is not None:
+        wire(strength, store.inputs["Value"])
+        return tree
 
     subtract = nodes.new("ShaderNodeMath")
     subtract.operation = "SUBTRACT"
