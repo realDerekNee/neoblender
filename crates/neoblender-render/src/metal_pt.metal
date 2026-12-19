@@ -818,6 +818,7 @@ struct Lobe { uint kind; float alpha; float eta; float sw; float3 n; float3 tint
     float3 spec = float3(1);
     bool multiple = true;
 #endif
+    float source_glass_alpha = 0.f;
 };
 struct Closure {
     device const float *tab;
@@ -950,6 +951,7 @@ inline Closure build_closure(device const MatG &m, device const float *tab, floa
         float refl = mix(f0_from_ior(ior), 1.0f, tab_s_ior(tab, alpha0, mu, max(ior, 1.0f / ior)));
         float alb = refl + (1.0f - refl) * avg3(tint_t);
         Lobe l; l.kind = K_GLASS; l.n = sn; l.alpha = max(alpha0, blur); l.eta = eta; l.tint = tint_t;
+        l.source_glass_alpha = alpha0;
         l.weight = tw; l.sw = avg3(tw) * alb;
         push_lobe(c, l, tw * alb, alpha0, want_aov, aov);
         w *= (1.0f - trans);
@@ -1246,8 +1248,9 @@ inline float2 residual_energy(device const float *tab, thread const Lobe &l, flo
 #ifdef NB_NODES
     if (l.kind == K_GLASS && !l.multiple) return float2(0);
 #endif
-    if (l.kind == K_DIFFUSE || l.kind > K_GLASS || l.alpha <= 1.e-4f || (l.kind == K_GLASS && l.eta == 1.f)) return float2(0);
-    float2 ee = l.kind == K_GLASS ? tab_glass_e(tab, l.alpha, mu, l.eta) : tab_e(tab, l.alpha, mu);
+    float alpha = l.kind == K_GLASS ? l.source_glass_alpha : l.alpha;
+    if (l.kind == K_DIFFUSE || l.kind > K_GLASS || alpha <= 1.e-4f || (l.kind == K_GLASS && l.eta == 1.f)) return float2(0);
+    float2 ee = l.kind == K_GLASS ? tab_glass_e(tab, alpha, mu, l.eta) : tab_e(tab, alpha, mu);
     return max(1.f - ee, float2(0));
 }
 

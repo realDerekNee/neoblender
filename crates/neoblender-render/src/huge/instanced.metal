@@ -3,7 +3,7 @@
 using SceneAS=instance_acceleration_structure;
 using ProjectHit=intersection_result<triangle_data,instancing,curve_data>;
 struct Batch{uint w,h,sample,spp,seed,lights,pad0,pad1;};
-struct ProjectMesh{uint base,count,stride,channel,program,flags,indices,mat;};
+struct ProjectMesh{uint base,count,stride,channel,program,flags,indices,rootUV;};
 struct ProjectPlacement{packed_float3 x,y,z,offset;float mesh,mask,random,pad;};
 struct Corner{packed_float3 p,n;float2 uv;};
 struct LampData{float4 center,x,y,z,power,weights;};
@@ -72,7 +72,7 @@ __attribute__((always_inline)) inline NodePoint project_point(thread const Scene
         q.b=cross(q.n,tangent);q.t=tangent;
         float4 root=b.roots[2u*(mesh.channel+strand)];
         q.uv=root.xy;
-        q.strandColor=b.roots[2u*(mesh.channel+strand)+1u];
+        q.strandColor=mesh.rootUV?float4(root.xy,0,1):b.roots[2u*(mesh.channel+strand)+1u];
         q.strand=float4(mix(b.arcs[k],b.arcs[k+1],t),root.z,max(0.f,2.f*point.w),to_unit(hash_u32(uint(root.w))));
         return q;
     }
@@ -136,7 +136,7 @@ __attribute__((noinline)) float3 transmit_scene(SceneAS as,thread const SceneBuf
         auto hit=intersect_scene(as,r,16u);
         if(hit.type==intersection_type::none)return vis*exp(-loss*min(1.e4f,r.max_distance-at));
         auto mesh=shape(b,hit);
-        if(!mesh.flags)return 0.f;
+        if(!mesh.flags||(mesh.flags&4u))return 0.f;
         NodeRay info={};info.flags=2u;
         auto q=project_point(b,hit,r,info,window);
         device const float4 *g=b.programs+mesh.program;
@@ -343,19 +343,20 @@ kernel void trace_instanced(SceneAS as [[buffer(0)]],constant Batch &batch [[buf
         device const float4 *roots [[buffer(8)]],device const float *arcs [[buffer(9)]],
         device const float4 *channels [[buffer(10)]],device const float4 *programs [[buffer(11)]],
         device const float *tables [[buffer(12)]],device Frame *film [[buffer(13)]],
-        uint2 xy [[thread_position_in_grid]]){
+        constant uint *net [[buffer(14)]], uint2 xy [[thread_position_in_grid]]){
     SceneBuffers b={cam,lamps,geo,instances,corners,points,roots,arcs,channels,programs,tables};
     uint index=xy.y*batch.w+xy.x;
     Frame sum={};
     if(batch.sample>0u)sum=film[index];
     uint pixel=hash_u32(index^hash_u32(batch.seed));
     uint seed=hash_u32(pixel^hash_u32(batch.sample+1u));
-    float2 jitter=fract(float2(to_unit(hash_u32(pixel)),to_unit(hash_u32(pixel+3u)))+
-                        float2(float(batch.sample)/float(batch.spp),float(reverse_bits(batch.sample))*0x1p-32f));
+    Sampler stream=sampler_new(xy.x,xy.y,batch.seed,batch.sample);
+    float4 cameraSample=next4(stream,net);
+    float2 jitter=cameraSample.xy;
     float2 window=(float2(xy)+.5f+cam[7].w*float2(bh_offset(jitter.x),bh_offset(jitter.y)))/float2(batch.w,batch.h);
     window.y=1.f-window.y;
     float2 plane=mix(cam[4].xy,cam[4].zw,window);
-    float2 lens=pupil(pair_sample(seed),cam[9])*cam[2].w;
+    float2 lens=pupil(cameraSample.zw,cam[9])*cam[2].w;
     lens.x*=cam[9].z;
     float3 delta=cam[2].xyz*lens.x+cam[3].xyz*lens.y;
     float3 d=normalize(cam[1].xyz+plane.x*cam[2].xyz+plane.y*cam[3].xyz-delta/max(.0001f,cam[1].w));
@@ -387,6 +388,7 @@ kernel void trace_instanced(SceneAS as [[buffer(0)]],constant Batch &batch [[buf
         }
         auto mesh=shape(b,h);
         auto q=project_point(b,h,r,info,window);
+        q.allowCaustics=mask==2u?cam[8].zw:float2(1);
         if(any(glow!=0.f))L+=tp*glow*h.distance;
         if(medium!=0xffffffffu){
             // Sample a distance in a medium with constant extinction but a
@@ -403,7 +405,7 @@ kernel void trace_instanced(SceneAS as [[buffer(0)]],constant Batch &batch [[buf
                     vol.localPosition=transpose(covectors(float3x3(float3(place.x),float3(place.y),float3(place.z))))*(p-float3(place.offset));
                     device const float4 *leaf=node_eval(programs+shell.program,vol,regs);
                     float3 albedo=max(0.f,regs[uint(leaf[1].y)].xyz);
-                    SampledLamp lamp=draw_lamp(b,batch.lights,p,quad_sample(seed).xyz);
+                    SampledLamp lamp=draw_lamp(b,batch.lights,p,next4(stream,net).xyz);
                     if(maxc(lamp.le)>0){
                         float3 vis=visibility(as,b,p,lamp.dir,lamp,window);
                         L+=clipped(tp*albedo*lamp.le*vis*(.25f*INV_PI_F),limit);
@@ -446,7 +448,7 @@ kernel void trace_instanced(SceneAS as [[buffer(0)]],constant Batch &batch [[buf
             emission=tp*cl.emission;
             if(cam[5].w>0.f){
                 float3 x,y;make_frame(n,x,y);
-                float2 v=pair_sample(seed);
+                float2 v=next4(stream,net).xy;
                 float3 dir=to_world(sample_cos_hemisphere(v.x,v.y),x,y,n);
                 float3 visible=transmit_scene(as,b,ray(surface_offset(p,ng,dir),dir,0.f,cam[9].x),window);
                 ao=visible;
@@ -474,7 +476,7 @@ kernel void trace_instanced(SceneAS as [[buffer(0)]],constant Batch &batch [[buf
             }
         }
         if(maxc(tp)<=0.f||cl.sw_sum<=0.f)break;
-        SampledLamp lamp=draw_lamp(b,batch.lights,p,quad_sample(seed).xyz);
+        SampledLamp lamp=draw_lamp(b,batch.lights,p,next4(stream,net).xyz);
         if(maxc(lamp.le)>0.f){
             float4 eval=visible_bsdf(cl,wi,lamp.dir,lamp.mask);
             float3 bsdf=eval.xyz;
@@ -486,7 +488,7 @@ kernel void trace_instanced(SceneAS as [[buffer(0)]],constant Batch &batch [[buf
         }
         if(info.depth.x>=uint(cam[6].x))break;
         float3 wo,f;uint label;float pdf;
-        float4 u=quad_sample(seed);
+        float4 u=next4(stream,net);
         if(!sample_closure(ctx,cl,wi,u,p,float4(0),wo,f,pdf,label))break;
         previousPdf=pdf;previousP=p;previousTotal=lamp.total;
         tp*=f/pdf;

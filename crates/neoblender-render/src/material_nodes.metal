@@ -401,7 +401,7 @@ struct NodeRay {
 struct NodePoint {
 #ifdef NB_INSTANCED
     float3 localPosition, fiberTangent, emitter;
-    float2 window;
+    float2 window,allowCaustics;
     float4 strand, strandColor;
     float random;
     float3x3 normalToWorld;
@@ -1047,11 +1047,13 @@ inline Closure node_surface(thread const Ctx &ctx, uint tri, float u, float v, f
         }
 #ifdef NB_INSTANCED
         if(kind==14u){
-            float3 axis=is_zero(NODE_RGB(2))?q.fiberTangent:safe_normalize(NODE_RGB(2));
+            bool fallback=is_zero(NODE_RGB(2));
+            float3 axis=fallback?(q.channelStride?q.b:q.fiberTangent):safe_normalize(NODE_RGB(2));
+            float offset=fallback&&q.channelStride?0.f:-NODE_F(5);
             float3 reflectance=w*base;
             float azimuth=clamp(NODE_F(4),.001f,1.f)*(multi?-1.f:1.f);
             node_push(cl,aov,want,K_FIBER,axis,reflectance,reflectance,clamp(rough,.001f,1.f),azimuth,
-                      float3(NODE_F(5),0,0),0.f,0.f,1.f);
+                      float3(offset,0,0),0.f,0.f,1.f);
             continue;
         }
 #endif
@@ -1084,7 +1086,12 @@ inline Closure node_surface(thread const Ctx &ctx, uint tri, float u, float v, f
             }
         }
         float coat = max(NODE_F(8), 0.f);
-        if (coat > WEIGHT_CUTOFF) {
+#ifdef NB_INSTANCED
+        bool reflective=q.allowCaustics.x>0.f, refractive=q.allowCaustics.y>0.f;
+#else
+        bool reflective=true, refractive=true;
+#endif
+        if (reflective && coat > WEIGHT_CUTOFF) {
             float cr = saturate(NODE_F(9)), ca = cr * cr, ce = max(1.f, NODE_F(10)), mu = saturate(dot(cn, wi));
             float albedo = mix(f0_from_ior(ce), 1.f, tab_s_ior(tab, ca, mu, ce));
             float3 em = energy_multiplier(tab, ca, mu, float3(fresnel_dielectric_fss(ce)));
@@ -1118,7 +1125,7 @@ inline Closure node_surface(thread const Ctx &ctx, uint tri, float u, float v, f
             float3 fss = kind == 2u ? cb : mix(cb, float3(1), 1.f / 21.f);
             float3 em = multi && !NB_REF ? energy_multiplier(tab, alpha, mu, fss) : float3(1);
             float3 alb = kind == 2u ? cb : mix(cb, float3(1), pow(1.f - mu, 5.f));
-            node_push(cl, aov, want, K_METAL, sn, w * metal * em, w * metal * alb, ax, kind == 2u ? -1.f : 1.f, cb,
+            if(reflective) node_push(cl, aov, want, K_METAL, sn, w * metal * em, w * metal * alb, ax, kind == 2u ? -1.f : 1.f, cb,
                       axis, film, spec);
             w *= 1.f - metal;
         }
@@ -1147,8 +1154,8 @@ inline Closure node_surface(thread const Ctx &ctx, uint tri, float u, float v, f
             float3 tw = w * trans * (kind == 0u ? float3(1) : base);
             // Preserve single-scatter and refraction-only nodes. Multi-GGX glass
             // uses the same loss term in sampling and evaluation on both profiles.
-            Lobe glass={K_GLASS,ax,eta,avg3(tw),sn,tr,tw,axis,film,kind==4u?float3(-1):spec,multi&&kind!=4u};
-            push_lobe(cl,glass,tw,ax,want,aov);
+            Lobe glass={K_GLASS,ax,eta,avg3(tw),sn,tr,tw,axis,film,kind==4u?float3(-1):spec,multi&&kind!=4u,alpha};
+            if(reflective||refractive) push_lobe(cl,glass,tw,ax,want,aov);
             w *= 1.f - trans;
         }
         if (maxc(w) <= 0.f)
@@ -1158,7 +1165,7 @@ inline Closure node_surface(thread const Ctx &ctx, uint tri, float u, float v, f
         float eta = (1.f + root) / (1.f - root);
         if (ior < 1.f)
             eta = 1.f / eta;
-        if (eta != 1.f || film.x > .1f) {
+        if (reflective && (eta != 1.f || film.x > .1f)) {
             float s = tab_s_ior(tab, alpha, mu, max(eta, 1.f / eta));
             float3 alb = film.x > .1f ? node_film(mu, eta, film) : mix(f0 * spec, float3(1), s);
             float3 em =

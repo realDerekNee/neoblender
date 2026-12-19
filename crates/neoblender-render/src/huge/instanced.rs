@@ -49,6 +49,37 @@ fn read_stream(d: &Device, dir: &Path, name: &str, count: u32, stride: u32) -> R
     Ok(b)
 }
 
+/// An unconnected Mix branch often contains an expensive colour graph
+/// even though the shader is fully opaque for shadow rays. Prove a zero
+/// null weight from constants and Is Camera Ray only. Unknowns stay dynamic.
+/// Called after Program has validated all register and terminal references.
+fn opaque_for_shadow(m: &Value) -> bool {
+    let g = &m["node_graph"];
+    let mut zero = Vec::new();
+    let ops = g["ops"].as_array().unwrap();
+    for op in ops {
+        let arg = |i: usize| zero[op[2][i].as_u64().unwrap() as usize];
+        let mode = op[1].as_u64().unwrap();
+        let z = match op[0].as_str() {
+            Some("constant") => op[3][0][0].as_f64() == Some(0.),
+            Some("path") => mode == 0,
+            Some("weight") => arg(0) || (mode != 0 && arg(1)),
+            Some("math") if mode == 2 => arg(0) || arg(1),
+            _ => false,
+        };
+        zero.push(z);
+    }
+    g["leaves"].as_array().unwrap().iter().all(|l| {
+        let reg = |i: usize| l[2][i].as_u64().unwrap() as usize;
+        match l[0].as_u64().unwrap() {
+            6 => zero[reg(0)],
+            0 => ops[reg(7)][0] == "constant" && ops[reg(7)][3][0][0].as_f64() == Some(1.),
+            11..=13 => false,
+            _ => true,
+        }
+    })
+}
+
 pub fn render(dir: &Path, spp: u32, seed: u32, runs: u32, tag: &str) -> Result<Value> {
     if !(1..=4096).contains(&spp)
         || !(1..=8).contains(&runs)
@@ -145,7 +176,9 @@ fn render_inner(dir: &Path, spp: u32, seed: u32, runs: u32, tag: &str) -> Result
         }
         offsets.push((
             n,
-            u32::from(program.medium) * 2 + u32::from(program.transparent),
+            u32::from(program.medium) * 2
+                + u32::from(program.transparent)
+                + 4 * u32::from(program.transparent && opaque_for_shadow(m)),
             program.rows[11][3] as u32,
         ));
         code.extend(program.rows);
@@ -186,6 +219,7 @@ fn render_inner(dir: &Path, spp: u32, seed: u32, runs: u32, tag: &str) -> Result
             || nch > 8
             || if stride > 0 {
                 stride < 4
+                    || nch > 1
                     || base + stride * count > c.points as u64
                     || s.channel as u64 + count > c.strands as u64
                     || !matches!(attrs, 0)
@@ -205,7 +239,7 @@ fn render_inner(dir: &Path, spp: u32, seed: u32, runs: u32, tag: &str) -> Result
             offset as u32,
             flags,
             index.len() as u32,
-            s.mat as u32,
+            u32::from(spec.materials[s.mat]["channels"][0][0] == "uv"),
         ]);
         if stride > 0 {
             if index.len() as u64 + (stride - 3) * count > 44000000 {
@@ -223,6 +257,13 @@ fn render_inner(dir: &Path, spp: u32, seed: u32, runs: u32, tag: &str) -> Result
     drop(index);
     let meta_buffer = buf_with(d, &meta).ok_or("meta")?;
     let tables = buf_with(d, &crate::metal_pt::shading_tables()).ok_or("BSDF tables")?;
+    let net: Vec<u32> = crate::sampler::SOBOL_BYTES
+        .iter()
+        .flatten()
+        .flatten()
+        .copied()
+        .collect();
+    let sobol = buf_with(d, &net).ok_or("Sobol tables")?;
     let mut lights = spec.lamps;
     let nlights = lights.len() as u32;
     if lights.is_empty() {
@@ -368,6 +409,7 @@ fn render_inner(dir: &Path, spp: u32, seed: u32, runs: u32, tag: &str) -> Result
                         &program_buffer,
                         &tables,
                         &film,
+                        &sobol,
                     ]
                     .iter()
                     .enumerate()
@@ -409,4 +451,20 @@ fn render_inner(dir: &Path, spp: u32, seed: u32, runs: u32, tag: &str) -> Result
     Ok(
         json!({"handoff_ms":handoff,"spp":spp,"seed":seed,"width":w,"height":h,"prep_ms":prep,"load_ms":ready,"intervals":intervals,"ms":times,"trace_ms":gpu,"metal":peak,"max_registers":max_regs}),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn shadow_proof_rejects_variable_null_weights() {
+        let mut m = json!({"node_graph":{"ops":[["constant",0,[],[[1,1,1,1]]],["path",0,[],[]],["math",2,[1,0,0],[]],["weight",1,[0,2],[]]],
+             "leaves":[[6,0,[3]],[14,0,[0]]]}});
+        assert!(opaque_for_shadow(&m));
+        m["node_graph"]["ops"][1][1] = json!(1);
+        assert!(!opaque_for_shadow(&m));
+        m["node_graph"]["ops"][1][1] = json!(0);
+        m["node_graph"]["ops"][3][1] = json!(0);
+        assert!(!opaque_for_shadow(&m));
+    }
 }

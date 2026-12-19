@@ -1787,12 +1787,15 @@ fn exit_layer(c: &Closure, kind: LobeKind, wo: [f32; 3]) -> f32 {
 }
 
 fn residual_energy(l: &Lobe, mu: f32) -> (f32, f32) {
-    if l.kind == LobeKind::Diffuse || l.alpha <= 1e-4 {
+    // Filtering broadens the sampling lobe, but it cannot add missing
+    // microfacet energy to an originally polished glass surface.
+    let alpha = if l.kind == LobeKind::Glass { l.guide_alpha } else { l.alpha };
+    if l.kind == LobeKind::Diffuse || alpha <= 1e-4 {
         return (0., 0.);
     }
     let (e, ea) = if l.kind == LobeKind::Glass {
         if l.eta == 1. { return (0., 0.); }
-        tables().glass_e(l.alpha, mu, l.eta)
+        tables().glass_e(alpha, mu, l.eta)
     } else {
         tables().e(l.alpha, mu)
     };

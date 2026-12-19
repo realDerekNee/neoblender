@@ -164,3 +164,22 @@ fn rough_glass_reciprocity_without_a_profile_override() {
         }
     }
 }
+
+#[test]
+fn filtered_polished_glass_has_no_rough_residual() {
+    let mut l = closure(
+        &Material {
+            roughness: 0.,
+            transmission: 1.,
+            ior: 1.5,
+            ..Default::default()
+        },
+        [0., 0., 1.],
+    )
+    .lobes[0];
+    assert!(l.kind == LobeKind::Glass);
+    l.alpha = 0.45;
+    assert_eq!(residual_energy(&l, 0.25), (0., 0.));
+    l.guide_alpha = l.alpha;
+    assert!(residual_energy(&l, 0.25).0 > 0.);
+}
