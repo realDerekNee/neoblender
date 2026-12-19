@@ -17,7 +17,7 @@ fn read_json(path: &Path) -> Value {
 fn tile(out: &Path, v: &Value) -> Option<ImageMap> {
     v.as_u64().map(|i| {
         let path = out.join(format!("map{i}.png"));
-        assert!(path.is_file() || out.join("tiles0.tga").is_file());
+        assert!(path.is_file() || out.join("tiles0.tga").is_file() || out.join("mip0.tga").is_file());
         ImageMap {
             path: path.to_str().unwrap().into(),
             transform: [1., 0., 0., 0., 1., 0., 0., 0., 1.],
@@ -223,12 +223,24 @@ fn main() {
                         .eq(scene.materials.keys()));
                     geometry
                 } else {
-                    first_frame::read(out, &scene, spec["blocks"].as_array().unwrap(), 0, false)
+                    first_frame::read_reserved(
+                        out,
+                        &scene,
+                        spec["blocks"].as_array().unwrap(),
+                        0,
+                        false,
+                        job["reserve"] == true,
+                    )
                 }
             },
             || {
                 if let Some(side) = job["atlas"].as_u64() {
-                    first_frame::register(out, side as usize, spec["tiles"].as_u64().unwrap() as usize);
+                    first_frame::register(
+                        out,
+                        side as usize,
+                        spec["tiles"].as_u64().unwrap() as usize,
+                        job["mip_size"].as_u64().unwrap_or(384) as usize,
+                    );
                 }
             },
         );
@@ -510,9 +522,23 @@ fn main() {
                 launch_to_png_ms = Some((finish - ns.parse::<u128>().unwrap()) as f64 / 1.0e6);
             }
         }
+        let refinement = if job["mip_size"].is_number() {
+            assert!(direct && runs == 1 && chunks == 1 && !probe);
+            first_frame::refine(
+                prepared.as_mut().unwrap(),
+                out,
+                &job,
+                &spec,
+                &opts,
+                &filtered,
+                launch_to_png_ms,
+            )
+        } else {
+            Value::Null
+        };
         if job["live"] == true {
             assert!(direct && runs == 1 && chunks == 1 && !probe);
-            first_frame::serve(prepared.as_mut().unwrap(), out, &scene, &spec, &opts);
+            first_frame::serve(prepared.as_mut().unwrap(), out, &scene, &spec, &opts, &filtered);
         }
         if chunks == 1 && opts.height > 540 && i + 1 < runs {
             std::thread::sleep(std::time::Duration::from_secs_f64(
@@ -549,7 +575,7 @@ fn main() {
             }
             println!(
                 "RESULT {}",
-                json!({"launch_to_png_ms":launch_to_png_ms,"seeds":seeds,"load_ms":load_ms,"ms":ms,"trace_ms":trace,"denoise_ms":den,"device":st.device,
+                json!({"refinement":refinement, "launch_to_png_ms":launch_to_png_ms,"seeds":seeds,"load_ms":load_ms,"ms":ms,"trace_ms":trace,"denoise_ms":den,"device":st.device,
                      "denoiser":st.denoiser,"width":opts.width,"exposure":opts.exposure,"agx_exact":neoblender_render::tonemap::agx_is_exact()})
             );
         }

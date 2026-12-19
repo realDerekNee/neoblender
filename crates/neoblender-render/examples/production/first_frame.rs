@@ -55,6 +55,17 @@ fn triangle(b: &[u8], overlay: &[u8], mat_idx: u32, obj_idx: u32) -> Option<Pack
 }
 
 pub fn read(out: &Path, scene: &Scene, blocks: &[Value], first: usize, patch: bool) -> (Vec<PackedTri>, usize) {
+    read_reserved(out, scene, blocks, first, patch, false)
+}
+
+pub fn read_reserved(
+    out: &Path,
+    scene: &Scene,
+    blocks: &[Value],
+    first: usize,
+    patch: bool,
+    reserve: bool,
+) -> (Vec<PackedTri>, usize) {
     let file = out.join(if patch { "patch.bin" } else { "geometry.bin" });
     assert!(fs::metadata(&file).unwrap().len() <= 6_000_000 * 96);
     let data = fs::read(file).unwrap();
@@ -81,10 +92,22 @@ pub fn read(out: &Path, scene: &Scene, blocks: &[Value], first: usize, patch: bo
         }
     }
     assert_eq!((data.len(), attr.len()), (pos, offset));
+    // Small growth budget distributed across all opaque, non-emitting
+    // slots. Independent of the user's next edit. Never reserve on disk.
+    let extra = if reserve {
+        16.min((6_000_000 - pos / 96) / jobs.len().max(1))
+    } else {
+        0
+    };
+    let eligible: Vec<_> = scene
+        .materials
+        .values()
+        .map(|m| m.transmission == 0. && m.alpha == 1. && m.emission == [0.; 3])
+        .collect();
     let groups: Vec<_> = jobs
         .par_iter()
         .map(|&(base, start, count, over, m, o)| {
-            let mut tris = Vec::with_capacity(count);
+            let mut tris = Vec::with_capacity(count + extra);
             for i in 0..count {
                 let p = base + 96 * i;
                 let j = start + 12 * i;
@@ -92,6 +115,14 @@ pub fn read(out: &Path, scene: &Scene, blocks: &[Value], first: usize, patch: bo
                 if let Some(t) = triangle(&data[p..p + 96], w, m, o) {
                     tris.push(t)
                 }
+            }
+            if !tris.is_empty() && extra > 0 && !over && eligible[m as usize - 1] {
+                let empty = PackedTri {
+                    e1: [0.; 3],
+                    e2: [0.; 3],
+                    ..tris[0]
+                };
+                tris.resize(tris.len() + extra, empty);
             }
             tris
         })
@@ -105,34 +136,89 @@ pub fn read(out: &Path, scene: &Scene, blocks: &[Value], first: usize, patch: bo
 
 /// Read Blender's lossless TARGA_RAW directly. Preserve the exact RGB8
 /// charts, their original UV orientation and the ordinary sRGB decode.
-pub fn register(out: &Path, side: usize, count: usize) {
+pub fn register(out: &Path, side: usize, count: usize, size: usize) {
     assert!(matches!(side, 4 | 6) && count <= 16384);
-    let w = side * 384;
+    let prefix = if size == 384 { "tiles" } else { "mip" };
     (0..count.div_ceil(side * side)).into_par_iter().for_each(|index| {
-        let tga = fs::read(out.join(format!("tiles{index}.tga"))).unwrap();
-        assert_eq!((tga[1], tga[2], tga[16], tga[17] & 0x10), (0, 2, 24, 0));
-        for i in [12, 14] {
-            assert_eq!(u16::from_le_bytes([tga[i], tga[i + 1]]) as usize, w);
-        }
-        let image = &tga[18 + tga[0] as usize..];
-        for k in 0..side * side {
-            let id = index * side * side + k;
-            if id >= count {
-                break;
-            }
-            let mut rgba = Vec::with_capacity(384 * 384 * 4);
-            for row in 0..384 {
-                let y = k / side * 384 + (383 - row);
-                let y = if tga[17] & 32 != 0 { w - 1 - y } else { y };
-                let start = (y * w + k % side * 384) * 3;
-                for p in image[start..start + 384 * 3].chunks_exact(3) {
-                    rgba.extend_from_slice(&[p[2], p[1], p[0], 255]);
-                }
-            }
-            neoblender_render::register_image(out.join(format!("map{id}.png")).to_str().unwrap(), 384, 384, rgba)
-                .unwrap();
-        }
+        register_page(out, side, count, size, prefix, index);
     });
+}
+
+fn register_page(
+    out: &Path,
+    side: usize,
+    count: usize,
+    size: usize,
+    prefix: &str,
+    index: usize,
+) -> std::collections::BTreeSet<String> {
+    assert!(matches!(size, 48 | 96 | 192 | 384));
+    let w = side * size;
+    let tga = fs::read(out.join(format!("{prefix}{index}.tga"))).unwrap();
+    assert_eq!((tga[1], tga[2], tga[16], tga[17] & 0x10), (0, 2, 24, 0));
+    for i in [12, 14] {
+        assert_eq!(u16::from_le_bytes([tga[i], tga[i + 1]]) as usize, w);
+    }
+    let image = &tga[18 + tga[0] as usize..];
+    let mut paths = std::collections::BTreeSet::new();
+    for k in 0..side * side {
+        let id = index * side * side + k;
+        if id >= count {
+            break;
+        }
+        let mut rgba = Vec::with_capacity(size * size * 4);
+        for row in 0..size {
+            let y = k / side * size + (size - 1 - row);
+            let y = if tga[17] & 32 != 0 { w - 1 - y } else { y };
+            let start = (y * w + k % side * size) * 3;
+            for p in image[start..start + size * 3].chunks_exact(3) {
+                rgba.extend_from_slice(&[p[2], p[1], p[0], 255]);
+            }
+        }
+        let path = out.join(format!("map{id}.png")).to_str().unwrap().to_owned();
+        neoblender_render::register_image(&path, size as u32, size as u32, rgba).unwrap();
+        paths.insert(path);
+    }
+    paths
+}
+
+pub fn refine(
+    still: &mut PreparedMetalStill<'_>,
+    out: &Path,
+    job: &Value,
+    spec: &Value,
+    opts: &PathTraceOptions,
+    filtered: &std::collections::BTreeSet<String>,
+    elapsed: Option<f64>,
+) -> Value {
+    let side = job["atlas"].as_u64().unwrap() as usize;
+    let count = spec["tiles"].as_u64().unwrap() as usize;
+    println!(
+        "PREVIEW {}",
+        json!({"file_to_png_ms":elapsed,"mip_size":job["mip_size"]})
+    );
+    std::io::stdout().flush().unwrap();
+    let begin = Instant::now();
+    let mut pages = vec![];
+    for n in 0..count.div_ceil(side * side) {
+        let mut line = String::new();
+        std::io::stdin().read_line(&mut line).unwrap();
+        assert_eq!(line.trim().parse::<usize>().unwrap(), n);
+        let paths = register_page(out, side, count, 384, "tiles", n);
+        still.refresh_charts(&paths, filtered).unwrap();
+        pages.push(begin.elapsed().as_secs_f64() * 1000.);
+    }
+    let (image, st) = still.render(opts.samples, opts.seed, opts.denoise).unwrap();
+    image
+        .save_png(&out.join(format!("{}-full.png", job["tag"].as_str().unwrap())))
+        .unwrap();
+    let ns = std::env::var("NB_BENCH_LAUNCH_NS").unwrap().parse::<u128>().unwrap();
+    let finish = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    json!({"file_to_full_ms":(finish-ns) as f64/1e6, "page_ms":pages,"device":st.device,"trace_ms":st.trace_ms,
+           "denoiser":st.denoiser,"denoise_ms":st.denoise_ms})
 }
 
 fn patch(
@@ -141,6 +227,7 @@ fn patch(
     scene: &Scene,
     spec: &Value,
     v: &Value,
+    filtered: &std::collections::BTreeSet<String>,
 ) -> Result<usize, String> {
     let kind = v["kind"].as_str().ok_or("missing edit kind")?;
     match kind {
@@ -159,7 +246,16 @@ fn patch(
             serde_json::from_value(v["light"].clone()).map_err(|_| "light")?,
             serde_json::from_value(v["axis"].clone()).map_err(|_| "axis")?,
         )?,
-        "object" => {
+        "node" => {
+            let id = v["tile"].as_u64().ok_or("missing chart")? as usize;
+            let count = spec["tiles"].as_u64().ok_or("missing chart count")? as usize;
+            if id >= count {
+                return Err("invalid chart".into());
+            }
+            let paths = register_page(out, 1, count, 384, "patch", id);
+            still.refresh_charts(&paths, filtered)?;
+        }
+        "object" | "topology" => {
             let blocks = spec["blocks"].as_array().unwrap();
             let first = v["first"].as_u64().ok_or("first block")? as usize;
             let end = v["end"].as_u64().ok_or("end block")? as usize;
@@ -168,23 +264,50 @@ fn patch(
                 .iter()
                 .map(|b| (b[1].as_u64().unwrap() as usize).div_ceil(65536))
                 .sum();
+            if kind == "topology" {
+                let updated = v["blocks"].as_array().ok_or("missing patch blocks")?;
+                if batch.len() != 1
+                    || updated.len() != 1
+                    || batch[0][0] != updated[0][0]
+                    || batch[0][1].as_u64().unwrap() > 65536
+                    || updated[0][1].as_u64().unwrap() > 65536
+                {
+                    return Err("requires single-slot replacement".into());
+                }
+                let (tris, _) = read(out, scene, updated, slot, true);
+                let n = tris.len();
+                still.refit_world_block(slot as u32, tris)?;
+                return Ok(n);
+            }
             let (tris, last) = read(out, scene, batch, slot, true);
-            still.edit_world_blocks(slot..last, &tris)?;
-            return Ok(tris.len());
+            let n = tris.len();
+            if last == slot + 1 {
+                still.refit_world_block(slot as u32, tris)?;
+            } else {
+                still.edit_world_blocks(slot..last, &tris)?;
+            }
+            return Ok(n);
         }
         _ => return Err("unsupported edit".into()),
     }
     Ok(0)
 }
 
-pub fn serve(still: &mut PreparedMetalStill<'_>, out: &Path, scene: &Scene, spec: &Value, opts: &PathTraceOptions) {
+pub fn serve(
+    still: &mut PreparedMetalStill<'_>,
+    out: &Path,
+    scene: &Scene,
+    spec: &Value,
+    opts: &PathTraceOptions,
+    filtered: &std::collections::BTreeSet<String>,
+) {
     println!("READY");
     std::io::stdout().flush().unwrap();
     for (id, line) in std::io::stdin().lock().lines().enumerate() {
         let line = line.unwrap();
         let t = Instant::now();
         let change: Value = serde_json::from_str(&line).unwrap();
-        let changed = patch(still, out, scene, spec, &change).unwrap();
+        let changed = patch(still, out, scene, spec, &change, filtered).unwrap();
         let patch_ms = t.elapsed().as_secs_f64() * 1000.;
         let (image, stats) = still.render(opts.samples, opts.seed, opts.denoise).unwrap();
         let png = out.join(format!("edit{id}.png"));

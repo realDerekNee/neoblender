@@ -644,7 +644,7 @@ class Materials:
             self.tiles.append(tile)
         self.specular_tiles.clear()
 
-    def bake(self, source_scene, size=384, *, threads=3, first_page=0):
+    def bake(self, source_scene, size=384, *, threads=3, first_page=0, prefix="tiles", crop=None):
         self.render_ms = 0.
         self.append_specular()
         # Small batches limit texture residency even for 4K libraries.
@@ -769,7 +769,15 @@ class Materials:
             # Raw RGB avoids compressing each chart twice.
             sc.render.image_settings.file_format = "TARGA_RAW"
             sc.render.image_settings.color_mode = "RGB"
-            sc.render.filepath = str(out / f"tiles{first_page + start // batch_size}.tga")
+            if crop is not None:
+                if len(batch) != 1 or not 0 <= crop < batch_size:
+                    raise ValueError("expected a single chart and a valid page slot")
+                x, y = crop % side, crop // side
+                obj.location = (x, y, 0.)
+                sc.render.use_border = sc.render.use_crop_to_border = True
+                sc.render.border_min_x, sc.render.border_max_x = x / side, (x + 1) / side
+                sc.render.border_min_y, sc.render.border_max_y = y / side, (y + 1) / side
+            sc.render.filepath = str(out / f"{prefix}{first_page + start // batch_size}.tga")
             before = time.perf_counter()
             bpy.ops.render.render(scene=sc.name, write_still=True)
             elapsed = time.perf_counter() - before

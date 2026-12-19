@@ -24,6 +24,7 @@ def inputs(src, binary):
     here = Path(__file__).resolve().parent
     production = here.parent / "production"
     files = [src, Path(binary), here / "cache.py", here / "edit.py", here / "run.py", here / "chart_stream.py",
+             here / "parallel_geometry.py",
              here.parents[1] / "interop/web/portal.py"]
     files += [production / f for f in ("capture.py", "materials.py", "config.py")]
     return [stamp(p) for p in files]

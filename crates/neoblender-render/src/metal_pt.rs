@@ -594,13 +594,33 @@ struct TexSceneG {
     fog: [f32; 4],
     fog_color: [f32; 4],
 }
+struct ChartSlot {
+    start: usize,
+    capacity: usize,
+    descriptors: Vec<usize>,
+}
 struct TextureBuffers {
+    slots: std::collections::HashMap<String, ChartSlot>,
+    used: usize,
     pixels: Buffer,
     desc: Buffer,
     mats: Buffer,
     uv: Buffer,
     scene: Buffer,
 }
+fn texture_uv(tris: &[crate::bvh::PackedTri]) -> Vec<TexTriG> {
+    tris.iter()
+        .map(|t| {
+            let pair = |a: [f32; 2], b: [f32; 2]| [a[0], a[1], b[0], b[1]];
+            TexTriG {
+                a: pair(t.uv0, t.extra_uv[0]),
+                b: pair(t.uv1, t.extra_uv[1]),
+                c: pair(t.uv2, t.extra_uv[2]),
+            }
+        })
+        .collect()
+}
+
 fn texture_buffers(
     dev: &ProtocolObject<dyn MTLDevice>,
     ctx: &crate::pathtracer::Ctx,
@@ -608,12 +628,13 @@ fn texture_buffers(
 ) -> Result<TextureBuffers, String> {
     use crate::textures::LoadedMap;
     let mut pixels = Vec::<u32>::new();
-    let mut offsets = std::collections::HashMap::<String, u32>::new();
+    let mut slots = std::collections::HashMap::<String, ChartSlot>::new();
     let mut desc = Vec::<ImageDescG>::new();
     let mut add = |map: Option<&LoadedMap>| -> Result<u32, String> {
         let Some(map) = map else { return Ok(u32::MAX) };
-        let offset = if let Some(&o) = offsets.get(&map.spec.path) {
-            o
+        let offset = if let Some(slot) = slots.get_mut(&map.spec.path) {
+            slot.descriptors.push(desc.len());
+            (slot.start / 4) as u32
         } else {
             let o = u32::try_from(pixels.len()).map_err(|_| "texture atlas exceeds u32")?;
             pixels.extend(
@@ -622,7 +643,14 @@ fn texture_buffers(
                     .chunks_exact(4)
                     .map(|p| u32::from_le_bytes([p[0], p[1], p[2], p[3]])),
             );
-            offsets.insert(map.spec.path.clone(), o);
+            slots.insert(
+                map.spec.path.clone(),
+                ChartSlot {
+                    start: o as usize * 4,
+                    capacity: map.image.rgba.len(),
+                    descriptors: vec![desc.len()],
+                },
+            );
             o
         };
         let wrap = |w| match w {
@@ -687,19 +715,10 @@ fn texture_buffers(
         scene.fog = [fog.near, fog.far, fog.density, 1.];
         scene.fog_color = v4(fog.color, 0.);
     }
-    let uv: Vec<_> = ctx
-        .tris
-        .iter()
-        .map(|t| {
-            let pair = |a: [f32; 2], b: [f32; 2]| [a[0], a[1], b[0], b[1]];
-            TexTriG {
-                a: pair(t.uv0, t.extra_uv[0]),
-                b: pair(t.uv1, t.extra_uv[1]),
-                c: pair(t.uv2, t.extra_uv[2]),
-            }
-        })
-        .collect();
+    let uv = texture_uv(&ctx.tris);
     Ok(TextureBuffers {
+        slots,
+        used: pixels.len() * 4,
         pixels: buf_with(dev, &pixels).ok_or("texture pixels")?,
         desc: buf_with(dev, &desc).ok_or("texture desc")?,
         mats: buf_with(dev, &mats).ok_or("texture mats")?,
@@ -2298,6 +2317,93 @@ pub(crate) struct StillBuffers {
     pub(crate) scatter: Vec<(usize, crate::pathtracer::ScatterProfile)>,
 }
 impl StillBuffers {
+    // The last render has completed. On the first higher resolution page
+    // reserve space for its peers, so later updates touch only their own
+    // texels and descriptors. Same-size node edits never move the atlas.
+    pub(crate) fn update_chart(&mut self, map: &crate::textures::LoadedMap) -> Result<(), String> {
+        let Some(tex) = &mut self.textures else { return Ok(()) };
+        let _stage = Stage::start("chart_upload");
+        let count = tex.slots.len();
+        let slot = tex.slots.get_mut(&map.spec.path).ok_or("unknown chart")?;
+        let bytes = &map.image.rgba;
+        if bytes.len() > slot.capacity {
+            let end = tex.used.checked_add(bytes.len()).ok_or("chart overflow")?;
+            if end / 4 > u32::MAX as usize {
+                return Err("texture atlas exceeds u32".into());
+            }
+            if end > tex.pixels.length() {
+                let g = gpu()?;
+                let reserve = bytes.len().saturating_mul(count).min(128 << 20);
+                let size = end.max(tex.used.saturating_add(reserve));
+                let next = g
+                    .dev
+                    .newBufferWithLength_options(size, MTLResourceOptions::StorageModeShared)
+                    .ok_or("grow chart buffer")?;
+                assert!(tex.used <= tex.pixels.length());
+                // SAFETY: two distinct shared allocations, with space for
+                // the initialized prefix. No command buffer is in flight.
+                unsafe {
+                    std::ptr::copy_nonoverlapping(
+                        tex.pixels.contents().as_ptr().cast::<u8>(),
+                        next.contents().as_ptr().cast::<u8>(),
+                        tex.used,
+                    );
+                }
+                tex.pixels = next;
+            }
+            slot.start = tex.used;
+            slot.capacity = bytes.len();
+            tex.used = end;
+        }
+        assert!(slot.start + bytes.len() <= tex.pixels.length());
+        // SAFETY: checked shared-buffer extents, element indices from
+        // texture_buffers(), exclusive access between frame submissions.
+        unsafe {
+            std::ptr::copy_nonoverlapping(
+                bytes.as_ptr(),
+                tex.pixels.contents().as_ptr().cast::<u8>().add(slot.start),
+                bytes.len(),
+            );
+            for &i in &slot.descriptors {
+                assert!(i < tex.desc.length() / std::mem::size_of::<ImageDescG>());
+                let d = &mut *tex.desc.contents().as_ptr().cast::<ImageDescG>().add(i);
+                d.info[..3].copy_from_slice(&[(slot.start / 4) as u32, map.image.width, map.image.height]);
+            }
+        }
+        Ok(())
+    }
+
+    pub(crate) fn update_uv(&mut self, start: usize, updated: &[crate::bvh::PackedTri]) {
+        let Some(tex) = &mut self.textures else { return };
+        let rows = texture_uv(updated);
+        assert!(start + rows.len() <= tex.uv.length() / std::mem::size_of::<TexTriG>());
+        // SAFETY: the shared plane was built with one TexTriG per primitive.
+        // The previous frame finished before this exclusive edit.
+        unsafe {
+            std::ptr::copy_nonoverlapping(
+                rows.as_ptr(),
+                tex.uv.contents().as_ptr().cast::<TexTriG>().add(start),
+                rows.len(),
+            );
+        }
+    }
+
+    // A different primitive count invalidates the single Metal BLAS and
+    // the primitive-indexed UV array, but not resident textures or shaders.
+    pub(crate) fn topology_changed(&mut self, tris: &[crate::bvh::PackedTri]) {
+        self.geometry = None;
+        self.previous = None;
+        self.changed.clear();
+        self.blocks.clear();
+        if let Some(tex) = &mut self.textures {
+            if let Some(uv) = gpu().ok().and_then(|g| buf_with(&g.dev, &texture_uv(tris))) {
+                tex.uv = uv;
+            } else {
+                self.reset_maps();
+            }
+        }
+    }
+
     pub(crate) fn dirty(&mut self, range: std::ops::Range<usize>, scale: f32) {
         self.scale = scale;
         if let Some(key) = self.geometry.take() {

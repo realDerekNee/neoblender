@@ -1,0 +1,10 @@
+{
+  "classroom": [
+    {"kind":"topology","name":"blackBoard","op":"inset","depth":0.15,"thickness":0.05},
+    {"kind":"node","name":"blackBoard","node":"Diffuse BSDF","input":"Color","hue":0.82,"tint":[0.18,0.95,0.55,1]}
+  ],
+  "monster": [
+    {"kind":"topology","name":"hand right","op":"cut","axis":0},
+    {"kind":"node","name":"hands","node":"Principled BSDF","input":"Base Color","hue":0.82,"tint":[0.15,0.8,0.7,1]}
+  ]
+}

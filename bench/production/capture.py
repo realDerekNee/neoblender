@@ -1,5 +1,6 @@
 """Extract the evaluated RENDER depsgraph in Blender, without executing embedded Python."""
 
+import contextlib
 import json
 import math
 import os
@@ -9,13 +10,21 @@ import traceback
 from pathlib import Path
 
 import bpy
-import numpy as np
-from mathutils import Vector
 
 here = Path(__file__).resolve().parent
 sys.path[:0] = [str(here), str(here.parents[1] / "interop/web")]
-import portal
 from config import job, out, r, sc
+
+# Issue the specialization hint before importing NumPy and the exporter.
+# This never picks the shader used at dispatch.
+if job.get("stream_charts"):
+    sys.path.insert(0, str(here.parent / "first_frame"))
+    from chart_stream import Pages, has_glass
+    print("PREWARM " + ("glass" if has_glass(bpy.data.materials) else "solid"), flush=True)
+
+import numpy as np
+from mathutils import Vector
+import portal
 from materials import (
     Materials,
     active,
@@ -36,10 +45,7 @@ pages = None
 if job.get("stream_charts"):
     if job.get("edits") or (sc.render.use_simplify and sc.cycles.texture_limit_render != "OFF"):
         raise ValueError("streaming requires unedited CPU chart inputs")
-    sys.path.insert(0, str(here.parent / "first_frame"))
-    from chart_stream import Pages, has_glass
     pages = Pages(materials)
-    print("PREWARM " + ("glass" if has_glass(bpy.data.materials) else "solid"), flush=True)
 
 
 def measured(stage, call, *args):
@@ -192,12 +198,14 @@ def lamp(o, m):
     lights.append(dict(id=str(len(lights)) + o.name, kind=k, energy=power, color=rgb))
 
 
-def emit(f, mat, arr, matrix, pane=False, overlay_key=None):
-    if not arr.size:
-        return
-    if not np.isfinite(arr).all():
-        raise ValueError("non-finite geometry")
-    n = arr.size // 24
+def emit(f, mat, arr, matrix, pane=False, overlay_key=None, *, deferred=0):
+    n = deferred
+    if not n:
+        if not arr.size:
+            return
+        if not np.isfinite(arr).all():
+            raise ValueError("non-finite geometry")
+        n = arr.size // 24
     result["triangles"] += n
     if result["triangles"] > 6000000:
         raise RuntimeError("shared machine triangle budget exceeded")
@@ -220,7 +228,8 @@ def emit(f, mat, arr, matrix, pane=False, overlay_key=None):
     blocks.append([key, n, True] if overlay_key else [key, n])
     if pages is not None:
         pages.flush()
-    measured("write_ms", arr.astype("<f4", copy=False).tofile, f)
+    if not deferred:
+        measured("write_ms", arr.astype("<f4", copy=False).tofile, f)
 
 
 def geometry(f, o, m, mesh, shared=None, attributes=None, rand=0.0):
@@ -255,6 +264,15 @@ def geometry(f, o, m, mesh, shared=None, attributes=None, rand=0.0):
                 shared[key] = record
                 shared["remaining"] -= size
     local, corners, normals, tex, ix, ids, slots = record
+    writer = shared.get("writer") if shared is not None else None
+    if writer and len(ix) >= 512 and len(slots) == 1 and not mesh.color_attributes:
+        slot = int(slots[0])
+        mat = o.material_slots[slot].material if slot < len(o.material_slots) else None
+        pane = (not o.visible_shadow and not o.visible_diffuse and not o.visible_transmission
+                and o.visible_camera and o.visible_glossy)
+        emit(f, mat, None, matrix, pane, deferred=len(ix))
+        writer.submit(record, matrix)
+        return
     pos = local @ rot.T + matrix[:3, 3]
     v = np.empty((len(corners), 8), np.float32)
     v[:, :3] = np.take(pos, corners, axis=0)
@@ -342,7 +360,13 @@ class Capture(bpy.types.RenderEngine):
             assert dg.mode == "RENDER"
             camera(dg.scene_eval.camera)
             shared = {"remaining": 128 << 20}
-            with (out / "geometry.bin").open("wb") as f, (out / "overlay.bin").open("wb") as attributes:
+            with contextlib.ExitStack() as files:
+                f = files.enter_context((out / "geometry.bin").open("wb"))
+                attributes = files.enter_context((out / "overlay.bin").open("wb"))
+                if job.get("parallel_geometry"):
+                    sys.path.insert(0, str(here.parent / "first_frame"))
+                    from parallel_geometry import ParallelGeometry
+                    shared["writer"] = files.enter_context(ParallelGeometry(f, profile))
                 for i in dg.object_instances:
                     if not i.show_self:
                         continue
@@ -503,6 +527,7 @@ if not job.get("live"):
     result["tiles"] = len(materials.tiles)
     if job.get("first_frame"):
         result["owners"] = owners
+        result["chart_domains"] = sorted(set(materials.planes) | materials.hair_grid)
         result["tile_sources"] = [[m.name_full, n, i, k] for m, n, i, k in materials.tiles]
     (out / "scene.json").write_text(json.dumps(result, indent=2))
     (out / "audit.json").write_text(json.dumps(materials.audit, indent=2))

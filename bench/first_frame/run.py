@@ -3,6 +3,8 @@ import argparse
 from contextlib import ExitStack
 import json
 import os
+import queue
+import threading
 import subprocess
 import sys
 import time
@@ -59,6 +61,8 @@ def blender(src, script, job):
     # float apart across parallel exports. Keep full and live geometry on
     # the same deterministic schedule. The unlit worker remains parallel.
     threads = job["bake_threads"] if charts else (1 if script == "capture" else 5)
+    if script == "capture" and job.get("parallel_geometry") and job["name"] == "monster":
+        threads = 6
     return [BLENDER, "-b", "--factory-startup", "-Y", "--disable-depsgraph-on-file-load",
             "-t", str(threads), str(src), "--python-exit-code", "2", "-P", str(file), "--",
             json.dumps(job)]
@@ -75,32 +79,90 @@ def launch(cmd, log, start, interactive=False):
     return inspect_log(log, proc.returncode)
 
 
+class Events:
+    """Continuously drain mixed Blender logs and forward only protocol records."""
+
+    def __init__(self, proc, log):
+        self.inbox = queue.Queue()
+
+        def drain():
+            try:
+                for line in proc.stdout:
+                    log.write(line)
+                    if line.startswith(("MIP ", "PAGE ", "PREVIEW ")):
+                        self.inbox.put(line)
+            finally:
+                self.inbox.put(None)
+                log.flush()
+
+        self.thread = threading.Thread(target=drain, daemon=True)
+        self.thread.start()
+
+    def receive(self, event):
+        line = self.inbox.get(timeout=120)
+        if line is None or not line.startswith(event + " "):
+            raise RuntimeError(f"missing or unexpected {event} message")
+        return json.loads(line[len(event)+1:])
+
+
 class ChartWorkers:
     """Independent CPU workers. Original page numbers determine filenames."""
 
     def __init__(self, stack, folder, job, src, env):
         self.workers = []
         self.next_page = 0
+        self.events = []
+        self.pages = []
+        progressive = bool(job.get("mip_size"))
         for slot in range(job["chart_workers"]):
             log = folder / (job["tag"] + f"-charts{slot}.log")
             output = stack.enter_context(log.open("w"))
             proc = stack.enter_context(subprocess.Popen(
                 blender(src, "chart_stream", dict(job, chart_slot=slot)),
-                stdin=subprocess.PIPE, stdout=output, stderr=subprocess.STDOUT, text=True, env=env))
+                stdin=subprocess.PIPE, stdout=subprocess.PIPE if progressive else output,
+                stderr=subprocess.STDOUT, text=True, env=env))
+            if progressive:
+                self.events.append(Events(proc, output))
             self.workers.append((proc, log))
 
     def submit(self, line):
         if json.loads(line)["page"] != self.next_page:
             raise ValueError("missing or duplicate chart page")
+        if self.events:
+            self.pages.append(line)
         proc, _ = self.workers[self.next_page % len(self.workers)]
         self.next_page += 1
         proc.stdin.write(line)
         proc.stdin.flush()
 
+    def preview(self, expected):
+        for proc, _ in self.workers:
+            proc.stdin.write("PREVIEW\n")
+            proc.stdin.flush()
+        return self.combine([log.receive("MIP") for log in self.events], expected)
+
+    def refine(self, renderer, expected):
+        for page, line in enumerate(self.pages):
+            proc = self.workers[page % len(self.workers)][0]
+            proc.stdin.write(line)
+            proc.stdin.flush()
+        for page in range(len(self.pages)):
+            got = self.events[page % len(self.events)].receive("PAGE")
+            if got != page:
+                raise ValueError("out-of-order texture upgrade")
+            renderer.stdin.write(f"{page}\n")
+            renderer.stdin.flush()
+        return self.finish(expected)
+
     def finish(self, expected):
         for proc, _ in self.workers:
             proc.stdin.close()
-        rows = [inspect_log(log, proc.wait())[0] for proc, log in self.workers]
+        for events in self.events:
+            events.thread.join()
+        return self.combine([inspect_log(log, proc.wait())[0] for proc, log in self.workers], expected)
+
+    @staticmethod
+    def combine(rows, expected):
         if sum(r["tiles"] for r in rows) != expected:
             raise ValueError("incomplete material stream")
         first = [r["first_chart_ms"] for r in rows if r["first_chart_ms"] is not None]
@@ -119,11 +181,15 @@ def pipeline(src, folder, job, start):
     job["pipeline"] = True
     payload = dict(job, direct=True, await_capture=True)
     env = dict(os.environ, NB_BENCH_LAUNCH_NS=str(start))
-    charts = None
+    charts = full_charts = None
+    hint_ms = None
+    progressive = bool(job.get("mip_size"))
     with ExitStack() as stack, metal_log.open("w") as f, capture_log.open("w") as cap:
         baker = ChartWorkers(stack, folder, job, src, env) if job.get("stream_charts") else None
-        with subprocess.Popen([BINARY, json.dumps(payload)], stdin=subprocess.PIPE, stdout=f,
+        with subprocess.Popen([BINARY, json.dumps(payload)], stdin=subprocess.PIPE,
+                              stdout=subprocess.PIPE if progressive else f,
                               stderr=subprocess.STDOUT, env=env, text=True) as worker:
+            events = Events(worker, f) if progressive else None
             try:
                 with subprocess.Popen(blender(src, "capture", job), stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                                       env=env, text=True) as proc:
@@ -132,6 +198,7 @@ def pipeline(src, folder, job, start):
                         if baker and line.startswith("CHART "):
                             baker.submit(line[6:])
                         if baker and line.startswith("PREWARM "):
+                            hint_ms = (time.time_ns() - start) / 1e6
                             worker.stdin.write(line[8:])
                             worker.stdin.flush()
                         if line.strip() == "GEOMETRY_READY":
@@ -140,7 +207,7 @@ def pipeline(src, folder, job, start):
                         if line.startswith("RESULT "):
                             result = json.loads(line[7:])
                             if baker:
-                                charts = baker.finish(result["tiles"])
+                                charts = (baker.preview if progressive else baker.finish)(result["tiles"])
                                 scene_file = folder / "scene.json"
                                 scene = json.loads(scene_file.read_text())
                                 scene["environment"].update(charts.pop("environment"))
@@ -149,15 +216,25 @@ def pipeline(src, folder, job, start):
                             side = result["atlas_side"]
                             worker.stdin.write(f"{side}\n")
                             worker.stdin.flush()
+                            if events:
+                                preview = events.receive("PREVIEW")
+                                print("PREVIEW", json.dumps(preview), flush=True)
+                                full_charts = baker.refine(worker, result["tiles"])
             finally:
                 worker.stdin.close()
+                if events:
+                    events.thread.join()
     capture, _ = inspect_log(capture_log, proc.returncode)
     row, metrics = inspect_log(metal_log, worker.returncode)
     if charts is not None:
         capture["stages"]["tile_render_ms"] = charts.pop("tile_render_ms")
         capture["world_ms"] += charts["world_worker_ms"]
         capture.update(charts)
-    capture.update(capture_ms=ready, split_ms=0.)
+    if full_charts is not None:
+        capture["refinement"] = full_charts
+        trace = metal_log.read_text().split("PREVIEW ", 1)
+        row.update(preview=preview, first_stages=metric_totals(trace[0]), refinement_stages=metric_totals(trace[1]))
+    capture.update(capture_ms=ready, shader_hint_ms=hint_ms, split_ms=0.)
     row.update(stages=metrics, direct=True, file_to_png_ms=row["launch_to_png_ms"])
     return capture, row
 
@@ -178,10 +255,13 @@ def main():
     p.add_argument("--spp", type=int, default=4)
     p.add_argument("--seed", type=int, default=42)
     p.add_argument("--tag")
+    p.add_argument("--structural", action="store_true")
     p.add_argument("--through", type=int, choices=range(5), default=0)
     p.add_argument("--repeat", type=int, choices=range(1, 11), default=1)
     p.add_argument("--bake-threads", type=int, choices=range(1, 13), default=8)
     p.add_argument("--interactive", action="store_true")
+    p.add_argument("--mip-size", type=int, choices=(48, 96, 192))
+    p.add_argument("--parallel-geometry", action="store_true")
     p.add_argument("--stream-charts", action="store_true")
     p.add_argument("--chart-workers", type=int, choices=(1, 2), default=1)
     p.add_argument("--uncached-shaders", action="store_true")
@@ -204,10 +284,21 @@ def main():
     os.environ.update(RAYON_NUM_THREADS="5", OMP_NUM_THREADS="3", OPENBLAS_NUM_THREADS="1",
                       NB_RENDER_CORE="1", NB_BENCH_STOP_ON_RESET="1", NB_ADAPTIVE="0",
                       NB_FIRST_FRAME_TIMING="1")
-    edits = json.loads(Path(__file__).with_name("edits.json").read_text())[a.scene]
+    suite = "structural.json" if a.structural else "edits.json"
+    edits = json.loads(Path(__file__).with_name(suite).read_text())[a.scene]
+    if a.through > len(edits):
+        p.error("edit index past the end of this sequence")
     tag = a.tag or ("neo" if a.mode == "cold" else a.mode)
     job = dict(out=str(folder), name=a.scene, height=a.height, spp=a.spp, seed=a.seed, first_frame=True,
                runs=1, ref=False, chunks=1, parts=1, part=0, tag=tag, edits=edits[:a.through])
+    if a.mip_size:
+        if not a.stream_charts:
+            p.error("--mip-size requires --stream-charts")
+        job["mip_size"] = a.mip_size
+    if a.parallel_geometry:
+        if a.mode not in ("capture", "fast"):
+            p.error("parallel geometry requires a fresh capture or fast")
+        job["parallel_geometry"] = True
     total = time.time_ns()
     if a.uncached_shaders:
         os.environ.update(NB_FIRST_FRAME_VARIANT=str(total), NB_NN_SALT=str(total))
@@ -250,7 +341,7 @@ def main():
         if a.mode in ("live", "direct", "warm"):
             job.update(direct=True, atlas=side)
         if a.mode == "live":
-            job.update(live=True, interactive=a.interactive, sequence=edits, repeat=a.repeat)
+            job.update(live=True, reserve=a.structural, interactive=a.interactive, sequence=edits, repeat=a.repeat)
             cmd = blender(src, "capture", job)
         else:
             cmd = [BINARY, json.dumps(job)]

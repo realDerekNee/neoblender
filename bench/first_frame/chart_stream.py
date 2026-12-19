@@ -87,7 +87,23 @@ def worker():
     start = int(os.environ["NB_BENCH_LAUNCH_NS"])
     first = None
     tiles = 0
-    for i, line in enumerate(sys.stdin):
+    low = job.get("mip_size", 0)
+
+    def stats():
+        return dict(tiles=tiles, tile_render_ms=render_ms, material_ms=bake_ms,
+                    environment=environment, world_worker_ms=world_worker_ms,
+                    first_chart_ms=first, charts_done_ms=(time.time_ns()-start)/1e6)
+
+    i = 0
+    for line in sys.stdin:
+        if line.strip() == "PREVIEW":
+            if not low:
+                raise ValueError("unexpected end of preview")
+            print("MIP " + json.dumps(stats()), flush=True)
+            low = i = tiles = 0
+            first = None
+            render_ms = bake_ms = 0.
+            continue
         before = time.perf_counter()
         if first is None:
             first = (time.time_ns() - start) / 1e6
@@ -103,15 +119,16 @@ def worker():
             import numpy as np
             mats.planes = {name: np.array(plane, dtype=np.float32) for name, plane in data["planes"].items()}
         mats.hair_grid.update(data["hair"])
-        if mats.bake(sc, threads=job["bake_threads"], first_page=page) != 4:
+        if mats.bake(sc, size=low or 384, threads=job["bake_threads"], first_page=page,
+                     prefix="mip" if low else "tiles") != 4:
             raise ValueError("incompatible chart layout")
         tiles += len(mats.tiles)
         render_ms += mats.render_ms
         bake_ms += (time.perf_counter() - before) * 1000
-    print("RESULT " + json.dumps(dict(tiles=tiles, tile_render_ms=render_ms, material_ms=bake_ms,
-                                     environment=environment, world_worker_ms=world_worker_ms,
-                                     first_chart_ms=first, charts_done_ms=(time.time_ns()-start)/1e6)),
-          flush=True)
+        i += 1
+        if job.get("mip_size") and not low:
+            print("PAGE " + str(page), flush=True)
+    print("RESULT " + json.dumps(stats()), flush=True)
 
 
 if __name__ == "__main__":

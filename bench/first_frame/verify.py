@@ -21,8 +21,9 @@ def difference(a, b):
     return int(diff.max()), int(np.any(diff != 0, axis=-1).sum()), diff
 
 
-def compare(root, refs, dest, scene):
-    base = json.loads((root / "neo.json").read_text())
+def compare(root, refs, dest, scene, original=None):
+    original = original or root
+    base = json.loads((original / "neo.json").read_text())
     live = json.loads((root / "live.json").read_text())
     if (base.get("direct") or base["edits"] or base["name"] != scene or base["device"] != "metal"
             or not base["agx_exact"] or base["seeds"] != [base["seed"]]):
@@ -31,15 +32,20 @@ def compare(root, refs, dest, scene):
     def compatible(row):
         return all(row[k] == base[k] for k in ("seeds", "width", "agx_exact", "denoiser", "device"))
 
-    if not live["frames"] or len(live["frames"]) % 8:
+    kinds = [op["kind"] for op in live["sequence"]]
+    if kinds not in (["material", "light", "camera", "object"], ["topology", "node"]):
+        raise ValueError("unexpected edit suite")
+    n = len(kinds)
+    targets = list(range(1, n+1)) + list(reversed(range(n)))
+    if not live["frames"] or len(live["frames"]) != 2*n*live["repeat"]:
         raise ValueError("expected complete edit and reverse sweeps")
-    versions = [pixels(root / "neo.png")] + [pixels(refs / f"full{i}.png") for i in range(1, 5)]
-    for i in range(1, 5):
+    versions = [pixels(original / "neo.png")] + [pixels(refs / f"full{i}.png") for i in range(1, n+1)]
+    for i in range(1, n+1):
         full = json.loads((refs / f"full{i}.json").read_text())
         if (full["edits"] != live["sequence"][:i] or full.get("direct")
                 or not compatible(full) or any(full[k] != base[k] for k in ("name", "seed", "spp", "height"))):
             raise ValueError("wrong reference or settings")
-    for tag in ("warm", "live"):
+    for tag in (("warm", "live") if n == 4 else ("live",)):
         run = json.loads((root / f"{tag}.json").read_text())
         if (not run["cache_hit"] or not compatible(run["first"] if tag == "live" else run)
                 or any(run[k] != base[k] for k in ("name", "seed", "spp", "height"))):
@@ -49,27 +55,29 @@ def compare(root, refs, dest, scene):
     previous = versions[0]
     results = []
     for i, row in enumerate(live["frames"]):
-        target = (1, 2, 3, 4, 3, 2, 1, 0)[i % 8]
+        step = i % len(targets)
+        target = targets[step]
         expected = versions[target]
         actual = pixels(root / f"edit{i}.png")
         peak, changed, diff = difference(actual, expected)
         _, touched, _ = difference(previous, actual)
         previous = actual
         kind = row["edit"]["kind"]
-        op = (0, 1, 2, 3, 3, 2, 1, 0)[i % 8]
+        op = min(step, 2*n-1-step)
         if (i != row["index"] or kind != live["sequence"][op]["kind"]
-                or (i % 8 < 4 and row["edit"] != live["sequence"][op])):
+                or (step < n and row["edit"] != live["sequence"][op])
+                or (step >= n and n == 2 and row["edit"] != dict(live["sequence"][op], undo=True))):
             raise ValueError("wrong ordered edit sequence")
         if row["device"] != "metal" or row["denoiser"] != base["denoiser"]:
             raise ValueError("different rendering path")
         results.append(dict(row, reference=target, max_error=peak, different=changed,
                             changed_by_edit=touched, sha256=hashlib.sha256(actual).hexdigest(),
                             full_sha256=hashlib.sha256(expected).hexdigest()))
-        if i < 4 or changed:
+        if i < n or changed:
             delta = np.maximum(diff[:, :, :3], diff[:, :, 3:])
             Image.fromarray(delta).save(dest / f"{scene}-{kind}-{i}-diff.png")
     (dest / f"{scene}.json").write_text(json.dumps(results, indent=2))
-    for op in ("material", "light", "camera", "object"):
+    for op in kinds:
         rows = [r for r in results if r["edit"]["kind"] == op]
         print(scene, op, "median", round(median(r["edit_to_png_ms"] for r in rows), 2),
               "max", round(max(r["edit_to_png_ms"] for r in rows), 2),
@@ -79,14 +87,15 @@ def compare(root, refs, dest, scene):
 
 
 def sheet(root, refs, dest, scene, rows):
-    w, h = pixels(root / "neo.png").shape[1::-1]
+    w, h = pixels(root / "live.png").shape[1::-1]
+    n = len({r["edit"]["kind"] for r in rows})
     pad, top = 14, 60
-    im = Image.new("RGB", (w*3 + 4*pad, top + (h+50)*4), "#12191f")
+    im = Image.new("RGB", (w*3 + 4*pad, top + (h+50)*n), "#12191f")
     d = ImageDraw.Draw(im)
     font = ImageFont.truetype("/System/Library/Fonts/Helvetica.ttc", 18)
     for j, label in enumerate(("Blender delta + Neo", "Full re-export + Neo", "Absolute error (8-bit, 1x)")):
         d.text((pad + j * (w+pad), 14), label, font=font, fill="#edfbfc")
-    for i, row in enumerate(rows[:4]):
+    for i, row in enumerate(rows[:n]):
         y = top + i * (h+50)
         op = row["edit"]["kind"]
         for j, file in enumerate((root / f"edit{i}.png", refs / f"full{i+1}.png", dest / f"{scene}-{op}-{i}-diff.png")):
@@ -104,9 +113,10 @@ if __name__ == "__main__":
     p.add_argument("root", type=Path)
     p.add_argument("refs", type=Path)
     p.add_argument("dest", type=Path)
+    p.add_argument("--original", type=Path, help="independent unedited ordinary IR run")
     a = p.parse_args()
     a.dest.mkdir(parents=True, exist_ok=True)
-    rows = compare(a.root, a.refs, a.dest, a.scene)
+    rows = compare(a.root, a.refs, a.dest, a.scene, a.original)
     sheet(a.root, a.refs, a.dest, a.scene, rows)
     if any(r["different"] or not r["changed_by_edit"] for r in rows):
         raise SystemExit("pixel mismatch or ineffective edit")

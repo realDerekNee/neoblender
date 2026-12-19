@@ -84,10 +84,6 @@ class Inputs(unittest.TestCase):
         np.testing.assert_array_equal(delta, b)
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class ChartStream(unittest.TestCase):
     def setUp(self):
         self.material = SimpleNamespace(name_full="linked [lib.001]")
@@ -128,6 +124,7 @@ class ChartStream(unittest.TestCase):
         self.addCleanup(setattr, sys, "path", saved)
         launcher = runpy.run_path(str(Path(__file__).with_name("run.py")))
         pool = launcher["ChartWorkers"].__new__(launcher["ChartWorkers"])
+        pool.events = []
         pool.next_page = 0
         pool.workers = [(SimpleNamespace(stdin=io.StringIO()), None) for _ in range(2)]
         for i in range(7):
@@ -136,3 +133,75 @@ class ChartStream(unittest.TestCase):
             pool.submit('{"page": 6}\n')
         self.assertEqual([[json.loads(line)["page"] for line in p.stdin.getvalue().splitlines()]
                           for p, _ in pool.workers], [[0, 2, 4, 6], [1, 3, 5]])
+
+    def test_progressive_order_and_missing_messages(self):
+        import runpy
+        import sys
+        saved = sys.path[:]
+        self.addCleanup(setattr, sys, "path", saved)
+        launcher = runpy.run_path(str(Path(__file__).with_name("run.py")))
+        def events(text):
+            return launcher["Events"](SimpleNamespace(stdout=io.StringIO(text)), io.StringIO())
+        stream = events('noise\nMIP {"tiles":2}\nPAGE 0\n')
+        self.assertEqual(stream.receive("MIP"), {"tiles":2})
+        self.assertEqual(stream.receive("PAGE"), 0)
+        with self.assertRaises(RuntimeError):
+            stream.receive("PAGE")
+        with self.assertRaises(RuntimeError):
+            events("PAGE 2\n").receive("MIP")
+        pool = launcher["ChartWorkers"].__new__(launcher["ChartWorkers"])
+        pool.workers = [(SimpleNamespace(stdin=io.StringIO()), None)]
+        pool.pages = ["test"]
+        pool.events = [events("PAGE 1\n")]
+        with self.assertRaises(ValueError):
+            pool.refine(SimpleNamespace(stdin=io.StringIO()), 1)
+
+
+class ParallelGeometryTest(unittest.TestCase):
+    def test_interleaved_writes_keep_offsets_and_reverse_winding(self):
+        from parallel_geometry import ParallelGeometry
+        points = np.eye(3, dtype=np.float32)
+        ids = np.arange(3, dtype=np.int32)
+        record = (points, ids, points, None, ids.reshape(1,3))
+        matrix = np.diag([-1., 1., 1., 1.]).astype(np.float32)
+        profile = {"write_ms": 0.}
+        with tempfile.TemporaryFile(dir="target") as f:
+            with ParallelGeometry(f, profile) as writer:
+                for _ in range(6):
+                    f.write(b"header")
+                    writer.submit(record, matrix)
+            f.seek(0)
+            for _ in range(6):
+                self.assertEqual(f.read(6), b"header")
+                data = np.frombuffer(f.read(96), "<f4").reshape(3, 8)
+                np.testing.assert_array_equal(data[:, :3], matrix[:3,:3][::-1])
+                np.testing.assert_array_equal(data[:, 3:6], data[:, :3])
+                self.assertFalse(data[:, 6:].any())
+            self.assertEqual(f.read(), b"")
+        self.assertEqual(profile["parallel_triangles"], 6)
+
+    def test_bad_worker_input_never_announces_geometry(self):
+        from parallel_geometry import ParallelGeometry
+        points = np.full((3,3), np.nan, np.float32)
+        ids = np.arange(3, dtype=np.int32)
+        with tempfile.TemporaryFile(dir="target") as f, self.assertRaises(ValueError):
+            with ParallelGeometry(f, {"write_ms": 0.}) as writer:
+                writer.submit((points, ids, points, None, ids.reshape(1,3)), np.eye(4,dtype=np.float32))
+
+
+class QualityTest(unittest.TestCase):
+    def test_second_anchor_and_detail_both_veto(self):
+        from gate import score_pair
+        from PIL import Image
+        im = Image.new("RGB", (32,32))
+        anchors = [im, Image.new("RGB", (32,32), (20,30,80))]
+        low = np.array([0.,0.,0.])
+        gate = np.array([0.,0.,90.])
+        self.assertTrue(score_pair(im, anchors, [gate,low])["qualifies"])
+        self.assertFalse(score_pair(im, anchors, [gate,gate])["qualifies"])
+        with self.assertRaises(ValueError):
+            score_pair(im, anchors[:1], [gate])
+
+
+if __name__ == "__main__":
+    unittest.main()

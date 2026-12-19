@@ -14,6 +14,30 @@ def patch(bridge, spec, change):
     kind = change["kind"]
     sc, out = bridge.sc, bridge.out
     obj = edit.apply(sc, change)
+    if kind == "node":
+        # A rewire on the final BSDF color input cannot affect other sockets.
+        # Keep its original subpixel sampling pattern and page coordinate.
+        root = active(obj.node_tree, "OUTPUT_MATERIAL")
+        target = obj.node_tree.nodes[change["node"]]
+        branches = [link.from_node for socket in root.inputs[1:] for link in socket.links] if (
+            root and root.type == "MIX_SHADER") else []
+        if ((target != root and target not in branches) or target.type not in ("BSDF_DIFFUSE", "BSDF_PRINCIPLED")
+                or change["input"] not in ("Base Color", "Color")
+                or any(k.startswith(obj.name_full + " [") for k in spec["materials"])
+                or (sc.render.use_simplify and sc.cycles.texture_limit_render != "OFF")):
+            raise ValueError("unsupported material dependency")
+        source = Materials()
+        params = source.table[source.lookup(obj)]
+        tile = spec["materials"][obj.name_full]["base_tile"]
+        mat, node, index, field = source.tiles[params["base_tile"]]
+        if (spec["tile_sources"][tile] != [mat.name_full, node, index, field] or field != "Color"
+                or node != target.name or target.inputs[index].name != change["input"]
+                or mat.name_full in spec["chart_domains"]):
+            raise ValueError("chart dependencies changed")
+        source.tiles = [(mat, node, index, field)]
+        source.specular_tiles.clear()
+        source.bake(sc, threads=6, first_page=tile, prefix="patch", crop=tile % 16)
+        return dict(kind=kind, tile=tile)
     if kind == "material":
         # Only a constant socket of the actual surface can change. In
         # particular, never skip a rebake for a Mix Shader or an image.
@@ -50,6 +74,13 @@ def patch(bridge, spec, change):
     bridge.result["triangles"] = 0
     with (out / "patch.bin").open("wb") as stream:
         bridge.geometry(stream, obj, obj.matrix_basis, obj.data)
+    if kind == "topology":
+        before = spec["blocks"][first:end]
+        if (len(before) != 1 or len(bridge.blocks) != 1 or len(bridge.blocks[0]) != 2
+                or before[0][0] != bridge.blocks[0][0] or max(bridge.blocks[0][1], before[0][1]) > 65536
+                or before[0][0] in spec["chart_domains"] or before[0][0] in bridge.materials.planes):
+            raise ValueError("topology patch requires a stable material and one slot")
+        return dict(kind=kind, first=first, end=end, blocks=list(bridge.blocks))
     if bridge.blocks != spec["blocks"][first:end]:
         raise ValueError("block layout changed")
     return dict(kind=kind, first=first, end=end)
@@ -65,7 +96,9 @@ def commands(sc, job):
         undo = []
         for change in job["sequence"]:
             previous = change.copy()
-            if change["kind"] == "camera":
+            if change["kind"] in ("node", "topology"):
+                previous["undo"] = True
+            elif change["kind"] == "camera":
                 previous = dict(kind="camera", name=sc.camera.name)
                 if "lens" in change:
                     previous["lens"] = sc.camera.data.lens

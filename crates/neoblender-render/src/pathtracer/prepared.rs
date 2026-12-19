@@ -478,6 +478,11 @@ impl<'a> PreparedMetalStill<'a> {
     /// Treat the first moment of an isotropic chart as a cone inclination.
     /// Keep ordinary coherent maps, including seams and macro normals, intact.
     pub fn with_filtered_bump(mut self, names: &std::collections::BTreeSet<String>) -> Self {
+        self.refresh_bump(names);
+        self
+    }
+
+    fn refresh_bump(&mut self, names: &std::collections::BTreeSet<String>) {
         self.buffers.filtered.clear();
         for (i, mi) in self.ctx.mats.iter().enumerate() {
             if !names.contains(&mi.m.name) || mi.has_proc || mi.m.transmission > 0. || mi.m.metallic > 0. {
@@ -490,7 +495,49 @@ impl<'a> PreparedMetalStill<'a> {
                 }
             }
         }
-        self
+    }
+
+    /// Replace registered image contents only. Keep UVs, texture transforms,
+    /// material bindings and the acceleration structure resident.
+    pub fn refresh_charts(
+        &mut self,
+        paths: &std::collections::BTreeSet<String>,
+        filtered: &std::collections::BTreeSet<String>,
+    ) -> Result<(), String> {
+        use crate::textures::LoadedMap;
+        let mut pending = Vec::new();
+        let maps = self.ctx.mats.iter_mut().filter_map(|m| m.maps.as_mut()).flat_map(|m| {
+            [
+                &mut m.base,
+                &mut m.rough,
+                &mut m.metallic,
+                &mut m.emission,
+                &mut m.alpha,
+                &mut m.normal,
+                &mut m.ao,
+            ]
+            .into_iter()
+            .filter_map(Option::as_mut)
+        });
+        for old in maps.chain(self.buffers.spec_levels.values_mut()) {
+            if paths.contains(&old.spec.path) {
+                let new = LoadedMap::load(&old.spec).ok_or("missing registered chart")?;
+                pending.push((old, new));
+            }
+        }
+        let mut uploads = std::collections::BTreeMap::new();
+        for (old, new) in pending {
+            uploads.insert(new.spec.path.clone(), new.clone());
+            *old = new;
+        }
+        for map in uploads.values() {
+            if let Err(e) = self.buffers.update_chart(map) {
+                self.buffers.reset_maps();
+                return Err(e);
+            }
+        }
+        self.refresh_bump(filtered);
+        Ok(())
     }
 
     /// Plain Blender Glossy has a constant tint at grazing angles.
@@ -700,6 +747,15 @@ impl<'a> PreparedMetalStill<'a> {
     /// Replace consecutive, evaluated world-space blocks. UVs, primitive IDs
     /// and emitter membership must be stable. Nothing mutates on rejection.
     pub fn edit_world_blocks(&mut self, slots: std::ops::Range<usize>, updated: &[PackedTri]) -> Result<(), String> {
+        self.patch_slots(slots, updated, false)
+    }
+
+    fn patch_slots(
+        &mut self,
+        slots: std::ops::Range<usize>,
+        updated: &[PackedTri],
+        replace_uv: bool,
+    ) -> Result<(), String> {
         let tris = &mut self.ctx.tris;
         let start = tris.partition_point(|t| (t.obj_idx as usize) < slots.start);
         let end = tris.partition_point(|t| (t.obj_idx as usize) < slots.end);
@@ -711,10 +767,7 @@ impl<'a> PreparedMetalStill<'a> {
             || tris[start..end].iter().zip(updated).any(|(a, b)| {
                 a.obj_idx != b.obj_idx
                     || a.mat_idx != b.mat_idx
-                    || a.uv0 != b.uv0
-                    || a.uv1 != b.uv1
-                    || a.uv2 != b.uv2
-                    || a.extra_uv != b.extra_uv
+                    || (!replace_uv && (a.uv0 != b.uv0 || a.uv1 != b.uv1 || a.uv2 != b.uv2 || a.extra_uv != b.extra_uv))
                     || !finite(b)
                     || !is_zero(self.ctx.mats[a.mat_idx as usize].emission)
                     || self.buffers.voronoi.iter().any(|(i, _)| *i == a.mat_idx as usize)
@@ -739,7 +792,80 @@ impl<'a> PreparedMetalStill<'a> {
                 add_portal_entry(&mut self.ctx.lights, &self.ctx.env);
             }
         }
+        if replace_uv {
+            self.buffers.update_uv(start, updated);
+        }
         self.buffers.dirty(start..end, bounds.scale());
+        Ok(())
+    }
+
+    /// A local topology edit can still use Metal refit when the block
+    /// fits in its existing allocation. Inactive triangles collapse to an
+    /// existing vertex, never extending scene bounds. Preserve authored
+    /// active triangles in their original order. On overflow, splice.
+    pub fn refit_world_block(&mut self, slot: u32, mut updated: Vec<PackedTri>) -> Result<(), String> {
+        let start = self.ctx.tris.partition_point(|t| t.obj_idx < slot);
+        let end = self.ctx.tris.partition_point(|t| t.obj_idx <= slot);
+        if updated.is_empty() || start == end {
+            return Err("missing block".into());
+        }
+        if updated.len() > end - start {
+            return self.replace_world_block(slot, updated);
+        }
+        let n = updated.len();
+        for j in n..end - start {
+            updated.push(PackedTri {
+                e1: [0.; 3],
+                e2: [0.; 3],
+                ..updated[j % n]
+            });
+        }
+        self.patch_slots(slot as usize..slot as usize + 1, &updated, true)
+    }
+
+    /// Splice an independent non-emitting mesh without reevaluating the
+    /// rest of the scene. Object and material identities stay stable, but
+    /// following triangle IDs, UVs and mesh-light indices can move.
+    pub fn replace_world_block(&mut self, slot: u32, updated: Vec<PackedTri>) -> Result<(), String> {
+        let tris = &mut self.ctx.tris;
+        let start = tris.partition_point(|t| t.obj_idx < slot);
+        let end = tris.partition_point(|t| t.obj_idx <= slot);
+        if self.leaves.is_empty()
+            || start == end
+            || updated.is_empty()
+            || self.buffers.curves.is_some()
+            || updated.len() > 6_000_000
+            || tris.len() - (end - start) + updated.len() > 6_000_000
+        {
+            return Err("invalid topology patch".into());
+        }
+        let mat = tris[start].mat_idx;
+        if !is_zero(self.ctx.mats[mat as usize].emission)
+            || self.buffers.voronoi.iter().any(|(i, _)| *i == mat as usize)
+            || tris[start..end].iter().any(|t| t.mat_idx != mat)
+            || updated
+                .iter()
+                .any(|t| t.obj_idx != slot || t.mat_idx != mat || !finite(t))
+        {
+            return Err("requires a single stable non-emissive material".into());
+        }
+        tris.splice(start..end, updated);
+        self.leaves.truncate(start / LEAF);
+        let tail = &tris[self.leaves.len() * LEAF..];
+        self.leaves.par_extend(tail.par_chunks(LEAF).map(Bounds::leaf));
+        let mut lights = build_lights(
+            self.scene,
+            tris,
+            Bounds::scene(&self.leaves).radius(),
+            &self.ctx.mats,
+            &self.ctx.env,
+        );
+        lights.analytic = std::mem::take(&mut self.ctx.lights.analytic);
+        if !self.buffers.portals.is_empty() {
+            add_portal_entry(&mut lights, &self.ctx.env);
+        }
+        self.ctx.lights = lights;
+        self.buffers.topology_changed(tris);
         Ok(())
     }
 
@@ -890,6 +1016,28 @@ mod tests {
             Bounds::scene(&still.leaves).radius(),
             scene_radius_from_tris(&comparison.ctx.tris)
         );
+        assert!(still.refit_world_block(1, vec![]).is_err());
+        let mut recut = t;
+        recut.uv1 = [0.3, 0.8];
+        still.refit_world_block(0, vec![recut]).unwrap();
+        assert_eq!(still.ctx.tris[0], recut);
+        assert_eq!(still.ctx.tris[1].e1, [0.; 3]);
+        assert_eq!(still.ctx.tris[last], comparison.ctx.tris[last]);
+        still.refit_world_block(0, vec![t; last]).unwrap();
+        assert!(still.replace_world_block(0, vec![]).is_err());
+        assert!(still.replace_world_block(0, vec![bad]).is_err());
+        assert_eq!(still.ctx.tris, comparison.ctx.tris);
+        let mut longer = vec![t; LEAF * 3 + 5];
+        longer[0].v0[2] = -29.;
+        longer[2].uv2 = [0.4, 0.8];
+        still.replace_world_block(0, longer.clone()).unwrap();
+        longer.push(comparison.ctx.tris[last]);
+        assert_eq!(still.ctx.tris, longer);
+        assert_eq!(Bounds::scene(&still.leaves).radius(), scene_radius_from_tris(&longer));
+        assert_eq!(unpack(&still), unpack(&comparison));
+        still.replace_world_block(0, vec![t]).unwrap();
+        assert_eq!(still.ctx.tris, vec![t, comparison.ctx.tris[last]]);
+        assert_eq!(still.leaves.len(), 1);
     }
 
     #[test]

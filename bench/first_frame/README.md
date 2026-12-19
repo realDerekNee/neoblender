@@ -132,3 +132,69 @@ materials and UVs. This is a controlled edit protocol, not a general
 depsgraph observer. No external drivers, indirect dependencies, linked
 shader edits, instance propagation or topology changes are inferred. For
 unsupported changes end the session and recapture the edited source.
+
+## Progressive charts, geometry workers and structural edits
+
+Use the same `measure_frame` wrapper and variables as above. The comparison
+requires SciPy as well as Pillow and NumPy. Retain the original unedited
+ordinary capture in `$run`. Use separate fresh directories for this sweep.
+
+```sh
+fast=target/progressive/$scene
+anchors=target/anchors/$scene
+changes=target/structural/$scene
+for tag in cycles refA refB; do
+    ../../neoblender-renderer/tools/gpu-lock.sh python3 bench/first_frame/reference.py "$scene" "$anchors" --tag "$tag"
+done
+measure_frame "$scene" fast "$fast" --stream-charts --chart-workers 2 --bake-threads 5 --parallel-geometry --mip-size 96 --tag cold0 --uncached-shaders
+cp "$fast/capture.json" "$fast/cold0-capture.json"
+measure_frame "$scene" live "$fast" --structural --repeat 3
+for n in 1 2; do
+    measure_frame "$scene" cold "$changes" --structural --through "$n" --tag "full$n"
+done
+python3 bench/first_frame/verify.py "$scene" "$fast" "$changes" target/report2 --original "$run"
+for n in 8 16 32; do
+    measure_frame "$scene" direct "$fast" --spp "$n" --tag "sweep$n"
+done
+python3 bench/first_frame/gate.py "$anchors" "$fast" cold0 sweep8 sweep16 sweep32
+```
+
+* With `--mip-size 48|96|192`, the workers evaluate each chart directly at
+  the specified resolution. They never bake a 384² tile before the preview.
+  The driver prints `PREVIEW` when `<tag>.png` is closed. Only then does it
+  resubmit the same chart sources at 384². The renderer replaces each page as
+  it arrives and renders `<tag>-full.png` when all pages have arrived. This
+  is a coarse resampling of the source shader, not a box reduction of an
+  already available fine image. Camera, film, seed and sample count stay
+  fixed. Warm/live input reuse always reads the completed 384² pages.
+* `file_to_png_ms` is the preview time. `refinement.file_to_full_ms` is
+  cumulative from the same request. `refinement.page_ms` is relative to
+  preview delivery. Use `first_stages` for preview-only costs and
+  `refinement_stages` for the rest. `stages` covers both frames. During
+  refinement the Metal atlas grows once for these demos. Existing descriptors
+  retain filtering and UV metadata. Only chart bytes and dimensions change.
+* `--parallel-geometry` allows six threads for the Monster render graph.
+  Classroom keeps serial subdivision for stable face-varying UVs. Three
+  workers transform private NumPy arrays and write disjoint file ranges
+  in Blender's traversal order. All RNA access remains on the main thread.
+  Aggregate worker write times overlap.
+* `--structural` selects structural.json. Live mode reserves up to sixteen
+  zero-area primitives per eligible opaque slot at setup. The `topology`
+  operation copies a local mesh, applies a BMesh inset or planar cut, and
+  exports its changed corners only. Changes fitting the slot update UVs
+  and request a refit. Larger edits splice the CPU array and rebuild
+  primitive-indexed buffers and the acceleration structure. A single
+  non-emitting material, no corner overlays, no linked dependencies and a
+  stable single slot of at most 65,536 triangles are required. The `node`
+  operation inserts a hue/saturation node and a multiply node on a linked
+  BSDF color socket. Only that chart is evaluated, cropped at its original
+  atlas position. The two operations have matching `"undo": true` commands.
+  This covers final color branches including diffuse under Mix Shader.
+  Arbitrary graph or shader model changes and dependent meshes remain
+  outside the protocol. Unsupported edits terminate the experimental session.
+* For a fixed measured Cycles 4 spp OpenImageDenoise tier, `gate.py` measures
+  **both** engines against each of two independent 512 spp Cycles references
+  without denoising. It uses production/score.py on display RGB at native
+  size. All three coordinates must reach the Cycles scores on each reference.
+  Only a cold fresh request can meet the 500 ms target. The direct sweep
+  diagnoses sample sensitivity and cannot claim a startup time.
