@@ -116,8 +116,23 @@ def check_file(path):
     checks = {v["group"]: v["passed"] == "True" for v in quality if v["method"] == "new"}
     assert set(checks) == {"main", "extra", "gate"}
     stock = assess6.stock_time[scene]
+    primary = {}
+    repeated = lost = 0.0
+    if all("ticks" in a for a in attempts) and scene == "blind":
+        for a in attempts:
+            for x in a["ticks"]:
+                if not x["ok"]:
+                    lost += x["seconds"]
+                elif x["frame"] in primary:
+                    repeated += x["seconds"]
+                else:
+                    primary[x["frame"]] = x["seconds"]
+        assert sorted(primary) == list(range(240))
     result = dict(
         tag=tag,
+        unique_path=sum(primary.values()) if primary else "",
+        repeated_path=repeated if primary else "",
+        failed_path=lost if primary else "",
         scene=scene,
         wall=wall,
         speed=float(stock["success"]) / wall,
