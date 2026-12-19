@@ -40,10 +40,10 @@ def reference():
                 text=True,
             )
             errors = [
-                l[:240]
-                for l in job.stderr.splitlines()
+                line[:240]
+                for line in job.stderr.splitlines()
                 if any(
-                    k in l.lower()
+                    k in line.lower()
                     for k in ("gpu hang", "fallback", "panicked", "metal error", "render failed")
                 )
             ]

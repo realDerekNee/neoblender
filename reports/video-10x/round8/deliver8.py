@@ -88,7 +88,7 @@ def roll(scene, label, fault="no"):
     start = perf_counter()
     chunks = []
     cursor = 0
-    for a in range(8):
+    for a in range(40 if scene == "classroom" else 8):
         raw = directory / f"attempt-{a}.rgba"
         stderr = raw.with_suffix(".log")
         env = {k: v for k, v in os.environ.items() if not k.startswith(("NB_", "HB_", "NEOBLENDER_"))}

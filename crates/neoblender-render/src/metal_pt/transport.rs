@@ -278,6 +278,8 @@ impl Trace {
                 match self.scheme {
                     20 => 16,
                     21 | 23 => 24,
+                    25 => 40,
+                    26 => 48,
                     _ => 32,
                 }
             } else if queued {

@@ -89,6 +89,9 @@ impl Options {
             "native128" => 22,
             "inset96" => 23,
             "wide128" => 24,
+            "wide160" => 25,
+            "protect" => 26,
+            "guard" => 27,
             _ => 0,
         };
         let mode = match mode {
@@ -113,7 +116,9 @@ impl Options {
             "contact" => JOINED,
             "cap2" | "diagonal" | "paired" | "cross" | "single" | "fullone" | "edge" | "lobe" | "bend" | "shell"
             | "quiet" | "trim" | "brass" | "polish" => (SPARSE & !FINE) | TWO_PATHS,
-            "native64" | "native96" | "native128" | "inset96" | "wide128" => (SPARSE & !FINE) | TWO_PATHS,
+            "native64" | "native96" | "native128" | "inset96" | "wide128" | "wide160" | "protect" | "guard" => {
+                (SPARSE & !FINE) | TWO_PATHS
+            }
             "multi" | "audit" => SPARSE | THIRD_LAYER,
             "response" => SPARSE | THIRD_LAYER | MATERIAL_RESPONSE,
             "tangent" => SPARSE | CLIP_TRIANGLE | LOCAL_TANGENT,

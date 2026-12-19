@@ -4609,7 +4609,7 @@ kernel void transport_bins(constant Params &P [[buffer(1)]],
         uint2 shape=uint2(P.film_w,P.film_h)*(F.cells/2u);
         uint key=grid[center.y*shape.x+center.x];
         bool risk=false;
-        int radius=F.reserved==23u?2:(F.reserved==24u?4:3);
+        int radius=F.reserved==23u?2:(F.reserved==27u?5:(F.reserved>=24u?4:3));
         for(int v=-radius;v<radius;v++)for(int u=-radius;u<radius;u++){
             uint2 pt=uint2(clamp(int2(center)+int2(u,v),0,int2(shape)-1));
             uint other=grid[pt.y*shape.x+pt.x];
