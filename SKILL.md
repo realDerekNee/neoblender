@@ -33,8 +33,8 @@ neoblender eval out/shot.nb --pathtrace out/final.png --quality final -W 1920 -H
    `as_lit`, `low_key` (side-lit, mostly black), `edges` (rim-lit outline), `top` (falls off top to
    bottom), `warm`, `cool`. Keep one by adding `balance="top"` to the shot.
 2. Presets: `hero_dark` (black, glossy floor, gradients, edge strips), `closeup` (product-page close-up on
-   black: long lens, fills the frame, runs out at the bottom; frame on the body, e.g. a watch case, and let
-   straps or cables run out of frame),
+   black: long lens, fills the frame, runs out at the bottom; frame on the body, e.g. a watch case, let
+   straps run out of frame, and keep its fill unless the face itself gets cut),
    `hero_light` (white sweep, soft contact shadow; pale subjects get a light grey sweep), `packshot`
    (catalogue: pure white, one clean directional shadow), `float_light` (floating over its shadow),
    `glass_dark` (glass and liquids: black velvet, edges drawn white, liquid backlit), `lineup`
