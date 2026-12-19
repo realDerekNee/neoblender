@@ -1,0 +1,34 @@
+#!/bin/bash
+# Run from the checkout root. Only modify the local ignored target directory.
+set -euo pipefail
+src=target/caustics-studio
+work=target/caustics
+render=crates/neoblender-render
+mkdir -p "$src" "$work/base"
+build() {
+    cargo build --offline --release --manifest-path "$src/Cargo.toml" \
+        --target-dir target/caustics-build -p neoblender-render --example "$1"
+    cp "target/caustics-build/release/examples/$1" "$2/"
+}
+# Freeze the Studio DSL and color transform used to produce the original reference.
+overlay() {
+    git archive 17f802c Cargo.toml Cargo.lock crates | tar -x -C "$src"
+    if [[ $# == 0 ]]; then
+        cp -R "$render/src/." "$src/$render/src/"
+    else
+        git archive "$1" "$render/src" | tar -x -C "$src"
+    fi
+    git show "17f802c:$render/src/tonemap.rs" > "$src/$render/src/tonemap.rs"
+    git diff 2665ccf "$@" -- "$render/src/pathtracer.rs" > "$work/path.patch"
+    git show "17f802c:$render/src/pathtracer.rs" > "$src/$render/src/pathtracer.rs"
+    git apply --directory="$src" "$work/path.patch"
+}
+if [[ ! -x "$work/base/gpu_bench" ]]; then
+    overlay f55be81
+    build gpu_bench "$work/base"
+fi
+overlay
+build gpu_bench "$work"
+cp bench/caustics/crop.rs "$src/$render/examples/core_bench.rs"
+build core_bench "$work"
+cargo build --offline --release -p neoblender-cli --bin neoblender
