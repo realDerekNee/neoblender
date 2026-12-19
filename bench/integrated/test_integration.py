@@ -105,3 +105,37 @@ class Totals(unittest.TestCase):
         self.assertEqual([r["ok"] for r in rows], [True, False, False])
         self.assertEqual(rows[1]["vs_cycles_misses"], "p99")
         self.assertEqual(rows[2]["vs_cycles_misses"], "db")
+
+
+class LinearParity(unittest.TestCase):
+    def test_reject_energy_bias_even_when_every_frame_and_probe_passes(self):
+        import csv
+        import tempfile
+        from summary import NAMES, SCENES, SEEDS, aggregate, reference_checks, result
+
+        def write(path, data):
+            path.parent.mkdir(parents=True, exist_ok=True)
+            with path.open("w", newline="") as stream:
+                writer = csv.DictWriter(stream, fieldnames=data[0])
+                writer.writeheader()
+                writer.writerows(data)
+
+        rows = [result(name, 1, 2, True, True, "neo_32" if name in ("monster", "classroom") else "core") for name in NAMES]
+        trials = [f"{name}-core-{seed}" for name in SCENES for seed in SEEDS]
+        trials += ["monster32", "classroom32", "volume", "water-core-42", "water-core-171", "water-core-353"]
+        energy = [dict(trial=t, NB_PHYSICS_REFERENCE=1, nonfinite=0, mean_pct=0, worst_pct=0) for t in trials]
+        with tempfile.TemporaryDirectory(dir=src.parents[2]) as tmp:
+            base = Path(tmp)
+            write(base / "physics/metal-reference.csv",
+                  [dict(check=i, passed=True, run="metal-reference") for i in range(45)])
+            for mean, worst, expected in [
+                (0, 0, 2.0), (100, 100, None), (-100, 100, None), (2, 3, 2.0),
+                (-2, 3, 2.0), (2.00001, 2.5, None), (-2.00001, 2.5, None),
+                (0, 3.00001, None), (0, -3.00001, None), (float("nan"), 0, None),
+            ]:
+                with self.subTest(mean=mean, worst=worst):
+                    energy[trials.index("classroom32")].update(mean_pct=mean, worst_pct=worst)
+                    write(base / "linear/energy.csv", energy)
+                    passed = reference_checks(base, rows)
+                    actual = aggregate(rows, passed, True)
+                    self.assertEqual(actual["full_speedup"], expected)

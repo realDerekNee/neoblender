@@ -181,6 +181,9 @@ def reference_checks(base, rows):
                 return None
             if int(x["nonfinite"]) or not all(math.isfinite(float(x[k])) for k in ("mean_pct", "worst_pct")):
                 return False
+            # Linear means must qualify independently of the display metrics.
+            if abs(float(x["mean_pct"])) > 2 or abs(float(x["worst_pct"])) > 3:
+                return False
     return True
 
 
