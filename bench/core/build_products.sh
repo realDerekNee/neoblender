@@ -4,7 +4,7 @@ set -euo pipefail
 out=${1:-../../neoblender-renderer/core}
 snapshot=${2:-HEAD}
 case "${3:-bands}" in
-    bands|packed|focus|diag|prev|final|guarded|verify|finalcheck|v16|v17|v18|v19|split|v20|v22|v23|v24|v25|v26|v27|v28|v29|v31|v34|v36|v37|v38|v39|v40|v41|v45|v46|v47|encoders) name="${3:-bands}" ;;
+    bands|packed|focus|diag|prev|final|guarded|verify|finalcheck|v16|v17|v18|v19|split|v20|v22|v23|v24|v25|v26|v27|v28|v29|v31|v34|v36|v37|v38|v39|v40|v41|v45|v46|v47|v48|encoders) name="${3:-bands}" ;;
     no_nee|replay|windows|v15|raycheck) name="$3" ;;
     *) echo "unknown binary name" >&2; exit 1 ;;
 esac
@@ -29,7 +29,7 @@ if git cat-file -e "$snapshot:crates/neoblender-render/src/still_band.rs" 2>/dev
     git show "$snapshot:crates/neoblender-render/src/still_band.rs" > "$src/crates/neoblender-render/src/still_band.rs"
 fi
 case "$name" in
-    v16|finalcheck|v17|v18|v19|split|v20|v22|v23|v24|v25|v26|v27|v28|v29|v31|v34|v36|v37|v38|v39|v40|v41|v45|v46|v47|encoders)
+    v16|finalcheck|v17|v18|v19|split|v20|v22|v23|v24|v25|v26|v27|v28|v29|v31|v34|v36|v37|v38|v39|v40|v41|v45|v46|v47|v48|encoders)
         git diff 2665ccf "$snapshot" -- crates/neoblender-render/src/pathtracer.rs crates/neoblender-render/src/oidn.rs \
             | git apply --directory="$src" -
         if [[ $name == v18 ]]; then python3 bench/core/filter_probe.py "$src"; python3 bench/core/flat_probe.py "$src"; fi

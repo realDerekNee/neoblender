@@ -2741,12 +2741,17 @@ fn render_attempt(
     params.adaptive_min_spp = adaptive.map_or(0, |a| a.first_check());
     #[cfg(test)]
     let prefix = crate::metal_still::TEST_PREFIX.get().or(prefix);
-    let refine = crate::metal_still::refine_stop(
-        prefix,
-        spp,
-        use_wf,
-        neoblender_ir::envvar::var("CORE_REFINE").ok().as_deref(),
-    );
+    let refinement =
+        |key| crate::metal_still::refine_stop(prefix, spp, use_wf, neoblender_ir::envvar::var(key).ok().as_deref());
+    let refine = refinement("CORE_REFINE").map(|regular| {
+        if has_transmission {
+            regular
+        } else {
+            // Only a shorter second decision. Keep the edge budget and
+            // full transmissive sampling plan independent of this hint.
+            regular.min(refinement("CORE_OPAQUE_REFINE").unwrap_or(regular))
+        }
+    });
     // At two samples, the only transmissive case allowed to retire a
     // pixel is a flat, almost black margin outside the entire projected
     // glass extent. With no observed transmission retain the whole film.

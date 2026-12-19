@@ -32,6 +32,8 @@ if (d / "recipe.json").exists():
         + " → ".join(str(recipe[k]) for k in ("dim", "surround", "pilot", "mid", "cap") if recipe.get(k))
         + " spp"
     )
+    if recipe.get("stable") == 3:
+        mode = f"中段判断    不透明 {recipe.get('opaque_mid', recipe['mid'])} spp    /    透射 {recipe['mid']} spp    /    上限 {recipe['cap']} spp"
 label(48, 55, "同画质单帧渲染", 42, white, True)
 label(1488, 56, mode, 26, mint, True, "rm")
 label(

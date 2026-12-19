@@ -42,6 +42,8 @@ def overview(stage):
         seed = recipe["seeds"][0]
         assert all(r["setting"] == f"shared{seed}" for r in best.values())
         default = f"三款产品完整画幅   /   统一 {steps} spp   /   种子 {seed}"
+        if recipe.get("stable") == 3:
+            default = f"三款产品完整画幅   /   中段不透明 {recipe.get('opaque_mid', recipe['mid'])} spp   /   透射 {recipe['mid']} spp   /   种子 {seed}"
     sheet(
         d / "overview.png",
         {

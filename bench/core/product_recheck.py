@@ -20,6 +20,8 @@ def main():
     rect = int(sys.argv[16]) if len(sys.argv) > 16 else 0
     stable = int(sys.argv[17]) if len(sys.argv) > 17 else 0
     dark = int(sys.argv[18]) if len(sys.argv) > 18 else 0
+    opaque_mid = int(sys.argv[19]) if len(sys.argv) > 19 else 0
+    assert opaque_mid == 0 or (int(pilot) < opaque_mid < int(mid) and opaque_mid >= 16 and opaque_mid % 4 == 0)
     assert dark in (0, 1)
     assert stable in (0, 1, 2, 3)
     assert rect in (0, 1, 2)
@@ -47,6 +49,8 @@ def main():
         shot["glass"] = glass
     if color != "default":
         shot["color"] = color
+    if opaque_mid:
+        shot["opaque_mid"] = opaque_mid
     if dark:
         shot["dark"] = dark
     if stable:
@@ -82,12 +86,15 @@ def main():
                     NB_CORE_RECT=rect,
                     NB_CORE_STABLE=stable,
                     NB_CORE_DARK=dark,
+                    NB_CORE_OPAQUE_REFINE=opaque_mid,
                 )
     elif action == "score":
         rows = []
         title = " → ".join(n for n in [str(surround), pilot, mid, cap] if n != "0")
         if dim:
             title = f"{dim} → {title}"
+        if stable == 3:
+            title = f"不透明 {dim} → {surround} → {pilot} → {opaque_mid or mid} → {cap}    透射 2 → {pilot} → {mid} → {cap}"
         for seed in reversed(seeds):
             compare(
                 stage,

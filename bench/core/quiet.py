@@ -239,6 +239,7 @@ def main(args):
             "NB_CORE_LOBES",
             "NB_CORE_ROI",
             "NB_CORE_REFINE",
+            "NB_CORE_OPAQUE_REFINE",
             "NB_CORE_SURROUND",
             "NB_CORE_EARLY_SPAN",
             "NB_CORE_GLASS_AUX",

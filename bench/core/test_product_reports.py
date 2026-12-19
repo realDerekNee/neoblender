@@ -115,6 +115,8 @@ class ProductChecks(unittest.TestCase):
                     ("middle", "to_cap_pct"),
                 ):
                     stop = settings.get("mid" if field == "middle" else field, 0)
+                    if field == "middle" and a["scene"] != "perfume_glass":
+                        stop = settings.get("opaque_mid", stop)
                     if field in ("dim", "surround") and a["scene"] == "perfume_glass":
                         stop = 2 if field == "surround" and settings.get("stable") == 3 else 0
                     self.assertEqual(int(a.get(field) or 0), stop)
