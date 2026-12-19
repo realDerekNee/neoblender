@@ -2769,6 +2769,81 @@ impl Drop for TraceCommands {
     }
 }
 
+fn completed(cb: &ProtocolObject<dyn MTLCommandBuffer>) -> Result<(), String> {
+    if cb.status() == MTLCommandBufferStatus::Completed {
+        return Ok(());
+    }
+    let msg = cb
+        .error()
+        .map(|e| e.localizedDescription().to_string())
+        .unwrap_or_else(|| format!("{:?}", cb.status()));
+    Err(format!("Metal animation render failed: {msg}"))
+}
+
+pub(crate) enum TraceFailure {
+    // A failed build/refit can leave geometry out of sync with the CPU.
+    Fatal(String),
+    // Only sample buffers have been written. Display history has not advanced.
+    Incomplete(String),
+}
+
+impl From<String> for TraceFailure {
+    fn from(message: String) -> Self {
+        Self::Fatal(message)
+    }
+}
+
+impl From<&str> for TraceFailure {
+    fn from(message: &str) -> Self {
+        Self::Fatal(message.into())
+    }
+}
+
+// A failed dispatch may have updated any subset of its pixels. Replaying
+// just that sample can count it twice. Rewind the shutter, including scene
+// updates, and let sample zero overwrite all three accumulated planes.
+pub(crate) fn trace_shutter<T>(
+    samples: u32,
+    steps: usize,
+    mut trace: impl FnMut(usize, u32, u32, bool) -> Result<Option<T>, TraceFailure>,
+) -> Result<T, String> {
+    let steps = steps.min(samples as usize);
+    if steps == 0 {
+        return Err("empty shutter".into());
+    }
+    let (base, extra) = (samples / steps as u32, samples % steps as u32);
+    'attempt: for attempt in 0..=1 {
+        let mut start = 0;
+        for i in 0..steps {
+            let count = base + u32::from((i as u32) < extra);
+            let last = i + 1 == steps;
+            match trace(i, start, count, last) {
+                Ok(Some(frame)) if last => return Ok(frame),
+                Ok(None) if !last => start += count,
+                Ok(_) => return Err("unexpected shutter output".into()),
+                Err(TraceFailure::Incomplete(e)) if attempt == 0 => {
+                    eprintln!("nb: retrying Metal shutter from sample zero at sample {start} ({e})");
+                    continue 'attempt;
+                }
+                Err(TraceFailure::Incomplete(e) | TraceFailure::Fatal(e)) => return Err(e),
+            }
+        }
+    }
+    Err("missing shutter output".into())
+}
+
+// Fixed-rate shutter passes store the exact integer sample count in albedo.w.
+// A skipped first dispatch can leave the previous frame there (counts > spp).
+fn check_shutter_counts(albedo: &[[f32; 4]], spp: u32) -> Result<(), String> {
+    if let Some((i, a)) = albedo.iter().enumerate().find(|(_, a)| a[3] != spp as f32) {
+        return Err(format!(
+            "shutter pixel {i} accumulated {} samples, expected {spp}",
+            a[3]
+        ));
+    }
+    Ok(())
+}
+
 pub(crate) struct DeferredGpuFrame {
     cbs: Vec<Retained<ProtocolObject<dyn MTLCommandBuffer>>>,
     pending_as: Option<(Retained<ProtocolObject<dyn MTLCommandBuffer>>, bool)>,
@@ -2791,13 +2866,7 @@ impl DeferredGpuFrame {
             last.waitUntilCompleted();
         }
         for cb in self.cbs.iter().chain(self.pending_as.iter().map(|p| &p.0)) {
-            if cb.status() == MTLCommandBufferStatus::Error {
-                let msg = cb
-                    .error()
-                    .map(|e| e.localizedDescription().to_string())
-                    .unwrap_or_default();
-                return Err(format!("Metal animation render failed: {msg}"));
-            }
+            completed(cb)?;
         }
         Ok(())
     }
@@ -3000,6 +3069,7 @@ pub(crate) struct GpuAnimSession {
     profile: GpuAnimProfile,
     deferred_profile: Arc<Mutex<GpuAnimProfile>>,
     deferred_accs: Arc<Mutex<Vec<AccPool>>>,
+    shutter_acc: Option<AnimAcc>,
     rgba_pool: Arc<Mutex<Vec<SendBuffer>>>,
     deferred_event: Option<Retained<ProtocolObject<dyn MTLEvent>>>,
     event_value: u64,
@@ -3253,6 +3323,7 @@ impl GpuAnimSession {
             ae.endEncoding();
             cb.commit();
             cb.waitUntilCompleted();
+            completed(&cb)?;
             initial_build_ms = gpu_elapsed(std::slice::from_ref(&cb), 0.0);
         }
 
@@ -3312,6 +3383,7 @@ impl GpuAnimSession {
             pending_as: None,
             deferred_profile: Arc::new(Mutex::new(GpuAnimProfile::default())),
             deferred_accs: Arc::new(Mutex::new(Vec::new())),
+            shutter_acc: None,
             rgba_pool: Arc::new(Mutex::new(Vec::new())),
             deferred_event: None,
             event_value: 0,
@@ -3547,9 +3619,21 @@ impl GpuAnimSession {
         Ok(())
     }
 
-    /// Waited trace commands are complete, including the preceding AS command on the same queue.
-    fn profile_trace(&mut self, cbs: &[Retained<ProtocolObject<dyn MTLCommandBuffer>>]) {
+    fn finish_trace(&mut self, cbs: &TraceCommands) -> Result<(), TraceFailure> {
+        if let Some(last) = cbs.last() {
+            last.waitUntilCompleted();
+        }
+        // An earlier command on the same queue may have failed even if the
+        // last one completed. Never retry a partial geometry update in place.
+        if let Some((cb, _)) = &self.pending_as {
+            cb.waitUntilCompleted();
+            completed(cb)?;
+        }
         profile_trace_commands(&mut self.profile, cbs, self.pending_as.take());
+        for cb in cbs.iter() {
+            completed(cb).map_err(TraceFailure::Incomplete)?;
+        }
+        Ok(())
     }
 
     pub(crate) fn profile(&self) -> GpuAnimProfile {
@@ -3584,43 +3668,23 @@ impl GpuAnimSession {
             bool,
             usize,
         )>,
-    ) -> Result<Option<PendingGpuFrame>, String> {
+    ) -> Result<Option<PendingGpuFrame>, TraceFailure> {
         let g = self.g;
         let dev = &*g.dev;
         let npx = (w as usize) * (h as usize);
-        // Only complete, crisp frames use the independently owned async
-        // accumulation. Substeps retain the original shared accumulation.
         let zero_copy = gpu_post.is_some() && finalize && sample_start == 0 && sample_count == total_spp;
         let defer = (defer || zero_copy) && finalize && sample_start == 0 && sample_count == total_spp;
-        let deferred_acc = if defer {
-            Some(AnimAcc::new(g, &self.deferred_accs, npx)?)
+        // A shutter owns its accumulator across calls. The still-render pool
+        // is unlocked between substeps and can be overwritten by other sessions.
+        let acc = if sample_start == 0 {
+            AnimAcc::new(g, &self.deferred_accs, npx)?
         } else {
-            None
+            self.shutter_acc.take().ok_or("missing shutter accumulator")?
         };
-        let mut acc_guard = if defer {
-            None
-        } else {
-            Some(g.acc_pool.lock().map_err(|_| "acc pool lock")?)
-        };
-        let acc_ref = if let Some(ref acc) = deferred_acc {
-            acc.acc.as_ref().unwrap()
-        } else {
-            let guard = acc_guard.as_mut().unwrap();
-            if guard.as_ref().map_or(true, |p| p.cap_px < npx) {
-                let bytes = (npx * 16).max(16);
-                let mk = || {
-                    dev.newBufferWithLength_options(bytes, MTLResourceOptions::StorageModeShared)
-                        .ok_or("acc buffer")
-                };
-                **guard = Some(AccPool {
-                    cap_px: npx,
-                    acc_c: mk()?,
-                    acc_a: mk()?,
-                    acc_n: mk()?,
-                });
-            }
-            guard.as_ref().unwrap()
-        };
+        let acc_ref = acc.acc.as_ref().unwrap();
+        if acc_ref.cap_px < npx {
+            return Err("shutter dimensions changed".into());
+        }
         let (acc_c, acc_a, acc_n) = (acc_ref.acc_c.clone(), acc_ref.acc_a.clone(), acc_ref.acc_n.clone());
 
         let (as_opaque, as_transp) = match (self.group_slot[0], self.group_slot[1]) {
@@ -4118,11 +4182,8 @@ impl GpuAnimSession {
         }
 
         if !finalize {
-            // Let the GPU pipeline the next sub-step refit + trace on the same queue; wait before mutating shared buffers.
-            if let Some(last) = cbs.last() {
-                last.waitUntilCompleted();
-            }
-            self.profile_trace(&cbs);
+            self.finish_trace(&cbs)?;
+            self.shutter_acc = Some(acc);
             return Ok(None);
         }
 
@@ -4755,7 +4816,7 @@ impl GpuAnimSession {
                 pending_as: self.pending_as.take(),
                 nn: nn_pending,
                 post_cb,
-                _acc: deferred_acc.unwrap(),
+                _acc: acc,
                 rgba: Some(rgba_buf),
                 stage_dump,
                 rgba_pool: self.rgba_pool.clone(),
@@ -4772,7 +4833,7 @@ impl GpuAnimSession {
                 cbs: std::mem::take(&mut cbs.0),
                 pending_as: self.pending_as.take(),
                 nn: None,
-                acc: deferred_acc.unwrap(),
+                acc,
                 profile: self.deferred_profile.clone(),
                 npx,
                 inv,
@@ -4826,6 +4887,12 @@ impl GpuAnimSession {
             }
             return Ok(Some(PendingGpuFrame::InFlight(Box::new(pending))));
         }
+        self.finish_trace(&cbs)?;
+        if sample_start != 0 {
+            // No adaptive sampling, history reuse or pending writes here.
+            let counts = unsafe { std::slice::from_raw_parts(acc_a.contents().as_ptr().cast::<[f32; 4]>(), npx) };
+            check_shutter_counts(counts, total_spp).map_err(TraceFailure::Incomplete)?;
+        }
         let pending = if denoise && w >= 4 && h >= 4 {
             let inputs = crate::metal_nn::Inputs {
                 color: &acc_c,
@@ -4841,23 +4908,82 @@ impl GpuAnimSession {
         } else {
             None
         };
-        if let Some(last) = cbs.last() {
-            last.waitUntilCompleted();
-        }
         let trace_end = cbs.iter().map(|cb| cb.GPUEndTime()).fold(0.0, f64::max);
-        self.profile_trace(&cbs);
-        let denoised_opt = pending.and_then(|p| {
-            p.wait_profiled(trace_end).ok().map(|(v, gpu_ms, read_ms, _)| {
-                self.profile.denoise_gpu_ms += gpu_ms;
-                self.profile.readback_cpu_ms += read_ms;
-                v
-            })
-        });
+        let denoised_opt = if let Some(p) = pending {
+            let (v, gpu_ms, read_ms, _) = p.wait_profiled(trace_end).map_err(TraceFailure::Incomplete)?;
+            self.profile.denoise_gpu_ms += gpu_ms;
+            self.profile.readback_cpu_ms += read_ms;
+            Some(v)
+        } else {
+            None
+        };
 
         let read_start = std::time::Instant::now();
         let out = read_anim_acc(acc_ref, npx, inv, need_temporal_aovs, denoised_opt);
         self.profile.readback_cpu_ms += read_start.elapsed().as_secs_f64() * 1e3;
         Ok(Some(PendingGpuFrame::Ready(out)))
+    }
+}
+
+#[cfg(test)]
+mod shutter_tests {
+    use super::*;
+
+    #[test]
+    fn gpu_matches_cpu_shutter_replays_all_samples_after_partial_writes() {
+        // Model a completed dispatch leaving an old half-frame (127 samples)
+        // or skipping a later addition (63). Also cover a reported command
+        // failure after partial writes, including the final substep.
+        for (at, reported) in [(0, false), (17, false), (0, true), (17, true), (63, true)] {
+            let mut counts = [[64.; 4]; 2];
+            let mut attempts = 0;
+            let mut calls = 0;
+            let frame = trace_shutter(64, 64, |i, start, count, last| {
+                calls += 1;
+                attempts += usize::from(i == 0);
+                assert_eq!((start, count), (i as u32, 1));
+                let fail = attempts == 1 && i == at;
+                for pixel in &mut counts[..if fail { 1 } else { 2 }] {
+                    if start == 0 {
+                        pixel[3] = 0.;
+                    }
+                    pixel[3] += count as f32;
+                }
+                if fail && reported {
+                    return Err(TraceFailure::Incomplete("aborted".into()));
+                }
+                if last {
+                    check_shutter_counts(&counts, 64).map_err(TraceFailure::Incomplete)?;
+                }
+                Ok(last.then_some(counts))
+            })
+            .unwrap();
+            assert_eq!(attempts, 2);
+            assert_eq!(calls, 64 + if reported { at + 1 } else { 64 });
+            assert_eq!(frame, [[64.; 4]; 2]);
+        }
+    }
+
+    #[test]
+    fn gpu_matches_cpu_shutter_bounds_retries_and_preserves_uneven_budgets() {
+        let mut calls = Vec::new();
+        let result = trace_shutter::<()>(8, 3, |i, start, count, last| {
+            calls.push((i, start, count));
+            if last {
+                return Err(TraceFailure::Incomplete("lost".into()));
+            }
+            Ok(None)
+        });
+        assert_eq!(result.unwrap_err(), "lost");
+        assert_eq!(calls, [(0, 0, 3), (1, 3, 3), (2, 6, 2)].repeat(2));
+        let mut calls = 0;
+        let result = trace_shutter::<()>(64, 64, |_, _, _, _| {
+            calls += 1;
+            Err(TraceFailure::Fatal("bad geometry".into()))
+        });
+        assert_eq!(result.unwrap_err(), "bad geometry");
+        assert_eq!(calls, 1);
+        assert!(check_shutter_counts(&[[f32::NAN; 4]], 64).is_err());
     }
 }
 

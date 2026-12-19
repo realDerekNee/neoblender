@@ -4850,7 +4850,16 @@ impl AnimSequenceRenderer {
         let w = width.max(1);
         let h = height.max(1);
         #[cfg_attr(not(any(target_os = "macos", feature = "cuda")), allow(unused_variables))]
-        let inc = crate::bvh::IncrementalSceneTris::new(scene, first_frame);
+        let inc = {
+            #[cfg(target_os = "macos")]
+            if device != RenderDevice::Cpu {
+                crate::bvh::IncrementalSceneTris::for_metal(scene, first_frame)
+            } else {
+                crate::bvh::IncrementalSceneTris::new(scene, first_frame)
+            }
+            #[cfg(not(target_os = "macos"))]
+            crate::bvh::IncrementalSceneTris::new(scene, first_frame)
+        };
         let total_tris = inc.tris.len();
 
         #[cfg(target_os = "macos")]
@@ -4933,7 +4942,7 @@ impl AnimSequenceRenderer {
             {
                 crate::metal_pt::GpuAnimSession::new(&ctx)
                     .ok()
-                    .map(|s| (crate::bvh::IncrementalSceneTris::new(scene, first_frame), s))
+                    .map(|s| (crate::bvh::IncrementalSceneTris::for_metal(scene, first_frame), s))
             } else {
                 None
             };
@@ -5164,59 +5173,49 @@ impl AnimSequenceRenderer {
 
             if shutter_subframes.len() >= 2 && self.samples >= 2 {
                 // Multi-substep incremental object + continuous camera shutter motion blur!
-                let m = shutter_subframes.len().min(self.samples as usize);
-                let base_spp = self.samples / m as u32;
-                let rem = self.samples % m as u32;
-                let mut s_cursor = 0u32;
-                for sub_i in 0..m {
-                    let s_cnt = base_spp + u32::from((sub_i as u32) < rem);
-                    let sf0 = &shutter_subframes[sub_i];
-                    let sf1 = shutter_subframes.get(sub_i + 1).or(next_frame_for_cam_blur);
+                let shutter = crate::metal_pt::trace_shutter(
+                    self.samples,
+                    shutter_subframes.len(),
+                    |sub_i, s_cursor, s_cnt, is_last| {
+                        let sf0 = &shutter_subframes[sub_i];
+                        let sf1 = shutter_subframes.get(sub_i + 1).or(next_frame_for_cam_blur);
 
-                    let tu = Instant::now();
-                    let upd = inc.update_frame(scene, sf0);
-                    if let Err(e) = gpu.update_dirty(&inc.tris, &inc.obj_inv, &upd.dirty_ranges) {
-                        // CPU transforms have already advanced. Never reuse a partially updated AS.
-                        eprintln!("nb: Metal geometry update failed ({e}), switching to individual frames");
-                        self.metal_failed = true;
-                        break 'incremental;
-                    }
-                    self.stats.update_ms += tu.elapsed().as_secs_f64() * 1e3;
-                    self.stats.total_moved_tris += upd.moved_tris;
+                        let tu = Instant::now();
+                        let upd = inc.update_frame(scene, sf0);
+                        gpu.update_dirty(&inc.tris, &inc.obj_inv, &upd.dirty_ranges)?;
+                        self.stats.update_ms += tu.elapsed().as_secs_f64() * 1e3;
+                        self.stats.total_moved_tris += upd.moved_tris;
 
-                    let (c0, ap0, foc0) = resolve_gpu_camera(scene, sf0, aspect);
-                    let pt_c0 = to_pt_cam(&c0, ap0, foc0);
-                    let pt_c1 = sf1.map(|f1| {
-                        let (c1, ap1, foc1) = resolve_gpu_camera(scene, f1, aspect);
-                        to_pt_cam(&c1, ap1, foc1)
-                    });
+                        let (c0, ap0, foc0) = resolve_gpu_camera(scene, sf0, aspect);
+                        let pt_c0 = to_pt_cam(&c0, ap0, foc0);
+                        let pt_c1 = sf1.map(|f1| {
+                            let (c1, ap1, foc1) = resolve_gpu_camera(scene, f1, aspect);
+                            to_pt_cam(&c1, ap1, foc1)
+                        });
 
-                    let tt = Instant::now();
-                    let is_last = sub_i + 1 == m;
-                    match gpu.trace_substep(
-                        &pt_c0,
-                        pt_c1.as_ref(),
-                        w,
-                        h,
-                        s_cursor,
-                        s_cnt,
-                        self.samples,
-                        seed,
-                        self.denoise,
-                        is_last,
-                        need_aovs,
-                        false,
-                        None,
-                    ) {
-                        Ok(Some(out)) => result_gpu = Some(out),
-                        Ok(None) => {}
-                        Err(_) => {
-                            result_gpu = None;
-                            break;
-                        }
-                    }
-                    self.stats.trace_ms += tt.elapsed().as_secs_f64() * 1e3;
-                    s_cursor += s_cnt;
+                        let tt = Instant::now();
+                        let result = gpu.trace_substep(
+                            &pt_c0,
+                            pt_c1.as_ref(),
+                            w,
+                            h,
+                            s_cursor,
+                            s_cnt,
+                            self.samples,
+                            seed,
+                            self.denoise,
+                            is_last,
+                            need_aovs,
+                            false,
+                            None,
+                        );
+                        self.stats.trace_ms += tt.elapsed().as_secs_f64() * 1e3;
+                        result
+                    },
+                );
+                match shutter {
+                    Ok(out) => result_gpu = Some(out),
+                    Err(e) => eprintln!("nb: Metal shutter failed ({e}), switching to individual frames"),
                 }
             } else {
                 let tu = Instant::now();
