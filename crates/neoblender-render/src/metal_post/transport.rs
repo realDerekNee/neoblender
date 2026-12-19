@@ -30,6 +30,10 @@ const ANGLES: u32 = 32768;
 const DIRECTIONAL: u32 = 65536;
 const RELAXED: u32 = 131072;
 const OPTICAL: u32 = HOLD | LAYERS | SEPARATE | ANGLES;
+const ENDPOINT: u32 = 1 << 18;
+const UNCONDITIONED: u32 = 1 << 19;
+const TIGHT: u32 = 1 << 20;
+const JOINED: u32 = OPTICAL | DIRECTIONAL | ENDPOINT;
 const PRIMARY_ONLY: u32 = 2048;
 const COARSE: u32 = 4096;
 
@@ -72,6 +76,10 @@ impl Options {
             "rays" => OPTICAL | DIRECTIONAL,
             "broad" => OPTICAL | DIRECTIONAL | RELAXED,
             "rays2" => OPTICAL | DIRECTIONAL | COARSE,
+            "contact" => JOINED,
+            "strict" => JOINED | TIGHT,
+            "unweighted" => OPTICAL | DIRECTIONAL | UNCONDITIONED,
+            "contact2" => JOINED | COARSE,
             "fresh" => HOLD | LOCAL_SPECULAR,
             "unfold" => COUPLED | UNFOLD,
             "phase" => PHASES | SPLIT | NEAREST | GUIDE_MOTION | LOCAL_SHARP,

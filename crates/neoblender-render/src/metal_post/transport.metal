@@ -60,7 +60,8 @@ inline PathEstimate gather_sheet(constant Batch &p,device const PathPacket *ring
     // the two surface points instead of moving a single virtual image.
     if(directional)split=false;
     bool follow=split && (p.post.flags.x&32u)!=0u && center.normal.w<0.h;
-    bool local=(p.post.flags.x&64u)!=0u && center.normal.w<0.h;
+    bool match_endpoint=(p.post.flags.x&262144u) && center.normal.w<0.h && split;
+    bool local=(p.post.flags.x&64u)!=0u && center.normal.w<0.h && !match_endpoint;
     bool fresh=(p.post.flags.x&128u)!=0u;
     for(uint j=p.span.x;j<p.span.y;j++){
         if(local)break;
@@ -129,6 +130,17 @@ inline PathEstimate gather_sheet(constant Batch &p,device const PathPacket *ring
             }
             if(follow){
                 if(q.normal.w>=0.h)continue;
+                if(match_endpoint){
+                    if(float(q.secondary.w)<=float(q.surface.w))continue;
+                    bool strict=(p.post.flags.x&1048576u)!=0u;
+                    float3 delta_alb=float3(q.albedo.xyz)-float3(center.albedo.xyz);
+                    float3 delta_norm=float3(q.normal.xyz)-float3(center.normal.xyz);
+                    float3 delta_geo=float3(q.geometry.xyz)-gn;
+                    float rel=abs(float(q.secondary.w)-projected)/max(projected,1.e-6f);
+                    float residual=dot(delta_geo,delta_geo)*1024.f+dot(delta_norm,delta_norm)
+                                  +dot(delta_alb,delta_alb)+rel*rel*100.f;
+                    weight*=1.f-smoothstep(.0001f,strict?.003f:.04f,residual);
+                }
                 alb+=weight*float3(q.albedo.xyz);
                 normal+=weight*float3(q.normal.xyz);
             }

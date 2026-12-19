@@ -2062,7 +2062,7 @@ struct PathState {
     // Only the experimental path sampler consumes these at the first real hit.
     float3 surface_n;
     float surface_rough, surface_distance, guide_distance;
-    uint surface_id;
+    uint surface_id, guide_tag;
     bool dielectric;
 };
 
@@ -2074,7 +2074,7 @@ inline void path_init(thread PathState &st, float3 o, float3 d) {
     st.skip_tri = 0xffffffffu;
     st.camera_ray = true; st.terminate_next = false; st.aov_open = true;
     st.surface_distance=65000.f; st.guide_distance=65000.f;
-    st.surface_n=0.f; st.surface_id=0u; st.surface_rough=1.f; st.dielectric=false;
+    st.guide_tag=0u; st.surface_n=0.f; st.surface_id=0u; st.surface_rough=1.f; st.dielectric=false;
 }
 
 inline float vol_eq_pdf(float3 o, float3 d, float t_geo, float3 lp, float t) {
@@ -2336,6 +2336,7 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
                 st.albedo = st.aov_tp * min(aov.diff_alb + cl.emission, float3(4.0f));
                 st.normal = safe_normalize(dot(aov.nsum, aov.nsum) > 0.0f ? aov.nsum : n);
                 st.guide_distance=min(st.path_len,65000.f);
+                st.guide_tag=1u+hash_combine(tri.obj,tri.mat);
                 st.aov_open = false;
             } else {
                 st.aov_tp *= aov.spec_alb;
@@ -4469,6 +4470,10 @@ kernel void transport_paths(primitive_acceleration_structure accel [[buffer(0)]]
     if(cells)layers=optical_layers(P,F,grid,native,stratum,0u,false);
     bool mixed=layers.fraction<1.f;
     float amplitude=1.f;
+    uint guide_tag=0u;
+    bool one_endpoint=true;
+    bool join=(P.guide_mode&262144u)!=0u;
+    bool control=(P.guide_mode&524288u)!=0u;
     for(uint k=0;k<P.sample_count;k++){
         Sampler s=sampler_new(xy.x,xy.y,P.seed,k);
         float4 uc=next4(s,sobol_t);
@@ -4487,7 +4492,8 @@ kernel void transport_paths(primitive_acceleration_structure accel [[buffer(0)]]
                             +P.up.xyz*((1.f-2.f*pos.y)*P.half_h));
         }
         float weight=1.f;
-        if(mixed) {
+        if(mixed && control)amplitude=.5f;
+        if(mixed && !control) {
             if(separate && k>0u)layers=optical_layers(P,F,grid,native,stratum,k,false);
             uint index=separate?extra:(P.sample_count==1u?stratum/2u:k);
             d=film_beam(P,layers.pos[index]/native_size);
@@ -4511,9 +4517,12 @@ kernel void transport_paths(primitive_acceleration_structure accel [[buffer(0)]]
                 transmitted=st.path_len;
         }
         if(k==0u){
+            guide_tag=st.guide_tag;
             n=st.surface_n; material=st.surface_id; rough=st.surface_rough;
             depth=st.surface_distance; range=depth; glass=st.dielectric;
-            if((P.guide_mode&128u) || (follow && (P.guide_mode&64u))) {
+            if(join && follow && !glass && guide_tag!=0u){
+                range=max(depth,st.guide_distance);
+            }else if((P.guide_mode&128u) || (follow && (P.guide_mode&64u))) {
                 // A current-only chain needs no correspondence ray.
             } else if(follow && (P.guide_mode&256u)){
                 // Unfold the complete specular chain. A planar mirror
@@ -4528,11 +4537,21 @@ kernel void transport_paths(primitive_acceleration_structure accel [[buffer(0)]]
                 range=hit.hit ? min(depth+hit.t,65000.f) : 65000.f;
             }
         }
+        if(join && follow){
+            // Do not transfer a packet containing different guide surfaces.
+            one_endpoint &= st.guide_tag==guide_tag && st.n_trans==0u;
+            if(P.guide_mode&1048576u)
+                one_endpoint &= abs(st.guide_distance-range)<.004f*max(range,1.e-5f);
+        }
         if(split) {surface+=weight*primary; secondary+=weight*(st.L-primary);}
         else surface+=weight*st.L;
         alb+=weight*st.albedo; nrm+=weight*st.normal;
     }
     float inv=1.f/float(P.sample_count);
+    if(join && follow){
+        if(!one_endpoint || glass || guide_tag==0u)range=depth;
+        else material=0x8000u|(hash_combine(material,guide_tag)&0x77ffu);
+    }
     PathPacket out;
     out.surface=half4(path_rgb(surface*inv),half(depth));
     out.secondary=half4(path_rgb(secondary*inv),half(clamp(range,0.f,65000.f)));

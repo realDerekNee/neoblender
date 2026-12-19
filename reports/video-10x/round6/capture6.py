@@ -33,7 +33,11 @@ def record(tag, scene, i, spp, radius, variant):
     else:
         env.update(NB_ANIM_TRANSPORT=f"{radius},{variant}", NB_ANIM_SHOT_SPAN=f"{i},1")
         args += ["video", "0", "240"]
-    for attempt in range(5):
+    ledger = here / (tag + ".jsonl")
+    history = [json.loads(line) for line in ledger.read_text().splitlines()] if ledger.exists() else []
+    earlier = [row for row in history if row["scene"] == scene and row["frame"] == i]
+    assert all(row["errors"] for row in earlier)
+    for attempt in range(len(earlier), 5):
         dest = folder / f"{scene}-{i:03}-{attempt}.mp4"
         log = dest.with_suffix(".log")
         rgba = dest.with_suffix(".rgba")
@@ -111,8 +115,8 @@ if __name__ == "__main__":
     tag, spp, radius, variant = sys.argv[1:5]
     assert tag.isidentifier()
     subset = sys.argv[5] if len(sys.argv) > 5 else "all"
-    assert subset in ("all", "first", "rest")
-    assert (here / (tag + ".jsonl")).exists() == (subset == "rest")
+    assert subset in ("all", "first", "rest", "retry")
+    assert (here / (tag + ".jsonl")).exists() == (subset in ("rest", "retry"))
     for scene, ids in cases.items():
         for i in ids:
             if (subset == "first" and i != 103) or (subset == "rest" and i == 103):
