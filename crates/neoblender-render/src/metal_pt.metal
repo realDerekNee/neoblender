@@ -729,7 +729,14 @@ struct Aov { float3 diff_alb; float3 spec_alb; float3 nsum; float sum_w; float n
 
 inline void push_lobe(thread Closure &c, Lobe l, float3 albedo, float guide_alpha, bool want_aov, thread Aov &aov) {
     if (c.n < MAX_LOBES && l.sw > 0.0f) {
-        c.lobes[c.n] = l;
+        // Plain opaque surfaces have at most metallic, specular and diffuse
+        // lobes in that order. Statically address each instead of storing an
+        // indexed array of five lobes for the lifetime of the path step.
+        if (SIMPLE_SURFACES) {
+            if (c.n == 0u) c.lobes[0] = l;
+            else if (c.n == 1u) c.lobes[1] = l;
+            else if (!NO_METAL) c.lobes[2] = l;
+        } else c.lobes[c.n] = l;
         c.n += 1;
         c.sw_sum += l.sw;
         if (want_aov) {
@@ -846,7 +853,7 @@ inline float4 eval_lobe(thread const Lobe &l, float3 wi, float3 wo, bool geo_tra
         float3 h = safe_normalize(wi + wo);
         float chi = max(dot(h, wi), 0.0f);
         float3 f;
-        if (l.kind == K_METAL) {
+        if (!NO_METAL && l.kind == K_METAL) {
             float s = pow(1.0f - chi, 5.0f);
             f = mix(l.tint, float3(1.0f), s);
         } else {
@@ -893,7 +900,23 @@ inline float4 eval_closure(thread const Closure &c, float3 wi, float3 wo) {
     bool geo_trans = dot(c.ng, wo) < 0.0f;
     float3 f = float3(0);
     float pdf = 0.0f;
-    for (uint i = 0; i < c.n; i++) {
+    if (SIMPLE_SURFACES) {
+        if(c.n > 0u) {
+            float4 r = eval_lobe(c.lobes[0],wi,wo,geo_trans);
+            f += r.xyz;
+            pdf += c.lobes[0].sw * r.w;
+        }
+        if(c.n > 1u) {
+            float4 r = eval_lobe(c.lobes[1],wi,wo,geo_trans);
+            f += r.xyz;
+            pdf += c.lobes[1].sw * r.w;
+        }
+        if(!NO_METAL && c.n > 2u) {
+            float4 r = eval_lobe(c.lobes[2],wi,wo,geo_trans);
+            f += r.xyz;
+            pdf += c.lobes[2].sw * r.w;
+        }
+    } else for (uint i = 0; i < c.n; i++) {
         float4 r = eval_lobe(c.lobes[i], wi, wo, geo_trans);
         f += r.xyz;
         pdf += c.lobes[i].sw * r.w;
@@ -905,12 +928,23 @@ inline bool sample_closure(thread const Closure &c, float3 wi, float4 u, thread 
     if (c.n == 0 || c.sw_sum <= 0.0f) return false;
     float target = u.x * c.sw_sum;
     float acc = 0.0f;
-    uint li = c.n - 1;
-    for (uint i = 0; i < c.n; i++) {
-        acc += c.lobes[i].sw;
-        if (target < acc) { li = i; break; }
+    Lobe l;
+    if (SIMPLE_SURFACES) {
+        l = c.lobes[0];
+        acc += l.sw;
+        if (c.n > 1u && !(target < acc)) {
+            l = c.lobes[1];
+            acc += l.sw;
+            if (!NO_METAL && c.n > 2u && !(target < acc)) l = c.lobes[2];
+        }
+    } else {
+        uint li = c.n - 1;
+        for (uint i = 0; i < c.n; i++) {
+            acc += c.lobes[i].sw;
+            if (target < acc) { li = i; break; }
+        }
+        l = c.lobes[li];
     }
-    Lobe l = c.lobes[li];
     float3 t, b;
     make_frame(l.n, t, b);
     if (l.kind == K_DIFFUSE) {
