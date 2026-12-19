@@ -238,6 +238,51 @@ mod tests {
         assert!(GroupPlan::new(&s, &aliases).is_err());
     }
 
+    #[cfg(target_os = "macos")]
+    #[test]
+    #[ignore = "requires an idle Metal ray-tracing GPU"]
+    fn core_metal_replay() {
+        use crate::metal_still::{fail_next_traces, SERIAL};
+        let s = scene(include_str!("../../../bench/core/dial.nb"));
+        let ev = neoblender_kernel::evaluate_frame(&s, 0.);
+        let opts = PathTraceOptions {
+            width: 192,
+            height: 108,
+            samples: 80,
+            seed: 909,
+            device: crate::RenderDevice::Gpu,
+            denoise: true,
+            ..Default::default()
+        };
+        let capture = || render_hdr(&s, &ev, &opts);
+        SERIAL.set(true);
+        let clean = capture().unwrap();
+        SERIAL.set(false);
+        fail_next_traces(1);
+        let recovered = capture().unwrap();
+        assert_eq!(recovered.stats.device, "metal");
+        assert!(recovered.raw.iter().flatten().any(|x| *x > 0.1));
+        assert_eq!(clean.raw, recovered.raw);
+        assert_eq!(clean.normal, recovered.normal);
+        assert_eq!(clean.albedo, recovered.albedo);
+        assert_eq!(clean.depth, recovered.depth);
+        assert_eq!(clean.groups, recovered.groups);
+        assert_eq!(clean.beauty, recovered.beauty);
+        fail_next_traces(2);
+        assert!(capture().err().unwrap().contains("Metal retry failed"));
+        let next = capture().unwrap();
+        assert_eq!(next.stats.device, "metal");
+        let error = clean
+            .raw
+            .iter()
+            .flatten()
+            .zip(next.raw.iter().flatten())
+            .map(|(a, b)| (a - b).abs() / (1. + a.abs()))
+            .fold(0f32, f32::max);
+        eprintln!("clean vs serial max scaled raw error {error}");
+        assert!(error < 0.001);
+    }
+
     // An unoccluded sun and a black world. Scaling the scene and camera
     // together must not turn a flat surface into its own shadow caster.
     #[cfg(target_os = "macos")]

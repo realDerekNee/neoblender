@@ -29,6 +29,21 @@ class GuardTest(unittest.TestCase):
         self.assertEqual(args, [self.exe, "daemon", "status", "--json"])
         return json.dumps({"daemon": self.status})
 
+    def test_recovery_is_not_a_benchmark(self):
+        diagnostics = "nb: Metal retry 1/1, restarting at sample 0"
+        self.assertEqual(quiet.discard_reason(diagnostics), "Metal retry")
+        self.assertIsNone(quiet.discard_reason(diagnostics, test_binary=True))
+        self.assertEqual(quiet.discard_reason("GPU path tracer unavailable", True), "GPU fallback")
+
+    def test_timeout_only_stops_the_benchmark_child(self):
+        from unittest.mock import Mock
+
+        child = Mock()
+        child.communicate.side_effect = [quiet.subprocess.TimeoutExpired("gpu_bench", 2), ("", "stopped")]
+        self.assertEqual(quiet.stop_child(child), ("", "stopped"))
+        child.terminate.assert_called_once()
+        child.kill.assert_called_once()
+
     def test_counter_change_invalidates_even_if_already_idle(self):
         self.assertFalse(quiet.competing(counters=self.counters))
         self.procs += "81 12 /trusted/bin/gpu_bench\n"

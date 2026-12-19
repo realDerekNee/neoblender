@@ -19,6 +19,7 @@ use objc2::runtime::ProtocolObject;
 use objc2_foundation::{NSArray, NSString, NSURL};
 use objc2_metal::*;
 
+use crate::metal_still::{Attempt, Passes};
 use crate::microfacet::tables;
 use crate::pathtracer::{filter_table, Ctx, LightShape};
 use crate::sampler::SOBOL_BYTES;
@@ -794,6 +795,7 @@ impl AdaptiveGpu {
         p: &Params,
         c: &Buffer,
         a: &Buffer,
+        attempt: &Attempt,
     ) -> Result<(Retained<ProtocolObject<dyn MTLCommandBuffer>>, bool), String> {
         let npx = p.width as usize * p.height as usize;
         unsafe {
@@ -850,10 +852,7 @@ impl AdaptiveGpu {
         );
         enc.endEncoding();
         cb.commit();
-        cb.waitUntilCompleted();
-        if cb.status() == MTLCommandBufferStatus::Error {
-            return Err("Metal adaptive convergence kernel failed".into());
-        }
+        attempt.wait(&cb, "adaptive", (p.sample_start + p.sample_count) as usize)?;
         let n = unsafe { (self.count.contents().as_ptr() as *const u32).read() };
         if neoblender_ir::envvar::var_os("DEBUG").is_some() {
             eprintln!(
@@ -1801,23 +1800,6 @@ fn gpu_elapsed(cbs: &[Retained<ProtocolObject<dyn MTLCommandBuffer>>], mut prior
     ms
 }
 
-/// Finish a group of passes in submission order. The same accumulation
-/// buffers and Sobol indices continue across fences. No averaging of partial
-/// images, no reseeding, and no independent stopping per group.
-fn finish_still_passes(cbs: &[Retained<ProtocolObject<dyn MTLCommandBuffer>>]) -> Result<(), String> {
-    cbs.last().ok_or("no samples")?.waitUntilCompleted();
-    for cb in cbs {
-        if cb.status() == MTLCommandBufferStatus::Error {
-            let msg = cb
-                .error()
-                .map(|e| e.localizedDescription().to_string())
-                .unwrap_or_default();
-            return Err(format!("Metal render failed: {msg}"));
-        }
-    }
-    Ok(())
-}
-
 /// Render `spp` samples per pixel on the GPU. Returns per-pixel averages of radiance, denoiser albedo
 /// and denoiser normal, laid out like the CPU path's buffers. With `nn`, the Metal UNet denoiser runs right
 /// behind the trace on the same queue, straight from the accumulation buffers.
@@ -1834,6 +1816,25 @@ pub(crate) fn render(
     nn_scale: Option<f32>,
     adaptive: Option<crate::adaptive::Adaptive>,
     plan: Option<&crate::lightmix::GroupPlan>,
+) -> Result<GpuImage, String> {
+    let core = plan.is_some() || crate::renderer_core_enabled();
+    crate::metal_still::run(core, |attempt| {
+        render_attempt(ctx, cam, win, spp, seed, nn, nn_scale, adaptive, plan, attempt)
+    })
+}
+
+#[allow(clippy::too_many_arguments)]
+fn render_attempt(
+    ctx: &Ctx,
+    cam: &Camera,
+    win: crate::pathtracer::Window,
+    spp: u32,
+    seed: u32,
+    nn: bool,
+    nn_scale: Option<f32>,
+    adaptive: Option<crate::adaptive::Adaptive>,
+    plan: Option<&crate::lightmix::GroupPlan>,
+    attempt: &Attempt,
 ) -> Result<GpuImage, String> {
     // Buffers, dispatches and the denoiser cover the window; batch sizes follow the whole frame, so every pixel
     // accumulates its samples in the same groups as in a full render.
@@ -1926,7 +1927,7 @@ pub(crate) fn render(
                 | (u8::from(m.p1[2] > 1e-5) << 1)
         })
         .collect();
-    let core = plan.is_some() || crate::renderer_core_enabled();
+    let core = attempt.core;
     let scene_key = geometry_key(tris, &classes, core);
     let di = crate::light_grid::mode(ls, core);
     let distribution = if di != 0 {
@@ -1965,7 +1966,9 @@ pub(crate) fn render(
             b_t2m: buf_with(dev, &ls.tri_to_mesh).ok_or("buffer")?,
         })
     };
-    let mut sc_guard = g.scene_cache.lock().map_err(|_| "scene cache lock")?;
+    let mut resident = g.scene_cache.lock().map_err(|_| "scene cache lock")?;
+    // Publish only a completed scene. All early exits leave the cache empty.
+    let mut sc_guard = resident.take();
     let mut cache_hit = false;
     if let Some(sc) = sc_guard.as_mut().filter(|sc| sc.key == scene_key) {
         if sc.shading.key == shading_key {
@@ -2091,11 +2094,12 @@ pub(crate) fn render(
             }
             ae.endEncoding();
             cb.commit();
+            attempt.wait(&cb, "AS build/refit", 1)?;
             as_build_cb = Some(cb);
         }
         let has_transparent = !ids[1].is_empty();
         let has_transmission = mats.iter().any(|m| m.p1[2] > 1e-5);
-        *sc_guard = Some(SceneGpuCache {
+        sc_guard = Some(SceneGpuCache {
             large_geometry,
             key: scene_key,
             refits,
@@ -2261,23 +2265,9 @@ pub(crate) fn render(
             _ => has_transmission || has_transparent,
         };
 
-    let mut cbs = Vec::new();
     let mut _wf_guard_hold = None;
     let profile_passes = use_wf && neoblender_ir::envvar::var_os("PROFILE_PASSES").is_some();
-    // Limit in-flight work on long stills. Retain completed timestamps only
-    // when diagnostics need them. A failed batch invalidates the resident AS.
-    let mut checked = 0;
-    let checkpoint =
-        |cbs: &mut Vec<Retained<ProtocolObject<dyn MTLCommandBuffer>>>, checked: &mut usize| -> Result<(), String> {
-            if core && !profile_passes && cbs.len() - *checked >= 8 {
-                finish_still_passes(&cbs[*checked..])?;
-                if !dbg {
-                    cbs.clear();
-                }
-                *checked = cbs.len();
-            }
-            Ok(())
-        };
+    let mut passes = Passes::new(attempt, dbg || profile_passes);
     let mut pass_labels = Vec::new();
     let batch;
     if use_wf {
@@ -2291,10 +2281,10 @@ pub(crate) fn render(
             source_query,
         )?;
         let vram_paths = (dev.recommendedMaxWorkingSetSize() as usize / 32) / 204;
-        let wf_cap = vram_paths.clamp(1_310_720, 3_700_000);
+        let wf_cap = attempt.paths(vram_paths.clamp(1_310_720, 3_700_000));
         // A window fits several of the full frame's passes into one; wf_resolve still adds them pass by pass.
-        let film_batch = ((wf_cap / film_npx.max(1)) as u32).clamp(1, spp);
-        let max_b = ((wf_cap / npx.max(1)) as u32).clamp(1, spp);
+        let film_batch = attempt.batch(wf_cap, film_npx, spp);
+        let max_b = attempt.batch(wf_cap, npx, spp);
         batch = film_batch.max(max_b / film_batch * film_batch);
         if batch > film_batch {
             params.sample_group = film_batch;
@@ -2348,10 +2338,6 @@ pub(crate) fn render(
         }
         let mut s0 = 0u32;
         while s0 < spp {
-            if let Err(e) = checkpoint(&mut cbs, &mut checked) {
-                *sc_guard = None;
-                return Err(e);
-            }
             params.sample_start = s0;
             params.sample_count = batch.min(adaptive.map_or(spp, |a| a.next_stop(s0, spp)) - s0);
             s0 += params.sample_count;
@@ -2374,7 +2360,7 @@ pub(crate) fn render(
                     if profile_passes {
                         enc.endEncoding();
                         cb.commit();
-                        cbs.push(cb);
+                        passes.submitted(cb)?;
                         pass_labels.push($label);
                         (cb, enc) = new_pass()?;
                     }
@@ -2590,14 +2576,17 @@ pub(crate) fn render(
             );
             enc.endEncoding();
             cb.commit();
-            cbs.push(cb);
+            passes.submitted(cb)?;
             if profile_passes {
                 pass_labels.push(0usize);
             }
             if let Some(a) = adaptive.filter(|a| s0 < spp && a.is_check(s0)) {
                 debug_assert!(a.threshold > 0.);
-                let (cb, any) = adaptive_gpu.as_ref().unwrap().check(g, &params, &acc_c, &acc_a)?;
-                cbs.push(cb);
+                let (cb, any) = adaptive_gpu
+                    .as_ref()
+                    .unwrap()
+                    .check(g, &params, &acc_c, &acc_a, attempt)?;
+                passes.submitted(cb)?;
                 if profile_passes {
                     pass_labels.push(0usize);
                 }
@@ -2620,7 +2609,7 @@ pub(crate) fn render(
             source_query,
         )?;
         // --- dispatch: a few samples per command buffer keeps each one far below the GPU watchdog ----
-        let max_b = ((PATHS_PER_DISPATCH / film_npx.max(1)) as u32).clamp(1, spp);
+        let max_b = attempt.batch(attempt.paths(PATHS_PER_DISPATCH), film_npx, spp);
         batch = max_b;
         let tew = pso.threadExecutionWidth().max(1);
         if dbg {
@@ -2640,10 +2629,6 @@ pub(crate) fn render(
         let (tg_w, tg_h) = (8usize, 8usize);
         let mut s0 = 0u32;
         while s0 < spp {
-            if let Err(e) = checkpoint(&mut cbs, &mut checked) {
-                *sc_guard = None;
-                return Err(e);
-            }
             params.sample_start = s0;
             params.sample_count = batch.min(adaptive.map_or(spp, |a| a.next_stop(s0, spp)) - s0);
             s0 += params.sample_count;
@@ -2716,10 +2701,13 @@ pub(crate) fn render(
             );
             enc.endEncoding();
             cb.commit();
-            cbs.push(cb);
+            passes.submitted(cb)?;
             if adaptive.is_some_and(|a| s0 < spp && a.is_check(s0)) {
-                let (cb, any) = adaptive_gpu.as_ref().unwrap().check(g, &params, &acc_c, &acc_a)?;
-                cbs.push(cb);
+                let (cb, any) = adaptive_gpu
+                    .as_ref()
+                    .unwrap()
+                    .check(g, &params, &acc_c, &acc_a, attempt)?;
+                passes.submitted(cb)?;
                 if !any {
                     break;
                 }
@@ -2728,7 +2716,7 @@ pub(crate) fn render(
     }
     let has_guides = !textured && needs_ideal_guides(&mats) && guide_mode() != 1;
     if has_guides {
-        cbs.push(enqueue_ideal_guides(
+        passes.submitted(enqueue_ideal_guides(
             g,
             params,
             spp,
@@ -2748,13 +2736,16 @@ pub(crate) fn render(
             vbufs,
             &acc_a,
             &acc_n,
-        )?);
+        )?)?;
     }
     let inv = if adaptive_threshold > 0.0 {
         0.0
     } else {
         1.0 / spp as f32
     };
+    // Reject a failed trace before downstream work acquires the shared NN plan.
+    passes.finish()?;
+    let cbs = &passes.commands;
     let pending = if nn {
         // Same scaling as the CPU readback below (`sum * (1 / spp)` or per-pixel `1 / acc_a.w` when adaptive).
         let inputs = crate::metal_nn::Inputs {
@@ -2771,23 +2762,12 @@ pub(crate) fn render(
     } else {
         None
     };
-    if let Err(e) = finish_still_passes(&cbs[checked..]) {
-        *sc_guard = None;
-        return Err(e);
-    }
-    if as_build_cb
-        .as_ref()
-        .is_some_and(|cb| cb.status() == MTLCommandBufferStatus::Error)
-    {
-        *sc_guard = None;
-        return Err("Metal still AS build or refit failed".into());
-    }
     if dbg {
         let as_end = as_build_cb.as_ref().map_or(0.0, |cb| cb.GPUEndTime());
         let as_ms = as_build_cb
             .as_ref()
             .map_or(0.0, |cb| gpu_elapsed(std::slice::from_ref(cb), 0.0));
-        let gpu_ms = gpu_elapsed(&cbs, as_end);
+        let gpu_ms = gpu_elapsed(cbs, as_end);
         if has_guides && cbs.len() >= 2 {
             let (guide, trace) = cbs.split_last().unwrap();
             let prior = trace.last().map_or(as_end, |cb| cb.GPUEndTime());
@@ -2911,6 +2891,7 @@ pub(crate) fn render(
     if need {
         lap("readback", tp);
     }
+    *resident = sc_guard;
     Ok(out)
 }
 

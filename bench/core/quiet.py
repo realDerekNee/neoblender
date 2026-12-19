@@ -100,6 +100,24 @@ def wait_for_slot():
     time.sleep(1.5)
 
 
+def discard_reason(stderr, test_binary=False):
+    if "GPU path tracer unavailable" in stderr:
+        return "GPU fallback"
+    if "nb: Metal retry " in stderr and not test_binary:
+        return "Metal retry"
+    return None
+
+
+def stop_child(job):
+    # Only our direct child. Never kill a process found by the preflight.
+    job.terminate()
+    try:
+        return job.communicate(timeout=2)
+    except subprocess.TimeoutExpired:
+        job.kill()
+        return job.communicate()
+
+
 def main(args):
     env = os.environ.copy()
     while "=" in args[0]:
@@ -110,6 +128,8 @@ def main(args):
             "NB_CORE_DI",
             "NB_CORE_GRID",
             "NB_CORE_GI",
+            "NB_CORE_RELIGHT",
+            "NB_OIDN_PREFILTER",
             "NB_ADAPTIVE",
             "NB_ADAPTIVE_MIN",
             "NB_DENOISER",
@@ -129,6 +149,8 @@ def main(args):
         env[key] = value
     if Path(args[0]).name not in ALLOWED and not Path(args[0]).name.startswith("neoblender_render-"):
         raise ValueError("expected a benchmark binary")
+    test_binary = Path(args[0]).name.startswith("neoblender_render-")
+    deadline_s = max(1, int(env.get("NB_BENCH_TIMEOUT_S", "300")))
     last = None
     while True:
         busy = competing()
@@ -144,19 +166,27 @@ def main(args):
                         args, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True
                     ) as job:
                         collisions = []
+                        deadline = time.monotonic() + deadline_s
                         while True:
                             try:
                                 data, diagnostics = job.communicate(timeout=0.45)
                                 break
                             except subprocess.TimeoutExpired as exc:
-                                if b"GPU path tracer unavailable" in (exc.stderr or b""):
-                                    job.terminate()
-                                    _, diagnostics = job.communicate()
-                                    print("DISCARD GPU fallback", diagnostics[-500:], file=sys.stderr)
-                                    return 75
+                                reason = discard_reason((exc.stderr or b"").decode(errors="replace"), test_binary)
                                 collisions.extend(competing(job, counters))
-                        if "GPU path tracer unavailable" in diagnostics:
-                            print("DISCARD GPU fallback", diagnostics[-500:], file=sys.stderr)
+                                expired = time.monotonic() >= deadline
+                                if reason or collisions or expired:
+                                    _, diagnostics = stop_child(job)
+                                    print(
+                                        "DISCARD",
+                                        reason or collisions[:4] or "child timeout",
+                                        diagnostics[-500:],
+                                        file=sys.stderr,
+                                    )
+                                    return 124 if expired else 75
+                        reason = discard_reason(diagnostics, test_binary)
+                        if reason:
+                            print("DISCARD", reason, diagnostics[-500:], file=sys.stderr)
                             return 75
                         sys.stderr.write(diagnostics)
                         collisions.extend(competing(job, counters))
