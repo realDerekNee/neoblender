@@ -66,7 +66,10 @@ impl Program {
         let graph = &desc["node_graph"];
         let ops = list(&graph["ops"])?;
         let leaves = list(&graph["leaves"])?;
-        if graph["version"] != 1 || !(1..=64).contains(&ops.len()) || !(1..=8).contains(&leaves.len()) {
+        if (graph["version"] != 1 && graph["version"] != 2)
+            || !(1..=64).contains(&ops.len())
+            || !(1..=8).contains(&leaves.len())
+        {
             return Err("invalid node program size or version".into());
         }
         let instance: [Row; 11] = serde_json::from_value(desc["node_instance"].clone()).map_err(|e| e.to_string())?;
@@ -101,6 +104,7 @@ impl Program {
                 Some("white") => (23, 1),
                 Some("curves") => (24, 2),
                 Some("hue_sat") => (25, 5),
+                Some("scatter") => (26, 3),
                 _ => return Err("unknown node operation".into()),
             };
             let mode = index(&op[1], 256)?;
@@ -138,7 +142,12 @@ impl Program {
             let multi = index(&leaf[1], 2)?;
             rows.push([kind as f32, multi as f32, 0., 0.]);
             let mut inputs = [[0.; 4]; 7];
-            refs(&leaf[2], 26, ops.len(), &mut inputs)?;
+            refs(
+                &leaf[2],
+                if graph["version"] == 2 { 28 } else { 26 },
+                ops.len(),
+                &mut inputs,
+            )?;
             rows.extend(inputs);
         }
 
@@ -189,6 +198,21 @@ mod tests {
         assert!(load(&d).is_err());
     }
 
+    #[test]
+    fn version_two_requires_two_extra_socket_references() {
+        let mut d = json!({"node_instance":vec![[0.;4];11],"node_graph":{"version":2,
+            "ops":[["constant",0,[],[[0,0,0,0]]],["scatter",0,[0,0,0],[]]],
+            "leaves":[[0,1,vec![0;28]]]}});
+        let load = |x: &Value| Program::read(Path::new("."), x, &mut Atlas::default());
+        d["node_graph"]["leaves"][0][2][26] = json!(1);
+        assert!(load(&d).is_ok());
+        d["node_graph"]["leaves"][0][2][27] = json!(2);
+        assert!(load(&d).is_err());
+        d["node_graph"]["leaves"][0][2] = json!(vec![0; 26]);
+        assert!(load(&d).is_err());
+        d["node_graph"]["version"] = json!(7);
+        assert!(load(&d).is_err());
+    }
     #[test]
     fn validates_payloads_and_image_dimensions() {
         let mut d = json!({"node_instance":vec![[0.;4];11],"node_graph":{"version":1,

@@ -84,6 +84,10 @@ class Compiler:
         require(0 < w * h <= 4096**2, "invalid image size")
         key = im.as_pointer()
         if key not in self.images:
+            require(
+                sum(count for _, count in self.images.values()) + ((w * h + 255) // 256) * 256 < 1 << 26,
+                "image atlas exceeds 1 GiB",
+            )
             rgba = np.empty(w * h * 4, np.float32)
             im.pixels.foreach_get(rgba)
             rgba = rgba.reshape(-1, 4)
@@ -96,7 +100,7 @@ class Compiler:
             require(np.isfinite(rgba).all(), "non-finite image")
             index = len(self.images)
             rgba.astype("<f4", copy=False).tofile(self.out / f"node{index}.rgba")
-            self.images[key] = index
+            self.images[key] = index, ((w * h + 255) // 256) * 256
         flags = enum(n.extension, "REPEAT EXTEND MIRROR CLIP")
         flags += 4 * enum(n.interpolation, "Linear Closest")
         flags += 8 * enum(n.projection, "FLAT BOX")
@@ -107,7 +111,7 @@ class Compiler:
             and space not in ("Non-Color", "Raw")
         )
         flags += 64 * int(space == "sRGB" and not im.is_float)
-        return self.emit("image", [uv], flags, [[self.images[key], w, h, n.projection_blend]])
+        return self.emit("image", [uv], flags, [[self.images[key][0], w, h, n.projection_blend]])
 
     def output(self, out, shift):
         n = out.node
@@ -181,6 +185,7 @@ class Compiler:
                 n.attribute_type == "GEOMETRY" and self.attribute in (None, n.attribute_name),
                 "multiple attributes or non-geometry domain",
             )
+            require(bool(n.attribute_name), "empty attribute name")
             self.attribute = n.attribute_name
             return self.emit("attribute", mode=enum(out.name, "Color Vector Fac Alpha Factor"))
         if t == "MAPPING":
@@ -232,6 +237,8 @@ class Compiler:
             return self.emit("fresnel", [get(0), normal()], 1 + int(out.name == "Facing"))
         if t == "NORMAL_MAP":
             require(not n.uv_map, "secondary tangent UV")
+            if n.space == "TANGENT":
+                self.needs.add("MikkTSpace")
             return self.emit("normal", [get("Color"), get("Strength")], enum(n.space, "TANGENT WORLD OBJECT"))
         if t == "BUMP":
             require(not shift, "nested bump")
@@ -356,24 +363,34 @@ class Compiler:
                 n.distribution in ("GGX", "MULTI_GGX") or (kind == 4 and not used("Roughness")),
                 "non-GGX microfacet",
             )
+        scatter, settings = self.zero, self.zero
         if kind == 0:
-            require(not used("Thin Wall"), "thin wall")
-            if used("Subsurface Weight"):
-                require(
-                    not depth
-                    and not any(
-                        n.inputs[k].is_linked
-                        for k in ("Subsurface Weight", "Subsurface Scale", "Subsurface Radius")
-                    ),
-                    "mixed or textured subsurface",
+            require(not n.inputs["Thin Wall"].is_linked, "linked thin wall toggle")
+            thin = bool(fixed("Thin Wall"))
+            if used("Subsurface Weight") or thin:
+                require(thin or not depth, "mixed subsurface")
+                method = n.subsurface_method
+                mode = 4 if thin else 1 + enum(method, "RANDOM_WALK_LEGACY RANDOM_WALK RANDOM_WALK_SKIN")
+                scatter = self.emit(
+                    "scatter", [val("Subsurface Radius"), val("Subsurface Scale"), val("Subsurface Weight")]
                 )
-                self.meta.update(
-                    subsurface_weight=fixed("Subsurface Weight"),
-                    subsurface_radius=[v * fixed("Subsurface Scale") for v in fixed("Subsurface Radius")],
-                    refract_entry=n.subsurface_method == "RANDOM_WALK_LEGACY",
+                settings = self.emit(
+                    "combine", [self.literal(mode), val("Subsurface Anisotropy"), val("Subsurface IOR", 1.4)]
                 )
-                if n.subsurface_method != "RANDOM_WALK_LEGACY" or used("Subsurface Anisotropy"):
-                    self.issues.append("isotropic legacy random walk")
+                if thin:
+                    self.lobes += int(used("Transmission Weight")) + int(used("Subsurface Weight"))
+                else:
+                    # Compatibility hints only. V2 evaluates the actual sockets per hit.
+                    self.meta.update(
+                        subsurface_weight=max(0.0001, fixed("Subsurface Weight", 1.0)),
+                        subsurface_radius=[
+                            max(1.0e-6, v * fixed("Subsurface Scale", 1.0))
+                            for v in fixed("Subsurface Radius", [1.0] * 3)
+                        ],
+                        refract_entry=True,
+                    )
+                    if used("Subsurface Anisotropy") and mode != 2:
+                        self.issues.append("legacy coefficient fit uses isotropic albedo")
             self.lobes += 2 + sum(
                 bool(used(k)) for k in ("Coat Weight", "Sheen Weight", "Metallic", "Transmission Weight")
             )
@@ -418,20 +435,50 @@ class Compiler:
             val("Emission Color"),
             val("Strength" if kind == 7 else "Emission Strength"),
             val("Diffuse Roughness"),
+            scatter,
+            settings,
         ]
         self.leaves.append([kind, int(getattr(n, "distribution", None) == "MULTI_GGX"), args])
 
     def compile(self, n, mat):
-        require(
-            not any(
-                o.type == "OUTPUT_MATERIAL" and o.is_active_output and o.inputs["Displacement"].is_linked
-                for o in mat.node_tree.nodes
-            ),
-            "material displacement",
-        )
         self.shader(n, self.one)
+        disp = next(
+            (
+                o.inputs["Displacement"].links[0].from_node
+                for o in mat.node_tree.nodes
+                if o.type == "OUTPUT_MATERIAL" and o.is_active_output and o.inputs["Displacement"].is_linked
+            ),
+            None,
+        )
+        if disp:
+            require(
+                disp.type == "DISPLACEMENT"
+                and not disp.inputs["Normal"].is_linked
+                and not disp.inputs["Midlevel"].is_linked
+                and not disp.inputs["Scale"].is_linked
+                and mat.displacement_method in ("BUMP", "BOTH")
+                and len(self.leaves) == 1,
+                "unsupported material displacement",
+            )
+            args = self.leaves[0][2]
+            heights = [self.input(disp.inputs["Height"], shift) for shift in range(3)]
+            normal = args[2] if args[2] != self.zero else self.coord("Normal")
+            args[2] = self.emit(
+                "bump",
+                [*heights, normal, self.one, self.input(disp.inputs["Scale"])],
+                2 if disp.space == "OBJECT" else 0,
+            )
+            if mat.displacement_method == "BOTH":
+                self.issues.append("displacement evaluated as bump only, no geometry change")
+        if self.attribute and "MikkTSpace" in self.needs:
+            self.issues.append("UV derivative tangent frame alongside named attribute")
         self.meta["node_graph"] = dict(
-            version=1, ops=self.ops, leaves=self.leaves, attribute=self.attribute, needs=sorted(self.needs)
+            version=2,
+            ops=self.ops,
+            leaves=self.leaves,
+            attribute=self.attribute,
+            needs=sorted(self.needs),
+            limits=list(self.issues),
         )
         return self.meta
 
@@ -482,14 +529,33 @@ def bind_instance(materials, key, o, mat, matrix, local, mesh, selected, corners
     ]
     rows = [[*r, 0.0] if len(r) == 3 else r for r in rows]
     attr = graph["attribute"]
-    if "node_instance" in desc and (attr or desc["node_instance"] != rows):
+    tangent = "MikkTSpace" in graph["needs"] and not attr
+    if "node_instance" in desc and (attr or tangent or desc["node_instance"] != rows):
         variant = f"{key} [node instance {len(materials.table)}]"
         materials.table[variant] = dict(desc)
-        materials.audit[variant] = dict(materials.audit[key])
+        materials.audit[variant] = dict(materials.audit[key], approximations=list(graph.get("limits", [])))
         key = variant
         desc = materials.table[key]
     desc["node_instance"] = rows
-    if attr:
+    if tangent:
+        desc.pop("node_attr", None)
+        uv = next((a for a in mesh.uv_layers if a.active_render), mesh.uv_layers.active)
+        try:
+            if not uv:
+                raise RuntimeError("no UV")
+            mesh.calc_tangents(uvmap=uv.name)
+            xyz = data(mesh.loops, "tangent", 3)[selected]
+            sign = data(mesh.loops, "bitangent_sign", 1)[selected]
+            values = np.concatenate([xyz, sign], axis=-1)
+            rows[10][3] = 1.0
+        except RuntimeError:
+            materials.audit[key]["approximations"].append(
+                "no render UV, geometric tangent frame"
+                if not uv
+                else "mesh tangents unavailable, UV derivative frame"
+            )
+            return key
+    elif attr:
         layer = mesh.attributes.get(attr)
         if (
             layer
@@ -509,6 +575,7 @@ def bind_instance(materials, key, o, mat, matrix, local, mesh, selected, corners
         else:
             values = np.zeros((*selected.shape, 4), np.float32)
             materials.audit[key]["approximations"].append("missing or unsupported attribute " + attr)
+    if attr or tangent:
         desc["node_attr"] = materials.attr_count
         materials.attr_count += 1
         values.astype("<f4", copy=False).tofile(out / f"attr{desc['node_attr']}.rgba")

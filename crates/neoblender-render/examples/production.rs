@@ -143,6 +143,16 @@ fn main() {
     }
     let out = Path::new(job["out"].as_str().unwrap());
     let mut spec = read_json(&out.join("scene.json"));
+    if std::env::var_os("NB_PRODUCTION_ONESHOT").is_some() {
+        assert!(
+            !spec["materials"]
+                .as_object()
+                .unwrap()
+                .values()
+                .any(|m| m.get("node_graph").is_some()),
+            "Material nodes require prepared stills. Unset NB_PRODUCTION_ONESHOT or recapture with NB_MATERIAL_NODES=0"
+        );
+    }
     let probe = job["probe"] == true;
     if probe && job["no_walk"] == true {
         for mat in spec["materials"].as_object_mut().unwrap().values_mut() {

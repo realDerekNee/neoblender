@@ -262,7 +262,12 @@ def geometry(f, o, m, mesh, shared=None, attributes=None, rand=0.0):
             and o.visible_glossy
         )
         variant = None
-        if attributes is not None and mat and mesh.color_attributes:
+        if (
+            attributes is not None
+            and mat
+            and mesh.color_attributes
+            and "node_graph" not in materials.table[key]
+        ):
             overlay = materials.corner_overlay(mat)
             if overlay:
                 name, amount, socket, cuts = overlay

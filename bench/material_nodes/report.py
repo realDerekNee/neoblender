@@ -22,6 +22,7 @@ GROUPS = [
         "Mapping TextureCoordinate ColorRamp Math VectorMath MixColor SeparateXYZ CombineXYZ SeparateColor CombineColor",
     ),
     ("Surface inputs", "Bump NormalMap Fresnel LayerWeight Geometry Attribute ObjectInfo"),
+    ("Extended modes", "DiffuseRoughness RoughDiffuse RandomWalk Skin ThinWall TransmissionP ThinGlass"),
     ("Blender demo", "Monster"),
 ]
 
@@ -34,11 +35,12 @@ def preview(a):
 def main(out):
     out.mkdir(exist_ok=True, parents=True)
     records = []
+    linear = {}
     runs = {}
     font = lambda size: ImageFont.truetype("/System/Library/Fonts/Helvetica.ttc", size)
     for gi, (group, names) in enumerate(GROUPS):
         names = names.split()
-        size = 128 if gi < 5 else 240
+        size = 240 if group == "Blender demo" else 128
         margin = 18
         width = 240 + 4 * (size + 5)
         height = 96 + len(names) * (size + 6)
@@ -61,6 +63,8 @@ def main(out):
             (a, b, x), (err, noise, other, bias) = score(d)
             assert a.shape == (spec["height"], spec["width"], 3)
             runs[name] = info
+            for key, rgb in [("cycles42", a), ("cycles83", b), ("neo117", x)]:
+                linear[f"{name}__{key}"] = rgb.astype("<f4")
             assert noise > 0
             passed = err < noise
             path = (
@@ -103,6 +107,7 @@ def main(out):
         writer.writerows(records)
     assert len({v["sha256"]["production"] for v in runs.values()}) == 1
     (out / "runs.json").write_text(json.dumps(runs, indent=2))
+    np.savez_compressed(out / "raw-linear.npz", **linear)
     count = sum(row["passed"] for row in records[:-1])
     nodes = sum(row["passed"] for row in records[1:-1] if row["path"] == "nodes")
     print(count, len(records) - 1, records[-1])

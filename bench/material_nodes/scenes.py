@@ -16,7 +16,8 @@ CASES = """Simple Subsurface Sheen Coat CoatTint ThinFilm Anisotropic SpecularTi
 Diffuse Glossy Glass Refraction Translucent Transparent Emission MixShader AddShader
 Noise Voronoi Wave Magic Gradient Brick Checker WhiteNoise
 ImageUV ImageBox ImageNonColor ImageAlpha Mapping TextureCoordinate ColorRamp Math VectorMath
-MixColor SeparateXYZ CombineXYZ SeparateColor CombineColor Bump NormalMap Fresnel LayerWeight Geometry Attribute ObjectInfo""".split()
+MixColor SeparateXYZ CombineXYZ SeparateColor CombineColor Bump NormalMap Fresnel LayerWeight Geometry Attribute ObjectInfo
+DiffuseRoughness RoughDiffuse RandomWalk Skin ThinWall TransmissionP ThinGlass""".split()
 
 
 def material(name, obj):
@@ -50,9 +51,22 @@ def material(name, obj):
         "SpecularTint": {"Specular Tint": (0.09, 0.45, 0.96, 1), "Specular IOR Level": 0.85},
         "EmissionP": {"Emission Color": BLUE, "Emission Strength": 0.6},
         "Alpha": {"Alpha": 0.42},
+        "DiffuseRoughness": {"Diffuse Roughness": 0.72},
+        "RandomWalk": {"Subsurface Scale": 0.12, "Subsurface Anisotropy": 0.25},
+        "Skin": {"Subsurface Weight": 0.8, "Subsurface Scale": 0.19, "Subsurface IOR": 1.37},
+        "ThinWall": {"Thin Wall": True, "Subsurface Weight": 0.8, "Subsurface Anisotropy": 0.15},
+        "ThinGlass": {"Thin Wall": True, "Transmission Weight": 0.86, "Roughness": 0.29},
+        "TransmissionP": {"Transmission Weight": 0.85, "Specular Tint": (0.2, 0.9, 0.6, 1)},
     }
     if name == "Subsurface":
         p.subsurface_method = "RANDOM_WALK_LEGACY"
+    if name == "RandomWalk":
+        p.subsurface_method = "RANDOM_WALK"
+        w = node("Value")
+        w.outputs[0].default_value = 0.75
+        connect(p.inputs["Subsurface Weight"], w.outputs[0])
+    if name == "Skin":
+        p.subsurface_method = "RANDOM_WALK_SKIN"
     if name in params:
         for k, v in params[name].items():
             connect(p.inputs[k], v)
@@ -65,6 +79,8 @@ def material(name, obj):
             if name == "Refraction":
                 shader.distribution = "GGX"
             connect(shader.inputs["Roughness"], 0.32 if name == "Glossy" else 0.19)
+    elif name == "RoughDiffuse":
+        shader = node("BsdfDiffuse", Color=TINT, Roughness=0.7)
     elif name == "Emission":
         shader = node("Emission", Color=BLUE, Strength=1.8)
     elif name in ("MixShader", "AddShader"):

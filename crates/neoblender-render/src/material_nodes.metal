@@ -525,16 +525,34 @@ __attribute__((noinline)) device const float4 *node_eval(device const float4 *g,
         }
         case 13: {
             float3 grad = (q.t * (b.x - a.x) + q.b * (c.x - a.x)) / NODE_STEP_SIZE;
-            float amount = r[k.y].x * (mode ? -1.f : 1.f);
+            float amount = r[k.y].x * ((mode & 1u) ? -1.f : 1.f);
+            if (mode & 2u)
+                amount *= length(float3(dot(g[8].xyz, q.n), dot(g[9].xyz, q.n), dot(g[10].xyz, q.n)));
             val = safe_normalize(mix(d, safe_normalize(d - amount * grad), saturate(r[k.x].x)));
             break;
         }
         case 14: {
             float3 v = 2.f * a - 1.f;
-            float3 normal = mode == 0u   ? q.t * v.x + q.b * v.y + q.n * v.z
-                            : mode == 1u ? v
-                                         : v.x * g[0].xyz + v.y * g[1].xyz + v.z * g[2].xyz;
-            val = safe_normalize(mix(q.n, safe_normalize(normal), max(b.x, 0.f)));
+            float strength = max(0.f, b.x);
+            if (mode == 0u) {
+                v.xy *= strength;
+                v.z = mix(1.f, v.z, saturate(strength));
+                if (g[10].w == 1.f && g[11].w > 0.f) {
+                    device const float4 *tangents = g + uint(g[11].z);
+                    uint3 ix = min(q.attributes, uint3(uint(g[11].w) - 1u));
+                    float4 t = tangents[ix.x] * q.bary.x + tangents[ix.y] * q.bary.y + tangents[ix.z] * q.bary.z;
+                    float facing = q.back ? -1.f : 1.f;
+                    float3 sn = q.local_n * facing;
+                    float3 mapped = t.xyz * v.x + cross(sn, t.xyz) * t.w * v.y + sn * v.z;
+                    val = safe_normalize(mapped.x * g[0].xyz + mapped.y * g[1].xyz + mapped.z * g[2].xyz) * facing;
+                } else
+                    val = safe_normalize((q.back ? -1.f : 1.f) * (q.t * v.x + q.b * v.y) + q.n * v.z);
+            } else {
+                float3 normal = mode == 1u ? v : v.x * g[0].xyz + v.y * g[1].xyz + v.z * g[2].xyz;
+                val = safe_normalize(mix(q.n, safe_normalize(normal) * (q.back ? -1.f : 1.f), strength));
+            }
+            if (is_zero(val))
+                val = q.n;
             break;
         }
         case 15: {
@@ -650,6 +668,10 @@ __attribute__((noinline)) device const float4 *node_eval(device const float4 *g,
             val = mix(b, mapped, a.x);
             break;
         }
+        case 26:
+            r[i] = float4(max(a * b.x, 0.f), saturate(c.x));
+            op = rows + len;
+            continue;
         case 25: {
             float3 rgb = r[k.x].xyz;
             float hi = maxc(rgb), lo = min(rgb.x, min(rgb.y, rgb.z)), span = hi - lo;
@@ -706,9 +728,11 @@ inline float3 node_film(float mu, float eta, float2 film) {
     return saturate(rgb);
 }
 inline float3 node_spec(float mu, float eta, float3 tint, float2 film) {
-    if (film.x > .1f)
-        return node_film(mu, eta, film);
     float f0 = f0_from_ior(eta);
+    if (film.x > .1f) {
+        float3 f = node_film(mu, eta, film);
+        return f * mix(float3(1), tint, saturate((1.f - f) / max(1.f - f0, 1.e-7f)));
+    }
     float v = fresnel_dielectric(mu, eta).x;
     return mix(tint * f0, float3(1), saturate((v - f0) / max(1.f - f0, 1.e-7f)));
 }
@@ -771,9 +795,26 @@ inline void node_push(thread Closure &cl, thread Aov &aov, bool want, uint kind,
     Lobe l = {kind, alpha, eta, avg3(albedo), n, tint, weight, axis, film, spec};
     push_lobe(cl, l, albedo, alpha, want, aov);
 }
+// Fujii Oren-Nayar with the multiple scattering compensation from OpenPBR.
+inline float node_oren_g(float v) {
+    if (v < 1.e-6f)
+        return .5f * PI_F - 2.f / 3.f - v;
+    float st = sqrt(max(0.f, 1.f - v * v));
+    return st * (acos(saturate(v)) - 2.f / 3.f - v * st) + (2.f / 3.f) * st * (1.f - st * st * st) / v;
+}
+inline float3 node_oren(float3 color, float sigma, float nv, float nl, float vl) {
+    float a = 1.f / (PI_F + sigma * (.5f * PI_F - 2.f / 3.f)), b = sigma * a;
+    float t = vl - nv * nl;
+    if (t > 0.f)
+        t /= max(max(nl, nv), 1.e-12f);
+    float avg = a * PI_F + b * (TAU_F - 5.6f) / 3.f;
+    float loss = (1.f - a * PI_F - b * node_oren_g(nv)) * (1.f - a * PI_F - b * node_oren_g(nl));
+    float3 ms = INV_PI_F * color * color * (avg * loss / max(1.f - avg, 1.e-7f)) / (1.f - color * (1.f - avg));
+    return nl * (a + b * t + ms);
+}
 inline Closure node_surface(thread const Ctx &ctx, uint tri, float u, float v, float3 wi, float blur, bool want,
                             thread Aov &aov, thread float3 &base, thread float &rough, thread float &ior,
-                            thread float3 &n) {
+                            thread float3 &n, thread float4 &scatter, thread float3 &profile) {
     device const float4 *g = ctx.objinv + uint(ctx.mats[ctx.tris[tri].mat].pscale);
     NodePoint q = node_point(ctx, tri, u, v, wi, g);
     float4 reg[64];
@@ -800,8 +841,16 @@ inline Closure node_surface(thread const Ctx &ctx, uint tri, float u, float v, f
         }
         if (kind == 1u || kind == 5u) {
             float3 dw = w * base;
-            node_push(cl, aov, want, kind == 1u ? K_DIFFUSE : K_TRANSLUCENT, n, dw, dw, 1.f, rough, 0.f, 0.f, 0.f, 1.f);
+            node_push(cl, aov, want, kind == 1u ? K_DIFFUSE : K_TRANSLUCENT, n, dw, dw, 1.f, rough, saturate(base), 0.f,
+                      0.f, -1.f);
             continue;
+        }
+        float3 medium = NODE_RGB(27);
+        float4 volume = NODE_REF(26);
+        bool thin = medium.x == 4.f;
+        if (medium.x > 0.f && !thin) {
+            scatter = volume;
+            profile = medium;
         }
         float3 cn = is_zero(NODE_RGB(12)) ? q.n : safe_normalize(NODE_RGB(12));
         cn = ensure_valid_specular_reflection(q.ng, wi, cn);
@@ -853,11 +902,34 @@ inline Closure node_surface(thread const Ctx &ctx, uint tri, float u, float v, f
             w *= 1.f - metal;
         }
         float trans = kind == 3u || kind == 4u ? 1.f : saturate(NODE_F(6));
-        if (trans > WEIGHT_CUTOFF && maxc(w) > 0.f) {
+        if (thin && trans > WEIGHT_CUTOFF && maxc(w) > 0.f) {
+            // Sum internal reflections in a parallel sheet. Only the transmitted
+            // lobe changes hemispheres, without the bulk change of direction.
+            float2 fc = fresnel_dielectric(mu, ior);
+            float3 fr = node_spec(mu, ior, spec, film);
+            float3 r1 = fr;
+            float3 absorption = fc.y > 0.f ? pow(cb, float3(1.f / fc.y)) : float3(0);
+            float3 b = r1 * absorption;
+            float3 through = absorption * (1.f - fr) * (1.f - fr) / max(1.f - b * b, 1.e-6f);
+            float3 rw = w * trans * (r1 + through * b);
+            float3 tw = w * trans * through;
+            float ta =
+                saturate(alpha * sqrt(max(0.f, 3.4f * (ior - 1.f) * (ior - .5f) * (ior - .5f) / (ior * ior * ior))));
+            node_push(cl, aov, want, K_METAL, sn, rw * energy_multiplier(tab, alpha, mu, spec), rw, ax, -1.f, 1.f, 0.f,
+                      0.f, 1.f);
+            node_push(cl, aov, want, K_THIN, sn, tw * energy_multiplier(tab, ta, mu, float3(1)), tw, max(blur, ta),
+                      -1.f, 1.f, 0.f, 0.f, 1.f);
+            w *= 1.f - trans;
+        } else if (trans > WEIGHT_CUTOFF && maxc(w) > 0.f) {
             float eta = q.back ? 1.f / ior : ior;
             float3 tr = kind == 0u ? sqrt(cb) : float3(1);
             float3 tw = w * trans * (kind == 0u ? float3(1) : base);
             float3 em = multi ? glass_energy_multiplier(tab, alpha, mu, eta, tr) : float3(1);
+            if (kind == 0u && multi && alpha > 1.e-4f) {
+                float2 energy = tab_glass_e(tab, alpha, mu, eta);
+                float3 mult = tr * energy.y / max(1.f - tr * (1.f - energy.y), 1.e-6f);
+                em = 1.f + mult * ((1.f - energy.x) / energy.x);
+            }
             node_push(cl, aov, want, K_GLASS, sn, tw * em, tw, ax, eta, tr, axis, film, kind == 4u ? float3(-1) : spec);
             w *= 1.f - trans;
         }
@@ -878,10 +950,31 @@ inline Closure node_surface(thread const Ctx &ctx, uint tri, float u, float v, f
             w *= max(1.f - maxc(layer), 0.f);
         }
         float3 dw = w * base;
-        node_push(cl, aov, want, K_DIFFUSE, n, dw, dw, 1.f, NODE_F(25), 0.f, 0.f, 0.f, 1.f);
+        if (thin && volume.w > 0.f) {
+            float3 tw = dw * volume.w * saturate(.5f + .5f * medium.y);
+            dw -= tw;
+            node_push(cl, aov, want, K_TRANSLUCENT, n, tw, tw, 1.f, 0.f, 0.f, 0.f, 0.f, 1.f);
+        }
+        node_push(cl, aov, want, K_DIFFUSE, n, dw, dw, 1.f, saturate(NODE_F(25)), cb, 0.f, 0.f, -1.f);
     }
     return cl;
 }
 #undef NODE_REF
 #undef NODE_F
 #undef NODE_RGB
+
+// Invert the dipole diffuse-reflectance fit for the skin profile.
+inline float3 node_skin_radius(float3 color, float eta) {
+    float inv = 1.f / eta;
+    float dr = inv * (.710f - 1.44f * inv) + .668f + .0636f * eta;
+    float k = (4.f / 3.f) * (1.f + dr) / (1.f - dr);
+    float3 lo = 0.f, hi = 1.f;
+    for (int i = 0; i < 12; i++) {
+        float3 x = .5f * (lo + hi), d = sqrt(3.f * (1.f - x));
+        bool3 lower = .5f * x * exp(-d) * (1.f + exp(-k * d)) < color;
+        lo = select(lo, x, lower);
+        hi = select(x, hi, lower);
+    }
+    float3 a = select(.5f * (lo + hi), float3(.999999f), color >= .995f);
+    return sqrt(3.f * (1.f - a));
+}
