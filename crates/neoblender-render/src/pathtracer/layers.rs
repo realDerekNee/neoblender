@@ -235,7 +235,7 @@ mod tests {
             }],
             ..Default::default()
         };
-        let build = |s| crate::lightmix::GroupPlan::film(&[o], &[], s);
+        let build = |s: &LayerSettings| crate::lightmix::GroupPlan::film(&[o], &[], s);
         let p = build(&settings).unwrap();
         assert_eq!(p.film_rows[0][3], 50.);
         assert_eq!(p.film_rows[1][3], 8.);
