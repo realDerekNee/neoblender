@@ -1363,7 +1363,10 @@ fn system_default_device() -> Option<Retained<ProtocolObject<dyn MTLDevice>>> {
 
 #[allow(clippy::const_is_empty)] // Build script emits an empty sentinel when the Metal CLI is unavailable.
 fn load_precompiled_library(dev: &ProtocolObject<dyn MTLDevice>) -> Option<Retained<ProtocolObject<dyn MTLLibrary>>> {
-    if crate::pathtracer::physics_unclamped() || PRECOMPILED_LIB.is_empty() || neoblender_ir::envvar::var_os("METAL_SAFE_MATH").is_some() {
+    if crate::pathtracer::physics_unclamped()
+        || PRECOMPILED_LIB.is_empty()
+        || neoblender_ir::envvar::var_os("METAL_SAFE_MATH").is_some()
+    {
         return None;
     }
     let home = std::env::var("HOME").ok()?;
