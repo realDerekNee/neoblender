@@ -449,6 +449,10 @@ struct Params {
     pad_g: [u32; 2],
     precise_hit: u32,
     glass_guide: [f32; 4],
+    limits: [u32; 4],
+    controls: [f32; 4],
+    curves: [u32; 4],
+    fast_gi: [f32; 4],
 }
 
 // Prefer a large polished refractor. The sphere is a proposal, never a
@@ -578,6 +582,7 @@ struct TextureBuffers {
 fn texture_buffers(
     dev: &ProtocolObject<dyn MTLDevice>,
     ctx: &crate::pathtracer::Ctx,
+    levels: Option<&std::collections::BTreeMap<usize, crate::textures::LoadedMap>>,
 ) -> Result<TextureBuffers, String> {
     use crate::textures::LoadedMap;
     let mut pixels = Vec::<u32>::new();
@@ -640,6 +645,14 @@ fn texture_buffers(
             ];
             tm.factors = [m.scale[0], m.scale[1], m.ao_strength, m.alpha_test];
         }
+        if let Some(map) = levels.and_then(|l| l.get(&mats.len())) {
+            let id = add(Some(map))?;
+            if id >= 0x00ff_ffff {
+                return Err("specular map index overflow".into());
+            }
+            // Low byte is reserved for texture flags. Zero means no level map.
+            tm.ids1[3] |= (id + 1) << 8;
+        }
         mats.push(tm);
     }
     let bg = add(ctx.camera_background_map.as_ref())?;
@@ -678,7 +691,8 @@ fn texture_buffers(
 struct LightG {
     kind: u32,
     has_spot: u32,
-    _pad: [u32; 2],
+    group: u32,
+    falloff_smooth: f32,
     a: [f32; 4],
     b: [f32; 4],
     c: [f32; 4],
@@ -696,7 +710,7 @@ struct MeshL {
     le: [f32; 4],
 }
 
-const _: () = assert!(std::mem::size_of::<Params>() == 384);
+const _: () = assert!(std::mem::size_of::<Params>() == 448);
 const _: () = assert!(std::mem::size_of::<TriG>() == 48);
 const _: () = assert!(std::mem::size_of::<MatG>() == 96);
 const _: () = assert!(std::mem::size_of::<LightG>() == 96);
@@ -1448,12 +1462,12 @@ fn load_precompiled_library(dev: &ProtocolObject<dyn MTLDevice>) -> Option<Retai
     dev.newLibraryWithURL_error(&url).ok()
 }
 
-fn init() -> Result<Gpu, String> {
+fn init(nodes: bool, specialization: &str) -> Result<Gpu, String> {
     let dev = system_default_device().ok_or("no Metal device")?;
     if !dev.supportsRaytracing() {
         return Err(format!("{} has no ray-tracing support", dev.name()));
     }
-    let lib = if let Some(lib) = load_precompiled_library(&dev) {
+    let lib = if let Some(lib) = (!nodes).then(|| load_precompiled_library(&dev)).flatten() {
         lib
     } else {
         let opts = MTLCompileOptions::new();
@@ -1463,7 +1477,23 @@ fn init() -> Result<Gpu, String> {
         } else {
             opts.setMathMode(MTLMathMode::Fast);
         }
-        dev.newLibraryWithSource_options_error(&NSString::from_str(SRC), Some(&opts))
+        let expanded;
+        let src = if nodes {
+            let define = if specialization.contains("#define NB_FIXED_SOCKETS") {
+                "NB_PLAIN_GRAPH"
+            } else {
+                "NB_NODES"
+            };
+            expanded = format!(
+                "#define {define} 1\n{}",
+                SRC.replace("// NB_NODE_LIBRARY", include_str!("material_nodes.metal"))
+                    .replace("// NB_COMPILED_GRAPH", specialization)
+            );
+            expanded.as_str()
+        } else {
+            SRC
+        };
+        dev.newLibraryWithSource_options_error(&NSString::from_str(src), Some(&opts))
             .map_err(|e| format!("Metal compile failed: {}", e.localizedDescription()))?
     };
     let queue = dev.newCommandQueue().ok_or("no command queue")?;
@@ -1485,6 +1515,10 @@ fn init() -> Result<Gpu, String> {
     tab.extend_from_slice(&t.glass_e_inv);
     tab.extend_from_slice(&t.glass_e_avg);
     tab.extend_from_slice(&t.glass_e_inv_avg);
+    // Keep in sync with the offset in sheen_ltc(). GGX uses 16^2/16^3 planes.
+    debug_assert_eq!(tab.len(), 3 * 16 * 16 * 16 + 3 * 16 * 16 + 16);
+    const SHEEN: [i32; 3072] = include!("sheen_ltc.in");
+    tab.extend(SHEEN.iter().map(|x| *x as f32 * 1e-5));
     let sobol: Vec<u32> = SOBOL_BYTES.iter().flatten().flatten().copied().collect();
     let tab = buf_with(&dev, &tab).ok_or("buffer")?;
     let sobol = buf_with(&dev, &sobol).ok_or("buffer")?;
@@ -1503,7 +1537,7 @@ fn init() -> Result<Gpu, String> {
         })
         .collect();
     let guide_random = buf_with(&dev, &guide_random).ok_or("guide samples")?;
-    let ftab = buf_with(&dev, filter_table()).ok_or("buffer")?;
+    let ftab = buf_with(&dev, &still_filter_tables()).ok_or("buffer")?;
     let name = dev.name().to_string();
     // Compile PSOs lazily on first use so opaque CLI runs never pay for 8 unused wavefront pipelines.
     Ok(Gpu {
@@ -1803,9 +1837,43 @@ fn needs_ideal_guides(mats: &[MatG]) -> bool {
         .any(|m| m.base[3] <= 0.075 && (m.p1[0] > 0.5 || m.p1[2] > 0.5))
 }
 
+// A single bounded slot for the most recent structure. Each active render
+// keeps an Arc even if a second scene replaces the slot mid-flight.
+fn specialized_gpu(still: &StillBuffers, single_light: bool) -> Option<Arc<Gpu>> {
+    type Specialization = Option<(String, Arc<Gpu>)>;
+    static CACHE: Mutex<Specialization> = Mutex::new(None);
+    let (_, first) = still.nodes.first()?;
+    let body = first.specialize(single_light)?;
+    if still
+        .nodes
+        .iter()
+        .skip(1)
+        .any(|(_, p)| p.specialize(single_light).as_ref() != Some(&body))
+    {
+        return None;
+    }
+    let mut cache = CACHE.lock().ok()?;
+    if let Some((key, device)) = cache.as_ref() {
+        if *key == body {
+            return Some(device.clone());
+        }
+    }
+    match init(true, &body) {
+        Ok(device) => {
+            let device = Arc::new(device);
+            *cache = Some((body, device.clone()));
+            Some(device)
+        }
+        Err(err) => {
+            eprintln!("Metal material specialization failed: {err}");
+            None
+        }
+    }
+}
+
 fn gpu() -> Result<&'static Gpu, String> {
     static G: OnceLock<Result<Gpu, String>> = OnceLock::new();
-    G.get_or_init(init).as_ref().map_err(|e| e.clone())
+    G.get_or_init(|| init(false, "")).as_ref().map_err(|e| e.clone())
 }
 
 /// Apply the optional residual filter after OIDN. Keep the denoised
@@ -2118,6 +2186,115 @@ impl ReferenceProgress {
     }
 }
 
+// Tables 0,1,2 in StillFilter order. Sample the truncated Gaussian
+// (sigma = width / 4, support +/- 1.5 widths) by inverse CDF. The Metal
+// path applies the same source width multiplier as for Blackman-Harris.
+fn still_filter_tables() -> Vec<f32> {
+    let mut tables = filter_table().to_vec();
+    let n = tables.len();
+    let mut cdf = vec![0f64; 8193];
+    for j in 0..8192 {
+        let x = 12. * (j as f64 + 0.5) / 8192. - 6.;
+        cdf[j + 1] = cdf[j] + (-0.5 * x * x).exp();
+    }
+    for i in 0..n {
+        let u = (i as f64 + 0.5) / n as f64 * cdf[8192];
+        let j = cdf.partition_point(|x| *x < u) - 1;
+        let x = j as f64 + (u - cdf[j]) / (cdf[j + 1] - cdf[j]);
+        tables.push((4.5 * (x / 8192. - 0.5)) as f32);
+    }
+    tables.extend((0..n).map(|i| 1.5 * ((i as f32 + 0.5) / n as f32 - 0.5)));
+    tables
+}
+
+#[test]
+fn still_filter_widths() {
+    let tables = still_filter_tables();
+    assert_eq!(&tables[..1024], filter_table());
+    for (t, sigma) in tables.chunks_exact(1024).skip(1).zip([0.375, 1.5 / 12f32.sqrt()]) {
+        assert!(t.windows(2).all(|p| p[0] <= p[1]));
+        assert!(t.iter().sum::<f32>().abs() < 0.001);
+        let rms = (t.iter().map(|x| x * x).sum::<f32>() / 1024.).sqrt();
+        assert!((rms - sigma).abs() < 0.001);
+    }
+}
+
+/// Bound to one immutable prepared scene. Never keyed by addresses or file names.
+/// Only CPU-derived data and immutable texture buffers are retained here. AS
+/// ownership and invalidation stay in the ordinary shared renderer cache.
+pub(crate) struct CurveSet {
+    pub(crate) legacy: Option<(bool, f32)>,
+    pub(crate) ribbons: bool,
+    pub(crate) material: u32,
+    pub(crate) roughness: [f32; 2],
+    pub(crate) points: Vec<[f32; 4]>,
+    pub(crate) roots: Vec<[f32; 2]>,
+}
+
+impl CurveSet {
+    fn stride(&self) -> usize {
+        self.points.len() / self.roots.len()
+    }
+    fn geometry_key(&self, base: u128) -> u128 {
+        fnv1a_128(&[
+            b"linear-curves",
+            &[self.ribbons as u8],
+            &base.to_le_bytes(),
+            slice_bytes(&self.points),
+            slice_bytes(&self.roots),
+        ])
+    }
+}
+
+#[test]
+fn still_curve_shape_cache_key() {
+    let mut set = CurveSet {
+        legacy: None,
+        ribbons: false,
+        material: 0,
+        roughness: [0.4, 0.],
+        points: vec![[0., 0., 0., 0.1], [0., 0., 1., 0.1]],
+        roots: vec![[0., 0.]],
+    };
+    let round = set.geometry_key(0);
+    set.ribbons = true;
+    assert_ne!(round, set.geometry_key(0));
+}
+
+#[derive(Default)]
+pub(crate) struct StillBuffers {
+    pub(crate) curves: Option<CurveSet>,
+    pub(crate) filter: crate::pathtracer::StillFilter,
+    geometry: Option<u128>,
+    textures: Option<TextureBuffers>,
+    pub(crate) falloff: Vec<[f32; 2]>,
+    pub(crate) film: [f32; 3],
+    pub(crate) limits: Option<crate::pathtracer::StillLimits>,
+    pub(crate) camera_glossy: Vec<usize>,
+    pub(crate) glossy: Vec<usize>,
+    pub(crate) sheen: Vec<(usize, [f32; 5])>,
+    pub(crate) spec_levels: std::collections::BTreeMap<usize, crate::textures::LoadedMap>,
+    pub(crate) filtered: Vec<(usize, f32)>,
+    pub(crate) node_images: crate::material_nodes::Atlas,
+    pub(crate) nodes: Vec<(usize, crate::material_nodes::Program)>,
+    pub(crate) voronoi: Vec<(usize, [[f32; 4]; 6])>,
+    pub(crate) card_visibility: Vec<u32>,
+    pub(crate) translucent: Vec<(usize, [f32; 4])>,
+    pub(crate) overlay: Vec<usize>,
+    pub(crate) portals: Vec<[[f32; 3]; 3]>,
+    pub(crate) scatter: Vec<(usize, crate::pathtracer::ScatterProfile)>,
+}
+impl StillBuffers {
+    pub(crate) fn reset_maps(&mut self) {
+        self.textures = None;
+    }
+    pub(crate) fn attach_curves(&mut self, curves: CurveSet) {
+        self.curves = Some(curves);
+        self.geometry = None;
+        self.textures = None;
+    }
+}
+
 /// Render `spp` samples per pixel on the GPU. Returns per-pixel averages of radiance, denoiser albedo
 /// and denoiser normal, laid out like the CPU path's buffers. With `nn`, the Metal UNet denoiser runs right
 /// behind the trace on the same queue, straight from the accumulation buffers.
@@ -2134,6 +2311,7 @@ pub(crate) fn render(
     nn_scale: Option<f32>,
     adaptive: Option<crate::adaptive::Adaptive>,
     plan: Option<&crate::lightmix::GroupPlan>,
+    mut still: Option<&mut StillBuffers>,
 ) -> Result<GpuImage, String> {
     let core = plan.is_some() || crate::renderer_core_enabled();
     let mut progress = ReferenceProgress::new(
@@ -2154,6 +2332,7 @@ pub(crate) fn render(
                     nn_scale,
                     adaptive,
                     plan,
+                    still.as_deref_mut(),
                     attempt,
                     &mut progress,
                 )
@@ -2180,6 +2359,7 @@ fn render_attempt(
     nn_scale: Option<f32>,
     adaptive: Option<crate::adaptive::Adaptive>,
     plan: Option<&crate::lightmix::GroupPlan>,
+    mut still: Option<&mut StillBuffers>,
     attempt: &Attempt,
     progress: &mut ReferenceProgress,
 ) -> Result<Option<GpuImage>, String> {
@@ -2198,7 +2378,30 @@ fn render_attempt(
         }
     };
     let tp = std::time::Instant::now();
-    let g = gpu()?;
+    let nodes = still.as_ref().is_some_and(|s| !s.nodes.is_empty());
+    let specialized = if nodes {
+        match std::env::var("NB_COMPILE_NODES").as_deref() {
+            Ok("1") => still.as_deref().and_then(|s| specialized_gpu(s, true)),
+            Ok("quality") => still.as_deref().and_then(|s| specialized_gpu(s, false)),
+            _ => None,
+        }
+    } else {
+        None
+    };
+    let g = if let Some(device) = specialized.as_deref() {
+        if dbg {
+            eprintln!("material nodes: specialized");
+        }
+        device
+    } else if nodes {
+        static NODE_GPU: OnceLock<Result<Gpu, String>> = OnceLock::new();
+        NODE_GPU
+            .get_or_init(|| init(true, ""))
+            .as_ref()
+            .map_err(|e| e.clone())?
+    } else {
+        gpu()?
+    };
     lap("metal init", tp);
     let tp = std::time::Instant::now();
     let dev = &*g.dev;
@@ -2208,16 +2411,144 @@ fn render_attempt(
     }
 
     // --- scene buffers + acceleration structure (cached across unchanged-scene renders) --------
-    let mats: Vec<MatG> = ctx.mats.iter().map(mat_g).collect();
-    let objinv: Vec<[f32; 4]> = ctx.obj_inv.iter().flat_map(|m| m.iter().copied()).collect();
+    let mut mats: Vec<MatG> = ctx.mats.iter().map(mat_g).collect();
+    let scattering = still
+        .as_ref()
+        .is_some_and(|b| !b.scatter.is_empty() || b.curves.is_some());
+    if let Some(state) = &still {
+        use crate::pathtracer::ScatterProfile;
+        if let Some(curves) = &state.curves {
+            mats[curves.material as usize].color2 = [
+                curves.roughness[0],
+                curves.roughness[1],
+                curves.ribbons as u8 as f32,
+                curves
+                    .legacy
+                    .map_or(0., |(transmit, _)| if transmit { -1. } else { 1. }),
+            ];
+            if let Some((_, offset)) = curves.legacy {
+                mats[curves.material as usize].pscale = offset;
+            }
+        }
+        for &(index, [r, g, b, weight, roughness]) in &state.sheen {
+            if mats[index].flags & 1 != 0
+                || state.scatter.iter().any(|(i, _)| *i == index)
+                || state.voronoi.iter().any(|(i, _)| *i == index)
+                || state.curves.as_ref().is_some_and(|c| c.material as usize == index)
+            {
+                return Err("sheen conflicts with procedural, scattering or curve parameters".into());
+            }
+            mats[index].flags |= 256;
+            mats[index].color2 = [r, g, b, weight];
+            mats[index].pa = roughness;
+        }
+        for &(index, tint) in &state.translucent {
+            if mats[index].flags & (1 | 256) != 0
+                || state.scatter.iter().any(|(i, _)| *i == index)
+                || state.curves.as_ref().is_some_and(|c| c.material as usize == index)
+            {
+                return Err("incompatible translucent material".into());
+            }
+            mats[index].flags |= 512;
+            mats[index].color2 = tint;
+        }
+        for &index in &state.overlay {
+            mats[index].flags |= 1024;
+        }
+        for &(index, cosine) in &state.filtered {
+            mats[index].flags |= 64;
+            mats[index].pscale = cosine;
+        }
+        for &index in &state.glossy {
+            mats[index].flags |= 32;
+        }
+        for &index in &state.camera_glossy {
+            mats[index].flags |= 16;
+        }
+        for &(index, profile) in &state.scatter {
+            match profile {
+                ScatterProfile::RandomWalk { radius, weight } | ScatterProfile::RefractiveWalk { radius, weight } => {
+                    if matches!(profile, ScatterProfile::RefractiveWalk { .. }) {
+                        mats[index].flags |= 2048;
+                    }
+                    mats[index].flags |= 4;
+                    // Shared with procedural color 2, mutually exclusive by construction.
+                    mats[index].color2 = v4(radius, weight);
+                }
+            }
+        }
+    }
+    let mut objinv: Vec<[f32; 4]> = ctx.obj_inv.iter().flat_map(|m| m.iter().copied()).collect();
+    // Append two records after the existing transforms. They participate in
+    // shading_key, so moving the texture does not invalidate the geometry.
+    if let Some(state) = &still {
+        let atlas_start = objinv.len() + state.nodes.iter().map(|(_, p)| p.rows.len()).sum::<usize>();
+        for (index, program) in &state.nodes {
+            if atlas_start >= 1 << 24 {
+                return Err("node offset overflow".into());
+            }
+            let m = &mut mats[*index];
+            m.flags |= 4096
+                | (u32::from(program.transparent) << 13)
+                | (u32::from(program.medium) << 14)
+                | (u32::from(program.queries) << 15);
+            m.pscale = objinv.len() as f32;
+            let start = objinv.len();
+            objinv.extend_from_slice(&program.rows);
+            objinv[start + 7][2] = (atlas_start - start) as f32;
+        }
+        objinv.extend_from_slice(&state.node_images.rows);
+        for &(index, rows) in &state.voronoi {
+            let slot = u32::try_from(objinv.len() / 3).map_err(|_| "too many transforms")?;
+            if slot >= 1 << 24 {
+                return Err("Voronoi transform index not exactly representable".into());
+            }
+            mats[index].flags |= 128;
+            mats[index].pa = slot as f32;
+            objinv.extend(rows);
+        }
+    }
     let ls = &ctx.lights;
     let mut lights: Vec<LightG> = ls.analytic.iter().map(light_g).collect();
+    if let Some(state) = &still {
+        for (light, &[reach, smooth]) in lights.iter_mut().zip(&state.falloff) {
+            light.falloff_smooth = smooth;
+            if light.kind == 0 {
+                light.c[3] = reach;
+            }
+        }
+    }
     if let Some(plan) = plan {
         if plan.indices.len() != lights.len() {
             return Err("light group layout mismatch".into());
         }
         for (light, &id) in lights.iter_mut().zip(&plan.indices) {
-            light._pad[0] = id;
+            light.group = id;
+        }
+    }
+    // Ordinary portals guide the environment proposal. Finite cards
+    // additionally bound its radiance. Both share the environment slot
+    // and stay outside the analytic emitter range and selection table.
+    let source_count = lights.len();
+    if let Some(state) = &still {
+        for (slot, &[point, u, v]) in state.portals.iter().enumerate() {
+            let length = |a: [f32; 3]| (a[0] * a[0] + a[1] * a[1] + a[2] * a[2]).sqrt();
+            let x = u.map(|q| q / length(u));
+            let y = v.map(|q| q / length(v));
+            let n = [
+                x[1] * y[2] - x[2] * y[1],
+                x[2] * y[0] - x[0] * y[2],
+                x[0] * y[1] - x[1] * y[0],
+            ];
+            lights.push(LightG {
+                kind: 3,
+                has_spot: state.card_visibility.get(slot).copied().unwrap_or_default(),
+                a: v4(point, length(u)),
+                b: v4(x, length(v)),
+                c: v4(y, 0.),
+                d: v4(n, 0.),
+                ..Default::default()
+            });
         }
     }
     let meshl: Vec<MeshL> = ls
@@ -2270,12 +2601,19 @@ fn render_attempt(
         .iter()
         .zip(&mats)
         .map(|(mi, m)| {
-            u8::from(mi.transparency > 0. || mi.maps.as_ref().is_some_and(|a| a.has_alpha()))
+            u8::from(m.flags & (8192 | 16) != 0 || mi.transparency > 0. || mi.maps.as_ref().is_some_and(|a| a.has_alpha()))
                 | (u8::from(m.p1[2] > 1e-5) << 1)
         })
         .collect();
     let core = attempt.core;
-    let scene_key = geometry_key(tris, &classes, core);
+    let scene_key = match still.as_deref_mut() {
+        Some(state) if core || state.curves.is_some() => *state.geometry.get_or_insert_with(|| {
+            let key = geometry_key(tris, &classes, core);
+            state.curves.as_ref().map_or(key, |c| c.geometry_key(key))
+        }),
+        _ => geometry_key(tris, &classes, core),
+    };
+    let curves = still.as_ref().and_then(|b| b.curves.as_ref());
     let di = crate::light_grid::mode(ls, core);
     let distribution = if di != 0 {
         crate::light_grid::Distribution::configured()
@@ -2372,11 +2710,13 @@ fn render_attempt(
         // be refitted iff both descriptors keep the same primitive counts.
         // Rebuild periodically to bound tree degradation after large edits.
         let source = sc_guard.as_ref().filter(|old| {
-            core && old.refits.is_some_and(|count| count < 8)
+            curves.is_none()
+                && core
+                && old.refits.is_some_and(|count| count < 8)
                 && old.n_opaque as usize == ids[0].len()
                 && old.n_transp == ids[1].len()
         });
-        let refits = core.then(|| source.and_then(|old| old.refits).map_or(0, |n| n + 1));
+        let refits = (core && curves.is_none()).then(|| source.and_then(|old| old.refits).map_or(0, |n| n + 1));
         if dbg && core {
             eprintln!("nb: still AS refit generation {}", refits.unwrap_or(0));
         }
@@ -2439,6 +2779,60 @@ fn render_attempt(
                 accels.push(accel);
                 vbufs.push(vb);
             }
+            if let Some(curve) = curves {
+                if ids[0].is_empty() || !ids[1].is_empty() {
+                    return Err("invalid fiber AS layout".into());
+                }
+                let stride = curve.stride();
+                let indices: Vec<u32> = (0..curve.roots.len())
+                    .flat_map(|i| (0..stride - 1).map(move |j| (i * stride + j) as u32))
+                    .collect();
+                let points = buf_with(dev, &curve.points).ok_or("curve points")?;
+                let starts = buf_with(dev, &indices).ok_or("curve starts")?;
+                let geo = MTLAccelerationStructureCurveGeometryDescriptor::descriptor();
+                geo.setCurveBasis(MTLCurveBasis::Linear);
+                if curve.ribbons {
+                    geo.setCurveType(MTLCurveType::Flat);
+                    geo.setCurveEndCaps(MTLCurveEndCaps::None);
+                } else {
+                    geo.setCurveType(MTLCurveType::Round);
+                    geo.setCurveEndCaps(MTLCurveEndCaps::Sphere);
+                }
+                geo.setIndexType(MTLIndexType::UInt32);
+                geo.setControlPointFormat(MTLAttributeFormat::Float3);
+                geo.setRadiusFormat(MTLAttributeFormat::Float);
+                geo.setOpaque(true);
+                // SAFETY: tightly interleaved float4 buffer. All u32 start
+                // indices address a pair of consecutive points on one strand.
+                unsafe {
+                    geo.setSegmentCount(indices.len());
+                    geo.setSegmentControlPointCount(2);
+                    geo.setControlPointCount(curve.points.len());
+                    geo.setControlPointBuffer(Some(&points));
+                    geo.setControlPointStride(16);
+                    geo.setRadiusBuffer(Some(&points));
+                    geo.setRadiusBufferOffset(12);
+                    geo.setRadiusStride(16);
+                    geo.setIndexBuffer(Some(&starts));
+                }
+                let desc = MTLPrimitiveAccelerationStructureDescriptor::descriptor();
+                let gd: Retained<MTLAccelerationStructureGeometryDescriptor> = Retained::into_super(geo);
+                desc.setGeometryDescriptors(Some(&NSArray::from_retained_slice(&[gd])));
+                let sizes = dev.accelerationStructureSizesWithDescriptor(&desc);
+                let accel = dev
+                    .newAccelerationStructureWithSize(sizes.accelerationStructureSize)
+                    .ok_or("curve AS")?;
+                let scratch = dev
+                    .newBufferWithLength_options(
+                        sizes.buildScratchBufferSize.max(16),
+                        MTLResourceOptions::StorageModePrivate,
+                    )
+                    .ok_or("curve scratch")?;
+                ae.buildAccelerationStructure_descriptor_scratchBuffer_scratchBufferOffset(&accel, &desc, &scratch, 0);
+                scratch_bufs.push(scratch);
+                accels.push(accel);
+                vbufs.extend([points, starts]);
+            }
             ae.endEncoding();
             cb.commit();
             attempt.wait(&cb, "AS build/refit", 1)?;
@@ -2453,7 +2847,19 @@ fn render_attempt(
             accels,
             vbufs,
             b_tris: buf_with(dev, &tri_g).ok_or("buffer")?,
-            b_triv: buf_with(dev, &tri_v).ok_or("buffer")?,
+            b_triv: if let Some(curve) = curves {
+                // The typed triangle array is followed by float4 controls
+                // and float2 root coordinates in the same shared binding.
+                let bytes = [
+                    slice_bytes(&tri_v),
+                    slice_bytes(&curve.points),
+                    slice_bytes(&curve.roots),
+                ]
+                .concat();
+                buf_with(dev, &bytes).ok_or("curve shading")?
+            } else {
+                buf_with(dev, &tri_v).ok_or("buffer")?
+            },
             shading: upload_shading()?,
             b_p2t: buf_with(dev, &prim_to_tri).ok_or("buffer")?,
             b_partners: buf_with(dev, &partners).ok_or("buffer")?,
@@ -2472,7 +2878,7 @@ fn render_attempt(
             lights.len()
         );
     }
-    let (as_opaque, as_transp) = match (sc.n_opaque == 0, !sc.has_transparent) {
+    let (as_opaque, as_transp) = match (sc.n_opaque == 0, !sc.has_transparent && curves.is_none()) {
         (false, false) => (&sc.accels[0], &sc.accels[1]),
         _ => (&sc.accels[0], &sc.accels[0]),
     };
@@ -2498,7 +2904,17 @@ fn render_attempt(
     let npx = (w as usize) * (h as usize);
     // Reuse pooled accumulation buffers (overwritten when sample_start == 0, so zero CPU clearing cost).
     let mut acc_guard = g.acc_pool.lock().map_err(|_| "acc pool lock")?;
-    let need_alloc = acc_guard.as_ref().map_or(true, |p| p.cap_px < npx);
+    // Only guided stills need a second float4 plane. It has the same
+    // pixel ownership as accumulation, including across small dispatches.
+    let sampling = neoblender_ir::envvar::var("STILL_GLOBAL_LIGHTS");
+    let guide = sampling.as_deref() == Ok("guided") && still.as_ref().is_some_and(|s| s.limits.is_some());
+    if guide && (progress.stride != 0 || adaptive.is_some()) {
+        return Err("indirect guiding requires fixed samples without checkpoints".into());
+    }
+    let color_bytes = (npx * if guide { 32 } else { 16 }).max(16);
+    let need_alloc = acc_guard
+        .as_ref()
+        .map_or(true, |p| p.cap_px < npx || p.acc_c.length() < color_bytes);
     if need_alloc {
         let bytes = (npx * 16).max(16);
         let mk = || {
@@ -2507,7 +2923,9 @@ fn render_attempt(
         };
         *acc_guard = Some(AccPool {
             cap_px: npx,
-            acc_c: mk()?,
+            acc_c: dev
+                .newBufferWithLength_options(color_bytes, MTLResourceOptions::StorageModeShared)
+                .ok_or("color buffer")?,
             acc_a: mk()?,
             acc_n: mk()?,
         });
@@ -2534,7 +2952,7 @@ fn render_attempt(
         film_h: win.film_h,
         seed,
         max_bounce: ctx.max_bounce,
-        n_lights: lights.len() as u32,
+        n_lights: source_count as u32,
         n_mesh: meshl.len() as u32,
         env_entry: ls.env_entry.map_or(-1, |e| e as i32),
         mesh_entry: ls.mesh_entry.map_or(-1, |e| e as i32),
@@ -2542,17 +2960,21 @@ fn render_attempt(
         env_h: env.height as u32,
         env_strength: env.strength,
         env_total: env.total,
-        env_solid: env.solid.is_some() as u32,
+        env_solid: if env.solid.is_some() && env.width > 1 {
+            2
+        } else {
+            env.solid.is_some() as u32
+        },
         n_sel: ls.sel_pdf.len() as u32,
         env_solid_color: v4(env.solid.unwrap_or([0.0; 3]), 0.0),
         camera_bg: v4(
             ctx.camera_background.unwrap_or([0.; 3]),
             ctx.camera_background.is_some() as u32 as f32,
         ),
-        eye: v4(cam.eye, 0.0),
+        eye: v4(cam.eye, still.as_ref().map_or(0., |s| s.film[2])),
         fwd: v4(cam.fwd, 0.0),
-        right: v4(cam.right, 0.0),
-        up: v4(cam.up, 0.0),
+        right: v4(cam.right, still.as_ref().map_or(0., |s| s.film[0])),
+        up: v4(cam.up, still.as_ref().map_or(0., |s| s.film[1])),
         half_w: cam.half_w,
         half_h: cam.half_h,
         aperture: cam.aperture,
@@ -2581,13 +3003,61 @@ fn render_attempt(
         ..Default::default()
     };
 
+    if let Some(c) = curves {
+        params.curves = [c.stride() as u32, c.material, tris.len() as u32, c.points.len() as u32];
+    }
+    // RGB is the optional solid environment. W selects the periodizing
+    // filter transform for paths through homogeneous node media.
+    if still.as_ref().is_some_and(|s| s.nodes.iter().any(|(_, p)| p.medium)) {
+        params.env_solid_color[3] = 1.;
+    }
+    let limits = still.as_ref().and_then(|s| s.limits);
+    if let Some(config) = limits {
+        let [a, b, d] = config.bounces;
+        params.limits = [a, b, d, 1 + (lights.len() - source_count) as u32];
+        let mode = match sampling.as_deref() {
+            Ok("1") => 1.,
+            Ok("uniform") => 2.,
+            Ok("sky") => 4.,
+            Ok("mesh") => 5.,
+            Ok("paired") => 6.,
+            Ok("guided") => 7.,
+            Ok("0") => 0.,
+            // Outside luminance is a poor predictor of irradiance behind
+            // walls and blinds. Stratify sky portals and lamps as peers.
+            _ if lights.len() > source_count && env.solid.is_none() => 3.,
+            _ => 0.,
+        };
+        let filter = still.as_ref().unwrap().filter as u32;
+        params.fast_gi = [config.ao_bounces as f32, config.ao_distance, mode, filter as f32];
+        params.controls = [
+            3. * config.clamp[0],
+            3. * config.clamp[1],
+            if config.blur_glossy > 0. {
+                config.blur_glossy.recip()
+            } else {
+                f32::MAX
+            },
+            config.filter_scale,
+        ];
+    }
     let has_volume = ctx.fog_density > 0.0 && ctx.fog_color.iter().copied().fold(0.0f32, f32::max) > 1e-6;
-    let textured =
-        ctx.mats.iter().any(|m| m.maps.is_some()) || ctx.camera_background_map.is_some() || ctx.raster_fog.is_some();
-    let texture_data = if textured {
-        Some(texture_buffers(dev, ctx)?)
-    } else {
+    let textured = nodes
+        || still.as_ref().is_some_and(|s| !s.spec_levels.is_empty())
+        || ctx.mats.iter().any(|m| m.maps.is_some())
+        || ctx.camera_background_map.is_some()
+        || ctx.raster_fog.is_some();
+    let transient;
+    let texture_data = if !textured {
         None
+    } else if let Some(state) = still {
+        if state.textures.is_none() {
+            state.textures = Some(texture_buffers(dev, ctx, Some(&state.spec_levels))?);
+        }
+        state.textures.as_ref()
+    } else {
+        transient = texture_buffers(dev, ctx, None)?;
+        Some(&transient)
     };
     let raster = params.raster_lighting.iter().any(|x| *x != 0.);
     // Mega kernel owns the whole sample loop of each pixel, so layer accumulation
@@ -2607,6 +3077,8 @@ fn render_attempt(
     };
     let reference = core && spp >= 1024 && adaptive.is_none() && plan.is_none();
     let use_wf = plan.is_none()
+        && limits.is_none()
+        && !scattering
         && !textured
         && match neoblender_ir::envvar::var("WAVEFRONT").ok().as_deref() {
             Some("0") => false,
@@ -3185,7 +3657,11 @@ fn render_attempt(
             source_query,
         )?;
         // --- dispatch: a few samples per command buffer keeps each one far below the GPU watchdog ----
-        let max_b = attempt.batch(attempt.paths(PATHS_PER_DISPATCH), film_npx, spp);
+        let max_b = if scattering {
+            1
+        } else {
+            attempt.batch(attempt.paths(PATHS_PER_DISPATCH), film_npx, spp)
+        };
         batch = max_b;
         let tew = pso.threadExecutionWidth().max(1);
         if dbg {
@@ -3207,7 +3683,7 @@ fn render_attempt(
         let budget = match neoblender_ir::envvar::var("CORE_BANDS").as_deref() {
             Ok("0") => 0,
             Ok("small") => 131_072,
-            _ if progress.backed_off => 131_072,
+            _ if progress.backed_off || scattering => 131_072,
             _ => 393_216,
         };
         while s0 < stop {
@@ -4266,7 +4742,7 @@ impl GpuAnimSession {
                 || ctx.camera_background_map.is_some()
                 || ctx.raster_fog.is_some()
             {
-                Some(texture_buffers(dev, ctx)?)
+                Some(texture_buffers(dev, ctx, None)?)
             } else {
                 None
             },
@@ -4638,6 +5114,10 @@ impl GpuAnimSession {
             pad_g: [0; 2],
             precise_hit: u32::from(crate::renderer_core_enabled()),
             glass_guide: [0.; 4],
+            limits: [0; 4],
+            controls: [0.; 4],
+            curves: [0; 4],
+            fast_gi: [0.; 4],
         };
 
         let raster = self.raster_lighting.iter().any(|x| *x != 0.);

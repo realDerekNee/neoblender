@@ -286,6 +286,8 @@ def run_guarded(args, env, test_binary, stop_on_reset, deadline_s, candidate):
                         file=sys.stderr,
                         flush=True,
                     )
+                    if env.get("NB_BENCH_MEASURE_LAUNCH") == "1":
+                        env["NB_BENCH_LAUNCH_NS"] = str(time.time_ns())
                     with subprocess.Popen(
                         args, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True
                     ) as job:

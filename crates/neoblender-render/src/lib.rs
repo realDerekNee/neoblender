@@ -45,6 +45,8 @@ mod metal_post;
 #[cfg(target_os = "macos")]
 mod metal_pt;
 #[cfg(target_os = "macos")]
+mod material_nodes;
+#[cfg(target_os = "macos")]
 mod metal_still;
 pub mod microfacet;
 pub mod sampler;

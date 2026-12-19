@@ -1,0 +1,482 @@
+[
+  {
+    "url": "https://download.blender.org/release/BlenderBenchmark2.0/scenes/barbershop_interior.tar.bz2",
+    "bytes": 131506030
+  },
+  {
+    "url": "https://download.blender.org/release/BlenderBenchmark2.0/scenes/bmw27.tar.bz2",
+    "bytes": 3637007
+  },
+  {
+    "url": "https://download.blender.org/release/BlenderBenchmark2.0/scenes/classroom.tar.bz2",
+    "bytes": 68394069
+  },
+  {
+    "url": "https://download.blender.org/release/BlenderBenchmark2.0/scenes/fishy_cat.tar.bz2",
+    "bytes": 33079579
+  },
+  {
+    "url": "https://download.blender.org/release/BlenderBenchmark2.0/scenes/junkshop.tar.bz2",
+    "bytes": 352488041
+  },
+  {
+    "url": "https://download.blender.org/release/BlenderBenchmark2.0/scenes/koro.tar.bz2",
+    "bytes": 61246985
+  },
+  {
+    "url": "https://download.blender.org/release/BlenderBenchmark2.0/scenes/monster.tar.bz2",
+    "bytes": 76502876
+  },
+  {
+    "url": "https://download.blender.org/release/BlenderBenchmark2.0/scenes/pavillon_barcelona.tar.bz2",
+    "bytes": 16435632
+  },
+  {
+    "url": "https://download.blender.org/release/BlenderBenchmark2.0/scenes/victor.tar.bz2",
+    "bytes": 243604112
+  },
+  {
+    "url": "https://download.blender.org/demo/cycles/flat-archiviz.blend",
+    "bytes": 367972724
+  },
+  {
+    "url": "https://download.blender.org/demo/cycles/loft.blend",
+    "bytes": 561122088
+  },
+  {
+    "url": "https://download.blender.org/demo/cycles/lone-monk_cycles_and_exposure-node_demo-original.blend",
+    "bytes": 36695778
+  },
+  {
+    "url": "https://download.blender.org/demo/cycles/lone-monk_cycles_and_exposure-node_demo.blend",
+    "bytes": 33452252
+  },
+  {
+    "url": "https://download.blender.org/demo/cycles/monster_under_the_bed_sss_demo_by_metin_seven.blend",
+    "bytes": 78093208
+  },
+  {
+    "url": "https://download.blender.org/demo/rendering/radial_tiling_texture.blend",
+    "bytes": 445915
+  },
+  {
+    "url": "https://download.blender.org/demo/rendering/raycast-line.blend",
+    "bytes": 3375962
+  },
+  {
+    "url": "https://download.blender.org/demo/rendering/repeat_zone_fractal_raymarch.blend",
+    "bytes": 128705
+  },
+  {
+    "url": "https://download.blender.org/demo/eevee/mandelbrot_grow.blend",
+    "bytes": 112589
+  },
+  {
+    "url": "https://download.blender.org/demo/eevee/skeleton-arm-xray.blend",
+    "bytes": 789514
+  },
+  {
+    "url": "https://download.blender.org/demo/geometry-nodes/4D_Gaussian_Splatting-Nunchucks_and_cat.blend",
+    "bytes": 983233890
+  },
+  {
+    "url": "https://download.blender.org/demo/geometry-nodes/SDF_mixer_kitbukoros.blend",
+    "bytes": 1264484
+  },
+  {
+    "url": "https://download.blender.org/demo/geometry-nodes/abstract_monkey_geometry-nodes_demo.blend",
+    "bytes": 623580
+  },
+  {
+    "url": "https://download.blender.org/demo/geometry-nodes/accumulate_field.blend",
+    "bytes": 1420450
+  },
+  {
+    "url": "https://download.blender.org/demo/geometry-nodes/ball-in-grass_geometry-nodes_demo.blend",
+    "bytes": 7817424
+  },
+  {
+    "url": "https://download.blender.org/demo/geometry-nodes/blender-geometry-nodes_procedural-buildings.blend",
+    "bytes": 5918767
+  },
+  {
+    "url": "https://download.blender.org/demo/geometry-nodes/candy_bounce_geometry-nodes_demo.blend",
+    "bytes": 935973
+  },
+  {
+    "url": "https://download.blender.org/demo/geometry-nodes/chocolate.blend",
+    "bytes": 1010555
+  },
+  {
+    "url": "https://download.blender.org/demo/geometry-nodes/click_tools-impact_fracture.blend",
+    "bytes": 1156334
+  },
+  {
+    "url": "https://download.blender.org/demo/geometry-nodes/cubic-whirlpool_geometry-nodes-demo.blend",
+    "bytes": 3049204
+  },
+  {
+    "url": "https://download.blender.org/demo/geometry-nodes/erindale_still-life_geometry-nodes_demo.blend",
+    "bytes": 524886
+  },
+  {
+    "url": "https://download.blender.org/demo/geometry-nodes/field_at_index.blend",
+    "bytes": 1273149
+  },
+  {
+    "url": "https://download.blender.org/demo/geometry-nodes/flower_scattering.blend",
+    "bytes": 21510438
+  },
+  {
+    "url": "https://download.blender.org/demo/geometry-nodes/food_geometry-nodes_demo.blend",
+    "bytes": 4685362
+  },
+  {
+    "url": "https://download.blender.org/demo/geometry-nodes/geometry_nodes_sample_uv_surface.blend",
+    "bytes": 11580779
+  },
+  {
+    "url": "https://download.blender.org/demo/geometry-nodes/gizmo_array.blend",
+    "bytes": 119926
+  },
+  {
+    "url": "https://download.blender.org/demo/geometry-nodes/hair_nodes-animal_fur_examples.blend",
+    "bytes": 2731078
+  },
+  {
+    "url": "https://download.blender.org/demo/geometry-nodes/hair_nodes-female_hair_styles.blend",
+    "bytes": 28612482
+  },
+  {
+    "url": "https://download.blender.org/demo/geometry-nodes/hexgrid_blender_geometry_nodes_demo.blend",
+    "bytes": 231746
+  },
+  {
+    "url": "https://download.blender.org/demo/geometry-nodes/index_of_nearest.blend",
+    "bytes": 227820
+  },
+  {
+    "url": "https://download.blender.org/demo/geometry-nodes/instance_attribtues.blend",
+    "bytes": 1006108
+  },
+  {
+    "url": "https://download.blender.org/demo/geometry-nodes/jiggly_pudding.blend",
+    "bytes": 165253
+  },
+  {
+    "url": "https://download.blender.org/demo/geometry-nodes/labyrinth-shortest_path-simon_thommes.blend",
+    "bytes": 132793
+  },
+  {
+    "url": "https://download.blender.org/demo/geometry-nodes/pebble_scattering.blend",
+    "bytes": 512513
+  },
+  {
+    "url": "https://download.blender.org/demo/geometry-nodes/raycast-minigame.blend",
+    "bytes": 175684
+  },
+  {
+    "url": "https://download.blender.org/demo/geometry-nodes/repeat_zone_flower_by_MiRA.blend",
+    "bytes": 219458
+  },
+  {
+    "url": "https://download.blender.org/demo/geometry-nodes/ripple_dreams_geometry-nodes_demo.blend",
+    "bytes": 2050712
+  },
+  {
+    "url": "https://download.blender.org/demo/geometry-nodes/sample_sound_frequencies.blend",
+    "bytes": 1908694
+  },
+  {
+    "url": "https://download.blender.org/demo/geometry-nodes/sine_tadpoles_geometry-nodes_demo.blend",
+    "bytes": 1906034
+  },
+  {
+    "url": "https://download.blender.org/demo/geometry-nodes/spherical-eye_geometry-nodes-demo.blend",
+    "bytes": 1722794
+  },
+  {
+    "url": "https://download.blender.org/demo/geometry-nodes/string_to_curves_motion_graphics_text.blend",
+    "bytes": 131112
+  },
+  {
+    "url": "https://download.blender.org/demo/geometry-nodes/taco-rice_geometry-nodes_demo-scene_by_sakura.blend",
+    "bytes": 4169024
+  },
+  {
+    "url": "https://download.blender.org/demo/geometry-nodes/text-morph_geometry-nodes-demo.blend",
+    "bytes": 1755734
+  },
+  {
+    "url": "https://download.blender.org/demo/geometry-nodes/transform_socket-pizza_delivery.blend",
+    "bytes": 1194609
+  },
+  {
+    "url": "https://download.blender.org/demo/geometry-nodes/tree_leaves_moss_geo-nodes-demo.blend",
+    "bytes": 8146792
+  },
+  {
+    "url": "https://download.blender.org/demo/geometry-nodes/wavy_procedural_wall.blend",
+    "bytes": 316737
+  },
+  {
+    "url": "https://download.blender.org/demo/physics/fluid-simulation_flip_vs_apic_solver.blend",
+    "bytes": 129626
+  },
+  {
+    "url": "https://download.blender.org/demo/physics/lava_fluid-viscosity-demo.blend",
+    "bytes": 23103092
+  },
+  {
+    "url": "https://download.blender.org/demo/splash/blender-2.90-splash.blend",
+    "bytes": 94710609
+  },
+  {
+    "url": "https://download.blender.org/demo/splash/blender-2.91-splash.blend",
+    "bytes": 69359275
+  },
+  {
+    "url": "https://download.blender.org/demo/splash/blender-3.1-splash.zip",
+    "bytes": 93750173
+  },
+  {
+    "url": "https://download.blender.org/demo/splash/blender-3.3-splash.blend",
+    "bytes": 84857521
+  },
+  {
+    "url": "https://download.blender.org/demo/splash/blender-3.4-splash.zip",
+    "bytes": 1529143296
+  },
+  {
+    "url": "https://download.blender.org/demo/splash/blender-3.5-splash.blend",
+    "bytes": 7685702
+  },
+  {
+    "url": "https://download.blender.org/demo/splash/blender-3.6-splash.zip",
+    "bytes": 256907103
+  },
+  {
+    "url": "https://download.blender.org/demo/splash/blender-4.0-splash.blend",
+    "bytes": 33844223
+  },
+  {
+    "url": "https://download.blender.org/demo/splash/blender-4.1-splash.blend",
+    "bytes": 289522338
+  },
+  {
+    "url": "https://download.blender.org/demo/splash/blender-4.2-splash.zip",
+    "bytes": 299392982
+  },
+  {
+    "url": "https://download.blender.org/demo/splash/blender-4.3-splash-original.blend",
+    "bytes": 238766205
+  },
+  {
+    "url": "https://download.blender.org/demo/splash/blender-4.3-splash.blend",
+    "bytes": 238749897
+  },
+  {
+    "url": "https://download.blender.org/demo/splash/blender-4.5-splash.blend",
+    "bytes": 401947045
+  },
+  {
+    "url": "https://download.blender.org/demo/splash/blender-5.0-splash.blend",
+    "bytes": 820846130
+  },
+  {
+    "url": "https://download.blender.org/demo/splash/blender-5.1-splash.blend",
+    "bytes": 669966622
+  },
+  {
+    "url": "https://download.blender.org/demo/splash/blender-5.2-splash.blend",
+    "bytes": 141369967
+  },
+  {
+    "url": "https://download.blender.org/demo/splash/blender-5.3-splash.blend",
+    "bytes": 336974572
+  },
+  {
+    "url": "https://download.blender.org/demo/test/AtvBuggy.zip",
+    "bytes": 529635
+  },
+  {
+    "url": "https://download.blender.org/demo/test/BMW27.blend.zip",
+    "bytes": 3009385
+  },
+  {
+    "url": "https://download.blender.org/demo/test/BMW27GE.blend.zip",
+    "bytes": 15773411
+  },
+  {
+    "url": "https://download.blender.org/demo/test/BMW27_2.blend.zip",
+    "bytes": 6019011
+  },
+  {
+    "url": "https://download.blender.org/demo/test/Demo_274.zip",
+    "bytes": 21396311
+  },
+  {
+    "url": "https://download.blender.org/demo/test/ForYou.blend",
+    "bytes": 24605049
+  },
+  {
+    "url": "https://download.blender.org/demo/test/SJ_bowie_gpencil_final.blend",
+    "bytes": 30763828
+  },
+  {
+    "url": "https://download.blender.org/demo/test/auto_composite.blend",
+    "bytes": 555200
+  },
+  {
+    "url": "https://download.blender.org/demo/test/benchmark.zip",
+    "bytes": 241286058
+  },
+  {
+    "url": "https://download.blender.org/demo/test/classroom.zip",
+    "bytes": 70279690
+  },
+  {
+    "url": "https://download.blender.org/demo/test/classroom_old.zip",
+    "bytes": 71962581
+  },
+  {
+    "url": "https://download.blender.org/demo/test/cycles_benchmark_20160228.zip",
+    "bytes": 530883683
+  },
+  {
+    "url": "https://download.blender.org/demo/test/dc.zip",
+    "bytes": 369180
+  },
+  {
+    "url": "https://download.blender.org/demo/test/demoloop26.zip",
+    "bytes": 63832010
+  },
+  {
+    "url": "https://download.blender.org/demo/test/demos261-1.zip",
+    "bytes": 30009345
+  },
+  {
+    "url": "https://download.blender.org/demo/test/demos261-2.zip",
+    "bytes": 217245033
+  },
+  {
+    "url": "https://download.blender.org/demo/test/freestyle_demo_file.blend.zip",
+    "bytes": 16681478
+  },
+  {
+    "url": "https://download.blender.org/demo/test/pabellon_barcelona_v1.scene_.zip",
+    "bytes": 24661092
+  },
+  {
+    "url": "https://download.blender.org/demo/test/physics-2.57-testfiles.zip",
+    "bytes": 3571125
+  },
+  {
+    "url": "https://download.blender.org/demo/test/splash-pokedstudio.blend.zip",
+    "bytes": 20348369
+  },
+  {
+    "url": "https://download.blender.org/demo/test/splash_fishy_cat_2.zip",
+    "bytes": 34539564
+  },
+  {
+    "url": "https://download.blender.org/demo/test/stylized_levi.zip",
+    "bytes": 13849620
+  },
+  {
+    "url": "https://download.blender.org/demo/test/test240.zip",
+    "bytes": 5397172
+  },
+  {
+    "url": "https://download.blender.org/demo/test/test241_gamedemos.zip",
+    "bytes": 10273437
+  },
+  {
+    "url": "https://download.blender.org/demo/test/test242.zip",
+    "bytes": 6776667
+  },
+  {
+    "url": "https://download.blender.org/demo/test/test243.zip",
+    "bytes": 10054966
+  },
+  {
+    "url": "https://download.blender.org/demo/test/test244.zip",
+    "bytes": 9940056
+  },
+  {
+    "url": "https://download.blender.org/demo/test/test246-rc5.zip",
+    "bytes": 10253528
+  },
+  {
+    "url": "https://download.blender.org/demo/test/test246.zip",
+    "bytes": 10073155
+  },
+  {
+    "url": "https://download.blender.org/demo/test/test248.zip",
+    "bytes": 11651222
+  },
+  {
+    "url": "https://download.blender.org/demo/test/test249-GE.zip",
+    "bytes": 6043277
+  },
+  {
+    "url": "https://download.blender.org/demo/test/test249.zip",
+    "bytes": 12653360
+  },
+  {
+    "url": "https://download.blender.org/demo/test/test256.1.zip",
+    "bytes": 35613988
+  },
+  {
+    "url": "https://download.blender.org/demo/test/test256.zip",
+    "bytes": 26974512
+  },
+  {
+    "url": "https://download.blender.org/demo/test/test257.zip",
+    "bytes": 27642205
+  },
+  {
+    "url": "https://download.blender.org/demo/eevee/ember_forest/forest.blend",
+    "bytes": 74266194
+  },
+  {
+    "url": "https://download.blender.org/demo/eevee/mr_elephant/mr_elephant.blend",
+    "bytes": 69246075
+  },
+  {
+    "url": "https://download.blender.org/demo/eevee/race_spaceship/race_spaceship.blend",
+    "bytes": 18406591
+  },
+  {
+    "url": "https://download.blender.org/demo/eevee/tiger/tiger.zip",
+    "bytes": 160951871
+  },
+  {
+    "url": "https://download.blender.org/demo/eevee/tree_creature/tree_creature.blend",
+    "bytes": 417619259
+  },
+  {
+    "url": "https://download.blender.org/demo/eevee/tree_creature/tree_creature_v2.blend",
+    "bytes": 416143862
+  },
+  {
+    "url": "https://download.blender.org/demo/eevee/wasp_bot/wasp_bot.blend",
+    "bytes": 60709480
+  },
+  {
+    "url": "https://download.blender.org/demo/eevee/temple/temple.blend",
+    "bytes": 366482378
+  },
+  {
+    "url": "https://download.blender.org/demo/eevee/wanderer/wanderer.blend",
+    "bytes": 313442127
+  },
+  {
+    "url": "https://download.blender.org/demo/eevee/wanderer/wanderer_v2.blend",
+    "bytes": 275858366
+  },
+  {
+    "url": "https://download.blender.org/demo/eevee/archiviz/archiviz.blend",
+    "bytes": 204256291
+  }
+]
