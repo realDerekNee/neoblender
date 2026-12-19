@@ -296,7 +296,9 @@ def evaluate(scene):
         }
 
     left, right = costs(a, u), costs(b, v)
-    limits = all(right[k] <= left[k] for k in ("metal", "footprint", "bvh_ms"))
+    limits = all(
+        right[k] <= left[k] for k in ("metal", "footprint", "sweep_peak", "bvh_ms")
+    )
     requests = sorted(set(u["missing_requests"] + v["missing_requests"]))
     quality_ok = (
         not paired_only
