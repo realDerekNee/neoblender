@@ -4595,6 +4595,112 @@ fn still_guides_require_opt_in_and_respect_explicit_controls() {
     }
 }
 
+/// Preserve the DC component of a well-sampled, uniform receiver through
+/// denoising. An opaque full-frame pass has the unfiltered film available.
+/// An isolated hot sample must never tint the rest of the frame. Fade
+/// continuously with guide variation, peak/mean ratio and gain size.
+/// No reference image, absolute albedo, exposure or previous frame enters.
+#[cfg(any(test, target_os = "macos"))]
+fn preserve_receiver_mean(
+    raw: &[[f32; 3]],
+    filtered: &mut [[f32; 3]],
+    albedo: &[[f32; 3]],
+    normal: &[[f32; 3]],
+) -> bool {
+    let len = raw.len();
+    if len < 4096 || [filtered.len(), albedo.len(), normal.len()] != [len; 3] {
+        return false;
+    }
+    let fade = |x: f32, lo: f32, hi: f32| ((hi - x) / (hi - lo)).clamp(0., 1.);
+    let variation = |i: usize| {
+        let mut step = 0f32;
+        for k in 0..3 {
+            let a = (albedo[i][k] - albedo[0][k]).abs();
+            let n = (normal[i][k] - normal[0][k]).abs();
+            if !(a.is_finite() && n.is_finite()) {
+                return f32::INFINITY;
+            }
+            step = step.max(a).max(n);
+        }
+        step
+    };
+    // Cheap rejection for ordinary multi-object pictures. This is only
+    // a veto: a successful frame still has every single guide checked.
+    let width = 0.02;
+    if (1..=16).any(|i| variation(i * (len - 1) / 16) >= width) {
+        return false;
+    }
+    let mut spread = 0f32;
+    let mut src = [0f64; 3];
+    let mut dst = [0f64; 3];
+    let mut peak = [0f32; 3];
+    for (i, (x, y)) in raw.iter().zip(filtered.iter()).enumerate() {
+        spread = spread.max(variation(i));
+        if spread >= width {
+            return false;
+        }
+        for k in 0..3 {
+            if !x[k].is_finite() || !y[k].is_finite() || x[k] < 0. || y[k] < 0. {
+                return false;
+            }
+            src[k] += f64::from(x[k]);
+            dst[k] += f64::from(y[k]);
+            peak[k] = peak[k].max(x[k]).max(y[k]);
+        }
+    }
+    let mut gain = [1f32; 3];
+    let mut weight = fade(spread, 0.002, width);
+    for k in 0..3 {
+        if src[k] == 0. && dst[k] == 0. {
+            continue;
+        }
+        if src[k] <= 0. || dst[k] <= 0. || peak[k] > f32::MAX / 2. {
+            return false;
+        }
+        let change = (src[k] / dst[k] - 1.) as f32;
+        let ratio = (f64::from(peak[k]) * len as f64 / src[k].min(dst[k])) as f32;
+        weight = weight.min(fade(ratio, 4., 8.)).min(fade(change.abs(), 0.03, 0.06));
+        gain[k] += change;
+    }
+    if weight <= 0. {
+        return false;
+    }
+    let scale = gain.map(|x| 1. + (x - 1.) * weight);
+    for v in filtered {
+        for k in 0..3 {
+            v[k] *= scale[k];
+        }
+    }
+    true
+}
+
+#[test]
+fn mean_check_keeps_linear_dc_and_rejects_unsafe_frames() {
+    let mut src = vec![[1., 0.5, 0.]; 4096];
+    let original = vec![[0.98, 0.51, 0.]; src.len()];
+    let mut guide = vec![[0.69; 3]; src.len()];
+    let normals = vec![[0., 0., 1.]; src.len()];
+    for albedo in [0.69, 0.70, 0.71, 0.8] {
+        guide.fill([albedo; 3]);
+        let mut v = original.clone();
+        assert!(preserve_receiver_mean(&src, &mut v, &guide, &normals));
+        for q in v {
+            assert!((q[0] - 1.).abs() < 1e-6 && (q[1] - 0.5).abs() < 1e-6 && q[2] == 0.);
+        }
+    }
+    let mut v = original.clone();
+    guide[123][0] += 0.05;
+    assert!(!preserve_receiver_mean(&src, &mut v, &guide, &normals));
+    guide[123] = guide[0];
+    for bad in [40., f32::NAN, -1., f32::INFINITY] {
+        src[123][0] = bad;
+        assert!(!preserve_receiver_mean(&src, &mut v, &guide, &normals));
+    }
+    src.fill([2., 0.5, 0.]);
+    assert!(!preserve_receiver_mean(&src, &mut v, &guide, &normals));
+    assert_eq!(original, v);
+}
+
 #[allow(clippy::too_many_arguments)]
 fn finish_hdr(
     output: Output,
@@ -4711,6 +4817,11 @@ fn finish_hdr(
                     let mut v = v;
                     if let Err(e) = crate::metal_pt::smooth_plane(w, h, &mut v, &albedo, &normal) {
                         eprintln!("nb: {e}, preserving original OIDN output");
+                    } else {
+                        let corrected = preserve_receiver_mean(&color, &mut v, &albedo, &normal);
+                        if corrected && neoblender_ir::envvar::var_os("DEBUG").is_some() {
+                            eprintln!("nb: preserving uniform receiver mean");
+                        }
                     }
                     v
                 } else {
