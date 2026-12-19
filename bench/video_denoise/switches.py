@@ -9,7 +9,7 @@ import sys
 cli, scene, output = map(Path, sys.argv[1:])
 output.mkdir(parents=True, exist_ok=True)
 clip = output/'test.nb'
-clip.write_text(scene.read_text().replace('timeline(fps=24, frames=24)', 'timeline(fps=24, frames=2)'))
+clip.write_text(scene.read_text().replace('timeline(fps=24, frames=24)', 'timeline(fps=24, frames=2)').replace('0..24,', '0..2,'))
 seen = set()
 for option in ('metal-nn','quality','oidn','a-trous','off'):
     path = output/f'{option}.mp4'

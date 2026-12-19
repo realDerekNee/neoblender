@@ -1,5 +1,5 @@
 //! Bidirectional reprojection. Scene and AS are borrowed from the incremental
-//! trace. Only two denoised frames and their primary depth maps stay resident.
+//! trace. A bounded four-frame window supports nonuniform lighting changes.
 use super::*;
 use crate::temporal::CameraFrame;
 
@@ -26,6 +26,8 @@ struct Inputs {
     camera: View,
     left: View,
     right: View,
+    before: View,
+    after: View,
     size: [u32; 4],
     weights: [f32; 4],
 }
@@ -34,6 +36,15 @@ pub(crate) struct Key {
     color: Buffer,
     depth: Buffer,
 }
+#[derive(Clone, Copy)]
+pub(crate) struct Neighbors<'a> {
+    pub left: &'a Key,
+    pub right: &'a Key,
+    pub before: &'a Key,
+    pub after: &'a Key,
+    pub weights: [f32; 4],
+}
+
 pub(crate) struct Resolve {
     w: u32,
     h: u32,
@@ -103,9 +114,7 @@ impl Resolve {
         &'a mut self,
         session: &mut GpuAnimSession,
         cam: CameraFrame,
-        left: &Key,
-        right: &Key,
-        t: f32,
+        neighbors: Neighbors<'_>,
         samples: u32,
         seed: u32,
     ) -> Result<(&'a [[f32; 3]], usize), String> {
@@ -113,7 +122,7 @@ impl Resolve {
         // Only one thread can own this pass. Both GPU commands complete
         // before CPU access; the image borrow expires before the next pass.
         unsafe { self.count.contents().as_ptr().cast::<u32>().write(0) };
-        self.run(session, cam, &self.work, Some((left, right, t)))?;
+        self.run(session, cam, &self.work, Some(neighbors))?;
         let live = unsafe { self.count.contents().as_ptr().cast::<u32>().read() } as usize;
         if live > n {
             return Err("invalid temporal repair count".into());
@@ -161,15 +170,17 @@ impl Resolve {
         s: &mut GpuAnimSession,
         cam: CameraFrame,
         depth: &Buffer,
-        pair: Option<(&Key, &Key, f32)>,
+        pair: Option<Neighbors<'_>>,
     ) -> Result<(), String> {
         let slot = s.group_slot[0].ok_or("temporal depth requires opaque geometry")?;
         let p = Inputs {
             camera: cam.into(),
-            left: pair.map_or(cam.into(), |v| v.0.view),
-            right: pair.map_or(cam.into(), |v| v.1.view),
+            left: pair.map_or(cam.into(), |v| v.left.view),
+            right: pair.map_or(cam.into(), |v| v.right.view),
+            before: pair.map_or(cam.into(), |v| v.before.view),
+            after: pair.map_or(cam.into(), |v| v.after.view),
             size: [self.w, self.h, 0, 0],
-            weights: [pair.map_or(0., |v| v.2), 0., 0., 0.],
+            weights: pair.map_or([0.; 4], |v| v.weights),
         };
         let cb = s.g.queue.commandBuffer().ok_or("temporal command")?;
         let enc = cb.computeCommandEncoder().ok_or("temporal encoder")?;
@@ -190,7 +201,8 @@ impl Resolve {
             enc.setAccelerationStructure_atBufferIndex(Some(&s.accels[slot]), 2);
         }
         enc.dispatchThreads_threadsPerThreadgroup(grid, group);
-        if let Some((l, r, _)) = pair {
+        if let Some(keys) = pair {
+            let (l, r) = (keys.left, keys.right);
             enc.setComputePipelineState(&self.reconstruct);
             for (i, b) in [
                 &l.color,
@@ -200,6 +212,10 @@ impl Resolve {
                 &self.count,
                 &self.result,
                 &self.indices,
+                &keys.before.color,
+                &keys.after.color,
+                &keys.before.depth,
+                &keys.after.depth,
             ]
             .into_iter()
             .enumerate()

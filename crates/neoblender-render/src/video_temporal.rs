@@ -2,7 +2,7 @@
 //! observations directly into each output frame and resample disocclusions.
 //! History never contains an interpolated image.
 use super::*;
-use crate::metal_pt::temporal::{Key, Resolve};
+use crate::metal_pt::temporal::{Key, Neighbors, Resolve};
 use crate::temporal::CameraFrame;
 use std::io::Write;
 
@@ -257,20 +257,45 @@ pub(crate) fn render(
     let (mut left, first) = key(&mut renderer, scene, &frames[0], poses[0], opt, &resolve)?;
     emit(0, &first)?;
     drop(first);
-    let mut start = 0;
-    for &end in &keys[1..] {
-        let (right, last) = key(&mut renderer, scene, &frames[end], poses[end], opt, &resolve)?;
+    // The recovery queue has no spatial denoiser. Spend more paths on this
+    // narrow footprint than on a filtered full-frame pixel.
+    let repair_spp = opt.samples.saturating_mul(3).min(192).max(opt.samples);
+    let mut earlier = None;
+    let mut queued = None;
+    for k in 1..keys.len() {
+        let (start, end) = (keys[k - 1], keys[k]);
+        let (right, last) = match queued.take() {
+            Some(next) => next,
+            None => key(&mut renderer, scene, &frames[end], poses[end], opt, &resolve)?,
+        };
+        if let Some(&next) = keys.get(k + 1) {
+            queued = Some(key(&mut renderer, scene, &frames[next], poses[next], opt, &resolve)?);
+        }
+        let dt = (end - start) as f32;
+        let prior_rate = if k > 1 { dt / (start - keys[k - 2]) as f32 } else { 0. };
+        let next_rate = keys.get(k + 1).map_or(0., |&next| dt / (next - end) as f32);
         for i in start + 1..end {
+            // A held exposure has the exact same solution as the independent
+            // observation. A light or object change invalidates this shortcut.
+            if crate::video::same_radiance_state(&frames[i], &frames[end]) {
+                emit(i, &last)?;
+                renderer.stats.static_reuse_frames += 1;
+                continue;
+            }
             update(&mut renderer, scene, &frames[i])?;
             let t = (i - start) as f32 / (end - start) as f32;
             let now = Instant::now();
             let (image, n) = resolve.filter(
                 renderer.gpu.as_mut().unwrap(),
                 poses[i].0,
-                &left,
-                &right,
-                t,
-                opt.samples,
+                Neighbors {
+                    left: &left,
+                    right: &right,
+                    before: earlier.as_ref().unwrap_or(&left),
+                    after: queued.as_ref().map_or(&right, |next| &next.0),
+                    weights: [t, prior_rate, next_rate, 0.],
+                },
+                repair_spp,
                 opt.seed as u32,
             )?;
             renderer.stats.reproject_host_ms += now.elapsed().as_secs_f64() * 1000.;
@@ -278,8 +303,8 @@ pub(crate) fn render(
             emit(i, image)?;
         }
         emit(end, &last)?;
+        earlier = Some(left);
         left = right;
-        start = end;
     }
     renderer.sync_gpu_stats();
     if neoblender_ir::envvar::var_os("DEBUG").is_some() {
@@ -292,7 +317,10 @@ pub(crate) fn render(
     *stats = renderer.stats;
     stats.frames_rendered = measured.frames_rendered;
     stats.temporal_keys = keys.len();
-    stats.temporal_interiors = frames.len() - keys.len();
+    if stats.temporal_repaired_pixels > 0 {
+        stats.temporal_repair_spp = repair_spp;
+    }
+    stats.temporal_interiors = frames.len() - keys.len() - stats.static_reuse_frames;
     stats.tone_ms = measured.tone_ms;
     stats.write_ms = measured.write_ms;
     Ok(())

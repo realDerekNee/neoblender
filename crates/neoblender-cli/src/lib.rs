@@ -428,7 +428,7 @@ fn video_details(st: &AnimRenderStats, width: u32, height: u32, mode: VideoMode,
     serde_json::json!({
         "width": width, "height": height, "frames": st.frames_rendered, "requested_spp": spp,
         "denoiser": st.denoiser, "temporal_keys": st.temporal_keys, "temporal_interiors": st.temporal_interiors,
-        "temporal_repaired_pixels": st.temporal_repaired_pixels,
+        "temporal_repaired_pixels": st.temporal_repaired_pixels, "temporal_repair_spp": st.temporal_repair_spp,
         "gpu": st.used_gpu || st.single_frame_gpu_frames > 0,
         // Retain the original host counters for neoblender-cli-v1 consumers.
         "trace_ms": st.trace_ms, "temporal_ms": st.temporal_ms, "ms": wall_ms,

@@ -10,7 +10,7 @@ use std::process::{Command, Stdio};
 // primary surface alone is not proof that its indirect illumination or shadow
 // visibility is unchanged, so partial dynamic regions are deliberately excluded.
 #[cfg(target_os = "macos")]
-fn same_radiance_state(a: &EvaluatedFrame, b: &EvaluatedFrame) -> bool {
+pub(crate) fn same_radiance_state(a: &EvaluatedFrame, b: &EvaluatedFrame) -> bool {
     a.object_world == b.object_world
         && a.object_aabb == b.object_aabb
         && a.bone_world == b.bone_world
@@ -699,6 +699,21 @@ pub fn render_video_mp4_with_display(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn repeating_a_frame_requires_identical_geometry_and_camera() {
+        let mut from = EvaluatedFrame::default();
+        from.frame = 179.;
+        let mut to = from.clone();
+        to.frame = 180.;
+        assert!(same_radiance_state(&from, &to));
+        to.camera_pos[0] += 1e-9;
+        assert!(!same_radiance_state(&from, &to));
+        to.camera_pos = from.camera_pos;
+        to.object_aabb.insert("emitter".into(), to.scene_aabb);
+        assert!(!same_radiance_state(&from, &to));
+    }
 
     #[test]
     fn only_filters_requiring_linear_guides_leave_the_fast_animation_queue() {

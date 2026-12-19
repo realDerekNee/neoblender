@@ -4,7 +4,7 @@ using namespace metal;
 using namespace raytracing;
 
 struct View { float4 eye, fwd, right, up; };
-struct Inputs { View camera, left, right; uint4 size; float4 weights; };
+struct Inputs { View camera, left, right, before, after; uint4 size; float4 weights; };
 inline float3 ray_for(constant Inputs &p, uint2 xy) {
     float2 q=(float2(xy)+.5f)*2.f/float2(p.size.xy)-1.f;
     return p.camera.fwd.xyz + p.camera.right.xyz*(q.x*p.camera.right.w)
@@ -59,11 +59,19 @@ inline float4 project_color(constant View &v, float3 world, uint2 size,
     float mask=1.f-smoothstep(.004f,.025f,max(mismatch,z-nearest)/z);
     return float4(rgb,mask);
 }
+// Harmonic-mean tangents constrain brightness to the two visible values.
+// A sweep passing a flat surface need not move linearly between observations.
+inline float3 tangent(float3 change, float3 other) {
+    float3 harmonic=sign(change)*2.f*abs(change)*abs(other)/max(abs(change)+abs(other),1.e-6f);
+    return select(float3(0.f),harmonic,change*other>0.f);
+}
 kernel void resolve_frame(constant Inputs &p [[buffer(0)]], device const float *depth [[buffer(1)]],
     device const packed_float3 *left [[buffer(2)]], device const packed_float3 *right [[buffer(3)]],
     device const float *ld [[buffer(4)]],device const float *rd [[buffer(5)]],
     device atomic_uint *count [[buffer(6)]],device packed_float3 *out [[buffer(7)]],
     device uint *indices [[buffer(8)]],
+    device const packed_float3 *prior [[buffer(9)]], device const packed_float3 *later [[buffer(10)]],
+    device const float *pd [[buffer(11)]],device const float *nd [[buffer(12)]],
     uint2 xy [[thread_position_in_grid]]) {
     uint2 size=p.size.xy;
     uint idx=xy.y*size.x+xy.x;
@@ -80,6 +88,19 @@ kernel void resolve_frame(constant Inputs &p [[buffer(0)]], device const float *
     float t=p.weights.x;
     float2 w=float2((1.f-t)*a.w,t*b.w);
     float3 c=(a.rgb*w.x+b.rgb*w.y)/max(1.e-6f,w.x+w.y);
+    if (!edge && min(a.w,b.w)>.99f) {
+        float3 d=b.rgb-a.rgb;
+        float3 start=d,end=d;
+        if (p.weights.y>0.f) {
+            float4 v=project_color(p.before,world,size,prior,pd);
+            if (v.w>.99f) start=tangent(d,(a.rgb-v.rgb)*p.weights.y);
+        }
+        if (p.weights.z>0.f) {
+            float4 v=project_color(p.after,world,size,later,nd);
+            if (v.w>.99f) end=tangent(d,(v.rgb-b.rgb)*p.weights.z);
+        }
+        c+=t*(1.f-t)*((1.f-t)*(start-d)-t*(end-d));
+    }
     // At an occlusion the two pixel filters integrate different visible
     // surfaces. Trace this pixel again using the still's exact sample set.
     out[idx]=c*c;

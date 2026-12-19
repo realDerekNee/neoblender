@@ -4862,6 +4862,8 @@ pub struct AnimRenderStats {
     pub temporal_keys: usize,
     pub temporal_interiors: usize,
     pub temporal_repaired_pixels: usize,
+    /// Actual path count per sparse pixel, zero for a normal video.
+    pub temporal_repair_spp: u32,
     /// Synchronous HDR filter wall time outside the fused GPU path.
     pub filter_host_ms: f64,
     /// Wall time for bidirectional reconstruction including sparse tracing.
