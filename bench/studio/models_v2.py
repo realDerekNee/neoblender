@@ -51,10 +51,23 @@ def phone2():
         x, y = px + dx, py + dy
         # Stack (from the plateau top): ring 0..2.4 mm, barrel 0.2..2.7 mm (rises above the ring), then the cover
         # glass, an inner element and the pupil, each 0.3 mm on the last.
-        part(f"ring_{i}", 'cyl(0.0075, 0.0024, segs=96) | bevel(0.0005, sel="top_rim", segs=3)', x, y, top + 0.0012, 'material("satin_titanium")')
-        part(f"barrel_{i}", "cyl(0.0064, 0.0025, segs=96)", x, y, top + 0.00145, 'material("soft_touch", color=#050506)')
-        # Cover glass: a shallow dome of dark glass, so the lights show only as a sliver near its rim.
-        part(f"lens_{i}", "sphere(0.0058, segs=96) | scale((1, 1, 0.16))", x, y, top + 0.0027, 'material("black_glass", color=#020204)')
+        part(f"ring_{i}", 'cyl(0.0075, 0.0024, segs=96) | cut(cyl(0.0062, 0.003, segs=96)) | bevel(0.0005, sel="top_rim", segs=3)', x, y, top + 0.0012, 'material("satin_titanium")')
+        # A recessed barrel: a black well 1.2 mm deep under a clear, shallow dome. Inside, two thin element rings at
+        # different depths and a glossy dark element with a black pupil: through the glass they read as the
+        # layered optics of a real lens, not a black ball.
+        bt = top + 0.0027
+        part(f"barrel_{i}", "cyl(0.0064, 0.0025, segs=96) | cut(cyl(0.0053, 0.0026, segs=96), at=[(0, 0, 0.0013)])",
+             x, y, top + 0.00145, 'material("soft_touch", color=#050506)')
+        part(f"elem1_{i}", "torus(0.0047, 0.00022, segs=96, minor_segs=12)", x, y, bt - 0.00045,
+             'material("stainless_steel", color=#3a3c42, roughness=0.25)')
+        part(f"elem2_{i}", "torus(0.0033, 0.00018, segs=96, minor_segs=12)", x, y, bt - 0.00085,
+             'material("stainless_steel", color=#2a2c33, roughness=0.3)')
+        part(f"glass_{i}", "sphere(0.0050, segs=96) | scale((1, 1, 0.12))", x, y, bt - 0.0011,
+             'material("black_glass", color=#05070e, ior=1.3, coat_weight=0, roughness=0.04)')
+        part(f"pupil_{i}", "cyl(0.0016, 0.0002, segs=64)", x, y, bt - 0.00045,
+             'material("black_glass", color=#010102, ior=1.1, coat_weight=0)')
+        part(f"cover_{i}", "sphere(0.0056, segs=96) | scale((1, 1, 0.1))", x, y, bt,
+             'material("optical_glass", ior=1.12, roughness=0.0)')
     part("flash", "cyl(0.0024, 0.0006, segs=48)", px + 0.0089, py + 0.0106, top + 0.0003, 'material("gloss_plastic", color=#efe6cf)')
     part("lidar", "cyl(0.0027, 0.0006, segs=48)", px + 0.0089, py - 0.0106, top + 0.0003, 'material("black_glass")')
     part("mic", "cyl(0.0006, 0.0003, segs=24)", px + 0.0005, py + 0.0001, top + 0.00015, 'material("soft_touch")')
@@ -80,19 +93,28 @@ def buds():
     def ellipse_ring(cx, cy, z, rx, ry, n=48):
         return [(cx + rx * math.cos(2 * math.pi * i / n), cy + ry * math.sin(2 * math.pi * i / n), z) for i in range(n)]
 
-    # Stem: (z, rx, ry, y-centre). Starts inside the head with a wide flare, narrows to the oval stem, ends rounded.
+    # One continuous body, head and stem in a single loft (no ball on a stick): (z, rx, ry, y-centre) in metres. The
+    # head is widest just above its middle, leans toward the tip side (-y), then necks smoothly into an oval stem
+    # that ends rounded.
     profile = [
-        (-0.0030, 0.0058, 0.0052, -0.0002),
-        (-0.0072, 0.0043, 0.0039, 0.0006),
-        (-0.0098, 0.0035, 0.0031, 0.0011),
-        (-0.0170, 0.0032, 0.0028, 0.0018),
-        (-0.0236, 0.0031, 0.0027, 0.0024),
-        (-0.0256, 0.0028, 0.0024, 0.0026),
-        (-0.0266, 0.0021, 0.0018, 0.0027),
-        (-0.0272, 0.0011, 0.0009, 0.0027),
-        (-0.0274, 0.0002, 0.0002, 0.0027),
+        (0.0112, 0.0012, 0.0010, -0.0030),
+        (0.0104, 0.0052, 0.0046, -0.0032),
+        (0.0088, 0.0080, 0.0073, -0.0032),
+        (0.0062, 0.0093, 0.0086, -0.0028),
+        (0.0030, 0.0095, 0.0089, -0.0020),
+        (0.0000, 0.0088, 0.0083, -0.0010),
+        (-0.0030, 0.0072, 0.0067, 0.0002),
+        (-0.0058, 0.0052, 0.0048, 0.0012),
+        (-0.0082, 0.0040, 0.0036, 0.0018),
+        (-0.0110, 0.0035, 0.0031, 0.0022),
+        (-0.0180, 0.0033, 0.0029, 0.0027),
+        (-0.0236, 0.0032, 0.0028, 0.0030),
+        (-0.0256, 0.0029, 0.0025, 0.0031),
+        (-0.0266, 0.0021, 0.0018, 0.0032),
+        (-0.0272, 0.0011, 0.0009, 0.0032),
+        (-0.0274, 0.0002, 0.0002, 0.0032),
     ]
-    stem_rings = [ellipse_ring(0.0, yc, z, rx, ry) for z, rx, ry, yc in profile]
+    body_rings = [ellipse_ring(0.0, yc, z, rx, ry, n=64) for z, rx, ry, yc in profile]
 
     def bud(tag, euler, at):
         rx, ry, rz = euler
@@ -100,16 +122,15 @@ def buds():
         place = f" | rot({f(rx)},{f(ry)},{f(rz)}) | move({f(tx)},{f(ty)},{f(tz)})"
         white = 'material("gloss_plastic", color=#f3f3f1, roughness=0.18)'
         parts = [
-            ("head", "sphere(0.0110, segs=96) | scale((0.94, 0.88, 1.0)) | rot(36, 0, 0) | move(0, -0.0016, 0.0010)", white),
-            ("nozzle", "cyl(0.0036, 0.0060, segs=64) | rot(58, 0, 0) | move(0, -0.0082, 0.0060)", white),
-            ("tip", "sphere(0.0060, segs=96) | scale((1.0, 0.84, 0.58)) | rot(58, 0, 0) | move(0, -0.0112, 0.0078)",
+            ("body", "loft(rings=[" + ",".join(pts(r) for r in body_rings) + "])", white),
+            ("tip", "sphere(0.0062, segs=96) | scale((1.0, 0.84, 0.6)) | rot(60, 0, 0) | move(0, -0.0124, 0.0068)",
              'material("silicone", color=#ecebe8, roughness=0.55)'),
-            ("mesh", "sphere(0.0025, segs=48) | scale((1.0, 0.84, 0.25)) | rot(58, 0, 0) | move(0, -0.01425, 0.00975)",
+            ("nozzle", "cyl(0.0034, 0.0060, segs=64) | rot(60, 0, 0) | move(0, -0.0094, 0.0050)", white),
+            ("mesh", "sphere(0.0026, segs=48) | scale((1.0, 0.84, 0.25)) | rot(60, 0, 0) | move(0, -0.01570, 0.00873)",
              'material("soft_touch", color=#1c1c1e)'),
-            ("stem", "loft(rings=[" + ",".join(pts(r) for r in stem_rings) + "])", white),
-            ("vent", "sphere(0.0030, segs=48) | scale((0.24, 0.72, 1.0)) | rot(28, 0, 0) | move(0.0090, 0.0012, 0.0028)",
+            ("vent", "sphere(0.0028, segs=48) | scale((0.22, 0.7, 1.0)) | move(0.0093, -0.0018, 0.0050)",
              'material("soft_touch", color=#1a1a1c)'),
-            ("grille", "sphere(0.0020, segs=48) | scale((1.0, 0.85, 0.3)) | move(0, 0.0027, -0.0270)", 'material("polished_silver", roughness=0.3)'),
+            ("grille", "sphere(0.0019, segs=48) | scale((1.0, 0.85, 0.3)) | move(0, 0.0032, -0.0272)", 'material("polished_silver", roughness=0.3)'),
         ]
         for n, expr, mat in parts:
             name = f"{tag}_{n}"
