@@ -154,6 +154,21 @@ fn main() {
             scattering.insert(name.clone(), ScatterProfile::Fiber);
         }
     }
+    let pane_names = spec["materials"]
+        .as_object()
+        .unwrap()
+        .iter()
+        .filter(|(_, d)| d["camera_glossy"] == true)
+        .map(|(k, _)| k.clone())
+        .collect();
+    let limits = spec["limits"]
+        .as_object()
+        .map(|l| neoblender_render::pathtracer::StillLimits {
+            bounces: serde_json::from_value(l["bounces"].clone()).unwrap(),
+            clamp: serde_json::from_value(l["clamp"].clone()).unwrap(),
+            blur_glossy: l["blur"].as_f64().unwrap() as f32,
+            filter_scale: l["width"].as_f64().unwrap() as f32 / 1.5,
+        });
     assert_eq!(opts.height as u64, job["height"].as_u64().unwrap());
     let mut prepared = None;
     let mut ms = Vec::new();
@@ -176,7 +191,7 @@ fn main() {
             neoblender_render::render_pathtrace_gpu_only(&scene, &frame, &opts).unwrap()
         } else {
             let still = prepared.get_or_insert_with(|| {
-                PreparedMetalStill::new(
+                let configured = PreparedMetalStill::new(
                     &scene,
                     &frame,
                     &opts,
@@ -186,7 +201,12 @@ fn main() {
                 )
                 .unwrap()
                 .with_scattering(&scattering)
-                .unwrap()
+                .unwrap();
+                if let Some(settings) = limits {
+                    configured.with_limits(settings, &pane_names).unwrap()
+                } else {
+                    configured
+                }
             });
             still.render(opts.samples, opts.seed, opts.denoise).unwrap()
         };
@@ -209,7 +229,10 @@ fn main() {
                     assert!(c.is_finite());
                 }
             }
-            std::thread::sleep(std::time::Duration::from_millis(160));
+            // Yield the desktop between raw chunks, including on slower devices.
+            std::thread::sleep(std::time::Duration::from_secs_f64(
+                (st.trace_ms / 1000.).clamp(0.42, 2.),
+            ));
         }
         if i + 1 == runs * chunks {
             if chunks > 1 {

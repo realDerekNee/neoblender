@@ -3363,7 +3363,7 @@ fn apply_still_look(
 #[cfg(target_os = "macos")]
 mod prepared;
 #[cfg(target_os = "macos")]
-pub use prepared::{AreaProfile, PreparedMetalStill, ScatterProfile};
+pub use prepared::{AreaProfile, PreparedMetalStill, ScatterProfile, StillLimits};
 
 fn prepare_still(
     scene: &Scene,

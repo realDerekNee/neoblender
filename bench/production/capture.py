@@ -34,6 +34,13 @@ result = dict(
     frame=sc.frame_current,
     exposure=sc.view_settings.exposure,
     bounces=sc.cycles.max_bounces,
+    limits=dict(
+        bounces=[sc.cycles.diffuse_bounces, sc.cycles.glossy_bounces, sc.cycles.transmission_bounces],
+        clamp=[sc.cycles.sample_clamp_direct, sc.cycles.sample_clamp_indirect],
+        blur=sc.cycles.blur_glossy,
+        width=sc.cycles.filter_width,
+        source_filter=sc.cycles.pixel_filter_type,
+    ),
     lights=lights,
     profiles=profiles,
     materials=materials.table,
@@ -136,7 +143,7 @@ def lamp(o, m):
     lights.append(dict(id=str(len(lights)) + o.name, kind=k, energy=power, color=rgb))
 
 
-def emit(f, mat, arr):
+def emit(f, mat, arr, pane=False):
     if not arr.size:
         return
     if not np.isfinite(arr).all():
@@ -145,7 +152,14 @@ def emit(f, mat, arr):
     result["triangles"] += n
     if result["triangles"] > 6000000:
         raise RuntimeError("shared machine triangle budget exceeded")
-    blocks.append([materials.lookup(mat), n])
+    key = materials.lookup(mat)
+    if pane:
+        variant = key + " [camera + glossy]"
+        if variant not in materials.table:
+            materials.table[variant] = dict(materials.table[key], camera_glossy=True)
+            materials.audit[variant] = dict(materials.audit[key])
+        key = variant
+    blocks.append([key, n])
     arr.astype("<f4", copy=False).tofile(f)
 
 
@@ -178,7 +192,14 @@ def geometry(f, o, m, mesh):
             materials.planes[mat.name_full] = plane
             lo, hi = plane
             corners3[:, :, 6:] = (local[corners[ix[ids == slot]], :2] - lo[:2]) / (hi - lo)[:2]
-        emit(f, mat, corners3)
+        pane = (
+            not o.visible_shadow
+            and not o.visible_diffuse
+            and not o.visible_transmission
+            and o.visible_camera
+            and o.visible_glossy
+        )
+        emit(f, mat, corners3, pane)
 
 
 def ribbons(f, o, m, segments=8):
@@ -240,8 +261,16 @@ class Capture(bpy.types.RenderEngine):
                         ribbons(f, o, m)
                     elif o.type in ("MESH", "CURVE", "SURFACE", "FONT", "META"):
                         if not o.visible_shadow and (not o.visible_camera or not o.visible_diffuse):
-                            notes.append([o.name, "ray-selective pane omitted"])
-                            continue
+                            if (
+                                not o.visible_diffuse
+                                and not o.visible_transmission
+                                and o.visible_camera
+                                and o.visible_glossy
+                            ):
+                                notes.append([o.name, "camera + glossy pane"])
+                            else:
+                                notes.append([o.name, "ray-selective pane omitted"])
+                                continue
                         if o.type == "MESH":
                             geometry(f, o, m, o.data)
                         else:

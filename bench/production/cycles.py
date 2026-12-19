@@ -78,7 +78,7 @@ for i in range(job["runs"] * chunks):
         total += values.reshape(total.shape)
         bpy.data.images.remove(im)
         tmp.unlink()
-        time.sleep(0.3)
+        time.sleep(max(0.4, min(times[-1] / 1000, 2.0)))
 if chunks > 1:
     im = bpy.data.images.new("mean", width=r.resolution_x, height=r.resolution_y, float_buffer=True)
     im.pixels.foreach_set((total / chunks).astype(np.float32).ravel())

@@ -61,6 +61,8 @@ struct Params {
     // frame's pass size); 0 = the whole pass at once.
     uint sample_group, pad_g0, group_count, precise_hit;
     float4 glass_guide;
+    uint4 limits;     // diffuse, glossy, transmission, use overrides (fused stills only)
+    float4 controls;  // RGB sum clamp direct / indirect, glossy blur, filter width ratio
 };
 
 // Frame pixel of buffer pixel `p`, and the frame size the camera spans (see Params).
@@ -1199,7 +1201,9 @@ inline float light_local_weight(thread const Ctx &c, float3 p, uint idx) {
         float dist2 = dot(to, to);
         float d2 = max(dist2, l.d.w);
         float cos_e = max(dot_front * rsqrt(dist2 + 1e-12f), 0.05f);
-        return l.le.w * cos_e / d2;
+        // Preserve proposal support for nonzero parts of large emitters.
+        float fade = l.c.w > 0.f ? max(.02f,1.f-sqrt(dist2)/l.c.w) : 1.f;
+        return l.le.w * cos_e / d2 * fade;
     }
     if (l.kind == 1u) {
         float3 to = l.a.xyz - p;
@@ -1887,6 +1891,7 @@ inline float shadow_tr(thread const Accels &A, thread const Ctx &c, float3 p, fl
             uint tri = c.prim_to_tri[c.P->n_opaque + q.get_candidate_primitive_id()];
             if (tri == skip_tri) continue;
             float2 uv=q.get_candidate_triangle_barycentric_coord();
+            if ((c.mats[c.tris[tri].mat].flags & 16u) != 0u) continue;
             float pass = texture_alpha(c,tri,uv.x,uv.y);
             trans *= pass;
             crossings += 1;
@@ -1912,7 +1917,16 @@ inline float3 add_clamped(thread float3 &L, float3 cc, int bounce_for_clamp) {
 
 // One thread owns a pixel for a whole pass. No atomics, no per-group paths.
 inline void accumulate(thread const Ctx &c, uint group, thread float3 &L, float3 cc, int bounce) {
-    float3 add = add_clamped(L, cc, bounce);
+    float3 add;
+    if (c.P->limits.w) {
+        if (!all(isfinite(cc))) return;
+        float limit = bounce>0 ? c.P->controls.y : c.P->controls.x;
+        float sum = dot(abs(cc),float3(1.f));
+        add = (limit>0.f && sum>limit) ? cc * (limit/sum) : cc;
+        L += add;
+    } else {
+        add = add_clamped(L, cc, bounce);
+    }
     if (FC_LIGHTMIX) c.layers[group * c.P->width * c.P->height].xyz += add;
 }
 
@@ -2298,7 +2312,7 @@ struct PathState {
     // Distance from the last real scatter survives null/alpha intersections.
     float mis_pdf, min_ray_pdf, path_len, mis_distance, prim_depth, raster_depth;
     uint bounce, n_diff, n_gloss, n_trans, n_transp, n_vol, guard, skip_tri;
-    bool camera_ray, terminate_next, aov_open;
+    bool camera_ray, terminate_next, aov_open, glossy_ray;
 };
 
 inline void path_init(thread PathState &st, float3 o, float3 d) {
@@ -2307,7 +2321,7 @@ inline void path_init(thread PathState &st, float3 o, float3 d) {
     st.mis_pdf = 0.0f; st.min_ray_pdf = FLT_MAX; st.path_len = 0.0f; st.mis_distance = 0.0f; st.prim_depth = 65000.0f; st.raster_depth=-1.f;
     st.bounce = 0; st.n_diff = 0; st.n_gloss = 0; st.n_trans = 0; st.n_transp = 0; st.n_vol = 0; st.guard = 0;
     st.skip_tri = 0xffffffffu;
-    st.camera_ray = true; st.terminate_next = false; st.aov_open = true;
+    st.camera_ray = true; st.glossy_ray=false; st.terminate_next = false; st.aov_open = true;
 }
 
 inline float vol_eq_pdf(float3 o, float3 d, float t_geo, float3 lp, float t) {
@@ -2493,7 +2507,8 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
         float3 n = nl > 1e-7f ? nraw / nl : gn;
 
         if (FC_HAS_TRANSPARENT) {
-            float transparency = texture_alpha(c,h.tri,h.u,h.v);
+            bool skip_pane = (m.flags & 16u) && !st.camera_ray && !st.glossy_ray;
+            float transparency = skip_pane ? 1.f : texture_alpha(c,h.tri,h.u,h.v);
             if (transparency > 0.0f) {
                 float ua = next1(s);
                 if (ua < transparency) {
@@ -2566,7 +2581,7 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
             }
         }
 
-        float blur_pdf = FILTER_GLOSSY * st.min_ray_pdf;
+        float blur_pdf = (P.limits.w ? P.controls.z : FILTER_GLOSSY) * st.min_ray_pdf;
         float blur = blur_pdf < 1.0f ? sqrt(1.0f - blur_pdf) * 0.5f : 0.0f;
 
         Aov aov;
@@ -2652,9 +2667,10 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
         if (maxc(st.tp) <= 0.0f || !isfinite(st.tp.x)) return false;
         st.bounce += 1;
         if (st.bounce > P.max_bounce) st.terminate_next = true;
-        if (label == L_DIFFUSE) { st.n_diff += 1; if (st.n_diff > MAX_DIFFUSE) st.terminate_next = true; }
-        else if (label == L_GLOSSY) { st.n_gloss += 1; if (st.n_gloss > MAX_GLOSSY) st.terminate_next = true; }
-        else { st.n_trans += 1; if (st.n_trans > MAX_TRANSMISSION) st.terminate_next = true; }
+        st.glossy_ray = label == L_GLOSSY;
+        if (label == L_DIFFUSE) { st.n_diff += 1; if (st.n_diff > (P.limits.w ? P.limits.x : MAX_DIFFUSE)) st.terminate_next = true; }
+        else if (label == L_GLOSSY) { st.n_gloss += 1; if (st.n_gloss > (P.limits.w ? P.limits.y : MAX_GLOSSY)) st.terminate_next = true; }
+        else { st.n_trans += 1; if (st.n_trans > (P.limits.w ? P.limits.z : MAX_TRANSMISSION)) st.terminate_next = true; }
         st.mis_pdf = pdf;
         st.mis_distance = 0.0f;
         st.min_ray_pdf = min(st.min_ray_pdf, pdf);
@@ -2731,8 +2747,8 @@ kernel void ideal_guides(constant Params &P [[buffer(0)]],
         // tiny subpixel jitter from becoming spurious high-frequency guide noise.
         constant const float4 *random = guide_random + si * 34u;
         float4 uc = random[0];
-        float fx = float(fp.x) + 0.5f + filter_offset(ftab, uc.x);
-        float fy = float(fp.y) + 0.5f + filter_offset(ftab, uc.y);
+        float fx = float(fp.x) + 0.5f + filter_offset(ftab, uc.x) * (P.limits.w ? P.controls.w : 1.f);
+        float fy = float(fp.y) + 0.5f + filter_offset(ftab, uc.y) * (P.limits.w ? P.controls.w : 1.f);
         sx = (2.0f * fx / W - 1.0f) * P.half_w + P.right.w;
         sy = (1.0f - 2.0f * fy / H) * P.half_h + P.up.w;
         float3 eye = P.eye.xyz, fwd = P.fwd.xyz, right = P.right.xyz, up = P.up.xyz;
@@ -2847,8 +2863,8 @@ kernel void compact_ideal_guides(constant Params &P [[buffer(0)]],
         // tiny subpixel jitter from becoming spurious high-frequency guide noise.
         constant const float4 *random = guide_random + si * 34u;
         float4 uc = random[0];
-        float fx = float(gid.x) + 0.5f + filter_offset(ftab, uc.x);
-        float fy = float(gid.y) + 0.5f + filter_offset(ftab, uc.y);
+        float fx = float(gid.x) + 0.5f + filter_offset(ftab, uc.x) * (P.limits.w ? P.controls.w : 1.f);
+        float fy = float(gid.y) + 0.5f + filter_offset(ftab, uc.y) * (P.limits.w ? P.controls.w : 1.f);
         sx = (2.0f * fx / W - 1.0f) * P.half_w + P.right.w;
         sy = (1.0f - 2.0f * fy / H) * P.half_h + P.up.w;
         float3 eye = P.eye.xyz, fwd = P.fwd.xyz, right = P.right.xyz, up = P.up.xyz;
@@ -3265,8 +3281,8 @@ kernel void render_refine(primitive_acceleration_structure accel [[buffer(0)]],
     uint si = P.sample_start + k + (P.guide_mode >> 16);
     Sampler s = sampler_new(px, py, P.seed, si);
     float4 uc = next4(s, sobol_t);
-    float fx = float(px) + 0.5f + filter_offset(ftab, uc.x);
-    float fy = float(py) + 0.5f + filter_offset(ftab, uc.y);
+    float fx = float(px) + 0.5f + filter_offset(ftab, uc.x) * (P.limits.w ? P.controls.w : 1.f);
+    float fy = float(py) + 0.5f + filter_offset(ftab, uc.y) * (P.limits.w ? P.controls.w : 1.f);
     float sx = (2.0f * fx / W - 1.0f) * P.half_w + P.right.w;
     float sy = (1.0f - 2.0f * fy / H) * P.half_h + P.up.w;
     float3 dir = safe_normalize(fwd + right * sx + up * sy);
@@ -3423,8 +3439,8 @@ kernel void render(primitive_acceleration_structure accel [[buffer(0)]],
             if ((P.guide_mode & 0x100u) && si < uint(acc_a[idx].w)) continue;
             Sampler s = sampler_new(px, py, P.seed, si);
             float4 uc = next4(s, sobol_t);
-            float fx = float(px) + 0.5f + filter_offset(ftab, uc.x);
-            float fy = float(py) + 0.5f + filter_offset(ftab, uc.y);
+            float fx = float(px) + 0.5f + filter_offset(ftab, uc.x) * (P.limits.w ? P.controls.w : 1.f);
+            float fy = float(py) + 0.5f + filter_offset(ftab, uc.y) * (P.limits.w ? P.controls.w : 1.f);
             float sx = (2.0f * fx / W - 1.0f) * P.half_w + P.right.w;
             float sy = (1.0f - 2.0f * fy / H) * P.half_h + P.up.w;
             float3 c_eye = eye, c_fwd = fwd, c_right = right, c_up = up;
@@ -3558,8 +3574,8 @@ kernel void wf_raygen(constant Params &P [[buffer(0)]],
             Sampler s = sampler_new(px, py, P.seed, si);
             float4 uc = next4(s, sobol_t);
             float W = film_size(P).x, H = film_size(P).y;
-            float fx = float(px) + 0.5f + filter_offset(ftab, uc.x);
-            float fy = float(py) + 0.5f + filter_offset(ftab, uc.y);
+            float fx = float(px) + 0.5f + filter_offset(ftab, uc.x) * (P.limits.w ? P.controls.w : 1.f);
+            float fy = float(py) + 0.5f + filter_offset(ftab, uc.y) * (P.limits.w ? P.controls.w : 1.f);
             float sx = (2.0f * fx / W - 1.0f) * P.half_w + P.right.w;
             float sy = (1.0f - 2.0f * fy / H) * P.half_h + P.up.w;
             float3 eye = P.eye.xyz, fwd = P.fwd.xyz, right = P.right.xyz, up = P.up.xyz;
@@ -4417,8 +4433,8 @@ kernel void wf_raygen_refine(constant Params &P [[buffer(0)]],
             uint si = P.sample_start + k + sobol_off;
             Sampler s = sampler_new(px, py, P.seed, si);
             float4 uc = next4(s, sobol_t);
-            float fx = float(px) + 0.5f + filter_offset(ftab, uc.x);
-            float fy = float(py) + 0.5f + filter_offset(ftab, uc.y);
+            float fx = float(px) + 0.5f + filter_offset(ftab, uc.x) * (P.limits.w ? P.controls.w : 1.f);
+            float fy = float(py) + 0.5f + filter_offset(ftab, uc.y) * (P.limits.w ? P.controls.w : 1.f);
             float sx = (2.0f * fx / W - 1.0f) * P.half_w + P.right.w;
             float sy = (1.0f - 2.0f * fy / H) * P.half_h + P.up.w;
             float3 dir = safe_normalize(fwd + right * sx + up * sy);

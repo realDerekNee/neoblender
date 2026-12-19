@@ -449,6 +449,8 @@ struct Params {
     pad_g: [u32; 2],
     precise_hit: u32,
     glass_guide: [f32; 4],
+    limits: [u32; 4],
+    controls: [f32; 4],
 }
 
 // Prefer a large polished refractor. The sphere is a proposal, never a
@@ -696,7 +698,7 @@ struct MeshL {
     le: [f32; 4],
 }
 
-const _: () = assert!(std::mem::size_of::<Params>() == 384);
+const _: () = assert!(std::mem::size_of::<Params>() == 416);
 const _: () = assert!(std::mem::size_of::<TriG>() == 48);
 const _: () = assert!(std::mem::size_of::<MatG>() == 96);
 const _: () = assert!(std::mem::size_of::<LightG>() == 96);
@@ -2003,6 +2005,8 @@ pub(crate) struct StillBuffers {
     textures: Option<TextureBuffers>,
     pub(crate) falloff: Vec<f32>,
     pub(crate) film: [f32; 3],
+    pub(crate) limits: Option<crate::pathtracer::StillLimits>,
+    pub(crate) camera_glossy: Vec<usize>,
     pub(crate) scatter: Vec<(usize, crate::pathtracer::ScatterProfile)>,
 }
 
@@ -2103,6 +2107,9 @@ fn render_attempt(
     let scattering = still.as_ref().is_some_and(|b| !b.scatter.is_empty());
     if let Some(state) = &still {
         use crate::pathtracer::ScatterProfile;
+        for &index in &state.camera_glossy {
+            mats[index].flags |= 16;
+        }
         for &(index, profile) in &state.scatter {
             match profile {
                 ScatterProfile::Chord { radius, weight } => {
@@ -2496,6 +2503,17 @@ fn render_attempt(
         ..Default::default()
     };
 
+    let limits = still.as_ref().and_then(|s| s.limits);
+    if let Some(config) = limits {
+        let [a, b, d] = config.bounces;
+        params.limits = [a, b, d, 1];
+        params.controls = [
+            3. * config.clamp[0],
+            3. * config.clamp[1],
+            config.blur_glossy,
+            config.filter_scale,
+        ];
+    }
     let has_volume = ctx.fog_density > 0.0 && ctx.fog_color.iter().copied().fold(0.0f32, f32::max) > 1e-6;
     let textured =
         ctx.mats.iter().any(|m| m.maps.is_some()) || ctx.camera_background_map.is_some() || ctx.raster_fog.is_some();
@@ -2529,6 +2547,7 @@ fn render_attempt(
     };
     let reference = core && spp >= 1024 && adaptive.is_none() && plan.is_none();
     let use_wf = plan.is_none()
+        && limits.is_none()
         && !scattering
         && !textured
         && match neoblender_ir::envvar::var("WAVEFRONT").ok().as_deref() {
@@ -4472,6 +4491,8 @@ impl GpuAnimSession {
             pad_g: [0; 2],
             precise_hit: u32::from(crate::renderer_core_enabled()),
             glass_guide: [0.; 4],
+            limits: [0; 4],
+            controls: [0.; 4],
         };
 
         let raster = self.raster_lighting.iter().any(|x| *x != 0.);

@@ -21,6 +21,17 @@ pub enum ScatterProfile {
     Fiber,
 }
 
+/// Blender per-lobe path limits, RGB-average clamp thresholds (zero disables)
+/// and glossy filtering. Applied only on explicitly configured stills.
+#[derive(Debug, Clone, Copy)]
+pub struct StillLimits {
+    pub bounces: [u32; 3],
+    pub clamp: [f32; 2],
+    pub blur_glossy: f32,
+    /// Blackman-Harris width relative to the ordinary 1.5 px setting.
+    pub filter_scale: f32,
+}
+
 /// Prepared Metal-only still. All scene inputs, including image pixels, are frozen at
 /// construction. Recreate after any edit. Each call starts again from sample zero.
 pub struct PreparedMetalStill<'a> {
@@ -125,6 +136,36 @@ impl<'a> PreparedMetalStill<'a> {
         Ok(self)
     }
 
+    /// Use the evaluated scene's path limits. Transparent surfaces tagged
+    /// here participate in camera and glossy rays only, e.g. window reflections.
+    pub fn with_limits(
+        mut self,
+        limits: StillLimits,
+        camera_glossy: &std::collections::BTreeSet<String>,
+    ) -> Result<Self, String> {
+        if !limits.filter_scale.is_finite()
+            || limits.filter_scale <= 0.
+            || limits
+                .clamp
+                .into_iter()
+                .chain([limits.blur_glossy])
+                .any(|x| !x.is_finite() || x < 0.)
+        {
+            return Err("invalid path settings".into());
+        }
+        self.buffers.limits = Some(limits);
+        self.buffers.camera_glossy.clear();
+        for (i, mi) in self.ctx.mats.iter().enumerate() {
+            if camera_glossy.contains(&mi.m.name) {
+                if mi.transparency <= 0. {
+                    return Err("selective pane requires alpha transparency".into());
+                }
+                self.buffers.camera_glossy.push(i);
+            }
+        }
+        Ok(self)
+    }
+
     pub fn render(&mut self, samples: u32, seed: u64, denoise: bool) -> Result<(ImageBuffer, PathTraceStats), String> {
         let start = Instant::now();
         let opts = PathTraceOptions {
@@ -196,6 +237,7 @@ mod tests {
             let path = format!("mem:prepared-{id}");
             crate::register_image(&path, 1, 1, rgba).unwrap();
             let mut mat = Material::default();
+            mat.name = name.to_string();
             mat.emission = [1.; 3];
             mat.emission_strength = 1.;
             mat.ior = 1.;
@@ -255,6 +297,29 @@ mod tests {
         assert!(red.rgba[0] > 100 && red.rgba[1] < 5);
         let green = back.render(2, opts.seed, false).unwrap().0;
         assert!(green.rgba[1] > 100 && green.rgba[0] < 5);
+        // This emitter sums to 1 in RGB. The custom direct clamp bounds
+        // that sum to 3 * .01, while the unmodified renderer remains red.
+        let limits = StillLimits {
+            bounces: [2, 3, 6],
+            clamp: [0.01, 3.0],
+            blur_glossy: 1.2,
+            filter_scale: 1.,
+        };
+        let mut capped = PreparedMetalStill::new(&scene, &ev, &opts, [0.; 2], 0., &[])
+            .unwrap()
+            .with_limits(limits, &Default::default())
+            .unwrap();
+        let dim = capped.render(2, opts.seed, false).unwrap().0;
+        assert!(dim.rgba[0] > 0 && dim.rgba[0] < 80 && dim.rgba[1] < 5);
+        assert!(capped
+            .with_scattering(&std::collections::BTreeMap::from([(
+                "red".into(),
+                ScatterProfile::Chord {
+                    radius: [-1.; 3],
+                    weight: 1.
+                }
+            )]))
+            .is_err());
         let mut other = scene.clone();
         other.objects.remove("red");
         let _ = crate::render_pathtrace_gpu_only(&other, &ev, &opts).unwrap();

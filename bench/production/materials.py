@@ -127,6 +127,7 @@ class Materials:
     def lookup(self, mat):
         if not mat:
             self.table.setdefault("default", dict(base_color=[0.8] * 3, roughness=0.5))
+            self.audit.setdefault("default", dict(nodes=[], approximations=["empty material slot"]))
             return "default"
         key = mat.name_full
         if key in self.table:
@@ -211,6 +212,22 @@ class Materials:
                 ior=value(n, "IOR", 1.5),
                 alpha=value(n, "Alpha", 1),
             )
+            spec = n.inputs.get("Specular IOR Level")
+            if spec and spec.is_linked:
+                issues.append("linked specular level omitted")
+            elif spec and abs(spec.default_value - 0.5) > 1.0e-5 and rec["transmission"] == 0:
+                # Recover the IOR of a dielectric with the same normal-incidence F0.
+                root = min(
+                    0.99,
+                    abs((rec["ior"] - 1.0) / (rec["ior"] + 1.0))
+                    * math.sqrt(2 * max(0.0, spec.default_value)),
+                )
+                rec["ior"] = (1.0 + root) / (1.0 - root)
+                issues.append("specular level via F0")
+            if n.inputs.get("Sheen Weight") and (
+                n.inputs["Sheen Weight"].is_linked or value(n, "Sheen Weight", 0) > 0
+            ):
+                issues.append("sheen omitted")
             if value(n, "Emission Strength", 0) > 0 and not n.inputs["Emission Color"].is_linked:
                 rec.update(
                     emission=color(n.inputs["Emission Color"]),
@@ -288,8 +305,24 @@ class Materials:
         if normal and normal.type == "NORMAL_MAP" and normal.inputs["Color"].is_linked:
             rec["normal_tile"] = self.tile(mat, normal.inputs["Color"], "Normal")
             rec["normal_strength"] = value(normal, "Strength", 1)
-        if "BUMP" in self.audit[key]["nodes"]:
+        if (
+            normal
+            and normal.type == "BUMP"
+            and normal.inputs["Height"].is_linked
+            and any(a.type == "TEX_IMAGE" for a in descendants(normal))
+        ):
+            # Resolve texture height derivatives in a unit UV chart. Cycles on
+            # the original mesh also uses the object's metric and pixel footprint.
+            rec["normal_tile"] = self.tile(mat, n.inputs["Normal"], "Bump")
+            rec["normal_strength"] = 1.0
+            issues.append("bump via UV plane")
+        elif "BUMP" in self.audit[key]["nodes"]:
             issues.append("bump omitted")
+        if any(
+            a.type == "OUTPUT_MATERIAL" and a.is_active_output and a.inputs["Displacement"].is_linked
+            for a in mat.node_tree.nodes
+        ):
+            issues.append("displacement omitted")
         for a in nodes:
             if key in self.hair_grid and (
                 a.type == "HAIR_INFO" or a.type == "ATTRIBUTE" and a.attribute_name == "surface_uv_coordinate"
@@ -367,6 +400,13 @@ class Materials:
                         nt.links.new(uv, sep.inputs[0])
                         for link in list(n.outputs["Intercept"].links):
                             nt.links.new(sep.outputs["X"], link.to_socket)
+                if field == "Bump":
+                    encode = nt.nodes.new("ShaderNodeVectorMath")
+                    encode.operation = "MULTIPLY_ADD"
+                    nt.links.new(src, encode.inputs[0])
+                    encode.inputs[1].default_value = (0.5, 0.5, 0.5)
+                    encode.inputs[2].default_value = (0.5, 0.5, 0.5)
+                    src = encode.outputs[0]
                 emit = nt.nodes.new("ShaderNodeEmission")
                 nt.links.new(src, emit.inputs[0])
                 nt.links.new(emit.outputs[0], nt.nodes.new("ShaderNodeOutputMaterial").inputs[0])

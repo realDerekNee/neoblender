@@ -32,6 +32,10 @@ def main():
     p.add_argument("--chunks", default=1, type=int)
     p.add_argument("--seed", type=int, default=42)
     args = p.parse_args()
+    if not args.round.isalnum() or args.round in ("", ".", ".."):
+        p.error("use an alphanumeric round name")
+    if not 8 <= args.height <= 400 or not 1 <= args.runs <= 5 or not 1 <= args.chunks <= 32:
+        p.error("height 8-400, 1-5 runs, 1-32 chunks required")
     os.nice(12)
     os.environ.update(
         RAYON_NUM_THREADS="3",
@@ -49,8 +53,14 @@ def main():
         for band in ["scene"] if args.mode == "capture" else args.passes.split(","):
             ref = band.endswith("r")
             spp = 0 if band == "scene" else int(band.rstrip("r"))
-            assert 1 <= args.chunks <= 32 and (args.chunks == 1 or ref and args.chunks * spp <= 4096)
-            assert 0 <= spp <= 512 and 8 <= args.height <= 400 and 1 <= args.runs <= 5
+            if (
+                (args.chunks > 1 and not ref)
+                or (args.mode != "capture" and not 1 <= spp <= 512)
+                or args.chunks * spp > 4096
+            ):
+                p.error("chunk only raw references, with 1-512 samples per chunk and at most 4096 total")
+            if args.height > 240 and spp > 64:
+                p.error("use smaller reference chunks at high resolution on a shared desktop")
             if ref and args.chunks > 1:
                 band = str(spp * args.chunks) + "r"
             job = dict(

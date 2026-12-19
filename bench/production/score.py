@@ -47,13 +47,23 @@ def read(path):
 def sheet(path, rows, title, heads):
     font = "/System/Library/Fonts/Hiragino Sans GB.ttc"
 
+    scale = max(1, rows[0][1][0][0].height // 180)
+
     def text(x, y, label, size=17, fg="#e6ebf3", bold=False):
-        draw.text((x, y), label, fill=fg, font=ImageFont.truetype(font, size, index=int(bold)))
+        draw.text(
+            (x * scale, y * scale),
+            label,
+            fill=fg,
+            font=ImageFont.truetype(font, size * scale, index=int(bold)),
+        )
 
     w = max(im.width for _, cols in rows for im, _ in cols)
-    h = rows[0][1][0][0].height
+    h = rows[0][1][0][0].height // scale
+    w = (w + scale - 1) // scale
     count = len(heads)
-    board = Image.new("RGB", (48 + (w + 14) * count, 101 + len(rows) * (h + 79) + 36), "#12181f")
+    board = Image.new(
+        "RGB", ((48 + (w + 14) * count) * scale, (101 + len(rows) * (h + 79) + 36) * scale), "#12181f"
+    )
     draw = ImageDraw.Draw(board)
     text(24, 13, title, 26, bold=True)
     for j, head in enumerate(heads):
@@ -63,12 +73,12 @@ def sheet(path, rows, title, heads):
         text(24, y - 1, name, 16, "#b4c1ce")
         for j, (im, label) in enumerate(cols):
             x = 24 + j * (w + 14)
-            assert im.height == h
-            board.paste(im, (x + (w - im.width) // 2, y + 28))
+            assert im.height == h * scale
+            board.paste(im, (x * scale + (w * scale - im.width) // 2, (y + 28) * scale))
             text(x, y + h + 32, label, 15)
     text(
         24,
-        board.height - 32,
+        board.height // scale - 32,
         "M5 Max    /    Metal    /    AgX    /    热帧中位数    /    原图 1:1，质量分数各对自己的参考",
         15,
         "#a3b7c4",
@@ -78,10 +88,21 @@ def sheet(path, rows, title, heads):
 
 def score(tag, ref, dest):
     dest.mkdir(exist_ok=True, parents=True)
-    records, panels = [], []
+    records, panels, comparisons = [], [], []
     for name, title in SCENES.items():
         root = ROOT / name
-        homes = {"cycles": root / "r1", "neo": root / tag}
+        cycles = root / tag if (root / tag / "cycles_32.json").exists() else root / "r1"
+        homes = {"cycles": cycles, "neo": root / tag}
+        for e, folder in homes.items():
+            evidence = read(folder / f"{e}_{ref}r.json")
+            if (
+                not evidence["ref"]
+                or evidence["spp"] * evidence.get("chunks", 1) != ref
+                or evidence.get("denoise", False)
+            ):
+                raise ValueError(f"invalid reference in {folder}")
+            if "seeds" in evidence and len(set(evidence["seeds"])) != evidence["chunks"]:
+                raise ValueError(f"repeated reference in {folder}")
         refs = {e: Image.open(d / f"{e}_{ref}r.png") for e, d in homes.items()}
         cross = quality(refs["neo"], refs["cycles"])
         scores = {}
@@ -91,7 +112,7 @@ def score(tag, ref, dest):
                 if data["ref"] or len(data["ms"]) < 4:
                     continue
                 img = Image.open(file.with_suffix(".png"))
-                if data["height"] != refs[e].height or img.size != refs[e].size:
+                if data["height"] != refs[e].height or img.size != refs[e].size or data["seed"] == 117:
                     raise ValueError(file)
                 q = quality(img, refs[e])
                 m = stats.median(data["ms"][1:])
@@ -106,6 +127,8 @@ def score(tag, ref, dest):
                 dict(
                     scene=name,
                     engine=e,
+                    width=img.width,
+                    height=img.height,
                     spp=spp,
                     ref_spp=ref,
                     seed=data["seed"],
@@ -123,6 +146,24 @@ def score(tag, ref, dest):
                 )
             )
         print(name, "ref gap", cross.round(4), "gate", gate.round(4), "qualified", best)
+        # Show the cheapest measured self-qualified setting. Even if the
+        # individual noise targets match, cross-engine fidelity can still fail.
+        chosen = []
+        for e in ["neo", "cycles"]:
+            if e in best:
+                n = best[e][0]
+            else:
+                n = max(s for engine, s in scores if engine == e)
+            im, q, ms, _ = scores[e, n]
+            flag = "" if e in best else "  未达标"
+            chosen.append((im, f"{n} spp   ·   {ms:.1f} ms   ·   {q[0]:.2f} dB{flag}"))
+        a, b = [np.asarray(x.convert("RGB"), np.int16) for x in (refs["neo"], refs["cycles"])]
+        delta = Image.fromarray(np.minimum(255, np.abs(a - b) * 3).astype("uint8"))
+        chosen.append((delta, "两引擎参考图 RGB 绝对差 ×3"))
+        caption = f"{title}    ·    参考图 SSIM {cross[1]:.4f}"
+        if "neo" in best:
+            caption += f"      自身收敛耗时比  {best['cycles'][1] / best['neo'][1]:.2f}×"
+        comparisons.append((caption, chosen))
         cols = []
         for e in ["neo", "cycles"]:
             img, q, m, _ = scores[e, 32]
@@ -140,6 +181,12 @@ def score(tag, ref, dest):
         writer = csv.DictWriter(f, fieldnames=list(records[0]))
         writer.writeheader()
         writer.writerows(records)
+    sheet(
+        dest / f"{tag}-gate.png",
+        comparisons,
+        f"第 {tag[1:]} 轮   /   各自收敛门槛与画面差异",
+        ["NeoBlender    最快通过或最高采样", "Cycles    最快通过", "亮处表示差异较大"],
+    )
     sheet(
         dest / f"{tag}.png",
         panels,
