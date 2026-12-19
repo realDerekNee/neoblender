@@ -764,6 +764,7 @@ inline float2 tab_glass_e(device const float *tab, float alpha, float mu, float 
     return float2(clamp(acc, 1e-3f, 1.0f), clamp(eav, 1e-3f, 1.0f));
 }
 inline float3 glass_energy_multiplier(device const float *tab, float alpha, float mu, float eta, float3 tint_t) {
+    if (eta == 1.f) return float3(1.f);
     if (alpha <= 1e-4f) return float3(1.0f);
     float2 ee = tab_glass_e(tab, alpha, mu, eta);
     float missing = (1.0f - ee.x) / ee.x;
@@ -793,6 +794,7 @@ inline float3 glass_energy_multiplier(device const float *tab, float alpha, floa
 #define L_DIFFUSE 0u
 #define L_GLOSSY 1u
 #define L_TRANSMIT 2u
+#define L_STRAIGHT 3u
 #define MAX_LOBES 5
 #define GUIDE_ROUGHNESS 0.075f
 
@@ -912,7 +914,7 @@ inline Closure build_closure(device const MatG &m, device const float *tab, floa
         float3 tw = w * trans;
         float3 tint_t = sqrt(cb);
         float eta = backfacing ? 1.0f / ior : ior;
-        float3 em = glass_energy_multiplier(tab, alpha0, mu, eta, tint_t);
+        float3 em = eta == 1.f ? float3(1.f) : glass_energy_multiplier(tab, alpha0, mu, eta, tint_t);
         float refl = mix(f0_from_ior(ior), 1.0f, tab_s_ior(tab, alpha0, mu, max(ior, 1.0f / ior)));
         float alb = refl + (1.0f - refl) * avg3(tint_t);
         Lobe l; l.kind = K_GLASS; l.n = sn; l.alpha = max(alpha0, blur); l.eta = eta; l.tint = tint_t;
@@ -1095,6 +1097,7 @@ inline float4 eval_lobe(thread const Lobe &l, float3 wi, float3 wo, bool geo_tra
     bool is_trans = cno < 0.0f;
     if (is_trans != geo_trans) return float4(0);
     float eta = l.eta;
+    if (eta == 1.f) return float4(0); // discrete straight-through only
     float3 hu = is_trans ? -(wo * eta + wi) : (wi + wo);
     float hl = length(hu);
     if (hl <= 1e-12f) return float4(0);
@@ -1156,6 +1159,10 @@ inline bool sample_delta_glass(thread const Closure &c, float3 wi, float u,
     Lobe l = c.lobes[0];
     float chi = dot(wi, l.n);
     if (chi <= 0.f) return false;
+    if (l.eta == 1.f) {
+        wo = -wi; f = l.weight*l.tint; mass = 1.f; label = L_STRAIGHT;
+        return true;
+    }
     float2 fc = fresnel_dielectric(chi, l.eta);
     float3 tr = l.tint * (1.f - fc.x);
     float pr = fc.x / max(fc.x + avg3(tr), 1e-12f);
@@ -1212,6 +1219,13 @@ inline bool sample_closure(thread const Closure &c, float3 wi, float4 u, float3 
     if (c.n == 0 || c.sw_sum <= 0.0f) return false;
     float target = u.x * c.sw_sum;
     Lobe l = pick_lobe(c, target);
+    if (FC_HAS_TRANSMISSION && l.kind == K_GLASS && l.eta == 1.f) {
+        wo = -wi;
+        f = l.weight * l.tint;
+        pdf = l.sw / c.sw_sum;
+        label = L_STRAIGHT;
+        return true;
+    }
     float correction = 1.f;
     float3 t, b;
     make_frame(l.n, t, b);
@@ -2960,9 +2974,15 @@ inline float fog_field(thread const Ctx &c, float3 p) {
     return wave*wave*saturate(3.f*(1.f-maxc(abs(offset)/P.fog_extent.xyz)));
 }
 
+// A zero-extinction component passes even at infinite distance.
+inline float3 fog_transmittance(float3 sigma, float distance) {
+    if (isfinite(distance)) return exp(-sigma * distance);
+    return select(float3(0.f), float3(1.f), sigma == 0.f);
+}
+
 inline float3 fog_tr(thread const Ctx &c, float3 sigma, float3 o, float3 d, float end) {
     constant Params &P=*c.P;
-    if (!local_fog(P)) return isfinite(end) ? exp(-sigma*end) : float3(0.f);
+    if (!local_fog(P)) return fog_transmittance(sigma,end);
     float2 seg = fog_segment(P,o,d,end);
     float depth = seg.y-seg.x;
     if (depth <= 0.f) return float3(1.f);
@@ -3093,12 +3113,9 @@ inline bool volume_flight(thread const Ctx &c, float3 o, float3 d, float end, fl
         }
     }
     bool scatter = target < mass;
-    if (!scatter && !isfinite(mass)) {
-        // A zero-extinction channel escaped the legacy infinite world.
-        weight = float3(0.f);
-        return false;
-    }
-    float3 w = scatter ? sigma*exp(-sigma*target) : exp(-sigma*mass);
+    float3 w;
+    if (scatter) w = sigma*exp(-sigma*target);
+    else w = fog_transmittance(sigma, mass);
     weight = w * (3.f/max(w.x+w.y+w.z,1e-30f));
     if (scatter) {
         float pdf;
@@ -3119,6 +3136,7 @@ inline float vol_eq_pdf(float3 o, float3 d, float t_geo, float3 lp, float t) {
     float dist_sq = d_sq + (t - delta) * (t - delta);
     return big_d / (dt * dist_sq);
 }
+
 
 inline bool sample_vol_distance(thread const Ctx &c, float3 o, float3 d, float t_geo, float u0, float u1,
                                 thread float &out_t, thread float3 &out_w) {
@@ -3457,7 +3475,6 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
                     st.path_len += t; return true;
                 }
             } else {
-                if (!local_fog(P) && !isfinite(t_geo)) return false;
                 tr_geo = fog_tr(c,sigma_t,o,d,t_geo);
             }
             if (maxc(tr_geo) <= 1e-8f) return false;
@@ -3794,9 +3811,9 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
         if (label == L_DIFFUSE) { st.n_diff += 1; if (st.n_diff > (P.limits.w ? P.limits.x : MAX_DIFFUSE)) st.terminate_next = true; }
         else if (label == L_GLOSSY) { st.n_gloss += 1; if (st.n_gloss > (P.limits.w ? P.limits.y : MAX_GLOSSY)) st.terminate_next = true; }
         else { st.n_trans += 1; if (st.n_trans > (P.limits.w ? P.limits.z : MAX_TRANSMISSION)) st.terminate_next = true; }
-        st.mis_pdf = delta ? 0.f : pdf;
+        st.mis_pdf = (delta || label == L_STRAIGHT) ? 0.f : pdf;
         st.mis_distance = 0.0f;
-        if (!delta) st.min_ray_pdf = min(st.min_ray_pdf, pdf);
+        if (!delta && label != L_STRAIGHT) st.min_ray_pdf = min(st.min_ray_pdf, pdf);
         st.camera_ray = false;
         // At edges keep the existing numerical offset to avoid hitting a
         // neighboring triangle of the same surface due to rounding.
@@ -5068,6 +5085,10 @@ inline bool transport_glass(thread const Closure &cl,float3 wi,float4 u,thread f
     Lobe l=cl.lobes[0];
     float ci=dot(l.n,wi);
     if(ci<=0.f)return false;
+    if(l.eta==1.f){
+        wo=-wi; ratio=l.weight*l.tint; label=L_STRAIGHT; residual=u.w; pdf=0.f;
+        return true;
+    }
     float3 x,y;
     make_frame(l.n,x,y);
     float alpha=ggx_alpha(l.alpha);
@@ -6084,7 +6105,6 @@ kernel void wf_shade(constant Params &P [[buffer(0)]],
                         alive = true; break;
                     }
                 } else {
-                    if (!local_fog(P) && !isfinite(t_geo)) break;
                     tr_geo = fog_tr(c,sigma_t,o,d,t_geo);
                 }
                 if (maxc(tr_geo) <= 1e-8f) break;
@@ -6300,9 +6320,9 @@ kernel void wf_shade(constant Params &P [[buffer(0)]],
             if (label == L_DIFFUSE) { n_diff += 1u; if (n_diff > MAX_DIFFUSE) terminate_next = true; }
             else if (label == L_GLOSSY) { n_gloss += 1u; if (n_gloss > MAX_GLOSSY) terminate_next = true; }
             else { n_trans += 1u; if (n_trans > MAX_TRANSMISSION) terminate_next = true; }
-            mis_pdf = (single || delta) ? 0.f : pdf;
+            mis_pdf = (single || delta || label == L_STRAIGHT) ? 0.f : pdf;
             mis_distance = 0.0f;
-            if (!delta) min_ray_pdf = min(min_ray_pdf, pdf);
+            if (!delta && label != L_STRAIGHT) min_ray_pdf = min(min_ray_pdf, pdf);
             camera_ray = false;
             // Use the same exact interior-face/self-exclusion rule as path_step.
             // For near (flag == 1) triangles, cull hits outside the conservative

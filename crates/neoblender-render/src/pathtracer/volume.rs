@@ -315,12 +315,10 @@ pub(super) fn transmit(b: Option<&FogBox>, sigma: V, o: V, d: V, end: f32) -> V 
         } else {
             hi - lo
         }
-    } else if !end.is_finite() {
-        return [0.; 3];
     } else {
         end
     };
-    sigma.map(|s| (-s * depth).exp())
+    super::fog_transmittance(sigma, depth)
 }
 
 /// Sample an indirect continuation. The RGB mixture is normalized separately
@@ -363,11 +361,7 @@ pub(super) fn flight(b: Option<&FogBox>, sigma: V, o: V, d: V, end: f32, g: f32,
     }
     let norm = |w: V| scale(w, 3. / (w[0] + w[1] + w[2]).max(1e-30));
     if target >= mass {
-        let tr = if mass.is_finite() {
-            sigma.map(|s| (-s * mass).exp())
-        } else {
-            [0.; 3]
-        };
+        let tr = super::fog_transmittance(sigma, mass);
         return (norm(tr), None);
     }
     let w = norm(sigma.map(|s| s * (-s * target).exp()));
