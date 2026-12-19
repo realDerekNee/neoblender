@@ -1,5 +1,6 @@
 """Standalone water transport trials. Reference construction is never a denominator."""
 
+import json
 import os
 import sys
 
@@ -17,7 +18,11 @@ def execute(stage):
             key = f"chunk{offset}"
             if not (src / (key + ".json")).is_file():
                 run.cycles(scene, "transport/" + stage, key, "-")
+            info = json.loads((src / (key + ".json")).read_text())[0]
+            if (info["seed"], info["offset"], info["spp"]) != (8107, offset, 2048):
+                raise RuntimeError(f"Mismatched reference chunk {key}")
         run.cycles(scene, "transport/" + stage, "combine", src)
+        os.environ.pop("CAUSTICS_REFERENCE_SEED", None)
     elif stage.startswith("cy-"):
         _, threshold, grid, seed = stage.split("-")
         os.environ["BENCH_CYCLES_SEED"] = seed
@@ -26,7 +31,8 @@ def execute(stage):
         spec, grid, seed = stage.split("-")
         mode, *args = spec.split(".")
         options = {"NB_WAVEFRONT": 1, "NB_DENOISER": "quality", "NB_CORE_AUX": "selective"}
-        version = {"classic": "sharp", "core": "fdc"}.get(mode, "")
+        classic_binary = "sharp" if (run.work / "sharp/gpu_bench").is_file() else "fdc"
+        version = {"classic": classic_binary, "core": "fdc"}.get(mode, "")
         if mode not in ("classic", "core", "off"):
             options.update(NB_CAUSTICS_TRANSPORT=mode)
         den = True
@@ -42,19 +48,29 @@ def execute(stage):
                     options["NB_CAUSTICS_SIGMA"] = int(arg[1:])
                 case "n":
                     options["NB_CAUSTICS_GRID"] = int(arg[1:])
-                case "a":
+                case "a" | "h":
                     adaptive = int(arg[1:]) / 1000
-                    options["NB_CAUSTICS_ADAPT"] = 1
+                    options["NB_CAUSTICS_ADAPT"] = 2 if arg[0] == "h" else 1
                 case "r":
                     runs = int(arg[1:])
                 case "j":
                     options["NB_CAUSTICS_ADJOINT"] = int(arg[1:])
+                case "t":
+                    options["NB_CAUSTICS_STRATIFY"] = 1
+                case "f":
+                    options["NB_CAUSTICS_FUSED"] = 1
                 case "g":
                     options["NB_CAUSTICS_SINGLE"] = 1
                 case "u":
                     den = False
                 case _:
                     raise ValueError(arg)
+        if not (run.work / version / "gpu_bench").is_file():
+            raise FileNotFoundError(
+                f"Missing {version}/gpu_bench. Build first, omit v... to use the current revision."
+            )
+        if not den and "_" in grid:
+            raise ValueError("Dump one raw image at a time to avoid overwriting its linear data")
         run.nb(
             scene,
             "transport/" + stage,
@@ -69,7 +85,9 @@ def execute(stage):
             **options,
         )
         if "NB_CAUSTICS_TRANSPORT" in options:
-            log = (root / stage / scene / "render.log").read_text()
+            log = (root / stage / scene / "render.log").read_text().split("clear / flock + PID")[-1]
+            if options.get("NB_CAUSTICS_FUSED") and "caustic-eye: fused" not in log:
+                raise RuntimeError("specialized eye path not active")
             if ("caustic-single:" if mode == "single" else "caustic-map mode=") not in log:
                 raise RuntimeError("unsupported scene or binary, cannot score a silent fallback")
 

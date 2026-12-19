@@ -1,5 +1,7 @@
 # 透射与焦散复现实验
 
+水杯专线的新一轮以两张独立 Cycles 8192 spp 为参考，详见[桌面光路实验](TRANSPORT.md)和[故障记录](RING-HANG.md)。下方保留先前四场景复现流程。
+
 独立自 `explore/renderer-core@f55be81`。实验仅涉及单张静帧。四个场景都用同一台 M4 Pro Mac mini 的 Metal，由 Blender 5.3.0 Cycles 出参考，统一 AgX、无 8 位抖动，不用外部模型或纹理。
 
 - `perfume_glass.nb` 复用工作区 `round1/scenes` 的原始暗场香水和原机位。1280 × 720。所需 Studio 快照是 17f802c。

@@ -51,7 +51,7 @@ def linear(tag):
 def rows():
     paths = sorted(root.glob("*/water/*.json"))
     old = out / "replica/guard-42/water/results.json"
-    for path in [old, *paths]:
+    for path in [old, *paths] if old.is_file() else paths:
         tag = path.parent.parent.name
         if path.stem.startswith("chunk"):
             continue
@@ -65,7 +65,16 @@ def rows():
         else:
             samples = json.loads(path.read_text())
         log = path.with_suffix(".log") if path.stem != "results" else path.with_name("render.log")
-        diagnostics = log.read_text()
+        diagnostics = log.read_text().split("clear / flock + PID")[-1]
+        assert not any(
+            msg in diagnostics for msg in ("GPU Hang Error", "InnocentVictim", "Metal retry", "DISCARD")
+        )
+        if (
+            any(r.get("flags", {}).get("NB_CAUSTICS_FUSED") for r in samples)
+            and "caustic-eye: fused" not in diagnostics
+        ):
+            print("invalid fused fallback", path, file=sys.stderr)
+            continue
         attempts = re.findall(r"caustic-map mode=([^\n]+)", diagnostics)
         if len(attempts) > 0:
             assert len(attempts) >= sum(s["runs"] for s in samples)
@@ -115,6 +124,43 @@ def rows():
 def main():
     samples = list(rows())
     csvfile(root / "scores.csv", samples)
+    comparison = next((s for s in samples if s["tag"] == "independent"), None)
+    if comparison:
+        # Flag numerical misses without claiming that a pass proves a visual match.
+        checks = [
+            "PSNR",
+            "SSIM",
+            "edge",
+            "subject",
+            "secondary",
+            "filtered",
+            "table_lp",
+            "glass_lp",
+            "streak_lp",
+            "table_p99",
+            "glass_p99",
+        ]
+
+        def failing(row):
+            return [k for k in checks if (row[k] - comparison[k]) * (-1 if k.endswith("_p99") else 1) < 0]
+
+        csvfile(
+            root / "audit.csv",
+            [
+                {
+                    "tag": r["tag"],
+                    "spp": r["spp"],
+                    "warm_ms": r["ms"],
+                    "misses": ",".join(failing(r)),
+                    "table_only_misses": ",".join(
+                        k for k in failing(r) if k in ("table_lp", "streak_lp", "table_p99", "secondary")
+                    ),
+                    "png": r["png"],
+                }
+                for r in samples
+                if r["ms"]
+            ],
+        )
     print(
         "tag                            spp    ms  PSNR  SSIM edge  glass table   LP gLP   tLP p99    Δ   grain  LPs"
     )

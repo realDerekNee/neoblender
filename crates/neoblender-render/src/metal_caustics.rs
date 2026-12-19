@@ -9,6 +9,7 @@ const MANIFOLD: u32 = 3;
 const THROUGH: u32 = 4;
 const SINGLE: u32 = 5;
 const LAYERED: u32 = 6;
+const CASCADE: u32 = 7;
 
 pub(super) struct Map {
     sphere: [f32; 4],
@@ -33,6 +34,7 @@ pub(super) fn plan(p: &Params, tris: &[PackedTri], mats: &[MatG], lights: &[Ligh
         Ok("through") => THROUGH,
         Ok("single") => SINGLE,
         Ok("layered") => LAYERED,
+        Ok("cascade") => CASCADE,
         _ => return None,
     };
     plan_mode(mode, p, tris, mats, lights)
@@ -97,18 +99,22 @@ fn plan_mode(mode: u32, p: &Params, tris: &[PackedTri], mats: &[MatG], lights: &
         return None;
     }
     let n = setting("CAUSTICS_GRID", 640).clamp(128, 2048);
-    let (w, h) = if matches!(mode, PHOTON | THROUGH | LAYERED) {
+    let (w, h) = if matches!(mode, PHOTON | THROUGH | LAYERED | CASCADE) {
         (n, n)
     } else {
         (p.width, p.height)
     };
-    let layers = if mode == LAYERED { 4 } else { 1 };
+    let layers = match mode {
+        CASCADE => 8,
+        LAYERED => 4,
+        _ => 1,
+    };
     if w.checked_mul(h)?.checked_mul(layers)? > 4_194_304 || w < 32 || h < 32 {
         return None;
     }
     let mut header = [0; HEADER];
     header[20] = layers;
-    header[21] = setting("CAUSTICS_ADJOINT", 0).min(3);
+    header[21] = setting("CAUSTICS_ADJOINT", 1).min(3);
     header[24..30].copy_from_slice(&[
         center[0].to_bits(),
         center[1].to_bits(),
@@ -135,8 +141,23 @@ impl Map {
             THROUGH => 16 | 4,
             SINGLE => 2,
             LAYERED => 16 | 2 | 1,
+            CASCADE => 16 | 4 | 2 | 1,
             _ => 16,
         }
+    }
+
+    pub(super) fn fused(&self, p: &Params, spp: u32) -> bool {
+        self.can_fuse(p, spp) && neoblender_ir::envvar::var("CAUSTICS_FUSED").as_deref() == Ok("1")
+    }
+    // A separate 4096-spp experiment hit a command-buffer Hang. Bound
+    // this opt-in path to the tested range, without truncating caller spp.
+    fn can_fuse(&self, p: &Params, spp: u32) -> bool {
+        spp <= 3072
+            && matches!(self.header[29], CASCADE | SINGLE)
+            && self.sphere[..3].iter().all(|v| v.abs() + self.sphere[3] < 16.)
+            && p.env_solid != 0
+            && p.n_lights <= 2
+            && p.max_bounce <= 12
     }
 
     pub(super) fn build(&self, g: &Gpu, sc: &SceneGpuCache, mut p: Params) -> Result<Buffer, String> {
@@ -158,10 +179,18 @@ impl Map {
         .map_err(Clone::clone)?;
         let cells = (self.header[27] * self.header[28]) as usize;
         let layers = self.header[20] as usize;
-        let mut data = vec![0u32; HEADER + cells * 8 * layers];
-        data[..HEADER].copy_from_slice(&self.header);
-        let ctrl = buf_with(&g.dev, &data).ok_or("caustic allocation")?;
-        drop(data);
+        let words = HEADER + cells * 8 * layers;
+        let ctrl = g
+            .dev
+            .newBufferWithLength_options(words * 4, MTLResourceOptions::StorageModeShared)
+            .ok_or("caustic allocation")?;
+        // The raw bins are updated atomically. Vertical-filter scratch is
+        // fully overwritten before use. Newton seed bins use the second half.
+        unsafe {
+            let data = ctrl.contents().as_ptr().cast::<u32>();
+            std::ptr::copy_nonoverlapping(self.header.as_ptr(), data, HEADER);
+            std::ptr::write_bytes(data.add(HEADER), 0, cells * layers * if manifold { 8 } else { 4 });
+        }
         p.glass_guide = self.sphere;
         p.focus = self.floor;
         p.sample_count = self.photons;
@@ -330,6 +359,24 @@ mod tests {
     }
 
     #[test]
+    fn fused_control_and_cascade_have_identical_eligibility() {
+        let (mut p, t, m, l) = fixture();
+        p.n_lights = 1;
+        p.env_solid = 1;
+        let check = |mode, p: &Params| plan_mode(mode, p, &t, &m, &[l]).unwrap().can_fuse(p, 3072);
+        for mode in [CASCADE, SINGLE] {
+            assert!(check(mode, &p));
+            assert!(!plan_mode(mode, &p, &t, &m, &[l]).unwrap().can_fuse(&p, 3073));
+            assert!(!check(mode, &Params { n_lights: 3, ..p }));
+            assert!(!check(mode, &Params { max_bounce: 13, ..p }));
+            assert!(!check(mode, &Params { env_solid: 0, ..p }));
+        }
+        for mode in [PHOTON, THROUGH, MANIFOLD, SENSOR, LAYERED] {
+            assert!(!check(mode, &p));
+        }
+    }
+
+    #[test]
     fn unsupported_receivers_and_oversize_sensor_images_use_eye_tracer() {
         let (p, t, m, l) = fixture();
         let check = |p: &Params, t: &[PackedTri], m: &[MatG], l: LightG| plan_mode(SENSOR, p, t, m, &[l]).is_none();
@@ -354,5 +401,70 @@ mod tests {
         let mut fogged = m;
         fogged[1].base[3] = 0.09;
         assert!(check(&p, &t, &fogged, l));
+    }
+    #[test]
+    #[ignore = "requires an idle Metal ray-tracing GPU"]
+    fn core_metal_caustic_mask_density() {
+        // Layer-specific DC catches both accidental wrapping at a row
+        // boundary and a second contribution from a light-prefix bucket.
+        objc2::rc::autoreleasepool(|_| {
+            let g = gpu().unwrap();
+            let pso = g.make_plain_pso("caustic_filter").unwrap();
+            let n = 37 * 19;
+            for layers in [1, 4, 8] {
+                let mut v = vec![0u32; HEADER + n * 8 * layers];
+                v[20] = layers as u32;
+                v[27] = 37;
+                v[28] = 19;
+                for i in 0..layers {
+                    for pixel in 0..n {
+                        let j = HEADER + 4 * (i * n + pixel);
+                        v[j] = 16384 * (i + 1) as u32;
+                        v[j + 2] = 8192;
+                    }
+                }
+                let data = buf_with(&g.dev, &v).unwrap();
+                let cb = g.queue.commandBuffer().unwrap();
+                let enc = cb.computeCommandEncoder().unwrap();
+                enc.setComputePipelineState(&pso);
+                for pass in 0..if layers == 1 { 2 } else { 3 } {
+                    let params = Params {
+                        sample_start: pass,
+                        adaptive_threshold: 1.3,
+                        ..Default::default()
+                    };
+                    unsafe {
+                        enc.setBytes_length_atIndex(NonNull::from(&params).cast(), std::mem::size_of::<Params>(), 0);
+                        enc.setBuffer_offset_atIndex(Some(&data), 0, 1);
+                    }
+                    enc.dispatchThreads_threadsPerThreadgroup(
+                        MTLSize {
+                            width: if pass == 2 { n } else { n * layers },
+                            height: 1,
+                            depth: 1,
+                        },
+                        MTLSize {
+                            width: 64,
+                            height: 1,
+                            depth: 1,
+                        },
+                    );
+                }
+                enc.endEncoding();
+                cb.commit();
+                cb.waitUntilCompleted();
+                assert_eq!(cb.status(), MTLCommandBufferStatus::Completed);
+                let result = unsafe { std::slice::from_raw_parts(data.contents().as_ptr().cast::<f32>(), v.len()) };
+                for i in 0..layers {
+                    let sum = ((i + 1)..=layers).sum::<usize>() as f32;
+                    for pixel in 0..n {
+                        let k = HEADER + 4 * (i * n + pixel);
+                        assert!((result[k] - sum).abs() < 0.0001);
+                        assert_eq!(result[k + 1], 0.);
+                        assert!((result[k + 2] - 0.5 * (layers - i) as f32).abs() < 0.0001);
+                    }
+                }
+            }
+        });
     }
 }

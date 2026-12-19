@@ -111,13 +111,15 @@ elif stage == "combine":
     )
 else:
     c.seed = int(os.environ.get("BENCH_CYCLES_SEED", "42"))
-    c.use_denoising = True
-    c.denoiser = "OPENIMAGEDENOISE"
-    if hasattr(c, "denoising_use_gpu"):
-        c.denoising_use_gpu = True
-    c.use_adaptive_sampling = True
-    c.adaptive_threshold = float(stage)
-    c.adaptive_min_samples = 0
+    # A continuous fixed-spp frame is timed independently of EXR construction.
+    if stage != "raw":
+        c.use_denoising = True
+        c.denoiser = "OPENIMAGEDENOISE"
+        if hasattr(c, "denoising_use_gpu"):
+            c.denoising_use_gpu = True
+        c.use_adaptive_sampling = True
+        c.adaptive_threshold = float(stage)
+        c.adaptive_min_samples = 0
     for spp in map(int, parts.split(",")):
         c.samples = spp
         path = dest / f"{spp}.png"
@@ -133,8 +135,8 @@ else:
             times.append(ms)
         output(
             spp=spp,
-            denoiser=c.denoiser,
-            adaptive=float(stage),
+            denoiser=c.denoiser if c.use_denoising else "none",
+            adaptive=float(stage) if c.use_adaptive_sampling else False,
             ms=times,
             first_ms=times[0],
             warm_ms=max(times[1:]),

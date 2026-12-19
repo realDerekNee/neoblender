@@ -1124,7 +1124,7 @@ impl Gpu {
                 MTLDataType::Bool,
                 8,
             );
-            fc.setConstantValue_type_atIndex(NonNull::from(&transport).cast(), MTLDataType::Bool, 9);
+            fc.setConstantValue_type_atIndex(NonNull::from(&transport).cast(), MTLDataType::Bool, 15);
         }
         let func = self
             .lib
@@ -2535,20 +2535,32 @@ fn render_attempt(
     };
     // The glass scheduler reuses the existing class-A sum, second moment
     // and compacted queue. Never shorten an explicit minimum or a reference.
-    let caustic = core
-        && has_transmission
-        && use_wf
-        && !has_volume
-        && !has_transparent
-        && !textured
-        && !raster
-        && plan.is_none()
-        && npx == film_npx
-        && prefix.is_none()
-        && neoblender_ir::envvar::var_os("ADAPTIVE_MIN").is_none()
-        && neoblender_ir::envvar::var("CORE_DIFFUSE").as_deref() != Ok("1")
-        && neoblender_ir::envvar::var("CAUSTICS_ADAPT").as_deref() == Ok("1")
-        && crate::metal_still::short_pilot(spp, neoblender_ir::envvar::var("ADAPTIVE").as_deref().ok()).is_some();
+    let caustic =
+        core && has_transmission
+            && use_wf
+            && !has_volume
+            && !has_transparent
+            && !textured
+            && !raster
+            && plan.is_none()
+            && npx == film_npx
+            && prefix.is_none()
+            && neoblender_ir::envvar::var_os("ADAPTIVE_MIN").is_none()
+            && neoblender_ir::envvar::var("CORE_DIFFUSE").as_deref() != Ok("1")
+            && match neoblender_ir::envvar::var("CAUSTICS_ADAPT").as_deref() {
+                Ok("1") => crate::metal_still::short_pilot(spp, neoblender_ir::envvar::var("ADAPTIVE").as_deref().ok())
+                    .is_some(),
+                Ok("2") => {
+                    ctx.sharp_caustics
+                        && (64..=3072).contains(&spp)
+                        && adaptive.is_some()
+                        && neoblender_ir::envvar::var("ADAPTIVE")
+                            .ok()
+                            .and_then(|s| s.parse::<f32>().ok())
+                            .is_some_and(|v| v.is_finite() && v > 0.)
+                }
+                _ => false,
+            };
     let adaptive = adaptive.or_else(|| {
         if !caustic {
             prefix?;
@@ -2685,6 +2697,20 @@ fn render_attempt(
         } else {
             None
         };
+        let eye = if !needs_source_query(cam.eye)
+            && !profile_passes
+            && transport.as_ref().is_some_and(|map| map.fused(&params, spp))
+        {
+            static EYE: OnceLock<Result<Pso, String>> = OnceLock::new();
+            eprintln!("caustic-eye: fused");
+            Some(
+                EYE.get_or_init(|| g.make_plain_pso("caustic_eye"))
+                    .as_ref()
+                    .map_err(Clone::clone)?,
+            )
+        } else {
+            None
+        };
         let wfc = g.wf_common()?;
         let wfs = g.wf_spec(
             has_transparent,
@@ -2755,6 +2781,9 @@ fn render_attempt(
         let ctrl = if let Some(transport) = transport {
             let flags = transport.flag();
             params.guide_mode |= flags;
+            if flags & 2 != 0 && neoblender_ir::envvar::var("CAUSTICS_STRATIFY").as_deref() == Ok("1") {
+                params.guide_mode |= 0x20;
+            }
             if flags == 2 {
                 eprintln!("caustic-single: BSDF only");
                 wf.ctrl.clone()
@@ -2888,7 +2917,31 @@ fn render_attempt(
                 height: 1,
                 depth: 1,
             };
-            for step in 0..max_steps {
+            if let Some(pipeline) = eye {
+                enc.setComputePipelineState(pipeline);
+                unsafe {
+                    enc.setBytes_length_atIndex(params_ptr, params_len, 0);
+                    enc.setBuffer_offset_atIndex(Some(&ctrl), 0, 1);
+                    enc.setAccelerationStructure_atBufferIndex(Some(as_opaque), 2);
+                    for (i, b) in [
+                        b_tris, b_triv, b_mats, b_p2t, b_lights, &g.sobol, &g.tab, &wf.rays, &wf.states, &wf.outs,
+                    ]
+                    .iter()
+                    .enumerate()
+                    {
+                        enc.setBuffer_offset_atIndex(Some(b), 0, i + 3);
+                    }
+                }
+                enc.dispatchThreads_threadsPerThreadgroup(
+                    MTLSize {
+                        width: lanes * params.sample_count as usize,
+                        height: 1,
+                        depth: 1,
+                    },
+                    wf_tg,
+                );
+            }
+            for step in 0..if eye.is_some() { 0 } else { max_steps } {
                 let (q_in, q_out) = if step % 2 == 0 {
                     (&wf.q_a, &wf.q_b)
                 } else {

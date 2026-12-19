@@ -33,6 +33,14 @@ if [[ ! -x "$work/pilot/gpu_bench" ]]; then
     overlay 7315c4e
     build gpu_bench "$work/pilot"
 fi
+# The reference implementation for the second campaign. The original
+# "sharp" archive remains preferred if present. On fresh checkouts use
+# the frozen renderer with NB_RENDER_CORE=0 and NB_CAUSTICS_SHARP=1.
+if [[ ! -x "$work/fdc/gpu_bench" ]]; then
+    mkdir -p "$work/fdc"
+    overlay fdc556b
+    build gpu_bench "$work/fdc"
+fi
 overlay
 build gpu_bench "$work"
 cp bench/caustics/crop.rs "$src/$render/examples/core_bench.rs"
