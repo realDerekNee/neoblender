@@ -163,23 +163,10 @@ pub fn relight(
     Ok((img, names, traced, t.elapsed().as_secs_f64() * 1000.0))
 }
 
-/// Studio shots at large coordinates (millimetre or centimetre units, or anything more than 20 units from the
-/// origin) render on the speed kernel (`NB_RENDER_CORE`), which fixes their Metal streaks; metre-scale shots keep the
-/// classic path, which is faster on them. A value the caller set wins either way.
-pub fn prefer_core_for(scene: &neoblender_ir::Scene) {
-    if scene.environment.grade.is_none() || neoblender_ir::envvar::var_os("RENDER_CORE").is_some() {
-        return;
-    }
-    let far = scene.meshes.iter().any(|(id, m)| {
-        let used = scene.objects.values().any(|o| o.visible && &o.mesh_id == id);
-        used && m.aabb().is_valid() && {
-            let b = m.aabb();
-            [b.min.x, b.min.y, b.min.z, b.max.x, b.max.y, b.max.z]
-                .iter()
-                .any(|v| v.abs() > 20.0)
-        }
-    });
-    if scene.units != neoblender_ir::Units::Meters || far {
+/// The speed kernel (`NB_RENDER_CORE=1`) is the default renderer for every scene, metre or millimetre, unless the
+/// caller set `NB_RENDER_CORE` (`0` keeps the classic path, e.g. for a setting that still retries on the kernel).
+pub fn prefer_core() {
+    if neoblender_ir::envvar::var_os("RENDER_CORE").is_none() {
         std::env::set_var("NB_RENDER_CORE", "1");
     }
 }
