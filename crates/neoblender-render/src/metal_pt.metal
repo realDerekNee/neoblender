@@ -16,12 +16,23 @@ constant uint MAX_GLOSSY = 4;
 constant uint MAX_TRANSMISSION = 12;
 constant uint MAX_TRANSPARENT = 8;
 constant uint MAX_VOLUME = 0;
+#ifndef NB_REF
+#define NB_REF 0
+#endif
+#ifndef NB_UNCLAMPED
+#define NB_UNCLAMPED 0
+#endif
 constant float CLAMP_INDIRECT = 30.0f;
 constant float FILTER_GLOSSY = 1.0f;
 constant float COAT_IOR = 1.5f;
 constant float WEIGHT_CUTOFF = 1e-5f;
 constant uint TAB_RES = 16;
 
+#ifdef NB_INSTANCED
+constant bool FC_HAS_TEXTURE=true;
+constant bool FC_FIXED_LOBES=false;
+constant bool FC_HAS_TRANSMISSION=true;
+#else
 // Compile-time specialization constants: dead-strip transparent intersection_query and volume math when unused.
 constant bool FC_HAS_TRANSPARENT [[function_constant(0)]];
 constant bool FC_HAS_VOLUME [[function_constant(1)]];
@@ -35,6 +46,14 @@ constant bool FC_LIGHTMIX [[function_constant(6)]];
 constant bool FC_GRID [[function_constant(7)]];
 // Keep intersection_query out of ordinary small-scene specializations.
 constant bool FC_SOURCE_QUERY [[function_constant(8)]];
+// Only specialized for opt-in still wavefront shading. Principled has
+// one lobe per kind. Fixed indices let the compiler eliminate unused
+// fields and specialize each evaluation, without changing the mixture.
+constant bool FC_FIXED_LOBES [[function_constant(9)]];
+// Nonzero only when every analytic light is rectangular. Local entries
+// include environment and mesh, which must be checked before lights[idx].
+constant uint FC_RECT_ENTRIES [[function_constant(10)]];
+#endif
 
 struct Params {
     uint width, height, sample_start, sample_count;
@@ -780,6 +799,8 @@ inline float3 glass_energy_multiplier(device const float *tab, float alpha, floa
 #define L_DIFFUSE 0u
 #define L_GLOSSY 1u
 #define L_TRANSMIT 2u
+#define L_STRAIGHT 3u
+#define L_MIRROR 4u
 #ifdef NB_NODES
 #define MAX_LOBES 8
 #define K_THIN 9u
@@ -795,9 +816,12 @@ struct Lobe { uint kind; float alpha; float eta; float sw; float3 n; float3 tint
     float4 axis = float4(0);
     float2 film = float2(0);
     float3 spec = float3(1);
+    bool multiple = true;
 #endif
+    float source_glass_alpha = 0.f;
 };
 struct Closure {
+    device const float *tab;
     Lobe lobes[MAX_LOBES]; uint n; float sw_sum; float3 emission; float3 ng;
 #ifdef NB_NODES
     // Unperturbed shading frame. w = 0 on other paths, +/-1 for correction on/off.
@@ -809,7 +833,8 @@ struct Aov { float3 diff_alb; float3 spec_alb; float3 nsum; float sum_w; float n
 
 inline void push_lobe(thread Closure &c, Lobe l, float3 albedo, float guide_alpha, bool want_aov, thread Aov &aov) {
     if (c.n < MAX_LOBES && l.sw > 0.0f) {
-        c.lobes[c.n] = l;
+        if (FC_FIXED_LOBES) c.lobes[l.kind] = l;
+        else c.lobes[c.n] = l;
         c.n += 1;
         c.sw_sum += l.sw;
         if (want_aov) {
@@ -826,6 +851,16 @@ inline void push_lobe(thread Closure &c, Lobe l, float3 albedo, float guide_alph
             aov.sum_w += l.sw;
         }
     }
+}
+
+// See pathtracer.rs for the normalization and sampling measure.
+inline float layer_reflection(device const float *tab, float alpha, float mu, float eta) {
+    float2 ee = tab_e(tab, alpha, mu);
+    float s = tab_s_ior(tab, alpha, mu, max(eta, 1.f / eta));
+    float single = mix(f0_from_ior(eta), 1.f, s);
+    float f = fresnel_dielectric_fss(eta);
+    float multi = f * ee.y / max(1.f - f * (1.f - ee.y), 1e-6f);
+    return saturate(mix(multi, single, ee.x));
 }
 
 // Directional LTC scale, shear and single-scatter albedo. See sheen_ltc.in.
@@ -845,6 +880,8 @@ inline float3 sheen_ltc(device const float *tab, float mu, float roughness) {
 inline Closure build_closure(device const MatG &m, device const float *tab, float3 base, float rough_in, float coat_roughness, float surface_ior, float3 n, float3 ng,
                              float3 wi, bool backfacing, float blur, bool want_aov, thread Aov &aov, float metal, float3 emission, bool unlit, float3 sheen_n) {
     Closure c;
+    if (FC_FIXED_LOBES) c = Closure{};
+    c.tab = tab;
     c.n = 0; c.sw_sum = 0.0f; c.emission = float3(0); c.ng = ng;
     if (FC_HAS_TEXTURE && unlit) {c.emission=emission;return c;}
     float3 w = float3(1.0f);
@@ -862,15 +899,16 @@ inline Closure build_closure(device const MatG &m, device const float *tab, floa
             w *= 1.f - energy;
         }
     }
-    float coat_w = max(coat_in, 0.0f);
+    float coat_w = NB_REF ? saturate(coat_in) : max(coat_in, 0.0f);
     if (coat_w > WEIGHT_CUTOFF) {
         float3 cn = ensure_valid_specular_reflection(ng, wi, n);
         float cr = clamp(coat_roughness, 0.0f, 1.0f);
         float ca = cr * cr;
         float mu = max(dot(wi, cn), 0.0f);
         float f0 = f0_from_ior(COAT_IOR);
-        float albedo = mix(f0, 1.0f, tab_s_ior(tab, ca, mu, COAT_IOR));
-        float3 em = energy_multiplier(tab, ca, mu, float3(fresnel_dielectric_fss(COAT_IOR)));
+        float albedo = NB_REF ? layer_reflection(tab, ca, mu, COAT_IOR)
+                              : mix(f0, 1.0f, tab_s_ior(tab, ca, mu, COAT_IOR));
+        float3 em = NB_REF ? float3(1.f) : energy_multiplier(tab, ca, mu, float3(fresnel_dielectric_fss(COAT_IOR)));
         float3 cw = w * coat_w;
         Lobe l; l.kind = K_COAT; l.n = cn; l.alpha = max(ca, blur); l.eta = COAT_IOR; l.tint = float3(1);
         l.weight = cw * em; l.sw = avg3(cw) * albedo;
@@ -894,7 +932,7 @@ inline Closure build_closure(device const MatG &m, device const float *tab, floa
     float metallic = clamp(metallic_in, 0.0f, 1.0f);
     if (metallic > WEIGHT_CUTOFF) {
         float3 fss = mix(cb, float3(1.0f), 1.0f / 21.0f);
-        float3 em = energy_multiplier(tab, alpha0, mu, fss);
+        float3 em = NB_REF ? float3(1.f) : energy_multiplier(tab, alpha0, mu, fss);
         float3 mw = w * metallic;
         float s = pow(1.0f - mu, 5.0f);
         float3 alb = mix(cb, float3(1.0f), s);
@@ -915,29 +953,36 @@ inline Closure build_closure(device const MatG &m, device const float *tab, floa
         float3 tw = w * trans;
         float3 tint_t = sqrt(cb);
         float eta = backfacing ? 1.0f / ior : ior;
-        float3 em = glass_energy_multiplier(tab, alpha0, mu, eta, tint_t);
         float refl = mix(f0_from_ior(ior), 1.0f, tab_s_ior(tab, alpha0, mu, max(ior, 1.0f / ior)));
         float alb = refl + (1.0f - refl) * avg3(tint_t);
         Lobe l; l.kind = K_GLASS; l.n = sn; l.alpha = max(alpha0, blur); l.eta = eta; l.tint = tint_t;
-        l.weight = tw * em; l.sw = avg3(tw) * alb;
+        l.source_glass_alpha = alpha0;
+        l.weight = tw; l.sw = avg3(tw) * alb;
         push_lobe(c, l, tw * alb, alpha0, want_aov, aov);
         w *= (1.0f - trans);
     }
 
+    float3 covered = float3(0);
+    if (NB_REF && coat_w > WEIGHT_CUTOFF) {
+        float exposed = (1.f - metallic) * (1.f - trans) * (1.f - coat_w);
+        covered = max(w - exposed, float3(0));
+        w = float3(exposed);
+    }
     if (fabs(ior - 1.0f) > 1e-6f && maxc(w) > 0.0f) {
         float f0 = f0_from_ior(ior);
         float s = tab_s_ior(tab, alpha0, mu, max(ior, 1.0f / ior));
         float albedo = mix(f0, 1.0f, s);
-        float3 em = energy_multiplier(tab, alpha0, mu, float3(fresnel_dielectric_fss(ior)));
+        float3 em = NB_REF ? float3(1.f) : energy_multiplier(tab, alpha0, mu, float3(fresnel_dielectric_fss(ior)));
         // Multiscatter darkening em * E rides on the layer, as Cycles' closure_layer_albedo (pathtracer.rs).
-        float layer = albedo * em.x * tab_e(tab, alpha0, mu).x;
+        float layer = NB_REF ? layer_reflection(tab, alpha0, mu, ior)
+                             : albedo * em.x * tab_e(tab, alpha0, mu).x;
         Lobe l; l.kind = K_SPEC; l.n = sn; l.alpha = max(alpha0, blur); l.eta = ior; l.tint = float3(1);
         l.weight = w * em; l.sw = avg3(w) * layer;
         push_lobe(c, l, w * layer, alpha0, want_aov, aov);
         w = max(w * (1.0f - layer), float3(0));
     }
 
-    float3 dw = max(base, float3(0)) * w;
+    float3 dw = max(base, float3(0)) * (w + covered);
     if (maxc(dw) > 0.0f) {
         Lobe l; l.kind = K_DIFFUSE; l.n = n; l.alpha = 1.0f; l.eta = 1.0f; l.tint = float3(1);
         if(m.flags&64u){ l.kind=K_CONE; l.eta=m.pscale; }
@@ -1074,10 +1119,13 @@ inline float3 legacy_hair_sample(thread const Lobe &l,float3 wi,float2 uv,thread
 
 // returns f*cos in xyz, pdf in w
 inline float4 eval_lobe(thread const Lobe &l, float3 wi, float3 wo, bool geo_trans) {
+    if (NB_REF && l.kind == K_METAL && l.alpha == 0.f) return float4(0);
     float3 n = l.n;
     if (l.kind == K_FIBER) {
         if (l.eta > 1.f) return fiber_eval(l,wi,wo);
+#ifndef NB_INSTANCED
         if ((l.eta < 0.f) != geo_trans) return float4(0);
+#endif
         return legacy_hair_eval(l,wi,wo);
     }
 #ifdef NB_NODES
@@ -1172,6 +1220,7 @@ inline float4 eval_lobe(thread const Lobe &l, float3 wi, float3 wo, bool geo_tra
     bool is_trans = cno < 0.0f;
     if (is_trans != geo_trans) return float4(0);
     float eta = l.eta;
+    if (eta == 1.f) return float4(0); // discrete straight-through only
     float3 hu = is_trans ? -(wo * eta + wi) : (wi + wo);
     float hl = length(hu);
     if (hl <= 1e-12f) return float4(0);
@@ -1220,40 +1269,185 @@ inline float node_bump_visibility(float4 frame, float3 n, float3 wo) {
 }
 #endif
 
+inline float2 residual_energy(device const float *tab, thread const Lobe &l, float mu) {
+    if (!NB_REF && (!FC_HAS_TRANSMISSION || l.kind != K_GLASS)) return float2(0);
+#ifdef NB_NODES
+    if (l.kind == K_GLASS && !l.multiple) return float2(0);
+#endif
+    float alpha = l.kind == K_GLASS ? l.source_glass_alpha : l.alpha;
+    if (l.kind == K_DIFFUSE || l.kind > K_GLASS || alpha <= 1.e-4f || (l.kind == K_GLASS && l.eta == 1.f)) return float2(0);
+    float2 ee = l.kind == K_GLASS ? tab_glass_e(tab, alpha, mu, l.eta) : tab_e(tab, alpha, mu);
+    return max(1.f - ee, float2(0));
+}
+
+inline float exit_layer(thread const Closure &c, uint kind, float3 wo) {
+    if (kind == K_COAT || kind == K_SPEC) return 1.f;
+    float exit = 1.f, mean = 1.f, uncovered = 1.f;
+    for (uint i = 0; i < (FC_FIXED_LOBES ? 2u : c.n); ++i) {
+        uint slot = FC_FIXED_LOBES ? (i == 0u ? K_COAT : K_SPEC) : i;
+        Lobe cover = c.lobes[slot];
+        if (cover.sw <= 0.f) continue;
+        float w;
+        if (cover.kind == K_COAT) {
+            w = cover.weight.x;
+            uncovered = 1.f - w;
+        } else if (cover.kind == K_SPEC && kind == K_DIFFUSE) w = uncovered;
+        else continue;
+        float avg = 0.f;
+        for (uint j = 0; j < 16; ++j) {
+            float mu = sqrt((float(j) + 0.5f) / 16.f);
+            avg += layer_reflection(c.tab, cover.alpha, mu, cover.eta);
+        }
+        exit -= w * layer_reflection(c.tab, cover.alpha, abs(dot(wo, cover.n)), cover.eta);
+        mean -= w * (avg / 16.f);
+    }
+    return max(0.f, exit) / max(mean, 1e-6f);
+}
+
+inline float4 compensated_lobe(thread const Closure &c, thread const Lobe &l, float3 wi, float3 wo, bool trans) {
+    float4 r = eval_lobe(l, wi, wo, trans);
+#ifdef NB_NODES
+    if (c.smooth_ref.w != 0.f && l.kind == K_DIFFUSE && r.w > 0.f &&
+        any(c.smooth_ref.xyz != l.n)) {
+        float visibility = node_bump_visibility(c.smooth_ref, l.n, wo);
+        if (visibility == 0.f) return float4(0);
+        r.xyz *= visibility;
+    }
+#endif
+    float2 loss = residual_energy(c.tab, l, max(dot(l.n, wi), 0.f));
+    float p = min(loss.x, 0.9f);
+    r.w *= 1.f - p;
+    float mu = dot(l.n, wo);
+    if (!trans && mu > 0.f && loss.x > 0.f) {
+        r.w += p * mu * INV_PI_F;
+        float out = residual_energy(c.tab, l, mu).x;
+        float factor = loss.x * out * mu * INV_PI_F / max(loss.y, 1.e-6f);
+        float fresnel = fresnel_dielectric_fss(l.eta);
+        float3 color = float3(fresnel);
+        if (l.kind == K_METAL) color = mix(l.tint, float3(1.f), 1.f / 21.f);
+        if (l.kind == K_GLASS) color = mix(l.tint, float3(1.f), fresnel);
+        float3 ms = color * (1.f - loss.y) / max(1.f - color * loss.y, float3(1.e-6f));
+        r.xyz += l.weight * ms * factor;
+    }
+    if (NB_REF) r.xyz *= exit_layer(c, l.kind, wo);
+    return r;
+}
+
+inline void add_lobe(thread const Lobe &l, float3 wi, float3 wo, bool trans,
+                     thread float3 &f, thread float &pdf) {
+    if (l.sw > 0.f) {
+        float4 r = eval_lobe(l, wi, wo, trans);
+        f += r.xyz;
+        pdf += l.sw * r.w;
+    }
+}
+
 inline float4 eval_closure(thread const Closure &c, float3 wi, float3 wo) {
     bool geo_trans = dot(c.ng, wo) < 0.0f;
     float3 f = float3(0);
     float pdf = 0.0f;
-    for (uint i = 0; i < c.n; i++) {
-        float4 r = eval_lobe(c.lobes[i], wi, wo, geo_trans);
-#ifdef NB_NODES
-        if (c.smooth_ref.w != 0.f && c.lobes[i].kind == K_DIFFUSE && r.w > 0.f &&
-            any(c.smooth_ref.xyz != c.lobes[i].n)) {
-            float visibility = node_bump_visibility(c.smooth_ref, c.lobes[i].n, wo);
-            if (visibility == 0.f) continue;
-            r.xyz *= visibility;
-        }
-#endif
+#if NB_REF
+    for (uint i = 0; i < (FC_FIXED_LOBES ? MAX_LOBES : c.n); ++i) {
+        if (c.lobes[i].sw <= 0.f) continue;
+        float4 r = compensated_lobe(c, c.lobes[i], wi, wo, geo_trans);
         f += r.xyz;
         pdf += c.lobes[i].sw * r.w;
     }
+#else
+    if (FC_FIXED_LOBES) {
+        // Preserve both evaluation and CDF order from build_closure.
+        add_lobe(c.lobes[K_COAT], wi, wo, geo_trans, f, pdf);
+        add_lobe(c.lobes[K_METAL], wi, wo, geo_trans, f, pdf);
+        if (FC_HAS_TRANSMISSION && c.lobes[K_GLASS].sw > 0.f) {
+            float4 r = compensated_lobe(c,c.lobes[K_GLASS],wi,wo,geo_trans);
+            f += r.xyz;
+            pdf += c.lobes[K_GLASS].sw*r.w;
+        }
+        add_lobe(c.lobes[K_SPEC], wi, wo, geo_trans, f, pdf);
+        add_lobe(c.lobes[K_DIFFUSE], wi, wo, geo_trans, f, pdf);
+    } else for (uint i = 0; i < c.n; i++) {
+        float4 r = compensated_lobe(c, c.lobes[i], wi, wo, geo_trans);
+        f += r.xyz;
+        pdf += c.lobes[i].sw * r.w;
+    }
+#endif
     return float4(f, c.sw_sum > 0.0f ? pdf / c.sw_sum : 0.0f);
 }
 
-inline bool sample_closure(thread const Closure &c, float3 wi, float4 u, float3 p, float4 guide, thread float3 &wo, thread float3 &f, thread float &pdf, thread uint &label) {
-    if (c.n == 0 || c.sw_sum <= 0.0f) return false;
-    float target = u.x * c.sw_sum;
+inline Lobe pick_lobe(thread const Closure &c, float target) {
+    if (FC_FIXED_LOBES) {
+        // A rounded target can equal sw_sum. Fall back to the last
+        // non-empty lobe, just as in the packed array.
+        float acc = 0.f;
+        Lobe l = c.lobes[K_COAT];
+        acc += l.sw;
+        if (target < acc) return l;
+        if (c.lobes[K_METAL].sw > 0.f) {
+            l = c.lobes[K_METAL];
+            acc += l.sw;
+            if (target < acc) return l;
+        }
+        if (FC_HAS_TRANSMISSION && c.lobes[K_GLASS].sw > 0.f) {
+            l = c.lobes[K_GLASS];
+            acc += l.sw;
+            if (target < acc) return l;
+        }
+        if (c.lobes[K_SPEC].sw > 0.f) {
+            l = c.lobes[K_SPEC];
+            acc += l.sw;
+            if (target < acc) return l;
+        }
+        return c.lobes[K_DIFFUSE].sw > 0.f ? c.lobes[K_DIFFUSE] : l;
+    }
     float acc = 0.0f;
     uint li = c.n - 1;
     for (uint i = 0; i < c.n; i++) {
         acc += c.lobes[i].sw;
         if (target < acc) { li = i; break; }
     }
-    Lobe l = c.lobes[li];
+    return c.lobes[li];
+}
+
+inline bool sample_closure(thread const Ctx &ctx, thread const Closure &c, float3 wi, float4 u, float3 p, float4 guide, thread float3 &wo, thread float3 &f, thread float &pdf, thread uint &label) {
+    if (c.n == 0 || c.sw_sum <= 0.0f) return false;
+    float target = u.x * c.sw_sum;
+    Lobe l = pick_lobe(c, target);
+    if (NB_REF && l.kind == K_METAL && l.alpha == 0.f) {
+        float cosine = saturate(dot(wi, l.n));
+        wo = 2.f * cosine * l.n - wi;
+        f = l.weight * mix(l.tint, float3(1.f), pow(1.f - cosine, 5.f));
+        pdf = l.sw / c.sw_sum;
+        label = L_MIRROR;
+        return dot(c.ng, wo) > 0.f;
+    }
+    if (FC_HAS_TRANSMISSION && l.kind == K_GLASS && l.eta == 1.f) {
+        wo = -wi;
+        f = l.weight * l.tint;
+        pdf = l.sw / c.sw_sum;
+        label = L_STRAIGHT;
+        return true;
+    }
     float correction = 1.f;
     float3 t, b;
     make_frame(l.n, t, b);
-    if (l.kind == K_FIBER) {
+    float prob = min(residual_energy(c.tab, l, max(dot(l.n, wi), 0.f)).x, 0.9f);
+    if (u.y < prob) {
+        wo = to_world(sample_cos_hemisphere(u.y / prob, u.z), t, b, l.n);
+        label = L_GLOSSY;
+    } else if (l.kind == K_FIBER) {
+#ifdef NB_INSTANCED
+        if(l.eta>1.f&&c.n>1u){
+            // Draw a fiber mode conditioned on the selected closure.
+            float begin=0.f;
+            for(uint slot=0;slot<c.n;slot++){
+                float end=begin+c.lobes[slot].sw;
+                if(target<end||slot+1u==c.n)break;
+                begin=end;
+            }
+            u.x=saturate((target-begin)/l.sw);
+        }
+        wo=l.eta<=1.f ? legacy_hair_sample(l,wi,u.yz,label) : fiber_sample(l,wi,u,label);
+#else
         if (l.eta <= 1.f) {
             // A legacy strand has one closure. Cycles samples the entire
             // reflection distribution, even for azimuthal widths > 0.5.
@@ -1265,6 +1459,7 @@ inline bool sample_closure(thread const Closure &c, float3 wi, float4 u, float3 
             return pdf > 0.f && !is_zero(f);
         }
         wo = fiber_sample(l,wi,u,label);
+#endif
 #ifdef NB_NODES
     } else if(l.kind==K_TOON){
         float z=mix(1.f,cos(min(l.alpha+l.eta,.5f*PI_F)),u.y);
@@ -1293,7 +1488,36 @@ inline bool sample_closure(thread const Closure &c, float3 wi, float4 u, float3 
         // Change only the conditional proposal of the diffuse lobe. The
         // original mixture PDF is still used by MIS and the glossy filter.
         // u.w was unused for diffuse, independent of the lobe choice.
-        if (guide.w<0.f && dot(l.n,guide.xyz)>0.f) {
+        // Mirror-folded area sample. See mirror_proposal in pathtracer.rs.
+        // No shortcuts around intersection, shadows, or the mirror boundary.
+        if (NB_REF && dot(guide.xyz, guide.xyz) > 0.5f) {
+            float3 m = guide.xyz;
+            float3 origin = p + 2.f * (guide.w - dot(m, p)) * m;
+            for (uint i = 0; i < ctx.P->n_lights; ++i) {
+                LightG light = ctx.lights[i];
+                if (light.kind != 0u) continue;
+                float3 v = light.a.xyz - origin, normal = light.d.xyz;
+                float3 a = light.b.xyz, b = light.c.xyz;
+                float lu = light.a.w, lv = light.b.w, height = dot(v, normal);
+                if (lu * lv <= 0.f || abs(height) < 1.e-6f) continue;
+                bool lamp = u.w < 0.5f;
+                if (lamp) {
+                    float3 q = a * (lu * (u.y - 0.5f)) + b * (lv * (u.z - 0.5f));
+                    wo = safe_normalize(reflect(v + q, m));
+                }
+                float cosine = dot(l.n, wo) * INV_PI_F;
+                if (cosine <= 0.f) return false;
+                float3 dir = reflect(wo, m);
+                float d = dot(dir, normal);
+                float dist = d != 0.f ? height / d : 0.f;
+                float3 off = dir * dist - v;
+                bool inside = abs(dot(off, a)) <= lu * 0.5f && abs(dot(off, b)) <= lv * 0.5f;
+                float density = dist > 0.f && (lamp || inside) ? dist * dist / (lu * lv * abs(d)) : 0.f;
+                correction = 2.f * cosine / (cosine + density);
+                break;
+            }
+        }
+        if (!NB_REF && guide.w<0.f && dot(l.n,guide.xyz)>0.f) {
             // Tilt the projected disk using the tangential part of the
             // incident moment. With x along the tilt, p = cos/pi * (1+k*x).
             // Invert the linear density along each disk chord. This
@@ -1312,7 +1536,7 @@ inline bool sample_closure(thread const Closure &c, float3 wi, float4 u, float3 
                 wo += axis*(xp-x)+l.n*(zp-z);
                 correction = 1.f/(1.f+k*xp);
             }
-        } else if (FC_HAS_TRANSMISSION && guide.w>0.f) {
+        } else if (!NB_REF && FC_HAS_TRANSMISSION && guide.w>0.f) {
             float3 delta=guide.xyz-p;
             float d2=max(dot(delta,delta),1.e-12f);
             float3 axis=delta*rsqrt(d2);
@@ -1339,6 +1563,7 @@ inline bool sample_closure(thread const Closure &c, float3 wi, float4 u, float3 
 #ifdef NB_NODES
         if(l.axis.w>0.f){t=l.axis.xyz;b=cross(l.n,t);}
 #endif
+        u.y = (u.y - prob) / (1.f - prob);
         float3 wil = to_local(wi, t, b, l.n);
         if (wil.z <= 0.0f) return false;
         float3 hl = sample_vndf(wil, ggx_alpha(l.alpha), u.y, u.z);
@@ -2509,7 +2734,7 @@ inline float3 add_clamped(thread float3 &L, float3 cc, int bounce_for_clamp) {
     if (!(isfinite(cc.x) && isfinite(cc.y) && isfinite(cc.z))) return float3(0.f);
     if (bounce_for_clamp > 0) {
         float s = fabs(cc.x) + fabs(cc.y) + fabs(cc.z);
-        if (s > CLAMP_INDIRECT) cc *= CLAMP_INDIRECT / s;
+        if (!NB_UNCLAMPED && s > CLAMP_INDIRECT) cc *= CLAMP_INDIRECT / s;
     }
     L += cc;
     return cc;
@@ -2522,7 +2747,7 @@ inline void accumulate(thread const Ctx &c, uint group, thread float3 &L, float3
         if (!all(isfinite(cc))) return;
         float limit = bounce>0 ? c.P->controls.y : c.P->controls.x;
         float sum = dot(abs(cc),float3(1.f));
-        add = (limit>0.f && sum>limit) ? cc * (limit/sum) : cc;
+        add = (!NB_UNCLAMPED && limit>0.f && sum>limit) ? cc * (limit/sum) : cc;
         add *= scale; // average independent estimators after the source clamp
         L += add;
     } else {
@@ -2952,6 +3177,12 @@ inline float vol_eq_pdf(float3 o, float3 d, float t_geo, float3 lp, float t) {
     return big_d / (dt * dist_sq);
 }
 
+// A zero-extinction component passes even at infinite distance.
+inline float3 fog_transmittance(float3 sigma, float distance) {
+    if (isfinite(distance)) return exp(-sigma * distance);
+    return select(float3(0.f), float3(1.f), sigma == 0.f);
+}
+
 inline bool sample_vol_distance(thread const Ctx &c, float3 o, float3 d, float t_geo, float u0, float u1,
                                 thread float &out_t, thread float3 &out_w) {
     constant Params &P = *c.P;
@@ -3363,8 +3594,7 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
                     }
                 }
             }
-            if (!isfinite(t_geo)) return false;
-            float3 tr_geo = exp(-sigma_t * t_geo);
+            float3 tr_geo = fog_transmittance(sigma_t, t_geo);
             if (maxc(tr_geo) <= 1e-8f) return false;
             st.tp *= tr_geo;
         }
@@ -3544,7 +3774,7 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
         if (m.flags & 64u) rough=min(1.f,pow(pow(rough,4.f)+1.f-m.pscale*m.pscale,.25f));
 
         float blur_pdf = (P.limits.w ? P.controls.z : FILTER_GLOSSY) * st.min_ray_pdf;
-        float blur = blur_pdf < 1.0f ? sqrt(1.0f - blur_pdf) * 0.5f : 0.0f;
+        float blur = !NB_REF && blur_pdf < 1.0f ? sqrt(1.0f - blur_pdf) * 0.5f : 0.0f;
 
         Aov aov;
         aov.diff_alb = float3(0); aov.spec_alb = float3(0); aov.nsum = float3(0); aov.sum_w = 0.0f; aov.nonspec_w = 0.0f;
@@ -3795,7 +4025,7 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
                         float3 so = offset_ray(p, dot(ng, ls.dir) >= 0.0f ? ng : -ng);
                         if (fiber) so=fiber_origin(center,tangent,radius,ls.dir);
                         float tmax = isfinite(ls.dist) ? ls.dist * (1.0f - 1e-4f) : INFINITY;
-                        float3 tr_med = has_vol ? (isfinite(ls.dist) ? exp(-sigma_t * ls.dist) : float3(0.0f)) : float3(1.0f);
+                        float3 tr_med = has_vol ? fog_transmittance(sigma_t, ls.dist) : float3(1.0f);
                         if (maxc(tr_med) > 1e-6f) {
                             ShadowWeight vis = shadow_tr(accel, c, p, so, ls.dir, tmax, h.tri, MAX_TRANSPARENT-st.n_transp);
                             if (shadow_max(vis) > 0.0f) {
@@ -3815,8 +4045,8 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
 
         if (direct_only)return false;
         float3 wo, f; float pdf; uint label;
-        float4 proposal = st.camera_ray && incident.w<0.f ? incident : P.glass_guide;
-        if (!sample_closure(cl, wi, u_bsdf, p, proposal, wo, f, pdf, label)) return false;
+        float4 proposal = !NB_REF && st.camera_ray && incident.w<0.f ? incident : P.glass_guide;
+        if (!sample_closure(c, cl, wi, u_bsdf, p, proposal, wo, f, pdf, label)) return false;
         st.tp *= f * (1.0f / pdf);
         if (maxc(st.tp) <= 0.0f || !isfinite(st.tp.x)) return false;
 #ifdef NB_NODES
@@ -3824,13 +4054,13 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
 #endif
         st.bounce += 1;
         if (st.bounce > P.max_bounce) st.terminate_next = true;
-        st.glossy_ray = label == L_GLOSSY;
+        st.glossy_ray = label == L_GLOSSY || label == L_MIRROR;
         if (label == L_DIFFUSE) { st.n_diff += 1; if (st.n_diff > (P.limits.w ? P.limits.x : MAX_DIFFUSE)) st.terminate_next = true; }
-        else if (label == L_GLOSSY) { st.n_gloss += 1; if (st.n_gloss > (P.limits.w ? P.limits.y : MAX_GLOSSY)) st.terminate_next = true; }
+        else if (label == L_GLOSSY || label == L_MIRROR) { st.n_gloss += 1; if (P.limits.w ? st.n_gloss > P.limits.y : (!NB_REF && st.n_gloss > MAX_GLOSSY)) st.terminate_next = true; }
         else { st.n_trans += 1; if (st.n_trans > (P.limits.w ? P.limits.z : MAX_TRANSMISSION)) st.terminate_next = true; }
-        st.mis_pdf = pdf;
+        st.mis_pdf = (label == L_STRAIGHT || label == L_MIRROR) ? 0.f : pdf;
         st.mis_distance = 0.0f;
-        st.min_ray_pdf = min(st.min_ray_pdf, pdf);
+        if (label != L_STRAIGHT && label != L_MIRROR) st.min_ray_pdf = min(st.min_ray_pdf, pdf);
         st.camera_ray = false;
         // At edges keep the existing numerical offset to avoid hitting a
         // neighboring triangle of the same surface due to rounding.
@@ -5251,8 +5481,7 @@ kernel void wf_shade(constant Params &P [[buffer(0)]],
                         }
                     }
                 }
-                if (!isfinite(t_geo)) break;
-                float3 tr_geo = exp(-sigma_t * t_geo);
+                float3 tr_geo = fog_transmittance(sigma_t, t_geo);
                 if (maxc(tr_geo) <= 1e-8f) break;
                 tp *= tr_geo;
             }
@@ -5333,7 +5562,7 @@ kernel void wf_shade(constant Params &P [[buffer(0)]],
             if (backfacing) n = -n;
 
             float blur_pdf = FILTER_GLOSSY * min_ray_pdf;
-            float blur = blur_pdf < 1.0f ? sqrt(1.0f - blur_pdf) * 0.5f : 0.0f;
+            float blur = !NB_REF && blur_pdf < 1.0f ? sqrt(1.0f - blur_pdf) * 0.5f : 0.0f;
 
             Aov aov;
             aov.diff_alb = float3(0); aov.spec_alb = float3(0); aov.nsum = float3(0); aov.sum_w = 0.0f; aov.nonspec_w = 0.0f;
@@ -5389,7 +5618,7 @@ kernel void wf_shade(constant Params &P [[buffer(0)]],
                 if (ls.pdf > 0.0f && !is_zero(ls.le)) {
                     float4 fe = eval_closure(cl, wi, ls.dir);
                     if (!is_zero(fe.xyz)) {
-                        float3 tr_med = has_vol ? (isfinite(ls.dist) ? exp(-sigma_t * ls.dist) : float3(0.0f)) : float3(1.0f);
+                        float3 tr_med = has_vol ? fog_transmittance(sigma_t, ls.dist) : float3(1.0f);
                         if (maxc(tr_med) > 1e-6f) {
                             float w = ls.mis && !direct_only ? power_heuristic(ls.pdf, fe.w) : 1.0f;
                             float3 contrib = tp * tr_med * fe.xyz * ls.le * (w / ls.pdf);
@@ -5409,17 +5638,17 @@ kernel void wf_shade(constant Params &P [[buffer(0)]],
 
             if (direct_only)break;
             float3 wo, f; float pdf; uint label;
-            if (!sample_closure(cl, wi, u_bsdf, p, P.glass_guide, wo, f, pdf, label)) break;
+            if (!sample_closure(c, cl, wi, u_bsdf, p, P.glass_guide, wo, f, pdf, label)) break;
             tp *= f * (1.0f / pdf);
             if (maxc(tp) <= 0.0f || !isfinite(tp.x)) break;
             bounce += 1u;
             if (bounce > P.max_bounce) terminate_next = true;
             if (label == L_DIFFUSE) { n_diff += 1u; if (n_diff > MAX_DIFFUSE) terminate_next = true; }
-            else if (label == L_GLOSSY) { n_gloss += 1u; if (n_gloss > MAX_GLOSSY) terminate_next = true; }
+            else if (label == L_GLOSSY || label == L_MIRROR) { n_gloss += 1u; if (!NB_REF && n_gloss > MAX_GLOSSY) terminate_next = true; }
             else { n_trans += 1u; if (n_trans > MAX_TRANSMISSION) terminate_next = true; }
-            mis_pdf = pdf;
+            mis_pdf = (label == L_STRAIGHT || label == L_MIRROR) ? 0.f : pdf;
             mis_distance = 0.0f;
-            min_ray_pdf = min(min_ray_pdf, pdf);
+            if (label != L_STRAIGHT && label != L_MIRROR) min_ray_pdf = min(min_ray_pdf, pdf);
             camera_ray = false;
             // Use the same exact interior-face/self-exclusion rule as path_step.
             // For near (flag == 1) triangles, cull hits outside the conservative
@@ -5542,7 +5771,7 @@ kernel void wf_shadow(primitive_acceleration_structure accel [[buffer(0)]],
             int bclamp = int(counts & 0xffu);
             if (bclamp > 0) {
                 float s = fabs(cc.x) + fabs(cc.y) + fabs(cc.z);
-                if (s > CLAMP_INDIRECT) cc *= CLAMP_INDIRECT / s;
+                if (!NB_UNCLAMPED && s > CLAMP_INDIRECT) cc *= CLAMP_INDIRECT / s;
             }
             if (FC_HAS_VOLUME) {
                 device float *Lp = (device float *)&outs[pid].L;
