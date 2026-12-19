@@ -5,7 +5,7 @@ description: Ultra-fast, token-efficient headless 3D modeling, animation, and PB
 
 # NeoBlender Agent Skill (`neoblender`)
 
-Prefer the compact DSL for fast native iteration. Existing trusted `import bpy` scripts can use `neoblender bpy script.py --out scene.glb`; pass `--native-only` to require native execution or `--blender-only` to force real Blender. NeoBlender compiles compact declarative DSL into watertight meshes, articulated FK/IK animations, 3ms studio previews, built-in PBR path-traced renders, `.glb`/`.usda`/`.3mf`/`.stl`/`.obj`, AND 100% native `.blend` scenes.
+Prefer the compact DSL. Trusted `import bpy` scripts: `neoblender bpy script.py --out scene.glb` (`--native-only` / `--blender-only`). The DSL compiles to watertight meshes, FK/IK animation, previews, path-traced renders, `.glb`/`.usda`/`.3mf`/`.stl`/`.obj` and native `.blend`.
 
 ## Finished product picture in three calls: `shot(...)`
 
@@ -32,7 +32,9 @@ neoblender eval out/shot.nb --pathtrace out/final.png --quality final -W 1920 -H
    CLI: `--lights sheet.png` shows the light balances of `shot(..., balance=)` from one trace (~1 s):
    `as_lit`, `low_key` (side-lit, mostly black), `edges` (rim-lit outline), `top` (falls off top to
    bottom), `warm`, `cool`. Keep one by adding `balance="top"` to the shot.
-2. Presets: `hero_dark` (black, glossy floor, gradients, edge strips; `fill=1.3` for a cropped close-up),
+2. Presets: `hero_dark` (black, glossy floor, gradients, edge strips), `closeup` (product-page close-up on
+   black: long lens, fills the frame, runs out at the bottom; frame on the body, e.g. a watch case, and let
+   straps or cables run out of frame),
    `hero_light` (white sweep, soft contact shadow; pale subjects get a light grey sweep), `packshot`
    (catalogue: pure white, one clean directional shadow), `float_light` (floating over its shadow),
    `glass_dark` (glass and liquids: black velvet, edges drawn white, liquid backlit), `lineup`
@@ -57,6 +59,9 @@ neoblender eval out/shot.nb --pathtrace out/final.png --quality final -W 1920 -H
      color=#fff, roughness=0.6, image="label.svg")`; art as wide as the circumference, centred.
    - Knurled crown, ribbed cap: a dark core (`space_black`) with 36 ribs standing 0.2 mm proud
      `| array_radial(36, axis="x")` in `stainless_steel`: the dark gaps make the knurl read.
+   - Premium reads thin: glass nearly to the body's edge (a lip of 0.5 mm at most, then the rounded
+     side), screen art edge to edge (black border under 1 mm), every edge bevelled; a strap starts
+     1 mm inside its slot at the body's full width. Thick rims and gaps read as a toy.
 5. GPU: `details.device` in the JSON must be `metal`; `cpu` means a sandbox blocked Metal (Codex's
    workspace-write does: ~1 min per final, not ~3 s). Run renders outside it: escalated permission in
    Codex, or start Codex with `--sandbox danger-full-access`. The daemon refuses sandboxed callers.
@@ -215,7 +220,7 @@ For `.blend` inspection, each action includes `fcurves` with `data_path` and `ar
 7. **Match a Reference Picture by Numbers, Not by Eye**: `nb_observe` `{"mode": "compare", "reference": "photo.png", "view": "cam"}` (CLI `neoblender compare scene.nb --ref photo.png --view cam --out cmp.png --json`) gives the silhouette overlap (IoU, passes at 0.90), edge distances and up to six `GAP`s naming the object, the 3D point and the move that closes it (`OUT`: grow there; `IN`: the model reaches past the picture), plus a picture with both outlines. Put a `cam(...)` at the picture's viewpoint; for orthographic drawings use `view: "front"|"right"|"top"` (scaled onto the model, `align: "fit"`). The reference must be a cut-out PNG or the subject on a plain background; floors and backdrops are left out unless named in `targets`. Outline only, not colour or light.
 
 ## Declared Expectations (`expect`)
-Lint knows nothing about your brief (a bolt hanging 4 mm over its hole is lint-clean). State fits, clearances, sizes and framing from the brief as `expect(kind, ...)` lines: they are checked after the whole script is built (they may name objects defined later), at the timeline start or `frame=`. A failure is reported with what was measured, e.g. `EXPECT FAIL[bolt_*~flange] L26 touch: bolt_1_2~flange: 4.34 mm apart (want touch within 0.10 mm); 4 of 4 fail`; by default this does not stop the build or change the exit status (`--json`: `expect.failed`, `expect.results[].measured`). Only what you declare is checked.
+Lint knows nothing about your brief (a bolt 4 mm over its hole is lint-clean). State fits, sizes and framing as `expect(kind, ...)` lines, checked after the whole script (at the timeline start or `frame=`); a failure reports what was measured, e.g. `EXPECT FAIL[bolt_*~flange] L26 touch: bolt_1_2~flange: 4.34 mm apart (want touch within 0.10 mm)`, without stopping the build (`--json`: `expect.failed`, `expect.results[].measured`).
 
 For delivery, pass `--require-expect` to native CLI `eval` or `require_expect: true` to MCP `nb_eval`. At least one check must exist and all must pass. Failure skips all requested outputs and returns CLI error code `EXPECT` or an MCP tool error. The rejected MCP edit rolls back, including on reset. Lint and post-export read-back are separate diagnostics. Inspect `artifacts[].readback.clean` and `findings` too.
 - Two objects: `expect("touch", a, b)` (gap and overlap <= `tol`) · `expect("gap", a, b, min=0.002, max=0.01)` (`min` defaults to 0; negative allows overlap) · `expect("apart", a, b)` · `expect("inside", a, b)` (in b's solid, or within its bounds without crossing it: cavity, container)
@@ -244,7 +249,7 @@ For delivery, pass `--require-expect` to native CLI `eval` or `require_expect: t
 - Instancing: `inst(proto, at=[(x,y,z),...], rot=[...], scale=[...], mat="gold", prefix="bolt")` (prefix helper prototypes with `_proto = ...` to keep them hidden!). Each `at` is a copy's bottom-center, like `from_pos`: `at=[(x,y,0)]` stands it on the ground.
 - Give copies stable names and an explicit pivot with `inst(_bolt, names=["left","right"], at=[(-1,0,0),(1,0,0)], pivot="origin")`. Each name must be unique and unused. The default pivot is `"bottom"`. Use `"center"` for the bounding box center or `"origin"` to retain the prototype coordinate system. Copies can be referenced by name for animation and edits.
 - Use `rig = empty(pos=(0,0,1))` and `arm = box(1,0.2,0.2) | parent(rig)` for a transform-only parent. `pivot()` is an alias. Static measurements include parent transforms and use vertex bounds on rotation.
-- In a persistent session, `set_material(left, "gold", roughness=0.18)` rebinds just one object, preserving geometry, parent, visibility and animation. The material arguments follow `mat()`. Plain repeated primitives with matching literal parameters and compatible placement operations share mesh storage automatically. Rotations baked with `| rot(...)` keep separate geometry. Use named instances to share those meshes too.
+- `set_material(left, "gold", roughness=0.18)` rebinds one object (arguments as `mat()`), keeping geometry, parent and animation. Repeated identical primitives share mesh storage; `| rot(...)` bakes separate geometry (use named instances to share).
 
 ### Lighting, Environment & Camera
 - `env("studio_softbox"|"overcast"|"sunset"|"night_neon"|"dark_studio"|"solid"|"sky", strength=1.2)`
