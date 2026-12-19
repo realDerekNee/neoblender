@@ -302,7 +302,7 @@ impl SceneSession {
         let ext = sb.max - sb.min;
         let width = (ext.x * right.x).abs() + (ext.y * right.y).abs();
         // Overlapping row: each copy a little to the right and behind the one before (as product line-ups are shot).
-        let pitch = width * 0.78;
+        let pitch = width * 0.55;
         let ids: Vec<String> = if spec.subject.is_empty() {
             ev.object_aabb
                 .keys()
@@ -369,17 +369,43 @@ impl SceneSession {
         let tag = format!("shot_copy:{}", spec.id);
         let mut made = Vec::new();
         for k in 1..spec.copies {
-            let offset = right * (pitch * k as f64) + back * (0.45 * width * k as f64);
+            let offset = right * (pitch * k as f64) + back * (0.5 * width * k as f64);
             let color = spec.colors.get(k as usize - 1).copied();
-            let mut recolored: Option<String> = None;
+            // The colour goes on the main material and on every paint material of the same colour family (a camera
+            // plateau a shade darker than the back stays a shade darker in the new colour).
+            let mut recolored: std::collections::BTreeMap<String, String> = Default::default();
             if let (Some(c), Some(m)) = (color, main.as_ref()) {
                 if let Some(base) = self.scene.materials.get(m).cloned() {
-                    let mid = format!("{m}__shot{k}");
-                    let mut mat = base;
-                    mat.name = mid.clone();
-                    mat.base_color = c;
-                    self.scene.materials.insert(mid.clone(), mat);
-                    recolored = Some(mid);
+                    let lum = |v: [f32; 3]| 0.2126 * v[0] + 0.7152 * v[1] + 0.0722 * v[2];
+                    let chroma = |v: [f32; 3]| {
+                        let t = (v[0] + v[1] + v[2]).max(1e-6);
+                        [v[0] / t, v[1] / t, v[2] / t]
+                    };
+                    let (lm, cm) = (lum(base.base_color).max(1e-6), chroma(base.base_color));
+                    let family: Vec<String> = ids
+                        .iter()
+                        .filter_map(|id| self.scene.objects.get(id).map(|o| o.material_id.clone()))
+                        .collect::<std::collections::BTreeSet<_>>()
+                        .into_iter()
+                        .filter(|mid| {
+                            self.scene.materials.get(mid).is_some_and(|f| {
+                                let r = lum(f.base_color) / lm;
+                                let cf = chroma(f.base_color);
+                                let d = (0..3).map(|i| (cf[i] - cm[i]).abs()).fold(0.0f32, f32::max);
+                                mid == m
+                                    || (f.metallic < 0.5 && f.transmission < 0.5 && (0.4..=2.5).contains(&r) && d < 0.05)
+                            })
+                        })
+                        .collect();
+                    for fid in family {
+                        let Some(mut mat) = self.scene.materials.get(&fid).cloned() else { continue };
+                        let shade = lum(mat.base_color) / lm;
+                        let nid = format!("{fid}__shot{k}");
+                        mat.name = nid.clone();
+                        mat.base_color = c.map(|x| (x * shade).clamp(0.0, 1.0));
+                        self.scene.materials.insert(nid.clone(), mat);
+                        recolored.insert(fid, nid);
+                    }
                 }
             }
             for id in &ids {
@@ -399,10 +425,8 @@ impl SceneSession {
                     t[1] += offset.y;
                     t[2] += offset.z;
                 }
-                if let (Some(mid), Some(main)) = (&recolored, &main) {
-                    if &o.material_id == main {
-                        c.material_id = mid.clone();
-                    }
+                if let Some(nid) = recolored.get(&o.material_id) {
+                    c.material_id = nid.clone();
                 }
                 c.tags.push(tag.clone());
                 made.push(c.id.clone());
@@ -488,9 +512,29 @@ impl SceneSession {
             let mut sb = shot::subject_box(&self.scene, ev, &spec.subject)?;
             // A floating subject's shadow is part of the picture: frame down to the floor under it.
             if spec.preset.floor_drop > 0.0 && spec.backdrop != Backdrop::None {
-                sb.min.z -= spec.preset.floor_drop * (sb.max.z - sb.min.z) * 1.15;
+                // Down to where the shadow sits, not the whole drop: the subject stays large and central.
+                sb.min.z -= spec.preset.floor_drop * (sb.max.z - sb.min.z) * 0.75;
             }
-            let (eye, target) = shot::fit_camera(sb, f);
+            let mut corners: Vec<neoblender_ir::Vec3> = Vec::new();
+            let mut add_box = |b: &neoblender_ir::Aabb| {
+                for i in 0..8 {
+                    corners.push(neoblender_ir::Vec3::new(
+                        if i & 1 == 0 { b.min.x } else { b.max.x },
+                        if i & 2 == 0 { b.min.y } else { b.max.y },
+                        if i & 4 == 0 { b.min.z } else { b.max.z },
+                    ));
+                }
+            };
+            for id in &spec.subject {
+                if let Some(b) = ev.object_aabb.get(id) {
+                    add_box(b);
+                }
+            }
+            // No named parts, or a floating subject whose shadow region joins the framing: the whole box too.
+            if spec.subject.is_empty() || spec.preset.floor_drop > 0.0 {
+                add_box(&sb);
+            }
+            let (eye, target) = shot::fit_camera_points(sb, &corners, f);
             if let Some(c) = self.scene.cameras.iter_mut().find(|c| c.id == spec.camera) {
                 c.position = eye.to_array();
                 c.target = target.to_array();

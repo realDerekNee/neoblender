@@ -177,13 +177,15 @@ pub fn presets() -> &'static [ShotPreset] {
         warm(light("pool", 180.0, 60.0, 3.5, (3.0, 3.0), -1.4), 4200.0),
     ];
     const LINEUP: &[ShotLight] = &[
-        // A row seen from slightly above: a wide scrim on the far side for the gradient on every back, strips for
-        // the outer edges, a top light for the tops.
+        // A row seen from slightly above: a wide scrim on the far side for the gradient on every back, a top light for
+        // the tops, and strips behind on both sides that draw every phone's outline against the black (even a black
+        // one).
         light("key", -35.0, 22.0, 4.5, (8.0, 3.0), 0.0),
-        light("top", 160.0, 70.0, 4.0, (8.0, 3.0), -0.2),
-        light("strip_l", -100.0, 25.0, 4.5, (0.7, 5.0), 0.4),
-        light("strip_r", 105.0, 25.0, 4.5, (0.7, 5.0), 0.2),
-        light("kicker", 25.0, 45.0, 5.0, (3.0, 2.0), -1.4),
+        light("top", 160.0, 70.0, 4.0, (8.0, 3.0), 0.0),
+        light("edge_l", -145.0, 18.0, 3.5, (0.6, 5.0), 1.2),
+        light("edge_r", 150.0, 18.0, 3.5, (0.6, 5.0), 1.0),
+        light("strip_l", -100.0, 25.0, 4.5, (0.7, 5.0), 0.3),
+        light("kicker", 25.0, 45.0, 5.0, (3.0, 2.0), -1.2),
     ];
     const PRODUCT_LOOK: LookSettings = LookSettings {
         vignette: 0.1,
@@ -247,7 +249,7 @@ pub fn presets() -> &'static [ShotPreset] {
                 summary: "product floating over a white sweep, its soft shadow right below, 85 mm near eye level",
                 angle: (24.0, 6.0),
                 lens_mm: 85.0,
-                fill: 0.76,
+                fill: 0.92,
                 dof_blur_px: 1.0,
                 backdrop: Backdrop::Cyc,
                 backdrop_color: [0.85, 0.85, 0.85],
@@ -255,7 +257,7 @@ pub fn presets() -> &'static [ShotPreset] {
                 backdrop_coat: 0.0,
                 backdrop_ior: 1.0,
                 wall_dist: 3.5,
-                floor_drop: 0.25,
+                floor_drop: 0.2,
                 key_irradiance: 3.0,
                 lights: FLOAT_LIGHT,
                 env: EnvPreset::Solid,
@@ -274,7 +276,7 @@ pub fn presets() -> &'static [ShotPreset] {
                 fill: 0.84,
                 dof_blur_px: 1.0,
                 backdrop: Backdrop::Cyc,
-                backdrop_color: [0.003, 0.003, 0.0032],
+                backdrop_color: [0.0, 0.0, 0.0],
                 backdrop_roughness: 1.0,
                 backdrop_coat: 0.0,
                 backdrop_ior: 1.0,
@@ -298,10 +300,10 @@ pub fn presets() -> &'static [ShotPreset] {
                 fill: 1.12,
                 dof_blur_px: 1.0,
                 backdrop: Backdrop::Floor,
-                backdrop_color: [0.004, 0.004, 0.0045],
-                backdrop_roughness: 0.12,
+                backdrop_color: [0.0, 0.0, 0.0],
+                backdrop_roughness: 1.0,
                 backdrop_coat: 0.0,
-                backdrop_ior: 1.5,
+                backdrop_ior: 1.0,
                 wall_dist: 3.0,
                 floor_drop: 0.0,
                 key_irradiance: 3.0,
@@ -412,6 +414,21 @@ pub struct ShotFraming {
 /// Eye and target that frame `subject` as `f` asks (projected box, not a bounding sphere: a tall phone fills a
 /// 16:9 frame's height instead of floating in a sphere's worth of empty space).
 pub fn fit_camera(subject: Aabb, f: &ShotFraming) -> (Vec3, Vec3) {
+    let corners: Vec<Vec3> = (0..8)
+        .map(|i| {
+            Vec3::new(
+                if i & 1 == 0 { subject.min.x } else { subject.max.x },
+                if i & 2 == 0 { subject.min.y } else { subject.max.y },
+                if i & 4 == 0 { subject.min.z } else { subject.max.z },
+            )
+        })
+        .collect();
+    fit_camera_points(subject, &corners, f)
+}
+
+/// [`fit_camera`] on the corners of the subject's parts (each object's own box), so a diagonal row is framed by
+/// what is there, not by the empty corners of the row's overall box; centred horizontally as the camera sees it.
+pub fn fit_camera_points(subject: Aabb, corners: &[Vec3], f: &ShotFraming) -> (Vec3, Vec3) {
     let c = subject.center();
     let (az, el) = (f.azimuth_deg.to_radians(), f.elevation_deg.to_radians());
     let dir = Vec3::new(el.cos() * az.sin(), -el.cos() * az.cos(), el.sin()).normalized();
@@ -427,15 +444,6 @@ pub fn fit_camera(subject: Aabb, f: &ShotFraming) -> (Vec3, Vec3) {
     let up = right.cross(fwd);
     let tx = 36.0 / (2.0 * f.lens_mm.max(1.0));
     let ty = tx / f.aspect.max(0.1);
-    let corners: Vec<Vec3> = (0..8)
-        .map(|i| {
-            Vec3::new(
-                if i & 1 == 0 { subject.min.x } else { subject.max.x },
-                if i & 2 == 0 { subject.min.y } else { subject.max.y },
-                if i & 4 == 0 { subject.min.z } else { subject.max.z },
-            )
-        })
-        .collect();
     let extent = |d: f64| {
         let eye = c + dir * d;
         corners
@@ -471,29 +479,30 @@ pub fn fit_camera(subject: Aabb, f: &ShotFraming) -> (Vec3, Vec3) {
     let top = 1.0 - 2.0 * f.headroom.clamp(0.0, 0.4);
     let bottom = -0.94;
     let mut target = c;
-    for _ in 0..4 {
+    for _ in 0..6 {
         let eye = target + dir * hi;
-        let ys: Vec<f64> = corners
-            .iter()
-            .map(|&p| {
-                let v = p - eye;
-                v.dot(up) / (v.dot(fwd).max(1e-9) * ty)
-            })
-            .collect();
-        let (lo, hi_y) = ys
-            .iter()
-            .fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), &y| (a.min(y), b.max(y)));
+        let (mut xlo, mut xhi, mut lo, mut hi_y) = (f64::INFINITY, f64::NEG_INFINITY, f64::INFINITY, f64::NEG_INFINITY);
+        for &p in corners {
+            let v = p - eye;
+            let z = v.dot(fwd).max(1e-9);
+            let (x, y) = (v.dot(right) / (z * tx), v.dot(up) / (z * ty));
+            xlo = xlo.min(x);
+            xhi = xhi.max(x);
+            lo = lo.min(y);
+            hi_y = hi_y.max(y);
+        }
         let shift = if hi_y - lo <= top - bottom {
             0.5 * (lo + hi_y) - 0.5 * (top + bottom)
         } else {
             hi_y - top
         };
-        if shift.abs() < 1e-4 {
+        let shift_x = 0.5 * (xlo + xhi);
+        if shift.abs() < 1e-4 && shift_x.abs() < 1e-4 {
             break;
         }
-        // NDC y moves by -shift when the camera pans up by shift * depth * ty at the subject's depth.
+        // NDC moves by -shift when the camera pans by shift * depth * t at the subject's depth.
         let depth = (c - eye).dot(fwd).max(1e-9);
-        target = target + up * (shift * depth * ty);
+        target = target + up * (shift * depth * ty) + right * (shift_x * depth * tx);
     }
     (target + dir * hi, target)
 }
@@ -648,7 +657,7 @@ pub fn resolve_shot(scene: &Scene, ev: &EvaluatedFrame, spec: &ShotSpec) -> Resu
                 // (what a product photographer does), so its shading reads against the background.
                 let bc = p.backdrop_color;
                 if luminance(bc) > 0.5 && subject_albedo(scene, &spec.subject, ev) > 0.55 {
-                    [0.42, 0.43, 0.45]
+                    [0.6, 0.605, 0.615]
                 } else {
                     bc
                 }
