@@ -1,6 +1,6 @@
 # First frame and live changes on Apple Silicon
 
-[Round 1 measurements](RESULTS.md)
+[Round 1 measurements](RESULTS.md) · [Round 2 measurements](ROUND2.md)
 
 This is an experimental bridge for the two production demos. The public CLI,
 MCP and the normal path tracer keep their defaults. Use a trusted local work
