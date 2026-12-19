@@ -7,6 +7,14 @@ from paired import collect, prepare, run
 from scenes import generate, FAMILIES, convert, mat, plane, scene
 
 
+def check_regressions(scores, required):
+    if set(scores) != set(required):
+        raise ValueError("missing or extra regression cases")
+    failures = [k for k,r in scores.items() if not r["passed"] or not r["spatial_passed"]]
+    if failures:
+        raise ValueError(f"regression gates failed for {failures}")
+
+
 def regression_cases():
     cases = {}
     for i, family in enumerate(FAMILIES):
@@ -40,10 +48,11 @@ def regression_cases():
 if __name__ == "__main__":
     p = argparse.ArgumentParser()
     p.add_argument("out", type=Path)
-    p.add_argument("--probes", nargs="+", default=["before", "candidate"])
+    p.add_argument("--probes", nargs="+", default=["before", "fixed"])
     p.add_argument("--width", type=int, default=48)
     p.add_argument("--spp", type=int, default=512)
     p.add_argument("--device", default="metal", choices=("metal", "cpu"))
+    p.add_argument("--enforce", action="store_true", help="Require the last probe to pass both gates on every case")
     args = p.parse_args()
     recipes = {k:dict(v,w=args.width,h=args.width,spp=args.spp) for k,v in regression_cases().items()}
     prepare(args.out, recipes)
@@ -52,3 +61,5 @@ if __name__ == "__main__":
         scores = collect(args.out, json.loads((args.out/"recipes.json").read_text()), b)
         for k, r in scores.items():
             print(b, k, r["neo"], r["cycles"], r.get("delta_pct"), r.get("nrmse_pct"))
+    if args.enforce:
+        check_regressions(scores, recipes)

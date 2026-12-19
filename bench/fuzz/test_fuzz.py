@@ -3,11 +3,13 @@ import json
 import tempfile
 from pathlib import Path
 import unittest
-from unittest.mock import patch
 
 from paired import AUDIT, SEEDS, PROFILE, prepare, collect, np
 from scenes import frames, generate, UNITS, NODES
 from reduce import variants, simplify, signature
+from fixtures_fuzz import check_regressions, regression_cases
+from recheck import controls
+from summarize import metrics
 
 
 class GeneratorTests(unittest.TestCase):
@@ -28,6 +30,23 @@ class GeneratorTests(unittest.TestCase):
                     np.testing.assert_allclose(obj["material"]["base_color"], a*(1-t)+b*t)
                 if obj.get("node") == "sss":
                     self.assertEqual(obj["material"]["alpha"], 1.)
+
+    def test_minimal_controls(self):
+        controls_by_name=regression_cases()
+        self.assertEqual(len(controls_by_name),13)
+        self.assertLess(controls_by_name["subpixel"]["lights"][0]["kind"]["size"][0],
+                        controls_by_name["pin"]["lights"][0]["kind"]["size"][0])
+        self.assertEqual(controls()["alloy"]["objects"]["hero"]["material"]["roughness"],.94)
+        for unit in ("meters","millimeters"):
+            v=controls_by_name["mist_"+unit]
+            self.assertAlmostEqual(v["world"]["fog_density"]/v["metres"],.0005)
+        ok=dict(passed=True,spatial_passed=True)
+        check_regressions(dict(case=ok),["case"])
+        for bad in (dict(ok,spatial_passed=False),dict(ok,passed=False)):
+            with self.assertRaises(ValueError):
+                check_regressions(dict(case=bad),["case"])
+        with self.assertRaises(ValueError):
+            check_regressions({},["case"])
 
     def test_shutter(self):
         v = generate(1)
@@ -80,6 +99,26 @@ class AuditTests(unittest.TestCase):
         self.assertTrue(row["passed"] and row["spatial_passed"])
         self.assertEqual(row["spp_per_seed"],64)
 
+    def test_black_film_is_not_an_energy_pass(self):
+        for path in self.dest.glob("*.f32"):
+            np.zeros((8,8,3),"<f4").tofile(path)
+        row=collect(self.out,self.recipes,"trial")["scene"]
+        self.assertFalse(row["passed"] or row["spatial_passed"])
+        self.assertEqual(metrics(row)["status"],"black")
+        self.assertGreater(row["cycles"],0)
+
+    def test_wrong_device(self):
+        p=self.dest/"data.jsonl"
+        p.write_text(p.read_text().replace("metal","cpu"))
+        with self.assertRaises(ValueError):
+            collect(self.out,self.recipes,"trial")
+
+    def test_hdr_bytes(self):
+        self.recipes["scene"]["world"].update(pattern="stripe",hdri_rotation_deg=10.)
+        (self.out/"stripe.hdr").write_bytes(b"wrong")
+        with self.assertRaisesRegex(ValueError,"HDR changed"):
+            collect(self.out,self.recipes,"trial")
+
     def test_nonfinite(self):
         np.full((8,8,3),np.nan,"<f4").tofile(next(self.dest.glob("*.f32")))
         with self.assertRaises(ValueError):
@@ -105,4 +144,5 @@ class AuditTests(unittest.TestCase):
 
 
 if __name__ == "__main__":
+    AUDIT.mkdir(exist_ok=True)
     unittest.main()
