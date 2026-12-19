@@ -45,6 +45,7 @@ struct TriV {
 pub(crate) struct Bvh4 {
     nodes: Vec<Node4>,
     tv: Vec<TriV>,
+    fast: bool,
 }
 
 #[inline(always)]
@@ -79,7 +80,11 @@ impl Bvh4 {
                 Self::collapse(b, 0, &mut nodes);
             }
         }
-        Self { nodes, tv }
+        Self {
+            nodes,
+            tv,
+            fast: crate::renderer_core_enabled(),
+        }
     }
 
     fn set_slot(n: &mut Node4, slot: usize, bn: &crate::bvh::BvhNode, child: u32, count: u32) {
@@ -126,6 +131,42 @@ impl Bvh4 {
         me as u32
     }
 
+    // NEON minNum/maxNum match Rust's f32::{min,max} NaN handling. Pack
+    // the four comparisons into a bit mask with one horizontal reduction.
+    // Keep lane order identical so coplanar hits use the same tie breaking.
+    #[cfg(all(target_arch = "aarch64", target_feature = "neon"))]
+    #[inline(always)]
+    fn neon_slab(n: &Node4, o: [f32; 3], idir: [f32; 3], t_max: f32) -> ([f32; 4], u32) {
+        use std::arch::aarch64::*;
+        // SAFETY: NEON is enabled by cfg. Each load and store touches exactly
+        // one four-element array of the corresponding type, all initialized.
+        unsafe {
+            let mut entry = vdupq_n_f32(0.);
+            let mut exit = vdupq_n_f32(t_max);
+            for a in 0..3 {
+                let org = vdupq_n_f32(o[a]);
+                let inv = vdupq_n_f32(idir[a]);
+                // The sign is constant for the whole ray. Point directly at
+                // the entering/exiting faces instead of sorting products.
+                let (near, far) = if idir[a].is_sign_negative() {
+                    (&n.bmax[a], &n.bmin[a])
+                } else {
+                    (&n.bmin[a], &n.bmax[a])
+                };
+                let l = vmulq_f32(vsubq_f32(vld1q_f32(near.as_ptr()), org), inv);
+                let h = vmulq_f32(vsubq_f32(vld1q_f32(far.as_ptr()), org), inv);
+                entry = vmaxnmq_f32(entry, l);
+                exit = vminnmq_f32(exit, h);
+            }
+            let empty = vceqq_u32(vld1q_u32(n.child.as_ptr()), vdupq_n_u32(EMPTY));
+            let hit = vbicq_u32(vcgeq_f32(exit, entry), empty);
+            let bits = vandq_u32(hit, vld1q_u32([1, 2, 4, 8].as_ptr()));
+            let mut dist = [0.; 4];
+            vst1q_f32(dist.as_mut_ptr(), entry);
+            (dist, vaddvq_u32(bits))
+        }
+    }
+
     /// Slab test of the four child boxes: entry distances and a hit mask.
     #[inline(always)]
     fn test4(n: &Node4, o: [f32; 3], idir: [f32; 3], t_max: f32) -> ([f32; 4], u32) {
@@ -145,6 +186,15 @@ impl Bvh4 {
             mask |= ((t1[i] >= t0[i]) as u32 & (n.child[i] != EMPTY) as u32) << i;
         }
         (t0, mask)
+    }
+
+    #[inline(always)]
+    fn slab<const CORE: bool>(n: &Node4, o: [f32; 3], idir: [f32; 3], t_max: f32) -> ([f32; 4], u32) {
+        #[cfg(all(target_arch = "aarch64", target_feature = "neon"))]
+        if CORE {
+            return Self::neon_slab(n, o, idir, t_max);
+        }
+        Self::test4(n, o, idir, t_max)
     }
 
     /// Möller–Trumbore, same arithmetic as `bvh::intersect_tri`.
@@ -189,6 +239,22 @@ impl Bvh4 {
         o: [f32; 3],
         d: [f32; 3],
         idir: [f32; 3],
+        t_max: f32,
+        skip: u32,
+    ) -> Option<(f32, f32, f32, u32)> {
+        if self.fast {
+            self.intersect_impl::<true>(o, d, idir, t_max, skip)
+        } else {
+            self.intersect_impl::<false>(o, d, idir, t_max, skip)
+        }
+    }
+
+    #[inline]
+    fn intersect_impl<const CORE: bool>(
+        &self,
+        o: [f32; 3],
+        d: [f32; 3],
+        idir: [f32; 3],
         mut t_max: f32,
         skip: u32,
     ) -> Option<(f32, f32, f32, u32)> {
@@ -201,7 +267,7 @@ impl Bvh4 {
         let mut best: Option<(f32, f32, f32, u32)> = None;
         loop {
             let n = &self.nodes[cur as usize];
-            let (tn, mut mask) = Self::test4(n, o, idir, t_max);
+            let (tn, mut mask) = Self::slab::<CORE>(n, o, idir, t_max);
             // leaves first (they shrink t_max), inner children collected for ordered descent
             let mut inner: [(u32, f32); 4] = [(0, 0.0); 4];
             let mut ni = 0usize;
@@ -226,7 +292,25 @@ impl Bvh4 {
                 }
             }
             // descend into the nearest inner child, push the rest far-to-near
-            if ni > 0 {
+            if CORE && ni == 1 {
+                if inner[0].1 <= t_max {
+                    cur = inner[0].0;
+                    continue;
+                }
+            } else if CORE && ni == 2 {
+                // Rattle lone.rt push, specialized to a pair of siblings.
+                // Keep the first identifier on ties to preserve hit order.
+                let near = (inner[1].1 < inner[0].1) as usize;
+                let far = inner[near ^ 1];
+                if far.1 <= t_max {
+                    stack[sp] = MaybeUninit::new(far);
+                    sp += 1;
+                }
+                if inner[near].1 <= t_max {
+                    cur = inner[near].0;
+                    continue;
+                }
+            } else if ni > 0 {
                 let s = &mut inner[..ni];
                 // tiny insertion sort, ascending distance
                 for a in 1..ni {
@@ -277,6 +361,25 @@ impl Bvh4 {
         max_crossings: u32,
         pass: impl Fn(u32, Option<[f32; 2]>) -> f32,
     ) -> f32 {
+        if self.fast {
+            self.transmittance_impl::<true>(o, d, idir, t_max, skip, skip2, max_crossings, pass)
+        } else {
+            self.transmittance_impl::<false>(o, d, idir, t_max, skip, skip2, max_crossings, pass)
+        }
+    }
+
+    #[inline]
+    fn transmittance_impl<const CORE: bool>(
+        &self,
+        o: [f32; 3],
+        d: [f32; 3],
+        idir: [f32; 3],
+        t_max: f32,
+        skip: u32,
+        skip2: u32,
+        max_crossings: u32,
+        pass: impl Fn(u32, Option<[f32; 2]>) -> f32,
+    ) -> f32 {
         if self.nodes.is_empty() {
             return 1.0;
         }
@@ -287,7 +390,7 @@ impl Bvh4 {
         let mut crossings = 0u32;
         loop {
             let n = &self.nodes[cur as usize];
-            let (_, mut mask) = Self::test4(n, o, idir, t_max);
+            let (_, mut mask) = Self::slab::<CORE>(n, o, idir, t_max);
             let mut next = EMPTY;
             while mask != 0 {
                 let i = mask.trailing_zeros() as usize;
@@ -299,11 +402,17 @@ impl Bvh4 {
                         if idx == skip || idx == skip2 {
                             continue;
                         }
-                        let p = pass(idx, None);
+                        // On the core path only near-origin hits need a
+                        // material lookup to distinguish a transparent
+                        // crossing from opaque self-shadowing.
+                        let may_pass = CORE || pass(idx, None) > 0.;
                         // Allow coplanar transparent surfaces (e.g. glass resting directly on a plinth)
                         // to attenuate shadow rays at t ~= 0, while rejecting opaque self-hits.
-                        let tmin = if p > 0.0 { -1e-6 } else { 1e-5 };
-                        if let Some((_, u, v)) = Self::tri(&self.tv[idx as usize], o, d, tmin, t_max) {
+                        let tmin = if may_pass { -1e-6 } else { 1e-5 };
+                        if let Some((t, u, v)) = Self::tri(&self.tv[idx as usize], o, d, tmin, t_max) {
+                            if CORE && t < 1e-5 && pass(idx, None) <= 0. {
+                                continue;
+                            }
                             let p = pass(idx, Some([u, v]));
                             if p <= 0.0 {
                                 return 0.0;
@@ -515,6 +624,47 @@ mod tests {
     }
 
     #[test]
+    fn core_origin_contacts_preserve_alpha_and_skip() {
+        let mut t = soup(1, 19)[0];
+        t.v0 = [0., 0., 0.];
+        t.e1 = [1., 0., 0.];
+        t.e2 = [0., 1., 0.];
+        let mut wide = Bvh4::from_bvh(&Bvh::build_core(vec![t]));
+        let d = [0., -0., -1.];
+        for fast in [false, true] {
+            wide.fast = fast;
+            for height in [0., 1e-6, 0.999e-5, 1e-5, 1.] {
+                for (coarse, sampled) in [(0., 0.), (1., 0.), (1., 0.375), (1., 1.)] {
+                    let run = |skip, skip2, limit| {
+                        wide.transmittance(
+                            [0.25, 0.25, height],
+                            d,
+                            crate::bvh::ray_inverse(d),
+                            2.,
+                            skip,
+                            skip2,
+                            limit,
+                            |_, uv| {
+                                if let Some(coords) = uv {
+                                    assert_eq!(coords, [0.25, 0.25]);
+                                    sampled
+                                } else {
+                                    coarse
+                                }
+                            },
+                        )
+                    };
+                    let ignored = height < 1e-5 && coarse == 0.;
+                    assert_eq!(run(u32::MAX, u32::MAX, 4), if ignored { 1. } else { sampled });
+                    assert_eq!(run(u32::MAX, u32::MAX, 0), if ignored { 1. } else { 0. });
+                    assert_eq!(run(0, u32::MAX, 4), 1.);
+                    assert_eq!(run(u32::MAX, 0, 4), 1.);
+                }
+            }
+        }
+    }
+
+    #[test]
     fn core_parallel_rays_on_slab_faces() {
         let mut t = soup(1, 4)[0];
         for scale in [0.001, 1., 1000.] {
@@ -539,6 +689,83 @@ mod tests {
                         0.
                     );
                     assert!(!b.occluded(o, d, 1e-5, 0.5 * scale));
+                }
+            }
+        }
+    }
+
+    #[cfg(all(target_arch = "aarch64", target_feature = "neon"))]
+    #[test]
+    fn core_neon_slabs_match_portable() {
+        let tree = Bvh::build_core(soup(1024, 991));
+        let wide = Bvh4::from_bvh(&tree);
+        for (i, n) in wide.nodes.iter().enumerate() {
+            for k in 0..128 {
+                let [x, y, z, t] = crate::sampler::Sampler::new(82, i as u32, 21, k).next4();
+                let o = [x * 11. - 5.5, y * 11. - 5.5, 5.75];
+                let d = if k % 2 == 0 {
+                    [0., -0., -1.]
+                } else {
+                    [x - 0.5, y - 0.5, -z]
+                };
+                let inv = crate::bvh::ray_inverse(d);
+                let (got, mask) = Bvh4::neon_slab(n, o, inv, t * 25.);
+                let (want, reference) = Bvh4::test4(n, o, inv, t * 25.);
+                assert_eq!(mask, reference);
+                for lane in 0..4 {
+                    if n.child[lane] != EMPTY {
+                        assert_eq!(got[lane], want[lane]);
+                    }
+                }
+            }
+        }
+    }
+
+    #[cfg(all(target_arch = "aarch64", target_feature = "neon"))]
+    #[test]
+    #[ignore = "timed locally under the shared render lock"]
+    fn core_simd_paired() {
+        for count in [4096usize, 65536] {
+            let tree = Bvh::build_core(soup(count, 422));
+            let mut wide = Bvh4::from_bvh(&tree);
+            for coherent in [true, false] {
+                let rays: Vec<_> = (0..32768)
+                    .map(|k| {
+                        let [x, y, z, w] = crate::sampler::Sampler::new(52, 7, 91, k).next4();
+                        let o = [x * 10. - 5., y * 10. - 5., 6.];
+                        let d = if coherent {
+                            [0., 0., -1.]
+                        } else {
+                            [z - 0.5, w - 0.5, -1.]
+                        };
+                        (o, d, crate::bvh::ray_inverse(d))
+                    })
+                    .collect();
+                let mut expected = None;
+                for step in 0..6 {
+                    for fast in [step % 2 == 0, step % 2 != 0] {
+                        wide.fast = fast;
+                        let start = std::time::Instant::now();
+                        let nearest: Vec<_> = rays
+                            .iter()
+                            .map(|&(o, d, inv)| wide.intersect(o, d, inv, 15., u32::MAX))
+                            .collect();
+                        let near = start.elapsed().as_secs_f64() * 1e3;
+                        let start = std::time::Instant::now();
+                        let shadows: Vec<_> = rays
+                            .iter()
+                            .map(|&(o, d, inv)| wide.transmittance(o, d, inv, 15., u32::MAX, u32::MAX, 8, |_, _| 0.))
+                            .collect();
+                        let shadow = start.elapsed().as_secs_f64() * 1e3;
+                        let result = (nearest, shadows);
+                        assert_eq!(&result, expected.get_or_insert_with(|| result.clone()));
+                        if step > 0 {
+                            println!(
+                                "SIMD {}",
+                                serde_json::json!({"n":count,"rays":rays.len(),"coherent":coherent,"neon":fast,"step":step,"near_ms":near,"shadow_ms":shadow})
+                            );
+                        }
+                    }
                 }
             }
         }

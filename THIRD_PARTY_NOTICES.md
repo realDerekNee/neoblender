@@ -109,3 +109,9 @@ the split, bounded recursion and fork/join planning strategy in
 [fast/src/plan.rt](https://github.com/anthropics/rattle/blob/3237c1496bb7566637d2bacf51c67d8c984d4e56/rattle/examples/ray_tracer/fast/src/plan.rt)
 to Rust, Rayon, full-precision triangles and NeoBlender's binned SAH. The traversal
 retains NeoBlender's BVH4 layout. Rattle proofs do not apply to the modified code.
+
+The optional Rust BVH4 traversal in `crates/neoblender-render/src/bvh4.rs`
+specializes the two-entry distance ordering from
+[fast/src/lone.rt](https://github.com/anthropics/rattle/blob/3237c1496bb7566637d2bacf51c67d8c984d4e56/rattle/examples/ray_tracer/fast/src/lone.rt)
+to sibling nodes, preserving stable ties. Its four-lane Apple Silicon box test
+uses AArch64 NEON intrinsics. The same Apache license and NOTICE above apply.

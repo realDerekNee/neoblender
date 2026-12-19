@@ -42,7 +42,7 @@ fn preview(
 ## 执行路径
 
 - Metal 静帧分开缓存几何和着色缓冲。修改灯和不会改变透明分类的材质时复用加速结构。几何更动时，若两类非索引三角形数量均不变，允许连续 8 次异地 refit。之后重建。设置 `NB_DEBUG=1` 可核对。
-- CPU 回退的 BVH 在互不重叠的图元区间上并行构建，给近轴向射线保守的包围盒。并行规划改写自 [Rattle](https://github.com/anthropics/rattle/blob/3237c1496bb7566637d2bacf51c67d8c984d4e56/rattle/examples/ray_tracer/fast/src/plan.rt)，见 [许可与修改说明](../../THIRD_PARTY_NOTICES.md)。沿用现有四路 SIMD 遍历。没有移植 x86 压缩器和机器指令。原证明不覆盖这份 Rust 代码，自动检查见 [CONTRACT.md](CONTRACT.md)。
+- CPU 回退的 BVH 在互不重叠的图元区间上并行构建，给近轴向射线保守的包围盒。并行规划改写自 [Rattle](https://github.com/anthropics/rattle/blob/3237c1496bb7566637d2bacf51c67d8c984d4e56/rattle/examples/ray_tracer/fast/src/plan.rt)，见 [许可与修改说明](../../THIRD_PARTY_NOTICES.md)。保留四路 BVH 布局。Apple Silicon 路径用 NEON 直接计算四个子包围盒的进入、离开距离和掩码，双子节点按距离稳定排序。阴影查询先检查三角形命中，只有近处接触需要额外查询材质。没有移植 x86 压缩器和机器指令。原证明不覆盖这份 Rust 代码，自动检查见 [CONTRACT.md](CONTRACT.md)。
 - 当选灯分布有 17 到 4096 项时，`NB_CORE_DI=grid` 为每个空间单元预计算一个光源分布，混入 1/16 的全局分布以保留完整支持集。CDF 用 24 位采样精度离散化。保持与 BSDF 命中端互补的原 MIS 权重，单独修正光源估计。其余数量使用原选灯器。设 `off` 关闭新选灯，仍保留 AS 缓存和跳过无面光的相交循环。
 - `ris2`、`ris4`、`ris8` 在一条光线上按重要性重选候选。实验选项 `spatial` 在第一可见表面再合并一个相邻 SIMD 线程的光源编号和权重。只在整个 SIMD 组都活跃时共享。目的像素独立采光面、计算 BSDF 和遮挡，避免复用别处的可见性。实现参考 [ReSTIR DI](https://research.nvidia.com/labs/rtr/publication/bitterli2020spatiotemporal/) 和 [GRIS](https://research.nvidia.com/publication/2022-07_generalized-resampled-importance-sampling-foundations-restir)。没有跨帧历史或 GI 缓存。
 - 可选 `NB_CORE_DI=guided` 或 `guided8` 用粗糙度、金属度和光源张角近似第一交点的镜面高光，分别试 4 或 8 个候选。后续反弹仍使用空间分布。可选 `NB_CORE_GI=glass` 让漫反射有 1/4 概率朝最大光滑折射物体的包围球方向采样，按条件分布比值补偿。只用于测试，有些材质会增加噪点。
@@ -69,3 +69,11 @@ python3 bench/core/score.py "$out"
 `compare_cycles.py` 在私有 socket 导出场景后关闭桥接，分段运行本机 Blender Metal。复测时选新输出目录并重新生成对应的 `target/lanterns.blend`。常驻渲染时间排除保存图片的耗时。Cycles 用第二次单独保存近似扣除写入。raw 诊断记录包含 AOV 写盘，不能用于速度结论。对比图直接拼接各引擎输出。PSNR 和 SSIM 在显示域计算，同时报告独立线性缓冲误差。相同画质要求两个指标都达标，只选实际跑过的档位。
 
 额外测试用 `cargo test --release -p neoblender-render --lib --no-run` 打印出的 test binary，通过 `python3 bench/core/quiet.py <binary> --ignored core_metal_groups_conserve_and_refit` 和 `python3 bench/core/quiet.py <binary> gpu_matches_cpu --test-threads=1` 在锁内运行。
+
+
+在支持 NEON 的 Apple Silicon 上，另测四路遍历。将 `test_bin` 设为上面的 test binary。两侧使用同一棵树，逐条核对交点、图元和遮挡，去掉预热，取五次中位数。
+
+```sh
+python3 bench/core/quiet.py "$test_bin" --ignored core_simd_paired --nocapture --test-threads=1 >target/paired.log
+python3 bench/core/simd.py target/paired.log "$out"
+```
