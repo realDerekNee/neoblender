@@ -1,0 +1,41 @@
+# NeoBlender 渲染内核原型
+
+在固定机位为产品比较 27 种灯光时，含采集和写盘，原版 4.132 秒，原型 0.379 秒，**10.89×**。每张图的 PSNR 和 SSIM 都提高了。普通单帧还没有达到通用 10 倍，收益取决于光源数量、材质和目标画质。
+
+![27 种灯光的逐张参考](round4/compare80.png)
+
+| 任务 | 实测 | 适用范围 |
+|---|---|---|
+| [批量改灯](round4/REPORT.md) | 4131.74 → 379.48 ms，**10.89×** | 一次 80 spp 采集，26 次调整。对照为 27 张 64 spp，双方固定 Metal NN |
+| [65 灯单帧](round2/REPORT.md) | 原版 126.81 → 32.48 ms，**3.90×**。Cycles 191.37 → 32.48 ms，**5.89×** | 原版 32 spp、Cycles 8 spp、原型 6 spp。四个种子，双方参考的四项指标均达标 |
+| [改几何和材质](round1/REPORT.md) | 移动物体 18.22 → 10.07 ms。材质加调灯 18.15 → 7.69 ms | 5.9 万三角形，480 × 270、2 spp，抽查 30 对像素相同 |
+| [玻璃、焦散和刻线](round3/REPORT.md) | 16 spp 预览 44–50 ms，OIDN 高质量 95–102 ms | 后者多用约 50 ms，PSNR 高 0.96–1.59 dB |
+| [毫米场景](round5/REPORT.md) | 耳机原图 1089.51 → 699.57 ms，同种子 CPU 对照 29.30 → 74.36 dB | 960 × 540、128 spp，修复自交导致的地面条纹 |
+
+[多灯与原版](round2/confirm.png) · [同一参考下的 Cycles 对比](round2/cycles_auto.png) · [连续五次改灯](round1/batch.png) · [玻璃和刻线](round3/compare.png) · [耳机地面](round5/product.png)
+
+## 怎样使用
+
+代码在 `explore/renderer-core`，基于 `v0.2-dev` 的 `11d87b0`。开发分支、主检出和原有 PR 均未合并或改写。最终内核为 `4affb04`。第一至第三轮保留各阶段版本数据，第二、四、五轮另列了最终内核复测。
+
+在 CLI、HTTP 或 MCP 服务启动前设 `NB_RENDER_CORE=1` 即可使用普通渲染入口。原型以 Metal 为主。灯组接口从 Rust 的 `render_hdr_grouped` 或随附的交互示例进入。示例在仓库根目录编译后可直接读取一组编辑。
+
+```sh
+cargo build --release -p neoblender-render --example relight_batch
+NB_DENOISER=metal-nn NB_WRITE_EXR=1 target/release/examples/relight_batch bench/core/dial.nb target/relight 640 360 80 bench/core/edits.jsonl
+```
+
+把最后一个参数改成 `-` 即可让 Agent 在同一进程内按行发送 JSON。组名见首行响应，每次编辑都相对最初的采集。可以调整已有灯的强度、颜色、开关、曝光和显示变换。分组缓冲不保留未发光通道的信息，极端增益、移动灯具、修改几何或材质应重新采集。分组只支持 Metal 全帧，最多 8 个自定义组，另有世界和自发光。普通渲染仍可走原入口。启动成本要单算，实测一次分层 EXR 新进程首次采集 1.04 秒。
+
+## 主要实现和边界
+
+- Metal 保留硬件求交，支持复用和 refit。CPU 并行 BVH 构建和四路遍历借鉴 [Rattle](https://github.com/anthropics/rattle/blob/3237c1496bb7566637d2bacf51c67d8c984d4e56/rattle/examples/ray_tracer/fast/src/plan.rt)，保留 LICENSE、NOTICE 和修改说明。26.2 万三角形建树 96.82 → 24.65 ms。NEON 遍历单独收益约 1–4%。没有移植 x86 压缩或把上游的数学证明延伸到 Rust。
+- 密集点光源使用空间概率分布和按高光加权的候选重选。相邻像素复用和玻璃路径引导作为实验开关。未默认复用跨帧历史。20 盏面光源的 64 spp 基本持平，略慢约 1.7%。在 65 灯首轮测试中，32 spp 同时间预算 PSNR 增加 4.88 dB，SSIM 从 0.92965 升至 0.96148。最高档 Cycles 64 spp 的对照未通过。
+- 自动测试核对 BVH 覆盖、遮挡、光源概率、候选重选积分、白炉能量、分组求和与场景缩放。对比超过 52 万条射线时，常规遮挡无分歧。终点恰好压在表面时仍有 1208 条浮点边界差异。独立读回 28 通道 EXR，灯组和与未降噪线性图的最大归一化误差为 5.95 × 10⁻⁷。
+- CPU 常规库测试通过 130 项，5 项标记为手动。另在锁内通过 2 项 Metal 专项和 8 项 CPU/GPU 一致性检查。工作区格式检查及按仓库 CI 参数的 Clippy 通过。CUDA 仅验证无工具链时的编译路径。未租用云端 GPU。
+- 动画批处理曾出现约 44.5 dB 的一致性失败，未查明根因。原版和原型各重复 12 次均通过，另检查 4 帧的追踪、降噪和时间滤波共 12 对图像，像素相同。不能据此判定偶发问题已消失。
+- 同一台 Mac mini M4 Pro，20 核 GPU，常规单帧 640 × 360。计时前先查进程再取共享 shlock，期间和结束时复查，完成即放锁。已检测的竞争和 CPU 回退都作废。原版和原型都遇到过 Metal Hang，限制在途批量和分段生成高采样参考降低了失败成本，仍需检查实际设备。Cycles 使用 Blender 5.3 的 Metal 和 OIDN，跨引擎材质与光源存在转换误差，写盘扣时使用近似值。
+
+后续优先排查 Metal 偶发失败，补充高分辨率真实棚拍、密集焦散和高采样玻璃的盲测，再决定哪些实验选项可默认开启。
+
+[本机复现命令](../../bench/core/README.md) · [性质测试](../../bench/core/CONTRACT.md) · [授权说明](../../THIRD_PARTY_NOTICES.md)

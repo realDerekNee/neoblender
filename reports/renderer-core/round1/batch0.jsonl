@@ -1,0 +1,6 @@
+{"capture_ms":156.178708,"device":"metal","eval_ms":7.288708,"first_ms":202.542041,"full_ms":160.316209,"groups":["emissive","fill","key","rim","world"],"path":"batch0/capture.png","spp":64}
+{"denoiser":"metal-nn","edit_ms":8.113834,"fresh_ms":164.99004200000002,"index":0,"path":"batch0/edit_0.png","trace_ms":0.0,"write_ms":1.5852079999999997}
+{"denoiser":"metal-nn","edit_ms":6.498458,"fresh_ms":163.61616700000002,"index":1,"path":"batch0/edit_1.png","trace_ms":0.0,"write_ms":1.3016669999999992}
+{"denoiser":"metal-nn","edit_ms":6.269959,"fresh_ms":166.887333,"index":2,"path":"batch0/edit_2.png","trace_ms":0.0,"write_ms":0.9990000000000006}
+{"denoiser":"metal-nn","edit_ms":5.716792,"fresh_ms":164.112334,"index":3,"path":"batch0/edit_3.png","trace_ms":0.0,"write_ms":0.9877920000000007}
+{"denoiser":"metal-nn","edit_ms":6.673125000000001,"fresh_ms":164.19704099999998,"index":4,"path":"batch0/edit_4.png","trace_ms":0.0,"write_ms":1.280958}

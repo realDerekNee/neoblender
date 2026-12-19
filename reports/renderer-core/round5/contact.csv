@@ -1,0 +1,7 @@
+scene,base_ms,core_ms,pixels_changed,max_255,db,ssim
+alpha-contact,121.994,104.925,0,0,160.0,1.0
+alpha-gap,99.644,98.555,0,0,160.0,1.0
+alpha-microgap-10um,97.961,97.287,0,0,160.0,1.0
+physical-contact,97.881,96.339,0,0,160.0,1.0
+physical-gap,95.017,96.205,0,0,160.0,1.0
+physical-microgap-10um,96.575,96.567,0,0,160.0,1.0
