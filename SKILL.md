@@ -55,7 +55,8 @@ neoblender eval out/shot.nb --pathtrace out/final.png --quality final -W 1920 -H
      emission_strength=2.5)`, the SVG shaped like the glass on black. Products sell with the screen on.
    - Label: a 0.15 mm tube just outside the bottle (`revolve` a thin rectangle) `| material("paper",
      color=#fff, roughness=0.6, image="label.svg")`; art as wide as the circumference, centred.
-   - Knurled crown, ribbed cap: thin ribs `| array_radial(40, axis="x")` in `stainless_steel`.
+   - Knurled crown, ribbed cap: a dark core (`space_black`) with 36 ribs standing 0.2 mm proud
+     `| array_radial(36, axis="x")` in `stainless_steel`: the dark gaps make the knurl read.
 5. GPU: `details.device` in the JSON must be `metal`; `cpu` means a sandbox blocked Metal (Codex's
    workspace-write does: ~1 min per final, not ~3 s). Run renders outside it: escalated permission in
    Codex, or start Codex with `--sandbox danger-full-access`. The daemon refuses sandboxed callers.

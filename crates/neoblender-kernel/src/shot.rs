@@ -85,6 +85,9 @@ pub struct ShotPreset {
     pub backdrop_coat: f32,
     /// Backdrop IOR: 1.5 reflects like acrylic or paper; 1.0 has no specular at all (black velvet).
     pub backdrop_ior: f32,
+    /// Backdrop self-light (a lightbox sweep): keeps a white sweep pure white with lights low enough that white
+    /// products keep their shading; shadows on it lighten by as much. 0 = an ordinary backdrop.
+    pub backdrop_glow: f32,
     /// Room below the subject the framing keeps, as a fraction of its height (a reflection on a glossy floor).
     pub frame_below: f64,
     /// Wall distance behind the subject's center (radii) and the floor's drop below the subject's lowest point
@@ -254,6 +257,7 @@ pub fn presets() -> &'static [ShotPreset] {
                 backdrop_roughness: 0.12,
                 backdrop_coat: 0.0,
                 backdrop_ior: 1.5,
+                backdrop_glow: 0.0,
                 frame_below: 0.0,
                 wall_dist: 3.0,
                 floor_drop: 0.0,
@@ -279,6 +283,7 @@ pub fn presets() -> &'static [ShotPreset] {
                 backdrop_roughness: 0.9,
                 backdrop_coat: 0.0,
                 backdrop_ior: 1.0,
+                backdrop_glow: 0.0,
                 frame_below: 0.0,
                 wall_dist: 3.5,
                 floor_drop: 0.0,
@@ -305,10 +310,12 @@ pub fn presets() -> &'static [ShotPreset] {
                 backdrop_roughness: 1.0,
                 backdrop_coat: 0.0,
                 backdrop_ior: 1.0,
+                // A lightbox sweep: lights 0.6 stop lower so white plastics keep their shading, the sweep stays white.
+                backdrop_glow: 0.15,
                 frame_below: 0.0,
                 wall_dist: 4.0,
                 floor_drop: 0.0,
-                key_irradiance: 3.0,
+                key_irradiance: 2.0,
                 lights: PACKSHOT,
                 // A white world from the open front evens the wall out with the floor.
                 env: EnvPreset::Solid,
@@ -332,6 +339,7 @@ pub fn presets() -> &'static [ShotPreset] {
                 backdrop_roughness: 0.9,
                 backdrop_coat: 0.0,
                 backdrop_ior: 1.0,
+                backdrop_glow: 0.0,
                 frame_below: 0.0,
                 wall_dist: 3.5,
                 floor_drop: 0.2,
@@ -357,6 +365,7 @@ pub fn presets() -> &'static [ShotPreset] {
                 backdrop_roughness: 0.07,
                 backdrop_coat: 0.0,
                 backdrop_ior: 1.5,
+                backdrop_glow: 0.0,
                 frame_below: 0.35,
                 wall_dist: 3.5,
                 floor_drop: 0.0,
@@ -382,6 +391,7 @@ pub fn presets() -> &'static [ShotPreset] {
                 backdrop_roughness: 1.0,
                 backdrop_coat: 0.0,
                 backdrop_ior: 1.0,
+                backdrop_glow: 0.0,
                 frame_below: 0.0,
                 wall_dist: 3.0,
                 floor_drop: 0.0,
@@ -407,6 +417,7 @@ pub fn presets() -> &'static [ShotPreset] {
                 backdrop_roughness: 0.7,
                 backdrop_coat: 0.0,
                 backdrop_ior: 1.5,
+                backdrop_glow: 0.0,
                 frame_below: 0.0,
                 wall_dist: 3.0,
                 floor_drop: 0.0,
@@ -923,6 +934,10 @@ pub fn resolve_shot(scene: &Scene, ev: &EvaluatedFrame, spec: &ShotSpec) -> Resu
             mat.metallic = 0.0;
             mat.clearcoat = p.backdrop_coat;
             mat.ior = p.backdrop_ior;
+            if p.backdrop_glow > 0.0 {
+                mat.emission = [1.0; 3];
+                mat.emission_strength = p.backdrop_glow;
+            }
             Some((mesh, mat))
         }
     };
