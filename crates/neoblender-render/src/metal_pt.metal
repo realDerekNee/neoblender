@@ -4485,3 +4485,35 @@ kernel void adaptive_dilate(constant Params &P [[buffer(0)]],device const uint *
         if(stay) indices[base+off]=gid.y*P.width+gid.x;
     }
 }
+
+
+// Optional last pass on the opaque, full-frame OIDN result. Average only
+// where albedo and normal agree across a nine-pixel footprint. Illuminate
+// a plane with a sharp reflection and the local variance suppresses the
+// contribution. No guide or colour output from a previous frame is used.
+kernel void still_smooth_plane(device const packed_float3 *color [[buffer(0)]],
+                               device const packed_float3 *albedo [[buffer(1)]],
+                               device const packed_float3 *normal [[buffer(2)]],
+                               constant uint2 &size [[buffer(3)]],
+                               device packed_float3 *dst [[buffer(4)]],
+                               uint2 p [[thread_position_in_grid]]) {
+    uint i = p.y * size.x + p.x;
+    float3 c = color[i], a = albedo[i], n = normal[i];
+    dst[i] = packed_float3(c);
+    if (any(p < 4u) || any(p + 4u >= size)) return;
+    float3 sum = 0.f, sq = 0.f;
+    for (uint y = p.y - 4u; y <= p.y + 4u; y += 2u) {
+        for (uint x = p.x - 4u; x <= p.x + 4u; x += 2u) {
+            uint j = y * size.x + x;
+            float3 da = float3(albedo[j]) - a, dn = float3(normal[j]) - n;
+            if (dot(da,da) > 1e-5f || dot(dn,dn) > 1e-5f) return;
+            float3 diff = float3(color[j]) - c;
+            sum += diff;
+            sq += diff * diff;
+        }
+    }
+    float3 mean = sum * 0.04f;
+    float sigma = maxc(abs(c)) * 0.065f + 0.0003f;
+    float r = maxc(max(sq * 0.04f - mean * mean, 0.f)) / (sigma * sigma);
+    dst[i] = packed_float3(c + mean / (1.f + r*r));
+}

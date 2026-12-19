@@ -1729,6 +1729,103 @@ fn gpu() -> Result<&'static Gpu, String> {
     G.get_or_init(init).as_ref().map_err(|e| e.clone())
 }
 
+/// Apply the optional residual filter after OIDN. Keep the denoised
+/// buffer intact until the command succeeds, including on device errors.
+pub(crate) fn smooth_plane(
+    w: u32,
+    h: u32,
+    color: &mut [[f32; 3]],
+    albedo: &[[f32; 3]],
+    normal: &[[f32; 3]],
+) -> Result<(), String> {
+    let len = w.checked_mul(h).ok_or("invalid film size")? as usize;
+    if len == 0 || len != color.len() || len != albedo.len() || len != normal.len() {
+        return Err("invalid guide dimensions".into());
+    }
+    if w < 9 || h < 9 {
+        return Ok(());
+    }
+    objc2::rc::autoreleasepool(|_| {
+        let g = gpu()?;
+        static FILTER: OnceLock<Result<Pso, String>> = OnceLock::new();
+        let pso = FILTER
+            .get_or_init(|| g.make_plain_pso("still_smooth_plane"))
+            .as_ref()
+            .map_err(|e| e.clone())?;
+        let src = buf_with(&g.dev, color).ok_or("residual input")?;
+        let a = buf_with(&g.dev, albedo).ok_or("residual albedo")?;
+        let n = buf_with(&g.dev, normal).ok_or("residual normals")?;
+        let dim = buf_with(&g.dev, &[w, h]).ok_or("residual size")?;
+        let dst = g
+            .dev
+            .newBufferWithLength_options(std::mem::size_of_val(color), MTLResourceOptions::StorageModeShared)
+            .ok_or("residual output")?;
+        let cb = g.queue.commandBuffer().ok_or("residual command")?;
+        cb.setLabel(Some(&NSString::from_str("still smooth plane")));
+        let enc = cb.computeCommandEncoder().ok_or("residual encoder")?;
+        enc.setComputePipelineState(pso);
+        for (i, b) in [&src, &a, &n, &dim, &dst].into_iter().enumerate() {
+            // SAFETY: each buffer has the layout of the argument at this
+            // index. packed_float3 has the same 12-byte stride as [f32; 3].
+            unsafe {
+                enc.setBuffer_offset_atIndex(Some(b), 0, i);
+            }
+        }
+        enc.dispatchThreads_threadsPerThreadgroup(
+            MTLSize {
+                width: w as usize,
+                height: h as usize,
+                depth: 1,
+            },
+            MTLSize {
+                width: 16,
+                height: 8,
+                depth: 1,
+            },
+        );
+        enc.endEncoding();
+        cb.commit();
+        cb.waitUntilCompleted();
+        if cb.status() != MTLCommandBufferStatus::Completed {
+            return Err(format!("residual filter failed: {:?}", cb.error()));
+        }
+        // SAFETY: one write per dispatched pixel, including borders and
+        // rejected patches. The command completed and the allocation is shared.
+        let result = unsafe { std::slice::from_raw_parts(dst.contents().as_ptr() as *const [f32; 3], len) };
+        color.copy_from_slice(result);
+        Ok(())
+    })
+}
+
+#[test]
+#[ignore = "requires an idle Metal ray-tracing GPU"]
+fn core_metal_plane_filter() {
+    let (w, h) = (23, 17);
+    let n = (w * h) as usize;
+    let i = 8 * w as usize + 11;
+    let guides = vec![[0.; 3]; n];
+    let mut src = vec![[0.25; 3]; n];
+    smooth_plane(w, h, &mut src, &guides, &guides).unwrap();
+    assert_eq!(src, vec![[0.25; 3]; n]);
+    src[i][0] += 0.001;
+    src[2][2] = 1.;
+    let mut clean = src.clone();
+    smooth_plane(w, h, &mut clean, &guides, &guides).unwrap();
+    assert!(clean[i][0] < 0.2501 && clean[i][0] >= 0.25);
+    assert_eq!(clean[2], src[2]);
+    let mut edge = guides.clone();
+    edge[i - 2] = [1., 0., 0.];
+    for (a, b) in [(&edge, &guides), (&guides, &edge)] {
+        let mut test = src.clone();
+        smooth_plane(w, h, &mut test, a, b).unwrap();
+        assert_eq!(test[i], src[i]);
+    }
+    assert!(smooth_plane(w, h, &mut src, &guides[1..], &guides).is_err());
+    src[i][0] = 25.;
+    smooth_plane(w, h, &mut src, &guides, &guides).unwrap();
+    assert!(src[i][0] > 24.);
+}
+
 /// The tracer's device and command queue, shared with the Metal denoiser (`metal_nn`).
 pub(crate) fn device_queue() -> Result<
     (

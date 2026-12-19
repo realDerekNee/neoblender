@@ -284,6 +284,7 @@ fn gpu_device() -> Option<&'static Mutex<Device>> {
 enum Guides {
     Noisy,
     Prefilter,
+    BalancedPrefilter,
     Clean,
 }
 /// (width, height, quality, guide policy, albedo, normal, fixed input scale as f32 bits)
@@ -415,7 +416,7 @@ impl Plan {
                     (api.oidnSetFilterInt)(f, c_quality.as_ptr(), quality);
                 }
             };
-            if guides == Guides::Prefilter {
+            if matches!(guides, Guides::Prefilter | Guides::BalancedPrefilter) {
                 for (name, buf) in [(&c_albedo, plan.albedo), (&c_normal, plan.normal)] {
                     let Some(buf) = buf else { continue };
                     let f = (api.oidnNewFilter)(dev, c_rt.as_ptr());
@@ -425,7 +426,13 @@ impl Plan {
                     plan.filters.push(f);
                     (api.oidnSetFilterImage)(f, name.as_ptr(), buf, OIDN_FORMAT_FLOAT3, w, h, 0, 0, 0);
                     (api.oidnSetFilterImage)(f, c_output.as_ptr(), buf, OIDN_FORMAT_FLOAT3, w, h, 0, 0, 0);
-                    set_quality(f);
+                    if guides == Guides::BalancedPrefilter {
+                        // Only the two auxiliary RT filters use OIDN balanced.
+                        // The colour network keeps the request's quality.
+                        (api.oidnSetFilterInt)(f, c_quality.as_ptr(), 5);
+                    } else {
+                        set_quality(f);
+                    }
                     (api.oidnCommitFilter)(f);
                 }
             }
@@ -667,14 +674,22 @@ pub(crate) fn denoise_scaled(
     // filter once, without changing the device of any other request.
     if matches!(
         policy,
-        OidnDevice::Edit | OidnDevice::PreferMetal | OidnDevice::PreferMetalCleanGuides
+        OidnDevice::Edit
+            | OidnDevice::PreferMetal
+            | OidnDevice::PreferMetalCleanGuides
+            | OidnDevice::PreferMetalPlane
+            | OidnDevice::PreferMetalBalancedGuides
     ) && neoblender_ir::envvar::var_os("OIDN_DEVICE").is_none()
     {
         if let Some(gd) = gpu_device() {
             if let Ok(mut g) = gd.lock() {
                 let mut gpu_key = key;
-                if policy == OidnDevice::PreferMetalCleanGuides && quality && albedo.is_some() && normal.is_some() {
-                    gpu_key.3 = Guides::Clean;
+                if quality && albedo.is_some() && normal.is_some() {
+                    gpu_key.3 = match policy {
+                        OidnDevice::PreferMetalCleanGuides | OidnDevice::PreferMetalPlane => Guides::Clean,
+                        OidnDevice::PreferMetalBalancedGuides => Guides::BalancedPrefilter,
+                        _ => key.3,
+                    };
                 }
                 if let Some(out) = unsafe { run(&mut g, policy == OidnDevice::Edit, gpu_key, color, albedo, normal) } {
                     return Some((out, "metal"));

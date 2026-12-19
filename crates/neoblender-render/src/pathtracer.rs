@@ -4461,32 +4461,45 @@ pub(crate) enum OidnDevice {
     Assist,
     PreferMetal,
     PreferMetalCleanGuides,
+    PreferMetalPlane,
+    PreferMetalBalancedGuides,
     Edit,
 }
 
-// Only full-quality stills on the optional Metal backend reach here.
-// Never claim clean guides for glass or override explicit OIDN controls.
-fn still_guide_policy(transmission: bool, spp: u32, mode: Option<&str>, explicit: bool) -> OidnDevice {
-    if !transmission && spp >= 64 && mode == Some("clean") && !explicit {
-        OidnDevice::PreferMetalCleanGuides
-    } else {
-        OidnDevice::PreferMetal
+// Only opt-in, high-quality Metal stills select these guide policies.
+// Let explicit controls and low sample counts keep the existing plan.
+fn still_guide_policy(transmission: bool, spp: u32, mode: Option<&str>, explicit: bool, full: bool) -> OidnDevice {
+    if explicit || spp < 64 {
+        return OidnDevice::PreferMetal;
+    }
+    match (mode, transmission) {
+        (Some("clean"), false) => OidnDevice::PreferMetalCleanGuides,
+        (Some("selective"), false) if full => OidnDevice::PreferMetalPlane,
+        (Some("selective"), true) if full && spp >= 128 => OidnDevice::PreferMetalBalancedGuides,
+        _ => OidnDevice::PreferMetal,
     }
 }
 
 #[test]
-fn clean_guides_require_opaque_stills_and_explicit_opt_in() {
-    for has_glass in [true, false] {
-        for n in [1, 63, 64, 128, 8192] {
-            for mode in [None, Some("full"), Some("clean"), Some("unknown")] {
-                for explicit in [true, false] {
-                    let policy = still_guide_policy(has_glass, n, mode, explicit);
-                    let clean = policy == OidnDevice::PreferMetalCleanGuides;
-                    if has_glass || explicit || n < 64 || mode != Some("clean") {
-                        assert_eq!(policy, OidnDevice::PreferMetal);
-                    } else {
-                        assert!(clean);
-                    }
+fn still_guides_require_opt_in_and_respect_explicit_controls() {
+    use OidnDevice::*;
+    for glass in [true, false] {
+        for n in [1, 63, 64, 127, 128, 8192] {
+            for mode in [None, Some("full"), Some("clean"), Some("selective"), Some("unknown")] {
+                for full in [true, false] {
+                    assert_eq!(still_guide_policy(glass, n, mode, true, full), PreferMetal);
+                    let policy = still_guide_policy(glass, n, mode, false, full);
+                    let eligible = mode == Some("selective") && n >= 64 && full;
+                    assert_eq!(
+                        policy == PreferMetalCleanGuides,
+                        mode == Some("clean") && !glass && n >= 64
+                    );
+                    assert_eq!(policy == PreferMetalBalancedGuides, eligible && glass && n >= 128);
+                    assert_eq!(policy == PreferMetalPlane, eligible && !glass);
+                    assert!(matches!(
+                        policy,
+                        PreferMetal | PreferMetalCleanGuides | PreferMetalPlane | PreferMetalBalancedGuides
+                    ));
                 }
             }
         }
@@ -4572,6 +4585,7 @@ fn finish_hdr(
                     neoblender_ir::envvar::var("CORE_AUX").as_deref().ok(),
                     neoblender_ir::envvar::var_os("OIDN_PREFILTER").is_some()
                         || neoblender_ir::envvar::var_os("OIDN_DEVICE").is_some(),
+                    win.w == win.film_w && win.h == win.film_h,
                 )
             } else if device != "metal" || spp <= GPU_DENOISE_MAX_SPP {
                 OidnDevice::Assist
@@ -4603,6 +4617,16 @@ fn finish_hdr(
                     opts.denoise_scale
                         .unwrap_or_else(|| crate::denoiser::oidn_autoexposure(wu, h as usize, &color)),
                 );
+                #[cfg(target_os = "macos")]
+                let v = if policy == OidnDevice::PreferMetalPlane && on == "metal" {
+                    let mut v = v;
+                    if let Err(e) = crate::metal_pt::smooth_plane(w, h, &mut v, &albedo, &normal) {
+                        eprintln!("nb: {e}, preserving original OIDN output");
+                    }
+                    v
+                } else {
+                    v
+                };
                 out = Some(v);
             }
         }
