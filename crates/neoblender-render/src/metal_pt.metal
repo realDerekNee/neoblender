@@ -4225,6 +4225,15 @@ inline float3 film_beam(constant Params &P,float2 uv) {
     return safe_normalize(P.fwd.xyz+P.right.xyz*((2.f*uv.x-1.f)*P.half_w)
                            +P.up.xyz*((1.f-2.f*uv.y)*P.half_h));
 }
+// Thin horizontal and vertical boundaries alias when every row has the
+// same abscissas. Stagger rows and columns with a mirrored 4-point pattern.
+// The classifier and the actual light path must hit the identical subcell.
+inline float2 probe_location(int2 pixel,uint mode){
+    float2 center=float2(pixel)+.5f;
+    if(!(mode&16777216u))return center;
+    const float rank[4]={-.125f,.375f,-.375f,.125f};
+    return center+float2(rank[pixel.y&3],-rank[pixel.x&3]);
+}
 inline uint sheet_id(thread const Ctx &c,HitG h){
     if(!h.hit)return 0u;
     TriG tri=c.tris[h.tri];
@@ -4252,7 +4261,7 @@ kernel void transport_visibility(primitive_acceleration_structure accel [[buffer
     Accels A;
     A.opaque=accel; A.transp=taccel;
     uint2 pixel=film_px(P,gid);
-    float3 d=film_beam(P,(float2(pixel)+.5f)/film_size(P));
+    float3 d=film_beam(P,probe_location(int2(pixel),P.guide_mode)/film_size(P));
     HitG first=closest_hit_hw(A,c,P.eye.xyz,d);
     uint id=sheet_id(c,first);
     bool polished=false;
@@ -4351,7 +4360,7 @@ inline Layers optical_layers(constant Params &P,constant FootprintFilter &F,
             int dx=start.x+x*step.x;
             uint region=uint(grid[scan+clamp(dx,0,dims.x-1)]!=key);
             if(target[region]<0.f)continue;
-            result.pos[region]=(float2(dx,py)+.5f)/float(axis);
+            result.pos[region]=probe_location(int2(dx,py),P.guide_mode)/float(axis);
             target[region]-=F.mass[x]*wy;
         }
     }

@@ -34,6 +34,7 @@ const ENDPOINT: u32 = 1 << 18;
 const UNCONDITIONED: u32 = 1 << 19;
 const TIGHT: u32 = 1 << 20;
 const APPORTION: u32 = 1 << 22;
+const STAGGER: u32 = 1 << 24;
 const FINE: u32 = 1 << 23;
 const LEAN: u32 = 1 << 21;
 const JOINED: u32 = OPTICAL | DIRECTIONAL | ENDPOINT;
@@ -83,6 +84,9 @@ impl Options {
             "lean" => JOINED | LEAN,
             "mass" => JOINED | APPORTION,
             "fine" => JOINED | APPORTION | FINE,
+            "stagger" => JOINED | APPORTION | STAGGER,
+            "stagger6" => JOINED | APPORTION | STAGGER | FINE,
+            "light6" => JOINED | APPORTION | STAGGER | FINE | LEAN,
             "strict" => JOINED | TIGHT,
             "unweighted" => OPTICAL | DIRECTIONAL | UNCONDITIONED,
             "contact2" => JOINED | COARSE,
@@ -396,6 +400,9 @@ mod tests {
             ("lean", 2466935),
             ("mass", 4564087),
             ("fine", 12952695),
+            ("stagger", 21341303),
+            ("stagger6", 29729911),
+            ("light6", 31827063),
         ] {
             let options = Options::parse(&format!("8,{name}"), 8).unwrap();
             assert_eq!(options.mode, value);
