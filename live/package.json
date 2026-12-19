@@ -1,0 +1,14 @@
+{
+  "name": "neoblender-live",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "relay": "bun relay.ts",
+    "build": "bun build.ts",
+    "duo": "bun agent-duo.ts"
+  },
+  "dependencies": {
+    "fflate": "0.8.2",
+    "three": "0.187.0"
+  }
+}

@@ -2385,6 +2385,22 @@ impl SceneSession {
                 let prof_val = a.get(0, "profile").ok_or("revolve requires profile=[(r,z), ...]")?;
                 let segs = a.f64_or(1, "segs", 36.0)? as u32;
                 let pts = parse_vec2_list(prof_val, "revolve.profile")?;
+                // An off-axis end is capped flat across to the axis. When both ends sit off the axis at the
+                // same radius and the profile reaches out past them, it reads like a ring's cross-section
+                // (a bezel, a washer), but it comes out a solid disc that hides whatever is inside it.
+                if let (Some(&[r0, _]), Some(&[r1, _])) = (pts.first(), pts.last()) {
+                    let rmax = pts.iter().map(|p| p[0]).fold(f64::MIN, f64::max);
+                    let tol = 1e-6_f64.max(0.02 * r0.max(r1));
+                    if r0 > 1e-6 && r1 > 1e-6 && (r0 - r1).abs() <= tol && rmax > r0.max(r1) + tol {
+                        self.warn(format!(
+                            "revolve(): the profile starts and ends off the axis (r={:.1} mm), so both ends are capped \
+                             flat across to the axis and the result is a solid disc, not a ring. For a ring (bezel, \
+                             washer), revolve the solid and cut() the hole: revolve(...) | cut(cyl({:.4}, <height>))",
+                            r0 * 1000.0,
+                            r0.min(r1)
+                        ));
+                    }
+                }
                 Ok(Value::Mesh(MeshPart::from_mesh(revolve_profile(&pts, segs))))
             }
             "tube" | "sweep" => {

@@ -262,6 +262,9 @@ A fresh Claude Code agent that had only this README, [SKILL.md](SKILL.md) and th
 
 ## Features
 
+**Live view**
+- `NEOBLENDER_LIVE=share` streams every call to a room on [neoblender.flowith.io](https://neoblender.flowith.io): anyone with the printed link watches the scene being built, part by part, with the agents (Claude Code, Codex) marked where they work and the path-traced pictures as they arrive. Tool answers are unchanged. See [live/README.md](live/README.md).
+
 **Modeling**
 - Primitives (`box`, `cyl`, `cone`, `prism`, `sphere`, `torus`, `capsule`, `plane`), `extrude`, `revolve`, `loft`, `tube`, and `load` for `.glb` / `.obj` / `.stl` assets.
 - Watertight CSG booleans (`cut`, `union`, `intersect`, `merge`): double precision, dual-BVH, generalized winding number fallback near seams, every result checked for open and non-manifold edges.

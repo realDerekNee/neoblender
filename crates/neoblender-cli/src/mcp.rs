@@ -28,6 +28,12 @@ pub fn run_mcp_stdio() -> Result<(), String> {
     let mut out = stdout.lock();
     let mut session = SceneSession::new();
     let mut bridge: Option<BlenderBridge> = None;
+    let mut live = crate::live::LiveTap::from_env();
+    // A shared live view: the agent hears its link once, with its first call's answer, to pass on.
+    let mut announce = live
+        .as_ref()
+        .and_then(|t| t.view())
+        .map(|v| format!("Live view: sharing is on (NEOBLENDER_LIVE=share), so anyone with this link can watch this NeoBlender session as it is built: {v} . Give the user this link."));
 
     for line_res in stdin.lock().lines() {
         let line = line_res.map_err(|e| format!("stdin read: {}", e))?;
@@ -57,21 +63,32 @@ pub fn run_mcp_stdio() -> Result<(), String> {
         let id = id.unwrap();
 
         let resp = match method {
-            "initialize" => json!({
-                "jsonrpc": "2.0",
-                "id": id,
-                "result": {
-                    "protocolVersion": "2024-11-05",
-                    "capabilities": {
-                        "tools": {},
-                        "resources": {}
-                    },
-                    "serverInfo": {
-                        "name": "neoblender",
-                        "version": env!("CARGO_PKG_VERSION")
-                    }
+            "initialize" => {
+                if let (Some(tap), Some(name)) = (
+                    live.as_mut(),
+                    params
+                        .get("clientInfo")
+                        .and_then(|c| c.get("name"))
+                        .and_then(|n| n.as_str()),
+                ) {
+                    tap.set_source(name);
                 }
-            }),
+                json!({
+                    "jsonrpc": "2.0",
+                    "id": id,
+                    "result": {
+                        "protocolVersion": "2024-11-05",
+                        "capabilities": {
+                            "tools": {},
+                            "resources": {}
+                        },
+                        "serverInfo": {
+                            "name": "neoblender",
+                            "version": env!("CARGO_PKG_VERSION")
+                        }
+                    }
+                })
+            }
             "ping" => json!({"jsonrpc": "2.0", "id": id, "result": {}}),
             "resources/list" => json!({
                 "jsonrpc": "2.0",
@@ -105,12 +122,22 @@ pub fn run_mcp_stdio() -> Result<(), String> {
             "tools/call" => {
                 let name = params.get("name").and_then(|v| v.as_str()).unwrap_or("");
                 let args = params.get("arguments").cloned().unwrap_or(json!({}));
-                match dispatch_tool(&mut session, &mut bridge, name, &args) {
-                    Ok(content) => json!({
-                        "jsonrpc": "2.0",
-                        "id": id,
-                        "result": { "content": content }
-                    }),
+                let t_call = crate::live::now_ms();
+                let result = dispatch_tool(&mut session, &mut bridge, name, &args);
+                if let Some(tap) = live.as_mut() {
+                    tap.emit(live_call(name, &args, &result, t_call).as_call(), &session.scene);
+                }
+                match result {
+                    Ok(mut content) => {
+                        if let Some(note) = announce.take() {
+                            content.push(json!({ "type": "text", "text": note }));
+                        }
+                        json!({
+                            "jsonrpc": "2.0",
+                            "id": id,
+                            "result": { "content": content }
+                        })
+                    }
                     Err(msg) => json!({
                         "jsonrpc": "2.0",
                         "id": id,
@@ -132,6 +159,58 @@ pub fn run_mcp_stdio() -> Result<(), String> {
         out.flush().map_err(|e| format!("stdout flush: {}", e))?;
     }
     Ok(())
+}
+
+/// What the live tap shows of one MCP call: its first text and the preview image it returned, if any.
+struct LiveCall<'a> {
+    name: &'a str,
+    args: &'a Value,
+    ok: bool,
+    text: String,
+    image: Option<Vec<u8>>,
+    t_call: f64,
+}
+
+impl LiveCall<'_> {
+    fn as_call(&self) -> crate::live::Call<'_> {
+        crate::live::Call {
+            iface: "mcp",
+            tool: self.name,
+            args: self.args,
+            ok: self.ok,
+            text: &self.text,
+            t_call: self.t_call,
+            image: self.image.as_deref(),
+        }
+    }
+}
+
+fn live_call<'a>(name: &'a str, args: &'a Value, result: &Result<Vec<Value>, String>, t_call: f64) -> LiveCall<'a> {
+    let (ok, text, image) = match result {
+        Ok(content) => {
+            let text = content
+                .iter()
+                .find_map(|c| c.get("text").and_then(|t| t.as_str()))
+                .unwrap_or("")
+                .to_string();
+            let image = content
+                .iter()
+                .find_map(|c| c.get("data").and_then(|d| d.as_str()))
+                .and_then(|b| base64::engine::general_purpose::STANDARD.decode(b).ok());
+            // A render saved to a file (`out`) shows nothing inline: watchers get the still from the file.
+            let image = image.or_else(|| (name == "nb_render").then(|| crate::live::photo_file(args)).flatten());
+            (true, text, image)
+        }
+        Err(e) => (false, e.clone(), None),
+    };
+    LiveCall {
+        name,
+        args,
+        ok,
+        text,
+        image,
+        t_call,
+    }
 }
 
 /// Ultra-compact 5-tool schema (about 1k tokens total)
