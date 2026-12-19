@@ -238,6 +238,44 @@ mod tests {
         assert!(GroupPlan::new(&s, &aliases).is_err());
     }
 
+    // An unoccluded sun and a black world. Scaling the scene and camera
+    // together must not turn a flat surface into its own shadow caster.
+    #[cfg(target_os = "macos")]
+    #[test]
+    #[ignore = "requires an idle Metal ray-tracing GPU"]
+    fn core_metal_scale_invariance() {
+        let mm = include_str!("../../../bench/core/precision.nb");
+        let metres = include_str!("../../../bench/core/precision_m.nb");
+        let capture = |src: &str| {
+            let s = scene(src);
+            let opts = PathTraceOptions {
+                width: 192,
+                height: 108,
+                samples: 16,
+                device: crate::RenderDevice::Gpu,
+                denoise: false,
+                ..Default::default()
+            };
+            let ev = neoblender_kernel::evaluate_frame(&s, 0.);
+            render_hdr(&s, &ev, &opts).unwrap().raw
+        };
+        let a = capture(metres);
+        let b = capture(mm);
+        let mass: f64 = a.iter().flatten().map(|&x| f64::from(x)).sum();
+        let delta: f64 = a
+            .iter()
+            .flatten()
+            .zip(b.iter().flatten())
+            .map(|(x, y)| f64::from((x - y).abs()))
+            .sum();
+        eprintln!("relative radiance difference {}", delta / mass);
+        assert!(
+            mass > 0. && delta / mass < 1e-3,
+            "scale changed radiance by {}",
+            delta / mass
+        );
+    }
+
     #[cfg(target_os = "macos")]
     #[test]
     #[ignore = "requires an idle Metal ray-tracing GPU"]

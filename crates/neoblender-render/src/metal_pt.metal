@@ -57,7 +57,7 @@ struct Params {
     uint win_x, win_y, film_w, film_h;
     // Wavefront passes of a region render: samples are added to the accumulators in groups of this many (the full
     // frame's pass size); 0 = the whole pass at once.
-    uint sample_group, pad_g0, group_count, pad_g2;
+    uint sample_group, pad_g0, group_count, precise_hit;
     float4 glass_guide;
 };
 
@@ -257,10 +257,27 @@ inline float3 ensure_valid_specular_reflection(float3 ng, float3 i, float3 n) {
     float nz = sqrt(max(nz2, 0.0f));
     return safe_normalize(x * nx + ng * nz);
 }
+// A long camera ray can lose its last bits on the way back to a floor at
+// z=0. The signed residual in o+d*t may exceed the normal offset itself.
+// When eight relative rounding units reach the fixed near-zero offset, use
+// the hardware barycentrics instead. A constant axis then stays exactly on
+// the plane. Keep ray clearance, contact partners and shadow tmin unchanged.
+constant float ORIGIN_STEP = 1.f / 65536.f;
+inline bool long_segment(constant Params &P, float t) {
+    return P.precise_hit && t >= ORIGIN_STEP / (8.f * FLT_EPSILON);
+}
+inline float3 surface_point(thread const Ctx &c, float3 o, float3 d, float t, uint tri, float u, float v) {
+    if (long_segment(*c.P, t)) {
+        TriV tv = c.triv[tri];
+        return tv.v0.xyz + (u * tv.e1.xyz + v * tv.e2.xyz);
+    }
+    return o + d * t;
+}
+
 // Ray Tracing Gems ch. 6: robust origin offset along the (ray-side) geometric normal.
 inline float3 offset_ray(float3 p, float3 n) {
     const float origin = 1.0f / 32.0f;
-    const float float_scale = 1.0f / 65536.0f;
+    const float float_scale = ORIGIN_STEP;
     const float int_scale = 256.0f;
     int3 of_i = int3(int_scale * n.x, int_scale * n.y, int_scale * n.z);
     float3 p_i = float3(as_type<float>(as_type<int>(p.x) + ((p.x < 0) ? -of_i.x : of_i.x)),
@@ -1730,6 +1747,48 @@ inline HitG closest_hit_fast(thread const Accels &A, thread const Ctx &c, float3
     return out;
 }
 
+// For regular (offset) departures the alpha bit without the exact bit
+// records the one face the outgoing ray cannot hit. A triangle is planar.
+// On very large triangles even a positive offset from the plane may round
+// back to a hit. Retry only on a matching primitive, without increasing
+// tmin or discarding neighbouring triangles or thin blockers.
+inline bool departing(uint skip) {
+    return (skip & ~SURFACE_TRI_MASK) == SOURCE_ALPHA_BIT;
+}
+inline uint departure_id(constant Params &P, uint tri, float distance) {
+    return long_segment(P, distance) && tri < SURFACE_TRI_MASK
+        ? tri | SOURCE_ALPHA_BIT : 0xffffffffu;
+}
+__attribute__((noinline)) HitG other_face(thread const Accels &A, thread const Ctx &c, float3 o, float3 d,
+                                          uint source, float limit, bool opaque_only) {
+    HitG out;
+    out.hit = false;
+    intersection_params ip;
+    ip.assume_geometry_type(geometry_type::triangle);
+    ip.force_opacity(forced_opacity::non_opaque);
+    for (uint pass=0; pass<2; ++pass) {
+        if (pass==0 && c.P->n_opaque==0u) continue;
+        if (pass && (opaque_only || !FC_HAS_TRANSPARENT || !c.P->has_transparent)) break;
+        uint base = pass ? c.P->n_opaque : 0u;
+        ray r(o, d, 0.f, limit);
+        intersection_query<triangle_data> q;
+        if (!pass) q.reset(r, A.opaque, ip);
+        else q.reset(r, A.transp, ip);
+        while (q.next()) {
+            if (q.get_candidate_intersection_type()==intersection_type::triangle &&
+                c.prim_to_tri[base+q.get_candidate_primitive_id()] != source) q.commit_triangle_intersection();
+        }
+        if (q.get_committed_intersection_type()==intersection_type::triangle) {
+            out.hit=true;
+            out.t=limit=q.get_committed_distance();
+            out.tri=c.prim_to_tri[base+q.get_committed_primitive_id()];
+            float2 uv=q.get_committed_triangle_barycentric_coord();
+            out.u=uv.x; out.v=uv.y;
+        }
+    }
+    return out;
+}
+
 inline HitG closest_hit(thread const Accels &A, thread const Ctx &c, float3 o, float3 d, uint skip_tri) {
     // Exact surface continuation. The source belongs to exactly one AS:
     // only that AS needs candidate filtering, the other uses hardware closest.
@@ -1753,7 +1812,10 @@ inline bool possible_pair_uv(TriV tv,float2 uv) {
 // substrate ahead of the dielectric. Only the beauty ray path uses this
 // ordering helper (guide kernels have separate buffer layouts).
 inline HitG beauty_hit(thread const Accels &A, thread const Ctx &c, float3 o, float3 d, uint skip) {
-    HitG h=closest_hit(A,c,o,d,skip);
+    bool check_source = c.P->precise_hit && departing(skip);
+    HitG h=closest_hit(A,c,o,d,check_source ? 0xffffffffu : skip);
+    if (check_source && h.hit && h.tri == (skip & SURFACE_TRI_MASK))
+        h=other_face(A,c,o,d,h.tri,INFINITY,false);
     if (FC_HAS_TRANSMISSION && h.hit && c.tris[h.tri].gn.w>1.5f && c.mats[c.tris[h.tri].mat].p1.z<=WEIGHT_CUTOFF && dot(d,c.tris[h.tri].gn.xyz)<0.f) {
         // The ray arriving from inside the dielectric must scatter at its
         // exit first; after it already did so, retain the substrate hit.
@@ -1780,7 +1842,11 @@ inline float shadow_tr(thread const Accels &A, thread const Ctx &c, float3 p, fl
         it.assume_geometry_type(geometry_type::triangle);
         it.force_opacity(forced_opacity::opaque);
         it.accept_any_intersection(true);
-        if (it.intersect(r, A.opaque).type == intersection_type::triangle) return 0.0f;
+        auto h=it.intersect(r, A.opaque);
+        if (h.type == intersection_type::triangle) {
+            if (!c.P->precise_hit || skip_tri == 0xffffffffu || c.prim_to_tri[h.primitive_id] != skip_tri ||
+                other_face(A,c,so,d,skip_tri,tmax,true).hit) return 0.f;
+        }
     }
     if (!FC_HAS_TRANSPARENT || c.P->has_transparent == 0u) return 1.0f;
     float eps = 1e-6f;
@@ -2068,7 +2134,7 @@ inline void specular_guide(thread const Accels &A, thread const Ctx &c,
             device const MatG &m = c.mats[tri.mat];
             float3 p = (tri.gn.w > 1.5f)
                 ? (c.triv[h.tri].v0.xyz + h.u * c.triv[h.tri].e1.xyz + h.v * c.triv[h.tri].e2.xyz)
-                : (o + d * h.t);
+                : surface_point(c, o, d, h.t, h.tri, h.u, h.v);
             bool paired = (tri.gn.w > 1.5f) && is_paired_hit(c, skip, h.tri, h.t, o);
             float a_pass = FC_HAS_TRANSPARENT ? clamp(m.p2.y, 0.0f, 1.0f) : 0.0f;
             float a_surf = 1.0f - a_pass;
@@ -2389,7 +2455,7 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
 
         TriG tri = c.tris[h.tri];
         device const MatG &m = c.mats[tri.mat];
-        float3 p = o + d * h.t;
+        float3 p = surface_point(c, o, d, h.t, h.tri, h.u, h.v);
         bool paired = FC_HAS_TRANSMISSION && is_paired_hit(c,incoming_skip,h.tri,h.t,p);
         if (st.camera_ray) st.prim_depth = min(h.t, 65000.0f);
         st.path_len += h.t;
@@ -2536,6 +2602,7 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
             st.skip_tri = h.tri | EXACT_SURFACE_BIT | ((m.p2.y > 0.0f || (m.flags & 2u)) ? SOURCE_ALPHA_BIT : 0u);
         } else {
             st.o = offset_ray(p, dot(ng, wo) >= 0.0f ? ng : -ng);
+            st.skip_tri = departure_id(P, h.tri, h.t);
         }
         st.d = wo;
     }
@@ -3600,7 +3667,7 @@ kernel void wf_intersect(primitive_acceleration_structure accel [[buffer(0)]],
                 }
             }
         } else {
-            float tmin_r = (FC_HAS_TRANSPARENT && skip != 0xffffffffu) ? 1e-7f : 0.0f;
+            float tmin_r = (FC_HAS_TRANSPARENT && skip != 0xffffffffu && !(P.precise_hit && departing(skip))) ? 1e-7f : 0.0f;
             float tmax = INFINITY;
             if (P.n_opaque > 0u) {
                 auto h = it.intersect(ray(o, d, tmin_r, tmax), accel);
@@ -3637,6 +3704,11 @@ kernel void wf_intersect(primitive_acceleration_structure accel [[buffer(0)]],
                     }
                 }
             }
+        }
+        if (P.precise_hit && departing(skip) && out.hit && out.tri == (skip & SURFACE_TRI_MASK)) {
+            Accels a;
+            a.opaque = accel; a.transp = taccel;
+            out = other_face(a, c, o, d, out.tri, INFINITY, false);
         }
         if (!need_exact && FC_HAS_TRANSMISSION && out.hit) {
             float4 gn = tris[out.tri].gn;
@@ -3884,7 +3956,7 @@ kernel void wf_shade(constant Params &P [[buffer(0)]],
 
             TriG tri = tris[htri];
             device const MatG &m = mats[tri.mat];
-            float3 p = o + d * wh.x;
+            float3 p = surface_point(c, o, d, wh.x, htri, wh.y, wh.z);
             bool paired = FC_HAS_TRANSMISSION && tri.gn.w > 1.5f && is_paired_hit(c,as_type<uint>(wr.o_skip.w),htri,wh.x,p);
             if (camera_ray) outs[pid].nrm.w = half(min(wh.x, 65000.0f));
             float3 wi = -d;
@@ -4036,6 +4108,7 @@ kernel void wf_shade(constant Params &P [[buffer(0)]],
                 next_skip = htri | EXACT_SURFACE_BIT | ((m.p2.y > 0.0f || (m.flags & 2u)) ? SOURCE_ALPHA_BIT : 0u);
             } else {
                 o = offset_ray(p, dot(ng, wo) >= 0.0f ? ng : -ng);
+                next_skip = departure_id(P, htri, wh.x);
             }
             d = wo;
             alive = true;
@@ -4072,14 +4145,14 @@ kernel void wf_shade(constant Params &P [[buffer(0)]],
     uint sidx = sbase + soff;
     if (emit_shadow) {
         shadows[sidx] = sh;
-        if (FC_HAS_TRANSPARENT) {
+        if (FC_HAS_TRANSPARENT || P.precise_hit) {
             shadows_p[sidx] = sh_p;
         }
         sidx += 1u;
     }
     if (FC_HAS_VOLUME && emit_vol_shadow) {
         shadows[sidx] = sh_vol;
-        if (FC_HAS_TRANSPARENT) {
+        if (FC_HAS_TRANSPARENT || P.precise_hit) {
             shadows_p[sidx] = sh_vol_p;
         }
     }
@@ -4131,7 +4204,7 @@ kernel void wf_shadow(primitive_acceleration_structure accel [[buffer(0)]],
     A.opaque = accel;
     A.transp = taccel;
     float3 sp = FC_HAS_TRANSPARENT ? shadows_p[tid].xyz : float3(0.0f);
-    uint skip_tri = FC_HAS_TRANSPARENT ? as_type<uint>(shadows_p[tid].w) : 0xffffffffu;
+    uint skip_tri = (FC_HAS_TRANSPARENT || P.precise_hit) ? as_type<uint>(shadows_p[tid].w) : 0xffffffffu;
     // A shadow ray inherits the transparent bounce count of its parent path.
     uint counts = as_type<uint>(sh.c_bclamp.w);
     float vis = shadow_tr(A, c, sp, sh.so_tmax.xyz, sh.d_pid.xyz, sh.so_tmax.w, skip_tri,

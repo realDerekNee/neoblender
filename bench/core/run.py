@@ -1,13 +1,14 @@
 """Mac benchmark jobs, serialized with quiet.py. Run from the worktree root."""
 
 import json
+import os
 import sys
 from pathlib import Path
 
 import quiet
 
 root = Path(sys.argv[1]).resolve()
-bins = Path("target/release/examples")
+bins = Path(os.getenv("CARGO_TARGET_DIR", "target")) / "release/examples"
 baseline = Path("target/core-baseline/gpu_bench")
 
 
@@ -28,7 +29,7 @@ def job(stage, label, *args):
         if result:
             raise RuntimeError((label, result))
         for line in data.getvalue().splitlines():
-            if json.loads(line).get("device", "metal") != ("cpu" if label == "trace_cpu" else "metal"):
+            if json.loads(line).get("device", "metal") != ("cpu" if "BENCH_DEVICE=cpu" in args else "metal"):
                 raise ValueError(line)
         (out / (label + ".jsonl")).write_text(data.getvalue())
         return

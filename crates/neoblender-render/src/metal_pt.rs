@@ -445,7 +445,8 @@ struct Params {
     /// Wavefront passes of a region render add their samples in groups of this many (the full frame's pass size);
     /// 0 = the whole pass at once.
     sample_group: u32,
-    pad_g: [u32; 3],
+    pad_g: [u32; 2],
+    precise_hit: u32,
     glass_guide: [f32; 4],
 }
 
@@ -2127,6 +2128,7 @@ pub(crate) fn render(
         [0.; 4]
     };
     let mut params = Params {
+        precise_hit: u32::from(core),
         glass_guide,
         width: w,
         height: h,
@@ -3961,7 +3963,8 @@ impl GpuAnimSession {
             film_w: 0,
             film_h: 0,
             sample_group: 0,
-            pad_g: [0; 3],
+            pad_g: [0; 2],
+            precise_hit: u32::from(crate::renderer_core_enabled()),
             glass_guide: [0.; 4],
         };
 

@@ -82,3 +82,26 @@ python3 bench/core/score.py "$out"
 python3 bench/core/quiet.py "$test_bin" --ignored core_simd_paired --nocapture --test-threads=1 >target/paired.log
 python3 bench/core/simd.py target/paired.log "$out"
 ```
+
+## 复测灯型和场景尺度
+
+`confirm.py` 交替运行四个新种子，检查 20 盏面光源回退的像素差异，以及 65 盏点光源的 4、6、8、12 和 16 spp。对照原版 32 和 64 spp，用两套独立参考同时验收。脚本依赖上述评分环境，并复用已完成的 JSON 记录，修改输入后请用新目录。设置 `CARGO_TARGET_DIR` 可切换原型的构建目录。
+
+```sh
+python3 bench/core/confirm.py "$out" run
+python3 bench/core/confirm.py "$out" score
+python3 bench/core/quiet.py "$test_bin" --ignored core_metal_scale_invariance
+python3 bench/core/precision.py "$out" flat
+python3 bench/core/precision.py "$out" score
+```
+
+`flat` 比较同一平面在米和毫米坐标下的结果，再对比玻璃接触、间隙和微间隙。可选的产品复现还需要支持 shot 的 Studio 语法。以下用临时源码副本测试，源码快照 cfcb990 只提供 IR、DSL 和场景求值。将 `scene` 指向画面线共享的 `round1/repro/mm_floor_streaks.nb`。
+
+```sh
+scratch=$(mktemp -d "$PWD/target/studio-test.XXXXXX")
+git archive HEAD | tar -x -C "$scratch"
+git archive cfcb990 crates/neoblender-ir crates/neoblender-dsl crates/neoblender-kernel | tar -x -C "$scratch"
+cargo build --release --manifest-path "$scratch/Cargo.toml" --target-dir "$scratch/target" -p neoblender-render --example gpu_bench
+python3 bench/core/precision.py "$out" studio "$scratch/target/release/examples/gpu_bench" "$scene"
+python3 bench/core/precision.py "$out" score
+```
