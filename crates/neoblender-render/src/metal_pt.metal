@@ -4213,6 +4213,123 @@ struct PathPacket {
 inline half3 path_rgb(float3 v) {
     return half3(select(0.f,clamp(v,-65000.f,65000.f),isfinite(v)));
 }
+// A uniform set of optical probes is shared by neighbouring pixels.
+// The ID describes a path prefix, not its measured brightness.
+struct FootprintFilter {
+    float mass[6];  // integrated Blackman-Harris mass on one side, sums to one
+    uint cells;     // samples per native film pixel on each axis
+    uint reserved;
+};
+inline float3 film_beam(constant Params &P,float2 uv) {
+    return safe_normalize(P.fwd.xyz+P.right.xyz*((2.f*uv.x-1.f)*P.half_w)
+                           +P.up.xyz*((1.f-2.f*uv.y)*P.half_h));
+}
+inline uint sheet_id(thread const Ctx &c,HitG h){
+    if(!h.hit)return 0u;
+    TriG tri=c.tris[h.tri];
+    // Keep a triangle split on a plane invisible to the estimator.
+    return 1u+hash_combine(tri.obj,tri.mat);
+}
+kernel void transport_visibility(primitive_acceleration_structure accel [[buffer(0)]],
+                   constant Params &P [[buffer(1)]],
+                   device const TriG *tris [[buffer(2)]],
+                   device const TriV *triv [[buffer(3)]],
+                   device const MatG *mats [[buffer(4)]],
+                   device const uint *prim_to_tri [[buffer(18)]],
+                   primitive_acceleration_structure taccel [[buffer(19)]],
+                   device const uint *pixels [[buffer(23),function_constant(FC_HAS_TEXTURE)]],
+                   device const ImageDescG *images [[buffer(24),function_constant(FC_HAS_TEXTURE)]],
+                   device const TexMatG *texmats [[buffer(25),function_constant(FC_HAS_TEXTURE)]],
+                   device const TexTriG *uvs [[buffer(26),function_constant(FC_HAS_TEXTURE)]],
+                   device const TexSceneG *texscene [[buffer(27),function_constant(FC_HAS_TEXTURE)]],
+                   device uint *grid [[buffer(20)]],
+                   uint2 gid [[thread_position_in_grid]]) {
+    Ctx c;
+    c.P=&P; c.tris=tris; c.triv=triv; c.mats=mats; c.prim_to_tri=prim_to_tri;
+    if(FC_HAS_TEXTURE){c.pixels=pixels;c.images=images;c.texmats=texmats;c.uvs=uvs;c.texscene=texscene;}
+    Accels A;
+    A.opaque=accel; A.transp=taccel;
+    uint2 pixel=film_px(P,gid);
+    float3 d=film_beam(P,(float2(pixel)+.5f)/film_size(P));
+    HitG first=closest_hit_hw(A,c,P.eye.xyz,d);
+    uint id=sheet_id(c,first);
+    if(first.hit && !(P.guide_mode&2048u)){
+        TriG g=tris[first.tri];
+        device const MatG &m=mats[g.mat];
+        float rough=m.base.w;
+        if(FC_HAS_TEXTURE) {
+            TexMatG tm=texmats[g.mat];
+            if(tm.ids1.w&1u)rough*=sample_map(c,tm.ids0.y,first.tri,first.u,first.v).y;
+        }
+        if(rough<=GUIDE_ROUGHNESS){
+            float3 wi=-d, ng=dot(g.gn.xyz,wi)>0.f?g.gn.xyz:-g.gn.xyz;
+            float3 n=safe_normalize((1.f-first.u-first.v)*float3(g.n0.xyz)
+                     +first.u*float3(g.n1.xyz)+first.v*float3(g.n2.xyz));
+            float3 base=m.base.xyz,emission=m.emis.xyz;
+            float metal=m.p1.x;
+            bool unlit=false;
+            if(FC_HAS_TEXTURE)sample_surface(c,first.tri,first.u,first.v,base,rough,metal,emission,n,unlit);
+            n=ensure_valid_specular_reflection(ng,wi,dot(wi,n)>=0.f?n:-n);
+            float3 point=P.eye.xyz+first.t*d;
+            HitG other=closest_hit_hw(A,c,offset_ray(point,ng),reflect(d,n));
+            id=hash_combine(id,sheet_id(c,other));
+        }
+    }
+    grid[pixel.y*P.film_w+pixel.x]=id;
+}
+
+// Split a half pixel (4 spp) or quadrant (8 spp) into a central sheet and
+// the complement. Draw a representative from each conditional distribution.
+// Exactly two rays, even for a thin layer. Equal IDs use the native sampler.
+struct Layers {
+    float2 pos[2];
+    float fraction;
+};
+inline Layers optical_layers(constant Params &P,constant FootprintFilter &F,
+        device const uint *grid,uint2 px,uint lane) {
+    bool pair=P.sample_count==1u;
+    uint side=lane&1u, row=pair?0u:(lane>>1u);
+    int axis=int(F.cells), span=axis*3/2;
+    int2 dims=int2(P.film_w,P.film_h)*(axis/2);
+    int2 mid=int2(px)*axis+axis/2;
+    int2 step=int2(side?1:-1,row?1:-1);
+    int2 start=mid-int2(side?0:1,row?0:1);
+    uint key=grid[start.y*dims.x+start.x];
+    float other=0.f;
+    Layers result;
+    result.pos[0]=result.pos[1]=float2(0.f);
+    result.fraction=1.f;
+    for(int y=0;y<(pair?2*span:span);y++){
+        int iy=pair?(y<span?y:2*span-1-y):y;
+        int py=pair?mid.y+y-span:start.y+y*step.y;
+        int scan=clamp(py,0,dims.y-1)*dims.x;
+        float wy=F.mass[iy]*(pair?.5f:1.f);
+        for(int x=0;x<span;x++){
+            int dx=start.x+x*step.x;
+            uint k=grid[scan+clamp(dx,0,dims.x-1)];
+            if(k!=key)other+=F.mass[x]*wy;
+        }
+    }
+    if(other<.0005f||other>.9995f)return result;
+    result.fraction=1.f-other;
+    uint seed=hash_combine(px.y*P.film_w+px.x,hash_combine(P.seed,pair?side:lane));
+    float2 target=float2(1.f-other,other)*float2(to_unit(hash_u32(seed)),to_unit(hash_u32(seed+1u)));
+    for(int y=0;y<(pair?2*span:span);y++){
+        int iy=pair?(y<span?y:2*span-1-y):y;
+        int py=pair?mid.y+y-span:start.y+y*step.y;
+        int scan=clamp(py,0,dims.y-1)*dims.x;
+        float wy=F.mass[iy]*(pair?.5f:1.f);
+        for(int x=0;x<span;x++){
+            int dx=start.x+x*step.x;
+            uint region=uint(grid[scan+clamp(dx,0,dims.x-1)]!=key);
+            if(target[region]<0.f)continue;
+            result.pos[region]=(float2(dx,py)+.5f)/float(axis);
+            target[region]-=F.mass[x]*wy;
+        }
+    }
+    return result;
+}
+
 kernel void transport_paths(primitive_acceleration_structure accel [[buffer(0)]],
                    constant Params &P [[buffer(1)]],
                    device const TriG *tris [[buffer(2)]],
@@ -4238,6 +4355,8 @@ kernel void transport_paths(primitive_acceleration_structure accel [[buffer(0)]]
                    device const TexTriG *uvs [[buffer(26),function_constant(FC_HAS_TEXTURE)]],
                    device const TexSceneG *texscene [[buffer(27),function_constant(FC_HAS_TEXTURE)]],
                    device const uint *partners [[buffer(30)]],
+                   device const uint *grid [[buffer(20)]],
+                   constant FootprintFilter &F [[buffer(21)]],
                    device PathPacket *packets [[buffer(14)]],
                    uint2 gid [[thread_position_in_grid]]) {
     if (gid.x >= P.width || gid.y >= P.height) return;
@@ -4265,6 +4384,12 @@ kernel void transport_paths(primitive_acceleration_structure accel [[buffer(0)]]
     uint stratum=(xy.x&1u)+2u*(xy.y&1u);
     bool sensor=(P.guide_mode&16u)!=0u;
     float2 native_size=.5f*film_size(P);
+    bool cells=P.guide_mode&1024u;
+    Layers layers;
+    layers.fraction=1.f;
+    if(cells)layers=optical_layers(P,F,grid,native,stratum);
+    bool mixed=layers.fraction<1.f;
+    float amplitude=1.f;
     for(uint k=0;k<P.sample_count;k++){
         Sampler s=sampler_new(xy.x,xy.y,P.seed,k);
         float4 uc=next4(s,sobol_t);
@@ -4281,6 +4406,13 @@ kernel void transport_paths(primitive_acceleration_structure accel [[buffer(0)]]
             float2 pos=(float2(native)+.5f+offset)/native_size;
             d=safe_normalize(P.fwd.xyz+P.right.xyz*((2.f*pos.x-1.f)*P.half_w)
                             +P.up.xyz*((1.f-2.f*pos.y)*P.half_h));
+        }
+        float weight=1.f;
+        if(mixed) {
+            uint index=P.sample_count==1u?stratum/2u:k;
+            d=film_beam(P,layers.pos[index]/native_size);
+            weight=2.f*(index==0u?layers.fraction:1.f-layers.fraction);
+            if(P.sample_count==1u){amplitude=weight;weight=1.f;}
         }
         PathState st;
         path_init(st,eye,d);
@@ -4315,9 +4447,9 @@ kernel void transport_paths(primitive_acceleration_structure accel [[buffer(0)]]
                 range=hit.hit ? min(depth+hit.t,65000.f) : 65000.f;
             }
         }
-        if(split) {surface+=primary; secondary+=st.L-primary;}
-        else surface+=st.L;
-        alb+=st.albedo; nrm+=st.normal;
+        if(split) {surface+=weight*primary; secondary+=weight*(st.L-primary);}
+        else surface+=weight*st.L;
+        alb+=weight*st.albedo; nrm+=weight*st.normal;
     }
     float inv=1.f/float(P.sample_count);
     PathPacket out;
@@ -4326,6 +4458,7 @@ kernel void transport_paths(primitive_acceleration_structure accel [[buffer(0)]]
     out.albedo=half4(path_rgb(alb*inv),as_type<half>(ushort(material)));
     // A still-open AOV is supplied by a later surface.
     out.normal=half4(path_rgb(nrm*inv),follow?-1.h:half(rough));
-    out.geometry=half4(half3(n),glass?1.h:0.h);
+    if(mixed)out.normal.w=-2.h;
+    out.geometry=half4(half3(n),cells?half(glass?amplitude:-amplitude):(glass?1.h:0.h));
     packets[xy.y*P.film_w+xy.x]=out;
 }

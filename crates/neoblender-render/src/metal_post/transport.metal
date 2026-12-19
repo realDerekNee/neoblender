@@ -23,7 +23,7 @@ inline float tap_weight(float2 f,uint2 uv){
     return q.x*q.y;
 }
 inline bool same_surface(PathPacket a,PathPacket b){
-    return as_type<ushort>(a.albedo.w)==as_type<ushort>(b.albedo.w);
+    return a.normal.w>=-1.h && as_type<ushort>(a.albedo.w)==as_type<ushort>(b.albedo.w);
 }
 
 // Reconstruct each subpixel before the sensor footprint. The light-path
@@ -120,6 +120,14 @@ kernel void integrate_paths(constant Batch &p [[buffer(0)]],
     float guide_mass=follow?sum_b:sum_a;
     e.albedo=half4(half3(alb/guide_mass),1.h);
     e.normal=half4(half3(normal/guide_mass),0.h);
+    // The two representatives in a mixed half pixel have unequal mass.
+    // Weigh their estimates after time integration, before the denoiser.
+    if(p.post.flags.x&1024u){
+        half scale=abs(center.geometry.w);
+        e.rgb.xyz*=scale;
+        e.albedo.xyz*=scale;
+        e.normal.xyz*=scale;
+    }
     out[i]=e;
 }
 

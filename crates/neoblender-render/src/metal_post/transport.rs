@@ -23,6 +23,9 @@ const LOCAL_SHARP: u32 = 64;
 const LOCAL_SPECULAR: u32 = 128;
 const UNFOLD: u32 = 256;
 const PHASES: u32 = 512;
+const LAYERS: u32 = 1024;
+const PRIMARY_ONLY: u32 = 2048;
+const COARSE: u32 = 4096;
 
 const POINT: u32 = SPLIT | NEAREST | PIXEL_BOX;
 const SENSOR: u32 = POINT | NATIVE_FILTER;
@@ -53,11 +56,17 @@ impl Options {
             "control" => COUPLED & !SPLIT,
             "coupled" => COUPLED,
             "hold" => HOLD,
+            "layers" => HOLD | LAYERS,
+            "direct" => HOLD | LAYERS | PRIMARY_ONLY,
+            "coarse" => HOLD | LAYERS | COARSE,
             "fresh" => HOLD | LOCAL_SPECULAR,
             "unfold" => COUPLED | UNFOLD,
             "phase" => PHASES | SPLIT | NEAREST | GUIDE_MOTION | LOCAL_SHARP,
             _ => return Err("unknown path transport mode".into()),
         };
+        if mode & LAYERS != 0 && !matches!(samples, 4 | 8) {
+            return Err("footprint integration requires four or eight paths".into());
+        }
         Ok(Self { radius, mode })
     }
 }
@@ -181,7 +190,7 @@ pub(crate) fn render(
     let gpu = renderer.gpu.as_mut().ok_or("transport needs a native Metal scene")?;
     let (dev, queue) = metal_pt::device_queue()?;
     let hi = [w * 2, h * 2];
-    let trace = Trace::new(gpu, hi, slots, options.mode)?;
+    let mut trace = Trace::new(gpu, hi, slots, options.mode)?;
     let src = concat!(
         include_str!("../metal_post.metal"),
         "\n",
@@ -220,6 +229,7 @@ pub(crate) fn render(
     copy(&lut, data);
     let mut next = first;
     let mut times = Vec::new();
+    let mut geometry = Vec::new();
     let mut outputs = Vec::new();
     let mut nn_ms = 0.;
     let setup = clock.elapsed().as_secs_f64();
@@ -246,6 +256,7 @@ pub(crate) fn render(
             };
             trace.sample(gpu, &cam, next, samples / 4)?;
             times.push(t.elapsed().as_secs_f64());
+            geometry.push(trace.visibility_seconds);
             next += 1;
         }
         let t = Instant::now();
@@ -313,7 +324,7 @@ pub(crate) fn render(
     *stats = renderer.stats;
     eprintln!(
         "transport {}",
-        serde_json::json!({"start":first,"radius":radius,"setup":setup,"path_seconds":times,"outputs":outputs,"packet_bytes":trace.ring.length(),"motion":motion})
+        serde_json::json!({"start":first,"radius":radius,"setup":setup,"visibility_seconds":geometry,"path_seconds":times,"outputs":outputs,"packet_bytes":trace.ring.length(),"motion":motion})
     );
     Ok(())
 }
