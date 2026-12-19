@@ -1,5 +1,8 @@
 """Wrap one local job with the core benchmark's atomic flock + shlock lease."""
+from contextlib import contextmanager
+import fcntl
 import os
+import tempfile
 from pathlib import Path
 import subprocess
 import sys
@@ -7,7 +10,44 @@ import time
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'core'))
-from quiet import lease, owns, wait_for_slot
+from quiet import LOCK, lease, owns, wait_for_slot
+
+
+@contextmanager
+def queued_lease():
+    """Prepare the flock before sleeping. Publish only on a vacant slot.
+
+    Creating and flushing a fresh PID file after each wake can lose every
+    handoff on a busy machine. Match quiet.lease's atomic hard link, keep
+    quiet.lease for stale owners, and always check identity on release.
+    """
+    folder = Path('target') if Path('target').is_dir() else Path('.')
+    with tempfile.NamedTemporaryFile(prefix='.video-lock-', dir=folder) as handle:
+        handle.write(f'{os.getpid()}\n'.encode())
+        handle.flush()
+        fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        while True:
+            try:
+                os.link(handle.name, LOCK)
+            except FileExistsError:
+                if wait_for_slot():
+                    continue
+                with lease() as owner:
+                    if owner is not None:
+                        yield owner
+                        return
+                continue
+            except OSError:
+                # A different filesystem may require the native shlock path.
+                with lease() as owner:
+                    yield owner
+                return
+            try:
+                yield handle if owns(handle) else None
+            finally:
+                if owns(handle):
+                    LOCK.unlink()
+            return
 
 
 def renderers(exclude=None):
@@ -24,7 +64,7 @@ def renderers(exclude=None):
 def main(command):
     start = time.monotonic()
     while True:
-        with lease() as holder:
+        with queued_lease() as holder:
             if holder is not None and owns(holder) and not renderers():
                 print(time.strftime('%H:%M:%S'), 'locked, waited %.2fs' % (time.monotonic()-start),
                       'load', os.getloadavg()[0], file=sys.stderr, flush=True)

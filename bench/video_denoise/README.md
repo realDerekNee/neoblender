@@ -150,11 +150,27 @@ The reference below is a separate, raw 256 spp image for **every** time step,
 seed 587. Compare both the independent 64 spp sequence and the lossless video
 against it. This is different from measuring agreement with the 64 spp stills.
 Even the raw reference contains noise. Use the 512 spp sweep check and the
-original 2048 spp frame 90 as additional comparisons. `parity.py` exits 1
-if any frame is below still quality. `verify.py` checks all three time limits,
-the GPU route, the worst frame and nonzero reuse on every filtered frame.
+original 2048 spp frame 90 as additional comparisons. `parity.py` exits 1 on a loss in full frame or crop
+PSNR, an increase in temporal residual RMS, or an increase in MAE over the
+motion mask. For each pair after frame zero the mask includes all pixels
+whose maximum absolute RGB difference between the two raw references exceeds
+16 display levels (physics-audit P8). Empty masks have no MAE. The fast and
+P8 tests require a nonempty mask on every pair. The other two tests allow
+holds. Reference noise can contribute to the mask and temporal RMS.
+
+`verify.py` applies these rules to **each** measurement and requires the
+512 spp phone sweep, both full frame and band, F105 through F109. Region
+coordinates in `parity.py` use exclusive upper bounds. For the three 1080p
+clips it also enforces the original times. P8 has no time target. All four
+require a Metal route, zero full-frame fallback and at least 1% actual
+history coverage on every filtered frame in these continuous shots. This
+last sanity check rejects an otherwise perfect one-pixel history counter.
 `temporal_min_history_pixels` excludes raw observations and exact holds.
-None of these numerical checks substitutes for watching the slow-motion review.
+The fallback fraction is (CPU frames + single-frame GPU frames) / frame
+count. A fresh sparse repair on an edge does not count as a frame fallback.
+The red-ball trail diagnostic projects errors on newly exposed or covered
+pixels onto the previous colour step. Positive values indicate residual
+colour from the previous frame. Use the slow-motion comparison as well.
 
 Run after the reproduction steps. `PREVIOUS` is the original video-denoise
 results directory containing the first temporal phone master and timing.csv.
@@ -184,6 +200,14 @@ for s in phone fast detail; do
   locked python3 "$B/parity.py" "$s" "$D/$s.mp4" "$still" "$D/gt-256-$s" "$R" || test "$?" = 1
   test -s "$R/$s-parity.csv" || exit 2
 done
+locked python3 "$B/trail.py" "$D/fast-old.mp4" "$D/fast.mp4" "$D/fast-still" "$D/gt-256-fast" "$R"
+cargo build --release -p neoblender-render --example video_motion
+locked env -u NB_RENDER_CORE -u NB_WAVEFRONT NB_VIDEO_DENOISE=temporal NB_VIDEO_RGB=1 \
+  target/release/examples/video_motion "$D/p8"
+locked ffmpeg -v error -y -i "$D/p8/candidate.mp4" -pix_fmt rgba -f rawvideo "$D/p8/candidate.rgba"
+cp "$D/p8/p8.json" "$R/"
+python3 "$B/p8.py" "$D/p8" "$D/p8" "$R"
+python3 "$B/test_verify.py"
 python3 "$B/quality.py" "$D" "$F" "$R" --review
 python3 "$B/verify.py" "$PREVIOUS/timing.csv" "$R"
 ```

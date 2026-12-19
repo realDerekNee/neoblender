@@ -79,6 +79,30 @@ def curves(scene, rows, path):
     canvas.save(path)
 
 
+def metrics(index, video, still, ref, rect, previous):
+    x0, y0, x1, y1 = rect
+    err, control = video - ref, still - ref
+    row = {'frame': index, 'still_db': score(control), 'video_db': score(err),
+           'still_crop_db': score(control[y0:y1,x0:x1]), 'video_crop_db': score(err[y0:y1,x0:x1])}
+    row['delta_db'] = row['video_db'] - row['still_db']
+    row['crop_delta_db'] = row['video_crop_db'] - row['still_crop_db']
+    # Same mask as physics-audit P8. Neither estimate can remove a difficult
+    # pixel from consideration by blurring it. An exact hold may be empty.
+    mask = None if previous is None else np.max(abs(ref - previous[2]), axis=-1) > 16
+    row['moving_pixels'] = 0 if mask is None else int(mask.sum())
+    for j, (key, residual) in enumerate([('video', err), ('still', control)]):
+        diff = None if previous is None else residual - previous[j]
+        row[key + '_temporal_rmse'] = None if diff is None else np.sqrt(np.mean(diff*diff, dtype=np.float64))
+        row[key + '_moving_mae'] = np.mean(abs(residual[mask]), dtype=np.float64) if row['moving_pixels'] else None
+    return row, (err, control, ref)
+
+
+def failed(row):
+    return (row['delta_db'] < 0 or row['crop_delta_db'] < 0
+            or row['frame'] > 0 and row['video_temporal_rmse'] > row['still_temporal_rmse']
+            or row['moving_pixels'] > 0 and row['video_moving_mae'] > row['still_moving_mae'])
+
+
 def evaluate(scene, movie, still_dir, raw_dir, dest):
     _, count, *_ = SPECS[scene]
     dest.mkdir(parents=True, exist_ok=True)
@@ -93,16 +117,7 @@ def evaluate(scene, movie, still_dir, raw_dir, dest):
             video = np.frombuffer(raw,np.uint8).reshape(H,W,3).astype(np.float32)
             ref = read(raw_dir / f'{index:03}.png')
             still = read(still_dir / f'{index:03}.png')
-            err = video-ref
-            control = still-ref
-            row = {'frame':index, 'still_db':score(control), 'video_db':score(err),
-                   'still_crop_db':score(control[y0:y1,x0:x1]), 'video_crop_db':score(err[y0:y1,x0:x1])}
-            row['delta_db'] = row['video_db'] - row['still_db']
-            row['crop_delta_db'] = row['video_crop_db'] - row['still_crop_db']
-            for j, key in enumerate(['video', 'still']):
-                diff = None if previous is None else (err, control)[j] - previous[j]
-                row[key+'_temporal_rmse'] = None if diff is None else np.sqrt(np.mean(diff*diff, dtype=np.float64))
-            previous = err, control
+            row, previous = metrics(index, video, still, ref, (x0, y0, x1, y1), previous)
             rows.append(row)
         extra = p.stdout.read()
         assert not extra and p.wait()==0, 'unexpected frame count or decode error'
@@ -116,6 +131,6 @@ def evaluate(scene, movie, still_dir, raw_dir, dest):
 
 if __name__ == '__main__':
     data = evaluate(sys.argv[1],*map(Path,sys.argv[2:]))
-    failed = [r['frame'] for r in data if r['delta_db']<0]
-    print(f'{len(data)-len(failed)}/{len(data)} passed. Below still quality: {failed}')
-    sys.exit(int(bool(failed)))
+    failures = [r['frame'] for r in data if failed(r)]
+    print(f'{len(data)-len(failures)}/{len(data)} passed. Failed one or more gates: {failures}')
+    sys.exit(int(bool(failures)))
