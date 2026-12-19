@@ -238,6 +238,8 @@ do
   python3 bench/core/product_flat.py "$out" "$mode" || exit 1
   python3 bench/core/product_verify.py "$out" "$mode" || exit 1
 done
+python3 bench/core/product_budget.py "$out" round16
+python3 bench/core/product_budget.py "$out" round19
 python3 bench/core/sample_cost.py "$out" dark
 for stage in round14 round15 round16 round17 round18 round19
 do
