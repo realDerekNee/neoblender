@@ -3,7 +3,7 @@ import os,sys,subprocess as sp,json,time,shutil
 from pathlib import Path
 from build import refs,here,work
 from fixtures import build
-def run(name,label='metal',keep=None,settings='',denoise=False,seeds=None,spp=None,custom=None):
+def run(name,label='metal',keep=None,settings='',denoise=False,seeds=None,spp=None,custom=None,*,parent_lease=False):
     out=work/label/name
     out.mkdir(parents=True,exist_ok=True)
     d=build()
@@ -26,14 +26,19 @@ def run(name,label='metal',keep=None,settings='',denoise=False,seeds=None,spp=No
     (out/'inputs.json').write_text(json.dumps(d))
     shutil.copy(work/(name+'.sha'),out/'revision.txt')
     cmd=[str(work/name),str(out/'inputs.json'),str(out),'metal' if gpu else 'cpu']
-    if gpu: cmd=['sh',str(here/'lock.sh')]+cmd
+    if gpu and parent_lease:
+        lock=Path(env.get('NB_BENCH_LOCK','/Users/dereknee/Documents/flowith-space/.gpu-bench.lock'))
+        if int(lock.read_text())!=os.getppid():
+            raise RuntimeError('The parent shell must own the GPU lease')
+    elif gpu:
+        cmd=['sh',str(here/'lock.sh')]+cmd
     print(label,name,flush=True)
     with (out/'run.log').open('w') as log,(out/'data.jsonl').open('w') as data:
         sp.run(cmd,env=env,check=True,stderr=log,stdout=data)
     log=(out/'run.log').read_text()
     if 'Metal retry' in log or 'unavailable' in log: raise RuntimeError(log)
     if label.startswith('cascade') and log.count('caustic-map')!=len(d['cases']): raise RuntimeError(log)
-    if gpu: time.sleep(2)
+    if gpu and not parent_lease: time.sleep(2)
 def stress():
     seeds=[17431,69061,91387]
     keep='area bounce direct di32 cornell port2 port60'

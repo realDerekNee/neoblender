@@ -3,7 +3,7 @@ import json, unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import numpy as np
-from accept import clipped, check_run, isolated, work
+from accept import tile_error, clipped, check_run, isolated, work
 from adapter import specialize
 from profiles import plan, cases
 
@@ -34,6 +34,16 @@ class Audit(unittest.TestCase):
         self.assertEqual(isolated(a),1)
         a[4,5]=100
         self.assertEqual(isolated(a),0)
+
+    def test_tiles_detect_canceling_errors(self):
+        a=np.ones((192,192,3))
+        b=a.copy()
+        b[48:96,96:144,1] += .125
+        b[:48,144:,1] -= .125
+        self.assertEqual(0,clipped(b,a))
+        tile=tile_error(b,a)
+        self.assertEqual(12.5,tile['worst_tile_pct'])
+        self.assertEqual('G',tile['channel'])
 
     def test_unrecognized_loader(self):
         with TemporaryDirectory(dir=work) as tmp:

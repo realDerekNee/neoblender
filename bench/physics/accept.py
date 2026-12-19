@@ -8,7 +8,7 @@ from fixtures import build
 from profiles import (SEEDS, PAIRS, FLAGS, PORT60, PILOT, cases, paired_cases,
                       plan, needle_cases, dark_cases)
 from run import run
-from score import load, save, metrics, meanerr, nrmse, np, median_filter
+from score import load, save, metrics, meanerr, nrmse, np, median_filter, point_sum
 from scipy.ndimage import convolve
 
 REFS = [r.split()[0] for r in (here/'heads.txt').read_text().splitlines()]
@@ -28,13 +28,19 @@ def cycles(profile, dest, blender):
         if actual[k]['settings'] != expected or (dest/(k+'.f32')).stat().st_size != c['w']*c['h']*12:
             raise ValueError(f'Cycles mismatch for {k}')
 
-def execute(binary, dest, profiles, dark=False):
+def execute(binary, dest, profiles, dark=False, mirror=False, parent_lease=False):
     dest = dest.resolve()
     for profile in profiles:
-        run(binary, str(dest/profile), settings=FLAGS[profile], custom=cases())
+        run(binary, str(dest/profile), settings=FLAGS[profile], custom=cases(),parent_lease=parent_lease)
     if dark:
         for tag,denoise in [('raw',False),('beauty',True)]:
-            run(binary, str(dest/('pilot-'+tag)), settings=PILOT, custom=dark_cases(), denoise=denoise)
+            run(binary, str(dest/('pilot-'+tag)), settings=PILOT, custom=dark_cases(), denoise=denoise,
+                parent_lease=parent_lease)
+    if mirror:
+        for enabled in [0,1]:
+            opts=f'CAUSTICS_SHARP=1 CAUSTICS_DELTA=1 CAUSTICS_MIRROR={enabled}'
+            run(binary,str(dest/f'lamp-{enabled}'),settings=opts,custom=needle_cases(),
+                parent_lease=parent_lease)
 
 def rgb(dir_, k, c):
     a = load(dir_/(k+'.f32'), c['h'], c['w'])
@@ -48,19 +54,29 @@ def clipped(on, off):
     total = float(off.sum())
     return 100*(1-float(on.sum())/total) if total > 0 else None
 
-def check_run(path):
+def check_run(path, expected_cases=None, denoiser='none'):
     js = json.loads((path/'inputs.json').read_text())
-    if js['cases'] != json.loads(json.dumps(cases())):
+    expected = cases() if expected_cases is None else expected_cases
+    if js['cases'] != json.loads(json.dumps(expected)):
         raise ValueError(f'Input changes in {path}')
     rows = [json.loads(r) for r in (path/'data.jsonl').read_text().splitlines()]
     records = {r['name']:r for r in rows if 'name' in r}
-    if len(records) != len(js['cases']) or len([r for r in rows if 'brdf' in r])!=24:
+    if set(records)!=set(expected) or len(rows)!=24+len(records) or sum('brdf' in r for r in rows)!=24:
         raise ValueError(f'Incomplete run in {path}')
     for name,c in js['cases'].items():
         r = records[name]
-        if (r['spp'],r['seed'],r['device'],r['denoiser']) != (c['spp'],c['seed'],'metal','none'):
+        if (r['spp'],r['seed'],r['device'],r['denoiser']) != (c['spp'],c['seed'],'metal',denoiser):
             raise ValueError(f'Unexpected settings for {name} in {path}')
     return {k:rgb(path,k,c) for k,c in js['cases'].items()}
+
+def tile_error(a,b):
+    # Fixed 192-square direct-light stress frame. Four tiles on each axis.
+    def averaged(x):
+        return x.reshape(4,48,4,48,3).mean((1,3))
+    error = 100*np.abs(averaged(a)/averaged(b)-1)
+    row,col,channel = np.unravel_index(error.argmax(),error.shape)
+    return dict(worst_tile_pct=error.max(), row=row, col=col, channel='RGB'[channel],
+                nrmse_pct=nrmse(a,b))
 
 def isolated(a):
     y = a.mean(-1)
@@ -140,13 +156,16 @@ def report(root, rec):
              clean=clean, energy_passed=clean and all(r['passed'] for r in core+scored+needle),
              image_passed=all(r['spatial_passed'] for r in scored)))
     if rec['dark']:
-        pilot = []
+        pilot, tiles = [], []
         for label in ('pilot-raw','pilot-beauty'):
             directory = dest/label/name
             expected = json.loads(json.dumps(dark_cases()))
             for v in expected.values(): v['denoise'] = label=='pilot-beauty'
-            if json.loads((directory/'inputs.json').read_text())['cases'] != expected:
-                raise ValueError(f'Changed pilot cases in {directory}')
+            if (directory/'revision.txt').read_text().strip()!=rec['revision']:
+                raise ValueError(f'Pilot SHA mismatch in {directory}')
+            denoiser = 'oidn-quality-metal' if label=='pilot-beauty' else 'none'
+            for key,frame in check_run(directory,expected,denoiser).items():
+                tiles.append(dict(run=label,case=key,**tile_error(frame,point_sum(expected[key]))))
             cfg = json.loads((directory/'settings.json').read_text())
             if not all(cfg.get('NB_'+k)==v for k,v in (t.split('=') for t in PILOT.split())):
                 raise ValueError(f'Changed pilot flags in {directory}')
@@ -158,9 +177,27 @@ def report(root, rec):
             pilot.append(dict(run=label,branch=name,check='cliff',value=gap,limit=0.1,unit='pp',
                               passed=gap<=0.1,note='gap in worst absolute channel bias'))
         save(dest/'pilot.csv',pilot)
+        save(dest/'pilot-tiles.csv',tiles)
         for r in summary: r['pilot_passed']=all(v['passed'] for v in pilot)
+    if rec.get('mirror'):
+        lamps = []
+        for enabled in [0,1]:
+            d = dest/f'lamp-{enabled}'/name
+            check_run(d,needle_cases())
+            cfg = json.loads((d/'settings.json').read_text())
+            paths = (d/'run.log').read_text().count('caustic-eye: mirror')
+            if (cfg.get('NB_CAUSTICS_MIRROR')!=str(enabled) or
+                cfg.get('NB_CAUSTICS_SHARP')!='1' or cfg.get('NB_CAUSTICS_DELTA')!='1' or
+                (d/'revision.txt').read_text().strip()!=rec['revision'] or
+                json.loads((d/'inputs.json').read_text())['cases']!=json.loads(json.dumps(needle_cases())) or
+                paths!=enabled*sum('bounce' in k for k in needle_cases())):
+                raise ValueError(f'Unconfirmed mirror specialization in {d}')
+            lamps.extend(x for x in metrics(d) if not x['check'].startswith('recip_'))
+        save(dest/'lamp.csv',lamps)
+        for r in summary:
+            r['lamp_passed']=all(x['passed'] for x in lamps if x['run']=='lamp-1')
     for r in summary:
-        r['passed'] = r['energy_passed'] and r['image_passed'] and r.get('pilot_passed',True)
+        r['passed'] = r.get('lamp_passed',True) and r['energy_passed'] and r['image_passed'] and r.get('pilot_passed',True)
     for key, data in [('checks',rows),('cycles',pairs),('energy',energy),('needle',stress),('summary',summary)]:
         save(dest/(key+'.csv'),data)
     for r in summary:
@@ -178,17 +215,18 @@ def main():
     group.add_argument('--all',action='store_true',help='Use the seven local origin tracking refs')
     ap.add_argument('--cycles-from',help='Reuse a completed run’s cycles/ folder, revalidate settings and inputs')
     ap.add_argument('--blender',default='/Applications/Blender.app/Contents/MacOS/Blender')
+    ap.add_argument('--mirror',action='store_true',help='Test the renderer-caustics sharp+delta mirror specialization separately')
     ap.add_argument('--dark',action='store_true',help='Also run the core pilot raw and denoised stress checks')
     ap.add_argument('--score',action='store_true',help='Read results from --out without compiling or rendering')
     args = ap.parse_args()
     dest = (START/args.out).resolve()
     manifest = dest/'manifest.json'
+    if not __debug__:
+        raise RuntimeError('Run with assertions enabled')
     if args.score:
         records = json.loads(manifest.read_text())
         if not records: raise ValueError('No targets')
         return 0 if all([report(dest,r) for r in records]) else 1
-    if not __debug__:
-        raise RuntimeError('Run with assertions enabled')
     repo = (START/args.repo).resolve()
     targets = REFS if args.all else args.ref or ['HEAD']
     profiles = ['physics','product'] if args.profile=='both' else [args.profile]
@@ -199,7 +237,8 @@ def main():
         sha = sp.check_output(['git','-C',str(repo),'rev-parse','--verify','--end-of-options',
                                ref+'^{commit}'],text=True).strip()
         records.append(dict(ref=ref,revision=sha,binary=f'probe-{i}-{sha[:12]}',profiles=profiles,
-                            dark=args.dark))
+                            dark=args.dark and (not args.all or ref.endswith('/renderer-core')),
+                            mirror=args.mirror and (not args.all or ref.endswith('/renderer-caustics'))))
     manifest.write_text(json.dumps(records,indent=2))
     # Never share an extraction directory between builds. Guard the shared
     # target and binary until the last probe process has read it.
@@ -220,7 +259,7 @@ def main():
             r['adapter'] = compile_probe(binary,revision=r['revision'],source_repo=repo)
             r['probe_sha256'] = hashlib.sha256((work/binary).read_bytes()).hexdigest()
             manifest.write_text(json.dumps(records,indent=2))
-            execute(binary,dest/binary,modes,r['dark'])
+            execute(binary,dest/binary,modes,r['dark'],r['mirror'])
             results.append(report(dest,r))
     return 0 if all(results) else 1
 

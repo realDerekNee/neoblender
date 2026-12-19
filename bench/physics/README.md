@@ -15,7 +15,8 @@ python3 "$AUDIT/bench/physics/accept.py" --repo . --ref HEAD --profile both --ou
 ```sh
 python3 bench/physics/accept.py --ref origin/explore/renderer-core --profile physics --out .audit/core-01
 python3 bench/physics/accept.py --ref HEAD --profile product --dark --out .audit/dark-01
-python3 bench/physics/accept.py --all --profile both --out .audit/all-01
+python3 bench/physics/accept.py --ref origin/explore/renderer-caustics --mirror --out .audit/glass-01
+python3 bench/physics/accept.py --all --profile both --dark --mirror --out .audit/all-01
 python3 bench/physics/accept.py --score --out .audit/all-01
 ```
 
@@ -37,7 +38,7 @@ python3 bench/physics/accept.py --score --out .audit/all-01
 
 ## 如何判定
 
-每条线一个子目录，结果按档位分行。返回 0 表示所有所选检查通过，返回 1 需查看表或异常信息。输入、模式、样本、设备或参考不匹配会中止，不生成通过结论。
+使用 --all 时可选暗部试验只在 renderer-core 执行，专用镜面试验只在 renderer-caustics 执行。单独指定 --ref 时应确保对应提交支持所选开关。每条线一个子目录，结果按档位分行。返回 0 表示所有所选检查通过，返回 1 需查看表或异常信息。输入、模式、样本、设备或参考不匹配会中止，不生成通过结论。
 
 | 文件 | 验收内容 |
 |---|---|
@@ -45,12 +46,20 @@ python3 bench/physics/accept.py --score --out .audit/all-01
 | `cycles.csv` | 9 张图的双种子均值。相对能量偏差 ≤2%，含反射或折射焦散的 bounce、port2、port60 ≤5%，钳制比例差 ≤1 个百分点。空间误差单独要求全帧 NRMSE ≤6%。两种子差图 RMS 除二给出均值噪声的粗估 |
 | `energy.csv` | 逐输入的原值、关钳制对照、截去比例、负数和孤立像素数。只有共同九景有 Cycles 列 |
 | `needle.csv` | 128 spp，灯边长 0.04，功率保持不变。三种子的镜面项偏差各 ≤5%，孤立亮点、非有限、负值均为零 |
+| `lamp.csv` | 可选 --mirror，对焦散线 sharp+delta 的小灯压力场景切换 CAUSTICS_MIRROR。逐帧核对镜面特化日志，开关对照单列，不替代共同入口的 6 项结果 |
 | `pilot.csv` | 可选 `--dark`，单独跑内核 R48 参数。反照率 0.69 和 0.71 配平辐亮度，各跑三种子。原始 / 降噪的最差通道分别 ≤1.5%，两侧最差误差差距 ≤0.1 个百分点。仅在支持该内核参数的分支使用 |
+| `pilot-tiles.csv` | 可选 `--dark` 同时给出 4 × 4 块最差通道、零起算坐标与全帧 NRMSE，用于定位局部漂移，暂不纳入总分 |
 | `summary.csv` | 物理、均值、空间、亮点和可选暗部均通过才总通过。产品档仍显示所有物理损失。两边同样损失能量只能通过相对项 |
 
 `port2` 只积分首次穿透，是下界。`port60` 沿用 R1 焦散分支 2d02f92 三种子 512 spp 锐利参考的均值 0.10048889895，另列和 Cycles 的独立比较。直接调用的互易检查限同侧反射，未证明透射的伴随互易性。多次散射用双向对称的缺失能量乘积，粗玻璃将缺失量分到同侧反射。清漆在不透明介质上按顶层覆盖率分配能量，保留两侧透射和余弦加权归一化。这是能量模型近似。镜面灯端提议取最大理想金属三角形的平面和首个有效矩形灯，保留余弦半球分量，实际求交决定遮挡。曲面、多镜、多灯的降方差效果没有保证。
 
 ## 移植和定位回归
+
+在最新复验内核 018645e 上，P1–P3 已存在，P7 已取消暗部早停。直接取以下五个提交即可启用参考路径。
+
+```sh
+git cherry-pick dbae70a 805a829 905f918 9ae3446 5cfdbd6
+```
 
 在 d940713 的内核上，依次移入 R1 的 `ff2dbc7 92781ca bb17d29`。P7 可单独 `git am "$AUDIT/bench/physics/ports/P7-d940713.patch"`。原始内核 8e5dc4d 用 `d432c1f`，两者选一。接着按顺序取 `dbae70a 805a829 905f918 9ae3446 5cfdbd6`。其他线先核对已有 delta、体积和生产控制路径。
 
