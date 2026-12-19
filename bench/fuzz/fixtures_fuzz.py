@@ -20,6 +20,13 @@ def regression_cases():
         elif family == "emit_mix":
             v["objects"]["lamp"]["material"]["alpha"] = .2
         cases[family] = v
+    import copy
+    pin = copy.deepcopy(cases["pin"])
+    pin["lights"][0]["kind"]["size"] = [.0005, .0005]
+    cases["subpixel"] = pin
+    rgbe = copy.deepcopy(cases["stripe"])
+    rgbe["world"].update(pattern="primary",hdri_rotation_deg=0.)
+    cases["rgbe"] = rgbe
     for unit in ("millimeters", "meters"):
         # The infinite medium must extinguish green/blue even in a
         # very thin volume. Red has zero extinction.

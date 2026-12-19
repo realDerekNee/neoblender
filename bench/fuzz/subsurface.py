@@ -21,7 +21,7 @@ if __name__ == "__main__":
              if v["objects"].get("hero",{}).get("node") == "sss"]
     for offset in range(0,len(items),args.batch):
         batch = items[offset:offset+args.batch]
-        jobs = {f'r{v["index"]}':dict(v,w=args.width,h=args.width,spp=args.spp) for v in batch}
+        jobs = {f'r{v["index"]}':dict(v,w=args.width,h=args.width,spp=args.spp,map_resolution=64) for v in batch}
         shard = args.out/f"shard-{offset:06}"
         prepare(shard, jobs)
         run(shard, [args.binary])

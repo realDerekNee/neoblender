@@ -93,6 +93,13 @@ def setup(s, v):
     bg.inputs[0].default_value = world["bg_color"] + [1]
     bg.inputs[1].default_value = world["strength"]
     if world.get("hdri_path"):
+        # The source map is at most 32 × 16. Only the table used to
+        # propose light directions changes, never the radiance texture.
+        if v.get("map_resolution"):
+            s.world.cycles.sampling_method = 'MANUAL'
+            s.world.cycles.sample_map_resolution = v["map_resolution"]
+            if s.world.cycles.sample_map_resolution != v["map_resolution"]:
+                raise RuntimeError("world sampling table resolution rejected")
         env = tree.nodes.new("ShaderNodeTexEnvironment")
         env.image = bpy.data.images.load(world["hdri_path"], check_existing=False)
         env.image.colorspace_settings.name = 'Non-Color'
@@ -191,7 +198,9 @@ def main(path):
         a = np.array(buf.pixels[:], np.float32).reshape(v["h"], v["w"], 4)[::-1,:,:3]
         bpy.data.images.remove(buf)
         a.astype('<f4').tofile(path.with_name(name+'.f32'))
-        manifest[name] = dict(blender=bpy.app.version_string, device=s.cycles.device, settings=actual)
+        manifest[name] = dict(blender=bpy.app.version_string, device=s.cycles.device, settings=actual,
+                              map_resolution=s.world.cycles.sample_map_resolution if
+                              s.world.cycles.sampling_method == "MANUAL" else None)
     path.with_name('actual.json').write_text(json.dumps(manifest))
 
 

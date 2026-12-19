@@ -124,6 +124,7 @@ def run(out, binaries, *, device="metal", cycles=True):
 
 
 def collect(out, recipes, b):
+    out = out.resolve()
     job = json.loads((out/"plan.json").read_text())
     actual = json.loads((out/"actual.json").read_text())
     dest = out/b
@@ -155,6 +156,8 @@ def collect(out, recipes, b):
                         a["settings"] != dict(PROFILE, samples=c["spp"], seed=c["seed"]) or
                         a["device"] != "CPU" or not a["blender"].startswith("5.")):
                     raise ValueError(f"settings mismatch {k}")
+                if pattern and a.get("map_resolution") != v.get("map_resolution"):
+                    raise ValueError(f"wrong HDRI importance resolution {k}")
                 for i, folder in enumerate((dest, out)):
                     sums[i].append(accept.rgb(folder, k, c))
             for film, images in zip(films, sums):
@@ -193,7 +196,7 @@ def campaign(args):
             v = generate(i, args.seed, family, args.minimal)
             if any(o.get('node') == 'sss' for o in v['objects'].values()) and not args.sss:
                 continue
-            recipes[f"r{i}"] = dict(v, w=args.width, h=args.width, spp=args.spp)
+            recipes[f"r{i}"] = dict(v, w=args.width, h=args.width, spp=args.spp, map_resolution=64)
         if not recipes:
             continue
         prepare(out, recipes)

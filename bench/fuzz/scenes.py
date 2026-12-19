@@ -13,11 +13,13 @@ FAMILIES = ("macro", "emit_mix", "wide_sun", "near_point", "stripe", "polar", "s
 
 def hdr(pattern):
     # Small uncompressed Radiance fixtures. Both engines decode the same bytes.
-    w, h = {"stripe": (16, 8), "polar": (8, 2), "loft": (32, 16)}[pattern]
+    w, h = {"primary": (16, 8), "stripe": (16, 8), "polar": (8, 2), "loft": (32, 16)}[pattern]
     data = bytearray(f"#?RADIANCE\nFORMAT=32-bit_rle_rgbe\n\n-Y {h} +X {w}\n", "ascii")
     for y in range(h):
         for x in range(w):
-            if pattern == "stripe":
+            if pattern == "primary":
+                rgb = [128,0,1,129]
+            elif pattern == "stripe":
                 rgb = [128, 128, 128, 130] if x % 2 else [0]*4
             elif pattern == "polar":
                 rgb = [128, 128, 128, 129] if not y else [0]*4
