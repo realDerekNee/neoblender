@@ -2789,7 +2789,7 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
         st.bounce += 1;
         if (st.bounce > P.max_bounce) st.terminate_next = true;
         if (label == L_DIFFUSE) { st.n_diff += 1; if (st.n_diff > MAX_DIFFUSE) st.terminate_next = true; }
-        else if (label == L_GLOSSY || label == L_MIRROR) { st.n_gloss += 1; if (st.n_gloss > MAX_GLOSSY) st.terminate_next = true; }
+        else if (label == L_GLOSSY || label == L_MIRROR) { st.n_gloss += 1; if (!NB_REF && st.n_gloss > MAX_GLOSSY) st.terminate_next = true; }
         else { st.n_trans += 1; if (st.n_trans > MAX_TRANSMISSION) st.terminate_next = true; }
         st.mis_pdf = (label == L_STRAIGHT || label == L_MIRROR) ? 0.f : pdf;
         st.mis_distance = 0.0f;
@@ -4315,7 +4315,7 @@ kernel void wf_shade(constant Params &P [[buffer(0)]],
             bounce += 1u;
             if (bounce > P.max_bounce) terminate_next = true;
             if (label == L_DIFFUSE) { n_diff += 1u; if (n_diff > MAX_DIFFUSE) terminate_next = true; }
-            else if (label == L_GLOSSY || label == L_MIRROR) { n_gloss += 1u; if (n_gloss > MAX_GLOSSY) terminate_next = true; }
+            else if (label == L_GLOSSY || label == L_MIRROR) { n_gloss += 1u; if (!NB_REF && n_gloss > MAX_GLOSSY) terminate_next = true; }
             else { n_trans += 1u; if (n_trans > MAX_TRANSMISSION) terminate_next = true; }
             mis_pdf = (label == L_STRAIGHT || label == L_MIRROR) ? 0.f : pdf;
             mis_distance = 0.0f;

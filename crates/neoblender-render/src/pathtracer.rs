@@ -3502,7 +3502,9 @@ fn trace_path<const SPLIT: bool>(
             }
             Label::Glossy | Label::Mirror => {
                 n_gloss += 1;
-                if n_gloss > MAX_GLOSSY {
+                // Internal reflection in rough glass needs the full path
+                // budget. Keep the four-bounce product cap unchanged.
+                if !physics_reference() && n_gloss > MAX_GLOSSY {
                     terminate_next = true;
                 }
             }
