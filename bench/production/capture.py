@@ -27,6 +27,8 @@ from materials import (
 )
 
 start = time.perf_counter()
+dependencies = sorted(set(bpy.utils.blend_paths(absolute=True, packed=False)))
+load_ms = (time.time_ns() - int(os.environ["NB_BENCH_LAUNCH_NS"])) / 1.0e6
 materials = Materials()
 blocks, lights, profiles, notes = [], [], [], []
 result = dict(
@@ -189,7 +191,7 @@ def emit(f, mat, arr, matrix, pane=False):
     arr.astype("<f4", copy=False).tofile(f)
 
 
-def geometry(f, o, m, mesh):
+def geometry(f, o, m, mesh, shared=None):
     tri = mesh.loop_triangles
     if not len(tri):
         return
@@ -198,26 +200,42 @@ def geometry(f, o, m, mesh):
     if abs(np.linalg.det(rot)) < 1.0e-18:
         notes.append([o.name, "singular transform"])
         return
-    local = data(mesh.vertices, "co", 3)
+    # Copy Blender-owned arrays only once for repeated mesh instances.
+    # Restrict pointer keys to stable, evaluated MESH data within this graph.
+    key = mesh.as_pointer() if shared is not None else None
+    record = shared.get(key) if shared is not None else None
+    if record is None:
+        local = data(mesh.vertices, "co", 3)
+        corners = data(mesh.loops, "vertex_index", 1, np.int32).ravel()
+        normals = data(mesh.corner_normals, "vector", 3)
+        uv = next((a for a in mesh.uv_layers if a.active_render), mesh.uv_layers.active)
+        tex = data(uv.data, "uv", 2) if uv else None
+        ix = data(tri, "loops", 3, np.int32)
+        ids = data(tri, "material_index", 1, np.int32).ravel()
+        slots = np.unique(ids)
+        record = local, corners, normals, tex, ix, ids, slots
+        if shared is not None and len(tri) >= 1024:
+            size = sum(a.nbytes for a in record if a is not None)
+            if size <= shared["remaining"]:
+                shared[key] = record
+                shared["remaining"] -= size
+    local, corners, normals, tex, ix, ids, slots = record
     pos = local @ rot.T + matrix[:3, 3]
-    corners = data(mesh.loops, "vertex_index", 1, np.int32).ravel()
     v = np.empty((len(corners), 8), np.float32)
-    v[:, :3] = pos[corners]
-    v[:, 3:6] = unit(data(mesh.corner_normals, "vector", 3) @ np.linalg.inv(rot))
-    uv = next((a for a in mesh.uv_layers if a.active_render), mesh.uv_layers.active)
-    v[:, 6:] = data(uv.data, "uv", 2) if uv else 0.0
-    ix = data(tri, "loops", 3, np.int32)
+    v[:, :3] = np.take(pos, corners, axis=0)
+    v[:, 3:6] = unit(normals @ np.linalg.inv(rot))
+    v[:, 6:] = tex if tex is not None else 0.0
     if np.linalg.det(rot) < 0:
         ix = ix[:, ::-1]
-    ids = data(tri, "material_index", 1, np.int32).ravel()
-    for slot in np.unique(ids):
+    for slot in slots:
         mat = o.material_slots[int(slot)].material if slot < len(o.material_slots) else None
-        corners3 = v[ix[ids == slot]]
+        selected = ix if len(slots) == 1 else ix[ids == slot]
+        corners3 = np.take(v, selected, axis=0)
         plane = gradient_coords(mat, local) if len(tri) <= 16 else None
         if plane is not None:
             materials.planes[mat.name_full] = plane
             lo, hi = plane
-            corners3[:, :, 6:] = (local[corners[ix[ids == slot]], :2] - lo[:2]) / (hi - lo)[:2]
+            corners3[:, :, 6:] = (local[corners[selected], :2] - lo[:2]) / (hi - lo)[:2]
         pane = (
             not o.visible_shadow
             and not o.visible_diffuse
@@ -253,15 +271,16 @@ def curves(o, m):
     t = np.array(m, np.float32)
     radii = np.linalg.norm(t[:3, :3], axis=0)
     if not np.allclose(radii, radii[0], rtol=0.001):
-        raise ValueError("round curves require uniform object scale")
+        raise ValueError("curves require uniform object scale")
     with (out / "curves.bin").open("wb") as f:
         for i in range(0, len(points), 262144):
             pos = points[i : i + 262144] @ t[:3, :3].T + t[:3, 3]
             r0 = radius[i : i + 262144] * radii[0]
             np.column_stack([pos, r0]).astype("<f4", copy=False).tofile(f)
         roots.astype("<f4", copy=False).tofile(f)
-    result.update(curves=count, points_per_strand=steps, curve_material=material)
-    notes.append([o.name, len(points), "round linear curves", count * (steps - 1)])
+    shape = sc.cycles_curves.shape
+    result.update(curves=count, points_per_strand=steps, curve_material=material, curve_shape=shape)
+    notes.append([o.name, len(points), f"{shape.lower()} linear curves", count * (steps - 1)])
 
 
 class Capture(bpy.types.RenderEngine):
@@ -270,8 +289,10 @@ class Capture(bpy.types.RenderEngine):
 
     def render(self, dg):
         try:
+            self_clock = time.perf_counter()
             assert dg.mode == "RENDER"
             camera(dg.scene_eval.camera)
+            shared = {"remaining": 128 << 20}
             with (out / "geometry.bin").open("wb") as f:
                 for i in dg.object_instances:
                     if not i.show_self:
@@ -294,7 +315,7 @@ class Capture(bpy.types.RenderEngine):
                                 notes.append([o.name, "ray-selective pane omitted"])
                                 continue
                         if o.type == "MESH":
-                            geometry(f, o, m, o.data)
+                            geometry(f, o, m, o.data, shared)
                         else:
                             try:
                                 mesh = o.to_mesh()
@@ -304,13 +325,23 @@ class Capture(bpy.types.RenderEngine):
                                 o.to_mesh_clear()
                     elif o.type in ("VOLUME", "POINTCLOUD"):
                         notes.append([o.name, "unsupported " + o.type])
+            print("MESH_EXPORT_SECONDS", time.perf_counter() - self_clock)
             self.end_result(self.begin_result(0, 0, 1, 1))
         except Exception:
             result["error"] = traceback.format_exc()
 
 
 meshes = [o for o in sc.objects if o.type == "MESH"]
+# With lazy file loading, matrix_world may still be identity. Resolve the
+# sky-card plane before using it to mirror a world or capture its extents.
+# Avoid evaluating a second, viewport-only graph for scenes without cards.
+if any(portal.emission_of(m) is not None for m in bpy.data.materials):
+    bpy.context.view_layer.update()
 sky_cards = portal.find(meshes)
+# Background operators may update the active viewport graph before
+# executing. Keep it empty while rendering the actual scene by name.
+if sc.render.use_simplify and sc.cycles.texture_limit_render != "OFF":
+    bpy.context.window.scene = bpy.data.scenes.new("NB staging")
 change = portal.apply(sc, sky_cards, meshes)
 if change:
     notes.append(change)
@@ -327,10 +358,14 @@ if change:
             result["portals"].append([corners.mean(0).tolist(), edges[1].tolist(), edges[2].tolist()])
 bpy.utils.register_class(Capture)
 r.engine = Capture.bl_idname
+before_geometry = time.perf_counter()
 bpy.ops.render.render(scene=sc.name)
 if "error" in result or not result["triangles"]:
     raise RuntimeError(result.get("error", "empty capture"))
-materials.bake()
+before_tiles = time.perf_counter()
+atlas_side = materials.bake(source_scene=sc)
+after_tiles = time.perf_counter()
+(out / "dependencies.json").write_text(json.dumps(dependencies))
 result["tiles"] = len(materials.tiles)
 (out / "scene.json").write_text(json.dumps(result, indent=2))
 (out / "audit.json").write_text(json.dumps(materials.audit, indent=2))
@@ -338,6 +373,11 @@ print(
     "RESULT "
     + json.dumps(
         dict(
+            atlas_side=atlas_side,
+            startup_ms=load_ms,
+            world_ms=1000 * (before_geometry - start),
+            geometry_ms=1000 * (before_tiles - before_geometry),
+            material_ms=1000 * (after_tiles - before_tiles),
             triangles=result["triangles"],
             curves=result["curves"],
             lights=len(lights),

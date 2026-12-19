@@ -1,4 +1,7 @@
 //! Read bench/production's evaluated snapshot. Binary blocks are f32 xyz, normal, uv per corner.
+#[cfg(target_os = "macos")]
+#[path = "production/replay.rs"]
+mod replay;
 use neoblender_ir::{Camera, EnvPreset, EvaluatedFrame, ImageMap, Material, MaterialMaps, Scene, SceneObject, TriMesh};
 use neoblender_render::{PathTraceOptions, RenderDevice};
 use serde_json::{json, Value};
@@ -113,8 +116,15 @@ fn main() {
 #[cfg(target_os = "macos")]
 fn main() {
     let job: Value = serde_json::from_str(&std::env::args().nth(1).unwrap()).unwrap();
+    if job["replay"] == true {
+        return replay::run(&job);
+    }
     let out = Path::new(job["out"].as_str().unwrap());
-    let spec = read_json(&out.join("scene.json"));
+    let mut spec = read_json(&out.join("scene.json"));
+    let probe = job["probe"] == true;
+    if probe && job["diffuse"].is_number() {
+        spec["limits"]["bounces"][0] = job["diffuse"].clone();
+    }
     let start = Instant::now();
     let scene = load(out, &spec);
     let frame = EvaluatedFrame::default();
@@ -258,7 +268,14 @@ fn main() {
     let mut sum = vec![[0f64; 3]; (opts.width * opts.height) as usize];
     for i in 0..runs * chunks {
         let opts = PathTraceOptions {
-            seed: opts.seed + if chunks > 1 { i } else { 0 },
+            seed: opts.seed
+                + if probe {
+                    41 * i
+                } else if chunks > 1 {
+                    i
+                } else {
+                    0
+                },
             ..opts.clone()
         };
         seeds.push(opts.seed);
@@ -276,6 +293,11 @@ fn main() {
                     &profiles,
                 )
                 .unwrap()
+                .with_pixel_filter(match spec["limits"]["source_filter"].as_str() {
+                    Some("GAUSSIAN") => neoblender_render::pathtracer::StillFilter::Gaussian,
+                    Some("BOX") => neoblender_render::pathtracer::StillFilter::Box,
+                    _ => neoblender_render::pathtracer::StillFilter::BlackmanHarris,
+                })
                 .with_glossy(&glossy)
                 .with_filtered_bump(&filtered)
                 .with_voronoi(&fields)
@@ -286,7 +308,10 @@ fn main() {
                     let m = &spec["materials"][name];
                     let radial = m["radial_roughness"].as_f64().unwrap_or(0.4) as f32;
                     let random = m["random_roughness"].as_f64().unwrap_or(0.) as f32;
-                    configured.with_curves(name, [radial, random], points, roots).unwrap()
+                    let ribbons = spec["curve_shape"].as_str() == Some("RIBBONS");
+                    configured
+                        .with_curve_shape(name, [radial, random], points, roots, ribbons)
+                        .unwrap()
                 } else {
                     configured
                 };
@@ -306,6 +331,10 @@ fn main() {
         trace.push(st.trace_ms);
         den.push(st.denoise_ms);
         assert_eq!(st.device, "metal");
+        if probe {
+            let name = format!("{}-{i}.aov", job["tag"].as_str().unwrap());
+            fs::rename(out.join("probe.aov"), out.join(name)).unwrap();
+        }
         if chunks > 1 {
             let path = out.join("sample.aov");
             let bytes = fs::read(&path).unwrap();
@@ -328,7 +357,7 @@ fn main() {
                 (st.trace_ms / 1000.).max(0.42)
             }));
         }
-        if i == 0 && chunks == 1 {
+        if i == 0 && chunks == 1 && !probe {
             im.save_png(&png).unwrap();
             if let Ok(ns) = std::env::var("NB_BENCH_LAUNCH_NS") {
                 let finish = std::time::SystemTime::now()

@@ -64,7 +64,7 @@ struct Params {
     uint4 limits;     // diffuse, glossy, transmission, use overrides (fused stills only)
     float4 controls;  // RGB sum clamp direct / indirect, glossy blur, filter width ratio
     uint4 curves; // points per strand (0 disables), material, triangle count, point count
-    float4 fast_gi; // replace GI after x bounces, y is the AO distance
+    float4 fast_gi; // AO bounces, AO distance, emitter selection mode, filter bank
 };
 
 // Frame pixel of buffer pixel `p`, and the frame size the camera spans (see Params).
@@ -909,6 +909,13 @@ struct FiberTerms {
     float sin_i,cos_i;
 };
 
+inline float fiber_scale(float r) {
+    return max(.1f,5.969f+r*(-.215f+r*(2.532f+r*(-10.73f+r*(5.574f+r*.245f)))));
+}
+inline float fiber_variance(float beta) {
+    float v=beta*(.726f+.812f*beta)+3.7f*pow(beta,20.f);
+    return v*v;
+}
 inline FiberTerms fiber_terms(thread const Lobe &l,float3 wi) {
     FiberTerms f;
     float z = clamp(dot(wi,l.n),-.99999f,.99999f);
@@ -919,20 +926,19 @@ inline FiberTerms fiber_terms(thread const Lobe &l,float3 wi) {
     float cos_t=sqrt(max(1.f-z*z/(l.eta*l.eta),.01f));
     float gamma_i=asin(h),gamma_t=asin(h*cos_i/(l.eta*cos_t));
     float F=fresnel_dielectric(cos_i*cos(gamma_i),l.eta).x;
-    float beta=clamp(l.alpha,.04f,.95f), radial=l.sw;
-    float distance=5.969f+radial*(-.215f+radial*(2.532f+radial*(-10.73f+radial*(5.574f+radial*.245f))));
-    float3 k=log(clamp(l.weight,.0001f,1.f))/max(distance,.1f);
-    float3 tr=exp(-k*k*(2.f*cos(gamma_t)/cos_t));
+    // A fiber carries the absorption coefficient, longitudinal
+    // variance and azimuthal scale, all computed once at intersection.
+    float3 tr=exp(-l.weight*(2.f*cos(gamma_t)/cos_t));
     f.r=float3(F);
     f.tt=tr*((1.f-F)*(1.f-F));
     f.trt=f.tt*(tr*F);
     f.residual=f.trt*(tr*F)/max(1.f-tr*F,float3(.0001f));
-    f.prob=float4(F,avg3(f.tt),avg3(f.trt),avg3(f.residual));
+    float3 luma=float3(.2126f,.7152f,.0722f);
+    f.prob=float4(F,dot(f.tt,luma),dot(f.trt,luma),dot(f.residual,luma));
     f.prob/=max(dot(f.prob,float4(1)),1.e-8f);
     f.sin_i=z; f.cos_i=cos_i;
-    float v=beta*(.726f+.812f*beta)+3.7f*pow(beta,20.f);
-    f.variance=v*v*float4(1,.25,4,4);
-    f.s=.62665707f*(radial*(.265f+1.194f*radial)+5.372f*pow(radial,22.f));
+    f.variance=l.alpha*float4(1,.25,4,4);
+    f.s=l.sw;
     f.scale=1.f/tanh(.5f*PI_F/f.s);
     f.azimuth=float3(2.f*gamma_i,PI_F+2.f*(gamma_i-gamma_t),2.f*gamma_i-4.f*gamma_t);
     return f;
@@ -964,7 +970,7 @@ inline float4 fiber_eval(thread const Lobe &l,float3 wi,float3 wo) {
 inline float3 fiber_sample(thread const Lobe &l,float3 wi,float4 u, thread uint &label) {
     FiberTerms f=fiber_terms(l,wi);
     int i=u.x<f.prob.x ? 0 : (u.x<f.prob.x+f.prob.y ? 1 : (u.x<1.f-f.prob.w ? 2:3));
-    label=i==1 ? L_TRANSMIT:L_GLOSSY;
+    label=i==0 ? L_GLOSSY:L_TRANSMIT;
     float v=f.variance[i];
     float c=clamp(1.f+v*log(max(1.e-20f,mix(exp(-2.f/v),1.f,u.y))),-1.f,1.f);
     float z=clamp(-c*f.sin_i+sqrt(max(0.f,1.f-c*c))*cos(TAU_F*u.z)*f.cos_i,-1.f,1.f);
@@ -1302,7 +1308,7 @@ inline bool rect_intersect(float3 o, float3 d, float3 cc, float3 u, float3 v, fl
     return fabs(dot(q, u)) <= lu * 0.5f && fabs(dot(q, v)) <= lv * 0.5f;
 }
 
-// A mixture of complete-sphere environment sampling and area sampling
+// A mixture of complete-sphere environment sampling and portal sampling
 // through all portals. Recompute the same density at the previous vertex
 // for rays that escape, including overlap between openings.
 inline float portal_weight(LightG l,float3 p) {
@@ -1311,6 +1317,12 @@ inline float portal_weight(LightG l,float3 p) {
     float area=l.a.w*l.b.w;
     float z=abs(dot(delta,l.d.xyz));
     return z<1.e-5f ? 0.f : area*z*rsqrt(max(den,1.e-10f))/max(den,area*.2f);
+}
+// For sky panoramas use a spherical rectangle. Keep area sampling for
+// near-degenerate solid angles, including in the reverse MIS density.
+inline float window_solid(LightG l,float3 p,bool draw,float2 u,thread float3 &q) {
+    float pdf=rect_sample(p,l.a.xyz,l.b.xyz,l.a.w,l.c.xyz,l.b.w,draw,u.x,u.y,q);
+    return pdf>0.f && pdf<1000.f ? pdf : 0.f;
 }
 inline float window_pdf(thread const Ctx &c,float3 p,float3 d) {
     float uniform=env_pdf(c,d);
@@ -1323,7 +1335,11 @@ inline float window_pdf(thread const Ctx &c,float3 p,float3 d) {
         float cosd=dot(d,l.d.xyz);
         float t;
         if(w>0.f && rect_intersect(p,d,l.a.xyz,l.b.xyz,l.c.xyz,l.a.w,l.b.w,cosd>0.f?-l.d.xyz:l.d.xyz,t))
-            xp+=w*t*t/(l.a.w*l.b.w*abs(cosd));
+        {
+            float3 dummy;
+            float pdf=c.P->fast_gi.z==3.f ? window_solid(l,p,false,float2(0.f),dummy) : 0.f;
+            xp+=w*(pdf>0.f ? pdf : t*t/(l.a.w*l.b.w*abs(cosd)));
+        }
     }
     return total>0.f ? .15f*uniform+.85f*xp/total : uniform;
 }
@@ -1344,7 +1360,11 @@ inline bool window_sample(thread const Ctx &c,float3 p,float4 u,thread float3 &d
             if(f<0.f) break;
         }
         LightG l=c.lights[chosen];
-        d=safe_normalize(l.a.xyz-p+(u.y-.5f)*l.b.xyz*l.a.w+(u.z-.5f)*l.c.xyz*l.b.w);
+        float3 q;
+        if(c.P->fast_gi.z==3.f && window_solid(l,p,true,u.yz,q)>0.f)
+            d=safe_normalize(q-p);
+        else
+            d=safe_normalize(l.a.xyz-p+(u.y-.5f)*l.b.xyz*l.a.w+(u.z-.5f)*l.c.xyz*l.b.w);
         le=env_eval(c,d);
     } else if(!env_sample(c,u.y,u.z,d,le,pdf)) return false;
     pdf=window_pdf(c,p,d);
@@ -1428,7 +1448,8 @@ inline float light_local_weight(thread const Ctx &c, float3 p, uint idx) {
 inline float light_sel_pdf(thread const Ctx &c, float3 p, uint target) {
     uint n = c.P->n_sel;
     if (n == 0u) return 0.0f;
-    if (n > MAX_LOCAL_LIGHTS) return c.sel_pdf[target];
+    if (c.P->fast_gi.z>=2.f) return 1.f/float(n);
+    if (n > MAX_LOCAL_LIGHTS || c.P->fast_gi.z>0.f) return c.sel_pdf[target];
     if (n == 1u) return light_local_weight(c, p, 0u) > 0.0f ? 1.0f : 0.0f;
     float sum_w = 0.0f, tw = 0.0f;
     uint n_pos = 0u;
@@ -1447,7 +1468,11 @@ inline float light_sel_pdf(thread const Ctx &c, float3 p, uint target) {
 inline bool select_light(thread const Ctx &c, float3 p, float u, thread uint &out_idx, thread float &out_psel) {
     uint n = c.P->n_sel;
     if (n == 0u) return false;
-    if (n > MAX_LOCAL_LIGHTS) {
+    if (c.P->fast_gi.z>=2.f) {
+        out_idx=min(uint(u*float(n)),n-1u); out_psel=1.f/float(n);
+        return true;
+    }
+    if (n > MAX_LOCAL_LIGHTS || c.P->fast_gi.z>0.f) {
         uint idx = find_cdf(c.sel_cdf, n, u);
         float psel = c.sel_pdf[idx];
         if (psel <= 0.0f) return false;
@@ -2816,7 +2841,13 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
             center=v.xyz; radius=v.w;
             tangent=safe_normalize(b.xyz-a.xyz);
             p=o+d*h.t;
-            n=ng=gn=safe_normalize(p-center);
+            if (m.color2.z>0.f) {
+                // Flat intersections lie on a view-facing strip. Reconstruct the
+                // signed offset on the equivalent cylinder, not a binary +/- normal.
+                float3 side=safe_normalize(cross(tangent,wi));
+                float h0=clamp(dot(p-center,side)/max(radius,1.e-10f),-.9999f,.9999f);
+                n=ng=gn=h0*side+sqrt(1.f-h0*h0)*cross(side,tangent);
+            } else n=ng=gn=safe_normalize(p-center);
             if(dot(tangent,tangent)<.99f || dot(n,n)<.99f) return false;
             backfacing=false;
             root=clamp(uv[strand],.006f,.994f);
@@ -2929,9 +2960,24 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
         if (fiber) {
             float random=1.f + m.color2.y * (2.f*to_unit(hash_u32(seg/(P.curves.x-1u)))-1.f);
             float radial=clamp(m.color2.x*random,.04f,.95f);
-            cl.n=1; cl.sw_sum=radial; cl.emission=float3(0); cl.ng=ng;
-            cl.lobes[0]=Lobe{K_FIBER,rough*random,max(m.p1.y,1.01f),radial,tangent,n,base};
-            aov.diff_alb=base; aov.nsum=n; aov.sum_w=1.f; aov.nonspec_w=1.f;
+            // Glossy filtering applies to the converted angular widths,
+            // not to the pigment or the incoming material roughness.
+            float v=max(blur,fiber_variance(clamp(rough*random,.04f,.95f)));
+            float scale=max(blur,.62665707f*(radial*(.265f+1.194f*radial)+5.372f*pow(radial,22.f)));
+            float3 k=log(clamp(base,.0001f,1.f))/fiber_scale(radial);
+            cl.n=1; cl.sw_sum=scale; cl.emission=float3(0); cl.ng=ng;
+            cl.lobes[0]=Lobe{K_FIBER,v,max(m.p1.y,1.01f),scale,tangent,n,k*k};
+            if (st.aov_open) {
+                // Chiang's closure normal is transverse, independent of the
+                // sampled azimuth around a subpixel strand. Express it in camera space.
+                float3 side=cross(tangent,wi);
+                float3 y=safe_normalize(side);
+                float h0=clamp(dot(n,y),-.9999f,.9999f);
+                float F=fresnel_dielectric(length(side)*sqrt(1.f-h0*h0),cl.lobes[0].eta).x;
+                aov.diff_alb=exp(k*fiber_scale(v))+F;
+                aov.nsum=float3(dot(y,P.right.xyz),dot(y,P.up.xyz),dot(y,P.fwd.xyz));
+                aov.sum_w=1.f; aov.nonspec_w=1.f;
+            }
         }
         if(FC_HAS_RASTER && st.camera_ray && !is_zero(P.raster_lighting.xyz) && !unlit)
             accumulate(c, 0u, st.L, st.tp*P.raster_lighting.xyz*base*(1.f-metal)*(1.f-m.p1.z),int(st.bounce)-1);
@@ -2956,6 +3002,10 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
                 st.albedo = st.aov_tp * min(aov.diff_alb + cl.emission, float3(4.0f));
                 st.normal = safe_normalize(dot(aov.nsum, aov.nsum) > 0.0f ? aov.nsum : n);
                 st.aov_open = false;
+                if (P.curves.x && !fiber) {
+                    float3 g=st.normal;
+                    st.normal=float3(dot(g,P.right.xyz),dot(g,P.up.xyz),dot(g,P.fwd.xyz));
+                }
             } else {
                 st.aov_tp *= aov.spec_alb;
             }
@@ -3032,7 +3082,8 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
     return true;
 }
 
-inline float filter_offset(device const float *t, float u) {
+inline float filter_offset(device const float *t, constant Params &P, float u) {
+    if (P.limits.w) t += 1024u * uint(P.fast_gi.w);
     float x = u * 1023.0f;
     uint i = min(uint(x), 1022u);
     float f = x - float(i);
@@ -3088,8 +3139,8 @@ kernel void ideal_guides(constant Params &P [[buffer(0)]],
         // tiny subpixel jitter from becoming spurious high-frequency guide noise.
         constant const float4 *random = guide_random + si * 34u;
         float4 uc = random[0];
-        float fx = float(fp.x) + 0.5f + filter_offset(ftab, uc.x) * (P.limits.w ? P.controls.w : 1.f);
-        float fy = float(fp.y) + 0.5f + filter_offset(ftab, uc.y) * (P.limits.w ? P.controls.w : 1.f);
+        float fx = float(fp.x) + 0.5f + filter_offset(ftab, P, uc.x) * (P.limits.w ? P.controls.w : 1.f);
+        float fy = float(fp.y) + 0.5f + filter_offset(ftab, P, uc.y) * (P.limits.w ? P.controls.w : 1.f);
         sx = (2.0f * fx / W - 1.0f) * P.half_w + P.right.w;
         sy = (1.0f - 2.0f * fy / H) * P.half_h + P.up.w;
         float3 eye = P.eye.xyz, fwd = P.fwd.xyz, right = P.right.xyz, up = P.up.xyz;
@@ -3204,8 +3255,8 @@ kernel void compact_ideal_guides(constant Params &P [[buffer(0)]],
         // tiny subpixel jitter from becoming spurious high-frequency guide noise.
         constant const float4 *random = guide_random + si * 34u;
         float4 uc = random[0];
-        float fx = float(gid.x) + 0.5f + filter_offset(ftab, uc.x) * (P.limits.w ? P.controls.w : 1.f);
-        float fy = float(gid.y) + 0.5f + filter_offset(ftab, uc.y) * (P.limits.w ? P.controls.w : 1.f);
+        float fx = float(gid.x) + 0.5f + filter_offset(ftab, P, uc.x) * (P.limits.w ? P.controls.w : 1.f);
+        float fy = float(gid.y) + 0.5f + filter_offset(ftab, P, uc.y) * (P.limits.w ? P.controls.w : 1.f);
         sx = (2.0f * fx / W - 1.0f) * P.half_w + P.right.w;
         sy = (1.0f - 2.0f * fy / H) * P.half_h + P.up.w;
         float3 eye = P.eye.xyz, fwd = P.fwd.xyz, right = P.right.xyz, up = P.up.xyz;
@@ -3622,8 +3673,8 @@ kernel void render_refine(primitive_acceleration_structure accel [[buffer(0)]],
     uint si = P.sample_start + k + (P.guide_mode >> 16);
     Sampler s = sampler_new(px, py, P.seed, si);
     float4 uc = next4(s, sobol_t);
-    float fx = float(px) + 0.5f + filter_offset(ftab, uc.x) * (P.limits.w ? P.controls.w : 1.f);
-    float fy = float(py) + 0.5f + filter_offset(ftab, uc.y) * (P.limits.w ? P.controls.w : 1.f);
+    float fx = float(px) + 0.5f + filter_offset(ftab, P, uc.x) * (P.limits.w ? P.controls.w : 1.f);
+    float fy = float(py) + 0.5f + filter_offset(ftab, P, uc.y) * (P.limits.w ? P.controls.w : 1.f);
     float sx = (2.0f * fx / W - 1.0f) * P.half_w + P.right.w;
     float sy = (1.0f - 2.0f * fy / H) * P.half_h + P.up.w;
     float3 dir = safe_normalize(fwd + right * sx + up * sy);
@@ -3780,8 +3831,8 @@ kernel void render(primitive_acceleration_structure accel [[buffer(0)]],
             if ((P.guide_mode & 0x100u) && si < uint(acc_a[idx].w)) continue;
             Sampler s = sampler_new(px, py, P.seed, si);
             float4 uc = next4(s, sobol_t);
-            float fx = float(px) + 0.5f + filter_offset(ftab, uc.x) * (P.limits.w ? P.controls.w : 1.f);
-            float fy = float(py) + 0.5f + filter_offset(ftab, uc.y) * (P.limits.w ? P.controls.w : 1.f);
+            float fx = float(px) + 0.5f + filter_offset(ftab, P, uc.x) * (P.limits.w ? P.controls.w : 1.f);
+            float fy = float(py) + 0.5f + filter_offset(ftab, P, uc.y) * (P.limits.w ? P.controls.w : 1.f);
             float sx = (2.0f * fx / W - 1.0f) * P.half_w + P.right.w;
             float sy = (1.0f - 2.0f * fy / H) * P.half_h + P.up.w;
             float3 c_eye = eye, c_fwd = fwd, c_right = right, c_up = up;
@@ -3915,8 +3966,8 @@ kernel void wf_raygen(constant Params &P [[buffer(0)]],
             Sampler s = sampler_new(px, py, P.seed, si);
             float4 uc = next4(s, sobol_t);
             float W = film_size(P).x, H = film_size(P).y;
-            float fx = float(px) + 0.5f + filter_offset(ftab, uc.x) * (P.limits.w ? P.controls.w : 1.f);
-            float fy = float(py) + 0.5f + filter_offset(ftab, uc.y) * (P.limits.w ? P.controls.w : 1.f);
+            float fx = float(px) + 0.5f + filter_offset(ftab, P, uc.x) * (P.limits.w ? P.controls.w : 1.f);
+            float fy = float(py) + 0.5f + filter_offset(ftab, P, uc.y) * (P.limits.w ? P.controls.w : 1.f);
             float sx = (2.0f * fx / W - 1.0f) * P.half_w + P.right.w;
             float sy = (1.0f - 2.0f * fy / H) * P.half_h + P.up.w;
             float3 eye = P.eye.xyz, fwd = P.fwd.xyz, right = P.right.xyz, up = P.up.xyz;
@@ -4774,8 +4825,8 @@ kernel void wf_raygen_refine(constant Params &P [[buffer(0)]],
             uint si = P.sample_start + k + sobol_off;
             Sampler s = sampler_new(px, py, P.seed, si);
             float4 uc = next4(s, sobol_t);
-            float fx = float(px) + 0.5f + filter_offset(ftab, uc.x) * (P.limits.w ? P.controls.w : 1.f);
-            float fy = float(py) + 0.5f + filter_offset(ftab, uc.y) * (P.limits.w ? P.controls.w : 1.f);
+            float fx = float(px) + 0.5f + filter_offset(ftab, P, uc.x) * (P.limits.w ? P.controls.w : 1.f);
+            float fy = float(py) + 0.5f + filter_offset(ftab, P, uc.y) * (P.limits.w ? P.controls.w : 1.f);
             float sx = (2.0f * fx / W - 1.0f) * P.half_w + P.right.w;
             float sy = (1.0f - 2.0f * fy / H) * P.half_h + P.up.w;
             float3 dir = safe_normalize(fwd + right * sx + up * sy);

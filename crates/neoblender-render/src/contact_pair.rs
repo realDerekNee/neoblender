@@ -213,15 +213,42 @@ struct ContactIndex {
 
 impl ContactIndex {
     fn new(bounds: &[Bounds], order: &[usize]) -> Self {
+        use rayon::prelude::*;
+        // Mesh export already groups spatially related faces. Partition
+        // contiguous pages in parallel instead of repeatedly chasing random
+        // references across the entire scene. Each root's skip points to the
+        // next page, so queries are exhaustive even for interleaved objects.
+        const PAGE: usize = 32768;
+        let trees: Vec<Self> = bounds
+            .par_chunks(PAGE)
+            .map(|chunk| {
+                let mut page = Self {
+                    nodes: Vec::new(),
+                    faces: (0..chunk.len()).collect(),
+                    ranks: Vec::new(),
+                };
+                page.partition(chunk, 0, chunk.len());
+                page
+            })
+            .collect();
         let mut index = Self {
-            nodes: Vec::new(),
-            faces: order.to_vec(),
+            nodes: Vec::with_capacity(trees.iter().map(|t| t.nodes.len()).sum()),
+            faces: Vec::with_capacity(order.len()),
             ranks: vec![0; order.len()],
         };
+        for tree in trees {
+            let off = index.faces.len();
+            let root = index.nodes.len();
+            index.faces.extend(tree.faces.into_iter().map(|f| f + off));
+            index.nodes.extend(
+                tree.nodes
+                    .into_iter()
+                    .map(|(b, l, r, skip)| (b, off + l, off + r, if skip == 0 { 0 } else { root + skip })),
+            );
+        }
         for (r, &i) in order.iter().enumerate() {
             index.ranks[i] = r as u32;
         }
-        index.partition(bounds, 0, order.len());
         index
     }
 
@@ -288,7 +315,13 @@ fn build_impl(
     // Sort by extent start. The interval query avoids work on triangles
     // to the right of the query, then tests the other two axes.
     let mut order: Vec<usize> = (0..tris.len()).collect();
-    order.sort_unstable_by(|&a, &b| bounds[a].0[0].total_cmp(&bounds[b].0[0]));
+    if bounds.len() >= 65536 {
+        // Preserve the exact comparator and tie order with a smaller working set.
+        let starts: Vec<f32> = bounds.iter().map(|b| b.0[0]).collect();
+        order.sort_unstable_by(|&a, &b| starts[a].total_cmp(&starts[b]));
+    } else {
+        order.sort_unstable_by(|&a, &b| bounds[a].0[0].total_cmp(&bounds[b].0[0]));
+    }
     // The triangles of `order` whose extent can reach [lo_x, hi_x] on x, in `order` sequence. A block whose largest
     // max-x is left of lo_x holds only triangles the tests below reject, so it is skipped whole (the scan used to
     // visit every triangle left of the query: 40 ms for a 6k-triangle glass scene). NaN extents keep their block.
@@ -323,16 +356,16 @@ fn build_impl(
         && glass.iter().filter(|&&g| g).take(512).count() >= 512
         && bounds.iter().all(|(a, b)| a.iter().chain(b).all(|x| x.is_finite())))
     .then(|| ContactIndex::new(&bounds, &order));
-    let mut hits = Vec::new();
-    // Stage one: exact-pair candidates only. Reject transmissive and
-    // same-object targets before loading vertices or checking planes.
-    for (i, t) in tris.iter().enumerate() {
-        if !glass[i] {
-            continue;
-        }
+    use rayon::prelude::*;
+    // Candidates for each dielectric are independent. Restore source and
+    // target order before appending reciprocal links to opaque faces.
+    let sources: Vec<usize> = glass.iter().enumerate().filter_map(|(i, &g)| g.then_some(i)).collect();
+    let exact = |hits: &mut Vec<usize>, &i: &usize| {
+        let t = &tris[i];
+        let mut matches = Vec::new();
         let (lo, hi) = bounds[i];
         if let Some(index) = &index {
-            index.query(&bounds, (lo, hi), margin, &mut hits);
+            index.query(&bounds, (lo, hi), margin, hits);
         }
         let scan = index.is_none().then(|| sweep(lo[0] - margin, hi[0] + margin));
         for j in hits.iter().copied().chain(scan.into_iter().flatten()) {
@@ -346,12 +379,27 @@ fn build_impl(
                 continue;
             }
             if coplanar(t, u, (lo, hi), (a, b)) {
-                ret.flags[i] = 2.;
-                ret.flags[j] = 2.;
-                ret.partners[i].push(j as u32);
-                ret.partners[j].push(i as u32);
+                matches.push(j as u32);
             }
         }
+        matches
+    };
+    let links: Vec<_> = if index.is_some() {
+        sources.par_iter().map_init(Vec::new, exact).collect()
+    } else {
+        let mut hits = Vec::new();
+        sources.iter().map(|i| exact(&mut hits, i)).collect()
+    };
+    for (&i, list) in sources.iter().zip(links) {
+        if list.is_empty() {
+            continue;
+        }
+        ret.flags[i] = 2.;
+        for &j in &list {
+            ret.flags[j as usize] = 2.;
+            ret.partners[j as usize].push(i as u32);
+        }
+        ret.partners[i] = list;
     }
     if legacy_if_no_pair && !ret.flags.contains(&2.) {
         for (f, g) in ret.flags.iter_mut().zip(glass) {
@@ -359,16 +407,18 @@ fn build_impl(
         }
         return ret;
     }
-    // Stage two: classify only unpaired dielectric triangles. Once a
-    // possible near interface is found there is no need to test more.
-    for (i, t) in tris.iter().enumerate() {
-        if !glass[i] || ret.flags[i] != 0. {
-            continue;
+    // Near contacts are directional. Write only to the source list,
+    // avoiding shared mutation while preserving the sequential scan order.
+    let near = |hits: &mut Vec<usize>, &i: &usize| {
+        let t = &tris[i];
+        let mut adjacent = Vec::new();
+        if ret.flags[i] != 0. {
+            return adjacent;
         }
         let (lo, hi) = bounds[i];
         let v = vertices(t);
         if let Some(index) = &index {
-            index.query(&bounds, (lo, hi), margin, &mut hits);
+            index.query(&bounds, (lo, hi), margin, hits);
         }
         let scan = index.is_none().then(|| sweep(lo[0] - margin, hi[0] + margin));
         for j in hits.iter().copied().chain(scan.into_iter().flatten()) {
@@ -418,9 +468,21 @@ fn build_impl(
                 }
             }
             if !away {
-                ret.flags[i] = 1.;
-                ret.near_partners[i].push(j as u32);
+                adjacent.push(j as u32);
             }
+        }
+        adjacent
+    };
+    let neighbors: Vec<_> = if index.is_some() {
+        sources.par_iter().map_init(Vec::new, near).collect()
+    } else {
+        let mut hits = Vec::new();
+        sources.iter().map(|i| near(&mut hits, i)).collect()
+    };
+    for (i, list) in sources.into_iter().zip(neighbors) {
+        if !list.is_empty() {
+            ret.flags[i] = 1.;
+            ret.near_partners[i] = list;
         }
     }
     ret
@@ -658,6 +720,25 @@ mod tests {
         assert_eq!(a.partners, b.partners);
         assert_eq!(a.near_partners, b.near_partners);
     }
+    #[test]
+    fn index_crosses_pages_and_handles_partial_last_page() {
+        let n = 65539;
+        let mut bounds: Vec<Bounds> = (0..n)
+            .map(|i| {
+                let v = (i % 32768) as f32;
+                ([v, 0., 0.], [v + 0.25, 1., 1.])
+            })
+            .collect();
+        bounds[n - 1] = ([1., 1., 0.], [10., 2., 2.]);
+        let order: Vec<_> = (0..n).rev().collect();
+        let index = ContactIndex::new(&bounds, &order);
+        let mut hits = Vec::new();
+        index.query(&bounds, ([0.25, 0., 0.], [0.9999, 1., 1.]), 0.0002, &mut hits);
+        assert_eq!(hits, vec![65538, 65537, 65536, 32769, 32768, 1, 0]);
+        index.query(&bounds, ([32767., 0., 0.], [32767., 0., 0.]), 0., &mut hits);
+        assert_eq!(hits, vec![65535, 32767]);
+    }
+
     #[test]
     fn distant_surface_uses_regular_origin() {
         let tris = [tri(0.3, true, 1, 1), tri(0.2, false, 0, 0)];

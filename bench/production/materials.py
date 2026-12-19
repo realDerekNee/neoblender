@@ -3,6 +3,7 @@ No camera-space shading, irradiance, shadow or beauty pass enters this conversio
 """
 
 import math
+import time
 
 import bpy
 from config import out
@@ -39,7 +40,12 @@ def descendants(n):
 def voronoi_bump(n):
     """Recognize an F1 height field driving both Principled roughness inputs."""
     bump = source(n.inputs.get("Normal"))
-    if not bump or bump.type != "BUMP" or bump.inputs["Normal"].is_linked or getattr(bump, "use_object_space", False):
+    if (
+        not bump
+        or bump.type != "BUMP"
+        or bump.inputs["Normal"].is_linked
+        or getattr(bump, "use_object_space", False)
+    ):
         return
     tex = source(bump.inputs["Height"])
     if (
@@ -388,7 +394,7 @@ class Materials:
                 random_roughness=value(n, "Random Roughness", 0),
                 offset=value(n, "Offset", 0),
             )
-            issues.append("round Chiang fibers, root UV charts, strand hash")
+            issues.append("Chiang fibers, root UV charts, strand hash")
             if value(n, "Offset", 0) != 0 or n.model != "CHIANG" or n.parametrization != "COLOR":
                 issues.append("converted to zero-offset Chiang direct color")
             if key in self.hair_grid:
@@ -457,22 +463,35 @@ class Materials:
         self.audit[key]["approximations"] = sorted(set(issues))
         return key
 
-    def bake(self, size=384):
+    def bake(self, source_scene, size=384):
         # Small batches limit texture residency even for 4K libraries.
         # Box-integrate high-frequency color charts. A single jittered
         # lookup over a large weave aliases individual threads into blotches.
-        sc_source = bpy.context.scene
+        sc_source = source_scene
         integrate = sc_source.render.use_simplify and sc_source.cycles.texture_limit_render != "OFF"
-        for start in range(0, len(self.tiles), 16):
-            batch = self.tiles[start : start + 16]
+        if integrate:
+            prefs = bpy.context.preferences.addons["cycles"].preferences
+            prefs.compute_device_type = "METAL"
+            prefs.get_devices()
+            for device in prefs.devices:
+                device.use = device.type == "METAL"
+            use_metal = any(d.use for d in prefs.devices)
+        # Bound residency to 36 unlit inputs per dispatch. Keep small CPU-only
+        # captures at the original layout.
+        side = 6 if integrate and use_metal else 4
+        batch_size = side * side
+        for start in range(0, len(self.tiles), batch_size):
+            batch = self.tiles[start : start + batch_size]
             sc = blank("parameter")
             if integrate and any(field == "Color" for _, _, _, field in batch):
                 sc.cycles.samples = 12
-            sc.render.resolution_x = size * 4
-            sc.render.resolution_y = size * 4
+                if use_metal:
+                    sc.cycles.device = "GPU"
+            sc.render.resolution_x = size * side
+            sc.render.resolution_y = size * side
             sc.camera.data.type = "ORTHO"
-            sc.camera.data.ortho_scale = 4.0
-            sc.camera.location = (2.0, 2.0, 2.0)
+            sc.camera.data.ortho_scale = float(side)
+            sc.camera.location = (side / 2, side / 2, 2.0)
             mats = []
             for i, (mat, name, index, field) in enumerate(batch):
                 m = mat.copy()
@@ -554,15 +573,23 @@ class Materials:
                 mesh.materials.append(m)
                 obj = bpy.data.objects.new("tile", mesh)
                 sc.collection.objects.link(obj)
-                obj.location = (i % 4, i // 4, 0.0)
+                obj.location = (i % side, i // side, 0.0)
             sc.view_settings.view_transform = "Standard"
-            sc.render.image_settings.file_format = "PNG"
+            # Local scratch image, removed from the reusable snapshot.
+            # Raw RGB avoids compressing each chart twice.
+            sc.render.image_settings.file_format = "TARGA_RAW"
             sc.render.image_settings.color_mode = "RGB"
-            sc.render.filepath = str(out / f"tiles{start // 16}.png")
+            sc.render.filepath = str(out / f"tiles{start // batch_size}.tga")
+            before = time.perf_counter()
             bpy.ops.render.render(scene=sc.name, write_still=True)
+            elapsed = time.perf_counter() - before
+            if sc.cycles.device == "GPU":
+                # Limit sustained occupancy on the shared display.
+                time.sleep(min(elapsed, 0.25))
             destroy(sc)
             for m in mats:
                 bpy.data.materials.remove(m)
+        return side
 
 
 def blank(name):

@@ -10,6 +10,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "core"))
 import quiet
+from snapshot import Snapshot
 
 SCENES = {
     "classroom": "classroom/classroom",
@@ -33,7 +34,27 @@ def main():
     p.add_argument("--seed", type=int, default=42)
     p.add_argument("--raw-seed", type=int, default=117)
     p.add_argument("--parts", type=int, default=1, help="release the shared lease between raw batches")
+    p.add_argument("--probe", action="store_true", help="dump raw radiance, albedo and normals at two seeds")
+    p.add_argument(
+        "--tree", choices=["scene", "off", "on"], default="scene", help="Cycles light tree for a probe"
+    )
+    p.add_argument(
+        "--diffuse", type=int, choices=range(0, 13), help="override diffuse bounce limit for a probe"
+    )
+    p.add_argument("--fresh", action="store_true", help="bypass scene cache lookup on capture")
     args = p.parse_args()
+    if args.probe and (
+        args.mode == "capture"
+        or args.chunks != 1
+        or args.parts != 1
+        or not args.passes.isdigit()
+        or not 1 <= int(args.passes) <= 32
+    ):
+        p.error("probe needs one 1–32 spp render budget")
+    if (args.tree != "scene" and args.mode != "cycles") or (
+        (args.tree != "scene" or args.diffuse is not None) and not args.probe
+    ):
+        p.error("light tree is a Cycles probe option, bounce limits require a probe")
     if not args.round.isalnum() or args.round in ("", ".", ".."):
         p.error("use an alphanumeric round name")
     if not 8 <= args.height <= 1080 or not 1 <= args.runs <= 5 or not 1 <= args.chunks <= 32:
@@ -42,7 +63,7 @@ def main():
         p.error("split raw references into batches of at least two chunks")
     os.nice(12)
     os.environ.update(
-        RAYON_NUM_THREADS="3",
+        RAYON_NUM_THREADS="5",
         OPENBLAS_NUM_THREADS="1",
         OMP_NUM_THREADS="3",
         NB_RENDER_CORE="1",
@@ -85,7 +106,31 @@ def main():
                 out=str(base),
                 tag=args.mode + "_" + band,
             )
+            if args.mode == "neo":
+                job["light_sampling"] = os.environ.get("NB_STILL_GLOBAL_LIGHTS", "auto")
+            if args.probe:
+                job.update(
+                    probe=True,
+                    tree=args.tree,
+                    diffuse=args.diffuse,
+                    tag=args.mode + "_probe" + band,
+                    runs=2,
+                    ref=True,
+                    seed=args.seed,
+                )
             log = base / (job["tag"] + (f".p{part}" if args.parts > 1 else "") + ".log")
+            if args.mode == "capture":
+                lookup = time.perf_counter()
+                snapshot = Snapshot(base.parent, src, args.height, BLENDER)
+                cached = None if args.fresh else snapshot.restore(base)
+                lookup_ms = (time.perf_counter() - lookup) * 1000
+                if cached is not None:
+                    record = dict(
+                        job, **cached, cache_hit=True, cache_key=snapshot.version, capture_wall_ms=lookup_ms
+                    )
+                    log.with_suffix(".json").write_text(json.dumps(record, indent=2))
+                    print(name, "verified input cache hit", lookup_ms, flush=True)
+                    continue
             if (
                 args.parts > 1
                 and log.with_suffix(".json").exists()
@@ -101,19 +146,22 @@ def main():
                     continue
             if args.mode == "neo":
                 cmd = ["target/release/examples/production", json.dumps(job)]
-                if ref and args.chunks > 1:
+                if args.probe:
+                    os.environ["NB_DUMP_AOV"] = str(base / "probe")
+                elif ref and args.chunks > 1:
                     os.environ["NB_DUMP_AOV"] = str(base / "sample")
                 else:
                     os.environ.pop("NB_DUMP_AOV", None)
-                os.environ["NB_ADAPTIVE"] = "0" if ref or args.height > 540 else "0.01"
+                os.environ["NB_ADAPTIVE"] = "0" if ref or args.probe or args.height > 540 else "0.01"
             else:
                 cmd = [
                     BLENDER,
                     "-b",
                     "--factory-startup",
                     "-Y",
+                    "--disable-depsgraph-on-file-load",
                     "-t",
-                    "3",
+                    "5",
                     str(src),
                     "--python-exit-code",
                     "2",
@@ -139,24 +187,41 @@ def main():
             print(rows[0], flush=True)
             if args.mode != "capture":
                 seeds = [job["seed"] + i if ref else job["seed"] for i in range(job["runs"] * job["chunks"])]
+                if args.probe:
+                    seeds = [args.seed, args.seed + 41]
                 if rows[0].get("seeds") != seeds or len(rows[0]["ms"]) != len(seeds):
                     raise RuntimeError(f"wrong seeds or sample count: {log}")
             if args.mode == "capture":
                 from PIL import Image
 
-                for i in range(rows[0]["tiles"]):
-                    if i % 16 == 0:
-                        atlas = Image.open(base / f"tiles{i // 16}.png")
-                    w = atlas.width // 4
-                    x, y = i % 4 * w, (3 - i // 4 % 4) * w
-                    atlas.crop((x, y, x + w, y + w)).save(base / f"map{i}.png")
+                from concurrent.futures import ThreadPoolExecutor
+
+                side = rows[0]["atlas_side"]
+                count = rows[0]["tiles"]
+
+                def split(i, base=base, side=side, count=count):
+                    with Image.open(base / f"tiles{i}.tga") as atlas:
+                        assert atlas.width == atlas.height == 384 * side
+                        for k in range(min(side * side, count - i * side * side)):
+                            x, y = k % side * 384, (side - 1 - k // side) * 384
+                            atlas.crop((x, y, x + 384, y + 384)).save(
+                                base / f"map{i * side * side + k}.png", compress_level=1
+                            )
+
+                with ThreadPoolExecutor(max_workers=3) as pool:
+                    list(pool.map(split, range((count + side * side - 1) // (side * side))))
                 start = rows[0].pop("launch_ns")
+                cached_ok = snapshot.save(base, rows[0])
                 rows[0].update(
                     child_wall_ms=(child_done_ns - start) / 1e6,
-                    capture_wall_ms=(time.time_ns() - start) / 1e6,
+                    capture_wall_ms=(time.time_ns() - start) / 1e6 + lookup_ms,
+                    cache_hit=False,
+                    cache_saved=cached_ok,
+                    cache_key=snapshot.version,
+                    lookup_ms=lookup_ms,
                 )
             record = dict(job, **rows[0])
-            if args.mode == "neo" and record.get("launch_to_png_ms") is not None:
+            if args.mode == "neo" and not args.probe and record.get("launch_to_png_ms") is not None:
                 captured = json.loads((base / "capture_scene.json").read_text())
                 if "capture_wall_ms" in captured:
                     record["file_to_png_ms"] = record["launch_to_png_ms"] + captured["capture_wall_ms"]

@@ -35,6 +35,15 @@ pub struct VoronoiSurface {
     pub fresnel: [f32; 2],
 }
 
+/// Pixel reconstruction in the source camera. Width is specified in StillLimits.
+#[derive(Default, Clone, Copy)]
+pub enum StillFilter {
+    #[default]
+    BlackmanHarris,
+    Gaussian,
+    Box,
+}
+
 /// Blender per-lobe path limits, RGB-average clamp thresholds (zero disables)
 /// and glossy filtering. Applied only on explicitly configured stills.
 #[derive(Debug, Clone, Copy)]
@@ -42,7 +51,7 @@ pub struct StillLimits {
     pub bounces: [u32; 3],
     pub clamp: [f32; 2],
     pub blur_glossy: f32,
-    /// Blackman-Harris width relative to the ordinary 1.5 px setting.
+    /// Filter width relative to the ordinary 1.5 px setting.
     pub filter_scale: f32,
     /// Blender Fast GI Replace. Zero bounces leaves full GI enabled.
     pub ao_bounces: u32,
@@ -161,11 +170,24 @@ impl<'a> PreparedMetalStill<'a> {
     /// Roughness is [radial roughness, variation].
     /// The second Metal AS slot must be free. No triangle proxy is needed.
     pub fn with_curves(
+        self,
+        name: &str,
+        roughness: [f32; 2],
+        points: Vec<[f32; 4]>,
+        roots: Vec<[f32; 2]>,
+    ) -> Result<Self, String> {
+        self.with_curve_shape(name, roughness, points, roots, false)
+    }
+
+    /// Use ray-facing ribbons for Blender's RIBBONS shape. Keep the same
+    /// physical radii and the Chiang closure for either intersection model.
+    pub fn with_curve_shape(
         mut self,
         name: &str,
         roughness: [f32; 2],
         points: Vec<[f32; 4]>,
         roots: Vec<[f32; 2]>,
+        ribbons: bool,
     ) -> Result<Self, String> {
         if roughness.iter().any(|x| !(0.0..=1.).contains(x))
             || self.buffers.curves.is_some()
@@ -185,7 +207,7 @@ impl<'a> PreparedMetalStill<'a> {
                 .iter()
                 .any(|m| m.transparency > 0. || m.maps.as_ref().is_some_and(|a| a.has_alpha()))
         {
-            return Err("round curves require an opaque triangle scene".into());
+            return Err("curves require an opaque triangle scene".into());
         }
         let m = self.scene.materials.get(name).ok_or("missing curve material")?.clone();
         if m.alpha != 1.
@@ -204,6 +226,7 @@ impl<'a> PreparedMetalStill<'a> {
             has_proc: false,
         });
         self.buffers.attach_curves(crate::metal_pt::CurveSet {
+            ribbons,
             material: index as u32,
             roughness,
             points,
@@ -263,6 +286,12 @@ impl<'a> PreparedMetalStill<'a> {
             .enumerate()
             .filter_map(|(i, m)| names.contains(&m.m.name).then_some(i))
             .collect();
+        self
+    }
+
+    /// Set the reconstruction profile independently of the filter width.
+    pub fn with_pixel_filter(mut self, filter: StillFilter) -> Self {
+        self.buffers.filter = filter;
         self
     }
 
@@ -357,7 +386,11 @@ impl<'a> PreparedMetalStill<'a> {
         let win = Window::full(opts.width.max(1), opts.height.max(1));
         let spp = samples.max(1);
         let denoise = denoise && win.w >= 4 && win.h >= 4 && !denoise_disabled_by_env();
-        let transmissive = self.ctx.mats.iter().any(|m| m.m.transmission > 1e-4);
+        // The preview network tends to erase detail on paths that travel
+        // through multiple fibers or scatter beneath the first surface.
+        let transmissive = self.buffers.curves.is_some()
+            || !self.buffers.scatter.is_empty()
+            || self.ctx.mats.iter().any(|m| m.m.transmission > 1e-4);
         let nn = denoise && pick_denoiser(true, spp, win.film_npx(), transmissive) == Denoiser::MetalNn;
         let g = crate::metal_pt::render(
             &self.ctx,
@@ -524,6 +557,21 @@ mod tests {
         let occluded = opaque.render(2, opts.seed, false).unwrap().0;
         let center = 4 * (8 * 16 + 8);
         assert!(occluded.rgba[center] < red.rgba[center]);
+        let mut ribbons = PreparedMetalStill::new(&hair_scene, &ev, &opts, [0.; 2], 0., &[])
+            .unwrap()
+            .with_curve_shape(
+                "fiber",
+                [0.5, 0.],
+                vec![[0., -1., -0.5, 0.1], [0., 1., -0.5, 0.1]],
+                vec![[0.; 2]],
+                true,
+            )
+            .unwrap()
+            .with_pixel_filter(StillFilter::Gaussian)
+            .with_limits(limits, &Default::default())
+            .unwrap();
+        let strip = ribbons.render(2, opts.seed, false).unwrap().0;
+        assert!(strip.rgba[center] < dim.rgba[center]);
         let clear = curves(3., 0.1).unwrap().render(2, opts.seed, false).unwrap().0;
         assert_eq!(clear.rgba, red.rgba);
         assert_eq!(occluded.rgba, opaque.render(2, opts.seed, false).unwrap().0.rgba);

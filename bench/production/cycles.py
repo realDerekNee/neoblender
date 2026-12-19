@@ -49,13 +49,46 @@ c.denoising_use_gpu = True
 for layer in sc.view_layers:
     layer.samples = 0
 
+probe = job.get("probe", False)
+if probe:
+    import OpenEXR
+
+    if job.get("tree") != "scene":
+        c.use_light_tree = job["tree"] == "on"
+    if job["diffuse"] is not None:
+        c.diffuse_bounces = job["diffuse"]
+    for layer in sc.view_layers:
+        layer.cycles.denoising_store_passes = True
+        layer.use_pass_diffuse_direct = layer.use_pass_diffuse_indirect = True
+        layer.use_pass_glossy_direct = layer.use_pass_glossy_indirect = True
+    if hasattr(r.image_settings, "media_type"):
+        r.image_settings.media_type = "MULTI_LAYER_IMAGE"
+    else:
+        r.image_settings.file_format = "OPEN_EXR_MULTILAYER"
+
+    r.image_settings.color_mode = "RGBA"
+    r.image_settings.color_depth = "32"
+    r.image_settings.exr_codec = "ZIP"
+    print(
+        "PROBE",
+        c.use_light_tree,
+        c.diffuse_bounces,
+        c.denoising_input_passes,
+        c.denoising_prefilter,
+        flush=True,
+    )
 total = np.zeros((r.resolution_y, r.resolution_x, 4), np.float64)
 times = []
 seen = set()
+previous_plane = previous_pixels = None
 seeds = []
 chunks = job.get("chunks", 1)
 for i in range(job["runs"] * chunks):
     c.seed = job["seed"] + i if job["ref"] else job["seed"]
+    if probe:
+        c.seed = job["seed"] + 41 * i
+    if job["ref"]:
+        sc.update_tag()
     seeds.append(c.seed)
     start = time.perf_counter()
     if bpy.ops.render.render() != {"FINISHED"}:
@@ -63,6 +96,27 @@ for i in range(job["runs"] * chunks):
     times.append((time.perf_counter() - start) * 1000)
     if c.seed != seeds[-1] or c.samples != job["spp"] or c.use_denoising == job["ref"]:
         raise RuntimeError("scene overrode benchmark settings")
+    if probe:
+        tmp = out / ("probe-" + str(i) + ".exr")
+        bpy.data.images["Render Result"].save_render(str(tmp), scene=sc)
+        with OpenEXR.File(str(tmp), separate_channels=True) as exr:
+            channels = exr.channels()
+            print("CHANNELS", list(channels))
+
+            def plane(name, letters="RGB", channels=channels):
+                keys = [
+                    next(key for key in channels if key.endswith("." + name + "." + letter))
+                    for letter in letters
+                ]
+                return np.stack([channels[key].pixels for key in keys], axis=-1).astype("<f4")
+
+            with (out / (job["tag"] + "-" + str(i) + ".aov")).open("wb") as f:
+                np.array([r.resolution_x, r.resolution_y], "<u4").tofile(f)
+                for a in [plane("Combined"), plane("Denoising Albedo"), plane("Denoising Normal", "XYZ")]:
+                    assert np.isfinite(a).all()
+                    a.tofile(f)
+        tmp.unlink()
+        time.sleep(max(0.5, times[-1] / 1000))
     if not job["ref"] and i == 0:
         bpy.data.images["Render Result"].save_render(str(out / (job["tag"] + ".png")), scene=sc)
         file_to_png_ms = (time.time_ns() - int(os.environ["NB_BENCH_LAUNCH_NS"])) / 1e6
@@ -81,6 +135,14 @@ for i in range(job["runs"] * chunks):
         pixels = hashlib.sha256(values).digest()
         if pixels in seen or not np.all(np.isfinite(values)):
             raise RuntimeError("duplicate or invalid reference chunk")
+        # A stale evaluated seed can reproduce the same path sequence
+        # while changing the least significant EXR bits.
+        plane_check = values[::251]
+        if previous_plane is not None and np.allclose(plane_check, previous_plane, rtol=1e-5, atol=1e-6):
+            if np.allclose(values, previous_pixels, rtol=1e-5, atol=1e-6):
+                raise RuntimeError("near-identical path samples in reference")
+        previous_plane = plane_check
+        previous_pixels = values
         seen.add(pixels)
         total += values.reshape(total.shape)
         bpy.data.images.remove(im)
@@ -101,7 +163,7 @@ if chunks > 1:
     r.image_settings.color_depth = "8"
 else:
     im = bpy.data.images["Render Result"]
-if job["ref"] and job["part"] + 1 == job["parts"]:
+if job["ref"] and not probe and job["part"] + 1 == job["parts"]:
     im.save_render(str(out / (job["tag"] + ".png")), scene=sc)
 print(
     "RESULT "

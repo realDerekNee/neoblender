@@ -4,7 +4,7 @@ import unittest
 
 import numpy as np
 from PIL import Image
-from score import quality, passes_gate, independent_mse
+from score import quality, passes_gate, independent_mse, reference_noise
 
 
 class ReferenceTests(unittest.TestCase):
@@ -22,6 +22,15 @@ class ReferenceTests(unittest.TestCase):
         score = quality(Image.fromarray(b), Image.fromarray(a))
         self.assertLess(score[2], score[0])
         self.assertLess(score[1], 1.0)
+
+    def test_reference_noise(self):
+        a = np.full((8, 8, 3), 14, dtype="uint8")
+        b = np.full_like(a, 20)
+        self.assertEqual(reference_noise(a, b), 9.0)
+        self.assertEqual(reference_noise(b, a), 9.0)
+        self.assertEqual(reference_noise(b, b), 0.0)
+        with self.assertRaises(ValueError):
+            reference_noise(a, b[1:])
 
     def test_gate(self):
         gate = np.array([33.0, 0.92, 26.0])

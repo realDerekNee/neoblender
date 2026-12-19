@@ -1428,7 +1428,7 @@ fn init() -> Result<Gpu, String> {
         })
         .collect();
     let guide_random = buf_with(&dev, &guide_random).ok_or("guide samples")?;
-    let ftab = buf_with(&dev, filter_table()).ok_or("buffer")?;
+    let ftab = buf_with(&dev, &still_filter_tables()).ok_or("buffer")?;
     let name = dev.name().to_string();
     // Compile PSOs lazily on first use so opaque CLI runs never pay for 8 unused wavefront pipelines.
     Ok(Gpu {
@@ -1998,10 +1998,44 @@ impl ReferenceProgress {
     }
 }
 
+// Tables 0,1,2 in StillFilter order. Sample the truncated Gaussian
+// (sigma = width / 4, support +/- 1.5 widths) by inverse CDF. The Metal
+// path applies the same source width multiplier as for Blackman-Harris.
+fn still_filter_tables() -> Vec<f32> {
+    let mut tables = filter_table().to_vec();
+    let n = tables.len();
+    let mut cdf = vec![0f64; 8193];
+    for j in 0..8192 {
+        let x = 12. * (j as f64 + 0.5) / 8192. - 6.;
+        cdf[j + 1] = cdf[j] + (-0.5 * x * x).exp();
+    }
+    for i in 0..n {
+        let u = (i as f64 + 0.5) / n as f64 * cdf[8192];
+        let j = cdf.partition_point(|x| *x < u) - 1;
+        let x = j as f64 + (u - cdf[j]) / (cdf[j + 1] - cdf[j]);
+        tables.push((4.5 * (x / 8192. - 0.5)) as f32);
+    }
+    tables.extend((0..n).map(|i| 1.5 * ((i as f32 + 0.5) / n as f32 - 0.5)));
+    tables
+}
+
+#[test]
+fn still_filter_widths() {
+    let tables = still_filter_tables();
+    assert_eq!(&tables[..1024], filter_table());
+    for (t, sigma) in tables.chunks_exact(1024).skip(1).zip([0.375, 1.5 / 12f32.sqrt()]) {
+        assert!(t.windows(2).all(|p| p[0] <= p[1]));
+        assert!(t.iter().sum::<f32>().abs() < 0.001);
+        let rms = (t.iter().map(|x| x * x).sum::<f32>() / 1024.).sqrt();
+        assert!((rms - sigma).abs() < 0.001);
+    }
+}
+
 /// Bound to one immutable prepared scene. Never keyed by addresses or file names.
 /// Only CPU-derived data and immutable texture buffers are retained here. AS
 /// ownership and invalidation stay in the ordinary shared renderer cache.
 pub(crate) struct CurveSet {
+    pub(crate) ribbons: bool,
     pub(crate) material: u32,
     pub(crate) roughness: [f32; 2],
     pub(crate) points: Vec<[f32; 4]>,
@@ -2015,6 +2049,7 @@ impl CurveSet {
     fn geometry_key(&self, base: u128) -> u128 {
         fnv1a_128(&[
             b"linear-curves",
+            &[self.ribbons as u8],
             &base.to_le_bytes(),
             slice_bytes(&self.points),
             slice_bytes(&self.roots),
@@ -2022,9 +2057,24 @@ impl CurveSet {
     }
 }
 
+#[test]
+fn still_curve_shape_cache_key() {
+    let mut set = CurveSet {
+        ribbons: false,
+        material: 0,
+        roughness: [0.4, 0.],
+        points: vec![[0., 0., 0., 0.1], [0., 0., 1., 0.1]],
+        roots: vec![[0., 0.]],
+    };
+    let round = set.geometry_key(0);
+    set.ribbons = true;
+    assert_ne!(round, set.geometry_key(0));
+}
+
 #[derive(Default)]
 pub(crate) struct StillBuffers {
     pub(crate) curves: Option<CurveSet>,
+    pub(crate) filter: crate::pathtracer::StillFilter,
     geometry: Option<u128>,
     textures: Option<TextureBuffers>,
     pub(crate) falloff: Vec<f32>,
@@ -2145,7 +2195,12 @@ fn render_attempt(
     if let Some(state) = &still {
         use crate::pathtracer::ScatterProfile;
         if let Some(curves) = &state.curves {
-            mats[curves.material as usize].color2 = [curves.roughness[0], curves.roughness[1], 0., 0.];
+            mats[curves.material as usize].color2 = [
+                curves.roughness[0],
+                curves.roughness[1],
+                curves.ribbons as u8 as f32,
+                0.,
+            ];
         }
         for &(index, cosine) in &state.filtered {
             mats[index].flags |= 64;
@@ -2461,8 +2516,13 @@ fn render_attempt(
                 let starts = buf_with(dev, &indices).ok_or("curve starts")?;
                 let geo = MTLAccelerationStructureCurveGeometryDescriptor::descriptor();
                 geo.setCurveBasis(MTLCurveBasis::Linear);
-                geo.setCurveType(MTLCurveType::Round);
-                geo.setCurveEndCaps(MTLCurveEndCaps::Sphere);
+                if curve.ribbons {
+                    geo.setCurveType(MTLCurveType::Flat);
+                    geo.setCurveEndCaps(MTLCurveEndCaps::None);
+                } else {
+                    geo.setCurveType(MTLCurveType::Round);
+                    geo.setCurveEndCaps(MTLCurveEndCaps::Sphere);
+                }
                 geo.setIndexType(MTLIndexType::UInt32);
                 geo.setControlPointFormat(MTLAttributeFormat::Float3);
                 geo.setRadiusFormat(MTLAttributeFormat::Float);
@@ -2663,11 +2723,25 @@ fn render_attempt(
     if let Some(config) = limits {
         let [a, b, d] = config.bounces;
         params.limits = [a, b, d, 1 + (lights.len() - source_count) as u32];
-        params.fast_gi = [config.ao_bounces as f32, config.ao_distance, 0., 0.];
+        let mode = match neoblender_ir::envvar::var("STILL_GLOBAL_LIGHTS").as_deref() {
+            Ok("1") => 1.,
+            Ok("uniform") => 2.,
+            Ok("0") => 0.,
+            // Outside luminance is a poor predictor of irradiance behind
+            // walls and blinds. Stratify sky portals and lamps as peers.
+            _ if lights.len() > source_count && env.solid.is_none() => 3.,
+            _ => 0.,
+        };
+        let filter = still.as_ref().unwrap().filter as u32;
+        params.fast_gi = [config.ao_bounces as f32, config.ao_distance, mode, filter as f32];
         params.controls = [
             3. * config.clamp[0],
             3. * config.clamp[1],
-            config.blur_glossy,
+            if config.blur_glossy > 0. {
+                config.blur_glossy.recip()
+            } else {
+                f32::MAX
+            },
             config.filter_scale,
         ];
     }

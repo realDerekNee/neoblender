@@ -102,6 +102,17 @@ def passes_gate(q, gate):
     return bool(np.isfinite(q).all() and np.isfinite(gate).all() and np.all(q >= gate))
 
 
+def reference_noise(a, b):
+    """Estimated display MSE of the average of two equal independent halves.
+
+    Diagnostic only. AgX(mean) need not equal mean(AgX) and may be clipped.
+    """
+    if a.shape != b.shape or a.size == 0:
+        raise ValueError("incompatible split references")
+    delta = np.asarray(a, np.float32) - np.asarray(b, np.float32)
+    return float(np.mean(delta**2, dtype=np.float64) * 0.25)
+
+
 def independent_mse(im, a, b):
     """Cross-product estimate of display error vs two independent references."""
     x = np.asarray(im.convert("RGB"), np.float32)
@@ -135,12 +146,14 @@ def score(tag, ref, dest, split_check=False, scenes=None):
         cross = quality(refs["neo"], refs["cycles"])
         scores = {}
         estimates = {}
+        residuals = {}
         for e, folder in homes.items():
             if split_check:
                 a, b = [
                     np.asarray(Image.open(folder / f"{e}_{ref}r.{k}.png").convert("RGB"), np.float32)
                     for k in ("a", "b")
                 ]
+                residuals[e] = reference_noise(a, b)
             for file in sorted(folder.glob(e + "_*.json")):
                 if ".p" in file.stem:
                     continue
@@ -183,6 +196,7 @@ def score(tag, ref, dest, split_check=False, scenes=None):
                     ssim=q[1],
                     detail=q[2],
                     passes_raw_gate=raw,
+                    reference_noise_mse=residuals.get(e, ""),
                     independent_mse=estimates.get((e, spp), ""),
                     meets_self_threshold=ok,
                     ref_pair_psnr=cross[0],
