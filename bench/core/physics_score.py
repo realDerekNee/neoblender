@@ -148,8 +148,10 @@ def render(rows):
     im.save(dest / "compare.png")
 
 
-full = "cpu" not in sys.argv[3:]
-check_fixes(full)
+full = not set(sys.argv[3:]) & {"cpu", "fixes"}
+check_fixes("cpu" not in sys.argv[3:])
+if "fixes" in sys.argv[3:]:
+    raise SystemExit(0)
 table = sweep(full)
 if full:
     render(table)

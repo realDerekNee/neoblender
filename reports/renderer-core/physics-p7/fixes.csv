@@ -1,0 +1,13 @@
+device,case,value,expected,tolerance,unit,passed
+cpu,meters1,12.32417,12.214201,0.75,px,True
+cpu,millimeters1,12.32417,12.214201,0.75,px,True
+cpu,meters2,1.303926,0.0,1.5,px,True
+cpu,millimeters2,1.303926,0.0,1.5,px,True
+cpu,clearChannel,0.0,0,0.005,max abs,True
+cpu,matched,1.0,1,0.01,linear,True
+metal,meters1,12.32417,12.214201,0.75,px,True
+metal,millimeters1,12.32417,12.214201,0.75,px,True
+metal,meters2,1.303926,0.0,1.5,px,True
+metal,millimeters2,1.303926,0.0,1.5,px,True
+metal,clearChannel,0.0,0,0.005,max abs,True
+metal,matched,1.0,1,0.01,linear,True

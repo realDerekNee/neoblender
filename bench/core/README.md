@@ -188,6 +188,10 @@ python3 bench/core/diffuse.py "$out" score
 
 ## 单帧产品场景对照
 
+**现行验收规则**　新内核和 Cycles 各自对照独立 8192 spp 未降噪参考图，显示域为 AgX RGB8。逐种子比较整幅 PSNR、SSIM 与各自参考图中最高频 10% 区域的 PSNR。三项都达到实际计时的 Cycles 档、三个种子都通过，才可报告本场景对 Cycles 的同画质倍数。报告对原路径的倍数还需逐项达到实际计时的原路径档。独立参考图不构成物理等价证明。超过 24 色阶的像素另列。
+
+第 22–32 轮的一页汇总按新门槛回算，保留原先选出的设置。第 33 轮起 `passed` 直接指计时 Cycles 档，`classic_passed` 和 `legacy_passed` 为对实际原路径和原版 128 spp 的独立通过数。旧轮次的原始分表保留其历史口径。
+
 从内核工作树根目录运行。这些对比使用 M4 Pro 上的本机 Studio 快照和 Blender 5.3.0，禁止与其他渲染或录制任务同时计时。需要 Python 3.11+、NumPy、SciPy、Pillow 和已安装的 Metal 开发工具。运行前清掉继承的 `NB_*` 与 `HB_*` 渲染设置，尤其是 `NB_ADAPTIVE_MIN`、`NB_OIDN_DEVICE`。脚本自行检查进程、取工作区的共享锁、释放锁并排除抢占。监听服务只有通过 `quiet.py` 的空闲检查才可与测试共存。启用 `NB_BENCH_STOP_ON_RESET` 后，基准首次发现 GPU 重试就停止。诊断开关 `NB_CORE_DIAGNOSTICS=1` 请求编码器状态，常规测速关闭。
 
 `out` 是工作区的内核报告目录。需要可读的同级 `round1/scenes`、`round1/eq5`、`round1/eq5c`，含原机上结果索引指向的原图、导出的三份 blend、以及 `$out/round10/scenes.sha256`。建议在独立副本中重跑，以免覆盖之前的结果。构建脚本把 Studio 的取景和着色快照 17f802c 放入本工作树的 target，逐文件叠加指定内核，拒绝重用已存在的源码副本。
@@ -317,7 +321,7 @@ done
 - `NB_CORE_REFINE` 是首轮与总采样上限之间的第二个可选判断点。只有波前静帧、已启动 `NB_CORE_FOCUS` 时才有作用。透射范围和其附近暗倒影保持高样本数。`NB_CORE_EARLY_SPAN=1` 在有第二次判断的透射场景提前使用该投影范围。`NB_CORE_SURROUND=2|4|8` 只在纯不透明场景提前停止平坦、颜色与受光一致的暗部和亮部。基于样本的停止规则可能带来偏差，关闭自适应可保留固定采样。
 - `product_recheck.py` 固定三种子和设置，`shared.csv` 含全部单图，`budget.csv` 取种子中位数并拒绝为有失败样本的一组计算加速比。对比图和 `speed.csv` 展示首种子。通过时可额外运行 `python3 bench/core/product_overview.py "$out" round26` 生成整幅对比。第 22 至 25 轮需先取消 `NB_BENCH_CONTROLS`。离线局部分析用第 13 轮的 16 spp 原始线性颜色，仅用于定位，未输入任何一轮渲染。
 
-### 复核静帧第 30 至 48 轮
+### 复核静帧第 30 至 50 轮
 
 沿用上面的固定场景、参考图和第 26 轮同机基线。先在新输出目录准备好前轮数据，保留原始回执的时间戳。每个二进制只构建一次。命令中的 Python 环境需要 NumPy、SciPy、Pillow。第 32 轮的汇总另需 reportlab、pypdf、PyMuPDF 和 macOS 字体。
 
@@ -325,7 +329,7 @@ done
 set -e
 out=../../neoblender-renderer/core
 export NB_BENCH_CONTROLS=round26 NB_BENCH_STOP_ON_RESET=1
-for pair in 9738cea/v34 1d1b690/v36 1d1b690/v37 a49b623/v38 d0c9cc7/v39 c8a8aef/v40 d398baf/v41 dfc5ee9/v45 b2d70d0/v46 8b1359c/v47 8e39946/v48
+for pair in 9738cea/v34 1d1b690/v36 1d1b690/v37 a49b623/v38 d0c9cc7/v39 c8a8aef/v40 d398baf/v41 dfc5ee9/v45 b2d70d0/v46 8b1359c/v47 8e39946/v48 a5078da/v51 a5078da/v52
 do
   bash bench/core/build_products.sh "$out" "${pair%/*}" "${pair#*/}"
 done
@@ -336,10 +340,7 @@ check_products() {
   python3 bench/core/mac_fault_windows.py "$out" "$1"
   python3 bench/core/product_budget.py "$out" "$1"
   python3 bench/core/product_chart.py "$out" "$1"
-  if ! grep -q "prototype.*,False," "$out/$1/speed.csv"
-  then
-    python3 bench/core/product_overview.py "$out" "$1"
-  fi
+  python3 bench/core/product_overview.py "$out" "$1"
 }
 check_products round30 v29 1 16 12 80 160 365,2027,7919 8
 check_products round31 v31 1 16 12 80 160 365,2027,7919 4 1
@@ -365,14 +366,39 @@ check_products round48 v48 1 16 12 80 160 365,2027,7919 8 1 albedo default 4 2 3
 python3 bench/core/product_margin.py "$out" round36 round34
 python3 bench/core/product_glass.py "$out"
 python3 bench/core/product_residual.py "$out" round36
+python3 bench/core/product_control.py "$out" round49
+export NB_BENCH_CONTROLS=round49
+check_products round49 v51 1 16 24 160 384 12289,48611,99991 0 1 albedo default 0 1 1 1 96
+rustc --edition=2021 --test -O bench/core/test_sobol_layout.rs -o target/check-layout
+target/check-layout
+python3 bench/core/product_shading.py "$out" vector
+check_products round50 v52 1 16 24 160 384 12289,48611,99991 0 1 albedo default 0 1 1 1 96
+python3 bench/core/product_sweep.py "$out"
 ```
 
+- 以下选项按指定快照复现。P7 修复已在 `a5078da` 撤掉暗部 DIM 早停和不透明场景的 2 spp 早停，保留亮背景判断。v52 只在临时快照内向量化采样表。
 - 脚本参数顺序为轮次、构建版本、固定分量、外侧压缩上限、主判断点、中间判断点、总采样上限、种子列表，后续可选参数为不透明早停点、提前保护倒影、玻璃预滤、临时颜色网络、暗部判断点、矩形选光、玻璃稳定性、暗部滤波和仅限不透明场景的中段判断点。实际传入值保存在每轮的 `recipe.json`。第 37 轮是只用于测试的颜色网络替换。
 - `NB_CORE_GLASS_AUX=albedo` 仅限玻璃分区成功且使用 `selective` 降噪的 Metal 静帧。保留反照率预滤和法线输入。`NB_CORE_DIM=4` 仅在不透明场景选择 8 spp 早停时，额外给暗处一次提前判断。`NB_CORE_DARK=1` 在不透明静帧的残差处理里对暗渐变沿纵向做有条件的对称均值。
 - `NB_CORE_RECT=1` 只为总候选数 1 至 8、解析灯均为矩形的局部选光编译专用分支，函数常量 10 保存候选数。环境光、网格灯的概率和采样顺序不变。第 39 轮额外比较 8 spp 未降噪图和三种子成片的 8 位显示像素。`NB_CORE_STABLE=1` 仅允许在第二次判断、至少 32 spp、所有主射线均击中透射材质且无明显引导图边缘时按两组样本和亮度二阶矩提前停止，仍会检查邻域。
 - `NB_CORE_RECT=2` 在上述条件下、场景无透射和体积时，对粗糙且低金属度的首交点按受光面朝向调整选择概率。保留四分之一原分布，按原概率和提议概率之比校正直接光贡献。MIS 两侧沿用原概率，函数常量 11 控制这一分支。
 - `NB_CORE_STABLE=2` 增加亮玻璃内部在首次判断时停止的选项，后续仍保护投影倒影范围。`3` 在启用提前保护时再增加一次 2 spp 的近黑边界检查。未见透射投影时不会在 2 spp 停止。`NB_CORE_OPAQUE_REFINE=48` 只提前不透明场景的第二次判断，受主判断点和 `NB_CORE_REFINE` 限制。以上选项均默认关闭。
 - `product_residual.py` 在全部三次渲染结束后才读取参考图，分整幅、局部高频及亮度区列出显示域平方误差。三个种子间的样本方差只用于描述波动。
+
+### 审查复测
+
+保留工作区里 `neoblender-renderer/physics-audit/r1/evidence.zip` 和 Git 对象 `23e3a59`。以下脚本只在临时源码归档中截取显示变换前的浮点成片。按原样载入审查线输入，不运行归档内的任何脚本。每组单独检查进程并持锁，不做性能比较。需要 Python 3.12 及以上。
+
+```sh
+out=../../neoblender-renderer/core
+for rev in a5078da 40485e2
+do
+  python3 bench/core/physics_check.py "$out" build "$rev"
+  python3 bench/core/physics_check.py "$out" run "$rev" cpu metal scaleRaw noDimRaw scaleBeauty noDimBeauty
+  python3 bench/core/physics_score.py "$out" "$rev"
+done
+```
+
+`40485e2` 仅对全帧、不透明、高质量、启用 selective 的 Metal 静帧，在平面残差处理成功后检查原始线性 RGB 和降噪后 RGB 的通道均值。如果法线、反照率、峰值和均值偏移均足够稳定，按通道恢复均值。修正随引导图变化、峰均比、修正幅度连续减弱。包含异常高亮、非有限值、负值或变化明显的引导图时直接保留之前的输出。
 
 ### 低风险 Metal 排查
 
