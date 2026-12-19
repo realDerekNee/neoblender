@@ -1,0 +1,2 @@
+tag,unique_path,repeated_path,failed_path,scene,wall,speed,both,attempts,trace,encode,checks_and_repairs,interventions,last_first,last_n,last_path,last_spp,last_repair,last_refresh,path_sum,all_path,last_geometry,last_resolve,last_nn_write,mean_delta,main,extra,gate
+sprint4,39.004139292,0.0,0.0,blind,61.94753620796837,10.361208630463205,19.563860940816813,1,61.271793958032504,0.6757422499358654,0.0,0,0,240,0.16251724705,2.538750100469393,0.0,0.0,39.004139292,39.004139292,0.019641383166666665,0.049767541175,0.04171052900416666,1.237985447484888,True,True,False

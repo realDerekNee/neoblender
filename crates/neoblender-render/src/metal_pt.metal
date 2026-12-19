@@ -4317,7 +4317,10 @@ kernel void transport_visibility(primitive_acceleration_structure accel [[buffer
             TexMatG tm=texmats[g.mat];
             if(tm.ids1.w&1u)rough*=sample_map(c,tm.ids0.y,first.tri,first.u,first.v).y;
         }
-        if(rough<=GUIDE_ROUGHNESS || ((P.guide_mode&32768u) && rough<.7f)){
+        // Only odd/odd sites (or the low clamped border) supply a
+        // cone at 4x4. Always trace the complete polished visibility grid.
+        bool needs_cone=P.fwd1.w<1.5f || all(((pixel&1u)!=0u) | (pixel==0u));
+        if(rough<=GUIDE_ROUGHNESS || ((P.guide_mode&32768u) && needs_cone && rough<.7f)){
             float3 wi=-d, ng=dot(g.gn.xyz,wi)>0.f?g.gn.xyz:-g.gn.xyz;
             float3 n=safe_normalize((1.f-first.u-first.v)*float3(g.n0.xyz)
                      +first.u*float3(g.n1.xyz)+first.v*float3(g.n2.xyz));
@@ -4709,7 +4712,7 @@ kernel void transport_bins(constant Params &P [[buffer(1)]],
                 // Four-corner disagreement always keeps full coverage.
                 uint angular=bin;
                 if(!edge && bin==1u)bin=0u;
-                bool reduce=F.reserved==72u || F.reserved==74u || F.reserved==76u;
+                bool reduce=F.reserved==72u || F.reserved==74u || F.reserved==76u || F.reserved==77u;
                 if(!edge && angular==2u && reduce && phase && (sid&1u)==(P.sample_group>>1u&1u))bin=0u;
                 if(angular==2u)broad=false;
                 if(!edge && !broad && angular<2u && extent>=4u && (F.reserved==73u || F.reserved==74u || F.reserved==76u) && phase){

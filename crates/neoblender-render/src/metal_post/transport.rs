@@ -146,11 +146,17 @@ impl Options {
             "compact4" => 74,
             "compact5" => 75,
             "compact6" => 76,
+            "sprint1" => 77,
+            "sprint2" => 78,
+            "sprint3" => 79,
+            "sprint4" => 80,
+            "sprint5" => 81,
+            "sprint6" => 82,
             "protect" => 26,
             "guard" => 27,
             _ => 0,
         };
-        if radius > MIXED_SLOTS / 2 && !(60..=76).contains(&scheme) {
+        if radius > MIXED_SLOTS / 2 && !(60..=82).contains(&scheme) {
             return Err("extended radius requires single-site routing".into());
         }
         let mode = match mode {
@@ -183,11 +189,10 @@ impl Options {
             "facet" | "mesh" | "tile" | "span" => (SPARSE & !FINE) | TWO_PATHS | ANGULAR_EXTENT,
             "span3" => (SPARSE & !FINE) | LEAN | ANGULAR_EXTENT,
             "steady" | "bank" => (SPARSE & !FINE) | LEAN,
-            "compact1" | "compact2" | "compact3" | "compact4" | "compact5" | "compact6" | "rate1" | "rate2"
-            | "rate3" | "rate4" | "rate5" | "pivot1" | "pivot2" | "pivot3" | "pivot4" | "pivot5" | "pivot6"
-            | "sail" | "keel" | "foil" | "wake" | "broadside" | "cycle" | "net" | "quasi" | "braid" | "anchor" => {
-                (SPARSE & !FINE) | TWO_PATHS
-            }
+            "sprint1" | "sprint2" | "sprint3" | "sprint4" | "sprint5" | "sprint6" | "compact1" | "compact2"
+            | "compact3" | "compact4" | "compact5" | "compact6" | "rate1" | "rate2" | "rate3" | "rate4" | "rate5"
+            | "pivot1" | "pivot2" | "pivot3" | "pivot4" | "pivot5" | "pivot6" | "sail" | "keel" | "foil" | "wake"
+            | "broadside" | "cycle" | "net" | "quasi" | "braid" | "anchor" => (SPARSE & !FINE) | TWO_PATHS,
             "multi" | "audit" => SPARSE | THIRD_LAYER,
             "response" => SPARSE | THIRD_LAYER | MATERIAL_RESPONSE,
             "tangent" => SPARSE | CLIP_TRIANGLE | LOCAL_TANGENT,
@@ -709,6 +714,7 @@ mod tests {
             ("pivot6", 65),
             ("rate5", 70),
             ("compact6", 76),
+            ("sprint6", 82),
             ("even128", 58),
         ] {
             let options = Options::parse(&format!("10,{name}"), 4).unwrap();

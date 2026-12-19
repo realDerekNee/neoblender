@@ -160,7 +160,7 @@ impl Trace {
             .newBufferWithLength_options(
                 if clip {
                     words * 24
-                } else if matches!(scheme,40..=44|53..=57 | 60..=76) {
+                } else if matches!(scheme,40..=44|53..=57 | 60..=82) {
                     // One 32-bit Sobol key per native sensor.
                     words / 4
                 } else if mode & (1 << 31) != 0 {
@@ -272,6 +272,10 @@ impl Trace {
                 26 // same protection, two paths in all other quadrants
             } else if matches!(self.scheme, 45..=48) {
                 25 // use the same footprint as wide160
+            } else if (77..=82).contains(&self.scheme) {
+                // Hold the sensor fixed across the two bounce budgets.
+                // 75: stratified, 77: sparse extra, 72: sparse native net.
+                [75, 77, 72][(self.scheme as usize - 77) % 3]
             } else if reference {
                 2
             } else if audit.is_some() {
@@ -362,7 +366,7 @@ impl Trace {
                     film_h: if queued { full_h } else { h },
                 };
                 let seed = 15401u32.wrapping_add((time as u32).wrapping_mul(7919));
-                let anchor = matches!(self.scheme,40..=44|53..=57 | 60..=76);
+                let anchor = matches!(self.scheme,40..=44|53..=57 | 60..=82);
                 let reference_cam = if visibility && anchor {
                     self.anchor.as_ref()
                 } else {
@@ -376,17 +380,23 @@ impl Trace {
                     params.up1[3] = c.half_h;
                 }
                 params.sample_group = time as u32;
-                if visibility && matches!(self.scheme, 53..=57 | 60..=76) {
-                    params.fwd1[3] = 1.;
+                if visibility && matches!(self.scheme, 53..=57 | 60..=82) {
+                    // 4x4 probes. The angular classifier reads one site
+                    // per quadrant plus the clamped border.
+                    params.fwd1[3] = if self.scheme >= 77 && self.filter.cells == 4 {
+                        2.
+                    } else {
+                        1.
+                    };
                 }
                 params.guide_mode = self.mode;
                 if native {
                     params.seed = 42u32.wrapping_add((time as u32).wrapping_mul(1009));
                 }
-                if matches!(self.scheme, 30..=33) {
+                if matches!(self.scheme, 30..=33 | 77..=79) {
                     params.max_bounce = params.max_bounce.min(3);
                 }
-                if self.scheme == 11 {
+                if matches!(self.scheme, 11 | 80..=82) {
                     params.max_bounce = params.max_bounce.min(2);
                 }
                 if self.scheme == 12 {
@@ -510,8 +520,8 @@ impl Trace {
                 let total: usize = self.bins[..3].iter().sum();
                 self.thirds.push(result[114] as usize);
                 let interleaved = (3..=12).contains(&self.scheme)
-                    || matches!(self.scheme, 19 | 30 | 31 | 33 | 40 | 41 | 53..=57 | 60..=76);
-                let min_occupied = if matches!(self.scheme, 34..=38 | 60..=76) {
+                    || matches!(self.scheme, 19 | 30 | 31 | 33 | 40 | 41 | 53..=57 | 60..=82);
+                let min_occupied = if matches!(self.scheme, 34..=38 | 60..=82) {
                     pixels / 4
                 } else if interleaved {
                     pixels / 2
