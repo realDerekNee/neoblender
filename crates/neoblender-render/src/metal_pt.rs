@@ -2747,9 +2747,16 @@ fn render_attempt(
         use_wf,
         neoblender_ir::envvar::var("CORE_REFINE").ok().as_deref(),
     );
-    // An optional earlier decision only on opaque films. Keep the
-    // original guide pilot for nonuniform or moderately lit receivers.
+    // At two samples, the only transmissive case allowed to retire a
+    // pixel is a flat, almost black margin outside the entire projected
+    // glass extent. With no observed transmission retain the whole film.
+    let early_span =
+        refine.is_some() && has_transmission && neoblender_ir::envvar::var("CORE_EARLY_SPAN").as_deref() == Ok("1");
+    let glass_mode = neoblender_ir::envvar::var("CORE_STABLE");
     let surround = prefix.and_then(|n| {
+        if early_span && glass_mode.as_deref() == Ok("3") && n > 2 {
+            return Some(2);
+        }
         neoblender_ir::envvar::var("CORE_SURROUND")
             .ok()?
             .parse::<u32>()
@@ -2798,10 +2805,9 @@ fn render_attempt(
         if refine.is_some() && has_transmission {
             // Keep these flags local to the adaptive mask. The upper
             // guide bits encode the Sobol offset.
-            mask.early_span = neoblender_ir::envvar::var("CORE_EARLY_SPAN").as_deref() == Ok("1");
-            let mode = neoblender_ir::envvar::var("CORE_STABLE");
-            mask.stable_glass = matches!(mode.as_deref(), Ok("1" | "2"));
-            mask.bright_glass = mask.early_span && mode.as_deref() == Ok("2");
+            mask.early_span = early_span;
+            mask.stable_glass = matches!(glass_mode.as_deref(), Ok("1" | "2" | "3"));
+            mask.bright_glass = early_span && matches!(glass_mode.as_deref(), Ok("2" | "3"));
         }
     }
     if adaptive_gpu.is_some() {
@@ -6050,6 +6056,45 @@ fn core_metal_reflected_detail_mask() {
         assert_eq!(check(&[], &[1, 64, 127]), 9); // no span, conservative fallback
         assert_eq!(check(&[0, 128], &[64]), 7); // edge of film, only two neighbours each
         assert_eq!(check(&[64], &[8, 120]), 3);
+    });
+}
+
+#[cfg(test)]
+#[test]
+#[ignore = "requires an idle Metal ray-tracing GPU"]
+fn core_metal_glass_margins_require_a_span_and_dark_neighbours() {
+    objc2::rc::autoreleasepool(|_| {
+        let g = gpu().unwrap();
+        let p = Params {
+            width: 129,
+            height: 1,
+            guide_mode: 0xc800,
+            sample_count: 2,
+            adaptive_min_spp: 12,
+            ..Default::default()
+        };
+        let guides = buf_with(&g.dev, &[[0f32, 0., 0., 2.]; 129]).unwrap();
+        let run = |ids: &[usize], hot: f32| {
+            let mut mask = AdaptiveGpu::new(g, 129, false).unwrap();
+            mask.early_span = true;
+            mask.bright_glass = true;
+            let mut half = [[0f32; 4]; 129];
+            for &id in ids {
+                half[id][3] = 1.;
+            }
+            mask.half_sum = buf_with(&g.dev, &half).unwrap();
+            let mut c = [[0f32; 4]; 129];
+            c[4][0] = hot * 2.;
+            let rgb = buf_with(&g.dev, &c).unwrap();
+            crate::metal_still::run(true, 0, |t| mask.check(g, &p, &rgb, &guides, &guides, t))
+                .unwrap()
+                .1
+        };
+        assert_eq!(run(&[], 0.), 129);
+        assert_eq!(run(&[64], 0.), 17);
+        assert_eq!(run(&[64], 0.001), 20);
+        assert_eq!(run(&[32, 96], 0.), 81);
+        assert_eq!(run(&[0, 128], 0.), 129);
     });
 }
 

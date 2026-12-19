@@ -21,7 +21,7 @@ def main():
     stable = int(sys.argv[17]) if len(sys.argv) > 17 else 0
     dark = int(sys.argv[18]) if len(sys.argv) > 18 else 0
     assert dark in (0, 1)
-    assert stable in (0, 1, 2)
+    assert stable in (0, 1, 2, 3)
     assert rect in (0, 1, 2)
     assert dim == 0 or (dim == 4 and surround == 8 and int(pilot) > 8)
     assert glass in ("default", "albedo")

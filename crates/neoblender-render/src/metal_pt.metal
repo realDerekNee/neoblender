@@ -4571,7 +4571,8 @@ kernel void adaptive_check(constant Params &P [[buffer(0)]], device const float4
                          all(abs(mean-other) <= 0.50f*max(mean,0.1f));
             }
         }
-        if (P.sample_start+P.sample_count<P.adaptive_min_spp) {
+        bool early=P.sample_start+P.sample_count<P.adaptive_min_spp;
+        if (early && !(P.guide_mode&0x8000u)) {
             // Avoid repeated shading in smooth dark or bright surrounds.
             // Never infer a background from screen coordinates. Retain the
             // pilot on midtones, bright highlights on dark surfaces, dark
@@ -4623,6 +4624,12 @@ kernel void adaptive_check(constant Params &P [[buffer(0)]], device const float4
                     atomic_fetch_max_explicit(&limits[2],r,memory_order_relaxed);
                 }
                 if (maxc(c)>0.00010f*n) weak=2u;
+            }
+            if (early) {
+                // Mark 2 is vetoed by the entire transmission span in
+                // adaptive_dilate, including padding and the no-span case.
+                own[i]=span && !detail && maxc(c)<0.00020f*n ? 2u : 0u;
+                return;
             }
             if (stable) {
                 own[i]=1u;
