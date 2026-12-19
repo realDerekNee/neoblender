@@ -6,13 +6,31 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from mac_fault_windows import audit, events
+from mac_fault_windows import audit, events, measured_ranges
 
 
 class RecoveryTest(unittest.TestCase):
     def test_malformed_query_must_not_certify_a_measurement(self):
         with self.assertRaises(ValueError):
             events(dt.datetime.now(), dt.datetime.now(), reader=lambda *a, **k: "")
+
+    def test_long_wait_between_leases_is_skipped(self):
+        t = dt.datetime(2026, 12, 19, 8, 0, 0)
+
+        def at(sec):
+            return t + dt.timedelta(seconds=sec)
+
+        self.assertEqual(
+            list(measured_ranges([
+                ("end", at(3600), at(3605)),
+                ("first", at(0), at(5)),
+                ("nested", at(2), at(3)),
+                ("next", at(6), at(9)),
+            ])),
+            [(t, at(9)), (at(3600), at(3605))],
+        )
+        with self.assertRaises(ValueError):
+            list(measured_ranges([]))
 
     def test_only_last_lease_counts_and_end_is_inclusive(self):
         stamp = "2026-12-19"

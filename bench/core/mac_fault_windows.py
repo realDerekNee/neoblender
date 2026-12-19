@@ -63,9 +63,23 @@ def intervals(folder):
         yield path.stem, start, end
 
 
+def measured_ranges(windows):
+    """Do not scan long periods occupied by other workers between leases."""
+    intervals_by_time = sorted((start, end) for _, start, end in windows)
+    if not intervals_by_time:
+        raise ValueError("no measurement windows")
+    start, end = intervals_by_time[0]
+    for a, b in intervals_by_time[1:]:
+        if a > end + dt.timedelta(seconds=1):
+            yield start, end
+            start = a
+        end = max(end, b)
+    yield start, end
+
+
 def audit(folder, *, reader=subprocess.check_output):
     windows = list(intervals(folder))
-    times = events(min(a for _, a, _ in windows), max(b for _, _, b in windows), reader=reader)
+    times = {event for a, b in measured_ranges(windows) for event in events(a, b, reader=reader)}
     collisions = []
     with (folder / "recoveries.csv").open("w", newline="") as output:
         writer = csv.writer(output, lineterminator="\n")
