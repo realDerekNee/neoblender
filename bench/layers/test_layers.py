@@ -76,6 +76,23 @@ def graph():
 
 
 class Layers(unittest.TestCase):
+    def test_side_chart_matches_bottom_up_packed_rgba(self):
+        from PIL import Image
+
+        with tempfile.TemporaryDirectory() as tmp:
+            d = Path(tmp)
+            colors = np.array([[[21, 23, 42], [8, 10, 3]], [[0, 1, 2], [5, 3, 1]]], np.uint8)
+            Image.fromarray(colors).save(d / "map0.png")
+            slot = dict(index=1, tile=0, side=2)
+            spec = dict(materials={"a": dict(side_input=slot)}, tiles=1, node_images=2)
+            run.side_inputs(d, spec)
+            raw = np.fromfile(d / "node1.rgba", np.uint8).reshape(2, 2, 4)
+            np.testing.assert_array_equal(raw[..., :3], colors[::-1])
+            self.assertTrue((raw[..., 3] == 255).all())
+            slot["index"] = 2
+            with self.assertRaises(ValueError):
+                run.side_inputs(d, spec)
+
     def test_hdr_spikes_count_without_clipping_or_changing_alpha(self):
         ref = np.zeros((10, 10, 4), np.float32)
         image = ref.copy()

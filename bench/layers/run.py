@@ -99,6 +99,24 @@ def adapt_legacy_scattering(spec):
     return changed
 
 
+def side_inputs(folder, spec):
+    """Pack the unlit color charts bottom-up like Blender image.pixels."""
+    from PIL import Image
+
+    for mat in spec["materials"].values():
+        job = mat.get("side_input")
+        if not job:
+            continue
+        index, side, tile = job["index"], job["side"], job["tile"]
+        if not (0 <= index < spec["node_images"] and 0 <= tile < spec["tiles"]):
+            raise ValueError("sided material index outside atlas")
+        with Image.open(folder / f"map{tile}.png") as image:
+            if image.size != (side, side):
+                raise ValueError("sided input size changed")
+            pixels = image.convert("RGBA").transpose(Image.Transpose.FLIP_TOP_BOTTOM).tobytes()
+            (folder / f"node{index}.rgba").write_bytes(pixels)
+
+
 def render(folder, spp, seed):
     spec = json.loads((folder / "scene.json").read_text())
     if adapt_legacy_scattering(spec):
@@ -108,6 +126,7 @@ def render(folder, spp, seed):
         from render import tiles
 
         tiles(folder, spec["tiles"])
+        side_inputs(folder, spec)
     env = {k: v for k, v in os.environ.items() if not k.startswith(("NB_", "HB_")) or k == "NB_BENCH_LOCK"}
     env.update(NB_RENDER_CORE="1", NB_ADAPTIVE="0", NB_PACK_IMAGES="1")
     job = {

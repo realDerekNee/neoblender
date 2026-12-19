@@ -273,6 +273,17 @@ def geometry(f, o, m, mesh, shared=None, attributes=None, rand=0.0):
         if plane is not None:
             materials.planes[mat.name_full] = plane
         key = materials.lookup(mat)
+        if (
+            layer_capture
+            and mat
+            and materials.audit[key].get("path") == "fallback"
+            and materials.table[key].get("alpha") == 0
+            and not materials.audit[key].get("side_checked")
+        ):
+            import layer_cutouts
+
+            materials.audit[key]["side_checked"] = True
+            layer_cutouts.recover(materials, key, mat, active(mat.node_tree, "OUTPUT_MATERIAL"), out)
         if os.environ.get("NB_MATERIAL_NODES", "1") != "0":
             try:
                 change = displacement.apply(
@@ -410,6 +421,8 @@ class Capture(bpy.types.RenderEngine):
                     if not i.show_self:
                         continue
                     o, m = i.object, i.matrix_world
+                    if layer_capture:
+                        layer_capture.instancer(i.parent if i.is_instance else None)
                     if o.type == "LIGHT":
                         lamp(o, m)
                     elif o.type == "CURVES":
@@ -436,7 +449,7 @@ class Capture(bpy.types.RenderEngine):
                                 notes.append([o.name, "ray-selective pane omitted"])
                                 continue
                         reusable = use_instances and i.is_instance and o.type in ("MESH", "CURVE")
-                        if reusable and pooled.repeated(o, m):
+                        if reusable and pooled.repeated(o, m, layer_capture.instancer_flags):
                             continue
                         if o.type == "MESH":
                             geometry(
@@ -450,7 +463,7 @@ class Capture(bpy.types.RenderEngine):
                             finally:
                                 o.to_mesh_clear()
                         if reusable:
-                            pooled.finish_base(o)
+                            pooled.finish_base(o, layer_capture.instancer_flags)
                     elif o.type in ("VOLUME", "POINTCLOUD"):
                         notes.append([o.name, "unsupported " + o.type])
                 if use_instances:

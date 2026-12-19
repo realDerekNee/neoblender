@@ -2,11 +2,12 @@
 
 import struct
 
-import bpy
 import numpy as np
 
 
 def motion(scene, layer):
+    import bpy
+
     # Sample only for vector output. Store transforms per object, never per vertex.
     frame, sub = scene.frame_current, scene.frame_subframe
     samples = []
@@ -57,6 +58,8 @@ class LayerCapture:
         self.layer = layer
         self.transforms = transforms
         self.links = []
+        self.instancer_flags = 0
+        self.instancers = {}
         self.result = result
 
         self.ids = [{}, {}, {}]
@@ -81,6 +84,19 @@ class LayerCapture:
     def light(self, o):
         self.links.append(receivers(o.original.light_linking.receiver_collection))
 
+    def instancer(self, parent):
+        """A linked source object need not have a base in the current view layer."""
+        if parent is None:
+            self.instancer_flags = 0
+            return
+        key = parent.as_pointer()
+        if key not in self.instancers:
+            o = parent.original
+            holdout = o.is_holdout or o.holdout_get(view_layer=self.layer)
+            hidden = not parent.visible_camera or o.indirect_only_get(view_layer=self.layer)
+            self.instancers[key] = int(holdout) | (int(hidden) << 1)
+        self.instancer_flags = self.instancers[key]
+
     def identity(self, kind, name):
         table = self.ids[kind]
         return table.setdefault(name, len(table) + 1)
@@ -98,6 +114,7 @@ class LayerCapture:
                     holdout |= any(l.from_node.type == "HOLDOUT" for l in node.inputs["Surface"].links)
         hidden = not o.visible_camera or original.indirect_only_get(view_layer=self.layer)
         flags = int(holdout) | (int(hidden) << 1) | (int(original.is_shadow_catcher) << 2)
+        flags |= self.instancer_flags
         if o.visible_camera and not (
             o.visible_diffuse or o.visible_glossy or o.visible_transmission or o.visible_shadow
         ):
@@ -142,8 +159,8 @@ class Instances:
         self.count = 0
         self.triangles = 0
 
-    def repeated(self, o, m):
-        key = (o.original.as_pointer(), o.data.as_pointer())
+    def repeated(self, o, m, flags):
+        key = (o.original.as_pointer(), o.data.as_pointer(), flags)
         if key not in self.seen:
             # Do not use a singular placement as the basis for the rest.
             if abs(m.to_3x3().determinant()) > 1.0e-20:
@@ -167,8 +184,8 @@ class Instances:
         self.triangles += count
         return True
 
-    def finish_base(self, o):
-        key = (o.original.as_pointer(), o.data.as_pointer())
+    def finish_base(self, o, flags):
+        key = (o.original.as_pointer(), o.data.as_pointer(), flags)
         if key in self.seen:
             self.seen[key] = (*self.seen[key], len(self.result["blocks"]))
 
