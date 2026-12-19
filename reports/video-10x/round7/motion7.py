@@ -53,7 +53,7 @@ def summarize(tag):
 
 
 if __name__ == "__main__":
-    results = [summarize(tag) for tag in ("offset21", "fast21", "budget21")]
+    results = [summarize(tag) for tag in ("offset21", "fast21", "budget21", "budget21_b", "budget21_c")]
     file = p / "motion.csv"
     if "--verify" in sys.argv:
         for out, src in zip(results, table(file), strict=True):

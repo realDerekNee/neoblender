@@ -18,12 +18,13 @@ def read(name):
 def verify_times(tag, gate):
     log = json.loads((p / f"{tag}-video.json").read_text())
     assert log["tag"] == tag and log["scene"] == "blind"
-    (trial,) = [v for v in read(gate) if v["scene"] == "blind" and v["tag"] == tag]
+    config = tag.partition("_")[0]
+    (trial,) = [v for v in read(gate) if v["scene"] == "blind" and v["tag"] == config]
     assert trial["passed"] == "True" and float(trial["speed"]) >= 5
     if tag != "offset21":
         assert all(
-            v["program"] == log["program"]
-            for v in map(json.loads, (p / (tag + ".jsonl")).read_text().splitlines())
+            v["program"] == log["program"] and f"{v['radius']},{v['variant']}" == log["variant"]
+            for v in map(json.loads, (p / (config + ".jsonl")).read_text().splitlines())
             if v["scene"] == "blind"
         )
     attempts = log["attempts"]
@@ -83,6 +84,9 @@ if __name__ == "__main__":
     for tag, file in (("offset21", "gate.csv"), ("fast21", "ship-gate.csv"), ("budget21", "cap-gate.csv")):
         verify_times(tag, file)
         run("ship.py", tag)
+    for name in ("budget21_b", "budget21_c"):
+        verify_times(name, "cap-gate.csv")
+        run("ship.py", name)
     run("motion7.py")
     for video, count in (("comparison.mp4", 240), ("slow.mp4", 288), ("classroom.mp4", 240)):
         review(video, count)
