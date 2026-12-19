@@ -1,5 +1,8 @@
 //! Read bench/production's evaluated snapshot. Binary blocks are f32 xyz, normal, uv per corner.
 #[cfg(target_os = "macos")]
+#[path = "production/audit.rs"]
+mod audit;
+#[cfg(target_os = "macos")]
 #[path = "production/replay.rs"]
 mod replay;
 use neoblender_ir::{Camera, EnvPreset, EvaluatedFrame, ImageMap, Material, MaterialMaps, Scene, SceneObject, TriMesh};
@@ -130,12 +133,27 @@ fn main() {
 }
 #[cfg(target_os = "macos")]
 fn main() {
+    if std::env::args().nth(1).as_deref() == Some("--audit") {
+        return audit::run();
+    }
     let job: Value = serde_json::from_str(&std::env::args().nth(1).unwrap()).unwrap();
     if job["replay"] == true {
         return replay::run(&job);
     }
     let out = Path::new(job["out"].as_str().unwrap());
     let mut spec = read_json(&out.join("scene.json"));
+    let profile = job["profile"].as_str().unwrap_or("scene");
+    let controls = |s: &Value| json!([s["limits"]["clamp"][0], s["limits"]["clamp"][1], s["limits"]["blur"]]);
+    let original = controls(&spec);
+    assert!(original.as_array().unwrap().iter().all(Value::is_number));
+    assert!(matches!(profile, "scene" | "physical" | "no-indirect" | "no-glossy"));
+    if matches!(profile, "physical" | "no-indirect") {
+        spec["limits"]["clamp"][1] = json!(0.);
+    }
+    if matches!(profile, "physical" | "no-glossy") {
+        spec["limits"]["blur"] = json!(0.);
+    }
+    let effective = controls(&spec);
     let probe = job["probe"] == true;
     if probe && job["no_walk"] == true {
         for mat in spec["materials"].as_object_mut().unwrap().values_mut() {
@@ -172,9 +190,10 @@ fn main() {
             axis: Some(serde_json::from_value(v["axis"].clone()).unwrap()),
             reach: v["reach"].as_f64().unwrap() as f32,
             smootherstep: v["smooth"] == true,
-            // Retain the previous baseline until the sky-card conversion
-            // and room irradiance agree with the evaluated source scene.
-            falloff_smooth: if job["smooth_falloff"] == true {
+            no_shadow: v["cast_shadow"] == false,
+            no_mis: v["mis"] == false,
+            // Only populated for a constant Smooth input on the Quadratic socket.
+            falloff_smooth: if job["smooth_falloff"] != false {
                 v["falloff_smooth"].as_f64().unwrap_or_default() as f32
             } else {
                 0.
@@ -183,24 +202,36 @@ fn main() {
         .collect();
     let shift = serde_json::from_value(spec["shift"].clone()).unwrap();
     use neoblender_render::pathtracer::ScatterProfile;
+    let mut gloss_mix = std::collections::BTreeMap::new();
     let mut translucent = std::collections::BTreeMap::new();
     let mut overlay = std::collections::BTreeSet::new();
     let mut scattering = std::collections::BTreeMap::new();
+    let mut slopes = std::collections::BTreeMap::new();
     let mut layers = std::collections::BTreeMap::new();
     let mut levels = std::collections::BTreeMap::new();
+    let mut fresnel = std::collections::BTreeMap::new();
     let mut fields = std::collections::BTreeMap::new();
     for (name, mat) in spec["materials"].as_object().unwrap() {
+        if let Some(mix) = mat.get("fixed_gloss") {
+            gloss_mix.insert(name.clone(), serde_json::from_value(mix.clone()).unwrap());
+        }
         if let Some(mix) = mat.get("incoming_translucent") {
             translucent.insert(name.clone(), serde_json::from_value(mix.clone()).unwrap());
         }
         if mat["overlay"] == true {
             overlay.insert(name.clone());
         }
+        if let Some(map) = tile(out, &mat["slope_tile"]) {
+            slopes.insert(name.clone(), map);
+        }
         if let Some(layer) = mat.get("sheen") {
             layers.insert(name.clone(), serde_json::from_value(layer.clone()).unwrap());
         }
         if let Some(map) = tile(out, &mat["specular_tile"]) {
             levels.insert(name.clone(), map);
+        }
+        if let Some(v) = mat.get("layer_fresnel") {
+            fresnel.insert(name.clone(), serde_json::from_value(v.clone()).unwrap());
         }
         if let Some(v) = mat.get("voronoi") {
             let [params, roughness, layer]: [[f32; 4]; 3] = serde_json::from_value(v.clone()).unwrap();
@@ -246,6 +277,13 @@ fn main() {
         .unwrap()
         .iter()
         .filter(|(_, d)| d["glossy"] == true)
+        .map(|(k, _)| k.clone())
+        .collect();
+    let no_shadow = spec["materials"]
+        .as_object()
+        .unwrap()
+        .iter()
+        .filter(|(_, d)| d["no_shadow"] == true)
         .map(|(k, _)| k.clone())
         .collect();
     let pane_names = spec["materials"]
@@ -315,7 +353,15 @@ fn main() {
     let parts = job["parts"].as_u64().unwrap_or(1);
     let mut launch_to_png_ms = None;
     let png = out.join(format!("{}.png", job["tag"].as_str().unwrap()));
-    let mut sum = vec![[0f64; 3]; (opts.width * opts.height) as usize];
+    let region = job["region"].as_array().map(|_| {
+        let [x, y, w, h]: [u32; 4] = serde_json::from_value(job["region"].clone()).unwrap();
+        assert!(w > 0 && h > 0 && w <= opts.width && h <= opts.height);
+        assert!(x <= opts.width - w && y <= opts.height - h);
+        assert!(std::env::var_os("NB_PRODUCTION_ONESHOT").is_none());
+        neoblender_render::pathtracer::PixelRect { x, y, w, h }
+    });
+    let (width, height) = region.map_or((opts.width, opts.height), |r| (r.w, r.h));
+    let mut sum = vec![[0f64; 3]; (width * height) as usize];
     for i in 0..runs * chunks {
         let opts = PathTraceOptions {
             seed: opts.seed
@@ -349,10 +395,17 @@ fn main() {
                     _ => neoblender_render::pathtracer::StillFilter::BlackmanHarris,
                 })
                 .with_glossy(&glossy)
+                .without_shadows(&no_shadow)
                 .with_filtered_bump(&filtered)
+                .with_sheen_slopes(&slopes)
+                .unwrap()
+                .with_layer_fresnel(&fresnel)
+                .unwrap()
                 .with_voronoi(&fields)
                 .unwrap()
                 .with_scattering(&scattering)
+                .unwrap()
+                .with_fixed_gloss(&gloss_mix)
                 .unwrap()
                 .with_surface_inputs(&translucent, &overlay)
                 .unwrap()
@@ -381,7 +434,9 @@ fn main() {
                     configured
                 }
             });
-            still.render(opts.samples, opts.seed, opts.denoise).unwrap()
+            still
+                .render_region(opts.samples, opts.seed, opts.denoise, region)
+                .unwrap()
         };
         ms.push(begin.elapsed().as_secs_f64() * 1000.);
         trace.push(st.trace_ms);
@@ -458,8 +513,8 @@ fn main() {
             }
             println!(
                 "RESULT {}",
-                json!({"launch_to_png_ms":launch_to_png_ms,"seeds":seeds,"load_ms":load_ms,"ms":ms,"trace_ms":trace,"denoise_ms":den,"device":st.device,
-                     "denoiser":st.denoiser,"width":opts.width,"exposure":opts.exposure,"agx_exact":neoblender_render::tonemap::agx_is_exact()})
+                json!({"applied_profile":profile,"source_controls":original,"controls":effective,"launch_to_png_ms":launch_to_png_ms,"seeds":seeds,"load_ms":load_ms,"ms":ms,"trace_ms":trace,"denoise_ms":den,"device":st.device,
+                     "denoiser":st.denoiser,"width":width,"height":height,"film_width":opts.width,"film_height":opts.height,"exposure":opts.exposure,"agx_exact":neoblender_render::tonemap::agx_is_exact()})
             );
         }
     }

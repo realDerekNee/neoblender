@@ -12,6 +12,7 @@ if __name__ == "__main__":
     p.add_argument("folders", nargs="+", type=Path)
     p.add_argument("--spp", type=int, default=32)
     p.add_argument("--seeds", type=int, choices=[1, 2], default=1)
+    p.add_argument("--engine", choices=("neo", "cycles"), help="replay only one backend")
     args = p.parse_args()
     os.nice(12)
     os.environ.update(
@@ -19,7 +20,7 @@ if __name__ == "__main__":
     )
     quiet.ALLOWED.add("production")
     for folder in args.folders:
-        for engine in ("neo", "cycles"):
+        for engine in (args.engine,) if args.engine else ("neo", "cycles"):
             data = json.loads((folder / f"{engine}_probe{args.spp}.json").read_text())
             assert data["ref"] and data["spp"] == args.spp
             for index in range(args.seeds):

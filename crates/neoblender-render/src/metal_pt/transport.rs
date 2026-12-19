@@ -93,6 +93,7 @@ impl Trace {
             ShadeSpec::default(),
             false,
             false,
+            0,
         )?;
         let visibility = if mode & 1024 != 0 {
             Some(g.make_spec_pso_features(
@@ -109,6 +110,7 @@ impl Trace {
                 ShadeSpec::default(),
                 false,
                 false,
+                0,
             )?)
         } else {
             None

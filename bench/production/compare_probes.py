@@ -1,9 +1,10 @@
 """Paired raw-radiance noise and denoising-guide stability in linear space."""
 
+import argparse
 import csv
 import json
 from pathlib import Path
-import argparse
+
 import numpy as np
 
 
@@ -12,6 +13,21 @@ def buffers(path):
     if path.stat().st_size != 8 + 36 * w * h or w * h == 0:
         raise ValueError(path)
     return np.memmap(path, dtype="<f4", mode="r", offset=8, shape=(3, h, w, 3))
+
+
+def concentration(delta):
+    """Share of the paired variance from extreme pixels. Do not trim them."""
+    values = np.mean(delta, axis=-1, dtype=np.float64).ravel()
+    total = values.sum()
+    if not total > 0 or not np.isfinite(total):
+        raise ValueError("non-positive or invalid paired variance")
+    n = min(10, values.size)
+    tail = max(1, int(values.size * 0.001))
+    return dict(
+        peak_pixel_rms=float(np.sqrt(values.max())),
+        top10_fraction=float(np.partition(values, -n)[-n:].sum() / total),
+        top_1_per_mille_fraction=float(np.partition(values, -tail)[-tail:].sum() / total),
+    )
 
 
 def summary(folder, backend, budget):
@@ -37,6 +53,7 @@ def summary(folder, backend, budget):
         row[key + "_rms_signal"] = float(np.sqrt((x * y).mean(dtype=np.float64)))
         if key == "radiance":
             row["radiance_relative"] = row[key + "_rms"] / max(1e-6, row[key + "_mean"])
+            row.update(concentration(delta))
             row["p99_abs"] = float(np.quantile(np.abs(x - y), 0.99))
     return row
 

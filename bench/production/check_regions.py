@@ -16,10 +16,13 @@ REGIONS = {
         "window": (1554, 0, 1920, 625),
         "below": (428, 657, 794, 882),
         "center": (803, 650, 990, 842),
+        "beam": (528, 19, 724, 94),
         "ceiling": (0, 0, 1450, 200),
         "floor": (712, 824, 1092, 996),
     },
     "monster": {
+        "nose": (478, 581, 626, 685),
+        "body": (362, 777, 685, 933),
         "brow": (498, 581, 577, 656),
         "chin": (454, 722, 603, 818),
         "arm": (276, 615, 322, 658),
@@ -32,6 +35,8 @@ REGIONS = {
         "shelf": (0, 0, 340, 300),
         "display": (0, 0, 155, 235),
         "wall": (369, 30, 523, 417),
+        "pouf": (705, 819, 991, 948),
+        "pouf_light": (431, 776, 553, 890),
         "sofa": (1315, 477, 1515, 585),
     },
 }
@@ -41,6 +46,16 @@ TARGETS = {
     "monster": ("arm", "tail", "chin"),
     "flat": ("gubi", "shelf", "display"),
 }
+
+
+DETAIL_TARGETS = {
+    "classroom": ("ceiling", "beam", "floor"),
+    "monster": ("brow", "arm", "tail", "nose", "body"),
+    "flat": ("pouf", "pouf_light"),
+}
+
+
+ROUND20_TARGETS = {"classroom": (), "monster": ("chin",), "flat": ("pouf_light",)}
 
 
 def read_pair(folder, engine, width):
@@ -53,7 +68,7 @@ def read_pair(folder, engine, width):
     return pair
 
 
-def compare(before, after):
+def compare(before, after, targets=TARGETS):
     for scene, regions in REGIONS.items():
         width = {"classroom": 1920, "flat": 1767, "monster": 1080}[scene]
         old, new = (ROOT / scene / tag for tag in (before, after))
@@ -79,7 +94,7 @@ def compare(before, after):
                 y1=v,
                 old_signal_mse=baseline,
                 new_signal_mse=actual,
-                target=name in TARGETS[scene],
+                target=name in targets[scene],
                 reduced=actual < baseline,
             )
 
@@ -89,8 +104,12 @@ if __name__ == "__main__":
     parser.add_argument("before")
     parser.add_argument("after")
     parser.add_argument("out", type=Path)
+    group = parser.add_mutually_exclusive_group()
+    group.add_argument("--regressions", action="store_true", help="check the chin and light pouf")
+    group.add_argument("--details", action="store_true", help="check ceiling, floor, skin and upholstery")
     args = parser.parse_args()
-    rows = list(compare(args.before, args.after))
+    targets = ROUND20_TARGETS if args.regressions else DETAIL_TARGETS if args.details else TARGETS
+    rows = list(compare(args.before, args.after, targets))
     with args.out.open("w", newline="") as output:
         w = csv.DictWriter(output, fieldnames=list(rows[0]))
         w.writeheader()

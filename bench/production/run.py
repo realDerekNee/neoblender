@@ -12,6 +12,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "core"))
 import quiet
 from snapshot import Snapshot
 
+sys.path.pop(0)  # Keep production.score ahead of the unrelated core scorer.
+
 SCENES = {
     "classroom": "classroom/classroom",
     "monster": "monster_under_the_bed_sss_demo_by_metin_seven",
@@ -22,10 +24,25 @@ ROOT = Path("target/production").resolve()
 BLENDER = "/Applications/Blender.app/Contents/MacOS/Blender"
 
 
+def require_panoramas(folder):
+    """A missing probe panorama otherwise renders successfully using a fallback sky."""
+    env = json.loads((folder / "scene.json").read_text())["environment"]
+    for field, name in (("hdri_path", "world.hdr"), ("camera_panorama", "camera.hdr")):
+        path = folder / name
+        if env.get(field) and (not path.is_file() or not path.stat().st_size):
+            raise ValueError(f"missing captured panorama {path}")
+
+
 def main():
     p = argparse.ArgumentParser()
     p.add_argument("mode", choices=("cycles", "capture", "neo"))
     p.add_argument("scenes", nargs="+", choices=list(SCENES))
+    p.add_argument(
+        "--profile",
+        choices=["scene", "physical", "no-indirect", "no-glossy"],
+        default="scene",
+        help="use the scene controls or disable indirect clamping, glossy filtering or both",
+    )
     p.add_argument("--round", default="r1")
     p.add_argument("--height", type=int, default=180)
     p.add_argument("--passes", default="8,32,64,256r")
@@ -39,8 +56,8 @@ def main():
     )
     p.add_argument(
         "--smooth-falloff",
-        action="store_true",
-        help="Neo experiment: apply captured quadratic Light Falloff smoothing",
+        action=argparse.BooleanOptionalAction,
+        help="apply captured quadratic Light Falloff smoothing in Neo (default on)",
     )
     p.add_argument("--probe", action="store_true", help="dump raw radiance, albedo and normals at two seeds")
     p.add_argument(
@@ -49,10 +66,64 @@ def main():
     p.add_argument(
         "--diffuse", type=int, choices=range(0, 13), help="override diffuse bounce limit for a probe"
     )
+    p.add_argument(
+        "--mute-light", choices=("POINT", "AREA", "SUN"), help="mute one light type in a Cycles probe"
+    )
+    p.add_argument(
+        "--no-lamp-mis", action="store_true", help="disable MIS on Cycles analytic lamps in a probe"
+    )
+    p.add_argument(
+        "--pattern",
+        choices=["scene", "SOBOL_BURLEY", "TABULATED_SOBOL", "BLUE_NOISE"],
+        default="scene",
+        help="override the Cycles sequence on probe runs",
+    )
     p.add_argument("--fresh", action="store_true", help="bypass scene cache lookup on capture")
+    p.add_argument(
+        "--region",
+        nargs=4,
+        type=int,
+        metavar=("X", "Y", "WIDTH", "HEIGHT"),
+        help="Neo crop in full film coordinates, for diagnosis only",
+    )
+    p.add_argument(
+        "--adaptive", type=float, help="Neo candidate only, first convergence test after 16 samples"
+    )
     args = p.parse_args()
-    if args.smooth_falloff and args.mode != "neo":
+    if args.adaptive is not None and (
+        args.mode != "neo"
+        or args.probe
+        or not 0 < args.adaptive <= 0.25
+        or not all(v.isdigit() and 16 < int(v) <= 64 for v in args.passes.split(","))
+    ):
+        p.error(
+            "use --adaptive on Neo denoised trials only, with 17 to 64 samples and threshold in (0, 0.25]"
+        )
+    if args.region and (args.mode != "neo" or min(args.region) < 0 or min(args.region[2:]) == 0):
+        p.error("use Neo and a non-empty region with non-negative coordinates")
+    if (args.pattern != "scene" or args.no_lamp_mis or args.mute_light) and not (
+        args.mode == "cycles" and args.probe
+    ):
+        p.error("--pattern, --mute-light and --no-lamp-mis require a Cycles probe")
+    if args.mode == "capture" and args.profile != "scene":
+        p.error("capture once with source values, select the transport profile on render")
+    if args.smooth_falloff is not None and args.mode != "neo":
         p.error("--smooth-falloff requires Neo")
+    if args.mode == "neo" and os.getenv("NB_STILL_PROBE") not in (
+        None,
+        "nee",
+        "lamp",
+        "balance",
+        "rr",
+        "full",
+        "independent",
+        "legacy",
+        "walk-qmc",
+        "dwivedi",
+        "walk-both",
+        "walk-cap",
+    ):
+        p.error("unrecognized NB_STILL_PROBE")
     if args.no_walk and not args.probe:
         p.error("--no-walk is a diagnostic only")
     if args.probe and (
@@ -88,6 +159,8 @@ def main():
         src = Path("target/scenes", SCENES[name] + ".blend").resolve(strict=True)
         base = ROOT / name / args.round
         base.mkdir(parents=True, exist_ok=True)
+        if args.mode == "neo":
+            require_panoramas(base)
         passes = ["scene"] if args.mode == "capture" else args.passes.split(",")
         for band, part in ((b, k) for b in passes for k in range(args.parts)):
             ref = band.endswith("r")
@@ -118,10 +191,20 @@ def main():
                 out=str(base),
                 tag=args.mode + "_" + band,
             )
+            if args.mode != "capture":
+                job["profile"] = args.profile
             if args.mode == "neo":
-                job["smooth_falloff"] = args.smooth_falloff
+                if "NB_STILL_PROBE" in os.environ:
+                    if not args.probe:
+                        p.error("NB_STILL_PROBE requires a raw probe")
+                    job["experiment"] = os.environ["NB_STILL_PROBE"]
+                job["smooth_falloff"] = args.smooth_falloff is not False
                 job["light_sampling"] = os.environ.get("NB_STILL_GLOBAL_LIGHTS", "auto")
             if args.probe:
+                if args.mode == "cycles":
+                    job["pattern"] = args.pattern
+                    job["no_lamp_mis"] = args.no_lamp_mis
+                    job["mute_light"] = args.mute_light
                 job.update(
                     probe=True,
                     no_walk=args.no_walk,
@@ -131,6 +214,16 @@ def main():
                     runs=2,
                     ref=True,
                     seed=args.seed,
+                )
+            if args.adaptive is not None:
+                job.update(
+                    adaptive=args.adaptive, adaptive_min=12, core_pack=os.environ.get("NB_CORE_PACK", "auto")
+                )
+            if args.region:
+                job.update(
+                    region=args.region,
+                    film_height=args.height,
+                    tag="crop_" + "-".join(map(str, args.region)) + "_" + job["tag"],
                 )
             log = base / (job["tag"] + (f".p{part}" if args.parts > 1 else "") + ".log")
             if args.mode == "capture":
@@ -155,7 +248,7 @@ def main():
                 and (base / f"{job['tag']}.{part}.linear").exists()
             ):
                 prev = json.loads(log.with_suffix(".json").read_text())
-                if all(prev.get(k) == v for k, v in job.items()):
+                if all(prev.get(k) == v for k, v in job.items() if not (args.region and k == "height")):
                     print("resuming after", log, flush=True)
                     continue
             if args.mode == "neo":
@@ -166,7 +259,10 @@ def main():
                     os.environ["NB_DUMP_AOV"] = str(base / "sample")
                 else:
                     os.environ.pop("NB_DUMP_AOV", None)
-                os.environ["NB_ADAPTIVE"] = "0" if ref or args.probe or args.height > 540 else "0.01"
+                if args.adaptive is not None:
+                    os.environ.update(NB_ADAPTIVE=str(args.adaptive), NB_ADAPTIVE_MIN="12")
+                else:
+                    os.environ["NB_ADAPTIVE"] = "0" if ref or args.probe or args.height > 540 else "0.01"
             else:
                 cmd = [
                     BLENDER,
@@ -200,6 +296,8 @@ def main():
                 raise RuntimeError(str(log))
             print(rows[0], flush=True)
             if args.mode != "capture":
+                if rows[0].get("applied_profile") != job["profile"]:
+                    raise RuntimeError("missing or mismatched profile, rebuild the benchmark")
                 seeds = [job["seed"] + i if ref else job["seed"] for i in range(job["runs"] * job["chunks"])]
                 if args.probe:
                     seeds = [args.seed, args.seed + 41]

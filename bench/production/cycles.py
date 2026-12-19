@@ -25,6 +25,19 @@ if hasattr(prefs, "metalrt"):
     prefs.metalrt = "ON"
 c = sc.cycles
 c.device = "GPU"
+
+
+def transport():
+    return [c.sample_clamp_direct, c.sample_clamp_indirect, c.blur_glossy]
+
+
+original = transport()
+profile = job["profile"]
+if profile in ("physical", "no-indirect"):
+    c.sample_clamp_indirect = 0
+if profile in ("physical", "no-glossy"):
+    c.blur_glossy = 0
+effective = transport()
 r.use_persistent_data = True
 r.image_settings.file_format = "PNG"
 r.image_settings.color_mode = "RGB"
@@ -66,6 +79,28 @@ if probe:
                     changed.append(mat.name)
                     weight.default_value = 0
         print("NO_WALK", changed, flush=True)
+    if job.get("pattern", "scene") != "scene":
+        if job["pattern"] == "SOBOL_BURLEY":
+            # Expose the debug enum only in this factory-startup background process.
+            bpy.context.preferences.view.show_developer_ui = True
+            bpy.context.preferences.experimental.use_cycles_debug = True
+        c.sampling_pattern = job["pattern"]
+        assert c.sampling_pattern == job["pattern"]
+    if job.get("mute_light"):
+        for lamp in bpy.data.lights:
+            if lamp.type == job["mute_light"]:
+                lamp.energy = 0
+    if job.get("no_lamp_mis"):
+        for lamp in bpy.data.lights:
+            lamp.cycles.use_multiple_importance_sampling = False
+    print(
+        "DIRECT",
+        c.direct_light_sampling_type,
+        "LAMP_MIS",
+        [(light.name, light.cycles.use_multiple_importance_sampling) for light in bpy.data.lights],
+        flush=True,
+    )
+    print("SEQUENCE", c.sampling_pattern, flush=True)
     if job.get("tree") != "scene":
         c.use_light_tree = job["tree"] == "on"
     if job["diffuse"] is not None:
@@ -107,6 +142,8 @@ for i in range(job["runs"] * chunks):
     if bpy.ops.render.render() != {"FINISHED"}:
         raise RuntimeError("Cycles did not finish")
     times.append((time.perf_counter() - start) * 1000)
+    if effective != transport():
+        raise RuntimeError("scene overrode clamp or glossy settings")
     if c.seed != seeds[-1] or c.samples != job["spp"] or c.use_denoising == job["ref"]:
         raise RuntimeError("scene overrode benchmark settings")
     if probe:
@@ -183,6 +220,9 @@ print(
     + json.dumps(
         dict(
             device=devices,
+            applied_profile=profile,
+            source_controls=original,
+            controls=effective,
             seeds=seeds,
             ms=times,
             blender=bpy.app.version_string,

@@ -13,6 +13,10 @@ pub struct AreaProfile {
     pub smootherstep: bool,
     /// Constant Smooth input to Light Falloff -> Quadratic, in distance squared.
     pub falloff_smooth: f32,
+    /// Disable occlusion for direct illumination from this light.
+    pub no_shadow: bool,
+    /// Exclude this rectangle from BSDF hits, sampling it only via NEE.
+    pub no_mis: bool,
 }
 
 /// Optional scattering models on an evaluated mesh. Names must
@@ -122,6 +126,7 @@ impl<'a> PreparedMetalStill<'a> {
                     *v = normalize(cross(neg(n), *u));
                 }
             }
+            buffers.lamp_flags.push((profile.no_shadow, profile.no_mis));
             buffers.falloff.push([
                 if profile.smootherstep {
                     -profile.reach
@@ -152,6 +157,41 @@ impl<'a> PreparedMetalStill<'a> {
             camera,
             buffers,
         })
+    }
+
+    /// Keep surfaces on camera and scattering rays, but skip their
+    /// intersections when querying shadow visibility.
+    pub fn without_shadows(mut self, names: &std::collections::BTreeSet<String>) -> Self {
+        self.buffers.set_no_shadow(
+            self.ctx
+                .mats
+                .iter()
+                .enumerate()
+                .filter_map(|(i, mi)| names.contains(&mi.m.name).then_some(i))
+                .collect(),
+        );
+        self
+    }
+
+    /// Mix a Lambertian base with a constant-tint single-scatter GGX
+    /// reflection using the same normal and an explicit layer fraction.
+    pub fn with_fixed_gloss(mut self, mixes: &std::collections::BTreeMap<String, [f32; 4]>) -> Result<Self, String> {
+        self.buffers.gloss_mix.clear();
+        for (i, mi) in self.ctx.mats.iter().enumerate() {
+            if let Some(&mix) = mixes.get(&mi.m.name) {
+                if mi.has_proc
+                    || mi.m.transmission > 0.
+                    || mi.m.metallic > 0.
+                    || mi.m.clearcoat > 0.
+                    || !mix.iter().all(|x| x.is_finite() && *x >= 0.)
+                    || mix[3] > 1.
+                {
+                    return Err("invalid constant gloss mix".into());
+                }
+                self.buffers.gloss_mix.push((i, mix));
+            }
+        }
+        Ok(self)
     }
 
     /// Incoming-normal translucent mix and monochrome corner overlays on
@@ -322,6 +362,25 @@ impl<'a> PreparedMetalStill<'a> {
         Ok(self)
     }
 
+    /// Principled Specular IOR Level driven by Layer Weight Fresnel times a scalar.
+    pub fn with_layer_fresnel(mut self, layers: &std::collections::BTreeMap<String, [f32; 2]>) -> Result<Self, String> {
+        self.buffers.fresnel.clear();
+        for (i, mi) in self.ctx.mats.iter().enumerate() {
+            if let Some(&[blend, gain]) = layers.get(&mi.m.name) {
+                if mi.has_proc
+                    || mi.m.transmission > 0.
+                    || !(0.0..1.0).contains(&blend)
+                    || !gain.is_finite()
+                    || gain <= 0.
+                {
+                    return Err(format!("invalid layer Fresnel on {}", mi.m.name));
+                }
+                self.buffers.fresnel.push((i, [blend, gain]));
+            }
+        }
+        Ok(self)
+    }
+
     /// Evaluate a spatial field at the actual intersection, including on meshes with no UVs.
     pub fn with_voronoi(mut self, fields: &std::collections::BTreeMap<String, VoronoiSurface>) -> Result<Self, String> {
         self.buffers.voronoi.clear();
@@ -361,6 +420,26 @@ impl<'a> PreparedMetalStill<'a> {
             }
         }
         self
+    }
+
+    /// Recover the inclination of unresolved displacement at its original
+    /// UV density. Never replace a resolved, directional tangent-space map.
+    pub fn with_sheen_slopes(
+        mut self,
+        slopes: &std::collections::BTreeMap<String, neoblender_ir::ImageMap>,
+    ) -> Result<Self, String> {
+        for (i, cosine) in &mut self.buffers.filtered {
+            let name = &self.ctx.mats[*i].m.name;
+            if let Some(map) = slopes.get(name) {
+                let normal = crate::textures::LoadedMap::load(map)
+                    .ok_or_else(|| format!("missing slope distribution on {name}"))?;
+                let [x, y, z] = normal.normal_moment();
+                if z < 0.5 && x * x + y * y < 0.01 {
+                    *cosine = z.clamp(0., 1.);
+                }
+            }
+        }
+        Ok(self)
     }
 
     /// Plain Blender Glossy has a constant tint at grazing angles.
@@ -463,6 +542,18 @@ impl<'a> PreparedMetalStill<'a> {
     }
 
     pub fn render(&mut self, samples: u32, seed: u64, denoise: bool) -> Result<(ImageBuffer, PathTraceStats), String> {
+        self.render_region(samples, seed, denoise, None)
+    }
+
+    /// Reuse the film coordinates and camera of a full render. The result
+    /// contains only the selected pixels. Denoisers see the region's edges.
+    pub fn render_region(
+        &mut self,
+        samples: u32,
+        seed: u64,
+        denoise: bool,
+        region: Option<PixelRect>,
+    ) -> Result<(ImageBuffer, PathTraceStats), String> {
         let start = Instant::now();
         let opts = PathTraceOptions {
             samples,
@@ -470,7 +561,7 @@ impl<'a> PreparedMetalStill<'a> {
             denoise,
             ..self.opts.clone()
         };
-        let win = Window::full(opts.width.max(1), opts.height.max(1));
+        let win = Window::new(opts.width.max(1), opts.height.max(1), region);
         let spp = samples.max(1);
         let denoise = denoise && win.w >= 4 && win.h >= 4 && !denoise_disabled_by_env();
         // The preview network tends to erase detail on paths that travel
@@ -595,6 +686,18 @@ mod tests {
         let regular = crate::render_pathtrace_gpu_only(&scene, &ev, &opts).unwrap().0;
         let red = front.render(2, opts.seed, false).unwrap().0;
         assert_eq!(red.rgba, regular.rgba);
+        let rect = PixelRect { x: 3, y: 5, w: 7, h: 4 };
+        let crop = front.render_region(2, opts.seed, false, Some(rect)).unwrap().0;
+        assert_eq!(crop.rgba.len(), 4 * 7 * 4);
+        for (row, actual) in crop.rgba.chunks_exact(7 * 4).enumerate() {
+            let start = ((5 + row) * 16 + 3) * 4;
+            assert_eq!(actual, &red.rgba[start..start + 7 * 4]);
+        }
+        let invalid = std::collections::BTreeMap::from([("red".into(), [1., 2.])]);
+        assert!(PreparedMetalStill::new(&scene, &ev, &opts, [0.; 2], 0., &[])
+            .unwrap()
+            .with_layer_fresnel(&invalid)
+            .is_err());
         assert!(red.rgba[0] > 100 && red.rgba[1] < 5);
         // A top layer attenuates emission even with zero environment.
         // With zero weight, the original textured frame must be recovered.
@@ -675,6 +778,58 @@ mod tests {
         let clear = curves(3., 0.1).unwrap().render(2, opts.seed, false).unwrap().0;
         assert_eq!(clear.rgba, red.rgba);
         assert_eq!(occluded.rgba, opaque.render(2, opts.seed, false).unwrap().0.rgba);
+        // The near plane hides this blocker from the primary ray. The
+        // point lamp and camera are on the same side of the blocker.
+        let mut fixture = scene.clone();
+        fixture.lights = vec![neoblender_ir::Light {
+            id: "lamp".into(),
+            kind: neoblender_ir::LightKind::Point {
+                position: [0., 0., 0.],
+                radius: 0.,
+            },
+            energy: 80.,
+            color: [1.; 3],
+        }];
+        for (name, mat) in &mut fixture.materials {
+            mat.emission_strength = 0.;
+            mat.maps = None;
+            mat.base_color = if name == "green" { [0., 1., 0.] } else { [0.; 3] };
+        }
+        let setup = |skip| {
+            PreparedMetalStill::new(
+                &fixture,
+                &ev,
+                &opts,
+                [0.; 2],
+                2.,
+                &[AreaProfile {
+                    no_shadow: skip,
+                    ..Default::default()
+                }],
+            )
+            .unwrap()
+            .with_limits(limits, &Default::default())
+            .unwrap()
+        };
+        let mut block = setup(false);
+        let dark = block.render(2, opts.seed, false).unwrap().0;
+        assert!(dark.rgba[center + 1] < 5);
+        let mut pass = block.without_shadows(&std::collections::BTreeSet::from(["red".into()]));
+        let visible = pass.render(2, opts.seed, false).unwrap().0;
+        assert!(visible.rgba[center + 1] > 30);
+        let light_only = setup(true).render(2, opts.seed, false).unwrap().0;
+        assert_eq!(visible.rgba, light_only.rgba);
+        assert_eq!(
+            dark.rgba,
+            pass.without_shadows(&Default::default())
+                .render(2, opts.seed, false)
+                .unwrap()
+                .0
+                .rgba
+        );
+        assert!(setup(false)
+            .with_fixed_gloss(&std::collections::BTreeMap::from([("green".into(), [1., 1., 1., 1.2])]))
+            .is_err());
         let mut other = scene.clone();
         other.objects.remove("red");
         let _ = crate::render_pathtrace_gpu_only(&other, &ev, &opts).unwrap();

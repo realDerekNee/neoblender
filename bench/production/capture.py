@@ -168,12 +168,19 @@ def lamp(o, m):
             notes.append([o.name, "disk as equal-area rectangle"])
         k.update(position=list(p), target=list(p + d), size=[sx, sy])
     profiles.append(
-        dict(axis=list(m.col[0].xyz.normalized()), reach=reach, smooth=smooth, falloff_smooth=falloff_smooth)
+        dict(
+            axis=list(m.col[0].xyz.normalized()),
+            reach=reach,
+            smooth=smooth,
+            falloff_smooth=falloff_smooth,
+            cast_shadow=l.use_shadow,
+            mis=l.cycles.use_multiple_importance_sampling,
+        )
     )
     lights.append(dict(id=str(len(lights)) + o.name, kind=k, energy=power, color=rgb))
 
 
-def emit(f, mat, arr, matrix, pane=False, overlay_key=None):
+def emit(f, mat, arr, matrix, pane=False, overlay_key=None, cast_shadow=True):
     if not arr.size:
         return
     if not np.isfinite(arr).all():
@@ -183,6 +190,9 @@ def emit(f, mat, arr, matrix, pane=False, overlay_key=None):
     if result["triangles"] > 6000000:
         raise RuntimeError("shared machine triangle budget exceeded")
     key = overlay_key or materials.lookup(mat)
+    if repeat := materials.table[key].get("uv_repeat"):
+        arr = arr.copy()
+        arr[..., 6:8] *= repeat
     # An object-coordinate field follows each instance even when its material is shared.
     if "voronoi" in materials.table[key]:
         inv = np.linalg.inv(matrix)[:3].tolist()
@@ -196,6 +206,13 @@ def emit(f, mat, arr, matrix, pane=False, overlay_key=None):
         variant = key + " [camera + glossy]"
         if variant not in materials.table:
             materials.table[variant] = dict(materials.table[key], camera_glossy=True)
+            materials.audit[variant] = dict(materials.audit[key])
+        key = variant
+    if not cast_shadow and not pane:
+        # The same linked material may also be used by shadow-casting objects.
+        variant = key + " [shadow off]"
+        if variant not in materials.table:
+            materials.table[variant] = dict(materials.table[key], no_shadow=True, shadow_source=key)
             materials.audit[variant] = dict(materials.audit[key])
         key = variant
     blocks.append([key, n, True] if overlay_key else [key, n])
@@ -268,7 +285,7 @@ def geometry(f, o, m, mesh, shared=None, attributes=None, rand=0.0):
                         shift = (2 * rgb[selected, 0] - 1) * amount
                         shift.astype("<f4", copy=False).tofile(attributes)
                         result["corner_overlay"] = True
-        emit(f, mat, corners3, matrix, pane, variant)
+        emit(f, mat, corners3, matrix, pane, variant, o.visible_shadow)
 
 
 def curves(o, m):
