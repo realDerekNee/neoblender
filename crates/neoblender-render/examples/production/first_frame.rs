@@ -55,17 +55,6 @@ fn triangle(b: &[u8], overlay: &[u8], mat_idx: u32, obj_idx: u32) -> Option<Pack
 }
 
 pub fn read(out: &Path, scene: &Scene, blocks: &[Value], first: usize, patch: bool) -> (Vec<PackedTri>, usize) {
-    read_reserved(out, scene, blocks, first, patch, false)
-}
-
-pub fn read_reserved(
-    out: &Path,
-    scene: &Scene,
-    blocks: &[Value],
-    first: usize,
-    patch: bool,
-    reserve: bool,
-) -> (Vec<PackedTri>, usize) {
     let file = out.join(if patch { "patch.bin" } else { "geometry.bin" });
     assert!(fs::metadata(&file).unwrap().len() <= 6_000_000 * 96);
     let data = fs::read(file).unwrap();
@@ -92,22 +81,10 @@ pub fn read_reserved(
         }
     }
     assert_eq!((data.len(), attr.len()), (pos, offset));
-    // Small growth budget distributed across all opaque, non-emitting
-    // slots. Independent of the user's next edit. Never reserve on disk.
-    let extra = if reserve {
-        16.min((6_000_000 - pos / 96) / jobs.len().max(1))
-    } else {
-        0
-    };
-    let eligible: Vec<_> = scene
-        .materials
-        .values()
-        .map(|m| m.transmission == 0. && m.alpha == 1. && m.emission == [0.; 3])
-        .collect();
     let groups: Vec<_> = jobs
         .par_iter()
         .map(|&(base, start, count, over, m, o)| {
-            let mut tris = Vec::with_capacity(count + extra);
+            let mut tris = Vec::with_capacity(count);
             for i in 0..count {
                 let p = base + 96 * i;
                 let j = start + 12 * i;
@@ -115,14 +92,6 @@ pub fn read_reserved(
                 if let Some(t) = triangle(&data[p..p + 96], w, m, o) {
                     tris.push(t)
                 }
-            }
-            if !tris.is_empty() && extra > 0 && !over && eligible[m as usize - 1] {
-                let empty = PackedTri {
-                    e1: [0.; 3],
-                    e2: [0.; 3],
-                    ..tris[0]
-                };
-                tris.resize(tris.len() + extra, empty);
             }
             tris
         })
@@ -140,7 +109,7 @@ pub fn register(out: &Path, side: usize, count: usize, size: usize) {
     assert!(matches!(side, 4 | 6) && count <= 16384);
     let prefix = if size == 384 { "tiles" } else { "mip" };
     (0..count.div_ceil(side * side)).into_par_iter().for_each(|index| {
-        register_page(out, side, count, size, prefix, index);
+        register_page(out, side, count, size, prefix, index, None);
     });
 }
 
@@ -151,6 +120,7 @@ fn register_page(
     size: usize,
     prefix: &str,
     index: usize,
+    only: Option<usize>,
 ) -> std::collections::BTreeSet<String> {
     assert!(matches!(size, 48 | 96 | 192 | 384));
     let w = side * size;
@@ -165,6 +135,9 @@ fn register_page(
         let id = index * side * side + k;
         if id >= count {
             break;
+        }
+        if only.is_some_and(|wanted| wanted != id) {
+            continue;
         }
         let mut rgba = Vec::with_capacity(size * size * 4);
         for row in 0..size {
@@ -204,7 +177,7 @@ pub fn refine(
         let mut line = String::new();
         std::io::stdin().read_line(&mut line).unwrap();
         assert_eq!(line.trim().parse::<usize>().unwrap(), n);
-        let paths = register_page(out, side, count, 384, "tiles", n);
+        let paths = register_page(out, side, count, 384, "tiles", n, None);
         still.refresh_charts(&paths, filtered).unwrap();
         pages.push(begin.elapsed().as_secs_f64() * 1000.);
     }
@@ -252,7 +225,11 @@ fn patch(
             if id >= count {
                 return Err("invalid chart".into());
             }
-            let paths = register_page(out, 1, count, 384, "patch", id);
+            let paths = if v["restore"] == true {
+                register_page(out, 4, count, 384, "tiles", id / 16, Some(id))
+            } else {
+                register_page(out, 1, count, 384, "patch", id, None)
+            };
             still.refresh_charts(&paths, filtered)?;
         }
         "object" | "topology" => {
@@ -276,17 +253,12 @@ fn patch(
                 }
                 let (tris, _) = read(out, scene, updated, slot, true);
                 let n = tris.len();
-                still.refit_world_block(slot as u32, tris)?;
+                still.replace_world_block(slot as u32, tris)?;
                 return Ok(n);
             }
             let (tris, last) = read(out, scene, batch, slot, true);
-            let n = tris.len();
-            if last == slot + 1 {
-                still.refit_world_block(slot as u32, tris)?;
-            } else {
-                still.edit_world_blocks(slot..last, &tris)?;
-            }
-            return Ok(n);
+            still.edit_world_blocks(slot..last, &tris)?;
+            return Ok(tris.len());
         }
         _ => return Err("unsupported edit".into()),
     }

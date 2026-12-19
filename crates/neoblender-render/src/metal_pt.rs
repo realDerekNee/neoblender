@@ -60,8 +60,18 @@ fn paired_flags(tris: &[crate::bvh::PackedTri], mats: &[MatG]) -> ContactBuffers
 // If neither snapshot has an exact partner, the flags depend only on the
 // material ids. An incremental session never changes the material table.
 fn contact_update(tris: &[crate::bvh::PackedTri], mats: &[MatG], was_isolated: bool) -> Option<ContactBuffers> {
+    contact_buffers(tris, mats, was_isolated, &mut false)
+}
+
+fn contact_buffers(
+    tris: &[crate::bvh::PackedTri],
+    mats: &[MatG],
+    was_isolated: bool,
+    isolated: &mut bool,
+) -> Option<ContactBuffers> {
     let glass = |i: u32| mats[i as usize].p1[2] > 1e-5;
-    if crate::contact_pair::isolated_dielectrics(tris, glass) {
+    *isolated = crate::contact_pair::isolated_dielectrics(tris, glass);
+    if *isolated {
         if was_isolated {
             if neoblender_ir::envvar::var_os("CONTACT_STATS").is_some() {
                 eprintln!("nb: contact metadata reused (no opposing pair)");
@@ -625,6 +635,7 @@ fn texture_buffers(
     dev: &ProtocolObject<dyn MTLDevice>,
     ctx: &crate::pathtracer::Ctx,
     levels: Option<&std::collections::BTreeMap<usize, crate::textures::LoadedMap>>,
+    spare: usize,
 ) -> Result<TextureBuffers, String> {
     use crate::textures::LoadedMap;
     let mut pixels = Vec::<u32>::new();
@@ -722,7 +733,7 @@ fn texture_buffers(
         pixels: buf_with(dev, &pixels).ok_or("texture pixels")?,
         desc: buf_with(dev, &desc).ok_or("texture desc")?,
         mats: buf_with(dev, &mats).ok_or("texture mats")?,
-        uv: buf_with(dev, &uv).ok_or("texture uv")?,
+        uv: editable_buffer(dev, &uv, spare).ok_or("texture uv")?,
         scene: buf_with(dev, &[scene]).ok_or("texture scene")?,
     })
 }
@@ -984,6 +995,7 @@ fn needs_source_query(xyz: [f32; 3]) -> bool {
 }
 
 struct SceneGpuCache {
+    isolated: bool,
     contacts: Option<ContactCache>,
     large_geometry: bool,
     key: u128,
@@ -1065,6 +1077,160 @@ fn patch_records<T: Copy>(buffer: &Buffer, values: &[T]) {
             *slot = *val;
         }
     }
+}
+
+/// All indices refer to canonical, unpadded triangle order. A changing
+/// count moves the suffix, but only the edited block needs repacking.
+#[derive(Clone, Copy)]
+struct BlockResize {
+    start: usize,
+    removed: usize,
+    inserted: usize,
+    total: usize,
+    scale: f32,
+}
+
+impl BlockResize {
+    fn previous_len(self) -> usize {
+        self.total - self.inserted + self.removed
+    }
+
+    fn splice<T: Copy>(
+        self,
+        dev: &ProtocolObject<dyn MTLDevice>,
+        buffer: &mut Buffer,
+        update: &[T],
+    ) -> Result<(), String> {
+        let bytes = std::mem::size_of::<T>();
+        let head = self.start * bytes;
+        let size = self.total * bytes;
+        let old_size = self.previous_len() * bytes;
+        let old_end = head + self.removed * bytes;
+        let new_end = head + self.inserted * bytes;
+        if old_size > buffer.length() || old_end > old_size || new_end > size || update.len() != self.inserted {
+            return Err("invalid shared buffer edit".into());
+        }
+        let src = buffer.contents().as_ptr().cast::<u8>();
+        let next = if buffer.length() < size {
+            Some(
+                dev.newBufferWithLength_options(size, MTLResourceOptions::StorageModeShared)
+                    .ok_or("shared buffer resize")?,
+            )
+        } else {
+            None
+        };
+        let dst = next.as_ref().unwrap_or(buffer).contents().as_ptr().cast::<u8>();
+        // SAFETY: private helper for tightly packed shared planes. All
+        // extents above are bounded by the capture limit and actual MTL
+        // lengths. Source stays alive and exclusive until copies finish.
+        // Tail ranges can overlap on shrink or regrowth.
+        unsafe {
+            if next.is_some() {
+                std::ptr::copy_nonoverlapping(src, dst, head);
+            }
+            std::ptr::copy(src.add(old_end), dst.add(new_end), old_size - old_end);
+            std::ptr::copy_nonoverlapping(update.as_ptr().cast::<u8>(), dst.add(head), new_end - head);
+        }
+        if let Some(b) = next {
+            *buffer = b;
+        }
+        Ok(())
+    }
+}
+
+/// Metal requires a new AS for a different primitive count. Start it as
+/// soon as positions are ready and move only the suffix of each remaining
+/// shared plane while the AS builds. The caller owns the scene exclusively.
+fn resize_still(
+    g: &Gpu,
+    sc: &mut SceneGpuCache,
+    tris: &[crate::bvh::PackedTri],
+    mats: &[MatG],
+    edit: BlockResize,
+    attempt: &Attempt,
+) -> Result<Option<Retained<ProtocolObject<dyn MTLCommandBuffer>>>, String> {
+    if sc.has_transparent
+        || sc.refits.is_none()
+        || sc.vbufs.len() != 1
+        || !sc.isolated
+        || sc.n_opaque as usize != edit.previous_len()
+        || edit.total != tris.len()
+    {
+        return Ok(None);
+    }
+    let changed = &tris[edit.start..edit.start + edit.inserted];
+    let glass = |mat: u32| mats[mat as usize].p1[2] > 1e-5;
+    // Partner indices would need remapping across the splice. If either
+    // side has a contact or the old bounds are no longer valid, rebuild.
+    if sc.has_transmission
+        && (changed.iter().any(|t| glass(t.mat_idx))
+            || sc.contacts.as_ref().is_none_or(|c| c.scale != edit.scale)
+            || !crate::contact_pair::isolated_dielectrics(tris, glass))
+    {
+        return Ok(None);
+    }
+    let dev = &*g.dev;
+    let packing = Stage::start("splice_upload");
+    let mut geom = Vec::with_capacity(changed.len());
+    let mut edges = Vec::with_capacity(changed.len());
+    let mut xyz = Vec::with_capacity(changed.len());
+    for t in changed {
+        let (a, b, c) = pack_triangle(t, 0., [0.; 3]);
+        geom.push(a);
+        edges.push(b);
+        xyz.push(c);
+    }
+    edit.splice(dev, &mut sc.vbufs[0], &xyz)?;
+    let geo = MTLAccelerationStructureTriangleGeometryDescriptor::descriptor();
+    geo.setVertexBuffer(Some(&sc.vbufs[0]));
+    geo.setVertexStride(12);
+    geo.setTriangleCount(tris.len());
+    geo.setOpaque(true);
+    geo.setAllowDuplicateIntersectionFunctionInvocation(false);
+    let desc = MTLPrimitiveAccelerationStructureDescriptor::descriptor();
+    desc.setUsage(MTLAccelerationStructureUsage::Refit);
+    let gd: Retained<MTLAccelerationStructureGeometryDescriptor> = Retained::into_super(geo);
+    desc.setGeometryDescriptors(Some(&NSArray::from_retained_slice(&[gd])));
+    let sizes = dev.accelerationStructureSizesWithDescriptor(&desc);
+    let accel = dev
+        .newAccelerationStructureWithSize(sizes.accelerationStructureSize)
+        .ok_or("AS resize")?;
+    let scratch = dev
+        .newBufferWithLength_options(
+            sizes.buildScratchBufferSize.max(16),
+            MTLResourceOptions::StorageModePrivate,
+        )
+        .ok_or("AS scratch")?;
+    let cb = g.queue.commandBuffer().ok_or("AS command buffer")?;
+    let ae = cb.accelerationStructureCommandEncoder().ok_or("AS encoder")?;
+    ae.buildAccelerationStructure_descriptor_scratchBuffer_scratchBufferOffset(&accel, &desc, &scratch, 0);
+    ae.endEncoding();
+    cb.commit();
+    let upload = (|| -> Result<(), String> {
+        edit.splice(dev, &mut sc.b_tris, &geom)?;
+        edit.splice(dev, &mut sc.b_triv, &edges)?;
+        // All opaque: identity lookup and no dielectric partners. Retain
+        // previous allocations when the new range already fits.
+        if sc.b_p2t.length() < tris.len() * 4 {
+            sc.b_p2t = buf_with(dev, &(0..tris.len() as u32).collect::<Vec<_>>()).ok_or("resized ids")?;
+        }
+        if sc.b_partners.length() < tris.len() * 4 {
+            sc.b_partners = buf_with(dev, &vec![0u32; tris.len()]).ok_or("resized contacts")?;
+        }
+        Ok(())
+    })();
+    drop(packing);
+    attempt.wait(&cb, "AS resize", 1)?;
+    upload?;
+    if timing() {
+        eprintln!("NB_STAGE build {:.6}", gpu_elapsed(std::slice::from_ref(&cb), 0.));
+        eprintln!("NB_STAGE repacked_triangles {}", changed.len());
+    }
+    sc.n_opaque = tris.len() as u32;
+    sc.accels = vec![accel];
+    sc.refits = Some(0);
+    sc.large_geometry = needs_source_query([edit.scale; 3]);
+    Ok(Some(cb))
 }
 
 /// All prior readers have finished before the scene is returned to the
@@ -1490,6 +1656,24 @@ fn typed_empty_buffers_fit_the_metal_argument() {
     assert_eq!(empty_binding_size::<MeshL>(), 32);
     assert_eq!(empty_binding_size::<MatG>(), std::mem::size_of::<MatG>());
     assert_eq!(empty_binding_size::<LightG>(), std::mem::size_of::<LightG>());
+}
+
+// Reserve byte capacity only. No extra triangle reaches the hash,
+// intersection structure, shader counts, light tables or UV indexing.
+fn editable_buffer<T: Copy>(dev: &ProtocolObject<dyn MTLDevice>, data: &[T], spare: usize) -> Option<Buffer> {
+    if spare == 0 || data.is_empty() {
+        return buf_with(dev, data);
+    }
+    let _timer = Stage::start("upload");
+    let len = std::mem::size_of_val(data);
+    let capacity = len.checked_add(spare.checked_mul(std::mem::size_of::<T>())?)?;
+    let buf = dev.newBufferWithLength_options(capacity, MTLResourceOptions::StorageModeShared)?;
+    // SAFETY: newly allocated exclusive shared memory, with an initialized
+    // prefix of exactly len bytes. The spare area is never read before use.
+    unsafe {
+        std::ptr::copy_nonoverlapping(data.as_ptr().cast::<u8>(), buf.contents().as_ptr().cast::<u8>(), len);
+    }
+    Some(buf)
 }
 
 fn buf_with<T: Copy>(dev: &ProtocolObject<dyn MTLDevice>, data: &[T]) -> Option<Buffer> {
@@ -2293,10 +2477,12 @@ fn still_curve_shape_cache_key() {
 
 #[derive(Default)]
 pub(crate) struct StillBuffers {
+    pub(crate) spare: usize,
     pub(crate) curves: Option<CurveSet>,
     pub(crate) filter: crate::pathtracer::StillFilter,
     geometry: Option<u128>,
     previous: Option<u128>,
+    resize: Option<(u128, BlockResize)>,
     blocks: Vec<u128>,
     scale: f32,
     changed: Vec<std::ops::Range<usize>>,
@@ -2390,21 +2576,35 @@ impl StillBuffers {
 
     // A different primitive count invalidates the single Metal BLAS and
     // the primitive-indexed UV array, but not resident textures or shaders.
-    pub(crate) fn topology_changed(&mut self, tris: &[crate::bvh::PackedTri]) {
-        self.geometry = None;
+    pub(crate) fn topology_changed(
+        &mut self,
+        tris: &[crate::bvh::PackedTri],
+        start: usize,
+        removed: usize,
+        inserted: usize,
+        scale: f32,
+    ) {
+        let edit = BlockResize {
+            start,
+            removed,
+            inserted,
+            total: tris.len(),
+            scale,
+        };
+        self.resize = self.geometry.take().map(|key| (key, edit));
         self.previous = None;
         self.changed.clear();
         self.blocks.clear();
         if let Some(tex) = &mut self.textures {
-            if let Some(uv) = gpu().ok().and_then(|g| buf_with(&g.dev, &texture_uv(tris))) {
-                tex.uv = uv;
-            } else {
+            let rows = texture_uv(&tris[start..start + inserted]);
+            if gpu().and_then(|g| edit.splice(&g.dev, &mut tex.uv, &rows)).is_err() {
                 self.reset_maps();
             }
         }
     }
 
     pub(crate) fn dirty(&mut self, range: std::ops::Range<usize>, scale: f32) {
+        self.resize = None;
         self.scale = scale;
         if let Some(key) = self.geometry.take() {
             self.previous = Some(key);
@@ -2758,6 +2958,8 @@ fn render_attempt(
         let ranges = std::mem::take(&mut state.changed);
         state.previous.take().map(|old| (old, ranges, state.scale))
     });
+    let spare = still.as_ref().map_or(0, |state| state.spare);
+    let resize = still.as_deref_mut().and_then(|state| state.resize.take());
     let curves = still.as_ref().and_then(|b| b.curves.as_ref());
     let di = crate::light_grid::mode(ls, core);
     let distribution = if di != 0 {
@@ -2802,6 +3004,15 @@ fn render_attempt(
     // Publish only a completed scene. All early exits leave the cache empty.
     let mut sc_guard = resident.take();
     let mut cache_hit = false;
+    let mut as_build_cb = None;
+    if let (Some(sc), Some((previous, edit))) = (sc_guard.as_mut(), resize) {
+        if core && curves.is_none() && previous == sc.key && previous != scene_key {
+            as_build_cb = resize_still(g, sc, tris, &mats, edit, attempt)?;
+            if as_build_cb.is_some() {
+                sc.key = scene_key;
+            }
+        }
+    }
     if let (Some(sc), Some((previous, ranges, scale))) = (sc_guard.as_mut(), dirty) {
         if core
             && curves.is_none()
@@ -2837,10 +3048,10 @@ fn render_attempt(
             }
         }
     }
-    let mut as_build_cb = None;
     if !cache_hit {
         let packing = Stage::start("pack");
-        let (flags, partners) = paired_flags(tris, &mats);
+        let mut isolated = false;
+        let (flags, partners) = contact_buffers(tris, &mats, false, &mut isolated).expect("initial contact buffers");
         let tri_g: Vec<TriG> = tris
             .iter()
             .zip(&flags)
@@ -2902,7 +3113,7 @@ fn render_attempt(
                 if ids[k].is_empty() {
                     continue;
                 }
-                let vb = buf_with(dev, &verts[k]).ok_or("buffer")?;
+                let vb = editable_buffer(dev, &verts[k], spare * 9).ok_or("buffer")?;
                 let geo = MTLAccelerationStructureTriangleGeometryDescriptor::descriptor();
                 geo.setVertexBuffer(Some(&vb));
                 geo.setVertexStride(12);
@@ -3017,13 +3228,14 @@ fn render_attempt(
         let has_transparent = !ids[1].is_empty();
         let has_transmission = mats.iter().any(|m| m.p1[2] > 1e-5);
         sc_guard = Some(SceneGpuCache {
+            isolated,
             contacts: (still.is_some() && has_transmission && curves.is_none()).then(|| ContactCache::new(tris, &mats)),
             large_geometry,
             key: scene_key,
             refits,
             accels,
             vbufs,
-            b_tris: buf_with(dev, &tri_g).ok_or("buffer")?,
+            b_tris: editable_buffer(dev, &tri_g, spare).ok_or("buffer")?,
             b_triv: if let Some(curve) = curves {
                 // The typed triangle array is followed by float4 controls
                 // and float2 root coordinates in the same shared binding.
@@ -3035,7 +3247,7 @@ fn render_attempt(
                 .concat();
                 buf_with(dev, &bytes).ok_or("curve shading")?
             } else {
-                buf_with(dev, &tri_v).ok_or("buffer")?
+                editable_buffer(dev, &tri_v, spare).ok_or("buffer")?
             },
             shading: upload_shading()?,
             b_p2t: buf_with(dev, &prim_to_tri).ok_or("buffer")?,
@@ -3223,11 +3435,11 @@ fn render_attempt(
         None
     } else if let Some(state) = still {
         if state.textures.is_none() {
-            state.textures = Some(texture_buffers(dev, ctx, Some(&state.spec_levels))?);
+            state.textures = Some(texture_buffers(dev, ctx, Some(&state.spec_levels), state.spare)?);
         }
         state.textures.as_ref()
     } else {
-        transient = texture_buffers(dev, ctx, None)?;
+        transient = texture_buffers(dev, ctx, None, 0)?;
         Some(&transient)
     };
     let raster = params.raster_lighting.iter().any(|x| *x != 0.);
@@ -4832,7 +5044,7 @@ impl GpuAnimSession {
                 || ctx.camera_background_map.is_some()
                 || ctx.raster_fog.is_some()
             {
-                Some(texture_buffers(dev, ctx, None)?)
+                Some(texture_buffers(dev, ctx, None, 0)?)
             } else {
                 None
             },

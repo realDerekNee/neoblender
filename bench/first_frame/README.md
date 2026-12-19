@@ -11,7 +11,7 @@ the in-memory Blender scene only.
 Follow [the production setup](../production/README.md) for Classroom by
 Christophe Seux and Monster Under The Bed by Metin Seven, based on Blake
 Stevenson's concept. Match the source hashes in ../production/scenes.sha256.
-The driver needs Python 3.12 with NumPy and Pillow, release Rust and Blender
+The driver needs Python 3.12 with NumPy, SciPy and Pillow, release Rust and Blender
 5.3. Run in the worktree root. On the shared Mac prefix **every** measurement
 with the GPU lease. Check for competing jobs under that lease.
 
@@ -146,7 +146,7 @@ changes=target/structural/$scene
 for tag in cycles refA refB; do
     ../../neoblender-renderer/tools/gpu-lock.sh python3 bench/first_frame/reference.py "$scene" "$anchors" --tag "$tag"
 done
-measure_frame "$scene" fast "$fast" --stream-charts --chart-workers 2 --bake-threads 5 --parallel-geometry --mip-size 96 --tag cold0 --uncached-shaders
+measure_frame "$scene" fast "$fast" --stream-charts --chart-workers 2 --bake-threads 5 --parallel-geometry --mip-size 96 --eager-shaders --tag cold0 --uncached-shaders
 cp "$fast/capture.json" "$fast/cold0-capture.json"
 measure_frame "$scene" live "$fast" --structural --repeat 3
 for n in 1 2; do
@@ -178,17 +178,25 @@ python3 bench/first_frame/gate.py "$anchors" "$fast" cold0 sweep8 sweep16 sweep3
   workers transform private NumPy arrays and write disjoint file ranges
   in Blender's traversal order. All RNA access remains on the main thread.
   Aggregate worker write times overlap.
-* `--structural` selects structural.json. Live mode reserves up to sixteen
-  zero-area primitives per eligible opaque slot at setup. The `topology`
-  operation copies a local mesh, applies a BMesh inset or planar cut, and
-  exports its changed corners only. Changes fitting the slot update UVs
-  and request a refit. Larger edits splice the CPU array and rebuild
-  primitive-indexed buffers and the acceleration structure. A single
-  non-emitting material, no corner overlays, no linked dependencies and a
+* `--eager-shaders` checks up to the last 8 MiB of an uncompressed .blend
+  for glass/refraction node strings. Compressed and unknown files predict
+  the opaque variant. This is a scheduling hint. The actual launch still
+  uses the evaluated scene. A wrong guess costs an extra compilation.
+* `--structural` selects structural.json. The `topology` operation copies
+  a local mesh, applies a BMesh inset or planar cut and exports its changed
+  corners only. Equal primitive counts can use a refit with updated UVs.
+  A count change requires a new AS. For opaque geometry with no dielectric
+  contacts, splice the shared planes and start building the AS as soon as
+  the vertex buffer is ready. Other layouts use the regular GPU builder.
+  A live session reserves buffer bytes for up to 4,096 additional triangles.
+  The AS never includes padding. A single non-emitting material, no corner overlays, no linked dependencies and a
   stable single slot of at most 65,536 triangles are required. The `node`
   operation inserts a hue/saturation node and a multiply node on a linked
-  BSDF color socket. Only that chart is evaluated, cropped at its original
-  atlas position. The two operations have matching `"undo": true` commands.
+  BSDF color socket. During resident startup an empty CPU render initializes
+  Cycles on a staging scene. This keeps viewport updates off the edit path.
+  Only the affected chart is evaluated, cropped at its original atlas
+  position. Undoing a rewire restores that chart from the immutable page.
+  The two operations have matching `"undo": true` commands.
   This covers final color branches including diffuse under Mix Shader.
   Arbitrary graph or shader model changes and dependent meshes remain
   outside the protocol. Unsupported edits terminate the experimental session.
@@ -197,4 +205,11 @@ python3 bench/first_frame/gate.py "$anchors" "$fast" cold0 sweep8 sweep16 sweep3
   without denoising. It uses production/score.py on display RGB at native
   size. All three coordinates must reach the Cycles scores on each reference.
   Only a cold fresh request can meet the 500 ms target. The direct sweep
-  diagnoses sample sensitivity and cannot claim a startup time.
+  diagnoses sample sensitivity and cannot claim a startup time. Direct
+  replay accepts up to 128 spp on a film up to 360 pixels high. The fresh
+  and resident paths retain the 32 spp ceiling.
+* Repeat the fresh command with `--spp 12 --mip-size 192` and `--spp 16
+  --mip-size 96` for the Monster quality comparison. Use separate tags and
+  pass all tags to gate.py. To verify edits at 12 spp, add `--spp 12` to
+  the original cold, live and both full export commands. Use a new output
+  directory per sample budget to retain all frames.

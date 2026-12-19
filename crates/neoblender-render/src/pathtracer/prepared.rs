@@ -799,28 +799,14 @@ impl<'a> PreparedMetalStill<'a> {
         Ok(())
     }
 
-    /// A local topology edit can still use Metal refit when the block
-    /// fits in its existing allocation. Inactive triangles collapse to an
-    /// existing vertex, never extending scene bounds. Preserve authored
-    /// active triangles in their original order. On overflow, splice.
-    pub fn refit_world_block(&mut self, slot: u32, mut updated: Vec<PackedTri>) -> Result<(), String> {
-        let start = self.ctx.tris.partition_point(|t| t.obj_idx < slot);
-        let end = self.ctx.tris.partition_point(|t| t.obj_idx <= slot);
-        if updated.is_empty() || start == end {
-            return Err("missing block".into());
-        }
-        if updated.len() > end - start {
-            return self.replace_world_block(slot, updated);
-        }
-        let n = updated.len();
-        for j in n..end - start {
-            updated.push(PackedTri {
-                e1: [0.; 3],
-                e2: [0.; 3],
-                ..updated[j % n]
-            });
-        }
-        self.patch_slots(slot as usize..slot as usize + 1, &updated, true)
+    /// Leave room in the CPU and Metal buffers for small changes in vertex
+    /// count. This is a capacity hint only, applied before the first frame.
+    pub fn with_edit_capacity(mut self, triangles: usize) -> Self {
+        let spare = triangles.min(65536);
+        self.ctx.tris.reserve_exact(spare);
+        self.ctx.lights.tri_to_mesh.reserve_exact(spare);
+        self.buffers.spare = spare;
+        self
     }
 
     /// Splice an independent non-emitting mesh without reevaluating the
@@ -849,23 +835,40 @@ impl<'a> PreparedMetalStill<'a> {
         {
             return Err("requires a single stable non-emissive material".into());
         }
+        // Never pad with degenerate faces. Changing the primitive stream
+        // changes intersection tie breaking, even away from the edit.
+        if updated.len() == end - start {
+            return self.patch_slots(slot as usize..slot as usize + 1, &updated, true);
+        }
+        let old_radius = Bounds::scene(&self.leaves).radius();
+        let inserted = updated.len();
         tris.splice(start..end, updated);
         self.leaves.truncate(start / LEAF);
         let tail = &tris[self.leaves.len() * LEAF..];
         self.leaves.par_extend(tail.par_chunks(LEAF).map(Bounds::leaf));
-        let mut lights = build_lights(
-            self.scene,
-            tris,
-            Bounds::scene(&self.leaves).radius(),
-            &self.ctx.mats,
-            &self.ctx.env,
-        );
-        lights.analytic = std::mem::take(&mut self.ctx.lights.analytic);
-        if !self.buffers.portals.is_empty() {
-            add_portal_entry(&mut lights, &self.ctx.env);
+        let bounds = Bounds::scene(&self.leaves);
+        if bounds.radius() == old_radius {
+            // This mesh is non-emissive. Only indices after its last
+            // triangle move. Area, power, aliases and lamp poses are fixed.
+            let lights = &mut self.ctx.lights;
+            lights
+                .tri_to_mesh
+                .splice(start..end, std::iter::repeat_n(u32::MAX, inserted));
+            for light in &mut lights.mesh {
+                if light.tri as usize >= end {
+                    light.tri = (light.tri as usize - (end - start) + inserted) as u32;
+                }
+            }
+        } else {
+            let mut lights = build_lights(self.scene, tris, bounds.radius(), &self.ctx.mats, &self.ctx.env);
+            lights.analytic = std::mem::take(&mut self.ctx.lights.analytic);
+            if !self.buffers.portals.is_empty() {
+                add_portal_entry(&mut lights, &self.ctx.env);
+            }
+            self.ctx.lights = lights;
         }
-        self.ctx.lights = lights;
-        self.buffers.topology_changed(tris);
+        self.buffers
+            .topology_changed(tris, start, end - start, inserted, bounds.scale());
         Ok(())
     }
 
@@ -1016,14 +1019,14 @@ mod tests {
             Bounds::scene(&still.leaves).radius(),
             scene_radius_from_tris(&comparison.ctx.tris)
         );
-        assert!(still.refit_world_block(1, vec![]).is_err());
+        assert!(still.replace_world_block(1, vec![]).is_err());
         let mut recut = t;
         recut.uv1 = [0.3, 0.8];
-        still.refit_world_block(0, vec![recut]).unwrap();
+        still.replace_world_block(0, vec![recut; last]).unwrap();
         assert_eq!(still.ctx.tris[0], recut);
-        assert_eq!(still.ctx.tris[1].e1, [0.; 3]);
+        assert_eq!(still.ctx.tris[1].uv1, [0.3, 0.8]);
         assert_eq!(still.ctx.tris[last], comparison.ctx.tris[last]);
-        still.refit_world_block(0, vec![t; last]).unwrap();
+        still.replace_world_block(0, vec![t; last]).unwrap();
         assert!(still.replace_world_block(0, vec![]).is_err());
         assert!(still.replace_world_block(0, vec![bad]).is_err());
         assert_eq!(still.ctx.tris, comparison.ctx.tris);
@@ -1038,6 +1041,30 @@ mod tests {
         still.replace_world_block(0, vec![t]).unwrap();
         assert_eq!(still.ctx.tris, vec![t, comparison.ctx.tris[last]]);
         assert_eq!(still.leaves.len(), 1);
+
+        // The following emitter's ID moves, but its area, selection
+        // probability and power stay fixed. Compare against a clean build.
+        let mut glow = Material::default();
+        glow.emission = [1.; 3];
+        glow.emission_strength = 4.;
+        fresh.materials.insert("z light".into(), glow);
+        let light = PackedTri {
+            obj_idx: 1,
+            mat_idx: 2,
+            v0: [2., 0., 3.],
+            ..t
+        };
+        let make = |ts| PreparedMetalStill::from_world_triangles(&fresh, &opts, [0.; 2], 0., &profiles, ts, 2).unwrap();
+        let mut resized = make(vec![t, light]);
+        assert!(resized.replace_world_block(1, vec![light, light]).is_err());
+        resized.replace_world_block(0, vec![t, t, t]).unwrap();
+        let clean = make(vec![t, t, t, light]);
+        assert_eq!(resized.ctx.lights.tri_to_mesh, clean.ctx.lights.tri_to_mesh);
+        assert_eq!(resized.ctx.lights.mesh[0].tri, 3);
+        assert_eq!(resized.ctx.lights.sel_pdf, clean.ctx.lights.sel_pdf);
+        resized.replace_world_block(0, vec![t]).unwrap();
+        assert_eq!(resized.ctx.lights.mesh[0].tri, 1);
+        assert_eq!(resized.ctx.lights.tri_to_mesh, vec![u32::MAX, 0]);
     }
 
     #[test]

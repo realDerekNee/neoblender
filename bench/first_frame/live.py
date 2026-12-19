@@ -7,7 +7,7 @@ from pathlib import Path
 
 import bpy
 import edit
-from materials import Materials, active
+from materials import Materials, active, blank
 
 
 def patch(bridge, spec, change):
@@ -34,9 +34,13 @@ def patch(bridge, spec, change):
                 or node != target.name or target.inputs[index].name != change["input"]
                 or mat.name_full in spec["chart_domains"]):
             raise ValueError("chart dependencies changed")
+        if change.get("undo"):
+            # Restoring the original link recovers the immutable chart
+            # produced by the full capture. Only the renderer reads it.
+            return dict(kind=kind, tile=tile, restore=True)
         source.tiles = [(mat, node, index, field)]
         source.specular_tiles.clear()
-        source.bake(sc, threads=6, first_page=tile, prefix="patch", crop=tile % 16)
+        source.bake(sc, threads=10, first_page=tile, prefix="patch", crop=tile % 16)
         return dict(kind=kind, tile=tile)
     if kind == "material":
         # Only a constant socket of the actual surface can change. In
@@ -117,13 +121,22 @@ def run(bridge, job):
     folder = Path(job["out"])
     spec = json.loads((folder / "scene.json").read_text())
     # Blender may have skipped viewport evaluation on open. Resolve the
-    # active camera once, outside edit timing. No operators in the hot loop.
+    # active camera once, outside edit timing.
     edit.stage_cameras(bridge.sc, job["sequence"])
     bpy.context.view_layer.update()
     cmd = ["target/release/examples/production", json.dumps(dict(job, direct=True, live=True))]
     frames = []
     with subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True) as child:
         try:
+            if any(op["kind"] == "node" for op in job["sequence"]) or job.get("interactive"):
+                # Keep render operators from evaluating the entire viewport
+                # on a color edit. Initialize CPU Cycles on an empty film
+                # while the renderer prepares the base frame. No input or
+                # result of an edit has been computed at this point.
+                staging = blank("live")
+                staging.render.resolution_x = staging.render.resolution_y = 8
+                bpy.context.window.scene = staging
+                bpy.ops.render.render(scene=staging.name)
             if child.stdout.readline().strip() != "READY":
                 raise RuntimeError("renderer did not initialize")
             print("LIVE_READY", flush=True)

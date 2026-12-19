@@ -134,6 +134,23 @@ class ChartStream(unittest.TestCase):
         self.assertEqual([[json.loads(line)["page"] for line in p.stdin.getvalue().splitlines()]
                           for p, _ in pool.workers], [[0, 2, 4, 6], [1, 3, 5]])
 
+    def test_bounded_hint_uses_only_uncompressed_blender_tail(self):
+        import runpy
+        import sys
+        saved = sys.path[:]
+        self.addCleanup(setattr, sys, "path", saved)
+        predict = runpy.run_path(str(Path(__file__).with_name("run.py")))["predict_glass"]
+        with tempfile.TemporaryDirectory(dir=Path("target")) as tmp:
+            src = Path(tmp, "example.blend")
+            src.write_bytes(b"BLENDER-v279...ShaderNodeBsdfGlass")
+            self.assertTrue(predict(src))
+            src.write_bytes(b"BLENDER-v279...ShaderNodeBsdfRefraction")
+            self.assertTrue(predict(src))
+            src.write_bytes(b"opaque ... ShaderNodeBsdfGlass")
+            self.assertFalse(predict(src))
+            src.write_bytes(b"BLENDER-v279...ShaderNodeBsdfPrincipled")
+            self.assertFalse(predict(src))
+
     def test_progressive_order_and_missing_messages(self):
         import runpy
         import sys

@@ -61,7 +61,9 @@ def blender(src, script, job):
     # float apart across parallel exports. Keep full and live geometry on
     # the same deterministic schedule. The unlit worker remains parallel.
     threads = job["bake_threads"] if charts else (1 if script == "capture" else 5)
-    if script == "capture" and job.get("parallel_geometry") and job["name"] == "monster":
+    if script == "capture" and job.get("live"):
+        threads = 10
+    elif script == "capture" and job.get("parallel_geometry") and job["name"] == "monster":
         threads = 6
     return [BLENDER, "-b", "--factory-startup", "-Y", "--disable-depsgraph-on-file-load",
             "-t", str(threads), str(src), "--python-exit-code", "2", "-P", str(file), "--",
@@ -174,11 +176,24 @@ class ChartWorkers:
                     worker_bake_ms=[r["material_ms"] for r in rows])
 
 
+def predict_glass(src):
+    """Cheap speculation only. Never use raw bytes for render settings."""
+    with src.open("rb") as f:
+        if f.read(7) != b"BLENDER":
+            return False
+        # Common uncompressed files store material graphs near the end.
+        f.seek(max(0, f.seek(0, os.SEEK_END) - (8 << 20)))
+        block = f.read(8 << 20)
+    return b"ShaderNodeBsdfGlass" in block or b"ShaderNodeBsdfRefraction" in block
+
+
 def pipeline(src, folder, job, start):
     """Start Metal alongside Blender, hand off as soon as scene.json and the last atlas are closed."""
     capture_log = folder / "capture.log"
     metal_log = folder / (job["tag"] + ".log")
     job["pipeline"] = True
+    if job.get("eager_shaders"):
+        job["predicted_glass"] = predict_glass(src)
     payload = dict(job, direct=True, await_capture=True)
     env = dict(os.environ, NB_BENCH_LAUNCH_NS=str(start))
     charts = full_charts = None
@@ -264,10 +279,12 @@ def main():
     p.add_argument("--parallel-geometry", action="store_true")
     p.add_argument("--stream-charts", action="store_true")
     p.add_argument("--chart-workers", type=int, choices=(1, 2), default=1)
+    p.add_argument("--eager-shaders", action="store_true")
     p.add_argument("--uncached-shaders", action="store_true")
     a = p.parse_args()
-    if not 1 <= a.spp <= 32 or not 8 <= a.height <= 1080 or a.seed < 0:
-        p.error("expected 1–32 spp, 8–1080 high and a nonnegative seed")
+    max_samples = 128 if a.height <= 360 and a.mode == "direct" else 32
+    if not 1 <= a.spp <= max_samples or not 8 <= a.height <= 1080 or a.seed < 0:
+        p.error(f"expected 1–{max_samples} spp, 8–1080 high and a nonnegative seed")
     if a.tag and (not a.tag.replace("-", "").isalnum() or a.tag in ("capture", "inputs", "scene", "dependencies")):
         p.error("invalid output tag")
     if a.through and a.mode not in ("capture", "cold", "fast"):
@@ -291,6 +308,10 @@ def main():
     tag = a.tag or ("neo" if a.mode == "cold" else a.mode)
     job = dict(out=str(folder), name=a.scene, height=a.height, spp=a.spp, seed=a.seed, first_frame=True,
                runs=1, ref=False, chunks=1, parts=1, part=0, tag=tag, edits=edits[:a.through])
+    if a.eager_shaders:
+        if not a.stream_charts:
+            p.error("--eager-shaders requires --stream-charts")
+        job["eager_shaders"] = True
     if a.mip_size:
         if not a.stream_charts:
             p.error("--mip-size requires --stream-charts")
@@ -341,7 +362,7 @@ def main():
         if a.mode in ("live", "direct", "warm"):
             job.update(direct=True, atlas=side)
         if a.mode == "live":
-            job.update(live=True, reserve=a.structural, interactive=a.interactive, sequence=edits, repeat=a.repeat)
+            job.update(live=True, interactive=a.interactive, sequence=edits, repeat=a.repeat)
             cmd = blender(src, "capture", job)
         else:
             cmd = [BINARY, json.dumps(job)]

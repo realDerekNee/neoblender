@@ -145,6 +145,13 @@ fn main() {
     if direct {
         neoblender_render::prepare_persistent();
         if job["await_capture"] == true {
+            // The loader can give us a cheap guess before Blender opens.
+            // Avoid compiling two large variants on a correct prediction.
+            if let Some(glass) = job["predicted_glass"].as_bool() {
+                std::thread::spawn(move || {
+                    let _ = neoblender_render::pathtracer::PreparedMetalStill::prewarm_tiled(false, glass, false);
+                });
+            }
             let mut ready = String::new();
             if std::io::stdin().read_line(&mut ready).unwrap() == 0 {
                 return;
@@ -188,7 +195,11 @@ fn main() {
                 });
             eprintln!("NB_STAGE corners {:.6}", begin.elapsed().as_secs_f64() * 1000.);
             early = Some((preview, geometry));
-            neoblender_render::pathtracer::PreparedMetalStill::prewarm_tiled(alpha, glass, large).unwrap();
+            // Never serialize chart decode, geometry packing or AS build
+            // behind compilation. The real dispatch waits on the same PSO.
+            std::thread::spawn(move || {
+                let _ = neoblender_render::pathtracer::PreparedMetalStill::prewarm_tiled(alpha, glass, large);
+            });
             ready.clear();
             if std::io::stdin().read_line(&mut ready).unwrap() == 0 {
                 return;
@@ -223,14 +234,7 @@ fn main() {
                         .eq(scene.materials.keys()));
                     geometry
                 } else {
-                    first_frame::read_reserved(
-                        out,
-                        &scene,
-                        spec["blocks"].as_array().unwrap(),
-                        0,
-                        false,
-                        job["reserve"] == true,
-                    )
+                    first_frame::read(out, &scene, spec["blocks"].as_array().unwrap(), 0, false)
                 }
             },
             || {
@@ -457,6 +461,11 @@ fn main() {
                 .unwrap()
                 .with_fabric(&layers, &levels)
                 .unwrap();
+                let configured = if job["live"] == true {
+                    configured.with_edit_capacity(4096)
+                } else {
+                    configured
+                };
                 let configured = if let Some((name, points, roots)) = curves.take() {
                     let m = &spec["materials"][name];
                     let radial = m["radial_roughness"].as_f64().unwrap_or(0.4) as f32;
