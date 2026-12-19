@@ -53,6 +53,18 @@ python3 bench/physics/accept.py --score --out .audit/all-01
 
 `port2` 只积分首次穿透，是下界。`port60` 沿用 R1 焦散分支 2d02f92 三种子 512 spp 锐利参考的均值 0.10048889895，另列和 Cycles 的独立比较。直接调用的互易检查限同侧反射，未证明透射的伴随互易性。多次散射用双向对称的缺失能量乘积，粗玻璃将缺失量分到同侧反射。清漆在不透明介质上按顶层覆盖率分配能量，保留两侧透射和余弦加权归一化。这是能量模型近似。镜面灯端提议取最大理想金属三角形的平面和首个有效矩形灯，保留余弦半球分量，实际求交决定遮挡。曲面、多镜、多灯的降方差效果没有保证。
 
+## 两项追加诊断
+
+以下命令读取统一验收已编译的探针、输入和 SHA。高采样对照要求探针仍在本地，对多个分支共用一次 Cycles 参考。若只重算已有结果，在命令末附加 `--score`。先跑上文的 `--all --profile both --dark --mirror`，或只跑对应单线。追加结果单列，不改写原预算的通过与否。
+
+```sh
+python3 bench/physics/boundary.py --out .audit/all-01
+python3 bench/physics/convergence.py --out .audit/all-01 --spp 16384
+```
+
+- `boundary.py` 对启用 `--dark` 的分支测试 62、63、64、65、96 和 192 边长，关闭暗部停采，材料反照率 0.43，原图与 OIDN 各三个种子。每个通道均值误差上限 1.5%。输出在 `<probe>/boundary.csv`。本项专门检查降噪均值校正是否在 4096 像素附近跳变。
+- `convergence.py` 只在 port2 和 port60 增加每种子的采样量，两引擎同时调整，保留两档和关钳制对照。共用原判据，输出在 `ports-16384/<probe>/convergence.csv`。如需从头重渲，请使用新的验收目录。保留原 512 spp 记录，避免选优。
+
 ## 移植和定位回归
 
 在最新复验内核 018645e 上，P1–P3 已存在，P7 已取消暗部早停。直接取以下五个提交即可启用参考路径。
@@ -60,6 +72,8 @@ python3 bench/physics/accept.py --score --out .audit/all-01
 ```sh
 git cherry-pick dbae70a 805a829 905f918 9ae3446 5cfdbd6
 ```
+
+最新内核另可单独 `git cherry-pick e734cd5`，用于消除 4096 像素以下均值校正的跳变。`35f7790` 是从 `018645e` 移入审查分支的原始校正，已含该函数的分支应跳过。`d432c1f` 调整内核早停，`e734cd5` 只改降噪后的均值恢复，两项各自独立。
 
 在 d940713 的内核上，依次移入 R1 的 `ff2dbc7 92781ca bb17d29`。P7 可单独 `git am "$AUDIT/bench/physics/ports/P7-d940713.patch"`。原始内核 8e5dc4d 用 `d432c1f`，两者选一。接着按顺序取 `dbae70a 805a829 905f918 9ae3446 5cfdbd6`。其他线先核对已有 delta、体积和生产控制路径。
 

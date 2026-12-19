@@ -13,8 +13,9 @@ from scipy.ndimage import convolve
 
 REFS = [r.split()[0] for r in (here/'heads.txt').read_text().splitlines()]
 
-def cycles(profile, dest, blender):
-    job = plan(profile)
+def cycles(profile, dest, blender, job=None):
+    if job is None:
+        job = plan(profile)
     dest.mkdir(parents=True, exist_ok=True)
     path = dest/'plan.json'
     path.write_text(json.dumps(job, indent=2))
@@ -83,6 +84,27 @@ def isolated(a):
     high = (y > 8*median_filter(y,size=3)) & (y > 2*y.mean()) & (y>1e-4)
     return int((high & (convolve(high.astype(int),np.ones((3,3),int),mode='constant')==1)).sum())
 
+def mean_img(images,k):
+    return np.mean([images[f'{k}_{seed}'] for seed in SEEDS],axis=0)
+
+def compare_pair(profile,k,paired,a,b,ao,bo):
+    x,y = mean_img(a,k),mean_img(b,k)
+    d = meanerr(x,y)
+    limit = 5 if k in ('port2','port60','bounce') else 2
+    ca,cb = clipped(x,mean_img(ao,k)),clipped(y,mean_img(bo,k))
+    diff = abs(ca-cb)
+    # Half-difference RMS estimates the noise in the two-seed mean.
+    def half_error(images):
+        delta = images[k+'_'+str(SEEDS[0])]-images[k+'_'+str(SEEDS[1])]
+        return 50*np.sqrt(np.mean(delta**2)/np.mean(y**2))
+    spatial = nrmse(x,y)
+    return dict(profile=profile,case=k,spp_per_seed=paired[f'{k}_{SEEDS[0]}']['spp'],
+        neo=x.mean(),cycles=y.mean(),delta_pct=d,nrmse_pct=spatial,limit_pct=limit,
+        neo_half_error_pct=half_error(a),cycles_half_error_pct=half_error(b),
+        spatial_passed=bool(spatial<=6),
+        neo_clip_pct=ca,cycles_clip_pct=cb,clip_gap_pp=diff,
+        passed=bool(abs(d)<=limit and diff<=1))
+
 def report(root, rec):
     name = rec['binary']
     dest = root/name
@@ -115,8 +137,6 @@ def report(root, rec):
                 if actual[k]['settings'] != dict(job['cycles'],samples=c['spp'],seed=c['seed']):
                     raise ValueError(f'Cycles preset mismatch for {k}')
                 images[k] = rgb(ref,k,c)
-        def mean_img(images,k):
-            return np.mean([images[f'{k}_{seed}'] for seed in SEEDS],axis=0)
         core = metrics(folder,selected=set(build()['cases'])-{'cornell'},
                        cornell_pair=(mean_img(a,'cornell'),mean_img(b,'cornell')),port_control=PORT60)
         if len(core)!=45: raise ValueError(f'Expected 45 common gates, got {len(core)}')
@@ -128,22 +148,7 @@ def report(root, rec):
                 cycles_clip_pct=clipped(b[k],bo[k]) if k in b else '',
                 negative=int((a[k]<-1e-6).sum()),isolated=isolated(a[k])))
         for k in PAIRS:
-            x,y = mean_img(a,k),mean_img(b,k)
-            d = meanerr(x,y)
-            limit = 5 if k in ('port2','port60','bounce') else 2
-            ca,cb = clipped(x,mean_img(ao,k)),clipped(y,mean_img(bo,k))
-            diff = abs(ca-cb)
-            # Half-difference RMS estimates the noise in the two-seed mean.
-            def half_error(images):
-                delta = images[k+'_'+str(SEEDS[0])]-images[k+'_'+str(SEEDS[1])]
-                return 50*np.sqrt(np.mean(delta**2)/np.mean(y**2))
-            spatial = nrmse(x,y)
-            pairs.append(dict(profile=profile,case=k,spp_per_seed=paired[f'{k}_{SEEDS[0]}']['spp'],
-                neo=x.mean(),cycles=y.mean(),delta_pct=d,nrmse_pct=spatial,limit_pct=limit,
-                neo_half_error_pct=half_error(a),cycles_half_error_pct=half_error(b),
-                spatial_passed=bool(spatial<=6),
-                neo_clip_pct=ca,cycles_clip_pct=cb,clip_gap_pp=diff,
-                passed=bool(abs(d)<=limit and diff<=1)))
+            pairs.append(compare_pair(profile,k,paired,a,b,ao,bo))
         needle = [r for r in metrics(folder,selected=set(needle_cases()))
                   if not r['check'].startswith('recip_')]
         stress.extend(needle)

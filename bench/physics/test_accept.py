@@ -21,6 +21,20 @@ class Audit(unittest.TestCase):
         self.assertEqual(q['cycles']['sample_clamp_indirect'], 10)
         self.assertEqual(q['cycles']['blur_glossy'], 1)
 
+    def test_convergence_and_resolution_controls(self):
+        from convergence import high
+        from boundary import frames
+        for profile in ['physics','product','control']:
+            source=plan(profile)
+            swept=high(profile,16384)
+            self.assertEqual(swept['cycles'],source['cycles'])
+            self.assertEqual(len(swept['cases']),4)
+            for key,case in swept['cases'].items():
+                self.assertEqual(dict(source['cases'][key],spp=16384),case)
+        raw=frames(False)
+        self.assertEqual(len(raw),18)
+        self.assertEqual({k:dict(v,denoise=True) for k,v in raw.items()},frames(True))
+
     def test_signed_integral(self):
         a=np.array([0.,1.,10.])
         b=np.array([0.,1.,100.])
