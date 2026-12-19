@@ -8,7 +8,7 @@ from pathlib import Path
 
 import numpy as np
 from compare_probes import buffers
-from run import quiet, require_panoramas
+from run import quiet, require_panoramas, require_scene_transport
 
 
 def peaks(folder, count):
@@ -43,6 +43,48 @@ def peaks(folder, count):
                 fraction=power[y, x] / power.sum(),
             )
         )
+    return rows
+
+
+def interface_rehits(logs, material):
+    """Count consecutive exact hits and A-B-A face loops in *all* traced paths."""
+    names = (logs / "materials.txt").read_text().splitlines()
+    if names.count(material) != 1:
+        raise ValueError("missing or ambiguous interface")
+    mat_id = names.index(material) + 1
+    rows = []
+    files = sorted(logs.glob("paths-*.bin"))
+    manifest = logs / "pixels.json"
+    if manifest.exists():
+        expected = [f"paths-{r['x']}-{r['y']}-{r['seed']}.bin" for r in json.loads(manifest.read_text())]
+        if sorted(expected) != [f.name for f in files]:
+            raise ValueError("incomplete or mixed trace directory")
+    for path in files:
+        _, x, y, seed = path.stem.split("-")
+        data = np.fromfile(path, "<f4").reshape(32, 64, 20, 4)
+        xyz, faces = data[:, :, 4, :3], data[:, :, 4, 3]
+        hit = (data[:, :, 0, 3] != 0) & (data[:, :, 5, 3] == mat_id) & (faces > 0)
+        if not np.isfinite(xyz[hit]).all() or not np.isfinite(faces[hit]).all():
+            raise ValueError("invalid surface coordinates")
+        pairs = hit[:, :-1] & hit[:, 1:]
+        repeat = pairs & (xyz[:, :-1] == xyz[:, 1:]).all(2)
+        loop = repeat[:, :-1] & repeat[:, 1:] & (faces[:, :-2] == faces[:, 2:])
+        loop &= faces[:, :-2] != faces[:, 1:-1]
+        rows.append(
+            dict(
+                x=int(x),
+                y=int(y),
+                seed=int(seed),
+                samples=len(data),
+                hits=int(hit.sum()),
+                transitions=int(pairs.sum()),
+                same_point=int(repeat.sum()),
+                aba=int(loop.sum()),
+                affected=int(loop.any(axis=1).sum()),
+            )
+        )
+    if not rows or not any(r["hits"] for r in rows):
+        raise ValueError("no traced rays reached the interface")
     return rows
 
 
@@ -145,10 +187,17 @@ def main():
         "--rank-from", type=Path, help="choose coordinates on a different paired probe, validate on folder"
     )
     p.add_argument("--decode-only", action="store_true")
+    p.add_argument("--interface", help="count exact surface loops for this material in existing path logs")
     args = p.parse_args()
+    if args.interface:
+        if args.interface not in json.loads((args.folder / "scene.json").read_text())["materials"]:
+            p.error("interface is absent from the snapshot")
+        print(json.dumps(interface_rehits(args.logs, args.interface), indent=2))
+        return
     if args.decode_only:
         export_csv(args.folder, args.logs)
         return
+    require_scene_transport(os.environ)
     require_panoramas(args.folder)
     args.logs.mkdir(exist_ok=True, parents=True)
     rows = peaks(args.rank_from or args.folder, args.count)

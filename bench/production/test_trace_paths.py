@@ -4,7 +4,7 @@ import unittest
 from pathlib import Path
 
 import numpy as np
-from trace_paths import decode, peaks
+from trace_paths import decode, interface_rehits, peaks
 
 
 class Traces(unittest.TestCase):
@@ -37,6 +37,21 @@ class Traces(unittest.TestCase):
         self.assertEqual((r["sample"], r["lamp"], r["material"]), (30, "sun", "metal"))
         self.assertAlmostEqual(r["p_select"], 0.05)
         self.assertAlmostEqual(r["light_pdf_sr"], 52.25, delta=0.02)
+
+    def test_face_loops_include_non_peak_paths_only_at_the_same_point(self):
+        d = self.data
+        d[1:4, :3, 0, 3] = d[1:4, :3, 5, 3] = 1
+        d[1:4, :3, 4, 3] = [7, 8, 7]
+        d[2, 1, 4, 0] = 1e-7
+        d[3, 1, 4, 3] = 7
+        d.tofile(self.trace)
+        (r,) = interface_rehits(self.path, "metal")
+        self.assertEqual((r["samples"], r["same_point"], r["aba"], r["affected"]), (32, 4, 1, 1))
+        with self.assertRaises(ValueError):
+            interface_rehits(self.path, "missing")
+        d.tofile(self.path / "paths-1-0-7.bin")
+        with self.assertRaisesRegex(ValueError, "mixed trace"):
+            interface_rehits(self.path, "metal")
 
     def test_wrong_pixel(self):
         self.data[30, 0, 3, 0] = 70
