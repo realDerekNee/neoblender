@@ -2587,6 +2587,10 @@ fn glass_split_routes_first_interface_and_preserves_clamped_sum() {
     assert_eq!(px.guide_n, [0.0, 0.0, 1.0]);
 }
 
+#[cfg(test)]
+mod infinity_test;
+#[cfg(test)]
+mod replay_test;
 mod volume;
 
 /// Evaluate equiangular sampling PDF on `[0, t_geo]` for a light centered at `lp`.
@@ -3337,6 +3341,8 @@ fn trace_path<const SPLIT: bool>(
                                 let tr = volume::transmit(medium, sigma_t, o, d, t);
                                 c_lt = mul(c_lt, tr);
                             }
+                            #[cfg(test)]
+                            let before = c_lt;
                             if bounce > 1 && volume::roulette_depth(prev_alpha, bounce, n_transp) {
                                 if let Some(b) = medium.filter(|b| b.liquid.is_some()) {
                                     c_lt = volume::gap_emitter(
@@ -3347,11 +3353,39 @@ fn trace_path<const SPLIT: bool>(
                                         tp,
                                         c_lt,
                                         maxc(sigma_t) > 0. && !volume::inside(camera_origin, b.center, b.size),
+                                        sigma_t,
                                     );
                                 } else if let Some(b) = medium {
                                     c_lt = volume::volume_lamp(b, o, d, t, tp, c_lt);
                                 }
                             }
+                            #[cfg(test)]
+                            replay_test::record([
+                                o[0],
+                                o[1],
+                                o[2],
+                                d[0],
+                                d[1],
+                                d[2],
+                                t,
+                                tp[0],
+                                tp[1],
+                                tp[2],
+                                w * l.le[0],
+                                w * l.le[1],
+                                w * l.le[2],
+                                before[0],
+                                before[1],
+                                before[2],
+                                c_lt[0],
+                                c_lt[1],
+                                c_lt[2],
+                                bounce as f32,
+                                u32::from(prev_alpha) as f32,
+                                n_transp as f32,
+                                n_vol as f32,
+                                u32::from(terminate_next) as f32,
+                            ]);
                             add_path_contribution::<SPLIT>(&mut out, split.branch, split, c_lt, bounce as i32 - 1);
                             if aov_open {
                                 out.albedo = mul(aov_tp, l.le.map(|v| v.min(4.0)));
@@ -3372,7 +3406,7 @@ fn trace_path<const SPLIT: bool>(
                 if let Some((t_vol, vol_w)) = sample_vol_distance(ctx, o, d, t_geo, u0, u1) {
                     let pv = add(o, scale(d, t_vol));
                     if let Some(ls) = sample_light(&ctx.lights, &ctx.env, ctx.cpu_tris(), pv, u_light) {
-                        if ls.pdf > 0.0 && (medium.is_some() || ls.dist.is_finite()) && !is_zero(ls.le) {
+                        if ls.pdf > 0.0 && !is_zero(ls.le) {
                             let tr_med = volume::transmit(medium, sigma_t, pv, ls.dir, ls.dist);
                             if maxc(tr_med) > 1e-6 {
                                 let tmax = ls.dist * (1.0 - 1e-4);

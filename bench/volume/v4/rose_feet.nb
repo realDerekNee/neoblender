@@ -1,0 +1,12 @@
+# Same faceted silhouette as v3. Dielectric walls and a graduated bounce card.
+flask = extrude(pts=[(-0.72,-0.84),(0.72,-0.84),(0.92,-0.5),(0.48,0.55),(0.15,0.75),(0.15,0.96),(-0.21,0.96),(-0.21,0.75),(-0.68,0.47),(-0.89,-0.58)],h=0.80) | rot(90,0,17) | move(0,0,0.84) | mat("clear_glass",color=#fcffff,transmission=1,alpha=1,ior=1.51,roughness=0.107)
+heart = extrude(pts=[(-0.62,-0.69),(0.63,-0.69),(0.79,-0.45),(0.48,0.30),(-0.61,0.30),(-0.78,-0.54)],h=0.61) | rot(90,0,17) | move(0,0,0.84) | mat("clear_glass",color=#fffaf8,transmission=1,alpha=1,ior=1.35,roughness=0.056)
+stopper = cyl(0.288,0.38,segs=48) | bevel(0.022,segs=3) | move(-0.03,0,1.824) | mat("gold",roughness=0.20)
+floor = plane(46,46) | move(0,0,-0.006) | mat("ceramic",color=#492939,roughness=0.27)
+back = plane(17,11) | rot(90,0,0) | move(0,3.38,4.9) | mat("matte_black",color=#cfadba,roughness=1)
+env("dark_studio",strength=0,fog=0.053,fog_size=(9,6,6),fog_center=(0,0.15,2.6),fog_color=#ffede4,fog_anisotropy=0.39,volume_bounces=2,shell_mesh=flask,liquid_mesh=heart,liquid_scatter=(0.79,0.28,0.45),liquid_absorb=(0.26,3.48,1.48),liquid_g=0.13)
+light_spot("glow",pos=(0.48, 1.7, 0.8),target=(-0.16,3.32,0.67),spot=83,blend=1,energy=248,color=#ffe0d1)
+light_area("edge",pos=(-1.65,-0.17,1.8),target=(0,0,1),size=(0.19,2.25),energy=74,color=#94ccff)
+light_spot("sun",pos=(2.5,1.93,2.44),target=(-0.52,-0.16,0.57),spot=18,blend=0.65,energy=550,color=#ffe3e0)
+light_area("edge2",pos=(1.82,0.43,1.59),target=(0,0,1),size=(0.24,1.89),energy=87,color=#ffaa9b)
+cam("hero",pos=(0.61,-6.09,1.68),target=(0,0,1.05),lens=45)

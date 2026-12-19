@@ -23,6 +23,7 @@ pub(super) fn refine(dst: &mut [V], raw: &[V], b: &FogBox, spp: u32, width: usiz
     let lum = |v: V| dot(v, [0.2126, 0.7152, 0.0722]);
     let base = (spp as f32 / 2048.).sqrt().min(0.5);
     let plume = !b.voxels.is_empty();
+    let liquid = b.liquid.is_some();
     let gains: Vec<_> = (0..nx * ny)
         .into_par_iter()
         .map(|i| {
@@ -63,9 +64,34 @@ pub(super) fn refine(dst: &mut [V], raw: &[V], b: &FogBox, spp: u32, width: usiz
         for (x, smooth) in row.iter_mut().enumerate() {
             let (lo, hi, t) = axis(x, nx);
             let blend = |j: usize| gains[j * nx + lo] * (1. - t) + gains[j * nx + hi] * t;
-            let gain = blend(a) * (1. - v) + blend(b) * v;
+            let mut gain = blend(a) * (1. - v) + blend(b) * v;
+            // In bright scattering regions a low *relative* variance can
+            // conceal a large absolute residual. Roll off just that residual,
+            // leaving the reconstructed highlight (and its edges) intact.
+            let peak = super::maxc(*smooth).max(0.);
+            if plume || liquid {
+                let power = peak * peak;
+                let amount = if plume { 0.29 } else { 0.26 };
+                gain *= 1. - amount * power / (power + 0.16);
+            }
             let delta = sub(raw[y * width + x], *smooth);
-            let limit = if plume { 0.25 } else { 0.55 } * (super::maxc(*smooth) + 0.003);
+            // A lone positive sample beside a thin highlight is unreliable.
+            // Keep the original limit on a supported line or edge. Neighbours
+            // decide confidence only. No neighbour's colour is copied.
+            let mut knee = if plume { 0.25 } else { 0.55 };
+            if liquid && super::maxc(delta) > 0.45 * (peak + 0.003) {
+                let i = y * width + x;
+                let sides = [
+                    i - usize::from(x > 0),
+                    i + usize::from(x + 1 < width),
+                    i - width * usize::from(y > 0),
+                    i + width * usize::from(y + 1 < height),
+                ];
+                let support = sides.into_iter().map(|j| super::maxc(raw[j])).fold(0., f32::max);
+                let excess = ((super::maxc(raw[i]) - support) / (peak + 0.003)).clamp(0., 1.);
+                knee *= 1. - 0.7 * excess;
+            }
+            let limit = knee * (peak + 0.003);
             let mag = super::maxc(delta.map(f32::abs)) * gain;
             let weight = gain * limit / (limit * limit + mag * mag).sqrt();
             *smooth = add(*smooth, scale(delta, weight));
@@ -98,17 +124,19 @@ pub(super) fn volume_lamp(b: &FogBox, o: V, d: V, end: f32, tp: V, c: V) -> V {
 /// Throughput is constant up to the first boundary when starting in the gap.
 /// For an exterior camera and a single exit, approximate the remaining
 /// survival to a lamp in fog. Volume-only boundaries retain path flags.
-pub(super) fn gap_emitter(b: &FogBox, o: V, d: V, end: f32, tp: V, c: V, entered: bool) -> V {
+pub(super) fn gap_emitter(b: &FogBox, o: V, d: V, end: f32, tp: V, c: V, entered: bool, sigma: V) -> V {
     let Some(l) = b.liquid.as_ref() else {
         return c;
     };
     let exits;
+    let exit_distance;
     if let Some(m) = &l.interfaces {
         let wall = m.shell.crossings(o, d, 0., end);
         let wet = m.liquid.crossings(o, d, 0., end);
         if !wall.inside || wet.inside || wall.next.min(wet.next) >= end {
             return c;
         }
+        exit_distance = wall.next;
         exits = wall.next < wet.next && wall.distance <= wall.next + 1e-6;
     } else {
         let Some((0., exit)) = bounds(l.shell_center, l.shell_size, o, d, end) else {
@@ -118,13 +146,23 @@ pub(super) fn gap_emitter(b: &FogBox, o: V, d: V, end: f32, tp: V, c: V, entered
         if matches!(wet, Some((0., _))) || (exit >= end && wet.is_none()) {
             return c;
         }
+        exit_distance = exit;
         exits = wet.is_none();
     }
     let sum = c[0].abs() + c[1].abs() + c[2].abs();
-    let limit = super::CLAMP_INDIRECT * super::maxc(tp).clamp(0., 1.).sqrt();
+    let survival = super::maxc(tp).clamp(0., 1.).sqrt();
+    let mut limit = super::CLAMP_INDIRECT * survival;
+    let lamp_in_fog = exits && inside(add(o, scale(d, end)), b.center, b.size);
+    // Clamp a surviving event, then take its expectation. The contribution
+    // already includes Beer attenuation. Only the cap needs the escape PDF.
+    if lamp_in_fog && super::maxc(sigma) > 0. {
+        let tr = scale(sigma, exit_distance - end).map(f32::exp);
+        let prior: V = std::array::from_fn(|i| tp[i].abs() * (tr[i] + (1. - tr[i]) * tp[i] / survival.max(1e-12)));
+        limit *= dot(prior, tr) / prior.iter().sum::<f32>().max(1e-12);
+    }
     let result = if sum > limit { scale(c, limit / sum) } else { c };
-    if entered && exits && inside(add(o, scale(d, end)), b.center, b.size) {
-        scale(result, (limit / super::CLAMP_INDIRECT).sqrt())
+    if entered && lamp_in_fog {
+        scale(result, survival.sqrt())
     } else {
         result
     }
@@ -284,6 +322,22 @@ pub(super) fn density(b: &FogBox, p: V) -> f32 {
     let wave = 0.5 + 0.5 * (dot(q, [0.35, 0.32, 1.9]) + t + 1.45 * a).sin();
     let edge = (0..3).map(|i| 2. * offset[i].abs() / b.size[i]).fold(0.0_f32, f32::max);
     wave * wave * (3. * (1. - edge)).clamp(0., 1.)
+}
+
+#[test]
+fn infinite_flight_marginalizes_clear_channels() {
+    let inf = f32::INFINITY;
+    let o = [0.; 3];
+    let d = [0., 0., 1.];
+    for (sigma, expected) in [
+        ([0., 0.5, 1.], [3., 0., 0.]),
+        ([0., 1., 0.], [1.5, 0., 1.5]),
+        ([0.; 3], [1.; 3]),
+    ] {
+        let (weight, scatter) = flight(None, sigma, o, d, inf, 0., [0.1, 0.4, 0.5, 0.2]);
+        assert!(scatter.is_none());
+        assert_eq!(weight, expected);
+    }
 }
 
 pub(super) fn transmit(b: Option<&FogBox>, sigma: V, o: V, d: V, end: f32) -> V {
@@ -485,8 +539,8 @@ mod tests {
     fn null_surface_integrates_clamped_radiance_without_attenuating_dim_light() {
         let b = bottle();
         let forward = [1., 0., 0.];
-        let sample = |x, end, c| gap_emitter(&b, [x, 0., 0.], forward, end, [0.25; 3], c, false);
-        let in_fog = gap_emitter(&b, [0.6, 0., 0.], forward, 0.3, [0.25; 3], [9.; 3], true);
+        let sample = |x, end, c| gap_emitter(&b, [x, 0., 0.], forward, end, [0.25; 3], c, false, [0.; 3]);
+        let in_fog = gap_emitter(&b, [0.6, 0., 0.], forward, 0.3, [0.25; 3], [9.; 3], true, [0.; 3]);
         assert_eq!(in_fog, [5. * 0.5_f32.sqrt(); 3]);
         assert_eq!(sample(0.6, 0.4, [9.; 3]), [5.; 3]);
         assert_eq!(sample(-0.6, 0.3, [9.; 3]), [5.; 3]);
@@ -494,6 +548,37 @@ mod tests {
         assert_eq!(sample(0.6, 0.4, [1.; 3]), [1.; 3]);
         assert_eq!(sample(0., 0.9, [9.; 3]), [9.; 3]);
         assert_eq!(sample(-1., 1.2, [9.; 3]), [9.; 3]);
+    }
+
+    #[test]
+    fn fog_escape_probability_is_applied_once_to_saturated_indirect_hits() {
+        let b = bottle();
+        let surface = [0.6, 0., 0.];
+        let ray = [1., 0., 0.];
+        let light = |energy: f32| gap_emitter(&b, surface, ray, 0.3, [1.; 3], [energy; 3], true, [2.; 3]);
+        assert_eq!(light(0.5), [0.5; 3]);
+        let expected = 10. * (-0.2_f32).exp();
+        assert!((light(80.)[0] - expected).abs() < 1e-5);
+        // The last leg exits the fog before reaching this lamp.
+        assert_eq!(
+            gap_emitter(&b, surface, ray, 1., [1.; 3], [20.; 3], true, [2.; 3]),
+            [10.; 3]
+        );
+    }
+
+    #[test]
+    fn residual_rolloff_preserves_constant_fields_and_reduces_bright_speckle() {
+        let response = |level: f32| {
+            let mut dst = vec![[level; 3]; 144];
+            let mut raw = dst.clone();
+            for r in raw.iter_mut().step_by(2) {
+                *r = [1.1 * level; 3];
+            }
+            refine(&mut dst, &raw, &bottle(), 208, 12);
+            assert_eq!(dst[1], [level; 3]);
+            (dst[0][0] - level) / level
+        };
+        assert!(response(1.) < 0.85 * response(0.05));
     }
 
     #[test]

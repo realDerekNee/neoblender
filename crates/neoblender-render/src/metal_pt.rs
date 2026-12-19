@@ -479,7 +479,7 @@ struct Params {
     packed_refine: u32,
     replay_stride_minus_one: u32,
     replay_offset: u32,
-    replay_pad: u32,
+    flight_guide: u32,
 }
 
 // Prefer a large polished refractor. The sphere is a proposal, never a
@@ -3587,6 +3587,26 @@ fn render_attempt(
             params.sample_group = film_batch;
         }
         let need_paths = npx * (batch as usize);
+        // Full stills only. Adaptive/classification buffers have independent
+        // meanings. No previous-frame or reference image is involved.
+        let flight_history = if core
+            && has_transparent
+            && params.medium.liquid[1][3] > 0.
+            && progress.stride == 0
+            && s0 == 0
+            && adaptive_gpu.is_none()
+            && params.volume_bounces > 0
+            && spp >= 16
+        {
+            // Bit 9 of guide_mode is sharp_caustics, independent of this allocation.
+            params.flight_guide = 1;
+            Some(
+                dev.newBufferWithLength_options((2 * npx + need_paths) * 16, MTLResourceOptions::StorageModePrivate)
+                    .ok_or("volume guide allocation failed")?,
+            )
+        } else {
+            None
+        };
         let need_shadows = if has_volume { need_paths * 2 } else { need_paths };
         let mut wf_guard = g.wf_pool.lock().map_err(|_| "wf pool lock")?;
         let need_alloc = wf_guard.as_ref().map_or(true, |p| {
@@ -3928,7 +3948,7 @@ fn render_attempt(
                 enc.setComputePipelineState(&wfs.shade);
                 unsafe {
                     enc.setBytes_length_atIndex(params_ptr, params_len, 0);
-                    let bufs: [(&Buffer, usize); 23] = [
+                    let bufs: [(&Buffer, usize); 24] = [
                         (&b_tris, 1),
                         (&b_triv, 2),
                         (&b_mats, 3),
@@ -3941,6 +3961,7 @@ fn render_attempt(
                         (&b_t2m, 10),
                         (&b_env, 11),
                         (&b_env_alias, 12),
+                        (flight_history.as_ref().unwrap_or(&acc_c), 13),
                         (&g.tab, 14),
                         (&g.sobol, 15),
                         (&wf.rays, 16),
@@ -3976,6 +3997,7 @@ fn render_attempt(
                     enc.setBuffer_offset_atIndex(Some(&wf.outs), 0, 7);
                     enc.setBuffer_offset_atIndex(Some(&ctrl), 0, 8);
                     enc.setBuffer_offset_atIndex(Some(&wf.shadows_p), 0, 9);
+                    enc.setBuffer_offset_atIndex(Some(flight_history.as_ref().unwrap_or(&acc_c)), 0, 10);
                     enc.dispatchThreadgroupsWithIndirectBuffer_indirectBufferOffset_threadsPerThreadgroup(
                         &ctrl, 32, wf_tg,
                     );
@@ -3998,7 +4020,15 @@ fn render_attempt(
                 enc.setBuffer_offset_atIndex(Some(&acc_c), 0, 2);
                 enc.setBuffer_offset_atIndex(Some(&acc_a), 0, 3);
                 enc.setBuffer_offset_atIndex(Some(&acc_n), 0, 4);
-                enc.setBuffer_offset_atIndex(Some(adaptive_gpu.as_ref().map_or(&acc_c, |a| &a.half_sum)), 0, 5);
+                enc.setBuffer_offset_atIndex(
+                    Some(
+                        adaptive_gpu
+                            .as_ref()
+                            .map_or_else(|| flight_history.as_ref().unwrap_or(&acc_c), |a| &a.half_sum),
+                    ),
+                    0,
+                    5,
+                );
                 enc.setBuffer_offset_atIndex(Some(mask), 0, 6);
             }
             enc.dispatchThreads_threadsPerThreadgroup(
@@ -5730,7 +5760,7 @@ impl GpuAnimSession {
             controls: [0.; 4],
             curves: [0; 4],
             fast_gi: [0.; 4],
-            replay_pad: 0,
+            flight_guide: 0,
             packed_refine: 0,
             replay_stride_minus_one: 0,
             replay_offset: 0,
@@ -6117,7 +6147,7 @@ impl GpuAnimSession {
                     enc.setComputePipelineState(&wfs.shade);
                     unsafe {
                         enc.setBytes_length_atIndex(params_ptr, params_len, 0);
-                        let bufs: [(&Buffer, usize); 23] = [
+                        let bufs: [(&Buffer, usize); 24] = [
                             (&self.b_tris, 1),
                             (&self.b_triv, 2),
                             (&self.b_mats, 3),
@@ -6130,6 +6160,7 @@ impl GpuAnimSession {
                             (&self.b_t2m, 10),
                             (&self.b_env, 11),
                             (&self.b_env_alias, 12),
+                            (&self.b_env, 13),
                             (&g.tab, 14),
                             (&g.sobol, 15),
                             (&wf.rays, 16),
@@ -6162,6 +6193,7 @@ impl GpuAnimSession {
                         enc.setBuffer_offset_atIndex(Some(&wf.outs), 0, 7);
                         enc.setBuffer_offset_atIndex(Some(&wf.ctrl), 0, 8);
                         enc.setBuffer_offset_atIndex(Some(&wf.shadows_p), 0, 9);
+                        enc.setBuffer_offset_atIndex(Some(&self.b_env), 0, 10);
                         enc.dispatchThreadgroupsWithIndirectBuffer_indirectBufferOffset_threadsPerThreadgroup(
                             &wf.ctrl, 32, wf_tg,
                         );
@@ -6745,7 +6777,7 @@ impl GpuAnimSession {
                         enc.setComputePipelineState(&wfs.shade);
                         unsafe {
                             enc.setBytes_length_atIndex(params_ptr, params_len, 0);
-                            let bufs: [(&Buffer, usize); 23] = [
+                            let bufs: [(&Buffer, usize); 24] = [
                                 (&self.b_tris, 1),
                                 (&self.b_triv, 2),
                                 (&self.b_mats, 3),
@@ -6758,6 +6790,7 @@ impl GpuAnimSession {
                                 (&self.b_t2m, 10),
                                 (&self.b_env, 11),
                                 (&self.b_env_alias, 12),
+                                (&self.b_env, 13),
                                 (&g.tab, 14),
                                 (&g.sobol, 15),
                                 (&wf.rays, 16),
@@ -6790,6 +6823,7 @@ impl GpuAnimSession {
                             enc.setBuffer_offset_atIndex(Some(&wf.outs), 0, 7);
                             enc.setBuffer_offset_atIndex(Some(&wf.ctrl), 0, 8);
                             enc.setBuffer_offset_atIndex(Some(&wf.shadows_p), 0, 9);
+                            enc.setBuffer_offset_atIndex(Some(&self.b_env), 0, 10);
                             enc.dispatchThreadgroupsWithIndirectBuffer_indirectBufferOffset_threadsPerThreadgroup(
                                 &wf.ctrl, 32, wf_tg,
                             );
@@ -7814,3 +7848,7 @@ mod moving_glass_tests {
 
 #[path = "metal_temporal.rs"]
 pub(crate) mod temporal;
+
+#[cfg(test)]
+#[path = "pathtracer/flight_test.rs"]
+mod flight_test;
