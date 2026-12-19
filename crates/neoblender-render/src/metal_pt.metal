@@ -748,6 +748,7 @@ inline float3 glass_energy_multiplier(device const float *tab, float alpha, floa
 #define L_GLOSSY 1u
 #define L_TRANSMIT 2u
 #define L_STRAIGHT 3u
+#define L_MIRROR 4u
 #define MAX_LOBES 5
 #define GUIDE_ROUGHNESS 0.075f
 
@@ -864,6 +865,7 @@ inline Closure build_closure(device const MatG &m, device const float *tab, floa
 
 // returns f*cos in xyz, pdf in w
 inline float4 eval_lobe(thread const Lobe &l, float3 wi, float3 wo, bool geo_trans) {
+    if (NB_REF && l.kind == K_METAL && l.alpha == 0.f) return float4(0);
     float3 n = l.n;
     if (l.kind == K_DIFFUSE) {
         if (geo_trans) return float4(0);
@@ -984,10 +986,18 @@ inline Lobe pick_lobe(thread const Closure &c, float target) {
     return c.lobes[li];
 }
 
-inline bool sample_closure(thread const Closure &c, float3 wi, float4 u, float3 p, float4 guide, thread float3 &wo, thread float3 &f, thread float &pdf, thread uint &label) {
+inline bool sample_closure(thread const Ctx &ctx, thread const Closure &c, float3 wi, float4 u, float3 p, float4 guide, thread float3 &wo, thread float3 &f, thread float &pdf, thread uint &label) {
     if (c.n == 0 || c.sw_sum <= 0.0f) return false;
     float target = u.x * c.sw_sum;
     Lobe l = pick_lobe(c, target);
+    if (NB_REF && l.kind == K_METAL && l.alpha == 0.f) {
+        float cosine = saturate(dot(wi, l.n));
+        wo = 2.f * cosine * l.n - wi;
+        f = l.weight * mix(l.tint, float3(1.f), pow(1.f - cosine, 5.f));
+        pdf = l.sw / c.sw_sum;
+        label = L_MIRROR;
+        return dot(c.ng, wo) > 0.f;
+    }
     if (FC_HAS_TRANSMISSION && l.kind == K_GLASS && l.eta == 1.f) {
         wo = -wi;
         f = l.weight * l.tint;
@@ -1003,7 +1013,36 @@ inline bool sample_closure(thread const Closure &c, float3 wi, float4 u, float3 
         // Change only the conditional proposal of the diffuse lobe. The
         // original mixture PDF is still used by MIS and the glossy filter.
         // u.w was unused for diffuse, independent of the lobe choice.
-        if (FC_HAS_TRANSMISSION && guide.w>0.f) {
+        // Mirror-folded area sample. See mirror_proposal in pathtracer.rs.
+        // No shortcuts around intersection, shadows, or the mirror boundary.
+        if (NB_REF && dot(guide.xyz, guide.xyz) > 0.5f) {
+            float3 m = guide.xyz;
+            float3 origin = p + 2.f * (guide.w - dot(m, p)) * m;
+            for (uint i = 0; i < ctx.P->n_lights; ++i) {
+                LightG light = ctx.lights[i];
+                if (light.kind != 0u) continue;
+                float3 v = light.a.xyz - origin, normal = light.d.xyz;
+                float3 a = light.b.xyz, b = light.c.xyz;
+                float lu = light.a.w, lv = light.b.w, height = dot(v, normal);
+                if (lu * lv <= 0.f || abs(height) < 1.e-6f) continue;
+                bool lamp = u.w < 0.5f;
+                if (lamp) {
+                    float3 q = a * (lu * (u.y - 0.5f)) + b * (lv * (u.z - 0.5f));
+                    wo = safe_normalize(reflect(v + q, m));
+                }
+                float cosine = dot(l.n, wo) * INV_PI_F;
+                if (cosine <= 0.f) return false;
+                float3 dir = reflect(wo, m);
+                float d = dot(dir, normal);
+                float dist = d != 0.f ? height / d : 0.f;
+                float3 off = dir * dist - v;
+                bool inside = abs(dot(off, a)) <= lu * 0.5f && abs(dot(off, b)) <= lv * 0.5f;
+                float density = dist > 0.f && (lamp || inside) ? dist * dist / (lu * lv * abs(d)) : 0.f;
+                correction = 2.f * cosine / (cosine + density);
+                break;
+            }
+        }
+        if (!NB_REF && FC_HAS_TRANSMISSION && guide.w>0.f) {
             float3 delta=guide.xyz-p;
             float d2=max(dot(delta,delta),1.e-12f);
             float3 axis=delta*rsqrt(d2);
@@ -2656,17 +2695,17 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
 
         if (direct_only)return false;
         float3 wo, f; float pdf; uint label;
-        if (!sample_closure(cl, wi, u_bsdf, p, P.glass_guide, wo, f, pdf, label)) return false;
+        if (!sample_closure(c, cl, wi, u_bsdf, p, P.glass_guide, wo, f, pdf, label)) return false;
         st.tp *= f * (1.0f / pdf);
         if (maxc(st.tp) <= 0.0f || !isfinite(st.tp.x)) return false;
         st.bounce += 1;
         if (st.bounce > P.max_bounce) st.terminate_next = true;
         if (label == L_DIFFUSE) { st.n_diff += 1; if (st.n_diff > MAX_DIFFUSE) st.terminate_next = true; }
-        else if (label == L_GLOSSY) { st.n_gloss += 1; if (st.n_gloss > MAX_GLOSSY) st.terminate_next = true; }
+        else if (label == L_GLOSSY || label == L_MIRROR) { st.n_gloss += 1; if (st.n_gloss > MAX_GLOSSY) st.terminate_next = true; }
         else { st.n_trans += 1; if (st.n_trans > MAX_TRANSMISSION) st.terminate_next = true; }
-        st.mis_pdf = label == L_STRAIGHT ? 0.f : pdf;
+        st.mis_pdf = (label == L_STRAIGHT || label == L_MIRROR) ? 0.f : pdf;
         st.mis_distance = 0.0f;
-        if (label != L_STRAIGHT) st.min_ray_pdf = min(st.min_ray_pdf, pdf);
+        if (label != L_STRAIGHT && label != L_MIRROR) st.min_ray_pdf = min(st.min_ray_pdf, pdf);
         st.camera_ray = false;
         // At edges keep the existing numerical offset to avoid hitting a
         // neighboring triangle of the same surface due to rounding.
@@ -4182,17 +4221,17 @@ kernel void wf_shade(constant Params &P [[buffer(0)]],
 
             if (direct_only)break;
             float3 wo, f; float pdf; uint label;
-            if (!sample_closure(cl, wi, u_bsdf, p, P.glass_guide, wo, f, pdf, label)) break;
+            if (!sample_closure(c, cl, wi, u_bsdf, p, P.glass_guide, wo, f, pdf, label)) break;
             tp *= f * (1.0f / pdf);
             if (maxc(tp) <= 0.0f || !isfinite(tp.x)) break;
             bounce += 1u;
             if (bounce > P.max_bounce) terminate_next = true;
             if (label == L_DIFFUSE) { n_diff += 1u; if (n_diff > MAX_DIFFUSE) terminate_next = true; }
-            else if (label == L_GLOSSY) { n_gloss += 1u; if (n_gloss > MAX_GLOSSY) terminate_next = true; }
+            else if (label == L_GLOSSY || label == L_MIRROR) { n_gloss += 1u; if (n_gloss > MAX_GLOSSY) terminate_next = true; }
             else { n_trans += 1u; if (n_trans > MAX_TRANSMISSION) terminate_next = true; }
-            mis_pdf = label == L_STRAIGHT ? 0.f : pdf;
+            mis_pdf = (label == L_STRAIGHT || label == L_MIRROR) ? 0.f : pdf;
             mis_distance = 0.0f;
-            if (label != L_STRAIGHT) min_ray_pdf = min(min_ray_pdf, pdf);
+            if (label != L_STRAIGHT && label != L_MIRROR) min_ray_pdf = min(min_ray_pdf, pdf);
             camera_ray = false;
             // Use the same exact interior-face/self-exclusion rule as path_step.
             // For near (flag == 1) triangles, cull hits outside the conservative
