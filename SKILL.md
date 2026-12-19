@@ -27,8 +27,8 @@ neoblender eval out/shot.nb --pathtrace out/final.png --quality final -W 1920 -H
 1. One call gives lint, a sheet of every preset on your model (`--shots`, about 0.3 s; MCP
    `nb_render` `mode: "shots"`) and a draft of your shot. Look once, change the preset name or an
    argument, then render the final (128 spp; MCP `quality: "final"`). One draft is usually enough.
-   MCP light balance without re-tracing: `nb_render` `{"mode": "relight", "gains": {"shot_key": 0.6,
-   "shot_top": [1, 0.9, 0.8]}}` (light ids as groups, plus `world`, `emissive`): the first call traces
+   MCP light balance without re-tracing: `nb_render` `mode: "relight"` with `gains` mapping light ids
+   (shot_key, shot_top, ..., plus world and emissive) to a gain or [r, g, b]: the first call traces
    once, later ones take well under a second; then bake it with `shot(..., key=)` or the lights' energy.
 2. Presets: `hero_dark` (black, glossy floor, gradients, edge strips), `hero_light` (white sweep, soft
    contact shadow; pale subjects get a light grey sweep), `float_light` (floating over its shadow),
