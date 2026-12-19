@@ -37,3 +37,20 @@ python3 "$p/inputs11.py"
 * [独立原版复现](stock-repeats.csv) 的编码前比对只用原始 RGBA 的 SHA-256，能说明是否相同。亮度 MAE、最大块误差和变化像素比例来自解码后，包含 H.264 帧间传播。不可将成片的差异数值解释成原始 RGB 差异。
 * [茶杯区域](cup.csv) 用冻结平移和相机投影茶杯三角面，在 20 个参考时刻统计。轮廓带为投影边界内外各 4 像素，近区为其外至 80 像素，远区为其余画面。一次命中的投影足迹不能分离二次反射或精确划出投影阴影。`net_share` 为相对 64 spp 的亮度绝对误差净增量占比，允许负贡献。`positive_share` 仅计逐像素误差增加部分。定位分析只解释结果，不参与选档。
 * 并排下半部按整条片累计的复用版与对照亮度绝对差，选中心位于画面中间一半的高差异固定窗口。两侧、所有时刻共用 [裁切坐标](crops.json)。慢放覆盖 F006–029、093–116、216–239，每帧重复四次，差值条只放大显示亮度绝对差，不插帧。
+
+## 补充实验单独复核
+
+开发片和离线推演均与原三条盲测分开。先用上面的 `grade11.py --verify` 检查盲测，再执行下列命令，均不需要 GPU。前四条命令分别校验开发片原始对照压缩包、两条完整影片、计时汇总和阶段误差。第五条从已提交的掩码重新生成离线表。同环境可以另外运行 `research/predict.py` 复现预测，它不参与主试验，也不读取待测片的 64 或 256 spp 像素。
+
+```sh
+p=reports/video-10x/round11
+python3 "$p/research/compare_controls.py"
+python3 "$p/research/grade_positive.py" --verify
+python3 "$p/research/grade_positive.py" --collect --verify
+python3 "$p/research/stages.py" --verify
+python3 "$p/research/grade_masks.py"
+```
+
+* [参考数量和反射次数](research/controls.md)使用四组开发集 F111 原始像素。代码入口为 `research/probe.py` 和 `research/density.py`，包括错误退出。路径翻倍对照在私有临时源目录使用 `git archive c97dcf7` 展开的副本，只对这个目录运行 `python3 "$p/research/variant.py" .experiment/r11/density-src`，再构建 `neoblender-cli` 的 `film` 示例，将实验程序命名为 `.experiment/r11/density`。不要用它替换 `rigid`。别名 `double`、`deep`、`both` 分别表示光路翻倍、取消三次反弹限制及两者结合。程序摘要见 [density.json](research/density.json)。历史试验用过往实验目录中的四组输入，需要另备本地素材和旧驱动。F016 连续原始流在本机已压缩归档，首次复验原始校准任务后才能再次生成这项对照。
+* [独立整片复测](research/positive.md)由 `research/positive.py` 在相同的冻结函数中执行。先前的单帧诊断时间和完整影片墙钟分列，前置样本没有交还给完整管线。原始日志仅用于生成 `research/drivers.csv` 等记录。两条开发片的并排视频由 `research/reel_positive.py` 生成。飞船固定在旧金属窗口，片尾慢放为 F189–212。金属瓶沿用主试验的窗口算法。热图由 `research/drift.py` 生成。展示脚本使用这台 Mac 的本地字体。
+* [局部替换推演](research/analysis.md)的入口依次为 `research/ceilings.py`、`oracle.py`、`bounds.py`、`paired.py` 和 `predict.py`、`grade_masks.py`。历史故障检查入口为 `research/stress.py` 和 `research/pulse.py`，还依赖前几轮与 #38 的本机存档 MP4。主试验及补充影片的验收不依赖这些历史视频。自动选档完全不读取后验推演的结果。
