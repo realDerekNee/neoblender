@@ -402,19 +402,22 @@ mkdir -p "$out"
 "$P" bench/huge/native.py capture full5 junk spring
 for scene in spring junk
 do
-    "$P" bench/huge/native.py trace run5 "$scene" --source full5 --repeat 4
-    "$P" bench/huge/native.py compose crun5 "$scene" --source run5
+    "$P" bench/huge/native.py paired fix5 "$scene" --source full5 --repeat 4
     for entry in 32:69061 32:91387 128:233 128:9941
     do
-        tag=rep5${entry#*:}
-        "$P" bench/huge/native.py trace "$tag" "$scene" --source full5 --spp "${entry%:*}" --seed "${entry#*:}"
-        "$P" bench/huge/native.py compose "c$tag" "$scene" --source "$tag"
+        tag=fix5r${entry#*:}
+        "$P" bench/huge/native.py paired "$tag" "$scene" --source full5 --spp "${entry%:*}" --seed "${entry#*:}"
     done
-    "$P" bench/huge/native_gate.py "$scene" full5 run5 rep5 "$out/$scene.json" --cycles-prefix r5
+    "$P" bench/huge/native_gate.py "$scene" full5 fix5 fix5r "$out/$scene.json" --cycles-prefix r5
 done
-"$P" bench/huge/native_figures.py "$out" --spring crun5 --junk crun5 --cycles-prefix r5
+"$P" bench/huge/native_figures.py "$out" --spring cfix5 --junk cfix5 --cycles-prefix r5
 "$P" bench/huge/native.py trace replay5 spring junk --source full5 --spp 1 --replay
 ```
+
+The paired subcommand holds the same shared GPU lease across tracing and
+composition of one seed. It checks ownership and contention again before
+starting each serial child. It releases the lock between seeds. Set
+CARGO_TARGET_DIR when staging an isolated release build.
 
 Both 32-sample timings use the first call and the median of three subsequent
 calls with identical camera, frame and seed. Repeat time includes film handoff
@@ -429,6 +432,14 @@ BSSRDF probes. Their graph pass exercises representative node inputs, without
 reconstructing complete path state. The four cutoff experiments change path
 length and divergence, so their savings overlap. Never use the diagnostic
 film or its timers in a quality or speed claim.
+
+At the bounce limit the light and BSDF samples still compete. Follow the
+last direction up to a lamp, environment or emissive intersection, through
+null boundaries as needed. Do not scatter again. An early break that keeps
+only explicit light samples loses sharp transmitted highlights. A useful
+regression crop in Junk Shop starts at (1152, 576), 24 by 24 pixels from
+the upper left. Compare the linear film over the same region and keep the
+full-image tests independent.
 
 Surface-only visibility can multiply transmission in candidate order with
 duplicate callbacks disabled. Dynamic media keep ordered boundary queries.

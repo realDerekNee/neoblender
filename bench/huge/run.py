@@ -9,6 +9,7 @@ import re
 import subprocess
 import sys
 import time
+from contextlib import contextmanager, nullcontext
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "core"))
@@ -44,12 +45,32 @@ def compiler_bytes():
     return total
 
 
-def guarded(cmd, folder, *, child_env=None, watch_compiler=False, timeout=390):
+@contextmanager
+def gpu_lease():
+    """Share one lease across a short, serial multi-stage frame."""
     with quiet.prepared_pid() as candidate:
         while True:
             with quiet.lease(candidate) as lock:
+                if lock is not None and quiet.owns(lock) and not quiet.competing():
+                    yield lock
+                    return
+            quiet.wait_for_slot()
+
+
+def guarded(
+    cmd, folder, *, child_env=None, watch_compiler=False, timeout=390, lease=None
+):
+    with quiet.prepared_pid() as candidate:
+        while True:
+            context = (
+                nullcontext(lease) if lease is not None else quiet.lease(candidate)
+            )
+            with context as lock:
                 if lock is None or not quiet.owns(lock) or quiet.competing():
-                    pass
+                    if lease is not None:
+                        raise RuntimeError(
+                            "lost shared frame lease or competing GPU work"
+                        )
                 else:
                     peak, started = 0, time.monotonic()
                     combined = 0

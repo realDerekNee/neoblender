@@ -1,23 +1,33 @@
 """Export original render dependencies, trace on Metal and run the original compositor.
 
-Each phase owns a fresh shared-machine lease. The only inputs to the tracer are
-the export, seed and sampling budget. Never read a Cycles render in this driver.
+A shared-machine lease protects each phase or trace/compose pair. Tracing
+uses only the export, seed and sampling budget. Never read a Cycles render.
 """
 
 import argparse
+import copy
 import hashlib
 import json
 import os
 import re
 import sysconfig
+from pathlib import Path
 
 from official import asset, scripts_allowed
-from run import BLENDER, ROOT, build_time, guarded
+from run import BLENDER, ROOT, build_time, gpu_lease, guarded
 
 BASE = ROOT / "r4"
 
 
-def run(args, key):
+def run(args, key, lease=None):
+    if args.action == "paired":
+        trace, post = copy.copy(args), copy.copy(args)
+        trace.action = "trace"
+        post.action, post.tag, post.source = "compose", "c" + args.tag, args.tag
+        with gpu_lease() as frame_lock:
+            run(trace, key, frame_lock)
+            run(post, key, frame_lock)
+        return
     source = asset(key).resolve()
     with source.open("rb") as f:
         digest = hashlib.file_digest(f, "sha256").hexdigest()
@@ -63,7 +73,10 @@ def run(args, key):
             env["NB_INSTANCED_PROFILE"] = "1"
         snapshot = (BASE / args.source / key).resolve()
         cmd = [
-            "target/release/examples/instanced",
+            str(
+                Path(os.environ.get("CARGO_TARGET_DIR", "target"))
+                / "release/examples/instanced"
+            ),
             str(snapshot),
             str(args.spp),
             str(args.seed),
@@ -84,7 +97,9 @@ def run(args, key):
         )
         cmd += ["bench/huge/composite.py", "--", json.dumps(job)]
     try:
-        stats = guarded(cmd, scratch, watch_compiler=True, child_env=env, timeout=1500)
+        stats = guarded(
+            cmd, scratch, watch_compiler=True, child_env=env, timeout=1500, lease=lease
+        )
         rows = [
             json.loads(line[7:])
             for line in (scratch / "run.log").read_text().splitlines()
@@ -117,7 +132,9 @@ def run(args, key):
 
 if __name__ == "__main__":
     ap = argparse.ArgumentParser()
-    ap.add_argument("action", choices=["capture", "trace", "compose", "update"])
+    ap.add_argument(
+        "action", choices=["capture", "trace", "compose", "update", "paired"]
+    )
     ap.add_argument("tag")
     ap.add_argument("keys", nargs="+", choices=("spring", "junk"))
     ap.add_argument("--source", default="capture")

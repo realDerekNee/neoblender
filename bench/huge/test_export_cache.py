@@ -4,10 +4,14 @@ import io
 import json
 import tempfile
 import unittest
+from contextlib import nullcontext
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import patch
 
+import native
 import numpy as np
+import run as runner
 from export_cache import (
     AtlasWriter,
     link_snapshot,
@@ -18,6 +22,44 @@ from export_cache import (
 )
 from native_score import require_original
 from PIL import Image
+
+
+class FrameLease(unittest.TestCase):
+    def test_no_child_when_a_borrowed_lease_is_lost_or_contested(self):
+        with (
+            patch.object(
+                runner.quiet, "prepared_pid", return_value=nullcontext(object())
+            ),
+            patch.object(runner.subprocess, "Popen") as child,
+        ):
+            for owned, competing in ((True, ["renderer"]), (False, [])):
+                with (
+                    patch.object(runner.quiet, "owns", return_value=owned),
+                    patch.object(runner.quiet, "competing", return_value=competing),
+                    self.assertRaises(RuntimeError),
+                ):
+                    runner.guarded([], Path("."), lease=object())
+            child.assert_not_called()
+
+    def test_both_stages_share_exactly_one_lock_and_use_fresh_inputs(self):
+        request = SimpleNamespace(action="paired", tag="r5", source="base")
+        pair = native.run
+        held = object()
+        with (
+            patch.object(native, "gpu_lease", return_value=nullcontext(held)) as get,
+            patch.object(native, "run") as call,
+        ):
+            pair(request, "spring")
+        get.assert_called_once()
+        self.assertEqual(len(call.call_args_list), 2)
+        rows = []
+        for item in call.call_args_list:
+            args, key, lease = item.args
+            self.assertIs(lease, held)
+            self.assertEqual(key, "spring")
+            rows.append((args.action, args.tag, args.source))
+        self.assertEqual(rows, [("trace", "r5", "base"), ("compose", "cr5", "r5")])
+        self.assertEqual(request.action, "paired")
 
 
 class Atlas(unittest.TestCase):

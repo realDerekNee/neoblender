@@ -119,6 +119,20 @@ fn opaque_for_shadow(m: &Value) -> bool {
     })
 }
 
+// A terminal ray can stop at a known dark surface after accounting for
+// analytic lamp hits. Zero RGB must be proven, including all three lanes.
+fn may_emit(m: &Value) -> bool {
+    let graph = &m["node_graph"];
+    graph["leaves"].as_array().unwrap().iter().any(|leaf| {
+        if leaf[0] == 7 {
+            return true;
+        }
+        let Some(index) = leaf[2][23].as_u64() else { return true };
+        let op = &graph["ops"][index as usize];
+        op[0] != "constant" || (0..3).any(|k| op[3][0][k].as_f64() != Some(0.))
+    })
+}
+
 // Emit only the dependencies of the shadow transmission. All numeric data
 // (including colours, texture IDs, ramp knots) stays in the validated buffer.
 // A nontrivial Principled alpha or an unbounded program keeps the full VM.
@@ -357,6 +371,7 @@ fn render_inner(dir: &Path, spp: u32, seed: u32, runs: u32, tag: &str) -> Result
             u32::from(program.medium) * 2
                 + u32::from(program.transparent)
                 + shadows.add(m, &mut program)
+                + 64 * u32::from(may_emit(m))
                 + 32 * u32::from(
                     m["node_graph"]["leaves"]
                         .as_array()
@@ -948,6 +963,21 @@ mod tests {
         assert!(read(loc.clone()).unwrap().apply(&mut spec).is_err());
         spec.stats.placements = 1;
         assert_eq!(read(loc).unwrap().apply(&mut spec).unwrap()[&0], [1., 2., -3.]);
+    }
+
+    #[test]
+    fn last_segment_must_keep_emission_and_any_unknown() {
+        let mut m = material(0);
+        m["node_graph"]["leaves"][0][2][23] = json!(0);
+        assert!(!may_emit(&m));
+        m["node_graph"]["ops"][0][3][0][2] = json!(0.5);
+        assert!(may_emit(&m));
+        m["node_graph"]["ops"][0][3][0][2] = json!(0.);
+        m["node_graph"]["leaves"][0][2][23] = json!(3);
+        assert!(may_emit(&m));
+        m["node_graph"]["leaves"][0][2][23] = json!(0);
+        m["node_graph"]["leaves"][0][0] = json!(7);
+        assert!(may_emit(&m));
     }
 
     #[test]

@@ -626,6 +626,10 @@ kernel void trace_instanced(SceneAS as [[buffer(0)]],constant Batch &batch [[buf
 #endif
     float4 regs[NB_PROJECT_REGS];
     for(uint step=first;step<96u;++step){
+        // The BSDF direction at the last vertex is still a direct-light
+        // sample. It can reach a lamp, environment or emissive surface, but
+        // must never spawn a new scattering event beyond the bounce budget.
+        bool terminal=info.depth.x>uint(cam[6].x)||any(info.depth.yzw>uint3(cam[6].yzw));
         bool camera=mask==1u;
         float limit=info.depth.x?cam[8].y:cam[8].x;
         auto h=intersect_scene(as,b,r,mask);
@@ -639,7 +643,7 @@ kernel void trace_instanced(SceneAS as [[buffer(0)]],constant Batch &batch [[buf
         }
 #endif
 #if NB_WAVE
-        if(stage==info.depth.x && h.type!=intersection_type::none && !(shape(b,h).flags&34u)){
+        if(!terminal && stage==info.depth.x && h.type!=intersection_type::none && !(shape(b,h).flags&34u)){
         uint bin=hash_u32(shape(b,h).program)&63u;
         uint lanes=simd_sum(1u),offset=simd_prefix_exclusive_sum(1u);
         uint dest=0;
@@ -674,12 +678,14 @@ kernel void trace_instanced(SceneAS as [[buffer(0)]],constant Batch &batch [[buf
         if(batch.pad0==8u&&h.type==intersection_type::curve)break;
         if(batch.pad0==9u&&mesh.stride==0u&&uint(programs[mesh.program+11].x)>90u)break;
 #endif
+        if(any(glow!=0.f))L+=tp*glow*h.distance;
+        // The material can still transmit, bound a volume or emit.
+        if(terminal && !(mesh.flags & (1u|2u|64u)))break;
         auto q=project_point(b,h,r,info,window);
         q.allowCaustics=mask==2u?cam[8].zw:float2(1);
-        if(any(glow!=0.f))L+=tp*glow*h.distance;
 #if NB_SCATTERING
         if(medium!=0xffffffffu){
-            float target=cam[7].y>0.f?-log(max(1.e-8f,1.f-random_f(seed))):INFINITY;
+            float target=!terminal&&cam[7].y>0.f?-log(max(1.e-8f,1.f-random_f(seed))):INFINITY;
             auto span=medium_span(b,medium,r.origin,r.direction,h.distance,target);
             if(maxc(span.weight)>0.f){
                 float3 p=r.origin+span.t*r.direction;
@@ -736,7 +742,7 @@ kernel void trace_instanced(SceneAS as [[buffer(0)]],constant Batch &batch [[buf
             }
         }
         L+=clipped(tp*cl.emission,limit);
-        if(cl.sw_sum<=0.f||info.depth.x>uint(cam[6].x))break;
+        if(terminal||cl.sw_sum<=0.f)break;
         if(scatter.w>0.f&&maxc(scatter.xyz)>1.e-6f&&info.depth.y==0u){
             for(uint j=0;j<cl.n;j++){
                 Lobe l=cl.lobes[j];
@@ -761,7 +767,7 @@ kernel void trace_instanced(SceneAS as [[buffer(0)]],constant Batch &batch [[buf
         if(maxc(lamp.le)>0.f){
             float4 eval=visible_bsdf(cl,wi,lamp.dir,lamp.mask);
             float3 bsdf=eval.xyz;
-            if(info.depth.x<uint(cam[6].x))bsdf*=pair_balance(lamp.pdf,eval.w);
+            bsdf*=pair_balance(lamp.pdf,eval.w);
             if(maxc(bsdf)>0.f){
 #if NB_DEFER
                 if(lamp.shadow){
@@ -775,7 +781,6 @@ kernel void trace_instanced(SceneAS as [[buffer(0)]],constant Batch &batch [[buf
 #endif
             }
         }
-        if(info.depth.x>=uint(cam[6].x))break;
         float3 wo,f;uint label;float pdf;
         float4 u=next4(stream,net);
         if(!sample_closure(ctx,cl,wi,u,p,float4(0),wo,f,pdf,label))break;
@@ -787,8 +792,7 @@ kernel void trace_instanced(SceneAS as [[buffer(0)]],constant Batch &batch [[buf
         if(label==L_DIFFUSE){mask=2u;info.flags=36u;info.depth.y++;}
         else if(label==L_GLOSSY||label==L_MIRROR){mask=4u;info.flags=40u;info.depth.z++;}
         else {mask=8u;info.flags=64u;info.depth.w++;}
-        if(any(info.depth.yzw>uint3(cam[6].yzw)))break;
-        if(info.depth.x>3u){
+        if(info.depth.x>3u && info.depth.x<=uint(cam[6].x) && all(info.depth.yzw<=uint3(cam[6].yzw))){
             float survive=min(1.f,sqrt(maxc(tp)));
             if(random_f(seed)>=survive)break;
             tp/=survive;
