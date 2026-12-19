@@ -47,6 +47,7 @@ python3 "$v/verification.py" "$assets/proof" inputs transport worst examples
 "$bp" "$v/patch_spread.py" "$assets/proof"
 python3 "$v/audit.py" blind_pack "$assets"
 python3 "$v/export_studies.py" "$assets"
+python3 "$v/sections.py" "$assets/proof"
 python3 "$v/audit.py" sequence "$assets/proof"
 python3 bench/volume/encode.py target/vol3/film "$assets/shots"
 python3 "$v/verification.py" "$assets" decode
