@@ -20,7 +20,7 @@ from glass_report import (
 )
 
 
-def generate(hd):
+def generate(hd, revised=False):
     r = random.Random(23019 + int(hd))
     order = [0, 0, 1, 1]
     r.shuffle(order)
@@ -44,6 +44,8 @@ def generate(hd):
         v = 146 + i * (height + 57)
         text(dr, (28, v), label[n], 17, muted)
         cand = candidate(n, w)
+        if revised and n == "ring":
+            cand = f"studio.t-p5-3072-6-42-{1 if hd else 2}"
         trial = out / get(read(path), cand)["png"]
         for j, image in enumerate((ref, trial)):
             board.paste(
@@ -52,7 +54,7 @@ def generate(hd):
             )
         key.append(f"| {label[n]} | {'AB'[order[i]]} | {'BA'[order[i]]} | {cand} |")
     name = "blind-hd" if hd else "blind-native"
-    board.save(base / (name + ".png"))
+    board.save(base / (("revised-" if revised else "") + name + ".png"))
     return key
 
 
@@ -69,4 +71,16 @@ if __name__ == "__main__":
                 *generate(hd),
             ]
         )
+    if (base / "revised.csv").is_file():
+        for hd, heading in ((False, "原尺寸"), (True, "1080p")):
+            page.extend(
+                [
+                    "",
+                    "## " + heading + " · 钻戒另测 0.006",
+                    "",
+                    "| 场景 | Cycles | 候选 | 候选版本 |",
+                    "|---|---|---|---|",
+                    *generate(hd, True),
+                ]
+            )
     (base / "blind-key.md").write_text("\n".join(page) + "\n")

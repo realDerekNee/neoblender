@@ -20,3 +20,11 @@
 ## 12:30:04 进入测量 · Cycles 钻戒自适应 1920 × 1080
 
 锁主 19115，Metal 8192 上限，seed 42，自适应阈值 0.010，启用 OIDN。Cycles 在渲染时报告相同的 `InnocentVictim`，`PSO_GENERIC.integrator_queued_paths_array`。弃样，保留 `glass/1920/ring/cycles/adaptive.log`，改由 Blender 内置 768 像素分块进行一次完整渲染。时间应包含磁盘中转及每块开销，分块结果单列。
+
+## 13:58:49 进入测量 · 钻戒 1920 × 1080
+
+锁主 11977，`gpu_bench`，已丢弃，未复跑，并取消余下合并核的高采样测试。没有使用这次的图或时间。与上午香水一样是 `Caused GPU Hang Error (00000003:kIOGPUCommandBufferCallbackErrorHang)`，不能据此认定两次根因相同。
+
+- 构建为 `4721189` 叠加到 Studio 17f802c，程序 SHA-256 `edc0e0ca96f0b372d74c8313d7507507ced432e79603a73efe86d10dc6b6eb70`。场景 `bench/caustics/ring.nb` SHA-256 `75f6152f085913b1133b9036cf74f50d96dc3bd65bcd59e5aab460993d7f0081`。
+- 照片模式一次，3072 上限，种子 171。NB_RENDER_CORE=1，NB_WAVEFRONT=1，NB_CORE_DIFFUSE=0，NB_CORE_AUX=selective，DENOISE=1，NB_DENOISER=quality，NB_ADAPTIVE=0.006。NB_CAUSTICS_ 前缀下 TRANSPORT=studio，FUSED=1，ADAPT=2，DELTA=1，STRATIFY=1，FINE 和 DIRECTIONS 未设置。此场景有透射，未分派平面镜路径。四盏灯，无光圈。
+- 命令 552，`wf spp 1184..1189 lanes 347484`，GPU 时间戳 1055980.288095–1055980.384492，监控发现重试即停。日志在 `glass/1920/ring/studio.t-p5-3072-6-171-1/render.log`。同阈值的 640 × 360 三个种子已完成，1080p 的种子 42 有效。高清不能声明跨种子可用。

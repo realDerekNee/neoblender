@@ -14,12 +14,26 @@ def cases():
         for name, (_, threshold) in configs.items():
             w = 1920 if hd else size(name)[0]
             key = f"{name}:{w}"
-            yield f"hd:{key}" if hd and name == "ring" else f"full:{key}"
+            if hd and name in ("ring", "whisky", "water"):
+                yield f"hd:{key}"
+            if not hd or name != "ring":
+                yield f"full:{key}"
+            if hd and name == "ring":
+                yield f"full:{key}:0x768"
             yield f"adaptive:{key}:0.010" + ("x768" if hd and name == "ring" else "")
-            if not hd and name != "water":
+            if not hd:
                 yield f"adaptive42:{key}:0.010"
+                for limit in (1536, 3072, 6144):
+                    yield f"tier{limit}:{key}:0.010"
             yield f"nb:{key}:original:fdc:3072:{threshold}:42:1"
             yield "nb:" + key + ":" + candidate(name, w).replace("-", ":")
+            if name == "ring":
+                yield f"nb:{key}:original:fdc:3072:6:42:1"
+                for seed in (42,) if hd else (42, 171, 8107):
+                    yield f"nb:{key}:studio.t:p5:3072:6:{seed}:{1 if hd else 2}"
+            if name == "water" and not hd:
+                for seed in (42, 171, 353):
+                    yield f"nb:{key}:cascade.d.n1152.s3.k131072:p5:3072:5:{seed}:2"
 
 
 if __name__ == "__main__":

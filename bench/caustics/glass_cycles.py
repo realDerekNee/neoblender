@@ -81,14 +81,15 @@ else:
     if hasattr(pref, "metalrt"):
         pref.metalrt = "ON"
     c.device = "GPU"
-    c.seed = 42 if stage == "adaptive42" or (stage == "adaptive" and w == 1920) else 117
+    tiers = {"tier1536": 1536, "tier3072": 3072, "tier6144": 6144}
+    c.seed = 42 if stage in tiers or stage == "adaptive42" or (stage == "adaptive" and w == 1920) else 117
     c.use_sample_subset = False
     c.use_adaptive_sampling = False
     c.use_denoising = False
     # Render a new sample subset in a fresh process. Do not reuse the
     # persistent 32-spp dependency graph across a change of sample count.
     c.time_limit = 0
-    c.samples = 8192
+    c.samples = tiers.get(stage, 8192)
     if "x" in arg:
         arg, tile = arg.split("x")
         c.use_auto_tile = True
@@ -98,7 +99,7 @@ else:
         c.use_sample_subset = True
         c.sample_offset = int(arg)
         c.sample_subset_length = 1024
-    elif stage in ("adaptive", "adaptive42"):
+    elif stage in ("adaptive", "adaptive42") or stage in tiers:
         c.use_adaptive_sampling = True
         c.adaptive_threshold = float(arg)
         c.adaptive_min_samples = 0
@@ -115,9 +116,9 @@ else:
     start = time.perf_counter()
     result = bpy.ops.render.render(write_still=False)
     ms = (time.perf_counter() - start) * 1000
-    if "FINISHED" not in result or c.samples != 8192:
+    if "FINISHED" not in result or c.samples != tiers.get(stage, 8192):
         raise RuntimeError("incomplete Cycles reference")
-    if not stage.startswith("adaptive") and ms < (1500 if stage.startswith("part") else 3000):
+    if not c.use_adaptive_sampling and ms < (1500 if stage.startswith("part") else 3000):
         raise RuntimeError("Unexpectedly short reference")
     img = bpy.data.images["Render Result"]
     if stage.startswith("part"):
