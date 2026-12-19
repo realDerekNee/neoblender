@@ -1,0 +1,159 @@
+// neoblender.flowith.io: the live view, the two replays, and hosted rooms (one per agent session).
+//
+//   /            the scripted two-agent build (replay)
+//   /real        the real Claude Code + Codex build, as a time-lapse
+//   /r/<id>      a live room: anyone with the link can watch; nobody can type into it
+//   POST /rooms  a new room → { id, view, up }; `up` (with its key) is for the agent's local relay only
+//
+//   agent's computer:  neoblender ──localhost──▶ relay ──one WebSocket (up, with key)──▶ Room ──▶ every viewer
+//
+// A room keeps the session since its last reset in memory (meshes travel once, so that history is the compact
+// form of the scene) and fans live frames out. A viewer that joins late gets a reset, the history, a
+// "history-end" marker, then live frames. Frames pass through as opaque bytes.
+
+export interface Env {
+  ASSETS: Fetcher;
+  ROOM: DurableObjectNamespace;
+}
+
+const ID = /^[A-Za-z0-9]{12,40}$/;
+const MAX_FRAME = 16 * 1024 * 1024; // one engine frame (a path-traced render is ~0.2–2 MB)
+const MAX_HISTORY = 64 * 1024 * 1024; // what a late joiner is sent; a Durable Object has 128 MB
+
+const token = (n: number) => {
+  const abc = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789";
+  const b = crypto.getRandomValues(new Uint8Array(n));
+  return [...b].map((x) => abc[x % abc.length]).join("");
+};
+
+export default {
+  async fetch(req: Request, env: Env): Promise<Response> {
+    const url = new URL(req.url);
+    const p = url.pathname;
+    if (p === "/real" || p === "/real/") return Response.redirect(`${url.origin}/?rec=/recordings/real.nbl&lapse=1`, 302);
+    if (p === "/rooms" && req.method === "POST") {
+      const id = token(16), key = token(32);
+      const r = await env.ROOM.get(env.ROOM.idFromName(id)).fetch("https://room/init", { method: "POST", body: key });
+      if (!r.ok) return new Response("could not open a room", { status: 500 });
+      const wss = url.origin.replace(/^http/, "ws");
+      return Response.json({ id, view: `${url.origin}/r/${id}`, up: `${wss}/rooms/${id}/up?key=${key}` });
+    }
+    const m = /^\/rooms\/([^/]+)\/(up|ws)$/.exec(p);
+    if (m) {
+      if (!ID.test(m[1])) return new Response("no such room", { status: 404 });
+      if (req.headers.get("Upgrade") !== "websocket") return new Response("expected a WebSocket", { status: 426 });
+      return env.ROOM.get(env.ROOM.idFromName(m[1])).fetch(req);
+    }
+    // A room's page is the viewer itself (it reads the id from the path).
+    if (/^\/r\/[A-Za-z0-9]{12,40}\/?$/.test(p)) return env.ASSETS.fetch(new Request(`${url.origin}/`, req));
+    return env.ASSETS.fetch(req);
+  },
+};
+
+export class Room {
+  history: ArrayBuffer[] = [];
+  bytes = 0;
+  up: WebSocket | null = null;
+  viewers = new Set<WebSocket>();
+
+  constructor(private state: DurableObjectState) {}
+
+  async fetch(req: Request): Promise<Response> {
+    const url = new URL(req.url);
+    if (url.pathname === "/init") {
+      await this.state.storage.put("key", await req.text());
+      return new Response("ok");
+    }
+    const key = (await this.state.storage.get<string>("key")) ?? null;
+    if (!key) return new Response("no such room", { status: 404 });
+    const pair = new WebSocketPair();
+    const [client, server] = Object.values(pair);
+    server.accept();
+    // Newer runtimes hand binary messages over as Blobs unless asked otherwise; the room counts bytes.
+    (server as WebSocket & { binaryType: string }).binaryType = "arraybuffer";
+    if (url.pathname.endsWith("/up")) {
+      if (url.searchParams.get("key") !== key) return new Response("not the room's agent", { status: 403 });
+      this.up?.close(4000, "replaced");
+      this.up = server;
+      server.addEventListener("message", (e) => this.ingest(e.data));
+      server.addEventListener("close", () => this.up === server && (this.up = null));
+    } else {
+      // Viewers watch; anything they send is ignored.
+      this.admit(server);
+      server.addEventListener("close", () => this.viewers.delete(server));
+      server.addEventListener("error", () => this.viewers.delete(server));
+    }
+    return new Response(null, { status: 101, webSocket: client });
+  }
+
+  private async ingest(raw: string | ArrayBuffer | ArrayBufferView | Blob) {
+    if (typeof raw === "string") {
+      // The relay (re)connected: it resends everything, so start over.
+      if (/"op"\s*:\s*"resync"/.test(raw)) this.clear();
+      return;
+    }
+    const data: ArrayBuffer =
+      raw instanceof ArrayBuffer ? raw : ArrayBuffer.isView(raw) ? (raw.buffer.slice(raw.byteOffset, raw.byteOffset + raw.byteLength) as ArrayBuffer) : await raw.arrayBuffer();
+    if (data.byteLength > MAX_FRAME) return;
+    if ((await kindOf(data)) === "reset") this.clear();
+    if (this.bytes + data.byteLength <= MAX_HISTORY) {
+      this.history.push(data);
+      this.bytes += data.byteLength;
+    }
+    for (const v of this.viewers) send(v, data);
+  }
+
+  private clear() {
+    this.history = [];
+    this.bytes = 0;
+  }
+
+  private admit(ws: WebSocket) {
+    send(ws, note({ v: 1, kind: "reset", synthetic: true, t_emit: Date.now() }));
+    for (const m of this.history) send(ws, m);
+    send(ws, note({ v: 1, kind: "note", type: "status", text: "history-end", frames: this.history.length, bytes: this.bytes, t_emit: Date.now() }));
+    this.viewers.add(ws);
+  }
+}
+
+const send = (ws: WebSocket, m: ArrayBuffer) => {
+  try {
+    ws.send(m);
+  } catch {
+    /* a viewer that went away */
+  }
+};
+
+const enc = new TextEncoder();
+const dec = new TextDecoder();
+
+/** A frame with no scene, laid out like the engine's and stamped like the relay stamps (f64 ms, then NBL1). */
+function note(header: Record<string, unknown>): ArrayBuffer {
+  const hj = enc.encode(JSON.stringify(header));
+  const pad = (4 - ((8 + hj.length) % 4)) % 4;
+  const out = new Uint8Array(8 + 8 + hj.length + pad);
+  const dv = new DataView(out.buffer);
+  dv.setFloat64(0, Date.now(), true);
+  out.set(enc.encode("NBL1"), 8);
+  dv.setUint32(12, hj.length + pad, true);
+  out.set(hj, 16);
+  out.fill(32, 16 + hj.length);
+  return out.buffer;
+}
+
+/** A frame's kind ("reset", "call", "note"): NBL1 headers are plain JSON, NBL2 raw-deflated. */
+async function kindOf(m: ArrayBuffer): Promise<string | undefined> {
+  try {
+    const dv = new DataView(m);
+    const magic = dec.decode(new Uint8Array(m, 8, 4));
+    const hl = dv.getUint32(12, true);
+    let raw = new Uint8Array(m, 16, hl);
+    if (magic === "NBL2") {
+      const s = new Blob([raw]).stream().pipeThrough(new DecompressionStream("deflate-raw"));
+      raw = new Uint8Array(await new Response(s).arrayBuffer());
+    }
+    return JSON.parse(dec.decode(raw)).kind;
+  } catch {
+    return undefined;
+  }
+}

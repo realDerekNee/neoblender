@@ -20,3 +20,5 @@ __pycache__/
 /live/recordings/*.local.nbl
 /live/.tmp/
 /live/.agent-tmp/
+/live/worker/site/
+/live/worker/.wrangler/

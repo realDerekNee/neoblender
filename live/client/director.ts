@@ -120,9 +120,10 @@ export function direct(canvas: HTMLCanvasElement, looks: { light: Look; dark: Lo
   };
 
   let send: (m: unknown) => void = () => {};
-  if (params.get("room")) {
-    // A hosted room (one per agent session): ?room=<id>[&roomHost=host:port], default this page's host.
-    const c = connectRoom(params.get("room")!, params.get("roomHost") ?? location.host, push, (s) => hooks.onLive?.(s === "open" ? "live" : "offline"));
+  // A hosted room (one per agent session): /r/<id> on neoblender.flowith.io, or ?room=<id>[&roomHost=host:port].
+  const roomId = params.get("room") ?? /^\/r\/([A-Za-z0-9]{12,40})\/?$/.exec(location.pathname)?.[1];
+  if (roomId) {
+    const c = connectRoom(roomId, params.get("roomHost") ?? location.host, push, (s) => hooks.onLive?.(s === "open" ? "live" : "offline"));
     send = c.send;
   } else if (params.get("live")) {
     const c = connectLive(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/ws`, push, (s) => hooks.onLive?.(s === "open" ? "live" : "offline"));

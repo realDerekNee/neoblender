@@ -8,6 +8,7 @@
 //   RECORD=recordings/x.nbl bun relay.ts   also append every frame to a recording (replayable offline)
 //   NB_HTTP=http://127.0.0.1:8765          forward viewers' own edits to a NeoBlender HTTP worker
 //   UPSTREAM=ws://host/rooms/<id>/up       also forward every frame to a room (the hosted fan-out for remote viewers)
+//   SHARE=https://neoblender.flowith.io    open a room there and stream to it (prints the link anyone can watch)
 import { appendFileSync, existsSync, mkdirSync, readFileSync, statSync } from "node:fs";
 import { dirname, extname, join, normalize } from "node:path";
 import type { ServerWebSocket } from "bun";
@@ -16,7 +17,15 @@ const PORT = Number(process.env.PORT ?? 7788);
 const DELAY = Number(process.env.DELAY_MS ?? 0);
 const RECORD = process.env.RECORD;
 const NB_HTTP = process.env.NB_HTTP;
-const UPSTREAM = process.env.UPSTREAM;
+// SHARE=https://neoblender.flowith.io: open a room there and stream this session to it; prints the link to watch.
+let UPSTREAM = process.env.UPSTREAM;
+if (process.env.SHARE) {
+  const r = await fetch(`${process.env.SHARE.replace(/\/$/, "")}/rooms`, { method: "POST" });
+  if (!r.ok) throw new Error(`could not open a room: ${r.status}`);
+  const room = (await r.json()) as { id: string; view: string; up: string };
+  UPSTREAM = room.up;
+  console.log(`watch: ${room.view}`);
+}
 const ROOT = import.meta.dir;
 
 const history: Uint8Array[] = [];
@@ -175,4 +184,4 @@ Bun.serve({
     },
   },
 });
-console.log(`relay on http://127.0.0.1:${PORT}  (delay ${DELAY} ms${RECORD ? `, recording ${RECORD}` : ""}${UPSTREAM ? `, upstream ${UPSTREAM}` : ""})`);
+console.log(`relay on http://127.0.0.1:${PORT}  (delay ${DELAY} ms${RECORD ? `, recording ${RECORD}` : ""}${UPSTREAM ? `, upstream ${UPSTREAM.replace(/key=[^&]+/, "key=…")}` : ""})`);
