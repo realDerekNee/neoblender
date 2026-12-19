@@ -1,0 +1,10 @@
+setting,anchor,trial,region,pixels,anchor_rms_255,trial_rms_255,frame_loss_ppm
+shared365,round36,round34,outer,589764,0.13732,0.19322,108.513
+shared365,round36,round34,seams,91392,0.18385,0.25942,34.406
+shared365,round36,round34,centre,228480,1.5328,1.54335,62.085
+shared2027,round36,round34,outer,589764,0.13527,0.19695,108.373
+shared2027,round36,round34,seams,91392,0.18216,0.26503,38.292
+shared2027,round36,round34,centre,228480,1.50864,1.52359,56.668
+shared7919,round36,round34,outer,589764,0.13316,0.19885,130.807
+shared7919,round36,round34,seams,91392,0.17874,0.26585,39.37
+shared7919,round36,round34,centre,228480,1.58682,1.58881,33.03
