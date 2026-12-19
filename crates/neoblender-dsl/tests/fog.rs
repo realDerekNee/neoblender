@@ -77,3 +77,57 @@ fn nested_liquid_requires_containment_and_valid_extinction() {
         SceneSession::new().eval_script(&input, true).expect_err(&input);
     }
 }
+
+#[test]
+fn rotated_concave_volume_accepts_more_than_one_span_and_survives_ir_roundtrip() {
+    let mut s = SceneSession::new();
+    let expr = r#"env("dark_studio",fog=0.1,fog_size=(8,8,8),liquid_mesh=extrude(pts=[(-2,-1),(2,-1),(2,1),(1,1),(1,0),(-1,0),(-1,1),(-2,1)],h=1) | rot(0,0,90))"#;
+    s.eval_script(expr, true).unwrap();
+    let b = s.scene.environment.fog_box.unwrap().liquid.unwrap().interfaces.unwrap();
+    let ray = |p, d, end| b.liquid.crossings(p, d, 0., end);
+    let a = ray([-0.5, -3., 0.], [0., 1., 0.], 6.);
+    assert!((a.distance - 2.).abs() < 1e-5, "{a:?}");
+    assert!((a.next - 1.).abs() < 1e-5);
+    assert!(!a.inside);
+    let r = ray([-0.5, 1.5, 0.], [0., -1., 0.], 0.25);
+    assert!(r.inside && (r.distance - 0.25).abs() < 1e-5);
+    assert!(!b.liquid.contains([-0.5, 0., 0.]));
+    assert!(b.liquid.contains([0.5, 0., 0.]));
+    let encoded = serde_json::to_string(&b.liquid).unwrap();
+    let loaded: neoblender_ir::Boundary = serde_json::from_str(&encoded).unwrap();
+    assert_eq!(loaded, b.liquid);
+    assert!((loaded.crossings([-0.5, 3., 0.], [0., -1., 0.], 0., 6.).distance - 2.).abs() < 1e-5);
+}
+
+#[test]
+fn reject_open_mesh_or_escaping_liquid() {
+    let open = neoblender_ir::TriMesh::new(vec![[0., 0., 0.], [1., 0., 0.], [0., 1., 0.]], vec![[0, 1, 2]]);
+    assert!(neoblender_ir::Boundary::new(open).is_err());
+    for pair in [
+        "liquid_mesh=box(2,2,2),shell_mesh=sphere(0.8)",
+        "shell_mesh=sphere(1)",
+        "liquid_mesh=sphere(1),liquid_size=(1,1,1)",
+        "smoke_void=sphere(1)",
+    ] {
+        let script = format!(r#"env("solid",fog=0.2,fog_size=(5,5,5),{pair})"#);
+        assert!(SceneSession::new().eval_script(&script, true).is_err(), "{script}");
+    }
+}
+
+#[test]
+fn named_refracting_surfaces_leave_room_for_volume_transitions() {
+    let mut s = SceneSession::new();
+    s.eval_script(
+        r#"body=box(2,1,1) | rot(0,0,90) | move(-1,0,0)
+env("dark_studio",fog=0.1,fog_size=6,liquid_mesh=body)"#,
+        true,
+    )
+    .unwrap();
+    let pair = s.scene.environment.fog_box.unwrap().liquid.unwrap().interfaces.unwrap();
+    let p = [-1., 0.999999, 0.];
+    assert!(pair.shell.contains(p));
+    assert!(!pair.liquid.contains(p));
+    assert!(pair.liquid.contains([-1., 0.99, 0.]));
+    assert!(!pair.shell.contains([-1., 1.01, 0.]));
+    assert!(!pair.shell.contains([-0.1, 0., 0.]));
+}

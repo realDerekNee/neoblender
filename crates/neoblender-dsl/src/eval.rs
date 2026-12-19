@@ -1752,6 +1752,32 @@ impl SceneSession {
         }
     }
 
+    // Boundaries are frozen in world coordinates at env() evaluation. For
+    // moving media, evaluate env() again after moving the source object.
+    fn volume_boundary(&self, value: &Value, name: &str) -> Result<Boundary, String> {
+        let mesh = match value {
+            Value::ObjectRef(id) | Value::String(id) => {
+                let object = self
+                    .scene
+                    .objects
+                    .get(id)
+                    .ok_or_else(|| format!("env: {name} object {id} not found"))?;
+                if !self.part_children(id).is_empty() || object.rig_attach.is_some() {
+                    return Err(format!("env: {name} requires a baked mesh"));
+                }
+                let mesh = self
+                    .scene
+                    .meshes
+                    .get(&object.mesh_id)
+                    .ok_or_else(|| format!("env: {name} needs a mesh"))?;
+                mesh.transformed(&self.scene.object_world(id))
+            }
+            Value::Mesh(m) => m.mesh.clone(),
+            _ => return Err(format!("env: {name} requires a mesh or object name")),
+        };
+        Boundary::new(mesh).map_err(|e| format!("env: {name}: {e}"))
+    }
+
     fn resolve_mesh_part(&self, val: Value, ctx: &str) -> Result<MeshPart, String> {
         match val {
             Value::Mesh(p) => Ok(p),
@@ -2317,7 +2343,16 @@ impl SceneSession {
                     if !(4.0..=64.).contains(&steps) || steps.fract() != 0. {
                         return Err("env: smoke_steps must be an integer in 4..64".into());
                     }
-                    let liquid = if a.kw.contains_key("liquid_size") {
+                    let mesh_volume = a.kw.contains_key("liquid_mesh");
+                    if mesh_volume
+                        && ["liquid_size", "liquid_center", "shell_size", "shell_center"]
+                            .iter()
+                            .any(|k| a.kw.contains_key(*k))
+                        || (!mesh_volume && a.kw.contains_key("shell_mesh"))
+                    {
+                        return Err("env: use liquid_mesh with an optional shell_mesh, or box dimensions".into());
+                    }
+                    let liquid = if mesh_volume || a.kw.contains_key("liquid_size") {
                         let vec3 = |key: &str, default: [f32; 3]| -> Result<[f32; 3], String> {
                             let v =
                                 a.kw.get(key)
@@ -2330,10 +2365,37 @@ impl SceneSession {
                             }
                             Ok(v)
                         };
-                        let c = vec3("liquid_center", [0.; 3])?;
-                        let dim = vec3("liquid_size", [0.; 3])?;
-                        let sc = vec3("shell_center", c)?;
-                        let sd = vec3("shell_size", dim)?;
+                        let (c, dim, sc, sd, interfaces) = if let Some(v) = a.kw.get("liquid_mesh") {
+                            let inside = self.volume_boundary(v, "liquid_mesh")?;
+                            let shell = match a.kw.get("shell_mesh") {
+                                Some(v) => self.volume_boundary(v, "shell_mesh")?,
+                                None => inside.clone(),
+                            };
+                            let pair = Interfaces::new(shell, inside)?;
+                            // Named objects participate in both surface and volume
+                            // intersection. Keep null boundaries clear of glass.
+                            let skin = |m: Boundary, key: &str, eps: f64| {
+                                if matches!(a.kw.get(key), Some(Value::ObjectRef(_) | Value::String(_))) {
+                                    m.offset(eps)
+                                } else {
+                                    Ok(m)
+                                }
+                            };
+                            let name = if a.kw.contains_key("shell_mesh") {
+                                "shell_mesh"
+                            } else {
+                                "liquid_mesh"
+                            };
+                            let shell = skin(pair.shell, name, 2e-5)?;
+                            let inside = skin(pair.liquid, "liquid_mesh", -2e-5)?;
+                            let (c, dim) = inside.bounds();
+                            let (sc, sd) = shell.bounds();
+                            (c, dim, sc, sd, Some(Box::new(Interfaces::new(shell, inside)?)))
+                        } else {
+                            let c = vec3("liquid_center", [0.; 3])?;
+                            let dim = vec3("liquid_size", [0.; 3])?;
+                            (c, dim, vec3("shell_center", c)?, vec3("shell_size", dim)?, None)
+                        };
                         let scatter = vec3("liquid_scatter", [1.; 3])?;
                         let absorb = vec3("liquid_absorb", [0.; 3])?;
                         let g = a.f64_or(99, "liquid_g", 0.)? as f32;
@@ -2357,6 +2419,7 @@ impl SceneSession {
                             return Err("env: liquid requires positive dimensions inside a clear shell inside homogeneous local fog, nonnegative scatter/absorption and a valid g and IOR".into());
                         }
                         Some(Liquid {
+                            interfaces,
                             center: c,
                             size: dim,
                             shell_center: sc,
@@ -2369,15 +2432,24 @@ impl SceneSession {
                         })
                     } else {
                         if a.kw.keys().any(|k| k.starts_with("liquid_") || k.starts_with("shell_")) {
-                            return Err("env: liquid needs liquid_size".into());
+                            return Err("env: liquid needs liquid_size or liquid_mesh".into());
                         }
                         None
                     };
-                    let voxels = match style.as_str() {
+                    let mut voxels = match style.as_str() {
                         "bands" => Vec::new(),
                         "plumes" if smoke_scale > 0. => neoblender_kernel::smoke::plumes(size, smoke_scale, phase),
                         _ => return Err("env: smoke_style must be bands or plumes with positive smoke_scale".into()),
                     };
+                    for (key, keep) in [("smoke_mesh", true), ("smoke_void", false)] {
+                        if let Some(value) = a.kw.get(key) {
+                            if voxels.is_empty() {
+                                return Err(format!("env: {key} needs smoke_style=plumes"));
+                            }
+                            let boundary = self.volume_boundary(value, key)?;
+                            neoblender_kernel::smoke::clip(&mut voxels, &boundary, center, size, keep);
+                        }
+                    }
                     (fog_density > 0. || liquid.is_some()).then_some(FogBox {
                         steps: if voxels.is_empty() { 0 } else { steps as u32 },
                         voxels,
@@ -2389,9 +2461,17 @@ impl SceneSession {
                     })
                 } else {
                     if a.kw.keys().any(|k| k.starts_with("liquid_") || k.starts_with("shell_"))
-                        || ["fog_center", "smoke_scale", "smoke_phase", "smoke_style", "smoke_steps"]
-                            .iter()
-                            .any(|k| a.kw.contains_key(*k))
+                        || [
+                            "fog_center",
+                            "smoke_scale",
+                            "smoke_phase",
+                            "smoke_style",
+                            "smoke_steps",
+                            "smoke_mesh",
+                            "smoke_void",
+                        ]
+                        .iter()
+                        .any(|k| a.kw.contains_key(*k))
                     {
                         return Err("env: local fog needs fog_size=(width,depth,height)".into());
                     }

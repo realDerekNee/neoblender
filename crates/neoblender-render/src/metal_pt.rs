@@ -710,8 +710,11 @@ const _: () = assert!(std::mem::size_of::<MeshL>() == 32);
 struct Medium {
     offset: u32,
     steps: u32,
-    _reserved: u32,
+    liquid_offset: u32,
     liquid: [[f32; 4]; 7],
+}
+fn interfaces<'a>(ctx: &'a Ctx<'_>) -> Option<&'a neoblender_ir::Interfaces> {
+    ctx.fog_box.as_ref()?.liquid.as_ref()?.interfaces.as_deref()
 }
 fn grid_data<'a>(ctx: &'a Ctx<'_>) -> Option<&'a [u8]> {
     let b = ctx.fog_box.as_ref()?;
@@ -723,6 +726,10 @@ fn medium(ctx: &Ctx) -> Medium {
         if grid_data(ctx).is_some() {
             m.offset = ctx.env.pixels.len() as u32;
             m.steps = b.steps.clamp(4, 64);
+        }
+        if let Some(mesh) = interfaces(ctx) {
+            m.offset = ctx.env.pixels.len() as u32;
+            m.liquid_offset = m.offset + mesh.shell.rows().len() as u32;
         }
         if let Some(l) = &b.liquid {
             m.liquid = [
@@ -742,7 +749,10 @@ fn medium(ctx: &Ctx) -> Medium {
 // after the last lat-long pixel; a changing field must never use the sky cache.
 fn environment_data(ctx: &Ctx) -> Vec<[f32; 4]> {
     let mut data: Vec<_> = ctx.env.pixels.iter().map(|p| v4(*p, 0.)).collect();
-    if let Some(grid) = grid_data(ctx) {
+    if let Some(mesh) = interfaces(ctx) {
+        data.extend_from_slice(mesh.shell.rows());
+        data.extend_from_slice(mesh.liquid.rows());
+    } else if let Some(grid) = grid_data(ctx) {
         data.extend(
             grid.chunks_exact(4)
                 .map(|p| std::array::from_fn(|j| p[j] as f32 / 255.)),
@@ -1056,7 +1066,7 @@ struct Gpu {
     queue: Retained<ProtocolObject<dyn MTLCommandQueue>>,
     lib: Retained<ProtocolObject<dyn MTLLibrary>>,
     /// Specialized megakernel pipelines indexed by the alpha, volume and transmission feature bits.
-    psos: [OnceLock<Result<Pso, String>>; 512],
+    psos: [OnceLock<Result<Pso, String>>; 1024],
     /// Wavefront unspecialized helper pipelines.
     wf_common: OnceLock<Result<WfCommonPsos, String>>,
     /// Auxiliary coherent ideal-specular guide pass, with/without alpha transparency.
@@ -1068,10 +1078,10 @@ struct Gpu {
     history_merge_psos: [OnceLock<Result<Pso, String>>; 2],
     history_apply_pso: OnceLock<Result<Pso, String>>,
     history_update_pso: OnceLock<Result<Pso, String>>,
-    render_refine_psos: [OnceLock<Result<Pso, String>>; 16],
+    render_refine_psos: [OnceLock<Result<Pso, String>>; 32],
     guide_random: Buffer,
     /// Wavefront specialized `(intersect, shade, shadow)` pipelines.
-    wf_spec: [OnceLock<Result<WfSpecPsos, String>>; 64],
+    wf_spec: [OnceLock<Result<WfSpecPsos, String>>; 128],
     /// Static lookup tables (identical for every render).
     tab: Buffer,
     sobol: Buffer,
@@ -1108,6 +1118,7 @@ impl Gpu {
             false,
             false,
             true,
+            false,
         )
     }
     fn make_spec_pso_features(
@@ -1122,6 +1133,7 @@ impl Gpu {
         lightmix: bool,
         grid: bool,
         source_query: bool,
+        mesh_volume: bool,
     ) -> Result<Pso, String> {
         let fc = MTLFunctionConstantValues::new();
         let ht = has_transparent;
@@ -1173,6 +1185,11 @@ impl Gpu {
                 MTLDataType::Bool,
                 8,
             );
+            fc.setConstantValue_type_atIndex(
+                NonNull::new(&mesh_volume as *const bool as *mut c_void).unwrap(),
+                MTLDataType::Bool,
+                9,
+            );
         }
         let func = self
             .lib
@@ -1204,6 +1221,7 @@ impl Gpu {
         lightmix: bool,
         grid: bool,
         source_query: bool,
+        mesh_volume: bool,
     ) -> Result<&ProtocolObject<dyn MTLComputePipelineState>, String> {
         let idx = (has_transparent as usize)
             | ((has_volume as usize) << 1)
@@ -1213,7 +1231,8 @@ impl Gpu {
             | ((adaptive as usize) << 5)
             | ((lightmix as usize) << 6)
             | ((grid as usize) << 7)
-            | ((source_query as usize) << 8);
+            | ((source_query as usize) << 8)
+            | ((mesh_volume as usize) << 9);
         self.psos[idx]
             .get_or_init(|| {
                 self.make_spec_pso_features(
@@ -1227,6 +1246,7 @@ impl Gpu {
                     lightmix,
                     grid,
                     source_query,
+                    mesh_volume,
                 )
             })
             .as_deref()
@@ -1239,11 +1259,13 @@ impl Gpu {
         has_volume: bool,
         has_transmission: bool,
         raster: bool,
+        mesh_volume: bool,
     ) -> Result<&ProtocolObject<dyn MTLComputePipelineState>, String> {
         let idx = (has_transparent as usize)
             | ((has_volume as usize) << 1)
             | ((has_transmission as usize) << 2)
-            | ((raster as usize) << 3);
+            | ((raster as usize) << 3)
+            | ((mesh_volume as usize) << 4);
         self.render_refine_psos[idx]
             .get_or_init(|| {
                 self.make_spec_pso_features(
@@ -1257,6 +1279,7 @@ impl Gpu {
                     false,
                     false,
                     true,
+                    mesh_volume,
                 )
             })
             .as_deref()
@@ -1287,13 +1310,15 @@ impl Gpu {
         raster: bool,
         grid: bool,
         source_query: bool,
+        mesh_volume: bool,
     ) -> Result<&WfSpecPsos, String> {
         let idx = (has_transparent as usize)
             | ((has_volume as usize) << 1)
             | ((has_transmission as usize) << 2)
             | ((raster as usize) << 3)
             | ((grid as usize) << 4)
-            | ((source_query as usize) << 5);
+            | ((source_query as usize) << 5)
+            | ((mesh_volume as usize) << 6);
         self.wf_spec[idx]
             .get_or_init(|| {
                 let specialize = |name| {
@@ -1308,6 +1333,7 @@ impl Gpu {
                         false,
                         false,
                         source_query,
+                        mesh_volume,
                     )
                 };
                 Ok(WfSpecPsos {
@@ -1324,6 +1350,7 @@ impl Gpu {
                         false,
                         grid,
                         source_query,
+                        mesh_volume,
                     )?,
                     shadow: specialize("wf_shadow")?,
                 })
@@ -2163,7 +2190,7 @@ fn render_attempt(
         .collect();
     let env = &ctx.env;
 
-    let (b_env, b_env_alias) = if grid_data(ctx).is_some() {
+    let (b_env, b_env_alias) = if grid_data(ctx).is_some() || interfaces(ctx).is_some() {
         (
             buf_with(dev, &environment_data(ctx)).ok_or("density buffer")?,
             buf_with(dev, &env.alias).ok_or("alias buffer")?,
@@ -2687,6 +2714,7 @@ fn render_attempt(
             raster,
             di != 0,
             source_query,
+            params.medium.liquid_offset != 0,
         )?;
         let wf_cap = attempt.wavefront_capacity(dev.recommendedMaxWorkingSetSize() as usize);
         // A window fits several of the full frame's passes into one; wf_resolve still adds them pass by pass.
@@ -3053,6 +3081,7 @@ fn render_attempt(
             plan.is_some(),
             di != 0,
             source_query,
+            params.medium.liquid_offset != 0,
         )?;
         // --- dispatch: a few samples per command buffer keeps each one far below the GPU watchdog ----
         let max_b = attempt.batch(attempt.paths(PATHS_PER_DISPATCH), film_npx, spp);
@@ -4626,6 +4655,7 @@ impl GpuAnimSession {
                 raster,
                 false,
                 params.precise_hit != 0,
+                params.medium.liquid_offset != 0,
             )?;
             let need_paths = npx * (batch as usize);
             let mut wf_guard = g.wf_pool.lock().map_err(|_| "wf pool lock")?;
@@ -4879,6 +4909,7 @@ impl GpuAnimSession {
                 false,
                 false,
                 params.precise_hit != 0,
+                params.medium.liquid_offset != 0,
             )?;
             let mut done = 0;
             while done < pass1_spp {
@@ -5101,7 +5132,13 @@ impl GpuAnimSession {
             if has_prev && refine_spp > 0 && !use_wf {
                 let enc2 = cb_hist.computeCommandEncoder().ok_or("refine encoder")?;
                 params.guide_mode = hist_sobol_off << 16;
-                let rpso = g.refine_pso(self.has_transparent, has_volume, self.has_transmission, raster)?;
+                let rpso = g.refine_pso(
+                    self.has_transparent,
+                    has_volume,
+                    self.has_transmission,
+                    raster,
+                    params.medium.liquid_offset != 0,
+                )?;
                 params.sample_start = pass1_spp;
                 params.sample_count = refine_spp;
                 // All eight samples belong to one SIMD subgroup. Nonuniform
@@ -5230,6 +5267,7 @@ impl GpuAnimSession {
                     raster,
                     false,
                     params.precise_hit != 0,
+                    params.medium.liquid_offset != 0,
                 )?;
                 let wf = _wf_guard_hold.as_ref().unwrap().as_ref().unwrap();
                 let max_steps = if self.has_transparent {

@@ -995,20 +995,33 @@ def _local_volume(scene, env, box):
     verts = [(x, y, z) for z in (-1, 1) for y in (-1, 1) for x in (-1, 1)]
     faces = [(0, 2, 3, 1), (4, 5, 7, 6), (0, 1, 5, 4),
              (2, 6, 7, 3), (1, 3, 7, 5), (0, 4, 6, 2)]
+    def geometry(boundary):
+        positions = np.asarray(boundary["positions"])
+        local = 2 * (positions - box["center"]) / box["size"]
+        return local.tolist(), boundary["indices"]
+
+    if box.get("boundary"):
+        verts, faces = geometry(box["boundary"])
     liquid = box.get("liquid")
     if liquid:
-        # Hollow fog mesh with an inward-facing cavity. Glass remains a
-        # separate dielectric surface. No coincident internal fog partitions.
-        offset = 2 * (np.asarray(liquid["shell_center"]) - box["center"]) / box["size"]
-        scale = np.asarray(liquid["shell_size"]) / box["size"]
-        verts += [tuple(offset + scale * pt) for pt in verts]
-        faces += [tuple(i + 8 for i in reversed(face)) for face in faces]
+        # Inward winding for the cavity displaces the outer fog.
+        interfaces = liquid.get("interfaces") or {}
+        if interfaces:
+            wall, triangles = geometry(interfaces["shell"])
+        else:
+            offset = 2 * (np.asarray(liquid["shell_center"]) - box["center"]) / box["size"]
+            scale = np.asarray(liquid["shell_size"]) / box["size"]
+            wall = [tuple(offset + scale * pt) for pt in verts]
+            triangles = faces
+        count = len(verts)
+        verts += wall
+        faces += [tuple(i + count for i in reversed(face)) for face in triangles]
         sigma = max(liquid["scatter"])
         color = [c / sigma if sigma else 0 for c in liquid["scatter"]]
         _local_volume(scene, dict(fog_density=sigma, fog_color=color,
                                   fog_anisotropy=liquid["g"]),
                       dict(size=liquid["size"], center=liquid["center"],
-                           smoke_scale=0, absorb=liquid["absorb"]))
+                           smoke_scale=0, absorb=liquid["absorb"], boundary=interfaces.get("liquid")))
     mesh.from_pydata(verts, [], faces)
     obj = bpy.data.objects.new("Fog domain", mesh)
     scene.collection.objects.link(obj)

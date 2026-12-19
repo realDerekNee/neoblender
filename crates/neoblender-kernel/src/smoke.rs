@@ -74,9 +74,51 @@ pub fn plumes(size: [f32; 3], frequency: f32, t: f32) -> Vec<u8> {
     data
 }
 
+/// Mask each row by exact solid intervals before sharing the density
+/// grid with the renderer and OpenVDB. Concave rows can have many spans.
+pub fn clip(data: &mut [u8], mesh: &neoblender_ir::Boundary, center: [f32; 3], size: [f32; 3], keep: bool) {
+    let [nx, ny, nz] = FOG_GRID;
+    let step = size[0] / nx as f32;
+    data.par_chunks_mut(nx).enumerate().for_each(|(i, row)| {
+        let o = [
+            center[0] - 0.5 * size[0],
+            center[1] + ((i % ny) as f32 + 0.5 - 0.5 * ny as f32) * size[1] / ny as f32,
+            center[2] + ((i / ny) as f32 + 0.5 - 0.5 * nz as f32) * size[2] / nz as f32,
+        ];
+        let mut next = 0.;
+        let mut inside = false;
+        for (x, value) in row.iter_mut().enumerate() {
+            let t = (x as f32 + 0.5) * step;
+            if t >= next {
+                let state = mesh.crossings(o, [1., 0., 0.], t, size[0]);
+                inside = state.inside;
+                next = state.next;
+            }
+            if inside != keep {
+                *value = 0;
+            }
+        }
+    });
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn solid_and_void_partition_the_same_voxels() {
+        let [nx, ny, nz] = FOG_GRID;
+        let mesh = neoblender_ir::Boundary::new(crate::make_box(1., 1., 1.)).unwrap();
+        let mask = |keep| {
+            let mut data = vec![92; nx * ny * nz];
+            clip(&mut data, &mesh, [0.; 3], [2.; 3], keep);
+            data
+        };
+        let a = mask(true);
+        let b = mask(false);
+        assert!(a.iter().zip(&b).all(|(x, y)| *x + *y == 92));
+        assert_eq!(a.iter().filter(|&&d| d > 0).count(), nx * ny * nz / 8);
+        assert_eq!(b[(nx * ny * nz + nx * ny + nx) / 2], 0);
+    }
     #[test]
     fn density_moves_and_has_depth() {
         let mut change = 0.;

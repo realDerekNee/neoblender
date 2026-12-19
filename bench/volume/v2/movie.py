@@ -6,7 +6,7 @@ from lease import run, root, examples
 from products import shot
 
 
-def render(folder, items, spp, focus=False):
+def render(folder, items, spp, focus=False, minimum=96):
     # Cost per frame is deliberately measured inside the native program, including
     # scene synthesis, AS upload, trace, denoising and display, before disk I/O.
     snapshots = []
@@ -19,7 +19,7 @@ def render(folder, items, spp, focus=False):
         snapshots.append(p)
     log = folder / "log.txt"
     offset = log.stat().st_size if log.exists() else 0
-    settings = dict(NB_ADAPTIVE="0.01", NB_CORE_FOCUS="96", NB_CORE_PACK="1", NB_DEBUG="1") if focus else {}
+    settings = dict(NB_ADAPTIVE="0.01", NB_CORE_FOCUS=str(minimum), NB_CORE_PACK="1", NB_DEBUG="1") if focus else {}
     output = run([examples / "volume_frames", 1920, spp, *snapshots], log, **settings)
     rows = []
     for s in output.splitlines():
@@ -42,12 +42,12 @@ def render(folder, items, spp, focus=False):
     assert len(rows) == len(snapshots)
     if focus:
         batch_log = log.read_bytes()[offset:].decode().rsplit("clear / flock", 1)[-1]
-        counts = re.findall(r"nb: active (\d+)/2073600 after 96", batch_log)
+        counts = re.findall(rf"nb: active (\d+)/2073600 after {minimum}", batch_log)
         assert len(rows) == len(counts)
         for row, count in zip(rows, counts):
-            row["minimum"] = 96
+            row["minimum"] = minimum
             row["refined"] = int(count)
-            row["effective"] = 96 + int(count) * (spp - 96) / 2073600
+            row["effective"] = minimum + int(count) * (spp - minimum) / 2073600
     with (folder / "cost.jsonl").open("a") as f:
         for row in rows:
             print(json.dumps(row), file=f)

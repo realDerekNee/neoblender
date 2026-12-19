@@ -2846,6 +2846,7 @@ fn trace_path<const SPLIT: bool>(
     // original scattering point for light MIS.
     let mut mis_pdf = 0.0f32;
     let mut mis_origin = o;
+    let camera_origin = o;
     let mut min_ray_pdf = f32::MAX;
     let mut skip = u32::MAX;
     let mut contact_source = None;
@@ -2889,8 +2890,18 @@ fn trace_path<const SPLIT: bool>(
                                 c_lt = mul(c_lt, tr);
                             }
                             if bounce > 1 && volume::roulette_depth(prev_alpha, bounce, n_transp) {
-                                if let Some(l) = medium.and_then(|b| b.liquid.as_ref()) {
-                                    c_lt = volume::gap_emitter(l, o, d, t, tp, c_lt);
+                                if let Some(b) = medium.filter(|b| b.liquid.is_some()) {
+                                    c_lt = volume::gap_emitter(
+                                        b,
+                                        o,
+                                        d,
+                                        t,
+                                        tp,
+                                        c_lt,
+                                        maxc(sigma_t) > 0. && !volume::inside(camera_origin, b.center, b.size),
+                                    );
+                                } else if let Some(b) = medium {
+                                    c_lt = volume::volume_lamp(b, o, d, t, tp, c_lt);
                                 }
                             }
                             add_path_contribution::<SPLIT>(&mut out, split.branch, split, c_lt, bounce as i32 - 1);
@@ -3761,6 +3772,7 @@ fn try_trace(
         trace_ms,
         used_device,
         transmissive,
+        scene.environment.fog_box.as_ref(),
         scene.environment.bloom.as_ref(),
         post.as_ref(),
     );
@@ -4714,15 +4726,16 @@ fn finish_render(
     trace_ms: f64,
     device: &'static str,
     transmissive: bool,
+    fog: Option<&neoblender_ir::FogBox>,
     bloom: Option<&neoblender_ir::BloomSettings>,
     post: Option<&crate::haze::CameraPost>,
 ) -> (ImageBuffer, PathTraceStats) {
-    let (mut final_hdr, stats) = finish_hdr(
+    let (mut final_hdr, mut stats) = finish_hdr(
         Output::Still,
         opts,
         win,
         spp,
-        color.into(),
+        color.as_slice().into(),
         albedo.into(),
         normal.into(),
         pre_denoised,
@@ -4731,6 +4744,19 @@ fn finish_render(
         transmissive,
     );
     let (w, h) = (win.w, win.h);
+    if let Some(medium) =
+        fog.filter(|_| crate::renderer_core_enabled() && stats.denoiser.starts_with("oidn-quality") && spp >= 64)
+    {
+        let start = Instant::now();
+        let base = neoblender_ir::envvar::var("CORE_FOCUS")
+            .ok()
+            .and_then(|v| v.parse::<u32>().ok())
+            .filter(|x| (4..=96).contains(x) && x % 4 == 0)
+            .unwrap_or(spp)
+            .min(spp);
+        volume::refine(&mut final_hdr, &color, medium, base, w as usize);
+        stats.denoise_ms += start.elapsed().as_secs_f64() * 1000.;
+    }
     if let Some(post) = post {
         post.apply(&mut final_hdr);
     }

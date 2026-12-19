@@ -662,6 +662,8 @@ pub const FOG_GRID: [usize; 3] = [160, 104, 96];
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Liquid {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub interfaces: Option<Box<crate::Interfaces>>,
     pub center: [f32; 3],
     pub size: [f32; 3],
     pub shell_center: [f32; 3],

@@ -1,33 +1,130 @@
-//! Bounded media with optional shell and liquid. The box is independent of triangle visibility:
+//! Bounded media with optional shell and liquid. Medium intervals are independent of surface visibility:
 //! clip each camera, reflected, refracted, and shadow segment separately.
 use super::{add, dot, scale, sub};
 use neoblender_ir::FogBox;
 
 type V = [f32; 3];
 
+/// Soft shrinkage of this pixel's own Monte Carlo residual in linear light.
+/// Preserve fine transport detail lost by the denoiser. The weight follows
+/// the standard error of a sample mean and is bounded in deep shadows.
+/// No random grain, external image or neighbourhood transfer.
+pub(super) fn refine(dst: &mut [V], raw: &[V], b: &FogBox, spp: u32, width: usize) {
+    use rayon::prelude::*;
+    if width == 0 || dst.is_empty() || raw.len() != dst.len() {
+        return;
+    }
+    const N: usize = 12;
+    // A relative error estimate from linear, unexposed luminance. Only the
+    // gain is shared across pixels. Interpolate it to avoid block boundaries.
+    let height = dst.len() / width;
+    let nx = width.div_ceil(N);
+    let ny = height.div_ceil(N);
+    let lum = |v: V| dot(v, [0.2126, 0.7152, 0.0722]);
+    let base = (spp as f32 / 2048.).sqrt().min(0.5);
+    let plume = !b.voxels.is_empty();
+    let gains: Vec<_> = (0..nx * ny)
+        .into_par_iter()
+        .map(|i| {
+            let x = i % nx * N;
+            let y = i / nx * N;
+            let w = N.min(width - x);
+            let h = N.min(height - y);
+            let mut e = 0.;
+            for j in y..y + h {
+                let off = j * width + x;
+                for (&a, &r) in dst[off..off + w].iter().zip(&raw[off..off + w]) {
+                    let l = lum(a);
+                    let d = ((lum(r) - l) / (l + 0.003)).clamp(-1., 2.);
+                    e += d * d;
+                }
+            }
+            let rms = (e / (w * h) as f32).sqrt();
+            // A near-field scattering estimate has high variance in sparse
+            // plumes. Transmission through an interface instead loses genuine
+            // subpixel features when the network smooths high variance areas.
+            let k = if plume {
+                (0.16 / rms.max(0.035)).sqrt().clamp(0.48, 1.9)
+            } else if b.liquid.is_some() {
+                (0.76 * (rms / 0.17).sqrt()).clamp(0.58, 1.13)
+            } else {
+                (0.64 * (0.052 / rms.max(0.02)).sqrt()).clamp(0.25, 1.10)
+            };
+            (base * k).min(0.6)
+        })
+        .collect();
+    let axis = |x: usize, n: usize| {
+        let t = ((x as f32 + 0.5) / N as f32 - 0.5).clamp(0., (n - 1) as f32);
+        let a = t as usize;
+        (a, (a + 1).min(n - 1), t - a as f32)
+    };
+    dst.par_chunks_mut(width).enumerate().for_each(|(y, row)| {
+        let (a, b, v) = axis(y, ny);
+        for (x, smooth) in row.iter_mut().enumerate() {
+            let (lo, hi, t) = axis(x, nx);
+            let blend = |j: usize| gains[j * nx + lo] * (1. - t) + gains[j * nx + hi] * t;
+            let gain = blend(a) * (1. - v) + blend(b) * v;
+            let delta = sub(raw[y * width + x], *smooth);
+            let limit = if plume { 0.25 } else { 0.55 } * (super::maxc(*smooth) + 0.003);
+            let mag = super::maxc(delta.map(f32::abs)) * gain;
+            let weight = gain * limit / (limit * limit + mag * mag).sqrt();
+            *smooth = add(*smooth, scale(delta, weight));
+        }
+    });
+}
+
 /// The incoming event selects the depth counter (Cycles path_state_continuation_probability).
 pub(super) fn roulette_depth(after_alpha: bool, bounce: u32, transparent: u32) -> bool {
     (if after_alpha { transparent } else { bounce }) > 1
+}
+
+/// Cycles 5.3 runs roulette at a lamp intersection in a participating
+/// medium. A forward light, unlike a shaded surface, does not subsequently
+/// divide out the probability. Average the *clamped* contributions.
+pub(super) fn volume_lamp(b: &FogBox, o: V, d: V, end: f32, tp: V, c: V) -> V {
+    if !matches!(segment(b,o,d,end),Some((0.,t)) if t==end) {
+        return c;
+    }
+    let sum = c.iter().map(|x| x.abs()).sum::<f32>();
+    scale(
+        c,
+        super::maxc(tp).clamp(0., 1.).sqrt() * (super::CLAMP_INDIRECT / sum.max(1e-30)).min(1.),
+    )
 }
 
 /// Cycles shades a null surface at the end of a clear interval. For a
 /// direct emitter hit integrate that survival decision instead of drawing
 /// another random number. E[pick * clamp(c / p, limit)] = clamp(c, p * limit).
 /// Throughput is constant up to the first boundary when starting in the gap.
-pub(super) fn gap_emitter(l: &neoblender_ir::Liquid, o: V, d: V, end: f32, tp: V, c: V) -> V {
-    let Some((0., exit)) = bounds(l.shell_center, l.shell_size, o, d, end) else {
+pub(super) fn gap_emitter(b: &FogBox, o: V, d: V, end: f32, tp: V, c: V, entered: bool) -> V {
+    let Some(l) = b.liquid.as_ref() else {
         return c;
     };
-    let wet = bounds(l.center, l.size, o, d, end);
-    if matches!(wet, Some((0., _))) || (exit >= end && wet.is_none()) {
-        return c;
+    let exits;
+    if let Some(m) = &l.interfaces {
+        let wall = m.shell.crossings(o, d, 0., end);
+        let wet = m.liquid.crossings(o, d, 0., end);
+        if !wall.inside || wet.inside || wall.next.min(wet.next) >= end {
+            return c;
+        }
+        exits = wall.next < wet.next && wall.distance <= wall.next + 1e-6;
+    } else {
+        let Some((0., exit)) = bounds(l.shell_center, l.shell_size, o, d, end) else {
+            return c;
+        };
+        let wet = bounds(l.center, l.size, o, d, end);
+        if matches!(wet, Some((0., _))) || (exit >= end && wet.is_none()) {
+            return c;
+        }
+        exits = wet.is_none();
     }
     let sum = c[0].abs() + c[1].abs() + c[2].abs();
     let limit = super::CLAMP_INDIRECT * super::maxc(tp).clamp(0., 1.).sqrt();
-    if sum > limit {
-        scale(c, limit / sum)
+    let result = if sum > limit { scale(c, limit / sum) } else { c };
+    if entered && exits && inside(add(o, scale(d, end)), b.center, b.size) {
+        scale(result, (limit / super::CLAMP_INDIRECT).sqrt())
     } else {
-        c
+        result
     }
 }
 
@@ -74,15 +171,18 @@ fn steps(b: &FogBox, length: f32) -> u32 {
     let cap = b.steps.clamp(4, 64);
     ((length * cap as f32 / 4.).ceil() as u32).clamp(4, cap)
 }
-fn inside(p: V, c: V, size: V) -> bool {
+pub(super) fn inside(p: V, c: V, size: V) -> bool {
     (0..3).all(|j| (p[j] - c[j]).abs() <= size[j] * 0.5)
+}
+fn in_liquid(l: &neoblender_ir::Liquid, p: V) -> bool {
+    inside(p, l.center, l.size) && l.interfaces.as_ref().is_none_or(|m| m.liquid.contains(p))
 }
 pub(super) fn source(b: &FogBox, sigma: V, p: V) -> V {
     if let Some(l) = &b.liquid {
-        if inside(p, l.center, l.size) {
+        if in_liquid(l, p) {
             return l.scatter;
         }
-        if inside(p, l.shell_center, l.shell_size) {
+        if inside(p, l.shell_center, l.shell_size) && l.interfaces.as_ref().is_none_or(|m| m.shell.contains(p)) {
             return [0.; 3];
         }
     }
@@ -90,7 +190,7 @@ pub(super) fn source(b: &FogBox, sigma: V, p: V) -> V {
 }
 pub(super) fn phase(b: Option<&FogBox>, p: V, g: f32) -> f32 {
     b.and_then(|b| b.liquid.as_ref())
-        .filter(|l| inside(p, l.center, l.size))
+        .filter(|l| in_liquid(l, p))
         .map_or(g, |l| l.g)
 }
 
@@ -120,14 +220,32 @@ fn liquid_flight(
     let target = -(1. - u[1]).max(1e-8).ln();
     let mut depth = [0.; 3];
     let norm = |w: V| scale(w, 3. / (w[0] + w[1] + w[2]).max(1e-30));
-    for (i, (a, b)) in spans(l, o, d, interval.1, interval.0, interval.1)
+    let mut from = interval.0;
+    let mut analytic = spans(l, o, d, interval.1, interval.0, interval.1)
         .into_iter()
-        .enumerate()
-    {
+        .enumerate();
+    loop {
+        let (wet, a, b) = if let Some(mesh) = &l.interfaces {
+            if from >= interval.1 {
+                break;
+            }
+            let wall = mesh.shell.crossings(o, d, from, interval.1);
+            let liquid = mesh.liquid.crossings(o, d, from, interval.1);
+            let start = from;
+            from = wall.next.min(liquid.next).min(interval.1);
+            if wall.inside && !liquid.inside {
+                continue;
+            }
+            (liquid.inside, start, from)
+        } else if let Some((k, (a, b))) = analytic.next() {
+            (k == 1, a, b)
+        } else {
+            break;
+        };
         if b <= a {
             continue;
         }
-        let (ext, scatter, g) = if i == 1 {
+        let (ext, scatter, g) = if wet {
             (add(l.scatter, l.absorb), l.scatter, l.g)
         } else {
             (sigma, sigma, g)
@@ -172,13 +290,17 @@ pub(super) fn transmit(b: Option<&FogBox>, sigma: V, o: V, d: V, end: f32) -> V 
             return [1.; 3];
         };
         if let Some(l) = &b.liquid {
-            let [near, liquid, far] = spans(l, o, d, end, lo, hi);
-            let outer = (near.1 - near.0).max(0.) + (far.1 - far.0).max(0.);
-            return add(
-                scale(sigma, outer),
-                scale(add(l.scatter, l.absorb), (liquid.1 - liquid.0).max(0.)),
-            )
-            .map(|s| (-s).exp());
+            let (outer, wet) = if let Some(mesh) = &l.interfaces {
+                let wall = mesh.shell.crossings(o, d, lo, hi).distance;
+                ((hi - lo - wall).max(0.), mesh.liquid.crossings(o, d, lo, hi).distance)
+            } else {
+                let [near, liquid, far] = spans(l, o, d, end, lo, hi);
+                (
+                    (near.1 - near.0).max(0.) + (far.1 - far.0).max(0.),
+                    (liquid.1 - liquid.0).max(0.),
+                )
+            };
+            return add(scale(sigma, outer), scale(add(l.scatter, l.absorb), wet)).map(|s| (-s).exp());
         }
         if b.smoke_scale > 0. {
             // Bounded midpoint quadrature only for extinction. The source
@@ -288,6 +410,7 @@ mod tests {
     fn bottle() -> FogBox {
         let mut b = slab();
         b.liquid = Some(neoblender_ir::Liquid {
+            interfaces: None,
             center: [0.; 3],
             size: [0.8; 3],
             shell_center: [0.; 3],
@@ -302,11 +425,73 @@ mod tests {
     }
 
     #[test]
+    fn linear_refinement_has_no_synthetic_detail_and_limits_outliers() {
+        let mut a = vec![[0.03; 3]; 17 * 13];
+        let mut raw = a.clone();
+        refine(&mut a, &raw, &slab(), 96, 17);
+        assert_eq!(a, raw);
+        raw[220] = [1000.; 3];
+        raw[87] = [0.032; 3];
+        refine(&mut a, &raw, &slab(), 96, 17);
+        assert!(a[220][0] < 0.05 && a[220][0] > 0.03);
+        assert!(a[87][0] > 0.03 && a[87][0] < 0.032);
+        assert_eq!(a[86], [0.03; 3]);
+    }
+
+    #[test]
+    fn forward_lamp_inside_volume_applies_survival_after_clamp() {
+        let b = slab();
+        let hit = |t, c| volume_lamp(&b, [0.; 3], [1., 0., 0.], t, [0.25; 3], [c; 3]);
+        assert_eq!(hit(0.5, 1.), [0.5; 3]);
+        assert_eq!(hit(0.5, 20.), [5.; 3]);
+        assert_eq!(hit(2., 1.), [1.; 3]);
+    }
+
+    #[test]
+    fn mesh_transport_matches_analytic_segments() {
+        use neoblender_ir::{Boundary, Interfaces};
+        let b = bottle();
+        let mut m = b.clone();
+        let solid = |d| Boundary::new(neoblender_kernel::make_box(d, d, d)).unwrap();
+        let pair = Interfaces::new(solid(1.6), solid(0.8)).unwrap();
+        m.liquid.as_mut().unwrap().interfaces = Some(Box::new(pair));
+        let sigma = [0.21, 0.45, 0.75];
+        for k in 0..3 {
+            for sign in [-1., 1.] {
+                let mut d = [0.; 3];
+                d[k] = sign;
+                for x in [-1.5, -0.95, -0.7, -0.1, 0.47, 0.88] {
+                    let p = scale(d, x);
+                    assert_eq!(phase(Some(&m), p, 0.2), phase(Some(&b), p, 0.2));
+                    assert_eq!(source(&m, sigma, p), source(&b, sigma, p));
+                    for t in [0.15, 1.1, 4.] {
+                        let tr = |z| transmit(Some(z), sigma, p, d, t);
+                        assert!(super::super::maxc(sub(tr(&b), tr(&m)).map(f32::abs)) < 1e-5);
+                        for j in 0..30 {
+                            let u = [0.24, (j as f32 + 0.5) / 30., 0.65, 0.83];
+                            let path = |z| flight(Some(z), sigma, p, d, t, 0.2, u);
+                            let (a, pa) = path(&b);
+                            let (e, pe) = path(&m);
+                            assert!(super::super::maxc(sub(a, e).map(f32::abs)) < 1e-5);
+                            assert_eq!(pa.is_some(), pe.is_some());
+                            if let (Some((ta, da)), Some((te, de))) = (pa, pe) {
+                                assert!((ta - te).abs() < 1e-5);
+                                assert_eq!(da, de);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
     fn null_surface_integrates_clamped_radiance_without_attenuating_dim_light() {
         let b = bottle();
-        let l = b.liquid.as_ref().unwrap();
         let forward = [1., 0., 0.];
-        let sample = |x, end, c| gap_emitter(l, [x, 0., 0.], forward, end, [0.25; 3], c);
+        let sample = |x, end, c| gap_emitter(&b, [x, 0., 0.], forward, end, [0.25; 3], c, false);
+        let in_fog = gap_emitter(&b, [0.6, 0., 0.], forward, 0.3, [0.25; 3], [9.; 3], true);
+        assert_eq!(in_fog, [5. * 0.5_f32.sqrt(); 3]);
         assert_eq!(sample(0.6, 0.4, [9.; 3]), [5.; 3]);
         assert_eq!(sample(-0.6, 0.3, [9.; 3]), [5.; 3]);
         assert_eq!(sample(0.6, 0.1, [9.; 3]), [9.; 3]);
