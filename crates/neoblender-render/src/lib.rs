@@ -70,6 +70,7 @@ pub use diagnostics::diagnostics;
 pub use image::{aces_tonemap, hdr_to_rgba8, linear_to_srgb, linear_to_srgb_u8, ImageBuffer};
 pub use look::{apply_look, apply_look_in_frame};
 pub use outline::{compare_reference, decode_reference, Align, CompareOptions, CompareReport, ReferenceImage};
+pub use pathtracer::render_pathtrace_gpu_only;
 pub use pathtracer::{
     denoise_metal_nn, gpu_device_name, leave_persistent, prepare_persistent, prepare_resident, prewarm_gpu,
     quality_samples, render_pathtrace, render_pathtrace_with_stats, AnimRenderStats, AnimSequenceRenderer,
@@ -1540,6 +1541,115 @@ mod tests {
                 assert!(
                     psnr > 55.0,
                     "batched animation changed frame (zero_copy={zero_copy}): {psnr:.1} dB"
+                );
+            }
+        }
+    }
+
+    // Exercise the same camera and light transport at different dimensions
+    // in one process. Returning A -> B -> A separates display history from
+    // the scene snapshot resident in each of the two slots.
+    #[cfg(target_os = "macos")]
+    #[test]
+    #[ignore = "requires an idle Metal ray-tracing GPU"]
+    fn core_animation_audit() {
+        use crate::pathtracer::{AnimSequenceRenderer, PendingAnimFrame};
+        use std::collections::VecDeque;
+        let dest = std::env::var_os("NB_CORE_AUDIT_DIR").map(std::path::PathBuf::from);
+        if let Some(dir) = &dest {
+            std::fs::create_dir_all(dir).unwrap();
+        }
+        let scene = build_rich_test_scene();
+        let motion = [0., 0.03, 0., 0.06, 0.1, 0.13, 0.13, 0.1, 0.13, 0.16, 0.06, 0.];
+        for (case, w, h, spp, object) in [
+            ("original", 96, 64, 4, "gold_sphere"),
+            ("motion", 321, 181, 4, "gold_sphere"),
+            ("history", 321, 181, 8, "gold_sphere"),
+            ("glass", 321, 181, 16, "glass_sphere"),
+            ("reuse", 96, 64, 4, "gold_sphere"),
+        ] {
+            let frames: Vec<_> = motion
+                .into_iter()
+                .enumerate()
+                .map(|(i, x)| {
+                    let x = if case == "original" || case == "reuse" {
+                        (i % 4) as f64 * 0.12
+                    } else {
+                        x
+                    };
+                    evaluate_static(
+                        &scene,
+                        i as f64,
+                        &BTreeMap::from([(object.to_owned(), Vec3::new(x, 0., 0.))]),
+                    )
+                })
+                .collect();
+            for direct in [false, true] {
+                let run = |batch: bool| {
+                    let mut renderer = AnimSequenceRenderer::new_for_video(
+                        &scene,
+                        &frames[0],
+                        w,
+                        h,
+                        spp,
+                        true,
+                        true,
+                        batch,
+                        direct,
+                        RenderDevice::Gpu,
+                    );
+                    assert_eq!(renderer.stats.gpu_pipeline_slots, if batch { 2 } else { 1 });
+                    let mut post = renderer.take_postprocess();
+                    let mut pending = VecDeque::new();
+                    let mut images = Vec::new();
+                    let start = Instant::now();
+                    for (i, fr) in frames.iter().enumerate() {
+                        let f = renderer.trace_frame(&scene, fr, None, &[], i);
+                        assert!(matches!(f, PendingAnimFrame::GpuRgba(_)) == direct);
+                        pending.push_back(f);
+                        if !batch || pending.len() == 2 {
+                            images.push(post.finish(pending.pop_front().unwrap()).unwrap());
+                        }
+                    }
+                    for f in pending {
+                        images.push(post.finish(f).unwrap());
+                    }
+                    let elapsed = start.elapsed().as_secs_f64() * 1e3;
+                    assert_eq!(renderer.stats.cpu_frames + renderer.stats.single_frame_gpu_frames, 0);
+                    (images, elapsed)
+                };
+                let (reference, sync_ms) = run(false);
+                let (paired, batch_ms) = run(true);
+                let mut max = 0;
+                let mut count = 0;
+                let mut worst = 160.0f64;
+                for (i, (a, b)) in reference.iter().zip(&paired).enumerate() {
+                    assert_eq!(a.rgba.len(), b.rgba.len());
+                    let mut sum = 0u64;
+                    for (x, y) in a.rgba.iter().zip(&b.rgba) {
+                        let d = x.abs_diff(*y);
+                        max = max.max(d);
+                        sum += d as u64 * d as u64;
+                    }
+                    if sum > 0 {
+                        count += 1;
+                    }
+                    let psnr = -10. * (sum as f64 / (a.rgba.len() as f64 * 255. * 255.)).max(1e-16).log10();
+                    worst = worst.min(psnr);
+                    if let Some(dir) = &dest {
+                        if (i == 7 && w == 321) || sum > 0 {
+                            for (mode, image) in [("serial", a), ("batch", b)] {
+                                image
+                                    .save_png(&dir.join(format!("{case}_{direct}_{i}_{mode}.png")))
+                                    .unwrap();
+                            }
+                        }
+                    }
+                    assert!(psnr > 55., "{case} frame {i} direct={direct} {psnr} dB");
+                }
+                println!(
+                    "AUDIT,{case},{w},{h},{spp},{direct},{},{sync_ms:.3},{batch_ms:.3},{count},{max},{worst:.4}",
+                    frames.len()
                 );
             }
         }

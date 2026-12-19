@@ -3447,19 +3447,21 @@ kernel void wf_raygen(constant Params &P [[buffer(0)]],
                       device const float4 *acc_a [[buffer(9)]],
                       device const uint *active [[buffer(10)]],
                       uint3 gid [[thread_position_in_grid]]) {
-    bool in_bounds = (gid.x < P.width && gid.y < P.height && gid.z < P.sample_count);
-    bool valid = in_bounds;
+    // After a convergence check, the dense queue is a permutation of
+    // surviving pixels. Keep sampler and accumulation coordinates physical.
+    uint live = (P.guide_mode & 0x1000u) ? P.pad_g0 : 0u;
+    uint lane_idx = gid.y * P.width + gid.x;
+    uint npx = live ? live : P.width * P.height;
+    bool valid = gid.x < P.width && lane_idx < npx && gid.z < P.sample_count;
     uint pid = 0u;
-    if (in_bounds) {
-        uint px = gid.x, py = gid.y;
-        uint npx = P.width * P.height;
-        uint pixel_idx = py * P.width + px;
-        pid = gid.z * npx + pixel_idx;
+    if (valid) {
+        uint pixel_idx = live ? active[lane_idx] : lane_idx;
+        pid = gid.z * npx + lane_idx;
         if ((P.guide_mode & 0x100u) && P.sample_start + gid.z < uint(acc_a[pixel_idx].w)) {
             valid=false;outs[pid].L=float4(0);
         }
         if (valid && (P.guide_mode & 0x800u)) {
-            if(active[pixel_idx]==0u){valid=false;outs[pid].L=float4(0.f);}
+            if(!live && active[pixel_idx]==0u){valid=false;outs[pid].L=float4(0.f);}
         } else if (valid && P.adaptive_threshold > 0.0f && P.sample_start >= P.adaptive_min_spp) {
             float4 ac = acc_c[pixel_idx];
             float n = max(acc_a[pixel_idx].w, 1.0f);
@@ -3473,7 +3475,9 @@ kernel void wf_raygen(constant Params &P [[buffer(0)]],
         }
         if (valid) {
             uint si = P.sample_start + gid.z + (P.guide_mode >> 16);
-            px = film_px(P, gid.xy).x; py = film_px(P, gid.xy).y;
+            uint2 coord = live ? uint2(pixel_idx % P.width, pixel_idx / P.width) : gid.xy;
+            uint2 film = film_px(P, coord);
+            uint px = film.x, py = film.y;
             Sampler s = sampler_new(px, py, P.seed, si);
             float4 uc = next4(s, sobol_t);
             float W = film_size(P).x, H = film_size(P).y;
@@ -4235,14 +4239,14 @@ kernel void wf_shadow(primitive_acceleration_structure accel [[buffer(0)]],
 // Accumulate the batch samples k0..k1 of pixel idx into the accumulation buffers, exactly as one pass of that
 // many samples does (the first pass of a render stores instead of adding).
 inline void wf_resolve_range(constant Params &P, device const WfOut *outs, device float4 *acc_c, device float4 *acc_a,
-                             device float4 *acc_n, device float4 *acc_h, uint npx, uint idx, uint k0, uint k1) {
+                             device float4 *acc_n, device float4 *acc_h, uint npx, uint idx, uint lane_idx, uint k0, uint k1) {
     float3 sc = float3(0.0f), sa = float3(0.0f), sn = float3(0.0f);
     float sum_lum2 = 0.0f;
     float sum_depth = 0.0f;
     float n_done = 0.0f;
     float3 class_a=float3(0.f);
     for (uint k = k0; k < k1; k++) {
-        WfOut o = outs[k * npx + idx];
+        WfOut o = outs[k * npx + lane_idx];
         if (o.L.w > 0.5f) {
             float3 c = o.L.xyz;
             sc += c;
@@ -4277,15 +4281,19 @@ kernel void wf_resolve(constant Params &P [[buffer(0)]],
                        device float4 *acc_a [[buffer(3)]],
                        device float4 *acc_n [[buffer(4)]],
                        device float4 *acc_h [[buffer(5)]],
+                       device const uint *indices [[buffer(6)]],
                        uint2 gid [[thread_position_in_grid]]) {
     if (gid.x >= P.width || gid.y >= P.height) return;
-    uint npx = P.width * P.height;
-    uint idx = gid.y * P.width + gid.x;
+    uint live = (P.guide_mode & 0x1000u) ? P.pad_g0 : 0u;
+    uint lane_idx = gid.y * P.width + gid.x;
+    uint npx = live ? live : P.width * P.height;
+    if (lane_idx >= npx) return;
+    uint idx = live ? indices[lane_idx] : lane_idx;
     // Region renders trace several of the full frame's passes at once; their samples are still added in the full
     // frame's groups (sample_group), so every pixel's sums are bit-identical to the full render's.
     uint group = P.sample_group != 0u ? P.sample_group : P.sample_count;
     for (uint k0 = 0u; k0 < P.sample_count; k0 += group)
-        wf_resolve_range(P, outs, acc_c, acc_a, acc_n, acc_h, npx, idx, k0, min(k0 + group, P.sample_count));
+        wf_resolve_range(P, outs, acc_c, acc_a, acc_n, acc_h, npx, idx, lane_idx, k0, min(k0 + group, P.sample_count));
 }
 
 // Compact Pass-3 wavefront raygen & resolve over refine_q[0..n_refine].
@@ -4406,7 +4414,7 @@ kernel void adaptive_check(constant Params &P [[buffer(0)]], device const float4
     own[i]=err<P.adaptive_threshold?1u:0u;
 }
 kernel void adaptive_dilate(constant Params &P [[buffer(0)]],device const uint *own [[buffer(1)]],
-    device uint *active [[buffer(2)]],device atomic_uint *count [[buffer(3)]],uint2 gid [[thread_position_in_grid]]) {
+    device uint *active [[buffer(2)]],device atomic_uint *count [[buffer(3)]],device uint *indices [[buffer(4)]],uint2 gid [[thread_position_in_grid]]) {
     bool valid=gid.x<P.width && gid.y<P.height;bool stay=false;
     if(valid){
         uint i=gid.y*P.width+gid.x;
@@ -4417,5 +4425,11 @@ kernel void adaptive_dilate(constant Params &P [[buffer(0)]],device const uint *
         stay=active[i]!=0u && !conv;active[i]=stay?1u:0u;
     }
     uint cnt=simd_sum(stay?1u:0u);
-    if(simd_is_first()&&cnt)atomic_fetch_add_explicit(count,cnt,memory_order_relaxed);
+    uint base=0;
+    if(simd_is_first() && cnt) base=atomic_fetch_add_explicit(count,cnt,memory_order_relaxed);
+    if(P.guide_mode & 0x1000u) {
+        base=simd_broadcast_first(base);
+        uint off=simd_prefix_exclusive_sum(stay ? 1u : 0u);
+        if(stay) indices[base+off]=gid.y*P.width+gid.x;
+    }
 }

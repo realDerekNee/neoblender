@@ -766,6 +766,7 @@ impl Drop for AnimAcc {
 }
 
 struct AdaptiveGpu {
+    indices: Option<Buffer>,
     half_sum: Buffer,
     active: Buffer,
     own: Buffer,
@@ -774,13 +775,14 @@ struct AdaptiveGpu {
     dilate: Pso,
 }
 impl AdaptiveGpu {
-    fn new(g: &Gpu, npx: usize) -> Result<Self, String> {
+    fn new(g: &Gpu, npx: usize, compact: bool) -> Result<Self, String> {
         let private = |bytes| {
             g.dev
                 .newBufferWithLength_options(bytes, MTLResourceOptions::StorageModePrivate)
                 .ok_or("adaptive buffer")
         };
         Ok(Self {
+            indices: compact.then(|| private(npx * 4)).transpose()?,
             half_sum: private(npx * 16)?,
             own: private(npx * 4)?,
             active: buf_with(&g.dev, &vec![1u32; npx]).ok_or("adaptive mask")?,
@@ -796,7 +798,7 @@ impl AdaptiveGpu {
         c: &Buffer,
         a: &Buffer,
         attempt: &Attempt,
-    ) -> Result<(Retained<ProtocolObject<dyn MTLCommandBuffer>>, bool), String> {
+    ) -> Result<(Retained<ProtocolObject<dyn MTLCommandBuffer>>, usize), String> {
         let npx = p.width as usize * p.height as usize;
         unsafe {
             (self.count.contents().as_ptr() as *mut u32).write(0);
@@ -834,7 +836,15 @@ impl AdaptiveGpu {
         enc.setComputePipelineState(&self.dilate);
         bind(&enc);
         unsafe {
-            for (i, b) in [&self.own, &self.active, &self.count].into_iter().enumerate() {
+            for (i, b) in [
+                &self.own,
+                &self.active,
+                &self.count,
+                self.indices.as_ref().unwrap_or(&self.count),
+            ]
+            .into_iter()
+            .enumerate()
+            {
                 enc.setBuffer_offset_atIndex(Some(b), 0, i + 1);
             }
         }
@@ -861,7 +871,10 @@ impl AdaptiveGpu {
                 100. * n as f64 / npx.max(1) as f64
             );
         }
-        Ok((cb, n > 0))
+        if n as usize > npx {
+            return Err("invalid adaptive pixel count".into());
+        }
+        Ok((cb, n as usize))
     }
 }
 
@@ -1800,6 +1813,54 @@ fn gpu_elapsed(cbs: &[Retained<ProtocolObject<dyn MTLCommandBuffer>>], mut prior
     ms
 }
 
+/// Raw fixed-sample references can run for minutes. Preserve *sums*, not
+/// averages or tone-mapped frames, at completed pass boundaries. Storage is
+/// private to this invocation, so an intervening render may use the pool.
+#[derive(Default)]
+struct ReferenceProgress {
+    start: u32,
+    stride: u32,
+    sums: Vec<[f32; 4]>,
+}
+
+impl ReferenceProgress {
+    fn new(enabled: bool, npx: usize) -> Self {
+        let mut p = Self::default();
+        // Cap host snapshots at 128 MiB. Leave adaptive, grouped and
+        // oversized stills on the ordinary replay path.
+        if enabled && (1..=(128 << 20) / 48).contains(&npx) && p.sums.try_reserve_exact(npx * 3).is_ok() {
+            p.stride = (120_000_000 / npx).clamp(32, 256) as u32;
+        }
+        p
+    }
+
+    fn restore(&self, acc: &AccPool, npx: usize) {
+        if self.start == 0 {
+            return;
+        }
+        assert_eq!(self.sums.len(), npx * 3);
+        for (plane, buf) in self.sums.chunks_exact(npx).zip([&acc.acc_c, &acc.acc_a, &acc.acc_n]) {
+            // SAFETY: the job holds the exclusive lease on shared buffers
+            // of at least npx float4s. No new commands have been submitted.
+            unsafe {
+                std::ptr::copy_nonoverlapping(plane.as_ptr(), buf.contents().as_ptr().cast(), npx);
+            }
+        }
+    }
+
+    fn save(&mut self, acc: &AccPool, npx: usize, next: u32) {
+        self.sums.clear();
+        for buf in [&acc.acc_c, &acc.acc_a, &acc.acc_n] {
+            // SAFETY: all producing commands have completed successfully.
+            // The first sample initialized every pixel of each float4 plane.
+            self.sums.extend_from_slice(unsafe {
+                std::slice::from_raw_parts(buf.contents().as_ptr().cast::<[f32; 4]>(), npx)
+            });
+        }
+        self.start = next;
+    }
+}
+
 /// Render `spp` samples per pixel on the GPU. Returns per-pixel averages of radiance, denoiser albedo
 /// and denoiser normal, laid out like the CPU path's buffers. With `nn`, the Metal UNet denoiser runs right
 /// behind the trace on the same queue, straight from the accumulation buffers.
@@ -1818,9 +1879,37 @@ pub(crate) fn render(
     plan: Option<&crate::lightmix::GroupPlan>,
 ) -> Result<GpuImage, String> {
     let core = plan.is_some() || crate::renderer_core_enabled();
-    crate::metal_still::run(core, |attempt| {
-        render_attempt(ctx, cam, win, spp, seed, nn, nn_scale, adaptive, plan, attempt)
-    })
+    let mut progress = ReferenceProgress::new(
+        core && spp >= 1024 && plan.is_none() && adaptive.is_none() && !nn,
+        win.w as usize * win.h as usize,
+    );
+    loop {
+        let start = progress.start;
+        let frame = crate::metal_still::run(core, start, |attempt| {
+            objc2::rc::autoreleasepool(|_| {
+                render_attempt(
+                    ctx,
+                    cam,
+                    win,
+                    spp,
+                    seed,
+                    nn,
+                    nn_scale,
+                    adaptive,
+                    plan,
+                    attempt,
+                    &mut progress,
+                )
+            })
+        })?;
+        if let Some(frame) = frame {
+            return Ok(frame);
+        }
+        debug_assert!(progress.start > start && progress.start < spp);
+        // No commands, cache leases, or Objective-C temporaries held here.
+        // A short gap lets the compositor issue work on a shared Mac.
+        std::thread::sleep(std::time::Duration::from_millis(8));
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1835,7 +1924,8 @@ fn render_attempt(
     adaptive: Option<crate::adaptive::Adaptive>,
     plan: Option<&crate::lightmix::GroupPlan>,
     attempt: &Attempt,
-) -> Result<GpuImage, String> {
+    progress: &mut ReferenceProgress,
+) -> Result<Option<GpuImage>, String> {
     // Buffers, dispatches and the denoiser cover the window; batch sizes follow the whole frame, so every pixel
     // accumulates its samples in the same groups as in a full render.
     let (w, h) = (win.w, win.h);
@@ -2118,6 +2208,13 @@ fn render_attempt(
     }
     let sc = sc_guard.as_ref().unwrap();
     let source_query = core && (sc.large_geometry || needs_source_query(cam.eye));
+    if dbg {
+        eprintln!(
+            "nb: Metal core={core} source_query={source_query} refittable={} lights={} selection={di}",
+            sc.refits.is_some(),
+            lights.len()
+        );
+    }
     let (as_opaque, as_transp) = match (sc.n_opaque == 0, !sc.has_transparent) {
         (false, false) => (&sc.accels[0], &sc.accels[1]),
         _ => (&sc.accels[0], &sc.accels[0]),
@@ -2159,6 +2256,7 @@ fn render_attempt(
         });
     }
     let acc_ref = acc_guard.as_ref().unwrap();
+    progress.restore(acc_ref, npx);
     let (acc_c, acc_a, acc_n) = (acc_ref.acc_c.clone(), acc_ref.acc_a.clone(), acc_ref.acc_n.clone());
 
     lap("upload", tp);
@@ -2230,10 +2328,6 @@ fn render_attempt(
     let adaptive_threshold = adaptive.map_or(0., |a| a.threshold);
     params.adaptive_threshold = adaptive_threshold;
     params.adaptive_min_spp = adaptive.map_or(0, |a| a.first_check());
-    let adaptive_gpu = adaptive.map(|_| AdaptiveGpu::new(g, npx)).transpose()?;
-    if adaptive_gpu.is_some() {
-        params.guide_mode |= 0x800;
-    }
     let textured =
         ctx.mats.iter().any(|m| m.maps.is_some()) || ctx.camera_background_map.is_some() || ctx.raster_fog.is_some();
     let texture_data = if textured {
@@ -2267,9 +2361,31 @@ fn render_attempt(
 
     let mut _wf_guard_hold = None;
     let profile_passes = use_wf && neoblender_ir::envvar::var_os("PROFILE_PASSES").is_some();
+    // WfState carries the original pixel index even when the physical
+    // path array shrinks. Volume, animation and LightMix are unchanged.
+    let compact = core
+        && use_wf
+        && !has_volume
+        && adaptive.is_some()
+        && neoblender_ir::envvar::var("CORE_PACK").as_deref() != Ok("0");
+    let adaptive_gpu = adaptive.map(|_| AdaptiveGpu::new(g, npx, compact)).transpose()?;
+    if adaptive_gpu.is_some() {
+        params.guide_mode |= 0x800;
+        if compact {
+            params.guide_mode |= 0x1000;
+        }
+    }
     let mut passes = Passes::new(attempt, dbg || profile_passes);
     let mut pass_labels = Vec::new();
     let batch;
+    let mut s0 = progress.start;
+    // Do not split a pass: reduction order must be independent of the
+    // checkpoint period and consistent between a crop and its full film.
+    let stop = if progress.stride == 0 {
+        spp
+    } else {
+        spp.min(s0.saturating_add(progress.stride))
+    };
     if use_wf {
         let wfc = g.wf_common()?;
         let wfs = g.wf_spec(
@@ -2286,7 +2402,7 @@ fn render_attempt(
         let film_batch = attempt.batch(wf_cap, film_npx, spp);
         let max_b = attempt.batch(wf_cap, npx, spp);
         batch = film_batch.max(max_b / film_batch * film_batch);
-        if batch > film_batch {
+        if compact || batch > film_batch {
             params.sample_group = film_batch;
         }
         let need_paths = npx * (batch as usize);
@@ -2336,10 +2452,27 @@ fn render_attempt(
                 cache_hit
             );
         }
-        let mut s0 = 0u32;
-        while s0 < spp {
+        let mut live = npx;
+        while s0 < stop {
             params.sample_start = s0;
-            params.sample_count = batch.min(adaptive.map_or(spp, |a| a.next_stop(s0, spp)) - s0);
+            // Keep the original film's reduction order and never cross a
+            // convergence check, even if two passes now fit in one dispatch.
+            // Spatial coherence matters more than compaction for a nearly full frame.
+            let packed = compact && live <= npx * 3 / 4;
+            let lanes = if packed { live } else { npx };
+            let rows = lanes.div_ceil(w as usize);
+            params.pad_g[0] = if packed { live as u32 } else { 0 };
+            let samples = if packed {
+                attempt.packed_batch(need_paths, live, spp, film_batch)
+            } else {
+                batch
+            };
+            params.sample_count = samples.min(adaptive.map_or(spp, |a| a.next_stop(s0, spp)) - s0);
+            debug_assert!(params.sample_count > 0 && lanes * params.sample_count as usize <= need_paths);
+            let mask =
+                adaptive_gpu
+                    .as_ref()
+                    .map_or(&acc_a, |a| if packed { a.indices.as_ref().unwrap() } else { &a.active });
             s0 += params.sample_count;
             let new_pass = || -> Result<_, String> {
                 let cb = g.queue.commandBuffer().ok_or("command buffer")?;
@@ -2400,10 +2533,10 @@ fn render_attempt(
                 enc.setBuffer_offset_atIndex(Some(&wf.ctrl), 0, 7);
                 enc.setBuffer_offset_atIndex(Some(&acc_c), 0, 8);
                 enc.setBuffer_offset_atIndex(Some(&acc_a), 0, 9);
-                enc.setBuffer_offset_atIndex(Some(adaptive_gpu.as_ref().map_or(&acc_a, |a| &a.active)), 0, 10);
+                enc.setBuffer_offset_atIndex(Some(mask), 0, 10);
             }
             let gx = (w as usize).div_ceil(8);
-            let gy = (h as usize).div_ceil(8);
+            let gy = rows.div_ceil(8);
             enc.dispatchThreadgroups_threadsPerThreadgroup(
                 MTLSize {
                     width: gx,
@@ -2561,11 +2694,12 @@ fn render_attempt(
                 enc.setBuffer_offset_atIndex(Some(&acc_a), 0, 3);
                 enc.setBuffer_offset_atIndex(Some(&acc_n), 0, 4);
                 enc.setBuffer_offset_atIndex(Some(adaptive_gpu.as_ref().map_or(&acc_c, |a| &a.half_sum)), 0, 5);
+                enc.setBuffer_offset_atIndex(Some(mask), 0, 6);
             }
             enc.dispatchThreads_threadsPerThreadgroup(
                 MTLSize {
                     width: w as usize,
-                    height: h as usize,
+                    height: rows,
                     depth: 1,
                 },
                 MTLSize {
@@ -2582,7 +2716,7 @@ fn render_attempt(
             }
             if let Some(a) = adaptive.filter(|a| s0 < spp && a.is_check(s0)) {
                 debug_assert!(a.threshold > 0.);
-                let (cb, any) = adaptive_gpu
+                let (cb, active_count) = adaptive_gpu
                     .as_ref()
                     .unwrap()
                     .check(g, &params, &acc_c, &acc_a, attempt)?;
@@ -2590,7 +2724,8 @@ fn render_attempt(
                 if profile_passes {
                     pass_labels.push(0usize);
                 }
-                if !any {
+                live = active_count;
+                if live == 0 {
                     break;
                 }
             }
@@ -2627,8 +2762,7 @@ fn render_attempt(
         // 8x8 pixel tiles: each 32-wide SIMD group covers a compact 8x4 block, so camera rays and first hits
         // stay coherent (6% faster than 32x8 rows on the showcase scenes).
         let (tg_w, tg_h) = (8usize, 8usize);
-        let mut s0 = 0u32;
-        while s0 < spp {
+        while s0 < stop {
             params.sample_start = s0;
             params.sample_count = batch.min(adaptive.map_or(spp, |a| a.next_stop(s0, spp)) - s0);
             s0 += params.sample_count;
@@ -2703,16 +2837,22 @@ fn render_attempt(
             cb.commit();
             passes.submitted(cb)?;
             if adaptive.is_some_and(|a| s0 < spp && a.is_check(s0)) {
-                let (cb, any) = adaptive_gpu
+                let (cb, active_count) = adaptive_gpu
                     .as_ref()
                     .unwrap()
                     .check(g, &params, &acc_c, &acc_a, attempt)?;
                 passes.submitted(cb)?;
-                if !any {
+                if active_count == 0 {
                     break;
                 }
             }
         }
+    }
+    if progress.stride != 0 && s0 < spp {
+        passes.finish()?;
+        progress.save(acc_ref, npx, s0);
+        *resident = sc_guard;
+        return Ok(None);
     }
     let has_guides = !textured && needs_ideal_guides(&mats) && guide_mode() != 1;
     if has_guides {
@@ -2892,7 +3032,7 @@ fn render_attempt(
         lap("readback", tp);
     }
     *resident = sc_guard;
-    Ok(out)
+    Ok(Some(out))
 }
 
 /// Output of a single incremental animation frame rendered on Metal GPU.
@@ -2945,21 +3085,35 @@ pub(crate) struct DeferredRgbaFrame {
 
 unsafe impl Send for DeferredRgbaFrame {}
 
+fn wait_anim_command(cb: &ProtocolObject<dyn MTLCommandBuffer>, stage: &str) -> Result<(), String> {
+    cb.waitUntilCompleted();
+    if cb.status() != MTLCommandBufferStatus::Completed {
+        let msg = cb
+            .error()
+            .map(|e| e.localizedDescription().to_string())
+            .unwrap_or_default();
+        return Err(format!("Metal animation {stage} failed: {msg}"));
+    }
+    Ok(())
+}
+
+fn wait_anim_trace(
+    cbs: &[Retained<ProtocolObject<dyn MTLCommandBuffer>>],
+    pending_as: &Option<(Retained<ProtocolObject<dyn MTLCommandBuffer>>, bool)>,
+) -> Result<(), String> {
+    if let Some((cb, _)) = pending_as {
+        wait_anim_command(cb, "build/refit")?;
+    }
+    for cb in cbs {
+        wait_anim_command(cb, "trace")?;
+    }
+    Ok(())
+}
+
 impl DeferredRgbaFrame {
     fn wait_all(&mut self) -> Result<&[u8], String> {
         let start = std::time::Instant::now();
-        if let Some(last) = self.cbs.last() {
-            last.waitUntilCompleted();
-        }
-        for cb in self.cbs.iter().chain(self.pending_as.iter().map(|p| &p.0)) {
-            if cb.status() == MTLCommandBufferStatus::Error {
-                let msg = cb
-                    .error()
-                    .map(|e| e.localizedDescription().to_string())
-                    .unwrap_or_default();
-                return Err(format!("Metal animation render failed: {msg}"));
-            }
-        }
+        wait_anim_trace(&self.cbs, &self.pending_as)?;
         let trace_end = self.cbs.last().map_or(0.0, |cb| cb.GPUEndTime());
         let mut local = GpuAnimProfile::default();
         profile_trace_commands(&mut local, &self.cbs, self.pending_as.take());
@@ -2971,10 +3125,7 @@ impl DeferredRgbaFrame {
                 local.denoise_intervals.push(interval);
             }
         } else if let Some(cb) = self.post_cb.take() {
-            cb.waitUntilCompleted();
-            if cb.status() == MTLCommandBufferStatus::Error {
-                return Err("Metal zero-copy postprocess failed".into());
-            }
+            wait_anim_command(&cb, "zero-copy postprocess")?;
             local.denoise_gpu_ms += gpu_elapsed(std::slice::from_ref(&cb), trace_end);
         }
         local.deferred_wait_ms = start.elapsed().as_secs_f64() * 1e3;
@@ -3029,8 +3180,8 @@ impl Drop for DeferredRgbaFrame {
         if let Some(cb) = self.post_cb.take() {
             cb.waitUntilCompleted();
         }
-        if let Some(last) = self.cbs.last() {
-            last.waitUntilCompleted();
+        for cb in &self.cbs {
+            cb.waitUntilCompleted();
         }
         if let Some(buf) = self.rgba.take() {
             if let Ok(mut pool) = self.rgba_pool.lock() {
@@ -3059,8 +3210,8 @@ impl std::ops::DerefMut for TraceCommands {
 }
 impl Drop for TraceCommands {
     fn drop(&mut self) {
-        if let Some(last) = self.0.last() {
-            last.waitUntilCompleted();
+        for cb in &self.0 {
+            cb.waitUntilCompleted();
         }
     }
 }
@@ -3083,18 +3234,7 @@ unsafe impl Send for DeferredGpuFrame {}
 
 impl DeferredGpuFrame {
     fn wait_trace(&self) -> Result<(), String> {
-        if let Some(last) = self.cbs.last() {
-            last.waitUntilCompleted();
-        }
-        for cb in self.cbs.iter().chain(self.pending_as.iter().map(|p| &p.0)) {
-            if cb.status() == MTLCommandBufferStatus::Error {
-                let msg = cb
-                    .error()
-                    .map(|e| e.localizedDescription().to_string())
-                    .unwrap_or_default();
-                return Err(format!("Metal animation render failed: {msg}"));
-            }
-        }
+        wait_anim_trace(&self.cbs, &self.pending_as)?;
         Ok(())
     }
 
@@ -3104,23 +3244,18 @@ impl DeferredGpuFrame {
         let trace_end = self.cbs.last().map_or(0.0, |cb| cb.GPUEndTime());
         let mut local = GpuAnimProfile::default();
         profile_trace_commands(&mut local, &self.cbs, self.pending_as.take());
-        let denoised = self.nn.take().and_then(|p| {
+        let denoised = if let Some(p) = self.nn.take() {
             let separate = p.separate_queue;
-            match p.wait_profiled(trace_end) {
-                Ok((v, gpu, read, interval)) => {
-                    local.denoise_gpu_ms += gpu;
-                    local.readback_cpu_ms += read;
-                    if separate {
-                        local.denoise_intervals.push(interval);
-                    }
-                    Some(v)
-                }
-                Err(e) => {
-                    crate::metal_nn::warn_once(&e);
-                    None
-                }
+            let (v, gpu, read, interval) = p.wait_profiled(trace_end)?;
+            local.denoise_gpu_ms += gpu;
+            local.readback_cpu_ms += read;
+            if separate {
+                local.denoise_intervals.push(interval);
             }
-        });
+            Some(v)
+        } else {
+            None
+        };
         // wait_profiled also copied the denoised pixels. Account for those
         // once under readback, separately from command completion.
         local.deferred_wait_ms = (start.elapsed().as_secs_f64() * 1e3 - local.readback_cpu_ms).max(0.0);
@@ -3145,8 +3280,8 @@ impl Drop for DeferredGpuFrame {
         // An early video error may drop an unread frame. Wait before returning
         // buffers to the caches (explicit cross-queue lifetime boundary).
         drop(self.nn.take());
-        if let Some(last) = self.cbs.last() {
-            last.waitUntilCompleted();
+        for cb in &self.cbs {
+            cb.waitUntilCompleted();
         }
     }
 }
@@ -3548,7 +3683,7 @@ impl GpuAnimSession {
             }
             ae.endEncoding();
             cb.commit();
-            cb.waitUntilCompleted();
+            wait_anim_command(&cb, "initial build")?;
             initial_build_ms = gpu_elapsed(std::slice::from_ref(&cb), 0.0);
         }
 
@@ -3732,7 +3867,7 @@ impl GpuAnimSession {
         // reading shared scene/AS buffers. Other slots can already run.
         if let Some(last) = self.last_trace.take() {
             let start = std::time::Instant::now();
-            last.waitUntilCompleted();
+            wait_anim_command(&last, "previous slot")?;
             self.profile.slot_wait_ms += start.elapsed().as_secs_f64() * 1e3;
         }
         if dirty_ranges.is_empty() {
@@ -4323,6 +4458,7 @@ impl GpuAnimSession {
                     enc.setBuffer_offset_atIndex(Some(&acc_a), 0, 3);
                     enc.setBuffer_offset_atIndex(Some(&acc_n), 0, 4);
                     enc.setBuffer_offset_atIndex(Some(&acc_c), 0, 5);
+                    enc.setBuffer_offset_atIndex(Some(&acc_a), 0, 6);
                 }
                 enc.dispatchThreads_threadsPerThreadgroup(
                     MTLSize {
@@ -4430,9 +4566,7 @@ impl GpuAnimSession {
 
         if !finalize {
             // Let the GPU pipeline the next sub-step refit + trace on the same queue; wait before mutating shared buffers.
-            if let Some(last) = cbs.last() {
-                last.waitUntilCompleted();
-            }
+            wait_anim_trace(&cbs, &self.pending_as)?;
             self.profile_trace(&cbs);
             return Ok(None);
         }
@@ -4682,7 +4816,7 @@ impl GpuAnimSession {
             }
             cb_hist.commit();
             if neoblender_ir::envvar::var_os("HISTORY_STATS").is_some() {
-                cb_hist.waitUntilCompleted();
+                wait_anim_command(&cb_hist, "history")?;
                 let n_ref = unsafe { *(hist.refine_ctrl.contents().as_ptr() as *const u32) };
                 eprintln!(
                     "nb: history_merge frame={} has_prev={} refine={}/{} ({:.1}%)",
@@ -5010,12 +5144,15 @@ impl GpuAnimSession {
                 let signal = g.queue.commandBuffer().ok_or("animation signal command")?;
                 signal.encodeSignalEvent_value(event, self.event_value);
                 signal.commit();
+                // A failed signal must never leave a consumer blocked in a
+                // different queue. The next trace can still overlap this NN.
+                wait_anim_command(&signal, "signal")?;
                 Some((&**event, self.event_value))
             } else {
                 None
             };
-            let raw_cbs = std::mem::take(&mut cbs.0);
-            self.last_trace = raw_cbs.last().cloned();
+            // Keep the trace guard alive through all fallible post encoding.
+            self.last_trace = cbs.last().cloned();
             let post_hw: f32 = neoblender_ir::envvar::var("POST_HIST_WEIGHT")
                 .ok()
                 .and_then(|v| v.parse::<f32>().ok())
@@ -5069,7 +5206,7 @@ impl GpuAnimSession {
                 (None, Some(cb))
             };
             return Ok(Some(PendingGpuFrame::Rgba(Box::new(DeferredRgbaFrame {
-                cbs: raw_cbs,
+                cbs: std::mem::take(&mut cbs.0),
                 pending_as: self.pending_as.take(),
                 nn: nn_pending,
                 post_cb,
@@ -5111,6 +5248,7 @@ impl GpuAnimSession {
                     let signal = g.queue.commandBuffer().ok_or("animation signal command")?;
                     signal.encodeSignalEvent_value(event, self.event_value);
                     signal.commit();
+                    wait_anim_command(&signal, "signal")?;
                     Some((&**event, self.event_value))
                 } else {
                     None
@@ -5130,8 +5268,8 @@ impl GpuAnimSession {
                         // allocate a second queue/event or private NN plan.
                         // The regular queue submission is behind the trace.
                         crate::metal_nn::warn_once(&e);
-                        let nn = crate::metal_nn::submit(w as usize, h as usize, &inputs)?;
                         pending.wait_trace()?;
+                        let nn = crate::metal_nn::submit(w as usize, h as usize, &inputs)?;
                         let trace_end = pending.cbs.last().map_or(0.0, |cb| cb.GPUEndTime());
                         let (v, gpu_ms, read_ms, _) = nn.wait_profiled(trace_end)?;
                         let mut deferred = pending.finish()?;
@@ -5144,7 +5282,10 @@ impl GpuAnimSession {
             }
             return Ok(Some(PendingGpuFrame::InFlight(Box::new(pending))));
         }
-        let pending = if denoise && w >= 4 && h >= 4 {
+        wait_anim_trace(&cbs, &self.pending_as)?;
+        let trace_end = cbs.iter().map(|cb| cb.GPUEndTime()).fold(0.0, f64::max);
+        self.profile_trace(&cbs);
+        let denoised_opt = if denoise && w >= 4 && h >= 4 {
             let inputs = crate::metal_nn::Inputs {
                 color: &acc_c,
                 albedo: &acc_a,
@@ -5153,24 +5294,14 @@ impl GpuAnimSession {
                 inv,
                 scale: None,
             };
-            crate::metal_nn::submit(w as usize, h as usize, &inputs)
-                .map_err(|e| crate::metal_nn::warn_once(&e))
-                .ok()
+            let pending = crate::metal_nn::submit(w as usize, h as usize, &inputs)?;
+            let (v, gpu_ms, read_ms, _) = pending.wait_profiled(trace_end)?;
+            self.profile.denoise_gpu_ms += gpu_ms;
+            self.profile.readback_cpu_ms += read_ms;
+            Some(v)
         } else {
             None
         };
-        if let Some(last) = cbs.last() {
-            last.waitUntilCompleted();
-        }
-        let trace_end = cbs.iter().map(|cb| cb.GPUEndTime()).fold(0.0, f64::max);
-        self.profile_trace(&cbs);
-        let denoised_opt = pending.and_then(|p| {
-            p.wait_profiled(trace_end).ok().map(|(v, gpu_ms, read_ms, _)| {
-                self.profile.denoise_gpu_ms += gpu_ms;
-                self.profile.readback_cpu_ms += read_ms;
-                v
-            })
-        });
 
         let read_start = std::time::Instant::now();
         let out = read_anim_acc(acc_ref, npx, inv, need_temporal_aovs, denoised_opt);

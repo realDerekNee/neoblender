@@ -47,8 +47,17 @@ def retry(fn, what, tries=3):
             time.sleep(10)
 
 
+def metal_run(*args):
+    """Reject a fallback, a recovered timing or a stale benchmark executable."""
+    text = nv.sh(*args)
+    rows = nv.jsonl(text)
+    if not rows or any(r.get("device") != "metal" for r in rows) or "nb: Metal retry " in text:
+        raise RuntimeError("unclean Metal sample, retrying " + text[-220:])
+    return text
+
+
 def nb_env(env, den, adaptive="0"):
-    e = dict(env, NB_ADAPTIVE=adaptive)
+    e = dict(env, NB_ADAPTIVE=adaptive, BENCH_DEVICE="gpu", BENCH_REQUIRE_GPU="1")
     e.pop("HB_DENOISER", None)
     e.pop("NB_DENOISER", None)
     if den != "auto":
@@ -115,9 +124,12 @@ def main():
             save()
     if "nbref" in stages:
         for s in scenes:
-            if res.get(s, {}).get("nbref", {}).get("spp") == a.ref_spp and "redo" not in stages:
+            prior = res.get(s, {}).get("nbref", {})
+            if (prior.get("spp") == a.ref_spp and prior.get("device") == "metal" and
+                    prior.get("w") == W and prior.get("h") == H and not prior.get("denoise")
+                    and prior.get("png") and Path(prior["png"]).is_file() and "redo" not in stages):
                 continue
-            txt = retry(lambda: nv.sh([GB, "still", STILLS[s], W, H, a.ref_spp, 1, out / "nbref"],
+            txt = retry(lambda: metal_run([GB, "still", STILLS[s], W, H, a.ref_spp, 1, out / "nbref"],
                                       dict(nb_env(env, "auto"), DENOISE="0")), f"nbref {s}")
             res.setdefault(s, {})["nbref"] = nv.jsonl(txt)[0]
             print("nbref", s, round(res[s]["nbref"]["first_ms"]), flush=True)
@@ -127,7 +139,7 @@ def main():
             key = f"nb_{den}"
             (out / key).mkdir(exist_ok=True)
             for s in scenes:
-                txt = retry(lambda: nv.sh([GB, "still", STILLS[s], W, H, a.nb_spp, a.runs, out / key],
+                txt = retry(lambda: metal_run([GB, "still", STILLS[s], W, H, a.nb_spp, a.runs, out / key],
                                           nb_env(env, den)), f"{key} {s}")
                 res.setdefault(s, {})[key] = nv.jsonl(txt)
                 print(key, s, [round(r["warm_ms"], 1) for r in res[s][key]], flush=True)
@@ -138,7 +150,7 @@ def main():
                 key = f"nb_{den}_a{thr}"
                 (out / key).mkdir(exist_ok=True)
                 for s in scenes:
-                    txt = retry(lambda: nv.sh([GB, "still", STILLS[s], W, H, a.nb_adapt_spp, a.runs, out / key],
+                    txt = retry(lambda: metal_run([GB, "still", STILLS[s], W, H, a.nb_adapt_spp, a.runs, out / key],
                                               nb_env(env, den, thr)), f"{key} {s}")
                     res.setdefault(s, {})[key] = nv.jsonl(txt)
                     print(key, s, [round(r["warm_ms"], 1) for r in res[s][key]], flush=True)

@@ -299,7 +299,7 @@ fn spawn_gpu_build(key: Key) {
                 let aux = key.4.then_some(&zero[..]);
                 let nrm = key.5.then_some(&zero[..]);
                 // The first execute compiles the kernels; do it here, not in a render.
-                let _ = unsafe { run(&mut d, key, &zero, aux, nrm) };
+                let _ = unsafe { run(&mut d, false, key, &zero, aux, nrm) };
             }
         }
         if let Ok(mut b) = BUILDING.lock() {
@@ -323,8 +323,44 @@ struct Plan {
     output: Handle,
     /// prefilters (Accurate mode) first, main filter last
     filters: Vec<Handle>,
+    // Only for repeated light edits. The two device buffers then contain
+    // the in-place prefilter outputs for exactly these original guides.
+    guides: Option<GuideInputs>,
 }
 unsafe impl Send for Plan {}
+
+struct GuideInputs {
+    albedo: Vec<[f32; 3]>,
+    normal: Vec<[f32; 3]>,
+}
+
+impl GuideInputs {
+    fn matches(&self, albedo: &[[f32; 3]], normal: &[[f32; 3]]) -> bool {
+        let same = |a: &[[f32; 3]], b: &[[f32; 3]]| {
+            a.len() == b.len()
+                && a.iter()
+                    .flatten()
+                    .zip(b.iter().flatten())
+                    .all(|(x, y)| x.to_bits() == y.to_bits())
+        };
+        same(&self.albedo, albedo) && same(&self.normal, normal)
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn exact_relight_guides_only() {
+    let a = [[0., 0.5, 0.25]];
+    let b = [[0., 1., 0.]];
+    let stored = GuideInputs {
+        albedo: a.to_vec(),
+        normal: b.to_vec(),
+    };
+    assert!(stored.matches(&a, &b));
+    assert!(!stored.matches(&a, &[]));
+    assert!(!stored.matches(&a, &[[-0., 1., 0.]]));
+    assert!(!stored.matches(&[[0., 0.5, f32::from_bits(0.25f32.to_bits() + 1)]], &b));
+}
 
 impl Plan {
     unsafe fn release(self, api: &Api) {
@@ -356,6 +392,7 @@ impl Plan {
             normal: None,
             output: std::ptr::null_mut(),
             filters: Vec::new(),
+            guides: None,
         };
         let ok = (|| {
             plan.output = new_buf()?;
@@ -453,6 +490,7 @@ const MAX_PLANS: usize = 3;
 /// Run `key` on device `d`, building (and caching) its plan if needed.
 unsafe fn run(
     d: &mut Device,
+    edit: bool,
     key: Key,
     color: &[[f32; 3]],
     albedo: Option<&[[f32; 3]]>,
@@ -478,20 +516,40 @@ unsafe fn run(
             );
         }
     }
-    let plan = d.plans.last()?;
+    // Retain at most one guide pair per device, up to 24 MiB. Never
+    // assume HdrFrame is immutable, and never key one by address.
+    let inputs = albedo
+        .zip(normal)
+        .filter(|_| edit && key.3 && key.0 * key.1 <= 1_048_576);
+    let (plan, other) = d.plans.split_last_mut()?;
+    if inputs.is_some() {
+        for p in other {
+            p.guides = None;
+        }
+    }
     let t = std::time::Instant::now();
     let write = |b: Handle, v: &[[f32; 3]]| {
         let (p, len) = as_bytes(v);
         (api.oidnWriteBuffer)(b, 0, len, p);
     };
     write(plan.color, color);
-    if let (Some(b), Some(a)) = (plan.albedo, albedo) {
-        write(b, a);
+    let reuse = inputs.is_some_and(|(a, n)| plan.guides.as_ref().is_some_and(|g| g.matches(a, n)));
+    if !reuse {
+        plan.guides = inputs.map(|(a, n)| GuideInputs {
+            albedo: a.to_vec(),
+            normal: n.to_vec(),
+        });
+        if let (Some(b), Some(a)) = (plan.albedo, albedo) {
+            write(b, a);
+        }
+        if let (Some(b), Some(nm)) = (plan.normal, normal) {
+            write(b, nm);
+        }
     }
-    if let (Some(b), Some(nm)) = (plan.normal, normal) {
-        write(b, nm);
-    }
-    for &f in &plan.filters {
+    // Always execute the colour filter. A device error below evicts the
+    // entire plan, including any newly cached guide inputs.
+    let first = if reuse { plan.filters.len() - 1 } else { 0 };
+    for &f in &plan.filters[first..] {
         (api.oidnExecuteFilter)(f);
     }
     let n = key.0 * key.1;
@@ -599,10 +657,12 @@ pub(crate) fn denoise_scaled(
     use crate::pathtracer::OidnDevice;
     // Interactive sessions reuse a fixed-size image. Compile its quality
     // filter once, without changing the device of any other request.
-    if policy == OidnDevice::PreferMetal && neoblender_ir::envvar::var_os("OIDN_DEVICE").is_none() {
+    if matches!(policy, OidnDevice::Edit | OidnDevice::PreferMetal)
+        && neoblender_ir::envvar::var_os("OIDN_DEVICE").is_none()
+    {
         if let Some(gd) = gpu_device() {
             if let Ok(mut g) = gd.lock() {
-                if let Some(out) = unsafe { run(&mut g, key, color, albedo, normal) } {
+                if let Some(out) = unsafe { run(&mut g, policy == OidnDevice::Edit, key, color, albedo, normal) } {
                     return Some((out, "metal"));
                 }
             }
@@ -615,7 +675,7 @@ pub(crate) fn denoise_scaled(
             // Busy = a background build is running: do not wait for it.
             if let Ok(mut g) = gd.try_lock() {
                 if g.plans.iter().any(|p| p.key == key) {
-                    if let Some(out) = unsafe { run(&mut g, key, color, albedo, normal) } {
+                    if let Some(out) = unsafe { run(&mut g, false, key, color, albedo, normal) } {
                         return Some((out, "metal"));
                     }
                 } else {
@@ -627,5 +687,5 @@ pub(crate) fn denoise_scaled(
     }
     let mut d = primary.lock().ok()?;
     let kind = d.kind;
-    unsafe { run(&mut d, key, color, albedo, normal) }.map(|v| (v, kind))
+    unsafe { run(&mut d, false, key, color, albedo, normal) }.map(|v| (v, kind))
 }

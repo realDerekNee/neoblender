@@ -682,7 +682,7 @@ impl Net {
                 );
             }
             blit.endEncoding();
-            plan.fresh = false;
+            // Only a successfully completed command establishes zero borders.
         }
         let profile = neoblender_ir::envvar::var_os("NN_PROFILE").map(|_| std::cell::RefCell::new(Vec::new()));
         let enc = Enc {
@@ -916,7 +916,9 @@ pub(crate) fn denoise_scaled(
     };
     net.encode(&cb, plan, &inputs)?;
     cb.commit();
-    let gpu_ms = check(&cb)?;
+    let result = check(&cb);
+    plan.fresh = result.is_err();
+    let gpu_ms = result?;
     Ok((read_rgb(&plan.out, n), gpu_ms, read_scale(plan)))
 }
 
@@ -939,6 +941,15 @@ pub(crate) struct Pending {
     plans: Plans,
     cb: Retained<CmdBuf>,
     n: usize,
+}
+
+impl Drop for Pending {
+    fn drop(&mut self) {
+        // An error in a preceding operation can drop the plan before
+        // wait_profiled. Never give another caller an in-flight plan.
+        self.cb.waitUntilCompleted();
+        self.plans.last_mut().unwrap().fresh = self.cb.status() != MTLCommandBufferStatus::Completed;
+    }
 }
 
 impl Pending {
@@ -1107,9 +1118,13 @@ impl AnimPending {
 
 impl Drop for AnimPending {
     fn drop(&mut self) {
-        if let Some(plan) = self.plan.take() {
+        if let Some(mut plan) = self.plan.take() {
             // Also safe on cancellation/early channel close.
             self.cb.waitUntilCompleted();
+            if self.cb.status() != MTLCommandBufferStatus::Completed {
+                return;
+            }
+            plan.fresh = false;
             if let Ok(mut cache) = self.net.anim_plans.lock() {
                 while !cache.is_empty()
                     && (cache.len() >= 2 || cache.iter().map(|p| p.bytes).sum::<usize>() + plan.bytes > MAX_PLAN_BYTES)

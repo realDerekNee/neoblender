@@ -67,7 +67,17 @@ fn main() {
                 let mut stats = None;
                 for i in 0..runs.max(1) {
                     let t = Instant::now();
-                    let (im, st) = neoblender_render::render_pathtrace_with_stats(scene, &ev, &opts);
+                    let (im, st) = if device == neoblender_render::RenderDevice::Gpu
+                        && (std::env::var("BENCH_REQUIRE_GPU").as_deref() == Ok("1")
+                            || (cfg!(target_os = "macos") && spp >= 1024 && neoblender_render::renderer_core_enabled()))
+                    {
+                        neoblender_render::render_pathtrace_gpu_only(scene, &ev, &opts).unwrap_or_else(|e| {
+                            eprintln!("GPU benchmark failed before CPU fallback ({e})");
+                            std::process::exit(1);
+                        })
+                    } else {
+                        neoblender_render::render_pathtrace_with_stats(scene, &ev, &opts)
+                    };
                     let ms = t.elapsed().as_secs_f64() * 1e3;
                     if i == 0 {
                         first = ms;
