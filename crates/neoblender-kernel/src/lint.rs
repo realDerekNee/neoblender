@@ -90,6 +90,10 @@ pub fn analyze_scene_lint(scene: &Scene, check_temporal: bool, aspect: f64) -> L
         }
         if let Some(area) = z_fight_area(scene, &f0, &c.a, &c.b, meters(u, 0.0001)) {
             let a2 = area * to_m * to_m;
+            // Below 1 mm² it is a sliver along a seam, not a face that flickers.
+            if a2 < 1e-6 {
+                continue;
+            }
             report.warnings.push(format!(
                 "Z_FIGHT[{} ~ {}]: {:.1} mm2 of flush, same-facing faces with different materials (renders as speckle); offset one by ~0.2 mm or give both one material",
                 c.a,
@@ -200,7 +204,11 @@ fn z_fight_area(scene: &Scene, frame: &EvaluatedFrame, ida: &str, idb: &str, tol
 
 /// Overlap area of two coplanar triangles with unit normal `n` (Sutherland-Hodgman in the plane).
 fn coplanar_overlap(a: &[Vec3; 3], b: &[Vec3; 3], n: Vec3) -> f64 {
-    let ref_axis = if n.x.abs() < 0.9 { Vec3::new(1.0, 0.0, 0.0) } else { Vec3::new(0.0, 1.0, 0.0) };
+    let ref_axis = if n.x.abs() < 0.9 {
+        Vec3::new(1.0, 0.0, 0.0)
+    } else {
+        Vec3::new(0.0, 1.0, 0.0)
+    };
     let u = n.cross(ref_axis).normalized();
     let v = n.cross(u);
     let to2 = |p: Vec3| ((p - a[0]).dot(u), (p - a[0]).dot(v));
@@ -251,7 +259,13 @@ fn coplanar_overlap(a: &[Vec3; 3], b: &[Vec3; 3], n: Vec3) -> f64 {
 fn camera_inside(scene: &Scene, frame: &EvaluatedFrame) -> Option<String> {
     let eye = Vec3::from_array(frame.camera_pos);
     for (id, bb) in &frame.object_aabb {
-        if !(eye.x >= bb.min.x && eye.x <= bb.max.x && eye.y >= bb.min.y && eye.y <= bb.max.y && eye.z >= bb.min.z && eye.z <= bb.max.z) {
+        if !(eye.x >= bb.min.x
+            && eye.x <= bb.max.x
+            && eye.y >= bb.min.y
+            && eye.y <= bb.max.y
+            && eye.z >= bb.min.z
+            && eye.z <= bb.max.z)
+        {
             continue;
         }
         let obj = scene.objects.get(id)?;

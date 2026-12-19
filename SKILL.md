@@ -70,11 +70,14 @@ neoblender eval out/shot.nb --pathtrace out/final.png -W 1920 -H 1080 --quality 
    in one call (about 0.2 s for five 480x270 drafts) and names them left to right: pick one.
 2. Edit with `--quality draft` (4 spp, denoised), deliver with `--quality final` (128 spp,
    adaptive). MCP: `nb_render` `quality`.
-3. Presets: `hero_dark` (product on black, glossy black floor, strip-lit edges), `hero_light`
-   (white seamless sweep, soft top light, true colour), `float_light` (subject floating over
-   its soft shadow), `glass_dark` (glass and liquids: black velvet, back strips outline every
-   edge), `cinematic` (warm hard key, cold rim, dark floor, film look).
-4. Adjust instead of re-lighting: `angle=(az, elev)`, `lens=` mm, `fill=`, `side="left"`,
+3. Presets: `hero_dark` (product on black, glossy black floor, scrim gradients on faces,
+   strip-lit edges), `hero_light` (white seamless sweep, top light with a soft contact shadow,
+   true colour), `float_light` (subject floating over its soft shadow), `glass_dark` (glass and
+   liquids on black velvet: back strips outline every edge, a panel behind lights the liquid),
+   `cinematic` (warm hard key, cold rim, a pool of light behind, film look).
+4. Adjust instead of re-lighting: `angle=(az, elev)`, `lens=` mm, `fill=` (how much of the
+   frame the subject's outline spans: 1 = edge to edge, above 1 crops like a product hero),
+   `aspect="4:5"` (frame for that picture shape; default 16:9), `side="left"`,
    `key=` stops on every light, `color=#rrggbb` backdrop, `backdrop="cyc"|"floor"|"none"`,
    `fstop=` or `dof=` (pixels of blur allowed on the subject; small real products stay sharp,
    so depth of field is usually off), `look="cinema"|"none"`, `bloom=`, `view=`, `exposure=`,

@@ -605,7 +605,8 @@ fn cyc_mesh(
     }
     prof.push((wall, height));
     let origin = Vec3::new(center.x, center.y, floor_z);
-    let to3 = |(ps, pz): (f64, f64), side: f64| (origin + back * ps + right * (side * half_w) + Vec3::Z * pz).to_array();
+    let to3 =
+        |(ps, pz): (f64, f64), side: f64| (origin + back * ps + right * (side * half_w) + Vec3::Z * pz).to_array();
     // A closed slab: the profile, and the same profile pushed `thick` away from the subject (down under the floor,
     // back behind the wall), swept across the width and capped at both ends, so lint and export checks see a solid.
     let thick = 0.02 * radius;
@@ -746,7 +747,16 @@ mod tests {
 
     #[test]
     fn cyc_faces_the_camera_and_floor_faces_up() {
-        let m = cyc_mesh(Vec3::ZERO, Vec3::new(0.0, -1.0, 0.0), Vec3::new(1.0, 0.0, 0.0), 0.0, 1.0, 3.0, 8.0, 0.2);
+        let m = cyc_mesh(
+            Vec3::ZERO,
+            Vec3::new(0.0, -1.0, 0.0),
+            Vec3::new(1.0, 0.0, 0.0),
+            0.0,
+            1.0,
+            3.0,
+            8.0,
+            0.2,
+        );
         let face = |t: usize| {
             let [a, b, c] = m.indices[t].map(|i| Vec3::from_array(m.positions[i as usize]));
             (b - a).cross(c - a).normalized()
