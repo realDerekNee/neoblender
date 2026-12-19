@@ -152,11 +152,17 @@ impl Options {
             "sprint4" => 80,
             "sprint5" => 81,
             "sprint6" => 82,
+            "queue1" => 83,
+            "queue2" => 84,
+            "queue3" => 85,
+            "queue4" => 86,
+            "queue5" => 87,
+            "queue6" => 88,
             "protect" => 26,
             "guard" => 27,
             _ => 0,
         };
-        if radius > MIXED_SLOTS / 2 && !(60..=82).contains(&scheme) {
+        if radius > MIXED_SLOTS / 2 && !(60..=88).contains(&scheme) {
             return Err("extended radius requires single-site routing".into());
         }
         let mode = match mode {
@@ -189,10 +195,11 @@ impl Options {
             "facet" | "mesh" | "tile" | "span" => (SPARSE & !FINE) | TWO_PATHS | ANGULAR_EXTENT,
             "span3" => (SPARSE & !FINE) | LEAN | ANGULAR_EXTENT,
             "steady" | "bank" => (SPARSE & !FINE) | LEAN,
-            "sprint1" | "sprint2" | "sprint3" | "sprint4" | "sprint5" | "sprint6" | "compact1" | "compact2"
-            | "compact3" | "compact4" | "compact5" | "compact6" | "rate1" | "rate2" | "rate3" | "rate4" | "rate5"
-            | "pivot1" | "pivot2" | "pivot3" | "pivot4" | "pivot5" | "pivot6" | "sail" | "keel" | "foil" | "wake"
-            | "broadside" | "cycle" | "net" | "quasi" | "braid" | "anchor" => (SPARSE & !FINE) | TWO_PATHS,
+            "queue1" | "queue2" | "queue3" | "queue4" | "queue5" | "queue6" | "sprint1" | "sprint2" | "sprint3"
+            | "sprint4" | "sprint5" | "sprint6" | "compact1" | "compact2" | "compact3" | "compact4" | "compact5"
+            | "compact6" | "rate1" | "rate2" | "rate3" | "rate4" | "rate5" | "pivot1" | "pivot2" | "pivot3"
+            | "pivot4" | "pivot5" | "pivot6" | "sail" | "keel" | "foil" | "wake" | "broadside" | "cycle" | "net"
+            | "quasi" | "braid" | "anchor" => (SPARSE & !FINE) | TWO_PATHS,
             "multi" | "audit" => SPARSE | THIRD_LAYER,
             "response" => SPARSE | THIRD_LAYER | MATERIAL_RESPONSE,
             "tangent" => SPARSE | CLIP_TRIANGLE | LOCAL_TANGENT,
@@ -715,6 +722,7 @@ mod tests {
             ("rate5", 70),
             ("compact6", 76),
             ("sprint6", 82),
+            ("queue6", 88),
             ("even128", 58),
         ] {
             let options = Options::parse(&format!("10,{name}"), 4).unwrap();
@@ -724,6 +732,39 @@ mod tests {
             assert!(options.mode & COMPACT != 0);
             assert_eq!(options.mode & FINE != 0, scheme == 1);
         }
+    }
+
+    #[test]
+    fn single_site_workgroups_cover_each_quadrant_once() {
+        // Mirror the Metal gather dispatch. Every 8x8 group owns a
+        // stratum, and every 16x16 tile of the high-res film is complete.
+        let mut seen = [false; 256];
+        for lane in 0..256 {
+            let route = |x: usize| 2 * (x & 7) + ((x >> 3) & 1);
+            let x = route(lane % 16);
+            let y = route(lane / 16);
+            let dest = y * 16 + x;
+            assert_eq!((x % 2, y % 2), ((lane % 16) / 8, lane / 128));
+            assert!(!seen[dest]);
+            seen[dest] = true;
+        }
+        assert!(seen.into_iter().all(|v| v));
+    }
+
+    #[test]
+    fn all_queue_variants_keep_the_same_sensor_and_layer_bindings() {
+        let expected = Options::parse("10,sail",4).unwrap().mode;
+        for (family, first) in [("compact",71),("sprint",77),("queue",83)] {
+            for index in 0..6 {
+                let spec=format!("16,{family}{}",index+1);
+                let options=Options::parse(&spec,4).unwrap();
+                assert_eq!(options.scheme,first+index);
+                assert_eq!(options.mode,expected);
+                assert_eq!(options.radius,16);
+            }
+        }
+        assert!(Options::parse("16,sail",4).is_err());
+        assert!(Options::parse("17,queue1",4).is_err());
     }
 
     #[test]

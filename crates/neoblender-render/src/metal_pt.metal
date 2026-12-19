@@ -4712,10 +4712,18 @@ kernel void transport_bins(constant Params &P [[buffer(1)]],
                 // Four-corner disagreement always keeps full coverage.
                 uint angular=bin;
                 if(!edge && bin==1u)bin=0u;
-                bool reduce=F.reserved==72u || F.reserved==74u || F.reserved==76u || F.reserved==77u;
+                bool reduce=F.reserved==72u || F.reserved==74u || F.reserved==76u || F.reserved==77u || F.reserved==85u;
+                // Leave 7 of 8 angular extras, stagger the omission over
+                // independent cells of the reference film and over time.
+                if(F.reserved==84u){
+                    uint key24=((device const uint*)faces)[p.y*(P.film_w/2u)+p.x];
+                    reduce=((P.sample_group>>2u)^key24)&1u;
+                }
                 if(!edge && angular==2u && reduce && phase && (sid&1u)==(P.sample_group>>1u&1u))bin=0u;
                 if(angular==2u)broad=false;
-                if(!edge && !broad && angular<2u && extent>=4u && (F.reserved==73u || F.reserved==74u || F.reserved==76u) && phase){
+                bool diagonal=F.reserved==73u || F.reserved==74u || F.reserved==76u ||
+                              (F.reserved==86u && (P.sample_group&2u));
+                if(!edge && !broad && angular<2u && extent>=4u && diagonal && phase){
                     PathPacket hole={half4(0),half4(0),half4(0),half4(0,0,0,-3),half4(0,0,0,-1)};
                     ring[id]=hole;
                     return;
@@ -4808,7 +4816,23 @@ kernel void transport_bins(constant Params &P [[buffer(1)]],
     bool multi=(P.guide_mode&134217728u)!=0u;
     bool three=l.second>0.f;
     uint capacity=multi?3u:2u;
-    uint a=atomic_fetch_add_explicit(counts+bin,1u,memory_order_relaxed);
+    // Keep adjacent jobs in a SIMD group in the same spatial order.
+    // Every active lane participates in the three scans, regardless of bin.
+    // The returned block of indices is disjoint from all complements.
+    uint a=0u;
+    if(F.reserved>=83u){
+        for(uint batch=0u;batch<3u;batch++){
+            uint add=uint(bin==batch);
+            uint idx=simd_prefix_exclusive_sum(add);
+            uint total=simd_sum(add), offset=0u;
+            if(simd_is_first() && total>0u)
+                offset=atomic_fetch_add_explicit(counts+batch,total,memory_order_relaxed);
+            offset=simd_broadcast_first(offset);
+            if(add)a=offset+idx;
+        }
+    }else{
+        a=atomic_fetch_add_explicit(counts+bin,1u,memory_order_relaxed);
+    }
     jobs[bin*capacity*n+a]=id|(single_site?0x20000000u:0u);
     if(P.guide_mode&33554432u) {
         uint secondary=mixed?1u+atomic_fetch_add_explicit(counts+3,1u+uint(three),memory_order_relaxed):0u;

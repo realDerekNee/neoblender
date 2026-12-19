@@ -160,7 +160,7 @@ impl Trace {
             .newBufferWithLength_options(
                 if clip {
                     words * 24
-                } else if matches!(scheme,40..=44|53..=57 | 60..=82) {
+                } else if matches!(scheme,40..=44|53..=57 | 60..=88) {
                     // One 32-bit Sobol key per native sensor.
                     words / 4
                 } else if mode & (1 << 31) != 0 {
@@ -366,7 +366,7 @@ impl Trace {
                     film_h: if queued { full_h } else { h },
                 };
                 let seed = 15401u32.wrapping_add((time as u32).wrapping_mul(7919));
-                let anchor = matches!(self.scheme,40..=44|53..=57 | 60..=82);
+                let anchor = matches!(self.scheme,40..=44|53..=57 | 60..=88);
                 let reference_cam = if visibility && anchor {
                     self.anchor.as_ref()
                 } else {
@@ -380,7 +380,7 @@ impl Trace {
                     params.up1[3] = c.half_h;
                 }
                 params.sample_group = time as u32;
-                if visibility && matches!(self.scheme, 53..=57 | 60..=82) {
+                if visibility && matches!(self.scheme, 53..=57 | 60..=88) {
                     // 4x4 probes. The angular classifier reads one site
                     // per quadrant plus the clamped border.
                     params.fwd1[3] = if self.scheme >= 77 && self.filter.cells == 4 {
@@ -393,7 +393,7 @@ impl Trace {
                 if native {
                     params.seed = 42u32.wrapping_add((time as u32).wrapping_mul(1009));
                 }
-                if matches!(self.scheme, 30..=33 | 77..=79) {
+                if matches!(self.scheme, 30..=33 | 77..=79 | 83..=88) {
                     params.max_bounce = params.max_bounce.min(3);
                 }
                 if matches!(self.scheme, 11 | 80..=82) {
@@ -401,6 +401,10 @@ impl Trace {
                 }
                 if self.scheme == 12 {
                     params.max_bounce = params.max_bounce.min(3);
+                }
+                // Test which job class benefits from a third bounce.
+                if (self.scheme == 87 && b == 0) || (self.scheme == 88 && b != 0) {
+                    params.max_bounce = params.max_bounce.min(2);
                 }
                 if queued {
                     params.sample_start = (capacity * b * pixels) as u32 + start;
@@ -520,8 +524,8 @@ impl Trace {
                 let total: usize = self.bins[..3].iter().sum();
                 self.thirds.push(result[114] as usize);
                 let interleaved = (3..=12).contains(&self.scheme)
-                    || matches!(self.scheme, 19 | 30 | 31 | 33 | 40 | 41 | 53..=57 | 60..=82);
-                let min_occupied = if matches!(self.scheme, 34..=38 | 60..=82) {
+                    || matches!(self.scheme, 19 | 30 | 31 | 33 | 40 | 41 | 53..=57 | 60..=88);
+                let min_occupied = if matches!(self.scheme, 34..=38 | 60..=88) {
                     pixels / 4
                 } else if interleaved {
                     pixels / 2
