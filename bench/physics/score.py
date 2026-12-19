@@ -157,4 +157,4 @@ if __name__=='__main__':
             rows+=metrics(p)
     save(work/'checks.csv',rows)
     for r in rows:
-        if r['run']=='metal' and r['branch']=='renderer-core': print(r['check'],round(r['value'],5),r['passed'],r['note'])
+        if r['run']=='heads' and r['branch']=='renderer-core': print(r['check'],round(r['value'],5),r['passed'],r['note'])
