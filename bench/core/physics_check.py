@@ -20,10 +20,10 @@ audit = "23e3a593c6b550e21d701d239234a49ca7f61147"
 cases = ("meters1", "millimeters1", "meters2", "millimeters2", "clearChannel", "matched")
 
 
-def build(rev, *, trace=False):
+def build(rev, *, trace=False, timed=False):
     # Reuse the audit's scene adapter. Instrument a disposable archive
     # only, at the same point immediately before applying the view.
-    dest = work / ("physics-" + rev)
+    dest = work / (("paired-" if timed else "physics-") + rev)
     dest.mkdir()
     ar = subprocess.check_output(["git", "archive", rev, "Cargo.toml", "Cargo.lock", "crates"])
     with tarfile.open(fileobj=io.BytesIO(ar)) as src:
@@ -44,6 +44,26 @@ def build(rev, *, trace=False):
     if trace:
         assert probe.count('"seed":opts.seed') == 1
         probe = probe.replace('"seed":opts.seed', '"seed":opts.seed,"trace_ms":stats.trace_ms')
+    if timed:
+        tag = 'let (_, stats) = render_pathtrace_with_stats(&scene, &frame, &opts);'
+        assert probe.count(tag) == 1
+        probe = probe.replace(tag, """
+        // Capture the identical seed's linear RGB in an untimed warm-up.
+        let (first, stats) = render_pathtrace_with_stats(&scene, &frame, &opts);
+        std::env::remove_var("PHYS_HDR");
+        let mut ms = Vec::new();
+        let mut trace = Vec::new();
+        for _ in 0..3 {
+            let t = std::time::Instant::now();
+            let (frame_out, st) = render_pathtrace_with_stats(&scene, &frame, &opts);
+            ms.push(t.elapsed().as_secs_f64() * 1000.);
+            trace.push(st.trace_ms);
+            assert_eq!(st.device, args[3]);
+            assert_eq!(st.denoiser, stats.denoiser);
+            assert!(first.rgba == frame_out.rgba);
+        }
+        """)
+        probe = probe.replace('"seed":opts.seed', '"seed":opts.seed,"ms":ms,"traces":trace')
     (lib / "src/bin").mkdir(exist_ok=True)
     (lib / "src/bin/core_bench.rs").write_text(probe)
     manifest = lib / "Cargo.toml"

@@ -42,10 +42,10 @@ def wait_for_slot():
                     current.fileno(),
                     filter=select.KQ_FILTER_VNODE,
                     flags=select.KQ_EV_ADD | select.KQ_EV_ONESHOT,
-                    fflags=select.KQ_NOTE_DELETE | select.KQ_NOTE_RENAME,
+                    fflags=select.KQ_NOTE_DELETE | select.KQ_NOTE_RENAME | select.KQ_NOTE_LINK,
                 )
                 queue.control([event], 0, 0)
-                if os.fstat(current.fileno()).st_nlink:
+                if os.path.samestat(os.fstat(current.fileno()), LOCK.stat()):
                     return bool(queue.control(None, 1, 1.0))
                 return True
         except FileNotFoundError:
@@ -94,7 +94,7 @@ def prepared_pid():
 
 
 @contextmanager
-def lease(file=None):
+def lease(file=None, *, wait=False):
     """Reserve the renderer-core turn, then acquire the actual shared GPU lease.
 
     All drivers, including independent subprocesses of the physics audit,
@@ -123,12 +123,19 @@ def lease(file=None):
                 return
         acquired = None
         try:
-            with _publish(file) as held:
-                if held is not None:
-                    acquired = time.monotonic_ns()
-                    turn.write(b"active\n")
-                    turn.flush()
-                yield held
+            # Once eligible, wait on the public name with a single local
+            # waiter. Never hold the public lock during this wait. Some
+            # shlock-compatible owners keep a private hardlink alive.
+            while True:
+                with _publish(file) as held:
+                    if held is not None:
+                        acquired = time.monotonic_ns()
+                        turn.write(b"active\n")
+                        turn.flush()
+                    if held is not None or not wait:
+                        yield held
+                        return
+                wait_for_slot()
         finally:
             # _publish has already removed our public PID. Record every
             # release, including an aborted preflight or discarded render.
@@ -285,7 +292,7 @@ def wait_for_lease(candidate=None):
     # The shared lock is the arbiter. Active processes from other lines
     # (including encoders and resident servers) are not a reason to block.
     while True:
-        with lease(candidate) as holder:
+        with lease(candidate, wait=True) as holder:
             if holder is not None and owns(holder):
                 yield holder
                 return
