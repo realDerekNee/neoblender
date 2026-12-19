@@ -760,8 +760,10 @@ mod tests {
         let mut map = EnvMap::finish(1, 2, vec![[1.; 3], [0.; 3]], 1., None);
         assert_eq!(map.eval([0., 0., 1.]), [1.; 3]);
         map.repeat_v = true;
-        assert_eq!(map.eval([0., 0., 1.]), [0.5; 3]);
-        assert_eq!(map.eval([0., 0., -1.]), [0.5; 3]);
+        for z in [1., -1.] {
+            // atan2 at the south pole may round a few ulps away from PI.
+            assert!(map.eval([0., 0., z]).iter().all(|v| (v - 0.5).abs() < 1e-6));
+        }
         let n = 4096;
         let integral: f32 = (0..n)
             .map(|i| {

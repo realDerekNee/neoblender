@@ -785,12 +785,18 @@ inline void push_lobe(thread Closure &c, Lobe l, float3 albedo, float guide_alph
 }
 
 // See pathtracer.rs for the normalization and sampling measure.
+// The additive multiple-scattering lobe includes the first bounce's
+// tint too. Keep the attenuation of buried layers in sync with evaluation.
+inline float3 multi_tint(float3 color, float avg_loss) {
+    return color * color * (1.f - avg_loss) / max(1.f - color * avg_loss, float3(1.e-6f));
+}
+
 inline float layer_reflection(device const float *tab, float alpha, float mu, float eta) {
     float2 ee = tab_e(tab, alpha, mu);
     float s = tab_s_ior(tab, alpha, mu, max(eta, 1.f / eta));
     float single = mix(f0_from_ior(eta), 1.f, s);
     float f = fresnel_dielectric_fss(eta);
-    float multi = f * ee.y / max(1.f - f * (1.f - ee.y), 1e-6f);
+    float multi = multi_tint(float3(f), 1.f - ee.y).x;
     return saturate(mix(multi, single, ee.x));
 }
 
@@ -994,7 +1000,7 @@ inline float4 compensated_lobe(thread const Closure &c, thread const Lobe &l, fl
         float3 color = float3(fresnel);
         if (l.kind == K_METAL) color = mix(l.tint, float3(1.f), 1.f / 21.f);
         if (l.kind == K_GLASS) color = mix(l.tint, float3(1.f), fresnel);
-        float3 ms = color * (1.f - loss.y) / max(1.f - color * loss.y, float3(1.e-6f));
+        float3 ms = multi_tint(color, loss.y);
         r.xyz += l.weight * ms * factor;
     }
     r.xyz *= exit_layer(c, l.kind, wo);

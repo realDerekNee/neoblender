@@ -1846,7 +1846,10 @@ fn eval_lobe(l: &Lobe, wi: [f32; 3], wo: [f32; 3], geo_trans: bool) -> ([f32; 3]
 // average of (1-Eo) is 1-Eavg. Integrating the added lobe therefore
 // restores exactly Fms*(1-Ei) in the continuous table model.
 fn multi_tint(f: f32, e_avg: f32) -> f32 {
-    f * e_avg / (1. - f * (1. - e_avg)).max(1e-6)
+    // This is an additive lobe, not a multiplier on a tinted single bounce.
+    // The shortest returning path encounters the interface twice. Each
+    // additional bounce contributes one more factor f * (1 - Eavg).
+    f * f * e_avg / (1. - f * (1. - e_avg)).max(1e-6)
 }
 
 fn layer_reflection(alpha: f32, mu: f32, eta: f32) -> f32 {
