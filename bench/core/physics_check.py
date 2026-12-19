@@ -20,7 +20,7 @@ audit = "23e3a593c6b550e21d701d239234a49ca7f61147"
 cases = ("meters1", "millimeters1", "meters2", "millimeters2", "clearChannel", "matched")
 
 
-def build(rev, *, trace=False, timed=False):
+def build(rev, *, trace=False, timed=False, modify=None):
     # Reuse the audit's scene adapter. Instrument a disposable archive
     # only, at the same point immediately before applying the view.
     dest = work / (("paired-" if timed else "physics-") + rev)
@@ -29,6 +29,8 @@ def build(rev, *, trace=False, timed=False):
     with tarfile.open(fileobj=io.BytesIO(ar)) as src:
         src.extractall(dest, filter="data")
     lib = dest / "crates/neoblender-render"
+    if modify is not None:
+        modify(lib)
     f = lib / "src/pathtracer.rs"
     src = f.read_text()
     i = src.index("let view = opts.view;", src.index("fn finish_render("))

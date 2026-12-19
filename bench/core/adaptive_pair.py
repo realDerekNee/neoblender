@@ -1,4 +1,4 @@
-"""Extend the physical Metal pairs to core-off and adaptive Studio runs."""
+"""Pair adaptive Studio renders on the same full-depth Metal snapshot."""
 
 import json
 import os
@@ -10,7 +10,7 @@ import metal_batch as mb
 import numpy as np
 import product_metal as pm
 import r2_timing as trace
-from physics_r2_report import FG, GOLD, MINT, SOFT, canvas, read
+from physics_r2_report import FG, GOLD, MINT, SOFT, canvas
 from product_linear import image, load, tile
 
 # Match the public adaptive threshold and cap. Convergence implementations
@@ -45,26 +45,9 @@ def plan(root):
     return cfg
 
 
-def original(root, d):
-    d.mkdir(exist_ok=True)
-    cfg = load(root / "round53/neo/settings.json")
-    cfg["NB_RENDER_CORE"] = "0"
-    (d / "settings.json").write_text(json.dumps(cfg))
-    output = mb.run_child(
-        [str(trace.BINARY), str(root / "round53/cycles/plan.json"), str(d), "metal"],
-        {**os.environ, **cfg},
-        d / "metal.log",
-    )
-    rows = [json.loads(x) for x in output.splitlines() if x.startswith("{")]
-    assert len(rows) == 18 and all(
-        x["device"] == "metal" and x["denoiser"] == "none" for x in rows
-    )
-    (d / "actual.json").write_text(json.dumps({x["name"]: x for x in rows}, indent=2))
-
-
 def worker(root, stage):
     mb.locked()
-    original(root, stage / "original")
+    assert load(stage / "cycles/plan.json") == plan(root)
     folder = stage / "cycles"
     assert (stage / "cycles.py").read_text() == pm.blender_script()
     mb.run_child(
@@ -89,54 +72,6 @@ def worker(root, stage):
                 pm.run_neo(stage, scene, seed, key, switches=flags)
 
 
-def score_small(a, root, d):
-    src = root / "round53"
-    ref = d / "original"
-    opts = load(src / "cycles/plan.json")
-    cfg = load(src / "neo/settings.json")
-    assert load(ref / "settings.json") == {**cfg, "NB_RENDER_CORE": "0"}
-    new = {k: a.rgb(src / "neo", k, v) for k, v in opts["cases"].items()}
-    old = {k: a.rgb(ref, k, v) for k, v in opts["cases"].items()}
-    cyc = {k: a.rgb(src / "cycles", k, v) for k, v in opts["cases"].items()}
-    records = load(ref / "actual.json")
-    valid = {r["case"]: r for r in read(src / "speed.csv")}
-    rows = []
-    for case in a.PAIRS:
-        item = valid[case]
-        comp = a.compare_pair("physics", case, opts["cases"], old, cyc, old, cyc)
-        keys = [f"{case}_{s}" for s in a.SEEDS]
-        for k in keys:
-            assert (
-                records[k]["device"] == "metal"
-                and records[k]["seed"] == opts["cases"][k]["seed"]
-            )
-            assert (
-                records[k]["spp"] == opts["cases"][k]["spp"]
-                and len(records[k]["ms"]) == 3
-            )
-        ms = sum(median(records[k]["ms"]) for k in keys) / 2
-        err = max(a.nrmse(new[k], old[k]) for k in keys)
-        ok = (
-            item["qualified"] == "True"
-            and comp["passed"]
-            and comp["spatial_passed"]
-            and err <= 0.01
-        )
-        rows.append(
-            {
-                "case": case,
-                "old_ms": ms,
-                "neo_ms": item["neo_ms"],
-                "cycles_ms": item["cycles_ms"],
-                "old_nrmse_pct": comp["nrmse_pct"],
-                "old_new_peak_pct": err,
-                "qualified": ok,
-                "old_to_new": ms / float(item["neo_ms"]) if ok else "",
-            }
-        )
-    a.save(d / "fixtures.csv", rows)
-
-
 def score(root, stage):
     assert 0 < load(stage / "lease.json")["seconds"] < 600
     cfg = load(stage / "cycles/plan.json")
@@ -144,7 +79,6 @@ def score(root, stage):
     sys.path.insert(0, str(trace.AUDIT))
     import accept as a
 
-    score_small(a, root, stage)
     actual = load(stage / "cycles/actual.json")
     rows = []
     panel, _, text = canvas(2016, 1490)
@@ -171,6 +105,7 @@ def score(root, stage):
                 "samples": pm.spp,
             }
             assert v["devices"] and len(v["ms"]) == 3 and min(v["ms"]) > 0
+            assert v["shape"] == [pm.h, pm.w, 3]
         cycles = {k: image(stage / "cycles" / (k + ".f32")) for k in keys}
         cy_ms = median(median(actual[k]["ms"]) for k in keys)
         y = 239 + 401 * index
@@ -189,6 +124,8 @@ def score(root, stage):
                 assert (
                     rec["device"] == "metal" and rec["denoiser"] == "oidn-quality-metal"
                 )
+                assert (rec["w"], rec["h"], rec["spp"]) == (pm.w, pm.h, pm.spp)
+                assert rec["warm_ms"] == median(rec["ms"]) and rec["drift"] == 0
                 entries.append(rec)
                 pics[k] = image(t / "linear.f32")
             r = a.compare_pair(
@@ -248,12 +185,13 @@ def score(root, stage):
 def main():
     root = Path(sys.argv[1]).resolve()
     stage = root / "round57"
-    if sys.argv[2] == "run":
+    if sys.argv[2] in ("prepare", "run"):
         (stage / "cycles").mkdir(parents=True, exist_ok=True)
         assert not (stage / "lease.json").exists()
         (stage / "cycles/plan.json").write_text(json.dumps(plan(root), indent=2))
         (stage / "cycles.py").write_text(pm.blender_script())
-        mb.batch(stage, str(root), "worker")
+        if sys.argv[2] == "run":
+            mb.batch(stage, str(root), "worker")
     elif sys.argv[2] == "worker":
         worker(root, stage)
     elif sys.argv[2] == "score":

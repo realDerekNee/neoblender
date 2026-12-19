@@ -439,7 +439,7 @@ out=../../neoblender-renderer/core
 # 从未编译过的快照开始。相同快照已有一次性归档时复用其二进制。
 "$P" bench/core/layer_means.py "$out" build 682170f
 "$P" bench/core/r2_timing.py "$out" build
-bash bench/core/build_products.sh "$out" 71b8f62 v55
+bash bench/core/build_products.sh "$out" 2c3152e v56
 "$P" bench/core/layer_means.py "$out" run 682170f
 "$P" bench/core/layer_means.py "$out" score 682170f
 "$P" bench/core/r2_timing.py "$out" run
@@ -455,7 +455,7 @@ PYTHONPATH=bench/core "$P" -c 'from physics_check import build; build("2227d76",
 "$P" bench/core/reference_replay.py "$out" run
 "$P" bench/core/reference_replay.py "$out" score
 
-# 同一上限和显式噪声阈值的产品对照，同时测量九个微场景的内核关闭路径
+# 同一上限和显式噪声阈值的产品对照
 "$P" bench/core/adaptive_pair.py "$out" run
 "$P" bench/core/adaptive_pair.py "$out" score
 "$P" bench/core/linear_residual.py "$out" 57
@@ -465,5 +465,33 @@ PYTHONPATH=bench/core "$P" -c 'from physics_check import build; build("2227d76",
 - Cycles Metal 复用审查脚本和物理档 `plan.json`，只改变设备并增加持久化与计时。为确保后台每次都重渲，`write_still=True` 并从每次调用扣掉同一帧另存未压缩 EXR 的实测时间。保留原始两段时间。Neo 用 `render_pathtrace_with_stats`，把全精度写盘安排在预热，并核对三次热运行的 RGBA8。各自按同种子三次取中位数，再在两个种子间求平均。只列同时通过官方该场景与实际计时图均值、钳制和空间检查的单项耗时比。整套验收还有失败时禁止概括成整套同画质提速。
 - `NB_PHYSICS_REFERENCE=1 NB_RENDER_CORE=1 NB_WAVEFRONT=1 NB_CORE_LAYER_MEAN=1` 缓存常量层积分，若命中时粗糙度变化则重算。`NB_CORE_LOBES=2` 仅在这个组合下选择专门的物理槽位求值。未开层积分时不改变布局。`NB_CORE_OIDN_BATCH=1` 在 OIDN 的 Metal 高质量多滤波流程中顺序排队，读回前同步。缺少异步符号时保留原流程。上述实验默认关闭，整图计时从不跨帧复用已渲染的颜色。
 - 产品线性原图不能等同于九张标准场景。第 56 轮使用 768×432、64 spp、三个种子、物理传输参数和高质量 OIDN。额外的 `roi` 为分区降噪实验。相机、材质和场景取各自文件，参数和摘要见 `cycles/plan.json`。先检查线性偏差，再讨论能否按独立参考图追平各自的成片。旧产品参考与新物理参数不配对。
-- 第 54 轮在音箱的追踪阶段发生两次 Metal Hang。原任务的 Cycles 部分在此前已完成，保留设置和原图。Neo 整组作废。用 `interrupted_stills.py` 只从原始帧复算画质。第 56、57 轮的产品计时用 `71b8f62` 的 `NB_CORE_PACED=1`，原路径与新内核均一次只允许一条追踪命令在途。768×432 全活跃区每批一个样本。每当连续工作满 5 ms，就在队列排空后等待至少 3 ms，时间计入。错误直接返回，禁止自动重跑。该开关独立于底层实现的选择，默认关闭。只表示调整工作量和调度，未解决 GPU 卡死根因。
-- 原路径指同一提交及物理修复、相同波前追踪方式、`NB_RENDER_CORE=0`。第 57 轮自适应上限 64 spp、阈值 0.05、两端都启用高质量 OIDN。各自的实际收敛规则不同，前两种子平均和第三种子留出分别核对线性误差。普通物理微场景使用第 53 轮的二进制与固定采样设置。
+- 第 54 轮在音箱的追踪阶段发生两次 Metal Hang。原任务的 Cycles 部分在此前已完成，保留设置和原图。Neo 整组作废。用 `interrupted_stills.py` 只从原始帧复算画质。第 56、57 轮的产品计时用 `2c3152e` 的 `NB_CORE_PACED=1`，原路径与新内核均一次只允许一条追踪命令在途。768×432 全活跃区每批一个样本。每当连续工作满 5 ms，就在队列排空后等待至少 3 ms，时间计入。错误直接返回，禁止自动重跑。该开关独立于底层实现的选择，默认关闭。只表示调整工作量和调度，未解决 GPU 卡死根因。
+- 原路径指同一提交及物理修复、相同波前追踪方式、`NB_RENDER_CORE=0`。第 57 轮自适应上限 64 spp、阈值 0.05、两端都启用高质量 OIDN。各自的实际收敛规则不同，前两种子平均和第三种子留出分别核对线性误差。第 58 轮重测原路径、内核和优化档，采用第 53 轮的固定采样设置和完整光泽深度。
+
+### 第 58 轮深反射与第 59 轮入射能量回放
+
+第 53、55 轮使用旧的调度上限。不透明、无透明贴图时，物理档要求完整的光泽反射预算。第 58 轮的 `2c3152e` 修正了 3 处波前调度上限，每条光路仍受原有 64 步保护。运行前需要第 51、52、55 轮输入，`44e679e` 审查代码和第 53 轮的旧二进制。本轮每个源码快照只构建一次。运行下面各组时使用空的新输出目录，保留已完成的运行回执。
+
+```sh
+PYTHONPATH=bench/core "$P" -c 'from physics_check import build; build("2c3152e",timed=True)' "$out"
+"$P" bench/core/physical_depth.py "$out" prepare
+"$P" bench/core/physical_depth.py "$out" run
+"$P" bench/core/physical_depth.py "$out" score
+"$P" bench/core/incoming.py "$out" build
+"$P" bench/core/incoming.py "$out" prepare
+"$P" bench/core/incoming.py "$out" run
+"$P" bench/core/incoming.py "$out" score
+```
+
+- `physical_depth.py` 复用审查线相同设置的 Cycles CPU 图，原始验收调用 `accept.py --score` 和 `boundary.py --score`。另用 Metal 对两边同时重测。旧版只参加双镜面阶梯实验。额外着色档不改审查脚本的开关，另跑 52 张原始输入并对实际计时帧重算。
+- `incoming.py` 只修改工作树内一次性源码归档。两批对照按 A、B、B、A 顺序执行，使用新的修复版本，评估同一次命中在直接光估计和间接光采样中共享能量查表值的影响。
+- 为减少排队，`product_metal.py "$out" run` 不带分组名仅准备输入，`adaptive_pair.py "$out" prepare` 和 `incoming.py "$out" prepare` 同理。随后只运行一次 `metal_groups.py "$out" target/新目录 product_cycles product_candidate product_core product_reference product_ablations adaptive incoming` 即可一起测量，仍应用 570 秒总上限。
+- 材质误差分解使用 Blender 后台 CPU 端网格求交，不会发出渲染请求。对首交材质分区，另统计距离边界两像素之外的均值偏差。回放第 54 轮时只取已完成的候选图。
+
+```sh
+B=/Applications/Blender.app/Contents/MacOS/Blender
+"$B" --background --factory-startup --disable-autoexec -t 2 "$out/../round1/eq5/blend/phone_dark.blend" --python-exit-code 2 --python bench/core/phone_mask.py -- "$out/round56"
+"$B" --background --factory-startup --disable-autoexec -t 2 "$out/../round1/eq5/blend/phone_dark.blend" --python-exit-code 2 --python bench/core/phone_mask.py -- "$out/round54" "$out/round56/phone720"
+"$P" bench/core/phone_metrics.py "$out/round54"
+"$P" bench/core/phone_metrics.py "$out/round56"
+```

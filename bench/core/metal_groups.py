@@ -19,6 +19,8 @@ here = Path(__file__).resolve().parent
 def commands(root):
     stage = root / "round56"
     return {
+        "incoming": (root / "round59", "incoming", "incoming"),
+        "adaptive": (root / "round57", "adaptive_pair", "adaptive"),
         "fixtures": (root / "round53/neo", "r2_timing", "neo"),
         "cycles": (root / "round53/cycles", "r2_timing", "cycles"),
         "layers": (root / "round52", "layer_means", "682170f"),

@@ -96,7 +96,7 @@ def prepare(root, dest):
             mb.batch(dest / which, str(root), "worker", which)
 
 
-def score(root, dest):
+def score(root, dest, *, source=None, revision=REV):
     import zipfile
 
     import numpy as np
@@ -106,10 +106,10 @@ def score(root, dest):
     sys.path.insert(0, str(AUDIT))
     import accept as a
 
-    audit_root = root / "physics-r2/c5bf6344c293"
+    audit_root = source or root / "physics-r2/c5bf6344c293"
     (rec,) = load(audit_root / "manifest.json")
     probe = audit_root / rec["binary"]
-    assert rec["revision"].startswith(REV)
+    assert rec["revision"].startswith(revision)
     folder = probe / "physics" / probe.name
     phys = next(r for r in read(probe / "summary.csv") if r["profile"] == "physics")
     assert phys["common"] == "45" and phys["stress"] == "6" and phys["compared"] == "9"

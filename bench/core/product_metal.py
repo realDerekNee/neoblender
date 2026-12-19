@@ -13,7 +13,7 @@ from pathlib import Path
 import metal_batch as mb
 
 work = Path("target/single").resolve()
-binary = work / "v55/gpu_bench"
+binary = work / "v56/gpu_bench"
 subjects = ("phone_dark", "perfume_glass", "speaker_light")
 seeds = (233, 9941, 365)
 spp = 64
@@ -154,7 +154,7 @@ def config(root):
         "cases": cases,
         "common": common,
         "switches": flags,
-        "rev": "71b8f62",
+        "rev": "2c3152e",
         "binary_sha256": digest(binary),
     }
 

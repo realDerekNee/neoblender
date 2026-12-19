@@ -130,6 +130,7 @@ def run(root):
                     rec["warm_ms"] == median(rec["ms"])
                     and len(rec["ms"]) == 3
                     and min(rec["ms"]) > 0
+                    and rec["drift"] == 0
                 )
                 frame = image(dest / "linear.f32")
                 left[key] = frame
