@@ -199,12 +199,18 @@ const BALANCES: &[(&str, &[(&str, [f32; 3])])] = &[
     ),
     (
         "edges",
+        // Edge light carries the picture: the face lights almost off so the faces fall dark, the strips up, so only
+        // the outline and the frame stay bright (a rim-lit silhouette).
         &[
-            ("strip_l", [2.5, 2.5, 2.5]),
-            ("strip_r", [2.5, 2.5, 2.5]),
-            ("edge_l", [2.0, 2.0, 2.0]),
-            ("edge_r", [2.0, 2.0, 2.0]),
-            ("key", [0.7, 0.7, 0.7]),
+            ("strip_l", [3.0, 3.0, 3.0]),
+            ("strip_r", [3.0, 3.0, 3.0]),
+            ("edge_l", [3.0, 3.0, 3.0]),
+            ("edge_r", [3.0, 3.0, 3.0]),
+            ("rim", [2.5, 2.5, 2.5]),
+            ("key", [0.12, 0.12, 0.12]),
+            ("top", [0.2, 0.2, 0.2]),
+            ("kicker", [0.0, 0.0, 0.0]),
+            ("fill", [0.2, 0.2, 0.2]),
         ],
     ),
     ("top lit", &[("top", [2.2, 2.2, 2.2]), ("key", [0.55, 0.55, 0.55])]),
