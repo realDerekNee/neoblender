@@ -6,14 +6,15 @@ pub(crate) const PACKET_BYTES: usize = 5 * 4 * 2;
 
 #[repr(C)]
 struct FootprintFilter {
-    mass: [f32; 6],
+    mass: [f32; 9],
     cells: u32,
     reserved: u32,
 }
 
 impl FootprintFilter {
     fn new(cells: u32) -> Self {
-        let mut mass = [0.; 6];
+        debug_assert!(matches!(cells, 2 | 4 | 6));
+        let mut mass = [0.; 9];
         // Integral of the blackman-harris sensor on [0,x], normalized
         // to unit mass on each half of the sensor footprint.
         let cdf = |x: f64| {
@@ -77,7 +78,13 @@ impl Trace {
         } else {
             None
         };
-        let filter = FootprintFilter::new(if mode & 4096 != 0 { 2 } else { 4 });
+        let filter = FootprintFilter::new(if mode & (1 << 23) != 0 {
+            6
+        } else if mode & 4096 != 0 {
+            2
+        } else {
+            4
+        });
         let classify = if mode & 8192 != 0 {
             Some(g.make_plain_pso("transport_bins")?)
         } else {
@@ -313,5 +320,22 @@ impl Trace {
             }
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::FootprintFilter;
+    #[test]
+    fn sensor_cell_mass_is_normalized_on_every_grid() {
+        assert_eq!(std::mem::size_of::<FootprintFilter>(), 44);
+        for cells in [2, 4, 6] {
+            let filter = FootprintFilter::new(cells);
+            let (used, padding) = filter.mass.split_at(3 * cells as usize / 2);
+            assert!(used.iter().all(|x| *x > 0.));
+            assert!(used.windows(2).all(|w| w[0] >= w[1]));
+            assert!(padding.iter().all(|x| *x == 0.));
+            assert!((used.iter().sum::<f32>() - 1.).abs() < 1e-6);
+        }
     }
 }

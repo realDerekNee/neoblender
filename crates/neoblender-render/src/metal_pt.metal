@@ -4217,7 +4217,7 @@ inline half3 path_rgb(float3 v) {
 // A uniform set of optical probes is shared by neighbouring pixels.
 // The ID describes a path prefix, not its measured brightness.
 struct FootprintFilter {
-    float mass[6];  // integrated Blackman-Harris mass on one side, sums to one
+    float mass[9];  // integrated Blackman-Harris mass on one side, sums to one
     uint cells;     // samples per native film pixel on each axis
     uint reserved;
 };
@@ -4295,7 +4295,7 @@ kernel void transport_visibility(primitive_acceleration_structure accel [[buffer
 
 // Split a half pixel (4 spp) or quadrant (8 spp) into a central sheet and
 // the complement. Draw a representative from each conditional distribution.
-// Exactly two rays, even for a thin layer. Equal IDs use the native sampler.
+// Each nontrivial layer gets a representative. Equal IDs use the native sampler.
 struct Layers {
     float2 pos[2];
     float fraction;
@@ -4334,8 +4334,14 @@ inline Layers optical_layers(constant Params &P,constant FootprintFilter &F,
     result.fraction=1.f-other;
     if(count_only)return result;
     uint seed=hash_combine(px.y*P.film_w+px.x,hash_combine(P.seed,pair?side:lane));
-    if(salt)seed=hash_combine(seed,salt);
-    float2 target=float2(1.f-other,other)*float2(to_unit(hash_u32(seed)),to_unit(hash_u32(seed+1u)));
+    // Systematic resampling of each conditional CDF. A shared random phase
+    // retains the marginal law of each draw. With several paths per layer,
+    // avoid choosing the same tiny bright cell over and over.
+    bool apportion=(P.guide_mode&4194304u)!=0u;
+    if(salt && !apportion)seed=hash_combine(seed,salt);
+    float2 u=float2(to_unit(hash_u32(seed)),to_unit(hash_u32(seed+1u)));
+    if(apportion)u=fract(u+float(salt)/float(P.sample_count));
+    float2 target=float2(1.f-other,other)*u;
     for(int y=0;y<(pair?2*span:span);y++){
         int iy=pair?(y<span?y:2*span-1-y):y;
         int py=pair?mid.y+y-span:start.y+y*step.y;
@@ -4392,10 +4398,16 @@ kernel void transport_bins(constant Params &P [[buffer(1)]],
             bin=max(bin,third?2u:uint(second));
         }
     }
+    // For a weighted sum with comparable within-layer variances the
+    // equal-cost optimum is proportional to coverage. Round each tier up
+    // independently so that even a thin complement has at least one path.
+    bool apportion=mixed && (P.guide_mode&4194304u);
+    if(apportion)bin=min(bin,uint(l.fraction>.25f)+uint(l.fraction>.5f));
     uint a=atomic_fetch_add_explicit(counts+bin,1u,memory_order_relaxed);
     jobs[bin*2u*n+a]=id;
     if(mixed){
         uint k=sharp?2u:1u;
+        if(apportion)k=min(k,uint(l.fraction<.75f)+uint(l.fraction<.5f));
         uint b=atomic_fetch_add_explicit(counts+k,1u,memory_order_relaxed);
         jobs[k*2u*n+b]=id|0x80000000u;
     }

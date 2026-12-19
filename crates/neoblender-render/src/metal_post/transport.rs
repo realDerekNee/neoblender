@@ -33,6 +33,8 @@ const OPTICAL: u32 = HOLD | LAYERS | SEPARATE | ANGLES;
 const ENDPOINT: u32 = 1 << 18;
 const UNCONDITIONED: u32 = 1 << 19;
 const TIGHT: u32 = 1 << 20;
+const APPORTION: u32 = 1 << 22;
+const FINE: u32 = 1 << 23;
 const LEAN: u32 = 1 << 21;
 const JOINED: u32 = OPTICAL | DIRECTIONAL | ENDPOINT;
 const PRIMARY_ONLY: u32 = 2048;
@@ -79,6 +81,8 @@ impl Options {
             "rays2" => OPTICAL | DIRECTIONAL | COARSE,
             "contact" => JOINED,
             "lean" => JOINED | LEAN,
+            "mass" => JOINED | APPORTION,
+            "fine" => JOINED | APPORTION | FINE,
             "strict" => JOINED | TIGHT,
             "unweighted" => OPTICAL | DIRECTIONAL | UNCONDITIONED,
             "contact2" => JOINED | COARSE,
@@ -171,7 +175,7 @@ pub(crate) fn render(
         frames.len(),
         neoblender_ir::envvar::var("ANIM_SHOT_SPAN").ok().as_deref(),
     )?;
-    // Optional, untimed diagnostic reruns can capture the exact bytes
+    // Optional diagnostic runs can capture the exact bytes
     // passed to the encoder. A probe must never overwrite an earlier one.
     let mut raw = match neoblender_ir::envvar::var("ANIM_TRANSPORT_RGBA") {
         Ok(path) if span.len() == 1 => Some(std::fs::File::create_new(path).map_err(|e| e.to_string())?),
@@ -390,6 +394,8 @@ mod tests {
             ("phase", 611),
             ("contact", 369783),
             ("lean", 2466935),
+            ("mass", 4564087),
+            ("fine", 12952695),
         ] {
             let options = Options::parse(&format!("8,{name}"), 8).unwrap();
             assert_eq!(options.mode, value);
