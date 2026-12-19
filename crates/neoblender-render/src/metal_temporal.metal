@@ -3,6 +3,8 @@
 using namespace metal;
 using namespace raytracing;
 
+struct TriG { float4 gn; half4 n0, n1, n2; uint mat, obj; };
+struct Surface { float z; uint obj; half4 normal; };
 struct View { float4 eye, fwd, right, up; };
 struct Inputs { View camera, left, right, before, after; uint4 size; float4 weights; };
 inline float3 ray_for(constant Inputs &p, uint2 xy) {
@@ -11,13 +13,23 @@ inline float3 ray_for(constant Inputs &p, uint2 xy) {
                             - p.camera.up.xyz*(q.y*p.camera.up.w);
 }
 // Single unjittered primary: never reproject a depth averaged across silhouettes.
-kernel void primary_depth(constant Inputs &p [[buffer(0)]],device float *depth [[buffer(1)]],
-    primitive_acceleration_structure as [[buffer(2)]],uint2 xy [[thread_position_in_grid]]) {
+kernel void primary_depth(constant Inputs &p [[buffer(0)]],device Surface *depth [[buffer(1)]],
+    primitive_acceleration_structure as [[buffer(2)]],
+    device const uint *map [[buffer(3)]],device const TriG *tris [[buffer(4)]],uint2 xy [[thread_position_in_grid]]) {
     intersector<triangle_data> query;
     query.assume_geometry_type(geometry_type::triangle);
     query.force_opacity(forced_opacity::opaque);
     auto hit=query.intersect(ray(p.camera.eye.xyz,ray_for(p,xy),0.f,INFINITY),as);
-    depth[xy.y*p.size.x+xy.x]=hit.type==intersection_type::triangle ? hit.distance : 1.e10f;
+    Surface v = {1.e10f,0xffffffffu,half4(0)};
+    if(hit.type==intersection_type::triangle){
+        TriG tri=tris[map[hit.primitive_id]];
+        float2 uv=hit.triangle_barycentric_coord;
+        float3 n=float3(tri.n0.xyz)*(1.f-uv.x-uv.y)+float3(tri.n1.xyz)*uv.x+float3(tri.n2.xyz)*uv.y;
+        v.z=hit.distance;
+        v.obj=tri.obj;
+        v.normal=half4(half3(normalize(n)),0.h);
+    }
+    depth[xy.y*p.size.x+xy.x]=v;
 }
 inline float4 cubic(float t){
     float t2=t*t, t3=t2*t;
@@ -27,8 +39,50 @@ inline uint index_clamped(int2 xy,uint2 size) {
     uint2 uv=uint2(clamp(xy,int2(0),int2(size)-1));
     return uv.y*size.x+uv.x;
 }
+// Give extra paths to coverage changes and curved surfaces. On a moving
+// set every visible part of the moving object needs fresh illumination.
+kernel void find_detail(constant Inputs &p [[buffer(0)]], device const Surface *depth [[buffer(1)]],
+    device const uint *moving [[buffer(2)]],device atomic_uint *count [[buffer(3)]],
+    device uint *indices [[buffer(4)]],device const Surface *previous [[buffer(5)]],
+    uint2 xy [[thread_position_in_grid]]) {
+    uint idx=xy.y*p.size.x+xy.x;
+    Surface a=depth[idx];
+    uint flags = a.obj==0xffffffffu ? 0 : moving[a.obj];
+    bool focus=(flags&1u)!=0;
+    bool complex=false;
+    int radius=p.size.z==3 ? 3 : (p.size.z>0 ? 1 : 2);
+    for(int y=-radius;y<=radius;y++) for(int x=-radius;x<=radius;x++){
+        Surface b=depth[index_clamped(int2(xy)+int2(x,y),p.size.xy)];
+        float3 delta=float3(a.normal.xyz-b.normal.xyz);
+        if(p.size.z>0) focus |= a.obj!=b.obj && b.obj!=0xffffffffu && (moving[b.obj]&1u)!=0;
+        complex |= a.obj!=b.obj || dot(delta,delta)>.0005f || abs(a.z-b.z)>.012f*a.z;
+    }
+    // A newly revealed contour cannot wait for the next high-sample time.
+    // Smooth, revealed planes have a fresh illumination guide every frame.
+    bool reveal=p.size.w!=0 && previous[idx].obj!=a.obj;
+    if(p.size.z!=1 || reveal) focus|=complex;
+    // A bright planar receiver beside a bevel may have a much higher
+    // indirect variance than its zero normal gradient suggests.
+    if((flags&2u)!=0 && !focus) {
+        for(int k=0;k<4;k++){
+            int2 offset=(k<2?int2(1,0):int2(0,1))*(k%2?32:-32);
+            Surface b=depth[index_clamped(int2(xy)+offset,p.size.xy)];
+            focus |= a.obj!=b.obj && abs(b.z-a.z)>.018f*a.z;
+        }
+    }
+    if(focus) {
+        uint k=atomic_fetch_add_explicit(count,1u,memory_order_relaxed);
+        indices[k]=idx;
+    }
+}
+// Windowed sinc for small repeating geometry. Do not clamp each tap to
+// the four closest samples: that would remove subpixel maxima.
+inline float3 lanczos3(float3 x){
+    float3 v=M_PI_F*x;
+    return select(3.f*sin(v)*sin(v/3.f)/max(v*v,1.e-10f),float3(1),abs(x)<1.e-5f);
+}
 inline float4 project_color(constant View &v, float3 world, uint2 size,
-    device const packed_float3 *color,device const float *depth){
+    device const packed_float3 *color,device const Surface *depth,bool fine){
     float3 d=world-v.eye.xyz;
     float z=dot(d,v.fwd.xyz);
     if(z<=1.e-6f) return 0.f;
@@ -36,6 +90,28 @@ inline float4 project_color(constant View &v, float3 world, uint2 size,
     if(any(uv<-.5f)||any(uv>float2(size)-.5f))return 0.f;
     int2 xy=int2(floor(uv));
     float2 t=uv-float2(xy);
+    if(fine){
+        float3 ax=lanczos3(float3(2,1,0)+t.x),bx=lanczos3(float3(1,2,3)-t.x);
+        float3 ay=lanczos3(float3(2,1,0)+t.y),by=lanczos3(float3(1,2,3)-t.y);
+        float3 c=0.f,lo=INFINITY,hi=0.f;
+        float nearest=INFINITY,delta=INFINITY;
+        for(int y=0;y<6;y++){
+            float3 row=0.f;
+            for(int x=0;x<6;x++){
+                uint j=index_clamped(xy+int2(x-2,y-2),size);
+                float3 v=sqrt(max(0.f,float3(color[j])));
+                row+=v*(x<3?ax[x]:bx[x-3]);
+                if(x>0&&x<5&&y>0&&y<5){
+                    nearest=min(nearest,depth[j].z);
+                    delta=min(delta,abs(depth[j].z-z));
+                    lo=min(lo,v);hi=max(hi,v);
+                }
+            }
+            c+=row*(y<3?ay[y]:by[y-3]);
+        }
+        c/=dot(ax+bx,float3(1.f))*dot(ay+by,float3(1.f));
+        return float4(clamp(c,lo,hi),1.f-smoothstep(.004f,.025f,max(delta,z-nearest)/z));
+    }
     float4 wx=cubic(t.x),wy=cubic(t.y);
     float3 rgb=0.f,lo=INFINITY,hi=0.f;
     float mismatch=INFINITY, nearest=INFINITY;
@@ -43,12 +119,12 @@ inline float4 project_color(constant View &v, float3 world, uint2 size,
         float3 row=0.f;
         for(int x=0;x<4;x++){
             uint j=index_clamped(xy+int2(x-1,y-1),size);
-            nearest=min(nearest,depth[j]);
+            nearest=min(nearest,depth[j].z);
             float3 c=sqrt(max(0.f,float3(color[j])));
             row+=c*wx[x];
             if(x>=1&&x<=2&&y>=1&&y<=2){
                 lo=min(lo,c); hi=max(hi,c);
-                mismatch=min(mismatch,abs(depth[j]-z));
+                mismatch=min(mismatch,abs(depth[j].z-z));
             }
         }
         rgb+=row*wy[y];
@@ -65,26 +141,28 @@ inline float3 tangent(float3 change, float3 other) {
     float3 harmonic=sign(change)*2.f*abs(change)*abs(other)/max(abs(change)+abs(other),1.e-6f);
     return select(float3(0.f),harmonic,change*other>0.f);
 }
-kernel void resolve_frame(constant Inputs &p [[buffer(0)]], device const float *depth [[buffer(1)]],
+kernel void resolve_frame(constant Inputs &p [[buffer(0)]], device const Surface *depth [[buffer(1)]],
     device const packed_float3 *left [[buffer(2)]], device const packed_float3 *right [[buffer(3)]],
-    device const float *ld [[buffer(4)]],device const float *rd [[buffer(5)]],
+    device const Surface *ld [[buffer(4)]],device const Surface *rd [[buffer(5)]],
     device atomic_uint *count [[buffer(6)]],device packed_float3 *out [[buffer(7)]],
     device uint *indices [[buffer(8)]],
     device const packed_float3 *prior [[buffer(9)]], device const packed_float3 *later [[buffer(10)]],
-    device const float *pd [[buffer(11)]],device const float *nd [[buffer(12)]],
+    device const Surface *pd [[buffer(11)]],device const Surface *nd [[buffer(12)]],
+    device float4 *forecast [[buffer(13)]],
     uint2 xy [[thread_position_in_grid]]) {
     uint2 size=p.size.xy;
     uint idx=xy.y*size.x+xy.x;
     // Dilate foreground motion into the narrow reconstruction footprint.
-    float z=depth[idx];
+    float z=depth[idx].z;
     bool edge=false;
     for(int y=-2;y<=2;y++) for(int x=-2;x<=2;x++) {
-        float d=depth[index_clamped(int2(xy)+int2(x,y),size)];
-        if(abs(x)<=1&&abs(y)<=1) edge |= abs(d-depth[idx])>.022f*depth[idx];
+        float d=depth[index_clamped(int2(xy)+int2(x,y),size)].z;
+        if(abs(x)<=1&&abs(y)<=1) edge |= abs(d-depth[idx].z)>.022f*depth[idx].z;
         z=min(z,d);
     }
+    if(!edge && p.weights.w>0.f) z=depth[idx].z;
     float3 world=p.camera.eye.xyz+z*ray_for(p,xy);
-    float4 a=project_color(p.left,world,size,left,ld), b=project_color(p.right,world,size,right,rd);
+    float4 a=project_color(p.left,world,size,left,ld,true), b=project_color(p.right,world,size,right,rd,true);
     float t=p.weights.x;
     float2 w=float2((1.f-t)*a.w,t*b.w);
     float3 c=(a.rgb*w.x+b.rgb*w.y)/max(1.e-6f,w.x+w.y);
@@ -92,20 +170,295 @@ kernel void resolve_frame(constant Inputs &p [[buffer(0)]], device const float *
         float3 d=b.rgb-a.rgb;
         float3 start=d,end=d;
         if (p.weights.y>0.f) {
-            float4 v=project_color(p.before,world,size,prior,pd);
+            float4 v=project_color(p.before,world,size,prior,pd,p.weights.w>0.f);
             if (v.w>.99f) start=tangent(d,(a.rgb-v.rgb)*p.weights.y);
         }
         if (p.weights.z>0.f) {
-            float4 v=project_color(p.after,world,size,later,nd);
+            float4 v=project_color(p.after,world,size,later,nd,p.weights.w>0.f);
             if (v.w>.99f) end=tangent(d,(v.rgb-b.rgb)*p.weights.z);
         }
         c+=t*(1.f-t)*((1.f-t)*(start-d)-t*(end-d));
+        // At low radiance contrast both visible samples carry independent
+        // information on the same surface. Reduce the variance of the
+        // nearest view. Keep the original timing of large lighting changes.
+        float contrast=length(d/(a.rgb+b.rgb+.05f));
+        float agreement=1.f-smoothstep(.065f,.20f,contrast);
+        c+=(.5f-t)*(p.weights.w>0.f ? .68f : 0.f)*agreement*d;
     }
     // At an occlusion the two pixel filters integrate different visible
-    // surfaces. Trace this pixel again using the still's exact sample set.
+    // surfaces. Trace this pixel again at the requested camera time.
     out[idx]=c*c;
-    if (edge || w.x+w.y<.01f) {
+    bool rejected=edge || w.x+w.y<.01f;
+    // A moving reflection can be wrong even when both depths agree. Probe
+    // the residual on a coarse lattice, never mix it across object seams.
+    float change=length((a.rgb-b.rgb)/(a.rgb+b.rgb+.12f));
+    float gain=(rejected || p.weights.w>0 || min(a.w,b.w)<.97f) ? 0.f : smoothstep(.115f,.26f,change);
+    bool glint=gain>0.f && change>.46f && length(a.rgb-b.rgb)>.18f && depth[idx].z<1.e9f &&
+        length(float3(depth[idx].normal.xyz-depth[index_clamped(int2(xy)+int2(1,1),size)].normal.xyz))>.035f;
+    if(p.weights.w==0.f) forecast[idx]=rejected?float4(z,0.f,0.f,-2.f):float4(c,glint?-gain:gain);
+    if (rejected || glint || (gain>0.f && all(xy%5u==2u))) {
         uint k=atomic_fetch_add_explicit(count,1u,memory_order_relaxed);
         indices[k]=idx;
     }
+}
+
+inline float3 transform_point(device const float4 *rows,uint id,float3 q) {
+    rows+=3*id;
+    float4 v=float4(q,1);
+    return float3(dot(rows[0],v),dot(rows[1],v),dot(rows[2],v));
+}
+inline float4 history(constant View &v, device const float4 *worlds, float3 q, uint id,
+    device const Surface *surface, device const packed_float3 *image, uint2 size, float3 current, float3 centre) {
+    float3 world=transform_point(worlds,id,q);
+    float3 d=world-v.eye.xyz;
+    float z=dot(d,v.fwd.xyz);
+    if(z<=1.e-6f) return 0.f;
+    float2 uv=(.5f+.5f*float2(dot(d,v.right.xyz)/v.right.w,-dot(d,v.up.xyz)/v.up.w)/z)*float2(size)-.5f;
+    if(any(uv<-.5f)||any(uv>float2(size)-.5f))return 0.f;
+    int2 xy=int2(floor(uv));
+    float2 t=uv-float2(xy);
+    float3 c=0.f; float w=0.f;
+    for(int y=0;y<2;y++)for(int x=0;x<2;x++){
+        uint j=index_clamped(xy+int2(x,y),size);
+        if(surface[j].obj!=id || abs(surface[j].z-z)>.002f*z) continue;
+        float a=(x?t.x:1.f-t.x)*(y?t.y:1.f-t.y);
+        c+=a*float3(image[j]);w+=a;
+    }
+    if(w<.97f) return 0.f;
+    c/=w;
+    float3 delta=(c-current)/(c+current+.012f);
+    // Translated objects can have a moving specular lobe even when the
+    // surface itself reprojects perfectly.
+    float displacement=distance(world,centre)/z;
+    float a=exp2(-(24.f+440.f*smoothstep(.001f,.012f,displacement))*dot(delta,delta));
+    return float4(c*a,a);
+}
+inline bool same_view(constant View &a,constant View &b) {
+    return all(a.eye==b.eye)&&all(a.fwd==b.fwd)&&all(a.right==b.right)&&all(a.up==b.up);
+}
+inline float4 plane_light(float3 current, float3 prior, float distance) {
+    float3 delta=(prior-current)/(prior+current+.009f);
+    float w=exp2(-distance*140.f*dot(delta,delta));
+    return w*float4(max(0.f,prior),1.f);
+}
+kernel void motion_filter(constant Inputs &p [[buffer(0)]],
+    device const Surface *depth [[buffer(1)]],device const packed_float3 *now [[buffer(2)]],
+    device const Surface *ld [[buffer(3)]],device const packed_float3 *l [[buffer(4)]],
+    device const Surface *rd [[buffer(5)]],device const packed_float3 *r [[buffer(6)]],
+    device const Surface *pd [[buffer(7)]],device const packed_float3 *prior [[buffer(8)]],
+    device const Surface *nd [[buffer(9)]],device const packed_float3 *next [[buffer(10)]],
+    device const float4 *inv [[buffer(11)]], device const float4 *lw [[buffer(12)]],
+    device const float4 *rw [[buffer(13)]], device const float4 *pw [[buffer(14)]],
+    device const float4 *nw [[buffer(15)]], device packed_float3 *out [[buffer(16)]],
+    device atomic_uint *count [[buffer(17)]],
+    device const packed_float3 *guide [[buffer(18)]],
+    device const packed_float3 *gl [[buffer(19)]],device const packed_float3 *gr [[buffer(20)]],
+    device const packed_float3 *gp [[buffer(21)]],device const packed_float3 *gn [[buffer(22)]],
+    uint2 xy [[thread_position_in_grid]]) {
+    uint2 size=p.size.xy;
+    uint idx=xy.y*size.x+xy.x;
+    Surface a=depth[idx];
+    float3 c=now[idx];
+    float4 sum=float4(c,1.f);
+    if(a.obj!=0xffffffffu){
+        float3 world=p.camera.eye.xyz+a.z*ray_for(p,xy);
+        float3 q=transform_point(inv,a.obj,world);
+        if(p.weights.x>=1) sum+=history(p.left,lw,q,a.obj,ld,l,size,c,world);
+        if(p.weights.y>=1) sum+=history(p.right,rw,q,a.obj,rd,r,size,c,world);
+        if(p.weights.x>=2) sum+=history(p.before,pw,q,a.obj,pd,prior,size,c,world);
+        if(p.weights.y>=2) sum+=history(p.after,nw,q,a.obj,nd,next,size,c,world);
+    }
+    // At a stationary edge, use well sampled observations of that exact
+    // surface. Test identity and coverage in the 3x3 footprint before reuse.
+    bool fixed=same_view(p.camera,p.left)&&same_view(p.camera,p.right)
+        && same_view(p.camera,p.before)&&same_view(p.camera,p.after);
+    if(fixed && a.obj!=0xffffffffu){
+        bool feature=false;
+        uint valid=31;
+        for(int y=-1;y<=1;y++)for(int x=-1;x<=1;x++){
+            uint j=index_clamped(int2(xy)+int2(x,y),size);
+            Surface b=depth[j];
+            float3 diff=float3(a.normal.xyz-b.normal.xyz);
+            feature |= b.obj!=a.obj || dot(diff,diff)>.0005f || abs(a.z-b.z)>.012f*a.z;
+            if(ld[j].obj!=b.obj || abs(ld[j].z-b.z)>.0001f*b.z) valid&=~1u;
+            if(rd[j].obj!=b.obj || abs(rd[j].z-b.z)>.0001f*b.z) valid&=~2u;
+            if(pd[j].obj!=b.obj || abs(pd[j].z-b.z)>.0001f*b.z) valid&=~4u;
+            if(nd[j].obj!=b.obj || abs(nd[j].z-b.z)>.0001f*b.z) valid&=~8u;
+        }
+        if(feature) {
+            uint k=uint(p.weights.x)%3;
+            float4 v=0;
+            if(k==0)v=float4(c,1);
+            if(k==1){
+                if((valid&1u)&&p.weights.x>=1)v+=float4(l[idx],1)*2.f;
+                if((valid&8u)&&p.weights.y>=2)v+=float4(next[idx],1);
+            }
+            if(k==2){
+                if((valid&2u)&&p.weights.y>=1)v+=float4(r[idx],1)*2.f;
+                if((valid&4u)&&p.weights.x>=2)v+=float4(prior[idx],1);
+            }
+            if(v.w>0) {
+                // Static visibility alone cannot establish that a specular
+                // reflection stayed still. On a discontinuity in lighting
+                // retain the colour-tested reprojected estimate instead.
+                float3 old=v.rgb/v.w;
+                float3 diff=(old-c)/(old+c+.05f);
+                if(dot(diff,diff)<.18f) sum=v;
+            }
+        }
+    }
+    // Rough reflections can move in screen space while the primary
+    // plane does not. Use a current-time estimate only on smooth patches.
+    float blend=0.f;
+    bool light_reuse=false;
+    float3 smooth=0.f;
+    if(p.size.z>0u && a.obj!=0xffffffffu){
+        uint2 dim=p.size.zw;
+        float2 uv=(float2(xy)+.5f)*float2(dim)/float2(size)-.5f;
+        int2 origin=int2(floor(uv));
+        float2 t=uv-float2(origin);
+        float4 wx=cubic(t.x),wy=cubic(t.y);
+        float nearest=1.e6f;
+        float3 left=0.f,right=0.f,earlier=0.f,later=0.f;
+        uint visible=fixed?15:0;
+        for(int j=0;j<4;j++) for(int i=0;i<4;i++){
+            int2 site=origin+int2(i-1,j-1);
+            uint k=index_clamped(site,dim);
+            float2 sample=(float2(site)+.5f)*float2(size)/float2(dim)-.5f;
+            uint tile=index_clamped(int2(round(sample)),size);
+            Surface b=depth[tile];
+            float3 diff=float3(a.normal.xyz-b.normal.xyz);
+            if(b.obj!=a.obj || dot(diff,diff)>.0001f || abs(a.z-b.z)>.032f*a.z)
+                nearest=min(nearest,distance(float2(xy),sample));
+            float w=wx[i]*wy[j];
+            smooth+=w*float3(guide[k]);
+            if(fixed) {
+                if(ld[tile].obj!=a.obj || abs(ld[tile].z-b.z)>.0001f*b.z) visible&=~1u;
+                if(rd[tile].obj!=a.obj || abs(rd[tile].z-b.z)>.0001f*b.z) visible&=~2u;
+                if(pd[tile].obj!=a.obj || abs(pd[tile].z-b.z)>.0001f*b.z) visible&=~4u;
+                if(nd[tile].obj!=a.obj || abs(nd[tile].z-b.z)>.0001f*b.z) visible&=~8u;
+                left+=w*float3(gl[k]);
+                right+=w*float3(gr[k]);
+                earlier+=w*float3(gp[k]);
+                later+=w*float3(gn[k]);
+            }
+        }
+        float3 avg=sum.rgb/sum.w;
+        smooth=max(0.f,smooth);
+        // Require a stable surface under all sixteen taps. A secondary
+        // reflection can still move independently of that surface.
+        float4 light=float4(smooth,1.f);
+        if((visible&1u)&&p.weights.x>=1)light+=plane_light(smooth,left,1.f);
+        if((visible&2u)&&p.weights.y>=1)light+=plane_light(smooth,right,1.f);
+        if((visible&4u)&&p.weights.x>=2)light+=plane_light(smooth,earlier,1.6f);
+        if((visible&8u)&&p.weights.y>=2)light+=plane_light(smooth,later,1.6f);
+        smooth=light.rgb/light.w;
+        float3 change=(smooth-avg)/(smooth+avg+.016f);
+        blend=.94f*smoothstep(2.f,8.f,nearest)*(1.f-smoothstep(.12f,.47f,length(change)));
+        sum.rgb=mix(sum.rgb,smooth*sum.w,blend);
+        light_reuse=light.w>1.001f&&blend>.001f;
+    }
+    uint n=simd_sum((light_reuse||(sum.w>1.001f&&blend<.999f))?1u:0u);
+    if(simd_is_first()&&n)atomic_fetch_add_explicit(count,n,memory_order_relaxed);
+    out[idx]=sum.rgb/sum.w;
+}
+
+// A subpixel chrome highlight has high path variance at an occlusion.
+// Search first along the local contour and then in both independent
+// observations. Compare the surrounding footprint in log luminance; a
+// single noisy centre is not sufficient to match two different edges.
+inline float tone(float3 c) {
+    return 28.f*log2(1.f+66.f*dot(c,float3(.25f,.65f,.1f)));
+}
+inline float2 screen(constant View &v,float3 q,uint2 size){
+    float3 d=q-v.eye.xyz;
+    float z=dot(d,v.fwd.xyz);
+    if(z<=1.e-5f) return float2(-100);
+    return (.5f+.5f*float2(dot(d,v.right.xyz)/v.right.w,-dot(d,v.up.xyz)/v.up.w)/z)*float2(size)-.5f;
+}
+inline float4 estimate(device const packed_float3 *source, float2 centre,uint2 size,
+                       thread float *patch,int radius,bool spatial) {
+    float4 sum=0;
+    if(any(centre< -6.f) || any(centre>float2(size)+6.f))return sum;
+    for(int y=-radius;y<=radius;y++)for(int x=-radius;x<=radius;x++){
+        if(spatial && x==0 && y==0)continue;
+        int2 pt=int2(round(centre))+int2(x,y);
+        if(any(pt<1)||any(pt>=int2(size)-1))continue;
+        uint j=uint(pt.y)*size.x+uint(pt.x);
+        float3 c=source[j];
+        float dc=tone(c)-patch[4];
+        float cost=.20f*dc*dc;
+        if(cost>3800.f)continue;
+        for(int i=0;i<9;i++)if(i!=4){
+            float v=tone(source[uint(pt.y+i/3-1)*size.x+uint(pt.x+i%3-1)])-patch[i];
+            cost+=v*v;
+        }
+        float weight=exp2(-cost*.00155f-float(x*x+y*y)*.045f);
+        sum+=weight*float4(sqrt(max(c,0.f)),1.f);
+    }
+    return sum;
+}
+// Read the raw radiance only at lattice sites. Write to a separate buffer
+// so that no lane sees the correction applied by a neighbouring lane.
+kernel void light_residual(constant Inputs &p [[buffer(0)]], device const Surface *depth [[buffer(1)]],
+    device const float4 *forecast [[buffer(2)]],device const packed_float3 *values [[buffer(3)]],
+    device packed_float3 *result [[buffer(4)]], device const packed_float3 *left [[buffer(5)]],
+    device const packed_float3 *right [[buffer(6)]], uint2 xy [[thread_position_in_grid]]) {
+    uint2 size=p.size.xy;
+    uint idx=xy.y*size.x+xy.x;
+    float4 f=forecast[idx];
+    if(f.w==0.f) {result[idx]=values[idx];return;}
+    if(f.w< -1.5f){
+        float3 c=values[idx];
+        float taps[9];
+        for(int i=0;i<9;i++)taps[i]=tone(values[index_clamped(int2(xy)+int2(i%3-1,i/3-1),size)]);
+        float4 sum=float4(sqrt(max(c,0.f)),1.f)*.55f;
+        float3 q=p.camera.eye.xyz+f.x*ray_for(p,xy);
+        sum+=estimate(values,float2(xy),size,taps,5,true);
+        sum+=(1.f-p.weights.x)*estimate(left,screen(p.left,q,size),size,taps,3,false);
+        sum+=p.weights.x*estimate(right,screen(p.right,q,size),size,taps,3,false);
+        c=sum.rgb/sum.w;
+        result[idx]=c*c;
+        return;
+    }
+    if(f.w<0.f){
+        float3 c=mix(f.rgb,sqrt(max(0.f,float3(values[idx]))),.68f);
+        result[idx]=c*c;
+        return;
+    }
+    Surface s=depth[idx];
+    // Locally fit the current illumination as a plane through the traced
+    // probes. An affine fit remains unbiased for a ramp even when some
+    // neighbours were hidden. Keep the original gradient at high contrast.
+    float3 sum=0.f, dx=0.f,dy=0.f;
+    float2 sr=0.f, square=0.f;
+    float xy_sum=0.f, weights=0.f;
+    for(int y=-3;y<=3;y++)for(int x=-3;x<=3;x++) {
+        int2 pt=int2(xy/5u*5u+2u)+int2(x,y)*5;
+        if(any(pt<0)||any(pt>=int2(size))) continue;
+        uint j=uint(pt.y)*size.x+uint(pt.x);
+        float4 g=forecast[j];
+        if(g.w<=0.f || s.obj!=depth[j].obj || abs(s.z-depth[j].z)>.006f*s.z)continue;
+        float3 dn=float3(s.normal.xyz-depth[j].normal.xyz);
+        float3 df=(f.rgb-g.rgb)/(f.rgb+g.rgb+.1f);
+        float2 r=float2(pt)-float2(xy);
+        float w=exp2(-dot(r,r)*.014f-24.f*dot(df,df)-900.f*dot(dn,dn));
+        float3 v=sqrt(max(float3(values[j]),0.f));
+        v=clamp(v,g.rgb*.5f-.015f,g.rgb*1.5f+.015f);
+        sum+=w*v;
+        dx+=w*r.x*v;
+        dy+=w*r.y*v;
+        sr+=w*r;
+        square+=w*r*r;
+        xy_sum+=w*r.x*r.y;
+        weights+=w;
+    }
+    float2 diag=square+1.f;
+    float determinant=max(1.f,diag.x*diag.y-xy_sum*xy_sum);
+    float2 slope=(sr*diag.yx-xy_sum*sr.yx)/determinant;
+    float coverage=max(0.f,weights-dot(sr,slope));
+    float3 estimate=(sum-dx*slope.x-dy*slope.y)/max(.001f,coverage);
+    float strength=f.w*smoothstep(1.f,4.f,coverage);
+    float3 c=mix(f.rgb,max(0.f,estimate),strength);
+    result[idx]=c*c;
 }

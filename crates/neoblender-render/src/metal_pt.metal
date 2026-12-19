@@ -3581,6 +3581,16 @@ kernel void wf_raygen(constant Params &P [[buffer(0)]],
             uint px = film.x, py = film.y;
             Sampler s = sampler_new(px, py, P.seed, si);
             float4 uc = next4(s, sobol_t);
+            // Edge-only queue. The tail of the reconstruction filter can cover
+            // a tiny fraction of a very bright emitter or glossy rim. Sample
+            // that tail more frequently and undo the change of variables in
+            // the resolve, outside the path throughput / roulette calculation.
+            float camera_weight=1.f;
+            if ((P.guide_mode & 0x400u)!=0u) {
+                float2 u=uc.xy;
+                uc.xy=.5f-.5f*cos(PI_F*u);
+                camera_weight=.25f*PI_F*PI_F*sin(PI_F*u.x)*sin(PI_F*u.y);
+            }
             float W = film_size(P).x, H = film_size(P).y;
             float fx = float(px) + 0.5f + filter_offset(ftab, uc.x);
             float fy = float(py) + 0.5f + filter_offset(ftab, uc.y);
@@ -3610,7 +3620,7 @@ kernel void wf_raygen(constant Params &P [[buffer(0)]],
             states[pid].aov_minpdf = float4(1.0f, 1.0f, 1.0f, FLT_MAX);
             // camera_ray=1 (bit 24), terminate_next=0 (bit 25), aov_open=1 (bit 26)
             states[pid].meta = uint4(pixel_idx, si, s.group, (1u << 24) | (1u << 26));
-            outs[pid].L = float4(0.0f, 0.0f, 0.0f, 1.0f);
+            outs[pid].L = float4(0.0f, 0.0f, 0.0f, (P.guide_mode & 0x400u) ? 1.f+camera_weight : 1.f);
             outs[pid].alb = half4(0.0h);
             outs[pid].nrm = half4(0.0h, 0.0h, 0.0h, 65000.0h);
         }
@@ -5283,7 +5293,7 @@ inline void wf_resolve_range(constant Params &P, device const WfOut *outs, devic
     for (uint k = k0; k < k1; k++) {
         WfOut o = outs[k * npx + lane_idx];
         if (o.L.w > 0.5f) {
-            float3 c = o.L.xyz;
+            float3 c = (P.guide_mode&0x400u) ? (o.L.w-1.f)*o.L.xyz : o.L.xyz;
             primary_class += o.L.w > 1.5f ? 1.f : 0.f;
             sc += c;
             if ((P.guide_mode&0x800u) && (popcount((P.sample_start+k)&0xaaaaaaaau)&1u)) class_a+=c;

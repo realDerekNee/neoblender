@@ -6,23 +6,43 @@ same seed and display transform as an independent image. This is the expensive
 parity control. `NB_VIDEO_DENOISE=temporal` enables an offline pass on Metal for
 at least 8 spp when both temporal processing and denoising are enabled.
 
-The pass renders full-budget observations on a camera trajectory, with a maximum
-gap of `NB_VIDEO_SPAN` frames (1–32). It projects those HDR buffers to a fresh
-primary visibility field at each intermediate time. Occluders in the filter
-footprint invalidate a source. Two outer observations estimate the rate of
-illumination change with monotone cubic interpolation. The wavefront queue
-re-traces silhouettes and disocclusions without spatial denoising. It uses
-three times the requested sample count up to 192, or the request itself when
-higher. No reconstructed colour feeds a later frame. This is intended for a slow dolly and static subjects. A moving
-light card behind the eye is allowed, so rapidly changing reflected illumination
-can still be interpolated incorrectly. Visible motion, fast pans, cuts, DOF,
-material maps and volumes use the still path. See the returned video details
-for the actual route. `temporal_keys` and `temporal_interiors` count full and
-reconstructed frames, `temporal_repaired_pixels` sums the sparse queue lengths,
-and `temporal_repair_spp` reports the local sample count. Exact matches with
-the next independent observation count as `static_reuse_frames`.
-`single_frame_gpu_frames` counts independent GPU frames. A zero count for
-`cpu_frames` is required for GPU benchmarks.
+The offline pass never feeds reconstructed colour into later observations.
+Every observation computes unjittered primary ID, normal and depth, traces a
+small full-image Sobol prefix and continues only selected pixels in the
+wavefront queue. Normalization uses the actual path count. The observation
+uses the still filter policy for the requested quality, including explicit
+filter overrides. This is an adaptive budget, not uniform 64 spp.
+
+* For rigid motion, cuts and a fixed camera with changing illumination, the
+  window holds two prior observations, the current time, and two later ones.
+  A primary hit is transformed to object space and then to each neighbour.
+  Reject a bilinear footprint on ID, visibility or depth disagreement, and
+  weight accepted samples by radiance similarity. The first and last frames
+  use only available neighbours. With a stationary view, stagger extra rays
+  on static contours. A lower-resolution, current-time radiance guide tracks
+  reflections on smooth surfaces, with a separate test for changes in light.
+* On a static set, camera travel places observations at most
+  `NB_VIDEO_SPAN` frames apart (1–32). Intermediate frames use primary
+  visibility, reprojection, monotone cubic light interpolation, and sparse
+  tracing of occlusions and edges. For slow travel, probe reflected light on
+  a five-pixel grid and correct only within a compatible surface. Match the
+  local contour of a retraced edge to reduce path noise. For faster travel,
+  use a wider detail mask and Lanczos reconstruction on fine geometry.
+
+Depth of field, skeletal deformation, unsupported materials, textures and
+volumes still use the independent path. The CLI exposes `temporal_keys`
+(observations, including moving views), `temporal_interiors` (reconstruction),
+`static_reuse_frames` (exact holds), and `temporal_motion_frames` (the subset
+of observations filtered in a sliding window). `temporal_history_pixels`
+counts pixels using neighbouring views conservatively. Static sets exclude
+the entire repair queue and held frames. Moving views require an accepted
+neighbour with non-negligible weight. `temporal_focus_pixels` counts selected
+observation pixels and `temporal_repaired_pixels` counts intermediate repairs
+and illumination probes. Path counts are in `temporal_base_spp`,
+`temporal_detail_spp` (total on selected pixels), `temporal_guide_spp`
+(at dimensions divided by `temporal_guide_divisor`), and
+`temporal_repair_spp`. Check both `cpu_frames` and `single_frame_gpu_frames`
+to detect fallback.
 
 Both opt-in modes write lossless 8-bit H.264 RGB masters. Use `NB_VIDEO_RGB=0`
 for the conventional delivery codec or `NB_VIDEO_RGB=1` on the existing renderer
@@ -123,3 +143,47 @@ PSNR is RGB over 8-bit display values, edge PSNR uses reference luma Sobel
 magnitude above 80, and SSIM uses Rec.709 luma. Cycles times are measured
 render-to-PNG with persistent data and include first-use overhead. No timing
 extrapolation from a single frame is a measured full-sequence speedup.
+
+## Per-frame acceptance
+
+The reference below is a separate, raw 256 spp image for **every** time step,
+seed 587. Compare both the independent 64 spp sequence and the lossless video
+against it. This is different from measuring agreement with the 64 spp stills.
+Even the raw reference contains noise. Use the 512 spp sweep check and the
+original 2048 spp frame 90 as additional comparisons. `parity.py` exits 1
+if any frame is below still quality. `verify.py` checks all three time limits,
+the GPU route, the worst frame and nonzero reuse on every filtered frame.
+`temporal_min_history_pixels` excludes raw observations and exact holds.
+None of these numerical checks substitutes for watching the slow-motion review.
+
+Run after the reproduction steps. `PREVIOUS` is the original video-denoise
+results directory containing the first temporal phone master and timing.csv.
+Use the same machine and encoder. The two short clips compare against the
+original video path since the first temporal version rendered exact stills.
+
+```bash
+R="$O/round2"
+mkdir -p "$R"
+locked python3 "$B/motion_smoke.py" "$BIN/neoblender" "$O/fast.nb" "$D/motion-smoke"
+for scene in fast detail; do
+  locked env DENOISE=0 "$BIN/examples/video_frames" "$O/$scene.nb" 1920 1080 \
+    256 0 24 1 587 "$D/gt-256-$scene"
+done
+for seg in 0:29 30:59 60:89 90:119 120:149 150:180; do
+  locked env DENOISE=0 "$BIN/examples/video_frames" "$F/film.nb" 1920 1080 \
+    256 "${seg%:*}" "${seg#*:}" 1 587 "$D/gt-256-phone" agx-punchy 0.6
+done
+locked env DENOISE=0 "$BIN/examples/video_frames" "$F/film.nb" 1920 1080 \
+  512 106 109 1 587 "$D/gt-512-phone" agx-punchy 0.6
+for s in phone fast detail; do
+  before="$D/$s-old.mp4"
+  still="$D/$s-still"
+  if [[ $s == phone ]]; then before="$PREVIOUS/phone-rgb.mp4"; still="$D/anchors"; fi
+  cp "$D/$s.json" "$R/"
+  locked python3 "$B/review.py" "$s" "$before" "$D/$s.mp4" "$still" "$R" "$D"
+  locked python3 "$B/parity.py" "$s" "$D/$s.mp4" "$still" "$D/gt-256-$s" "$R" || test "$?" = 1
+  test -s "$R/$s-parity.csv" || exit 2
+done
+python3 "$B/quality.py" "$D" "$F" "$R" --review
+python3 "$B/verify.py" "$PREVIOUS/timing.csv" "$R"
+```
