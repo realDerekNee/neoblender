@@ -456,6 +456,45 @@ pub struct ResolvedShot {
     pub dof: Option<(f64, f64)>,
 }
 
+/// Area-weighted luminance of the subject's base colours (metals count as their reflectance).
+pub fn subject_albedo(scene: &Scene, subject: &[String], ev: &EvaluatedFrame) -> f64 {
+    let ids: Vec<&String> = if subject.is_empty() {
+        ev.object_aabb
+            .keys()
+            .filter(|id| {
+                scene
+                    .objects
+                    .get(*id)
+                    .is_some_and(|o| o.visible && !o.tags.iter().any(|t| t == "floor" || t == "backdrop"))
+            })
+            .collect()
+    } else {
+        subject.iter().collect()
+    };
+    let (mut sum, mut area) = (0.0, 0.0);
+    for id in ids {
+        let Some(o) = scene.objects.get(id) else { continue };
+        let (Some(m), Some(mat)) = (scene.meshes.get(&o.mesh_id), scene.materials.get(&o.material_id)) else {
+            continue;
+        };
+        let a: f64 = m
+            .indices
+            .iter()
+            .map(|t| {
+                let [a, b, c] = t.map(|i| Vec3::from_array(m.positions[i as usize]));
+                0.5 * (b - a).cross(c - a).length()
+            })
+            .sum();
+        sum += a * luminance(mat.base_color);
+        area += a;
+    }
+    if area > 0.0 {
+        sum / area
+    } else {
+        0.0
+    }
+}
+
 /// The subject's box: the named objects, or everything visible except floors and backdrops.
 pub fn subject_box(scene: &Scene, ev: &EvaluatedFrame, subject: &[String]) -> Result<Aabb, String> {
     for id in subject {
@@ -535,7 +574,16 @@ pub fn resolve_shot(scene: &Scene, ev: &EvaluatedFrame, spec: &ShotSpec) -> Resu
             };
             let mut mat = Material::preset("studio_clay");
             mat.name = spec.backdrop_id();
-            mat.base_color = spec.backdrop_color.unwrap_or(p.backdrop_color);
+            mat.base_color = spec.backdrop_color.unwrap_or_else(|| {
+                // White on white loses the subject: a pale subject on a light set gets a light grey sweep instead
+                // (what a product photographer does), so its shading reads against the background.
+                let bc = p.backdrop_color;
+                if luminance(bc) > 0.5 && subject_albedo(scene, &spec.subject, ev) > 0.55 {
+                    [0.42, 0.43, 0.45]
+                } else {
+                    bc
+                }
+            });
             mat.roughness = p.backdrop_roughness;
             mat.metallic = 0.0;
             mat.clearcoat = p.backdrop_coat;

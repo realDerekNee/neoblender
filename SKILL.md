@@ -84,7 +84,8 @@ neoblender eval out/shot.nb --pathtrace out/final.png -W 1920 -H 1080 --quality 
    `cam="mine"` to keep your own camera. Call `shot` again to switch presets; a later `env(...)`,
    `look(...)` or `light_*` with a shot light's id (`shot_key`, `shot_strip_l`, ...) overrides that part.
 5. A flat floor of your own under the subject is hidden (a warning says so); `backdrop="none"`
-   keeps your set. `subject=` may be a list; without it every visible object except floors is framed.
+   keeps your set. A white or pale subject on `hero_light` / `float_light` gets a light grey sweep
+   so it does not vanish into the background (`color=` overrides). `subject=` may be a list; without it every visible object except floors is framed.
 6. The grade travels with the scene: `view` `agx-punchy` (contrast for dark sets) or `neutral`
    (Khronos PBR Neutral, true colour for white sets). `--look` / `--exposure` override it.
 7. Studio materials (measured metal reflectance): `anodized_aluminum` (any `color=`),
