@@ -11,6 +11,7 @@ from reduce import variants, simplify, signature
 from fixtures_fuzz import check_regressions, regression_cases
 from recheck import controls
 from summarize import metrics
+from retest import selection
 
 
 class GeneratorTests(unittest.TestCase):
@@ -67,6 +68,16 @@ class GeneratorTests(unittest.TestCase):
         self.assertEqual(v,pre)
         self.assertIn(simplify(v, [("object", "prop"), ("light", "L1")]), [o[0] for o in options])
         self.assertFalse(next(variants(v, 2))[2])
+
+    def test_retest_policy(self):
+        a=dict(passed=True, spatial_passed=True)
+        b=dict(passed=True, spatial_passed=False, neo_half_error_pct=5.,
+               cycles_half_error_pct=5., nrmse_pct=7.)
+        self.assertEqual(selection(a,b),"lost-pass")
+        self.assertEqual(selection(a,dict(a,invalid="black")), "lost-pass")
+        self.assertIsNone(selection(b,b))
+        self.assertEqual(selection(b,dict(b,nrmse_pct=18.)),"strong-residual")
+        self.assertIsNone(selection(a,a))
 
     def test_half_noise_guard(self):
         row = dict(passed=True, spatial_passed=False, neo_half_error_pct=5.,

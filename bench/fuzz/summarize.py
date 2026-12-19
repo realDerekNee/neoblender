@@ -9,7 +9,7 @@ from pathlib import Path
 import statistics
 
 from paired import collect, digest, HERE, SEEDS
-from scenes import generate
+from scenes import generate, FAMILIES
 from reduce import signature
 from collections import Counter
 
@@ -53,6 +53,7 @@ def tags(v):
 
 def records(shard, probes, replay=True, relocated=False):
     source=json.loads((shard/"recipes.json").read_text())
+    options=json.loads((shard/"done").read_text()) if (shard/"done").exists() else {}
     if (shard/"reference.sha").read_text() != digest(HERE/"reference.py"):
         raise ValueError(f"Cycles implementation changed in {shard}")
     if not source or any(k != f'r{v["index"]}' for k,v in source.items()):
@@ -73,7 +74,9 @@ def records(shard, probes, replay=True, relocated=False):
             raise ValueError(f"incomplete scores for {shard} {b}")
         tables.append(frozen)
     for k,v in source.items():
-        original=dict(generate(v["index"],v["campaign"]),w=v["w"],h=v["h"],spp=v["spp"],map_resolution=64)
+        family=FAMILIES[v["index"]%len(FAMILIES)] if options.get("stress") else None
+        original=dict(generate(v["index"],v["campaign"],family,options.get("minimal",False)),
+                      w=v["w"],h=v["h"],spp=v["spp"],map_resolution=64)
         if json.loads(json.dumps(original)) != v:
             raise ValueError(f"input changed in {shard} {k}")
         row=tags(v)

@@ -71,3 +71,11 @@ python3 bench/fuzz/summarize.py .audit/hold .audit/validation --sss .audit/hold-
 ```
 
 本轮分阶段运行，主筛开头 384 个候选在完成散射补丁前以中间探针 `fixed`（82b9883）跑过，随后复用 Cycles、补跑 `split`（5c33995）。其余候选直接使用最终探针。高采样复核还保留了只改多次散射颜色的 `revised`（7910807）。`supplements.py` 仅用于本轮已保留第一批 150 个次表面结果、初次缩减和 13 个回归例时的合批补跑。全新运行直接用上面的常规命令即可。低采样筛查的 `triage.csv` 标记应复采样或检查均值、空间差异的案例，同一现象可能由不同机制导致。
+
+`retest.py` 对主筛全部新掉出门槛的场景、NRMSE 超过双端半差合成值 1.6 倍的未通过场景以及单边黑图补跑 16 倍采样。主物体是清漆时，同批多做一张仅关闭清漆层的对照。独立组只追查从通过变为不通过的场景，编号用 h 前缀。脚本针对本轮 `before` 和 `split` 命名。主筛和独立组必须已全部跑完。
+
+```sh
+python3 bench/fuzz/retest.py .audit/pairs .audit/retest .audit/retest.csv
+```
+
+`archive.py` 收集本轮分阶段运行的特定目录、探针摘要和日志以形成可离线复算的归档，不要求每次试跑打包。核心证据在各分片的配方、双种子浮点图和分数中。归档内 SHA-256 用于校验传输完整性。

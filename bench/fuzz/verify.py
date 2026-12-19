@@ -7,6 +7,7 @@ from summarize import main as summarize
 from evidence import data
 from fixtures_fuzz import check_regressions
 from fuzz_figures import CAPTIONS
+import retest
 
 
 def verify_digest(base):
@@ -49,6 +50,10 @@ def verify(base,out):
             # other unresolved cases remain visible in high.csv.
             required=["alloy","alloy_white","glass_back","r144","r199"]
             check_regressions({k:scored[k] for k in required},required)
+    for binary in ("before","split"):
+        if data(base/"retest"/binary,"source") != revisions[binary]:
+            raise ValueError("different retest renderer")
+    retest.main(argparse.Namespace(source=base/"pairs",out=base/"retest",csv=out/"retest.csv",check=True))
     common=base/"common-split"
     rec=data(common,"manifest")[0]
     if rec["revision"]!=revisions["split"]["commit"]:

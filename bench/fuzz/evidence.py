@@ -71,6 +71,19 @@ def main(root, out, after):
                              ("world",list(CAPTIONS)[6:],"Materials, optics and the environment")):
         sheet(controls,out/(name+".png"),"before",after,{k:CAPTIONS[k] for k in group},title)
     material_sheets(high,out,after)
+    sheet(root/"hold/shard-000000",out/"holdout.png","before",after,{
+        "r86":"Rough metal|tiny emitters",
+        "r36":"Coat|sun illumination",
+        "r84":"Transmission|and glass",
+        "r126":"Glass|sphere and points",
+        "r58":"Lost pass|shallow focus",
+    },"Holdout   /   seed 911407 at 1,024 spp per seed")
+    minimized=data(root/"extra","minimal")
+    titles={"r315":"Macro|close focus","r144":"Metal|uniform world",
+            "r311":"Glass|one sun, no floor"}
+    sheet(root/"extra",out/"minimal.png","before",after,
+          {minimized[k]["best"]:k+"  /  "+v for k,v in titles.items()},
+          "Minimal scenes found by deletion")
 
 
 def material_sheets(high,out,after):
