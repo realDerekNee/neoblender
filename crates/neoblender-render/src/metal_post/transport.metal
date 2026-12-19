@@ -8,7 +8,7 @@ struct PathEstimate {
 };
 struct Batch {
     PostParams post;
-    Camera cameras[21];
+    Camera cameras[33];
     uint4 span;
 };
 
@@ -60,7 +60,7 @@ inline PathEstimate gather_sheet(constant Batch &p,device const PathPacket *ring
     bool sparse=(p.post.flags.x&33554432u)!=0u;
     uint stride=layered&&!sparse?2u*n:n;
     device const PathPacket *currentSlot=ring+(t%p.span.w)*stride;
-    PathPacket center=layer?complement(currentSlot,tails[t%p.span.w],i,n,sparse,layer):currentSlot[i];
+    PathPacket center=layer?complement(currentSlot,tails[t%21u],i,n,sparse,layer):currentSlot[i];
     float3 a=float3(center.surface.xyz),b=float3(center.secondary.xyz);
     float3 alb=float3(center.albedo.xyz),normal=float3(center.normal.xyz);
     float sum_a=1.f, sum_b=1.f;
@@ -88,6 +88,11 @@ inline PathEstimate gather_sheet(constant Batch &p,device const PathPacket *ring
     for(uint j=p.span.x;j<p.span.y;j++){
         if(local)break;
         if(j==t)continue;
+        bool distant=abs(int(j)-int(t))>10;
+        // No far endpoint borrowing at a mixed cell. Keep curved lobes
+        // local in the rate tests and allow the broad footprint to integrate.
+        if(distant && (abs(center.geometry.w)<1.h || follow || split ||
+            (p.post.size.w>=66u && p.post.size.w!=69u && abs(center.geometry.w)<2.h)))continue;
         uint slot=j%p.span.w;
         device const PathPacket *buf=ring+stride*slot;
         Camera c=p.cameras[slot];
@@ -101,7 +106,7 @@ inline PathEstimate gather_sheet(constant Batch &p,device const PathPacket *ring
             for(uint k=0;k<taps;k++){
                 uint2 uv=taps==1u?uint2(f):uint2(k&1u,k>>1u);
                 uint2 pos=uint2(corner)+uv;
-                PathPacket q=choose_sheet(buf,pos.y*sz.x+pos.x,n,layered,center,tails[slot],sparse);
+                PathPacket q=choose_sheet(buf,pos.y*sz.x+pos.x,n,layered&&!distant,center,tails[j%21u],sparse);
                 if(alternating(p.post.size.w) && q.normal.w< -2.h){
                     // Choose the closest of four sites on the populated diagonal.
                     if(q.normal.w== -5.h){
@@ -114,9 +119,9 @@ inline PathEstimate gather_sheet(constant Batch &p,device const PathPacket *ring
                         int2 shift=abs(r.x)>abs(r.y)?int2(r.x<0.f?-1:1,0):int2(0,r.y<0.f?-1:1);
                         pos=uint2(clamp(int2(pos)+shift,0,int2(sz)-1));
                     }
-                    q=choose_sheet(buf,pos.y*sz.x+pos.x,n,layered,center,tails[slot],sparse);
+                    q=choose_sheet(buf,pos.y*sz.x+pos.x,n,layered&&!distant,center,tails[j%21u],sparse);
                 }
-                if(!same_surface(q,center))continue;
+                if(!same_surface(q,center) || (distant && abs(q.geometry.w)<1.h))continue;
                 float delta=abs(float(q.surface.w)-expected)/max(expected,1.e-6f);
                 float weight=tap_weight(f,uv)*(1.f-smoothstep(.002f,.014f,delta));
                 a+=weight*float3(q.surface.xyz);
@@ -155,8 +160,8 @@ inline PathEstimate gather_sheet(constant Batch &p,device const PathPacket *ring
         for(uint k=0;k<taps;k++){
             uint2 uv=taps==1u?uint2(f):uint2(k&1u,k>>1u);
             uint2 pos=uint2(corner)+uv;
-            PathPacket q=choose_sheet(buf,pos.y*sz.x+pos.x,n,layered,center,tails[slot],sparse);
-            if(!same_surface(q,center))continue;
+            PathPacket q=choose_sheet(buf,pos.y*sz.x+pos.x,n,layered&&!distant,center,tails[j%21u],sparse);
+            if(!same_surface(q,center) || (distant && abs(q.geometry.w)<1.h))continue;
             float delta=abs(float(q.surface.w)-target)/max(target,1.e-6f);
             float agreement=dot(float3(q.geometry.xyz),gn);
             float weight=tap_weight(f,uv)*(1.f-smoothstep(.003f,.018f,delta));
@@ -266,16 +271,16 @@ kernel void integrate_paths(constant Batch &p [[buffer(0)]],
         PathEstimate b=gather_sheet(p,ring,xy,1u,tails);
         if(audit){
             out[d+1u]=b;
-            out[d+1u].rgb.w=abs(complement(ring+(p.span.z%p.span.w)*stride,tails[p.span.z%p.span.w],i,n,true,1u).geometry.w);
+            out[d+1u].rgb.w=abs(complement(ring+(p.span.z%p.span.w)*stride,tails[p.span.z%21u],i,n,true,1u).geometry.w);
         }
         e.rgb.xyz+=b.rgb.xyz;
         e.albedo.xyz+=b.albedo.xyz;
         e.normal.xyz+=b.normal.xyz;
-        if((p.post.flags.x&134217728u) && (tails[p.span.z%p.span.w][i]>>31u)){
+        if((p.post.flags.x&134217728u) && (tails[p.span.z%21u][i]>>31u)){
             PathEstimate c=gather_sheet(p,ring,xy,2u,tails);
         if(audit){
             out[d+2u]=c;
-            out[d+2u].rgb.w=abs(complement(ring+(p.span.z%p.span.w)*stride,tails[p.span.z%p.span.w],i,n,true,2u).geometry.w);
+            out[d+2u].rgb.w=abs(complement(ring+(p.span.z%p.span.w)*stride,tails[p.span.z%21u],i,n,true,2u).geometry.w);
         }
             e.rgb.xyz+=c.rgb.xyz;
             e.albedo.xyz+=c.albedo.xyz;

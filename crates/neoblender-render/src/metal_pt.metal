@@ -4691,7 +4691,7 @@ kernel void transport_bins(constant Params &P [[buffer(1)]],
     // represents the pixel. Never rotate it among four off-centre sites:
     // the ray used for reprojection must also be the pixel-centre ray.
     bool single_site=false;
-    if(F.reserved>=53u && !mixed && !sharp && bin<2u){
+    if(F.reserved>=53u && !mixed && !sharp && (bin<2u || F.reserved>=66u)){
         uint2 p=xy/2u;
         uint extent=((device const uint*)faces)[p.y*(P.film_w/2u)+p.x]>>24u;
         uint pitch=P.film_w*2u;
@@ -4699,12 +4699,20 @@ kernel void transport_bins(constant Params &P [[buffer(1)]],
         uint key=grid[origin];
         bool edge=key!=grid[origin+3u] || key!=grid[origin+3u*pitch] || key!=grid[origin+3u*pitch+3u];
         uint threshold=F.reserved==53u?32u:(F.reserved==54u?64u:(F.reserved==55u?128u:16u));
-        if(F.reserved>=60u)threshold=F.reserved==62u?16u:32u;
+        if(F.reserved>=60u)threshold=(F.reserved==62u || F.reserved>=66u)?16u:32u;
         bool broad=!edge && extent>=threshold;
         uint phase=(xy.x^xy.y^P.seed)&1u;
         if(F.reserved>=60u){
             // Preserve two strata when the lobe changes rapidly. The full
             // width and four corner IDs are shared by the four decisions.
+            if(F.reserved>=66u){
+                // Preserve both paths on discontinuities. Only the extra
+                // sample on a smooth but narrow angular lobe is optional.
+                uint ratio_bin=bin;
+                if(!edge && bin==1u && (F.reserved!=70u || phase))bin=0u;
+                if(!edge && bin==2u && F.reserved!=70u && (phase || F.reserved==67u))bin=0u;
+                if(ratio_bin==2u)broad=false;
+            }
             single_site=broad && F.reserved!=65u && (F.reserved!=63u || extent>=64u);
             if(single_site && sid!=0u){
                 PathPacket blank={half4(0),half4(0),half4(0),half4(0,0,0,-5),half4(0,0,0,-1)};
@@ -4943,6 +4951,13 @@ kernel void transport_paths(primitive_acceleration_structure accel [[buffer(0)]]
         Sampler s=sampler_new(xy.x,xy.y,P.seed,k);
         float4 uc=next4(s,sobol_t);
         if(single_site){
+            if(F.reserved>=68u){
+                // Accumulate the sensor dimensions in the same world grid
+                // as the light dimensions, retaining the complete filter.
+                uint key=keys[native.y*(P.film_w/2u)+native.x]&0xffffffu;
+                Sampler camera_s=sampler_new(key,0u,0xdad54315u,P.sample_group);
+                uc=next4(camera_s,sobol_t);
+            }
             float2 offset=float2(filter_offset(ftab,uc.x),filter_offset(ftab,uc.y));
             d=film_beam(P,(float2(native)+.5f+offset)/native_size);
         }else if(symmetric && !mixed){

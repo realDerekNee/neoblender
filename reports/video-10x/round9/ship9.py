@@ -108,6 +108,12 @@ if __name__ == "__main__":
         (tag,) = tags
         deliver8.roll("blind", tag)
         deliver(tag, False)
+    elif op == "live":
+        from live9 import live
+
+        (tag,) = tags
+        live(p, r, tag, table(p / (tag + "-gate.csv"))[0])
+        deliver(tag, False)
     elif op == "score":
         (tag,) = tags
         deliver(tag, False)

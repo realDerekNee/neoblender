@@ -160,7 +160,7 @@ impl Trace {
             .newBufferWithLength_options(
                 if clip {
                     words * 24
-                } else if matches!(scheme,40..=44|53..=57 | 60..=65) {
+                } else if matches!(scheme,40..=44|53..=57 | 60..=70) {
                     // One 32-bit Sobol key per native sensor.
                     words / 4
                 } else if mode & (1 << 31) != 0 {
@@ -362,7 +362,7 @@ impl Trace {
                     film_h: if queued { full_h } else { h },
                 };
                 let seed = 15401u32.wrapping_add((time as u32).wrapping_mul(7919));
-                let anchor = matches!(self.scheme,40..=44|53..=57 | 60..=65);
+                let anchor = matches!(self.scheme,40..=44|53..=57 | 60..=70);
                 let reference_cam = if visibility && anchor {
                     self.anchor.as_ref()
                 } else {
@@ -376,7 +376,7 @@ impl Trace {
                     params.up1[3] = c.half_h;
                 }
                 params.sample_group = time as u32;
-                if visibility && matches!(self.scheme, 53..=57 | 60..=65) {
+                if visibility && matches!(self.scheme, 53..=57 | 60..=70) {
                     params.fwd1[3] = 1.;
                 }
                 params.guide_mode = self.mode;
@@ -510,8 +510,8 @@ impl Trace {
                 let total: usize = self.bins[..3].iter().sum();
                 self.thirds.push(result[114] as usize);
                 let interleaved = (3..=12).contains(&self.scheme)
-                    || matches!(self.scheme, 19 | 30 | 31 | 33 | 40 | 41 | 53..=57 | 60..=65);
-                let min_occupied = if matches!(self.scheme, 34..=38 | 60..=65) {
+                    || matches!(self.scheme, 19 | 30 | 31 | 33 | 40 | 41 | 53..=57 | 60..=70);
+                let min_occupied = if matches!(self.scheme, 34..=38 | 60..=70) {
                     pixels / 4
                 } else if interleaved {
                     pixels / 2

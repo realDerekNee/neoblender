@@ -9,7 +9,10 @@ use objc2_foundation::NSString;
 use objc2_metal::*;
 use std::{io::Write, ops::Range, ptr::NonNull, time::Instant};
 
-const MAX: usize = 21;
+// Longer histories are restricted to the opt-in single-site experiments.
+// Only the inner +/-10 samples can access a mixed quadrant's second layer.
+const MAX: usize = 33;
+const MIXED_SLOTS: usize = 21;
 
 // Shared with transport_paths in metal_pt.metal and the film kernels
 // in transport.metal. No production animation option sets these bits.
@@ -68,7 +71,7 @@ impl Options {
         let (r, mode) = spec.split_once(',').ok_or("expected radius,mode")?;
         let radius = r.parse::<usize>().map_err(|_| "invalid temporal radius")?;
         if radius > MAX / 2 {
-            return Err("temporal radius exceeds ten".into());
+            return Err("temporal radius exceeds the mode limit".into());
         }
         let scheme = match mode {
             "audit" => 1, // 2 is reserved for the independent reference launch
@@ -132,10 +135,18 @@ impl Options {
             "pivot4" => 63,
             "pivot5" => 64,
             "pivot6" => 65,
+            "rate1" => 66,
+            "rate2" => 67,
+            "rate3" => 68,
+            "rate4" => 69,
+            "rate5" => 70,
             "protect" => 26,
             "guard" => 27,
             _ => 0,
         };
+        if radius > MIXED_SLOTS / 2 && !(60..=70).contains(&scheme) {
+            return Err("extended radius requires single-site routing".into());
+        }
         let mode = match mode {
             "surface" => 0,
             "split" => SPLIT,
@@ -166,8 +177,9 @@ impl Options {
             "facet" | "mesh" | "tile" | "span" => (SPARSE & !FINE) | TWO_PATHS | ANGULAR_EXTENT,
             "span3" => (SPARSE & !FINE) | LEAN | ANGULAR_EXTENT,
             "steady" | "bank" => (SPARSE & !FINE) | LEAN,
-            "pivot1" | "pivot2" | "pivot3" | "pivot4" | "pivot5" | "pivot6" | "sail" | "keel" | "foil" | "wake"
-            | "broadside" | "cycle" | "net" | "quasi" | "braid" | "anchor" => (SPARSE & !FINE) | TWO_PATHS,
+            "rate1" | "rate2" | "rate3" | "rate4" | "rate5" | "pivot1" | "pivot2" | "pivot3" | "pivot4" | "pivot5"
+            | "pivot6" | "sail" | "keel" | "foil" | "wake" | "broadside" | "cycle" | "net" | "quasi" | "braid"
+            | "anchor" => (SPARSE & !FINE) | TWO_PATHS,
             "multi" | "audit" => SPARSE | THIRD_LAYER,
             "response" => SPARSE | THIRD_LAYER | MATERIAL_RESPONSE,
             "tangent" => SPARSE | CLIP_TRIANGLE | LOCAL_TANGENT,
@@ -484,9 +496,13 @@ pub fn render(
             p.cameras[j % slots] = cams[j].into();
         }
         let mut bindings = vec![&trace.ring, &recon];
-        for slot in 0..MAX {
-            bindings.push(trace.tails.get(slot).and_then(|b| b.as_ref()).unwrap_or(&trace.ring));
+        // Bind tails by absolute time modulo 21, independently of the
+        // primary ring size. The inner span has at most 21 unique residues.
+        let mut planes = [&trace.ring; MIXED_SLOTS];
+        for j in taps(i, frames.len(), radius.min(MIXED_SLOTS / 2)) {
+            planes[j % MIXED_SLOTS] = trace.tails[j % slots].as_ref().unwrap_or(&trace.ring);
         }
+        bindings.extend(planes);
         // The two ablations see exactly the same current-frame packets.
         // The normal 21-time result is evaluated last and goes to the encoder.
         for local in (0..=u32::from(audit)).rev() {
@@ -584,7 +600,8 @@ mod tests {
     use super::*;
     #[test]
     fn rolling_window_uses_each_time_once_and_never_reads_a_replaced_slot() {
-        for radius in 0..=10 {
+        assert!(std::mem::size_of::<Batch>() <= 4096);
+        for radius in 0..=MAX / 2 {
             let mut ring = [usize::MAX; MAX];
             let mut next = 0;
             for i in 0..240 {
@@ -595,6 +612,11 @@ mod tests {
                 }
                 assert!(span.clone().all(|j| ring[j % (radius * 2 + 1)] == j));
                 assert!(span.contains(&i));
+                let mut bound = [false; MIXED_SLOTS];
+                for j in taps(i, 240, radius.min(MIXED_SLOTS / 2)) {
+                    assert!(span.contains(&j) && !bound[j % MIXED_SLOTS]);
+                    bound[j % MIXED_SLOTS] = true;
+                }
             }
             assert_eq!(next, 240);
         }
@@ -651,6 +673,7 @@ mod tests {
             ("sail", 53),
             ("pivot1", 60),
             ("pivot6", 65),
+            ("rate5", 70),
             ("even128", 58),
         ] {
             let options = Options::parse(&format!("10,{name}"), 4).unwrap();
@@ -668,6 +691,8 @@ mod tests {
         assert!(Options::parse("4,split", 10).is_err());
         assert!(Options::parse("11,split", 8).is_err());
         assert!(Options::parse("10,contact", 4).is_ok());
+        assert!(Options::parse("16,rate2", 4).is_ok());
+        assert!(Options::parse("17,rate2", 4).is_err());
         assert!(Options::parse("4,lean", 12).is_err());
         assert!(Options::parse("4,typo", 8).is_err());
     }
