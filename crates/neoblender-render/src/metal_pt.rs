@@ -2994,7 +2994,18 @@ fn render_attempt(
         let wf_cap = attempt.wavefront_capacity(dev.recommendedMaxWorkingSetSize() as usize);
         // A window fits several of the full frame's passes into one; wf_resolve still adds them pass by pass.
         let film_batch = attempt.batch(wf_cap, film_npx, spp);
-        let max_b = attempt.batch(wf_cap, npx, spp);
+        let max_b = if core
+            && adaptive.is_none()
+            && plan.is_none()
+            && !has_volume
+            && !progress.backed_off
+            && diagnostic.is_none()
+            && neoblender_ir::envvar::var("CORE_BUNDLE").as_deref() == Ok("1")
+        {
+            attempt.bundled_batch(wf_cap, npx, spp, film_batch, progress.stride)
+        } else {
+            attempt.batch(wf_cap, npx, spp)
+        };
         batch = film_batch.max(max_b / film_batch * film_batch);
         if compact || batch > film_batch {
             params.sample_group = film_batch;

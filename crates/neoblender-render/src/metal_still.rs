@@ -103,6 +103,28 @@ impl Attempt {
         ((capacity / pixels.max(1)) as u32).clamp(1, spp.min(limit))
     }
 
+    // A small film can leave much of a wavefront idle even at 64 spp.
+    // Submit several 64-sample groups together. wf_resolve still reduces
+    // each group in order. Never enlarge a recovery dispatch or cross a
+    // checkpoint. Keep the combined job under the serial path budget.
+    pub fn bundled_batch(&self, capacity: usize, pixels: usize, spp: u32, group: u32, stride: u32) -> u32 {
+        let ordinary = self.batch(capacity, pixels, spp);
+        if !self.core || self.serial || group != 64 || spp <= group || pixels == 0 {
+            return ordinary;
+        }
+        let paths = capacity.min(524_288);
+        let limit = ((paths / pixels) as u32).min(512).min(spp);
+        let groups = limit / group;
+        if groups < 2 {
+            return ordinary;
+        }
+        let bound = (2..=groups)
+            .rev()
+            .find(|count| stride.is_multiple_of(group * count))
+            .unwrap_or(1);
+        group * bound
+    }
+
     // The opaque wavefront pool needs 204 bytes per live path. Use
     // at most 1/32 of Metal's recommended working set for automatic
     // selection. Explicit wavefront mode retains its previous floor.
@@ -505,6 +527,36 @@ mod tests {
             assert!(result.is_err());
             assert_eq!(n, expected);
         }
+    }
+
+    #[test]
+    fn small_wavefronts_preserve_resolve_groups_and_reference_boundaries() {
+        let cap = 2_097_152;
+        for (core, serial) in [(false, false), (false, true), (true, true), (true, false)] {
+            let attempt = Attempt::new(core, serial);
+            for spp in [1, 63, 64, 65, 128, 129, 191, 320, 512, 513, 2048, 8192] {
+                for pixels in [1, 576, 1600, 2304, 4096, 4097, 8192, 320 * 180, 768 * 432, 1280 * 720] {
+                    let group = attempt.batch(cap, pixels, spp);
+                    for stride in [0, 192, 256] {
+                        let batch = attempt.bundled_batch(cap, pixels, spp, group, stride);
+                        assert!(batch >= group && batch <= spp && batch.is_multiple_of(group));
+                        if batch > group {
+                            assert!(core && !serial && group == 64);
+                            assert!(stride.is_multiple_of(batch));
+                            assert!(pixels * batch as usize <= 524_288);
+                        }
+                        if !core || serial || pixels > 4096 {
+                            assert_eq!(batch, group);
+                        }
+                    }
+                }
+            }
+        }
+        let a = Attempt::new(true, false);
+        assert_eq!(a.bundled_batch(cap, 576, 512, 64, 0), 512);
+        assert_eq!(a.bundled_batch(cap, 4096, 2048, 64, 256), 128);
+        assert_eq!(a.bundled_batch(cap, 576, 2048, 64, 256), 256);
+        assert_eq!(a.bundled_batch(cap, 576, 2048, 32, 256), 64);
     }
 
     #[test]
