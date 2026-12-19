@@ -61,10 +61,6 @@ pub struct ShotLight {
     pub stops: f64,
     /// Colour temperature; `None` is neutral white.
     pub kelvin: Option<f64>,
-    /// Aim: `None` at the subject's center; `Some(h)` at the backdrop behind the subject, `h` radii above the
-    /// subject's center (a wash that lifts a soft pool of light behind the subject; its power is then the
-    /// irradiance at that point).
-    pub wall_aim: Option<f64>,
 }
 
 /// A designed set: camera, backdrop, lights, world and grade.
@@ -120,14 +116,6 @@ const fn light(
         size,
         stops,
         kelvin: None,
-        wall_aim: None,
-    }
-}
-
-const fn wash(l: ShotLight, height: f64) -> ShotLight {
-    ShotLight {
-        wall_aim: Some(height),
-        ..l
     }
 }
 
@@ -182,9 +170,9 @@ pub fn presets() -> &'static [ShotPreset] {
         light("key", 55.0, 22.0, 4.5, (2.5, 3.0), -0.2),
     ];
     const CINEMATIC: &[ShotLight] = &[
-        warm(light("key", 70.0, 30.0, 4.5, (1.2, 1.2), 0.0), 3400.0),
+        warm(light("key", 55.0, 30.0, 4.5, (1.2, 1.2), 0.0), 3400.0),
         warm(light("rim", -150.0, 30.0, 3.6, (0.6, 3.5), 1.0), 9000.0),
-        warm(light("fill", 10.0, 12.0, 5.0, (4.0, 3.0), -2.2), 5200.0),
+        warm(light("fill", 5.0, 12.0, 5.0, (4.0, 3.0), -1.7), 5200.0),
         // A pool on the floor behind the subject: separation from the dark.
         warm(light("pool", 180.0, 60.0, 3.5, (3.0, 3.0), -1.4), 4200.0),
     ];
@@ -503,11 +491,7 @@ pub fn resolve_shot(scene: &Scene, ev: &EvaluatedFrame, spec: &ShotSpec) -> Resu
         let dir = rig_direction(toward, right, l.azimuth_deg * key_sign, l.elevation_deg);
         let d = l.dist * radius;
         let position = center + dir * d;
-        let target = match l.wall_aim {
-            None => center,
-            Some(h) => center + (-toward) * (p.wall_dist * radius) + Vec3::Z * (h * radius),
-        };
-        let d = (target - position).length();
+        let target = center;
         let (w, mut h) = (l.size.0 * radius, l.size.1 * radius);
         // A light must not reach through the floor: below it, it would graze the floor with a bright streak. Keep
         // its lower edge a little above the floor (shrinking the rectangle's height, its power follows).
