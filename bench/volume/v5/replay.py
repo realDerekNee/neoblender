@@ -8,12 +8,19 @@ zero contribution to *this* direct emitter term. Reuse exactly the transport
 of the captured path in the counterfactuals to isolate changes to survival.
 """
 
-import json, sys
+import csv, json, sys
 from pathlib import Path
 import numpy as np
-from events import folder
-from references import root
-from evidence import table
+
+folder = Path("target/vol5/rays")
+root = Path("target/vol2")
+
+
+def table(p, rows):
+    with p.open("w") as f:
+        out = csv.DictWriter(f, fieldnames=list(rows[0]), lineterminator="\n")
+        out.writeheader()
+        out.writerows(rows)
 
 
 def dot(x, y):
@@ -251,6 +258,7 @@ def replay(name, details, totals):
 
 if __name__ == "__main__":
     out = Path(sys.argv[1])
+    out.mkdir(exist_ok=True, parents=True)
     totals, details, samples = [], [], []
     for name in sorted(folder.glob("*.aov")):
         samples += replay(name.stem, details, totals)
