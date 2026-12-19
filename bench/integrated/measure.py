@@ -154,6 +154,8 @@ def production():
             r = load(path)
             if r["ref"] or len(r["ms"]) < 3:
                 continue
+            if {r.get("applied_profile"), meta.get("applied_profile")} != {"physical"}:
+                raise ValueError("physical transport controls required for both engines")
             assert r["seed"] not in meta["seeds"] and r["height"] == ref.height
             im = Image.open(path.with_suffix(".png"))
             q = quality(im, ref)
