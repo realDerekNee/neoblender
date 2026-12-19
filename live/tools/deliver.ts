@@ -13,16 +13,6 @@ const DIRS: Record<string, { slug: string; stills: Record<string, Still>; video:
     stills: { dark: { theme: "dark", q: "step=31&hold=0.85" }, light: { theme: "light", q: "step=31&hold=0.85" }, phone: { theme: "dark", q: "step=21&hold=0.45", phone: true } },
     video: { theme: "dark" },
   },
-  "B-drawing": {
-    slug: "drawing",
-    stills: { light: { theme: "light", q: "step=11&hold=0.8" }, dark: { theme: "dark", q: "step=7&hold=0.5" }, phone: { theme: "light", q: "step=11&hold=0.8", phone: true } },
-    video: { theme: "light" },
-  },
-  "C-assembly": {
-    slug: "assembly",
-    stills: { light: { theme: "light", q: "step=5&hold=0.8" }, dark: { theme: "dark", q: "step=7&hold=0.85" }, phone: { theme: "light", q: "step=7&hold=0.85", phone: true } },
-    video: { theme: "dark" },
-  },
 };
 await $`mkdir -p ${out}`;
 for (const [name, d] of Object.entries(DIRS)) {
@@ -51,7 +41,7 @@ for (const [name, d] of Object.entries(DIRS)) {
     console.log("still", name, kind);
   }
   if (!process.env.NO_VIDEO) {
-    await $`bun ${import.meta.dir}/record-vt.ts ${`${B}/${d.slug}/?theme=${d.video.theme}&speed=${d.slug === "darkroom" ? 1 : 1.3}&once=1`} ${out}/${name}-video 30`;
+    await $`bun ${import.meta.dir}/record-vt.ts ${`${B}/${d.slug}/?theme=${d.video.theme}&speed=1&once=1`} ${out}/${name}-video 30`;
     await $`mv ${out}/${name}-video-sheet.jpg ${out}/${name}-sheet.jpg`;
   }
 }

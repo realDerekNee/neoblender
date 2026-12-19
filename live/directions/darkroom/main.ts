@@ -159,7 +159,7 @@ const app = direct($("c") as HTMLCanvasElement, { light, dark }, {
     calls = [];
     photo.classList.remove("on");
   },
-}, "dark", { rec: new URLSearchParams(location.search).get("solo") ? "../../recordings/watch.nbl" : "../../recordings/duo.nbl" });
+}, "dark", { rec: "../../recordings/duo.nbl" });
 
 // ---------- the agents ----------
 const params = new URLSearchParams(location.search);

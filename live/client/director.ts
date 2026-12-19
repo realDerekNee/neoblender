@@ -130,7 +130,7 @@ export function direct(canvas: HTMLCanvasElement, looks: { light: Look; dark: Lo
     send = c.send;
   } else {
     hooks.onLive?.("replay");
-    const rec = params.get("rec") ?? new URL(opts.rec ?? "../../recordings/watch.nbl", location.href).href;
+    const rec = params.get("rec") ?? new URL(opts.rec ?? "../../recordings/duo.nbl", location.href).href;
     // ?from=N: arrive at step N quietly, then play on in real time (clips of the ending).
     const from = params.get("from") ? Number(params.get("from")) : null;
     const run = () => {

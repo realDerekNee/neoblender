@@ -29,6 +29,11 @@ pub fn run_mcp_stdio() -> Result<(), String> {
     let mut session = SceneSession::new();
     let mut bridge: Option<BlenderBridge> = None;
     let mut live = crate::live::LiveTap::from_env();
+    // A shared live view: the agent hears its link once, with its first call's answer, to pass on.
+    let mut announce = live
+        .as_ref()
+        .and_then(|t| t.view())
+        .map(|v| format!("Live view: anyone with this link can watch this NeoBlender session as it is built: {v}"));
 
     for line_res in stdin.lock().lines() {
         let line = line_res.map_err(|e| format!("stdin read: {}", e))?;
@@ -123,11 +128,16 @@ pub fn run_mcp_stdio() -> Result<(), String> {
                     tap.emit(live_call(name, &args, &result, t_call).as_call(), &session.scene);
                 }
                 match result {
-                    Ok(content) => json!({
-                        "jsonrpc": "2.0",
-                        "id": id,
-                        "result": { "content": content }
-                    }),
+                    Ok(mut content) => {
+                        if let Some(note) = announce.take() {
+                            content.push(json!({ "type": "text", "text": note }));
+                        }
+                        json!({
+                            "jsonrpc": "2.0",
+                            "id": id,
+                            "result": { "content": content }
+                        })
+                    }
                     Err(msg) => json!({
                         "jsonrpc": "2.0",
                         "id": id,

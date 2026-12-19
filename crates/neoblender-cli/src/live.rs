@@ -1,6 +1,8 @@
 //! Live tap: lets people watch an agent's NeoBlender calls as they happen.
 //!
-//! Off unless `NEOBLENDER_LIVE` names a relay (`http://127.0.0.1:7788`). When on, every CLI / MCP / HTTP
+//! Off unless `NEOBLENDER_LIVE` is set. `http://127.0.0.1:7788` names a local relay (plain HTTP);
+//! `share` (or an `https://` host) opens a room on neoblender.flowith.io and streams straight to it, printing
+//! the link anyone can watch (the system curl does the HTTPS, as `neoblender fetch` does). When on, every CLI / MCP / HTTP
 //! call becomes one frame: the call (tool, arguments, result text, timings), the scene it left behind
 //! (objects, world matrices, materials, lights, camera) and the meshes the relay has not been sent yet,
 //! keyed by a content hash, so a step that adds one part sends one part.
@@ -15,16 +17,20 @@
 use neoblender_ir::Scene;
 use neoblender_kernel::evaluate_frame;
 use serde_json::{json, Value};
+use std::collections::HashMap;
 use std::collections::HashSet;
 use std::hash::{Hash, Hasher};
 use std::io::{Read, Write};
 use std::net::TcpStream;
-use std::collections::HashMap;
 use std::sync::mpsc::{sync_channel, Receiver, SyncSender, TrySendError};
 use std::thread::JoinHandle;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 const QUEUE: usize = 32;
+/// Where `NEOBLENDER_LIVE=share` streams to.
+const SHARE_HOST: &str = "https://neoblender.flowith.io";
+/// A one-shot CLI call reuses its folder's room this long, so one link follows a whole task.
+const ROOM_REUSE: Duration = Duration::from_secs(12 * 3600);
 const TEXT_LIMIT: usize = 6000;
 
 pub fn now_ms() -> f64 {
@@ -48,8 +54,16 @@ struct MeshJob {
     smooth: f64,
 }
 
+/// Where frames go: a local relay (plain HTTP), or a shared room (HTTPS through curl).
+enum Sink {
+    Relay(String),
+    Room { ingest: String },
+}
+
 pub struct LiveTap {
     tx: Option<SyncSender<Job>>,
+    /// The page anyone can watch this session on, when it streams to a shared room.
+    view: Option<String>,
     /// mesh id → (cheap fingerprint, content hash): unchanged meshes are not hashed again on every call.
     hashes: HashMap<String, (u64, u64)>,
     worker: Option<JoinHandle<()>>,
@@ -79,33 +93,68 @@ pub struct Call<'a> {
 }
 
 impl LiveTap {
-    /// `None` unless `NEOBLENDER_LIVE` is set: the tap then costs nothing.
+    /// `None` unless `NEOBLENDER_LIVE` is set: the tap then costs nothing. A long-lived process (MCP, HTTP
+    /// worker) is one session: sharing opens a new room for it.
     pub fn from_env() -> Option<LiveTap> {
-        let url = std::env::var("NEOBLENDER_LIVE").ok()?;
-        let addr = url
-            .trim()
-            .trim_start_matches("http://")
-            .trim_end_matches('/')
-            .split('/')
-            .next()?
-            .to_string();
-        if addr.is_empty() {
-            return None;
-        }
+        Self::open(false)
+    }
+
+    /// For a one-shot CLI call: sharing reuses the room this folder used in the last 12 hours.
+    pub fn from_env_cli() -> Option<LiveTap> {
+        Self::open(true)
+    }
+
+    fn open(reuse: bool) -> Option<LiveTap> {
+        let value = std::env::var("NEOBLENDER_LIVE").ok()?;
+        let value = value.trim();
+        let (sink, view) = if value == "share" || value.starts_with("https://") {
+            let host = if value == "share" {
+                SHARE_HOST
+            } else {
+                value.trim_end_matches('/')
+            };
+            match room(host, reuse) {
+                Ok((view, ingest)) => {
+                    eprintln!("NeoBlender live: anyone with this link can watch: {view}");
+                    (Sink::Room { ingest }, Some(view))
+                }
+                Err(e) => {
+                    eprintln!("NeoBlender live: could not open a room on {host}: {e}");
+                    return None;
+                }
+            }
+        } else {
+            let addr = value
+                .trim_start_matches("http://")
+                .trim_end_matches('/')
+                .split('/')
+                .next()?
+                .to_string();
+            if addr.is_empty() {
+                return None;
+            }
+            (Sink::Relay(addr), None)
+        };
         let (tx, rx) = sync_channel::<Job>(QUEUE);
         let worker = std::thread::Builder::new()
             .name("neoblender-live".into())
-            .spawn(move || send_loop(addr, rx))
+            .spawn(move || send_loop(sink, rx))
             .ok()?;
-        let source = std::env::var("NEOBLENDER_LIVE_SOURCE").unwrap_or_else(|_| format!("pid-{}", std::process::id()));
+        let source = std::env::var("NEOBLENDER_LIVE_SOURCE").unwrap_or_else(|_| agent_from_env().to_string());
         Some(LiveTap {
             tx: Some(tx),
+            view,
             worker: Some(worker),
             sent: HashSet::new(),
             hashes: HashMap::new(),
             seq: 0,
             source,
         })
+    }
+
+    /// The link anyone can watch this session on, when it streams to a shared room.
+    pub fn view(&self) -> Option<&str> {
+        self.view.as_deref()
     }
 
     pub fn emit(&mut self, call: Call, scene: &Scene) {
@@ -122,6 +171,12 @@ impl LiveTap {
 
     /// One-shot commands (CLI eval) exit right after the call: wait up to `limit` for the frame to leave.
     pub fn finish(mut self, limit: Duration) {
+        // A shared room is across the internet: give the last frame time to arrive.
+        let limit = if self.view.is_some() {
+            limit.max(Duration::from_secs(10))
+        } else {
+            limit
+        };
         drop(self.tx.take());
         if let Some(w) = self.worker.take() {
             let start = std::time::Instant::now();
@@ -154,10 +209,19 @@ impl LiveTap {
             let has_n = m.normals.len() == m.positions.len() && !m.normals.is_empty();
             meshes.push(MeshJob {
                 hash: h,
-                positions: m.positions.iter().map(|p| [p[0] as f32, p[1] as f32, p[2] as f32]).collect(),
+                positions: m
+                    .positions
+                    .iter()
+                    .map(|p| [p[0] as f32, p[1] as f32, p[2] as f32])
+                    .collect(),
                 // Normals derived from the smooth-angle rule are rebuilt by the viewer; authored ones travel.
                 normals: if has_n && m.source_normals {
-                    Some(m.normals.iter().map(|p| [p[0] as f32, p[1] as f32, p[2] as f32]).collect())
+                    Some(
+                        m.normals
+                            .iter()
+                            .map(|p| [p[0] as f32, p[1] as f32, p[2] as f32])
+                            .collect(),
+                    )
                 } else {
                     None
                 },
@@ -232,7 +296,11 @@ impl LiveTap {
                 "aabb": [ev.scene_aabb.min, ev.scene_aabb.max],
             },
         });
-        Job { header, meshes, image: call.image.map(|p| p.to_vec()) }
+        Job {
+            header,
+            meshes,
+            image: call.image.map(|p| p.to_vec()),
+        }
     }
 }
 
@@ -277,7 +345,11 @@ fn encode(mut job: Job, raw: bool) -> Vec<u8> {
             let mut o = [0u16; 3];
             for k in 0..3 {
                 let e = hi[k] - lo[k];
-                o[k] = if e > 0.0 { (((p[k] - lo[k]) / e) * 65535.0).round().clamp(0.0, 65535.0) as u16 } else { 0 };
+                o[k] = if e > 0.0 {
+                    (((p[k] - lo[k]) / e) * 65535.0).round().clamp(0.0, 65535.0) as u16
+                } else {
+                    0
+                };
             }
             o
         };
@@ -438,12 +510,121 @@ fn hash_mesh(m: &neoblender_ir::TriMesh) -> u64 {
     h.finish()
 }
 
-fn send_loop(addr: String, rx: Receiver<Job>) {
+fn send_loop(sink: Sink, rx: Receiver<Job>) {
     let raw = std::env::var("NEOBLENDER_LIVE_RAW").is_ok_and(|v| v == "1");
     while let Ok(job) = rx.recv() {
-        let frame = encode(job, raw);
-        let _ = post(&addr, &frame);
+        match &sink {
+            Sink::Relay(addr) => {
+                let _ = post(addr, &encode(job, raw));
+            }
+            Sink::Room { ingest } => {
+                // Whatever queued up meanwhile goes in the same request (u32 LE length + frame each): a burst of
+                // calls costs one HTTPS round trip, not one per call.
+                let mut body = Vec::new();
+                append(&mut body, &encode(job, raw));
+                while body.len() < 8 << 20 {
+                    match rx.try_recv() {
+                        Ok(job) => append(&mut body, &encode(job, raw)),
+                        Err(_) => break,
+                    }
+                }
+                let _ = curl_post(ingest, &body);
+            }
+        }
     }
+}
+
+/// Which agent runs this process, from what its harness sets: one name for every CLI call it makes, so the live
+/// view shows one agent, not one per process. MCP clients name themselves instead (`set_source`).
+fn agent_from_env() -> &'static str {
+    let set = |k: &str| std::env::var_os(k).is_some_and(|v| !v.is_empty());
+    if std::env::var("CLAUDECODE").is_ok_and(|v| v == "1") {
+        "claude-code"
+    } else if set("CODEX_SANDBOX") || set("CODEX_SANDBOX_NETWORK_DISABLED") || set("CODEX_THREAD_ID") {
+        "codex"
+    } else {
+        "agent"
+    }
+}
+
+fn append(body: &mut Vec<u8>, frame: &[u8]) {
+    body.extend_from_slice(&(frame.len() as u32).to_le_bytes());
+    body.extend_from_slice(frame);
+}
+
+/// POST `body` with the system curl; its answer (stdout) on success.
+fn curl_post(url: &str, body: &[u8]) -> Result<Vec<u8>, String> {
+    use std::process::{Command, Stdio};
+    let curl = crate::fetch::find_curl().map_err(|e| e.message)?;
+    let mut child = Command::new(curl)
+        .args(["-sS", "--fail-with-body", "--max-time", "60", "-X", "POST"])
+        .args([
+            "-H",
+            "Content-Type: application/octet-stream",
+            "--data-binary",
+            "@-",
+            url,
+        ])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| e.to_string())?;
+    if let Some(mut stdin) = child.stdin.take() {
+        stdin.write_all(body).map_err(|e| e.to_string())?;
+    }
+    let out = child.wait_with_output().map_err(|e| e.to_string())?;
+    if out.status.success() {
+        Ok(out.stdout)
+    } else {
+        let said = String::from_utf8_lossy(&out.stdout);
+        let err = String::from_utf8_lossy(&out.stderr);
+        Err(format!("{} {}", said.trim(), err.trim()).trim().to_string())
+    }
+}
+
+/// A room on `host`: (the page to watch, where to post frames). With `reuse`, the room this folder opened in the
+/// last 12 hours (kept in the user's temp folder; it holds the room's key, so only the user may read it).
+fn room(host: &str, reuse: bool) -> Result<(String, String), String> {
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    host.hash(&mut h);
+    std::env::current_dir().unwrap_or_default().hash(&mut h);
+    let cache = std::env::temp_dir().join(format!("neoblender-live-{:016x}.json", h.finish()));
+    if reuse {
+        let fresh = std::fs::metadata(&cache)
+            .and_then(|m| m.modified())
+            .is_ok_and(|t| t.elapsed().is_ok_and(|age| age < ROOM_REUSE));
+        if fresh {
+            if let Ok(v) = std::fs::read(&cache)
+                .map_err(|e| e.to_string())
+                .and_then(|b| serde_json::from_slice::<Value>(&b).map_err(|e| e.to_string()))
+            {
+                if let (Some(view), Some(ingest)) = (v["view"].as_str(), v["ingest"].as_str()) {
+                    return Ok((view.to_string(), ingest.to_string()));
+                }
+            }
+        }
+    }
+    let answer = curl_post(&format!("{host}/rooms"), &[])?;
+    let v: Value = serde_json::from_slice(&answer).map_err(|e| format!("unexpected answer: {e}"))?;
+    let (Some(view), Some(ingest)) = (v["view"].as_str(), v["ingest"].as_str()) else {
+        return Err("unexpected answer from the room service".into());
+    };
+    if reuse {
+        let _ = write_private(
+            &cache,
+            &serde_json::to_vec(&json!({ "view": view, "ingest": ingest })).unwrap_or_default(),
+        );
+    }
+    Ok((view.to_string(), ingest.to_string()))
+}
+
+fn write_private(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
+    let mut o = std::fs::OpenOptions::new();
+    o.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut o, 0o600);
+    o.open(path)?.write_all(bytes)
 }
 
 fn post(addr: &str, body: &[u8]) -> std::io::Result<()> {
@@ -480,10 +661,17 @@ fn png_to_jpeg(png_bytes: &[u8], quality: u8) -> Option<Vec<u8>> {
     let rgb: Vec<u8> = match info.color_type {
         png::ColorType::Rgb => px.to_vec(),
         // Renders are opaque; any alpha is dropped (composited on black).
-        png::ColorType::Rgba => px.chunks_exact(4).flat_map(|p| {
-            let a = p[3] as u32;
-            [(p[0] as u32 * a / 255) as u8, (p[1] as u32 * a / 255) as u8, (p[2] as u32 * a / 255) as u8]
-        }).collect(),
+        png::ColorType::Rgba => px
+            .chunks_exact(4)
+            .flat_map(|p| {
+                let a = p[3] as u32;
+                [
+                    (p[0] as u32 * a / 255) as u8,
+                    (p[1] as u32 * a / 255) as u8,
+                    (p[2] as u32 * a / 255) as u8,
+                ]
+            })
+            .collect(),
         png::ColorType::Grayscale => px.iter().flat_map(|&g| [g, g, g]).collect(),
         png::ColorType::GrayscaleAlpha => px.chunks_exact(2).flat_map(|p| [p[0], p[0], p[0]]).collect(),
         _ => return None,
@@ -494,7 +682,6 @@ fn png_to_jpeg(png_bytes: &[u8], quality: u8) -> Option<Vec<u8>> {
     enc.encode(&rgb, w, h, jpeg_encoder::ColorType::Rgb).ok()?;
     Some(out)
 }
-
 
 #[cfg(test)]
 mod tests {

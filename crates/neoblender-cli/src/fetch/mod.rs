@@ -21,6 +21,8 @@ mod save;
 mod sha256;
 mod sniff;
 mod transfer;
+/// The system curl, as the live view uses it to stream to a shared room.
+pub(crate) use transfer::find_curl;
 mod url;
 
 pub(crate) use cli::{cmd_fetch, refusal_details, REFUSED_PREFIX};

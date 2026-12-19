@@ -50,9 +50,10 @@ pub fn run_http_server(port: u16) -> Result<(), String> {
             ("GET", "/health") => (
                 "200 OK",
                 "application/json",
-                json!({"ok": true, "engine": "neoblender", "version": env!("CARGO_PKG_VERSION")})
-                    .to_string()
-                    .into_bytes(),
+                json!({"ok": true, "engine": "neoblender", "version": env!("CARGO_PKG_VERSION"),
+                       "live": live.as_ref().and_then(|t| t.view())})
+                .to_string()
+                .into_bytes(),
             ),
             ("GET", "/observe") => {
                 let guard = session.lock().unwrap();

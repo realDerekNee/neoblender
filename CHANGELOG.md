@@ -6,6 +6,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased] - v0.2-dev
 
+### Live view
+
+- `NEOBLENDER_LIVE=share` streams every CLI, MCP and HTTP call to a room on [neoblender.flowith.io](https://neoblender.flowith.io). Anyone with the link watches the scene being built. The link is printed on stderr, handed to MCP agents once with their first answer, and reported by `serve` in `/health`. CLI calls from one folder share a room for 12 hours. `NEOBLENDER_LIVE=http://127.0.0.1:7788` streams to a local relay (`live/relay.ts`) instead. Tool answers are unchanged, and nothing is sent unless the variable is set.
+- Frames carry the call, the scene and only the meshes not sent before: deflated headers, welded meshes quantised to 16 bits with varint index deltas (about 3 KB per step), and renders as progressive JPEG.
+- The viewer and the site are in [`live/`](live/README.md): three.js, annotation cursors for each agent, a time-lapse for long sessions, and rooms with late join.
+- `revolve()` warns when both ends of a profile sit off the axis, because the profile is capped into a solid disc rather than a ring.
+
 ### Verified scene edits and asset delivery
 
 - Unified native IK baking for GLB export in CLI, MCP, WebAssembly and device estimates. Verified binary animation keys on read-back and fixed the wasm32 denoiser module selection.

@@ -8,6 +8,7 @@
 //                that relay only.
 //
 //   agent's computer:  neoblender ──localhost──▶ relay ──one WebSocket (up, with key)──▶ Room ──▶ every viewer
+//                      neoblender (NEOBLENDER_LIVE=share) ──HTTPS POST /rooms/<id>/ingest (key)──▶ Room
 //
 // A room keeps the session since its last reset in memory (meshes travel once, so that history is the compact
 // form of the scene) and fans live frames out. A viewer that joins late gets a reset, the history, a
@@ -61,11 +62,13 @@ export default {
       const r = await env.ROOM.get(env.ROOM.idFromName(id)).fetch("https://room/init", { method: "POST", body: key });
       if (!r.ok) return new Response("could not open a room", { status: 500 });
       const wss = url.origin.replace(/^http/, "ws");
-      return Response.json({ id, view: `${url.origin}/r/${id}`, up: `${wss}/rooms/${id}/up?key=${key}` });
+      return Response.json({ id, view: `${url.origin}/r/${id}`, up: `${wss}/rooms/${id}/up?key=${key}`, ingest: `${url.origin}/rooms/${id}/ingest?key=${key}` });
     }
-    const m = /^\/rooms\/([^/]+)\/(up|ws)$/.exec(p);
+    const m = /^\/rooms\/([^/]+)\/(up|ws|ingest)$/.exec(p);
     if (m) {
       if (!ID.test(m[1])) return new Response("no such room", { status: 404 });
+      // The engine itself (NEOBLENDER_LIVE=share) posts batches of frames instead of holding a WebSocket.
+      if (m[2] === "ingest") return req.method === "POST" ? env.ROOM.get(env.ROOM.idFromName(m[1])).fetch(req) : new Response("POST frames here", { status: 405 });
       if (req.headers.get("Upgrade") !== "websocket") return new Response("expected a WebSocket", { status: 426 });
       return env.ROOM.get(env.ROOM.idFromName(m[1])).fetch(req);
     }
@@ -91,6 +94,22 @@ export class Room {
     }
     const key = (await this.state.storage.get<string>("key")) ?? null;
     if (!key) return new Response("no such room", { status: 404 });
+    if (url.pathname.endsWith("/ingest")) {
+      // A batch from the engine: repeated u32 LE length + frame. Each is stamped here, as the relay stamps.
+      if (url.searchParams.get("key") !== key) return new Response("not the room's agent", { status: 403 });
+      const body = new Uint8Array(await req.arrayBuffer());
+      const dv = new DataView(body.buffer, body.byteOffset, body.byteLength);
+      for (let o = 0; o + 4 <= body.byteLength; ) {
+        const n = dv.getUint32(o, true);
+        if (n === 0 || o + 4 + n > body.byteLength) break;
+        const framed = new Uint8Array(8 + n);
+        new DataView(framed.buffer).setFloat64(0, Date.now(), true);
+        framed.set(body.subarray(o + 4, o + 4 + n), 8);
+        await this.ingest(framed.buffer);
+        o += 4 + n;
+      }
+      return new Response(null, { status: 204 });
+    }
     const pair = new WebSocketPair();
     const [client, server] = Object.values(pair);
     server.accept();

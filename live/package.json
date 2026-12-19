@@ -4,8 +4,8 @@
   "type": "module",
   "scripts": {
     "relay": "bun relay.ts",
-    "agent": "bun agent-sim.ts",
-    "build": "bun build.ts"
+    "build": "bun build.ts",
+    "duo": "bun agent-duo.ts"
   },
   "dependencies": {
     "fflate": "0.8.2",

@@ -721,7 +721,7 @@ fn cmd_eval_scene(args: &[String], ir: Option<neoblender_ir::Scene>) -> Result<(
         session.eval_script(&src, true).map_err(|e| format!("DSL: {e}"))?
     };
     let eval_ms = t_eval.elapsed().as_secs_f64() * 1000.0;
-    if let Some(mut tap) = live::LiveTap::from_env() {
+    if let Some(mut tap) = live::LiveTap::from_env_cli() {
         let code = match script_path.as_deref() {
             Some(p) if p != "-" => std::fs::read_to_string(p).unwrap_or_default(),
             _ => String::new(),

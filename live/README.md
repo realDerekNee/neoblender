@@ -1,72 +1,64 @@
-# NeoBlender live (exploration)
+# NeoBlender live view
 
-Watch an agent build a scene in the browser, call by call, without changing how the agent works.
+Watch an agent build a scene, call by call, in a browser — without changing how the agent works.
 
 ```
-agent ──CLI / MCP / HTTP──▶ neoblender ──(NEOBLENDER_LIVE)──▶ relay ──WebSocket──▶ browsers (three.js)
-                                 tool answers unchanged        localhost      scene rebuilt from frames
+agent ──CLI / MCP / HTTP──▶ neoblender ──NEOBLENDER_LIVE──▶ a room on neoblender.flowith.io ──▶ anyone with the link
+                                 tool answers unchanged      (or a relay on this computer)          (three.js viewer)
 ```
 
-## Engine tap
+## Watch an agent
 
-`crates/neoblender-cli/src/live.rs` is off unless `NEOBLENDER_LIVE=http://127.0.0.1:7788` is set.
-
-- **Frames:** each call becomes one frame. It carries:
-  - the tool, its arguments, the result text (head and tail kept, so `expect()` results survive) and timings;
-  - the scene's objects: world matrices, materials (PBR fields, anisotropy, procedural texture), lights and camera;
-  - only the meshes not sent before, keyed by a content hash.
-- **Delivery:** frames leave from a background thread through a bounded queue. When it is full, frames are dropped, never waited on. Cost per call: 0.02–0.09 ms.
-
-## Relay
-
-`relay.ts` (Bun) accepts:
-- `POST /ingest` from the engine;
-- `POST /note` for the agent's thoughts, sent by its harness;
-- `/ws` for browsers.
-
-Late viewers get the session so far. Options:
-- `DELAY_MS`: emulate a distant viewer.
-- `RECORD=`: write a replayable recording.
-- `NB_HTTP=`: forward viewers' DSL lines to a `neoblender serve` worker.
-
-## Browser
-
-The stage is `client/theatre.ts`. It rebuilds each frame in three.js and performs every part in, in four stages:
-1. a point cloud on the part's surface converges;
-2. its edges draw in;
-3. the solid scans in behind a lit edge, starting as clay;
-4. the material lands, and light falls on it.
-
-The stage also:
-- animates size changes from the old size, with a live dimension;
-- slides moved parts from where they were;
-- lights the part of an object that fails a clearance `expect()`, then shows the fix;
-- moves the camera on springs: it pushes in on what the agent works on, then pulls back;
-- renders the finish with PCF soft shadows, a softbox environment, GTAO, depth of field focused on the agent's attention, and bloom.
-
-Looks (`Look`) set each design direction's light, materials of the performance, framing and colours.
-
-- **Wiring:** `client/director.ts` handles the source (live relay or recording), turns `expect()` / lint results into checks, and does time travel and stills.
-- **Directions:** `directions/darkroom`, `directions/drawing` and `directions/assembly` are this round's three. `stage`, `studio` and `film` are round one; `poc/` is the technical view with a latency table.
-
-## Run
+Set one variable for the process that runs NeoBlender, then use it as usual:
 
 ```bash
-cargo build --release -p neoblender-cli --bin neoblender      # repo root
-cd live && bun install && bun build.ts
-bun relay.ts                                                 # http://127.0.0.1:7788
-bun agent-sim.ts --scene watch                               # scripted agent over real MCP (scenes/watch.ts)
+NEOBLENDER_LIVE=share neoblender mcp          # or: serve --port 8765, or: eval scene.nb
 ```
 
-Direction pages replay `recordings/watch.nbl` by default. Query parameters:
-- `?live=1`: watch the relay instead.
-- `?theme=light|dark`
-- `?step=N`: hold at step N.
-- `?hold=0.6`: freeze that step's performance at 60%, for stills.
-- `?speed=1.3`
-- `?once=1`
+- It prints `NeoBlender live: anyone with this link can watch: https://neoblender.flowith.io/r/…` on stderr.
+- Over MCP the agent also gets the link once, with its first tool answer, so it can pass it on.
+- `neoblender serve` reports it in `GET /health` (`"live"`).
+- One-shot CLI calls from the same folder reuse their room for 12 hours: one link follows a whole task.
+- The agent is named from its harness (Claude Code, Codex) or, over MCP, by the client itself.
+- Anyone with the link can watch; nobody can type into a room. Late joiners get the session so far.
+- What is sent: each call's tool, arguments, result text, the scene (objects, materials, lights, camera, meshes)
+  and the pictures the agent was shown. Nothing is sent unless `NEOBLENDER_LIVE` is set.
 
-Tools, in `tools/`, all drive a private headless Chrome on port 9871:
-- `deliver.ts <dir>`: stills (light, dark, phone), a 30 s video and a contact sheet per direction.
-- `record.ts`: the screencast video and contact sheet.
-- `latency.ts`: latency runs.
+To watch only on this computer, run the relay (`bun relay.ts`), set `NEOBLENDER_LIVE=http://127.0.0.1:7788`
+and open http://127.0.0.1:7788/.
+
+## Pages on neoblender.flowith.io
+
+| Path | What |
+|---|---|
+| `/` | a two-agent build (Claude Code and Codex on one session), replayed |
+| `/real` | the real Claude Code + Codex build, as a time-lapse (`?lapse=1`) |
+| `/r/<id>` | a live room |
+
+Viewer parameters: `?theme=light|dark`, `?rec=<url>` (a recording), `?lapse=1`, `?step=N&hold=0.5` (stop there),
+`?speed=2`, `?once=1`.
+
+## Pieces
+
+- `crates/neoblender-cli/src/live.rs` — the engine tap. Off unless `NEOBLENDER_LIVE` is set; frames leave from a
+  background thread through a bounded queue and are dropped, never waited on. Frames: `NBL2` (deflated header;
+  meshes welded, quantised to 16 bits, deltas as varints, deflated; renders as progressive JPEG). To a room it
+  posts batches with the system curl, as `neoblender fetch` does.
+- `worker/` — neoblender.flowith.io: the viewer, the two recordings, rooms (Durable Objects). Opening a room is
+  rate-limited (10 per IP per 10 minutes, 300 a day). Deploy: `bun build.ts && npx wrangler deploy` in `worker/`.
+- `relay.ts` — local fan-out and recording (`RECORD=recordings/x.nbl`); `SHARE=https://neoblender.flowith.io`
+  streams through it to a new room.
+- `client/` — decoding, the session model, the three.js theatre (`theatre.ts`), replay pacing (`lapse.ts`),
+  rooms (`room.ts`).
+- `directions/darkroom/` — the viewer: annotation cursors for the agents, captions, the photo when a path trace
+  arrives.
+- `scenes/`, `agent-duo.ts` — the scripted two-agent watch build; `agent-live.ts`, `run-joint.ts`, `prompts/`
+  — running real Claude Code and Codex on one session; `hooks/` — an agent's thoughts into the relay.
+- `tools/` — `record-vt.ts` (frame-exact video), `deliver.ts` (stills, video, contact sheet), `live-check.ts`
+  (what viewers really see, in real time), `cdp.ts`.
+
+```bash
+bun install && bun build.ts            # the viewer bundle
+bun relay.ts                           # local relay on :7788
+bun agent-duo.ts                       # the scripted build, through the relay
+```

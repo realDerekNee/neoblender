@@ -1,7 +1,8 @@
 // NeoBlender live relay: engine frames in (POST /ingest), browsers out (WebSocket /ws).
 //
-// Runs next to the agent (same computer as NeoBlender). The engine only ever talks to localhost; a cloud
-// deployment puts the same fan-out behind TLS (one room per agent session) and this process forwards to it.
+// Runs next to the agent (same computer as NeoBlender), for watching on this computer: open http://127.0.0.1:7788/.
+// To let anyone watch, the engine streams to a room on neoblender.flowith.io by itself (NEOBLENDER_LIVE=share);
+// SHARE below does the same through this relay.
 //
 //   PORT=7788 bun relay.ts                 serve /ws, /ingest, /note, static pages
 //   DELAY_MS=60 bun relay.ts               add one-way network delay to every frame (emulate a far viewer)
@@ -160,6 +161,7 @@ Bun.serve({
       return new Response("ok");
     }
     if (url.pathname === "/health") return Response.json({ ok: true, frames: history.length, clients: clients.size });
+    if (url.pathname === "/") return Response.redirect("/directions/darkroom/?live=1", 302);
     // Static files (pages, bundles, recordings).
     let path = normalize(decodeURIComponent(url.pathname)).replace(/^(\.\.[/\\])+/, "");
     if (path.endsWith("/")) path += "index.html";
