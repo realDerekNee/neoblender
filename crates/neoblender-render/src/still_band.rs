@@ -55,7 +55,7 @@ fn bounds(w: usize, c: &[Rgb], a: &[Rgb], n: &[Rgb]) -> (usize, usize) {
 impl Band {
     pub(super) fn detect(w: usize, h: usize, step: usize, c: &[Rgb], a: &[Rgb], n: &[Rgb]) -> Option<Self> {
         let count = w.checked_mul(h)?;
-        if !matches!(step, 4 | 8)
+        if !matches!(step, 4 | 8 | 16)
             || w < 512
             || h < 128
             || !w.is_multiple_of(ALIGN)
@@ -76,15 +76,23 @@ impl Band {
         if lo >= hi {
             return None;
         }
-        let align = ALIGN * step;
-        let left = lo.saturating_sub(PAD) / align * align;
-        let right = w.saturating_sub(hi + PAD) / align * align;
-        let band = Self {
-            width: w,
-            left,
-            right,
-            step,
-        };
+        // A fixed compression ratio can waste most of the margin on
+        // alignment padding. At the experimental 16x ceiling, choose the
+        // smallest aligned network. Prefer smaller strides in ties.
+        let (start, pad) = if step == 16 { (4, 32) } else { (step, PAD) };
+        let band = (start..=step)
+            .map(|stride| {
+                let align = ALIGN * stride;
+                let left = lo.saturating_sub(pad) / align * align;
+                let right = w.saturating_sub(hi + pad) / align * align;
+                Self {
+                    width: w,
+                    left,
+                    right,
+                    step: stride,
+                }
+            })
+            .min_by_key(|b| b.packed_width())?;
         (band.packed_width() <= w * 3 / 4).then_some(band)
     }
 
@@ -189,6 +197,22 @@ mod tests {
                 assert_eq!(band.expand(&band.pack(&data, 2.), 2.), data);
             }
         }
+    }
+    #[test]
+    fn adaptive_stride_is_aligned_and_keeps_lighting_edges() {
+        let (w, h) = (1280, 128);
+        let mut data = vec![[0f32; 3]; w * h];
+        let guide = data.clone();
+        for row in data.chunks_mut(w) {
+            row[448..848].fill([0.6, 0.7, 1.]);
+        }
+        let select = |step| Band::detect(w, h, step, &data, &guide, &guide).unwrap();
+        let b = select(16);
+        assert_eq!(b.packed_width() % 16, 0);
+        assert!(b.packed_width() <= select(8).packed_width());
+        assert!(b.left + 32 <= 448 && b.right + 848 + 32 <= w);
+        assert_eq!(b.expand(&b.pack(&data, 2.), 2.), data);
+        assert!(Band::detect(w, h, 13, &data, &guide, &guide).is_none());
     }
     #[test]
     fn rejects_ambiguous_wide_or_invalid_masks() {
