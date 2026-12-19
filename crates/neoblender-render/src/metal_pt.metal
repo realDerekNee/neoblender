@@ -28,6 +28,11 @@ constant float COAT_IOR = 1.5f;
 constant float WEIGHT_CUTOFF = 1e-5f;
 constant uint TAB_RES = 16;
 
+#ifdef NB_INSTANCED
+constant bool FC_HAS_TEXTURE=true;
+constant bool FC_FIXED_LOBES=false;
+constant bool FC_HAS_TRANSMISSION=true;
+#else
 // Compile-time specialization constants: dead-strip transparent intersection_query and volume math when unused.
 constant bool FC_HAS_TRANSPARENT [[function_constant(0)]];
 constant bool FC_HAS_VOLUME [[function_constant(1)]];
@@ -48,6 +53,7 @@ constant bool FC_FIXED_LOBES [[function_constant(9)]];
 // Nonzero only when every analytic light is rectangular. Local entries
 // include environment and mesh, which must be checked before lights[idx].
 constant uint FC_RECT_ENTRIES [[function_constant(10)]];
+#endif
 
 struct Params {
     uint width, height, sample_start, sample_count;
@@ -1547,6 +1553,9 @@ inline bool sample_closure(thread const Ctx &ctx, thread const Closure &c, float
 }
 
 // ------------------------------------------------------------------------------------------------
+#ifdef NB_INSTANCED
+// NB_INSTANCED_LIBRARY
+#else
 // World map (envmap.rs)
 // ------------------------------------------------------------------------------------------------
 
@@ -3990,7 +3999,7 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
         if (st.bounce > P.max_bounce) st.terminate_next = true;
         st.glossy_ray = label == L_GLOSSY || label == L_MIRROR;
         if (label == L_DIFFUSE) { st.n_diff += 1; if (st.n_diff > (P.limits.w ? P.limits.x : MAX_DIFFUSE)) st.terminate_next = true; }
-        else if (label == L_GLOSSY || label == L_MIRROR) { st.n_gloss += 1; if ((!NB_REF || P.limits.w) && st.n_gloss > (P.limits.w ? P.limits.y : MAX_GLOSSY)) st.terminate_next = true; }
+        else if (label == L_GLOSSY || label == L_MIRROR) { st.n_gloss += 1; if (P.limits.w ? st.n_gloss > P.limits.y : (!NB_REF && st.n_gloss > MAX_GLOSSY)) st.terminate_next = true; }
         else { st.n_trans += 1; if (st.n_trans > (P.limits.w ? P.limits.z : MAX_TRANSMISSION)) st.terminate_next = true; }
         st.mis_pdf = (label == L_STRAIGHT || label == L_MIRROR) ? 0.f : pdf;
         st.mis_distance = 0.0f;
@@ -6071,3 +6080,4 @@ kernel void still_smooth_plane(device const packed_float3 *color [[buffer(0)]],
     float r = maxc(max(sq * 0.04f - mean * mean, 0.f)) / (sigma * sigma);
     dst[i] = packed_float3(c + mean / (1.f + r*r));
 }
+#endif // NB_INSTANCED

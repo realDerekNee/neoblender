@@ -1,0 +1,122 @@
+"""Use Blender's original post-processing graph on raw, independent Metal passes."""
+
+import json
+import sys
+import time
+import hashlib
+from pathlib import Path
+
+import bpy
+import numpy as np
+
+start = time.perf_counter()
+job = json.loads(sys.argv[-1])
+if (
+    bpy.ops.wm.open_mainfile(
+        filepath=job.get("blend", bpy.data.filepath), load_ui=False, use_scripts=False
+    )
+    != {"FINISHED"}
+    or bpy.app.autoexec_fail
+):
+    raise RuntimeError("project load failed")
+out = Path(job["out"])
+sc = bpy.context.scene
+r = sc.render
+w, h = job["width"], job["height"]
+if w != round(h * r.resolution_x / r.resolution_y) or not r.use_compositing:
+    raise ValueError("camera framing")
+r.resolution_x, r.resolution_y, r.resolution_percentage = w, h, 100
+r.dither_intensity = 0
+r.image_settings.file_format = "PNG"
+r.image_settings.color_mode = "RGB"
+r.image_settings.color_depth = "8"
+r.threads_mode = "FIXED"
+r.threads = 6
+tree = sc.compositing_node_group
+if any(n.type == "OUTPUT_FILE" for n in tree.nodes):
+    raise ValueError("unexpected output path")
+# Only the source sockets are replaced. The original nodes, groups, masks,
+# socket defaults, OCIO view and output settings stay inside this .blend.
+images = {}
+for link in list(tree.links):
+    if link.from_node.type != "R_LAYERS":
+        continue
+    name = link.from_socket.name
+    index = {"Image": 0, "Emission": 1, "Ambient Occlusion": 2}[name]
+    if index not in images:
+        node = tree.nodes.new("CompositorNodeImage")
+        node.image = bpy.data.images.new(
+            "NB " + name, width=w, height=h, alpha=True, float_buffer=True
+        )
+        node.image.alpha_mode = "PREMUL"
+        images[index] = node
+    tree.links.new(images[index].outputs["Image"], link.to_socket)
+if set(images) != ({0, 1, 2} if job["scene"] == "junk" else {0}):
+    raise ValueError("missing original pass")
+
+
+class Film(bpy.types.RenderEngine):
+    bl_idname = "NB_FILM"
+    bl_label = "Native pass input"
+    bl_use_postprocess = True
+
+    def render(self, dg):
+        self.end_result(self.begin_result(0, 0, w, h))
+
+
+bpy.utils.register_class(Film)
+r.engine = Film.bl_idname
+rows = []
+for i in range(job["count"]):
+    t = time.perf_counter()
+    if i == 0:
+        prep_ms = 1000 * (t - start)
+    pixels = np.fromfile(Path(job["source"]) / f"{i}.film", "<f4").reshape(h, w, 3, 4)
+    pixels /= job["spp"]
+    if not np.isfinite(pixels).all() or pixels[:, :, 0, :3].max() <= 0:
+        raise ValueError("invalid native passes")
+    for j, node in images.items():
+        node.image.pixels.foreach_set(
+            np.ascontiguousarray(pixels[::-1, :, j, :]).ravel()
+        )
+        node.image.update()
+    tree.update_tag()
+    sc.update_tag()
+    if bpy.ops.render.render() != {"FINISHED"}:
+        raise ValueError("incomplete film")
+    elapsed = time.perf_counter() - t
+    stem = out / str(i)
+    res = bpy.data.images["Render Result"]
+    res.save_render(str(stem.with_suffix(".png")), scene=sc)
+    r.image_settings.file_format = "OPEN_EXR"
+    r.image_settings.color_depth = "32"
+    r.image_settings.exr_codec = "NONE"
+    path = stem.with_suffix(".exr")
+    res.save_render(str(path), scene=sc)
+    img = bpy.data.images.load(str(path), check_existing=False)
+    if tuple(img.size) != (w, h):
+        raise ValueError("film dimensions")
+    pixels = np.empty((h, w, 4), np.float32)
+    img.pixels.foreach_get(pixels.ravel())
+    rgb = pixels[::-1, :, :3].copy()
+    if not np.isfinite(rgb).all() or rgb.max() <= 0:
+        raise ValueError("bad composite")
+    rgb.tofile(stem.with_suffix(".rgb"))
+    bpy.data.images.remove(img)
+    path.unlink()
+    r.image_settings.file_format = "PNG"
+    r.image_settings.color_depth = "8"
+    rows.append(dict(ms=elapsed * 1000, sha=hashlib.sha256(rgb).hexdigest()))
+print(
+    "RESULT",
+    json.dumps(
+        dict(
+            rows=rows,
+            prep_ms=prep_ms,
+            passes=sorted(images),
+            view=sc.view_settings.view_transform,
+            look=sc.view_settings.look,
+        )
+    ),
+    flush=True,
+)

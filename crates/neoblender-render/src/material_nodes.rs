@@ -37,13 +37,26 @@ fn refs(v: &Value, count: usize, limit: usize, rows: &mut [Row]) -> Result<(), S
     }
     Ok(())
 }
-fn asset(root: &Path, name: String, count: Option<usize>, packed: bool, rows: &mut Vec<Row>) -> Result<usize, String> {
+fn asset(
+    root: &Path,
+    name: String,
+    count: Option<usize>,
+    packed: bool,
+    rows: &mut Vec<Row>,
+    instanced: bool,
+) -> Result<usize, String> {
     let path = root.join(name);
     let len = fs::metadata(&path).map_err(|e| e.to_string())?.len();
     // The atlas uses 256-row page indices, distinct from the 24-bit
     // program offsets. Opt in to a second GiB only on larger machines.
     let large_atlas = count.is_some() && std::env::var("NB_LARGE_ATLAS").as_deref() == Ok("1");
-    let max_rows = if large_atlas { 1 << 27 } else { 1 << 26 };
+    let max_rows = if instanced && count.is_some() {
+        6u64 << 26
+    } else if large_atlas {
+        1 << 27
+    } else {
+        1 << 26
+    };
     if len == 0
         || len % 16 != 0
         || count.is_some_and(|n| n as u64 * 16 != len)
@@ -124,11 +137,19 @@ impl Program {
     }
 
     pub fn read(root: &Path, desc: &Value, atlas: &mut Atlas) -> Result<Self, String> {
+        Self::read_impl(root, desc, atlas, false)
+    }
+
+    pub(crate) fn read_instanced(root: &Path, desc: &Value, atlas: &mut Atlas) -> Result<Self, String> {
+        Self::read_impl(root, desc, atlas, true)
+    }
+
+    fn read_impl(root: &Path, desc: &Value, atlas: &mut Atlas, instanced: bool) -> Result<Self, String> {
         let graph = &desc["node_graph"];
         let ops = list(&graph["ops"])?;
         let leaves = list(&graph["leaves"])?;
         if (graph["version"] != 1 && graph["version"] != 2)
-            || !(1..=64).contains(&ops.len())
+            || !(1..=if instanced { 384 } else { 64 }).contains(&ops.len())
             || !(1..=8).contains(&leaves.len())
         {
             return Err("invalid node program size or version".into());
@@ -179,14 +200,26 @@ impl Program {
                 Some("occlusion") => (37, 3),
                 Some("gabor") => (38, 5),
                 Some("ies") => (39, 2),
+                Some("strand") if instanced => (40, 0),
+                Some("window") if instanced => (41, 0),
+                Some("channel_data") if instanced => (42, 0),
                 _ => return Err("unknown node operation".into()),
             };
             let packed = op[0] == "image8";
             let mode = if code == 15 {
-                index(&op[1], 128)? | (usize::from(packed) << 7)
+                {
+                    let mode = index(&op[1], if instanced { 384 } else { 128 })?;
+                    if mode & 128 != 0 {
+                        return Err("reserved image bit".into());
+                    }
+                    mode | (usize::from(packed) << 7)
+                }
             } else {
                 index(&op[1], 256)?
             };
+            if (code == 42 && (mode / 8 >= list(&desc["channels"])?.len() || mode >= 64)) || (code == 40 && mode >= 6) {
+                return Err("invalid instance channel".into());
+            }
             let payload = list(&op[3])?.len();
             let valid = match code {
                 0 | 15 | 22 => payload == 1,
@@ -216,17 +249,21 @@ impl Program {
                 rows.push(serde_json::from_value::<Row>(row.clone()).map_err(|e| e.to_string())?);
             }
         }
-        if leaves.iter().any(|l| l[0].as_u64().is_some_and(|v| v >= 11))
+        if leaves
+            .iter()
+            .any(|l| l[0].as_u64().is_some_and(|v| (11..=13).contains(&v)))
             && (leaves.len() != 1
                 || desc["node_transparent"] != true
-                || ops.iter().any(|op| {
-                    !matches!(op[0].as_str(), Some("constant" | "scalar" | "math")) && !(op[0] == "path" && op[1] == 0)
-                }))
+                || !instanced
+                    && ops.iter().any(|op| {
+                        !matches!(op[0].as_str(), Some("constant" | "scalar" | "math"))
+                            && !(op[0] == "path" && op[1] == 0)
+                    }))
         {
             return Err("a medium must be the only closure on a null boundary".into());
         }
         for leaf in leaves {
-            let kind = index(&leaf[0], 14)?;
+            let kind = index(&leaf[0], if instanced { 15 } else { 14 })?;
             let multi = index(&leaf[1], 2)?;
             rows.push([kind as f32, multi as f32, 0., 0.]);
             let mut inputs = [[0.; 4]; 7];
@@ -247,7 +284,14 @@ impl Program {
                 // Four byte texels share a float4-sized row. They are opaque
                 // bytes, including bit patterns that would not be finite floats.
                 let count = if packed { size.div_ceil(4) } else { size };
-                let off = asset(root, format!("node{id}.rgba"), Some(count), packed, &mut atlas.rows)? / 256;
+                let off = asset(
+                    root,
+                    format!("node{id}.rgba"),
+                    Some(count),
+                    packed,
+                    &mut atlas.rows,
+                    instanced,
+                )? / 256;
                 atlas.loaded.insert((id, size, packed), off);
                 off
             };
@@ -255,7 +299,7 @@ impl Program {
         }
         if desc["node_attr"].is_u64() {
             let id = index(&desc["node_attr"], 16384)?;
-            let offset = asset(root, format!("attr{id}.rgba"), None, false, &mut rows)?;
+            let offset = asset(root, format!("attr{id}.rgba"), None, false, &mut rows, false)?;
             if rows.len() >= 1 << 24 {
                 return Err("oversized attribute buffer".into());
             }
@@ -268,7 +312,9 @@ impl Program {
         Ok(Self {
             rows,
             transparent: desc["node_transparent"] == true,
-            medium: leaves.iter().any(|l| l[0].as_u64().is_some_and(|v| v >= 11)),
+            medium: leaves
+                .iter()
+                .any(|l| l[0].as_u64().is_some_and(|v| (11..=13).contains(&v))),
             queries: ops.iter().any(|op| op[0] == "occlusion"),
         })
     }
@@ -278,6 +324,26 @@ impl Program {
 mod tests {
     use super::*;
     use serde_json::json;
+    #[test]
+    fn hair_graph_requires_the_instanced_geometry_and_checked_attributes() {
+        let mut d = json!({"node_instance":vec![[0.;4];11],"channels":[["uv","UVMap"]],
+          "node_graph":{"version":2,"ops":[["constant",0,[],[[1,1,1,1]]],["strand",1,[],[]],["channel_data",1,[],[]]],
+          "leaves":[[14,0,vec![0;28]],[14,1,vec![0;28]]]}});
+        let read = |x: &Value| Program::read_instanced(Path::new("."), x, &mut Atlas::default());
+        assert!(Program::read(Path::new("."), &d, &mut Atlas::default()).is_err());
+        let program = read(&d).unwrap();
+        assert_eq!(program.rows[11][..2], [3., 2.]);
+        assert!(!program.transparent && !program.medium);
+        for (i, bad) in [(1, 6), (2, 8)] {
+            let mode = d["node_graph"]["ops"][i][1].take();
+            d["node_graph"]["ops"][i][1] = json!(bad);
+            assert!(read(&d).is_err());
+            d["node_graph"]["ops"][i][1] = mode;
+        }
+        d["node_graph"]["leaves"][0][2][4] = json!(3);
+        assert!(read(&d).is_err());
+    }
+
     #[test]
     fn generated_code_is_structural_and_never_embeds_payloads() {
         let mut args = vec![0; 28];

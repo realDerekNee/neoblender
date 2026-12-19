@@ -1462,6 +1462,31 @@ fn load_precompiled_library(dev: &ProtocolObject<dyn MTLDevice>) -> Option<Retai
     dev.newLibraryWithURL_error(&url).ok()
 }
 
+pub(crate) fn shading_tables() -> Vec<f32> {
+    let t = tables();
+    let mut tab: Vec<f32> = Vec::with_capacity(
+        t.e.len()
+            + t.e_avg.len()
+            + t.s_ior.len()
+            + t.glass_e.len()
+            + t.glass_e_inv.len()
+            + t.glass_e_avg.len()
+            + t.glass_e_inv_avg.len(),
+    );
+    tab.extend_from_slice(&t.e);
+    tab.extend_from_slice(&t.e_avg);
+    tab.extend_from_slice(&t.s_ior);
+    tab.extend_from_slice(&t.glass_e);
+    tab.extend_from_slice(&t.glass_e_inv);
+    tab.extend_from_slice(&t.glass_e_avg);
+    tab.extend_from_slice(&t.glass_e_inv_avg);
+    // Keep in sync with the offset in sheen_ltc(). GGX uses 16^2/16^3 planes.
+    debug_assert_eq!(tab.len(), 3 * 16 * 16 * 16 + 3 * 16 * 16 + 16);
+    const SHEEN: [i32; 3072] = include!("sheen_ltc.in");
+    tab.extend(SHEEN.iter().map(|x| *x as f32 * 1e-5));
+    tab
+}
+
 fn init(nodes: bool, specialization: &str) -> Result<Gpu, String> {
     let dev = system_default_device().ok_or("no Metal device")?;
     if !dev.supportsRaytracing() {
@@ -1503,27 +1528,7 @@ fn init(nodes: bool, specialization: &str) -> Result<Gpu, String> {
     };
     let queue = dev.newCommandQueue().ok_or("no command queue")?;
 
-    let t = tables();
-    let mut tab: Vec<f32> = Vec::with_capacity(
-        t.e.len()
-            + t.e_avg.len()
-            + t.s_ior.len()
-            + t.glass_e.len()
-            + t.glass_e_inv.len()
-            + t.glass_e_avg.len()
-            + t.glass_e_inv_avg.len(),
-    );
-    tab.extend_from_slice(&t.e);
-    tab.extend_from_slice(&t.e_avg);
-    tab.extend_from_slice(&t.s_ior);
-    tab.extend_from_slice(&t.glass_e);
-    tab.extend_from_slice(&t.glass_e_inv);
-    tab.extend_from_slice(&t.glass_e_avg);
-    tab.extend_from_slice(&t.glass_e_inv_avg);
-    // Keep in sync with the offset in sheen_ltc(). GGX uses 16^2/16^3 planes.
-    debug_assert_eq!(tab.len(), 3 * 16 * 16 * 16 + 3 * 16 * 16 + 16);
-    const SHEEN: [i32; 3072] = include!("sheen_ltc.in");
-    tab.extend(SHEEN.iter().map(|x| *x as f32 * 1e-5));
+    let tab = shading_tables();
     let sobol: Vec<u32> = SOBOL_BYTES.iter().flatten().flatten().copied().collect();
     let tab = buf_with(&dev, &tab).ok_or("buffer")?;
     let sobol = buf_with(&dev, &sobol).ok_or("buffer")?;

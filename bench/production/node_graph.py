@@ -157,6 +157,7 @@ class Compiler:
         self.ops, self.leaves = [], []
         self.emitted = {}
         self.seen, self.const = {}, {}
+        self.channels = []
         self.attribute = None
         self.needs = set()
         self.groups = []
@@ -166,6 +167,9 @@ class Compiler:
         self.lobes = 0
         self.zero = self.literal(0)
         self.one = self.literal(1)
+
+    # The separate two-level interpreter has its own bounded register file.
+    instanced = False
 
     def emit(self, op, args=(), mode=0, rows=()):
         # Fold arithmetic before register allocation and CSE. Keep the same
@@ -179,7 +183,8 @@ class Compiler:
         key = (op, mode, tuple(args), tuple(map(tuple, rows)))
         if key in self.emitted:
             return self.emitted[key]
-        require(len(self.ops) < 64, "over 64 registers")
+        limit = 384 if self.instanced else 64
+        require(len(self.ops) < limit, f"over {limit} registers")
         self.emitted[key] = len(self.ops)
         self.ops.append([op, mode, list(args), list(rows)])
         return len(self.ops) - 1
@@ -207,9 +212,22 @@ class Compiler:
         names = "Generated Object UV Position Normal TrueNormal Incoming Backfacing Tangent Reflection Location Color Alpha Index Material Random ObjectNormal"
         return self.emit("coord", mode=enum(name, names) + 32 * shift)
 
+    def channel(self, kind, name, mode):
+        pair = (kind, name)
+        if pair not in self.channels:
+            self.channels.append(pair)
+        require(len(self.channels) <= 8, "over eight vertex channels")
+        return self.emit("channel_data", mode=8 * self.channels.index(pair) + mode)
+
     def image(self, n, uv, alpha):
         im = n.image
-        require(im and im.source in ("FILE", "GENERATED"), "missing image or animated/UDIM texture")
+        if self.instanced and not im:
+            self.issues.append(f"{n.name} has no image datablock")
+            return self.literal(1 if alpha else [1.0, 0.0, 1.0, 1.0])
+        require(
+            im and im.source in ("FILE", "GENERATED"),
+            "missing image or animated/UDIM texture",
+        )
         space = im.colorspace_settings.name
         require(space in ("sRGB", "Non-Color", "Linear Rec.709", "Raw"), "image space " + space)
         w, h = im.size
@@ -220,7 +238,7 @@ class Compiler:
         padded = ((count + 255) // 256) * 256
         key = im.as_pointer(), packed
         if key not in self.images:
-            capacity = 2 if os.environ.get("NB_LARGE_ATLAS") == "1" else 1
+            capacity = 6 if self.instanced else 2 if os.environ.get("NB_LARGE_ATLAS") == "1" else 1
             require(
                 sum(length for _, length in self.images.values()) + padded < capacity * (1 << 26),
                 f"image atlas exceeds {capacity} GiB",
@@ -248,7 +266,11 @@ class Compiler:
             raw.tofile(self.out / f"node{index}.rgba")
             self.images[key] = index, padded
         flags = enum(n.extension, "REPEAT EXTEND MIRROR CLIP")
-        flags += 4 * enum(n.interpolation, "Linear Closest")
+        flags += (
+            256
+            if self.instanced and n.interpolation == "Cubic"
+            else 4 * enum(n.interpolation, "Linear Closest")
+        )
         flags += 8 * enum(n.projection, "FLAT BOX")
         flags += 16 * alpha
         flags += 32 * int(
@@ -263,7 +285,14 @@ class Compiler:
 
     def output(self, out, shift):
         n = out.node
-        require(not n.mute, "muted node")
+        if n.mute:
+            bypass = next((e for e in n.internal_links if e.to_socket == out), None)
+            if self.instanced and not bypass:
+                if n.type == "TEX_IMAGE":
+                    self.issues.append(f"{n.name} muted without passthrough")
+                    return self.literal(out.default_value)
+            require(bypass, "muted node without internal link " + n.type + "." + out.name)
+            return self.input(bypass.from_socket, shift)
         t = n.type
 
         def get(k):
@@ -378,6 +407,16 @@ class Compiler:
                 self.groups.append(group)
         if t == "REROUTE":
             return get(0)
+        if self.instanced and t == "HAIR_INFO":
+            return self.emit(
+                "strand",
+                mode=enum(
+                    out.name.replace(" ", ""),
+                    "IsStrand Intercept Length Thickness TangentNormal Random",
+                ),
+            )
+        if self.instanced and t == "TEX_COORD" and out.name == "Window":
+            return self.emit("window")
         if t == "TEX_COORD":
             require(not n.object and not n.from_instancer, "external texture space")
             return self.coord("ObjectNormal" if out.name == "Normal" else out.name, shift)
@@ -388,6 +427,8 @@ class Compiler:
             return self.emit("attribute", mode=3 if out.name == "Alpha" else 0)
         if t == "UVMAP":
             require(not n.from_instancer, "instancer UV")
+            if n.uv_map and self.instanced:
+                return self.channel("uv", n.uv_map, 1)
             if n.uv_map:
                 self.uv_names.add(n.uv_map)
             return self.coord("UV", shift)
@@ -402,7 +443,21 @@ class Compiler:
             if out.name == "Random":
                 self.issues.append("random uses depsgraph instance ID")
             return self.coord(
-                {"Object Index": "Index", "Material Index": "Material"}.get(out.name, out.name), shift
+                {"Object Index": "Index", "Material Index": "Material"}.get(out.name, out.name),
+                shift,
+            )
+        if self.instanced and t == "NORMAL":
+            normal = self.literal(n.outputs[0].default_value)
+            if out.name == "Dot":
+                return self.emit("vector", [normal, get(0), self.zero, self.zero], 8)
+            return normal
+        if self.instanced and t == "RGBTOBW":
+            return self.emit("scalar", [get(0)], 1)
+        if self.instanced and t == "ATTRIBUTE" and n.attribute_type == "GEOMETRY":
+            return self.channel(
+                "attr",
+                n.attribute_name,
+                enum(out.name, "Color Vector Fac Alpha Factor"),
             )
         if t == "ATTRIBUTE":
             require(
@@ -593,6 +648,19 @@ class Compiler:
                 require(socket.is_linked, "missing shader branch")
                 self.shader_link(socket, w, depth + 1)
             return
+        if self.instanced and t == "BSDF_HAIR":
+            require(len(self.leaves) < 8 and self.lobes < 8, "excess hair lobes")
+            args = [self.zero] * 28
+            args[0] = weight
+            args[1] = self.input(n.inputs["Color"])
+            args[2] = self.input(n.inputs["Tangent"]) if n.inputs["Tangent"].is_linked else self.zero
+            args[3] = self.input(n.inputs["RoughnessU"])
+            args[4] = self.input(n.inputs["RoughnessV"])
+            args[5] = self.input(n.inputs["Offset"])
+            args[7] = self.one
+            self.leaves.append([14, enum(n.component.upper(), "REFLECTION TRANSMISSION"), args])
+            self.lobes += 1
+            return
         kind = enum(
             t,
             "BSDF_PRINCIPLED BSDF_DIFFUSE BSDF_GLOSSY BSDF_GLASS BSDF_REFRACTION BSDF_TRANSLUCENT BSDF_TRANSPARENT EMISSION BSDF_SHEEN BSDF_TOON HOLDOUT VOLUME_ABSORPTION VOLUME_SCATTER PRINCIPLED_VOLUME",
@@ -627,7 +695,13 @@ class Compiler:
             if used("Subsurface Weight") or thin:
                 require(thin or not depth, "mixed subsurface")
                 method = n.subsurface_method
-                mode = 4 if thin else 1 + enum(method, "RANDOM_WALK_LEGACY RANDOM_WALK RANDOM_WALK_SKIN")
+                mode = (
+                    4
+                    if thin
+                    else 5
+                    if self.instanced and method == "BURLEY"
+                    else 1 + enum(method, "RANDOM_WALK_LEGACY RANDOM_WALK RANDOM_WALK_SKIN")
+                )
                 scatter = self.emit(
                     "scatter", [val("Subsurface Radius"), val("Subsurface Scale"), val("Subsurface Weight")]
                 )
@@ -702,11 +776,21 @@ class Compiler:
         if kind == 8:
             require(getattr(n, "distribution", "MICROFIBER") == "MICROFIBER", "non-microfiber sheen")
         if kind >= 11:
-            require(not depth and not used("Blackbody Intensity"), "mixed volume or blackbody volume")
-            require(not any(i.is_linked for i in n.inputs), "heterogeneous volume")
+            require(
+                not depth and not used("Blackbody Intensity"),
+                "mixed volume or blackbody volume",
+            )
+            require(
+                self.instanced or not any(i.is_linked for i in n.inputs),
+                "heterogeneous volume",
+            )
             if kind == 13:
                 require(
-                    not fixed("Density Attribute", "") and not fixed("Color Attribute", ""),
+                    (
+                        not fixed("Density Attribute", "")
+                        or (self.instanced and fixed("Density Attribute", "") == "density")
+                    )
+                    and not fixed("Color Attribute", ""),
                     "volume grid attribute",
                 )
             args[3:6] = [val("Density"), val("Anisotropy"), val("Absorption Color")]
@@ -784,7 +868,7 @@ class Compiler:
             ),
             None,
         )
-        if not disp:
+        if not disp and not self.instanced:
             fixed = self.lower_fixed()
             if fixed is not None:
                 return fixed

@@ -1,0 +1,512 @@
+// Included into the native path tracer after its common closure library.
+// Submissions write a fresh sample of Combined, Emit and AO at every pixel.
+using SceneAS=instance_acceleration_structure;
+using ProjectHit=intersection_result<triangle_data,instancing,curve_data>;
+struct Batch{uint w,h,sample,spp,seed,lights,pad0,pad1;};
+struct ProjectMesh{uint base,count,stride,channel,program,flags,indices,mat;};
+struct ProjectPlacement{packed_float3 x,y,z,offset;float mesh,mask,random,pad;};
+struct Corner{packed_float3 p,n;float2 uv;};
+struct LampData{float4 center,x,y,z,power,weights;};
+struct Frame{float4 rgb,emit,ao;};
+struct SceneBuffers{
+    constant float4 *cam;
+    constant LampData *lights;
+    device const ProjectMesh *mesh;
+    device const ProjectPlacement *places;
+    device const Corner *corners;
+    device const float4 *points;
+    device const float4 *roots;
+    device const float *arcs;
+    device const float4 *channels;
+    device const float4 *programs;
+    device const float *tables;
+};
+inline ProjectHit intersect_scene(SceneAS as,ray r,uint mask){
+    intersector<triangle_data,instancing,curve_data> tr;
+    return tr.intersect(r,as,mask);
+}
+inline float3x3 covectors(float3x3 a){
+    float3 x=cross(a[1],a[2]);
+    float d=dot(x,a[0]);
+    return float3x3(x,cross(a[2],a[0]),cross(a[0],a[1]))*(1.f/copysign(max(abs(d),1.e-30f),d));
+}
+inline float random_f(thread uint &s){
+    s+=0x9e3779b9u;
+    return float(hash_u32(s)>>8)*0x1p-24f;
+}
+inline float2 pair_sample(thread uint &s){
+    float a=random_f(s);return float2(a,random_f(s));
+}
+inline float4 quad_sample(thread uint &s){
+    float2 a=pair_sample(s);return float4(a,pair_sample(s));
+}
+inline float2 polar(float2 u){return float2(cos(TAU_F*u.y),sin(TAU_F*u.y))*sqrt(u.x);}
+inline float3 surface_offset(float3 p,float3 n,float3 v){
+    return p+copysign(1.f,dot(n,v))*n*max(2.e-6f,2.e-6f*maxc(abs(p)));
+}
+__attribute__((always_inline)) inline NodePoint project_point(thread const SceneBuffers &b,ProjectHit h,ray r,NodeRay info,float2 window){
+    NodePoint q={};
+    ProjectPlacement inst=b.places[h.instance_id];
+    ProjectMesh mesh=b.mesh[uint(inst.mesh)];
+    q.random=inst.random;
+    q.p=r.origin+h.distance*r.direction;
+    q.wi=-r.direction;
+    q.emitter=inst.offset;
+    q.ray=info;q.ray.distance=h.distance;
+    q.window=window;
+    q.view=q.p-b.cam[0].xyz;
+    q.view=float3(dot(q.view,b.cam[2].xyz),dot(q.view,b.cam[3].xyz),dot(q.view,b.cam[1].xyz));
+    if(h.type==intersection_type::curve){
+        uint strand=h.primitive_id/(mesh.stride-1u);
+        uint k=mesh.base+h.primitive_id+strand;
+        float4 a=b.points[k],c=b.points[k+1];
+        float t=h.curve_parameter;
+        float3 tangent=safe_normalize(c.xyz-a.xyz);
+        q.fiberTangent=tangent;q.axis=tangent;
+        q.n=q.ng=q.local_n=safe_normalize(q.wi-dot(tangent,q.wi)*tangent);
+        q.localPosition=mix(a.xyz,c.xyz,t);
+        q.p=q.localPosition;
+        q.b=cross(q.n,tangent);q.t=tangent;
+        float4 root=b.roots[2u*(mesh.channel+strand)];
+        q.uv=root.xy;
+        q.strandColor=b.roots[2u*(mesh.channel+strand)+1u];
+        q.strand=float4(mix(b.arcs[k],b.arcs[k+1],t),root.z,2.f*mix(a.w,c.w,t),to_unit(hash_u32(uint(root.w))));
+        return q;
+    }
+    float3x3 model=float3x3(float3(inst.x),float3(inst.y),float3(inst.z));
+    q.normalToWorld=covectors(model);
+    uint k=mesh.base+h.primitive_id*3u;
+    Corner a=b.corners[k],c=b.corners[k+1],d=b.corners[k+2];
+    float2 uv=h.triangle_barycentric_coord;
+    float3 weights=float3(1.f-uv.x-uv.y,uv);
+    q.bary=weights;
+    float3 localP=float3(a.p)*weights.x+float3(c.p)*weights.y+float3(d.p)*weights.z;
+    q.localPosition=localP;
+    q.p=model*localP+float3(inst.offset);
+    float3 x=model*(float3(c.p)-float3(a.p)),y=model*(float3(d.p)-float3(a.p));
+    q.ng=safe_normalize(cross(x,y));
+    if(dot(cross(model[0],model[1]),model[2])<0.f)q.ng=-q.ng;
+    q.back=dot(q.ng,q.wi)<0.f;
+    q.local_n=safe_normalize(float3(a.n)*weights.x+float3(c.n)*weights.y+float3(d.n)*weights.z);
+    if(q.back){q.ng=-q.ng;q.local_n=-q.local_n;}
+    q.n=safe_normalize(q.normalToWorld*q.local_n);
+    q.uv=weights.x*a.uv+weights.y*c.uv+weights.z*d.uv;
+    q.attributes=uint3(0,1,2)+3u*h.primitive_id;
+    q.channels=b.channels+mesh.channel;q.channelStride=mesh.count*3u;
+    make_frame(q.n,q.t,q.b);
+    float2 e=c.uv-a.uv,f=d.uv-a.uv;
+    float det=e.x*f.y-e.y*f.x;
+    if(abs(det)>1.e-14f){
+        q.du=(x*f.y-y*e.y)/det;
+        q.dv=(y*e.x-x*f.x)/det;
+        q.t=safe_normalize(q.du-dot(q.n,q.du)*q.n);
+        q.b=cross(q.n,q.t)*sign(dot(cross(q.n,q.t),q.dv));
+    }
+    q.axis=q.t;
+    return q;
+}
+inline ProjectMesh shape(thread const SceneBuffers &b,ProjectHit h){return b.mesh[uint(b.places[h.instance_id].mesh)];}
+inline float4 transparency(device const float4 *g,device const float4 *leaf,thread const float4 *values){
+    float3 trans=0; float other=0;
+    for(uint j=0;j<uint(g[11].y);j++,leaf+=8){
+        uint type=uint(leaf[0].x);
+        float weight=values[uint(leaf[1].x)].x;
+        if(type==6u)trans+=weight*max(values[uint(leaf[1].y)].xyz,0.f);
+        else{
+            float alpha=type==0u?saturate(values[uint(leaf[2].w)].x):1.f;
+            other+=weight*alpha;trans+=weight*(1.f-alpha);
+        }
+    }
+    return float4(max(trans,0.f),other);
+}
+inline float3 extinction(device const float4 *l,thread const float4 *reg){
+    float density=max(0.f,reg[uint(l[1].w)].x);
+    float3 color=saturate(reg[uint(l[1].y)].xyz);
+    uint kind=uint(l[0].x);
+    if(kind==11u)return (1.f-color)*density;
+    if(kind==12u)return color*density;
+    return density*(1.f-(1.f-color)*sqrt(saturate(reg[uint(l[2].y)].xyz)));
+}
+__attribute__((noinline)) float3 transmit_scene(SceneAS as,thread const SceneBuffers &b,ray r,float2 window){
+    float3 vis=1,loss=0;float at=0;
+    for(uint j=0;j<=uint(b.cam[7].x);++j){
+        auto hit=intersect_scene(as,r,16u);
+        if(hit.type==intersection_type::none)return vis*exp(-loss*min(1.e4f,r.max_distance-at));
+        auto mesh=shape(b,hit);
+        if(!mesh.flags)return 0.f;
+        NodeRay info={};info.flags=2u;
+        auto q=project_point(b,hit,r,info,window);
+        device const float4 *g=b.programs+mesh.program;
+        float4 values[NB_PROJECT_REGS];
+        auto leaf=node_eval(g,q,values);
+        vis*=exp(-loss*(hit.distance-at));
+        if(mesh.flags&2u)loss=q.back?float3(0):extinction(leaf,values);
+        else vis*=transparency(g,leaf,values).xyz;
+        if(maxc(vis)<1.e-6f)return 0.f;
+        at=hit.distance;r.min_distance=at+max(1.e-6f,at*8.f*FLT_EPSILON);
+        if(r.min_distance>=r.max_distance)return vis;
+    }
+    return 0.f;
+}
+inline float light_importance(constant LampData &l,float3 p){
+    uint kind=uint(l.center.w);
+    if(kind==2u)return maxc(l.power.xyz);
+    float3 d=l.center.xyz-p;
+    float r2=dot(d,d);
+    if((kind==0u||kind==4u)&&dot(d,l.z.xyz)>0.f)return 0.f;
+    float area=kind==1u?l.x.w*l.x.w:l.x.w*l.y.w;
+    float factor=kind==1u?.25f:max(.03f,dot(-d,l.z.xyz)*rsqrt(max(r2,1.e-12f)));
+    return factor*maxc(l.power.xyz)/max(1.e-10f,r2+.25f*area);
+}
+struct SampledLamp{float3 dir,le;float dist,pdf,total;uint mask;bool shadow;};
+__attribute__((always_inline)) inline SampledLamp draw_lamp(thread const SceneBuffers &b,uint count,float3 p,float3 u){
+    SampledLamp v={};
+    float total=0;
+    for(uint i=0;i<count;i++) total+=light_importance(b.lights[i],p);
+    v.total=total;
+    if(total<=0.f)return v;
+    float f=total*u.x;
+    for(uint i=0;i<count;i++){
+        constant LampData &l=b.lights[i];
+        float a=light_importance(l,p);
+        if(a<=0.f)continue;
+        f-=a;
+        if(f>0.f)continue;
+        uint kind=uint(l.center.w);
+        v.mask=uint(l.power.w);v.shadow=l.z.w>0.f;
+        v.le=l.power.xyz*(total/a);
+        if(kind==2u){
+            float2 xy=polar(u.yz)*tan(l.y.w*.5f);
+            v.dir=normalize(-l.z.xyz+l.x.xyz*xy.x+l.y.xyz*xy.y);v.dist=INFINITY;
+            float r=tan(l.y.w*.5f),c=max(0.f,dot(-v.dir,l.z.xyz));
+            v.pdf=r>0.f?a/(total*PI_F*r*r*c*c*c):INFINITY;
+        }else{
+            float3 delta=l.center.xyz-p;
+            float3 x=l.x.xyz,y=l.y.xyz;
+            if(kind==1u){
+                make_frame(safe_normalize(delta),x,y);
+                float2 xy=polar(u.yz)*l.x.w;
+                float distance=length(delta);
+                delta+=x*xy.x+y*xy.y;
+                float jac=distance*powr(max(1.e-12f,dot(delta,delta)),-1.5f);
+                v.le*=.25f*INV_PI_F*jac;
+                v.pdf=l.x.w>0.f?a/(total*PI_F*l.x.w*l.x.w*jac):INFINITY;
+            }else{
+                float2 xy=kind==4u?polar(u.yz)*.5f:u.yz-.5f;
+                delta+=x*(xy.x*l.x.w)+y*(xy.y*l.y.w);
+                float inv=rsqrt(max(1.e-10f,dot(delta,delta)));
+                float jac=max(0.f,dot(-delta,l.z.xyz))*inv*inv*inv;
+                float area=l.x.w*l.y.w*(kind==4u?.25f*PI_F:1.f);
+                v.le*=INV_PI_F*jac;
+                v.pdf=a/max(1.e-20f,total*jac*area);
+            }
+            v.dist=length(delta);v.dir=delta/max(1.e-9f,v.dist);
+        }
+        break;
+    }
+    return v;
+}
+
+// Use the identical selection probability and solid-angle measure for
+// analytic lamp hits and light samples. A sum includes overlapping softboxes.
+inline float pair_balance(float pdf,float other){
+    float t=other/max(1.e-20f,pdf);
+    return 1.f/(1.f+t*t);
+}
+inline float3 lamp_hits(thread const SceneBuffers &b,uint count,float total,float3 p,float3 dir,
+                         float start,float end,uint mask,float pdf){
+    float3 radiance=0;
+    if(total<=0.f)return radiance;
+    for(uint i=0;i<count;i++){
+        constant LampData &l=b.lights[i];
+        if((uint(l.power.w)&mask)==0u)continue;
+        uint kind=uint(l.center.w);
+        float3 center=l.center.xyz-p;
+        float area,jac,scale=1.f;
+        if(kind==2u){
+            float c=dot(-dir,l.z.xyz),radius=tan(l.y.w*.5f);
+            if(isfinite(end)||c<=cos(.5f*l.y.w)||radius<=0.f)continue;
+            area=PI_F*radius*radius;
+            jac=c*c*c;
+            scale=PI_F*jac;
+        }else{
+            float3 normal=kind==1u?-safe_normalize(center):l.z.xyz;
+            float cosine=dot(normal,-dir);
+            if(cosine<=0.f)continue;
+            float t=dot(-center,normal)/cosine;
+            if(t<=start||t>=end)continue;
+            float3 pos=t*dir-center;
+            if(kind==1u){
+                if(dot(pos,pos)>l.x.w*l.x.w||l.x.w<=0.f)continue;
+                area=PI_F*l.x.w*l.x.w;scale=.25f;
+            }else{
+                float2 xy=float2(dot(pos,l.x.xyz)/l.x.w,dot(pos,l.y.xyz)/l.y.w);
+                if(kind==4u?dot(xy,xy)>.25f:any(abs(xy)>.5f))continue;
+                area=l.x.w*l.y.w*(kind==4u?.25f*PI_F:1.f);
+            }
+            jac=cosine/(t*t);
+        }
+        float other=light_importance(l,p)/(total*area*jac);
+        radiance+=l.power.xyz*(scale*INV_PI_F*pair_balance(pdf,other)/area);
+    }
+    return radiance;
+}
+inline float4 visible_bsdf(thread const Closure &cl,float3 wi,float3 wo,uint mask){
+    if((mask&14u)==14u)return eval_closure(cl,wi,wo);
+    bool trans=dot(cl.ng,wo)<0.f;
+    float4 result=0;
+    for(uint i=0;i<cl.n;i++){
+        auto l=cl.lobes[i];
+        uint channel=trans?8u:(l.kind==K_DIFFUSE?2u:4u);
+#if NB_REF
+        float4 val=compensated_lobe(cl,l,wi,wo,trans);
+#else
+        float4 val=eval_lobe(l,wi,wo,trans);
+#endif
+        if(channel&mask)result.xyz+=val.xyz;
+        result.w+=val.w*l.sw;
+    }
+    result.w/=cl.sw_sum;
+    return result;
+}
+
+// Christensen-Burley profile projected from the incoming point. Balance the
+// three projection directions and reservoir-sample all exits on this instance.
+inline float3 radial_response(float3 d,float r){
+    float3 a=exp(-r/(3.f*d));return select(float3(0),a*(1.f+a*a)/d,r<16.f*d);
+}
+__attribute__((noinline)) bool scatter_disk(SceneAS as,thread const SceneBuffers &b,uint owner,
+        thread float3 &p,thread float3 &n,thread float3 &tp,float3 radius,thread uint &seed){
+    float3 d=max(radius*(.25f*INV_PI_F),1.e-7f);
+    float3 x,y;make_frame(n,x,y);
+    float3 dir=n,u=x,v=y;
+    float axis=random_f(seed);
+    uint k=0;
+    if(axis>=.75f){dir=y;v=n;k=2;}
+    else if(axis>=.5f){dir=x;u=n;k=1;}
+    float s=3.f*random_f(seed),scale=d[min(2u,uint(s))],t=2.f*(1.f-fract(s)*.996379009f);
+    float a=powr(t+sqrt(t*t+1.f),1.f/3.f);
+    float r=-3.f*log(a-1.f/a)*scale,z=sqrt(max(0.f,256.f*scale*scale-r*r));
+    float phi=TAU_F*random_f(seed);
+    ray test(p+dir*z+r*(u*cos(phi)+v*sin(phi)),-dir,0.f,2.f*z);
+    float pdf=avg3(radial_response(d,r)),sum=0;
+    if(pdf<=0.f)return false;
+    float3 out_p=p,out_n=n,weight=0;
+    for(uint step=0;step<48u&&test.min_distance<test.max_distance;step++){
+        auto h=intersect_scene(as,test,63u);
+        if(h.type==intersection_type::none)break;
+        test.min_distance=h.distance+max(1.e-7f,h.distance*4.f*FLT_EPSILON);
+        if(h.instance_id!=owner)continue;
+        auto q=project_point(b,h,test,NodeRay{},float2(0));
+        float3 jac=abs(float3(.5f*dot(n,q.ng),.25f*dot(x,q.ng),.25f*dot(y,q.ng)));
+        float3 energy=radial_response(d,length(q.p-p))*(jac[k]/max(1.e-20f,dot(jac,jac)*pdf));
+        float w=maxc(energy);
+        sum+=w;
+        if(random_f(seed)*sum<w){
+            weight=energy/w;out_p=q.p;out_n=q.back?-q.n:q.n;
+        }
+    }
+    p=out_p;n=out_n;tp*=weight*sum;
+    return sum>0.f;
+}
+inline float3 clipped(float3 value,float threshold){
+    float intensity=avg3(abs(value));
+    return threshold>0.f && intensity>threshold?value*(threshold/intensity):value;
+}
+inline float bh_offset(float u){
+    // Invert the Blackman-Harris pixel filter CDF.
+    float lo=0.f,hi=1.f;
+    for(int i=0;i<11;++i){
+        float t=(lo+hi)*.5f;
+        float a=t*TAU_F;
+        float cdf=t+(-.48829f*sin(a)+.07064f*sin(2.f*a)-(.01168f/3.f)*sin(3.f*a))/(.35875f*TAU_F);
+        if(cdf<u)lo=t;else hi=t;
+    }
+    return (lo+hi)*.5f-.5f;
+}
+inline float2 pupil(float2 u,float4 controls){
+    float blades=controls.y;
+    if(blades<3.f)return polar(u);
+    float t=u.x*blades,angle=TAU_F/blades;
+    float a=floor(t)*angle+controls.w;
+    float2 start=float2(cos(a),sin(a)),stop=float2(cos(a+angle),sin(a+angle));
+    return mix(start,stop,fract(t))*sqrt(u.y);
+}
+inline float3 visibility(SceneAS as,thread const SceneBuffers &b,float3 p,float3 n,SampledLamp light,float2 film){
+    if(!light.shadow)return float3(1);
+    ray shadow(surface_offset(p,n,light.dir),light.dir,0.f,light.dist*.99995f);
+    return transmit_scene(as,b,shadow,film);
+}
+kernel void trace_instanced(SceneAS as [[buffer(0)]],constant Batch &batch [[buffer(1)]],
+        constant float4 *cam [[buffer(2)]],constant LampData *lamps [[buffer(3)]],
+        device const ProjectMesh *geo [[buffer(4)]],device const ProjectPlacement *instances [[buffer(5)]],
+        device const Corner *corners [[buffer(6)]],device const float4 *points [[buffer(7)]],
+        device const float4 *roots [[buffer(8)]],device const float *arcs [[buffer(9)]],
+        device const float4 *channels [[buffer(10)]],device const float4 *programs [[buffer(11)]],
+        device const float *tables [[buffer(12)]],device Frame *film [[buffer(13)]],
+        uint2 xy [[thread_position_in_grid]]){
+    SceneBuffers b={cam,lamps,geo,instances,corners,points,roots,arcs,channels,programs,tables};
+    uint index=xy.y*batch.w+xy.x;
+    Frame sum={};
+    if(batch.sample>0u)sum=film[index];
+    uint pixel=hash_u32(index^hash_u32(batch.seed));
+    uint seed=hash_u32(pixel^hash_u32(batch.sample+1u));
+    float2 jitter=fract(float2(to_unit(hash_u32(pixel)),to_unit(hash_u32(pixel+3u)))+
+                        float2(float(batch.sample)/float(batch.spp),float(reverse_bits(batch.sample))*0x1p-32f));
+    float2 window=(float2(xy)+.5f+cam[7].w*float2(bh_offset(jitter.x),bh_offset(jitter.y)))/float2(batch.w,batch.h);
+    window.y=1.f-window.y;
+    float2 plane=mix(cam[4].xy,cam[4].zw,window);
+    float2 lens=pupil(pair_sample(seed),cam[9])*cam[2].w;
+    lens.x*=cam[9].z;
+    float3 delta=cam[2].xyz*lens.x+cam[3].xyz*lens.y;
+    float3 d=normalize(cam[1].xyz+plane.x*cam[2].xyz+plane.y*cam[3].xyz-delta/max(.0001f,cam[1].w));
+    float z=max(1.e-6f,dot(d,cam[1].xyz));
+    ray r(cam[0].xyz+delta,d,cam[0].w/z,cam[3].w/z);
+    float3 tp=1,L=0,emission=0,ao=0;
+    float alpha=1.f,min_pdf=1.e12f;
+    NodeRay info={};info.flags=1u;
+    uint mask=1u;
+    Ctx ctx;ctx.tab=tables;
+    float3 glow=0,previousP=0;
+    float previousTotal=0,previousPdf=0;
+    uint medium=0xffffffffu;
+    float3 loss=0;
+    float4 regs[NB_PROJECT_REGS];
+    for(uint step=0;step<96u;++step){
+        bool camera=mask==1u;
+        float limit=info.depth.x?cam[8].y:cam[8].x;
+        auto h=intersect_scene(as,r,mask);
+        if(!camera&&previousTotal>0.f){
+            float offset=max(0.f,dot(r.origin-previousP,r.direction));
+            float end=h.type==intersection_type::none?INFINITY:offset+h.distance;
+            L+=clipped(tp*lamp_hits(b,batch.lights,previousTotal,previousP,r.direction,offset,end,mask,previousPdf),limit);
+        }
+        if(h.type==intersection_type::none){
+            if(cam[5].w>0.f&&camera)alpha=1.f-avg3(tp);
+            else L+=clipped(tp*cam[5].xyz,limit);
+            break;
+        }
+        auto mesh=shape(b,h);
+        auto q=project_point(b,h,r,info,window);
+        if(any(glow!=0.f))L+=tp*glow*h.distance;
+        if(medium!=0xffffffffu){
+            // Sample a distance in a medium with constant extinction but a
+            // varying albedo, evaluated at the collision rather than the entry.
+            float3 transmission=exp(-h.distance*loss);
+            if(cam[7].y>0.f&&maxc(loss)>1.e-6f){
+                float sigma=maxc(loss);
+                float t=-log(max(1.e-8f,1.f-random_f(seed)))/sigma;
+                if(t<h.distance){
+                    float3 p=r.origin+t*r.direction;
+                    ProjectPlacement place=instances[medium];
+                    ProjectMesh shell=geo[uint(place.mesh)];
+                    NodePoint vol={};vol.p=p;
+                    vol.localPosition=transpose(covectors(float3x3(float3(place.x),float3(place.y),float3(place.z))))*(p-float3(place.offset));
+                    device const float4 *leaf=node_eval(programs+shell.program,vol,regs);
+                    float3 albedo=max(0.f,regs[uint(leaf[1].y)].xyz);
+                    SampledLamp lamp=draw_lamp(b,batch.lights,p,quad_sample(seed).xyz);
+                    if(maxc(lamp.le)>0){
+                        float3 vis=visibility(as,b,p,lamp.dir,lamp,window);
+                        L+=clipped(tp*albedo*lamp.le*vis*(.25f*INV_PI_F),limit);
+                    }
+                }
+            }
+            tp*=transmission;
+        }
+        device const float4 *g=programs+mesh.program;
+        device const float4 *leaf=node_eval(g,q,regs);
+        if(mesh.flags&2u){
+            float3 add=regs[uint(leaf[6].w)].xyz*regs[uint(leaf[7].x)].x;
+            glow=max(0.f,glow+(q.back?-add:add));
+            float3 sigma=extinction(leaf,regs);
+            if(maxc(sigma)>0.f){
+                medium=q.back?0xffffffffu:h.instance_id;
+                loss=q.back?float3(0):sigma;
+            }
+            r=ray(surface_offset(q.p,q.ng,r.direction),r.direction,0.f,INFINITY);
+            continue;
+        }
+        float3 p=q.p,ng=q.ng,n=q.n;
+        if(mesh.flags&1u){
+            float4 tr=transparency(g,leaf,regs);
+            float prob=avg3(tr.xyz)/max(1.e-10f,avg3(tr.xyz)+tr.w);
+            if(random_f(seed)<prob){
+                if(++info.transparent>uint(cam[7].x))break;
+                tp*=tr.xyz/prob;
+                r=ray(surface_offset(p,ng,r.direction),r.direction,0.f,INFINITY);
+                continue;
+            }
+            tp/=max(1.e-8f,1.f-prob);
+        }
+        float3 wi=q.wi,base=0,profile=0;
+        float rough=0,ior=1;
+        Aov guides={};float4 scatter=0;
+        float blur=cam[7].z>0.f?.5f*sqrt(max(0.f,1.f-cam[7].z*min_pdf)):0.f;
+        Closure cl=node_surface(ctx,q,g,leaf,regs,wi,blur,false,guides,base,rough,ior,n,scatter,profile,info);
+        if(camera){
+            emission=tp*cl.emission;
+            if(cam[5].w>0.f){
+                float3 x,y;make_frame(n,x,y);
+                float2 v=pair_sample(seed);
+                float3 dir=to_world(sample_cos_hemisphere(v.x,v.y),x,y,n);
+                float3 visible=transmit_scene(as,b,ray(surface_offset(p,ng,dir),dir,0.f,cam[9].x),window);
+                ao=visible;
+            }
+        }
+        L+=clipped(tp*cl.emission,limit);
+        if(cl.sw_sum<=0.f||info.depth.x>uint(cam[6].x))break;
+        if(scatter.w>0.f&&maxc(scatter.xyz)>1.e-6f&&info.depth.y==0u){
+            for(uint j=0;j<cl.n;j++){
+                Lobe l=cl.lobes[j];
+                if(l.kind!=K_DIFFUSE)continue;
+                float amount=saturate(scatter.w);
+                float prob=amount*l.sw/cl.sw_sum;
+                if(random_f(seed)<prob){
+                    if(!scatter_disk(as,b,h.instance_id,p,n,tp,scatter.xyz,seed)){tp=0.f;break;}
+                    tp*=l.weight*(amount/max(1.e-7f,prob));
+                    cl.n=1;cl.sw_sum=1.f;cl.ng=n;ng=n;wi=n;
+                    cl.lobes[0]=Lobe{K_DIFFUSE,1.f,0.f,1.f,n,float3(1),float3(1)};
+                }else{
+                    cl.sw_sum-=l.sw*amount;
+                    cl.lobes[j].weight*=1.f-amount;cl.lobes[j].sw*=1.f-amount;
+                    tp/=max(1.f-prob,1.e-8f);
+                }
+                break;
+            }
+        }
+        if(maxc(tp)<=0.f||cl.sw_sum<=0.f)break;
+        SampledLamp lamp=draw_lamp(b,batch.lights,p,quad_sample(seed).xyz);
+        if(maxc(lamp.le)>0.f){
+            float4 eval=visible_bsdf(cl,wi,lamp.dir,lamp.mask);
+            float3 bsdf=eval.xyz;
+            if(info.depth.x<uint(cam[6].x))bsdf*=pair_balance(lamp.pdf,eval.w);
+            if(maxc(bsdf)>0.f){
+                float3 vis=visibility(as,b,p,ng,lamp,window);
+                L+=clipped(tp*bsdf*lamp.le*vis,limit);
+            }
+        }
+        if(info.depth.x>=uint(cam[6].x))break;
+        float3 wo,f;uint label;float pdf;
+        float4 u=quad_sample(seed);
+        if(!sample_closure(ctx,cl,wi,u,p,float4(0),wo,f,pdf,label))break;
+        previousPdf=pdf;previousP=p;previousTotal=lamp.total;
+        tp*=f/pdf;
+        if(!all(isfinite(tp))||maxc(tp)<=0.f)break;
+        min_pdf=min(pdf,min_pdf);
+        info.depth.x++;
+        if(label==L_DIFFUSE){mask=2u;info.flags=36u;info.depth.y++;}
+        else if(label==L_GLOSSY||label==L_MIRROR){mask=4u;info.flags=40u;info.depth.z++;}
+        else {mask=8u;info.flags=64u;info.depth.w++;}
+        if(any(info.depth.yzw>uint3(cam[6].yzw)))break;
+        if(info.depth.x>3u){
+            float survive=min(1.f,sqrt(maxc(tp)));
+            if(random_f(seed)>=survive)break;
+            tp/=survive;
+        }
+        r=ray(surface_offset(p,ng,wo),wo,0.f,INFINITY);
+    }
+    if(all(isfinite(L)))sum.rgb+=float4(L,alpha);
+    sum.emit+=float4(emission,1);
+    sum.ao+=float4(ao,1);
+    film[index]=sum;
+}

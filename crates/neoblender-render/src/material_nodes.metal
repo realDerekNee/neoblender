@@ -343,6 +343,16 @@ inline float4 node_filtered(device const float4 *im, float2 uv, int2 size, uint 
         return node_texel(im, int2(floor(xy + .5f)), size, mode);
     int2 p = int2(floor(xy));
     float2 f = fract(xy);
+#ifdef NB_INSTANCED
+    if(mode&256u){
+        float2 t=1.f-f;
+        float2 weights[4]={t*t*t/6.f,(4.f-6.f*f*f+3.f*f*f*f)/6.f,(4.f-6.f*t*t+3.f*t*t*t)/6.f,f*f*f/6.f};
+        float4 v=0.f;
+        for(int j=0;j<4;++j) for(int i=0;i<4;++i)
+            v+=weights[i].x*weights[j].y*node_texel(im,p+int2(i-1,j-1),size,mode);
+        return v;
+    }
+#endif
     return mix(mix(node_texel(im, p, size, mode), node_texel(im, p + int2(1, 0), size, mode), f.x),
                mix(node_texel(im, p + int2(0, 1), size, mode), node_texel(im, p + 1, size, mode), f.x), f.y);
 }
@@ -389,6 +399,15 @@ struct NodeRay {
     float4 probe=float4(0,0,0,1);
 };
 struct NodePoint {
+#ifdef NB_INSTANCED
+    float3 localPosition, fiberTangent, emitter;
+    float2 window;
+    float4 strand, strandColor;
+    float random;
+    float3x3 normalToWorld;
+    device const float4 *channels;
+    uint channelStride;
+#endif
     NodeRay ray;
     float3 view;
     float edge, pixel;
@@ -439,6 +458,11 @@ inline float3 node_coordinate(thread const NodePoint &q, device const float4 *g,
     float3 delta = mode < 32u ? float3(0) : NODE_STEP_SIZE * (mode < 64u ? q.t : q.b);
     float4 p = float4(q.p + delta, 1.);
     float3 local = float3(dot(g[0], p), dot(g[1], p), dot(g[2], p));
+#ifdef NB_INSTANCED
+    local=q.localPosition+delta;
+    if(mode%32u==15u) return float3(q.random);
+    if(mode%32u==10u) return q.emitter;
+#endif
     switch (mode % 32u) {
     case 0:
         return (local - g[3].xyz) * g[4].xyz + select(float3(0), float3(.5f), g[4].xyz == 0.f);
@@ -613,7 +637,11 @@ __attribute__((always_inline)) inline void node_op(device const float4 *g,thread
                     float facing = q.back ? -1.f : 1.f;
                     float3 sn = q.local_n * facing;
                     float3 mapped = t.xyz * v.x + cross(sn, t.xyz) * t.w * v.y + sn * v.z;
+#ifdef NB_INSTANCED
+                    val = safe_normalize(q.normalToWorld*mapped)*facing;
+#else
                     val = safe_normalize(mapped.x * g[0].xyz + mapped.y * g[1].xyz + mapped.z * g[2].xyz) * facing;
+#endif
                 } else
                     val = safe_normalize((q.back ? -1.f : 1.f) * (q.t * v.x + q.b * v.y) + q.n * v.z);
             } else {
@@ -795,6 +823,20 @@ __attribute__((always_inline)) inline void node_op(device const float4 *g,thread
             break;
         }
         case 37: val=(mode&2u)?(is_zero(q.ray.probe.xyz)?b:q.ray.probe.xyz):c*q.ray.probe.w;break;
+#ifdef NB_INSTANCED
+        case 40: val=mode==4u?q.n:float3(mode==5u?q.strand.w:mode==0u?float(q.channelStride==0u):q.strand[mode-1u]); break;
+        case 41: val=float3(q.window,0);break;
+        case 42: {
+            float4 value=q.strandColor;
+            if(q.channelStride!=0u){
+                device const float4 *buf=q.channels+(mode/8u)*q.channelStride;
+                value=buf[q.attributes.x]*q.bary.x+buf[q.attributes.y]*q.bary.y+buf[q.attributes.z]*q.bary.z;
+            }
+            uint field=mode%8u;
+            val=field==3u?float3(value.w):field>=2u?float3(avg3(value.xyz)):value.xyz;
+            break;
+        }
+#endif
         case 38: val=float3(node_gabor(a*b.x,c.x,d.x,r[k.x].xyz,mode));break;
         case 26:
             r[i] = float4(max(a * b.x, 0.f), saturate(c.x));
@@ -957,14 +999,21 @@ inline float3 node_oren(float3 color, float sigma, float nv, float nl, float vl)
     float3 ms = INV_PI_F * color * color * (avg * loss / max(1.f - avg, 1.e-7f)) / (1.f - color * (1.f - avg));
     return nl * (a + b * t + ms);
 }
+#ifdef NB_INSTANCED
+__attribute__((always_inline)) inline Closure node_surface(thread const Ctx &ctx, thread const NodePoint &q, device const float4 *g,
+                            device const float4 *leaf, thread const float4 *reg, float3 wi,float blur,bool want,
+#else
 inline Closure node_surface(thread const Ctx &ctx, uint tri, float u, float v, float3 wi, float blur, bool want,
+#endif
                             thread Aov &aov, thread float3 &base, thread float &rough, thread float &ior,
                             thread float3 &n, thread float4 &scatter, thread float3 &profile, NodeRay rayInfo) {
+#ifndef NB_INSTANCED
     device const float4 *g = ctx.objinv + uint(ctx.mats[ctx.tris[tri].mat].pscale);
     NodePoint q = node_point(ctx, tri, u, v, wi, g);
     q.ray=rayInfo;
     float4 reg[64];
     device const float4 *leaf = node_eval(g, q, reg);
+    #endif
     Closure cl;
 #if NB_REF
     cl.tab = ctx.tab;
@@ -998,6 +1047,16 @@ inline Closure node_surface(thread const Ctx &ctx, uint tri, float u, float v, f
             node_push(cl,aov,want,K_TOON,axis,w*base,w*base,angle,fade,n,0.f,0.f,float3(multi?1.f:0.f));
             continue;
         }
+#ifdef NB_INSTANCED
+        if(kind==14u){
+            float3 axis=is_zero(NODE_RGB(2))?q.fiberTangent:safe_normalize(NODE_RGB(2));
+            float3 reflectance=w*base;
+            float azimuth=clamp(NODE_F(4),.001f,1.f)*(multi?-1.f:1.f);
+            node_push(cl,aov,want,K_FIBER,axis,reflectance,reflectance,clamp(rough,.001f,1.f),azimuth,
+                      float3(NODE_F(5),0,0),0.f,0.f,1.f);
+            continue;
+        }
+#endif
         if(kind>=10u) continue;
         if (kind == 7u) {
             cl.emission += w * base * NODE_F(24);

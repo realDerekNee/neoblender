@@ -4,6 +4,7 @@
 //! Static instances, linear round hairs and a pinhole camera. See bench/huge
 //! for supported closures and the packed benchmark format.
 
+pub mod instanced;
 use crate::metal_pt::{buf_with, system_default_device};
 use neoblender_ir::{EvaluatedFrame, Scene, TriMesh};
 use objc2::{
