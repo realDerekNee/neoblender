@@ -2,6 +2,7 @@
 
 import json
 import math
+import os
 import sys
 import time
 import traceback
@@ -40,9 +41,16 @@ result = dict(
         blur=sc.cycles.blur_glossy,
         width=sc.cycles.filter_width,
         source_filter=sc.cycles.pixel_filter_type,
+        ao_bounces=(
+            sc.cycles.ao_bounces_render
+            if sc.render.use_simplify and sc.cycles.use_fast_gi and sc.cycles.fast_gi_method == "REPLACE"
+            else 0
+        ),
+        ao_distance=getattr(getattr(sc.world, "light_settings", None), "distance", 0.0),
     ),
     lights=lights,
     profiles=profiles,
+    portals=[],
     materials=materials.table,
     blocks=blocks,
     notes=notes,
@@ -90,7 +98,14 @@ def camera(o):
 def lamp(o, m):
     l = o.data
     if l.type == "AREA" and l.cycles.is_portal:
-        notes.append([o.name, "portal sampling unavailable"])
+        result["portals"].append(
+            [
+                list(m.translation),
+                list(m.col[0].xyz * l.size),
+                list(m.col[1].xyz * (l.size_y if l.shape in ("RECTANGLE", "ELLIPSE") else l.size)),
+            ]
+        )
+        notes.append([o.name, "environment sampling portal"])
         return
     p = m.translation
     d = -m.col[2].xyz.normalized()
@@ -99,8 +114,9 @@ def lamp(o, m):
     nodes = list(descendants(root))
     em = next((n for n in nodes if n.type == "EMISSION"), None)
     reach = 0.0
+    smooth = False
     if em:
-        rgb = [a * b for a, b in zip(rgb, color(em.inputs[0]))]
+        rgb = [a * b for a, b in zip(rgb, color(em.inputs[0]), strict=True)]
         v = source(em.inputs[1])
         if not v:
             power *= em.inputs[1].default_value
@@ -122,6 +138,7 @@ def lamp(o, m):
                 and not root.inputs[2].is_linked
             ):
                 reach = div.inputs[1].default_value
+                smooth = mapping.interpolation_type == "SMOOTHERSTEP"
             else:
                 notes.append([o.name, "light mix not supported"])
     k = dict(type=l.type.lower())
@@ -139,11 +156,11 @@ def lamp(o, m):
             sy *= math.sqrt(math.pi / 4)
             notes.append([o.name, "disk as equal-area rectangle"])
         k.update(position=list(p), target=list(p + d), size=[sx, sy])
-    profiles.append(dict(axis=list(m.col[0].xyz.normalized()), reach=reach))
+    profiles.append(dict(axis=list(m.col[0].xyz.normalized()), reach=reach, smooth=smooth))
     lights.append(dict(id=str(len(lights)) + o.name, kind=k, energy=power, color=rgb))
 
 
-def emit(f, mat, arr, pane=False):
+def emit(f, mat, arr, matrix, pane=False):
     if not arr.size:
         return
     if not np.isfinite(arr).all():
@@ -153,6 +170,15 @@ def emit(f, mat, arr, pane=False):
     if result["triangles"] > 6000000:
         raise RuntimeError("shared machine triangle budget exceeded")
     key = materials.lookup(mat)
+    # An object-coordinate field follows each instance even when its material is shared.
+    if "voronoi" in materials.table[key]:
+        inv = np.linalg.inv(matrix)[:3].tolist()
+        if "world_to_local" in materials.table[key] and materials.table[key]["world_to_local"] != inv:
+            variant = f"{key} [transform {len(blocks)}]"
+            materials.table[variant] = dict(materials.table[key])
+            materials.audit[variant] = dict(materials.audit[key])
+            key = variant
+        materials.table[key]["world_to_local"] = inv
     if pane:
         variant = key + " [camera + glossy]"
         if variant not in materials.table:
@@ -199,47 +225,43 @@ def geometry(f, o, m, mesh):
             and o.visible_camera
             and o.visible_glossy
         )
-        emit(f, mat, corners3, pane)
+        emit(f, mat, corners3, matrix, pane)
 
 
-def ribbons(f, o, m, segments=8):
-    # Keep every strand. Subsample length only; widths and positions come from evaluated Curves.
+def curves(o, m):
+    # One opaque curve set with uniform strand topology. Keep every evaluated
+    # control point, radius and root coordinate, independent of the camera.
     a = o.data.attributes
-    points = data(a["position"].data, "vector", 3)
-    rad = data(a["radius"].data, "value", 1)
     offsets = data(o.data.curve_offset_data, "value", 1, np.int32).ravel()
+    count = len(offsets) - 1
+    if count == 0:
+        return
+    steps = int(offsets[1])
+    if result["curves"] or steps < 2 or not np.all(np.diff(offsets) == steps):
+        raise ValueError("requires one set of equal-length curves")
+    if int(offsets[-1]) > 8000000:
+        raise ValueError("shared desktop curve point budget exceeded")
     mat = o.active_material
-    roots = None
     attr = a.get("surface_uv_coordinate")
-    if attr and attr.domain == "CURVE" and attr.data_type == "FLOAT2" and mat:
-        roots = data(attr.data, "vector", 2)
-        materials.hair_grid.add(mat.name_full)
-    eye = np.array(result["camera"]["position"], np.float32)
+    if not (attr and attr.domain == "CURVE" and attr.data_type == "FLOAT2" and mat):
+        raise ValueError("missing root UV or hair material")
+    roots = data(attr.data, "vector", 2)
+    materials.hair_grid.add(mat.name_full)
+    material = materials.lookup(mat)
+    points = data(a["position"].data, "vector", 3)
+    radius = data(a["radius"].data, "value", 1)
     t = np.array(m, np.float32)
-    result["curves"] += len(offsets) - 1
-    notes.append([o.name, len(points), "curve points to camera-facing ribbons", segments])
-    for i in range(0, len(offsets) - 1, 8192):
-        b = offsets[i : i + 8193]
-        u = np.linspace(0, 1, segments + 1, dtype=np.float32)
-        ids = b[:-1, None] + np.rint(np.maximum(np.diff(b) - 1, 0)[:, None] * u).astype(np.int32)
-        p = points[ids] @ t[:3, :3].T + t[:3, 3]
-        radius = rad[ids] * np.linalg.norm(t[:3, 0])
-        tangent = unit(np.gradient(p, axis=1))
-        side = unit(np.cross(tangent, eye - p))
-        n = unit(np.cross(side, tangent))
-        v = np.empty((len(p), segments + 1, 2, 8), np.float32)
-        for j, k in enumerate((-1, 1)):
-            v[:, :, j, :3] = p + k * radius * side
-            v[:, :, j, 3:6] = unit(n + k * side)
-            v[:, :, j, 6] = u
-            v[:, :, j, 7] = 0.5
-        quads = np.concatenate((v[:, :-1], v[:, 1:]), axis=2)
-        if roots is not None:
-            # Keep samples inside the chart border under bilinear filtering.
-            root = np.clip(roots[i : i + len(p)], 0.006, 0.994)
-            grid = np.array([(k % 4, k // 4) for k in range(8)], np.float32)
-            quads[:, :, :, 6:] = ((root[:, None, :] + grid) / (4, 2))[:, :, None, :]
-        emit(f, mat, quads[:, :, [0, 1, 2, 2, 1, 3]])
+    radii = np.linalg.norm(t[:3, :3], axis=0)
+    if not np.allclose(radii, radii[0], rtol=0.001):
+        raise ValueError("round curves require uniform object scale")
+    with (out / "curves.bin").open("wb") as f:
+        for i in range(0, len(points), 262144):
+            pos = points[i : i + 262144] @ t[:3, :3].T + t[:3, 3]
+            r0 = radius[i : i + 262144] * radii[0]
+            np.column_stack([pos, r0]).astype("<f4", copy=False).tofile(f)
+        roots.astype("<f4", copy=False).tofile(f)
+    result.update(curves=count, points_per_strand=steps, curve_material=material)
+    notes.append([o.name, len(points), "round linear curves", count * (steps - 1)])
 
 
 class Capture(bpy.types.RenderEngine):
@@ -258,7 +280,7 @@ class Capture(bpy.types.RenderEngine):
                     if o.type == "LIGHT":
                         lamp(o, m)
                     elif o.type == "CURVES":
-                        ribbons(f, o, m)
+                        curves(o, m)
                     elif o.type in ("MESH", "CURVE", "SURFACE", "FONT", "META"):
                         if not o.visible_shadow and (not o.visible_camera or not o.visible_diffuse):
                             if (
@@ -288,10 +310,21 @@ class Capture(bpy.types.RenderEngine):
 
 
 meshes = [o for o in sc.objects if o.type == "MESH"]
-change = portal.apply(sc, portal.find(meshes), meshes)
+sky_cards = portal.find(meshes)
+change = portal.apply(sc, sky_cards, meshes)
 if change:
     notes.append(change)
 result["environment"] = world(sc.world)
+if change:
+    for obj, _slots, whole in sky_cards["faces"]:
+        if not whole:
+            continue
+        if not obj.visible_camera:
+            result["environment"]["camera_color"] = [0.0] * 3
+        corners = np.array([tuple(obj.matrix_world @ Vector(v)) for v in obj.bound_box])
+        edges = sorted((corners[k] - corners[0] for k in (1, 3, 4)), key=np.linalg.norm)
+        if np.linalg.norm(edges[1]) > 1.0e-5:
+            result["portals"].append([corners.mean(0).tolist(), edges[1].tolist(), edges[2].tolist()])
 bpy.utils.register_class(Capture)
 r.engine = Capture.bl_idname
 bpy.ops.render.render(scene=sc.name)
@@ -311,6 +344,7 @@ print(
             materials=len(materials.table),
             tiles=result["tiles"],
             seconds=time.perf_counter() - start,
+            launch_ns=int(os.environ["NB_BENCH_LAUNCH_NS"]),
         )
     )
 )

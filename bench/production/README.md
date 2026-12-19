@@ -24,6 +24,37 @@ shasum -a 256 -c bench/production/scenes.sha256
 cargo build --release -j 2 -p neoblender-render --example production
 cargo test --release -j 2 -p neoblender-render --lib contact_pair -- --test-threads=2
 python3 bench/production/test_score.py
+```
+
+### 1080-high protocol
+
+Keep the source camera aspect. Use a fresh round for any change to geometry, material extraction or rendering. The shared launcher releases the lock between raw groups. The most recent Flat correction enables filtered displacement for unresolved normal charts. Set NB_RAW_BUMP=1 to inspect the unfiltered case. To reproduce the earlier illumination-only step use the corresponding pre-displacement capture.
+
+```sh
+python3 bench/production/run.py capture classroom flat monster fur --round demo6 --height 1080
+python3 bench/production/run.py cycles classroom flat monster fur --round demo6 --height 1080 --passes 32 --runs 3
+python3 bench/production/run.py cycles flat --round demo6 --height 1080 --passes 8,16 --runs 3
+python3 bench/production/run.py cycles classroom flat monster --round demo6 --height 1080 --passes 32r --chunks 4 --parts 4
+python3 bench/production/run.py cycles fur --round demo6 --height 1080 --passes 16r --chunks 4 --parts 8
+python3 bench/production/run.py neo classroom --round demo6 --height 1080 --passes 16,32,64,128 --runs 3
+python3 bench/production/run.py neo monster --round demo6 --height 1080 --passes 16,32,48,64,128 --runs 3
+python3 bench/production/run.py neo flat --round demo6 --height 1080 --passes 4,8,16,32,64 --runs 3
+python3 bench/production/run.py neo fur --round demo6 --height 1080 --passes 8,16,32,64 --runs 3
+python3 bench/production/run.py neo classroom flat --round demo6 --height 1080 --passes 32r --chunks 4 --parts 4
+python3 bench/production/run.py neo monster --round demo6 --height 1080 --passes 16r --chunks 4 --parts 8
+python3 bench/production/run.py neo fur --round demo6 --height 1080 --passes 8r --chunks 4 --parts 16
+python3 bench/core/quiet.py /Applications/Blender.app/Contents/MacOS/Blender -b --factory-startup -Y -t 3 --python-exit-code 2 -P bench/production/verify_display.py -- target/production/*/demo6/*_512r.json
+python3 bench/production/precision.py demo6 512 target/reports
+python3 bench/production/score.py demo6 512 target/reports --split-check
+```
+
+Use identical frozen inputs and the seeds described in precision.py for optional paired portal checks. NB_NO_WINDOWS=1 disables window sampling. NB_NO_CAMERA_BG=1 disables the separate camera background.
+
+### Historical reproduction
+
+Use the previous snapshot at 6d9603d for the 360-high experiment including its ribbon geometry. Current builds require a fresh export for native curves.
+
+```sh
 
 # One launcher at a time. Allow other work between invocations.
 python3 bench/production/run.py capture classroom monster flat fur --round r5 --height 360
@@ -44,9 +75,11 @@ Release tests include an ignored 16 × 16 Metal regression for clipping, retaine
 
 ## Measurement and limits
 
-- run.py uses bench/core/quiet.py, low process priority, three Blender and Rayon threads, fault detection, one GPU lease per job, a timeout, a six-million-triangle export limit and pauses between raw chunks. High-resolution jobs are capped at 64 samples per chunk. Start with a single small scene. Do not use this exporter to flatten arbitrarily large instance forests.
-- capture.py evaluates the RENDER graph with a custom Blender render engine. geometry.bin is little-endian f32 xyz, corner normal and UV per vertex. Blocks are keyed by material. Curves become eight camera-facing segments per strand with root UV and quantized length. Unlit material inputs are sampled onto 384 × 384 UV tiles using CPU Cycles. A separate empty-world pass can convert a world shader. Neither the camera image, direct light, shadows nor the Cycles reference enters the NeoBlender renderer.
-- The Rust example decodes this snapshot and traces on Metal with NB_RENDER_CORE=1. PreparedMetalStill retains geometry and textures only. Rebuild after any edit. Optional profiles support shifted cameras, primary near clipping, rectangular roll, linear lamp range, path limits and reflective panes. Chord transmission covers a single direct-light estimate at a surface exit. Fiber scattering uses a diffuse cylinder and an approximate reflectance conversion. These are experimental approximations. Read audit.json, scene.json and the scene-specific notes before interpreting a result. The Classroom window-card approximation and Blackman-Harris filter still differ from Cycles' sky and Gaussian filter.
-- Both paths retain the camera, exposure and aspect, use AgX without a look, and disable compositing, sequencing, border, dither and transparent film. Timed trials include rendering and denoising, with one initial frame followed by three renders at seed 42. The median of the last three excludes the initial scene preparation and saved PNG. Cycles includes Blender's render invocation. NeoBlender excludes snapshot generation, binary decoding, and startup. Capture and load timings are separate. These are warm still measurements, not end-to-end animation or application timings. Cycles adaptive sampling is off. The NeoBlender trial cap uses its 0.01 adaptive policy, with effective minimums set by the renderer. Raw references disable both denoising and adaptive sampling.
-- Each independent reference starts at seed 117. Raw chunks are averaged in linear RGB (Cycles float EXR, NeoBlender float AOV) in f64, then display transformed once. Duplicate and nonfinite chunks are rejected. A guard prevents the Classroom seed animation from overriding the chosen seeds.
-- Score the displayed RGB8 channels with PSNR, 7 × 7 sample SSIM, and PSNR on the highest decile of local residual energy in that engine's reference. A measured budget qualifies only if all three match or beat Cycles at 32 samples against its own reference. The gate sheet uses the fastest qualifying time or marks the highest tested setting as failed. Separately inspect the two high-sample images and their absolute difference. A sampling match alone cannot establish equivalent appearance. A white frame can converge perfectly while being completely wrong. Reference noise, different masks, one trial seed and small images limit the conclusion.
+- The launcher uses a process check, a shared GPU lock, three Blender and Rayon threads, low priority, fault detection, a timeout and pauses between chunks. Each 1080-high raw chunk uses at most 32 samples. The same command resumes matching raw checkpoints. Use a fresh round after changing inputs. No adaptive sampling at 1080.
+- Blender evaluates the RENDER depsgraph without auto-running embedded scripts. geometry.bin stores little-endian f32 xyz, corner normal and UV per triangle corner. curves.bin stores world xyz and radius as float4 followed by a float2 UV per root. One set of equal-length opaque round linear strands can share the scene with opaque meshes. A separate native Metal curve acceleration structure also handles shadows. The four-component Chiang model uses longitudinal scattering, trimmed logistic azimuth and random roughness per strand. The material chart interpolates eight intercept coordinates. Zero cuticle offset and direct color only. The random sequence and curve basis can differ from Cycles.
+- CPU Cycles evaluates unlit 384 × 384 parameter charts. Texture-limited scenes use multisampling for color batches. World shaders use empty-scene panoramas. NeoBlender traces the entire image from geometry, material inputs and lighting. No Cycles camera frame or illumination cache enters the renderer. Some displacement graphs are approximated on a unit UV plane. For highly incoherent normal charts an isotropic cone preserves the first moment when integrating diffuse response. The original surface metric, pixel derivatives and directional anisotropy can differ. See audit.json.
+- Prepared Metal stills support camera shift, primary near clipping, source lamp axes, linear and Smootherstep lamp ranges, per-lobe limits, Fast GI Replace, reflective panes, independent camera sky and rectangular window proposals mixed with full-sphere sampling. MIS includes overlapping portals. Classroom still approximates sky cards and uses a Blackman-Harris filter in place of the source Gaussian. Monster uses RGB free flights with repeated isotropic scattering, roulette, a 128-step bound, same-material boundaries, next-event estimation and indirect continuation at exit. Anisotropy, open shells, nested materials and texture-varying radii need separate handling. The F1 Euclidean 3D Voronoi subset supports object coordinates, affine roughness and coat roughness, inverted bump via an analytic gradient, and a scalar Fresnel input for specular level. Other cell metrics, fractal detail, nonuniform jitter and finite footprint filtering are not implemented.
+- For method details compare Blender's [random walk](https://github.com/blender/blender/blob/main/intern/cycles/kernel/integrator/subsurface_random_walk.h), [legacy radius convention](https://github.com/blender/blender/blob/main/intern/cycles/kernel/closure/bssrdf.h) and [Fast GI bounce accounting](https://github.com/blender/blender/blob/main/intern/cycles/kernel/integrator/path_state.h). The benchmark used Blender 5.3.0.
+- Preserve frame, camera, aspect and exposure. Both engines use AgX without a look and disable compositing, sequencing, border, dithering and transparent film. At seed 42 measure one first frame and the median of two warm repeats including denoising. File-to-PNG is launch through saving. For NeoBlender add capture through tile splitting to the Rust launch through saving, excluding lock waits and intentional sleeps. Each budget reuses the measured capture duration. Warm renders reuse geometry and texture buffers. No radiance is reused. System and shader caches affect timings.
+- Independent raw references start at seed 117. Average disjoint batches in linear RGB using f64. Cycles uses float EXR and NeoBlender uses float AOV. Apply the display transform once. Reject duplicate sample buffers within a batch and reused seeds across batches. The display check replays each engine's linear input through Blender and writes disjoint half-reference images.
+- The raw gate requires matching or exceeding Cycles at 32 samples against its own reference on PSNR, 7 × 7 sample SSIM and PSNR over the most detailed decile in that engine's high reference. Score the full RGB8 film before reducing previews. The optional split check requires positive cross-product MSE no higher than Cycles at 32. This check was added after observing noisy indoor references. For two independent halves A and B and a trial I, average (I − A)(I − B) to reduce the effect of reference noise. Tone mapping creates residual bias. Preserve the uncorrected scores. Only compare qualifying budgets. Inspect the two high-sample images, full-resolution crops and differences separately before making any visual parity claim.

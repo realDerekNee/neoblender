@@ -1,6 +1,8 @@
 """Independent Blender baseline, original unmodified shaders, geometry and camera."""
 
+import hashlib
 import json
+import os
 import sys
 import time
 from pathlib import Path
@@ -61,6 +63,11 @@ for i in range(job["runs"] * chunks):
     times.append((time.perf_counter() - start) * 1000)
     if c.seed != seeds[-1] or c.samples != job["spp"] or c.use_denoising == job["ref"]:
         raise RuntimeError("scene overrode benchmark settings")
+    if not job["ref"] and i == 0:
+        bpy.data.images["Render Result"].save_render(str(out / (job["tag"] + ".png")), scene=sc)
+        file_to_png_ms = (time.time_ns() - int(os.environ["NB_BENCH_LAUNCH_NS"])) / 1e6
+    if not job["ref"] and job["height"] > 540:
+        time.sleep(max(0.35, times[-1] / 1000))
     if chunks > 1:
         # Render Result has no accessible pixels in background Blender. Read its
         # unclipped scene-linear float EXR, not a display-transformed PNG.
@@ -71,22 +78,31 @@ for i in range(job["runs"] * chunks):
         im = bpy.data.images.load(str(tmp), check_existing=False)
         values = np.empty(total.size, np.float32)
         im.pixels.foreach_get(values)
-        pixels = values.tobytes()
+        pixels = hashlib.sha256(values).digest()
         if pixels in seen or not np.all(np.isfinite(values)):
             raise RuntimeError("duplicate or invalid reference chunk")
         seen.add(pixels)
         total += values.reshape(total.shape)
         bpy.data.images.remove(im)
         tmp.unlink()
-        time.sleep(max(0.4, min(times[-1] / 1000, 2.0)))
+        time.sleep(max(0.4, times[-1] / 1000 if i else 1.0))
 if chunks > 1:
+    if job["parts"] > 1:
+        # Atomic per-batch checkpoints. Release the GPU lease on exit.
+        path = lambda k: out / f"{job['tag']}.{k}.linear"
+        total.tofile(path(job["part"]))
+        if job["part"] + 1 == job["parts"]:
+            for k in range(job["part"]):
+                total += np.fromfile(path(k), dtype=np.float64).reshape(total.shape)
+            chunks *= job["parts"]
     im = bpy.data.images.new("mean", width=r.resolution_x, height=r.resolution_y, float_buffer=True)
     im.pixels.foreach_set((total / chunks).astype(np.float32).ravel())
     r.image_settings.file_format = "PNG"
     r.image_settings.color_depth = "8"
 else:
     im = bpy.data.images["Render Result"]
-im.save_render(str(out / (job["tag"] + ".png")), scene=sc)
+if job["ref"] and job["part"] + 1 == job["parts"]:
+    im.save_render(str(out / (job["tag"] + ".png")), scene=sc)
 print(
     "RESULT "
     + json.dumps(
@@ -99,6 +115,7 @@ print(
             exposure=sc.view_settings.exposure,
             width=r.resolution_x,
             denoise=c.use_denoising,
+            file_to_png_ms=None if job["ref"] else file_to_png_ms,
         )
     )
 )

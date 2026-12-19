@@ -451,6 +451,8 @@ struct Params {
     glass_guide: [f32; 4],
     limits: [u32; 4],
     controls: [f32; 4],
+    curves: [u32; 4],
+    fast_gi: [f32; 4],
 }
 
 // Prefer a large polished refractor. The sphere is a proposal, never a
@@ -698,7 +700,7 @@ struct MeshL {
     le: [f32; 4],
 }
 
-const _: () = assert!(std::mem::size_of::<Params>() == 416);
+const _: () = assert!(std::mem::size_of::<Params>() == 448);
 const _: () = assert!(std::mem::size_of::<TriG>() == 48);
 const _: () = assert!(std::mem::size_of::<MatG>() == 96);
 const _: () = assert!(std::mem::size_of::<LightG>() == 96);
@@ -1999,15 +2001,48 @@ impl ReferenceProgress {
 /// Bound to one immutable prepared scene. Never keyed by addresses or file names.
 /// Only CPU-derived data and immutable texture buffers are retained here. AS
 /// ownership and invalidation stay in the ordinary shared renderer cache.
+pub(crate) struct CurveSet {
+    pub(crate) material: u32,
+    pub(crate) roughness: [f32; 2],
+    pub(crate) points: Vec<[f32; 4]>,
+    pub(crate) roots: Vec<[f32; 2]>,
+}
+
+impl CurveSet {
+    fn stride(&self) -> usize {
+        self.points.len() / self.roots.len()
+    }
+    fn geometry_key(&self, base: u128) -> u128 {
+        fnv1a_128(&[
+            b"linear-curves",
+            &base.to_le_bytes(),
+            slice_bytes(&self.points),
+            slice_bytes(&self.roots),
+        ])
+    }
+}
+
 #[derive(Default)]
 pub(crate) struct StillBuffers {
+    pub(crate) curves: Option<CurveSet>,
     geometry: Option<u128>,
     textures: Option<TextureBuffers>,
     pub(crate) falloff: Vec<f32>,
     pub(crate) film: [f32; 3],
     pub(crate) limits: Option<crate::pathtracer::StillLimits>,
     pub(crate) camera_glossy: Vec<usize>,
+    pub(crate) glossy: Vec<usize>,
+    pub(crate) filtered: Vec<(usize, f32)>,
+    pub(crate) voronoi: Vec<(usize, [[f32; 4]; 6])>,
+    pub(crate) portals: Vec<[[f32; 3]; 3]>,
     pub(crate) scatter: Vec<(usize, crate::pathtracer::ScatterProfile)>,
+}
+impl StillBuffers {
+    pub(crate) fn attach_curves(&mut self, curves: CurveSet) {
+        self.curves = Some(curves);
+        self.geometry = None;
+        self.textures = None;
+    }
 }
 
 /// Render `spp` samples per pixel on the GPU. Returns per-pixel averages of radiance, denoiser albedo
@@ -2104,24 +2139,48 @@ fn render_attempt(
 
     // --- scene buffers + acceleration structure (cached across unchanged-scene renders) --------
     let mut mats: Vec<MatG> = ctx.mats.iter().map(mat_g).collect();
-    let scattering = still.as_ref().is_some_and(|b| !b.scatter.is_empty());
+    let scattering = still
+        .as_ref()
+        .is_some_and(|b| !b.scatter.is_empty() || b.curves.is_some());
     if let Some(state) = &still {
         use crate::pathtracer::ScatterProfile;
+        if let Some(curves) = &state.curves {
+            mats[curves.material as usize].color2 = [curves.roughness[0], curves.roughness[1], 0., 0.];
+        }
+        for &(index, cosine) in &state.filtered {
+            mats[index].flags |= 64;
+            mats[index].pscale = cosine;
+        }
+        for &index in &state.glossy {
+            mats[index].flags |= 32;
+        }
         for &index in &state.camera_glossy {
             mats[index].flags |= 16;
         }
         for &(index, profile) in &state.scatter {
             match profile {
-                ScatterProfile::Chord { radius, weight } => {
+                ScatterProfile::RandomWalk { radius, weight } => {
                     mats[index].flags |= 4;
                     // Shared with procedural color 2, mutually exclusive by construction.
                     mats[index].color2 = v4(radius, weight);
                 }
-                ScatterProfile::Fiber => mats[index].flags |= 8,
             }
         }
     }
-    let objinv: Vec<[f32; 4]> = ctx.obj_inv.iter().flat_map(|m| m.iter().copied()).collect();
+    let mut objinv: Vec<[f32; 4]> = ctx.obj_inv.iter().flat_map(|m| m.iter().copied()).collect();
+    // Append two records after the existing transforms. They participate in
+    // shading_key, so moving the texture does not invalidate the geometry.
+    if let Some(state) = &still {
+        for &(index, rows) in &state.voronoi {
+            let slot = u32::try_from(objinv.len() / 3).map_err(|_| "too many transforms")?;
+            if slot >= 1 << 24 {
+                return Err("Voronoi transform index not exactly representable".into());
+            }
+            mats[index].flags |= 128;
+            mats[index].pa = slot as f32;
+            objinv.extend(rows);
+        }
+    }
     let ls = &ctx.lights;
     let mut lights: Vec<LightG> = ls.analytic.iter().map(light_g).collect();
     if let Some(state) = &still {
@@ -2137,6 +2196,29 @@ fn render_attempt(
         }
         for (light, &id) in lights.iter_mut().zip(&plan.indices) {
             light._pad[0] = id;
+        }
+    }
+    // Portals are proposal data only. Never include them in the number of
+    // emitters, their distribution, or the visible rectangle range.
+    let source_count = lights.len();
+    if let Some(state) = &still {
+        for &[point, u, v] in &state.portals {
+            let length = |a: [f32; 3]| (a[0] * a[0] + a[1] * a[1] + a[2] * a[2]).sqrt();
+            let x = u.map(|q| q / length(u));
+            let y = v.map(|q| q / length(v));
+            let n = [
+                x[1] * y[2] - x[2] * y[1],
+                x[2] * y[0] - x[0] * y[2],
+                x[0] * y[1] - x[1] * y[0],
+            ];
+            lights.push(LightG {
+                kind: 3,
+                a: v4(point, length(u)),
+                b: v4(x, length(v)),
+                c: v4(y, 0.),
+                d: v4(n, 0.),
+                ..Default::default()
+            });
         }
     }
     let meshl: Vec<MeshL> = ls
@@ -2195,9 +2277,13 @@ fn render_attempt(
         .collect();
     let core = attempt.core;
     let scene_key = match still.as_deref_mut() {
-        Some(state) if core => *state.geometry.get_or_insert_with(|| geometry_key(tris, &classes, true)),
+        Some(state) if core || state.curves.is_some() => *state.geometry.get_or_insert_with(|| {
+            let key = geometry_key(tris, &classes, core);
+            state.curves.as_ref().map_or(key, |c| c.geometry_key(key))
+        }),
         _ => geometry_key(tris, &classes, core),
     };
+    let curves = still.as_ref().and_then(|b| b.curves.as_ref());
     let di = crate::light_grid::mode(ls, core);
     let distribution = if di != 0 {
         crate::light_grid::Distribution::configured()
@@ -2294,11 +2380,13 @@ fn render_attempt(
         // be refitted iff both descriptors keep the same primitive counts.
         // Rebuild periodically to bound tree degradation after large edits.
         let source = sc_guard.as_ref().filter(|old| {
-            core && old.refits.is_some_and(|count| count < 8)
+            curves.is_none()
+                && core
+                && old.refits.is_some_and(|count| count < 8)
                 && old.n_opaque as usize == ids[0].len()
                 && old.n_transp == ids[1].len()
         });
-        let refits = core.then(|| source.and_then(|old| old.refits).map_or(0, |n| n + 1));
+        let refits = (core && curves.is_none()).then(|| source.and_then(|old| old.refits).map_or(0, |n| n + 1));
         if dbg && core {
             eprintln!("nb: still AS refit generation {}", refits.unwrap_or(0));
         }
@@ -2361,6 +2449,55 @@ fn render_attempt(
                 accels.push(accel);
                 vbufs.push(vb);
             }
+            if let Some(curve) = curves {
+                if ids[0].is_empty() || !ids[1].is_empty() {
+                    return Err("invalid fiber AS layout".into());
+                }
+                let stride = curve.stride();
+                let indices: Vec<u32> = (0..curve.roots.len())
+                    .flat_map(|i| (0..stride - 1).map(move |j| (i * stride + j) as u32))
+                    .collect();
+                let points = buf_with(dev, &curve.points).ok_or("curve points")?;
+                let starts = buf_with(dev, &indices).ok_or("curve starts")?;
+                let geo = MTLAccelerationStructureCurveGeometryDescriptor::descriptor();
+                geo.setCurveBasis(MTLCurveBasis::Linear);
+                geo.setCurveType(MTLCurveType::Round);
+                geo.setCurveEndCaps(MTLCurveEndCaps::Sphere);
+                geo.setIndexType(MTLIndexType::UInt32);
+                geo.setControlPointFormat(MTLAttributeFormat::Float3);
+                geo.setRadiusFormat(MTLAttributeFormat::Float);
+                geo.setOpaque(true);
+                // SAFETY: tightly interleaved float4 buffer. All u32 start
+                // indices address a pair of consecutive points on one strand.
+                unsafe {
+                    geo.setSegmentCount(indices.len());
+                    geo.setSegmentControlPointCount(2);
+                    geo.setControlPointCount(curve.points.len());
+                    geo.setControlPointBuffer(Some(&points));
+                    geo.setControlPointStride(16);
+                    geo.setRadiusBuffer(Some(&points));
+                    geo.setRadiusBufferOffset(12);
+                    geo.setRadiusStride(16);
+                    geo.setIndexBuffer(Some(&starts));
+                }
+                let desc = MTLPrimitiveAccelerationStructureDescriptor::descriptor();
+                let gd: Retained<MTLAccelerationStructureGeometryDescriptor> = Retained::into_super(geo);
+                desc.setGeometryDescriptors(Some(&NSArray::from_retained_slice(&[gd])));
+                let sizes = dev.accelerationStructureSizesWithDescriptor(&desc);
+                let accel = dev
+                    .newAccelerationStructureWithSize(sizes.accelerationStructureSize)
+                    .ok_or("curve AS")?;
+                let scratch = dev
+                    .newBufferWithLength_options(
+                        sizes.buildScratchBufferSize.max(16),
+                        MTLResourceOptions::StorageModePrivate,
+                    )
+                    .ok_or("curve scratch")?;
+                ae.buildAccelerationStructure_descriptor_scratchBuffer_scratchBufferOffset(&accel, &desc, &scratch, 0);
+                scratch_bufs.push(scratch);
+                accels.push(accel);
+                vbufs.extend([points, starts]);
+            }
             ae.endEncoding();
             cb.commit();
             attempt.wait(&cb, "AS build/refit", 1)?;
@@ -2375,7 +2512,19 @@ fn render_attempt(
             accels,
             vbufs,
             b_tris: buf_with(dev, &tri_g).ok_or("buffer")?,
-            b_triv: buf_with(dev, &tri_v).ok_or("buffer")?,
+            b_triv: if let Some(curve) = curves {
+                // The typed triangle array is followed by float4 controls
+                // and float2 root coordinates in the same shared binding.
+                let bytes = [
+                    slice_bytes(&tri_v),
+                    slice_bytes(&curve.points),
+                    slice_bytes(&curve.roots),
+                ]
+                .concat();
+                buf_with(dev, &bytes).ok_or("curve shading")?
+            } else {
+                buf_with(dev, &tri_v).ok_or("buffer")?
+            },
             shading: upload_shading()?,
             b_p2t: buf_with(dev, &prim_to_tri).ok_or("buffer")?,
             b_partners: buf_with(dev, &partners).ok_or("buffer")?,
@@ -2394,7 +2543,7 @@ fn render_attempt(
             lights.len()
         );
     }
-    let (as_opaque, as_transp) = match (sc.n_opaque == 0, !sc.has_transparent) {
+    let (as_opaque, as_transp) = match (sc.n_opaque == 0, !sc.has_transparent && curves.is_none()) {
         (false, false) => (&sc.accels[0], &sc.accels[1]),
         _ => (&sc.accels[0], &sc.accels[0]),
     };
@@ -2456,7 +2605,7 @@ fn render_attempt(
         film_h: win.film_h,
         seed,
         max_bounce: ctx.max_bounce,
-        n_lights: lights.len() as u32,
+        n_lights: source_count as u32,
         n_mesh: meshl.len() as u32,
         env_entry: ls.env_entry.map_or(-1, |e| e as i32),
         mesh_entry: ls.mesh_entry.map_or(-1, |e| e as i32),
@@ -2464,7 +2613,11 @@ fn render_attempt(
         env_h: env.height as u32,
         env_strength: env.strength,
         env_total: env.total,
-        env_solid: env.solid.is_some() as u32,
+        env_solid: if env.solid.is_some() && env.width > 1 {
+            2
+        } else {
+            env.solid.is_some() as u32
+        },
         n_sel: ls.sel_pdf.len() as u32,
         env_solid_color: v4(env.solid.unwrap_or([0.0; 3]), 0.0),
         camera_bg: v4(
@@ -2503,10 +2656,14 @@ fn render_attempt(
         ..Default::default()
     };
 
+    if let Some(c) = curves {
+        params.curves = [c.stride() as u32, c.material, tris.len() as u32, c.points.len() as u32];
+    }
     let limits = still.as_ref().and_then(|s| s.limits);
     if let Some(config) = limits {
         let [a, b, d] = config.bounces;
-        params.limits = [a, b, d, 1];
+        params.limits = [a, b, d, 1 + (lights.len() - source_count) as u32];
+        params.fast_gi = [config.ao_bounces as f32, config.ao_distance, 0., 0.];
         params.controls = [
             3. * config.clamp[0],
             3. * config.clamp[1],
@@ -3038,7 +3195,11 @@ fn render_attempt(
             source_query,
         )?;
         // --- dispatch: a few samples per command buffer keeps each one far below the GPU watchdog ----
-        let max_b = attempt.batch(attempt.paths(PATHS_PER_DISPATCH), film_npx, spp);
+        let max_b = if scattering {
+            1
+        } else {
+            attempt.batch(attempt.paths(PATHS_PER_DISPATCH), film_npx, spp)
+        };
         batch = max_b;
         let tew = pso.threadExecutionWidth().max(1);
         if dbg {
@@ -3060,7 +3221,7 @@ fn render_attempt(
         let budget = match neoblender_ir::envvar::var("CORE_BANDS").as_deref() {
             Ok("0") => 0,
             Ok("small") => 131_072,
-            _ if progress.backed_off => 131_072,
+            _ if progress.backed_off || scattering => 131_072,
             _ => 393_216,
         };
         while s0 < stop {
@@ -4493,6 +4654,8 @@ impl GpuAnimSession {
             glass_guide: [0.; 4],
             limits: [0; 4],
             controls: [0.; 4],
+            curves: [0; 4],
+            fast_gi: [0.; 4],
         };
 
         let raster = self.raster_lighting.iter().any(|x| *x != 0.);

@@ -36,6 +36,90 @@ def descendants(n):
             stack.extend(source(i) for i in a.inputs if i.is_linked and i.enabled)
 
 
+def voronoi_bump(n):
+    """Recognize an F1 height field driving both Principled roughness inputs."""
+    bump = source(n.inputs.get("Normal"))
+    if not bump or bump.type != "BUMP" or bump.inputs["Normal"].is_linked or getattr(bump, "use_object_space", False):
+        return
+    tex = source(bump.inputs["Height"])
+    if (
+        not tex
+        or tex.type != "TEX_VORONOI"
+        or tex.feature != "F1"
+        or tex.voronoi_dimensions != "3D"
+        or tex.distance != "EUCLIDEAN"
+        or tex.normalize
+        or value(tex, "Detail", None) != 0
+        or value(tex, "Randomness", None) != 1
+        or bump.inputs["Height"].links[0].from_socket.name != "Distance"
+    ):
+        return
+    coord = source(tex.inputs["Vector"])
+    if (
+        not coord
+        or coord.type != "TEX_COORD"
+        or coord.object
+        or tex.inputs["Vector"].links[0].from_socket.name != "Object"
+    ):
+        return
+
+    def linear(socket):
+        # Only lower an affine function of this exact Distance output.
+        if not socket.is_linked:
+            v = socket.default_value
+            if socket.type == "RGBA":
+                if max(v[:3]) - min(v[:3]) > 1e-6:
+                    return
+                v = v[0]
+            return 0.0, float(v)
+        link = socket.links[0]
+        node = link.from_node
+        if node == tex and link.from_socket.name == "Distance":
+            return 1.0, 0.0
+        if node.type == "MATH" and node.operation == "ADD" and not node.use_clamp:
+            a, b = map(linear, node.inputs[:2])
+            if a and b:
+                return a[0] + b[0], a[1] + b[1]
+        if (
+            node.type == "MIX"
+            and node.data_type == "RGBA"
+            and node.blend_type == "MIX"
+            and not node.clamp_result
+        ):
+            fac, x, y = [i for i in node.inputs if i.enabled]
+            if fac.is_linked:
+                return
+            f = fac.default_value
+            if node.clamp_factor:
+                f = min(1.0, max(0.0, f))
+            a, b = linear(x), linear(y)
+            if a and b:
+                return tuple((1 - f) * u + f * v for u, v in zip(a, b, strict=True))
+
+    rough = linear(n.inputs["Roughness"])
+    coat = linear(n.inputs["Coat Roughness"])
+    params = [value(tex, "Scale", None), value(bump, "Strength", None), value(bump, "Distance", None)]
+    if not rough or not coat or None in params or not rough[0] or not coat[0]:
+        return
+    if bump.invert:
+        params[2] *= -1
+    # Optional Layer Weight Fresnel times a scalar drives specular IOR level.
+    blend, gain = 0.0, 0.0
+    spec = source(n.inputs.get("Specular IOR Level"))
+    if spec and spec.type == "MATH" and spec.operation == "MULTIPLY" and not spec.use_clamp:
+        layer = source(spec.inputs[0])
+        if (
+            layer
+            and layer.type == "LAYER_WEIGHT"
+            and not layer.inputs["Normal"].is_linked
+            and spec.inputs[0].links[0].from_socket.name == "Fresnel"
+            and not spec.inputs[1].is_linked
+            and not layer.inputs["Blend"].is_linked
+        ):
+            blend, gain = layer.inputs["Blend"].default_value, spec.inputs[1].default_value
+    return [params + [blend], [*rough, *coat], [gain, 0.0, 0.0, 0.0]]
+
+
 def blackbody(k):
     # Planckian locus in xyY, converted to linear Rec.709, Y=1.
     t = min(25000, max(1667, k))
@@ -197,10 +281,11 @@ class Materials:
                 scale = value(n, "Subsurface Scale", 0)
                 if scale > 0 and not n.inputs["Subsurface Radius"].is_linked:
                     rec.update(
-                        chord_radius=[v * scale for v in n.inputs["Subsurface Radius"].default_value],
-                        chord_weight=weight,
+                        subsurface_radius=[v * scale for v in n.inputs["Subsurface Radius"].default_value],
+                        subsurface_weight=weight,
                     )
-                    issues.append("single chord direct scattering instead of random walk")
+                    if n.subsurface_method != "RANDOM_WALK_LEGACY" or value(n, "Subsurface Anisotropy", 0):
+                        issues.append("using isotropic legacy random walk")
                 else:
                     issues.append("subsurface replaced with diffuse")
             rec.update(
@@ -212,9 +297,16 @@ class Materials:
                 ior=value(n, "IOR", 1.5),
                 alpha=value(n, "Alpha", 1),
             )
+            cell = voronoi_bump(n)
+            if cell:
+                rec["voronoi"] = cell
+                issues.append("object F1 with analytic bump gradient")
+            elif n.inputs["Coat Roughness"].is_linked:
+                issues.append("linked coat roughness omitted")
             spec = n.inputs.get("Specular IOR Level")
             if spec and spec.is_linked:
-                issues.append("linked specular level omitted")
+                if not cell or not cell[2][0]:
+                    issues.append("linked specular level omitted")
             elif spec and abs(spec.default_value - 0.5) > 1.0e-5 and rec["transmission"] == 0:
                 # Recover the IOR of a dielectric with the same normal-incidence F0.
                 root = min(
@@ -234,13 +326,13 @@ class Materials:
                     emission_strength=value(n, "Emission Strength", 0),
                 )
             for field in ("Roughness", "Metallic"):
-                if n.inputs[field].is_linked:
+                if n.inputs[field].is_linked and not (cell and field == "Roughness"):
                     rec[field.lower()] = 1.0
                     rec[field.lower() + "_tile"] = self.tile(mat, n.inputs[field], field)
         elif n.type == "BSDF_GLASS":
             rec.update(transmission=1.0, roughness=value(n, "Roughness", 0), ior=value(n, "IOR", 1.45))
         elif n.type == "BSDF_GLOSSY":
-            rec.update(metallic=1.0, roughness=value(n, "Roughness", 0.25))
+            rec.update(metallic=1.0, roughness=value(n, "Roughness", 0.25), glossy=True)
             if n.inputs["Roughness"].is_linked:
                 rec.update(roughness=1.0, roughness_tile=self.tile(mat, n.inputs["Roughness"], "Roughness"))
         elif n.type == "BSDF_DIFFUSE" and not issues:
@@ -290,8 +382,15 @@ class Materials:
             return key
         elif n.type == "BSDF_HAIR_PRINCIPLED":
             rec.update(roughness=value(n, "Roughness", 0.4), ior=value(n, "IOR", 1.55))
-            rec.update(fiber=True)
-            issues.append("cylindrical diffuse fiber on ribbons")
+            rec.update(
+                fiber=True,
+                radial_roughness=value(n, "Radial Roughness", 0.4),
+                random_roughness=value(n, "Random Roughness", 0),
+                offset=value(n, "Offset", 0),
+            )
+            issues.append("round Chiang fibers, root UV charts, strand hash")
+            if value(n, "Offset", 0) != 0 or n.model != "CHIANG" or n.parametrization != "COLOR":
+                issues.append("converted to zero-offset Chiang direct color")
             if key in self.hair_grid:
                 issues.append("root UV with quantized intercept")
         elif n.type not in ("GROUP", "BSDF_DIFFUSE"):
@@ -316,14 +415,28 @@ class Materials:
             rec["normal_tile"] = self.tile(mat, n.inputs["Normal"], "Bump")
             rec["normal_strength"] = 1.0
             issues.append("bump via UV plane")
-        elif "BUMP" in self.audit[key]["nodes"]:
+        elif "BUMP" in self.audit[key]["nodes"] and "voronoi" not in rec:
             issues.append("bump omitted")
         if any(
             a.type == "OUTPUT_MATERIAL" and a.is_active_output and a.inputs["Displacement"].is_linked
             for a in mat.node_tree.nodes
         ):
-            issues.append("displacement omitted")
+            if (
+                "normal_tile" in rec
+                and normal
+                and normal.type == "BUMP"
+                and mat.displacement_method == "BUMP"
+                and not any(a.type == "NEW_GEOMETRY" for a in nodes)
+            ):
+                issues.append("combined shader bump and displacement via UV plane")
+                rec["displacement_bump"] = True
+            else:
+                issues.append("displacement omitted")
         for a in nodes:
+            if "voronoi" in rec and (
+                a.type == "TEX_COORD" or (a.type == "LAYER_WEIGHT" and rec["voronoi"][2][0])
+            ):
+                continue
             if key in self.hair_grid and (
                 a.type == "HAIR_INFO" or a.type == "ATTRIBUTE" and a.attribute_name == "surface_uv_coordinate"
             ):
@@ -346,9 +459,15 @@ class Materials:
 
     def bake(self, size=384):
         # Small batches limit texture residency even for 4K libraries.
+        # Box-integrate high-frequency color charts. A single jittered
+        # lookup over a large weave aliases individual threads into blotches.
+        sc_source = bpy.context.scene
+        integrate = sc_source.render.use_simplify and sc_source.cycles.texture_limit_render != "OFF"
         for start in range(0, len(self.tiles), 16):
             batch = self.tiles[start : start + 16]
             sc = blank("parameter")
+            if integrate and any(field == "Color" for _, _, _, field in batch):
+                sc.cycles.samples = 12
             sc.render.resolution_x = size * 4
             sc.render.resolution_y = size * 4
             sc.camera.data.type = "ORTHO"
@@ -361,6 +480,10 @@ class Materials:
                 nt = m.node_tree
                 sock = nt.nodes[name].inputs[index]
                 src = sock.links[0].from_socket
+                displacement = None
+                if field == "Bump" and self.table[mat.name_full].get("displacement_bump"):
+                    surface = next(n for n in nt.nodes if n.type == "OUTPUT_MATERIAL" and n.is_active_output)
+                    displacement = surface.inputs["Displacement"].links[0].from_socket
                 # Preserve a static mix between two Principled base colors. Lighting
                 # is evaluated later by the target BSDF, never baked on this plane.
                 root = active(nt, "OUTPUT_MATERIAL")
@@ -409,7 +532,12 @@ class Materials:
                     src = encode.outputs[0]
                 emit = nt.nodes.new("ShaderNodeEmission")
                 nt.links.new(src, emit.inputs[0])
-                nt.links.new(emit.outputs[0], nt.nodes.new("ShaderNodeOutputMaterial").inputs[0])
+                target = nt.nodes.new("ShaderNodeOutputMaterial")
+                nt.links.new(emit.outputs[0], target.inputs[0])
+                if displacement:
+                    # Preserve the original displacement subgraph. Cycles
+                    # differentiates it first, then the normal input's Bump.
+                    nt.links.new(displacement, target.inputs["Displacement"])
                 mesh = bpy.data.meshes.new("tile")
                 if hair:
                     hair_grid(mesh)
@@ -463,26 +591,35 @@ def destroy(sc):
 
 
 def world(w):
+    camera = {}
     bg = active(w.node_tree, "OUTPUT_WORLD") if w else None
     if not bg:
         return dict(bg_color=list(w.color) if w else [0.0] * 3, strength=1.0)
     if bg.type == "MIX_SHADER" and source(bg.inputs[0]) and source(bg.inputs[0]).type == "LIGHT_PATH":
         if bg.inputs[0].links[0].from_socket.name == "Is Camera Ray":
+            # Keep the camera branch as a directional panorama. This is the
+            # original world evaluated in an empty scene without any geometry.
+            panorama(w, "camera.hdr", 2048)
+            camera["camera_panorama"] = True
             bg = source(bg.inputs[1])
     if (
         bg.type == "BACKGROUND"
         and not bg.inputs[1].is_linked
         and (not bg.inputs[0].is_linked or source(bg.inputs[0]).type in ("RGB", "BLACKBODY"))
     ):
-        return dict(bg_color=color(bg.inputs[0]), strength=bg.inputs[1].default_value)
+        return dict(bg_color=color(bg.inputs[0]), strength=bg.inputs[1].default_value, **camera)
+    panorama(w, "world.hdr", 1024)
+    return dict(hdri_path=str(out / "world.hdr"), strength=1.0, bg_color=[0.0] * 3)
+
+
+def panorama(w, filename, width):
     sc = blank("world")
     sc.world = w
     sc.camera.data.type = "PANO"
     sc.camera.data.panorama_type = "EQUIRECTANGULAR"
     sc.camera.rotation_euler = (math.pi / 2, 0, -math.pi / 2)
-    sc.render.resolution_x, sc.render.resolution_y = 1024, 512
+    sc.render.resolution_x, sc.render.resolution_y = width, width // 2
     sc.render.image_settings.file_format = "HDR"
-    sc.render.filepath = str(out / "world.hdr")
+    sc.render.filepath = str(out / filename)
     bpy.ops.render.render(scene=sc.name, write_still=True)
     destroy(sc)
-    return dict(hdri_path=str(out / "world.hdr"), strength=1.0, bg_color=[0.0] * 3)

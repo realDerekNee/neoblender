@@ -47,6 +47,13 @@ def read(path):
 def sheet(path, rows, title, heads):
     font = "/System/Library/Fonts/Hiragino Sans GB.ttc"
 
+    source_height = rows[0][1][0][0].height
+    if source_height > 540:
+
+        def preview(im):
+            return im.resize((round(im.width * 360 / im.height), 360), Image.Resampling.LANCZOS)
+
+        rows = [(title, [(preview(im), caption) for im, caption in cols]) for title, cols in rows]
     scale = max(1, rows[0][1][0][0].height // 180)
 
     def text(x, y, label, size=17, fg="#e6ebf3", bold=False):
@@ -79,23 +86,38 @@ def sheet(path, rows, title, heads):
             while size > 8 and ImageFont.truetype(font, size * scale).getlength(label) > (w - 4) * scale:
                 size -= 1
             text(x, y + h + 32, label, size)
+    note = "缩览，按原尺寸评分" if source_height > 540 else "原图 1:1"
     text(
         24,
         board.height // scale - 32,
-        "M5 Max    /    Metal    /    AgX    /    热帧中位数    /    原图 1:1，质量分数各对自己的参考",
+        f"M5 Max    /    Metal    /    AgX    /    热帧中位数    /    {note}，质量分数各对自己的参考",
         15,
         "#a3b7c4",
     )
     board.save(path)
 
 
-def score(tag, ref, dest):
+def passes_gate(q, gate):
+    """Require all three coordinates. A tie qualifies, an invalid metric never does."""
+    return bool(np.isfinite(q).all() and np.isfinite(gate).all() and np.all(q >= gate))
+
+
+def independent_mse(im, a, b):
+    """Cross-product estimate of display error vs two independent references."""
+    x = np.asarray(im.convert("RGB"), np.float32)
+    return float(np.mean((x - a) * (x - b), dtype=np.float64))
+
+
+def score(tag, ref, dest, split_check=False, scenes=None):
     dest.mkdir(exist_ok=True, parents=True)
     records, panels, comparisons = [], [], []
     for name, title in SCENES.items():
+        if scenes and name not in scenes:
+            continue
         root = ROOT / name
         cycles = root / tag if (root / tag / "cycles_32.json").exists() else root / "r1"
         homes = {"cycles": cycles, "neo": root / tag}
+        seeds = {}
         for e, folder in homes.items():
             evidence = read(folder / f"{e}_{ref}r.json")
             if (
@@ -104,28 +126,45 @@ def score(tag, ref, dest):
                 or evidence.get("denoise", False)
             ):
                 raise ValueError(f"invalid reference in {folder}")
-            if "seeds" in evidence and len(set(evidence["seeds"])) != evidence["chunks"]:
+            seeds[e] = set(evidence.get("seeds", [evidence["seed"]]))
+            if "seeds" in evidence and (
+                len(seeds[e]) != evidence["chunks"] or len(evidence["seeds"]) != len(seeds[e])
+            ):
                 raise ValueError(f"repeated reference in {folder}")
         refs = {e: Image.open(d / f"{e}_{ref}r.png") for e, d in homes.items()}
         cross = quality(refs["neo"], refs["cycles"])
         scores = {}
+        estimates = {}
         for e, folder in homes.items():
+            if split_check:
+                a, b = [
+                    np.asarray(Image.open(folder / f"{e}_{ref}r.{k}.png").convert("RGB"), np.float32)
+                    for k in ("a", "b")
+                ]
             for file in sorted(folder.glob(e + "_*.json")):
+                if ".p" in file.stem:
+                    continue
                 data = read(file)
-                if data["ref"] or len(data["ms"]) < 4:
+                if data["ref"] or len(data["ms"]) < 3:
                     continue
                 img = Image.open(file.with_suffix(".png"))
-                if data["height"] != refs[e].height or img.size != refs[e].size or data["seed"] == 117:
+                if data["height"] != refs[e].height or img.size != refs[e].size or data["seed"] in seeds[e]:
                     raise ValueError(file)
+                if split_check:
+                    estimates[e, data["spp"]] = independent_mse(img, a, b)
                 q = quality(img, refs[e])
                 m = stats.median(data["ms"][1:])
                 scores[e, data["spp"]] = (img, q, m, data)
-        if any((e, 32) not in scores for e in homes):
-            raise ValueError(f"missing 32-sample measurements for {name}")
+        if ("cycles", 32) not in scores or not any(e == "neo" for e, _ in scores):
+            raise ValueError(f"missing baseline or trial for {name}")
         gate = scores["cycles", 32][1]
         best = {}
         for (e, spp), (img, q, m, data) in scores.items():
-            ok = bool(np.all(q >= gate))
+            raw = passes_gate(q, gate)
+            ok = raw
+            if split_check:
+                estimate = estimates[e, spp]
+                ok = raw and 0 < estimate <= estimates["cycles", 32]
             if ok and (e not in best or m < best[e][1]):
                 best[e] = (spp, m)
             records.append(
@@ -138,10 +177,13 @@ def score(tag, ref, dest):
                     ref_spp=ref,
                     seed=data["seed"],
                     first_ms=data["ms"][0],
+                    file_to_png_ms=data.get("file_to_png_ms", ""),
                     warm_ms=m,
                     psnr=q[0],
                     ssim=q[1],
                     detail=q[2],
+                    passes_raw_gate=raw,
+                    independent_mse=estimates.get((e, spp), ""),
                     meets_self_threshold=ok,
                     ref_pair_psnr=cross[0],
                     ref_pair_ssim=cross[1],
@@ -154,14 +196,17 @@ def score(tag, ref, dest):
         # Show the cheapest measured self-qualified setting. Even if the
         # individual noise targets match, cross-engine fidelity can still fail.
         chosen = []
+        selected = {}
         for e in ["neo", "cycles"]:
             if e in best:
                 n = best[e][0]
             else:
                 n = max(s for engine, s in scores if engine == e)
+            selected[e] = n
             im, q, ms, _ = scores[e, n]
             flag = "" if e in best else "  未达标"
-            chosen.append((im, f"{n} spp · {ms:.1f} ms · {q[0]:.2f} dB{flag}"))
+            timing = f"{ms:.1f} ms · " if "neo" in best else ""
+            chosen.append((im, f"{n} spp · {timing}{q[0]:.2f} dB{flag}"))
         a, b = [np.asarray(x.convert("RGB"), np.int16) for x in (refs["neo"], refs["cycles"])]
         delta = Image.fromarray(np.minimum(255, np.abs(a - b) * 3).astype("uint8"))
         chosen.append((delta, "两引擎参考图 RGB 绝对差 ×3"))
@@ -171,8 +216,9 @@ def score(tag, ref, dest):
         comparisons.append((caption, chosen))
         cols = []
         for e in ["neo", "cycles"]:
-            img, q, m, _ = scores[e, 32]
-            cols.append((img, f"{m:.1f} ms   ·   {q[0]:.2f} dB   ·   {q[1]:.4f}"))
+            img, q, m, _ = scores[e, selected[e]]
+            flag = "未达标" if e not in best else ""
+            cols.append((img, f"{selected[e]} spp · {q[0]:.2f} dB · {q[1]:.4f} {flag}"))
         cols.extend(
             [(refs["neo"], f"NeoBlender   /   {ref} spp"), (refs["cycles"], f"Cycles   /   {ref} spp")]
         )
@@ -195,8 +241,8 @@ def score(tag, ref, dest):
     sheet(
         dest / f"{tag}.png",
         panels,
-        f"NeoBlender    /    第 {tag[1:]} 轮    ·    同采样对照与独立参考",
-        ["NeoBlender    32 spp", "Cycles    32 spp", "NeoBlender    参考", "Cycles    参考"],
+        f"NeoBlender    /    第 {tag[1:]} 轮    ·    收敛对照与独立参考",
+        ["NeoBlender    候选", "Cycles    候选", "NeoBlender    参考", "Cycles    参考"],
     )
 
 
@@ -205,5 +251,7 @@ if __name__ == "__main__":
     p.add_argument("round")
     p.add_argument("reference", type=int)
     p.add_argument("out", type=Path)
+    p.add_argument("--split-check", action="store_true", help="also require matching independent split error")
+    p.add_argument("--scenes", nargs="+", choices=list(SCENES))
     args = p.parse_args()
-    score(args.round, args.reference, args.out)
+    score(args.round, args.reference, args.out, args.split_check, args.scenes)

@@ -4,7 +4,7 @@ import unittest
 
 import numpy as np
 from PIL import Image
-from score import quality
+from score import quality, passes_gate, independent_mse
 
 
 class ReferenceTests(unittest.TestCase):
@@ -22,6 +22,19 @@ class ReferenceTests(unittest.TestCase):
         score = quality(Image.fromarray(b), Image.fromarray(a))
         self.assertLess(score[2], score[0])
         self.assertLess(score[1], 1.0)
+
+    def test_gate(self):
+        gate = np.array([33.0, 0.92, 26.0])
+        self.assertTrue(passes_gate(gate, gate))
+        self.assertFalse(passes_gate(np.array([34.0, 0.98, 25.9]), gate))
+        self.assertFalse(passes_gate(np.array([34.0, 0.98, np.inf]), gate))
+
+    def test_independent_error(self):
+        trial = Image.new("RGB", (2, 1), (120, 120, 120))
+        a = np.array([[[90] * 3, [110] * 3]], np.float32)
+        b = np.full_like(a, 100)
+        self.assertEqual(independent_mse(trial, a, b), 400)
+        self.assertEqual(independent_mse(trial, b, a), 400)
 
     def test_no_resize(self):
         with self.assertRaises(ValueError):

@@ -20,6 +20,9 @@ fn load(out: &Path, spec: &Value) -> Scene {
     scene.environment.hdri_path = env["hdri_path"]
         .as_str()
         .map(|_| out.join("world.hdr").to_str().unwrap().into());
+    if env["camera_color"].is_array() && std::env::var_os("NB_NO_CAMERA_BG").is_none() {
+        scene.environment.camera_background = Some(serde_json::from_value(env["camera_color"].clone()).unwrap());
+    }
     let tile = |v: &Value| {
         v.as_u64().map(|i| {
             let path = out.join(format!("map{i}.png"));
@@ -126,7 +129,7 @@ fn main() {
         device: RenderDevice::Gpu,
         ..Default::default()
     };
-    let load_ms = start.elapsed().as_secs_f64() * 1000.;
+
     neoblender_render::prepare_persistent();
     use neoblender_render::pathtracer::{AreaProfile, PreparedMetalStill};
     let profiles: Vec<_> = spec["profiles"]
@@ -136,24 +139,59 @@ fn main() {
         .map(|v| AreaProfile {
             axis: Some(serde_json::from_value(v["axis"].clone()).unwrap()),
             reach: v["reach"].as_f64().unwrap() as f32,
+            smootherstep: v["smooth"] == true,
         })
         .collect();
     let shift = serde_json::from_value(spec["shift"].clone()).unwrap();
     use neoblender_render::pathtracer::ScatterProfile;
     let mut scattering = std::collections::BTreeMap::new();
+    let mut fields = std::collections::BTreeMap::new();
     for (name, mat) in spec["materials"].as_object().unwrap() {
-        if let Some(weight) = mat["chord_weight"].as_f64() {
-            scattering.insert(
+        if let Some(v) = mat.get("voronoi") {
+            let [params, roughness, layer]: [[f32; 4]; 3] = serde_json::from_value(v.clone()).unwrap();
+            fields.insert(
                 name.clone(),
-                ScatterProfile::Chord {
-                    weight: weight as f32,
-                    radius: serde_json::from_value(mat["chord_radius"].clone()).unwrap(),
+                neoblender_render::pathtracer::VoronoiSurface {
+                    world_to_local: serde_json::from_value(mat["world_to_local"].clone()).unwrap(),
+                    scale: params[0],
+                    bump_strength: params[1],
+                    signed_distance: params[2],
+                    roughness: [roughness[0], roughness[1]],
+                    coat_roughness: [roughness[2], roughness[3]],
+                    fresnel: [params[3], layer[0]],
                 },
             );
-        } else if mat["fiber"].as_bool() == Some(true) {
-            scattering.insert(name.clone(), ScatterProfile::Fiber);
+        }
+        if let Some(weight) = mat["subsurface_weight"]
+            .as_f64()
+            .or_else(|| mat["chord_weight"].as_f64())
+        {
+            scattering.insert(
+                name.clone(),
+                ScatterProfile::RandomWalk {
+                    weight: weight as f32,
+                    radius: serde_json::from_value(
+                        mat.get("subsurface_radius").unwrap_or(&mat["chord_radius"]).clone(),
+                    )
+                    .unwrap(),
+                },
+            );
         }
     }
+    let filtered = spec["materials"]
+        .as_object()
+        .unwrap()
+        .iter()
+        .filter(|(_, m)| m["displacement_bump"] == true && std::env::var_os("NB_RAW_BUMP").is_none())
+        .map(|(k, _)| k.clone())
+        .collect();
+    let glossy = spec["materials"]
+        .as_object()
+        .unwrap()
+        .iter()
+        .filter(|(_, d)| d["glossy"] == true)
+        .map(|(k, _)| k.clone())
+        .collect();
     let pane_names = spec["materials"]
         .as_object()
         .unwrap()
@@ -166,10 +204,44 @@ fn main() {
         .map(|l| neoblender_render::pathtracer::StillLimits {
             bounces: serde_json::from_value(l["bounces"].clone()).unwrap(),
             clamp: serde_json::from_value(l["clamp"].clone()).unwrap(),
+            ao_bounces: l.get("ao_bounces").and_then(Value::as_u64).unwrap_or(0) as u32,
+            ao_distance: l.get("ao_distance").and_then(Value::as_f64).unwrap_or(0.) as f32,
             blur_glossy: l["blur"].as_f64().unwrap() as f32,
             filter_scale: l["width"].as_f64().unwrap() as f32 / 1.5,
         });
     assert_eq!(opts.height as u64, job["height"].as_u64().unwrap());
+    let windows: Vec<[[f32; 3]; 3]> = if spec["portals"].is_array() && std::env::var_os("NB_NO_WINDOWS").is_none() {
+        serde_json::from_value(spec["portals"].clone()).unwrap()
+    } else {
+        vec![]
+    };
+    let camera_hdr = if spec["environment"]["camera_panorama"] == true && std::env::var_os("NB_NO_CAMERA_BG").is_none()
+    {
+        Some(out.join("camera.hdr"))
+    } else {
+        None
+    };
+    assert!(
+        spec["curves"].as_u64().unwrap_or(0) == 0 || spec["curve_material"].is_string(),
+        "recapture legacy ribbon snapshots with the native curve exporter"
+    );
+    let mut curves = spec["curve_material"].as_str().map(|name| {
+        let n = spec["curves"].as_u64().unwrap() as usize;
+        let size = spec["points_per_strand"].as_u64().unwrap() as usize;
+        assert!(size >= 2 && n > 0 && n.checked_mul(size).unwrap() <= 8_000_000);
+        let mut file = fs::File::open(out.join("curves.bin")).unwrap();
+        assert_eq!(file.metadata().unwrap().len() as usize, n * (size * 16 + 8));
+        fn floats<const N: usize>(file: &mut fs::File, n: usize) -> Vec<[f32; N]> {
+            let mut bytes = vec![0u8; n * N * 4];
+            file.read_exact(&mut bytes).unwrap();
+            bytes
+                .chunks_exact(N * 4)
+                .map(|v| std::array::from_fn(|i| f32::from_le_bytes(v[4 * i..4 * i + 4].try_into().unwrap())))
+                .collect()
+        }
+        (name, floats::<4>(&mut file, n * size), floats::<2>(&mut file, n))
+    });
+    let load_ms = start.elapsed().as_secs_f64() * 1000.;
     let mut prepared = None;
     let mut ms = Vec::new();
     let mut seeds = Vec::new();
@@ -179,6 +251,10 @@ fn main() {
     let chunks = job["chunks"].as_u64().unwrap_or(1);
     assert!(chunks == 1 || (!opts.denoise && runs == 1 && chunks > 1));
     let mut seen = std::collections::HashSet::new();
+    let part = job["part"].as_u64().unwrap_or(0);
+    let parts = job["parts"].as_u64().unwrap_or(1);
+    let mut launch_to_png_ms = None;
+    let png = out.join(format!("{}.png", job["tag"].as_str().unwrap()));
     let mut sum = vec![[0f64; 3]; (opts.width * opts.height) as usize];
     for i in 0..runs * chunks {
         let opts = PathTraceOptions {
@@ -200,10 +276,26 @@ fn main() {
                     &profiles,
                 )
                 .unwrap()
+                .with_glossy(&glossy)
+                .with_filtered_bump(&filtered)
+                .with_voronoi(&fields)
+                .unwrap()
                 .with_scattering(&scattering)
                 .unwrap();
+                let configured = if let Some((name, points, roots)) = curves.take() {
+                    let m = &spec["materials"][name];
+                    let radial = m["radial_roughness"].as_f64().unwrap_or(0.4) as f32;
+                    let random = m["random_roughness"].as_f64().unwrap_or(0.) as f32;
+                    configured.with_curves(name, [radial, random], points, roots).unwrap()
+                } else {
+                    configured
+                };
                 if let Some(settings) = limits {
-                    configured.with_limits(settings, &pane_names).unwrap()
+                    configured
+                        .with_limits(settings, &pane_names)
+                        .unwrap()
+                        .with_windows(&windows, camera_hdr.as_ref().and_then(|p| p.to_str()))
+                        .unwrap()
                 } else {
                     configured
                 }
@@ -230,14 +322,45 @@ fn main() {
                 }
             }
             // Yield the desktop between raw chunks, including on slower devices.
+            std::thread::sleep(std::time::Duration::from_secs_f64(if i == 0 {
+                0.5
+            } else {
+                (st.trace_ms / 1000.).max(0.42)
+            }));
+        }
+        if i == 0 && chunks == 1 {
+            im.save_png(&png).unwrap();
+            if let Ok(ns) = std::env::var("NB_BENCH_LAUNCH_NS") {
+                let finish = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .unwrap()
+                    .as_nanos();
+                launch_to_png_ms = Some((finish - ns.parse::<u128>().unwrap()) as f64 / 1.0e6);
+            }
+        }
+        if chunks == 1 && opts.height > 540 && i + 1 < runs {
             std::thread::sleep(std::time::Duration::from_secs_f64(
-                (st.trace_ms / 1000.).clamp(0.42, 2.),
+                (st.trace_ms / 1000.).clamp(0.4, 5.0),
             ));
         }
         if i + 1 == runs * chunks {
-            if chunks > 1 {
+            if parts > 1 {
+                let name = |k| out.join(format!("{}.{k}.linear", job["tag"].as_str().unwrap()));
+                let bytes: Vec<u8> = sum.iter().flatten().flat_map(|x| x.to_le_bytes()).collect();
+                fs::write(name(part), &bytes).unwrap();
+                if part + 1 == parts {
+                    for k in 0..part {
+                        let data = fs::read(name(k)).unwrap();
+                        assert_eq!(bytes.len(), data.len());
+                        for (f, x) in sum.iter_mut().flatten().zip(data.chunks_exact(8)) {
+                            *f += f64::from_le_bytes(x.try_into().unwrap());
+                        }
+                    }
+                }
+            }
+            if chunks > 1 && part + 1 == parts {
                 for (px, v) in im.rgba.chunks_exact_mut(4).zip(&sum) {
-                    let rgb = v.map(|x| (x / chunks as f64) as f32);
+                    let rgb = v.map(|x| (x / (chunks * parts) as f64) as f32);
                     px.copy_from_slice(&neoblender_render::tonemap::display_rgba8(
                         rgb,
                         opts.view,
@@ -245,11 +368,12 @@ fn main() {
                     ));
                 }
             }
-            im.save_png(&out.join(format!("{}.png", job["tag"].as_str().unwrap())))
-                .unwrap();
+            if chunks > 1 && part + 1 == parts {
+                im.save_png(&png).unwrap();
+            }
             println!(
                 "RESULT {}",
-                json!({"seeds":seeds,"load_ms":load_ms,"ms":ms,"trace_ms":trace,"denoise_ms":den,"device":st.device,
+                json!({"launch_to_png_ms":launch_to_png_ms,"seeds":seeds,"load_ms":load_ms,"ms":ms,"trace_ms":trace,"denoise_ms":den,"device":st.device,
                      "denoiser":st.denoiser,"width":opts.width,"exposure":opts.exposure,"agx_exact":neoblender_render::tonemap::agx_is_exact()})
             );
         }

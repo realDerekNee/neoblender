@@ -2,23 +2,37 @@
 //! This deliberately stores no accumulated radiance or denoised frame.
 use super::*;
 
-/// Optional rectangle roll and Emission -> Mix Shader linear ray-length falloff.
+/// Optional rectangle roll and Emission -> Mix Shader ray-length falloff.
 #[derive(Default, Clone, Copy)]
 pub struct AreaProfile {
     /// Blender light's local X in world space, projected onto the plane of the emitter.
     pub axis: Option<[f32; 3]>,
     /// Distance where intensity reaches zero. Zero gives constant radiance.
     pub reach: f32,
+    /// Interpolate the Mix factor with a fifth-degree smootherstep.
+    pub smootherstep: bool,
 }
 
-/// Optional approximations for scattering on an evaluated mesh. Names must
+/// Optional scattering models on an evaluated mesh. Names must
 /// identify a single surface type. These are not Cycles' full closures.
 #[derive(Copy, Clone)]
 pub enum ScatterProfile {
-    /// RGB mean free paths in scene units and a [0,1] subsurface weight.
-    Chord { radius: [f32; 3], weight: f32 },
-    /// Camera-facing strips with opposed smooth normals across the width.
-    Fiber,
+    /// RGB legacy radii in scene units and a [0,1] subsurface weight.
+    RandomWalk { radius: [f32; 3], weight: f32 },
+}
+
+/// F1 Euclidean 3D distance in unscaled object coordinates.
+/// Both roughness curves use slope * distance + offset.
+#[derive(Copy, Clone)]
+pub struct VoronoiSurface {
+    pub world_to_local: [[f32; 4]; 3],
+    pub scale: f32,
+    pub bump_strength: f32,
+    pub signed_distance: f32,
+    pub roughness: [f32; 2],
+    pub coat_roughness: [f32; 2],
+    /// Layer Weight blend and multiplier. A zero multiplier leaves IOR unchanged.
+    pub fresnel: [f32; 2],
 }
 
 /// Blender per-lobe path limits, RGB-average clamp thresholds (zero disables)
@@ -30,6 +44,9 @@ pub struct StillLimits {
     pub blur_glossy: f32,
     /// Blackman-Harris width relative to the ordinary 1.5 px setting.
     pub filter_scale: f32,
+    /// Blender Fast GI Replace. Zero bounces leaves full GI enabled.
+    pub ao_bounces: u32,
+    pub ao_distance: f32,
 }
 
 /// Prepared Metal-only still. All scene inputs, including image pixels, are frozen at
@@ -88,7 +105,11 @@ impl<'a> PreparedMetalStill<'a> {
                     *v = normalize(cross(neg(n), *u));
                 }
             }
-            buffers.falloff.push(profile.reach);
+            buffers.falloff.push(if profile.smootherstep {
+                -profile.reach
+            } else {
+                profile.reach
+            });
         }
         if !clip_start.is_finite() || clip_start < 0. {
             return Err("invalid clip plane".into());
@@ -123,17 +144,126 @@ impl<'a> PreparedMetalStill<'a> {
         for (i, mi) in self.ctx.mats.iter().enumerate() {
             if let Some(&profile) = profiles.get(&mi.m.name) {
                 if mi.has_proc || mi.m.transmission > 0. || mi.m.metallic > 0. {
-                    return Err("scattering approximation requires a nonprocedural dielectric".into());
+                    return Err("scattering requires a nonprocedural dielectric".into());
                 }
-                if let ScatterProfile::Chord { radius, weight } = profile {
-                    if !(0.0..=1.).contains(&weight) || radius.iter().any(|x| !x.is_finite() || *x < 0.) {
-                        return Err("invalid scattering profile".into());
-                    }
+                let ScatterProfile::RandomWalk { radius, weight } = profile;
+                if !(0.0..=1.).contains(&weight) || radius.iter().any(|x| !x.is_finite() || *x < 0.) {
+                    return Err("invalid scattering profile".into());
                 }
                 self.buffers.scatter.push((i, profile));
             }
         }
         Ok(self)
+    }
+
+    /// Add an opaque set of round linear fibers. Each strand has the same
+    /// number of world-space control points (xyz, radius) and one root UV.
+    /// Roughness is [radial roughness, variation].
+    /// The second Metal AS slot must be free. No triangle proxy is needed.
+    pub fn with_curves(
+        mut self,
+        name: &str,
+        roughness: [f32; 2],
+        points: Vec<[f32; 4]>,
+        roots: Vec<[f32; 2]>,
+    ) -> Result<Self, String> {
+        if roughness.iter().any(|x| !(0.0..=1.).contains(x))
+            || self.buffers.curves.is_some()
+            || roots.is_empty()
+            || points.len() > u32::MAX as usize
+            || points.len() % roots.len() != 0
+            || points.len() / roots.len() < 2
+            || roots.iter().flatten().any(|v| !v.is_finite())
+            || points.iter().any(|v| v[3] < 0. || !v.iter().all(|f| f.is_finite()))
+        {
+            return Err("invalid curve geometry".into());
+        }
+        if self.ctx.tris.is_empty()
+            || self
+                .ctx
+                .mats
+                .iter()
+                .any(|m| m.transparency > 0. || m.maps.as_ref().is_some_and(|a| a.has_alpha()))
+        {
+            return Err("round curves require an opaque triangle scene".into());
+        }
+        let m = self.scene.materials.get(name).ok_or("missing curve material")?.clone();
+        if m.alpha != 1.
+            || m.emission_strength > 0. && m.emission != [0.; 3]
+            || !matches!(m.procedural, ProceduralTex::None)
+        {
+            return Err("requires opaque non-emitting fibers".into());
+        }
+        let index = self.ctx.mats.len();
+        self.ctx.mats.push(MatInfo {
+            maps: m.maps.as_ref().map(LoadedMaps::load),
+            m,
+            emission: [0.; 3],
+            transparency: 0.,
+            bump: None,
+            has_proc: false,
+        });
+        self.buffers.attach_curves(crate::metal_pt::CurveSet {
+            material: index as u32,
+            roughness,
+            points,
+            roots,
+        });
+
+        Ok(self)
+    }
+
+    /// Evaluate a spatial field at the actual intersection, including on meshes with no UVs.
+    pub fn with_voronoi(mut self, fields: &std::collections::BTreeMap<String, VoronoiSurface>) -> Result<Self, String> {
+        self.buffers.voronoi.clear();
+        for (index, mi) in self.ctx.mats.iter().enumerate() {
+            let Some(v) = fields.get(&mi.m.name) else { continue };
+            let [x, y, z] = v.world_to_local;
+            let rows = [
+                x,
+                y,
+                z,
+                [v.scale, v.bump_strength, v.signed_distance, v.fresnel[0]],
+                [v.roughness[0], v.roughness[1], v.coat_roughness[0], v.coat_roughness[1]],
+                [v.fresnel[1], 0., 0., 0.],
+            ];
+            if mi.has_proc || rows.iter().flatten().any(|x| !x.is_finite()) {
+                return Err("invalid or conflicting Voronoi field".into());
+            }
+            self.buffers.voronoi.push((index, rows));
+        }
+        Ok(self)
+    }
+
+    /// For subpixel displacement the averaged normal can approach zero.
+    /// Treat the first moment of an isotropic chart as a cone inclination.
+    /// Keep ordinary coherent maps, including seams and macro normals, intact.
+    pub fn with_filtered_bump(mut self, names: &std::collections::BTreeSet<String>) -> Self {
+        self.buffers.filtered.clear();
+        for (i, mi) in self.ctx.mats.iter().enumerate() {
+            if !names.contains(&mi.m.name) || mi.has_proc || mi.m.transmission > 0. || mi.m.metallic > 0. {
+                continue;
+            }
+            if let Some(normal) = mi.maps.as_ref().and_then(|m| m.normal.as_ref()) {
+                let [x, y, z] = normal.normal_moment();
+                if z < 0.5 && x * x + y * y < 0.01 {
+                    self.buffers.filtered.push((i, z.clamp(0., 1.)));
+                }
+            }
+        }
+        self
+    }
+
+    /// Plain Blender Glossy has a constant tint at grazing angles.
+    pub fn with_glossy(mut self, names: &std::collections::BTreeSet<String>) -> Self {
+        self.buffers.glossy = self
+            .ctx
+            .mats
+            .iter()
+            .enumerate()
+            .filter_map(|(i, m)| names.contains(&m.m.name).then_some(i))
+            .collect();
+        self
     }
 
     /// Use the evaluated scene's path limits. Transparent surfaces tagged
@@ -148,7 +278,7 @@ impl<'a> PreparedMetalStill<'a> {
             || limits
                 .clamp
                 .into_iter()
-                .chain([limits.blur_glossy])
+                .chain([limits.blur_glossy, limits.ao_distance])
                 .any(|x| !x.is_finite() || x < 0.)
         {
             return Err("invalid path settings".into());
@@ -162,6 +292,56 @@ impl<'a> PreparedMetalStill<'a> {
                 }
                 self.buffers.camera_glossy.push(i);
             }
+        }
+        Ok(self)
+    }
+
+    /// Importance sample the environment through openings. Each rectangle
+    /// contains a center and two orthogonal full-length edge vectors.
+    pub fn with_windows(mut self, portals: &[[[f32; 3]; 3]], camera_hdr: Option<&str>) -> Result<Self, String> {
+        if self.buffers.limits.is_none() || portals.len() > 16 {
+            return Err("window sampling needs explicit still settings and at most 16 portals".into());
+        }
+        for &[p, u, v] in portals {
+            if !p.into_iter().chain(u).chain(v).all(f32::is_finite)
+                || len(u) < 1.0e-6
+                || len(v) < 1.0e-6
+                || dot(normalize(u), normalize(v)).abs() > 1.0e-4
+            {
+                return Err("degenerate window".into());
+            }
+        }
+        self.buffers.portals = portals.to_vec();
+        // Solid worlds ordinarily have no NEE entry. Give the portal estimator
+        // a selectable slot, including a normalized large-light-count fallback.
+        let ls = &mut self.ctx.lights;
+        if !portals.is_empty() && ls.env_entry.is_none() && self.ctx.env.solid.is_some() && !self.ctx.env.is_black() {
+            let index = ls.sel_pdf.len();
+            ls.env_entry = Some(index);
+            ls.env_irrad = self.ctx.env.power() * 0.25 * ENV_LOCAL_WEIGHT_SCALE;
+            let fraction = if index == 0 { 1. } else { 0.5 };
+            for v in &mut ls.sel_pdf {
+                *v *= 1. - fraction;
+            }
+            for v in &mut ls.sel_cdf {
+                *v *= 1. - fraction;
+            }
+            ls.sel_pdf.push(fraction);
+            ls.sel_cdf.push(1.);
+        }
+        if let Some(path) = camera_hdr {
+            let bg = self.ctx.env.solid.ok_or("camera HDR requires solid illumination")?;
+            let mut config = self.scene.environment.clone();
+            config.hdri_path = Some(path.into());
+            config.strength = 1.;
+            let mut pano = crate::envmap::EnvMap::from_environment(&config);
+            if pano.solid.is_some() || pano.width < 2 {
+                return Err("camera panorama could not be loaded".into());
+            }
+            // The existing solid environment still drives all light choices.
+            pano.solid = Some(scale(bg, self.ctx.env.strength));
+            pano.total = self.ctx.env.total;
+            self.ctx.env = std::sync::Arc::new(pano);
         }
         Ok(self)
     }
@@ -304,6 +484,8 @@ mod tests {
             clamp: [0.01, 3.0],
             blur_glossy: 1.2,
             filter_scale: 1.,
+            ao_bounces: 0,
+            ao_distance: 0.,
         };
         let mut capped = PreparedMetalStill::new(&scene, &ev, &opts, [0.; 2], 0., &[])
             .unwrap()
@@ -314,12 +496,37 @@ mod tests {
         assert!(capped
             .with_scattering(&std::collections::BTreeMap::from([(
                 "red".into(),
-                ScatterProfile::Chord {
+                ScatterProfile::RandomWalk {
                     radius: [-1.; 3],
                     weight: 1.
                 }
             )]))
             .is_err());
+        // Changing only the radius or control points must invalidate the
+        // curve AS even if the underlying triangles and their materials match.
+        let mut hair_scene = scene.clone();
+        let mut pigment = Material::default();
+        pigment.name = "fiber".into();
+        pigment.base_color = [0.; 3];
+        hair_scene.materials.insert("fiber".into(), pigment);
+        let curves = |x: f32, r: f32| {
+            PreparedMetalStill::new(&hair_scene, &ev, &opts, [0.; 2], 0., &[])
+                .unwrap()
+                .with_curves(
+                    "fiber",
+                    [0.5, 0.],
+                    vec![[x, -1., -0.5, r], [x, 1., -0.5, r]],
+                    vec![[0.; 2]],
+                )
+        };
+        assert!(curves(0., -1.).is_err());
+        let mut opaque = curves(0., 0.1).unwrap();
+        let occluded = opaque.render(2, opts.seed, false).unwrap().0;
+        let center = 4 * (8 * 16 + 8);
+        assert!(occluded.rgba[center] < red.rgba[center]);
+        let clear = curves(3., 0.1).unwrap().render(2, opts.seed, false).unwrap().0;
+        assert_eq!(clear.rgba, red.rgba);
+        assert_eq!(occluded.rgba, opaque.render(2, opts.seed, false).unwrap().0.rgba);
         let mut other = scene.clone();
         other.objects.remove("red");
         let _ = crate::render_pathtrace_gpu_only(&other, &ev, &opts).unwrap();
