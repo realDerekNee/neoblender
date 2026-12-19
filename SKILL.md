@@ -31,6 +31,10 @@ neoblender eval out/shot.nb --pathtrace out/final.png --quality final -W 1920 -H
    (shot_key, shot_top, ..., plus world and emissive) to a gain or [r, g, b]: the first call traces
    once, later ones take well under a second; then bake it with `shot(..., key=)` or the lights' energy.
    CLI: `--lights sheet.png` shows six light balances of the shot from one trace (gains in the JSON).
+5. GPU: check `details.device` in the JSON. `cpu` means a sandbox blocked Metal (Codex's default
+   workspace-write sandbox does; a final then takes ~1 min instead of ~3 s). Run the render commands
+   outside the sandbox: in Codex request escalated permission for them (approved once), or have the
+   user start Codex with `--sandbox danger-full-access`. The daemon refuses sandboxed callers by design.
 2. Presets: `hero_dark` (black, glossy floor, gradients, edge strips), `hero_light` (white sweep, soft
    contact shadow; pale subjects get a light grey sweep), `float_light` (floating over its shadow),
    `glass_dark` (glass and liquids: black velvet, edges drawn white, liquid backlit), `lineup`
