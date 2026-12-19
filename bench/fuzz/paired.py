@@ -1,0 +1,209 @@
+"""Fail-closed dual render and replay. Uses R2's probe, profiles and scoring unchanged."""
+import argparse
+import contextlib
+import fcntl
+import hashlib
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess as sp
+import sys
+import time
+
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parents[1]
+AUDIT = ROOT / ".audit"
+sys.path.insert(0, str(HERE.parent / "physics"))
+import accept
+from profiles import SEEDS, BASE, PROFILES
+from scenes import frames, generate, hdr, FAMILIES
+import numpy as np
+
+LOCK = Path(os.environ.get("NB_BENCH_LOCK", "/Users/dereknee/Documents/flowith-space/.gpu-bench.lock"))
+BLENDER = os.environ.get("BLENDER", "/Applications/Blender.app/Contents/MacOS/Blender")
+PROFILE = dict(**BASE, **PROFILES["physics"])
+
+
+def digest(path):
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+@contextlib.contextmanager
+def lease():
+    # Serialize our workers locally, including cooldown across restarts. Never
+    # unlink a stale PID ourselves: shlock is the authority for acquisition.
+    stamp = AUDIT/"released"
+    with (AUDIT/"fuzz-local.lock").open("a") as local:
+        fcntl.flock(local, fcntl.LOCK_EX)
+        if stamp.exists():
+            time.sleep(max(0., float(stamp.read_text()) + 30.5 - time.time()))
+        print("queued", time.ctime(), flush=True)
+        pid = str(os.getpid())
+        while sp.call(["shlock", "-f", str(LOCK), "-p", pid]):
+            time.sleep(.25)
+        try:
+            print("leased", time.ctime(), flush=True)
+            yield
+        finally:
+            if LOCK.exists() and LOCK.read_text().strip() == pid:
+                LOCK.unlink()
+            stamp.write_text(str(time.time()))
+            print("released", time.ctime(), flush=True)
+
+
+def prepare(out, recipes):
+    out = out.resolve()
+    out.mkdir(parents=True, exist_ok=False)
+    (out/"recipes.json").write_text(json.dumps(recipes))
+    cases = {}
+    for name, v in recipes.items():
+        if not name.isidentifier() or not name.isascii():
+            raise ValueError(name)
+        if 'pattern' in v["world"]:
+            pattern = v["world"]["pattern"]
+            (out/(pattern+".hdr")).write_bytes(hdr(pattern))
+        for taps in zip(*(frames(v, s, out) for s in SEEDS), strict=True):
+            for seed, c in zip(SEEDS, taps, strict=True):
+                key = f'{name}_{c["seed"]-seed}'
+                cases[f"{key}_{seed}"] = dict(c, frame_id=key)
+    job = dict(profile="physics", cycles=PROFILE, cases=cases, reciprocity={})
+    (out/"plan.json").write_text(json.dumps(job))
+    return job
+
+
+def run(out, binaries, *, device="metal", cycles=True):
+    out = out.resolve()
+    env = {k:v for k,v in os.environ.items() if not k.startswith(("NB_", "HB_"))}
+    env.update(RAYON_NUM_THREADS="5", NB_PHYSICS_REFERENCE="1")
+    if device == "metal":
+        env.update(NB_RENDER_CORE="1", NB_WAVEFRONT="1")
+    cmd = [BLENDER, "-b", "--factory-startup", "--python-exit-code", "2", "-P",
+           str(HERE/"reference.py"), "--", str(out/"plan.json")]
+    if cycles:
+        (out/"reference.sha").write_text(digest(HERE/"reference.py"))
+    for b in binaries:
+        dest = out/b
+        dest.mkdir()
+        (dest/"source.json").write_text(json.dumps(dict(commit=(AUDIT/(b+".sha")).read_text().strip(),
+            binary=digest(AUDIT/b), env={k:v for k,v in env.items() if k.startswith("NB_")}, device=device)))
+    with lease(), contextlib.ExitStack() as stack:
+        def stream(path):
+            return stack.enter_context(path.open("w"))
+        proc = sp.Popen(cmd, stdout=stream(out/"cycles.log"), stderr=sp.STDOUT, env=env) if cycles else None
+        try:
+            for b in binaries:
+                dest = out/b
+                sp.run([str(AUDIT/b), str(out/"plan.json"), str(dest), device],
+                       stdout=stream(dest/"data.jsonl"), stderr=stream(dest/"run.log"),
+                       env=env, check=True, timeout=600)
+            if proc and proc.wait(timeout=600):
+                raise RuntimeError(f"Cycles failed: {out}/cycles.log")
+        finally:
+            if proc and proc.poll() is None:
+                proc.terminate()
+                proc.wait()
+
+
+def collect(out, recipes, b):
+    job = json.loads((out/"plan.json").read_text())
+    actual = json.loads((out/"actual.json").read_text())
+    dest = out/b
+    source = json.loads((dest/"source.json").read_text())
+    log = (dest/"run.log").read_text()
+    if any(w in log for w in ("unavailable", "Metal retry", "could not be read")):
+        raise ValueError(f"Fallback: {dest}")
+    rows = [json.loads(r) for r in (dest/"data.jsonl").read_text().splitlines()]
+    records = {r["name"]:r for r in rows}
+    cases = job["cases"]
+    if (job["cycles"] != PROFILE or len(rows) != len(cases) or set(records) != set(cases)
+            or set(actual) != set(cases)):
+        raise ValueError("incomplete pair")
+    result = {}
+    for name, v in recipes.items():
+        pattern = v["world"].get("pattern")
+        if pattern and (out/(pattern+".hdr")).read_bytes() != hdr(pattern):
+            raise ValueError("HDR changed")
+        films = [{}, {}]
+        for seed in SEEDS:
+            sums = [[], []]
+            for c in frames(v, seed, out):
+                key = f'{name}_{c["seed"]-seed}'
+                k = f"{key}_{seed}"
+                r, a = records[k], actual[k]
+                if (dict(c, frame_id=key) != cases[k] or
+                        (r["spp"], r["seed"], r["device"], r["denoiser"]) !=
+                        (c["spp"], c["seed"], source["device"], "none") or
+                        a["settings"] != dict(PROFILE, samples=c["spp"], seed=c["seed"]) or
+                        a["device"] != "CPU" or not a["blender"].startswith("5.")):
+                    raise ValueError(f"settings mismatch {k}")
+                for i, folder in enumerate((dest, out)):
+                    sums[i].append(accept.rgb(folder, k, c))
+            for film, images in zip(films, sums):
+                film[f"{name}_{seed}"] = np.mean(images, axis=0)
+        x, y = films
+        # R2 has no clamping in physics. Black images lack a denominator,
+        # so do not call the clipping-ratio gate on these invalid pairs.
+        means = [accept.mean_img(film, name) for film in films]
+        if any(im.mean() <= 0 for im in means):
+            score = dict(case=name, passed=False, spatial_passed=False, invalid="black",
+                         neo=means[0].mean(), cycles=means[1].mean())
+        else:
+            score = accept.compare_pair("physics", name, {f"{name}_{SEEDS[0]}":v}, x, y, x, y)
+        score.update(index=v["index"], family=v["family"], units=v["units"],
+                     node=v["objects"].get("hero", {}).get("node", "-"),
+                     lamps=[l["kind"]["type"] for l in v["lights"]],
+                     negatives=[sum(int((a<0).sum()) for a in f.values()) for f in films],
+                     isolated=[accept.isolated(im) for im in means])
+        result[name] = score
+    (dest/"scores.json").write_text(json.dumps(result, allow_nan=False, indent=1))
+    return result
+
+
+def campaign(args):
+    for start in range(args.start, args.start+args.count, args.batch):
+        out = args.out/f"shard-{start:06}"
+        if (out/"done").exists():
+            if json.loads((out/"done").read_text()) != vars_for_replay(args):
+                raise ValueError("resume options changed")
+            continue
+        if shutil.disk_usage(AUDIT).free < 800_000_000:
+            raise RuntimeError("low disk")
+        recipes = {}
+        for i in range(start, min(start+args.batch, args.start+args.count)):
+            family = FAMILIES[i%len(FAMILIES)] if args.stress else None
+            v = generate(i, args.seed, family, args.minimal)
+            if any(o.get('node') == 'sss' for o in v['objects'].values()) and not args.sss:
+                continue
+            recipes[f"r{i}"] = dict(v, w=args.width, h=args.width, spp=args.spp)
+        if not recipes:
+            continue
+        prepare(out, recipes)
+        run(out, args.probes)
+        # Canonicalize any tuples via the frozen recipes before scoring.
+        for b in args.probes:
+            scores = collect(out, json.loads((out/"recipes.json").read_text()), b)
+            print(out, b, len(scores), "energy", sum(r["passed"] for r in scores.values()),
+                  "spatial", sum(r["spatial_passed"] for r in scores.values()), flush=True)
+        (out/"done").write_text(json.dumps(vars_for_replay(args)))
+
+
+def vars_for_replay(args):
+    return dict(vars(args), out=str(args.out), binaries={b:digest(AUDIT/b) for b in args.probes},
+                scripts={f.name:digest(f) for f in (HERE/"scenes.py", HERE/"reference.py", HERE/"paired.py")})
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser()
+    parser.add_argument("out", type=Path)
+    parser.add_argument("--start", type=int, default=0)
+    parser.add_argument("--seed", type=int, default=61743)
+    parser.add_argument("--count", type=int, default=32)
+    parser.add_argument("--batch", type=int, default=160)
+    parser.add_argument("--width", type=int, default=20)
+    parser.add_argument("--spp", type=int, default=64)
+    parser.add_argument("--stress", action="store_true")
+    parser.add_argument("--minimal", action="store_true")
+    parser.add_argument("--sss", action="store_true")
+    parser.add_argument("--probes", nargs="+", default=["before"])
+    campaign(parser.parse_args())
