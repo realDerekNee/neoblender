@@ -452,17 +452,22 @@ strategy or material capture needs its own Neo reference.
 cargo build --release -p neoblender-render --example production -j 3
 python3 bench/production/run.py capture classroom --height 1080 --round prod22 --fresh
 python3 bench/production/run.py neo classroom --height 1080 --round prod22 --passes 32r --chunks 4 --parts 4
+python3 bench/production/run.py cycles classroom --height 1080 --round timed23 --passes 32r --chunks 4 --parts 4 --raw-seed 701
 job=target/production/classroom/prod22/neo_512r.json
-python3 bench/core/quiet.py /Applications/Blender.app/Contents/MacOS/Blender -b --factory-startup -Y -t 3 --python-exit-code 2 -P bench/production/verify_display.py -- "$job"
-python3 bench/production/certify.py target/production/independent22/classroom "$job"
+baseline=target/production/classroom/timed23/cycles_512r.json
+python3 bench/core/quiet.py /Applications/Blender.app/Contents/MacOS/Blender -b --factory-startup -Y -t 3 --python-exit-code 2 -P bench/production/verify_display.py -- "$job" "$baseline"
+python3 bench/production/certify.py target/production/independent22/classroom "$job" "$baseline"
 ```
 
-The 512 spp Neo example is a diagnostic. Compare both independent Cycles
-films A and B to the complete Neo film N. Require all three checks.
+Compare timed raw Cycles C and Neo N against the **same** independent
+Cycles films A and B. Each timed run can use its own sample budget.
+In round 23 both used 512 spp. Require all three checks.
 
 1. PSNR(A, B) strictly exceeds 40 dB. Stop the Cycles stream at the first
    tested budget that passes. Never interpolate a passing score.
-2. Both PSNR(A, N) and PSNR(B, N) reach that actual PSNR(A, B).
+2. PSNR(A, N) >= PSNR(A, C) and PSNR(B, N) >= PSNR(B, C). No averaging
+   or selecting the easier split. The reference repeat PSNR only qualifies
+   the references. It never sets a timed quality target.
 3. For disjoint Neo halves X and Y, average (A-X)(B-Y) and (A-Y)(B-X).
    Keep the sign. Estimate spatial variation using residual sums from
    32 by 32 pixel blocks including partial edges. The provisional tolerance
@@ -471,7 +476,12 @@ films A and B to the complete Neo film N. Require all three checks.
    not a guarantee of statistical coverage. Nonlinear development and uneven
    sample budgets can bias these estimates. Inspect local residuals as well.
 
-Keep the raw film and verification files together. No pass is possible from
+Keep both raw films, manifests and Blender verification images together.
+The Cycles timed seeds must be disjoint from both reference streams.
+Reported times sum measured render chunks, including the first in each
+batch, excluding deliberate pauses, export, and reference accumulation.
+Do not present a ratio unless all checks pass on the actual timed films.
+No pass is possible from
 a single pair, a crop, a denoised result or each engine's self-convergence
 scores. A reference pass alone does not establish a speed ratio.
 
