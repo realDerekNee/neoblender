@@ -6,8 +6,9 @@ import { Theatre, type Look } from "./theatre";
 
 export type Hooks = {
   onTask?(text: string): void;
-  onThought?(text: string, next: number): void;
+  onThought?(text: string, next: number, agent?: string): void;
   onStep?(step: Step): void;
+  beforeShow?(step: Step, animate: boolean): void;
   onShow?(i: number, step: Step, live: boolean): void;
   onCheck?(kind: "fail" | "pass", a: string, b: string, text: string): void;
   onDone?(): void;
@@ -30,7 +31,7 @@ export function checksOf(h: Header) {
   return { fails: [...fails, ...inter], passed };
 }
 
-export function direct(canvas: HTMLCanvasElement, looks: { light: Look; dark: Look }, hooks: Hooks, def: "light" | "dark" = "dark") {
+export function direct(canvas: HTMLCanvasElement, looks: { light: Look; dark: Look }, hooks: Hooks, def: "light" | "dark" = "dark", opts: { rec?: string } = {}) {
   const t = params.get("theme");
   let theme: "light" | "dark" = t === "light" || t === "dark" ? t : def;
   document.documentElement.dataset.theme = theme;
@@ -41,13 +42,20 @@ export function direct(canvas: HTMLCanvasElement, looks: { light: Look; dark: Lo
   let fast = false;
   let frozen = false;
   let open: { a: string; b: string }[] = [];
+  let recent: { id: string; t: number }[] = [];
   const holdAt = params.get("step") ? Number(params.get("step")) : null;
 
   const show = (i: number, animate: boolean) => {
     const st = sess.steps[i];
     if (!st) return;
     if (!animate && i < shown) view.clear(); // scrubbing back: rebuild quietly
-    view.show(sess, st.call.h.scene!, animate, focusOf(st));
+    hooks.beforeShow?.(st, animate);
+    // With several agents at work, the camera holds everything touched in the last few seconds.
+    const now = performance.now();
+    recent = recent.filter((r) => now - r.t < 2600 && animate);
+    for (const id of focusOf(st)) recent.push({ id, t: now });
+    const ids = [...new Set(recent.map((r) => r.id))];
+    view.show(sess, st.call.h.scene!, animate, ids.length ? ids : focusOf(st));
     // Checks: a new failure lights up; a pass after a failure is the fix.
     const c = checksOf(st.call.h);
     for (const f of c.fails) {
@@ -75,7 +83,7 @@ export function direct(canvas: HTMLCanvasElement, looks: { light: Look; dark: Lo
       view.clear();
       hooks.onReset?.();
     } else if (ev.type === "task") hooks.onTask?.(ev.text);
-    else if (ev.type === "thought") hooks.onThought?.(ev.text, sess.steps.length + 1);
+    else if (ev.type === "thought") hooks.onThought?.(ev.text, sess.steps.length + 1, ev.agent);
     else if (ev.type === "done") hooks.onDone?.();
     else if (ev.type === "step") {
       hooks.onStep?.(ev.step);
@@ -111,10 +119,19 @@ export function direct(canvas: HTMLCanvasElement, looks: { light: Look; dark: Lo
     send = c.send;
   } else {
     hooks.onLive?.("replay");
-    const rec = params.get("rec") ?? new URL("../../recordings/watch.nbl", import.meta.url).href;
+    const rec = params.get("rec") ?? new URL(opts.rec ?? "../../recordings/watch.nbl", location.href).href;
+    // ?from=N: arrive at step N quietly, then play on in real time (clips of the ending).
+    const from = params.get("from") ? Number(params.get("from")) : null;
     const run = () => {
-      fast = holdAt !== null;
-      return replay(rec, push, { speed: holdAt !== null ? 1e6 : Number(params.get("speed") ?? 1), maxGap: 2400 });
+      fast = holdAt !== null || from !== null;
+      return replay(rec, (f) => {
+        push(f);
+        if (from !== null && fast && sess.steps.length >= from - 1) fast = false;
+      }, {
+        speed: holdAt !== null ? 1e6 : Number(params.get("speed") ?? 1),
+        maxGap: 2400,
+        skip: () => from !== null && sess.steps.length < from - 1,
+      });
     };
     run();
     if (holdAt === null && !params.get("once")) sess.on((ev) => ev.type === "done" && setTimeout(run, 9000));

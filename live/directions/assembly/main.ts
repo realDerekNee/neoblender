@@ -59,7 +59,7 @@ let cur: { step: Step | null; ids: string[]; t0: number; side: number } = { step
 let check: { a: string; b: string; text: string; ok: boolean; t0: number } | null = null;
 let attendTgt: THREE.Vector3 | null = null;
 const tiles = new Map<number, HTMLElement>(); // step index → tile
-const pending = new Map<number, { ids: string[]; since: number; tries: number }>();
+const pending = new Map<number, { ids: string[]; since: number; tries: number; wait?: number }>();
 const rings: { at: THREE.Vector3; t0: number }[] = [];
 let seenLanded = 0;
 
@@ -306,11 +306,14 @@ app.view.onFrame.push((dt) => {
     if (!t) continue;
     const ok = settled(job.ids) || now - job.since > (app.view.hold !== null ? 2600 : 4500);
     if (!ok) continue;
+    // Each try renders the scene once more: try at most every 10th frame, and give up after 30 tries.
+    if (job.wait && job.wait-- > 0) continue;
     const url = still(job.ids);
     if (url) {
       (t.querySelector(".im") as HTMLElement).style.backgroundImage = `url(${url})`;
       pending.delete(i);
-    } else if (++job.tries > 900) pending.delete(i);
+    } else if (++job.tries > 30) pending.delete(i);
+    else job.wait = 10;
   }
 
   // What the agent holds right now: the current step's parts (hovering or home), else the whole subject.

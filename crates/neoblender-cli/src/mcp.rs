@@ -58,21 +58,32 @@ pub fn run_mcp_stdio() -> Result<(), String> {
         let id = id.unwrap();
 
         let resp = match method {
-            "initialize" => json!({
-                "jsonrpc": "2.0",
-                "id": id,
-                "result": {
-                    "protocolVersion": "2024-11-05",
-                    "capabilities": {
-                        "tools": {},
-                        "resources": {}
-                    },
-                    "serverInfo": {
-                        "name": "neoblender",
-                        "version": env!("CARGO_PKG_VERSION")
-                    }
+            "initialize" => {
+                if let (Some(tap), Some(name)) = (
+                    live.as_mut(),
+                    params
+                        .get("clientInfo")
+                        .and_then(|c| c.get("name"))
+                        .and_then(|n| n.as_str()),
+                ) {
+                    tap.set_source(name);
                 }
-            }),
+                json!({
+                    "jsonrpc": "2.0",
+                    "id": id,
+                    "result": {
+                        "protocolVersion": "2024-11-05",
+                        "capabilities": {
+                            "tools": {},
+                            "resources": {}
+                        },
+                        "serverInfo": {
+                            "name": "neoblender",
+                            "version": env!("CARGO_PKG_VERSION")
+                        }
+                    }
+                })
+            }
             "ping" => json!({"jsonrpc": "2.0", "id": id, "result": {}}),
             "resources/list" => json!({
                 "jsonrpc": "2.0",

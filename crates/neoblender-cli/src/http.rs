@@ -139,7 +139,25 @@ pub fn run_http_server(port: u16) -> Result<(), String> {
             let (text, image) = if ctype == "image/png" {
                 (String::new(), Some(payload.as_slice()))
             } else {
-                (String::from_utf8_lossy(&payload).into_owned(), None)
+                // The same compact lines MCP answers with (lint, expect, error), not the whole JSON body.
+                let v: Value = serde_json::from_slice(&payload).unwrap_or(json!({}));
+                let text = ["lint_text", "expect_text", "error"]
+                    .iter()
+                    .filter_map(|k| v.get(*k).and_then(|x| x.as_str()))
+                    .filter(|x| !x.is_empty())
+                    .map(|x| x.to_string())
+                    .collect::<Vec<_>>()
+                    .join("\n");
+                let text = if v
+                    .get("lint_text")
+                    .and_then(|x| x.as_str())
+                    .is_some_and(|x| !x.is_empty())
+                {
+                    format!("LINT:\n{text}")
+                } else {
+                    text
+                };
+                (text, None)
             };
             let tool = path.trim_start_matches('/');
             let guard = session.lock().unwrap();

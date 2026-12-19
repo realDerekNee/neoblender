@@ -10,7 +10,7 @@ type Still = { theme: "light" | "dark"; q: string; phone?: boolean; wait?: numbe
 const DIRS: Record<string, { slug: string; stills: Record<string, Still>; video: { theme: "light" | "dark" } }> = {
   "A-darkroom": {
     slug: "darkroom",
-    stills: { dark: { theme: "dark", q: "step=11&hold=0.62" }, light: { theme: "light", q: "step=12&hold=0.9" }, phone: { theme: "dark", q: "step=11&hold=0.7", phone: true } },
+    stills: { dark: { theme: "dark", q: "step=31&hold=0.55" }, light: { theme: "light", q: "step=21&hold=0.45" }, phone: { theme: "dark", q: "step=31&hold=0.6", phone: true } },
     video: { theme: "dark" },
   },
   "B-drawing": {
@@ -45,7 +45,7 @@ for (const [name, d] of Object.entries(DIRS)) {
     console.log("still", name, kind);
   }
   if (!process.env.NO_VIDEO) {
-    await $`bun ${import.meta.dir}/record-vt.ts ${`${B}/${d.slug}/?theme=${d.video.theme}&speed=1.3&once=1`} ${out}/${name}-video 30`;
+    await $`bun ${import.meta.dir}/record-vt.ts ${`${B}/${d.slug}/?theme=${d.video.theme}&speed=${d.slug === "darkroom" ? 1 : 1.3}&once=1`} ${out}/${name}-video 30`;
     await $`mv ${out}/${name}-video-sheet.jpg ${out}/${name}-sheet.jpg`;
   }
 }

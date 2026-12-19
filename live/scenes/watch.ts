@@ -21,17 +21,80 @@ const leaf = (len: number, w: number, tail: number) =>
   P([[0, -tail], [w * 0.5, 0], [w * 0.42, len * 0.72], [0, len], [-w * 0.42, len * 0.72], [-w * 0.5, 0]]);
 const sub = [[0, -0.0072], [-0.0072, 0], [0.0072, 0]]; // 6, 9, 3 o'clock
 
+// Lugs: a side profile (y, z in case space, case centre at z = 0, top at 0.00425) extruded 4.2 mm wide.
+// The top flows out of the case and turns down to the tip, like a real case's horns.
+const lugProfile: number[][] = (() => {
+  const top: number[][] = [];
+  for (let i = 0; i <= 10; i++) {
+    const t = i / 10;
+    const y = 0.0135 + t * 0.0122;
+    const z = 0.0031 - 0.0049 * Math.pow(t, 2.2); // falls away toward the tip
+    top.push([y, z]);
+  }
+  const tip: number[][] = [];
+  for (let i = 1; i <= 5; i++) {
+    const a = (i / 6) * Math.PI;
+    tip.push([0.0257 + Math.sin(a) * 0.0006, -0.0018 - (1 - Math.cos(a)) * 0.0009]);
+  }
+  const under: number[][] = [];
+  for (let i = 10; i >= 0; i--) {
+    const t = i / 10;
+    under.push([0.0135 + t * 0.012, -0.0040 + 0.0004 * Math.pow(t, 1.5)]);
+  }
+  return [...top, ...tip, ...under];
+})();
+
+// Strap: rounded cross-sections along y; thicker and wider at the lugs, tapering, curving down onto the stone.
+// zc(y) is the strap's mid-surface (world), t(y) thickness, w(y) width. Mirrored for the bottom strap.
+const Z0 = 0.014; // plinth top
+const strapY0 = 0.0218, strapY1 = 0.082;
+const zc = (y: number) => {
+  const k = Math.min(1, Math.max(0, (y - strapY0) / 0.016));
+  const e = k * k * (3 - 2 * k);
+  return 0.0167 * (1 - e) + (Z0 + th(y) / 2) * e;
+};
+const th = (y: number) => 0.0036 - 0.0009 * Math.min(1, (y - strapY0) / (strapY1 - strapY0));
+const wd = (y: number) => {
+  const u = (y - strapY0) / (strapY1 - strapY0);
+  const base = 0.0178 - 0.0026 * u;
+  const tipK = Math.max(0, (y - (strapY1 - 0.007)) / 0.007); // round the end
+  return base * Math.sqrt(Math.max(0.02, 1 - tipK * tipK));
+};
+const ring = (y: number, sign: number) => {
+  const w = wd(y) / 2, t = th(y) / 2, z = zc(y), r = Math.min(t * 0.85, w * 0.5);
+  const pts: number[][] = [];
+  const corners = [[w - r, t - r, 0], [-(w - r), t - r, 90], [-(w - r), -(t - r), 180], [w - r, -(t - r), 270]];
+  for (const [cx, cz, a0] of corners)
+    for (let i = 0; i <= 3; i++) {
+      const a = ((a0 + i * 30) * Math.PI) / 180;
+      pts.push([cx + Math.cos(a) * r, sign * y, z + cz + Math.sin(a) * r]);
+    }
+  return sign > 0 ? pts : pts.reverse();
+};
+const strapRings = (sign: number) => {
+  const rs: number[][][] = [];
+  for (let i = 0; i <= 36; i++) rs.push(ring(strapY0 + (i / 36) * (strapY1 - strapY0), sign));
+  return "[" + rs.map((r) => P(r)).join(",") + "]";
+};
+// Stitching: cream thread dashes 1.4 mm in from each edge, on the flat run of the strap.
+const stitches = (sign: number) => {
+  const at: number[][] = [];
+  for (let y = 0.036; y < strapY1 - 0.008; y += 0.0023)
+    for (const side of [-1, 1]) at.push([side * (wd(y) / 2 - 0.0014), sign * y, zc(y) + th(y) / 2 - 0.00004]);
+  return P(at);
+};
+
 export const STEPS: Step[] = [
   {
-    thought: "A plinth to stand the watch on: dark Nero stone, softly rounded.",
+    thought: "A plinth to stand the watch on: polished black stone, softly rounded.",
     tool: "nb_eval",
-    args: { reset: true, code: `units("m")\nplinth = cyl(0.085, 0.014, segs=160) | bevel(0.002, segs=3) | ground() | material("stone", base_color=#3a3633, color2=#2f2b28, roughness=0.42, tex="noise", scale=30)` },
+    args: { reset: true, code: `units("m")\nplinth = cyl(0.085, 0.014, segs=160) | bevel(0.002, segs=3) | ground() | material("matte_black", base_color=#1d1c1b, roughness=0.24)` },
   },
   {
-    thought: "Case first: brushed steel, 42 mm, lugs cut from the same block.",
+    thought: "Case first: brushed steel, 42 mm, lugs that curve down to the wrist.",
     tool: "nb_eval",
     args: {
-      code: `case = cyl(0.021, 0.0085, segs=160) | union(box(0.0046, 0.013, 0.0052) | bevel(0.0009, segs=2), at=${P([[0.0118, 0.021, -0.0012], [-0.0118, 0.021, -0.0012], [0.0118, -0.021, -0.0012], [-0.0118, -0.021, -0.0012]])}) | on(plinth) | material("brushed_steel")`,
+      code: `_lug = extrude(pts=${P(lugProfile)}, h=0.0042) | rot(90, 0, 90) | bevel(0.00045, segs=2)\n_lug_b = _lug | rot(0, 0, 180)\ncase = revolve(profile=[(0,-0.00425),(0.0204,-0.00425),(0.0210,-0.0037),(0.0210,0.0037),(0.0204,0.00425),(0,0.00425)], segs=144) | union(_lug, at=[(0.0119,0.0007,0)]) | union(_lug, at=[(-0.0119,0.0007,0)]) | union(_lug_b, at=[(0.0119,-0.0007,0)]) | union(_lug_b, at=[(-0.0119,-0.0007,0)]) | on(plinth) | material("brushed_steel")`,
     },
   },
   {
@@ -39,21 +102,21 @@ export const STEPS: Step[] = [
     tool: "nb_eval",
     think: 1700,
     args: {
-      code: `case = cyl(0.02, 0.0085, segs=160) | union(box(0.0046, 0.013, 0.0052) | bevel(0.0009, segs=2), at=${P([[0.0112, 0.0202, -0.0012], [-0.0112, 0.0202, -0.0012], [0.0112, -0.0202, -0.0012], [-0.0112, -0.0202, -0.0012]])}) | on(plinth) | material("brushed_steel")`,
+      code: `case = revolve(profile=[(0,-0.00425),(0.0194,-0.00425),(0.0200,-0.0037),(0.0200,0.0037),(0.0194,0.00425),(0,0.00425)], segs=144) | union(_lug, at=[(0.0112,0,0)]) | union(_lug, at=[(-0.0112,0,0)]) | union(_lug_b, at=[(0.0112,0,0)]) | union(_lug_b, at=[(-0.0112,0,0)]) | on(plinth) | material("brushed_steel")`,
     },
   },
   {
     thought: "A polished bezel with a fine coin edge: ninety cuts around the rim.",
     tool: "nb_eval",
     args: {
-      code: `bezel = cyl(0.0201, 0.0021, segs=180) | cut(cyl(0.0168, 0.01, segs=160)) | cut(box(0.00045, 0.0016, 0.006) | move(0, 0.0207, 0) | array_radial(90)) | on(case) | material("chrome")`,
+      code: `bezel = revolve(profile=[(0,0),(0.0201,0),(0.0201,0.0016),(0.0196,0.0021),(0,0.0021)], segs=180) | cut(cyl(0.0168, 0.01, segs=180)) | cut(box(0.00045, 0.0016, 0.006) | move(0, 0.0207, 0.001) | array_radial(90)) | on(case) | material("chrome")`,
     },
   },
   {
-    thought: "Dial in deep forest green, three recessed sub-dials at 3, 6 and 9.",
+    thought: "Dial in deep forest green, three sub-dials at 3, 6 and 9.",
     tool: "nb_eval",
     args: {
-      code: `dial = cyl(0.0167, 0.0006, segs=160) | cut(cyl(0.0043, 0.0006, segs=96), at=${P(sub.map((s) => [s[0], s[1], 0.0003]))}) | on(case) | material("car_paint", base_color=#18382c, metallic=0.55, roughness=0.32, coat_weight=0.6)`,
+      code: `dial = cyl(0.0167, 0.0006, segs=160) | on(case) | material("car_paint", base_color=#0f4630, metallic=0.45, roughness=0.3, coat_weight=0.7)\nsubfaces = inst(cyl(0.0041, 0.00008, segs=96), at=${P(sub.map((s) => [s[0], s[1], Z.dialTop]))}, mat="matte_black", prefix="subface")`,
     },
   },
   {
@@ -86,7 +149,7 @@ export const STEPS: Step[] = [
     thought: "Crown at three, two chronograph pushers either side.",
     tool: "nb_eval",
     args: {
-      code: `crown = cyl(0.0029, 0.0034, segs=48) | cut(box(0.0004, 0.002, 0.004) | move(0, 0.0029, 0) | array_radial(24)) | bevel(0.0003) | rot(0, 90, 0) | move(0.0214, 0, 0.0185) | material("chrome")\npushers = inst(cyl(0.0012, 0.003, segs=32) | bevel(0.0003) | rot(0, 90, 0), at=${P([[Math.cos(32 * deg) * 0.0203, Math.sin(32 * deg) * 0.0203, 0.0185], [Math.cos(-32 * deg) * 0.0203, Math.sin(-32 * deg) * 0.0203, 0.0185]])}, rot=${P([[0, 0, 32], [0, 0, -32]])}, pivot="center", mat="chrome", prefix="pusher")`,
+      code: `crown = cyl(0.0028, 0.0032, segs=96) | bevel(0.00035, segs=2) | cut(box(0.00028, 0.0009, 0.0026) | move(0, 0.0029, 0) | array_radial(36)) | rot(0, 90, 0) | move(0.0217, 0, 0.0185) | material("chrome")\nneck = cyl(0.0012, 0.0022, segs=32) | rot(0, 90, 0) | move(0.0201, 0, 0.0185) | material("chrome")\npushers = inst(cyl(0.0012, 0.003, segs=32) | bevel(0.0003) | rot(0, 90, 0), at=${P([[Math.cos(32 * deg) * 0.0203, Math.sin(32 * deg) * 0.0203, 0.0185], [Math.cos(-32 * deg) * 0.0203, Math.sin(-32 * deg) * 0.0203, 0.0185]])}, rot=${P([[0, 0, 32], [0, 0, -32]])}, pivot="center", mat="chrome", prefix="pusher")`,
     },
   },
   {
@@ -103,17 +166,17 @@ export const STEPS: Step[] = [
     args: { code: `chrono = chrono | move(0, 0, -0.0005)` },
   },
   {
-    thought: "Tan leather straps, tucked between the lugs.",
+    thought: "Tan leather straps: thicker at the lugs, tapering, falling onto the stone; cream stitching.",
     tool: "nb_eval",
     args: {
-      code: `strap_top = box(0.0172, 0.05, 0.0034) | bevel(0.0013, segs=3) | move(0, 0.0455, ${Z.plinth + 0.0017}) | material("matte_plastic", base_color=#8a5530, roughness=0.62)\nstrap_bottom = box(0.0172, 0.05, 0.0034) | bevel(0.0013, segs=3) | move(0, -0.0455, ${Z.plinth + 0.0017}) | material("matte_plastic", base_color=#8a5530, roughness=0.62)`,
+      code: `strap_top = loft(rings=${strapRings(1)}) | material("matte_plastic", base_color=#8a5530, roughness=0.62)\nstrap_bottom = loft(rings=${strapRings(-1)}) | material("matte_plastic", base_color=#8a5530, roughness=0.62)\n_stitch = box(0.00034, 0.001, 0.00016)\nstitch_top = inst(_stitch, at=${stitches(1)}, mat="matte_white", prefix="st_t")\nstitch_bottom = inst(_stitch, at=${stitches(-1)}, mat="matte_white", prefix="st_b")`,
     },
   },
   {
-    thought: "Light it like a catalogue shot: dark studio, key from the right, a top light for the steel.",
+    thought: "Light it like a catalogue shot: black studio, a big soft key from the left, a rim and a strip for the polished steel, a top box for the dial.",
     tool: "nb_eval",
     args: {
-      code: `env("dark_studio", strength=0.6)\nlight_rig(case, roles="all", side="right", type="area", key=4)\ncam("hero", pos=(0.15, -0.19, 0.15), target=(0.0, 0.002, 0.017), lens=80, dof_fstop=11)`,
+      code: `env("solid", color=#0b0c0e, strength=0.35)\nlight_area("key", pos=(-0.11, -0.05, 0.17), target=(0, 0, 0.018), size=(0.16, 0.1), energy=0.6, color=#fff4e8)\nlight_area("rim", pos=(0.06, 0.15, 0.07), target=(0, 0, 0.019), size=(0.02, 0.2), energy=1.1, color=#f2f5ff)\nlight_area("card", pos=(0.12, -0.1, 0.03), target=(0, 0, 0.018), size=(0.12, 0.05), energy=0.1)\nlight_area("top", pos=(0.01, 0.03, 0.22), target=(0, 0, 0.018), size=(0.16, 0.12), energy=0.45)\nlight_area("strip", pos=(-0.07, 0.15, 0.25), target=(0, 0, 0.02), size=(0.3, 0.035), energy=0.3)\ncam("hero", pos=(0.135, -0.18, 0.16), target=(0.0, -0.002, 0.017), lens=70, dof_fstop=16)\nlook("cinema", vignette=0.3, chromatic=0.0, halation=0.25, grain=0.12)`,
     },
   },
   { thought: "Check it from four sides.", tool: "nb_eval", args: { code: "", preview: "quad" } },
@@ -121,9 +184,22 @@ export const STEPS: Step[] = [
     thought: "Path-trace the hero shot.",
     tool: "nb_render",
     think: 900,
-    args: { mode: "pathtrace", width: 1440, height: 810, samples: 32 },
+    args: { mode: "pathtrace", width: 1920, height: 1080, samples: 256 },
   },
 ];
+
+/** Pieces for scripts that split this build differently (the two-agent demo). */
+export const PARTS = {
+  idx: idx.map((a) => ({ a, x: Math.sin(a * deg) * 0.0136, y: Math.cos(a * deg) * 0.0136 })),
+  dialTop: Z.dialTop,
+  stitchAt: (sign: number) => {
+    const at: number[][] = [];
+    for (let y = 0.036; y < strapY1 - 0.008; y += 0.0023)
+      for (const side of [-1, 1]) at.push([side * (wd(y) / 2 - 0.0014), sign * y, zc(y) + th(y) / 2 - 0.00004]);
+    return at;
+  },
+  P,
+};
 
 /** The whole script, for one-shot checks. */
 export const SCRIPT = STEPS.filter((s) => s.tool === "nb_eval").map((s) => (s.args as any).code as string).filter(Boolean).join("\n");

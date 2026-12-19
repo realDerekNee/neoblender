@@ -1,7 +1,8 @@
 // Direction A · Darkroom. The agent's attention is a beam of light: each part is traced in light, then
 // develops into steel, gold and sapphire under the spot, and the camera works like a watch commercial.
 import * as THREE from "three";
-import { direct, typeInto, dsl, opLine, titleOf } from "../../client/director";
+import { direct, typeInto, dsl, opLine, titleOf, focusOf } from "../../client/director";
+import { Sprite, AGENTS } from "./sprites";
 import type { Look } from "../../client/theatre";
 import type { Step } from "../../client/live";
 
@@ -11,16 +12,17 @@ const dark: Look = {
   env: "darkroom",
   envIntensity: 0.75,
   exposure: 0.95,
-  key: { color: 0xffe9d2, intensity: 2.2, spot: true },
+  key: { color: 0xffe9d2, intensity: 1.7, spot: true },
   shadow: 0.8,
   pool: { color: 0xfff1e2, opacity: 0.03 },
   ao: 1,
   envDielectric: 0.07,
   dof: { aperture: 0.012, maxblur: 0.009 },
-  bloom: { strength: 0.28, radius: 0.5, threshold: 0.93 },
+  bloom: null, // the sprites carry their own glow; bloom only turned polished glints into blobs
   develop: {
     ms: 2300,
-    points: { color: 0xffd6ab, size: 3.2, from: "scatter" },
+    points: { color: 0xffd6ab, size: 3.2, from: "landing" },
+    delay: 170,
     lines: { color: 0xffe9d4, opacity: 0.6, keep: 0 },
     edge: { color: 0xffb27a, width: 0.025 },
     clay: 0x5d5955,
@@ -34,9 +36,9 @@ const light: Look = {
   tone: "neutral",
   framePad: 1.4,
   frame: "scene",
-  closeMin: 1.75,
+  closeMin: 1.2,
   bg: 0xf3f2ef,
-  env: "studio",
+  env: "paper",
   envIntensity: 0.9,
   exposure: 0.95,
   key: { color: 0xffffff, intensity: 1.6, spot: true },
@@ -46,7 +48,7 @@ const light: Look = {
   bloom: { strength: 0.12, radius: 0.4, threshold: 0.92 },
   develop: {
     ...dark.develop,
-    points: { color: 0x2b2a28, size: 2.6, from: "scatter", blend: "normal" },
+    points: { color: 0x2b2a28, size: 2.6, from: "landing", blend: "normal" },
     lines: { color: 0x1d1d1f, opacity: 0.55, keep: 0 },
     edge: { color: 0xff8f4a, width: 0.025 },
     clay: 0xe6e2db,
@@ -63,35 +65,56 @@ const app = direct($("c") as HTMLCanvasElement, { light, dark }, {
   onTask(text) {
     $("no").textContent = "Brief";
     $("what").textContent = "";
-    typeInto($("t"), text);
-    $("op").textContent = "";
-  },
-  onThought(text, next) {
-    if (!app.following) return;
-    $("no").textContent = String(next).padStart(2, "0");
-    $("what").textContent = "thinking";
+    $("g").innerHTML = "";
     typeInto($("t"), text);
     $("t").dataset.text = text;
+    $("op").textContent = "";
+  },
+  onThought(text, next, agent) {
+    const sp = sprite(agent ?? "claude-code");
+    const sub = app.view.subjectBox;
+    sp.think(sub.isEmpty() ? null : sub.getCenter(new THREE.Vector3()).setY(sub.max.y));
+    if (!app.following) return;
+    caption(agent ?? "claude-code", String(next).padStart(2, "0"), "thinking", text);
     photo.classList.remove("on");
   },
   onStep(step) {
     $("c").classList.add("on");
     const b = document.createElement("button");
     b.title = titleOf(step.call.h);
+    b.style.setProperty("--ag", css(step.agent));
     b.onclick = () => app.goTo(step.index - 1);
     $("time").appendChild(b);
+    calls.push({ t: step.call.tRelay, at: performance.now() });
+  },
+  beforeShow(step) {
+    app.view.performColor = AGENTS[step.agent] ? color(step.agent) : null;
   },
   onShow(i, step, live) {
     $("c").classList.add("on");
     const h = step.call.h;
-    $("no").textContent = String(step.index).padStart(2, "0");
-    $("what").textContent = titleOf(h);
-    const text = step.thought ?? titleOf(h);
-    if ($("t").dataset.text !== text) (typeInto($("t"), text), ($("t").dataset.text = text));
+    if (step.thought) lastThought.set(step.agent, step.thought);
+    caption(step.agent, String(step.index).padStart(2, "0"), titleOf(h), step.thought ?? lastThought.get(step.agent) ?? titleOf(h));
     $("op").innerHTML = dsl(opLine(h));
     [...$("time").children].forEach((b, j) => (b.className = j === i ? "cur" : j < i ? "on" : ""));
-    if (h.tool === "nb_render" && step.call.imageUrl) develop(step);
-    else photo.classList.remove("on");
+    // The agent flies to what it just made and touches down there; light, renders: above the whole thing.
+    const sp = sprite(step.agent);
+    const ids = focusOf(step);
+    const box = ids.length ? app.view.boxOf(ids) : app.view.subjectBox.clone();
+    if (!box.isEmpty()) {
+      const top = box.getCenter(new THREE.Vector3()).setY(box.max.y);
+      if (!ids.length) top.y += Math.max(0.01, box.getSize(new THREE.Vector3()).y * 1.2);
+      const held = app.view.hold !== null || new URLSearchParams(location.search).has("step");
+      sp.op(top, performance.now(), 160, held ? 1e9 : 900, box.getSize(new THREE.Vector3()).length() / 2);
+      if (held) for (const [a, o] of sprites) if (a !== step.agent) o.busyUntil = 0;
+      const sub = app.view.subjectBox;
+      for (const o of sprites.values()) if (!sub.isEmpty()) o.anchor.copy(sub.getCenter(new THREE.Vector3()).setY(sub.max.y));
+      const ms = h.t_emit - (h.t_call ?? h.t_emit);
+      tagMs.set(step.agent, { text: ms < 1 ? `${ms.toFixed(1)} ms` : `${ms.toFixed(0)} ms`, until: performance.now() + 1100 });
+    }
+    if (h.tool === "nb_render" || h.tool === "render") {
+      if (step.call.imageUrl) develop(step);
+    } else photo.classList.remove("on");
   },
   onCheck(kind, a, b, text) {
     check = { a, b, text: kind === "fail" ? `${a} inside ${b}` : text, ok: kind === "pass", t0: performance.now() };
@@ -99,9 +122,45 @@ const app = direct($("c") as HTMLCanvasElement, { light, dark }, {
   onReset() {
     $("time").innerHTML = "";
     check = null;
+    calls = [];
     photo.classList.remove("on");
   },
-}, "dark");
+}, "dark", { rec: new URLSearchParams(location.search).get("solo") ? "../../recordings/watch.nbl" : "../../recordings/duo.nbl" });
+
+// ---------- the agents ----------
+const params = new URLSearchParams(location.search);
+const sprites = new Map<string, Sprite>();
+const tags = new Map<string, HTMLElement>();
+const tagMs = new Map<string, { text: string; until: number }>();
+let calls: { t: number; at: number }[] = [];
+const lastThought = new Map<string, string>();
+const color = (agent: string) => (app.theme === "dark" ? AGENTS[agent]?.dark : AGENTS[agent]?.light) ?? 0xffcf9e;
+const css = (agent: string) => "#" + color(agent).toString(16).padStart(6, "0");
+function sprite(agent: string) {
+  let sp = sprites.get(agent);
+  if (!sp) {
+    sp = new Sprite(app.view.scene, agent, app.theme);
+    sp.station.set(agent === "codex" ? 0.85 : -0.8, agent === "codex" ? 0.45 : 0.6, agent === "codex" ? 0.45 : -0.25).normalize();
+    sprites.set(agent, sp);
+    const sub = app.view.subjectBox;
+    const c = sub.isEmpty() ? new THREE.Vector3(0, 0.03, 0) : sub.getCenter(new THREE.Vector3());
+    const side = sprites.size % 2 ? 1 : -1;
+    sp.appear(c.clone().add(new THREE.Vector3(side * 0.05, 0.04, 0.02)));
+    const el = document.createElement("div");
+    el.className = "tag";
+    el.innerHTML = `<span class="gl" style="color:${css(agent)}">${AGENTS[agent]?.glyph ?? ""}</span><span class="nm">${AGENTS[agent]?.name ?? agent}</span><span class="ms"></span>`;
+    $("tags").appendChild(el);
+    tags.set(agent, el);
+  }
+  return sp;
+}
+function caption(agent: string, no: string, what: string, text: string) {
+  $("g").innerHTML = AGENTS[agent]?.glyph ?? "";
+  ($("g") as HTMLElement).style.color = css(agent);
+  $("no").textContent = no;
+  $("what").textContent = what;
+  if ($("t").dataset.text !== text) (typeInto($("t"), text), ($("t").dataset.text = text));
+}
 
 function develop(step: Step) {
   (photo.querySelector("img") as HTMLImageElement).src = step.call.imageUrl!;
@@ -110,7 +169,12 @@ function develop(step: Step) {
   setTimeout(() => photo.classList.add("on"), 400);
 }
 photo.onclick = () => photo.classList.remove("on");
-$("theme").onclick = () => (app.setTheme(app.theme === "dark" ? "light" : "dark"), layout());
+$("theme").onclick = () => {
+  app.setTheme(app.theme === "dark" ? "light" : "dark");
+  for (const sp of sprites.values()) sp.setTheme(app.theme);
+  for (const [a, el] of tags) (el.querySelector(".gl") as HTMLElement).style.color = css(a);
+  layout();
+};
 
 const mq = matchMedia("(max-width: 640px)");
 // Light: the subject sits right of centre so the words have their own space on the left.
@@ -121,7 +185,46 @@ layout();
 
 // Overlays in the scene's space: dimensions while a size changes, the clearance check and its fix.
 const NS = "http://www.w3.org/2000/svg";
+let last = performance.now();
 app.view.onFrame.push(() => {
+  const now = performance.now();
+  const dt = Math.min(0.05, (now - last) / 1000);
+  last = now;
+  const sub = app.view.subjectBox;
+  const R = sub.isEmpty() ? 0.03 : Math.max(0.012, sub.getSize(new THREE.Vector3()).length() / 2);
+  const subC = app.view.project(sub.isEmpty() ? new THREE.Vector3() : sub.getCenter(new THREE.Vector3()));
+  const placed: { x0: number; y0: number; x1: number; y1: number }[] = [];
+  for (const [a, sp] of sprites) {
+    sp.scale = R;
+    sp.update(dt, now, app.view.camera);
+    // Its mark sits on the far side from the subject, so it never covers what is being made.
+    const el = tags.get(a)!;
+    const p = app.view.project(sp.pos);
+    let dx = p.x - subC.x, dy = p.y - subC.y;
+    if (Math.hypot(dx, dy) < 40) (dx = 1), (dy = -0.6); // right over the subject: go up and right
+    const L = Math.hypot(dx, dy) || 1;
+    const left = dx < 0;
+    el.classList.toggle("l", left);
+    const ox = (dx / L) * 18 + (dx >= 0 ? 6 : -6), oy = (dy / L) * 14 - 9;
+    const w = el.offsetWidth, hgt = el.offsetHeight;
+    let x = left ? p.x + ox - w : p.x + ox, y = p.y + oy;
+    // Two agents close together: the second mark steps aside instead of covering the first.
+    for (const r of placed) if (x < r.x1 && x + w > r.x0 && y < r.y1 && y + hgt > r.y0) y = dy >= 0 ? r.y1 + 3 : r.y0 - hgt - 3;
+    placed.push({ x0: x, y0: y, x1: x + w, y1: y + hgt });
+    el.style.transform = `translate(${x}px, ${y}px)`;
+    el.style.opacity = sp.visible ? "1" : "0";
+    const m = tagMs.get(a);
+    const ms = el.querySelector(".ms") as HTMLElement;
+    if (m && now < m.until) ((ms.textContent = m.text), ms.classList.add("on"));
+    else ms.classList.remove("on");
+  }
+  // Operations per second, over the last second of the session's own clock (replays and stills included).
+  const lastCall = calls[calls.length - 1];
+  const speed = Number(new URLSearchParams(location.search).get("speed") ?? 1);
+  const T = lastCall ? lastCall.t + (app.view.hold !== null ? 0 : (now - lastCall.at) * speed) : 0;
+  const nOps = calls.filter((c) => c.t > T - 1000 && c.t <= T).length;
+  $("opsn").textContent = String(nOps);
+  ($("opsbar") as HTMLElement).style.width = `${Math.min(60, nOps * 4)}px`;
   let html = "";
   for (const d of app.view.dims) {
     const n = app.view.dimNow(d);

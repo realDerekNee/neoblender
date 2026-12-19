@@ -24,6 +24,7 @@ export type Header = {
   role?: "agent" | "user";
   type?: "task" | "thought" | "done" | "status";
   step?: number;
+  agent?: string; // who made the call or wrote the note
 };
 export type SceneMsg = {
   objects: { id: string; mesh: string | null; mat: string; m: number[]; vis: boolean; parent: string | null }[];
@@ -87,7 +88,7 @@ export function connectLive(url: string, onFrame: (f: Frame) => void, onState?: 
 }
 
 /** Recording: u32 length + relay message, repeated. Played with its original gaps (capped), times `speed`. */
-export async function replay(url: string, onFrame: (f: Frame) => void, opts: { speed?: number; maxGap?: number; until?: number } = {}) {
+export async function replay(url: string, onFrame: (f: Frame) => void, opts: { speed?: number; maxGap?: number; until?: number; skip?: () => boolean } = {}) {
   const buf = await (await fetch(url)).arrayBuffer();
   const msgs: ArrayBuffer[] = [];
   const dv = new DataView(buf);
@@ -104,7 +105,7 @@ export async function replay(url: string, onFrame: (f: Frame) => void, opts: { s
     for (const [i, m] of msgs.entries()) {
       if (stopped) return;
       const t = new DataView(m).getFloat64(0, true);
-      if (prev !== null && (opts.until === undefined || i > opts.until)) {
+      if (prev !== null && (opts.until === undefined || i > opts.until) && !opts.skip?.()) {
         await new Promise((r) => setTimeout(r, Math.min(maxGap, t - prev!) / speed));
       }
       prev = t;
@@ -119,6 +120,7 @@ export async function replay(url: string, onFrame: (f: Frame) => void, opts: { s
 export type Step = {
   index: number; // 1-based among calls
   call: Frame;
+  agent: string;
   thought?: string;
   added: string[];
   changed: string[];
@@ -130,6 +132,7 @@ export class Session {
   steps: Step[] = [];
   task = "";
   pendingThought: string | undefined;
+  pendingBy = new Map<string, string>(); // agent → its thought for its next call
   done = false;
   lastScene: SceneMsg | null = null;
   meshBlobs = new Map<string, { buf: ArrayBuffer; off: number; m: MeshMsg }>();
@@ -148,6 +151,7 @@ export class Session {
       this.steps = [];
       this.task = "";
       this.pendingThought = undefined;
+      this.pendingBy.clear();
       this.done = false;
       this.lastScene = null;
       this.emit({ type: "reset" });
@@ -159,7 +163,8 @@ export class Session {
         this.emit({ type: "task", text: this.task });
       } else if (h.type === "thought") {
         this.pendingThought = h.text;
-        this.emit({ type: "thought", text: h.text ?? "", frame: f });
+        this.pendingBy.set(h.agent ?? "agent", h.text ?? "");
+        this.emit({ type: "thought", text: h.text ?? "", frame: f, agent: h.agent });
       } else if (h.type === "done") {
         this.done = true;
         this.emit({ type: "done" });
@@ -180,7 +185,10 @@ export class Session {
       prev.delete(o.id);
     }
     const removed = [...prev.keys()];
-    const step: Step = { index: this.steps.length + 1, call: f, thought: this.pendingThought, added, changed, removed, t: f.tRecv };
+    const agent = h.agent ?? "agent";
+    const thought = this.pendingBy.has(agent) ? this.pendingBy.get(agent) : this.pendingBy.size ? undefined : this.pendingThought;
+    const step: Step = { index: this.steps.length + 1, call: f, agent, thought, added, changed, removed, t: f.tRecv };
+    this.pendingBy.delete(agent);
     this.pendingThought = undefined;
     this.lastScene = next;
     this.steps.push(step);
@@ -190,7 +198,7 @@ export class Session {
 export type SessionEvent =
   | { type: "reset" }
   | { type: "task"; text: string }
-  | { type: "thought"; text: string; frame: Frame }
+  | { type: "thought"; text: string; frame: Frame; agent?: string }
   | { type: "step"; step: Step }
   | { type: "user"; text: string }
   | { type: "done" };

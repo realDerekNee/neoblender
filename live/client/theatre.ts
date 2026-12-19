@@ -30,7 +30,8 @@ export type Look = {
   bloom: { strength: number; radius: number; threshold: number } | null;
   develop: {
     ms: number; // whole performance
-    points: { color: number; size: number; from: "scatter" | "focus" | "below"; blend?: "add" | "normal" };
+    points: { color: number; size: number; from: "scatter" | "focus" | "below" | "landing"; blend?: "add" | "normal" };
+    delay?: number; // ms before a part starts (time for whoever made it to arrive)
     lines: { color: number; opacity: number; keep: number }; // keep: resting opacity after the reveal (0 = gone)
     edge: { color: number; width: number }; // dissolve rim
     clay: number; // clay colour before the material lands
@@ -111,13 +112,15 @@ export class Theatre {
   landed: { at: THREE.Vector3; t0: number }[] = [];
   private landing: { t0: number; dur: number } | null = null;
   landedAll = false;
+  /** Colour of the next performances' points and lit edge (the agent making them); null = the look's. */
+  performColor: number | null = null;
   onFrame: ((dt: number) => void)[] = [];
   private cam = { pos: new THREE.Vector3(0.25, 0.18, 0.3), tgt: new THREE.Vector3(0, 0.02, 0), vpos: new THREE.Vector3(), vtgt: new THREE.Vector3() };
   private goal = { pos: new THREE.Vector3(0.25, 0.18, 0.3), tgt: new THREE.Vector3(0, 0.02, 0) };
   private azimuth = 0.62;
   private last = performance.now();
   private envTex: THREE.Texture | null = null;
-  private pmrem: THREE.PMREMGenerator;
+  private pmrem!: THREE.PMREMGenerator;
 
   constructor(public canvas: HTMLCanvasElement, look: Look) {
     this.look = look;
@@ -127,7 +130,16 @@ export class Theatre {
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.renderer.localClippingEnabled = true;
+    // A GPU reset elsewhere on the machine can take the context. Keep the page, and when the browser hands
+    // the context back, rebuild what lived on the GPU (image light, render targets); three re-uploads the rest.
     canvas.addEventListener("webglcontextlost", (e) => e.preventDefault());
+    canvas.addEventListener("webglcontextrestored", () => {
+      this.pmrem = new THREE.PMREMGenerator(this.renderer);
+      this.envTex = null;
+      this.setLook(this.look);
+      for (const p of this.parts.values()) p.mat.needsUpdate = true;
+      this.resize();
+    });
     this.pmrem = new THREE.PMREMGenerator(this.renderer);
     this.root.rotation.x = -Math.PI / 2;
     this.scene.add(this.root);
@@ -172,6 +184,26 @@ export class Theatre {
     this.composer.addPass(this.gtao);
     this.bokeh = new BokehPass(this.scene, this.camera, { focus: 0.3, aperture: 0.002, maxblur: 0.006 });
     this.composer.addPass(this.bokeh);
+    // Glows (sprites, splash rings, anything marked noPost) are light, not surfaces: keep them out of the
+    // depth and normals that ambient occlusion and depth of field read.
+    const isGlow = (o: THREE.Object3D) => (o as THREE.Sprite).isSprite || o.userData.noPost === true;
+    const gtao = this.gtao as any;
+    const origHide = gtao._overrideVisibility.bind(gtao);
+    gtao._overrideVisibility = () => {
+      origHide();
+      this.scene.traverse((o) => {
+        if (isGlow(o) && o.visible) (o.visible = false), gtao._visibilityCache.push(o);
+      });
+    };
+    const bokehRender = this.bokeh.render.bind(this.bokeh);
+    this.bokeh.render = (...args: Parameters<BokehPass["render"]>) => {
+      const hidden: THREE.Object3D[] = [];
+      this.scene.traverse((o) => {
+        if ((isGlow(o) || (o as THREE.Points).isPoints) && o.visible) (o.visible = false), hidden.push(o);
+      });
+      bokehRender(...args);
+      for (const o of hidden) o.visible = true;
+    };
     this.bloom = new UnrealBloomPass(new THREE.Vector2(1, 1), 0.2, 0.4, 0.9);
     this.composer.addPass(this.bloom);
     this.composer.addPass(new OutputPass());
@@ -193,7 +225,9 @@ export class Theatre {
     this.renderer.toneMapping = look.tone === "neutral" ? THREE.NeutralToneMapping : THREE.AgXToneMapping;
     this.framePad = look.framePad ?? 1.7;
     this.closeMin = look.closeMin ?? 0.7;
-    this.envTex?.dispose();
+    try {
+      this.envTex?.dispose();
+    } catch {}
     this.envTex = this.pmrem.fromScene(environment(look.env), 0.015).texture;
     this.scene.environment = this.envTex;
     this.scene.environmentIntensity = look.envIntensity;
@@ -257,7 +291,19 @@ export class Theatre {
       o += m.nv * 12;
     }
     g.setIndex(new THREE.BufferAttribute(new Uint32Array(buf, o, m.nt * 3), 1));
-    if (!m.n) g.computeVertexNormals();
+    // Engine normals can be degenerate at tight bevels (zero or NaN): one bad normal makes a blinding glint.
+    let bad = !m.n;
+    if (m.n) {
+      const nrm = g.getAttribute("normal") as THREE.BufferAttribute;
+      for (let i = 0; i < nrm.count && !bad; i++) {
+        const l = Math.hypot(nrm.getX(i), nrm.getY(i), nrm.getZ(i));
+        if (!(l > 0.5 && l < 1.5)) bad = true;
+      }
+    }
+    if (bad) {
+      g.deleteAttribute("normal");
+      g.computeVertexNormals();
+    }
     g.computeBoundingBox();
     g.computeBoundingSphere();
     this.geoms.set(hash, g);
@@ -366,10 +412,11 @@ export class Theatre {
   private perform(p: Part, delay: number) {
     const d = this.look.develop;
     p.t0 = performance.now();
-    p.delay = delay;
+    p.delay = delay + (delay > -1e8 ? d.delay ?? 0 : 0);
     p.dur = d.ms;
     p.uni.uDissolve.value = 0;
     p.uni.uClay.value = 1;
+    if (this.performColor !== null) p.uni.uEdge.value.setHex(this.performColor);
     if (d.fly) {
       const R = Math.max(0.02, this.sceneBox.getSize(new THREE.Vector3()).length() / 2);
       const toCam = this.camera.position.clone().sub(this.focus).setY(0).normalize();
@@ -391,7 +438,12 @@ export class Theatre {
       pos.set([v.x, v.y, v.z], i * 3);
       const s = Math.random();
       seed[i] = s;
-      if (d.points.from === "focus") {
+      if (d.points.from === "landing") {
+        // Out of a splash on top of the part: where whoever made it touched down.
+        const j = new THREE.Vector3().randomDirection().multiplyScalar(r * 0.12 * Math.cbrt(s));
+        const top = p.mesh.geometry.boundingBox!;
+        from.set([c.x + j.x, c.y + j.y, top.max.z + r * 0.15 + j.z], i * 3);
+      } else if (d.points.from === "focus") {
         const j = new THREE.Vector3().randomDirection().multiplyScalar(r * 0.35);
         from.set([focusLocal.x + j.x, focusLocal.y + j.y, focusLocal.z + j.z], i * 3);
       } else if (d.points.from === "below") {
@@ -410,7 +462,7 @@ export class Theatre {
       transparent: true,
       depthWrite: false,
       blending: d.points.blend === "normal" ? THREE.NormalBlending : THREE.AdditiveBlending,
-      uniforms: { uT: { value: 0 }, uFade: { value: 1 }, uColor: { value: new THREE.Color(d.points.color) }, uSize: { value: d.points.size * this.renderer.getPixelRatio() } },
+      uniforms: { uT: { value: 0 }, uFade: { value: 1 }, uColor: { value: new THREE.Color(this.performColor ?? d.points.color) }, uSize: { value: d.points.size * this.renderer.getPixelRatio() } },
       vertexShader: `attribute vec3 aFrom; attribute float aSeed; uniform float uT; uniform float uSize; varying float vA;
         void main(){ float k = clamp((uT - aSeed*0.35)/0.65, 0.0, 1.0); k = k<0.5 ? 4.0*k*k*k : 1.0-pow(-2.0*k+2.0,3.0)/2.0;
           vec3 p = mix(aFrom, position, k); vA = smoothstep(0.0, 0.25, uT - aSeed*0.3);
@@ -886,11 +938,12 @@ export class Theatre {
 }
 
 function spring(x: THREE.Vector3, v: THREE.Vector3, goal: THREE.Vector3, dt: number, w: number) {
-  // Critically damped spring: smooth starts and stops, no overshoot.
-  const d = x.clone().sub(goal);
-  const a = d.multiplyScalar(-w * w).sub(v.clone().multiplyScalar(2 * w));
-  v.addScaledVector(a, dt);
-  x.addScaledVector(v, dt);
+  // Critically damped spring, solved exactly (stable for any frame time): smooth starts and stops.
+  const y = x.clone().sub(goal);
+  const e = Math.exp(-w * dt);
+  const j = v.clone().addScaledVector(y, w);
+  x.copy(goal).add(y.addScaledVector(j, dt).multiplyScalar(e));
+  v.copy(v.clone().addScaledVector(j, -w * dt).multiplyScalar(e));
 }
 
 /** Surface finishes the engine describes by name or procedural texture, approximated in the shader. */

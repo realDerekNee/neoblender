@@ -41,6 +41,15 @@ pub struct LiveTap {
     source: String,
 }
 
+impl LiveTap {
+    /// Who is driving this engine (MCP clientInfo.name, e.g. "claude-code" or "codex"), unless the env names it.
+    pub fn set_source(&mut self, name: &str) {
+        if std::env::var("NEOBLENDER_LIVE_SOURCE").is_err() && !name.is_empty() {
+            self.source = name.to_string();
+        }
+    }
+}
+
 pub struct Call<'a> {
     pub iface: &'a str,
     pub tool: &'a str,
@@ -193,6 +202,8 @@ impl LiveTap {
             "kind": "call",
             "seq": self.seq,
             "source": self.source,
+            // The agent behind this call: an HTTP caller can say so per request ("agent" in the body).
+            "agent": call.args.get("agent").and_then(|a| a.as_str()).unwrap_or(&self.source),
             "iface": call.iface,
             "tool": call.tool,
             "args": clip_args(call.args),
