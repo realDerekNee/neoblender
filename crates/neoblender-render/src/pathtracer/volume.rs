@@ -200,6 +200,11 @@ pub(super) fn forward_emitter(b: &FogBox, o: V, d: V, end: f32, tp: V, c: V, sig
         };
         lamp = state.advance(tr, [1.; 3], super::maxc(sigma) > 0., sample, hi < end);
     }
+    // Keep terminal survival in the open control and reference profiles.
+    // Like the outer accumulator, neither profile caps indirect energy.
+    if super::physics_unclamped() {
+        return scale(c, lamp);
+    }
     let sum = c.iter().map(|v| v.abs()).sum::<f32>();
     scale(c, lamp * (super::CLAMP_INDIRECT * state.mass / sum.max(1e-30)).min(1.))
 }
