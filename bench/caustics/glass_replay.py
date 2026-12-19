@@ -24,6 +24,9 @@ def cases():
             if not hd:
                 yield f"adaptive42:{key}:0.010"
             for limit in (1536, 3072) if hd else (1536, 3072, 6144):
+                if name == "perfume_glass" and limit == 6144:
+                    # Discarded Cycles Metal frame. Keep the failed setting off the replay list.
+                    continue
                 yield f"tier{limit}:{key}:0.010" + ("x768" if hd and name == "ring" else "")
             yield f"nb:{key}:original:fdc:3072:{threshold}:42:1"
             yield "nb:" + key + ":" + candidate(name, w).replace("-", ":")
