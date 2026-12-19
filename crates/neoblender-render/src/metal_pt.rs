@@ -2991,15 +2991,10 @@ fn render_attempt(
             }
             if let Some(a) = adaptive.filter(|_| check_now(s0)) {
                 debug_assert!(a.threshold > 0.);
-                let mut check_params = params;
-                if Some(s0) == refine {
-                    check_params.guide_mode |= 0x200;
-                }
-                let (cb, active_count) =
-                    adaptive_gpu
-                        .as_ref()
-                        .unwrap()
-                        .check(g, &check_params, &acc_c, &acc_a, &acc_n, attempt)?;
+                let (cb, active_count) = adaptive_gpu
+                    .as_ref()
+                    .unwrap()
+                    .check(g, &params, &acc_c, &acc_a, &acc_n, attempt)?;
                 passes.submitted(cb)?;
                 if profile_passes {
                     pass_labels.push(0usize);
@@ -5714,7 +5709,8 @@ fn core_metal_refinement_never_reactivates_a_stopped_pixel() {
         let p = Params {
             width: 13,
             height: 1,
-            guide_mode: 0x800 | 0x1000 | 0x4000 | 0x200 | 0x8000,
+            guide_mode: 0x800 | 0x1000 | 0x4000 | 0x8000,
+            adaptive_min_spp: 8,
             sample_count: 64,
             ..Default::default()
         };

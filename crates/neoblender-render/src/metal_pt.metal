@@ -4495,7 +4495,9 @@ kernel void adaptive_check(constant Params &P [[buffer(0)]], device const float4
         // material boundaries. A smooth variation of normals across a
         // textured surface no longer forces the entire object to the cap.
         // Inactive neighbours have only the pilot's samples.
-        bool second=(P.guide_mode & 0x200u) != 0u;
+        // adaptive_min_spp is the explicit first stop in this mode. No
+        // guide bits are borrowed from caustic or temporal experiments.
+        bool second=P.adaptive_min_spp>0u && P.sample_start+P.sample_count>P.adaptive_min_spp;
         float normal2 = second ? 0.0576f : 0.0004f;
         float albedo2 = second ? 0.1296f : 0.0009f;
         bool detail=false;
