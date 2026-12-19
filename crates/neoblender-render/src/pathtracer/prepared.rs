@@ -1,0 +1,682 @@
+//! Reuse a frozen still's geometry, decoded images and Metal buffers across sample budgets.
+//! This deliberately stores no accumulated radiance or denoised frame.
+use super::*;
+
+/// Optional rectangle roll and Emission -> Mix Shader ray-length falloff.
+#[derive(Default, Clone, Copy)]
+pub struct AreaProfile {
+    /// Blender light's local X in world space, projected onto the plane of the emitter.
+    pub axis: Option<[f32; 3]>,
+    /// Distance where intensity reaches zero. Zero gives constant radiance.
+    pub reach: f32,
+    /// Interpolate the Mix factor with a fifth-degree smootherstep.
+    pub smootherstep: bool,
+    /// Constant Smooth input to Light Falloff -> Quadratic, in distance squared.
+    pub falloff_smooth: f32,
+}
+
+/// Optional scattering models on an evaluated mesh. Names must
+/// identify a single surface type. These are not Cycles' full closures.
+#[derive(Copy, Clone)]
+pub enum ScatterProfile {
+    /// RGB legacy radii in scene units and a [0,1] subsurface weight.
+    RandomWalk { radius: [f32; 3], weight: f32 },
+    /// Principled legacy walk with rough dielectric entry, smooth exit.
+    RefractiveWalk { radius: [f32; 3], weight: f32 },
+}
+
+/// F1 Euclidean 3D distance in unscaled object coordinates.
+/// Both roughness curves use slope * distance + offset.
+#[derive(Copy, Clone)]
+pub struct VoronoiSurface {
+    pub world_to_local: [[f32; 4]; 3],
+    pub scale: f32,
+    pub bump_strength: f32,
+    pub signed_distance: f32,
+    pub roughness: [f32; 2],
+    pub coat_roughness: [f32; 2],
+    /// Layer Weight blend and multiplier. A zero multiplier leaves IOR unchanged.
+    pub fresnel: [f32; 2],
+}
+
+/// Pixel reconstruction in the source camera. Width is specified in StillLimits.
+#[derive(Default, Clone, Copy)]
+pub enum StillFilter {
+    #[default]
+    BlackmanHarris,
+    Gaussian,
+    Box,
+}
+
+/// Blender per-lobe path limits, RGB-average clamp thresholds (zero disables)
+/// and glossy filtering. Applied only on explicitly configured stills.
+#[derive(Debug, Clone, Copy)]
+pub struct StillLimits {
+    pub bounces: [u32; 3],
+    pub clamp: [f32; 2],
+    pub blur_glossy: f32,
+    /// Filter width relative to the ordinary 1.5 px setting.
+    pub filter_scale: f32,
+    /// Blender Fast GI Replace. Zero bounces leaves full GI enabled.
+    pub ao_bounces: u32,
+    pub ao_distance: f32,
+}
+
+/// Prepared Metal-only still. All scene inputs, including image pixels, are frozen at
+/// construction. Recreate after any edit. Each call starts again from sample zero.
+pub struct PreparedMetalStill<'a> {
+    scene: &'a Scene,
+    opts: PathTraceOptions,
+    ctx: Ctx<'static>,
+    camera: crate::metal_pt::Camera,
+    buffers: crate::metal_pt::StillBuffers,
+}
+
+impl<'a> PreparedMetalStill<'a> {
+    /// `shift` is the film center offset at unit distance (right/up).
+    /// Pass one profile per source light, or an empty slice for ordinary IR lighting.
+    pub fn new(
+        scene: &'a Scene,
+        frame: &EvaluatedFrame,
+        opts: &PathTraceOptions,
+        shift: [f32; 2],
+        clip_start: f32,
+        profiles: &[AreaProfile],
+    ) -> Result<Self, String> {
+        if opts.device.resolve() == RenderDevice::Cpu
+            || opts.window.is_some()
+            || scene.materials.values().any(|m| m.thickness.is_some())
+        {
+            return Err("prepared still requires a Metal-compatible full frame".into());
+        }
+        if !(profiles.is_empty() || profiles.len() == scene.lights.len()) || !shift.iter().all(|v| v.is_finite()) {
+            return Err("invalid light profile count or lens shift".into());
+        }
+        let (mut ctx, cam, aperture, focus) = prepare_still(scene, frame, opts, false, |_, _| {});
+        if crate::haze::wanted(scene, &cam, opts.width, opts.height) {
+            return Err("camera-space haze or sun disc needs the ordinary renderer".into());
+        }
+        let mut buffers = crate::metal_pt::StillBuffers::default();
+        let enabled = scene.lights.iter().zip(profiles).filter(|(l, _)| l.energy > 0.);
+        for (light, (_, profile)) in ctx.lights.analytic.iter_mut().zip(enabled) {
+            if !profile.reach.is_finite()
+                || profile.reach < 0.
+                || !profile.falloff_smooth.is_finite()
+                || profile.falloff_smooth < 0.
+            {
+                return Err("invalid lamp range".into());
+            }
+            if let LightShape::Rect {
+                ref mut u,
+                ref mut v,
+                n,
+                ..
+            } = light.shape
+            {
+                if let Some(x) = profile.axis {
+                    let tangent = sub(x, scale(n, dot(x, n)));
+                    if !len(tangent).is_finite() || len(tangent) < 1e-6 {
+                        return Err("invalid area light axis".into());
+                    }
+                    *u = normalize(tangent);
+                    *v = normalize(cross(neg(n), *u));
+                }
+            }
+            buffers.falloff.push([
+                if profile.smootherstep {
+                    -profile.reach
+                } else {
+                    profile.reach
+                },
+                profile.falloff_smooth,
+            ]);
+        }
+        if !clip_start.is_finite() || clip_start < 0. {
+            return Err("invalid clip plane".into());
+        }
+        buffers.film = [shift[0], shift[1], clip_start];
+        let camera = crate::metal_pt::Camera {
+            eye: cam.eye,
+            fwd: cam.fwd,
+            right: cam.right,
+            up: cam.up,
+            half_w: cam.half_w,
+            half_h: cam.half_h,
+            aperture,
+            focus,
+        };
+        Ok(Self {
+            scene,
+            opts: opts.clone(),
+            ctx,
+            camera,
+            buffers,
+        })
+    }
+
+    /// Incoming-normal translucent mix and monochrome corner overlays on
+    /// captured UV charts. The overlay factor occupies the second UV set.
+    pub fn with_surface_inputs(
+        mut self,
+        mixes: &std::collections::BTreeMap<String, [f32; 4]>,
+        overlay: &std::collections::BTreeSet<String>,
+    ) -> Result<Self, String> {
+        self.buffers.translucent.clear();
+        self.buffers.overlay.clear();
+        for (i, mi) in self.ctx.mats.iter().enumerate() {
+            if overlay.contains(&mi.m.name) {
+                self.buffers.overlay.push(i);
+            }
+            if let Some(&tint) = mixes.get(&mi.m.name) {
+                if mi.has_proc
+                    || mi.m.transmission > 0.
+                    || mi.m.clearcoat > 0.
+                    || mi.m.metallic > 0.
+                    || !tint.iter().all(|x| x.is_finite() && *x >= 0.)
+                    || tint[3] > 1.
+                {
+                    return Err("invalid translucent mix".into());
+                }
+                self.buffers.translucent.push((i, tint));
+            }
+        }
+        Ok(self)
+    }
+
+    /// Bit zero marks a finite backface emitter, bits one and two
+    /// enable camera visibility and shadow blocking respectively.
+    pub fn with_sky_cards(mut self, visibility: &[u32]) -> Result<Self, String> {
+        if !visibility.is_empty()
+            && (visibility.len() != self.buffers.portals.len() || visibility.iter().any(|v| v & 1 == 0 || *v > 7))
+        {
+            return Err("invalid finite sky visibility".into());
+        }
+        self.buffers.card_visibility = visibility.to_vec();
+        Ok(self)
+    }
+
+    /// Constant Principled sheen (linear tint, weight, roughness) on plain
+    /// dielectrics, plus optional baked Specular IOR Level textures.
+    pub fn with_fabric(
+        mut self,
+        layers: &std::collections::BTreeMap<String, [f32; 5]>,
+        levels: &std::collections::BTreeMap<String, neoblender_ir::ImageMap>,
+    ) -> Result<Self, String> {
+        self.buffers.sheen.clear();
+        self.buffers.spec_levels.clear();
+        self.buffers.reset_maps();
+        for (i, mi) in self.ctx.mats.iter().enumerate() {
+            if let Some(&layer) = layers.get(&mi.m.name) {
+                if mi.has_proc
+                    || mi.m.transmission > 0.
+                    || mi.m.metallic > 0.
+                    || mi.m.clearcoat > 0.
+                    || !layer.iter().all(|x| x.is_finite() && *x >= 0.)
+                    || layer[3] > 1.
+                    || layer[4] > 1.
+                {
+                    return Err(format!("invalid or incompatible sheen on {}", mi.m.name));
+                }
+                self.buffers.sheen.push((i, layer));
+            }
+            if let Some(map) = levels.get(&mi.m.name) {
+                let level = crate::textures::LoadedMap::load(map)
+                    .ok_or_else(|| format!("missing specular level on {}", mi.m.name))?;
+                self.buffers.spec_levels.insert(i, level);
+            }
+        }
+        Ok(self)
+    }
+
+    /// Attach an explicit approximation before tracing. Preserve the ordinary
+    /// renderer's exact material layout and behavior for all untagged surfaces.
+    pub fn with_scattering(
+        mut self,
+        profiles: &std::collections::BTreeMap<String, ScatterProfile>,
+    ) -> Result<Self, String> {
+        self.buffers.scatter.clear();
+        for (i, mi) in self.ctx.mats.iter().enumerate() {
+            if let Some(&profile) = profiles.get(&mi.m.name) {
+                if mi.has_proc || mi.m.transmission > 0. || mi.m.metallic > 0. {
+                    return Err("scattering requires a nonprocedural dielectric".into());
+                }
+                let (ScatterProfile::RandomWalk { radius, weight } | ScatterProfile::RefractiveWalk { radius, weight }) =
+                    profile;
+                if !(0.0..=1.).contains(&weight) || radius.iter().any(|x| !x.is_finite() || *x < 0.) {
+                    return Err("invalid scattering profile".into());
+                }
+                self.buffers.scatter.push((i, profile));
+            }
+        }
+        Ok(self)
+    }
+
+    /// Add an opaque set of round linear fibers. Each strand has the same
+    /// number of world-space control points (xyz, radius) and one root UV.
+    /// Roughness is [radial roughness, variation].
+    /// The second Metal AS slot must be free. No triangle proxy is needed.
+    pub fn with_curves(
+        self,
+        name: &str,
+        roughness: [f32; 2],
+        points: Vec<[f32; 4]>,
+        roots: Vec<[f32; 2]>,
+    ) -> Result<Self, String> {
+        self.with_curve_shape(name, roughness, points, roots, false)
+    }
+
+    /// Use ray-facing ribbons for Blender's RIBBONS shape. Keep the same
+    /// physical radii and the Chiang closure for either intersection model.
+    pub fn with_curve_shape(
+        mut self,
+        name: &str,
+        roughness: [f32; 2],
+        points: Vec<[f32; 4]>,
+        roots: Vec<[f32; 2]>,
+        ribbons: bool,
+    ) -> Result<Self, String> {
+        if roughness.iter().any(|x| !(0.0..=1.).contains(x))
+            || self.buffers.curves.is_some()
+            || roots.is_empty()
+            || points.len() > u32::MAX as usize
+            || points.len() % roots.len() != 0
+            || points.len() / roots.len() < 2
+            || roots.iter().flatten().any(|v| !v.is_finite())
+            || points.iter().any(|v| v[3] < 0. || !v.iter().all(|f| f.is_finite()))
+        {
+            return Err("invalid curve geometry".into());
+        }
+        if self.ctx.tris.is_empty()
+            || self
+                .ctx
+                .mats
+                .iter()
+                .any(|m| m.transparency > 0. || m.maps.as_ref().is_some_and(|a| a.has_alpha()))
+        {
+            return Err("curves require an opaque triangle scene".into());
+        }
+        let m = self.scene.materials.get(name).ok_or("missing curve material")?.clone();
+        if m.alpha != 1.
+            || m.emission_strength > 0. && m.emission != [0.; 3]
+            || !matches!(m.procedural, ProceduralTex::None)
+        {
+            return Err("requires opaque non-emitting fibers".into());
+        }
+        let index = self.ctx.mats.len();
+        self.ctx.mats.push(MatInfo {
+            maps: m.maps.as_ref().map(LoadedMaps::load),
+            m,
+            emission: [0.; 3],
+            transparency: 0.,
+            bump: None,
+            has_proc: false,
+        });
+        self.buffers.attach_curves(crate::metal_pt::CurveSet {
+            ribbons,
+            material: index as u32,
+            roughness,
+            points,
+            roots,
+        });
+
+        Ok(self)
+    }
+
+    /// Evaluate a spatial field at the actual intersection, including on meshes with no UVs.
+    pub fn with_voronoi(mut self, fields: &std::collections::BTreeMap<String, VoronoiSurface>) -> Result<Self, String> {
+        self.buffers.voronoi.clear();
+        for (index, mi) in self.ctx.mats.iter().enumerate() {
+            let Some(v) = fields.get(&mi.m.name) else { continue };
+            let [x, y, z] = v.world_to_local;
+            let rows = [
+                x,
+                y,
+                z,
+                [v.scale, v.bump_strength, v.signed_distance, v.fresnel[0]],
+                [v.roughness[0], v.roughness[1], v.coat_roughness[0], v.coat_roughness[1]],
+                [v.fresnel[1], 0., 0., 0.],
+            ];
+            if mi.has_proc || rows.iter().flatten().any(|x| !x.is_finite()) {
+                return Err("invalid or conflicting Voronoi field".into());
+            }
+            self.buffers.voronoi.push((index, rows));
+        }
+        Ok(self)
+    }
+
+    /// For subpixel displacement the averaged normal can approach zero.
+    /// Treat the first moment of an isotropic chart as a cone inclination.
+    /// Keep ordinary coherent maps, including seams and macro normals, intact.
+    pub fn with_filtered_bump(mut self, names: &std::collections::BTreeSet<String>) -> Self {
+        self.buffers.filtered.clear();
+        for (i, mi) in self.ctx.mats.iter().enumerate() {
+            if !names.contains(&mi.m.name) || mi.has_proc || mi.m.transmission > 0. || mi.m.metallic > 0. {
+                continue;
+            }
+            if let Some(normal) = mi.maps.as_ref().and_then(|m| m.normal.as_ref()) {
+                let [x, y, z] = normal.normal_moment();
+                if z < 0.5 && x * x + y * y < 0.01 {
+                    self.buffers.filtered.push((i, z.clamp(0., 1.)));
+                }
+            }
+        }
+        self
+    }
+
+    /// Plain Blender Glossy has a constant tint at grazing angles.
+    pub fn with_glossy(mut self, names: &std::collections::BTreeSet<String>) -> Self {
+        self.buffers.glossy = self
+            .ctx
+            .mats
+            .iter()
+            .enumerate()
+            .filter_map(|(i, m)| names.contains(&m.m.name).then_some(i))
+            .collect();
+        self
+    }
+
+    /// Set the reconstruction profile independently of the filter width.
+    pub fn with_pixel_filter(mut self, filter: StillFilter) -> Self {
+        self.buffers.filter = filter;
+        self
+    }
+
+    /// Use the evaluated scene's path limits. Transparent surfaces tagged
+    /// here participate in camera and glossy rays only, e.g. window reflections.
+    pub fn with_limits(
+        mut self,
+        limits: StillLimits,
+        camera_glossy: &std::collections::BTreeSet<String>,
+    ) -> Result<Self, String> {
+        if !limits.filter_scale.is_finite()
+            || limits.filter_scale <= 0.
+            || limits
+                .clamp
+                .into_iter()
+                .chain([limits.blur_glossy, limits.ao_distance])
+                .any(|x| !x.is_finite() || x < 0.)
+        {
+            return Err("invalid path settings".into());
+        }
+        self.buffers.limits = Some(limits);
+        self.buffers.camera_glossy.clear();
+        for (i, mi) in self.ctx.mats.iter().enumerate() {
+            if camera_glossy.contains(&mi.m.name) {
+                if mi.transparency <= 0. {
+                    return Err("selective pane requires alpha transparency".into());
+                }
+                self.buffers.camera_glossy.push(i);
+            }
+        }
+        Ok(self)
+    }
+
+    /// Importance sample the environment through openings. Each rectangle
+    /// contains a center and two orthogonal full-length edge vectors.
+    pub fn with_windows(mut self, portals: &[[[f32; 3]; 3]], camera_hdr: Option<&str>) -> Result<Self, String> {
+        if self.buffers.limits.is_none() || portals.len() > 16 {
+            return Err("window sampling needs explicit still settings and at most 16 portals".into());
+        }
+        for &[p, u, v] in portals {
+            if !p.into_iter().chain(u).chain(v).all(f32::is_finite)
+                || len(u) < 1.0e-6
+                || len(v) < 1.0e-6
+                || dot(normalize(u), normalize(v)).abs() > 1.0e-4
+            {
+                return Err("degenerate window".into());
+            }
+        }
+        self.buffers.card_visibility.clear();
+        self.buffers.portals = portals.to_vec();
+        // Solid worlds ordinarily have no NEE entry. Give the portal estimator
+        // a selectable slot, including a normalized large-light-count fallback.
+        let ls = &mut self.ctx.lights;
+        if !portals.is_empty() && ls.env_entry.is_none() && self.ctx.env.solid.is_some() && !self.ctx.env.is_black() {
+            let index = ls.sel_pdf.len();
+            ls.env_entry = Some(index);
+            ls.env_irrad = self.ctx.env.power() * 0.25 * ENV_LOCAL_WEIGHT_SCALE;
+            let fraction = if index == 0 { 1. } else { 0.5 };
+            for v in &mut ls.sel_pdf {
+                *v *= 1. - fraction;
+            }
+            for v in &mut ls.sel_cdf {
+                *v *= 1. - fraction;
+            }
+            ls.sel_pdf.push(fraction);
+            ls.sel_cdf.push(1.);
+        }
+        if let Some(path) = camera_hdr {
+            let bg = self.ctx.env.solid.ok_or("camera HDR requires solid illumination")?;
+            let mut config = self.scene.environment.clone();
+            config.hdri_path = Some(path.into());
+            config.strength = 1.;
+            let mut pano = crate::envmap::EnvMap::from_environment(&config);
+            if pano.solid.is_some() || pano.width < 2 {
+                return Err("camera panorama could not be loaded".into());
+            }
+            // The existing solid environment still drives all light choices.
+            pano.solid = Some(scale(bg, self.ctx.env.strength));
+            pano.total = self.ctx.env.total;
+            self.ctx.env = std::sync::Arc::new(pano);
+        }
+        Ok(self)
+    }
+
+    pub fn render(&mut self, samples: u32, seed: u64, denoise: bool) -> Result<(ImageBuffer, PathTraceStats), String> {
+        let start = Instant::now();
+        let opts = PathTraceOptions {
+            samples,
+            seed,
+            denoise,
+            ..self.opts.clone()
+        };
+        let win = Window::full(opts.width.max(1), opts.height.max(1));
+        let spp = samples.max(1);
+        let denoise = denoise && win.w >= 4 && win.h >= 4 && !denoise_disabled_by_env();
+        // The preview network tends to erase detail on paths that travel
+        // through multiple fibers or scatter beneath the first surface.
+        let transmissive = self.buffers.curves.is_some()
+            || !self.buffers.scatter.is_empty()
+            || self.ctx.mats.iter().any(|m| m.m.transmission > 1e-4);
+        let nn = denoise && pick_denoiser(true, spp, win.film_npx(), transmissive) == Denoiser::MetalNn;
+        let g = crate::metal_pt::render(
+            &self.ctx,
+            &self.camera,
+            win,
+            spp,
+            seed as u32 ^ (seed >> 32) as u32,
+            nn,
+            opts.denoise_scale,
+            crate::adaptive::Adaptive::for_still(spp, denoise),
+            None,
+            Some(&mut self.buffers),
+        )?;
+        let pre = g.denoised.map(|hdr| PreDenoised {
+            hdr,
+            ms: g.denoise_ms,
+            scale: g.denoise_scale,
+        });
+        let trace = start.elapsed().as_secs_f64() * 1000. - g.denoise_ms;
+        let result = finish_render(
+            &opts,
+            win,
+            spp,
+            g.color,
+            g.albedo,
+            g.normal,
+            pre,
+            trace,
+            "metal",
+            transmissive,
+            self.scene.environment.bloom.as_ref(),
+            None,
+        );
+        Ok(apply_still_look(self.scene, &opts, result))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use neoblender_ir::{Camera, EnvPreset, ImageMap, MaterialMaps, SceneObject, TriMesh};
+
+    #[test]
+    #[ignore = "run via bench/core/quiet.py on a Metal device"]
+    fn prepared_textures_survive_eviction_and_clip_only_primary_rays() {
+        let mut scene = Scene::new();
+        scene.environment.preset = EnvPreset::Solid;
+        scene.environment.strength = 0.;
+        scene.cameras = vec![Camera {
+            position: [0., 0., 0.],
+            target: [0., 0., -1.],
+            up: [0., 1., 0.],
+            ..Default::default()
+        }];
+        for (name, depth, rgba) in [("red", -1., vec![255, 0, 0, 255]), ("green", -3., vec![0, 255, 0, 255])] {
+            let id = name.to_string();
+            let path = format!("mem:prepared-{id}");
+            crate::register_image(&path, 1, 1, rgba).unwrap();
+            let mut mat = Material::default();
+            mat.name = name.to_string();
+            mat.emission = [1.; 3];
+            mat.emission_strength = 1.;
+            mat.ior = 1.;
+            mat.base_color = [0.; 3];
+            mat.maps = Some(MaterialMaps {
+                emissive: Some(ImageMap {
+                    path,
+                    transform: [1., 0., 0., 0., 1., 0., 0., 0., 1.],
+                    wrap_s: 1000,
+                    wrap_t: 1000,
+                    srgb: true,
+                    flip_y: false,
+                    channel: 0,
+                    uv_set: 0,
+                    nearest: false,
+                }),
+                ..Default::default()
+            });
+            scene.materials.insert(id.clone(), mat);
+            scene.meshes.insert(
+                id.clone(),
+                TriMesh::new(
+                    vec![[-10., -10., depth], [10., -10., depth], [0., 10., depth]],
+                    vec![[0, 1, 2]],
+                ),
+            );
+            scene.objects.insert(
+                id.clone(),
+                SceneObject {
+                    id: id.clone(),
+                    mesh_id: id.clone(),
+                    material_id: id,
+                    transform: Default::default(),
+                    parent: None,
+                    rig_attach: None,
+                    visible: true,
+                    collection: "test".into(),
+                    tags: vec![],
+                },
+            );
+        }
+        let ev = EvaluatedFrame::default();
+        let opts = PathTraceOptions {
+            width: 16,
+            view: crate::ViewTransform::Standard,
+            height: 16,
+            samples: 2,
+            device: RenderDevice::Gpu,
+            denoise: false,
+            ..Default::default()
+        };
+        let mut front = PreparedMetalStill::new(&scene, &ev, &opts, [0.; 2], 0., &[]).unwrap();
+        let mut back = PreparedMetalStill::new(&scene, &ev, &opts, [0.; 2], 2., &[]).unwrap();
+        let regular = crate::render_pathtrace_gpu_only(&scene, &ev, &opts).unwrap().0;
+        let red = front.render(2, opts.seed, false).unwrap().0;
+        assert_eq!(red.rgba, regular.rgba);
+        assert!(red.rgba[0] > 100 && red.rgba[1] < 5);
+        // A top layer attenuates emission even with zero environment.
+        // With zero weight, the original textured frame must be recovered.
+        let mut cloth = PreparedMetalStill::new(&scene, &ev, &opts, [0.; 2], 0., &[]).unwrap();
+        let mut layers = std::collections::BTreeMap::from([("red".to_string(), [1.; 5])]);
+        cloth = cloth.with_fabric(&layers, &Default::default()).unwrap();
+        let attenuated = cloth.render(2, opts.seed, false).unwrap().0;
+        assert!(attenuated.rgba[0] > 0 && attenuated.rgba[0] < red.rgba[0]);
+        layers.get_mut("red").unwrap()[3] = 0.;
+        cloth = cloth.with_fabric(&layers, &Default::default()).unwrap();
+        assert_eq!(cloth.render(2, opts.seed, false).unwrap().0.rgba, red.rgba);
+        layers.get_mut("red").unwrap()[4] = f32::NAN;
+        assert!(cloth.with_fabric(&layers, &Default::default()).is_err());
+        let green = back.render(2, opts.seed, false).unwrap().0;
+        assert!(green.rgba[1] > 100 && green.rgba[0] < 5);
+        // This emitter sums to 1 in RGB. The custom direct clamp bounds
+        // that sum to 3 * .01, while the unmodified renderer remains red.
+        let limits = StillLimits {
+            bounces: [2, 3, 6],
+            clamp: [0.01, 3.0],
+            blur_glossy: 1.2,
+            filter_scale: 1.,
+            ao_bounces: 0,
+            ao_distance: 0.,
+        };
+        let mut capped = PreparedMetalStill::new(&scene, &ev, &opts, [0.; 2], 0., &[])
+            .unwrap()
+            .with_limits(limits, &Default::default())
+            .unwrap();
+        let dim = capped.render(2, opts.seed, false).unwrap().0;
+        assert!(dim.rgba[0] > 0 && dim.rgba[0] < 80 && dim.rgba[1] < 5);
+        assert!(capped
+            .with_scattering(&std::collections::BTreeMap::from([(
+                "red".into(),
+                ScatterProfile::RandomWalk {
+                    radius: [-1.; 3],
+                    weight: 1.
+                }
+            )]))
+            .is_err());
+        // Changing only the radius or control points must invalidate the
+        // curve AS even if the underlying triangles and their materials match.
+        let mut hair_scene = scene.clone();
+        let mut pigment = Material::default();
+        pigment.name = "fiber".into();
+        pigment.base_color = [0.; 3];
+        hair_scene.materials.insert("fiber".into(), pigment);
+        let curves = |x: f32, r: f32| {
+            PreparedMetalStill::new(&hair_scene, &ev, &opts, [0.; 2], 0., &[])
+                .unwrap()
+                .with_curves(
+                    "fiber",
+                    [0.5, 0.],
+                    vec![[x, -1., -0.5, r], [x, 1., -0.5, r]],
+                    vec![[0.; 2]],
+                )
+        };
+        assert!(curves(0., -1.).is_err());
+        let mut opaque = curves(0., 0.1).unwrap();
+        let occluded = opaque.render(2, opts.seed, false).unwrap().0;
+        let center = 4 * (8 * 16 + 8);
+        assert!(occluded.rgba[center] < red.rgba[center]);
+        let mut ribbons = PreparedMetalStill::new(&hair_scene, &ev, &opts, [0.; 2], 0., &[])
+            .unwrap()
+            .with_curve_shape(
+                "fiber",
+                [0.5, 0.],
+                vec![[0., -1., -0.5, 0.1], [0., 1., -0.5, 0.1]],
+                vec![[0.; 2]],
+                true,
+            )
+            .unwrap()
+            .with_pixel_filter(StillFilter::Gaussian)
+            .with_limits(limits, &Default::default())
+            .unwrap();
+        let strip = ribbons.render(2, opts.seed, false).unwrap().0;
+        assert!(strip.rgba[center] < dim.rgba[center]);
+        let clear = curves(3., 0.1).unwrap().render(2, opts.seed, false).unwrap().0;
+        assert_eq!(clear.rgba, red.rgba);
+        assert_eq!(occluded.rgba, opaque.render(2, opts.seed, false).unwrap().0.rgba);
+        let mut other = scene.clone();
+        other.objects.remove("red");
+        let _ = crate::render_pathtrace_gpu_only(&other, &ev, &opts).unwrap();
+        assert_eq!(red.rgba, front.render(2, opts.seed, false).unwrap().0.rgba);
+    }
+}

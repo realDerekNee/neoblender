@@ -3553,6 +3553,11 @@ fn apply_still_look(
     (img, stats)
 }
 
+#[cfg(target_os = "macos")]
+mod prepared;
+#[cfg(target_os = "macos")]
+pub use prepared::{AreaProfile, PreparedMetalStill, ScatterProfile, StillFilter, StillLimits, VoronoiSurface};
+
 fn prepare_still(
     scene: &Scene,
     frame: &EvaluatedFrame,
@@ -3781,7 +3786,7 @@ fn try_trace(
             focus,
         };
         let nn = denoise && pick_denoiser(true, spp, win.film_npx(), transmissive) == Denoiser::MetalNn;
-        match crate::metal_pt::render(&ctx, &cam, win, spp, seed, nn, opts.denoise_scale, adaptive, None) {
+        match crate::metal_pt::render(&ctx, &cam, win, spp, seed, nn, opts.denoise_scale, adaptive, None, None) {
             Ok(g) => {
                 pre_denoised = g.denoised.map(|v| PreDenoised {
                     hdr: v,
@@ -5025,6 +5030,7 @@ pub(crate) fn capture_hdr(
         opts.denoise_scale,
         adaptive,
         Some(&plan),
+        None,
     )?;
     let pre = g.denoised.map(|hdr| PreDenoised {
         hdr,

@@ -210,6 +210,18 @@ pub(crate) struct LoadedMap {
     pub(crate) image: Arc<Image>,
 }
 impl LoadedMap {
+    /// First moment of a tangent-space normal chart before normalization.
+    /// For unresolved, isotropic bump only. Length encodes cancellation.
+    pub(crate) fn normal_moment(&self) -> [f32; 3] {
+        let mut sum = [0f64; 3];
+        for p in self.image.rgba.chunks_exact(4) {
+            for i in 0..3 {
+                sum[i] += 2. * linear(p[i], self.spec.srgb) as f64 - 1.;
+            }
+        }
+        sum.map(|v| (v / (self.image.rgba.len() / 4).max(1) as f64) as f32)
+    }
+
     pub(crate) fn load(spec: &ImageMap) -> Option<Self> {
         match load_image(&spec.path) {
             Ok(image) => Some(Self {

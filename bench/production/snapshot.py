@@ -1,0 +1,145 @@
+"""Reuse only verified, camera-independent scene inputs and the saved camera.
+
+Entries are small atomic manifests referencing the last capture directory.
+Only the evaluated input (never beauty, radiance, guides or times) is copied.
+Missing captures, modified dependencies, or damaged assets cause a rebuild.
+"""
+
+import hashlib
+import json
+import os
+import shutil
+import tempfile
+from pathlib import Path
+
+
+def digest(path):
+    with path.open("rb") as f:
+        return hashlib.file_digest(f, "sha256").hexdigest()
+
+
+def assets(path):
+    scene = json.loads((path / "scene.json").read_text())
+    count = scene["tiles"]
+    if not isinstance(count, int) or not 0 <= count <= 16384:
+        raise ValueError("invalid tile count")
+    names = ["scene.json", "dependencies.json", "audit.json", "geometry.bin"]
+    names.extend(f"map{i}.png" for i in range(count))
+    if scene.get("corner_overlay"):
+        names.append("overlay.bin")
+    if scene["curves"]:
+        names.append("curves.bin")
+    if scene["environment"].get("hdri_path"):
+        names.append("world.hdr")
+    if scene["environment"].get("camera_panorama"):
+        names.append("camera.hdr")
+    return names
+
+
+class Snapshot:
+    def __init__(self, root, source, height, blender):
+        self.root = root.resolve()
+        self.source = source.resolve()
+        self.blender = Path(blender)
+        self.height = height
+        self.version = self.signature()
+        self.index = self.root / (".capture-" + self.version + ".json")
+
+    def signature(self):
+        here = Path(__file__).resolve().parent
+        binary = self.blender.stat()
+        version = [
+            1,
+            str(self.blender),
+            binary.st_size,
+            binary.st_mtime_ns,
+            self.height,
+            str(self.source),
+            digest(self.source),
+        ]
+        for f in (
+            "capture.py",
+            "materials.py",
+            "config.py",
+            "run.py",
+            "snapshot.py",
+            "../../interop/web/portal.py",
+        ):
+            version.append(digest(here / f))
+        return hashlib.sha256(json.dumps(version).encode()).hexdigest()
+
+    def deps(self, folder):
+        paths = json.loads((folder / "dependencies.json").read_text())
+        result = {}
+        # Packed demos may reference the application's bundled brush libraries.
+        resources = self.blender.resolve().parent.parent / "Resources"
+        for raw in paths:
+            p = Path(raw)
+            if not p.is_absolute() or any(x in raw for x in ("<UDIM>", "#", "<UVTILE>")):
+                raise ValueError("untracked dependency pattern")
+            # Remember absence too, for example the missing IES file in Flat.
+            if not p.exists():
+                result[raw] = None
+            elif p.resolve().is_relative_to(self.source.parent) or (
+                self.blender.parent.name == "MacOS" and p.resolve().is_relative_to(resources)
+            ):
+                result[raw] = digest(p)
+            else:
+                raise ValueError("dependency outside the scene directory")
+        return result
+
+    def save(self, folder, stats):
+        if self.signature() != self.version or folder.resolve().parent != self.root:
+            return False
+        try:
+            deps = self.deps(folder)
+        except (OSError, ValueError):
+            return False
+        info = dict(
+            source=self.version,
+            directory=folder.name,
+            dependencies=deps,
+            summary={k: stats[k] for k in ("triangles", "curves", "materials", "lights", "tiles")},
+            assets={name: digest(folder / name) for name in assets(folder)},
+        )
+        with tempfile.NamedTemporaryFile(mode="w", dir=self.root, delete=False) as tmp:
+            json.dump(info, tmp, sort_keys=True)
+        os.replace(tmp.name, self.index)
+        return True
+
+    def restore(self, folder):
+        try:
+            manifest = json.loads(self.index.read_text())
+            src = (self.root / manifest["directory"]).resolve()
+            if (
+                src.parent != self.root
+                or manifest["source"] != self.version
+                or folder.resolve().parent != self.root
+                or src == folder.resolve()
+            ):
+                return
+            names = assets(src)
+            if set(names) != set(manifest["assets"]) or self.deps(src) != manifest["dependencies"]:
+                return
+            if folder.is_symlink() or any((folder / f).exists() or (folder / f).is_symlink() for f in names):
+                return
+            with tempfile.TemporaryDirectory(dir=folder) as name:
+                staging = Path(name)
+                for f in names:
+                    if (src / f).is_symlink():
+                        return
+                    shutil.copyfile(src / f, staging / f)
+                    if digest(staging / f) != manifest["assets"][f]:
+                        return
+                # No stale absolute path to the previous round's HDR.
+                scene = json.loads((staging / "scene.json").read_text())
+                if scene["environment"].get("hdri_path"):
+                    scene["environment"]["hdri_path"] = str(folder / "world.hdr")
+                    (staging / "scene.json").write_text(json.dumps(scene, indent=2))
+                if self.signature() != self.version or self.deps(staging) != manifest["dependencies"]:
+                    return
+                for f in names:
+                    os.replace(staging / f, folder / f)
+            return manifest["summary"]
+        except (OSError, ValueError, TypeError, KeyError, AttributeError):
+            return
