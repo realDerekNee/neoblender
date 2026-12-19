@@ -118,6 +118,7 @@ pub fn layer(
             LayerSettings {
                 crypto_depth: spec["crypto_depth"].as_u64().unwrap_or(0) as usize,
                 transparent: spec["film_transparent"] == true,
+                volume_bounces: spec["volume_bounces"].as_u64().unwrap_or(0).min(8) as u32,
                 assets,
                 instances,
                 ao_distance: spec["ao_distance"].as_f64().unwrap_or(0.) as f32,

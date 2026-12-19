@@ -20,6 +20,8 @@ pub struct LayerSettings {
     pub crypto_depth: usize,
     pub transparent: bool,
     pub ao_distance: f32,
+    /// Additional homogeneous medium events after the first sampled point.
+    pub volume_bounces: u32,
     /// Half-open ranges of mesh indices in the prepared scene.
     pub assets: Vec<[u32; 2]>,
     pub instances: Vec<LayerInstance>,
@@ -53,7 +55,12 @@ impl crate::lightmix::GroupPlan {
         if crypto_depth > 16 || links.iter().any(|&v| v > 32) {
             return Err("film depth or light link index out of range".into());
         }
-        let mut rows = vec![[transparent as u8 as f32, ao_distance, 0., 0.]];
+        let mut rows = vec![[
+            transparent as u8 as f32,
+            ao_distance,
+            0.,
+            settings.volume_bounces.min(8) as f32,
+        ]];
         for o in objects {
             if o.ids.iter().chain(&o.indices).any(|&id| id > 0xffffff) {
                 return Err("identity not representable in float32".into());
@@ -178,11 +185,12 @@ mod tests {
             crypto_depth: 6,
             transparent: true,
             ao_distance: 2.,
+            volume_bounces: 12,
             ..Default::default()
         };
         let p = crate::lightmix::GroupPlan::film(&[o], &[0, 32], &settings).unwrap();
         assert_eq!(p.names.len(), 39);
-        assert_eq!(p.film_rows[0], [1., 2., 0., 0.]);
+        assert_eq!(p.film_rows[0], [1., 2., 0., 8.]);
         assert_eq!(p.film_rows[1][3], 5.);
         assert_eq!(p.film_rows[2], [1., 32768., 0., 0.]);
         assert!(crate::lightmix::GroupPlan::film(&[o], &[33], &settings).is_err());

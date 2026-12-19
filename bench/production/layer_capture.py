@@ -67,6 +67,7 @@ class LayerCapture:
             else 0,
             view_layer=layer.name,
             film_transparent=scene.render.film_transparent,
+            volume_bounces=scene.cycles.volume_bounces,
             separate_catcher=layer.cycles.use_pass_shadow_catcher,
             ao_distance=(
                 getattr(getattr(scene.world, "light_settings", None), "distance", 10.0)

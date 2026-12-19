@@ -13,12 +13,13 @@ python3 -m unittest discover -s bench/layers
 python3 bench/layers/run.py target/layers.blend target/layers-smoke --height 108 --spp 64 --reference
 ```
 
-`run.py` 在每次实际捕获、追踪、基准渲染前获取共享锁，结束后释放。同一工作树的两次获取之间至少间隔 30 秒。不要再套外层锁。只读检查和离线评分不需要渲染锁。为单个工作树保留可用空间，渲染每层后可用 `--discard-geometry` 删除这次捕获的几何和纹理输入，保留原始浮点通道、描述和日志。默认读取项目的当前帧、当前场景、启用的所有图层和分辨率。缩小分辨率、样本预算和种子须与对照一致。
+`run.py` 在每次实际捕获、追踪、基准渲染前获取共享锁，结束后释放。同一工作树的两次获取之间至少间隔 30 秒。默认分阶段取锁。很短的单场景回归可以直接用同一工作树的 `bench/layers/lock.sh python3 bench/layers/run.py ...` 包住整组，入口会检查父进程是否同时持有本地和共享锁。只读检查和离线评分不需要渲染锁。为单个工作树保留可用空间，渲染每层后可用 `--discard-geometry` 删除这次捕获的几何和纹理输入，保留原始浮点通道、描述和日志。默认读取项目的当前帧、当前场景、启用的所有图层和分辨率。缩小分辨率、样本预算和种子须与对照一致。
 
 - `--inspect` 只输出图层、集合、通道、合成节点、连线及组内参数。把多个 `项目名=graph.json路径` 参数交给 `inventory.py --out frequency.csv`，按节点实例数排序。组按出现次数展开，忽略 Frame，关闭合成的工程记零。随机图只用于检查节点连接能否执行。
 - `--all-passes` 额外导出内部诊断通道。运动向量、AO 和 Cryptomatte 仍依赖项目开关。默认只写实际请求的通道及 Combined。
 - `--expand-instances` 用来比较少量重复几何的完全展开路径。大场景默认把同一求值物体的重复摆放写到 `instances.bin`，其余网格进入普通 BLAS。额外 TLAS 用于主光线、反弹和阴影。每个重复体共享首个材质与纹理坐标，重复体阴影按不透明几何处理，尚未对重复自发光物体建立独立直接采光分布。
 - 由 `effects.py` 和 `instanced.py` 分别在上面的 `target/layers.blend` 上生成遮罩与变换实例测试。用 `"$BLENDER" -b --factory-startup -Y --python-exit-code 2 target/layers.blend -P bench/layers/effects.py -- target/effects.blend`，实例测试同理。
+- `volume.py` 从空白场景生成体积专项，包含分开的均匀散射和发光盒。用 `"$BLENDER" -b --factory-startup -Y --python-exit-code 2 -P bench/layers/volume.py -- target/volume.blend` 生成后，以 128 spp、72 像素高运行对照。
 - 在原工程上运行 `-P bench/layers/census.py -- target/counts.json`，统计各个渲染依赖图，包括重复物体。在临时 RenderEngine 中只计数，不追踪光线。
 
 ## 分工和验证边界
@@ -27,8 +28,8 @@ python3 bench/layers/run.py target/layers.blend target/layers-smoke --height 108
 2. Rust 的 `PreparedMetalStill::render_layer` 输出固定采样、未降噪的线性 NBF2。每个光照贡献在钳制后记录，直接光按 BSDF 分量拆分。首个采样保存深度、索引和刚体运动投影。Cryptomatte 先在 Metal 累积有限个 ID 与覆盖率，再在 EXR 写出时做哈希和 manifest。溢出量见 `layer-report.json`。物体和材质跟随几何块，独立于光源分组。
 3. `film.py` 解调颜色、展开通道并写 EXR。`composite.py` 用 NumPy、SciPy 和 Pillow 在 CPU 上计算预乘线性 RGBA。只请求通往活动输出的节点，遇到不支持的运算报错。没有调用 Blender 合成器求取新图像。当前入口不在公用 CLI、交互式视口或动画队列中。
 4. `--reference` 在新图像落盘之后另开 Cycles CPU 渲染，同样的图幅与采样预算，关闭自适应、降噪、序列编辑器与文件写出节点。保存原始多层 EXR、最终单图和配置。可单独运行 `python3 bench/layers/compare.py 输出/reference 输出/neo.exr`。省略第二个路径时只测同输入合成。支持 Blender 单部分及多部分 EXR。
-5. `Composite.native` 比较原生完整图链与 Blender 最终结果。`Composite.same-input` 只把 Cycles 各原始层给独立合成器，隔离合成误差。NRMSE 为线性通道 RMSE 除以参考 RMS，参考全黑时留空。单列 alpha、RGB、深度覆盖和相交前景。Cryptomatte 以权重和按位 ID 分开计分。相同编号种子不保证不同引擎的采样位置相同。比较图仅作观察，按 sRGB 显示，数字直接从浮点图算出。
+5. `Composite.native` 比较原生完整图链与 Blender 最终结果。`Composite.same-input` 只把 Cycles 各原始层给独立合成器，隔离合成误差。NRMSE 为线性通道 RMSE 除以参考 RMS，参考全黑时留空。单列 alpha、RGB、深度覆盖和相交前景。Cryptomatte 以权重和按位 ID 分开计分，另按 ID 校齐后计算每像素遮罩权重差绝对值之和。比较图从左至右为原生、Blender、全链路差异、相同输入的独立合成、合成差异。两张差异图在线性域放大 4 倍。`layers.png` 按启用顺序展示各层的 Combined、RGB 和 Alpha 差异。相同编号种子不保证不同引擎的采样位置相同。比较图仅作观察，按 sRGB 显示，数字直接从浮点图算出。
 
 ## 已知限制
 
-阴影捕捉采用直接光可见度估计，缺间接光和环境配对。灯光链接覆盖至多 32 个独立链接的解析灯，不含网格发光及阻挡者链接。体积继承当前材质线的单散射限制，尚无完整体积间接光。运动向量不含逐顶点变形。降噪特征分离、蒙版羽化、镜头色散和部分颜色运算仍是近似。旧粒子毛发、材质、光源形状、脚本驱动等差异须结合捕获日志和材质审计检查。未通过专项对照的工程不可用同输入分数替代。物理审查 R2 只覆盖共享静帧入口。
+阴影捕捉采用直接光可见度估计，缺间接光和环境配对。灯光链接覆盖至多 32 个独立链接的解析灯，不含网格发光及阻挡者链接。体积自发光计入 Emission。主光线上均匀介质的后续散射按工程的体积反弹预算最多再采 8 次，限于下一几何边界以内。尚无完整的表面和体积间接光互传、非均匀介质和嵌套介质栈。运动向量不含逐顶点变形。降噪特征分离、蒙版羽化、镜头色散和部分颜色运算仍是近似。旧粒子毛发、材质、光源形状、脚本驱动等差异须结合捕获日志和材质审计检查。未通过专项对照的工程不可用同输入分数替代。物理审查 R2 只覆盖共享静帧入口。

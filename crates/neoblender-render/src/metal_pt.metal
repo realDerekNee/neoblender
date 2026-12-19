@@ -3301,6 +3301,31 @@ inline float4 node_queries(thread const Accels &a,thread const Ctx &c,thread Sam
 }
 #endif
 
+#ifdef NB_NODES
+inline float3 medium_light(thread const Accels &accel, thread const Ctx &c, thread Sampler &s,
+                           NodeMedium med, float3 pv, float3 d, float3 w, float4 seed, float3 contrib) {
+    constant Params &P=*c.P;
+    if(P.env_entry < 0 && !finite_sky(c)){
+        float pdf;
+        float3 a=sample_hg(d,med.anisotropy,seed.x,seed.y,pdf);
+        float3 vis=shadow_tr(accel,c,pv,pv,a,INFINITY,0xffffffffu,MAX_TRANSPARENT);
+        contrib+=w*env_eval(c,a)*vis;
+    }
+    bool all=node_all_lights(c);
+    for(uint i=0;i<(all?P.n_sel:min(P.n_sel,1u));i++){
+        LightSample ls;
+        float4 u=next4(s,c.sobol);
+        bool ok=all?sample_emitter(c,pv,u,i,1.f,ls):sample_light(c,pv,u,ls,0.f,s,false,GuideLobe{float3(0),1.f,0.f});
+        if(ok && ls.pdf>0.f && maxc(ls.le)>0.f){
+            float maxT=isfinite(ls.dist)?ls.dist*(1.f-1.e-4f):INFINITY;
+            float3 vis=shadow_tr(accel,c,pv,pv,ls.dir,maxT,0xffffffffu,MAX_TRANSPARENT);
+            contrib+=w*vis*ls.le*(hg_phase(dot(d,ls.dir),med.anisotropy)/ls.pdf);
+        }
+    }
+    return contrib;
+}
+#endif
+
 inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread PathState &st, thread Sampler &s, float4 incident=float4(0)) {
     if (st.guard >= 64) return false;
     st.guard += 1;
@@ -3355,37 +3380,49 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
             NodeMedium med=node_medium(c.objinv+st.medium,st.camera_ray);
             float3 sigma=med.extinction,tr=exp(-sigma*t_geo);
             float3 integral=select((1.f-tr)/max(sigma,1.e-8f),float3(t_geo),sigma<1.e-6f);
-            float3 contrib=med.emission*integral;
-            // Analytic unscattered component and stratified single scattering.
-            // The light sampler handles the full emitter distribution, including
-            // environment lights. Visibility integrates the bounded shadow length.
+            float3 self_light=med.emission*integral;
+            float3 contrib=self_light, indirect=0.f;
+            // Integrate the unscattered ray analytically, independently of the
+            // finite-distance scatter estimator. This keeps opacity low variance.
             if(maxc(med.scattering)>0.f){
                 float4 seed=next4(s,c.sobol);
                 float rate=max(1.e-5f,avg3(sigma)),mass=1.f-exp(-rate*t_geo);
                 float t=-log(max(1.e-8f,1.f-seed.w*mass))/rate;
                 float3 pv=o+t*d;
                 float3 w=med.scattering*exp(-sigma*t)*mass/(rate*exp(-rate*t));
-                if(P.env_entry < 0 && !finite_sky(c)){
-                    float pdf;
-                    float3 a=sample_hg(d,med.anisotropy,seed.x,seed.y,pdf);
-                    float3 vis=shadow_tr(accel,c,pv,pv,a,INFINITY,0xffffffffu,MAX_TRANSPARENT);
-                    contrib+=w*env_eval(c,a)*vis;
-                }
-                bool all=node_all_lights(c);
-                for(uint i=0;i<(all?P.n_sel:min(P.n_sel,1u));i++){
-                    LightSample ls;
-                    float4 u=next4(s,c.sobol);
-                    bool ok=all?sample_emitter(c,pv,u,i,1.f,ls):sample_light(c,pv,u,ls,0.f,s,false,GuideLobe{float3(0),1.f,0.f});
-                    if(ok && ls.pdf>0.f && maxc(ls.le)>0.f){
-                        float maxT=isfinite(ls.dist)?ls.dist*(1.f-1.e-4f):INFINITY;
-                        float3 vis=shadow_tr(accel,c,pv,pv,ls.dir,maxT,0xffffffffu,MAX_TRANSPARENT);
-                        contrib+=w*vis*ls.le*(hg_phase(dot(d,ls.dir),med.anisotropy)/ls.pdf);
+                contrib=medium_light(accel,c,s,med,pv,d,w,seed,contrib);
+                if(layer_film(c) && st.camera_ray) {
+                    // A phase-sampled direction has phase/pdf = 1. Each new
+                    // distance is a truncated exponential on the segment before
+                    // the next boundary. Only homogeneous medium paths here.
+                    uint extra=min(P.max_bounce,uint(c.film_rows[0].w));
+                    float3 dir=d;
+                    for(uint event=0;event<extra;++event){
+                        float4 turn=next4(s,c.sobol);
+                        float pdf;
+                        dir=sample_hg(dir,med.anisotropy,turn.x,turn.y,pdf);
+                        HitG edge=beauty_hit(accel,c,pv,dir,0xffffffffu);
+                        if(!edge.hit || !(edge.t>0.f)) break;
+                        mass=1.f-exp(-rate*edge.t);
+                        t=-log(max(1.e-8f,1.f-turn.w*mass))/rate;
+                        if(!(mass>0.f) || t>=edge.t) break;
+                        pv+=t*dir;
+                        w*=med.scattering*exp(-sigma*t)*mass/(rate*exp(-rate*t));
+                        if(!all(isfinite(w)) || maxc(w)<=0.f) break;
+                        float4 env_draw=next4(s,c.sobol);
+                        indirect+=medium_light(accel,c,s,med,pv,dir,w,env_draw,0.f);
                     }
                 }
             }
             float3 volume=accumulate(c,0u,st.L,st.tp*contrib,int(st.bounce));
-            path_add(c,st,volume,8u,true);
-            if(layer_film(c) && st.camera_ray) plane(c,15).x+=avg3(st.tp*(1.f-tr));
+            if(layer_film(c) && st.camera_ray) {
+                float3 emission=volume*(self_light/max(contrib,1.e-30f));
+                plane(c,1).xyz+=emission;
+                plane(c,8).xyz+=volume-emission;
+                if(maxc(indirect)>0.f)
+                    plane(c,9).xyz+=accumulate(c,0u,st.L,st.tp*indirect,1);
+                plane(c,15).x+=avg3(st.tp*(1.f-tr));
+            } else path_add(c,st,volume,8u,true);
             st.tp*=tr;
         }
         if(!fiber && h.hit && (c.mats[c.tris[h.tri].mat].flags&16384u)){
