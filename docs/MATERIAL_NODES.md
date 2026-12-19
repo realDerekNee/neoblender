@@ -226,14 +226,25 @@ NB_PACK_IMAGES=1 NB_COMPRESS_GEOMETRY=1 python3 "$D/gallery.py" --ids 6 --max-vi
 NB_PACK_IMAGES=1 NB_COMPRESS_GEOMETRY=1 "$D/lock.sh" python3 "$D/demo_performance.py" target/perfmonster/monster/main.blend target/gallery/run/d006/view0 target/monster-timing4
 ```
 
-`gallery.py --inventory --max-views 1` opens the top-level scene of each
-archive without rendering. This only establishes file availability,
+`gallery.py --inventory --max-views 1` opens the first candidate in each
+archive without rendering. Prefer a non-library `main.blend`, then shallow
+non-library entries, with larger sizes first at equal depth. An archive
+may contain multiple shots. Check the actual selected name and SHA-256.
+This only establishes file availability,
 camera, object count and top-level node types. A record in the run
 directory takes precedence over preflight. Download index coverage,
 geometry export, a numeric result and passing the Cycles gate are
 distinct. Re-run failed entries using `--ids ... --retry` and an
 appropriate scratch budget. The catalogue is a list of direct downloads
 and does not enumerate subscription-only Blender Studio assets.
+
+When GPU access is busy, `gallery.py --references-only --max-views 1`
+prepares two untimed Cycles CPU images per entry. Resume with `--retry`
+in the same folder and with the same resolution, samples and view limit.
+Both raw planes and the matching blend digest and budget are required
+for reuse. Capture and Metal rendering share one lease per scene so
+the derived geometry is never held across another lock queue. The
+reference-only rows have no Neo score.
 
 ## Integrating the branch
 

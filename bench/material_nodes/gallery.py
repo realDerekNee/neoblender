@@ -3,6 +3,7 @@
 import argparse
 import hashlib
 import json
+import os
 import shutil
 import subprocess
 import tarfile
@@ -51,13 +52,34 @@ def archive(src, work):
                         save(f.name, f.size, file)
     if not entries:
         raise ValueError("no blend files")
-    roots = [p for _, p in entries if p.name == "main.blend" or p.stem == p.parent.name]
-    return roots or [
-        p for _, p in sorted(entries, reverse=True) if "assets" not in p.parts and "lib" not in p.parts
-    ]
+
+    # A prop in lib/props/<name>/<name>.blend must not outrank a top-level
+    # splash scene. Keep the other files visible in the archive inventory.
+    def priority(entry):
+        size, path = entry
+        relative = path.relative_to(work)
+        library = bool({"assets", "lib"} & set(relative.parts[:-1]))
+        return (
+            library,
+            path.name != "main.blend",
+            len(relative.parts),
+            -size,
+            str(relative),
+        )
+
+    return [path for _, path in sorted(entries, key=priority)]
 
 
-def attempt(entry, target, name, height=128, samples=64, max_views=None, inventory=False):
+def attempt(
+    entry,
+    target,
+    name,
+    height=128,
+    samples=64,
+    max_views=None,
+    inventory=False,
+    references=False,
+):
     source = entry["url"]
     if not source.startswith("https://download.blender.org/"):
         raise ValueError("unrecognized source")
@@ -118,12 +140,22 @@ def attempt(entry, target, name, height=128, samples=64, max_views=None, invento
                             "0",
                         ]
                         with (view / "inventory.log").open("w") as log:
-                            subprocess.run(cmd, stdout=log, stderr=subprocess.STDOUT, timeout=50, check=True)
+                            subprocess.run(
+                                cmd,
+                                stdout=log,
+                                stderr=subprocess.STDOUT,
+                                timeout=50,
+                                check=True,
+                            )
                         info = json.loads((view / "inventory.json").read_text())
                         row["camera"] = info["camera"]
                         row["objects"] = info["objects"]
                         continue
-                    demo.run(key, blend, d, height, samples)
+                    demo.run(key, blend, d, height, samples, references_only=references)
+                    if references:
+                        row["references_only"] = True
+                        (d / "status.json").write_text(json.dumps(status, indent=2))
+                        continue
                     images, (value, noise, alt, _) = render.score(d / key)
                     row.update(
                         error=value,
@@ -131,10 +163,24 @@ def attempt(entry, target, name, height=128, samples=64, max_views=None, invento
                         **assess(*images),
                         alternate=alt,
                     )
-                except Exception as e:
+                except (
+                    OSError,
+                    ValueError,
+                    RuntimeError,
+                    AssertionError,
+                    KeyError,
+                    subprocess.SubprocessError,
+                ) as e:
                     row["error_message"] = str(e)[-1000:]
                 (d / "status.json").write_text(json.dumps(status, indent=2))
-    except Exception as e:
+    except (
+        OSError,
+        ValueError,
+        RuntimeError,
+        zipfile.BadZipFile,
+        tarfile.TarError,
+        subprocess.SubprocessError,
+    ) as e:
         status["error_message"] = str(e)[-1000:]
     (d / "status.json").write_text(json.dumps(status, indent=2))
     print(
@@ -155,12 +201,17 @@ if __name__ == "__main__":
     parser.add_argument("--height", type=int, default=128)
     parser.add_argument("--samples", type=int, default=64)
     parser.add_argument("--max-views", type=int)
-    parser.add_argument("--inventory", action="store_true")
+    stage = parser.add_mutually_exclusive_group()
+    stage.add_argument("--inventory", action="store_true")
+    stage.add_argument("--references-only", action="store_true")
     args = parser.parse_args()
     if min(args.samples, args.height) <= 0:
         parser.error("invalid render budget")
     render.BINARY = args.binary
-    assert render.BINARY.is_file()
+    if args.references_only:
+        os.environ["NB_UNTIMED_CPU"] = "1"
+    if not args.references_only and not args.inventory:
+        assert render.BINARY.is_file()
     catalogue = json.loads(CATALOG.read_text())
     ROOT.mkdir(exist_ok=True)
     dest = ROOT / ("preflight" if args.inventory else args.folder)
@@ -170,4 +221,13 @@ if __name__ == "__main__":
             continue
         if args.inventory and (ROOT / "run" / name / "status.json").exists():
             continue
-        attempt(catalogue[index], dest, name, args.height, args.samples, args.max_views, args.inventory)
+        attempt(
+            catalogue[index],
+            dest,
+            name,
+            args.height,
+            args.samples,
+            args.max_views,
+            args.inventory,
+            args.references_only,
+        )

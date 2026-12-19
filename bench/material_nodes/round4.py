@@ -397,6 +397,7 @@ def gallery(out):
                 if (
                     (d / "neo-0.aov").exists()
                     and (d / "run.json").exists()
+                    and not f.get("references_only")
                     and (i in PRIMARY or "ratio" in f or f.get("error_message") == "")
                 ):
                     r, v = measure(d, name)
@@ -425,6 +426,8 @@ def gallery(out):
                         row.update(status="无活动相机")
                     elif info.get("inventory") and inventory:
                         row.update(status="已预检，未渲染")
+                    elif f.get("references_only"):
+                        row.update(status="已完成两张 Cycles CPU 参考图，待导出及 Metal 渲染", spp=info["samples"])
                     else:
                         state = failure(d, e)
                         if info.get("inventory") and state == "参考渲染超时":
