@@ -11,7 +11,9 @@ def specialize(src):
     if 'fn physics_reference()' in cpu:
         if not (shader.count('!NB_UNCLAMPED && s > CLAMP_INDIRECT') == 2
                 and shader.count('!NB_REF && blur_pdf') == 2
-                and shader.count('n_gloss > MAX_GLOSSY') == shader.count('!NB_REF && st.n_gloss') +
+                and shader.count('n_gloss > MAX_GLOSSY') +
+                    shader.count('n_gloss > (P.limits.w ? P.limits.y : MAX_GLOSSY)') ==
+                    shader.count('!NB_REF && st.n_gloss') +
                     shader.count('!NB_REF && n_gloss') == 2
                 and 'physics_reference()' in rust and 'physics_unclamped()' in rust):
             raise ValueError('Partial native settings detected; review profile mapping')
@@ -20,7 +22,10 @@ def specialize(src):
     # transport, or bug fixes from the audit branch may leak into a target.
     if shader.count('if (s > CLAMP_INDIRECT)') != 2 or shader.count('blur_pdf < 1.0f ?') != 2:
         raise ValueError('Unknown clamp or filter wiring, refusing silent fallback')
-    if not all(rust.count(k)==1 for k in ('if PRECOMPILED_LIB.is_empty()', '&NSString::from_str(SRC)')):
+    # Preserve the selected first-frame variant or expanded graph source.
+    loaders = [arg for arg in ('SRC', 'source.as_deref().unwrap_or(SRC)', 'src')
+               if rust.count('&NSString::from_str('+arg+')') == 1]
+    if len(loaders)!=1 or rust.count('if PRECOMPILED_LIB.is_empty()')!=1:
         raise ValueError('Unknown source loader')
     if 'PHYSICS_REFERENCE' in rust or 'NB_REF' in shader:
         raise ValueError('Review partial reference implementation')
@@ -28,9 +33,9 @@ def specialize(src):
     # This driver uses the shared still API, but disable its secondary clamp too.
     rust = rust.replace('if PRECOMPILED_LIB.is_empty()', '''if std::env::var_os("NB_PHYSICS_REFERENCE").is_some()
         || std::env::var_os("NB_PHYSICS_UNCLAMPED").is_some() || PRECOMPILED_LIB.is_empty()''')
-    rust = rust.replace('&NSString::from_str(SRC)', '''&NSString::from_str(&{
+    rust = rust.replace('&NSString::from_str('+loaders[0]+')', '''&NSString::from_str(&{
             let reference = std::env::var("NB_PHYSICS_REFERENCE").as_deref() == Ok("1");
-            let mut source = SRC.to_owned();
+            let mut source = '''+loaders[0]+'''.to_owned();
             if reference || std::env::var("NB_PHYSICS_UNCLAMPED").as_deref() == Ok("1") {
                 source = source.replace("if (s > CLAMP_INDIRECT)", "if (false)")
                     .replace("float limit = bounce>0 ? c.P->controls.y : c.P->controls.x;", "float limit = 0.f;")
