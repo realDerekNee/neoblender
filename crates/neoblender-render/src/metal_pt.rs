@@ -2631,7 +2631,10 @@ fn render_attempt(
     // Short replays only. A failed command identifies the individual dispatch
     // and bounce. Never use these serialized times as production results.
     let isolate_stages = use_wf && diagnostic.as_deref() == Some("stages");
-    let details = (isolate_stages || diagnostic.as_deref() == Some("1")).then(|| {
+    // Keep one command buffer per wavefront batch but request execution
+    // status per encoder. Unlike "stages", no CPU fence between bounces.
+    let stage_encoders = use_wf && !profile_passes && diagnostic.as_deref() == Some("encoders");
+    let details = (isolate_stages || stage_encoders || diagnostic.as_deref() == Some("1")).then(|| {
         let d = MTLCommandBufferDescriptor::new();
         d.setErrorOptions(MTLCommandBufferErrorOption::EncoderExecutionStatus);
         d
@@ -2745,7 +2748,7 @@ fn render_attempt(
                     .as_ref()
                     .map_or(&acc_a, |a| if packed { a.indices.as_ref().unwrap() } else { &a.active });
             s0 += params.sample_count;
-            let new_pass = || -> Result<_, String> {
+            let new_command = || -> Result<_, String> {
                 let cb = trace_command()?;
                 if core {
                     cb.setLabel(Some(&NSString::from_str(&format!(
@@ -2753,6 +2756,9 @@ fn render_attempt(
                         params.sample_start
                     ))));
                 }
+                Ok(cb)
+            };
+            let new_encoder = |cb: &ProtocolObject<dyn MTLCommandBuffer>| -> Result<_, String> {
                 let enc = cb.computeCommandEncoder().ok_or("compute encoder")?;
                 if details.is_some() {
                     enc.setLabel(cb.label().as_deref());
@@ -2763,30 +2769,38 @@ fn render_attempt(
                 for vb in vbufs {
                     enc.useResource_usage(ProtocolObject::from_ref(&**vb), MTLResourceUsage::Read);
                 }
-                Ok((cb, enc))
+                Ok(enc)
             };
-            let (mut cb, mut enc) = new_pass()?;
-            // Optional diagnostic: isolate dispatches into their own timestamped command buffers.
-            // This adds scheduling overhead, so never enable it for end-to-end benchmarks.
+            let mut cb = new_command()?;
+            let mut enc = new_encoder(&cb)?;
+            if dbg && stage_encoders && params.sample_start == progress.start {
+                eprintln!("nb: wavefront per-stage encoder diagnostics, {max_steps} steps per command");
+            }
+            // Both diagnostics change the schedule. Exclude them from timings.
             macro_rules! split_pass {
                 ($label:expr, $step:expr) => {
-                    if profile_passes || isolate_stages {
-                        if isolate_stages {
+                    if profile_passes || isolate_stages || stage_encoders {
+                        if isolate_stages || stage_encoders {
                             let stage = ["queues", "intersect", "shade", "shadow", "exact"][$label];
                             let label = NSString::from_str(&format!(
                                 "wf spp {}..{s0} lanes {lanes} step {} {stage}",
                                 params.sample_start, $step
                             ));
-                            cb.setLabel(Some(&label));
+                            if isolate_stages {
+                                cb.setLabel(Some(&label));
+                            }
                             enc.setLabel(Some(&label));
                         }
                         enc.endEncoding();
-                        cb.commit();
-                        passes.submitted(cb)?;
-                        if profile_passes {
-                            pass_labels.push($label);
+                        if !stage_encoders {
+                            cb.commit();
+                            passes.submitted(cb)?;
+                            if profile_passes {
+                                pass_labels.push($label);
+                            }
+                            cb = new_command()?;
                         }
-                        (cb, enc) = new_pass()?;
+                        enc = new_encoder(&cb)?;
                     }
                 };
             }
@@ -2980,9 +2994,11 @@ fn render_attempt(
             }
 
             // 4. wf_resolve
-            if isolate_stages {
+            if isolate_stages || stage_encoders {
                 let label = NSString::from_str(&format!("wf spp {}..{s0} lanes {lanes} resolve", params.sample_start));
-                cb.setLabel(Some(&label));
+                if isolate_stages {
+                    cb.setLabel(Some(&label));
+                }
                 enc.setLabel(Some(&label));
             }
             enc.setComputePipelineState(&wfc.resolve);

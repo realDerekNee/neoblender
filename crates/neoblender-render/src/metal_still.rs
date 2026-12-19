@@ -213,7 +213,10 @@ pub(super) fn run<T>(
         Err(e)
             if core
                 && first.transient.get()
-                && neoblender_ir::envvar::var("CORE_DIAGNOSTICS").as_deref() != Ok("stages") =>
+                && !matches!(
+                    neoblender_ir::envvar::var("CORE_DIAGNOSTICS").as_deref(),
+                    Ok("stages" | "encoders")
+                ) =>
         {
             e
         }
