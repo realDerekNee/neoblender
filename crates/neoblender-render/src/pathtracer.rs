@@ -1511,7 +1511,11 @@ fn build_closure(
             tint_t = mul(tint_t, m.nominal_transmittance());
         }
         let eta = if backfacing { 1.0 / ior } else { ior };
-        let em = glass_energy_multiplier(alpha0, mu, eta, tint_t);
+        let em = if eta == 1.0 {
+            [1.; 3]
+        } else {
+            glass_energy_multiplier(alpha0, mu, eta, tint_t)
+        };
         let refl = lerp(f0_from_ior(ior), 1.0, t.s_ior(alpha0, mu, ior.max(1.0 / ior)));
         let alb = refl + (1.0 - refl) * avg(tint_t);
         c.push(Lobe {
@@ -1646,6 +1650,11 @@ fn eval_lobe(l: &Lobe, wi: [f32; 3], wo: [f32; 3], geo_trans: bool) -> ([f32; 3]
                 return ([0.0; 3], 0.0);
             }
             let eta = l.eta;
+            // At equal indices the outgoing direction is independent of the facet.
+            // There is no continuous component for NEE or mixture evaluation.
+            if eta == 1.0 {
+                return ([0.; 3], 0.);
+            }
             let hu = if is_trans {
                 neg(add(scale(wo, eta), wi))
             } else {
@@ -1716,6 +1725,38 @@ enum Label {
     Diffuse,
     Glossy,
     Transmit,
+    StraightThrough,
+}
+
+#[test]
+fn physics_matched_glass_uses_discrete_mass() {
+    let n = [0., 0., 1.];
+    let wi = [0.6, 0., 0.8];
+    let mut c = Closure {
+        lobes: [EMPTY_LOBE; MAX_LOBES],
+        n: 0,
+        ng: n,
+        sw_sum: 0.,
+        emission: [0.; 3],
+    };
+    c.push(Lobe {
+        kind: LobeKind::Glass,
+        sw: 0.25,
+        weight: [0.25; 3],
+        tint_t: [1., 0.5, 0.],
+        ..EMPTY_LOBE
+    });
+    c.push(Lobe {
+        sw: 0.75,
+        weight: [0.75; 3],
+        ..EMPTY_LOBE
+    });
+    let (wo, f, mass, label) = sample_closure(&c, wi, [0.1; 4]).unwrap();
+    assert!(label == Label::StraightThrough);
+    assert_eq!(wo, neg(wi));
+    assert_eq!(mass, 0.25);
+    assert_eq!(f, [0.25, 0.125, 0.]);
+    assert_eq!(eval_closure(&c, wi, wo), ([0.; 3], 0.));
 }
 
 /// Sample the closure. Returns (wo, f*cos, pdf, label).
@@ -1735,6 +1776,16 @@ fn sample_closure(c: &Closure, wi: [f32; 3], u: [f32; 4]) -> Option<([f32; 3], [
         }
     }
     let l = &c.lobes[li];
+    if l.kind == LobeKind::Glass && l.eta == 1.0 {
+        // Only the lobe-selection mass enters throughput. H = -(wi + wo)
+        // would be zero, or dominated by normalization roundoff.
+        return Some((
+            neg(wi),
+            mul(l.weight, l.tint_t),
+            l.sw / c.sw_sum,
+            Label::StraightThrough,
+        ));
+    }
     let (t, b) = match l.aniso {
         Some((tan, _, _)) => tangent_frame(l.n, tan),
         None => make_frame(l.n),
@@ -3256,9 +3307,11 @@ fn trace_path<const SPLIT: bool>(
             break;
         };
         if SPLIT {
-            split.branch = split
-                .branch
-                .at_hit(camera_ray, mi.m.transmission > WEIGHT_CUTOFF, label == Label::Transmit);
+            split.branch = split.branch.at_hit(
+                camera_ray,
+                mi.m.transmission > WEIGHT_CUTOFF,
+                matches!(label, Label::Transmit | Label::StraightThrough),
+            );
         }
         tp = mul(tp, scale(f, 1.0 / pdf));
         if maxc(tp) <= 0.0 || !tp[0].is_finite() {
@@ -3281,15 +3334,19 @@ fn trace_path<const SPLIT: bool>(
                     terminate_next = true;
                 }
             }
-            Label::Transmit => {
+            Label::Transmit | Label::StraightThrough => {
                 n_trans += 1;
                 if n_trans > MAX_TRANSMISSION {
                     terminate_next = true;
                 }
             }
         }
-        mis_pdf = pdf;
-        min_ray_pdf = min_ray_pdf.min(pdf);
+        if label == Label::StraightThrough {
+            mis_pdf = 0.;
+        } else {
+            mis_pdf = pdf;
+            min_ray_pdf = min_ray_pdf.min(pdf);
+        }
         camera_ray = false;
         if contact_flag > 1.5
             && dot(tri.geo_n, wo) > 0.
