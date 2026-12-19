@@ -1,0 +1,6 @@
+{"denoiser": "none", "device": "metal", "name": "clearChannel", "seed": 17431, "spp": 16}
+{"denoiser": "none", "device": "metal", "name": "matched", "seed": 17431, "spp": 128}
+{"denoiser": "none", "device": "metal", "name": "meters1", "seed": 17431, "spp": 128}
+{"denoiser": "none", "device": "metal", "name": "meters2", "seed": 17431, "spp": 128}
+{"denoiser": "none", "device": "metal", "name": "millimeters1", "seed": 17431, "spp": 128}
+{"denoiser": "none", "device": "metal", "name": "millimeters2", "seed": 17431, "spp": 128}

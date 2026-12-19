@@ -24,8 +24,11 @@ targets = {r["scene"]: r for r in rows(13, "classic") if r["setting"] == "nb_aut
 fields = ("psnr", "ssim", "edge_db")
 
 
-def accepted(r):
+def accepted(r, stage=13, engine="cycles"):
     target = targets[r["scene"]]
+    if stage >= 33:
+        control = rows(49 if stage >= 49 else 26, "controls")
+        (target,) = [v for v in control if v["scene"] == r["scene"] and v["engine"] == engine]
     return all(float(r[k]) >= float(target[k]) for k in fields)
 
 
@@ -37,14 +40,14 @@ class ProductChecks(unittest.TestCase):
         self.assertTrue(set(range(13, 25)) <= set(stages))
         for stage in stages:
             for r in rows(stage, "measurements"):
-                self.assertEqual(accepted(r), r["passed"] == "True", (stage, r))
+                self.assertEqual(accepted(r, stage), r["passed"] == "True", (stage, r))
 
     def test_missed_seed_cannot_earn_a_speedup(self):
         for stage in stages:
             folder = base / f"round{stage}"
             if not (folder / "budget.csv").exists():
                 continue
-            controls = rows(26 if stage >= 26 else 13, "controls")
+            controls = rows(49 if stage >= 49 else (26 if stage >= 26 else 13), "controls")
             self.assertTrue(all(accepted(row) for row in controls))
             control = {(r["scene"], r["engine"]): float(r["ms"]) for r in controls}
             recipe = folder / "recipe.json"
@@ -62,7 +65,13 @@ class ProductChecks(unittest.TestCase):
                 self.assertEqual({int(r["seed"]) for r in data}, seeds)
                 t = median(float(r["ms"]) for r in data)
                 self.assertEqual(float(b["median_total_ms"]), t)
-                ok = sum(accepted(r) for r in data)
+                ok = sum(accepted(r, stage) for r in data)
+                if stage >= 33:
+                    self.assertEqual(int(b["classic_passed"]), sum(accepted(r, stage, "classic") for r in data))
+                    self.assertEqual(int(b["legacy_passed"]), sum(accepted(r) for r in data))
+                    for trial in data:
+                        for k in ("classic", "cycles"):
+                            self.assertEqual(bool(trial["vs_" + k]), accepted(trial, stage) and accepted(trial, stage, k))
                 self.assertEqual(int(b["passed"]), ok)
                 self.assertAlmostEqual(
                     float(b["both_10x_ms"]), min(control[s, "classic"], control[s, "cycles"]) / 10, places=4
@@ -70,7 +79,7 @@ class ProductChecks(unittest.TestCase):
                 for engine in ("classic", "cycles"):
                     value = b["vs_" + engine]
                     self.assertEqual(float(b[engine + "_ms"]), control[s, engine])
-                    if ok < len(data):
+                    if ok < len(data) or not all(accepted(r, stage, engine) for r in data):
                         self.assertEqual(value, "")
                     else:
                         self.assertEqual(float(value), round(control[s, engine] / t, 3))
@@ -88,17 +97,28 @@ class ProductChecks(unittest.TestCase):
             source = rows(i, "shared" if repeated else "speed")
             items = [v for v in source if v["scene"] == name and v["engine"] == "prototype"]
             self.assertEqual(len(items), int(r["seeds"]))
-            self.assertEqual(sum(map(accepted, items)), int(r["passed"]))
+            self.assertEqual(sum(map(accepted, items)), int(r["legacy_passed"]))
             ms = median(float(x["ms"]) for x in items)
             self.assertEqual(ms, float(r["ms"]))
             control = rows(26 if i >= 26 else 13, "controls")
+            def count(engine, control=control, name=name, items=items):
+                (goal,) = [v for v in control if v["engine"] == engine and v["scene"] == name]
+                return sum(all(float(u[k]) >= float(goal[k]) for k in fields) for u in items)
+            self.assertEqual(count("cycles"), int(r["passed"]))
+            self.assertEqual(count("classic"), int(r["classic_passed"]))
             for key in ("classic", "cycles"):
                 (c,) = [v for v in control if v["engine"] == key and v["scene"] == name]
                 self.assertEqual(float(c["ms"]), float(r[key + "_ms"]))
-                if all(map(accepted, items)):
+                if count("cycles") == count(key) == len(items):
                     self.assertAlmostEqual(float(r["vs_" + key]), float(c["ms"]) / ms, places=5)
                 else:
                     self.assertEqual(r["vs_" + key], "")
+
+    def test_reproduce_independent_physics_audit(self):
+        b = rows(36, "budget")
+        self.assertEqual(sum(int(v["legacy_passed"]) for v in b), 9)
+        self.assertEqual([int(v["passed"]) for v in b], [0, 0, 3])
+        self.assertEqual([int(v["classic_passed"]) for v in b], [2, 3, 0])
 
     def test_split_decisions_match_actual_camera_path_counts(self):
         for i in stages:
@@ -115,8 +135,10 @@ class ProductChecks(unittest.TestCase):
                     ("middle", "to_cap_pct"),
                 ):
                     stop = settings.get("mid" if field == "middle" else field, 0)
+                    if field == "middle" and a["scene"] != "perfume_glass":
+                        stop = settings.get("opaque_mid", stop)
                     if field in ("dim", "surround") and a["scene"] == "perfume_glass":
-                        stop = 0
+                        stop = 2 if field == "surround" and settings.get("stable") == 3 else 0
                     self.assertEqual(int(a.get(field) or 0), stop)
                     if stop:
                         self.assertGreater(stop, prev)

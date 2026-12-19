@@ -32,7 +32,10 @@ if (d / "recipe.json").exists():
         + " → ".join(str(recipe[k]) for k in ("dim", "surround", "pilot", "mid", "cap") if recipe.get(k))
         + " spp"
     )
-label(48, 55, "同画质单帧渲染", 42, white, True)
+    if recipe.get("stable") == 3 or recipe.get("opaque_mid"):
+        mode = f"中段判断    不透明 {recipe.get('opaque_mid', recipe['mid'])} spp    /    透射 {recipe['mid']} spp    /    上限 {recipe['cap']} spp"
+strict = int(stage[5:]) >= 33
+label(48, 55, "单帧渲染  /  计时 Cycles 档验收" if strict else "历史单帧渲染", 37, white, True)
 label(1488, 56, mode, 26, mint, True, "rm")
 label(
     48,
@@ -57,7 +60,8 @@ for index, (r, subject) in enumerate(zip(scores, ("手机", "香水", "音箱"))
         label(
             55,
             y + 176,
-            f"原路径  {float(r['classic_ms']) / float(r['median_total_ms']):.2f}×",
+            f"原路径  {float(r['classic_ms']) / float(r['median_total_ms']):.2f}×"
+            if r["vs_classic"] else "原路径未追平",
             22,
             dim,
         )
@@ -104,7 +108,8 @@ label(
 label(
     48,
     1081,
-    "两款引擎分别与自己的 8192 spp 参考图比较。全图 PSNR、SSIM 和细节区 PSNR 均达到原路径 128 spp 才计加速比。",
+    "各对自身 8192 spp 图。三项均追平计时 Cycles 档才计加速比。原路径一栏还要追平计时原路径档。"
+    if strict else "历史口径。全图 PSNR、SSIM 和细节区 PSNR 达到原路径 128 spp。",
     20,
     dim,
 )

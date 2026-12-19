@@ -19,10 +19,10 @@ def overview(stage):
         cyc, classic = old["cycles"], old["classic"]
         renders = records(d / (s + "_" + new["setting"] + ".jsonl"))
         winner = next(x["png"] for x in renders if x["spp"] == int(new["spp"]))
-        assert new["passed"] == "True"
+        status = "" if new["passed"] == "True" else "  未过线"
         files = [
             (base_path(classic), f"原路径   ·   {float(classic['ms']):.0f} ms"),
-            (winner, f"新内核   ·   {float(new['ms']):.0f} ms"),
+            (winner, f"新内核   ·   {float(new['ms']):.0f} ms{status}"),
             (data[s]["nbref"]["png"], "NeoBlender   ·   8192 spp 参考"),
             (base_path(cyc), f"Cycles   ·   {float(cyc['ms']):.0f} ms"),
             (data[s]["ref"]["png"], "Cycles   ·   8192 spp 参考"),
@@ -42,6 +42,8 @@ def overview(stage):
         seed = recipe["seeds"][0]
         assert all(r["setting"] == f"shared{seed}" for r in best.values())
         default = f"三款产品完整画幅   /   统一 {steps} spp   /   种子 {seed}"
+        if recipe.get("stable") == 3 or recipe.get("opaque_mid"):
+            default = f"三款产品完整画幅   /   中段不透明 {recipe.get('opaque_mid', recipe['mid'])} spp   /   透射 {recipe['mid']} spp   /   种子 {seed}"
     sheet(
         d / "overview.png",
         {

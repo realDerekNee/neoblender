@@ -4,7 +4,7 @@ import json
 import sys
 from statistics import median
 
-from product_score import best_baselines, controls, root, rows_of, subjects
+from product_score import best_baselines, controls, gate, root, rows_of, subjects
 from score import csvout, records
 
 d = root / sys.argv[2]
@@ -17,6 +17,11 @@ for s in subjects:
         expected = set(json.loads((d / "recipe.json").read_text())["seeds"])
     assert len(trials) == 3 and {int(r["seed"]) for r in trials} == expected
     target, base = best_baselines(s)
+    strict = int(d.name[5:]) >= 33
+    legacy = sum(gate(r, target) for r in trials)
+    matched = sum(gate(r, base["classic"]) for r in trials)
+    if strict:
+        target = base["cycles"]
     classic = float(base["classic"]["ms"])
     cycles = float(base["cycles"]["ms"])
     goal = min(classic, cycles) / 10
@@ -24,17 +29,19 @@ for s in subjects:
     trace = median(float(r["trace_ms"]) for r in trials)
     denoise = median(float(r["denoise_ms"]) for r in trials)
     passed = sum(r["passed"] == "True" for r in trials)
+    assert all((v["passed"] == "True") == gate(v, target) for v in trials)
     rows.append(
         {
             "scene": s,
             "trials": len(trials),
             "passed": passed,
+            **({"classic_passed": matched, "legacy_passed": legacy} if strict else {}),
             "classic_ms": classic,
             "cycles_ms": cycles,
             "median_total_ms": total,
             "median_trace_ms": trace,
             "median_denoise_ms": denoise,
-            "vs_classic": round(classic / total, 3) if passed == len(trials) else "",
+            "vs_classic": round(classic / total, 3) if passed == len(trials) and (not strict or matched == 3) else "",
             "vs_cycles": round(cycles / total, 3) if passed == len(trials) else "",
             "both_10x_ms": round(goal, 4),
             "ms_left_after_denoising": round(goal - denoise, 4),
@@ -69,7 +76,7 @@ for s in subjects:
                 "first_ms": round(current["first_ms"], 3),
                 "warm_ms": round(current["warm_ms"], 3),
                 "eval_ms": round(current["eval_ms"], 3),
-                "vs_classic_first": round(classic["first_ms"] / current["first_ms"], 3) if ok else "",
+                "vs_classic_first": round(classic["first_ms"] / current["first_ms"], 3) if ok and v["vs_classic"] else "",
                 "vs_cycles_first": round(cycles["first_ms"] / current["first_ms"], 3) if ok else "",
                 "passed": ok,
             }

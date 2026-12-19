@@ -32,6 +32,9 @@ def trial(stage, version, scene, name, pilot, refine, cap, roi, fixed, seed=42, 
     log = (dest / (label + ".log")).read_text().split("clear / flock")[-1]
     for text in ("region denoise failed", "preserving original", "Metal retry", "DISCARD"):
         assert text not in log
+    early = extra.get("NB_CORE_OPAQUE_REFINE", 0)
+    if early and "trans false" in log:
+        refine = min(early, refine)
     for stop in [pilot, refine]:
         if stop:
             assert log.count(f"/921600 after {stop}\n") == 4, (label, stop)

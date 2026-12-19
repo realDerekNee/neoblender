@@ -12,7 +12,8 @@ from score import csvout, pixels, records, sheet
 scene = "perfume_glass"
 seeds = (365, 2027, 7919)
 dest = root / "round36"
-target, _ = best_baselines(scene)
+_, controls = best_baselines(scene)
+target = controls["cycles"]
 data = json.loads((studio / "eq5/results.json").read_text())[scene]
 ref = Ref(data["nbref"]["png"])
 x = ref.x

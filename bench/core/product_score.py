@@ -157,6 +157,9 @@ def compare(stage, labels, title):
     pictures = []
     for scene in subjects:
         target, old = best_baselines(scene)
+        strict = int(stage.removeprefix("round")) >= 33
+        if strict:
+            target = old["cycles"]
         data = json.loads((studio / "eq5" / "results.json").read_text())[scene]
         ref = Ref(data["nbref"]["png"])
         mine = []
@@ -175,7 +178,8 @@ def compare(stage, labels, title):
         for label, x in [("target", target), *old.items(), ("prototype", best)]:
             ok = gate(x, target)
             ratios = {
-                f"vs_{key}": round(float(old[key]["ms"]) / float(x["ms"]), 4) if ok else ""
+                f"vs_{key}": round(float(old[key]["ms"]) / float(x["ms"]), 4)
+                if ok and (not strict or gate(x, old[key])) else ""
                 for key in ("classic", "cycles")
             }
             wins.append(dict(x, engine=label, passed=ok, **ratios))
@@ -197,7 +201,10 @@ def compare(stage, labels, title):
         print(scene, best)
     csvout(d / "measurements.csv", scores)
     csvout(d / "speed.csv", wins)
-    sheet(d / "compare.png", title, pictures, view="720p   /   1:1   /   PSNR 对各自 8192 spp")
+    view = "720p   /   1:1   /   PSNR 对各自 8192 spp"
+    if strict:
+        view += "   /   门槛取计时 Cycles 档"
+    sheet(d / "compare.png", title, pictures, view=view)
 
 
 def cost():

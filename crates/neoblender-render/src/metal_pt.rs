@@ -870,7 +870,7 @@ impl Drop for AnimAcc {
 struct AdaptiveGpu {
     early_span: bool,
     stable_glass: bool,
-    dim_stop: Option<u32>,
+    bright_glass: bool,
     indices: Option<Buffer>,
     half_sum: Buffer,
     active: Buffer,
@@ -889,7 +889,7 @@ impl AdaptiveGpu {
         Ok(Self {
             early_span: false,
             stable_glass: false,
-            dim_stop: None,
+            bright_glass: false,
             indices: compact.then(|| private(npx * 4)).transpose()?,
             half_sum: private(npx * 16)?,
             own: private(npx * 4)?,
@@ -911,14 +911,19 @@ impl AdaptiveGpu {
     ) -> Result<(Retained<ProtocolObject<dyn MTLCommandBuffer>>, usize), String> {
         let npx = p.width as usize * p.height as usize;
         unsafe {
-            let dim_only = self.dim_stop == Some(p.sample_start + p.sample_count);
-            let flags = u32::from(self.early_span) | (u32::from(dim_only) << 1) | (u32::from(self.stable_glass) << 2);
+            let flags =
+                u32::from(self.early_span) | (u32::from(self.stable_glass) << 2) | (u32::from(self.bright_glass) << 3);
             // Shared storage. The previous adaptive command has completed.
-            self.count
-                .contents()
-                .as_ptr()
-                .cast::<[u32; 4]>()
-                .write([0, 0, 0, flags]);
+            // Bright glass pixels can retire at the first decision. Keep
+            // their projected extent when protecting reflected pixels at
+            // the second. The adaptive mask belongs to this film only.
+            let counts = self.count.contents().as_ptr().cast::<[u32; 4]>();
+            let [_, left, right, _] = if self.bright_glass && p.sample_start + p.sample_count > p.adaptive_min_spp {
+                counts.read()
+            } else {
+                [0; 4]
+            };
+            counts.write([0, left, right, flags]);
         }
         let cb = g.queue.commandBuffer().ok_or("adaptive command buffer")?;
         let enc = cb.computeCommandEncoder().ok_or("adaptive encoder")?;
@@ -1031,11 +1036,12 @@ const MAX_RECT_ENTRIES: u32 = 8;
 struct ShadeSpec {
     fixed_lobes: bool,
     rect_entries: u32,
+    projected: bool,
 }
 
 impl ShadeSpec {
-    fn for_still(fixed_lobes: bool, specialize: bool, lights: &[LightG], entries: u32) -> Self {
-        let eligible = specialize
+    fn for_still(fixed_lobes: bool, rect: u8, lights: &[LightG], entries: u32) -> Self {
+        let eligible = matches!(rect, 1 | 2)
             && !lights.is_empty()
             && (1..=MAX_RECT_ENTRIES).contains(&entries)
             && lights.len() <= entries as usize
@@ -1043,11 +1049,17 @@ impl ShadeSpec {
         Self {
             fixed_lobes,
             rect_entries: if eligible { entries } else { 0 },
+            projected: eligible && rect == 2,
         }
     }
 
     fn cache_group(self) -> usize {
-        (self.fixed_lobes as usize) | ((self.rect_entries as usize) << 1)
+        let layout = if self.projected {
+            MAX_RECT_ENTRIES + self.rect_entries
+        } else {
+            self.rect_entries
+        };
+        (self.fixed_lobes as usize) | ((layout as usize) << 1)
     }
 }
 
@@ -1055,17 +1067,82 @@ impl ShadeSpec {
 fn small_area_light_specializations_keep_distinct_cache_slots() {
     let rect = LightG::default();
     let point = LightG { kind: 1, ..rect };
-    let slot = |l: &[LightG], n| ShadeSpec::for_still(true, true, l, n).rect_entries;
+    let slot = |l: &[LightG], n| ShadeSpec::for_still(true, 1, l, n).rect_entries;
     assert_eq!(slot(&[rect, rect], 4), 4); // plus mesh and environment
     assert_eq!(slot(&[rect, point], 2), 0);
     assert_eq!(slot(&[rect, rect], 1), 0);
     assert_eq!(slot(&[], 1), 0);
     assert_eq!(slot(&[rect], MAX_RECT_ENTRIES + 1), 0);
-    assert_eq!(ShadeSpec::for_still(true, false, &[rect], 1).rect_entries, 0);
+    assert_eq!(ShadeSpec::for_still(true, 0, &[rect], 1).rect_entries, 0);
     for n in 0..=MAX_RECT_ENTRIES {
         for fixed in [false, true] {
-            let spec = ShadeSpec::for_still(fixed, true, &[rect], n);
+            let spec = ShadeSpec::for_still(fixed, 1, &[rect], n);
             assert_eq!(spec.cache_group(), n as usize * 2 + usize::from(fixed));
+            let second = ShadeSpec::for_still(fixed, 2, &[rect], n);
+            assert_eq!(second.projected, n > 0);
+            assert_eq!(
+                second.cache_group(),
+                spec.cache_group() + if n == 0 { 0 } else { 2 * MAX_RECT_ENTRIES as usize }
+            );
+            for m in [0, 3, 255] {
+                let generic = ShadeSpec::for_still(fixed, m, &[rect], n);
+                assert_eq!(generic.cache_group(), usize::from(fixed));
+            }
+            assert!(!ShadeSpec::for_still(fixed, 2, &[point], n).projected);
+        }
+    }
+}
+
+#[test]
+fn projected_rectangles_preserve_support_and_mis_energy() {
+    // Reference quadrature over the same discrete proposal as
+    // projected_emitter. Condition on arbitrary visibility, emitter
+    // integrals and BSDF pdf. Neither pass may assume the other visible.
+    let mut state = 0x151c6df5u32;
+    let mut uniform = || {
+        state = state.wrapping_mul(1664525).wrapping_add(1013904223);
+        state as f64 / u32::MAX as f64
+    };
+    for n in 1..=MAX_RECT_ENTRIES as usize {
+        for case in 0..1024 {
+            let mut w = [0.; 8];
+            let mut projected = [0.; 8];
+            for i in 0..n {
+                if i == 0 || uniform() > 0.25 {
+                    w[i] = 10f64.powf(uniform() * 10. - 5.);
+                    projected[i] = w[i]
+                        * if case % 8 == 0 {
+                            0.
+                        } else {
+                            (2. * uniform() - 1.).max(0.)
+                        };
+                }
+            }
+            let mass: f64 = w.iter().sum();
+            let projected_mass: f64 = projected.iter().sum();
+            let floor = 0.02 / w.iter().filter(|&&x| x > 0.).count() as f64;
+            let (mut norm, mut reference, mut expected) = (0., 0., 0.);
+            for i in 0..n {
+                if w[i] == 0. {
+                    continue;
+                }
+                let p = 0.98 * w[i] / mass + floor;
+                let projected = if projected_mass > 0. {
+                    0.98 * projected[i] / projected_mass + floor
+                } else {
+                    p
+                };
+                let q = 0.25 * p + 0.75 * projected;
+                assert!(q > 0. && p / q <= 4.);
+                norm += q;
+                let bsdf = uniform();
+                let f = if uniform() > 0.5 { uniform() } else { 0. };
+                let mis = p * p / (p * p + bsdf * bsdf);
+                reference += f;
+                expected += q * (p / q) * f * mis / p + f * (1. - mis);
+            }
+            assert!((norm - 1.).abs() < 1e-12);
+            assert!((expected - reference).abs() < 1e-12);
         }
     }
 }
@@ -1297,6 +1374,11 @@ impl Gpu {
                 NonNull::new(&shade.rect_entries as *const u32 as *mut c_void).unwrap(),
                 MTLDataType::UInt,
                 10,
+            );
+            fc.setConstantValue_type_atIndex(
+                NonNull::new(&shade.projected as *const bool as *mut c_void).unwrap(),
+                MTLDataType::Bool,
+                12,
             );
             fc.setConstantValue_type_atIndex(NonNull::from(&transport).cast(), MTLDataType::Bool, 15);
             fc.setConstantValue_type_atIndex(
@@ -1556,7 +1638,10 @@ fn system_default_device() -> Option<Retained<ProtocolObject<dyn MTLDevice>>> {
 
 #[allow(clippy::const_is_empty)] // Build script emits an empty sentinel when the Metal CLI is unavailable.
 fn load_precompiled_library(dev: &ProtocolObject<dyn MTLDevice>) -> Option<Retained<ProtocolObject<dyn MTLLibrary>>> {
-    if PRECOMPILED_LIB.is_empty() || neoblender_ir::envvar::var_os("METAL_SAFE_MATH").is_some() {
+    if crate::pathtracer::physics_unclamped()
+        || PRECOMPILED_LIB.is_empty()
+        || neoblender_ir::envvar::var_os("METAL_SAFE_MATH").is_some()
+    {
         return None;
     }
     let home = std::env::var("HOME").ok()?;
@@ -1589,7 +1674,12 @@ fn init() -> Result<Gpu, String> {
         } else {
             opts.setMathMode(MTLMathMode::Fast);
         }
-        dev.newLibraryWithSource_options_error(&NSString::from_str(SRC), Some(&opts))
+        let src = format!(
+            "#define NB_REF {}\n#define NB_UNCLAMPED {}\n{SRC}",
+            u8::from(crate::pathtracer::physics_reference()),
+            u8::from(crate::pathtracer::physics_unclamped()),
+        );
+        dev.newLibraryWithSource_options_error(&NSString::from_str(&src), Some(&opts))
             .map_err(|e| format!("Metal compile failed: {}", e.localizedDescription()))?
     };
     let queue = dev.newCommandQueue().ok_or("no command queue")?;
@@ -1652,7 +1742,7 @@ fn init() -> Result<Gpu, String> {
         history_update_pso: OnceLock::new(),
         render_refine_psos: std::array::from_fn(|_| OnceLock::new()),
         guide_random,
-        wf_spec: (0..512 * (1 + MAX_RECT_ENTRIES)).map(|_| OnceLock::new()).collect(),
+        wf_spec: (0..512 * (1 + 2 * MAX_RECT_ENTRIES)).map(|_| OnceLock::new()).collect(),
         tab,
         sobol,
         ftab,
@@ -2955,7 +3045,9 @@ fn render_attempt(
 
     lap("upload", tp);
     let tp = std::time::Instant::now();
-    let glass_guide = if core && has_transmission && neoblender_ir::envvar::var("CORE_GI").as_deref() == Ok("glass") {
+    let glass_guide = if crate::pathtracer::physics_reference() {
+        ls.mirror_plane
+    } else if core && has_transmission && neoblender_ir::envvar::var("CORE_GI").as_deref() == Ok("glass") {
         glass_proposal(tris, &mats)
     } else {
         [0.; 4]
@@ -3202,29 +3294,38 @@ fn render_attempt(
     params.adaptive_min_spp = adaptive.map_or(0, |a| a.first_check());
     #[cfg(test)]
     let prefix = crate::metal_still::TEST_PREFIX.get().or(prefix);
-    let refine = crate::metal_still::refine_stop(
-        prefix,
-        spp,
-        use_wf,
-        neoblender_ir::envvar::var("CORE_REFINE").ok().as_deref(),
-    );
-    // An optional earlier decision only on opaque films. Keep the
-    // original guide pilot for nonuniform or moderately lit receivers.
+    let refinement =
+        |key| crate::metal_still::refine_stop(prefix, spp, use_wf, neoblender_ir::envvar::var(key).ok().as_deref());
+    let refine = refinement("CORE_REFINE").map(|regular| {
+        if has_transmission {
+            regular
+        } else {
+            // Only a shorter second decision. Keep the edge budget and
+            // full transmissive sampling plan independent of this hint.
+            regular.min(refinement("CORE_OPAQUE_REFINE").unwrap_or(regular))
+        }
+    });
+    // At two samples, the only transmissive case allowed to retire a
+    // pixel is a flat, almost black margin outside the entire projected
+    // glass extent. With no observed transmission retain the whole film.
+    let early_span =
+        refine.is_some() && has_transmission && neoblender_ir::envvar::var("CORE_EARLY_SPAN").as_deref() == Ok("1");
+    let glass_mode = neoblender_ir::envvar::var("CORE_STABLE");
     let surround = prefix.and_then(|n| {
+        if early_span && glass_mode.as_deref() == Ok("3") && n > 2 {
+            return Some(2);
+        }
         neoblender_ir::envvar::var("CORE_SURROUND")
             .ok()?
             .parse::<u32>()
             .ok()
-            .filter(|&k| use_wf && !has_transmission && matches!(k, 2 | 4 | 8) && k < n)
+            .filter(|&k| use_wf && !has_transmission && matches!(k, 4 | 8) && k < n)
     });
-    // At four samples noisy illumination on bright receivers is still
-    // ambiguous. Only a dim, spatially smooth receiver may retire here.
-    // Keep the original eight-sample decision on everything else.
-    let dim_stop =
-        (surround == Some(8) && neoblender_ir::envvar::var("CORE_DIM").as_deref() == Ok("4")).then_some(4u32);
+    // The former CORE_DIM=4 and opaque SURROUND=2 relied on a dark
+    // pilot to stop that very same estimator. Both requests now retain
+    // the normal pilot. Bit 1 of the adaptive flags remains reserved.
     let next_stop = |start: u32| match prefix {
         _ if caustic => crate::metal_still::glass_stop(start, spp),
-        Some(_) if dim_stop.is_some_and(|k| start < k) => 4,
         Some(n) if start < n => surround.filter(|&k| start < k).unwrap_or(n),
         Some(_) => refine.filter(|&n| start < n).unwrap_or(spp),
         None => adaptive.map_or(spp, |a| a.next_stop(start, spp)),
@@ -3236,7 +3337,7 @@ fn render_attempt(
             } else {
                 prefix.map_or_else(
                     || adaptive.is_some_and(|a| a.is_check(done)),
-                    |n| n == done || Some(done) == refine || Some(done) == surround || Some(done) == dim_stop,
+                    |n| n == done || Some(done) == refine || Some(done) == surround,
                 )
             }
     };
@@ -3287,15 +3388,12 @@ fn render_attempt(
     let compact = compact && !crate::metal_still::TEST_DENSE.get();
     let mut adaptive_gpu = adaptive.map(|_| AdaptiveGpu::new(g, npx, compact)).transpose()?;
     if let Some(mask) = adaptive_gpu.as_mut() {
-        mask.dim_stop = dim_stop;
-        mask.stable_glass =
-            refine.is_some() && has_transmission && neoblender_ir::envvar::var("CORE_STABLE").as_deref() == Ok("1");
-    }
-    // Keep this local to a two-decision, transmissive still. Upper guide
-    // bits are the Sobol offset and low bits belong to other samplers.
-    if refine.is_some() && has_transmission && neoblender_ir::envvar::var("CORE_EARLY_SPAN").as_deref() == Ok("1") {
-        if let Some(mask) = adaptive_gpu.as_mut() {
-            mask.early_span = true;
+        if refine.is_some() && has_transmission {
+            // Keep these flags local to the adaptive mask. The upper
+            // guide bits encode the Sobol offset.
+            mask.early_span = early_span;
+            mask.stable_glass = matches!(glass_mode.as_deref(), Ok("1" | "2" | "3"));
+            mask.bright_glass = early_span && matches!(glass_mode.as_deref(), Ok("2" | "3"));
         }
     }
     if adaptive_gpu.is_some() {
@@ -3414,12 +3512,19 @@ fn render_attempt(
                 && !studio
                 && transport.is_none()
                 && neoblender_ir::envvar::var("CORE_LOBES").as_deref() == Ok("1"),
-            core && di == 0 && neoblender_ir::envvar::var("CORE_RECT").as_deref() == Ok("1"),
+            match neoblender_ir::envvar::var("CORE_RECT").as_deref() {
+                Ok("2") if core && di == 0 && !has_transmission && !has_volume => 2,
+                Ok("1" | "2") if core && di == 0 => 1,
+                _ => 0,
+            },
             &lights,
             params.n_sel,
         );
         if shade.rect_entries != 0 && neoblender_ir::envvar::var_os("DEBUG").is_some() {
-            eprintln!("nb: fixed local entries {}", shade.rect_entries);
+            eprintln!(
+                "nb: fixed local entries {} projected {}",
+                shade.rect_entries, shade.projected
+            );
         }
         let wfs = g.wf_spec(
             has_transparent,
@@ -7131,6 +7236,89 @@ fn core_metal_reflected_detail_mask() {
 #[cfg(test)]
 #[test]
 #[ignore = "requires an idle Metal ray-tracing GPU"]
+fn core_metal_glass_margins_require_a_span_and_dark_neighbours() {
+    objc2::rc::autoreleasepool(|_| {
+        let g = gpu().unwrap();
+        let p = Params {
+            width: 129,
+            height: 1,
+            guide_mode: 0xc800,
+            sample_count: 2,
+            adaptive_min_spp: 12,
+            ..Default::default()
+        };
+        let guides = buf_with(&g.dev, &[[0f32, 0., 0., 2.]; 129]).unwrap();
+        let run = |ids: &[usize], hot: f32| {
+            let mut mask = AdaptiveGpu::new(g, 129, false).unwrap();
+            mask.early_span = true;
+            mask.bright_glass = true;
+            let mut half = [[0f32; 4]; 129];
+            for &id in ids {
+                half[id][3] = 1.;
+            }
+            mask.half_sum = buf_with(&g.dev, &half).unwrap();
+            let mut c = [[0f32; 4]; 129];
+            c[4][0] = hot * 2.;
+            let rgb = buf_with(&g.dev, &c).unwrap();
+            crate::metal_still::run(true, 0, |t| mask.check(g, &p, &rgb, &guides, &guides, t))
+                .unwrap()
+                .1
+        };
+        assert_eq!(run(&[], 0.), 129);
+        assert_eq!(run(&[64], 0.), 17);
+        assert_eq!(run(&[64], 0.001), 20);
+        assert_eq!(run(&[32, 96], 0.), 81);
+        assert_eq!(run(&[0, 128], 0.), 129);
+    });
+}
+
+#[cfg(test)]
+#[test]
+#[ignore = "requires an idle Metal ray-tracing GPU"]
+fn core_metal_bright_glass_keeps_dark_gaps_and_mixed_primary_samples() {
+    objc2::rc::autoreleasepool(|_| {
+        let g = gpu().unwrap();
+        let run = |enabled, n: f32, energy: f32, through: f32, center: f32, z: f32, m2: f32| {
+            let p = Params {
+                width: 15,
+                height: 1,
+                guide_mode: 0xc800,
+                sample_count: n as u32,
+                adaptive_min_spp: 12,
+                ..Default::default()
+            };
+            let mut mask = AdaptiveGpu::new(g, 15, false).unwrap();
+            mask.stable_glass = true;
+            mask.early_span = true;
+            mask.bright_glass = enabled;
+            let mut half = [[0.5 * n * energy, 0.5 * n * energy, 0.5 * n * energy, n]; 15];
+            half[7] = [0.5 * n * center, 0.5 * n * center, 0.5 * n * center, n * through];
+            mask.half_sum = buf_with(&g.dev, &half).unwrap();
+            let mut colors = [[n * energy, n * energy, n * energy, n * energy * energy]; 15];
+            colors[7] = [center * n, center * n, center * n, m2 * n];
+            let c = buf_with(&g.dev, &colors).unwrap();
+            let a = buf_with(&g.dev, &[[0., 0., 0., n]; 15]).unwrap();
+            let mut ns = [[0., 0., n, n]; 15];
+            ns[7][3] = z * n;
+            let normal = buf_with(&g.dev, &ns).unwrap();
+            crate::metal_still::run(true, 0, |t| mask.check(g, &p, &c, &a, &normal, t))
+                .unwrap()
+                .1
+        };
+        assert_eq!(run(false, 12., 2., 1., 2., 1., 4.), 15);
+        assert_eq!(run(true, 8., 2., 1., 2., 1., 4.), 15);
+        assert_eq!(run(true, 12., 2., 1., 2., 1., 4.), 0);
+        assert_eq!(run(true, 12., 0.1, 1., 0.1, 1., 0.01), 15);
+        assert_eq!(run(true, 12., 2., 0.5, 2., 1., 4.), 3);
+        assert_eq!(run(true, 12., 2., 1., 2., 1., 40.), 3);
+        assert_eq!(run(true, 12., 2., 1., 2., 2., 4.), 7);
+        assert_eq!(run(true, 12., 2., 1., 0.1, 1., 0.01), 7);
+    });
+}
+
+#[cfg(test)]
+#[test]
+#[ignore = "requires an idle Metal ray-tracing GPU"]
 fn core_metal_stable_glass_requires_uniform_guides_and_both_error_checks() {
     objc2::rc::autoreleasepool(|_| {
         let g = gpu().unwrap();
@@ -7183,12 +7371,11 @@ fn core_metal_surround_requires_consistent_illumination() {
             guide_mode: 0x4800,
             ..Default::default()
         };
-        let decision = |dim_stop, spp, a: f32, c: f32, centre: f32| {
+        let run = |spp, a: f32, c: f32, centre: f32| {
             let m = spp as f32;
             let p = Params { sample_count: spp, ..p };
             let n = buf_with(&g.dev, &[[0f32, 0., m, m]; 15]).unwrap();
             let mut mask = AdaptiveGpu::new(g, 15, false).unwrap();
-            mask.dim_stop = dim_stop;
             mask.half_sum = buf_with(&g.dev, &[[0f32; 4]; 15]).unwrap();
             let a = buf_with(&g.dev, &[[m * a, m * a, m * a, m]; 15]).unwrap();
             let mut rgb = [[m * c; 4]; 15];
@@ -7197,19 +7384,19 @@ fn core_metal_surround_requires_consistent_illumination() {
             let (_, count) = crate::metal_still::run(true, 0, |t| mask.check(g, &p, &c, &a, &n, t)).unwrap();
             count
         };
-        assert_eq!(decision(Some(4), 4, 0.5, 0.005, 0.005), 0);
-        assert_eq!(decision(Some(4), 4, 0.5, 0.005, 0.25), 3);
-        assert_eq!(decision(Some(4), 4, 0.8, 1., 1.), 15);
-        assert_eq!(decision(Some(4), 8, 0.8, 1., 1.), 0);
-        let run = |spp, a, c, centre| decision(None, spp, a, c, centre);
-        assert_eq!(run(2, 0.5, 0.005, 0.005), 0);
-        assert_eq!(run(2, 0.5, 0.005, 0.25), 3);
+        // Even if invoked early, a matched low radiance must not retire
+        // either side of the old 0.70 albedo discontinuity (audit P7).
+        for spp in [2, 4, 8] {
+            for a in [0.01, 0.024, 0.026, 0.5, 0.69, 0.7, 0.71, 0.8] {
+                assert_eq!(run(spp, a, 0.005, 0.005), 15);
+                assert_eq!(run(spp, a, 0.005, 0.25), 15);
+            }
+        }
         assert_eq!(run(2, 0.8, 1., 1.), 15);
-        assert_eq!(run(2, 0.8, 0.001, 0.001), 15);
-        assert_eq!(run(2, 0.1, 0.025, 0.025), 15);
+        assert_eq!(run(8, 0.8, 1., 1.), 0);
         let check = |a, c, centre| run(4, a, c, centre);
-        assert_eq!(check(0.01, 0.005, 0.005), 0);
-        assert_eq!(check(0.01, 0.005, 0.25), 3);
+        assert_eq!(check(0.01, 0.005, 0.005), 15);
+        assert_eq!(check(0.01, 0.005, 0.25), 15);
         assert_eq!(check(0.8, 1., 1.), 0);
         assert_eq!(check(0.8, 1., 0.001), 3);
         assert_eq!(check(0.1, 0.01, 0.01), 15);
