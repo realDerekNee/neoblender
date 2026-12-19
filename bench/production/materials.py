@@ -291,6 +291,20 @@ class Materials:
         if key in self.table:
             return key
         n = active(mat.node_tree, "OUTPUT_MATERIAL")
+        target = (
+            next(
+                (
+                    o
+                    for o in mat.node_tree.nodes
+                    if o.type == "OUTPUT_MATERIAL" and o.is_active_output and o.target in ("ALL", "CYCLES")
+                ),
+                None,
+            )
+            if mat.node_tree
+            else None
+        )
+        volume = source(target.inputs[1]) if target else None
+        n = n or volume
         nodes = list(descendants(n))
         issues = []
         rec = self.table[key] = dict(
@@ -304,14 +318,38 @@ class Materials:
         if not n:
             issues.append("viewport fallback")
             return key
-        if os.environ.get("NB_MATERIAL_NODES", "1") != "0" and n.type != "BSDF_HAIR_PRINCIPLED":
-            if node_graph.fixed_surface(n):
+        if n.type in ("BSDF_HAIR", "BSDF_HAIR_PRINCIPLED") and key in self.hair_grid:
+            self.audit[key]["path"] = "fibers"
+            if n.type == "BSDF_HAIR":
+                rec.update(
+                    fiber=True,
+                    hair_component=n.component,
+                    base_color=color(n.inputs["Color"]),
+                    roughness=value(n, "RoughnessU", 0.3),
+                    radial_roughness=value(n, "RoughnessV", 0.3),
+                    ior=1.55,
+                    random_roughness=0.0,
+                    offset=value(n, "Offset", 0.0),
+                )
+                if any(s.is_linked for s in n.inputs):
+                    issues.append("linked legacy hair parameters")
+                return key
+        if os.environ.get("NB_MATERIAL_NODES", "1") != "0" and n.type not in (
+            "BSDF_HAIR_PRINCIPLED",
+            "BSDF_HAIR",
+        ):
+            if (
+                node_graph.fixed_surface(n)
+                and not volume
+                and not (target and target.inputs["Displacement"].is_linked)
+            ):
                 self.audit[key]["path"] = "fixed"
             else:
                 compiler = node_graph.Compiler(out, self.node_images)
                 try:
                     self.table[key] = compiler.compile(n, mat)
-                    self.audit[key].update(path="nodes", approximations=compiler.issues)
+                    path = "nodes" if "node_graph" in self.table[key] else "compiled-fixed"
+                    self.audit[key].update(path=path, approximations=compiler.issues)
                     return key
                 except node_graph.Unsupported as e:
                     self.audit[key].update(path="fallback", reason=str(e))

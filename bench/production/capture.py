@@ -1,11 +1,13 @@
 """Extract the evaluated RENDER depsgraph in Blender, without executing embedded Python."""
 
+import gzip
 import json
 import math
 import os
 import sys
 import time
 import traceback
+import shutil
 from pathlib import Path
 
 import bpy
@@ -15,7 +17,8 @@ from mathutils import Vector
 here = Path(__file__).resolve().parent
 sys.path[:0] = [str(here), str(here.parents[1] / "interop/web")]
 import portal
-from node_graph import bind_instance
+from node_graph import bind_instance, Unsupported
+import displacement
 from config import out, r, sc
 from materials import (
     Materials,
@@ -181,7 +184,7 @@ def emit(f, mat, arr, matrix, pane=False, overlay_key=None, node_key=None):
         raise ValueError("non-finite geometry")
     n = arr.size // 24
     result["triangles"] += n
-    if result["triangles"] > 6000000:
+    if result["triangles"] > 14_000_000:
         raise RuntimeError("shared machine triangle budget exceeded")
     key = overlay_key or node_key or materials.lookup(mat)
     # An object-coordinate field follows each instance even when its material is shared.
@@ -200,7 +203,15 @@ def emit(f, mat, arr, matrix, pane=False, overlay_key=None, node_key=None):
             materials.audit[variant] = dict(materials.audit[key])
         key = variant
     blocks.append([key, n, True] if overlay_key else [key, n])
-    arr.astype("<f4", copy=False).tofile(f)
+    if (len(blocks) % 16 == 1 or arr.nbytes > 2**20) and shutil.disk_usage(
+        out
+    ).free < 512 * 1024 * 1024 + arr.nbytes:
+        raise RuntimeError("insufficient space for geometry")
+    encoded = np.ascontiguousarray(arr, dtype="<f4")
+    if result.get("geometry_gzip"):
+        f.write(memoryview(encoded).cast("B"))
+    else:
+        encoded.tofile(f)
 
 
 def geometry(f, o, m, mesh, shared=None, attributes=None, rand=0.0):
@@ -247,7 +258,24 @@ def geometry(f, o, m, mesh, shared=None, attributes=None, rand=0.0):
         if plane is not None:
             materials.planes[mat.name_full] = plane
         key = materials.lookup(mat)
+        if os.environ.get("NB_MATERIAL_NODES", "1") != "0":
+            try:
+                change = displacement.apply(mat, local, selected, corners, normals, matrix, corners3)
+                if change:
+                    materials.audit[key].setdefault("displacement", []).append(change)
+            except Unsupported as exc:
+                reason = "geometry displacement unsupported: " + str(exc)
+                materials.audit[key]["approximations"].append(reason)
+                raise RuntimeError(f"{key} requires actual geometry: {reason}") from exc
         if "node_graph" in materials.table[key]:
+            name = materials.table[key]["node_graph"].get("uv_name")
+            if name:
+                layer = mesh.uv_layers.get(name)
+                if layer:
+                    corners3[:, :, 6:] = data(layer.data, "uv", 2)[selected]
+                else:
+                    corners3[:, :, 6:] = 0
+                    materials.audit[key]["approximations"].append("missing named UV " + name)
             key = bind_instance(
                 materials, key, o, mat, matrix, local, mesh, selected, corners, rand, out, data
             )
@@ -330,7 +358,12 @@ class Capture(bpy.types.RenderEngine):
             assert dg.mode == "RENDER"
             camera(dg.scene_eval.camera)
             shared = {"remaining": 128 << 20}
-            with (out / "geometry.bin").open("wb") as f, (out / "overlay.bin").open("wb") as attributes:
+            path = out / "geometry.bin"
+            compressed = os.environ.get("NB_COMPRESS_GEOMETRY") == "1"
+            if compressed:
+                result["geometry_gzip"] = True
+            stream = gzip.open(path, "wb", compresslevel=1) if compressed else path.open("wb")
+            with stream as f, (out / "overlay.bin").open("wb") as attributes:
                 for i in dg.object_instances:
                     if not i.show_self:
                         continue
@@ -452,6 +485,7 @@ bpy.utils.register_class(Capture)
 r.engine = Capture.bl_idname
 before_geometry = time.perf_counter()
 bpy.ops.render.render(scene=sc.name)
+(out / "partial-audit.json").write_text(json.dumps(materials.audit, indent=2))
 if "error" in result or not result["triangles"]:
     raise RuntimeError(result.get("error", "empty capture"))
 before_tiles = time.perf_counter()

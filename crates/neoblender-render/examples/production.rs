@@ -63,14 +63,21 @@ fn load(out: &Path, spec: &Value) -> Scene {
         }
         scene.materials.insert(id.clone(), mat);
     }
-    let mut file = fs::File::open(out.join("geometry.bin")).unwrap();
-    assert!(file.metadata().unwrap().len() <= 6_000_000 * 96);
+    let file = fs::File::open(out.join("geometry.bin")).unwrap();
+    assert!(file.metadata().unwrap().len() <= 14_000_000 * 96 + (2 << 20));
+    let mut file: Box<dyn Read> = if spec["geometry_gzip"] == true {
+        Box::new(flate2::read::MultiGzDecoder::new(file))
+    } else {
+        Box::new(file)
+    };
+    let mut remaining = 14_000_000u64;
     let mut buf = vec![0; 96 * 65536];
     let mut corner_data = None;
     for block in spec["blocks"].as_array().unwrap() {
         let mat = block[0].as_str().unwrap();
         assert!(scene.materials.contains_key(mat));
         let mut left = block[1].as_u64().unwrap();
+        remaining = remaining.checked_sub(left).expect("geometry exceeds triangle budget");
         let mut attr_start = 0u32;
         while left > 0 {
             let n = left.min(65536) as usize;
@@ -141,8 +148,32 @@ fn main() {
     if job["replay"] == true {
         return replay::run(&job);
     }
+    if let Some(frames) = job["frames"].as_array() {
+        assert!(!frames.is_empty() && frames.len() <= 16, "invalid animation batch");
+        let root = Path::new(job["out"].as_str().unwrap());
+        let mut previous = None;
+        for index in frames {
+            let frame = index.as_u64().expect("nonnegative frame number");
+            assert!(previous.is_none_or(|x| x < frame), "frames must increase");
+            previous = Some(frame);
+            let out = root.join(format!("{frame:06}"));
+            let mut current = job.clone();
+            current["out"] = json!(out);
+            current["expected_frame"] = json!(frame);
+            render_job(current);
+        }
+    } else {
+        render_job(job);
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn render_job(job: Value) {
     let out = Path::new(job["out"].as_str().unwrap());
     let mut spec = read_json(&out.join("scene.json"));
+    if job["expected_frame"].is_number() {
+        assert_eq!(job["expected_frame"], spec["frame"], "stale frame snapshot");
+    }
     if std::env::var_os("NB_PRODUCTION_ONESHOT").is_some() {
         assert!(
             !spec["materials"]
@@ -382,9 +413,19 @@ fn main() {
                     let radial = m["radial_roughness"].as_f64().unwrap_or(0.4) as f32;
                     let random = m["random_roughness"].as_f64().unwrap_or(0.) as f32;
                     let ribbons = spec["curve_shape"].as_str() == Some("RIBBONS");
-                    configured
+                    let hair = configured
                         .with_curve_shape(name, [radial, random], points, roots, ribbons)
-                        .unwrap()
+                        .unwrap();
+                    match m["hair_component"].as_str() {
+                        Some(mode @ ("Reflection" | "Transmission" | "REFLECTION" | "TRANSMISSION")) => hair
+                            .with_legacy_hair(
+                                mode.eq_ignore_ascii_case("transmission"),
+                                m["offset"].as_f64().unwrap_or(0.) as f32,
+                            )
+                            .unwrap(),
+                        None => hair,
+                        _ => panic!("unknown hair component"),
+                    }
                 } else {
                     configured
                 };
@@ -408,7 +449,12 @@ fn main() {
         assert_eq!(st.device, "metal");
         if probe {
             let name = format!("{}-{i}.aov", job["tag"].as_str().unwrap());
-            fs::rename(out.join("probe.aov"), out.join(name)).unwrap();
+            let source = if job["frames"].is_array() {
+                out.parent().unwrap()
+            } else {
+                out
+            };
+            fs::rename(source.join("probe.aov"), out.join(name)).unwrap();
         }
         if chunks > 1 {
             let path = out.join("sample.aov");
@@ -432,7 +478,7 @@ fn main() {
                 (st.trace_ms / 1000.).max(0.42)
             }));
         }
-        if i == 0 && chunks == 1 && !probe {
+        if i == 0 && chunks == 1 && (!probe || job["expected_frame"].is_number()) {
             im.save_png(&png).unwrap();
             if let Ok(ns) = std::env::var("NB_BENCH_LAUNCH_NS") {
                 let finish = std::time::SystemTime::now()

@@ -242,15 +242,30 @@ def references(sc, out, spp, size):
     c = sc.cycles
     c.device = "CPU"
     c.samples = spp
+    # Classroom's SceneAction keys cycles.seed to 1 at frame 1. Keep geometry
+    # animation intact, but do not let the evaluated graph overwrite our seed.
+    if sc.animation_data and sc.animation_data.action:
+        for layer in sc.animation_data.action.layers:
+            for strip in layer.strips:
+                for bag in strip.channelbags:
+                    for curve in bag.fcurves:
+                        if curve.data_path == "cycles.seed":
+                            curve.mute = True
     c.use_denoising = c.use_adaptive_sampling = c.use_animated_seed = False
     c.time_limit = 0
     for layer in sc.view_layers:
         layer.samples = 0
+    elapsed = []
     for seed in (42, 83):
         c.seed = seed
         path = out / "ref.exr"
         r.filepath = str(path)
+        timed = os.environ.get("NB_UNTIMED_CPU") != "1"
+        if timed:
+            start = time.perf_counter()
         bpy.ops.render.render(write_still=True)
+        if timed:
+            elapsed.append(time.perf_counter() - start)
         assert c.seed == seed and c.samples == spp
         im = bpy.data.images.load(str(path), check_existing=False)
         data = np.empty(im.size[1] * im.size[0] * 4, np.float32)
@@ -261,8 +276,26 @@ def references(sc, out, spp, size):
         bpy.data.images.remove(im)
         path.unlink()
     (out / "reference.json").write_text(
-        json.dumps(dict(spp=spp, seeds=[42, 83], version=bpy.app.version_string))
+        json.dumps(
+            dict(spp=spp, seeds=[42, 83], version=bpy.app.version_string, device=c.device, seconds=elapsed)
+        )
     )
+
+
+def capture(out, size):
+    for module in ("config", "materials", "portal"):
+        sys.modules.pop(module, None)
+    sys.argv = ["blender", "--", json.dumps(dict(out=str(out), height=int(size)))]
+    os.environ["NB_BENCH_LAUNCH_NS"] = str(time.time_ns())
+    original = bpy.context.scene
+    engine = original.render.engine
+    try:
+        state = runpy.run_path(str(Path(__file__).resolve().parents[1] / "production/capture.py"))
+    finally:
+        if bpy.context.scene != original:
+            bpy.context.window.scene = original
+        original.render.engine = engine
+    bpy.utils.unregister_class(state["Capture"])
 
 
 if __name__ == "__main__":
@@ -275,9 +308,4 @@ if __name__ == "__main__":
         if mode == "ref":
             references(sc, out, int(count), int(size))
         else:
-            for module in ("config", "materials", "portal"):
-                sys.modules.pop(module, None)
-            sys.argv = ["blender", "--", json.dumps(dict(out=str(out), height=int(size)))]
-            os.environ["NB_BENCH_LAUNCH_NS"] = str(time.time_ns())
-            state = runpy.run_path(str(Path(__file__).resolve().parents[1] / "production/capture.py"))
-            bpy.utils.unregister_class(state["Capture"])
+            capture(out, size)

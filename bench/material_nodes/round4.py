@@ -1,0 +1,307 @@
+"""Recompute the extended suite and gallery from linear pixels, including failed cases."""
+
+import csv
+import hashlib
+import json
+import re
+import sys
+import zipfile
+from collections import Counter
+from pathlib import Path
+
+from PIL import Image, ImageDraw, ImageFont
+from render import ROOT, score
+from report import GROUPS, preview
+
+EXP = Path("target/expanded")
+GROUPS4 = GROUPS[:-1] + [
+    ("Additional closures", "Hair PrincipledHair PrincipledVolume Absorption Scatter Toon SheenBSDF Holdout"),
+    (
+        "Ray and geometry inputs",
+        "LightPath AO Bevel Wireframe Tangent UVMap ColorAttribute CameraData LightFalloff",
+    ),
+    (
+        "Color and conversion",
+        "RGBCurves HueSaturation BrightContrast Gamma Invert MapRange Clamp Blackbody Wavelength",
+    ),
+    ("World, textures and graphs", "Sky Environment Gabor IES NestedGroup Displacement ConstantGraph"),
+]
+NOTES = {
+    "Hair": "曲线，反射分量，常量参数",
+    "PrincipledHair": "曲线，Chiang 直接颜色",
+    "Absorption": "均匀封闭介质",
+    "Scatter": "均匀介质，单次散射",
+    "PrincipledVolume": "均匀介质，吸收、散射和发光",
+    "Holdout": "仅检验非透明底的 RGB",
+    "Sky": "Blender 世界环境全景导出",
+    "Environment": "Blender 世界环境全景导出",
+    "IES": "内嵌旋转对称 Type C，表面求值",
+    "LightPath": "相机射线分支",
+    "LightFalloff": "表面插口",
+    "AO": "余弦方向可见性",
+    "Bevel": "局部立方核，首个交点",
+    "RGBCurves": "257 点插值表",
+    "Gabor": "受测参数组合",
+    "Displacement": "几何置换，波纹球",
+    "NestedGroup": "着色器组内嵌颜色组",
+    "ConstantGraph": "RGB 常量编译为固定材质",
+    "Simple": "原固定材质对照",
+}
+PRIMARY = {0: "barbershop_interior", 4: "junkshop", 12: "Monk", 13: "Monster", 83: "Classroom"}
+
+
+def read(p):
+    return json.loads(p.read_text()) if p.is_file() else {}
+
+
+def audit(d):
+    mats = read(d / "audit.json") or read(d / "partial-audit.json")
+    reasons = Counter(v["reason"] for v in mats.values() if v.get("reason"))
+    approx = sum(bool(v.get("approximations")) for v in mats.values())
+    return (
+        len(mats),
+        approx,
+        sum(reasons.values()),
+        " / ".join(f"{k} ×{v}" for k, v in reasons.most_common(6)),
+    )
+
+
+def failure(d, fallback):
+    for name in ("capture.log", "ref.log", "metal.log"):
+        log = d / name
+        if log.is_file():
+            s = log.read_text(errors="replace")
+            rows = re.findall(r"^(?:\w*Error|Exception|panic\w*): (.+)", s, re.M)
+            for row in reversed(rows):
+                if "script failed" not in row and "Traceback" not in row and "Not freed memory" not in row:
+                    return row[:135]
+            if "panicked" in s:
+                return s.split("panicked")[-1].strip().splitlines()[1][:135]
+    if "insufficient scratch space" in fallback:
+        return "临时磁盘空间不足"
+    if "timed out" in fallback:
+        return "参考渲染超时"
+    if "curl" in fallback:
+        return "下载未完成"
+    return (fallback.splitlines()[0] if fallback else "待运行")[:100]
+
+
+def measure(d, label, tag="neo"):
+    (a, b, x), (error, noise, other, bias) = score(d, tag)
+    ref = read(d / "reference.json")
+    record = read(d / "run.json") if tag == "neo" else {"result": read(d / "render.json")}
+    assert ref["seeds"] == [42, 83] and record["result"]["seeds"] == [117]
+    if tag == "neo":
+        assert record["job"]["spp"] == ref["spp"]
+        for name, value in record["sha256"].items():
+            if name.startswith(("cycles", "neo-", "scene.")):
+                assert hashlib.sha256((d / name).read_bytes()).hexdigest() == value, (d, name)
+    ratio = error / noise if noise else float("inf")
+    n, approx, fallback, reasons = audit(d)
+    row = dict(
+        name=label,
+        spp=ref["spp"],
+        size=f"{x.shape[1]}x{x.shape[0]}",
+        neo42=error,
+        cycles4283=noise,
+        neo83=other,
+        ratio=ratio,
+        bias=bias,
+        passed=error < noise,
+        materials=n,
+        approximate=approx,
+        fallback=fallback,
+        limitations=reasons or NOTES.get(label, ""),
+    )
+    return row, (a, x, b, abs(x - a) * 5)
+
+
+def sheets(out, key, title, data):
+    for p in range(0, len(data), 9):
+        rows = data[p : p + 9]
+        width, height = 1114, 90 + 150 * len(rows)
+        img = Image.new("RGB", (width, height), "#101621")
+        pen = ImageDraw.Draw(img)
+
+        def font(n):
+            return ImageFont.truetype("/System/Library/Fonts/Helvetica.ttc", n)
+
+        pen.text((22, 15), title, font=font(24), fill="#e8eef9")
+        pen.text(
+            (width - 21, 22), "Linear RGB   /   RMSE ratio < 1", anchor="ra", font=font(15), fill="#96acc4"
+        )
+        for j, label in enumerate(["Cycles 42", "Neo 117", "Cycles 83", "|Neo − 42| × 5"]):
+            pen.text((266 + 211 * j, 56), label, anchor="ma", font=font(16), fill="#d1dded")
+        for i, (row, buffers) in enumerate(rows):
+            y = 84 + 150 * i
+            if i % 2 == 0:
+                pen.rectangle((0, y, width, y + 146), fill="#18212e")
+            name = row["name"]
+            pen.text((17, y + 25), name[:23], font=font(17 if len(name) < 19 else 14), fill="#f4f8ff")
+            pen.text(
+                (17, y + 52),
+                f"{row['ratio']:.4f}",
+                font=font(22),
+                fill="#76d8b8" if row["passed"] else "#ff9677",
+            )
+            pen.text((17, y + 89), f"{row['spp']} spp    {row['size']}", font=font(13), fill="#9eafc4")
+            for j, x in enumerate(buffers):
+                im = preview(x)
+                scale = min(206 / im.width, 140 / im.height)
+                im = im.resize(
+                    (max(1, round(im.width * scale)), max(1, round(im.height * scale))),
+                    Image.Resampling.LANCZOS,
+                )
+                img.paste(im, (266 + j * 211 - im.width // 2, y + 73 - im.height // 2))
+        img.save(out / f"{key}-{p // 9 + 1}.png")
+
+
+def table(rows, out, name):
+    if not rows:
+        return
+    with (out / (name + ".csv")).open("w", newline="") as f:
+        w = csv.DictWriter(f, fieldnames=rows[0].keys())
+        w.writeheader()
+        w.writerows(rows)
+    md = [
+        f"# {name} · {sum(r['passed'] for r in rows)} / {len(rows)} 项图像过线",
+        "",
+        "同一相机、同一分辨率和同一采样数。线性全画面 RGB 的均方根误差。比值为 Neo 117 对 Cycles 42 的误差除以 Cycles 83 对 42 的误差，严格小于 1 才通过。备用列用 Neo 117 对 Cycles 83。这里只判断图像，节点模式和回退另列。",
+        "",
+        "|测试|spp|Neo 对 42|42 对 83|比值|Neo 对 83|图像|测试范围或限制|",
+        "|---|---:|---:|---:|---:|---:|---|---|",
+    ]
+    for r in rows:
+        md.append(
+            "|{name}|{spp}|{neo42:.7f}|{cycles4283:.7f}|{ratio:.4f}|{neo83:.7f}|{status}|{note}|".format(
+                **r,
+                status="通过" if r["passed"] else "**未过**",
+                note=r["limitations"].replace("|", "/") or "受测配置",
+            )
+        )
+    (out / (name + ".md")).write_text("\n".join(md) + "\n")
+
+
+def pack(z, name, d, tag="neo"):
+    names = [
+        "reference.json",
+        "cycles42.npy",
+        "cycles83.npy",
+        tag + "-0.aov",
+        "run.json",
+        "render.json",
+        "audit.json",
+        "partial-audit.json",
+        "source.json",
+        "inventory.json",
+    ]
+    for f in names:
+        if (d / f).is_file():
+            z.write(d / f, name + "/" + f)
+
+
+def main(out):
+    out.mkdir(exist_ok=True, parents=True)
+    full = []
+    with zipfile.ZipFile(
+        out / "nodes.zip", "w", compression=zipfile.ZIP_DEFLATED, compresslevel=2
+    ) as archive:
+        for i, (title, names) in enumerate(GROUPS4):
+            rows = []
+            for name in names.split():
+                d = ROOT / name if i < 6 else EXP / name
+                rows.append(measure(d, name))
+                pack(archive, name, d)
+            sheets(out, f"nodes-{i + 1:02}", title, rows)
+            full.extend(r for r, _ in rows)
+    table(full, out, "coverage")
+    anim = []
+    with zipfile.ZipFile(
+        out / "frames.zip", "w", compression=zipfile.ZIP_DEFLATED, compresslevel=2
+    ) as archive:
+        for d in sorted(Path("target/seqfixed").glob("[0-9]*")):
+            if (d / "render.json").exists():
+                anim.append(measure(d, "Frame " + d.name, "frame"))
+                pack(archive, d.name, d, "frame")
+    sheets(out, "motion", "Animated sockets and displaced geometry", anim)
+    table([r for r, _ in anim], out, "animation")
+    gallery(out)
+
+
+def gallery(out):
+    catalog = read(Path(__file__).with_name("catalog.json"))
+    rows = []
+    summary = []
+    with zipfile.ZipFile(
+        out / "demo-data.zip", "w", compression=zipfile.ZIP_DEFLATED, compresslevel=2
+    ) as archive:
+        for i, entry in enumerate(catalog):
+            root = Path(f"target/gallery/run/d{i:03d}")
+            info = read(root / "status.json")
+            files = info.get("files") or {"view0": {}}
+            for view, f in files.items():
+                name = PRIMARY.get(i, f"d{i:03d}" + ("." + view[4:] if len(files) > 1 else ""))
+                d = EXP / name if i in PRIMARY else root / view
+                n, approx, missing, reason = audit(d)
+                row = dict(
+                    id=i,
+                    name=name,
+                    url=entry["url"],
+                    file=f.get("source", ""),
+                    materials=n,
+                    approximations=approx,
+                    fallback=missing,
+                    nodes=reason,
+                    spp="",
+                    ratio="",
+                    status="待运行",
+                    extra_files=max(0, len(info.get("candidates", [])) - len(files)),
+                )
+                if (
+                    (d / "neo-0.aov").exists()
+                    and (d / "run.json").exists()
+                    and (i in PRIMARY or "ratio" in f)
+                ):
+                    r, v = measure(d, name)
+                    row.update(
+                        spp=r["spp"], ratio=r["ratio"], status="图像过线" if r["passed"] else "图像未过"
+                    )
+                    rows.append((r, v))
+                elif info or i in PRIMARY:
+                    e = f.get("error_message") or info.get("error_message", "")
+                    row.update(status=failure(d, e))
+                if (d / "inventory.json").is_file() or i in PRIMARY:
+                    pack(archive, name, d)
+                summary.append(row)
+    sheets(out, "demo", "Official Blender scenes", rows)
+    table([r for r, _ in rows], out, "demo-scores")
+    with (out / "catalog.csv").open("w", newline="") as f:
+        writer = csv.DictWriter(f, fieldnames=summary[0].keys())
+        writer.writeheader()
+        writer.writerows(summary)
+    md = [
+        "# Blender 官方文件逐项审计",
+        "",
+        "数字编号对应下载清单。一个归档可能有多个入口。未参与测试的附加文件数列在 CSV 的 extra_files 列。带有近似、回退或缺失素材的场景即使图像过线，也不能证明节点完整支持。节点列来自导出日志，不表示已单独确定画面差值的原因。",
+        "",
+        "|编号|文件|状态|spp|误差比|材质 / 近似 / 回退|已识别限制|",
+        "|---|---|---|---:|---:|---:|---|",
+    ]
+    for r in summary:
+        filename = r["url"].rsplit("/", 1)[-1]
+        short = r["name"] if r["id"] in PRIMARY else filename
+        md.append(
+            "|{id}|[{title}]({url})|{state}|{spp}|{value}|{materials} / {approximations} / {fallback}|{issues}|".format(
+                **r,
+                title=short,
+                state=r["status"].replace("|", "/"),
+                value=f"{r['ratio']:.4f}" if r["ratio"] != "" else "—",
+                issues=r["nodes"].replace("|", "/"),
+            )
+        )
+    (out / "catalog.md").write_text("\n".join(md) + "\n")
+    print("archive statuses", Counter(row["status"][:28] for row in summary))
+
+
+if __name__ == "__main__":
+    main(Path(sys.argv[1]))

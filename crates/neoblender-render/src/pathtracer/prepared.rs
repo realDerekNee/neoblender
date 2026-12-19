@@ -312,6 +312,7 @@ impl<'a> PreparedMetalStill<'a> {
             has_proc: false,
         });
         self.buffers.attach_curves(crate::metal_pt::CurveSet {
+            legacy: None,
             ribbons,
             material: index as u32,
             roughness,
@@ -319,6 +320,15 @@ impl<'a> PreparedMetalStill<'a> {
             roots,
         });
 
+        Ok(self)
+    }
+
+    /// Select the legacy longitudinal/azimuthal model on an existing curve set.
+    pub fn with_legacy_hair(mut self, transmission: bool, offset: f32) -> Result<Self, String> {
+        if !offset.is_finite() || offset.abs() > std::f32::consts::PI {
+            return Err("invalid hair offset".into());
+        }
+        self.buffers.curves.as_mut().ok_or("missing curve shape")?.legacy = Some((transmission, offset));
         Ok(self)
     }
 

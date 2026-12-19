@@ -41,7 +41,7 @@ def score(d, tag="neo"):
     return (a, b, x), (rms(x - a), rms(b - a), rms(x - b), rms((x - a).mean((0, 1))))
 
 
-def render(d):
+def render(d, leased=False):
     spec = json.loads((d / "scene.json").read_text())
     ref = json.loads((d / "reference.json").read_text())
     tiles(d, spec["tiles"])
@@ -49,8 +49,11 @@ def render(d):
         out=str(d), spp=ref["spp"], seed=117, ref=True, probe=True, tag="neo", height=spec["height"], runs=1
     )
     env = dict(os.environ, NB_ADAPTIVE="0", NB_RENDER_CORE="1", NB_DUMP_AOV=str(d.resolve() / "probe"))
+    command = [BINARY, json.dumps(job)]
+    if not leased:
+        command.insert(0, HERE / "lock.sh")
     proc = subprocess.run(
-        [HERE / "lock.sh", BINARY, json.dumps(job)],
+        command,
         env=env,
         text=True,
         stdout=subprocess.PIPE,

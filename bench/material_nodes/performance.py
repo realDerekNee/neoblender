@@ -1,0 +1,117 @@
+"""Paired fixed, compiled and interpreted graph measurements on the same Metal device."""
+
+import argparse
+import hashlib
+import json
+import os
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+from demo import BLENDER
+from render import BINARY, HERE
+from speed import observation, quiet
+
+
+def timed(binary, path, compiled, side, tag):
+    env = dict(
+        os.environ, NB_RENDER_CORE="1", NB_ADAPTIVE="0", NB_COMPILE_NODES=str(int(compiled)), NB_DEBUG="1"
+    )
+    job = dict(out=str(path), height=side, spp=64, seed=117, ref=True, runs=6, tag=tag)
+    log = subprocess.check_output([binary, json.dumps(job)], env=env, text=True, stderr=subprocess.STDOUT)
+    if compiled and "material nodes: specialized" not in log:
+        raise RuntimeError("specialization missing: " + log[-800:])
+    if "Metal retry" in log:
+        raise RuntimeError(log[-800:])
+    (result,) = [json.loads(l[7:]) for l in log.splitlines() if l.startswith("RESULT ")]
+    assert result["device"] == "metal" and result["denoiser"] == "none" and result["seeds"] == [117] * 6
+    return dict(
+        **result,
+        name=tag,
+        spp=64,
+        compiled=compiled,
+        sha256=hashlib.sha256((path / (tag + ".png")).read_bytes()).hexdigest(),
+    )
+
+
+def measure(a):
+    if quiet.LOCK.read_text().strip() != str(os.getppid()):
+        raise RuntimeError("missing lock")
+    pre = observation()
+    if any(exe != "ffmpeg" or not state.startswith("S") for exe, state, _ in pre.values()):
+        return 75
+    frame = a.frames / "000001"
+    simple = Path("target/cases/Simple")
+    flat = Path("target/expanded/ConstantGraph")
+    records = []
+    if a.group == "cycles":
+        with (frame / "cycles-metal.log").open("w") as f:
+            subprocess.run(
+                [
+                    BLENDER,
+                    "-b",
+                    "--factory-startup",
+                    "-Y",
+                    "-t",
+                    "4",
+                    "--python-exit-code",
+                    "1",
+                    a.source,
+                    "-P",
+                    HERE / "timed_cycles.py",
+                    "--",
+                    frame,
+                    "64",
+                    "6",
+                ],
+                check=True,
+                stdout=f,
+                stderr=subprocess.STDOUT,
+            )
+        records.append(dict(name="Cycles Metal", **json.loads((frame / "cycles-metal-64.json").read_text())))
+    else:
+        jobs = (
+            [
+                (a.baseline, simple, False, 128, "previous"),
+                (BINARY, simple, False, 128, "simple"),
+                (BINARY, flat, False, 128, "constant"),
+            ]
+            if a.group == "fixed"
+            else [(BINARY, frame, False, 192, "interpreted"), (BINARY, frame, True, 192, "specialized")]
+        )
+        jobs = jobs[a.index % len(jobs) :] + jobs[: a.index % len(jobs)]
+        for job in jobs:
+            records.append(timed(*job))
+        if a.group == "fixed":
+            assert len({r["sha256"] for r in records if r["name"] != "previous"}) == 1
+    post = observation()
+    if pre != post:
+        return 75
+    (a.frames / f"{a.group}-{a.index}.json").write_text(json.dumps(dict(idle=pre, measurements=records)))
+    print(a.group, a.index, [(r["name"], r["ms"]) for r in records], flush=True)
+    return 0
+
+
+if __name__ == "__main__":
+    p = argparse.ArgumentParser()
+    p.add_argument("source", type=Path)
+    p.add_argument("frames", type=Path)
+    p.add_argument("--baseline", type=Path, required=True)
+    p.add_argument("--group")
+    p.add_argument("--index", type=int)
+    a = p.parse_args()
+    if a.group:
+        sys.exit(measure(a))
+    for i in range(3):
+        for group in ["fixed", "graph", "cycles"] if i == 0 else ["fixed", "graph"]:
+            cmd = [HERE / "lock.sh", sys.executable, *sys.argv, "--index", str(i), "--group", group]
+            for _ in range(60):
+                code = subprocess.run(cmd).returncode
+                if code != 75:
+                    if code:
+                        raise RuntimeError((code, group))
+                    break
+                time.sleep(2)
+            else:
+                raise RuntimeError("no quiet window")

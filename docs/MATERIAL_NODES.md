@@ -3,7 +3,128 @@
 This branch starts at production-scenes `eaef949`. The entry point is the
 evaluated Blender snapshot in `bench/production` and the prepared Metal still
 renderer used by the `production` example. The public Scene material, CPU,
-CUDA and animation paths retain their existing behavior.
+CUDA and native temporal animation paths retain their existing behavior.
+Round 4 adds a frame-sequence path through this same production reader.
+
+## Round 4 integration
+
+The additional features live in the evaluated Blender exporter and on
+prepared Metal. Rebuild the production example and recapture. The original
+public Scene ABI, CPU and CUDA integrators and temporal animation session
+do not consume these programs.
+
+* The exporter follows shader and value sockets through nested groups using
+  the instance stack. A graph may have eight shader group levels, eight
+  shader leaves and 64 values. Arithmetic folding and common subexpression
+  elimination happen before the constant Principled check. A
+  `compiled-fixed` audit entry contains ordinary scalar material fields.
+  A changing parameter is reevaluated when Blender evaluates the next frame.
+* V2 leaves extend the shader kind range with Microfiber Sheen, Toon,
+  Holdout and single, homogeneous volume closures. Uniform absorption uses
+  analytic attenuation. Bounded single scattering uses exponential free
+  flight and directional light and environment integration. The reader
+  rejects nonconstant volume programs and mixed boundary closures. Nested
+  media, multiple scattering, temperature grids, heterogeneous fields,
+  simultaneous surface and volume and a camera inside a medium need more
+  work. Holdout tests use RGB over an opaque film. They do not check a
+  compositor matte.
+* The evaluated curve exporter accepts reflected or transmitted legacy
+  Hair and the existing direct-color Chiang fiber model. Legacy fibers
+  use separate longitudinal and azimuthal distributions. The test uses
+  real curve primitives in front of an opaque mesh. Multiple curve
+  materials, linked legacy inputs, Melanin, Huang and complex strand
+  networks need separate coverage. Inspect the curve export audit.
+* The new instructions include Light Path, Camera Data, a surface Light
+  Falloff, AO, Bevel, Wireframe, Tangent, UV Map and Color Attribute.
+  Named UV binding takes one layer. AO and Bevel share one query per
+  surface graph. The probe uses a cosine ray for AO and samples projected
+  cubic disks for Bevel. The latter uses the nearest hit on a matching
+  object. Strip boundaries and thin geometry may differ from Cycles.
+  The path inputs cover common camera, depth and scattering flags.
+  Singular, shadow, volume and mixed light paths need separate checks.
+* Color support includes RGB Curves, Hue/Saturation, Brightness/Contrast,
+  Gamma, Invert, Map Range, Clamp, Blackbody and Wavelength. RGB Curves
+  and the two spectral lookups use 257 samples. The wavelength data
+  uses the CIE 1931 two-degree standard observer at 5 nm intervals
+  from Blender Foundation's Apache-2.0 Cycles tables, converted to
+  linear Rec.709. See the note in `node_graph.py`.
+* Sky and Environment use Blender's world-only linear panorama export.
+  Gabor is evaluated in the hit program. IES currently reads an embedded,
+  rotationally symmetric type C table with TILT=NONE. The IES and Light
+  Falloff tests exercise surface graphs. They do not validate photometric
+  light objects or external IES files.
+
+### Geometry displacement
+
+`displacement.py` evaluates scalar Displacement in object or world space
+on the render mesh, moves the triangle vertices and rebuilds flat and
+smooth normals before the snapshot and BVH. Inspect `displacement` entries
+in `audit.json` for the moved vertex count, maximum distance and number of
+changed face normals. The position changes affect silhouettes and shadow
+rays. Generated coordinates use undeformed per-corner values for the
+surface shader on displaced meshes. The current format cannot bind both
+those values and an additional named attribute. UV seam offsets are
+averaged within one material block. Seams across slots, custom split
+normals and adaptive subdivision need separate tests.
+
+Supported height inputs include constant and Value, Generated, Object,
+active UV, Point Mapping, flat and box image projection, undistorted
+sine bands and a subset of Math. An unsupported geometry displacement
+aborts capture and leaves the reason in `partial-audit.json`. BUMP keeps
+the old normal evaluation. BOTH moves the geometry and evaluates the bump
+term. The cap on the evaluated stream is 14 million triangles. Set
+`NB_COMPRESS_GEOMETRY=1` to gzip the same little-endian stream. The CPU
+reader bounds the decoded triangle count and checks for trailing data.
+The signature includes the displacement implementation and the compression
+flag. Compressed snapshots require a matching reader.
+
+### Shader compilation and animation
+
+`NB_COMPILE_NODES=1` specializes up to 40 operations when all programs
+share an instruction layout. The generator emits only bounded structural
+integers after graph validation. Texture and attribute payloads, colors
+and per-frame values stay in GPU buffers. A one-entry cache compares the
+entire generated source and keeps the live device through an Arc. A
+structural edit or a change in eligibility for the opaque fixed closure
+changes the key. The simple opaque path compiles the socket operations
+into the regular fixed shader. Specialized programs use a single
+light proposal with matched MIS. Different layouts and large programs
+use the interpreter. Library compilation has a cold cost. The default
+for individual stills remains the interpreter for dynamic graphs.
+Animation selects specialization unless explicitly disabled.
+
+The production example accepts a `frames` array of 1–16 strictly increasing
+nonnegative frame numbers. Each numbered directory contains its own
+evaluated snapshot. The job checks the snapshot's frame and height.
+The runner sets Blender's frame, evaluates material sockets, geometry,
+lights and camera, then submits a batch to one Metal process. The frame
+outputs are independent. The renderer does not use prior-frame beauty,
+temporal denoising or a cached Blender image. Animated image sequences,
+out-of-core simulation caches and motion-blurred textures remain outside
+this test. Run the commands from the worktree root on macOS.
+
+```sh
+cargo build --locked --release -p neoblender-render --example production
+B=/Applications/Blender.app/Contents/MacOS/Blender
+D=bench/material_nodes
+"$D/lock.sh" "$B" -b --factory-startup -Y -t 4 --python-exit-code 1 -P "$D/expanded.py" -- ref target/expanded
+"$D/lock.sh" "$B" -b --factory-startup -Y -t 4 --python-exit-code 1 -P "$D/expanded.py" -- capture target/expanded
+python3 "$D/suite.py"
+"$D/lock.sh" "$B" -b --factory-startup -Y --python-exit-code 1 -P "$D/animated_fixture.py" -- target/Sequence.blend
+python3 "$D/animation.py" target/Sequence.blend target/wave.mp4 --first 1 --last 12 --fps 12 --batch 6 --height 192 --samples 64 --keep target/wave --reference
+python3 "$D/performance.py" target/Sequence.blend target/wave --baseline target/release/r3-production
+python3 "$D/round4.py" target/report4
+```
+
+Run the earlier suite's reference and export commands first. Keep a
+separate copy of the R3 binary for measurements. The gallery runner uses
+`catalog.json` and supports `--ids`, `--height`, `--samples`, `--max-views`
+and `--retry`. It records unavailable cameras, export errors, score failures
+and remaining files separately. Set `NB_UNTIMED_CPU=1` to prepare unmeasured
+CPU references without occupying the GPU lease. Both renderers must have
+matching resolution and sample count. Report the first Metal call and
+warm medians separately. The Cycles API measurement includes scene sync.
+Neo render timings exclude Blender capture and file loading.
 
 ## Integrating the branch
 
@@ -57,23 +178,21 @@ socket combination, operator, projection, Blender release or mesh.
 * 64 registers, eight shader leaves, eight scattering lobes, one active
   UV layer and one named point or corner attribute per material. Up to
   4096² pixels per image and less than 1 GiB of RGBA32F images per scene.
-  UDIM, animated inputs, secondary UVs, non-RGB ramps, complex shader
-  groups, Burley and mixed volumetric subsurface closures fall outside
+  UDIM, image sequences, simultaneous UV layers, non-RGB ramps,
+  Burley and mixed volumetric subsurface closures fall outside
   this subset. An exported fallback can still look plausible.
 * Bump uses finite differences. Tangent normal maps use Blender loop
   tangents where available, otherwise a UV derivative or geometric
   frame. An attribute and tangent map together use the derivative frame.
-  Object random uses the evaluated instance ID. Scalar displacement on a
-  supported single surface can supply bump. True mesh displacement and
-  subdivision are outside this path. Monster's Old white plastic uses
-  this approximation.
+  Object random uses the evaluated instance ID. See the geometry
+  displacement section for the new vertex and normal handling.
 * The film model integrates dielectric reflectance at 21 wavelengths.
   The tested scattering modes are Legacy, Random Walk and Skin. The
   walk mixes Henyey-Greenstein and Dwivedi proposals, is bounded at 128
   events and uses same-material boundaries. The legacy and skin fits
   approximate nonzero anisotropy. Nested shells and open geometry need
   independent checks.
-* Graph scenes use a shifted progressive lattice for camera jitter.
+* Prepared production renders use a shifted progressive lattice for camera jitter.
   The first two partially covered camera surfaces and the first opaque
   subsurface interface may split continuations. Up to four small-set
   emitters are sampled explicitly. With one or two entries the area
@@ -122,7 +241,7 @@ takes shlock for each alternating pair, rejects competing renderers or
 changes in sleeping ffmpeg CPU time, and compares image hashes. Inspect
 all launch and warm measurements in `target/simple_bench/timing.json`.
 
-## Recorded comparison
+## Historical comparison through round 3
 
 The 64 spp suite on Blender 5.2.3 LTS Release Candidate contains 47 graph
 fixtures and seven extended modes. The third round passed the strict

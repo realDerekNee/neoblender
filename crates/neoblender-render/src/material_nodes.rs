@@ -14,6 +14,8 @@ pub(crate) struct Atlas {
 pub(crate) struct Program {
     pub rows: Vec<Row>,
     pub transparent: bool,
+    pub medium: bool,
+    pub queries: bool,
 }
 
 fn list(v: &Value) -> Result<&[Value], String> {
@@ -62,6 +64,55 @@ fn asset(root: &Path, name: String, count: Option<usize>, rows: &mut Vec<Row>) -
 }
 
 impl Program {
+    // Only structural integers validated by read() may enter this text.
+    // Literal values, image offsets and instance attributes remain buffer
+    // reads. The same source can therefore serve different animation frames.
+    pub(crate) fn specialize(&self) -> Option<String> {
+        use std::fmt::Write;
+        let count = self.rows[11][0] as usize;
+        if count > 40 {
+            return None;
+        }
+        let mut out = String::from("#define NB_SPECIALIZED 1\n");
+        let mut offset = 12;
+        let mut literals = Vec::with_capacity(count);
+        let mut ray_input = false;
+        for i in 0..count {
+            let [code, mode, len, _] = self.rows[offset].map(|x| x as usize);
+            ray_input |= (35..=37).contains(&code);
+            let rows = offset + 4;
+            literals.push((code == 0).then(|| self.rows[rows]));
+            if code == 0 {
+                writeln!(out, "r[{i}]=g[{rows}];").ok()?;
+            } else {
+                let [a, b, c, d] = self.rows[offset + 1].map(|x| x as usize);
+                let [e, f, h, j] = self.rows[offset + 2].map(|x| x as usize);
+                let [u, v, _, _] = self.rows[offset + 3].map(|x| x as usize);
+                writeln!(out,"node_op(g,q,r,{i}u,{code}u,{mode}u,{len}u,uint4({a},{b},{c},{d}),uint4({e},{f},{h},{j}),uint2({u},{v}),g+{rows});").ok()?;
+            }
+            offset = rows + len;
+        }
+        // Promote a plain, opaque metallic workflow to the fixed closure.
+        // Check every inaccessible socket on the *validated* data, so stale
+        // exporter hints cannot erase a layer or silently drop a normal.
+        let index = |i: usize| self.rows[offset + 1 + i / 4][i % 4] as usize;
+        let constant = |i: usize, v: f32| literals[index(i)].is_some_and(|row| row[..3] == [v; 3]);
+        if self.rows[11][1] == 1.
+            && self.rows[offset][..2] == [0., 1.]
+            && !self.transparent
+            && !ray_input
+            && [0, 7, 17].into_iter().all(|i| constant(i, 1.))
+            && [2, 6, 8, 12, 13, 18, 20, 21, 24, 25, 26, 27]
+                .into_iter()
+                .all(|i| constant(i, 0.))
+            && constant(16, 0.5)
+        {
+            writeln!(out,"#define NB_FIXED_SOCKETS 1\n#define NB_BASE_REG {}\n#define NB_ROUGH_REG {}\n#define NB_IOR_REG {}\n#define NB_METAL_REG {}",index(1),index(3),index(4),index(5)).ok()?;
+        }
+        writeln!(out, "return g+{offset};").ok()?;
+        Some(out)
+    }
+
     pub fn read(root: &Path, desc: &Value, atlas: &mut Atlas) -> Result<Self, String> {
         let graph = &desc["node_graph"];
         let ops = list(&graph["ops"])?;
@@ -105,13 +156,26 @@ impl Program {
                 Some("curves") => (24, 2),
                 Some("hue_sat") => (25, 5),
                 Some("scatter") => (26, 3),
+                Some("brightness") => (27, 3),
+                Some("gamma") => (28, 2),
+                Some("range") => (29, 6),
+                Some("clamp") => (30, 3),
+                Some("spectrum") => (31, 1),
+                Some("camera") => (32, 0),
+                Some("falloff") => (33, 2),
+                Some("wire") => (34, 1),
+                Some("tangent") => (35, 0),
+                Some("path") => (36, 0),
+                Some("occlusion") => (37, 3),
+                Some("gabor") => (38, 5),
+                Some("ies") => (39, 2),
                 _ => return Err("unknown node operation".into()),
             };
             let mode = index(&op[1], 256)?;
             let payload = list(&op[3])?.len();
             let valid = match code {
                 0 | 15 | 22 => payload == 1,
-                24 => payload == 257,
+                24 | 31 | 39 => payload == 257,
                 10 => (2..=64).contains(&payload) && payload % 2 == 0,
                 _ => payload == 0,
             };
@@ -137,8 +201,13 @@ impl Program {
                 rows.push(serde_json::from_value::<Row>(row.clone()).map_err(|e| e.to_string())?);
             }
         }
+        if leaves.iter().any(|l| l[0].as_u64().is_some_and(|v| v >= 11))
+            && (leaves.len() != 1 || desc["node_transparent"] != true || ops.iter().any(|op| op[0] != "constant"))
+        {
+            return Err("a medium must be the only closure on a null boundary".into());
+        }
         for leaf in leaves {
-            let kind = index(&leaf[0], 8)?;
+            let kind = index(&leaf[0], 14)?;
             let multi = index(&leaf[1], 2)?;
             rows.push([kind as f32, multi as f32, 0., 0.]);
             let mut inputs = [[0.; 4]; 7];
@@ -177,6 +246,8 @@ impl Program {
         Ok(Self {
             rows,
             transparent: desc["node_transparent"] == true,
+            medium: leaves.iter().any(|l| l[0].as_u64().is_some_and(|v| v >= 11)),
+            queries: ops.iter().any(|op| op[0] == "occlusion"),
         })
     }
 }
@@ -185,6 +256,51 @@ impl Program {
 mod tests {
     use super::*;
     use serde_json::json;
+    #[test]
+    fn generated_code_is_structural_and_never_embeds_payloads() {
+        let mut args = vec![0; 28];
+        for i in [0, 7, 17] {
+            args[i] = 1;
+        }
+        args[16] = 2;
+        args[1] = 3;
+        let mut d = json!({"node_instance":vec![[0.;4];11],"node_graph":{"version":2,
+             "ops":[["constant",0,[],[[0,0,0,0]]],["constant",0,[],[[1,1,1,1]]],["constant",0,[],[[0.5,0.5,0.5,0.5]]],
+             ["constant",0,[],[[0.23456,0,0,0]]]],"leaves":[[0,1,args]]}});
+        let load = |d: &Value| {
+            Program::read(Path::new("."), d, &mut Atlas::default())
+                .unwrap()
+                .specialize()
+                .unwrap()
+        };
+        let a = load(&d);
+        assert!(a.contains("NB_FIXED_SOCKETS"));
+        assert!(!a.contains("23456"));
+        d["node_graph"]["ops"][3][3][0][0] = json!(0.8);
+        assert_eq!(a, load(&d));
+        d["node_graph"]["leaves"][0][2][13] = json!(1);
+        assert!(!load(&d).contains("NB_FIXED_SOCKETS"));
+    }
+
+    #[test]
+    fn reject_non_uniform_or_mixed_medium() {
+        let mut d = json!({"node_instance":vec![[0.;4];11],"node_transparent":true,
+          "node_graph":{"version":2,"ops":[["constant",0,[],[[0,0,0,0]]]],"leaves":[[11,0,vec![0;28]]]}});
+        let load = |d: &Value| Program::read(Path::new("."), d, &mut Atlas::default());
+        assert!(load(&d).unwrap().medium);
+        d["node_graph"]["ops"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!(["coord", 0, [], []]));
+        assert!(load(&d).is_err());
+        d["node_graph"]["ops"].as_array_mut().unwrap().pop();
+        d["node_graph"]["leaves"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!([0, 1, vec![0; 28]]));
+        assert!(load(&d).is_err());
+    }
+
     #[test]
     fn rejects_forward_refs_and_bad_sizes() {
         let mut d = json!({"node_instance":vec![[0.;4];11],"node_graph":{"version":1,

@@ -363,7 +363,19 @@ inline float3 node_box_weights(float3 normal, float blend) {
     }
     return ((2.f - limit) * n + limit - 1.f) / blend;
 }
+// Per-ray data is separate from geometry. Visibility and light samples do not
+// inherit camera flags from the path that requested them.
+struct NodeRay {
+    uint flags=0;
+    uint4 depth=0;
+    float distance=0.f;
+    uint transparent=0;
+    float4 probe=float4(0,0,0,1);
+};
 struct NodePoint {
+    NodeRay ray;
+    float3 view;
+    float edge, pixel;
     float3 p, n, ng, wi, du, dv, t, b, axis, local_n;
     float2 uv;
     float3 bary;
@@ -378,6 +390,12 @@ inline NodePoint node_point(thread const Ctx &ctx, uint tri, float u, float v, f
     q.bary = float3(1.f - u - v, u, v);
     q.p = geo.v0.xyz + geo.e1.xyz * u + geo.e2.xyz * v;
     q.wi = wi;
+    float3 view=q.p-ctx.P->eye.xyz;
+    q.view=float3(dot(view,ctx.P->right.xyz),dot(view,ctx.P->up.xyz),dot(view,ctx.P->fwd.xyz));
+    q.pixel=abs(2.f*q.view.z*ctx.P->half_w/film_size(*ctx.P).x);
+    float3 lengths=float3(length(geo.e1.xyz-geo.e2.xyz),length(geo.e2.xyz),length(geo.e1.xyz));
+    float3 edge=q.bary*length(cross(geo.e1.xyz,geo.e2.xyz))/max(lengths,1.e-20f);
+    q.edge=min(edge.x,min(edge.y,edge.z));
     q.back = dot(face.gn.xyz, wi) < 0.f;
     q.ng = q.back ? -face.gn.xyz : face.gn.xyz;
     float3 sn = q.bary.x * float3(face.n0.xyz) + u * float3(face.n1.xyz) + v * float3(face.n2.xyz);
@@ -446,20 +464,55 @@ inline float3 node_coordinate(thread const NodePoint &q, device const float4 *g,
     }
 }
 
-// One value per instruction. Scalar values broadcast to all components.
-// Return the first terminal row after evaluating all shared subexpressions.
-__attribute__((noinline)) device const float4 *node_eval(device const float4 *g, thread const NodePoint &q,
-                                                         thread float4 *r) {
-    device const float4 *op = g + 12;
-    for (uint i = 0; i < uint(g[11].x); i++) {
-        uint code = uint(op[0].x), mode = uint(op[0].y), len = uint(op[0].z);
-        device const float4 *rows = op + 4;
-        if (code == 0u) {
-            r[i] = rows[0];
-            op += 5;
-            continue;
+// Hann-windowed complex Gabor impulses. Hash the cell and impulse index
+// independently of the camera so animation does not change their positions.
+inline float node_gabor(float3 p, float frequency, float anis, float3 orientation, uint mode){
+    bool spatial=(mode&4u)!=0u;
+    float2 z=0.f;
+    float iso=1.f-saturate(anis);
+    if(!spatial)p.z=0.f;
+    int reach=spatial?1:0;
+    for(int dz=-reach;dz<=reach;dz++)for(int dy=-1;dy<=1;dy++)for(int dx=-1;dx<=1;dx++){
+        float3 cell=floor(p)+float3(dx,dy,dz);
+        for(uint j=0u;j<8u;j++){
+            float k=float(j*3u),sgn;
+            float3 center,axis;
+            if(spatial){
+                uint3 h=as_type<uint3>(cell);
+                float seed=k+1.f;
+                center=float3(cell_hash4(h,as_type<uint>(seed)),cell_hash4(h.zxy,as_type<uint>(seed)),cell_hash4(h.yzx,as_type<uint>(seed)))/4294967295.f;
+                float2 rnd=float2(cell_hash4(h,as_type<uint>(k)),cell_hash4(h.yzx,as_type<uint>(k)))/4294967295.f;
+                float3 t=node_unit(orientation);
+                float theta=acos(clamp(t.z,-1.f,1.f))+iso*PI_F*rnd.x,phi=atan2(t.y,t.x)+iso*PI_F*rnd.y;
+                axis=float3(sin(theta)*cos(phi),sin(theta)*sin(phi),cos(theta));
+                sgn=cell_hash4(h,as_type<uint>(k+2.f))<2147483648u?-1.f:1.f;
+            }else{
+                float3 seed=float3(cell.xy,k+1.f);
+                center=float3(node_hash(seed).x,node_hash(seed.zxy).x,0);
+                float a=orientation.x+(node_hash(float3(cell.xy,k)).x-.5f)*PI_F*iso;
+                axis=float3(cos(a),sin(a),0);
+                sgn=node_hash(float3(cell.xy,k+2.f)).x<.5f?-1.f:1.f;
+            }
+            float3 x=p-cell-center;
+            float rr=dot(x,x);
+            if(rr<1.f){
+                float angle=TAU_F*max(.001f,frequency)*dot(axis,x);
+                z+=sgn*.5f*(1.f+cos(PI_F*rr))*exp(-PI_F*rr)*float2(cos(angle),sin(angle));
+            }
         }
-        uint4 j = uint4(op[1]), k = uint4(op[2]);
+    }
+    float norm=spatial?5.04537849f:6.f;
+    return (mode&3u)==0u?.5f+.5f*z.y/norm:(mode&3u)==1u?.5f+atan2(z.y,z.x)/TAU_F:length(z)/norm;
+}
+
+// Both the checked interpreter and the specialized evaluator use one
+// implementation. Literal opcodes let Metal remove the switch and dead loads.
+__attribute__((always_inline)) inline void node_op(device const float4 *g,thread const NodePoint &q,
+    thread float4 *r,uint i,uint code,uint mode,uint len,uint4 j,uint4 k,uint2 extra,device const float4 *rows){
+    if(code==0u){
+        r[i]=rows[0];
+        return;
+    }
         float3 a = r[j.x].xyz, b = r[j.y].xyz, c = r[j.z].xyz, d = r[j.w].xyz;
         float3 val = 0.f;
         switch (code) {
@@ -637,7 +690,7 @@ __attribute__((noinline)) device const float4 *node_eval(device const float4 *g,
         case 22: {
             float2 p = a.xy * r[k.x].x;
             float4 cfg = rows[0];
-            float w = max(r[uint(op[3].x)].x, 1.e-7f), h = max(r[uint(op[3].y)].x, 1.e-7f);
+            float w = max(r[extra.x].x, 1.e-7f), h = max(r[extra.y].x, 1.e-7f);
             int y = int(floor(p.y / h));
             if (cfg.y > 0.f && cfg.w > 0.f) {
                 if (y % max(1, int(cfg.w)) == 0)
@@ -668,10 +721,68 @@ __attribute__((noinline)) device const float4 *node_eval(device const float4 *g,
             val = mix(b, mapped, a.x);
             break;
         }
+        case 27: val=max(0.f,a*(1.f+c.x)+b.x-.5f*c.x); break;
+        case 28: val=b.x==0.f?float3(1):select(a,pow(max(a,0.f),float3(b.x)),a>0.f);break;
+        case 29: {
+            float3 to=r[k.x].xyz;
+            float3 f=node_div3(a-b,c-b);
+            if((mode&3u)==1u){float3 steps=r[k.y].xyz;f=node_div3(floor(f*(steps+1.f)),steps);}
+            if((mode&3u)>=2u){
+                f=saturate(f);
+                f=(mode&3u)==2u?f*f*(3.f-2.f*f):f*f*f*(f*(6.f*f-15.f)+10.f);
+            }
+            val=mix(d,to,f);
+            if(mode&4u)val=clamp(val,min(d,to),max(d,to));
+            val=select(val,float3(0),c==b);
+            break;
+        }
+        case 30: val=float3(mode?clamp(a.x,min(b.x,c.x),max(b.x,c.x)):min(max(a.x,b.x),c.x)); break;
+        case 31:
+        case 39: {
+            float f=code==39u ? acos(clamp(-node_unit(a).z,-1.f,1.f))/PI_F :
+                mode?(a.x-800.f)/11200.f:(a.x-380.f)/400.f;
+            float x=saturate(f)*256.f;
+            uint i0=min(uint(x),255u);
+            val=max(0.f,mix(rows[i0].xyz,rows[i0+1].xyz,x-float(i0)));
+            if(code==39u)val*=b.x;
+            else if(!mode && (f<0.f || f>=1.f))val=0.f;
+            break;
+        }
+        case 32: val=mode==0u?node_unit(q.view):float3(mode==1u?q.view.z:length(q.view));break;
+        case 33: {
+            float t=q.ray.distance;
+            val=float3(a.x*(mode==0u?1.f:mode==1u?t:t*t)*(b.x>0.f?node_div(t*t,t*t+b.x):1.f));break;
+        }
+        case 34: val=float3(q.edge<.5f*a.x*(mode?q.pixel:1.f)?1.f:0.f);break;
+        case 35: {
+            val=q.t;
+            if(!mode && g[10].w==1.f && g[11].w>0.f){
+                uint3 ids=min(q.attributes,uint3(uint(g[11].w)-1u));
+                device const float4 *buf=g+uint(g[11].z);
+                float3 local=(buf[ids.x]*q.bary.x+buf[ids.y]*q.bary.y+buf[ids.z]*q.bary.z).xyz;
+                float3 v=g[8].xyz*local.x+g[9].xyz*local.y+g[10].xyz*local.z;
+                val=node_unit(v-dot(v,q.n)*q.n);
+            }else if(mode){
+                float3 co=node_coordinate(q,g,0u)-.5f;
+                float3 t=cross(mode==1u?float3(1,0,0):mode==2u?float3(0,1,0):float3(0,0,1),co);
+                t=t.x*g[0].xyz+t.y*g[1].xyz+t.z*g[2].xyz;
+                val=node_unit(t-dot(t,q.n)*q.n);
+            }
+            break;
+        }
+        case 36: {
+            uint4 depth=q.ray.depth;
+            float y=mode<8u?float((q.ray.flags>>mode)&1u):mode==8u?q.ray.distance:
+                mode==9u?float(depth.x):mode==10u?float(depth.y):mode==11u?float(depth.z):
+                mode==12u?float(q.ray.transparent):mode==13u?float(depth.w):0.f;
+            val=float3(y);
+            break;
+        }
+        case 37: val=(mode&2u)?(is_zero(q.ray.probe.xyz)?b:q.ray.probe.xyz):c*q.ray.probe.w;break;
+        case 38: val=float3(node_gabor(a*b.x,c.x,d.x,r[k.x].xyz,mode));break;
         case 26:
             r[i] = float4(max(a * b.x, 0.f), saturate(c.x));
-            op = rows + len;
-            continue;
+            return;
         case 25: {
             float3 rgb = r[k.x].xyz;
             float hi = maxc(rgb), lo = min(rgb.x, min(rgb.y, rgb.z)), span = hi - lo;
@@ -688,12 +799,29 @@ __attribute__((noinline)) device const float4 *node_eval(device const float4 *g,
             break;
         }
         }
-        r[i] = float4(val, 1);
-        op = rows + len;
-    }
-    return op;
+    r[i] = float4(val, 1);
 }
 
+#ifdef NB_PLAIN_GRAPH
+__attribute__((always_inline)) inline
+#else
+__attribute__((noinline))
+#endif
+device const float4 *node_eval(device const float4 *g, thread const NodePoint &q,
+                                                         thread float4 *r) {
+    // NB_COMPILED_GRAPH
+#ifndef NB_SPECIALIZED
+    device const float4 *op = g + 12;
+    for (uint i = 0; i < uint(g[11].x); i++) {
+        uint len=uint(op[0].z);
+        node_op(g,q,r,i,uint(op[0].x),uint(op[0].y),len,uint4(op[1]),uint4(op[2]),uint2(op[3].xy),op+4);
+        op+=4+len;
+    }
+    return op;
+#endif
+}
+
+#ifndef NB_PLAIN_GRAPH
 // Approximate CIE 1931 XYZ quadrature, 400..700 nm at 15 nm intervals,
 // normalized to a white reflector under a 6500 K illuminant.
 constant float3 node_spectral[21] = {
@@ -762,10 +890,11 @@ inline void node_ggx(thread const Lobe &l, float3 h, float3 wi, float3 wo, threa
 #define NODE_RGB(id) NODE_REF(id).xyz
 
 // Shadow transmittance and light samples share exactly the surface register program.
-inline float4 node_radiance_or_pass(thread const Ctx &ctx, uint tri, float u, float v, float3 wi, bool pass) {
+inline float4 node_radiance_or_pass(thread const Ctx &ctx, uint tri, float u, float v, float3 wi, bool pass, NodeRay rayInfo=NodeRay{}) {
     device const MatG &m = ctx.mats[ctx.tris[tri].mat];
     device const float4 *g = ctx.objinv + uint(m.pscale);
     NodePoint q = node_point(ctx, tri, u, v, wi, g);
+    q.ray=rayInfo;
     float4 reg[64];
     device const float4 *leaf = node_eval(g, q, reg);
     float3 total = 0.f;
@@ -814,9 +943,10 @@ inline float3 node_oren(float3 color, float sigma, float nv, float nl, float vl)
 }
 inline Closure node_surface(thread const Ctx &ctx, uint tri, float u, float v, float3 wi, float blur, bool want,
                             thread Aov &aov, thread float3 &base, thread float &rough, thread float &ior,
-                            thread float3 &n, thread float4 &scatter, thread float3 &profile) {
+                            thread float3 &n, thread float4 &scatter, thread float3 &profile, NodeRay rayInfo) {
     device const float4 *g = ctx.objinv + uint(ctx.mats[ctx.tris[tri].mat].pscale);
     NodePoint q = node_point(ctx, tri, u, v, wi, g);
+    q.ray=rayInfo;
     float4 reg[64];
     device const float4 *leaf = node_eval(g, q, reg);
     Closure cl;
@@ -835,6 +965,21 @@ inline Closure node_surface(thread const Ctx &ctx, uint tri, float u, float v, f
         rough = saturate(NODE_F(3));
         ior = max(NODE_F(4), 1.e-5f);
         n = is_zero(NODE_RGB(2)) ? q.n : safe_normalize(NODE_RGB(2));
+        if(kind==8u){
+            float3 ltc=sheen_ltc(tab,dot(n,wi),rough);
+            if(ltc.x>1.e-5f && ltc.z>1.e-5f){
+                float3 sw=w*base*ltc.z;
+                node_push(cl,aov,want,K_SHEEN,n,sw,sw,ltc.x,ltc.y,0.f,0.f,0.f,1.f);
+            }
+            continue;
+        }
+        if(kind==9u){
+            float angle=.5f*PI_F*max(.00001f,rough),fade=.5f*PI_F*saturate(ior);
+            float3 axis=multi?reflect(-wi,n):n;
+            node_push(cl,aov,want,K_TOON,axis,w*base,w*base,angle,fade,n,0.f,0.f,float3(multi?1.f:0.f));
+            continue;
+        }
+        if(kind>=10u) continue;
         if (kind == 7u) {
             cl.emission += w * base * NODE_F(24);
             continue;
@@ -959,6 +1104,23 @@ inline Closure node_surface(thread const Ctx &ctx, uint tri, float u, float v, f
     }
     return cl;
 }
+// Uniform coefficients, valid inside one closed, consistently oriented shell.
+struct NodeMedium {
+    float3 extinction, scattering, emission;
+    float anisotropy;
+};
+inline NodeMedium node_medium(device const float4 *g){
+    NodePoint q={};
+    float4 reg[64];
+    device const float4 *leaf=node_eval(g,q,reg);
+    uint kind=uint(leaf->x);
+    float density=max(NODE_F(3),0.f);
+    float3 color=max(0.f,NODE_RGB(1));
+    float3 scattering=kind==11u?float3(0):color*density;
+    float3 absorb=kind==12u?float3(0):max(0.f,1.f-color)*density;
+    if(kind==13u) absorb*=max(0.f,1.f-sqrt(max(NODE_RGB(5),0.f)));
+    return NodeMedium{scattering+absorb,scattering,max(0.f,NODE_RGB(23)*NODE_F(24)),clamp(NODE_F(4),-.999f,.999f)};
+}
 #undef NODE_REF
 #undef NODE_F
 #undef NODE_RGB
@@ -978,3 +1140,5 @@ inline float3 node_skin_radius(float3 color, float eta) {
     float3 a = select(.5f * (lo + hi), float3(.999999f), color >= .995f);
     return sqrt(3.f * (1.f - a));
 }
+
+#endif // NB_PLAIN_GRAPH

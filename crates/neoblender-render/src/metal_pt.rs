@@ -1383,7 +1383,7 @@ fn load_precompiled_library(dev: &ProtocolObject<dyn MTLDevice>) -> Option<Retai
     dev.newLibraryWithURL_error(&url).ok()
 }
 
-fn init(nodes: bool) -> Result<Gpu, String> {
+fn init(nodes: bool, specialization: &str) -> Result<Gpu, String> {
     let dev = system_default_device().ok_or("no Metal device")?;
     if !dev.supportsRaytracing() {
         return Err(format!("{} has no ray-tracing support", dev.name()));
@@ -1400,9 +1400,15 @@ fn init(nodes: bool) -> Result<Gpu, String> {
         }
         let expanded;
         let src = if nodes {
+            let define = if specialization.contains("#define NB_FIXED_SOCKETS") {
+                "NB_PLAIN_GRAPH"
+            } else {
+                "NB_NODES"
+            };
             expanded = format!(
-                "#define NB_NODES 1\n{}",
+                "#define {define} 1\n{}",
                 SRC.replace("// NB_NODE_LIBRARY", include_str!("material_nodes.metal"))
+                    .replace("// NB_COMPILED_GRAPH", specialization)
             );
             expanded.as_str()
         } else {
@@ -1752,9 +1758,43 @@ fn needs_ideal_guides(mats: &[MatG]) -> bool {
         .any(|m| m.base[3] <= 0.075 && (m.p1[0] > 0.5 || m.p1[2] > 0.5))
 }
 
+// A single bounded slot for the most recent structure. Each active render
+// keeps an Arc even if a second scene replaces the slot mid-flight.
+fn specialized_gpu(still: &StillBuffers) -> Option<Arc<Gpu>> {
+    type Specialization = Option<(String, Arc<Gpu>)>;
+    static CACHE: Mutex<Specialization> = Mutex::new(None);
+    let (_, first) = still.nodes.first()?;
+    let body = first.specialize()?;
+    if still
+        .nodes
+        .iter()
+        .skip(1)
+        .any(|(_, p)| p.specialize().as_ref() != Some(&body))
+    {
+        return None;
+    }
+    let mut cache = CACHE.lock().ok()?;
+    if let Some((key, device)) = cache.as_ref() {
+        if *key == body {
+            return Some(device.clone());
+        }
+    }
+    match init(true, &body) {
+        Ok(device) => {
+            let device = Arc::new(device);
+            *cache = Some((body, device.clone()));
+            Some(device)
+        }
+        Err(err) => {
+            eprintln!("Metal material specialization failed: {err}");
+            None
+        }
+    }
+}
+
 fn gpu() -> Result<&'static Gpu, String> {
     static G: OnceLock<Result<Gpu, String>> = OnceLock::new();
-    G.get_or_init(|| init(false)).as_ref().map_err(|e| e.clone())
+    G.get_or_init(|| init(false, "")).as_ref().map_err(|e| e.clone())
 }
 
 /// Apply the optional residual filter after OIDN. Keep the denoised
@@ -2059,6 +2099,7 @@ fn still_filter_widths() {
 /// Only CPU-derived data and immutable texture buffers are retained here. AS
 /// ownership and invalidation stay in the ordinary shared renderer cache.
 pub(crate) struct CurveSet {
+    pub(crate) legacy: Option<(bool, f32)>,
     pub(crate) ribbons: bool,
     pub(crate) material: u32,
     pub(crate) roughness: [f32; 2],
@@ -2084,6 +2125,7 @@ impl CurveSet {
 #[test]
 fn still_curve_shape_cache_key() {
     let mut set = CurveSet {
+        legacy: None,
         ribbons: false,
         material: 0,
         roughness: [0.4, 0.],
@@ -2213,9 +2255,22 @@ fn render_attempt(
     };
     let tp = std::time::Instant::now();
     let nodes = still.as_ref().is_some_and(|s| !s.nodes.is_empty());
-    let g = if nodes {
+    let specialized = if nodes && std::env::var("NB_COMPILE_NODES").as_deref() == Ok("1") {
+        still.as_deref().and_then(specialized_gpu)
+    } else {
+        None
+    };
+    let g = if let Some(device) = specialized.as_deref() {
+        if dbg {
+            eprintln!("material nodes: specialized");
+        }
+        device
+    } else if nodes {
         static NODE_GPU: OnceLock<Result<Gpu, String>> = OnceLock::new();
-        NODE_GPU.get_or_init(|| init(true)).as_ref().map_err(|e| e.clone())?
+        NODE_GPU
+            .get_or_init(|| init(true, ""))
+            .as_ref()
+            .map_err(|e| e.clone())?
     } else {
         gpu()?
     };
@@ -2239,8 +2294,13 @@ fn render_attempt(
                 curves.roughness[0],
                 curves.roughness[1],
                 curves.ribbons as u8 as f32,
-                0.,
+                curves
+                    .legacy
+                    .map_or(0., |(transmit, _)| if transmit { -1. } else { 1. }),
             ];
+            if let Some((_, offset)) = curves.legacy {
+                mats[curves.material as usize].pscale = offset;
+            }
         }
         for &(index, [r, g, b, weight, roughness]) in &state.sheen {
             if mats[index].flags & 1 != 0
@@ -2300,7 +2360,10 @@ fn render_attempt(
                 return Err("node offset overflow".into());
             }
             let m = &mut mats[*index];
-            m.flags |= 4096 | (u32::from(program.transparent) << 13);
+            m.flags |= 4096
+                | (u32::from(program.transparent) << 13)
+                | (u32::from(program.medium) << 14)
+                | (u32::from(program.queries) << 15);
             m.pscale = objinv.len() as f32;
             let start = objinv.len();
             objinv.extend_from_slice(&program.rows);

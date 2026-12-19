@@ -60,6 +60,7 @@ class Snapshot:
             binary.st_mtime_ns,
             self.height,
             os.environ.get("NB_MATERIAL_NODES", "1"),
+            os.environ.get("NB_COMPRESS_GEOMETRY", "0"),
             str(self.source),
             digest(self.source),
         ]
@@ -67,6 +68,7 @@ class Snapshot:
             "capture.py",
             "materials.py",
             "node_graph.py",
+            "displacement.py",
             "config.py",
             "run.py",
             "snapshot.py",
