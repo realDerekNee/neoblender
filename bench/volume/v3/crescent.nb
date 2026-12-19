@@ -1,6 +1,6 @@
 # Held-out test. Faceted crescent, solid brass satellite and a slatted light.
-glass = extrude(pts=[(-0.61, -0.93), (0.37, -0.93), (0.78, -0.59), (-0.03, 0), (0.78, 0.63), (0.41, 0.97), (-0.56, 0.97), (-0.91, 0.47), (-0.91, -0.41)],h=0.56) | move(0,0,-0.28) | rot(90,0,-14) | move(0,0,1.34) | mat("clear_glass",color=#f6fcff,transmission=1,ior=1.47,roughness=0.042)
-inset = extrude(pts=[(-0.5815, -0.7533), (0.2123, -0.7533), (0.5444, -0.4779), (-0.1117, 0.0), (0.5444, 0.5103), (0.2447, 0.7857), (-0.541, 0.7857), (-0.8245, 0.3807), (-0.8245, -0.3321)],h=0.42) | move(0,0,-0.21) | rot(90,0,-14) | move(0,0,1.34) | mat("clear_glass",color=#e9fcff,transmission=1,ior=1.32,roughness=0.023)
+glass = extrude(pts=[(-0.61, -0.93), (0.37, -0.93), (0.78, -0.59), (-0.03, 0), (0.78, 0.63), (0.41, 0.97), (-0.56, 0.97), (-0.91, 0.47), (-0.91, -0.41)],h=0.56) | rot(90,0,-14) | move(0,0,1.34) | mat("clear_glass",color=#f6fcff,transmission=1,ior=1.47,roughness=0.042)
+inset = extrude(pts=[(-0.5815, -0.7533), (0.2123, -0.7533), (0.5444, -0.4779), (-0.1117, 0.0), (0.5444, 0.5103), (0.2447, 0.7857), (-0.541, 0.7857), (-0.8245, 0.3807), (-0.8245, -0.3321)],h=0.42) | rot(90,0,-14) | move(0,0,1.34) | mat("clear_glass",color=#e9fcff,transmission=1,ior=1.32,roughness=0.023)
 base = cyl(1.15,0.40,segs=80) | bevel(0.026,segs=3) | move(0,0,0.2) | mat("ceramic",color=#192735,roughness=0.29)
 ring = cyl(1.153,0.028,segs=80) | move(0,0,0.335) | mat("gold",roughness=0.21)
 pearl = sphere(0.188,segs=48,rings=32) | move(0.535,-0.11,1.34) | mat("gold",roughness=0.22)
