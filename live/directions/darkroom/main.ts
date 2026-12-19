@@ -74,6 +74,8 @@ const $ = (id: string) => document.getElementById(id)!;
 const ov = $("ov") as unknown as SVGSVGElement;
 const photo = $("photo");
 let check: { a: string; b: string; text: string; ok: boolean; t0: number } | null = null;
+// A camera the agent set: noted in the scene like the cursor (never a cut to its view).
+let camNote: { pos: number[]; target: number[]; lens: number; name: string; agent: string; t0: number } | null = null;
 
 const app = direct($("c") as HTMLCanvasElement, { light, dark }, {
   onLive: (s) => ($("live").lastChild!.textContent = s === "live" ? "Live" : s === "replay" ? "Replay" : "Offline"),
@@ -117,6 +119,12 @@ const app = direct($("c") as HTMLCanvasElement, { light, dark }, {
   onShow(i, step, live) {
     $("c").classList.add("on");
     const h = step.call.h;
+    const cam = h.scene?.camera as { pos: number[]; target: number[]; lens: number } | undefined;
+    const before = i > 0 ? app.sess.steps[i - 1]?.call.h.scene?.camera : undefined;
+    if (cam && before !== undefined && JSON.stringify(cam) !== JSON.stringify(before)) {
+      const name = /cam\(\s*"([^"]+)"/.exec(h.args?.code ?? "")?.[1] ?? "camera";
+      camNote = { ...cam, name, agent: step.agent, t0: performance.now() };
+    }
     if (step.thought) lastThought.set(step.agent, step.thought);
     caption(step.agent, String(step.index).padStart(2, "0"), titleOf(h), step.thought ?? lastThought.get(step.agent) ?? titleOf(h));
     $("op").innerHTML = dsl(opLine(h));
@@ -137,7 +145,9 @@ const app = direct($("c") as HTMLCanvasElement, { light, dark }, {
       tagMs.set(step.agent, { text: ms < 1 ? `${ms.toFixed(1)} ms` : `${ms.toFixed(0)} ms`, until: performance.now() + 1100 });
     }
     if (h.tool === "nb_render" || h.tool === "render") {
-      if (step.call.imageUrl) develop(step);
+      // Only a path-traced picture develops on screen; the engine's viewport previews (grids, axes, CAM/QUAD
+      // labels) are the agent's own glances and stay off stage.
+      if (step.call.imageUrl && (h.args?.mode ?? "pathtrace") === "pathtrace") develop(step);
     } else photo.classList.remove("on");
   },
   onCheck(kind, a, b, text) {
@@ -288,6 +298,38 @@ app.view.onFrame.push(() => {
     }
   }
   for (const sp of marks.values()) html += sp.svg((v) => app.view.project(v), now);
+  if (camNote) {
+    // The camera the agent placed: outside the watch, in the direction it stands, a short hairline from the
+    // watch's edge to a small camera mark and its lens. Never a cut to its view. Fades after a few seconds.
+    const age = now - camNote.t0;
+    if (age > 4200) camNote = null;
+    else {
+      const w = (p: number[]) => app.view.project(app.view.root.localToWorld(new THREE.Vector3(p[0], p[1], p[2])));
+      const t = w(camNote.target), c = w(camNote.pos);
+      let dx = c.x - t.x, dy = c.y - t.y;
+      let L = Math.hypot(dx, dy);
+      if (L < 20) (dx = 1), (dy = -0.35), (L = Math.hypot(dx, dy)); // looking from about where we look from
+      (dx /= L), (dy /= L);
+      // How far the watch reaches on screen from its centre (corners of the hero box, projected).
+      const hb = app.view.heroBox, hc = app.view.project(hb.getCenter(new THREE.Vector3()));
+      let R = 40;
+      for (const x of [hb.min.x, hb.max.x]) for (const y of [hb.min.y, hb.max.y]) for (const z of [hb.min.z, hb.max.z]) {
+        const q = app.view.project(new THREE.Vector3(x, y, z));
+        R = Math.max(R, Math.hypot(q.x - hc.x, q.y - hc.y));
+      }
+      const grow = Math.min(1, age / 260);
+      const clampX = (v: number) => Math.min(innerWidth - 70, Math.max(70, v)), clampY = (v: number) => Math.min(innerHeight - 90, Math.max(90, v));
+      const sx = clampX(hc.x + dx * (R * 0.92)), sy = clampY(hc.y + dy * (R * 0.92));
+      const gx = clampX(hc.x + dx * (R * 0.92 + (mq.matches ? 34 : 54) * grow)), gy = clampY(hc.y + dy * (R * 0.92 + (mq.matches ? 34 : 54) * grow));
+      const op = age > 3400 ? 1 - (age - 3400) / 800 : 1;
+      const a = (Math.atan2(dy, dx) * 180) / Math.PI;
+      const col = "#" + color(camNote.agent).toString(16).padStart(6, "0");
+      html += `<g class="mk cam" style="color:${col}" opacity="${op.toFixed(2)}">
+        <line x1="${sx}" y1="${sy}" x2="${gx}" y2="${gy}" stroke="currentColor" stroke-width="1"/>
+        <g transform="translate(${gx} ${gy}) rotate(${a + 180})"><rect x="-17" y="-6" width="13" height="12" rx="2.5" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M-4 -3.5 L2 -6.5 L2 6.5 L-4 3.5" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/></g>
+        <text x="${gx + (dx >= 0 ? 24 : -24)}" y="${gy + 4}" text-anchor="${dx >= 0 ? "start" : "end"}">${camNote.name} · ${Math.round(camNote.lens)} mm</text></g>`;
+    }
+  }
   ov.innerHTML = html;
 });
 void NS;

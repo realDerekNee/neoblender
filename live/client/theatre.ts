@@ -192,6 +192,13 @@ export class Theatre {
     );
     this.pool.rotation.x = -Math.PI / 2;
     this.scene.add(this.pool);
+    // The pool lies a hair above the shadow catcher. When the catcher wrote depth, the two fought at grazing
+    // angles and the pool dropped out in blocks: a full-screen block pattern while the scene was empty, seen in
+    // the frame where the canvas fades in. Now the catcher writes no depth and is drawn after the pool, so its
+    // shadows still darken the glow.
+    this.ground.material.depthWrite = false;
+    this.pool.renderOrder = 1;
+    this.ground.renderOrder = 2;
 
     const rt = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, samples: 4 });
     this.composer = new EffectComposer(this.renderer, rt);

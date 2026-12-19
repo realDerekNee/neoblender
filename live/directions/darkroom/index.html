@@ -44,6 +44,8 @@ header b { color: var(--ink); font-weight: 600; letter-spacing: .02em; text-tran
 /* in the dark look labels sit over the black stone: light ink with a soft dark halo */
 .dim line { stroke: #f4f1ec; stroke-width: 1; opacity: .85; }
 .dim text { fill: #f4f1ec; font: 500 15px var(--mono); letter-spacing: .02em; paint-order: stroke; stroke: rgba(0,0,0,.45); stroke-width: 3px; stroke-linejoin: round; }
+.mk.cam text { fill: var(--ink); font: 500 12px var(--mono); letter-spacing: .04em; paint-order: stroke; stroke: rgba(0,0,0,.5); stroke-width: 3px; stroke-linejoin: round; }
+[data-theme="light"] .mk.cam text { stroke: rgba(243,242,239,.9); }
 .chk line { stroke: var(--red); stroke-width: 1; }
 .chk circle { fill: none; stroke: var(--red); stroke-width: 1.2; }
 .chk text { fill: #ff5a3c; font: 500 13px var(--mono); letter-spacing: .06em; text-transform: uppercase; paint-order: stroke; stroke: rgba(0,0,0,.45); stroke-width: 3px; stroke-linejoin: round; }
