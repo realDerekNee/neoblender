@@ -71,6 +71,9 @@ def verify():
         if item["scene"] == "classroom":
             check("edges8", tag)
     check("ledger8")
+    for tag in tags:
+        if tag + "_retry" in tags:
+            check("joins8", tag)
     reviews = set()
     for f in sorted(p.glob("*-review.json")):
         item = json.loads(f.read_text())

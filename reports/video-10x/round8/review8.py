@@ -74,7 +74,8 @@ def compare(i, views, scene, variant, wall, restart=None):
     )
     note = "左侧为原版成功耗时，右侧包含所有重试和编码"
     if slow:
-        note = "恢复前" if i < restart else "从断点重新渲染"
+        reason = "主动中断" if restart == 120 else "自然中断"
+        note = reason + ("   ·   恢复前" if i < restart else "   ·   从断点重新渲染")
     label(d, (24, 1046), note, 20, GOLD if i == restart else GREY)
     label(d, (1896, 1046), credit, 19, GREY, right=True)
     return card
@@ -90,10 +91,16 @@ def review(tag, output, title, slow=False):
         # Include a natural restart where available and the deliberate mid-shot interruption.
         points = sorted(set(v["first"] for v in info["attempts"] if v["first"] > 0))
         assert 120 in points
-        # Never interleave two different slow motion sequences.
-        extra = [v for v in points if abs(v - 120) >= 24]
-        points = sorted([120] + extra[:1])
-        spans = [(max(0, min(point - 12, 216)), point) for point in points]
+        # Adjacent recoveries share a continuous excerpt.
+        for point in points:
+            if spans and point < spans[-1][0] + 24:
+                continue
+            start = max(0, min(point - 12, 216))
+            if spans:
+                start = max(start, spans[-1][0] + 24)
+            if start > 216:
+                raise ValueError("insufficient tail for another excerpt")
+            spans.append((start, point))
     snaps = [16, 103, 229] if scene == "classroom" else [16, 120, 201, 219]
     with encoder(p / (output + ".mp4")) as movie:
         count = 0
@@ -101,6 +108,7 @@ def review(tag, output, title, slow=False):
             if slow:
                 for start, point in spans:
                     if start <= i < start + 24:
+                        point = max((x for x in points if start <= x <= i), default=point)
                         card = compare(i, views, scene, title, info["wall"], point)
                         if i == point:
                             card.save(p / f"{output}-F{i:03}.png")
