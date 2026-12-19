@@ -288,8 +288,43 @@ enum Guides {
     Noisy,
     Prefilter,
     BalancedPrefilter,
+    BalancedAlbedo,
     Clean,
 }
+// Only the packed high-quality still plan for glass is eligible.
+// Never change editing, full-frame fallback, explicit or CPU plans.
+fn packed_guides(guides: Guides, request: Option<&str>) -> Guides {
+    match (guides, request) {
+        (Guides::BalancedPrefilter, Some("albedo")) => Guides::BalancedAlbedo,
+        _ => guides,
+    }
+}
+
+impl Guides {
+    fn prefilter(self, normal: bool) -> bool {
+        match self {
+            Self::Prefilter | Self::BalancedPrefilter => true,
+            Self::BalancedAlbedo => !normal,
+            Self::Noisy | Self::Clean => false,
+        }
+    }
+}
+
+#[test]
+fn packed_glass_keeps_both_inputs_but_can_skip_one_network() {
+    use Guides::*;
+    for mode in [Prefilter, Noisy, Clean, BalancedPrefilter] {
+        assert!(packed_guides(mode, None) == mode);
+        assert!(packed_guides(mode, Some("other")) == mode);
+        let selected = packed_guides(mode, Some("albedo"));
+        assert_eq!(selected != mode, mode == BalancedPrefilter);
+        assert_eq!(selected.prefilter(false), mode.prefilter(false));
+        assert_eq!(selected.prefilter(true), mode == Prefilter);
+    }
+    assert!(BalancedPrefilter.prefilter(true));
+    assert!(BalancedAlbedo.prefilter(false));
+}
+
 /// (width, height, quality, guide policy, albedo, normal, fixed input scale as f32 bits)
 type Key = (usize, usize, i32, Guides, bool, bool, Option<u32>);
 static BUILDING: Mutex<Vec<Key>> = Mutex::new(Vec::new());
@@ -419,8 +454,8 @@ impl Plan {
                     (api.oidnSetFilterInt)(f, c_quality.as_ptr(), quality);
                 }
             };
-            if matches!(guides, Guides::Prefilter | Guides::BalancedPrefilter) {
-                for (name, buf) in [(&c_albedo, plan.albedo), (&c_normal, plan.normal)] {
+            for (name, buf, normal) in [(&c_albedo, plan.albedo, false), (&c_normal, plan.normal, true)] {
+                if guides.prefilter(normal) {
                     let Some(buf) = buf else { continue };
                     let f = (api.oidnNewFilter)(dev, c_rt.as_ptr());
                     if f.is_null() {
@@ -429,8 +464,8 @@ impl Plan {
                     plan.filters.push(f);
                     (api.oidnSetFilterImage)(f, name.as_ptr(), buf, OIDN_FORMAT_FLOAT3, w, h, 0, 0, 0);
                     (api.oidnSetFilterImage)(f, c_output.as_ptr(), buf, OIDN_FORMAT_FLOAT3, w, h, 0, 0, 0);
-                    if guides == Guides::BalancedPrefilter {
-                        // Only the two auxiliary RT filters use OIDN balanced.
+                    if guides != Guides::Prefilter {
+                        // Only the requested auxiliary RT filters use OIDN balanced.
                         // The colour network keeps the request's quality.
                         (api.oidnSetFilterInt)(f, c_quality.as_ptr(), 5);
                     } else {
@@ -711,9 +746,18 @@ pub(crate) fn denoise_scaled(
                             {
                                 let mut region = gpu_key;
                                 region.0 = band.packed_width();
+                                region.3 = packed_guides(
+                                    region.3,
+                                    neoblender_ir::envvar::var("CORE_GLASS_AUX").ok().as_deref(),
+                                );
                                 region.6 = Some(1.0_f32.to_bits());
                                 if neoblender_ir::envvar::var_os("DEBUG").is_some() {
-                                    eprintln!("nb: oidn region {band:?} network {}x{h}", region.0);
+                                    eprintln!(
+                                        "nb: oidn region {band:?} network {}x{h} prefilter albedo={} normal={}",
+                                        region.0,
+                                        region.3.prefilter(false),
+                                        region.3.prefilter(true)
+                                    );
                                 }
                                 let rgb = band.pack(color, scale);
                                 let alb = band.pack(a, 1.);

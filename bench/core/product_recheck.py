@@ -14,6 +14,10 @@ def main():
     surround = int(sys.argv[11]) if len(sys.argv) > 11 else 0
     early_span = int(sys.argv[12]) if len(sys.argv) > 12 else 0
     assert early_span in (0, 1)
+    glass = sys.argv[13] if len(sys.argv) > 13 else "default"
+    color = sys.argv[14] if len(sys.argv) > 14 else "default"
+    assert glass in ("default", "albedo")
+    assert color == "default" or (version == "v37" and color == "balanced")
     d = root / stage
     d.mkdir(exist_ok=True)
     seeds = [int(v) for v in raw_seeds.split(",")]
@@ -31,6 +35,10 @@ def main():
         shot["surround"] = surround
     if early_span:
         shot["early_span"] = early_span
+    if glass != "default":
+        shot["glass"] = glass
+    if color != "default":
+        shot["color"] = color
     file = d / "recipe.json"
     if file.exists():
         assert json.loads(file.read_text()) == shot
@@ -52,6 +60,8 @@ def main():
                     seed=seed,
                     NB_CORE_SURROUND=surround,
                     NB_CORE_EARLY_SPAN=early_span,
+                    NB_CORE_GLASS_AUX=glass,
+                    NB_BENCH_FILTER=color,
                 )
     elif action == "score":
         rows = []
