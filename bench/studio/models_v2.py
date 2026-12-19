@@ -52,10 +52,9 @@ def phone2():
         # Stack (from the plateau top): ring 0..2.4 mm, barrel 0.2..2.7 mm (rises above the ring), then the cover
         # glass, an inner element and the pupil, each 0.3 mm on the last.
         part(f"ring_{i}", 'cyl(0.0075, 0.0024, segs=96) | bevel(0.0005, sel="top_rim", segs=3)', x, y, top + 0.0012, 'material("satin_titanium")')
-        part(f"barrel_{i}", "cyl(0.0064, 0.0025, segs=96)", x, y, top + 0.00145, 'material("soft_touch")')
-        part(f"lens_{i}", "cyl(0.0057, 0.0003, segs=96)", x, y, top + 0.00285, 'material("black_glass", ior=1.15, coat_weight=0, roughness=0.04)')
-        part(f"elem_{i}", "cyl(0.0040, 0.0003, segs=96)", x, y, top + 0.00315, 'material("black_glass", color=#141d3a, ior=1.2, coat_weight=0, roughness=0.03)')
-        part(f"pupil_{i}", "cyl(0.0019, 0.0003, segs=64)", x, y, top + 0.00345, 'material("black_glass", color=#020306, ior=1.1, coat_weight=0, roughness=0.02)')
+        part(f"barrel_{i}", "cyl(0.0064, 0.0025, segs=96)", x, y, top + 0.00145, 'material("soft_touch", color=#050506)')
+        # Cover glass: a shallow dome of dark glass, so the lights show only as a sliver near its rim.
+        part(f"lens_{i}", "sphere(0.0058, segs=96) | scale((1, 1, 0.16))", x, y, top + 0.0027, 'material("black_glass", color=#020204)')
     part("flash", "cyl(0.0024, 0.0006, segs=48)", px + 0.0089, py + 0.0106, top + 0.0003, 'material("gloss_plastic", color=#efe6cf)')
     part("lidar", "cyl(0.0027, 0.0006, segs=48)", px + 0.0089, py - 0.0106, top + 0.0003, 'material("black_glass")')
     part("mic", "cyl(0.0006, 0.0003, segs=24)", px + 0.0005, py + 0.0001, top + 0.00015, 'material("soft_touch")')
@@ -72,30 +71,53 @@ def phone2():
 
 
 def buds():
-    # One earbud in its own frame (head at the origin, stem down), placed twice with different turns.
+    """AirPods-Pro-like earbuds. One bud in its own frame: head bulb at the origin leaning toward the ear tip (-y, up),
+    an oval silicone tip on a short nozzle, and a stem lofted from inside the head (a wide flare, so head and stem
+    blend) down to a rounded foot with a metal mic grille. Placed twice, large and close, at different turns."""
     L = ['units("m")']
     names = []
+
+    def ellipse_ring(cx, cy, z, rx, ry, n=48):
+        return [(cx + rx * math.cos(2 * math.pi * i / n), cy + ry * math.sin(2 * math.pi * i / n), z) for i in range(n)]
+
+    # Stem: (z, rx, ry, y-centre). Starts inside the head with a wide flare, narrows to the oval stem, ends rounded.
+    profile = [
+        (-0.0030, 0.0058, 0.0052, -0.0002),
+        (-0.0072, 0.0043, 0.0039, 0.0006),
+        (-0.0098, 0.0035, 0.0031, 0.0011),
+        (-0.0170, 0.0032, 0.0028, 0.0018),
+        (-0.0236, 0.0031, 0.0027, 0.0024),
+        (-0.0256, 0.0028, 0.0024, 0.0026),
+        (-0.0266, 0.0021, 0.0018, 0.0027),
+        (-0.0272, 0.0011, 0.0009, 0.0027),
+        (-0.0274, 0.0002, 0.0002, 0.0027),
+    ]
+    stem_rings = [ellipse_ring(0.0, yc, z, rx, ry) for z, rx, ry, yc in profile]
 
     def bud(tag, euler, at):
         rx, ry, rz = euler
         tx, ty, tz = at
         place = f" | rot({f(rx)},{f(ry)},{f(rz)}) | move({f(tx)},{f(ty)},{f(tz)})"
+        white = 'material("gloss_plastic", color=#f3f3f1, roughness=0.18)'
         parts = [
-            ("head", "sphere(0.0105, segs=96) | scale((1.0, 0.84, 0.92))", 'material("gloss_plastic", color=#f4f4f2)'),
-            ("tip", "sphere(0.0080, segs=64) | scale((1.0, 1.0, 0.6)) | rot(90,0,0) | move(0, -0.0088, 0.0012)", 'material("silicone", color=#e9e9e6, roughness=0.6)'),
-            ("vent", "sphere(0.0034, segs=48) | scale((1, 1, 0.3)) | rot(90,0,0) | move(0, -0.0128, 0.0012)", 'material("soft_touch", color=#2a2a2c)'),
-            ("grille", "sphere(0.0026, segs=48) | scale((1, 0.55, 0.28)) | rot(0, 62, 0) | move(0.0088, 0.0015, 0.0042)", 'material("soft_touch", color=#1b1b1d)'),
-            ("stem", 'cyl(0.0031, 0.022, segs=64) | bevel(0.0013, sel="bottom_rim", segs=4) | rot(-12, 0, 0) | move(0, 0.0034, -0.0175)', 'material("gloss_plastic", color=#f4f4f2)'),
-            ("cap", "cyl(0.00318, 0.0011, segs=64) | rot(-12, 0, 0) | move(0, 0.0055, -0.0262)", 'material("polished_silver")'),
-            ("sensor", "sphere(0.0011, segs=32) | scale((1, 1, 0.35)) | rot(0, 90, 0) | move(0.0029, 0.0028, -0.0105)", 'material("black_glass")'),
+            ("head", "sphere(0.0110, segs=96) | scale((0.94, 0.88, 1.0)) | rot(36, 0, 0) | move(0, -0.0016, 0.0010)", white),
+            ("nozzle", "cyl(0.0036, 0.0060, segs=64) | rot(58, 0, 0) | move(0, -0.0082, 0.0060)", white),
+            ("tip", "sphere(0.0060, segs=96) | scale((1.0, 0.84, 0.58)) | rot(58, 0, 0) | move(0, -0.0112, 0.0078)",
+             'material("silicone", color=#ecebe8, roughness=0.55)'),
+            ("mesh", "sphere(0.0025, segs=48) | scale((1.0, 0.84, 0.25)) | rot(58, 0, 0) | move(0, -0.01425, 0.00975)",
+             'material("soft_touch", color=#1c1c1e)'),
+            ("stem", "loft(rings=[" + ",".join(pts(r) for r in stem_rings) + "])", white),
+            ("vent", "sphere(0.0030, segs=48) | scale((0.24, 0.72, 1.0)) | rot(28, 0, 0) | move(0.0090, 0.0012, 0.0028)",
+             'material("soft_touch", color=#1a1a1c)'),
+            ("grille", "sphere(0.0020, segs=48) | scale((1.0, 0.85, 0.3)) | move(0, 0.0027, -0.0270)", 'material("polished_silver", roughness=0.3)'),
         ]
         for n, expr, mat in parts:
             name = f"{tag}_{n}"
             names.append(name)
             L.append(f"{name} = {expr}{place} | {mat}")
 
-    bud("l", (-24, 8, 32), (-0.019, 0.0, 0.052))
-    bud("r", (18, -6, 205), (0.018, 0.012, 0.046))
+    bud("l", (-14, 10, 40), (-0.0115, 0.0, 0.046))
+    bud("r", (20, -12, 214), (0.0115, 0.009, 0.042))
     return "\n".join(L), "[" + ",".join(f'"{n}"' for n in names) + "]"
 
 

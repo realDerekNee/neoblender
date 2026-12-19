@@ -369,7 +369,9 @@ impl SceneSession {
         let tag = format!("shot_copy:{}", spec.id);
         let mut made = Vec::new();
         for k in 1..spec.copies {
-            let offset = right * (pitch * k as f64) + back * (0.5 * width * k as f64);
+            // Each copy steps right and toward the camera, so its camera plateau overlaps the one behind it and
+            // stays in view (as in product line-ups).
+            let offset = right * (pitch * k as f64) - back * (0.5 * width * k as f64);
             let color = spec.colors.get(k as usize - 1).copied();
             // The colour goes on the main material and on every paint material of the same colour family (a camera
             // plateau a shade darker than the back stays a shade darker in the new colour).
@@ -516,6 +518,9 @@ impl SceneSession {
         let ev = if let Some(f) = &spec.framing {
             let mut sb = shot::subject_box(&self.scene, ev, &spec.subject)?;
             // A floating subject's shadow is part of the picture: frame down to the floor under it.
+            if spec.preset.frame_below > 0.0 && spec.backdrop != Backdrop::None {
+                sb.min.z -= spec.preset.frame_below * (sb.max.z - sb.min.z);
+            }
             if spec.preset.floor_drop > 0.0 && spec.backdrop != Backdrop::None {
                 // Down to where the shadow sits, not the whole drop: the subject stays large and central.
                 sb.min.z -= spec.preset.floor_drop * (sb.max.z - sb.min.z) * 0.75;
@@ -536,7 +541,7 @@ impl SceneSession {
                 }
             }
             // No named parts, or a floating subject whose shadow region joins the framing: the whole box too.
-            if spec.subject.is_empty() || spec.preset.floor_drop > 0.0 {
+            if spec.subject.is_empty() || spec.preset.floor_drop > 0.0 || spec.preset.frame_below > 0.0 {
                 add_box(&sb);
             }
             let (eye, target) = shot::fit_camera_points(sb, &corners, f);

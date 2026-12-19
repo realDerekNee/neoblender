@@ -82,6 +82,8 @@ pub struct ShotPreset {
     pub backdrop_coat: f32,
     /// Backdrop IOR: 1.5 reflects like acrylic or paper; 1.0 has no specular at all (black velvet).
     pub backdrop_ior: f32,
+    /// Room below the subject the framing keeps, as a fraction of its height (a reflection on a glossy floor).
+    pub frame_below: f64,
     /// Wall distance behind the subject's center (radii) and the floor's drop below the subject's lowest point
     /// (fraction of the subject's height; > 0 floats the subject over its shadow).
     pub wall_dist: f64,
@@ -161,9 +163,10 @@ pub fn presets() -> &'static [ShotPreset] {
         light("strip_r", 115.0, 22.0, 4.0, (0.6, 5.0), -1.0),
     ];
     const GLASS_DARK: &[ShotLight] = &[
-        // Dark-field: strips behind the glass, just outside its silhouette, draw every edge white.
-        light("strip_l", -150.0, 10.0, 2.6, (0.5, 4.0), 0.6),
-        light("strip_r", 150.0, 10.0, 2.6, (0.5, 4.0), 0.4),
+        // Dark-field: strips behind the glass, just outside its silhouette, draw every edge white; high enough that the
+        // black acrylic floor reflects them out of frame.
+        light("strip_l", -150.0, 65.0, 3.0, (0.5, 4.0), 0.8),
+        light("strip_r", 150.0, 65.0, 3.0, (0.5, 4.0), 0.6),
         // A panel straight behind, smaller than the silhouette: seen only through the glass, it lights the liquid.
         light("back", 180.0, 0.0, 2.2, (0.7, 1.0), 0.8),
         light("top", 180.0, 72.0, 4.0, (4.0, 3.0), -0.6),
@@ -208,6 +211,7 @@ pub fn presets() -> &'static [ShotPreset] {
                 backdrop_roughness: 0.12,
                 backdrop_coat: 0.0,
                 backdrop_ior: 1.5,
+                frame_below: 0.0,
                 wall_dist: 3.0,
                 floor_drop: 0.0,
                 key_irradiance: 3.0,
@@ -232,6 +236,7 @@ pub fn presets() -> &'static [ShotPreset] {
                 backdrop_roughness: 0.9,
                 backdrop_coat: 0.0,
                 backdrop_ior: 1.0,
+                frame_below: 0.0,
                 wall_dist: 3.5,
                 floor_drop: 0.0,
                 key_irradiance: 3.0,
@@ -256,6 +261,7 @@ pub fn presets() -> &'static [ShotPreset] {
                 backdrop_roughness: 0.9,
                 backdrop_coat: 0.0,
                 backdrop_ior: 1.0,
+                frame_below: 0.0,
                 wall_dist: 3.5,
                 floor_drop: 0.2,
                 key_irradiance: 3.0,
@@ -270,16 +276,17 @@ pub fn presets() -> &'static [ShotPreset] {
             },
             ShotPreset {
                 name: "glass_dark",
-                summary: "glass and liquids on black velvet: back strips draw every edge, a panel behind lights the liquid, 100 mm",
+                summary: "glass and liquids on black acrylic: back strips draw every edge, a panel behind lights the liquid, a faint reflection grounds it, 100 mm",
                 angle: (18.0, 5.0),
                 lens_mm: 100.0,
                 fill: 0.84,
                 dof_blur_px: 1.0,
-                backdrop: Backdrop::Cyc,
+                backdrop: Backdrop::Floor,
                 backdrop_color: [0.0, 0.0, 0.0],
-                backdrop_roughness: 1.0,
+                backdrop_roughness: 0.07,
                 backdrop_coat: 0.0,
-                backdrop_ior: 1.0,
+                backdrop_ior: 1.5,
+                frame_below: 0.35,
                 wall_dist: 3.5,
                 floor_drop: 0.0,
                 key_irradiance: 3.0,
@@ -304,6 +311,7 @@ pub fn presets() -> &'static [ShotPreset] {
                 backdrop_roughness: 1.0,
                 backdrop_coat: 0.0,
                 backdrop_ior: 1.0,
+                frame_below: 0.0,
                 wall_dist: 3.0,
                 floor_drop: 0.0,
                 key_irradiance: 3.0,
@@ -328,6 +336,7 @@ pub fn presets() -> &'static [ShotPreset] {
                 backdrop_roughness: 0.7,
                 backdrop_coat: 0.0,
                 backdrop_ior: 1.5,
+                frame_below: 0.0,
                 wall_dist: 3.0,
                 floor_drop: 0.0,
                 key_irradiance: 3.5,
