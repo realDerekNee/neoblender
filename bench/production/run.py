@@ -12,6 +12,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "core"))
 import quiet
 from snapshot import Snapshot
 
+sys.path.pop(0)  # Keep production.score ahead of the unrelated core scorer.
+
 SCENES = {
     "classroom": "classroom/classroom",
     "monster": "monster_under_the_bed_sss_demo_by_metin_seven",
@@ -20,6 +22,15 @@ SCENES = {
 }
 ROOT = Path("target/production").resolve()
 BLENDER = "/Applications/Blender.app/Contents/MacOS/Blender"
+
+
+def require_panoramas(folder):
+    """A missing probe panorama otherwise renders successfully using a fallback sky."""
+    env = json.loads((folder / "scene.json").read_text())["environment"]
+    for field, name in (("hdri_path", "world.hdr"), ("camera_panorama", "camera.hdr")):
+        path = folder / name
+        if env.get(field) and (not path.is_file() or not path.stat().st_size):
+            raise ValueError(f"missing captured panorama {path}")
 
 
 def main():
@@ -148,6 +159,8 @@ def main():
         src = Path("target/scenes", SCENES[name] + ".blend").resolve(strict=True)
         base = ROOT / name / args.round
         base.mkdir(parents=True, exist_ok=True)
+        if args.mode == "neo":
+            require_panoramas(base)
         passes = ["scene"] if args.mode == "capture" else args.passes.split(",")
         for band, part in ((b, k) for b in passes for k in range(args.parts)):
             ref = band.endswith("r")

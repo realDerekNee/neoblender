@@ -1,9 +1,13 @@
 """Reject mismatched bias settings and unpaired measurements before comparing energy."""
 
+import json
+import tempfile
 import unittest
+from pathlib import Path
 
 import numpy as np
 from compare_controls import PROFILES, spikes, validate
+from run import require_panoramas
 from score import check_transport
 
 
@@ -26,6 +30,22 @@ class MatchedTests(unittest.TestCase):
                     source_controls=[5.5, 3.0, 1.2],
                     controls=[5.5, 0 if off_i else 3.0, 0 if off_g else 1.2],
                 )
+
+    def test_missing_panorama(self):
+        with tempfile.TemporaryDirectory(dir=Path("target")) as tmp:
+            base = Path(tmp)
+            scene = base / "scene.json"
+            scene.write_text(json.dumps({"environment": {}}))
+            require_panoramas(base)
+            for field, name in (("camera_panorama", "camera.hdr"), ("hdri_path", "world.hdr")):
+                scene.write_text(json.dumps({"environment": {field: True}}))
+                with self.assertRaisesRegex(ValueError, name):
+                    require_panoramas(base)
+                (base / name).touch()
+                with self.assertRaisesRegex(ValueError, name):
+                    require_panoramas(base)
+                (base / name).write_bytes(b"input")
+                require_panoramas(base)
 
     def test_all_four(self):
         validate(self.jobs)
