@@ -1,0 +1,474 @@
+[
+  {
+    "pass_name": "Hero.Ambient Occlusion",
+    "status": "compared",
+    "n": 27648,
+    "mean": 0.5844319661458334,
+    "reference_mean": 0.5844319661458334,
+    "mae": 6.781684027777777e-06,
+    "rmse": 0.0004603559773349919,
+    "nrmse": 0.0006516220694633223,
+    "maximum": 0.03125
+  },
+  {
+    "pass_name": "Hero.Combined",
+    "status": "compared",
+    "n": 36864,
+    "mean": 0.2756602186663536,
+    "reference_mean": 0.27566051967685073,
+    "mae": 1.7349591290541057e-06,
+    "rmse": 2.0513987444080477e-05,
+    "nrmse": 4.460273417739201e-05,
+    "maximum": 0.0019437670707702637
+  },
+  {
+    "pass_name": "Hero.Combined.RGB",
+    "status": "compared",
+    "n": 27648,
+    "mean": 0.12300395330282334,
+    "reference_mean": 0.12300435465015282,
+    "mae": 2.3132788387388076e-06,
+    "rmse": 2.3687512345984935e-05,
+    "nrmse": 0.00012066753085636165,
+    "maximum": 0.0019437670707702637
+  },
+  {
+    "pass_name": "Hero.Combined.A",
+    "status": "compared",
+    "n": 9216,
+    "mean": 0.7336290147569444,
+    "reference_mean": 0.7336290147569444,
+    "mae": 0.0,
+    "rmse": 0.0,
+    "nrmse": 0.0,
+    "maximum": 0.0
+  },
+  {
+    "pass_name": "Hero.CryptoAsset00.weights",
+    "status": "compared",
+    "n": 18432,
+    "mean": 0.3668145073784722,
+    "reference_mean": 0.3668145073784722,
+    "mae": 0.0,
+    "rmse": 0.0,
+    "nrmse": 0.0,
+    "maximum": 0.0
+  },
+  {
+    "pass_name": "Hero.CryptoAsset00.id",
+    "status": "bit comparison",
+    "n": 7430,
+    "mismatch": 0.0
+  },
+  {
+    "pass_name": "Hero.CryptoAsset01.weights",
+    "status": "compared",
+    "n": 18432,
+    "mean": 0.0,
+    "reference_mean": 0.0,
+    "mae": 0.0,
+    "rmse": 0.0,
+    "nrmse": null,
+    "maximum": 0.0
+  },
+  {
+    "pass_name": "Hero.CryptoAsset01.id",
+    "status": "bit comparison",
+    "n": 0,
+    "mismatch": 0
+  },
+  {
+    "pass_name": "Hero.CryptoAsset02.weights",
+    "status": "compared",
+    "n": 18432,
+    "mean": 0.0,
+    "reference_mean": 0.0,
+    "mae": 0.0,
+    "rmse": 0.0,
+    "nrmse": null,
+    "maximum": 0.0
+  },
+  {
+    "pass_name": "Hero.CryptoAsset02.id",
+    "status": "bit comparison",
+    "n": 0,
+    "mismatch": 0
+  },
+  {
+    "pass_name": "Hero.CryptoMaterial00.weights",
+    "status": "compared",
+    "n": 18432,
+    "mean": 0.3668145073784722,
+    "reference_mean": 0.3668145073784722,
+    "mae": 0.0,
+    "rmse": 0.0,
+    "nrmse": 0.0,
+    "maximum": 0.0
+  },
+  {
+    "pass_name": "Hero.CryptoMaterial00.id",
+    "status": "bit comparison",
+    "n": 7430,
+    "mismatch": 0.0
+  },
+  {
+    "pass_name": "Hero.CryptoMaterial01.weights",
+    "status": "compared",
+    "n": 18432,
+    "mean": 0.0,
+    "reference_mean": 0.0,
+    "mae": 0.0,
+    "rmse": 0.0,
+    "nrmse": null,
+    "maximum": 0.0
+  },
+  {
+    "pass_name": "Hero.CryptoMaterial01.id",
+    "status": "bit comparison",
+    "n": 0,
+    "mismatch": 0
+  },
+  {
+    "pass_name": "Hero.CryptoMaterial02.weights",
+    "status": "compared",
+    "n": 18432,
+    "mean": 0.0,
+    "reference_mean": 0.0,
+    "mae": 0.0,
+    "rmse": 0.0,
+    "nrmse": null,
+    "maximum": 0.0
+  },
+  {
+    "pass_name": "Hero.CryptoMaterial02.id",
+    "status": "bit comparison",
+    "n": 0,
+    "mismatch": 0
+  },
+  {
+    "pass_name": "Hero.CryptoObject00.weights",
+    "status": "compared",
+    "n": 18432,
+    "mean": 0.3668145073784722,
+    "reference_mean": 0.3668145073784722,
+    "mae": 0.0,
+    "rmse": 0.0,
+    "nrmse": 0.0,
+    "maximum": 0.0
+  },
+  {
+    "pass_name": "Hero.CryptoObject00.id",
+    "status": "bit comparison",
+    "n": 7430,
+    "mismatch": 0.0
+  },
+  {
+    "pass_name": "Hero.CryptoObject01.weights",
+    "status": "compared",
+    "n": 18432,
+    "mean": 0.0,
+    "reference_mean": 0.0,
+    "mae": 0.0,
+    "rmse": 0.0,
+    "nrmse": null,
+    "maximum": 0.0
+  },
+  {
+    "pass_name": "Hero.CryptoObject01.id",
+    "status": "bit comparison",
+    "n": 0,
+    "mismatch": 0
+  },
+  {
+    "pass_name": "Hero.CryptoObject02.weights",
+    "status": "compared",
+    "n": 18432,
+    "mean": 0.0,
+    "reference_mean": 0.0,
+    "mae": 0.0,
+    "rmse": 0.0,
+    "nrmse": null,
+    "maximum": 0.0
+  },
+  {
+    "pass_name": "Hero.CryptoObject02.id",
+    "status": "bit comparison",
+    "n": 0,
+    "mismatch": 0
+  },
+  {
+    "pass_name": "Hero.Denoising Albedo",
+    "status": "compared",
+    "n": 27648,
+    "mean": 0.24969310038310746,
+    "reference_mean": 0.24969309471055534,
+    "mae": 4.0345643086496877e-07,
+    "rmse": 1.9683146805995945e-06,
+    "nrmse": 6.609415521852321e-06,
+    "maximum": 3.8683414459228516e-05
+  },
+  {
+    "pass_name": "Hero.Denoising Depth.foreground",
+    "status": "compared",
+    "n": 9216,
+    "mean": 0.7222222222222222,
+    "reference_mean": 0.7222222222222222,
+    "mae": 0.0,
+    "rmse": 0.0,
+    "nrmse": 0.0,
+    "maximum": 0.0
+  },
+  {
+    "pass_name": "Hero.Denoising Depth.overlap",
+    "status": "compared",
+    "n": 6656,
+    "mean": 11.497924096882343,
+    "reference_mean": 11.497924057766795,
+    "mae": 1.2880907608912543e-07,
+    "rmse": 4.356568559637582e-07,
+    "nrmse": 3.539819383932852e-08,
+    "maximum": 3.814697265625e-06
+  },
+  {
+    "pass_name": "Hero.Denoising Normal",
+    "status": "compared",
+    "n": 27648,
+    "mean": 0.09987676746212376,
+    "reference_mean": 0.09987715099938115,
+    "mae": 5.526618899672805e-06,
+    "rmse": 2.3303622011489164e-05,
+    "nrmse": 4.7709114238440546e-05,
+    "maximum": 0.0003522038459777832
+  },
+  {
+    "pass_name": "Hero.Denoising Roughness",
+    "status": "compared",
+    "n": 9216,
+    "mean": 0.5048033732832159,
+    "reference_mean": 0.5048033968055784,
+    "mae": 2.1979277436104085e-06,
+    "rmse": 1.0076341979611707e-05,
+    "nrmse": 1.6879499440812094e-05,
+    "maximum": 0.00016057491302490234
+  },
+  {
+    "pass_name": "Hero.Denoising Specular Albedo",
+    "status": "compared",
+    "n": 27648,
+    "mean": 0.09550400721268994,
+    "reference_mean": 0.09550394506570431,
+    "mae": 9.784891719593563e-07,
+    "rmse": 4.7058799087268064e-06,
+    "nrmse": 3.7794015386567865e-05,
+    "maximum": 8.103251457214355e-05
+  },
+  {
+    "pass_name": "Hero.Depth.foreground",
+    "status": "compared",
+    "n": 9216,
+    "mean": 0.7337239583333334,
+    "reference_mean": 0.7337239583333334,
+    "mae": 0.0,
+    "rmse": 0.0,
+    "nrmse": 0.0,
+    "maximum": 0.0
+  },
+  {
+    "pass_name": "Hero.Depth.overlap",
+    "status": "compared",
+    "n": 6762,
+    "mean": 11.398287955348712,
+    "reference_mean": 11.398287925731498,
+    "mae": 1.64163990579248e-07,
+    "rmse": 7.93557148477761e-07,
+    "nrmse": 6.465694297199673e-08,
+    "maximum": 4.76837158203125e-05
+  },
+  {
+    "pass_name": "Hero.Diffuse Color",
+    "status": "compared",
+    "n": 27648,
+    "mean": 0.18165180700341604,
+    "reference_mean": 0.18165183182642336,
+    "mae": 3.8889845233859014e-07,
+    "rmse": 2.6796022140066224e-06,
+    "nrmse": 1.0863597465249828e-05,
+    "maximum": 7.849931716918945e-05
+  },
+  {
+    "pass_name": "Hero.Diffuse Direct",
+    "status": "compared",
+    "n": 27648,
+    "mean": 0.4039412957891155,
+    "reference_mean": 0.40394106234114807,
+    "mae": 5.0241593162017695e-06,
+    "rmse": 5.749853341475572e-05,
+    "nrmse": 9.881003375453511e-05,
+    "maximum": 0.00450250506401062
+  },
+  {
+    "pass_name": "Hero.Diffuse Indirect",
+    "status": "compared",
+    "n": 27648,
+    "mean": 0.025584398839381302,
+    "reference_mean": 0.025584584776365563,
+    "mae": 2.307718146091723e-06,
+    "rmse": 3.2768494030121474e-05,
+    "nrmse": 0.00046583182562919743,
+    "maximum": 0.00321042537689209
+  },
+  {
+    "pass_name": "Hero.Emission",
+    "status": "compared",
+    "n": 27648,
+    "mean": 0.0,
+    "reference_mean": 0.0,
+    "mae": 0.0,
+    "rmse": 0.0,
+    "nrmse": null,
+    "maximum": 0.0
+  },
+  {
+    "pass_name": "Hero.Environment",
+    "status": "compared",
+    "n": 27648,
+    "mean": 0.02117648867782986,
+    "reference_mean": 0.02117648867782986,
+    "mae": 0.0,
+    "rmse": 0.0,
+    "nrmse": 0.0,
+    "maximum": 0.0
+  },
+  {
+    "pass_name": "Hero.Glossy Color",
+    "status": "compared",
+    "n": 27648,
+    "mean": 0.14236880849734412,
+    "reference_mean": 0.14236871595241812,
+    "mae": 1.4586601335193134e-06,
+    "rmse": 7.015006742145805e-06,
+    "nrmse": 3.779349285328e-05,
+    "maximum": 0.0001207590103149414
+  },
+  {
+    "pass_name": "Hero.Glossy Direct",
+    "status": "compared",
+    "n": 27648,
+    "mean": 0.09037886607302668,
+    "reference_mean": 0.0903885461122788,
+    "mae": 1.7649094181999886e-05,
+    "rmse": 0.00030660698921426715,
+    "nrmse": 0.0005129631351724339,
+    "maximum": 0.020982079207897186
+  },
+  {
+    "pass_name": "Hero.Glossy Indirect",
+    "status": "compared",
+    "n": 27648,
+    "mean": 0.02588388461489481,
+    "reference_mean": 0.025882424051187368,
+    "mae": 6.716383523547515e-06,
+    "rmse": 0.00018733848857762676,
+    "nrmse": 0.0024076720976564984,
+    "maximum": 0.017973434180021286
+  },
+  {
+    "pass_name": "Hero.Material Index",
+    "status": "compared",
+    "n": 9216,
+    "mean": 0.0,
+    "reference_mean": 0.0,
+    "mae": 0.0,
+    "rmse": 0.0,
+    "nrmse": null,
+    "maximum": 0.0
+  },
+  {
+    "pass_name": "Hero.Normal",
+    "status": "compared",
+    "n": 27648,
+    "mean": 0.15371606637035715,
+    "reference_mean": 0.15371641109419773,
+    "mae": 5.55036852547788e-06,
+    "rmse": 2.330697514776062e-05,
+    "nrmse": 4.771627100259574e-05,
+    "maximum": 0.0003522038459777832
+  },
+  {
+    "pass_name": "Hero.Object Index",
+    "status": "compared",
+    "n": 9216,
+    "mean": 0.1853298611111111,
+    "reference_mean": 0.1853298611111111,
+    "mae": 0.0,
+    "rmse": 0.0,
+    "nrmse": 0.0,
+    "maximum": 0.0
+  },
+  {
+    "pass_name": "Hero.Position",
+    "status": "compared",
+    "n": 27648,
+    "mean": 0.5642752567254844,
+    "reference_mean": 0.5642752492890177,
+    "mae": 3.2670834992098174e-08,
+    "rmse": 1.4493261511812089e-07,
+    "nrmse": 5.229249857903803e-08,
+    "maximum": 4.246830940246582e-06
+  },
+  {
+    "pass_name": "Hero.Transmission Color",
+    "status": "compared",
+    "n": 27648,
+    "mean": 0.0,
+    "reference_mean": 0.0,
+    "mae": 0.0,
+    "rmse": 0.0,
+    "nrmse": null,
+    "maximum": 0.0
+  },
+  {
+    "pass_name": "Hero.Transmission Direct",
+    "status": "compared",
+    "n": 27648,
+    "mean": 0.0,
+    "reference_mean": 0.0,
+    "mae": 0.0,
+    "rmse": 0.0,
+    "nrmse": null,
+    "maximum": 0.0
+  },
+  {
+    "pass_name": "Hero.Transmission Indirect",
+    "status": "compared",
+    "n": 27648,
+    "mean": 0.0,
+    "reference_mean": 0.0,
+    "mae": 0.0,
+    "rmse": 0.0,
+    "nrmse": null,
+    "maximum": 0.0
+  },
+  {
+    "pass_name": "Hero.Volume Direct",
+    "status": "compared",
+    "n": 27648,
+    "mean": 0.0,
+    "reference_mean": 0.0,
+    "mae": 0.0,
+    "rmse": 0.0,
+    "nrmse": null,
+    "maximum": 0.0
+  },
+  {
+    "pass_name": "Hero.Volume Indirect",
+    "status": "compared",
+    "n": 27648,
+    "mean": 0.0,
+    "reference_mean": 0.0,
+    "mae": 0.0,
+    "rmse": 0.0,
+    "nrmse": null,
+    "maximum": 0.0
+  }
+]
