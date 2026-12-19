@@ -49,7 +49,9 @@ def costs(tag, scene, i):
             assert 4 * pixels <= a + b + c <= 8 * pixels
             # Each classified quadrant contributes its main layer once
             # and may contribute one complement. n is actual full paths.
-            scales = {"dense": (4, 8), "lean": (2, 3), "sparse3": (2, 3)}.get(r["variant"], (2, 4))
+            scales = {"dense": (4, 8), "lean": (2, 3), "sparse3": (2, 3), "cap2": (2, 2)}.get(
+                r["variant"], (2, 4)
+            )
             assert n == (r["spp"] // 4) * (a + scales[0] * b + scales[1] * c)
         spp = mean(b[-1] / pixels for b in bins)
         split = mean(sum(b[:3]) / (4 * pixels) - 1 for b in bins)

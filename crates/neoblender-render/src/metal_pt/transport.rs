@@ -46,6 +46,8 @@ pub(crate) struct Trace {
     pub(crate) bins: [usize; 4],
     filter: FootprintFilter,
     grid: Buffer,
+    faces: Buffer,
+    pub(crate) clips: Vec<serde_json::Value>,
     angles: Buffer,
     pub(crate) visibility_seconds: f64,
     pso: Pso,
@@ -94,9 +96,10 @@ impl Trace {
             None
         };
         let compact = mode & (1 << 25) != 0;
+        let clip = mode & (1 << 26) != 0;
         let planes = if classify.is_some() && !compact { 2 } else { 1 };
         let job_bytes = if classify.is_some() {
-            size[0] as usize * size[1] as usize * (6 + usize::from(compact)) * 4
+            size[0] as usize * size[1] as usize * (6 + usize::from(compact) + usize::from(clip)) * 4
         } else {
             4
         };
@@ -104,7 +107,7 @@ impl Trace {
             .dev
             .newBufferWithLength_options(job_bytes, MTLResourceOptions::StorageModePrivate)
             .ok_or("optical queues")?;
-        let counts = buf_with(&g.dev, &[0u32; 4]).ok_or("optical counts")?;
+        let counts = buf_with(&g.dev, &[0u32; 104]).ok_or("optical counts")?;
         let bytes = size[0] as usize * size[1] as usize * PACKET_BYTES * slots * planes;
         if bytes > g.dev.maxBufferLength() {
             return Err("transport ring exceeds Metal buffer limit".into());
@@ -118,6 +121,13 @@ impl Trace {
         } else {
             1
         };
+        let faces = g
+            .dev
+            .newBufferWithLength_options(
+                if clip { words * 12 } else { 4 },
+                MTLResourceOptions::StorageModePrivate,
+            )
+            .ok_or("reflection faces")?;
         let angle_bytes = if mode & 32768 != 0 { words * 4 } else { 4 };
         let angles = g
             .dev
@@ -137,6 +147,8 @@ impl Trace {
             bins: [0; 4],
             filter,
             grid,
+            faces,
+            clips: Vec::new(),
             angles,
             visibility_seconds: 0.,
             pso,
@@ -145,6 +157,10 @@ impl Trace {
             slots,
             mode,
         })
+    }
+
+    pub(crate) fn scratch_bytes(&self) -> usize {
+        self.grid.length() + self.angles.length() + self.faces.length() + self.queue.length() + self.counts.length()
     }
 
     pub(crate) fn retained_bytes(&self) -> usize {
@@ -178,7 +194,7 @@ impl Trace {
                 let Some(ps) = self.classify.as_ref() else { continue };
                 // SAFETY: previous commands completed before this shared counter is cleared.
                 unsafe {
-                    std::ptr::write_bytes(self.counts.contents().as_ptr().cast::<u32>(), 0, 4);
+                    std::ptr::write_bytes(self.counts.contents().as_ptr().cast::<u32>(), 0, 104);
                 }
                 ps
             } else {
@@ -186,7 +202,9 @@ impl Trace {
             };
             let queued = separate && pass >= 2;
             let count = if queued {
-                let scale = if self.mode & 16384 != 0 {
+                let scale = if self.mode & (1 << 29) != 0 {
+                    [1, 2, 2][b]
+                } else if self.mode & 16384 != 0 {
                     [1, 4, 8][b]
                 } else if self.mode & (1 << 21) != 0 {
                     [1, 2, 3][b]
@@ -268,6 +286,9 @@ impl Trace {
                     ] {
                         enc.setBuffer_offset_atIndex(Some(b), 0, i);
                     }
+                    if visibility || classify {
+                        enc.setBuffer_offset_atIndex(Some(&self.faces), 0, 13);
+                    }
                     enc.setBuffer_offset_atIndex(Some(&self.grid), 0, 20);
                     enc.setBuffer_offset_atIndex(Some(&self.angles), 0, 29);
                     if !visibility {
@@ -319,11 +340,20 @@ impl Trace {
                 self.visibility_seconds += begin.elapsed().as_secs_f64();
             }
             if classify {
-                // SAFETY: all writes have completed. Four u32 counters, each
+                // SAFETY: all writes have completed. 104 words for counters and clipped geometry witnesses. Each
                 // queue can contain no more than two entries per quadrant.
-                let result = unsafe { std::slice::from_raw_parts(self.counts.contents().as_ptr().cast::<u32>(), 4) };
+                let result = unsafe { std::slice::from_raw_parts(self.counts.contents().as_ptr().cast::<u32>(), 104) };
                 for (dst, &v) in self.bins[..3].iter_mut().zip(result) {
                     *dst = v as usize;
+                }
+                if self.mode & (1 << 26) != 0 {
+                    let witnesses: Vec<Vec<f32>> = result[8..]
+                        .chunks_exact(8)
+                        .take(result[6] as usize)
+                        .map(|v| v.iter().map(|x| f32::from_bits(*x)).collect())
+                        .collect();
+                    self.clips
+                        .push(serde_json::json!({"changed":result[4],"delta":result[5],"cells":witnesses}));
                 }
                 let total: usize = self.bins[..3].iter().sum();
                 if !(pixels..=2 * pixels).contains(&total) {

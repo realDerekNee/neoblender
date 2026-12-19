@@ -48,8 +48,23 @@ def validate(file, count):
     return bool(d.min() > 0.06 and np.all(d < np.maximum(2.0 * normal, 1.5)))
 
 
-def roll(scene, label, variant, gate):
+def roll(scene, label, variant, gate, resume="group"):
     assert label.isidentifier()
+    assert resume in ("group", "frame")
+    # Only run a variant whose native inputs and binary were scored.
+    trials = (
+        [json.loads(line) for line in (here / (label + ".jsonl")).read_text().splitlines()]
+        if (here / (label + ".jsonl")).exists()
+        else []
+    )
+    if not trials:
+        assert label == "offset21" and variant == "10,stagger6"
+    if trials:
+        assert all(
+            r["program"] == digest(work / "transport") and str(r["radius"]) + "," + r["variant"] == variant
+            for r in trials
+            if not r["errors"]
+        )
     items = list(csv.DictReader((here / gate).open()))
     assert any(r["scene"] == scene and r["tag"] == label and r["passed"] == "True" for r in items)
     directory = work / ("video-" + label)
@@ -107,10 +122,10 @@ def roll(scene, label, variant, gate):
             assert raw.stat().st_size == bytes_per * frames
         elif not any("kIOGPU" in x or "command buffer" in x.lower() for x in messages):
             raise RuntimeError(stderr)
-        # Commit only completed GOPs after a failed GPU command.
-        good = frames // groups * groups
+        # Optionally resume from the first missing complete RGBA frame.
+        good = frames if resume == "frame" else frames // groups * groups
         if proc.returncode and cursor + good == 240:
-            good -= groups
+            good -= 1 if resume == "frame" else groups
         chunks.extend([(raw, j) for j in range(good)])
         cursor += good
         if cursor == 240:
@@ -121,7 +136,7 @@ def roll(scene, label, variant, gate):
         t = perf_counter()
         movie = directory / f"{first:03}.mp4"
         file, j = chunks[first]
-        assert chunks[first + 19] == (file, j + 19)
+        parts = chunks[first : first + groups]
         cmd = [
             "ffmpeg",
             "-y",
@@ -153,15 +168,23 @@ def roll(scene, label, variant, gate):
             "rc-lookahead=8:sync-lookahead=0",
             movie,
         ]
-        with file.open("rb") as f, sp.Popen(cmd, stdin=sp.PIPE) as encoder:
-            f.seek(bytes_per * j)
-            for k in range(groups):
-                blob = f.read(bytes_per)
+        with sp.Popen(cmd, stdin=sp.PIPE) as encoder:
+            for name, k in parts:
+                with name.open("rb") as f:
+                    f.seek(k * bytes_per)
+                    blob = f.read(bytes_per)
                 assert len(blob) == bytes_per
                 encoder.stdin.write(blob)
         assert encoder.returncode == 0 and validate(movie, groups)
         record["parts"].append(
-            dict(start=first, raw=file.name, offset=j, seconds=perf_counter() - t, sha=digest(movie))
+            dict(
+                start=first,
+                inputs=[(a.name, b) for a, b in parts],
+                raw=file.name,
+                offset=j,
+                seconds=perf_counter() - t,
+                sha=digest(movie),
+            )
         )
     concat = directory / "parts.txt"
     concat.write_text("".join(f"file '{i:03}.mp4'\n" for i in range(0, 240, groups)))

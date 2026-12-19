@@ -82,6 +82,8 @@ impl Options {
             "broad" => OPTICAL | DIRECTIONAL | RELAXED,
             "rays2" => OPTICAL | DIRECTIONAL | COARSE,
             "contact" => JOINED,
+            "cap2" => (SPARSE & !FINE) | (1 << 29),
+            "clip" => SPARSE | (1 << 26),
             "sparse" => SPARSE,
             "sparse3" => SPARSE | LEAN,
             "lean" => JOINED | LEAN,
@@ -364,7 +366,7 @@ pub fn render(
     *stats = renderer.stats;
     eprintln!(
         "transport {}",
-        serde_json::json!({"start":first,"radius":radius,"setup":setup,"bins":distribution,"visibility_seconds":geometry,"path_seconds":times,"outputs":outputs,"packet_bytes":trace.retained_bytes(),"primary_bytes":trace.ring.length(),"secondary_bytes":trace.tails.iter().map(|t| t.as_ref().map_or(0,|v| v.length())).collect::<Vec<_>>(),"motion":motion})
+        serde_json::json!({"start":first,"radius":radius,"setup":setup,"bins":distribution,"visibility_seconds":geometry,"path_seconds":times,"outputs":outputs,"clips":trace.clips,"scratch_bytes":trace.scratch_bytes(),"packet_bytes":trace.retained_bytes(),"primary_bytes":trace.ring.length(),"secondary_bytes":trace.tails.iter().map(|t| t.as_ref().map_or(0,|v| v.length())).collect::<Vec<_>>(),"motion":motion})
     );
     Ok(())
 }

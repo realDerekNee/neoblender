@@ -4240,6 +4240,7 @@ inline uint sheet_id(thread const Ctx &c,HitG h){
     // Keep a triangle split on a plane invisible to the estimator.
     return 1u+hash_combine(tri.obj,tri.mat);
 }
+struct OpticalFace { uint plane,tri; float distance; };
 kernel void transport_visibility(primitive_acceleration_structure accel [[buffer(0)]],
                    constant Params &P [[buffer(1)]],
                    device const TriG *tris [[buffer(2)]],
@@ -4254,6 +4255,7 @@ kernel void transport_visibility(primitive_acceleration_structure accel [[buffer
                    device const TexSceneG *texscene [[buffer(27),function_constant(FC_HAS_TEXTURE)]],
                    device uint *grid [[buffer(20)]],
                    device uchar4 *angles [[buffer(29)]],
+                   device OpticalFace *faces [[buffer(13)]],
                    uint2 gid [[thread_position_in_grid]]) {
     Ctx c;
     c.P=&P; c.tris=tris; c.triv=triv; c.mats=mats; c.prim_to_tri=prim_to_tri;
@@ -4264,6 +4266,7 @@ kernel void transport_visibility(primitive_acceleration_structure accel [[buffer
     float3 d=film_beam(P,probe_location(int2(pixel),P.guide_mode)/film_size(P));
     HitG first=closest_hit_hw(A,c,P.eye.xyz,d);
     uint id=sheet_id(c,first);
+    OpticalFace face={0u,0u,0.f};
     bool polished=false;
     uchar4 cone=uchar4(127,127,127,255);
     if(first.hit && !(P.guide_mode&2048u)){
@@ -4288,6 +4291,12 @@ kernel void transport_visibility(primitive_acceleration_structure accel [[buffer
             if(rough<=GUIDE_ROUGHNESS){
                 float3 point=P.eye.xyz+first.t*d;
                 HitG other=closest_hit_hw(A,c,offset_ray(point,ng),r);
+                if((P.guide_mode&67108864u) && m.p1.z<=WEIGHT_CUTOFF &&
+                   dot(n,safe_normalize(ng))>.999999f) {
+                    face.plane=first.tri+1u;
+                    face.tri=other.hit?other.tri+1u:0u;
+                    face.distance=other.hit?first.t+other.t:65000.f;
+                }
                 id=hash_combine(id,sheet_id(c,other));
                 polished=true;
             }else if(metal>.3f || rough<.35f){
@@ -4298,6 +4307,7 @@ kernel void transport_visibility(primitive_acceleration_structure accel [[buffer
         }
     }
     if(P.guide_mode&8192u)id=(id&0x7fffffffu)|(uint(polished)<<31u);
+    if(P.guide_mode&67108864u)faces[pixel.y*P.film_w+pixel.x]=face;
     grid[pixel.y*P.film_w+pixel.x]=id;
     if(P.guide_mode&32768u)angles[pixel.y*P.film_w+pixel.x]=cone;
 }
@@ -4367,10 +4377,114 @@ inline Layers optical_layers(constant Params &P,constant FootprintFilter &F,
     return result;
 }
 
+// Signed area of a projected triangle clipped to the unit sensor cell.
+// Integrate clamp(x,0,1) dy along each edge after y clipping. This is
+// Green's theorem on the intersection, without per-thread polygon arrays.
+inline float area_primitive(float x){
+    float u=saturate(x);
+    return .5f*u*u+max(0.f,x-1.f);
+}
+inline float clipped_edge(float2 a,float2 b){
+    float lo=saturate(a.y),hi=saturate(b.y);
+    if(lo==hi)return 0.f;
+    float2 x=a.x+(float2(lo,hi)-a.y)*((b.x-a.x)/(b.y-a.y));
+    float dx=x.y-x.x;
+    float mean=abs(dx)<1.e-4f?saturate(.5f*(x.x+x.y)):
+        (area_primitive(x.y)-area_primitive(x.x))/dx;
+    return (hi-lo)*mean;
+}
+inline float2 unfold_vertex(constant Params &P,float3 v,float3 origin,float3 normal,
+                          float2 cell,float2 size,thread bool &valid){
+    float3 r=v-2.f*normal*dot(normal,v-origin)-P.eye.xyz;
+    float z=dot(r,P.fwd.xyz);
+    if(z<=1.e-4f){valid=false;return float2(0);}
+    float2 screen=float2(dot(r,P.right.xyz)/P.half_w,-dot(r,P.up.xyz)/P.half_h);
+    return (.5f+.5f*screen/z)*size-cell;
+}
+inline float orient2d(float2 a,float2 b,float2 q){
+    float2 u=b-a,v=q-a;
+    return u.x*v.y-u.y*v.x;
+}
+inline bool interior(float2 a,float2 b,float2 c,float2 q){
+    float3 e=float3(orient2d(a,b,q),orient2d(b,c,q),orient2d(c,a,q));
+    return all(e>=0.f)||all(e<=0.f);
+}
+// Only one planar reflector, one near silhouette, one adjacent background.
+// No change of light paths, sampler seeds, bins, or reference data.
+inline float clip_mass(constant Params &P,constant FootprintFilter &F,
+        device const TriG *tris,device const TriV *triv,device const OpticalFace *faces,
+        device const uint *grid,device atomic_uint *counts,uint2 xy,float original){
+    int2 dims=int2(P.film_w,P.film_h)*int(F.cells/2u);
+    int2 mid=int2(xy/2u)*int(F.cells)+int(F.cells/2u);
+    int2 step=2*int2(xy%2u)-1;
+    int2 start=mid+(step-1)/2;
+    uint key=grid[start.y*dims.x+start.x];
+    float diff=0.f;
+    uint intersections=0u;
+    for(int iy=0;iy<9;iy++)for(int ix=0;ix<9;ix++){
+        float mass=F.mass[ix]*F.mass[iy];
+        if(mass<.0001f)continue;
+        int2 uv=start+step*int2(ix,iy);
+        if(any(uv<1)||any(uv+1>=dims))continue;
+        int id=uv.y*dims.x+uv.x;
+        uint own=grid[id];
+        if(!(own>>31u))continue;
+        int other=-1;
+        bool unsupported=false;
+        for(int k=0;k<4;k++){
+            int peer=id+(k==0?-1:k==1?1:k==2?-dims.x:dims.x);
+            if(grid[peer]==own)continue;
+            if(other>=0 && grid[peer]!=grid[other])unsupported=true;
+            other=peer;
+        }
+        if(unsupported||other<0||(own!=key && grid[other]!=key))continue;
+        OpticalFace l=faces[id],r=faces[other];
+        if(!l.plane||l.plane!=r.plane||abs(l.distance-r.distance)<.001f*min(l.distance,r.distance))continue;
+        bool front=l.distance<r.distance;
+        uint object=front?l.tri:r.tri;
+        if(!object)continue;
+        uint t=l.plane-1u;
+        float3 normal=safe_normalize(tris[t].gn.xyz);
+        float3 origin=triv[t].v0.xyz;
+        TriV v=triv[object-1u];
+        bool valid=true;
+        float2 cell=float2(uv),size=float2(dims);
+        float2 a=unfold_vertex(P,v.v0.xyz,origin,normal,cell,size,valid);
+        float2 b=unfold_vertex(P,v.v0.xyz+v.e1.xyz,origin,normal,cell,size,valid);
+        float2 c=unfold_vertex(P,v.v0.xyz+v.e2.xyz,origin,normal,cell,size,valid);
+        if(!valid)continue;
+        int2 pos=int2(other%dims.x,other/dims.x);
+        if(interior(a,b,c,probe_location(uv,P.guide_mode)-cell)!=front ||
+           interior(a,b,c,probe_location(pos,P.guide_mode)-cell)==front)continue;
+        float clipped=saturate(abs(clipped_edge(a,b)+clipped_edge(b,c)+clipped_edge(c,a)));
+        if(!isfinite(clipped)||clipped<=1.e-5f||clipped>=.99999f)continue;
+        float exchanged=front?1.f-clipped:clipped;
+        diff+=(own==key?-1.f:1.f)*exchanged*mass;
+        intersections++;
+        // A small, geometry-only witness set for a second, independent
+        // polygon implementation in the offline audit. Never feeds back.
+        if((hash_u32(uint(id))&511u)==0u){
+            uint k=atomic_fetch_add_explicit(counts+6,1u,memory_order_relaxed);
+            if(k<12u) {
+                float data[8]={a.x,a.y,b.x,b.y,c.x,c.y,clipped,float(front)};
+                for(uint i=0;i<8;i++)atomic_store_explicit(counts+8+8*k+i,as_type<uint>(data[i]),memory_order_relaxed);
+            }
+        }
+    }
+    float value=clamp(original+diff,.004f,.996f);
+    if(intersections){
+        atomic_fetch_add_explicit(counts+4,1u,memory_order_relaxed);
+        atomic_fetch_add_explicit(counts+5,uint(abs(value-original)*128.f+.5f),memory_order_relaxed);
+    }
+    return value;
+}
+
 // At most two entries per quadrant. The queues contain disjoint light-path
 // integrals, not correction pixels. Binning equal path counts avoids making
 // each SIMD group wait for the longest specular chain.
 kernel void transport_bins(constant Params &P [[buffer(1)]],
+        device const TriG *tris [[buffer(2)]],device const TriV *triv [[buffer(3)]],
+        device const OpticalFace *faces [[buffer(13)]],
         device const uint *grid [[buffer(20)]],constant FootprintFilter &F [[buffer(21)]],
         device uint *jobs [[buffer(22)]],device atomic_uint *counts [[buffer(28)]],
         device const uchar4 *angles [[buffer(29)]],
@@ -4382,6 +4496,10 @@ kernel void transport_bins(constant Params &P [[buffer(1)]],
     Layers l=optical_layers(P,F,grid,xy/2u,sid,0u,true);
     bool mixed=l.fraction<1.f;
     bool sharp=l.sharp;
+    if((P.guide_mode&67108864u)&&mixed){
+        float clipped=sharp?clip_mass(P,F,tris,triv,faces,grid,counts,xy,l.fraction):l.fraction;
+        jobs[7u*n+id]=as_type<uint>(clipped);
+    }
     uint bin=uint(sharp)+uint(mixed);
     if(P.guide_mode&32768u){
         // Difference of reflected directions across one pixel, relative
@@ -4524,7 +4642,14 @@ kernel void transport_paths(primitive_acceleration_structure accel [[buffer(0)]]
             uint index=separate?extra:(P.sample_count==1u?stratum/2u:k);
             d=film_beam(P,layers.pos[index]/native_size);
             weight=2.f*(index==0u?layers.fraction:1.f-layers.fraction);
-            if(separate){amplitude=weight*.5f;weight=1.f;}
+            if(separate) {
+                amplitude=weight*.5f;
+                if(P.guide_mode&67108864u){
+                    float fraction=as_type<float>(jobs[7u*P.film_w*P.film_h+xy.y*P.film_w+xy.x]);
+                    amplitude=extra?1.f-fraction:fraction;
+                }
+                weight=1.f;
+            }
             else if(P.sample_count==1u){amplitude=weight;weight=1.f;}
         }
         PathState st;
