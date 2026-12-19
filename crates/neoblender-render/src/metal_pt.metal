@@ -4298,6 +4298,23 @@ kernel void transport_visibility(primitive_acceleration_structure accel [[buffer
                     face.distance=other.hit?first.t+other.t:65000.f;
                 }
                 id=hash_combine(id,sheet_id(c,other));
+                if((P.guide_mode&268435456u) && other.hit){
+                    TriG t=tris[other.tri];
+                    device const MatG &mat=mats[t.mat];
+                    float3 sn=safe_normalize((1.f-other.u-other.v)*float3(t.n0.xyz)
+                                      +other.u*float3(t.n1.xyz)+other.v*float3(t.n2.xyz));
+                    float3 al=mat.base.xyz,le=mat.emis.xyz;
+                    float w=mat.base.w,metallic=mat.p1.x;
+                    bool flat=false;
+                    if(FC_HAS_TEXTURE)sample_surface(c,other.tri,other.u,other.v,al,w,metallic,le,sn,flat);
+                    if(w<=GUIDE_ROUGHNESS && mat.p1.z<=WEIGHT_CUTOFF){
+                        float3 point2=offset_ray(point,ng)+other.t*r;
+                        float3 normal2=dot(r,t.gn.xyz)<0.f?t.gn.xyz:-t.gn.xyz;
+                        sn=ensure_valid_specular_reflection(normal2,-r,dot(-r,sn)>0.f?sn:-sn);
+                        HitG tail=closest_hit_hw(A,c,offset_ray(point2,normal2),reflect(r,sn));
+                        id=hash_combine(id,sheet_id(c,tail));
+                    }
+                }
                 polished=true;
             }else if(metal>.3f || rough<.35f){
                 // Direction in [-1,1], and the width of the GGX lobe.
@@ -4316,12 +4333,15 @@ kernel void transport_visibility(primitive_acceleration_structure accel [[buffer
 // the complement. Draw a representative from each conditional distribution.
 // Each nontrivial layer gets a representative. Equal IDs use the native sampler.
 struct Layers {
-    float2 pos[2];
+    float2 pos[3];
     float fraction;
+    uint alternate;
+    float second;
     bool sharp;
 };
 inline Layers optical_layers(constant Params &P,constant FootprintFilter &F,
-        device const uint *grid,uint2 px,uint lane,uint salt,bool count_only) {
+        device const uint *grid,uint2 px,uint lane,uint salt,bool count_only,
+        uint alt=0u,float assigned=0.f) {
     bool pair=P.sample_count==1u && !(P.guide_mode&8192u);
     uint side=lane&1u, row=pair?0u:(lane>>1u);
     int axis=int(F.cells), span=axis*3/2;
@@ -4334,6 +4354,10 @@ inline Layers optical_layers(constant Params &P,constant FootprintFilter &F,
     Layers result;
     result.pos[0]=result.pos[1]=float2(0.f);
     result.fraction=1.f;
+    result.second=assigned;
+    result.alternate=alt;
+    result.pos[2]=float2(0.f);
+    float largest=0.f;
     result.sharp=(key>>31u)!=0u;
     for(int y=0;y<(pair?2*span:span);y++){
         int iy=pair?(y<span?y:2*span-1-y):y;
@@ -4344,14 +4368,33 @@ inline Layers optical_layers(constant Params &P,constant FootprintFilter &F,
             int dx=start.x+x*step.x;
             uint k=grid[scan+clamp(dx,0,dims.x-1)];
             float part=F.mass[x]*wy;
-            if(k!=key)other+=part;
+            if(k!=key){
+                other+=part;
+                if(count_only && part>largest){largest=part;result.alternate=k;}
+            }
             if(part>.01f && (k>>31u))result.sharp=true;
         }
     }
     float epsilon=(P.guide_mode&8192u)?.004f:.0005f;
     if(other<epsilon||other>1.f-epsilon)return result;
     result.fraction=1.f-other;
-    if(count_only)return result;
+    if(count_only){
+        // The central endpoint, the strongest noncentral cell's endpoint,
+        // and the remainder. Keep a third integral only where both of the
+        // latter have nontrivial sensor mass. No competing colour history.
+        if((P.guide_mode&134217728u) && result.sharp && other>.016f){
+            float subset=0.f;
+            for(int v=0;v<span;v++){
+                int scan=clamp(start.y+v*step.y,0,dims.y-1)*dims.x;
+                for(int u=0;u<span;u++){
+                    int col=clamp(start.x+u*step.x,0,dims.x-1);
+                    if(grid[scan+col]==result.alternate)subset+=F.mass[v]*F.mass[u];
+                }
+            }
+            if(subset>.008f && other-subset>.008f)result.second=subset;
+        }
+        return result;
+    }
     uint seed=hash_combine(px.y*P.film_w+px.x,hash_combine(P.seed,pair?side:lane));
     // Systematic resampling of each conditional CDF. A shared random phase
     // retains the marginal law of each draw. With several paths per layer,
@@ -4360,7 +4403,11 @@ inline Layers optical_layers(constant Params &P,constant FootprintFilter &F,
     if(salt && !apportion)seed=hash_combine(seed,salt);
     float2 u=float2(to_unit(hash_u32(seed)),to_unit(hash_u32(seed+1u)));
     if(apportion)u=fract(u+float(salt)/float(P.sample_count));
-    float2 target=float2(1.f-other,other)*u;
+    float3 target=float3(float2(1.f-other,other)*u,-1.f);
+    if(assigned>0.f){
+        target.y=assigned*u.y;
+        target.z=(other-assigned)*fract(to_unit(hash_u32(seed+2u))+float(salt)/float(P.sample_count));
+    }
     for(int y=0;y<(pair?2*span:span);y++){
         int iy=pair?(y<span?y:2*span-1-y):y;
         int py=pair?mid.y+y-span:start.y+y*step.y;
@@ -4368,7 +4415,8 @@ inline Layers optical_layers(constant Params &P,constant FootprintFilter &F,
         float wy=F.mass[iy]*(pair?.5f:1.f);
         for(int x=0;x<span;x++){
             int dx=start.x+x*step.x;
-            uint region=uint(grid[scan+clamp(dx,0,dims.x-1)]!=key);
+            uint value=grid[scan+clamp(dx,0,dims.x-1)];
+            uint region=value==key?0u:(assigned>0.f && value!=alt?2u:1u);
             if(target[region]<0.f)continue;
             result.pos[region]=probe_location(int2(dx,py),P.guide_mode)/float(axis);
             target[region]-=F.mass[x]*wy;
@@ -4420,6 +4468,7 @@ inline float clip_mass(constant Params &P,constant FootprintFilter &F,
     int2 start=mid+(step-1)/2;
     uint key=grid[start.y*dims.x+start.x];
     float diff=0.f;
+    bool witness=(hash_u32(xy.y*P.film_w+xy.x)&127u)==0u;
     uint intersections=0u;
     for(int iy=0;iy<9;iy++)for(int ix=0;ix<9;ix++){
         float mass=F.mass[ix]*F.mass[iy];
@@ -4428,7 +4477,9 @@ inline float clip_mass(constant Params &P,constant FootprintFilter &F,
         if(any(uv<1)||any(uv+1>=dims))continue;
         int id=uv.y*dims.x+uv.x;
         uint own=grid[id];
+        if(witness)atomic_fetch_add_explicit(counts+104,1u,memory_order_relaxed);
         if(!(own>>31u))continue;
+        if(witness)atomic_fetch_add_explicit(counts+105,1u,memory_order_relaxed);
         int other=-1;
         bool unsupported=false;
         for(int k=0;k<4;k++){
@@ -4438,11 +4489,16 @@ inline float clip_mass(constant Params &P,constant FootprintFilter &F,
             other=peer;
         }
         if(unsupported||other<0||(own!=key && grid[other]!=key))continue;
+        if(witness)atomic_fetch_add_explicit(counts+106,1u,memory_order_relaxed);
         OpticalFace l=faces[id],r=faces[other];
+        if(witness && l.plane && r.plane)atomic_fetch_add_explicit(counts+112,1u,memory_order_relaxed);
+        if(witness && l.plane && l.plane==r.plane)atomic_fetch_add_explicit(counts+113,1u,memory_order_relaxed);
         if(!l.plane||l.plane!=r.plane||abs(l.distance-r.distance)<.001f*min(l.distance,r.distance))continue;
+        if(witness)atomic_fetch_add_explicit(counts+107,1u,memory_order_relaxed);
         bool front=l.distance<r.distance;
         uint object=front?l.tri:r.tri;
         if(!object)continue;
+        if(witness)atomic_fetch_add_explicit(counts+108,1u,memory_order_relaxed);
         uint t=l.plane-1u;
         float3 normal=safe_normalize(tris[t].gn.xyz);
         float3 origin=triv[t].v0.xyz;
@@ -4453,17 +4509,20 @@ inline float clip_mass(constant Params &P,constant FootprintFilter &F,
         float2 b=unfold_vertex(P,v.v0.xyz+v.e1.xyz,origin,normal,cell,size,valid);
         float2 c=unfold_vertex(P,v.v0.xyz+v.e2.xyz,origin,normal,cell,size,valid);
         if(!valid)continue;
+        if(witness)atomic_fetch_add_explicit(counts+109,1u,memory_order_relaxed);
         int2 pos=int2(other%dims.x,other/dims.x);
         if(interior(a,b,c,probe_location(uv,P.guide_mode)-cell)!=front ||
            interior(a,b,c,probe_location(pos,P.guide_mode)-cell)==front)continue;
+        if(witness)atomic_fetch_add_explicit(counts+110,1u,memory_order_relaxed);
         float clipped=saturate(abs(clipped_edge(a,b)+clipped_edge(b,c)+clipped_edge(c,a)));
         if(!isfinite(clipped)||clipped<=1.e-5f||clipped>=.99999f)continue;
+        if(witness)atomic_fetch_add_explicit(counts+111,1u,memory_order_relaxed);
         float exchanged=front?1.f-clipped:clipped;
         diff+=(own==key?-1.f:1.f)*exchanged*mass;
         intersections++;
         // A small, geometry-only witness set for a second, independent
         // polygon implementation in the offline audit. Never feeds back.
-        if((hash_u32(uint(id))&511u)==0u){
+        if((hash_u32(uint(id))&7u)==0u){
             uint k=atomic_fetch_add_explicit(counts+6,1u,memory_order_relaxed);
             if(k<12u) {
                 float data[8]={a.x,a.y,b.x,b.y,c.x,c.y,clipped,float(front)};
@@ -4479,7 +4538,7 @@ inline float clip_mass(constant Params &P,constant FootprintFilter &F,
     return value;
 }
 
-// At most two entries per quadrant. The queues contain disjoint light-path
+// At most three entries per quadrant. The queues contain disjoint light-path
 // integrals, not correction pixels. Binning equal path counts avoids making
 // each SIMD group wait for the longest specular chain.
 kernel void transport_bins(constant Params &P [[buffer(1)]],
@@ -4530,17 +4589,30 @@ kernel void transport_bins(constant Params &P [[buffer(1)]],
     // independently so that even a thin complement has at least one path.
     bool apportion=mixed && (P.guide_mode&4194304u);
     if(apportion)bin=min(bin,uint(l.fraction>.25f)+uint(l.fraction>.5f));
+    bool multi=(P.guide_mode&134217728u)!=0u;
+    bool three=l.second>0.f;
+    uint capacity=multi?3u:2u;
     uint a=atomic_fetch_add_explicit(counts+bin,1u,memory_order_relaxed);
-    jobs[bin*2u*n+a]=id;
+    jobs[bin*capacity*n+a]=id;
     if(P.guide_mode&33554432u) {
-        uint secondary=mixed?1u+atomic_fetch_add_explicit(counts+3,1u,memory_order_relaxed):0u;
-        jobs[6u*n+id]=secondary;
+        uint secondary=mixed?1u+atomic_fetch_add_explicit(counts+3,1u+uint(three),memory_order_relaxed):0u;
+        jobs[3u*capacity*n+id]=secondary|(uint(three)<<31u);
+        if(three){
+            jobs[10u*n+id]=l.alternate;
+            jobs[11u*n+id]=as_type<uint>(l.second);
+            atomic_fetch_add_explicit(counts+114,1u,memory_order_relaxed);
+        }
     }
     if(mixed){
         uint k=sharp?2u:1u;
         if(apportion)k=min(k,uint(l.fraction<.75f)+uint(l.fraction<.5f));
         uint b=atomic_fetch_add_explicit(counts+k,1u,memory_order_relaxed);
-        jobs[k*2u*n+b]=id|0x80000000u;
+        jobs[k*capacity*n+b]=id|0x80000000u;
+        if(three){
+            uint bin3=uint(1.f-l.fraction-l.second>.25f);
+            uint offset=atomic_fetch_add_explicit(counts+bin3,1u,memory_order_relaxed);
+            jobs[bin3*capacity*n+offset]=id|0x40000000u;
+        }
     }
 }
 
@@ -4588,11 +4660,20 @@ kernel void transport_paths(primitive_acceleration_structure accel [[buffer(0)]]
 
     uint2 xy=film_px(P,gid);
     bool separate=(P.guide_mode&8192u)!=0u;
-    uint extra=0u;
+    uint extra=0u,alt=0u;
+    bool multi=(P.guide_mode&134217728u)!=0u;
+    float assigned=0.f;
     if(separate){
         uint job=jobs[P.sample_start+gid.y*P.width+gid.x];
-        extra=job>>31u;
-        uint index=job&0x7fffffffu;
+        extra=(job>>31u)?1u:((job>>30u)?2u:0u);
+        uint index=job&0x3fffffffu;
+        if(multi){
+            uint size=P.film_w*P.film_h;
+            if(jobs[9u*size+index]>>31u){
+                alt=jobs[10u*size+index];
+                assigned=as_type<float>(jobs[11u*size+index]);
+            }
+        }
         xy=uint2(index%P.film_w,index/P.film_w);
     }
     float2 uv=(float2(xy)+.5f)/film_size(P);
@@ -4611,7 +4692,7 @@ kernel void transport_paths(primitive_acceleration_structure accel [[buffer(0)]]
     bool cells=P.guide_mode&1024u;
     Layers layers;
     layers.fraction=1.f;
-    if(cells)layers=optical_layers(P,F,grid,native,stratum,0u,false);
+    if(cells)layers=optical_layers(P,F,grid,native,stratum,0u,false,alt,assigned);
     bool mixed=layers.fraction<1.f;
     float amplitude=1.f;
     uint guide_tag=0u;
@@ -4638,12 +4719,13 @@ kernel void transport_paths(primitive_acceleration_structure accel [[buffer(0)]]
         float weight=1.f;
         if(mixed && control)amplitude=.5f;
         if(mixed && !control) {
-            if(separate && k>0u)layers=optical_layers(P,F,grid,native,stratum,k,false);
+            if(separate && k>0u)layers=optical_layers(P,F,grid,native,stratum,k,false,alt,assigned);
             uint index=separate?extra:(P.sample_count==1u?stratum/2u:k);
             d=film_beam(P,layers.pos[index]/native_size);
             weight=2.f*(index==0u?layers.fraction:1.f-layers.fraction);
             if(separate) {
                 amplitude=weight*.5f;
+                if(assigned>0.f && extra)amplitude=extra==1u?assigned:1.f-layers.fraction-assigned;
                 if(P.guide_mode&67108864u){
                     float fraction=as_type<float>(jobs[7u*P.film_w*P.film_h+xy.y*P.film_w+xy.x]);
                     amplitude=extra?1.f-fraction:fraction;
@@ -4714,9 +4796,10 @@ kernel void transport_paths(primitive_acceleration_structure accel [[buffer(0)]]
     uint index=xy.y*P.film_w+xy.x;
     uint plane=P.film_w*P.film_h;
     if(P.guide_mode&33554432u) {
-        uint idx=jobs[6u*plane+index];
+        uint idx=jobs[(multi?9u:6u)*plane+index];
         if(extra){
-            if(idx) ((device PathPacket *)(tail+plane))[idx-1u]=out;
+            uint offset=idx&0x7fffffffu;
+            if(offset) ((device PathPacket *)(tail+plane))[offset+extra-2u]=out;
         }else{
             tail[index]=idx;
             packets[index]=out;

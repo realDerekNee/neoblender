@@ -48,6 +48,7 @@ pub(crate) struct Trace {
     grid: Buffer,
     faces: Buffer,
     pub(crate) clips: Vec<serde_json::Value>,
+    pub(crate) thirds: Vec<usize>,
     angles: Buffer,
     pub(crate) visibility_seconds: f64,
     pso: Pso,
@@ -98,7 +99,9 @@ impl Trace {
         let compact = mode & (1 << 25) != 0;
         let clip = mode & (1 << 26) != 0;
         let planes = if classify.is_some() && !compact { 2 } else { 1 };
-        let job_bytes = if classify.is_some() {
+        let job_bytes = if mode & (1 << 27) != 0 {
+            size[0] as usize * size[1] as usize * 12 * 4
+        } else if classify.is_some() {
             size[0] as usize * size[1] as usize * (6 + usize::from(compact) + usize::from(clip)) * 4
         } else {
             4
@@ -107,7 +110,7 @@ impl Trace {
             .dev
             .newBufferWithLength_options(job_bytes, MTLResourceOptions::StorageModePrivate)
             .ok_or("optical queues")?;
-        let counts = buf_with(&g.dev, &[0u32; 104]).ok_or("optical counts")?;
+        let counts = buf_with(&g.dev, &[0u32; 116]).ok_or("optical counts")?;
         let bytes = size[0] as usize * size[1] as usize * PACKET_BYTES * slots * planes;
         if bytes > g.dev.maxBufferLength() {
             return Err("transport ring exceeds Metal buffer limit".into());
@@ -149,6 +152,7 @@ impl Trace {
             grid,
             faces,
             clips: Vec::new(),
+            thirds: Vec::new(),
             angles,
             visibility_seconds: 0.,
             pso,
@@ -183,6 +187,7 @@ impl Trace {
         self.visibility_seconds = 0.;
         self.bins = [0; 4];
         let separate = self.classify.is_some();
+        let capacity = if self.mode & (1 << 27) != 0 { 3 } else { 2 };
         for pass in 0usize..if separate { 5 } else { 3 } {
             let visibility = pass == 0;
             let classify = pass == 1;
@@ -194,7 +199,7 @@ impl Trace {
                 let Some(ps) = self.classify.as_ref() else { continue };
                 // SAFETY: previous commands completed before this shared counter is cleared.
                 unsafe {
-                    std::ptr::write_bytes(self.counts.contents().as_ptr().cast::<u32>(), 0, 104);
+                    std::ptr::write_bytes(self.counts.contents().as_ptr().cast::<u32>(), 0, 116);
                 }
                 ps
             } else {
@@ -251,7 +256,7 @@ impl Trace {
                 let mut params = s.animation_params(cam, None, win, 0, count, count, seed, 0.);
                 params.guide_mode = self.mode;
                 if queued {
-                    params.sample_start = (2 * b * pixels) as u32 + start;
+                    params.sample_start = (capacity * b * pixels) as u32 + start;
                 }
                 if self.mode & 16 != 0 {
                     params.pixel_spread *= 2.;
@@ -340,23 +345,24 @@ impl Trace {
                 self.visibility_seconds += begin.elapsed().as_secs_f64();
             }
             if classify {
-                // SAFETY: all writes have completed. 104 words for counters and clipped geometry witnesses. Each
-                // queue can contain no more than two entries per quadrant.
-                let result = unsafe { std::slice::from_raw_parts(self.counts.contents().as_ptr().cast::<u32>(), 104) };
+                // SAFETY: all writes have completed. 116 words for counters and clipped geometry witnesses. Each
+                // queue can contain at most three entries per quadrant.
+                let result = unsafe { std::slice::from_raw_parts(self.counts.contents().as_ptr().cast::<u32>(), 116) };
                 for (dst, &v) in self.bins[..3].iter_mut().zip(result) {
                     *dst = v as usize;
                 }
                 if self.mode & (1 << 26) != 0 {
-                    let witnesses: Vec<Vec<f32>> = result[8..]
+                    let witnesses: Vec<Vec<f32>> = result[8..104]
                         .chunks_exact(8)
                         .take(result[6] as usize)
                         .map(|v| v.iter().map(|x| f32::from_bits(*x)).collect())
                         .collect();
                     self.clips
-                        .push(serde_json::json!({"changed":result[4],"delta":result[5],"cells":witnesses}));
+                        .push(serde_json::json!({"stages":&result[104..114],"changed":result[4],"delta":result[5],"cells":witnesses}));
                 }
                 let total: usize = self.bins[..3].iter().sum();
-                if !(pixels..=2 * pixels).contains(&total) {
+                self.thirds.push(result[114] as usize);
+                if !(pixels..=capacity * pixels).contains(&total) {
                     return Err("invalid optical occupancy".into());
                 }
                 if self.mode & (1 << 25) != 0 {

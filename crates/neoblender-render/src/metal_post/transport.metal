@@ -32,16 +32,20 @@ inline bool same_surface(PathPacket a,PathPacket b){
 // Explicitly bind the independent slots, with no raw GPU addresses.
 // Offset zero is the sentinel for a quadrant without a complement.
 typedef array<device const uint*,21> ExtraPlanes;
-inline PathPacket complement(device const PathPacket *buf,device const uint *map,uint idx,uint n,bool sparse){
+inline PathPacket complement(device const PathPacket *buf,device const uint *map,uint idx,uint n,bool sparse,uint layer=1u){
     if(!sparse)return buf[n+idx];
-    uint slot=map[idx];
+    uint slot=map[idx]&0x7fffffffu;
     if(!slot)return buf[idx];
-    return ((device const PathPacket *)(map+n))[slot-1u];
+    return ((device const PathPacket *)(map+n))[slot+layer-2u];
 }
 inline PathPacket choose_sheet(device const PathPacket *buf,uint idx,uint n,
         bool layered,PathPacket center,device const uint *map,bool sparse){
     PathPacket a=buf[idx];
-    if(layered && abs(a.geometry.w)<1.h && !same_surface(a,center) )return complement(buf,map,idx,n,sparse);
+    if(layered && abs(a.geometry.w)<1.h && !same_surface(a,center)){
+        PathPacket b=complement(buf,map,idx,n,sparse);
+        if(sparse && (map[idx]>>31u) && !same_surface(b,center))return complement(buf,map,idx,n,sparse,2u);
+        return b;
+    }
     return a;
 }
 inline PathEstimate gather_sheet(constant Batch &p,device const PathPacket *ring,
@@ -53,7 +57,7 @@ inline PathEstimate gather_sheet(constant Batch &p,device const PathPacket *ring
     bool sparse=(p.post.flags.x&33554432u)!=0u;
     uint stride=layered&&!sparse?2u*n:n;
     device const PathPacket *currentSlot=ring+(t%p.span.w)*stride;
-    PathPacket center=layer?complement(currentSlot,tails[t%p.span.w],i,n,sparse):currentSlot[i];
+    PathPacket center=layer?complement(currentSlot,tails[t%p.span.w],i,n,sparse,layer):currentSlot[i];
     float3 a=float3(center.surface.xyz),b=float3(center.secondary.xyz);
     float3 alb=float3(center.albedo.xyz),normal=float3(center.normal.xyz);
     float sum_a=1.f, sum_b=1.f;
@@ -158,7 +162,17 @@ inline PathEstimate gather_sheet(constant Batch &p,device const PathPacket *ring
                 alb+=weight*float3(q.albedo.xyz);
                 normal+=weight*float3(q.normal.xyz);
             }
-            b+=weight*float3(q.secondary.xyz);
+            float3 suffix=float3(q.secondary.xyz);
+            if(follow && (p.post.flags.x&268435456u)){
+                // The guide includes throughput along the shiny chain.
+                // Remodulate only for small, well-conditioned reflectance
+                // differences between samples of the same terminal surface.
+                float3 from=float3(q.albedo.xyz),to=float3(center.albedo.xyz);
+                float3 ratio=clamp((to+.03f)/(from+.03f),.66f,1.5f);
+                float3 trust=smoothstep(.025f,.20f,min(from,to));
+                suffix*=mix(float3(1.f),ratio,trust);
+            }
+            b+=weight*suffix;
             sum_b+=weight;
         }
     }
@@ -212,6 +226,12 @@ kernel void integrate_paths(constant Batch &p [[buffer(0)]],
         e.rgb.xyz+=b.rgb.xyz;
         e.albedo.xyz+=b.albedo.xyz;
         e.normal.xyz+=b.normal.xyz;
+        if((p.post.flags.x&134217728u) && (tails[p.span.z%p.span.w][i]>>31u)){
+            PathEstimate c=gather_sheet(p,ring,xy,2u,tails);
+            e.rgb.xyz+=c.rgb.xyz;
+            e.albedo.xyz+=c.albedo.xyz;
+            e.normal.xyz+=c.normal.xyz;
+        }
     }
     out[i]=e;
 }
