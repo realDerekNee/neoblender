@@ -15,6 +15,7 @@ from pathlib import Path
 LOCK = Path(os.getenv("NB_BENCH_LOCK", "../../.gpu-bench.lock")).resolve()
 ALLOWED = {
     "gpu_bench",
+    "volume_frames",
     "core_bench",
     "lightmix",
     "relight_batch",

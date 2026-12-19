@@ -1815,6 +1815,32 @@ impl SceneSession {
         }
     }
 
+    // Boundaries are frozen in world coordinates at env() evaluation. For
+    // moving media, evaluate env() again after moving the source object.
+    fn volume_boundary(&self, value: &Value, name: &str) -> Result<Boundary, String> {
+        let mesh = match value {
+            Value::ObjectRef(id) | Value::String(id) => {
+                let object = self
+                    .scene
+                    .objects
+                    .get(id)
+                    .ok_or_else(|| format!("env: {name} object {id} not found"))?;
+                if !self.part_children(id).is_empty() || object.rig_attach.is_some() {
+                    return Err(format!("env: {name} requires a baked mesh"));
+                }
+                let mesh = self
+                    .scene
+                    .meshes
+                    .get(&object.mesh_id)
+                    .ok_or_else(|| format!("env: {name} needs a mesh"))?;
+                mesh.transformed(&self.scene.object_world(id))
+            }
+            Value::Mesh(m) => m.mesh.clone(),
+            _ => return Err(format!("env: {name} requires a mesh or object name")),
+        };
+        Boundary::new(mesh).map_err(|e| format!("env: {name}: {e}"))
+    }
+
     fn resolve_mesh_part(&self, val: Value, ctx: &str) -> Result<MeshPart, String> {
         match val {
             Value::Mesh(p) => Ok(p),
@@ -2351,7 +2377,172 @@ impl SceneSession {
                 let fog_anisotropy =
                     (a.f64_or(99, "fog_anisotropy", a.f64_or(99, "anisotropy", 0.0)?)? as f32).clamp(-0.95, 0.95);
                 let (sky, haze) = self.env_sky_and_haze(&a, preset, hdri_path.is_some())?;
+                let volume_bounces = a.f64_or(99, "volume_bounces", 0.)?;
+                if !(0.0..=4.0).contains(&volume_bounces) || volume_bounces.fract() != 0. {
+                    return Err("env: volume_bounces needs an integer from 0 to 4".into());
+                }
+                let fog_box = if let Some(v) = a.kw.get("fog_size") {
+                    let size = v.as_vec3("fog_size")?.map(|v| v as f32);
+                    let center =
+                        a.kw.get("fog_center")
+                            .map(|v| v.as_vec3("fog_center"))
+                            .transpose()?
+                            .unwrap_or_default()
+                            .map(|v| v as f32);
+                    let smoke_scale = a.f64_or(99, "smoke_scale", 0.0)? as f32;
+                    let phase = a.f64_or(99, "smoke_phase", 0.0)? as f32;
+                    if !size.iter().all(|&v| v.is_finite() && v > 0.0)
+                        || !center.iter().all(|v| v.is_finite())
+                        || !phase.is_finite()
+                        || !smoke_scale.is_finite()
+                        || smoke_scale < 0.0
+                        || !fog_density.is_finite()
+                        || fog_density < 0.0
+                    {
+                        return Err("env: local fog needs positive fog_size, finite parameters and nonnegative fog and smoke_scale".into());
+                    }
+                    let style = a.str_or(99, "smoke_style", "bands")?;
+                    let steps = a.f64_or(99, "smoke_steps", 24.)?;
+                    if !(4.0..=64.).contains(&steps) || steps.fract() != 0. {
+                        return Err("env: smoke_steps must be an integer in 4..64".into());
+                    }
+                    let mesh_volume = a.kw.contains_key("liquid_mesh");
+                    if mesh_volume
+                        && ["liquid_size", "liquid_center", "shell_size", "shell_center"]
+                            .iter()
+                            .any(|k| a.kw.contains_key(*k))
+                        || (!mesh_volume && a.kw.contains_key("shell_mesh"))
+                    {
+                        return Err("env: use liquid_mesh with an optional shell_mesh, or box dimensions".into());
+                    }
+                    let liquid = if mesh_volume || a.kw.contains_key("liquid_size") {
+                        let vec3 = |key: &str, default: [f32; 3]| -> Result<[f32; 3], String> {
+                            let v =
+                                a.kw.get(key)
+                                    .map(|v| v.as_vec3(key))
+                                    .transpose()?
+                                    .map(|v| v.map(|x| x as f32))
+                                    .unwrap_or(default);
+                            if !v.iter().all(|x| x.is_finite()) {
+                                return Err(format!("env: nonfinite {key}"));
+                            }
+                            Ok(v)
+                        };
+                        let (c, dim, sc, sd, interfaces) = if let Some(v) = a.kw.get("liquid_mesh") {
+                            let inside = self.volume_boundary(v, "liquid_mesh")?;
+                            let shell = match a.kw.get("shell_mesh") {
+                                Some(v) => self.volume_boundary(v, "shell_mesh")?,
+                                None => inside.clone(),
+                            };
+                            let pair = Interfaces::new(shell, inside)?;
+                            // Named objects participate in both surface and volume
+                            // intersection. Keep null boundaries clear of glass.
+                            let skin = |m: Boundary, key: &str, eps: f64| {
+                                if matches!(a.kw.get(key), Some(Value::ObjectRef(_) | Value::String(_))) {
+                                    m.offset(eps)
+                                } else {
+                                    Ok(m)
+                                }
+                            };
+                            let name = if a.kw.contains_key("shell_mesh") {
+                                "shell_mesh"
+                            } else {
+                                "liquid_mesh"
+                            };
+                            let shell = skin(pair.shell, name, 2e-5)?;
+                            let inside = skin(pair.liquid, "liquid_mesh", -2e-5)?;
+                            let (c, dim) = inside.bounds();
+                            let (sc, sd) = shell.bounds();
+                            (c, dim, sc, sd, Some(Box::new(Interfaces::new(shell, inside)?)))
+                        } else {
+                            let c = vec3("liquid_center", [0.; 3])?;
+                            let dim = vec3("liquid_size", [0.; 3])?;
+                            (c, dim, vec3("shell_center", c)?, vec3("shell_size", dim)?, None)
+                        };
+                        let scatter = vec3("liquid_scatter", [1.; 3])?;
+                        let absorb = vec3("liquid_absorb", [0.; 3])?;
+                        let g = a.f64_or(99, "liquid_g", 0.)? as f32;
+                        let ior = a.f64_or(99, "liquid_ior", 1.36)? as f32;
+                        let guide = if a.kw.contains_key("liquid_guide") {
+                            Some(vec3("liquid_guide", c)?)
+                        } else {
+                            None
+                        };
+                        if (0..3).any(|i| {
+                            dim[i] <= 0.
+                                || sd[i] < dim[i] + 2. * (sc[i] - c[i]).abs() - 1e-6
+                                || size[i] < sd[i] + 2. * (center[i] - sc[i]).abs() - 1e-6
+                                || scatter[i] < 0.
+                                || absorb[i] < 0.
+                        }) || !(-0.95..=0.95).contains(&g)
+                            || !(1.0..=3.0).contains(&ior)
+                            || smoke_scale != 0.
+                            || style != "bands"
+                        {
+                            return Err("env: liquid requires positive dimensions inside a clear shell inside homogeneous local fog, nonnegative scatter/absorption and a valid g and IOR".into());
+                        }
+                        Some(Liquid {
+                            interfaces,
+                            center: c,
+                            size: dim,
+                            shell_center: sc,
+                            shell_size: sd,
+                            scatter,
+                            absorb,
+                            g,
+                            guide,
+                            ior,
+                        })
+                    } else {
+                        if a.kw.keys().any(|k| k.starts_with("liquid_") || k.starts_with("shell_")) {
+                            return Err("env: liquid needs liquid_size or liquid_mesh".into());
+                        }
+                        None
+                    };
+                    let mut voxels = match style.as_str() {
+                        "bands" => Vec::new(),
+                        "plumes" if smoke_scale > 0. => neoblender_kernel::smoke::plumes(size, smoke_scale, phase),
+                        _ => return Err("env: smoke_style must be bands or plumes with positive smoke_scale".into()),
+                    };
+                    for (key, keep) in [("smoke_mesh", true), ("smoke_void", false)] {
+                        if let Some(value) = a.kw.get(key) {
+                            if voxels.is_empty() {
+                                return Err(format!("env: {key} needs smoke_style=plumes"));
+                            }
+                            let boundary = self.volume_boundary(value, key)?;
+                            neoblender_kernel::smoke::clip(&mut voxels, &boundary, center, size, keep);
+                        }
+                    }
+                    (fog_density > 0. || liquid.is_some()).then_some(FogBox {
+                        steps: if voxels.is_empty() { 0 } else { steps as u32 },
+                        voxels,
+                        liquid,
+                        center,
+                        size,
+                        smoke_scale,
+                        phase,
+                    })
+                } else {
+                    if a.kw.keys().any(|k| k.starts_with("liquid_") || k.starts_with("shell_"))
+                        || [
+                            "fog_center",
+                            "smoke_scale",
+                            "smoke_phase",
+                            "smoke_style",
+                            "smoke_steps",
+                            "smoke_mesh",
+                            "smoke_void",
+                        ]
+                        .iter()
+                        .any(|k| a.kw.contains_key(*k))
+                    {
+                        return Err("env: local fog needs fog_size=(width,depth,height)".into());
+                    }
+                    None
+                };
                 self.scene.environment = Environment {
+                    volume_bounces: volume_bounces as u32,
+                    fog_box,
                     preset,
                     strength,
                     bg_color,

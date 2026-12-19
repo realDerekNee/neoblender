@@ -222,6 +222,10 @@ pub struct NoiseBump {
     pub filter_width: f32,
 }
 
+fn is_zero_u32(v: &u32) -> bool {
+    *v == 0
+}
+
 fn is_zero_f32(v: &f32) -> bool {
     *v == 0.0
 }
@@ -824,6 +828,40 @@ fn default_fog_color() -> [f32; 3] {
     [0.85, 0.90, 0.96]
 }
 
+pub const FOG_GRID: [usize; 3] = [160, 104, 96];
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Liquid {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub interfaces: Option<Box<crate::Interfaces>>,
+    pub center: [f32; 3],
+    pub size: [f32; 3],
+    pub shell_center: [f32; 3],
+    pub shell_size: [f32; 3],
+    pub scatter: [f32; 3],
+    pub absorb: [f32; 3],
+    pub g: f32,
+    pub guide: Option<[f32; 3]>,
+    pub ior: f32,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct FogBox {
+    /// X fastest, sampled at cell centers. Empty means analytic density.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub voxels: Vec<u8>,
+    #[serde(default, skip_serializing_if = "is_zero_u32")]
+    pub steps: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub liquid: Option<Liquid>,
+    /// World-space, axis-aligned, full extents in scene units.
+    pub center: [f32; 3],
+    pub size: [f32; 3],
+    /// Zero gives constant density. Positive frequencies enable drifting smoke.
+    pub smoke_scale: f32,
+    pub phase: f32,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Environment {
     pub preset: EnvPreset,
@@ -848,10 +886,16 @@ pub struct Environment {
     pub raster_lighting: Option<RasterLighting>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub bloom: Option<BloomSettings>,
-    /// Homogeneous world scattering volume density (0.0 disables volumetrics).
+    /// Additional phase-sampled volume continuations, on top of direct single scattering.
+    #[serde(default, skip_serializing_if = "is_zero_u32")]
+    pub volume_bounces: u32,
+    /// Without a box, fog fills the world as before.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fog_box: Option<FogBox>,
+    /// Peak scattering density (0.0 disables volumetrics).
     #[serde(default)]
     pub fog_density: f32,
-    /// Single-scatter albedo of the world volume (Cycles Volume Scatter `Color`).
+    /// RGB scattering coefficient multiplier (Cycles Volume Scatter `Color`).
     #[serde(default = "default_fog_color")]
     pub fog_color: [f32; 3],
     /// Henyey-Greenstein phase anisotropy in [-0.95, 0.95] (0 = isotropic, >0 = forward god-rays).
@@ -1000,6 +1044,8 @@ impl Default for Environment {
             raster_fog: None,
             raster_lighting: None,
             bloom: None,
+            volume_bounces: 0,
+            fog_box: None,
             fog_density: 0.0,
             fog_color: default_fog_color(),
             fog_anisotropy: 0.0,

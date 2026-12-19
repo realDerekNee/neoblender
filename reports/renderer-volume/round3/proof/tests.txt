@@ -1,0 +1,35 @@
+cargo fmt --all -- --check   passed
+Workspace Clippy, correctness + suspicious + -D warnings   passed
+test pathtracer::volume::tests::alpha_pass_uses_incoming_depth_for_roulette ... ok
+test pathtracer::volume::tests::null_surface_integrates_clamped_radiance_without_attenuating_dim_light ... ok
+test pathtracer::volume::tests::glossy_filter_keeps_minimum_of_physical_phase_and_previous_pdf ... ok
+test pathtracer::volume::tests::endpoints_and_parallel_rays ... ok
+test pathtracer::volume::tests::forward_lamp_inside_volume_applies_survival_after_clamp ... ok
+test pathtracer::volume::tests::nested_absorption_is_reciprocal_and_excludes_glass ... ok
+test pathtracer::volume::tests::smoke_reciprocity_and_drift ... ok
+test pathtracer::volume::tests::grid_is_cell_centered_and_continuous ... ok
+test pathtracer::volume::tests::linear_refinement_has_no_synthetic_detail_and_limits_outliers ... ok
+test pathtracer::volume::tests::nested_free_flight_matches_beer_lambert ... ok
+test pathtracer::volume::tests::phase_mean_is_anisotropy ... ok
+test pathtracer::volume::tests::mesh_transport_matches_analytic_segments ... ok
+test pathtracer::volume::tests::free_flight_conserves_rgb ... ok
+test result: ok. 13 passed; 0 failed; 0 ignored; 0 measured; 156 filtered out; finished in 0.05s
+test metal_still::tests::reference_backoff_needs_an_idle_interval ... ok
+test metal_still::tests::still_dispatch_budget_is_bounded ... ok
+test metal_still::tests::split_only_with_room_for_the_whole_wavefront_pass ... ok
+test metal_still::tests::short_pilot_respects_fixed_samples_and_only_restores_explicit_requests ... ok
+test metal_still::tests::bands_cover_the_film_without_crossing_a_row ... ok
+test metal_still::tests::packing_preserves_sample_groups_and_checkpoints ... ok
+test metal_still::tests::only_transient_failures_replay_once ... ok
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 162 filtered out; finished in 0.06s
+test smoke::tests::density_moves_and_has_depth ... ok
+test smoke::tests::solid_and_void_partition_the_same_voxels ... ok
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 59 filtered out; finished in 0.03s
+test invalid_domain_is_not_silently_rendered_as_world_fog ... ok
+test nested_liquid_requires_containment_and_valid_extinction ... ok
+test smoke_is_spatial_and_resettable ... ok
+test multi_scattering_is_opt_in_and_bounded ... ok
+test named_refracting_surfaces_leave_room_for_volume_transitions ... ok
+test rotated_concave_volume_accepts_more_than_one_span_and_survives_ir_roundtrip ... ok
+test reject_open_mesh_or_escaping_liquid ... ok
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s

@@ -913,7 +913,10 @@ fn build_lights(scene: &Scene, tris: &[PackedTri], radius: f32, mats: &[MatInfo]
     // Cycles' eval admits refraction pairs no microfacet produces (eval_lobe): light sampling picks those up.
     let constant_world =
         scene.environment.preset == neoblender_ir::EnvPreset::Solid && scene.environment.hdri_path.is_none();
-    if !env.is_black() && scene.environment.fog_density <= 0.0 && !constant_world {
+    if !env.is_black()
+        && (scene.environment.fog_density <= 0.0 || scene.environment.fog_box.is_some())
+        && !constant_world
+    {
         env_entry = Some(powers.len());
         let irrad = env.power() * 0.25;
         powers.push(irrad * disk);
@@ -1926,6 +1929,8 @@ pub(crate) struct Ctx<'a> {
     pub(crate) raster_ambient: [f32; 3],
     pub(crate) raster_emission_visible: bool,
     pub(crate) raster_direct_rough: bool,
+    pub(crate) volume_bounces: u32,
+    pub(crate) fog_box: Option<neoblender_ir::FogBox>,
     pub(crate) fog_density: f32,
     pub(crate) fog_color: [f32; 3],
     pub(crate) fog_anisotropy: f32,
@@ -2284,6 +2289,8 @@ fn glass_split_routes_first_interface_and_preserves_clamped_sum() {
     assert_eq!(px.guide_n, [0.0, 0.0, 1.0]);
 }
 
+mod volume;
+
 /// Evaluate equiangular sampling PDF on `[0, t_geo]` for a light centered at `lp`.
 #[inline]
 fn vol_eq_pdf(o: [f32; 3], d: [f32; 3], t_geo: f32, lp: [f32; 3], t: f32) -> f32 {
@@ -2312,6 +2319,13 @@ fn vol_eq_pdf(o: [f32; 3], d: [f32; 3], t_geo: f32, lp: [f32; 3], t: f32) -> f32
 #[inline]
 fn sample_vol_distance(ctx: &Ctx, o: [f32; 3], d: [f32; 3], t_geo: f32, u0: f32, u1: f32) -> Option<(f32, [f32; 3])> {
     let sigma_t = scale(ctx.fog_color, ctx.fog_density);
+    if let Some(b) = &ctx.fog_box {
+        let (near, far) = volume::segment(b, o, d, t_geo)?;
+        let t = near + u1 * (far - near);
+        let s = volume::source(b, sigma_t, add(o, scale(d, t)));
+        let tr = volume::transmit(Some(b), sigma_t, o, d, t);
+        return Some((t, scale(mul(s, tr), far - near)));
+    }
     let d_guide = avg(sigma_t);
     if d_guide <= 1e-6 {
         return None;
@@ -2389,11 +2403,7 @@ fn sample_vol_distance(ctx: &Ctx, o: [f32; 3], d: [f32; 3], t_geo: f32, u0: f32,
     if !(pdf_t > 1e-12) {
         return None;
     }
-    let tr_v = [
-        (-sigma_t[0] * t).exp(),
-        (-sigma_t[1] * t).exp(),
-        (-sigma_t[2] * t).exp(),
-    ];
+    let tr_v = volume::transmit(None, sigma_t, o, d, t);
     Some((t, scale(mul(sigma_t, tr_v), 1.0 / pdf_t)))
 }
 
@@ -2792,6 +2802,8 @@ mod guide_tests {
                 raster_ambient: [0.; 3],
                 raster_emission_visible: false,
                 raster_direct_rough: false,
+                volume_bounces: 0,
+                fog_box: None,
                 fog_density: 0.,
                 fog_color: [0.; 3],
                 fog_anisotropy: 0.,
@@ -2897,6 +2909,8 @@ mod guide_tests {
                 raster_ambient: [0.; 3],
                 raster_emission_visible: false,
                 raster_direct_rough: false,
+                volume_bounces: 0,
+                fog_box: None,
                 fog_density: 0.0,
                 fog_color: [0.0; 3],
                 fog_anisotropy: 0.0,
@@ -2920,6 +2934,22 @@ mod guide_tests {
     }
 }
 
+// A rejected alpha hit is still a surface event for path survival. Delaying
+// this until the next opaque hit changes how often indirect light is clamped.
+fn survive_surface(tp: &mut [f32; 3], s: &mut Sampler) -> bool {
+    let prob = maxc(*tp).sqrt().min(1.);
+    if prob <= 0. {
+        return false;
+    }
+    if prob < 1. {
+        if s.next1() >= prob {
+            return false;
+        }
+        *tp = scale(*tp, 1. / prob);
+    }
+    true
+}
+
 fn trace_path<const SPLIT: bool>(
     ctx: &Ctx,
     mut o: [f32; 3],
@@ -2937,11 +2967,14 @@ fn trace_path<const SPLIT: bool>(
     let mut bounce: u32 = 0;
     let (mut n_diff, mut n_gloss, mut n_trans, mut n_transp) = (0u32, 0u32, 0u32, 0u32);
     let mut camera_ray = true;
-    // Previous BSDF pdf (0 => camera / no MIS). Null/alpha events keep the
+    let mut prev_alpha = false;
+    let mut n_vol = 0;
+    // Previous BSDF pdf (0 => camera, -1 => phase, direct emitters handled by NEE). Null/alpha events keep the
     // original scattering point for light MIS.
     let mut residual = None;
     let mut mis_pdf = 0.0f32;
     let mut mis_origin = o;
+    let camera_origin = o;
     let mut min_ray_pdf = f32::MAX;
     let mut skip = u32::MAX;
     let mut contact_source = None;
@@ -2960,10 +2993,11 @@ fn trace_path<const SPLIT: bool>(
         // Deterministic per-channel transmittance + 50/50 truncated-exp / equiangular MIS for single
         // scattering (`volume_bounces = 0`) eliminates Bernoulli coin-flip noise and 1/r^2 spot singularities.
         let sigma_t = scale(ctx.fog_color, ctx.fog_density);
-        let has_vol = maxc(sigma_t) > 1e-6;
+        let medium = ctx.fog_box.as_ref();
+        let has_vol = maxc(sigma_t) > 1e-6 || medium.is_some_and(|b| b.liquid.is_some());
 
-        // Area lights are invisible to camera rays but visible to every other ray type.
-        if !camera_ray {
+        // The volume direct estimator already includes directly visible emitters.
+        if !camera_ray && mis_pdf >= 0. {
             for (li, l) in ctx.lights.analytic.iter().enumerate() {
                 if !l.glossy {
                     continue; // reaches surfaces only through next-event estimation
@@ -2980,12 +3014,23 @@ fn trace_path<const SPLIT: bool>(
                             };
                             let mut c_lt = scale(mul(tp, l.le), w);
                             if has_vol {
-                                let tr = [
-                                    (-sigma_t[0] * t).exp(),
-                                    (-sigma_t[1] * t).exp(),
-                                    (-sigma_t[2] * t).exp(),
-                                ];
+                                let tr = volume::transmit(medium, sigma_t, o, d, t);
                                 c_lt = mul(c_lt, tr);
+                            }
+                            if bounce > 1 && volume::roulette_depth(prev_alpha, bounce, n_transp) {
+                                if let Some(b) = medium.filter(|b| b.liquid.is_some()) {
+                                    c_lt = volume::gap_emitter(
+                                        b,
+                                        o,
+                                        d,
+                                        t,
+                                        tp,
+                                        c_lt,
+                                        maxc(sigma_t) > 0. && !volume::inside(camera_origin, b.center, b.size),
+                                    );
+                                } else if let Some(b) = medium {
+                                    c_lt = volume::volume_lamp(b, o, d, t, tp, c_lt);
+                                }
                             }
                             add_path_contribution::<SPLIT>(&mut out, split.branch, split, c_lt, bounce as i32 - 1);
                             if aov_open {
@@ -2998,7 +3043,7 @@ fn trace_path<const SPLIT: bool>(
             }
         }
 
-        // Single-scattering volumetric in-scattering along `[0, t_geo]` (Cycles `volume_bounces = 0`).
+        // Integrate direct in-scattering over the whole segment, independent of free flight.
         if has_vol {
             if !terminate_next {
                 let u0 = s.next1();
@@ -3007,12 +3052,8 @@ fn trace_path<const SPLIT: bool>(
                 if let Some((t_vol, vol_w)) = sample_vol_distance(ctx, o, d, t_geo, u0, u1) {
                     let pv = add(o, scale(d, t_vol));
                     if let Some(ls) = sample_light(&ctx.lights, &ctx.env, ctx.cpu_tris(), pv, u_light) {
-                        if ls.pdf > 0.0 && ls.dist.is_finite() && !is_zero(ls.le) {
-                            let tr_med = [
-                                (-sigma_t[0] * ls.dist).exp(),
-                                (-sigma_t[1] * ls.dist).exp(),
-                                (-sigma_t[2] * ls.dist).exp(),
-                            ];
+                        if ls.pdf > 0.0 && (medium.is_some() || ls.dist.is_finite()) && !is_zero(ls.le) {
+                            let tr_med = volume::transmit(medium, sigma_t, pv, ls.dir, ls.dist);
                             if maxc(tr_med) > 1e-6 {
                                 let tmax = ls.dist * (1.0 - 1e-4);
                                 let vis = shadow(
@@ -3027,8 +3068,8 @@ fn trace_path<const SPLIT: bool>(
                                     n_transp,
                                 );
                                 if vis > 0.0 {
-                                    let ph = hg_phase(dot(d, ls.dir), ctx.fog_anisotropy);
-                                    // Single-scattering only (`volume_bounces == 0`): no continuation ray can hit lights.
+                                    let ph = hg_phase(dot(d, ls.dir), volume::phase(medium, pv, ctx.fog_anisotropy));
+                                    // Phase continuations suppress emitter hits already covered here.
                                     let c = scale(mul(mul(mul(tp, vol_w), tr_med), ls.le), ph * vis / ls.pdf);
                                     add_path_contribution::<SPLIT>(&mut out, split.branch, split, c, bounce as i32);
                                 }
@@ -3037,14 +3078,28 @@ fn trace_path<const SPLIT: bool>(
                     }
                 }
             }
-            if !t_geo.is_finite() {
-                break;
-            }
-            let tr_geo = [
-                (-sigma_t[0] * t_geo).exp(),
-                (-sigma_t[1] * t_geo).exp(),
-                (-sigma_t[2] * t_geo).exp(),
-            ];
+            let tr_geo = if !terminate_next && n_vol < ctx.volume_bounces && bounce < ctx.max_bounce {
+                let (weight, scatter) = volume::flight(medium, sigma_t, o, d, t_geo, ctx.fog_anisotropy, s.next4());
+                if let Some((t, wo)) = scatter {
+                    tp = mul(tp, weight);
+                    o = add(o, scale(d, t));
+                    min_ray_pdf = volume::filter_pdf(medium, o, ctx.fog_anisotropy, d, wo, min_ray_pdf);
+                    d = wo;
+                    prev_alpha = false;
+                    n_vol += 1;
+                    bounce += 1;
+                    path_len += t;
+                    mis_pdf = -1.;
+                    mis_origin = o;
+                    skip = u32::MAX;
+                    camera_ray = false;
+                    aov_open = false;
+                    continue;
+                }
+                weight
+            } else {
+                volume::transmit(medium, sigma_t, o, d, t_geo)
+            };
             if maxc(tr_geo) <= 1e-8 {
                 break;
             }
@@ -3063,7 +3118,9 @@ fn trace_path<const SPLIT: bool>(
             } else {
                 ctx.env.eval(d)
             };
-            let w = if camera_ray || mis_pdf <= 0.0 {
+            let w = if mis_pdf < 0. && ctx.lights.env_entry.is_some() {
+                0.
+            } else if camera_ray || mis_pdf <= 0.0 {
                 1.0
             } else if let Some(e) = ctx.lights.env_entry {
                 power_heuristic(mis_pdf, ctx.env.pdf(d) * light_sel_pdf(&ctx.lights, mis_origin, e))
@@ -3091,11 +3148,17 @@ fn trace_path<const SPLIT: bool>(
         let ng = if backfacing { neg(tri.geo_n) } else { tri.geo_n };
         let mut n = tri.interpolate_normal(h.u, h.v);
 
+        let rr = volume::roulette_depth(has_vol && prev_alpha, bounce, n_transp);
+        prev_alpha = false;
         // Alpha: stochastic transparent pass-through (keeps ray type and MIS state, like Cycles)
         let pass = mi.alpha_pass(tri, Some([h.u, h.v]));
         if pass > 0.0 {
             let ua = s.next1();
             if ua < pass {
+                if has_vol && rr && !survive_surface(&mut tp, s) {
+                    break;
+                }
+                prev_alpha = true;
                 n_transp += 1;
                 if n_transp > MAX_TRANSPARENT {
                     break;
@@ -3233,10 +3296,12 @@ fn trace_path<const SPLIT: bool>(
         }
         // Emission (surface hit)
         if !is_zero(cl.emission) && (!ctx.raster_emission_visible || camera_ray) {
-            let w = if camera_ray || mis_pdf <= 0.0 {
+            let w = if camera_ray || mis_pdf == 0.0 {
                 1.0
             } else if let (Some(me), Some(&mli)) = (ctx.lights.mesh_entry, ctx.lights.tri_to_mesh.get(h.tri as usize)) {
-                if mli != u32::MAX {
+                if mli != u32::MAX && mis_pdf < 0.0 {
+                    0.
+                } else if mli != u32::MAX {
                     let ml = &ctx.lights.mesh[mli as usize];
                     let pm = ml.pm;
                     let cos_l = dot(tri.geo_n, d).abs().max(1e-6);
@@ -3293,17 +3358,8 @@ fn trace_path<const SPLIT: bool>(
         }
 
         // Russian roulette (Cycles: after min_bounce = 1)
-        if bounce > 1 {
-            let prob = maxc(tp).sqrt().min(1.0);
-            if prob <= 0.0 {
-                break;
-            }
-            if prob < 1.0 {
-                if s.next1() >= prob {
-                    break;
-                }
-                tp = scale(tp, 1.0 / prob);
-            }
+        if rr && !survive_surface(&mut tp, s) {
+            break;
         }
 
         if cl.n == 0 {
@@ -3337,15 +3393,7 @@ fn trace_path<const SPLIT: bool>(
                     // Start at `p` (un-offset): `bvh4::transmittance` skips `h.tri` and uses tmin=-1e-6 for
                     // transparent surfaces (catching coplanar glass resting on opaque geometry) and tmin=1e-5 for opaque.
                     let tr_med = if has_vol {
-                        if ls.dist.is_finite() {
-                            [
-                                (-sigma_t[0] * ls.dist).exp(),
-                                (-sigma_t[1] * ls.dist).exp(),
-                                (-sigma_t[2] * ls.dist).exp(),
-                            ]
-                        } else {
-                            [0.0; 3]
-                        }
+                        volume::transmit(medium, sigma_t, p, ls.dir, ls.dist)
                     } else {
                         [1.0; 3]
                     };
@@ -3638,6 +3686,8 @@ fn prepare_still(
             .raster_lighting
             .as_ref()
             .is_some_and(|r| r.direct_rough),
+        volume_bounces: scene.environment.volume_bounces.min(4),
+        fog_box: scene.environment.fog_box.clone(),
         fog_density: scene.environment.fog_density.max(0.0),
         fog_color: scene.environment.fog_color,
         fog_anisotropy: scene.environment.fog_anisotropy.clamp(-0.95, 0.95),
@@ -3870,6 +3920,7 @@ fn try_trace(
         trace_ms,
         used_device,
         transmissive,
+        scene.environment.fog_box.as_ref(),
         scene.environment.bloom.as_ref(),
         post.as_ref(),
     );
@@ -3990,6 +4041,8 @@ impl Progressive {
                 .raster_lighting
                 .as_ref()
                 .is_some_and(|r| r.direct_rough),
+            volume_bounces: scene.environment.volume_bounces.min(4),
+            fog_box: scene.environment.fog_box.clone(),
             fog_density: scene.environment.fog_density.max(0.0),
             fog_color: scene.environment.fog_color,
             fog_anisotropy: scene.environment.fog_anisotropy.clamp(-0.95, 0.95),
@@ -4824,15 +4877,16 @@ fn finish_render(
     trace_ms: f64,
     device: &'static str,
     transmissive: bool,
+    fog: Option<&neoblender_ir::FogBox>,
     bloom: Option<&neoblender_ir::BloomSettings>,
     post: Option<&crate::haze::CameraPost>,
 ) -> (ImageBuffer, PathTraceStats) {
-    let (mut final_hdr, stats) = finish_hdr(
+    let (mut final_hdr, mut stats) = finish_hdr(
         Output::Still,
         opts,
         win,
         spp,
-        color.into(),
+        color.as_slice().into(),
         albedo.into(),
         normal.into(),
         pre_denoised,
@@ -4841,6 +4895,19 @@ fn finish_render(
         transmissive,
     );
     let (w, h) = (win.w, win.h);
+    if let Some(medium) =
+        fog.filter(|_| crate::renderer_core_enabled() && stats.denoiser.starts_with("oidn-quality") && spp >= 64)
+    {
+        let start = Instant::now();
+        let base = neoblender_ir::envvar::var("CORE_FOCUS")
+            .ok()
+            .and_then(|v| v.parse::<u32>().ok())
+            .filter(|x| (4..=96).contains(x) && x % 4 == 0)
+            .unwrap_or(spp)
+            .min(spp);
+        volume::refine(&mut final_hdr, &color, medium, base, w as usize);
+        stats.denoise_ms += start.elapsed().as_secs_f64() * 1000.;
+    }
     if let Some(post) = post {
         post.apply(&mut final_hdr);
     }
@@ -5449,6 +5516,8 @@ impl AnimSequenceRenderer {
                     .raster_lighting
                     .as_ref()
                     .is_some_and(|r| r.direct_rough),
+                volume_bounces: scene.environment.volume_bounces.min(4),
+                fog_box: scene.environment.fog_box.clone(),
                 fog_density: scene.environment.fog_density.max(0.0),
                 fog_color: scene.environment.fog_color,
                 fog_anisotropy: scene.environment.fog_anisotropy.clamp(-0.95, 0.95),
@@ -6129,6 +6198,8 @@ fn anim_ctx<'a>(scene: &Scene, inc: &crate::bvh::IncrementalSceneTris, h: u32) -
             .raster_lighting
             .as_ref()
             .is_some_and(|r| r.direct_rough),
+        volume_bounces: scene.environment.volume_bounces.min(4),
+        fog_box: scene.environment.fog_box.clone(),
         fog_density: scene.environment.fog_density.max(0.0),
         fog_color: scene.environment.fog_color,
         fog_anisotropy: scene.environment.fog_anisotropy.clamp(-0.95, 0.95),

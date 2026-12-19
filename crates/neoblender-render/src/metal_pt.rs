@@ -452,6 +452,9 @@ struct Params {
     pad_g: [u32; 2],
     precise_hit: u32,
     glass_guide: [f32; 4],
+    fog_box: [[f32; 4]; 2],
+    volume_bounces: u32,
+    medium: Medium,
 }
 
 // Prefer a large polished refractor. The sphere is a proposal, never a
@@ -699,11 +702,72 @@ struct MeshL {
     le: [f32; 4],
 }
 
-const _: () = assert!(std::mem::size_of::<Params>() == 384);
+const _: () = assert!(std::mem::size_of::<Params>() == 544);
 const _: () = assert!(std::mem::size_of::<TriG>() == 48);
 const _: () = assert!(std::mem::size_of::<MatG>() == 96);
 const _: () = assert!(std::mem::size_of::<LightG>() == 96);
 const _: () = assert!(std::mem::size_of::<MeshL>() == 32);
+
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+struct Medium {
+    offset: u32,
+    steps: u32,
+    liquid_offset: u32,
+    liquid: [[f32; 4]; 7],
+}
+fn interfaces<'a>(ctx: &'a Ctx<'_>) -> Option<&'a neoblender_ir::Interfaces> {
+    ctx.fog_box.as_ref()?.liquid.as_ref()?.interfaces.as_deref()
+}
+fn grid_data<'a>(ctx: &'a Ctx<'_>) -> Option<&'a [u8]> {
+    let b = ctx.fog_box.as_ref()?;
+    (b.voxels.len() == neoblender_ir::FOG_GRID.iter().product::<usize>()).then_some(b.voxels.as_slice())
+}
+fn medium(ctx: &Ctx) -> Medium {
+    let mut m = Medium::default();
+    if let Some(b) = &ctx.fog_box {
+        if grid_data(ctx).is_some() {
+            m.offset = ctx.env.pixels.len() as u32;
+            m.steps = b.steps.clamp(4, 64);
+        }
+        if let Some(mesh) = interfaces(ctx) {
+            m.offset = ctx.env.pixels.len() as u32;
+            m.liquid_offset = m.offset + mesh.shell.rows().len() as u32;
+        }
+        if let Some(l) = &b.liquid {
+            m.liquid = [
+                v4(l.center, l.g),
+                v4(l.size.map(|x| x * 0.5), 1.),
+                v4(l.shell_center, 0.),
+                v4(l.shell_size.map(|x| x * 0.5), 0.),
+                v4(l.scatter, 0.),
+                v4(l.absorb, 0.),
+                l.guide.map_or([0.; 4], |p| v4(p, l.ior)),
+            ];
+        }
+    }
+    m
+}
+// Keep the environment binding layout unchanged. Append densely packed cells
+// after the last lat-long pixel; a changing field must never use the sky cache.
+fn environment_data(ctx: &Ctx) -> Vec<[f32; 4]> {
+    let mut data: Vec<_> = ctx.env.pixels.iter().map(|p| v4(*p, 0.)).collect();
+    if let Some(mesh) = interfaces(ctx) {
+        data.extend_from_slice(mesh.shell.rows());
+        data.extend_from_slice(mesh.liquid.rows());
+    } else if let Some(grid) = grid_data(ctx) {
+        data.extend(
+            grid.chunks_exact(4)
+                .map(|p| std::array::from_fn(|j| p[j] as f32 / 255.)),
+        );
+    }
+    data
+}
+fn fog_params(ctx: &Ctx) -> [[f32; 4]; 2] {
+    ctx.fog_box.as_ref().map_or([[0.; 4]; 2], |b| {
+        [v4(b.center, b.smoke_scale), v4(b.size.map(|s| 0.5 * s), b.phase)]
+    })
+}
 
 fn v4(a: [f32; 3], w: f32) -> [f32; 4] {
     [a[0], a[1], a[2], w]
@@ -1066,7 +1130,7 @@ struct Gpu {
     queue: Retained<ProtocolObject<dyn MTLCommandQueue>>,
     lib: Retained<ProtocolObject<dyn MTLLibrary>>,
     /// Specialized megakernel pipelines indexed by the alpha, volume and transmission feature bits.
-    psos: [OnceLock<Result<Pso, String>>; 512],
+    psos: [OnceLock<Result<Pso, String>>; 1024],
     /// Wavefront unspecialized helper pipelines.
     wf_common: OnceLock<Result<WfCommonPsos, String>>,
     /// Auxiliary coherent ideal-specular guide pass, with/without alpha transparency.
@@ -1078,7 +1142,7 @@ struct Gpu {
     history_merge_psos: [OnceLock<Result<Pso, String>>; 2],
     history_apply_pso: OnceLock<Result<Pso, String>>,
     history_update_pso: OnceLock<Result<Pso, String>>,
-    render_refine_psos: [OnceLock<Result<Pso, String>>; 16],
+    render_refine_psos: [OnceLock<Result<Pso, String>>; 32],
     guide_random: Buffer,
     /// Wavefront specialized `(intersect, shade, shadow)` pipelines.
     wf_spec: Box<[OnceLock<Result<WfSpecPsos, String>>]>,
@@ -1120,6 +1184,7 @@ impl Gpu {
             true,
             ShadeSpec::default(),
             false,
+            false,
         )
     }
     fn make_spec_pso_features(
@@ -1136,6 +1201,7 @@ impl Gpu {
         source_query: bool,
         shade: ShadeSpec,
         transport: bool,
+        mesh_volume: bool,
     ) -> Result<Pso, String> {
         let fc = MTLFunctionConstantValues::new();
         let ht = has_transparent;
@@ -1198,6 +1264,11 @@ impl Gpu {
                 10,
             );
             fc.setConstantValue_type_atIndex(NonNull::from(&transport).cast(), MTLDataType::Bool, 15);
+            fc.setConstantValue_type_atIndex(
+                NonNull::new(&mesh_volume as *const bool as *mut c_void).unwrap(),
+                MTLDataType::Bool,
+                11,
+            );
         }
         let func = self
             .lib
@@ -1229,6 +1300,7 @@ impl Gpu {
         lightmix: bool,
         grid: bool,
         source_query: bool,
+        mesh_volume: bool,
     ) -> Result<&ProtocolObject<dyn MTLComputePipelineState>, String> {
         let idx = (has_transparent as usize)
             | ((has_volume as usize) << 1)
@@ -1238,7 +1310,8 @@ impl Gpu {
             | ((adaptive as usize) << 5)
             | ((lightmix as usize) << 6)
             | ((grid as usize) << 7)
-            | ((source_query as usize) << 8);
+            | ((source_query as usize) << 8)
+            | ((mesh_volume as usize) << 9);
         self.psos[idx]
             .get_or_init(|| {
                 self.make_spec_pso_features(
@@ -1254,6 +1327,7 @@ impl Gpu {
                     source_query,
                     ShadeSpec::default(),
                     false,
+                    mesh_volume,
                 )
             })
             .as_deref()
@@ -1266,11 +1340,13 @@ impl Gpu {
         has_volume: bool,
         has_transmission: bool,
         raster: bool,
+        mesh_volume: bool,
     ) -> Result<&ProtocolObject<dyn MTLComputePipelineState>, String> {
         let idx = (has_transparent as usize)
             | ((has_volume as usize) << 1)
             | ((has_transmission as usize) << 2)
-            | ((raster as usize) << 3);
+            | ((raster as usize) << 3)
+            | ((mesh_volume as usize) << 4);
         self.render_refine_psos[idx]
             .get_or_init(|| {
                 self.make_spec_pso_features(
@@ -1286,6 +1362,7 @@ impl Gpu {
                     true,
                     ShadeSpec::default(),
                     false,
+                    mesh_volume,
                 )
             })
             .as_deref()
@@ -1318,6 +1395,7 @@ impl Gpu {
         source_query: bool,
         shade: ShadeSpec,
         transport: bool,
+        mesh_volume: bool,
     ) -> Result<&WfSpecPsos, String> {
         let idx = (has_transparent as usize)
             | ((has_volume as usize) << 1)
@@ -1325,7 +1403,7 @@ impl Gpu {
             | ((raster as usize) << 3)
             | ((grid as usize) << 4)
             | ((source_query as usize) << 5)
-            | (((shade.cache_group() << 1) | transport as usize) << 6);
+            | (((shade.cache_group() << 2) | ((mesh_volume as usize) << 1) | transport as usize) << 6);
         self.wf_spec[idx]
             .get_or_init(|| {
                 let specialize = |name| {
@@ -1342,6 +1420,7 @@ impl Gpu {
                         source_query,
                         ShadeSpec::default(),
                         false,
+                        mesh_volume,
                     )
                 };
                 Ok(WfSpecPsos {
@@ -1360,6 +1439,7 @@ impl Gpu {
                         source_query,
                         shade,
                         transport,
+                        mesh_volume,
                     )?,
                     shadow: specialize("wf_shadow")?,
                 })
@@ -1533,7 +1613,7 @@ fn init() -> Result<Gpu, String> {
         history_update_pso: OnceLock::new(),
         render_refine_psos: std::array::from_fn(|_| OnceLock::new()),
         guide_random,
-        wf_spec: (0..256 * (1 + MAX_RECT_ENTRIES)).map(|_| OnceLock::new()).collect(),
+        wf_spec: (0..512 * (1 + MAX_RECT_ENTRIES)).map(|_| OnceLock::new()).collect(),
         tab,
         sobol,
         ftab,
@@ -2244,13 +2324,18 @@ fn render_attempt(
         .collect();
     let env = &ctx.env;
 
-    let (b_env, b_env_alias) = {
+    let (b_env, b_env_alias) = if grid_data(ctx).is_some() || interfaces(ctx).is_some() {
+        (
+            buf_with(dev, &environment_data(ctx)).ok_or("density buffer")?,
+            buf_with(dev, &env.alias).ok_or("alias buffer")?,
+        )
+    } else {
         let mut cache = g.env_cache.lock().map_err(|_| "env cache lock")?;
         if let Some(c) = cache.as_ref() {
             if Arc::ptr_eq(&c.env, env) {
                 (c.env_px.clone(), c.env_alias.clone())
             } else {
-                let env_px: Vec<[f32; 4]> = env.pixels.iter().map(|p| v4(*p, 0.0)).collect();
+                let env_px = environment_data(ctx);
                 let b_env = buf_with(dev, &env_px).ok_or("buffer")?;
                 let b_env_alias = buf_with(dev, &env.alias).ok_or("buffer")?;
                 *cache = Some(EnvGpuCache {
@@ -2261,7 +2346,7 @@ fn render_attempt(
                 (b_env, b_env_alias)
             }
         } else {
-            let env_px: Vec<[f32; 4]> = env.pixels.iter().map(|p| v4(*p, 0.0)).collect();
+            let env_px = environment_data(ctx);
             let b_env = buf_with(dev, &env_px).ok_or("buffer")?;
             let b_env_alias = buf_with(dev, &env.alias).ok_or("buffer")?;
             *cache = Some(EnvGpuCache {
@@ -2538,6 +2623,9 @@ fn render_attempt(
         precise_hit: u32::from(core),
         guide_mode: (u32::from(ctx.sharp_caustics) << 9) | (u32::from(ctx.delta_glass) << 6),
         glass_guide,
+        fog_box: fog_params(ctx),
+        volume_bounces: ctx.volume_bounces,
+        medium: medium(ctx),
         width: w,
         height: h,
         win_x: win.x,
@@ -2593,7 +2681,8 @@ fn render_attempt(
         ..Default::default()
     };
 
-    let has_volume = ctx.fog_density > 0.0 && ctx.fog_color.iter().copied().fold(0.0f32, f32::max) > 1e-6;
+    let has_volume = ctx.fog_box.as_ref().is_some_and(|b| b.liquid.is_some())
+        || (ctx.fog_density > 0.0 && ctx.fog_color.iter().copied().fold(0.0f32, f32::max) > 1e-6);
     let textured =
         ctx.mats.iter().any(|m| m.maps.is_some()) || ctx.camera_background_map.is_some() || ctx.raster_fog.is_some();
     let texture_data = if textured {
@@ -2637,10 +2726,20 @@ fn render_attempt(
     let mut _wf_guard_hold = None;
     // Optional pilot and refinement schedule, only for single, complete stills.
     // Do not override convergence minimums or combine the two experiments.
+    // On single-scatter homogeneous fog the camera transmittance is
+    // analytic. Use the existing geometry pilot only on explicit request.
+    // A changing density field or transmitted light needs a different test.
+    let fog_pilot = use_wf
+        && !has_transmission
+        && ctx.volume_bounces == 0
+        && ctx
+            .fog_box
+            .as_ref()
+            .is_some_and(|b| b.smoke_scale == 0. && b.liquid.is_none());
     let prefix = if core
         && !textured
         && plan.is_none()
-        && !has_volume
+        && (!has_volume || fog_pilot)
         && !raster
         && (!has_transmission || use_wf)
         && !has_transparent
@@ -2789,7 +2888,9 @@ fn render_attempt(
     // the original film coordinate for random numbers and accumulation.
     let compact = core
         && (use_wf || prefix.is_some())
-        && !has_volume
+        // In a bounded medium, the wavefront path queue also has two shadow
+        // slots per path. Never compact the fused or unbounded volume path.
+        && (!has_volume || (use_wf && ctx.fog_box.is_some()))
         && adaptive.is_some()
         && neoblender_ir::envvar::var("CORE_PACK").as_deref() != Ok("0");
     #[cfg(test)]
@@ -2936,6 +3037,7 @@ fn render_attempt(
             source_query,
             shade,
             transport.is_some(),
+            params.medium.liquid_offset != 0,
         )?;
         let wf_cap = attempt.wavefront_capacity(dev.recommendedMaxWorkingSetSize() as usize);
         // A window fits several of the full frame's passes into one; wf_resolve still adds them pass by pass.
@@ -2973,7 +3075,7 @@ fn render_attempt(
         let wf = wf_guard.as_ref().unwrap();
         let max_steps = if has_transparent {
             (ctx.max_bounce + 10) as usize
-        } else if has_transmission {
+        } else if has_transmission || (has_volume && ctx.volume_bounces > 0) {
             (ctx.max_bounce + 2) as usize
         } else {
             (ctx.max_bounce.min(8) + 2) as usize
@@ -3034,7 +3136,15 @@ fn render_attempt(
             let rows = lanes.div_ceil(w as usize);
             params.pad_g[0] = if packed { live as u32 } else { 0 };
             let samples = if packed {
-                attempt.packed_batch(need_paths, live, spp, film_batch)
+                let packed_samples = attempt.packed_batch(need_paths, live, spp, film_batch);
+                if has_volume {
+                    // A sparse set of surviving rays may concentrate on
+                    // refractive edges. Limit work per encoder as well as
+                    // queue capacity. Never change the reduction group.
+                    packed_samples.min(film_batch * 4)
+                } else {
+                    packed_samples
+                }
             } else {
                 batch
             };
@@ -3386,6 +3496,7 @@ fn render_attempt(
             plan.is_some(),
             di != 0,
             source_query,
+            params.medium.liquid_offset != 0,
         )?;
         // --- dispatch: a few samples per command buffer keeps each one far below the GPU watchdog ----
         let max_b = attempt.batch(attempt.paths(PATHS_PER_DISPATCH), film_npx, spp);
@@ -4139,6 +4250,9 @@ pub(crate) struct GpuAnimSession {
     max_bounce: u32,
     fog_color: [f32; 3],
     fog_density: f32,
+    fog_box: [[f32; 4]; 2],
+    volume_bounces: u32,
+    medium: Medium,
     fog_anisotropy: f32,
     refit_count: u32,
     pending_as: Option<(Retained<ProtocolObject<dyn MTLCommandBuffer>>, bool)>,
@@ -4300,7 +4414,7 @@ impl GpuAnimSession {
             })
             .collect();
         let env = &ctx.env;
-        let env_px: Vec<[f32; 4]> = env.pixels.iter().map(|p| v4(*p, 0.0)).collect();
+        let env_px = environment_data(ctx);
         let b_env = buf_with(dev, &env_px).ok_or("buffer")?;
         let b_env_alias = buf_with(dev, &env.alias).ok_or("buffer")?;
 
@@ -4452,6 +4566,9 @@ impl GpuAnimSession {
             max_bounce: ctx.max_bounce,
             fog_color: ctx.fog_color,
             fog_density: ctx.fog_density,
+            fog_box: fog_params(ctx),
+            volume_bounces: ctx.volume_bounces,
+            medium: medium(ctx),
             fog_anisotropy: ctx.fog_anisotropy,
             refit_count: 0,
             pending_as: None,
@@ -4784,7 +4901,8 @@ impl GpuAnimSession {
             (None, None) => return Err("empty AS".into()),
         };
 
-        let has_volume = self.fog_density > 0.0 && self.fog_color.iter().copied().fold(0.0f32, f32::max) > 1e-6;
+        let has_volume = self.medium.liquid[1][3] > 0.
+            || (self.fog_density > 0.0 && self.fog_color.iter().copied().fold(0.0f32, f32::max) > 1e-6);
         let anim_adaptive = if sample_start == 0 && sample_count == total_spp && finalize && denoise && cam1.is_none() {
             neoblender_ir::envvar::var("ANIM_ADAPTIVE")
                 .ok()
@@ -4850,6 +4968,9 @@ impl GpuAnimSession {
             pad_g: [0; 2],
             precise_hit: u32::from(crate::renderer_core_enabled()),
             glass_guide: [0.; 4],
+            fog_box: self.fog_box,
+            volume_bounces: self.volume_bounces,
+            medium: self.medium,
         };
 
         let raster = self.raster_lighting.iter().any(|x| *x != 0.);
@@ -4979,6 +5100,7 @@ impl GpuAnimSession {
                 params.precise_hit != 0,
                 ShadeSpec::default(),
                 false,
+                params.medium.liquid_offset != 0,
             )?;
             let full_batch = anim_wf_batch(npx, prefix, 0, 0.);
             let need_paths = (lanes * batch as usize).max(if prefix > 0 { npx * full_batch as usize } else { 0 });
@@ -5006,7 +5128,7 @@ impl GpuAnimSession {
             let wf = wf_guard.as_ref().unwrap();
             let max_steps = if self.has_transparent {
                 (self.max_bounce + 10) as usize
-            } else if self.has_transmission {
+            } else if self.has_transmission || (has_volume && self.volume_bounces > 0) {
                 (self.max_bounce + 2) as usize
             } else {
                 (self.max_bounce.min(8) + 2) as usize
@@ -5021,7 +5143,7 @@ impl GpuAnimSession {
                     h as usize
                 } else {
                     if repair.is_some() {
-                        params.guide_mode = if prefix == 0 { 0x1400 } else { 0x1000 };
+                        params.guide_mode = if prefix == 0 { 0x1_1000 } else { 0x1000 };
                         params.pad_g[0] = lanes as u32;
                     }
                     params.sample_count = batch.min(pass1_spp - done);
@@ -5245,6 +5367,7 @@ impl GpuAnimSession {
                 false,
                 false,
                 params.precise_hit != 0,
+                params.medium.liquid_offset != 0,
             )?;
             let mut done = 0;
             while done < pass1_spp {
@@ -5474,7 +5597,13 @@ impl GpuAnimSession {
             if has_prev && refine_spp > 0 && !use_wf {
                 let enc2 = cb_hist.computeCommandEncoder().ok_or("refine encoder")?;
                 params.guide_mode = hist_sobol_off << 16;
-                let rpso = g.refine_pso(self.has_transparent, has_volume, self.has_transmission, raster)?;
+                let rpso = g.refine_pso(
+                    self.has_transparent,
+                    has_volume,
+                    self.has_transmission,
+                    raster,
+                    params.medium.liquid_offset != 0,
+                )?;
                 params.sample_start = pass1_spp;
                 params.sample_count = refine_spp;
                 // All eight samples belong to one SIMD subgroup. Nonuniform
@@ -5605,11 +5734,12 @@ impl GpuAnimSession {
                     params.precise_hit != 0,
                     ShadeSpec::default(),
                     false,
+                    params.medium.liquid_offset != 0,
                 )?;
                 let wf = _wf_guard_hold.as_ref().unwrap().as_ref().unwrap();
                 let max_steps = if self.has_transparent {
                     (self.max_bounce + 10) as usize
-                } else if self.has_transmission {
+                } else if self.has_transmission || (has_volume && self.volume_bounces > 0) {
                     (self.max_bounce + 2) as usize
                 } else {
                     (self.max_bounce.min(8) + 2) as usize

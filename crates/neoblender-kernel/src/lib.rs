@@ -20,6 +20,7 @@ pub mod modifiers;
 pub mod primitives;
 pub mod selectors;
 pub mod shot;
+pub mod smoke;
 pub mod spatial;
 
 pub use bvh::*;

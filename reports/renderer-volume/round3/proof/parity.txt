@@ -1,0 +1,5 @@
+target/vol3/parity/rect.png metal oidn-quality-metal 94.010666 304.378583 5.000541 404.8615 409.471166
+
+target/vol3/parity/mesh.png metal oidn-quality-metal 116.44525 339.972041 5.191833 463.173667 464.290333
+
+MAE 0.00485082304526749 p99 0.0 max 1

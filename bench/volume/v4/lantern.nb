@@ -1,0 +1,13 @@
+# Holdout. Suspended nine-sided optical lantern with an off-axis fluid core.
+shade = cyl(0.68,1.83,segs=9) | rot(7,-19,21) | move(0.29,0.13,1.40) | mat("clear_glass",color=#fff5e9,transmission=1,alpha=1,ior=1.5,roughness=0.052)
+core = cyl(0.51,1.31,segs=9) | rot(7,-19,39) | move(0.33,0.15,1.27) | mat("clear_glass",color=#f2fffc,transmission=1,alpha=1,ior=1.34,roughness=0.029)
+cap = cyl(0.52,0.105,segs=60) | bevel(0.012,segs=2) | rot(7,-19,21) | move(-0.026,0.01,2.314) | mat("gold",roughness=0.19)
+pin = cyl(0.036,3.25,segs=28) | move(-0.026,0.01,3.98) | mat("gold",roughness=0.26)
+plinth = box(3.20,1.93,0.20) | bevel(0.055,segs=4) | rot(0,0,-28) | move(0,0,0.10) | mat("ceramic",color=#21323b,roughness=0.205)
+ground = plane(50,50) | mat("matte_black")
+env("dark_studio",strength=0,fog=0.092,fog_size=(9.5,6.6,6.95),fog_center=(0,0.12,2.68),fog_color=#eee2de,fog_anisotropy=0.36,volume_bounces=2,shell_mesh=shade,liquid_mesh=core,liquid_scatter=(0.38,0.67,0.42),liquid_absorb=(1.78,0.32,1.10),liquid_g=0.27)
+light_spot("shaft",pos=(3.51,2.4,3.82),target=(-1.43,0.1,0.15),spot=21,blend=0.39,energy=3600,color=#fec285)
+light_area("blade",pos=(-1.55,1.62,1.63),target=(0.44,0,1.21),size=(0.26,2.23),energy=96,color=#69cfff)
+light_area("fill",pos=(1.46,2.27,1.1),target=(0.1,0.1,1.25),size=(1.13,1.67),energy=48,color=#fff7da)
+light_area("brow",pos=(-0.82,-2.61,3.3),target=(0.2,0.15,1.62),size=(1.53,0.19),energy=68,color=#aebfff)
+cam("tilt",pos=(-2.64,-6.82,2.22),target=(-0.06,0.08,1.30),lens=49)
