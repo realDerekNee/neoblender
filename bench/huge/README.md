@@ -142,3 +142,29 @@ For each of three seeds, both engines have four real 32 spp timings. The saved i
 `matched` requires the three displayed-image metrics to be at least as good as the timed Cycles image for every seed, against both independent per-engine references and the common Cycles reference. The face ROI must also pass for hair. The mean product of residuals against disjoint 256 spp halves must be positive and no larger than Cycles. In linear RGB the two 512 spp means must agree to 2% globally, 3% in each channel, 6% relative RMS and 6% in each cell of a 4 × 4 grid. These checks use the high-sample averages to screen for systematic errors. The 32 spp linear errors are separate diagnostics.
 
 `equivalent_speed` requires a quality match, no resource regression and at least 3× as fast in the indicated timer. `verified` additionally requires no negative channels below −1e−6, nonfinite values or isolated bright pixels in the native 32 spp frames and native 512 spp mean. Flags on real emitters remain in that count. Compare the masks and coordinates with `repeat` and `isolated.png`. A failed check remains in the JSON with its measured ratio. This benchmark does not run the full renderer-wide physics suite.
+
+### Check the first image independently
+
+Each of the following runs saves the actual first image from a fresh process. Keep the reference and steady-state captures in place. Compare the first images by seed, and report both individual ratios and the ratio of the two median first-frame times.
+
+```sh
+set -e
+for seed in 17431 69061 91387
+do
+    set -- neo cycles
+    if [ "$seed" = 69061 ]
+    then
+        set -- cycles neo
+    fi
+    for backend in "$@"
+    do
+        mode=
+        if [ "$backend" = cycles ]
+        then
+            mode=--clean
+        fi
+        /usr/bin/python3 bench/huge/run.py "r2first$seed" "$backend" groom night marble gallery --width 1920 --audit $mode --sweep "32:$seed:1"
+    done
+done
+.venv-bpy/bin/python bench/huge/first_frames.py --output target/huge/first-frames.json
+```

@@ -109,3 +109,48 @@ class AuditTests(unittest.TestCase):
             set_runs([17.0, 21.0, 19.0])
             with self.assertRaises(ValueError):
                 measurements(f)
+
+
+class FirstFrameTests(unittest.TestCase):
+    def test_reject_warm_or_mismatched_runs(self):
+        from unittest.mock import patch
+
+        from first_frames import capture
+
+        original = {
+            "backend": "cycles",
+            "scene": "groom",
+            "w": 1920,
+            "h": 1080,
+            "audit": True,
+            "clean": True,
+            "filtered": False,
+            "oidn": False,
+            "settings": {"max_bounces": 1},
+            "device": ["GPU"],
+            "near": 5.3,
+            "prep_ms": 12.5,
+            "rows": [{"samples": 32, "seed": 17431, "ms": [150.0]}],
+            "sweep": [[32, 17431, 1]],
+        }
+
+        def trial(**changes):
+            with (
+                patch("first_frames.read", return_value={**original, **changes}),
+                patch("first_frames.rgb"),
+                patch("first_frames.hdr"),
+            ):
+                return capture("groom", 17431, "cycles", original)
+
+        self.assertEqual(trial()[0], 162.5)
+        for change in [
+            {"near": 0.1},
+            {"settings": {"max_bounces": 2}},
+            {"device": ["CPU"]},
+            {"sweep": [[32, 17431, 4]]},
+            {"prep_ms": float("nan")},
+            {"filtered": True},
+            {"rows": [{"samples": 32, "seed": 17431, "ms": [150.0, 80.0]}]},
+        ]:
+            with self.assertRaises(ValueError):
+                trial(**change)
