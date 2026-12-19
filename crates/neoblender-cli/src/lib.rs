@@ -427,6 +427,11 @@ fn video_details(st: &AnimRenderStats, width: u32, height: u32, mode: VideoMode,
     });
     serde_json::json!({
         "width": width, "height": height, "frames": st.frames_rendered, "requested_spp": spp,
+        "temporal_guide_spp": st.temporal_guide_spp, "temporal_guide_divisor": st.temporal_guide_divisor,
+        "temporal_history_pixels": st.temporal_history_pixels,
+        "temporal_min_history_pixels": st.temporal_min_history_pixels,
+        "temporal_motion_frames": st.temporal_motion_frames, "temporal_focus_pixels": st.temporal_focus_pixels,
+        "temporal_base_spp": st.temporal_base_spp, "temporal_detail_spp": st.temporal_detail_spp,
         "denoiser": st.denoiser, "temporal_keys": st.temporal_keys, "temporal_interiors": st.temporal_interiors,
         "temporal_repaired_pixels": st.temporal_repaired_pixels, "temporal_repair_spp": st.temporal_repair_spp,
         "gpu": st.used_gpu || st.single_frame_gpu_frames > 0,

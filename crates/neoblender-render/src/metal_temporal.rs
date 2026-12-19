@@ -1,5 +1,5 @@
 //! Bidirectional reprojection. Scene and AS are borrowed from the incremental
-//! trace. A bounded four-frame window supports nonuniform lighting changes.
+//! trace. The window holds four lighting observations or five moving views.
 use super::*;
 use crate::temporal::CameraFrame;
 
@@ -35,6 +35,9 @@ pub(crate) struct Key {
     view: View,
     color: Buffer,
     depth: Buffer,
+    worlds: Buffer,
+    inverse: Buffer,
+    smooth: Option<(Buffer, u32, u32)>,
 }
 #[derive(Clone, Copy)]
 pub(crate) struct Neighbors<'a> {
@@ -45,11 +48,23 @@ pub(crate) struct Neighbors<'a> {
     pub weights: [f32; 4],
 }
 
+impl GpuAnimSession {
+    pub(crate) fn supports_temporal_queue(&self) -> bool {
+        self.texture_data.is_none() && !self.has_transparent && self.group_slot[0].is_some()
+    }
+}
+
 pub(crate) struct Resolve {
     w: u32,
     h: u32,
+    previous: Option<Buffer>,
     visibility: Pso,
     reconstruct: Pso,
+    classify: Pso,
+    motion: Pso,
+    lighting: Pso,
+    forecast: Buffer,
+    corrected: Buffer,
     work: Buffer,
     result: Buffer,
     count: Buffer,
@@ -82,32 +97,184 @@ impl Resolve {
         Ok(Self {
             w,
             h,
+            previous: None,
             visibility: pipeline("primary_depth")?,
             reconstruct: pipeline("resolve_frame")?,
-            work: alloc(g, n * 4)?,
+            classify: pipeline("find_detail")?,
+            motion: pipeline("motion_filter")?,
+            lighting: pipeline("light_residual")?,
+            forecast: alloc(g, n * 16)?,
+            corrected: alloc(g, n * 12)?,
+            work: alloc(g, n * 16)?,
             result: alloc(g, n * 12)?,
             count: alloc(g, 4)?,
             indices: alloc(g, n * 4)?,
         })
     }
 
-    pub(crate) fn key(
-        &self,
-        session: &mut GpuAnimSession,
+    fn count(&self) -> Result<usize, String> {
+        let live = unsafe { self.count.contents().as_ptr().cast::<u32>().read() } as usize;
+        (live <= self.w as usize * self.h as usize)
+            .then_some(live)
+            .ok_or_else(|| "invalid temporal queue count".into())
+    }
+
+    pub(crate) fn observation(
+        &mut self,
+        s: &mut GpuAnimSession,
+        camera: &Camera,
         cam: CameraFrame,
-        image: &[[f32; 3]],
-    ) -> Result<Key, String> {
-        if image.len() != self.w as usize * self.h as usize {
-            return Err("invalid temporal key".into());
+        worlds: &[[[f32; 4]; 3]],
+        inverse: &[[[f32; 4]; 3]],
+        moving: &[u32],
+        budget: Budget,
+        seed: u32,
+        custom: bool,
+    ) -> Result<(Key, usize, AnimFrameGpu), String> {
+        let d = alloc(s.g, self.w as usize * self.h as usize * 16)?;
+        let flags = buf_with(&s.g.dev, moving).ok_or("temporal object flags")?;
+        let inverse = buf_with(&s.g.dev, inverse).ok_or("temporal inverses")?;
+        let worlds = buf_with(&s.g.dev, worlds).ok_or("temporal transforms")?;
+        self.run(s, cam, &d, None, Some((&flags, budget.stratum as u32)))?;
+        if matches!(budget.stratum, Stratum::Moving | Stratum::MovingAndEdges) {
+            self.previous = Some(d.clone());
         }
-        let d = alloc(session.g, self.w as usize * self.h as usize * 4)?;
-        let color = buf_with(&session.g.dev, image).ok_or("temporal color buffer")?;
-        self.run(session, cam, &d, None)?;
-        Ok(Key {
+        let live = self.count()?;
+        let samples = if live == 0 { budget.prefix } else { budget.detail };
+        let pass = (live > 0 && samples > budget.prefix).then_some(Repair {
+            indices: &self.indices,
+            live,
+            image: None,
+            prefix: budget.prefix,
+        });
+        // With inv=0 the resident network normalises each pixel by its own
+        // path count. Only explicit external denoisers read back the guides.
+        let f = s
+            .trace_substep(
+                camera, None, self.w, self.h, 0, samples, samples, seed, true, custom, pass, true, custom, false, None,
+            )?
+            .ok_or("no temporal observation")?
+            .finish()?;
+        let smooth = if budget.coarse > 0 {
+            let width = (self.w / budget.divisor).max(4);
+            let height = (self.h / budget.divisor).max(4);
+            let small = s
+                .trace_substep(
+                    camera,
+                    None,
+                    width,
+                    height,
+                    0,
+                    budget.coarse,
+                    budget.coarse,
+                    seed ^ 0x71fa3f24,
+                    true,
+                    false,
+                    None,
+                    true,
+                    false,
+                    false,
+                    None,
+                )?
+                .ok_or("missing radiance guide")?
+                .finish()?;
+            Some((
+                buf_with(&s.g.dev, &small.hdr_color).ok_or("illumination buffer")?,
+                width,
+                height,
+            ))
+        } else {
+            None
+        };
+        let key = Key {
             view: cam.into(),
-            color,
+            smooth,
+            color: alloc(s.g, self.w as usize * self.h as usize * 12)?,
             depth: d,
-        })
+            worlds,
+            inverse,
+        };
+        Ok((key, live, f))
+    }
+
+    pub(crate) fn motion<'a>(
+        &'a mut self,
+        s: &mut GpuAnimSession,
+        cam: CameraFrame,
+        keys: Neighbors<'_>,
+        center: &Key,
+    ) -> Result<(&'a [[f32; 3]], usize), String> {
+        unsafe {
+            self.count.contents().as_ptr().cast::<u32>().write(0);
+        }
+        let mut p = self.params(cam, Some(keys));
+        if let Some((_, w, h)) = &center.smooth {
+            p.size[2] = *w;
+            p.size[3] = *h;
+        }
+        let cb = s.g.queue.commandBuffer().ok_or("motion command")?;
+        let enc = cb.computeCommandEncoder().ok_or("motion encoder")?;
+        enc.setComputePipelineState(&self.motion);
+        unsafe {
+            enc.setBytes_length_atIndex(NonNull::from(&p).cast(), std::mem::size_of::<Inputs>(), 0);
+        }
+        for (i, b) in [
+            &center.depth,
+            &center.color,
+            &keys.left.depth,
+            &keys.left.color,
+            &keys.right.depth,
+            &keys.right.color,
+            &keys.before.depth,
+            &keys.before.color,
+            &keys.after.depth,
+            &keys.after.color,
+            &center.inverse,
+            &keys.left.worlds,
+            &keys.right.worlds,
+            &keys.before.worlds,
+            &keys.after.worlds,
+            &self.result,
+            &self.count,
+            center.smooth.as_ref().map_or(&center.color, |v| &v.0),
+            keys.left.smooth.as_ref().map_or(&keys.left.color, |v| &v.0),
+            keys.right.smooth.as_ref().map_or(&keys.right.color, |v| &v.0),
+            keys.before.smooth.as_ref().map_or(&keys.before.color, |v| &v.0),
+            keys.after.smooth.as_ref().map_or(&keys.after.color, |v| &v.0),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            unsafe {
+                enc.setBuffer_offset_atIndex(Some(b), 0, i + 1);
+            }
+        }
+        let grid = MTLSize {
+            width: self.w as usize,
+            height: self.h as usize,
+            depth: 1,
+        };
+        enc.dispatchThreads_threadsPerThreadgroup(
+            grid,
+            MTLSize {
+                width: 16,
+                height: 8,
+                depth: 1,
+            },
+        );
+        enc.endEncoding();
+        cb.commit();
+        wait_anim_trace(std::slice::from_ref(&cb), &s.pending_as)?;
+        s.profile_trace(std::slice::from_ref(&cb));
+        Ok((
+            unsafe {
+                std::slice::from_raw_parts(
+                    self.result.contents().as_ptr().cast::<[f32; 3]>(),
+                    grid.width * grid.height,
+                )
+            },
+            self.count()?,
+        ))
     }
 
     pub(crate) fn filter<'a>(
@@ -121,12 +288,8 @@ impl Resolve {
         let n = self.w as usize * self.h as usize;
         // Only one thread can own this pass. Both GPU commands complete
         // before CPU access; the image borrow expires before the next pass.
-        unsafe { self.count.contents().as_ptr().cast::<u32>().write(0) };
-        self.run(session, cam, &self.work, Some(neighbors))?;
-        let live = unsafe { self.count.contents().as_ptr().cast::<u32>().read() } as usize;
-        if live > n {
-            return Err("invalid temporal repair count".into());
-        }
+        self.run(session, cam, &self.work, Some(neighbors), None)?;
+        let live = self.count()?;
         let image = unsafe { std::slice::from_raw_parts_mut(self.result.contents().as_ptr().cast::<[f32; 3]>(), n) };
         if live > 0 {
             let camera = Camera {
@@ -142,7 +305,8 @@ impl Resolve {
             let repair = Repair {
                 indices: &self.indices,
                 live,
-                image,
+                image: Some(image),
+                prefix: 0,
             };
             session.trace_substep(
                 &camera,
@@ -162,7 +326,64 @@ impl Resolve {
                 None,
             )?;
         }
-        Ok((image, live))
+        if neighbors.weights[3] > 0. || live == 0 {
+            return Ok((image, live));
+        }
+        let p = self.params(cam, Some(neighbors));
+        let cb = session.g.queue.commandBuffer().ok_or("residual command")?;
+        let enc = cb.computeCommandEncoder().ok_or("residual encoder")?;
+        enc.setComputePipelineState(&self.lighting);
+        unsafe {
+            enc.setBytes_length_atIndex(NonNull::from(&p).cast(), std::mem::size_of::<Inputs>(), 0);
+        }
+        for (i, b) in [
+            &self.work,
+            &self.forecast,
+            &self.result,
+            &self.corrected,
+            &neighbors.left.color,
+            &neighbors.right.color,
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            unsafe {
+                enc.setBuffer_offset_atIndex(Some(b), 0, i + 1);
+            }
+        }
+        let grid = MTLSize {
+            width: self.w as usize,
+            height: self.h as usize,
+            depth: 1,
+        };
+        enc.dispatchThreads_threadsPerThreadgroup(
+            grid,
+            MTLSize {
+                width: 16,
+                height: 8,
+                depth: 1,
+            },
+        );
+        enc.endEncoding();
+        cb.commit();
+        wait_anim_trace(std::slice::from_ref(&cb), &session.pending_as)?;
+        session.profile_trace(std::slice::from_ref(&cb));
+        Ok((
+            unsafe { std::slice::from_raw_parts(self.corrected.contents().as_ptr().cast::<[f32; 3]>(), n) },
+            live,
+        ))
+    }
+
+    fn params(&self, cam: CameraFrame, pair: Option<Neighbors<'_>>) -> Inputs {
+        Inputs {
+            camera: cam.into(),
+            left: pair.map_or(cam.into(), |v| v.left.view),
+            right: pair.map_or(cam.into(), |v| v.right.view),
+            before: pair.map_or(cam.into(), |v| v.before.view),
+            after: pair.map_or(cam.into(), |v| v.after.view),
+            size: [self.w, self.h, 0, 0],
+            weights: pair.map_or([0.; 4], |v| v.weights),
+        }
     }
 
     fn run(
@@ -171,17 +392,13 @@ impl Resolve {
         cam: CameraFrame,
         depth: &Buffer,
         pair: Option<Neighbors<'_>>,
+        classify: Option<(&Buffer, u32)>,
     ) -> Result<(), String> {
         let slot = s.group_slot[0].ok_or("temporal depth requires opaque geometry")?;
-        let p = Inputs {
-            camera: cam.into(),
-            left: pair.map_or(cam.into(), |v| v.left.view),
-            right: pair.map_or(cam.into(), |v| v.right.view),
-            before: pair.map_or(cam.into(), |v| v.before.view),
-            after: pair.map_or(cam.into(), |v| v.after.view),
-            size: [self.w, self.h, 0, 0],
-            weights: pair.map_or([0.; 4], |v| v.weights),
-        };
+        unsafe { self.count.contents().as_ptr().cast::<u32>().write(0) };
+        let mut p = self.params(cam, pair);
+        p.size[2] = classify.map_or(0, |(_, b)| b);
+        p.size[3] = u32::from(classify.is_some() && self.previous.is_some());
         let cb = s.g.queue.commandBuffer().ok_or("temporal command")?;
         let enc = cb.computeCommandEncoder().ok_or("temporal encoder")?;
         let grid = MTLSize {
@@ -199,8 +416,20 @@ impl Resolve {
             enc.setBytes_length_atIndex(NonNull::from(&p).cast(), std::mem::size_of::<Inputs>(), 0);
             enc.setBuffer_offset_atIndex(Some(depth), 0, 1);
             enc.setAccelerationStructure_atBufferIndex(Some(&s.accels[slot]), 2);
+            enc.setBuffer_offset_atIndex(Some(&s.b_p2t), 0, 3);
+            enc.setBuffer_offset_atIndex(Some(&s.b_tris), 0, 4);
         }
         enc.dispatchThreads_threadsPerThreadgroup(grid, group);
+        if let Some((flags, _)) = classify {
+            enc.setComputePipelineState(&self.classify);
+            unsafe {
+                enc.setBuffer_offset_atIndex(Some(flags), 0, 2);
+                enc.setBuffer_offset_atIndex(Some(&self.count), 0, 3);
+                enc.setBuffer_offset_atIndex(Some(&self.indices), 0, 4);
+                enc.setBuffer_offset_atIndex(Some(self.previous.as_ref().unwrap_or(depth)), 0, 5);
+            }
+            enc.dispatchThreads_threadsPerThreadgroup(grid, group);
+        }
         if let Some(keys) = pair {
             let (l, r) = (keys.left, keys.right);
             enc.setComputePipelineState(&self.reconstruct);
@@ -216,6 +445,7 @@ impl Resolve {
                 &keys.after.color,
                 &keys.before.depth,
                 &keys.after.depth,
+                &self.forecast,
             ]
             .into_iter()
             .enumerate()
@@ -237,18 +467,50 @@ impl Resolve {
 pub(crate) struct Repair<'a> {
     pub(super) indices: &'a Buffer,
     pub(super) live: usize,
-    image: &'a mut [[f32; 3]],
+    pub(super) prefix: u32,
+    image: Option<&'a mut [[f32; 3]]>,
 }
 impl Repair<'_> {
     pub(super) fn finish(self, acc: &Buffer, samples: u32) {
+        let image = self.image.expect("repair requires a target");
         // The trace fence is complete; the caller still owns the pool lock.
         let ids = unsafe { std::slice::from_raw_parts(self.indices.contents().as_ptr().cast::<u32>(), self.live) };
-        let colors =
-            unsafe { std::slice::from_raw_parts(acc.contents().as_ptr().cast::<[f32; 4]>(), self.image.len()) };
+        let colors = unsafe { std::slice::from_raw_parts(acc.contents().as_ptr().cast::<[f32; 4]>(), image.len()) };
         let scale = 1. / samples as f32;
         for &i in ids {
             let c = colors[i as usize];
-            self.image[i as usize] = [c[0] * scale, c[1] * scale, c[2] * scale];
+            image[i as usize] = [c[0] * scale, c[1] * scale, c[2] * scale];
         }
+    }
+}
+
+// Values shared with find_detail in metal_temporal.metal.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[repr(u32)]
+pub(crate) enum Stratum {
+    Static = 0,
+    Moving = 1,
+    MovingAndEdges = 2,
+    Fine = 3,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct Budget {
+    pub prefix: u32,
+    pub detail: u32,
+    pub stratum: Stratum,
+    pub coarse: u32,
+    pub divisor: u32,
+}
+impl Key {
+    pub(crate) fn upload(&mut self, image: &[[f32; 3]]) {
+        assert_eq!(self.color.length(), std::mem::size_of_val(image));
+        // The new observation has no readers until publication to the window.
+        unsafe {
+            std::ptr::copy_nonoverlapping(image.as_ptr(), self.color.contents().as_ptr().cast(), image.len());
+        }
+    }
+    pub(crate) fn image(&self) -> &[[f32; 3]] {
+        unsafe { std::slice::from_raw_parts(self.color.contents().as_ptr().cast(), self.color.length() / 12) }
     }
 }

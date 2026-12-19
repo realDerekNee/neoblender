@@ -1,7 +1,8 @@
 """Measure each renderer against its own high-sample reference.
 
-Usage: python3 bench/video_denoise/quality.py scratch original_film results
+Usage: python3 bench/video_denoise/quality.py scratch original_film results [--review]
 Uses results/<scene>-{before,after}.png from compare.py plus sparse movie samples.
+With --review, use the three midpoints written by review.py instead.
 """
 import csv
 import json
@@ -50,7 +51,7 @@ def sheet(out, shots):
     image.save(out/'cycles.png')
 
 
-def main(work, film, out):
+def main(work, film, out, review=False):
     rows, shots = [], []
     for scene, frame, title, xy in [
             ('phone', 90, '多色手机   /   F090', (163, 108)),
@@ -86,10 +87,14 @@ def main(work, film, out):
             rows.append([scene,frame,'Cycles','oidn',n,*scores,times.get(n)])
             choices.append((f'Cycles   {n} spp',path,scores[0]))
         closest = min(choices,key=lambda p:abs(p[2]-imgs[-1][2]))
-        shots.append((title,xy,[('修前', *imgs[0][1:]),('修后', *imgs[1][1:]),closest]))
+        before = '上轮时序' if phone and review else '修前'
+        shots.append((title,xy,[(before, *imgs[0][1:]),('修后', *imgs[1][1:]),closest]))
         print(scene, 'still', still[2], 'after',imgs[-1][2], 'closest',closest[0],closest[2])
         print('Reference to reference',measure(ref,cref))
-    for path in sorted((work/'phone-ref').glob('*.png')):
+    # Only compare.py creates the sparse movie samples. Never pick up
+    # samples from an earlier render when evaluating the three-panel reviews.
+    samples = [] if review else sorted((work/'phone-ref').glob('*.png'))
+    for path in samples:
         i = int(path.stem)
         for stage, base in [('before','phone-before'),('after','phone-after'),('resident','anchors')]:
             scores = measure(read(work/base/path.name),read(path))
@@ -102,4 +107,4 @@ def main(work, film, out):
 
 
 if __name__ == '__main__':
-    main(*map(Path,sys.argv[1:]))
+    main(*map(Path,sys.argv[1:4]),review=sys.argv[4:]==['--review'])

@@ -4857,9 +4857,22 @@ pub(crate) fn capture_hdr(
 pub struct AnimRenderStats {
     /// Last resolved image filter, including OIDN device and fallbacks.
     pub denoiser: &'static str,
-    /// Full sample-budget observations and reprojected interior frames
-    /// of an offline bidirectional sequence, zero on other routes.
+    /// Adaptive observations, including those processed in a sliding window.
     pub temporal_keys: usize,
+    /// Of those observations, how many were filtered with object motion?
+    pub temporal_motion_frames: usize,
+    /// Pixels queued for extra paths in the observations.
+    pub temporal_focus_pixels: usize,
+    /// Pixels using neighbouring observations. For static sets, excludes
+    /// direct repair and light probes, and includes the lit residual pass.
+    pub temporal_history_pixels: usize,
+    /// Minimum across reconstructed or motion-filtered frames. Excludes holds.
+    pub temporal_min_history_pixels: usize,
+    /// Prefix everywhere, total at focus pixels, and the optional guide.
+    pub temporal_base_spp: u32,
+    pub temporal_detail_spp: u32,
+    pub temporal_guide_spp: u32,
+    pub temporal_guide_divisor: u32,
     pub temporal_interiors: usize,
     pub temporal_repaired_pixels: usize,
     /// Actual path count per sparse pixel, zero for a normal video.

@@ -4445,12 +4445,23 @@ impl GpuAnimSession {
             };
 
         let lanes = repair.as_ref().map_or(npx, |r| r.live);
+        // A compact-only repair has no prefix. Adaptive observations first trace
+        // the whole image, then continue the Sobol sequence on selected pixels.
+        let prefix = repair.as_ref().map_or(0, |r| r.prefix);
         if repair.is_some() {
-            if self.texture_data.is_some() || finalize || denoise || lanes == 0 || lanes > npx {
+            if self.texture_data.is_some()
+                || lanes == 0
+                || lanes > npx
+                || sample_start != 0
+                || prefix >= sample_count
+                || (prefix > 0) != finalize
+                || (prefix == 0 && denoise)
+                || defer
+                || !separate_filter && need_temporal_aovs
+            {
                 return Err("invalid temporal repair pass".into());
             }
-            params.guide_mode = 0x1000; // wf_raygen and wf_resolve compact queue
-            params.pad_g[0] = lanes as u32;
+            params.adaptive_threshold = 0.;
         }
         let mut cbs = TraceCommands::default();
         let temporal_reuse_enabled = neoblender_ir::envvar::var("ANIM_TEMPORAL_REUSE").map_or(true, |v| v != "0");
@@ -4551,7 +4562,8 @@ impl GpuAnimSession {
                 false,
                 params.precise_hit != 0,
             )?;
-            let need_paths = lanes * (batch as usize);
+            let full_batch = anim_wf_batch(npx, prefix, 0, 0.);
+            let need_paths = (lanes * batch as usize).max(if prefix > 0 { npx * full_batch as usize } else { 0 });
             let mut wf_guard = g.wf_pool.lock().map_err(|_| "wf pool lock")?;
             let need_alloc = wf_guard.as_ref().map_or(true, |p| p.cap_paths < need_paths);
             if need_alloc {
@@ -4581,12 +4593,22 @@ impl GpuAnimSession {
             } else {
                 (self.max_bounce.min(8) + 2) as usize
             };
-            let rows = lanes.div_ceil(w as usize);
+            let compact_rows = lanes.div_ceil(w as usize);
             let indices = repair.as_ref().map_or(&acc_a, |r| r.indices);
             let mut done = 0u32;
             while done < pass1_spp {
                 params.sample_start = sample_start + done;
-                params.sample_count = batch.min(pass1_spp - done);
+                let rows = if done < prefix {
+                    params.sample_count = full_batch.min(prefix - done);
+                    h as usize
+                } else {
+                    if repair.is_some() {
+                        params.guide_mode = if prefix == 0 { 0x1400 } else { 0x1000 };
+                        params.pad_g[0] = lanes as u32;
+                    }
+                    params.sample_count = batch.min(pass1_spp - done);
+                    compact_rows
+                };
                 done += params.sample_count;
                 let cb = g.queue.commandBuffer().ok_or("command buffer")?;
                 let enc = cb.computeCommandEncoder().ok_or("compute encoder")?;
@@ -4881,6 +4903,10 @@ impl GpuAnimSession {
             }
         }
 
+        if prefix > 0 {
+            params.guide_mode = 0;
+            params.pad_g[0] = 0;
+        }
         if !finalize {
             // Let the GPU pipeline the next sub-step refit + trace on the same queue; wait before mutating shared buffers.
             wait_anim_trace(&cbs, &self.pending_as)?;
@@ -5396,6 +5422,7 @@ impl GpuAnimSession {
         }
         if self.texture_data.is_none()
             && self.has_ideal_guide
+            && prefix == 0
             && guide_mode() != 1
             && sample_start == 0
             && sample_count == total_spp
@@ -5423,7 +5450,7 @@ impl GpuAnimSession {
                 &acc_n,
             )?);
         }
-        let inv = if anim_adaptive > 0. || history_on {
+        let inv = if prefix > 0 || anim_adaptive > 0. || history_on {
             0.
         } else {
             1.0 / total_spp.max(1) as f32
