@@ -51,6 +51,29 @@ fn import(dir: &Path) -> Scene {
             },
         );
     }
+    if let Some(delta) = facts.get("translation") {
+        let delta: [f64; 3] = serde_json::from_value(delta.clone()).unwrap();
+        let ids: Vec<_> = s
+            .objects
+            .keys()
+            .filter(|key| key.contains("TrackedMesh"))
+            .cloned()
+            .collect();
+        assert!(!ids.is_empty());
+        for id in ids {
+            s.animations.push(neoblender_ir::AnimTrack {
+                target_id: id,
+                channel: neoblender_ir::AnimChannel::Translation,
+                keyframes: (0..240)
+                    .map(|i| neoblender_ir::Keyframe {
+                        frame: i as f64,
+                        value: delta.map(|d| d * i as f64 / 239.),
+                        easing: neoblender_ir::Easing::Linear,
+                    })
+                    .collect(),
+            });
+        }
+    }
     s.lights = serde_json::from_value(facts["lights"].clone()).unwrap();
     s.environment.preset = EnvPreset::Solid;
     s.environment.bg_color = serde_json::from_value(facts["world"]["color"].clone()).unwrap();
@@ -166,7 +189,23 @@ fn main() {
     } else {
         import(dir)
     };
-    let frames: Vec<_> = (begin..begin + count).map(|i| pose(&s, i)).collect();
+    let track: Option<[[f64; 3]; 4]> = std::fs::read(dir.join("track.json"))
+        .ok()
+        .map(|x| serde_json::from_slice(&x).unwrap());
+    let frames: Vec<_> = (begin..begin + count)
+        .map(|i| {
+            if let Some([start, end, aim, to]) = track {
+                let u = i as f64 / 239.;
+                let interp = |a: [f64; 3], b: [f64; 3]| std::array::from_fn(|j| a[j] + (b[j] - a[j]) * u);
+                let mut frame = neoblender_kernel::evaluate_frame(&s, i as f64);
+                frame.camera_pos = interp(start, end);
+                frame.camera_target = interp(aim, to);
+                frame
+            } else {
+                pose(&s, i)
+            }
+        })
+        .collect();
     if args[5] == "check" {
         for f in [&frames[0], &frames[frames.len() / 2], frames.last().unwrap()] {
             for (id, a) in &f.object_aabb {
@@ -212,6 +251,13 @@ fn main() {
             out,
         )
         .unwrap(),
+        #[cfg(target_os = "macos")]
+        "automatic" => {
+            let mut dest = std::fs::File::create_new(out).unwrap();
+            let mut stats = Default::default();
+            neoblender_render::video::render_auto_rgba(&s, &frames, [w, h], &mut dest, &mut stats).unwrap();
+            stats
+        }
         #[cfg(target_os = "macos")]
         "roll" => {
             let mut dest = std::fs::File::create_new(out).unwrap();

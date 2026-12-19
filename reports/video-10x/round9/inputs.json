@@ -1,0 +1,41 @@
+{
+  "pavilion": {
+    "source": "barcelona-pavilion3",
+    "original": "4445513dcec903700702fa3800670c8de9c3348000bf7b8d8ce3eda45074036c",
+    "inputs": {
+      "atlas-0.png": "23ebdc97b9078f8016ac6aab169c99dae2ae16a9b8dffdbb6b6d5d7198299394",
+      "atlas-1.png": "38b2fa60f34e030fc9a42feda637972733193374bb437b258beefe4505011e7c",
+      "atlas-2.png": "7d4c7b9eddf29c13c8ea6af93a7f6932e5b7e7446e4e3c2270016a17208c51a3",
+      "scene.json": "a0b643faa80e036fe32799faaff01176b2608fe4171c5755b26ec996d0b4ef04",
+      "scene.raw.glb": "57d750695e0caf1a6517584a9039441af656af514f999fe80411f8d9c8701adb",
+      "track.json": "ac5a44ed8dbb6d02fd53c59183c82ceeed7ce53d7ac66d4f34f6fadaef496061"
+    }
+  },
+  "washer": {
+    "source": "eevee-archiviz",
+    "original": "6b7408dccb9a60ba7dbb35c5a87c12c25b154ace40ab439c8b9d940faa9372fd",
+    "inputs": {
+      "atlas-0.png": "23275098c85f50d8c58fdd596a7ad7deeb5f9a2ad1e27d292a6db54225ece140",
+      "atlas-1.png": "8c0c90921b50c53331e00103675f1c2fa84ecf923470a7a70f717e6030e858f5",
+      "atlas-2.png": "5908f4888ed3602606650c9631ddeb68bcf265d75484566ee62873aea8eb895b",
+      "atlas-3.png": "aefd79a5ec331ded93f7cd99d58b338e93c4947a2ae2f574867aa348a0f66d30",
+      "scene.json": "1250802ee53202e4f2bf16a722ad2cc1577eb16ed02c7b261b062c9ef50b9613",
+      "scene.raw.glb": "31efc6683e08069aea6887eeae5d86c5b3d7d6f0328a50b14d941e48d351307d",
+      "track.json": "ea02c54d0ded9f31e2c0ec06aaacbea45b00be50544bc31bd7ff13aa5fc26e56"
+    }
+  },
+  "traffic": {
+    "source": "neon-town",
+    "original": "a45bd37806e15b6571cc74fd0e9e3051eace2993e5d0d505453670c45e009981",
+    "inputs": {
+      "atlas-0.png": "3c352e38f0052c4764b05be2bff3df4998a7c2d78091799aa8c8e0f2ef527685",
+      "atlas-1.png": "2dd40100f9fe18a4f2a179edcd733e66a93d7364e788aee67b8e7631e317026f",
+      "atlas-2.png": "b9f6c4a6c8747e38c85c2dad629e213cb45dd662abe05ad1be0bc7cc9a2aca6f",
+      "atlas-3.png": "afa3c0eaaa0c25831b26f9a9ccea183de2b016287391f3dadaf686bb8c5c9d1d",
+      "atlas-4.png": "d9c582ec6ae809ddded4f1d5fa1fc5010384feaec2ad818d706dc660c69e7358",
+      "scene.json": "67162e7fddc791e87ce19c99e1c19d40242cd2ebd0a1f5c89981350cc3c78f16",
+      "scene.raw.glb": "7af7d21c9a3af195f3490888507640982fd1d68b4c47a910ab895463dda0242d",
+      "track.json": "fff2e74da411950479871bdfaf9af8b53930f9ab126bca1395511c7f6c64c6b9"
+    }
+  }
+}

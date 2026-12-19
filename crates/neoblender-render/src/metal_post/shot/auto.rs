@@ -32,9 +32,6 @@ pub(super) fn detect(frames: &[EvaluatedFrame]) -> Result<Vec<String>, String> {
             }
         }
     }
-    if changed.len() > 4 {
-        return Err("auto supports up to four rigid movers".into());
-    }
     Ok(changed.into_iter().collect())
 }
 
@@ -71,9 +68,29 @@ pub(super) fn motion(
     let mut windows = vec![vec![]; frames.len()];
     if !movers.is_empty() {
         repair::validate_mover(scene, frames, &movers)?;
+        // A GLB node can be split into many material parts. Group only equal
+        // world trajectories, and keep every part in the background exclusion.
+        let mut groups: Vec<Vec<&String>> = Vec::new();
+        for id in &movers {
+            if let Some(g) = groups
+                .iter_mut()
+                .find(|g| frames.iter().all(|f| f.object_world[g[0]] == f.object_world[id]))
+            {
+                g.push(id);
+            } else {
+                groups.push(vec![id]);
+                if groups.len() > 4 {
+                    return Err("auto supports up to four rigid groups".into());
+                }
+            }
+        }
         for ((row, f), cam) in windows.iter_mut().zip(frames).zip(cams) {
-            for id in &movers {
-                let b = f.object_aabb.get(id).ok_or("missing rigid bounds")?;
+            for group in &groups {
+                let mut merged = neoblender_ir::Aabb::EMPTY;
+                for id in group {
+                    merged = merged.merge(f.object_aabb.get(*id).ok_or("missing rigid bounds")?);
+                }
+                let b = &merged;
                 let rect = repair::footprint(b, *cam, film, [0, 0, 0, 0, 1])?.win;
                 // Scale the contact and shadow margin with the projected footprint.
                 // Allow a full reflected diameter towards the ground plus filter support.

@@ -99,6 +99,10 @@ fn pathtrace_lookahead(mode: VideoMode, frames: usize) -> Option<usize> {
 #[cfg(target_os = "macos")]
 #[doc(hidden)]
 pub use crate::metal_post::transport::render as render_transport_rgba;
+#[cfg(target_os = "macos")]
+mod choose;
+#[cfg(target_os = "macos")]
+pub use choose::render_auto_rgba;
 
 fn find_ffmpeg() -> &'static str {
     if Path::new("/opt/homebrew/bin/ffmpeg").exists() {
