@@ -11,7 +11,7 @@ import numpy as np
 from render import score
 
 
-def main(source, output, general, compiled):
+def main(source, output, general, compiled, quality=None):
     output.mkdir(exist_ok=True, parents=True)
     times = defaultdict(list)
     groups = []
@@ -53,7 +53,18 @@ def main(source, output, general, compiled):
         return float(np.mean((x - a) ** 2) ** 0.5)
 
     err = {}
-    for name, folder in (("specialized", compiled), ("interpreted", general)):
+    variants = {"specialized": compiled, "interpreted": general}
+    if "quality" in times:
+        if not quality:
+            raise ValueError("supply --quality with the matching frame replay")
+        variants["quality"] = quality
+    for name, folder in variants.items():
+        metadata = json.loads((folder / "000001" / "render.json").read_text())
+        for group in groups:
+            for record in group:
+                if record["name"] == name and "binary_sha256" in record:
+                    assert record["binary_sha256"] == metadata["binary_sha256"]
+                    assert record["mode"] == metadata["compilation"]
         (ref, other, x), _ = score(folder / "000001", "frame")
         assert np.array_equal(a, ref) and np.array_equal(b, other)
         err[name] = rmse(x)
@@ -66,7 +77,8 @@ def main(source, output, general, compiled):
         "constant": "常量图折叠",
         "midpoint": "同几何固定色",
         "interpreted": "通用节点",
-        "specialized": "编译节点",
+        "specialized": "快速编译节点",
+        "quality": "保留采样的编译节点",
         "Cycles Metal": "Cycles Metal",
     }
     lines = [
@@ -90,6 +102,8 @@ def main(source, output, general, compiled):
     median = statistics.median
     warm = {}
     for name, label in labels.items():
+        if name not in times:
+            continue
         values = times[name]
         cold = median(v[0] for v in values)
         warm[name] = median(t for v in values for t in v[1:])
@@ -102,7 +116,12 @@ def main(source, output, general, compiled):
         ("specialized", "midpoint"),
         ("specialized", "interpreted"),
         ("specialized", "Cycles Metal"),
+        ("quality", "midpoint"),
+        ("quality", "interpreted"),
+        ("quality", "Cycles Metal"),
     ):
+        if x not in warm:
+            continue
         lines.append(f"\n{labels[x]} / {labels[y]} 的热耗时比例为 {warm[x] / warm[y]:.4f}。")
     lines.append(f"\n两个 Cycles CPU 种子的 RMSE 为 {noise:.7f}。画质使用相同种子 117 的独立线性输出核验。")
     (output / "performance.md").write_text("\n".join(lines) + "\n")
@@ -126,5 +145,6 @@ if __name__ == "__main__":
     p = argparse.ArgumentParser()
     for k in ("source", "output", "general", "compiled"):
         p.add_argument(k, type=Path)
+    p.add_argument("--quality", type=Path)
     a = p.parse_args()
-    main(a.source, a.output, a.general, a.compiled)
+    main(a.source, a.output, a.general, a.compiled, a.quality)

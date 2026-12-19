@@ -36,9 +36,14 @@ def score(d, tag="neo"):
     w, h = map(int, f[:2])
     assert f.size == 2 + w * h * 9 and a.shape == b.shape == (h, w, 3)
     x = f[2 : 2 + w * h * 3].view("<f4").reshape(a.shape).astype(float)
-    assert np.isfinite(x).all() and x.max() > 0
+    assert np.isfinite(x).all() and np.isfinite(a).all() and np.isfinite(b).all()
     rms = lambda y: float(np.mean(y * y) ** 0.5)
-    return (a, b, x), (rms(x - a), rms(b - a), rms(x - b), rms((x - a).mean((0, 1))))
+    error, noise = rms(x - a), rms(b - a)
+    # Keep failed black renders visible in the denominator of the gallery.
+    # A zero result cannot establish parity, even for a very noisy reference.
+    if noise == 0 or (x.max() <= 0 and error < noise):
+        raise ValueError("zero reference noise or inconclusive black output")
+    return (a, b, x), (error, noise, rms(x - b), rms((x - a).mean((0, 1))))
 
 
 def render(d, leased=False):

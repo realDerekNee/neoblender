@@ -77,6 +77,11 @@ def failure(d, fallback):
         log = d / name
         if log.is_file():
             s = log.read_text(errors="replace")
+            if "np.isfinite(rgb).all()" in s and "AssertionError" in s:
+                return "Cycles 参考图全黑或有非有限值"
+            if "current: command not found" in s or "syntax error near unexpected token" in s:
+                if "Blender quit" not in s:
+                    return "排队脚本更新期间中止，待重跑"
             if "Big Endian version of Blender" in s:
                 return "旧版大端格式，Blender 5 无法读取"
             if "only compatible with" in s or "requires at least Blender" in s:
@@ -89,6 +94,8 @@ def failure(d, fallback):
                 return " ".join(s.split("panicked")[-1].strip().splitlines()[:2])[-160:]
             if "not a blend file" in s.lower() or "not a blender" in s.lower():
                 return "Blender 无法读取文件"
+    if "current: command not found" in fallback:
+        return "排队脚本更新期间中止，待重跑"
     if "no active render camera" in fallback:
         return "无活动相机"
     if "insufficient scratch space" in fallback:
@@ -225,7 +232,7 @@ def pack(z, name, d, tag="neo"):
             z.write(d / f, name + "/" + f)
 
 
-def main(out, frames, compiled=None, quality=None):
+def main(out, frames, compiled=None, quality=None, large_atlas=None):
     out.mkdir(exist_ok=True, parents=True)
     full = []
     with zipfile.ZipFile(
@@ -257,6 +264,21 @@ def main(out, frames, compiled=None, quality=None):
                     pack(archive, d.name, d)
         sheets(out, "packed", "RGBA8 texture storage", cases)
         table([r for r, _ in cases], out, "packed")
+    if large_atlas:
+        # Isolate storage capacity using one blend, one binary and the same reference pair.
+        normal = EXP / "junkshop"
+        assert read(normal / "source.json") == read(large_atlas / "source.json")
+        variants = []
+        with zipfile.ZipFile(out / "atlas.zip", "w", compression=zipfile.ZIP_DEFLATED, compresslevel=2) as z:
+            for size, path in ((1, normal), (2, large_atlas)):
+                label = f"Junkshop {size} GiB"
+                variants.append(measure(path, label))
+                pack(z, label, path)
+        a, b = variants
+        assert a[0]["binary_sha256"] == b[0]["binary_sha256"] and a[0]["binary_sha256"]
+        assert all((a[1][i] == b[1][i]).all() for i in (0, 2))
+        sheets(out, "atlas", "Junkshop   /   Packed image capacity", variants)
+        table([row for row, _ in variants], out, "atlas")
     gallery(out)
 
 
@@ -350,9 +372,12 @@ def gallery(out):
                 if (
                     (d / "neo-0.aov").exists()
                     and (d / "run.json").exists()
-                    and (i in PRIMARY or "ratio" in f)
+                    and (i in PRIMARY or "ratio" in f or f.get("error_message") == "")
                 ):
                     r, v = measure(d, name)
+                    if v[1].max() <= 0:
+                        reason = "Metal 全黑，有效参考图" + (" / " + reason if reason else "，成因未确认")
+                        row["nodes"] = reason
                     row.update(
                         spp=r["spp"], ratio=r["ratio"], status="图像过线" if r["passed"] else "图像未过"
                     )
@@ -413,5 +438,6 @@ if __name__ == "__main__":
     parser.add_argument("--frames", type=Path, default=Path("target/wave"))
     parser.add_argument("--compiled", type=Path)
     parser.add_argument("--quality", type=Path)
+    parser.add_argument("--large-atlas", type=Path, help="Optional 2 GiB Junkshop experiment")
     args = parser.parse_args()
-    main(args.output, args.frames, args.compiled, args.quality)
+    main(args.output, args.frames, args.compiled, args.quality, args.large_atlas)

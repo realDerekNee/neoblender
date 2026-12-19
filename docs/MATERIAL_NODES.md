@@ -152,7 +152,7 @@ python3 "$D/animation.py" target/Sequence.blend target/wave.mp4 --first 1 --last
 "$D/lock.sh" python3 "$D/replay.py" target/wave target/compiled4 --compiled
 "$D/lock.sh" python3 "$D/replay.py" target/wave target/quality4 --quality
 python3 "$D/performance.py" target/Sequence.blend target/wave --baseline target/release/r3-production
-python3 "$D/timing_report.py" target/wave target/report4 target/wave target/compiled4
+python3 "$D/timing_report.py" target/wave target/report4 target/wave target/compiled4 --quality target/quality4
 python3 "$D/round4.py" target/report4 --frames target/wave --compiled target/compiled4 --quality target/quality4
 python3 "$D/check_report.py" target/report4
 ```
@@ -173,6 +173,15 @@ It measures the cost of a dynamic color. Only Simple and ConstantGraph
 are expected to have identical RGB values. For diagnostics only,
 `--under-load` records competing processes before and after a locked group.
 Keep those timings in a separate directory from uncontested runs.
+The graph group measures the interpreter, both specializations and the
+midpoint control. Frame metadata records the binary SHA-256 and compilation
+mode for the comparison. To compare the packed texture capacity, capture
+Junkshop at the default bound into `target/expanded/junkshop`, run it
+again with `NB_LARGE_ATLAS=1` into another directory and pass that second
+directory to `round4.py --large-atlas`. This verifies matching binary,
+source manifest and reference pixels. Black Metal outputs with valid Cycles
+references are retained in the gallery as failures when the measured error
+exceeds the seed difference. Zero reference noise cannot establish a pass.
 
 `gallery.py --inventory --max-views 1` opens the top-level scene of each
 archive without rendering. This only establishes file availability,

@@ -17,7 +17,11 @@ from speed import observation, quiet
 
 def timed(binary, path, compiled, side, tag):
     env = dict(
-        os.environ, NB_RENDER_CORE="1", NB_ADAPTIVE="0", NB_COMPILE_NODES=str(int(compiled)), NB_DEBUG="1"
+        os.environ,
+        NB_RENDER_CORE="1",
+        NB_ADAPTIVE="0",
+        NB_COMPILE_NODES="quality" if compiled == "quality" else str(int(compiled)),
+        NB_DEBUG="1",
     )
     job = dict(out=str(path), height=side, spp=64, seed=117, ref=True, runs=6, tag=tag)
     log = subprocess.check_output([binary, json.dumps(job)], env=env, text=True, stderr=subprocess.STDOUT)
@@ -31,7 +35,9 @@ def timed(binary, path, compiled, side, tag):
         **result,
         name=tag,
         spp=64,
-        compiled=compiled,
+        compiled=bool(compiled),
+        mode=env["NB_COMPILE_NODES"],
+        binary_sha256=hashlib.sha256(binary.read_bytes()).hexdigest(),
         sha256=hashlib.sha256((path / (tag + ".png")).read_bytes()).hexdigest(),
     )
 
@@ -54,7 +60,7 @@ def fixed_comparison(frame):
     spec["node_attributes"] = 0
     control = frame.parent / "midpoint"
     control.mkdir(exist_ok=True)
-    for file in ("geometry.bin", "geometry.bin.gz", "environment.bin"):
+    for file in ("geometry.bin", "geometry.bin.gz", "environment.bin", "overlay.bin"):
         if (frame / file).is_file():
             shutil.copyfile(frame / file, control / file)
     (control / "scene.json").write_text(json.dumps(spec))
@@ -110,6 +116,7 @@ def measure(a):
                 (BINARY, fixed_comparison(frame), False, 192, "midpoint"),
                 (BINARY, frame, False, 192, "interpreted"),
                 (BINARY, frame, True, 192, "specialized"),
+                (BINARY, frame, "quality", 192, "quality"),
             ]
         )
         jobs = jobs[a.index % len(jobs) :] + jobs[: a.index % len(jobs)]

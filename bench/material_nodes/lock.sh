@@ -1,16 +1,24 @@
 #!/bin/sh
 set -eu
 lock=${NB_BENCH_LOCK:-"$(cd ../.. && pwd)/.gpu-bench.lock"}
-until shlock -f "$lock" -p $$; do
-  # Observe the current inode until the owner releases it. shlock alone
-  # grants ownership, including when several waiting clients wake up.
-  if [ -f "$lock" ]; then
-    NB_BENCH_LOCK="$lock" PYTHONPATH="$(dirname "$0")/../core" \
-      python3 -c 'from quiet import wait_for_slot; wait_for_slot()' || sleep 0.2
-  else
-    sleep 0.05
-  fi
-done
+if ! shlock -f "$lock" -p $$; then
+  # Watch unlink/rename without spinning, including during long leases.
+  # Only shlock grants ownership. Tie it to this shell, not the waiter.
+  NB_BENCH_LOCK="$lock" PYTHONPATH="$(dirname "$0")/../core" \
+    python3 -c '
+import os, subprocess, sys, time
+from quiet import LOCK, wait_for_slot
+owner = sys.argv[1]
+while os.getppid() == int(owner):
+    if LOCK.exists():
+        wait_for_slot()
+    if subprocess.call(["shlock", "-f", str(LOCK), "-p", owner]) == 0:
+        sys.exit(0)
+    if not LOCK.exists():
+        time.sleep(0.05)
+sys.exit(130)
+' "$$"
+fi
 release() {
   if [ "$(cat "$lock" 2>/dev/null | tr -d '[:space:]')" = "$$" ]; then rm -f "$lock"; fi
 }

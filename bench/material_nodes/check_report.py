@@ -49,9 +49,10 @@ if __name__ == "__main__":
         ("frames.zip", "animation.csv", "frame"),
         ("demo-data.zip", "demo-scores.csv", "neo"),
         ("compiled-frames.zip", "compiled-animation.csv", "frame"),
+        ("atlas.zip", "atlas.csv", "neo"),
         ("packed.zip", "packed.csv", "neo"),
         ("quality-frames.zip", "quality-animation.csv", "frame"),
     ]:
-        if args[0].startswith(("compiled", "packed", "quality")) and not (root / args[0]).exists():
+        if args[0].startswith(("compiled", "packed", "quality", "atlas")) and not (root / args[0]).exists():
             continue
         print(args[1], check(root, *args))
