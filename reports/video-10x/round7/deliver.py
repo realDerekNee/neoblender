@@ -48,7 +48,7 @@ def validate(file, count):
     return bool(d.min() > 0.06 and np.all(d < np.maximum(2.0 * normal, 1.5)))
 
 
-def roll(scene, label, variant, gate, resume="group"):
+def roll(scene, label, variant, gate, resume="group", run=None):
     assert label.isidentifier()
     assert resume in ("group", "frame")
     # Only run a variant whose native inputs and binary were scored.
@@ -67,6 +67,9 @@ def roll(scene, label, variant, gate, resume="group"):
         )
     items = list(csv.DictReader((here / gate).open()))
     assert any(r["scene"] == scene and r["tag"] == label and r["passed"] == "True" for r in items)
+    if run:
+        assert run.isidentifier() and run.startswith(label + "_")
+        label = run
     directory = work / ("video-" + label)
     directory.mkdir()
     source = root / ".experiment" / ("r4" if scene == "blind" else "r2") / scene
