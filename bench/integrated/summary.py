@@ -148,7 +148,7 @@ def aggregate(rows, physics=None, stability=None):
         "count": len(NAMES),
         "subset_neo_s": neo,
         "subset_cycles_s": cy,
-        "subset_speedup": cy / neo if selected else None,
+        "subset_speedup": cy / neo if selected and len(selected) < len(NAMES) else None,
         "linear_gate": physics,
         "temporal_gate": stability,
         "full_speedup": cy / neo if len(selected) == len(NAMES) and physics and stability else None,
@@ -163,7 +163,10 @@ def reference_checks(base, rows):
         return False
     # Require signed energy reports for every selected still. A missing
     # probe or a replay made with a different setting cannot certify it.
-    energy = {x["trial"]: x for x in read_csv(base / "linear/energy.csv")}
+    evidence = read_csv(base / "linear/energy.csv")
+    energy = {x["trial"]: x for x in evidence}
+    if len(energy) != len(evidence):
+        return False
     for r in rows:
         scene = r["scene"]
         if scene == "film":
@@ -187,12 +190,18 @@ def reference_checks(base, rows):
     return True
 
 
+def certify(base, rows, stable):
+    """Keep the two times for diagnostics, but publish only certified comparisons."""
+    for row in rows:
+        row["display_pair_ok"] = row["qualified"]
+        row["linear_ok"] = reference_checks(base, [row])
+        row["temporal_ok"] = stable if row["scene"] == "film" else None
+        if row["linear_ok"] is not True or (row["scene"] == "film" and stable is not True):
+            row.update(qualified=False, speedup=None, gap_to_10x_s=None)
+
+
 def main(base):
     rows = list(score(base))
-    with (base / "summary.csv").open("w") as f:
-        w = csv.DictWriter(f, fieldnames=rows[0].keys())
-        w.writeheader()
-        w.writerows(rows)
     energy = reference_checks(base, rows)
     motion = read(base / "physics/motion/video-denoise/summary.json")
     film = read(base / "film/stability.json")
@@ -200,6 +209,11 @@ def main(base):
     stable = motion.get("ok") and film.get("ok")
     if diagnostic.get("ok") is False:
         stable = False
+    certify(base, rows, stable)
+    with (base / "summary.csv").open("w") as f:
+        w = csv.DictWriter(f, fieldnames=rows[0].keys())
+        w.writeheader()
+        w.writerows(rows)
     totals = aggregate(rows, energy, stable)
     (base / "totals.json").write_text(json.dumps(totals, indent=2))
     print(totals)

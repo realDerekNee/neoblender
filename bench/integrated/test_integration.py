@@ -19,7 +19,7 @@ class Integration(unittest.TestCase):
         )
 
     def test_new_constants_and_history_have_independent_storage(self):
-        for feature, index in (("RECT_PROJECTED", 12), ("PATH_FEATURES", 13)):
+        for feature, index in (("RECT_PROJECTED", 12), ("PATH_FEATURES", 13), ("SHUTTER", 14)):
             self.assertIn(f"FC_{feature} [[function_constant({index})]]", metal)
         self.assertIn("p.flight_guide != 0u", metal)
         self.assertIn("params.flight_guide = 1;", host)
@@ -31,6 +31,13 @@ class Integration(unittest.TestCase):
         self.assertIn("0x400 | 0x8000", host)
         self.assertIn("P.guide_mode & 0x10000u", metal)
         self.assertIn("P.guide_mode & 0x400u", metal)
+
+    def test_layer_cache_and_reference_energy_guards(self):
+        self.assertIn("if ((m.flags & ~3u) != 0u) return;", metal)
+        self.assertEqual(metal.count("if ((m.flags & ~3u) == 0u &&"), 2)
+        self.assertEqual(metal.count("if (l.kind > K_GLASS) return"), 2)
+        self.assertEqual(metal.count("if (!NB_UNCLAMPED && !sharp_caustics(P) && FC_HAS_VOLUME"), 2)
+        self.assertIn("NonNull::from(&mask).cast(), MTLDataType::UInt, 14", host)
 
     def test_params_replay_is_appended(self):
         params = metal.split("struct Params {", 1)[1].split("};", 1)[0]
@@ -111,7 +118,7 @@ class LinearParity(unittest.TestCase):
     def test_reject_energy_bias_even_when_every_frame_and_probe_passes(self):
         import csv
         import tempfile
-        from summary import NAMES, SCENES, SEEDS, aggregate, reference_checks, result
+        from summary import NAMES, SCENES, SEEDS, aggregate, certify, reference_checks, result
 
         def write(path, data):
             path.parent.mkdir(parents=True, exist_ok=True)
@@ -139,3 +146,20 @@ class LinearParity(unittest.TestCase):
                     passed = reference_checks(base, rows)
                     actual = aggregate(rows, passed, True)
                     self.assertEqual(actual["full_speedup"], expected)
+
+                    self.assertIsNone(actual["subset_speedup"])
+                    certified = [r.copy() for r in rows]
+                    certify(base, certified, True)
+                    classroom = next(r for r in certified if r["scene"] == "classroom")
+                    self.assertEqual(classroom["speedup"], expected)
+                    self.assertTrue(classroom["display_pair_ok"])
+                    self.assertEqual(classroom["qualified"], expected is not None)
+            energy[trials.index("classroom32")].update(mean_pct=0, worst_pct=0)
+            write(base / "linear/energy.csv", energy + [energy[0]])
+            self.assertFalse(reference_checks(base, rows))
+            write(base / "linear/energy.csv", energy[:-1])
+            self.assertIsNone(reference_checks(base, rows))
+            certify(base, rows, False)
+            self.assertIsNone(rows[-2]["speedup"])
+            self.assertIsNone(rows[-1]["speedup"])
+            self.assertEqual(rows[0]["speedup"], 2.0)
