@@ -1,6 +1,6 @@
 """Measure each renderer against its own high-sample reference.
 
-Usage: python3 bench/video_denoise/quality.py scratch original_film results [--review]
+Usage: python3 bench/video_denoise/quality.py scratch original_film results [--review] [--previous-round]
 Uses results/<scene>-{before,after}.png from compare.py plus sparse movie samples.
 With --review, use the three midpoints written by review.py instead.
 """
@@ -51,7 +51,7 @@ def sheet(out, shots):
     image.save(out/'cycles.png')
 
 
-def main(work, film, out, review=False):
+def main(work, film, out, review=False, previous=False):
     rows, shots = [], []
     for scene, frame, title, xy in [
             ('phone', 90, '多色手机   /   F090', (163, 108)),
@@ -87,7 +87,7 @@ def main(work, film, out, review=False):
             rows.append([scene,frame,'Cycles','oidn',n,*scores,times.get(n)])
             choices.append((f'Cycles   {n} spp',path,scores[0]))
         closest = min(choices,key=lambda p:abs(p[2]-imgs[-1][2]))
-        before = '上轮时序' if phone and review else '修前'
+        before = '上轮成片' if previous else ('上轮时序' if phone and review else '修前')
         shots.append((title,xy,[(before, *imgs[0][1:]),('修后', *imgs[1][1:]),closest]))
         print(scene, 'still', still[2], 'after',imgs[-1][2], 'closest',closest[0],closest[2])
         print('Reference to reference',measure(ref,cref))
@@ -107,4 +107,4 @@ def main(work, film, out, review=False):
 
 
 if __name__ == '__main__':
-    main(*map(Path,sys.argv[1:4]),review=sys.argv[4:]==['--review'])
+    main(*map(Path, sys.argv[1:4]), review='--review' in sys.argv[4:], previous='--previous-round' in sys.argv[4:])

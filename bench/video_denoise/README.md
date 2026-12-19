@@ -229,3 +229,14 @@ To make the optional P8 comparison video, unpack only
 Pass that folder, the new P8 folder and the report folder to
 `locked python3 "$B/p8_review.py" "$AUDIT" "$D/p8" "$R"`. The comparison
 requires matching reference and control RGB bytes.
+
+## Comparing two runs
+
+Use the previous lossless RGB movie as the first input to `review.py` and
+append `--previous-round` to both `review.py` and `quality.py --review`
+when all three clips share that baseline. After scoring both runs, use
+`python3 "$B/compare_rounds.py" "$PREVIOUS_ROUND" "$R"` to create
+`change.png` and `margins.csv`. The plot shows video minus still PSNR and
+still minus video error. The script checks frame order, still metrics and
+the number of masked pixels. Use the same source frames and references
+for both runs. The release decision stays in `verify.py`.
