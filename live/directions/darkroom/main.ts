@@ -113,12 +113,11 @@ const app = direct($("c") as HTMLCanvasElement, { light, dark }, {
   },
   onStep(step) {
     $("c").classList.add("on");
-    const b = document.createElement("button");
-    b.title = titleOf(step.call.h);
-    b.style.setProperty("--ag", css(step.agent));
-    b.onclick = () => app.goTo(step.index - 1);
-    $("time").appendChild(b);
+    const tick = document.createElement("i");
+    tick.style.setProperty("--ag", css(step.agent));
+    $("time").appendChild(tick);
     calls.push({ t: step.call.tRelay, at: performance.now() });
+    updateTransport();
   },
   beforeShow(step) {
     app.view.performColor = AGENTS[step.agent] ? color(step.agent) : null;
@@ -136,6 +135,7 @@ const app = direct($("c") as HTMLCanvasElement, { light, dark }, {
     caption(step.agent, String(step.index).padStart(2, "0"), titleOf(h), step.thought ?? lastThought.get(step.agent) ?? sayOf(h));
     $("op").innerHTML = dsl(opLine(h));
     [...$("time").children].forEach((b, j) => (b.className = j === i ? "cur" : j < i ? "on" : ""));
+    updateTransport();
     // The agent's mark goes to what it just made or is measuring; light, renders: above the whole thing.
     const sp = mark(step.agent);
     const made = focusOf(step);
@@ -173,6 +173,7 @@ const app = direct($("c") as HTMLCanvasElement, { light, dark }, {
   },
   onReset() {
     $("time").innerHTML = "";
+    stopPlay();
     check = null;
     calls = [];
     showPhoto(false);
@@ -250,6 +251,136 @@ function develop(step: Step) {
   setTimeout(() => showPhoto(true), 400);
 }
 photo.onclick = () => showPhoto(false);
+
+// ---------- transport: play / replay, scrub the steps, back to live ----------
+// Following = showing each step as it arrives (live, or the newest of a recording). Leaving it (scrubbing back,
+// pausing a replay) keeps new steps arriving on the track, counted on the way back.
+const roomLike = /^\/r\//.test(location.pathname) || new URLSearchParams(location.search).has("room") || new URLSearchParams(location.search).has("live");
+$("lvw").textContent = roomLike ? "Live" : "Latest";
+let playing = false;
+let playTimer = 0 as unknown as ReturnType<typeof setTimeout>;
+function updateTransport() {
+  const n = app.sess.steps.length, i = app.shown;
+  const following = app.following;
+  document.documentElement.classList.toggle("tp-live", following);
+  $("ct").textContent = n ? `${String(Math.max(0, i + 1)).padStart(2, "0")} / ${String(n).padStart(2, "0")}` : "";
+  const ahead = following ? 0 : n - 1 - i;
+  $("nw").textContent = ahead > 0 ? `+${ahead}` : "";
+  const lv = $("lv") as HTMLButtonElement;
+  lv.title = following ? "" : "Back to the newest step";
+  lv.querySelector("span")!.textContent = (roomLike ? "Live" : "Latest") + (following ? "" : " →");
+  const pl = $("pl");
+  const mode = playing ? "pause" : following && i >= n - 1 ? "replay" : "play";
+  pl.dataset.mode = mode;
+  pl.setAttribute("aria-label", mode === "pause" ? "Pause" : mode === "replay" ? "Replay from the start" : "Play");
+  pl.title = pl.getAttribute("aria-label")!;
+  $("pt").textContent = mode === "pause" ? "Pause" : mode === "replay" ? "Replay" : "Play";
+  const tr = $("time");
+  tr.setAttribute("aria-valuemin", "1");
+  tr.setAttribute("aria-valuemax", String(n));
+  tr.setAttribute("aria-valuenow", String(i + 1));
+}
+function stopPlay() {
+  playing = false;
+  clearTimeout(playTimer);
+  updateTransport();
+}
+// A beat per step; a finished picture is held long enough to look at.
+const beat = (i: number) => {
+  const st = app.sess.steps[i];
+  return st && st.call.imageUrl && isPhoto(st.call.h) ? 4200 : 1100;
+};
+function playOn() {
+  if (!playing) return;
+  if (app.shown >= app.sess.steps.length - 1) return stopPlay(); // caught up: following again
+  app.advance();
+  if (app.following) return stopPlay();
+  playTimer = setTimeout(playOn, beat(app.shown));
+}
+function togglePlay() {
+  if (playing) return stopPlay();
+  const n = app.sess.steps.length;
+  if (!n) return;
+  if (app.following && app.shown >= n - 1) app.rewind(); // at the newest: replay from the start
+  playing = true;
+  updateTransport();
+  playOn();
+}
+function goStep(i: number) {
+  const n = app.sess.steps.length;
+  if (!n) return;
+  i = Math.max(0, Math.min(n - 1, i));
+  if (playing) stopPlay();
+  if (i !== app.shown || (i === n - 1 && !app.following)) app.goTo(i);
+}
+$("pl").onclick = togglePlay;
+$("lv").onclick = () => {
+  if (app.following) return;
+  stopPlay();
+  app.live();
+};
+// The track: click or drag along it; hovering names the step.
+const track = $("time");
+const tip = $("tip");
+const indexAt = (x: number) => {
+  const r = track.getBoundingClientRect();
+  const n = app.sess.steps.length;
+  return Math.max(0, Math.min(n - 1, Math.floor(((x - r.left) / Math.max(1, r.width)) * n)));
+};
+let dragging = false;
+let hovered = -1;
+function showTip(i: number) {
+  const st = app.sess.steps[i];
+  const tick = track.children[i] as HTMLElement | undefined;
+  if (!st || !tick) return;
+  if (hovered >= 0) track.children[hovered]?.classList.remove("hv");
+  tick.classList.add("hv");
+  hovered = i;
+  tip.textContent = `${String(i + 1).padStart(2, "0")} · ${sayOf(st.call.h)}`;
+  const tr = tick.getBoundingClientRect(), pr = $("tp").getBoundingClientRect();
+  // Keep the label on screen near either edge.
+  const w = tip.offsetWidth, cx = tr.left + tr.width / 2;
+  const x = Math.max(w / 2 + 8, Math.min(innerWidth - w / 2 - 8, cx));
+  tip.style.left = `${x - pr.left}px`;
+  tip.classList.add("on");
+}
+function hideTip() {
+  tip.classList.remove("on");
+  if (hovered >= 0) track.children[hovered]?.classList.remove("hv");
+  hovered = -1;
+}
+track.addEventListener("pointerdown", (e) => {
+  if (!app.sess.steps.length) return;
+  dragging = true;
+  track.setPointerCapture(e.pointerId);
+  const i = indexAt(e.clientX);
+  goStep(i);
+  showTip(i);
+});
+track.addEventListener("pointermove", (e) => {
+  if (!app.sess.steps.length) return;
+  const i = indexAt(e.clientX);
+  if (dragging) goStep(i);
+  if (e.pointerType === "mouse" || dragging) showTip(i);
+});
+const endDrag = () => {
+  dragging = false;
+  if (matchMedia("(hover: none)").matches) setTimeout(hideTip, 900);
+};
+track.addEventListener("pointerup", endDrag);
+track.addEventListener("pointercancel", endDrag);
+track.addEventListener("pointerleave", () => !dragging && hideTip());
+// Keys: ← → a step, space play / pause, End (or L) back to live.
+addEventListener("keydown", (e) => {
+  if (e.metaKey || e.ctrlKey || e.altKey) return;
+  if (e.key === "ArrowLeft") goStep(app.shown - 1);
+  else if (e.key === "ArrowRight") goStep(app.shown + 1);
+  else if (e.key === " ") togglePlay();
+  else if (e.key === "End" || e.key === "l" || e.key === "L") $("lv").click();
+  else return;
+  e.preventDefault();
+});
+updateTransport();
 $("theme").onclick = () => {
   app.setTheme(app.theme === "dark" ? "light" : "dark");
   for (const sp of marks.values()) sp.setTheme(app.theme);

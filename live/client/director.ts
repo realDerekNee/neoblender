@@ -150,7 +150,10 @@ export function direct(canvas: HTMLCanvasElement, looks: { light: Look; dark: Lo
       });
     };
     run();
-    if (holdAt === null && !params.get("once")) sess.on((ev) => ev.type === "done" && setTimeout(run, 9000));
+    // A recording starts over a little after it ends, unless the viewer is looking back through it (then once
+    // they return to the newest step).
+    const again = () => (follow ? run() : setTimeout(again, 3000));
+    if (holdAt === null && !params.get("once")) sess.on((ev) => ev.type === "done" && setTimeout(again, 9000));
   }
 
   const api = {
@@ -173,6 +176,20 @@ export function direct(canvas: HTMLCanvasElement, looks: { light: Look; dark: Lo
     live() {
       follow = true;
       show(sess.steps.length - 1, false);
+    },
+    /** The next step, performed as it was the first time (playback); following again once it is the latest. */
+    advance() {
+      const i = shown + 1;
+      if (i >= sess.steps.length) return;
+      follow = i === sess.steps.length - 1;
+      show(i, true);
+    },
+    /** Back to before the first step (a replay from the start begins here). */
+    rewind() {
+      follow = false;
+      shown = -1;
+      open = [];
+      view.clear();
     },
     setTheme(next: "light" | "dark") {
       theme = next;
