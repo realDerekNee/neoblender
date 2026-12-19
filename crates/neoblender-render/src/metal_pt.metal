@@ -4539,7 +4539,19 @@ kernel void adaptive_check(constant Params &P [[buffer(0)]], device const float4
             bool through=half_sum[i].w>0.f;
             // At the optional first decision use the same span, but a
             // lower threshold outside it. Keep the stricter pilot guides.
-            bool span=second || (atomic_load_explicit(&limits[3],memory_order_relaxed)&1u)!=0u;
+            uint flags=atomic_load_explicit(&limits[3],memory_order_relaxed);
+            bool span=second || (flags&1u)!=0u;
+            // A smooth transmissive interior may have an effectively
+            // deterministic highlight. Require agreement between split
+            // sample means AND a bounded luminance second moment. Never
+            // retire mixed footprints, dark reflections or guide edges.
+            // The span reduction must still include retired glass.
+            bool stable=false;
+            if ((flags&4u) && second && n>=32.f && !detail && half_sum[i].w==n) {
+                float lum=dot(c,float3(0.2126f,0.7152f,0.0722f));
+                stable=lum>0.01f*n && sum[i].w*n<=2.5f*lum*lum &&
+                       (d.x+d.y+d.z)<=0.24f*(c.x+c.y+c.z);
+            }
             float limit=second ? 0.004f : (span ? 0.002f : 0.00010f);
             detail = detail || through || maxc(c)>limit*n;
             if (span) {
@@ -4550,6 +4562,10 @@ kernel void adaptive_check(constant Params &P [[buffer(0)]], device const float4
                     atomic_fetch_max_explicit(&limits[2],r,memory_order_relaxed);
                 }
                 if (maxc(c)>0.00010f*n) weak=2u;
+            }
+            if (stable) {
+                own[i]=1u;
+                return;
             }
         }
         own[i]=detail ? 0u : weak;

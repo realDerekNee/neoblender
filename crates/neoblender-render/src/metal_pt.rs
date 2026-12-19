@@ -767,6 +767,7 @@ impl Drop for AnimAcc {
 
 struct AdaptiveGpu {
     early_span: bool,
+    stable_glass: bool,
     dim_stop: Option<u32>,
     indices: Option<Buffer>,
     half_sum: Buffer,
@@ -785,6 +786,7 @@ impl AdaptiveGpu {
         };
         Ok(Self {
             early_span: false,
+            stable_glass: false,
             dim_stop: None,
             indices: compact.then(|| private(npx * 4)).transpose()?,
             half_sum: private(npx * 16)?,
@@ -808,7 +810,7 @@ impl AdaptiveGpu {
         let npx = p.width as usize * p.height as usize;
         unsafe {
             let dim_only = self.dim_stop == Some(p.sample_start + p.sample_count);
-            let flags = u32::from(self.early_span) | (u32::from(dim_only) << 1);
+            let flags = u32::from(self.early_span) | (u32::from(dim_only) << 1) | (u32::from(self.stable_glass) << 2);
             // Shared storage. The previous adaptive command has completed.
             self.count
                 .contents()
@@ -2661,6 +2663,8 @@ fn render_attempt(
     let mut adaptive_gpu = adaptive.map(|_| AdaptiveGpu::new(g, npx, compact)).transpose()?;
     if let Some(mask) = adaptive_gpu.as_mut() {
         mask.dim_stop = dim_stop;
+        mask.stable_glass =
+            refine.is_some() && has_transmission && neoblender_ir::envvar::var("CORE_STABLE").as_deref() == Ok("1");
     }
     // Keep this local to a two-decision, transmissive still. Upper guide
     // bits are the Sobol offset and low bits belong to other samplers.
@@ -5908,6 +5912,47 @@ fn core_metal_reflected_detail_mask() {
         assert_eq!(check(&[], &[1, 64, 127]), 9); // no span, conservative fallback
         assert_eq!(check(&[0, 128], &[64]), 7); // edge of film, only two neighbours each
         assert_eq!(check(&[64], &[8, 120]), 3);
+    });
+}
+
+#[cfg(test)]
+#[test]
+#[ignore = "requires an idle Metal ray-tracing GPU"]
+fn core_metal_stable_glass_requires_uniform_guides_and_both_error_checks() {
+    objc2::rc::autoreleasepool(|_| {
+        let g = gpu().unwrap();
+        let live = |enabled, n: f32, primary: f32, class: f32, moment: f32, edge: f32| {
+            let p = Params {
+                width: 15,
+                height: 1,
+                sample_count: n as u32,
+                adaptive_min_spp: 12,
+                guide_mode: 0xc800,
+                ..Default::default()
+            };
+            let mut mask = AdaptiveGpu::new(g, 15, false).unwrap();
+            mask.stable_glass = enabled;
+            let mut half = [[n * 0.5, n * 0.5, n * 0.5, n]; 15];
+            half[7] = [class * n, class * n, class * n, primary * n];
+            mask.half_sum = buf_with(&g.dev, &half).unwrap();
+            let mut color = [[n; 4]; 15];
+            color[7][3] = moment * n;
+            let c = buf_with(&g.dev, &color).unwrap();
+            let a = buf_with(&g.dev, &[[0., 0., 0., n]; 15]).unwrap();
+            let mut guides = [[0., 0., n, n]; 15];
+            guides[7][3] += edge * n;
+            let norm = buf_with(&g.dev, &guides).unwrap();
+            crate::metal_still::run(true, 0, |t| mask.check(g, &p, &c, &a, &norm, t))
+                .unwrap()
+                .1
+        };
+        assert_eq!(live(false, 80., 1., 0.5, 1., 0.), 15);
+        assert_eq!(live(true, 12., 1., 0.5, 1., 0.), 15);
+        assert_eq!(live(true, 80., 1., 0.5, 1., 0.), 0);
+        assert_eq!(live(true, 80., 0.9, 0.5, 1., 0.), 3);
+        assert_eq!(live(true, 80., 1., 0.8, 1.5, 0.), 3);
+        assert_eq!(live(true, 80., 1., 0.5, 4., 0.), 3);
+        assert_eq!(live(true, 80., 1., 0.5, 1., 0.2), 7);
     });
 }
 

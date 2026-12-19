@@ -18,6 +18,8 @@ def main():
     color = sys.argv[14] if len(sys.argv) > 14 else "default"
     dim = int(sys.argv[15]) if len(sys.argv) > 15 else 0
     rect = int(sys.argv[16]) if len(sys.argv) > 16 else 0
+    stable = int(sys.argv[17]) if len(sys.argv) > 17 else 0
+    assert stable in (0, 1)
     assert rect in (0, 1)
     assert dim == 0 or (dim == 4 and surround == 8 and int(pilot) > 8)
     assert glass in ("default", "albedo")
@@ -43,6 +45,8 @@ def main():
         shot["glass"] = glass
     if color != "default":
         shot["color"] = color
+    if stable:
+        shot["stable"] = stable
     if rect:
         shot["rect"] = rect
     if dim:
@@ -72,6 +76,7 @@ def main():
                     NB_BENCH_FILTER=color,
                     NB_CORE_DIM=dim,
                     NB_CORE_RECT=rect,
+                    NB_CORE_STABLE=stable,
                 )
     elif action == "score":
         rows = []
