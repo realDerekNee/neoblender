@@ -141,7 +141,7 @@ export function direct(canvas: HTMLCanvasElement, looks: { light: Look; dark: Lo
         speed: holdAt !== null ? 1e6 : Number(params.get("speed") ?? 1),
         maxGap: 2400,
         lapse: !!params.get("lapse") && holdAt === null,
-        onDelay: (gap, ms) => !fast && hooks.onPace?.(gap / Math.max(ms, 1), ms),
+        onDelay: (gap, ms) => !fast && !!params.get("lapse") && hooks.onPace?.(gap / Math.max(ms, 1), ms),
         skip: () => from !== null && sess.steps.length < from - 1,
       });
     };

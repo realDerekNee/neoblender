@@ -33,7 +33,8 @@ export type Look = {
     points: { color: number; size: number; from: "scatter" | "focus" | "below" | "landing" | "surface"; blend?: "add" | "normal" };
     delay?: number; // ms before a part starts (time for whoever made it to arrive)
     lines: { color: number; opacity: number; keep: number }; // keep: resting opacity after the reveal (0 = gone)
-    edge: { color: number; width: number }; // dissolve rim
+    edge: { color: number; width: number; gain?: number; noise?: number }; // dissolve rim (gain: brightness; noise: ragged front, 0 = straight)
+    style?: "particles" | "sweep"; // sweep: no points or lines, one clean straight edge reveals the finished material
     clay: number; // clay colour before the material lands
     land?: "each" | "final"; // final: parts stay clay until landAll()
     fly?: { lift: number; hold: number; travel: number; spin: number }; // exhibit above, then fly into place
@@ -51,7 +52,9 @@ export type Look = {
   overviewR?: number;
   base?: { color: string; roughness: number }; // light looks: lift a dark base so the subject reads (the photo keeps the real one)
   portraitPad?: number; // tall screens (phones): framePad times this
+  portraitR?: number; // hero looks on phones: frame this share of the hero's radius, always the whole head
   closeMax?: number; // hero looks: an operation frames at most this share of the hero
+  metalRoughness?: number; // metals' roughness times this (a dark room needs crisp reflections to read as steel)
 };
 
 type Part = {
@@ -61,7 +64,8 @@ type Part = {
   fly?: { lift: THREE.Vector3; t0: number; hold: number; travel: number; spin: number };
   mesh: THREE.Mesh;
   mat: THREE.MeshPhysicalMaterial;
-  uni: { uDissolve: { value: number }; uClay: { value: number }; uEdge: { value: THREE.Color }; uEdgeW: { value: number }; uClayCol: { value: THREE.Color } };
+  uni: { uDissolve: { value: number }; uClay: { value: number }; uEdge: { value: THREE.Color }; uEdgeW: { value: number }; uClayCol: { value: THREE.Color }; uNoise: { value: number }; uRimGain: { value: number } };
+  perf?: boolean; // performing a sweep (no points or lines)
   points?: THREE.Points;
   lines?: THREE.LineSegments;
   t0: number;
@@ -333,7 +337,7 @@ export class Theatre {
     const mat = new THREE.MeshPhysicalMaterial({
       color: new THREE.Color().setRGB(msg.c[0], msg.c[1], msg.c[2], THREE.LinearSRGBColorSpace),
       metalness: msg.met,
-      roughness: Math.max(0.03, msg.r),
+      roughness: Math.max(0.03, msg.r * (msg.met >= 0.9 ? this.look.metalRoughness ?? 1 : 1)),
       transmission: msg.t,
       thickness: msg.t > 0 ? msg.th ?? 0.002 : 0,
       ior: msg.ior || 1.5,
@@ -345,8 +349,8 @@ export class Theatre {
     });
     // Image light per material (scene.environment ignores envMapIntensity): metals keep it, others can be dimmed.
     mat.envMap = this.envTex;
-    mat.envMapIntensity = this.look.envIntensity * (msg.met < 0.5 && msg.t < 0.5 ? this.look.envDielectric ?? 1 : 1);
-    mat.userData.dielectric = msg.met < 0.5 && msg.t < 0.5;
+    mat.envMapIntensity = this.look.envIntensity * (msg.met <= 0.5 && msg.t < 0.5 ? this.look.envDielectric ?? 1 : 1); // paint at 0.5 (car_paint) is still paint
+    mat.userData.dielectric = msg.met <= 0.5 && msg.t < 0.5;
     const e = msg.e;
     const em = Math.max(e[0], e[1], e[2]);
     if (em > 0) {
@@ -364,6 +368,8 @@ export class Theatre {
       uClay: { value: this.look.develop.land === "final" && !this.landedAll ? 1 : 0 },
       uEdge: { value: new THREE.Color(this.look.develop.edge.color) },
       uEdgeW: { value: this.look.develop.edge.width },
+      uNoise: { value: this.look.develop.edge.noise ?? 0.06 },
+      uRimGain: { value: this.look.develop.edge.gain ?? 6 },
       uClayCol: { value: new THREE.Color(this.look.develop.clay) },
     };
     const finish = finishOf(msg);
@@ -383,7 +389,7 @@ export class Theatre {
           "#include <common>",
           `#include <common>
           varying vec3 vObj;
-          uniform float uDissolve; uniform float uClay; uniform vec3 uEdge; uniform float uEdgeW; uniform vec3 uClayCol; uniform float uSize;
+          uniform float uDissolve; uniform float uClay; uniform vec3 uEdge; uniform float uEdgeW; uniform vec3 uClayCol; uniform float uSize; uniform float uNoise; uniform float uRimGain;
           uniform vec3 uAxis; uniform float uMin; uniform float uLen;
           float h31(vec3 p){ p = fract(p*0.3183099+.1); p*=17.0; return fract(p.x*p.y*p.z*(p.x+p.y+p.z)); }
           float vnoise(vec3 x){ vec3 i=floor(x); vec3 f=fract(x); f=f*f*(3.0-2.0*f);
@@ -394,9 +400,9 @@ export class Theatre {
         .replace(
           "#include <clipping_planes_fragment>",
           `#include <clipping_planes_fragment>
-          // Dissolve in: a sweep up the part with noise in the front, a lit rim at the boundary.
+          // Reveal: a sweep along the part, a lit rim at the boundary (uNoise 0: a clean straight edge).
           float dn = (dot(vObj, uAxis) - uMin) / uLen;
-          float dv = dn + (vnoise(vObj / max(uSize, 1e-5) * 40.0) - 0.5) * 0.06;
+          float dv = dn + (vnoise(vObj / max(uSize, 1e-5) * 40.0) - 0.5) * uNoise;
           float cut = uDissolve * 1.12 - 0.06;
           if (dv > cut) discard;
           float rim = 1.0 - smoothstep(0.0, uEdgeW, cut - dv);`,
@@ -414,7 +420,7 @@ export class Theatre {
           roughnessFactor = mix(roughnessFactor, 0.62, uClay);`,
         )
         .replace("#include <metalnessmap_fragment>", "#include <metalnessmap_fragment>\nmetalnessFactor = mix(metalnessFactor, 0.0, uClay);")
-        .replace("#include <emissivemap_fragment>", "#include <emissivemap_fragment>\ntotalEmissiveRadiance += uEdge * rim * (uDissolve < 0.999 ? 6.0 : 0.0);");
+        .replace("#include <emissivemap_fragment>", "#include <emissivemap_fragment>\ntotalEmissiveRadiance += uEdge * rim * (uDissolve < 0.999 ? uRimGain : 0.0);");
     };
     mat.customProgramCacheKey = () => "theatre:" + finish.key;
     const mesh = new THREE.Mesh(geo, mat);
@@ -445,6 +451,12 @@ export class Theatre {
       const toCam = this.camera.position.clone().sub(this.focus).setY(0).normalize();
       const lift = new THREE.Vector3(0, R * d.fly.lift, 0).addScaledVector(toCam, R * 0.35);
       p.fly = { lift, t0: p.t0 + delay, hold: d.ms + d.fly.hold, travel: d.fly.travel, spin: d.fly.spin };
+    }
+    if (d.style === "sweep") {
+      // Just the edge: the part is revealed finished, no clay, no points, no lines.
+      p.perf = true;
+      p.uni.uClay.value = 0;
+      return;
     }
     // Points sampled on the surface, arriving from somewhere.
     const tris = (p.mesh.geometry.index ? p.mesh.geometry.index.count : p.mesh.geometry.getAttribute("position").count) / 3;
@@ -755,6 +767,12 @@ export class Theatre {
         c.lerp(this.subjectBox.getCenter(new THREE.Vector3()), 0.25);
       }
     }
+    // Phones: always the whole head, centred, edge to edge (a narrow screen has no room to lean or push in).
+    const portrait = this.camera.aspect < 0.8 && !!this.look.hero;
+    if (portrait) {
+      c = this.heroBox.getCenter(new THREE.Vector3());
+      r = sr * (this.look.portraitR ?? 0.9) * (box.isEmpty() && this.overview ? 1.15 : 1);
+    }
     this.focusR = r;
     this.focusTight = box.isEmpty() ? sr : Math.max(box.getSize(new THREE.Vector3()).length() / 2, sr * 0.35);
     const fov = THREE.MathUtils.degToRad(this.camera.fov);
@@ -764,7 +782,7 @@ export class Theatre {
     this.goal.tgt.copy(c);
     this.relaxed = box.isEmpty();
     if (!box.isEmpty()) this.relaxAt = performance.now() + this.look.develop.ms * 1.05 + (this.look.develop.fly ? this.look.develop.fly.hold + this.look.develop.fly.travel : 0);
-    const elev = box.isEmpty() ? this.look.elev?.whole ?? 0.62 : this.look.elev?.close ?? 0.78;
+    const elev = (box.isEmpty() ? this.look.elev?.whole ?? 0.62 : this.look.elev?.close ?? 0.78) + (portrait ? 0.15 : 0);
     this.goal.pos.copy(c).add(new THREE.Vector3(Math.cos(this.azimuth) * Math.cos(elev), Math.sin(elev), Math.sin(this.azimuth) * Math.cos(elev)).multiplyScalar(dist));
     if (!animate) {
       this.cam.pos.copy(this.goal.pos);
@@ -783,7 +801,12 @@ export class Theatre {
 
     // Performances.
     for (const p of this.parts.values()) {
-      if (p.points || p.lines) {
+      if (p.perf) {
+        let k = clamp01((now - p.t0 - p.delay) / p.dur);
+        if (hold !== null && p.delay > -1e8) k = Math.min(k, hold);
+        p.uni.uDissolve.value = smooth(0, 1, k);
+        if (k >= 1 && hold === null) p.perf = false;
+      } else if (p.points || p.lines) {
         let k = clamp01((now - p.t0 - p.delay) / p.dur);
         if (hold !== null && p.delay > -1e8) k = Math.min(k, hold); // parts that were already finished stay finished
         const pm = p.points?.material as THREE.ShaderMaterial | undefined;
@@ -1147,10 +1170,15 @@ function environment(kind: Look["env"]) {
   };
   if (kind === "darkroom") {
     panel(3.2, 2.2, 16, [1.8, 4.6, 1.4], 0.6); // one big warm overhead box
-    panel(0.6, 5, 7, [-5.4, 1.2, -0.6]); // strip for a rim line on the steel
     panel(5, 0.4, 3.5, [0, 0.6, -6]); // kicker line
-    panel(4, 3, 0.9, [5.5, 0.8, -1.5]); // dim fill cards: steel keeps a gradient, never pure black
-    panel(4, 3, 0.7, [-3, 0.6, 5.5]);
+    // Tall strips all round the horizon with black between: a steel flank (and the lugs) mirrors bright and
+    // dark bands from any side the camera drifts to, like a catalogue shot, instead of one flat grey.
+    for (let i = 0; i < 7; i++) {
+      const a = (i / 7) * Math.PI * 2 + 0.3;
+      // Raised: seen from ~30–40° above, a vertical flank mirrors what is ~30–40° up, not the horizon.
+      panel(0.55, 4.2, i % 2 ? 4.5 : 8, [Math.cos(a) * 5.6, 3.4, Math.sin(a) * 5.6], i % 3 === 0 ? 0.4 : 0);
+    }
+    panel(6, 2, 0.25, [0, -0.4, 5.5]); // a faint floor bounce so the darkest steel is not dead black
   } else {
     panel(5, 3.2, 10, [2.6, 4.2, 2.2], 0.4);
     panel(1.0, 6, 5.5, [-5.2, 1.6, 0.6]);

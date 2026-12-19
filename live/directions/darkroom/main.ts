@@ -2,7 +2,7 @@
 // develops into steel, gold and sapphire under the spot, and the camera works like a watch commercial.
 import * as THREE from "three";
 import { direct, typeInto, dsl, opLine, titleOf, focusOf } from "../../client/director";
-import { Mark, AGENTS, type MarkStyle } from "./marks";
+import { Mark, AGENTS } from "./marks";
 import type { Look } from "../../client/theatre";
 import type { Step } from "../../client/live";
 
@@ -17,14 +17,16 @@ const dark: Look = {
   pool: { color: 0xfff1e2, opacity: 0.03 },
   ao: 1,
   envDielectric: 0.07,
+  metalRoughness: 0.5, // steel mirrors the strips round the room as bands, not one soft grey
   dof: { aperture: 0.012, maxblur: 0.009 },
   bloom: null, // the marks carry their own glow; bloom only turned polished glints into blobs
   develop: {
-    ms: 2300,
+    ms: 1100,
+    style: "sweep", // one clean straight edge; no particles
     points: { color: 0xffd6ab, size: 1.7, from: "surface" }, // fine, in place: the part's shape, not a burst
     delay: 170,
     lines: { color: 0xffe9d4, opacity: 0.6, keep: 0 },
-    edge: { color: 0xffb27a, width: 0.025 },
+    edge: { color: 0xffb27a, width: 0.012, gain: 2.2, noise: 0 },
     clay: 0x5d5955,
   },
   dims: true,
@@ -37,7 +39,8 @@ const dark: Look = {
   overviewAfter: 4200,
   settle: 0.74, // between steps the watch stays big; only a quiet moment pulls back
   overviewR: 1.3, // the quiet look: the head with the start of its straps, not the whole stone
-  portraitPad: 0.86, // phones: the watch head nearly edge to edge
+  portraitPad: 0.58, // phones: the whole head nearly edge to edge (portraitR), from a little higher
+  portraitR: 0.92,
 };
 const light: Look = {
   ...dark,
@@ -56,12 +59,13 @@ const light: Look = {
   shadow: 0.45,
   pool: undefined,
   envDielectric: 1.5, // the image light got darker for the steel's sake; the leather and dial keep their brightness
+  metalRoughness: 1,
   bloom: null, // on white, bloom turned the key's glint into a white haze
   develop: {
     ...dark.develop,
     points: { color: 0x2b2a28, size: 1.5, from: "surface", blend: "normal" },
     lines: { color: 0x1d1d1f, opacity: 0.55, keep: 0 },
-    edge: { color: 0xff8f4a, width: 0.025 },
+    edge: { color: 0xff8f4a, width: 0.012, gain: 1.2, noise: 0 },
     clay: 0xe6e2db,
   },
 };
@@ -125,7 +129,7 @@ const app = direct($("c") as HTMLCanvasElement, { light, dark }, {
       const top = box.getCenter(new THREE.Vector3()).setY(box.max.y);
       if (!ids.length) top.y += Math.max(0.01, box.getSize(new THREE.Vector3()).y * 1.2);
       const held = app.view.hold !== null || new URLSearchParams(location.search).has("step");
-      sp.op(top, performance.now(), 160, held ? 1e9 : 900, box.getSize(new THREE.Vector3()).length() / 2);
+      sp.op(top, performance.now(), held ? 1e9 : 900);
       if (held) for (const [a, o] of marks) if (a !== step.agent) o.busyUntil = 0;
       const sub = app.view.subjectBox;
       for (const o of marks.values()) if (!sub.isEmpty()) o.anchor.copy(sub.getCenter(new THREE.Vector3()).setY(sub.max.y));
@@ -162,8 +166,7 @@ const css = (agent: string) => "#" + color(agent).toString(16).padStart(6, "0");
 function mark(agent: string) {
   let sp = marks.get(agent);
   if (!sp) {
-    const style = (new URLSearchParams(location.search).get("mark") ?? "cursor") as MarkStyle;
-    sp = new Mark(app.view.scene, agent, app.theme, style);
+    sp = new Mark(agent, app.theme);
     sp.station.set(agent === "codex" ? 0.85 : -0.8, agent === "codex" ? 0.45 : 0.6, agent === "codex" ? 0.45 : -0.25).normalize();
     marks.set(agent, sp);
     const sub = app.view.subjectBox;
@@ -203,10 +206,10 @@ $("theme").onclick = () => {
 };
 
 const mq = matchMedia("(max-width: 640px)");
-// Phone: the watch sits a little below centre, filling the space down to the words. Desktop: centred, a touch
+// Phone: the watch sits midway between the header and the words below. Desktop: centred, a touch
 // high in the dark look (words below), a touch low in the light one (words above).
 const layout = () =>
-  mq.matches ? app.view.setShift(0, -innerHeight * 0.05) : app.view.setShift(0, innerHeight * (app.theme === "light" ? -0.02 : 0.03));
+  mq.matches ? app.view.setShift(0, innerHeight * 0.05) : app.view.setShift(0, innerHeight * (app.theme === "light" ? -0.02 : 0.03));
 mq.addEventListener("change", layout);
 layout();
 
@@ -225,7 +228,7 @@ app.view.onFrame.push(() => {
   const placed: { x0: number; y0: number; x1: number; y1: number }[] = [];
   for (const [a, sp] of marks) {
     sp.scale = R;
-    sp.update(dt, now, app.view.camera);
+    sp.update(dt, now);
     // Its mark sits on the far side from the subject, so it never covers what is being made.
     const el = tags.get(a)!;
     const p = app.view.project(sp.pos);
@@ -241,8 +244,7 @@ app.view.onFrame.push(() => {
     for (const r of placed) if (x < r.x1 && x + w > r.x0 && y < r.y1 && y + hgt > r.y0) y = dy >= 0 ? r.y1 + 3 : r.y0 - hgt - 3;
     placed.push({ x0: x, y0: y, x1: x + w, y1: y + hgt });
     el.style.transform = `translate(${x}px, ${y}px)`;
-    // Outline style: the name appears with the work, on the part, and goes when the work there is done.
-    el.style.opacity = sp.visible && (sp.style !== "outline" || now < sp.busyUntil + 500) ? "1" : "0";
+    el.style.opacity = sp.visible ? "1" : "0";
     const m = tagMs.get(a);
     const ms = el.querySelector(".ms") as HTMLElement;
     if (m && now < m.until) ((ms.textContent = m.text), ms.classList.add("on"));
