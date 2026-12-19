@@ -1,5 +1,9 @@
 # NeoBlender 渲染内核原型
 
+**第 22 至 32 轮** [一页对比图和速度](round32/rounds22-32.pdf) · [高清图](round32/rounds22-32.png) · [原始速度表](round32/rounds22-32.csv) · [统一参数的 9 张结果](round32/REPORT.md)。手机、香水、音箱分别为 132、499、245 毫秒，对原路径快 3.67×、2.93×、5.71×，对 Cycles 快 10.60×、7.12×、3.91×。未达到同时快 10 倍。
+
+[材质着色](round22/REPORT.md) · [分区降噪](round23/REPORT.md) · [提前终止](round24/REPORT.md) · [二次判断](round25/REPORT.md) · [重测基线](round26/REPORT.md) · [玻璃暗倒影](round27/REPORT.md) · [缩小网络](round28/REPORT.md) · [4 spp 早停](round29/REPORT.md) · [8 spp 早停](round30/REPORT.md) · [提前保护投影](round31/REPORT.md)
+
 **新种子独立复核** [第二十一轮](round21/REPORT.md)用同一套 12 → 144 spp 设置复核了三个新种子。9/9 达标，两轮共 18/18。手机、香水、音箱相对原路径分别快 2.38×、1.79×、2.95×，相对 Cycles 快 6.97×、4.65×、2.03×。[画面对比](round21/overview.png) · [耗时与 10 倍目标](round21/timing.png) · [Metal 故障证据和适用范围](round13/REPORT.md)。尚未达到通用 10 倍，长参考图已改走分离求交和着色的波前路径，底层超时触发条件仍未证实。
 
 **统一设置与分场景结果** [第十九轮](round19/REPORT.md)的 12 → 144 spp 在三款产品三个种子上 9/9 通过。手机、香水、音箱分别为 200、785、450 毫秒。[同画质速度图](round19/timing.png)标出了 10 倍目标。[第二十轮](round20/REPORT.md)修正了短采样设置，音箱降至 298 毫秒，手机上限为 112 spp 时有一张未达标。

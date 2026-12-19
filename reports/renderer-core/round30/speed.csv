@@ -1,0 +1,16 @@
+scene,engine,setting,spp,ms,trace_ms,denoise_ms,denoiser,psnr,ssim,edge_db,outliers,passed,vs_classic,vs_cycles
+phone_dark,target,nb_auto,128,652.379,554.129,93.564,oidn,49.33131,0.9984881,39.8145,137,True,0.7429,2.1453
+phone_dark,classic,nb_auto_a0.05,512,484.625,377.234,102.425,oidn,49.43263,0.998511,40.46052,64,True,1.0,2.8878
+phone_dark,core,nb_auto_a0.05,512,515.271,414.189,95.748,oidn,49.4325,0.998511,40.46036,64,True,0.9405,2.7161
+phone_dark,cycles,cyc_openimagedenoise_a0.05,256,1399.522,,,OPENIMAGEDENOISE,50.42029,0.9986574,40.90345,65,True,0.3463,1.0
+phone_dark,prototype,shared365,160,129.504,92.122,32.137,oidn-quality-metal,50.28327,0.9986585,40.83461,73,True,3.7422,10.8068
+perfume_glass,target,nb_auto,128,1387.695,782.522,599.789,oidn-quality,38.31075,0.988451,28.33416,5909,True,1.0551,2.561
+perfume_glass,classic,nb_auto,128,1464.142,807.661,649.914,oidn-quality,38.31075,0.988451,28.33416,5909,True,1.0,2.4273
+perfume_glass,core,nb_metal-nn,256,1667.167,1641.827,18.701,metal-nn,39.1897,0.989573,29.22217,4770,True,0.8782,2.1317
+perfume_glass,cycles,cyc_openimagedenoise,512,3553.845,,,OPENIMAGEDENOISE,39.84751,0.9892918,29.86981,4344,True,0.412,1.0
+perfume_glass,prototype,shared365,160,555.337,498.042,51.554,oidn-quality-metal,38.79774,0.9889261,28.82344,5368,True,2.6365,6.3994
+speaker_light,target,nb_auto,128,1610.068,1510.887,98.237,oidn,51.7795,0.9958406,45.19886,4,True,0.8695,0.5946
+speaker_light,classic,nb_quality,64,1399.983,755.244,641.279,oidn-quality,52.18262,0.9962623,45.68999,14,True,1.0,0.6838
+speaker_light,core,nb_quality,64,973.098,762.078,207.079,oidn-quality-metal,52.16471,0.9962365,45.68799,14,True,1.4387,0.9838
+speaker_light,cycles,cyc_openimagedenoise,32,957.337,,,OPENIMAGEDENOISE,51.79274,0.9960591,45.26799,7,True,1.4624,1.0
+speaker_light,prototype,shared365,160,223.467,176.173,43.043,oidn-quality-metal,51.92366,0.9961829,46.13346,1,True,6.2648,4.284

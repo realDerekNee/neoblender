@@ -1,0 +1,4 @@
+scene,trials,passed,classic_ms,cycles_ms,median_total_ms,median_trace_ms,median_denoise_ms,vs_classic,vs_cycles,both_10x_ms,ms_left_after_denoising,required_speedup,min_psnr_margin,min_ssim_margin,min_detail_margin
+phone_dark,3,3,484.625,1399.522,129.479,92.005,32.151,3.743,10.809,48.4625,16.3115,2.672,0.61157,0.0001199,0.59488
+perfume_glass,3,3,1464.142,3553.845,496.413,437.916,51.702,2.949,7.159,146.4142,94.7122,3.39,0.42514,0.000266,0.42611
+speaker_light,3,0,1399.983,957.337,203.686,156.868,43.557,,,95.7337,52.1767,2.128,-0.18339,0.0002734,0.92625
