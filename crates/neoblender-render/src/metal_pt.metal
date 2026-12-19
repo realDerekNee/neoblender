@@ -809,7 +809,7 @@ inline Closure build_closure(device const MatG &m, device const float *tab, floa
     float alpha0 = rough * rough;
     float metallic_in = metal, ior_in = m.p1.y, trans_in = m.p1.z, coat_in = m.p1.w;
 
-    float coat_w = max(coat_in, 0.0f);
+    float coat_w = NB_REF ? saturate(coat_in) : max(coat_in, 0.0f);
     if (coat_w > WEIGHT_CUTOFF) {
         float3 cn = ensure_valid_specular_reflection(ng, wi, n);
         float cr = clamp(m.p2.x, 0.0f, 1.0f);
@@ -860,6 +860,12 @@ inline Closure build_closure(device const MatG &m, device const float *tab, floa
         w *= (1.0f - trans);
     }
 
+    float3 covered = float3(0);
+    if (NB_REF && coat_w > WEIGHT_CUTOFF) {
+        float exposed = (1.f - metallic) * (1.f - trans) * (1.f - coat_w);
+        covered = max(w - exposed, float3(0));
+        w = float3(exposed);
+    }
     if (fabs(ior - 1.0f) > 1e-6f && maxc(w) > 0.0f) {
         float f0 = f0_from_ior(ior);
         float s = tab_s_ior(tab, alpha0, mu, max(ior, 1.0f / ior));
@@ -874,7 +880,7 @@ inline Closure build_closure(device const MatG &m, device const float *tab, floa
         w = max(w * (1.0f - layer), float3(0));
     }
 
-    float3 dw = max(base, float3(0)) * w;
+    float3 dw = max(base, float3(0)) * (w + covered);
     if (maxc(dw) > 0.0f) {
         Lobe l; l.kind = K_DIFFUSE; l.n = n; l.alpha = 1.0f; l.eta = 1.0f; l.tint = float3(1);
         l.weight = dw; l.sw = avg3(dw);
@@ -952,23 +958,27 @@ inline float2 residual_energy(device const float *tab, thread const Lobe &l, flo
 }
 
 inline float exit_layer(thread const Closure &c, uint kind, float3 wo) {
-    float exit = 1.f;
-    for (uint i = 0; i < (FC_FIXED_LOBES ? MAX_LOBES : c.n); ++i) {
-        Lobe cover = c.lobes[i];
+    if (kind == K_COAT || kind == K_SPEC) return 1.f;
+    float exit = 1.f, mean = 1.f, uncovered = 1.f;
+    for (uint i = 0; i < (FC_FIXED_LOBES ? 2u : c.n); ++i) {
+        uint slot = FC_FIXED_LOBES ? (i == 0u ? K_COAT : K_SPEC) : i;
+        Lobe cover = c.lobes[slot];
         if (cover.sw <= 0.f) continue;
         float w;
-        if (cover.kind == K_COAT && kind != K_COAT) w = cover.weight.x;
-        else if (cover.kind == K_SPEC && kind == K_DIFFUSE) w = 1.f;
+        if (cover.kind == K_COAT) {
+            w = cover.weight.x;
+            uncovered = 1.f - w;
+        } else if (cover.kind == K_SPEC && kind == K_DIFFUSE) w = uncovered;
         else continue;
-        float mean = 0.f;
+        float avg = 0.f;
         for (uint j = 0; j < 16; ++j) {
             float mu = sqrt((float(j) + 0.5f) / 16.f);
-            mean += max(0.f, 1.f - w * layer_reflection(c.tab, cover.alpha, mu, cover.eta));
+            avg += layer_reflection(c.tab, cover.alpha, mu, cover.eta);
         }
-        float r = layer_reflection(c.tab, cover.alpha, abs(dot(wo, cover.n)), cover.eta);
-        exit *= max(0.f, 1.f - w * r) / max(mean / 16.f, 1e-6f);
+        exit -= w * layer_reflection(c.tab, cover.alpha, abs(dot(wo, cover.n)), cover.eta);
+        mean -= w * (avg / 16.f);
     }
-    return exit;
+    return max(0.f, exit) / max(mean, 1e-6f);
 }
 
 inline float4 compensated_lobe(thread const Closure &c, thread const Lobe &l, float3 wi, float3 wo, bool trans) {
