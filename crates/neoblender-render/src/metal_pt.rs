@@ -458,7 +458,9 @@ struct Params {
     /// Wavefront passes of a region render add their samples in groups of this many (the full frame's pass size);
     /// 0 = the whole pass at once.
     sample_group: u32,
-    pad_g: [u32; 3],
+    packed_refine: u32,
+    replay_stride_minus_one: u32,
+    replay_offset: u32,
 }
 
 /// Convert f32 to IEEE 754 binary16 (half-precision float) for compact GPU vertex normals.
@@ -2844,6 +2846,50 @@ fn check_shutter_counts(albedo: &[[f32; 4]], spp: u32) -> Result<(), String> {
     Ok(())
 }
 
+// An aborted intersection can also return a miss with a valid sample
+// count. Replay one ray per tile in a separate dispatch and compare before
+// accepting any part of the shutter. The probes never enter the image.
+#[derive(Clone, Copy)]
+struct ShutterGrid {
+    width: u32,
+    height: u32,
+}
+
+impl ShutterGrid {
+    const STRIDE: u32 = 64;
+
+    fn len(self) -> usize {
+        (self.width.div_ceil(Self::STRIDE) as usize) * (self.height.div_ceil(Self::STRIDE) as usize)
+    }
+
+    fn params(self, mut p: Params) -> Params {
+        p.film_w = self.width;
+        p.film_h = self.height;
+        p.width = self.width.div_ceil(Self::STRIDE);
+        p.height = self.height.div_ceil(Self::STRIDE);
+        p.win_x = (self.width - 1) % Self::STRIDE;
+        p.win_y = (self.height - 1) % Self::STRIDE;
+        p.replay_stride_minus_one = Self::STRIDE - 1;
+        p.replay_offset = self.width * self.height;
+        p
+    }
+
+    fn check(self, plane: &[[f32; 4]]) -> Result<(), String> {
+        let (image, checks) = plane.split_at(self.width as usize * self.height as usize);
+        let mut i = 0;
+        let step = Self::STRIDE as usize;
+        for y in ((self.height as usize - 1) % step..self.height as usize).step_by(step) {
+            for x in ((self.width as usize - 1) % step..self.width as usize).step_by(step) {
+                if image[y * self.width as usize + x] != checks[i] {
+                    return Err(format!("shutter replay mismatch at ({x}, {y})"));
+                }
+                i += 1;
+            }
+        }
+        Ok(())
+    }
+}
+
 pub(crate) struct DeferredGpuFrame {
     cbs: Vec<Retained<ProtocolObject<dyn MTLCommandBuffer>>>,
     pending_as: Option<(Retained<ProtocolObject<dyn MTLCommandBuffer>>, bool)>,
@@ -3674,15 +3720,26 @@ impl GpuAnimSession {
         let npx = (w as usize) * (h as usize);
         let zero_copy = gpu_post.is_some() && finalize && sample_start == 0 && sample_count == total_spp;
         let defer = (defer || zero_copy) && finalize && sample_start == 0 && sample_count == total_spp;
+        let has_volume = self.fog_density > 0.0 && self.fog_color.iter().copied().fold(0.0f32, f32::max) > 1e-6;
+        let use_wf = self.texture_data.is_none()
+            && match neoblender_ir::envvar::var("WAVEFRONT").ok().as_deref() {
+                Some("0") => false,
+                Some("1") => true,
+                _ => self.has_transmission || self.has_transparent || has_volume,
+            };
+
+        let grid = ShutterGrid { width: w, height: h };
+        let check_grid = !use_wf && sample_count < total_spp && npx <= u32::MAX as usize - grid.len();
+        let capacity = npx + if check_grid { grid.len() } else { 0 };
         // A shutter owns its accumulator across calls. The still-render pool
         // is unlocked between substeps and can be overwritten by other sessions.
         let acc = if sample_start == 0 {
-            AnimAcc::new(g, &self.deferred_accs, npx)?
+            AnimAcc::new(g, &self.deferred_accs, capacity)?
         } else {
             self.shutter_acc.take().ok_or("missing shutter accumulator")?
         };
         let acc_ref = acc.acc.as_ref().unwrap();
-        if acc_ref.cap_px < npx {
+        if acc_ref.cap_px < capacity {
             return Err("shutter dimensions changed".into());
         }
         let (acc_c, acc_a, acc_n) = (acc_ref.acc_c.clone(), acc_ref.acc_a.clone(), acc_ref.acc_n.clone());
@@ -3694,7 +3751,6 @@ impl GpuAnimSession {
             (None, None) => return Err("empty AS".into()),
         };
 
-        let has_volume = self.fog_density > 0.0 && self.fog_color.iter().copied().fold(0.0f32, f32::max) > 1e-6;
         let anim_adaptive = if sample_start == 0 && sample_count == total_spp && finalize && denoise && cam1.is_none() {
             neoblender_ir::envvar::var("ANIM_ADAPTIVE")
                 .ok()
@@ -3757,17 +3813,12 @@ impl GpuAnimSession {
             film_w: 0,
             film_h: 0,
             sample_group: 0,
-            pad_g: [0; 3],
+            packed_refine: 0,
+            replay_stride_minus_one: 0,
+            replay_offset: 0,
         };
 
         let raster = self.raster_lighting.iter().any(|x| *x != 0.);
-        let use_wf = self.texture_data.is_none()
-            && match neoblender_ir::envvar::var("WAVEFRONT").ok().as_deref() {
-                Some("0") => false,
-                Some("1") => true,
-                _ => self.has_transmission || self.has_transparent || has_volume,
-            };
-
         let mut cbs = TraceCommands::default();
         let temporal_reuse_enabled = neoblender_ir::envvar::var("ANIM_TEMPORAL_REUSE").map_or(true, |v| v != "0");
         let moving = !self.moving_glass.swept.is_empty();
@@ -4171,6 +4222,24 @@ impl GpuAnimSession {
                         depth: 1,
                     },
                 );
+                if check_grid {
+                    let check = grid.params(params);
+                    unsafe {
+                        enc.setBytes_length_atIndex(NonNull::from(&check).cast(), std::mem::size_of::<Params>(), 1);
+                    }
+                    enc.dispatchThreads_threadsPerThreadgroup(
+                        MTLSize {
+                            width: check.width as usize,
+                            height: check.height as usize,
+                            depth: 1,
+                        },
+                        MTLSize {
+                            width: 8,
+                            height: 8,
+                            depth: 1,
+                        },
+                    );
+                }
                 enc.endEncoding();
                 if history_on && done >= pass1_spp {
                     pending_mega_cb = Some(cb);
@@ -4181,8 +4250,23 @@ impl GpuAnimSession {
             }
         }
 
+        // Check each completed substep so a bad early dispatch does not
+        // waste the remaining samples. No CPU reads on deferred commands.
+        let check_replay = || -> Result<(), TraceFailure> {
+            if check_grid {
+                for buf in [&acc_n, &acc_a, &acc_c] {
+                    // The accumulator lease covers the image and grid. Its only
+                    // writer has completed and the next step has not begun.
+                    let plane =
+                        unsafe { std::slice::from_raw_parts(buf.contents().as_ptr().cast::<[f32; 4]>(), capacity) };
+                    grid.check(plane).map_err(TraceFailure::Incomplete)?;
+                }
+            }
+            Ok(())
+        };
         if !finalize {
             self.finish_trace(&cbs)?;
+            check_replay()?;
             self.shutter_acc = Some(acc);
             return Ok(None);
         }
@@ -4331,7 +4415,7 @@ impl GpuAnimSession {
                 params.sample_count = refine_spp;
                 // All eight samples belong to one SIMD subgroup. Nonuniform
                 // glass counts retain the generic atomic reduction.
-                params.pad_g[0] = u32::from(
+                params.packed_refine = u32::from(
                     refine_counts[0] == 8
                         && refine_counts[1] == 8
                         && rpso.threadExecutionWidth() % 8 == 0
@@ -4391,7 +4475,7 @@ impl GpuAnimSession {
                     );
                     // Generic refinement uses atomic adds from multiple
                     // lanes. Only that path needs a separate finalization.
-                    if params.pad_g[0] == 0 {
+                    if params.packed_refine == 0 {
                         let upd_pso = g
                             .history_update_pso
                             .get_or_init(|| g.make_plain_pso("history_update_refined"))
@@ -4888,6 +4972,7 @@ impl GpuAnimSession {
             return Ok(Some(PendingGpuFrame::InFlight(Box::new(pending))));
         }
         self.finish_trace(&cbs)?;
+        check_replay()?;
         if sample_start != 0 {
             // No adaptive sampling, history reuse or pending writes here.
             let counts = unsafe { std::slice::from_raw_parts(acc_a.contents().as_ptr().cast::<[f32; 4]>(), npx) };
@@ -4928,6 +5013,29 @@ impl GpuAnimSession {
 #[cfg(test)]
 mod shutter_tests {
     use super::*;
+
+    #[test]
+    fn gpu_matches_cpu_shutter_checks_rays_even_when_counts_are_complete() {
+        for (width, height) in [(1, 1), (63, 65), (128, 96), (193, 117)] {
+            let grid = ShutterGrid { width, height };
+            let p = grid.params(Params::default());
+            let n = (width * height) as usize;
+            assert_eq!(p.replay_offset as usize, n);
+            let mut plane: Vec<_> = (0..n).map(|i| [i as f32, 1., 0., 64.]).collect();
+            for y in 0..p.height {
+                for x in 0..p.width {
+                    let pitch = p.replay_stride_minus_one + 1;
+                    let pixel = (y * pitch + p.win_y) * width + x * pitch + p.win_x;
+                    plane.push(plane[pixel as usize]);
+                }
+            }
+            assert_eq!(plane.len(), n + grid.len());
+            grid.check(&plane).unwrap();
+            plane[n - 1][0] = -1.;
+            check_shutter_counts(&plane[..n], 64).unwrap();
+            assert!(grid.check(&plane).is_err());
+        }
+    }
 
     #[test]
     fn gpu_matches_cpu_shutter_replays_all_samples_after_partial_writes() {
