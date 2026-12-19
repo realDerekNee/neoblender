@@ -182,7 +182,8 @@ pub fn tool_schemas() -> Value {
             "inputSchema": {
                 "type": "object",
                 "properties": {
-                    "mode": { "type": "string", "enum": ["quad", "iso", "cam", "front", "right", "left", "back", "top", "filmstrip", "pathtrace", "shots", "cycles", "eevee", "mp4", "svg"] },
+                    "mode": { "type": "string", "enum": ["quad", "iso", "cam", "front", "right", "left", "back", "top", "filmstrip", "pathtrace", "shots", "relight", "cycles", "eevee", "mp4", "svg"] },
+                    "gains": { "type": "object", "description": "relight: light id -> gain or [r,g,b]" },
                     "quality": { "type": "string", "enum": ["draft", "preview", "final"] },
                     "wireframe": { "type": "boolean", "description": "Edge overlay for studio views (default false)" },
                     "out": { "type": "string", "description": "Output file path (omitted -> inline PNG)" },
@@ -607,6 +608,54 @@ fn dispatch_tool(
                         }
                     }
                     Ok(content)
+                }
+                "relight" => {
+                    // Light gains on the session's last light-grouped capture: one trace, then milliseconds per edit.
+                    let mut gains = std::collections::BTreeMap::new();
+                    if let Some(g) = args.get("gains").and_then(|v| v.as_object()) {
+                        for (k, v) in g {
+                            let rgb = match v {
+                                Value::Number(n) => {
+                                    let x = n.as_f64().unwrap_or(1.0) as f32;
+                                    [x, x, x]
+                                }
+                                Value::Array(a) if a.len() == 3 => {
+                                    let f = |i: usize| a[i].as_f64().unwrap_or(1.0) as f32;
+                                    [f(0), f(1), f(2)]
+                                }
+                                _ => return Err(format!("gains.{k}: a number or [r, g, b]")),
+                            };
+                            gains.insert(k.clone(), rgb);
+                        }
+                    }
+                    let opts = PathTraceOptions {
+                        width: w,
+                        height: h,
+                        samples,
+                        denoise,
+                        view,
+                        exposure,
+                        ..PathTraceOptions::default()
+                    };
+                    let (img, groups, traced, ms) = crate::studio_shots::relight(&session.scene, frame, &opts, &gains)?;
+                    let png = img.encode_png();
+                    let text = format!(
+                        "Relit in {:.0} ms{} ({}x{}, {} spp). Light groups: {}. Gains multiply each group's light (0 = off); a preview of the edit — keep it with shot(..., key=) or the lights' energy.",
+                        ms,
+                        if traced { format!(" after a {:.0} ms capture", t0.elapsed().as_secs_f64() * 1000.0 - ms) } else { String::new() },
+                        w, h, samples,
+                        groups.join(", ")
+                    );
+                    if let Some(p) = out_path {
+                        std::fs::write(p, &png).map_err(|e| format!("write png: {}", e))?;
+                        Ok(vec![json!({"type":"text","text":format!("{text}\nSaved to {p}")})])
+                    } else {
+                        let b64 = base64::engine::general_purpose::STANDARD.encode(png);
+                        Ok(vec![
+                            json!({"type":"text","text":text}),
+                            json!({"type":"image","data":b64,"mimeType":"image/png"}),
+                        ])
+                    }
                 }
                 "shots" => {
                     let presets = crate::studio_shots::parse_presets(

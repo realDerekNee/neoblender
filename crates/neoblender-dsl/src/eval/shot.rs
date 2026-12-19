@@ -393,12 +393,17 @@ impl SceneSession {
                                 let cf = chroma(f.base_color);
                                 let d = (0..3).map(|i| (cf[i] - cm[i]).abs()).fold(0.0f32, f32::max);
                                 mid == m
-                                    || (f.metallic < 0.5 && f.transmission < 0.5 && (0.4..=2.5).contains(&r) && d < 0.05)
+                                    || (f.metallic < 0.5
+                                        && f.transmission < 0.5
+                                        && (0.4..=2.5).contains(&r)
+                                        && d < 0.05)
                             })
                         })
                         .collect();
                     for fid in family {
-                        let Some(mut mat) = self.scene.materials.get(&fid).cloned() else { continue };
+                        let Some(mut mat) = self.scene.materials.get(&fid).cloned() else {
+                            continue;
+                        };
                         let shade = lum(mat.base_color) / lm;
                         let nid = format!("{fid}__shot{k}");
                         mat.name = nid.clone();

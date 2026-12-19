@@ -97,3 +97,68 @@ pub fn parse_presets(list: &str) -> Result<Vec<String>, String> {
         })
         .collect()
 }
+
+/// The last light-grouped capture of an MCP session (`nb_render` `mode: "relight"`): kept while the scene is the same
+/// except for the display grade, so light gains, exposure and view changes only recombine and denoise.
+pub struct LightMixCache {
+    key: u64,
+    frame: neoblender_render::HdrFrame,
+}
+
+static LIGHTMIX: std::sync::Mutex<Option<LightMixCache>> = std::sync::Mutex::new(None);
+
+/// Everything that changes the traced picture (not the display grade), hashed: lights, materials, cameras, world,
+/// objects and their meshes' sizes, the frame and the render size.
+fn lightmix_key(scene: &neoblender_ir::Scene, frame: f64, w: u32, h: u32, samples: u32) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut hs = std::collections::hash_map::DefaultHasher::new();
+    let mut env = scene.environment.clone();
+    env.grade = None;
+    let parts = [
+        serde_json::to_string(&scene.lights).unwrap_or_default(),
+        serde_json::to_string(&scene.materials).unwrap_or_default(),
+        serde_json::to_string(&scene.cameras).unwrap_or_default(),
+        serde_json::to_string(&env).unwrap_or_default(),
+        serde_json::to_string(&scene.objects).unwrap_or_default(),
+        serde_json::to_string(&scene.animations).unwrap_or_default(),
+    ];
+    for p in &parts {
+        p.hash(&mut hs);
+    }
+    for (id, m) in &scene.meshes {
+        id.hash(&mut hs);
+        m.positions.len().hash(&mut hs);
+        m.indices.len().hash(&mut hs);
+        if let Some(p) = m.positions.first() {
+            p.map(f64::to_bits).hash(&mut hs);
+        }
+    }
+    (frame.to_bits(), w, h, samples).hash(&mut hs);
+    hs.finish()
+}
+
+/// Relit picture of the session's scene: captures light groups once (a full trace), then applies `gains` (group name
+/// -> RGB multiplier) by recombining and denoising. Returns the picture, the group names, whether a trace ran, and
+/// the milliseconds of the relight itself.
+pub fn relight(
+    scene: &neoblender_ir::Scene,
+    frame: f64,
+    opts: &PathTraceOptions,
+    gains: &std::collections::BTreeMap<String, [f32; 3]>,
+) -> Result<(ImageBuffer, Vec<String>, bool, f64), String> {
+    let key = lightmix_key(scene, frame, opts.width, opts.height, opts.samples);
+    let mut cache = LIGHTMIX.lock().map_err(|_| "light mix cache poisoned".to_string())?;
+    let mut traced = false;
+    if cache.as_ref().is_none_or(|c| c.key != key) {
+        let ev = evaluate_frame(scene, frame);
+        let f = neoblender_render::render_hdr(scene, &ev, opts)?;
+        *cache = Some(LightMixCache { key, frame: f });
+        traced = true;
+    }
+    let c = cache.as_ref().expect("filled above");
+    let t = std::time::Instant::now();
+    let (hdr, _) = c.frame.relight(gains)?;
+    let img = c.frame.display(&hdr, scene, opts.view, opts.exposure)?;
+    let names = c.frame.groups.keys().cloned().collect();
+    Ok((img, names, traced, t.elapsed().as_secs_f64() * 1000.0))
+}
