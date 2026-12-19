@@ -34,16 +34,24 @@ sc.render.image_settings.color_depth = "8"
 sc.render.image_settings.color_mode = "RGB"
 sc.render.image_settings.compression = 3
 sc.render.dither_intensity = 0
-for name, clamp, blur, vol, panel in [
-    ("original", 10, 1, 2, 70),
-    ("unclamped", 0, 1, 2, 70),
-    ("no_gloss_filter", 10, 0, 2, 70),
-    ("direct", 10, 1, 0, 70),
-    ("no_key", 10, 1, 2, 0),
-]:
-    c.sample_clamp_indirect = clamp
-    c.blur_glossy = blur
-    c.volume_bounces = vol
-    sc.objects["p108"].data.energy = panel
-    sc.render.filepath = str(directory / (name + ".png"))
-    bpy.ops.render.render(write_still=True)
+if "--roulette" in sys.argv:
+    assert c.min_light_bounces == c.min_transparent_bounces == 0
+    for label, light, trans in [("base", 0, 0), ("light", 12, 0), ("pass", 0, 8), ("both", 12, 8)]:
+        c.min_light_bounces = light
+        c.min_transparent_bounces = trans
+        sc.render.filepath = str(directory / (label + ".png"))
+        bpy.ops.render.render(write_still=True)
+else:
+    for name, clamp, blur, vol, panel in [
+        ("original", 10, 1, 2, 70),
+        ("unclamped", 0, 1, 2, 70),
+        ("no_gloss_filter", 10, 0, 2, 70),
+        ("direct", 10, 1, 0, 70),
+        ("no_key", 10, 1, 2, 0),
+    ]:
+        c.sample_clamp_indirect = clamp
+        c.blur_glossy = blur
+        c.volume_bounces = vol
+        sc.objects["p108"].data.energy = panel
+        sc.render.filepath = str(directory / (name + ".png"))
+        bpy.ops.render.render(write_still=True)

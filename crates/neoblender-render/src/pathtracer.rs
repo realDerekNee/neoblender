@@ -2808,6 +2808,22 @@ mod guide_tests {
     }
 }
 
+// A rejected alpha hit is still a surface event for path survival. Delaying
+// this until the next opaque hit changes how often indirect light is clamped.
+fn survive_surface(tp: &mut [f32; 3], s: &mut Sampler) -> bool {
+    let prob = maxc(*tp).sqrt().min(1.);
+    if prob <= 0. {
+        return false;
+    }
+    if prob < 1. {
+        if s.next1() >= prob {
+            return false;
+        }
+        *tp = scale(*tp, 1. / prob);
+    }
+    true
+}
+
 fn trace_path<const SPLIT: bool>(
     ctx: &Ctx,
     mut o: [f32; 3],
@@ -2824,6 +2840,7 @@ fn trace_path<const SPLIT: bool>(
     let mut bounce: u32 = 0;
     let (mut n_diff, mut n_gloss, mut n_trans, mut n_transp) = (0u32, 0u32, 0u32, 0u32);
     let mut camera_ray = true;
+    let mut prev_alpha = false;
     let mut n_vol = 0;
     // Previous BSDF pdf (0 => camera, -1 => phase, direct emitters handled by NEE). Null/alpha events keep the
     // original scattering point for light MIS.
@@ -2870,6 +2887,11 @@ fn trace_path<const SPLIT: bool>(
                             if has_vol {
                                 let tr = volume::transmit(medium, sigma_t, o, d, t);
                                 c_lt = mul(c_lt, tr);
+                            }
+                            if bounce > 1 && volume::roulette_depth(prev_alpha, bounce, n_transp) {
+                                if let Some(l) = medium.and_then(|b| b.liquid.as_ref()) {
+                                    c_lt = volume::gap_emitter(l, o, d, t, tp, c_lt);
+                                }
                             }
                             add_path_contribution::<SPLIT>(&mut out, split.branch, split, c_lt, bounce as i32 - 1);
                             if aov_open {
@@ -2924,6 +2946,7 @@ fn trace_path<const SPLIT: bool>(
                     o = add(o, scale(d, t));
                     min_ray_pdf = volume::filter_pdf(medium, o, ctx.fog_anisotropy, d, wo, min_ray_pdf);
                     d = wo;
+                    prev_alpha = false;
                     n_vol += 1;
                     bounce += 1;
                     path_len += t;
@@ -2986,11 +3009,17 @@ fn trace_path<const SPLIT: bool>(
         let ng = if backfacing { neg(tri.geo_n) } else { tri.geo_n };
         let mut n = tri.interpolate_normal(h.u, h.v);
 
+        let rr = volume::roulette_depth(has_vol && prev_alpha, bounce, n_transp);
+        prev_alpha = false;
         // Alpha: stochastic transparent pass-through (keeps ray type and MIS state, like Cycles)
         let pass = mi.alpha_pass(tri, Some([h.u, h.v]));
         if pass > 0.0 {
             let ua = s.next1();
             if ua < pass {
+                if has_vol && rr && !survive_surface(&mut tp, s) {
+                    break;
+                }
+                prev_alpha = true;
                 n_transp += 1;
                 if n_transp > MAX_TRANSPARENT {
                     break;
@@ -3190,17 +3219,8 @@ fn trace_path<const SPLIT: bool>(
         }
 
         // Russian roulette (Cycles: after min_bounce = 1)
-        if bounce > 1 {
-            let prob = maxc(tp).sqrt().min(1.0);
-            if prob <= 0.0 {
-                break;
-            }
-            if prob < 1.0 {
-                if s.next1() >= prob {
-                    break;
-                }
-                tp = scale(tp, 1.0 / prob);
-            }
+        if rr && !survive_surface(&mut tp, s) {
+            break;
         }
 
         if cl.n == 0 {

@@ -5,6 +5,32 @@ use neoblender_ir::FogBox;
 
 type V = [f32; 3];
 
+/// The incoming event selects the depth counter (Cycles path_state_continuation_probability).
+pub(super) fn roulette_depth(after_alpha: bool, bounce: u32, transparent: u32) -> bool {
+    (if after_alpha { transparent } else { bounce }) > 1
+}
+
+/// Cycles shades a null surface at the end of a clear interval. For a
+/// direct emitter hit integrate that survival decision instead of drawing
+/// another random number. E[pick * clamp(c / p, limit)] = clamp(c, p * limit).
+/// Throughput is constant up to the first boundary when starting in the gap.
+pub(super) fn gap_emitter(l: &neoblender_ir::Liquid, o: V, d: V, end: f32, tp: V, c: V) -> V {
+    let Some((0., exit)) = bounds(l.shell_center, l.shell_size, o, d, end) else {
+        return c;
+    };
+    let wet = bounds(l.center, l.size, o, d, end);
+    if matches!(wet, Some((0., _))) || (exit >= end && wet.is_none()) {
+        return c;
+    }
+    let sum = c[0].abs() + c[1].abs() + c[2].abs();
+    let limit = super::CLAMP_INDIRECT * super::maxc(tp).clamp(0., 1.).sqrt();
+    if sum > limit {
+        scale(c, limit / sum)
+    } else {
+        c
+    }
+}
+
 pub(super) fn segment(b: &FogBox, o: V, d: V, end: f32) -> Option<(f32, f32)> {
     bounds(b.center, b.size, o, d, end)
 }
@@ -240,6 +266,14 @@ fn direction(d: V, g: f32, u: [f32; 4]) -> V {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn alpha_pass_uses_incoming_depth_for_roulette() {
+        assert!(!roulette_depth(false, 1, 4));
+        assert!(roulette_depth(false, 2, 0));
+        assert!(!roulette_depth(true, 3, 1));
+        assert!(roulette_depth(true, 0, 2));
+    }
+
     fn slab() -> FogBox {
         FogBox {
             voxels: Vec::new(),
@@ -265,6 +299,20 @@ mod tests {
             ior: 1.5,
         });
         b
+    }
+
+    #[test]
+    fn null_surface_integrates_clamped_radiance_without_attenuating_dim_light() {
+        let b = bottle();
+        let l = b.liquid.as_ref().unwrap();
+        let forward = [1., 0., 0.];
+        let sample = |x, end, c| gap_emitter(l, [x, 0., 0.], forward, end, [0.25; 3], c);
+        assert_eq!(sample(0.6, 0.4, [9.; 3]), [5.; 3]);
+        assert_eq!(sample(-0.6, 0.3, [9.; 3]), [5.; 3]);
+        assert_eq!(sample(0.6, 0.1, [9.; 3]), [9.; 3]);
+        assert_eq!(sample(0.6, 0.4, [1.; 3]), [1.; 3]);
+        assert_eq!(sample(0., 0.9, [9.; 3]), [9.; 3]);
+        assert_eq!(sample(-1., 1.2, [9.; 3]), [9.; 3]);
     }
 
     #[test]

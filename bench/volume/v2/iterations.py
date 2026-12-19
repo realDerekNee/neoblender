@@ -38,7 +38,7 @@ def changes(out):
         (
             "perfume",
             "nested_before_phase/perfume/no_guide",
-            "nested/perfume/warm",
+            "nested_before_roulette/perfume/warm",
             "传递相函数 PDF 之前",
             "传递相函数 PDF 之后",
             (668, 488),
@@ -69,6 +69,8 @@ def changes(out):
 def reflection(out):
     ref = root / "hero/perfume/reference-2048.png"
     native = root / "film/perfume/035.png"
+    before = root / "before_roulette/035.png"
+    assert before.with_suffix(".nb").read_bytes() == native.with_suffix(".nb").read_bytes()
     info = []
 
     def measure(p, xy):
@@ -78,12 +80,12 @@ def reflection(out):
         info.append(dict(image=str(p.relative_to(root)), **dict(zip("RGB", values))))
         return "  /  ".join("%.1f" % v for v in values)
 
-    row = [(p, measure(p, (1201, 948)), (958, 772)) for p in (native, ref)]
+    row = [(p, measure(p, (1201, 948)), (958, 772)) for p in (before, native, ref)]
     plate(
         out / "reflection.png",
-        "待收敛区域    /    瓶底右侧反光",
+        "透明面的路径终止    /    瓶底右侧反光",
         "原尺寸裁切    ·    下方为 x 1201、y 948 起 24 × 24 像素的平均 RGB（8 位）",
-        ["NeoBlender    /    256 spp", "Cycles    /    2048 spp"],
+        ["修正前    /    256 spp", "修正后    /    256 spp", "Cycles    /    2048 spp"],
         [row],
         (456, 308),
     )
@@ -91,7 +93,17 @@ def reflection(out):
         p = root / "reflection2" / (label + ".png")
         assert Image.open(p).size == (128, 128)
         measure(p, (49, 60))
+    for label in ("base", "light", "pass", "both"):
+        p = root / "roulette" / (label + ".png")
+        assert Image.open(p).size == (128, 128)
+        measure(p, (49, 60))
     table(out / "reflection.csv", info)
+    stats = []
+    for image in (before, native):
+        costs = load(image.parent / "cost.jsonl")
+        assert costs[35]["name"] == "035" and costs[35]["spp"] == 256
+        stats.append(dict(image=str(image.relative_to(root)), ms=costs[35]["total"], **score(image, ref)))
+    table(out / "roulette.csv", stats)
 
 
 if __name__ == "__main__":

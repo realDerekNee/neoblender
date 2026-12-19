@@ -1881,6 +1881,23 @@ inline float shadow_tr(thread const Accels &A, thread const Ctx &c, float3 p, fl
     return trans;
 }
 
+// After a null surface, Cycles uses transparent depth for survival.
+// mis_distance is carried across null hits and reset at real scatters.
+// Keep non-volume recipes on their previous random sequence.
+inline bool roulette_depth(uint bounce, uint transparent, float mis_distance) {
+    return (FC_HAS_VOLUME && FC_HAS_TRANSPARENT && mis_distance > 0.f ? transparent : bounce) > 1u;
+}
+
+inline bool survive_surface(thread float3 &tp, thread Sampler &s) {
+    float prob = min(sqrt(maxc(tp)), 1.0f);
+    if (prob <= 0.f) return false;
+    if (prob < 1.f) {
+        if (next1(s) >= prob) return false;
+        tp *= 1.0f / prob;
+    }
+    return true;
+}
+
 inline float3 add_clamped(thread float3 &L, float3 cc, int bounce_for_clamp) {
     if (!(isfinite(cc.x) && isfinite(cc.y) && isfinite(cc.z))) return float3(0.f);
     if (bounce_for_clamp > 0) {
@@ -2311,6 +2328,19 @@ inline float span_length(float2 s) { return max(s.y-s.x,0.f); }
 inline bool in_liquid(constant Params &P,float3 p){
     return P.liquid_extent.w>0.f && all(abs(p-P.liquid_center.xyz)<P.liquid_extent.xyz);
 }
+// The analytical shell has no surface shader. Average the roulette
+// decision at the first clear-to-medium boundary for a clamped light hit.
+// No change to dim contributions or to paths without such a crossing.
+inline float3 gap_emitter(constant Params &P, float3 o, float3 d, float end, float3 tp, float3 c) {
+    float2 wall = medium_clip(P.shell_center.xyz, P.shell_extent.xyz, o, d, end);
+    if (wall.x > 0.f || wall.y <= 0.f) return c;
+    float2 wet = medium_clip(P.liquid_center.xyz, P.liquid_extent.xyz, o, d, end);
+    if (span_length(wet) > 0.f ? wet.x == 0.f : wall.y >= end) return c;
+    float limit = CLAMP_INDIRECT * sqrt(clamp(maxc(tp),0.f,1.f));
+    float sum = dot(abs(c), float3(1.f));
+    return sum > limit ? c * (limit / sum) : c;
+}
+
 inline float fog_g(constant Params &P,float3 p) {
     return in_liquid(P,p) ? P.liquid_center.w : P.fog_anisotropy;
 }
@@ -2662,6 +2692,10 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
                     if (has_vol) {
                         clt *= fog_tr(c,sigma_t,o,d,t);
                     }
+                    if (FC_HAS_VOLUME && P.liquid_extent.w > 0.f && st.bounce > 1u &&
+                        roulette_depth(st.bounce, st.n_transp, st.mis_distance)) {
+                        clt = gap_emitter(P,o,d,t,st.tp,clt);
+                    }
                     accumulate(c, l.group, st.L, clt, int(st.bounce) - 1);
                     if (st.aov_open) {
                         st.albedo = st.aov_tp * min(l.le.xyz, float3(4.0f));
@@ -2746,11 +2780,13 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
         float nl = length(nraw);
         float3 n = nl > 1e-7f ? nraw / nl : gn;
 
+        bool rr = roulette_depth(st.bounce, st.n_transp, st.mis_distance);
         if (FC_HAS_TRANSPARENT) {
             float transparency = texture_alpha(c,h.tri,h.u,h.v);
             if (transparency > 0.0f) {
                 float ua = next1(s);
                 if (ua < transparency) {
+                    if (FC_HAS_VOLUME && rr && !survive_surface(st.tp, s)) return false;
                     st.n_transp += 1;
                     if (st.n_transp > MAX_TRANSPARENT) return false;
                     st.mis_distance += h.t;
@@ -2823,14 +2859,7 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
 
         if (st.terminate_next) return false;
 
-        if (st.bounce > 1) {
-            float prob = min(sqrt(maxc(st.tp)), 1.0f);
-            if (prob <= 0.0f) return false;
-            if (prob < 1.0f) {
-                if (next1(s) >= prob) return false;
-                st.tp *= 1.0f / prob;
-            }
-        }
+        if (rr && !survive_surface(st.tp, s)) return false;
 
         if (cl.n == 0) return false;
 
@@ -4195,6 +4224,10 @@ kernel void wf_shade(constant Params &P [[buffer(0)]],
                         if (has_vol) {
                             clt *= fog_tr(c,sigma_t,o,d,t);
                         }
+                        if (FC_HAS_VOLUME && P.liquid_extent.w > 0.f && bounce > 1u &&
+                            roulette_depth(bounce, n_transp, mis_distance)) {
+                            clt = gap_emitter(P,o,d,t,tp,clt);
+                        }
                         add_clamped(L_add, clt, int(bounce) - 1);
                         if (aov_open) {
                             outs[pid].alb = half4(half3(aov_tp * min(l.le.xyz, float3(4.0f))), 0.0h);
@@ -4284,11 +4317,13 @@ kernel void wf_shade(constant Params &P [[buffer(0)]],
             float nl = length(nraw);
             float3 n = nl > 1e-7f ? nraw / nl : gn;
 
+            bool rr = roulette_depth(bounce, n_transp, mis_distance);
             if (FC_HAS_TRANSPARENT) {
                 float transparency = m.p2.y;
                 if (transparency > 0.0f) {
                     float ua = next1(s);
                     if (ua < transparency) {
+                        if (FC_HAS_VOLUME && rr && !survive_surface(tp, s)) break;
                         n_transp += 1u;
                         if (n_transp > MAX_TRANSPARENT) break;
                         mis_distance += wh.x;
@@ -4359,14 +4394,7 @@ kernel void wf_shade(constant Params &P [[buffer(0)]],
 
             if (terminate_next) break;
 
-            if (bounce > 1u) {
-                float prob = min(sqrt(maxc(tp)), 1.0f);
-                if (prob <= 0.0f) break;
-                if (prob < 1.0f) {
-                    if (next1(s) >= prob) break;
-                    tp *= 1.0f / prob;
-                }
-            }
+            if (rr && !survive_surface(tp, s)) break;
 
             if (cl.n == 0) break;
 
