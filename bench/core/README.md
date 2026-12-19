@@ -426,7 +426,7 @@ python3 bench/core/short_stage.py "$out"
 - 诊断仅供短任务。静帧波前使用 `NB_CORE_DIAGNOSTICS=encoders` 时，每批保留一个追踪命令，每一跳给求交、精确求交、着色、阴影和队列单独命名并申请编码器状态。`NB_CORE_DIAGNOSTICS=stages` 进一步在各阶段间等待 GPU 完成。两档都在故障后停止，不能用于测速。系统可能只返回 Affected，不能据此指认具体指令。
 - 只对原始本机回执运行 `python3 bench/core/mac_fault_windows.py "$out" round22`。额外的 320×180 诊断在 `round22/checks` 内，验证命令数量和 RGB 差异，不进入渲染速度统计。
 
-## 第 51 至 55 轮复测
+## 第 51 至 57 轮复测
 
 同机共用 `../../.gpu-bench.lock`。释放后跨进程让出 30 秒。按批次预约，单批最多 570 秒，超时终止本批进程组。旧版常驻服务的进程预检已取消。各个命令从内核工作树根目录运行，环境与第 51 轮一致。运行前按上文展开 `44e679e` 的审查脚本并完成 `c5bf634` 原生审查。中断后可用 `r2_resume.py` 补缺少的组，完整组核对 SHA、场景和回执。该脚本沿用两个官方评分器，未全过时返回 1。
 
@@ -448,6 +448,7 @@ bash bench/core/build_products.sh "$out" 71b8f62 v55
 # 产品场景为伴随试验，使用 Studio 17f802c 的 DSL 和本机配对导出。
 "$P" bench/core/product_metal.py "$out" run cycles candidate core reference ablations
 "$P" bench/core/product_linear.py "$out"
+"$P" bench/core/linear_residual.py "$out" 56
 
 # 专用着色器回放，使用原生材质和线性输出，独立于官方打分。
 PYTHONPATH=bench/core "$P" -c 'from physics_check import build; build("2227d76",trace=True)' "$out"
@@ -457,11 +458,12 @@ PYTHONPATH=bench/core "$P" -c 'from physics_check import build; build("2227d76",
 # 同一上限和显式噪声阈值的产品对照，同时测量九个微场景的内核关闭路径
 "$P" bench/core/adaptive_pair.py "$out" run
 "$P" bench/core/adaptive_pair.py "$out" score
+"$P" bench/core/linear_residual.py "$out" 57
 ```
 
 - `metal_groups.py` 将上述已备好输入的短任务放在同一把锁内依次运行，仍受 570 秒限制。示例为 `"$P" bench/core/metal_groups.py "$out" target/group-01 fixtures cycles layers`。如果某个子任务抛错，立即结束本批，只为本批中已经完整成功的任务写入收据。超时、失锁、重试、设备回退均不采用。
 - Cycles Metal 复用审查脚本和物理档 `plan.json`，只改变设备并增加持久化与计时。为确保后台每次都重渲，`write_still=True` 并从每次调用扣掉同一帧另存未压缩 EXR 的实测时间。保留原始两段时间。Neo 用 `render_pathtrace_with_stats`，把全精度写盘安排在预热，并核对三次热运行的 RGBA8。各自按同种子三次取中位数，再在两个种子间求平均。只列同时通过官方该场景与实际计时图均值、钳制和空间检查的单项耗时比。整套验收还有失败时禁止概括成整套同画质提速。
 - `NB_PHYSICS_REFERENCE=1 NB_RENDER_CORE=1 NB_WAVEFRONT=1 NB_CORE_LAYER_MEAN=1` 缓存常量层积分，若命中时粗糙度变化则重算。`NB_CORE_LOBES=2` 仅在这个组合下选择专门的物理槽位求值。未开层积分时不改变布局。`NB_CORE_OIDN_BATCH=1` 在 OIDN 的 Metal 高质量多滤波流程中顺序排队，读回前同步。缺少异步符号时保留原流程。上述实验默认关闭，整图计时从不跨帧复用已渲染的颜色。
-- 产品线性原图不能等同于九张标准场景。使用 128 spp、三个种子、物理传输参数、全分辨率和高质量 OIDN。额外的 `roi` 为分区降噪实验。相机、材质和场景取各自文件，参数和摘要见 `cycles/plan.json`。先检查线性偏差，再讨论能否按独立参考图追平各自的成片。旧产品参考与新物理参数不配对。
-- 第 54 轮在音箱的追踪阶段发生一次 Metal Hang。原任务的 Cycles 部分在此前已完成，保留设置和原图。Neo 整组作废。第 54、56 轮的有效产品计时用 `71b8f62` 的 `NB_CORE_PACED=1`，原路径与新内核均一次只允许一条追踪命令在途。1280×720 全活跃区每批一个样本。每当连续工作满 5 ms，就在队列排空后等待至少 3 ms，时间计入。错误直接返回，禁止自动重跑。该开关独立于底层实现的选择，默认关闭。只表示调整工作量和调度，未解决 GPU 卡死根因。
-- 原路径指同一提交及物理修复、相同波前追踪方式、`NB_RENDER_CORE=0`。第 56 轮自适应上限 128 spp、阈值 0.01、两端都启用高质量 OIDN。各自的实际收敛规则不同，前两种子平均和第三种子留出分别核对线性误差。普通物理微场景使用第 53 轮的二进制与固定采样设置。
+- 产品线性原图不能等同于九张标准场景。第 56 轮使用 768×432、64 spp、三个种子、物理传输参数和高质量 OIDN。额外的 `roi` 为分区降噪实验。相机、材质和场景取各自文件，参数和摘要见 `cycles/plan.json`。先检查线性偏差，再讨论能否按独立参考图追平各自的成片。旧产品参考与新物理参数不配对。
+- 第 54 轮在音箱的追踪阶段发生两次 Metal Hang。原任务的 Cycles 部分在此前已完成，保留设置和原图。Neo 整组作废。用 `interrupted_stills.py` 只从原始帧复算画质。第 56、57 轮的产品计时用 `71b8f62` 的 `NB_CORE_PACED=1`，原路径与新内核均一次只允许一条追踪命令在途。768×432 全活跃区每批一个样本。每当连续工作满 5 ms，就在队列排空后等待至少 3 ms，时间计入。错误直接返回，禁止自动重跑。该开关独立于底层实现的选择，默认关闭。只表示调整工作量和调度，未解决 GPU 卡死根因。
+- 原路径指同一提交及物理修复、相同波前追踪方式、`NB_RENDER_CORE=0`。第 57 轮自适应上限 64 spp、阈值 0.05、两端都启用高质量 OIDN。各自的实际收敛规则不同，前两种子平均和第三种子留出分别核对线性误差。普通物理微场景使用第 53 轮的二进制与固定采样设置。

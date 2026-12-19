@@ -7,6 +7,7 @@ from pathlib import Path
 from statistics import median
 
 import metal_batch as mb
+import numpy as np
 import product_metal as pm
 import r2_timing as trace
 from physics_r2_report import FG, GOLD, MINT, SOFT, canvas, read
@@ -16,8 +17,8 @@ from product_linear import image, load, tile
 # are deliberately distinct, so compare the actual timed frames as well.
 PILOT = {
     "NB_CORE_FOCUS": "12",
-    "NB_CORE_REFINE": "80",
-    "NB_CORE_OPAQUE_REFINE": "48",
+    "NB_CORE_REFINE": "40",
+    "NB_CORE_OPAQUE_REFINE": "32",
     "NB_CORE_SURROUND": "8",
     "NB_CORE_EARLY_SPAN": "1",
     "NB_CORE_RECT": "2",
@@ -26,19 +27,21 @@ PILOT = {
     "NB_CORE_DIM": "4",
 }
 SAMPLES = {
-    "old": {**pm.flags["reference"], "NB_ADAPTIVE": "0.01"},
-    "pilot": {**pm.flags["roi"], **PILOT, "NB_ADAPTIVE": "0.01"},
-    "full": {**pm.flags["queued"], **PILOT, "NB_ADAPTIVE": "0.01"},
+    "old": {**pm.flags["reference"], "NB_ADAPTIVE": "0.05"},
+    "pilot": {**pm.flags["roi"], **PILOT, "NB_ADAPTIVE": "0.05"},
+    "full": {**pm.flags["queued"], **PILOT, "NB_ADAPTIVE": "0.05"},
 }
 
 
 def plan(root):
     cfg = pm.config(root)
     cfg["cycles"].update(
-        use_adaptive_sampling=True, adaptive_threshold=0.01, adaptive_min_samples=0
+        use_adaptive_sampling=True,
+        adaptive_threshold=float(np.float32(0.05)),
+        adaptive_min_samples=0,
     )
     cfg["switches"] = SAMPLES
-    cfg["common"] = {**cfg["common"], "NB_ADAPTIVE": "0.01"}
+    cfg["common"] = {**cfg["common"], "NB_ADAPTIVE": "0.05"}
     return cfg
 
 
@@ -146,11 +149,11 @@ def score(root, stage):
     rows = []
     panel, _, text = canvas(2016, 1490)
     text(43, 54, "自适应采样    /    同预算复测", 41, FG, True)
-    text(1971, 54, "METAL    ·    M4 PRO    /    1280 × 720", 24, MINT, True, "rm")
+    text(1971, 54, "METAL    ·    M4 PRO    /    768 × 432", 24, MINT, True, "rm")
     text(
         44,
         116,
-        "上限 128 spp，噪声阈值 0.01。前两种子均值，统一线性曝光转 sRGB。列下依次为耗时与对 Cycles 的空间误差。",
+        "上限 64 spp，噪声阈值 0.05。前两种子均值，统一用 x/(1+x) 后转 sRGB。列下依次为耗时与对 Cycles 的空间误差。",
         24,
         SOFT,
     )
@@ -244,7 +247,7 @@ def score(root, stage):
 
 def main():
     root = Path(sys.argv[1]).resolve()
-    stage = root / "round56"
+    stage = root / "round57"
     if sys.argv[2] == "run":
         (stage / "cycles").mkdir(parents=True, exist_ok=True)
         assert not (stage / "lease.json").exists()

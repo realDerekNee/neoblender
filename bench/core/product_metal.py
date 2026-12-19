@@ -16,8 +16,8 @@ work = Path("target/single").resolve()
 binary = work / "v55/gpu_bench"
 subjects = ("phone_dark", "perfume_glass", "speaker_light")
 seeds = (233, 9941, 365)
-spp = 128
-w, h = 1280, 720
+spp = 64
+w, h = 768, 432
 flags = {
     "reference": {"NB_RENDER_CORE": "0", "NB_OIDN_DEVICE": "metal"},
     "core": {},
@@ -215,9 +215,46 @@ def run_neo(stage, scene, seed, label, *, switches=None):
     )
 
 
+def profile(stage):
+    # Diagnostic-only command boundaries, excluded from end-to-end timing.
+    # Four samples suffice to locate the dominant stage; no high-spp replay.
+    for scene in subjects:
+        for label in ("core", "queued"):
+            folder = stage / "passes" / scene / label
+            folder.mkdir(exist_ok=True, parents=True)
+            cfg = {
+                **os.environ,
+                **common,
+                **flags[label],
+                "SEED": str(seeds[0]),
+                "NB_PROFILE_PASSES": "1",
+                "DENOISE": "0",
+            }
+            args = [
+                str(binary),
+                "still",
+                str(work / "scenes" / (scene + ".nb")),
+                str(w),
+                str(h),
+                "4",
+                "4",
+                str(folder),
+            ]
+            data = mb.run_child(args, cfg, folder / "gpu.log")
+            assert (
+                data.count("backoff=true") >= 4
+                and data.count("WF isolated passes") == 4
+            )
+            (row,) = [
+                json.loads(line) for line in data.splitlines() if line.startswith("{")
+            ]
+            assert (row["device"], row["spp"], row["denoiser"]) == ("metal", 4, "none")
+            (folder / "actual.json").write_text(json.dumps(row))
+
+
 def main():
     root = Path(sys.argv[1]).resolve()
-    stage = root / "round54"
+    stage = root / "round56"
     stage.mkdir(exist_ok=True)
     script = stage / "products_metal.py"
     if sys.argv[2] == "worker":
@@ -249,6 +286,8 @@ def main():
                 for seed in selected:
                     for scene in subjects:
                         run_neo(stage, scene, seed, variant)
+            if label == "ablations":
+                profile(stage)
     elif sys.argv[2] == "run":
         cfg = config(root)
         d = stage / "cycles"

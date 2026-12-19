@@ -1,6 +1,7 @@
 """Report the paired product tests separately from the official R2 fixtures."""
 
 import json
+import re
 import sys
 from pathlib import Path
 from statistics import median
@@ -15,14 +16,15 @@ def load(file):
     return json.loads(file.read_text())
 
 
-def image(file):
+def image(file, w=w, h=h):
     data = np.fromfile(file, "<f4").reshape(h, w, 3)
     assert np.isfinite(data).all() and data.mean() > 0
     return data
 
 
 def tile(frame, width, height):
-    rgb = np.clip(frame, 0, 1)
+    positive = np.maximum(frame, 0)
+    rgb = positive / (1.0 + positive)
     srgb = np.where(rgb <= 0.0031308, 12.92 * rgb, 1.055 * rgb ** (1 / 2.4) - 0.055)
     return Image.fromarray(np.rint(srgb * 255).astype(np.uint8)).resize(
         (width, height), Image.Resampling.LANCZOS
@@ -30,7 +32,7 @@ def tile(frame, width, height):
 
 
 def run(root):
-    stage = root / "round54"
+    stage = root / "round56"
     plan = load(stage / "cycles/plan.json")
     neo = load(stage / "neo-plan.json")
     assert neo == config(root)
@@ -65,11 +67,11 @@ def run(root):
             assert receipt["group"] == "product_" + d
     panel, draw, text = canvas(2016, 1614)
     text(42, 58, "产品图    /    相同光传输参数与采样预算", 41, FG, True)
-    text(1970, 58, "1280 × 720   /   128 spp    ·    METAL", 23, MINT, True, "rm")
+    text(1970, 58, "768 × 432   /   64 spp    ·    METAL", 23, MINT, True, "rm")
     text(
         42,
         122,
-        "前两种子均值。统一线性曝光和 sRGB 显示。保留独立第三种子复核。底部为线性 RGB 空间误差及三种子整帧中位用时。",
+        "前两种子均值。统一用 x/(1+x) 压缩高光后转 sRGB。保留独立第三种子复核。底部为线性 RGB 空间误差及三种子整帧中位用时。",
         24,
         SOFT,
     )
@@ -80,7 +82,7 @@ def run(root):
     ct(
         42,
         117,
-        "各图均取中央 480 × 300 原像素。最后一列为优化档与 Cycles 的线性绝对差乘 4，同一曝光后转 sRGB。",
+        "各图均取中央 480 × 300 原像素。最后一列为优化档与 Cycles 的线性绝对差乘 4，所有列均经 x/(1+x) 后转 sRGB。",
         24,
         SOFT,
     )
@@ -220,7 +222,7 @@ def run(root):
                 else 4 * abs(averaged["queued"] - averaged["cycles"])
             )
             cuts.paste(
-                tile(f[210:510, 400:880], 480, 300), (36 + 489 * j, 246 + 369 * idx)
+                tile(f[66:366, 144:624], 480, 300), (36 + 489 * j, 246 + 369 * idx)
             )
         ct(39, 221 + 369 * idx, titles[idx], 21, MINT, True)
         print(
@@ -233,6 +235,32 @@ def run(root):
         22,
         SOFT,
     )
+    prof = []
+    for scene in subjects:
+        for label in ["core", "queued"]:
+            p = stage / "passes" / scene / label
+            data = (p / "gpu.log").read_text()
+            values = re.findall(
+                r"resolve=([.0-9]+)ms traversal=([.0-9]+)ms .* shading=([.0-9]+)ms shadow traversal=([.0-9]+)ms",
+                data,
+            )
+            assert len(values) == 4
+            queue, hit, shade, shadow = [
+                median(map(float, v)) for v in zip(*values[1:])
+            ]
+            prof.append(
+                {
+                    "scene": scene,
+                    "variant": label,
+                    "spp": 4,
+                    "queue_ms": queue,
+                    "hit_ms": hit,
+                    "shade_ms": shade,
+                    "shadow_ms": shadow,
+                    "shading_pct": 100 * shade / (queue + hit + shade + shadow),
+                }
+            )
+    a.save(stage / "passes.csv", prof)
     panel.save(stage / "compare.png")
     cuts.save(stage / "detail.png")
     for name, data in [("raw", records), ("speed", rows), ("ablation", details)]:
