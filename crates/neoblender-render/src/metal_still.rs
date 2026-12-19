@@ -208,7 +208,15 @@ pub(super) fn run<T>(
     }
     let first = Attempt::new(core, false);
     let original = match render(&first) {
-        Err(e) if core && first.transient.get() => e,
+        // Diagnostics must not launch a second workload on a shared
+        // display after the first failure. Normal renders still resume.
+        Err(e)
+            if core
+                && first.transient.get()
+                && neoblender_ir::envvar::var("CORE_DIAGNOSTICS").as_deref() != Ok("stages") =>
+        {
+            e
+        }
         result => return result,
     };
     #[cfg(test)]

@@ -2590,7 +2590,13 @@ fn render_attempt(
     }
     // Encoder status is opt-in. Metal can add instrumentation overhead,
     // so ordinary runs and GPU timers use ordinary command buffers.
-    let details = (core && neoblender_ir::envvar::var("CORE_DIAGNOSTICS").as_deref() == Ok("1")).then(|| {
+    let diagnostic = core
+        .then(|| neoblender_ir::envvar::var("CORE_DIAGNOSTICS").ok())
+        .flatten();
+    // Short replays only. A failed command identifies the individual dispatch
+    // and bounce. Never use these serialized times as production results.
+    let isolate_stages = use_wf && diagnostic.as_deref() == Some("stages");
+    let details = (isolate_stages || diagnostic.as_deref() == Some("1")).then(|| {
         let d = MTLCommandBufferDescriptor::new();
         d.setErrorOptions(MTLCommandBufferErrorOption::EncoderExecutionStatus);
         d
@@ -2728,12 +2734,23 @@ fn render_attempt(
             // Optional diagnostic: isolate dispatches into their own timestamped command buffers.
             // This adds scheduling overhead, so never enable it for end-to-end benchmarks.
             macro_rules! split_pass {
-                ($label:expr) => {
-                    if profile_passes {
+                ($label:expr, $step:expr) => {
+                    if profile_passes || isolate_stages {
+                        if isolate_stages {
+                            let stage = ["queues", "intersect", "shade", "shadow", "exact"][$label];
+                            let label = NSString::from_str(&format!(
+                                "wf spp {}..{s0} lanes {lanes} step {} {stage}",
+                                params.sample_start, $step
+                            ));
+                            cb.setLabel(Some(&label));
+                            enc.setLabel(Some(&label));
+                        }
                         enc.endEncoding();
                         cb.commit();
                         passes.submitted(cb)?;
-                        pass_labels.push($label);
+                        if profile_passes {
+                            pass_labels.push($label);
+                        }
                         (cb, enc) = new_pass()?;
                     }
                 };
@@ -2819,7 +2836,7 @@ fn render_attempt(
                     },
                 );
 
-                split_pass!(0usize);
+                split_pass!(0usize, step);
 
                 // wf_intersect (fast hardware pass) + optional wf_intersect_exact (contact/exact continuation)
                 enc.setComputePipelineState(&wfs.intersect);
@@ -2842,7 +2859,7 @@ fn render_attempt(
                     );
                 }
                 if (has_transmission || has_transparent) && step > 0 {
-                    split_pass!(1usize);
+                    split_pass!(1usize, step);
                     enc.setComputePipelineState(&wfs.intersect_exact);
                     unsafe {
                         enc.setAccelerationStructure_atBufferIndex(Some(as_opaque), 0);
@@ -2861,9 +2878,12 @@ fn render_attempt(
                             &wf.ctrl, 64, wf_tg,
                         );
                     }
+                    split_pass!(4usize, step);
+                } else {
+                    // Without a second dispatch the fast traversal is the
+                    // entire pass, including on opaque wavefront renders.
+                    split_pass!(1usize, step);
                 }
-
-                split_pass!(4usize);
 
                 // wf_shade
                 enc.setComputePipelineState(&wfs.shade);
@@ -2902,7 +2922,7 @@ fn render_attempt(
                     );
                 }
 
-                split_pass!(2usize);
+                split_pass!(2usize, step);
 
                 // wf_shadow (indirect threadgroup count updated atomically by wf_shade)
                 enc.setComputePipelineState(&wfs.shadow);
@@ -2921,10 +2941,15 @@ fn render_attempt(
                         &wf.ctrl, 32, wf_tg,
                     );
                 }
-                split_pass!(3usize);
+                split_pass!(3usize, step);
             }
 
             // 4. wf_resolve
+            if isolate_stages {
+                let label = NSString::from_str(&format!("wf spp {}..{s0} lanes {lanes} resolve", params.sample_start));
+                cb.setLabel(Some(&label));
+                enc.setLabel(Some(&label));
+            }
             enc.setComputePipelineState(&wfc.resolve);
             unsafe {
                 enc.setBytes_length_atIndex(params_ptr, params_len, 0);
