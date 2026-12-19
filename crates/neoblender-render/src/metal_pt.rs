@@ -786,7 +786,8 @@ impl AdaptiveGpu {
             half_sum: private(npx * 16)?,
             own: private(npx * 4)?,
             active: buf_with(&g.dev, &vec![1u32; npx]).ok_or("adaptive mask")?,
-            count: buf_with(&g.dev, &[0u32]).ok_or("adaptive count")?,
+            // [live, reverse leftmost, one past rightmost, reserved]
+            count: buf_with(&g.dev, &[0u32; 4]).ok_or("adaptive count")?,
             check: g.make_plain_pso("adaptive_check")?,
             dilate: g.make_plain_pso("adaptive_dilate")?,
         })
@@ -802,7 +803,8 @@ impl AdaptiveGpu {
     ) -> Result<(Retained<ProtocolObject<dyn MTLCommandBuffer>>, usize), String> {
         let npx = p.width as usize * p.height as usize;
         unsafe {
-            (self.count.contents().as_ptr() as *mut u32).write(0);
+            // Shared storage. The previous adaptive command has completed.
+            self.count.contents().as_ptr().cast::<[u32; 4]>().write([0; 4]);
         }
         let cb = g.queue.commandBuffer().ok_or("adaptive command buffer")?;
         let enc = cb.computeCommandEncoder().ok_or("adaptive encoder")?;
@@ -816,7 +818,7 @@ impl AdaptiveGpu {
         enc.setComputePipelineState(&self.check);
         bind(&enc);
         unsafe {
-            for (i, b) in [c, &self.half_sum, a, &self.active, &self.own, normals]
+            for (i, b) in [c, &self.half_sum, a, &self.active, &self.own, normals, &self.count]
                 .into_iter()
                 .enumerate()
             {
@@ -5746,6 +5748,44 @@ fn core_metal_refinement_never_reactivates_a_stopped_pixel() {
         assert!(check(0.1, false).is_empty());
         assert_eq!(check(0., true), [3, 4]);
         assert_eq!(check(1., false), [3, 4, 5, 6, 7, 8, 9]);
+    });
+}
+
+#[cfg(test)]
+#[test]
+#[ignore = "requires an idle Metal ray-tracing GPU"]
+fn core_metal_reflected_detail_mask() {
+    objc2::rc::autoreleasepool(|_| {
+        let g = gpu().unwrap();
+        let p = Params {
+            width: 129,
+            height: 1,
+            guide_mode: 0xc800,
+            adaptive_min_spp: 8,
+            sample_start: 60,
+            sample_count: 4,
+            ..Default::default()
+        };
+        let guides = buf_with(&g.dev, &[[0f32, 0., 64., 64.]; 129]).unwrap();
+        let check = |transmitted: &[usize], dim: &[usize]| {
+            let mut mask = AdaptiveGpu::new(g, 129, false).unwrap();
+            let mut sums = [[0f32; 4]; 129];
+            for &index in transmitted {
+                sums[index][3] = 1.;
+            }
+            mask.half_sum = buf_with(&g.dev, &sums).unwrap();
+            let mut rgb = [[0f32; 4]; 129];
+            for &index in dim {
+                rgb[index][0] = 0.001 * 64.;
+            }
+            let color = buf_with(&g.dev, &rgb).unwrap();
+            let (_, n) = crate::metal_still::run(true, 0, |a| mask.check(g, &p, &color, &guides, &guides, a)).unwrap();
+            n
+        };
+        assert_eq!(check(&[20, 100], &[1, 64, 127]), 9); // quiet centre protected, distant margins stop
+        assert_eq!(check(&[], &[1, 64, 127]), 9); // no span, conservative fallback
+        assert_eq!(check(&[0, 128], &[64]), 7); // edge of film, only two neighbours each
+        assert_eq!(check(&[64], &[8, 120]), 3);
     });
 }
 

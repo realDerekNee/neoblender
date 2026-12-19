@@ -4478,7 +4478,8 @@ kernel void wf_resolve_refine(constant Params &P [[buffer(0)]],
 // Host dispatches only at Adaptive::next_stop; stopped pixels never resume.
 kernel void adaptive_check(constant Params &P [[buffer(0)]], device const float4 *sum [[buffer(1)]],
     device const float4 *half_sum [[buffer(2)]], device const float4 *aov [[buffer(3)]],
-    device const uint *active [[buffer(4)]],device uint *own [[buffer(5)]],device const float4 *normals [[buffer(6)]], uint i [[thread_position_in_grid]]) {
+    device const uint *active [[buffer(4)]],device uint *own [[buffer(5)]],device const float4 *normals [[buffer(6)]],
+    device atomic_uint *limits [[buffer(7)]], uint i [[thread_position_in_grid]]) {
     if(i>=P.width*P.height)return;
     if(!active[i]){own[i]=1u;return;}
     float n=max(aov[i].w,1.f);
@@ -4510,12 +4511,25 @@ kernel void adaptive_check(constant Params &P [[buffer(0)]], device const float4
             detail=detail || dot(dn,dn)>normal2 || dot(da,da)>albedo2
                 || abs(normals[j].w/nj - z)>0.04f*max(abs(z),1e-6f);
         }
+        // A smooth dark receiver can carry a reflected image of a
+        // transmissive object. Record the span of direct transmission,
+        // then protect that band during the second dilation. Never
+        // attempt to synthesize or cache the reflected illumination.
+        uint weak=1u;
         if (P.guide_mode & 0x8000u) {
-            // Keep primary transmission and its bright reflections through
-            // both decisions. The low-signal surround gets a middle budget.
-            detail = detail || half_sum[i].w>0.f || maxc(c)>(second ? 0.004f : 0.00010f)*n;
+            bool through=half_sum[i].w>0.f;
+            detail = detail || through || maxc(c)>(second ? 0.004f : 0.00010f)*n;
+            if (second) {
+                uint l=simd_max(through ? P.width-x : 0u);
+                uint r=simd_max(through ? x+1u : 0u);
+                if(simd_is_first() && r){
+                    atomic_fetch_max_explicit(&limits[1],l,memory_order_relaxed);
+                    atomic_fetch_max_explicit(&limits[2],r,memory_order_relaxed);
+                }
+                if (maxc(c)>0.00010f*n) weak=2u;
+            }
         }
-        own[i]=detail ? 0u : 1u;
+        own[i]=detail ? 0u : weak;
         return;
     }
     float threshold=P.adaptive_threshold;
@@ -4534,9 +4548,19 @@ kernel void adaptive_dilate(constant Params &P [[buffer(0)]],device const uint *
     if(valid){
         uint i=gid.y*P.width+gid.x;
         bool conv=true;
+        bool protect=false;
+        if ((P.guide_mode&0xc000u)==0xc000u && P.adaptive_min_spp>0u &&
+            P.sample_start+P.sample_count>P.adaptive_min_spp) {
+            uint l=P.width-atomic_load_explicit(&count[1],memory_order_relaxed);
+            uint r=atomic_load_explicit(&count[2],memory_order_relaxed);
+            uint pad=max(8u,P.width/40u);
+            protect=r==0u || (gid.x+pad>=l && gid.x<r+pad);
+        }
         for(int y=max(0,int(gid.y)-1);y<=min(int(P.height)-1,int(gid.y)+1);++y)
-            for(int x=max(0,int(gid.x)-1);x<=min(int(P.width)-1,int(gid.x)+1);++x)
-                conv=conv && own[uint(y)*P.width+uint(x)]!=0u;
+            for(int x=max(0,int(gid.x)-1);x<=min(int(P.width)-1,int(gid.x)+1);++x) {
+                uint mark=own[uint(y)*P.width+uint(x)];
+                conv=conv && mark!=0u && !(protect && mark==2u);
+            }
         stay=active[i]!=0u && !conv;active[i]=stay?1u:0u;
     }
     uint cnt=simd_sum(stay?1u:0u);

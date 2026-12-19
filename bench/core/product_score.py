@@ -3,6 +3,7 @@
 import csv
 import json
 import math
+import os
 import sys
 from pathlib import Path
 
@@ -14,6 +15,8 @@ from score import csvout, pixels
 root = Path(sys.argv[1]).resolve()
 studio = root.parent / "round1"
 dest = root / "round13"
+controls = root / os.environ.get("NB_BENCH_CONTROLS", "round13")
+assert controls.parent == root and controls.name.startswith("round") and controls.name[5:].isdecimal()
 subjects = ("phone_dark", "perfume_glass", "speaker_light")
 
 
@@ -120,7 +123,7 @@ def best_baselines(scene, *, confirm=True):
     target = next(i for i in raw["classic"] if i["setting"] == "nb_auto" and i["spp"] == "128")
     old = {e: cheapest([r for r in rr if gate(r, target)]) for e, rr in raw.items()}
     if confirm:
-        fresh = {r["engine"]: r for r in rows_of(dest / "controls.csv") if r["scene"] == scene}
+        fresh = {r["engine"]: r for r in rows_of(controls / "controls.csv") if r["scene"] == scene}
         assert set(fresh) == {"classic", "cycles"}
         for k, r in fresh.items():
             assert r.pop("passed") == "True" and gate(r, target), r
@@ -133,9 +136,9 @@ def base_path(row):
     if row["engine"] in ("classic", "cycles"):
         s = row["scene"]
         f = (
-            dest / (s + "_control.jsonl")
+            controls / (s + "_control.jsonl")
             if row["engine"] == "classic"
-            else dest / "cycles_check" / (s + ".json")
+            else controls / "cycles_check" / (s + ".json")
         )
         rec = json.loads(f.read_text())
         assert rec["spp"] == int(row["spp"])

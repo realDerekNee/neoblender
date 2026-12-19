@@ -1,5 +1,6 @@
 """Make a chart directly from the timed runs. No interpolation of pass/fail boundaries."""
 
+import json
 import sys
 
 from PIL import Image, ImageDraw, ImageFont
@@ -24,6 +25,9 @@ def label(x, y, content, size=22, color=white, bold=False, anchor="lm"):
 
 
 mode = "统一设置    12 → 144 spp" if stage in ("round19", "round21") else "按场景设置采样预算"
+if (d / "recipe.json").exists():
+    recipe = json.loads((d / "recipe.json").read_text())
+    mode = "统一设置    " + " → ".join(str(recipe[k]) for k in ("pilot", "mid", "cap") if recipe[k]) + " spp"
 label(48, 55, "同画质单帧渲染", 42, white, True)
 label(1488, 56, mode, 26, mint, True, "rm")
 label(48, 115, "M4 PRO    /    METAL    /    1280 × 720    /    热渲染中位数    /    毫秒，越短越好", 22, dim)

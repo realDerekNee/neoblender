@@ -3,6 +3,7 @@
 import contextlib
 import io
 import json
+import sys
 from pathlib import Path
 
 import quiet
@@ -11,9 +12,9 @@ from products import render, root, scenes, work
 from score import csvout
 
 
-def cycles(scene, setting, n):
+def cycles(scene, setting, n, stage):
     blender = Path("/Applications/Blender.app/Contents/MacOS/Blender")
-    d = root / "round13" / "cycles_check"
+    d = root / stage / "cycles_check"
     d.mkdir(exist_ok=True)
     # A process-private discard path avoids clobbering another user's warm-up.
     script = work / "cycles_check.py"
@@ -65,6 +66,8 @@ def cycles(scene, setting, n):
 
 
 def main():
+    stage = sys.argv[2] if len(sys.argv) > 2 else "round13"
+    assert stage.startswith("round") and stage[5:].isdecimal()
     rows = []
     for scene in scenes:
         target, prior = best_baselines(scene, confirm=False)
@@ -72,13 +75,25 @@ def main():
         for label in ("classic", "cycles"):
             mode = prior[label]["setting"]
             n = int(prior[label]["spp"])
-            if label == "cycles":
-                x = cycles(scene, mode, n)
+            receipt = (
+                root
+                / stage
+                / ("cycles_check/" + scene + ".json" if label == "cycles" else scene + "_control.jsonl")
+            )
+            if stage != "round13" and receipt.exists():
+                x = json.loads(receipt.read_text())
+            elif label == "cycles":
+                (root / stage).mkdir(parents=True, exist_ok=True)
+                with (
+                    (root / stage / (scene + "_cyclecontrol.log")).open("a") as log,
+                    contextlib.redirect_stderr(log),
+                ):
+                    x = cycles(scene, mode, n, stage)
             else:
                 threshold = mode.split("_a0.")[-1] if "_a0." in mode else None
                 den = mode[3:].split("_a0.")[0]
                 x = render(
-                    "round13",
+                    stage,
                     "prev",
                     scene,
                     "control",
@@ -92,7 +107,7 @@ def main():
             result = point(scene, label, mode, x, ref)
             rows.append(dict(result, passed=gate(result, target)))
             print(rows[-1], flush=True)
-            csvout(root / "round13" / "controls.csv", rows)
+            csvout(root / stage / "controls.csv", rows)
 
 
 if __name__ == "__main__":
