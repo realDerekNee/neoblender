@@ -1,12 +1,44 @@
 """Lock preflight tests. Never query or launch a real renderer."""
 
+import fcntl
 import json
 import os
+import tempfile
 import unittest
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
 import quiet
+
+
+class LeaseTest(unittest.TestCase):
+    def test_flock_and_shlock_interop(self):
+        with tempfile.TemporaryDirectory(dir=".") as tmp, patch.object(quiet, "LOCK", Path(tmp) / "test.lock"):
+            with quiet.lease() as holder:
+                self.assertTrue(quiet.owns(holder))
+                with quiet.LOCK.open("rb") as other, self.assertRaises(BlockingIOError):
+                    fcntl.flock(other, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                with quiet.lease() as second:
+                    self.assertIsNone(second)
+                check = quiet.subprocess.run(["shlock", "-p", str(os.getpid()), "-f", quiet.LOCK], check=False)
+                self.assertNotEqual(check.returncode, 0)
+            self.assertFalse(quiet.LOCK.exists())
+
+    def test_do_not_unlink_replacement(self):
+        with tempfile.TemporaryDirectory(dir=".") as tmp, patch.object(quiet, "LOCK", Path(tmp) / "test.lock"):
+            with quiet.lease() as holder:
+                quiet.LOCK.rename(Path(tmp) / "old")
+                quiet.LOCK.write_text(str(os.getpid()))
+                self.assertFalse(quiet.owns(holder))
+            self.assertTrue(quiet.LOCK.exists())
+
+    def test_leave_foreign_pid_alone(self):
+        with tempfile.TemporaryDirectory(dir=".") as tmp, patch.object(quiet, "LOCK", Path(tmp) / "test.lock"):
+            quiet.LOCK.write_text(str(os.getpid()))
+            with quiet.lease() as holder:
+                self.assertIsNone(holder)
+            self.assertEqual(quiet.LOCK.read_text(), str(os.getpid()))
 
 
 class GuardTest(unittest.TestCase):
@@ -28,6 +60,12 @@ class GuardTest(unittest.TestCase):
             return self.procs
         self.assertEqual(args, [self.exe, "daemon", "status", "--json"])
         return json.dumps({"daemon": self.status})
+
+    def test_lock_handoff_requires_exit(self):
+        with patch.object(quiet.os, "getpgid", side_effect=[ProcessLookupError(), 11, PermissionError()]):
+            self.assertTrue(quiet.departed([("42", "Blender")]))
+            self.assertFalse(quiet.departed([("43", "Blender")]))
+            self.assertFalse(quiet.departed([("44", "Blender")]))
 
     def test_recovery_is_not_a_benchmark(self):
         diagnostics = "nb: Metal retry 1/1, restarting at sample 0"

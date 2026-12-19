@@ -52,7 +52,7 @@ fn preview(
 
 ## 本机复现
 
-在工作树根目录运行。使用干净的 `11d87b0` 源码另行构建基线，将这里的 `crates/neoblender-render/examples/sweep_full.rs` 复制到基线源码的相同目录，作为独立的外部调用方编译。将原版 `neoblender`、`gpu_bench` 和此 `sweep_full` 放进 `target/core-baseline/`。Mac 需要可用的 Metal 光追设备和系统的 shlock。锁路径默认相对本工作树根目录为 `../../.gpu-bench.lock`。其它放置方式需设置 `NB_BENCH_LOCK`，确保所有人共享同一条路径。每个计时进程运行前后及执行期间检查进程，遇竞争作废重跑。默认看到任何 NeoBlender 进程均等待。若有常驻服务，可手工指定已知可信的 CLI 绝对路径 `NB_BENCH_DAEMON`。只有 PID 一致、已就绪、闲置超过一秒、无请求在处理时才允许跑，计时期间请求计数有变化也算竞争。用 `python3 bench/core/test_quiet.py` 验证。
+在工作树根目录运行。使用干净的 `11d87b0` 源码另行构建基线，将这里的 `crates/neoblender-render/examples/sweep_full.rs` 复制到基线源码的相同目录，作为独立的外部调用方编译。将原版 `neoblender`、`gpu_bench` 和此 `sweep_full` 放进 `target/core-baseline/`。Mac 需要可用的 Metal 光追设备和系统的 shlock。队列现在将持有 flock 的同一文件以完整 PID 原子发布，兼容遵守这两种协议的任务。锁路径默认相对本工作树根目录为 `../../.gpu-bench.lock`。其它放置方式需设置 `NB_BENCH_LOCK`，确保所有人共享同一条路径。每个计时进程运行前后及执行期间检查进程，遇竞争作废重跑。默认看到任何 NeoBlender 进程均等待。若有常驻服务，可手工指定已知可信的 CLI 绝对路径 `NB_BENCH_DAEMON`。只有 PID 一致、已就绪、闲置超过一秒、无请求在处理时才允许跑，计时期间请求计数有变化也算竞争。用 `python3 bench/core/test_quiet.py` 验证。
 
 ```sh
 cargo build --release -p neoblender-render --examples
@@ -106,3 +106,67 @@ cargo build --release --manifest-path "$scratch/Cargo.toml" --target-dir "$scrat
 python3 bench/core/precision.py "$out" studio "$scratch/target/release/examples/gpu_bench" "$scene"
 python3 bench/core/precision.py "$out" score
 ```
+
+## 长图、改灯和动画的检查
+
+- 普通渲染仍可回退。需要真实 GPU 参考图时用 `render_pathtrace_gpu_only`，或对 `gpu_bench still` 设 `BENCH_REQUIRE_GPU=1` 并请求 GPU。macOS 上 `NB_RENDER_CORE=1` 的 GPU 评测在 1024 spp 起自动严格检查。必须核对每条记录的 `device`。遇 `nb: Metal retry` 的图片可以验收，耗时作废。Mac 对比脚本拒绝复用 CPU 参考记录。灯光、材质、相机或种子变化后仍应另开输出目录。
+- 固定采样、非分组、没有集成神经网络后处理的长图从 1024 spp 起，每约 1.2 亿条主路径保存一次本次调用内的浮点累加和，间隔限制在 32–256 spp 并对齐完整提交。快照上限 128 MiB，超限或分配失败则沿用整帧重试。进程退出后没有磁盘检查点。
+- `frame.relight(&gains)` 用于频繁编辑，`frame.relight_quality(&gains)` 用于高质量预览。示例在每条编辑 JSON 中接受 `"quality":true`。可设 `NB_CORE_RELIGHT=quality` 或 `capture`。显式降噪配置优先。恒等编辑返回原始结果。Metal 高质量改灯最多保留一对总计 24 MiB 的原始引导输入，每次逐位比较。普通静帧不依赖此缓存。显式 `NB_OIDN_DEVICE=cpu` 可用于对照。
+- 自适应 Wavefront 仅在剩余像素不超过 75% 时按密集队列追踪，保留完整采样组、收敛检查边界和原始像素坐标。`NB_CORE_PACK=0` 可禁用。体积、动画和分组捕获不走这条队列。
+- 对动画保留 55 dB 门槛。必须真正运行 GPU 及双槽输出。检查直接 RGBA 和读回两条路径，出现信号、依赖或命令错误即让本批次失败。
+
+### 第六至十一轮复现
+
+用 `4affb04` 的普通构建作为 `target/phase2-base/gpu_bench`。第六轮的测试构建为 `3c0013e`，其它轮用此分支最新构建。选定 `CARGO_TARGET_DIR`，将 `test_bin` 指向同一构建的测试文件，`out` 指向报告父目录的绝对路径。第九轮的评分需要第三轮同机位高采样原图。Python 依赖 NumPy、SciPy、Pillow。Mac 对比脚本的单元测试还需 scikit-image。
+
+```sh
+python3 bench/core/test_quiet.py
+python3 bench/core/test_mac_reference.py
+python3 bench/core/quiet.py NB_RENDER_CORE=1 "$test_bin" --ignored core_metal --nocapture --test-threads=1
+python3 bench/core/phase2.py "$out" bounded
+python3 bench/core/phase2.py "$out" score_bounded
+python3 bench/core/audit_anim.py "$out" "$test_bin"
+for stage in pack probe score_probe final score; do
+    python3 bench/core/transmission.py "$out" "$stage"
+done
+```
+
+第七、十、十一轮需要 Studio 的 CLI 和 DSL。使用两个独立源码快照，避免改动 Studio 工作树。两边均从 `641e3c0` 开始。测试侧保留其调色和采样约定，对共同改过的两个文件用 `4affb04` 做三方合成，遇到冲突时停止。下面脚本在工作树根目录以 Bash 执行。先将 `studio` 指向含 scenes 子目录的画面线 round1 快照。核对 `round10/scenes.sha256` 后再比较图片。
+
+```bash
+set -euo pipefail
+r=crates/neoblender-render
+for mode in base test; do
+    dest="$PWD/target/phase2-$mode/studio"
+    mkdir -p "$dest"
+    tmp=$(mktemp -d "$PWD/target/staging.XXXXXX")
+    git archive 641e3c0 | tar -x -C "$tmp"
+    if [[ "$mode" == test ]]; then
+        git diff --name-only 4affb04 HEAD -- "$r" | while read -r file; do
+            case "$file" in
+                "$r/src/lib.rs"|"$r/src/pathtracer.rs")
+                    git show "4affb04:$file" >"$tmp/base.rs"
+                    git merge-file "$tmp/$file" "$tmp/base.rs" "$file" ;;
+                *) cp "$file" "$tmp/$file" ;;
+            esac
+        done
+    fi
+    cargo build --release --manifest-path "$tmp/Cargo.toml" --target-dir "$tmp/target" -p neoblender-render --example gpu_bench --example relight_batch
+    cargo build --release --manifest-path "$tmp/Cargo.toml" --target-dir "$tmp/target" -p neoblender-cli
+    cp "$tmp/target/release/examples/"{gpu_bench,relight_batch} "$tmp/target/release/neoblender" "$dest/"
+done
+python3 bench/core/phase2.py "$out" phone "$studio/scenes/phone2.hero_dark.nb"
+python3 bench/core/phase2.py "$out" score_phone
+python3 bench/core/studio.py "$out" high "$studio" phone_dark perfume_glass
+orders=(classic,prior,updated prior,updated,classic updated,classic,prior)
+for i in 0 1 2; do
+    j=0
+    for scene in perfume.glass_dark phone2.lineup phone2.lens_close buds.float; do
+        python3 bench/core/studio.py "$out" meter "$studio" "$scene:${orders[$(((i+j)%3))]}:$((i+1))"
+        j=$((j+1))
+    done
+done
+python3 bench/core/studio.py "$out" score_meter "$studio"
+```
+
+要额外比较连续渲染与分段渲染，先用分段改动前的连续路径将同一组输入的 JSONL 和 PNG 保存至 `round10/initial/`。若一次真实恢复恰好发生在手机长图上，将重试图和诊断日志保存为 `round10/recovery/phone_dark_8192spp.png`、`round10/recovery/evidence.log`，再对另一次无恢复的输出运行 `python3 bench/core/studio.py "$out" score_recovery`。在共享 Mac 上避免为了测试而主动制造卡死。用 `core_metal_checkpoint` 即可在成功的命令后注入一次故障。
