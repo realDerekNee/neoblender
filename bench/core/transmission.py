@@ -64,6 +64,52 @@ def pack():
             csvout(out / "packing.csv", rows)
 
 
+def sparse():
+    """Separate paired timing from debug-only AOV validation."""
+    rows = []
+    for i, seed in enumerate([42, 117, 909]):
+        for j, scene in enumerate(regions):
+            for w, h in [(317, 179), (640, 360)]:
+                data = {}
+                for enabled in [0, 1][:: 1 if (i + j) % 2 == 0 else -1]:
+                    tag = f"sparse_{scene}_{w}_{seed}_{enabled}"
+                    job(
+                        stage,
+                        tag,
+                        "NB_RENDER_CORE=1",
+                        f"NB_CORE_PACK={enabled}",
+                        "DENOISE=0",
+                        "NB_ADAPTIVE=0.04",
+                        "NB_ADAPTIVE_MIN=16",
+                        f"SEED={seed}",
+                        bins / "gpu_bench",
+                        "still",
+                        fixtures[scene],
+                        w,
+                        h,
+                        192,
+                        4,
+                        "@/" + tag,
+                    )
+                    data[enabled] = records(out / (tag + ".jsonl"))[0]
+                a, b = data[0], data[1]
+                assert np.array_equal(pixels(a["png"]), pixels(b["png"]))
+                rows.append(
+                    {
+                        "scene": scene,
+                        "width": w,
+                        "height": h,
+                        "seed": seed,
+                        "spp": 192,
+                        "dense_ms": round(a["trace_ms"], 3),
+                        "packed_ms": round(b["trace_ms"], 3),
+                        "speedup": round(a["trace_ms"] / b["trace_ms"], 4),
+                        "changed_pixels": 0,
+                    }
+                )
+                csvout(out / "sparse.csv", rows)
+
+
 def probe():
     for scene in regions:
         for label, flags in [
@@ -185,6 +231,7 @@ def score(experiment):
 if __name__ == "__main__":
     {
         "pack": pack,
+        "sparse": sparse,
         "probe": probe,
         "final": final,
         "score_probe": lambda: score(True),

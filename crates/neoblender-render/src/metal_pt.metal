@@ -3964,7 +3964,14 @@ kernel void wf_shade(constant Params &P [[buffer(0)]],
             device const MatG &m = mats[tri.mat];
             float3 p = surface_point(c, o, d, wh.x, htri, wh.y, wh.z);
             bool paired = FC_HAS_TRANSMISSION && tri.gn.w > 1.5f && is_paired_hit(c,as_type<uint>(wr.o_skip.w),htri,wh.x,p);
-            if (camera_ray) outs[pid].nrm.w = half(min(wh.x, 65000.0f));
+            if (camera_ray) {
+                outs[pid].nrm.w = half(min(wh.x, 65000.0f));
+                // L.w is the sample validity bit. A second positive value
+                // identifies a rough, opaque, non-emitting primary surface.
+                if ((P.guide_mode & 0x2000u) && m.base.w >= 0.3f && m.p1.z <= WEIGHT_CUTOFF &&
+                    m.p1.x <= WEIGHT_CUTOFF && m.p1.w <= WEIGHT_CUTOFF && maxc(m.emis.xyz) == 0.0f)
+                    outs[pid].L.w = 2.0f;
+            }
             float3 wi = -d;
             float3 gn = tri.gn.xyz;
             bool backfacing = dot(gn, wi) < 0.0f;
@@ -4245,10 +4252,12 @@ inline void wf_resolve_range(constant Params &P, device const WfOut *outs, devic
     float sum_depth = 0.0f;
     float n_done = 0.0f;
     float3 class_a=float3(0.f);
+    float primary_matte = 0.f;
     for (uint k = k0; k < k1; k++) {
         WfOut o = outs[k * npx + lane_idx];
         if (o.L.w > 0.5f) {
             float3 c = o.L.xyz;
+            primary_matte += o.L.w > 1.5f ? 1.f : 0.f;
             sc += c;
             if ((P.guide_mode&0x800u) && (popcount((P.sample_start+k)&0xaaaaaaaau)&1u)) class_a+=c;
             sa += float3(o.alb.xyz);
@@ -4261,8 +4270,8 @@ inline void wf_resolve_range(constant Params &P, device const WfOut *outs, devic
     }
     bool first = P.sample_start + k0 == 0u;
     if(P.guide_mode&0x800u){
-        if(first) acc_h[idx]=float4(class_a,0.f);
-        else if(n_done>0.f) acc_h[idx]+=float4(class_a,0.f);
+        if(first) acc_h[idx]=float4(class_a,primary_matte);
+        else if(n_done>0.f) acc_h[idx]+=float4(class_a,primary_matte);
     }
     if (first && !(P.guide_mode & 0x100u)) {
         acc_c[idx] = float4(sc, sum_lum2);
@@ -4411,7 +4420,15 @@ kernel void adaptive_check(constant Params &P [[buffer(0)]], device const float4
     float n=max(aov[i].w,1.f);
     float3 c=sum[i].xyz,d=abs(c-2.f*half_sum[i].xyz);
     float err=(d.x+d.y+d.z)/n/(1e-4f+sqrt(max((c.x+c.y+c.z)/n,0.f)));
-    own[i]=err<P.adaptive_threshold?1u:0u;
+    float threshold=P.adaptive_threshold;
+    if ((P.guide_mode & 0x2000u) && n >= 128.f && half_sum[i].w == n) {
+        // Reject mixed-material footprints, very dark receivers and large
+        // relative second moments. Neighbour dilation still follows.
+        float lum = dot(c, float3(0.2126f,0.7152f,0.0722f)) / n;
+        if (lum > 0.01f && sum[i].w <= 3.25f * n * lum * lum)
+            threshold *= 3.f;
+    }
+    own[i]=err<threshold?1u:0u;
 }
 kernel void adaptive_dilate(constant Params &P [[buffer(0)]],device const uint *own [[buffer(1)]],
     device uint *active [[buffer(2)]],device atomic_uint *count [[buffer(3)]],device uint *indices [[buffer(4)]],uint2 gid [[thread_position_in_grid]]) {

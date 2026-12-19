@@ -2391,6 +2391,19 @@ fn render_attempt(
         if compact {
             params.guide_mode |= 0x1000;
         }
+        // Opt-in experiment. Transparent primary layers, volumes, grouped
+        // renders and non-wavefront kernels retain the ordinary criterion.
+        if core
+            && use_wf
+            && has_transmission
+            && !has_volume
+            && !has_transparent
+            && spp >= 192
+            && adaptive_threshold <= 0.05 + f32::EPSILON
+            && neoblender_ir::envvar::var("CORE_DIFFUSE").as_deref() == Ok("1")
+        {
+            params.guide_mode |= 0x2000;
+        }
     }
     let mut passes = Passes::new(attempt, dbg || profile_passes);
     let mut pass_labels = Vec::new();
@@ -5329,6 +5342,49 @@ impl GpuAnimSession {
         self.profile.readback_cpu_ms += read_start.elapsed().as_secs_f64() * 1e3;
         Ok(Some(PendingGpuFrame::Ready(out)))
     }
+}
+
+#[cfg(test)]
+#[test]
+#[ignore = "requires an idle Metal ray-tracing GPU"]
+fn core_metal_diffuse_receivers() {
+    // One synthetic seven-pixel strip. The half-buffer error lies between
+    // the two thresholds. Verify actual MSL decisions and neighbour masks.
+    objc2::rc::autoreleasepool(|_| {
+        let g = gpu().unwrap();
+        let remaining = |opt_in: bool, n: f32, mean: f32, moment: f32, mixed: bool| {
+            let params = Params {
+                width: 7,
+                height: 1,
+                guide_mode: 0x800 | 0x1000 | if opt_in { 0x2000 } else { 0 },
+                adaptive_threshold: 0.05,
+                sample_count: n as u32,
+                ..Default::default()
+            };
+            let c = n * mean;
+            let half = (c - n * 0.07 * (3. * mean).sqrt() / 3.) * 0.5;
+            let color = buf_with(&g.dev, &[[c, c, c, n * moment]; 7]).unwrap();
+            let guides = buf_with(&g.dev, &[[0f32, 0., 0., n]; 7]).unwrap();
+            let mut a = AdaptiveGpu::new(g, 7, true).unwrap();
+            let mut sums = [[half, half, half, n]; 7];
+            if mixed {
+                sums[3][3] -= 1.;
+            }
+            a.half_sum = buf_with(&g.dev, &sums).unwrap();
+            let (_, count) =
+                crate::metal_still::run(true, 0, |attempt| a.check(g, &params, &color, &guides, attempt)).unwrap();
+            count
+        };
+        // Low variance is eligible only with explicit opt-in at 128+ spp.
+        assert_eq!(remaining(false, 128., 0.36, 0.14, false), 7);
+        assert_eq!(remaining(true, 112., 0.36, 0.14, false), 7);
+        assert_eq!(remaining(true, 128., 0.36, 0.14, false), 0);
+        // A single non-matte sample preserves its pixel and both neighbours.
+        assert_eq!(remaining(true, 128., 0.36, 0.14, true), 3);
+        // Bright spikes and dark areas must use the original convergence rule.
+        assert_eq!(remaining(true, 128., 0.36, 0.7, false), 7);
+        assert_eq!(remaining(true, 128., 0.005, 0.00004, false), 7);
+    });
 }
 
 #[cfg(test)]

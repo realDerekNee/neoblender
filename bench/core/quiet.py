@@ -203,6 +203,7 @@ def main(args):
             "NB_CORE_GRID",
             "NB_CORE_GI",
             "NB_CORE_PACK",
+            "NB_CORE_DIFFUSE",
             "NB_CORE_RELIGHT",
             "NB_CORE_AUDIT_DIR",
             "NB_ANIM_GPU_PIPELINE",

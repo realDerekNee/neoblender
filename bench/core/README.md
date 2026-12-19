@@ -126,7 +126,7 @@ python3 bench/core/quiet.py NB_RENDER_CORE=1 "$test_bin" --ignored core_metal --
 python3 bench/core/phase2.py "$out" bounded
 python3 bench/core/phase2.py "$out" score_bounded
 python3 bench/core/audit_anim.py "$out" "$test_bin"
-for stage in pack probe score_probe final score; do
+for stage in pack sparse probe score_probe final score; do
     python3 bench/core/transmission.py "$out" "$stage"
 done
 ```
@@ -170,3 +170,16 @@ python3 bench/core/studio.py "$out" score_meter "$studio"
 ```
 
 要额外比较连续渲染与分段渲染，先用分段改动前的连续路径将同一组输入的 JSONL 和 PNG 保存至 `round10/initial/`。若一次真实恢复恰好发生在手机长图上，将重试图和诊断日志保存为 `round10/recovery/phone_dark_8192spp.png`、`round10/recovery/evidence.log`，再对另一次无恢复的输出运行 `python3 bench/core/studio.py "$out" score_recovery`。在共享 Mac 上避免为了测试而主动制造卡死。用 `core_metal_checkpoint` 即可在成功的命令后注入一次故障。
+
+### 高采样漫反射收敛实验
+
+`NB_CORE_DIFFUSE=1` 仅在已开启新内核、使用 Metal Wavefront 自适应采样、含透射材质、无体积或透明图层、采样上限至少 192 且原界面噪声阈值不超过 0.01 时生效。默认关闭。固定采样参考、分组捕获和动画均不走此策略。
+
+在一次检查中，只有累计至少 128 个样本、全部相机射线首先撞到粗糙不透明的非金属非发光表面、平均亮度大于 0.01 且亮度变异系数不超过 1.5 的像素，才会把收敛阈值乘三。仍需周围 3 × 3 所有像素通过检查。该实验能改变样本数，存在数据相关停止偏差。极少出现的焦散路径在有限样本内可能仍未被观察到。不要用于收敛参考图。
+
+```sh
+python3 bench/core/diffuse.py "$out" compare
+python3 bench/core/diffuse.py "$out" score
+```
+
+评分复用第三轮原图和第九轮的默认 256 spp 对照。核对开关关闭的输出是否与第九轮一致。第十二轮分别报告全图、边缘和局部评分。实验对照均使用高质量 Metal OIDN。
