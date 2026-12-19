@@ -1,6 +1,7 @@
 """P9, directly on the unencoded candidate, no delivery or fallback."""
 
-from common12 import p, r, b, master
+from common12 import p, r, b
+from single12 import measure as master
 import sys
 import numpy as np
 from zipfile import ZipFile, ZIP_DEFLATED
@@ -39,8 +40,9 @@ def execute(name):
     dest.mkdir(exist_ok=True)
     rows = {}
     exe = r / ("p9-" + name)
-    with master("P9-" + name) as (fd, meter):
-        for rad in [16, 0]:
+    meters = []
+    for rad in [16, 0]:
+        with master("P9-" + name + "-" + str(rad)) as (fd, meter):
             tag = f"{name}-{rad}"
             folder = r / ("motion-" + tag)
             folder.mkdir()
@@ -56,6 +58,7 @@ def execute(name):
             report = next(__import__("json").loads(t[10:]) for t in lines if t.startswith("transport "))
             assert report["compensated"] and report["radius"] == rad
             rows[tag] = dict(job=job, report=report)
+        meters.append(meter)
     for tag, row in rows.items():
         folder = r / ("motion-" + tag)
         f = dest / (tag + ".zip")
@@ -64,7 +67,7 @@ def execute(name):
                 z.write(path, path.name)
         row["metrics"] = assess(f)
         row["sha"] = b.digest(f)
-    b.save(dest / (name + ".json"), dict(meter=meter, exe=b.digest(exe), cases=rows))
+    b.save(dest / (name + ".json"), dict(meters=meters, exe=b.digest(exe), cases=rows))
 
 
 if __name__ == "__main__":
