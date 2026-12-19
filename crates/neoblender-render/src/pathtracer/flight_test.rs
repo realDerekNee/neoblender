@@ -176,3 +176,35 @@ kernel void probe(device const float4 *tree [[buffer(0)]],
         println!("mesh intervals {} max error {worst:.7}", expected.len());
     });
 }
+
+#[test]
+#[ignore = "hold the shared Metal timing lock"]
+fn sharp_glass_does_not_enable_volume_history() {
+    let code = r#"
+kernel void probe(constant Params *p [[buffer(0)]], device float4 *out [[buffer(1)]],
+                  uint i [[thread_position_in_grid]]) {
+    out[i] = float4(float(sharp_caustics(p[i])), float(collect_flights(p[i])),
+                    float(p[i].flight_guide), float(sizeof(Params)));
+}"#;
+    let mut cases = [Params::default(); 8];
+    for (i, p) in cases.iter_mut().enumerate() {
+        p.guide_mode = ((i & 1) as u32) << 9;
+        p.flight_guide = ((i >> 1) & 1) as u32;
+        p.sample_start = if i < 4 { 127 } else { 128 };
+    }
+    run_probe(code, &cases, [cases.len(), 1, 1], |out| {
+        for (p, actual) in cases.iter().zip(out) {
+            let sharp = u32::from(p.guide_mode & 0x200 != 0);
+            let collect = u32::from(p.flight_guide != 0 && p.sample_start < 128);
+            assert_eq!(
+                *actual,
+                [
+                    sharp as f32,
+                    collect as f32,
+                    p.flight_guide as f32,
+                    std::mem::size_of::<Params>() as f32
+                ]
+            );
+        }
+    });
+}
