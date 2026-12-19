@@ -14,7 +14,11 @@ and references record its name. The reader rejects inconsistent names.
 Disable other layers during rendering and restore their flags in the
 reusable scene. Reject repeated callbacks for the selected layer before
 reopening the geometry stream. Composited multi-layer images are outside
-this comparison.
+this comparison. An empty world branch opposite an Is Camera Ray
+panorama contributes zero illumination. Read per-corner UV vectors
+before deprecated loop data and check the entire corner count. An
+unavailable render UV is noted in the scene and supplied as zero.
+A missing named UV is also reported in the per-material audit.
 
 The additional features live in the evaluated Blender exporter and on
 prepared Metal. Rebuild the production example and recapture. The original
@@ -61,7 +65,9 @@ do not consume these programs.
   Apply the Cycles hemisphere check and Smith G1 bump visibility to the
   evaluated radiance for both direct and indirect diffuse paths. The
   exporter stores an explicit disabled material switch as
-  `node_graph.bump_map_correction=false`. Missing means enabled, including
+  `node_graph.bump_map_correction=false`. This disables both diffuse
+  smoothing and specular reflection normal repair in the graph closures.
+  The hemisphere rejection remains. Missing means enabled, including
   old snapshots. The reader uses the inverse-transpose padding in
   `g[8].w` so the vertex and node strides do not change. Fibers, subsurface
   exits and fixed materials have no correction frame. The unperturbed

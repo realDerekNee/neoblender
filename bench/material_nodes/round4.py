@@ -84,6 +84,10 @@ def failure(d, fallback):
                 "current: command not found" in s or "syntax error near unexpected token" in s
             ) and "Blender quit" not in s:
                 return "排队脚本更新期间中止，待重跑"
+            if "Corrupt .blend file" in s:
+                return "Blender 拒绝读取损坏的 .blend 文件"
+            if "insufficient space for geometry" in s:
+                return "临时空间不足，几何导出停止"
             if "Big Endian version of Blender" in s:
                 return "旧版大端格式，Blender 5 无法读取"
             if "only compatible with" in s or "requires at least Blender" in s:
@@ -382,6 +386,11 @@ def gallery(out):
                     "nodes": reason,
                     "spp": "",
                     "ratio": "",
+                    "ratio_42": "",
+                    "ratio_83": "",
+                    "energy_pct": "",
+                    "channel_pct": "",
+                    "local_diagnostic": "",
                     "status": "待运行",
                     "extra_files": max(0, len(info.get("candidates", [])) - len(files)),
                 }
@@ -395,11 +404,20 @@ def gallery(out):
                         reason = "Metal 全黑，有效参考图" + (" / " + reason if reason else "，成因未确认")
                         row["nodes"] = reason
                     row.update(
-                        spp=r["spp"], ratio=r["ratio"], status="图像过线" if r["passed"] else "图像未过"
+                        spp=r["spp"],
+                        ratio=r["ratio"],
+                        ratio_42=r["ratio_42"],
+                        ratio_83=r["ratio_83"],
+                        energy_pct=r["energy_pct"],
+                        channel_pct=r["channel_pct"],
+                        local_diagnostic=r["local_diagnostic"],
+                        status="图像过线" if r["passed"] else "图像未过",
                     )
                     r["limitations"] = reason or (
                         "无记录回退，场景级成因未确认" if not r["passed"] else "受测场景"
                     )
+                    if not r["passed"] and not row["nodes"]:
+                        row["nodes"] = r["limitations"]
                     rows.append((r, v))
                 elif info or i in PRIMARY:
                     e = f.get("error_message") or info.get("error_message", "")
@@ -408,7 +426,10 @@ def gallery(out):
                     elif info.get("inventory") and inventory:
                         row.update(status="已预检，未渲染")
                     else:
-                        row.update(status=failure(d, e))
+                        state = failure(d, e)
+                        if info.get("inventory") and state == "参考渲染超时":
+                            state = "预检超时"
+                        row.update(status=state)
                 if (d / "inventory.json").is_file() or i in PRIMARY:
                     pack(archive, name, d)
                 summary.append(row)
@@ -427,7 +448,7 @@ def gallery(out):
     md = [
         "# Blender 官方文件逐项审计",
         "",
-        "数字编号对应 download.blender.org 下载清单。预检仅读取默认场景、相机、对象和顶层节点，不计为图像验证。一个归档可能有多个入口。未参与测试的附加文件数列在 CSV 的 extra_files 列。带有近似、回退或缺失素材的场景即使图像过线，也不能证明节点完整支持。节点列来自导出日志，不表示已单独确定画面差值的原因。",
+        "数字编号对应 download.blender.org 下载清单。列出的误差比取两侧 RMSE 比值中的较大值。图像判定同时检查均值和各通道，详见 demo-scores.csv。预检仅读取默认场景、相机、对象和顶层节点，不计为图像验证。一个归档可能有多个入口。未参与测试的附加文件数列在 CSV 的 extra_files 列。带有近似、回退或缺失素材的场景即使图像过线，也不能证明节点完整支持。节点列来自导出日志，不表示已单独确定画面差值的原因。",
         "",
         "|编号|文件|状态|spp|误差比|材质 / 近似 / 回退|已识别限制|",
         "|---|---|---|---:|---:|---:|---|",
@@ -435,6 +456,8 @@ def gallery(out):
     for r in summary:
         filename = r["url"].rsplit("/", 1)[-1]
         short = r["name"] if r["id"] in PRIMARY else filename
+        if "." in r["name"] and r["file"]:
+            short = r["name"] + " " + Path(r["file"]).name.replace("|", "/").replace("]", "")
         md.append(
             "|{id}|[{title}]({url})|{state}|{spp}|{value}|{materials} / {approximations} / {fallback}|{issues}|".format(
                 **r,

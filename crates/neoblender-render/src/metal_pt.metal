@@ -1052,7 +1052,6 @@ inline float4 legacy_hair_eval(thread const Lobe &l,float3 wi,float3 wo,bool sam
         azimuth=.25f*cos(.5f*phi/width)/width;
     }else{
         float p=PI_F-phi;
-        if(!sampled && p>.5f*PI_F)return 0.f;
         azimuth=width/(2.f*atan(.5f*PI_F/width)*(p*p+width*width));
     }
     float incoming=asin(a);

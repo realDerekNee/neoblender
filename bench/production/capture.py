@@ -17,7 +17,7 @@ from mathutils import Vector
 here = Path(__file__).resolve().parent
 sys.path[:0] = [str(here), str(here.parents[1] / "interop/web")]
 import portal
-from node_graph import bind_instance, Unsupported
+from node_graph import bind_instance, corner_uv, Unsupported
 import displacement
 from config import out, r, sc
 from materials import (
@@ -232,7 +232,9 @@ def geometry(f, o, m, mesh, shared=None, attributes=None, rand=0.0):
         corners = data(mesh.loops, "vertex_index", 1, np.int32).ravel()
         normals = data(mesh.corner_normals, "vector", 3)
         uv = next((a for a in mesh.uv_layers if a.active_render), mesh.uv_layers.active)
-        tex = data(uv.data, "uv", 2) if uv else None
+        tex = corner_uv(uv, len(corners), data)
+        if uv is not None and tex is None:
+            notes.append([o.name, "unavailable render UV", uv.name])
         ix = data(tri, "loops", 3, np.int32)
         ids = data(tri, "material_index", 1, np.int32).ravel()
         slots = np.unique(ids)
@@ -273,8 +275,9 @@ def geometry(f, o, m, mesh, shared=None, attributes=None, rand=0.0):
             name = materials.table[key]["node_graph"].get("uv_name")
             if name:
                 layer = mesh.uv_layers.get(name)
-                if layer:
-                    corners3[:, :, 6:] = data(layer.data, "uv", 2)[selected]
+                values = corner_uv(layer, len(corners), data)
+                if values is not None:
+                    corners3[:, :, 6:] = values[selected]
                 else:
                     corners3[:, :, 6:] = 0
                     materials.audit[key]["approximations"].append("missing named UV " + name)

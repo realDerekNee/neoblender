@@ -891,6 +891,19 @@ def pointiness(points, normals, edges):
     return blurred[index]
 
 
+def corner_uv(layer, count, data):
+    if layer is None:
+        return None
+    # MeshUVLoopLayer.data can be empty on evaluated geometry. Read the
+    # corner-domain float2 attribute first and never broadcast a short array.
+    vectors = getattr(layer, "uv", None)
+    if vectors is not None and len(vectors) == count:
+        return data(vectors, "vector", 2)
+    if len(getattr(layer, "data", ())) == count:
+        return data(layer.data, "uv", 2)
+    return None
+
+
 def bind_instance(materials, key, o, mat, matrix, local, mesh, selected, corners, rand, out, data):
     """Bind object inputs after node compilation, preserving material sharing when possible."""
     desc = materials.table[key]

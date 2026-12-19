@@ -866,6 +866,10 @@ def world(w):
             panorama(w, "camera.hdr", 2048)
             camera["camera_panorama"] = True
             bg = source(bg.inputs[1])
+            # With no scattering branch the world is only visible to
+            # camera rays. It contributes no environment light.
+            if bg is None:
+                return dict(bg_color=[0.0] * 3, strength=1.0, **camera)
     if (
         bg.type == "BACKGROUND"
         and not bg.inputs[1].is_linked

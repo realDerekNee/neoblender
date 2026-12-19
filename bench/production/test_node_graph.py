@@ -6,7 +6,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 import numpy as np
-from node_graph import Compiler, Unsupported
+from node_graph import Compiler, Unsupported, corner_uv
 
 
 class TestNodeGraph(unittest.TestCase):
@@ -23,6 +23,16 @@ class TestNodeGraph(unittest.TestCase):
         self.assertNotEqual(a, self.graph.coord("UV", 2))
         self.assertEqual(self.graph.needs, {"UV"})
         self.assertEqual(self.graph.literal([1, 1, 1, 1]), self.graph.one)
+
+    def test_evaluated_uv_corner_count(self):
+        def read(coll, name, width):
+            return name, len(coll), width
+
+        layer = SimpleNamespace(uv=[0, 1, 2], data=[])
+        self.assertEqual(corner_uv(layer, 3, read), ("vector", 3, 2))
+        self.assertIsNone(corner_uv(layer, 4, read))
+        self.assertIsNone(corner_uv(None, 3, read))
+        self.assertEqual(corner_uv(SimpleNamespace(data=[0, 1, 2]), 3, read), ("uv", 3, 2))
 
     def test_hard_register_limit(self):
         for i in range(2, 64):

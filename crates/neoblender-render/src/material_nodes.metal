@@ -1015,7 +1015,10 @@ inline Closure node_surface(thread const Ctx &ctx, uint tri, float u, float v, f
             profile = medium;
         }
         float3 cn = is_zero(NODE_RGB(12)) ? q.n : safe_normalize(NODE_RGB(12));
-        cn = ensure_valid_specular_reflection(q.ng, wi, cn);
+        // Cycles also gates specular normal repair on the material's
+        // bump correction flag (closure/bsdf_util.h).
+        if (g[8].w >= 0.f)
+            cn = ensure_valid_specular_reflection(q.ng, wi, cn);
         if (NODE_F(13) > WEIGHT_CUTOFF) {
             float3 ltc = sheen_ltc(tab, dot(cn, wi), saturate(NODE_F(14)));
             if (ltc.x > 1.e-5f && ltc.z > 1.e-5f) {
@@ -1035,7 +1038,7 @@ inline Closure node_surface(thread const Ctx &ctx, uint tri, float u, float v, f
             w *= max(0.f, 1.f - coat * albedo) * mix(float3(1), pow(max(NODE_RGB(11), 0.f), float3(path)), coat);
         }
         cl.emission += w * NODE_RGB(23) * NODE_F(24);
-        float3 sn = ensure_valid_specular_reflection(q.ng, wi, n);
+        float3 sn = g[8].w < 0.f ? n : ensure_valid_specular_reflection(q.ng, wi, n);
         float mu = saturate(dot(wi, sn)), alpha = rough * rough, ax = max(blur, alpha);
         float4 axis = 0.f;
         float anis = clamp(NODE_F(18), -.99f, 1.f);

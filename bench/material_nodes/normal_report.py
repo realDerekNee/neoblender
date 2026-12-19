@@ -1,8 +1,8 @@
 """Report and archive the unchanged Normal Map fixture and controlled ablations."""
 
+import argparse
 import csv
 import json
-import sys
 from pathlib import Path
 
 import numpy as np
@@ -23,20 +23,20 @@ LABELS = {
 }
 
 
-def load(name):
+def load(name, after):
     d = ROOT / name
     ref = json.loads((d / "reference.json").read_text())
     assert ref["seeds"] == list(SEEDS) and ref["spp"] == 64
     images = {"cycles": np.stack([np.load(d / f"cycles{s}.npy", allow_pickle=False) for s in SEEDS])}
     metadata = {"cycles": ref}
-    for tag in ("before", "after"):
-        run = json.loads((d / (tag + ".json")).read_text())
+    for tag, prefix in (("before", "before"), ("after", after)):
+        run = json.loads((d / (prefix + ".json")).read_text())
         assert run["job"]["spp"] == 64 and run["result"]["device"] == "metal"
         assert run["result"]["seeds"] == [117 + 41 * i for i in range(len(SEEDS))]
         metadata[tag] = run["result"]
         planes = []
         for i in range(len(SEEDS)):
-            data = np.fromfile(d / f"{tag}-{i}.aov", dtype="<u4")
+            data = np.fromfile(d / f"{prefix}-{i}.aov", dtype="<u4")
             assert tuple(data[:2]) == (128, 128) and data.size == 2 + 128 * 128 * 9
             planes.append(data[2 : 2 + 128 * 128 * 3].view("<f4").reshape(128, 128, 3))
         images[tag] = np.stack(planes)
@@ -93,10 +93,10 @@ def diagram(out, images):
     im.save(out / "NormalMap.png")
 
 
-def main(out):
+def main(out, after="after"):
     archive, meta, rows = {}, {}, []
     for name in CASES:
-        data, meta[name] = load(name)
+        data, meta[name] = load(name, after)
         archive.update({name + "__" + k: v for k, v in data.items()})
         data = {k: v.astype(float) for k, v in data.items()}
         if name == "mapped":
@@ -121,6 +121,9 @@ def main(out):
                     **assess(ref[0], ref[1], v[0]),
                 )
             )
+    for tag in ("before", "after"):
+        assert len({r[tag]["binary_sha256"] for r in meta.values()}) == 1
+    failed = "、".join(LABELS[r["case"]] for r in rows[1::2] if not r["passed"]) or "无"
     np.savez_compressed(out / "normal-linear.npz", **archive)
     (out / "normal-runs.json").write_text(json.dumps(meta, indent=2))
     with (out / "normal-measures.csv").open("w", newline="") as f:
@@ -150,7 +153,7 @@ def main(out):
         )
     lines += [
         "",
-        "法线编码为 0.5 × XYZ + 0.5，接入发光颜色以隔离材质照明。该输出和零强度对照均无超过 6% 的分块。只留环境光时，红块虽已恢复，全图 RMSE 仍未过。关闭校正的两组 Principled 测试也未过，尖锐高光、半球处理等仍需单独验证。这些额外消融只用于归因，不计入原 89 项。",
+        f"法线编码为 0.5 × XYZ + 0.5，接入发光颜色以隔离材质照明。该输出和零强度对照均无超过 6% 的分块。修正后仍未过主判据的对照为 {failed}。这些额外消融只用于归因，不计入原 89 项。",
         "",
         "Cycles 种子为 42、83、149、211、307、433、547、641。Metal 种子为 117、158、199、240、281、322、363、404。每一项使用相同相机和采样预算。关闭降噪和自适应。",
         "",
@@ -160,4 +163,8 @@ def main(out):
 
 
 if __name__ == "__main__":
-    main(Path(sys.argv[1]))
+    parser = argparse.ArgumentParser()
+    parser.add_argument("output", type=Path)
+    parser.add_argument("--after", default="after", choices=("after", "switch"))
+    args = parser.parse_args()
+    main(args.output, args.after)
