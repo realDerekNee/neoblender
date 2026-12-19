@@ -1383,12 +1383,12 @@ fn load_precompiled_library(dev: &ProtocolObject<dyn MTLDevice>) -> Option<Retai
     dev.newLibraryWithURL_error(&url).ok()
 }
 
-fn init() -> Result<Gpu, String> {
+fn init(nodes:bool) -> Result<Gpu, String> {
     let dev = system_default_device().ok_or("no Metal device")?;
     if !dev.supportsRaytracing() {
         return Err(format!("{} has no ray-tracing support", dev.name()));
     }
-    let lib = if let Some(lib) = load_precompiled_library(&dev) {
+    let lib = if let Some(lib) = (!nodes).then(||load_precompiled_library(&dev)).flatten() {
         lib
     } else {
         let opts = MTLCompileOptions::new();
@@ -1398,7 +1398,12 @@ fn init() -> Result<Gpu, String> {
         } else {
             opts.setMathMode(MTLMathMode::Fast);
         }
-        dev.newLibraryWithSource_options_error(&NSString::from_str(SRC), Some(&opts))
+        let expanded;
+        let src=if nodes {
+            expanded=format!("#define NB_NODES 1\n{}",SRC.replace("// NB_NODE_LIBRARY",include_str!("material_nodes.metal")));
+            expanded.as_str()
+        } else {SRC};
+        dev.newLibraryWithSource_options_error(&NSString::from_str(src), Some(&opts))
             .map_err(|e| format!("Metal compile failed: {}", e.localizedDescription()))?
     };
     let queue = dev.newCommandQueue().ok_or("no command queue")?;
@@ -1744,7 +1749,7 @@ fn needs_ideal_guides(mats: &[MatG]) -> bool {
 
 fn gpu() -> Result<&'static Gpu, String> {
     static G: OnceLock<Result<Gpu, String>> = OnceLock::new();
-    G.get_or_init(init).as_ref().map_err(|e| e.clone())
+    G.get_or_init(||init(false)).as_ref().map_err(|e| e.clone())
 }
 
 /// Apply the optional residual filter after OIDN. Keep the denoised
@@ -2099,6 +2104,8 @@ pub(crate) struct StillBuffers {
     pub(crate) sheen: Vec<(usize, [f32; 5])>,
     pub(crate) spec_levels: std::collections::BTreeMap<usize, crate::textures::LoadedMap>,
     pub(crate) filtered: Vec<(usize, f32)>,
+    pub(crate) node_images:crate::material_nodes::Atlas,
+    pub(crate) nodes: Vec<(usize,crate::material_nodes::Program)>,
     pub(crate) voronoi: Vec<(usize, [[f32; 4]; 6])>,
     pub(crate) card_visibility: Vec<u32>,
     pub(crate) translucent: Vec<(usize, [f32; 4])>,
@@ -2200,7 +2207,11 @@ fn render_attempt(
         }
     };
     let tp = std::time::Instant::now();
-    let g = gpu()?;
+    let nodes=still.as_ref().is_some_and(|s|!s.nodes.is_empty());
+    let g=if nodes {
+        static NODE_GPU: OnceLock<Result<Gpu,String>>=OnceLock::new();
+        NODE_GPU.get_or_init(||init(true)).as_ref().map_err(|e|e.clone())?
+    } else {gpu()?};
     lap("metal init", tp);
     let tp = std::time::Instant::now();
     let dev = &*g.dev;
@@ -2276,6 +2287,17 @@ fn render_attempt(
     // Append two records after the existing transforms. They participate in
     // shading_key, so moving the texture does not invalidate the geometry.
     if let Some(state) = &still {
+        let atlas_start=objinv.len()+state.nodes.iter().map(|(_,p)|p.rows.len()).sum::<usize>();
+        for (index,program) in &state.nodes {
+            if atlas_start>=1<<24 {return Err("node offset overflow".into())}
+            let m=&mut mats[*index];
+            m.flags|=4096 | (u32::from(program.transparent)<<13);
+            m.pscale=objinv.len() as f32;
+            let start=objinv.len();
+            objinv.extend_from_slice(&program.rows);
+            objinv[start+7][2]=(atlas_start-start) as f32;
+        }
+        objinv.extend_from_slice(&state.node_images.rows);
         for &(index, rows) in &state.voronoi {
             let slot = u32::try_from(objinv.len() / 3).map_err(|_| "too many transforms")?;
             if slot >= 1 << 24 {
@@ -2379,7 +2401,7 @@ fn render_attempt(
         .iter()
         .zip(&mats)
         .map(|(mi, m)| {
-            u8::from(mi.transparency > 0. || mi.maps.as_ref().is_some_and(|a| a.has_alpha()))
+            u8::from(m.flags&8192!=0 || mi.transparency > 0. || mi.maps.as_ref().is_some_and(|a| a.has_alpha()))
                 | (u8::from(m.p1[2] > 1e-5) << 1)
         })
         .collect();
@@ -2815,7 +2837,7 @@ fn render_attempt(
         ];
     }
     let has_volume = ctx.fog_density > 0.0 && ctx.fog_color.iter().copied().fold(0.0f32, f32::max) > 1e-6;
-    let textured = still.as_ref().is_some_and(|s| !s.spec_levels.is_empty())
+    let textured = nodes || still.as_ref().is_some_and(|s| !s.spec_levels.is_empty())
         || ctx.mats.iter().any(|m| m.maps.is_some())
         || ctx.camera_background_map.is_some()
         || ctx.raster_fog.is_some();

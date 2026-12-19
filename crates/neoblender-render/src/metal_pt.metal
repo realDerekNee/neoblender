@@ -780,11 +780,21 @@ inline float3 glass_energy_multiplier(device const float *tab, float alpha, floa
 #define L_DIFFUSE 0u
 #define L_GLOSSY 1u
 #define L_TRANSMIT 2u
+#ifdef NB_NODES
+#define MAX_LOBES 8
+#else
 #define MAX_LOBES 5
+#endif
 #define GUIDE_ROUGHNESS 0.075f
 
 // tint: metal F0 (Schlick base) or glass transmission tint; unused by the other lobes.
-struct Lobe { uint kind; float alpha; float eta; float sw; float3 n; float3 tint; float3 weight; };
+struct Lobe { uint kind; float alpha; float eta; float sw; float3 n; float3 tint; float3 weight;
+#ifdef NB_NODES
+    float4 axis = float4(0);
+    float2 film = float2(0);
+    float3 spec = float3(1);
+#endif
+};
 struct Closure { Lobe lobes[MAX_LOBES]; uint n; float sw_sum; float3 emission; float3 ng; };
 // Denoiser-guide accumulation (Cycles: diffuse-ish lobes' albedo, specular chains pass through).
 struct Aov { float3 diff_alb; float3 spec_alb; float3 nsum; float sum_w; float nonspec_w; };
@@ -1012,6 +1022,10 @@ inline float3 fiber_sample(thread const Lobe &l,float3 wi,float4 u, thread uint 
     return z*l.n+sqrt(max(0.f,1.f-z*z))*(f.a*cos(phi)+f.b*sin(phi));
 }
 
+#ifdef NB_NODES
+// NB_NODE_LIBRARY
+#endif
+
 // returns f*cos in xyz, pdf in w
 inline float4 eval_lobe(thread const Lobe &l, float3 wi, float3 wo, bool geo_trans) {
     float3 n = l.n;
@@ -1063,12 +1077,19 @@ inline float4 eval_lobe(thread const Lobe &l, float3 wi, float3 wo, bool geo_tra
             float s = pow(1.0f - chi, 5.0f);
             f = l.eta<0.f ? l.tint : mix(l.tint, float3(1.0f), s);
         } else {
+#ifdef NB_NODES
+            f = node_spec(chi,l.eta,l.spec,l.film);
+#else
             f = float3(fresnel_dielectric(chi, l.eta).x);
+#endif
         }
         float alpha = ggx_alpha(l.alpha);
         float a2 = alpha * alpha;
         float d = ggx_d_at(n, h, a2);
         float li = ggx_lambda(cni, a2), lo = ggx_lambda(cno, a2);
+#ifdef NB_NODES
+        node_ggx(l,h,wi,wo,d,li,lo);
+#endif
         float common = d / cni * 0.25f;
         float pdf = common / (1.0f + li);
         float g = common / (1.0f + li + lo);
@@ -1090,11 +1111,21 @@ inline float4 eval_lobe(thread const Lobe &l, float3 wi, float3 wo, bool geo_tra
     float fr = fresnel_dielectric(fabs(chi), eta).x;
     float3 refl = float3(fr);
     float3 tr = l.tint * (1.0f - fr);
+#ifdef NB_NODES
+    if(l.spec.x<0.f){refl=0.f;tr=l.tint;}
+    else {
+        float3 f=l.film.x>.1f?node_film(abs(chi),eta,l.film):float3(fr);
+        refl=f*l.spec;tr=l.tint*(1.f-f);
+    }
+#endif
     float pr = avg3(refl) / max(avg3(refl) + avg3(tr), 1e-12f);
     float alpha = ggx_alpha(l.alpha);
     float a2 = alpha * alpha;
     float d = ggx_d_at(n, h, a2);
     float li = ggx_lambda(cni, a2), lo = ggx_lambda(cno, a2);
+#ifdef NB_NODES
+        node_ggx(l,h,wi,wo,d,li,lo);
+#endif
     float common = d / cni * (is_trans ? (eta / hl) * (eta / hl) * fabs(chi * cho) : 0.25f);
     float lobe_pdf = is_trans ? 1.0f - pr : pr;
     float pdf = common * lobe_pdf / (1.0f + li);
@@ -1192,9 +1223,15 @@ inline bool sample_closure(thread const Closure &c, float3 wi, float4 u, float3 
         }
         label = L_DIFFUSE;
     } else {
+#ifdef NB_NODES
+        if(l.axis.w>0.f){t=l.axis.xyz;b=cross(l.n,t);}
+#endif
         float3 wil = to_local(wi, t, b, l.n);
         if (wil.z <= 0.0f) return false;
         float3 hl = sample_vndf(wil, ggx_alpha(l.alpha), u.y, u.z);
+#ifdef NB_NODES
+        if(l.axis.w>0.f)hl=node_vndf(wil,max(float2(l.alpha,l.axis.w),float2(1.e-5f)),u.yz);
+#endif
         float3 h = to_world(hl, t, b, l.n);
         float chi = dot(wi, h);
         if (chi <= 0.0f) return false;
@@ -1202,6 +1239,13 @@ inline bool sample_closure(thread const Closure &c, float3 wi, float4 u, float3 
             float2 fc = fresnel_dielectric(chi, l.eta);
             float refl = fc.x;
             float tr = avg3(l.tint * (1.0f - fc.x));
+#ifdef NB_NODES
+            if(l.spec.x<0.f){if(fc.y<=0.f)return false;refl=0.f;tr=avg3(l.tint);}
+            else{
+                float3 reflectance=l.film.x>.1f?node_film(chi,l.eta,l.film):float3(fc.x);
+                refl=avg3(l.spec*reflectance);tr=avg3(l.tint*(1.f-reflectance));
+            }
+#endif
             float pr = refl / max(refl + tr, 1e-12f);
             if (u.w < pr) {
                 wo = h * (2.0f * chi) - wi;
@@ -1773,6 +1817,10 @@ inline bool sample_emitter(thread const Ctx &c, float3 p, float4 u, uint idx, fl
         if (FC_HAS_TEXTURE) {
             TexMatG tm=c.texmats[c.tris[ml.tri].mat];
             out.le *= sample_map(c,tm.ids0.w,ml.tri,a,b).xyz;
+#ifdef NB_NODES
+            if(c.mats[c.tris[ml.tri].mat].flags&4096u)
+                out.le=node_radiance_or_pass(c,ml.tri,a,b,-dir,false);
+#endif
         }
         return true;
     }
@@ -2213,7 +2261,14 @@ inline HitG beauty_hit(thread const Accels &A, thread const Ctx &c, float3 o, fl
 // Only alpha transparency lets light through (glass blocks shadow rays, like Cycles).
 // Opaque blockers use `so` (offset from surface); transparent surfaces trace from `p - d*1e-6` skipping
 // `skip_tri` so coplanar glass resting on opaque geometry still attenuates shadows cleanly.
-inline float shadow_tr(thread const Accels &A, thread const Ctx &c, float3 p, float3 so, float3 d, float tmax, uint skip_tri, uint max_crossings) {
+#ifdef NB_NODES
+typedef float3 ShadowWeight;
+inline float shadow_max(float3 v){return maxc(v);}
+#else
+typedef float ShadowWeight;
+inline float shadow_max(float v){return v;}
+#endif
+inline ShadowWeight shadow_tr(thread const Accels &A, thread const Ctx &c, float3 p, float3 so, float3 d, float tmax, uint skip_tri, uint max_crossings) {
     if (finite_sky(c) && sky_distance(c,p,d,4u)<tmax) return 0.f;
     if (c.P->curves.x) {
         intersector<curve_data> it;
@@ -2242,7 +2297,7 @@ inline float shadow_tr(thread const Accels &A, thread const Ctx &c, float3 p, fl
     ip.accept_any_intersection(true);
     intersection_query<triangle_data> q;
     q.reset(rt, A.transp, ip);
-    float trans = 1.0f;
+    ShadowWeight trans = 1.0f;
     uint crossings = 0;
     while (q.next()) {
         if (q.get_candidate_intersection_type() == intersection_type::triangle) {
@@ -2250,10 +2305,14 @@ inline float shadow_tr(thread const Accels &A, thread const Ctx &c, float3 p, fl
             if (tri == skip_tri) continue;
             float2 uv=q.get_candidate_triangle_barycentric_coord();
             if ((c.mats[c.tris[tri].mat].flags & 16u) != 0u) continue;
-            float pass = texture_alpha(c,tri,uv.x,uv.y);
+            ShadowWeight pass = texture_alpha(c,tri,uv.x,uv.y);
+#ifdef NB_NODES
+            if(FC_HAS_TEXTURE && (c.mats[c.tris[tri].mat].flags&8192u))
+                pass=node_radiance_or_pass(c,tri,uv.x,uv.y,-d,true);
+#endif
             trans *= pass;
             crossings += 1;
-            if (pass <= 0.0f || crossings > max_crossings || trans < 1e-4f) {
+            if (shadow_max(pass) <= 0.0f || crossings > max_crossings || shadow_max(trans) < 1e-4f) {
                 q.abort();
                 return 0.0f;
             }
@@ -2921,8 +2980,8 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
                             float3 tr_med = exp(-sigma_t * ls.dist);
                             if (maxc(tr_med) > 1e-6f) {
                                 float tmax = ls.dist * (1.0f - 1e-4f);
-                                float vis = shadow_tr(accel, c, pv, pv, ls.dir, tmax, 0xffffffffu, MAX_TRANSPARENT-st.n_transp);
-                                if (vis > 0.0f) {
+                                ShadowWeight vis = shadow_tr(accel, c, pv, pv, ls.dir, tmax, 0xffffffffu, MAX_TRANSPARENT-st.n_transp);
+                                if (shadow_max(vis) > 0.0f) {
                                     float ph = hg_phase(dot(d, ls.dir), P.fog_anisotropy);
                                     accumulate(c, ls.group, st.L, st.tp * vol_w * tr_med * ls.le * (ph * vis / ls.pdf), int(st.bounce));
                                 }
@@ -2995,8 +3054,21 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
         if (FC_HAS_TRANSPARENT) {
             bool skip_pane = (m.flags & 16u) && !st.camera_ray && !st.glossy_ray;
             float transparency = skip_pane ? 1.f : texture_alpha(c,h.tri,h.u,h.v);
+#ifdef NB_NODES
+            float3 pass=float3(transparency);
+            if(FC_HAS_TEXTURE && (m.flags&8192u) && !skip_pane){
+                pass=node_radiance_or_pass(c,h.tri,h.u,h.v,wi,true);
+                transparency=saturate(avg3(pass));
+                // Preserve an interacting proposal for additive shader branches.
+                if(transparency==1.f && c.objinv[uint(m.pscale)+11u].y>1.f)transparency=.95f;
+            }
+#endif
             if (transparency > 0.0f) {
                 float ua = next1(s);
+#ifdef NB_NODES
+                if((m.flags&8192u) && !skip_pane)
+                    st.tp*=ua<transparency?pass/transparency:float3(1.f/max(1.f-transparency,1.e-7f));
+#endif
                 if (ua < transparency) {
                     st.n_transp += 1;
                     if (st.n_transp > MAX_TRANSPARENT) return false;
@@ -3089,7 +3161,13 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
             float angle = TAU_F * fract(phase + float(s.sample_index)*.618033989f);
             sheen_n = n*m.pscale + (t*cos(angle)+b*sin(angle))*sqrt(max(0.f,1.f-m.pscale*m.pscale));
         }
-        Closure cl = build_closure(m, c.tab, base, rough, coat_roughness, surface_ior, n, ng, wi, backfacing, blur, st.aov_open, aov, metal, emission, unlit, sheen_n);
+        Closure cl;
+#ifdef NB_NODES
+        if(FC_HAS_TEXTURE && (m.flags&4096u))
+            cl=node_surface(c,h.tri,h.u,h.v,wi,blur,st.aov_open,aov,base,rough,surface_ior,n);
+        else
+#endif
+        cl = build_closure(m, c.tab, base, rough, coat_roughness, surface_ior, n, ng, wi, backfacing, blur, st.aov_open, aov, metal, emission, unlit, sheen_n);
 
         if (fiber) {
             float random=1.f + m.color2.y * (2.f*to_unit(hash_u32(seg/(P.curves.x-1u)))-1.f);
@@ -3236,8 +3314,8 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
                         float tmax = isfinite(ls.dist) ? ls.dist * (1.0f - 1e-4f) : INFINITY;
                         float3 tr_med = has_vol ? (isfinite(ls.dist) ? exp(-sigma_t * ls.dist) : float3(0.0f)) : float3(1.0f);
                         if (maxc(tr_med) > 1e-6f) {
-                            float vis = shadow_tr(accel, c, p, so, ls.dir, tmax, h.tri, MAX_TRANSPARENT-st.n_transp);
-                            if (vis > 0.0f) {
+                            ShadowWeight vis = shadow_tr(accel, c, p, so, ls.dir, tmax, h.tri, MAX_TRANSPARENT-st.n_transp);
+                            if (shadow_max(vis) > 0.0f) {
                                 float w = ls.mis && !direct_only ? power_heuristic(ls.pdf, fe.w) : 1.0f;
                                 accumulate(c, ls.group, st.L, st.tp * tr_med * fe.xyz * ls.le * (vis * w / ls.pdf), int(st.bounce), paired_nee ? .5f : 1.f);
                             }
@@ -4929,9 +5007,9 @@ kernel void wf_shadow(primitive_acceleration_structure accel [[buffer(0)]],
     uint skip_tri = (FC_HAS_TRANSPARENT || (FC_SOURCE_QUERY && P.precise_hit)) ? as_type<uint>(shadows_p[tid].w) : 0xffffffffu;
     // A shadow ray inherits the transparent bounce count of its parent path.
     uint counts = as_type<uint>(sh.c_bclamp.w);
-    float vis = shadow_tr(A, c, sp, sh.so_tmax.xyz, sh.d_pid.xyz, sh.so_tmax.w, skip_tri,
+    ShadowWeight vis = shadow_tr(A, c, sp, sh.so_tmax.xyz, sh.d_pid.xyz, sh.so_tmax.w, skip_tri,
                           MAX_TRANSPARENT - min(counts >> 8, MAX_TRANSPARENT));
-    if (vis > 0.0f) {
+    if (shadow_max(vis) > 0.0f) {
         uint pid = as_type<uint>(sh.d_pid.w);
         float3 cc = sh.c_bclamp.xyz * vis;
         if (isfinite(cc.x) && isfinite(cc.y) && isfinite(cc.z)) {

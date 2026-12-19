@@ -3,6 +3,8 @@ No camera-space shading, irradiance, shadow or beauty pass enters this conversio
 """
 
 import math
+import os
+import node_graph
 import time
 
 import bpy
@@ -205,6 +207,8 @@ class Materials:
     def __init__(self):
         self.table = {}
         self.tiles = []
+        self.node_images = {}
+        self.attr_count = 0
         self.specular_tiles = []
         self.overlays = {}
         self.instance_tiles = {}
@@ -300,6 +304,17 @@ class Materials:
         if not n:
             issues.append("viewport fallback")
             return key
+        if os.environ.get("NB_MATERIAL_NODES","1") != "0" and n.type!="BSDF_HAIR_PRINCIPLED":
+            if node_graph.fixed_surface(n):
+                self.audit[key]["path"]="fixed"
+            else:
+                compiler=node_graph.Compiler(out,self.node_images)
+                try:
+                    self.table[key]=compiler.compile(n,mat)
+                    self.audit[key].update(path="nodes",approximations=compiler.issues)
+                    return key
+                except node_graph.Unsupported as e:
+                    self.audit[key].update(path="fallback", reason=str(e))
         translucent = None
         if n.type == "MIX_SHADER" and not n.inputs[0].is_linked:
             first, second = (source(n.inputs[i]) for i in (1, 2))

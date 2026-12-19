@@ -15,6 +15,7 @@ from mathutils import Vector
 here = Path(__file__).resolve().parent
 sys.path[:0] = [str(here), str(here.parents[1] / "interop/web")]
 import portal
+from node_graph import bind_instance
 from config import out, r, sc
 from materials import (
     Materials,
@@ -173,7 +174,7 @@ def lamp(o, m):
     lights.append(dict(id=str(len(lights)) + o.name, kind=k, energy=power, color=rgb))
 
 
-def emit(f, mat, arr, matrix, pane=False, overlay_key=None):
+def emit(f, mat, arr, matrix, pane=False, overlay_key=None, node_key=None):
     if not arr.size:
         return
     if not np.isfinite(arr).all():
@@ -182,7 +183,7 @@ def emit(f, mat, arr, matrix, pane=False, overlay_key=None):
     result["triangles"] += n
     if result["triangles"] > 6000000:
         raise RuntimeError("shared machine triangle budget exceeded")
-    key = overlay_key or materials.lookup(mat)
+    key = overlay_key or node_key or materials.lookup(mat)
     # An object-coordinate field follows each instance even when its material is shared.
     if "voronoi" in materials.table[key]:
         inv = np.linalg.inv(matrix)[:3].tolist()
@@ -242,7 +243,10 @@ def geometry(f, o, m, mesh, shared=None, attributes=None, rand=0.0):
         mat = o.material_slots[int(slot)].material if slot < len(o.material_slots) else None
         selected = ix if len(slots) == 1 else ix[ids == slot]
         corners3 = np.take(v, selected, axis=0)
-        plane = gradient_coords(mat, local) if len(tri) <= 16 else None
+        key = materials.lookup(mat)
+        if "node_graph" in materials.table[key]:
+            key = bind_instance(materials,key,o,matrix,local,mesh,selected,corners,rand,out,data)
+        plane = gradient_coords(mat, local) if len(tri) <= 16 and "node_graph" not in materials.table[key] else None
         if plane is not None:
             materials.planes[mat.name_full] = plane
             lo, hi = plane
@@ -268,7 +272,7 @@ def geometry(f, o, m, mesh, shared=None, attributes=None, rand=0.0):
                         shift = (2 * rgb[selected, 0] - 1) * amount
                         shift.astype("<f4", copy=False).tofile(attributes)
                         result["corner_overlay"] = True
-        emit(f, mat, corners3, matrix, pane, variant)
+        emit(f, mat, corners3, matrix, pane, variant, key)
 
 
 def curves(o, m):
@@ -447,6 +451,8 @@ atlas_side = materials.bake(source_scene=sc)
 after_tiles = time.perf_counter()
 (out / "dependencies.json").write_text(json.dumps(dependencies))
 result["tiles"] = len(materials.tiles)
+result["node_images"] = len(materials.node_images)
+result["node_attributes"] = materials.attr_count
 (out / "scene.json").write_text(json.dumps(result, indent=2))
 (out / "audit.json").write_text(json.dumps(materials.audit, indent=2))
 print(
