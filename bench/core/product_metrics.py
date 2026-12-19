@@ -67,7 +67,13 @@ def audit(d):
 def profile(d):
     out = []
     rect = d.name == "round39"
+    vector = d.name == "round50"
     variants = ("local", "rect") if rect else ("packed", "fixed")
+    if vector:
+        variants = ("scalar", "vector")
+        prev = json.loads((d.parent / "round49/recipe.json").read_text())
+        new = json.loads((d / "recipe.json").read_text())
+        assert prev["binary"] == "v48" and new == {**prev, "binary": "v50"}
     if rect:
         prev = json.loads((d.parent / "round38/recipe.json").read_text())
         new = json.loads((d / "recipe.json").read_text())
@@ -92,8 +98,9 @@ def profile(d):
             if name == variants[0]:
                 other = img
             delta = abs(img - other) * 255
-            if rect:
-                folder = d if name == "rect" else d.parent / "round38"
+            if rect or vector:
+                other_dir = "round49" if vector else "round38"
+                folder = d if name == variants[1] else d.parent / other_dir
                 full = np.stack(
                     [
                         pixels(
@@ -224,6 +231,6 @@ if __name__ == "__main__":
     for stage in sys.argv[2:]:
         d = root / stage
         audit(d)
-        if stage in ("round22", "round39"):
+        if stage in ("round22", "round39", "round50"):
             profile(d)
         allocation(d)

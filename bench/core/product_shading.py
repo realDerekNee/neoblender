@@ -41,17 +41,21 @@ def measure(scene, name, fixed, profile=False):
         )
 
 
-def rect_profiles():
+def paired_profiles(vector=False):
     """Alternate the order. The production comparison uses independent full renders."""
-    stage = "round39"
+    stage = "round50" if vector else "round39"
     for i, scene in enumerate(scenes):
         for choice in (0, 1) if i % 2 == 0 else (1, 0):
             label = "pass_rect" if choice else "pass_local"
+            version = "v39"
+            if vector:
+                label = "pass_vector" if choice else "pass_scalar"
+                version = "v50" if choice else "v48"
             if (root / stage / f"{scene}_{label}.jsonl").exists():
                 continue
             render(
                 stage,
-                "v39",
+                version,
                 scene,
                 label,
                 8,
@@ -61,13 +65,13 @@ def rect_profiles():
                 raw=True,
                 NB_CORE_LOBES=1,
                 NB_WAVEFRONT=1,
-                NB_CORE_RECT=choice,
+                NB_CORE_RECT=1 if vector else choice,
             )
 
 
 if __name__ == "__main__":
-    if sys.argv[2] == "rect":
-        rect_profiles()
+    if sys.argv[2] in ("rect", "vector"):
+        paired_profiles(sys.argv[2] == "vector")
     elif sys.argv[2] == "run":
         for profile in (False, True):
             for i, scene in enumerate(scenes):

@@ -44,7 +44,7 @@ class ProductChecks(unittest.TestCase):
             folder = base / f"round{stage}"
             if not (folder / "budget.csv").exists():
                 continue
-            controls = rows(26 if stage >= 26 else 13, "controls")
+            controls = rows(49 if stage >= 49 else (26 if stage >= 26 else 13), "controls")
             self.assertTrue(all(accepted(row) for row in controls))
             control = {(r["scene"], r["engine"]): float(r["ms"]) for r in controls}
             recipe = folder / "recipe.json"
