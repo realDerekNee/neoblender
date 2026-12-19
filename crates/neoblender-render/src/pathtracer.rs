@@ -2202,9 +2202,9 @@ fn sample_vol_distance(ctx: &Ctx, o: [f32; 3], d: [f32; 3], t_geo: f32, u0: f32,
     if let Some(b) = &ctx.fog_box {
         let (near, far) = volume::segment(b, o, d, t_geo)?;
         let t = near + u1 * (far - near);
-        let rho = volume::density(b, add(o, scale(d, t)));
+        let s = volume::source(b, sigma_t, add(o, scale(d, t)));
         let tr = volume::transmit(Some(b), sigma_t, o, d, t);
-        return Some((t, scale(mul(sigma_t, tr), rho * (far - near))));
+        return Some((t, scale(mul(s, tr), far - near)));
     }
     let d_guide = avg(sigma_t);
     if d_guide <= 1e-6 {
@@ -2847,8 +2847,8 @@ fn trace_path<const SPLIT: bool>(
         // Deterministic per-channel transmittance + 50/50 truncated-exp / equiangular MIS for single
         // scattering (`volume_bounces = 0`) eliminates Bernoulli coin-flip noise and 1/r^2 spot singularities.
         let sigma_t = scale(ctx.fog_color, ctx.fog_density);
-        let has_vol = maxc(sigma_t) > 1e-6;
         let medium = ctx.fog_box.as_ref();
+        let has_vol = maxc(sigma_t) > 1e-6 || medium.is_some_and(|b| b.liquid.is_some());
 
         // The volume direct estimator already includes directly visible emitters.
         if !camera_ray && mis_pdf >= 0. {
@@ -2907,7 +2907,7 @@ fn trace_path<const SPLIT: bool>(
                                     n_transp,
                                 );
                                 if vis > 0.0 {
-                                    let ph = hg_phase(dot(d, ls.dir), ctx.fog_anisotropy);
+                                    let ph = hg_phase(dot(d, ls.dir), volume::phase(medium, pv, ctx.fog_anisotropy));
                                     // Phase continuations suppress emitter hits already covered here.
                                     let c = scale(mul(mul(mul(tp, vol_w), tr_med), ls.le), ph * vis / ls.pdf);
                                     add_path_contribution::<SPLIT>(&mut out, split.branch, split, c, bounce as i32);

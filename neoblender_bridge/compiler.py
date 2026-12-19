@@ -937,13 +937,79 @@ def _build_capture_compositor(scene, env):
     out=nodes.new("NodeGroupOutput");links.new(image,out.inputs["Image"])
 
 
+def _plume_volume(scene, env, box):
+    """Use the exact cell-centered density samples of the native marcher."""
+    import hashlib
+    import openvdb
+    from pathlib import Path
+
+    grid_shape = (160, 104, 96)
+    density = np.asarray(box["voxels"], dtype=np.uint8)
+    data = density.reshape(grid_shape[::-1]).transpose(2, 1, 0)
+    folder = Path(os.environ.get("NB_VOLUME_CACHE", ".neoblender-volumes")).resolve()
+    folder.mkdir(parents=True, exist_ok=True)
+    key = hashlib.sha256(density.tobytes())
+    key.update(json.dumps([grid_shape, box["size"], box["center"]]).encode())
+    path = folder / (key.hexdigest() + ".vdb")
+    if not path.is_file():
+        grid = openvdb.FloatGrid()
+        grid.name = "density"
+        grid.gridClass = openvdb.GridClass.FOG_VOLUME
+        grid.copyFromArray(np.ascontiguousarray(data, dtype=np.float32) / 255.0)
+        step = np.asarray(box["size"]) / grid_shape
+        matrix = np.diag([*step, 1.0])
+        matrix[3, :3] = box["center"] - step * (np.asarray(grid_shape) - 1) * 0.5
+        grid.transform = openvdb.createLinearTransform(matrix=matrix.tolist())
+        staging = path.with_suffix(f".{os.getpid()}.vdb")
+        openvdb.write(str(staging), grids=[grid])
+        staging.replace(path)
+    volume = bpy.data.volumes.new("Advected smoke")
+    volume.filepath = str(path)
+    obj = bpy.data.objects.new("Advected smoke", volume)
+    scene.collection.objects.link(obj)
+    volume.grids.load()
+    if "density" not in volume.grids:
+        raise RuntimeError(f"Missing density in {path}")
+    mat = bpy.data.materials.new("Smoke")
+    volume.materials.append(mat)
+    tree = _ensure_node_tree(mat)
+    tree.nodes.clear()
+    vol = tree.nodes.new("ShaderNodeVolumeScatter")
+    vol.inputs["Color"].default_value = _rgba(env["fog_color"])
+    vol.inputs["Anisotropy"].default_value = env.get("fog_anisotropy", 0)
+    mul = tree.nodes.new("ShaderNodeMath")
+    mul.operation = "MULTIPLY"
+    mul.inputs[1].default_value = env["fog_density"]
+    info = tree.nodes.new("ShaderNodeVolumeInfo")
+    tree.links.new(info.outputs["Density"], mul.inputs[0])
+    tree.links.new(mul.outputs[0], vol.inputs["Density"])
+    out = tree.nodes.new("ShaderNodeOutputMaterial")
+    tree.links.new(vol.outputs["Volume"], out.inputs["Volume"])
+
+
 def _local_volume(scene, env, box):
     """Compile the bounded density field as a Cycles volume, without a surface."""
-    # Build a unit cube directly, avoiding selection/active-object side effects.
+    if box.get("voxels"):
+        return _plume_volume(scene, env, box)
     mesh = bpy.data.meshes.new("Fog domain")
     verts = [(x, y, z) for z in (-1, 1) for y in (-1, 1) for x in (-1, 1)]
-    mesh.from_pydata(verts, [], [(0, 2, 3, 1), (4, 5, 7, 6), (0, 1, 5, 4),
-                                (2, 6, 7, 3), (1, 3, 7, 5), (0, 4, 6, 2)])
+    faces = [(0, 2, 3, 1), (4, 5, 7, 6), (0, 1, 5, 4),
+             (2, 6, 7, 3), (1, 3, 7, 5), (0, 4, 6, 2)]
+    liquid = box.get("liquid")
+    if liquid:
+        # Hollow fog mesh with an inward-facing cavity. Glass remains a
+        # separate dielectric surface. No coincident internal fog partitions.
+        offset = 2 * (np.asarray(liquid["shell_center"]) - box["center"]) / box["size"]
+        scale = np.asarray(liquid["shell_size"]) / box["size"]
+        verts += [tuple(offset + scale * pt) for pt in verts]
+        faces += [tuple(i + 8 for i in reversed(face)) for face in faces]
+        sigma = max(liquid["scatter"])
+        color = [c / sigma if sigma else 0 for c in liquid["scatter"]]
+        _local_volume(scene, dict(fog_density=sigma, fog_color=color,
+                                  fog_anisotropy=liquid["g"]),
+                      dict(size=liquid["size"], center=liquid["center"],
+                           smoke_scale=0, absorb=liquid["absorb"]))
+    mesh.from_pydata(verts, [], faces)
     obj = bpy.data.objects.new("Fog domain", mesh)
     scene.collection.objects.link(obj)
     obj.location = box["center"]
@@ -961,6 +1027,15 @@ def _local_volume(scene, env, box):
     vol.inputs["Density"].default_value = density
     out = nodes.new("ShaderNodeOutputMaterial")
     tree.links.new(vol.outputs["Volume"], out.inputs["Volume"])
+    if box.get("absorb") and max(box["absorb"]) > 0:
+        absorb = nodes.new("ShaderNodeVolumeAbsorption")
+        strength = max(box["absorb"])
+        absorb.inputs["Density"].default_value = strength
+        absorb.inputs["Color"].default_value = _rgba([1 - v/strength for v in box["absorb"]])
+        add = nodes.new("ShaderNodeAddShader")
+        tree.links.new(vol.outputs["Volume"], add.inputs[0])
+        tree.links.new(absorb.outputs["Volume"], add.inputs[1])
+        tree.links.new(add.outputs[0], out.inputs["Volume"])
     freq = box["smoke_scale"]
     if freq <= 0:
         return
@@ -1041,7 +1116,7 @@ def _build_environment(scene: bpy.types.Scene, env: Dict[str, Any]) -> None:
 
     # Homogeneous world volume scattering (matches NeoBlender's volumetric path tracer)
     fog_density = float(env.get("fog_density", 0.0))
-    if fog_density > 0.0 and env.get("fog_box"):
+    if env.get("fog_box") and (fog_density > 0.0 or env["fog_box"].get("liquid")):
         _local_volume(scene, env, env["fog_box"])
     elif fog_density > 0.0:
         vol = nodes.new("ShaderNodeVolumeScatter")

@@ -6,10 +6,13 @@ use neoblender_ir::FogBox;
 type V = [f32; 3];
 
 pub(super) fn segment(b: &FogBox, o: V, d: V, end: f32) -> Option<(f32, f32)> {
+    bounds(b.center, b.size, o, d, end)
+}
+fn bounds(center: V, size: V, o: V, d: V, end: f32) -> Option<(f32, f32)> {
     let (mut lo, mut hi) = (0.0_f32, end);
     for i in 0..3 {
-        let q = b.center[i] - o[i];
-        let r = 0.5 * b.size[i];
+        let q = center[i] - o[i];
+        let r = 0.5 * size[i];
         if d[i].abs() < 1e-12 {
             if q.abs() > r {
                 return None;
@@ -24,9 +27,98 @@ pub(super) fn segment(b: &FogBox, o: V, d: V, end: f32) -> Option<(f32, f32)> {
     (hi > lo).then_some((lo, hi))
 }
 
+fn grid(b: &FogBox, p: V) -> f32 {
+    use neoblender_ir::FOG_GRID as N;
+    let f: V = std::array::from_fn(|i| {
+        (((p[i] - b.center[i]) / b.size[i] + 0.5) * N[i] as f32 - 0.5).clamp(0., N[i] as f32 - 1.)
+    });
+    let [x, y, z] = std::array::from_fn(|i| (f[i] as usize).min(N[i] - 2));
+    let mix = |a: f32, b: f32, t: f32| a + (b - a) * t;
+    let line = |j: usize, k: usize| {
+        let i = x + N[0] * (j + N[1] * k);
+        mix(b.voxels[i] as f32, b.voxels[i + 1] as f32, f[0] - x as f32)
+    };
+    let plane = |k| mix(line(y, k), line(y + 1, k), f[1] - y as f32);
+    mix(plane(z), plane(z + 1), f[2] - z as f32) / 255.
+}
+fn steps(b: &FogBox, length: f32) -> u32 {
+    if b.voxels.is_empty() {
+        return 16;
+    }
+    let cap = b.steps.clamp(4, 64);
+    ((length * cap as f32 / 4.).ceil() as u32).clamp(4, cap)
+}
+fn inside(p: V, c: V, size: V) -> bool {
+    (0..3).all(|j| (p[j] - c[j]).abs() <= size[j] * 0.5)
+}
+pub(super) fn source(b: &FogBox, sigma: V, p: V) -> V {
+    if let Some(l) = &b.liquid {
+        if inside(p, l.center, l.size) {
+            return l.scatter;
+        }
+        if inside(p, l.shell_center, l.shell_size) {
+            return [0.; 3];
+        }
+    }
+    scale(sigma, density(b, p))
+}
+pub(super) fn phase(b: Option<&FogBox>, p: V, g: f32) -> f32 {
+    b.and_then(|b| b.liquid.as_ref())
+        .filter(|l| inside(p, l.center, l.size))
+        .map_or(g, |l| l.g)
+}
+// Non-overlapping intervals along a complete segment, in front-to-back order.
+// Clear glass displaces the exterior medium. The liquid replaces neither wall.
+fn spans(l: &neoblender_ir::Liquid, o: V, d: V, end: f32, lo: f32, hi: f32) -> [(f32, f32); 3] {
+    let (s, t) = bounds(l.shell_center, l.shell_size, o, d, end).unwrap_or((hi, hi));
+    let (u, v) = bounds(l.center, l.size, o, d, end).unwrap_or((t, t));
+    [(lo, s), (u, v), (t, hi)]
+}
+fn liquid_flight(
+    l: &neoblender_ir::Liquid,
+    o: V,
+    d: V,
+    interval: (f32, f32),
+    sigma: V,
+    g: f32,
+    u: [f32; 4],
+) -> (V, Option<(f32, V)>) {
+    let chan = ((u[0] * 3.) as usize).min(2);
+    let target = -(1. - u[1]).max(1e-8).ln();
+    let mut depth = [0.; 3];
+    let norm = |w: V| scale(w, 3. / (w[0] + w[1] + w[2]).max(1e-30));
+    for (i, (a, b)) in spans(l, o, d, interval.1, interval.0, interval.1)
+        .into_iter()
+        .enumerate()
+    {
+        if b <= a {
+            continue;
+        }
+        let (ext, scatter, g) = if i == 1 {
+            (add(l.scatter, l.absorb), l.scatter, l.g)
+        } else {
+            (sigma, sigma, g)
+        };
+        if depth[chan] + ext[chan] * (b - a) > target {
+            let dt = (target - depth[chan]) / ext[chan];
+            let tr = add(depth, scale(ext, dt)).map(|x| (-x).exp());
+            let pdf = super::avg(super::mul(ext, tr)).max(1e-30);
+            return (
+                scale(super::mul(scatter, tr), 1. / pdf),
+                Some((a + dt, direction(d, g, u))),
+            );
+        }
+        depth = add(depth, scale(ext, b - a));
+    }
+    (norm(depth.map(|x| (-x).exp())), None)
+}
+
 /// Domain-warped bands with a soft envelope. Same scalar field as the
 /// Metal shader and Blender density graph, including the animation phase.
 pub(super) fn density(b: &FogBox, p: V) -> f32 {
+    if b.voxels.len() == neoblender_ir::FOG_GRID.iter().product::<usize>() {
+        return grid(b, p);
+    }
     if b.smoke_scale == 0. {
         return 1.;
     }
@@ -47,11 +139,21 @@ pub(super) fn transmit(b: Option<&FogBox>, sigma: V, o: V, d: V, end: f32) -> V 
         let Some((lo, hi)) = segment(b, o, d, end) else {
             return [1.; 3];
         };
+        if let Some(l) = &b.liquid {
+            let [near, liquid, far] = spans(l, o, d, end, lo, hi);
+            let outer = (near.1 - near.0).max(0.) + (far.1 - far.0).max(0.);
+            return add(
+                scale(sigma, outer),
+                scale(add(l.scatter, l.absorb), (liquid.1 - liquid.0).max(0.)),
+            )
+            .map(|s| (-s).exp());
+        }
         if b.smoke_scale > 0. {
             // Bounded midpoint quadrature only for extinction. The source
             // term still uses the pointwise field at the random scatter.
-            let step = (hi - lo) / 16.;
-            step * (0..16)
+            let n = steps(b, hi - lo);
+            let step = (hi - lo) / n as f32;
+            step * (0..n)
                 .map(|i| density(b, add(o, scale(d, lo + (i as f32 + 0.5) * step))))
                 .sum::<f32>()
         } else {
@@ -67,7 +169,7 @@ pub(super) fn transmit(b: Option<&FogBox>, sigma: V, o: V, d: V, end: f32) -> V 
 
 /// Sample an indirect continuation. The RGB mixture is normalized separately
 /// for a real scatter (density) and for a ray reaching the surface (mass).
-/// Smoke has piecewise-constant extinction in the same 16 cells as transmit.
+/// Smoke has piecewise-constant extinction in the same cells as transmit.
 pub(super) fn flight(b: Option<&FogBox>, sigma: V, o: V, d: V, end: f32, g: f32, u: [f32; 4]) -> (V, Option<(f32, V)>) {
     let (lo, hi) = match b {
         Some(b) => match segment(b, o, d, end) {
@@ -76,6 +178,9 @@ pub(super) fn flight(b: Option<&FogBox>, sigma: V, o: V, d: V, end: f32, g: f32,
         },
         None => (0., end),
     };
+    if let Some(l) = b.and_then(|b| b.liquid.as_ref()) {
+        return liquid_flight(l, o, d, (lo, hi), sigma, g, u);
+    }
     let rate = sigma[((u[0] * 3.) as usize).min(2)];
     let target = if rate > 0. {
         -(1. - u[1]).max(1e-8).ln() / rate
@@ -85,9 +190,10 @@ pub(super) fn flight(b: Option<&FogBox>, sigma: V, o: V, d: V, end: f32, g: f32,
     let mut mass = hi - lo;
     let mut t = lo + target;
     if let Some(b) = b.filter(|b| b.smoke_scale > 0.) {
-        let dt = mass / 16.;
+        let n = steps(b, mass);
+        let dt = mass / n as f32;
         mass = 0.;
-        for i in 0..16 {
+        for i in 0..n {
             let start = lo + i as f32 * dt;
             let rho = density(b, add(o, scale(d, start + 0.5 * dt)));
             let after = mass + dt * rho;
@@ -109,6 +215,9 @@ pub(super) fn flight(b: Option<&FogBox>, sigma: V, o: V, d: V, end: f32, g: f32,
         return (norm(tr), None);
     }
     let w = norm(sigma.map(|s| s * (-s * target).exp()));
+    (w, Some((t, direction(d, g, u))))
+}
+fn direction(d: V, g: f32, u: [f32; 4]) -> V {
     let cos_theta = if g.abs() < 1e-3 {
         1. - 2. * u[2]
     } else {
@@ -119,7 +228,7 @@ pub(super) fn flight(b: Option<&FogBox>, sigma: V, o: V, d: V, end: f32, g: f32,
     let (sp, cp) = (std::f32::consts::TAU * u[3]).sin_cos();
     let (a, b) = super::make_frame(d);
     let wo = super::normalize(super::to_world([sin_theta * cp, sin_theta * sp, cos_theta], a, b, d));
-    (w, Some((t, wo)))
+    wo
 }
 
 #[cfg(test)]
@@ -127,12 +236,111 @@ mod tests {
     use super::*;
     fn slab() -> FogBox {
         FogBox {
+            voxels: Vec::new(),
+            steps: 0,
+            liquid: None,
             center: [0.; 3],
             size: [2., 4., 6.],
             smoke_scale: 0.,
             phase: 0.,
         }
     }
+    fn bottle() -> FogBox {
+        let mut b = slab();
+        b.liquid = Some(neoblender_ir::Liquid {
+            center: [0.; 3],
+            size: [0.8; 3],
+            shell_center: [0.; 3],
+            shell_size: [1.6; 3],
+            scatter: [0.6, 0.35, 0.2],
+            absorb: [0.1, 0.85, 1.4],
+            g: 0.45,
+            guide: None,
+            ior: 1.5,
+        });
+        b
+    }
+
+    #[test]
+    fn nested_absorption_is_reciprocal_and_excludes_glass() {
+        let b = bottle();
+        let s = [0.1, 0.2, 0.3];
+        for dir in [1., -1.] {
+            let d = [dir, 0., 0.];
+            for (origin, end, air, wet) in [
+                (-2., 4., 0.4, 0.8),
+                (-2., 1.3, 0.2, 0.),
+                (0., 3., 0.2, 0.4),
+                (0.45, 0.3, 0., 0.),
+                (-0.2, 0.4, 0., 0.4),
+            ] {
+                let tr = transmit(Some(&b), s, [dir * origin, 0., 0.], d, end);
+                for k in 0..3 {
+                    let expected = (-air * s[k] - wet * [0.7, 1.2, 1.6][k]).exp();
+                    assert!((tr[k] - expected).abs() < 1e-6);
+                }
+            }
+        }
+        assert_eq!(source(&b, s, [-0.72, 0., 0.]), [0.; 3]);
+        assert_eq!(source(&b, s, [0.; 3]), [0.6, 0.35, 0.2]);
+        assert_eq!(source(&b, s, [0.9, 0., 0.]), s);
+        assert_eq!(phase(Some(&b), [0.; 3], 0.), 0.45);
+    }
+
+    #[test]
+    fn nested_free_flight_matches_beer_lambert() {
+        let b = bottle();
+        let s = [0.3, 0.2, 0.1];
+        let o = [-2., 0., 0.];
+        let d = [1., 0., 0.];
+        let expected = transmit(Some(&b), s, o, d, 5.);
+        let mut escaped = [0.; 3];
+        let mut scattered = [0.; 3];
+        let n = 4096;
+        for i in 0..n {
+            for k in 0..3 {
+                let u = [(k as f32 + 0.5) / 3., (i as f32 + 0.5) / n as f32, 0.21, 0.36];
+                let (w, event) = flight(Some(&b), s, o, d, 5., 0., u);
+                if let Some((t, _)) = event {
+                    let r = (t - 2.).abs();
+                    assert!(r <= 0.4 || (0.8..=1.).contains(&r));
+                    if r <= 0.4 {
+                        scattered = add(scattered, w);
+                    }
+                } else {
+                    escaped = add(escaped, w);
+                }
+            }
+        }
+        let l = b.liquid.unwrap();
+        for k in 0..3 {
+            let ext = l.absorb[k] + l.scatter[k];
+            let expected_s = (-s[k] * 0.2).exp() * (1. - (-0.8 * ext).exp()) * l.scatter[k] / ext;
+            assert!((escaped[k] / (3 * n) as f32 - expected[k]).abs() < 0.001);
+            assert!((scattered[k] / (3 * n) as f32 - expected_s).abs() < 0.001);
+        }
+    }
+
+    #[test]
+    fn grid_is_cell_centered_and_continuous() {
+        let mut b = slab();
+        b.smoke_scale = 1.;
+        let [nx, ny, nz] = neoblender_ir::FOG_GRID;
+        b.voxels = vec![0; nx * ny * nz];
+        for row in b.voxels.chunks_exact_mut(nx) {
+            row[nx / 2..].fill(255);
+        }
+        assert_eq!(density(&b, [0.; 3]), 0.5);
+        assert_eq!(density(&b, [0.5, 0., 0.]), 1.);
+        assert_eq!(density(&b, [-0.5, 0., 0.]), 0.);
+        b.steps = 32;
+        assert_eq!(steps(&b, 0.05), 4);
+        assert_eq!(steps(&b, 2.), 16);
+        assert_eq!(steps(&b, 9.), 32);
+        let tr = transmit(Some(&b), [1.; 3], [-2., 0., 0.], [1., 0., 0.], 5.);
+        assert!((tr[0] - (-1.0f32).exp()).abs() < 1e-6);
+    }
+
     #[test]
     fn endpoints_and_parallel_rays() {
         let b = slab();

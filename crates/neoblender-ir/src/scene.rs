@@ -658,8 +658,30 @@ fn default_fog_color() -> [f32; 3] {
     [0.85, 0.90, 0.96]
 }
 
+pub const FOG_GRID: [usize; 3] = [160, 104, 96];
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Liquid {
+    pub center: [f32; 3],
+    pub size: [f32; 3],
+    pub shell_center: [f32; 3],
+    pub shell_size: [f32; 3],
+    pub scatter: [f32; 3],
+    pub absorb: [f32; 3],
+    pub g: f32,
+    pub guide: Option<[f32; 3]>,
+    pub ior: f32,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct FogBox {
+    /// X fastest, sampled at cell centers. Empty means analytic density.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub voxels: Vec<u8>,
+    #[serde(default, skip_serializing_if = "is_zero_u32")]
+    pub steps: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub liquid: Option<Liquid>,
     /// World-space, axis-aligned, full extents in scene units.
     pub center: [f32; 3],
     pub size: [f32; 3],

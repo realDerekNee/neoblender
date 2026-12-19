@@ -451,7 +451,7 @@ struct Params {
     glass_guide: [f32; 4],
     fog_box: [[f32; 4]; 2],
     volume_bounces: u32,
-    _pad_vol: [u32; 3],
+    medium: Medium,
 }
 
 // Prefer a large polished refractor. The sphere is a proposal, never a
@@ -699,12 +699,57 @@ struct MeshL {
     le: [f32; 4],
 }
 
-const _: () = assert!(std::mem::size_of::<Params>() == 432);
+const _: () = assert!(std::mem::size_of::<Params>() == 544);
 const _: () = assert!(std::mem::size_of::<TriG>() == 48);
 const _: () = assert!(std::mem::size_of::<MatG>() == 96);
 const _: () = assert!(std::mem::size_of::<LightG>() == 96);
 const _: () = assert!(std::mem::size_of::<MeshL>() == 32);
 
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+struct Medium {
+    offset: u32,
+    steps: u32,
+    _reserved: u32,
+    liquid: [[f32; 4]; 7],
+}
+fn grid_data<'a>(ctx: &'a Ctx<'_>) -> Option<&'a [u8]> {
+    let b = ctx.fog_box.as_ref()?;
+    (b.voxels.len() == neoblender_ir::FOG_GRID.iter().product::<usize>()).then_some(b.voxels.as_slice())
+}
+fn medium(ctx: &Ctx) -> Medium {
+    let mut m = Medium::default();
+    if let Some(b) = &ctx.fog_box {
+        if grid_data(ctx).is_some() {
+            m.offset = ctx.env.pixels.len() as u32;
+            m.steps = b.steps.clamp(4, 64);
+        }
+        if let Some(l) = &b.liquid {
+            m.liquid = [
+                v4(l.center, l.g),
+                v4(l.size.map(|x| x * 0.5), 1.),
+                v4(l.shell_center, 0.),
+                v4(l.shell_size.map(|x| x * 0.5), 0.),
+                v4(l.scatter, 0.),
+                v4(l.absorb, 0.),
+                l.guide.map_or([0.; 4], |p| v4(p, l.ior)),
+            ];
+        }
+    }
+    m
+}
+// Keep the environment binding layout unchanged. Append densely packed cells
+// after the last lat-long pixel; a changing field must never use the sky cache.
+fn environment_data(ctx: &Ctx) -> Vec<[f32; 4]> {
+    let mut data: Vec<_> = ctx.env.pixels.iter().map(|p| v4(*p, 0.)).collect();
+    if let Some(grid) = grid_data(ctx) {
+        data.extend(
+            grid.chunks_exact(4)
+                .map(|p| std::array::from_fn(|j| p[j] as f32 / 255.)),
+        );
+    }
+    data
+}
 fn fog_params(ctx: &Ctx) -> [[f32; 4]; 2] {
     ctx.fog_box.as_ref().map_or([[0.; 4]; 2], |b| {
         [v4(b.center, b.smoke_scale), v4(b.size.map(|s| 0.5 * s), b.phase)]
@@ -2118,13 +2163,18 @@ fn render_attempt(
         .collect();
     let env = &ctx.env;
 
-    let (b_env, b_env_alias) = {
+    let (b_env, b_env_alias) = if grid_data(ctx).is_some() {
+        (
+            buf_with(dev, &environment_data(ctx)).ok_or("density buffer")?,
+            buf_with(dev, &env.alias).ok_or("alias buffer")?,
+        )
+    } else {
         let mut cache = g.env_cache.lock().map_err(|_| "env cache lock")?;
         if let Some(c) = cache.as_ref() {
             if Arc::ptr_eq(&c.env, env) {
                 (c.env_px.clone(), c.env_alias.clone())
             } else {
-                let env_px: Vec<[f32; 4]> = env.pixels.iter().map(|p| v4(*p, 0.0)).collect();
+                let env_px = environment_data(ctx);
                 let b_env = buf_with(dev, &env_px).ok_or("buffer")?;
                 let b_env_alias = buf_with(dev, &env.alias).ok_or("buffer")?;
                 *cache = Some(EnvGpuCache {
@@ -2135,7 +2185,7 @@ fn render_attempt(
                 (b_env, b_env_alias)
             }
         } else {
-            let env_px: Vec<[f32; 4]> = env.pixels.iter().map(|p| v4(*p, 0.0)).collect();
+            let env_px = environment_data(ctx);
             let b_env = buf_with(dev, &env_px).ok_or("buffer")?;
             let b_env_alias = buf_with(dev, &env.alias).ok_or("buffer")?;
             *cache = Some(EnvGpuCache {
@@ -2413,6 +2463,7 @@ fn render_attempt(
         glass_guide,
         fog_box: fog_params(ctx),
         volume_bounces: ctx.volume_bounces,
+        medium: medium(ctx),
         width: w,
         height: h,
         win_x: win.x,
@@ -2468,7 +2519,8 @@ fn render_attempt(
         ..Default::default()
     };
 
-    let has_volume = ctx.fog_density > 0.0 && ctx.fog_color.iter().copied().fold(0.0f32, f32::max) > 1e-6;
+    let has_volume = ctx.fog_box.as_ref().is_some_and(|b| b.liquid.is_some())
+        || (ctx.fog_density > 0.0 && ctx.fog_color.iter().copied().fold(0.0f32, f32::max) > 1e-6);
     let textured =
         ctx.mats.iter().any(|m| m.maps.is_some()) || ctx.camera_background_map.is_some() || ctx.raster_fog.is_some();
     let texture_data = if textured {
@@ -3736,6 +3788,7 @@ pub(crate) struct GpuAnimSession {
     fog_density: f32,
     fog_box: [[f32; 4]; 2],
     volume_bounces: u32,
+    medium: Medium,
     fog_anisotropy: f32,
     refit_count: u32,
     pending_as: Option<(Retained<ProtocolObject<dyn MTLCommandBuffer>>, bool)>,
@@ -3897,7 +3950,7 @@ impl GpuAnimSession {
             })
             .collect();
         let env = &ctx.env;
-        let env_px: Vec<[f32; 4]> = env.pixels.iter().map(|p| v4(*p, 0.0)).collect();
+        let env_px = environment_data(ctx);
         let b_env = buf_with(dev, &env_px).ok_or("buffer")?;
         let b_env_alias = buf_with(dev, &env.alias).ok_or("buffer")?;
 
@@ -4051,6 +4104,7 @@ impl GpuAnimSession {
             fog_density: ctx.fog_density,
             fog_box: fog_params(ctx),
             volume_bounces: ctx.volume_bounces,
+            medium: medium(ctx),
             fog_anisotropy: ctx.fog_anisotropy,
             refit_count: 0,
             pending_as: None,
@@ -4374,7 +4428,8 @@ impl GpuAnimSession {
             (None, None) => return Err("empty AS".into()),
         };
 
-        let has_volume = self.fog_density > 0.0 && self.fog_color.iter().copied().fold(0.0f32, f32::max) > 1e-6;
+        let has_volume = self.medium.liquid[1][3] > 0.
+            || (self.fog_density > 0.0 && self.fog_color.iter().copied().fold(0.0f32, f32::max) > 1e-6);
         let anim_adaptive = if sample_start == 0 && sample_count == total_spp && finalize && denoise && cam1.is_none() {
             neoblender_ir::envvar::var("ANIM_ADAPTIVE")
                 .ok()
@@ -4442,7 +4497,7 @@ impl GpuAnimSession {
             glass_guide: [0.; 4],
             fog_box: self.fog_box,
             volume_bounces: self.volume_bounces,
-            _pad_vol: [0; 3],
+            medium: self.medium,
         };
 
         let raster = self.raster_lighting.iter().any(|x| *x != 0.);

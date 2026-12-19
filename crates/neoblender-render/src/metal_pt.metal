@@ -61,7 +61,9 @@ struct Params {
     uint sample_group, pad_g0, group_count, precise_hit;
     float4 glass_guide;
     float4 fog_center, fog_extent; // w = smoke frequency, phase respectively
-    uint volume_bounces, pad_v0, pad_v1, pad_v2;
+    uint volume_bounces, grid_offset, grid_steps, pad_v2;
+    float4 liquid_center, liquid_extent, shell_center, shell_extent;
+    float4 liquid_s, liquid_a, liquid_guide;
 };
 
 // Frame pixel of buffer pixel `p`, and the frame size the camera spans (see Params).
@@ -2291,8 +2293,8 @@ inline void path_init(thread PathState &st, float3 o, float3 d) {
 
 // World, or one axis-aligned local volume. x == 0 denotes the legacy world.
 inline bool local_fog(constant Params &P) { return P.fog_extent.x > 0.f; }
-inline float2 fog_segment(constant Params &P, float3 o, float3 d, float end) {
-    float3 q = P.fog_center.xyz - o, r = P.fog_extent.xyz;
+inline float2 medium_clip(float3 center, float3 r, float3 o, float3 d, float end) {
+    float3 q = center-o;
     bool3 parallel = abs(d) < 1e-12f;
     if (any(parallel & (abs(q) > r))) return float2(0.f);
     float3 inv = 1.f / select(d, float3(1.f), parallel);
@@ -2302,54 +2304,148 @@ inline float2 fog_segment(constant Params &P, float3 o, float3 d, float end) {
     return float2(max(0.f, maxc(lo)), min(end, -maxc(-hi)));
 }
 
-inline float fog_field(constant Params &P, float3 p) {
+inline float2 fog_segment(constant Params &P, float3 o, float3 d, float end) {
+    return medium_clip(P.fog_center.xyz,P.fog_extent.xyz,o,d,end);
+}
+inline float span_length(float2 s) { return max(s.y-s.x,0.f); }
+inline bool in_liquid(constant Params &P,float3 p){
+    return P.liquid_extent.w>0.f && all(abs(p-P.liquid_center.xyz)<P.liquid_extent.xyz);
+}
+inline float fog_g(constant Params &P,float3 p) {
+    return in_liquid(P,p) ? P.liquid_center.w : P.fog_anisotropy;
+}
+inline uint fog_steps(constant Params &P,float len){
+    if(P.grid_steps==0u)return 16u;
+    return uint(clamp(ceil(len*(float(P.grid_steps)*0.25f)),4.f,float(P.grid_steps)));
+}
+inline float grid_row(device const float *field,uint i,float f){
+    return mix(field[i],field[i+1u],f);
+}
+inline float fog_field(thread const Ctx &c, float3 p) {
+    constant Params &P=*c.P;
+    if(P.grid_steps>0u){
+        // neoblender_ir::FOG_GRID. X is contiguous. Address a cell at its center.
+        const uint3 n=uint3(160,104,96);
+        float3 q=clamp(((p-P.fog_center.xyz)/P.fog_extent.xyz+1.f)*0.5f*float3(n)-0.5f,float3(0.f),float3(n-1u));
+        uint3 i=min(uint3(q),n-2u);
+        float3 f=q-float3(i);
+        device const float *buf=(device const float *)(c.env_px+P.grid_offset);
+        uint k=i.x+n.x*(i.y+n.y*i.z);
+        float a=mix(grid_row(buf,k,f.x),grid_row(buf,k+n.x,f.x),f.y);
+        k+=n.x*n.y;
+        float b=mix(grid_row(buf,k,f.x),grid_row(buf,k+n.x,f.x),f.y);
+        return mix(a,b,f.z);
+    }
     if (P.fog_center.w <= 0.f) return 1.f;
     float3 offset = p-P.fog_center.xyz;
     float3 q = offset*P.fog_center.w;
     float t = P.fog_extent.w;
     float e = sin(dot(q,float3(-5.1f,8.3f,6.4f))+t);
     float d = sin(dot(q,float3(4.7f,2.8f,-4.3f))-t+0.48f*e);
-    float c = sin(dot(q,float3(2.2f,-1.7f,3.6f))+0.7f*t+0.68f*d);
-    float a = sin(dot(q,float3(-0.85f,1.4f,0.8f))-0.6f*t+0.92f*c);
+    float band = sin(dot(q,float3(2.2f,-1.7f,3.6f))+0.7f*t+0.68f*d);
+    float a = sin(dot(q,float3(-0.85f,1.4f,0.8f))-0.6f*t+0.92f*band);
     float wave = 0.5f+0.5f*sin(dot(q,float3(0.35f,0.32f,1.9f))+t+1.45f*a);
     return wave*wave*saturate(3.f*(1.f-maxc(abs(offset)/P.fog_extent.xyz)));
 }
 
-inline float3 fog_tr(constant Params &P, float3 sigma, float3 o, float3 d, float end) {
+inline float3 fog_tr(thread const Ctx &c, float3 sigma, float3 o, float3 d, float end) {
+    constant Params &P=*c.P;
     if (!local_fog(P)) return isfinite(end) ? exp(-sigma*end) : float3(0.f);
     float2 seg = fog_segment(P,o,d,end);
     float depth = seg.y-seg.x;
     if (depth <= 0.f) return float3(1.f);
+    if(P.liquid_extent.w>0.f){
+        float wall=span_length(medium_clip(P.shell_center.xyz,P.shell_extent.xyz,o,d,end));
+        float wet=span_length(medium_clip(P.liquid_center.xyz,P.liquid_extent.xyz,o,d,end));
+        return exp(-sigma*max(0.f,depth-wall)-(P.liquid_s.xyz+P.liquid_a.xyz)*wet);
+    }
     if (P.fog_center.w > 0.f) {
         float sum = 0.f;
-        float dt = depth*(1.f/16.f);
+        uint n=fog_steps(P,depth); float dt=depth/float(n);
         #pragma clang loop unroll(disable)
-        for (uint k=0u;k<16u;k++) sum += fog_field(P,o+d*(seg.x+(float(k)+0.5f)*dt));
+        for (uint k=0u;k<n;k++) sum += fog_field(c,o+d*(seg.x+(float(k)+0.5f)*dt));
         depth = sum*dt;
     }
     return exp(-sigma*depth);
 }
 
+// Importance proposal towards a panel outside a clear bottle. Snell's law at
+// the dominant face supplies a direction, never an assumed visible path.
+// The actual BSDFs and all occluders still participate in tracing.
+inline float3 liquid_direction(constant Params &P,float3 pos,float3 d,float2 u,thread float3 &weight){
+    float g=P.liquid_center.w, pdf;
+    float3 delta=P.liquid_guide.xyz-pos;
+    if(P.liquid_guide.w<=0.f || length(delta)<1e-5f)return sample_hg(d,g,u.x,u.y,pdf);
+    float3 dir=normalize(delta);
+    float3 s=abs(dir)/P.liquid_extent.xyz;
+    float3 mask=s.x>max(s.y,s.z)?float3(1,0,0):(s.y>s.z?float3(0,1,0):float3(0,0,1));
+    float3 normal=sign(dir)*mask;
+    float3 axis=-refract(-dir,normal,1.f/P.liquid_guide.w);
+    const float prob=0.46f, focus=0.91f;
+    float3 wo=u.x<prob ? sample_hg(axis,focus,u.x/prob,u.y,pdf)
+                       : sample_hg(d,g,(u.x-prob)/(1.f-prob),u.y,pdf);
+    float ph=hg_phase(dot(wo,d),g);
+    weight*=ph/mix(ph,hg_phase(dot(wo,axis),focus),prob);
+    return wo;
+}
+
+// Three disjoint regions: air, liquid, air. A clear shell displaces fog.
+// Draw one RGB optical depth, then invert it across the segment boundaries.
+inline bool nested_flight(constant Params &P,float3 o,float3 d,float end,float2 seg,float3 sigma,
+                           float4 u,thread float3 &weight,thread float &t,thread float3 &wo){
+    float2 wall=medium_clip(P.shell_center.xyz,P.shell_extent.xyz,o,d,end);
+    float2 liquid=medium_clip(P.liquid_center.xyz,P.liquid_extent.xyz,o,d,end);
+    if(wall.y<=wall.x)wall=float2(seg.y);
+    if(liquid.y<=liquid.x)liquid=float2(wall.y);
+    float3 starts=float3(seg.x,liquid.x,wall.y);
+    float3 ends=float3(wall.x,liquid.y,seg.y);
+    float3 depth=0.f;
+    uint channel=min(2u,uint(u.x*3.f));
+    float target=-log(max(1.f-u.y,1e-8f));
+    for(uint k=0u;k<3u;++k){
+        float len=ends[k]-starts[k];
+        if(len<=0.f)continue;
+        float3 scatter=k==1u?P.liquid_s.xyz:sigma;
+        float3 ext=k==1u?scatter+P.liquid_a.xyz:sigma;
+        if(target<depth[channel]+len*ext[channel]){
+            float dist=(target-depth[channel])/ext[channel];
+            float3 tr=exp(-depth-dist*ext);
+            t=starts[k]+dist;
+            weight=scatter*tr/max(avg3(ext*tr),1e-30f);
+            float pdf;
+            if(k==1u)wo=liquid_direction(P,o+d*t,d,u.zw,weight);
+            else wo=sample_hg(d,P.fog_anisotropy,u.z,u.w,pdf);
+            return true;
+        }
+        depth+=len*ext;
+    }
+    float3 tr=exp(-depth);
+    weight=tr/max(avg3(tr),1e-30f);
+    return false;
+}
+
 // RGB free flight for indirect transport only. Draw one uniformly chosen
 // extinction channel, divide by the mixture's event density or survival
-// probability. In smoke, invert the same 16 piecewise-constant cells as fog_tr.
+// probability. In smoke, invert the same piecewise-constant cells as fog_tr.
 // One continuing ray per lane. A long or optically thick ray cannot extend the loop.
-inline bool volume_flight(constant Params &P, float3 o, float3 d, float end, float3 sigma,
+inline bool volume_flight(thread const Ctx &c, float3 o, float3 d, float end, float3 sigma,
                           float4 u, thread float3 &weight, thread float &t, thread float3 &wo) {
+    constant Params &P=*c.P;
     float2 seg = local_fog(P) ? fog_segment(P,o,d,end) : float2(0.f,end);
     weight = float3(1.f);
     if (seg.y <= seg.x) return false;
+    if(P.liquid_extent.w>0.f)return nested_flight(P,o,d,end,seg,sigma,u,weight,t,wo);
     float rate = sigma[min(uint(3.f*u.x),2u)];
     float target = rate > 0.f ? -log(max(1.f-u.y,1e-8f))/rate : INFINITY;
     float mass = seg.y-seg.x;
     t = seg.x+target;
     if (P.fog_center.w > 0.f) {
-        float dt = mass/16.f;
+        uint n=fog_steps(P,mass); float dt=mass/float(n);
         mass = 0.f;
         #pragma clang loop unroll(disable)
-        for (uint i=0; i<16u; ++i) {
+        for (uint i=0; i<n; ++i) {
             float start = seg.x+float(i)*dt;
-            float rho = fog_field(P,o+d*(start+0.5f*dt));
+            float rho = fog_field(c,o+d*(start+0.5f*dt));
             float after = mass + dt*rho;
             if (target < after) {
                 t = start + (target-mass)/rho;
@@ -2511,8 +2607,13 @@ inline bool volume_nee(thread const Ctx &c, float3 o, float3 d, float t_geo,
     }
     if (inv_pdf > 0.f) {
         float3 sigma = P.fog_color_density.xyz * P.fog_color_density.w;
-        float rho = local_fog(P) ? fog_field(P,o+d*t) : 1.f;
-        weight = sigma * fog_tr(P,sigma,o,d,t) * (rho*inv_pdf);
+        float3 pos=o+d*t;
+        float3 source=sigma*(local_fog(P)?fog_field(c,pos):1.f);
+        if(P.liquid_extent.w>0.f && all(abs(pos-P.shell_center.xyz)<P.shell_extent.xyz)){
+            if(!in_liquid(P,pos))return false;
+            source=P.liquid_s.xyz;
+        }
+        weight = source * fog_tr(c,sigma,o,d,t) * inv_pdf;
     } else if (!sample_vol_distance(c,o,d,t_geo,u0,u1,t,weight)) return false;
     pv = o + d*t;
     if (paired) return sample_emitter(c,pv,u,idx,1.f/float(P.n_sel),ls);
@@ -2544,7 +2645,7 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
         float t_geo = h.hit ? h.t : INFINITY;
 
         float3 sigma_t = FC_HAS_VOLUME ? (P.fog_color_density.xyz * P.fog_color_density.w) : float3(0.0f);
-        bool has_vol = FC_HAS_VOLUME && (maxc(sigma_t) > 1e-6f);
+        bool has_vol = FC_HAS_VOLUME && (maxc(sigma_t) > 1e-6f || P.liquid_extent.w > 0.f);
 
         if (!st.camera_ray && st.mis_pdf >= 0.f) {
             for (uint li = 0; li < rect_end(P); li++) {
@@ -2559,7 +2660,7 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
                     float w = st.mis_pdf > 0.0f ? power_heuristic(st.mis_pdf, lp) : 1.0f;
                     float3 clt = st.tp * l.le.xyz * w;
                     if (has_vol) {
-                        clt *= fog_tr(P,sigma_t,o,d,t);
+                        clt *= fog_tr(c,sigma_t,o,d,t);
                     }
                     accumulate(c, l.group, st.L, clt, int(st.bounce) - 1);
                     if (st.aov_open) {
@@ -2578,12 +2679,12 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
                 float3 pv, vol_w; LightSample ls;
                 if (volume_nee(c,o,d,t_geo,u0,u1,u_light,s,pv,vol_w,ls)) {
                     if (ls.pdf > 0.0f && (local_fog(P) || isfinite(ls.dist)) && !is_zero(ls.le)) {
-                        float3 tr_med = fog_tr(P,sigma_t,pv,ls.dir,ls.dist);
+                        float3 tr_med = fog_tr(c,sigma_t,pv,ls.dir,ls.dist);
                         if (maxc(tr_med) > 1e-6f) {
                             float tmax = ls.dist * (1.0f - 1e-4f);
                             float vis = shadow_tr(accel, c, pv, pv, ls.dir, tmax, 0xffffffffu, MAX_TRANSPARENT-st.n_transp);
                             if (vis > 0.0f) {
-                                float ph = hg_phase(dot(d, ls.dir), P.fog_anisotropy);
+                                float ph = hg_phase(dot(d,ls.dir),fog_g(P,pv));
                                 accumulate(c, ls.group, st.L, st.tp * vol_w * tr_med * ls.le * (ph * vis / ls.pdf), int(st.bounce));
                             }
                         }
@@ -2593,7 +2694,7 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
             float3 tr_geo;
             if (!st.terminate_next && st.n_vol < P.volume_bounces && st.bounce < P.max_bounce) {
                 float t; float3 wo;
-                if (volume_flight(P,o,d,t_geo,sigma_t,next4(s,c.sobol),tr_geo,t,wo)) {
+                if (volume_flight(c,o,d,t_geo,sigma_t,next4(s,c.sobol),tr_geo,t,wo)) {
                     st.tp *= tr_geo;
                     st.o = o+d*t; st.d = wo;
                     st.n_vol++; st.bounce++;
@@ -2605,7 +2706,7 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
                 }
             } else {
                 if (!local_fog(P) && !isfinite(t_geo)) return false;
-                tr_geo = fog_tr(P,sigma_t,o,d,t_geo);
+                tr_geo = fog_tr(c,sigma_t,o,d,t_geo);
             }
             if (maxc(tr_geo) <= 1e-8f) return false;
             st.tp *= tr_geo;
@@ -2741,7 +2842,7 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
                 if (!is_zero(fe.xyz)) {
                     float3 so = offset_ray(p, dot(ng, ls.dir) >= 0.0f ? ng : -ng);
                     float tmax = isfinite(ls.dist) ? ls.dist * (1.0f - 1e-4f) : INFINITY;
-                    float3 tr_med = has_vol ? fog_tr(P,sigma_t,p,ls.dir,ls.dist) : float3(1.0f);
+                    float3 tr_med = has_vol ? fog_tr(c,sigma_t,p,ls.dir,ls.dist) : float3(1.0f);
                     if (maxc(tr_med) > 1e-6f) {
                         float vis = shadow_tr(accel, c, p, so, ls.dir, tmax, h.tri, MAX_TRANSPARENT-st.n_transp);
                         if (vis > 0.0f) {
@@ -4074,7 +4175,7 @@ kernel void wf_shade(constant Params &P [[buffer(0)]],
             float t_geo = hhit ? wh.x : INFINITY;
 
             float3 sigma_t = FC_HAS_VOLUME ? (P.fog_color_density.xyz * P.fog_color_density.w) : float3(0.0f);
-            bool has_vol = FC_HAS_VOLUME && (maxc(sigma_t) > 1e-6f);
+            bool has_vol = FC_HAS_VOLUME && (maxc(sigma_t) > 1e-6f || P.liquid_extent.w > 0.f);
 
             if (!camera_ray && mis_pdf >= 0.f) {
                 for (uint li = 0u; li < rect_end(P); li++) {
@@ -4089,7 +4190,7 @@ kernel void wf_shade(constant Params &P [[buffer(0)]],
                         float w = mis_pdf > 0.0f ? power_heuristic(mis_pdf, lp) : 1.0f;
                         float3 clt = tp * l.le.xyz * w;
                         if (has_vol) {
-                            clt *= fog_tr(P,sigma_t,o,d,t);
+                            clt *= fog_tr(c,sigma_t,o,d,t);
                         }
                         add_clamped(L_add, clt, int(bounce) - 1);
                         if (aov_open) {
@@ -4108,9 +4209,9 @@ kernel void wf_shade(constant Params &P [[buffer(0)]],
                     float3 pv, vol_w; LightSample ls;
                     if (volume_nee(c,o,d,t_geo,u0,u1,u_light,s,pv,vol_w,ls)) {
                         if (ls.pdf > 0.0f && (local_fog(P) || isfinite(ls.dist)) && !is_zero(ls.le)) {
-                            float3 tr_med = fog_tr(P,sigma_t,pv,ls.dir,ls.dist);
+                            float3 tr_med = fog_tr(c,sigma_t,pv,ls.dir,ls.dist);
                             if (maxc(tr_med) > 1e-6f) {
-                                float ph = hg_phase(dot(d, ls.dir), P.fog_anisotropy);
+                                float ph = hg_phase(dot(d,ls.dir),fog_g(P,pv));
                                 sh_vol.so_tmax = float4(pv, ls.dist * (1.0f - 1e-4f));
                                 sh_vol.d_pid = float4(ls.dir, as_type<float>(pid));
                                 sh_vol.c_bclamp = float4(tp * vol_w * tr_med * ls.le * (ph / ls.pdf), as_type<float>((bounce & 0xffu) | (n_transp << 8)));
@@ -4123,7 +4224,7 @@ kernel void wf_shade(constant Params &P [[buffer(0)]],
                 float3 tr_geo;
                 if (!terminate_next && n_vol < P.volume_bounces && bounce < P.max_bounce) {
                     float t; float3 wo;
-                    if (volume_flight(P,o,d,t_geo,sigma_t,next4(s,sobol_t),tr_geo,t,wo)) {
+                    if (volume_flight(c,o,d,t_geo,sigma_t,next4(s,sobol_t),tr_geo,t,wo)) {
                         tp *= tr_geo;
                         o = o+d*t; d = wo;
                         n_vol++; bounce++;
@@ -4135,7 +4236,7 @@ kernel void wf_shade(constant Params &P [[buffer(0)]],
                     }
                 } else {
                     if (!local_fog(P) && !isfinite(t_geo)) break;
-                    tr_geo = fog_tr(P,sigma_t,o,d,t_geo);
+                    tr_geo = fog_tr(c,sigma_t,o,d,t_geo);
                 }
                 if (maxc(tr_geo) <= 1e-8f) break;
                 tp *= tr_geo;
@@ -4274,7 +4375,7 @@ kernel void wf_shade(constant Params &P [[buffer(0)]],
                 if (ls.pdf > 0.0f && !is_zero(ls.le)) {
                     float4 fe = eval_closure(cl, wi, ls.dir);
                     if (!is_zero(fe.xyz)) {
-                        float3 tr_med = has_vol ? fog_tr(P,sigma_t,p,ls.dir,ls.dist) : float3(1.0f);
+                        float3 tr_med = has_vol ? fog_tr(c,sigma_t,p,ls.dir,ls.dist) : float3(1.0f);
                         if (maxc(tr_med) > 1e-6f) {
                             float w = ls.mis && !direct_only ? power_heuristic(ls.pdf, fe.w) : 1.0f;
                             float3 contrib = tp * tr_med * fe.xyz * ls.le * (w / ls.pdf);
