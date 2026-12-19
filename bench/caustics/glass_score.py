@@ -16,6 +16,15 @@ def folder(name, width):
     return out / "reference" / name if width == size(name)[0] else base / str(width) / name / "cycles"
 
 
+def fixed_film(cy):
+    """Only admit completed Cycles renders. A discarded run can leave a valid PNG."""
+    if (cy / "combine.json").is_file() and (cy / "ref.png").is_file():
+        return cy / "ref.png"
+    if (cy / "full.json").is_file() and (cy / "full.png").is_file():
+        return cy / "full.png"
+    return None
+
+
 def regions(name, width):
     scale = width / size(name)[0]
     return [tuple(round(x * scale) for x in box) for box in boxes[name]]
@@ -94,8 +103,8 @@ def rate(path):
     name = path.name
     w = int(path.parent.name)
     src = folder(name, w)
-    target = src / "ref.png" if (src / "ref.png").is_file() else src / "full.png"
-    if not target.is_file():
+    target = fixed_film(src)
+    if target is None:
         return
     ref = load(target)
     noise = {}

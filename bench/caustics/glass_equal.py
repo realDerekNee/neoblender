@@ -5,11 +5,12 @@ The 8192-cap target is always separate from the optional lower-cap comparisons.
 """
 
 import json
+import math
 import sys
 from pathlib import Path
 
 from glass_report import base, candidate, configs, size
-from glass_score import evaluate
+from glass_score import evaluate, fixed_film
 from glass_sheets import compose, gold, ink, muted, openpng, teal
 from run import out
 from score import csvfile, load
@@ -22,18 +23,20 @@ def inputs(name, w):
     hd = w == 1920
     path = base / str(w) / name
     cy = path / "cycles"
-    ref = cy / ("ref.png" if (cy / "combine.json").exists() else "full.png")
-    if not ref.exists() or not (cy / "combine.json" if ref.name == "ref.png" else cy / "full.json").exists():
+    ref = fixed_film(cy)
+    if ref is None:
         return
-    if ref.name == "full.png":
-        meta = json.loads((cy / "full.json").read_text())
-        assert meta["seed"] == 117 and meta["count"] == 8192 and not meta["denoise"]
-    else:
-        parts = [json.loads((cy / f"part{i}.json").read_text()) for i in range(8)]
-        assert all(
-            v["seed"] == 117 and v["count"] == 1024 and v["offset"] == 1024 * i and not v["denoise"]
-            for i, v in enumerate(parts)
-        )
+    full = ref.name == "full.png"
+    if not full:
+        combined = json.loads((cy / "combine.json").read_text())
+        assert (combined["spp"], combined["scene"], combined["w"]) == (8192, name, w)
+    length = 8192 if full else 1024
+    for i in range(8192 // length):
+        file = "full.json" if full else f"part{i}.json"
+        meta = json.loads((cy / file).read_text())
+        assert (meta["scene"], meta["w"], meta["h"], meta["device"]) == (name, w, w * 9 // 16, "metal")
+        assert (meta["seed"], meta["spp"], meta["offset"], meta["count"]) == (117, 8192, i * length, length)
+        assert not meta["threshold"] and not meta["denoise"]
     yield "reference", ref, 117, 8192, "", ref.name
     for limit in tiers:
         tag = ("adaptive" if hd else "adaptive42") if limit == 8192 else f"tier{limit}"
@@ -43,6 +46,8 @@ def inputs(name, w):
         v = json.loads(file.read_text())
         assert v["seed"] == 42 and abs(v["threshold"] - 0.010) < 1e-6 and v["denoise"]
         assert (v["spp"], v["count"], v["w"], v["device"]) == (limit, limit, w, "metal")
+        assert all(v[k] == meta[k] for k in ("scene", "h", "glossy", "clamp", "look", "exposure", "version"))
+        assert v["offset"] == 0 and not v["persistent_warmup"]
         yield "cycles", file.with_suffix(".png"), 42, limit, v["ms"], tag
     if not hd and (cy / "adaptive.json").exists():
         v = json.loads((cy / "adaptive.json").read_text())
@@ -95,6 +100,9 @@ def rate(name, w):
 
 
 def comparison(rows):
+    for item in rows:
+        if not all(math.isfinite(item[k]) for k in criteria) or not 0 < item["first_ms"] < math.inf:
+            raise ValueError("Invalid measurement")
     for a in rows:
         if a["role"] not in ("registered", "followup"):
             continue

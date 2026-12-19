@@ -113,26 +113,27 @@ def check_hd():
     """HD crossings use native pixels. Only the auxiliary physical-scale
     contrast diagnostic projects a 3x3 area average onto independent B."""
     from glass_report import candidate
+    from glass_score import fixed_film
     from glass_sheets import get, read
 
     path = root.parent / "1920/water"
     if not (path / "scores.csv").is_file():
         return
     table = read(path)
-    ref = path / "cycles/full.png"
-    if not ref.exists():
-        ref = path / "cycles/ref.png"
-    if not ref.exists():
+    ref = fixed_film(path / "cycles")
+    if ref is None:
         return
     items = ["ref"]
+    images = [ref]
     arr = [load(ref) @ Y]
     for tag in ("cycles-adaptive", "original-fdc-3072-5-42-1", candidate("water", 1920)):
         if any(r["tag"] == tag for r in table):
             items.append(tag)
-            arr.append(load(out / get(table, tag)["png"]) @ Y)
+            images.append(out / get(table, tag)["png"])
+            arr.append(load(images[-1]) @ Y)
     frames = np.asarray(arr)
     assert frames.shape[1:] == (1080, 1920)
-    rows, _ = profile_samples(frames, items, False, 3)
+    rows, profiles = profile_samples(frames, items, False, 3)
     csvfile(root / "hd-edges.csv", rows)
     # The two HD images use distinct samples and are compared against
     # the same independent lower-resolution template, never each other.
@@ -147,6 +148,77 @@ def check_hd():
     for z in stats:
         z["projected_contrast_6px"] = dot[items.index(z["frame"])] / dot[0]
     csvfile(root / "hd-summary.csv", stats)
+
+    if len(items) == 4:
+        draw_hd(images, items, stats, profiles)
+
+
+def draw_hd(images, items, stats, profiles):
+    panel, draw = sheet(1864, 1050)
+    text(draw, (32, 18), "水杯   /   1920 × 1080 亮带剖面", 32, bold=True)
+    text(
+        draw,
+        (33, 77),
+        "原像素局部     ·     种子 117 的固定 8192 参考与种子 42 的三种渲染     ·     71 个位置、两侧共 142 条边",
+        20,
+        muted,
+    )
+    colors = ("#f4f6fa", gold, "#a7bbd9", teal)
+    labels = ("Cycles 固定 8192", "Cycles 自适应 ≤ 8192", "原路径 ≤ 3072", "八层光子图 ≤ 3072")
+    for j, (color, label, path) in enumerate(zip(colors, labels, images)):
+        x = 32 + 453 * j
+        text(draw, (x, 128), label, 21, color, True)
+        with Image.open(path) as im:
+            panel.paste(im.convert("RGB").crop((945, 756, 1386, 1062)), (x, 173))
+    text(draw, (32, 519), "同一亮带的显示亮度    /    x = 1171 px", 21, bold=True)
+    values = profiles[1171]
+    top = values.max() * 1.06
+    for i in range(6):
+        y = 834 - 46 * i
+        draw.line((98, y, 796, y), fill="#344359")
+        text(draw, (33, y - 11), f"{top * i / 5:.2f}", 16, muted)
+    cy = round(292 + 12 * 0.47) * 3 + 1
+    for i in range(7):
+        x = 98 + i * 698 / 6
+        text(draw, (x - 15, 845), str(cy - 111 + 37 * i), 16, muted)
+    text(draw, (808, 845), "y", 16, muted)
+    for j in (2, 1, 0, 3):
+        draw.line(
+            [(98 + i * 698 / 222, 834 - 230 * value / top) for i, value in enumerate(values[j])],
+            fill=colors[j],
+            width=3,
+        )
+    text(draw, (890, 519), "相对固定 8192 参考的配对变化", 21, bold=True)
+    offsets = (890, 1170, 1342, 1505, 1665)
+    for x, h in zip(offsets, ("渲染方式", "过渡宽度", "半高位移", "峰值比", "6 px 对比度")):
+        text(draw, (x, 589), h, 18, muted)
+    for j, key in enumerate(items):
+        r = next(v for v in stats if v["frame"] == key and v["side"] == "both")
+        vals = (
+            labels[j],
+            f"{r['median_delta_width']:+.3f} px",
+            f"{r['median_abs_shift']:.3f} px",
+            f"{r['peak_ratio']:.2%}",
+            f"{r['projected_contrast_6px']:.2%}",
+        )
+        for x, value in zip(offsets, vals):
+            text(draw, (x, 649 + 57 * j), value, 19, colors[j])
+    draw.line((32, 904, 1832, 904), fill="#344359")
+    text(
+        draw,
+        (32, 928),
+        "宽度取各边 10%–90% 过渡宽度之差的中位数。半高位移取 50% 位置绝对差的中位数。均在高清图上测量，单位为高清像素。",
+        19,
+        muted,
+    )
+    text(
+        draw,
+        (32, 975),
+        "仅 6 px 对比度使用 3 × 3 面积平均，再投影到独立的低分辨率 B 图。高清固定参考合计 8192 spp，和原分辨率的双参考分开计算。",
+        19,
+        muted,
+    )
+    panel.save(root / "sharpness-hd.png")
 
 
 def run(linear):

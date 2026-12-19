@@ -18,6 +18,7 @@ from glass_report import (
     teal,
     text,
 )
+from score import csvfile
 from sheets import area
 
 names = {"psnr": "整图", "edge": "边缘", "ssim": "SSIM", "subject": "主体", "receiver": "反射或焦散"}
@@ -28,7 +29,15 @@ def load_rows(path):
         return list(csv.DictReader(f))
 
 
-def group(name, hd):
+def highest(checks):
+    return max(
+        (r for r in checks if r["ratio_if_qualified"] != ""),
+        key=lambda r: int(r["cycles_cap"]),
+        default=None,
+    )
+
+
+def group(name, hd, matched=False):
     w = 1920 if hd else size(name)[0]
     parent = base / str(w) / name
     if not (parent / "qualification.csv").exists():
@@ -36,15 +45,20 @@ def group(name, hd):
     choice = "followup" if name == "ring" else "registered"
     checks = [r for r in load_rows(parent / "qualification.csv") if r["role"] == choice]
     frames = load_rows(parent / "quality.csv")
-    pairs = {r["role"]: r for r in frames if r["cap"] == "8192" or r["role"] != "cycles"}
-    full = next((r for r in checks if int(r["cycles_cap"]) == 8192), None)
-    if not full or ("original-" + choice) not in pairs:
+    if matched:
+        goal = highest(checks)
+    else:
+        goal = next((r for r in checks if int(r["cycles_cap"]) == 8192), None)
+    if not goal:
         return
-    return full, checks, [pairs[k] for k in ("cycles", "original-" + choice, choice)]
+    pairs = {r["role"]: r for r in frames if r["cap"] == goal["cycles_cap"] or r["role"] != "cycles"}
+    if ("original-" + choice) not in pairs:
+        return
+    return goal, checks, [pairs[k] for k in ("cycles", "original-" + choice, choice)]
 
 
-def panel(hd):
-    ready = [(n, *v) for n in configs if (v := group(n, hd))]
+def panel(hd, matched=False):
+    ready = [(n, *v) for n in configs if (v := group(n, hd, matched))]
     if not ready:
         return
     tw, th = (472, 228) if hd else (334, 176)
@@ -52,7 +66,8 @@ def panel(hd):
     barheight = th + 142
     page, draw = sheet(boxw, 205 + barheight * len(ready) + 91)
     top = "1920 × 1080" if hd else "原分辨率"
-    text(draw, (32, 18), f"{top}     /     与 Cycles 自适应 8192 上限的对照", 29, bold=True)
+    title = "各场景五项全过的最高实测上限" if matched else "与 Cycles 自适应 8192 上限的对照"
+    text(draw, (32, 18), f"{top}     /     {title}", 29, bold=True)
     text(
         draw,
         (33, 76),
@@ -80,7 +95,12 @@ def panel(hd):
         cx, cy = (region[0] + region[2]) // 2, (region[1] + region[3]) // 2
         u = max(0, min(w - tw, cx - tw // 2))
         v = max(0, min(w * 9 // 16 - th, cy - th // 2))
-        text(draw, (32, y), label[name] + "    /    " + area[name][zone], 19, ink, True)
+        legend = label[name] + "    /    " + area[name][zone]
+        if matched:
+            legend += f"      ·      Cycles 自适应上限 {full['cycles_cap']} spp"
+            if full["cycles_ms"] != full["fastest_eligible_ms"]:
+                legend += f"      ·      过线最快对照 {float(full['fastest_eligible_ms']) / 1000:.3f} s"
+        text(draw, (32, y), legend, 19, ink, True)
         for j, f in enumerate([None] + frames):
             x = 32 + (tw + 12) * j
             im = openpng(out / (f["png"] if f else frames[0]["ref"]))
@@ -121,9 +141,41 @@ def panel(hd):
         16,
         muted,
     )
-    page.save(base / ("quality-hd.png" if hd else "quality-native.png"))
+    prefix = "matched" if matched else "quality"
+    page.save(base / (prefix + ("-hd.png" if hd else "-native.png")))
+
+
+def records():
+    rows = []
+    for hd in (False, True):
+        for n in configs:
+            pair = group(n, hd)
+            if not pair:
+                continue
+            target, checks, (_, original, _) = pair
+            best = highest(checks) or {}
+            row = {
+                "scene": n,
+                "w": target["w"],
+                "tag": target["tag"],
+                "neo_ms": target["neo_ms"],
+                "original_ms": original["first_ms"],
+                "neo_psnr": target["neo_psnr"],
+                "cycles8192_psnr": target["cycles_psnr"],
+                "cycles8192_misses": target["misses"],
+                "cycles8192_qualified_ratio": target["ratio_if_qualified"],
+                "measured_caps": " ".join(c["cycles_cap"] for c in checks),
+                "highest_passed_cap": best.get("cycles_cap", ""),
+                "matched_cycles_psnr": best.get("cycles_psnr", ""),
+                "matched_cycles_ms": best.get("fastest_eligible_ms", ""),
+                "matched_ratio": best.get("ratio_if_qualified", ""),
+            }
+            rows.append(row)
+    csvfile(base / "matched.csv", rows)
 
 
 if __name__ == "__main__":
-    panel(False)
-    panel(True)
+    records()
+    for hd in (False, True):
+        panel(hd)
+        panel(hd, True)

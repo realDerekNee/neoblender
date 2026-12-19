@@ -1,8 +1,11 @@
 """Regression cases for reporting timed comparisons, with no GPU dependencies."""
 
 import unittest
+from pathlib import Path
+from tempfile import TemporaryDirectory
 
-from glass_equal import comparison
+from glass_board import highest
+from glass_equal import comparison, fixed_film
 
 
 def frame(role="cycles", cap=8192, ms=1000, **changes):
@@ -53,6 +56,29 @@ class Qualification(unittest.TestCase):
         self.assertEqual(len(result), 3)
         self.assertEqual(result[0]["ratio_if_qualified"], 8.2)
         self.assertEqual(result[1]["misses"], "ssim")
+
+    def test_unverified_film_is_never_a_reference(self):
+        with TemporaryDirectory(dir=".") as folder:
+            path = Path(folder)
+            (path / "full.png").touch()
+            self.assertIsNone(fixed_film(path))
+            (path / "ref.png").touch()
+            (path / "combine.json").touch()
+            self.assertEqual(fixed_film(path).name, "ref.png")
+            (path / "full.json").touch()
+            self.assertEqual(fixed_film(path).name, "ref.png")
+
+    def test_invalid_scores_and_times_are_rejected(self):
+        for r in [frame(ssim=float("nan")), frame(ms=-1), frame(ms=float("inf"))]:
+            with self.assertRaises(ValueError):
+                list(comparison([r, frame("registered")]))
+
+    def test_summary_ignores_misses_and_does_not_maximize_ratio(self):
+        high = {"cycles_cap": "8192", "ratio_if_qualified": ""}
+        mid = {"cycles_cap": "6144", "ratio_if_qualified": "4.9"}
+        low = {"cycles_cap": "3072", "ratio_if_qualified": "6.2"}
+        self.assertIsNone(highest([high]))
+        self.assertEqual(highest([low, high, mid]), mid)
 
     def test_no_comparison_without_an_independent_frame(self):
         self.assertFalse(list(comparison([frame("registered"), frame("shared")])))
