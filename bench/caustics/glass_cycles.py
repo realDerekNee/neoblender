@@ -89,6 +89,11 @@ else:
     # persistent 32-spp dependency graph across a change of sample count.
     c.time_limit = 0
     c.samples = 8192
+    if "x" in arg:
+        arg, tile = arg.split("x")
+        c.use_auto_tile = True
+        c.tile_size = int(tile)
+        meta["auto_tile"] = c.tile_size
     if stage.startswith("part"):
         c.use_sample_subset = True
         c.sample_offset = int(arg)

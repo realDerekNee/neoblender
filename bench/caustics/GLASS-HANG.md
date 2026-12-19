@@ -16,3 +16,7 @@
 锁主 33789，Blender Metal 连续固定 8192，seed 117，关闭自适应与降噪。日志显示 `PSO_GENERIC.integrator_queued_paths_array` 等的 `InnocentVictim`，代码 1。该提示不指明最初的故障源。未把此轮看成 Neo Hang。此前 10:19:11 的尝试因外部编译任务弃样。
 
 保留 `glass/1920/ring/cycles/full.log`。改用同种子、总样本数固定 8192 的八个无重叠 1024 样本子集，保存浮点 EXR，在线性空间等权合成后显示。仅作为画质参考。子集时间不参与整帧速度计算。
+
+## 12:30:04 进入测量 · Cycles 钻戒自适应 1920 × 1080
+
+锁主 19115，Metal 8192 上限，seed 42，自适应阈值 0.010，启用 OIDN。Cycles 在渲染时报告相同的 `InnocentVictim`，`PSO_GENERIC.integrator_queued_paths_array`。弃样，保留 `glass/1920/ring/cycles/adaptive.log`，改由 Blender 内置 768 像素分块进行一次完整渲染。时间应包含磁盘中转及每块开销，分块结果单列。

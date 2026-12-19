@@ -32,7 +32,7 @@ def cy(name, w, stage, arg="0"):
     if out.exists():
         return
     blend = (run.studio / "blend" if name == "perfume_glass" else run.work) / (name + ".blend")
-    log = out.with_suffix(".log")
+    log = out.with_suffix(".tiles.log" if stage != "combine" and "x" in arg else ".log")
     lines = run.guarded(
         log,
         [
