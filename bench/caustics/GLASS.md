@@ -1,0 +1,45 @@
+# 透射产品与亮带复核
+
+## 路径和限制
+
+独立自 `explore/renderer-core@f55be81`。运行本目录 [README](README.md) 的环境要求与场景说明仍适用。所有新开关默认关闭。静帧观察者从相机出发，不读取参考图或上一次渲染。使用同一套 Studio 17f802c 的模型、相机与 AgX。每次由 `bench/core/quiet.py` 先取得工作区的 GPU 文件锁，再检查其他 GPU 进程。有竞争、回退、重试或丢锁的时间不能使用。已知 [水杯](WATER-HANG.md) 与 [戒指](RING-HANG.md) 的 Metal 故障只保留原始记录。Neo 的融合与长自适应实验上限仍为 3072，没有重开 4096 档，没有把更大请求截到 3072。
+
+- 水杯保留纯漫反射平面、两盏面光、纯色世界。沿用 [八层光子图](TRANSPORT.md)，合并相机路径的可用深度和反射预算。关闭 Filter Glossy 和间接光钳制。`NB_CAUSTICS_DENSE=1` 只对 cascade 开放更大的网格与光子预算。八层图的两组缓冲最多占 512 MiB。640 用 1152 格、K=131072 和 SIGMA=3。1080p 用 1440 格、K=262144 和 SIGMA=4。K 乘 1024 得到每帧发射数，SIGMA 为网格单位标准差的十倍。
+- 其余三场保留原场景 Filter Glossy=1 和间接光钳制=10。桌面、戒托、镀金盖都有方向依赖。直接将漫反射入射通量乘到这类 BSDF 上会丢失反射像，且不能恢复逐路径的钳制。为此把合并追踪、条件分层、玻璃稳定性检查迁到 `NB_CAUSTICS_TRANSPORT=studio`，带 `NB_CAUSTICS_FUSED=1`。相同 GGX 分布只采一次，计算金属和介质各自的菲涅耳系数。玻璃采样保留可见法线的概率密度，平滑纯玻璃走离散分支，较宽波瓣与矩形面光用多重重要性采样。即使金属反射很窄也采灯，避免暗倒影在自适应试探时全为零。
+- `NB_CAUSTICS_STRATIFY=1` 沿连续玻璃界面传递条件均匀余数，方向的微表面样本独立。`NB_CAUSTICS_FINE=1` 为小尺度玻璃间隙重建重心坐标并减小射线起点偏移，最终版仅用于透射材料。不在大平面上减小偏移。
+- `NB_CAUSTICS_DIRECTIONS=1` 复用光子发射核，每个网格单元留四个入射方向候选。在首个适合的水平面采样时，选一个方向，用 12% 的锥形提议混入 BSDF。锥内按 BSDF 各波瓣的后验概率选标签。直接光和原路径 MIS、反弹上限、Filter Glossy 和俄罗斯轮盘不改。在辐亮度钳制后只对该点之后的贡献乘以原密度与混合密度之比。不把光子能量重复相加。无有效方向时采样原 BSDF。该项开销与收益在同版内核上独立测量。
+- 限无相机运动的近场、无体积与透明裁切、无贴图与自发光网格、无涂层、纯透射介质或非透射金属与介质混合、IOR 大于 1、纯色世界、1 到 8 盏矩形面光、反弹上限不超过 12 的全幅静帧。不与 GUIDE、CHAIN、CORE_FOCUS、CORE_GI、PROFILE_PASSES 同用。光源和材质不兼容时不分派 studio 核。
+
+## 复跑
+
+在独立输出树中操作。下列命令用当前提交复跑候选设置，用 `fdc556b` 关渲染核心复跑原路径。保留 st2 和 st7 作为测量目录名，对应水杯加密与三场景最终设置。新记录同时写入实际二进制及摘要。首次构造参考需要同级 round1/eq5，准备步骤见 [README](README.md)。原始实验的早期 st1、st3 至 st5 用于逐项对照，不能拿最终程序顶替旧版计时。
+
+```sh
+export NB_BENCH_LOCK="$PWD/../../.gpu-bench.lock"
+export CAUSTICS_OUT="$PWD/../../neoblender-renderer/caustics-glass-replay"
+PY=../.nb-venv/bin/python3
+bash bench/caustics/build.sh
+cargo test --offline --release -p neoblender-render --lib --no-run
+"$PY" bench/caustics/run.py tests water
+"$PY" bench/caustics/run.py ref perfume_glass
+"$PY" bench/caustics/run.py prepare water whisky ring
+"$PY" bench/caustics/transport.py independent
+for seed in 42 171 353
+do
+    "$PY" bench/caustics/transport.py cascade.f.k32768.s5.n704.j1.h5-3072-$seed
+    "$PY" bench/caustics/transport.py cascade.f.k32768.s5.n704.j1.h5.u-3072-$seed
+done
+"$PY" bench/caustics/glass_replay.py --list
+"$PY" bench/caustics/glass_replay.py
+"$PY" bench/caustics/glass_edge.py
+"$PY" bench/caustics/glass_score.py
+"$PY" bench/caustics/glass_report.py
+```
+
+单次参数以 `nb:场景:宽度:模式.标志:二进制目录:采样上限:阈值千分数:种子:次数` 表示。t 为条件分层，p 为精细偏移，g 为方向光子图，u 为不降噪，d 为大网格。用 `full:whisky:1920` 连续渲染 8192，不预热或切换样本数。`adaptive:whisky:1920:0.010` 也是上限 8192，会提早停采并降噪。两个阶段分开记录，禁止拿参考 EXR 分块生成耗时充当速度基线。计时包住一次渲染，含追踪、构建光子图及所选降噪，不含进程启动、前面的场景求值和后面的 PNG 写出。未降噪调试档可能另有 AOV 写出，正式候选均未开启。
+
+## 读数
+
+水杯锐度用独立种子 117、8107 的各四份 2048 线性 EXR。先分别平均成 A 和 B，再按相等权重合并，最后统一 AgX。逐像素校验 A、B 与上一轮图一致。原分辨率上的亮带取 x=354…424，沿切线做七点平均、垂直三点平均，对每侧从峰值向背景找第一次 90%、50%、10% 交点并线性插值。宽度按斜率 0.5 投影到近似法向。统计每对边的宽度差、半高位移和峰值比。相邻剖面有重叠，不把它们当作独立试验。对固定亮带区域计算梯度投影 `〈Δ候选, Δ平均〉/〈ΔA, ΔB〉`，避免最大斜率随噪声一起升高。该校正在非线性的 AgX 空间只作辅助判断。
+
+原分辨率的整图与局部 PSNR、SSIM 针对既有 Cycles 8192 图。split 行用两张 4096 半图之差除以 √2，作为独立两次 8192 差异的近似尺度。仅是诊断。1080p 直接使用新渲染的整帧固定 8192，不虚构第二张独立样本。1080p 对比度分母只能用该图自身梯度能量，参考噪声会将结果压低。P99 是 σ=1.5 像素低通后亮度误差绝对值的第 99 百分位，以 8 位显示色阶计。评分使用固定取景框按分辨率等比映射，不先缩图、配准、二次降噪或调色。

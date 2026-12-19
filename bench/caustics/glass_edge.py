@@ -17,7 +17,10 @@ samples = tuple(tags) + tuple(f"{kind}{seed}" for kind in ("raw", "oidn") for se
 
 
 def tag(seed, raw):
-    return "cascade.vmap13.f.k32768.s5.n704.j1.h5" + (".u" if raw else "") + "-3072-" + str(seed)
+    previous = "cascade.vmap13.f.k32768.s5.n704.j1.h5" + (".u" if raw else "") + "-3072-" + str(seed)
+    if (out / "transport" / previous / "water" / "water_3072spp.png").exists():
+        return previous
+    return previous.replace(".vmap13", "")
 
 
 def get_images(linear):

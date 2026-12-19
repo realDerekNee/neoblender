@@ -1,6 +1,8 @@
 """Checked local measurements for dielectric, metal and liquid stills."""
 
+import hashlib
 import json
+import os
 import sys
 
 import run
@@ -111,7 +113,10 @@ def neo(name, w, method, version, grid, threshold, seed="42", runs="3"):
                 opts["NB_CAUSTICS_" + {"k": "K", "n": "GRID", "s": "SIGMA"}[f[0]]] = int(f[1:])
     if mode == "core":
         opts.update(NB_CAUSTICS_DELTA=1, NB_CAUSTICS_ADAPT=1)
-    exe = run.work / version / "gpu_bench"
+    # Keep historical output names when intentionally replaying these
+    # settings with a new binary. Never silently replace the original control.
+    replay = os.getenv("GLASS_REPLAY_CURRENT") == "1" and version in ("st2", "st7")
+    exe = (run.work if replay else run.work / version) / "gpu_bench"
     assert exe.is_file()
     log = dest / "render.log"
     spp = [int(k) for k in grid.split("_")]
@@ -137,7 +142,14 @@ def neo(name, w, method, version, grid, threshold, seed="42", runs="3"):
     for r in rec:
         assert (r["scene"], r["device"], r["w"], r["h"]) == (name, "metal", w, w * 9 // 16)
         assert Image.open(r["png"]).size == (w, w * 9 // 16)
-        r.update(tag=tag, seed=int(seed), flags=opts, runs=int(runs))
+        r.update(
+            tag=tag,
+            seed=int(seed),
+            flags=opts,
+            runs=int(runs),
+            binary=str(exe),
+            sha256=hashlib.sha256(exe.read_bytes()).hexdigest(),
+        )
         print(name, w, tag, r["spp"], round(r["first_ms"]), round(r.get("warm_ms") or 0), flush=True)
     result.write_text(json.dumps(rec, indent=2))
 
