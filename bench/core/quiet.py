@@ -242,6 +242,8 @@ def main(args):
             "NB_CORE_SURROUND",
             "NB_CORE_EARLY_SPAN",
             "NB_CORE_GLASS_AUX",
+            "NB_CORE_DIM",
+            "NB_CORE_RECT",
             "NB_BENCH_FILTER",
             "DENOISE",
             "REFERENCE",

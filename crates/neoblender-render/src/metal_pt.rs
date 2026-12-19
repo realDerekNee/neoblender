@@ -919,6 +919,53 @@ struct WfCommonPsos {
     resolve_refine: Pso,
 }
 
+// Slots with 1..=8 entries have the same ordered local MIS distribution
+// as the generic path. Only wf_shade may specialize these choices. The
+// environment and emissive mesh remain separate, dynamically tested cases.
+const MAX_RECT_ENTRIES: u32 = 8;
+#[derive(Clone, Copy, Default)]
+struct ShadeSpec {
+    fixed_lobes: bool,
+    rect_entries: u32,
+}
+
+impl ShadeSpec {
+    fn for_still(fixed_lobes: bool, specialize: bool, lights: &[LightG], entries: u32) -> Self {
+        let eligible = specialize
+            && !lights.is_empty()
+            && (1..=MAX_RECT_ENTRIES).contains(&entries)
+            && lights.len() <= entries as usize
+            && lights.iter().all(|l| l.kind == 0);
+        Self {
+            fixed_lobes,
+            rect_entries: if eligible { entries } else { 0 },
+        }
+    }
+
+    fn cache_group(self) -> usize {
+        (self.fixed_lobes as usize) | ((self.rect_entries as usize) << 1)
+    }
+}
+
+#[test]
+fn small_area_light_specializations_keep_distinct_cache_slots() {
+    let rect = LightG::default();
+    let point = LightG { kind: 1, ..rect };
+    let slot = |l: &[LightG], n| ShadeSpec::for_still(true, true, l, n).rect_entries;
+    assert_eq!(slot(&[rect, rect], 4), 4); // plus mesh and environment
+    assert_eq!(slot(&[rect, point], 2), 0);
+    assert_eq!(slot(&[rect, rect], 1), 0);
+    assert_eq!(slot(&[], 1), 0);
+    assert_eq!(slot(&[rect], MAX_RECT_ENTRIES + 1), 0);
+    assert_eq!(ShadeSpec::for_still(true, false, &[rect], 1).rect_entries, 0);
+    for n in 0..=MAX_RECT_ENTRIES {
+        for fixed in [false, true] {
+            let spec = ShadeSpec::for_still(fixed, true, &[rect], n);
+            assert_eq!(spec.cache_group(), n as usize * 2 + usize::from(fixed));
+        }
+    }
+}
+
 struct WfSpecPsos {
     intersect: Pso,
     intersect_exact: Pso,
@@ -1029,7 +1076,7 @@ struct Gpu {
     render_refine_psos: [OnceLock<Result<Pso, String>>; 16],
     guide_random: Buffer,
     /// Wavefront specialized `(intersect, shade, shadow)` pipelines.
-    wf_spec: [OnceLock<Result<WfSpecPsos, String>>; 128],
+    wf_spec: Box<[OnceLock<Result<WfSpecPsos, String>>]>,
     /// Static lookup tables (identical for every render).
     tab: Buffer,
     sobol: Buffer,
@@ -1066,7 +1113,7 @@ impl Gpu {
             false,
             false,
             true,
-            false,
+            ShadeSpec::default(),
         )
     }
     fn make_spec_pso_features(
@@ -1081,7 +1128,7 @@ impl Gpu {
         lightmix: bool,
         grid: bool,
         source_query: bool,
-        fixed_lobes: bool,
+        shade: ShadeSpec,
     ) -> Result<Pso, String> {
         let fc = MTLFunctionConstantValues::new();
         let ht = has_transparent;
@@ -1134,9 +1181,14 @@ impl Gpu {
                 8,
             );
             fc.setConstantValue_type_atIndex(
-                NonNull::new(&fixed_lobes as *const bool as *mut c_void).unwrap(),
+                NonNull::new(&shade.fixed_lobes as *const bool as *mut c_void).unwrap(),
                 MTLDataType::Bool,
                 9,
+            );
+            fc.setConstantValue_type_atIndex(
+                NonNull::new(&shade.rect_entries as *const u32 as *mut c_void).unwrap(),
+                MTLDataType::UInt,
+                10,
             );
         }
         let func = self
@@ -1192,7 +1244,7 @@ impl Gpu {
                     lightmix,
                     grid,
                     source_query,
-                    false,
+                    ShadeSpec::default(),
                 )
             })
             .as_deref()
@@ -1223,7 +1275,7 @@ impl Gpu {
                     false,
                     false,
                     true,
-                    false,
+                    ShadeSpec::default(),
                 )
             })
             .as_deref()
@@ -1254,7 +1306,7 @@ impl Gpu {
         raster: bool,
         grid: bool,
         source_query: bool,
-        fixed_lobes: bool,
+        shade: ShadeSpec,
     ) -> Result<&WfSpecPsos, String> {
         let idx = (has_transparent as usize)
             | ((has_volume as usize) << 1)
@@ -1262,7 +1314,7 @@ impl Gpu {
             | ((raster as usize) << 3)
             | ((grid as usize) << 4)
             | ((source_query as usize) << 5)
-            | ((fixed_lobes as usize) << 6);
+            | (shade.cache_group() << 6);
         self.wf_spec[idx]
             .get_or_init(|| {
                 let specialize = |name| {
@@ -1277,7 +1329,7 @@ impl Gpu {
                         false,
                         false,
                         source_query,
-                        false,
+                        ShadeSpec::default(),
                     )
                 };
                 Ok(WfSpecPsos {
@@ -1294,7 +1346,7 @@ impl Gpu {
                         false,
                         grid,
                         source_query,
-                        fixed_lobes,
+                        shade,
                     )?,
                     shadow: specialize("wf_shadow")?,
                 })
@@ -1468,7 +1520,7 @@ fn init() -> Result<Gpu, String> {
         history_update_pso: OnceLock::new(),
         render_refine_psos: std::array::from_fn(|_| OnceLock::new()),
         guide_random,
-        wf_spec: std::array::from_fn(|_| OnceLock::new()),
+        wf_spec: (0..128 * (1 + MAX_RECT_ENTRIES)).map(|_| OnceLock::new()).collect(),
         tab,
         sobol,
         ftab,
@@ -2675,6 +2727,15 @@ fn render_attempt(
     };
     if use_wf {
         let wfc = g.wf_common()?;
+        let shade = ShadeSpec::for_still(
+            core && neoblender_ir::envvar::var("CORE_LOBES").as_deref() == Ok("1"),
+            core && di == 0 && neoblender_ir::envvar::var("CORE_RECT").as_deref() == Ok("1"),
+            &lights,
+            params.n_sel,
+        );
+        if shade.rect_entries != 0 && neoblender_ir::envvar::var_os("DEBUG").is_some() {
+            eprintln!("nb: fixed local entries {}", shade.rect_entries);
+        }
         let wfs = g.wf_spec(
             has_transparent,
             has_volume,
@@ -2682,7 +2743,7 @@ fn render_attempt(
             raster,
             di != 0,
             source_query,
-            core && neoblender_ir::envvar::var("CORE_LOBES").as_deref() == Ok("1"),
+            shade,
         )?;
         let wf_cap = attempt.wavefront_capacity(dev.recommendedMaxWorkingSetSize() as usize);
         // A window fits several of the full frame's passes into one; wf_resolve still adds them pass by pass.
@@ -4636,7 +4697,7 @@ impl GpuAnimSession {
                 raster,
                 false,
                 params.precise_hit != 0,
-                false,
+                ShadeSpec::default(),
             )?;
             let need_paths = npx * (batch as usize);
             let mut wf_guard = g.wf_pool.lock().map_err(|_| "wf pool lock")?;
@@ -5241,7 +5302,7 @@ impl GpuAnimSession {
                     raster,
                     false,
                     params.precise_hit != 0,
-                    false,
+                    ShadeSpec::default(),
                 )?;
                 let wf = _wf_guard_hold.as_ref().unwrap().as_ref().unwrap();
                 let max_steps = if self.has_transparent {

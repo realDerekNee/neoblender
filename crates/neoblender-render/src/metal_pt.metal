@@ -39,6 +39,9 @@ constant bool FC_SOURCE_QUERY [[function_constant(8)]];
 // one lobe per kind. Fixed indices let the compiler eliminate unused
 // fields and specialize each evaluation, without changing the mixture.
 constant bool FC_FIXED_LOBES [[function_constant(9)]];
+// Nonzero only when every analytic light is rectangular. Local entries
+// include environment and mesh, which must be checked before lights[idx].
+constant uint FC_RECT_ENTRIES [[function_constant(10)]];
 
 struct Params {
     uint width, height, sample_start, sample_count;
@@ -1220,7 +1223,7 @@ inline float light_local_weight(thread const Ctx &c, float3 p, uint idx) {
         return c.P->light_irrad.y / (4.0f * PI_F * d * d);
     }
     LightG l = c.lights[idx];
-    if (l.kind == 0u) {
+    if (FC_RECT_ENTRIES != 0u || l.kind == 0u) {
         float3 to = l.a.xyz - p;
         float dot_front = -dot(to, l.d.xyz);
         if (dot_front <= 0.0f) return 0.0f;
@@ -1259,7 +1262,7 @@ inline float light_local_weight(thread const Ctx &c, float3 p, uint idx) {
 }
 
 inline float light_sel_pdf(thread const Ctx &c, float3 p, uint target) {
-    uint n = c.P->n_sel;
+    uint n = FC_RECT_ENTRIES != 0u ? FC_RECT_ENTRIES : c.P->n_sel;
     if (n == 0u) return 0.0f;
     if (n > MAX_LOCAL_LIGHTS) return c.sel_pdf[target];
     if (n == 1u) return light_local_weight(c, p, 0u) > 0.0f ? 1.0f : 0.0f;
@@ -1278,7 +1281,7 @@ inline float light_sel_pdf(thread const Ctx &c, float3 p, uint target) {
 }
 
 inline bool select_light(thread const Ctx &c, float3 p, float u, thread uint &out_idx, thread float &out_psel) {
-    uint n = c.P->n_sel;
+    uint n = FC_RECT_ENTRIES != 0u ? FC_RECT_ENTRIES : c.P->n_sel;
     if (n == 0u) return false;
     if (n > MAX_LOCAL_LIGHTS) {
         uint idx = find_cdf(c.sel_cdf, n, u);
@@ -1451,7 +1454,7 @@ inline bool sample_emitter(thread const Ctx &c, float3 p, float4 u, uint idx, fl
         return true;
     }
     LightG l = c.lights[idx];
-    if (l.kind == 0u) {
+    if (FC_RECT_ENTRIES != 0u || l.kind == 0u) {
         float3 cc = l.a.xyz, au = l.b.xyz, av = l.c.xyz, ln = l.d.xyz;
         float lu = l.a.w, lv = l.b.w;
         if (dot(p - cc, ln) <= 0.0f) return false;
@@ -3957,7 +3960,7 @@ kernel void wf_shade(constant Params &P [[buffer(0)]],
             if (!camera_ray) {
                 for (uint li = 0u; li < rect_end(P); li++) {
                     LightG l = lights[li];
-                    if (l.kind != 0u) continue;
+                    if (FC_RECT_ENTRIES == 0u && l.kind != 0u) continue;
                     float t;
                     if (rect_intersect(o, d, l.a.xyz, l.b.xyz, l.c.xyz, l.a.w, l.b.w, l.d.xyz, t) && t < t_geo) {
                         float3 dummy;
