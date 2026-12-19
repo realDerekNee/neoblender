@@ -260,7 +260,9 @@ def geometry(f, o, m, mesh, shared=None, attributes=None, rand=0.0):
         key = materials.lookup(mat)
         if os.environ.get("NB_MATERIAL_NODES", "1") != "0":
             try:
-                change = displacement.apply(mat, local, selected, corners, normals, matrix, corners3)
+                change = displacement.apply(
+                    mat, local, selected, corners, normals, matrix, corners3, mesh, data
+                )
                 if change:
                     materials.audit[key].setdefault("displacement", []).append(change)
             except Unsupported as exc:

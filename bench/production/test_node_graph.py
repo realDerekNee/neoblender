@@ -4,6 +4,7 @@ from pathlib import Path
 from types import SimpleNamespace
 import tempfile
 import unittest
+from unittest.mock import patch
 import numpy as np
 from node_graph import Compiler, Unsupported
 
@@ -31,6 +32,7 @@ class TestNodeGraph(unittest.TestCase):
         with self.assertRaises(Unsupported):
             self.graph.literal(64)
 
+    @patch.dict("os.environ", NB_PACK_IMAGES="0")
     def test_byte_image_shared_across_programs(self):
         def pixels(a):
             a[:] = [1, 0.25, 0, 0.5]
@@ -60,6 +62,14 @@ class TestNodeGraph(unittest.TestCase):
             self.assertEqual(op[3][0], [0, 1, 1, 0])
         self.assertEqual(len(self.graph.images), 1)
         np.testing.assert_allclose(np.fromfile(self.out / "node0.rgba", "<f4"), [128 / 255, 32 / 255, 0, 0.5])
+        with patch.dict("os.environ", NB_PACK_IMAGES="1"):
+            packed = Compiler(self.out, {})
+            op = packed.ops[packed.image(node, packed.coord("UV"), 0)]
+            self.assertEqual(op[0], "image8")
+            buf = np.fromfile(self.out / "node0.rgba", np.uint8)
+            self.assertEqual(len(buf), 16)
+            np.testing.assert_array_equal(buf[:4], [128, 32, 0, 128])
+            self.assertFalse(buf[4:].any())
         im.source = "TILED"
         with self.assertRaises(Unsupported):
             self.graph.image(node, self.graph.zero, 0)

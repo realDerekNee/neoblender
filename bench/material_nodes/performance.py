@@ -4,6 +4,7 @@ import argparse
 import hashlib
 import json
 import os
+import shutil
 import subprocess
 import sys
 import time
@@ -33,6 +34,31 @@ def timed(binary, path, compiled, side, tag):
         compiled=compiled,
         sha256=hashlib.sha256((path / (tag + ".png")).read_bytes()).hexdigest(),
     )
+
+
+def fixed_comparison(frame):
+    """Same geometry, lighting and BRDF parameters with the animated color fixed at ramp midpoint."""
+    spec = json.loads((frame / "scene.json").read_text())
+    (material,) = spec["materials"].values()
+    g = material["node_graph"]
+    ((kind, version, sockets),) = g["leaves"]
+    assert kind == 0 and version == 1
+    op, _, _, stops = g["ops"][sockets[1]]
+    assert op == "ramp" and len(stops) == 4
+    material.clear()
+    material["base_color"] = [(a + b) * 0.5 for a, b in zip(stops[1][:3], stops[3][:3])]
+    for name, idx in [("roughness", 3), ("metallic", 5), ("ior", 4)]:
+        op, _, _, v = g["ops"][sockets[idx]]
+        assert op == "constant"
+        material[name] = v[0][0]
+    spec["node_attributes"] = 0
+    control = frame.parent / "midpoint"
+    control.mkdir(exist_ok=True)
+    for file in ("geometry.bin", "geometry.bin.gz", "environment.bin"):
+        if (frame / file).is_file():
+            shutil.copyfile(frame / file, control / file)
+    (control / "scene.json").write_text(json.dumps(spec))
+    return control
 
 
 def measure(a):
@@ -78,7 +104,11 @@ def measure(a):
                 (BINARY, flat, False, 128, "constant"),
             ]
             if a.group == "fixed"
-            else [(BINARY, frame, False, 192, "interpreted"), (BINARY, frame, True, 192, "specialized")]
+            else [
+                (BINARY, fixed_comparison(frame), False, 192, "midpoint"),
+                (BINARY, frame, False, 192, "interpreted"),
+                (BINARY, frame, True, 192, "specialized"),
+            ]
         )
         jobs = jobs[a.index % len(jobs) :] + jobs[: a.index % len(jobs)]
         for job in jobs:
@@ -103,11 +133,18 @@ if __name__ == "__main__":
     a = p.parse_args()
     if a.group:
         sys.exit(measure(a))
+    outer = quiet.LOCK.exists() and quiet.LOCK.read_text().strip() == str(os.getppid())
     for i in range(3):
         for group in ["fixed", "graph", "cycles"] if i == 0 else ["fixed", "graph"]:
             cmd = [HERE / "lock.sh", sys.executable, *sys.argv, "--index", str(i), "--group", group]
             for _ in range(60):
-                code = subprocess.run(cmd).returncode
+                if outer:
+                    a.index, a.group = i, group
+                    code = measure(a)
+                    if code == 75:
+                        sys.exit(code)
+                else:
+                    code = subprocess.run(cmd).returncode
                 if code != 75:
                     if code:
                         raise RuntimeError((code, group))

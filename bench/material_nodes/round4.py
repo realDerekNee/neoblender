@@ -1,10 +1,10 @@
 """Recompute the extended suite and gallery from linear pixels, including failed cases."""
 
+import argparse
 import csv
 import hashlib
 import json
 import re
-import sys
 import zipfile
 from collections import Counter
 from pathlib import Path
@@ -67,7 +67,9 @@ def audit(d):
 
 
 def failure(d, fallback):
-    for name in ("capture.log", "ref.log", "metal.log"):
+    if (d / "timeout.txt").is_file():
+        return (d / "timeout.txt").read_text().strip()[:120]
+    for name in ("capture.log", "ref.log", "metal.log", "inventory.log"):
         log = d / name
         if log.is_file():
             s = log.read_text(errors="replace")
@@ -76,7 +78,11 @@ def failure(d, fallback):
                 if "script failed" not in row and "Traceback" not in row and "Not freed memory" not in row:
                     return row[:135]
             if "panicked" in s:
-                return s.split("panicked")[-1].strip().splitlines()[1][:135]
+                return " ".join(s.split("panicked")[-1].strip().splitlines()[:2])[-160:]
+            if "not a blend file" in s.lower() or "not a blender" in s.lower():
+                return "Blender 无法读取文件"
+    if "no active render camera" in fallback:
+        return "无活动相机"
     if "insufficient scratch space" in fallback:
         return "临时磁盘空间不足"
     if "timed out" in fallback:
@@ -96,6 +102,8 @@ def measure(d, label, tag="neo"):
         for name, value in record["sha256"].items():
             if name.startswith(("cycles", "neo-", "scene.")):
                 assert hashlib.sha256((d / name).read_bytes()).hexdigest() == value, (d, name)
+    elif "spp" in record["result"]:
+        assert record["result"]["spp"] == ref["spp"]
     ratio = error / noise if noise else float("inf")
     n, approx, fallback, reasons = audit(d)
     row = dict(
@@ -119,7 +127,7 @@ def measure(d, label, tag="neo"):
 def sheets(out, key, title, data):
     for p in range(0, len(data), 9):
         rows = data[p : p + 9]
-        width, height = 1114, 90 + 150 * len(rows)
+        width, height = 1112, 90 + 150 * len(rows)
         img = Image.new("RGB", (width, height), "#101621")
         pen = ImageDraw.Draw(img)
 
@@ -131,7 +139,7 @@ def sheets(out, key, title, data):
             (width - 21, 22), "Linear RGB   /   RMSE ratio < 1", anchor="ra", font=font(15), fill="#96acc4"
         )
         for j, label in enumerate(["Cycles 42", "Neo 117", "Cycles 83", "|Neo − 42| × 5"]):
-            pen.text((266 + 211 * j, 56), label, anchor="ma", font=font(16), fill="#d1dded")
+            pen.text((320 + 222 * j, 56), label, anchor="ma", font=font(16), fill="#d1dded")
         for i, (row, buffers) in enumerate(rows):
             y = 84 + 150 * i
             if i % 2 == 0:
@@ -152,7 +160,7 @@ def sheets(out, key, title, data):
                     (max(1, round(im.width * scale)), max(1, round(im.height * scale))),
                     Image.Resampling.LANCZOS,
                 )
-                img.paste(im, (266 + j * 211 - im.width // 2, y + 73 - im.height // 2))
+                img.paste(im, (320 + j * 222 - im.width // 2, y + 73 - im.height // 2))
         img.save(out / f"{key}-{p // 9 + 1}.png")
 
 
@@ -200,7 +208,7 @@ def pack(z, name, d, tag="neo"):
             z.write(d / f, name + "/" + f)
 
 
-def main(out):
+def main(out, frames, compiled=None):
     out.mkdir(exist_ok=True, parents=True)
     full = []
     with zipfile.ZipFile(
@@ -215,17 +223,23 @@ def main(out):
             sheets(out, f"nodes-{i + 1:02}", title, rows)
             full.extend(r for r, _ in rows)
     table(full, out, "coverage")
+    animation(out, frames)
+    if compiled:
+        animation(out, compiled, "compiled-")
+    gallery(out)
+
+
+def animation(out, frames, prefix=""):
     anim = []
     with zipfile.ZipFile(
-        out / "frames.zip", "w", compression=zipfile.ZIP_DEFLATED, compresslevel=2
+        out / (prefix + "frames.zip"), "w", compression=zipfile.ZIP_DEFLATED, compresslevel=2
     ) as archive:
-        for d in sorted(Path("target/seqfixed").glob("[0-9]*")):
+        for d in sorted(frames.glob("[0-9]*")):
             if (d / "render.json").exists():
                 anim.append(measure(d, "Frame " + d.name, "frame"))
                 pack(archive, d.name, d, "frame")
-    sheets(out, "motion", "Animated sockets and displaced geometry", anim)
-    table([r for r, _ in anim], out, "animation")
-    gallery(out)
+    sheets(out, prefix + "motion", "Animated sockets and displaced geometry", anim)
+    table([r for r, _ in anim], out, prefix + "animation")
 
 
 def gallery(out):
@@ -238,16 +252,39 @@ def gallery(out):
         for i, entry in enumerate(catalog):
             root = Path(f"target/gallery/run/d{i:03d}")
             info = read(root / "status.json")
+            if not info and i not in PRIMARY:
+                root = Path(f"target/gallery/preflight/d{i:03d}")
+                info = read(root / "status.json")
+            if info:
+                assert entry["url"] == info["url"]
+                archive.write(root / "status.json", f"d{i:03d}/status.json")
             files = info.get("files") or {"view0": {}}
             for view, f in files.items():
                 name = PRIMARY.get(i, f"d{i:03d}" + ("." + view[4:] if len(files) > 1 else ""))
                 d = EXP / name if i in PRIMARY else root / view
                 n, approx, missing, reason = audit(d)
+                inventory = read(d / "inventory.json")
+                source = read(d / "source.json")
+                if not reason and approx:
+                    notes = Counter(
+                        str(s)
+                        for v in (read(d / "audit.json") or read(d / "partial-audit.json")).values()
+                        for s in v.get("approximations", [])
+                    )
+                    reason = " / ".join(f"{k} ×{v}" for k, v in notes.most_common(4))
                 row = dict(
                     id=i,
                     name=name,
                     url=entry["url"],
                     file=f.get("source", ""),
+                    archive_sha256=info.get("sha256", ""),
+                    blend_sha256=source.get("sha256", ""),
+                    camera=inventory.get("camera", ""),
+                    stage="预检"
+                    if info.get("inventory")
+                    else ("渲染流程" if info or i in PRIMARY else "未开始"),
+                    objects=inventory.get("objects", ""),
+                    node_types=" ".join(sorted(inventory.get("nodes", {}))),
                     materials=n,
                     approximations=approx,
                     fallback=missing,
@@ -269,7 +306,12 @@ def gallery(out):
                     rows.append((r, v))
                 elif info or i in PRIMARY:
                     e = f.get("error_message") or info.get("error_message", "")
-                    row.update(status=failure(d, e))
+                    if inventory and not inventory.get("camera"):
+                        row.update(status="无活动相机")
+                    elif info.get("inventory") and inventory:
+                        row.update(status="已预检，未渲染")
+                    else:
+                        row.update(status=failure(d, e))
                 if (d / "inventory.json").is_file() or i in PRIMARY:
                     pack(archive, name, d)
                 summary.append(row)
@@ -282,7 +324,7 @@ def gallery(out):
     md = [
         "# Blender 官方文件逐项审计",
         "",
-        "数字编号对应下载清单。一个归档可能有多个入口。未参与测试的附加文件数列在 CSV 的 extra_files 列。带有近似、回退或缺失素材的场景即使图像过线，也不能证明节点完整支持。节点列来自导出日志，不表示已单独确定画面差值的原因。",
+        "数字编号对应 download.blender.org 下载清单。预检仅读取默认场景、相机、对象和顶层节点，不计为图像验证。一个归档可能有多个入口。未参与测试的附加文件数列在 CSV 的 extra_files 列。带有近似、回退或缺失素材的场景即使图像过线，也不能证明节点完整支持。节点列来自导出日志，不表示已单独确定画面差值的原因。",
         "",
         "|编号|文件|状态|spp|误差比|材质 / 近似 / 回退|已识别限制|",
         "|---|---|---|---:|---:|---:|---|",
@@ -304,4 +346,9 @@ def gallery(out):
 
 
 if __name__ == "__main__":
-    main(Path(sys.argv[1]))
+    parser = argparse.ArgumentParser()
+    parser.add_argument("output", type=Path)
+    parser.add_argument("--frames", type=Path, default=Path("target/wave"))
+    parser.add_argument("--compiled", type=Path)
+    args = parser.parse_args()
+    main(args.output, args.frames, args.compiled)

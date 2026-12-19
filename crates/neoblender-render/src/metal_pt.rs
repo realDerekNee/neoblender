@@ -2473,7 +2473,7 @@ fn render_attempt(
         .iter()
         .zip(&mats)
         .map(|(mi, m)| {
-            u8::from(m.flags & 8192 != 0 || mi.transparency > 0. || mi.maps.as_ref().is_some_and(|a| a.has_alpha()))
+            u8::from(m.flags & (8192 | 16) != 0 || mi.transparency > 0. || mi.maps.as_ref().is_some_and(|a| a.has_alpha()))
                 | (u8::from(m.p1[2] > 1e-5) << 1)
         })
         .collect();
@@ -2877,6 +2877,11 @@ fn render_attempt(
 
     if let Some(c) = curves {
         params.curves = [c.stride() as u32, c.material, tris.len() as u32, c.points.len() as u32];
+    }
+    // RGB is the optional solid environment. W selects the periodizing
+    // filter transform for paths through homogeneous node media.
+    if still.as_ref().is_some_and(|s| s.nodes.iter().any(|(_, p)| p.medium)) {
+        params.env_solid_color[3] = 1.;
     }
     let limits = still.as_ref().and_then(|s| s.limits);
     if let Some(config) = limits {

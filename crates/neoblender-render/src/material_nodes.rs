@@ -8,7 +8,7 @@ type Row = [f32; 4];
 #[derive(Default)]
 pub(crate) struct Atlas {
     pub rows: Vec<Row>,
-    loaded: std::collections::HashMap<(usize, usize), usize>,
+    loaded: std::collections::HashMap<(usize, usize, bool), usize>,
 }
 
 pub(crate) struct Program {
@@ -37,7 +37,7 @@ fn refs(v: &Value, count: usize, limit: usize, rows: &mut [Row]) -> Result<(), S
     }
     Ok(())
 }
-fn asset(root: &Path, name: String, count: Option<usize>, rows: &mut Vec<Row>) -> Result<usize, String> {
+fn asset(root: &Path, name: String, count: Option<usize>, packed: bool, rows: &mut Vec<Row>) -> Result<usize, String> {
     let path = root.join(name);
     let len = fs::metadata(&path).map_err(|e| e.to_string())?.len();
     if len == 0
@@ -57,7 +57,7 @@ fn asset(root: &Path, name: String, count: Option<usize>, rows: &mut Vec<Row>) -
             .chunks_exact(16)
             .map(|b| std::array::from_fn(|i| f32::from_le_bytes(b[4 * i..4 * i + 4].try_into().unwrap()))),
     );
-    if rows[offset..].iter().flatten().any(|x| !x.is_finite()) {
+    if !packed && rows[offset..].iter().flatten().any(|x| !x.is_finite()) {
         return Err("nonfinite node asset".into());
     }
     Ok(offset)
@@ -144,7 +144,7 @@ impl Program {
                 Some("attribute") => (12, 0),
                 Some("bump") => (13, 6),
                 Some("normal") => (14, 2),
-                Some("image") => (15, 1),
+                Some("image" | "image8") => (15, 1),
                 Some("gradient") => (16, 1),
                 Some("checker") => (17, 4),
                 Some("noise") => (18, 6),
@@ -171,7 +171,12 @@ impl Program {
                 Some("ies") => (39, 2),
                 _ => return Err("unknown node operation".into()),
             };
-            let mode = index(&op[1], 256)?;
+            let packed = op[0] == "image8";
+            let mode = if code == 15 {
+                index(&op[1], 128)? | (usize::from(packed) << 7)
+            } else {
+                index(&op[1], 256)?
+            };
             let payload = list(&op[3])?.len();
             let valid = match code {
                 0 | 15 | 22 => payload == 1,
@@ -195,7 +200,7 @@ impl Program {
                 if w == 0 || h == 0 {
                     return Err("empty node image".into());
                 }
-                images.push((rows.len(), id, w * h));
+                images.push((rows.len(), id, w * h, packed));
             }
             for row in list(&op[3])? {
                 rows.push(serde_json::from_value::<Row>(row.clone()).map_err(|e| e.to_string())?);
@@ -220,20 +225,23 @@ impl Program {
             rows.extend(inputs);
         }
 
-        for (slot, id, size) in images {
-            let offset = if let Some(off) = atlas.loaded.get(&(id, size)) {
+        for (slot, id, size, packed) in images {
+            let offset = if let Some(off) = atlas.loaded.get(&(id, size, packed)) {
                 *off
             } else {
                 atlas.rows.resize(atlas.rows.len().next_multiple_of(256), [0.; 4]);
-                let off = asset(root, format!("node{id}.rgba"), Some(size), &mut atlas.rows)? / 256;
-                atlas.loaded.insert((id, size), off);
+                // Four byte texels share a float4-sized row. They are opaque
+                // bytes, including bit patterns that would not be finite floats.
+                let count = if packed { size.div_ceil(4) } else { size };
+                let off = asset(root, format!("node{id}.rgba"), Some(count), packed, &mut atlas.rows)? / 256;
+                atlas.loaded.insert((id, size, packed), off);
                 off
             };
             rows[slot][0] = offset as f32;
         }
         if desc["node_attr"].is_u64() {
             let id = index(&desc["node_attr"], 16384)?;
-            let offset = asset(root, format!("attr{id}.rgba"), None, &mut rows)?;
+            let offset = asset(root, format!("attr{id}.rgba"), None, false, &mut rows)?;
             if rows.len() >= 1 << 24 {
                 return Err("oversized attribute buffer".into());
             }
@@ -329,6 +337,26 @@ mod tests {
         d["node_graph"]["version"] = json!(7);
         assert!(load(&d).is_err());
     }
+    #[test]
+    fn packed_image_rows_are_bounded_and_keep_byte_patterns() {
+        let root = std::env::temp_dir().join(format!("nb-node-bytes-{}", std::process::id()));
+        fs::create_dir(&root).unwrap();
+        let file = root.join("node0.rgba");
+        fs::write(&file, [255u8; 16]).unwrap();
+        let mut d = json!({"node_instance":vec![[0.;4];11],"node_graph":{"version":2,
+            "ops":[["constant",0,[],[[0,0,0,0]]],["image8",0,[0],[[0,2,2,0]]]],"leaves":[[0,1,vec![0;28]]]}});
+        let mut atlas = Atlas::default();
+        let program = Program::read(&root, &d, &mut atlas).unwrap();
+        assert_eq!(program.rows[17][1], 128.);
+        assert_eq!(atlas.rows[0][3].to_bits(), u32::MAX);
+        d["node_graph"]["ops"][1][3][0][1] = json!(3);
+        assert!(Program::read(&root, &d, &mut atlas).is_err());
+        d["node_graph"]["ops"][1] = json!(["image", 0, [0], [[0, 1, 1, 0]]]);
+        assert!(Program::read(&root, &d, &mut atlas).is_err());
+        fs::remove_file(file).unwrap();
+        fs::remove_dir(root).unwrap();
+    }
+
     #[test]
     fn validates_payloads_and_image_dimensions() {
         let mut d = json!({"node_instance":vec![[0.;4];11],"node_graph":{"version":1,

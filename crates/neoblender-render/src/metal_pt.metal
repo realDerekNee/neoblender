@@ -3708,7 +3708,10 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
 
         // Two antithetic estimates of the same conditional integral.
         // Both retain the single-proposal PDF used on emitter hits.
-        bool paired_nee = P.fast_gi.z == 6.f && !st.camera_ray;
+        // Pair primary Chiang highlights, whose longitudinal lobes can be
+        // much narrower than the extent of the lamp.
+        bool paired_nee = (P.fast_gi.z == 6.f && !st.camera_ray) ||
+                          (fiber && st.camera_ray && m.color2.w == 0.f);
 #if !defined(NB_NODES) || defined(NB_SPECIALIZED)
         st.receiver=(!FC_GRID && P.limits.w && P.fast_gi.z==0.f && P.n_sel>1u && P.n_sel<=4u &&
                      m.p1.z<=WEIGHT_CUTOFF && metal<.5f && !fiber)?n:float3(0);
@@ -4560,6 +4563,11 @@ kernel void render(primitive_acceleration_structure accel [[buffer(0)]],
             // lattice on dyadic prefixes from 8 through 8192 samples.
             uint2 jitter=offset+reverse_bits(si)*uint2(1u,18892307u);
             uc.xy=float2(jitter>>8)*(1.f/16777216.f);
+#ifdef NB_NODES
+            // A tent transform keeps both marginals uniform and joins the
+            // filter endpoints for continuous optical depth integrals.
+            if(P.env_solid_color.w!=0.f)uc.xy=abs(2.f*uc.xy-1.f);
+#endif
             float fx = float(px) + 0.5f + filter_offset(ftab, P, uc.x) * (P.limits.w ? P.controls.w : 1.f);
             float fy = float(py) + 0.5f + filter_offset(ftab, P, uc.y) * (P.limits.w ? P.controls.w : 1.f);
             float sx = (2.0f * fx / W - 1.0f) * P.half_w + P.right.w;

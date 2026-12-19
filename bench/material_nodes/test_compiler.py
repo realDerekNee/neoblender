@@ -8,7 +8,7 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "production"))
 from displacement import move
-from node_graph import Compiler, Unsupported
+from node_graph import Compiler, Unsupported, pointiness
 
 
 class CompilerTests(unittest.TestCase):
@@ -66,6 +66,29 @@ class CompilerTests(unittest.TestCase):
             args[socket] = old
         c.leaves[0][1] = 0
         self.assertIsNone(c.lower_fixed())
+
+    def test_pointiness_welds_duplicate_edges(self):
+        xyz = np.array([[0.0, 0, 0], [0, 1, 0], [1, 0, 0], [0, 0, 0], [2, 2, 2]])
+        normals = np.tile([0.0, 0, 1], (len(xyz), 1))
+        edges = np.array([[0, 1], [1, 2], [2, 0], [3, 2], [0, 3]])
+        np.testing.assert_allclose(pointiness(xyz, normals, edges), [0.5, 0.5, 0.5, 0.5, 0.0])
+
+    def test_displaced_smooth_faces_have_equal_weight(self):
+        # Two faces meeting at a right angle, different areas.
+        ids = np.array([[0, 1, 2], [0, 3, 1]])
+        xyz = np.array([[0.0, 0, 0], [1, 0, 0], [0, 1, 0], [0, 0, 5]])
+        tri = np.zeros((2, 3, 8))
+        tri[:, :, :3] = xyz[ids]
+        tri[:, :, 5] = 1
+        tri[:, 1, 4] = 0.1
+        both = tri.copy()
+        move(tri, ids, np.zeros((6, 3)))
+        np.testing.assert_allclose(tri[0, 0, 3:6], [0, 2**-0.5, 2**-0.5])
+        # BOTH displaces geometry but starts with the undisturbed smooth frame.
+        original = both[:, :, 3:6].copy()
+        move(both, ids, np.ones((6, 3)), keep_smooth=True)
+        np.testing.assert_array_equal(original, both[:, :, 3:6])
+        np.testing.assert_array_equal(both[:, :, :3], xyz[ids] + 1)
 
     def test_displaced_positions_and_normals(self):
         ids = np.array([[0, 1, 2], [0, 2, 3]])

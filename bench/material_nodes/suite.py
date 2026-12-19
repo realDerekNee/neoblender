@@ -26,9 +26,12 @@ def under_lease(dirs):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
+    parser.add_argument("--batch", type=int, default=6)
     parser.add_argument("--leased", action="store_true")
     parser.add_argument("cases", nargs="*", type=Path)
     args = parser.parse_args()
+    if args.batch < 1:
+        parser.error("batch must be positive")
     if args.leased:
         sys.exit(under_lease(args.cases))
     paths = args.cases
@@ -36,7 +39,7 @@ if __name__ == "__main__":
         paths = [p for p in sorted(Path("target/expanded").glob("*")) if (p / "geometry.bin").exists()]
         paths += [render.ROOT / name for _, s in GROUPS[:-1] for name in s.split()]
     status = 0
-    for i in range(0, len(paths), 6):
-        cmd = [render.HERE / "lock.sh", sys.executable, __file__, "--leased", *paths[i : i + 6]]
+    for i in range(0, len(paths), args.batch):
+        cmd = [render.HERE / "lock.sh", sys.executable, __file__, "--leased", *paths[i : i + args.batch]]
         status |= subprocess.run(cmd).returncode
     sys.exit(status)

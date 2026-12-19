@@ -437,9 +437,8 @@ impl<'a> PreparedMetalStill<'a> {
         self.buffers.camera_glossy.clear();
         for (i, mi) in self.ctx.mats.iter().enumerate() {
             if camera_glossy.contains(&mi.m.name) {
-                if mi.transparency <= 0. {
-                    return Err("selective pane requires alpha transparency".into());
-                }
+                // A camera/glossy visibility mask is independent of material
+                // opacity. The still AS puts these in the queryable partition.
                 self.buffers.camera_glossy.push(i);
             }
         }

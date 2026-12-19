@@ -27,11 +27,20 @@ do not consume these programs.
   media, multiple scattering, temperature grids, heterogeneous fields,
   simultaneous surface and volume and a camera inside a medium need more
   work. Holdout tests use RGB over an opaque film. They do not check a
-  compositor matte.
+  compositor matte. Homogeneous node media use a tent transform of
+  the rotated film lattice, preserving uniform marginals while joining
+  the filter endpoints. The selector is in env_solid_color.w. Other
+  prepared scenes use the untransformed lattice.
+* Opaque objects can have camera and glossy visibility only. The
+  prepared still reader accepts this independently of alpha and puts
+  the object in the same queryable AS partition as masked surfaces.
+  Emissive geometry with this mask still needs light sampling validation.
 * The evaluated curve exporter accepts reflected or transmitted legacy
   Hair and the existing direct-color Chiang fiber model. Legacy fibers
   use separate longitudinal and azimuthal distributions. The test uses
-  real curve primitives in front of an opaque mesh. Multiple curve
+  real curve primitives in front of an opaque mesh. The Chiang primary
+  highlight uses a pair of correlated direct estimates with half weight
+  on each estimate, costing up to one extra visibility ray per hit. Multiple curve
   materials, linked legacy inputs, Melanin, Huang and complex strand
   networks need separate coverage. Inspect the curve export audit.
 * The new instructions include Light Path, Camera Data, a surface Light
@@ -47,7 +56,18 @@ do not consume these programs.
   and the two spectral lookups use 257 samples. The wavelength data
   uses the CIE 1931 two-degree standard observer at 5 nm intervals
   from Blender Foundation's Apache-2.0 Cycles tables, converted to
-  linear Rec.709. See the note in `node_graph.py`.
+  linear Rec.709. See the note in `node_graph.py`. Pointiness uses
+  one-ring smoothing on welded identical vertex positions. The capture
+  uses its one attribute slot for the result. Spline and non-RGB
+  ColorRamps use a linear lookup of 257 samples from Blender's ramp
+  evaluator. Mix Color additionally accepts Value, Color, Hue and Saturation.
+* Set `NB_PACK_IMAGES=1` for lossless byte input storage on disk and on
+  Metal. The image8 instruction indexes four RGBA8 pixels per 16-byte
+  row, padded at the end. The validated reader reserves bit 7 of the
+  internal sampler mode for byte storage. Float images and attributes
+  retain the finite float32 requirement. Byte and float arrays share a
+  1 GiB bound. Use the same build on both sides of this optional format.
+  The tests include all-one bytes, partial rows and malformed lengths.
 * Sky and Environment use Blender's world-only linear panorama export.
   Gabor is evaluated in the hit program. IES currently reads an embedded,
   rotationally symmetric type C table with TILT=NONE. The IES and Light
@@ -58,7 +78,7 @@ do not consume these programs.
 
 `displacement.py` evaluates scalar Displacement in object or world space
 on the render mesh, moves the triangle vertices and rebuilds flat and
-smooth normals before the snapshot and BVH. Inspect `displacement` entries
+smooth normals from a sum of unit face normals before the snapshot and BVH. Inspect `displacement` entries
 in `audit.json` for the moved vertex count, maximum distance and number of
 changed face normals. The position changes affect silhouettes and shadow
 rays. Generated coordinates use undeformed per-corner values for the
@@ -69,10 +89,12 @@ normals and adaptive subdivision need separate tests.
 
 Supported height inputs include constant and Value, Generated, Object,
 active UV, Point Mapping, flat and box image projection, undistorted
-sine bands and a subset of Math. An unsupported geometry displacement
+sine bands, nested value groups, geometry attributes, Invert, Gamma,
+Brightness/Contrast, Mix (linear, overlay and multiply) and a subset of Math. An unsupported geometry displacement
 aborts capture and leaves the reason in `partial-audit.json`. BUMP keeps
-the old normal evaluation. BOTH moves the geometry and evaluates the bump
-term. The cap on the evaluated stream is 14 million triangles. Set
+the old normal evaluation. BOTH preserves the input smooth normals
+when moving geometry. It requires a supported bump graph for the
+additional shading term. Unsupported shading still produces an audit entry. The cap on the evaluated stream is 14 million triangles. Set
 `NB_COMPRESS_GEOMETRY=1` to gzip the same little-endian stream. The CPU
 reader bounds the decoded triangle count and checks for trailing data.
 The signature includes the displacement implementation and the compression
@@ -91,7 +113,10 @@ into the regular fixed shader. Specialized programs use a single
 light proposal with matched MIS. Different layouts and large programs
 use the interpreter. Library compilation has a cold cost. The default
 for individual stills remains the interpreter for dynamic graphs.
-Animation selects specialization unless explicitly disabled.
+Animation also defaults to the general path to retain the full light
+sampling policy. Use `NB_COMPILE_NODES=1` to request specialization. The
+one-light version can have more variance on a moving surface, even
+when the shader math and sample count are unchanged.
 
 The production example accepts a `frames` array of 1–16 strictly increasing
 nonnegative frame numbers. Each numbered directory contains its own
@@ -112,8 +137,10 @@ D=bench/material_nodes
 python3 "$D/suite.py"
 "$D/lock.sh" "$B" -b --factory-startup -Y --python-exit-code 1 -P "$D/animated_fixture.py" -- target/Sequence.blend
 python3 "$D/animation.py" target/Sequence.blend target/wave.mp4 --first 1 --last 12 --fps 12 --batch 6 --height 192 --samples 64 --keep target/wave --reference
+"$D/lock.sh" python3 "$D/replay.py" target/wave target/compiled4 --compiled
 python3 "$D/performance.py" target/Sequence.blend target/wave --baseline target/release/r3-production
-python3 "$D/round4.py" target/report4
+python3 "$D/round4.py" target/report4 --frames target/wave --compiled target/compiled4
+python3 "$D/check_report.py" target/report4
 ```
 
 Run the earlier suite's reference and export commands first. Keep a
@@ -124,7 +151,21 @@ and remaining files separately. Set `NB_UNTIMED_CPU=1` to prepare unmeasured
 CPU references without occupying the GPU lease. Both renderers must have
 matching resolution and sample count. Report the first Metal call and
 warm medians separately. The Cycles API measurement includes scene sync.
-Neo render timings exclude Blender capture and file loading.
+Neo render timings exclude Blender capture and file loading. The
+midpoint performance control uses the first evaluated frame of this
+particular fixture with the same displaced geometry, lights, roughness,
+metallic and IOR and a single color halfway between the two ramp stops.
+It measures the cost of a dynamic color. Only Simple and ConstantGraph
+are expected to have identical RGB values.
+
+`gallery.py --inventory --max-views 1` opens the top-level scene of each
+archive without rendering. This only establishes file availability,
+camera, object count and top-level node types. A record in the run
+directory takes precedence over preflight. Download index coverage,
+geometry export, a numeric result and passing the Cycles gate are
+distinct. Re-run failed entries using `--ids ... --retry` and an
+appropriate scratch budget. The catalogue is a list of direct downloads
+and does not enumerate subscription-only Blender Studio assets.
 
 ## Integrating the branch
 
@@ -147,8 +188,8 @@ Neo render timings exclude Blender capture and file loading.
   cached `NB_NODES` library and textured, fused still kernel. The Metal
   compiler receives an embedded interpreter. Snapshots supply data only.
 * The packing uses the tail of the existing object transform buffer,
-  MatG flag 4096 for a program, 8192 for transparency, and pscale as a
-  row offset. Reserve these when combining changes to the shader ABI.
+  MatG flags 4096 for a program, 8192 for transparency, 16384 for a
+  medium, 32768 for a query, and pscale as a row offset. Reserve these when combining changes to the shader ABI.
   Attribute indices use extra_uv.x. A leaf with subsurface scattering
   uses the existing scattering flag. Avoid combining a graph with the
   older per-material procedural overrides or corner overlays.
@@ -157,7 +198,7 @@ Neo render timings exclude Blender capture and file loading.
   The reader still accepts v1. An instruction has a float4 header, three
   rows of backward operand references and a checked payload. A terminal
   has a header and seven reference rows. Images and corner attributes are
-  little-endian RGBA32F. Shared images are loaded once into a padded atlas.
+  little-endian RGBA32F except for opt-in image8 payloads. Shared images are loaded once into a padded atlas.
 
 ## What is exercised
 

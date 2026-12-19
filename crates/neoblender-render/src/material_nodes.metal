@@ -194,6 +194,19 @@ inline float3 node_mix(uint mode, float f, float3 a, float3 b) {
     case 13:
         y = (1.f - a) * b * a + a * (a + b - a * b);
         break;
+    case 14: // VALUE. Keep the old hue and saturation.
+    case 15: // COLOR. Keep the old value.
+    case 16: // HUE
+    case 17: { // SATURATION
+        float va=maxc(a), vb=maxc(b);
+        float ca=va-min(a.x,min(a.y,a.z)), cb=vb-min(b.x,min(b.y,b.z));
+        uint op=mode & 31u;
+        if(op==14u) y=va!=0.f ? a*(vb/va) : float3(vb);
+        else if(op==15u) y=cb>0.f && vb!=0.f ? b*(va/vb) : a;
+        else if(op==16u) y=cb>0.f ? va+(b-vb)*(ca/cb) : a;
+        else y=ca>0.f ? va+(a-va)*(va*node_div(cb,vb)/ca) : a;
+        break;
+    }
     }
     float3 result = mix(a, y, f);
     return (mode & 64u) ? saturate(result) : result;
@@ -315,20 +328,23 @@ inline float3 node_magic(float3 v, float d, uint mode) {
     float3 q = .5f - float3(x, y, z) * (d == 0.f ? 1.f : .5f / d);
     return (mode & 16u) ? q : float3(avg3(q));
 }
-inline float4 node_texel(device const float4 *im, int2 p, int2 size, uint wrap) {
+inline float4 node_texel(device const float4 *im, int2 p, int2 size, uint mode) {
+    uint wrap=mode & 3u;
     if (wrap == 3u && (any(p < 0) || any(p >= size)))
         return float4(0);
-    return im[tex_index(p.x, size.x, wrap) + size.x * tex_index(p.y, size.y, wrap)];
+    uint index=uint(tex_index(p.x,size.x,wrap) + size.x*tex_index(p.y,size.y,wrap));
+    if(mode & 128u)
+        return float4(reinterpret_cast<device const uchar4 *>(im)[index]) * (1.f/255.f);
+    return im[index];
 }
 inline float4 node_filtered(device const float4 *im, float2 uv, int2 size, uint mode) {
     float2 xy = clamp(uv, -16384.f, 16384.f) * float2(size) - .5f;
-    uint wrap = mode & 3u;
     if (mode & 4u)
-        return node_texel(im, int2(floor(xy + .5f)), size, wrap);
+        return node_texel(im, int2(floor(xy + .5f)), size, mode);
     int2 p = int2(floor(xy));
     float2 f = fract(xy);
-    return mix(mix(node_texel(im, p, size, wrap), node_texel(im, p + int2(1, 0), size, wrap), f.x),
-               mix(node_texel(im, p + int2(0, 1), size, wrap), node_texel(im, p + 1, size, wrap), f.x), f.y);
+    return mix(mix(node_texel(im, p, size, mode), node_texel(im, p + int2(1, 0), size, mode), f.x),
+               mix(node_texel(im, p + int2(0, 1), size, mode), node_texel(im, p + 1, size, mode), f.x), f.y);
 }
 inline float4 node_image(device const float4 *im, float2 uv, int2 size, uint mode) {
     float4 x = node_filtered(im, uv, size, mode);

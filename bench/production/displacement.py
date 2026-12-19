@@ -78,14 +78,27 @@ def image(n, uv, normals):
     return rgb, v[:, 3:4]
 
 
-def offsets(node, positions, normals, uv, matrix, lo, hi):
+def offsets(node, positions, normals, uv, matrix, lo, hi, attribute=None):
     from mathutils import Euler
 
     npoints = len(positions)
     generated = np.divide(positions - lo, hi - lo, out=np.full_like(positions, 0.5), where=hi != lo)
     tex = np.column_stack([uv, np.zeros(npoints)])
 
+    groups = []
+
     def eval_socket(socket, depth=0):
+        value = evaluate(socket, depth)
+        if socket.type in ("VALUE", "INT") and value.shape[1] > 1:
+            src = socket.links[0].from_socket if socket.is_linked else socket
+            if src.type == "VECTOR":
+                return value[:, :3].mean(axis=1, keepdims=True)
+            return value[:, :3] @ np.array([[0.2126], [0.7152], [0.0722]])
+        if socket.type in ("RGBA", "VECTOR"):
+            return np.broadcast_to(value[:, :3], (npoints, 3))
+        return value
+
+    def evaluate(socket, depth):
         require(depth < 48, "recursive displacement")
         if not socket.is_linked:
             return np.broadcast_to(
@@ -97,6 +110,53 @@ def offsets(node, positions, normals, uv, matrix, lo, hi):
         def get(key):
             return eval_socket(n.inputs[key], depth + 1)
 
+        require(not n.mute, "muted displacement node")
+        if n.type == "GROUP":
+            require(n.node_tree and len(groups) < 8, "displacement group depth")
+            end = next(
+                (e for e in n.node_tree.nodes if e.type == "GROUP_OUTPUT" and e.is_active_output), None
+            )
+            require(end, "displacement group output")
+            groups.append(n)
+            try:
+                return eval_socket(end.inputs[list(n.outputs).index(out)], depth + 1)
+            finally:
+                groups.pop()
+        if n.type == "GROUP_INPUT" and groups:
+            group = groups.pop()
+            try:
+                return eval_socket(group.inputs[list(n.outputs).index(out)], depth + 1)
+            finally:
+                groups.append(group)
+        if n.type == "ATTRIBUTE":
+            require(attribute and n.attribute_type == "GEOMETRY", "displacement attribute type")
+            return attribute(n.attribute_name, out.name)
+        if n.type == "INVERT":
+            return get(1) + get(0) * (1 - 2 * get(1))
+        if n.type == "BRIGHTCONTRAST":
+            return np.maximum(0, get(0) * (1 + get(2)) + get(1) - 0.5 * get(2))
+        if n.type == "GAMMA":
+            a, g = get(0), get(1)
+            return np.where(g == 0, 1, np.power(a, g, out=a.astype(float), where=a > 0))
+        if n.type in ("MIX", "MIX_RGB"):
+            if n.type == "MIX":
+                require(
+                    n.data_type in ("FLOAT", "RGBA", "VECTOR") and n.factor_mode == "UNIFORM",
+                    "displacement mix type",
+                )
+            f, a, b = [get(i) for i, s in enumerate(n.inputs) if s.enabled]
+            if n.type == "MIX_RGB" or n.clamp_factor:
+                f = f.clip(0, 1)
+            mode = n.blend_type if n.type == "MIX_RGB" or n.data_type == "RGBA" else "MIX"
+            if mode == "OVERLAY":
+                b = np.where(a < 0.5, 2 * a * b, 1 - 2 * (1 - a) * (1 - b))
+            elif mode == "MULTIPLY":
+                b = a * b
+            elif mode != "MIX":
+                raise Unsupported("displacement blend " + mode)
+            mixed = a + f * (b - a)
+            clamp = n.use_clamp if n.type == "MIX_RGB" else n.clamp_result
+            return mixed.clip(0, 1) if clamp else mixed
         if n.type == "TEX_COORD":
             require(not n.object and out.name in ("Generated", "Object", "UV"), "displacement coordinates")
             return {"Generated": generated, "Object": positions, "UV": tex}[out.name]
@@ -151,7 +211,7 @@ def offsets(node, positions, normals, uv, matrix, lo, hi):
     return height * n / np.maximum(np.linalg.norm(n, axis=1, keepdims=True), 1e-15)
 
 
-def move(tris, indices, delta):
+def move(tris, indices, delta, keep_smooth=False):
     """Average incident offsets at UV seams. Preserve sharp and smooth normals."""
     size = int(indices.max()) + 1
 
@@ -174,7 +234,10 @@ def move(tris, indices, delta):
     new = faces()
     n = tris[:, :, 3:6]
     flat = np.max(np.abs(n - n[:, 0:1, :]), axis=(1, 2)) < 1.0e-5
-    smooth = normal(weighted(np.repeat(new[:, None, :], 3, axis=1)))[indices]
+    # Cycles accumulates unit faces. Area-weighted sums shift highlights
+    # toward the long triangles on a steep displaced surface. BOTH starts
+    # its smooth bump shading from the original vertex normals.
+    smooth = n if keep_smooth else normal(weighted(np.repeat(normal(new)[:, None, :], 3, axis=1)))[indices]
     n[:] = np.where(flat[:, None, None], normal(new)[:, None, :], smooth)
     return dict(
         vertices=int((np.linalg.norm(dv, axis=1) > 1.0e-8).sum()),
@@ -183,7 +246,7 @@ def move(tris, indices, delta):
     )
 
 
-def apply(mat, local, selected, corners, normals, matrix, tris):
+def apply(mat, local, selected, corners, normals, matrix, tris, mesh, data):
     if not mat or getattr(mat, "displacement_method", "BUMP") == "BUMP" or not mat.node_tree:
         return
     socket = next(
@@ -197,6 +260,24 @@ def apply(mat, local, selected, corners, normals, matrix, tris):
     if not socket or not socket.is_linked:
         return
     indices = corners[selected]
+
+    def attribute(name, channel):
+        a = mesh.attributes.get(name)
+        if not a:
+            return np.zeros((indices.size, 1))
+        require(
+            a.domain in ("POINT", "CORNER")
+            and a.data_type in ("FLOAT", "FLOAT_VECTOR", "FLOAT_COLOR", "BYTE_COLOR"),
+            "displacement attribute " + name,
+        )
+        field, width = {"FLOAT": ("value", 1), "FLOAT_VECTOR": ("vector", 3)}.get(a.data_type, ("color", 4))
+        v = data(a.data, field, width)[(indices if a.domain == "POINT" else selected).ravel()]
+        if channel == "Alpha":
+            return v[:, 3:] if width == 4 else np.ones((len(v), 1))
+        if channel in ("Fac", "Factor"):
+            return v[:, :3].mean(axis=1, keepdims=True)
+        return v[:, :3]
+
     delta = offsets(
         socket.links[0].from_node,
         local[indices.ravel()],
@@ -205,5 +286,6 @@ def apply(mat, local, selected, corners, normals, matrix, tris):
         matrix[:3, :3],
         local.min(axis=0),
         local.max(axis=0),
+        attribute,
     )
-    return move(tris, indices, delta)
+    return move(tris, indices, delta, mat.displacement_method == "BOTH")

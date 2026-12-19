@@ -71,7 +71,7 @@ def render_frames(root, frames, samples, seed, probe=False):
         probe=probe,
     )
     env = dict(os.environ, NB_ADAPTIVE="0", NB_RENDER_CORE="1")
-    env.setdefault("NB_COMPILE_NODES", "1")
+    env.setdefault("NB_COMPILE_NODES", "0")
     if probe:
         env["NB_DUMP_AOV"] = str((root / "probe").resolve())
     log = subprocess.check_output([*lease(), BINARY, json.dumps(job)], env=env, text=True)
@@ -79,6 +79,7 @@ def render_frames(root, frames, samples, seed, probe=False):
     if len(results) != len(frames) or any(r["device"] != "metal" or r["seeds"] != [seed] for r in results):
         raise RuntimeError("missing frame, wrong seed or device")
     for frame, r in zip(frames, results):
+        r.update(spp=samples, specialization_requested=env["NB_COMPILE_NODES"] == "1")
         (root / f"{frame:06d}" / "render.json").write_text(json.dumps(r))
 
 

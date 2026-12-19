@@ -20,6 +20,8 @@ def check(root, filename, table, tag):
             if tag == "neo":
                 assert meta["job"]["spp"] == ref["spp"]
                 meta = meta["result"]
+            elif "spp" in meta:
+                assert meta["spp"] == ref["spp"]
             assert meta["device"] == "metal" and meta["denoiser"] == "none" and meta["seeds"] == [117]
             assert ref["seeds"] == [42, 83] and ref["spp"] == int(row["spp"])
             a, b = (
@@ -43,5 +45,8 @@ if __name__ == "__main__":
         ("nodes.zip", "coverage.csv", "neo"),
         ("frames.zip", "animation.csv", "frame"),
         ("demo-data.zip", "demo-scores.csv", "neo"),
+        ("compiled-frames.zip", "compiled-animation.csv", "frame"),
     ]:
+        if args[0].startswith("compiled") and not (root / args[0]).exists():
+            continue
         print(args[1], check(root, *args))

@@ -4,6 +4,7 @@ The snapshot contains data only. No generated code and no camera-space bake.
 Unrepresentable graphs go through the pre-existing audited fallback as a unit.
 """
 
+import os
 import shutil
 
 import numpy as np
@@ -213,13 +214,17 @@ class Compiler:
         require(space in ("sRGB", "Non-Color", "Linear Rec.709", "Raw"), "image space " + space)
         w, h = im.size
         require(0 < w * h <= 4096**2, "invalid image size")
-        key = im.as_pointer()
+        packed = not im.is_float and os.environ.get("NB_PACK_IMAGES", "0") == "1"
+        pixels = w * h
+        count = (pixels + 3) // 4 if packed else pixels
+        padded = ((count + 255) // 256) * 256
+        key = im.as_pointer(), packed
         if key not in self.images:
             require(
-                sum(count for _, count in self.images.values()) + ((w * h + 255) // 256) * 256 < 1 << 26,
+                sum(length for _, length in self.images.values()) + padded < 1 << 26,
                 "image atlas exceeds 1 GiB",
             )
-            if shutil.disk_usage(self.out).free < w * h * 16 + 450 * 1024 * 1024:
+            if shutil.disk_usage(self.out).free < count * 16 + 450 * 1024 * 1024:
                 raise RuntimeError("insufficient space for material atlas")
             rgba = np.empty(w * h * 4, np.float32)
             im.pixels.foreach_get(rgba)
@@ -232,8 +237,15 @@ class Compiler:
                 rgb[:] = np.rint(rgb * rgba[:, 3:] * 255.0) / 255.0
             require(np.isfinite(rgba).all(), "non-finite image")
             index = len(self.images)
-            rgba.astype("<f4", copy=False).tofile(self.out / f"node{index}.rgba")
-            self.images[key] = index, ((w * h + 255) // 256) * 256
+            if packed:
+                # Byte sources already live on the 1/255 lattice. Preserve
+                # resolution, filtering order and straight-alpha semantics.
+                raw = np.zeros((count * 4, 4), np.uint8)
+                raw[:pixels] = np.rint(rgba.clip(0, 1) * 255)
+            else:
+                raw = rgba.astype("<f4", copy=False)
+            raw.tofile(self.out / f"node{index}.rgba")
+            self.images[key] = index, padded
         flags = enum(n.extension, "REPEAT EXTEND MIRROR CLIP")
         flags += 4 * enum(n.interpolation, "Linear Closest")
         flags += 8 * enum(n.projection, "FLAT BOX")
@@ -244,7 +256,9 @@ class Compiler:
             and space not in ("Non-Color", "Raw")
         )
         flags += 64 * int(space == "sRGB" and not im.is_float)
-        return self.emit("image", [uv], flags, [[self.images[key][0], w, h, n.projection_blend]])
+        return self.emit(
+            "image8" if packed else "image", [uv], flags, [[self.images[key][0], w, h, n.projection_blend]]
+        )
 
     def output(self, out, shift):
         n = out.node
@@ -377,6 +391,11 @@ class Compiler:
                 self.uv_names.add(n.uv_map)
             return self.coord("UV", shift)
         if t == "NEW_GEOMETRY":
+            if out.name == "Pointiness":
+                require(self.attribute in (None, "__POINTINESS__"), "multiple attributes")
+                self.attribute = "__POINTINESS__"
+                self.issues.append("pointiness welds exactly coincident vertices")
+                return self.emit("attribute", mode=2)
             return self.coord(out.name.replace(" ", ""), shift)
         if t == "OBJECT_INFO":
             if out.name == "Random":
@@ -398,7 +417,14 @@ class Compiler:
             )
         if t == "VALTORGB":
             ramp = n.color_ramp
-            require(ramp.color_mode == "RGB", "non-RGB ramp")
+            if ramp.color_mode != "RGB" or ramp.interpolation in ("B_SPLINE", "CARDINAL"):
+                # Cycles samples interpolating spline ramps as a table.
+                # The Fac input is scalar, so each lookup uses the same abscissa.
+                rows = [list(ramp.evaluate(i / 256.0)) for i in range(257)]
+                if out.name == "Alpha":
+                    rows = [[r[3]] * 4 for r in rows]
+                self.issues.append("ColorRamp 257-sample LUT " + ramp.interpolation + " " + ramp.color_mode)
+                return self.emit("curves", [self.one, get(0)], rows=rows)
             mode = enum(ramp.interpolation, "LINEAR CONSTANT EASE")
             rows = []
             for e in ramp.elements:
@@ -425,7 +451,7 @@ class Compiler:
             sockets = [self.input(s, shift) for s in n.inputs if s.enabled]
             mode = enum(
                 n.blend_type,
-                "MIX ADD MULTIPLY SUBTRACT SCREEN DIVIDE DIFFERENCE DARKEN LIGHTEN OVERLAY DODGE BURN LINEAR_LIGHT SOFT_LIGHT",
+                "MIX ADD MULTIPLY SUBTRACT SCREEN DIVIDE DIFFERENCE DARKEN LIGHTEN OVERLAY DODGE BURN LINEAR_LIGHT SOFT_LIGHT VALUE COLOR HUE SATURATION",
             )
             mode += 32 * int(t == "MIX_RGB" or n.clamp_factor)
             mode += 64 * int(n.use_clamp if t == "MIX_RGB" else n.clamp_result)
@@ -812,6 +838,34 @@ def fixed_surface(n):
     )
 
 
+def pointiness(points, normals, edges):
+    """Cycles mesh pointiness, evaluated on a welded one-ring per vertex."""
+
+    def normalized(x):
+        return x / np.maximum(1.0e-15, np.linalg.norm(x, axis=1, keepdims=True))
+
+    vertices, index = np.unique(points, axis=0, return_inverse=True)
+    index = index.ravel()
+    n = len(vertices)
+    a, b = np.unique(np.sort(index[edges], axis=1), axis=0).T
+    mask = a != b
+    a, b = a[mask], b[mask]
+
+    def accum(ids, values):
+        return np.stack([np.bincount(ids, c, minlength=n) for c in values.T], axis=1)
+
+    axis = normalized(accum(index, normals))
+    direction = normalized(vertices[b] - vertices[a])
+    degree = np.bincount(a, minlength=n) + np.bincount(b, minlength=n)
+    mean = (accum(a, direction) - accum(b, direction)) / np.maximum(1, degree[:, None])
+    angle = np.arccos(np.clip(np.sum(axis * mean, axis=1), -1.0, 1.0)) / np.pi
+    angle[degree == 0] = 0.0
+    blurred = (angle + np.bincount(a, angle[b], minlength=n) + np.bincount(b, angle[a], minlength=n)) / (
+        1 + degree
+    )
+    return blurred[index]
+
+
 def bind_instance(materials, key, o, mat, matrix, local, mesh, selected, corners, rand, out, data):
     """Bind object inputs after node compilation, preserving material sharing when possible."""
     desc = materials.table[key]
@@ -866,6 +920,10 @@ def bind_instance(materials, key, o, mat, matrix, local, mesh, selected, corners
                 else "mesh tangents unavailable, UV derivative frame"
             )
             return key
+    elif attr == "__POINTINESS__":
+        q = pointiness(local, data(mesh.vertices, "normal", 3), data(mesh.edges, "vertices", 2, np.int32))
+        values = np.ones((*selected.shape, 4), np.float32)
+        values[:, :, :3] = q[corners[selected], None]
     elif attr:
         layer = (
             mesh.color_attributes.active_color if attr == "__ACTIVE_COLOR__" else mesh.attributes.get(attr)
