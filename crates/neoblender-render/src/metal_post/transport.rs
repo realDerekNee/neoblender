@@ -9,7 +9,7 @@ use objc2_foundation::NSString;
 use objc2_metal::*;
 use std::{io::Write, ops::Range, ptr::NonNull, time::Instant};
 
-const MAX: usize = 17;
+const MAX: usize = 21;
 
 // Shared with transport_paths in metal_pt.metal and the film kernels
 // in transport.metal. No production animation option sets these bits.
@@ -33,6 +33,7 @@ const OPTICAL: u32 = HOLD | LAYERS | SEPARATE | ANGLES;
 const ENDPOINT: u32 = 1 << 18;
 const UNCONDITIONED: u32 = 1 << 19;
 const TIGHT: u32 = 1 << 20;
+const LEAN: u32 = 1 << 21;
 const JOINED: u32 = OPTICAL | DIRECTIONAL | ENDPOINT;
 const PRIMARY_ONLY: u32 = 2048;
 const COARSE: u32 = 4096;
@@ -55,7 +56,7 @@ impl Options {
         let (r, mode) = spec.split_once(',').ok_or("expected radius,mode")?;
         let radius = r.parse::<usize>().map_err(|_| "invalid temporal radius")?;
         if radius > MAX / 2 {
-            return Err("temporal radius exceeds eight".into());
+            return Err("temporal radius exceeds ten".into());
         }
         let mode = match mode {
             "surface" => 0,
@@ -77,6 +78,7 @@ impl Options {
             "broad" => OPTICAL | DIRECTIONAL | RELAXED,
             "rays2" => OPTICAL | DIRECTIONAL | COARSE,
             "contact" => JOINED,
+            "lean" => JOINED | LEAN,
             "strict" => JOINED | TIGHT,
             "unweighted" => OPTICAL | DIRECTIONAL | UNCONDITIONED,
             "contact2" => JOINED | COARSE,
@@ -357,7 +359,7 @@ mod tests {
     use super::*;
     #[test]
     fn rolling_window_uses_each_time_once_and_never_reads_a_replaced_slot() {
-        for radius in 0..=8 {
+        for radius in 0..=10 {
             let mut ring = [usize::MAX; MAX];
             let mut next = 0;
             for i in 0..240 {
@@ -386,6 +388,8 @@ mod tests {
             ("fresh", 247),
             ("unfold", 311),
             ("phase", 611),
+            ("contact", 369783),
+            ("lean", 2466935),
         ] {
             let options = Options::parse(&format!("8,{name}"), 8).unwrap();
             assert_eq!(options.mode, value);
@@ -397,7 +401,9 @@ mod tests {
     fn validate_sample_strata_and_maximum_radius() {
         assert!(Options::parse("4,split", 8).is_ok());
         assert!(Options::parse("4,split", 10).is_err());
-        assert!(Options::parse("9,split", 8).is_err());
+        assert!(Options::parse("11,split", 8).is_err());
+        assert!(Options::parse("10,contact", 4).is_ok());
+        assert!(Options::parse("4,lean", 12).is_err());
         assert!(Options::parse("4,typo", 8).is_err());
     }
 }

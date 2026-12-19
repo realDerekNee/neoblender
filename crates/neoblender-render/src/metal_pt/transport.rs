@@ -172,6 +172,8 @@ impl Trace {
             let count = if queued {
                 let scale = if self.mode & 16384 != 0 {
                     [1, 4, 8][b]
+                } else if self.mode & (1 << 21) != 0 {
+                    [1, 2, 3][b]
                 } else {
                     [1, 2, 4][b]
                 };

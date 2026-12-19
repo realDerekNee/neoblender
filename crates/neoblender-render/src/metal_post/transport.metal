@@ -8,7 +8,7 @@ struct PathEstimate {
 };
 struct Batch {
     PostParams post;
-    Camera cameras[17];
+    Camera cameras[21];
     uint4 span;
 };
 
@@ -32,7 +32,7 @@ inline bool same_surface(PathPacket a,PathPacket b){
 inline PathPacket choose_sheet(device const PathPacket *buf,uint idx,uint n,
         bool layered,PathPacket center){
     PathPacket a=buf[idx];
-    if(layered && !same_surface(a,center) && buf[n+idx].geometry.w!=0.h)return buf[n+idx];
+    if(layered && abs(a.geometry.w)<1.h && !same_surface(a,center) && buf[n+idx].geometry.w!=0.h)return buf[n+idx];
     return a;
 }
 inline PathEstimate gather_sheet(constant Batch &p,device const PathPacket *ring,
@@ -63,6 +63,9 @@ inline PathEstimate gather_sheet(constant Batch &p,device const PathPacket *ring
     bool match_endpoint=(p.post.flags.x&262144u) && center.normal.w<0.h && split;
     bool local=(p.post.flags.x&64u)!=0u && center.normal.w<0.h && !match_endpoint;
     bool fresh=(p.post.flags.x&128u)!=0u;
+    // A nearest lookup has exactly one nonzero tap. Avoid fetching the
+    // other three packets, especially when the slot spans two planes.
+    uint taps=(p.post.flags.x&2u)?1u:4u;
     for(uint j=p.span.x;j<p.span.y;j++){
         if(local)break;
         if(j==t)continue;
@@ -76,8 +79,8 @@ inline PathEstimate gather_sheet(constant Batch &p,device const PathPacket *ring
         float2 f=fract(where);
         if(p.post.flags.x&2u)f=round(f);
         if(all(corner>=0)&&all(corner+1<int2(sz))){
-            for(uint k=0;k<4;k++){
-                uint2 uv=uint2(k&1u,k>>1u);
+            for(uint k=0;k<taps;k++){
+                uint2 uv=taps==1u?uint2(f):uint2(k&1u,k>>1u);
                 uint2 pos=uint2(corner)+uv;
                 PathPacket q=choose_sheet(buf,pos.y*sz.x+pos.x,n,layered,center);
                 if(!same_surface(q,center))continue;
@@ -115,8 +118,8 @@ inline PathEstimate gather_sheet(constant Batch &p,device const PathPacket *ring
         f=fract(where);
         if(p.post.flags.x&2u)f=round(f);
         if(any(corner<0)||any(corner+1>=int2(sz)))continue;
-        for(uint k=0;k<4;k++){
-            uint2 uv=uint2(k&1u,k>>1u);
+        for(uint k=0;k<taps;k++){
+            uint2 uv=taps==1u?uint2(f):uint2(k&1u,k>>1u);
             uint2 pos=uint2(corner)+uv;
             PathPacket q=choose_sheet(buf,pos.y*sz.x+pos.x,n,layered,center);
             if(!same_surface(q,center))continue;
@@ -169,7 +172,7 @@ kernel void integrate_paths(constant Batch &p [[buffer(0)]],
     uint2 sz=p.post.size.xy*2u;
     uint n=sz.x*sz.y,i=xy.y*sz.x+xy.x;
     PathEstimate e=gather_sheet(p,ring,xy,0u);
-    if((p.post.flags.x&8192u) && ring[(p.span.z%p.span.w)*2u*n+i+n].geometry.w!=0.h){
+    if((p.post.flags.x&8192u) && abs(ring[(p.span.z%p.span.w)*2u*n+i].geometry.w)<1.h){
         PathEstimate b=gather_sheet(p,ring,xy,1u);
         e.rgb.xyz+=b.rgb.xyz;
         e.albedo.xyz+=b.albedo.xyz;
