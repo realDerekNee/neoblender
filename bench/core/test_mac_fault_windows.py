@@ -33,6 +33,8 @@ class RecoveryTest(unittest.TestCase):
                 def records(*_args, **_kw):
                     return (
                         "Timestamp  Ty Process\n"
+                        f"{stamp} 07:01:10.100 Df log[123:45] [com.apple.log:] log run "
+                        "noninteractively, args: IOGPUCommandBufferCallbackError\n"
                         f"{stamp} {fault_time} E WindowServer IOGPUCommandBufferCallbackErrorHang\n"
                         f"{stamp} {fault_time} E Blender IOGPUCommandBufferCallbackErrorInnocentVictim\n"
                     )

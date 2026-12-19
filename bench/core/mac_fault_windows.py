@@ -9,8 +9,8 @@ from pathlib import Path
 
 # Query only recovery signatures. Retain timestamps, never usernames, PIDs or log payloads.
 PREDICATE = (
-    'eventMessage CONTAINS "IOGPUCommandBufferCallbackError" OR '
-    '(process == "WindowServer" AND eventMessage CONTAINS "aid GPU restart recovery")'
+    'process != "log" AND (eventMessage CONTAINS "IOGPUCommandBufferCallbackError" OR '
+    '(process == "WindowServer" AND eventMessage CONTAINS "aid GPU restart recovery"))'
 )
 
 
@@ -34,6 +34,10 @@ def events(start, end, *, reader=subprocess.check_output):
         raise ValueError("no macOS log header")
     times = set()
     for line in text.splitlines()[1:]:
+        # macOS logs /usr/bin/log invocations including their predicates.
+        # Do not mistake the query itself for a callback or a GPU restart.
+        if " log[" in line and "com.apple.log:" in line:
+            continue
         if "IOGPUCommandBufferCallbackError" in line or "aid GPU restart recovery" in line:
             times.add(dt.datetime.strptime(line[:23], "%Y-%m-%d %H:%M:%S.%f"))
     return sorted(times)
