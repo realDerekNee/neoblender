@@ -60,13 +60,42 @@ def sweep(key, snapshot, first, prefix):
     cdir = BASE / "main" / key / "cycles"
     base = ROOT / "r4"
     source = read(base / snapshot / key)
+    graph = json.loads((base / snapshot / key / "native.json").read_text())
+    result["material_limits"] = sorted(
+        {limit for m in graph["materials"] for limit in m["node_graph"]["limits"]}
+    )
+    result["transport_review"] = sorted({note[1] for note in result["notes"]})
+    if settings["volume_bounces"] > 0 and any(
+        11 <= leaf[0] <= 13
+        for m in graph["materials"]
+        for leaf in m["node_graph"]["leaves"]
+    ):
+        result["transport_review"].append("single scatter in varying media")
+    if any(
+        leaf[0] == 0 and leaf[2][26] != 0
+        for m in graph["materials"]
+        for leaf in m["node_graph"]["leaves"]
+    ):
+        result["transport_review"].append("projected subsurface sampling")
     all_rows = {}
 
     def get_pair(seed, spp):
         tag = first if seed == SEEDS[0] else prefix + str(seed)
         post = base / ("c" + tag) / key
         n, p = read(base / tag / key), read(post)
-        for rec in (n, p):
+        for folder, rec in ((base / tag / key, n), (post, p)):
+            records = [
+                json.loads(line[7:])
+                for line in (folder / "run.log").read_text().splitlines()
+                if line.startswith("RESULT ")
+            ]
+            if len(records) != 1 or any(rec[k] != v for k, v in records[0].items()):
+                raise ValueError("result and execution log differ")
+            if (
+                rec["args"]["tag"] != folder.parent.name
+                or rec["lock"] != source["lock"]
+            ):
+                raise ValueError("tag or shared lease differs")
             if not (
                 0 < rec["footprint"] <= LIMIT
                 and 0 < rec["compiler_inclusive_upper"] <= 27 << 30
@@ -145,7 +174,11 @@ def sweep(key, snapshot, first, prefix):
         )
     # A matching setting does not prove estimator/closure equivalence.
     # MikkTSpace, heterogeneous scatter and SSS still need a transport review.
-    result["gate"] = accept(trials, linear_gate, False)
+    result["gate"] = accept(
+        trials,
+        linear_gate,
+        not result["transport_review"] and not result["material_limits"],
+    )
     result["crop"] = ROIS[key]
     result["trials"] = trials
     result["sweep"] = list(all_rows.values())

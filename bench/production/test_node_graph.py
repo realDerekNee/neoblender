@@ -24,6 +24,40 @@ class TestNodeGraph(unittest.TestCase):
         self.assertEqual(self.graph.needs, {"UV"})
         self.assertEqual(self.graph.literal([1, 1, 1, 1]), self.graph.one)
 
+    def test_one_dimensional_white_noise_has_only_w(self):
+        self.graph.instanced = True
+        n = SimpleNamespace(
+            mute=False,
+            type="TEX_WHITE_NOISE",
+            noise_dimensions="1D",
+            inputs={"W": SimpleNamespace(is_linked=False, default_value=0.125)},
+        )
+        w = self.graph.literal(0.125)
+        for name, mode in (("Value", 2), ("Color", 3)):
+            i = self.graph.output(SimpleNamespace(node=n, name=name), 0)
+            self.assertEqual(self.graph.ops[i], ["white", mode, [w], []])
+        self.assertFalse(self.graph.needs)
+
+    def test_instanced_hair_preserves_both_closures(self):
+        self.graph.instanced = True
+        defaults = {
+            "Color": 0.67,
+            "Tangent": 0.0,
+            "RoughnessU": 0.21,
+            "RoughnessV": 0.38,
+            "Offset": -0.15,
+        }
+        sockets = {
+            k: SimpleNamespace(is_linked=False, default_value=v)
+            for k, v in defaults.items()
+        }
+        for kind in ("REFLECTION", "TRANSMISSION"):
+            n = SimpleNamespace(mute=False, type="BSDF_HAIR", component=kind, inputs=sockets)
+            self.graph.shader(n, self.graph.one)
+        self.assertEqual([leaf[:2] for leaf in self.graph.leaves], [[14, 0], [14, 1]])
+        for _, _, args in self.graph.leaves:
+            self.assertEqual(args[1:6], [self.graph.literal(v) for v in defaults.values()])
+
     def test_hard_register_limit(self):
         for i in range(2, 64):
             self.graph.literal(i)

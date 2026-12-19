@@ -531,7 +531,11 @@ class Compiler:
             require(not shift, "nested bump")
             a = [self.input(n.inputs["Height"], axis) for axis in range(3)]
             return self.emit("bump", [*a, normal(), get("Strength"), get("Distance")], int(n.invert))
+        if self.instanced and t == "TEX_WHITE_NOISE" and n.noise_dimensions == "1D":
+            # In 5.3 the 1D node exposes only W, with no Vector socket.
+            return self.emit("white", [get("W")], 2 + int(out.name == "Color"))
         if t.startswith("TEX_"):
+            require(n.inputs.get("Vector") is not None, f"{t} has no Vector input")
             uv = (
                 get("Vector")
                 if n.inputs["Vector"].is_linked

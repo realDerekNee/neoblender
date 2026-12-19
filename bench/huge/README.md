@@ -291,3 +291,96 @@ done
 "$P" bench/huge/official_figures.py "$out" junk spring barber sprite
 "$P" -m unittest discover -s bench/huge
 ```
+
+## R4 · Native film from the official projects
+
+The `instanced` example is a research path on macOS. Start from the R3
+assets, Cycles probe and complete 32/128 sweeps described above. Keep the
+per-project SHA-256 checks. Build the example in the same worktree.
+Outputs under `target/huge/r4` are immutable run directories. Use fresh
+tags to rerun a job.
+
+```sh
+P=.venv-bpy/bin/python
+cargo build --release --locked -p neoblender-render --example instanced -j 3
+"$P" bench/huge/native.py capture cat spring junk
+"$P" bench/huge/native.py trace final32 spring --source cat --spp 32 --seed 17431 --repeat 2
+"$P" bench/huge/native.py compose cfinal32 spring --source final32
+"$P" bench/huge/native.py trace vary junk --source cat --spp 32 --seed 17431 --repeat 2
+"$P" bench/huge/native.py compose cvary junk --source vary
+
+collect_project_references() {
+    local project="$1" prefix="$2" entry samples seed tag
+    for entry in 32:69061 32:91387 128:233 128:9941
+    do
+        samples=${entry%:*}
+        seed=${entry#*:}
+        tag="$prefix$seed"
+        "$P" bench/huge/native.py trace "$tag" "$project" --source cat --spp "$samples" --seed "$seed" || return 1
+        "$P" bench/huge/native.py compose "c$tag" "$project" --source "$tag" || return 1
+    done
+}
+collect_project_references spring s
+collect_project_references junk v
+out=target/huge/r4/results
+mkdir -p "$out"
+"$P" bench/huge/native_gate.py spring cat final32 s "$out/spring.json"
+"$P" bench/huge/native_gate.py junk cat vary v "$out/junk.json"
+"$P" bench/huge/native_figures.py "$out" --junk cvary
+"$P" -m unittest discover -s bench/huge
+```
+
+The renderer reads the render dependency graph once per original .blend.
+It groups mesh instances by source geometry and material. It skips old Curve
+containers whose evaluated mesh components are already supplied by Blender.
+Native Catmull-Rom ribbons carry tapered radii, arc length and emitter
+attributes. Programs evaluate the two legacy Hair BSDF components, including
+the authored offset, roughnesses, tangent and mixed closures. Principled Hair
+on a linked character still requires its own binding. The new integrator
+separately accumulates Combined, Emit and AO for the project's actual
+compositor. The compositor has a pass-through RenderEngine. Neither it nor
+the Metal tracer reads the reference film. Only the scoring scripts open
+both sets of renders.
+
+First frame includes original project load, full graph extraction,
+serialization, the Rust loader, Metal pipeline and BVH, tracing, film I/O,
+second project load for compositing, and the original composite. A repeat
+includes the same trace, film I/O and compositing without either setup.
+Acquiring a lease, starting executables and encoding exported comparisons
+are outside the frame. Report the first repeat separately from the Cycles
+median over three repeats. Report the maximum physical footprint of the
+serial stages and the peak Metal allocation observed by the native tracer.
+Do not add the two on unified memory. Each measured stage has its own GPU
+lease, a 24 GiB process guard and a 27 GiB sampled guard including compiler
+services.
+
+Use `native_score.py` for quick first-seed results only. `native_gate.py`
+also evaluates the other two seeds and both sets of high-sample references.
+The linear split diagnostic uses the dot product of independent differences
+to estimate residual bias. Keep the original strict NRMSE threshold even
+when the reference noise alone is high. Unreviewed tangent frames,
+heterogeneous volume integration and SSS prevent a claim of full transport
+equivalence. Times from auxiliary probes, CPU renders and high-sample
+references never enter the reported 32-spp ratio.
+
+### Barbershop motion pipeline and remaining project coverage
+
+```sh
+"$P" bench/huge/official.py r4slots nodes barber sprite
+"$P" bench/huge/official.py r4nodes nodes shot
+"$P" bench/huge/warm_motion.py motion1
+"$P" bench/huge/official.py r4primed cycles shot --debug --states 1048576 --optimization OFF --sweep 32:17431:2
+"$P" bench/huge/official.py r4timed cycles shot --states 1048576 --optimization OFF --sweep 32:17431:2
+```
+
+The node check compiles the material slots on the original objects. It
+does not prove visibility or produce a synthetic film for unsupported
+graphs. The motion warmup is only a compiler job. It uses the pinned,
+smaller Junk Shop project with motion enabled to build generic Metal
+pipelines before the large production is loaded. Keep motion and all linked
+assets in the actual lighting shot. Record the full precompile cost as a
+separate prerequisite. `studio_proof.py` checks the cache key for surface,
+volume and shadow on this machine using the archived cold interruption
+(`r4generic`), R3 CPU proof and both successful runs. On an already warm
+machine those cold records will be absent. Do not purge a shared cache to
+force a cold run.

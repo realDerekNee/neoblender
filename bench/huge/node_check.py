@@ -30,6 +30,8 @@ def check(sc, root, dest):
         "unsupported": {},
         "no_surface": [],
         "hair": [],
+        "fiber_settings": {},
+        "texture_modes": {},
         "rough_glass": [],
         "script_fail": bpy.app.autoexec_fail,
     }
@@ -71,6 +73,27 @@ def check(sc, root, dest):
         for n in mat.node_tree.nodes:
             if n.type in ("BSDF_HAIR", "BSDF_HAIR_PRINCIPLED"):
                 report["hair"].append([name, n.type, getattr(n, "model", "")])
+            if n.type == "BSDF_HAIR_PRINCIPLED":
+
+                def socket_value(s):
+                    if s.is_linked:
+                        return [s.links[0].from_node.type, s.links[0].from_socket.name]
+                    v = getattr(s, "default_value", None)
+                    return list(v) if hasattr(v, "__len__") else v
+
+                report["fiber_settings"][name] = {
+                    "parametrization": getattr(n, "parametrization", "unknown"),
+                    "model": n.model,
+                    "inputs": {
+                        s.identifier: socket_value(s) for s in n.inputs if s.enabled
+                    },
+                }
+            if n.type in ("TEX_WHITE_NOISE", "TEX_NOISE", "TEX_VORONOI"):
+                if n.type == "TEX_VORONOI":
+                    mode = [n.voronoi_dimensions, n.feature, n.distance, n.normalize]
+                else:
+                    mode = [n.noise_dimensions]
+                report["texture_modes"].setdefault(name, []).append([n.type, *mode])
             if n.type == "BSDF_GLASS":
                 r = n.inputs["Roughness"]
                 report["rough_glass"].append(

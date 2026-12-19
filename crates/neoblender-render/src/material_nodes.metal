@@ -753,6 +753,18 @@ __attribute__((always_inline)) inline void node_op(device const float4 *g,thread
             break;
         }
         case 23:
+#ifdef NB_INSTANCED
+            if (mode & 2u) {
+                // The 1-, 2- and 3-component procedural hashes share a final
+                // mixer. Adjust all three starting words for the key length.
+                uint x=as_type<uint>(a.x);
+                val=float3(hash_uint3(x-8u,0u-8u,0u-8u),
+                           hash_uint3(x-4u,as_type<uint>(1.f)-4u,0u-4u),
+                           hash_uint3(x-4u,as_type<uint>(2.f)-4u,0u-4u))/4294967295.f;
+                if (!(mode & 1u)) val=val.xxx;
+                break;
+            }
+#endif
             val = node_hash(a);
             if (!mode)
                 val = val.xxx;
