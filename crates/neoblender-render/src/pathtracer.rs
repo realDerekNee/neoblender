@@ -146,6 +146,19 @@ pub const PREVIEW_SPP: u32 = 12;
 /// Default samples for Blender Cycles / EEVEE renders (final images).
 pub const BLENDER_SPP: u32 = 32;
 
+/// Samples per pixel of a named quality tier (`--quality`, MCP `quality`): `draft` for a look in a fraction of a
+/// second, `preview` the default, `final` for delivery (adaptive sampling stops converged pixels early).
+pub fn quality_samples(name: &str) -> Option<u32> {
+    match name.trim().to_ascii_lowercase().as_str() {
+        "draft" | "fast" => Some(4),
+        "preview" | "default" => Some(PREVIEW_SPP),
+        "final" | "high" | "best" => Some(FINAL_SPP),
+        _ => None,
+    }
+}
+/// Samples of `--quality final`.
+pub const FINAL_SPP: u32 = 128;
+
 impl Default for PathTraceOptions {
     fn default() -> Self {
         Self {

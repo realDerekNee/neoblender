@@ -321,6 +321,26 @@ impl Material {
         "neon_pink",
         "fabric",
         "velvet",
+        // Studio library (measured metal reflectance, physicallybased.info; dielectric values from product
+        // photography practice). Made for `shot(...)` but usable anywhere.
+        "anodized_aluminum",
+        "space_black",
+        "polished_aluminum",
+        "stainless_steel",
+        "satin_titanium",
+        "polished_gold",
+        "rose_gold",
+        "polished_silver",
+        "sapphire",
+        "optical_glass",
+        "matte_glass",
+        "black_glass",
+        "white_ceramic",
+        "soft_touch",
+        "gloss_plastic",
+        "silicone",
+        "knit_fabric",
+        "leather",
     ];
 
     pub fn is_preset(name: &str) -> bool {
@@ -533,6 +553,138 @@ impl Material {
                 roughness: 0.92,
                 ..base
             },
+            // --- Studio library ---
+            // Bead-blasted anodized aluminum (a colour via color=: the dye shifts the metal's reflectance).
+            "anodized_aluminum" => Self {
+                base_color: [0.86, 0.87, 0.88],
+                metallic: 1.0,
+                roughness: 0.34,
+                ..base
+            },
+            // Dark anodized aluminum: a low, slightly cool metallic reflectance.
+            "space_black" => Self {
+                base_color: [0.055, 0.056, 0.062],
+                metallic: 1.0,
+                roughness: 0.36,
+                ..base
+            },
+            // Aluminum F0 (0.913, 0.922, 0.924).
+            "polished_aluminum" => Self {
+                base_color: [0.913, 0.922, 0.924],
+                metallic: 1.0,
+                roughness: 0.06,
+                ..base
+            },
+            "stainless_steel" => Self {
+                base_color: [0.672, 0.637, 0.585],
+                metallic: 1.0,
+                roughness: 0.1,
+                ..base
+            },
+            // Titanium F0 (0.616, 0.582, 0.544), satin finish.
+            "satin_titanium" => Self {
+                base_color: [0.616, 0.582, 0.544],
+                metallic: 1.0,
+                roughness: 0.26,
+                ..base
+            },
+            // Gold F0 (1.0, 0.766, 0.336).
+            "polished_gold" => Self {
+                base_color: [1.0, 0.766, 0.336],
+                metallic: 1.0,
+                roughness: 0.08,
+                ..base
+            },
+            "rose_gold" => Self {
+                base_color: [0.96, 0.66, 0.56],
+                metallic: 1.0,
+                roughness: 0.12,
+                ..base
+            },
+            // Silver F0 (0.972, 0.960, 0.915).
+            "polished_silver" => Self {
+                base_color: [0.972, 0.96, 0.915],
+                metallic: 1.0,
+                roughness: 0.05,
+                ..base
+            },
+            // Sapphire crystal (watch glass, camera covers): IOR 1.77, perfectly clear.
+            "sapphire" => Self {
+                base_color: [1.0, 1.0, 1.0],
+                roughness: 0.0,
+                ior: 1.77,
+                transmission: 1.0,
+                ..base
+            },
+            // Clear optical glass (bottles, lenses): IOR 1.52, fully transmissive and fully opaque to alpha tricks.
+            "optical_glass" => Self {
+                base_color: [1.0, 1.0, 1.0],
+                roughness: 0.0,
+                ior: 1.52,
+                transmission: 1.0,
+                ..base
+            },
+            // Etched (matte) glass back of a phone: opaque, coloured through color=, soft satin highlight.
+            "matte_glass" => Self {
+                base_color: [0.62, 0.63, 0.64],
+                roughness: 0.42,
+                ior: 1.5,
+                clearcoat: 0.25,
+                clearcoat_roughness: 0.35,
+                ..base
+            },
+            // Glossy black glass (a screen that is off, piano black): almost no diffuse, a perfect coat.
+            "black_glass" => Self {
+                base_color: [0.004, 0.004, 0.005],
+                roughness: 0.3,
+                ior: 1.5,
+                clearcoat: 1.0,
+                clearcoat_roughness: 0.01,
+                ..base
+            },
+            "white_ceramic" => Self {
+                base_color: [0.86, 0.86, 0.85],
+                roughness: 0.3,
+                clearcoat: 1.0,
+                clearcoat_roughness: 0.04,
+                ..base
+            },
+            // Soft-touch black plastic (matte, no shine at the edges).
+            "soft_touch" => Self {
+                base_color: [0.028, 0.028, 0.03],
+                roughness: 0.68,
+                ..base
+            },
+            // Glossy white plastic (earbuds, cases).
+            "gloss_plastic" => Self {
+                base_color: [0.84, 0.84, 0.83],
+                roughness: 0.22,
+                clearcoat: 0.6,
+                clearcoat_roughness: 0.06,
+                ..base
+            },
+            "silicone" => Self {
+                base_color: [0.42, 0.44, 0.47],
+                roughness: 0.55,
+                ..base
+            },
+            "knit_fabric" => Self {
+                base_color: [0.30, 0.30, 0.31],
+                roughness: 0.96,
+                procedural: ProceduralTex::Noise {
+                    scale: 220.0,
+                    detail: 2.0,
+                    color2: [0.22, 0.22, 0.23],
+                },
+                ..base
+            },
+            "leather" => Self {
+                base_color: [0.36, 0.18, 0.08],
+                roughness: 0.52,
+                clearcoat: 0.2,
+                clearcoat_roughness: 0.3,
+                ..base
+            },
             _ => base,
         }
     }
@@ -696,6 +848,22 @@ pub struct Environment {
     /// `look(...)`: lens and film stages applied to the finished path-traced picture.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub look: Option<LookSettings>,
+    /// The scene's own display grade (view transform and exposure), e.g. from `shot(...)`; render options given
+    /// on the command line or in an MCP call win over it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub grade: Option<Grade>,
+}
+
+/// Display grade carried by the scene: what a render uses when the caller does not choose a view transform or an
+/// exposure itself.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct Grade {
+    /// View transform name as the renderer parses it (`agx`, `agx-punchy`, `neutral`, `standard`, ...).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub view: Option<String>,
+    /// Exposure in stops.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub exposure: Option<f32>,
 }
 
 /// A clear sky lit by one sun (see [`crate::sky`]): Rayleigh air, Mie aerosol and ozone, with multiple scattering.
@@ -820,6 +988,7 @@ impl Default for Environment {
             sky: None,
             haze: None,
             look: None,
+            grade: None,
         }
     }
 }

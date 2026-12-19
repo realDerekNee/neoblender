@@ -1,0 +1,334 @@
+//! `shot(preset, subject, ...)`: a designed camera + backdrop + lights + world + grade in one call
+//! (`neoblender_kernel::shot`). The call creates the shot's camera, world, look and grade at once; its lights and
+//! backdrop are placeholders posed from the finished scene at the end of every script, like `light_rig`.
+use super::{unknown_with_hint, EvalArgs, ManagedLight, SceneSession, Value};
+use neoblender_ir::{AutoFrameSpec, Camera, Grade, Light, LightKind, SceneObject, Transform, TriMesh};
+use neoblender_kernel::shot::{self, Backdrop, ShotSpec};
+
+const ARGS: &[&str] = &[
+    "preset", "subject", "angle", "lens", "fill", "backdrop", "color", "key", "side", "dof", "fstop", "cam", "id",
+    "look", "bloom", "exposure", "view",
+];
+
+impl SceneSession {
+    /// `shot("hero_dark", subject=phone, angle=, lens=, fill=, backdrop=, color=, key=, side=, dof=, fstop=, cam=,
+    /// look=, exposure=, view=, id=)`.
+    pub(super) fn shot(&mut self, a: &EvalArgs) -> Result<Value, String> {
+        let mut names: Vec<&String> = a.kw.keys().collect();
+        names.sort();
+        if let Some(bad) = names.into_iter().find(|k| !ARGS.contains(&k.as_str())) {
+            return Err(format!("shot: {}", unknown_with_hint("argument", bad, ARGS)));
+        }
+        let pname = a.str_or(0, "preset", "hero_dark")?;
+        let preset = shot::preset(&pname)
+            .ok_or_else(|| format!("shot: {}", unknown_with_hint("preset", &pname, &shot::preset_names())))?;
+        let as_name = |v: &Value| -> Result<String, String> {
+            match v {
+                Value::String(s) | Value::ObjectRef(s) => Ok(s.clone()),
+                Value::Mesh(_) => Err(
+                    "shot: subject must be a scene object (an unnamed or `_helper` mesh is not in the scene)".into(),
+                ),
+                other => Err(format!(
+                    "shot: subject must be \"all\", an object or a list of objects, got {}",
+                    other.kind_name()
+                )),
+            }
+        };
+        let mut subject = match a.get(1, "subject") {
+            None => Vec::new(),
+            Some(Value::List(xs) | Value::Tuple(xs)) => xs.iter().map(as_name).collect::<Result<Vec<_>, _>>()?,
+            Some(v) => vec![as_name(v)?],
+        };
+        if subject.iter().any(|s| s == "all") {
+            subject.clear();
+        }
+        let id = a.str_or(99, "id", "shot")?;
+        if id.is_empty() {
+            return Err("shot: id= must not be empty".into());
+        }
+        let backdrop = match a.kw.get("backdrop") {
+            None => preset.backdrop,
+            Some(v) => {
+                let s = v.as_str("backdrop")?;
+                Backdrop::parse(&s)
+                    .ok_or_else(|| format!("shot: {}", unknown_with_hint("backdrop", &s, &["cyc", "floor", "none"])))?
+            }
+        };
+        let backdrop_color = a.kw.get("color").map(|v| v.as_color("color")).transpose()?;
+        let key_stops = a.f64_or(99, "key", 0.0)?;
+        if !key_stops.is_finite() || key_stops.abs() > 8.0 {
+            return Err(format!(
+                "shot: key={key_stops}: stops on every light, -8..8 (0 = the preset's)"
+            ));
+        }
+        let key_right = match a.str_or(99, "side", "right")?.to_ascii_lowercase().as_str() {
+            "right" => true,
+            "left" => false,
+            other => {
+                return Err(format!(
+                    "shot: side=\"{other}\": use \"right\" or \"left\" (the key's side as the camera sees it)"
+                ))
+            }
+        };
+        let dof_blur_px = match a.kw.get("dof") {
+            None => None,
+            Some(Value::Bool(false)) => Some(0.0),
+            Some(Value::Bool(true)) => None,
+            Some(v) => {
+                let px = v.as_f64("dof")?;
+                if !(0.0..=40.0).contains(&px) {
+                    return Err(format!(
+                        "shot: dof={px}: pixels of blur allowed on the subject's nearest point at 1920 wide (0 = off)"
+                    ));
+                }
+                Some(px)
+            }
+        };
+        let fstop = a.kw.get("fstop").map(|v| v.as_f64("fstop")).transpose()?;
+        if let Some(n) = fstop {
+            if !(0.7..=64.0).contains(&n) {
+                return Err(format!("shot: fstop={n}: give an f-number such as 2.8, 5.6 or 11"));
+            }
+        }
+        let (camera, own_camera) = match a.kw.get("cam") {
+            Some(v) => {
+                let c = v.as_str("cam")?;
+                if !self.scene.cameras.iter().any(|x| x.id == c) {
+                    let ids: Vec<&str> = self.scene.cameras.iter().map(|c| c.id.as_str()).collect();
+                    return Err(format!(
+                        "shot: cam=\"{c}\": no such camera (cameras: {}); leave cam= out and the shot brings its own",
+                        ids.join(", ")
+                    ));
+                }
+                (c, false)
+            }
+            None => (id.clone(), true),
+        };
+
+        // Re-shooting replaces the previous shot with this id (its lights, backdrop and hidden floors).
+        self.drop_shot(&id);
+
+        if own_camera {
+            let ang =
+                a.kw.get("angle")
+                    .map(|v| v.as_vec2("angle"))
+                    .transpose()?
+                    .unwrap_or([preset.angle.0, preset.angle.1]);
+            let lens = a.f64_or(99, "lens", preset.lens_mm)?;
+            if !(8.0..=600.0).contains(&lens) {
+                return Err(format!("shot: lens={lens}: focal length in mm (full frame), 8..600"));
+            }
+            let fill = a.f64_or(99, "fill", preset.fill)?;
+            let cam = Camera {
+                id: id.clone(),
+                position: [4.0, -4.0, 3.0],
+                target: [0.0, 0.0, 0.5],
+                up: [0.0, 0.0, 1.0],
+                lens_mm: lens,
+                sensor_width_mm: 36.0,
+                dof_fstop: None,
+                dof_focus_dist: None,
+                auto_frame: Some(AutoFrameSpec {
+                    target_ids: subject.clone(),
+                    azimuth_deg: ang[0],
+                    elevation_deg: ang[1],
+                    fill,
+                }),
+                up_keys: Vec::new(),
+            };
+            // The shot's camera is the active one (the first).
+            self.scene.cameras.retain(|c| c.id != id);
+            self.scene.cameras.insert(0, cam);
+        }
+
+        // World, look and grade: set now, so a later env(...) / look(...) in the script can still change them.
+        let env = &mut self.scene.environment;
+        env.preset = preset.env;
+        env.strength = preset.env_strength;
+        env.bg_color = preset.env_color;
+        env.hdri_path = None;
+        env.sky = None;
+        env.haze = None;
+        env.fog_density = 0.0;
+        let look = match a.kw.get("look") {
+            None => Some(preset.look),
+            Some(v) => {
+                let s = v.as_str("look")?;
+                if s.eq_ignore_ascii_case("none") || s.eq_ignore_ascii_case("off") {
+                    None
+                } else {
+                    Some(neoblender_ir::LookSettings::preset(&s).ok_or_else(|| {
+                        format!(
+                            "shot: {}",
+                            unknown_with_hint("look", &s, neoblender_ir::LookSettings::PRESET_NAMES)
+                        )
+                    })?)
+                }
+            }
+        };
+        env.look = look.filter(|l| !l.is_off());
+        let bloom = a.f64_or(99, "bloom", preset.bloom as f64)? as f32;
+        env.bloom = shot::bloom_settings(bloom.clamp(0.0, 2.0));
+        let view = a.str_or(99, "view", preset.view)?;
+        let exposure = a.f64_or(99, "exposure", preset.exposure as f64)? as f32;
+        env.grade = Some(Grade {
+            view: Some(view),
+            exposure: Some(exposure),
+        });
+
+        let spec = ShotSpec {
+            id: id.clone(),
+            preset,
+            subject,
+            camera,
+            own_camera,
+            backdrop,
+            backdrop_color,
+            key_stops,
+            key_right,
+            dof_blur_px,
+            fstop,
+            dropped: Vec::new(),
+        };
+        // Placeholder lights and backdrop: posed at the end of the script.
+        for lid in spec.light_ids() {
+            self.release_managed_light(&lid);
+            self.put_light(Light {
+                id: lid,
+                kind: LightKind::Area {
+                    position: [0.0, 0.0, 1.0],
+                    target: [0.0; 3],
+                    size: [1.0, 1.0],
+                },
+                color: [1.0; 3],
+                energy: 0.0,
+            });
+        }
+        if backdrop != Backdrop::None {
+            let bid = spec.backdrop_id();
+            let mesh_key = format!("mesh_{bid}");
+            self.scene
+                .meshes
+                .insert(mesh_key.clone(), TriMesh::new(Vec::new(), Vec::new()));
+            self.scene.objects.insert(
+                bid.clone(),
+                SceneObject {
+                    id: bid.clone(),
+                    mesh_id: mesh_key,
+                    material_id: bid.clone(),
+                    transform: Transform::IDENTITY,
+                    parent: None,
+                    rig_attach: None,
+                    visible: true,
+                    collection: "shot".into(),
+                    tags: vec!["backdrop".into()],
+                },
+            );
+        }
+        self.managed_lights.push(ManagedLight::Shot {
+            spec: Box::new(spec),
+            line: self.line,
+            hidden: Vec::new(),
+        });
+        Ok(Value::Unit)
+    }
+
+    /// Removes the shot `id` (lights, backdrop object, its camera stays) and shows the floors it hid.
+    fn drop_shot(&mut self, id: &str) {
+        let mut gone: Vec<(Vec<String>, String, Vec<String>)> = Vec::new();
+        self.managed_lights.retain(|m| match m {
+            ManagedLight::Shot { spec, hidden, .. } if spec.id == id => {
+                gone.push((spec.light_ids(), spec.backdrop_id(), hidden.clone()));
+                false
+            }
+            _ => true,
+        });
+        for (lights, backdrop, hidden) in gone {
+            self.scene.lights.retain(|l| !lights.contains(&l.id));
+            if let Some(o) = self.scene.objects.remove(&backdrop) {
+                self.scene.meshes.remove(&o.mesh_id);
+                self.scene.materials.remove(&o.material_id);
+            }
+            for h in hidden {
+                if let Some(o) = self.scene.objects.get_mut(&h) {
+                    o.visible = true;
+                }
+            }
+        }
+    }
+
+    /// Poses one shot from the finished scene: lights, backdrop mesh and material, depth of field; hides flat
+    /// floors of the script's own that sit where the shot's backdrop goes. Returns the hidden ids.
+    pub(super) fn resolve_one_shot(
+        &mut self,
+        ev: &neoblender_ir::EvaluatedFrame,
+        spec: &ShotSpec,
+        previously_hidden: &[String],
+    ) -> Result<Vec<String>, String> {
+        for h in previously_hidden {
+            if let Some(o) = self.scene.objects.get_mut(h) {
+                o.visible = true;
+            }
+        }
+        let r = shot::resolve_shot(&self.scene, ev, spec)?;
+        for light in r.lights {
+            if let Some(slot) = self.scene.lights.iter_mut().rev().find(|l| l.id == light.id) {
+                *slot = light;
+            }
+        }
+        let mut hidden = Vec::new();
+        if let Some((mesh, mat)) = r.backdrop {
+            let bid = spec.backdrop_id();
+            let floor_z = mesh.aabb().min.z;
+            if let Some(o) = self.scene.objects.get(&bid) {
+                let key = o.mesh_id.clone();
+                self.scene.meshes.insert(key, mesh);
+            }
+            self.scene.materials.insert(bid.clone(), mat);
+            // A floor the script made would double the shot's (and fight it where they meet).
+            let subject = shot::subject_box(&self.scene, ev, &spec.subject)?;
+            let r_sub = subject.diagonal() * 0.5;
+            let foot = (subject.max.x - subject.min.x).max(subject.max.y - subject.min.y);
+            for (oid, bb) in &ev.object_aabb {
+                if *oid == bid || spec.subject.contains(oid) {
+                    continue;
+                }
+                let Some(o) = self.scene.objects.get(oid) else { continue };
+                if !o.visible || o.tags.iter().any(|t| t == "backdrop") && o.collection == "shot" {
+                    continue;
+                }
+                let flat = (bb.max.z - bb.min.z) < 0.05 * (bb.max.x - bb.min.x).max(bb.max.y - bb.min.y);
+                let wide = (bb.max.x - bb.min.x).min(bb.max.y - bb.min.y) > foot;
+                let at_floor = (bb.max.z - floor_z).abs() < 0.1 * r_sub.max(1e-6)
+                    || (bb.max.z - subject.min.z).abs() < 0.1 * r_sub.max(1e-6);
+                if flat && wide && at_floor {
+                    hidden.push(oid.clone());
+                }
+            }
+            for h in &hidden {
+                if let Some(o) = self.scene.objects.get_mut(h) {
+                    o.visible = false;
+                }
+                self.warnings.push(format!(
+                    "shot(\"{}\"): hid '{h}', a floor under the subject (the shot brings its own backdrop; backdrop=\"none\" keeps yours)",
+                    spec.preset.name
+                ));
+            }
+        }
+        if spec.own_camera || spec.fstop.is_some() || spec.dof_blur_px.is_some() {
+            if let Some(c) = self.scene.cameras.iter_mut().find(|c| c.id == spec.camera) {
+                match r.dof {
+                    Some((n, focus)) => {
+                        c.dof_fstop = Some(n);
+                        c.dof_focus_dist = Some(focus);
+                    }
+                    None => {
+                        c.dof_fstop = None;
+                        c.dof_focus_dist = None;
+                    }
+                }
+            }
+        }
+        Ok(hidden)
+    }
+}

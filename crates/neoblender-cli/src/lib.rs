@@ -348,6 +348,7 @@ const VALUE_FLAGS: &[&str] = &[
     "--glb-camera-specs",
     "--region",
     "--over",
+    "--quality",
 ];
 fn parse_value<T: std::str::FromStr>(flag: &str, value: &str) -> Result<T, String> {
     value.parse().map_err(|_| format!("invalid value '{value}' for {flag}"))
@@ -478,6 +479,9 @@ fn cmd_eval_scene(args: &[String], ir: Option<neoblender_ir::Scene>) -> Result<(
     let mut no_denoise = false;
     let mut look = ViewTransform::AgX;
     let mut exposure = 0.0f32;
+    let mut look_given = false;
+    let mut exposure_given = false;
+    let mut quality: Option<String> = None;
     let mut device = neoblender_render::RenderDevice::Auto;
     let mut do_lint = false;
     let mut guard = false;
@@ -587,12 +591,26 @@ fn cmd_eval_scene(args: &[String], ir: Option<neoblender_ir::Scene>) -> Result<(
                 i += 1;
             }
             "--look" | "--view-transform" if i + 1 < args.len() => {
-                look = ViewTransform::from_str_loose(&args[i + 1])
-                    .ok_or_else(|| format!("unknown view transform '{}' (agx|standard)", args[i + 1]))?;
+                look = ViewTransform::from_str_loose(&args[i + 1]).ok_or_else(|| {
+                    format!(
+                        "unknown view transform '{}' (agx|agx-punchy|neutral|standard|aces-three)",
+                        args[i + 1]
+                    )
+                })?;
+                look_given = true;
                 i += 2;
             }
             "--exposure" if i + 1 < args.len() => {
                 exposure = parse_value(&args[i], &args[i + 1])?;
+                exposure_given = true;
+                i += 2;
+            }
+            "--quality" if i + 1 < args.len() => {
+                let q = args[i + 1].to_ascii_lowercase();
+                if neoblender_render::quality_samples(&q).is_none() {
+                    return Err(format!("--quality expects draft|preview|final, got `{}`", args[i + 1]));
+                }
+                quality = Some(q);
                 i += 2;
             }
             "--device" if i + 1 < args.len() => {
@@ -765,6 +783,22 @@ fn cmd_eval_scene(args: &[String], ir: Option<neoblender_ir::Scene>) -> Result<(
     }
     if guard {
         neoblender_dsl::require_expect(expectation.as_ref())?;
+    }
+    // The scene's own grade (e.g. from shot(...)) unless the command line chose a view or an exposure.
+    if let Some(g) = &session.scene.environment.grade {
+        if !look_given {
+            if let Some(v) = g.view.as_deref().and_then(ViewTransform::from_str_loose) {
+                look = v;
+            }
+        }
+        if !exposure_given {
+            if let Some(e) = g.exposure {
+                exposure = e;
+            }
+        }
+    }
+    if samples.is_none() {
+        samples = quality.as_deref().and_then(neoblender_render::quality_samples);
     }
     for out_str in &outs {
         let p = Path::new(out_str);
