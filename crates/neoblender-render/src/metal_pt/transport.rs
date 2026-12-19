@@ -235,7 +235,7 @@ impl Trace {
         let separate = self.classify.is_some();
         let capacity = if self.mode & (1 << 27) != 0 { 3 } else { 2 };
         let diagnostic = pixels / 256 * 304 * 8;
-        let fallback = matches!(self.scheme,20..=27|45..=52);
+        let fallback = matches!(self.scheme, 20..=27 | 45..=52 | 58 | 59);
         let completing = phase == Pass::Complete;
         if !completing {
             self.refresh.push(0.);
@@ -268,7 +268,7 @@ impl Trace {
             let reference = pass == 5;
             self.filter.reserved = if completing && pass == 1 {
                 99 // collect the already marked quadrants
-            } else if matches!(self.scheme, 49..=52) {
+            } else if matches!(self.scheme, 49..=52 | 58 | 59) {
                 26 // same protection, two paths in all other quadrants
             } else if matches!(self.scheme, 45..=48) {
                 25 // use the same footprint as wide160
@@ -311,6 +311,8 @@ impl Trace {
                     25 | 45 | 48..=50 => 40,
                     26 | 46 | 51 | 52 => 48,
                     47 => 56,
+                    58 => 32,
+                    59 => 28,
                     _ => 32,
                 }
             } else if queued {
@@ -374,7 +376,7 @@ impl Trace {
                     params.up1[3] = c.half_h;
                 }
                 params.sample_group = time as u32;
-                if visibility && self.scheme >= 53 {
+                if visibility && matches!(self.scheme, 53..=57) {
                     params.fwd1[3] = 1.;
                 }
                 params.guide_mode = self.mode;

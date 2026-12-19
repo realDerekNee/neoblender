@@ -119,6 +119,8 @@ impl Options {
             "silk160" => 50,
             "silk192" => 51,
             "even192" => 52,
+            "even128" => 58,
+            "even112" => 59,
             "sail" => 53,
             "keel" => 54,
             "foil" => 55,
@@ -153,7 +155,7 @@ impl Options {
             "native64" | "native96" | "native128" | "inset96" | "wide128" | "wide160" | "defer160" | "defer192"
             | "defer224" | "protect" | "guard" => (SPARSE & !FINE) | TWO_PATHS,
             "linear160" | "silk160" | "silk192" => (SPARSE & !(FINE | NEAREST)) | TWO_PATHS,
-            "even160" | "even192" => (SPARSE & !FINE) | TWO_PATHS,
+            "even112" | "even128" | "even160" | "even192" => (SPARSE & !FINE) | TWO_PATHS,
             "stream" | "duet" | "arc" | "weave" | "fan" | "swing" | "pivot" | "stride" => (SPARSE & !FINE) | TWO_PATHS,
             "facet" | "mesh" | "tile" | "span" => (SPARSE & !FINE) | TWO_PATHS | ANGULAR_EXTENT,
             "span3" => (SPARSE & !FINE) | LEAN | ANGULAR_EXTENT,
@@ -326,7 +328,7 @@ pub fn render(
     let hi = [w * 2, h * 2];
     // Preserve the original queue layout and classification while delaying
     // only the independent paths. No filtered future pixel can be a donor.
-    let deferred = matches!(options.scheme, 45..=52);
+    let deferred = matches!(options.scheme, 45..=52 | 58 | 59);
     let post_scheme = if deferred { 25 } else { options.scheme };
     let mut trace = Trace::new(gpu, hi, slots, options.mode, options.scheme)?;
     // The digital sequence must have the same coordinates after a restart.
@@ -628,6 +630,9 @@ mod tests {
             ("anchor", 44),
             ("defer160", 45),
             ("defer192", 46),
+            ("even192", 52),
+            ("sail", 53),
+            ("even128", 58),
         ] {
             let options = Options::parse(&format!("10,{name}"), 4).unwrap();
             assert_eq!(options.scheme, scheme);

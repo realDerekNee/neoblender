@@ -68,8 +68,8 @@ def verify():
         tags[tag] = item
         assert f.name == tag + "-video.json" and checksum(p / (tag + ".mp4")) == item["sha256"]
         check("film8", tag)
-        if item["scene"] == "classroom":
-            check("edges8", tag)
+    for item in sorted(p.glob("*-edges.csv")):
+        check("edges8", item.name.removesuffix("-edges.csv"))
     check("ledger8")
     for tag in tags:
         if tag + "_retry" in tags:
