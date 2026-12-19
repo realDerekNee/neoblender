@@ -1,5 +1,7 @@
 # NeoBlender 能把 240 帧的光照只算一到三次吗？
 
+**[第六轮 · 强反射覆盖率与金属高光](round6/README.md)**　[教室定格](round6/classroom.mp4)　·　[飞船定格](round6/ship.mp4)　·　[局部误差](round6/residuals.png)　·　[复核数据](round6/summary.csv)
+
 **[第五轮结论与适用范围](round5/README.md)**　[强反射五帧评测](round5/frames.csv)　·　[教室倒影对照](round5/classroom-gates.mp4)　·　[飞船金属边对照](round5/ship-gates.mp4)　·　[第四轮整片实测](round4/README.md)
 
 **后续验证**　[第二轮的 1080p 出片测试](production/README.md)含原版采样修复、Classroom、Monster、运动物体与四处定点补样。下文保留第一轮在修复前的原始记录。
