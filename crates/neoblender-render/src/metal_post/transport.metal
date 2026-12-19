@@ -65,7 +65,8 @@ inline PathEstimate gather_sheet(constant Batch &p,device const PathPacket *ring
     float3 alb=float3(center.albedo.xyz),normal=float3(center.normal.xyz);
     float sum_a=1.f, sum_b=1.f;
     Camera current=p.post.current;
-    float3 d=ray_dir(current,float(xy.x)+.5f,float(xy.y)+.5f,sz.x,sz.y);
+    float2 ctr=float2(xy)+(abs(center.geometry.w)>1.h?1.f:.5f);
+    float3 d=ray_dir(current,ctr.x,ctr.y,sz.x,sz.y);
     float z=float(center.surface.w);
     float reach=float(center.secondary.w);
     float3 x=current.eye.xyz+z*d;
@@ -103,7 +104,9 @@ inline PathEstimate gather_sheet(constant Batch &p,device const PathPacket *ring
                 PathPacket q=choose_sheet(buf,pos.y*sz.x+pos.x,n,layered,center,tails[slot],sparse);
                 if(alternating(p.post.size.w) && q.normal.w< -2.h){
                     // Choose the closest of four sites on the populated diagonal.
-                    if(p.post.size.w>=34u && p.post.size.w<=38u){
+                    if(q.normal.w== -5.h){
+                        pos&=~1u;
+                    }else if(p.post.size.w>=34u && p.post.size.w<=38u){
                         uint turn=(1u+3u*j)&3u;
                         pos=(pos&~1u)+uint2(turn&1u,turn>>1u);
                     }else{
@@ -125,7 +128,8 @@ inline PathEstimate gather_sheet(constant Batch &p,device const PathPacket *ring
                 if(!split&&!fresh){
                     float glossy=weight;
                     if(directional && weight>0.f){
-                        float3 incoming=ray_dir(c,float(pos.x)+.5f,float(pos.y)+.5f,sz.x,sz.y);
+                        float2 sample_pos=float2(pos)+(abs(q.geometry.w)>1.h?1.f:.5f);
+                        float3 incoming=ray_dir(c,sample_pos.x,sample_pos.y,sz.x,sz.y);
                         float3 diff=reflect(d,gn)-reflect(incoming,float3(q.geometry.xyz));
                         float alpha=max(float(center.normal.w)*float(center.normal.w),.015f);
                         float width=(p.post.flags.x&131072u)?4.f:2.f;
@@ -199,7 +203,7 @@ inline PathEstimate gather_sheet(constant Batch &p,device const PathPacket *ring
     // The two representatives in a mixed half pixel have unequal mass.
     // Weigh their estimates after time integration, before the denoiser.
     if(p.post.flags.x&1024u){
-        half scale=abs(center.geometry.w);
+        half scale=min(1.h,abs(center.geometry.w));
         e.rgb.xyz*=scale;
         e.albedo.xyz*=scale;
         e.normal.xyz*=scale;

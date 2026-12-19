@@ -4687,6 +4687,10 @@ kernel void transport_bins(constant Params &P [[buffer(1)]],
     if(!mixed && !sharp && bin==1u){
         if(F.reserved==42u || ((F.reserved==43u || F.reserved==29u) && ((xy.x^xy.y^P.seed)&1u)))bin=0u;
     }
+    // On a broad, uninterrupted footprint a single full-filter sample
+    // represents the pixel. Never rotate it among four off-centre sites:
+    // the ray used for reprojection must also be the pixel-centre ray.
+    bool single_site=false;
     if(F.reserved>=53u && !mixed && !sharp && bin<2u){
         uint2 p=xy/2u;
         uint extent=((device const uint*)faces)[p.y*(P.film_w/2u)+p.x]>>24u;
@@ -4695,9 +4699,22 @@ kernel void transport_bins(constant Params &P [[buffer(1)]],
         uint key=grid[origin];
         bool edge=key!=grid[origin+3u] || key!=grid[origin+3u*pitch] || key!=grid[origin+3u*pitch+3u];
         uint threshold=F.reserved==53u?32u:(F.reserved==54u?64u:(F.reserved==55u?128u:16u));
+        if(F.reserved>=60u)threshold=F.reserved==62u?16u:32u;
         bool broad=!edge && extent>=threshold;
         uint phase=(xy.x^xy.y^P.seed)&1u;
-        if(broad && phase && (F.reserved!=57u || bin==0u)){
+        if(F.reserved>=60u){
+            // Preserve two strata when the lobe changes rapidly. The full
+            // width and four corner IDs are shared by the four decisions.
+            single_site=broad && F.reserved!=65u && (F.reserved!=63u || extent>=64u);
+            if(single_site && sid!=0u){
+                PathPacket blank={half4(0),half4(0),half4(0),half4(0,0,0,-5),half4(0,0,0,-1)};
+                ring[id]=blank;
+                return;
+            }
+            if((F.reserved==61u || F.reserved==62u || F.reserved==65u) && !edge)bin=0u;
+            if(F.reserved==64u && phase && !edge)bin=0u;
+        }
+        if(broad && phase && !single_site && (F.reserved!=57u || bin==0u)){
             PathPacket blank={half4(0),half4(0),half4(0),half4(0,0,0,-3),half4(0,0,0,-1)};
             ring[id]=blank;
             return;
@@ -4769,7 +4786,7 @@ kernel void transport_bins(constant Params &P [[buffer(1)]],
     bool three=l.second>0.f;
     uint capacity=multi?3u:2u;
     uint a=atomic_fetch_add_explicit(counts+bin,1u,memory_order_relaxed);
-    jobs[bin*capacity*n+a]=id;
+    jobs[bin*capacity*n+a]=id|(single_site?0x20000000u:0u);
     if(P.guide_mode&33554432u) {
         uint secondary=mixed?1u+atomic_fetch_add_explicit(counts+3,1u+uint(three),memory_order_relaxed):0u;
         jobs[3u*capacity*n+id]=secondary|(uint(three)<<31u);
@@ -4855,13 +4872,17 @@ kernel void transport_paths(primitive_acceleration_structure accel [[buffer(0)]]
         return;
     }
     bool separate=(P.guide_mode&8192u)!=0u;
+    bool single_site=false;
     uint extra=0u,alt=0u;
     bool multi=(P.guide_mode&134217728u)!=0u;
     float assigned=0.f;
     if(separate){
         uint job=jobs[P.sample_start+gid.y*P.width+gid.x];
         extra=(job>>31u)?1u:((job>>30u)?2u:0u);
-        uint index=job&0x3fffffffu;
+        // The 2x sensor is limited to 2^24 sites. Bit 29 is independent of
+        // both endpoint flags, which occupy the two high bits.
+        single_site=(job&0x20000000u)!=0u;
+        uint index=job&0x1fffffffu;
         if(multi){
             uint size=P.film_w*P.film_h;
             if(jobs[9u*size+index]>>31u){
@@ -4921,7 +4942,10 @@ kernel void transport_paths(primitive_acceleration_structure accel [[buffer(0)]]
     for(uint k=0;k<P.sample_count;k++){
         Sampler s=sampler_new(xy.x,xy.y,P.seed,k);
         float4 uc=next4(s,sobol_t);
-        if(symmetric && !mixed){
+        if(single_site){
+            float2 offset=float2(filter_offset(ftab,uc.x),filter_offset(ftab,uc.y));
+            d=film_beam(P,(float2(native)+.5f+offset)/native_size);
+        }else if(symmetric && !mixed){
             // Consecutive Sobol indices on each diagonal. A random variable
             // and its antithetic copy have zero first moment as a pair.
             uint side=stratum&1u;
@@ -4987,6 +5011,7 @@ kernel void transport_paths(primitive_acceleration_structure accel [[buffer(0)]]
                 // New paths on a dense diagonal supplement the common pair.
                 domain=2u*k+pair;
                 index=2u*clock+(stratum&1u);
+                if(single_site){domain=0u;index=clock;}
             }
             s=sampler_new(key,domain,0xdad54315u,index);
             s.group=1u;
@@ -5058,6 +5083,9 @@ kernel void transport_paths(primitive_acceleration_structure accel [[buffer(0)]]
     // A still-open AOV is supplied by a later surface.
     out.normal=half4(path_rgb(nrm*inv),follow?-1.h:half(rough));
     if(mixed && !separate)out.normal.w=-2.h;
+    // Coverage is at most one. A magnitude of two is an unambiguous
+    // full-pixel sample marker, retaining the original transmission sign.
+    if(single_site)amplitude=2.f;
     out.geometry=half4(half3(n),cells?half(glass?amplitude:-amplitude):(glass?1.h:0.h));
     uint index=xy.y*P.film_w+xy.x;
     uint plane=P.film_w*P.film_h;

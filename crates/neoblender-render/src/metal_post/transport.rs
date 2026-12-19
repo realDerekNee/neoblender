@@ -126,6 +126,12 @@ impl Options {
             "foil" => 55,
             "wake" => 56,
             "broadside" => 57,
+            "pivot1" => 60,
+            "pivot2" => 61,
+            "pivot3" => 62,
+            "pivot4" => 63,
+            "pivot5" => 64,
+            "pivot6" => 65,
             "protect" => 26,
             "guard" => 27,
             _ => 0,
@@ -160,9 +166,8 @@ impl Options {
             "facet" | "mesh" | "tile" | "span" => (SPARSE & !FINE) | TWO_PATHS | ANGULAR_EXTENT,
             "span3" => (SPARSE & !FINE) | LEAN | ANGULAR_EXTENT,
             "steady" | "bank" => (SPARSE & !FINE) | LEAN,
-            "sail" | "keel" | "foil" | "wake" | "broadside" | "cycle" | "net" | "quasi" | "braid" | "anchor" => {
-                (SPARSE & !FINE) | TWO_PATHS
-            }
+            "pivot1" | "pivot2" | "pivot3" | "pivot4" | "pivot5" | "pivot6" | "sail" | "keel" | "foil" | "wake"
+            | "broadside" | "cycle" | "net" | "quasi" | "braid" | "anchor" => (SPARSE & !FINE) | TWO_PATHS,
             "multi" | "audit" => SPARSE | THIRD_LAYER,
             "response" => SPARSE | THIRD_LAYER | MATERIAL_RESPONSE,
             "tangent" => SPARSE | CLIP_TRIANGLE | LOCAL_TANGENT,
@@ -644,6 +649,8 @@ mod tests {
             ("defer192", 46),
             ("even192", 52),
             ("sail", 53),
+            ("pivot1", 60),
+            ("pivot6", 65),
             ("even128", 58),
         ] {
             let options = Options::parse(&format!("10,{name}"), 4).unwrap();
