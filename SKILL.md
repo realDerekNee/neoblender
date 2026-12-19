@@ -30,6 +30,7 @@ neoblender eval out/shot.nb --pathtrace out/final.png --quality final -W 1920 -H
    MCP light balance without re-tracing: `nb_render` `mode: "relight"` with `gains` mapping light ids
    (shot_key, shot_top, ..., plus world and emissive) to a gain or [r, g, b]: the first call traces
    once, later ones take well under a second; then bake it with `shot(..., key=)` or the lights' energy.
+   CLI: `--lights sheet.png` shows six light balances of the shot from one trace (gains in the JSON).
 2. Presets: `hero_dark` (black, glossy floor, gradients, edge strips), `hero_light` (white sweep, soft
    contact shadow; pale subjects get a light grey sweep), `float_light` (floating over its shadow),
    `glass_dark` (glass and liquids: black velvet, edges drawn white, liquid backlit), `lineup`

@@ -352,6 +352,7 @@ const VALUE_FLAGS: &[&str] = &[
     "--quality",
     "--shots",
     "--presets",
+    "--lights",
 ];
 fn parse_value<T: std::str::FromStr>(flag: &str, value: &str) -> Result<T, String> {
     value.parse().map_err(|_| format!("invalid value '{value}' for {flag}"))
@@ -486,6 +487,7 @@ fn cmd_eval_scene(args: &[String], ir: Option<neoblender_ir::Scene>) -> Result<(
     let mut exposure_given = false;
     let mut quality: Option<String> = None;
     let mut shots_out: Option<String> = None;
+    let mut lights_out: Option<String> = None;
     let mut shot_presets = String::from("all");
     let mut device = neoblender_render::RenderDevice::Auto;
     let mut do_lint = false;
@@ -612,6 +614,10 @@ fn cmd_eval_scene(args: &[String], ir: Option<neoblender_ir::Scene>) -> Result<(
             }
             "--shots" if i + 1 < args.len() => {
                 shots_out = Some(args[i + 1].clone());
+                i += 2;
+            }
+            "--lights" if i + 1 < args.len() => {
+                lights_out = Some(args[i + 1].clone());
                 i += 2;
             }
             "--presets" if i + 1 < args.len() => {
@@ -1062,6 +1068,45 @@ fn cmd_eval_scene(args: &[String], ir: Option<neoblender_ir::Scene>) -> Result<(
                 ch,
                 spp,
                 t.elapsed().as_secs_f64() * 1000.0
+            );
+        }
+    }
+
+    if let Some(ref p) = lights_out {
+        let t = Instant::now();
+        let spp = samples.unwrap_or(neoblender_render::PREVIEW_SPP);
+        let (cw, ch) = ((width / 2).max(64), (height / 2).max(36));
+        let opts = PathTraceOptions {
+            width: cw,
+            height: ch,
+            samples: spp,
+            denoise: !no_denoise,
+            view: look,
+            exposure,
+            device,
+            ..PathTraceOptions::default()
+        };
+        let (sheet, cells, capture_ms) = studio_shots::light_sheet(&session.scene, eval_frame_num, &opts, 3)?;
+        sheet.save_png(Path::new(p))?;
+        let list: Vec<serde_json::Value> = cells
+            .iter()
+            .map(|(label, gains)| serde_json::json!({"label": label, "gains": gains}))
+            .collect();
+        artifact(
+            Path::new(p),
+            "lights",
+            serde_json::json!({"cells": list, "cell": [cw, ch], "spp": spp, "capture_ms": capture_ms, "ms": t.elapsed().as_secs_f64() * 1000.0}),
+        );
+        if !json_out {
+            let names: Vec<&str> = cells.iter().map(|(l, _)| l.as_str()).collect();
+            println!(
+                "LIGHTS {p}: {} from one trace ({}x{} each, {} spp) in {:.0}ms (capture {:.0}ms); keep one with MCP nb_render mode relight gains, or shot(..., key=)",
+                names.join(", "),
+                cw,
+                ch,
+                spp,
+                t.elapsed().as_secs_f64() * 1000.0,
+                capture_ms
             );
         }
     }
