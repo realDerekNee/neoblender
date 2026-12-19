@@ -76,6 +76,24 @@ def graph():
 
 
 class Layers(unittest.TestCase):
+    def test_legacy_mixed_subsurface_fallback_is_explicit(self):
+        scene = {
+            "materials": {
+                "stem": dict(transmission=0.3, subsurface_weight=1.0),
+                "metal": dict(metallic=0.2, subsurface_weight=0.4),
+                "skin": dict(transmission=0.0, subsurface_weight=0.7),
+                "compiled": dict(node_graph={}, transmission=0.2, subsurface_weight=0.5),
+            },
+            "notes": [],
+        }
+        self.assertTrue(run.adapt_legacy_scattering(scene))
+        self.assertFalse(run.adapt_legacy_scattering(scene))
+        self.assertEqual([row[0] for row in scene["notes"]], ["stem", "metal"])
+        self.assertEqual(scene["materials"]["stem"], dict(transmission=0.3))
+        self.assertEqual(scene["materials"]["metal"], dict(metallic=0.2))
+        self.assertEqual(scene["materials"]["skin"]["subsurface_weight"], 0.7)
+        self.assertEqual(scene["materials"]["compiled"]["subsurface_weight"], 0.5)
+
     def setUp(self):
         self.passes = {
             "Fore.Combined": np.array([[[0.2, 0, 0, 0.25]]], np.float32),

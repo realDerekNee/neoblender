@@ -83,8 +83,26 @@ def inspect(src, folder):
     return info
 
 
+def adapt_legacy_scattering(spec):
+    """The fixed-material walk rejects mixed closures. Keep compiled node programs intact."""
+    changed = False
+    for name, mat in spec["materials"].items():
+        if "node_graph" in mat or "subsurface_weight" not in mat:
+            continue
+        if mat.get("transmission", 0) <= 0 and mat.get("metallic", 0) <= 0:
+            continue
+        weight = mat.pop("subsurface_weight")
+        spec["notes"].append(
+            [name, f"mixed legacy BSDF, subsurface weight {weight:g} omitted, transmission and metal retained"]
+        )
+        changed = True
+    return changed
+
+
 def render(folder, spp, seed):
     spec = json.loads((folder / "scene.json").read_text())
+    if adapt_legacy_scattering(spec):
+        (folder / "scene.json").write_text(json.dumps(spec, indent=2))
     if spec["tiles"]:
         sys.path.insert(0, str(HERE.parent / "material_nodes"))
         from render import tiles
