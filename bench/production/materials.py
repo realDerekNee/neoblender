@@ -658,11 +658,13 @@ class Materials:
                     ior=value(n, "Glass_IOR", value(n, "IOR", 1.45)),
                 )
                 if v := ray_glass(n):
-                    # The additional branch improved a 32 spp linear probe,
-                    # but darkened glass in two full 512 spp comparisons.
-                    # Preserve the candidate for isolated replays only.
-                    self.audit[key]["experimental_glass"] = dict(ray_glass=v[0], facing_table=v[1])
-                issues.append("glass ray switches and absorption omitted")
+                    # Preserve the ray switch on this exact group topology.
+                    # capture.emit filters repeated identical interfaces before
+                    # the transparent path can apply the same tint repeatedly.
+                    rec.update(ray_glass=v[0], facing_table=v[1])
+                    issues.append("sampled Facing reflection curve, volumetric absorption omitted")
+                else:
+                    issues.append("glass ray switches and absorption omitted")
         if n.type == "BSDF_PRINCIPLED":
             if ramp := facing_ramp(n):
                 rec["facing_table"] = ramp

@@ -28,7 +28,7 @@ python3 -m unittest discover -s bench/production
 
 ### 1080-high protocol
 
-Keep the source camera aspect. Use a fresh round for any change to geometry, material extraction or rendering. The shared launcher releases the lock between raw groups. The most recent Flat correction enables filtered displacement for unresolved normal charts. Set NB_RAW_BUMP=1 to inspect the unfiltered case. To reproduce the earlier illumination-only step use the corresponding pre-displacement capture.
+Keep the source camera aspect. Use a fresh round for any change to geometry, material extraction or rendering. The shared launcher releases the lock between raw groups. For legacy unresolved normal charts set NB_RAW_BUMP=1 to inspect the unfiltered case. Captures with image height fields use per-hit derivatives instead.
 
 ```sh
 python3 bench/production/run.py capture classroom flat monster fur --round demo6 --height 1080
@@ -562,7 +562,24 @@ in old traces is converted to inverse steradians for comparison. The
 legacy light value remains integrated. The new light value is radiance.
 The light fields describe the last visible explicit draw in that step.
 
-### Supported graph subsets
+### Supported graph subsets, updated in round 22
+
+- Per-light Cycles bounce limits apply after real scattering events.
+  A diffuse-ray transparency switch preserves the previous scattering
+  label. Explicit sampling, reverse hits on rectangles and solar-disk
+  contributions use the same inclusive limit. Old snapshots with no
+  per-light data must be recaptured. The diagnostic light_depth_probe.py
+  relaxes point and area limits separately on an unsaved CPU crop.
+- For BUMP-only Principled graphs with the masking correction enabled,
+  height_fields.py recognizes a scalar image product or a nested product
+  of a Bump normal and a blue channel. Preserve UV repeats and decode
+  color JPEGs before taking derivatives. Two packed 16-bit linear fields
+  replace the flat normal tile. The kernel uses the world-space triangle
+  metric, an isotropic ray cone and the displaced normal for masking.
+  The nested case resamples the second input and holds the inner slope
+  fixed over the footprint. This approximation can still bias grazing
+  brightness. True geometry displacement and arbitrary node graphs are
+  outside this subset.
 
 - Constant Diffuse + empty Mix Shader preserves closure weight in either
   socket order. A grayscale geometry attribute may pass through Gamma
@@ -576,13 +593,15 @@ The light fields describe the last visible explicit draw in that step.
   The supported shared BOX mapping selects the dominant object-space face
   of each triangle. It omits projection blends at seams.
 - Facing ramps use 257 linear samples in the incoming cosine. A recognized
-  glass group with achromatic shadow tint also produces an experimental
-  diffuse/shadow bypass and curve-driven reflection in `audit.json` only.
-  That branch darkened the region in two independent 512 spp comparisons.
-  Captures retain the earlier dielectric approximation. To replay the
-  rejected candidate in a separate capture, update the corresponding
-  material in `scene.json` with the fields in its `experimental_glass`
-  record. Keep this diagnostic separate from production reference films.
+  glass group with achromatic shadow tint includes its diffuse/shadow
+  bypass and curve-driven GGX reflection. Capture collapses a complete
+  duplicate, opaque-alpha, full-transmission block only if its material
+  variant and every world-space corner byte match. This preserves thin
+  gaps, opposite winding and different UVs. It does not handle partial
+  coplanar overlaps or volumetric absorption. To count repeated hits on
+  the same point in all samples, run `python3 bench/production/trace_paths.py
+  <snapshot> <logs> --interface "Glass Kitchen"` on a clean trace directory.
+  The counter distinguishes a repeated hit from an alternating A-B-A loop.
 - Production ribbons use Catmull–Rom segments with duplicated endpoint
   control points. The acceleration structure, intersection radius, center
   and tangent use the same basis. Set NB_PRODUCTION_SPLINE=0 for the linear

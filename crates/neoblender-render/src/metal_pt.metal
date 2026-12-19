@@ -3262,7 +3262,9 @@ inline float3 height_normal(thread const Ctx &c,uint tri,float u,float v,float3 
         gain*=n.x+n.y+n.z;
     }
     float3 displaced=perturb_height(n,x,y,float2(b.y,d.y)-a.y,gain,1.f);
-    if(params.w==2.f)reference=displaced;
+    // Automatic bump displacement changes the shading surface. Only
+    // the additional BSDF bump should be masked against that surface.
+    reference=displaced;
     return perturb_height(displaced,x,y,heights,params.y,params.x);
 }
 
