@@ -4240,7 +4240,7 @@ inline uint sheet_id(thread const Ctx &c,HitG h){
     // Keep a triangle split on a plane invisible to the estimator.
     return 1u+hash_combine(tri.obj,tri.mat);
 }
-struct OpticalFace { uint plane,tri; float distance; };
+struct OpticalFace { uint plane,tri; float distance; packed_float3 shading; };
 kernel void transport_visibility(primitive_acceleration_structure accel [[buffer(0)]],
                    constant Params &P [[buffer(1)]],
                    device const TriG *tris [[buffer(2)]],
@@ -4266,7 +4266,7 @@ kernel void transport_visibility(primitive_acceleration_structure accel [[buffer
     float3 d=film_beam(P,probe_location(int2(pixel),P.guide_mode)/film_size(P));
     HitG first=closest_hit_hw(A,c,P.eye.xyz,d);
     uint id=sheet_id(c,first);
-    OpticalFace face={0u,0u,0.f};
+    OpticalFace face={0u,0u,0.f,packed_float3(0.f)};
     bool polished=false;
     uchar4 cone=uchar4(127,127,127,255);
     if(first.hit && !(P.guide_mode&2048u)){
@@ -4292,7 +4292,8 @@ kernel void transport_visibility(primitive_acceleration_structure accel [[buffer
                 float3 point=P.eye.xyz+first.t*d;
                 HitG other=closest_hit_hw(A,c,offset_ray(point,ng),r);
                 if((P.guide_mode&67108864u) && m.p1.z<=WEIGHT_CUTOFF &&
-                   dot(n,safe_normalize(ng))>.999999f) {
+                   dot(n,safe_normalize(ng))>((P.guide_mode&1073741824u)?.995f:.999999f)) {
+                    face.shading=packed_float3(n);
                     face.plane=first.tri+1u;
                     face.tri=other.hit?other.tri+1u:0u;
                     face.distance=other.hit?first.t+other.t:65000.f;
@@ -4503,6 +4504,22 @@ inline float clip_mass(constant Params &P,constant FootprintFilter &F,
         float3 normal=safe_normalize(tris[t].gn.xyz);
         float3 origin=triv[t].v0.xyz;
         TriV v=triv[object-1u];
+        if(P.guide_mode&1073741824u) {
+            // A planar receiver may have a nearly constant shading normal
+            // displaced from its geometric normal by a baked texture.
+            // Hold the reflected direction fixed around the current sample.
+            // This is a local approximation, not a second global mirror.
+            float3 nl=float3(l.shading),nr=float3(r.shading);
+            if(length(nl-nr)>.00003f)continue;
+            float3 beam=film_beam(P,probe_location(uv,P.guide_mode)/float2(dims));
+            float den=dot(normal,beam);
+            if(abs(den)<.0001f)continue;
+            float rayT=dot(normal,origin-P.eye.xyz)/den;
+            if(rayT<=0.f)continue;
+            origin=P.eye.xyz+rayT*beam;
+            v.v0.xyz-=offset_ray(origin,den>0.f?-normal:normal)-origin;
+            normal=nl;
+        }
         bool valid=true;
         float2 cell=float2(uv),size=float2(dims);
         float2 a=unfold_vertex(P,v.v0.xyz,origin,normal,cell,size,valid);

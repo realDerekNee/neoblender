@@ -127,7 +127,7 @@ impl Trace {
         let faces = g
             .dev
             .newBufferWithLength_options(
-                if clip { words * 12 } else { 4 },
+                if clip { words * 24 } else { 4 },
                 MTLResourceOptions::StorageModePrivate,
             )
             .ok_or("reflection faces")?;

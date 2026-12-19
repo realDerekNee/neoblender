@@ -34,7 +34,13 @@ const ENDPOINT: u32 = 1 << 18;
 const UNCONDITIONED: u32 = 1 << 19;
 const TIGHT: u32 = 1 << 20;
 const APPORTION: u32 = 1 << 22;
-const SPARSE: u32 = JOINED | APPORTION | STAGGER | FINE | (1 << 25);
+const COMPACT: u32 = 1 << 25;
+const CLIP_TRIANGLE: u32 = 1 << 26;
+const THIRD_LAYER: u32 = 1 << 27;
+const MATERIAL_RESPONSE: u32 = 1 << 28;
+const TWO_PATHS: u32 = 1 << 29;
+const LOCAL_TANGENT: u32 = 1 << 30;
+const SPARSE: u32 = JOINED | APPORTION | STAGGER | FINE | COMPACT;
 const STAGGER: u32 = 1 << 24;
 const FINE: u32 = 1 << 23;
 const LEAN: u32 = 1 << 21;
@@ -82,10 +88,11 @@ impl Options {
             "broad" => OPTICAL | DIRECTIONAL | RELAXED,
             "rays2" => OPTICAL | DIRECTIONAL | COARSE,
             "contact" => JOINED,
-            "cap2" => (SPARSE & !FINE) | (1 << 29),
-            "multi" => SPARSE | (1 << 27),
-            "response" => SPARSE | (1 << 27) | (1 << 28),
-            "clip" => SPARSE | (1 << 26),
+            "cap2" => (SPARSE & !FINE) | TWO_PATHS,
+            "multi" => SPARSE | THIRD_LAYER,
+            "response" => SPARSE | THIRD_LAYER | MATERIAL_RESPONSE,
+            "tangent" => SPARSE | CLIP_TRIANGLE | LOCAL_TANGENT,
+            "clip" => SPARSE | CLIP_TRIANGLE,
             "sparse" => SPARSE,
             "sparse3" => SPARSE | LEAN,
             "lean" => JOINED | LEAN,
@@ -416,6 +423,11 @@ mod tests {
             ("light6", 31827063),
             ("sparse", 63284343),
             ("sparse3", 65381495),
+            ("cap2", 591766647),
+            ("clip", 130393207),
+            ("multi", 197502071),
+            ("response", 465937527),
+            ("tangent", 1204135031),
         ] {
             let options = Options::parse(&format!("8,{name}"), 8).unwrap();
             assert_eq!(options.mode, value);
