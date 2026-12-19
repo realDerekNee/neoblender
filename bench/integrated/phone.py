@@ -61,6 +61,7 @@ def movie():
     job = locked(args, capture_output=True, text=True, env=env)
     (out / "temporal.log").write_text(job.stderr)
     job.check_returncode()
+    (out / "cli.json").write_text(job.stdout)
     row = json.loads(job.stdout)
     d = row["artifacts"][0]["details"]
     assert d["gpu"] and d["cpu_frames"] == d["single_frame_gpu_frames"] == 0
@@ -96,15 +97,33 @@ def decode(movie, frame):
 
 def mid():
     ref = rgb(reference)
-    target = psnr(decode(control, 90), ref)
+    # Freeze the quality target before switching to a common reference. Also
+    # evaluate each engine against a remeasured still as a diagnostic.
+    with (REPORT / "video-denoise/quality.csv").open() as fp:
+        target = float(
+            next(
+                r["psnr"]
+                for r in csv.DictReader(fp)
+                if r["scene"] == "phone" and r["frame"] == "90" and r["mode"] == "still"
+            )
+        )
+    resident = psnr(decode(control, 90), ref)
     readback = psnr(rgb(src / "q/nb64_f90.png"), ref)
     cy = psnr(rgb(src / "cycles32b/film_cycles_f090.png"), ref)
-    data = {"gate": target, "still_check": readback, "cycles32_archive": cy, "ref_sha256": digest(reference)}
+    data = {
+        "gate": target,
+        "still_check": readback,
+        "resident": resident,
+        "cycles32_archive": cy,
+        "ref_sha256": digest(reference),
+    }
     if (out / "temporal.json").exists():
         d = json.loads((out / "temporal.json").read_text())
         assert d["movie_sha256"] == digest(out / "temporal.mp4")
         score = psnr(decode(out / "temporal.mp4", 90), ref)
-        data.update(temporal=score, delta=score - target, mid_ok=score >= target)
+        data.update(
+            temporal=score, delta=score - target, mid_ok=score >= target, delta_resident=score - resident
+        )
     for s in (32, 48, 64, 96, 128):
         p = out / f"{s}/090.png"
         if p.exists():
@@ -138,6 +157,33 @@ def cycles(spp, frames):
     assert [r["frame"] for r in rows] == list(frames)
     assert all(r["device"] and r["seconds"] > 0 and Path(r["path"]).is_file() for r in rows)
     print(spp, frames[0], len(rows), sum(r["seconds"] for r in rows), flush=True)
+
+
+def delivery(spp):
+    cmd = [
+        BLENDER,
+        "-b",
+        "--factory-startup",
+        "-Y",
+        src / "film.blend",
+        "--python-exit-code",
+        "1",
+        "-P",
+        "bench/integrated/film_control.py",
+        "--",
+        out,
+        str(spp),
+    ]
+    job = locked(cmd, capture_output=True, text=True)
+    (out / f"cycles{spp}.log").write_text(job.stdout + job.stderr)
+    job.check_returncode()
+    row = next(json.loads(x[9:]) for x in job.stdout.splitlines() if x.startswith("FILMJSON "))
+    assert row["device"] and len(row["times"]) == 181 and min(row["times"]) > 0
+    assert 0 < row["render"] <= row["seconds"] and row["spp"] == spp
+    row["psnr90"] = psnr(rgb(out / f"cycles{spp}-090.png"), rgb(reference))
+    row["movie_sha256"] = digest(row["movie"])
+    (out / f"cycles{spp}.json").write_text(json.dumps(row, indent=2))
+    print("Cycles", spp, row["seconds"], row["psnr90"])
 
 
 def parity(folder):
@@ -193,6 +239,8 @@ if __name__ == "__main__":
             todo = [f for f in range(i, min(181, i + 4)) if not (out / f"r256/{f:03d}.png").exists()]
             if todo:
                 cycles("r256", todo)
+    elif sys.argv[2] == "delivery":
+        delivery(int(sys.argv[3]))
     elif sys.argv[2] == "parity":
         parity(sys.argv[3])
     elif sys.argv[2] == "cycles":

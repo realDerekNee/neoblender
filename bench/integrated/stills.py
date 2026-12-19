@@ -170,6 +170,24 @@ def main(dest, modes):
     if "cycles" in modes:
         for s in SCENES:
             cycles(dest, s)
+    # Keep the same display and denoiser. Price the extra paths needed by bright materials.
+    for cap in (128, 256):
+        if f"fixed{cap}" in modes:
+            for seed in SEEDS:
+                neo(
+                    dest,
+                    "speaker_light",
+                    seed,
+                    f"fixed{cap}",
+                    cap,
+                    {
+                        "NB_CORE_FOCUS": 0,
+                        "NB_CORE_REFINE": 0,
+                        "NB_CORE_SURROUND": 0,
+                        "NB_ADAPTIVE": 0,
+                        "NB_CORE_ROI": 0,
+                    },
+                )
     if "water" in modes:
         for i in (42, 171, 353):
             neo(dest, "water", i, "cascade", 3072)

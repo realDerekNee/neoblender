@@ -12,7 +12,8 @@ fi
 export INTEGRATED_LOCK_OWNER=$PPID
 echo "$(date) start $group lock=$PPID"
 case $group in
-    products) "$py" "$here/stills.py" "$round" core cycles ;;
+    products) "$py" "$here/stills.py" "$round" core cycles fixed128 ;;
+    speaker) "$py" "$here/stills.py" "$round" fixed256 ;;
     water) "$py" "$here/stills.py" "$round" water ;;
     water-cy) "$py" "$here/stills.py" "$round" water-cycles ;;
     motion) "$py" "$here/phone.py" "$round" movie

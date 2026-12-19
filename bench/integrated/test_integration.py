@@ -39,3 +39,34 @@ class Integration(unittest.TestCase):
         offsets = [params.index(key) for key in order]
         self.assertEqual(offsets, sorted(offsets))
         self.assertIn("size_of::<Params>() == 624", host)
+
+
+class Totals(unittest.TestCase):
+    def test_workload_is_ratio_of_sums(self):
+        from summary import NAMES, aggregate, result
+
+        rows = [result(name, 1, 2, True, True) for name in NAMES[:-1]]
+        rows.append(result("film", 100, 300, True, True))
+        self.assertAlmostEqual(aggregate(rows)["full_speedup"], 314 / 107)
+        rows[-1] = result("film", 100, 300, False, True)
+        self.assertIsNone(aggregate(rows)["full_speedup"])
+        self.assertEqual(aggregate(rows)["subset_speedup"], 2)
+
+    def test_missing_seed_fails_closed(self):
+        from summary import best_seed_set
+
+        rows = [
+            {"trial": "product-fast-1", "ms": 1, "ok": "True"},
+            {"trial": "product-other-2", "ms": 1, "ok": "True"},
+        ]
+        self.assertIsNone(best_seed_set(rows, "product", (1, 2))[0])
+        rows.append({"trial": "product-fast-2", "ms": 3, "ok": "False"})
+        self.assertEqual(best_seed_set(rows, "product", (1, 2)), (0.002, False, "fast"))
+
+    def test_no_ratio_on_one_sided_match(self):
+        from summary import result
+
+        self.assertIsNone(result("water", 1, 30, True, False)["speedup"])
+        self.assertIsNone(result("film", 1, 30, True, None)["speedup"])
+        with self.assertRaises(ValueError):
+            result("volume", 0, 10, True, True)
