@@ -278,8 +278,16 @@ fn gpu_device() -> Option<&'static Mutex<Device>> {
     .as_ref()
 }
 
-/// (width, height, quality, accurate prefilter, albedo, normal, fixed input scale as f32 bits)
-type Key = (usize, usize, i32, bool, bool, bool, Option<u32>);
+// The colour network's cleanAux contract and the prefilter plan must be
+// keyed together. Switching a request cannot reuse an incompatible plan.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Guides {
+    Noisy,
+    Prefilter,
+    Clean,
+}
+/// (width, height, quality, guide policy, albedo, normal, fixed input scale as f32 bits)
+type Key = (usize, usize, i32, Guides, bool, bool, Option<u32>);
 static BUILDING: Mutex<Vec<Key>> = Mutex::new(Vec::new());
 
 /// Build + warm a Metal plan for `key` on a background thread (at most one per key).
@@ -376,7 +384,7 @@ impl Plan {
     }
 
     unsafe fn build(api: &Api, dev: Handle, key: Key) -> Option<Plan> {
-        let (w, h, quality, accurate, has_alb, has_nrm, input_scale) = key;
+        let (w, h, quality, guides, has_alb, has_nrm, input_scale) = key;
         let bytes = w * h * 12;
         let c = |s: &str| CString::new(s).unwrap();
         let (c_color, c_albedo, c_normal, c_output) = (c("color"), c("albedo"), c("normal"), c("output"));
@@ -407,7 +415,7 @@ impl Plan {
                     (api.oidnSetFilterInt)(f, c_quality.as_ptr(), quality);
                 }
             };
-            if accurate {
+            if guides == Guides::Prefilter {
                 for (name, buf) in [(&c_albedo, plan.albedo), (&c_normal, plan.normal)] {
                     let Some(buf) = buf else { continue };
                     let f = (api.oidnNewFilter)(dev, c_rt.as_ptr());
@@ -435,7 +443,7 @@ impl Plan {
             }
             (api.oidnSetFilterImage)(f, c_output.as_ptr(), plan.output, OIDN_FORMAT_FLOAT3, w, h, 0, 0, 0);
             (api.oidnSetFilterBool)(f, c_hdr.as_ptr(), true);
-            (api.oidnSetFilterBool)(f, c_clean.as_ptr(), accurate && has_alb);
+            (api.oidnSetFilterBool)(f, c_clean.as_ptr(), guides != Guides::Noisy && has_alb);
             if let (Some(bits), Some(set_float)) = (input_scale, api.oidnSetFilterFloat) {
                 // A fixed scale replaces OIDN's autoexposure (a region denoised with its full frame's value).
                 set_float(f, c("inputScale").as_ptr(), f32::from_bits(bits));
@@ -520,7 +528,7 @@ unsafe fn run(
     // assume HdrFrame is immutable, and never key one by address.
     let inputs = albedo
         .zip(normal)
-        .filter(|_| edit && key.3 && key.0 * key.1 <= 1_048_576);
+        .filter(|_| edit && key.3 == Guides::Prefilter && key.0 * key.1 <= 1_048_576);
     let (plan, other) = d.plans.split_last_mut()?;
     if inputs.is_some() {
         for p in other {
@@ -647,7 +655,7 @@ pub(crate) fn denoise_scaled(
         w,
         h,
         if quality { 6 } else { quality_for(spp) },
-        accurate,
+        if accurate { Guides::Prefilter } else { Guides::Noisy },
         albedo.is_some(),
         normal.is_some(),
         input_scale.map(f32::to_bits),
@@ -657,12 +665,18 @@ pub(crate) fn denoise_scaled(
     use crate::pathtracer::OidnDevice;
     // Interactive sessions reuse a fixed-size image. Compile its quality
     // filter once, without changing the device of any other request.
-    if matches!(policy, OidnDevice::Edit | OidnDevice::PreferMetal)
-        && neoblender_ir::envvar::var_os("OIDN_DEVICE").is_none()
+    if matches!(
+        policy,
+        OidnDevice::Edit | OidnDevice::PreferMetal | OidnDevice::PreferMetalCleanGuides
+    ) && neoblender_ir::envvar::var_os("OIDN_DEVICE").is_none()
     {
         if let Some(gd) = gpu_device() {
             if let Ok(mut g) = gd.lock() {
-                if let Some(out) = unsafe { run(&mut g, policy == OidnDevice::Edit, key, color, albedo, normal) } {
+                let mut gpu_key = key;
+                if policy == OidnDevice::PreferMetalCleanGuides && quality && albedo.is_some() && normal.is_some() {
+                    gpu_key.3 = Guides::Clean;
+                }
+                if let Some(out) = unsafe { run(&mut g, policy == OidnDevice::Edit, gpu_key, color, albedo, normal) } {
                     return Some((out, "metal"));
                 }
             }

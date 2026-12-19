@@ -4455,12 +4455,42 @@ impl Output {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum OidnDevice {
     Primary,
     Assist,
     PreferMetal,
+    PreferMetalCleanGuides,
     Edit,
+}
+
+// Only full-quality stills on the optional Metal backend reach here.
+// Never claim clean guides for glass or override explicit OIDN controls.
+fn still_guide_policy(transmission: bool, spp: u32, mode: Option<&str>, explicit: bool) -> OidnDevice {
+    if !transmission && spp >= 64 && mode == Some("clean") && !explicit {
+        OidnDevice::PreferMetalCleanGuides
+    } else {
+        OidnDevice::PreferMetal
+    }
+}
+
+#[test]
+fn clean_guides_require_opaque_stills_and_explicit_opt_in() {
+    for has_glass in [true, false] {
+        for n in [1, 63, 64, 128, 8192] {
+            for mode in [None, Some("full"), Some("clean"), Some("unknown")] {
+                for explicit in [true, false] {
+                    let policy = still_guide_policy(has_glass, n, mode, explicit);
+                    let clean = policy == OidnDevice::PreferMetalCleanGuides;
+                    if has_glass || explicit || n < 64 || mode != Some("clean") {
+                        assert_eq!(policy, OidnDevice::PreferMetal);
+                    } else {
+                        assert!(clean);
+                    }
+                }
+            }
+        }
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -4536,7 +4566,13 @@ fn finish_hdr(
             let policy = if output != Output::Still && device == "metal" {
                 OidnDevice::Edit
             } else if device == "metal" && choice == Denoiser::OidnQuality && crate::renderer_core_enabled() {
-                OidnDevice::PreferMetal
+                still_guide_policy(
+                    transmissive,
+                    spp,
+                    neoblender_ir::envvar::var("CORE_AUX").as_deref().ok(),
+                    neoblender_ir::envvar::var_os("OIDN_PREFILTER").is_some()
+                        || neoblender_ir::envvar::var_os("OIDN_DEVICE").is_some(),
+                )
             } else if device != "metal" || spp <= GPU_DENOISE_MAX_SPP {
                 OidnDevice::Assist
             } else {

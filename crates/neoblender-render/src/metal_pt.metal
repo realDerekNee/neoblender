@@ -4447,11 +4447,11 @@ kernel void adaptive_check(constant Params &P [[buffer(0)]], device const float4
                k==2u ? (y>1?i-2u*P.width:i) : (y+2u<P.height?i+2u*P.width:i);
             float3 dn=normals[j].xyz/n - normal;
             float3 da=aov[j].xyz/n - a;
-            detail=detail || dot(dn,dn)>0.0025f || dot(da,da)>0.0049f
-                || abs(normals[j].w/n - z)>0.015f*max(abs(z),1e-6f);
+            detail=detail || dot(dn,dn)>0.0004f || dot(da,da)>0.0009f
+                || abs(normals[j].w/n - z)>0.04f*max(abs(z),1e-6f);
         }
         if (P.guide_mode & 0x8000u)
-            detail = detail || half_sum[i].w>0.f || maxc(c)>0.003f*n;
+            detail = detail || half_sum[i].w>0.f || maxc(c)>0.00010f*n;
         own[i]=detail ? 0u : 1u;
         return;
     }
