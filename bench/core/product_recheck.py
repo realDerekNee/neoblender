@@ -50,15 +50,24 @@ def main():
                 )
     elif action == "score":
         rows = []
-        title = " → ".join(n for n in [pilot, mid, cap] if n != "0")
+        title = " → ".join(n for n in [str(surround), pilot, mid, cap] if n != "0")
         for seed in reversed(seeds):
-            compare(stage, {s: [f"shared{seed}"] for s in scenes}, f"统一 {title} spp   /   种子 {seed}")
-            rows.extend(dict(v, seed=seed) for v in rows_of(d / "speed.csv") if v["engine"] == "prototype")
+            compare(
+                stage,
+                {s: [f"shared{seed}"] for s in scenes},
+                f"统一 {title} spp   /   种子 {seed}",
+            )
+            rows.extend(
+                dict(v, seed=seed) for v in rows_of(d / "speed.csv") if v["engine"] == "prototype"
+            )
         rows.sort(key=lambda r: seeds.index(r["seed"]))
         csvout(d / "shared.csv", rows)
         csvout(
             d / "measurements.csv",
-            [{k: v for k, v in r.items() if k not in ("vs_classic", "vs_cycles", "seed")} for r in rows],
+            [
+                {k: v for k, v in r.items() if k not in ("vs_classic", "vs_cycles", "seed")}
+                for r in rows
+            ],
         )
     else:
         raise SystemExit("expected run or score")

@@ -4,7 +4,7 @@ import json
 import sys
 
 from PIL import Image, ImageDraw, ImageFont
-from product_score import root, rows_of
+from product_score import controls, root, rows_of
 
 stage = sys.argv[2]
 d = root / stage
@@ -27,19 +27,47 @@ def label(x, y, content, size=22, color=white, bold=False, anchor="lm"):
 mode = "统一设置    12 → 144 spp" if stage in ("round19", "round21") else "按场景设置采样预算"
 if (d / "recipe.json").exists():
     recipe = json.loads((d / "recipe.json").read_text())
-    mode = "统一设置    " + " → ".join(str(recipe[k]) for k in ("pilot", "mid", "cap") if recipe[k]) + " spp"
+    mode = (
+        "统一设置    "
+        + " → ".join(str(recipe[k]) for k in ("surround", "pilot", "mid", "cap") if recipe.get(k))
+        + " spp"
+    )
 label(48, 55, "同画质单帧渲染", 42, white, True)
 label(1488, 56, mode, 26, mint, True, "rm")
-label(48, 115, "M4 PRO    /    METAL    /    1280 × 720    /    热渲染中位数    /    毫秒，越短越好", 22, dim)
+label(
+    48,
+    115,
+    "M4 PRO    /    METAL    /    1280 × 720    /    热渲染中位数    /    毫秒，越短越好",
+    22,
+    dim,
+)
 for index, (r, subject) in enumerate(zip(scores, ("手机", "香水", "音箱"))):
     y = 161 + index * 284
     paint.rounded_rectangle((32, y, 1504, y + 265), radius=13, fill="#192633")
     label(55, y + 50, subject, 34, white, True)
     passed = int(r["passed"]) == int(r["trials"])
-    label(55, y + 104, f"{r['passed']} / {r['trials']}  达标", 23, mint if passed else gold)
+    label(
+        55,
+        y + 104,
+        f"{r['passed']} / {r['trials']}  达标",
+        23,
+        mint if passed else gold,
+    )
     if passed:
-        label(55, y + 176, f"原路径  {float(r['classic_ms']) / float(r['median_total_ms']):.2f}×", 22, dim)
-        label(55, y + 217, f"Cycles  {float(r['cycles_ms']) / float(r['median_total_ms']):.2f}×", 22, dim)
+        label(
+            55,
+            y + 176,
+            f"原路径  {float(r['classic_ms']) / float(r['median_total_ms']):.2f}×",
+            22,
+            dim,
+        )
+        label(
+            55,
+            y + 217,
+            f"Cycles  {float(r['cycles_ms']) / float(r['median_total_ms']):.2f}×",
+            22,
+            dim,
+        )
     times = [float(r[k]) for k in ("median_total_ms", "classic_ms", "cycles_ms")]
     tick = 1040 / max(times)
     x = 332
@@ -69,7 +97,7 @@ for index, (r, subject) in enumerate(zip(scores, ("手机", "香水", "音箱"))
 label(
     48,
     1044,
-    "各场景横轴独立。黄色线取两组对照中更快一方的 1/10。对照为第十三轮复测，新内核用三个种子。",
+    f"各场景横轴独立。黄色线取两组对照中更快一方的 1/10。对照为第 {int(controls.name[5:])} 轮复测，新内核用三个种子。",
     20,
     dim,
 )

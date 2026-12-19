@@ -1,0 +1,49 @@
+"""Conservative timestamp comparisons. No macOS log access or render required."""
+
+import datetime as dt
+import os
+import tempfile
+import unittest
+from pathlib import Path
+
+from mac_fault_windows import audit, events
+
+
+class RecoveryTest(unittest.TestCase):
+    def test_malformed_query_must_not_certify_a_measurement(self):
+        with self.assertRaises(ValueError):
+            events(dt.datetime.now(), dt.datetime.now(), reader=lambda *a, **k: "")
+
+    def test_only_last_lease_counts_and_end_is_inclusive(self):
+        stamp = "2026-12-19"
+        with tempfile.TemporaryDirectory(dir=".") as tmp:
+            path = Path(tmp)
+            for name in ("img", "scene_cyclecontrol"):
+                (path / f"{name}.log").write_text(
+                    f"clear / flock + PID 2 {stamp}T07:00:00\nDISCARD\n"
+                    f"clear / flock + PID 3 {stamp}T07:01:10\n"
+                )
+            (path / "cycles_check").mkdir()
+            for file in (path / "img.jsonl", path / "cycles_check" / "scene.json"):
+                file.touch()
+                t = dt.datetime.fromisoformat(stamp + "T07:01:11").timestamp()
+                os.utime(file, (t, t))
+
+            def inspect(fault_time):
+                def records(*_args, **_kw):
+                    return (
+                        "Timestamp  Ty Process\n"
+                        f"{stamp} {fault_time} E WindowServer IOGPUCommandBufferCallbackErrorHang\n"
+                        f"{stamp} {fault_time} E Blender IOGPUCommandBufferCallbackErrorInnocentVictim\n"
+                    )
+
+                return audit(path, reader=records)
+
+            self.assertFalse(inspect("07:00:01.002"))
+            self.assertFalse(inspect("07:01:11.001"))
+            self.assertEqual(inspect("07:01:11.000"), ["img", "scene_cyclecontrol"])
+            self.assertIn("11.000000,1\n", (path / "recoveries.csv").read_text())
+
+
+if __name__ == "__main__":
+    unittest.main()

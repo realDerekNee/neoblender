@@ -103,6 +103,14 @@ class GuardTest(unittest.TestCase):
             "residual filter fallback",
         )
 
+    def test_victim_callbacks_also_invalidate_measurements(self):
+        for error in (
+            "Metal (00000003:kIOGPUCommandBufferCallbackErrorHang)",
+            "Discarded (00000005:kIOGPUCommandBufferCallbackErrorInnocentVictim)",
+            "Error Domain=MTLCommandBufferErrorDomain Code=1",
+        ):
+            self.assertEqual(quiet.discard_reason(error), "Metal command buffer error")
+
     def test_strict_reset_is_not_requeued(self):
         from contextlib import nullcontext
         from unittest.mock import MagicMock

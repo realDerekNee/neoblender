@@ -35,13 +35,20 @@ def overview(stage):
                 im.convert("RGB").resize((496, 279), Image.Resampling.LANCZOS).save(thumb)
             row.append((thumb, label))
         rows.append(row)
+    default = "三款产品完整画幅   /   逐场景选最快达标档"
+    if (d / "recipe.json").exists():
+        recipe = json.loads((d / "recipe.json").read_text())
+        steps = " → ".join(str(recipe[k]) for k in ("surround", "pilot", "mid", "cap") if recipe.get(k))
+        seed = recipe["seeds"][0]
+        assert all(r["setting"] == f"shared{seed}" for r in best.values())
+        default = f"三款产品完整画幅   /   统一 {steps} spp   /   种子 {seed}"
     sheet(
         d / "overview.png",
         {
             "round21": "三款产品完整画幅   /   统一 12 → 144 spp   /   新种子 365",
             "round19": "三款产品完整画幅   /   统一 12 → 144 spp",
             "round20": "三款产品完整画幅   /   按场景设置预算",
-        }.get(stage, "三款产品完整画幅   /   逐场景选最快达标档"),
+        }.get(stage, default),
         rows,
         view="原图 1280 × 720   /   热运行   /   两款引擎分别对照自身参考图",
     )

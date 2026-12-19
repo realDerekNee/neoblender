@@ -1,0 +1,85 @@
+"""Cross-check completed, locked product groups with macOS GPU recovery events, offline."""
+
+import csv
+import datetime as dt
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+# Query only recovery signatures. Retain timestamps, never usernames, PIDs or log payloads.
+PREDICATE = (
+    'eventMessage CONTAINS "IOGPUCommandBufferCallbackError" OR '
+    '(process == "WindowServer" AND eventMessage CONTAINS "aid GPU restart recovery")'
+)
+
+
+def events(start, end, *, reader=subprocess.check_output):
+    text = reader(
+        [
+            "/usr/bin/log",
+            "show",
+            "--style",
+            "compact",
+            "--start",
+            start.strftime("%F %T"),
+            "--end",
+            (end + dt.timedelta(seconds=1)).strftime("%F %T"),
+            "--predicate",
+            PREDICATE,
+        ],
+        text=True,
+    )
+    if not text.startswith("Timestamp"):
+        raise ValueError("no macOS log header")
+    times = set()
+    for line in text.splitlines()[1:]:
+        if "IOGPUCommandBufferCallbackError" in line or "aid GPU restart recovery" in line:
+            times.add(dt.datetime.strptime(line[:23], "%Y-%m-%d %H:%M:%S.%f"))
+    return sorted(times)
+
+
+def intervals(folder):
+    for path in sorted(folder.glob("*.log")):
+        if path.stem.endswith("_cyclecontrol"):
+            receipt = folder / "cycles_check" / (path.stem.removesuffix("_cyclecontrol") + ".json")
+        else:
+            receipt = path.with_suffix(".jsonl")
+        if not receipt.exists():
+            raise ValueError(f"missing receipt {path.name}")
+        starts = re.findall(r"^clear / flock \+ PID \d+ (\S+)$", path.read_text(), re.MULTILINE)
+        if not starts:
+            raise ValueError(f"no lease {path.name}")
+        # Conservative: the guard logs the start rounded down to whole
+        # seconds. Receipt is created *after* the child has finished.
+        start = dt.datetime.fromisoformat(starts[-1])
+        end = dt.datetime.fromtimestamp(receipt.stat().st_mtime)
+        if end < start or end - start > dt.timedelta(minutes=6):
+            raise ValueError(f"invalid receipt mtime for {path.name}, use the original local artifacts")
+        yield path.stem, start, end
+
+
+def audit(folder, *, reader=subprocess.check_output):
+    windows = list(intervals(folder))
+    times = events(min(a for _, a, _ in windows), max(b for _, _, b in windows), reader=reader)
+    collisions = []
+    with (folder / "recoveries.csv").open("w", newline="") as output:
+        writer = csv.writer(output, lineterminator="\n")
+        writer.writerow(["group", "acquired_local", "receipt_local", "recovery_timestamps_inside"])
+        for name, start, end in windows:
+            n = sum(start <= t <= end for t in times)
+            writer.writerow([name, start.isoformat(), end.isoformat(timespec="microseconds"), n])
+            if n:
+                collisions.append(name)
+    print(folder.name, len(windows), "groups, affected", collisions)
+    return collisions
+
+
+if __name__ == "__main__":
+    root = Path(sys.argv[1]).resolve()
+    found = []
+    for stage in sys.argv[2:]:
+        assert stage.startswith("round") and stage[5:].isdecimal()
+        found.extend(audit(root / stage))
+    if found:
+        raise SystemExit("Exclude and rerun the affected groups")

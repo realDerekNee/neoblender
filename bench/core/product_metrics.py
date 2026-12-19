@@ -42,6 +42,23 @@ def audit(d):
                 "calls": log.count("hb: metal wf "),
             }
         )
+    for f in sorted(d.glob("*_cyclecontrol.log")):
+        log = clean(f)
+        original = f.read_text()
+        meta = json.loads(
+            (d / "cycles_check" / (f.stem.removesuffix("_cyclecontrol") + ".json")).read_text()
+        )
+        assert meta["device"] == "METAL" and meta["gpus"] and meta["warm_ms"] > 0
+        leases.append(
+            {
+                "group": f.stem,
+                "acquired_local": log.splitlines()[0].split()[-1],
+                "discarded": original.count("DISCARD"),
+                "retries": original.count("nb: Metal retry "),
+                # Blender's receipt aggregates four runs and has no dispatch log.
+                "calls": "",
+            }
+        )
     csvout(d / "leases.csv", leases)
 
 
@@ -97,7 +114,9 @@ def allocation(d):
         counts = []
         widths = []
         for b in selected:
-            checks = [(int(t), int(n)) for n, t in re.findall(r"nb: active (\d+)/921600 after (\d+)", b)]
+            checks = [
+                (int(t), int(n)) for n, t in re.findall(r"nb: active (\d+)/921600 after (\d+)", b)
+            ]
             prev, total, live = 0, 0, 921600
             for stop, after in checks + [(cap, 0)]:
                 assert stop > prev and 0 <= after <= live
@@ -121,7 +140,7 @@ def allocation(d):
                 "surround_live_pct": round(checks[0][1] / 9216, 3) if len(checks) == 3 else "",
                 "pilot": checks[-2 if len(checks) == 3 else 0][0],
                 "after_pilot_pct": round(checks[-2 if len(checks) == 3 else 0][1] / 9216, 3),
-                "middle": checks[1][0] if len(checks) > 1 else "",
+                "middle": checks[-1][0] if len(checks) > 1 else "",
                 "to_cap_pct": round(checks[-1][1] / 9216, 3),
                 "avg_spp": round(counts[0] / 921600, 3),
                 "paths": counts[0],

@@ -186,6 +186,10 @@ def lease(file=None):
 
 
 def discard_reason(stderr, test_binary=False):
+    # A reset can discard another process's work. Do not accept timings
+    # from a victim just because the renderer returned a successful exit.
+    if "IOGPUCommandBufferCallbackError" in stderr or "MTLCommandBufferErrorDomain" in stderr:
+        return "Metal command buffer error"
     if "GPU path tracer unavailable" in stderr:
         return "GPU fallback"
     if "preserving original OIDN output" in stderr:
@@ -313,7 +317,7 @@ def run_guarded(args, env, test_binary, stop_on_reset, deadline_s, candidate):
                                         file=sys.stderr,
                                     )
                                     return 124 if expired else 75
-                        reason = discard_reason(diagnostics, test_binary)
+                        reason = discard_reason(diagnostics, test_binary) or discard_reason(data, test_binary)
                         if reason:
                             if reason == "Metal retry" and job.returncode == 0:
                                 for line in data.splitlines():
