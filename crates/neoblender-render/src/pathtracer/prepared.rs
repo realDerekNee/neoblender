@@ -62,14 +62,96 @@ pub struct StillLimits {
     pub ao_distance: f32,
 }
 
-/// Prepared Metal-only still. All scene inputs, including image pixels, are frozen at
-/// construction. Recreate after any edit. Each call starts again from sample zero.
+/// Coarse leaves in the same order as the emitted triangles. The world
+/// radius enters light selection, and coordinate magnitude determines
+/// glass-contact tolerances. Neither needs a whole-scene scan after a move.
+const LEAF: usize = 2048;
+#[derive(Clone, Copy)]
+struct Bounds([f32; 3], [f32; 3]);
+impl Bounds {
+    const EMPTY: Self = Self([f32::INFINITY; 3], [f32::NEG_INFINITY; 3]);
+    fn merge(mut self, other: Self) -> Self {
+        for i in 0..3 {
+            self.0[i] = self.0[i].min(other.0[i]);
+            self.1[i] = self.1[i].max(other.1[i]);
+        }
+        self
+    }
+    fn leaf(tris: &[PackedTri]) -> Self {
+        tris.iter().fold(Self::EMPTY, |b, t| {
+            let (lo, hi) = t.aabb();
+            b.merge(Self(lo, hi))
+        })
+    }
+    fn scene(leaves: &[Self]) -> Self {
+        leaves.iter().copied().fold(Self::EMPTY, Self::merge)
+    }
+    fn radius(self) -> f32 {
+        0.5 * len(sub(self.1, self.0)).max(1.)
+    }
+    fn scale(self) -> f32 {
+        self.0.into_iter().chain(self.1).map(f32::abs).fold(1., f32::max)
+    }
+}
+
+/// Prepared Metal-only still. Only explicit patches change frozen inputs.
+/// Every render starts at sample zero, with no history or radiance reuse.
 pub struct PreparedMetalStill<'a> {
     scene: &'a Scene,
     opts: PathTraceOptions,
     ctx: Ctx<'static>,
     camera: crate::metal_pt::Camera,
     buffers: crate::metal_pt::StillBuffers,
+    leaves: Vec<Bounds>,
+}
+
+fn add_portal_entry(ls: &mut LightSet, env: &EnvMap) {
+    if ls.env_entry.is_none() && env.solid.is_some() && !env.is_black() {
+        let index = ls.sel_pdf.len();
+        ls.env_entry = Some(index);
+        ls.env_irrad = env.power() * 0.25 * ENV_LOCAL_WEIGHT_SCALE;
+        let fraction = if index == 0 { 1. } else { 0.5 };
+        for v in &mut ls.sel_pdf {
+            *v *= 1. - fraction;
+        }
+        for v in &mut ls.sel_cdf {
+            *v *= 1. - fraction;
+        }
+        ls.sel_pdf.push(fraction);
+        ls.sel_cdf.push(1.);
+    }
+}
+
+fn finite(t: &PackedTri) -> bool {
+    [t.v0, t.e1, t.e2, t.n0, t.n1, t.n2, t.geo_n]
+        .into_iter()
+        .flatten()
+        .all(f32::is_finite)
+        && [t.uv0, t.uv1, t.uv2]
+            .into_iter()
+            .chain(t.extra_uv)
+            .flatten()
+            .all(f32::is_finite)
+}
+
+fn orient(light: &mut AnalyticLight, axis: Option<[f32; 3]>) -> Result<(), String> {
+    if let LightShape::Rect {
+        ref mut u,
+        ref mut v,
+        n,
+        ..
+    } = light.shape
+    {
+        if let Some(x) = axis {
+            let tangent = sub(x, scale(n, dot(x, n)));
+            if !len(tangent).is_finite() || len(tangent) < 1e-6 {
+                return Err("invalid area light axis".into());
+            }
+            *u = normalize(tangent);
+            *v = normalize(cross(neg(n), *u));
+        }
+    }
+    Ok(())
 }
 
 impl<'a> PreparedMetalStill<'a> {
@@ -83,6 +165,51 @@ impl<'a> PreparedMetalStill<'a> {
         clip_start: f32,
         profiles: &[AreaProfile],
     ) -> Result<Self, String> {
+        Self::from_input(scene, frame, opts, shift, clip_start, profiles, None)
+    }
+
+    /// Already evaluated world-space, authored-normal geometry. The material
+    /// slots are in Scene order starting at one, as in flatten_scene_tris.
+    /// Objects are consecutive, zero based and sorted by slot.
+    pub fn from_world_triangles(
+        scene: &'a Scene,
+        opts: &PathTraceOptions,
+        shift: [f32; 2],
+        clip_start: f32,
+        profiles: &[AreaProfile],
+        triangles: Vec<PackedTri>,
+        object_count: usize,
+    ) -> Result<Self, String> {
+        if object_count > 6_000_000
+            || !scene.objects.is_empty()
+            || triangles.windows(2).any(|v| v[0].obj_idx > v[1].obj_idx)
+            || triangles
+                .iter()
+                .any(|t| t.obj_idx as usize >= object_count || t.mat_idx as usize > scene.materials.len() || !finite(t))
+        {
+            return Err("invalid packed input".into());
+        }
+        let ids = (0..object_count).map(|i| format!("block{i:06}")).collect();
+        Self::from_input(
+            scene,
+            &EvaluatedFrame::default(),
+            opts,
+            shift,
+            clip_start,
+            profiles,
+            Some((triangles, ids)),
+        )
+    }
+
+    fn from_input(
+        scene: &'a Scene,
+        frame: &EvaluatedFrame,
+        opts: &PathTraceOptions,
+        shift: [f32; 2],
+        clip_start: f32,
+        profiles: &[AreaProfile],
+        packed: Option<(Vec<PackedTri>, Vec<String>)>,
+    ) -> Result<Self, String> {
         if opts.device.resolve() == RenderDevice::Cpu
             || opts.window.is_some()
             || scene.materials.values().any(|m| m.thickness.is_some())
@@ -92,7 +219,13 @@ impl<'a> PreparedMetalStill<'a> {
         if !(profiles.is_empty() || profiles.len() == scene.lights.len()) || !shift.iter().all(|v| v.is_finite()) {
             return Err("invalid light profile count or lens shift".into());
         }
-        let (mut ctx, cam, aperture, focus) = prepare_still(scene, frame, opts, false, |_, _| {});
+        let direct = packed.is_some();
+        let (mut ctx, cam, aperture, focus) = prepare_still_input(scene, frame, opts, false, packed, |name, start| {
+            if std::env::var_os("NB_FIRST_FRAME_TIMING").is_some() {
+                let name = if name == "bvh" { "flatten" } else { name };
+                eprintln!("NB_STAGE {name} {:.6}", start.elapsed().as_secs_f64() * 1000.);
+            }
+        });
         if crate::haze::wanted(scene, &cam, opts.width, opts.height) {
             return Err("camera-space haze or sun disc needs the ordinary renderer".into());
         }
@@ -106,22 +239,7 @@ impl<'a> PreparedMetalStill<'a> {
             {
                 return Err("invalid lamp range".into());
             }
-            if let LightShape::Rect {
-                ref mut u,
-                ref mut v,
-                n,
-                ..
-            } = light.shape
-            {
-                if let Some(x) = profile.axis {
-                    let tangent = sub(x, scale(n, dot(x, n)));
-                    if !len(tangent).is_finite() || len(tangent) < 1e-6 {
-                        return Err("invalid area light axis".into());
-                    }
-                    *u = normalize(tangent);
-                    *v = normalize(cross(neg(n), *u));
-                }
-            }
+            orient(light, profile.axis)?;
             buffers.falloff.push([
                 if profile.smootherstep {
                     -profile.reach
@@ -145,7 +263,13 @@ impl<'a> PreparedMetalStill<'a> {
             aperture,
             focus,
         };
+        let leaves = if direct {
+            ctx.tris.par_chunks(LEAF).map(Bounds::leaf).collect()
+        } else {
+            Vec::new()
+        };
         Ok(Self {
+            leaves,
             scene,
             opts: opts.clone(),
             ctx,
@@ -430,20 +554,8 @@ impl<'a> PreparedMetalStill<'a> {
         self.buffers.portals = portals.to_vec();
         // Solid worlds ordinarily have no NEE entry. Give the portal estimator
         // a selectable slot, including a normalized large-light-count fallback.
-        let ls = &mut self.ctx.lights;
-        if !portals.is_empty() && ls.env_entry.is_none() && self.ctx.env.solid.is_some() && !self.ctx.env.is_black() {
-            let index = ls.sel_pdf.len();
-            ls.env_entry = Some(index);
-            ls.env_irrad = self.ctx.env.power() * 0.25 * ENV_LOCAL_WEIGHT_SCALE;
-            let fraction = if index == 0 { 1. } else { 0.5 };
-            for v in &mut ls.sel_pdf {
-                *v *= 1. - fraction;
-            }
-            for v in &mut ls.sel_cdf {
-                *v *= 1. - fraction;
-            }
-            ls.sel_pdf.push(fraction);
-            ls.sel_cdf.push(1.);
+        if !portals.is_empty() {
+            add_portal_entry(&mut self.ctx.lights, &self.ctx.env);
         }
         if let Some(path) = camera_hdr {
             let bg = self.ctx.env.solid.ok_or("camera HDR requires solid illumination")?;
@@ -460,6 +572,169 @@ impl<'a> PreparedMetalStill<'a> {
             self.ctx.env = std::sync::Arc::new(pano);
         }
         Ok(self)
+    }
+
+    /// Patch only unlinked base color or roughness. Transmission, emitter
+    /// classification, textures, closure layout and contact flags stay fixed.
+    pub fn edit_surface(&mut self, name: &str, color: Option<[f32; 3]>, roughness: Option<f32>) -> Result<(), String> {
+        let index = self
+            .scene
+            .materials
+            .keys()
+            .position(|k| k == name)
+            .ok_or("unknown material")?
+            + 1;
+        let m = &mut self.ctx.mats[index].m;
+        if color.is_none() && roughness.is_none()
+            || color.is_some_and(|rgb| rgb.into_iter().any(|v| !v.is_finite() || v < 0.))
+            || roughness.is_some_and(|v| !(0.0..=1.).contains(&v))
+            || m.maps.as_ref().is_some_and(|maps| {
+                (color.is_some() && maps.base_color.is_some()) || (roughness.is_some() && maps.roughness.is_some())
+            })
+            || self.buffers.curves.is_some()
+            || self.buffers.voronoi.iter().any(|(i, _)| *i == index)
+        {
+            return Err("requires an untextured constant channel".into());
+        }
+        if let Some(rgb) = color {
+            m.base_color = rgb;
+        }
+        if let Some(r) = roughness {
+            m.roughness = r;
+        }
+        Ok(())
+    }
+
+    /// Replace an explicitly evaluated perspective camera, keeping the film size.
+    pub fn edit_camera(&mut self, camera: neoblender_ir::Camera, shift: [f32; 2], near: f32) -> Result<(), String> {
+        if camera.auto_frame.is_some() || !near.is_finite() || near < 0. || shift.iter().any(|v| !v.is_finite()) {
+            return Err("expected a resolved camera".into());
+        }
+        let mut input = Scene::default();
+        input.cameras = vec![camera];
+        let aspect = self.opts.width.max(1) as f64 / self.opts.height.max(1) as f64;
+        let (cam, aperture, focus) = still_camera(&input, &EvaluatedFrame::default(), aspect);
+        if [cam.eye, cam.fwd, cam.up, cam.right]
+            .into_iter()
+            .flatten()
+            .any(|v| !v.is_finite())
+            || ![cam.half_w, cam.half_h, aperture, focus].iter().all(|v| v.is_finite())
+            || len(cam.fwd) < 0.99
+            || crate::haze::wanted(self.scene, &cam, self.opts.width, self.opts.height)
+        {
+            return Err("invalid camera or unsupported haze".into());
+        }
+        self.ctx.pixel_spread = 2. * cam.half_h / self.opts.height.max(1) as f32;
+        self.ctx.camera_basis = Some((cam.fwd, cam.right, cam.up, cam.half_w, cam.half_h));
+        self.camera = crate::metal_pt::Camera {
+            eye: cam.eye,
+            fwd: cam.fwd,
+            right: cam.right,
+            up: cam.up,
+            half_w: cam.half_w,
+            half_h: cam.half_h,
+            aperture,
+            focus,
+        };
+        self.buffers.film = [shift[0], shift[1], near];
+        Ok(())
+    }
+
+    /// Analytic lamp pose only. With power, shape and beam unchanged, the
+    /// selection probabilities and all mesh-emitter records remain identical.
+    pub fn move_lamp(
+        &mut self,
+        index: usize,
+        light: neoblender_ir::Light,
+        axis: Option<[f32; 3]>,
+    ) -> Result<(), String> {
+        let original = self.scene.lights.get(index).ok_or("unknown lamp")?;
+        let valid = |p: &[f64; 3]| p.iter().all(|x| (*x as f32).is_finite());
+        let same = match (&original.kind, &light.kind) {
+            (
+                LightKind::Area { size: a, .. },
+                LightKind::Area {
+                    size: b,
+                    position,
+                    target,
+                },
+            ) => a == b && valid(position) && valid(target) && position != target,
+            (LightKind::Point { radius: a, .. }, LightKind::Point { radius: b, position }) => a == b && valid(position),
+            (
+                LightKind::Spot {
+                    spot_deg: a, blend: b, ..
+                },
+                LightKind::Spot {
+                    spot_deg: c,
+                    blend: d,
+                    position,
+                    target,
+                },
+            ) => a == c && b == d && valid(position) && valid(target) && position != target,
+            _ => false,
+        };
+        if !same
+            || light.id != original.id
+            || light.color != original.color
+            || light.energy != original.energy
+            || light.energy <= 0.
+        {
+            return Err("lamp must have the same ID, power and shape".into());
+        }
+        let slot = self.scene.lights[..index].iter().filter(|l| l.energy > 0.).count();
+        let mut input = Scene::default();
+        input.lights = vec![light];
+        let mut built = build_lights(&input, &[], 1., &[], &self.ctx.env);
+        let mut lamp = built.analytic.pop().ok_or("invalid lamp")?;
+        orient(&mut lamp, axis)?;
+        self.ctx.lights.analytic[slot] = lamp;
+        Ok(())
+    }
+
+    /// Replace consecutive, evaluated world-space blocks. UVs, primitive IDs
+    /// and emitter membership must be stable. Nothing mutates on rejection.
+    pub fn edit_world_blocks(&mut self, slots: std::ops::Range<usize>, updated: &[PackedTri]) -> Result<(), String> {
+        let tris = &mut self.ctx.tris;
+        let start = tris.partition_point(|t| (t.obj_idx as usize) < slots.start);
+        let end = tris.partition_point(|t| (t.obj_idx as usize) < slots.end);
+        if self.leaves.is_empty()
+            || slots.is_empty()
+            || updated.is_empty()
+            || end - start != updated.len()
+            || self.buffers.curves.is_some()
+            || tris[start..end].iter().zip(updated).any(|(a, b)| {
+                a.obj_idx != b.obj_idx
+                    || a.mat_idx != b.mat_idx
+                    || a.uv0 != b.uv0
+                    || a.uv1 != b.uv1
+                    || a.uv2 != b.uv2
+                    || a.extra_uv != b.extra_uv
+                    || !finite(b)
+                    || !is_zero(self.ctx.mats[a.mat_idx as usize].emission)
+                    || self.buffers.voronoi.iter().any(|(i, _)| *i == a.mat_idx as usize)
+            })
+        {
+            return Err("topology, UV, emission or local texture change requires recapture".into());
+        }
+        // The global light table depends on the scene radius. Rebuild its
+        // probabilities only if the radius changes. Preserve edited poses.
+        let radius = Bounds::scene(&self.leaves).radius();
+        tris[start..end].copy_from_slice(updated);
+        for i in start / LEAF..end.div_ceil(LEAF) {
+            self.leaves[i] = Bounds::leaf(&tris[i * LEAF..((i + 1) * LEAF).min(tris.len())]);
+        }
+        let bounds = Bounds::scene(&self.leaves);
+        let after = bounds.radius();
+        if radius != after {
+            let mut new = build_lights(self.scene, tris, after, &self.ctx.mats, &self.ctx.env);
+            new.analytic = std::mem::take(&mut self.ctx.lights.analytic);
+            self.ctx.lights = new;
+            if !self.buffers.portals.is_empty() {
+                add_portal_entry(&mut self.ctx.lights, &self.ctx.env);
+            }
+        }
+        self.buffers.dirty(start..end, bounds.scale());
+        Ok(())
     }
 
     pub fn render(&mut self, samples: u32, seed: u64, denoise: bool) -> Result<(ImageBuffer, PathTraceStats), String> {
@@ -519,6 +794,97 @@ impl<'a> PreparedMetalStill<'a> {
 mod tests {
     use super::*;
     use neoblender_ir::{Camera, EnvPreset, ImageMap, MaterialMaps, SceneObject, TriMesh};
+
+    #[test]
+    fn world_edit_preparation_matches_rebuild_and_fails_before_commit() {
+        let mut scene = Scene::default();
+        scene.environment.preset = EnvPreset::Solid;
+        scene.cameras = vec![Camera {
+            position: [0., 0., 3.],
+            target: [0.; 3],
+            up: [0., 1., 0.],
+            ..Default::default()
+        }];
+        scene.materials.clear();
+        scene.materials.insert("paint".into(), Material::default());
+        let lamp = |x: f64| neoblender_ir::Light {
+            id: "window".into(),
+            color: [1., 0.8, 0.4],
+            energy: 12.,
+            kind: LightKind::Area {
+                position: [x, 0., 3.],
+                target: [x, 0., 1.],
+                size: [2., 1.],
+            },
+        };
+        scene.lights = vec![lamp(0.)];
+        let opts = PathTraceOptions {
+            width: 640,
+            height: 360,
+            device: RenderDevice::Gpu,
+            ..Default::default()
+        };
+        let t = PackedTri {
+            v0: [0.; 3],
+            e1: [1., 0., 0.],
+            e2: [0., 1., 0.],
+            geo_n: [0., 0., 1.],
+            n0: [0., 0., 1.],
+            n1: [0., 0., 1.],
+            n2: [0., 0., 1.],
+            uv0: [0.; 2],
+            uv1: [0.; 2],
+            uv2: [0.; 2],
+            extra_uv: [[0.; 2]; 3],
+            obj_idx: 0,
+            mat_idx: 1,
+        };
+        let profiles = [AreaProfile {
+            axis: Some([1., 0., 0.]),
+            ..Default::default()
+        }];
+        let mut tris = vec![t; LEAF * 2 + 1];
+        let last = tris.len() - 1;
+        tris[last].obj_idx = 1;
+        let mut still =
+            PreparedMetalStill::from_world_triangles(&scene, &opts, [0.; 2], 0., &profiles, tris.clone(), 2).unwrap();
+        assert!(still.edit_surface("paint", Some([0.; 3]), Some(f32::NAN)).is_err());
+        assert_eq!(still.ctx.mats[1].m.base_color, scene.materials["paint"].base_color);
+        let mut bad = tris[last];
+        bad.uv1 = [1.; 2];
+        assert!(still.edit_world_blocks(1..2, &[bad]).is_err());
+        assert_eq!(still.ctx.tris[last], tris[last]);
+        let mut wrong = lamp(1.);
+        wrong.energy = 5.;
+        assert!(still.move_lamp(0, wrong, profiles[0].axis).is_err());
+
+        let mut fresh = scene.clone();
+        fresh.materials.get_mut("paint").unwrap().roughness = 0.4;
+        fresh.cameras[0].lens_mm = 67.;
+        fresh.lights[0] = lamp(-1.);
+        tris[last].v0[0] = 17.;
+        still.edit_surface("paint", None, Some(0.4)).unwrap();
+        still.edit_camera(fresh.cameras[0].clone(), [0.1, 0.2], 0.3).unwrap();
+        still.move_lamp(0, lamp(-1.), profiles[0].axis).unwrap();
+        still.edit_world_blocks(1..2, &tris[last..]).unwrap();
+        let comparison =
+            PreparedMetalStill::from_world_triangles(&fresh, &opts, [0.1, 0.2], 0.3, &profiles, tris, 2).unwrap();
+        assert_eq!(still.ctx.tris, comparison.ctx.tris);
+        assert_eq!(still.ctx.mats[1].m, comparison.ctx.mats[1].m);
+        assert_eq!(still.camera.half_w, comparison.camera.half_w);
+        assert_eq!(still.ctx.pixel_spread, comparison.ctx.pixel_spread);
+        assert_eq!(still.buffers.film, comparison.buffers.film);
+        assert_eq!(still.ctx.lights.sel_cdf, comparison.ctx.lights.sel_cdf);
+        let unpack = |s: &PreparedMetalStill| match s.ctx.lights.analytic[0].shape {
+            LightShape::Rect { c, u, v, n, .. } => [c, u, v, n],
+            _ => panic!("not a rect"),
+        };
+        assert_eq!(unpack(&still), unpack(&comparison));
+        assert_eq!(
+            Bounds::scene(&still.leaves).radius(),
+            scene_radius_from_tris(&comparison.ctx.tris)
+        );
+    }
 
     #[test]
     #[ignore = "run via bench/core/quiet.py on a Metal device"]

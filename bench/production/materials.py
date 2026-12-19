@@ -637,7 +637,8 @@ class Materials:
         self.audit[key]["approximations"] = sorted(set(issues))
         return key
 
-    def bake(self, source_scene, size=384):
+    def bake(self, source_scene, size=384, *, threads=3):
+        self.render_ms = 0.
         # Append extra scalar inputs last to keep existing atlas slots stable.
         for key, tile in self.specular_tiles:
             self.table[key]["specular_tile"] = len(self.tiles)
@@ -661,6 +662,7 @@ class Materials:
         for start in range(0, len(self.tiles), batch_size):
             batch = self.tiles[start : start + batch_size]
             sc = blank("parameter")
+            sc.render.threads = threads
             if integrate and any(field in ("Color", "Specular") for _, _, _, field in batch):
                 sc.cycles.samples = 12
                 if use_metal:
@@ -767,6 +769,7 @@ class Materials:
             before = time.perf_counter()
             bpy.ops.render.render(scene=sc.name, write_still=True)
             elapsed = time.perf_counter() - before
+            self.render_ms += elapsed * 1000
             if sc.cycles.device == "GPU":
                 # Limit sustained occupancy on the shared display.
                 time.sleep(min(elapsed, 0.25))

@@ -3365,62 +3365,7 @@ mod prepared;
 #[cfg(target_os = "macos")]
 pub use prepared::{AreaProfile, PreparedMetalStill, ScatterProfile, StillFilter, StillLimits, VoronoiSurface};
 
-fn prepare_still(
-    scene: &Scene,
-    frame: &EvaluatedFrame,
-    opts: &PathTraceOptions,
-    want_cpu_bvh: bool,
-    lap: impl Fn(&str, Instant),
-) -> (Ctx<'static>, crate::haze::CameraRays, f32, f32) {
-    let (w, h) = (opts.width.max(1), opts.height.max(1));
-    let aspect = w as f64 / h as f64;
-    let tp = Instant::now();
-    let (tris, cpu_bvh, materials, obj_ids, scene_radius) = if want_cpu_bvh {
-        let (bvh, materials, obj_ids) = Bvh::from_scene(scene, frame);
-        let radius = if let Some(root) = bvh.nodes.first() {
-            0.5 * len(sub(root.aabb_max, root.aabb_min)).max(1.0)
-        } else {
-            5.0
-        };
-        let lock = OnceLock::new();
-        let _ = lock.set(bvh);
-        (Vec::new(), lock, materials, obj_ids, radius)
-    } else {
-        // On the GPU (Metal / OptiX), skip the CPU SAH BVH completely (GPU builds its own hardware AS).
-        let (tris, materials, obj_ids) = flatten_scene_tris(scene, frame);
-        let radius = scene_radius_from_tris(&tris);
-        (tris, OnceLock::new(), materials, obj_ids, radius)
-    };
-    lap("bvh", tp);
-    let tp = Instant::now();
-    let mats: Vec<MatInfo> = materials
-        .into_iter()
-        .map(|m| {
-            let emission = scale(m.emission, m.emission_strength.max(0.0));
-            let transparency = (1.0 - m.alpha.clamp(0.0, 1.0)).clamp(0.0, 1.0);
-            let bump = bump_params(&m.procedural);
-            let has_proc = !matches!(m.procedural, ProceduralTex::None);
-            let maps = m.maps.as_ref().map(LoadedMaps::load);
-            MatInfo {
-                m,
-                maps,
-                emission,
-                transparency,
-                bump,
-                has_proc,
-            }
-        })
-        .collect();
-    let obj_inv = object_inverses(scene, frame, &obj_ids);
-    let obj_tex = object_texspaces(scene, &obj_ids);
-    let env = cached_env_map(&scene.environment);
-    lap("mats+env", tp);
-    let tp = Instant::now();
-    let active_tris = cpu_bvh.get().map_or(&tris[..], |b| &b.tris[..]);
-    let lights = build_lights(scene, active_tris, scene_radius, &mats, &env);
-    let _ = tables();
-    lap("lights+tables", tp);
-
+fn still_camera(scene: &Scene, frame: &EvaluatedFrame, aspect: f64) -> (crate::haze::CameraRays, f32, f32) {
     let (eye, target, up, cam) = resolve_camera(scene, frame, aspect, None);
     let forward = (target - eye).normalized();
     let up_ref = if forward.dot(up).abs() > 0.999 {
@@ -3460,6 +3405,92 @@ fn prepare_still(
         half_h,
     };
 
+    (post_rays, aperture, focus)
+}
+
+fn prepare_still(
+    scene: &Scene,
+    frame: &EvaluatedFrame,
+    opts: &PathTraceOptions,
+    want_cpu_bvh: bool,
+    lap: impl Fn(&str, Instant),
+) -> (Ctx<'static>, crate::haze::CameraRays, f32, f32) {
+    prepare_still_input(scene, frame, opts, want_cpu_bvh, None, lap)
+}
+
+fn prepare_still_input(
+    scene: &Scene,
+    frame: &EvaluatedFrame,
+    opts: &PathTraceOptions,
+    want_cpu_bvh: bool,
+    packed: Option<(Vec<PackedTri>, Vec<String>)>,
+    lap: impl Fn(&str, Instant),
+) -> (Ctx<'static>, crate::haze::CameraRays, f32, f32) {
+    let (w, h) = (opts.width.max(1), opts.height.max(1));
+    let aspect = w as f64 / h as f64;
+    let tp = Instant::now();
+    let (tris, cpu_bvh, materials, obj_ids, scene_radius) = if want_cpu_bvh {
+        let (bvh, materials, obj_ids) = Bvh::from_scene(scene, frame);
+        let radius = if let Some(root) = bvh.nodes.first() {
+            0.5 * len(sub(root.aabb_max, root.aabb_min)).max(1.0)
+        } else {
+            5.0
+        };
+        let lock = OnceLock::new();
+        let _ = lock.set(bvh);
+        (Vec::new(), lock, materials, obj_ids, radius)
+    } else {
+        // On the GPU (Metal / OptiX), skip the CPU SAH BVH completely (GPU builds its own hardware AS).
+        let (tris, materials, obj_ids) = match packed {
+            None => flatten_scene_tris(scene, frame),
+            Some((tris, obj_ids)) => {
+                let mut materials = vec![Material::default()];
+                materials.extend(scene.materials.values().cloned());
+                (tris, materials, obj_ids)
+            }
+        };
+        let radius = scene_radius_from_tris(&tris);
+        (tris, OnceLock::new(), materials, obj_ids, radius)
+    };
+    lap("bvh", tp);
+    let tp = Instant::now();
+    let mats: Vec<MatInfo> = materials
+        .into_iter()
+        .map(|m| {
+            let emission = scale(m.emission, m.emission_strength.max(0.0));
+            let transparency = (1.0 - m.alpha.clamp(0.0, 1.0)).clamp(0.0, 1.0);
+            let bump = bump_params(&m.procedural);
+            let has_proc = !matches!(m.procedural, ProceduralTex::None);
+            let maps = m.maps.as_ref().map(LoadedMaps::load);
+            MatInfo {
+                m,
+                maps,
+                emission,
+                transparency,
+                bump,
+                has_proc,
+            }
+        })
+        .collect();
+    let obj_inv = object_inverses(scene, frame, &obj_ids);
+    let obj_tex = object_texspaces(scene, &obj_ids);
+    let env = cached_env_map(&scene.environment);
+    lap("mats+env", tp);
+    let tp = Instant::now();
+    let active_tris = cpu_bvh.get().map_or(&tris[..], |b| &b.tris[..]);
+    let lights = build_lights(scene, active_tris, scene_radius, &mats, &env);
+    let _ = tables();
+    lap("lights+tables", tp);
+
+    let (post_rays, aperture, focus) = still_camera(scene, frame, aspect);
+    let crate::haze::CameraRays {
+        fwd: fwd_f,
+        right: right_f,
+        up: up_f,
+        half_w,
+        half_h,
+        ..
+    } = post_rays;
     let ctx = Ctx {
         tris,
         cpu_bvh,

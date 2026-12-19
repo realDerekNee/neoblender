@@ -24,6 +24,27 @@ use crate::microfacet::tables;
 use crate::pathtracer::{filter_table, Ctx, LightShape};
 use crate::sampler::SOBOL_BYTES;
 
+// Optional cold-start instrumentation. The PSO and library can be created by
+// a prewarm thread, so emit their own intervals rather than timing gpu() waits.
+fn timing() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("NB_FIRST_FRAME_TIMING").is_some())
+}
+
+struct Stage(&'static str, Option<std::time::Instant>);
+impl Stage {
+    fn start(label: &'static str) -> Self {
+        Self(label, timing().then(std::time::Instant::now))
+    }
+}
+impl Drop for Stage {
+    fn drop(&mut self) {
+        if let Some(start) = self.1 {
+            eprintln!("NB_STAGE {} {:.6}", self.0, start.elapsed().as_secs_f64() * 1000.);
+        }
+    }
+}
+
 const SRC: &str = include_str!("metal_pt.metal");
 const PRECOMPILED_LIB: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/metal_pt.metallib"));
 /// Paths per command buffer: big enough that path regeneration keeps SIMD lanes busy, small enough that a
@@ -171,11 +192,12 @@ impl ContactCache {
         old: &[TriV],
         mats: &[MatG],
         dirty: &[std::ops::Range<usize>],
+        scale: Option<f32>,
     ) -> bool {
         if self.glass_bounds.is_empty() {
             return false;
         }
-        if Self::scale(tris) != self.scale {
+        if scale.unwrap_or_else(|| Self::scale(tris)) != self.scale {
             return true;
         }
         let margin = self.scale * (512. * f32::EPSILON) + 1. / 65536.;
@@ -943,6 +965,7 @@ fn needs_source_query(xyz: [f32; 3]) -> bool {
 }
 
 struct SceneGpuCache {
+    contacts: Option<ContactCache>,
     large_geometry: bool,
     key: u128,
     // None if the original build was not refittable.
@@ -961,6 +984,7 @@ struct SceneGpuCache {
 }
 
 struct ShadingBuffers {
+    fixed_key: u128,
     key: u128,
     b_mats: Buffer,
     b_objinv: Buffer,
@@ -999,6 +1023,8 @@ fn slice_bytes<T>(s: &[T]) -> &[u8] {
     unsafe { std::slice::from_raw_parts(s.as_ptr() as *const u8, std::mem::size_of_val(s)) }
 }
 
+const KEY_CHUNK: usize = 256 * 1024;
+
 /// Hash independent blocks in index order. Light edits still verify the
 /// geometry contents, even if a mutable mesh keeps the same allocation.
 fn geometry_key(tris: &[crate::bvh::PackedTri], classes: &[u8], core: bool) -> u128 {
@@ -1007,8 +1033,141 @@ fn geometry_key(tris: &[crate::bvh::PackedTri], classes: &[u8], core: bool) -> u
     if !core || data.len() < 1024 * 1024 {
         return fnv1a_128(&[data, classes]);
     }
-    let chunks: Vec<u128> = data.par_chunks(256 * 1024).map(|block| fnv1a_128(&[block])).collect();
+    let chunks: Vec<u128> = data.par_chunks(KEY_CHUNK).map(|block| fnv1a_128(&[block])).collect();
     fnv1a_128(&[b"geometry-blocks-v1", slice_bytes(&chunks), classes])
+}
+
+fn patch_records<T: Copy>(buffer: &Buffer, values: &[T]) {
+    assert_eq!(buffer.length(), std::mem::size_of_val(values));
+    // SAFETY: shared typed scene buffer, exclusively held until next submit.
+    let dst = unsafe { std::slice::from_raw_parts_mut(buffer.contents().as_ptr().cast::<T>(), values.len()) };
+    for (slot, val) in dst.iter_mut().zip(values) {
+        if slice_bytes(std::slice::from_ref(slot)) != slice_bytes(std::slice::from_ref(val)) {
+            *slot = *val;
+        }
+    }
+}
+
+/// All prior readers have finished before the scene is returned to the
+/// mutex-protected cache. Patch only a matching predecessor, never whatever
+/// scene happened to render most recently.
+fn patch_still(
+    g: &Gpu,
+    sc: &mut SceneGpuCache,
+    tris: &[crate::bvh::PackedTri],
+    mats: &[MatG],
+    classes: &[u8],
+    ranges: &[std::ops::Range<usize>],
+    scale: f32,
+    attempt: &Attempt,
+) -> Result<bool, String> {
+    let Some(count) = sc.refits.filter(|&n| n < 8) else {
+        return Ok(false);
+    };
+    let opaque = sc.n_opaque as usize;
+    if ranges.is_empty()
+        || opaque + sc.n_transp != tris.len()
+        || ranges.iter().any(|r| r.is_empty() || r.end > tris.len())
+    {
+        return Ok(false);
+    }
+    // SAFETY: the cache key covers the primitive stream and alpha classes,
+    // and both planes have exactly one record per triangle (curves excluded).
+    let old = unsafe { std::slice::from_raw_parts(sc.b_triv.contents().as_ptr().cast::<TriV>(), tris.len()) };
+    if sc.has_transmission
+        && sc
+            .contacts
+            .as_ref()
+            .is_none_or(|c| c.invalidated(tris, old, mats, ranges, Some(scale)))
+    {
+        return Ok(false);
+    }
+    let p2t = unsafe { std::slice::from_raw_parts(sc.b_p2t.contents().as_ptr().cast::<u32>(), tris.len()) };
+    let geom = sc.b_tris.contents().as_ptr().cast::<TriG>();
+    let edge = sc.b_triv.contents().as_ptr().cast::<TriV>();
+    let vertex: Vec<_> = sc
+        .vbufs
+        .iter()
+        .map(|b| b.contents().as_ptr().cast::<[[f32; 3]; 3]>())
+        .collect();
+    let mut touched = [false; 2];
+    let packing = Stage::start("patch_upload");
+
+    for i in ranges.iter().cloned().flatten() {
+        let t = &tris[i];
+        let transparent = classes[t.mat_idx as usize] & 1 != 0;
+        let slot = usize::from(transparent && opaque > 0);
+        let group = if transparent { &p2t[opaque..] } else { &p2t[..opaque] };
+        let j = if group.len() == tris.len() {
+            i
+        } else {
+            group.binary_search(&(i as u32)).map_err(|_| "missing primitive")?
+        };
+        touched[slot] = true;
+        // SAFETY: i indexes the original planes and j indexes the same
+        // primitive in its opacity group, both checked above. No GPU work
+        // is submitted until these writes have completed.
+        unsafe {
+            let v = *edge.add(i);
+            let (a, b, xyz) = pack_triangle(t, (*geom.add(i)).gn[3], [v.v0[3], v.e1[3], v.e2[3]]);
+            let dst = vertex[slot].add(j);
+
+            *geom.add(i) = a;
+            *edge.add(i) = b;
+            *dst = xyz;
+        }
+    }
+    sc.large_geometry = needs_source_query([scale; 3]);
+    drop(packing);
+    let cb = g.queue.commandBuffer().ok_or("command buffer")?;
+    let ae = cb.accelerationStructureCommandEncoder().ok_or("AS encoder")?;
+    for (slot, accel) in sc.accels.iter().enumerate() {
+        if !touched[slot] {
+            continue;
+        }
+        let solid = slot == 0 && opaque > 0;
+        let geo = MTLAccelerationStructureTriangleGeometryDescriptor::descriptor();
+        geo.setVertexBuffer(Some(&sc.vbufs[slot]));
+        geo.setVertexStride(12);
+        geo.setTriangleCount(if solid { opaque } else { sc.n_transp });
+        geo.setOpaque(solid);
+        geo.setAllowDuplicateIntersectionFunctionInvocation(false);
+        let desc = MTLPrimitiveAccelerationStructureDescriptor::descriptor();
+        desc.setUsage(MTLAccelerationStructureUsage::Refit);
+        let gd: Retained<MTLAccelerationStructureGeometryDescriptor> = Retained::into_super(geo);
+        desc.setGeometryDescriptors(Some(&NSArray::from_retained_slice(&[gd])));
+        let sizes = g.dev.accelerationStructureSizesWithDescriptor(&desc);
+        let scratch = g
+            .dev
+            .newBufferWithLength_options(
+                sizes.refitScratchBufferSize.max(16),
+                MTLResourceOptions::StorageModePrivate,
+            )
+            .ok_or("refit scratch")?;
+        // SAFETY: unchanged primitive count, layout, usage and source buffer.
+        // A regular command buffer retains scratch until GPU completion.
+        unsafe {
+            ae.refitAccelerationStructure_descriptor_destination_scratchBuffer_scratchBufferOffset(
+                accel,
+                &desc,
+                None,
+                Some(&scratch),
+                0,
+            );
+        }
+    }
+    ae.endEncoding();
+    cb.commit();
+    attempt.wait(&cb, "still dirty refit", 1)?;
+    sc.refits = Some(count + 1);
+    if timing() {
+        eprintln!("NB_STAGE refit {:.6}", gpu_elapsed(std::slice::from_ref(&cb), 0.));
+        eprintln!(
+            "NB_STAGE dirty_triangles {}",
+            ranges.iter().map(|r| r.len()).sum::<usize>()
+        );
+    }
+    Ok(true)
 }
 
 struct Gpu {
@@ -1083,6 +1242,7 @@ impl Gpu {
         grid: bool,
         source_query: bool,
     ) -> Result<Pso, String> {
+        let _timer = Stage::start("pipeline");
         let fc = MTLFunctionConstantValues::new();
         let ht = has_transparent;
         let hv = has_volume;
@@ -1144,6 +1304,7 @@ impl Gpu {
     }
 
     fn make_plain_pso(&self, name: &str) -> Result<Pso, String> {
+        let _timer = Stage::start("pipeline");
         let func = self
             .lib
             .newFunctionWithName(&NSString::from_str(name))
@@ -1311,6 +1472,7 @@ fn typed_empty_buffers_fit_the_metal_argument() {
 }
 
 fn buf_with<T: Copy>(dev: &ProtocolObject<dyn MTLDevice>, data: &[T]) -> Option<Buffer> {
+    let _timer = Stage::start("upload");
     let len = std::mem::size_of_val(data);
     if len == 0 {
         // Zero-count arrays still need a complete element for the typed
@@ -1388,7 +1550,18 @@ fn init() -> Result<Gpu, String> {
     if !dev.supportsRaytracing() {
         return Err(format!("{} has no ray-tracing support", dev.name()));
     }
-    let lib = if let Some(lib) = load_precompiled_library(&dev) {
+    let library_time = Stage::start("library");
+    // Force a distinct source cache key without evicting anyone's driver
+    // caches. Only used by first-frame cold compilation diagnostics.
+    let variant = std::env::var("NB_FIRST_FRAME_VARIANT")
+        .ok()
+        .and_then(|v| v.parse::<u64>().ok());
+    let cached = if variant.is_none() {
+        load_precompiled_library(&dev)
+    } else {
+        None
+    };
+    let lib = if let Some(lib) = cached {
         lib
     } else {
         let opts = MTLCompileOptions::new();
@@ -1398,9 +1571,11 @@ fn init() -> Result<Gpu, String> {
         } else {
             opts.setMathMode(MTLMathMode::Fast);
         }
-        dev.newLibraryWithSource_options_error(&NSString::from_str(SRC), Some(&opts))
+        let source = variant.map(|n| format!("// first-frame {n}\n{SRC}"));
+        dev.newLibraryWithSource_options_error(&NSString::from_str(source.as_deref().unwrap_or(SRC)), Some(&opts))
             .map_err(|e| format!("Metal compile failed: {}", e.localizedDescription()))?
     };
+    drop(library_time);
     let queue = dev.newCommandQueue().ok_or("no command queue")?;
 
     let t = tables();
@@ -2090,6 +2265,10 @@ pub(crate) struct StillBuffers {
     pub(crate) curves: Option<CurveSet>,
     pub(crate) filter: crate::pathtracer::StillFilter,
     geometry: Option<u128>,
+    previous: Option<u128>,
+    blocks: Vec<u128>,
+    scale: f32,
+    changed: Vec<std::ops::Range<usize>>,
     textures: Option<TextureBuffers>,
     pub(crate) falloff: Vec<[f32; 2]>,
     pub(crate) film: [f32; 3],
@@ -2107,6 +2286,43 @@ pub(crate) struct StillBuffers {
     pub(crate) scatter: Vec<(usize, crate::pathtracer::ScatterProfile)>,
 }
 impl StillBuffers {
+    pub(crate) fn dirty(&mut self, range: std::ops::Range<usize>, scale: f32) {
+        self.scale = scale;
+        if let Some(key) = self.geometry.take() {
+            self.previous = Some(key);
+        }
+        self.changed.push(range);
+    }
+
+    fn current_key(&mut self, tris: &[crate::bvh::PackedTri], classes: &[u8], core: bool) -> u128 {
+        use rayon::prelude::*;
+        if let Some(key) = self.geometry {
+            return key;
+        }
+        let data = slice_bytes(tris);
+        let base = if core && data.len() >= 1024 * 1024 {
+            let n = std::mem::size_of::<crate::bvh::PackedTri>();
+            if self.blocks.is_empty() || self.previous.is_none() {
+                self.blocks = data.par_chunks(KEY_CHUNK).map(|v| fnv1a_128(&[v])).collect();
+            } else {
+                // The byte boundary can cut through a triangle. Rehash
+                // both overlapping chunks and preserve the ordinary key.
+                for range in &self.changed {
+                    for i in range.start * n / KEY_CHUNK..(range.end * n).div_ceil(KEY_CHUNK) {
+                        let hi = ((i + 1) * KEY_CHUNK).min(data.len());
+                        self.blocks[i] = fnv1a_128(&[&data[i * KEY_CHUNK..hi]]);
+                    }
+                }
+            }
+            fnv1a_128(&[b"geometry-blocks-v1", slice_bytes(&self.blocks), classes])
+        } else {
+            geometry_key(tris, classes, core)
+        };
+        let key = self.curves.as_ref().map_or(base, |c| c.geometry_key(base));
+        self.geometry = Some(key);
+        key
+    }
+
     pub(crate) fn reset_maps(&mut self) {
         self.textures = None;
     }
@@ -2115,6 +2331,38 @@ impl StillBuffers {
         self.geometry = None;
         self.textures = None;
     }
+}
+
+#[test]
+fn dirty_key_covers_crossing_chunks_and_the_tail() {
+    let base = crate::bvh::PackedTri {
+        v0: [0.; 3],
+        e1: [1., 0., 0.],
+        e2: [0., 1., 0.],
+        n0: [0.; 3],
+        n1: [0.; 3],
+        n2: [0.; 3],
+        geo_n: [0., 0., 1.],
+        uv0: [0.; 2],
+        uv1: [0.; 2],
+        uv2: [0.; 2],
+        extra_uv: [[0.; 2]; 3],
+        mat_idx: 0,
+        obj_idx: 0,
+    };
+    let mut v = vec![base; 17983];
+    let classes = [0];
+    let mut state = StillBuffers::default();
+    let first = state.current_key(&v, &classes, true);
+    assert_eq!(first, geometry_key(&v, &classes, true));
+    for i in [KEY_CHUNK / std::mem::size_of_val(&base), v.len() - 1, 0] {
+        v[i].v0[2] = 1.;
+        v[i].extra_uv[2][0] = 0.5;
+        state.dirty(i..i + 1, 1.);
+    }
+    assert_eq!(state.previous, Some(first));
+    assert_ne!(state.current_key(&v, &classes, true), first);
+    assert_eq!(state.current_key(&v, &classes, true), geometry_key(&v, &classes, true));
 }
 
 /// Render `spp` samples per pixel on the GPU. Returns per-pixel averages of radiance, denoiser albedo
@@ -2385,12 +2633,13 @@ fn render_attempt(
         .collect();
     let core = attempt.core;
     let scene_key = match still.as_deref_mut() {
-        Some(state) if core || state.curves.is_some() => *state.geometry.get_or_insert_with(|| {
-            let key = geometry_key(tris, &classes, core);
-            state.curves.as_ref().map_or(key, |c| c.geometry_key(key))
-        }),
+        Some(state) if core || state.curves.is_some() => state.current_key(tris, &classes, core),
         _ => geometry_key(tris, &classes, core),
     };
+    let dirty = still.as_deref_mut().and_then(|state| {
+        let ranges = std::mem::take(&mut state.changed);
+        state.previous.take().map(|old| (old, ranges, state.scale))
+    });
     let curves = still.as_ref().and_then(|b| b.curves.as_ref());
     let di = crate::light_grid::mode(ls, core);
     let distribution = if di != 0 {
@@ -2398,21 +2647,23 @@ fn render_attempt(
     } else {
         crate::light_grid::Distribution::Local
     };
-    let shading_key = fnv1a_128(&[
+    let fixed_key = fnv1a_128(&[
         &[u8::from(di != 0), distribution as u8],
         slice_bytes(&ls.mesh_center),
         slice_bytes(&[ls.mesh_radius, ls.mesh_power, ls.env_irrad]),
-        slice_bytes(&mats),
         slice_bytes(&objinv),
-        slice_bytes(&lights),
+        // Light-grid cells also depend on emitter positions.
+        if di != 0 { slice_bytes(&lights) } else { &[] },
         slice_bytes(&meshl),
         slice_bytes(&ls.sel_cdf),
         slice_bytes(&ls.sel_pdf),
         slice_bytes(&ls.mesh_alias),
         slice_bytes(&ls.tri_to_mesh),
     ]);
+    let shading_key = fnv1a_128(&[&fixed_key.to_le_bytes(), slice_bytes(&mats), slice_bytes(&lights)]);
     let upload_shading = || -> Result<ShadingBuffers, String> {
         Ok(ShadingBuffers {
+            fixed_key,
             key: shading_key,
             b_mats: buf_with(dev, &mats).ok_or("buffer")?,
             b_objinv: buf_with(dev, &objinv).ok_or("buffer")?,
@@ -2433,12 +2684,35 @@ fn render_attempt(
     // Publish only a completed scene. All early exits leave the cache empty.
     let mut sc_guard = resident.take();
     let mut cache_hit = false;
+    if let (Some(sc), Some((previous, ranges, scale))) = (sc_guard.as_mut(), dirty) {
+        if core
+            && curves.is_none()
+            && previous == sc.key
+            && scene_key != previous
+            && patch_still(g, sc, tris, &mats, &classes, &ranges, scale, attempt)?
+        {
+            sc.key = scene_key;
+        }
+    }
     if let Some(sc) = sc_guard.as_mut().filter(|sc| sc.key == scene_key) {
         if sc.shading.key == shading_key {
             cache_hit = true;
         } else if core {
             // Allocate first: a failed refresh must leave the previous snapshot intact.
-            sc.shading = upload_shading()?;
+            if sc.shading.fixed_key == fixed_key
+                && sc.shading.b_mats.length() == std::mem::size_of_val(mats.as_slice())
+                && sc.shading.b_lights.length() == std::mem::size_of_val(lights.as_slice())
+                && still.is_some()
+            {
+                let _timer = Stage::start("patch_upload");
+                // The mutex lease excludes concurrent readers, and the
+                // matching lengths exclude growth and empty sentinel arrays.
+                patch_records(&sc.shading.b_mats, &mats);
+                patch_records(&sc.shading.b_lights, &lights);
+                sc.shading.key = shading_key;
+            } else {
+                sc.shading = upload_shading()?;
+            }
             cache_hit = true;
             if dbg {
                 eprintln!("nb: reused Metal AS, updated shading");
@@ -2447,6 +2721,7 @@ fn render_attempt(
     }
     let mut as_build_cb = None;
     if !cache_hit {
+        let packing = Stage::start("pack");
         let (flags, partners) = paired_flags(tris, &mats);
         let tri_g: Vec<TriG> = tris
             .iter()
@@ -2484,6 +2759,7 @@ fn render_attempt(
             ids[k].push(i as u32);
         }
         let prim_to_tri: Vec<u32> = ids[0].iter().chain(ids[1].iter()).copied().collect();
+        drop(packing);
         // Non-indexed, xyz, one geometry per opacity class. A source AS can
         // be refitted iff both descriptors keep the same primitive counts.
         // Rebuild periodically to bound tree degradation after large edits.
@@ -2614,11 +2890,16 @@ fn render_attempt(
             ae.endEncoding();
             cb.commit();
             attempt.wait(&cb, "AS build/refit", 1)?;
+            if timing() {
+                let mode = if source.is_some() { "refit" } else { "build" };
+                eprintln!("NB_STAGE {mode} {:.6}", gpu_elapsed(std::slice::from_ref(&cb), 0.));
+            }
             as_build_cb = Some(cb);
         }
         let has_transparent = !ids[1].is_empty();
         let has_transmission = mats.iter().any(|m| m.p1[2] > 1e-5);
         sc_guard = Some(SceneGpuCache {
+            contacts: (still.is_some() && has_transmission && curves.is_none()).then(|| ContactCache::new(tris, &mats)),
             large_geometry,
             key: scene_key,
             refits,
@@ -3572,12 +3853,15 @@ fn render_attempt(
     } else {
         None
     };
-    if dbg {
+    if dbg || timing() {
         let as_end = as_build_cb.as_ref().map_or(0.0, |cb| cb.GPUEndTime());
         let as_ms = as_build_cb
             .as_ref()
             .map_or(0.0, |cb| gpu_elapsed(std::slice::from_ref(cb), 0.0));
         let gpu_ms = gpu_elapsed(cbs, as_end);
+        if timing() {
+            eprintln!("NB_STAGE trace_gpu {gpu_ms:.6}");
+        }
         if has_guides && cbs.len() >= 2 {
             let (guide, trace) = cbs.split_last().unwrap();
             let prior = trace.last().map_or(as_end, |cb| cb.GPUEndTime());
@@ -4513,7 +4797,7 @@ impl GpuAnimSession {
                 || self
                     .contact_cache
                     .as_ref()
-                    .is_none_or(|c| c.invalidated(tris, old, mats, dirty_ranges))
+                    .is_none_or(|c| c.invalidated(tris, old, mats, dirty_ranges, None))
             {
                 // Rebuilding the stationary-glass spatial grid on every
                 // moving frame sorts thousands of bounds that never get

@@ -1,0 +1,114 @@
+"""Small RNA edits in an already open Blender. One renderer, one scene, no socket."""
+import json
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+import bpy
+import edit
+from materials import Materials, active
+
+
+def patch(bridge, spec, change):
+    kind = change["kind"]
+    sc, out = bridge.sc, bridge.out
+    obj = edit.apply(sc, change)
+    if kind == "material":
+        # Only a constant socket of the actual surface can change. In
+        # particular, never skip a rebake for a Mix Shader or an image.
+        node = active(obj.node_tree, "OUTPUT_MATERIAL")
+        if (not node or node.name != change["node"] or node.type not in ("BSDF_PRINCIPLED", "BSDF_DIFFUSE")
+                or obj.name_full not in spec["materials"]
+                or any(k.startswith(obj.name_full + " [") for k in spec["materials"])):
+            raise ValueError("requires recapture of derived channels")
+        source = Materials()
+        params = source.table[source.lookup(obj)]
+        key = {"Base Color": "base_color", "Color": "base_color", "Roughness": "roughness"}[change["input"]]
+        if key == "roughness" and node.type != "BSDF_PRINCIPLED":
+            raise ValueError("unsupported diffuse roughness")
+        return dict(kind=kind, name=obj.name_full, **{"color" if key == "base_color" else key: params[key]})
+    if kind == "camera":
+        if obj.data.animation_data:
+            raise ValueError("animated optics or focus targets require evaluated inputs")
+        bridge.camera(obj)
+        return dict(kind=kind, **{k: bridge.result[k] for k in ("camera", "shift", "near")})
+    if kind == "light":
+        index, = [i for i, entry in enumerate(spec["lights"]) if entry["id"] == str(i) + obj.name]
+        bridge.lights.clear()
+        bridge.profiles.clear()
+        bridge.lamp(obj, obj.matrix_basis)
+        light, = bridge.lights
+        light["id"] = spec["lights"][index]["id"]
+        return dict(kind=kind, index=index, light=light, axis=bridge.profiles[0]["axis"])
+    # This path accepts independent, unmodified meshes. It emits just the
+    # requested evaluated blocks, using the full exporter for corner rounding.
+    (_, first, end, instance), = [row for row in spec["owners"] if row[0] == obj.name_full]
+    if instance or obj.data.color_attributes or obj.data.shape_keys:
+        raise ValueError("instances, shape keys and corner overlays require recapture")
+    bridge.blocks.clear()
+    bridge.result["triangles"] = 0
+    with (out / "patch.bin").open("wb") as stream:
+        bridge.geometry(stream, obj, obj.matrix_basis, obj.data)
+    if bridge.blocks != spec["blocks"][first:end]:
+        raise ValueError("block layout changed")
+    return dict(kind=kind, first=first, end=end)
+
+
+def commands(sc, job):
+    if job.get("interactive"):
+        yield from sys.stdin
+        return
+    for _ in range(job["repeat"]):
+        # Restore each prior state, in reverse order. Every timing is for
+        # an actual edit, and undo uses the same path as a forward change.
+        undo = []
+        for change in job["sequence"]:
+            previous = change.copy()
+            if change["kind"] == "camera":
+                previous.update(name=sc.camera.name, lens=sc.camera.data.lens)
+            elif change["kind"] == "material":
+                m = bpy.data.materials[change["name"]]
+                v = m.node_tree.nodes[change["node"]].inputs[change["input"]].default_value
+                previous["value"] = list(v) if hasattr(v, "__len__") else v
+            else:
+                previous["value"] = sc.objects[change["name"]].location[change["axis"]]
+            undo.append(previous)
+            yield change
+        yield from reversed(undo)
+
+
+def run(bridge, job):
+    folder = Path(job["out"])
+    spec = json.loads((folder / "scene.json").read_text())
+    # Blender may have skipped viewport evaluation on open. Resolve the
+    # active camera once, outside edit timing. No operators in the hot loop.
+    bpy.context.view_layer.update()
+    cmd = ["target/release/examples/production", json.dumps(dict(job, direct=True, live=True))]
+    frames = []
+    with subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True) as child:
+        try:
+            if child.stdout.readline().strip() != "READY":
+                raise RuntimeError("renderer did not initialize")
+            print("LIVE_READY", flush=True)
+            for item in commands(bridge.sc,job):
+                t = time.perf_counter_ns()
+                change = json.loads(item) if isinstance(item, str) else item
+                payload = patch(bridge, spec, change)
+                sent = time.perf_counter_ns()
+                child.stdin.write(json.dumps(payload, allow_nan=False) + "\n")
+                child.stdin.flush()
+                line = child.stdout.readline()
+                elapsed = (time.perf_counter_ns()-t)/1e6
+                if not line.startswith("FRAME "):
+                    raise RuntimeError("renderer rejected patch")
+                row = json.loads(line[6:])
+                row.update(edit=change, blender_ms=(sent-t)/1e6, edit_to_png_ms=elapsed)
+                frames.append(row)
+                print("EDIT " + json.dumps(row), flush=True)
+        finally:
+            child.stdin.close()
+        first = child.stdout.readline()
+        if child.wait() or not first.startswith("RESULT "):
+            raise RuntimeError("renderer failed")
+    print("RESULT " + json.dumps(dict(frames=frames, first=json.loads(first[7:]))))

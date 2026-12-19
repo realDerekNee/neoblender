@@ -1,5 +1,8 @@
 //! Read bench/production's evaluated snapshot. Binary blocks are f32 xyz, normal, uv per corner.
 #[cfg(target_os = "macos")]
+#[path = "production/first_frame.rs"]
+mod first_frame;
+#[cfg(target_os = "macos")]
 #[path = "production/replay.rs"]
 mod replay;
 use neoblender_ir::{Camera, EnvPreset, EvaluatedFrame, ImageMap, Material, MaterialMaps, Scene, SceneObject, TriMesh};
@@ -14,7 +17,7 @@ fn read_json(path: &Path) -> Value {
 fn tile(out: &Path, v: &Value) -> Option<ImageMap> {
     v.as_u64().map(|i| {
         let path = out.join(format!("map{i}.png"));
-        assert!(path.is_file());
+        assert!(path.is_file() || out.join("tiles0.tga").is_file());
         ImageMap {
             path: path.to_str().unwrap().into(),
             transform: [1., 0., 0., 0., 1., 0., 0., 0., 1.],
@@ -29,7 +32,7 @@ fn tile(out: &Path, v: &Value) -> Option<ImageMap> {
     })
 }
 
-fn load(out: &Path, spec: &Value) -> Scene {
+fn load(out: &Path, spec: &Value, direct: bool) -> Scene {
     let mut scene = Scene::default();
     let cam: Camera = serde_json::from_value(spec["camera"].clone()).unwrap();
     scene.cameras = vec![cam];
@@ -62,6 +65,9 @@ fn load(out: &Path, spec: &Value) -> Scene {
             mat.maps = Some(maps);
         }
         scene.materials.insert(id.clone(), mat);
+    }
+    if direct {
+        return scene;
     }
     let mut file = fs::File::open(out.join("geometry.bin")).unwrap();
     assert!(file.metadata().unwrap().len() <= 6_000_000 * 96);
@@ -130,9 +136,20 @@ fn main() {
 }
 #[cfg(target_os = "macos")]
 fn main() {
-    let job: Value = serde_json::from_str(&std::env::args().nth(1).unwrap()).unwrap();
+    let mut job: Value = serde_json::from_str(&std::env::args().nth(1).unwrap()).unwrap();
     if job["replay"] == true {
         return replay::run(&job);
+    }
+    let direct = job["direct"] == true;
+    if direct {
+        neoblender_render::prepare_persistent();
+        if job["await_capture"] == true {
+            let mut ready = String::new();
+            if std::io::stdin().read_line(&mut ready).unwrap() == 0 {
+                return;
+            }
+            job["atlas"] = json!(ready.trim().parse::<usize>().unwrap());
+        }
     }
     let out = Path::new(job["out"].as_str().unwrap());
     let mut spec = read_json(&out.join("scene.json"));
@@ -148,7 +165,20 @@ fn main() {
         spec["limits"]["bounces"][0] = job["diffuse"].clone();
     }
     let start = Instant::now();
-    let scene = load(out, &spec);
+    let scene = load(out, &spec, direct);
+    let mut packed = if direct {
+        let (geo, ()) = rayon::join(
+            || first_frame::read(out, &scene, spec["blocks"].as_array().unwrap(), 0, false),
+            || {
+                if let Some(side) = job["atlas"].as_u64() {
+                    first_frame::register(out, side as usize, spec["tiles"].as_u64().unwrap() as usize);
+                }
+            },
+        );
+        Some(geo)
+    } else {
+        None
+    };
     let frame = EvaluatedFrame::default();
     let opts = PathTraceOptions {
         width: spec["width"].as_u64().unwrap() as u32,
@@ -162,7 +192,9 @@ fn main() {
         ..Default::default()
     };
 
-    neoblender_render::prepare_persistent();
+    if !direct {
+        neoblender_render::prepare_persistent();
+    }
     use neoblender_render::pathtracer::{AreaProfile, PreparedMetalStill};
     let profiles: Vec<_> = spec["profiles"]
         .as_array()
@@ -334,14 +366,12 @@ fn main() {
             neoblender_render::render_pathtrace_gpu_only(&scene, &frame, &opts).unwrap()
         } else {
             let still = prepared.get_or_insert_with(|| {
-                let configured = PreparedMetalStill::new(
-                    &scene,
-                    &frame,
-                    &opts,
-                    shift,
-                    spec["near"].as_f64().unwrap_or(0.) as f32,
-                    &profiles,
-                )
+                let near = spec["near"].as_f64().unwrap_or(0.) as f32;
+                let configured = if let Some((tris, n)) = packed.take() {
+                    PreparedMetalStill::from_world_triangles(&scene, &opts, shift, near, &profiles, tris, n)
+                } else {
+                    PreparedMetalStill::new(&scene, &frame, &opts, shift, near, &profiles)
+                }
                 .unwrap()
                 .with_pixel_filter(match spec["limits"]["source_filter"].as_str() {
                     Some("GAUSSIAN") => neoblender_render::pathtracer::StillFilter::Gaussian,
@@ -422,6 +452,10 @@ fn main() {
                     .as_nanos();
                 launch_to_png_ms = Some((finish - ns.parse::<u128>().unwrap()) as f64 / 1.0e6);
             }
+        }
+        if job["live"] == true {
+            assert!(direct && runs == 1 && chunks == 1 && !probe);
+            first_frame::serve(prepared.as_mut().unwrap(), out, &scene, &spec, &opts);
         }
         if chunks == 1 && opts.height > 540 && i + 1 < runs {
             std::thread::sleep(std::time::Duration::from_secs_f64(

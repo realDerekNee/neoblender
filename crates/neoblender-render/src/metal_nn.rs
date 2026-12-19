@@ -343,6 +343,7 @@ fn init() -> Result<Net, String> {
     // HB_NN_SALT changes the source text, defeating the OS shader cache (to measure a cold compile).
     let salt = neoblender_ir::envvar::var("NN_SALT").unwrap_or_default();
     let src = format!("// {salt}\n#define NN_TM {tm}\n#define NN_NSG {nsg}\n{SRC}");
+    let compile_started = std::time::Instant::now();
     let lib = dev
         .newLibraryWithSource_options_error(&NSString::from_str(&src), Some(&opts))
         .map_err(|e| format!("Metal NN compile failed: {}", e.localizedDescription()))?;
@@ -359,6 +360,12 @@ fn init() -> Result<Net, String> {
             .newComputePipelineStateWithFunction_error(&f)
             .map_err(|e| format!("Metal NN pipeline {name}: {}", e.localizedDescription()))?;
         psos.push(pso);
+    }
+    if std::env::var_os("NB_FIRST_FRAME_TIMING").is_some() {
+        eprintln!(
+            "NB_STAGE denoiser_compile {:.6}",
+            compile_started.elapsed().as_secs_f64() * 1000.
+        );
     }
     let kidx = |n: &str| 3 + CONV_KERNELS.iter().position(|k| *k == n).unwrap();
 

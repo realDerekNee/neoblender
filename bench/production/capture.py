@@ -15,7 +15,7 @@ from mathutils import Vector
 here = Path(__file__).resolve().parent
 sys.path[:0] = [str(here), str(here.parents[1] / "interop/web")]
 import portal
-from config import out, r, sc
+from config import job, out, r, sc
 from materials import (
     Materials,
     active,
@@ -30,6 +30,17 @@ start = time.perf_counter()
 dependencies = sorted(set(bpy.utils.blend_paths(absolute=True, packed=False)))
 load_ms = (time.time_ns() - int(os.environ["NB_BENCH_LAUNCH_NS"])) / 1.0e6
 materials = Materials()
+profile = dict(triangulate_ms=0., translate_ms=0., write_ms=0.)
+owners = []
+
+
+def measured(stage, call, *args):
+    t = time.perf_counter()
+    value = call(*args)
+    profile[stage] += (time.perf_counter() - t) * 1000
+    return value
+
+
 blocks, lights, profiles, notes = [], [], [], []
 result = dict(
     width=r.resolution_x,
@@ -182,7 +193,7 @@ def emit(f, mat, arr, matrix, pane=False, overlay_key=None):
     result["triangles"] += n
     if result["triangles"] > 6000000:
         raise RuntimeError("shared machine triangle budget exceeded")
-    key = overlay_key or materials.lookup(mat)
+    key = overlay_key or measured("translate_ms", materials.lookup, mat)
     # An object-coordinate field follows each instance even when its material is shared.
     if "voronoi" in materials.table[key]:
         inv = np.linalg.inv(matrix)[:3].tolist()
@@ -199,10 +210,13 @@ def emit(f, mat, arr, matrix, pane=False, overlay_key=None):
             materials.audit[variant] = dict(materials.audit[key])
         key = variant
     blocks.append([key, n, True] if overlay_key else [key, n])
-    arr.astype("<f4", copy=False).tofile(f)
+    measured("write_ms", arr.astype("<f4", copy=False).tofile, f)
 
 
 def geometry(f, o, m, mesh, shared=None, attributes=None, rand=0.0):
+    t = time.perf_counter()
+    mesh.calc_loop_triangles()
+    profile["triangulate_ms"] += (time.perf_counter() - t) * 1000
     tri = mesh.loop_triangles
     if not len(tri):
         return
@@ -221,7 +235,7 @@ def geometry(f, o, m, mesh, shared=None, attributes=None, rand=0.0):
         normals = data(mesh.corner_normals, "vector", 3)
         uv = next((a for a in mesh.uv_layers if a.active_render), mesh.uv_layers.active)
         tex = data(uv.data, "uv", 2) if uv else None
-        ix = data(tri, "loops", 3, np.int32)
+        ix = measured("triangulate_ms", data, tri, "loops", 3, np.int32)
         ids = data(tri, "material_index", 1, np.int32).ravel()
         slots = np.unique(ids)
         record = local, corners, normals, tex, ix, ids, slots
@@ -256,14 +270,14 @@ def geometry(f, o, m, mesh, shared=None, attributes=None, rand=0.0):
         )
         variant = None
         if attributes is not None and mat and mesh.color_attributes:
-            overlay = materials.corner_overlay(mat)
+            overlay = measured("translate_ms", materials.corner_overlay, mat)
             if overlay:
                 name, amount, socket, cuts = overlay
                 color_layer = mesh.color_attributes.get(name)
                 if color_layer and color_layer.domain == "CORNER":
                     rgb = data(color_layer.data, "color", 4)[:, :3]
                     if np.max(np.ptp(rgb, axis=1)) < 1.0e-5:
-                        variant = materials.overlay_variant(mat, socket, cuts, rand)
+                        variant = measured("translate_ms", materials.overlay_variant, mat, socket, cuts, rand)
                         # Overlay(x,g)-x = (2g-1) * min(x,1-x), linear in g.
                         shift = (2 * rgb[selected, 0] - 1) * amount
                         shift.astype("<f4", copy=False).tofile(attributes)
@@ -290,7 +304,7 @@ def curves(o, m):
         raise ValueError("missing root UV or hair material")
     roots = data(attr.data, "vector", 2)
     materials.hair_grid.add(mat.name_full)
-    material = materials.lookup(mat)
+    material = measured("translate_ms", materials.lookup, mat)
     points = data(a["position"].data, "vector", 3)
     radius = data(a["radius"].data, "value", 1)
     t = np.array(m, np.float32)
@@ -323,6 +337,7 @@ class Capture(bpy.types.RenderEngine):
                     if not i.show_self:
                         continue
                     o, m = i.object, i.matrix_world
+                    first = len(blocks)
                     if o.type == "LIGHT":
                         lamp(o, m)
                     elif o.type == "CURVES":
@@ -352,6 +367,9 @@ class Capture(bpy.types.RenderEngine):
                                 o.to_mesh_clear()
                     elif o.type in ("VOLUME", "POINTCLOUD"):
                         notes.append([o.name, "unsupported " + o.type])
+                    if job.get("first_frame") and len(blocks) > first:
+                        owners.append([o.name_full, first, len(blocks), bool(i.is_instance)])
+            profile["mesh_ms"] = (time.perf_counter() - self_clock) * 1000
             print("MESH_EXPORT_SECONDS", time.perf_counter() - self_clock)
             self.end_result(self.begin_result(0, 0, 1, 1))
         except Exception:
@@ -407,64 +425,82 @@ def sky_panels(info):
         return panels, visibility
 
 
-meshes = [o for o in sc.objects if o.type == "MESH"]
-# With lazy file loading, matrix_world may still be identity. Resolve the
-# sky-card plane before using it to mirror a world or capture its extents.
-# Avoid evaluating a second, viewport-only graph for scenes without cards.
-if any(portal.emission_of(m) is not None for m in bpy.data.materials):
-    bpy.context.view_layer.update()
-sky_cards = portal.find(meshes)
-# Background operators may update the active viewport graph before
-# executing. Keep it empty while rendering the actual scene by name.
-if sc.render.use_simplify and sc.cycles.texture_limit_render != "OFF":
-    bpy.context.window.scene = bpy.data.scenes.new("NB staging")
-cards = sky_panels(sky_cards)
-change = portal.apply(sc, sky_cards, meshes)
-if change:
-    notes.append(change)
-result["environment"] = world(sc.world)
-if change and cards:
-    result["portals"], result["sky_visibility"] = cards
-    notes[-1] = "backface sky emission on finite quads, reflected sky stored as directional radiance"
-elif change:
-    for obj, _slots, whole in sky_cards["faces"]:
-        if not whole:
-            continue
-        if not obj.visible_camera:
-            result["environment"]["camera_color"] = [0.0] * 3
-        corners = np.array([tuple(obj.matrix_world @ Vector(v)) for v in obj.bound_box])
-        edges = sorted((corners[k] - corners[0] for k in (1, 3, 4)), key=np.linalg.norm)
-        if np.linalg.norm(edges[1]) > 1.0e-5:
-            result["portals"].append([corners.mean(0).tolist(), edges[1].tolist(), edges[2].tolist()])
-bpy.utils.register_class(Capture)
-r.engine = Capture.bl_idname
-before_geometry = time.perf_counter()
-bpy.ops.render.render(scene=sc.name)
-if "error" in result or not result["triangles"]:
-    raise RuntimeError(result.get("error", "empty capture"))
-before_tiles = time.perf_counter()
-atlas_side = materials.bake(source_scene=sc)
-after_tiles = time.perf_counter()
-(out / "dependencies.json").write_text(json.dumps(dependencies))
-result["tiles"] = len(materials.tiles)
-(out / "scene.json").write_text(json.dumps(result, indent=2))
-(out / "audit.json").write_text(json.dumps(materials.audit, indent=2))
-print(
-    "RESULT "
-    + json.dumps(
-        dict(
-            atlas_side=atlas_side,
-            startup_ms=load_ms,
-            world_ms=1000 * (before_geometry - start),
-            geometry_ms=1000 * (before_tiles - before_geometry),
-            material_ms=1000 * (after_tiles - before_tiles),
-            triangles=result["triangles"],
-            curves=result["curves"],
-            lights=len(lights),
-            materials=len(materials.table),
-            tiles=result["tiles"],
-            seconds=time.perf_counter() - start,
-            launch_ns=int(os.environ["NB_BENCH_LAUNCH_NS"]),
-        )
+if job.get("live"):
+    import types
+    sys.path.insert(0, str(here.parent / "first_frame"))
+    import live
+    live.run(types.SimpleNamespace(**globals()), job)
+elif job.get("edits"):
+    sys.path.insert(0, str(here.parent / "first_frame"))
+    import edit
+    for change in job["edits"]:
+        edit.apply(sc, change)
+
+if not job.get("live"):
+    meshes = [o for o in sc.objects if o.type == "MESH"]
+    # With lazy file loading, matrix_world may still be identity. Resolve the
+    # sky-card plane before using it to mirror a world or capture its extents.
+    # Avoid evaluating a second, viewport-only graph for scenes without cards.
+    if any(portal.emission_of(m) is not None for m in bpy.data.materials):
+        bpy.context.view_layer.update()
+    sky_cards = portal.find(meshes)
+    # Background operators may update the active viewport graph before
+    # executing. Keep it empty while rendering the actual scene by name.
+    if sc.render.use_simplify and sc.cycles.texture_limit_render != "OFF":
+        bpy.context.window.scene = bpy.data.scenes.new("NB staging")
+    cards = sky_panels(sky_cards)
+    change = portal.apply(sc, sky_cards, meshes)
+    if change:
+        notes.append(change)
+    result["environment"] = world(sc.world)
+    if change and cards:
+        result["portals"], result["sky_visibility"] = cards
+        notes[-1] = "backface sky emission on finite quads, reflected sky stored as directional radiance"
+    elif change:
+        for obj, _slots, whole in sky_cards["faces"]:
+            if not whole:
+                continue
+            if not obj.visible_camera:
+                result["environment"]["camera_color"] = [0.0] * 3
+            corners = np.array([tuple(obj.matrix_world @ Vector(v)) for v in obj.bound_box])
+            edges = sorted((corners[k] - corners[0] for k in (1, 3, 4)), key=np.linalg.norm)
+            if np.linalg.norm(edges[1]) > 1.0e-5:
+                result["portals"].append([corners.mean(0).tolist(), edges[1].tolist(), edges[2].tolist()])
+    bpy.utils.register_class(Capture)
+    r.engine = Capture.bl_idname
+    before_geometry = time.perf_counter()
+    bpy.ops.render.render(scene=sc.name)
+    if "error" in result or not result["triangles"]:
+        raise RuntimeError(result.get("error", "empty capture"))
+    before_tiles = time.perf_counter()
+    atlas_side = materials.bake(source_scene=sc, threads=job.get("bake_threads", 3))
+    profile["tile_render_ms"] = materials.render_ms
+    after_tiles = time.perf_counter()
+    (out / "dependencies.json").write_text(json.dumps(dependencies))
+    result["tiles"] = len(materials.tiles)
+    if job.get("first_frame"):
+        result["owners"] = owners
+        result["tile_sources"] = [[m.name_full, n, i, k] for m, n, i, k in materials.tiles]
+    (out / "scene.json").write_text(json.dumps(result, indent=2))
+    (out / "audit.json").write_text(json.dumps(materials.audit, indent=2))
+    print(
+        "RESULT "
+        + json.dumps(
+            dict(
+                stages=profile,
+                atlas_side=atlas_side,
+                startup_ms=load_ms,
+                world_ms=1000 * (before_geometry - start),
+                geometry_ms=1000 * (before_tiles - before_geometry),
+                material_ms=1000 * (after_tiles - before_tiles),
+                triangles=result["triangles"],
+                curves=result["curves"],
+                lights=len(lights),
+                materials=len(materials.table),
+                tiles=result["tiles"],
+                seconds=time.perf_counter() - start,
+                launch_ns=int(os.environ["NB_BENCH_LAUNCH_NS"]),
+            )
+        ),
+        flush=True,
     )
-)
