@@ -5851,17 +5851,25 @@ fn core_metal_surround_requires_consistent_illumination() {
             guide_mode: 0x4800,
             ..Default::default()
         };
-        let n = buf_with(&g.dev, &[[0f32, 0., 4., 4.]; 15]).unwrap();
-        let check = |a: f32, c: f32, centre: f32| {
+        let run = |spp, a: f32, c: f32, centre: f32| {
+            let m = spp as f32;
+            let p = Params { sample_count: spp, ..p };
+            let n = buf_with(&g.dev, &[[0f32, 0., m, m]; 15]).unwrap();
             let mut mask = AdaptiveGpu::new(g, 15, false).unwrap();
             mask.half_sum = buf_with(&g.dev, &[[0f32; 4]; 15]).unwrap();
-            let a = buf_with(&g.dev, &[[4. * a, 4. * a, 4. * a, 4.]; 15]).unwrap();
-            let mut rgb = [[4. * c; 4]; 15];
-            rgb[7] = [4. * centre; 4];
+            let a = buf_with(&g.dev, &[[m * a, m * a, m * a, m]; 15]).unwrap();
+            let mut rgb = [[m * c; 4]; 15];
+            rgb[7] = [m * centre; 4];
             let c = buf_with(&g.dev, &rgb).unwrap();
             let (_, count) = crate::metal_still::run(true, 0, |t| mask.check(g, &p, &c, &a, &n, t)).unwrap();
             count
         };
+        assert_eq!(run(2, 0.5, 0.005, 0.005), 0);
+        assert_eq!(run(2, 0.5, 0.005, 0.25), 3);
+        assert_eq!(run(2, 0.8, 1., 1.), 15);
+        assert_eq!(run(2, 0.8, 0.001, 0.001), 15);
+        assert_eq!(run(2, 0.1, 0.025, 0.025), 15);
+        let check = |a, c, centre| run(4, a, c, centre);
         assert_eq!(check(0.01, 0.005, 0.005), 0);
         assert_eq!(check(0.01, 0.005, 0.25), 3);
         assert_eq!(check(0.8, 1., 1.), 0);

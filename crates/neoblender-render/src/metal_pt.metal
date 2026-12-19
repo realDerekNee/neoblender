@@ -4516,8 +4516,13 @@ kernel void adaptive_check(constant Params &P [[buffer(0)]], device const float4
             // Never infer a background from screen coordinates. Retain the
             // pilot on midtones, bright highlights on dark surfaces, dark
             // shadows on light receivers and all guide discontinuities.
-            bool dark=maxc(a)<0.025f && maxc(c)<0.016f*n;
-            bool bright=min(a.x,min(a.y,a.z))>0.7f && min(c.x,min(c.y,c.z))>0.50f*n;
+            // A two-sample look is too noisy to classify a bright
+            // surround. Reserve it for very dim, flat receivers. The
+            // existing dilation vetoes neighbours of highlights and edges.
+            bool dim_only=P.sample_start+P.sample_count==2u;
+            bool dark=dim_only ? maxc(a)<0.70f && maxc(c)<0.012f*n
+                               : maxc(a)<0.025f && maxc(c)<0.016f*n;
+            bool bright=!dim_only && min(a.x,min(a.y,a.z))>0.7f && min(c.x,min(c.y,c.z))>0.50f*n;
             own[i]=!detail && (dark || bright) ? 1u : 0u;
             return;
         }
