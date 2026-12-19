@@ -51,12 +51,12 @@ def curves():
 def media():
     folder = root / "nested/perfume"
     costs = {r["name"]: r["total"] for r in load(folder / "cost.jsonl")}
-    names = ["no_air", "no_liquid", "no_indirect", "no_guide", "warm"]
+    names = ["no_air", "empty", "no_indirect", "guide", "warm"]
     file = lambda k: folder / (k + ".png")
     view = [
         [
             (file("no_air"), "只关闭瓶外薄雾", None),
-            (file("no_liquid"), "去掉瓶内介质并取消外雾挖空", None),
+            (file("empty"), "只关闭瓶内散射与吸收", None),
             (file("warm"), "瓶外雾、玻璃与液体共存", None),
         ]
     ]
@@ -98,7 +98,7 @@ def media():
         dest / "indirect.png",
         "03    /    玻璃折射与间接散射",
         "香水第 36 帧     ·     原始像素裁切     ·     毫秒与 PSNR 均取 1920 × 1080 整帧",
-        ["直接散射", "两次反弹", "两次反弹与方向引导", "Cycles"],
+        ["直接散射", "两次反弹与方向引导", "两次反弹", "Cycles"],
         plates,
         (640, 374),
     )

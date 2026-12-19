@@ -2564,10 +2564,20 @@ fn render_attempt(
     let mut _wf_guard_hold = None;
     // Optional one-check adaptive schedule, only for single, complete stills.
     // Do not override convergence minimums or combine the two experiments.
+    // On single-scatter homogeneous fog the camera transmittance is
+    // analytic. Use the existing geometry pilot only on explicit request.
+    // A changing density field or transmitted light needs a different test.
+    let fog_pilot = use_wf
+        && !has_transmission
+        && ctx.volume_bounces == 0
+        && ctx
+            .fog_box
+            .as_ref()
+            .is_some_and(|b| b.smoke_scale == 0. && b.liquid.is_none());
     let prefix = if core
         && !textured
         && plan.is_none()
-        && !has_volume
+        && (!has_volume || fog_pilot)
         && !raster
         && (!has_transmission || use_wf)
         && !has_transparent
@@ -2613,7 +2623,9 @@ fn render_attempt(
     // the original film coordinate for random numbers and accumulation.
     let compact = core
         && (use_wf || prefix.is_some())
-        && !has_volume
+        // In a bounded medium, the wavefront path queue also has two shadow
+        // slots per path. Never compact the fused or unbounded volume path.
+        && (!has_volume || (use_wf && ctx.fog_box.is_some()))
         && adaptive.is_some()
         && neoblender_ir::envvar::var("CORE_PACK").as_deref() != Ok("0");
     #[cfg(test)]
@@ -2742,7 +2754,15 @@ fn render_attempt(
             let rows = lanes.div_ceil(w as usize);
             params.pad_g[0] = if packed { live as u32 } else { 0 };
             let samples = if packed {
-                attempt.packed_batch(need_paths, live, spp, film_batch)
+                let packed_samples = attempt.packed_batch(need_paths, live, spp, film_batch);
+                if has_volume {
+                    // A sparse set of surviving rays may concentrate on
+                    // refractive edges. Limit work per encoder as well as
+                    // queue capacity. Never change the reduction group.
+                    packed_samples.min(film_batch * 4)
+                } else {
+                    packed_samples
+                }
             } else {
                 batch
             };

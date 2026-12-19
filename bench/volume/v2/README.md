@@ -22,18 +22,21 @@ done
 ### 2. 诊断与动画
 
 ```sh
+python3 "$v/bookends.py" phone stage perfume
 python3 "$v/movie.py" test stage 64 steps
 python3 "$v/movie.py" test perfume 128 nested
-python3 "$v/movie.py" film phone 192 8
+python3 "$v/movie.py" focus phone 640 8
 python3 "$v/movie.py" film stage 128 6
 python3 "$v/movie.py" film perfume 256 4
 python3 "$v/evidence.py" target/vol2/delivery/proof phone perfume stage
+python3 "$v/bookends.py" report target/vol2/delivery/proof
 python3 "$v/diagnostics.py" target/vol2/delivery/proof smoke glass
 python3 bench/volume/encode.py target/vol2/film target/vol2/delivery/shots
-python3 "$v/source.py" target/vol2/delivery/editable phone perfume stage
+python3 "$v/source.py" target/vol2/editable phone perfume stage
+python3 "$v/package.py" target/vol2/delivery
 ```
 
-每段 60 帧，24 fps。最后一个数字为每批最大帧数。每一帧重新生成场景、追踪、降噪、输出 PNG。采用原生 Metal 波前路径，禁用自适应采样，使用 OIDN Quality。计时从读取场景脚本开始，到显示变换后、PNG 写盘前结束，写盘完成时间单列。运行 `bench/core/quiet.py` 保护共享机，分支内串行并在释放全局锁后让出时间。出现 Metal 故障或超时直接停止。编码在计时完成之后执行。输出目录需要是新目录，避免复用上一次的编码结果。
+每段 60 帧，24 fps。最后一个数字为每批最大帧数。每一帧重新生成场景、追踪、降噪、输出 PNG。采用原生 Metal 波前路径与 OIDN Quality。舞台和香水固定采样数。手机在 96 spp 时检查一次法线、反照率和深度变化，边缘及其相邻像素继续至 640 spp，其余像素停止。每帧 CSV 记录实际继续采样的像素数和平均 spp。计时从读取场景脚本开始，到显示变换后、PNG 写盘前结束，写盘完成时间单列。运行 `bench/core/quiet.py` 保护共享机，分支内串行并在释放全局锁后让出时间。出现 Metal 故障或超时直接停止。编码在计时完成之后执行。输出目录需要是新目录，避免复用上一次的编码结果。
 
 用 `products.py stage 0.5` 可查看归一化时间 0.5 对应的脚本。手机保留第一版设计，香水和舞台重用第一版模型部件。可编辑版将逐帧求出的对象、相机、灯具变换写成关键帧。舞台的 `smoke` 目录和 `stage.blend` 必须同级。
 
@@ -53,9 +56,18 @@ env("dark_studio", strength=0, fog=0.024, fog_size=(9,5.2,5.4),
     shell_center=(0,0,0.796), shell_size=(1.434,0.824,1.594),
     liquid_center=(0,0,0.723), liquid_size=(1.255,0.648,1.10),
     liquid_scatter=(0.63,0.48,0.37), liquid_absorb=(0.89,1.84,2.91),
-    liquid_g=0.32, liquid_guide=(0.88,0.415,0.91), liquid_ior=1.5)
+    liquid_g=0.32)
 ```
 
 尺寸为世界坐标下的全长。内外玻璃表面另由实体模型给出。外雾扣除透明壳层占据的空间，液体只在内层生效。吸收、散射是线性 RGB 的单位长度系数。每一段光线都重新裁切和排序，光程可以从介质内部开始。支持一个轴对齐液体域及一个透明壳层，外雾为均匀介质，可设为零。实际模型的倒角与长方体介质边缘存在近似。不支持多个任意网格的介质栈，也不能把烟雾网格和液体叠到同一个域。
 
-`liquid_guide` 为瓶外主灯位置，`liquid_ior` 只用于方向提议。Metal 将按折射方向的窄相函数与真实 HG 相函数混合，按真实值除以混合 PDF 校正，实际可见性和折射交由几何路径求解。CPU 用真实 HG 采样而不采用方向引导。CUDA 路径不支持这些局部介质。
+方向引导只作对照，成片使用 HG 采样。可选的 `liquid_guide` 为瓶外主灯位置，`liquid_ior` 只用于方向提议。Metal 将按折射方向的窄相函数与真实 HG 相函数混合，按真实值除以混合 PDF 校正，实际可见性和折射交由几何路径求解。CPU 用真实 HG 采样而不采用方向引导。CUDA 路径不支持这些局部介质。
+
+
+### 4. 验证记录
+
+第 1 帧和第 60 帧各用四个独立 256 spp 批次。每个镜头第 36 帧有两组独立的 1024 spp 图像 A 和 B。用 A 作参考，比较原生成片与 A、B 与 A 的 PSNR、SSIM 和参考局部方差最高 10% 像素的 PSNR。交换 A 和 B 再做一次。六项都不低于对照才记为 `both_holdouts=True`。两组的总和还提供一张 2048 spp 参考。差异图和人工并排检查仍有必要。
+
+`python3 "$v/compact.py" parity` 用相同随机种子测试活动队列压缩前后是否一致。仅用于排查队列问题，烟与玻璃的这个单项回归采用小分辨率。所有镜头的正式计时、参考和画质结果均用 1920 × 1080。
+
+历史对照需要留存的早期帧。`iterations.py` 的两个参数为输出目录和第一版静帧目录。该脚本还读取 `target/vol2/phone_fixed`（固定 192 spp）、`nested_before_phase`（b7b714e 的 128 spp 无引导变体）和 `reflection2`（在第 36 帧香水工程中用 `reflection.py` 生成的 5 张局部诊断图）。这些历史文件不参与成片渲染和本次计时。详见 [本轮报告](../../../reports/renderer-volume/round2/REPORT.md)。

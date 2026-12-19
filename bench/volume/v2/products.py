@@ -47,9 +47,7 @@ def shot(name, t):
     elif name == "perfume":
         key = (0.88, 0.415, 1.15 - 0.38 * e)
         out.append(
-            'env("dark_studio",strength=0,fog=0.024,fog_size=(9,5.2,5.4),fog_center=(0,0.35,2.6),fog_color=#f7ecdf,fog_anisotropy=0.32,volume_bounces=2,liquid_size=(1.255,0.648,1.10),liquid_center=(0,0,0.723),shell_size=(1.434,0.824,1.594),shell_center=(0,0,0.796),liquid_scatter=(0.63,0.48,0.37),liquid_absorb=(0.89,1.84,2.91),liquid_g=0.32,liquid_ior=1.5,liquid_guide='
-            + str(key)
-            + ")"
+            'env("dark_studio",strength=0,fog=0.024,fog_size=(9,5.2,5.4),fog_center=(0,0.35,2.6),fog_color=#f7ecdf,fog_anisotropy=0.32,volume_bounces=2,liquid_size=(1.255,0.648,1.10),liquid_center=(0,0,0.723),shell_size=(1.434,0.824,1.594),shell_center=(0,0,0.796),liquid_scatter=(0.63,0.48,0.37),liquid_absorb=(0.89,1.84,2.91),liquid_g=0.32)'
         )
         for part in parts:
             k = int(part.split(" ")[0].split("_")[1])

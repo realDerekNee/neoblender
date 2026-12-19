@@ -14,6 +14,7 @@ os.environ["NB_VOLUME_CACHE"] = str(ir.parent / "vdb")
 data = json.loads(ir.read_text())
 compile_scene(data)
 scene = bpy.context.scene
+scene.render.engine = "CYCLES"
 scene.frame_start, scene.frame_end = 1, 60
 scene.render.fps = 24
 scene.render.resolution_x = 1920
@@ -22,6 +23,7 @@ scene.render.resolution_percentage = 100
 scene.render.filepath = f"//{name}_"
 scene.render.image_settings.file_format = "PNG"
 scene.render.dither_intensity = 0
+scene.cycles.device = "GPU"
 scene.cycles.samples = 256
 scene.cycles.use_adaptive_sampling = False
 scene.cycles.use_denoising = False
@@ -108,6 +110,7 @@ if name == "stage":
     bpy.ops.wm.save_as_mainfile(filepath=str(file), compress=True)
 bpy.ops.wm.open_mainfile(filepath=str(file))
 scene = bpy.context.scene
+assert scene.render.engine == "CYCLES"
 for k in (1, 36, 60):
     scene.frame_set(k)
     bpy.context.view_layer.update()

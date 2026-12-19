@@ -2922,6 +2922,7 @@ fn trace_path<const SPLIT: bool>(
                 if let Some((t, wo)) = scatter {
                     tp = mul(tp, weight);
                     o = add(o, scale(d, t));
+                    min_ray_pdf = volume::filter_pdf(medium, o, ctx.fog_anisotropy, d, wo, min_ray_pdf);
                     d = wo;
                     n_vol += 1;
                     bounce += 1;

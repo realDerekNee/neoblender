@@ -1,4 +1,4 @@
-//! Single bounded medium. The box is independent of triangle visibility:
+//! Bounded media with optional shell and liquid. The box is independent of triangle visibility:
 //! clip each camera, reflected, refracted, and shadow segment separately.
 use super::{add, dot, scale, sub};
 use neoblender_ir::FogBox;
@@ -67,6 +67,13 @@ pub(super) fn phase(b: Option<&FogBox>, p: V, g: f32) -> f32 {
         .filter(|l| inside(p, l.center, l.size))
         .map_or(g, |l| l.g)
 }
+
+/// The glossy filter needs the physical phase probability, even if the
+/// direction came from a mixture and emitter MIS skips the immediate hit.
+pub(super) fn filter_pdf(b: Option<&FogBox>, p: V, g: f32, d: V, wo: V, previous: f32) -> f32 {
+    previous.min(super::hg_phase(dot(d, wo), phase(b, p, g)))
+}
+
 // Non-overlapping intervals along a complete segment, in front-to-back order.
 // Clear glass displaces the exterior medium. The liquid replaces neither wall.
 fn spans(l: &neoblender_ir::Liquid, o: V, d: V, end: f32, lo: f32, hi: f32) -> [(f32, f32); 3] {
@@ -113,8 +120,7 @@ fn liquid_flight(
     (norm(depth.map(|x| (-x).exp())), None)
 }
 
-/// Domain-warped bands with a soft envelope. Same scalar field as the
-/// Metal shader and Blender density graph, including the animation phase.
+/// Trilinear cells, analytic bands or homogeneous density in the outer domain.
 pub(super) fn density(b: &FogBox, p: V) -> f32 {
     if b.voxels.len() == neoblender_ir::FOG_GRID.iter().product::<usize>() {
         return grid(b, p);
@@ -285,6 +291,18 @@ mod tests {
         assert_eq!(source(&b, s, [0.; 3]), [0.6, 0.35, 0.2]);
         assert_eq!(source(&b, s, [0.9, 0., 0.]), s);
         assert_eq!(phase(Some(&b), [0.; 3], 0.), 0.45);
+    }
+
+    #[test]
+    fn glossy_filter_keeps_minimum_of_physical_phase_and_previous_pdf() {
+        let mut b = bottle();
+        b.liquid.as_mut().unwrap().guide = Some([1., 0., 0.]);
+        let d = [1., 0., 0.];
+        let out = filter_pdf(Some(&b), [0.9, 0., 0.], 0., d, d, f32::MAX);
+        let inside = filter_pdf(Some(&b), [0.; 3], 0., d, d, f32::MAX);
+        assert!((out - 1. / (4. * std::f32::consts::PI)).abs() < 1e-6);
+        assert!((inside - super::super::hg_phase(1., 0.45)).abs() < 1e-6);
+        assert_eq!(filter_pdf(Some(&b), [0.; 3], 0., d, d, out), out);
     }
 
     #[test]

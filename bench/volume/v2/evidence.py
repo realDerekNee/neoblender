@@ -124,6 +124,8 @@ def summary(out, name):
     # smoke_steps is a native quadrature setting. It cannot affect the VDB in Cycles.
     assert canonical(movie / "035.nb") == canonical(folder / (name + ".nb"))
     samples = cost[35]["spp"]
+    if "minimum" in cost[35]:
+        samples = f"{cost[35]['minimum']}–{samples}"
     rows = front(out, name, movie / "035.png", samples)
     table(out / (name + "-cycles.csv"), ref)
     table(out / (name + "-frames.csv"), cost)

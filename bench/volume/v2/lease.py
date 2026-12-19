@@ -63,7 +63,10 @@ def _run(args, log, **env):
 
 def canonical(p):
     # The native marcher's step count doesn't affect the exported Cycles field.
-    return re.sub(r"smoke_steps=\d+", "smoke_steps=X", p.read_text())
+    # The same holds for directional proposals, which are never Blender inputs.
+    text = re.sub(r",liquid_guide=\([^)]+\)", "", p.read_text())
+    text = re.sub(r",liquid_ior=[0-9.]+", "", text)
+    return re.sub(r"smoke_steps=\d+", "smoke_steps=X", text)
 
 
 def reference(name, width, samples, count, tag="hero"):

@@ -2696,6 +2696,9 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
                 float t; float3 wo;
                 if (volume_flight(c,o,d,t_geo,sigma_t,next4(s,c.sobol),tr_geo,t,wo)) {
                     st.tp *= tr_geo;
+                    // Filter subsequent glossy lobes using the physical
+                    // phase PDF, independent of the proposal chosen above.
+                    st.min_ray_pdf = min(st.min_ray_pdf,hg_phase(dot(d,wo),fog_g(P,o+d*t)));
                     st.o = o+d*t; st.d = wo;
                     st.n_vol++; st.bounce++;
                     // Direct light was integrated independently along the segment.
@@ -4226,6 +4229,7 @@ kernel void wf_shade(constant Params &P [[buffer(0)]],
                     float t; float3 wo;
                     if (volume_flight(c,o,d,t_geo,sigma_t,next4(s,sobol_t),tr_geo,t,wo)) {
                         tp *= tr_geo;
+                        min_ray_pdf = min(min_ray_pdf,hg_phase(dot(d,wo),fog_g(P,o+d*t)));
                         o = o+d*t; d = wo;
                         n_vol++; bounce++;
                         // Direct light was integrated independently along the segment.

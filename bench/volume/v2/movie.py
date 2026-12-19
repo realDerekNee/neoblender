@@ -6,7 +6,7 @@ from lease import run, root, examples
 from products import shot
 
 
-def render(folder, items, spp):
+def render(folder, items, spp, focus=False):
     # Cost per frame is deliberately measured inside the native program, including
     # scene synthesis, AS upload, trace, denoising and display, before disk I/O.
     snapshots = []
@@ -17,7 +17,10 @@ def render(folder, items, spp):
             raise ValueError(f"stale take at {p}")
         p.write_text(src)
         snapshots.append(p)
-    output = run([examples / "volume_frames", 1920, spp, *snapshots], folder / "log.txt")
+    log = folder / "log.txt"
+    offset = log.stat().st_size if log.exists() else 0
+    settings = dict(NB_ADAPTIVE="0.01", NB_CORE_FOCUS="96", NB_CORE_PACK="1", NB_DEBUG="1") if focus else {}
+    output = run([examples / "volume_frames", 1920, spp, *snapshots], log, **settings)
     rows = []
     for s in output.splitlines():
         if not s.startswith(str(folder)):
@@ -37,24 +40,40 @@ def render(folder, items, spp):
             )
         )
     assert len(rows) == len(snapshots)
+    if focus:
+        batch_log = log.read_bytes()[offset:].decode().rsplit("clear / flock", 1)[-1]
+        counts = re.findall(r"nb: active (\d+)/2073600 after 96", batch_log)
+        assert len(rows) == len(counts)
+        for row, count in zip(rows, counts):
+            row["minimum"] = 96
+            row["refined"] = int(count)
+            row["effective"] = 96 + int(count) * (spp - 96) / 2073600
     with (folder / "cost.jsonl").open("a") as f:
         for row in rows:
             print(json.dumps(row), file=f)
             print(folder, row["name"], round(row["total"], 2), flush=True)
 
 
-def movie(name, spp, batch):
+def movie(name, spp, batch, focus=False):
+    if focus:
+        assert name == "phone" and 96 < spp < 1024
     folder = root / "film" / name
     table = folder / "cost.jsonl"
     prev = [json.loads(row) for row in table.read_text().splitlines()] if table.exists() else []
     assert 1 <= batch <= 8
     for i, row in enumerate(prev):
+        assert ("minimum" in row) == focus
         assert row["spp"] == spp and row["name"] == f"{i:03d}"
         assert (folder / f"{i:03d}.nb").read_text() == shot(name, i / 59)
         assert (folder / f"{i:03d}.png").exists()
     assert shot(name, 35 / 59) == (root / (name + ".nb")).read_text()
     for k in range(len(prev), 60, batch):
-        render(folder, [(f"{i:03d}", shot(name, i / 59)) for i in range(k, min(60, k + batch))], spp)
+        render(folder, [(f"{i:03d}", shot(name, i / 59)) for i in range(k, min(60, k + batch))], spp, focus)
+
+
+def empty_chamber(src):
+    # Retain the same glass cavity, replacing only the liquid coefficients.
+    return re.sub(r"liquid_(scatter|absorb)=\([^)]+\)", r"liquid_\1=(0,0,0)", src)
 
 
 def compare(name, spp, tag):
@@ -70,9 +89,17 @@ def compare(name, spp, tag):
         jobs.extend(
             [
                 ("no_air", re.sub(r"fog=[0-9.]+,", "fog=0,", src)),
-                ("no_guide", re.sub(r",liquid_guide=\([^)]+\)", "", src)),
+                (
+                    "guide",
+                    src.replace(
+                        "liquid_g=0.32)",
+                        "liquid_g=0.32,liquid_ior=1.5,liquid_guide="
+                        + re.search(r'light_area\("p108",pos=(\([^)]+\))', src).group(1)
+                        + ")",
+                    ),
+                ),
                 ("no_indirect", src.replace("volume_bounces=2", "volume_bounces=0")),
-                ("no_liquid", re.sub(r",liquid_size=.*\)\)\n", ")\n", src)),
+                ("empty", empty_chamber(src)),
             ]
         )
     jobs.append(("warm", src))
@@ -83,7 +110,7 @@ if __name__ == "__main__":
     fn, name, spp, param = sys.argv[1:]
     if fn == "test":
         compare(name, int(spp), param)
-    elif fn == "film":
-        movie(name, int(spp), int(param))
+    elif fn in ("film", "focus"):
+        movie(name, int(spp), int(param), fn == "focus")
     else:
         raise ValueError(fn)
