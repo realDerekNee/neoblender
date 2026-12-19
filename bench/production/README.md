@@ -105,7 +105,7 @@ Release tests include an ignored 16 × 16 Metal regression for clipping, retaine
 
 ## Measurement and limits
 
-- The launcher uses a process check, a shared GPU lock, five Blender render and Rayon threads, three CPU chart threads, low priority, fault detection, a timeout and pauses between chunks. Each 1080-high raw chunk uses at most 32 samples. The same command resumes matching raw checkpoints. Use a fresh round after changing inputs. No adaptive sampling at 1080.
+- The launcher uses a process check, a shared GPU lock, five Blender render and Rayon threads, three CPU chart threads, low priority, fault detection, a timeout and pauses between chunks. Each 1080-high raw chunk uses at most 32 samples. The same command resumes matching raw checkpoints. Use a fresh round after changing inputs. At 1080 lines the default is fixed sampling. The explicit diagnostic below is limited to short denoised candidates.
 - Blender evaluates the RENDER depsgraph without auto-running embedded scripts. geometry.bin stores little-endian f32 xyz, corner normal and UV per triangle corner. curves.bin stores world xyz and radius as float4 followed by a float2 UV per root. One set of equal-length opaque linear strands can share the scene with opaque meshes. The exporter preserves ray-facing ribbons and round curves. A missing shape in old files still means round. A separate native Metal curve acceleration structure also handles shadows. The four-component Chiang model uses longitudinal scattering, trimmed logistic azimuth and random roughness per strand. Once the incident path PDF falls, the source glossy filter widens longitudinal variance and radial scale. The denoiser receives the transverse frame direction and an absorption-based albedo. Prefer the quality OIDN path for prepared scenes with curves or subsurface scattering at 24 samples or above when available. The material chart interpolates eight intercept coordinates. Zero cuticle offset and direct color only. The random sequence and curve basis can differ from Cycles.
 - Cycles evaluates unlit 384 × 384 parameter charts. Texture-limited color batches use 12 samples on Metal when available, with a pause between batches. Other chart jobs use CPU. Intermediate RGB atlases are split by up to three workers. World shaders use empty-scene panoramas. NeoBlender traces the entire image from geometry, material inputs and lighting. No Cycles camera frame or illumination cache enters the renderer. Some displacement graphs are approximated on a unit UV plane. For highly incoherent normal charts an isotropic cone preserves the first moment when integrating diffuse response. The original surface metric, pixel derivatives and directional anisotropy can differ. See audit.json.
 - Prepared Metal stills support camera shift, primary near clipping, source lamp axes, linear and Smootherstep lamp ranges, per-lobe limits, Fast GI Replace, reflective panes, independent camera sky and rectangular window proposals mixed with full-sphere sampling. MIS includes overlapping portals. The bridge still approximates sky cards. The source reconstruction filter selects Gaussian, box or Blackman-Harris. For nonconstant skies seen through portals, the default proposal uses uniform emitter indices and uniform solid angle within a selected aperture. The full-sphere component remains in the mixture. Evaluate the same PDF on escape. A fixed clamp can make means change with proposal choice. Monster uses RGB free flights with repeated isotropic scattering, roulette, a 128-step bound, same-material boundaries, next-event estimation and indirect continuation at exit. Anisotropy, open shells, nested materials and texture-varying radii need separate handling. The F1 Euclidean 3D Voronoi subset supports object coordinates, affine roughness and coat roughness, inverted bump via an analytic gradient, and a scalar Fresnel input for specular level. Other cell metrics, fractal detail, nonuniform jitter and finite footprint filtering are not implemented.
@@ -328,3 +328,98 @@ The implementation was checked against Blender's public source for
 [hash functions](https://github.com/blender/blender/blob/main/intern/cycles/util/hash.h)
 and [subsurface sampling](https://github.com/blender/blender/blob/main/intern/cycles/kernel/integrator/subsurface_random_walk.h).
 These links track main. Measurements use the local Blender executable.
+
+### Matched transport and sampling, round 20
+
+Capture the original scene once per renderer input. Use separate round directories
+for each profile, with identical input geometry, lights, camera, material charts
+and source limits. The two switches are read from the file. `--profile scene`
+uses both original values. `no-indirect` sets only the indirect clamp to zero,
+`no-glossy` sets only glossy filtering to zero and `physical` sets both to zero.
+All four retain the file's **direct** clamp. This diagnostic does not remove
+other approximations or guarantee an unbiased solution. In the Metal implementation
+clamp limits apply to the RGB sum and are three times the Blender settings.
+A positive glossy setting is inverted for the minimum ray PDF test.
+
+Example from the repository root with the production Python environment active.
+Use the shared lock and small batches. Run both engines serially.
+
+```sh
+cargo build --offline --release -j 2 -p neoblender-render --example production
+for pair in stock:scene phys:physical nocl:no-indirect nobl:no-glossy
+do
+  dir=${pair%:*}
+  mode=${pair#*:}
+  python3 bench/production/run.py capture classroom monster flat fur --height 1080 --round "$dir"
+  for engine in cycles neo
+  do
+    python3 bench/production/run.py "$engine" classroom monster flat fur --height 1080 --round "$dir" --profile "$mode" --probe --passes 32
+  done
+done
+python3 bench/production/compare_controls.py target/controls.csv stock phys nocl nobl
+```
+
+The comparison verifies profile, source settings, effective settings, frame size,
+exposure, seeds and budget. Each linear probe has two independent realizations.
+Report the arithmetic mean in linear RGB, paired RMS and variance share of extreme
+pixels. All pixels, including isolated bright events, contribute to the result.
+The isolated count uses the physics audit's 3 x 3 median, mean and neighbor rules.
+No timing claim comes from these probes. For speed, run the original split-reference
+protocol in one profile only. The scorer rejects a mixed profile or a crop. Legacy
+references without metadata are accepted only for the original source profile.
+
+For the small tests, extract the scene descriptions from the audit branch and use
+an empty output directory. These commands do not change branches.
+
+```sh
+mkdir -p target/physics-input
+git show 23e3a59:bench/physics/fixtures.py >target/physics-input/fixtures.py
+python3 bench/production/audit_controls.py target/physics-input/fixtures.py target/controls-test --controls
+python3 bench/production/score_fixtures.py target/controls-test target/fixture-measurements.csv
+```
+
+The CPU and Metal native paths each run 28 pre-display fixtures. The post-process
+haze test is excluded. The prepared path runs 13 controls at three seeds per
+profile. The small mirror uses 128 samples to expose rare-event variance. The
+other controls use 512. The white furnace compares mean linear radiance against
+100. The mirror subtracts a direct-only image and compares the remainder with
+the analytic virtual rectangle. `--before` on the score command accepts an
+earlier raw directory and prints which native RGB planes differ. This subset
+does not reproduce all 45 audit gates.
+
+For a conservative local precheck after capture, a region uses the original
+film, lens and sample coordinates. Raw crops can be compared against the
+corresponding full-reference crop. Denoising is not invariant near crop edges.
+Keep these results in separate directories. A final image must use the full film.
+
+```sh
+python3 bench/production/run.py neo monster --round stock --height 1080 --region 448 576 240 264 --passes 32r --chunks 8 --parts 2
+python3 bench/production/run.py neo flat --round stock --height 1080 --region 405 750 172 164 --passes 32r --chunks 8 --parts 2
+```
+
+Two experimental sampling options are available for separate runs. Use
+`NB_STILL_GLOBAL_LIGHTS=projected` for a prepared random-walk scene without
+fog to bias local lamp choice by projected extent. Both MIS directions use
+the same normal, including after the walk. This leaves the global selector,
+card mixture and large-light-count fallback unchanged when those paths are
+selected. Use a separate directory and fresh references for this proposal.
+For Neo denoised trials, `--adaptive 0.06` enables the existing convergence
+test after 16 samples and every 16 thereafter, within a 17–64 sample cap.
+`NB_DEBUG=1` prints the number of active pixels at each checkpoint.
+A cap is not an average sample count. Compare the actual output against the
+same fixed-sample raw references, and include mask and denoising costs.
+
+For prepared stills without volume, light mixing or progress checkpoints,
+`NB_CORE_PACK=1` also compacts active pixel indices after each adaptive check.
+The sampler still uses the full film index. Compare a matched pair of packed
+and unpacked frames before relying on its timings. Each variant needs its own
+round directory. For example, with captured inputs in each directory:
+
+```sh
+NB_DEBUG=1 NB_CORE_PACK=1 python3 bench/production/run.py neo monster --round packed --height 1080 --adaptive 0.055 --passes 32,34,36
+python3 bench/production/check_regions.py r19 r20 target/regressions.csv --regressions
+```
+
+The region check compares independent split references for the light pouf
+and the chin. The score script also checks the light proposal against the
+associated reference. For legacy records a missing proposal means auto.

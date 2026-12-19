@@ -1015,8 +1015,8 @@ struct Gpu {
     dev: Device,
     queue: Retained<ProtocolObject<dyn MTLCommandQueue>>,
     lib: Retained<ProtocolObject<dyn MTLLibrary>>,
-    /// Specialized megakernel pipelines indexed by the alpha, volume and transmission feature bits.
-    psos: [OnceLock<Result<Pso, String>>; 512],
+    /// Lazy fused pipelines keyed by all function constants, including prepared path features.
+    psos: Box<[OnceLock<Result<Pso, String>>]>,
     /// Wavefront unspecialized helper pipelines.
     wf_common: OnceLock<Result<WfCommonPsos, String>>,
     /// Auxiliary coherent ideal-specular guide pass, with/without alpha transparency.
@@ -1068,6 +1068,7 @@ impl Gpu {
             false,
             false,
             true,
+            0,
         )
     }
     fn make_spec_pso_features(
@@ -1082,6 +1083,7 @@ impl Gpu {
         lightmix: bool,
         grid: bool,
         source_query: bool,
+        path_features: u32,
     ) -> Result<Pso, String> {
         let fc = MTLFunctionConstantValues::new();
         let ht = has_transparent;
@@ -1133,6 +1135,11 @@ impl Gpu {
                 MTLDataType::Bool,
                 8,
             );
+            fc.setConstantValue_type_atIndex(
+                NonNull::new(&path_features as *const u32 as *mut c_void).unwrap(),
+                MTLDataType::UInt,
+                9,
+            );
         }
         let func = self
             .lib
@@ -1164,6 +1171,7 @@ impl Gpu {
         lightmix: bool,
         grid: bool,
         source_query: bool,
+        path_features: u32,
     ) -> Result<&ProtocolObject<dyn MTLComputePipelineState>, String> {
         let idx = (has_transparent as usize)
             | ((has_volume as usize) << 1)
@@ -1173,7 +1181,8 @@ impl Gpu {
             | ((adaptive as usize) << 5)
             | ((lightmix as usize) << 6)
             | ((grid as usize) << 7)
-            | ((source_query as usize) << 8);
+            | ((source_query as usize) << 8)
+            | ((path_features as usize) << 9);
         self.psos[idx]
             .get_or_init(|| {
                 self.make_spec_pso_features(
@@ -1187,6 +1196,7 @@ impl Gpu {
                     lightmix,
                     grid,
                     source_query,
+                    path_features,
                 )
             })
             .as_deref()
@@ -1217,6 +1227,7 @@ impl Gpu {
                     false,
                     false,
                     true,
+                    0,
                 )
             })
             .as_deref()
@@ -1268,6 +1279,7 @@ impl Gpu {
                         false,
                         false,
                         source_query,
+                        0,
                     )
                 };
                 Ok(WfSpecPsos {
@@ -1284,6 +1296,7 @@ impl Gpu {
                         false,
                         grid,
                         source_query,
+                        0,
                     )?,
                     shadow: specialize("wf_shadow")?,
                 })
@@ -1449,7 +1462,8 @@ fn init() -> Result<Gpu, String> {
         dev,
         queue,
         lib,
-        psos: std::array::from_fn(|_| OnceLock::new()),
+        // Three prepared-only shader features. Allocate lazy slots off the stack.
+        psos: (0..(512 * 8)).map(|_| OnceLock::new()).collect(),
         wf_common: OnceLock::new(),
         guide_psos: [OnceLock::new(), OnceLock::new()],
         compact_guide_psos: [OnceLock::new(), OnceLock::new()],
@@ -2101,6 +2115,7 @@ pub(crate) struct StillBuffers {
     pub(crate) sheen: Vec<(usize, [f32; 5])>,
     pub(crate) spec_levels: std::collections::BTreeMap<usize, crate::textures::LoadedMap>,
     pub(crate) filtered: Vec<(usize, f32)>,
+    pub(crate) fresnel: Vec<(usize, [f32; 2])>,
     pub(crate) voronoi: Vec<(usize, [[f32; 4]; 6])>,
     pub(crate) card_visibility: Vec<u32>,
     pub(crate) gloss_mix: Vec<(usize, [f32; 4])>,
@@ -2218,6 +2233,13 @@ fn render_attempt(
 
     // --- scene buffers + acceleration structure (cached across unchanged-scene renders) --------
     let mut mats: Vec<MatG> = ctx.mats.iter().map(mat_g).collect();
+    // Only the prepared still interface can supply curves, random walks
+    // or object-space F1 fields. Exact flags are part of the pipeline key.
+    let path_features = still.as_ref().map_or(0, |b| {
+        u32::from(!b.scatter.is_empty())
+            | (u32::from(b.curves.is_some()) << 1)
+            | (u32::from(!b.voronoi.is_empty()) << 2)
+    });
     let scattering = still
         .as_ref()
         .is_some_and(|b| !b.scatter.is_empty() || b.curves.is_some());
@@ -2278,6 +2300,18 @@ fn render_attempt(
         for &(index, cosine) in &state.filtered {
             mats[index].flags |= 64;
             mats[index].pscale = cosine;
+        }
+        for &(index, [blend, gain]) in &state.fresnel {
+            if mats[index].flags & (1 | 64 | 256) != 0
+                || state.voronoi.iter().any(|(i, _)| *i == index)
+                || state.spec_levels.contains_key(&index)
+                || state.curves.as_ref().is_some_and(|c| c.material as usize == index)
+            {
+                return Err("layer Fresnel conflicts with another surface input".into());
+            }
+            mats[index].flags |= 16384;
+            mats[index].pscale = blend;
+            mats[index].pa = gain;
         }
         for &index in &state.glossy {
             mats[index].flags |= 32;
@@ -2862,6 +2896,9 @@ fn render_attempt(
             _ => 0,
         };
         let mode = match sampling.as_deref() {
+            // Project local light weights onto the previous shading hemisphere.
+            // Use a negative mode so the existing global and card PDFs stay intact.
+            Ok("projected") if ctx.fog_density == 0.0 && (path_features & 1) != 0 => -1.,
             Ok("1") => 1.,
             Ok("uniform") => 2.,
             Ok("sky") => 4.,
@@ -2991,10 +3028,16 @@ fn render_attempt(
     }
     let profile_passes = use_wf && neoblender_ir::envvar::var_os("PROFILE_PASSES").is_some();
     // The wavefront queue stores pixel indices. The fused kernel can
-    // also consume those indices after the single pilot check. Both use
-    // the original film coordinate for random numbers and accumulation.
+    // also consume those indices after a pilot check. A prepared still
+    // can opt in at multiple checkpoints. Rebuild from the monotonically
+    // shrinking active mask each time. Use the original film coordinate
+    // for random numbers and accumulation, even in the final partial row.
+    let pack_prepared = limits.is_some()
+        && plan.is_none()
+        && progress.stride == 0
+        && neoblender_ir::envvar::var("CORE_PACK").as_deref() == Ok("1");
     let compact = core
-        && (use_wf || prefix.is_some())
+        && (use_wf || prefix.is_some() || pack_prepared)
         && !has_volume
         && adaptive.is_some()
         && neoblender_ir::envvar::var("CORE_PACK").as_deref() != Ok("0");
@@ -3415,6 +3458,7 @@ fn render_attempt(
             plan.is_some(),
             di != 0,
             source_query,
+            path_features,
         )?;
         // --- dispatch: a few samples per command buffer keeps each one far below the GPU watchdog ----
         let max_b = if scattering {
@@ -5239,6 +5283,7 @@ impl GpuAnimSession {
                 false,
                 false,
                 params.precise_hit != 0,
+                0,
             )?;
             let mut done = 0;
             while done < pass1_spp {

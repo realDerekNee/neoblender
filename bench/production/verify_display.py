@@ -16,7 +16,7 @@ def verify(path):
     job = json.loads(path.read_text())
     assert job["ref"] and job["parts"] > 1 and job["parts"] % 2 == 0
     h, w = job["height"], job["width"]
-    neo = path.stem.startswith("neo_")
+    neo = path.stem.startswith("neo_") or "_neo_" in path.stem
     sc = bpy.context.scene
     sc.view_settings.view_transform = "AgX"
     sc.view_settings.exposure = job["exposure"]

@@ -55,6 +55,9 @@ DETAIL_TARGETS = {
 }
 
 
+ROUND20_TARGETS = {"classroom": (), "monster": ("chin",), "flat": ("pouf_light",)}
+
+
 def read_pair(folder, engine, width):
     pair = []
     for half in "ab":
@@ -101,9 +104,12 @@ if __name__ == "__main__":
     parser.add_argument("before")
     parser.add_argument("after")
     parser.add_argument("out", type=Path)
-    parser.add_argument("--details", action="store_true", help="check ceiling, floor, skin and upholstery")
+    group = parser.add_mutually_exclusive_group()
+    group.add_argument("--regressions", action="store_true", help="check the chin and light pouf")
+    group.add_argument("--details", action="store_true", help="check ceiling, floor, skin and upholstery")
     args = parser.parse_args()
-    rows = list(compare(args.before, args.after, DETAIL_TARGETS if args.details else TARGETS))
+    targets = ROUND20_TARGETS if args.regressions else DETAIL_TARGETS if args.details else TARGETS
+    rows = list(compare(args.before, args.after, targets))
     with args.out.open("w", newline="") as output:
         w = csv.DictWriter(output, fieldnames=list(rows[0]))
         w.writeheader()

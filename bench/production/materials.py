@@ -87,6 +87,7 @@ def voronoi_bump(n):
     if (
         not bump
         or bump.type != "BUMP"
+        or n.inputs["Coat Normal"].is_linked
         or bump.inputs["Normal"].is_linked
         or getattr(bump, "use_object_space", False)
     ):
@@ -153,8 +154,12 @@ def voronoi_bump(n):
         return
     if bump.invert:
         params[2] *= -1
-    # Optional Layer Weight Fresnel times a scalar drives specular IOR level.
-    blend, gain = 0.0, 0.0
+    blend, gain = layer_fresnel(n) or (0.0, 0.0)
+    return [params + [blend], [*rough, *coat], [gain, 0.0, 0.0, 0.0]]
+
+
+def layer_fresnel(n):
+    """Recognize Layer Weight/Fresnel multiplied by a positive scalar."""
     spec = source(n.inputs.get("Specular IOR Level"))
     if spec and spec.type == "MATH" and spec.operation == "MULTIPLY" and not spec.use_clamp:
         layer = source(spec.inputs[0])
@@ -167,7 +172,8 @@ def voronoi_bump(n):
             and not layer.inputs["Blend"].is_linked
         ):
             blend, gain = layer.inputs["Blend"].default_value, spec.inputs[1].default_value
-    return [params + [blend], [*rough, *coat], [gain, 0.0, 0.0, 0.0]]
+            if 0.0 <= blend < 1.0 and gain > 0 and math.isfinite(gain):
+                return [blend, gain]
 
 
 def blackbody(k):
@@ -505,6 +511,13 @@ class Materials:
                     self.specular_tiles.append(
                         (key, (mat.original, spec.node.name, list(spec.node.inputs).index(spec), "Specular"))
                     )
+                elif (
+                    not cell
+                    and rec["transmission"] == 0
+                    and not normal_input
+                    and (fresnel := layer_fresnel(n))
+                ):
+                    rec["layer_fresnel"] = fresnel
                 elif not cell or not cell[2][0]:
                     issues.append("linked specular level omitted")
             elif spec and abs(spec.default_value - 0.5) > 1.0e-5 and rec["transmission"] == 0:
@@ -682,6 +695,8 @@ class Materials:
             else:
                 issues.append("displacement omitted")
         for a in nodes:
+            if a.type == "LAYER_WEIGHT" and "layer_fresnel" in rec:
+                continue
             if "voronoi" in rec and (
                 a.type == "TEX_COORD" or (a.type == "LAYER_WEIGHT" and rec["voronoi"][2][0])
             ):
@@ -711,8 +726,24 @@ class Materials:
         for key, tile in self.specular_tiles:
             self.table[key]["specular_tile"] = len(self.tiles)
             self.tiles.append(tile)
+        # Removing the Mapping scale is correct for point lookups, but
+        # changes height derivatives. Retain a full-UV slope measurement for
+        # unresolved grazing sheen, separately from the repeating normal map.
+        for rec in self.table.values():
+            if (
+                rec.get("sheen")
+                and rec.get("uv_repeat")
+                and rec.get("displacement_bump")
+                and "shadow_source" not in rec
+            ):
+                mat, node, socket, field = self.tiles[rec["normal_tile"]]
+                if field == "Bump":
+                    rec["slope_tile"] = len(self.tiles)
+                    self.tiles.append((mat, node, socket, "Slope"))
         for rec in self.table.values():
             if parent := rec.pop("shadow_source", None):
+                if "slope_tile" in self.table[parent]:
+                    rec["slope_tile"] = self.table[parent]["slope_tile"]
                 if "specular_tile" in self.table[parent]:
                     rec["specular_tile"] = self.table[parent]["specular_tile"]
         # Small batches limit texture residency even for 4K libraries.
@@ -748,7 +779,9 @@ class Materials:
                 m = mat.copy()
                 mats.append(m)
                 nt = m.node_tree
-                if self.table[mat.name_full].get("uv_repeat"):
+                if field == "Slope":
+                    field = "Bump"
+                elif self.table[mat.name_full].get("uv_repeat"):
                     # One tile per repeat preserves texel density. Geometry carries the scale.
                     for mapping in nt.nodes:
                         if mapping.type == "MAPPING":

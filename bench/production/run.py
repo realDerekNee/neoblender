@@ -26,6 +26,12 @@ def main():
     p = argparse.ArgumentParser()
     p.add_argument("mode", choices=("cycles", "capture", "neo"))
     p.add_argument("scenes", nargs="+", choices=list(SCENES))
+    p.add_argument(
+        "--profile",
+        choices=["scene", "physical", "no-indirect", "no-glossy"],
+        default="scene",
+        help="use the scene controls or disable indirect clamping, glossy filtering or both",
+    )
     p.add_argument("--round", default="r1")
     p.add_argument("--height", type=int, default=180)
     p.add_argument("--passes", default="8,32,64,256r")
@@ -62,11 +68,34 @@ def main():
         help="override the Cycles sequence on probe runs",
     )
     p.add_argument("--fresh", action="store_true", help="bypass scene cache lookup on capture")
+    p.add_argument(
+        "--region",
+        nargs=4,
+        type=int,
+        metavar=("X", "Y", "WIDTH", "HEIGHT"),
+        help="Neo crop in full film coordinates, for diagnosis only",
+    )
+    p.add_argument(
+        "--adaptive", type=float, help="Neo candidate only, first convergence test after 16 samples"
+    )
     args = p.parse_args()
+    if args.adaptive is not None and (
+        args.mode != "neo"
+        or args.probe
+        or not 0 < args.adaptive <= 0.25
+        or not all(v.isdigit() and 16 < int(v) <= 64 for v in args.passes.split(","))
+    ):
+        p.error(
+            "use --adaptive on Neo denoised trials only, with 17 to 64 samples and threshold in (0, 0.25]"
+        )
+    if args.region and (args.mode != "neo" or min(args.region) < 0 or min(args.region[2:]) == 0):
+        p.error("use Neo and a non-empty region with non-negative coordinates")
     if (args.pattern != "scene" or args.no_lamp_mis or args.mute_light) and not (
         args.mode == "cycles" and args.probe
     ):
         p.error("--pattern, --mute-light and --no-lamp-mis require a Cycles probe")
+    if args.mode == "capture" and args.profile != "scene":
+        p.error("capture once with source values, select the transport profile on render")
     if args.smooth_falloff is not None and args.mode != "neo":
         p.error("--smooth-falloff requires Neo")
     if args.mode == "neo" and os.getenv("NB_STILL_PROBE") not in (
@@ -149,6 +178,8 @@ def main():
                 out=str(base),
                 tag=args.mode + "_" + band,
             )
+            if args.mode != "capture":
+                job["profile"] = args.profile
             if args.mode == "neo":
                 if "NB_STILL_PROBE" in os.environ:
                     if not args.probe:
@@ -170,6 +201,16 @@ def main():
                     runs=2,
                     ref=True,
                     seed=args.seed,
+                )
+            if args.adaptive is not None:
+                job.update(
+                    adaptive=args.adaptive, adaptive_min=12, core_pack=os.environ.get("NB_CORE_PACK", "auto")
+                )
+            if args.region:
+                job.update(
+                    region=args.region,
+                    film_height=args.height,
+                    tag="crop_" + "-".join(map(str, args.region)) + "_" + job["tag"],
                 )
             log = base / (job["tag"] + (f".p{part}" if args.parts > 1 else "") + ".log")
             if args.mode == "capture":
@@ -194,7 +235,7 @@ def main():
                 and (base / f"{job['tag']}.{part}.linear").exists()
             ):
                 prev = json.loads(log.with_suffix(".json").read_text())
-                if all(prev.get(k) == v for k, v in job.items()):
+                if all(prev.get(k) == v for k, v in job.items() if not (args.region and k == "height")):
                     print("resuming after", log, flush=True)
                     continue
             if args.mode == "neo":
@@ -205,7 +246,10 @@ def main():
                     os.environ["NB_DUMP_AOV"] = str(base / "sample")
                 else:
                     os.environ.pop("NB_DUMP_AOV", None)
-                os.environ["NB_ADAPTIVE"] = "0" if ref or args.probe or args.height > 540 else "0.01"
+                if args.adaptive is not None:
+                    os.environ.update(NB_ADAPTIVE=str(args.adaptive), NB_ADAPTIVE_MIN="12")
+                else:
+                    os.environ["NB_ADAPTIVE"] = "0" if ref or args.probe or args.height > 540 else "0.01"
             else:
                 cmd = [
                     BLENDER,
@@ -239,6 +283,8 @@ def main():
                 raise RuntimeError(str(log))
             print(rows[0], flush=True)
             if args.mode != "capture":
+                if rows[0].get("applied_profile") != job["profile"]:
+                    raise RuntimeError("missing or mismatched profile, rebuild the benchmark")
                 seeds = [job["seed"] + i if ref else job["seed"] for i in range(job["runs"] * job["chunks"])]
                 if args.probe:
                     seeds = [args.seed, args.seed + 41]

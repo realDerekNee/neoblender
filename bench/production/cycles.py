@@ -25,6 +25,19 @@ if hasattr(prefs, "metalrt"):
     prefs.metalrt = "ON"
 c = sc.cycles
 c.device = "GPU"
+
+
+def transport():
+    return [c.sample_clamp_direct, c.sample_clamp_indirect, c.blur_glossy]
+
+
+original = transport()
+profile = job["profile"]
+if profile in ("physical", "no-indirect"):
+    c.sample_clamp_indirect = 0
+if profile in ("physical", "no-glossy"):
+    c.blur_glossy = 0
+effective = transport()
 r.use_persistent_data = True
 r.image_settings.file_format = "PNG"
 r.image_settings.color_mode = "RGB"
@@ -129,6 +142,8 @@ for i in range(job["runs"] * chunks):
     if bpy.ops.render.render() != {"FINISHED"}:
         raise RuntimeError("Cycles did not finish")
     times.append((time.perf_counter() - start) * 1000)
+    if effective != transport():
+        raise RuntimeError("scene overrode clamp or glossy settings")
     if c.seed != seeds[-1] or c.samples != job["spp"] or c.use_denoising == job["ref"]:
         raise RuntimeError("scene overrode benchmark settings")
     if probe:
@@ -205,6 +220,9 @@ print(
     + json.dumps(
         dict(
             device=devices,
+            applied_profile=profile,
+            source_controls=original,
+            controls=effective,
             seeds=seeds,
             ms=times,
             blender=bpy.app.version_string,

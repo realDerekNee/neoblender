@@ -119,6 +119,35 @@ def independent_mse(im, a, b):
     return float(np.mean((x - a) * (x - b), dtype=np.float64))
 
 
+def check_transport(record, expected=None):
+    """Legacy references predate profiles. Only the source setting can use them."""
+    profile = record.get("profile", "scene")
+    if record.get("region"):
+        raise ValueError("a diagnostic crop cannot enter the full-frame gate")
+    if "profile" not in record and "controls" not in record:
+        if expected and expected[0] != "scene":
+            raise ValueError("legacy source reference cannot score a modified setting")
+        return expected or ("scene", None)
+    if profile != record.get("applied_profile") or profile not in (
+        "scene",
+        "physical",
+        "no-indirect",
+        "no-glossy",
+    ):
+        raise ValueError("transport profile not applied")
+    direct, indirect, glossy = record["source_controls"]
+    controls = [
+        direct,
+        0 if profile in ("physical", "no-indirect") else indirect,
+        0 if profile in ("physical", "no-glossy") else glossy,
+    ]
+    if record["controls"] != controls or not np.isfinite(controls).all():
+        raise ValueError("effective clamp or filter differs from request")
+    if expected and (profile != expected[0] or expected[1] is not None and controls != expected[1]):
+        raise ValueError("mixed transport settings in score")
+    return profile, controls
+
+
 def score(tag, ref, dest, split_check=False, scenes=None):
     dest.mkdir(exist_ok=True, parents=True)
     records, panels, comparisons = [], [], []
@@ -129,14 +158,18 @@ def score(tag, ref, dest, split_check=False, scenes=None):
         cycles = root / tag if (root / tag / "cycles_32.json").exists() else root / "r1"
         homes = {"cycles": cycles, "neo": root / tag}
         seeds = {}
+        sampling = {}
+        transport = None
         for e, folder in homes.items():
             evidence = read(folder / f"{e}_{ref}r.json")
+            transport = check_transport(evidence, transport)
             if (
                 not evidence["ref"]
                 or evidence["spp"] * evidence.get("chunks", 1) != ref
                 or evidence.get("denoise", False)
             ):
                 raise ValueError(f"invalid reference in {folder}")
+            sampling[e] = evidence.get("light_sampling", "auto")
             seeds[e] = set(evidence.get("seeds", [evidence["seed"]]))
             if "seeds" in evidence and (
                 len(seeds[e]) != evidence["chunks"] or len(evidence["seeds"]) != len(seeds[e])
@@ -160,6 +193,9 @@ def score(tag, ref, dest, split_check=False, scenes=None):
                 data = read(file)
                 if data["ref"] or len(data["ms"]) < 3:
                     continue
+                transport = check_transport(data, transport)
+                if data.get("light_sampling", "auto") != sampling[e]:
+                    raise ValueError(f"candidate and reference use different light proposals: {file}")
                 img = Image.open(file.with_suffix(".png"))
                 if data["height"] != refs[e].height or img.size != refs[e].size or data["seed"] in seeds[e]:
                     raise ValueError(file)
@@ -189,6 +225,11 @@ def score(tag, ref, dest, split_check=False, scenes=None):
                     spp=spp,
                     ref_spp=ref,
                     seed=data["seed"],
+                    profile=transport[0],
+                    controls=data.get("controls", ""),
+                    light_sampling=data.get("light_sampling", ""),
+                    adaptive=data.get("adaptive", ""),
+                    core_pack=data.get("core_pack", ""),
                     first_ms=data["ms"][0],
                     file_to_png_ms=data.get("file_to_png_ms", ""),
                     warm_ms=m,

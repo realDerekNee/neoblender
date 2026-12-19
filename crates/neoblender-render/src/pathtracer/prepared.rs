@@ -362,6 +362,25 @@ impl<'a> PreparedMetalStill<'a> {
         Ok(self)
     }
 
+    /// Principled Specular IOR Level driven by Layer Weight Fresnel times a scalar.
+    pub fn with_layer_fresnel(mut self, layers: &std::collections::BTreeMap<String, [f32; 2]>) -> Result<Self, String> {
+        self.buffers.fresnel.clear();
+        for (i, mi) in self.ctx.mats.iter().enumerate() {
+            if let Some(&[blend, gain]) = layers.get(&mi.m.name) {
+                if mi.has_proc
+                    || mi.m.transmission > 0.
+                    || !(0.0..1.0).contains(&blend)
+                    || !gain.is_finite()
+                    || gain <= 0.
+                {
+                    return Err(format!("invalid layer Fresnel on {}", mi.m.name));
+                }
+                self.buffers.fresnel.push((i, [blend, gain]));
+            }
+        }
+        Ok(self)
+    }
+
     /// Evaluate a spatial field at the actual intersection, including on meshes with no UVs.
     pub fn with_voronoi(mut self, fields: &std::collections::BTreeMap<String, VoronoiSurface>) -> Result<Self, String> {
         self.buffers.voronoi.clear();
@@ -401,6 +420,26 @@ impl<'a> PreparedMetalStill<'a> {
             }
         }
         self
+    }
+
+    /// Recover the inclination of unresolved displacement at its original
+    /// UV density. Never replace a resolved, directional tangent-space map.
+    pub fn with_sheen_slopes(
+        mut self,
+        slopes: &std::collections::BTreeMap<String, neoblender_ir::ImageMap>,
+    ) -> Result<Self, String> {
+        for (i, cosine) in &mut self.buffers.filtered {
+            let name = &self.ctx.mats[*i].m.name;
+            if let Some(map) = slopes.get(name) {
+                let normal = crate::textures::LoadedMap::load(map)
+                    .ok_or_else(|| format!("missing slope distribution on {name}"))?;
+                let [x, y, z] = normal.normal_moment();
+                if z < 0.5 && x * x + y * y < 0.01 {
+                    *cosine = z.clamp(0., 1.);
+                }
+            }
+        }
+        Ok(self)
     }
 
     /// Plain Blender Glossy has a constant tint at grazing angles.
@@ -503,6 +542,18 @@ impl<'a> PreparedMetalStill<'a> {
     }
 
     pub fn render(&mut self, samples: u32, seed: u64, denoise: bool) -> Result<(ImageBuffer, PathTraceStats), String> {
+        self.render_region(samples, seed, denoise, None)
+    }
+
+    /// Reuse the film coordinates and camera of a full render. The result
+    /// contains only the selected pixels. Denoisers see the region's edges.
+    pub fn render_region(
+        &mut self,
+        samples: u32,
+        seed: u64,
+        denoise: bool,
+        region: Option<PixelRect>,
+    ) -> Result<(ImageBuffer, PathTraceStats), String> {
         let start = Instant::now();
         let opts = PathTraceOptions {
             samples,
@@ -510,7 +561,7 @@ impl<'a> PreparedMetalStill<'a> {
             denoise,
             ..self.opts.clone()
         };
-        let win = Window::full(opts.width.max(1), opts.height.max(1));
+        let win = Window::new(opts.width.max(1), opts.height.max(1), region);
         let spp = samples.max(1);
         let denoise = denoise && win.w >= 4 && win.h >= 4 && !denoise_disabled_by_env();
         // The preview network tends to erase detail on paths that travel
@@ -634,6 +685,18 @@ mod tests {
         let regular = crate::render_pathtrace_gpu_only(&scene, &ev, &opts).unwrap().0;
         let red = front.render(2, opts.seed, false).unwrap().0;
         assert_eq!(red.rgba, regular.rgba);
+        let rect = PixelRect { x: 3, y: 5, w: 7, h: 4 };
+        let crop = front.render_region(2, opts.seed, false, Some(rect)).unwrap().0;
+        assert_eq!(crop.rgba.len(), 4 * 7 * 4);
+        for (row, actual) in crop.rgba.chunks_exact(7 * 4).enumerate() {
+            let start = ((5 + row) * 16 + 3) * 4;
+            assert_eq!(actual, &red.rgba[start..start + 7 * 4]);
+        }
+        let invalid = std::collections::BTreeMap::from([("red".into(), [1., 2.])]);
+        assert!(PreparedMetalStill::new(&scene, &ev, &opts, [0.; 2], 0., &[])
+            .unwrap()
+            .with_layer_fresnel(&invalid)
+            .is_err());
         assert!(red.rgba[0] > 100 && red.rgba[1] < 5);
         // A top layer attenuates emission even with zero environment.
         // With zero weight, the original textured frame must be recovered.
