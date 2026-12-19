@@ -937,6 +937,68 @@ def _build_capture_compositor(scene, env):
     out=nodes.new("NodeGroupOutput");links.new(image,out.inputs["Image"])
 
 
+def _local_volume(scene, env, box):
+    """Compile the bounded density field as a Cycles volume, without a surface."""
+    # Build a unit cube directly, avoiding selection/active-object side effects.
+    mesh = bpy.data.meshes.new("Fog domain")
+    verts = [(x, y, z) for z in (-1, 1) for y in (-1, 1) for x in (-1, 1)]
+    mesh.from_pydata(verts, [], [(0, 2, 3, 1), (4, 5, 7, 6), (0, 1, 5, 4),
+                                (2, 6, 7, 3), (1, 3, 7, 5), (0, 4, 6, 2)])
+    obj = bpy.data.objects.new("Fog domain", mesh)
+    scene.collection.objects.link(obj)
+    obj.location = box["center"]
+    obj.scale = [x * 0.5 for x in box["size"]]
+    obj.display_type = 'WIRE'
+    mat = bpy.data.materials.new("Fog medium")
+    mesh.materials.append(mat)
+    tree = _ensure_node_tree(mat)
+    nodes = tree.nodes
+    nodes.clear()
+    vol = nodes.new("ShaderNodeVolumeScatter")
+    vol.inputs["Color"].default_value = _rgba(env.get("fog_color", [0.85, 0.90, 0.96]))
+    vol.inputs["Anisotropy"].default_value = env.get("fog_anisotropy", 0)
+    density = env["fog_density"]
+    vol.inputs["Density"].default_value = density
+    out = nodes.new("ShaderNodeOutputMaterial")
+    tree.links.new(vol.outputs["Volume"], out.inputs["Volume"])
+    freq = box["smoke_scale"]
+    if freq <= 0:
+        return
+
+    def op(kind, a, b=None, *, vector=False, clamp=False):
+        node = nodes.new("ShaderNodeVectorMath" if vector else "ShaderNodeMath")
+        node.operation = kind
+        if clamp:
+            node.use_clamp = True
+        for i, value in enumerate((a, b)):
+            if isinstance(value, bpy.types.NodeSocket):
+                tree.links.new(value, node.inputs[i])
+            elif value is not None:
+                node.inputs[i].default_value = value
+        return node.outputs["Value"] if kind == "DOT_PRODUCT" else node.outputs[0]
+
+    offset = op("SUBTRACT", nodes.new("ShaderNodeNewGeometry").outputs["Position"], box["center"], vector=True)
+    q = op("MULTIPLY", offset, (freq,)*3, vector=True)
+    phase = box["phase"]
+    wave = None
+    for axis, speed, warp in [((-5.1, 8.3, 6.4), 1, 0), ((4.7, 2.8, -4.3), -1, 0.48),
+                              ((2.2, -1.7, 3.6), 0.7, 0.68), ((-0.85, 1.4, 0.8), -0.6, 0.92),
+                              ((0.35, 0.32, 1.9), 1, 1.45)]:
+        arg = op("ADD", op("DOT_PRODUCT", q, axis, vector=True), speed * phase)
+        if wave is not None:
+            arg = op("ADD", arg, op("MULTIPLY", warp, wave))
+        wave = op("SINE", arg)
+    wave = op("MULTIPLY", 0.5, op("ADD", wave, 1))
+    size = op("MULTIPLY", offset, [2/x for x in box["size"]], vector=True)
+    split = nodes.new("ShaderNodeSeparateXYZ")
+    tree.links.new(op("ABSOLUTE", size, vector=True), split.inputs[0])
+    x, y, z = split.outputs
+    dist = op("MAXIMUM", op("MAXIMUM", x, y), z)
+    edge = op("MULTIPLY", 3, op("SUBTRACT", 1, dist), clamp=True)
+    rho = op("MULTIPLY", op("MULTIPLY", wave, wave), op("MULTIPLY", density, edge))
+    tree.links.new(rho, vol.inputs["Density"])
+
+
 def _build_environment(scene: bpy.types.Scene, env: Dict[str, Any]) -> None:
     world = scene.world
     if world is None:
@@ -979,7 +1041,9 @@ def _build_environment(scene: bpy.types.Scene, env: Dict[str, Any]) -> None:
 
     # Homogeneous world volume scattering (matches NeoBlender's volumetric path tracer)
     fog_density = float(env.get("fog_density", 0.0))
-    if fog_density > 0.0:
+    if fog_density > 0.0 and env.get("fog_box"):
+        _local_volume(scene, env, env["fog_box"])
+    elif fog_density > 0.0:
         vol = nodes.new("ShaderNodeVolumeScatter")
         vol.location = (260, -180)
         fog_color = env.get("fog_color", [0.85, 0.90, 0.96])

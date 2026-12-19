@@ -655,6 +655,16 @@ fn default_fog_color() -> [f32; 3] {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct FogBox {
+    /// World-space, axis-aligned, full extents in scene units.
+    pub center: [f32; 3],
+    pub size: [f32; 3],
+    /// Zero gives constant density. Positive frequencies enable drifting smoke.
+    pub smoke_scale: f32,
+    pub phase: f32,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Environment {
     pub preset: EnvPreset,
     pub strength: f32,
@@ -678,10 +688,13 @@ pub struct Environment {
     pub raster_lighting: Option<RasterLighting>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub bloom: Option<BloomSettings>,
-    /// Homogeneous world scattering volume density (0.0 disables volumetrics).
+    /// Without a box, fog fills the world as before.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fog_box: Option<FogBox>,
+    /// Peak scattering density (0.0 disables volumetrics).
     #[serde(default)]
     pub fog_density: f32,
-    /// Single-scatter albedo of the world volume (Cycles Volume Scatter `Color`).
+    /// RGB scattering coefficient multiplier (Cycles Volume Scatter `Color`).
     #[serde(default = "default_fog_color")]
     pub fog_color: [f32; 3],
     /// Henyey-Greenstein phase anisotropy in [-0.95, 0.95] (0 = isotropic, >0 = forward god-rays).
@@ -814,6 +827,7 @@ impl Default for Environment {
             raster_fog: None,
             raster_lighting: None,
             bloom: None,
+            fog_box: None,
             fog_density: 0.0,
             fog_color: default_fog_color(),
             fog_anisotropy: 0.0,

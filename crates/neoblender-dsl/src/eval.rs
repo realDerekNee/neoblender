@@ -2288,7 +2288,43 @@ impl SceneSession {
                 let fog_anisotropy =
                     (a.f64_or(99, "fog_anisotropy", a.f64_or(99, "anisotropy", 0.0)?)? as f32).clamp(-0.95, 0.95);
                 let (sky, haze) = self.env_sky_and_haze(&a, preset, hdri_path.is_some())?;
+                let fog_box = if let Some(v) = a.kw.get("fog_size") {
+                    let size = v.as_vec3("fog_size")?.map(|v| v as f32);
+                    let center =
+                        a.kw.get("fog_center")
+                            .map(|v| v.as_vec3("fog_center"))
+                            .transpose()?
+                            .unwrap_or_default()
+                            .map(|v| v as f32);
+                    let smoke_scale = a.f64_or(99, "smoke_scale", 0.0)? as f32;
+                    let phase = a.f64_or(99, "smoke_phase", 0.0)? as f32;
+                    if !size.iter().all(|&v| v.is_finite() && v > 0.0)
+                        || !center.iter().all(|v| v.is_finite())
+                        || !phase.is_finite()
+                        || !smoke_scale.is_finite()
+                        || smoke_scale < 0.0
+                        || !fog_density.is_finite()
+                        || fog_density < 0.0
+                    {
+                        return Err("env: local fog needs positive fog_size, finite parameters and nonnegative fog and smoke_scale".into());
+                    }
+                    (fog_density > 0.).then_some(FogBox {
+                        center,
+                        size,
+                        smoke_scale,
+                        phase,
+                    })
+                } else {
+                    if ["fog_center", "smoke_scale", "smoke_phase"]
+                        .iter()
+                        .any(|k| a.kw.contains_key(*k))
+                    {
+                        return Err("env: local fog needs fog_size=(width,depth,height)".into());
+                    }
+                    None
+                };
                 self.scene.environment = Environment {
+                    fog_box,
                     preset,
                     strength,
                     bg_color,

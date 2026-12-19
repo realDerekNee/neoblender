@@ -61,6 +61,7 @@ struct Params {
     // frame's pass size); 0 = the whole pass at once.
     uint sample_group, pad_g0, group_count, precise_hit;
     float4 glass_guide;
+    float4 fog_center, fog_extent; // w = smoke frequency, phase respectively
 };
 
 // Frame pixel of buffer pixel `p`, and the frame size the camera spans (see Params).
@@ -2288,6 +2289,47 @@ inline void path_init(thread PathState &st, float3 o, float3 d) {
     st.camera_ray = true; st.terminate_next = false; st.aov_open = true;
 }
 
+// World, or one axis-aligned local volume. x == 0 denotes the legacy world.
+inline bool local_fog(constant Params &P) { return P.fog_extent.x > 0.f; }
+inline float2 fog_segment(constant Params &P, float3 o, float3 d, float end) {
+    float3 q = P.fog_center.xyz - o, r = P.fog_extent.xyz;
+    bool3 parallel = abs(d) < 1e-12f;
+    if (any(parallel & (abs(q) > r))) return float2(0.f);
+    float3 inv = 1.f / select(d, float3(1.f), parallel);
+    float3 a = (q-r)*inv, b = (q+r)*inv;
+    float3 lo = select(min(a,b), float3(0.f), parallel);
+    float3 hi = select(max(a,b), float3(end), parallel);
+    return float2(max(0.f, maxc(lo)), min(end, -maxc(-hi)));
+}
+
+inline float fog_field(constant Params &P, float3 p) {
+    if (P.fog_center.w <= 0.f) return 1.f;
+    float3 offset = p-P.fog_center.xyz;
+    float3 q = offset*P.fog_center.w;
+    float t = P.fog_extent.w;
+    float e = sin(dot(q,float3(-5.1f,8.3f,6.4f))+t);
+    float d = sin(dot(q,float3(4.7f,2.8f,-4.3f))-t+0.48f*e);
+    float c = sin(dot(q,float3(2.2f,-1.7f,3.6f))+0.7f*t+0.68f*d);
+    float a = sin(dot(q,float3(-0.85f,1.4f,0.8f))-0.6f*t+0.92f*c);
+    float wave = 0.5f+0.5f*sin(dot(q,float3(0.35f,0.32f,1.9f))+t+1.45f*a);
+    return wave*wave*saturate(3.f*(1.f-maxc(abs(offset)/P.fog_extent.xyz)));
+}
+
+inline float3 fog_tr(constant Params &P, float3 sigma, float3 o, float3 d, float end) {
+    if (!local_fog(P)) return isfinite(end) ? exp(-sigma*end) : float3(0.f);
+    float2 seg = fog_segment(P,o,d,end);
+    float depth = seg.y-seg.x;
+    if (depth <= 0.f) return float3(1.f);
+    if (P.fog_center.w > 0.f) {
+        float sum = 0.f;
+        float dt = depth*(1.f/16.f);
+        #pragma clang loop unroll(disable)
+        for (uint k=0u;k<16u;k++) sum += fog_field(P,o+d*(seg.x+(float(k)+0.5f)*dt));
+        depth = sum*dt;
+    }
+    return exp(-sigma*depth);
+}
+
 inline float vol_eq_pdf(float3 o, float3 d, float t_geo, float3 lp, float t) {
     float3 to_l = lp - o;
     float delta = dot(to_l, d);
@@ -2359,6 +2401,80 @@ inline bool sample_vol_distance(thread const Ctx &c, float3 o, float3 d, float t
     return true;
 }
 
+// A delta spot illuminates a single angular interval on a line. From the
+// emitter, the normalized direction to the line is e*cos(theta)+d*sin(theta).
+// Intersect A*cos(theta)+B*sin(theta) > cos_half before tracing the shadow.
+// Uniform theta cancels the inverse-square term. Keep the soft edge in le.
+inline bool volume_nee(thread const Ctx &c, float3 o, float3 d, float t_geo,
+                       float u0, float u1, float4 u, thread const Sampler &s, thread float3 &pv,
+                       thread float3 &weight, thread LightSample &ls) {
+    constant Params &P = *c.P;
+    if (P.n_sel == 0u || t_geo <= 0.0f) return false;
+    // Select the emitter first. Uniform selection gives every lamp support,
+    // including a tight spot with low integrated power. Keep the legacy
+    // point-dependent selector for mesh emitters, environment and large rigs.
+    bool paired = P.precise_hit != 0u && P.n_sel == P.n_lights && P.n_sel <= MAX_LOCAL_LIGHTS;
+    uint idx = min(uint(u.x * float(P.n_sel)), P.n_sel-1u);
+    float2 seg = local_fog(P) ? fog_segment(P,o,d,t_geo) : float2(0.f,t_geo);
+    if (seg.y <= seg.x) return false;
+    float t = 0.f, inv_pdf = 0.f;
+    if (paired && c.lights[idx].has_spot != 0u && c.lights[idx].a.w == 0.f) {
+        LightG l = c.lights[idx];
+        float3 q = l.a.xyz - o;
+        float delta = dot(q, d);
+        float3 perp = delta*d - q;
+        float r = length(perp);
+        if (r > 1e-5f && l.b.w > 0.f) {
+            float A = dot(l.b.xyz, perp) / r, B = dot(l.b.xyz, d);
+            float amp = sqrt(A*A + B*B);
+            if (amp <= l.b.w) return false;
+            float center = atan2(B,A);
+            float spread = acos(clamp(l.b.w/amp,0.f,1.f));
+            float lo = max(atan2(seg.x-delta,r), center-spread);
+            float hi = min(isfinite(seg.y) ? atan2(seg.y-delta,r) : 0.5f*PI_F, center+spread);
+            if (hi <= lo) return false;
+            float h = r*tan(mix(lo,hi,u1));
+            t = clamp(delta+h,seg.x,seg.y);
+            inv_pdf = (hi-lo)*(r*r+h*h)/r;
+        }
+    }
+    // Front half-space of a one-sided panel. Account for its finite size
+    // in the distance proposal only. sample_emitter evaluates the exact solid
+    // angle and visibility at the selected position.
+    if (paired && c.lights[idx].kind == 0u && !local_fog(P)) {
+        LightG l = c.lights[idx];
+        float3 q = l.a.xyz - o;
+        float delta = dot(q,d);
+        float3 perp = delta*d-q;
+        float r = sqrt(dot(perp,perp) + (l.a.w*l.a.w+l.b.w*l.b.w)/12.f);
+        float A = dot(l.d.xyz,perp)/r, B = dot(l.d.xyz,d);
+        float center = atan2(B,A);
+        float lo = max(atan2(-delta,r)-center, -0.5f*PI_F);
+        float hi = min((isfinite(t_geo) ? atan2(t_geo-delta,r) : 0.5f*PI_F)-center, 0.5f*PI_F);
+        // Projected area multiplies the angular density by cos(theta-center).
+        // The sine is its CDF up to normalization.
+        float a = sin(lo), b = sin(hi);
+        if (hi > lo && b-a > 1e-5f) {
+            float v = mix(a,b,u1);
+            float h = r*tan(center+asin(v));
+            t = clamp(delta+h,0.f,t_geo);
+            inv_pdf = (b-a)*(r*r+h*h)/(r*sqrt(max(1.f-v*v,1e-12f)));
+        }
+    }
+    if (inv_pdf <= 0.f && local_fog(P)) {
+        t = mix(seg.x,seg.y,u1);
+        inv_pdf = seg.y-seg.x;
+    }
+    if (inv_pdf > 0.f) {
+        float3 sigma = P.fog_color_density.xyz * P.fog_color_density.w;
+        float rho = local_fog(P) ? fog_field(P,o+d*t) : 1.f;
+        weight = sigma * fog_tr(P,sigma,o,d,t) * (rho*inv_pdf);
+    } else if (!sample_vol_distance(c,o,d,t_geo,u0,u1,t,weight)) return false;
+    pv = o + d*t;
+    if (paired) return sample_emitter(c,pv,u,idx,1.f/float(P.n_sel),ls);
+    return sample_light(c,pv,u,ls,float3(0.f),s,false,GuideLobe{float3(0.f),1.f,0.f});
+}
+
 inline void atomic_add_f32(device float *addr, float val) {
     if (val == 0.0f || !isfinite(val)) return;
     device atomic_uint *uaddr = (device atomic_uint *)addr;
@@ -2399,7 +2515,7 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
                     float w = st.mis_pdf > 0.0f ? power_heuristic(st.mis_pdf, lp) : 1.0f;
                     float3 clt = st.tp * l.le.xyz * w;
                     if (has_vol) {
-                        clt *= exp(-sigma_t * t);
+                        clt *= fog_tr(P,sigma_t,o,d,t);
                     }
                     accumulate(c, l.group, st.L, clt, int(st.bounce) - 1);
                     if (st.aov_open) {
@@ -2415,27 +2531,23 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
                 float u0 = next1(s);
                 float u1 = next1(s);
                 float4 u_light = next4(s, c.sobol);
-                float t_vol; float3 vol_w;
-                if (sample_vol_distance(c, o, d, t_geo, u0, u1, t_vol, vol_w)) {
-                    float3 pv = o + d * t_vol;
-                    LightSample ls;
-                    if (sample_light(c, pv, u_light, ls, float3(0.f), s,false,GuideLobe{float3(0.f),1.f,0.f})) {
-                        if (ls.pdf > 0.0f && isfinite(ls.dist) && !is_zero(ls.le)) {
-                            float3 tr_med = exp(-sigma_t * ls.dist);
-                            if (maxc(tr_med) > 1e-6f) {
-                                float tmax = ls.dist * (1.0f - 1e-4f);
-                                float vis = shadow_tr(accel, c, pv, pv, ls.dir, tmax, 0xffffffffu, MAX_TRANSPARENT-st.n_transp);
-                                if (vis > 0.0f) {
-                                    float ph = hg_phase(dot(d, ls.dir), P.fog_anisotropy);
-                                    accumulate(c, ls.group, st.L, st.tp * vol_w * tr_med * ls.le * (ph * vis / ls.pdf), int(st.bounce));
-                                }
+                float3 pv, vol_w; LightSample ls;
+                if (volume_nee(c,o,d,t_geo,u0,u1,u_light,s,pv,vol_w,ls)) {
+                    if (ls.pdf > 0.0f && (local_fog(P) || isfinite(ls.dist)) && !is_zero(ls.le)) {
+                        float3 tr_med = fog_tr(P,sigma_t,pv,ls.dir,ls.dist);
+                        if (maxc(tr_med) > 1e-6f) {
+                            float tmax = ls.dist * (1.0f - 1e-4f);
+                            float vis = shadow_tr(accel, c, pv, pv, ls.dir, tmax, 0xffffffffu, MAX_TRANSPARENT-st.n_transp);
+                            if (vis > 0.0f) {
+                                float ph = hg_phase(dot(d, ls.dir), P.fog_anisotropy);
+                                accumulate(c, ls.group, st.L, st.tp * vol_w * tr_med * ls.le * (ph * vis / ls.pdf), int(st.bounce));
                             }
                         }
                     }
                 }
             }
-            if (!isfinite(t_geo)) return false;
-            float3 tr_geo = exp(-sigma_t * t_geo);
+            if (!local_fog(P) && !isfinite(t_geo)) return false;
+            float3 tr_geo = fog_tr(P,sigma_t,o,d,t_geo);
             if (maxc(tr_geo) <= 1e-8f) return false;
             st.tp *= tr_geo;
         }
@@ -2569,7 +2681,7 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
                 if (!is_zero(fe.xyz)) {
                     float3 so = offset_ray(p, dot(ng, ls.dir) >= 0.0f ? ng : -ng);
                     float tmax = isfinite(ls.dist) ? ls.dist * (1.0f - 1e-4f) : INFINITY;
-                    float3 tr_med = has_vol ? (isfinite(ls.dist) ? exp(-sigma_t * ls.dist) : float3(0.0f)) : float3(1.0f);
+                    float3 tr_med = has_vol ? fog_tr(P,sigma_t,p,ls.dir,ls.dist) : float3(1.0f);
                     if (maxc(tr_med) > 1e-6f) {
                         float vis = shadow_tr(accel, c, p, so, ls.dir, tmax, h.tri, MAX_TRANSPARENT-st.n_transp);
                         if (vis > 0.0f) {
@@ -3917,7 +4029,7 @@ kernel void wf_shade(constant Params &P [[buffer(0)]],
                         float w = mis_pdf > 0.0f ? power_heuristic(mis_pdf, lp) : 1.0f;
                         float3 clt = tp * l.le.xyz * w;
                         if (has_vol) {
-                            clt *= exp(-sigma_t * t);
+                            clt *= fog_tr(P,sigma_t,o,d,t);
                         }
                         add_clamped(L_add, clt, int(bounce) - 1);
                         if (aov_open) {
@@ -3933,27 +4045,23 @@ kernel void wf_shade(constant Params &P [[buffer(0)]],
                     float u0 = next1(s);
                     float u1 = next1(s);
                     float4 u_light = next4(s, sobol_t);
-                    float t_vol; float3 vol_w;
-                    if (sample_vol_distance(c, o, d, t_geo, u0, u1, t_vol, vol_w)) {
-                        float3 pv = o + d * t_vol;
-                        LightSample ls;
-                        if (sample_light(c, pv, u_light, ls, float3(0.f), s,false,GuideLobe{float3(0.f),1.f,0.f})) {
-                            if (ls.pdf > 0.0f && isfinite(ls.dist) && !is_zero(ls.le)) {
-                                float3 tr_med = exp(-sigma_t * ls.dist);
-                                if (maxc(tr_med) > 1e-6f) {
-                                    float ph = hg_phase(dot(d, ls.dir), P.fog_anisotropy);
-                                    sh_vol.so_tmax = float4(pv, ls.dist * (1.0f - 1e-4f));
-                                    sh_vol.d_pid = float4(ls.dir, as_type<float>(pid));
-                                    sh_vol.c_bclamp = float4(tp * vol_w * tr_med * ls.le * (ph / ls.pdf), as_type<float>((bounce & 0xffu) | (n_transp << 8)));
-                                    sh_vol_p = float4(pv, as_type<float>(0xffffffffu));
-                                    emit_vol_shadow = true;
-                                }
+                    float3 pv, vol_w; LightSample ls;
+                    if (volume_nee(c,o,d,t_geo,u0,u1,u_light,s,pv,vol_w,ls)) {
+                        if (ls.pdf > 0.0f && (local_fog(P) || isfinite(ls.dist)) && !is_zero(ls.le)) {
+                            float3 tr_med = fog_tr(P,sigma_t,pv,ls.dir,ls.dist);
+                            if (maxc(tr_med) > 1e-6f) {
+                                float ph = hg_phase(dot(d, ls.dir), P.fog_anisotropy);
+                                sh_vol.so_tmax = float4(pv, ls.dist * (1.0f - 1e-4f));
+                                sh_vol.d_pid = float4(ls.dir, as_type<float>(pid));
+                                sh_vol.c_bclamp = float4(tp * vol_w * tr_med * ls.le * (ph / ls.pdf), as_type<float>((bounce & 0xffu) | (n_transp << 8)));
+                                sh_vol_p = float4(pv, as_type<float>(0xffffffffu));
+                                emit_vol_shadow = true;
                             }
                         }
                     }
                 }
-                if (!isfinite(t_geo)) break;
-                float3 tr_geo = exp(-sigma_t * t_geo);
+                if (!local_fog(P) && !isfinite(t_geo)) break;
+                float3 tr_geo = fog_tr(P,sigma_t,o,d,t_geo);
                 if (maxc(tr_geo) <= 1e-8f) break;
                 tp *= tr_geo;
             }
@@ -4090,7 +4198,7 @@ kernel void wf_shade(constant Params &P [[buffer(0)]],
                 if (ls.pdf > 0.0f && !is_zero(ls.le)) {
                     float4 fe = eval_closure(cl, wi, ls.dir);
                     if (!is_zero(fe.xyz)) {
-                        float3 tr_med = has_vol ? (isfinite(ls.dist) ? exp(-sigma_t * ls.dist) : float3(0.0f)) : float3(1.0f);
+                        float3 tr_med = has_vol ? fog_tr(P,sigma_t,p,ls.dir,ls.dist) : float3(1.0f);
                         if (maxc(tr_med) > 1e-6f) {
                             float w = ls.mis && !direct_only ? power_heuristic(ls.pdf, fe.w) : 1.0f;
                             float3 contrib = tp * tr_med * fe.xyz * ls.le * (w / ls.pdf);

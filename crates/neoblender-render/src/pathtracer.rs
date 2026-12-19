@@ -892,7 +892,10 @@ fn build_lights(scene: &Scene, tris: &[PackedTri], radius: f32, mats: &[MatInfo]
     // Cycles' eval admits refraction pairs no microfacet produces (eval_lobe): light sampling picks those up.
     let constant_world =
         scene.environment.preset == neoblender_ir::EnvPreset::Solid && scene.environment.hdri_path.is_none();
-    if !env.is_black() && scene.environment.fog_density <= 0.0 && !constant_world {
+    if !env.is_black()
+        && (scene.environment.fog_density <= 0.0 || scene.environment.fog_box.is_some())
+        && !constant_world
+    {
         env_entry = Some(powers.len());
         let irrad = env.power() * 0.25;
         powers.push(irrad * disk);
@@ -1809,6 +1812,7 @@ pub(crate) struct Ctx<'a> {
     pub(crate) raster_ambient: [f32; 3],
     pub(crate) raster_emission_visible: bool,
     pub(crate) raster_direct_rough: bool,
+    pub(crate) fog_box: Option<neoblender_ir::FogBox>,
     pub(crate) fog_density: f32,
     pub(crate) fog_color: [f32; 3],
     pub(crate) fog_anisotropy: f32,
@@ -2164,6 +2168,8 @@ fn glass_split_routes_first_interface_and_preserves_clamped_sum() {
     assert_eq!(px.guide_n, [0.0, 0.0, 1.0]);
 }
 
+mod volume;
+
 /// Evaluate equiangular sampling PDF on `[0, t_geo]` for a light centered at `lp`.
 #[inline]
 fn vol_eq_pdf(o: [f32; 3], d: [f32; 3], t_geo: f32, lp: [f32; 3], t: f32) -> f32 {
@@ -2192,6 +2198,13 @@ fn vol_eq_pdf(o: [f32; 3], d: [f32; 3], t_geo: f32, lp: [f32; 3], t: f32) -> f32
 #[inline]
 fn sample_vol_distance(ctx: &Ctx, o: [f32; 3], d: [f32; 3], t_geo: f32, u0: f32, u1: f32) -> Option<(f32, [f32; 3])> {
     let sigma_t = scale(ctx.fog_color, ctx.fog_density);
+    if let Some(b) = &ctx.fog_box {
+        let (near, far) = volume::segment(b, o, d, t_geo)?;
+        let t = near + u1 * (far - near);
+        let rho = volume::density(b, add(o, scale(d, t)));
+        let tr = volume::transmit(Some(b), sigma_t, o, d, t);
+        return Some((t, scale(mul(sigma_t, tr), rho * (far - near))));
+    }
     let d_guide = avg(sigma_t);
     if d_guide <= 1e-6 {
         return None;
@@ -2269,11 +2282,7 @@ fn sample_vol_distance(ctx: &Ctx, o: [f32; 3], d: [f32; 3], t_geo: f32, u0: f32,
     if !(pdf_t > 1e-12) {
         return None;
     }
-    let tr_v = [
-        (-sigma_t[0] * t).exp(),
-        (-sigma_t[1] * t).exp(),
-        (-sigma_t[2] * t).exp(),
-    ];
+    let tr_v = volume::transmit(None, sigma_t, o, d, t);
     Some((t, scale(mul(sigma_t, tr_v), 1.0 / pdf_t)))
 }
 
@@ -2669,6 +2678,7 @@ mod guide_tests {
                 raster_ambient: [0.; 3],
                 raster_emission_visible: false,
                 raster_direct_rough: false,
+                fog_box: None,
                 fog_density: 0.,
                 fog_color: [0.; 3],
                 fog_anisotropy: 0.,
@@ -2771,6 +2781,7 @@ mod guide_tests {
                 raster_ambient: [0.; 3],
                 raster_emission_visible: false,
                 raster_direct_rough: false,
+                fog_box: None,
                 fog_density: 0.0,
                 fog_color: [0.0; 3],
                 fog_anisotropy: 0.0,
@@ -2833,6 +2844,7 @@ fn trace_path<const SPLIT: bool>(
         // scattering (`volume_bounces = 0`) eliminates Bernoulli coin-flip noise and 1/r^2 spot singularities.
         let sigma_t = scale(ctx.fog_color, ctx.fog_density);
         let has_vol = maxc(sigma_t) > 1e-6;
+        let medium = ctx.fog_box.as_ref();
 
         // Area lights are invisible to camera rays but visible to every other ray type.
         if !camera_ray {
@@ -2852,11 +2864,7 @@ fn trace_path<const SPLIT: bool>(
                             };
                             let mut c_lt = scale(mul(tp, l.le), w);
                             if has_vol {
-                                let tr = [
-                                    (-sigma_t[0] * t).exp(),
-                                    (-sigma_t[1] * t).exp(),
-                                    (-sigma_t[2] * t).exp(),
-                                ];
+                                let tr = volume::transmit(medium, sigma_t, o, d, t);
                                 c_lt = mul(c_lt, tr);
                             }
                             add_path_contribution::<SPLIT>(&mut out, split.branch, split, c_lt, bounce as i32 - 1);
@@ -2879,12 +2887,8 @@ fn trace_path<const SPLIT: bool>(
                 if let Some((t_vol, vol_w)) = sample_vol_distance(ctx, o, d, t_geo, u0, u1) {
                     let pv = add(o, scale(d, t_vol));
                     if let Some(ls) = sample_light(&ctx.lights, &ctx.env, ctx.cpu_tris(), pv, u_light) {
-                        if ls.pdf > 0.0 && ls.dist.is_finite() && !is_zero(ls.le) {
-                            let tr_med = [
-                                (-sigma_t[0] * ls.dist).exp(),
-                                (-sigma_t[1] * ls.dist).exp(),
-                                (-sigma_t[2] * ls.dist).exp(),
-                            ];
+                        if ls.pdf > 0.0 && (medium.is_some() || ls.dist.is_finite()) && !is_zero(ls.le) {
+                            let tr_med = volume::transmit(medium, sigma_t, pv, ls.dir, ls.dist);
                             if maxc(tr_med) > 1e-6 {
                                 let tmax = ls.dist * (1.0 - 1e-4);
                                 let vis = shadow(
@@ -2909,14 +2913,10 @@ fn trace_path<const SPLIT: bool>(
                     }
                 }
             }
-            if !t_geo.is_finite() {
+            if medium.is_none() && !t_geo.is_finite() {
                 break;
             }
-            let tr_geo = [
-                (-sigma_t[0] * t_geo).exp(),
-                (-sigma_t[1] * t_geo).exp(),
-                (-sigma_t[2] * t_geo).exp(),
-            ];
+            let tr_geo = volume::transmit(medium, sigma_t, o, d, t_geo);
             if maxc(tr_geo) <= 1e-8 {
                 break;
             }
@@ -3203,15 +3203,7 @@ fn trace_path<const SPLIT: bool>(
                     // Start at `p` (un-offset): `bvh4::transmittance` skips `h.tri` and uses tmin=-1e-6 for
                     // transparent surfaces (catching coplanar glass resting on opaque geometry) and tmin=1e-5 for opaque.
                     let tr_med = if has_vol {
-                        if ls.dist.is_finite() {
-                            [
-                                (-sigma_t[0] * ls.dist).exp(),
-                                (-sigma_t[1] * ls.dist).exp(),
-                                (-sigma_t[2] * ls.dist).exp(),
-                            ]
-                        } else {
-                            [0.0; 3]
-                        }
+                        volume::transmit(medium, sigma_t, p, ls.dir, ls.dist)
                     } else {
                         [1.0; 3]
                     };
@@ -3490,6 +3482,7 @@ fn prepare_still(
             .raster_lighting
             .as_ref()
             .is_some_and(|r| r.direct_rough),
+        fog_box: scene.environment.fog_box.clone(),
         fog_density: scene.environment.fog_density.max(0.0),
         fog_color: scene.environment.fog_color,
         fog_anisotropy: scene.environment.fog_anisotropy.clamp(-0.95, 0.95),
@@ -3839,6 +3832,7 @@ impl Progressive {
                 .raster_lighting
                 .as_ref()
                 .is_some_and(|r| r.direct_rough),
+            fog_box: scene.environment.fog_box.clone(),
             fog_density: scene.environment.fog_density.max(0.0),
             fog_color: scene.environment.fog_color,
             fog_anisotropy: scene.environment.fog_anisotropy.clamp(-0.95, 0.95),
@@ -5262,6 +5256,7 @@ impl AnimSequenceRenderer {
                     .raster_lighting
                     .as_ref()
                     .is_some_and(|r| r.direct_rough),
+                fog_box: scene.environment.fog_box.clone(),
                 fog_density: scene.environment.fog_density.max(0.0),
                 fog_color: scene.environment.fog_color,
                 fog_anisotropy: scene.environment.fog_anisotropy.clamp(-0.95, 0.95),
@@ -5900,6 +5895,7 @@ fn anim_ctx<'a>(scene: &Scene, inc: &crate::bvh::IncrementalSceneTris, h: u32) -
             .raster_lighting
             .as_ref()
             .is_some_and(|r| r.direct_rough),
+        fog_box: scene.environment.fog_box.clone(),
         fog_density: scene.environment.fog_density.max(0.0),
         fog_color: scene.environment.fog_color,
         fog_anisotropy: scene.environment.fog_anisotropy.clamp(-0.95, 0.95),

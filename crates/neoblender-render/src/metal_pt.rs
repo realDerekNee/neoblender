@@ -449,6 +449,7 @@ struct Params {
     pad_g: [u32; 2],
     precise_hit: u32,
     glass_guide: [f32; 4],
+    fog_box: [[f32; 4]; 2],
 }
 
 // Prefer a large polished refractor. The sphere is a proposal, never a
@@ -696,11 +697,17 @@ struct MeshL {
     le: [f32; 4],
 }
 
-const _: () = assert!(std::mem::size_of::<Params>() == 384);
+const _: () = assert!(std::mem::size_of::<Params>() == 416);
 const _: () = assert!(std::mem::size_of::<TriG>() == 48);
 const _: () = assert!(std::mem::size_of::<MatG>() == 96);
 const _: () = assert!(std::mem::size_of::<LightG>() == 96);
 const _: () = assert!(std::mem::size_of::<MeshL>() == 32);
+
+fn fog_params(ctx: &Ctx) -> [[f32; 4]; 2] {
+    ctx.fog_box.as_ref().map_or([[0.; 4]; 2], |b| {
+        [v4(b.center, b.smoke_scale), v4(b.size.map(|s| 0.5 * s), b.phase)]
+    })
+}
 
 fn v4(a: [f32; 3], w: f32) -> [f32; 4] {
     [a[0], a[1], a[2], w]
@@ -2402,6 +2409,7 @@ fn render_attempt(
     let mut params = Params {
         precise_hit: u32::from(core),
         glass_guide,
+        fog_box: fog_params(ctx),
         width: w,
         height: h,
         win_x: win.x,
@@ -3723,6 +3731,7 @@ pub(crate) struct GpuAnimSession {
     max_bounce: u32,
     fog_color: [f32; 3],
     fog_density: f32,
+    fog_box: [[f32; 4]; 2],
     fog_anisotropy: f32,
     refit_count: u32,
     pending_as: Option<(Retained<ProtocolObject<dyn MTLCommandBuffer>>, bool)>,
@@ -4036,6 +4045,7 @@ impl GpuAnimSession {
             max_bounce: ctx.max_bounce,
             fog_color: ctx.fog_color,
             fog_density: ctx.fog_density,
+            fog_box: fog_params(ctx),
             fog_anisotropy: ctx.fog_anisotropy,
             refit_count: 0,
             pending_as: None,
@@ -4425,6 +4435,7 @@ impl GpuAnimSession {
             pad_g: [0; 2],
             precise_hit: u32::from(crate::renderer_core_enabled()),
             glass_guide: [0.; 4],
+            fog_box: self.fog_box,
         };
 
         let raster = self.raster_lighting.iter().any(|x| *x != 0.);
