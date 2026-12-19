@@ -325,6 +325,7 @@ impl Material {
         // photography practice). Made for `shot(...)` but usable anywhere.
         "anodized_aluminum",
         "space_black",
+        "space_gray_aluminum",
         "polished_aluminum",
         "stainless_steel",
         "satin_titanium",
@@ -567,6 +568,13 @@ impl Material {
                 base_color: [0.055, 0.056, 0.062],
                 metallic: 1.0,
                 roughness: 0.36,
+                ..base
+            },
+            // Space grey anodized aluminum, bead-blasted (watch and laptop cases): dark metal, soft broad highlights.
+            "space_gray_aluminum" => Self {
+                base_color: [0.30, 0.31, 0.33],
+                metallic: 1.0,
+                roughness: 0.48,
                 ..base
             },
             // Aluminum F0 (0.913, 0.922, 0.924).

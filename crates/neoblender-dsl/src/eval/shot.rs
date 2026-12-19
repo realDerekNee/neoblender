@@ -7,7 +7,7 @@ use neoblender_kernel::shot::{self, Backdrop, ShotFraming, ShotSpec};
 
 const ARGS: &[&str] = &[
     "preset", "subject", "angle", "lens", "fill", "backdrop", "color", "key", "side", "dof", "fstop", "cam", "id",
-    "look", "bloom", "exposure", "view", "aspect", "copies", "colors", "balance",
+    "look", "bloom", "exposure", "view", "aspect", "copies", "colors", "balance", "fan",
 ];
 
 impl SceneSession {
@@ -210,6 +210,10 @@ impl SceneSession {
             }
             Some(v) => vec![v.as_color("colors")?],
         };
+        let fan_deg = a.f64_or(99, "fan", 0.0)?;
+        if !(-45.0..=45.0).contains(&fan_deg) {
+            return Err(format!("shot: fan={fan_deg}: degrees each copy turns more than the one before, -45..45"));
+        }
         let balance = match a.kw.get("balance") {
             None => None,
             Some(v) => {
@@ -238,6 +242,7 @@ impl SceneSession {
             framing,
             copies: copies as u32,
             colors,
+            fan_deg,
             balance,
             capture: self.shot_capture,
         };
@@ -314,6 +319,7 @@ impl SceneSession {
         let back = neoblender_ir::Vec3::new(-az.sin(), az.cos(), 0.0);
         let sb = shot::subject_box(&self.scene, ev, &spec.subject)?;
         let ext = sb.max - sb.min;
+        let centre = sb.center();
         let width = (ext.x * right.x).abs() + (ext.y * right.y).abs();
         // Overlapping row: each copy a little to the right and behind the one before (as product line-ups are shot).
         let pitch = width * 0.55;
@@ -441,6 +447,17 @@ impl SceneSession {
                     }
                 }
                 if c.parent.as_ref().is_none_or(|p| !p.ends_with(&format!("__shot{k}"))) {
+                    // Fanned: the copy turns about the vertical axis through the subject's centre (moved with it),
+                    // composed on the part's own transform (parts carry z-only or no rotation).
+                    let turn = spec.fan_deg * k as f64;
+                    let tr = &mut c.transform;
+                    if turn != 0.0 && tr.rotation_deg[0] == 0.0 && tr.rotation_deg[1] == 0.0 {
+                        let (sn, cs) = turn.to_radians().sin_cos();
+                        let (dx, dy) = (tr.translation[0] - centre.x, tr.translation[1] - centre.y);
+                        tr.translation[0] = centre.x + cs * dx - sn * dy;
+                        tr.translation[1] = centre.y + sn * dx + cs * dy;
+                        tr.rotation_deg[2] += turn;
+                    }
                     let t = &mut c.transform.translation;
                     t[0] += offset.x;
                     t[1] += offset.y;

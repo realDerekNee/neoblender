@@ -512,6 +512,9 @@ pub struct ShotSpec {
     /// `copies=`: the subject repeated side by side (a product line-up), `colors=` for each copy's main material.
     pub copies: u32,
     pub colors: Vec<[f32; 3]>,
+    /// `fan=`: degrees each copy turns about its own vertical axis more than the one before (a fanned row whose side
+    /// frames catch the light); 0 = all parallel.
+    pub fan_deg: f64,
     /// `balance=`: a light balance over the preset's lights (`None` = the preset's own).
     pub balance: Option<&'static LightBalance>,
     /// Every light on at its preset power, dormant ones included and `balance=` ignored: the capture a light sheet

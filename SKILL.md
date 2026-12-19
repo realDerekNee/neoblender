@@ -33,8 +33,8 @@ neoblender eval out/shot.nb --pathtrace out/final.png --quality final -W 1920 -H
    `as_lit`, `low_key` (side-lit, mostly black), `edges` (rim-lit outline), `top` (falls off top to
    bottom), `warm`, `cool`. Keep one by adding `balance="top"` to the shot.
 2. Presets: `hero_dark` (black, glossy floor, gradients, edge strips), `closeup` (product-page close-up on
-   black: long lens, fills the frame, runs out at the bottom; frame on the body, e.g. a watch case, let
-   straps run out of frame, and keep its fill unless the face itself gets cut),
+   black: long lens, the body overfills the frame and is cut at the bottom on purpose, as product pages
+   do; frame on the body, e.g. a watch case; do not lower its fill to show the whole product),
    `hero_light` (white sweep, soft contact shadow; pale subjects get a light grey sweep), `packshot`
    (catalogue: pure white, one clean directional shadow), `float_light` (floating over its shadow),
    `glass_dark` (glass and liquids: black velvet, edges drawn white, liquid backlit), `lineup`
@@ -45,7 +45,8 @@ neoblender eval out/shot.nb --pathtrace out/final.png --quality final -W 1920 -H
    frame; above 1 crops the bottom), `aspect="4:5"`, `lens=`, `side="left"`, `key=` (stops),
    `color=` (backdrop), `backdrop="cyc"|"floor"|"none"`, `fstop=`, `look="cinema"|"none"`, `view=`,
    `exposure=`, `cam="mine"`, `subject=[a, b]`, `balance=` (see `--lights`).
-4. Studio materials (measured metals): `anodized_aluminum`, `space_black`, `polished_aluminum`,
+4. Studio materials (measured metals): `anodized_aluminum`, `space_gray_aluminum` (matte, bead-blasted),
+   `space_black`, `polished_aluminum`,
    `stainless_steel`, `satin_titanium`, `polished_gold`, `rose_gold`, `polished_silver`, `sapphire`,
    `optical_glass`, `matte_glass` (etched phone back, opaque), `opal_glass` (frosted white bottle),
    `black_glass` (screen, piano black), `white_ceramic`, `soft_touch`, `gloss_plastic`, `silicone`,
@@ -58,10 +59,12 @@ neoblender eval out/shot.nb --pathtrace out/final.png --quality final -W 1920 -H
    - Label: a 0.15 mm tube just outside the bottle (`revolve` a thin rectangle) `| material("paper",
      color=#fff, roughness=0.6, image="label.svg")`; art as wide as the circumference, centred.
    - Knurled crown, ribbed cap: a dark core (`space_black`) with 36 ribs standing 0.2 mm proud
-     `| array_radial(36, axis="x")` in `stainless_steel`: the dark gaps make the knurl read.
+     `| array_radial(36, axis="x")` in `stainless_steel`; the end face matte (the case metal), never a
+     polished disc.
    - Premium reads thin: glass nearly to the body's edge (a lip of 0.5 mm at most, then the rounded
-     side), screen art edge to edge (black border under 1 mm), every edge bevelled; a strap starts
-     1 mm inside its slot at the body's full width. Thick rims and gaps read as a toy.
+     side), screen art edge to edge (black border under 1 mm), every edge bevelled. A watch strap
+     enters the case: its ends sit 1 mm inside the case's top and bottom faces, nearly the case's
+     width, flush with the back. Thick rims, gaps and straps behind the case read as a toy.
 5. GPU: `details.device` in the JSON must be `metal`; `cpu` means a sandbox blocked Metal (Codex's
    workspace-write does: ~1 min per final, not ~3 s). Run renders outside it: escalated permission in
    Codex, or start Codex with `--sandbox danger-full-access`. The daemon refuses sandboxed callers.
@@ -232,7 +235,7 @@ For delivery, pass `--require-expect` to native CLI `eval` or `require_expect: t
 
 ### Primitives
 `box(w, d, h)` · `cube(s)` · `cyl(r, h, segs=32)` · `cone(r1, r2, h, segs=32)` · `prism(sides, r, h)` · `sphere(r, segs=32)` · `torus(major, minor, segs=32, minor_segs=16)` · `capsule(r, h)` · `plane(w, d)` · `extrude(pts=[(x,y),...], h=1)` · `revolve(profile=[(r,z),...], segs=36)` · `tube(path=[(x,y,z),...], r=0.1, segs=16)` · `loft(rings=[[...],...])` · `load("asset.glb"|"asset.gltf"|"a.obj"|"a.stl")`
-- `load()` keeps glTF materials and textures (PNG/JPEG; base color, metallic-roughness, normal, emissive, alpha, `KHR_texture_transform`, `TEXCOORD_1`, transmission/IOR/clearcoat/volume). Materials are named `<file>/<material>` (reuse or tweak them: `mat("DamagedHelmet/Material_MR", roughness=0.3)`); `| mat(...)` replaces them. A multi-material asset becomes one object per part: `x` plus children `x_<part>` that follow `x` (move, animate, `hide(x)`). What was not imported (WebP/KTX2 textures, skins, animations, vertex colors, unknown extensions) is listed in `warnings`; Draco/meshopt-compressed files are an error (re-export uncompressed).
+- `load()` keeps glTF materials and PNG/JPEG textures (PBR maps, `KHR_texture_transform`, `TEXCOORD_1`, transmission/IOR/clearcoat/volume), named `<file>/<material>` (tweak: `mat("DamagedHelmet/Material_MR", roughness=0.3)`; `| mat(...)` replaces). A multi-material asset becomes `x` plus children `x_<part>` that follow `x`. What was not imported (WebP/KTX2, skins, animations, vertex colors) is listed in `warnings`; Draco/meshopt files are an error.
 - Primitives are centered on the origin (z from -h/2 to h/2, `extrude` too), except `revolve`, which keeps the profile's z. Add `| ground()` to stand them on z=0.
 - `from_pos=`/`to_pos=` place an object's bottom-center (the summary's `pos` is its box center): after `| ground() | move(1,0,0)` it sits at (1,0,0).
 
