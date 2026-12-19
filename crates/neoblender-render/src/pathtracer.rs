@@ -4813,6 +4813,47 @@ pub struct AnimSequenceRenderer {
     pub stats: AnimRenderStats,
 }
 
+/// Contiguous samples may share an update only when the whole exposure is
+/// frozen. In particular a stationary camera does not imply a static caster.
+#[cfg(target_os = "macos")]
+fn uniform_shutter(samples: u32, frames: &[EvaluatedFrame], next: Option<&EvaluatedFrame>, width: u32) -> u32 {
+    if !(2..=16).contains(&width) || samples < 3 || frames.len() != samples as usize || next.is_some() {
+        return 1;
+    }
+    let first = &frames[0];
+    if !frames[1..].iter().all(|f| {
+        f.frame == first.frame
+            && f.camera_pos == first.camera_pos
+            && f.camera_target == first.camera_target
+            && f.object_world == first.object_world
+            && f.object_aabb == first.object_aabb
+            && f.scene_aabb == first.scene_aabb
+            && f.bone_world == first.bone_world
+    }) {
+        return 1;
+    }
+    width
+}
+
+#[cfg(all(target_os = "macos", test))]
+mod uniform_shutter_tests {
+    use super::*;
+    #[test]
+    fn only_identical_shutter_poses_can_be_coalesced() {
+        let mut frames = vec![EvaluatedFrame::default(); 8];
+        assert_eq!(uniform_shutter(8, &frames, None, 4), 4);
+        assert_eq!(uniform_shutter(8, &frames, Some(&frames[0]), 4), 1);
+        assert_eq!(uniform_shutter(16, &frames, None, 4), 1);
+        frames[6].camera_pos[0] = 0.001;
+        assert_eq!(uniform_shutter(8, &frames, None, 4), 1);
+        frames[6] = frames[0].clone();
+        frames[4]
+            .object_world
+            .insert("caster".to_string(), neoblender_ir::Mat4::IDENTITY);
+        assert_eq!(uniform_shutter(8, &frames, None, 4), 1);
+    }
+}
+
 impl AnimSequenceRenderer {
     pub fn new(
         scene: &Scene,
@@ -5177,10 +5218,32 @@ impl AnimSequenceRenderer {
 
             if shutter_subframes.len() >= 2 && self.samples >= 2 {
                 // Multi-substep incremental object + continuous camera shutter motion blur!
+                let width = neoblender_ir::envvar::var("ANIM_ORDERED_PACKET")
+                    .ok()
+                    .and_then(|s| s.parse().ok())
+                    .unwrap_or(1);
+                let packet = if width > 1 && gpu.packet_program().is_some() {
+                    uniform_shutter(self.samples, shutter_subframes, next_frame_for_cam_blur, width)
+                } else {
+                    1
+                };
+                if width > 1 {
+                    eprintln!("ordered_packet {packet} mask {}", gpu.packet_program().unwrap_or(0));
+                }
                 let shutter = crate::metal_pt::trace_shutter(
                     self.samples,
                     shutter_subframes.len(),
                     |sub_i, s_cursor, s_cnt, is_last| {
+                        // Keep the last step separate: it has no camera interpolation.
+                        // trace_shutter retains the original restart boundary and ordinal.
+                        if packet > 1 && !is_last && s_cursor % packet != 0 {
+                            return Ok(None);
+                        }
+                        let s_cnt = if packet > 1 && !is_last {
+                            packet.min(self.samples - 1 - s_cursor)
+                        } else {
+                            s_cnt
+                        };
                         let sf0 = &shutter_subframes[sub_i];
                         let sf1 = shutter_subframes.get(sub_i + 1).or(next_frame_for_cam_blur);
 
@@ -5210,6 +5273,7 @@ impl AnimSequenceRenderer {
                             is_last,
                             need_aovs,
                             false,
+                            packet > 1,
                             None,
                         );
                         self.stats.trace_ms += tt.elapsed().as_secs_f64() * 1e3;
@@ -5262,6 +5326,7 @@ impl AnimSequenceRenderer {
                     true,
                     need_aovs,
                     defer,
+                    false,
                     zc,
                 ) {
                     result_gpu = Some(out);

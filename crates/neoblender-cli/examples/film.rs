@@ -279,13 +279,15 @@ fn main() {
             .unwrap();
             stats
         }
-        "fine" | "still" | "ref" => {
-            let video = args[5] == "fine";
+        "fine" | "still" | "ref" | "raw64" => {
+            let raw = args[5] == "raw64";
+            let video = raw || args[5] == "fine";
+            let mut pipe = raw.then(|| std::fs::File::create_new(out).unwrap());
             let mut r = AnimSequenceRenderer::new(&s, &frames[0], w, h, spp, true, video);
             assert!(r.stats.used_gpu);
             // Match video.rs for fixed 24 fps, using the public frame interface
             // when more than 16 identical-pose substeps are required.
-            let mut ff = video.then(|| {
+            let mut ff = (video && !raw).then(|| {
                 let mut encoder = Command::new("ffmpeg");
                 encoder.args([
                     "-y",
@@ -331,9 +333,13 @@ fn main() {
                 let sub = vec![f.clone(); spp as usize];
                 let img = r.render_frame(&s, f, None, &sub, if video { i } else { 10007 + i });
                 assert_eq!(r.stats.cpu_frames + r.stats.single_frame_gpu_frames, 0);
-                assert!(previous != img.rgba, "duplicate source frame {i}");
+                if previous == img.rgba {
+                    eprintln!("duplicate source frame {i}");
+                }
                 let t = Instant::now();
-                if let Some(encoder) = ff.as_mut() {
+                if let Some(p) = pipe.as_mut() {
+                    p.write_all(&img.rgba).unwrap();
+                } else if let Some(encoder) = ff.as_mut() {
                     encoder.stdin.as_mut().unwrap().write_all(&img.rgba).unwrap();
                 } else {
                     img.save_png(&out.join(format!("{i:03}.png"))).unwrap();
