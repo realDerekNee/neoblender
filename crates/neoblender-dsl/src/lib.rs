@@ -598,7 +598,13 @@ rig("arm") {
             true,
         )
         .unwrap();
-        assert!(s.warnings().iter().any(|w| w.contains("revolve()") && w.contains("solid disc")), "{:?}", s.warnings());
+        assert!(
+            s.warnings()
+                .iter()
+                .any(|w| w.contains("revolve()") && w.contains("solid disc")),
+            "{:?}",
+            s.warnings()
+        );
 
         // A can (a straight wall, capped on purpose) and a profile from the axis stay quiet.
         let mut s = SceneSession::new();
