@@ -8,7 +8,7 @@ work=Path('.audit')
 work.mkdir(exist_ok=True)
 refs={r.split('/')[-1]:s for r,s in (x.split() for x in (here/os.getenv('PHYS_REFS','heads.txt')).read_text().splitlines())}
 
-def build(name,custom=None,revision=None,source_repo=None):
+def build(name,custom=None,revision=None,source_repo=None,*,timed=False):
     git = ["git", "-C", str(source_repo or ".")]
     adapter = "legacy"
     sha=revision or {'candidate':'HEAD','fixed-core':'bb17d29','rebased-core':refs['renderer-core'],**refs}[name]
@@ -35,11 +35,18 @@ def build(name,custom=None,revision=None,source_repo=None):
     mark='let view = opts.view;'
     start=s.index('fn finish_render(')
     i=s.index(mark,start)
-    s=s[:i]+'''if let Ok(path)=std::env::var("PHYS_HDR") {
+    capture = '''if let Ok(path)=std::env::var("PHYS_HDR") {
         let bytes:Vec<u8>=final_hdr.iter().flatten().flat_map(|x| x.to_le_bytes()).collect();
         std::fs::write(path,bytes).unwrap();
     }
-    '''+s[i:]
+    '''
+    if timed:
+        capture = ' *PHYS_FILM.lock().unwrap() = Some(final_hdr.to_vec());\n    '
+        s += '''
+static PHYS_FILM: std::sync::Mutex<Option<Vec<[f32; 3]>>> = std::sync::Mutex::new(None);
+pub fn physics_film() -> Vec<[f32; 3]> { PHYS_FILM.lock().unwrap().take().unwrap() }
+'''
+    s = s[:i]+capture+s[i:]
     p.write_text(s+'\n'+(here/'closure.rs').read_text())
     (src/'bin').mkdir(exist_ok=True)
     manifest=src.parent/'Cargo.toml'
@@ -50,7 +57,10 @@ def build(name,custom=None,revision=None,source_repo=None):
         root.write_text('[workspace]\nresolver="2"\nmembers=["crates/neoblender-ir","crates/neoblender-render"]\n[workspace.package]'+root.read_text().split('[workspace.package]')[1])
         m=manifest.read_text()
         manifest.write_text(m[:m.index('[dev-dependencies]')]+m[m.index('[target.'):])
-    (src/'bin/physics_probe.rs').write_text(custom or (here/'probe.rs').read_text())
+    probe = custom or (here/'probe.rs').read_text()
+    if timed:
+        probe = probe[:probe.index('        std::env::set_var("PHYS_HDR"')] + (here/'timing.rs').read_text()
+    (src/'bin/physics_probe.rs').write_text(probe)
     if custom: name+=('-prepared' if name=='production-scenes' else '-motion')
     env=dict(os.environ,CARGO_PROFILE_RELEASE_LTO='false',CARGO_PROFILE_RELEASE_CODEGEN_UNITS='16',
              CARGO_PROFILE_RELEASE_OPT_LEVEL='2',CARGO_TARGET_DIR=str(work.resolve()/'target'))
