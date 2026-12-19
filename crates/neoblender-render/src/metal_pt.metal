@@ -779,12 +779,12 @@ inline float3 glass_energy_multiplier(device const float *tab, float alpha, floa
 #define K_CONE 6u
 #define K_SHEEN 7u
 #define K_TRANSLUCENT 8u
+#define K_THIN 9u
 #define L_DIFFUSE 0u
 #define L_GLOSSY 1u
 #define L_TRANSMIT 2u
 #ifdef NB_NODES
 #define MAX_LOBES 8
-#define K_THIN 9u
 #define K_TOON 10u
 #else
 #define MAX_LOBES 5
@@ -2939,7 +2939,7 @@ inline bool diffuse_kind(thread const Lobe &l) {
 #ifdef NB_NODES
     if (l.kind == K_TOON) return l.spec.x <= 0.f;
 #endif
-    return l.kind==K_DIFFUSE || l.kind==K_CONE || l.kind==K_TRANSLUCENT || l.kind==K_SHEEN;
+    return l.kind==K_DIFFUSE || l.kind==K_CONE || l.kind==K_SHEEN;
 }
 
 inline void direct_passes(thread const Ctx &c, thread const Closure &cl, float3 wi,
@@ -2996,9 +2996,12 @@ inline void film_surface(thread const Ctx &c, thread const PathState &st, thread
     for(uint i=0;i<cl.n;i++) {
         thread const Lobe &l=cl.lobes[i];
         float3 color=st.tp*l.weight;
-        float r=diffuse_kind(l)?1.f:sqrt(saturate(l.alpha));
+        float r=(diffuse_kind(l) || l.kind==K_TRANSLUCENT)?1.f:sqrt(saturate(l.alpha));
         rough+=l.sw*r;
         if (diffuse_kind(l)) plane(c,10).xyz+=color;
+        // Sampling marks both lobes L_TRANSMIT. The demodulation color
+        // must live in the same pass even for a purely refractive pane.
+        else if(l.kind==K_TRANSLUCENT || l.kind==K_THIN) plane(c,12).xyz+=color;
         else if(l.kind==K_GLASS) {
             float fr=fresnel_dielectric(abs(dot(l.n,st.d)),l.eta).x;
             plane(c,11).xyz+=color*fr;
