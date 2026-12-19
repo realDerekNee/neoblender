@@ -3342,7 +3342,11 @@ fn trace_path<const SPLIT: bool>(
                             }
                             #[cfg(test)]
                             let before = c_lt;
-                            if !physics_unclamped() && !ctx.sharp_caustics && bounce > 1 && volume::roulette_depth(prev_alpha, bounce, n_transp) {
+                            if !physics_unclamped()
+                                && !ctx.sharp_caustics
+                                && bounce > 1
+                                && volume::roulette_depth(prev_alpha, bounce, n_transp)
+                            {
                                 if let Some(b) = medium {
                                     let sample =
                                         !terminate_next && n_vol < ctx.volume_bounces && bounce < ctx.max_bounce;

@@ -1327,7 +1327,15 @@ impl Gpu {
             has_transmission,
             textured,
             raster,
-            adaptive, lightmix, grid, source_query, shade, transport, mesh_volume, path_features, 0,
+            adaptive,
+            lightmix,
+            grid,
+            source_query,
+            shade,
+            transport,
+            mesh_volume,
+            path_features,
+            0,
         )
     }
     #[allow(clippy::too_many_arguments)]
@@ -5293,9 +5301,14 @@ impl AnimHistory {
 fn material_program(mats: &[MatG], lights: &[LightG], no_mesh_lights: bool, solid: bool) -> u32 {
     if !no_mesh_lights
         || !solid
-        || !mats
-            .iter()
-            .all(|m| m.flags & !3u32 == 0 && m.proc_ == 0 && m.p1[2] == 0.0 && m.p1[3] == 0.0 && m.p2[1] == 0.0 && m.emis == [0.0; 4])
+        || !mats.iter().all(|m| {
+            m.flags & !3u32 == 0
+                && m.proc_ == 0
+                && m.p1[2] == 0.0
+                && m.p1[3] == 0.0
+                && m.p2[1] == 0.0
+                && m.emis == [0.0; 4]
+        })
     {
         return 0;
     }
@@ -6180,7 +6193,11 @@ impl GpuAnimSession {
             packed_refine: 0,
             replay_stride_minus_one: 0,
             replay_offset: 0,
-            glass_guide: if crate::pathtracer::physics_reference() { self.mirror_plane } else { [0.; 4] },
+            glass_guide: if crate::pathtracer::physics_reference() {
+                self.mirror_plane
+            } else {
+                [0.; 4]
+            },
         }
     }
 
@@ -6651,27 +6668,50 @@ impl GpuAnimSession {
             }
             _wf_guard_hold = Some(wf_guard);
         } else {
-            let mask = if ordered && params.precise_hit == 0 && params.medium.liquid_offset == 0 && !has_volume && !raster { self.material_program } else { 0 };
+            let mask =
+                if ordered && params.precise_hit == 0 && params.medium.liquid_offset == 0 && !has_volume && !raster {
+                    self.material_program
+                } else {
+                    0
+                };
             let pso = if mask != 0 {
                 debug_assert_eq!(self.packet_program(), Some(mask));
                 g.uniform_psos[mask as usize]
-                    .get_or_init(|| g.specialize("render", false, false, false, false, false, false, false, false, false, ShadeSpec::default(), false, false, 0, mask))
+                    .get_or_init(|| {
+                        g.specialize(
+                            "render",
+                            false,
+                            false,
+                            false,
+                            false,
+                            false,
+                            false,
+                            false,
+                            false,
+                            false,
+                            ShadeSpec::default(),
+                            false,
+                            false,
+                            0,
+                            mask,
+                        )
+                    })
                     .as_deref()
                     .map_err(|e| e.clone())?
             } else {
-            g.pso(
-                self.has_transparent,
-                has_volume,
-                self.has_transmission,
-                self.texture_data.is_some(),
-                raster,
-                false,
-                false,
-                false,
-                params.precise_hit != 0,
-                params.medium.liquid_offset != 0,
-                0,
-            )?
+                g.pso(
+                    self.has_transparent,
+                    has_volume,
+                    self.has_transmission,
+                    self.texture_data.is_some(),
+                    raster,
+                    false,
+                    false,
+                    false,
+                    params.precise_hit != 0,
+                    params.medium.liquid_offset != 0,
+                    0,
+                )?
             };
             let mut done = 0;
             while done < pass1_spp {

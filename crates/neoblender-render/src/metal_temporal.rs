@@ -183,8 +183,23 @@ impl Resolve {
         // path count. Only explicit external denoisers read back the guides.
         let f = s
             .trace_substep(
-                camera, None, crate::pathtracer::Window::full(self.w,self.h), 0, samples, samples, seed, true, custom, pass, true, custom, false, false, None,
-            )?
+                camera,
+                None,
+                crate::pathtracer::Window::full(self.w, self.h),
+                0,
+                samples,
+                samples,
+                seed,
+                true,
+                custom,
+                pass,
+                true,
+                custom,
+                false,
+                false,
+                None,
+            )
+            .map_err(|e| e.to_string())?
             .ok_or("no temporal observation")?
             .finish()?;
         let key = Key {
