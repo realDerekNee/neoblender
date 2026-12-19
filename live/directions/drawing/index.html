@@ -1,0 +1,119 @@
+<!doctype html>
+<!-- 惊艳时刻：一张会自己画的工程图：零件先以点和线被画出来，尺寸线随 Agent 的每次修改伸缩跳动，检查失败处被红笔圈出、修好后打勾，最后整张图纸'显影'成真实的产品。 -->
+<html lang="en" data-theme="light">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" />
+<title>NeoBlender · Drawing</title>
+<style>
+:root {
+  --bg: #efece5; --ink: #22211f; --ink2: rgba(34,33,31,.58); --ink3: rgba(34,33,31,.26); --rule: rgba(34,33,31,.32); --red: #d2381c; --print: #fbfaf7;
+  --f: -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display", "PingFang SC", system-ui, sans-serif; --mono: "SF Mono", ui-monospace, Menlo, monospace;
+}
+[data-theme="dark"] { --bg: #111214; --ink: #ebe8e1; --ink2: rgba(235,232,225,.58); --ink3: rgba(235,232,225,.24); --rule: rgba(235,232,225,.28); --red: #ef4a2c; --print: #1b1c1f; }
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; background: var(--bg); color: var(--ink); font-family: var(--f); -webkit-font-smoothing: antialiased; overflow: hidden; }
+canvas { position: fixed; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; }
+svg.ov { position: fixed; inset: 0; width: 100%; height: 100%; pointer-events: none; overflow: visible; }
+
+/* sheet: crop marks in the corners, nothing else */
+.marks i { position: fixed; width: 18px; height: 18px; border: 0 solid var(--ink3); pointer-events: none; }
+.marks i:nth-child(1) { left: 22px; top: 22px; border-left-width: 1px; border-top-width: 1px; }
+.marks i:nth-child(2) { right: 22px; top: 22px; border-right-width: 1px; border-top-width: 1px; }
+.marks i:nth-child(3) { left: 22px; bottom: 22px; border-left-width: 1px; border-bottom-width: 1px; }
+.marks i:nth-child(4) { right: 22px; bottom: 22px; border-right-width: 1px; border-bottom-width: 1px; }
+
+header { position: fixed; top: 34px; left: 44px; right: 44px; display: flex; justify-content: space-between; align-items: baseline; pointer-events: none; }
+.brand { font-size: 14px; font-weight: 600; letter-spacing: -.005em; }
+.brand span { font: 500 10.5px var(--mono); letter-spacing: .14em; color: var(--ink2); margin-left: 12px; text-transform: uppercase; }
+.right { display: flex; gap: 18px; align-items: center; font: 500 10.5px var(--mono); letter-spacing: .14em; color: var(--ink2); text-transform: uppercase; pointer-events: auto; }
+.right i { display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: var(--red); margin-right: 8px; vertical-align: 1px; }
+.right button { all: unset; cursor: pointer; width: 13px; height: 13px; border-radius: 50%; border: 1px solid var(--ink); background: linear-gradient(90deg, var(--ink) 50%, transparent 50%); }
+
+/* the agent's note, pinned to the part with a leader */
+.note { position: fixed; left: 0; top: 0; width: 248px; pointer-events: none; will-change: transform; transition: opacity .4s; }
+.note .k { font: 600 10px var(--mono); letter-spacing: .16em; color: var(--red); text-transform: uppercase; margin-bottom: 7px; }
+.note .t { font-size: 15px; line-height: 1.38; letter-spacing: -.005em; text-wrap: pretty; }
+.note .t .w { opacity: 0; transition: opacity .45s; } .note .t .w.in { opacity: 1; }
+
+/* title block */
+.tb { position: fixed; right: 44px; bottom: 44px; width: 432px; border: 1px solid var(--rule); font-size: 12px; background: color-mix(in srgb, var(--bg) 88%, transparent); }
+.tb .r { display: grid; border-top: 1px solid var(--rule); }
+.tb .r:first-child { border-top: 0; }
+.tb .r1 { grid-template-columns: 1fr auto; align-items: baseline; padding: 12px 14px 11px; }
+.tb .r1 b { font-size: 17px; font-weight: 600; letter-spacing: -.015em; }
+.tb .r1 span { font: 500 10px var(--mono); letter-spacing: .12em; color: var(--ink2); text-transform: uppercase; }
+.tb .r2 { grid-template-columns: 74px 1fr 92px; }
+.tb .c { padding: 7px 14px 8px; border-left: 1px solid var(--rule); min-width: 0; }
+.tb .c:first-child { border-left: 0; }
+.tb .c label { display: block; font: 500 9px var(--mono); letter-spacing: .16em; color: var(--ink2); text-transform: uppercase; margin-bottom: 3px; }
+.tb .c div { font: 500 13px var(--mono); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tb .c .red { color: var(--red); }
+.tb .op { padding: 8px 14px 10px; font: 400 11.5px/1.5 var(--mono); color: var(--ink2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tb .op .f { color: var(--ink); } .tb .op .n { color: var(--red); } .tb .op .s { color: var(--ink2); } .tb .op .p { color: var(--ink3); } .tb .op .hx { display: none; }
+
+/* step ruler */
+.ruler { position: fixed; left: 44px; bottom: 44px; height: 40px; display: flex; align-items: flex-start; }
+.ruler::before { content: ""; position: absolute; left: 0; right: 0; top: 0; border-top: 1px solid var(--ink3); }
+.ruler button { all: unset; cursor: pointer; width: 24px; height: 40px; position: relative; }
+.ruler button::before { content: ""; position: absolute; left: 0; top: 0; width: 1px; height: 7px; background: var(--ink2); transition: height .25s, background .25s; }
+.ruler button:hover::before { height: 11px; }
+.ruler button span { position: absolute; left: -8px; top: 14px; width: 17px; text-align: center; font: 500 9.5px var(--mono); color: var(--ink3); }
+.ruler button.done span { color: var(--ink2); }
+.ruler button.cur::before { height: 14px; width: 1.5px; background: var(--red); }
+.ruler button.cur span { color: var(--red); top: 19px; }
+.ruler .lbl { position: absolute; left: 0; top: -20px; font: 500 9px var(--mono); letter-spacing: .16em; color: var(--ink2); text-transform: uppercase; }
+
+/* the print: the path-traced photo pinned to the sheet */
+.print { position: fixed; right: 44px; top: 76px; width: 300px; padding: 8px 8px 28px; background: var(--print); box-shadow: 0 1px 2px rgba(0,0,0,.08), 0 18px 40px rgba(0,0,0,.12);
+  opacity: 0; transform: translateY(10px); transition: opacity 1s, transform 1s; pointer-events: none; }
+.print.on { opacity: 1; transform: none; }
+.print img { width: 100%; display: block; }
+.print span { position: absolute; left: 10px; bottom: 8px; font: 500 9.5px var(--mono); letter-spacing: .12em; text-transform: uppercase; color: var(--ink2); }
+
+/* overlay styles */
+.dm line, .dm path { stroke: var(--red); stroke-width: 1; fill: none; }
+.dm polygon { fill: var(--red); }
+.dm text { fill: var(--red); font: 500 11.5px var(--mono); letter-spacing: .03em; }
+.ld line { stroke: var(--ink); stroke-width: .8; opacity: .55; }
+.ld circle { fill: var(--ink); }
+.ck path { stroke: var(--red); stroke-width: 1.6; fill: none; stroke-linecap: round; stroke-linejoin: round; }
+.ck line { stroke: var(--red); stroke-width: .9; }
+.ck text { fill: var(--red); font: 600 11px var(--mono); letter-spacing: .1em; text-transform: uppercase; }
+
+@media (max-width: 640px) {
+  .marks i:nth-child(1), .marks i:nth-child(2) { top: max(14px, env(safe-area-inset-top)); }
+  .marks i { width: 12px; height: 12px; }
+  .marks i:nth-child(1), .marks i:nth-child(3) { left: 12px; } .marks i:nth-child(2), .marks i:nth-child(4) { right: 12px; }
+  .marks i:nth-child(3), .marks i:nth-child(4) { bottom: 12px; }
+  header { top: max(26px, calc(env(safe-area-inset-top) + 12px)); left: 26px; right: 26px; }
+  .brand span { display: none; }
+  .right .nm { display: none; }
+  .note { width: 210px; } .note .t { font-size: 14px; }
+  .tb { left: 22px; right: 22px; bottom: 24px; width: auto; }
+  .tb .r1 { display: none; }
+  .tb .r2 { grid-template-columns: 58px 1fr 64px; border-top: 0; }
+  .tb .c { padding: 6px 10px 7px; }
+  .tb .c label { font-size: 8.5px; } .tb .c div { font-size: 12px; }
+  .tb .op { font-size: 10.5px; padding: 6px 10px 8px; }
+  .ruler { left: 22px; bottom: 142px; } .ruler button { width: 20px; } .ruler .lbl { display: none; }
+  .print { right: 22px; top: 70px; width: 170px; padding: 6px 6px 22px; }
+}
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div class="marks"><i></i><i></i><i></i><i></i></div>
+<svg class="ov" id="ov"></svg>
+<header><div class="brand">NeoBlender<span>Drawing</span></div><div class="right"><span id="live"><i></i>Live</span><span class="nm">Claude Code</span><button id="theme" aria-label="Appearance"></button></div></header>
+<div class="note" id="note"><div class="k" id="nk">Note</div><div class="t" id="nt"></div></div>
+<div class="print" id="print"><img alt="" /><span id="pm"></span></div>
+<nav class="ruler" id="ruler"><span class="lbl">Steps</span></nav>
+<section class="tb">
+  <div class="r r1"><b>Chronograph 40</b><span>NeoBlender · Claude Code</span></div>
+  <div class="r r2"><div class="c"><label>Step</label><div id="step" class="red">—</div></div><div class="c"><label>Part</label><div id="part">—</div></div><div class="c"><label>Scale</label><div id="scale">—</div></div></div>
+  <div class="r"><div class="op" id="op">&nbsp;</div></div>
+</section>
+<script type="module" src="../../dist/directions/drawing.js"></script>
+</body>
+</html>

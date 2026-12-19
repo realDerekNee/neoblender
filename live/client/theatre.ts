@@ -668,7 +668,7 @@ export class Theatre {
     for (const p of this.parts.values()) {
       if (p.points || p.lines) {
         let k = clamp01((now - p.t0 - p.delay) / p.dur);
-        if (hold !== null) k = Math.min(k, hold);
+        if (hold !== null && p.delay > -1e8) k = Math.min(k, hold); // parts that were already finished stay finished
         const pm = p.points?.material as THREE.ShaderMaterial | undefined;
         const lm = p.lines?.material as THREE.ShaderMaterial | undefined;
         if (pm) {

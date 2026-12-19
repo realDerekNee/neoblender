@@ -143,9 +143,10 @@ app.view.onFrame.push(() => {
       // The note goes to whichever side has room; on a phone it stays on screen.
       const tw = check.text.length * 8.4 + 10;
       const right = p.x + 70 + tw < innerWidth - 16;
-      const lx = right ? p.x + Math.min(120, innerWidth * 0.12) : p.x - Math.min(120, innerWidth * 0.12);
+      const lx = right ? p.x + Math.min(120, innerWidth * 0.12) : Math.max(14 + tw, p.x - Math.min(120, innerWidth * 0.12));
       const ly = p.y - Math.min(90, innerHeight * 0.1);
-      const ex = right ? lx + tw : lx - tw;
+      let ex = right ? lx + tw : lx - tw;
+      if (!right && ex < 14) ex = 14; // never past the left edge on a phone
       html += `<g class="chk ${check.ok ? "ok" : ""}" opacity="${op.toFixed(2)}"><circle cx="${p.x}" cy="${p.y}" r="${r}"/>
         <line x1="${p.x + (right ? 1 : -1) * r * 0.7}" y1="${p.y - r * 0.7}" x2="${lx}" y2="${ly}"/><line x1="${lx}" y1="${ly}" x2="${ex}" y2="${ly}"/>
         <text x="${right ? lx + 2 : ex + 2}" y="${ly - 8}">${check.text}</text></g>`;
