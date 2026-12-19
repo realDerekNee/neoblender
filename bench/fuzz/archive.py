@@ -6,8 +6,8 @@ from zipfile import ZipFile, ZIP_DEFLATED
 
 SETS = ("pairs", "walk", "hold", "hold-walk", "regression", "reduced", "extra", "noise", "retest", "common-split")
 EXTRAS = {"run.log", "revision.txt", "reference.sha", "done"}
-LOGS = ("pairs", "walk", "hold", "regression", "reduce", "proof", "noise", "retest", "glass", "versus", "r2-new",
-        "tests-split", "gtests2", "cli-complete")
+LOGS = ("pairs", "extend", "walk", "hold", "regression", "reduce", "proof", "noise", "retest", "glass", "versus", "r2-new",
+        "tests-split", "gtests2", "cli-complete", "python-tests")
 
 
 def package(root, output):

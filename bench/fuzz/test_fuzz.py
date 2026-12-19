@@ -12,6 +12,7 @@ from fixtures_fuzz import check_regressions, regression_cases
 from recheck import controls
 from summarize import metrics
 from retest import selection
+from extend import partition
 
 
 class GeneratorTests(unittest.TestCase):
@@ -68,6 +69,15 @@ class GeneratorTests(unittest.TestCase):
         self.assertEqual(v,pre)
         self.assertIn(simplify(v, [("object", "prop"), ("light", "L1")]), [o[0] for o in options])
         self.assertFalse(next(variants(v, 2))[2])
+
+    def test_partition_is_exhaustive_and_disjoint(self):
+        a,b=partition(4608,128,61743,16,64)
+        self.assertTrue(a and b)
+        self.assertEqual(set(a) & set(b),set())
+        self.assertEqual(set(a) | set(b),{f"r{i}" for i in range(4608,4736)})
+        for k,v in {**a,**b}.items():
+            self.assertEqual(k in b,v["objects"].get("hero",{}).get("node")=="sss")
+            self.assertEqual(v,dict(generate(v["index"]),w=16,h=16,spp=64,map_resolution=64))
 
     def test_retest_policy(self):
         a=dict(passed=True, spatial_passed=True)

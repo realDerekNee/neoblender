@@ -25,7 +25,7 @@ def verify_digest(base):
 def verify(base,out):
     if (base/"SHA256SUMS").exists():
         verify_digest(base)
-    for name,sss,count,label in (("pairs","walk",4608,"screen"),("hold","hold-walk",192,"holdout")):
+    for name,sss,count,label in (("pairs","walk",10000,"screen"),("hold","hold-walk",192,"holdout")):
         args=argparse.Namespace(random=base/name,sss=base/sss,expect=count,out=out/label,
                                 before="before",after="split",quick=False,relocated=True)
         summarize(args)

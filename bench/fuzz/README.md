@@ -19,7 +19,8 @@ python3 bench/fuzz/fuzz_figures.py .audit/regression .audit/figures split
 ```sh
 python3 -u bench/fuzz/paired.py .audit/pairs --count 4608 --batch 384 --width 16 --spp 64 --probes before split
 python3 -u bench/fuzz/subsurface.py .audit/walk split --batch 150
-python3 bench/fuzz/summarize.py .audit/pairs .audit/result --sss .audit/walk --after split --expect 4608
+python3 -u bench/fuzz/extend.py .audit --start 4608 --count 5392 --batch 2696
+python3 bench/fuzz/summarize.py .audit/pairs .audit/result --sss .audit/walk --after split --expect 10000
 ```
 
 * 场景索引从 0 开始。`--seed` 默认 61743，控制场景，和 R2 两个固定采样种子 233、9941 相互独立。可用 `--start` 分段，`--count` 为本段候选数。增加 `--count` 可扩大到一万景以上，次表面单独运行时保持相同的候选总数、场景种子和图幅。只跑支持次表面的新版本也可用 `paired.py ... --sss --probes split` 一次生成全部候选。
@@ -70,7 +71,7 @@ python3 -u bench/fuzz/subsurface.py .audit/hold-walk split --seed 911407 --count
 python3 bench/fuzz/summarize.py .audit/hold .audit/validation --sss .audit/hold-walk --after split --expect 192
 ```
 
-本轮分阶段运行，主筛开头 384 个候选在完成散射补丁前以中间探针 `fixed`（82b9883）跑过，随后复用 Cycles、补跑 `split`（5c33995）。其余候选直接使用最终探针。高采样复核还保留了只改多次散射颜色的 `revised`（7910807）。`supplements.py` 仅用于本轮已保留第一批 150 个次表面结果、初次缩减和 13 个回归例时的合批补跑。全新运行直接用上面的常规命令即可。低采样筛查的 `triage.csv` 标记应复采样或检查均值、空间差异的案例，同一现象可能由不同机制导致。
+本轮分阶段运行，主筛开头 384 个候选在完成散射补丁前以中间探针 `fixed`（82b9883）跑过，随后复用 Cycles、补跑 `split`（5c33995）。其余候选直接使用最终探针。扩展时用同样的种子连续生成第 4,608 到 9,999 号场景，每次把普通与次表面分片一起排队，重复或遗漏的序号会在复算时失败。高采样复核还保留了只改多次散射颜色的 `revised`（7910807）。`supplements.py` 仅用于本轮已保留第一批 150 个次表面结果、初次缩减和 13 个回归例时的合批补跑。全新运行直接用上面的常规命令即可。低采样筛查的 `triage.csv` 标记应复采样或检查均值、空间差异的案例，同一现象可能由不同机制导致。
 
 `retest.py` 对主筛全部新掉出门槛的场景、NRMSE 超过双端半差合成值 1.6 倍的未通过场景以及单边黑图补跑 16 倍采样。主物体是清漆时，同批多做一张仅关闭清漆层的对照。独立组只追查从通过变为不通过的场景，编号用 h 前缀。脚本针对本轮 `before` 和 `split` 命名。主筛和独立组必须已全部跑完。
 
