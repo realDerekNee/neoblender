@@ -152,7 +152,9 @@ def regular(k):
             label(
                 d,
                 (1896, 1050),
-                f"最大相邻帧差异    F{worst:03}    /    " + ("当前帧" if i == worst else "含在慢放中"),
+                "240 帧原始像素一致   /   12 组编码一致"
+                if src["identical_raw"] == "240" and src["identical_groups"] == "12"
+                else f"最大相邻帧差异    F{worst:03}    /    " + ("当前帧" if i == worst else "含在慢放中"),
                 19,
                 muted,
                 right=True,
@@ -216,7 +218,7 @@ def join(kind, expected):
 if __name__ == "__main__":
     for k in scenes:
         slot = p / (k + "-crop.json")
-        if not slot.exists() and (p / f"{k}-result.csv").exists():
+        if (not slot.exists() or k in sys.argv[1:]) and (p / f"{k}-result.csv").exists():
             slot.write_text(json.dumps(regular(k)) + "\n")
     if any(not (p / (k + "-crop.json")).exists() for k in scenes):
         sys.exit(0)
