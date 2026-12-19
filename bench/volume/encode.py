@@ -6,6 +6,7 @@ import json
 import shutil
 from pathlib import Path
 import subprocess
+from tempfile import TemporaryDirectory
 import sys
 
 import numpy as np
@@ -19,9 +20,7 @@ with Image.open(root / "phone" / "000.png") as first:
 assert resolution in [(1280, 720), (1920, 1080)]
 names = ["phone", "perfume", "stage"]
 common = ["ffmpeg", "-v", "error", "-nostdin", "-n", "-threads", "3", "-filter_threads", "2"]
-colors = [
-    "-vf",
-    "scale=out_color_matrix=bt709:out_range=tv",
+color_tags = [
     "-colorspace",
     "bt709",
     "-color_trc",
@@ -42,7 +41,7 @@ def verify(path, n):
                 "2",
                 "-count_frames",
                 "-show_entries",
-                "stream=width,height,nb_read_frames,avg_frame_rate,codec_name,pix_fmt,duration",
+                "stream=width,height,nb_read_frames,avg_frame_rate,codec_name,pix_fmt,duration,color_space,color_transfer,color_primaries,profile",
                 "-of",
                 "json",
                 str(path),
@@ -55,6 +54,13 @@ def verify(path, n):
         "24/1",
         n,
     )
+    assert (rec["color_space"], rec["color_transfer"], rec["color_primaries"]) == (
+        "bt709",
+        "iec61966-2-1",
+        "bt709",
+    )
+    if path.suffix == ".mov":
+        assert (rec["codec_name"], rec["profile"], rec["pix_fmt"]) == ("prores", "HQ", "yuv422p10le")
     return rec
 
 
@@ -90,26 +96,41 @@ with assembly.open("w") as concat, (out / "cadence.csv").open("w") as table:
             shutil.copy(root / name / f"035.{ext}", out / f"{name}.{ext}")
         mov = out / f"{name}.mov"
         if not mov.exists():
-            subprocess.run(
-                common
-                + [
-                    "-framerate",
-                    "24",
-                    "-i",
-                    str(root / name / "%03d.png"),
-                    *colors,
-                    "-c:v",
-                    "prores_ks",
-                    "-profile:v",
-                    "3",
-                    "-pix_fmt",
-                    "yuv422p10le",
-                    "-threads",
-                    "3",
-                    str(mov),
-                ],
-                check=True,
-            )
+            with TemporaryDirectory(dir=out) as work:
+                temp = Path(work) / "frames.mov"
+                subprocess.run(
+                    common
+                    + [
+                        "-framerate",
+                        "24",
+                        "-i",
+                        str(root / name / "%03d.png"),
+                        "-vf",
+                        "scale=out_color_matrix=bt709:out_range=tv",
+                        *color_tags,
+                        # prores_ks can leave the frame tags unspecified even with
+                        # container tags set. Keep both in sync (13 = sRGB).
+                        "-bsf:v",
+                        "prores_metadata=color_primaries=bt709:color_trc=13:colorspace=bt709",
+                        "-c:v",
+                        "prores_ks",
+                        "-profile:v",
+                        "3",
+                        "-pix_fmt",
+                        "yuv422p10le",
+                        "-threads",
+                        "3",
+                        str(temp),
+                    ],
+                    check=True,
+                )
+                # Set MOV colr separately. Some prores_ks builds reset the
+                # stream tags even with correct per-frame metadata.
+                subprocess.run(
+                    common
+                    + ["-i", str(temp), "-c:v", "copy", *color_tags, "-movflags", "+write_colr", str(mov)],
+                    check=True,
+                )
         records[name] = verify(mov, 60)
         print("file '" + str(mov) + "'", file=concat)
 sheet.save(out / "frames.png")
@@ -126,6 +147,7 @@ if not mp4.exists():
             str(assembly),
             "-c:v",
             "libx264",
+            *color_tags,
             "-crf",
             "13",
             "-preset",

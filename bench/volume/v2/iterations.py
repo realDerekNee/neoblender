@@ -99,10 +99,24 @@ def reflection(out):
         measure(p, (49, 60))
     table(out / "reflection.csv", info)
     stats = []
-    for image in (before, native):
-        costs = load(image.parent / "cost.jsonl")
-        assert costs[35]["name"] == "035" and costs[35]["spp"] == 256
-        stats.append(dict(image=str(image.relative_to(root)), ms=costs[35]["total"], **score(image, ref)))
+    # Endpoints use the camera motion to check a different part of the bottle.
+    for frame in (36, 1, 60):
+        target = ref if frame == 36 else root / "check" / f"perfume-{frame:02d}" / "reference-1024.png"
+        ident = f"{frame-1:03d}"
+        for folder in (before.parent, native.parent):
+            image = folder / (ident + ".png")
+            assert image.with_suffix(".nb").read_bytes() == (native.parent / (ident + ".nb")).read_bytes()
+            cost = load(folder / "cost.jsonl")[frame - 1]
+            assert cost["name"] == ident and cost["spp"] == 256
+            stats.append(
+                dict(
+                    frame=frame,
+                    image=str(image.relative_to(root)),
+                    reference_spp=2048 if frame == 36 else 1024,
+                    ms=cost["total"],
+                    **score(image, target),
+                )
+            )
     table(out / "roulette.csv", stats)
 
 

@@ -32,6 +32,7 @@ python3 "$v/evidence.py" target/vol2/delivery/proof phone perfume stage
 python3 "$v/bookends.py" report target/vol2/delivery/proof
 python3 "$v/diagnostics.py" target/vol2/delivery/proof smoke glass
 python3 bench/volume/encode.py target/vol2/film target/vol2/delivery/shots
+python3 "$v/roundtrip.py" target/vol2/delivery/shots
 python3 "$v/source.py" target/vol2/editable phone perfume stage
 python3 "$v/package.py" target/vol2/delivery
 ```
