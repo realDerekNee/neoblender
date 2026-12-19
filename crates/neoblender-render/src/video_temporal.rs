@@ -117,7 +117,6 @@ fn key(
     pose: Pose,
     opt: &PathTraceOptions,
     resolve: &mut Resolve,
-    moving: &[u32],
     budget: Budget,
     index: usize,
 ) -> Result<Key, String> {
@@ -161,17 +160,7 @@ fn key(
     if budget.stratum == Stratum::Moving && index % 3 == 0 {
         budget.stratum = Stratum::MovingAndEdges;
     }
-    let (mut key, n, f) = resolve.observation(
-        gpu,
-        &cam,
-        cf,
-        &worlds,
-        &renderer.inc.obj_inv,
-        moving,
-        budget,
-        seed,
-        custom,
-    )?;
+    let (mut key, n, f) = resolve.observation(gpu, &cam, cf, &worlds, &renderer.inc.obj_inv, budget, seed, custom)?;
     renderer.stats.trace_ms += t.elapsed().as_secs_f64() * 1000.;
     renderer.stats.temporal_focus_pixels += n;
     if neoblender_ir::envvar::var_os("DEBUG").is_some() {
@@ -204,16 +193,23 @@ fn key(
 
 // Nominal path allocations at a 64 spp request. Scale the prefix and the
 // high-frequency queue together, keeping at least one path on every pixel.
-fn budgets(samples: u32, stratum: Stratum) -> (Budget, u32) {
+fn budgets(samples: u32, stratum: Stratum, pixels: u64) -> (Budget, u32) {
+    // Small targets can afford more paths per pixel within the same ray
+    // budget. The coarse guide also needs finer sampling there to resolve
+    // narrow moving shadows. Never lower the requested moving-edge count
+    // below the nominal samples, up to the path queue's 2048 cap.
+    let density = (1920 * 1080 / pixels.max(1)).clamp(1, 64) as u32;
+    let motion = matches!(stratum, Stratum::Moving | Stratum::MovingAndEdges);
     let (base, focus, guide, divisor, repair) = match stratum {
-        Stratum::Static => (14, 160, 0, 1, 168),
+        Stratum::Static => (16, 168, 0, 1, 152),
         Stratum::Fine => (10, 116, 0, 1, 192),
-        Stratum::Moving | Stratum::MovingAndEdges => (1, 44, 40, 6, 0),
+        Stratum::Moving | Stratum::MovingAndEdges if density >= 16 => (density, 256, 30, 2, 0),
+        Stratum::Moving | Stratum::MovingAndEdges => (density, 64, 23, 7, 0),
     };
     let scale = |n: u32| samples.saturating_mul(n).div_ceil(64).min(2048);
     (
         Budget {
-            prefix: scale(base).max(1),
+            prefix: scale(base).clamp(1, if motion { 48 } else { 2048 }),
             detail: scale(focus).max(1),
             stratum,
             coarse: scale(guide),
@@ -269,7 +265,6 @@ pub(crate) fn render(
     let Some(gpu) = renderer.gpu.as_ref().filter(|g| g.supports_temporal_queue()) else {
         return crate::video::render_stills(scene, frames, opt, writer, stats);
     };
-    let mut resolve = Resolve::new(gpu, w, h)?;
     let mut moving: Vec<_> = renderer
         .inc
         .obj_ids
@@ -300,14 +295,18 @@ pub(crate) fn render(
     };
     if stratum == Stratum::Static {
         for (flags, id) in moving.iter_mut().zip(&renderer.inc.obj_ids) {
-            if scene.materials.get(&scene.objects[id].material_id).is_some_and(|m| {
-                m.metallic < 0.5 && m.emission_strength == 0. && m.base_color.iter().sum::<f32>() > 1.6
-            }) {
-                *flags |= 2;
+            if let Some(m) = scene.materials.get(&scene.objects[id].material_id) {
+                if m.metallic < 0.5 && m.emission_strength == 0. && m.base_color.iter().sum::<f32>() > 1.6 {
+                    *flags |= 2;
+                }
+                if m.transmission > 0.01 || m.roughness < 0.09 {
+                    *flags |= 4;
+                }
             }
         }
     }
-    let (budget, repair_spp) = budgets(opt.samples, stratum);
+    let mut resolve = Resolve::new(gpu, w, h, &moving)?;
+    let (budget, repair_spp) = budgets(opt.samples, stratum, w as u64 * h as u64);
     if neoblender_ir::envvar::var_os("DEBUG").is_some() {
         eprintln!("nb: temporal observations {keys:?} motion {motion} dense {dense}");
     }
@@ -355,7 +354,7 @@ pub(crate) fn render(
         if dense && keys.len() > 2 && (i == 0 || i + 1 == frames.len()) {
             budget.detail = (budget.detail * 3 / 4).max(budget.prefix);
         }
-        key(renderer, scene, &frames[i], poses[i], opt, resolve, &moving, budget, i)
+        key(renderer, scene, &frames[i], poses[i], opt, resolve, budget, i)
     };
     let mut min_history = None;
     let mut mark_history = |stats: &mut AnimRenderStats, n: usize| {
@@ -487,12 +486,28 @@ mod tests {
             let motion = matches!(stratum, Stratum::Moving | Stratum::MovingAndEdges);
             let mut previous = 0;
             for samples in [8, 16, 64, 128, 1024, u32::MAX] {
-                let (b, repair) = budgets(samples, stratum);
+                let (b, repair) = budgets(samples, stratum, 1920 * 1080);
                 assert!(b.prefix >= 1 && b.prefix <= b.detail && b.detail <= 2048);
                 assert!(b.detail >= previous);
                 previous = b.detail;
                 assert_eq!(motion, b.coarse > 0);
                 assert_eq!(motion, repair == 0);
+            }
+        }
+    }
+
+    #[test]
+    fn current_paths_protect_motion_and_projected_edges() {
+        for s in [Stratum::Moving, Stratum::MovingAndEdges] {
+            let (full, _) = budgets(64, s, 1920 * 1080);
+            let (small, _) = budgets(64, s, 192 * 128);
+            assert!(full.detail >= 64);
+            assert_eq!((small.prefix, small.detail, small.divisor), (48, 256, 2));
+            for n in [8, 16, 64, 512, 2048] {
+                for area in [1, 320 * 180, 640 * 480, 1920 * 1080, 3840 * 2160] {
+                    let (b, _) = budgets(n, s, area);
+                    assert!(b.detail >= n && b.detail >= b.prefix && b.prefix >= 1 && b.coarse > 0);
+                }
             }
         }
     }

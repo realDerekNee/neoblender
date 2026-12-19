@@ -19,8 +19,16 @@ filter overrides. This is an adaptive budget, not uniform 64 spp.
   Reject a bilinear footprint on ID, visibility or depth disagreement, and
   weight accepted samples by radiance similarity. The first and last frames
   use only available neighbours. With a stationary view, stagger extra rays
-  on static contours. A lower-resolution, current-time radiance guide tracks
-  reflections on smooth surfaces, with a separate test for changes in light.
+  on static contours every third frame. Before tracing the full-resolution
+  image, sample a current-time lighting guide. Use the five-point local
+  contrast to detect steep penumbrae on otherwise continuous surfaces.
+  Moving primaries, their silhouette pixels and flagged shadow edges on
+  planes receive the requested samples (up to 2048). At 1080p and a request
+  of 64 spp the prefix is 1 and the lighting guide is 23 spp at 1/7 size.
+  Lower pixel counts can afford a higher floor. At or below 1/16 of 1080p
+  use half resolution for the guide, additional edge samples and tighter
+  history rejection. P8 uses 48/256 spp and a 30 spp guide. The additional
+  samples affect both quality and speed. They are included in all timings.
 * On a static set, camera travel places observations at most
   `NB_VIDEO_SPAN` frames apart (1–32). Intermediate frames use primary
   visibility, reprojection, monotone cubic light interpolation, and sparse
@@ -28,6 +36,9 @@ filter overrides. This is an adaptive budget, not uniform 64 spp.
   a five-pixel grid and correct only within a compatible surface. Match the
   local contour of a retraced edge to reduce path noise. For faster travel,
   use a wider detail mask and Lanczos reconstruction on fine geometry.
+  Test occlusion at a bright receiver even if only one view is invalid.
+  Re-measure changing mirror highlights using the current time, clamping
+  them to the radiance range covered by the two bracketing observations.
 
 Depth of field, skeletal deformation, unsupported materials, textures and
 volumes still use the independent path. The CLI exposes `temporal_keys`
@@ -208,6 +219,13 @@ locked ffmpeg -v error -y -i "$D/p8/candidate.mp4" -pix_fmt rgba -f rawvideo "$D
 cp "$D/p8/p8.json" "$R/"
 python3 "$B/p8.py" "$D/p8" "$D/p8" "$R"
 python3 "$B/test_verify.py"
+python3 "$B/regions.py" "$R"
 python3 "$B/quality.py" "$D" "$F" "$R" --review
 python3 "$B/verify.py" "$PREVIOUS/timing.csv" "$R"
 ```
+
+To make the optional P8 comparison video, unpack only
+`.audit/motion/video-denoise/*.rgba` from the R1 physics audit evidence ZIP.
+Pass that folder, the new P8 folder and the report folder to
+`locked python3 "$B/p8_review.py" "$AUDIT" "$D/p8" "$R"`. The comparison
+requires matching reference and control RGB bytes.

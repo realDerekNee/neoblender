@@ -3220,7 +3220,11 @@ fn trace_path<const SPLIT: bool>(
                     };
                     // Start at `p` (un-offset): `bvh4::transmittance` skips `h.tri` and uses tmin=-1e-6 for
                     // transparent surfaces (catching coplanar glass resting on opaque geometry) and tmin=1e-5 for opaque.
-                    let tr_med = if has_vol { fog_transmittance(sigma_t, ls.dist) } else { [1.; 3] };
+                    let tr_med = if has_vol {
+                        fog_transmittance(sigma_t, ls.dist)
+                    } else {
+                        [1.; 3]
+                    };
                     if maxc(tr_med) > 1e-6 {
                         let vis = shadow(
                             ctx.bvh4(),
@@ -3382,8 +3386,18 @@ fn lens_in_scene_units(cam: &neoblender_ir::Camera, units: neoblender_ir::Units,
 #[test]
 fn physics_lens_scale_is_invariant() {
     use neoblender_ir::{Camera, Units};
-    let mut cam = Camera { lens_mm: 100., dof_fstop: Some(2.), ..Default::default() };
-    for units in [Units::Meters, Units::Millimeters, Units::Centimeters, Units::Feet, Units::Inches] {
+    let mut cam = Camera {
+        lens_mm: 100.,
+        dof_fstop: Some(2.),
+        ..Default::default()
+    };
+    for units in [
+        Units::Meters,
+        Units::Millimeters,
+        Units::Centimeters,
+        Units::Feet,
+        Units::Inches,
+    ] {
         let m = units.to_meters_scale() as f32;
         let (r, f) = lens_in_scene_units(&cam, units, 2. / units.to_meters_scale());
         assert!((r * m - 0.025).abs() < 1e-6);
