@@ -4,9 +4,18 @@ import unittest
 import numpy as np
 from certify import error_stats
 from reference_ladder import validate_streams
+from run import require_scene_transport
 
 
 class IndependentFilms(unittest.TestCase):
+    def test_no_unreported_audit_overrides(self):
+        require_scene_transport({})
+        require_scene_transport({"HB_PHYSICS_REFERENCE": "1", "NB_PHYSICS_REFERENCE": "0"})
+        for key in ("PHYSICS_REFERENCE", "PHYSICS_UNCLAMPED"):
+            for prefix in ("NB_", "HB_"):
+                with self.assertRaisesRegex(ValueError, key):
+                    require_scene_transport({prefix + key: "1"})
+
     def setUp(self):
         rng = np.random.default_rng(31415)
         self.films = [rng.integers(-1, 2, (108, 191, 3)).astype("f") + 90 for _ in range(4)]

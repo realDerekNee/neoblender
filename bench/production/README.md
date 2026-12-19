@@ -475,6 +475,29 @@ Keep the raw film and verification files together. No pass is possible from
 a single pair, a crop, a denoised result or each engine's self-convergence
 scores. A reference pass alone does not establish a speed ratio.
 
+### Physics audit and production profiles
+
+The opt-in R3 audit transport from 21975e0 is a separate reference
+implementation. Its PHYSICS_REFERENCE setting changes sampling and
+reflection, removes both clamps and disables glossy filtering. The
+production `--profile physical` control keeps the original direct clamp
+and switches off indirect clamping and glossy filtering in *both*
+engines. The production launcher rejects active NB_PHYSICS_REFERENCE
+and NB_PHYSICS_UNCLAMPED overrides, including their legacy HB aliases.
+Use a fresh process per profile. Never reuse an audit probe as one of
+the two production films.
+
+For R3 tests use the scripts at 90dd5dd on explore/physics-audit.
+Extract bench/physics to a separate folder and point its accept.py at
+the committed production revision with `--repo . --ref <sha> --profile
+physics --out <new-folder>`. On a shared Mac set NB_BENCH_LOCK to the
+machine's shared lock and guard the executable and Blender children with
+the same stop-on-reset policy used here. Report common physics, small
+lights, paired energy and spatial results separately. The test of a
+single transmissive layer against a lamp's inclusive bounce limit is
+part of the prepared-textures Metal test. Run that test explicitly
+through quiet.py with `--ignored --test-threads=1`.
+
 ## Round 21 · historical equal-budget diagnostics and rare paths
 
 The following reproduces the historical paired 512 spp tests. The former
