@@ -1,0 +1,7 @@
+scene,engine,setting,spp,ms,trace_ms,denoise_ms,denoiser,psnr,ssim,edge_db,outliers,seed,stage,passed,after_12,after_80,dark_rms,midtone_rms,bright_rms
+perfume_glass,prototype,perfume_glass_shared365,160,494.348,436.333,51.861,oidn-quality-metal,38.79483,0.988717,28.82175,5365,365,34,True,215990,172654,1.3228,9.7737,0.7053
+perfume_glass,prototype,perfume_glass_shared365,160,481.187,435.444,40.544,oidn-quality-metal,38.82781,0.9887272,28.85487,5340,365,36,True,215990,172654,1.3175,9.737,0.7056
+perfume_glass,prototype,perfume_glass_shared2027,160,490.812,432.618,50.931,oidn-quality-metal,38.92056,0.9890512,28.94436,5189,2027,34,True,215422,172520,1.3276,9.593,0.6995
+perfume_glass,prototype,perfume_glass_shared2027,160,476.985,431.005,40.404,oidn-quality-metal,38.95844,0.9890604,28.98259,5138,2027,36,True,215422,172520,1.3218,9.5513,0.6989
+perfume_glass,prototype,perfume_glass_shared7919,160,497.455,438.713,51.801,oidn-quality-metal,38.73589,0.9887246,28.76027,5400,7919,34,True,216525,172878,1.3179,9.863,0.7194
+perfume_glass,prototype,perfume_glass_shared7919,160,488.011,439.85,40.976,oidn-quality-metal,38.76654,0.9887409,28.79118,5370,7919,36,True,216525,172878,1.3144,9.8264,0.7178
