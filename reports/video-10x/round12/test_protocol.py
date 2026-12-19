@@ -52,6 +52,40 @@ class TrialChecks(unittest.TestCase):
         self.assertGreater(rows[-1]["stats"]["border"], 99)
         self.assertEqual(rows[-1]["stats"]["centre"], 0)
 
+    def test_cooldown_precedes_even_the_first_shared_lock_attempt_after_failure(self):
+        import common12
+        import types
+
+        t = [100.0]
+        calls = []
+
+        def advance(seconds):
+            t[0] += seconds
+
+        fake_time = types.SimpleNamespace(time=lambda: t[0], sleep=advance, strftime=lambda _: str(t[0]))
+
+        @contextlib.contextmanager
+        def enter(tag):
+            calls.append((tag, t[0]))
+            yield 99, {}
+
+        with (
+            tempfile.TemporaryDirectory(dir=trial.r) as folder,
+            patch.object(common12, "r", Path(folder)),
+            patch.object(common12, "p", Path(folder)),
+            patch.object(common12, "time", fake_time),
+            patch.object(common12.gpu_guard, "master", enter),
+        ):
+            with self.assertRaises(ValueError):
+                with common12.master("fault"):
+                    advance(10)
+                    raise ValueError()
+            with common12.master("first"):
+                advance(10)
+            with common12.master("next"):
+                pass
+            self.assertEqual(calls, [("fault", 100.0), ("first", 141.0), ("next", 182.0)])
+
 
 if __name__ == "__main__":
     unittest.main()

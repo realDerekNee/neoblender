@@ -21,7 +21,21 @@ times = [5, 45, 89, 111, 156, 205, 234]
 def audit(k):
     a, c = read(k + "-64"), read(k)
     lock = read(k + "-lock")
-    prior.q.check_lock(lock)
+    if "sessions" in lock:
+        sessions = lock["sessions"]
+        assert sessions == read(k + "-sessions") and len(sessions) == 3
+        assert lock["begin"] == sessions[0]["begin"] and lock["end"] == sessions[-1]["end"]
+        assert lock["wall"] == sum(m["wall"] for m in sessions)
+        for m, receipt, phase in zip(
+            sessions, [c, a, read(k + "-ref256")], ["ordered", "ordinary", "truth"], strict=True
+        ):
+            prior.q.check_lock(m)
+            assert m["task"] == "R12-" + k + "-" + phase
+            assert receipt["wall"] <= m["wall"] + 0.05
+            assert m["begin"] >= m["handoff"]["ready"] >= m["handoff"]["previous_release_or_receipt"] + 30
+        assert all(y["begin"] - x["end"] >= 30 for x, y in zip(sessions, sessions[1:]))
+    else:
+        prior.q.check_lock(lock)
     assert a["wall"] + c["wall"] + read(k + "-ref256")["wall"] <= lock["wall"] + 0.05
     assert a["route"] == "ordinary" and not a["auto"] and c["auto"]
     assert [x["frame"] for x in c["early"]] == times

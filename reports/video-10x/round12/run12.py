@@ -268,11 +268,26 @@ def main():
             continue
         assert not (p / (k + ".json")).exists()
         assert shutil.disk_usage(d).free > 700_000_000
-        with master("R12-" + k) as (fd, meter):
-            deliver(fd, k, d, True)
-            deliver(fd, k, d, False)
-            run11.references(fd, k, d)
-        b.save(dest, meter)
+        # After the requested inter-job cooldown was introduced, also yield
+        # between the three transactions. Queue time is outside every timer.
+        sessions = []
+        for phase in ("ordered", "ordinary", "truth"):
+            with master("R12-" + k + "-" + phase) as (fd, meter):
+                if phase == "truth":
+                    run11.references(fd, k, d)
+                else:
+                    deliver(fd, k, d, phase == "ordered")
+            sessions.append(meter)
+            b.save(p / (k + "-sessions.json"), sessions)
+        b.save(
+            dest,
+            dict(
+                begin=sessions[0]["begin"],
+                end=sessions[-1]["end"],
+                wall=sum(m["wall"] for m in sessions),
+                sessions=sessions,
+            ),
+        )
 
 
 if __name__ == "__main__":
