@@ -12,13 +12,8 @@ import quiet
 
 
 def guarded(fn):
-    with local_slot(), quiet.prepared_pid() as candidate:
-        while True:
-            if not quiet.competing():
-                with quiet.lease(candidate) as holder:
-                    if holder is not None and not quiet.competing() and quiet.owns(holder):
-                        return fn()
-            quiet.wait_for_slot()
+    with local_slot(), quiet.prepared_pid() as candidate, quiet.guarded_turn(candidate):
+        return fn()
 
 
 if __name__ == "__main__":

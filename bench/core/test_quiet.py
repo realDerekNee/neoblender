@@ -13,6 +13,25 @@ import quiet
 
 
 class LeaseTest(unittest.TestCase):
+    def test_turn_rechecks_competitors_and_ownership_before_every_launch(self):
+        with (
+            tempfile.TemporaryDirectory(dir=".") as tmp,
+            patch.object(quiet, "LOCK", Path(tmp) / "test.lock"),
+            patch.object(quiet, "competing", return_value=[]) as busy,
+            patch.object(quiet.subprocess, "Popen") as launch,
+            quiet.prepared_pid() as pid,
+        ):
+            with quiet.guarded_turn(pid) as (holder, counters):
+                self.assertTrue(quiet.owns(holder))
+                busy.return_value = [(123, "Blender")]
+                self.assertEqual(quiet.run_locked([], {}, False, True, 1, holder, counters), 75)
+                busy.return_value = []
+                quiet.LOCK.rename(Path(tmp) / "old")
+                quiet.LOCK.write_text("99999")
+                self.assertEqual(quiet.run_locked([], {}, False, True, 1, holder, counters), 75)
+            launch.assert_not_called()
+            self.assertEqual(quiet.LOCK.read_text(), "99999")
+
     def test_waiter_prepares_off_lock_and_can_retry_after_handoff(self):
         with tempfile.TemporaryDirectory() as tmp, patch.object(quiet, "LOCK", Path(tmp) / "test.lock"):
             with quiet.prepared_pid() as candidate:

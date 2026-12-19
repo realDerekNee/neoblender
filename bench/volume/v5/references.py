@@ -21,7 +21,7 @@ def split(k):
     subprocess.run([bp, v.parent / "v2/split.py", k], check=True)
 
 
-def short_batches(k, count):
+def short_batches(k, count, dispatch=lease.run):
     # Initialize through the original snapshot, validation and IR writer.
     reference(k, 1920, 256, 0)
     dest = root / "hero" / k
@@ -32,7 +32,7 @@ def short_batches(k, count):
         assert (dest / f"sample{j:03d}.npy").exists()
     i = len(prior)
     while i < count:
-        out = lease.run(
+        out = dispatch(
             [
                 lease.blender,
                 "-b",
