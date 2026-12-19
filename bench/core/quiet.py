@@ -177,6 +177,8 @@ def lease():
 def discard_reason(stderr, test_binary=False):
     if "GPU path tracer unavailable" in stderr:
         return "GPU fallback"
+    if "preserving original OIDN output" in stderr:
+        return "residual filter fallback"
     if "nb: Metal retry " in stderr and not test_binary:
         return "Metal retry"
     return None
@@ -219,6 +221,7 @@ def main(args):
             "NB_REPLAY_OFFSET",
             "NB_CORE_FOCUS",
             "NB_CORE_AUX",
+            "NB_BENCH_FILTER",
             "DENOISE",
             "REFERENCE",
             "REF_INDEX",

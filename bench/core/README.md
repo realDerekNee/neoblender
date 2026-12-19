@@ -185,3 +185,68 @@ python3 bench/core/diffuse.py "$out" score
 ```
 
 评分复用第三轮原图和第九轮的默认 256 spp 对照。核对开关关闭的输出是否与第九轮一致。第十二轮分别报告全图、边缘和局部评分。计时包含三个种子，汇总画质仅使用与参考图种子不重叠的 42 和 909。实验对照均使用高质量 Metal OIDN。
+
+## 单帧产品场景对照
+
+从内核工作树根目录运行。这些对比使用 M4 Pro 上的本机 Studio 快照和 Blender 5.3.0，禁止与其他渲染或录制任务同时计时。需要 Python 3.11+、NumPy、SciPy、Pillow 和已安装的 Metal 开发工具。运行前清掉继承的 `NB_*` 与 `HB_*` 渲染设置，尤其是 `NB_ADAPTIVE_MIN`、`NB_OIDN_DEVICE`。脚本自行检查进程、取工作区的共享锁、释放锁并排除抢占。监听服务只有通过 `quiet.py` 的空闲检查才可与测试共存。启用 `NB_BENCH_STOP_ON_RESET` 后，基准首次发现 GPU 重试就停止。诊断开关 `NB_CORE_DIAGNOSTICS=1` 请求编码器状态，常规测速关闭。
+
+`out` 是工作区的内核报告目录。需要可读的同级 `round1/scenes`、`round1/eq5`、`round1/eq5c`，含原机上结果索引指向的原图、导出的三份 blend、以及 `$out/round10/scenes.sha256`。建议在独立副本中重跑，以免覆盖之前的结果。构建脚本把 Studio 的取景和着色快照 17f802c 放入本工作树的 target，逐文件叠加指定内核，拒绝重用已存在的源码副本。
+
+```sh
+out=../../neoblender-renderer/core
+for name in prev bands diag no_nee replay windows packed focus final v15 verify guarded v16 v17 raycheck v18 v19
+do
+  case "$name" in
+    prev) rev=6ad6d40 ;;
+    bands|diag|no_nee|replay|windows) rev=3a48599 ;;
+    packed|focus|final|v15) rev=2c12a1a ;;
+    verify|guarded) rev=2665ccf ;;
+    v16|v17|v18|raycheck) rev=a53afef ;;
+    v19) rev=9f90820 ;;
+  esac
+  bench/core/build_products.sh "$out" "$rev" "$name" || exit 1
+done
+mkdir -p "$out/round13"
+python3 bench/core/product_score.py "$out" baseline
+python3 bench/core/product_control.py "$out"
+python3 bench/core/metal_validate.py "$out" verify
+for mode in profile bands match adjacent replay short
+do
+  python3 bench/core/products.py "$out" "$mode" || exit 1
+done
+python3 bench/core/product_audit.py "$out" concentration
+python3 bench/core/product_score.py "$out" profile
+python3 bench/core/products.py "$out" pilot
+for mode in screen deepen score aux
+do
+  python3 bench/core/product_focus.py "$out" "$mode" || exit 1
+done
+for mode in score15 sweep check shared
+do
+  python3 bench/core/product_final.py "$out" "$mode" || exit 1
+done
+python3 bench/core/product_filters.py "$out" sweep
+python3 bench/core/product_filters.py "$out" score
+python3 bench/core/product_overview.py "$out" round16
+for mode in replay score
+do
+  python3 bench/core/product_raycheck.py "$out" "$mode" || exit 1
+done
+for mode in run score
+do
+  python3 bench/core/product_routes.py "$out" "$mode" || exit 1
+  python3 bench/core/product_flat.py "$out" "$mode" || exit 1
+  python3 bench/core/product_verify.py "$out" "$mode" || exit 1
+done
+python3 bench/core/sample_cost.py "$out" dark
+for stage in round14 round15 round16 round17 round18 round19
+do
+  python3 bench/core/sample_cost.py "$out" "$stage" || exit 1
+done
+```
+
+- 编译和读取历史数据不占用 GPU。历史基线先选出同时达到原路径 128 spp 三项质量门槛的最快档，再用原路径和 Cycles 在本机重测。热耗时不包括首次管线编译。
+- `no_nee` 只用于测量表面直接光增量。`replay` 与 `windows` 用于重放指定的 Sobol 窗口，`v15` 只测试移除预滤的影响。第十七轮的 v17 只测 OIDN 质量档和单独的辅助通道。上述诊断代码均不进入交付的渲染器。不要从消融图推断成片质量。重放不故意构造越界命令。故障日志和恢复图来自自然发生的故障，不需要再次诱发故障。
+- `NB_CORE_FOCUS` 指定 4 至 96 之间、4 的倍数的首批样本数。需要允许自适应且有足够的总样本数。关闭自适应即可得到固定样本数的参考图。选择掩码依赖已有的样本，不能承诺无偏。`NB_CORE_AUX=clean` 只在新后端、非透射、至少 64 spp、静帧高质量 Metal OIDN 时允许跳过辅助图预滤。手工指定 OIDN 设备或预滤时沿用原规则。这两个选项和旧的玻璃提前收敛实验均默认关闭。
+- 第十三轮 raycheck 在隔离副本里用两个辅助缓冲区记录计数，只重放七组各 2 spp 的样本。不能取这些辅助图做画质对照。`product_pacing.py` 只对已有的长任务记录做离线统计。发现 Hang 后不再重跑原来会触发重置的 8192 spp 压测。第十八轮 v18 在临时源码测试低成本预滤与平面残差。
+- `NB_CORE_AUX=selective` 是第十九轮整帧实验。显式选择 OIDN 高质量、Metal、新内核且不指定 OIDN 设备或预滤时，非透射场景 64 spp 以上用原始辅助图，颜色网络之后对辅助图一致、局部明暗平滑的区域做一次小范围降噪。透射场景 128 spp 以上用平衡档预滤反照率与法线，保持高质量颜色网络。两种情况都不用于局部渲染，低采样按原策略处理。只有本次通过 GPU 生成的结果才应用平面处理，计算失败则保留 OIDN 原图。

@@ -15,3 +15,4 @@ pst_2026_12_19,process,status,scene_or_source,completed_checkpoint_spp,trace_com
 04:43:33.692,gpu_bench,Hang,phone_dark_8192_rows_304_455,390,98,428,429
 04:44:01.174,gpu_bench,Hang,phone_dark_8192_rows_304_455,5720,228,5810,5811
 04:44:39.669,gpu_bench,ImpactingInteractivity,phone_dark_8192_rows_152_303,2080,222,2168,2169
+05:11:46.122,gpu_bench,Hang,phone_dark_8192_rows_608_719,1430,60,1452,1453

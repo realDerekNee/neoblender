@@ -72,7 +72,9 @@ def dark():
                     "ssim_delta_ppm": round(float(diff[mask].sum() / diff.size), 3),
                 }
             )
-    csvout(root / "round14" / "dark.csv", rows)
+    csvout(root / "round14" / "dark.csv", [x for x in rows if x["stage"] == "round14"])
+    if any(x["stage"] == "round15" for x in rows):
+        csvout(root / "round15" / "dark.csv", rows)
 
 
 if __name__ == "__main__":

@@ -84,6 +84,12 @@ class GuardTest(unittest.TestCase):
         self.assertIsNone(quiet.discard_reason(diagnostics, test_binary=True))
         self.assertEqual(quiet.discard_reason("GPU path tracer unavailable", True), "GPU fallback")
 
+    def test_unsmoothed_fallback_is_not_a_valid_timing(self):
+        self.assertEqual(
+            quiet.discard_reason("nb: residual filter failed, preserving original OIDN output"),
+            "residual filter fallback",
+        )
+
     def test_strict_reset_is_not_requeued(self):
         from contextlib import nullcontext
         from unittest.mock import MagicMock
