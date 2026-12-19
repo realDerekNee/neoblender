@@ -24,7 +24,8 @@ export PHYS_REFS=revisions.txt
 python "$B/build.py" renderer-core volume-light
 python "$B/latest.py" renderer-core volume-light
 export PHYS_REFS=heads.txt
-python "$B/build.py" renderer-core renderer-caustics
+python "$B/build.py" renderer-core renderer-caustics volume-light
+PHYS_FINAL=1 python "$B/latest.py" volume-light
 python "$B/run.py" heads renderer-core renderer-caustics
 python "$B/run.py" cpu renderer-core
 python "$B/run.py" repeat renderer-core

@@ -1,10 +1,11 @@
 """Additional checks for the two revisions pushed while the first run was in flight."""
 from run import run,refs,work
 from fixtures import *
-import sys
+import sys,os
+final=os.getenv('PHYS_FINAL')=='1'
 for tag in sys.argv[1:]:
     assert refs[tag]==(work/(tag+'.sha')).read_text().strip()
-    run(tag,'latest')
+    run(tag,'heads' if final else 'latest')
     if tag=='renderer-core':
         seeds=[17431,69061,91387]
         cfg='ADAPTIVE=0.01 DENOISER=quality CORE_LOBES=1 CORE_FOCUS=12 CORE_REFINE=80 CORE_SURROUND=8 CORE_EARLY_SPAN=1 CORE_DIFFUSE=0 CORE_AUX=selective CORE_ROI=16 CORE_GLASS_AUX=albedo CORE_DIM=4 CORE_RECT=2 CORE_STABLE=3 CORE_DARK=1 CORE_OPAQUE_REFINE=48'
@@ -24,4 +25,4 @@ for tag in sys.argv[1:]:
                     shell_size=[5,5,1.5],scatter=[0,0,0],absorb=[.15,.6,1.4],g=0,guide=None,ior=1.33))
                 q['world'].update(fog_density=0,volume_bounces=1 if key=='flight' else 0)
             data[key]=q
-        run(tag,'medium',custom=data)
+        run(tag,'mediumFinal' if final else 'medium',custom=data)
