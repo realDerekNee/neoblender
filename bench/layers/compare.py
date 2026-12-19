@@ -75,6 +75,38 @@ def composite_scores(name, actual, ref):
         yield dict(pass_name=name + suffix, status="compared", **metrics(actual[..., axes], ref[..., axes]))
 
 
+def matte_scores(native, cycles):
+    """Compare extraction by ID, even when two IDs exchange their coverage ranks."""
+    groups = sorted({n[:-2] for n in cycles if ".Crypto" in n and n[-2:].isdigit()})
+    for group in groups:
+        names = sorted(n for n in cycles if n[:-2] == group and n[-2:].isdigit())
+        if any(n not in native or cycles[n].shape != native[n].shape for n in names):
+            continue
+
+        def fields(images, names=names):
+            data = np.concatenate([images[n] for n in names], axis=-1)
+            return data[..., ::2].view(np.uint32), data[..., 1::2]
+
+        actual, wa = fields(native)
+        reference, wr = fields(cycles)
+        # L1 distance of sparse per-pixel matte histograms. A wrong ID
+        # with unchanged opacity counts as both a loss and a gain.
+        delta = np.zeros(wa.shape[:2], np.float32)
+        matched = np.zeros(wr.shape, bool)
+        for i in range(wa.shape[-1]):
+            mask = (actual[..., i : i + 1] == reference) & (wr > 0) & (wa[..., i : i + 1] > 0)
+            delta += abs(wa[..., i] - (wr * mask).sum(axis=-1))
+            matched |= mask
+        delta += (wr * ~matched).sum(axis=-1)
+        yield {
+            "pass_name": group + ".extracted.L1",
+            "status": "coverage by ID",
+            "n": delta.size,
+            "mae": float(delta.mean()),
+            "maximum": float(delta.max()),
+        }
+
+
 def sheet(path, items):
     images = []
     for title, x in items:
@@ -109,6 +141,7 @@ def score(folder, native=None):
     if native:
         out = read_exr(native)
         rows.extend(channel_scores(out, cycles))
+        rows.extend(matte_scores(out, cycles))
         full = out["Composite.Combined"]
         rows.extend(composite_scores("Composite.native", full, ref))
         items.insert(0, ("Neo Metal + Neo graph", full))

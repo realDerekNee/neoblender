@@ -20,8 +20,20 @@ BINARY = Path("target/release/examples/production").resolve()
 BLENDER = os.getenv("BLENDER", "/Applications/Blender.app/Contents/MacOS/Blender")
 
 
+def parent_has_lease():
+    """An entire short fixture can run as a direct child of this worktree's lock.sh."""
+    root = HERE.parents[1]
+    lock = Path(os.getenv("NB_BENCH_LOCK", root.parent.parent / ".gpu-bench.lock"))
+    local = root / "target" / "layers.lock"
+    try:
+        owner = str(os.getppid())
+        return local.read_text().strip() == owner and lock.read_text().strip() == owner
+    except FileNotFoundError:
+        return False
+
+
 def checked(cmd, log, lease=False, env=None):
-    command = ([HERE / "lock.sh"] if lease else []) + cmd
+    command = ([HERE / "lock.sh"] if lease and not parent_has_lease() else []) + cmd
     with log.open("w") as f:
         ret = subprocess.run(command, stdout=f, stderr=subprocess.STDOUT, env=env, check=False)
     s = log.read_text(errors="replace")

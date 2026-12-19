@@ -1,13 +1,16 @@
 """Offline invariants. The scene and graph jobs additionally exercise actual Blender and Metal."""
 
 import json
+import os
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 import numpy as np
 import OpenEXR
-from compare import channel_scores, composite_scores
+import run
+from compare import channel_scores, composite_scores, matte_scores
 from composite import (
     Unsupported,
     blur,
@@ -205,6 +208,14 @@ class Layers(unittest.TestCase):
         image = np.concatenate([rgb, np.ones_like(rgb[..., :1])], axis=-1)
         np.testing.assert_allclose(horizontal_lens(image, np.array([0.0])), image)
 
+    def test_matte_extraction_ignores_rank_but_detects_wrong_id(self):
+        name = "Hero.CryptoMaterial00"
+        ref = {name: np.array([[[1.0, 0.5, 2.0, 0.5]]], np.float32)}
+        actual = {name: ref[name][..., [2, 3, 0, 1]]}
+        self.assertEqual(next(matte_scores(actual, ref))["mae"], 0.0)
+        actual[name][..., 0] = 3.0
+        self.assertEqual(next(matte_scores(actual, ref))["mae"], 1.0)
+
     def test_vector_missing_transform_keeps_other_tracks(self):
         m = np.stack([np.eye(4)] * 3)
         m[1, 0, 3] = -1.0
@@ -223,6 +234,23 @@ class Layers(unittest.TestCase):
             (folder / "scene.json").write_text(json.dumps({"height": 1, "width": 1}))
             with self.assertRaises(ValueError):
                 develop(folder)
+
+    def test_lease_requires_both_parent_locks(self):
+        with tempfile.TemporaryDirectory() as d:
+            base = Path(d)
+            (base / "target").mkdir()
+            local = base / "target" / "layers.lock"
+            global_lock = base / "gpu.lock"
+            with (
+                patch.object(run, "HERE", base / "bench" / "layers"),
+                patch.dict(os.environ, NB_BENCH_LOCK=str(global_lock)),
+            ):
+                self.assertFalse(run.parent_has_lease())
+                local.write_text(str(os.getppid()))
+                global_lock.write_text("0")
+                self.assertFalse(run.parent_has_lease())
+                global_lock.write_text(str(os.getppid()))
+                self.assertTrue(run.parent_has_lease())
 
 
 if __name__ == "__main__":
