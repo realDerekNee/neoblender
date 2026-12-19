@@ -13,6 +13,9 @@
 //! (~85 ms, same PSNR as "high" on the showcase scenes), OIDN's "high" above; `HB_OIDN_QUALITY=fast|balanced|high`
 //! overrides, `HB_OIDN_DEVICE=metal` tries the GPU device (slow to initialise per process).
 
+#[path = "still_band.rs"]
+mod still_band;
+
 use std::ffi::{c_char, c_void, CStr, CString};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -690,6 +693,40 @@ pub(crate) fn denoise_scaled(
                         OidnDevice::PreferMetalBalancedGuides => Guides::BalancedPrefilter,
                         _ => key.3,
                     };
+                }
+                if quality
+                    && matches!(
+                        policy,
+                        OidnDevice::PreferMetalPlane | OidnDevice::PreferMetalBalancedGuides
+                    )
+                {
+                    let step = neoblender_ir::envvar::var("CORE_ROI").ok().and_then(|s| s.parse().ok());
+                    if let (Some(step), Some(a), Some(n)) = (step, albedo, normal) {
+                        if let Some(band) = still_band::Band::detect(w, h, step, color, a, n) {
+                            // Autoexposure must be measured on the original
+                            // frame. Scale before packing so a changing exposure
+                            // never forces recompilation of the network.
+                            let scale = input_scale.unwrap_or_else(|| crate::denoiser::oidn_autoexposure(w, h, color));
+                            if g.api.oidnSetFilterFloat.is_some() && scale.is_finite() && (1e-6..=1e6).contains(&scale)
+                            {
+                                let mut region = gpu_key;
+                                region.0 = band.packed_width();
+                                region.6 = Some(1.0_f32.to_bits());
+                                if neoblender_ir::envvar::var_os("DEBUG").is_some() {
+                                    eprintln!("nb: oidn region {band:?} network {}x{h}", region.0);
+                                }
+                                let rgb = band.pack(color, scale);
+                                let alb = band.pack(a, 1.);
+                                let nrm = band.pack(n, 1.);
+                                if let Some(filtered) =
+                                    unsafe { run(&mut g, false, region, &rgb, Some(&alb), Some(&nrm)) }
+                                {
+                                    return Some((band.expand(&filtered, scale), "metal"));
+                                }
+                                eprintln!("nb: region denoise failed, retrying full image");
+                            }
+                        }
+                    }
                 }
                 if let Some(out) = unsafe { run(&mut g, policy == OidnDevice::Edit, gpu_key, color, albedo, normal) } {
                     return Some((out, "metal"));

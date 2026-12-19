@@ -25,6 +25,9 @@ for file in metal_pt.metal metal_pt.rs metal_still.rs lightmix.rs; do
     file=crates/neoblender-render/src/$file
     git show "$snapshot:$file" > "$src/$file"
 done
+if git cat-file -e "$snapshot:crates/neoblender-render/src/still_band.rs" 2>/dev/null; then
+    git show "$snapshot:crates/neoblender-render/src/still_band.rs" > "$src/crates/neoblender-render/src/still_band.rs"
+fi
 case "$name" in
     v16|finalcheck|v17|v18|v19|split|v20|v22|v23|v24|v25|v26|v27|v28|v29)
         git diff 2665ccf "$snapshot" -- crates/neoblender-render/src/pathtracer.rs crates/neoblender-render/src/oidn.rs \
