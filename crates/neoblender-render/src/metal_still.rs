@@ -8,6 +8,27 @@ use std::time::{Duration, Instant};
 
 type Command = Retained<ProtocolObject<dyn MTLCommandBuffer>>;
 
+// The ordinary criterion disables itself if its first check would be
+// beyond the sampling cap (e.g. 80 spp at 0.01). An explicitly requested
+// pilot has its own, earlier check. Only revive sampling when explicitly
+// enabled; never turn a raw reference or fallback into an adaptive render.
+pub(super) fn short_pilot(spp: u32, ui: Option<&str>) -> Option<crate::adaptive::Adaptive> {
+    if !(64..1024).contains(&spp) {
+        return None;
+    }
+    let threshold = match ui?.trim() {
+        "auto" => 0.,
+        value => {
+            let n = value.parse::<f32>().ok()?;
+            if !n.is_finite() || n <= 0. {
+                return None;
+            }
+            n
+        }
+    };
+    crate::adaptive::Adaptive::new(spp, threshold, 4)
+}
+
 pub(super) struct Attempt {
     pub core: bool,
     serial: bool,
@@ -334,6 +355,29 @@ impl Drop for Passes<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn short_pilot_respects_fixed_samples_and_only_restores_explicit_requests() {
+        use crate::adaptive::Adaptive;
+        for n in [64, 80] {
+            assert!(Adaptive::new(n, 0.01, 0).is_none());
+            for flag in [
+                None,
+                Some("0"),
+                Some("off"),
+                Some("false"),
+                Some("NaN"),
+                Some("-1"),
+                Some("bad"),
+            ] {
+                assert!(short_pilot(n, flag).is_none());
+            }
+            assert_eq!(short_pilot(n, Some("0.01")), Adaptive::new(n, 0.01, 4));
+            assert!(short_pilot(n, Some("auto")).is_some());
+        }
+        assert!(short_pilot(63, Some("0.01")).is_none());
+        assert!(short_pilot(1024, Some("0.01")).is_none());
+    }
 
     #[test]
     fn split_only_with_room_for_the_whole_wavefront_pass() {

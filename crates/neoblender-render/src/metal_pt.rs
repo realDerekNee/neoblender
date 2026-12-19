@@ -2458,9 +2458,6 @@ fn render_attempt(
     };
 
     let has_volume = ctx.fog_density > 0.0 && ctx.fog_color.iter().copied().fold(0.0f32, f32::max) > 1e-6;
-    let adaptive_threshold = adaptive.map_or(0., |a| a.threshold);
-    params.adaptive_threshold = adaptive_threshold;
-    params.adaptive_min_spp = adaptive.map_or(0, |a| a.first_check());
     let textured =
         ctx.mats.iter().any(|m| m.maps.is_some()) || ctx.camera_background_map.is_some() || ctx.raster_fog.is_some();
     let texture_data = if textured {
@@ -2505,7 +2502,6 @@ fn render_attempt(
     // Optional one-check adaptive schedule, only for single, complete stills.
     // Do not override convergence minimums or combine the two experiments.
     let prefix = if core
-        && adaptive.is_some()
         && !textured
         && plan.is_none()
         && !has_volume
@@ -2524,6 +2520,14 @@ fn render_attempt(
     } else {
         None
     };
+    let adaptive = adaptive.or_else(|| {
+        prefix?;
+        crate::metal_still::short_pilot(spp, neoblender_ir::envvar::var("ADAPTIVE").as_deref().ok())
+    });
+    let prefix = prefix.filter(|_| adaptive.is_some());
+    let adaptive_threshold = adaptive.map_or(0., |a| a.threshold);
+    params.adaptive_threshold = adaptive_threshold;
+    params.adaptive_min_spp = adaptive.map_or(0, |a| a.first_check());
     #[cfg(test)]
     let prefix = crate::metal_still::TEST_PREFIX.get().or(prefix);
     let next_stop = |start: u32| match prefix {
