@@ -1252,6 +1252,7 @@ inline float4 eval_lobe(thread const Lobe &l, float3 wi, float3 wo, bool geo_tra
 
 #if NB_REF
 inline float2 residual_energy(device const float *tab, thread const Lobe &l, float mu) {
+    if (l.kind > K_GLASS) return float2(0.f);
     if (l.kind == K_DIFFUSE || l.alpha <= 1.e-4f || (l.kind == K_GLASS && l.eta == 1.f)) return float2(0);
     float2 ee = l.kind == K_GLASS ? tab_glass_e(tab, l.alpha, mu, l.eta) : tab_e(tab, l.alpha, mu);
     return max(1.f - ee, float2(0));
@@ -1283,6 +1284,7 @@ inline float exit_layer(thread const Closure &c, uint kind, float3 wo) {
 
 inline float4 compensated_lobe(thread const Closure &c, thread const Lobe &l, float3 wi, float3 wo, bool trans) {
     float4 r = eval_lobe(l, wi, wo, trans);
+    if (l.kind > K_GLASS) return r;
     float2 loss = residual_energy(c.tab, l, max(dot(l.n, wi), 0.f));
     float p = min(loss.x, 0.9f);
     r.w *= 1.f - p;
@@ -2734,7 +2736,7 @@ inline void accumulate(thread const Ctx &c, uint group, thread float3 &L, float3
     float3 add;
     if (c.P->limits.w) {
         if (!all(isfinite(cc))) return;
-        float limit = bounce>0 ? c.P->controls.y : c.P->controls.x;
+        float limit = NB_UNCLAMPED ? 0.f : (bounce>0 ? c.P->controls.y : c.P->controls.x);
         float sum = dot(abs(cc),float3(1.f));
         add = (limit>0.f && sum>limit) ? cc * (limit/sum) : cc;
         add *= scale; // average independent estimators after the source clamp
