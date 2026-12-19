@@ -4491,17 +4491,28 @@ kernel void adaptive_check(constant Params &P [[buffer(0)]], device const float4
         float3 normal = normals[i].xyz / n;
         float z = normals[i].w / n;
         uint x=i % P.width, y=i / P.width;
+        // The optional second pass keeps silhouette, depth and sharp
+        // material boundaries. A smooth variation of normals across a
+        // textured surface no longer forces the entire object to the cap.
+        // Inactive neighbours have only the pilot's samples.
+        bool second=(P.guide_mode & 0x200u) != 0u;
+        float normal2 = second ? 0.0576f : 0.0004f;
+        float albedo2 = second ? 0.1296f : 0.0009f;
         bool detail=false;
         for (uint k=0u;k<4u;++k){
             uint j= k==0u ? (x>1?i-2u:i) : k==1u ? (x+2u<P.width?i+2u:i) :
                k==2u ? (y>1?i-2u*P.width:i) : (y+2u<P.height?i+2u*P.width:i);
-            float3 dn=normals[j].xyz/n - normal;
-            float3 da=aov[j].xyz/n - a;
-            detail=detail || dot(dn,dn)>0.0004f || dot(da,da)>0.0009f
-                || abs(normals[j].w/n - z)>0.04f*max(abs(z),1e-6f);
+            float nj=second ? max(aov[j].w,1.f) : n;
+            float3 dn=normals[j].xyz/nj - normal;
+            float3 da=aov[j].xyz/nj - a;
+            detail=detail || dot(dn,dn)>normal2 || dot(da,da)>albedo2
+                || abs(normals[j].w/nj - z)>0.04f*max(abs(z),1e-6f);
         }
-        if (P.guide_mode & 0x8000u)
-            detail = detail || half_sum[i].w>0.f || maxc(c)>0.00010f*n;
+        if (P.guide_mode & 0x8000u) {
+            // Keep primary transmission and its bright reflections through
+            // both decisions. The low-signal surround gets a middle budget.
+            detail = detail || half_sum[i].w>0.f || maxc(c)>(second ? 0.004f : 0.00010f)*n;
+        }
         own[i]=detail ? 0u : 1u;
         return;
     }

@@ -234,6 +234,7 @@ def main(args):
             "NB_CORE_AUX",
             "NB_CORE_LOBES",
             "NB_CORE_ROI",
+            "NB_CORE_REFINE",
             "NB_BENCH_FILTER",
             "DENOISE",
             "REFERENCE",

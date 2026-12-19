@@ -360,6 +360,30 @@ impl Drop for Passes<'_> {
     }
 }
 
+// The second decision uses only samples already accumulated for a
+// complete still. Never change fixed-spp, windows or ordinary adaptive jobs.
+pub(super) fn refine_stop(pilot: Option<u32>, ceiling: u32, wf: bool, requested: Option<&str>) -> Option<u32> {
+    let first = pilot?;
+    let n = requested?.parse::<u32>().ok()?;
+    (wf && n > first && n < ceiling && n >= 16 && n % 4 == 0).then_some(n)
+}
+
+#[cfg(test)]
+#[test]
+fn second_decision_is_bounded_and_opt_in() {
+    for wf in [true, false] {
+        for pilot in [None, Some(8), Some(20)] {
+            for n in 0..=160 {
+                let ok = wf && pilot.is_some_and(|p| n > p) && n >= 16 && n < 144 && n % 4 == 0;
+                assert_eq!(refine_stop(pilot, 144, wf, Some(&n.to_string())), ok.then_some(n));
+            }
+        }
+    }
+    for bad in [None, Some("-1"), Some(""), Some("unlimited")] {
+        assert_eq!(refine_stop(Some(4), 128, true, bad), None);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

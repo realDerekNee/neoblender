@@ -2512,7 +2512,7 @@ fn render_attempt(
         };
 
     let mut _wf_guard_hold = None;
-    // Optional one-check adaptive schedule, only for single, complete stills.
+    // Optional pilot and refinement schedule, only for single, complete stills.
     // Do not override convergence minimums or combine the two experiments.
     let prefix = if core
         && !textured
@@ -2543,13 +2543,24 @@ fn render_attempt(
     params.adaptive_min_spp = adaptive.map_or(0, |a| a.first_check());
     #[cfg(test)]
     let prefix = crate::metal_still::TEST_PREFIX.get().or(prefix);
+    let refine = crate::metal_still::refine_stop(
+        prefix,
+        spp,
+        use_wf,
+        neoblender_ir::envvar::var("CORE_REFINE").ok().as_deref(),
+    );
     let next_stop = |start: u32| match prefix {
         Some(n) if start < n => n,
-        Some(_) => spp,
+        Some(_) => refine.filter(|&n| start < n).unwrap_or(spp),
         None => adaptive.map_or(spp, |a| a.next_stop(start, spp)),
     };
-    let check_now =
-        |done: u32| done < spp && prefix.map_or_else(|| adaptive.is_some_and(|a| a.is_check(done)), |n| n == done);
+    let check_now = |done: u32| {
+        done < spp
+            && prefix.map_or_else(
+                || adaptive.is_some_and(|a| a.is_check(done)),
+                |n| n == done || Some(done) == refine,
+            )
+    };
     if let Some(n) = prefix {
         params.guide_mode |= 0x4000;
         if has_transmission {
@@ -2980,10 +2991,15 @@ fn render_attempt(
             }
             if let Some(a) = adaptive.filter(|_| check_now(s0)) {
                 debug_assert!(a.threshold > 0.);
-                let (cb, active_count) = adaptive_gpu
-                    .as_ref()
-                    .unwrap()
-                    .check(g, &params, &acc_c, &acc_a, &acc_n, attempt)?;
+                let mut check_params = params;
+                if Some(s0) == refine {
+                    check_params.guide_mode |= 0x200;
+                }
+                let (cb, active_count) =
+                    adaptive_gpu
+                        .as_ref()
+                        .unwrap()
+                        .check(g, &check_params, &acc_c, &acc_a, &acc_n, attempt)?;
                 passes.submitted(cb)?;
                 if profile_passes {
                     pass_labels.push(0usize);
@@ -5686,6 +5702,54 @@ fn core_metal_focus_guards() {
         assert_eq!(check(true, 0, 0., 0.), 2);
         assert_eq!(check(false, 6, 1., 0.), 7);
         assert_eq!(check(false, 6, 0., 1.), 7);
+    });
+}
+
+#[cfg(test)]
+#[test]
+#[ignore = "requires an idle Metal ray-tracing GPU"]
+fn core_metal_refinement_never_reactivates_a_stopped_pixel() {
+    objc2::rc::autoreleasepool(|_| {
+        let g = gpu().unwrap();
+        let p = Params {
+            width: 13,
+            height: 1,
+            guide_mode: 0x800 | 0x1000 | 0x4000 | 0x200 | 0x8000,
+            sample_count: 64,
+            ..Default::default()
+        };
+        let active: [u32; 13] = std::array::from_fn(|i| u32::from((3..10).contains(&i)));
+        let a = active.map(|x| if x == 1 { 64. } else { 8. });
+        let color = buf_with(&g.dev, &[[0f32; 4]; 13]).unwrap();
+        let albedo = buf_with(&g.dev, &a.map(|n| [n, n, n, n])).unwrap();
+        let check = |jump: f32, transmission: bool| {
+            let mut guide = a.map(|n| [0f32, 0., n, n]);
+            guide[6][0] = jump * 64.;
+            let normals = buf_with(&g.dev, &guide).unwrap();
+            let mut gpu = AdaptiveGpu::new(g, 13, true).unwrap();
+            let mut sum = [[0f32; 4]; 13];
+            if transmission {
+                sum[3][3] = 1.;
+            }
+            gpu.half_sum = buf_with(&g.dev, &sum).unwrap();
+            gpu.active = buf_with(&g.dev, &active).unwrap();
+            // Production indices live in private storage. Use shared storage
+            // here for CPU inspection after the command has completed.
+            gpu.indices = Some(buf_with(&g.dev, &[u32::MAX; 13]).unwrap());
+            let (_, count) =
+                crate::metal_still::run(true, 0, |a| gpu.check(g, &p, &color, &albedo, &normals, a)).unwrap();
+            // check() completed the command and the queue lives through this copy.
+            let mut indices = unsafe {
+                std::slice::from_raw_parts(gpu.indices.as_ref().unwrap().contents().as_ptr().cast::<u32>(), count)
+            }
+            .to_vec();
+            indices.sort_unstable();
+            indices
+        };
+        assert!(check(0., false).is_empty());
+        assert!(check(0.1, false).is_empty());
+        assert_eq!(check(0., true), [3, 4]);
+        assert_eq!(check(1., false), [3, 4, 5, 6, 7, 8, 9]);
     });
 }
 
