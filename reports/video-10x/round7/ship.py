@@ -136,6 +136,29 @@ def motion(raw):
     return rows
 
 
+def highlight_pairs(raw, ref):
+    """Keep true highlight changes separate from apparent flicker in the decoded films."""
+    rows = []
+    for group, starts in pairs.items():
+        for i in starts:
+            a, b = [luma(ref[k][roi].astype("f")) for k in (i, i + 1)]
+            active = np.maximum(a, b) >= 160
+            assert np.any(active)
+            for j, name in enumerate(("base", "new")):
+                u, v = raw[i][j] - a, raw[i + 1][j] - b
+                rows.append(
+                    dict(
+                        group=group,
+                        first=i,
+                        method=name,
+                        count=int(active.sum()),
+                        mae=avg((abs(u) + abs(v))[active]) * 0.5,
+                        tmae=avg(abs(u - v)[active]),
+                    )
+                )
+    return rows
+
+
 def test(label, pack=False, verify=False):
     source = p / (label + ".mp4")
     info = json.loads((p / (label + "-video.json")).read_text())
@@ -212,7 +235,13 @@ def test(label, pack=False, verify=False):
         "lag",
         sum(v["cross"] for v in mo) / sum(v["power"] for v in mo),
     )
-    for name, records in [("pairs", rows), ("quality", out), ("movement", sequence), ("highlights", mo)]:
+    for name, records in [
+        ("pairs", rows),
+        ("quality", out),
+        ("movement", sequence),
+        ("highlights", mo),
+        ("bright-pairs", highlight_pairs(raw, ref)),
+    ]:
         file = p / (label + "-" + name + ".csv")
         if verify:
             expected = table(file)

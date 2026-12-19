@@ -36,6 +36,9 @@ def costs(tag, scene, i):
         for j, (na, nb, nc, _) in enumerate(bins):
             reserved = e["secondary_bytes"][(e["start"] + j) % len(bins)]
             mixed = na + nb + nc - 4 * pixels
+            # One extra packet per mixed quadrant, and one more for each third group.
+            third = e["thirds"][j] if "thirds" in e else 0
+            assert 0 <= third <= mixed - third <= 4 * pixels
             assert 16 * pixels + 40 * mixed <= reserved < 16 * pixels + 40 * mixed + (1 << 20)
         for row in bins:
             a, b, c, n = row
@@ -46,9 +49,9 @@ def costs(tag, scene, i):
                 assert n == mixed + a + 2 * b + 4 * c
                 n -= mixed
                 row[3] = n
-            assert 4 * pixels <= a + b + c <= 8 * pixels
+            assert 4 * pixels <= a + b + c <= (12 if r["variant"] in ("multi", "response") else 8) * pixels
             # Each classified quadrant contributes its main layer once
-            # and may contribute one complement. n is actual full paths.
+            # and may contribute one or two other groups. n counts full paths.
             scales = {"dense": (4, 8), "lean": (2, 3), "sparse3": (2, 3), "cap2": (2, 2)}.get(
                 r["variant"], (2, 4)
             )
