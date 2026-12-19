@@ -2307,6 +2307,15 @@ fn still_materials(g: &Gpu, mats: &[MatG]) -> Result<Buffer, String> {
     Ok(buffer)
 }
 
+const CURVE_PARAMETERS: u32 = 1 << 19;
+
+fn ordinary_lobes(mats: &[MatG]) -> bool {
+    // Only ordinary materials have at most one lobe per kind in 0..=4.
+    // Prepared surfaces can push sheen (7) or translucent (8) into a
+    // closure with only five slots. They need the packed representation.
+    mats.iter().all(|m| m.flags & !3 == 0)
+}
+
 fn mat_g(mi: &crate::pathtracer::MatInfo) -> MatG {
     let m = &mi.m;
     let (proc_, pscale, pa, color2) = match m.procedural {
@@ -2722,6 +2731,9 @@ fn render_attempt(
             );
         }
         if let Some(curves) = &state.curves {
+            // color2.w stores the cubic interpolation flag even when it is
+            // zero. Keep it out of the reference layer-mean scratch space.
+            mats[curves.material as usize].flags |= CURVE_PARAMETERS;
             mats[curves.material as usize].color2 = [
                 curves.roughness[0],
                 curves.roughness[1],
@@ -3921,7 +3933,8 @@ fn render_attempt(
                 && !train
                 && !studio
                 && transport.is_none()
-                && neoblender_ir::envvar::var("CORE_LOBES").as_deref() == Ok("1"),
+                && neoblender_ir::envvar::var("CORE_LOBES").as_deref() == Ok("1")
+                && ordinary_lobes(&mats),
             match neoblender_ir::envvar::var("CORE_RECT").as_deref() {
                 Ok("2") if core && di == 0 && !has_transmission && !has_volume => 2,
                 Ok("1" | "2") if core && di == 0 => 1,
@@ -8033,6 +8046,12 @@ mod shutter_tests {
             kind: 2,
             ..LightG::default()
         };
+        assert!(ordinary_lobes(&[plain, MatG { flags: 3, ..plain }]));
+        for flags in [64, 256, 512, 4096, 65536, CURVE_PARAMETERS] {
+            let prepared = MatG { flags, ..plain };
+            assert!(!ordinary_lobes(&[plain, prepared]));
+            assert_eq!(material_program(&[prepared], &[rect], true, true), 0);
+        }
         assert_eq!(material_program(&[plain], &[rect], true, true), 7);
         assert_eq!(material_program(&[plain], &[sun], true, true), 11);
         assert_eq!(material_program(&[plain], &[sun, rect], true, true), 3);
