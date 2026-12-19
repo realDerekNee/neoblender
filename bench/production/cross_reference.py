@@ -1,4 +1,4 @@
-"""Gate independent, unretouched film PNGs. Splits and repeats are diagnostic only.
+"""Diagnose legacy equal-sample films. Use certify.py for independent reference acceptance.
 
 Pass the directories containing each renderer's *_512r.json and corresponding
 film plus verify_display.py outputs. No image alignment, resampling or filtering.
@@ -12,7 +12,7 @@ from pathlib import Path
 import numpy as np
 from decompose import decompose
 from PIL import Image, ImageChops
-from score import check_transport, quality, reference_gate
+from score import check_transport, quality
 
 
 def validate(jobs, engines, samples=512):
@@ -27,28 +27,33 @@ def validate(jobs, engines, samples=512):
         if (film is not None and identity != film) or j["height"] != 1080 or not math.isfinite(j["exposure"]):
             raise ValueError("incompatible film")
         film = identity
-        count = j["chunks"]
-        if (
-            not j["ref"]
-            or j.get("runs", 1) != 1
-            or (e == "cycles" and j.get("blender") != jobs[0].get("blender"))
-            or (e == "neo" and not j.get("agx_exact"))
-            or j.get("denoise")
-            or j.get("denoiser", "none") != "none"
-            or j.get("probe")
-            or j.get("experiment")
-            or j["tag"] != f"{e}_{samples}r"
-            or j["spp"] * count != samples
-            or j["parts"] < 2
-            or j["parts"] % 2
-            or count % j["parts"]
-            or len(j["seeds"]) != count
-            or len(set(j["seeds"])) != count
-            or used.get(e, set()).intersection(j["seeds"])
-        ):
-            raise ValueError("not independent raw reference batches")
+        if e == "cycles" and j.get("blender") != jobs[0].get("blender"):
+            raise ValueError("different Blender versions")
+        validate_batch(j, e, samples, used.get(e, set()))
         used.setdefault(e, set()).update(j["seeds"])
     return transport
+
+
+def validate_batch(j, e, samples, used):
+    count = j["chunks"]
+    if (
+        not j["ref"]
+        or j.get("runs", 1) != 1
+        or (e == "neo" and not j.get("agx_exact"))
+        or j.get("denoise")
+        or j.get("denoiser", "none") != "none"
+        or j.get("probe")
+        or j.get("experiment")
+        or j["tag"] != f"{e}_{samples}r"
+        or j["spp"] * count != samples
+        or j["parts"] < 2
+        or j["parts"] % 2
+        or count % j["parts"]
+        or len(j["seeds"]) != count
+        or len(set(j["seeds"])) != count
+        or used.intersection(j["seeds"])
+    ):
+        raise ValueError("not independent raw reference batches")
 
 
 def db(mse):
@@ -110,7 +115,7 @@ def compare(cycles, neo, repeat=None, samples=512):
         raw_db=raw,
         ssim=ssim,
         detail_db_on_cycles=detail,
-        pass_35=samples == 512 and reference_gate(raw),
+        reference_status="diagnostic",
         raw_mse=255**2 * 10 ** (-raw / 10),
         **noise,
         noise_only_db_est=db(noise["cycles_noise"] + noise["neo_noise"]),

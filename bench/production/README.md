@@ -424,14 +424,61 @@ The region check compares independent split references for the light pouf
 and the chin. The score script also checks the light proposal against the
 associated reference. For legacy records a missing proposal means auto.
 
-## Round 21 · cross-engine references and rare paths
+## Round 22 · independent raw reference films
 
-Use an independent full-frame comparison before considering a speed claim.
-Keep the same source controls, camera, film, exposure, AgX transform and
-sampling budget. The strict test uses the two delivered 1080-line 512 spp
-PNGs directly. PSNR must exceed 35 dB. A separate pair of Cycles films
-with disjoint seeds checks the size of the noise floor. Only change the
-seed for this repeat. Never rescale or mix the engines' pixels.
+Use the original camera, 1080 lines and the scene's transport settings.
+Accumulate two streams of equally weighted EXR chunks in float64, with
+consecutive even and odd seed numbers starting at 31000. Each developed
+film uses Blender's AgX transform on its own linear mean. The shared Mac
+runs one low-priority renderer per lease. Chunks include a cool-down.
+Resume by rerunning the same command. Keep the .blend files, linked assets,
+Blender version, config.py and cycles.py fixed during a run. Start in a
+new directory if any input changes.
+
+```sh
+cd /path/to/neoblender
+python3 bench/production/reference_ladder.py target/production/independent22 classroom monster flat fur
+```
+
+The per-scene state.json points to one of two rotating checkpoints. Sums
+are little-endian float64 with shape (2,1080,width,3), bottom row first.
+Divide by the number of chunks per stream, not by the number of samples.
+Only a successfully completed lease can replace the saved state. A collision
+discards the pending batch. Exit 76 means stop and investigate the GPU
+incident before further work. A renderer with a different path-sampling
+strategy or material capture needs its own Neo reference.
+
+```sh
+cargo build --release -p neoblender-render --example production -j 3
+python3 bench/production/run.py capture classroom --height 1080 --round prod22 --fresh
+python3 bench/production/run.py neo classroom --height 1080 --round prod22 --passes 32r --chunks 4 --parts 4
+job=target/production/classroom/prod22/neo_512r.json
+python3 bench/core/quiet.py /Applications/Blender.app/Contents/MacOS/Blender -b --factory-startup -Y -t 3 --python-exit-code 2 -P bench/production/verify_display.py -- "$job"
+python3 bench/production/certify.py target/production/independent22/classroom "$job"
+```
+
+The 512 spp Neo example is a diagnostic. Compare both independent Cycles
+films A and B to the complete Neo film N. Require all three checks.
+
+1. PSNR(A, B) strictly exceeds 40 dB. Stop the Cycles stream at the first
+   tested budget that passes. Never interpolate a passing score.
+2. Both PSNR(A, N) and PSNR(B, N) reach that actual PSNR(A, B).
+3. For disjoint Neo halves X and Y, average (A-X)(B-Y) and (A-Y)(B-X).
+   Keep the sign. Estimate spatial variation using residual sums from
+   32 by 32 pixel blocks including partial edges. The provisional tolerance
+   for the square root of |mean| + 1.96 block standard errors is 0.5 display
+   code values. This is a conservative diagnostic under spatial dependence,
+   not a guarantee of statistical coverage. Nonlinear development and uneven
+   sample budgets can bias these estimates. Inspect local residuals as well.
+
+Keep the raw film and verification files together. No pass is possible from
+a single pair, a crop, a denoised result or each engine's self-convergence
+scores. A reference pass alone does not establish a speed ratio.
+
+## Round 21 · historical equal-budget diagnostics and rare paths
+
+The following reproduces the historical paired 512 spp tests. The former
+35 dB criterion has been retired. Use certify.py above for acceptance.
 
 ```sh
 python3 bench/production/run.py capture classroom --height 1080 --round inputs21 --fresh
@@ -451,8 +498,7 @@ two disjoint half-budgets from the saved linear sums. The cross-product of
 the split errors estimates persistent disagreement. Half the difference of
 the two halves estimates noise in a full film. Display nonlinearities make
 these estimates approximate. The optional RGB-only replay uses OIDN on each
-linear average separately. Both the noise model and the denoised pair are
-diagnostic. Neither can satisfy the original PNG threshold.
+linear average separately. Both the noise model and the denoised pair are diagnostic.
 
 ### Solar disk and trace replay
 

@@ -126,6 +126,16 @@ if probe:
         flush=True,
     )
 total = np.zeros((r.resolution_y, r.resolution_x, 4), np.float64)
+ladder = job.get("ladder")
+if ladder is not None:
+    # Two disjoint, equally sized streams. Do not average developed images.
+    if not job["ref"] or probe or job["runs"] != 1 or not 0 < job["spp"] <= 32:
+        raise ValueError("expected short raw reference chunks")
+    if not 2 <= job["chunks"] <= 16 or job["chunks"] % 2:
+        raise ValueError("expected pairs of independent samples")
+    sums = np.zeros((2, *total.shape[:2], 3), dtype="<f8")
+    if ladder["offset"]:
+        sums = np.fromfile(out / ladder["previous"], dtype="<f8").reshape(sums.shape)
 times = []
 seen = set()
 previous_plane = previous_pixels = None
@@ -194,11 +204,25 @@ for i in range(job["runs"] * chunks):
         previous_plane = plane_check
         previous_pixels = values
         seen.add(pixels)
-        total += values.reshape(total.shape)
+        if ladder is not None:
+            sums[i % 2] += values.reshape(total.shape)[:, :, :3]
+        else:
+            total += values.reshape(total.shape)
         bpy.data.images.remove(im)
         tmp.unlink()
         time.sleep(max(0.4, times[-1] / 1000 if i else 1.0))
-if chunks > 1:
+if ladder is not None:
+    sums.tofile(out / "next.linear")
+    if ladder["develop"]:
+        im = bpy.data.images.new("mean", width=r.resolution_x, height=r.resolution_y, float_buffer=True)
+        total[:, :, 3] = 1
+        r.image_settings.file_format = "PNG"
+        r.image_settings.color_depth = "8"
+        for label, values in zip("AB", sums):
+            total[:, :, :3] = values / (ladder["offset"] + chunks // 2)
+            im.pixels.foreach_set(total.astype(np.float32).ravel())
+            im.save_render(str(out / f"next-{label}.png"), scene=sc)
+elif chunks > 1:
     if job["parts"] > 1:
         # Atomic per-batch checkpoints. Release the GPU lease on exit.
         path = lambda k: out / f"{job['tag']}.{k}.linear"
@@ -213,7 +237,7 @@ if chunks > 1:
     r.image_settings.color_depth = "8"
 else:
     im = bpy.data.images["Render Result"]
-if job["ref"] and not probe and job["part"] + 1 == job["parts"]:
+if ladder is None and job["ref"] and not probe and job["part"] + 1 == job["parts"]:
     im.save_render(str(out / (job["tag"] + ".png")), scene=sc)
 print(
     "RESULT "
@@ -229,6 +253,7 @@ print(
             frame=sc.frame_current,
             exposure=sc.view_settings.exposure,
             width=r.resolution_x,
+            height=r.resolution_y,
             denoise=c.use_denoising,
             file_to_png_ms=None if job["ref"] else file_to_png_ms,
         )
