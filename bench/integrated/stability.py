@@ -7,6 +7,7 @@ import sys
 from contextlib import ExitStack
 
 import numpy as np
+from film_gate import passes
 from locked import ROOT
 from phone import control, out, psnr, rgb
 from stills import digest
@@ -68,13 +69,14 @@ def main(source):
                 x = get(reader)
                 err = x - ref
                 row[tag + "_db"] = psnr(x, ref)
+                row[tag + "_crop"] = psnr(x[310:1040, 1030:1100], ref[310:1040, 1030:1100])
                 row[tag + "_centre"] = float(np.mean(abs(err[270:810, 480:1440]), dtype=float))
                 row[tag + "_moving"] = (
                     float(np.mean(abs(err[mask]), dtype=float)) if i and mask.any() else ""
                 )
                 row[tag + "_mse_delta"] = float(np.mean((err - prev[tag]) ** 2, dtype=float)) if i else ""
                 prev[tag] = err
-            row["match"] = row["neo_db"] >= max(row["still_db"], row.get("cycles_db", 0.0))
+            row["match"] = passes(row)
             result.append(row)
             last = ref
         for reader in readers.values():
@@ -92,6 +94,11 @@ def main(source):
         "ref": str(refs),
         "matched": sum(r["match"] for r in result),
         "frames": len(result),
+        "eligible_motion_frames": sum(r["still_moving"] != "" for r in result),
+        "full_vs_still": sum(r["neo_db"] >= r["still_db"] for r in result),
+        "crop_vs_still": sum(r["neo_crop"] >= r["still_crop"] for r in result),
+        "motion_vs_still": sum(r["still_moving"] != "" and r["neo_moving"] <= r["still_moving"] for r in result),
+        "pairs_vs_still": sum(r["neo_mse_delta"] <= r["still_mse_delta"] for r in result[1:]),
         "rms": {tag: rms(tag) for tag in readers},
         "psnr": {tag: float(np.mean([r[tag + "_db"] for r in result])) for tag in readers},
         "centre": {tag: float(np.mean([r[tag + "_centre"] for r in result])) for tag in readers},
@@ -101,7 +108,7 @@ def main(source):
         },
     }
     data["rms_ratio"] = rms("neo") / rms("still")
-    data["ok"] = bool(data["matched"] == 181 and data["rms_ratio"] <= 1.1)
+    data["ok"] = bool(data["matched"] == 181 and data["eligible_motion_frames"] > 0 and data["rms_ratio"] <= 1.1)
     print(data)
     (out / (name + ".json")).write_text(json.dumps(data, indent=2))
 

@@ -64,6 +64,16 @@ class Totals(unittest.TestCase):
         self.assertIsNone(aggregate(rows)["full_speedup"])
         self.assertEqual(aggregate(rows)["subset_speedup"], 2)
 
+    def test_all_regions_and_frame_pairs_must_pass(self):
+        from film_gate import passes
+
+        row = {f"{tag}_{key}": 1 for tag in ("neo", "still", "cycles") for key in ("db", "crop", "moving", "mse_delta")}
+        self.assertTrue(passes(row))
+        for tag in ("still", "cycles"):
+            for key, value in (("db", 2), ("crop", 2), ("moving", 0), ("mse_delta", 0)):
+                self.assertFalse(passes({**row, f"{tag}_{key}": value}))
+        self.assertTrue(passes({k: "" if k.endswith(("moving", "delta")) else v for k, v in row.items()}))
+
     def test_missing_seed_fails_closed(self):
         from summary import best_seed_set
 
