@@ -768,6 +768,7 @@ impl Drop for AnimAcc {
 struct AdaptiveGpu {
     early_span: bool,
     stable_glass: bool,
+    bright_glass: bool,
     dim_stop: Option<u32>,
     indices: Option<Buffer>,
     half_sum: Buffer,
@@ -787,6 +788,7 @@ impl AdaptiveGpu {
         Ok(Self {
             early_span: false,
             stable_glass: false,
+            bright_glass: false,
             dim_stop: None,
             indices: compact.then(|| private(npx * 4)).transpose()?,
             half_sum: private(npx * 16)?,
@@ -810,13 +812,21 @@ impl AdaptiveGpu {
         let npx = p.width as usize * p.height as usize;
         unsafe {
             let dim_only = self.dim_stop == Some(p.sample_start + p.sample_count);
-            let flags = u32::from(self.early_span) | (u32::from(dim_only) << 1) | (u32::from(self.stable_glass) << 2);
+            let flags = u32::from(self.early_span)
+                | (u32::from(dim_only) << 1)
+                | (u32::from(self.stable_glass) << 2)
+                | (u32::from(self.bright_glass) << 3);
             // Shared storage. The previous adaptive command has completed.
-            self.count
-                .contents()
-                .as_ptr()
-                .cast::<[u32; 4]>()
-                .write([0, 0, 0, flags]);
+            // Bright glass pixels can retire at the first decision. Keep
+            // their projected extent when protecting reflected pixels at
+            // the second. The adaptive mask belongs to this film only.
+            let counts = self.count.contents().as_ptr().cast::<[u32; 4]>();
+            let [_, left, right, _] = if self.bright_glass && p.sample_start + p.sample_count > p.adaptive_min_spp {
+                counts.read()
+            } else {
+                [0; 4]
+            };
+            counts.write([0, left, right, flags]);
         }
         let cb = g.queue.commandBuffer().ok_or("adaptive command buffer")?;
         let enc = cb.computeCommandEncoder().ok_or("adaptive encoder")?;
@@ -2785,14 +2795,13 @@ fn render_attempt(
     let mut adaptive_gpu = adaptive.map(|_| AdaptiveGpu::new(g, npx, compact)).transpose()?;
     if let Some(mask) = adaptive_gpu.as_mut() {
         mask.dim_stop = dim_stop;
-        mask.stable_glass =
-            refine.is_some() && has_transmission && neoblender_ir::envvar::var("CORE_STABLE").as_deref() == Ok("1");
-    }
-    // Keep this local to a two-decision, transmissive still. Upper guide
-    // bits are the Sobol offset and low bits belong to other samplers.
-    if refine.is_some() && has_transmission && neoblender_ir::envvar::var("CORE_EARLY_SPAN").as_deref() == Ok("1") {
-        if let Some(mask) = adaptive_gpu.as_mut() {
-            mask.early_span = true;
+        if refine.is_some() && has_transmission {
+            // Keep these flags local to the adaptive mask. The upper
+            // guide bits encode the Sobol offset.
+            mask.early_span = neoblender_ir::envvar::var("CORE_EARLY_SPAN").as_deref() == Ok("1");
+            let mode = neoblender_ir::envvar::var("CORE_STABLE");
+            mask.stable_glass = matches!(mode.as_deref(), Ok("1" | "2"));
+            mask.bright_glass = mask.early_span && mode.as_deref() == Ok("2");
         }
     }
     if adaptive_gpu.is_some() {
@@ -6041,6 +6050,50 @@ fn core_metal_reflected_detail_mask() {
         assert_eq!(check(&[], &[1, 64, 127]), 9); // no span, conservative fallback
         assert_eq!(check(&[0, 128], &[64]), 7); // edge of film, only two neighbours each
         assert_eq!(check(&[64], &[8, 120]), 3);
+    });
+}
+
+#[cfg(test)]
+#[test]
+#[ignore = "requires an idle Metal ray-tracing GPU"]
+fn core_metal_bright_glass_keeps_dark_gaps_and_mixed_primary_samples() {
+    objc2::rc::autoreleasepool(|_| {
+        let g = gpu().unwrap();
+        let run = |enabled, n: f32, energy: f32, through: f32, center: f32, z: f32, m2: f32| {
+            let p = Params {
+                width: 15,
+                height: 1,
+                guide_mode: 0xc800,
+                sample_count: n as u32,
+                adaptive_min_spp: 12,
+                ..Default::default()
+            };
+            let mut mask = AdaptiveGpu::new(g, 15, false).unwrap();
+            mask.stable_glass = true;
+            mask.early_span = true;
+            mask.bright_glass = enabled;
+            let mut half = [[0.5 * n * energy, 0.5 * n * energy, 0.5 * n * energy, n]; 15];
+            half[7] = [0.5 * n * center, 0.5 * n * center, 0.5 * n * center, n * through];
+            mask.half_sum = buf_with(&g.dev, &half).unwrap();
+            let mut colors = [[n * energy, n * energy, n * energy, n * energy * energy]; 15];
+            colors[7] = [center * n, center * n, center * n, m2 * n];
+            let c = buf_with(&g.dev, &colors).unwrap();
+            let a = buf_with(&g.dev, &[[0., 0., 0., n]; 15]).unwrap();
+            let mut ns = [[0., 0., n, n]; 15];
+            ns[7][3] = z * n;
+            let normal = buf_with(&g.dev, &ns).unwrap();
+            crate::metal_still::run(true, 0, |t| mask.check(g, &p, &c, &a, &normal, t))
+                .unwrap()
+                .1
+        };
+        assert_eq!(run(false, 12., 2., 1., 2., 1., 4.), 15);
+        assert_eq!(run(true, 8., 2., 1., 2., 1., 4.), 15);
+        assert_eq!(run(true, 12., 2., 1., 2., 1., 4.), 0);
+        assert_eq!(run(true, 12., 0.1, 1., 0.1, 1., 0.01), 15);
+        assert_eq!(run(true, 12., 2., 0.5, 2., 1., 4.), 3);
+        assert_eq!(run(true, 12., 2., 1., 2., 1., 40.), 3);
+        assert_eq!(run(true, 12., 2., 1., 2., 2., 4.), 7);
+        assert_eq!(run(true, 12., 2., 1., 0.1, 1., 0.01), 7);
     });
 }
 

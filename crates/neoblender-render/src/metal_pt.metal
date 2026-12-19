@@ -4551,14 +4551,25 @@ kernel void adaptive_check(constant Params &P [[buffer(0)]], device const float4
         float normal2 = second ? 0.0576f : 0.0004f;
         float albedo2 = second ? 0.1296f : 0.0009f;
         bool detail=false;
+        uint flags = atomic_load_explicit(&limits[3],memory_order_relaxed);
+        // In bright flat glass many guide values describe a secondary
+        // surface. Check observed lighting and primary depth as well as
+        // rejecting large guide jumps, then use the same 3x3 dilation.
+        bool bright=(flags&8u) && !second && n>=12.f && half_sum[i].w==n && maxc(c)>n;
+        float3 mean=c/n;
         for (uint k=0u;k<4u;++k){
             uint j= k==0u ? (x>1?i-2u:i) : k==1u ? (x+2u<P.width?i+2u:i) :
                k==2u ? (y>1?i-2u*P.width:i) : (y+2u<P.height?i+2u*P.width:i);
             float nj=max(aov[j].w,1.f);
             float3 dn=normals[j].xyz/nj - normal;
             float3 da=aov[j].xyz/nj - a;
-            detail=detail || dot(dn,dn)>normal2 || dot(da,da)>albedo2
-                || abs(normals[j].w/nj - z)>0.04f*max(abs(z),1e-6f);
+            bool jump=abs(normals[j].w/nj - z)>0.04f*max(abs(z),1e-6f);
+            detail=detail || dot(dn,dn)>normal2 || dot(da,da)>albedo2 || jump;
+            if (bright) {
+                float3 other=sum[j].xyz/nj;
+                bright = !jump && dot(dn,dn)<0.16f && dot(da,da)<0.25f &&
+                         all(abs(mean-other) <= 0.50f*max(mean,0.1f));
+            }
         }
         if (P.sample_start+P.sample_count<P.adaptive_min_spp) {
             // Avoid repeated shading in smooth dark or bright surrounds.
@@ -4569,11 +4580,11 @@ kernel void adaptive_check(constant Params &P [[buffer(0)]], device const float4
             // surround. Reserve it for very dim, flat receivers. The
             // existing dilation vetoes neighbours of highlights and edges.
             bool dim_only=P.sample_start+P.sample_count==2u ||
-                (atomic_load_explicit(&limits[3],memory_order_relaxed)&2u)!=0u;
+                (flags&2u)!=0u;
             bool dark=dim_only ? maxc(a)<0.70f && maxc(c)<0.012f*n
                                : maxc(a)<0.025f && maxc(c)<0.016f*n;
-            bool bright=!dim_only && min(a.x,min(a.y,a.z))>0.7f && min(c.x,min(c.y,c.z))>0.50f*n;
-            own[i]=!detail && (dark || bright) ? 1u : 0u;
+            bool lit=!dim_only && min(a.x,min(a.y,a.z))>0.7f && min(c.x,min(c.y,c.z))>0.50f*n;
+            own[i]=!detail && (dark || lit) ? 1u : 0u;
             return;
         }
         // A smooth dark receiver can carry a reflected image of a
@@ -4585,7 +4596,6 @@ kernel void adaptive_check(constant Params &P [[buffer(0)]], device const float4
             bool through=half_sum[i].w>0.f;
             // At the optional first decision use the same span, but a
             // lower threshold outside it. Keep the stricter pilot guides.
-            uint flags=atomic_load_explicit(&limits[3],memory_order_relaxed);
             bool span=second || (flags&1u)!=0u;
             // A smooth transmissive interior may have an effectively
             // deterministic highlight. Require agreement between split
@@ -4593,6 +4603,11 @@ kernel void adaptive_check(constant Params &P [[buffer(0)]], device const float4
             // retire mixed footprints, dark reflections or guide edges.
             // The span reduction must still include retired glass.
             bool stable=false;
+            if (bright) {
+                float lum=dot(c,float3(0.2126f,0.7152f,0.0722f));
+                stable=lum>0.5f*n && sum[i].w*n<=2.f*lum*lum &&
+                       (d.x+d.y+d.z)<=0.25f*(c.x+c.y+c.z);
+            }
             if ((flags&4u) && second && n>=32.f && !detail && half_sum[i].w==n) {
                 float lum=dot(c,float3(0.2126f,0.7152f,0.0722f));
                 stable=lum>0.01f*n && sum[i].w*n<=2.5f*lum*lum &&
