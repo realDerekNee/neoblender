@@ -594,6 +594,9 @@ pub(crate) struct MeshLight {
 }
 
 pub(crate) struct LightSet {
+    // Normal and plane distance of one mirror, a proposal only. Visibility,
+    // actual materials, finite extent and multiple hits stay in the tracer.
+    pub(crate) mirror_plane: [f32; 4],
     pub(crate) analytic: Vec<AnalyticLight>,
     pub(crate) mesh: Vec<MeshLight>,
     pub(crate) mesh_alias: Vec<AliasEntry>,
@@ -935,7 +938,24 @@ fn build_lights(scene: &Scene, tris: &[PackedTri], radius: f32, mats: &[MatInfo]
             *v /= t;
         }
     }
+    let mut mirror_plane = [0.; 4];
+    if physics_reference() && neoblender_ir::envvar::var("PHYSICS_CONNECT").as_deref() != Ok("0") {
+        let mut largest = 0.;
+        for tri in tris {
+            let m = &mats[tri.mat_idx as usize].m;
+            if m.metallic >= 1. && m.roughness == 0. {
+                let a = cross(tri.e1, tri.e2);
+                let area2 = dot(a, a);
+                if area2 > largest {
+                    largest = area2;
+                    let n = normalize(a);
+                    mirror_plane = [n[0], n[1], n[2], dot(n, tri.v0)];
+                }
+            }
+        }
+    }
     LightSet {
+        mirror_plane,
         analytic,
         mesh,
         mesh_alias,
@@ -1600,6 +1620,9 @@ fn build_closure(
 #[inline]
 fn eval_lobe(l: &Lobe, wi: [f32; 3], wo: [f32; 3], geo_trans: bool) -> ([f32; 3], f32) {
     let n = l.n;
+    if physics_reference() && l.kind == LobeKind::Metal && l.alpha == 0. {
+        return ([0.; 3], 0.);
+    }
     match l.kind {
         LobeKind::Diffuse => {
             if geo_trans {
@@ -1738,6 +1761,7 @@ enum Label {
     Glossy,
     Transmit,
     StraightThrough,
+    Mirror,
 }
 
 #[test]
@@ -1763,7 +1787,7 @@ fn physics_matched_glass_uses_discrete_mass() {
         weight: [0.75; 3],
         ..EMPTY_LOBE
     });
-    let (wo, f, mass, label) = sample_closure(&c, wi, [0.1; 4]).unwrap();
+    let (wo, f, mass, label) = sample_closure(&c, wi, [0.1; 4], None).unwrap();
     assert!(label == Label::StraightThrough);
     assert_eq!(wo, neg(wi));
     assert_eq!(mass, 0.25);
@@ -1771,8 +1795,48 @@ fn physics_matched_glass_uses_discrete_mass() {
     assert_eq!(eval_closure(&c, wi, wo), ([0.; 3], 0.));
 }
 
+// Propose an area sample at the lamp end of a diffuse -> mirror -> light path.
+// Fold the ray across the plane to evaluate the solid-angle density even
+// when the cosine technique won the coin flip. Both techniques retain support
+// through the cosine half. Correct the conditional proposal only, leaving
+// the complementary NEE weights unchanged.
+fn mirror_proposal(
+    lights: &LightSet, p: [f32; 3], n: [f32; 3], u: [f32; 4], mut wo: [f32; 3],
+) -> Option<([f32; 3], f32)> {
+    let [x, y, z, h] = lights.mirror_plane;
+    let m = [x, y, z];
+    if dot(m, m) < 0.5 {
+        return Some((wo, 1.));
+    }
+    let fold = |d| sub(d, scale(m, 2. * dot(m, d)));
+    let origin = add(p, scale(m, 2. * (h - dot(m, p))));
+    for light in &lights.analytic {
+        let LightShape::Rect { c, u: a, v: b, lu, lv, n: normal } = light.shape else { continue };
+        let v = sub(c, origin);
+        let height = dot(v, normal);
+        if lu * lv <= 0. || height.abs() < 1e-6 {
+            continue;
+        }
+        let lamp = u[3] < 0.5;
+        if lamp {
+            let q = add(scale(a, lu * (u[1] - 0.5)), scale(b, lv * (u[2] - 0.5)));
+            wo = normalize(fold(add(v, q)));
+        }
+        let cos = dot(n, wo) * FRAC_1_PI;
+        if cos <= 0. { return None; }
+        let dir = fold(wo);
+        let d = dot(dir, normal);
+        let t = if d != 0. { height / d } else { 0. };
+        let off = sub(scale(dir, t), v);
+        let inside = dot(off, a).abs() <= lu * 0.5 && dot(off, b).abs() <= lv * 0.5;
+        let q = if t > 0. && (lamp || inside) { t * t / (lu * lv * d.abs()) } else { 0. };
+        return Some((wo, 2. * cos / (cos + q)));
+    }
+    Some((wo, 1.))
+}
+
 /// Sample the closure. Returns (wo, f*cos, pdf, label).
-fn sample_closure(c: &Closure, wi: [f32; 3], u: [f32; 4]) -> Option<([f32; 3], [f32; 3], f32, Label)> {
+fn sample_closure(c: &Closure, wi: [f32; 3], u: [f32; 4], guide: Option<(&LightSet, [f32; 3])>) -> Option<([f32; 3], [f32; 3], f32, Label)> {
     if c.n == 0 || c.sw_sum <= 0.0 {
         return None;
     }
@@ -1788,6 +1852,13 @@ fn sample_closure(c: &Closure, wi: [f32; 3], u: [f32; 4]) -> Option<([f32; 3], [
         }
     }
     let l = &c.lobes[li];
+    if physics_reference() && l.kind == LobeKind::Metal && l.alpha == 0. {
+        let cosine = dot(wi, l.n).clamp(0., 1.);
+        let wo = sub(scale(l.n, 2. * cosine), wi);
+        if dot(wo, c.ng) <= 0. { return None; }
+        let tint = l.f0.map(|v| lerp(v, 1., (1. - cosine).powi(5)));
+        return Some((wo, mul(l.weight, tint), l.sw / c.sw_sum, Label::Mirror));
+    }
     if l.kind == LobeKind::Glass && l.eta == 1.0 {
         // Only the lobe-selection mass enters throughput. H = -(wi + wo)
         // would be zero, or dominated by normalization roundoff.
@@ -1835,6 +1906,10 @@ fn sample_closure(c: &Closure, wi: [f32; 3], u: [f32; 4]) -> Option<([f32; 3], [
             }
         }
     };
+    let (wo, correction) = match guide {
+        Some((ls, p)) if label == Label::Diffuse && physics_reference() => mirror_proposal(ls, p, l.n, u, wo)?,
+        _ => (wo, 1.),
+    };
     // geometric validity
     let gtrans = dot(c.ng, wo) < 0.0;
     if (label == Label::Transmit) != gtrans {
@@ -1844,7 +1919,7 @@ fn sample_closure(c: &Closure, wi: [f32; 3], u: [f32; 4]) -> Option<([f32; 3], [
     if !(pdf > 0.0) || is_zero(f) {
         return None;
     }
-    Some((wo, f, pdf, label))
+    Some((wo, scale(f, correction), pdf, label))
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -3319,7 +3394,7 @@ fn trace_path<const SPLIT: bool>(
             break;
         }
         // BSDF sampling
-        let Some((wo, f, pdf, label)) = sample_closure(&cl, wi, u_bsdf) else {
+        let Some((wo, f, pdf, label)) = sample_closure(&cl, wi, u_bsdf, Some((&ctx.lights, p))) else {
             break;
         };
         if SPLIT {
@@ -3344,7 +3419,7 @@ fn trace_path<const SPLIT: bool>(
                     terminate_next = true;
                 }
             }
-            Label::Glossy => {
+            Label::Glossy | Label::Mirror => {
                 n_gloss += 1;
                 if n_gloss > MAX_GLOSSY {
                     terminate_next = true;
@@ -3357,7 +3432,7 @@ fn trace_path<const SPLIT: bool>(
                 }
             }
         }
-        if label == Label::StraightThrough {
+        if matches!(label, Label::StraightThrough | Label::Mirror) {
             mis_pdf = 0.;
         } else {
             mis_pdf = pdf;

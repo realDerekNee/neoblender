@@ -2605,7 +2605,9 @@ fn render_attempt(
 
     lap("upload", tp);
     let tp = std::time::Instant::now();
-    let glass_guide = if core && has_transmission && neoblender_ir::envvar::var("CORE_GI").as_deref() == Ok("glass") {
+    let glass_guide = if crate::pathtracer::physics_reference() {
+        ls.mirror_plane
+    } else if core && has_transmission && neoblender_ir::envvar::var("CORE_GI").as_deref() == Ok("glass") {
         glass_proposal(tris, &mats)
     } else {
         [0.; 4]
