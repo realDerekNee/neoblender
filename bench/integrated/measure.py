@@ -84,7 +84,10 @@ def product():
             )
     for scene in SCENES:
         require_control(
-            [r for r in data if r["scene"] == scene], scene + "-cycles", ("psnr", "ssim", "edge_db")
+            [r for r in data if r["scene"] == scene],
+            scene + "-cycles",
+            ("psnr", "ssim", "edge_db", "outliers"),
+            ("outliers",),
         )
     save("products.csv", data)
 

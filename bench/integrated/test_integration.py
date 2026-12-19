@@ -100,6 +100,18 @@ class Totals(unittest.TestCase):
         with self.assertRaises(ValueError):
             result("volume", 0, 10, True, True)
 
+    def test_product_outliers_cannot_exceed_the_timed_control(self):
+        from measure import require_control
+
+        rows = [
+            dict(trial="cycles", ok=True, outliers=7),
+            dict(trial="equal", ok=True, outliers=7),
+            dict(trial="higher", ok=True, outliers=8),
+        ]
+        require_control(rows, "cycles", ("outliers",), ("outliers",))
+        self.assertEqual([r["ok"] for r in rows], [True, True, False])
+        self.assertEqual(rows[-1]["vs_cycles_misses"], "outliers")
+
     def test_actual_control_supersedes_the_nominal_gate(self):
         from measure import require_control
 
