@@ -333,9 +333,15 @@ impl<'a> Passes<'a> {
         self.limit = 1;
     }
 
+    // Explicit serial mode also applies to a core-off control. Reducing
+    // batch size alone leaves the entire command stream outstanding.
+    fn must_drain(&self, pending: usize) -> bool {
+        (self.attempt.core || self.attempt.serial) && pending >= self.limit
+    }
+
     pub fn submitted(&mut self, cb: Command) -> Result<(), String> {
         self.commands.push(cb);
-        if self.attempt.core && self.commands.len() - self.checked >= self.limit {
+        if self.must_drain(self.commands.len() - self.checked) {
             self.finish()?;
             if let Some(gap) = self.pacing.and_then(|p| p.pause(self.last_yield.elapsed())) {
                 std::thread::sleep(gap);
@@ -418,6 +424,21 @@ fn second_decision_is_bounded_and_opt_in() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn explicit_serial_drains_each_submission_for_legacy_and_core() {
+        for core in [false, true] {
+            let serial = Attempt::new(core, true);
+            let paced = Passes::new(&serial, false, false, false);
+            assert!(!paced.must_drain(0));
+            assert!(paced.must_drain(1));
+            assert!(paced.pacing.is_some());
+            let ordinary = Attempt::new(core, false);
+            let queue = Passes::new(&ordinary, false, false, false);
+            assert!(!queue.must_drain(1));
+            assert_eq!(queue.must_drain(3), core);
+        }
+    }
 
     #[test]
     fn serial_720p_limits_group_size_for_both_paths() {

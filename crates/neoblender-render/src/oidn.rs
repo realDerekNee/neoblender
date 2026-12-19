@@ -752,6 +752,7 @@ pub(crate) fn denoise_scaled(
             | OidnDevice::PreferMetalCleanGuides
             | OidnDevice::PreferMetalPlane
             | OidnDevice::PreferMetalBalancedGuides
+            | OidnDevice::PreferMetalPacked
     ) && neoblender_ir::envvar::var_os("OIDN_DEVICE").is_none()
     {
         if let Some(gd) = gpu_device() {
@@ -767,7 +768,9 @@ pub(crate) fn denoise_scaled(
                 if quality
                     && matches!(
                         policy,
-                        OidnDevice::PreferMetalPlane | OidnDevice::PreferMetalBalancedGuides
+                        OidnDevice::PreferMetalPlane
+                            | OidnDevice::PreferMetalBalancedGuides
+                            | OidnDevice::PreferMetalPacked
                     )
                 {
                     let step = neoblender_ir::envvar::var("CORE_ROI").ok().and_then(|s| s.parse().ok());

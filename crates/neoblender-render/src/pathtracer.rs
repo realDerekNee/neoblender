@@ -4798,6 +4798,9 @@ pub(crate) enum OidnDevice {
     PreferMetalCleanGuides,
     PreferMetalPlane,
     PreferMetalBalancedGuides,
+    // Only compress quiet margins. Use the accurate network for both
+    // auxiliary images on a packed frame and on a full-frame fallback.
+    PreferMetalPacked,
     Edit,
 }
 
@@ -4808,6 +4811,7 @@ fn still_guide_policy(transmission: bool, spp: u32, mode: Option<&str>, explicit
         return OidnDevice::PreferMetal;
     }
     match (mode, transmission) {
+        (Some("packed"), _) if full => OidnDevice::PreferMetalPacked,
         (Some("clean"), false) => OidnDevice::PreferMetalCleanGuides,
         (Some("selective"), false) if full => OidnDevice::PreferMetalPlane,
         (Some("selective"), true) if full && spp >= 128 => OidnDevice::PreferMetalBalancedGuides,
@@ -4820,7 +4824,14 @@ fn still_guides_require_opt_in_and_respect_explicit_controls() {
     use OidnDevice::*;
     for glass in [true, false] {
         for n in [1, 63, 64, 127, 128, 8192] {
-            for mode in [None, Some("full"), Some("clean"), Some("selective"), Some("unknown")] {
+            for mode in [
+                None,
+                Some("full"),
+                Some("clean"),
+                Some("selective"),
+                Some("packed"),
+                Some("unknown"),
+            ] {
                 for full in [true, false] {
                     assert_eq!(still_guide_policy(glass, n, mode, true, full), PreferMetal);
                     let policy = still_guide_policy(glass, n, mode, false, full);
@@ -4831,9 +4842,14 @@ fn still_guides_require_opt_in_and_respect_explicit_controls() {
                     );
                     assert_eq!(policy == PreferMetalBalancedGuides, eligible && glass && n >= 128);
                     assert_eq!(policy == PreferMetalPlane, eligible && !glass);
+                    assert_eq!(policy == PreferMetalPacked, mode == Some("packed") && n >= 64 && full);
                     assert!(matches!(
                         policy,
-                        PreferMetal | PreferMetalCleanGuides | PreferMetalPlane | PreferMetalBalancedGuides
+                        PreferMetal
+                            | PreferMetalCleanGuides
+                            | PreferMetalPlane
+                            | PreferMetalBalancedGuides
+                            | PreferMetalPacked
                     ));
                 }
             }
