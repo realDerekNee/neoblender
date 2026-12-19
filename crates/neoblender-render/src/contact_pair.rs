@@ -277,22 +277,69 @@ impl ContactIndex {
         }
     }
 
+    // A remote sky card can make the robust scene-wide origin bound
+    // much larger than a leaf or an eyelid. Keep the original bound.
+    // Aggregate only opaque normals, since no other candidate can be
+    // the opposite side of an exact dielectric/opaque contact.
+    fn opaque_normals(&self, tris: &[PackedTri], glass: &[bool]) -> Vec<Bounds> {
+        let mut limits = vec![([f32::INFINITY; 3], [f32::NEG_INFINITY; 3]); self.nodes.len()];
+        for (i, &(_, start, end, skip)) in self.nodes.iter().enumerate().rev() {
+            if skip == 0 {
+                for &j in &self.faces[start..end] {
+                    if glass[j] {
+                        continue;
+                    }
+                    for k in 0..3 {
+                        let v = tris[j].geo_n[k];
+                        if !v.is_finite() {
+                            limits[i] = ([f32::NEG_INFINITY; 3], [f32::INFINITY; 3]);
+                            break;
+                        }
+                        limits[i].0[k] = limits[i].0[k].min(v);
+                        limits[i].1[k] = limits[i].1[k].max(v);
+                    }
+                }
+            } else {
+                let left = i + 1;
+                let right = self.nodes[left].3.max(left + 1);
+                debug_assert!(right < skip);
+                for k in 0..3 {
+                    limits[i].0[k] = limits[left].0[k].min(limits[right].0[k]);
+                    limits[i].1[k] = limits[left].1[k].max(limits[right].1[k]);
+                }
+            }
+        }
+        limits
+    }
+
+    #[cfg(test)]
     fn query(&self, bounds: &[Bounds], query: Bounds, margin: f32, hits: &mut Vec<usize>) {
+        self.candidates(bounds, query, margin, hits, |_| true);
+        hits.sort_unstable_by_key(|&j| self.ranks[j]);
+    }
+
+    fn candidates(
+        &self,
+        bounds: &[Bounds],
+        query: Bounds,
+        margin: f32,
+        hits: &mut Vec<usize>,
+        accept: impl Fn(usize) -> bool,
+    ) {
         hits.clear();
         let overlaps = |(a, b): Bounds| (0..3).all(|k| b[k] >= query.0[k] - margin && a[k] <= query.1[k] + margin);
         let mut i = 0;
         while i < self.nodes.len() {
             let (b, start, end, skip) = self.nodes[i];
             i += 1;
-            if skip != 0 {
-                if !overlaps(b) {
+            if !overlaps(b) || !accept(i - 1) {
+                if skip != 0 {
                     i = skip;
                 }
-            } else if overlaps(b) {
+            } else if skip == 0 {
                 hits.extend(self.faces[start..end].iter().copied().filter(|&j| overlaps(bounds[j])));
             }
         }
-        hits.sort_unstable_by_key(|&j| self.ranks[j]);
     }
 }
 
@@ -360,12 +407,25 @@ fn build_impl(
     // Candidates for each dielectric are independent. Restore source and
     // target order before appending reciprocal links to opaque faces.
     let sources: Vec<usize> = glass.iter().enumerate().filter_map(|(i, &g)| g.then_some(i)).collect();
+    let normals = index.as_ref().map(|tree| tree.opaque_normals(tris, &glass));
     let exact = |hits: &mut Vec<usize>, &i: &usize| {
         let t = &tris[i];
         let mut matches = Vec::new();
         let (lo, hi) = bounds[i];
         if let Some(index) = &index {
-            index.query(&bounds, (lo, hi), margin, hits);
+            let normals = normals.as_ref().unwrap();
+            index.candidates(&bounds, (lo, hi), margin, hits, |node| {
+                let (min, max) = normals[node];
+                if min[0] > max[0] {
+                    return false;
+                }
+                // The minimum dot product over this box occurs at a
+                // corner. Use the leaf test's operation order. Keep
+                // nonfinite bounds for the unmodified narrow phase.
+                let corner = std::array::from_fn(|k| if t.geo_n[k] < 0. { max[k] } else { min[k] });
+                let lower = dot(t.geo_n, corner);
+                !lower.is_finite() || lower < -0.9999
+            });
         }
         let scan = index.is_none().then(|| sweep(lo[0] - margin, hi[0] + margin));
         for j in hits.iter().copied().chain(scan.into_iter().flatten()) {
@@ -381,6 +441,11 @@ fn build_impl(
             if coplanar(t, u, (lo, hi), (a, b)) {
                 matches.push(j as u32);
             }
+        }
+        // Preserve the reference sweep order. Sorting before the
+        // narrow phase can cost more than all intersection tests.
+        if let Some(index) = &index {
+            matches.sort_unstable_by_key(|&j| index.ranks[j as usize]);
         }
         matches
     };
@@ -418,7 +483,7 @@ fn build_impl(
         let (lo, hi) = bounds[i];
         let v = vertices(t);
         if let Some(index) = &index {
-            index.query(&bounds, (lo, hi), margin, hits);
+            index.candidates(&bounds, (lo, hi), margin, hits, |_| true);
         }
         let scan = index.is_none().then(|| sweep(lo[0] - margin, hi[0] + margin));
         for j in hits.iter().copied().chain(scan.into_iter().flatten()) {
@@ -470,6 +535,9 @@ fn build_impl(
             if !away {
                 adjacent.push(j as u32);
             }
+        }
+        if let Some(index) = &index {
+            adjacent.sort_unstable_by_key(|&j| index.ranks[j as usize]);
         }
         adjacent
     };
