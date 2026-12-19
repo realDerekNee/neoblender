@@ -6,6 +6,8 @@ from lease import run
 
 d = Path("target/vol4")
 d.mkdir(parents=True, exist_ok=True)
-result = run([sys.argv[1], "guided_slab_conserves_rgb", "--ignored", "--nocapture"], d / "slab.log")
+result = run(
+    [sys.argv[1], "metal_pt::flight_test::", "--ignored", "--test-threads=1", "--nocapture"], d / "slab.log"
+)
 print(result)
-assert result.count("guide slab ") == 6 and "1 passed" in result
+assert result.count("guide slab ") == 6 and "2 passed" in result and "mesh intervals 1024" in result
