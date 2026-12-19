@@ -81,7 +81,7 @@ else:
     if hasattr(pref, "metalrt"):
         pref.metalrt = "ON"
     c.device = "GPU"
-    c.seed = 117
+    c.seed = 42 if stage == "adaptive42" or (stage == "adaptive" and w == 1920) else 117
     c.use_sample_subset = False
     c.use_adaptive_sampling = False
     c.use_denoising = False
@@ -93,7 +93,7 @@ else:
         c.use_sample_subset = True
         c.sample_offset = int(arg)
         c.sample_subset_length = 1024
-    elif stage == "adaptive":
+    elif stage in ("adaptive", "adaptive42"):
         c.use_adaptive_sampling = True
         c.adaptive_threshold = float(arg)
         c.adaptive_min_samples = 0
@@ -112,7 +112,7 @@ else:
     ms = (time.perf_counter() - start) * 1000
     if "FINISHED" not in result or c.samples != 8192:
         raise RuntimeError("incomplete Cycles reference")
-    if stage != "adaptive" and ms < (1500 if stage.startswith("part") else 3000):
+    if not stage.startswith("adaptive") and ms < (1500 if stage.startswith("part") else 3000):
         raise RuntimeError("Unexpectedly short reference")
     img = bpy.data.images["Render Result"]
     if stage.startswith("part"):

@@ -33,10 +33,10 @@ configs = {
 def candidate(name, w):
     method, tol = configs[name]
     if w == 1920:
-        return f"{method}-st7-3072-{tol}-42-1"
+        return f"{method}-{'st7' if name == 'water' else 'st9'}-3072-{tol}-42-1"
     if name == "water":
         return "cascade.d.n1152.s3.k131072-st2-3072-5-42-3"
-    return f"{method}-st7-3072-{tol}-42-2"
+    return f"{method}-st9-3072-{tol}-42-{2 if name == 'ring' else 3}"
 
 
 def collect(name, w):
@@ -44,8 +44,13 @@ def collect(name, w):
     rows = read(path)
     tag = candidate(name, w)
     ctrl = f"original-fdc-3072-{configs[name][1]}-42-1"
-    c = json.loads((path / "cycles/full.json").read_text())
-    assert c["w"] == w and c["h"] == w * 9 // 16 and c["count"] == 8192 and not c["denoise"]
+    timed = path / "cycles/full.json"
+    if timed.exists():
+        c = json.loads(timed.read_text())
+        assert c["w"] == w and c["h"] == w * 9 // 16 and c["count"] == 8192 and not c["denoise"]
+    else:
+        assert json.loads((path / "cycles/combine.json").read_text())["spp"] == 8192
+        c = {}
     trial = get(rows, tag)
     original = get(rows, ctrl)
     adaptive = get(rows, "cycles-adaptive")
@@ -69,12 +74,14 @@ def collect(name, w):
         "scene": name,
         "w": w,
         "tag": tag,
-        "cycles_ms": round(c["ms"], 2),
+        "cycles_ms": round(c["ms"], 2) if c else "",
         "adaptive_ms": adaptive["first"],
+        "adaptive_seed": a["seed"],
+        "adaptive42_ms": next((v["first"] for v in rows if v["tag"] == "cycles-adaptive42"), ""),
         "original_ms": original["first"],
         "ms": ms,
         "warm_ms": trial["warm"],
-        "fixed_ratio": round(c["ms"] / ms, 3),
+        "fixed_ratio": round(c["ms"] / ms, 3) if c else "",
         "adaptive_ratio": round(float(adaptive["first"]) / ms, 3),
         "original_ratio": round(float(original["first"]) / ms, 3),
     }
@@ -104,7 +111,7 @@ def grid(rows, hd):
     text(
         dr,
         (28, 73),
-        "原像素局部    ·    秒数含建图和降噪    ·    倍数为固定 8192 与候选的整帧时间比",
+        "原像素局部    ·    左列为固定 8192    ·    右列倍数对比另测的 Cycles 自适应加降噪",
         18,
         muted,
     )
@@ -115,22 +122,27 @@ def grid(rows, hd):
         path = base / str(w) / n
         ctrl = f"original-fdc-3072-{configs[n][1]}-42-1"
         r = read(path)
-        src = folder(n, w) / ("full.png" if hd else "ref.png")
+        src = folder(n, w) / "ref.png"
+        if not src.exists():
+            src = folder(n, w) / "full.png"
         loc = regions(n, w)[int(n == "water")]
         y0 = min(w * 9 // 16 - h, max(0, (loc[1] + loc[3] - h) // 2))
         x0 = max(0, (loc[0] + loc[2] - tile) // 2)
         yy = 174 + i * (h + 64)
-        times = [float(row[k]) / 1000 for k in ("cycles_ms", "original_ms", "ms")]
+        times = [
+            f"{float(row[k]) / 1000:.3f} s" if row[k] else "分段合成"
+            for k in ("cycles_ms", "original_ms", "ms")
+        ]
         for j, file in enumerate([src, out / get(r, ctrl)["png"], out / get(r, row["tag"])["png"]]):
             xx = 28 + j * (tile + 12)
             lead = label[n] + "   " if j == 0 else ""
-            tail = f"     {row['fixed_ratio']:.2f}×" if j == 2 else ""
-            text(dr, (xx, yy), lead + f"{times[j]:.3f} s" + tail, 18, (ink, gold, teal)[j])
+            tail = f"     {row['adaptive_ratio']:.2f}×" if j == 2 else ""
+            text(dr, (xx, yy), lead + times[j] + tail, 18, (ink, gold, teal)[j])
             board.paste(openpng(file).crop((x0, y0, x0 + tile, y0 + h)), (xx, yy + 36))
     text(
         dr,
         (28, 190 + 4 * (h + 64)),
-        "定额参考的耗时比只说明时间预算。画质另看局部、差图与亮带剖面。",
+        "秒数为整帧首张，含建图与所选降噪。自适应 Cycles 的上限为 8192，阈值 0.010。",
         16,
         muted,
     )

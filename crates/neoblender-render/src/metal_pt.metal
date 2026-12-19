@@ -4398,13 +4398,40 @@ kernel void studio_eye(constant Params &P [[buffer(0)]],device atomic_uint *ctrl
     device const TriV *triv [[buffer(4)]],device const MatG *mats [[buffer(5)]],
     device const uint *p2t [[buffer(6)]],constant LightG *lights [[buffer(7)]],
     constant uint *sobol_t [[buffer(8)]],device const float *tab [[buffer(9)]],
-    device const WfRay *rays [[buffer(10)]], device const WfState *states [[buffer(11)]],
-    device WfOut *outs [[buffer(12)]],uint pid [[thread_position_in_grid]]) {
-    if(outs[pid].L.w==0.f)return;
-    uint4 meta=states[pid].meta;
-    Sampler s=sampler_new(meta.x%P.width,meta.x/P.width,P.seed,meta.y);
-    s.group=meta.z;
-    float3 o=rays[pid].o_skip.xyz,d=rays[pid].d_len.xyz;
+    device const float *ftab [[buffer(10)]],device const uint *active [[buffer(11)]],
+    device WfOut *outs [[buffer(12)]],device const float4 *acc_a [[buffer(13)]],
+    uint pid [[thread_position_in_grid]]) {
+    // No exported ray or bounce state is needed between generation and
+    // traversal. Recover the physical pixel before generating any sample.
+    uint live=(P.guide_mode&0x1000u)?P.pad_g0:0u;
+    uint lanes=live?live:P.width*P.height;
+    uint lane=pid%lanes;
+    uint pixel=live?active[lane]:lane;
+    uint sample=P.sample_start+pid/lanes;
+    if(((P.guide_mode&0x100u) && sample<uint(acc_a[pixel].w)) ||
+       ((P.guide_mode&0x800u) && !live && !active[pixel])) {
+        outs[pid].L=0.f;
+        return;
+    }
+    uint2 film=film_px(P,uint2(pixel%P.width,pixel/P.width));
+    Sampler s=sampler_new(film.x,film.y,P.seed,sample+(P.guide_mode>>16));
+    float4 uc=next4(s,sobol_t);
+    float fx=float(film.x)+.5f+filter_offset(ftab,uc.x);
+    float fy=float(film.y)+.5f+filter_offset(ftab,uc.y);
+    float sx=(2.f*fx/film_size(P).x-1.f)*P.half_w;
+    float sy=(1.f-2.f*fy/film_size(P).y)*P.half_h;
+    float3 o=P.eye.xyz,d=safe_normalize(P.fwd.xyz+P.right.xyz*sx+P.up.xyz*sy);
+    if(P.aperture>0.f) {
+        float2 dd=sample_disk(uc.z,uc.w);
+        float3 lens=P.right.xyz*(dd.x*P.aperture)+P.up.xyz*(dd.y*P.aperture);
+        float3 pf=o+d*(P.focus/max(dot(d,P.fwd.xyz),1.e-6f));
+        o+=lens;
+        d=safe_normalize(pf-o);
+    }
+    WfOut result;
+    result.L=float4(0.f,0.f,0.f,1.f);
+    result.alb=half4(0.h);
+    result.nrm=half4(0.h,0.h,0.h,65000.h);
     float3 tp=1.f,L=0.f,env=P.env_solid_color.xyz*P.env_strength;
     uint trans=0u,gloss=0u,diff=0u;
     float mis=0.f,min_pdf=FLT_MAX,carry=-1.f;
@@ -4427,14 +4454,14 @@ kernel void studio_eye(constant Params &P [[buffer(0)]],device atomic_uint *ctrl
                     float lp=t*t/(max(1.e-10f,-dot(d,l.d.xyz))*l.a.w*l.b.w*float(P.n_lights));
                     float wt=mis>0.f?power_heuristic(mis,lp):1.f;
                     add_clamped(P,L,tp*l.le.xyz*wt,int(b)-1);
-                    if(aov_open){outs[pid].alb.xyz=half3(alb*min(l.le.xyz,4.f));aov_open=false;}
+                    if(aov_open){result.alb.xyz=half3(alb*min(l.le.xyz,4.f));aov_open=false;}
                 }
             }
         }
         if (!hit) {
             float3 e=b==0u && P.camera_bg.w>0.f?P.camera_bg.xyz:env;
             add_clamped(P,L,tp*e,int(b)-1);
-            if(aov_open)outs[pid].alb.xyz=half3(alb*min(e,4.f));
+            if(aov_open)result.alb.xyz=half3(alb*min(e,4.f));
             break;
         }
         uint k=p2t[h.primitive_id];
@@ -4442,8 +4469,8 @@ kernel void studio_eye(constant Params &P [[buffer(0)]],device atomic_uint *ctrl
         float2 uv=h.triangle_barycentric_coord;
         device const MatG &m=mats[t.mat];
         bool glass=m.p1.z>0.f;
-        if(!b)outs[pid].nrm.w=half(min(h.distance,65000.f));
-        if((P.guide_mode&0x8000u) && diff==0u && glass)outs[pid].L.w=2.f;
+        if(!b)result.nrm.w=half(min(h.distance,65000.f));
+        if((P.guide_mode&0x8000u) && diff==0u && glass)result.L.w=2.f;
         if(b>P.max_bounce || trans>MAX_TRANSMISSION || gloss>MAX_GLOSSY || diff>MAX_DIFFUSE)break;
         bool back=dot(t.gn.xyz,d)>0.f;
         float3 ng=back ? -t.gn.xyz : t.gn.xyz;
@@ -4479,8 +4506,8 @@ kernel void studio_eye(constant Params &P [[buffer(0)]],device atomic_uint *ctrl
                 float fr=mix(f0_from_ior(m.p1.y),1.f,tab_s_ior(tab,a0,mu,m.p1.y));
                 alb*=fr+(1.f-fr)*avg3(l.tint);
                 if(a0>GUIDE_ROUGHNESS*GUIDE_ROUGHNESS){
-                    outs[pid].alb.xyz=half3(alb);
-                    outs[pid].nrm.xyz=half3(ns);
+                    result.alb.xyz=half3(alb);
+                    result.nrm.xyz=half3(ns);
                     aov_open=false;
                 }
             }
@@ -4509,8 +4536,8 @@ kernel void studio_eye(constant Params &P [[buffer(0)]],device atomic_uint *ctrl
                 bool wide=a0>GUIDE_ROUGHNESS*GUIDE_ROUGHNESS;
                 float3 a=ma+sw;
                 if(wide || dw*4.f>sum) {
-                    outs[pid].alb.xyz=half3(alb*(wide?a+surface.diffuse:surface.diffuse));
-                    outs[pid].nrm.xyz=half3(ns);
+                    result.alb.xyz=half3(alb*(wide?a+surface.diffuse:surface.diffuse));
+                    result.nrm.xyz=half3(ns);
                     aov_open=false;
                 }else alb*=a;
             }
@@ -4573,7 +4600,7 @@ kernel void studio_eye(constant Params &P [[buffer(0)]],device atomic_uint *ctrl
             float3 axis=0.f;
             float mix_p=0.f;
             constexpr float cap=0.012f; // 1 - cos(theta)
-            if((P.guide_mode&2u) && !guided && ng.z>.99999f) {
+            if(FC_TABLE && (P.guide_mode&2u) && !guided && ng.z>.99999f) {
                 device const uint *m0=reinterpret_cast<device const uint *>(ctrl);
                 float inv_area;
                 float2 q=table_uv(P,m0,p,inv_area);
@@ -4634,7 +4661,8 @@ kernel void studio_eye(constant Params &P [[buffer(0)]],device atomic_uint *ctrl
     }
     // Apply the density ratio to the suffix after clamping each
     // contribution, leaving direct illumination at the receiver intact.
-    outs[pid].L.xyz=guided?prefix+correction*(L-prefix):L;
+    result.L.xyz=(FC_TABLE && guided)?prefix+correction*(L-prefix):L;
+    outs[pid]=result;
 }
 
 // Pure Lambertian camera hits use a uniform square mapped to a cosine
