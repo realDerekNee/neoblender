@@ -2401,6 +2401,7 @@ fn render_attempt(
     };
     let mut params = Params {
         precise_hit: u32::from(core),
+        guide_mode: (u32::from(ctx.sharp_caustics) << 9) | (u32::from(ctx.delta_glass) << 6),
         glass_guide,
         width: w,
         height: h,
@@ -2520,8 +2521,26 @@ fn render_attempt(
     } else {
         None
     };
+    // The glass scheduler reuses the existing class-A sum, second moment
+    // and compacted queue. Never shorten an explicit minimum or a reference.
+    let caustic = core
+        && has_transmission
+        && use_wf
+        && !has_volume
+        && !has_transparent
+        && !textured
+        && !raster
+        && plan.is_none()
+        && npx == film_npx
+        && prefix.is_none()
+        && neoblender_ir::envvar::var_os("ADAPTIVE_MIN").is_none()
+        && neoblender_ir::envvar::var("CORE_DIFFUSE").as_deref() != Ok("1")
+        && neoblender_ir::envvar::var("CAUSTICS_ADAPT").as_deref() == Ok("1")
+        && crate::metal_still::short_pilot(spp, neoblender_ir::envvar::var("ADAPTIVE").as_deref().ok()).is_some();
     let adaptive = adaptive.or_else(|| {
-        prefix?;
+        if !caustic {
+            prefix?;
+        }
         crate::metal_still::short_pilot(spp, neoblender_ir::envvar::var("ADAPTIVE").as_deref().ok())
     });
     let prefix = prefix.filter(|_| adaptive.is_some());
@@ -2531,18 +2550,50 @@ fn render_attempt(
     #[cfg(test)]
     let prefix = crate::metal_still::TEST_PREFIX.get().or(prefix);
     let next_stop = |start: u32| match prefix {
+        _ if caustic => crate::metal_still::glass_stop(start, spp),
         Some(n) if start < n => n,
         Some(_) => spp,
         None => adaptive.map_or(spp, |a| a.next_stop(start, spp)),
     };
-    let check_now =
-        |done: u32| done < spp && prefix.map_or_else(|| adaptive.is_some_and(|a| a.is_check(done)), |n| n == done);
+    let check_now = |done: u32| {
+        done < spp
+            && if caustic {
+                done >= 16 && done.is_power_of_two()
+            } else {
+                prefix.map_or_else(|| adaptive.is_some_and(|a| a.is_check(done)), |n| n == done)
+            }
+    };
+    if caustic {
+        params.guide_mode |= 0x400 | 0x8000;
+        params.adaptive_min_spp = 16;
+    }
     if let Some(n) = prefix {
         params.guide_mode |= 0x4000;
         if has_transmission {
             params.guide_mode |= 0x8000;
         }
         params.adaptive_min_spp = n;
+    }
+    // Local in-frame path guiding for unclamped diffuse-to-glass paths.
+    // No persistent state, no shared samples across frames/checkpoints.
+    let guide_words = 24 + 1057 * (w.div_ceil(16) as usize * h.div_ceil(16) as usize);
+    let train = core
+        && guide_words <= 32 * 1024 * 1024 // cap the optional histogram at 128 MiB
+        && ctx.sharp_caustics
+        && use_wf
+        && has_transmission
+        && !has_volume
+        && !has_transparent
+        && !raster
+        && !textured
+        && plan.is_none()
+        && npx == film_npx
+        && glass_guide[3] == 0.
+        && (64..1024).contains(&spp)
+        && (adaptive.is_none() || caustic)
+        && neoblender_ir::envvar::var("CAUSTICS_GUIDE").as_deref() == Ok("1");
+    if core && ctx.delta_glass && ctx.stratify_glass && use_wf && !has_transparent && !train {
+        params.guide_mode |= 0x20;
     }
     let profile_passes = use_wf && neoblender_ir::envvar::var_os("PROFILE_PASSES").is_some();
     // The wavefront queue stores pixel indices. The fused kernel can
@@ -2668,6 +2719,14 @@ fn render_attempt(
                 cache_hit
             );
         }
+        // wf_init resets only the first 20 words. The optional tail holds
+        // one total, 32 row masses and a 32x32 conditional PMF per tile.
+        let ctrl = if train {
+            params.guide_mode |= 0x80;
+            buf_with(dev, &vec![0u32; guide_words]).ok_or("caustic guide allocation")?
+        } else {
+            wf.ctrl.clone()
+        };
         let mut live = npx;
         while s0 < stop {
             params.sample_start = s0;
@@ -2684,6 +2743,11 @@ fn render_attempt(
                 batch
             };
             params.sample_count = samples.min(next_stop(s0) - s0);
+            // The guide is read-only after the pilot. Never read bins
+            // still being updated by another lane in the same dispatch.
+            if train && s0 < 32 {
+                params.sample_count = params.sample_count.min(32 - s0);
+            }
             debug_assert!(params.sample_count > 0 && lanes * params.sample_count as usize <= need_paths);
             let mask =
                 adaptive_gpu
@@ -2730,7 +2794,7 @@ fn render_attempt(
             // 1. wf_init
             enc.setComputePipelineState(&wfc.init);
             unsafe {
-                enc.setBuffer_offset_atIndex(Some(&wf.ctrl), 0, 0);
+                enc.setBuffer_offset_atIndex(Some(&ctrl), 0, 0);
             }
             enc.dispatchThreads_threadsPerThreadgroup(
                 MTLSize {
@@ -2755,7 +2819,7 @@ fn render_attempt(
                 enc.setBuffer_offset_atIndex(Some(&wf.states), 0, 4);
                 enc.setBuffer_offset_atIndex(Some(&wf.outs), 0, 5);
                 enc.setBuffer_offset_atIndex(Some(&wf.q_a), 0, 6);
-                enc.setBuffer_offset_atIndex(Some(&wf.ctrl), 0, 7);
+                enc.setBuffer_offset_atIndex(Some(&ctrl), 0, 7);
                 enc.setBuffer_offset_atIndex(Some(&acc_c), 0, 8);
                 enc.setBuffer_offset_atIndex(Some(&acc_a), 0, 9);
                 enc.setBuffer_offset_atIndex(Some(mask), 0, 10);
@@ -2790,7 +2854,7 @@ fn render_attempt(
 
                 enc.setComputePipelineState(&wfc.prep_step);
                 unsafe {
-                    enc.setBuffer_offset_atIndex(Some(&wf.ctrl), 0, 0);
+                    enc.setBuffer_offset_atIndex(Some(&ctrl), 0, 0);
                 }
                 enc.dispatchThreads_threadsPerThreadgroup(
                     MTLSize {
@@ -2817,14 +2881,14 @@ fn render_attempt(
                     enc.setBuffer_offset_atIndex(Some(&wf.rays), 0, 4);
                     enc.setBuffer_offset_atIndex(Some(&wf.hits), 0, 5);
                     enc.setBuffer_offset_atIndex(Some(q_in), 0, 6);
-                    enc.setBuffer_offset_atIndex(Some(&wf.ctrl), 0, 7);
+                    enc.setBuffer_offset_atIndex(Some(&ctrl), 0, 7);
                     enc.setBuffer_offset_atIndex(Some(&b_tris), 0, 8);
                     enc.setBuffer_offset_atIndex(Some(&b_mats), 0, 9);
                     enc.setBuffer_offset_atIndex(Some(&b_triv), 0, 10);
                     enc.setBuffer_offset_atIndex(Some(&wf.q_exact), 0, 11);
                     enc.setBuffer_offset_atIndex(Some(&b_partners), 0, 12);
                     enc.dispatchThreadgroupsWithIndirectBuffer_indirectBufferOffset_threadsPerThreadgroup(
-                        &wf.ctrl, 16, wf_tg,
+                        &ctrl, 16, wf_tg,
                     );
                 }
                 if (has_transmission || has_transparent) && step > 0 {
@@ -2838,13 +2902,13 @@ fn render_attempt(
                         enc.setBuffer_offset_atIndex(Some(&wf.rays), 0, 4);
                         enc.setBuffer_offset_atIndex(Some(&wf.hits), 0, 5);
                         enc.setBuffer_offset_atIndex(Some(&wf.q_exact), 0, 6);
-                        enc.setBuffer_offset_atIndex(Some(&wf.ctrl), 0, 7);
+                        enc.setBuffer_offset_atIndex(Some(&ctrl), 0, 7);
                         enc.setBuffer_offset_atIndex(Some(&b_tris), 0, 8);
                         enc.setBuffer_offset_atIndex(Some(&b_mats), 0, 9);
                         enc.setBuffer_offset_atIndex(Some(&b_triv), 0, 10);
                         enc.setBuffer_offset_atIndex(Some(&b_partners), 0, 11);
                         enc.dispatchThreadgroupsWithIndirectBuffer_indirectBufferOffset_threadsPerThreadgroup(
-                            &wf.ctrl, 64, wf_tg,
+                            &ctrl, 64, wf_tg,
                         );
                     }
                 }
@@ -2877,14 +2941,14 @@ fn render_attempt(
                         (&wf.shadows, 20),
                         (q_in, 21),
                         (q_out, 22),
-                        (&wf.ctrl, 23),
+                        (&ctrl, 23),
                         (&wf.shadows_p, 24),
                     ];
                     for (b, i) in bufs {
                         enc.setBuffer_offset_atIndex(Some(b), 0, i);
                     }
                     enc.dispatchThreadgroupsWithIndirectBuffer_indirectBufferOffset_threadsPerThreadgroup(
-                        &wf.ctrl, 16, wf_tg,
+                        &ctrl, 16, wf_tg,
                     );
                 }
 
@@ -2901,10 +2965,10 @@ fn render_attempt(
                     enc.setBuffer_offset_atIndex(Some(&b_p2t), 0, 5);
                     enc.setBuffer_offset_atIndex(Some(&wf.shadows), 0, 6);
                     enc.setBuffer_offset_atIndex(Some(&wf.outs), 0, 7);
-                    enc.setBuffer_offset_atIndex(Some(&wf.ctrl), 0, 8);
+                    enc.setBuffer_offset_atIndex(Some(&ctrl), 0, 8);
                     enc.setBuffer_offset_atIndex(Some(&wf.shadows_p), 0, 9);
                     enc.dispatchThreadgroupsWithIndirectBuffer_indirectBufferOffset_threadsPerThreadgroup(
-                        &wf.ctrl, 32, wf_tg,
+                        &ctrl, 32, wf_tg,
                     );
                 }
                 split_pass!(3usize);
@@ -5606,6 +5670,49 @@ impl GpuAnimSession {
         self.profile.readback_cpu_ms += read_start.elapsed().as_secs_f64() * 1e3;
         Ok(Some(PendingGpuFrame::Ready(out)))
     }
+}
+
+#[cfg(test)]
+#[test]
+#[ignore = "requires an idle Metal ray-tracing GPU"]
+fn core_metal_caustic_mask() {
+    objc2::rc::autoreleasepool(|_| {
+        let g = gpu().unwrap();
+        let count = |n: f32, glass: f32, spike: bool, sharp: bool, chromatic: bool| {
+            let params = Params {
+                width: 7,
+                height: 1,
+                guide_mode: 0x800 | 0x1000 | 0x400 | 0x8000 | if sharp { 0x200 } else { 0 },
+                sample_count: n as u32,
+                adaptive_threshold: 0.1,
+                ..Default::default()
+            };
+            let mut mask = AdaptiveGpu::new(g, 7, true).unwrap();
+            let mut halves = [[0.5 * n, 0.5 * n, 0.5 * n, 0.]; 7];
+            halves[3][3] = glass;
+            if chromatic {
+                halves[3][0] = 0.;
+            }
+            mask.half_sum = buf_with(&g.dev, &halves).unwrap();
+            let mut sum = [[n, n, n, n]; 7];
+            if spike {
+                sum[3][3] = 20. * n;
+            }
+            let color = buf_with(&g.dev, &sum).unwrap();
+            let guides = buf_with(&g.dev, &[[0., 0., 0., n]; 7]).unwrap();
+            let (_, k) =
+                crate::metal_still::run(true, 0, |a| mask.check(g, &params, &color, &guides, &guides, a)).unwrap();
+            k
+        };
+        assert_eq!(count(16., 0., false, false, false), 0);
+        assert_eq!(count(16., 0., false, true, false), 7);
+        assert_eq!(count(32., 32., false, false, false), 3);
+        assert_eq!(count(64., 64., false, false, false), 0);
+        assert_eq!(count(64., 63., false, false, false), 3);
+        assert_eq!(count(128., 63., false, false, false), 0);
+        assert_eq!(count(128., 0., true, false, false), 3);
+        assert_eq!(count(128., 0., false, false, true), 3);
+    });
 }
 
 #[cfg(test)]

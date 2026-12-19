@@ -917,6 +917,35 @@ inline float4 eval_closure(thread const Closure &c, float3 wi, float3 wo) {
     return float4(f, c.sw_sum > 0.0f ? pdf / c.sw_sum : 0.0f);
 }
 
+// A zero-width single glass lobe samples a discrete mass, not a GGX
+// density. Keep the random dimension and the Fresnel probability unchanged.
+inline bool delta_glass(constant Params &P, thread const Closure &c) {
+    return FC_HAS_TRANSMISSION && (P.guide_mode & 0x40u) && c.n == 1u &&
+           c.lobes[0].kind == K_GLASS && c.lobes[0].alpha == 0.f;
+}
+inline bool sample_delta_glass(thread const Closure &c, float3 wi, float u,
+                              thread float3 &wo, thread float3 &f, thread float &mass, thread uint &label) {
+    Lobe l = c.lobes[0];
+    float chi = dot(wi, l.n);
+    if (chi <= 0.f) return false;
+    float2 fc = fresnel_dielectric(chi, l.eta);
+    float3 tr = l.tint * (1.f - fc.x);
+    float pr = fc.x / max(fc.x + avg3(tr), 1e-12f);
+    if (u < pr) {
+        wo = l.n * (2.f * chi) - wi;
+        f = l.weight * fc.x;
+        mass = pr;
+        label = L_GLOSSY;
+    } else {
+        float inv = 1.f / l.eta;
+        wo = safe_normalize(l.n * (chi * inv - fc.y) - wi * inv);
+        f = l.weight * tr;
+        mass = 1.f - pr;
+        label = L_TRANSMIT;
+    }
+    return mass > 0.f && ((label == L_TRANSMIT) == (dot(c.ng, wo) < 0.f));
+}
+
 inline bool sample_closure(thread const Closure &c, float3 wi, float4 u, float3 p, float4 guide, thread float3 &wo, thread float3 &f, thread float &pdf, thread uint &label) {
     if (c.n == 0 || c.sw_sum <= 0.0f) return false;
     float target = u.x * c.sw_sum;
@@ -1878,9 +1907,11 @@ inline float shadow_tr(thread const Accels &A, thread const Ctx &c, float3 p, fl
     return trans;
 }
 
-inline float3 add_clamped(thread float3 &L, float3 cc, int bounce_for_clamp) {
+// Bit 9 in stills only. Match Cycles blur_glossy = sample_clamp_indirect = 0.
+inline bool sharp_caustics(constant Params &P) { return (P.guide_mode & 0x200u) != 0u; }
+inline float3 add_clamped(constant Params &P, thread float3 &L, float3 cc, int bounce_for_clamp) {
     if (!(isfinite(cc.x) && isfinite(cc.y) && isfinite(cc.z))) return float3(0.f);
-    if (bounce_for_clamp > 0) {
+    if (bounce_for_clamp > 0 && !sharp_caustics(P)) {
         float s = fabs(cc.x) + fabs(cc.y) + fabs(cc.z);
         if (s > CLAMP_INDIRECT) cc *= CLAMP_INDIRECT / s;
     }
@@ -1890,7 +1921,7 @@ inline float3 add_clamped(thread float3 &L, float3 cc, int bounce_for_clamp) {
 
 // One thread owns a pixel for a whole pass. No atomics, no per-group paths.
 inline void accumulate(thread const Ctx &c, uint group, thread float3 &L, float3 cc, int bounce) {
-    float3 add = add_clamped(L, cc, bounce);
+    float3 add = add_clamped(*c.P, L, cc, bounce);
     if (FC_LIGHTMIX) c.layers[group * c.P->width * c.P->height].xyz += add;
 }
 
@@ -2511,7 +2542,7 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
         if (backfacing) n = -n;
 
         float blur_pdf = FILTER_GLOSSY * st.min_ray_pdf;
-        float blur = blur_pdf < 1.0f ? sqrt(1.0f - blur_pdf) * 0.5f : 0.0f;
+        float blur = !sharp_caustics(P) && blur_pdf < 1.0f ? sqrt(1.0f - blur_pdf) * 0.5f : 0.0f;
 
         Aov aov;
         aov.diff_alb = float3(0); aov.spec_alb = float3(0); aov.nsum = float3(0); aov.sum_w = 0.0f; aov.nonspec_w = 0.0f;
@@ -2559,11 +2590,12 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
         if (cl.n == 0) return false;
 
         bool direct_only=FC_HAS_RASTER && (uint(P.raster_lighting.w)&2u) && rough>0.075f && m.p1.z<=WEIGHT_CUTOFF;
+        bool delta = delta_glass(P, cl);
         float4 u_light = next4(s, c.sobol);
         float4 u_bsdf = next4(s, c.sobol);
 
         LightSample ls;
-        if (sample_light(c, p, u_light, ls, n, s,st.camera_ray,GuideLobe{wi,rough,metal})) {
+        if (!delta && sample_light(c, p, u_light, ls, n, s,st.camera_ray,GuideLobe{wi,rough,metal})) {
             if (ls.pdf > 0.0f && !is_zero(ls.le)) {
                 float4 fe = eval_closure(cl, wi, ls.dir);
                 if (!is_zero(fe.xyz)) {
@@ -2583,7 +2615,9 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
 
         if (direct_only)return false;
         float3 wo, f; float pdf; uint label;
-        if (!sample_closure(cl, wi, u_bsdf, p, P.glass_guide, wo, f, pdf, label)) return false;
+        if (delta) {
+            if (!sample_delta_glass(cl, wi, u_bsdf.w, wo, f, pdf, label)) return false;
+        } else if (!sample_closure(cl, wi, u_bsdf, p, P.glass_guide, wo, f, pdf, label)) return false;
         st.tp *= f * (1.0f / pdf);
         if (maxc(st.tp) <= 0.0f || !isfinite(st.tp.x)) return false;
         st.bounce += 1;
@@ -2591,9 +2625,9 @@ inline bool path_step(thread const Accels &accel, thread const Ctx &c, thread Pa
         if (label == L_DIFFUSE) { st.n_diff += 1; if (st.n_diff > MAX_DIFFUSE) st.terminate_next = true; }
         else if (label == L_GLOSSY) { st.n_gloss += 1; if (st.n_gloss > MAX_GLOSSY) st.terminate_next = true; }
         else { st.n_trans += 1; if (st.n_trans > MAX_TRANSMISSION) st.terminate_next = true; }
-        st.mis_pdf = pdf;
+        st.mis_pdf = delta ? 0.f : pdf;
         st.mis_distance = 0.0f;
-        st.min_ray_pdf = min(st.min_ray_pdf, pdf);
+        if (!delta) st.min_ray_pdf = min(st.min_ray_pdf, pdf);
         st.camera_ray = false;
         // At edges keep the existing numerical offset to avoid hitting a
         // neighboring triangle of the same surface due to rounding.
@@ -3814,6 +3848,57 @@ kernel void wf_intersect_exact(primitive_acceleration_structure accel [[buffer(0
     }
 }
 
+// Pure Lambertian camera hits use a uniform square mapped to a cosine
+// hemisphere. Histogram in that square so that its Jacobian cancels.
+// Pilot paths deposit only their first transmitted area-light contribution.
+// 16*16 pixels * 32 pilot paths * 512 max weight fits in 22 bits.
+inline device atomic_uint *caustic_tile(device atomic_uint *ctrl, uint2 fp, uint width) {
+    return ctrl + 24u + ((fp.y >> 4) * ((width + 15u) >> 4) + (fp.x >> 4)) * 1057u;
+}
+inline uint caustic_bin(float2 u) {
+    uint2 b = min(uint2(u * 32.f), uint2(31u));
+    return b.y * 32u + b.x;
+}
+inline void caustic_record(device atomic_uint *tile, uint bin, float3 value) {
+    if (!all(isfinite(value))) return;
+    uint mass = uint(clamp(maxc(value) * 16.f, 0.f, 512.f));
+    if (!mass) return;
+    atomic_fetch_add_explicit(tile, mass, memory_order_relaxed);
+    atomic_fetch_add_explicit(tile + 1 + (bin >> 5), mass, memory_order_relaxed);
+    atomic_fetch_add_explicit(tile + 33 + bin, mass, memory_order_relaxed);
+}
+inline uint caustic_select(device atomic_uint *line, uint total, thread float &u) {
+    float x = u * float(total);
+    uint prefix = 0u;
+    for (uint i = 0; i < 32u; ++i) {
+        uint w = atomic_load_explicit(line + i, memory_order_relaxed);
+        if (x < float(prefix + w)) {
+            u = clamp((x - float(prefix)) / float(w), 0.f, 0.99999994f);
+            return i;
+        }
+        prefix += w;
+    }
+    return 31u;
+}
+inline float caustic_sample(device atomic_uint *tile, thread float4 &u) {
+    uint total = atomic_load_explicit(tile, memory_order_relaxed);
+    if (total == 0u) return 1.f;
+    // Defensive mixture. Every direction remains reachable, even after
+    // very sparse training. Weight *both* techniques by the same density.
+    float mix_p = 0.55f * min(1.f, float(total) * (1.f / 2048.f));
+    uint bin = caustic_bin(u.yz);
+    if (u.w < mix_p) {
+        float rx = u.y, ry = u.z;
+        uint row = caustic_select(tile + 1, total, ry);
+        uint count = atomic_load_explicit(tile + 1 + row, memory_order_relaxed);
+        uint col = caustic_select(tile + 33 + row * 32u, count, rx);
+        bin = row * 32u + col;
+        u.yz = min((float2(col, row) + float2(rx, ry)) / 32.f, float2(0.99999994f));
+    }
+    uint w = atomic_load_explicit(tile + 33 + bin, memory_order_relaxed);
+    return 1.f / ((1.f - mix_p) + mix_p * (1024.f * float(w) / float(total)));
+}
+
 kernel void wf_shade(constant Params &P [[buffer(0)]],
                      device const TriG *tris [[buffer(1)]],
                      device const TriV *triv [[buffer(2)]],
@@ -3878,7 +3963,14 @@ kernel void wf_shade(constant Params &P [[buffer(0)]],
 
         float3 o = wr.o_skip.xyz;
         float3 d = wr.d_len.xyz;
-        float mis_distance = wr.d_len.w;
+        // No alpha passthrough in this mode: the otherwise zero distance
+        // transports the proposal ratio independently of roulette and MIS.
+        bool learned = (P.guide_mode & 0x80u) != 0u;
+        bool chain = (P.guide_mode & 0x20u) != 0u;
+        float mis_distance = learned || chain ? 0.f : wr.d_len.w;
+        float weight = learned && !camera_ray ? wr.d_len.w : 1.f;
+        float next_weight = weight;
+        float carry = -1.f;
         float3 tp = ws.tp_mis.xyz;
         float mis_pdf = ws.tp_mis.w;
         float3 aov_tp = ws.aov_minpdf.xyz;
@@ -3919,7 +4011,13 @@ kernel void wf_shade(constant Params &P [[buffer(0)]],
                         if (has_vol) {
                             clt *= exp(-sigma_t * t);
                         }
-                        add_clamped(L_add, clt, int(bounce) - 1);
+                        add_clamped(P, L_add, clt, int(bounce) - 1);
+                        if (learned && P.sample_start < 32u && n_trans > 0u && n_diff == 1u &&
+                            outs[pid].alb.w > 0.h) {
+                            uint bin = uint(outs[pid].alb.w) - 1u;
+                            caustic_record(caustic_tile(ctrl, fp, P.width), bin, clt);
+                            outs[pid].alb.w = 0.h;
+                        }
                         if (aov_open) {
                             outs[pid].alb = half4(half3(aov_tp * min(l.le.xyz, float3(4.0f))), 0.0h);
                             aov_open = false;
@@ -3964,7 +4062,7 @@ kernel void wf_shade(constant Params &P [[buffer(0)]],
                 if (!camera_ray && mis_pdf > 0.0f && P.env_entry >= 0) {
                     w = power_heuristic(mis_pdf, env_pdf(c, d) * light_sel_pdf(c, o - d * mis_distance, uint(P.env_entry)));
                 }
-                add_clamped(L_add, tp * le * w, int(bounce) - 1);
+                add_clamped(P, L_add, tp * le * w, int(bounce) - 1);
                 if (aov_open) {
                     outs[pid].alb = half4(half3(aov_tp * min(le, float3(4.0f))), 0.0h);
                 }
@@ -4034,14 +4132,14 @@ kernel void wf_shade(constant Params &P [[buffer(0)]],
             if (backfacing) n = -n;
 
             float blur_pdf = FILTER_GLOSSY * min_ray_pdf;
-            float blur = blur_pdf < 1.0f ? sqrt(1.0f - blur_pdf) * 0.5f : 0.0f;
+            float blur = !sharp_caustics(P) && blur_pdf < 1.0f ? sqrt(1.0f - blur_pdf) * 0.5f : 0.0f;
 
             Aov aov;
             aov.diff_alb = float3(0); aov.spec_alb = float3(0); aov.nsum = float3(0); aov.sum_w = 0.0f; aov.nonspec_w = 0.0f;
             Closure cl = build_closure(m, tab, base, rough, n, ng, wi, backfacing, blur, aov_open, aov, m.p1.x, m.emis.xyz, false);
 
             if(FC_HAS_RASTER && camera_ray && !is_zero(P.raster_lighting.xyz))
-                add_clamped(L_add,tp*P.raster_lighting.xyz*base*(1.f-m.p1.x)*(1.f-m.p1.z),int(bounce)-1);
+                add_clamped(P, L_add,tp*P.raster_lighting.xyz*base*(1.f-m.p1.x)*(1.f-m.p1.z),int(bounce)-1);
             if (!is_zero(cl.emission) && (!FC_HAS_RASTER || (uint(P.raster_lighting.w)&1u)==0u || camera_ray)) {
                 float w = 1.0f;
                 if (!camera_ray && mis_pdf > 0.0f && P.mesh_entry >= 0) {
@@ -4055,7 +4153,7 @@ kernel void wf_shade(constant Params &P [[buffer(0)]],
                         w = power_heuristic(mis_pdf, lp);
                     }
                 }
-                add_clamped(L_add, tp * cl.emission * w, int(bounce) - 1);
+                add_clamped(P, L_add, tp * cl.emission * w, int(bounce) - 1);
             }
 
             if (aov_open) {
@@ -4082,11 +4180,12 @@ kernel void wf_shade(constant Params &P [[buffer(0)]],
             if (cl.n == 0) break;
 
             bool direct_only=FC_HAS_RASTER && (uint(P.raster_lighting.w)&2u) && rough>0.075f && m.p1.z<=WEIGHT_CUTOFF;
+            bool delta = delta_glass(P, cl);
             float4 u_light = next4(s, sobol_t);
             float4 u_bsdf = next4(s, sobol_t);
 
             LightSample ls;
-            if (sample_light(c, p, u_light, ls, n, s,camera_ray,GuideLobe{wi,rough,m.p1.x})) {
+            if (!delta && sample_light(c, p, u_light, ls, n, s,camera_ray,GuideLobe{wi,rough,m.p1.x})) {
                 if (ls.pdf > 0.0f && !is_zero(ls.le)) {
                     float4 fe = eval_closure(cl, wi, ls.dir);
                     if (!is_zero(fe.xyz)) {
@@ -4110,7 +4209,25 @@ kernel void wf_shade(constant Params &P [[buffer(0)]],
 
             if (direct_only)break;
             float3 wo, f; float pdf; uint label;
-            if (!sample_closure(cl, wi, u_bsdf, p, P.glass_guide, wo, f, pdf, label)) break;
+            if (learned && camera_ray && cl.n == 1u && cl.lobes[0].kind == K_DIFFUSE) {
+                if (P.sample_start < 32u) {
+                    // albedo.w is unused, and exactly represents 1..1024.
+                    outs[pid].alb.w = half(1u + caustic_bin(u_bsdf.yz));
+                } else {
+                    // Independent scramble for directions sampled against
+                    // the learned proposal. Keep the original cosine MIS PDF.
+                    Sampler independent = sampler_new(fp.x, fp.y, P.seed ^ 0x49861b35u, sample_index - 32u);
+                    u_bsdf = next4(independent, sobol_t);
+                    next_weight = caustic_sample(caustic_tile(ctrl, fp, P.width), u_bsdf);
+                }
+            }
+            if (delta) {
+                // Successive ideal interfaces partition one stratified
+                // variate. Its conditional residual stays uniform in [0,1).
+                float u = chain && !camera_ray && wr.d_len.w >= 0.f ? wr.d_len.w : u_bsdf.w;
+                if (!sample_delta_glass(cl, wi, u, wo, f, pdf, label)) break;
+                if (chain) carry = clamp(label == L_GLOSSY ? u/pdf : 1.f-(1.f-u)/pdf, 0.f, 0.99999994f);
+            } else if (!sample_closure(cl, wi, u_bsdf, p, P.glass_guide, wo, f, pdf, label)) break;
             tp *= f * (1.0f / pdf);
             if (maxc(tp) <= 0.0f || !isfinite(tp.x)) break;
             bounce += 1u;
@@ -4118,9 +4235,9 @@ kernel void wf_shade(constant Params &P [[buffer(0)]],
             if (label == L_DIFFUSE) { n_diff += 1u; if (n_diff > MAX_DIFFUSE) terminate_next = true; }
             else if (label == L_GLOSSY) { n_gloss += 1u; if (n_gloss > MAX_GLOSSY) terminate_next = true; }
             else { n_trans += 1u; if (n_trans > MAX_TRANSMISSION) terminate_next = true; }
-            mis_pdf = pdf;
+            mis_pdf = delta ? 0.f : pdf;
             mis_distance = 0.0f;
-            min_ray_pdf = min(min_ray_pdf, pdf);
+            if (!delta) min_ray_pdf = min(min_ray_pdf, pdf);
             camera_ray = false;
             // Use the same exact interior-face/self-exclusion rule as path_step.
             // For near (flag == 1) triangles, cull hits outside the conservative
@@ -4142,11 +4259,12 @@ kernel void wf_shade(constant Params &P [[buffer(0)]],
         } while (false);
 
         if (!is_zero(L_add)) {
-            outs[pid].L.xyz += L_add;
+            outs[pid].L.xyz += L_add * weight;
         }
+        if (emit_shadow) sh.c_bclamp.xyz *= weight;
         if (alive) {
             rays[pid].o_skip = float4(o, as_type<float>(next_skip));
-            rays[pid].d_len = float4(d, mis_distance);
+            rays[pid].d_len = float4(d, learned ? next_weight : (chain ? carry : mis_distance));
             states[pid].tp_mis = float4(tp, mis_pdf);
             states[pid].aov_minpdf = float4(aov_tp, min_ray_pdf);
             uint nz = (s.group & 0x3ffu) | ((guard & 0xffu) << 10) | ((bounce & 0xffu) << 18) | ((n_vol & 0x3fu) << 26);
@@ -4241,7 +4359,7 @@ kernel void wf_shadow(primitive_acceleration_structure accel [[buffer(0)]],
         float3 cc = sh.c_bclamp.xyz * vis;
         if (isfinite(cc.x) && isfinite(cc.y) && isfinite(cc.z)) {
             int bclamp = int(counts & 0xffu);
-            if (bclamp > 0) {
+            if (bclamp > 0 && !sharp_caustics(P)) {
                 float s = fabs(cc.x) + fabs(cc.y) + fabs(cc.z);
                 if (s > CLAMP_INDIRECT) cc *= CLAMP_INDIRECT / s;
             }
@@ -4434,6 +4552,21 @@ kernel void adaptive_check(constant Params &P [[buffer(0)]], device const float4
     float n=max(aov[i].w,1.f);
     float3 c=sum[i].xyz,d=abs(c-2.f*half_sum[i].xyz);
     float err=(d.x+d.y+d.z)/n/(1e-4f+sqrt(max((c.x+c.y+c.z)/n,0.f)));
+    if (P.guide_mode & 0x400u) {
+        // Noisy dark reflections and specular chains on matte receivers
+        // can have the *same* class-A/B sums. Use both the second moment
+        // and an RGB half-buffer guard (including chromatic edges).
+        float y = dot(c,float3(0.2126f,0.7152f,0.0722f)) / n;
+        float var = max(0.f, sum[i].w / n - y*y);
+        float tol = P.adaptive_threshold * (y + 0.006f);
+        bool glass = half_sum[i].w > 0.f;
+        bool mixed = glass && half_sum[i].w < n;
+        bool protect = (glass && n < 64.f) || (mixed && n < 128.f)
+                    || (sharp_caustics(P) && n < 32.f);
+        bool stable = var <= (n-1.f)*tol*tol && maxc(d)/n <= 2.5f*tol;
+        own[i] = !protect && stable ? 1u : 0u;
+        return;
+    }
     if (P.guide_mode & 0x4000u) {
         // Classify the pilot once on the GPU. Retain the full budget on
         // guide discontinuities. Dilate afterwards with the ordinary mask.
