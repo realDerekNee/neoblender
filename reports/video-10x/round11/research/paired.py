@@ -48,10 +48,10 @@ def scores(a, c, truth):
     return masks
 
 
-def run(k):
+def run(k, preset=None):
     truth = q.reference_reader(k, True)
     native = {z["group"]: z for z in q.table(p / (k + "-quality.csv")) if z["method"] == "base"}
-    data = {v: [] for v in variants}
+    data = {v: [] for v in variants} if preset is None else {(4, "predicted"): []}
     for i, (x, y) in enumerate(
         zip(g.frames(p / (k + "-64.mp4")), g.frames(p / (k + "-proposal.mp4")), strict=True)
     ):
@@ -62,7 +62,8 @@ def run(k):
             continue
         assert prev[0] == i - 1
         a, c, t = [prev[1], x], [prev[2], y], [truth[i - 1], truth[i]]
-        for tag, mask in scores(a, c, t).items():
+        choices = scores(a, c, t) if preset is None else {(4, "predicted"): preset[i]}
+        for tag, mask in choices.items():
             d0 = None
             for j in range(2):
                 out = c[j].copy()
