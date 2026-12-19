@@ -6,7 +6,7 @@ import re
 import numpy as np
 from PIL import Image
 from product_metrics import clean
-from product_score import Ref, best_baselines, gate, point, root, studio
+from product_score import Ref, best_baselines, legacy_gate, point, root, studio
 from score import csvout, pixels, records, sheet
 
 scene = "perfume_glass"
@@ -42,7 +42,7 @@ for seed in seeds:
         row.update(
             seed=seed,
             stage=stage,
-            passed=gate(row, target),
+            passed=legacy_gate(row, target),
             after_12=int(counts[-2][0]),
             after_80=int(counts[-1][0]),
             **{k + "_rms": round(float(np.sqrt((err[m] ** 2).mean())), 4) for k, m in masks.items()},

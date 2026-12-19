@@ -4,9 +4,18 @@ import json
 import sys
 from statistics import median
 
-from product_score import best_baselines, controls, gate, root, rows_of, subjects
+from product_score import (
+    best_baselines,
+    controls,
+    legacy_gate,
+    require_historical,
+    root,
+    rows_of,
+    subjects,
+)
 from score import csvout, records
 
+require_historical(sys.argv[2])
 d = root / sys.argv[2]
 data = list(rows_of(d / ("tuned.csv" if d.name == "round20" else "shared.csv")))
 rows = []
@@ -18,8 +27,8 @@ for s in subjects:
     assert len(trials) == 3 and {int(r["seed"]) for r in trials} == expected
     target, base = best_baselines(s)
     strict = int(d.name[5:]) >= 33
-    legacy = sum(gate(r, target) for r in trials)
-    matched = sum(gate(r, base["classic"]) for r in trials)
+    legacy = sum(legacy_gate(r, target) for r in trials)
+    matched = sum(legacy_gate(r, base["classic"]) for r in trials)
     if strict:
         target = base["cycles"]
     classic = float(base["classic"]["ms"])
@@ -29,7 +38,7 @@ for s in subjects:
     trace = median(float(r["trace_ms"]) for r in trials)
     denoise = median(float(r["denoise_ms"]) for r in trials)
     passed = sum(r["passed"] == "True" for r in trials)
-    assert all((v["passed"] == "True") == gate(v, target) for v in trials)
+    assert all((v["passed"] == "True") == legacy_gate(v, target) for v in trials)
     rows.append(
         {
             "scene": s,

@@ -186,11 +186,30 @@ python3 bench/core/diffuse.py "$out" score
 
 评分复用第三轮原图和第九轮的默认 256 spp 对照。核对开关关闭的输出是否与第九轮一致。第十二轮分别报告全图、边缘和局部评分。计时包含三个种子，汇总画质仅使用与参考图种子不重叠的 42 和 909。实验对照均使用高质量 Metal OIDN。
 
-## 单帧产品场景对照
+## 统一物理验收和计时
 
-**现行验收规则**　新内核和 Cycles 各自对照独立 8192 spp 未降噪参考图，显示域为 AgX RGB8。逐种子比较整幅 PSNR、SSIM 与各自参考图中最高频 10% 区域的 PSNR。三项都达到实际计时的 Cycles 档、三个种子都通过，才可报告本场景对 Cycles 的同画质倍数。报告对原路径的倍数还需逐项达到实际计时的原路径档。独立参考图不构成物理等价证明。超过 24 色阶的像素另列。
+先运行物理审查线 `44e679e` 的统一脚本。物理档在启动新进程前设置 `NB_PHYSICS_REFERENCE=1`，关闭间接钳制和光泽过滤，光泽反弹上限随总深度变为 12，启用互易材质和镜面灯端采样。默认产品档维持钳制 10、过滤 1 和光泽反弹 4。`NB_PHYSICS_UNCLAMPED=1` 只关钳制，供配对计量。物理档的灯端提议可用 `NB_PHYSICS_CONNECT=0` 单独关闭。
 
-第 22–32 轮的一页汇总按新门槛回算，保留原先选出的设置。第 33 轮起 `passed` 直接指计时 Cycles 档，`classic_passed` 和 `legacy_passed` 为对实际原路径和原版 128 spp 的独立通过数。旧轮次的原始分表保留其历史口径。
+在此 Mac 的内核工作树执行。需要已获取的两条 Git 历史、离线 Cargo 依赖、Metal、OIDN、Blender 和 `.core-env/bin/python` 中的 Python 3.12+、NumPy 与 SciPy。工具在 `.audit/tools-r2` 展开，使用测试 SHA 的已提交源码。只替换锁启动器，沿用本机进程预检、共享锁和抢占检查。每个完整提交首次执行会创建新目录。重复评分不渲染。
+
+```sh
+rev=$(git rev-parse HEAD)
+bash bench/core/physics_r2.sh "$rev"
+# 也可以对已完成的原始记录单独重算
+out=../../neoblender-renderer/core/physics-r2/$(git rev-parse --short=12 "$rev")
+.core-env/bin/python .audit/tools-r2/bench/physics/accept.py --score --out "$out"
+.core-env/bin/python .audit/tools-r2/bench/physics/boundary.py --score --out "$out"
+```
+
+脚本运行两档、关钳制对照和暗部试验，另测 62 至 192 的六种尺寸。共同 45 项、均值与钳制 9 项、空间 NRMSE 9 项、小灯 6 项、暗部、负值和孤立亮点分别检查。汇总 `passed` 为假时，统一脚本返回 1。追加尺寸检查独立记分。用 `summary.csv`、`boundary.csv` 与 `manifest.json` 核对实际状态和版本。验收不计时，Cycles CPU 只供同设置的线性质量对照。
+
+**报告倍数的前提**　新版本先通过对应档位的统一验收和尺寸检查。再在同机锁内单独跑 Cycles Metal、原路径和候选档，核对场景、相机、分辨率、传输参数、样本预算、降噪、自适应和实际设备，保留各自的实测回执。拒绝 CPU 回退、重试和并发抢占。不得从不同档位拼接时间和分数。三个种子的 PSNR、SSIM、细节 PSNR 逐项追平实际计时的 Cycles 档，离群像素数不得增加。对原路径报倍数还要追平实际计时的原路径。显示域 `gate` 单独通过不能产生速度结论。老脚本只允许复算已有历史轮次，不能给新轮次出倍数。
+
+## 单帧产品场景历史对照
+
+**第 22 至 36 轮的历史显示域规则**　新内核和 Cycles 各自对照独立 8192 spp 未降噪参考图，显示域为 AgX RGB8。逐种子比较整幅 PSNR、SSIM 与各自参考图中最高频 10% 区域的 PSNR。三项都达到实际计时的 Cycles 档、三个种子都通过，才可报告本场景对 Cycles 的同画质倍数。报告对原路径的倍数还需逐项达到实际计时的原路径档。独立参考图不构成物理等价证明。超过 24 色阶的像素另列。
+
+第 22–32 轮的一页汇总按新门槛回算，保留原先选出的设置。第 34 至 36 轮的 `passed` 直接指计时 Cycles 档，`classic_passed` 和 `legacy_passed` 为对实际原路径和原版 128 spp 的独立通过数。旧轮次的原始分表保留其历史口径。
 
 从内核工作树根目录运行。这些对比使用 M4 Pro 上的本机 Studio 快照和 Blender 5.3.0，禁止与其他渲染或录制任务同时计时。需要 Python 3.11+、NumPy、SciPy、Pillow 和已安装的 Metal 开发工具。运行前清掉继承的 `NB_*` 与 `HB_*` 渲染设置，尤其是 `NB_ADAPTIVE_MIN`、`NB_OIDN_DEVICE`。脚本自行检查进程、取工作区的共享锁、释放锁并排除抢占。监听服务只有通过 `quiet.py` 的空闲检查才可与测试共存。启用 `NB_BENCH_STOP_ON_RESET` 后，基准首次发现 GPU 重试就停止。诊断开关 `NB_CORE_DIAGNOSTICS=1` 请求编码器状态，常规测速关闭。
 
@@ -318,10 +337,10 @@ done
 - 每次测量前和持锁后都检查进程。使用 `quiet.py` 兼容 flock 与 shlock。遇到 GPU 重试、驱动重置、其他渲染进程或锁变化，该次计时作废。只对刚产生的本机结果运行 `mac_fault_windows.py`。它读取当前系统日志保留期内的 GPU 错误和恢复时间，以最后一次拿锁至原始回执落盘为保守区间，输出 `recoveries.csv`。外部复制或时间改变后的回执不适用。没有记录不能证明设备绝对空闲。
 - `NB_CORE_LOBES=1` 仅改变可选后端的静帧波前材质分量布局。不要与依赖原紧排数组的焦散实验同开。v26 只在临时目录测试提前终止、法线复用和小光源表，未纳入渲染器。
 - `NB_CORE_ROI=4|8|16` 为静帧高质量 Metal OIDN 选择外侧横向降采样。4 和 8 是固定步幅，16 是对齐后自动选择步幅的上限。全图采样、曝光计算、主区域分辨率和输出画幅保持不变。小图、分区、无法安全压缩或网络失败时走全幅处理。
-- `NB_CORE_REFINE` 是首轮与总采样上限之间的第二个可选判断点。只有波前静帧、已启动 `NB_CORE_FOCUS` 时才有作用。透射范围和其附近暗倒影保持高样本数。`NB_CORE_EARLY_SPAN=1` 在有第二次判断的透射场景提前使用该投影范围。`NB_CORE_SURROUND=2|4|8` 只在纯不透明场景提前停止平坦、颜色与受光一致的暗部和亮部。基于样本的停止规则可能带来偏差，关闭自适应可保留固定采样。
+- `NB_CORE_REFINE` 是首轮与总采样上限之间的第二个可选判断点。只有波前静帧、已启动 `NB_CORE_FOCUS` 时才有作用。透射范围和其附近暗倒影保持高样本数。`NB_CORE_EARLY_SPAN=1` 在有第二次判断的透射场景提前使用该投影范围。`NB_CORE_SURROUND=2|4|8` 在旧版本仅对纯不透明场景的均匀区域提前停止。当前版本仅保留亮部判断。基于样本的停止规则可能带来偏差，关闭自适应可保留固定采样。
 - `product_recheck.py` 固定三种子和设置，`shared.csv` 含全部单图，`budget.csv` 取种子中位数并拒绝为有失败样本的一组计算加速比。对比图和 `speed.csv` 展示首种子。通过时可额外运行 `python3 bench/core/product_overview.py "$out" round26` 生成整幅对比。第 22 至 25 轮需先取消 `NB_BENCH_CONTROLS`。离线局部分析用第 13 轮的 16 spp 原始线性颜色，仅用于定位，未输入任何一轮渲染。
 
-### 复核静帧第 30 至 50 轮
+### 复核静帧第 30 至 36 轮和后续历史快照
 
 沿用上面的固定场景、参考图和第 26 轮同机基线。先在新输出目录准备好前轮数据，保留原始回执的时间戳。每个二进制只构建一次。命令中的 Python 环境需要 NumPy、SciPy、Pillow。第 32 轮的汇总另需 reportlab、pypdf、PyMuPDF 和 macOS 字体。
 
@@ -329,7 +348,7 @@ done
 set -e
 out=../../neoblender-renderer/core
 export NB_BENCH_CONTROLS=round26 NB_BENCH_STOP_ON_RESET=1
-for pair in 9738cea/v34 1d1b690/v36 1d1b690/v37 a49b623/v38 d0c9cc7/v39 c8a8aef/v40 d398baf/v41 dfc5ee9/v45 b2d70d0/v46 8b1359c/v47 8e39946/v48 a5078da/v51 a5078da/v52
+for pair in 9738cea/v34 1d1b690/v36
 do
   bash bench/core/build_products.sh "$out" "${pair%/*}" "${pair#*/}"
 done
@@ -346,40 +365,28 @@ check_products round30 v29 1 16 12 80 160 365,2027,7919 8
 check_products round31 v31 1 16 12 80 160 365,2027,7919 4 1
 check_products round32 v31 1 16 12 96 160 365,2027,7919 8 1
 python3 bench/core/product_digest.py "$out"
-check_products round33 v31 1 16 12 96 160 1337,6067,104729 8 1
 check_products round34 v34 1 16 12 80 160 365,2027,7919 2 1
 check_products round35 v34 1 16 12 80 160 365,2027,7919 8 1
 check_products round36 v36 1 16 12 80 160 365,2027,7919 8 1 albedo
-check_products round37 v37 1 16 12 80 160 365,2027,7919 8 1 albedo balanced
-check_products round38 v38 1 16 12 80 160 365,2027,7919 8 1 albedo default 4
-python3 bench/core/product_shading.py "$out" rect
-check_products round39 v39 1 16 12 80 160 365,2027,7919 8 1 albedo default 4 1
-check_products round40 v40 1 16 12 80 160 365,2027,7919 8 1 albedo default 4 1 1
-check_products round41 v41 1 16 12 80 160 365,2027,7919 2 1 albedo default 0 1 1 1
-check_products round42 v40 1 16 12 80 160 1337,6067,104729 8 1 albedo default 4 1 1
-check_products round43 v41 1 16 12 80 160 1337,6067,104729 8 1 albedo default 4 1 1 1
-check_products round44 v41 1 16 12 80 160 365,2027,7919 8 1 albedo default 4 1 1 1
-check_products round45 v45 1 16 12 80 160 365,2027,7919 8 1 albedo default 4 2 1 1
-check_products round46 v46 1 16 12 80 160 365,2027,7919 8 1 albedo default 4 2 2 1
-check_products round47 v47 1 16 12 80 160 365,2027,7919 8 1 albedo default 4 2 3 1
-check_products round48 v48 1 16 12 80 160 365,2027,7919 8 1 albedo default 4 2 3 1 48
 python3 bench/core/product_margin.py "$out" round36 round34
 python3 bench/core/product_glass.py "$out"
 python3 bench/core/product_residual.py "$out" round36
-python3 bench/core/product_control.py "$out" round49
-export NB_BENCH_CONTROLS=round49
-check_products round49 v51 1 16 24 160 384 12289,48611,99991 0 1 albedo default 0 1 1 1 96
 rustc --edition=2021 --test -O bench/core/test_sobol_layout.rs -o target/check-layout
 target/check-layout
-python3 bench/core/product_shading.py "$out" vector
-check_products round50 v52 1 16 24 160 384 12289,48611,99991 0 1 albedo default 0 1 1 1 96
 python3 bench/core/product_sweep.py "$out"
+```
+
+第 33 轮换种子和第 37、38、39、40、42、43 轮的原始回执按下列命令单独整理。中途停止的轮次只展示已有成片。第 41、44 至 50 轮的旧计划没有完整测量。v37、v38、v39、v40 和 v41 分别来自 1d1b690、a49b623、d0c9cc7、c8a8aef 和 d398baf。以下命令只读对应的历史渲染文件，不启动 GPU。
+
+```sh
+python3 bench/core/mac_fault_windows.py "$out" --receipts-only round33 round37 round38 round39 round40 round42 round43
+NB_BENCH_CONTROLS=round26 python3 bench/core/product_archive.py "$out" 33 37 38 39 40 42 43
 ```
 
 - 以下选项按指定快照复现。P7 修复已在 `a5078da` 撤掉暗部 DIM 早停和不透明场景的 2 spp 早停，保留亮背景判断。v52 只在临时快照内向量化采样表。
 - 脚本参数顺序为轮次、构建版本、固定分量、外侧压缩上限、主判断点、中间判断点、总采样上限、种子列表，后续可选参数为不透明早停点、提前保护倒影、玻璃预滤、临时颜色网络、暗部判断点、矩形选光、玻璃稳定性、暗部滤波和仅限不透明场景的中段判断点。实际传入值保存在每轮的 `recipe.json`。第 37 轮是只用于测试的颜色网络替换。
 - `NB_CORE_GLASS_AUX=albedo` 仅限玻璃分区成功且使用 `selective` 降噪的 Metal 静帧。保留反照率预滤和法线输入。`NB_CORE_DIM=4` 仅在不透明场景选择 8 spp 早停时，额外给暗处一次提前判断。`NB_CORE_DARK=1` 在不透明静帧的残差处理里对暗渐变沿纵向做有条件的对称均值。
-- `NB_CORE_RECT=1` 只为总候选数 1 至 8、解析灯均为矩形的局部选光编译专用分支，函数常量 10 保存候选数。环境光、网格灯的概率和采样顺序不变。第 39 轮额外比较 8 spp 未降噪图和三种子成片的 8 位显示像素。`NB_CORE_STABLE=1` 仅允许在第二次判断、至少 32 spp、所有主射线均击中透射材质且无明显引导图边缘时按两组样本和亮度二阶矩提前停止，仍会检查邻域。
+- `NB_CORE_RECT=1` 只为总候选数 1 至 8、解析灯均为矩形的局部选光编译专用分支，函数常量 10 保存候选数。环境光、网格灯的概率和采样顺序不变。第 39 轮额外比较了 8 spp 未降噪图的 8 位显示像素。`NB_CORE_STABLE=1` 仅允许在第二次判断、至少 32 spp、所有主射线均击中透射材质且无明显引导图边缘时按两组样本和亮度二阶矩提前停止，仍会检查邻域。
 - `NB_CORE_RECT=2` 在上述条件下、场景无透射和体积时，对粗糙且低金属度的首交点按受光面朝向调整选择概率。保留四分之一原分布，按原概率和提议概率之比校正直接光贡献。MIS 两侧沿用原概率，函数常量 11 控制这一分支。
 - `NB_CORE_STABLE=2` 增加亮玻璃内部在首次判断时停止的选项，后续仍保护投影倒影范围。`3` 在启用提前保护时再增加一次 2 spp 的近黑边界检查。未见透射投影时不会在 2 spp 停止。`NB_CORE_OPAQUE_REFINE=48` 只提前不透明场景的第二次判断，受主判断点和 `NB_CORE_REFINE` 限制。以上选项均默认关闭。
 - `product_residual.py` 在全部三次渲染结束后才读取参考图，分整幅、局部高频及亮度区列出显示域平方误差。三个种子间的样本方差只用于描述波动。
@@ -390,7 +397,7 @@ python3 bench/core/product_sweep.py "$out"
 
 ```sh
 out=../../neoblender-renderer/core
-for rev in a5078da 40485e2
+for rev in 40485e2
 do
   python3 bench/core/physics_check.py "$out" build "$rev"
   python3 bench/core/physics_check.py "$out" run "$rev" cpu metal scaleRaw noDimRaw scaleBeauty noDimBeauty

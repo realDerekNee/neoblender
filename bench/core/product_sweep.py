@@ -5,7 +5,7 @@ import sys
 from statistics import median
 
 from PIL import Image, ImageDraw, ImageFont
-from product_score import root, rows_of, subjects
+from product_score import require_historical, root, rows_of, subjects
 from score import csvout
 
 titles = {
@@ -29,11 +29,12 @@ titles = {
     49: "新种子与两组新基线",
     50: "四维采样表向量化",
 }
-stages = [int(v) for v in sys.argv[2:]] or list(titles)
+stages = [int(v) for v in sys.argv[2:]] or [32, 34, 35, 36]
 assert stages == sorted(set(stages))
 dest = root / f"round{stages[-1]}"
 table = []
 for i in stages:
+    require_historical(f"round{i}")
     folder = root / f"round{i}"
     seeds = json.loads((folder / "recipe.json").read_text())["seeds"]
     costs = list(rows_of(folder / "allocation.csv"))

@@ -7,7 +7,7 @@ import sys
 from pathlib import Path
 
 import quiet
-from product_score import Ref, best_baselines, gate, point, studio
+from product_score import Ref, best_baselines, legacy_gate, point, studio
 from products import render, root, scenes, work
 from score import csvout
 
@@ -105,7 +105,7 @@ def main():
                 )[0]
             ref = Ref(inputs["ref" if label == "cycles" else "nbref"]["png"])
             result = point(scene, label, mode, x, ref)
-            rows.append(dict(result, passed=gate(result, target)))
+            rows.append(dict(result, passed=legacy_gate(result, target)))
             print(rows[-1], flush=True)
             csvout(root / stage / "controls.csv", rows)
 
