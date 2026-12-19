@@ -70,7 +70,7 @@ def execute(args, key):
         args.debug or key != "shot" or args.sweep != "32:17431:1"
     ):
         raise ValueError("only one explicit CPU reference for the studio shot")
-    if args.debug and args.backend == "inspect":
+    if args.debug and args.backend in ("inspect", "nodes"):
         raise ValueError("probes need render output")
     src = asset(key)
     dest = ROOT / "r3" / args.tag / key / args.backend
@@ -129,7 +129,7 @@ def execute(args, key):
     if key in ("sprite", "shot") and args.backend in ("cycles", "hybrid"):
         if child_env is None:
             child_env = dict(os.environ)
-        job["max_states"] = 4194304
+        job["max_states"] = args.states or 4194304
         child_env["CYCLES_CONCURRENT_STATES_MAX"] = str(job["max_states"])
         child_env["CYCLES_CONCURRENT_STATES_GROW_PERCENT"] = "0"
     cmd.extend(
@@ -164,8 +164,9 @@ def execute(args, key):
             if status != "4":
                 raise ValueError("AS build failed")
             intervals.append([float(a), float(b)])
-        data.update(intervals=intervals, **build_time(intervals))
-        if "Hardware Ray-Tracing: On" not in log:
+        if not args.software_bvh:
+            data.update(intervals=intervals, **build_time(intervals))
+        if not args.software_bvh and "Hardware Ray-Tracing: On" not in log:
             raise ValueError("Expected Metal RT")
     (dest / "result.json").write_text(json.dumps(data, indent=2, ensure_ascii=False))
     print(key, args.backend, stats["footprint"], result.get("rows"), flush=True)
@@ -174,13 +175,23 @@ def execute(args, key):
 if __name__ == "__main__":
     p = argparse.ArgumentParser()
     p.add_argument("tag")
-    p.add_argument("backend", choices=["inspect", "cycles", "hybrid", "cpu-proof"])
+    p.add_argument(
+        "backend", choices=["inspect", "cycles", "hybrid", "cpu-proof", "nodes"]
+    )
     p.add_argument("scenes", nargs="+", choices=SCENES)
     p.add_argument("--debug", action="store_true")
     p.add_argument("--sweep", default="32:17431:1")
     p.add_argument(
         "--strategy", choices=["build", "traverse", "compact"], default="build"
     )
+    p.add_argument("--aux-passes", action="store_true")
+    p.add_argument("--software-bvh", action="store_true")
+    p.add_argument("--optimization", choices=["OFF", "INTERSECT", "FULL"])
+    p.add_argument("--states", type=int, choices=[1048576, 2097152, 4194304])
     args = p.parse_args()
+    if (
+        args.states or args.optimization or args.software_bvh or args.aux_passes
+    ) and args.scenes != ["shot"]:
+        p.error("compiler probe options require the isolated lighting shot")
     for s in args.scenes:
         execute(args, s)

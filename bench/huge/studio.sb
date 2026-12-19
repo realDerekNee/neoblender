@@ -3,6 +3,7 @@
 (deny network*)
 (deny file-read-data (subpath "/Users") (subpath "/Volumes"))
 (allow file-read-data (subpath (string-append (param "ROOT") "/bench/huge"))
+  (literal (string-append (param "ROOT") "/bench/production/node_graph.py"))
   (subpath (string-append (param "ROOT") "/target/huge/r3/assets"))
   (literal (string-append (param "ROOT") "/target/huge/observe.dylib"))
   (literal (string-append (param "ROOT") "/target/huge/r3/policy.dylib"))

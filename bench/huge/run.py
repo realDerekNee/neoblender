@@ -79,12 +79,16 @@ def guarded(cmd, folder, *, child_env=None, watch_compiler=False, timeout=390):
                                 now = time.monotonic()
                                 if now > nxt:
                                     if watch_compiler:
-                                        combined = max(
-                                            combined, (n or 0) + compiler_bytes()
-                                        )
-                                        if combined > 29 * 2**30:
+                                        external = compiler_bytes()
+                                        combined = max(combined, (n or 0) + external)
+                                        with (folder / "memory.csv").open("a") as mem:
+                                            print(
+                                                f"{now - started:.3f},{n or 0},{external}",
+                                                file=mem,
+                                            )
+                                        if combined > 27 * 2**30:
                                             raise MemoryError(
-                                                "29 GiB including Metal compiler"
+                                                "27 GiB including Metal compiler"
                                             )
                                     if now - started > timeout or not quiet.owns(lock):
                                         raise RuntimeError(

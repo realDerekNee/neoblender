@@ -256,16 +256,22 @@ def render():
     prefs = bpy.context.preferences.addons["cycles"].preferences
     cpu_proof = job["backend"] == "cpu-proof"
     prefs.compute_device_type = "NONE" if cpu_proof else "METAL"
+    if job.get("optimization"):
+        prefs.kernel_optimization_level = job["optimization"]
     prefs.get_devices()
     for dev in prefs.devices:
         dev.use = dev.type == ("CPU" if cpu_proof else "METAL")
-    prefs.metalrt = "OFF" if cpu_proof else "ON"
+    prefs.metalrt = "OFF" if cpu_proof or job.get("software_bvh") else "ON"
     devices = ["CPU"] if cpu_proof else [d.name for d in prefs.devices if d.use]
     if not devices:
         raise ValueError("Metal required")
     c = sc.cycles
     r = sc.render
     c.device = "CPU" if cpu_proof else "GPU"
+    if job.get("aux_passes"):
+        for view in sc.view_layers:
+            if view.use:
+                view.cycles.denoising_store_passes = True
     c.use_adaptive_sampling = False
     c.use_denoising = False
     c.time_limit = 0
@@ -300,6 +306,7 @@ def render():
             backend=c.device,
             rt=prefs.metalrt,
             devices=devices,
+            optimization=prefs.kernel_optimization_level,
             res=[w, h],
             **{
                 k: getattr(c, k)
@@ -418,5 +425,10 @@ def render():
     )
 
 
-if job["backend"] != "inspect":
+if job["backend"] == "nodes":
+    sys.path.insert(0, str(root / "bench/huge"))
+    from node_check import check
+
+    check(sc, root, dest)
+elif job["backend"] != "inspect":
     render()
