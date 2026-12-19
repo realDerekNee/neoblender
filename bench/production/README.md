@@ -506,10 +506,14 @@ The light fields describe the last visible explicit draw in that step.
   base with a Fresnel-driven second layer and either sheen or clearcoat.
   The supported shared BOX mapping selects the dominant object-space face
   of each triangle. It omits projection blends at seams.
-- Facing ramps use 257 linear samples in the incoming cosine. The recognized
-  glass group combines a diffuse/shadow transparent branch with dielectric
-  transmission and a curve-driven glossy reflection. The shadow tint must
-  be achromatic. Other groups stay in the capture audit as approximations.
+- Facing ramps use 257 linear samples in the incoming cosine. A recognized
+  glass group with achromatic shadow tint also produces an experimental
+  diffuse/shadow bypass and curve-driven reflection in `audit.json` only.
+  That branch darkened the region in two independent 512 spp comparisons.
+  Captures retain the earlier dielectric approximation. To replay the
+  rejected candidate in a separate capture, update the corresponding
+  material in `scene.json` with the fields in its `experimental_glass`
+  record. Keep this diagnostic separate from production reference films.
 - Production ribbons use Catmull–Rom segments with duplicated endpoint
   control points. The acceleration structure, intersection radius, center
   and tangent use the same basis. Set NB_PRODUCTION_SPLINE=0 for the linear
