@@ -47,6 +47,49 @@ camera position/target or a named subject for tighter framing. Inspect the
 `--lint --json` projected coverage and iterate the camera or lens rather than
 assuming fill is a screen-width percentage.
 
+## Finished pictures in one line: `shot(...)`
+
+Model the subject, then let a designed set light and frame it. Do not hand-place lights,
+floors or cameras for product, packshot or hero stills: `shot` brings a backdrop (seamless
+sweep or endless floor), studio lights sized and placed for the subject as the camera sees it
+(large scrims for gradients on flat faces, tall strips for edge highlights, a top light), a
+long-lens camera, world, lens look and colour grade, all scaled to the subject.
+
+```bash
+cat > out/shot.nb <<'NB'
+units("m")
+body = box(0.07, 0.008, 0.15) | bevel(0.004, sel="all", segs=4) | ground() | material("satin_titanium")
+shot("hero_dark", subject=body)
+NB
+neoblender eval out/shot.nb --shots out/looks.png -W 960 -H 540
+neoblender eval out/shot.nb --pathtrace out/draft.png -W 960 -H 540 --quality draft
+neoblender eval out/shot.nb --pathtrace out/final.png -W 1920 -H 1080 --quality final
+```
+
+1. `--shots sheet.png` (MCP `nb_render` `mode: "shots"`) renders the subject under every preset
+   in one call (about 0.2 s for five 480x270 drafts) and names them left to right: pick one.
+2. Edit with `--quality draft` (4 spp, denoised), deliver with `--quality final` (128 spp,
+   adaptive). MCP: `nb_render` `quality`.
+3. Presets: `hero_dark` (product on black, glossy black floor, strip-lit edges), `hero_light`
+   (white seamless sweep, soft top light, true colour), `float_light` (subject floating over
+   its soft shadow), `glass_dark` (glass and liquids: black velvet, back strips outline every
+   edge), `cinematic` (warm hard key, cold rim, dark floor, film look).
+4. Adjust instead of re-lighting: `angle=(az, elev)`, `lens=` mm, `fill=`, `side="left"`,
+   `key=` stops on every light, `color=#rrggbb` backdrop, `backdrop="cyc"|"floor"|"none"`,
+   `fstop=` or `dof=` (pixels of blur allowed on the subject; small real products stay sharp,
+   so depth of field is usually off), `look="cinema"|"none"`, `bloom=`, `view=`, `exposure=`,
+   `cam="mine"` to keep your own camera. Call `shot` again to switch presets; a later `env(...)`,
+   `look(...)` or `light_*` with a shot light's id (`shot_key`, `shot_strip_l`, ...) overrides that part.
+5. A flat floor of your own under the subject is hidden (a warning says so); `backdrop="none"`
+   keeps your set. `subject=` may be a list; without it every visible object except floors is framed.
+6. The grade travels with the scene: `view` `agx-punchy` (contrast for dark sets) or `neutral`
+   (Khronos PBR Neutral, true colour for white sets). `--look` / `--exposure` override it.
+7. Studio materials (measured metal reflectance): `anodized_aluminum` (any `color=`),
+   `space_black`, `polished_aluminum`, `stainless_steel`, `satin_titanium`, `polished_gold`,
+   `rose_gold`, `polished_silver`, `sapphire`, `optical_glass`, `matte_glass` (etched phone back,
+   any `color=`), `black_glass` (screen off, piano black), `white_ceramic`, `soft_touch`,
+   `gloss_plastic`, `silicone`, `knit_fabric`, `leather`.
+
 To iterate on one part of a still, add `--region x,y,w,h` (pixels, or fractions
 like `0.25,0.2,0.5,0.4`) to the same `--pathtrace` command: only that rectangle
 is traced again and laid into the last render at that path (or `--over last.png`);

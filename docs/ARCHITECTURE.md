@@ -10,7 +10,7 @@ It bridges the gap between:
 ## 2. Dual-Core Hybrid Architecture
 
 ```text
-AI Agent (Fused 5-Tool MCP / CLI / HTTP API, about 1,150 schema tokens)
+AI Agent (Fused 5-Tool MCP / CLI / HTTP API, about 1,200 schema tokens)
         │  NeoBlender DSL (Modeling + Materials/Lighting + Timeline/Rig/IK)
         ▼
 ┌──────────────────────────────────────────────────────────────┐

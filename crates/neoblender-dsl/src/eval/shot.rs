@@ -332,3 +332,14 @@ impl SceneSession {
         Ok(hidden)
     }
 }
+
+impl SceneSession {
+    /// The last `shot(...)` of the scene: its preset name and subject (empty = everything but floors and
+    /// backdrops). `None` when the script has no shot.
+    pub fn current_shot(&self) -> Option<(String, Vec<String>)> {
+        self.managed_lights.iter().rev().find_map(|m| match m {
+            ManagedLight::Shot { spec, .. } => Some((spec.preset.name.to_string(), spec.subject.clone())),
+            _ => None,
+        })
+    }
+}

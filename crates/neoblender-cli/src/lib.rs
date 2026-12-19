@@ -24,6 +24,7 @@ mod mcp;
 #[cfg(feature = "portable-math")]
 mod portable_math;
 mod readback;
+mod studio_shots;
 mod three;
 
 use neoblender_bridge::{BlenderBridge, BlenderEngine};
@@ -349,6 +350,8 @@ const VALUE_FLAGS: &[&str] = &[
     "--region",
     "--over",
     "--quality",
+    "--shots",
+    "--presets",
 ];
 fn parse_value<T: std::str::FromStr>(flag: &str, value: &str) -> Result<T, String> {
     value.parse().map_err(|_| format!("invalid value '{value}' for {flag}"))
@@ -482,6 +485,8 @@ fn cmd_eval_scene(args: &[String], ir: Option<neoblender_ir::Scene>) -> Result<(
     let mut look_given = false;
     let mut exposure_given = false;
     let mut quality: Option<String> = None;
+    let mut shots_out: Option<String> = None;
+    let mut shot_presets = String::from("all");
     let mut device = neoblender_render::RenderDevice::Auto;
     let mut do_lint = false;
     let mut guard = false;
@@ -603,6 +608,14 @@ fn cmd_eval_scene(args: &[String], ir: Option<neoblender_ir::Scene>) -> Result<(
             "--exposure" if i + 1 < args.len() => {
                 exposure = parse_value(&args[i], &args[i + 1])?;
                 exposure_given = true;
+                i += 2;
+            }
+            "--shots" if i + 1 < args.len() => {
+                shots_out = Some(args[i + 1].clone());
+                i += 2;
+            }
+            "--presets" if i + 1 < args.len() => {
+                shot_presets = args[i + 1].clone();
                 i += 2;
             }
             "--quality" if i + 1 < args.len() => {
@@ -1018,6 +1031,36 @@ fn cmd_eval_scene(args: &[String], ir: Option<neoblender_ir::Scene>) -> Result<(
                 st.device,
                 st.denoise_ms,
                 st.denoiser
+            );
+        }
+    }
+
+    if let Some(ref p) = shots_out {
+        let t = Instant::now();
+        let presets = studio_shots::parse_presets(&shot_presets)?;
+        let cols = if presets.len() > 4 { 3 } else { 2 };
+        let spp = samples.unwrap_or_else(|| neoblender_render::quality_samples("draft").unwrap_or(4));
+        let (cw, ch) = ((width / 2).max(64), (height / 2).max(36));
+        let (sheet, cells) = studio_shots::contact_sheet(&session, &presets, cw, ch, spp, cols)?;
+        sheet.save_png(Path::new(p))?;
+        let order: Vec<serde_json::Value> = cells
+            .iter()
+            .map(|c| serde_json::json!({"preset": c.preset, "ms": c.ms}))
+            .collect();
+        artifact(
+            Path::new(p),
+            "shots",
+            serde_json::json!({"cells": order, "cell": [cw, ch], "cols": cols, "spp": spp, "ms": t.elapsed().as_secs_f64() * 1000.0}),
+        );
+        if !json_out {
+            let names: Vec<&str> = cells.iter().map(|c| c.preset.as_str()).collect();
+            println!(
+                "SHOTS {p}: {} ({}x{} each, {} spp) in {:.0}ms; pick one: shot(\"<preset>\", subject=...)",
+                names.join(", "),
+                cw,
+                ch,
+                spp,
+                t.elapsed().as_secs_f64() * 1000.0
             );
         }
     }
