@@ -75,11 +75,13 @@ CAPTIONS = {
     "sun_mirror":"Mirror|finite sun",
     "point_mirror":"Mirror|finite point",
     "near_point":"Point light|diffuse control",
-    "pin":"Tiny area light|2 mm at 4 m",
+    "subpixel":"Tiny area light|0.5 mm at 4 m",
+    "pin":"Area control|2 mm at 4 m",
     "macro":"Macro lens|close focus",
     "emit_mix":"Mesh emitter|20% coverage",
     "stripe":"HDR rotation|half a texel",
     "polar":"HDR sampling|two rows",
+    "rgbe":"RGBE red|channel bias",
     "mist_millimeters":"Thin fog|millimetre scene",
     "mist_meters":"Thin fog|metre control",
 }
@@ -91,6 +93,6 @@ if __name__=="__main__":
     p.add_argument("after")
     args=p.parse_args()
     args.out.mkdir(parents=True,exist_ok=True)
-    for name,group,title in (("lighting",list(CAPTIONS)[:5],"Light transport"),
-                             ("world",list(CAPTIONS)[5:],"Materials, optics and the environment")):
+    for name,group,title in (("lighting",list(CAPTIONS)[:6],"Light transport"),
+                             ("world",list(CAPTIONS)[6:],"Materials, optics and the environment")):
         sheet(args.shard,args.out/(name+".png"),"before",args.after,{k:CAPTIONS[k] for k in group},title)

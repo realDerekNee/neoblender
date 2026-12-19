@@ -31,6 +31,7 @@ def compile_probe(name, ref, sss):
     if not name.isidentifier() or not name.isascii():
         raise ValueError(name)
     if not sss:
+        (work/(name+".sss")).unlink(missing_ok=True)
         build(name, revision=ref)
         return
     old = "        let (_, stats) = render_pathtrace_with_stats(&scene, &frame, &opts);"
