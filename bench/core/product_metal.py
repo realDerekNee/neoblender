@@ -158,7 +158,7 @@ def config(root):
     }
 
 
-def run_neo(stage, scene, seed, label):
+def run_neo(stage, scene, seed, label, *, switches=None):
     target = stage / label
     target.mkdir(exist_ok=True)
     key = f"{scene}_{seed}"
@@ -169,7 +169,7 @@ def run_neo(stage, scene, seed, label):
     env = {
         **os.environ,
         **common,
-        **flags[label],
+        **(flags[label] if switches is None else switches),
         "SEED": str(seed),
         "BENCH_DUMP_LINEAR": str(raw),
     }

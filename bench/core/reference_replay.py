@@ -8,6 +8,7 @@ import json
 import os
 import sys
 from pathlib import Path
+from statistics import median
 
 import metal_batch as mb
 import numpy as np
@@ -136,6 +137,20 @@ def score():
                 "peak_energy_pct": max(abs(r["energy_delta_pct"]) for r in subset),
             }
         )
+    costs = []
+    for i, name in enumerate(("介质", "清漆", "混合", "变粗糙度", "无涂层对照")):
+        row = {
+            label + "_ms": median(records[f"m{i}_{n}"]["trace_ms"] for n in (1, 2, 3))
+            for label, records in stats.items()
+        }
+        costs.append(
+            {
+                "label": name,
+                **row,
+                "reduced_pct": 100 * (1 - row["fixed_ms"] / row["base_ms"]),
+            }
+        )
+    csvout(stage / "speed.csv", costs)
     csvout(stage / "raw.csv", rows)
     csvout(stage / "summary.csv", summary)
     print(*summary, sep="\n")
