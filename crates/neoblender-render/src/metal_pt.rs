@@ -1375,7 +1375,7 @@ fn typed_empty_buffers_fit_the_metal_argument() {
     assert_eq!(empty_binding_size::<LightG>(), std::mem::size_of::<LightG>());
 }
 
-fn buf_with<T: Copy>(dev: &ProtocolObject<dyn MTLDevice>, data: &[T]) -> Option<Buffer> {
+pub(crate) fn buf_with<T: Copy>(dev: &ProtocolObject<dyn MTLDevice>, data: &[T]) -> Option<Buffer> {
     let len = std::mem::size_of_val(data);
     if len == 0 {
         // Zero-count arrays still need a complete element for the typed
@@ -1395,7 +1395,7 @@ fn buf_with<T: Copy>(dev: &ProtocolObject<dyn MTLDevice>, data: &[T]) -> Option<
 /// `MTLCreateSystemDefaultDevice()`, with Metal (and the Foundation classes the bindings use) loaded here on first
 /// GPU use instead of being linked: the `hb` binary is linked with `-dead_strip_dylibs`, so CLI calls that never
 /// touch the GPU don't load Metal/Foundation/CoreFoundation at process start (~0.6 ms of every call on an M6).
-fn system_default_device() -> Option<Retained<ProtocolObject<dyn MTLDevice>>> {
+pub(crate) fn system_default_device() -> Option<Retained<ProtocolObject<dyn MTLDevice>>> {
     extern "C" {
         fn dlopen(filename: *const std::ffi::c_char, flag: i32) -> *mut c_void;
         fn dlsym(handle: *mut c_void, symbol: *const std::ffi::c_char) -> *mut c_void;

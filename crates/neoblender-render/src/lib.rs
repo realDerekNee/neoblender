@@ -30,6 +30,8 @@ mod diagnostics;
 pub mod envmap;
 mod haze;
 mod hdr_exr;
+#[cfg(target_os = "macos")]
+pub mod huge;
 pub mod image;
 #[cfg(any(test, target_os = "macos"))]
 mod light_grid;

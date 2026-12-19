@@ -50,6 +50,7 @@ fn main() {
     // `nb_cuda_built`: the CUDA / OptiX backend was compiled for real (feature `cuda` plus toolkit found).
     println!("cargo::rustc-check-cfg=cfg(nb_cuda_built)");
     compile_metallib("src/metal_pt.metal", "metal_pt", true);
+    compile_metallib("src/huge.metal", "huge", true);
     compile_metallib("src/metal_post.metal", "metal_post", false);
     #[cfg(feature = "cuda")]
     build_cuda();
